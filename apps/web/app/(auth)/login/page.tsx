@@ -106,10 +106,21 @@ export default function Page() {
   // === Facebook Login ===
   const FACEBOOK_APP_ID = process.env.NEXT_PUBLIC_FACEBOOK_APP_ID!;
 
-  console.log("FACEBOOK_APP_ID =", process, FACEBOOK_APP_ID);
-
   const handleFacebookSuccess = async (response: any) => {
     try {
+
+      /*
+      {
+        "userID": "REMOVED",
+        "expiresIn": 4507,
+        "accessToken": "REMOVED",
+        "signedRequest": "REMOVED",
+        "graphDomain": "facebook",
+        "data_access_expiration_time": 1774280693
+      }
+      */
+
+      console.log("[handleFacebookSuccess] = ", response);
       const accessToken = response?.accessToken;
       if (!accessToken) {
         message.error('Facebook login failed: missing accessToken');
@@ -234,6 +245,22 @@ export default function Page() {
           onProfileSuccess={(response) => {
             // optional: ดูข้อมูล profile ถ้าต้องใช้
             console.log('FB profile', response);
+
+            /*
+            {
+              "name": "SK Sim",
+              "email": "REMOVED",
+              "picture": {
+                  "data": {
+                      "height": 51,
+                      "is_silhouette": false,
+                      "url": "https://platform-lookaside.fbsbx.com/platform/profilepic/?asid=REMOVED&height=50&width=50&ext=1769096367&hash=AT-YFyb3yDncrqKID2r7VmDJ",
+                      "width": 50
+                  }
+              },
+              "id": "REMOVED"
+          }
+            */
           }}
           render={({ onClick }) => (
             <Button
