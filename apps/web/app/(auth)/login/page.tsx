@@ -111,10 +111,10 @@ export default function Page() {
 
       /*
       {
-        "userID": "REMOVED",
+        "userID": "xxxx",
         "expiresIn": 4507,
-        "accessToken": "REMOVED",
-        "signedRequest": "REMOVED",
+        "accessToken": "xxx",
+        "signedRequest": "x.xxx",
         "graphDomain": "facebook",
         "data_access_expiration_time": 1774280693
       }
@@ -258,7 +258,7 @@ export default function Page() {
                       "width": 50
                   }
               },
-              "id": "REMOVED"
+              "id": "xxxx"
           }
             */
           }}
