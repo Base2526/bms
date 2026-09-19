@@ -45,6 +45,9 @@ jobs:
       - name: Check desktop sources
         run: npm run lint
 
+      - name: Smoke-test the Electron setup screen
+        run: xvfb-run -a npm run test:smoke
+
       - name: Build AppImage and DEB
         run: npm run pack:linux
 
