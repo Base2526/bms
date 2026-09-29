@@ -41,14 +41,20 @@ This file is the **navigation index + AI rules**. Working rules for agents are i
 | [agent-invariants.md](docs/agent-invariants.md) | Per-domain rules in full (AGENTS.md has the short form) |
 | [feature-log.md](docs/feature-log.md) · [local-notes-archive.md](docs/local-notes-archive.md) | Why each built feature works the way it does (EN · TH) |
 
-## Current status (2026-09)
+## Current status (updated 2026-09-29, migrations through `10.30`)
 
 Fully built except: **Shopee/Lazada** (🧪 beta, signatures unverified) · **Flash/Kerry carriers**
-(🧪 safety layer done, adapters await a real merchant contract) · **AI Pharmacy Intake** (🧪
-flag-gated off) · **e-Tax submission**
+(🧪 safety layer done, adapters await a real merchant contract) · **GrabFood / LINE MAN / foodpanda**
+(🧪 fail-closed foundation `10.12`/`10.14`/`10.21`; no provider certified for production) ·
+**AI Pharmacy Intake** (🧪 flag-gated off) · **e-Tax submission**
 (🧪 built, gated off by default, no signing/submission provider verified yet) · **POS ESC/POS
 printing/cash-drawer** (🧪 written, never run against real hardware) · **Windows/Linux/macOS desktop
-POS client** (🧪 MVP shell — every package is unsigned, with no auto-update and no offline tender).
+POS client** (🧪 MVP shell — every package is unsigned, with no auto-update and no offline tender) ·
+**BMS Retail Local** (🧪 single-store on-premise technical pilot; Managed Runtime is release-candidate,
+not GA — read [retail-local-ga-readiness.md](docs/business/retail-local-ga-readiness.md) first).
+**Emergency Offline Mode** ships on Mobile POS for plain retail cash sales only
+([cloud-hybrid-pos.md](docs/business/cloud-hybrid-pos.md)). Remaining roadmap, grouped by what
+unblocks it: [architecture/system.md § Roadmap remaining](docs/architecture/system.md#build-status-updated-2026-09-29-through-migration-1030).
 POS counter sale/return/refund
 and Thai tax invoicing (migrations `7.84`–`7.95`), membership/tiers/loyalty points (`7.96`), parked
 bills + drawer movements + void + shift report (`7.97`, hardened through `9.5` with idempotent

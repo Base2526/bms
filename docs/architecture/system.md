@@ -57,7 +57,7 @@ Full per-domain rules: [../business/order.md](../business/order.md) ·
 
 Scale planning for admin workloads: [admin-scale-readiness.md](./admin-scale-readiness.md)
 
-## Build status (2026-09)
+## Build status (updated 2026-09-29, through migration `10.30`)
 
 Operational modules per this spec are **fully built** — order lifecycle closes end-to-end
 (order → payment → shipping → delivered/completed) with omnichannel capture on every major channel.
@@ -95,13 +95,16 @@ Operational modules per this spec are **fully built** — order lifecycle closes
 | POS — parked bills, drawer cash, void, shift report | ✅ | `lib/bms/pos.ts` · `7.97__bms_pos_park_cash_void.sql` · `app/api/pos/{park,cash-movement,void,shift-report}` — a manual discount, a void, and cash out each need a second person's PIN; a void reuses the return machinery under `isVoid` and stamps the bill inside that same transaction |
 | POS — restaurant dine-in (floor, checks, kitchen rounds) | ✅ | `lib/bms/restaurantPos.ts` · `app/(pos)/pos/restaurant` · `app/api/pos/{restaurant,kitchen}/*` · `/admin/kitchen` · migrations `9.44`–`9.45` — a check reserves stock when a kitchen round is sent and settles through the one `recordPosSale()` path; modifier surcharges are server-owned catalog data; floor/kitchen/cancel use `restaurant.*` permissions — see [../business/pos.md](../business/pos.md) |
 | Board game cafe operations | ✅ | `lib/bms/{boardGameCafe,boardGameWaitlist,boardGameOffers,boardGamePassRenewals}.ts` · `/admin/board-game` · `/board-game` · `app/api/{bms,pos}/board-game/*` · `app/api/board-game/bookings/*` · `apps/mobile` · migrations `9.79`–`9.83`, `9.89`–`9.94`, `9.96`, `9.98`–`10.7` — timed participants with independent purchased-time boundaries, explicit capacity overrides, per-group tabs, group merge/detach and one-at-a-time settlement while others keep playing, table moves and merges, member passes with branch scope and store-credit renewal, server-chosen play-time offers, encrypted identity holds, guest service calls, waitlists/reservations/deposits, game-copy loans, atomic POS handoff/receipt lines, opt-in aggregate public discovery, and removable dev fixtures — see [../business/board-game-cafe.md](../business/board-game-cafe.md) |
-| Native POS mobile client | ✅ core + Q6B workflows | `apps/mobile/` — bare React Native POS with secure device pairing, cashier PIN/RBAC, generated GraphQL retail/restaurant/board-game/branch-inventory/shift commands and named WS invalidation; hardware and pharmacy-review integrations remain — see [../../apps/mobile/README.md](../../apps/mobile/README.md) |
-| Windows/Linux/macOS POS client | 🧪 MVP shell | `apps/desktop/` — Electron shell for the existing authoritative `/pos` surface, packaged as Windows NSIS, Linux AppImage/DEB and unsigned macOS DMG for Intel/Apple Silicon, with first-run server pairing, OS-keystore-backed token storage (Linux fails closed unless Secret Service/KWallet is available), origin-restricted IPC/navigation, and realtime token integration. Release signing/notarization, auto-update, direct ESC/POS/LAN printer and drawer support, offline tender, and production hardware verification remain — see [../../apps/desktop/README.md](../../apps/desktop/README.md) |
+| Native POS mobile client | ✅ core + Q6B workflows | `apps/mobile/` — bare React Native POS (iOS/Android, phone and tablet) with secure device pairing, cashier PIN/RBAC, generated GraphQL retail/pharmacy/restaurant/board-game/branch-inventory/shift commands, pharmacist counter authorization, camera and Bluetooth/USB HID barcode scanning, and named WS invalidation. ESC/POS printing, cash-drawer kick, a second-device customer display and real-hardware soak tests remain — see [../../apps/mobile/README.md](../../apps/mobile/README.md) |
+| Cloud + Hybrid POS — Emergency Offline Mode | ✅ bounded (Mobile only) | `apps/mobile` encrypted queue · `10.5__bms_pos_offline_tenders.sql` — one product, not a second edition: during an outage the paired mobile register may accept **plain retail cash sales only**, then replays them serially with the original idempotency key through the normal settlement path, which re-checks price/stock/tax/shift/permission. Restaurant, board-game, pharmacy, member/coupon, non-cash, split, return and Web/Desktop registers are excluded; an offline reference is never a receipt or tax document — see [../business/cloud-hybrid-pos.md](../business/cloud-hybrid-pos.md) |
+| Windows/Linux/macOS POS client | 🧪 MVP shell (0.2) | `apps/desktop/` — Electron client for the authoritative POS: first-run pairing verified through `/api/pos/session`, OS-keystore token storage (DPAPI · Secret Service/KWallet, failing closed on Linux · Keychain), origin-restricted IPC, a `/pos/app` renderer sharing the mobile cashier/shift/scan/sale flow, hand-off to the full `/pos` workspaces for returns/receiving/restaurant/board-game/pharmacy, and a managed customer-display window. Packaged as Windows NSIS (x64, plus x86 legacy), Linux AppImage/DEB (x64) and macOS DMG (Intel + Apple Silicon) — **all unsigned, no auto-update, no offline tender**, direct ESC/POS/LAN printing and drawer still unverified — see [../../apps/desktop/README.md](../../apps/desktop/README.md) |
 | Kitchen stations (registered work areas, SLA) | ✅ | `lib/bms/kitchenStations.ts` · `9.53`–`9.54` · `/admin/kitchen`, register KDS — a station is a registered row (id, active flag, sort order, optional branch) matched id-first then by a name snapshot, never a free-text label; per-station SLA colors the board; deactivating a station never blocks tickets already routed to it — see [../business/pos.md](../business/pos.md) § Kitchen stations |
 | Restaurant chat ordering + delivery | ✅ | `lib/bms/{menuAvailability,restaurantOrdering}.ts` · `9.55`–`9.57` · `app/api/pos/restaurant/{menu,incoming}` — branch-scoped "sold out today" flag with dual-signal reset (cron + shift-open, both keyed off `resets_at`); an online order needs an explicit branch and `DELIVERY`/`PICKUP` before payment creates any kitchen work; line cancellation reuses the POS return engine with an immutable cause and merchant-absorbed repricing — see [../business/restaurant-chat-delivery.md](../business/restaurant-chat-delivery.md) |
+| Delivery platforms (GrabFood · LINE MAN · foodpanda) | 🧪 foundation built, no provider in production | `lib/bms/delivery*.ts` · `lib/bms/deliveryPlatforms/` · `10.12`, `10.14`, `10.21` · `/admin/delivery-platforms`, `/admin/delivery-provider-settings` — fail-closed integration contract: tenant resolved from an opaque integration id, only `VERIFIED` menu mappings become order lines, webhook dedup by logical id + payload hash, re-lock and kill-switch recheck after every provider fetch, order + reservation + `PLATFORM_SETTLEMENT` payment in one transaction, and provider commands sent from an outbox after commit. foodpanda has verified OAuth/order/status shapes against the public spec (sandbox only); GrabFood and LINE MAN are contract-blocked adapters that make no network call; settlement files are not public for any of the three — see [../integrations/delivery-platforms.md](../integrations/delivery-platforms.md) |
 | Membership, tiers & loyalty points | ✅ | `lib/bms/{membership,loyaltyMath}.ts` · `graphql/bmsMembership.ts` · `7.96__bms_membership_and_loyalty.sql` · `/admin/loyalty` — points are a ledger, not a balance column, and reverse proportionally on a return; outstanding points are an accounting liability (`bmsLoyaltyOutstanding`) — see [../business/pos.md](../business/pos.md) |
-| Tax (VAT invoices, credit notes) | ✅ | `lib/bms/{taxDocuments,vat}.ts` · migrations `7.88`, `7.89`, `7.95` — abbreviated/full tax invoices, credit notes, cash rounding; documents are immutable once issued |
-| Tax — e-Tax submission queue | 🧪 flag-gated, off by default | `lib/bms/etax/*` · `7.94__bms_etax_submissions.sql` · `POST /api/bms/jobs/etax` — background XML submission to the Revenue Department; issuing a tax document does not submit it by itself |
+| Tax (VAT invoices, credit notes) | ✅ | `lib/bms/{taxDocuments,taxDocumentNumber,taxDocumentGuards,vat}.ts` · migrations `7.88`, `7.89`, `7.95`, `10.8`, `10.13`, `10.24` · `/admin/tax-documents` — abbreviated/full tax invoices, credit notes, cash rounding; documents are immutable once issued, dated in shop time (`10.8`), snapshot the seller identity at issue (`10.24`), and `bms_order_items.line_amount` is the monetary authority so a promotion basket cannot lose a satang (`10.13`). A full invoice is refused for a voided/returned bill, and back-office cancel/return/refund is refused once an active tax document exists — returns go through POS so a credit note is issued |
+| Tax reports & expense documents | ✅ | `lib/bms/{taxReports,taxReportMath,expenseDocuments,thaiTaxId}.ts` · `10.9`–`10.11`, `10.23` · `/admin/expenses`, `/admin/reports` — output-VAT (`VAT_SALES`) and input-VAT (`VAT_PURCHASE`) reports per establishment, goods-and-materials `STOCK_LEDGER` (count adjustments now carry direction, `10.10`), and one expense-evidence table for purchase tax invoices, bills and withholding tax. Input VAT validates the Thai tax-ID checksum, 5-digit branch, VAT-registered seller, claim month and a 7% amount within ฿0.05; a duplicate supplier invoice is rejected by normalized number + branch |
+| Tax — e-Tax submission queue | 🧪 flag-gated, off by default | `lib/bms/etax/*` · `7.94`, `10.25` · `POST /api/bms/jobs/etax` — background XML submission to the Revenue Department; issuing a tax document does not submit it by itself, and a superseded unsent document stays in the audit trail without being submitted (`10.25`). No real signing/submission provider is wired or verified |
 | Public Customer Checkout (signed link) | ✅ | `lib/bms/{checkout,checkoutToken}.ts` · `app/api/bms/checkout/*` · `app/(checkout)/checkout` — no migration; slip upload creates `PENDING` only, human confirms — see [../ui/customer-checkout-wireframe.md](../ui/customer-checkout-wireframe.md) |
 | Shipping | ✅ | `lib/bms/shipping.ts` · migrations `5.4`, `7.76`, `7.77` · idempotent carrier booking, event history, manual/cron sync seam for Flash/Kerry (mock-ready, live merchant docs still pending) · [carrier integration checklist](../integrations/carriers.md) |
 | Reports | ✅ | `lib/bms/{dashboard,reports}.ts` · `9.97__bms_sale_cost_report_foundation.sql` — historical profit reads each line's `cost_amount_snapshot` (`CATALOG_AT_SALE`), so editing a catalog cost can no longer rewrite a closed period; rows reconstructed at migration time are labelled as such — see [../ui/dashboard.md](../ui/dashboard.md) |
@@ -110,10 +113,10 @@ Operational modules per this spec are **fully built** — order lifecycle closes
 | Follow-up Automation | ✅ | `lib/bms/followups.ts` · `7.52__bms_followups.sql` · `/admin/followup-rules` + `/admin/followup-queue` + `POST /api/bms/followups/run` — queue includes heuristic score + 30-day analytics summary |
 | Phase 1 — Action Center + Inventory Intelligence | ✅ | `lib/bms/{actionCenter,dashboard}.ts` · `9.12`–`9.13` · `/admin/dashboard` — daily evidence-backed actions, lifecycle metrics, stock-out/reorder/slow/dead/FEFO recommendations, observed-demand feedback; advisory only |
 | Phase 2 — Customer Retention Engine | ✅ | `lib/bms/retention.ts` · `9.14` · `/admin/followup-queue` Retention tab — RFM/risk/return window, verified basket next-product, propose-only treatment, holdout and 30-day conversion attribution |
-| Global AI Work Assistant | ✅ | `lib/bms/assistantKnowledge/` · `graphql/bmsAssistant.ts` (`bmsWorkAssistant`) · `components/work-assistant/` — no migration, no new permission. A deterministic bilingual catalog (46 capabilities, 101 guides, no DB/network) grounds a Drawer on every admin page and `/admin/assistant`; `/pos` reuses the catalog as offline guide search with no GraphQL/AI call. Capability status is per capability, not per module (`AVAILABLE`/`CONDITIONAL`/`BETA`/`MOCK`), page context re-ranks but never fabricates a match, and a Confirm button shows the mutation and its server-composed arguments — see [../ai/work-assistant-coverage.md](../ai/work-assistant-coverage.md) |
+| Global AI Work Assistant | ✅ | `lib/bms/assistantKnowledge/` · `graphql/bmsAssistant.ts` (`bmsWorkAssistant`) · `components/work-assistant/` — no migration, no new permission. A deterministic bilingual catalog of capabilities, guides, FAQ answers and limit groups (no DB/network; re-count from the module before quoting numbers — they drift as features ship) grounds a Drawer on every admin page and `/admin/assistant`; `/pos` reuses the catalog as offline guide search with no GraphQL/AI call. Capability status is per capability, not per module (`AVAILABLE`/`CONDITIONAL`/`BETA`/`MOCK`), page context re-ranks but never fabricates a match, and a Confirm button shows the mutation and its server-composed arguments — see [../ai/work-assistant-coverage.md](../ai/work-assistant-coverage.md) |
 | Multi-tenant · RLS · RBAC · Plans · Audit | ✅ | `lib/bms/{tenant,permissions,plans,audit}.ts` · `4.0–5.1` / `5.7` / `5.8` |
 | REST route authentication | ✅ | `lib/bms/adminRouteAuth.ts` — every `/api/bms/*` staff route runs `authorizeAdminRoute(<permission>)` with the tenant derived from the signed session (`middleware.ts` guards `/admin/**` only, so a route has no protection it does not apply itself); webhooks verify signatures fail-closed, cron uses a token, and the two by-design public endpoints carry rate limits. Guarded by `scripts/inventory-tenant-scope-contract.test.mts` — see [api.md](./api.md) |
-| SaaS: Self-serve Signup | ✅ | `lib/bms/signup.ts` · `/shop-signup` |
+| SaaS: Self-serve Signup | ✅ | `lib/bms/{signup,socialAuthSettings}.ts` · `/shop-signup` · `10.22` + `/admin/auth-settings` — Google/Facebook login is off per surface until a platform admin enables it; OAuth credentials stay in the runtime environment, never in the table |
 | Public Landing / Interactive Infographic | ✅ | `app/(main)/page.tsx` · bilingual/session-aware CTA flow |
 | Self Profile & Avatar | ✅ | `/admin/profile` · `bmsMe` / `updateMe` / `uploadAvatar` · per-user `theme_preference` / `language` |
 | Support Tickets | ✅ | `support_tickets` / `support_ticket_comments` · `/support` · `/admin/support-tickets` |
@@ -127,7 +130,8 @@ Operational modules per this spec are **fully built** — order lifecycle closes
 | Platform Admin (cross-tenant) | ✅ | `lib/bms/platform.ts` · `/admin/tenants` · `5.6__bms_platform_admin.sql` |
 | Tenant Drill-down (impersonate) | ✅ | `bmsEnterTenant`/`bmsExitTenant` · signed cookie `BMS_ACT_TENANT` |
 | Ops: Daily AI Log Triage | ✅ | `.github/workflows/daily-log-triage.yml` · `scripts/bms-log-triage/*` |
-| Dev: Fake Data Seeder | ✅ | `/admin/dev/fake` · `app/api/dev/fake/*` — includes one-click `board_game_cafe` members/floor/rates/sessions/library/loan/discovery fixtures and FK-ordered cleanup |
+| Dev: Fake Data Seeder & onboarding sample data | ✅ | `/admin/dev/fake` · `app/api/dev/fake/*` · `lib/bms/onboardingSampleData.ts` · `10.26`, `10.30` — one-click fixtures per archetype (including the board-game operator dataset) with FK-ordered cleanup; production onboarding sample data registers every root record it creates, so cleanup proves ownership instead of inferring it from a `FAKE-`/`SAMPLE-` prefix |
+| BMS Retail Local (single-store on-premise) | 🧪 technical pilot / release candidate — **not GA** | `deploy/retail-local/` · `lib/bms/{localProvisioning,retailLocalLicensing}.ts` · `10.15`–`10.20`, `10.27`–`10.29` · `/admin/retail-local-licenses`, `/admin/retail-local-releases` — a deployment profile of the same codebase with one local source of truth and no Cloud replication. The legacy pilot needs Docker Desktop on Windows 11; the **Managed Runtime** replaces it with a private WSL2 distribution (Windows), systemd/Moby (Ubuntu 24.04) or a Lima VM (macOS 15, experimental), and adds resumable signed install, one-time POS pairing handoff, encrypted backup/restore, scheduled encrypted off-host backup, a signed **user-initiated** transactional updater with rollback/data restore (Windows/Ubuntu only), fail-open licensing with 30-day trials, and consent-gated diagnostics. GA is blocked on code signing, release-key custody and real-machine evidence — see [../business/retail-local-ga-readiness.md](../business/retail-local-ga-readiness.md) |
 
 ### Realtime architecture status (2026-09-10)
 
@@ -154,66 +158,76 @@ retail/restaurant/board-game/branch-inventory/shift workflows. The 41 POS REST r
 external-client rollout completes. See the
 [mobile GraphQL/WS architecture and route inventory](mobile-graphql-ws-realtime.md).
 
-**Roadmap remaining:** board-game automatic pass renewal (needs a stored payment instrument),
-reservations/waitlists, and dedicated utilization/profit
-reports · TikTok send API · live Flash/Kerry carrier adapters — the booking/tracking/label
-plumbing and its safety contract are built (`7.76`/`7.77`), what is missing is the carrier-issued
-merchant contract and credentials, then the [carrier checklist](../integrations/carriers.md) ·
-e-Tax XML submission to the Revenue Department (`lib/bms/etax/*`, `7.94`) is built and flag-gated off
-by default — no real signing/submission provider has been wired up or verified yet, and its cron
-route (`POST /api/bms/jobs/etax`) doesn't yet record into `bms_job_runs` like the others do ·
-ESC/POS printing/cash-drawer kick over WebUSB (`lib/pos/escpos.ts`) is written but has never been
-run against real printer hardware ·
-AI OCR / forecasting (beyond payment-slip verify; forecasting is heuristic, not ML) ·
-WhatsApp / Email / Voice AI ·
-Shopee/Lazada signature verification against real Open Platform docs ·
-proactive external notification for Channel Health and AI Provider Health (e.g. LINE alert to the shop
-owner) — needs an admin-to-LINE-user-id binding that doesn't exist yet, separate from the shop's own
-LINE OA channel ·
-failure-incident coverage beyond the LINE webhook (Facebook/Instagram/TikTok/Shopee/Lazada webhooks do
-not report yet) and an admin page listing incidents (today they surface only as alerts/Slack/SQL) ·
- finishing admin i18n (57 of 99 admin `.tsx` files are bilingual — see [AGENTS.md](../../AGENTS.md)
-§ i18n coverage for what is deliberately *not* a gap) ·
-Follow-up Automation's Workflow Engine and decision-driving scoring model ·
-**POS Mobile native integrations (iOS/Android)** — the bare React Native counter client is built for
-staff and uses GraphQL with a device token plus cashier PIN. The remaining parts are native rather
-than a second business path: ESC/POS printing and
-cash-drawer kick over Bluetooth/USB (ties into the WebUSB gap above — both need real hardware
-verification), barcode capture (`9.6`'s Scan Manager targets a Bluetooth-HID keyboard typing into a
-browser page, which does not translate to a native app — camera scan or native BLE/Classic pairing
-needs its own design), and the customer-facing display (`/pos/display` uses a same-browser
-`BroadcastChannel`, which does not reach a second device). Every environment must include
-`9.5__bms_pos_cash_movement_idempotency.sql`; the RN cash-movement caller keeps one key across an
-unknown network result ·
-**Insurance Sales Inbox (planned, new BMS module)** — policy/premium/claim domain sold primarily
-through LINE chat, built as a tenant module (not a separate product) so it inherits multi-tenant
-RLS/RBAC, the Omnichannel Inbox (`lib/bms/inbox.ts`, LINE webhook/reply/push already built), and the
-customer/staff AI pipeline's existing confirm-before-write pattern (`CONFIRMATION_REQUIRED` +
-server-composed summary — the same shape a quote/coverage explanation needs, since AI must never
-bind coverage on its own). New surface needed end-to-end: schema + migration + service +
-GraphQL module + permissions, following the standard checklist in
-[CLAUDE.local.md § การเพิ่มโมดูลใหม่](../../CLAUDE.local.md). Two existing gaps become higher-stakes
-here and are worth closing early rather than as a later cleanup: customer identity has no
-auto cross-channel dedup today (phone/LINE stay separate records until a human merges them — risky
-when one person holds multiple policies), and Follow-up Automation (`7.52`, renewal reminders'
-natural home) is still only `tsc`-checked, never DB-verified. Sensitive documents (ID card, health
-info) should reuse the `9.25` pharmacy clinical-evidence pattern (private per-file serving with its
-own permission, not the general file store). Regulatory scope (OIC/คปภ. rules on digital sales,
-licensed-agent sign-off, e-policy documents) needs legal review before the AI-assisted quote flow
-goes live — this is not a code gap the checklist above resolves ·
-a password/TLS for Redis before a real production deploy ·
-the two GitHub secrets that make the cron schedule real. `.github/workflows/bms-cron.yml` now points
-at all seven endpoints (`orders/release-expired`, `channels/check-health`, `ai/check-health`,
-`reports/send-digest`, `followups/run`, `shipping/sync-carriers`, `loyalty/maintenance`), but
-without `BMS_APP_BASE_URL` and `BMS_CRON_SECRET` set in the repository every job skips itself
-**silently** — the workflow stays green while nothing runs, points never expire, and tiers are never
-re-evaluated. Confirm at `/admin/operations-schedule`, which reads `bms_job_runs`.
+**Roadmap remaining (updated 2026-09-29).** Grouped by what actually unblocks each item — most of
+the list is no longer code.
 
-**Migrations not yet applied to production (2026-08-13):** `7.33`, `7.52`, `7.54`, `7.55`, `7.56`,
-`7.78`, `7.81`, `7.82`. This list predates the POS/tax/membership/branch-inventory set
-(`7.84`–`7.98`) and does not cover it — check the target database and
-[CLAUDE.local.md](../../CLAUDE.local.md) rather than trusting this list. `7.96`–`7.98` each seed new
-permissions; skip one and its admin screen returns 403 with nothing in the UI to explain why.
+*Blocked on an external party (contract, credentials, certificate):*
+- **Delivery platforms** — GrabFood partner onboarding/webhook confirmation, LINE MAN partner API
+  (nothing public; intake in [../integrations/lineman-partner-intake.md](../integrations/lineman-partner-intake.md)),
+  foodpanda Partner Portal webhook header + production credentials, tax approval of the
+  `PLATFORM_SETTLEMENT` treatment and one real settlement cycle each. Automatic store pause stays off
+  until retry/timezone/reason semantics are approved.
+- **Live Flash/Kerry carrier adapters** — booking/tracking/label plumbing and its safety contract are
+  built (`7.76`/`7.77`); missing is the carrier-issued merchant contract and credentials, then the
+  [carrier checklist](../integrations/carriers.md).
+- **e-Tax submission** — built and flag-gated off; no real signing/submission provider is wired or
+  verified, and `POST /api/bms/jobs/etax` still does not record into `bms_job_runs`.
+- **Shopee/Lazada** signature verification against the real Open Platform docs · **TikTok** send
+  API (inbound only today; `inbox.ts` persists the reply without sending).
+- **Code signing** for every shipped binary — Windows Authenticode (Desktop POS + Retail Local
+  bootstrap/agent), Apple Developer ID + notarization, signed Linux repository metadata — plus a
+  tested update channel for the Desktop POS client (it has none).
+
+*Blocked on real hardware / field evidence (code exists, never proven):*
+- ESC/POS printing and cash-drawer kick — WebUSB (`lib/pos/escpos.ts`), Desktop USB/LAN and mobile
+  Bluetooth/USB — against a named printer/drawer matrix.
+- Retail Local GA gates: clean-machine install, signed update + incompatible-schema rollback, power
+  loss/disk full/suspend, replacement-machine restore with reconciled totals, off-host backup restore
+  sampling, peripheral matrix, and release-key custody. `verify-promotion-evidence.mjs` refuses the
+  `stable` channel until those links exist.
+- Mobile real-device soak: outage, process kill, reconnect, duplicate response, multi-hour runs and
+  audible alert sounds on iOS/Android.
+
+*Engineering work still to do:*
+- **Emergency Offline Mode beyond Mobile retail cash** — Desktop encrypted queue, a fleet/admin
+  reconciliation view of every device's Sync Center, then (only with its own design) more
+  workflows. A store-local server that syncs with Cloud is an Enterprise phase needing replication,
+  conflict, tax-numbering and DR design.
+- **Retail Local on macOS** — signed transactional update, scheduled off-host backup, restore
+  orchestration and licensing activation (Windows/Ubuntu have them).
+- **Native POS integrations** — second-device customer display (`/pos/display` is a same-browser
+  `BroadcastChannel`), native hardware-key capture beyond focused HID input, and the ESC/POS item above.
+- Board-game utilization/profit reports (passes, renewals, reservations, offers and waitlists are built).
+- Q4 profit/growth simulation (the commercial-intelligence roadmap is built through Q3).
+- AI OCR beyond payment-slip verification · ML forecasting (today's forecasting is heuristic) ·
+  WhatsApp / Email / Voice AI · Follow-up Automation's workflow engine and decision-driving scoring.
+- Failure-incident reporting beyond the LINE webhook (Facebook/Instagram/TikTok/Shopee/Lazada do not
+  report yet); the platform list lives on `/admin/system-health` only.
+- Proactive external alert for Channel/AI Provider Health (needs an admin-to-LINE-user binding that
+  does not exist).
+- Admin i18n still incomplete — see [AGENTS.md](../../AGENTS.md) § i18n coverage for what is and is
+  not a gap.
+- **Insurance Sales Inbox (planned, new BMS module)** — policy/premium/claim domain sold through LINE
+  chat, built as a tenant module on the Omnichannel Inbox and the confirm-before-write AI pattern.
+  Close two existing gaps first (no automatic cross-channel customer dedup; Follow-up Automation never
+  DB-verified), reuse the `9.25` clinical-evidence pattern for ID/health documents, and get legal
+  review of OIC (คปภ.) digital-sales rules before any AI-assisted quote goes live.
+
+*Operations before a real production deploy:*
+- Redis password/TLS.
+- Set `BMS_APP_BASE_URL` + `BMS_CRON_SECRET` in the repository. `.github/workflows/bms-cron.yml`
+  now drives every cron endpoint (orders, follow-ups, carriers, menu-availability reset, delivery
+  events/commands/intake/preparation/acceptance timeout, board-game reservation expiry/reminders/pass
+  renewals, loyalty, channel and AI health). Without the two secrets each job skips itself
+  **silently** — the workflow stays green while nothing runs. Confirm at
+  `/admin/operations-schedule`, which reads `bms_job_runs`.
+
+**Which migrations a database is missing** is answered by the target database, not by a list in
+this file (the dated list that used to live here stopped at `7.82` and went stale). Run the
+read-only `db/checks/schema-readiness.sql` with psql on the server (no Node needed) or
+`scripts/check-schema-readiness.mts`, and read [CLAUDE.local.md](../../CLAUDE.local.md) for the
+per-migration production status. Several migrations seed permissions or add a column the order
+path writes unconditionally — skipping one fails a screen with 403 or stops every sale.
 
 **Clean-room replay does not work.** Applying `db/init.sql` plus every migration in order against an
 empty database fails (verified 2026-08-18): `init.sql` ends with a seed referencing a column a later
