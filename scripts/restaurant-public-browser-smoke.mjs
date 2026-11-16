@@ -115,6 +115,7 @@ try {
     await transcript.locator("summary").click();
     await page.goto(`${base}/restaurant?shop=food_beverage#flow-3`);
     await guide.locator("#flow-3").waitFor();
+    await guide.locator("#flow-3 h3").filter({ hasText: lang === "th" ? /คาเฟ่/ : /Cafe/ }).waitFor();
     assert.match(await guide.locator("#flow-3 h3").innerText(), lang === "th" ? /คาเฟ่/ : /Cafe/);
     const player = guide.locator("[data-restaurant-player]");
     assert.ok(await player.locator("select").count() >= 1, "Playback exposes an exclusive case choice");
@@ -122,6 +123,7 @@ try {
     assert.match(await player.innerText(), lang === "th" ? /ขายไม่ได้/ : /unavailable/i);
     await page.goto(`${base}/restaurant?shop=board_game_cafe#flow-3`);
     await guide.locator("#flow-3").waitFor();
+    await guide.locator("#flow-3 h3").filter({ hasText: lang === "th" ? /บอร์ดเกม/ : /Board game/ }).waitFor();
     assert.match(await guide.locator("#flow-3 h3").innerText(), lang === "th" ? /บอร์ดเกม/ : /Board game/);
     assert.equal(await guide.locator('[data-primary-shops] [data-shop]').count(), 3);
     assert.equal(await guide.locator('[data-additional-shops] [data-shop="board_game_cafe"]').count(), 1);
