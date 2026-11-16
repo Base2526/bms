@@ -36,6 +36,7 @@ try {
         isAuthenticated: true,
         admin: { id: rows[0].id, role: "Administrator", name: rows[0].name, language: "th" },
       } });
+      if (pathname === "/api/bms/realtime/ticket") return route.fulfill({ json: { ticket: "FAKE-team-smoke" } });
       if (pathname === "/api/graphql") {
         const { query = "", variables = {} } = route.request().postDataJSON();
         assert.doesNotMatch(query, /\bmutation\b/i, "UI smoke must not write accounts");
