@@ -6,9 +6,20 @@ import { kioskQuoteChanged, normalizeKioskRequestCode } from "./restaurantKioskR
 import { kioskTenantRead } from "./restaurantKioskTenantRead";
 import { normalizeSubmissionItems, type RestaurantQrItemInput } from "./restaurantQrOrdering";
 import { RestaurantCheckError } from "./restaurantPosErrors";
+import { kioskOpenShiftCountInTx, lockKioskShiftReadinessInTx } from "./restaurantKioskReadiness";
 import { resolvePosScan } from "./pos";
+import { writeLogServer } from "@/lib/log/writeLog.server";
 
 export type KioskServiceMode = "DINE_IN" | "TAKEAWAY";
+
+function logProposalOutcome(result: { submissionId: string; status: string; replayed: boolean }) {
+  // The request ID joins the manager trace and POS audit. Never log the URL, token,
+  // idempotency key, item JSON, customer note, or an unverified physical device ID.
+  void writeLogServer("info", "restaurant-kiosk", "Kiosk proposal received", {
+    action: "restaurant.kiosk.submit", status: result.status,
+    correlationId: result.submissionId.slice(0, 8).toUpperCase(), replayed: result.replayed,
+  });
+}
 
 function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");
@@ -56,6 +67,11 @@ async function requireKiosk(tokenInput: string) {
     id: row.id, tenantId: row.tenant_id, locationId: row.location_id,
     storeName: row.store_name, locationName: row.location_name,
   };
+}
+
+/** Resolve the public URL against the active branch record; never accept branch data from the browser. */
+export async function restaurantKioskScope(token: string) {
+  return requireKiosk(token);
 }
 
 export async function issueRestaurantKiosk(input: {
@@ -120,11 +136,21 @@ export async function issueRestaurantKiosk(input: {
 }
 
 export async function restaurantKioskState(tenantId: string, locationId: string) {
-  const result = await kioskTenantRead(tenantId, (client) => client.query(
-    `SELECT 1 FROM bms_restaurant_kiosks WHERE tenant_id = $1 AND location_id = $2 AND active`,
+  const result = await kioskTenantRead(tenantId, (client) => client.query<{
+    active: boolean; open_shift_count: string; pending_count: string;
+  }>(
+    `SELECT EXISTS (SELECT 1 FROM bms_restaurant_kiosks
+       WHERE tenant_id = $1 AND location_id = $2 AND active) AS active,
+      (SELECT count(*)::text FROM bms_pos_shifts
+       WHERE tenant_id = $1 AND location_id = $2 AND status = 'OPEN') AS open_shift_count,
+      (SELECT count(*)::text FROM bms_restaurant_kiosk_submissions
+       WHERE tenant_id = $1 AND location_id = $2 AND status = 'PENDING'
+         AND submitted_at > now() - interval '30 minutes') AS pending_count`,
     [tenantId, locationId]
   ));
-  return { active: Boolean(result.rowCount) };
+  return { active: result.rows[0]?.active === true,
+    openShiftCount: Number(result.rows[0]?.open_shift_count ?? 0),
+    pendingCount: Number(result.rows[0]?.pending_count ?? 0) };
 }
 
 /** Manager dashboard summary; never returns a URL or token hash. */
@@ -147,9 +173,13 @@ export async function restaurantKioskAdminState(tenantId: string, locationId: st
 
 export async function restaurantKioskMenu(token: string) {
   const kiosk = await requireKiosk(token);
-  const items = await listRestaurantMenu(kiosk.tenantId, kiosk.locationId);
+  const [items, shifts] = await Promise.all([
+    listRestaurantMenu(kiosk.tenantId, kiosk.locationId),
+    kioskTenantRead(kiosk.tenantId, (client) => kioskOpenShiftCountInTx(client, kiosk.tenantId, kiosk.locationId)),
+  ]);
   return {
     storeName: kiosk.storeName, locationName: kiosk.locationName,
+    readiness: shifts > 0 ? "READY" : "PAUSED",
     items: items.map((item) => ({
       sku: item.sku, name: item.name, category: item.category,
       price: item.price, imageUrl: item.imageUrl,
@@ -198,7 +228,11 @@ export async function submitRestaurantKioskOrder(input: {
       WHERE tenant_id = $1 AND kiosk_id = $2 AND idempotency_key = $3`,
     [kiosk.tenantId, kiosk.id, idempotencyKey]
   ));
-  if (replay.rowCount) return { submissionId: replay.rows[0].id, status: replay.rows[0].status, replayed: true };
+  if (replay.rowCount) {
+    const result = { submissionId: replay.rows[0].id, status: replay.rows[0].status, replayed: true };
+    logProposalOutcome(result);
+    return result;
+  }
   const items = normalizeSubmissionItems(input.items);
   if (items.length > 20) throw new RestaurantCheckError("หนึ่งครั้งสั่งได้ไม่เกิน 20 รายการ");
   // This price evidence comes from the server, never from the shared browser.
@@ -207,12 +241,16 @@ export async function submitRestaurantKioskOrder(input: {
   const client = await getClient();
   try {
     await beginTenantTx(client, kiosk.tenantId);
+    await lockKioskShiftReadinessInTx(client, kiosk.tenantId, kiosk.locationId);
     const active = await client.query(
       `SELECT 1 FROM bms_restaurant_kiosks
         WHERE tenant_id = $1 AND location_id = $2 AND id = $3 AND active FOR UPDATE`,
       [kiosk.tenantId, kiosk.locationId, kiosk.id]
     );
     if (!active.rowCount) throw new RestaurantCheckError("จอสั่งอาหารนี้ไม่พร้อมใช้งาน", "KIOSK_UNAVAILABLE");
+    if (await kioskOpenShiftCountInTx(client, kiosk.tenantId, kiosk.locationId) === 0) {
+      throw new RestaurantCheckError("กำลังเปลี่ยนกะ กรุณารอสักครู่หรือแจ้งพนักงาน", "KIOSK_PAUSED");
+    }
     const pending = await client.query<{ n: string }>(
       `SELECT COUNT(*)::text AS n FROM bms_restaurant_kiosk_submissions
         WHERE tenant_id = $1 AND kiosk_id = $2 AND status = 'PENDING'
@@ -239,7 +277,9 @@ export async function submitRestaurantKioskOrder(input: {
     )).rows[0];
     if (!row) throw new RestaurantCheckError("ส่งคำขอไม่สำเร็จ กรุณาลองใหม่");
     await client.query("COMMIT");
-    return { submissionId: row.id, status: row.status, replayed: !created.rowCount };
+    const result = { submissionId: row.id, status: row.status, replayed: !created.rowCount };
+    logProposalOutcome(result);
+    return result;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
@@ -274,6 +314,7 @@ export async function listRestaurantKioskSubmissions(tenantId: string, locationI
   catch { throw new RestaurantCheckError("รหัสคำขอไม่ถูกต้อง"); }
   const result = await kioskTenantRead(tenantId, (client) => client.query<{
     id: string; service_mode: KioskServiceMode; status: string;
+    kiosk_id: string; location_id: string; location_name: string;
     items: Array<RestaurantQrItemInput & { submittedQuote?: unknown }>;
     check_id: string | null; accepted_order_id: string | null; submitted_at: Date; reviewed_at: Date | null;
     rejection_reason: string | null;
@@ -281,7 +322,7 @@ export async function listRestaurantKioskSubmissions(tenantId: string, locationI
     table_code: string | null; table_name: string | null; area_name: string | null;
     split_group_no: number | null;
   }>(
-    `SELECT s.id, s.service_mode,
+    `SELECT s.id, s.service_mode, s.kiosk_id, s.location_id, loc.name AS location_name,
             CASE WHEN s.status = 'PENDING' AND s.submitted_at <= now() - interval '30 minutes'
                  THEN 'EXPIRED' ELSE s.status END AS status,
             s.items, s.check_id, s.accepted_order_id, s.submitted_at, s.reviewed_at, s.rejection_reason,
@@ -289,6 +330,7 @@ export async function listRestaurantKioskSubmissions(tenantId: string, locationI
             t.code AS table_code, t.name AS table_name, a.name AS area_name,
             c.split_group_no
        FROM bms_restaurant_kiosk_submissions s
+       JOIN bms_locations loc ON loc.tenant_id=s.tenant_id AND loc.id=s.location_id
        LEFT JOIN bms_restaurant_checks c
          ON c.tenant_id = s.tenant_id AND c.location_id = s.location_id AND c.id = s.check_id
        LEFT JOIN bms_restaurant_tables t
@@ -310,6 +352,7 @@ export async function listRestaurantKioskSubmissions(tenantId: string, locationI
   const nameBySku = new Map(names.rows.map((row) => [row.sku, row.name]));
   return result.rows.map((row) => ({
     id: row.id, serviceMode: row.service_mode, status: row.status,
+    kioskId: row.kiosk_id, locationId: row.location_id, locationName: row.location_name,
     items: row.items.map((item) => ({ ...item, productName: nameBySku.get(item.sku) ?? item.sku })),
     checkId: row.check_id, submittedAt: row.submitted_at.toISOString(),
     reviewedAt: row.reviewed_at?.toISOString() ?? null, rejectionReason: row.rejection_reason,

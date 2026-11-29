@@ -23,6 +23,12 @@ native-main fixture และ Windows x64 package ผ่าน แต่ install
 
 ## ขอบเขตและผู้รับผิดชอบ
 
+หลักฐานที่มาของบิลอยู่คนละชั้นกับ `channel=pos`: ตรวจ Kiosk line link (`10.149`),
+staff/QR append-only link และตัวกรอง Orders (`10.152`) ตาม
+[decision table](order-origin.md) โดยแยกบิลผสมที่พิสูจน์ได้จากบิลที่มีรายการไร้หลักฐาน
+ก่อนใช้จริงต้องพิสูจน์ migration และ POS settlement บนฐาน restore ที่ทิ้งได้;
+การผ่าน isolated fixture ไม่ใช่การผ่าน payment/VAT จริง
+
 - ผู้จัดการสาขา: เลือกสาขา เครื่อง POS พนักงานรับคำขอ และอนุมัติเปิด/ปิดจอ
 - พนักงานหน้าร้าน: ช่วยลูกค้า เฝ้า badge และค้นรหัสคำขอ ยืนยันโต๊ะ/บิล แจ้งราคาที่เปลี่ยน
 - แคชเชียร์: เปิดกะ ใช้ PIN รับคำขอเมื่อพร้อมดำเนินการ เปิดบิลจากแผงจอสั่ง รับเงิน ตรวจใบเสร็จ/เลขรับอาหาร
@@ -69,6 +75,7 @@ installer ใดเอง; ตรวจ accepted_order_id ผูก tenant/branc
 | Submit key เดิมพร้อมกัน/ส่งซ้ำ | submission เดียวและรหัสเดิม | count/idempotency result |
 | รับคำขอเดียวกันจาก POS สองเครื่องพร้อมกันและทำให้ response แรกหาย | check/order/reservation/ticket/audit อย่างละชุด; replay ชี้ check เดิม; accepted_order_id ตรง order ที่สร้างใน transaction | row ids/count/stock movement |
 | ส่งครัวรอบถัดไปแล้วค้นรหัสคำขอเดิม | accepted_order_id คงเดิม ส่วน current_order_id ชี้รอบล่าสุด; การชำระอ้างบิลและ order ปัจจุบัน ไม่อ้าง order แรกเป็นยอดขาย | before/after SQL และภาพ trace |
+| เปิดหน้า Orders หลังส่งคำขอ Kiosk แบบ PENDING/EXPIRED/REJECTED และหลังรับเข้าบิล | สามสถานะแรกยังไม่ใช่ออเดอร์จึงไม่อยู่ใน Orders; บิลที่มี immutable check-item link แสดงรหัสคำขอ Kiosk และลิงก์ไป trace ตามสิทธิ์สาขา; บิลไร้ link ไม่เดาต้นทาง | SQL join รายบรรทัด, GraphQL/HTTP fixture, ภาพ desktop/mobile ไทย/อังกฤษ |
 | แยกบิลหลังรับคำขอ แล้วยืนยันว่าบิลต้นทางชำระแล้ว | หลังบ้านแสดงบิลปัจจุบันของแต่ละรายการ; คำขอยังคงให้ตรวจ POS หากรายการที่ย้ายยังไม่ชำระ และเป็น PAID ได้เมื่อทุกรายการมีหลักฐานขายครบ | ภาพ trace, check-item IDs, บิลต้นทาง/บิลลูก, payment IDs |
 | 20 บรรทัดโดยบรรทัดท้ายผิด, หมดสต็อก, sold-out, modifier/size เปลี่ยน | transaction rollback; ไม่มี check/order/stock/KDS/audit ครึ่งชุด | before/after SQL และ error |
 | DINE_IN ไม่มี check, เปิด check, ย้ายโต๊ะ, split, ปิด check, มี NEW ค้าง, สั่งเพิ่ม | ใช้ได้เฉพาะ check ที่ OPEN/DINE_IN/สาขาถูกและตรง preview; กรณีเปลี่ยนไม่มี partial write | check version/table/opened_at และผลแต่ละกรณี |
@@ -92,7 +99,9 @@ installer ใดเอง; ตรวจ accepted_order_id ผูก tenant/branc
 | เลือกทั้งโหมด เมนูหลายขนาด modifier บังคับ ภาพโหลดไม่ขึ้น | การ์ดหลายขนาดบอก “ราคาเริ่มต้น”; modifier ที่บังคับต้องเลือก; ภาพล้มไม่บังชื่อ/ราคา | screenshot สองภาษาและเมนูตัวอย่าง |
 | ส่งแล้วกดซ้ำ, ตัด Wi-Fi ระหว่างส่ง, refresh/back/restart | ไม่สื่อว่าแน่นอนว่าล้ม; พนักงานค้นรหัสก่อนคีย์ใหม่; ลูกค้าคนถัดไปไม่เห็น cart/note/status เดิม | network trace, screen recording, submission/check count |
 | ปล่อยจอไม่มีการใช้งาน 2 นาที และลอง browser back | กลับหน้าแรก ไม่มีข้อมูลก่อนหน้า | คลิปพร้อมเวลา |
-| เปิดกะ ใช้ PIN ถูก/ผิด/ไม่มีสิทธิ์/ผิดสาขา; ปิดกะ | รับ/จัดการ URL ได้เฉพาะผู้มีสิทธิ์และกะเปิด; ก่อนปิดกะปิดจอและจัดการ pending | POS/HTTP/audit screenshot |
+| เปิดกะ ใช้ PIN ถูก/ผิด/ไม่มีสิทธิ์/ผิดสาขา; ปิดกะ | รับ/จัดการ URL ได้เฉพาะผู้มีสิทธิ์และกะเปิด; ก่อนปิดกะดูจำนวนและตรวจรหัส pending; ปิดกะสุดท้ายพักคำขอใหม่ชั่วคราวโดยไม่ปิด URL | POS/HTTP/audit screenshot |
+| API จำนวนคำขอค้างตอบไม่ครบหรือผิดรูปแบบก่อนปิดกะ | POS เตือนว่าอ่านจำนวนไม่ได้และให้ตรวจ inbox; ห้ามแสดง 0 เหมือนตรวจแล้ว | HTTP fixture และภาพ modal |
+| สองกะเปิดในสาขา ปิดหนึ่งกะ แล้วปิดกะสุดท้าย เปิดกะใหม่ด้วย PIN พนักงานใหม่ | กะอื่นยังเปิดจอสั่งรับคำขอได้; เมื่อหมดกะจอพักรับคำขอใหม่และรักษา PENDING เดิม 30 นาที; เปิดกะใหม่กลับมาพร้อมด้วย URL/credential/PIN ดูแลจอเดิม | HTTP/status และรหัสคำขอที่ปิดข้อมูลลับ |
 | TAKEAWAY สองคำขอติดกัน | ค้นแต่ละรหัส เปิดบิลตรงใบ ชำระเงินแยกและพิมพ์ใบเสร็จถูกใบ | รหัส→check→order→receipt ทั้งสอง |
 | DINE_IN เปิดโต๊ะก่อนรับ, split/move/close ระหว่าง preview | UI บอก area/โต๊ะ/เลขบิลและบังคับยืนยัน; server ปฏิเสธ stale preview | คลิป/SQL before-after |
 | KITCHEN_WORKFLOW เปิด/ปิด, station, KDS, printer timeout | ตั๋วตาม branch/station; ไม่พิมพ์ซ้ำอัตโนมัติเมื่อผลไม่แน่ใจ | KDS screenshot, print journal, ถาดจริง |
@@ -110,13 +119,14 @@ installer ใดเอง; ตรวจ accepted_order_id ผูก tenant/branc
 
 ### Desktop Kiosk shell และ PIN ดูแลจอ (เพิ่มใน pilot gate)
 
-บนฐาน dev restore ที่ทิ้งได้และยืนยัน host/database แล้ว รัน `BMS_KIOSK_RESTORED_DB=1 node scripts/run-contract-tests.mjs db restaurant-kiosk-device-db-contract` จาก root (PowerShell ตั้ง environment variable ก่อนรัน) เพื่อพิสูจน์ `10.146`, การลอง PIN พร้อมกัน, การล็อก, การเปลี่ยน PIN, การหมุน credential และ audit; ถ้าไม่มีฐานดังกล่าวให้บันทึกว่า **ไม่ได้ทดสอบ**
+บนฐาน dev restore ที่ทิ้งได้และยืนยัน host/database แล้ว รัน `BMS_KIOSK_RESTORED_DB=1 node scripts/run-contract-tests.mjs db restaurant-kiosk-device-db-contract` จาก root (PowerShell ตั้ง environment variable ก่อนรัน) เพื่อพิสูจน์ `10.146` และ `10.150`, การลงทะเบียนหลายเครื่องพร้อมกัน, การลอง PIN, การล็อก, การเปลี่ยน PIN, การหมุน credential และ audit; ถ้าไม่มีฐานดังกล่าวให้บันทึกว่า **ไม่ได้ทดสอบ**
 
 | ขั้นตอน | ผลที่ต้องเห็น | หลักฐาน |
 | --- | --- | --- |
-| Apply/reapply `10.146` บนฐาน restore ที่ทิ้งได้ | unique หนึ่งเครื่องต่อสาขา, FK, grants, RLS เมื่อไม่มี tenant GUC, locator เฉพาะ credential, revision ไม่มี hash | SQL assertion และ migration log |
+| Apply/reapply `10.146` แล้ว `10.150` บนฐาน restore ที่ทิ้งได้ | ลงทะเบียน active ได้อย่างน้อย 3 เครื่องต่อสาขา, hash credential ไม่ซ้ำ, FK, grants, RLS เมื่อไม่มี tenant GUC, locator เฉพาะ credential, revision ไม่มี hash | SQL assertion และ migration log |
 | ลงทะเบียนเครื่องในหลังบ้านเฉพาะสาขาที่มีสิทธิ์ ตั้ง PIN และคัดลอกรหัสเครื่องครั้งเดียว | รายการแสดงสถานะ/เวลาเปลี่ยน แต่ไม่แสดง PIN/hash; ผู้ไม่มีสิทธิ์หรือผิดสาขาถูกปฏิเสธ | ภาพหลังบ้านและ HTTP status ที่ปิดบัง credential |
 | ติดตั้ง URL จาก POS และรหัสเครื่องบน Desktop Kiosk | backend ยืนยันว่าสาขาเดียวกันก่อนเปิด `/kiosk/[token]`; guest ไม่มี preload/IPC/POS token | ภาพจอ, process inspection, network trace ที่ปิด token |
+| เปิด 2–3 เครื่องในสาขาเดียวด้วย URL เดียวกันและรหัสคนละตัว; เพิกถอน/หมุนรหัส/เปลี่ยน PIN เครื่อง A | เครื่อง B/C ยังใช้ได้; เพิ่มเครื่องไม่หมุน URL หรือทำคำขอค้างหมดอายุ; หมุนหรือปิด URL ระดับสาขากระทบทุกเครื่องและคำขอค้าง | HTTP status, audit และภาพจอที่ปิดบังรหัส |
 | กรอก PIN ถูก/ผิด 5 ครั้งพร้อมกัน/ล็อก/เปลี่ยน PIN/เพิกถอนเครื่อง | ถูกเปิดตั้งค่าได้ 2 นาทีเท่านั้น; PIN เก่าและ credential เก่าใช้ไม่ได้; customer page ปิดเมื่อเพิกถอน | วิดีโอ, audit ที่ไม่เก็บ PIN, count/lock timestamp |
 | ปิดหน้าตั้งค่า, restart แอป, เน็ตล้ม, secure storage เสีย | ไม่คืนสถานะปลดล็อก; PIN ที่ตรวจไม่ได้ fail closed; IT กู้ผ่านบัญชี OS โดยไม่ลบคำขอขาย | คลิปและคู่มือ recovery |
 | โหลดหน้าลูกค้าช้าระหว่างเปิดหน้า PIN/กู้จอ; HTTP 429, Redis 503, timeout, server 5xx, URL ผิดสาขา | callback เก่าไม่แย่งหน้าจอ; ข้อความระบุเหตุและการแก้ที่ตรงกัน; 429 ไม่แสดงเป็น PIN ล็อก | คลิปและ HTTP trace ที่ไม่เผย token/PIN |
@@ -125,9 +135,20 @@ installer ใดเอง; ตรวจ accepted_order_id ผูก tenant/branc
 | อัปเกรด/rollback installer และ login/reboot ด้วยบัญชีจอลูกค้า | เปิดเองหลัง sign-in, URL encrypted เดิมยังอ่านได้เมื่อ upgrade, downgrade ไม่ทำ config เสียเงียบ | installer hash/version, screenshot หลัง reboot, ผล getLoginItemSettings/OS policy |
 
 ชุด Electron smoke ใช้ fixture และหน้าต่างที่สร้างในเครื่องพัฒนาเท่านั้น ไม่เท่ากับการทดสอบจอ 1080×1920, USB touch หรือเครื่องพิมพ์จริง
+GUI integration fixture แยกชื่อแอปและ userData ชั่วคราวจาก BMS Kiosk ที่ติดตั้งอยู่ เพื่อไม่แย่ง single-instance lock หรือแตะ config ของจอจริง
 
 **Go เฉพาะ pilot มีพนักงานกำกับ 1 สาขา** เมื่อฐาน restore ผ่านทุกกรณี P0 ที่มีเงินจริง/สต็อก, จอ touch + POS + KDS/เครื่องพิมพ์ + receipt/queue ผ่านจริง, พนักงานซ้อม fallback, มีผู้เฝ้าคำขอทุกช่วงเปิดจอ และผู้จัดการลงชื่อรับความเสี่ยงที่ยังเหลือ หากข้อใดไม่มีผลทดสอบ ให้เป็น **No-Go** แม้ `npm run gate` ผ่าน
 
-ก่อนขยายหลายสาขา: พิสูจน์ RLS/token locator ที่เพิ่มแล้ว; เสนอให้แปลง `PENDING` ที่เกิน 30 นาทีเป็น `EXPIRED` แล้วลบ proposal ที่ปฏิเสธ/หมดอายุเมื่อเกิน 30 วัน และลบ proposal ที่รับแล้วเมื่อเกิน 365 วัน โดยคง check/order/payment/receipt/audit ตามนโยบายหลักของระบบและเก็บ mapping ใน audit — ต้องให้เจ้าของข้อมูลอนุมัติช่วงเวลาและทดสอบ cleanup/restore ก่อนเปิด worker; เพิ่ม monitoring อายุ pending, acceptance failure, rate-limit, queue issue, KDS/print โดยใช้ metrics/structured logs ที่มีอยู่แทนการเขียน per-request ลง Postgres; load test Redis outage/429/503 หลาย instance และ fleet ceiling, 100 pending และตัดสินใจโมเดล URL ต่อเครื่องหรือสาขา. Kiosk throttling ไม่ใช้ `x-forwarded-for` เป็นฐาน IP limit
+ก่อนขยายหลายสาขา: พิสูจน์ RLS/token locator ที่เพิ่มแล้ว; เสนอให้แปลง `PENDING` ที่เกิน 30 นาทีเป็น `EXPIRED` แล้วลบ proposal ที่ปฏิเสธ/หมดอายุเมื่อเกิน 30 วัน และลบ proposal ที่รับแล้วเมื่อเกิน 365 วัน โดยคง check/order/payment/receipt/audit ตามนโยบายหลักของระบบและเก็บ mapping ใน audit — ต้องให้เจ้าของข้อมูลอนุมัติช่วงเวลาและทดสอบ cleanup/restore ก่อนเปิด worker; เพิ่ม monitoring อายุ pending, acceptance failure, rate-limit, queue issue, KDS/print โดยใช้ metrics/structured logs ที่มีอยู่แทนการเขียน per-request ลง Postgres; load test Redis outage/429/503 หลาย instance และ fleet ceiling, 100 pending. URL ระดับสาขายังคงใช้ร่วมกันทุกเครื่อง. Kiosk throttling ไม่ใช้ `x-forwarded-for` เป็นฐาน IP limit
 
 P2 ต้องทำ discovery แยก: เลือกโต๊ะเอง, ชำระที่จอ, พิมพ์ใบรับคำขอ/เลขคิวจากจอ, คาดการณ์เวลารอ
+
+## ภาพประชาสัมพันธ์เมื่อจอว่าง
+
+- ผู้จัดการที่มีสิทธิ์จัดผังร้านอัปโหลดภาพนิ่งได้สูงสุด 3 ภาพต่อสาขาเป็นฉบับร่างแบบ private
+  ดูตัวอย่าง ตั้งช่วงเวลาตามเวลาเอเชีย/กรุงเทพ แล้วเผยแพร่หรือยกเลิกเผยแพร่ได้
+- จอ READY ที่ไม่มีตะกร้า หน้าต่างรายละเอียด Help สถานะคำขอ หรือผลส่งที่ไม่แน่นอน
+  จะแสดงภาพที่เผยแพร่หลังว่าง 60 วินาที สัมผัสแรกปิดภาพและกลับไปเลือกวิธีรับอาหาร
+  หาก URL ถูกเพิกถอน อ่าน readiness ไม่ได้ พักรับคำขอ หรือภาพเสีย จะไม่แสดงสื่อ
+- ตรวจชิ้นงานประชาสัมพันธ์แยกต่างหาก ราคา/ส่วนลดที่ฝังในภาพไม่ใช่ข้อมูลจาก catalog
+  หรือ POS วิดีโอยังไม่เปิดจนกว่าจะตรวจไฟล์และทดสอบบนเครื่องเป้าหมายได้จริง

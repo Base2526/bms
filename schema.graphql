@@ -3994,8 +3994,10 @@ type BmsOrder {
   hasShippingAddress: Boolean!
   id: ID!
   items: [BmsOrderItem!]!
+  kioskRequestCodes: [ID!]!
   locationId: ID
   locationName: String
+  originKind: BmsOrderOriginKind!
   pendingRefundAmount: Float!
   pendingRefundCount: Int!
   pendingRefundSince: String
@@ -4058,6 +4060,17 @@ type BmsOrderJourney {
   returnedTotal: Float!
   status: BmsOrderStatus!
   steps: [BmsOrderStep!]!
+}
+
+enum BmsOrderOriginKind {
+  KIOSK_ONLY
+  MIXED
+  MIXED_PARTIAL
+  ONLINE_ONLY
+  PARTIAL
+  POS_STAFF_ONLY
+  STAFF_BACKOFFICE_ONLY
+  UNKNOWN
 }
 
 enum BmsOrderStatus {
@@ -6668,6 +6681,7 @@ type BmsPosRestaurantCheckItem {
   baseQty: Float
   createdAt: String
   id: ID!
+  kioskRequestCode: String
   kitchenNote: String
   kitchenStatus: String
   lineAmount: Float
@@ -6681,6 +6695,7 @@ type BmsPosRestaurantCheckItem {
   sentAt: String
   size: String!
   sku: String!
+  sourceKind: String!
   status: String!
   unitName: String
 }
@@ -11405,7 +11420,7 @@ type Query {
   bmsOrder(id: ID!): BmsOrder
   bmsOrderJourney(orderId: ID!): BmsOrderJourney
   bmsOrderLocations: [BmsLocation!]!
-  bmsOrders(limit: Int = 50, locationId: ID, offset: Int = 0, search: String, status: BmsOrderStatus): [BmsOrder!]!
+  bmsOrders(limit: Int = 50, locationId: ID, offset: Int = 0, originKind: BmsOrderOriginKind, search: String, status: BmsOrderStatus): [BmsOrder!]!
   bmsPackToolsConfigured: Boolean!
   bmsPackageMetrics(from: String!, to: String!): BmsPackageMetrics!
   bmsPayment(id: ID!): BmsPayment

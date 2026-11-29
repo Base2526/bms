@@ -524,11 +524,11 @@ export default function Page() {
               description={lang === "en" ? "These are deterministic signals, not proof of fraud. Stock changes still require the normal count, transfer, or receiving workflow." : "รายการเหล่านี้เป็นสัญญาณจากกฎที่ตรวจสอบได้ ไม่ใช่ข้อสรุปเรื่องทุจริต การแก้ยอดยังต้องผ่านขั้นตอนตรวจนับ โอน หรือรับสินค้าตามปกติ"}
             />
             <Table
-              rowKey={(row:any,index?:number)=>`${row.code}-${row.locationId || "all"}-${row.sku || "none"}-${row.size || "none"}-${index ?? 0}`}
+              rowKey="key"
               size="small"
               pagination={false}
               scroll={{ x:760 }}
-              dataSource={inventoryAnomalies.items || []}
+              dataSource={(inventoryAnomalies.items || []).map((row: any, index: number) => ({ ...row, key: `${row.code}-${row.locationId || "all"}-${row.sku || "none"}-${row.size || "none"}-${index}` }))}
               columns={[
                 { title:lang === "en" ? "Severity" : "ระดับ",dataIndex:"severity",width:90,render:(value:string)=><Tag color={value === "CRITICAL" ? "red" : value === "HIGH" ? "orange" : "gold"}>{value}</Tag> },
                 { title:lang === "en" ? "Signal" : "สัญญาณ",dataIndex:"code",width:190 },

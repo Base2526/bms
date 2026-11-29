@@ -240,6 +240,7 @@ const POLLED_OPERATIONAL_SURFACE = [
   "bms_restaurant_kiosk_submissions", // POS kiosk badge polls branch proposals from every screen; review refreshes immediately.
   "bms_restaurant_kiosk_submission_items", // Inserted with acceptance; manager trace polls bounded branch evidence every 10s.
   "bms_restaurant_kiosk_devices", // Native shell checks revocation/PIN/URL binding every 15s; admin refetches after writes. No credential event payload.
+  "bms_restaurant_kiosk_attract_media", // Public kiosk polls published branch images every 10s; manager editor refreshes after each confirmed write.
   // Fish intake page refreshes its bounded recent list after confirmed writes;
   // live/opening stock itself uses the canonical inventory movement path.
   "bms_fish_intakes", "bms_fish_intake_lines",
@@ -348,6 +349,9 @@ const OPERATION_EXEMPTIONS = new Map<string, string>([
   ["bms_weighted_kg_prices:INSERT", "staff-published rate revisions are read on register scan; the admin page refreshes after publication"],
   ["bms_weighted_kg_prices:UPDATE", "retiring the prior rate is part of one staff-confirmed publication; the admin page refreshes after publication"],
   ["bms_sales_quotation_lines:INSERT", "immutable quote evidence is read with the header; no stock or urgent cross-device action"],
+  ["bms_order_entry_origins:INSERT", "append-only entry evidence is committed with the order; order views refetch on navigation or polling"],
+  ["bms_restaurant_staff_item_origins:INSERT", "append-only line evidence is committed with the POS check item; check views refetch after the add command"],
+  ["bms_restaurant_qr_item_origins:INSERT", "append-only line evidence is committed with QR acceptance; check views refetch after acceptance"],
   ["bms_messages:UPDATE", "outbound delivery metadata; conversation invalidation is emitted after delivery"],
   ["bms_orders:DELETE", "platform tenant teardown"],
   ["bms_payments:DELETE", "reservation fixture cleanup and platform tenant teardown"],

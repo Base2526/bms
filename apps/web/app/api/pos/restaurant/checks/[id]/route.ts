@@ -15,6 +15,7 @@ import { cashierHasPermission, verifyCashierPin } from "@/lib/bms/pos";
 import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import { isDistinctPosApprover, parsePosPayments } from "@/lib/bms/posRouteHelpers";
 import { issuePickupQueueAfterSale } from "@/lib/bms/pickupQueue";
+import { confirmRestaurantKioskPaymentTotal } from "@/lib/bms/restaurantKioskPayment";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { authenticateRestaurantMutation, authenticateRestaurantRead } from "../../routeAuth";
 
@@ -45,6 +46,14 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
     checkId: (await params).id,
     actorUserId: auth.actor.userId,
   };
+
+  if (action === "confirm_kiosk_payment_total") {
+    const result = await confirmRestaurantKioskPaymentTotal({
+      ...common,
+      submissionId: typeof body.submissionId === "string" ? body.submissionId : "",
+    });
+    return NextResponse.json(result);
+  }
 
   if (action === "add_item") {
     const check = await addRestaurantCheckItem({

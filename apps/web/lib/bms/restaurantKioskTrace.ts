@@ -8,7 +8,8 @@ export async function listRestaurantKioskTrace(tenantId: string, locationId: str
   const code = normalizeKioskRequestCode(requestCode);
   return kioskTenantRead(tenantId, async (client) => {
     const result = await client.query<RestaurantKioskTraceRow>(
-    `SELECT s.id, s.service_mode, jsonb_array_length(s.items) AS item_count,
+    `SELECT s.id, s.service_mode, s.kiosk_id, s.location_id, loc.name AS location_name,
+            jsonb_array_length(s.items) AS item_count,
             CASE WHEN s.status = 'PENDING' AND s.submitted_at <= now() - interval '30 minutes'
                  THEN 'EXPIRED' ELSE s.status END AS status,
             s.submitted_at, s.reviewed_at, reviewer.name AS reviewer_name,
@@ -23,6 +24,7 @@ export async function listRestaurantKioskTrace(tenantId: string, locationId: str
                        AND child.split_from_check_id = s.check_id
                        AND child.opened_at > s.reviewed_at) AS has_split_descendant
        FROM bms_restaurant_kiosk_submissions s
+       JOIN bms_locations loc ON loc.tenant_id=s.tenant_id AND loc.id=s.location_id
        LEFT JOIN bms_restaurant_checks c
          ON c.tenant_id = s.tenant_id AND c.location_id = s.location_id AND c.id = s.check_id
        LEFT JOIN bms_orders o

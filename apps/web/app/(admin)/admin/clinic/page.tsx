@@ -526,7 +526,7 @@ export default function ClinicPilotPage() {
         ]} />
     </Card>}
     {patient && <Card title={t("clinic.copy_067")}>
-      <Table rowKey={(_, i) => String(i)} dataSource={accessEvents} columns={[
+      <Table rowKey="key" dataSource={accessEvents.map((event, index) => ({ ...event, key: index }))} columns={[
         { title: t("clinic.copy_068"), dataIndex: "actor_user_id" },
         { title: t("clinic.copy_069"), dataIndex: "source" },
         { title: t("clinic.copy_070"), render: (_, row: { created_at: string }) => new Date(row.created_at).toLocaleString(en ? "en-GB" : "th-TH", { timeZone: "Asia/Bangkok" }) },

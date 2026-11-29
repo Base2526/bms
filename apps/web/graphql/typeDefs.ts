@@ -1536,7 +1536,7 @@ export const typeDefs = /* GraphQL */ `
     myContactSpamMarkedPhoneKeys: [String!]!
 
     # ===== BMS orders (admin) =====
-    bmsOrders(search: String, status: BmsOrderStatus, locationId: ID, limit: Int = 50, offset: Int = 0): [BmsOrder!]!
+    bmsOrders(search: String, status: BmsOrderStatus, originKind: BmsOrderOriginKind, locationId: ID, limit: Int = 50, offset: Int = 0): [BmsOrder!]!
     bmsRestaurantCancellationLossReport: [BmsRestaurantCancellationLoss!]!
     bmsOrderLocations: [BmsLocation!]!
     bmsOrder(id: ID!): BmsOrder
@@ -1778,6 +1778,17 @@ export const typeDefs = /* GraphQL */ `
     RETURNED
   }
 
+  enum BmsOrderOriginKind {
+    KIOSK_ONLY
+    POS_STAFF_ONLY
+    STAFF_BACKOFFICE_ONLY
+    ONLINE_ONLY
+    MIXED
+    MIXED_PARTIAL
+    PARTIAL
+    UNKNOWN
+  }
+
   type BmsOrderItem {
     product_sku: String!
     product_name: String
@@ -1797,6 +1808,7 @@ export const typeDefs = /* GraphQL */ `
   type BmsOrder {
     id: ID!
     channel: String!
+    originKind: BmsOrderOriginKind! # Proven entry/item origin, independent of channel, payment and tax issuer
     customer_ref: String
     status: BmsOrderStatus!
     total_amount: Float!
@@ -1821,6 +1833,7 @@ export const typeDefs = /* GraphQL */ `
     posDeviceName: String
     registeredPosNo: String
     posShiftId: ID
+    kioskRequestCodes: [ID!]! # Proven by current order-item -> immutable Kiosk check-item link only
     created_at: String!
     updated_at: String!
     items: [BmsOrderItem!]!

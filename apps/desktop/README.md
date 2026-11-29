@@ -65,6 +65,20 @@ earlier preference write fails.
 - paired startup paints a local connection screen before probing the server, bounds the compatibility
   probe and page navigation with timeouts, and offers retry or re-pair recovery instead of leaving the
   native window on its background colour when the network or web deployment stalls;
+- full POS navigation and explicit full reload show a bundled loading cover while the hosted page
+  starts. A read-only, main-window DOM probe accepts only a visible route-specific register surface
+  with an operator control; HTTP 200, `loadURL()` and `did-finish-load` alone do not dismiss it.
+  The probe also supports older hosted versions without a new server bridge. If usable UI does not
+  appear within 45 seconds, the local recovery screen offers Retry and safe diagnostic reference
+  `POS_UI_NOT_READY`. Retry reloads UI and checks connectivity; it never replays a sale, payment,
+  or print. Cashiers should check recent transactions before repeating an uncertain action. Pairing
+  and its encrypted credential remain intact. Main-frame network/5xx and renderer-crash recovery
+  remain separate; a failed subresource does not displace a working register;
+
+  In local development, Next.js can restart when it approaches its memory threshold. A later HTTP
+  200 response does not prove the client rendered. Investigate the dev server's memory and logs
+  separately; increasing Docker RAM can reduce restart frequency on a constrained machine, but it is
+  not the Desktop recovery mechanism and must not change production settings without measurements.
 - first-run setup on **Windows, Linux and macOS** shows a quiet link under the pairing field,
   "ยังไม่มีลิงก์? …", whose target is decided by the main process, never the renderer. When this
   machine runs BMS POS+ Retail Local (macOS installation receipt, or a 1.5-second probe of the fixed

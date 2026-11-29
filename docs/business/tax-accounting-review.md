@@ -4,6 +4,12 @@ Status: **pending accounting confirmation**, 2026-10-14. No tax-point policy is 
 migration `10.60` or the document-controls UI. This is a decision record, not an accounting opinion
 or evidence that the software satisfies every tax obligation.
 
+Order-origin badges (`10.152`) do not change the settlement tax snapshot, invoice eligibility,
+receipt, credit note or refund amount. They cannot allocate a mixed bill's VAT or net sales to
+Kiosk versus staff lines; that remains unavailable without per-line financial evidence. The
+channel/source/payment distinctions and legacy unknowns are documented in
+[order-origin.md](order-origin.md). The isolated source fixture does not verify a real tax result.
+
 ## Decisions to record
 
 | Scenario | Current BMS POS+ behaviour | Accountant to confirm |

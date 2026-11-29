@@ -40,12 +40,14 @@ import { cancelOrder, cancelOrderInTx, createOrder, releaseExpiredOrders } from 
 import { getClient } from "../apps/web/lib/db.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { RESERVATION_LOST } from "../apps/web/lib/bms/restaurantPosErrors.ts";
-import { listRecentPosSales, resolvePosScan, previewRestaurantPosPricing } from "../apps/web/lib/bms/pos.ts";
+import { closePosShift, openPosShift, listRecentPosSales, resolvePosScan, previewRestaurantPosPricing, partiallyReturnPosSale, returnPosSale, voidPosSale } from "../apps/web/lib/bms/pos.ts";
 import { customerOrderDetail } from "../apps/web/lib/bms/customers.ts";
 import { setMenuTemporarilyUnavailable } from "../apps/web/lib/bms/menuAvailability.ts";
 import { acceptRestaurantQrSubmission } from "../apps/web/lib/bms/restaurantPos.ts";
 import { listRestaurantKioskTrace } from "../apps/web/lib/bms/restaurantKioskTrace.ts";
-import { issueRestaurantKiosk, listRestaurantKioskSubmissions, previewRestaurantKioskSubmission,
+import { confirmRestaurantKioskPaymentTotal, restaurantKioskPrivateStatus } from "../apps/web/lib/bms/restaurantKioskPayment.ts";
+import { getRestaurantKioskAttribution } from "../apps/web/lib/bms/restaurantKioskAttribution.ts";
+import { issueRestaurantKiosk, restaurantKioskMenu, listRestaurantKioskSubmissions, previewRestaurantKioskSubmission,
   restaurantKioskSubmissionStatus, submitRestaurantKioskOrder } from "../apps/web/lib/bms/restaurantKiosk.ts";
 import {
   addRestaurantWaitlistEntry,
@@ -2277,6 +2279,9 @@ test("recipe/cost snapshots survive rounds, split, merge, kitchen cancellation a
 });
 
 test("kiosk proposals map two takeaway requests to distinct reserved bills and reject a 20-line partial round", async () => {
+  await query(`UPDATE bms_store_profile SET vat_registered=TRUE, price_includes_vat=TRUE,
+    vat_rate=7, abbreviated_tax_invoice_approved=TRUE, tax_id='0105555555554',
+    address='FAKE kiosk tax fixture' WHERE tenant_id=$1`, [tenantId]);
   const sku = `FAKE-KIOSK-${Date.now()}`;
   const lastSku = `${sku}-LAST`;
   for (const [productSku, stockQty] of [[sku, 100], [lastSku, 1]] as const) {
@@ -2373,6 +2378,27 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
   assert.equal(firstTrace[0].lines[0].currentCheckId, firstCheck!.id);
   assert.equal(firstTrace[0].settlement, "UNPAID");
   assert.equal((await restaurantKioskSubmissionStatus(token, submissions[0].submissionId)).status, "ACCEPTED");
+  assert.equal((await restaurantKioskPrivateStatus(token, submissions[0].submissionId,
+    inputs[0].idempotencyKey)).payment.state, "COUNTER_ONLY");
+  await assert.rejects(restaurantKioskPrivateStatus(token, submissions[0].submissionId,
+    "fake-wrong-private-key"));
+  await assert.rejects(confirmRestaurantKioskPaymentTotal({ tenantId, locationId: otherLocationId,
+    checkId: firstCheck!.id, submissionId: submissions[0].submissionId, actorUserId: waiterId }));
+  await assert.rejects(confirmRestaurantKioskPaymentTotal({ tenantId: foreignTenantId, locationId,
+    checkId: firstCheck!.id, submissionId: submissions[0].submissionId, actorUserId: waiterId }));
+  const firstConfirmed = await confirmRestaurantKioskPaymentTotal({ tenantId, locationId,
+    checkId: firstCheck!.id, submissionId: submissions[0].submissionId, actorUserId: waiterId });
+  assert.equal(firstConfirmed.status, "CONFIRMED");
+  const firstPrivate = await restaurantKioskPrivateStatus(token, submissions[0].submissionId,
+    inputs[0].idempotencyKey);
+  assert.equal(firstPrivate.payment.state, "READY");
+  assert.equal(firstPrivate.payment.state === "READY" ? firstPrivate.payment.amountDue : null,
+    firstConfirmed.amountDue);
+  assert.equal((await confirmRestaurantKioskPaymentTotal({ tenantId, locationId,
+    checkId: secondCheck!.id, submissionId: submissions[1].submissionId, actorUserId: waiterId })).status,
+  "CONFIRMED");
+  assert.equal((await restaurantKioskPrivateStatus(token, submissions[1].submissionId,
+    inputs[1].idempotencyKey)).payment.state, "READY");
   assert.equal((await query<{ n: string }>(
     `SELECT COUNT(*)::text AS n FROM bms_restaurant_kitchen_tickets
       WHERE tenant_id = $1 AND check_id = ANY($2::uuid[])`,
@@ -2417,6 +2443,11 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
   assert.equal(laterTrace[0].lines[0].checkItemId, firstTrace[0].lines[0].checkItemId);
   assert.equal(laterTrace[0].lines[0].currentOrderId, afterRound[0].orderId);
   assert.equal(laterTrace[0].settlement, "UNPAID");
+  assert.equal((await restaurantKioskPrivateStatus(token, submissions[0].submissionId,
+    inputs[0].idempotencyKey)).payment.state, "COUNTER_ONLY");
+  await assert.rejects(confirmRestaurantKioskPaymentTotal({ tenantId, locationId,
+    checkId: firstCheck!.id, submissionId: submissions[0].submissionId, actorUserId: waiterId }),
+  "a staff-added round must not be re-confirmed as a single-source kiosk bill");
 
   const table = await makeSplitTable(`T-KIOSK-${Date.now()}`);
   const dineIn = await openRestaurantCheck({ tenantId, locationId, deviceId: device,
@@ -2425,7 +2456,7 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
     idempotencyKey: `fake-kiosk-dine-${Date.now()}`,
     items: [{ sku, size: "BASE", packQty: 1 }, { sku, size: "BASE", packQty: 1 }] });
   const dineQuote = await previewRestaurantKioskSubmission({ tenantId, locationId,
-    submissionId: dineRequest.submissionId });
+    submissionId: dineRequest.submissionId, checkId: dineIn!.id });
   const acceptedDine = await acceptRestaurantKioskSubmission({ tenantId, locationId,
     deviceId: device, shiftId: shift, actorUserId: waiterId,
     submissionId: dineRequest.submissionId, checkId: dineIn!.id,
@@ -2461,6 +2492,212 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
     dineRequest.submissionId.slice(0, 8)))[0];
   assert.equal(fullyPaidTrace.settlement, "PAID");
   assert.notEqual(fullyPaidTrace.lines[0].currentOrderId, fullyPaidTrace.lines[1].currentOrderId);
+
+  const firstDue = (await getRestaurantCheck(tenantId, firstCheck!.id))!.amountDue;
+  const secondDue = (await getRestaurantCheck(tenantId, secondCheck!.id))!.amountDue;
+  assert.equal((await settleRestaurantCheck({ tenantId, locationId, deviceId: device,
+    shiftId: shift, checkId: firstCheck!.id, actorUserId: waiterId,
+    payments: [{ method: "CASH", amount: firstDue }] })).status, "SOLD");
+  assert.equal((await settleRestaurantCheck({ tenantId, locationId, deviceId: device,
+    shiftId: shift, checkId: secondCheck!.id, actorUserId: waiterId,
+    payments: [{ method: "CASH", amount: secondDue }] })).status, "SOLD");
+  assert.equal((await restaurantKioskPrivateStatus(token, submissions[1].submissionId,
+    inputs[1].idempotencyKey)).payment.state, "PAID");
+  const reportDay = new Date();
+  const day = (offset: number) => new Date(reportDay.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+  const attribution = await getRestaurantKioskAttribution({ tenantId, actorId: waiterId,
+    locationId, from: day(-2), to: day(2) });
+  assert.equal(attribution.requestCount, 4);
+  assert.equal(attribution.acceptedRequestCount, 3);
+  assert.equal(attribution.pendingRequestCount, 1);
+  assert.equal(attribution.linkedRequestCount, 3);
+  assert.equal(attribution.linkedLineCount, 4);
+  assert.equal(attribution.acceptedPiecesWithEvidence, 5);
+  assert.equal(attribution.kioskOnlyBillCount, 3);
+  const originFunctionInstalled = (await query<{ present: boolean }>(
+    "SELECT to_regprocedure('public.bms_order_origin_kind(uuid,uuid)') IS NOT NULL AS present"
+  )).rows[0]?.present;
+  assert.equal(attribution.mixedBillCount, originFunctionInstalled ? 1 : null);
+  assert.equal(attribution.paidKioskPiecesBeforeReturns, 5);
+  assert.equal(attribution.revenue, null);
+
+  const paidOrders = await query<{ id: string; channel: string; vat_amount: string }>(
+    `SELECT o.id, o.channel, o.vat_amount::text FROM bms_orders o
+      WHERE o.tenant_id=$1 AND o.restaurant_check_id=ANY($2::uuid[])
+        AND o.status IN ('PAID','PACKING','SHIPPED','COMPLETED')`,
+    [tenantId, [firstCheck!.id, secondCheck!.id, dineIn!.id, split.target!.id]]);
+  assert.equal(paidOrders.rowCount, 4);
+  assert.ok(paidOrders.rows.every((row) => row.channel === "pos" && Number(row.vat_amount) > 0));
+  const taxDocs = await query<{ order_id: string; doc_type: string }>(
+    `SELECT order_id,doc_type FROM bms_tax_documents
+      WHERE tenant_id=$1 AND order_id=ANY($2::uuid[]) AND cancelled_at IS NULL`,
+    [tenantId, paidOrders.rows.map((row) => row.id)]);
+  assert.equal(taxDocs.rowCount, 4);
+  assert.ok(taxDocs.rows.every((row) => row.doc_type === "ABBREVIATED"));
+
+  const firstOrderId = paidOrders.rows.find((row) => row.id === afterRound[0].orderId)!.id;
+  const firstKioskLine = (await query<{ id: number }>(
+    `SELECT id FROM bms_order_items WHERE tenant_id=$1 AND order_id=$2
+      AND restaurant_check_item_id=$3`,
+    [tenantId, firstOrderId, lineLinks.rows.find((row) => row.submission_id === submissions[0].submissionId)!.check_item_id])).rows[0];
+  const partialInput = { tenantId, deviceId: device, shiftId: shift, orderId: firstOrderId,
+    actorUserId: waiterId, approvedByUserId: cashierId,
+    idempotencyKey: `fake-kiosk-return-${Date.now()}`,
+    lines: [{ orderItemId: Number(firstKioskLine.id), packQty: 1 }] };
+  const partial = await partiallyReturnPosSale(partialInput);
+  assert.equal(partial.status, "PARTIAL_RETURNED", JSON.stringify(partial));
+  assert.equal((await partiallyReturnPosSale(partialInput)).replayed, true);
+  const returned = await returnPosSale({ tenantId, deviceId: device, shiftId: shift,
+    orderId: orderByCheck.get(secondCheck!.id)!,
+    actorUserId: waiterId, approvedByUserId: cashierId,
+    idempotencyKey: `fake-kiosk-full-return-${Date.now()}` });
+  assert.equal(returned.status, "RETURNED", JSON.stringify(returned));
+  assert.ok(partial.status === "PARTIAL_RETURNED" && partial.creditNoteNo);
+  assert.ok(returned.status === "RETURNED" && returned.creditNoteNo);
+  const creditNotes = await query<{ order_id: string; references_document_id: string | null;
+    grand_total: string; vat_amount: string }>(
+    `SELECT order_id,references_document_id,grand_total::text,vat_amount::text
+       FROM bms_tax_documents WHERE tenant_id=$1 AND doc_type='CREDIT_NOTE'
+         AND order_id=ANY($2::uuid[]) AND cancelled_at IS NULL`,
+    [tenantId, [firstOrderId, orderByCheck.get(secondCheck!.id)!]]);
+  assert.equal(creditNotes.rowCount, 2);
+  assert.ok(creditNotes.rows.every((row) => row.references_document_id
+    && Number(row.grand_total) > 0 && Number(row.vat_amount) > 0));
+  const afterReturns = await getRestaurantKioskAttribution({ tenantId, actorId: waiterId,
+    locationId, from: day(-2), to: day(2) });
+  assert.equal(afterReturns.paidRestaurantBillCount, attribution.paidRestaurantBillCount);
+  assert.equal(afterReturns.kioskLinkedReturnEventCount, 2);
+  assert.equal(afterReturns.kioskLinkedReturnedPieces, 3);
+  assert.equal(afterReturns.fullyReturnedPaidBillCount, 1);
+  assert.equal(afterReturns.revenue, null);
+  const voidOrderId = fullyPaidTrace.lines[0].currentOrderId!;
+  const voided = await voidPosSale({ tenantId, deviceId: device, shiftId: shift,
+    orderId: voidOrderId, actorUserId: waiterId, approvedByUserId: cashierId,
+    reason: "FAKE duplicate kiosk fixture", idempotencyKey: `fake-kiosk-void-${Date.now()}` });
+  assert.equal(voided.status, "VOIDED", JSON.stringify(voided));
+  const afterVoid = await getRestaurantKioskAttribution({ tenantId, actorId: waiterId,
+    locationId, from: day(-2), to: day(2) });
+  assert.equal(afterVoid.paidRestaurantBillCount, attribution.paidRestaurantBillCount);
+  assert.equal(afterVoid.voidedPaidBillCount, 1);
+  assert.equal(afterVoid.kioskLinkedVoidEventCount, 1);
+  assert.equal(afterVoid.revenue, null);
+  const voidedDoc = await query<{ cancelled_at: Date | null }>(
+    `SELECT cancelled_at FROM bms_tax_documents
+      WHERE tenant_id=$1 AND order_id=$2 AND doc_type='ABBREVIATED'`, [tenantId, voidOrderId]);
+  assert.equal(voidedDoc.rowCount, 1);
+  assert.ok(voidedDoc.rows[0].cancelled_at);
+});
+
+test("kiosk shift handoff follows every open POS shift without changing its URL or pending proposals", async () => {
+  const tag = Date.now();
+  const branch = (await query<{ id: string }>(
+    `INSERT INTO bms_locations (tenant_id, code, name, branch_code, is_head_office)
+     VALUES ($1,$2,$2,$3,FALSE) RETURNING id`, [tenantId, `KSH-${tag}`, String(tag).slice(-5)]
+  )).rows[0].id;
+  const sku = `FAKE-KSH-${tag}`;
+  await query(`INSERT INTO bms_products (tenant_id, sku, name, price, active, vat_category)
+    VALUES ($1,$2,$2,50,TRUE,'V')`, [tenantId, sku]);
+  await query(`INSERT INTO bms_inventory
+    (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
+    VALUES ($1,$2,$3,'BASE',100,0)`, [tenantId, branch, sku]);
+  await declareSalesSurfaces(sku, ALL_SURFACES);
+  const devices = [];
+  for (const n of [1, 2]) {
+    const device = (await query<{ id: string }>(
+      `INSERT INTO bms_pos_devices (tenant_id, location_id, code, name)
+       VALUES ($1,$2,$3,$3) RETURNING id`, [tenantId, branch, `KSH-${tag}-${n}`]
+    )).rows[0].id;
+    devices.push(device);
+  }
+  const first = await openPosShift({ tenantId, deviceId: devices[0], openedBy: waiterId });
+  const second = await openPosShift({ tenantId, deviceId: devices[1], openedBy: waiterId });
+  assert.equal(first.status, "OPENED");
+  assert.equal(second.status, "OPENED");
+  if (first.status !== "OPENED" || second.status !== "OPENED") return;
+  const issued = await issueRestaurantKiosk({ tenantId, locationId: branch, actorUserId: waiterId });
+  const token = issued.token!;
+  const input = (key: string) => ({ token, serviceMode: "TAKEAWAY" as const,
+    idempotencyKey: `ksh-${tag}-${key}`, items: [{ sku, size: "BASE", packQty: 1 }] });
+  assert.equal((await restaurantKioskMenu(token)).readiness, "READY");
+  const pending = await submitRestaurantKioskOrder(input("pending"));
+  assert.equal((await closePosShift({ tenantId, shiftId: first.shift.id, closedBy: waiterId, countedCash: 0 })).status, "CLOSED");
+  assert.equal((await restaurantKioskMenu(token)).readiness, "READY");
+  await submitRestaurantKioskOrder(input("other-open"));
+  assert.equal((await closePosShift({ tenantId, shiftId: second.shift.id, closedBy: waiterId, countedCash: 0 })).status, "CLOSED");
+  assert.equal((await restaurantKioskMenu(token)).readiness, "PAUSED");
+  await assert.rejects(submitRestaurantKioskOrder(input("paused")),
+    (error: unknown) => (error as { code?: string }).code === "KIOSK_PAUSED");
+  assert.equal((await restaurantKioskSubmissionStatus(token, pending.submissionId)).status, "PENDING");
+  const reopened = await openPosShift({ tenantId, deviceId: devices[1], openedBy: waiterId });
+  assert.equal(reopened.status, "OPENED");
+  assert.equal((await restaurantKioskMenu(token)).readiness, "READY");
+  await submitRestaurantKioskOrder(input("reopened"));
+  const stillSame = await query<{ token_hash: string }>(
+    `SELECT token_hash FROM bms_restaurant_kiosks WHERE tenant_id=$1 AND location_id=$2 AND active`,
+    [tenantId, branch]);
+  assert.equal(stillSame.rowCount, 1);
+  assert.equal((await listRestaurantKioskSubmissions(tenantId, branch, pending.submissionId.slice(0, 8)))[0].status, "PENDING");
+  if (reopened.status !== "OPENED") return;
+  const raceKey = `ksh-${tag}-race`;
+  const raced = await Promise.allSettled([
+    submitRestaurantKioskOrder(input("race")),
+    closePosShift({ tenantId, shiftId: reopened.shift.id, closedBy: waiterId, countedCash: 0 }),
+  ]);
+  assert.equal(raced[1].status, "fulfilled");
+  if (raced[1].status === "fulfilled") assert.equal(raced[1].value.status, "CLOSED");
+  if (raced[0].status === "rejected") {
+    assert.equal((raced[0].reason as { code?: string }).code, "KIOSK_PAUSED");
+  } else {
+    assert.equal(raced[0].value.status, "PENDING");
+  }
+  assert.equal((await restaurantKioskMenu(token)).readiness, "PAUSED");
+  const raceRows = await query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM bms_restaurant_kiosk_submissions
+      WHERE tenant_id=$1 AND location_id=$2 AND idempotency_key=$3`,
+    [tenantId, branch, raceKey]);
+  assert.equal(Number(raceRows.rows[0].n), raced[0].status === "fulfilled" ? 1 : 0);
+
+  const openingKey = `ksh-${tag}-opening-race`;
+  const opening = await Promise.allSettled([
+    submitRestaurantKioskOrder(input("opening-race")),
+    openPosShift({ tenantId, deviceId: devices[0], openedBy: waiterId }),
+  ]);
+  assert.equal(opening[1].status, "fulfilled");
+  if (opening[1].status === "fulfilled") assert.equal(opening[1].value.status, "OPENED");
+  if (opening[0].status === "rejected") {
+    assert.equal((opening[0].reason as { code?: string }).code, "KIOSK_PAUSED");
+  } else assert.equal(opening[0].value.status, "PENDING");
+  assert.equal((await restaurantKioskMenu(token)).readiness, "READY");
+  const openingRows = await query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM bms_restaurant_kiosk_submissions
+      WHERE tenant_id=$1 AND location_id=$2 AND idempotency_key=$3`,
+    [tenantId, branch, openingKey]);
+  assert.equal(Number(openingRows.rows[0].n), opening[0].status === "fulfilled" ? 1 : 0);
+
+  const rotatingKey = `ksh-${tag}-rotation-race`;
+  const rotating = await Promise.allSettled([
+    submitRestaurantKioskOrder(input("rotation-race")),
+    issueRestaurantKiosk({ tenantId, locationId: branch, actorUserId: waiterId, rotate: true }),
+  ]);
+  assert.equal(rotating[1].status, "fulfilled");
+  if (rotating[1].status === "fulfilled") {
+    const newToken = rotating[1].value.token!;
+    assert.notEqual(newToken, token);
+    assert.equal((await restaurantKioskMenu(newToken)).readiness, "READY");
+  }
+  if (rotating[0].status === "rejected") {
+    assert.equal((rotating[0].reason as { code?: string }).code, "KIOSK_UNAVAILABLE");
+  } else {
+    assert.equal((await query<{ status: string }>(
+      `SELECT status FROM bms_restaurant_kiosk_submissions
+        WHERE tenant_id=$1 AND location_id=$2 AND idempotency_key=$3`,
+      [tenantId, branch, rotatingKey])).rows[0].status, "EXPIRED");
+  }
+  const rotatingRows = await query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM bms_restaurant_kiosk_submissions
+      WHERE tenant_id=$1 AND location_id=$2 AND idempotency_key=$3`,
+    [tenantId, branch, rotatingKey]);
+  assert.equal(Number(rotatingRows.rows[0].n), rotating[0].status === "fulfilled" ? 1 : 0);
 });
 
 test("teardown: drop the throwaway tenant and everything under it", async () => {
@@ -2491,11 +2728,18 @@ test("teardown: drop the throwaway tenant and everything under it", async () => 
     "bms_restaurant_kitchen_tickets",
     // checks ต้องไปหลัง orders เพราะ bms_orders.restaurant_check_id เป็น FK ปกติ (NO ACTION)
     "bms_kitchen_station_slas", "bms_kitchen_tickets",
+    "bms_pos_refund_allocations",
+    "bms_pos_return_item_lots",
+    "bms_pos_return_items",
+    "bms_pos_return_open_items",
+    "bms_pos_returns",
     "bms_payments",
     "bms_loyalty_ledger",
     "bms_order_items",
     "bms_restaurant_check_items", // 10.61 order lines reference check-item identity
     "bms_order_discounts",
+    "bms_tax_document_actions",
+    "bms_etax_submissions",
     "bms_tax_documents",
     "bms_pos_cash_movements",
     "bms_orders",

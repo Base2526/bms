@@ -37,6 +37,21 @@ test('desktop journal persists safe offline evidence, scopes upload, and preserv
     assert.ok((await readFile(filePath, 'utf8')).includes('event_too_old'));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+test('UI readiness timeout writes a safe diagnostic without a token or cashier data', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bms-pos-ui-diagnostic-'));
+  const filePath = path.join(dir, 'journal.json');
+  try {
+    const journal = createConnectionJournal({ filePath, platform: 'darwin', appVersion: '0.2.14' });
+    const event = await journal.append({ action: 'desktop.renderer.not_ready', code: 'POS_UI_NOT_READY',
+      route: '/pos/restaurant', targetKey: keyA, serverResponded: true,
+      token: 'pos_SECRET', cashierPin: '1234', customerName: 'Private Customer' });
+    assert.ok(event);
+    const disk = await readFile(filePath, 'utf8');
+    assert.ok(disk.includes('POS_UI_NOT_READY'));
+    assert.ok(disk.includes('/pos/restaurant'));
+    for (const secret of ['pos_SECRET', '1234', 'Private Customer']) assert.ok(!disk.includes(secret));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
 
 test('invalid server acknowledgement cannot erase a pending event; export remains available', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'bms-pos-diagnostic-'));

@@ -1,6 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer } from "../src/window-policy.mjs";
+import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, staffWindowSize } from "../src/window-policy.mjs";
+
+test("staff windows open smaller than the screen and keep a resized window", () => {
+  assert.deepEqual(staffWindowSize({ width: 1280, height: 800 }), { width: 960, height: 640 });
+  assert.deepEqual(staffWindowSize({ width: 900, height: 650 }), { width: 720, height: 520 });
+  assert.deepEqual(staffWindowSize({ width: 1280, height: 800 }, { width: 900, height: 650 }),
+    { width: 900, height: 650 });
+  assert.deepEqual(staffWindowSize({ width: 800, height: 600 }, { width: 1200, height: 800 }),
+    { width: 800, height: 600 });
+});
+
+test("maintenance shortcut recognizes the physical K key on macOS", () => {
+  const macOptionK = { type: "keyDown", key: "˚", code: "KeyK", control: true, alt: true };
+  assert.equal(isMaintenanceShortcut(macOptionK), true);
+  assert.equal(isMaintenanceShortcut({ ...macOptionK, type: "keyUp" }), false);
+  assert.equal(isMaintenanceShortcut({ ...macOptionK, control: false }), false);
+  assert.equal(isMaintenanceShortcut({ ...macOptionK, code: "KeyJ" }), false);
+  assert.equal(isMaintenanceShortcut({ ...macOptionK, key: "k", code: "" }), true);
+});
 
 test("customer renderer has no staff preload, IPC or persistent partition", () => {
   const staff = staffWebPreferences("/bundled/preload.cjs");

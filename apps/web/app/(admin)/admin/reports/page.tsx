@@ -17,6 +17,7 @@ import OperatingCostReport from "./OperatingCostReport";
 import CostAllocationReport from "./CostAllocationReport";
 import RestaurantActualCosts from "./RestaurantActualCosts";
 import NetProfitReport from "./NetProfitReport";
+import KioskAttributionCard from "./KioskAttributionCard";
 
 const { RangePicker } = DatePicker;
 
@@ -254,6 +255,7 @@ export default function Page() {
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => rangeFromUrl(searchParams) ?? [dayjs().subtract(29, "day"), dayjs()]);
   const fromDashboard = searchParams?.get("source") === "dashboard-kpi";
   const [locationId, setLocationId] = useState<string | undefined>();
+  const [kioskRefresh, setKioskRefresh] = useState(0);
   useEffect(() => {
     const next = rangeFromUrl(searchParams);
     if (next) setRange(next);
@@ -340,7 +342,7 @@ export default function Page() {
             { label: t("admin_reports.preset_this_month"), value: [dayjs().startOf("month"), dayjs()] },
           ]}
         />
-        <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_reports.refresh")}</Button>
+        <Button icon={<ReloadOutlined />} onClick={() => { void refetch(); setKioskRefresh((value) => value + 1); }} loading={loading}>{t("admin_reports.refresh")}</Button>
       </AdminPageHeader>
 
       <Alert
@@ -446,6 +448,7 @@ export default function Page() {
           </Card>
         </Col>
       </Row>
+      {reportProfile?.archetype === "restaurant" && <KioskAttributionCard from={from} to={to} locationId={locationId} refreshToken={kioskRefresh} />}
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} md={10}>
