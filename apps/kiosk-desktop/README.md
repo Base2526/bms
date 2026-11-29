@@ -5,20 +5,123 @@ not Desktop POS and cannot accept proposals, settle checks or print receipts.
 
 ## Provisioning
 
-1. Manager: at `/admin/restaurant-floor`, select the branch, register one
-   active kiosk device, copy the one-time device credential and set a 6–8 digit
+1. Manager: at `/admin/restaurant-floor`, select the branch, register a
+   kiosk device for each screen, copy each one-time device credential and set its 6–8 digit
    maintenance PIN. Cashier PINs remain at `/admin/pos-devices`.
 2. Cashier on a paired POS with an open shift and `restaurant.floor.manage`:
    issue the public customer URL in `/pos/restaurant` → Kiosk.
 3. IT on the touch machine: install **BMS Kiosk**, enter the public URL and
-   dedicated device credential. The app checks the active URL and device belong
-   to the same branch before opening the customer renderer. The credential is
-   encrypted using Electron `safeStorage` in the app's own `userData` directory.
-4. Open local settings with `Ctrl+Alt+K` at the machine, enter the maintenance
-   PIN, then change the URL. The PIN prompt and local settings lock after two
-   minutes. Leaving settings starts a fresh customer session so the previous
-   cart and status cannot return. A recovery screen offers staff settings
-   through the same PIN.
+   dedicated device credential. On Mac, **Staff window mode** is selected by
+   default. Uncheck it only for a locked customer screen, or keep it for a staff-supervised Mac with
+   native red/yellow/green controls. This is a one-time choice that the app
+   remembers on this device. Window mode allows access to the Mac desktop and
+   must not be described as a locked customer kiosk. The app checks the active
+   URL and device belong to the same branch before opening the customer
+   renderer. The credential and display choice are encrypted using Electron
+   `safeStorage` in the app's own `userData` directory. Existing installations
+   without a saved choice open in staff window mode from pilot.10 onward. A device
+   that explicitly saved **CUSTOMER_LOCKED** remains locked. Staff window mode
+   exposes the Mac desktop without a maintenance PIN; use locked mode for an
+   unattended customer-facing machine.
+4. In staff window mode, click the app window to make **BMS Kiosk** the active
+   macOS app, then open its menu **BMS Kiosk →
+   เปลี่ยน URL / ตั้งค่าเครื่อง…**. The window toolbar has no settings
+   button. The customer page uses the standard Mac title bar in a window and
+   fills the native fullscreen Space without a second toolbar. In locked
+   fullscreen mode, use the staff control at the top right.
+   The native app menu also works if that control is hidden by a fullscreen
+   Space, the customer page shows an error, or the network is down.
+   `Control+Option+K` is a shortcut for the same action (`Ctrl+Alt+K`
+   on Windows). Confirm that any unfinished cart
+   on this screen will be cleared, then enter this device's maintenance PIN.
+   This PIN changes device settings only; POS employees use their own cashier
+   PINs. The menu locks on exit or after two minutes. It offers **Return to
+   customer screen**, **Open resizable window** (Mac), and **Change URL / device
+   settings**. **Minimize temporarily** appears only in locked fullscreen mode;
+   staff window mode uses the native yellow button or `Command+M`. The window opens smaller than the Mac desktop,
+   has a standard title bar and can be resized by dragging an edge. The green
+   macOS button enters native fullscreen; click it again or press `Control+Command+F`
+   to return to the resizable window. This fullscreen is still staff window mode:
+   macOS can reach the Desktop, so it is not the locked customer mode. The
+   PIN-gated menu switches to locked customer fullscreen. The choice remains after the app restarts. Switching modes clears
+   the previous customer's cart and rechecks the device and URL. In window
+   mode, the native yellow title-bar button or `Command+M` minimizes directly;
+   no second PIN is needed. Minimize clears that screen's cart. Clicking the
+   Dock icon checks the device and URL again before a fresh customer page
+   appears. Use window mode only while staff supervise the Mac desktop.
+   A recovery screen also offers staff settings through the same PIN. A network
+   outage does not bypass PIN verification: the menu opens, but changing mode
+   must wait until the device can be checked by the server again.
+   From pilot.11, the setup and recovery screens also use a normal Mac window
+   with native red/yellow/green controls when staff window mode is selected.
+   A corrupt saved config stays locked until staff repair it; an explicit
+   **CUSTOMER_LOCKED** choice never turns into a desktop-accessible window.
+5. In staff window mode, press the native yellow button or `Command+M` once
+   to minimize. This immediately discards that screen's customer renderer and
+   cart. Click the Dock icon to reopen; server checks finish before a fresh
+   customer page appears, with the previous window size. In locked fullscreen
+   mode, use the PIN-gated **Minimize temporarily** action and confirm the
+   cart warning. Only this app window is minimized. The branch URL, other
+   kiosks, device credential/PIN and already submitted requests are untouched.
+   Click BMS Kiosk in the Dock to return. The app checks the device, PIN
+   revision and branch URL with the server before it creates a fresh customer
+   session. If verification fails, it shows recovery instead of an old cart.
+   If macOS policy prevents minimizing, the app shows a safe error screen.
+
+**Mac black-screen recovery:** An older pilot build can leave a blank native
+fullscreen Space after leaving the customer screen. Press `Command+Tab` to
+switch apps; if the Space stays black, press `Command+Option+Escape`, select
+**BMS Kiosk**, and choose **Force Quit**. Start the updated app again. Force
+Quit does not rotate the branch URL or device credential and does not cancel
+requests already submitted to the POS. The updated Mac shell keeps the staff
+screen in a normal window above the customer Space, clears the old customer
+page, and leaves native fullscreen before closing that window. In staff window
+mode, setup and recovery also show native window controls. Install the
+new package manually after quitting the old app; packaging never replaces the
+installed copy.
+
+On a small screen, the same staff button and menu remain available. The native
+staff button is not part of `/kiosk/[token]` in a regular browser. Wrong PINs
+still count toward the existing rate limit and PIN lock; opening this menu or
+minimizing does not rotate the branch URL or expire pending requests.
+
+### วิธีใช้บน Mac (ภาษาไทย)
+
+ในโหมดหน้าต่างพนักงาน คลิกหน้าต่างแอปให้เมนูด้านบนเปลี่ยนจาก Finder เป็น **BMS Kiosk**
+แล้วเปิดเมนู macOS **BMS Kiosk → เปลี่ยน URL / ตั้งค่าเครื่อง…**
+แถบหน้าต่างไม่มีปุ่มตั้งค่าซ้ำ เมื่อกดปุ่มสีเขียวเข้า fullscreen จอลูกค้าจะใช้พื้นที่เต็ม
+โดยไม่มีแถบชื่อซ้อนหรือช่องว่างด้านบน ส่วนโหมดจอลูกค้าล็อกยังมีปุ่มมุมขวาบน
+หากปุ่มไม่ขึ้นให้ใช้เมนู macOS เดียวกัน หรือกด
+`Control+Option+K` เมนูนี้เปิดได้แม้หน้าเว็บแสดงข้อผิดพลาดหรือเครือข่ายขัดข้อง
+แต่ต้องต่อ server ได้ก่อนจึงจะตรวจ PIN และเปลี่ยนโหมดได้ ยืนยันการล้างตะกร้า
+ที่ค้างบนจอนี้ แล้วกรอก
+PIN ดูแลจอ (ไม่ใช่ PIN พนักงาน POS) จากเมนูเลือก **เปลี่ยน URL / ตั้งค่าเครื่อง** เพื่อไปยังช่อง URL, **กลับหน้าลูกค้า** หรือ
+**ย่อแอปชั่วคราว** เฉพาะโหมดจอลูกค้าล็อก; โหมดหน้าต่างใช้ปุ่มสีเหลืองหรือ
+`Command+M` จึงไม่แสดงปุ่มย่อซ้ำในเมนู การย่อในโหมดล็อกมีหน้าต่างยืนยันอีกครั้ง กดไอคอน BMS Kiosk
+ใน Dock เพื่อกลับมา แอปจะตรวจเครื่อง, PIN revision และ URL กับ server
+ก่อนเปิดจอลูกค้าใหม่ การย่อไม่ปิด URL สาขา ไม่กระทบจออื่นหรือคำขอที่ส่งแล้ว
+หากระบบเครื่องไม่อนุญาตให้ย่อ จอจะแสดงเหตุขัดข้องในสถานะปลอดภัย
+ถ้าแอปรุ่นเก่าค้างเป็นจอดำ ให้กด `Command+Tab` เพื่อสลับแอป หรือกด
+`Command+Option+Escape` → เลือก **BMS Kiosk** → **บังคับปิด** แล้วเปิด
+แอปรุ่นใหม่ การบังคับปิดไม่หมุน URL หรือรหัสจับคู่ และไม่ลบคำขอที่ส่งถึง POS แล้ว
+ถ้าต้องการ **ปรับขนาดหน้าต่าง** ให้เลือก **เปิดเป็นหน้าต่าง (ปรับขนาดได้)**
+ในเมนูหลังกรอก PIN แล้วลากขอบหน้าต่างเพื่อย่อหรือขยาย กด ตั้งค่าเครื่อง
+และกรอก PIN อีกครั้งเพื่อเลือก **กลับไปเต็มจอ** การสลับโหมดเริ่มตะกร้าใหม่
+แต่ไม่หมุน URL หรือรหัสจับคู่
+ตอนจับคู่เครื่องใหม่บน Mac ระบบเลือกโหมดหน้าต่างไว้เป็นค่าเริ่มต้น
+เครื่องจะจำโหมดที่เลือกหลังปิดและเปิดแอปอีกครั้ง เครื่องเดิมที่ยังไม่เคยบันทึก
+โหมดจะเปิดเป็นหน้าต่างทั่วไปตั้งแต่ pilot.10 โดยอัตโนมัติ ส่วนเครื่องที่บันทึก
+โหมดจอลูกค้าล็อกไว้ชัดเจนจะยังล็อกเหมือนเดิม โหมดหน้าต่างเข้าถึง Desktop ได้
+โดยไม่ใช้ PIN ดูแลจอ จึงควรเลือกโหมดล็อกสำหรับจอที่ลูกค้าใช้โดยไม่มีพนักงานดูแล
+เมื่ออยู่ในโหมดหน้าต่าง แอปเริ่มด้วยขนาดเล็กกว่าพื้นที่จอ ลากขอบปรับขนาดได้
+ปุ่มสีเขียวของ macOS เปิดเต็มจอแบบระบบ กดซ้ำหรือกด `Control+Command+F` เพื่อกลับเป็นหน้าต่าง
+เต็มจอแบบนี้ยังเข้าถึง Desktop ได้ ไม่ใช่โหมดจอลูกค้าล็อก; ถ้าจะล็อกจอต้องใช้เมนูหลัง PIN
+ปุ่มสีเหลืองมุมซ้ายบนหรือ `Command+M` ใช้ย่อได้เลย แม้อยู่เต็มจอ `Command+M` จะออกจากเต็มจอก่อนย่อ
+ไม่ต้องกรอก PIN ซ้ำ การย่อจะล้างตะกร้าบนจอนี้; กดไอคอนใน Dock เพื่อกลับมา
+แอปจะตรวจเครื่องและ URL ก่อนเปิดจอลูกค้าใหม่ ใช้โหมดนี้เมื่อพนักงานดูแลเครื่อง
+เพราะสามารถเข้าถึง Desktop ของ Mac ได้
+ตั้งแต่ pilot.11 หน้าจอตั้งค่าและหน้ากู้คืนของโหมดหน้าต่างก็มีปุ่มแดง–เหลือง–เขียว
+ด้วย หากไฟล์ตั้งค่าเสีย แอปจะคงโหมดปลอดภัยไว้จนพนักงานแก้ไข
 
 The guest renderer has no preload, IPC bridge, POS session or cashier PIN. It
 allows only the exact bound URL. The app verifies the shop and branch before a
@@ -31,11 +134,21 @@ checks the device credential, current PIN revision and branch URL again when
 binding a screen, including after a PIN or credential change.
 Native load callbacks are bound to their own window: a page that finishes
 loading late cannot hide a PIN/recovery screen or revive an earlier guest.
+The native customer window checks the document response status and visible page
+content before showing it. A non-2xx document or an empty page opens a local
+recovery screen rather than a blank customer window. Recovery never displays the
+branch URL or credential; changing device settings still requires the maintenance
+PIN. The bundled staff screen also has a static local fallback if its renderer
+cannot show any content. The fixture-only `test/native-gui-probe.mjs` covers
+normal, empty-200 and HTTP-500 native page loads.
 The screen distinguishes wrong branch, URL rotation, PIN change or missing PIN,
 request throttling (429), unavailable shared rate limiting (503), network
 timeout, server error, secure-storage failure and renderer crash. A 429 is not
 a PIN lock; staff should wait and retry, while a locked PIN requires the
 manager's back-office action or the lock interval to expire.
+Device and URL checks use Electron's network stack and the operating system's
+trusted certificate authorities. A local development certificate must be
+trusted by the OS; the app never disables HTTPS certificate verification.
 Catalog images may come from external URLs. The Web kiosk sets `no-referrer` and
 the native guest session removes `Referer` on external requests so its public
 URL token is not sent to an image host; broken images use the Web fallback.
@@ -97,6 +210,15 @@ npm run test:smoke
 npm run test:integration
 npm run pack:win
 ```
+
+On macOS, run the same checks and replace `pack:win` with `npm run pack:mac`.
+This creates unsigned Intel (`x64`) and Apple Silicon (`arm64`) DMGs in
+`apps/kiosk-desktop/dist/`. They are for local testing; macOS distribution
+requires Developer ID signing, notarization, and checks on the target Mac.
+The Windows pilot setup and release flow below does not publish these DMGs.
+The packaged app accepts exact kiosk URLs from `https://bms.jachoei.com` and
+`https://jachoei.com`; the device credential and URL must be issued by the same
+server and branch. Other origins and non-kiosk paths remain blocked.
 
 `test:smoke` is a local Electron renderer fixture. `test:integration` runs the
 real native main against a local FAKE HTTP server in a temporary OS data

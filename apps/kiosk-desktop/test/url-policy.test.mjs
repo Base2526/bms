@@ -6,10 +6,14 @@ const publicToken = "A".repeat(43);
 const credential = `bmsk_${"B".repeat(43)}`;
 test("accepts only exact authorized kiosk URLs and device credentials", () => {
   assert.equal(parseKioskUrl(`https://bms.jachoei.com/kiosk/${publicToken}`)?.publicToken, publicToken);
+  assert.equal(parseKioskUrl(`https://jachoei.com/kiosk/${publicToken}`)?.publicToken, publicToken);
   assert.equal(validDeviceCredential(credential), true);
   for (const value of [
     `http://bms.jachoei.com/kiosk/${publicToken}`,
     `https://evil.test/kiosk/${publicToken}`,
+    `http://jachoei.com/kiosk/${publicToken}`,
+    `https://jachoei.com.evil.test/kiosk/${publicToken}`,
+    `https://jachoei.com/kiosk/${publicToken}?redirect=x`,
     `https://bms.jachoei.com/kiosk/${publicToken}?redirect=x`,
     `https://bms.jachoei.com/kiosk/${publicToken}/more`,
     `https://user:pass@bms.jachoei.com/kiosk/${publicToken}`,

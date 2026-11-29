@@ -1,27 +1,37 @@
-import { app, BrowserWindow, ipcMain, safeStorage, session } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, net, safeStorage, screen, session, WebContentsView } from "electron";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { createKioskConfigStore, KioskConfigRestoreError } from "./config-store.mjs";
+import { createKioskConfigStore, KioskConfigRestoreError, LOCKED_MODE, STAFF_WINDOW_MODE, displayModeForDevice } from "./config-store.mjs";
 import { createKioskDeviceApi } from "./device-api.mjs";
-import { CLOUD_ORIGIN, parseKioskUrl, validDeviceCredential, maskedKioskUrl } from "./url-policy.mjs";
-import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer } from "./window-policy.mjs";
+import { CLOUD_ORIGINS, parseKioskUrl, validDeviceCredential, maskedKioskUrl } from "./url-policy.mjs";
+import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, staffWindowSize } from "./window-policy.mjs";
 import { configureKioskAutostart } from "./launch-at-login.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixtureOrigin = !app.isPackaged && /^http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{2,5}$/.test(
   process.env.BMS_KIOSK_TEST_ORIGIN || "") ? process.env.BMS_KIOSK_TEST_ORIGIN : null;
-const allowedOrigins = app.isPackaged ? [CLOUD_ORIGIN]
-  : [CLOUD_ORIGIN, "http://localhost:3000", "http://127.0.0.1:3000", ...(fixtureOrigin ? [fixtureOrigin] : [])];
-const api = createKioskDeviceApi();
+const fixtureMode = fixtureOrigin && ["test/main-integration-smoke.mjs",
+  "test/remembered-window-mode-smoke.mjs", "test/legacy-window-mode-smoke.mjs",
+  "test/locked-window-mode-smoke.mjs", "test/native-gui-probe.mjs"].some((name) => process.argv[1]?.endsWith(name));
+const allowedOrigins = app.isPackaged ? CLOUD_ORIGINS
+  : [...CLOUD_ORIGINS, "http://localhost:3000", "http://127.0.0.1:3000", ...(fixtureOrigin ? [fixtureOrigin] : [])];
+// The main-process Node fetch uses its bundled CA store, which rejects a
+// locally trusted macOS certificate. Electron net.fetch follows the OS trust
+// store while retaining normal TLS verification for device and URL checks.
+const api = createKioskDeviceApi((url, options) => net.fetch(url, options));
 const fixtureMaintenanceMs = Number(process.env.BMS_KIOSK_TEST_MAINTENANCE_MS);
 const MAINTENANCE_MS = fixtureOrigin && Number.isInteger(fixtureMaintenanceMs)
   && fixtureMaintenanceMs >= 1000 && fixtureMaintenanceMs <= 60_000
   ? fixtureMaintenanceMs : 120_000;
 let shell = null;
+let shellWindowed = false;
 let guest = null;
+let controls = null;
+let controlsOwner = null;
+let controlsPositionCleanup = null;
 let config = null;
 let view = "setup";
 let reason = "NETWORK";
@@ -33,6 +43,39 @@ let store;
 let quitting = false;
 let pendingProvision = null;
 let lastRetryAt = 0;
+let verifiedBranch = null;
+let resumeInFlight = false;
+let minimizedForStaff = false;
+// Fail closed until the saved device mode has been read. An absent config is
+// explicitly assigned the Mac window default below; a corrupt one stays locked.
+let windowedMode = false;
+let windowedSize = null;
+let guestRetirement = Promise.resolve(true);
+let strandedGuest = null;
+let shellFallbackActive = false;
+const retiringGuests = new WeakSet();
+const SHELL_FALLBACK_URL = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>BMS Kiosk</title><style>body{font:20px Arial,sans-serif;margin:8vh auto;padding:24px;max-width:620px;color:#282025}h1{color:#b92232}p{line-height:1.6}</style></head><body><h1>จอสั่งอาหารไม่พร้อมใช้งาน</h1><p>แอปเปิดหน้าสถานะในเครื่องไม่ได้ กรุณาให้พนักงานตรวจเครื่องและคำขอใน POS ก่อนเปิดใหม่</p><p>Ordering is unavailable. Ask staff to check this device and any pending request in POS before reopening.</p></body></html>`)}`;
+
+async function hasVisibleText(contents, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    if (contents.isDestroyed()) return false;
+    try {
+      if (await contents.executeJavaScript("Boolean(document.body?.innerText?.trim())")) return true;
+    } catch { /* A renderer can disappear while the page is loading. */ }
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  } while (true);
+  return false;
+}
+
+async function showShellFallback(target) {
+  if (shell !== target || target.isDestroyed() || view === "customer") return;
+  shellFallbackActive = true;
+  try { await target.loadURL(SHELL_FALLBACK_URL); }
+  catch { /* The native window still has to remain visible for staff. */ }
+  if (shell === target && view !== "customer" && !target.isDestroyed()) target.show();
+}
 
 function secureSession(partition) {
   const ses = session.fromPartition(partition);
@@ -47,40 +90,97 @@ function localSender(event) {
     && event.senderFrame?.url === pathToFileURL(join(root, "renderer", "shell.html")).href;
 }
 
+function controlsSender(event) {
+  return controls && controls.webContents && !controls.webContents.isDestroyed() && event.sender === controls.webContents
+    && event.senderFrame?.url === pathToFileURL(join(root, "renderer", "controls.html")).href;
+}
+
 function staffState() { return { view, reason, canMaintain: Boolean(config),
-  maskedUrl: config ? maskedKioskUrl(config.url) : null }; }
+  maskedUrl: config ? maskedKioskUrl(config.url) : null,
+  branch: verifiedBranch ? { ...verifiedBranch } : null,
+  canResize: process.platform === "darwin", windowedMode }; }
 
 function openShell(nextView, nextReason = reason) {
   view = nextView;
   reason = nextReason;
   if (nextView !== "setup") pendingProvision = null;
   if (nextView === "pin") scheduleMaintenanceLock();
-  if (guest && !guest.isDestroyed()) guest.hide();
+  if ((process.platform !== "darwin" || windowedMode) && guest && !guest.isDestroyed()) guest.hide();
+  if (controls?.webContents && !controls.webContents.isDestroyed()) controls.setVisible(false);
+  if (shellFallbackActive && shell && !shell.isDestroyed()) {
+    shell.destroy();
+    shell = null;
+    shellFallbackActive = false;
+  }
+  if (shell && !shell.isDestroyed() && process.platform === "darwin" && shellWindowed !== windowedMode) {
+    shell.destroy();
+    shell = null;
+  }
   if (shell && !shell.isDestroyed()) {
-    shell.reload();
+    shell.webContents.send("kiosk:state-changed");
+    if (shell.isMinimized()) shell.restore();
     shell.show();
     shell.focus();
     return;
   }
+  const macDisplay = process.platform === "darwin"
+    ? screen.getDisplayMatching(guest && !guest.isDestroyed() ? guest.getBounds() : screen.getPrimaryDisplay().bounds)
+    : null;
+  shellWindowed = Boolean(macDisplay && windowedMode);
   shell = new BrowserWindow({
-    fullscreen: true, autoHideMenuBar: true, backgroundColor: "#ffffff", show: false,
+    ...(shellWindowed ? { ...staffWindowSize(macDisplay.workArea, windowedSize),
+      minWidth: 640, minHeight: 480, center: true, frame: true, resizable: true,
+      minimizable: true, fullscreenable: false }
+      : macDisplay ? { ...macDisplay.bounds, frame: false, fullscreenable: false, alwaysOnTop: true }
+      : { fullscreen: true }),
+    autoHideMenuBar: true, backgroundColor: "#ffffff", show: false,
     webPreferences: staffWebPreferences(join(root, "src", "preload.cjs")),
   });
+  if (macDisplay && !shellWindowed) shell.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   shell.setMenu(null);
   shell.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   shell.webContents.on("did-fail-load", (_event, code) => {
-    console.error("kiosk local shell failed to load", { code });
+    if (code !== -3) console.error("kiosk local shell failed to load", { code });
   });
   shell.webContents.on("will-navigate", (event, target) => {
-    if (target !== pathToFileURL(join(root, "renderer", "shell.html")).href) event.preventDefault();
+    if (target !== pathToFileURL(join(root, "renderer", "shell.html")).href
+      && !(shellFallbackActive && target === SHELL_FALLBACK_URL)) event.preventDefault();
   });
   shell.webContents.on("before-input-event", (event, input) => {
-    if (input.key === "F12" || (input.control && input.shift && input.key.toLowerCase() === "i")) event.preventDefault();
+    if (input.key === "F12" || (input.control && input.shift && input.key.toLowerCase() === "i")
+      || input.meta && (["h", "q", "w"].includes(input.key.toLowerCase())
+        || input.key.toLowerCase() === "m" && !shellWindowed)) event.preventDefault();
   });
-  shell.on("closed", () => { shell = null; });
+  const currentShell = shell;
+  currentShell.on("closed", () => { if (shell === currentShell) shell = null; });
+  currentShell.on("minimize", () => {
+    if (!shellWindowed || minimizedForStaff || shell !== currentShell) return;
+    clearMaintenance();
+    if (config) {
+      minimizedForStaff = true;
+      verifiedBranch = null;
+      view = "resuming";
+      void closeGuest();
+    }
+  });
+  shell.on("restore", () => { if (minimizedForStaff) void restoreCustomer(); });
   shell.on("close", (event) => { if (!quitting) event.preventDefault(); });
-  void shell.loadFile(join(root, "renderer", "shell.html")).then(() => shell?.show())
-    .catch(() => { view = "recovery"; reason = "SERVER"; shell?.show(); });
+  void currentShell.loadFile(join(root, "renderer", "shell.html")).then(async () => {
+    if (shell !== currentShell || view === "customer") return;
+    const visible = await hasVisibleText(currentShell.webContents);
+    if (shell !== currentShell || currentShell.isDestroyed() || view === "customer") return;
+    if (visible) currentShell.show();
+    else {
+      console.error("kiosk local shell has no visible content");
+      await showShellFallback(currentShell);
+    }
+  })
+    .catch(() => {
+      if (shell === currentShell && view !== "customer") {
+        view = "recovery"; reason = "SERVER";
+        void showShellFallback(currentShell);
+      }
+    });
 }
 
 function clearMaintenance() {
@@ -106,54 +206,225 @@ function showGuest(target) {
   clearMaintenance();
   if (shell && !shell.isDestroyed()) shell.hide();
   target.show();
+  if (controls?.webContents && !controls.webContents.isDestroyed()) controls.setVisible(true);
   target.focus();
 }
 
 function closeGuest() {
-  const current = guest;
+  controlsPositionCleanup?.();
+  controlsPositionCleanup = null;
+  if (controls?.webContents && !controls.webContents.isDestroyed()) {
+    controlsOwner?.contentView.removeChildView(controls);
+    controls.webContents.close();
+  }
+  controls = null;
+  controlsOwner = null;
+  const current = guest || strandedGuest;
   guest = null;
-  if (current && !current.isDestroyed()) current.destroy();
+  if (!current || current.isDestroyed()) return guestRetirement;
+  strandedGuest = current;
+  retiringGuests.add(current);
+  guestRetirement = guestRetirement.then(async () => {
+    if (current.isDestroyed()) return true;
+    if (process.platform === "darwin" && current.isFullScreen()) {
+      // Do not hide or destroy a macOS fullscreen window: AppKit can leave a
+      // black fullscreen Space behind. Clear the customer renderer first.
+      try { await current.loadURL("about:blank"); } catch { /* retiring */ }
+      const left = new Promise((resolve) => {
+        const timer = setTimeout(resolve, 5000);
+        current.once("leave-full-screen", () => { clearTimeout(timer); resolve(); });
+      });
+      current.setKiosk(false);
+      current.setFullScreen(false);
+      await left;
+      if (current.isFullScreen()) return false;
+    }
+    if (!current.isDestroyed()) current.destroy();
+    if (strandedGuest === current) strandedGuest = null;
+    return true;
+  }).catch(() => false);
+  return guestRetirement;
 }
 
-function customerWindow(url) {
-  closeGuest();
+function leaveStaffFullscreen(target) {
+  if (process.platform !== "darwin" || target.isDestroyed() || !target.isFullScreen()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = (left) => {
+      clearTimeout(timer);
+      target.off("leave-full-screen", onLeave);
+      resolve(left);
+    };
+    const onLeave = () => finish(true);
+    const timer = setTimeout(() => finish(!target.isDestroyed() && !target.isFullScreen()), 5000);
+    target.once("leave-full-screen", onLeave);
+    try { target.setFullScreen(false); }
+    catch { finish(false); }
+  });
+}
+
+function openStaffEntry() {
+  if (!config) return;
+  if (view === "customer" && guest && !guest.isDestroyed()) {
+    const currentGuest = guest;
+    if (windowedMode && currentGuest.isFullScreen()) {
+      void leaveStaffFullscreen(currentGuest).then((left) => {
+        if (left && guest === currentGuest && view === "customer") openShell("leave");
+      });
+      return;
+    }
+    openShell("leave"); return;
+  }
+  if (["recovery", "resuming", "minimizeUnavailable"].includes(view)) { openShell("pin"); return; }
+  if (shell && !shell.isDestroyed()) { shell.show(); shell.focus(); }
+}
+
+function installMacStaffMenu() {
+  if (process.platform !== "darwin") return;
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: "BMS Kiosk", submenu: [
+    { id: "kiosk-staff-settings", label: "เปลี่ยน URL / ตั้งค่าเครื่อง…",
+      accelerator: "Control+Alt+K", click: () => openStaffEntry() },
+  ] }]));
+}
+
+function createControls(parent) {
+  const overlay = new WebContentsView({
+    webPreferences: staffWebPreferences(join(root, "src", "controls-preload.cjs")),
+  });
+  overlay.setBackgroundColor("#00000000");
+  overlay.setVisible(false);
+  parent.contentView.addChildView(overlay);
+  controls = overlay;
+  controlsOwner = parent;
+  const position = () => {
+    if (!overlay.webContents || overlay.webContents.isDestroyed() || parent.isDestroyed()) return;
+    const bounds = parent.getContentBounds();
+    overlay.setBounds({ x: Math.max(0, bounds.width - 220), y: 12, width: 206, height: 58 });
+  };
+  parent.on("resize", position);
+  parent.on("enter-full-screen", position);
+  parent.on("leave-full-screen", position);
+  const cleanup = () => {
+    parent.off("resize", position);
+    parent.off("enter-full-screen", position);
+    parent.off("leave-full-screen", position);
+    parent.off("closed", cleanup);
+  };
+  controlsPositionCleanup = cleanup;
+  parent.on("closed", cleanup);
+  position();
+  overlay.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  overlay.webContents.on("will-navigate", (event, target) => {
+    if (target !== pathToFileURL(join(root, "renderer", "controls.html")).href) event.preventDefault();
+  });
+  const overlayContents = overlay.webContents;
+  void overlayContents.loadFile(join(root, "renderer", "controls.html")).then(() => {
+    if (guest === parent && view === "customer" && !overlayContents.isDestroyed()) overlay.setVisible(true);
+  }).catch(() => {
+    if (!overlayContents.isDestroyed() && guest === parent) { closeGuest(); openShell("recovery", "SERVER"); }
+  });
+}
+
+async function customerWindow(url) {
+  if (!await closeGuest()) throw new Error("WINDOW_TRANSITION");
   const partition = `bms-kiosk-customer-${randomUUID()}`;
   const guestSession = secureSession(partition); // fresh in-memory partition on every new guest window
   const boundOrigin = new URL(url).origin;
   guestSession.webRequest.onBeforeSendHeaders((details, callback) => {
     callback({ requestHeaders: redactExternalReferrer(details.url, boundOrigin, details.requestHeaders) });
   });
+  const display = windowedMode ? screen.getDisplayMatching(shell && !shell.isDestroyed()
+    ? shell.getBounds() : screen.getPrimaryDisplay().bounds) : null;
   const currentGuest = new BrowserWindow({
-    fullscreen: true, kiosk: true, autoHideMenuBar: true, backgroundColor: "#fff", show: false,
+    ...(display ? { ...staffWindowSize(display.workArea, windowedSize), minWidth: 640, minHeight: 480,
+      center: true, resizable: true, frame: true, title: "จอสั่งอาหารด้วยตัวเอง",
+      fullscreenable: process.platform === "darwin" }
+      : { fullscreen: true, kiosk: true }),
+    minimizable: Boolean(display), autoHideMenuBar: true, backgroundColor: "#fff", show: false,
     webPreferences: guestWebPreferences(partition),
   });
   guest = currentGuest;
   view = "customer";
+  // A normal macOS title bar owns window controls. Only locked kiosk mode
+  // needs the local, PIN-gated staff button above the untrusted guest page.
+  if (!display) createControls(currentGuest);
   currentGuest.setMenu(null);
   currentGuest.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   currentGuest.webContents.on("will-navigate", (event, target) => {
-    if (!guestMayNavigate(target, url)) event.preventDefault();
+    if (!(retiringGuests.has(currentGuest) && target === "about:blank") && !guestMayNavigate(target, url)) event.preventDefault();
   });
   currentGuest.webContents.on("before-input-event", (event, input) => {
     if (guest !== currentGuest) return;
     const key = input.key.toLowerCase();
-    if (input.control && input.alt && key === "k") { event.preventDefault(); openShell("pin"); return; }
+    if (isMaintenanceShortcut(input)) { event.preventDefault(); openStaffEntry(); return; }
+    if (windowedMode && process.platform === "darwin" && input.meta && key === "m") {
+      event.preventDefault();
+      void leaveStaffFullscreen(currentGuest).then((left) => {
+        if (left && guest === currentGuest && view === "customer") currentGuest.minimize();
+      });
+      return;
+    }
     if (key === "f12" || key === "f5" || input.alt && key === "f4"
+      || input.meta && ["h", "q", "w"].includes(key)
+      || input.meta && key === "m" && !windowedMode
       || input.control && ["r", "w", "t", "n", "l"].includes(key)) event.preventDefault();
   });
+  currentGuest.on("resize", () => {
+    if (windowedMode && guest === currentGuest) {
+      const { width, height } = currentGuest.getNormalBounds();
+      windowedSize = { width, height };
+    }
+  });
+  const retireMinimizedWindow = (restoredBeforeRetirement = false) => {
+    if (!windowedMode || guest !== currentGuest || currentGuest.isDestroyed() ||
+      (!restoredBeforeRetirement && !currentGuest.isMinimized())) return;
+    // Window mode was unlocked by staff. Discard the old cart immediately;
+    // Dock activation must validate the device before a fresh guest appears.
+    currentGuest.hide();
+    minimizedForStaff = true;
+    clearMaintenance();
+    verifiedBranch = null;
+    view = "resuming";
+    void closeGuest();
+    // AppKit may restore a window before it delivers the minimize callback.
+    // A restore event is still enough evidence to retire the old renderer.
+    if (restoredBeforeRetirement) void restoreCustomer();
+  };
+  currentGuest.on("minimize", () => retireMinimizedWindow());
+  currentGuest.on("restore", () => retireMinimizedWindow(true));
+  // AppKit can report a minimized window before delivering its event.
+  const minimizeWatch = display ? setInterval(retireMinimizedWindow, 250) : null;
   currentGuest.webContents.on("render-process-gone", () => {
     if (guest !== currentGuest) return;
-    closeGuest(); openShell("recovery", "CRASH");
+    openShell("recovery", "CRASH"); void closeGuest();
   });
   currentGuest.webContents.on("did-fail-load", (_event, code, _description, validatedUrl, isMainFrame) => {
     if (guest !== currentGuest) return;
-    if (isMainFrame && validatedUrl === url && code !== -3) { closeGuest(); openShell("recovery", "NETWORK"); }
+    if (isMainFrame && validatedUrl === url && code !== -3) { openShell("recovery", "NETWORK"); void closeGuest(); }
   });
-  currentGuest.on("closed", () => { if (guest === currentGuest) guest = null; });
+  currentGuest.on("closed", () => {
+    if (minimizeWatch) clearInterval(minimizeWatch);
+    if (guest === currentGuest) guest = null;
+  });
   currentGuest.on("close", (event) => { if (!quitting) event.preventDefault(); });
-  void currentGuest.loadURL(url).then(() => showGuest(currentGuest)).catch(() => {
+  let pageResponseCode = null;
+  currentGuest.webContents.on("did-navigate", (_event, target, status) => {
+    if (target === url) pageResponseCode = status;
+  });
+  void currentGuest.loadURL(url).then(async () => {
+    if (guest !== currentGuest || currentGuest.isDestroyed()) return;
+    if (pageResponseCode === null || pageResponseCode < 200 || pageResponseCode >= 300) {
+      console.error("kiosk customer page rejected", { status: pageResponseCode ?? "unknown" });
+      openShell("recovery", "PAGE_UNAVAILABLE"); void closeGuest(); return;
+    }
+    if (!await hasVisibleText(currentGuest.webContents)) {
+      if (guest !== currentGuest) return;
+      console.error("kiosk customer page has no visible content", { status: pageResponseCode });
+      openShell("recovery", "PAGE_UNAVAILABLE"); void closeGuest(); return;
+    }
+    showGuest(currentGuest);
+  }).catch(() => {
     if (guest !== currentGuest) return;
-    closeGuest(); openShell("recovery", "NETWORK");
+    openShell("recovery", "NETWORK"); void closeGuest();
   });
 }
 
@@ -165,8 +436,65 @@ async function checkDevice() {
   if (!status.pinConfigured) throw new Error("NO_PIN");
   if (pinVersion && pinVersion !== status.pinVersion) { clearMaintenance(); closeGuest(); throw new Error("PIN_CHANGED"); }
   pinVersion = status.pinVersion;
-  await api.bind(parsed.origin, config.deviceToken, parsed.publicToken, status.pinVersion);
+  const binding = await api.bind(parsed.origin, config.deviceToken, parsed.publicToken, status.pinVersion);
+  verifiedBranch = { storeName: binding.storeName, locationName: binding.locationName };
   return true;
+}
+
+async function restoreCustomer() {
+  if (resumeInFlight || !minimizedForStaff) return;
+  resumeInFlight = true;
+  minimizedForStaff = false;
+  try {
+    if (shell && !shell.isDestroyed()) { shell.restore(); shell.show(); }
+    openShell("resuming");
+    const result = await recover(); // Never reveal a previous customer renderer before server validation.
+    if (!result.ok && process.platform !== "darwin" && shell && !shell.isDestroyed()) shell.setFullScreen(true);
+  } finally { resumeInFlight = false; }
+}
+
+async function minimizeForStaff() {
+  if (!await closeGuest()) {
+    openShell("minimizeUnavailable");
+    return { ok: false, code: "MINIMIZE_UNAVAILABLE" };
+  }
+  clearMaintenance();
+  verifiedBranch = null;
+  view = "resuming";
+  shell?.webContents.send("kiosk:state-changed");
+  if (!shell || shell.isDestroyed()) {
+    openShell("minimizeUnavailable");
+    return { ok: false, code: "MINIMIZE_UNAVAILABLE" };
+  }
+  if (process.platform !== "darwin") shell.setFullScreen(false);
+  if (process.platform === "darwin" && shell.isFullScreen()) {
+    await Promise.race([
+      new Promise((resolve) => shell.once("leave-full-screen", resolve)),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
+  }
+  if (shell.isDestroyed() || shell.isFullScreen()) {
+    openShell("minimizeUnavailable");
+    return { ok: false, code: "MINIMIZE_UNAVAILABLE" };
+  }
+  minimizedForStaff = true;
+  shell.minimize();
+  if (!shell.isMinimized()) {
+    await Promise.race([
+      new Promise((resolve) => shell.once("minimize", resolve)),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  }
+  if (!shell.isMinimized()) {
+    minimizedForStaff = false;
+    openShell("minimizeUnavailable");
+    return { ok: false, code: "MINIMIZE_UNAVAILABLE" };
+  }
+  if (process.platform === "darwin") {
+    const minimizedShell = shell;
+    setTimeout(() => { if (!minimizedShell.isDestroyed()) minimizedShell.destroy(); }, 100);
+  }
+  return { ok: true };
 }
 
 async function recover() {
@@ -175,10 +503,13 @@ async function recover() {
     await checkDevice();
     const parsed = parseKioskUrl(config.url, allowedOrigins);
     await api.publicMenu(parsed.origin, parsed.publicToken);
-    customerWindow(config.url); return { ok: true };
+    await customerWindow(config.url); return { ok: true };
   }
   catch (error) {
-    closeGuest();
+    if (!await closeGuest()) {
+      openShell("minimizeUnavailable");
+      return { ok: false, code: "WINDOW_TRANSITION" };
+    }
     const code = error?.code || error?.message || "SERVER";
     openShell("recovery", ["REVOKED", "BINDING", "URL_UNAVAILABLE", "WRONG_BRANCH",
       "PIN_CHANGED", "NO_PIN", "NETWORK", "TIMEOUT", "REDIS_UNAVAILABLE", "RATE_LIMITED"].includes(code)
@@ -188,13 +519,62 @@ async function recover() {
 }
 
 function registerIpc() {
+  ipcMain.handle("kiosk:open-settings", (event) => {
+    if (!controlsSender(event) || view !== "customer") return { ok: false };
+    openStaffEntry(); return { ok: true };
+  });
   ipcMain.handle("kiosk:get-state", (event) => localSender(event) ? staffState() : null);
   ipcMain.handle("kiosk:maintenance", (event) => {
     if (!localSender(event) || !config) return { ok: false };
     openShell("pin"); return { ok: true };
   });
+  ipcMain.handle("kiosk:confirm-leave", async (event) => {
+    if (!localSender(event) || view !== "leave" || !config) return { ok: false };
+    if (!await closeGuest()) {
+      openShell("minimizeUnavailable");
+      return { ok: false, code: "MINIMIZE_UNAVAILABLE" };
+    }
+    openShell("pin"); return { ok: true };
+  });
+  ipcMain.handle("kiosk:open-device-settings", (event) => {
+    if (!localSender(event) || view !== "staff" || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
+    openShell("setup"); return { ok: true };
+  });
+  ipcMain.handle("kiosk:return-customer", (event) => {
+    if (!localSender(event) || view !== "staff") return { ok: false };
+    clearMaintenance(); void recover(); return { ok: true };
+  });
+  ipcMain.handle("kiosk:toggle-window-mode", async (event) => {
+    if (!localSender(event) || process.platform !== "darwin" || view !== "staff"
+      || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
+    const nextMode = windowedMode ? LOCKED_MODE : STAFF_WINDOW_MODE;
+    try { await store.write({ ...config, displayMode: nextMode }); }
+    catch { return { ok: false, code: "STORAGE" }; }
+    config = { ...config, displayMode: nextMode };
+    windowedMode = nextMode === STAFF_WINDOW_MODE;
+    clearMaintenance();
+    const result = await recover();
+    return { ok: result.ok, code: result.code || null };
+  });
+  ipcMain.handle("kiosk:request-minimize", (event) => {
+    if (!localSender(event) || windowedMode || view !== "staff" || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
+    openShell("minimizeConfirm"); return { ok: true };
+  });
+  ipcMain.handle("kiosk:cancel-minimize", (event) => {
+    if (!localSender(event) || view !== "minimizeConfirm" || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
+    openShell("staff"); return { ok: true };
+  });
+  ipcMain.handle("kiosk:minimize", async (event) => {
+    if (!localSender(event) || view !== "minimizeConfirm" || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
+    return minimizeForStaff();
+  });
   ipcMain.handle("kiosk:cancel", (event) => {
     if (!localSender(event)) return { ok: false };
+    if (view === "leave" && guest && !guest.isDestroyed()) {
+      view = "customer";
+      showGuest(guest);
+      return { ok: true };
+    }
     clearMaintenance();
     if (config) { closeGuest(); void recover(); }
     else openShell("setup");
@@ -212,10 +592,11 @@ function registerIpc() {
     try {
       const result = await api.verifyPin(parsed.origin, config.deviceToken, pin);
       if (result.status !== "OK") return { ok: false, code: result.status };
-      unlockUntil = Date.now() + MAINTENANCE_MS;
       pinVersion = result.pinVersion;
+      await checkDevice();
+      unlockUntil = Date.now() + MAINTENANCE_MS;
       scheduleMaintenanceLock();
-      openShell("setup");
+      openShell("staff");
       return { ok: true };
     } catch (error) { return { ok: false, code: error?.code || "SERVER" }; }
   });
@@ -238,6 +619,8 @@ function registerIpc() {
         return { ok: false, code: "BINDING" };
       }
       pendingProvision = { url: parsed.url, deviceToken: token, pinVersion: status.pinVersion,
+        displayMode: process.platform === "darwin" && input?.displayMode === STAFF_WINDOW_MODE
+          ? STAFF_WINDOW_MODE : LOCKED_MODE,
         storeName: publicMenu.storeName, locationName: publicMenu.locationName, verifiedAt: Date.now() };
       return { ok: true, storeName: publicMenu.storeName, locationName: publicMenu.locationName };
     } catch (error) { return { ok: false, code: error?.code || "SERVER" }; }
@@ -259,10 +642,14 @@ function registerIpc() {
           publicMenu.storeName !== proposal.storeName || publicMenu.locationName !== proposal.locationName) {
         return { ok: false, code: "BINDING" };
       }
-      await store.write({ url: proposal.url, deviceToken: proposal.deviceToken });
-      config = { url: proposal.url, deviceToken: proposal.deviceToken };
+      await store.write({ url: proposal.url, deviceToken: proposal.deviceToken,
+        displayMode: proposal.displayMode });
+      config = { url: proposal.url, deviceToken: proposal.deviceToken,
+        displayMode: proposal.displayMode };
+      windowedMode = process.platform === "darwin" && proposal.displayMode === STAFF_WINDOW_MODE;
       pinVersion = status.pinVersion;
-      customerWindow(config.url);
+      verifiedBranch = { storeName: binding.storeName, locationName: binding.locationName };
+      await customerWindow(config.url);
       return { ok: true };
     } catch (error) { return { ok: false, code: error?.name === "KioskDeviceApiError" ? error.code : "STORAGE" }; }
   });
@@ -271,7 +658,11 @@ function registerIpc() {
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 else {
-  app.on("second-instance", () => { (guest && !guest.isDestroyed() ? guest : shell)?.focus(); });
+  app.on("second-instance", () => { if (minimizedForStaff) void restoreCustomer(); else (guest && !guest.isDestroyed() ? guest : shell)?.focus(); });
+  app.on("activate", () => {
+    if (minimizedForStaff) void restoreCustomer();
+    else if (shell && !shell.isDestroyed() && shell.isMinimized()) shell.restore();
+  });
   app.on("window-all-closed", () => { /* Staff recovers from OS account; kiosk never exits via window close. */ });
   app.whenReady().then(async () => {
     app.setAppUserModelId("com.bms.kiosk-desktop");
@@ -281,13 +672,15 @@ else {
     configureKioskAutostart(app, app.isPackaged, process.platform);
     secureSession("bms-kiosk-staff");
     registerIpc();
-    if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") {
+    installMacStaffMenu();
+    if (!fixtureMode && (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text")) {
       openShell("recovery", "STORAGE"); return;
     }
     store = createKioskConfigStore(join(app.getPath("userData"), "kiosk-device.enc.json"),
-      (plain) => safeStorage.encryptString(plain).toString("base64"),
-      (cipher) => safeStorage.decryptString(Buffer.from(cipher, "base64")), allowedOrigins);
-    try { config = await store.read(); }
+      (plain) => fixtureMode ? Buffer.from(plain).toString("base64") : safeStorage.encryptString(plain).toString("base64"),
+      (cipher) => fixtureMode ? Buffer.from(cipher, "base64").toString() : safeStorage.decryptString(Buffer.from(cipher, "base64")), allowedOrigins);
+    try { config = await store.read();
+      windowedMode = process.platform === "darwin" && displayModeForDevice(config, process.platform) === STAFF_WINDOW_MODE; }
     catch (error) { openShell("recovery", error instanceof KioskConfigRestoreError ? "STORAGE" : "SERVER"); return; }
     if (config) await recover(); else openShell("setup");
     healthTimer = setInterval(async () => {
@@ -296,7 +689,7 @@ else {
       catch (error) {
         const code = error?.code || error?.message;
         if (["REVOKED", "BINDING", "URL_UNAVAILABLE", "WRONG_BRANCH", "PIN_CHANGED", "NO_PIN"].includes(code)) {
-          closeGuest(); openShell("recovery", code);
+          openShell("recovery", code); await closeGuest();
         }
         // Transient network/5xx/Redis failures belong to the Web page. Never
         // destroy a customer's in-progress cart just because a heartbeat failed.
