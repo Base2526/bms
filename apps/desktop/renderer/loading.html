@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'" />
+    <title>BMS POS+</title>
+    <link rel="stylesheet" href="./fonts/fonts.css" />
+    <link rel="stylesheet" href="./startup.css" />
+  </head>
+  <body>
+    <main class="startup-shell">
+      <section class="startup-card" role="status" aria-live="polite">
+        <img src="./app-icon.svg" alt="" width="62" height="62" />
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="eyebrow">BMS POS+</p>
+        <h1 id="loading-heading">กำลังเปิดหน้าขาย</h1>
+        <p id="loading-message" class="description">กำลังตรวจสอบเซิร์ฟเวอร์และรอให้หน้าขายแสดงผล กรุณารอสักครู่</p>
+      </section>
+    </main>
+    <script src="./locale.cjs"></script>
+    <script src="./loading.js"></script>
+  </body>
+</html>

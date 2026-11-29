@@ -2560,6 +2560,7 @@ async function runPipelineInternal(
         const order = await createOrder({
           tenantId,
           channel,
+          entryOrigin: "ONLINE_CUSTOMER",
           customerRef,
           pharmacyApprovedAssessmentId: approvedCheckoutDraft.assessmentId,
           items: approvedCheckoutDraft.draft.items.map((item) => ({
@@ -4110,7 +4111,8 @@ async function runPipelineInternal(
     let order: CreateOrderResult | undefined;
     if (!reply) {
       // ทุกรายการครบ → สร้าง order เดียว (createOrder เช็คสต็อก atomic อีกชั้น)
-      order = await createOrder({ tenantId, channel, customerRef, items: orderItems });
+      order = await createOrder({ tenantId, channel, customerRef, items: orderItems,
+        entryOrigin: "ONLINE_CUSTOMER" });
       reply = await orderReplyWithCheckout(
         names,
         order,

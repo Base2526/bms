@@ -1,0 +1,14 @@
+:root { font-family: Arial, "Noto Sans Thai", sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 4px; background: transparent; }
+button { display: flex; align-items: center; gap: 9px; width: 100%; height: 46px; border: 1px solid #d9cfd1; border-radius: 13px; background: #fff; color: #37292d; box-shadow: 0 2px 12px #0003; padding: 5px 14px; font: 700 14px Arial, "Noto Sans Thai", sans-serif; cursor: pointer; }
+button:hover, button:focus-visible { background: #fff2f3; outline: 2px solid #bd263a; outline-offset: -2px; }
+.lock { font-size: 19px; }
+small { display: block; color: #74696d; font-size: 10px; font-weight: 400; }
+#toolbar-title { display: none; }
+@media (min-width: 600px) {
+  body { height: 48px; padding: 0 10px 0 150px; display: flex; align-items: center; justify-content: space-between; background: #fff; border-bottom: 1px solid #e8e2e2; app-region: drag; }
+  #toolbar-title { display: block; color: #4c4547; font: 700 14px Arial, "Noto Sans Thai", sans-serif; white-space: nowrap; }
+  /* Staff window settings live in the native BMS Kiosk app menu. */
+  button { display: none; }
+}

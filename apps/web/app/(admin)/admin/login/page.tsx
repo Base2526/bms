@@ -36,6 +36,7 @@ const LOGIN_SOCIAL = gql`
 
 export default function AdminLoginPage(){
   const { t } = useI18n();
+  const [messageApi, messageContext] = message.useMessage();
   const [redirecting, setRedirecting] = useState(false);
   const submitting = useRef(false);
   const router = useRouter();
@@ -50,14 +51,14 @@ export default function AdminLoginPage(){
 
   const handleLoginResult = useCallback((res: any) => {
     if (!res?.ok) {
-      message.error(res?.message || t("admin_login.invalid_credentials"));
+      messageApi.error(res?.message || t("admin_login.invalid_credentials"));
       return;
     }
 
-    message.success(t("admin_login.welcome", { name: res.user?.name || '' }));
+    messageApi.success(t("admin_login.welcome", { name: res.user?.name || '' }));
     setRedirecting(true);
     router.replace(next);
-  }, [next, router, t]);
+  }, [messageApi, next, router, t]);
 
   const onFinish = async (values: { identifier: string; password: string }) => {
       if (submitting.current) return;
@@ -74,7 +75,7 @@ export default function AdminLoginPage(){
         const res = data?.loginAdmin
         handleLoginResult(res);
       } catch (err: any) {
-        message.error(err?.message || t("admin_login.login_failed"));
+        messageApi.error(err?.message || t("admin_login.login_failed"));
       } finally {
         submitting.current = false;
       }
@@ -86,7 +87,7 @@ export default function AdminLoginPage(){
     try {
       const accessToken = credentialResponse?.credential;
       if (!accessToken) {
-        message.error(t("login.google_missing_credential"));
+        messageApi.error(t("login.google_missing_credential"));
         return;
       }
       const { data } = await loginSocial({
@@ -94,15 +95,15 @@ export default function AdminLoginPage(){
       });
       handleLoginResult(data?.loginAdminWithSocial);
     } catch (err: any) {
-      message.error(err?.message || t("login.google_failed"));
+      messageApi.error(err?.message || t("login.google_failed"));
     } finally {
       submitting.current = false;
     }
-  }, [handleLoginResult, loginSocial, t]);
+  }, [handleLoginResult, loginSocial, messageApi, t]);
 
   const onGoogleError = useCallback(() => {
-    message.error(t("login.google_failed"));
-  }, [t]);
+    messageApi.error(t("login.google_failed"));
+  }, [messageApi, t]);
 
   const onFacebookSuccess = useCallback(async (response: SuccessResponse) => {
     if (submitting.current) return;
@@ -110,7 +111,7 @@ export default function AdminLoginPage(){
     try {
       const accessToken = response?.accessToken;
       if (!accessToken) {
-        message.error(t("login.facebook_missing_access_token"));
+        messageApi.error(t("login.facebook_missing_access_token"));
         return;
       }
       const { data } = await loginSocial({
@@ -118,15 +119,15 @@ export default function AdminLoginPage(){
       });
       handleLoginResult(data?.loginAdminWithSocial);
     } catch (err: any) {
-      message.error(err?.message || t("login.facebook_failed"));
+      messageApi.error(err?.message || t("login.facebook_failed"));
     } finally {
       submitting.current = false;
     }
-  }, [handleLoginResult, loginSocial, t]);
+  }, [handleLoginResult, loginSocial, messageApi, t]);
 
   const onFacebookFail = useCallback((_error: FailResponse) => {
-    message.error(t("login.facebook_failed"));
-  }, [t]);
+    messageApi.error(t("login.facebook_failed"));
+  }, [messageApi, t]);
 
   const flow = [
     t("admin_login.flow_customer"),
@@ -139,6 +140,7 @@ export default function AdminLoginPage(){
 
   return (
     <div className={styles.page}>
+      {messageContext}
       <section className={styles.brandPanel} aria-label={t("admin_login.brand_name")}>
         <div className={styles.brand}>
           <Image className={styles.brandMark} src="/icons/app-icon.svg" alt="" width={44} height={44} priority />

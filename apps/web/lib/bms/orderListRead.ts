@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { kioskTenantRead } from "./restaurantKioskTenantRead";
 
 type ListedOrder = { id: string; customer_id: string | null };
 
@@ -27,4 +28,37 @@ export async function loadOrderListShippingAddresses(tenantId: string, orders: r
     [tenantId, customerIds]
   );
   return new Set(rows.rows.map(row => String(row.customer_id)));
+}
+
+/** Only immutable check-item links prove that an order contains Kiosk items.
+ * The order made at acceptance can be replaced after another kitchen round or split.
+ */
+export async function loadOrderKioskRequestCodes(tenantId: string, orderIds: readonly string[]) {
+  const result = new Map<string, string[]>();
+  if (!orderIds.length) return result;
+  for (const orderId of orderIds) result.set(orderId, []);
+  // The Kiosk link table has forced RLS and must be read with the tenant GUC.
+  const rows = await kioskTenantRead(tenantId, async (client) => {
+    const present = await client.query<{ present: boolean }>(
+      "SELECT to_regclass('public.bms_restaurant_kiosk_submission_items') IS NOT NULL AS present"
+    );
+    if (!present.rows[0]?.present) return [];
+    const linked = await client.query<{ order_id: string; submission_id: string }>(
+    `SELECT DISTINCT oi.order_id, m.submission_id
+       FROM bms_order_items oi
+       JOIN bms_orders o ON o.tenant_id = oi.tenant_id AND o.id = oi.order_id
+       JOIN bms_restaurant_kiosk_submission_items m
+         ON m.tenant_id = oi.tenant_id AND m.location_id = o.location_id
+        AND m.check_item_id = oi.restaurant_check_item_id
+       JOIN bms_restaurant_kiosk_submissions s
+         ON s.tenant_id = m.tenant_id AND s.location_id = m.location_id
+        AND s.id = m.submission_id AND s.status = 'ACCEPTED'
+      WHERE oi.tenant_id = $1 AND oi.order_id = ANY($2::uuid[])
+      ORDER BY oi.order_id, m.submission_id`,
+      [tenantId, orderIds]
+    );
+    return linked.rows;
+  });
+  for (const row of rows) result.get(String(row.order_id))?.push(String(row.submission_id));
+  return result;
 }

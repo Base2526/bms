@@ -15,6 +15,7 @@ const firstCheck = "cccccccc-0000-4000-8000-000000000003";
 const splitCheck = "dddddddd-0000-4000-8000-000000000004";
 const now = new Date().toISOString();
 const request = (id, serviceMode, status, checkId = null) => ({ id, serviceMode, status, checkId,
+  kioskId: "99999999-9999-4999-8999-999999999999", locationId: "branch-1", locationName: "Fixture branch",
   submittedAt: now, rejectionReason: null, checkStatus: checkId ? "OPEN" : null,
   orderId: checkId ? "eeeeeeee-0000-4000-8000-000000000005" : null,
   items: [{ sku: "FAKE-FOOD", productName: "ข้าวผัด", size: "L", packQty: 1, modifierCodes: [] }] });
@@ -35,8 +36,13 @@ const session = { businessArchetype: "restaurant", device: { id: "device-1", cod
   approvers: [], kitchenOperators: [], store: { name: "Fixture restaurant", taxId: null, receiptLanguageMode: "th" },
   vat: { registered: false, priceIncludesVat: true, rate: 7, cashRounding: "NONE" } };
 try {
-  for (const width of [1440, 390]) {
+  for (const { width, lang } of [
+    { width: 1440, lang: "th" }, { width: 800, lang: "th" }, { width: 390, lang: "th" },
+    { width: 1440, lang: "en" }, { width: 800, lang: "en" }, { width: 390, lang: "en" },
+  ]) {
+    session.shift = { id: "shift-1", openedAt: now, openingFloat: 0 };
     const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: "block" });
+    await context.addCookies([{ name: "lang", value: lang, url: base }]);
     let previewCheck = null;
     let acceptAttempts = 0;
     let pendingAccepted = false;
@@ -45,7 +51,7 @@ try {
     await context.addInitScript(() => { window.bmsDesktop = {
       isDesktop: true, getDeviceToken: async () => "pos_FAKE_kiosk_test",
       getStorageNamespace: async () => "FAKE-kiosk", onRefreshRequested: () => () => {},
-      getLanguage: async () => "th", setLanguage: async () => ({ ok: true }),
+      getLanguage: async () => lang, setLanguage: async () => ({ ok: true }),
       onLanguageChanged: () => () => {},
     }; });
     await context.route("**/api/**", async (route) => {
@@ -55,6 +61,11 @@ try {
           hasPin: true, posOnly: true, isPharmacist: false } },
       } });
       if (url.pathname === "/api/pos/session") return route.fulfill({ json: session });
+      if (url.pathname === "/api/pos/shift" && req.method() === "POST") {
+        assert.equal(req.postDataJSON().action, "close");
+        session.shift = null;
+        return route.fulfill({ json: { status: "CLOSED" } });
+      }
       if (url.pathname === "/api/pos/restaurant/floor") return route.fulfill({ json: floor });
       if (url.pathname.startsWith("/api/pos/restaurant/checks/")) {
         openedBill = url.pathname.split("/").at(-1);
@@ -63,13 +74,19 @@ try {
           status: "OPEN", guestCount: 1, amountDue: 50, unsentAmount: 0,
           estimatedTotal: 50, version: 1, reservedVersion: 1, hasCurrentOrder: true,
           reservationStatus: "PENDING", reservationLost: false, openedAt: now,
-          splitGroupNo: 1, splitFromCheckId: null, items: [] } } });
+          splitGroupNo: 1, splitFromCheckId: null, items: [{
+            id: "eeeeeeee-0000-4000-8000-000000000006", sku: "FAKE-FOOD", productName: "ข้าวผัด",
+            size: "L", packQty: 1, packCode: null, unitName: null, packPrice: 50,
+            lineAmount: 50, modifierCodes: [], modifierNames: [], kitchenNote: null,
+            status: "SENT", roundNo: 1, sentAt: now, kitchenStatus: "READY",
+            sourceKind: "KIOSK", kioskRequestCode: takeawayId,
+          }] } } });
       }
       if (url.pathname === "/api/pos/restaurant/kiosk") {
         if (req.method() === "GET") {
           const rows = submissions.map((row) => pendingAccepted && row.id === dineId
             ? { ...row, status: "ACCEPTED", checkId: splitCheck, checkStatus: "OPEN" } : row);
-          return route.fulfill({ json: { kiosk: { active: true },
+          return route.fulfill({ json: { kiosk: { active: true, pendingCount: 1, openShiftCount: 1 },
             submissions: url.searchParams.has("requestCode")
               ? rows.filter((row) => row.id.startsWith(url.searchParams.get("requestCode"))) : rows } });
         }
@@ -109,6 +126,19 @@ try {
     try {
       const response = await page.goto(`${base}/pos/restaurant?screen=kiosk`, { waitUntil: "domcontentloaded", timeout: 120000 });
       assert.equal(response.status(), 200);
+      if (lang === "en") {
+        await page.getByRole("heading", { name: "Self-order screen requests" }).waitFor();
+        await page.getByRole("button", { name: "Select the operator" }).click();
+        await page.getByRole("dialog").locator('input[type="password"]').first().fill("1234");
+        await page.getByRole("dialog").getByRole("button", { name: "Use this account" }).click();
+        await page.getByText("Sending device unknown").first().waitFor();
+        await page.getByRole("button", { name: "Open this bill in POS" }).first().click();
+        await page.getByText(`BMS Kiosk · ${takeawayId.slice(0, 8).toUpperCase()}`).last().waitFor();
+        await page.screenshot({ path: `${out}/pos-${width}-en.png`, fullPage: true });
+        assert.deepEqual(errors, []);
+        console.log(`PASS POS kiosk ${width}px en: source badge and branch fixture`);
+        continue;
+      }
       await page.getByRole("heading", { name: /จอสั่ง/ }).waitFor();
       await page.getByRole("button", { name: "เลือกผู้ปฏิบัติงาน" }).click();
       await page.getByRole("dialog").getByLabel("PIN 4–8 หลัก").fill("1234");
@@ -120,6 +150,7 @@ try {
         .getByText(firstCheck.slice(0, 8).toUpperCase()).first().waitFor();
       await page.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).waitFor();
       await page.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).click();
+      await page.getByText(`BMS Kiosk · ${takeawayId.slice(0, 8).toUpperCase()}`).last().waitFor();
       await page.waitForFunction(() => document.querySelector('button[aria-label="คำขอจากจอสั่งเอง"]')?.getAttribute("aria-pressed") === "false");
       assert.equal(openedBill, firstCheck);
       await page.getByRole("button", { name: "คำขอจากจอสั่งเอง" }).click();
@@ -139,6 +170,17 @@ try {
       await dine.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).waitFor();
       assert.equal(acceptAttempts, 2);
       await page.screenshot({ path: `${out}/pos-${width}.png`, fullPage: true });
+      await page.getByRole("button", { name: "จัดการกะและลิ้นชัก" }).click();
+      await page.getByRole("button", { name: "ปิดกะ", exact: true }).click();
+      await page.getByText("คำขอจอสั่งเองที่ยังรอตรวจ: 1 รายการ", { exact: false }).waitFor();
+      await page.getByText("เมื่อปิดกะสุดท้าย", { exact: false }).waitFor();
+      const handoffRect = await page.getByRole("dialog", { name: "ปิดกะ" }).boundingBox();
+      assert.ok(handoffRect && handoffRect.y < 900 && handoffRect.y + handoffRect.height > 0,
+        "shift handoff dialog must be inside the viewport");
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${out}/handoff-${width}.png`, fullPage: false });
+      await page.getByRole("button", { name: "ยืนยันปิดกะ" }).click();
+      await page.getByRole("dialog", { name: "เข้าสู่ระบบพนักงาน" }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
       assert.deepEqual(errors, []);
       console.log(`PASS POS kiosk ${width}px: authenticated fixture, request lookup, split preview, confirmations, accept error/retry, linked bill, no overflow`);

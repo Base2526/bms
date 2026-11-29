@@ -149,6 +149,27 @@ async function run() {
     ) {
       throw new Error(`Invalid startup loading layout: ${JSON.stringify(loadingState)}`);
     }
+    for (const [width, height] of [[1100, 760], [1024, 700]]) {
+      window.setContentSize(width, height);
+      await window.loadFile(path.join(__dirname, "../renderer/loading.html"), { query: { language: "th" } });
+      const loadingCover = await window.webContents.executeJavaScript(`({
+        heading: document.querySelector('#loading-heading')?.textContent,
+        message: document.querySelector('#loading-message')?.textContent,
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        overflowY: document.documentElement.scrollHeight > document.documentElement.clientHeight
+      })`);
+      assert.equal(loadingCover.heading, 'กำลังเปิดหน้าขาย');
+      assert.match(loadingCover.message, /รอให้หน้าขายแสดงผล/);
+      assert.equal(loadingCover.overflowX, false);
+      assert.equal(loadingCover.overflowY, false);
+      await window.webContents.executeJavaScript(
+        "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+      );
+      await writeFile(path.join(outputDir, `pos-loading-${width}.png`), (await window.webContents.capturePage()).toPNG());
+    }
+    await window.loadFile(path.join(__dirname, '../renderer/loading.html'), { query: { language: 'en' } });
+    assert.equal(await window.webContents.executeJavaScript("document.querySelector('#loading-heading').textContent"), 'Opening register');
+    window.setContentSize(1100, 760);
 
     console.log("smoke: loading local runtime startup renderer");
     await window.loadFile(path.join(__dirname, "../renderer/startup.html"), {
@@ -190,6 +211,7 @@ async function run() {
       message: document.querySelector('#error-message')?.textContent,
       retry: document.querySelector('#retry-button')?.textContent,
       changeServer: document.querySelector('#change-server-button')?.textContent,
+      transactionNote: document.querySelector('#transaction-note')?.textContent,
       overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       overflowY: document.documentElement.scrollHeight > document.documentElement.clientHeight
     })`);
@@ -200,6 +222,7 @@ async function run() {
       || startupState.message !== "ทดสอบการเชื่อมต่อไม่สำเร็จ"
       || startupState.retry !== "ลองใหม่"
       || startupState.changeServer !== "เปลี่ยนเซิร์ฟเวอร์"
+      || !startupState.transactionNote?.includes('ตรวจรายการล่าสุด')
       || startupState.overflowX
       || startupState.overflowY
     ) {
@@ -218,6 +241,45 @@ async function run() {
     );
     const startupImage = await window.webContents.capturePage();
     await writeFile(startupScreenshotPath, startupImage.toPNG());
+    for (const [width, height] of [[1100, 760], [1024, 700]]) {
+      window.setContentSize(width, height);
+      await window.loadFile(path.join(__dirname, '../renderer/startup.html'), {
+        query: { state: 'ui-error', language: 'th',
+          message: 'หน้าขายยังไม่แสดงผล กรุณาลองใหม่และตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ' },
+      });
+      const uiError = await window.webContents.executeJavaScript(`({
+        heading: document.querySelector('#error-heading')?.textContent,
+        retry: document.querySelector('#retry-button')?.textContent,
+        message: document.querySelector('#error-message')?.textContent,
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        overflowY: document.documentElement.scrollHeight > document.documentElement.clientHeight
+      })`);
+      assert.equal(uiError.heading, 'หน้าขายยังไม่พร้อมแสดงผล');
+      assert.equal(uiError.retry, 'ลองใหม่');
+      assert.match(uiError.message, /ตรวจรายการล่าสุด/);
+      assert.equal(uiError.overflowX, false);
+      assert.equal(uiError.overflowY, false);
+      await window.webContents.executeJavaScript(
+        "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+      );
+      await writeFile(path.join(outputDir, `pos-recovery-${width}.png`), (await window.webContents.capturePage()).toPNG());
+    }
+    await window.loadFile(path.join(__dirname, '../renderer/startup.html'), {
+      query: { state: 'ui-error', language: 'en',
+        message: 'หน้าขายยังไม่แสดงผล กรุณาลองใหม่และตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ' },
+    });
+    const englishRecovery = await window.webContents.executeJavaScript(`({
+      heading: document.querySelector('#error-heading')?.textContent,
+      retry: document.querySelector('#retry-button')?.textContent,
+      note: document.querySelector('#transaction-note')?.textContent
+    })`);
+    assert.equal(englishRecovery.heading, 'Register is not ready to display');
+    assert.equal(englishRecovery.retry, 'Retry');
+    assert.match(englishRecovery.note, /check recent transactions/);
+    window.setContentSize(1100, 760);
+    await window.loadFile(path.join(__dirname, '../renderer/startup.html'), {
+      query: { state: 'error', message: 'ทดสอบการเชื่อมต่อไม่สำเร็จ' },
+    });
 
     for (const [selector, message] of [
       ["#change-server-button", "ลบข้อมูลจับคู่ไม่สำเร็จ ข้อมูลเดิมยังอยู่"],
@@ -343,6 +405,74 @@ async function run() {
     } finally {
       window.webContents.session.webRequest.onCompleted(null);
       await new Promise(resolve => failedPageServer.close(resolve));
+    }
+    // A successful HTTP document is not evidence that the React register painted anything.
+    const evidence = mainSource.match(/const POS_UI_EVIDENCE = `([\s\S]*?)`;/)?.[1];
+    assert.ok(evidence);
+    const blankPageServer = createServer((request, response) => {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(!request.url?.includes('ready') ? '<!doctype html><html><body></body></html>'
+        : request.url?.startsWith('/pos/restaurant')
+          ? '<!doctype html><main data-pos-theme="restaurant-classic"><button>Tables</button><p>Restaurant register controls are visible</p></main>'
+          : request.url?.startsWith('/pos/app')
+            ? '<!doctype html><main class="pos-desktop-app"><button>Sell</button><p>Register controls are visible and ready</p></main>'
+            : '<!doctype html><div class="pos-page"><button>Sell</button><p>Legacy register controls are visible and ready</p></div>');
+    });
+    await new Promise(resolve => blankPageServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${blankPageServer.address().port}/pos/app`;
+      await window.loadURL(base);
+      assert.equal(await window.webContents.executeJavaScript(evidence), false);
+      await window.loadURL(`${base}?ready=1`);
+      assert.equal(await window.webContents.executeJavaScript(evidence), true);
+      await window.loadURL(`http://127.0.0.1:${blankPageServer.address().port}/pos/restaurant?ready=1`);
+      assert.equal(await window.webContents.executeJavaScript(evidence), true);
+      await window.loadURL(`http://127.0.0.1:${blankPageServer.address().port}/pos?ready=1`);
+      assert.equal(await window.webContents.executeJavaScript(evidence), true);
+      console.log('smoke: HTTP 200 blank document is not a ready POS');
+      await window.loadURL(base);
+      const extract = name => {
+        const start = mainSource.indexOf(`function ${name}(`);
+        assert.ok(start >= 0);
+        const prefix = mainSource.slice(start - 6, start) === 'async ' ? 'async ' : '';
+        return prefix + mainSource.slice(start, mainSource.indexOf('\n}\n', start) + 3);
+      };
+      const diagnostics = [];
+      const readinessContext = vm.createContext({
+        URL, BrowserWindow, console, setTimeout, clearTimeout,
+        mainWindow: window, activePairing: { serverUrl: new URL(base).origin, token: 'FAKE_SMOKE_ONLY' },
+        pairingRevision: 1, posReadiness: null, lastReadyPosPath: null,
+        POS_UI_READY_TIMEOUT_MS: 800, POS_UI_EVIDENCE: evidence,
+        mainPosNavigationStartedAt: 0,
+        LOADING_FILE: path.join(__dirname, '../renderer/loading.html'),
+        STARTUP_FILE: path.join(__dirname, '../renderer/startup.html'),
+        getAppLanguage: () => 'th', posText: locale.posText,
+        pairingTargetKey: pairing => pairing?.token ?? null,
+        recordConnectionDiagnostic: fields => diagnostics.push(fields),
+      });
+      vm.runInContext([
+        'clearPosReadiness', 'currentPosReadiness', 'pollPosReadiness',
+        'showStartup', 'beginPosReadiness',
+      ].map(extract).join('\n'), readinessContext);
+      await readinessContext.beginPosReadiness(window, '/pos/app', true);
+      assert.ok(readinessContext.posReadiness?.cover?.isVisible());
+      await writeFile(path.join(outputDir, 'pos-native-loading-cover.png'),
+        (await readinessContext.posReadiness.cover.webContents.capturePage()).toPNG());
+      await new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => reject(new Error('blank POS did not recover')), 5_000);
+        const check = () => {
+          if (window.webContents.getURL().startsWith('file:')) { clearTimeout(deadline); resolve(); }
+          else setTimeout(check, 25);
+        };
+        check();
+      });
+      assert.equal(readinessContext.posReadiness, null);
+      assert.equal(diagnostics[0]?.code, 'POS_UI_NOT_READY');
+      const recoveryButton = await window.webContents.executeJavaScript("document.querySelector('#retry-button')?.textContent");
+      assert.equal(recoveryButton, 'ลองใหม่');
+      console.log('smoke: native loading cover becomes local Retry after blank HTTP 200');
+    } finally {
+      await new Promise(resolve => blankPageServer.close(resolve));
     }
     console.log(JSON.stringify({ ok: true, platform: process.platform, version, cashierReopened:true, screenshotPath, compactScreenshotPath, startupScreenshotPath, state, compactState, loadingState, localRuntimeState, startupState }));
   } finally {

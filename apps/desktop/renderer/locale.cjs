@@ -336,11 +336,19 @@
     กำลังเชื่อมต่อเครื่องขาย: "Connecting register",
     "กำลังตรวจสอบเซิร์ฟเวอร์และเตรียมหน้าขาย กรุณารอสักครู่":
       "Checking server and preparing the register. Please wait.",
+    "กำลังเปิดหน้าขาย": "Opening register",
+    "กำลังตรวจสอบเซิร์ฟเวอร์และรอให้หน้าขายแสดงผล กรุณารอสักครู่":
+      "Checking the server and waiting for the register to appear. Please wait.",
+    "หน้าขายยังไม่แสดงผล กรุณาลองใหม่และตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ":
+      "The register did not appear. Retry loading, and check recent transactions before repeating any action.",
+    "หน้าขายยังไม่พร้อมแสดงผล": "Register is not ready to display",
     เปิดหน้าขายไม่สำเร็จ: "Could not open register",
     ยังเชื่อมต่อเซิร์ฟเวอร์ไม่ได้: "Cannot connect to server yet",
     เปลี่ยนเซิร์ฟเวอร์: "Change server",
     "ปุ่มลองใหม่จะใช้ข้อมูลจับคู่เครื่องเดิม ไม่ต้องจับคู่ใหม่":
       "Retry keeps this device's existing pairing. No need to pair it again.",
+    "หากผลรายการก่อนหน้าไม่ชัดเจน ให้ตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ":
+      "If a previous transaction's result is unclear, check recent transactions before repeating it.",
     "ส่งออกข้อมูลตรวจสอบจากเครื่อง": "Export diagnostics from this computer",
     "ส่งออกข้อมูลตรวจสอบสำเร็จ": "Diagnostics exported",
     "ส่งออกข้อมูลตรวจสอบไม่สำเร็จ": "Could not export diagnostics",

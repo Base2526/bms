@@ -5,6 +5,7 @@ const copy = {
     customerDevice:"เครื่องจอลูกค้า · แยกจาก Desktop POS",setupTitle:"ติดตั้ง URL ของสาขา",
     setupSubtitle:"ตรวจสาขาจากเซิร์ฟเวอร์ก่อนเปิดจอ",urlLabel:"URL จอสั่งอาหาร",
     credentialLabel:"รหัสจับคู่เครื่อง Kiosk",credentialHint:"ใช้รหัสที่แสดงครั้งเดียวในหลังบ้าน เว้นว่างได้เมื่อเปลี่ยน URL บนเครื่องเดิม",
+    setupWindowMode:"ใช้แบบหน้าต่างพนักงานบน Mac",setupWindowModeWarning:"จำค่าบนเครื่อง ปุ่มสีเหลืองย่อได้ทันที แต่เข้าถึง Desktop ได้ ใช้เมื่อพนักงานดูแลจอเท่านั้น",
     verifyBranch:"ตรวจ URL และสาขา",
     openCustomer:"ตรวจสอบและเปิดจอลูกค้า",noPosAccess:"เครื่องนี้ไม่มี PIN พนักงาน สิทธิ์ POS หรือระบบรับเงิน",
     customerOnly:"เครื่องนี้ใช้แสดงหน้าสั่งอาหารเท่านั้น",pinTitle:"PIN ผู้ดูแลจอ",
@@ -14,6 +15,7 @@ const copy = {
     checkPosBeforeRetry:"กรุณาให้พนักงานตรวจคำขอใน POS ก่อนเริ่มสั่งใหม่",
     staffCanSearch:"พนักงานสามารถค้นคำขอด้วยรหัสใน POS",networkTitle:"เชื่อมต่อไม่ได้ในขณะนี้",
     networkDescription:"กรุณาติดต่อพนักงานเพื่อช่วยตรวจคำขอ ก่อนเริ่มสั่งใหม่",
+    setupNetwork:"เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจเครือข่ายแล้วลองอีกครั้ง",
     revokedTitle:"เครื่องนี้ถูกปิดใช้งาน",revokedDescription:"กรุณาติดต่อพนักงานเพื่อตรวจเครื่องและ URL",
     bindingTitle:"URL ใช้ไม่ได้",bindingDescription:"URL อาจถูกหมุนหรือปิด กรุณาให้พนักงานติดตั้ง URL ใหม่",
     wrongBranchTitle:"URL เป็นของสาขาอื่น",wrongBranchDescription:"กรุณาให้พนักงานตรวจสาขาและติดตั้ง URL ของสาขานี้",
@@ -25,6 +27,7 @@ const copy = {
     redisTitle:"ระบบจำกัดคำขอไม่พร้อม",redisDescription:"กรุณาติดต่อพนักงาน ระบบยังตรวจความถี่คำขอไม่ได้",
     rateTitle:"ส่งคำขอถี่เกินไป",rateDescription:"กรุณารอสักครู่แล้วลองใหม่ หรือให้พนักงานช่วยตรวจจอ",
     crashTitle:"หน้าจอสั่งอาหารหยุดทำงาน",crashDescription:"กรุณาติดต่อพนักงานเพื่อตรวจคำขอก่อนเปิดจอใหม่",
+    pageTitle:"โหลดหน้าสั่งอาหารไม่ได้",pageDescription:"กรุณาให้พนักงานตรวจเครือข่ายและคำขอใน POS แล้วลองใหม่ การตั้งค่าเครื่องยังต้องใช้ PIN ดูแลจอ",
     invalidUrl:"URL ไม่ถูกต้องหรือไม่ได้รับอนุญาต",invalidCredential:"รหัสจับคู่เครื่องไม่ถูกต้อง",
     busy:"กำลังตรวจสอบ…",saved:"ตรวจพบสาขาแล้ว ตรวจชื่อร้าน/สาขาก่อนเปิดจอ",pinInvalid:"PIN ไม่ถูกต้อง",
     pinChanged:"PIN ถูกเปลี่ยนแล้ว กรุณาปลดล็อกใหม่",storageFailed:"บันทึกข้อมูลเครื่องไม่ได้ กรุณาติดต่อ IT",
@@ -33,6 +36,12 @@ const copy = {
     pinTimeout:"ตรวจ PIN นานเกินไป กรุณาตรวจเครือข่าย",pinServer:"บริการตรวจ PIN ไม่พร้อม กรุณาติดต่อพนักงาน",
     pinRedis:"ระบบจำกัดการลอง PIN ไม่พร้อม กรุณาติดต่อพนักงาน",
     pinRate:"ลอง PIN ถี่เกินไป กรุณารอสักครู่",retryLater:"กรุณารอ 5 วินาทีก่อนลองใหม่",
+    leaveTitle:"เปลี่ยน URL หรือตั้งค่าเครื่อง",leaveWarning:"หากมีรายการในตะกร้าบนจอนี้ การดำเนินการต่อจะล้างรายการนั้นและเริ่มหน้าลูกค้าใหม่ คำขอที่ส่งแล้วใน POS ไม่เปลี่ยน หลังกรอก PIN เลือก เปลี่ยน URL / ตั้งค่าเครื่อง",
+    continueToPin:"กรอก PIN เพื่อเปลี่ยน URL / ตั้งค่า",staffMenuTitle:"เมนูดูแลเครื่อง",staffMenuDescription:"ปลดล็อกเฉพาะเครื่องนี้ด้วย PIN ดูแลจอ ไม่ใช่ PIN พนักงาน POS",
+    windowMode:"เปิดเป็นหน้าต่าง (ปรับขนาดได้)",fullScreenMode:"กลับไปเต็มจอ",windowModeHint:"โหมดหน้าต่างเข้าถึง Desktop ได้ ใช้เมื่อพนักงานดูแลเครื่อง ปุ่มสีเหลืองย่อได้ทันทีและล้างตะกร้าบนจอนี้",modeSaveFailed:"บันทึกโหมดจอไม่ได้ กรุณาลองอีกครั้ง",minimizeApp:"ย่อแอปชั่วคราว",changeDeviceSettings:"เปลี่ยน URL / ตั้งค่าเครื่อง",minimizeTitle:"ย่อแอปบนเครื่องนี้?",
+    minimizeWarning:"ตะกร้าลูกค้าบนจอนี้จะถูกล้าง แอปจะย่อลงเพื่อให้พนักงานใช้ Mac ได้ URL ของสาขาและจอเครื่องอื่นไม่เปลี่ยน คำขอที่ส่งแล้วไม่เปลี่ยน",
+    confirmMinimize:"ยืนยันและย่อแอป",cancel:"ยกเลิก",checkingDevice:"กำลังตรวจเครื่องและ URL",checkingDescription:"กรุณารอสักครู่ก่อนเปิดจอลูกค้า",
+    minimizeUnavailableTitle:"ย่อแอปไม่ได้",minimizeUnavailableDescription:"นโยบายของเครื่องอาจไม่อนุญาตให้ย่อ จอลูกค้าถูกปิดอย่างปลอดภัยแล้ว กรุณาให้พนักงานตรวจการตั้งค่าเครื่อง",
   },
   en: {
     staffOnly:"Staff setup",start:"Getting started",connectTitle:"Connect this screen to your branch",
@@ -40,6 +49,7 @@ const copy = {
     customerDevice:"Customer screen · separate from Desktop POS",setupTitle:"Install the branch URL",
     setupSubtitle:"Verify the branch with the server first",urlLabel:"Customer ordering URL",
     credentialLabel:"Kiosk device credential",credentialHint:"Use the one-time back-office credential. Leave blank when only changing this screen's URL.",
+    setupWindowMode:"Use staff window mode on this Mac",setupWindowModeWarning:"Saved on this device. Yellow minimizes in one click, but the Mac desktop is accessible. Use only with staff supervision.",
     verifyBranch:"Verify URL and branch",
     openCustomer:"Verify and open customer screen",noPosAccess:"This screen has no cashier PIN, POS permissions or payment flow.",
     customerOnly:"This device displays customer ordering only",pinTitle:"Screen maintenance PIN",
@@ -49,6 +59,7 @@ const copy = {
     checkPosBeforeRetry:"Ask staff to check the request in POS before ordering again.",
     staffCanSearch:"Staff can search by request code in POS",networkTitle:"Cannot connect right now",
     networkDescription:"Please ask staff to check your request before starting again.",
+    setupNetwork:"Cannot connect to the server. Check the network and try again.",
     revokedTitle:"This screen is disabled",revokedDescription:"Ask staff to check the device and URL.",
     bindingTitle:"URL unavailable",bindingDescription:"The URL may have been rotated or disabled. Ask staff to install a new URL.",
     wrongBranchTitle:"URL belongs to another branch",wrongBranchDescription:"Ask staff to verify the branch and install this branch's URL.",
@@ -60,6 +71,7 @@ const copy = {
     redisTitle:"Request limiting unavailable",redisDescription:"Ask staff for help. Request frequency cannot be checked right now.",
     rateTitle:"Too many requests",rateDescription:"Wait a moment and retry, or ask staff to check the screen.",
     crashTitle:"Ordering screen stopped",crashDescription:"Ask staff to check your request before reopening the screen.",
+    pageTitle:"Cannot open ordering screen",pageDescription:"Ask staff to check the connection and any request in POS, then retry. Device settings still require the maintenance PIN.",
     invalidUrl:"Invalid or unapproved URL",invalidCredential:"Invalid device credential",busy:"Checking…",
     saved:"Branch verified. Confirm the shop and branch before opening.",pinInvalid:"Incorrect PIN",pinLocked:"Too many attempts. This screen is temporarily locked.",
     pinChanged:"Maintenance PIN changed. Unlock again.",storageFailed:"Could not save device settings. Ask IT.",
@@ -68,6 +80,12 @@ const copy = {
     pinServer:"PIN verification service unavailable. Ask staff for help.",
     pinRedis:"PIN attempt limiting unavailable. Ask staff for help.",
     pinRate:"Too many PIN attempts. Wait a moment.",retryLater:"Please wait 5 seconds before retrying.",
+    leaveTitle:"Change URL or device settings",leaveWarning:"Continuing clears any cart on this screen and starts a fresh customer session. Requests already sent to POS are unchanged. After entering the PIN, choose Change URL / device settings.",
+    continueToPin:"Enter PIN to change URL / settings",staffMenuTitle:"Device menu",staffMenuDescription:"Unlocked for this device with the maintenance PIN, not a POS cashier PIN.",
+    windowMode:"Open resizable window",fullScreenMode:"Return to full screen",windowModeHint:"Window mode allows Desktop access. Use it with staff present. The yellow button minimizes immediately and clears this screen's cart.",modeSaveFailed:"Could not save the display mode. Try again.",minimizeApp:"Minimize temporarily",changeDeviceSettings:"Change URL / device settings",minimizeTitle:"Minimize this app?",
+    minimizeWarning:"The cart on this screen will be cleared. Staff can use the Mac. The branch URL, other screens and submitted requests stay unchanged.",
+    confirmMinimize:"Confirm and minimize",cancel:"Cancel",checkingDevice:"Checking device and URL",checkingDescription:"Please wait before reopening the customer screen.",
+    minimizeUnavailableTitle:"Cannot minimize the app",minimizeUnavailableDescription:"This device's policy may prevent minimizing. The customer screen was closed safely. Ask staff to check device settings.",
   },
 };
 
@@ -75,6 +93,9 @@ let language = "th";
 let view = "recovery";
 let reason = "NETWORK";
 let canMaintain = false;
+let verifiedBranch = null;
+let canResize = false;
+let windowedMode = false;
 const $ = (id) => document.getElementById(id);
 const say = (key) => copy[language][key] || key;
 
@@ -90,7 +111,7 @@ function setupError(code) {
     : code === "NO_PIN" ? "pinNoPin" : code === "PIN_CHANGED" ? "pinChanged"
       : code === "WRONG_BRANCH" ? "wrongBranchDescription"
         : code === "BINDING" || code === "URL_UNAVAILABLE" ? "bindingDescription"
-          : code === "REVOKED" ? "revokedDescription" : code === "NETWORK" ? "networkDescription"
+          : code === "REVOKED" ? "revokedDescription" : code === "NETWORK" ? "setupNetwork"
             : code === "TIMEOUT" ? "timeoutDescription" : code === "SERVER" ? "serverDescription"
               : code === "REDIS_UNAVAILABLE" ? "redisDescription" : code === "RATE_LIMITED" ? "rateDescription"
                 : code === "STORAGE" ? "storageFailed" : "failed");
@@ -99,12 +120,20 @@ function setupError(code) {
 function render() {
   document.documentElement.lang = language;
   for (const element of document.querySelectorAll("[data-text]")) element.textContent = say(element.dataset.text);
-  for (const name of ["setup", "pin", "recovery"]) $(name).hidden = name !== view;
+  $("staff-window-mode").hidden = !canResize;
+  $("staff-window-hint").hidden = !canResize;
+  $("staff-minimize").hidden = windowedMode;
+  $("setup-mode-option").hidden = !canResize;
+  $("staff-window-mode").textContent = say(windowedMode ? "fullScreenMode" : "windowMode");
+  for (const name of ["setup", "pin", "recovery", "leave", "staff", "minimizeConfirm", "resuming", "minimizeUnavailable"]) $(name).hidden = name !== view;
+  $("verified-branch").textContent = verifiedBranch
+    ? `${verifiedBranch.storeName} · ${verifiedBranch.locationName}` : "";
   const kind = reason === "REVOKED" ? "revoked"
     : reason === "BINDING" || reason === "URL_UNAVAILABLE" ? "binding"
       : reason === "WRONG_BRANCH" ? "wrongBranch" : reason === "PIN_CHANGED" ? "pinChanged"
         : reason === "NO_PIN" ? "noPin" : reason === "STORAGE" ? "storage"
-          : reason === "SERVER" ? "server" : reason === "CRASH" ? "crash"
+    : reason === "SERVER" ? "server" : reason === "CRASH" ? "crash"
+      : reason === "PAGE_UNAVAILABLE" ? "page"
             : reason === "TIMEOUT" ? "timeout" : reason === "REDIS_UNAVAILABLE" ? "redis"
               : reason === "RATE_LIMITED" ? "rate" : "network";
   $("recovery-title").textContent = say(`${kind}Title`);
@@ -120,6 +149,10 @@ async function refreshState() {
   view = state.view;
   reason = state.reason || "NETWORK";
   canMaintain = Boolean(state.canMaintain);
+  verifiedBranch = state.branch || null;
+  canResize = Boolean(state.canResize);
+  windowedMode = Boolean(state.windowedMode);
+  $("setup-window-mode").checked = windowedMode;
   if (state.maskedUrl) $("kiosk-url").placeholder = state.maskedUrl;
   render();
 }
@@ -128,7 +161,7 @@ for (const button of document.querySelectorAll("[data-toggle-language]")) button
   language = language === "th" ? "en" : "th"; render();
 });
 
-for (const input of [$("kiosk-url"), $("device-token")]) input.addEventListener("input", () => {
+for (const input of [$("kiosk-url"), $("device-token"), $("setup-window-mode")]) input.addEventListener("input", () => {
   $("setup-open").hidden = true;
   showStatus("setup-status", "");
 });
@@ -140,7 +173,8 @@ $("setup-form").addEventListener("submit", async (event) => {
   $("setup-submit").disabled = true;
   showStatus("setup-status", say("busy"));
   try {
-    const result = await window.bmsKiosk.validate({ url, deviceToken });
+    const result = await window.bmsKiosk.validate({ url, deviceToken,
+      displayMode: $("setup-window-mode").checked ? "STAFF_WINDOW" : "CUSTOMER_LOCKED" });
     if (!result.ok) throw new Error(result.code);
     $("device-token").value = "";
     $("kiosk-url").value = "";
@@ -189,6 +223,27 @@ $("pin-form").addEventListener("submit", async (event) => {
 });
 
 $("pin-cancel").addEventListener("click", () => void window.bmsKiosk.cancelMaintenance());
+$("leave-confirm").addEventListener("click", () => void window.bmsKiosk.confirmLeave());
+$("leave-cancel").addEventListener("click", () => void window.bmsKiosk.cancelMaintenance());
+$("staff-return").addEventListener("click", () => void window.bmsKiosk.returnCustomer());
+$("staff-window-mode").addEventListener("click", async () => {
+  $("staff-window-mode").disabled = true;
+  showStatus("staff-mode-status", "");
+  try {
+    const result = await window.bmsKiosk.toggleWindowMode();
+    if (!result?.ok) showStatus("staff-mode-status", say("modeSaveFailed"));
+  } catch { showStatus("staff-mode-status", say("modeSaveFailed")); }
+  finally { $("staff-window-mode").disabled = false; }
+});
+$("staff-settings").addEventListener("click", () => void window.bmsKiosk.openDeviceSettings());
+$("staff-minimize").addEventListener("click", () => void window.bmsKiosk.requestMinimize());
+$("minimize-cancel").addEventListener("click", () => void window.bmsKiosk.cancelMinimize());
+$("minimize-confirm").addEventListener("click", async () => {
+  $("minimize-confirm").disabled = true;
+  const result = await window.bmsKiosk.minimize();
+  if (!result.ok) await refreshState();
+});
+$("minimize-retry").addEventListener("click", () => void window.bmsKiosk.retry());
 $("retry").addEventListener("click", async () => {
   $("retry").disabled = true;
   showStatus("recovery-status", say("busy"));
@@ -200,3 +255,12 @@ $("retry").addEventListener("click", async () => {
 });
 $("open-maintenance").addEventListener("click", () => void window.bmsKiosk.openMaintenance());
 void refreshState().catch(() => { view = "recovery"; reason = "SERVER"; render(); });
+window.bmsKiosk.onStateChanged(() => {
+  $("maintenance-pin").value = "";
+  $("device-token").value = "";
+  $("setup-open").hidden = true;
+  showStatus("setup-status", "");
+  showStatus("pin-status", "");
+  showStatus("staff-mode-status", "");
+  void refreshState();
+});

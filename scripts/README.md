@@ -1693,3 +1693,13 @@ The browser also asserts exact due-time preservation on findings-only edits and 
 - `node scripts/retail-local-license-rehearsal-browser.mjs`: issue Trial/code, payment review/Paid,
   fresh Go host identities, confirmed transfer, audit and post-transfer heartbeats through real APIs/UI.
   Requires Go, Chrome, Playwright and the same isolated environment. Cleans its own synthetic license.
+
+# Kiosk idle promotion fixture
+
+`scripts/restaurant-kiosk-attract-browser-smoke.mjs` exercises the customer
+attract screen on a local Next server with Playwright API fixtures at desktop,
+small-window and mobile widths in Thai and English. It covers opt-in fallback,
+first-touch consumption, cart preservation, pause, broken media and revoked URL.
+Set `BMS_SMOKE_URL=http://localhost:3194` and `BMS_PLAYWRIGHT_MODULE` when the
+module is installed outside the Web workspace. It does not prove PostgreSQL
+publication, a physical touch panel or video playback.

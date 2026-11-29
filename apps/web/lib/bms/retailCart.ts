@@ -98,9 +98,9 @@ async function publicBasketAllowed(client: import("pg").PoolClient, tenantId: st
 }
 
 function orderInput(tenantId: string, lines: RetailCartLine[], nonce: string): {
-  tenantId: string; channel: "web"; customerRef: string; items: OrderItemInput[]; idempotencyKey: string;
+  tenantId: string; channel: "web"; entryOrigin: "ONLINE_CUSTOMER"; customerRef: string; items: OrderItemInput[]; idempotencyKey: string;
 } {
-  return { tenantId, channel: "web", customerRef: `web-cart:${nonce}`,
+  return { tenantId, channel: "web", entryOrigin: "ONLINE_CUSTOMER", customerRef: `web-cart:${nonce}`,
     items: lines.map((line) => line.packCode
       ? { sku: line.sku, size: line.size, qty: line.qty, packCode: line.packCode, packQty: line.qty }
       : { sku: line.sku, size: line.size, qty: line.qty }),

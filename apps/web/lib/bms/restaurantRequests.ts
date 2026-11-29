@@ -217,6 +217,7 @@ export async function reviewRestaurantRequest(input: {
           packUnitName:pack.unit_name,packUnitPrice:pack.price == null ? null : Number(pack.price)});
       }
       const order = await createOrderInTx(client,{tenantId:input.tenantId,channel:row.channel as Channel,
+        entryOrigin:"ONLINE_REQUEST",
         customerId:row.customer_id,customerRef:row.customer_ref,locationId:row.location_id,
         fulfillmentType:row.fulfillment_type,promisedAt:row.requested_at,couponCode:row.coupon_code,
         items:orderItems,editorId:input.actorUserId,acceptedRestaurantRequestId:input.id});

@@ -44,11 +44,14 @@ import { useI18n } from "@/lib/i18nContext";
 // ---- Types --------------------------------------------------
 type OrderStatus =
   | "PENDING" | "PAID" | "PACKING" | "SHIPPED" | "COMPLETED" | "CANCELLED" | "RETURNED";
+type OrderOriginKind = "KIOSK_ONLY" | "POS_STAFF_ONLY" | "STAFF_BACKOFFICE_ONLY" | "ONLINE_ONLY" | "MIXED" | "MIXED_PARTIAL" | "PARTIAL" | "UNKNOWN";
+const ORIGIN_KINDS: OrderOriginKind[] = ["KIOSK_ONLY", "POS_STAFF_ONLY", "STAFF_BACKOFFICE_ONLY", "ONLINE_ONLY", "MIXED", "MIXED_PARTIAL", "PARTIAL", "UNKNOWN"];
 
 type OrderItem = { product_sku: string; product_name: string | null; size: string; qty: number; unit_price: number; line_amount: number };
 type Order = {
   id: string;
   channel: string;
+  originKind: OrderOriginKind;
   customer_ref: string | null;
   status: OrderStatus;
   total_amount: number;
@@ -71,6 +74,7 @@ type Order = {
   posDeviceName: string | null;
   registeredPosNo: string | null;
   posShiftId: string | null;
+  kioskRequestCodes: string[];
   created_at: string;
   updated_at: string;
   items: OrderItem[];
@@ -81,9 +85,9 @@ type Order = {
 
 // ---- GraphQL ------------------------------------------------
 const Q_ORDERS = gql`
-  query BmsOrders($search: String, $status: BmsOrderStatus, $locationId: ID, $limit: Int, $offset: Int) {
-    bmsOrders(search: $search, status: $status, locationId: $locationId, limit: $limit, offset: $offset) {
-      id channel customer_ref status total_amount discount_amount shipping_fee amount_due deposit_paid deposit_balance_due deposit_status coupon_code
+  query BmsOrders($search: String, $status: BmsOrderStatus, $originKind: BmsOrderOriginKind, $locationId: ID, $limit: Int, $offset: Int) {
+    bmsOrders(search: $search, status: $status, originKind: $originKind, locationId: $locationId, limit: $limit, offset: $offset) {
+      id channel originKind customer_ref status total_amount discount_amount shipping_fee amount_due deposit_paid deposit_balance_due deposit_status coupon_code kioskRequestCodes
       locationId locationName branchCode posDeviceName registeredPosNo posShiftId fulfillmentType retailFulfillmentType quoteSiteAddress promisedAt pendingRefundCount pendingRefundAmount pendingRefundSince created_at updated_at hasShippingAddress
       discountLines { source label amount pointsUsed }
       items { product_sku product_name size qty unit_price line_amount }
@@ -146,6 +150,37 @@ const money = (n: number) => `${Number(n || 0).toLocaleString()} ฿`;
 const orderSubtotal = (order: Order) =>
   order.items.reduce((sum, it) => sum + (Number(it.unit_price) || 0) * (Number(it.qty) || 0), 0);
 
+function KioskOrderSource({ order, canOpenTrace, label }: { order: Order; canOpenTrace: boolean; label: string }) {
+  if (!order.kioskRequestCodes?.length) return null;
+  return <Space size={4} wrap>{order.kioskRequestCodes.map((code) => {
+    const text = `${label} · ${code.slice(0, 8).toUpperCase()}`;
+    return canOpenTrace && order.locationId
+      ? <Link key={code} href={`/admin/restaurant-floor?locationId=${encodeURIComponent(order.locationId)}&requestCode=${encodeURIComponent(code)}#kiosk-trace`}><Tag color="red" style={{ cursor: "pointer" }}>{text}</Tag></Link>
+      : <Tag key={code} color="red">{text}</Tag>;
+  })}</Space>;
+}
+
+function originLabel(kind: OrderOriginKind, t: (key: string) => string): string {
+  switch (kind) {
+    case "KIOSK_ONLY": return t("admin_orders.origin_kiosk_only");
+    case "POS_STAFF_ONLY": return t("admin_orders.origin_pos_staff_only");
+    case "STAFF_BACKOFFICE_ONLY": return t("admin_orders.origin_staff_backoffice_only");
+    case "ONLINE_ONLY": return t("admin_orders.origin_online_only");
+    case "MIXED": return t("admin_orders.origin_mixed");
+    case "MIXED_PARTIAL": return t("admin_orders.origin_mixed_partial");
+    case "PARTIAL": return t("admin_orders.origin_partial");
+    case "UNKNOWN": return t("admin_orders.origin_unknown");
+  }
+}
+
+function OrderOriginBadge({ kind, t }: { kind: OrderOriginKind; t: (key: string) => string }) {
+  const colors: Record<OrderOriginKind, string> = {
+    KIOSK_ONLY: "red", POS_STAFF_ONLY: "blue", STAFF_BACKOFFICE_ONLY: "geekblue",
+    ONLINE_ONLY: "green", MIXED: "purple", MIXED_PARTIAL: "gold", PARTIAL: "gold", UNKNOWN: "default",
+  };
+  return <Tag color={colors[kind] ?? "default"}>{originLabel(kind, t)}</Tag>;
+}
+
 function OrdersManagement() {
   const uiText = useUiText();
   const { t, lang } = useI18n();
@@ -153,6 +188,7 @@ function OrdersManagement() {
   const { can } = useBmsPermissions();
   const isMobile = useIsMobile();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("ALL");
+  const [originFilter, setOriginFilter] = useState<OrderOriginKind | null>(null);
   const [locationFilter, setLocationFilter] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -170,7 +206,7 @@ function OrdersManagement() {
   }, [searchInput, search]);
 
   const { data, loading, error, refetch } = useQuery(Q_ORDERS, {
-    variables: { search: search || null, status: filter === "ALL" ? null : filter, locationId: locationFilter, limit: 101, offset },
+    variables: { search: search || null, status: filter === "ALL" ? null : filter, originKind: originFilter, locationId: locationFilter, limit: 101, offset },
     fetchPolicy: "cache-and-network",
     pollInterval: 15000,
   });
@@ -257,10 +293,15 @@ function OrdersManagement() {
 
   const columns = useMemo(
     () => [
-      { title: uiText("admin_ui.en_order_1d757"), dataIndex: "id", key: "id", width: 100,
-        render: (id: string) => <Typography.Text code>{id.slice(0, 8)}</Typography.Text> },
+      { title: uiText("admin_ui.en_order_1d757"), dataIndex: "id", key: "id", width: 180,
+        render: (id: string, r: Order) => <Space direction="vertical" size={3}>
+          <Typography.Text code>{id.slice(0, 8)}</Typography.Text>
+          <KioskOrderSource order={r} canOpenTrace={can("restaurant.floor.manage")} label={t("admin_orders.kiosk_source")} />
+        </Space> },
       { title: uiText("admin_ui.en_channel_879f0"), dataIndex: "channel", key: "channel", width: 90,
         render: (c: string) => <Tag color={CHANNEL_COLOR[c] || "default"}>{c}</Tag> },
+      { title: t("admin_orders.origin_column"), dataIndex: "originKind", key: "originKind", width: 190,
+        render: (kind: OrderOriginKind) => <OrderOriginBadge kind={kind} t={t} /> },
       { title: uiText("admin_ui.en_customer_0e857"), dataIndex: "customer_ref", key: "customer_ref",
         render: (c: string | null) => c || <span style={{ color: "#999" }}>—</span> },
       {
@@ -344,6 +385,15 @@ function OrdersManagement() {
         />
         <Select
           allowClear
+          aria-label={t("admin_orders.origin_filter")}
+          placeholder={t("admin_orders.origin_filter")}
+          style={{ width: isMobile ? "100%" : 230 }}
+          value={originFilter ?? undefined}
+          onChange={(value) => { setOffset(0); setOriginFilter(value ?? null); }}
+          options={ORIGIN_KINDS.map((kind) => ({ value: kind, label: originLabel(kind, t) }))}
+        />
+        <Select
+          allowClear
           placeholder={t("admin_orders.branch_filter_placeholder")}
           style={{ width: isMobile ? "100%" : 220 }}
           value={locationFilter ?? undefined}
@@ -357,22 +407,26 @@ function OrdersManagement() {
         type="info" showIcon closable style={{ marginBottom: 16 }}
         message={t("admin_orders.workflow_hint")}
       />
+      {can("restaurant.floor.manage") && <Alert
+        type="info" showIcon closable style={{ marginBottom: 16 }}
+        message={<>{t("admin_orders.kiosk_not_order_hint")} <Link href="/admin/restaurant-floor#kiosk-trace">{t("admin_orders.kiosk_trace_link")}</Link></>}
+      />}
 
       {isMobile ? (
         <AdminMobileList
-          key={`${search}-${filter}-${locationFilter}-${offset}`}
+          key={`${search}-${filter}-${originFilter}-${locationFilter}-${offset}`}
           loading={loading}
           dataSource={orders}
           rowKey={(o) => o.id}
           totalText={(n) => (offset > 0 || hasOlderOrders)
             ? t("admin.batch_loaded", { count: n })
             : t("admin_orders.total_orders", { n })}
-          renderItem={(r) => <MobileOrderCard key={r.id} order={r} actions={actionsFor(r)} />}
+          renderItem={(r) => <MobileOrderCard key={r.id} order={r} actions={actionsFor(r)} canOpenTrace={can("restaurant.floor.manage")} />}
           emptyText={t("admin_orders.empty_no_orders")}
         />
       ) : (
         <Table
-          key={`${search}-${filter}-${locationFilter}-${offset}`}
+          key={`${search}-${filter}-${originFilter}-${locationFilter}-${offset}`}
           rowKey="id" loading={loading} dataSource={orders} columns={columns}
           scroll={{ x: "max-content" }}
           expandable={{ expandedRowRender: (r: Order) => <OrderDetails order={r} /> }}
@@ -539,7 +593,7 @@ function OrderDetails({ order: r }: { order: Order }) {
 }
 
 /** 1 ออร์เดอร์ = 1 การ์ดบนมือถือ — รายละเอียด (journey/รายการ) กางในการ์ดเดียวกัน */
-function MobileOrderCard({ order: r, actions }: { order: Order; actions: React.ReactNode }) {
+function MobileOrderCard({ order: r, actions, canOpenTrace }: { order: Order; actions: React.ReactNode; canOpenTrace: boolean }) {
   const uiText = useUiText();
   const { t } = useI18n();
   const STATUS_LABEL = useMemo(() => getStatusLabel(t), [t]);
@@ -549,11 +603,13 @@ function MobileOrderCard({ order: r, actions }: { order: Order; actions: React.R
       title={
         <Space size={6} wrap>
           <Typography.Text code>{r.id.slice(0, 8)}</Typography.Text>
-          <Tag color={CHANNEL_COLOR[r.channel] || "default"} style={{ marginInlineEnd: 0 }}>{r.channel}</Tag>
+          <KioskOrderSource order={r} canOpenTrace={canOpenTrace} label={t("admin_orders.kiosk_source")} />
         </Space>
       }
       extra={<Tag color={STATUS_COLOR[r.status]} style={{ marginInlineEnd: 0 }}>{STATUS_LABEL[r.status]}</Tag>}
       fields={[
+        { label: t("admin_orders.channel_column"), value: <Tag color={CHANNEL_COLOR[r.channel] || "default"}>{r.channel}</Tag> },
+        { label: t("admin_orders.origin_column"), value: <OrderOriginBadge kind={r.originKind} t={t} /> },
         { label: t("admin_orders.customer_label"), value: r.customer_ref || <span style={{ color: "#999" }}>—</span> },
         { label: t("admin_orders.sale_branch"), value: r.locationName ? `${r.locationName}${r.branchCode ? ` (${r.branchCode})` : ""}` : "—" },
         ...(r.quoteSiteAddress ? [{ label: t("admin_orders.quote_site_address"), value: r.quoteSiteAddress }] : []),

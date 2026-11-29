@@ -8,6 +8,8 @@ import { publicErrorMessage } from "@/lib/publicErrorMessage";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { readRestaurantKioskJson } from "@/lib/bms/restaurantKioskRequestBody";
 import { RestaurantCheckError } from "@/lib/bms/restaurantPosErrors";
+import { publicKioskAttractImages } from "@/lib/bms/restaurantKioskAttract";
+import { restaurantKioskPrivateStatus } from "@/lib/bms/restaurantKioskPayment";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,10 +31,12 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
   const block = await limited(token, submissionId ? "status" : "menu", 60);
   if (block) return block;
   try {
-    return NextResponse.json(submissionId
-      ? await restaurantKioskSubmissionStatus(token, submissionId)
-      : await restaurantKioskMenu(token));
+    if (submissionId) return NextResponse.json(await restaurantKioskSubmissionStatus(token, submissionId));
+    const menu = await restaurantKioskMenu(token);
+    const attractImages = await publicKioskAttractImages(token);
+    return NextResponse.json({ ...menu, attractImages });
   } catch (error) {
+    if (!(error instanceof RestaurantCheckError)) throw error;
     return NextResponse.json({ error: publicErrorMessage(error, "จอสั่งอาหารไม่พร้อมใช้งาน") },
       { status: error instanceof RestaurantCheckError && error.code === "KIOSK_UNAVAILABLE" ? 410 : 409 });
   }
@@ -50,8 +54,8 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       ? "คำขอใหญ่เกิน 32 KiB" : "ข้อมูลคำขอไม่ถูกต้อง" },
       { status: error instanceof Error && error.message === "BODY_TOO_LARGE" ? 413 : 400 });
   }
-  const action = body.action === "detail" ? "detail" : "submit";
-  const block = await limited(token, action, action === "detail" ? 60 : 10);
+  const action = body.action === "detail" ? "detail" : body.action === "status" ? "status" : "submit";
+  const block = await limited(token, action, action === "submit" ? 10 : 60);
   if (block) return block;
   try {
     if (action === "detail") {
@@ -61,6 +65,11 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
         packCode: typeof body.packCode === "string" ? body.packCode : null,
       }));
     }
+    if (action === "status") {
+      return NextResponse.json(await restaurantKioskPrivateStatus(token,
+        typeof body.submissionId === "string" ? body.submissionId : "",
+        typeof body.idempotencyKey === "string" ? body.idempotencyKey : ""));
+    }
     const result = await submitRestaurantKioskOrder({
       token, serviceMode: body.serviceMode,
       idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : "",
@@ -68,7 +77,9 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
     });
     return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
   } catch (error) {
-    return NextResponse.json({ error: publicErrorMessage(error, "ส่งคำขอไม่สำเร็จ กรุณาติดต่อพนักงาน") },
+    if (!(error instanceof RestaurantCheckError)) throw error;
+    return NextResponse.json({ code: error instanceof RestaurantCheckError && error.code === "KIOSK_PAUSED" ? "KIOSK_PAUSED" : undefined,
+      error: publicErrorMessage(error, "ส่งคำขอไม่สำเร็จ กรุณาติดต่อพนักงาน") },
       { status: error instanceof RestaurantCheckError && error.code === "KIOSK_UNAVAILABLE" ? 410 : 409 });
   }
 }

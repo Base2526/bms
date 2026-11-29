@@ -1,5 +1,11 @@
 # Point of Sale (POS)
 
+Order origin labels are separate from the payment surface: a restaurant check may include BMS
+Kiosk, table QR and POS-staff lines even though its order channel is `pos`. The POS check shows
+source evidence per line when available; settlement still uses the ordinary `recordPosSale()` and
+tax snapshot path. See [order-origin.md](order-origin.md) for the decision table, legacy unknowns,
+and money attribution limits. Migration `10.152` is a source-tree change, not a deployment claim.
+
 ## สินค้าชั่วคราวที่ยังไม่มีในแค็ตตาล็อก (`10.129`)
 
 POS ขายปลีกบนเว็บ, Desktop และมือถือรับ **สินค้าจริงที่ยังไม่มี SKU** ได้จากปุ่ม
@@ -2748,6 +2754,28 @@ after inactivity. Pending proposals expire after 30 minutes; rotating or disabli
 them immediately. Kiosk payment and
 unseated dine-in orders are outside this phase.
 
+An unexpected kiosk API failure returns 500, so the customer screen keeps the same frozen
+submission body and idempotency key for a retry. A definite menu or readiness rejection returns
+409/410 and follows the existing correction/recovery path. After a proposal commits, an
+informational server log records its eight-character request-code prefix, status, replay flag,
+tenant, branch and kiosk record ID. It does not record the URL token, idempotency key, item JSON,
+customer note or an unverified physical device identity. POS accept/reject audit rows and the
+branch-scoped manager trace link the request to its check, kitchen items and later payment.
+
+On the customer review step, wide screens place the selected items on the left and a sticky request summary on the right; narrow and portrait screens stack them. The summary shows service mode, line count and estimated total beside the staff-review submit action. Removing an item updates the estimate immediately; an empty cart cannot submit. Add items returns to the catalog with the cart and service mode intact. A paused branch keeps the cart but disables submission until ordering resumes.
+
+**Shift handoff.** Pair each Desktop Kiosk once. A branch accepts new requests while at least
+one POS shift in that branch is open. Closing one of several shifts leaves ordering available;
+closing the last pauses new proposals without changing the branch URL, device credentials,
+maintenance PINs or existing PENDING proposals. The customer screen shows a bilingual pause and
+polls for readiness, preserving an in-progress cart until its normal idle reset. The next cashier
+opens a POS shift with their own PIN, checks pending request codes, and continues review through
+the existing POS permission and PIN flow. Closing a shift clears the POS operator session and
+prompts the next employee to verify their own PIN. An open shift is not evidence that someone is watching
+the inbox; assign an operator during the pilot. The server serializes final shift close and
+proposal submission under a branch transaction lock. An existing request keeps its original
+30-minute expiry. Only an intentional branch URL rotation/disable expires pending proposals.
+
 **One-branch assisted pilot procedure.** Assign one cashier to watch the Kiosk badge and one
 floor worker to help guests; they may be the same person only while the badge remains visible.
 Desktop hosts this same `/pos/restaurant` screen, including its paired-device token, shift/PIN
@@ -2767,8 +2795,9 @@ For dine-in, the floor worker opens a table check before accepting. Ask the gues
 code, search it in the Kiosk panel, choose the exact check (including split-bill number), review
 the server's latest catalog quote against the amount recorded at submission, and confirm the
 guest's table/bill with the guest. If price changed, explain it and check the explicit confirmation.
-The quote is before promotions, discounts and VAT; the final amount is calculated by the normal
-POS settlement. Accept **only when the guest is ready to proceed**, because acceptance reserves
+The quote uses VAT-inclusive catalog selling prices before promotions and discounts. The final
+amount and VAT breakdown are calculated by the normal POS settlement. Accept **only when the guest
+is ready to proceed**, because acceptance reserves
 stock and sends the kitchen round before payment. The service compares the preview fingerprint and
 the selected check's version/table/opening time again before committing. A closed, moved or changed
 check requires a new preview. An operator must not infer the table from the kiosk: the browser
@@ -2783,6 +2812,28 @@ pickup number **after the sale commits**. A failed queue issue leaves the sale s
 existing issue-again action on that completed bill. Without numbering, staff call and hand over
 by the bill/receipt. KDS READY, call, collect and receipt printing remain the ordinary POS flow.
 The kiosk request code is never a pickup number or proof of payment.
+From `10.153`, the cashier may confirm a **display-only** amount in the restaurant
+checkout panel for a single accepted Kiosk request whose entire current check has
+immutable linked lines, no member/discount, no cash rounding and no unsent items.
+The guest sees the server's current order lines and amount for at most five minutes
+while the check version, order, amount and OPEN/PENDING states remain unchanged.
+This does not take money. Cash is handed to staff; only the existing POS settlement
+records payment, receipt and tax. QR on the Kiosk remains disabled without a
+bill-bound provider confirmation path; card availability is not asserted from a
+store-wide account. Mixed, split, changed or unverified bills stay counter-only.
+The guest's private status read requires the in-memory submission idempotency key
+in a POST body; idle reset discards it. A completed sale is shown as paid only when
+all linked lines and a confirmed payment still support that state. A pickup number
+is shown only when the existing POS queue service issued one.
+POS and the
+manager trace label the proposal **BMS Kiosk** using its branch-scoped submission and
+immutable check-item links. The kiosk record belongs to the shared public branch URL;
+it does not identify which physical Desktop sent a request. The sales report counts
+submitted/accepted requests by submission date and paid restaurant bills by POS payment
+date. A bill with mapped Kiosk and other lines is mixed; a bill without mapped lines is
+unattributed, not proven staff-entered. Kiosk net revenue remains unavailable because
+mixed discounts and completed refunds are not allocated to source lines; estimated
+customer totals are never sales.
 
 At `/admin/restaurant-floor`, a branch manager with `restaurant.floor.manage` can search the
 customer's request code in **Track kiosk requests**. The server rechecks branch scope and returns
@@ -2804,8 +2855,23 @@ This trace is a lookup, not a
 new sales ledger; existing POS reports and settlement remain authoritative. If a status read fails,
 check the request code and exact bill at POS before re-entering anything.
 
-Before closing the shift, resolve or reject pending requests, disable the kiosk while the shift is
-open, and verify the screen shows an unavailable state. On a network/POS/KDS/printer failure, use
+The Kiosk attribution card under reports uses the signed-in reader's allowed branches even when
+no branch is selected. It counts proposals by submission time, ever-paid restaurant bills by POS
+payment time, and return/void events that contain linked Kiosk lines by return creation time.
+Ever-paid includes a bill later returned or voided; the full-return and void cards describe
+current status for bills with a proven Kiosk line separately using `voided_at`.
+Only a check-item link proves Kiosk provenance. A paid bill without linked lines is unattributed,
+not proven staff-entered. Return event count may include mixed returns; linked returned pieces
+exclude old return rows without `pack_qty`. Payment, refunds, discounts and VAT cannot yet be
+allocated to Kiosk lines, so Kiosk net sales, refund amount and source-specific tax remain unknown.
+The public estimated menu price must not be described as before VAT: POS prices are configured
+inclusive, and the POS alone finalizes the bill and tax breakdown.
+
+Before closing a shift, check the server pending count and resolve or hand over pending request
+codes. Closing the last POS shift temporarily pauses new kiosk requests; it does not disable the
+branch URL or expire pending requests. The next cashier opens a shift with their own POS PIN and
+checks the same branch inbox. If the pending count cannot be loaded, treat it as unknown and check
+the inbox before closing. On a network/POS/KDS/printer failure, use
 the request-code search and exact check link to determine whether acceptance already committed
 before typing an order again. A lost response can replay acceptance without creating a new check;
 do not automatically retry an uncertain kitchen print job. Check the physical tray and Desktop
@@ -2823,12 +2889,15 @@ The red-and-white customer screen shows the shop's own menu, never demo dishes o
 `listRestaurantMenu()` selects active `RESTAURANT_POS` products for the token's branch. Its exact
 `bms_products.category` text supplies category filters only when a visible menu item has that value;
 the editable `bms_product_categories` list feeds the product form but is not inferred from a kitchen
-station. An uncategorized item remains under All. The hero uses the first sellable menu image and
+station. An uncategorized item remains under All. The dining choice stays ahead of the menu; customers
+can see real catalog cards before choosing but cannot add an item until choosing dine-in or takeaway.
+On wide screens a compact introduction and catalog sit side by side, while narrow screens put the
+catalog immediately after a short introduction. The introduction uses the first sellable menu image and
 the cards use `listPrimaryProductImages()` from the shop's catalog; missing/failed images fall back
 to a neutral food-and-drink graphic. Card starting prices use the same branch stock-policy/active-size
 calculation as Restaurant POS. Opening a card fetches the selected size, base price and modifier
 groups from the public detail API; the cart and modal are estimates, with no authoritative client
-pricing. The home screen previews only real sellable menu items. The header instructs customers to
+pricing. The header instructs customers to
 ask staff for help; it does not pretend to send a service call. A sticky cart and item dialog provide
 large touch controls, keyboard focus/close handling and Thai/English UI. The current kiosk route
 does not take payment, select a table, print a ticket or estimate wait time. Reset invalidates
@@ -2848,10 +2917,15 @@ multi-branch work.
 window loads only the exact approved `/kiosk/[token]` URL in a sandboxed Electron
 renderer with no preload, POS pairing, cashier PIN, IPC bridge or payment access.
 The local red-and-white setup/PIN/recovery screens are a separate renderer. A
-branch-scoped `restaurant.floor.manage` administrator registers one active kiosk
-device per branch at `/admin/restaurant-floor`, receives a dedicated one-time
-device credential, and sets a 6–8 digit maintenance PIN. Staff then install
-that credential and the public URL on the touch machine. The backend binds both
+branch-scoped `restaurant.floor.manage` administrator registers each kiosk
+device at `/admin/restaurant-floor`, receives its dedicated one-time
+device credential, and sets its own 6–8 digit maintenance PIN. Multiple active
+screens in one branch share the same public ordering URL; adding a device does
+not rotate that URL or expire pending proposals. Staff install each credential
+on its named touch machine only. Revocation, credential rotation and PIN changes
+affect only the selected device. Rotating or disabling the branch URL affects
+every screen in that branch and expires pending requests under the existing rule.
+The backend binds the credential and URL
 to the same active branch, displays server-derived shop/branch names for staff
 confirmation, and rechecks the binding before saving/opening the customer page.
 The credential is

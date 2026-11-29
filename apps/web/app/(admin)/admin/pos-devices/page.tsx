@@ -130,6 +130,7 @@ const SCANNER_PREFIX_OPTIONS = ["F9", ...Array.from({ length: 24 }, (_, index) =
 
 export default function PosDevicesPage() {
   const uiText = useUiText();
+  const [messageApi, messageContextHolder] = message.useMessage();
   const apollo = useApolloClient();
   const { can, loading: permsLoading, error: permsError, refetch: refetchPerms } = useBmsPermissions();
   const { data: meData } = useQuery(Q_ME);
@@ -247,14 +248,14 @@ export default function PosDevicesPage() {
     try {
       const values = await deviceForm.validateFields();
       await upsert({ variables: { input: { ...values, id: editing?.id ?? null } } });
-      message.success(uiText("admin_ui.pos_device_saved_6f443"));
+      messageApi.success(uiText("admin_ui.pos_device_saved_6f443"));
       setDeviceOpen(false);
       setEditing(null);
       deviceForm.resetFields();
       await refetch();
     } catch (e: any) {
       if (e?.errorFields) return; // form validation — antd แสดงเองแล้ว
-      message.error(e?.message ?? uiText("admin_ui.could_not_save_2fe23"));
+      messageApi.error(e?.message ?? uiText("admin_ui.could_not_save_2fe23"));
     }
   }
 
@@ -271,7 +272,7 @@ export default function PosDevicesPage() {
       }
       if (mounted.current && canIssue.current) setIssued({ token, device });
     } catch {
-      if (mounted.current) message.error(uiText("admin_ui.no_valid_token_received_yet_check_the_connection_dc1a2"));
+      if (mounted.current) messageApi.error(uiText("admin_ui.no_valid_token_received_yet_check_the_connection_dc1a2"));
     } finally {
       issueInFlight.current = false;
       if (mounted.current) setIssuing(false);
@@ -282,42 +283,44 @@ export default function PosDevicesPage() {
     try {
       if (!navigator.clipboard?.writeText) throw new Error(uiText("admin_ui.en_clipboard_unavailable_bec46"));
       await navigator.clipboard.writeText(value);
-      if (mounted.current) message.success(success);
+      if (mounted.current) messageApi.success(success);
     } catch {
-      if (mounted.current) message.warning(uiText("admin_ui.could_not_copy_select_the_text_and_copy_96d37"));
+      if (mounted.current) messageApi.warning(uiText("admin_ui.could_not_copy_select_the_text_and_copy_96d37"));
     }
   }
 
   async function toggleMode(userId: string, posOnly: boolean) {
     try {
       await setMode({ variables: { userId, posOnly } });
-      message.success(posOnly ? uiText("admin_ui.back_office_access_disabled_14676") : uiText("admin_ui.back_office_access_enabled_0d43e"));
+      messageApi.success(posOnly ? uiText("admin_ui.back_office_access_disabled_14676") : uiText("admin_ui.back_office_access_enabled_0d43e"));
       await refetch();
     } catch (e: any) {
-      message.error(e?.message ?? uiText("admin_ui.couldn_t_save_settings_473c9"));
+      messageApi.error(e?.message ?? uiText("admin_ui.couldn_t_save_settings_473c9"));
     }
   }
 
   async function savePin(target: { id: string; label: string }, pin: string | null) {
     if (pin !== null && !isPosPinValid(pin)) {
-      message.error(uiText("admin_ui.pin_must_contain_4_8_digits_24222"));
+      messageApi.error(uiText("admin_ui.pin_must_contain_4_8_digits_24222"));
       return;
     }
     try {
       await setPin({ variables: { userId: target.id, pin } });
-      message.success(pin === null ? uiText("admin_ui.pin_cleared_47036") : uiText("admin_ui.pin_set_297a4"));
+      messageApi.success(pin === null ? uiText("admin_ui.pin_cleared_47036") : uiText("admin_ui.pin_set_297a4"));
       if (pinFor?.id === target.id) {
         setPinFor(null);
         setPinValue("");
       }
       await refetch();
     } catch (e: any) {
-      message.error(e?.message ?? uiText("admin_ui.could_not_set_pin_5a625"));
+      messageApi.error(e?.message ?? uiText("admin_ui.could_not_set_pin_5a625"));
     }
   }
 
   return (
-    <Space direction="vertical" size="large" style={{ width: "100%" }}>
+    <>
+      {messageContextHolder}
+      <Space direction="vertical" size="large" style={{ width: "100%" }}>
       <AdminPageHeader title={uiText("admin_ui.pos_devices_b3778")}>
         <Link href="/admin/pos-manual"><Button icon={<ReadOutlined />}>{uiText("admin_ui.cashier_manual_3e8eb")}</Button></Link>
       </AdminPageHeader>
@@ -867,6 +870,7 @@ export default function PosDevicesPage() {
         <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
           {uiText("admin_ui.give_the_pin_directly_to_the_staff_member_dd375")}</Typography.Paragraph>
       </Modal>
-    </Space>
+      </Space>
+    </>
   );
 }
