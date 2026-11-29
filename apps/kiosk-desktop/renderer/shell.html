@@ -20,6 +20,11 @@
           <label for="device-token" data-text="credentialLabel"></label>
           <input id="device-token" type="password" autocomplete="off" spellcheck="false" />
           <small id="credential-hint" data-text="credentialHint"></small>
+          <div id="setup-mode-option" class="setup-mode-option">
+            <input id="setup-window-mode" type="checkbox" />
+            <label for="setup-window-mode" data-text="setupWindowMode"></label>
+            <small data-text="setupWindowModeWarning"></small>
+          </div>
           <div id="setup-status" class="status" role="status" aria-live="polite" hidden></div>
           <button id="setup-submit" type="submit" class="secondary" data-text="verifyBranch"></button>
           <button id="setup-open" type="button" class="primary" data-text="openCustomer" hidden></button>
@@ -37,6 +42,44 @@
         <div id="pin-status" class="status" role="status" aria-live="polite" hidden></div><button id="pin-submit" type="submit" class="primary" data-text="unlock"></button></form>
       <button id="pin-cancel" type="button" class="quiet" data-text="backToCustomer"></button>
     </section>
+  </main>
+
+  <main id="leave" class="pin-screen" hidden>
+    <header class="topbar"><span class="brand"><span class="brand-mark">B</span>BMS KIOSK</span><button type="button" class="language" data-toggle-language>TH · EN</button></header>
+    <section class="pin-content"><small data-text="staffOnly"></small><h1 data-text="leaveTitle"></h1><p data-text="leaveWarning"></p>
+      <button id="leave-confirm" type="button" class="primary" data-text="continueToPin"></button>
+      <button id="leave-cancel" type="button" class="quiet" data-text="backToCustomer"></button>
+    </section>
+  </main>
+
+  <main id="staff" class="pin-screen" hidden>
+    <header class="topbar"><span class="brand"><span class="brand-mark">B</span>BMS KIOSK</span><button type="button" class="language" data-toggle-language>TH · EN</button></header>
+    <section class="pin-content"><small data-text="staffOnly"></small><h1 data-text="staffMenuTitle"></h1><p data-text="staffMenuDescription"></p><p id="verified-branch"></p>
+      <button id="staff-return" type="button" class="primary" data-text="backToCustomer"></button>
+      <button id="staff-window-mode" type="button" class="secondary" data-text="windowMode"></button>
+      <p id="staff-window-hint" data-text="windowModeHint"></p>
+      <div id="staff-mode-status" class="status" role="status" aria-live="polite" hidden></div>
+      <button id="staff-minimize" type="button" class="secondary" data-text="minimizeApp"></button>
+      <button id="staff-settings" type="button" class="quiet" data-text="changeDeviceSettings"></button>
+    </section>
+  </main>
+
+  <main id="minimizeConfirm" class="pin-screen" hidden>
+    <header class="topbar"><span class="brand"><span class="brand-mark">B</span>BMS KIOSK</span><button type="button" class="language" data-toggle-language>TH · EN</button></header>
+    <section class="pin-content"><h1 data-text="minimizeTitle"></h1><p data-text="minimizeWarning"></p>
+      <button id="minimize-confirm" type="button" class="primary" data-text="confirmMinimize"></button>
+      <button id="minimize-cancel" type="button" class="quiet" data-text="cancel"></button>
+    </section>
+  </main>
+
+  <main id="resuming" class="pin-screen" hidden>
+    <header class="topbar"><span class="brand"><span class="brand-mark">B</span>BMS KIOSK</span></header>
+    <section class="pin-content"><h1 data-text="checkingDevice"></h1><p data-text="checkingDescription"></p></section>
+  </main>
+
+  <main id="minimizeUnavailable" class="pin-screen" hidden>
+    <header class="topbar"><span class="brand"><span class="brand-mark">B</span>BMS KIOSK</span><button type="button" class="language" data-toggle-language>TH · EN</button></header>
+    <section class="pin-content"><h1 data-text="minimizeUnavailableTitle"></h1><p data-text="minimizeUnavailableDescription"></p><button id="minimize-retry" type="button" class="primary" data-text="backToCustomer"></button></section>
   </main>
 
   <main id="recovery" class="recovery-screen" hidden>

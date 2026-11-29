@@ -2,4 +2,7 @@
 .secondary{border:2px solid #c32232;border-radius:10px;background:#fff;color:#b52131;font-weight:700;padding:0 25px}
 .secondary:disabled{opacity:.55;cursor:wait}
 .form-panel .secondary{width:100%;margin-top:25px}
+#staff .pin-content>button,#leave .pin-content>button,#minimizeConfirm .pin-content>button{min-width:min(300px,100%);margin-top:12px}
+#staff #verified-branch{font-weight:700;color:#54464b}
 .form-panel #setup-open{margin-top:12px}
+.setup-mode-option{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:12px;align-items:start;margin:20px 0;padding:14px;border:1px solid #dfd1d4;border-radius:10px;background:#fff8f8}.setup-mode-option input{width:22px;height:22px;margin:2px 0 0}.setup-mode-option label{margin:0;font-weight:700}.setup-mode-option small{grid-column:2;color:#6b5e63;line-height:1.45}
