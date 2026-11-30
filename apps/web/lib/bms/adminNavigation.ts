@@ -173,6 +173,11 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     visible: (ctx) => ctx.archetype === "restaurant" && ctx.can("restaurant.floor.manage"),
   },
   {
+    id: "sales.retail-kiosk", route: "/admin/retail-kiosk", labelKey: "admin_nav.retail_kiosk",
+    section: "sales", workspace: "SHOP",
+    visible: (ctx) => ctx.archetype === "food_beverage" && ctx.can("retail.kiosk.manage"),
+  },
+  {
     id: "sales.delivery-platforms", route: "/admin/delivery-platforms", labelKey: "admin_nav.delivery_platforms",
     section: "sales", workspace: "SHOP",
     visible: (ctx) => ctx.archetype === "restaurant"
@@ -568,7 +573,7 @@ const ARCHETYPE_EMPHASIS: Record<string, readonly string[]> = {
   pharmacy: ["inventory.products", "sales.pos-shifts", "settings.pos-readiness"],
   b2b_wholesale: ["sales.quotations", "sales.orders", "inventory.product-packs", "finance.receivables", "inventory.purchase", "sales.shipment"],
   building_materials: ["sales.quotations", "sales.orders", "inventory.product-specs", "inventory.weighted-prices", "inventory.product-packs", "finance.receivables", "inventory.purchase", "sales.shipment"],
-  food_beverage: ["sales.pos-shifts", "inventory.products", "inventory.stock-models", "inventory.wastage"],
+  food_beverage: ["sales.retail-kiosk", "sales.pos-shifts", "inventory.products", "inventory.stock-models", "inventory.wastage"],
   beauty_personal_care: ["sales.orders", "inventory.products", "customers.customers"],
   gadgets_accessories: ["sales.orders", "inventory.products", "sales.shipment"],
   home_kitchen: ["sales.orders", "inventory.products", "sales.shipment"],

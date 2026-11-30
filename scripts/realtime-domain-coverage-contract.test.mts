@@ -225,6 +225,7 @@ const CONFIGURATION = [
   "bms_actions", "bms_pharmacy_clinical_evidence", "bms_pos_purchase_receipts",
   "bms_restaurant_qr_sessions", "bms_restaurant_table_qr_tokens",
   "bms_restaurant_kiosks", // Branch kiosk configuration: staff refetches after issue/rotate/disable.
+  "bms_retail_kiosks", "bms_retail_kiosk_products", // Pilot branch settings and SKU opt-ins refetch after each admin write.
   "bms_board_game_areas", "bms_board_game_public_locations", "bms_board_game_tables",
   "bms_board_game_time_rates", "bms_board_game_titles", "bms_board_game_offers",
   "bms_board_game_guest_tokens", "bms_board_game_branch_hours",
@@ -240,6 +241,8 @@ const POLLED_OPERATIONAL_SURFACE = [
   "bms_restaurant_kiosk_submissions", // POS kiosk badge polls branch proposals from every screen; review refreshes immediately.
   "bms_restaurant_kiosk_submission_items", // Inserted with acceptance; manager trace polls bounded branch evidence every 10s.
   "bms_restaurant_kiosk_devices", // Native shell checks revocation/PIN/URL binding every 15s; admin refetches after writes. No credential event payload.
+  "bms_retail_kiosk_submissions", // Branch POS inbox polls every 15s and refetches after review/sale; public status polls by exact key.
+  "bms_retail_kiosk_devices", // Shell polls device binding and admin refetches after writes; credentials never enter realtime.
   "bms_restaurant_kiosk_attract_media", // Public kiosk polls published branch images every 10s; manager editor refreshes after each confirmed write.
   // Fish intake page refreshes its bounded recent list after confirmed writes;
   // live/opening stock itself uses the canonical inventory movement path.

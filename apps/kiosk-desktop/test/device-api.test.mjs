@@ -16,6 +16,8 @@ test("device API sends credential only to the fixed origin and fails closed", as
   await api.bind("https://bms.jachoei.com", "secret", "a".repeat(43),
     "11111111-1111-4111-8111-111111111111");
   assert.equal(seen[0].url, "https://bms.jachoei.com/api/bms/restaurant-kiosk-device");
+  await api.status("https://bms.jachoei.com", "secret", "retail");
+  assert.equal(seen[3].url, "https://bms.jachoei.com/api/bms/retail-kiosk-device");
   assert.equal(seen[0].options.headers["x-kiosk-device-token"], "secret");
   assert.equal(JSON.parse(seen[1].options.body).pin, "123456");
   assert.equal(seen[1].options.redirect, "manual");
@@ -36,6 +38,8 @@ test("device API sends credential only to the fixed origin and fails closed", as
     { storeName: "FAKE shop", locationName: "FAKE branch" });
   assert.equal(publicSeen[0].options.headers, undefined);
   assert.equal(publicSeen[0].url.includes("/api/bms/restaurant-kiosk/"), true);
+  await menu.publicMenu("https://bms.jachoei.com", "a".repeat(43), "retail");
+  assert.equal(publicSeen[1].url.includes("/api/bms/retail-kiosk/"), true);
   const gone = createKioskDeviceApi(async () => new Response("{}", { status: 410 }));
   await assert.rejects(gone.publicMenu("https://bms.jachoei.com", "a".repeat(43)),
     (error) => error.code === "BINDING");

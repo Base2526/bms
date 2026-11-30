@@ -52,7 +52,8 @@ function skipsSessionLayer(pathname: string) {
   return isAuthPath(pathname) || pathname === "/learn" || pathname.startsWith("/learn/")
     || pathname === "/installer-report" || pathname === "/checkout" || pathname === "/pos"
     || pathname.startsWith("/pos/restaurant") || pathname.startsWith("/q/")
-    || pathname.startsWith("/kiosk/") || pathname === "/tax-invoice/request";
+    || pathname.startsWith("/kiosk/") || pathname.startsWith("/retail-kiosk/")
+    || pathname === "/tax-invoice/request";
 }
 
 export default function ClientProviders({

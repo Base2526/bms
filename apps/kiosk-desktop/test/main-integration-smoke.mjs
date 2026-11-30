@@ -19,6 +19,8 @@ let delayNextPage = false;
 let pinRevision = "11111111-1111-4111-8111-111111111111";
 let bindCalls = 0;
 let pinLocked = false;
+let delayNextBind = false;
+let delayedBindStarted = false;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
   const json = (status, data) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
@@ -45,7 +47,13 @@ const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
-    if (body.action === "bind") { bindCalls++; json(body.publicToken === token &&
+    if (body.action === "bind") { bindCalls++;
+      if (delayNextBind) {
+        delayNextBind = false;
+        delayedBindStarted = true;
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+      json(body.publicToken === token &&
       body.pinVersion === pinRevision && !urlGone ? 200 : 409,
       { storeName: "FAKE Restaurant", locationName: "FAKE Branch" }); return; }
     if (body.action === "verifyPin") { json(pinLocked ? 423 : body.pin === "123456" ? 200 : 403,
@@ -93,15 +101,31 @@ const nextWindowEvent = (win, name) => new Promise((resolve, reject) => {
   win.once(name, onEvent);
 });
 
+async function resumeAfterPosReview(label) {
+  const staff = await until(async () => {
+    const candidate = local();
+    if (!candidate?.isVisible()) return null;
+    const state = await candidate.webContents.executeJavaScript("window.bmsKiosk.getState()");
+    return state.view === "recovery" && state.reviewRequired ? candidate : null;
+  }, `${label}: POS review gate`);
+  assert.equal((await staff.webContents.executeJavaScript("window.bmsKiosk.retry()")).code,
+    "REVIEW_REQUIRED", `${label}: retry cannot bypass POS review`);
+  const result = await staff.webContents.executeJavaScript("window.bmsKiosk.reviewResume(true,'123456')");
+  assert.equal(result.ok, true, `${label}: ${JSON.stringify(result)}`);
+  return until(() => guest()?.isVisible() && guest(), `${label}: guest after POS review`);
+}
+
 app.whenReady().then(async () => { try {
   if (rememberedMode) {
-    const remembered = await until(() => guest()?.isVisible() && guest(), "remembered mode after app start", 60_000);
-    const locked = rememberedMode === "locked";
+    const remembered = await resumeAfterPosReview("remembered mode after app start");
+    const locked = process.platform !== "darwin" || rememberedMode === "locked";
     await until(() => remembered.isFullScreen() === locked, "remembered fullscreen state", 15_000);
     assert.equal(remembered.isKiosk(), locked);
     assert.equal(remembered.isFullScreen(), locked);
-    assert.equal(remembered.isResizable(), !locked);
-    assert.equal(remembered.isMinimizable(), !locked);
+    if (process.platform === "darwin") {
+      assert.equal(remembered.isResizable(), !locked);
+      assert.equal(remembered.isMinimizable(), !locked);
+    }
     assert.ok(bindCalls > 0, "startup rechecks the stored credential and branch URL");
     assert.equal(await remembered.webContents.executeJavaScript("typeof window.bmsKiosk"), "undefined");
     console.log(`remembered mode fixture: ${rememberedMode} starts ${locked ? "locked" : "windowed"} after server validation`);
@@ -121,12 +145,21 @@ app.whenReady().then(async () => { try {
   const invalid = await shell.webContents.executeJavaScript(
     `window.bmsKiosk.validate({url:'https://evil.test/kiosk/${token}',deviceToken:'${credential}'})`);
   assert.equal(invalid.code, "INVALID_URL");
+  delayNextBind = true;
+  await shell.webContents.executeJavaScript(`window.staleValidation = window.bmsKiosk.validate({
+    url:'${origin}/kiosk/${token}', deviceToken:'${credential}'}); true`);
+  await until(() => delayedBindStarted, "delayed validation reached server");
+  await shell.webContents.executeJavaScript("window.bmsKiosk.cancelMaintenance()");
+  const staleValidation = await shell.webContents.executeJavaScript("window.staleValidation");
+  assert.equal(staleValidation.code, "STALE", "a cancelled setup cannot retain a late verified proposal");
+  assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.activate()")).ok, false);
+  assert.equal(guest(), undefined, "late validation cannot open a customer page");
   await shell.webContents.executeJavaScript(`document.querySelector('#kiosk-url').value='${origin}/kiosk/${token}';
     document.querySelector('#device-token').value='${credential}'; document.querySelector('#setup-form').requestSubmit()`);
   await until(() => shell.webContents.executeJavaScript("!document.querySelector('#setup-open').hidden"), "server-verified branch");
   assert.match(await shell.webContents.executeJavaScript("document.querySelector('#setup-status').textContent"), /FAKE Branch/);
   await shell.webContents.executeJavaScript("document.querySelector('#setup-open').click()");
-  const customer = await until(() => guest(), "customer window");
+  const customer = await resumeAfterPosReview("newly paired customer window");
   console.log("integration: locked guest opened");
   await until(() => customer.isVisible(), "guest visible");
   assert.equal(await customer.webContents.executeJavaScript("typeof window.bmsKiosk"), "undefined");
@@ -204,9 +237,9 @@ app.whenReady().then(async () => { try {
   assert.match(await shell.webContents.executeJavaScript("document.querySelector('#verified-branch').textContent"), /FAKE Branch/);
   if (process.platform === "darwin") {
     assert.equal(await shell.webContents.executeJavaScript("document.querySelector('#staff-window-mode').hidden"), false);
-    assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.toggleWindowMode()")).ok, true);
-    const windowed = await until(() => guest() && guest() !== customer && guest().isVisible() && guest(),
-      "resizable customer window");
+    assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.toggleWindowMode()")).code, "REVIEW_REQUIRED");
+    const windowed = await resumeAfterPosReview("resizable customer window");
+    assert.notEqual(windowed, customer);
     console.log("integration: switched to staff window");
     assert.equal(windowed.isFullScreen(), false);
     assert.equal(windowed.isKiosk(), false);
@@ -253,8 +286,8 @@ app.whenReady().then(async () => { try {
     await until(() => !guest() && !controls(), "native minimize destroys the old customer session");
     const bindsBeforeDock = bindCalls;
     app.emit("activate"); // Dock activation must revalidate before any customer page returns.
-    const restoredWindow = await until(() => guest() && guest() !== windowed && guest().isVisible() && guest(),
-      "fresh windowed customer after Dock restore");
+    const restoredWindow = await resumeAfterPosReview("fresh windowed customer after Dock restore");
+    assert.notEqual(restoredWindow, windowed);
     assert.equal(restoredWindow.isFullScreen(), false);
     assert.equal(restoredWindow.getSize()[0], 900, "window width survives a temporary minimize");
     assert.equal(restoredWindow.getSize()[1], 650, "window height survives a temporary minimize");
@@ -269,8 +302,8 @@ app.whenReady().then(async () => { try {
       await until(() => !guest() && !controls(), `missing minimize event ${attempt + 1}`, 15_000);
       const bindsBeforeResume = bindCalls;
       app.emit("activate");
-      nextWindow = await until(() => guest() && guest() !== previous && guest().isVisible() && guest(),
-        `fresh guest after missing event ${attempt + 1}`);
+      nextWindow = await resumeAfterPosReview(`fresh guest after missing event ${attempt + 1}`);
+      assert.notEqual(nextWindow, previous);
       assert.equal(nextWindow.getSize()[0], 900);
       assert.ok(bindCalls > bindsBeforeResume);
     }
@@ -281,7 +314,7 @@ app.whenReady().then(async () => { try {
     nextWindow.webContents.sendInputEvent({ type: "keyDown", keyCode: "M", modifiers: ["meta"] });
     await until(() => !guest() && !controls(), "Command+M minimizes and retires customer", 15_000);
     app.emit("activate");
-    nextWindow = await until(() => guest() && guest().isVisible() && guest(), "fresh guest after Command+M");
+    nextWindow = await resumeAfterPosReview("fresh guest after Command+M");
     assert.equal(controls(), undefined, "restored staff window has no custom toolbar");
     nativeMenu.click();
     shell = await until(() => local()?.isVisible() && local(), "windowed staff shell");
@@ -291,7 +324,7 @@ app.whenReady().then(async () => { try {
     shell.minimize();
     await until(() => !guest() && !controls(), "minimizing staff shell clears the old customer session");
     app.emit("activate");
-    nextWindow = await until(() => guest() && guest().isVisible() && guest(), "fresh guest after staff shell minimize");
+    nextWindow = await resumeAfterPosReview("fresh guest after staff shell minimize");
     assert.equal(await nextWindow.webContents.executeJavaScript("sessionStorage.getItem('cart')"), null);
     for (const scenario of [
       { code: "BINDING", set: () => { urlGone = true; }, reset: () => { urlGone = false; } },
@@ -308,17 +341,17 @@ app.whenReady().then(async () => { try {
       shell = await until(async () => {
         const candidate = local();
         if (!candidate?.isVisible()) return null;
-        return (await candidate.webContents.executeJavaScript("window.bmsKiosk.getState()")).reason === scenario.code
+        return (await candidate.webContents.executeJavaScript("window.bmsKiosk.getState()")).reviewRequired
           ? candidate : null;
-      }, `recovery after ${scenario.code}`);
+      }, `POS review after ${scenario.code}`);
       assert.equal(shell.isMinimizable(), true, "window-mode recovery has a native yellow button");
       assert.equal(shell.isResizable(), true, "window-mode recovery remains resizable");
       assert.equal(guest(), undefined, "invalid binding never reveals prior customer page");
+      assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.reviewResume(true,'123456')")).code,
+        scenario.code, `${scenario.code}: review rechecks the server`);
       scenario.reset();
-      await new Promise((resolve) => setTimeout(resolve, 5200));
-      await shell.webContents.executeJavaScript("window.bmsKiosk.retry()");
-      nextWindow = await until(() => guest() && guest() !== previous && guest().isVisible() && guest(),
-        `fresh window after ${scenario.code}`);
+      nextWindow = await resumeAfterPosReview(`fresh window after ${scenario.code}`);
+      assert.notEqual(nextWindow, previous);
       console.log("integration: window recovery", scenario.code);
     }
     nativeMenu.click();
@@ -329,8 +362,9 @@ app.whenReady().then(async () => { try {
     assert.equal(await shell.webContents.executeJavaScript("document.querySelector('#staff-minimize').hidden"), true);
     assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.requestMinimize()")).ok, false,
       "window mode uses the native yellow button instead of a duplicate staff action");
-    assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.toggleWindowMode()")).ok, true);
-    await until(() => guest()?.isVisible() && guest()?.isKiosk(), "return to kiosk fullscreen");
+    assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.toggleWindowMode()")).code, "REVIEW_REQUIRED");
+    await resumeAfterPosReview("return to kiosk fullscreen");
+    await until(() => guest()?.isKiosk(), "kiosk fullscreen mode");
     assert.equal(await savedMode(), "CUSTOMER_LOCKED", "locked mode also persists");
     assert.equal((await controls().webContents.executeJavaScript("window.bmsKioskControls.openSettings()")).ok, true);
     shell = await until(() => local()?.isVisible() && local(), "locked staff shell after mode switch");
@@ -354,10 +388,11 @@ app.whenReady().then(async () => { try {
   assert.equal(BrowserWindow.getAllWindows().some((win) => win.isFullScreen()), false,
     "minimizing leaves no app fullscreen Space");
   await new Promise((resolve) => setTimeout(resolve, 1000));
-  app.emit("activate"); // Dock activation starts a new safe shell and revalidates the binding.
-  shell = await until(() => local() && local() !== shell && local(), "new staff shell after Dock activation");
-  let afterMaintenance = await until(() => guest() && guest() !== customer && guest()?.isVisible() && guest(),
-    "fresh guest after Dock restore");
+  app.emit("activate"); // Dock activation revalidates the binding before restoring a guest.
+  shell = await until(() => local() && (process.platform !== "darwin" || local() !== shell) && local(),
+    "staff shell after Dock activation");
+  let afterMaintenance = await resumeAfterPosReview("fresh guest after Dock restore");
+  assert.notEqual(afterMaintenance, customer);
   assert.equal(await afterMaintenance.webContents.executeJavaScript("sessionStorage.getItem('cart')"), null);
   assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.minimize()")).ok, false,
     "minimize is locked after returning to customer");
@@ -385,15 +420,16 @@ app.whenReady().then(async () => { try {
     await new Promise((resolve) => setTimeout(resolve, 300));
     scenario.set();
     app.emit("activate");
-    shell = await until(() => local() && local() !== shell && local(), "scenario restore shell");
+    shell = await until(() => local() && (process.platform !== "darwin" || local() !== shell) && local(),
+      "scenario restore shell");
     await until(() => shell.webContents.executeJavaScript("!document.querySelector('#recovery').hidden"), "scenario recovery");
-    assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.getState()")).reason, scenario.code);
+    assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.getState()")).reviewRequired, true);
     assert.equal(guest(), undefined, "failed validation never reveals old customer");
+    assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.reviewResume(true,'123456')")).code,
+      scenario.code, `${scenario.code}: review rechecks the server`);
     scenario.reset();
-    await new Promise((resolve) => setTimeout(resolve, 5200)); // retry rate limit
-    await shell.webContents.executeJavaScript("window.bmsKiosk.retry()");
-    afterMaintenance = await until(() => guest() && guest() !== before && guest()?.isVisible() && guest(),
-      "new guest after recovery");
+    afterMaintenance = await resumeAfterPosReview("new guest after recovery");
+    assert.notEqual(afterMaintenance, before);
     console.log("integration: locked recovery", scenario.code);
   }
   assert.equal((await controls().webContents.executeJavaScript("window.bmsKioskControls.openSettings()")).ok, true);
@@ -402,8 +438,8 @@ app.whenReady().then(async () => { try {
   await until(() => shell.webContents.executeJavaScript("!document.querySelector('#pin').hidden"), "PIN required again");
   assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.verifyPin('123456')")).ok, true);
   await until(() => shell.webContents.executeJavaScript("!document.querySelector('#staff').hidden"), "staff menu unlocked");
-  const afterTimeout = await until(() => guest() && guest() !== afterMaintenance && guest()?.isVisible() && guest(),
-    "settings timeout starts fresh customer session", 12_000);
+  const afterTimeout = await resumeAfterPosReview("settings timeout starts fresh customer session");
+  assert.notEqual(afterTimeout, afterMaintenance);
   assert.equal(await afterTimeout.webContents.executeJavaScript("sessionStorage.getItem('cart')"), null);
   await afterTimeout.webContents.executeJavaScript("sessionStorage.setItem('cart', 'FAKE-OLD-CUSTOMER')");
   failNextStatus = true;
@@ -426,7 +462,7 @@ app.whenReady().then(async () => { try {
   }
   urlGone = false;
   delayNextPage = true;
-  await shell.webContents.executeJavaScript("window.bmsKiosk.retry()");
+  assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.reviewResume(true,'123456')")).ok, true);
   const loading = await until(() => BrowserWindow.getAllWindows().find(
     (window) => window !== shell && window.getBounds().width > 300 && !window.isVisible()), "new guest is still loading");
   await shell.webContents.executeJavaScript("window.bmsKiosk.openMaintenance()");
@@ -434,19 +470,22 @@ app.whenReady().then(async () => { try {
     "PIN screen during slow guest load");
   await new Promise((resolve) => setTimeout(resolve, 2200));
   assert.equal(shell.isVisible(), true, "late guest load cannot hide the PIN screen");
-  assert.equal(shell.isAlwaysOnTop(), true, "staff PIN stays above any loading guest");
+  if (process.platform === "darwin") {
+    assert.equal(shell.isAlwaysOnTop(), true, "Mac staff PIN stays above any loading guest");
+  } else {
+    assert.equal(loading.isVisible(), false, "loading guest stays hidden behind the staff PIN");
+  }
   await shell.webContents.executeJavaScript("window.bmsKiosk.cancelMaintenance()");
-  const replacement = await until(() => guest() && guest() !== afterTimeout && guest() !== loading && guest(),
-    "fresh guest after retry");
+  const replacement = await resumeAfterPosReview("fresh guest after interrupted loading");
+  assert.notEqual(replacement, afterTimeout);
+  assert.notEqual(replacement, loading);
   await until(() => replacement.isVisible(), "fresh guest visible");
   assert.equal(await replacement.webContents.executeJavaScript("sessionStorage.getItem('cart')"), null);
   replacement.webContents.forcefullyCrashRenderer();
   await until(() => !guest() && shell.isVisible(), "renderer crash recovery");
   assert.match(await shell.webContents.executeJavaScript("document.querySelector('#recovery-title').textContent"),
     /หน้าจอสั่งอาหารหยุดทำงาน/);
-  await new Promise((resolve) => setTimeout(resolve, 5200));
-  await shell.webContents.executeJavaScript("window.bmsKiosk.retry()");
-  await until(() => guest()?.isVisible(), "fresh guest after crash");
+  await resumeAfterPosReview("fresh guest after crash");
   revoked = true;
   await until(() => !guest() && shell.isVisible(), "revocation closes guest", 18_000);
   assert.equal(await shell.webContents.executeJavaScript("!document.querySelector('#recovery').hidden"), true);

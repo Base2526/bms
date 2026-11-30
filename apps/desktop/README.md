@@ -2,6 +2,8 @@
 
 Windows, Linux and macOS desktop shell for the existing BMS POS+ surface. The backend remains
 authoritative; this app does not contain a database or a second settlement path.
+The current `0.2.14-pilot.13` build is an internal pilot, not a certified shop release: installers
+are unsigned and real printer, scanner, display, reconnect and OS-keystore acceptance is still open.
 
 BMS POS+ Cloud and BMS POS+ Hybrid POS are one product. This desktop shell is currently a cloud-connected POS
 surface within it; **Emergency Offline Mode is mobile-only**. The shell must not be sold as a local
@@ -178,6 +180,10 @@ probe cannot replace the new setup/recovery screen. Dock activation on macOS and
 all platforms reopen the cashier even if a manual/utility window is still open. A stale macOS
 local-server probe cannot start recovery after unpairing. Display hotplug while the cashier is
 closed cannot reopen the customer display by itself.
+
+The 2026-11-30 source audit passed 185 desktop Node tests, lint and the Windows Electron setup/
+recovery smoke. It did not exercise a paired shop, physical receipt printer, scanner, external
+display, signed installer, or OS keystore on Linux/macOS.
 
 The 2026-11-05 recheck passed 116 desktop Node tests, syntax checks, and 3,378 DB-free web tests
 (two skipped). The Windows Electron smoke covers setup/recovery, reopening the cashier while a

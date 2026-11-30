@@ -1,0 +1,88 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def debugOrigin = System.getenv('BMS_KIOSK_DEBUG_ORIGIN') ?: ''
+if (debugOrigin) {
+    def uri
+    try { uri = new URI(debugOrigin) }
+    catch (Exception ignored) { throw new GradleException('BMS_KIOSK_DEBUG_ORIGIN must be an HTTPS origin') }
+    if (uri.scheme != 'https' || !uri.host || !uri.rawAuthority || uri.rawUserInfo || uri.rawQuery ||
+        uri.rawFragment || (uri.rawPath && uri.rawPath != '')) {
+        throw new GradleException('BMS_KIOSK_DEBUG_ORIGIN must be an HTTPS origin without a path')
+    }
+}
+
+def releaseVars = [
+    storeFile: System.getenv('BMS_KIOSK_ANDROID_KEYSTORE_FILE'),
+    storePassword: System.getenv('BMS_KIOSK_ANDROID_KEYSTORE_PASSWORD'),
+    keyAlias: System.getenv('BMS_KIOSK_ANDROID_KEY_ALIAS'),
+    keyPassword: System.getenv('BMS_KIOSK_ANDROID_KEY_PASSWORD'),
+]
+def releaseRequested = gradle.startParameter.taskNames.any {
+    it.toLowerCase(java.util.Locale.ROOT).contains('release')
+}
+
+android {
+    namespace 'com.jachoei.bms.kiosk'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.jachoei.bms.kiosk'
+        minSdk 26 // Provisional until the target screen/firmware is chosen.
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0-pilot.1'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        buildConfigField 'String', 'DEBUG_ORIGIN', '""'
+    }
+
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            if (releaseVars.values().every { it }) {
+                storeFile file(releaseVars.storeFile)
+                storePassword releaseVars.storePassword
+                keyAlias releaseVars.keyAlias
+                keyPassword releaseVars.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            buildConfigField 'String', 'DEBUG_ORIGIN', groovy.json.JsonOutput.toJson(debugOrigin)
+        }
+        release {
+            if (releaseVars.values().every { it }) signingConfig signingConfigs.release
+            minifyEnabled false
+            debuggable false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    testOptions { unitTests.returnDefaultValues = false }
+}
+
+dependencies {
+    implementation 'androidx.activity:activity:1.13.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+}
+
+if (releaseRequested && releaseVars.values().any { !it }) {
+    throw new GradleException('Android Kiosk release signing environment is incomplete')
+}
+
+// Lifecycle tasks and Gradle abbreviations can resolve release work without naming it directly.
+gradle.taskGraph.whenReady { graph ->
+    if (releaseVars.values().any { !it } && graph.allTasks.any { task ->
+        task.project == project && task.name.toLowerCase(java.util.Locale.ROOT).contains('release')
+    }) throw new GradleException('Android Kiosk release signing environment is incomplete')
+}
