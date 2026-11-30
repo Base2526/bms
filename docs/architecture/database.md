@@ -1906,6 +1906,20 @@ anti-repeat rule safe across phones and app instances. These rows are deliberate
 submission items: they never carry product data, prices, stock reservations or kitchen tickets.
 Staff transitions and their audit rows commit in one tenant transaction.
 
+Migration `10.154` adds separate food/beverage retail counter Kiosk tables:
+`bms_retail_kiosks` (one active hashed URL per branch),
+`bms_retail_kiosk_products` (explicit tenant/branch/SKU opt-in),
+`bms_retail_kiosk_submissions` (unique kiosk idempotency key, bounded JSON
+lines, quote fingerprints, PENDING/ACCEPTED/REJECTED/EXPIRED/SOLD, exact POS
+`order_id` FK), and `bms_retail_kiosk_devices` (one active branch maintenance
+identity with hashed credential and PIN). Each has tenant/location FKs, RLS,
+`bms_app` grants and revisions; the device revision trigger removes credential
+and PIN hashes. Locator RLS reads require their own transaction-local token or
+device hash GUC. `beginTenantTx()` protects writes and audit. `SOLD` is written
+inside normal POS settlement with exact order-line verification; submissions
+never create orders themselves. This migration and its DB behavior remain
+unverified on a restored throwaway database and are **not** a rollout signal.
+
 Migration `10.144` adds `bms_restaurant_kiosks` and `bms_restaurant_kiosk_submissions` for
 branch-bound customer self-order screens. A kiosk row stores only the SHA-256 token digest and may
 be rotated or disabled by a PIN-authenticated floor manager. Its token selects the tenant and branch

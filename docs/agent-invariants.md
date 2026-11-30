@@ -1023,6 +1023,33 @@ deployment profile. The operator contract and remaining release gates live in
   a new installation instance; downloads are not installs; `ACTIVE` is registry state and only a recent
   `last_seen_at` indicates recent contact. Reporting is best-effort and can never fail setup or runtime.
 
+## Food and beverage counter Kiosk (assisted source pilot)
+
+- `food_beverage` keeps its own `/retail-kiosk/[token]`, `bms_retail_kiosk_*`
+  tables and retail `/pos` inbox. Do not widen `requireRestaurantTenant()`,
+  restaurant checks, `RESTAURANT_POS`, kitchen rounds or KDS. Only TAKEAWAY
+  counter pickup is in scope.
+- Admin issue/rotation, branch device identity and SKU opt-in need
+  `retail.kiosk.manage` and branch access. The public URL, device credential,
+  maintenance PIN and cashier PIN have separate authority. The latter needs
+  `pos.sell` and an open shift for staff review and sale.
+- Guest submissions are branch-scoped, bounded and idempotent proposals. A SKU
+  needs explicit branch opt-in plus `RETAIL_POS`; the server derives every price
+  and compares the quote fingerprint at review/sale. A changed quote requires
+  confirmation of that exact fingerprint; a further change requires another
+  review. The guest polls PENDING and ACCEPTED until a terminal result. No proposal writes money,
+  order, inventory or kitchen rows.
+- `recordPosSale()` is the sole money/stock path. It uses the stable proposal
+  idempotency key; finalization verifies the exact bill lines and links `order_id`
+  to the proposal with audit in that transaction. Never infer kiosk sales from
+  the order channel or a request code alone. Failed/expired/rejected proposals
+  remain non-sales.
+- Native Android/Desktop shells route by the validated URL and server binding,
+  keep device credentials in secure storage and preserve the staff/PIN recovery
+  gate after pairing, cold start, guest disposal, process death or uncertain POST
+  for both restaurant and food/beverage workflows. No shell has business rules or
+  cashier authority. Source pilot is No-Go pending restored DB and field checks.
+
 ## Restaurant POS (dine-in)
 
 `lib/bms/restaurantPos.ts`, `app/(pos)/pos/restaurant`, `app/api/pos/restaurant/*`,
@@ -1216,6 +1243,9 @@ own dine-in service. Operator detail:
   The native app fails closed on missing secure storage, revoked credential,
   invalid URL binding and PIN/network failure. Device and PIN hashes must not
   appear in audit, revision snapshots, logs or admin list responses.
+  On Linux, only identified Secret Service/KWallet backends may store the credential;
+  `basic_text` and unknown backends fail closed. Cancelled setup/PIN/recovery
+  requests must not retain a late pending proposal or reopen a prior guest.
   Device binding checks the current credential, PIN revision and public URL's
   branch together; wrong-branch/rotated-URL/PIN-change codes remain distinct.
   Native page-load callbacks must not revive a guest after PIN/recovery opens.

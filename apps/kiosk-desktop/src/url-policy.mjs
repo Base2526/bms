@@ -9,9 +9,10 @@ export function parseKioskUrl(value, allowedOrigins = CLOUD_ORIGINS) {
   if (url.protocol !== "https:" && !(url.protocol === "http:" &&
     ["localhost", "127.0.0.1"].includes(url.hostname) && allowedOrigins.includes(url.origin))) return null;
   if (!allowedOrigins.includes(url.origin) || url.username || url.password || url.search || url.hash) return null;
-  const match = /^\/kiosk\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
-  if (!match || !PUBLIC_TOKEN.test(match[1])) return null;
-  return { url: url.href, origin: url.origin, publicToken: match[1] };
+  const match = /^\/(kiosk|retail-kiosk)\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
+  if (!match || !PUBLIC_TOKEN.test(match[2])) return null;
+  return { url: url.href, origin: url.origin, workflow: match[1] === "retail-kiosk" ? "retail" : "restaurant",
+    publicToken: match[2] };
 }
 
 export function validDeviceCredential(value) {
@@ -19,5 +20,6 @@ export function validDeviceCredential(value) {
 }
 
 export function maskedKioskUrl(value) {
-  try { return `${new URL(value).origin}/kiosk/••••`; } catch { return "••••"; }
+  try { const parsed = parseKioskUrl(value); return parsed ? `${parsed.origin}/${parsed.workflow === "retail" ? "retail-kiosk" : "kiosk"}/••••` : "••••"; }
+  catch { return "••••"; }
 }

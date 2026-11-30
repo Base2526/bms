@@ -119,6 +119,18 @@ test("every Admin page keeps an entry point for someone who is allowed to open i
 });
 
 test("menu guards match the read gate of the page they open", () => {
+  const kioskRoute = "/admin/retail-kiosk";
+  assert.ok(routesOf(buildAdminNavigation(withPermissions(["retail.kiosk.manage"],
+    { archetype: "food_beverage" }), "SHOP")).includes(kioskRoute));
+  assert.ok(!routesOf(buildAdminNavigation(withPermissions([],
+    { archetype: "food_beverage" }), "SHOP")).includes(kioskRoute));
+  for (const archetype of ["restaurant", "mini_mart", "pharmacy", null])
+    assert.ok(!routesOf(buildAdminNavigation(withPermissions(["retail.kiosk.manage"],
+      { archetype }), "SHOP")).includes(kioskRoute), `${archetype} must not enter counter kiosk`);
+  const sidebar = source("apps/web/components/AdminSidebar.tsx");
+  assert.match(sidebar, /bmsStoreProfile\s*\{\s*businessArchetype/);
+  assert.match(sidebar, /archetype: bootstrapData\?\.bmsStoreProfile\?\.businessArchetype/);
+
   assert.ok(routesOf(buildAdminNavigation(withPermissions(["delivery.settlement.view"], { archetype: "restaurant" }), "SHOP"))
     .includes("/admin/delivery-platforms"), "finance-only staff must reach Delivery Analytics and Finance");
   assert.ok(!routesOf(buildAdminNavigation(withPermissions(["delivery.settlement.view"], { archetype: "mini_mart" }), "SHOP"))

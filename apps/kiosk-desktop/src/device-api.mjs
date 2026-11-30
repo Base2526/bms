@@ -6,10 +6,10 @@ export class KioskDeviceApiError extends Error {
 }
 
 export function createKioskDeviceApi(fetcher = globalThis.fetch) {
-  async function publicMenu(origin, publicToken) {
+  async function publicMenu(origin, publicToken, workflow = "restaurant") {
     let response;
     try {
-      response = await fetcher(new URL(`/api/bms/restaurant-kiosk/${encodeURIComponent(publicToken)}`, origin),
+      response = await fetcher(new URL(`/api/bms/${workflow === "retail" ? "retail-kiosk" : "restaurant-kiosk"}/${encodeURIComponent(publicToken)}`, origin),
         { method: "GET", redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (error) { throw new KioskDeviceApiError(error?.name === "TimeoutError" ? "TIMEOUT" : "NETWORK"); }
     if (response.status >= 300 && response.status < 400) throw new KioskDeviceApiError("REDIRECT");
@@ -28,10 +28,10 @@ export function createKioskDeviceApi(fetcher = globalThis.fetch) {
     }
     return { storeName: data.storeName, locationName: data.locationName };
   }
-  async function call(origin, deviceToken, method, body) {
+  async function call(origin, deviceToken, method, body, workflow = "restaurant") {
     let response;
     try {
-      response = await fetcher(new URL("/api/bms/restaurant-kiosk-device", origin), {
+      response = await fetcher(new URL(`/api/bms/${workflow === "retail" ? "retail-kiosk-device" : "restaurant-kiosk-device"}`, origin), {
         method, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: { "x-kiosk-device-token": deviceToken,
           ...(body ? { "content-type": "application/json" } : {}) },
@@ -57,22 +57,22 @@ export function createKioskDeviceApi(fetcher = globalThis.fetch) {
   }
   return {
     publicMenu,
-    async status(origin, token) {
-      const data = await call(origin, token, "GET");
+    async status(origin, token, workflow = "restaurant") {
+      const data = await call(origin, token, "GET", undefined, workflow);
       if (typeof data?.pinConfigured !== "boolean" || !UUID.test(data?.pinVersion ?? "")) {
         throw new KioskDeviceApiError("INVALID_RESPONSE");
       }
       return data;
     },
-    async bind(origin, token, publicToken, pinVersion) {
-      const data = await call(origin, token, "POST", { action: "bind", publicToken, pinVersion });
+    async bind(origin, token, publicToken, pinVersion, workflow = "restaurant") {
+      const data = await call(origin, token, "POST", { action: "bind", publicToken, pinVersion }, workflow);
       if (typeof data?.storeName !== "string" || typeof data?.locationName !== "string") {
         throw new KioskDeviceApiError("INVALID_RESPONSE");
       }
       return data;
     },
-    async verifyPin(origin, token, pin) {
-      const data = await call(origin, token, "POST", { action: "verifyPin", pin });
+    async verifyPin(origin, token, pin, workflow = "restaurant") {
+      const data = await call(origin, token, "POST", { action: "verifyPin", pin }, workflow);
       if (data?.status !== "OK" || !UUID.test(data?.pinVersion ?? "")) {
         throw new KioskDeviceApiError("INVALID_RESPONSE");
       }

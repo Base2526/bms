@@ -1,7 +1,23 @@
 # BMS Desktop Kiosk (assisted pilot)
 
-Standalone Electron shell for the existing `/kiosk/[token]` customer page. It is
-not Desktop POS and cannot accept proposals, settle checks or print receipts.
+Standalone Electron shell for restaurant `/kiosk/[token]` and food/beverage
+assisted-pilot `/retail-kiosk/[token]` customer pages. The exact URL chooses
+the corresponding public and device API; the server checks the credential,
+archetype and branch. Retail requests are reviewed and sold in retail `/pos`.
+It is not Desktop POS and cannot accept proposals, settle checks or print receipts.
+For either URL, pairing, cold start, renderer crash, main-frame reload and
+discarding a customer window keep the guest closed. Staff acknowledge checking
+pending/recent branch POS requests
+and enter a fresh server-verified maintenance PIN before reopening. Retry
+alone cannot pass this gate. The acknowledgement is a human declaration, not
+server proof of review; the maintenance PIN grants no POS authority.
+The current `0.1.0-pilot.17` source is an assisted pilot. A local package or
+fixture pass does not publish a signed branch installer or establish readiness
+for an unattended customer screen.
+The 30 Nov 2026 Windows source recheck ran lint, 11/11 Node unit tests,
+10 renderer-smoke screenshots at desktop/mobile sizes in Thai/English, and
+six native-main integration fixtures covering both URL workflows. Physical
+touch, restored-DB/POS/receipt and macOS/Linux acceptance remain untested.
 
 The optional idle promotion is configured per branch in the Web manager floor
 screen. Only published private still images are shown after 60 seconds on a
@@ -67,13 +83,15 @@ physical touchscreen behavior.
    **CUSTOMER_LOCKED** choice never turns into a desktop-accessible window.
 5. In staff window mode, press the native yellow button or `Command+M` once
    to minimize. This immediately discards that screen's customer renderer and
-   cart. Click the Dock icon to reopen; server checks finish before a fresh
-   customer page appears, with the previous window size. In locked fullscreen
+   cart. Click the Dock icon to reopen; staff review branch POS requests and
+   pass a server-verified maintenance PIN before a fresh customer page appears,
+   with the previous window size. In locked fullscreen
    mode, use the PIN-gated **Minimize temporarily** action and confirm the
    cart warning. Only this app window is minimized. The branch URL, other
    kiosks, device credential/PIN and already submitted requests are untouched.
-   Click BMS Kiosk in the Dock to return. The app checks the device, PIN
-   revision and branch URL with the server before it creates a fresh customer
+   Click BMS Kiosk in the Dock to return. Staff review recent/pending POS
+   requests and pass the server-verified maintenance PIN. The app then checks
+   the device, PIN revision and branch URL before it creates a fresh customer
    session. If verification fails, it shows recovery instead of an old cart.
    If macOS policy prevents minimizing, the app shows a safe error screen.
 
@@ -143,6 +161,14 @@ checks the device credential, current PIN revision and branch URL again when
 binding a screen, including after a PIN or credential change.
 Native load callbacks are bound to their own window: a page that finishes
 loading late cannot hide a PIN/recovery screen or revive an earlier guest.
+Late device/PIN and URL checks also cannot finish a cancelled setup or
+maintenance step, keep its pending proposal, or reopen a customer window after
+the staff screen has changed. An encrypted rename already in progress may
+leave a verified credential for the next launch. On Linux the app accepts only
+identified Secret Service/KWallet secure-storage backends; `basic_text` and unknown backends
+leave the saved credential untouched and open recovery. Each encrypted read/write
+rechecks the backend, so a keyring becoming unavailable during a running session
+cannot silently write a credential with a fallback backend.
 The native customer window checks the document response status and visible page
 content before showing it. A non-2xx document or an empty page opens a local
 recovery screen rather than a blank customer window. Recovery never displays the
@@ -231,7 +257,8 @@ server and branch. Other origins and non-kiosk paths remain blocked.
 
 `test:smoke` is a local Electron renderer fixture. `test:integration` runs the
 real native main against a local FAKE HTTP server in a temporary OS data
-directory, including a transient outage and device revocation. Both write
+directory, including a transient outage, device revocation and both workflow
+recovery gates. Both write
 screenshots to
 `.test-output/kiosk-desktop-shell/`. It is not a physical USB-touch, restored-DB,
 KDS, printer, cash or receipt acceptance test. See
@@ -246,7 +273,7 @@ and publishing a verified installer to a branch are separate gates:
 | OS | Package in the main checkout | Verified branch distribution |
 | --- | --- | --- |
 | Windows x64 | NSIS `.exe` (`pack:win`); Windows 10 x64 is the pilot minimum | Only a checksum-matching, Authenticode-verified release from an approved signer explicitly granted to the branch |
-| macOS Intel / Apple Silicon | No release package in the main checkout; a separate Mac worktree has an unsigned DMG trial | Closed. Define a supported minimum OS, test both architectures, sign with Developer ID, notarize, verify the result, and test installation before designing a Mac release channel |
+| macOS Intel / Apple Silicon | Source has an unsigned `pack:mac` DMG build target; no signed/notarized release package | Closed. Define a supported minimum OS, test both architectures, sign with Developer ID, notarize, verify the result, and test installation before designing a Mac release channel |
 | Linux x64 | No package format or minimum distribution defined | Closed. Select and test a package format and publisher/integrity verification before designing a Linux release channel |
 
 The current server upload and download routes remain Windows-only; neither
