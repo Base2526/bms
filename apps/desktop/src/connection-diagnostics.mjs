@@ -8,7 +8,7 @@ const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_GAPS = 100;
 const VALID_CODES = new Set([
   'POS_AUTHENTICATION', 'POS_PERMISSION', 'POS_RATE_LIMIT', 'POS_TIMEOUT',
-  'POS_CANCELLED', 'POS_SERVER', 'POS_VERSION', 'POS_PROTOCOL', 'POS_NETWORK',
+  'POS_CANCELLED', 'POS_SERVER', 'POS_VERSION', 'POS_PROTOCOL', 'POS_NETWORK', 'POS_UI_NOT_READY',
   'POS_BUSINESS', 'POS_RECOVERED', 'POS_REALTIME', 'POS_UNKNOWN_ERROR',
   'POS_RENDERER', 'POS_RENDERER_CRASHED', 'POS_RENDERER_OOM', 'POS_RENDERER_KILLED',
   'POS_RENDERER_LAUNCH_FAILED', 'POS_RENDERER_INTEGRITY_FAILURE',
@@ -25,7 +25,8 @@ const VALID_REASONS = new Set([
 ]);
 const POS_OPERATIONS = new Set(JSON.parse(readFileSync(new URL('./diagnostic-operations.json', import.meta.url), 'utf8')));
 const POS_ACTIONS = new Set([
-  'desktop.renderer.crash', 'desktop.navigation.failed', 'desktop.connection.recovered',
+  'desktop.renderer.crash', 'desktop.renderer.not_ready', 'desktop.loading_screen.failed',
+  'desktop.navigation.failed', 'desktop.connection.recovered',
   'desktop.startup.failed', 'desktop.pairing.failed', 'desktop.api.request', 'restaurant.api.request',
   'restaurant.api.failed', 'restaurant.api.result',
 ]);

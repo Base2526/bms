@@ -119,6 +119,8 @@ export type OrderItemInput = {
 export type CreateOrderInput = {
   tenantId: string;
   channel: Channel;
+  /** Trusted server entry path for a non-restaurant order; never derived from channel or request data. */
+  entryOrigin?: "POS_STAFF" | "ONLINE_CUSTOMER" | "ONLINE_PROVIDER" | "ONLINE_REQUEST" | "STAFF_BACKOFFICE";
   customerRef?: string | null;
   /**
    * ผูกบิลกับลูกค้าที่รู้ตัวตนแล้วโดยตรง (POS ค้นสมาชิกที่เคาน์เตอร์ — 7.96)
@@ -1643,6 +1645,19 @@ export async function createOrderInTx(
         boardGameSessionId, boardGameBillingGroupId, retailFulfillmentType, quoteSiteAddress]
     );
     const orderId = ord.rows[0].id;
+    if (input.entryOrigin && !input.restaurantCheckId) {
+      // Optional during rollout. Missing evidence means UNKNOWN, never an inferred source.
+      const evidenceTable = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.bms_order_entry_origins') IS NOT NULL AS present"
+      );
+      if (evidenceTable.rows[0]?.present) {
+        await client.query(
+          `INSERT INTO bms_order_entry_origins (tenant_id, order_id, entry_origin)
+           VALUES ($1, $2, $3)`,
+          [tenantId, orderId, input.entryOrigin]
+        );
+      }
+    }
 
     // Spend the pharmacist's approval in the same transaction that reserves the
     // stock it authorises. checkPharmacySaleInTx() above already took FOR UPDATE

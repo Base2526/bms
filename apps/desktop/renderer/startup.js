@@ -20,6 +20,7 @@ function showActionError(message) {
 }
 
 function renderStartupState() {
+  document.querySelector('#transaction-note').textContent = posText('หากผลรายการก่อนหน้าไม่ชัดเจน ให้ตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ');
   retryButton.textContent = retrying
     ? posText("กำลังลองใหม่…")
     : posText("ลองใหม่");
@@ -28,13 +29,16 @@ function renderStartupState() {
     loadingMessage.textContent =
       shellMessage(params.get("message")) ||
       posText("พบ Server ในเครื่องนี้ กำลังเริ่มบริการ กรุณารอสักครู่");
-  } else if (["error", "storage-error"].includes(params.get("state"))) {
+  } else if (["error", "ui-error", "storage-error"].includes(params.get("state"))) {
     loadingState.hidden = true;
     errorState.hidden = false;
+    document.querySelector('#transaction-note').hidden = false;
     if (params.get("state") === "storage-error") {
       document.querySelector("#error-heading").textContent = posText(
         "ยังอ่านข้อมูลจับคู่เดิมไม่ได้"
       );
+    } else if (params.get('state') === 'ui-error') {
+      document.querySelector('#error-heading').textContent = posText('หน้าขายยังไม่พร้อมแสดงผล');
     }
     errorMessage.textContent =
       shellMessage(actionError) ??

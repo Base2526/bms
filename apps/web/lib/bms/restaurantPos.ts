@@ -1002,6 +1002,32 @@ export async function getRestaurantCheck(tenantId: string, checkId: string, loca
       ORDER BY ci.created_at, ci.id`,
     [tenantId, checkId]
   );
+  const itemSources = new Map<string, { sourceKind: string; kioskRequestCode: string | null }>();
+  if (itemResult.rows.length) {
+    const sourceRows = await kioskTenantRead(tenantId, async (client) => {
+      const available = await client.query<{ present: boolean }>(
+        "SELECT to_regprocedure('public.bms_restaurant_check_item_origin(uuid,uuid)') IS NOT NULL AS present"
+      );
+      if (!available.rows[0]?.present) return [];
+      const result = await client.query<{ id: string; source_kind: string; kiosk_request_code: string | null }>(
+        `SELECT ids.id, bms_restaurant_check_item_origin($1::uuid, ids.id) AS source_kind,
+                (SELECT km.submission_id::text
+                   FROM bms_restaurant_kiosk_submission_items km
+                   JOIN bms_restaurant_kiosk_submissions ks
+                     ON ks.tenant_id=km.tenant_id AND ks.id=km.submission_id
+                    AND ks.location_id=km.location_id AND ks.status='ACCEPTED'
+                  WHERE km.tenant_id=$1 AND km.check_item_id=ids.id
+                  LIMIT 1) AS kiosk_request_code
+           FROM unnest($2::uuid[]) AS ids(id)`,
+        [tenantId, itemResult.rows.map((item) => item.id)]
+      );
+      return result.rows;
+    });
+    for (const source of sourceRows) itemSources.set(source.id, {
+      sourceKind: source.source_kind,
+      kioskRequestCode: source.source_kind === "KIOSK" ? source.kiosk_request_code : null,
+    });
+  }
   // Lines not yet sent to the kitchen have no order snapshot, so `amount_due` ignores them and a
   // bill full of fresh orders read ฿0.00. This is an estimate at list price + modifier deltas
   // (quantity tiers and promotions are applied when the kitchen round reserves the order); it is
@@ -1061,7 +1087,10 @@ export async function getRestaurantCheck(tenantId: string, checkId: string, loca
     reservationStatus: (row.reservation_status as string | null) ?? null,
     reservationLost: Boolean(row.current_order_id) && row.reservation_status !== "PENDING",
     openedAt: iso(row.opened_at),
-    items: itemResult.rows.map(mapCheckItem),
+    items: itemResult.rows.map((item) => ({ ...mapCheckItem(item),
+      sourceKind: itemSources.get(item.id)?.sourceKind ?? "UNKNOWN",
+      kioskRequestCode: itemSources.get(item.id)?.kioskRequestCode ?? null,
+    })),
   };
 }
 
@@ -1267,6 +1296,18 @@ export async function addRestaurantCheckItem(input: {
           resolved.modifierNames, resolved.kitchenNote,
           input.actorUserId]
       );
+      // Only this direct POS add path proves that staff entered the line. An
+      // accepted Kiosk/QR line also has added_by, so it cannot be inferred later.
+      // Before 10.152 is installed, keep the ordering path and leave provenance
+      // unknown; once installed, evidence and item commit in the same transaction.
+      const originTable = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.bms_restaurant_staff_item_origins') IS NOT NULL AS present"
+      );
+      if (originTable.rows[0]?.present) {
+        await client.query(`INSERT INTO bms_restaurant_staff_item_origins
+          (tenant_id, check_item_id, actor_id) VALUES ($1,$2,$3)`,
+          [input.tenantId, inserted.rows[0].id, input.actorUserId]);
+      }
       await client.query(
         `UPDATE bms_restaurant_checks
             SET version = version + 1, updated_at = now()
@@ -1816,6 +1857,19 @@ export async function acceptRestaurantQrSubmission(
           WHERE tenant_id = $1 AND location_id = $2 AND id = $3 AND status = 'PENDING'`,
         [input.tenantId, input.locationId, input.submissionId, input.actorUserId]
       );
+      const qrOriginTable = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.bms_restaurant_qr_item_origins') IS NOT NULL AS present"
+      );
+      if (qrOriginTable.rows[0]?.present) {
+        for (let index = 0; index < pending.rows.length; index += 1) {
+          await client.query(
+            `INSERT INTO bms_restaurant_qr_item_origins
+               (tenant_id, submission_id, submission_item_id, check_item_id)
+             VALUES ($1,$2,$3,$4)`,
+            [input.tenantId, input.submissionId, pending.rows[index].item_id, insertedIds[index]]
+          );
+        }
+      }
       await client.query(
         `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
          VALUES ($1,$2,'restaurant.qr_submission.accept',$3,$4::jsonb)`,

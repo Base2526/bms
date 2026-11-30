@@ -5,6 +5,12 @@
 AI must never delete orders, refund payments, or change prices without explicit human
 confirmation or role permission (see [../ai/prompts.md](../ai/prompts.md)).
 
+**Order source is separate from channel and payment.** `/admin/orders` now shows the existing
+`bms_orders.channel` beside a proven-source summary; `channel=pos` does not prove staff keyed every
+line. New non-restaurant orders can carry append-only server entry evidence (`10.152`); restaurant
+orders use current item-to-check-item links. Legacy orders without evidence remain unknown. See the
+[source decision table and reporting limits](order-origin.md).
+
 ## Order lifecycle
 
 

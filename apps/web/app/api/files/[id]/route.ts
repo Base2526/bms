@@ -49,6 +49,7 @@ function isBlockedGenericDownload(row: FileRow): boolean {
     .map((value) => value.toLowerCase());
   return names.some(
     (name) =>
+      name.includes("kiosk-attract-") ||
       name.includes("../") ||
       name.includes("..\\") ||
       BLOCKED_GENERIC_EXTENSIONS.has(path.extname(name))

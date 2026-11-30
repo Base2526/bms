@@ -317,6 +317,7 @@ export async function transitionQuote(tenantId: string, actorId: string, quoteId
           WHERE tenant_id=$1 AND quote_id=$2 ORDER BY line_no`, [tenantId, quoteId]);
       const created: CreateOrderResult = await createOrderInTx(client, {
         tenantId, channel: "web", customerId: quote.customer_id, locationId: quote.location_id,
+        entryOrigin: "STAFF_BACKOFFICE",
         items: rows.rows.map((line) => ({ sku: line.product_sku, size: line.size,
           qty: Number(line.base_qty), packCode: line.pack_code,
           packQty: Number(line.pack_qty) })),

@@ -1038,6 +1038,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
 
   type BmsPosRestaurantCheckItem {
     id: ID!
+    sourceKind: String!
+    kioskRequestCode: String
     sku: String!
     productName: String!
     size: String!

@@ -1,5 +1,6 @@
 // Local API fixture for the real admin floor route. No DB or business mutation.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { parse } from '../apps/web/node_modules/graphql/index.js';
 
@@ -9,17 +10,29 @@ const base = process.env.BMS_SMOKE_URL || 'http://127.0.0.1:3194';
 assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname));
 const anonymous = await fetch(`${base}/api/bms/kiosk-desktop-releases?locationId=11111111-1111-4111-8111-111111111111`);
 assert.equal(anonymous.status, 401, 'real release API must reject an anonymous browser before fixture routing');
+const anonymousVerify = await fetch(`${base}/api/admin/kiosk-desktop-releases/11111111-1111-4111-8111-111111111111/verify`);
+assert.equal(anonymousVerify.status, 401, 'real release verification must reject an anonymous browser');
 const anonymousTrace = await fetch(`${base}/api/bms/restaurant-kiosk-trace?locationId=11111111-1111-4111-8111-111111111111`);
 assert.equal(anonymousTrace.status, 401, 'real manager trace API must reject an anonymous browser before fixture routing');
+const anonymousDevices = await fetch(`${base}/api/bms/restaurant-kiosk-devices?locationId=11111111-1111-4111-8111-111111111111`);
+assert.equal(anonymousDevices.status, 401, 'real device list API must reject an anonymous browser before fixture routing');
+const anonymousAttract = await fetch(`${base}/api/bms/restaurant-kiosk-attract?locationId=11111111-1111-4111-8111-111111111111`);
+assert.equal(anonymousAttract.status, 401, 'real attract admin API must reject an anonymous browser');
 await mkdir('.test-output/restaurant-kiosk-admin-browser', { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  for (const { width, lang } of [{ width: 1440, lang: 'th' },
-    { width: 390, lang: 'th' }, { width: 390, lang: 'en' }]) {
+  for (const { width, lang } of [
+    { width: 1440, lang: 'th' }, { width: 800, lang: 'th' }, { width: 390, lang: 'th' },
+    { width: 1440, lang: 'en' }, { width: 800, lang: 'en' }, { width: 390, lang: 'en' },
+  ]) {
     let releaseMode = 'published';
     let traceMode = 'ready';
+    let issuedFixture = false;
+    let invalidLocationFixture = false;
+    let invalidAttractRequests = 0;
     const releaseId = '11111111-1111-4111-8111-111111111111';
-    const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+    const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block',
+      permissions: ['clipboard-read', 'clipboard-write'] });
     await context.addInitScript(() => {
       const original = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () {
@@ -38,20 +51,58 @@ try {
       if (path === '/api/auth/me') return route.fulfill({ json: { isAuthenticated: true,
         admin: { id: 'FAKE-admin', role: 'Administrator', name: 'Fixture manager' } } });
       if (path === '/api/realtime/ticket') return route.fulfill({ json: { ticket: 'FAKE' } });
-      if (path === '/api/bms/restaurant-kiosk-devices') return route.fulfill({ json: { devices: [
-        { id: 'FAKE-device-active', locationId: 'FAKE-branch', label: 'จอหน้าร้าน', active: true,
+      if (path === '/api/bms/restaurant-kiosk-devices') {
+        if (route.request().method() === 'POST') {
+          const body = route.request().postDataJSON();
+          assert.equal(body.confirmed, true);
+          assert.equal(body.locationId, 'abababab-abab-4bab-8bab-abababababab');
+          assert.equal(body.action, 'issue');
+          assert.equal(body.label, 'จอที่สอง');
+          issuedFixture = true;
+          return route.fulfill({ json: { deviceId: 'FAKE-device-second', credential: `bmsk_${'a'.repeat(43)}` } });
+        }
+        return route.fulfill({ json: { activeCount: issuedFixture ? 2 : 1, totalCount: issuedFixture ? 3 : 2,
+          page: 1, pageSize: 20, devices: [
+        ...(issuedFixture ? [{ id: 'FAKE-device-second', locationId: 'abababab-abab-4bab-8bab-abababababab', label: 'จอที่สอง', active: true,
+          hasPin: false, pinSetAt: null, pinLockedUntil: null, createdAt: '2026-11-28T00:00:00.000Z' }] : []),
+        { id: 'FAKE-device-active', locationId: 'abababab-abab-4bab-8bab-abababababab', label: 'จอหน้าร้าน', active: true,
           hasPin: true, pinSetAt: '2026-11-26T10:00:00.000Z',
           pinLockedUntil: '2099-01-01T00:00:00.000Z', createdAt: '2026-11-26T09:00:00.000Z' },
-        { id: 'FAKE-device-revoked', locationId: 'FAKE-branch', label: 'จอเก่า', active: false,
+        { id: 'FAKE-device-revoked', locationId: 'abababab-abab-4bab-8bab-abababababab', label: 'จอเก่า', active: false,
           hasPin: false, pinSetAt: null, pinLockedUntil: null, createdAt: '2026-11-20T09:00:00.000Z' },
       ] } });
+      }
+      if (path === '/api/bms/restaurant-kiosk-attract') {
+        const selected = new URL(route.request().url()).searchParams.get('locationId');
+        if (selected === 'FAKE-branch') {
+          invalidAttractRequests += 1;
+          return route.fulfill({ status: 400, json: { error: 'invalid location' } });
+        }
+        assert.equal(selected, 'abababab-abab-4bab-8bab-abababababab');
+        return route.fulfill({ json: { images: [{
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', fileId: 1, status: 'PUBLISHED', sortOrder: 0,
+        startsAt: null, endsAt: null, url: '/sample/restaurant/friedrice-pork.jpg',
+      }] } });
+      }
       if (path === '/api/bms/restaurant-kiosk-trace') {
         if (traceMode === 'error') return route.fulfill({ status: 503, json: { code: 'TRACE_UNAVAILABLE' } });
         const requestCode = new URL(route.request().url()).searchParams.get('requestCode') || '';
         if (requestCode && requestCode.length < 8) return route.fulfill({ status: 400,
           json: { code: 'INVALID_REQUEST_CODE' } });
-        return route.fulfill({ json: { submissions: requestCode && requestCode !== '11111111' ? [] : [
+        if (traceMode === 'expired') return route.fulfill({ json: { submissions: [{
+          requestCode: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', serviceMode: 'DINE_IN',
+          kioskId: null, locationId: 'abababab-abab-4bab-8bab-abababababab', locationName: 'Fixture Branch',
+          status: 'EXPIRED', submittedAt: '2026-11-27T01:00:00.000Z', reviewedAt: null,
+          reviewerName: null, checkId: null, checkStatus: null, currentOrderId: null,
+          acceptedOrderId: null, orderStatus: null, settlement: 'NOT_APPLICABLE',
+          paidAt: null, paymentIds: [], receiptId: null, receiptNo: null, receiptType: null,
+          tableCode: null, tableName: null, areaName: null, splitGroupNo: null,
+          pickupNumber: null, pickupStatus: null, hasSplitDescendant: false,
+          lineTraceComplete: false, lines: [],
+        }] } });
+        return route.fulfill({ json: { submissions: requestCode && !['11111111', '11111111-1111-4111-8111-111111111111'].includes(requestCode) ? [] : [
           { requestCode: '11111111-1111-4111-8111-111111111111', serviceMode: 'TAKEAWAY',
+            kioskId: '99999999-9999-4999-8999-999999999999', locationId: 'abababab-abab-4bab-8bab-abababababab', locationName: 'Fixture Branch',
             status: 'ACCEPTED', submittedAt: '2026-11-27T01:00:00.000Z',
             reviewedAt: '2026-11-27T01:01:00.000Z', reviewerName: 'Fixture cashier',
             checkId: '22222222-2222-4222-8222-222222222222', checkStatus: 'PAID',
@@ -78,10 +129,21 @@ try {
             pickupNumber: traceMode === 'split' ? null : 'A007', pickupStatus: 'READY' },
         ] } });
       }
+      if (path === '/api/bms/reports/kiosk-attribution') return route.fulfill({ json: {
+        requestCount: 3, pendingRequestCount: 1, acceptedRequestCount: 2,
+        rejectedRequestCount: 0, expiredRequestCount: 0, linkedRequestCount: 2,
+        linkedLineCount: 3, acceptedPiecesWithEvidence: 4,
+        paidRestaurantBillCount: 2, fullyReturnedPaidBillCount: 0, voidedPaidBillCount: 0,
+        kioskOnlyBillCount: 1, mixedBillCount: 1, kioskLinkedPartialBillCount: 0,
+        unattributedBillCount: 0, paidKioskPiecesBeforeReturns: 4,
+        kioskLinkedReturnEventCount: 1, kioskLinkedReturnedPieces: 1,
+        kioskLinkedVoidEventCount: 0, kioskLinkedReturnLinesWithoutPackQty: 0,
+        revenue: null,
+      } });
       if (path === '/api/bms/kiosk-desktop-releases') {
         if (releaseMode === 'error') return route.fulfill({ status: 503, json: { code: 'RELEASE_UNAVAILABLE' } });
         if (releaseMode === 'denied') return route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } });
-        return route.fulfill({ json: { canPublish: lang === 'en', release: releaseMode === 'none' ? null : {
+        return route.fulfill({ json: { canPublish: true, release: releaseMode === 'none' ? null : {
           id: releaseId, version: '0.1.0-pilot.2', channel: 'pilot', status: 'PUBLISHED',
           filename: 'BMS-Kiosk-Setup-0.1.0-pilot.2-x64.exe', sizeBytes: 12345678,
           sha256: 'a'.repeat(64), signatureStatus: 'VALID', minimumOs: 'Windows 10 x64',
@@ -92,6 +154,11 @@ try {
         { id: '22222222-2222-4222-8222-222222222222', version: '0.1.0-pilot.1',
           channel: 'pilot', status: 'DRAFT', signatureStatus: 'INVALID' },
       ] } });
+      if (path === '/api/admin/kiosk-desktop-releases/22222222-2222-4222-8222-222222222222/verify') {
+        return route.fulfill({ json: { releaseId: '22222222-2222-4222-8222-222222222222',
+          integrity: true, formatValid: true, signatureStatus: 'INVALID', signerThumbprint: null,
+          signerApproved: false, ready: false, reason: 'SIGNATURE_NOT_VALID' } });
+      }
       if (path === `/api/bms/kiosk-desktop-releases/${releaseId}/download`) {
         return route.fulfill({ status: 200, headers: {
           'Content-Disposition': 'attachment; filename="BMS-Kiosk-Setup-0.1.0-pilot.2-x64.exe"',
@@ -110,7 +177,11 @@ try {
           data[alias] = null;
           if (name === 'myBmsPermissions') data[alias] = ['restaurant.floor.manage'];
           if (name === 'bmsStoreProfile') data[alias] = { businessArchetype: 'restaurant' };
-          if (name === 'bmsRestaurantFloorLocations') data[alias] = [{ id: 'FAKE-branch', name: 'สาขาทดสอบ', active: true }];
+          if (name === 'bmsManagementReport') data[alias] = { archetype: {
+            profile: { archetype: 'restaurant', group: 'FOOD_SERVICE', moduleKeys: ['RESTAURANT'] },
+          }, branches: [] };
+          if (name === 'bmsRestaurantFloorLocations') data[alias] = [{ id: invalidLocationFixture
+            ? 'FAKE-branch' : 'abababab-abab-4bab-8bab-abababababab', name: 'สาขาทดสอบ', active: true }];
           if (name === 'bmsRestaurantFloorAdmin') data[alias] = { publishTableDetails: false, areas: [], tables: [] };
           if (name === 'bmsRestaurantKioskAdminState') data[alias] = { active: true, pendingCount: 2 };
         }
@@ -119,10 +190,20 @@ try {
     });
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.text().includes('Instance created by `useForm` is not connected to any Form element')) {
+        errors.push(message.text());
+      }
+    });
     const response = await page.goto(`${base}/admin/restaurant-floor`, { waitUntil: 'domcontentloaded', timeout: 120000 });
     assert.equal(response.status(), 200);
     await page.getByText(lang === 'en' ? 'Customer ordering screen' : 'จอสั่งอาหารหน้าร้าน').waitFor();
-    await page.getByText(lang === 'en' ? 'Track kiosk requests' : 'ติดตามคำขอจากจอ').waitFor();
+    await page.waitForTimeout(250);
+    await page.getByRole('button', { name: lang === 'en' ? 'Add area' : 'เพิ่มโซน' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: lang === 'en' ? 'Cancel' : 'ยกเลิก' }).click();
+    await page.getByText(lang === 'en' ? 'Track BMS Kiosk requests' : 'ติดตามคำขอ BMS Kiosk').waitFor();
+    await page.getByText('Fixture Branch').waitFor();
+    await page.getByText(lang === 'en' ? 'Sending device unknown' : 'ไม่ทราบเครื่องที่ส่ง').waitFor();
     await page.getByText(lang === 'en' ? 'All request items paid at POS' : 'รายการจากคำขอนี้ชำระครบที่ POS').waitFor();
     await page.getByText('RC-123').waitFor();
     await page.getByText(lang === 'en' ? 'Order created at acceptance' : 'ออเดอร์ตอนรับคำขอ').waitFor();
@@ -133,27 +214,83 @@ try {
     await page.getByRole('textbox', { name: lang === 'en' ? 'Customer request code' : 'รหัสคำขอของลูกค้า' }).fill('11111111');
     await page.getByRole('button', { name: lang === 'en' ? 'Search' : 'ค้นหา', exact: true }).click();
     await page.getByText(lang === 'en' ? 'All request items paid at POS' : 'รายการจากคำขอนี้ชำระครบที่ POS').waitFor();
+    await page.goto(`${base}/admin/restaurant-floor?locationId=abababab-abab-4bab-8bab-abababababab&requestCode=11111111-1111-4111-8111-111111111111#kiosk-trace`,
+      { waitUntil: 'domcontentloaded', timeout: 120000 });
+    await page.getByRole('textbox', { name: lang === 'en' ? 'Customer request code' : 'รหัสคำขอของลูกค้า' })
+      .waitFor();
+    assert.equal(await page.getByRole('textbox', { name: lang === 'en' ? 'Customer request code' : 'รหัสคำขอของลูกค้า' }).inputValue(),
+      '11111111-1111-4111-8111-111111111111');
+    await page.getByText(lang === 'en' ? 'All request items paid at POS' : 'รายการจากคำขอนี้ชำระครบที่ POS').waitFor();
     await page.getByText(lang === 'en' ? '2 pending requests' : '2 คำขอรอตรวจ').waitFor();
     await page.getByText(lang === 'en' ? 'Kiosk screen · maintenance PIN' : 'จอ Kiosk · PIN ดูแลเครื่อง').waitFor();
     await page.getByText(lang === 'en' ? 'Locked' : 'ล็อกชั่วคราว').waitFor();
     await page.getByText(lang === 'en' ? 'Not set' : 'ยังไม่ตั้ง').waitFor();
+    await page.getByText(lang === 'en' ? 'Active screens: 1' : 'เครื่องที่เปิดใช้งาน: 1').waitFor();
+    await page.getByRole('button', { name: lang === 'en' ? 'Register kiosk screen' : 'ลงทะเบียนเครื่อง Kiosk' }).click();
+    await page.locator('#kiosk-device-label').fill('จอที่สอง');
+    await page.getByRole('dialog').locator('.ant-modal-footer button.ant-btn-primary').click();
+    await page.getByText(lang === 'en' ? 'Active screens: 2' : 'เครื่องที่เปิดใช้งาน: 2').waitFor();
+    await page.getByText(lang === 'en' ? 'Credential for จอที่สอง — shown once' : 'รหัสจับคู่สำหรับเครื่อง จอที่สอง — แสดงครั้งเดียว').waitFor();
+    await page.getByRole('button', { name: lang === 'en' ? 'Copy credential' : 'คัดลอกรหัส' }).click();
+    await page.getByRole('button', { name: lang === 'en' ? 'Copied' : 'คัดลอกแล้ว' }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `bmsk_${'a'.repeat(43)}`);
     const downloadButton = page.getByRole('button', { name: lang === 'en'
       ? 'Download BMS Kiosk for Windows x64' : 'ดาวน์โหลด BMS Kiosk สำหรับ Windows x64' });
     await downloadButton.waitFor();
+    for (const platform of ['Windows', 'macOS', 'Linux']) await page.locator('.ant-card-head-title')
+      .filter({ hasText: platform }).first().waitFor();
+    const buttonFitsCard = await downloadButton.evaluate(button =>
+      button.getBoundingClientRect().right <= button.closest('.ant-card-body').getBoundingClientRect().right + 1);
+    assert.equal(buttonFitsCard, true);
+    assert.equal(await page.getByRole('button', { name: /Download BMS Kiosk|ดาวน์โหลด BMS Kiosk/ }).count(), 1);
+    assert.equal(await page.getByText(lang === 'en' ? 'Not open for installation' : 'ยังไม่เปิดให้ติดตั้ง').count(), 2);
     await page.getByText('Fixture release notes').waitFor();
-    if (lang === 'en') {
-      await page.getByText('Platform release management').waitFor();
-      assert.equal(await page.getByRole('button', { name: 'Publish to branch' }).isDisabled(), true);
+    await page.getByText(lang === 'en' ? 'Platform release management' : 'จัดการ release โดยผู้ดูแลแพลตฟอร์ม').waitFor();
+    const publishButton = page.getByRole('button', { name: lang === 'en' ? 'Publish to branch' : 'เผยแพร่ให้สาขา' });
+    assert.equal(await publishButton.isDisabled(), true);
+    await page.getByRole('button', { name: lang === 'en' ? 'Verify stored file' : 'ตรวจไฟล์ที่เก็บ' }).click();
+    await page.getByText(lang === 'en' ? 'Authenticode signature is invalid or cannot be verified here.'
+      : 'ลายเซ็น Authenticode ไม่ผ่านหรือยังตรวจไม่ได้บน server นี้').waitFor();
+    assert.equal(await publishButton.isDisabled(), true);
+    const platformSelect = page.locator('#kiosk-release-platform')
+      .locator('xpath=ancestor::div[contains(@class, "ant-select-selector")]');
+    for (const platform of ['macOS', 'Linux x64']) {
+      await platformSelect.click();
+      await page.locator('.ant-select-item-option').filter({ hasText: platform }).click();
+      await page.getByText(lang === 'en' ? 'Upload and publishing are not open for this OS.'
+        : 'ยังไม่เปิดอัปโหลดและเผยแพร่สำหรับระบบนี้').waitFor();
+      assert.equal(await page.locator('#kiosk-release-file').count(), 0);
+      assert.equal(await page.getByRole('button', { name: lang === 'en' ? 'Publish to branch' : 'เผยแพร่ให้สาขา' }).count(), 0);
     }
+    await platformSelect.click();
+    await page.locator('.ant-select-item-option').filter({ hasText: 'Windows x64' }).click();
+    await page.keyboard.press('Escape');
+    await page.locator('#kiosk-release-file').setInputFiles({
+      name: 'BMS-Kiosk-Setup-0.1.0-pilot.17-arm64.dmg', mimeType: 'application/octet-stream',
+      buffer: Buffer.from('FAKE wrong type'),
+    });
+    await page.getByText(lang === 'en' ? 'Choose a Windows x64 NSIS installer named BMS-Kiosk-Setup-<version>-x64.exe.'
+      : 'เลือกไฟล์ NSIS Windows x64 ชื่อ BMS-Kiosk-Setup-<version>-x64.exe').waitFor();
+    assert.equal(await page.getByRole('button', { name: lang === 'en' ? 'Upload as draft' : 'อัปโหลดเป็น draft' }).isDisabled(), true);
+    const fixtureBytes = Buffer.from('FAKE unsigned installer for UI hash only');
+    await page.locator('#kiosk-release-file').setInputFiles({
+      name: 'BMS-Kiosk-Setup-0.1.0-pilot.17-x64.exe', mimeType: 'application/octet-stream', buffer: fixtureBytes,
+    });
+    assert.equal(await page.locator('#kiosk-release-version').inputValue(), '0.1.0-pilot.17');
+    const expectedHash = createHash('sha256').update(fixtureBytes).digest('hex');
+    await page.waitForFunction((hash) => document.querySelector('#kiosk-release-sha')?.value === hash, expectedHash);
+    assert.equal(await page.getByRole('button', { name: lang === 'en' ? 'Upload as draft' : 'อัปโหลดเป็น draft' }).isEnabled(), true);
     await downloadButton.click();
     await page.waitForFunction(() => Boolean(window.__kioskFixtureDownload));
     const selectedDownload = await page.evaluate(() => window.__kioskFixtureDownload);
     assert.equal(selectedDownload.filename, 'BMS-Kiosk-Setup-0.1.0-pilot.2-x64.exe');
-    assert.ok(selectedDownload.href.includes(`/api/bms/kiosk-desktop-releases/${releaseId}/download?locationId=FAKE-branch`));
+    assert.ok(selectedDownload.href.includes(`/api/bms/kiosk-desktop-releases/${releaseId}/download?locationId=abababab-abab-4bab-8bab-abababababab`));
     assert.equal(await page.getByRole('link', { name: lang === 'en' ? 'Open kiosk work in POS' : 'เปิดงานจอสั่งอาหารใน POS' }).getAttribute('href'), '/pos/restaurant?screen=kiosk');
     assert.equal(await page.locator('body').evaluate(body => body.scrollWidth <= window.innerWidth + 2), true);
     assert.deepEqual(errors, []);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/floor-${width}-${lang}.png`, fullPage: true });
+    await page.getByText(lang === 'en' ? 'Idle screen promotions' : 'ประชาสัมพันธ์เมื่อจอว่าง').waitFor();
+    await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/attract-${width}-${lang}.png`, fullPage: true });
     traceMode = 'split';
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(lang === 'en' ? 'This bill was split.' : 'บิลนี้ถูกแยก').waitFor();
@@ -170,20 +307,46 @@ try {
     traceMode = 'ready';
     releaseMode = 'none';
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByText(lang === 'en' ? 'No installer has been published for this branch.' : 'ยังไม่มีไฟล์ติดตั้งที่เผยแพร่สำหรับสาขานี้').waitFor();
+    await page.getByText(lang === 'en' ? 'No installer has been published for this branch.' : 'ยังไม่มีไฟล์ติดตั้งสำหรับสาขานี้ กรุณาติดต่อผู้ดูแลการเผยแพร่ BMS').waitFor();
+    assert.equal(await page.getByRole('button', { name: /Download BMS Kiosk|ดาวน์โหลด BMS Kiosk/ }).count(), 0);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/install-empty-${width}-${lang}.png`, fullPage: true });
     releaseMode = 'error';
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(lang === 'en' ? 'Installer status is unavailable.' : 'อ่านสถานะไฟล์ติดตั้งไม่ได้').waitFor();
+    await page.getByText(lang === 'en' ? 'Availability unknown' : 'ยังตรวจสถานะไม่ได้').waitFor();
+    assert.equal(await page.getByRole('button', { name: /Download BMS Kiosk|ดาวน์โหลด BMS Kiosk/ }).count(), 0);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/install-error-${width}-${lang}.png`, fullPage: true });
     releaseMode = 'denied';
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(lang === 'en' ? 'You cannot view installers for this branch.' : 'ไม่มีสิทธิ์ดูไฟล์ติดตั้งของสาขานี้').waitFor();
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/install-denied-${width}-${lang}.png`, fullPage: true });
     await page.getByRole('button', { name: lang === 'en' ? 'Change PIN' : 'เปลี่ยน PIN' }).click();
-    await page.getByText(lang === 'en' ? 'Set kiosk maintenance PIN' : 'ตั้ง PIN ดูแลเครื่อง Kiosk').waitFor();
+    await page.getByText(lang === 'en' ? 'Set PIN · จอหน้าร้าน' : 'ตั้ง PIN · จอหน้าร้าน').waitFor();
     await page.waitForTimeout(400);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/maintenance-pin-${width}-${lang}.png`, fullPage: true });
+    await page.goto(`${base}/admin/reports`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+    await page.getByText('BMS Kiosk', { exact: true }).waitFor();
+    await page.getByText(lang === 'en' ? 'Proven mixed bills ever paid' : 'บิลผสมที่พิสูจน์ได้และเคยชำระ').waitFor();
+    await page.getByText(lang === 'en' ? 'Kiosk bills with incomplete line evidence' : 'บิล Kiosk ที่หลักฐานบางรายการไม่ครบ').waitFor();
+    await page.getByText(lang === 'en' ? 'Returns touching linked Kiosk lines' : 'การคืนที่มีรายการ Kiosk ผูกอยู่').waitFor();
+    await page.getByText(lang === 'en' ? 'Paid bills without a Kiosk line link' : 'บิลชำระที่ไม่มีลิงก์รายการ Kiosk').waitFor();
+    await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/report-${width}-${lang}.png`, fullPage: true });
+    traceMode = 'expired';
+    await page.goto(`${base}/admin/restaurant-floor`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+    await page.getByText(lang === 'en'
+      ? 'Kept here for review; no order was created.' : 'เก็บคำขอไว้ตรวจสอบ แม้ยังไม่เกิดออเดอร์', { exact: false }).waitFor();
+    assert.equal(await page.getByText(lang === 'en' ? 'Order created at acceptance' : 'ออเดอร์ตอนรับคำขอ').count(), 0);
+    await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/trace-expired-${width}-${lang}.png`, fullPage: true });
+    if (width === 390) {
+      invalidLocationFixture = true;
+      await page.goto(`${base}/admin/restaurant-floor`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await page.getByText(lang === 'en' ? 'Branch ID is invalid. Refresh the branch list.'
+        : 'รหัสสาขาไม่ถูกต้อง กรุณาโหลดรายการสาขาใหม่').waitFor();
+      assert.equal(invalidAttractRequests, 0, 'malformed branch fixture must not call the media API');
+      assert.equal(await page.getByText(lang === 'en' ? 'Add JPEG, PNG or WebP · max 5 MB'
+        : 'เพิ่มภาพ JPEG, PNG หรือ WebP · ไม่เกิน 5 MB').count(), 0, 'upload stays closed');
+      await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/invalid-branch-390-${lang}.png`, fullPage: true });
+    }
     console.log(`admin floor kiosk fixture ${width}px ${lang} OK`);
     await context.close();
   }

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { hashKioskInstaller, parseWindowsKioskInstallerName } from "../apps/web/components/admin/kioskInstallerFile.ts";
 import {
   kioskReleaseMayDownload, kioskReleaseMayPublish, kioskSignerApproved, validateKioskReleaseMetadata,
 } from "../apps/web/lib/bms/kioskDesktopReleasePolicy.ts";
@@ -10,6 +11,20 @@ import {
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, root), "utf8");
+
+test("Windows installer selection fills version and hashes the selected bytes in chunks", async () => {
+  const name = "BMS-Kiosk-Setup-0.1.0-pilot.17-x64.exe";
+  assert.deepEqual(parseWindowsKioskInstallerName(name), { version: "0.1.0-pilot.17", architecture: "x64" });
+  for (const invalid of ["BMS-Kiosk-Setup-0.1.0-pilot.17-arm64.dmg", "BMS-POS-Setup-0.1.0-x64.exe",
+    "BMS-Kiosk-Setup-0.1.0-pilot.17-x86.exe"]) assert.equal(parseWindowsKioskInstallerName(invalid), null);
+  const content = Buffer.alloc(6 * 1024 * 1024, 0x61);
+  const file = new File([content], name);
+  const progress: number[] = [];
+  assert.equal(await hashKioskInstaller(file, (percent) => progress.push(percent)), sha(content.toString()));
+  assert.deepEqual(progress, [67, 100]);
+  await assert.rejects(hashKioskInstaller(file, () => undefined, AbortSignal.abort()));
+  await assert.rejects(hashKioskInstaller(new File([], name), () => undefined));
+});
 
 test("Kiosk release identity rejects POS packages, mismatched versions, channels and checksums", () => {
   const base = { filename: "BMS-Kiosk-Setup-0.1.0-pilot.2-x64.exe", size: 100,
@@ -92,9 +107,15 @@ test("Kiosk multipart upload streams bytes with its own fields and bound", async
   (error: unknown) => (error as { status?: number }).status === 413);
 });
 
-test("signature verification reads actual bytes and never approves unsigned or altered data", async (t) => {
+test("signature verification checks stored bytes and rejects non-NSIS content", async (t) => {
   const { __setStorageDriverForTest } = await import("../apps/web/lib/storageDrivers/index.ts");
-  const payload = Buffer.from("unsigned kiosk fixture");
+  let payload = Buffer.alloc(512);
+  payload.write("MZ", 0, "ascii");
+  payload.writeUInt32LE(0x80, 0x3c);
+  payload.write("PE\0\0", 0x80, "ascii");
+  payload.writeUInt16LE(0x10b, 0x80 + 24);
+  payload.writeUInt32LE(0xdeadbeef, 0xfc);
+  payload.write("NullsoftInst", 0x100, "ascii");
   __setStorageDriverForTest({ name: "kiosk-signature-test", shared: false,
     async write() {}, async delete() {}, async read() { return payload; },
     async stat() { return { size: payload.length }; },
@@ -102,14 +123,23 @@ test("signature verification reads actual bytes and never approves unsigned or a
     async writeStream() { return { size: 0, checksum: sha("") }; },
   });
   t.after(() => __setStorageDriverForTest(null));
-  const { verifyStoredKioskInstaller } = await import("../apps/web/lib/bms/kioskDesktopSignature.ts");
-  const verified = await verifyStoredKioskInstaller("fixture", sha(payload.toString()), payload.length);
+  const { storedKioskInstallerFormatValid, verifyStoredKioskInstaller } =
+    await import("../apps/web/lib/bms/kioskDesktopSignature.ts");
+  assert.equal(await storedKioskInstallerFormatValid("fixture"), true);
+  const verified = await verifyStoredKioskInstaller("fixture", createHash("sha256").update(payload).digest("hex"), payload.length);
   assert.equal(verified.integrity, true);
+  assert.equal(verified.formatValid, true);
   if (process.platform === "win32") assert.equal(verified.signature.status, "INVALID");
   assert.notEqual(verified.signature.status, "VALID");
   const altered = await verifyStoredKioskInstaller("fixture", sha("different"), payload.length);
   assert.equal(altered.integrity, false);
   assert.equal(altered.signature.status, "INVALID");
+  payload = Buffer.from("not a Windows installer");
+  assert.equal(await storedKioskInstallerFormatValid("fixture"), false);
+  const wrongFormat = await verifyStoredKioskInstaller("fixture", sha(payload.toString()), payload.length);
+  assert.equal(wrongFormat.integrity, true);
+  assert.equal(wrongFormat.formatValid, false);
+  assert.equal(wrongFormat.signature.status, "INVALID");
 });
 
 test("release migration and routes preserve branch scope, RLS and private streaming", async () => {
@@ -117,6 +147,7 @@ test("release migration and routes preserve branch scope, RLS and private stream
   const service = await read("apps/web/lib/bms/kioskDesktopReleases.ts");
   const download = await read("apps/web/app/api/bms/kiosk-desktop-releases/[id]/download/route.ts");
   const upload = await read("apps/web/pages/api/admin/kiosk-desktop-releases-upload.ts");
+  const verify = await read("apps/web/app/api/admin/kiosk-desktop-releases/[id]/verify/route.ts");
   const generic = await read("apps/web/app/api/files/[id]/route.ts");
   assert.match(migration, /UNIQUE \(app_kind, platform, channel, version\)/);
   assert.match(migration, /FOREIGN KEY \(tenant_id, location_id\)/);
@@ -131,6 +162,8 @@ test("release migration and routes preserve branch scope, RLS and private stream
   assert.match(download, /userCanAccessLocation/);
   assert.match(download, /distributedRateLimit/);
   assert.match(upload, /authorizePlatformAdminCookieHeader/);
+  assert.match(verify, /authorizePlatformAdminRoute/);
+  assert.match(verify, /inspectKioskDesktopReleaseForPublisher/);
   assert.match(upload, /bodyParser: false/);
   assert.match(generic, /"\.exe"/);
 });

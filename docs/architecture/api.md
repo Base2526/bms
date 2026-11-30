@@ -1,5 +1,19 @@
 # API Surface
 
+## Order-source summary (`10.152`)
+
+`bmsOrders(originKind: BmsOrderOriginKind, search, status, locationId, limit, offset)` returns
+`channel` and `originKind` separately. The origin filter/search runs in the tenant-scoped SQL
+before pagination and retains the authenticated user's allowed-branch restriction and `order.view`
+permission. Search can match a Kiosk request code only through an accepted immutable check-item
+link, under the same tenant and branch query; this also runs before pagination. `bmsOrder.originKind`
+rechecks branch access on a detail read. When the source migration
+is absent, the summary is `UNKNOWN`; the API does not infer staff entry from `channel=pos`.
+`kioskRequestCodes` comes only from accepted current order-item links and is not a public token.
+The POS check read returns `sourceKind` and an optional short display of the Kiosk request code
+for each line under device/branch scope. These fields are descriptive and do not change settlement,
+payments, returns or tax. See [order-origin.md](../business/order-origin.md).
+
 ## Outpatient clinic technical pilot
 
 `GET/POST /api/bms/clinic` is a session-authenticated admin adapter. Actions cover bootstrap,
