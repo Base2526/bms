@@ -162,10 +162,18 @@ GUI integration fixture แยกชื่อแอปและ userData ชั�
 
 ### Android Kiosk shell (source pilot; PENDING HARDWARE)
 
-วันที่ 30 พ.ย. 2026: `apps/kiosk-android` รัน JVM tests 19/19 ผ่าน, lint ไม่พบ issue,
+วันที่ 30 พ.ย. 2026: `apps/kiosk-android` รัน JVM tests 21/21 ผ่าน, lint ไม่พบ issue,
 และ build debug APK กับ Android test APK ได้. `adb devices` ไม่พบ device/emulator;
 instrumentation test, touch, DPC/lock task, signed release และ end-to-end
 บนจอจริง **ไม่ได้ทดสอบ**. ไม่มีรุ่นจอหรือ MDM ที่เลือก.
+Android maintenance เพิ่มการค้นหา DNS-SD/กรอก private IPv4 สำหรับ LAN ESC/POS,
+ตรวจ `DLE EOT` และพิมพ์ใบ **ทดสอบ** ภาษาไทย/QR; ยังไม่มีงานพิมพ์ใบเสร็จจริง.
+ข้อเสนอ self-checkout และ gate แยกอยู่ใน [แบบระบบ](android-kiosk-self-checkout-design-th.md).
+ผล source check รอบนี้: `cd apps/web && npm run gate` ผ่าน (pure 4,062 ผ่าน,
+6 ข้าม, 0 ล้มเหลว; typecheck และ production build ผ่าน). หลังแก้ข้อความ
+สถานะ PAID รัน `npm run typecheck`, `npm run build` และ browser fixture
+`scripts/restaurant-kiosk-browser-smoke.mjs` ซ้ำ ผ่านทั้ง 8 ขนาดจอ
+พร้อมข้อความ READY ไทย/อังกฤษ. Fixture ไม่ใช่หลักฐานรับเงินจริงหรือพิมพ์จริง.
 
 | ขั้นตอน | ผลที่ต้องเห็น | หลักฐานที่ยังต้องเก็บ |
 | --- | --- | --- |
@@ -173,6 +181,7 @@ instrumentation test, touch, DPC/lock task, signed release และ end-to-end
 | provision 2 จอ URL สาขาเดียว credential แยกกัน | bind แยก, revoke จอ A ไม่กระทบ B, rotate URL กระทบทั้งคู่ | server audit, redacted network trace |
 | DPC allowlist และ lock task บนรุ่นจริง | ลูกค้าออกด้วย Home/Back/gesture/notification/USB ไม่ได้; IT กู้ได้ | policy revision, คลิปบนเครื่องจริง |
 | ส่ง proposal → POS accept → KDS → payment/receipt | ขอบเขตธุรกิจอยู่ที่ Web/POS, ส่งซ้ำได้คำขอเดิม | restored DB/POS/KDS/receipt fixture |
+| ตั้งค่า LAN printer ด้วย PIN ดูแลจอ; ค้นหา/กรอก IP, ตรวจสถานะ, พิมพ์ใบทดสอบ | ต้องเห็นกระดาษจริง ภาษาไทยและ QR สแกนได้; กระดาษหมด/ฝาเปิด/timeout ไม่กลายเป็นผลสำเร็จ | รุ่น printer/firmware, ภาพถาด, scan result, network trace ที่ตัดข้อมูล |
 | network 429/503/TLS, revoke/PIN change, sleep/reboot/update | ไม่เปิด guest ผิดสถานะ, ไม่ล้าง cart ชั่วคราว, ไม่ submit ซ้ำ, signed update/recovery ได้ | คลิปและ HTTP trace ที่ตัด token/PIN |
 | kill process/reboot ระหว่างส่ง proposal ที่ผลตอบรับไม่แน่ชัด | startup review gate ปิด guest; พนักงานค้น POS, ยืนยันด้วยคนและผ่าน PIN ก่อนเริ่มคำขอใหม่; ไม่มี auto retry | ทดสอบบนจอจริง, idempotency key ที่ตัดข้อมูล, POS proposal audit; source gate มีแล้วแต่ Web page ยังเก็บ retry key ใน memory |
 

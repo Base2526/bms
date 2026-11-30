@@ -1,5 +1,10 @@
 # Database
 
+The proposed Android Kiosk QR self-checkout has [design and release gates](../business/android-kiosk-self-checkout-design-th.md),
+but this change adds no quote, reservation, payment-attempt or print-job table and no migration.
+Existing POS payment, order, pickup-queue and Kiosk submission rows retain their current
+authority and lifecycle. Printer configuration is a non-secret, device-local preference.
+
 ## Order entry and restaurant line origins (`10.152`)
 
 `bms_order_entry_origins` freezes a trusted server entry path for newly created non-restaurant

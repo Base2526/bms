@@ -1,6 +1,6 @@
 package com.jachoei.bms.kiosk
 
-enum class Screen { SETUP, VERIFYING, GUEST, REVIEW, PIN, MAINTENANCE, RECOVERY }
+enum class Screen { SETUP, VERIFYING, GUEST, REVIEW, PIN, MAINTENANCE, PRINTER, RECOVERY }
 enum class VerificationPresentation { KEEP_VISIBLE, KEEP_COVERED, REPLACE_WITH_PANEL }
 
 fun verificationPresentation(existingGuest: Boolean, coverWhileChecking: Boolean): VerificationPresentation =
@@ -25,7 +25,7 @@ fun GuestPageState.afterDeviceValidation(): ValidatedPageAction = when (this) {
 }
 
 fun lockMaintenanceOnPause(screen: Screen, maintenanceDeadline: Long, guestPresent: Boolean = false): Boolean =
-    screen in setOf(Screen.MAINTENANCE, Screen.SETUP, Screen.REVIEW, Screen.PIN) ||
+    screen in setOf(Screen.MAINTENANCE, Screen.PRINTER, Screen.SETUP, Screen.REVIEW, Screen.PIN) ||
         (screen == Screen.VERIFYING && (maintenanceDeadline > 0L || !guestPresent))
 
 /** Review is an operator acknowledgement; only the API-verified PIN callback may complete it. */

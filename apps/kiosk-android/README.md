@@ -1,6 +1,6 @@
 # BMS Android Kiosk (source pilot)
 
-**Status, 30 Nov 2026:** Kotlin/Android source, 19/19 JVM tests, lint with no
+**Status, 30 Nov 2026:** Kotlin/Android source, 21/21 JVM tests, lint with no
 issues, a debug APK and an Android test APK build exist. No target screen,
 DPC/MDM, signed release, instrumented device run, live touchscreen run or
 production deployment exists. Customer rollout remains **No-Go** under the
@@ -16,7 +16,7 @@ selects the corresponding `restaurant-kiosk-device` or `retail-kiosk-device`
 endpoint; the server checks the credential, archetype and branch. It uses
 GET/POST there for status, binding and maintenance PIN. The guest WebView
 uses only the public kiosk URL. The shell never receives cashier credentials,
-accepts proposals, calculates prices, settles checks or prints receipts.
+accepts proposals, calculates prices, settles checks or prints sale receipts.
 `apps/mobile/` remains the staff POS; `apps/kiosk-desktop/` remains a separate
 assisted-pilot Electron customer shell.
 
@@ -71,6 +71,15 @@ assisted-pilot Electron customer shell.
   `LOCK_TASK_MODE_LOCKED` are required before opening the customer page.
   Immersive UI is only visual. OS policy, boot launch, remote exit, USB
   controls and updates belong to the selected MDM/DPC and are unverified.
+- After a fresh server-verified maintenance PIN, staff can configure a LAN
+  ESC/POS printer by private IPv4, TCP port and 58/80 mm width. A bounded
+  DNS-SD search lists `_pdl-datastream._tcp.` devices if they advertise it;
+  manual entry remains available. Saving requires online/cover/paper `DLE EOT`
+  replies, and a synthetic Thai/QR test page is explicitly marked **not a
+  receipt**. Pairing to a different URL/credential clears this preference.
+  This is a device-side setup/test surface only: no paid-receipt print job,
+  USB/Bluetooth/OEM driver or automatic QR payment integration exists yet.
+  Physical paper, Thai font and QR scanning remain unverified.
 
 ## Build and tests
 
@@ -85,14 +94,19 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 & .\apps\mobile\android\gradlew.bat -p .\apps\kiosk-android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
-The debug APK and Android test APK stay under ignored `build/` directories.
+The debug APK is named `bms-kiosk_debug_<versionName>.apk` in
+`app/build/outputs/apk/debug/`; for the current version this is
+`bms-kiosk_debug_0.1.0-pilot.1.apk`. The release variant uses
+`bms-kiosk_release_<versionName>.apk` when an approved signing
+environment is available. The Android test APK retains Gradle's test-artifact
+name. All APKs stay under ignored `build/` directories.
 The shared Web `restaurant-kiosk` pure contract filter passed 34/34 tests
 on 30 Nov 2026; DB-backed contracts and physical POS/KDS flows were not run.
 The broader Web gate on the same date passed 4,062 of 4,068 pure tests
 (6 skipped, 0 failed), typecheck and production build; its synthetic
 food/beverage browser fixture does not replace restored-DB or physical POS
 acceptance.
-The instrumentation tests check Keystore roundtrip, tamper rejection,
+The 21/21 JVM result includes two printer policy tests. The instrumentation tests check Keystore roundtrip, tamper rejection,
 interrupted atomic-write recovery, and that a saved config cold start shows
 the review screen without creating a WebView in the isolated `.debug` package.
 They have **compiled but not run**: no device or

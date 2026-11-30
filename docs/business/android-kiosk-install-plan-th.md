@@ -14,12 +14,14 @@
 ใช้หน้า `/kiosk/[token]` และ backend คำขอ Kiosk ที่มีอยู่: ลูกค้าส่งข้อเสนอ,
 พนักงานรับเข้าบิลด้วยเครื่อง POS, PIN และสิทธิ์เดิม, จากนั้น POS รับเงินและออกใบเสร็จ.
 แอป Android ทำหน้าที่แสดงหน้าเว็บ จับคู่เครื่อง เก็บ credential และกู้หน้าจอเท่านั้น;
-ไม่คำนวณราคา ไม่ถือกฎสต็อก ไม่รับเงิน ไม่พิมพ์ใบเสร็จ และไม่ใช้ POS device token.
+ไม่คำนวณราคา ไม่ถือกฎสต็อก ไม่รับเงิน ไม่พิมพ์ใบเสร็จขาย และไม่ใช้ POS device token.
+หน้าดูแลจอมีการตั้งค่า LAN ESC/POS และใบทดสอบสังเคราะห์แล้ว แต่ยังไม่มีงานพิมพ์
+ใบเสร็จจากบิลจริงหรือการเชื่อมผู้ให้บริการ QR รายบิล.
 แยก source เป็น `apps/kiosk-android/` จาก `apps/mobile/` ซึ่งเป็น POS พนักงาน.
 
 สิ่งที่ลงมือแล้ว: [Android source](../../apps/kiosk-android/README.md) มี setup,
 API client, Keystore storage, WebView policy, PIN/recovery และ lock-task gate.
-JVM tests รอบล่าสุดผ่าน 19/19, lint ไม่มี issue, debug APK และ Android test APK build ได้บนเครื่องพัฒนา.
+JVM tests รอบล่าสุดผ่าน 21/21, lint ไม่มี issue, debug APK และ Android test APK build ได้บนเครื่องพัฒนา.
 source เพิ่ม review gate หลังจับคู่หรือ cold start: พนักงานต้องตรวจ POS,
 ยืนยันด้วยคนและผ่าน PIN ดูแลจอที่ server ตรวจใหม่ก่อนเปิด guest. ยังไม่ได้
 พิสูจน์ขั้นตอนนี้บนจอ/MDM จริง.
