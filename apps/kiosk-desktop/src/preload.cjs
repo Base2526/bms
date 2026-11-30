@@ -17,4 +17,5 @@ contextBridge.exposeInMainWorld("bmsKiosk", Object.freeze({
   requestMinimize: () => ipcRenderer.invoke("kiosk:request-minimize"),
   cancelMinimize: () => ipcRenderer.invoke("kiosk:cancel-minimize"),
   retry: () => ipcRenderer.invoke("kiosk:retry"),
+  reviewResume: (acknowledged, pin) => ipcRenderer.invoke("kiosk:review-resume", acknowledged, pin),
 }));

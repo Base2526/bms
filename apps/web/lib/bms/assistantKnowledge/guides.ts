@@ -438,6 +438,31 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     ]), relatedCapabilityIds: ["inventory.stock-model"],
   },
   {
+    id: "retail-kiosk.counter-pickup", module: "pos", pageId: "retail-kiosk", route: "/admin/retail-kiosk",
+    title: both("จอ Kiosk คำขอรับที่เคาน์เตอร์", "Counter pickup Kiosk requests"),
+    summary: both("ร้านอาหารและเครื่องดื่มเปิดจอรับคำขอแบบมีพนักงานตรวจใน pilot เฉพาะ TAKEAWAY", "Food and beverage branches collect assisted pilot TAKEAWAY requests for staff review."),
+    aliases: aliases(["จอ kiosk อาหารและเครื่องดื่ม", "คำขอรับที่เคาน์เตอร์", "เปิดจอสั่งเอง"], ["food and beverage kiosk", "counter pickup requests", "enable kiosk"]),
+    requiredPermissions: ["retail.kiosk.manage"],
+    prerequisites: lists(["ร้านต้องเป็นอาหารและเครื่องดื่ม สาขาต้องเปิดใช้งาน และเลือกสินค้าขึ้นจออย่างชัดเจน"], ["The shop must be food and beverage, the branch active, and products explicitly selected for the screen."]),
+    steps: lists([
+      "เลือกสาขา ลงทะเบียนเครื่อง ตั้ง PIN ดูแลจอ ออก URL และเลือกสินค้า",
+      "ลูกค้าส่งคำขอ; พนักงานค้นรหัสใน POS แล้วใช้ PIN ตรวจราคาและสต็อก",
+      "พนักงานยืนยันกับลูกค้า รับเงินสด และบันทึกขายผ่าน POS ก่อนออกใบเสร็จ",
+    ], [
+      "Select a branch, register its device, set the maintenance PIN, issue a URL and select products.",
+      "The guest submits a request; staff find its code in POS and use a cashier PIN to review price and stock.",
+      "Staff confirm with the guest, take cash and record the sale in POS before issuing a receipt.",
+    ]),
+    warnings: lists([
+      "คำขอยังไม่ใช่บิลหรือยอดขาย จอไม่รับเงินหรือส่งงานเข้าครัว",
+      "pilot ยังรอการพิสูจน์ฐานข้อมูล เครื่อง Android/MDM และภาคสนาม",
+    ], [
+      "A request is not a bill or sale; the screen takes no payment and sends nothing to the kitchen.",
+      "The pilot still requires restored database, Android/MDM and field validation.",
+    ]),
+    relatedCapabilityIds: [],
+  },
+  {
     id: "restaurant.floor-management", module: "restaurant", pageId: "restaurant-floor", route: "/admin/restaurant-floor",
     title: both("จัดโซน โต๊ะ และผังร้านอาหาร", "Manage restaurant areas, tables and floor plan"),
     summary: both("เลือกสาขา จัดโซนและโต๊ะ แล้วลากโต๊ะบนผังเพื่อบันทึกตำแหน่งใช้งานจริง", "Choose a branch, manage its areas and tables, then drag tables into their real floor positions."),

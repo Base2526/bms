@@ -16,6 +16,7 @@ import { Fragment, forwardRef, memo, useCallback, useContext, useEffect, useImpe
 import { InfoCircleOutlined } from "@ant-design/icons";
 import { crossSkuGiftPricing } from "@pos-core/crossSkuPromotion";
 import RestaurantRequestQueue from '@/components/RestaurantRequestQueue';
+import RetailKioskPanel from "@/components/pos/RetailKioskPanel";
 import { useLiveRefresh, usePageVisible } from "@/app/hooks/useLiveRefresh";
 import { useOrderAlerts } from "@/app/hooks/useOrderAlerts";
 import OrderAlertSettingsModal from "@/components/pos/OrderAlertSettingsModal";
@@ -9453,6 +9454,8 @@ export default function PosPage() {
       )}
 
       {tab === "sell" && (<>
+          {session?.businessArchetype === "food_beverage" && token && <RetailKioskPanel
+            token={token} cashierUserId={cashierId} cashierPin={pin} />}
           {pickupQueueActive && token && (
             <PickupQueueStrip token={token} cashierUserId={cashierId} cashierPin={pin} refreshKey={pickupQueueRefresh} />
           )}

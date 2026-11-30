@@ -84,7 +84,14 @@
 
   <main id="recovery" class="recovery-screen" hidden>
     <header class="topbar"><span class="brand"><span class="brand-mark">B</span>BMS ORDER</span><button type="button" class="language" data-toggle-language>TH · EN</button></header>
-    <section class="recovery-content" aria-labelledby="recovery-title"><div class="warning-icon" aria-hidden="true">!</div><small data-text="unavailable"></small><h1 id="recovery-title"></h1><p id="recovery-description"></p><button id="retry" type="button" class="primary" data-text="retry"></button><div id="recovery-status" class="status" role="status" aria-live="polite" hidden></div><button id="open-maintenance" type="button" class="quiet" data-text="staffSettings"></button><small data-text="checkPosBeforeRetry"></small></section>
+    <section class="recovery-content" aria-labelledby="recovery-title"><div class="warning-icon" aria-hidden="true">!</div><small data-text="unavailable"></small><h1 id="recovery-title"></h1><p id="recovery-description"></p><button id="retry" type="button" class="primary" data-text="retry"></button>
+      <form id="pos-review" hidden><p data-text="reviewDescription"></p>
+        <label><input id="pos-review-ack" type="checkbox" /> <span data-text="reviewAcknowledgement"></span></label>
+        <label for="pos-review-pin" data-text="pinLabel"></label>
+        <input id="pos-review-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" required />
+        <button id="pos-review-submit" type="submit" class="primary" data-text="reviewResume"></button>
+      </form>
+      <div id="recovery-status" class="status" role="status" aria-live="polite" hidden></div><button id="open-maintenance" type="button" class="quiet" data-text="staffSettings"></button><small data-text="checkPosBeforeRetry"></small></section>
     <footer class="recovery-footer" data-text="staffCanSearch"></footer>
   </main>
   <script src="./shell.js"></script>

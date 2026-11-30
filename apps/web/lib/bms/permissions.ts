@@ -141,6 +141,7 @@ export const BMS_PERMISSIONS = [
   "pos.shift.close",
   "pos.discount.approve",
   "pos.device.manage",
+  "retail.kiosk.manage",
   "pos.pin.manage",
   // จัดการบัญชีพนักงานหน้าร้าน (role Cashier + ปิดทางเข้าหลังบ้าน) — seed ที่ 7.92
   "pos.staff.manage",
