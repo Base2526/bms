@@ -3,6 +3,15 @@
 Standalone Electron shell for the existing `/kiosk/[token]` customer page. It is
 not Desktop POS and cannot accept proposals, settle checks or print receipts.
 
+The optional idle promotion is configured per branch in the Web manager floor
+screen. Only published private still images are shown after 60 seconds on a
+READY screen with an empty cart; first touch returns to the normal dining-mode
+choice. The existing 120-second idle reset is separate, and a pending or
+uncertain submission is never covered. No media shows when offline, paused,
+revoked or unset. Video publication is disabled pending file/codec verification
+and playback tests on target kiosk hardware. Browser fixtures do not prove
+physical touchscreen behavior.
+
 ## Provisioning
 
 1. Manager: at `/admin/restaurant-floor`, select the branch, register a
@@ -228,6 +237,34 @@ screenshots to
 KDS, printer, cash or receipt acceptance test. See
 `docs/business/restaurant-kiosk-pilot-checklist.md` for the live gate.
 ## Download and release gate
+
+The installation screen shows Windows x64, macOS Intel x64 / Apple Silicon
+arm64, and Linux x64 separately. These are availability descriptions, not
+three download channels. Running an Electron app locally, producing a package,
+and publishing a verified installer to a branch are separate gates:
+
+| OS | Package in the main checkout | Verified branch distribution |
+| --- | --- | --- |
+| Windows x64 | NSIS `.exe` (`pack:win`); Windows 10 x64 is the pilot minimum | Only a checksum-matching, Authenticode-verified release from an approved signer explicitly granted to the branch |
+| macOS Intel / Apple Silicon | No release package in the main checkout; a separate Mac worktree has an unsigned DMG trial | Closed. Define a supported minimum OS, test both architectures, sign with Developer ID, notarize, verify the result, and test installation before designing a Mac release channel |
+| Linux x64 | No package format or minimum distribution defined | Closed. Select and test a package format and publisher/integrity verification before designing a Linux release channel |
+
+The current server upload and download routes remain Windows-only; neither
+macOS nor Linux can be published by renaming a package or presenting a Windows
+Authenticode result. No installer contains a branch URL, device credential,
+maintenance PIN or cashier PIN. If a branch has no verified release, the UI
+shows that state without a download action.
+
+Platform release management now selects the OS first. Windows x64 selects an
+NSIS `.exe`; the admin page reads the version and architecture from the required
+filename and hashes the selected file in yielding chunks. The administrator
+reviews the computed SHA-256 and minimum OS before uploading. The server
+compares the stored bytes to that digest and rejects content without a PE and
+NSIS header. A valid package format alone is not signature evidence. The
+platform administrator must run the on-demand stored-file verification before
+the branch publish button is enabled; the publish service re-verifies the bytes,
+Authenticode certificate and configured signer allowlist. macOS and Linux show
+their missing gates but have no upload or publish control.
 
 The branch manager downloads a published Windows x64 installer from
 `/admin/restaurant-floor` → select branch → **Kiosk device / maintenance PIN**

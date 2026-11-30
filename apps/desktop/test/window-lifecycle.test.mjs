@@ -54,6 +54,7 @@ test('late close of an old cashier leaves the replacement display windows open',
   const oldWindow={};const newWindow={};
   const context=vm.createContext({mainWindow:newWindow,pendingRefreshRequest:null,pendingUnpair:null,
     startupNavigation:null,mainLoadRecovery:null,clearTimeout,
+    clearPosReadiness:()=>{},
     closeCustomerDisplayWindow:()=>calls.push('customer'),
     closeQueueDisplayWindow:()=>calls.push('queue'),
     closePosPopupWindows:()=>calls.push('popups')});
@@ -71,6 +72,7 @@ test('cashier-opened /pos popups close with the cashier and on unpair, and only 
     once:(event,fn)=>{w.listeners[event]=fn;}};return w;};
   const make=()=>vm.createContext({posPopupWindows:new Set(),mainWindow:null,pendingRefreshRequest:null,
     pendingUnpair:null,startupNavigation:null,mainLoadRecovery:null,clearTimeout,
+    clearPosReadiness:()=>{},
     closeCustomerDisplayWindow:()=>{},closeQueueDisplayWindow:()=>{}});
   const closing=make();
   vm.runInContext(`${body('trackPosPopupWindow')};${body('closePosPopupWindows')};${body('handleMainWindowClosed')}`,closing);
@@ -88,7 +90,7 @@ test('cashier-opened /pos popups close with the cashier and on unpair, and only 
     pairingRestoreError:null,pairingInProgress:false,pairingRevision:0,pairingRestoreRequest:0,
     startupNavigation:null,pendingRefreshRequest:null,posPopupWindows:new Set(),
     verifiedConnection:null,diagnosticFlushTimer:null,
-    installApplicationMenu:()=>{},closeCustomerDisplayWindow:()=>{},clearTimeout,
+    installApplicationMenu:()=>{},closeCustomerDisplayWindow:()=>{},clearPosReadiness:()=>{},clearTimeout,
     pairingPersistence:()=>({remove:async()=>{}})});
   vm.runInContext(`${body('trackPosPopupWindow')};${body('closePosPopupWindows')}`,unpairing);
   unpairing.trackPosPopupWindow(unpairPopup);
@@ -137,6 +139,105 @@ test('a failed cashier reload shows local recovery without clearing pairing',asy
   assert.equal(diagnostics[0].nativeCode,-106);
   assert.equal(context.activePairing,paired);
   assert.match(source,/webContents\.on\("did-fail-load"[\s\S]*?handleMainPosLoadFailure\(window, errorCode, failedUrl, isMainFrame\)/);
+});
+test('a visible POS control removes the bundled loading cover; a late timeout cannot hide it',async()=>{
+  const calls=[],timers=new Map();let nextTimer=0,uiReady=true;
+  const paired={serverUrl:'https://shop.example',token:'FAKE'};
+  const window={isDestroyed:()=>false,getContentBounds:()=>({x:0,y:0,width:1024,height:700}),
+    on:()=>{},removeListener:()=>{},show:()=>calls.push('show'),
+    webContents:{getURL:()=> 'https://shop.example/pos/restaurant',executeJavaScript:async()=>uiReady}};
+  const covers=[];
+  const BrowserWindow=class {constructor(){this.dead=false;covers.push(this);}isDestroyed(){return this.dead;}
+    loadFile(){calls.push('loading-file');return Promise.resolve();}showInactive(){calls.push('cover');}
+    setBounds(){}once(){}destroy(){this.dead=true;calls.push('cover-closed');}};
+  const context=vm.createContext({URL,console,mainWindow:window,activePairing:paired,pairingRevision:4,
+    posReadiness:null,mainPosNavigationStartedAt:10,POS_UI_READY_TIMEOUT_MS:45_000,
+    POS_UI_EVIDENCE:'evidence',BrowserWindow,LOADING_FILE:'/app/loading.html',getAppLanguage:()=> 'th',
+    pairingTargetKey:p=>p?.token ?? null,
+    setTimeout:(fn,ms)=>{const id=++nextTimer;timers.set(id,{fn,ms});return id;},
+    clearTimeout:id=>timers.delete(id),recordConnectionDiagnostic:()=>assert.fail('no failure'),
+    showStartup:()=>assert.fail('ready UI must stay visible')});
+  vm.runInContext(`${body('clearPosReadiness')};${body('currentPosReadiness')};${body('pollPosReadiness')};${body('beginPosReadiness')}`,context);
+  await context.beginPosReadiness(window,'/pos/restaurant',true);
+  await Promise.resolve();
+  assert.equal(context.posReadiness,null);
+  assert.deepEqual(calls,['loading-file','cover','show','cover-closed']);
+  assert.equal(covers[0].dead,true);
+  assert.equal(timers.size,0);
+  uiReady=false;
+});
+test('HTTP 200 without visible POS UI reaches bounded local recovery, while a slow UI can recover first',async()=>{
+  const screens=[],diagnostics=[],timers=new Map();let nextTimer=0,ready=false;
+  const paired={serverUrl:'https://shop.example',token:'FAKE'};
+  const window={isDestroyed:()=>false,getContentBounds:()=>({x:0,y:0,width:1024,height:700}),
+    on:()=>{},removeListener:()=>{},show:()=>{},
+    webContents:{getURL:()=> 'https://shop.example/pos/app',executeJavaScript:async()=>ready}};
+  const BrowserWindow=class {constructor(){this.dead=false;}isDestroyed(){return this.dead;}
+    loadFile(){return Promise.resolve();}showInactive(){}setBounds(){}once(){}destroy(){this.dead=true;}};
+  const context=vm.createContext({URL,console,mainWindow:window,activePairing:paired,pairingRevision:1,
+    posReadiness:null,mainPosNavigationStartedAt:0,POS_UI_READY_TIMEOUT_MS:45_000,
+    POS_UI_EVIDENCE:'evidence',BrowserWindow,LOADING_FILE:'/app/loading.html',getAppLanguage:()=> 'th',posText,
+    pairingTargetKey:p=>p?.token ?? null,
+    setTimeout:(fn,ms)=>{const id=++nextTimer;timers.set(id,{fn,ms});return id;},
+    clearTimeout:id=>timers.delete(id),recordConnectionDiagnostic:fields=>diagnostics.push(fields),
+    showStartup:async(state,message)=>{screens.push({state,message});context.clearPosReadiness();}});
+  vm.runInContext(`${body('clearPosReadiness')};${body('currentPosReadiness')};${body('pollPosReadiness')};${body('beginPosReadiness')}`,context);
+  await context.beginPosReadiness(window,'/pos/app',true);await Promise.resolve();
+  assert.ok(context.posReadiness,'a loaded but blank document remains covered');
+  const firstTimeout=[...timers.values()].find(timer=>timer.ms===45_000).fn;
+  firstTimeout();await Promise.resolve();
+  assert.equal(screens[0].state,'ui-error');assert.match(screens[0].message,/ตรวจรายการล่าสุด/);
+  assert.equal(diagnostics[0].code,'POS_UI_NOT_READY');assert.equal(context.activePairing,paired);
+  await context.beginPosReadiness(window,'/pos/app',true);await Promise.resolve();
+  ready=true;
+  const poll=[...timers.values()].find(timer=>timer.ms===250);
+  poll.fn();await Promise.resolve();
+  assert.equal(context.posReadiness,null);
+  firstTimeout();await Promise.resolve();
+  assert.equal(screens.length,1,'old timeout cannot replace a ready register');
+});
+test('stale readiness and timeout cannot change a replacement cashier or pairing',async()=>{
+  const screens=[];const oldWindow={isDestroyed:()=>false,webContents:{getURL:()=> 'https://old.example/pos/app',executeJavaScript:async()=>true}};
+  const newWindow={isDestroyed:()=>false};
+  const oldPairing={serverUrl:'https://old.example',token:'old'};
+  const oldState={window:oldWindow,pairing:oldPairing,revision:1,path:'/pos/app',canProbe:true,
+    cover:{isDestroyed:()=>false,destroy:()=>screens.push('old cover closed')},timeout:1,poll:2};
+  const context=vm.createContext({URL,mainWindow:newWindow,activePairing:{serverUrl:'https://new.example',token:'new'},
+    pairingRevision:2,posReadiness:oldState,pairingTargetKey:p=>p?.token ?? null,
+    clearTimeout:()=>{},setTimeout:()=>3,POS_UI_EVIDENCE:'evidence',mainPosNavigationStartedAt:0});
+  vm.runInContext(`${body('currentPosReadiness')};${body('pollPosReadiness')}`,context);
+  assert.equal(context.currentPosReadiness(oldState),false);
+  context.pollPosReadiness(oldState);
+  await Promise.resolve();
+  assert.deepEqual(screens,[]);
+  assert.equal(context.posReadiness,oldState);
+});
+test('full reload first covers the cashier and only reloads its current window',async()=>{
+  const calls=[];const window={isDestroyed:()=>false,webContents:{getURL:()=> 'https://shop.example/pos/restaurant',reloadIgnoringCache:()=>calls.push('reload')}};
+  const context=vm.createContext({URL,mainWindow:window,activePairing:{serverUrl:'https://shop.example'},
+    isPosPath:path=>path.startsWith('/pos'),pendingRefreshRequest:null,posReadiness:null,
+    beginPosReadiness:async target=>{calls.push('cover');context.posReadiness={window:target};}});
+  vm.runInContext(`${body('reloadMainApplication')};reloadMainApplication();`,context);
+  await Promise.resolve();
+  assert.deepEqual(calls,['cover','reload']);
+  assert.doesNotMatch(body('reloadMainApplication'),/printReceipt|recordPosSale|mutation/);
+});
+test('renderer crash replaces only the active cashier with local recovery and keeps pairing',async()=>{
+  const screens=[],diagnostics=[];const pairing={serverUrl:'https://shop.example',token:'FAKE'};
+  const window={isDestroyed:()=>false,webContents:{getURL:()=> 'https://shop.example/pos/restaurant'}};
+  const context=vm.createContext({URL,posText,activePairing:pairing,mainWindow:window,
+    clearPosReadiness:()=>screens.push('cover-closed'),recordConnectionDiagnostic:fields=>diagnostics.push(fields),
+    showStartup:async(state,message,target)=>screens.push({state,message,target}),console:{error:()=>{}}});
+  vm.runInContext(body('handleMainRendererGone'),context);
+  context.handleMainRendererGone({isDestroyed:()=>false,webContents:window.webContents},{reason:'crashed'});
+  assert.deepEqual(screens,[]);
+  context.handleMainRendererGone(window,{reason:'crashed'});
+  await Promise.resolve();
+  assert.equal(diagnostics[0].code,'POS_RENDERER_CRASHED');
+  assert.equal(diagnostics[0].route,'/pos/restaurant');
+  assert.equal(screens[1].state,'error');
+  assert.equal(screens[1].target,window);
+  assert.equal(context.activePairing,pairing);
 });
 test('failed subresources, cancelled or stale navigations never replace the cashier',()=>{
   const screens=[];const window={isDestroyed:()=>false};
@@ -314,7 +415,7 @@ test('failed removal preserves the live pairing and returns an actionable failur
   const context=vm.createContext({posText,activePairing:pairing,pairingRestoreError:null,pairingInProgress:false,
     pairingRevision:0,pairingRestoreRequest:0,startupNavigation:null,pendingRefreshRequest:null,
     verifiedConnection:{targetKey:'old'},diagnosticFlushTimer:null,
-    installApplicationMenu:()=>{},closeCustomerDisplayWindow:()=>{},clearTimeout,
+    installApplicationMenu:()=>{},closeCustomerDisplayWindow:()=>{},clearPosReadiness:()=>{},clearTimeout,
     scheduleCustomerDisplayReconcile:()=>reconciled++,
     pairingPersistence:()=>({remove:()=>failure.promise})});
   const removing=vm.runInContext(`${body('removePairing')};removePairing();`,context);

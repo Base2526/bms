@@ -3,7 +3,7 @@ import { getClient, query } from "@/lib/db";
 import { deleteStoredFile, inspectStoredFile, openStoredFileStream, type PendingStoredFile } from "@/lib/storage";
 import { beginTenantTx, DEFAULT_TENANT_ID } from "./tenant";
 import { kioskTenantRead } from "./restaurantKioskTenantRead";
-import { verifyStoredKioskInstaller } from "./kioskDesktopSignature";
+import { storedKioskInstallerFormatValid, verifyStoredKioskInstaller } from "./kioskDesktopSignature";
 import { KIOSK_INSTALLER_NAME, kioskReleaseMayDownload, kioskReleaseMayPublish, kioskSignerApproved,
   validateKioskReleaseMetadata } from "./kioskDesktopReleasePolicy";
 
@@ -61,6 +61,7 @@ export async function createKioskDesktopReleaseDraft(input: {
     const verification = await verifyStoredKioskInstaller(
       input.storedFile.relpath, metadata.sha256, input.storedFile.size);
     if (!verification.integrity) throw new KioskDesktopReleaseError("CHECKSUM_MISMATCH");
+    if (!verification.formatValid) throw new KioskDesktopReleaseError("INVALID_INSTALLER_FORMAT");
     const client = await getClient();
     try {
       await client.query("BEGIN");
@@ -128,7 +129,29 @@ async function assertStoredIntegrity(row: any) {
     if (inspected.size !== Number(row.size_bytes) || inspected.checksum !== String(row.sha256)) {
       throw new KioskDesktopReleaseError("FILE_UNAVAILABLE", 503);
     }
+    if (!await storedKioskInstallerFormatValid(String(row.relpath))) {
+      throw new KioskDesktopReleaseError("FILE_UNAVAILABLE", 503);
+    }
   } catch { throw new KioskDesktopReleaseError("FILE_UNAVAILABLE", 503); }
+}
+
+/** On-demand publisher preflight. The publish transaction performs all checks again. */
+export async function inspectKioskDesktopReleaseForPublisher(releaseId: string) {
+  const row = await releaseFileRow(requireUuid(releaseId));
+  if (!row || row.status === "HIDDEN") throw new KioskDesktopReleaseError("NOT_FOUND", 404);
+  if (!fileIdentityMatches(row)) throw new KioskDesktopReleaseError("FILE_UNAVAILABLE", 503);
+  const verification = await verifyStoredKioskInstaller(row.relpath, row.sha256, Number(row.size_bytes));
+  const signerApproved = kioskSignerApproved(verification.signature.thumbprint,
+    process.env.BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS);
+  const reason = !verification.integrity ? "CHECKSUM_MISMATCH"
+    : !verification.formatValid ? "INVALID_INSTALLER_FORMAT"
+      : verification.signature.status !== "VALID" ? "SIGNATURE_NOT_VALID"
+        : !signerApproved ? "SIGNER_NOT_APPROVED" : "READY";
+  return { releaseId, sha256: row.sha256, integrity: verification.integrity,
+    formatValid: verification.formatValid, signatureStatus: verification.signature.status,
+    signatureVerifier: verification.signature.verifier,
+    signerThumbprint: verification.signature.thumbprint, signerApproved,
+    ready: reason === "READY", reason };
 }
 
 export async function publishKioskDesktopReleaseForBranch(input: {
@@ -141,6 +164,7 @@ export async function publishKioskDesktopReleaseForBranch(input: {
   if (!fileIdentityMatches(candidate)) throw new KioskDesktopReleaseError("FILE_UNAVAILABLE", 503);
   const verification = await verifyStoredKioskInstaller(candidate.relpath, candidate.sha256, Number(candidate.size_bytes));
   if (!verification.integrity) throw new KioskDesktopReleaseError("CHECKSUM_MISMATCH", 409);
+  if (!verification.formatValid) throw new KioskDesktopReleaseError("INVALID_INSTALLER_FORMAT", 409);
   if (verification.signature.status !== "VALID") throw new KioskDesktopReleaseError("SIGNATURE_NOT_VALID", 409);
   const signerApproved = kioskSignerApproved(verification.signature.thumbprint,
     process.env.BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS);

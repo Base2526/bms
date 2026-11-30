@@ -2422,6 +2422,7 @@ const createOrderTool: BmsTool = {
     const r = await createOrder({
       tenantId: ec.tenantId,
       channel,
+      entryOrigin: ec.surface === "customer" ? "ONLINE_CUSTOMER" : "STAFF_BACKOFFICE",
       customerRef,
       items,
       editorId: ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,

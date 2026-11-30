@@ -28,6 +28,29 @@ test("kiosk schema is branch-bound, tenant-isolated and idempotent", async () =>
   assert.doesNotMatch(hardened, /COALESCE\(NULLIF\(current_setting\('bms\.tenant_id'/);
 });
 
+test("desktop kiosk multi-device migration and manager API keep per-device authority", async () => {
+  const original = code(await read("db/migrations/10.146__bms_restaurant_kiosk_desktop_devices.sql"));
+  const multiple = code(await read("db/migrations/10.150__bms_restaurant_kiosk_multiple_devices.sql"));
+  const service = code(await read("apps/web/lib/bms/restaurantKioskDevices.ts"));
+  const route = code(await read("apps/web/app/api/bms/restaurant-kiosk-devices/route.ts"));
+  assert.match(original, /UNIQUE \(credential_hash\)/);
+  assert.match(original, /FOREIGN KEY \(tenant_id, location_id\)/);
+  assert.match(original, /FORCE ROW LEVEL SECURITY/);
+  assert.match(original, /to_jsonb\(OLD\) - 'credential_hash' - 'pin_hash'/);
+  assert.match(multiple, /DROP INDEX IF EXISTS uq_bms_restaurant_kiosk_devices_active_branch/);
+  assert.doesNotMatch(multiple, /DROP (TABLE|POLICY|TRIGGER)|ALTER TABLE/);
+  assert.match(service, /ORDER BY active DESC, created_at DESC, id DESC LIMIT \$3 OFFSET \$4/);
+  assert.match(service, /SELECT id FROM bms_locations WHERE tenant_id = \$1 AND id = \$2 AND active FOR UPDATE/);
+  assert.match(service, /newCredential\(\) \{ return `bmsk_\$\{randomBytes\(32\)/);
+  assert.doesNotMatch(service.slice(service.indexOf("export async function issueKioskDesktopDevice"),
+    service.indexOf("export async function manageKioskDesktopDevice")), /existing\.rowCount|rotateRestaurantKiosk/);
+  assert.match(route, /authorizeAdminRoute\("restaurant\.floor\.manage"\)/);
+  assert.match(route, /userCanAccessLocation\(auth\.tenantId/);
+  assert.match(route, /body\.confirmed !== true/);
+  assert.match(route, /listKioskDesktopDevices\(access\.auth\.tenantId, locationId, Number\(pageText\)\)/);
+  assert.doesNotMatch(route, /tenantId:\s*body|credential_hash|pin_hash/);
+});
+
 test("public kiosk can only read the restaurant menu and create bounded proposals", async () => {
   const service = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
   const restaurantMenu = code(await read("apps/web/lib/bms/restaurantPos.ts"));
@@ -48,6 +71,50 @@ test("public kiosk can only read the restaurant menu and create bounded proposal
   assert.match(route, /publicErrorMessage\(/);
   assert.doesNotMatch(route, /tenantId:\s*body|locationId:\s*body|checkId:\s*body/);
   assert.doesNotMatch(route, /recordPosSale|sendRestaurantKitchenRound|openRestaurantCheck/);
+});
+
+test("public kiosk treats unexpected server failures as uncertain rather than definite rejection", async () => {
+  const route = code(await read("apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts"));
+  const catches = [...route.matchAll(/catch \(error\) \{([\s\S]*?)\n  \}/g)].map((match) => match[1]);
+  assert.equal(catches.length, 3, "menu/status, body parser, and submission should handle errors separately");
+  for (const failure of [catches[0], catches[2]]) {
+    assert.match(failure, /if \(!\(error instanceof RestaurantCheckError\)\) throw error;/,
+      "an unexpected failure must reach the 500 handler so the browser preserves its request key");
+  }
+});
+
+test("proposal outcome log correlates a request without copying its secret or item payload", async () => {
+  const service = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
+  const logger = service.slice(service.indexOf("function logProposalOutcome"), service.indexOf("function digest"));
+  assert.match(logger, /correlationId: result\.submissionId\.slice\(0, 8\)\.toUpperCase\(\)/);
+  assert.match(logger, /status: result\.status/);
+  assert.match(logger, /replayed: result\.replayed/);
+  assert.doesNotMatch(logger, /tenantId:|locationId:|kioskId:/);
+  assert.doesNotMatch(logger, /input\.token|idempotencyKey|items:|kitchenNote|credential|pin/i);
+  assert.match(service, /await client\.query\("COMMIT"\);\s*const result = \{ submissionId: row\.id/);
+});
+
+test("shift handoff pauses only new branch proposals and keeps the URL/device intact", async () => {
+  const kiosk = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
+  const shifts = code(await read("apps/web/lib/bms/pos.ts"));
+  const readiness = code(await read("apps/web/lib/bms/restaurantKioskReadiness.ts"));
+  const page = code(await read("apps/web/app/(kiosk)/kiosk/[token]/page.tsx"));
+  const posPage = code(await read("apps/web/app/(pos)/pos/restaurant/page.tsx"));
+  const route = code(await read("apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts"));
+  assert.match(readiness, /tenant_id = \$1 AND location_id = \$2 AND status = 'OPEN'/);
+  assert.match(readiness, /pg_advisory_xact_lock/);
+  assert.match(kiosk, /lockKioskShiftReadinessInTx\(client, kiosk\.tenantId, kiosk\.locationId\)/);
+  assert.match(kiosk, /kioskOpenShiftCountInTx\(client, kiosk\.tenantId, kiosk\.locationId\) === 0/);
+  assert.match(kiosk, /status = 'PENDING'[\s\S]*submitted_at > now\(\) - interval '30 minutes'\) AS pending_count/);
+  assert.match(kiosk, /"KIOSK_PAUSED"/);
+  assert.match(shifts, /lockKioskShiftReadinessInTx\(client, tenantId, device\.rows\[0\]\.location_id\)/);
+  assert.match(shifts, /lockKioskShiftReadinessInTx\(client, input\.tenantId, open\.rows\[0\]\.location_id\)/);
+  assert.match(page, /window\.setInterval\(refreshMenu, 10_000\)/);
+  assert.match(page, /readiness !== "READY"/);
+  assert.match(posPage, /if \(actionName === "CLOSE"\) lockOperator\(\)/);
+  assert.match(route, /code: error instanceof RestaurantCheckError && error\.code === "KIOSK_PAUSED"/);
+  const close = shifts.slice(shifts.indexOf("export async function closePosShift"), shifts.indexOf("export type PosSaleLine", shifts.indexOf("export async function closePosShift")));
+  assert.doesNotMatch(close, /bms_restaurant_kiosks|bms_restaurant_kiosk_devices|bms_restaurant_kiosk_submissions/);
 });
 
 test("public kiosk body parser rejects oversized, malformed and invalid UTF-8 bodies", async () => {
@@ -160,8 +227,12 @@ test("customer and operator surfaces expose both modes and clear shared-screen s
   const providers = code(await read("apps/web/app/ClientProviders.tsx"));
   assert.match(page, /setMode\("TAKEAWAY"\)/);
   assert.match(page, /setMode\("DINE_IN"\)/);
-  assert.match(page, /setTimeout\(reset, 120_000\)/);
-  assert.match(page, /submitKey\.current \|\|= crypto\.randomUUID\(\)/);
+  assert.match(page, /idleTimer\.current = setTimeout\(\(\) => \{/);
+  assert.match(page, /idleExpiredWhileSubmitting\.current = true/);
+  assert.match(page, /if \(idleExpiredWhileSubmitting\.current\) \{ reset\(\); return; \}/);
+  assert.match(page, /submitAttempt\.current \|\|= \{ body: JSON\.stringify\(\{/);
+  assert.match(page, /body: submitAttempt\.current\.body/);
+  assert.match(page, /cause instanceof KioskRejectedError/);
   assert.match(pos, /screen === "KIOSK"/);
   assert.match(pos, /badge: pendingKioskSubmissions\.length/);
   assert.match(providers, /pathname\.startsWith\("\/kiosk\/"\)/);

@@ -6,7 +6,7 @@ import test from "node:test";
 import { getClient } from "../apps/web/lib/db.ts";
 import {
   issueKioskDesktopDevice, kioskDesktopDeviceStatus, manageKioskDesktopDevice,
-  validateKioskDesktopBinding, verifyKioskDesktopPin,
+  listKioskDesktopDevices, validateKioskDesktopBinding, verifyKioskDesktopPin,
 } from "../apps/web/lib/bms/restaurantKioskDevices.ts";
 
 test("desktop kiosk device migration reapply, branch binding, RLS and redacted revision", {
@@ -14,6 +14,7 @@ test("desktop kiosk device migration reapply, branch binding, RLS and redacted r
 }, async () => {
   const client = await getClient();
   const source = await readFile(new URL("../db/migrations/10.146__bms_restaurant_kiosk_desktop_devices.sql", import.meta.url), "utf8");
+  const multiple = await readFile(new URL("../db/migrations/10.150__bms_restaurant_kiosk_multiple_devices.sql", import.meta.url), "utf8");
   const id = async (sql: string, args: unknown[]) =>
     (await client.query<{ id: string }>(sql, args)).rows[0].id;
   const reject = async (sql: string, args: unknown[], code: string) => {
@@ -26,6 +27,8 @@ test("desktop kiosk device migration reapply, branch binding, RLS and redacted r
     await client.query("BEGIN");
     await client.query(source);
     await client.query(source);
+    await client.query(multiple);
+    await client.query(multiple);
     const tag = `fake-kiosk-device-${Date.now()}`;
     const tenant = await id("INSERT INTO bms_tenants(name,slug) VALUES($1,$1) RETURNING id", [tag]);
     const other = await id("INSERT INTO bms_tenants(name,slug) VALUES($1,$1) RETURNING id", [`${tag}-other`]);
@@ -40,12 +43,15 @@ test("desktop kiosk device migration reapply, branch binding, RLS and redacted r
     const device = await inserted(branch, "a".repeat(64));
     const initialPinVersion = (await client.query<{ pin_revision: string }>(
       "SELECT pin_revision FROM bms_restaurant_kiosk_devices WHERE id=$1", [device])).rows[0].pin_revision;
+    const second = await inserted(branch, "b".repeat(64));
+    const third = await inserted(branch, "c".repeat(64));
+    assert.equal(new Set([device, second, third]).size, 3);
     await reject(`INSERT INTO bms_restaurant_kiosk_devices
       (tenant_id,location_id,label,credential_hash,created_by) VALUES($1,$2,'duplicate',$3,$4)`,
       [tenant, branch, "b".repeat(64), user], "23505");
     await reject(`INSERT INTO bms_restaurant_kiosk_devices
       (tenant_id,location_id,label,credential_hash,created_by) VALUES($1,$2,'foreign',$3,$4)`,
-      [tenant, otherBranch, "c".repeat(64), user], "23503");
+      [tenant, otherBranch, "d".repeat(64), user], "23503");
     await client.query("UPDATE bms_restaurant_kiosk_devices SET pin_hash='slow-hash',pin_set_at=now(),pin_revision=gen_random_uuid() WHERE id=$1", [device]);
     const changedPinVersion = (await client.query<{ pin_revision: string }>(
       "SELECT pin_revision FROM bms_restaurant_kiosk_devices WHERE id=$1", [device])).rows[0].pin_revision;
@@ -96,11 +102,38 @@ test("desktop kiosk PIN/device service serializes attempts and invalidates old c
       VALUES($1,$2,$3,$4)`, [tenant, branch, createHash("sha256").update(publicToken).digest("hex"), user]);
     await client.query(`INSERT INTO bms_restaurant_kiosks(tenant_id,location_id,token_hash,created_by)
       VALUES($1,$2,$3,$4)`, [tenant, otherBranch, createHash("sha256").update(otherPublicToken).digest("hex"), user]);
-    const issued = await issueKioskDesktopDevice({ tenantId: tenant, locationId: branch,
-      actorUserId: user, label: "FAKE touch screen" });
+    const [issued, second, third] = await Promise.all(["FAKE touch screen A", "FAKE touch screen B", "FAKE touch screen C"]
+      .map(label => issueKioskDesktopDevice({ tenantId: tenant, locationId: branch, actorUserId: user, label })));
+    assert.equal(new Set([issued.credential, second.credential, third.credential]).size, 3);
+    const listed = await listKioskDesktopDevices(tenant, branch);
+    assert.equal(listed.activeCount, 3);
+    assert.equal(listed.totalCount, 3);
+    assert.equal(listed.devices.length, 3);
+    assert.doesNotMatch(JSON.stringify(listed), /bmsk_|credentialHash|pinHash/);
+    const urlHash = createHash("sha256").update(publicToken).digest("hex");
+    assert.equal((await client.query<{ token_hash: string }>(
+      "SELECT token_hash FROM bms_restaurant_kiosks WHERE tenant_id=$1 AND location_id=$2",
+      [tenant, branch])).rows[0].token_hash, urlHash);
+    for (let index = 0; index < 21; index++) {
+      await client.query(`INSERT INTO bms_restaurant_kiosk_devices
+        (tenant_id,location_id,label,credential_hash,created_by,active,revoked_at)
+        VALUES($1,$2,$3,$4,$5,FALSE,now())`,
+      [tenant, branch, `FAKE revoked ${index}`, createHash("sha256").update(randomUUID()).digest("hex"), user]);
+    }
+    const firstPage = await listKioskDesktopDevices(tenant, branch);
+    const secondPage = await listKioskDesktopDevices(tenant, branch, 2);
+    assert.equal(firstPage.activeCount, 3);
+    assert.equal(firstPage.totalCount, 24);
+    assert.equal(firstPage.devices.length, 20);
+    assert.equal(firstPage.devices.filter(row => row.active).length, 3);
+    assert.equal(secondPage.devices.length, 4);
     assert.equal((await kioskDesktopDeviceStatus(issued.credential))?.pinConfigured, false);
-    await assert.rejects(issueKioskDesktopDevice({ tenantId: tenant, locationId: branch,
-      actorUserId: user, label: "duplicate" }), /active|เปิดใช้งาน/);
+    await manageKioskDesktopDevice({ tenantId: tenant, locationId: branch,
+      deviceId: second.deviceId, actorUserId: user, action: "setPin", pin: "234567" });
+    await manageKioskDesktopDevice({ tenantId: tenant, locationId: branch,
+      deviceId: third.deviceId, actorUserId: user, action: "setPin", pin: "345678" });
+    const secondPinVersion = (await kioskDesktopDeviceStatus(second.credential))!.pinVersion;
+    const thirdPinVersion = (await kioskDesktopDeviceStatus(third.credential))!.pinVersion;
     await assert.rejects(manageKioskDesktopDevice({ tenantId: tenant, locationId: otherBranch,
       deviceId: issued.deviceId, actorUserId: user, action: "setPin", pin: "123456" }), /ไม่พบเครื่อง/);
     await manageKioskDesktopDevice({ tenantId: tenant, locationId: branch,
@@ -108,6 +141,8 @@ test("desktop kiosk PIN/device service serializes attempts and invalidates old c
     const before = await kioskDesktopDeviceStatus(issued.credential);
     assert.equal(before?.pinConfigured, true);
     assert.equal((await validateKioskDesktopBinding(issued.credential, publicToken, before!.pinVersion))?.status, "OK");
+    assert.equal((await validateKioskDesktopBinding(second.credential, publicToken, secondPinVersion))?.status, "OK");
+    assert.equal((await validateKioskDesktopBinding(third.credential, publicToken, thirdPinVersion))?.status, "OK");
     assert.equal((await validateKioskDesktopBinding(issued.credential, otherPublicToken, before!.pinVersion))?.status,
       "WRONG_BRANCH");
     assert.equal((await validateKioskDesktopBinding(issued.credential,
@@ -119,6 +154,7 @@ test("desktop kiosk PIN/device service serializes attempts and invalidates old c
     assert.equal(attempts.filter((item) => item.status === "INVALID").length, 4);
     assert.equal(attempts.filter((item) => item.status === "LOCKED").length, 1);
     assert.equal((await verifyKioskDesktopPin(issued.credential, "123456")).status, "LOCKED");
+    assert.equal((await verifyKioskDesktopPin(second.credential, "234567")).status, "OK");
     await manageKioskDesktopDevice({ tenantId: tenant, locationId: branch,
       deviceId: issued.deviceId, actorUserId: user, action: "resetPin", pin: "654321" });
     const after = await kioskDesktopDeviceStatus(issued.credential);
@@ -132,9 +168,27 @@ test("desktop kiosk PIN/device service serializes attempts and invalidates old c
     assert.ok(rotated.credential);
     assert.equal(await kioskDesktopDeviceStatus(issued.credential), null);
     assert.ok(await kioskDesktopDeviceStatus(rotated.credential!));
+    assert.equal((await validateKioskDesktopBinding(second.credential, publicToken, secondPinVersion))?.status, "OK");
+    await manageKioskDesktopDevice({ tenantId: tenant, locationId: branch,
+      deviceId: second.deviceId, actorUserId: user, action: "clearPin" });
+    assert.equal((await validateKioskDesktopBinding(second.credential, publicToken, secondPinVersion))?.status, "NO_PIN");
+    assert.equal((await validateKioskDesktopBinding(third.credential, publicToken, thirdPinVersion))?.status, "OK");
+    await manageKioskDesktopDevice({ tenantId: tenant, locationId: branch,
+      deviceId: second.deviceId, actorUserId: user, action: "setPin", pin: "234567" });
+    const newSecondPinVersion = (await kioskDesktopDeviceStatus(second.credential))!.pinVersion;
     await manageKioskDesktopDevice({ tenantId: tenant, locationId: branch,
       deviceId: issued.deviceId, actorUserId: user, action: "revoke" });
     assert.equal(await kioskDesktopDeviceStatus(rotated.credential!), null);
+    assert.ok(await kioskDesktopDeviceStatus(second.credential));
+    assert.ok(await kioskDesktopDeviceStatus(third.credential));
+    await client.query("UPDATE bms_restaurant_kiosks SET active=FALSE, revoked_at=now() WHERE tenant_id=$1 AND location_id=$2", [tenant, branch]);
+    assert.equal((await validateKioskDesktopBinding(third.credential, publicToken, thirdPinVersion))?.status, "URL_UNAVAILABLE");
+    assert.equal((await validateKioskDesktopBinding(second.credential, publicToken, newSecondPinVersion))?.status, "URL_UNAVAILABLE");
+    const rotatedPublicToken = randomBytes(32).toString("base64url");
+    await client.query(`INSERT INTO bms_restaurant_kiosks(tenant_id,location_id,token_hash,created_by)
+      VALUES($1,$2,$3,$4)`, [tenant, branch, createHash("sha256").update(rotatedPublicToken).digest("hex"), user]);
+    assert.equal((await validateKioskDesktopBinding(third.credential, rotatedPublicToken, thirdPinVersion))?.status, "OK");
+    assert.equal((await validateKioskDesktopBinding(second.credential, rotatedPublicToken, newSecondPinVersion))?.status, "OK");
     const audit = await client.query<{ meta: unknown }>(
       "SELECT meta FROM bms_audit_log WHERE tenant_id=$1", [tenant]);
     assert.ok(audit.rowCount);

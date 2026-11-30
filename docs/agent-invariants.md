@@ -639,7 +639,12 @@ notes; `lib/bms/etax/*` (`7.94`) owns the e-Tax submission queue. Full operator/
   bounded fallback for a crashed renderer. A stale local-server probe
   cannot start recovery after unpair; display hotplug cannot reopen a customer window without a
   cashier window. Managed displays retry HTTP 5xx main documents as well as network load failures;
-  subresource failures never restart a working display. Direct ESC/POS printing, cash-drawer
+  subresource failures never restart a working display. Cashier POS navigation and full reload keep a
+  bundled loading cover visible until a same-window, same-pairing, same-origin route has visible
+  register controls. A main document's HTTP 200 or load completion alone is insufficient. A bounded
+  45-second UI wait ends in local recovery with safe diagnostics and Retry; Retry must not replay
+  sale, payment or print operations, and display failures must not clear encrypted pairing.
+  Direct ESC/POS printing, cash-drawer
   control and offline
   tender are not in the shell. OS-driver receipt printing is supported: a cashier-main-frame-only
   IPC snapshots the existing server-backed receipt into an isolated, no-preload print window and
@@ -1164,7 +1169,14 @@ own dine-in service. Operator detail:
   the ordinary reservation/KDS round in one transaction. Pending requests expire after 30 minutes;
   rotation or disable expires them immediately. The public screen never settles or mints a pickup
   queue number. The manager's request-code trace on the restaurant-floor page is a scoped, bounded
-  read of proposal → check → current order → POS payment/receipt/pickup evidence. `10.148`
+  read of proposal → check → current order → POS payment/receipt/pickup evidence. New requests
+  require at least one OPEN POS shift in the URL's tenant and branch. The server checks this inside
+  the submission tenant transaction, serialized with shift open/close by a branch lock. Closing
+  the last shift only pauses new proposals; it does not revoke the URL, device credential or PIN,
+  alter existing PENDING rows, reset their 30-minute expiry, or trigger native recovery. Opening
+  a shift resumes ordering automatically. Shift handoff uses the new cashier's POS PIN; a shift
+  does not prove an operator is watching the inbox. Before closing, POS shows the server's pending
+  count; a missing or malformed count is unknown and must never be displayed as zero. `10.148`
   freezes the exact acceptance order ID on new proposals; older rows may be NULL. `10.149` also
   inserts each newly accepted line's immutable check-item ID in the acceptance transaction. Trace
   reads follow those IDs to their current check/order after later rounds or split/merge and inspect
@@ -1172,8 +1184,32 @@ own dine-in service. Operator detail:
   legacy links, cancellation, partial return or inconsistent status require POS review. Original-check
   payment IDs and receipt must not be presented as proof of moved lines. Never report a pending proposal as a sale
   or a CLOSING/RETURNED bill as newly paid; a failed trace read directs staff to verify at POS.
+  The source label in POS and manager trace comes from the accepted submission and its
+  immutable check-item links. Migration `10.152` adds append-only evidence for direct staff
+  check-item adds and newly accepted table-QR lines, plus trusted non-restaurant order entry.
+  The shared public URL identifies a branch kiosk record, not a physical Desktop machine.
+  `bms_orders.channel=pos` is a workflow value, not proof of staff entry. A paid restaurant bill
+  is proven Kiosk-only only when all current order lines link to accepted Kiosk items and there
+  are no extra lines; a proven mixed bill needs another proven source. Unlinked or legacy lines
+  are partial/unknown, never implicitly staff. See [the source decision table](business/order-origin.md).
+  Do not allocate mixed-bill discounts, VAT,
+  payments or refunds to a kiosk revenue figure without per-line financial evidence.
+  The attribution report rechecks `report.view` and the reader's allowed branches in
+  every aggregate, including an all-branch request. Request counts use submission time,
+  historical paid-bill counts use POS payment time, and linked return/void events use
+  return creation time. A returned or voided bill remains in the ever-paid cohort;
+  current full returns and voids of bills with a proven kiosk line are separate using
+  `voided_at`. A linked return event may also include non-kiosk lines;
+  only linked return-item quantities with a stored `pack_qty` count as kiosk pieces.
+  Legacy missing links or quantities remain unknown. The customer screen displays menu
+  prices as estimates; only POS determines the final payment and VAT breakdown.
   A standalone Desktop Kiosk (`10.146`) has a separate branch-bound device
   credential and maintenance PIN. Neither is a cashier PIN or POS device token.
+  `10.150` allows multiple active devices in one branch, each with its own
+  credential, PIN and revocation state. They share the branch public URL;
+  rotating or disabling it affects all devices and pending proposals. Device
+  credential/PIN actions affect only the selected device. Do not attribute a
+  proposal to a device from a browser-supplied identifier.
   Guest renderer has no preload/IPC; only the bundled local staff renderer may
   ask native main to verify PIN through the device-only backend endpoint. The
   maintenance PIN unlocks local settings, never order review or URL issuance.
@@ -1207,6 +1243,18 @@ own dine-in service. Operator detail:
   food-and-drink fallback, including the hero; neither demo photos nor unsupported promotion badges
   are customer content. Item detail and modifier prices are fetched from the server, and the visual
   cart total remains an estimate before POS settlement.
+  Optional idle-screen promotion images (`10.151`) are distinct from product media: 1–3
+  normalized private images are scoped to the branch and served only after publication
+  and active schedule through the bound public kiosk URL. The upload alone is a draft.
+  Admin list, upload and publication accept the full `bms_locations.id` UUID from the
+  branch selector. A malformed ID is 400; a missing, inactive or other-tenant branch
+  is 404; a same-tenant branch outside the actor's allowed scope is 403. The client
+  stops media requests when the branch selector supplies no valid ID; it never
+  substitutes a different branch.
+  Only a READY, empty, non-submitting browsing screen may show them after 60 seconds;
+  first touch dismisses the overlay without selecting an underlying menu or dining mode.
+  The existing 120-second idle reset and exact submission retry payload remain separate.
+  Video publication stays closed until format verification and target-device playback are proven.
   a changed submission-time catalog price needs explicit customer confirmation. Dine-in review
   binds the selected OPEN check's version, table and opening time, all checked again under the
   acceptance transaction lock. The request code leads to the exact check/order in the POS; it is

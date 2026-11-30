@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { useI18n } from "@/lib/i18nContext";
+import { copyTextToClipboard } from "@/lib/pos/clipboard";
 
 export type KioskSubmission = {
   id: string; serviceMode: "DINE_IN" | "TAKEAWAY";
+  kioskId?: string; locationId?: string; locationName?: string;
   status: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
   checkId: string | null; submittedAt: string; rejectionReason: string | null;
   checkStatus?: string | null; orderId?: string | null; acceptedOrderId?: string | null;
@@ -44,6 +46,7 @@ export default function RestaurantKioskPanel({
   const { t, lang } = useI18n();
   const isEnglish = lang === "en";
   const [url, setUrl] = useState("");
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   const [requestCode, setRequestCode] = useState("");
   const [searchResults, setSearchResults] = useState<KioskSubmission[] | null>(null);
   const [selectedCheck, setSelectedCheck] = useState<Record<string, string>>({});
@@ -91,9 +94,13 @@ export default function RestaurantKioskPanel({
         method: "POST", body: JSON.stringify(auth({ action })),
       });
       setUrl(result.token ? `${location.origin}/kiosk/${result.token}` : "");
+      setCopyState("idle");
       await reload();
     } catch (cause) { setError(cause instanceof Error ? cause.message : t("pos_restaurant.kiosk_failed")); }
     finally { setBusy(false); }
+  }
+  async function copyUrl() {
+    setCopyState(await copyTextToClipboard(url) ? "copied" : "error");
   }
   async function review(submission: KioskSubmission, action: "accept" | "reject") {
     if (action === "accept" && submission.serviceMode === "DINE_IN" && !selectedCheck[submission.id]) {
@@ -139,8 +146,14 @@ export default function RestaurantKioskPanel({
       <button type="button" onClick={() => void reload()}>{t("pos_restaurant.kiosk_refresh")}</button>
     </div>
     {url && <div style={{ padding: 16, background: "#ecfdf5", marginBottom: 16, overflowWrap: "anywhere" }}>
-      <b>{t("pos_restaurant.kiosk_url_once")}</b><p>{url}</p>
-      <button type="button" onClick={() => void navigator.clipboard.writeText(url)}>{t("pos_restaurant.kiosk_copy")}</button>
+      <b>{t("pos_restaurant.kiosk_url_once")}</b>
+      <input readOnly value={url} aria-label={t("pos_restaurant.kiosk_url_once")}
+        onFocus={(event) => event.currentTarget.select()}
+        style={{ display: "block", width: "100%", margin: "12px 0", padding: 10, boxSizing: "border-box" }} />
+      <button type="button" onClick={() => void copyUrl()}>{t("pos_restaurant.kiosk_copy")}</button>
+      {copyState !== "idle" && <span role={copyState === "copied" ? "status" : "alert"} style={{ marginLeft: 12 }}>
+        {copyState === "copied" ? t("pos_restaurant.kiosk_copied") : t("pos_restaurant.kiosk_copy_failed")}
+      </span>}
     </div>}
     {error && <p role="alert" style={{ color: "#b91c1c" }}>{error}</p>}
     <form onSubmit={(event) => { event.preventDefault(); void lookup(); }} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
@@ -156,13 +169,14 @@ export default function RestaurantKioskPanel({
     <div style={{ display: "grid", gap: 16 }}>
       {shown.map((submission) => <article key={submission.id} style={{ background: "white", border: "1px solid #d4dfd5", borderRadius: 14, padding: 20 }}>
         <header style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <strong>{submission.id.slice(0, 8).toUpperCase()} · {t(submission.serviceMode === "DINE_IN" ? "pos_restaurant.kiosk_dine_in" : "pos_restaurant.kiosk_takeaway")}</strong>
+          <strong>BMS Kiosk · {submission.id.slice(0, 8).toUpperCase()} · {t(submission.serviceMode === "DINE_IN" ? "pos_restaurant.kiosk_dine_in" : "pos_restaurant.kiosk_takeaway")}</strong>
           <span>{t(submission.status === "PENDING" ? "pos_restaurant.qr_pending"
             : submission.status === "ACCEPTED" ? "pos_restaurant.qr_accepted"
             : submission.status === "EXPIRED" ? "pos_restaurant.kiosk_expired"
             : "pos_restaurant.qr_rejected")}</span>
         </header>
-        <small>{new Date(submission.submittedAt).toLocaleString()}</small>
+        <small>{submission.locationName ? `${submission.locationName} · ` : ""}{new Date(submission.submittedAt).toLocaleString()}</small>
+        {submission.kioskId && <small style={{ display: "block" }}>{isEnglish ? "Kiosk record" : "รหัสจอสั่ง"}: {submission.kioskId.slice(0, 8).toUpperCase()} · {isEnglish ? "Sending device unknown" : "ไม่ทราบเครื่องที่ส่ง"}</small>}
         <small style={{ display: "block", overflowWrap: "anywhere" }}>{isEnglish ? "Full request ID" : "รหัสคำขอเต็ม"}: {submission.id}</small>
         {submission.checkId && <div style={{ padding: 12, marginTop: 10, background: "#eef6ff", overflowWrap: "anywhere" }}>
           <b>{isEnglish ? "Linked POS bill" : "บิล POS ที่ผูกกับคำขอ"}</b>

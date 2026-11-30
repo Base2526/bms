@@ -497,6 +497,12 @@
       "COST_ALLOCATION_SAVE_FAILED"
     ]
   },
+  "apps/web/app/(admin)/admin/reports/KioskAttributionCard.tsx": {
+    "reason": "BMS Kiosk is the exact reviewed product name shown in both operator languages.",
+    "strings": [
+      "BMS Kiosk"
+    ]
+  },
   "apps/web/app/(admin)/admin/reports/OperatingCostReport.tsx": {
     "reason": "Reviewed brand/product names, protocol/status identifiers, sample codes/URLs and technical diagnostics remain verbatim.",
     "strings": [
@@ -508,6 +514,12 @@
     "strings": [
       "/admin/assistant",
       "SKU"
+    ]
+  },
+  "apps/web/components/admin/RestaurantKioskTrace.tsx": {
+    "reason": "BMS Kiosk is the exact reviewed source badge and product name in both operator languages.",
+    "strings": [
+      "BMS Kiosk"
     ]
   },
   "apps/web/app/(admin)/admin/restaurant-floor/page.tsx": {

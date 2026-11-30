@@ -1,5 +1,10 @@
 # คู่มือใช้งาน POS ร้านอาหาร — BMS POS+
 
+ในบิลร้านอาหารหนึ่งใบอาจมีรายการจาก BMS Kiosk, QR โต๊ะ และพนักงาน POS ร่วมกัน
+จอ POS แสดงที่มารายการเมื่อมีลิงก์หลักฐาน; รายการเก่าที่ไม่มีลิงก์ขึ้นว่า “ระบุที่มาไม่ได้”
+การส่งครัว/แยกบิลไม่เปลี่ยนต้นทางรายการ และป้ายที่มาไม่ได้เปลี่ยนยอดชำระหรือ VAT
+ดู [กติกาที่มาของ Order](business/order-origin.md) ก่อนใช้ตัวกรองที่หน้า Orders/รายงาน
+
 > อ้างอิง: `restaurantPos.ts` · `kitchen.ts` · `storeCapabilities.ts` · `docs/business/pos.md`  
 > Archetype: `restaurant` · Capabilities: `RECIPE` · `MODIFIER` · `KITCHEN_WORKFLOW` · `WASTAGE`
 

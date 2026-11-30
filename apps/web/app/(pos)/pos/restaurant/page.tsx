@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { AppstoreOutlined, ArrowLeftOutlined, ArrowRightOutlined, AudioMutedOutlined, BellOutlined, CheckCircleFilled, ClockCircleOutlined, CloseCircleOutlined, CoffeeOutlined, CustomerServiceOutlined, DownloadOutlined, FileTextOutlined, FullscreenExitOutlined, FullscreenOutlined, MergeCellsOutlined, MoreOutlined, PrinterOutlined, QrcodeOutlined, ReloadOutlined, ScissorOutlined, SettingOutlined, ShopOutlined, ShoppingOutlined, SoundOutlined, SwapOutlined, TeamOutlined, UserAddOutlined, WalletOutlined } from "@ant-design/icons";
-import { Alert, Button, Checkbox, Input, Modal, Segmented, Spin, Tag, message } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Segmented, Spin, Tag, message as antdMessage } from "antd";
 import { cashRoundingForPayments, type CashRounding } from "@/lib/pos/cashRounding";
 import { usePosText } from "@/lib/pos/usePosText";
 import { appendSplitPaymentRow, checkoutBlockReason, rebalanceSplitPayments, type PosPaymentDraft } from "@/lib/pos/paymentDraft";
@@ -55,6 +55,7 @@ import { flushSupportActivity, localSupportEventCount, localSupportEvidenceSumma
 import PosGuideAssistant from "@/components/work-assistant/PosGuideAssistant";
 import RestaurantTableChairs from "@/components/RestaurantTableChairs";
 import RestaurantKioskPanel, { type KioskSubmission } from "@/components/pos/RestaurantKioskPanel";
+import { readKioskHandoff } from "@/lib/pos/kioskHandoff";
 import {
   formatKitchenElapsed,
   groupKitchenTickets,
@@ -166,7 +167,7 @@ const FLOOR_TABLE_SIZE = {
   round: { width: 96, height: 96 },
   rect: { width: 128, height: 76 },
 } as const;
-type CheckItem = { id: string; sku: string; productName: string; size: string; packQty: number; packCode: string | null; unitName: string | null; packPrice: number | null; lineAmount: number | null; modifierCodes: string[]; modifierNames: string[]; kitchenNote: string | null; status: "NEW" | "SENT" | "CANCELLED"; roundNo: number | null; sentAt: string | null; kitchenStatus: string | null };
+type CheckItem = { id: string; sku: string; productName: string; size: string; packQty: number; packCode: string | null; unitName: string | null; packPrice: number | null; lineAmount: number | null; modifierCodes: string[]; modifierNames: string[]; kitchenNote: string | null; status: "NEW" | "SENT" | "CANCELLED"; roundNo: number | null; sentAt: string | null; kitchenStatus: string | null; sourceKind?: "KIOSK" | "POS_STAFF" | "ONLINE_QR" | "UNKNOWN"; kioskRequestCode?: string | null };
 type RestaurantCheck = { id: string;
   serviceMode: RestaurantServiceMode;
   tableId: string | null;
@@ -543,6 +544,7 @@ const lineKitchenStates = (t: Translate): Record<string, { label: string; color:
 });
 
 export default function RestaurantPosPage() {
+  const [message, messageContextHolder] = antdMessage.useMessage();
   const posText = usePosText();
   const receiptPrinter = useReceiptPrinter();
   const router = useRouter();
@@ -633,6 +635,7 @@ export default function RestaurantPosPage() {
   const [qrSubmissions, setQrSubmissions] = useState<QrSubmission[]>([]);
   const [kioskSubmissions, setKioskSubmissions] = useState<KioskSubmission[]>([]);
   const [kioskActive, setKioskActive] = useState(false);
+  const [kioskHandoff, setKioskHandoff] = useState<{ pendingCount: number; openShiftCount: number } | null>(null);
   const [serviceCalls, setServiceCalls] = useState<ServiceCall[]>([]);
   const [incomingOrders, setIncomingOrders] = useState<IncomingOrderNotice[]>([]);
   const [incomingFeedHealth, setIncomingFeedHealth] = useState<PosIncomingFeedHealth>({
@@ -1541,6 +1544,7 @@ export default function RestaurantPosPage() {
     if (newAlertIds(knownKioskSubmissionIds.current, pendingIds).length > 0) alerts.notify("QR_PENDING");
     knownKioskSubmissionIds.current = new Set(pendingIds);
     setKioskActive(data.kiosk?.active === true);
+    setKioskHandoff(readKioskHandoff(data.kiosk));
     setKioskSubmissions(rows);
   }
   async function loadServiceCalls(signal?: AbortSignal) {
@@ -2497,6 +2501,20 @@ export default function RestaurantPosPage() {
       await Promise.all([loadFloor(), loadTickets(), loadSession()]);
     });
   }
+  async function confirmKioskPaymentTotal() {
+    if (!check) return;
+    const sent = check.items.filter((item) => item.status === "SENT");
+    const code = sent[0]?.kioskRequestCode;
+    if (!code || sent.length !== check.items.length
+      || sent.some((item) => item.sourceKind !== "KIOSK" || item.kioskRequestCode !== code)) return;
+    await run(async () => {
+      const result = await json(`/api/pos/restaurant/checks/${check.id}`, {
+        method: "POST",
+        body: JSON.stringify(auth({ action: "confirm_kiosk_payment_total", submissionId: code })),
+      }) as { amountDue: number };
+      message.success(t("pos_restaurant.kiosk_total_confirmed", { amount: money(result.amountDue) }));
+    });
+  }
   function openCancel() {
     setCancelReason("");
     setCancelApproverPin("");
@@ -2590,15 +2608,25 @@ export default function RestaurantPosPage() {
       if (check?.id) await loadCheck(check.id).catch(() => {});
     });
   }
+  async function prepareCloseShift() {
+    try {
+      const data = await json("/api/pos/restaurant/kiosk");
+      setKioskHandoff(readKioskHandoff(data.kiosk));
+    } catch { setKioskHandoff(null); }
+    setShiftModal("CLOSE");
+  }
+
   async function changeShift() {
     if (!shiftModal || !operatorReady) return;
     await run(async () => {
       const actionName = shiftModal;
       await json("/api/pos/shift", { method: "POST", body: JSON.stringify({ action: actionName.toLowerCase(), userId: actorUserId, pin: actorPin, ...(actionName === "OPEN" ? { openingFloat: cashAmount } : { countedCash: cashAmount }) }) });
+      if (actionName === "CLOSE") lockOperator();
       setShiftModal(null);
       setCashAmount(0);
       setShiftReport(null);
       await loadSession();
+      await loadKioskSubmissions();
       message.success(actionName === "OPEN" ? t("pos_restaurant.toast_shift_opened") : t("pos_restaurant.toast_shift_closed"));
     });
   }
@@ -2711,6 +2739,7 @@ export default function RestaurantPosPage() {
   // สองสถานะนี้ไม่มีแถบซ้าย (ยังไม่มีอะไรให้สลับ) จึงใช้ .pagePlain ที่ไม่ใช่ grid สองคอลัมน์
   // ไม่งั้นเนื้อหาไปกองอยู่คอลัมน์ที่สองโดยเว้นช่องว่าง 64px ทางซ้ายไว้เฉย ๆ
   if (!ready || loading) return <main className={`${styles.page} ${styles.pagePlain}`}>
+    {messageContextHolder}
     <div className={styles.appLoading} role="status" aria-live="polite">
       <Spin size="large" />
       <h1>{t("pos_restaurant.app_loading_title")}</h1>
@@ -2718,6 +2747,7 @@ export default function RestaurantPosPage() {
     </div>
   </main>;
   if (tokenRejected) return <main className={`${styles.page} ${styles.pagePlain}`}>
+    {messageContextHolder}
     <Alert
       closable
       type="error"
@@ -2727,7 +2757,7 @@ export default function RestaurantPosPage() {
       action={<Button onClick={() => void unpairFromSettings()}>{t("pos_restaurant.token_rejected_reset")}</Button>}
     />
   </main>;
-  if (!token) return <main className={`${styles.page} ${styles.pagePlain}`}><Alert closable type="warning" showIcon message={t("pos_restaurant.no_token_title")} description={t("pos_restaurant.no_token_desc")} /></main>;
+  if (!token) return <main className={`${styles.page} ${styles.pagePlain}`}>{messageContextHolder}<Alert closable type="warning" showIcon message={t("pos_restaurant.no_token_title")} description={t("pos_restaurant.no_token_desc")} /></main>;
 
   const waitingIncomingOrders = incomingOrders.filter((order) => order.status === "PAID");
   const incomingProblemOrders = incomingOrders.filter((order) => incomingOrderOperationalState(order) === "PROBLEM");
@@ -2787,6 +2817,7 @@ export default function RestaurantPosPage() {
   ];
 
   return <main className={styles.page} data-pos-theme="restaurant-classic" ref={rootRef}>
+    {messageContextHolder}
     {/* เมนูนำทางฝั่งซ้าย — ป้ายตัวเลขบอกงานค้างของจอนั้น (โต๊ะที่ยังไม่ส่งครัว / ตั๋วในครัว)
         เพื่อให้เห็นว่าต้องไปจอไหนต่อโดยไม่ต้องเข้าไปดูทีละจอ */}
     <nav className={styles.rail} aria-label={t("pos_restaurant.rail_aria")}>
@@ -3192,7 +3223,7 @@ export default function RestaurantPosPage() {
       </section></Spin>}
 
       {screen === "SHIFT" && <Spin spinning={working}><section className={styles.counterScreen}>
-        <div className={styles.panelHeader}><div><h2>{t("pos_restaurant.shift_title")}</h2><small>{session?.shift ? t("pos_restaurant.opened_at", { time: new Date(session.shift.openedAt).toLocaleString(uiLocale) }) : t("pos_restaurant.shift_not_open")}</small></div><div className={styles.searchRow}><button type="button" className={styles.btn} disabled={!session?.shift || !operatorReady} title={operatorReady ? t("pos_restaurant.shift_view_open_report") : t("pos_restaurant.need_operator_pin")} onClick={() => void loadShiftReport()}>{t("pos_restaurant.view_x_report")}</button>{session?.shift && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.shift_close_with_count") : t("pos_restaurant.need_operator_pin")} onClick={() => setShiftModal("CLOSE")}>{t("pos_restaurant.shift_close")}</button>}</div></div>
+        <div className={styles.panelHeader}><div><h2>{t("pos_restaurant.shift_title")}</h2><small>{session?.shift ? t("pos_restaurant.opened_at", { time: new Date(session.shift.openedAt).toLocaleString(uiLocale) }) : t("pos_restaurant.shift_not_open")}</small></div><div className={styles.searchRow}><button type="button" className={styles.btn} disabled={!session?.shift || !operatorReady} title={operatorReady ? t("pos_restaurant.shift_view_open_report") : t("pos_restaurant.need_operator_pin")} onClick={() => void loadShiftReport()}>{t("pos_restaurant.view_x_report")}</button>{session?.shift && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.shift_close_with_count") : t("pos_restaurant.need_operator_pin")} onClick={() => void prepareCloseShift()}>{t("pos_restaurant.shift_close")}</button>}</div></div>
         <div className={styles.counterGrid}>
           <article className={styles.counterCard}><h3>{t("pos_restaurant.cash_move_title")}</h3><Segmented value={cashMoveDirection} onChange={(value) => { setCashMoveDirection(value as "IN" | "OUT"); setCashMoveExternalConfirmed(false); }} options={[{ label: t("pos_restaurant.cash_in"), value: "IN" }, { label: t("pos_restaurant.cash_out"), value: "OUT" }]} /><label>{t("pos_restaurant.amount")}<input type="number" min="0.01" step="0.01" value={cashMoveAmount} onChange={(event) => setCashMoveAmount(event.target.value)} /></label><label>{t("pos_restaurant.reason")}<input value={cashMoveReason} onChange={(event) => setCashMoveReason(event.target.value)} /></label>{cashMoveDirection === "IN" && <Checkbox className={styles.cashConfirm} checked={cashMoveExternalConfirmed} onChange={(event) => setCashMoveExternalConfirmed(event.target.checked)}>{t("pos_restaurant.cash_external_confirm")}</Checkbox>}{cashMoveDirection === "OUT" && <><label>{t("pos_restaurant.approver")}<select value={cashMoveApproverId} onChange={(event) => setCashMoveApproverId(event.target.value)}><option value="">{t("pos_restaurant.approver_select")}</option>{(session?.approvers ?? []).filter((person) => person.id !== actorUserId && person.hasPin && person.approvals.includes("pos.cash.movement")).map((person) => <option key={person.id} value={person.id}>{person.name ?? person.email ?? person.id}</option>)}</select></label><label>{t("pos_restaurant.approver_pin")}<input type="password" inputMode="numeric" autoComplete="off" value={cashMoveApproverPin} onChange={(event) => setCashMoveApproverPin(event.target.value)} /></label></>}<button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift || !operatorReady || !(Number(cashMoveAmount) > 0) || !cashMoveReason.trim() || (cashMoveDirection === "IN" ? !cashMoveExternalConfirmed : !cashMoveApproverId || !cashMoveApproverPin)} title={!operatorReady ? t("pos_restaurant.need_operator_pin") : t("pos_restaurant.cash_move_submit_title")} onClick={() => void recordCashMove()}>{t("pos_restaurant.save_entry")}</button></article>
           <article className={styles.counterCard}><h3>{t("pos_restaurant.no_sale_title")}</h3><p>{t("pos_restaurant.no_sale_desc")}</p><label>{t("pos_restaurant.reason")}<input value={noSaleReason} onChange={(event) => setNoSaleReason(event.target.value)} placeholder={t("pos_restaurant.no_sale_reason_placeholder")} /></label><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift || !operatorReady || !noSaleReason.trim()} title={!operatorReady ? t("pos_restaurant.need_operator_pin") : t("pos_restaurant.no_sale_submit")} onClick={() => void recordNoSale()}>{t("pos_restaurant.no_sale_submit")}</button></article>
@@ -3464,6 +3495,10 @@ export default function RestaurantPosPage() {
                 const kitchenState = !dropped && !stillCharged && item.status === "SENT" && item.kitchenStatus
                   ? LINE_KITCHEN_STATE[item.kitchenStatus] ?? null
                   : null;
+                const sourceLabel = item.sourceKind === "KIOSK" ? t("pos_restaurant.source_kiosk")
+                  : item.sourceKind === "POS_STAFF" ? t("pos_restaurant.source_staff")
+                  : item.sourceKind === "ONLINE_QR" ? t("pos_restaurant.source_online_qr")
+                  : t("pos_restaurant.source_unknown");
                 return <article className={`${styles.item} ${item.status === "NEW" ? styles.itemUnsent : ""} ${dropped ? styles.itemDropped : ""} ${stillCharged ? styles.itemKitchenCancelled : ""}`} key={item.id}>
                   <span className={styles.itemQty}>{item.packQty}</span>
                   <span>
@@ -3481,6 +3516,8 @@ export default function RestaurantPosPage() {
                       ].filter(Boolean).join(" · ")}
                       {dropped && <b className={styles.itemDropMark}> {t("pos_restaurant.line_kitchen_dropped")}</b>}
                     </span>
+                    <span className={styles.itemSource}>{sourceLabel}{item.sourceKind === "KIOSK" && item.kioskRequestCode
+                      ? ` · ${item.kioskRequestCode.slice(0, 8).toUpperCase()}` : ""}</span>
                     {item.kitchenNote && <span className={styles.itemNote}>{t("pos_restaurant.kitchen_note_prefix")} {item.kitchenNote}</span>}
                     {stillCharged && <span className={styles.itemCancelTag}>{t("pos_restaurant.line_kitchen_still_charged")}</span>}
                     {kitchenState && <span className={`${styles.itemKitchenTag} ${kitchenState.loud ? styles.itemKitchenTagLoud : ""}`} style={{ color: kitchenState.color }}>{kitchenState.label}</span>}
@@ -3852,7 +3889,7 @@ export default function RestaurantPosPage() {
           onChange={(event) => setQrRejectReason(event.target.value)} placeholder={t("pos_restaurant.reject_reason_example")} /></label>
       </div>
     </Modal>
-    <Modal title={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.shift_close")} open={Boolean(shiftModal)} onCancel={() => setShiftModal(null)} onOk={() => void changeShift()} confirmLoading={working} okButtonProps={{ disabled: !operatorReady }} okText={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.confirm_close_shift")} getContainer={modalContainer}><div className={styles.modalGrid}><Alert closable type={shiftModal === "OPEN" ? "info" : "warning"} message={shiftModal === "OPEN" ? t("pos_restaurant.opening_float") : t("pos_restaurant.counted_cash")} /><label>{t("pos_restaurant.amount")}<input type="number" min={0} step="0.01" value={cashAmount} onChange={(event) => setCashAmount(Number(event.target.value))} /></label></div></Modal>
+    <Modal title={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.shift_close")} open={Boolean(shiftModal)} onCancel={() => setShiftModal(null)} onOk={() => void changeShift()} confirmLoading={working} okButtonProps={{ disabled: !operatorReady }} okText={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.confirm_close_shift")} getContainer={modalContainer}><div className={styles.modalGrid}>{shiftModal === "CLOSE" && <Alert closable type="warning" showIcon message={kioskHandoff ? t("pos_restaurant.kiosk_handoff_pending", { count: kioskHandoff.pendingCount }) : t("pos_restaurant.kiosk_handoff_unavailable")} description={kioskHandoff ? (kioskHandoff.openShiftCount <= 1 ? t("pos_restaurant.kiosk_handoff_last_shift") : t("pos_restaurant.kiosk_handoff_other_shift")) : t("pos_restaurant.kiosk_handoff_check_inbox")} />}<Alert closable type={shiftModal === "OPEN" ? "info" : "warning"} message={shiftModal === "OPEN" ? t("pos_restaurant.opening_float") : t("pos_restaurant.counted_cash")} /><label>{t("pos_restaurant.amount")}<input type="number" min={0} step="0.01" value={cashAmount} onChange={(event) => setCashAmount(Number(event.target.value))} /></label></div></Modal>
     {/* กล่องนี้มีสองงานคนละชั้น: แถบสรุปคือ "งานของแคชเชียร์" (ทอนเท่าไร ครัวได้กี่ใบ
         คิดซ้ำหรือเปล่า) ส่วนกระดาษคือ "สิ่งที่ลูกค้าจะได้" — ยอด/ส่วนลด/VAT/แต้ม อยู่บน
         กระดาษที่เดียว ไม่ซ้ำกับแถบสรุป เพราะเลขเดียวกันสองที่คือจุดที่เริ่ม drift
@@ -3947,6 +3984,17 @@ export default function RestaurantPosPage() {
       <Checkbox style={{ marginTop: 12 }} checked={supportConfirmed} onChange={(event) => setSupportConfirmed(event.target.checked)}>{t("pos_restaurant.support_consent")}</Checkbox>
     </Modal>
     <Modal title={t("pos_restaurant.take_payment_title", { table: check?.tableName ?? "" })} open={checkoutOpen} onCancel={() => setCheckoutOpen(false)} onOk={() => void settle()} confirmLoading={working} okText={t("pos_restaurant.confirm_payment")} okButtonProps={{ disabled: Boolean(checkoutBlock) }} width={680} getContainer={modalContainer}>{check && <div className={styles.modalGrid}>
+      {check.items.length > 0 && check.items.every((item) => item.status === "SENT"
+        && item.sourceKind === "KIOSK" && !!item.kioskRequestCode
+        && item.kioskRequestCode === check.items[0].kioskRequestCode) && <div>
+        <button type="button" className={styles.btn} disabled={working || Boolean(pricingError)
+          || Boolean(checkMember) || Boolean(couponCode.trim()) || Number(pointsToRedeem) > 0
+          || Number(manualDiscount) > 0}
+          onClick={() => void confirmKioskPaymentTotal()}>
+          {t("pos_restaurant.kiosk_confirm_total")}
+        </button>
+        <small>{t("pos_restaurant.kiosk_confirm_total_hint")}</small>
+      </div>}
       <div className={styles.memberBox}><b>{t("pos_restaurant.member_optional")}</b>{checkoutLoyalty && checkoutLoyalty.pointsForAmount != null && checkoutLoyalty.pointsForAmount > 0 ? <small className={styles.memberEarnHint}>{t("pos_restaurant.points_will_earn", { points: checkoutLoyalty.pointsForAmount })}</small> : checkoutLoyalty?.block ? <small className={styles.memberEarnWarn}>{earnBlockText(checkoutLoyalty.block)}</small> : null}{checkMember ? <div className={styles.memberSelected}><span>{checkMember.name} · {checkMember.memberNo ?? checkMember.phone ?? t("pos_restaurant.member")}<small>{t("pos_restaurant.points_available", { points: checkMember.pointsUsable })}</small></span><button type="button" className={styles.btn} onClick={() => chooseCheckoutMember(null)}>{t("pos_restaurant.remove")}</button></div> : <><div className={styles.searchRow}><input value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchMembers(); } }} placeholder={t("pos_restaurant.member_search_placeholder")} /><button type="button" className={styles.btn} onClick={() => void searchMembers()}>{t("pos_restaurant.search")}</button></div>{memberResults.map((member) => <button type="button" className={styles.memberResult} key={member.customerId} onClick={() => chooseCheckoutMember(member)}><span>{member.name}<small>{member.memberNo ?? member.phone ?? ""}</small></span><b>{t("pos_restaurant.points_count", { points: member.pointsUsable })}</b></button>)}
         {/* ทางไปต่อของ "ค้นแล้วไม่พบ" — เดิมกล่องนี้ตัน พนักงานได้แค่ปล่อยขายแบบไม่ผูกสมาชิก
             แล้วจดชื่อไว้เอง · ปุ่มขึ้นเฉพาะตอน server ยืนยันแล้วว่าไม่มีเบอร์นี้ (memberNotFound)

@@ -74,6 +74,7 @@ const launchAtLogin = createLaunchAtLogin({
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SETUP_FILE = path.join(__dirname, "../renderer/setup.html");
 const STARTUP_FILE = path.join(__dirname, "../renderer/startup.html");
+const LOADING_FILE = path.join(__dirname, "../renderer/loading.html");
 const PRELOAD_FILE = path.join(__dirname, "preload.cjs");
 const connectionJournal = createConnectionJournal({
   filePath: path.join(app.getPath("userData"), "connection-diagnostics.json"),
@@ -84,6 +85,9 @@ let verifiedConnection = null;
 let connectionNeedsRecoveryTarget = null;
 let diagnosticFlushTimer = null;
 let mainPosNavigationStartedAt = 0;
+let posReadiness = null;
+let lastReadyPosPath = null;
+const POS_UI_READY_TIMEOUT_MS = 45_000;
 
 function pairingTargetKey(pairing) {
   return pairing ? createHash("sha256").update(`${pairing.serverUrl}\n${pairing.token}`).digest("hex") : null;
@@ -96,7 +100,7 @@ function recordConnectionDiagnostic(fields, pairing = activePairing) {
     // Logging must never change pairing, a sale, or recovery navigation.
   });
   if (fields.status !== "success" && ["POS_NETWORK", "POS_TIMEOUT", "POS_SERVER",
-    "POS_PROTOCOL", "POS_VERSION", "POS_RENDERER", "POS_RENDERER_CRASHED", "POS_RENDERER_OOM",
+    "POS_PROTOCOL", "POS_VERSION", "POS_UI_NOT_READY", "POS_RENDERER", "POS_RENDERER_CRASHED", "POS_RENDERER_OOM",
     "POS_RENDERER_KILLED", "POS_RENDERER_LAUNCH_FAILED", "POS_RENDERER_INTEGRITY_FAILURE",
     "POS_RENDERER_ABNORMAL_EXIT"].includes(fields.code)) connectionNeedsRecoveryTarget = targetKey;
   if (verifiedConnection?.targetKey === targetKey && targetKey) scheduleDiagnosticFlush();
@@ -367,6 +371,8 @@ async function removePairing() {
   if (typeof closePosPopupWindows === "function") closePosPopupWindows();
   try {
     await pairingPersistence().remove();
+    clearPosReadiness();
+    lastReadyPosPath = null;
     return { ok: true };
   } catch {
     activePairing = previous;
@@ -1093,6 +1099,8 @@ function identifyDisplays() {
 
 function handleMainWindowClosed(window) {
   if (mainWindow !== window) return;
+  clearPosReadiness();
+  lastReadyPosPath = null;
   if (pendingRefreshRequest) clearTimeout(pendingRefreshRequest.timer);
   pendingRefreshRequest = null;
   if (pendingUnpair?.window === window) {
@@ -1153,24 +1161,7 @@ function createMainWindow() {
   window.on("move", scheduleCustomerDisplayReconcile);
   window.on("focus", () => window.flashFrame(false));
   window.on("closed", () => handleMainWindowClosed(window));
-  window.webContents.on("render-process-gone", (_event, details) => {
-    console.error(`Desktop POS renderer exited: ${details.reason}`);
-    if (!activePairing || window !== mainWindow || window.isDestroyed()) return;
-    const rendererCodes = {
-      crashed: 'POS_RENDERER_CRASHED', oom: 'POS_RENDERER_OOM', killed: 'POS_RENDERER_KILLED',
-      'launch-failed': 'POS_RENDERER_LAUNCH_FAILED',
-      'integrity-failure': 'POS_RENDERER_INTEGRITY_FAILURE',
-      'abnormal-exit': 'POS_RENDERER_ABNORMAL_EXIT',
-    };
-    let route = '/pos/app';
-    try {
-      const current = new URL(window.webContents.getURL());
-      if (current.origin === activePairing.serverUrl && current.pathname === '/pos/restaurant') route = current.pathname;
-    } catch {}
-    recordConnectionDiagnostic({ action: "desktop.renderer.crash",
-      code: rendererCodes[details.reason] ?? "POS_RENDERER", route });
-    void showStartup("error", posText("หน้าจอหยุดทำงาน กรุณาลองเปิดใหม่"), window).catch(() => {});
-  });
+  window.webContents.on("render-process-gone", (_event, details) => handleMainRendererGone(window, details));
   window.webContents.on("did-fail-load", (_event, errorCode, _description, failedUrl, isMainFrame) => {
     handleMainPosLoadFailure(window, errorCode, failedUrl, isMainFrame);
   });
@@ -1178,7 +1169,26 @@ function createMainWindow() {
     if (!details.isMainFrame || details.isSameDocument || !activePairing || window !== mainWindow) return;
     try {
       const target = new URL(details.url);
-      if (target.origin === activePairing.serverUrl && isPosPath(target.pathname)) mainPosNavigationStartedAt = Date.now();
+      if (target.origin === activePairing.serverUrl && isPosPath(target.pathname)) {
+        mainPosNavigationStartedAt = Date.now();
+        if (posReadiness?.window === window) {
+          posReadiness.path = target.pathname;
+          posReadiness.canProbe = false;
+        } else void beginPosReadiness(window, target.pathname);
+      }
+    } catch {}
+  });
+  window.webContents.on("did-finish-load", () => {
+    if (posReadiness?.window === window) posReadiness.canProbe = true;
+  });
+  window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (!isMainFrame || !activePairing || window !== mainWindow) return;
+    try {
+      const target = new URL(url);
+      if (target.origin === activePairing.serverUrl && isPosPath(target.pathname)) {
+        if (target.pathname === (posReadiness?.path ?? lastReadyPosPath)) return;
+        void beginPosReadiness(window, target.pathname, true);
+      }
     } catch {}
   });
 
@@ -1246,7 +1256,19 @@ function reloadMainApplication() {
     pendingRefreshRequest = null;
   }
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.reloadIgnoringCache();
+  const targetWindow = mainWindow;
+  let current;
+  try { current = new URL(targetWindow.webContents.getURL()); } catch {}
+  if (!activePairing || current?.origin !== activePairing.serverUrl || !isPosPath(current.pathname)) {
+    if (activePairing) void startPosNavigation();
+    else targetWindow.webContents.reloadIgnoringCache();
+    return;
+  }
+  void beginPosReadiness(targetWindow).then(() => {
+    if (posReadiness?.window === targetWindow && !targetWindow.isDestroyed()) {
+      targetWindow.webContents.reloadIgnoringCache();
+    }
+  });
 }
 
 function refreshMainWindowData() {
@@ -1277,12 +1299,14 @@ function refreshMainWindowData() {
 
 async function showSetup(targetWindow = mainWindow) {
   if (!targetWindow || targetWindow.isDestroyed()) return;
+  if (posReadiness?.window === targetWindow) clearPosReadiness();
   await targetWindow.loadFile(SETUP_FILE, { query: { language: getAppLanguage() } });
   if (!targetWindow.isDestroyed()) targetWindow.show();
 }
 
 async function showStartup(state = "loading", message = "", targetWindow = mainWindow) {
   if (!targetWindow || targetWindow.isDestroyed()) return;
+  if (posReadiness?.window === targetWindow) clearPosReadiness();
   await targetWindow.loadFile(STARTUP_FILE, {
     query: {
       state,
@@ -1291,6 +1315,135 @@ async function showStartup(state = "loading", message = "", targetWindow = mainW
     },
   });
   if (!targetWindow.isDestroyed()) targetWindow.show();
+}
+
+function clearPosReadiness(state = posReadiness) {
+  if (!state) return;
+  clearTimeout(state.timeout);
+  clearTimeout(state.poll);
+  if (state.cover && !state.cover.isDestroyed()) state.cover.destroy();
+  if (posReadiness === state) posReadiness = null;
+}
+
+function handleMainRendererGone(window, details) {
+  console.error(`Desktop POS renderer exited: ${details.reason}`);
+  if (!activePairing || window !== mainWindow || window.isDestroyed()) return;
+  clearPosReadiness();
+  const rendererCodes = {
+    crashed: 'POS_RENDERER_CRASHED', oom: 'POS_RENDERER_OOM', killed: 'POS_RENDERER_KILLED',
+    'launch-failed': 'POS_RENDERER_LAUNCH_FAILED',
+    'integrity-failure': 'POS_RENDERER_INTEGRITY_FAILURE',
+    'abnormal-exit': 'POS_RENDERER_ABNORMAL_EXIT',
+  };
+  let route = '/pos/app';
+  try {
+    const current = new URL(window.webContents.getURL());
+    if (current.origin === activePairing.serverUrl && current.pathname === '/pos/restaurant') route = current.pathname;
+  } catch {}
+  recordConnectionDiagnostic({ action: "desktop.renderer.crash",
+    code: rendererCodes[details.reason] ?? "POS_RENDERER", route });
+  void showStartup("error", posText("หน้าจอหยุดทำงาน กรุณาลองเปิดใหม่"), window).catch(() => {});
+}
+
+function currentPosReadiness(state) {
+  return posReadiness === state && mainWindow === state.window && !state.window.isDestroyed()
+    && pairingRevision === state.revision
+    && pairingTargetKey(activePairing) === pairingTargetKey(state.pairing);
+}
+
+// Read-only DOM evidence works on older hosted POS versions too. A loaded document alone is not
+// proof: the route must have a visible register surface with an operator control.
+const POS_UI_EVIDENCE = `(() => {
+  const path = location.pathname;
+  const root = path === '/pos/app' ? document.querySelector('main.pos-desktop-app, main')
+    : path === '/pos/restaurant' ? document.querySelector('main[data-pos-theme="restaurant-classic"]')
+    : path === '/pos' ? document.querySelector('.pos-page') || document.body : null;
+  if (!root) return false;
+  const box = root.getBoundingClientRect();
+  const style = getComputedStyle(root);
+  if (!box.width || !box.height || style.display === 'none' || style.visibility === 'hidden') return false;
+  const control = [...root.querySelectorAll('button, input, select')].find(node => {
+    const rect = node.getBoundingClientRect();
+    const computed = getComputedStyle(node);
+    return rect.width > 0 && rect.height > 0 && computed.display !== 'none' && computed.visibility !== 'hidden';
+  });
+  return Boolean(control && root.textContent.trim().length >= 20);
+})()`;
+
+function pollPosReadiness(state) {
+  if (!currentPosReadiness(state)) return;
+  if (!state.canProbe) {
+    state.poll = setTimeout(() => pollPosReadiness(state), 250);
+    return;
+  }
+  let current;
+  try { current = new URL(state.window.webContents.getURL()); } catch { return; }
+  if (current.origin !== state.pairing.serverUrl || current.pathname !== state.path) return;
+  void state.window.webContents.executeJavaScript(POS_UI_EVIDENCE).then(ready => {
+    if (!currentPosReadiness(state)) return;
+    if (ready) {
+      lastReadyPosPath = state.path;
+      clearPosReadiness(state);
+      mainPosNavigationStartedAt = 0;
+      return;
+    }
+    state.poll = setTimeout(() => pollPosReadiness(state), 250);
+  }).catch(() => {
+    if (currentPosReadiness(state)) state.poll = setTimeout(() => pollPosReadiness(state), 250);
+  });
+}
+
+async function beginPosReadiness(targetWindow, path = null, canProbe = false) {
+  if (!activePairing || targetWindow !== mainWindow || targetWindow.isDestroyed()) return;
+  clearPosReadiness();
+  const pairing = activePairing;
+  const state = { window: targetWindow, pairing, revision: pairingRevision,
+    path, canProbe, cover: null, timeout: null, poll: null };
+  posReadiness = state;
+  state.timeout = setTimeout(() => {
+    if (!currentPosReadiness(state)) return;
+    recordConnectionDiagnostic({ action: 'desktop.renderer.not_ready', code: 'POS_UI_NOT_READY',
+      route: state.path || '/pos/app', durationMs: POS_UI_READY_TIMEOUT_MS,
+      outcome: 'read_failed', serverResponded: state.canProbe }, pairing);
+    void showStartup('ui-error', `${posText('หน้าขายยังไม่แสดงผล กรุณาลองใหม่และตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ')} · POS_UI_NOT_READY`, targetWindow)
+      .catch(error => console.error('Unable to show desktop POS recovery', error));
+  }, POS_UI_READY_TIMEOUT_MS);
+  const cover = new BrowserWindow({ parent: targetWindow, frame: false, show: false,
+    focusable: false, skipTaskbar: true, backgroundColor: '#f4f6f8',
+    ...targetWindow.getContentBounds(),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  state.cover = cover;
+  const followBounds = () => {
+    if (!cover.isDestroyed() && !targetWindow.isDestroyed()) cover.setBounds(targetWindow.getContentBounds());
+  };
+  targetWindow.on('move', followBounds);
+  targetWindow.on('resize', followBounds);
+  cover.once('closed', () => {
+    targetWindow.removeListener('move', followBounds);
+    targetWindow.removeListener('resize', followBounds);
+  });
+  try {
+    await cover.loadFile(LOADING_FILE, { query: { language: getAppLanguage() } });
+    if (currentPosReadiness(state)) {
+      followBounds();
+      cover.showInactive();
+      targetWindow.show();
+      pollPosReadiness(state);
+    }
+  } catch (error) {
+    if (currentPosReadiness(state)) {
+      recordConnectionDiagnostic({ action: 'desktop.loading_screen.failed', code: 'POS_UI_NOT_READY',
+        route: state.path || '/pos/app', outcome: 'read_failed', serverResponded: false }, pairing);
+      clearPosReadiness(state);
+      try {
+        await showStartup('ui-error', `${posText('หน้าขายยังไม่แสดงผล กรุณาลองใหม่และตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ')} · POS_UI_NOT_READY`, targetWindow);
+      } catch (recoveryError) {
+        console.error('Unable to show desktop POS recovery', recoveryError);
+      }
+    }
+    console.error('Unable to show desktop POS loading screen', error);
+  }
 }
 
 function handleMainPosLoadFailure(targetWindow, errorCode, failedUrl, isMainFrame, options = {}) {
@@ -1330,6 +1483,13 @@ function handleMainPosHttpResponse(targetWindow, details) {
 
 async function loadPosUrl(url, targetWindow = mainWindow) {
   if (!targetWindow || targetWindow.isDestroyed()) return;
+  const target = new URL(url);
+  const pairing = activePairing;
+  const revision = pairingRevision;
+  if (!pairing || target.origin !== pairing.serverUrl || !isPosPath(target.pathname)) return;
+  await beginPosReadiness(targetWindow, target.pathname);
+  if (posReadiness?.window !== targetWindow || pairingRevision !== revision
+    || pairingTargetKey(activePairing) !== pairingTargetKey(pairing)) return;
   let timer;
   try {
     const timeout = new Promise((_, reject) => {

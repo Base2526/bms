@@ -30,6 +30,7 @@ import { insertAuditInTx } from "./audit";
 import { assertManageablePosAccountInTx } from "./userAdmin";
 import { buildReturnFinancialSnapshot } from "./returnFinancialSnapshot";
 import { resetMenuAvailabilityForLocationInTx } from "./menuAvailability";
+import { lockKioskShiftReadinessInTx } from "./restaurantKioskReadiness";
 import { refreshSessionFromGroupsInTx } from "./boardGameSessionStatus";
 import { createOrder, createOrderInTx, cancelOrder, type OrderItemInput } from "./orders";
 import { parsePosOpenItems, type PosOpenItem } from "./posOpenItems";
@@ -1607,6 +1608,7 @@ export async function openPosShift(input: {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: input.openedBy });
+    await lockKioskShiftReadinessInTx(client, tenantId, device.rows[0].location_id);
     // Opening service is one of the two reset signals for "sold out today". Keep it in
     // the shift transaction so a failed shift-open never silently reopens the menu.
     const reopenedMenuCount = await resetMenuAvailabilityForLocationInTx(
@@ -2277,8 +2279,8 @@ export async function closePosShift(input: {
   try {
     await beginTenantTx(client, input.tenantId);
 
-    const open = await client.query<{ id: string; opening_float: string }>(
-      `SELECT id, opening_float FROM bms_pos_shifts
+    const open = await client.query<{ id: string; opening_float: string; location_id: string }>(
+      `SELECT id, opening_float, location_id FROM bms_pos_shifts
         WHERE tenant_id = $1 AND id = $2 AND status = 'OPEN' FOR UPDATE`,
       [input.tenantId, input.shiftId]
     );
@@ -2286,6 +2288,7 @@ export async function closePosShift(input: {
       await client.query("ROLLBACK");
       return { status: "NOT_OPEN" };
     }
+    await lockKioskShiftReadinessInTx(client, input.tenantId, open.rows[0].location_id);
 
     const pendingRefunds = await client.query<{ count: string; amount: string }>(
       `SELECT COUNT(*)::text AS count, COALESCE(SUM(a.amount), 0)::text AS amount
@@ -4039,6 +4042,7 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   const created = await createOrder({
     tenantId,
     channel: POS_CHANNEL,
+    entryOrigin: !input.restaurantCheckId && !boardGameBillingGroupId ? "POS_STAFF" : undefined,
     items,
     locationId: shift.location_id,
     posDeviceId: shift.device_id,

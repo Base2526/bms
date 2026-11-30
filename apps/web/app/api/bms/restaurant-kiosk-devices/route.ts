@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { userCanAccessLocation } from "@/lib/bms/locations";
 import {
-  issueKioskDesktopDevice, listKioskDesktopDevices, manageKioskDesktopDevice,
+  issueKioskDesktopDevice, KIOSK_DEVICE_PAGE_SIZE, listKioskDesktopDevices, manageKioskDesktopDevice,
 } from "@/lib/bms/restaurantKioskDevices";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { readRestaurantKioskJson } from "@/lib/bms/restaurantKioskRequestBody";
@@ -14,7 +14,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 async function authorizeBranch(locationId: string) {
   const auth = await authorizeAdminRoute("restaurant.floor.manage");
   if (!auth.ok) return { ok: false as const, response: NextResponse.json({ error: "Unauthorized" }, { status: auth.status }) };
-  if (!UUID.test(locationId) || !await userCanAccessLocation(auth.tenantId, String(auth.adminId), locationId)) {
+  if (!UUID.test(locationId)) {
+    return { ok: false as const, response: NextResponse.json({ error: "สาขาไม่ถูกต้อง" }, { status: 400 }) };
+  }
+  if (!await userCanAccessLocation(auth.tenantId, String(auth.adminId), locationId)) {
     return { ok: false as const, response: NextResponse.json({ error: "ไม่มีสิทธิ์จัดการสาขานี้" }, { status: 403 }) };
   }
   return { ok: true as const, auth };
@@ -24,8 +27,13 @@ async function handleGET(req: NextRequest) {
   const locationId = req.nextUrl.searchParams.get("locationId") ?? "";
   const access = await authorizeBranch(locationId);
   if (!access.ok) return access.response;
+  const pageText = req.nextUrl.searchParams.get("page") ?? "1";
+  if (!/^[1-9][0-9]*$/.test(pageText) || !Number.isSafeInteger(Number(pageText))
+    || !Number.isSafeInteger((Number(pageText) - 1) * KIOSK_DEVICE_PAGE_SIZE)) {
+    return NextResponse.json({ error: "หน้ารายการไม่ถูกต้อง" }, { status: 400 });
+  }
   try {
-    return NextResponse.json({ devices: await listKioskDesktopDevices(access.auth.tenantId, locationId) },
+    return NextResponse.json(await listKioskDesktopDevices(access.auth.tenantId, locationId, Number(pageText)),
       { headers: { "cache-control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "อ่านรายการเครื่อง Kiosk ไม่สำเร็จ" }, { status: 503 });
@@ -40,7 +48,8 @@ async function handlePOST(req: NextRequest) {
   catch (error) { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" },
     { status: error instanceof Error && error.message === "BODY_TOO_LARGE" ? 413 : 400 }); }
   const locationId = typeof body.locationId === "string" ? body.locationId : "";
-  if (!UUID.test(locationId) || !await userCanAccessLocation(auth.tenantId, String(auth.adminId), locationId)) {
+  if (!UUID.test(locationId)) return NextResponse.json({ error: "สาขาไม่ถูกต้อง" }, { status: 400 });
+  if (!await userCanAccessLocation(auth.tenantId, String(auth.adminId), locationId)) {
     return NextResponse.json({ error: "ไม่มีสิทธิ์จัดการสาขานี้" }, { status: 403 });
   }
   if (body.confirmed !== true) {
@@ -66,13 +75,16 @@ async function handlePOST(req: NextRequest) {
       pin: typeof body.pin === "string" ? body.pin : undefined,
     }), { headers: { "cache-control": "no-store" } });
   } catch (error) {
-    const known = error instanceof Error && [
-      "ชื่อเครื่องต้องยาว 1–80 ตัวอักษร", "PIN ดูแลจอต้องเป็นตัวเลข 6–8 หลัก", "PIN ใหม่ต้องไม่ซ้ำ PIN เดิม",
-      "ไม่พบสาขาที่เปิดใช้งาน", "สาขานี้มีเครื่อง Kiosk ที่เปิดใช้งานแล้ว",
+    const invalid = error instanceof Error && [
+      "ชื่อเครื่องต้องยาว 1–80 ตัวอักษร", "PIN ดูแลจอต้องเป็นตัวเลข 6–8 หลัก",
+    ].includes(error.message);
+    const conflict = error instanceof Error && [
+      "PIN ใหม่ต้องไม่ซ้ำ PIN เดิม",
+      "ไม่พบสาขาที่เปิดใช้งาน",
       "ไม่พบเครื่อง Kiosk ในสาขานี้", "เครื่อง Kiosk ถูกเพิกถอนแล้ว",
     ].includes(error.message);
-    return NextResponse.json({ error: known ? (error as Error).message : "จัดการเครื่อง Kiosk ไม่สำเร็จ" },
-      { status: known ? 409 : 503 });
+    return NextResponse.json({ error: invalid || conflict ? (error as Error).message : "จัดการเครื่อง Kiosk ไม่สำเร็จ" },
+      { status: invalid ? 400 : conflict ? 409 : 503 });
   }
 }
 

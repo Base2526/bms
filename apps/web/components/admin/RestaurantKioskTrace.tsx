@@ -6,6 +6,7 @@ import { ReloadOutlined } from "@ant-design/icons";
 
 type Trace = {
   requestCode: string; serviceMode: "DINE_IN" | "TAKEAWAY"; status: string;
+  kioskId: string | null; locationId: string | null; locationName: string | null;
   submittedAt: string; reviewedAt: string | null; reviewerName: string | null;
   checkId: string | null; checkStatus: string | null; currentOrderId: string | null;
   acceptedOrderId: string | null;
@@ -35,6 +36,14 @@ export default function RestaurantKioskTrace({ locationId, lang }: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("requestCode") ?? "";
+    if (/^[0-9a-f-]{8,36}$/i.test(requested)) {
+      setDraft(requested);
+      setCode(requested);
+    }
+  }, []);
 
   useEffect(() => {
     setRows([]);
@@ -107,7 +116,7 @@ export default function RestaurantKioskTrace({ locationId, lang }: {
     READY: en ? "Ready" : "พร้อมเสิร์ฟ", SERVED: en ? "Served" : "เสิร์ฟแล้ว",
     CANCELLED: en ? "Cancelled" : "ยกเลิก",
   } as Record<string, string>)[value] ?? (en ? "Verify in POS" : "ตรวจใน POS");
-  return <Card title={en ? "Track kiosk requests" : "ติดตามคำขอจากจอ"}>
+  return <Card title={en ? "Track BMS Kiosk requests" : "ติดตามคำขอ BMS Kiosk"}>
     <p>{en ? "Search by the code shown to the customer. A request is a proposal until staff accepts it; payment is recorded only at POS."
       : "ค้นด้วยรหัสที่ลูกค้าเห็น คำขอยังไม่ใช่ออเดอร์จนพนักงานรับ และการชำระเกิดที่ POS เท่านั้น"}</p>
     <Space.Compact style={{ width: "100%", maxWidth: 560 }}>
@@ -125,9 +134,14 @@ export default function RestaurantKioskTrace({ locationId, lang }: {
       description={code ? (en ? "No request with this code in this branch" : "ไม่พบรหัสคำขอนี้ในสาขา")
         : (en ? "No requests in the last 24 hours" : "ไม่มีคำขอใน 24 ชั่วโมงล่าสุด")} />}
     {!error && rows.map((row) => <Card key={row.requestCode} size="small" style={{ marginTop: 16 }}
-      title={<Space wrap><Typography.Text strong>{row.requestCode.slice(0, 8).toUpperCase()}</Typography.Text>
+      title={<Space wrap><Tag color="red">BMS Kiosk</Tag><Typography.Text strong>{row.requestCode.slice(0, 8).toUpperCase()}</Typography.Text>
         <Tag>{row.serviceMode === "DINE_IN" ? (en ? "Dine in" : "กินในร้าน") : (en ? "Takeaway" : "รับกลับ")}</Tag></Space>}>
       <p><strong>{statusText(row)}</strong> · {date(row.submittedAt)}</p>
+      {row.status === "EXPIRED" && <p style={{ color: "#666" }}>{en
+        ? "Kept here for review; no order was created. Requests expire after 30 minutes without acceptance or when the screen link is revoked. This record does not distinguish those causes."
+        : "เก็บคำขอไว้ตรวจสอบ แม้ยังไม่เกิดออเดอร์ คำขอหมดอายุได้เมื่อไม่มีผู้รับภายใน 30 นาที หรือเมื่อเพิกถอนลิงก์จอ ข้อมูลนี้ไม่แยกสาเหตุ"}</p>}
+      {row.locationName && <p>{en ? "Branch" : "สาขา"}: {row.locationName}</p>}
+      {row.kioskId && <p>{en ? "Kiosk record" : "รหัสจอสั่ง"}: {row.kioskId.slice(0, 8).toUpperCase()} · {en ? "Sending device unknown" : "ไม่ทราบเครื่องที่ส่ง"}</p>}
       <p>{en ? "Full request ID" : "รหัสคำขอเต็ม"}: <Typography.Text copyable style={{ overflowWrap: "anywhere" }}>{row.requestCode}</Typography.Text></p>
       {row.reviewedAt && <p>{en ? "Reviewed" : "ตรวจรับเมื่อ"}: {date(row.reviewedAt)}
         {row.reviewerName ? ` · ${row.reviewerName}` : ""}</p>}

@@ -29,7 +29,7 @@ try {
       total_spent:0, order_count:0, created_at:"2026-11-14T00:00:00Z", identities:[], addresses:[],
       orders:[], coupons:[], membership:null,
     }));
-    const calls = [], mutations = [], errors = [], reportRanges = [], orderOffsets = [], customerOffsets = [];
+    const calls = [], mutations = [], errors = [], consoleErrors = [], reportRanges = [], orderOffsets = [], customerOffsets = [];
     let metricsReads = 0, failList = false;
     await context.route("**/api/**", async route => {
       const path = new URL(route.request().url()).pathname;
@@ -78,14 +78,38 @@ try {
         else if (q.includes("bmsMasterThaiAddresses")) data = { provinces:[], districts:[], subdistricts:[] };
         else if (q.includes("bmsProducts(")) data = { bmsProducts:{ items:[],total:0 }, bmsLocations:[], bmsStoreProfile:null };
         else if (q.includes("bmsProductCategories")) data = { bmsProductCategories:[] };
+        else if (q.includes("bmsIsPlatformAdmin") && q.includes("bmsStoreProfile")) data = {
+          bmsIsPlatformAdmin: false, bmsStoreProfile: { businessArchetype: "restaurant" },
+          bmsKitchenBoardEnabled: false, bmsWastageEnabled: false, bmsPackToolsConfigured: false,
+        };
+        else if (q.includes("bmsChannelHealthCount")) data = { bmsChannelHealthCount: 0 };
         else if (q.includes("bmsChannelHealth")) data = { bmsChannels: [], bmsChannelHealth: [] };
+        else if (q.includes("bmsActingTenant")) data = { bmsActingTenant: null };
+        else if (q.includes("bmsMe")) data = { bmsMe: { id: "FAKE-admin", tenant: { id: "FAKE-tenant" } } };
         else if (q.includes("bmsOperationalAlerts")) data = { bmsOperationalAlerts: { packingOverdueCount: 0, slipPendingCount: 0, reservationExpiringCount: 0, chatWaitingCount: 0 } };
         else if (q.includes("bmsInventoryActionCenter")) data = { bmsInventoryActionCenter: { summary: {
           lowStockCount: 4, outOfStockCount: 3, stockoutWithin7DaysCount: 0, purchaseSuggestionCount: 0,
           totalSuggestedQty: 0, slowMovingCount: 0, deadStockCount: 0, expiringLotCount: 0, expiringUnits: 0,
+          unallocatedDemandUnits: 0, unallocatedIncomingUnits: 0,
           windowDays: 30, coverageDays: 30, disclaimer: "FAKE fixture",
-        }, lowStock: [], stockoutRisk: [], purchaseSuggestions: [], slowMoving: [], expiringLots: [] } };
-        else if (q.includes("bmsAiConfig")) data = { bmsAiConfig: { has_key: true }, bmsAiUsage: null };
+        }, method: "FAKE", methodVersion: "FAKE", generatedAt: "2026-11-14T00:00:00Z",
+          verifiedAt: "2026-11-14T00:00:00Z", dataQuality: {}, totalCount: 0, truncated: false, nextOffset: null,
+          lowStock: [], stockoutRisk: [], purchaseSuggestions: [], slowMoving: [], expiringLots: [],
+          unallocatedDemand: [], unallocatedIncoming: [] } };
+        else if (q.includes("bmsInventoryIntelligenceLocations")) data = { bmsInventoryIntelligenceLocations: [] };
+        else if (q.includes("bmsInventoryAnomalies")) data = {
+          bmsInventoryAnomalies: { items: [], totalCount: 0, truncated: false, verifiedAt: "2026-11-14T00:00:00Z" },
+          bmsInventoryForecastAccuracy: { sampleCount: 0, mae: 0, wape: null, bias: 0,
+            lastEvaluatedAt: null, disclaimer: "FAKE fixture" },
+        };
+        else if (q.includes("bmsAiConfig")) data = { bmsAiConfig: { has_key: true },
+          bmsAiUsage: { billingMode: "CREDITS", count: 0, limit: 100, remaining: 100, unlimited: false,
+            grantedCredits: 100, bonusCredits: 0, adjustedCredits: 0, planName: "FAKE" } };
+        else if (q.includes("bmsAiLimitNotifications")) data = {
+          bmsAiUsage: { billingMode: "CREDITS", tenantId: "FAKE-tenant", yearMonth: "2026-11",
+            resetsAt: "2026-12-01T00:00:00Z", creditStatus: "NORMAL" },
+          bmsAiLimitNotifications: { unreadCount: 0, items: [] },
+        };
         else if (q.includes("bmsAiFailureSummary")) data = { bmsAiFailureSummary: { days: 7, totalToolCalls: 0, errorCalls: 0, handoffCount: 0, topFailingTools: [] } };
         json = { data };
       }
@@ -94,11 +118,15 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on("pageerror", error => errors.push(error.message));
+    page.on("console", entry => { if (entry.type() === "error") consoleErrors.push(entry.text()); });
     const tasks = page.getByRole("region", { name: "งานที่ต้องทำวันนี้" });
     const drawer = page.getByRole("dialog");
     try {
       await page.goto(`${base}/admin/dashboard`, { waitUntil: "domcontentloaded", timeout: 120000 });
       await tasks.getByRole("button", { name: "งานทดสอบ 0", exact: true }).waitFor();
+      await page.waitForTimeout(300);
+      assert.deepEqual(consoleErrors.filter(text => text.includes("go.apollo.dev/c/err")), [],
+        "the complete initial GraphQL fixture must not produce Apollo missing-field errors");
       const salesLink = page.getByRole("link", { name: /ยอดขายวันนี้.*ดูรายละเอียด/ });
       await salesLink.waitFor();
       assert.equal(await salesLink.getAttribute("href"), "/admin/reports?from=2026-11-14&to=2026-11-14&source=dashboard-kpi#sales-summary");

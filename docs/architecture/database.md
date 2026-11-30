@@ -1,5 +1,20 @@
 # Database
 
+## Order entry and restaurant line origins (`10.152`)
+
+`bms_order_entry_origins` freezes a trusted server entry path for newly created non-restaurant
+orders. `bms_restaurant_staff_item_origins` freezes direct POS staff adds;
+`bms_restaurant_qr_item_origins` freezes newly accepted QR item-to-check-item links because the
+older QR `accepted_check_item_id` column is mutable. Each table has a tenant-keyed order/item FK,
+FORCE RLS denying a missing tenant GUC, and `bms_app` SELECT/INSERT without UPDATE/DELETE. The
+writers add evidence in the order/check acceptance transaction; an unapplied migration leaves
+the source unknown without blocking the existing order path. The existing `10.149` Kiosk line link
+is the Kiosk authority. The invoker functions `bms_restaurant_check_item_origin()` and
+`bms_order_origin_kind()` classify conflicting or missing links as unknown/partial; current order
+items determine ownership after kitchen rounds and split/merge. No table here allocates payments,
+refunds, discounts or VAT. See [order-origin.md](../business/order-origin.md). The isolated fixture
+checks SQL/RLS but is not proof of full-schema deployment or settlement.
+
 ## Outpatient clinic technical pilot (`10.141`–`10.143`)
 
 Flag-disabled, one-active-branch pilot. `bms_clinic_patients` owns patient UUID/HN separately from CRM;
@@ -1923,7 +1938,7 @@ preview/accept/reject; all three call the same kiosk services as Web POS. No new
 ledger is introduced for these surfaces.
 
 Migration `10.146` adds `bms_restaurant_kiosk_devices` as a separate native
-Desktop Kiosk identity. One active row per `(tenant_id, location_id)` stores
+Desktop Kiosk identity. Each row stores
 only a SHA-256 digest of a dedicated device credential and a bcrypt
 maintenance-PIN hash, PIN revision UUID, lock counter/time, revocation state and attribution.
 The public kiosk token is not a device credential. Tenant/location composite FK,
@@ -1935,6 +1950,13 @@ audit in the same transaction. The custom revision trigger removes both hashes
 from OLD snapshots, and revision RLS fails closed without a tenant GUC. The
 credential cannot perform a POS mutation or change the public kiosk URL.
 Disposable restored-DB apply/reapply and RLS/grant tests remain a pilot gate.
+Migration `10.150` drops only the partial unique index that limited active
+devices to one per `(tenant_id, location_id)`. A branch may have multiple active
+screens with distinct IDs, labels, credentials and PIN state. The credential
+hash remains unique; tenant/location FK, forced RLS, grants and redacted
+revisions remain intact. The manager list is server paginated, sorts active
+devices first and counts active/total rows per branch. Existing device rows and
+the branch public URL are unchanged by this migration.
 
 Migration `10.147` adds a platform-owned `bms_kiosk_desktop_releases` catalog
 for immutable BMS Kiosk Windows x64 version/channel/file identities. Drafts
@@ -1974,6 +1996,27 @@ the immutable item ID resolves the current check/order/payment/return on read.
 No backfill guesses identities for legacy accepted requests. Apply/reapply,
 RLS/grants/FKs and service behavior still require a disposable restored-DB test
 before pilot use; deploy this migration before the matching service and trace UI.
+
+Migration `10.153` adds nullable POS-confirmed display amount, check/order/version,
+timestamp and confirmer columns to `bms_restaurant_kiosk_submissions`. The public
+read must revalidate all of them against the current check and order. These fields
+are not a payment intent or money evidence; they expire after five minutes and
+are invalidated by split/merge, a later kitchen round, settlement, cancellation or
+an amount/version change. No new RLS surface is created; writes retain the table's
+tenant policy, POS cashier permission and same-transaction audit.
+
+Migration `10.151` adds `bms_restaurant_kiosk_attract_media` for up to three
+branch-scoped still images shown only while an empty customer kiosk is idle.
+Rows reference a tenant-owned private `files` record, carry draft/published
+state and optional start/end times, and have forced tenant RLS with `bms_app`
+grants. A narrow tenant-GUC-checked definer function validates normalized
+private WebP bytes by file metadata before linking or publishing; the dedicated
+public media route rechecks kiosk URL binding, branch, publication, schedule,
+stored length and SHA-256 on every read. The generic file route blocks this
+file kind. Manager actions require `restaurant.floor.manage`, allowed branch
+scope and same-transaction audit. No order, price or POS state is stored here.
+Apply/reapply, RLS/grants/FKs and branch isolation still require a disposable
+restored-DB test before enabling the feature outside fixtures.
 
 `9.45` does not add a second payment or kitchen ledger. Split tender continues to write the normal
 POS payment allocations, and KDS polling reads the existing branch-scoped ticket rows. Its only

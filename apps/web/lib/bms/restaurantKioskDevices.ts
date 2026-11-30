@@ -20,21 +20,33 @@ export type KioskDesktopDevice = {
   createdAt: string;
 };
 
-export async function listKioskDesktopDevices(tenantId: string, locationId: string): Promise<KioskDesktopDevice[]> {
+export const KIOSK_DEVICE_PAGE_SIZE = 20;
+
+export async function listKioskDesktopDevices(tenantId: string, locationId: string, page = 1): Promise<{
+  devices: KioskDesktopDevice[]; activeCount: number; totalCount: number; page: number; pageSize: number;
+}> {
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger((page - 1) * KIOSK_DEVICE_PAGE_SIZE)) {
+    throw new Error("INVALID_PAGE");
+  }
   return kioskTenantRead(tenantId, async (client) => {
+    const counts = await client.query<{ active_count: string; total_count: string }>(
+      `SELECT count(*) FILTER (WHERE active)::text AS active_count, count(*)::text AS total_count
+         FROM bms_restaurant_kiosk_devices WHERE tenant_id=$1 AND location_id=$2`, [tenantId, locationId]);
     const rows = await client.query<{
       id: string; location_id: string; label: string; active: boolean;
       has_pin: boolean; pin_set_at: string | null; pin_locked_until: string | null; created_at: string;
     }>(`SELECT id, location_id, label, active, pin_hash IS NOT NULL AS has_pin,
                pin_set_at, pin_locked_until, created_at
           FROM bms_restaurant_kiosk_devices
-         WHERE tenant_id = $1 AND location_id = $2 ORDER BY created_at DESC LIMIT 20`,
-      [tenantId, locationId]);
-    return rows.rows.map((row) => ({
+         WHERE tenant_id = $1 AND location_id = $2
+         ORDER BY active DESC, created_at DESC, id DESC LIMIT $3 OFFSET $4`,
+      [tenantId, locationId, KIOSK_DEVICE_PAGE_SIZE, (page - 1) * KIOSK_DEVICE_PAGE_SIZE]);
+    return { devices: rows.rows.map((row) => ({
       id: row.id, locationId: row.location_id, label: row.label, active: row.active,
       hasPin: row.has_pin, pinSetAt: row.pin_set_at, pinLockedUntil: row.pin_locked_until,
       createdAt: row.created_at,
-    }));
+    })), activeCount: Number(counts.rows[0].active_count), totalCount: Number(counts.rows[0].total_count),
+      page, pageSize: KIOSK_DEVICE_PAGE_SIZE };
   });
 }
 
@@ -52,11 +64,9 @@ export async function issueKioskDesktopDevice(input: {
       `SELECT id FROM bms_locations WHERE tenant_id = $1 AND id = $2 AND active FOR UPDATE`,
       [input.tenantId, input.locationId]);
     if (!location.rowCount) throw new Error("ไม่พบสาขาที่เปิดใช้งาน");
-    const existing = await client.query(
-      `SELECT id FROM bms_restaurant_kiosk_devices
-        WHERE tenant_id = $1 AND location_id = $2 AND active`,
-      [input.tenantId, input.locationId]);
-    if (existing.rowCount) throw new Error("สาขานี้มีเครื่อง Kiosk ที่เปิดใช้งานแล้ว");
+    // The branch lock keeps concurrent provisioning on one branch ordered. Each
+    // request creates fresh random credential bytes; the DB unique hash rejects
+    // a collision rather than letting two screens share a credential.
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO bms_restaurant_kiosk_devices
          (tenant_id, location_id, label, credential_hash, created_by)
@@ -227,7 +237,7 @@ export async function verifyKioskDesktopPin(credential: string, pin: string) {
       const failures = row.pin_failures + 1;
       await client.query(
         `UPDATE bms_restaurant_kiosk_devices
-            SET pin_failures=$3, pin_locked_until=CASE WHEN $3 >= $4
+            SET pin_failures=$3::int, pin_locked_until=CASE WHEN $3::int >= $4::int
                 THEN now() + ($5::int * interval '1 minute') ELSE NULL END, updated_at=now()
           WHERE tenant_id=$1 AND id=$2`,
         [device.tenant_id, device.id, failures, PIN_MAX_FAILURES, PIN_LOCK_MINUTES]);
