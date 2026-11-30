@@ -164,13 +164,16 @@ export async function restaurantKioskPrivateStatus(token: string, submissionId: 
       if (hasKioskPaidEvidence({ checkStatus: current.check_status, orderStatus: current.order_status,
         paidAt: current.paid_at, voidedAt: current.voided_at,
         confirmedPaymentCount: Number(paid.rows[0]?.count ?? 0) })) {
-        const queue = row.service_mode === "TAKEAWAY" ? await client.query<{ queue_prefix: string; queue_no: number }>(
-          `SELECT queue_prefix, queue_no FROM bms_pickup_queue
+        const queue = row.service_mode === "TAKEAWAY" ? await client.query<{
+          queue_prefix: string; queue_no: number; status: string;
+        }>(
+          `SELECT queue_prefix, queue_no, status FROM bms_pickup_queue
             WHERE tenant_id = $1 AND location_id = $2 AND order_id = $3`,
           [kiosk.tenantId, kiosk.locationId, current.current_order_id]
         ) : null;
         return { ...base, payment: { state: "PAID" as const,
-          pickupNumber: queue?.rows[0] ? formatPickupQueueNo(queue.rows[0].queue_no, queue.rows[0].queue_prefix) : null } };
+          pickupNumber: queue?.rows[0] ? formatPickupQueueNo(queue.rows[0].queue_no, queue.rows[0].queue_prefix) : null,
+          pickupStatus: queue?.rows[0]?.status ?? null } };
       }
     }
     const confirmed = isCurrentKioskPaymentConfirmation({

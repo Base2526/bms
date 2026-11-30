@@ -65,7 +65,7 @@ try {
             rejectionReason: state === "REJECTED" ? "หมดวันนี้" : null,
             payment: paymentState === "READY" ? { state: "READY", amountDue: 89,
               methods: ["CASH"], lines: [{ name: "อาหาร fixture", quantity: 1, amount: 89 }] }
-              : paymentState === "PAID" ? { state: "PAID", pickupNumber: "A007" }
+              : paymentState === "PAID" ? { state: "PAID", pickupNumber: "A007", pickupStatus: "READY" }
               : { state: paymentState } } });
       }
       if (body.action === "detail") {
@@ -417,7 +417,13 @@ try {
         await page.clock.fastForward(5_000);
         await page.getByText("ชำระสำเร็จตามบิล POS").waitFor();
         await page.getByText("A007").waitFor();
+        await page.getByText("พร้อมรับอาหารที่เคาน์เตอร์").waitFor();
+        assert.equal(await page.getByText("รอ POS ยืนยันยอดหรือชำระที่เคาน์เตอร์", { exact: false }).count(), 0);
         await page.screenshot({ path: `${output}/payment-paid-${width}.png`, fullPage: false });
+        await englishButton.click();
+        await page.getByRole("heading", { name: "Payment confirmed" }).waitFor();
+        await page.getByText("Ready to collect at the counter").waitFor();
+        await thaiButton.click();
       }
       await page.reload({ waitUntil: "networkidle" });
       await page.getByRole("heading", { name: /มื้ออร่อย/ }).waitFor();
