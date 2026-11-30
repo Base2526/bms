@@ -1,8 +1,8 @@
-export const CLOUD_ORIGIN = "https://bms.jachoei.com";
+export const CLOUD_ORIGINS = ["https://bms.jachoei.com", "https://jachoei.com"];
 const PUBLIC_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const DEVICE_TOKEN = /^bmsk_[A-Za-z0-9_-]{43}$/;
 
-export function parseKioskUrl(value, allowedOrigins = [CLOUD_ORIGIN]) {
+export function parseKioskUrl(value, allowedOrigins = CLOUD_ORIGINS) {
   if (typeof value !== "string" || value.length > 2048 || value !== value.trim()) return null;
   let url;
   try { url = new URL(value); } catch { return null; }

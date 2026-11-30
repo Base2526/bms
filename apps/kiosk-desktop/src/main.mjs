@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createKioskConfigStore, KioskConfigRestoreError, LOCKED_MODE, STAFF_WINDOW_MODE, displayModeForDevice } from "./config-store.mjs";
 import { createKioskDeviceApi } from "./device-api.mjs";
-import { CLOUD_ORIGIN, parseKioskUrl, validDeviceCredential, maskedKioskUrl } from "./url-policy.mjs";
+import { CLOUD_ORIGINS, parseKioskUrl, validDeviceCredential, maskedKioskUrl } from "./url-policy.mjs";
 import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, staffWindowSize } from "./window-policy.mjs";
 import { configureKioskAutostart } from "./launch-at-login.mjs";
 
@@ -16,8 +16,8 @@ const fixtureOrigin = !app.isPackaged && /^http:\/\/(?:127\.0\.0\.1|localhost):[
 const fixtureMode = fixtureOrigin && ["test/main-integration-smoke.mjs",
   "test/remembered-window-mode-smoke.mjs", "test/legacy-window-mode-smoke.mjs",
   "test/locked-window-mode-smoke.mjs", "test/native-gui-probe.mjs"].some((name) => process.argv[1]?.endsWith(name));
-const allowedOrigins = app.isPackaged ? [CLOUD_ORIGIN]
-  : [CLOUD_ORIGIN, "http://localhost:3000", "http://127.0.0.1:3000", ...(fixtureOrigin ? [fixtureOrigin] : [])];
+const allowedOrigins = app.isPackaged ? CLOUD_ORIGINS
+  : [...CLOUD_ORIGINS, "http://localhost:3000", "http://127.0.0.1:3000", ...(fixtureOrigin ? [fixtureOrigin] : [])];
 // The main-process Node fetch uses its bundled CA store, which rejects a
 // locally trusted macOS certificate. Electron net.fetch follows the OS trust
 // store while retaining normal TLS verification for device and URL checks.

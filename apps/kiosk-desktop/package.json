@@ -13,7 +13,8 @@
     "test": "node --test test/*.test.mjs",
     "test:smoke": "electron test/smoke.mjs",
     "test:integration": "electron test/main-integration-smoke.mjs && electron test/remembered-window-mode-smoke.mjs && electron test/legacy-window-mode-smoke.mjs && electron test/locked-window-mode-smoke.mjs",
-    "pack:win": "electron-builder --win nsis --x64"
+    "pack:win": "electron-builder --win nsis --x64",
+    "pack:mac": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --x64 --arm64"
   },
   "devDependencies": {
     "electron": "43.8.8",
@@ -45,6 +46,19 @@
         }
       ],
       "icon": "../web/public/icons/playstore-512.ico"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "../web/public/icons/ios-icon-1024.png",
+      "category": "public.app-category.business"
     },
     "nsis": {
       "oneClick": false,

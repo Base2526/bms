@@ -220,6 +220,15 @@ npm run test:integration
 npm run pack:win
 ```
 
+On macOS, run the same checks and replace `pack:win` with `npm run pack:mac`.
+This creates unsigned Intel (`x64`) and Apple Silicon (`arm64`) DMGs in
+`apps/kiosk-desktop/dist/`. They are for local testing; macOS distribution
+requires Developer ID signing, notarization, and checks on the target Mac.
+The Windows pilot setup and release flow below does not publish these DMGs.
+The packaged app accepts exact kiosk URLs from `https://bms.jachoei.com` and
+`https://jachoei.com`; the device credential and URL must be issued by the same
+server and branch. Other origins and non-kiosk paths remain blocked.
+
 `test:smoke` is a local Electron renderer fixture. `test:integration` runs the
 real native main against a local FAKE HTTP server in a temporary OS data
 directory, including a transient outage and device revocation. Both write
