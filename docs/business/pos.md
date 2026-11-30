@@ -6,6 +6,66 @@ source evidence per line when available; settlement still uses the ordinary `rec
 tax snapshot path. See [order-origin.md](order-origin.md) for the decision table, legacy unknowns,
 and money attribution limits. Migration `10.152` is a source-tree change, not a deployment claim.
 
+## Food and beverage counter pickup Kiosk (`10.154`, assisted source pilot)
+
+This is a separate TAKEAWAY request workflow for `business_archetype=food_beverage`.
+It does not create a restaurant check, table, kitchen round, KDS ticket, order,
+stock movement, drawer movement, payment or receipt when the guest submits.
+The restaurant `/kiosk/[token]` contract and its `restaurant` guard stay intact.
+
+The manager needs `retail.kiosk.manage` and branch access to issue/rotate/disable
+`/retail-kiosk/[token]`, register/revoke a branch device, set its maintenance PIN,
+and explicitly opt a SKU in per branch. A product also needs active `RETAIL_POS`
+visibility and a supported active variant. `RETAIL_POS` alone never publishes a
+product to the guest. The public URL and device credential are separate random
+secrets stored as hashes; the native shell stores the credential in its secure
+store. Rotation closes the old URL and expires pending proposals. For either
+workflow, Android and Desktop pairing/cold start/crash/reload and discarded
+guest sessions keep guests out until staff
+declare checking branch POS requests and pass a fresh server-verified device
+maintenance PIN; this is a human recovery gate, not proof that POS was checked.
+The first catalog accepts base-pack variants, including configured recipes,
+without serial or modifier selection. Weighted products, free-price rules and BUY_A_GET_B are
+excluded; staff sell those cases directly in POS. This deliberately limits
+some configurable drink menus in the pilot. The estimate/review resolves the
+same stock-consumption lines as POS and checks their combined usable branch
+stock; final POS settlement rechecks and reserves it. The pilot caps the
+branch mapping at 100 SKUs and the visible menu at 100 active SKU/variant
+choices. It pauses the entire screen if variant changes exceed the menu cap,
+rather than silently hiding selected items.
+
+The guest page obtains a server quote and submits a bounded, idempotent proposal.
+The guest sees a request code and the actual PENDING/ACCEPTED/REJECTED/EXPIRED/SOLD
+status; it keeps checking after ACCEPTED until POS records a terminal outcome.
+The displayed amount is only a base-price estimate. POS remains the
+authority for tax, promotions, cash rounding, stock reservation, and final amount.
+Staff open the branch inbox in retail `/pos`, search the code, and use a server
+verified cashier PIN plus `pos.sell` to accept/reject. An item or estimate change
+requires explicit confirmation with the guest. A rejected or expired request is
+never counted as a sale. The confirmation is tied to the exact server quote
+shown to staff; if the quote changes again before accept or sale, POS asks for
+review again rather than applying an earlier acknowledgement to a new price.
+
+Selling uses `recordPosSale()` with a stable `retail-kiosk:<submission-id>` key,
+normal POS device/shift checks and cash tender. The finalization transaction
+verifies every order item against the proposal, then stores the exact `order_id`
+and audit before commit. The POS prints/reprints the receipt for that order; the
+guest screen never does. A concurrent retry is serialized on the proposal, and
+the globally unique POS idempotency key prevents another order across devices.
+A pending order on another register/shift requires staff POS recovery.
+If final POS amount differs from the estimate, that same key keeps the reserved
+`PENDING` order for a corrected tender; no stock or payment has settled yet.
+If catalog pricing changes after that pending order was made, the route refuses
+to settle its old frozen price. Staff must inspect the pending bill, use the
+authorized order cancellation workflow, and escalate the request to the pilot
+lead; the proposal cannot
+silently create a second bill under a new key.
+
+This is **No-Go for live customers** until the restored-DB isolation and money
+tests, real POS/receipt test, chosen Android screen/WebView/MDM test, and signed
+field checklist in [retail-kiosk-pilot-checklist.md](retail-kiosk-pilot-checklist.md)
+pass. No signed release or production deployment is implied by source/build tests.
+
 ## สินค้าชั่วคราวที่ยังไม่มีในแค็ตตาล็อก (`10.129`)
 
 POS ขายปลีกบนเว็บ, Desktop และมือถือรับ **สินค้าจริงที่ยังไม่มี SKU** ได้จากปุ่ม
@@ -214,11 +274,11 @@ local setup and current exclusions live in [the mobile README](../../apps/mobile
 
 ## Desktop POS client (Windows, Linux and macOS)
 
-`apps/desktop/` is an Electron shell around the POS surface the browser register already uses —
+`apps/desktop/` is an internal-pilot Electron shell around the POS surface the browser register already uses —
 `/pos/app` (with legacy `/pos` fallback), `/pos/restaurant`, `/pos/display`, `/pos/queue-board`
-and `/pos/manual`, served by the paired backend. It ships
-as a Windows NSIS installer, a Linux AppImage/DEB (x64), and a macOS disk image built for both Apple
-Silicon and Intel. The shell holds no database, no price list and no settlement path. A sale rung up in it is the same `recordPosSale()` transaction as one rung up in
+and `/pos/manual`, served by the paired backend. Build targets are a Windows NSIS installer,
+a Linux AppImage/DEB (x64), and a macOS disk image for Apple Silicon and Intel; these are
+unsigned pilot artifacts, not certified distribution. The shell holds no database, no price list and no settlement path. A sale rung up in it is the same `recordPosSale()` transaction as one rung up in
 Chrome, and the app grants a cashier nothing extra.
 
 What it changes is where the device token lives. A browser register keeps it in `localStorage`; the
@@ -2913,8 +2973,8 @@ client-supplied `x-forwarded-for` is ignored for kiosk throttling. The global ce
 multi-branch load test before broad rollout. Retention/cleanup and fleet monitoring remain
 multi-branch work.
 
-**Standalone Desktop Kiosk shell (`apps/kiosk-desktop`, `10.146`).** The customer
-window loads only the exact approved `/kiosk/[token]` URL in a sandboxed Electron
+**Standalone Desktop Kiosk shell (`apps/kiosk-desktop`, `10.146`; assisted pilot).** The customer
+window loads only the exact approved `/kiosk/[token]` or `/retail-kiosk/[token]` URL in a sandboxed Electron
 renderer with no preload, POS pairing, cashier PIN, IPC bridge or payment access.
 The local red-and-white setup/PIN/recovery screens are a separate renderer. A
 branch-scoped `restaurant.floor.manage` administrator registers each kiosk
@@ -2928,11 +2988,19 @@ every screen in that branch and expires pending requests under the existing rule
 The backend binds the credential and URL
 to the same active branch, displays server-derived shop/branch names for staff
 confirmation, and rechecks the binding before saving/opening the customer page.
-The credential is
-stored with the OS secure-storage facility; the public URL alone cannot verify
-the PIN. The maintenance PIN unlocks local settings only, for two minutes; it
-cannot review proposals, issue URLs, open checks or take payment. Cashier PINs
-remain at `/admin/pos-devices` and retain the POS authorities. Press
+The credential is stored with the OS secure-storage facility; the public URL
+alone cannot verify the PIN. On Linux, only an identified Secret Service/KWallet
+backend may store the credential; `basic_text` or an unknown backend opens
+recovery without replacing the saved record. A late setup/PIN or recovery
+response cannot restore a cancelled staff action or open an old guest.
+The maintenance PIN unlocks local settings only, for two minutes; it cannot
+review proposals, issue URLs, open checks or take payment. Cashier PINs
+remain at `/admin/pos-devices` and retain the POS authorities.
+After pairing, cold start or discarding a guest window (including reload,
+crash and minimize), both workflows require an operator declaration that
+recent/pending POS requests were checked and a fresh server-verified
+maintenance PIN before a new guest session. This declaration is not server
+proof of POS review and the PIN grants no POS sale authority. Press
 `Ctrl+Alt+K` on the kiosk hardware to enter the local PIN screen; the recovery
 screen also offers staff settings behind the same PIN. A revoked device, rotated
 URL or missing PIN closes the guest window. A transient heartbeat network
@@ -2973,7 +3041,7 @@ Unsigned, hidden, draft and corrupt artifacts are not distributed. The
 previous locally built installer was `NotSigned`; signing, restored-DB tests
 and installation on pilot hardware are still required before any live use.
 
-Before the first live pilot, apply `10.144` through `10.148` on a disposable restored database and exercise the
+Before the first live pilot, apply and verify `10.144` through `10.152` in order on a disposable restored database and exercise the
 following with a paired POS, an open shift and a separate touch screen. Use test products and
 reverse test bills through the normal POS flow; do not run these checks against live customer data.
 

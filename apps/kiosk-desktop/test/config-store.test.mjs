@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKioskConfigStore, KioskConfigRestoreError, LOCKED_MODE, STAFF_WINDOW_MODE, displayModeForDevice } from "../src/config-store.mjs";
+import { kioskSecureStorageReady } from "../src/secure-storage.mjs";
 
 const config = { url: `https://bms.jachoei.com/kiosk/${"a".repeat(43)}`,
   deviceToken: `bmsk_${"b".repeat(43)}` };
@@ -39,6 +40,14 @@ test("encrypted config is atomic, absent config is distinct from corruption", as
     assert.equal(raw.includes(rotated.url), false);
     assert.equal(raw.includes(STAFF_WINDOW_MODE), false);
     await assert.rejects(store.write({ ...staffWindow, displayMode: "UNKNOWN" }), /Invalid kiosk configuration/);
+    let backend = "gnome_libsecret";
+    const checked = createKioskConfigStore(file, (s) => {
+      if (!kioskSecureStorageReady("linux", true, backend)) throw Error("keyring unavailable");
+      return Buffer.from(s).toString("base64");
+    }, (s) => Buffer.from(s, "base64").toString(), ["https://bms.jachoei.com"]);
+    backend = "basic_text";
+    await assert.rejects(checked.write(config), /keyring unavailable/);
+    assert.deepEqual(await store.read(), staffWindow, "a keyring fallback must not replace encrypted configuration");
     const broken = createKioskConfigStore(file, () => "", () => { throw Error("lost OS key"); }, ["https://bms.jachoei.com"]);
     await assert.rejects(broken.read(), KioskConfigRestoreError);
     assert.deepEqual(await store.read(), staffWindow);

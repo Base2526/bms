@@ -13,6 +13,11 @@ const copy = {
     pinLabel:"PIN ดูแลเครื่อง 6–8 หลัก",unlock:"ปลดล็อกการตั้งค่า",backToCustomer:"กลับจอลูกค้า",
     unavailable:"จอสั่งอาหารไม่พร้อมใช้งาน",retry:"ลองเชื่อมต่ออีกครั้ง",staffSettings:"ตั้งค่าโดยพนักงาน",
     checkPosBeforeRetry:"กรุณาให้พนักงานตรวจคำขอใน POS ก่อนเริ่มสั่งใหม่",
+    reviewDescription:"หลังเปิดแอปใหม่หรือจอขัดข้อง ให้พนักงานตรวจคำขอค้างและล่าสุดใน POS สาขานี้ก่อน แล้วใช้ PIN ดูแลจอที่เซิร์ฟเวอร์ตรวจใหม่",
+    reviewAcknowledgement:"ฉันตรวจคำขอใน POS ของสาขานี้แล้ว",
+    reviewResume:"ตรวจ PIN และเปิดจอลูกค้า",
+    reviewRequiredTitle:"รอพนักงานตรวจ POS",
+    reviewRequiredDescription:"คำขอที่ส่งก่อนจอหยุดอาจสำเร็จแล้ว ห้ามส่งซ้ำด้วยรหัสใหม่",
     staffCanSearch:"พนักงานสามารถค้นคำขอด้วยรหัสใน POS",networkTitle:"เชื่อมต่อไม่ได้ในขณะนี้",
     networkDescription:"กรุณาติดต่อพนักงานเพื่อช่วยตรวจคำขอ ก่อนเริ่มสั่งใหม่",
     setupNetwork:"เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจเครือข่ายแล้วลองอีกครั้ง",
@@ -57,6 +62,11 @@ const copy = {
     pinLabel:"6–8 digit maintenance PIN",unlock:"Unlock settings",backToCustomer:"Return to customer screen",
     unavailable:"Ordering screen unavailable",retry:"Try connecting again",staffSettings:"Staff settings",
     checkPosBeforeRetry:"Ask staff to check the request in POS before ordering again.",
+    reviewDescription:"After a fresh start or screen failure, staff must inspect recent and pending branch POS requests, then enter a fresh server-verified maintenance PIN.",
+    reviewAcknowledgement:"I checked requests in this branch POS",
+    reviewResume:"Verify PIN and open guest screen",
+    reviewRequiredTitle:"Staff POS review required",
+    reviewRequiredDescription:"A request sent before the screen stopped may already exist. Do not submit it with a new key.",
     staffCanSearch:"Staff can search by request code in POS",networkTitle:"Cannot connect right now",
     networkDescription:"Please ask staff to check your request before starting again.",
     setupNetwork:"Cannot connect to the server. Check the network and try again.",
@@ -93,6 +103,7 @@ let language = "th";
 let view = "recovery";
 let reason = "NETWORK";
 let canMaintain = false;
+let reviewRequired = false;
 let verifiedBranch = null;
 let canResize = false;
 let windowedMode = false;
@@ -129,6 +140,7 @@ function render() {
   $("verified-branch").textContent = verifiedBranch
     ? `${verifiedBranch.storeName} · ${verifiedBranch.locationName}` : "";
   const kind = reason === "REVOKED" ? "revoked"
+    : reason === "REVIEW_REQUIRED" ? "reviewRequired"
     : reason === "BINDING" || reason === "URL_UNAVAILABLE" ? "binding"
       : reason === "WRONG_BRANCH" ? "wrongBranch" : reason === "PIN_CHANGED" ? "pinChanged"
         : reason === "NO_PIN" ? "noPin" : reason === "STORAGE" ? "storage"
@@ -138,7 +150,8 @@ function render() {
               : reason === "RATE_LIMITED" ? "rate" : "network";
   $("recovery-title").textContent = say(`${kind}Title`);
   $("recovery-description").textContent = say(`${kind}Description`);
-  $("retry").hidden = ["revoked", "binding", "wrongBranch", "pinChanged", "noPin", "storage"].includes(kind);
+  $("retry").hidden = reviewRequired || ["revoked", "binding", "wrongBranch", "pinChanged", "noPin", "storage"].includes(kind);
+  $("pos-review").hidden = !reviewRequired || view !== "recovery";
   $("open-maintenance").hidden = !canMaintain;
   if (view === "pin") $("maintenance-pin").focus();
   if (view === "setup") $("kiosk-url").focus();
@@ -149,6 +162,7 @@ async function refreshState() {
   view = state.view;
   reason = state.reason || "NETWORK";
   canMaintain = Boolean(state.canMaintain);
+  reviewRequired = Boolean(state.reviewRequired);
   verifiedBranch = state.branch || null;
   canResize = Boolean(state.canResize);
   windowedMode = Boolean(state.windowedMode);
@@ -178,7 +192,8 @@ $("setup-form").addEventListener("submit", async (event) => {
     if (!result.ok) throw new Error(result.code);
     $("device-token").value = "";
     $("kiosk-url").value = "";
-    $("kiosk-url").placeholder = `${new URL(url).origin}/kiosk/••••`;
+    const paired = new URL(url);
+    $("kiosk-url").placeholder = `${paired.origin}${paired.pathname.startsWith("/retail-kiosk/") ? "/retail-kiosk" : "/kiosk"}/••••`;
     showStatus("setup-status", `${say("saved")} · ${result.storeName} · ${result.locationName}`, true);
     $("setup-open").hidden = false;
   } catch (error) {
@@ -252,6 +267,22 @@ $("retry").addEventListener("click", async () => {
     if (result?.code === "RATE_LIMITED") showStatus("recovery-status", say("retryLater"));
   } catch { showStatus("recovery-status", say("networkDescription")); }
   finally { setTimeout(() => { $("retry").disabled = false; }, 5000); }
+});
+$("pos-review").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const acknowledged = $("pos-review-ack").checked;
+  const pin = $("pos-review-pin").value;
+  $("pos-review-pin").value = "";
+  if (!acknowledged || !/^[0-9]{6,8}$/.test(pin)) {
+    showStatus("recovery-status", say("reviewDescription")); return;
+  }
+  $("pos-review-submit").disabled = true;
+  showStatus("recovery-status", say("busy"));
+  try {
+    const result = await window.bmsKiosk.reviewResume(acknowledged, pin);
+    if (!result?.ok) showStatus("recovery-status", setupError(result?.code || "SERVER"));
+  } catch { showStatus("recovery-status", say("networkDescription")); }
+  finally { $("pos-review-submit").disabled = false; }
 });
 $("open-maintenance").addEventListener("click", () => void window.bmsKiosk.openMaintenance());
 void refreshState().catch(() => { view = "recovery"; reason = "SERVER"; render(); });

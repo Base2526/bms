@@ -1,6 +1,28 @@
 # จอสั่งอาหารหน้าร้าน: ใบตรวจ pilot 1 สาขา
 
+เอกสารนี้เป็นเกณฑ์ของ restaurant kiosk ที่มี check/ครัว.
+`food_beverage` TAKEAWAY ใช้
+[ใบตรวจแยก](retail-kiosk-pilot-checklist.md) และห้ามเปิด restaurant guard
+หรือสรุปว่า food/beverage ผ่านจากผลของร้านอาหาร.
+
 สถานะเอกสาร: ขั้นตอนตรวจที่ต้องทำบนฐานที่ restore และฮาร์ดแวร์จริง ยังไม่ใช่ผลผ่านการทดสอบ
+
+Android source pilot แยกจาก Desktop shell: [README](../../apps/kiosk-android/README.md),
+[แผนงาน](android-kiosk-install-plan-th.md),
+[prompt พัฒนา](android-kiosk-implementation-prompt-th.md),
+[prompt recheck](android-kiosk-recheck-prompt-th.md) และ
+[runbook ติดตั้ง/กู้คืน](android-kiosk-install-runbook-th.md). มี debug APK สำหรับพัฒนา;
+ยังไม่มี signed release/MDM policy/หลักฐานจอ Android จริง และสถานะยัง No-Go.
+
+ผลตรวจ source วันที่ 30 พ.ย. 2026: Desktop POS `npm test` ผ่าน 185/185,
+`npm run lint` และ Electron setup/recovery smoke ผ่านบน Windows. Kiosk Desktop
+`npm test` ผ่าน 11/11, lint, renderer smoke (10 ภาพ desktop/mobile ไทย/อังกฤษ)
+และ native-main integration ทั้ง 6 fixture ผ่านบน Windows รวมกรณีผลตรวจ setup ที่มาช้า
+หลังยกเลิก และ recovery gate ของทั้ง restaurant/food_beverage ที่ cold start, reload,
+renderer crash, Retry และ PIN พร้อมกัน; fixture สำหรับโหมดที่บันทึกไว้
+ตรวจว่า Windows คง locked mode. เพิ่มการปฏิเสธ Linux keyring backend ที่ไม่รู้จัก
+และตรวจซ้ำก่อนอ่าน/เขียน credential. ผลนี้ยังไม่ใช่ผลทดสอบ Linux/macOS จริง,
+ฐาน restore, เครื่องพิมพ์หรือจอสัมผัส และไม่เปลี่ยนสถานะ **No-Go**
 
 ผลตรวจในเครื่องพัฒนา 27 พ.ย. 2026: browser fixture ของ `/kiosk/[token]` ดีไซน์แดง–ขาว
 ผ่านที่ 1440×900, 1920×1080, 1080×1920 และ 390×844 px บน production build โดยตรวจ
@@ -129,6 +151,7 @@ installer ใดเอง; ตรวจ accepted_order_id ผูก tenant/branc
 | เปิด 2–3 เครื่องในสาขาเดียวด้วย URL เดียวกันและรหัสคนละตัว; เพิกถอน/หมุนรหัส/เปลี่ยน PIN เครื่อง A | เครื่อง B/C ยังใช้ได้; เพิ่มเครื่องไม่หมุน URL หรือทำคำขอค้างหมดอายุ; หมุนหรือปิด URL ระดับสาขากระทบทุกเครื่องและคำขอค้าง | HTTP status, audit และภาพจอที่ปิดบังรหัส |
 | กรอก PIN ถูก/ผิด 5 ครั้งพร้อมกัน/ล็อก/เปลี่ยน PIN/เพิกถอนเครื่อง | ถูกเปิดตั้งค่าได้ 2 นาทีเท่านั้น; PIN เก่าและ credential เก่าใช้ไม่ได้; customer page ปิดเมื่อเพิกถอน | วิดีโอ, audit ที่ไม่เก็บ PIN, count/lock timestamp |
 | ปิดหน้าตั้งค่า, restart แอป, เน็ตล้ม, secure storage เสีย | ไม่คืนสถานะปลดล็อก; PIN ที่ตรวจไม่ได้ fail closed; IT กู้ผ่านบัญชี OS โดยไม่ลบคำขอขาย | คลิปและคู่มือ recovery |
+| จับคู่/เปิดใหม่, รีโหลด, renderer crash, ย่อและกลับจอลูกค้า | ทั้ง URL ร้านอาหารและ food/beverage ต้องปิด guest รอพนักงานตรวจคำขอรอรับ/ล่าสุดใน POS และผ่าน PIN ดูแลจอที่ server ตรวจใหม่; Retry อย่างเดียวเปิดไม่ได้ | Electron fixture แยก workflow และคลิปเครื่องจริงพร้อมรหัสที่ตัดข้อมูล |
 | โหลดหน้าลูกค้าช้าระหว่างเปิดหน้า PIN/กู้จอ; HTTP 429, Redis 503, timeout, server 5xx, URL ผิดสาขา | callback เก่าไม่แย่งหน้าจอ; ข้อความระบุเหตุและการแก้ที่ตรงกัน; 429 ไม่แสดงเป็น PIN ล็อก | คลิปและ HTTP trace ที่ไม่เผย token/PIN |
 | ต่อ HDMI/USB touch, calibration, scaling, reboot และกลับจากเน็ตล้ม | จอลูกค้าแสดงถูกต้อง, ตั้งค่าต้องใช้ PIN, พนักงานตรวจคำขอใน POS ก่อนคีย์ซ้ำ | คลิป/ภาพจอและรหัสคำขอที่ตัดข้อมูล |
 | ตรวจ Windows edition และเลือก OS lockdown สำหรับ Electron | แยกบัญชีจอลูกค้าแบบ standard จาก IT admin; ถ้าใช้ Shell Launcher ต้องเป็น edition ที่รองรับและตั้งนโยบายล็อกเพิ่ม; ทดสอบ Alt+Tab/Alt+F4/Windows key/USB keyboard | edition/build, policy, วิดีโอทุกปุ่ม; อ้างอิง Microsoft Learn ใน README ของแอป |
@@ -136,6 +159,22 @@ installer ใดเอง; ตรวจ accepted_order_id ผูก tenant/branc
 
 ชุด Electron smoke ใช้ fixture และหน้าต่างที่สร้างในเครื่องพัฒนาเท่านั้น ไม่เท่ากับการทดสอบจอ 1080×1920, USB touch หรือเครื่องพิมพ์จริง
 GUI integration fixture แยกชื่อแอปและ userData ชั่วคราวจาก BMS Kiosk ที่ติดตั้งอยู่ เพื่อไม่แย่ง single-instance lock หรือแตะ config ของจอจริง
+
+### Android Kiosk shell (source pilot; PENDING HARDWARE)
+
+วันที่ 30 พ.ย. 2026: `apps/kiosk-android` รัน JVM tests 19/19 ผ่าน, lint ไม่พบ issue,
+และ build debug APK กับ Android test APK ได้. `adb devices` ไม่พบ device/emulator;
+instrumentation test, touch, DPC/lock task, signed release และ end-to-end
+บนจอจริง **ไม่ได้ทดสอบ**. ไม่มีรุ่นจอหรือ MDM ที่เลือก.
+
+| ขั้นตอน | ผลที่ต้องเห็น | หลักฐานที่ยังต้องเก็บ |
+| --- | --- | --- |
+| รัน instrumentation test บน debug app เครื่องทดสอบ และตรวจ backup policy | Keystore roundtrip, tamper fail closed; manifest และ restore test ยืนยันว่า credential ไม่ถูกสำรอง/ย้ายเครื่อง | device/build, test report และ manifest/restore evidence ที่ไม่มี credential |
+| provision 2 จอ URL สาขาเดียว credential แยกกัน | bind แยก, revoke จอ A ไม่กระทบ B, rotate URL กระทบทั้งคู่ | server audit, redacted network trace |
+| DPC allowlist และ lock task บนรุ่นจริง | ลูกค้าออกด้วย Home/Back/gesture/notification/USB ไม่ได้; IT กู้ได้ | policy revision, คลิปบนเครื่องจริง |
+| ส่ง proposal → POS accept → KDS → payment/receipt | ขอบเขตธุรกิจอยู่ที่ Web/POS, ส่งซ้ำได้คำขอเดิม | restored DB/POS/KDS/receipt fixture |
+| network 429/503/TLS, revoke/PIN change, sleep/reboot/update | ไม่เปิด guest ผิดสถานะ, ไม่ล้าง cart ชั่วคราว, ไม่ submit ซ้ำ, signed update/recovery ได้ | คลิปและ HTTP trace ที่ตัด token/PIN |
+| kill process/reboot ระหว่างส่ง proposal ที่ผลตอบรับไม่แน่ชัด | startup review gate ปิด guest; พนักงานค้น POS, ยืนยันด้วยคนและผ่าน PIN ก่อนเริ่มคำขอใหม่; ไม่มี auto retry | ทดสอบบนจอจริง, idempotency key ที่ตัดข้อมูล, POS proposal audit; source gate มีแล้วแต่ Web page ยังเก็บ retry key ใน memory |
 
 **Go เฉพาะ pilot มีพนักงานกำกับ 1 สาขา** เมื่อฐาน restore ผ่านทุกกรณี P0 ที่มีเงินจริง/สต็อก, จอ touch + POS + KDS/เครื่องพิมพ์ + receipt/queue ผ่านจริง, พนักงานซ้อม fallback, มีผู้เฝ้าคำขอทุกช่วงเปิดจอ และผู้จัดการลงชื่อรับความเสี่ยงที่ยังเหลือ หากข้อใดไม่มีผลทดสอบ ให้เป็น **No-Go** แม้ `npm run gate` ผ่าน
 

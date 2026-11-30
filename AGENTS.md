@@ -46,6 +46,8 @@ wrong, and update the doc in the same change.
 | `apps/mobile/` | Bare React Native POS — secure device pairing, generated Apollo GraphQL reads/commands, cashier PIN/RBAC, Wi-Fi/LAN ESC/POS receipt printing, and named WS invalidation for retail/restaurant/board-game/branch-inventory/shift workflows |
 | `apps/web/scheduler/` · `apps/web/Dockerfile` (`scheduler` target) | Opt-in central cron dispatcher — timing only; all business logic stays in the Web cron routes |
 | `apps/desktop/` | Electron POS shell for Windows/Linux/macOS — first-run pairing, OS-keystore device token, origin-restricted IPC bridge; it hosts `/pos` and owns no business rule |
+| `apps/kiosk-desktop/` | Separate assisted-pilot customer ordering shell for restaurant `/kiosk/[token]` and food/beverage `/retail-kiosk/[token]`; branch-bound device credential and maintenance PIN, no POS token or payment authority |
+| `apps/kiosk-android/` | Source-only Android customer Kiosk pilot shell for both public page/device contracts; no signed release, target hardware or MDM validation yet |
 | `apps/retail-local-agent/` · `deploy/retail-local/` | Go host agent (resumable staging, update transaction, signed licence evidence, local licence UI, installation telemetry) · Retail Local Compose profile, Managed Runtime and online/offline installer builds — a delivery layer that owns no business rule |
 | `apps/ws/` · `packages/graphql-core/` | Subscription-only WebSocket gateway (no database connection, ever) · shared typeDefs/resolvers used by both web and ws |
 | `packages/realtime/` | The one realtime contract: event union + per-event audience/permission rules, topic builders, validation/redaction, ticket claims, `subscriptionAuth`, `NAMED_REALTIME_SUBSCRIPTIONS` |

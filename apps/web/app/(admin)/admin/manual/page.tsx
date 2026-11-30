@@ -123,6 +123,7 @@ const ROUTES = {
   bankReconciliation: "/admin/bank-reconciliation",
   kitchen: "/admin/kitchen",
   restaurantFloor: "/admin/restaurant-floor",
+  retailKiosk: "/admin/retail-kiosk",
   deliveryPlatforms: "/admin/delivery-platforms",
   deliveryProviderSettings: "/admin/delivery-provider-settings",
   masterData: "/admin/master-data",
@@ -830,6 +831,7 @@ const SIDEBAR_MAP_GROUPS_TH: SidebarMapGroup[] = [
       { label: "ภาพรวมกะ POS", href: ROUTES.posShifts, note: "กะที่เปิด/ปิด ยอดขายต่อกะ เงินในลิ้นชัก และส่วนต่างตอนนับ" },
       { label: "กระดานครัว", href: ROUTES.kitchen, note: "ตั๋วครัวรวมตามโต๊ะ/รอบ/สถานี พร้อมเกณฑ์เวลาต่อสถานี" },
       { label: "จัดผังร้าน", href: ROUTES.restaurantFloor, note: "จัดโซน โต๊ะ รูปทรง และตำแหน่งบนผังแยกตามสาขา สำหรับร้านอาหาร" },
+      { label: "จอ Kiosk รับที่เคาน์เตอร์ (pilot)", href: ROUTES.retailKiosk, note: "ร้านอาหารและเครื่องดื่มเลือกสาขา ลงทะเบียนเครื่อง ออก URL และเลือกสินค้าเฉพาะจอ; คำขอรอพนักงานตรวจและขายผ่าน POS" },
       { label: "แพลตฟอร์มเดลิเวอรี", href: ROUTES.deliveryPlatforms, note: "ตั้งค่า provider, mapping, ตรวจ incident/timeline และกระทบยอด settlement; สิทธิ์การเงินอย่างเดียวเห็น Analytics/Finance; เปิด dispute เพื่อแนบภาพหลักฐาน; retry และเปลี่ยน dispute ต้องยืนยัน" },
       { label: "โต๊ะบอร์ดเกม", href: ROUTES.boardGame, note: "เปิดโต๊ะ จับเวลา แจ้งเตือน แยกกลุ่มบิล ยืมคืนเกม และส่งยอดไปเก็บเงินที่ POS" },
       { label: "คู่มือแคชเชียร์", href: ROUTES.posManual, note: "ขั้นตอนหน้าเคาน์เตอร์: เปิดกะ ขาย คืนของ พักบิล และปิดกะ" },
@@ -1372,6 +1374,18 @@ const TH: ManualContent = {
       warning: "ห้ามแชร์ PIN หรือใช้ชื่อคนอื่นขาย เพราะบิล รายงานกะ audit และ commission ผูกกับคนที่ยืนยัน PIN",
     },
     {
+      title: "อาหารและเครื่องดื่ม: จอ Kiosk ขอรับที่เคาน์เตอร์ (assisted pilot)",
+      desc: "ใช้ TAKEAWAY ผ่าน /pos ปกติ ไม่ใช่บิลร้านอาหารหรือคิวครัว",
+      steps: [
+        "ผู้มี retail.kiosk.manage เลือกสาขาที่ หลังบ้าน → จอ Kiosk ลงทะเบียนเครื่อง ตั้ง PIN ดูแลจอ เปิด URL และเลือก SKU ที่อนุญาตเป็นรายสาขา การเปิดขายใน RETAIL_POS อย่างเดียวไม่ทำให้ขึ้นจอ",
+        "ติดตั้งจอ Android หรือ Desktop ด้วย URL และรหัสเครื่องของสาขาเดียวกัน หลังจับคู่ เปิดแอปใหม่ จอขัดข้อง รีโหลด หรือย่อแล้วกลับเข้าแอป พนักงานตรวจคำขอรอรับ/ล่าสุดใน POS ของสาขา ติ๊กยืนยันและใส่ PIN ดูแลจอที่ server ตรวจใหม่ก่อนเปิดให้ลูกค้า ปุ่มลองใหม่ข้ามขั้นนี้ไม่ได้; PIN นี้ไม่ใช้ขายหรือรับคำขอ",
+        "ลูกค้าเลือกสินค้าและส่งคำขอ จอแสดงรหัสคำขอและยอดประมาณการเท่านั้น ติดตามสถานะต่อหลังพนักงานรับคำขอจน POS ขายหรือปิดคำขอ คำขอยังไม่ใช่บิลหรือใบเสร็จ ไม่มีเงินเข้าลิ้นชักและไม่ส่งครัว",
+        "ใน /pos เปิด คำขอจอสั่งรับที่เคาน์เตอร์ ค้นรหัส ตรวจสาขา รายการ ราคาและสต็อก รับหรือปฏิเสธพร้อมเหตุผลด้วย PIN พนักงานและสิทธิ์ pos.sell; ถ้ารายการหรือราคาเปลี่ยนให้แจ้งลูกค้าก่อนยืนยัน หากเปลี่ยนอีกระหว่างยืนยันต้องตรวจ quote ใหม่",
+        "รับเงินสดและบันทึกขายผ่าน POS เท่านั้น ถ้ายอดจริงต่างจากประมาณการ ให้แจ้งลูกค้าและปรับยอดก่อนลองใหม่ หลังสถานะ SOLD เปิดบิลที่ผูกจากรายการขายล่าสุดเพื่อพิมพ์ใบเสร็จจาก POS",
+      ],
+      warning: "ยังเป็น pilot: ไม่มีโต๊ะ DINE_IN, delivery, kitchen/KDS, ชำระเงินหรือพิมพ์ใบเสร็จบนจอ และยังต้องผ่าน restored DB กับจอ/MDM จริงก่อนให้ลูกค้าใช้",
+    },
+    {
       title: "ร้านอาหาร: เปิดโต๊ะหรือบิลกลับบ้านจนส่งมอบใบเสร็จ",
       desc: "รองรับทั้ง DINE_IN และ TAKEAWAY ใน /pos/restaurant เครื่องเดียว",
       steps: [
@@ -1380,6 +1394,7 @@ const TH: ManualContent = {
         "เฉพาะ DINE_IN ที่ให้ลูกค้าสั่งเองได้: ผู้มี restaurant.floor.manage ออกและพิมพ์ QR จากหน้าจัดผังร้าน ลูกค้าสแกนได้เมื่อโต๊ะมีบิล OPEN แล้ว; รายการจะเข้าแท็บ QR เป็นคำขอรอรับและไม่เข้าครัวเอง",
         "ที่แท็บ QR ตรวจโต๊ะ จำนวน ตัวเลือก และ Note แล้วกดรับทั้งชุดด้วย PIN; ถ้ามีรายการพนักงานค้างอยู่ให้ส่งหรือลบก่อน หรือกดปฏิเสธพร้อมเหตุผล",
         "ที่แท็บ จอสั่ง ผู้มี restaurant.floor.manage และ PIN เปิดใช้จอสั่งเองของสาขา แล้วคัดลอก URL ที่แสดงครั้งเดียวไปตั้งบนเครื่องลูกค้า; การออก URL ใหม่หรือปิดจอจะทำให้คำขอที่รอตรวจหมดอายุ",
+        "Android Kiosk ยังเป็น source pilot และ Desktop Kiosk ยังเป็น assisted pilot: หลังจับคู่ เปิดแอปใหม่ จอขัดข้อง รีโหลด หรือทิ้งหน้าลูกค้า จอหยุดที่หน้าตรวจคำขอ พนักงานต้องตรวจรายการรอรับ/ล่าสุดใน POS ของสาขา ติ๊กยืนยันว่าได้ตรวจ และใส่ PIN ดูแลจอที่ server ตรวจใหม่ก่อนเปิดหน้าลูกค้า; การติ๊กเป็นคำรับรองของคน ไม่ใช่ผลตรวจ POS จาก server และ PIN นี้ไม่ให้สิทธิ์รับคำขอหรือขาย",
         "จอลูกค้าให้เลือก กินในร้าน หรือ รับกลับ ก่อนเพิ่มเมนู; จอกว้างแสดงภาพแนะนำด้านซ้ายและเมนูจริงด้านขวา จอแคบเรียงเมนูถัดจากคำแนะนำสั้น ๆ; หมวด รูป ราคา ขนาด และตัวเลือกมาจาก catalog ของสาขา หากไม่มีรูปจอใช้ภาพแทน; ยอดตะกร้าเป็นประมาณการจากราคาขายที่รวม VAT แล้วก่อนโปรโมชันและส่วนลด โดย POS ยืนยันยอดชำระและแจกแจงภาษีจริง",
         "ขั้น ตรวจรายการของคุณ: จอกว้างแสดงรายการอาหารซ้ายและสรุปคำขอขวา จอแคบเรียงลงมา; สรุปแสดงวิธีรับ จำนวนรายการ ยอดประมาณการ และปุ่ม ส่งให้พนักงานตรวจ ลูกค้าลบรายการหรือกด เพิ่มเมนู ได้ก่อนส่ง ตะกร้าว่างส่งไม่ได้ และช่วงพักรับคำขอปุ่มส่งจะปิดโดยเก็บตะกร้าไว้ ยอดชำระจริงยึด POS",
         "หัวจอแนะนำให้ลูกค้าเรียกพนักงานเมื่อมีปัญหา ไม่ได้ส่งคำเรียกผ่านระบบ; หลังส่งให้จดรหัสคำขอและให้พนักงานตรวจ ไม่ใช่เลขรับอาหารหรือหลักฐานชำระเงิน จอไม่เลือกโต๊ะ ไม่รับเงิน และไม่ส่งครัวเอง",
@@ -2214,6 +2229,7 @@ const SIDEBAR_MAP_GROUPS_EN: SidebarMapGroup[] = [
       { label: "POS shift overview", href: ROUTES.posShifts, note: "Open and closed shifts, sales per shift, drawer cash and counting variance" },
       { label: "Kitchen Board", href: ROUTES.kitchen, note: "Kitchen tickets grouped by table, round and station with per-station timings" },
       { label: "Floor Plan", href: ROUTES.restaurantFloor, note: "Manage each restaurant branch's areas, tables, shapes and positions" },
+      { label: "Counter pickup Kiosk (pilot)", href: ROUTES.retailKiosk, note: "Food and beverage branches register a device, issue a URL and opt products in; staff review requests and sell through POS" },
       { label: "Delivery Platforms", href: ROUTES.deliveryPlatforms, note: "Configure providers and mappings, review incidents/timelines, and reconcile settlements; finance-only roles see Analytics/Finance; open a dispute to attach evidence images; retry and dispute changes require confirmation" },
       { label: "Board Game Tables", href: ROUTES.boardGame, note: "Open tables, track time, manage alerts and game loans, then collect the server-calculated charge in POS" },
       { label: "Cashier Manual", href: ROUTES.posManual, note: "Counter procedures: open a shift, sell, return, park a bill and close out" },
@@ -2748,6 +2764,18 @@ const EN: ManualContent = {
       warning: "Never share a PIN or sell under someone else's name: receipts, audit, shift reports, and commission identify the PIN holder.",
     },
     {
+      title: "Food and beverage: counter pickup kiosk requests (assisted pilot)",
+      desc: "TAKEAWAY through the normal /pos, with no restaurant check or kitchen queue.",
+      steps: [
+        "A retail.kiosk.manage operator chooses a branch under Admin → Kiosk screen, registers its device and maintenance PIN, issues the URL, and explicitly opts in each SKU for that branch. RETAIL_POS visibility alone does not publish it to guests.",
+        "Pair an Android or Desktop screen using the matching branch URL and device credential. After pairing, a fresh start, crash, reload or discarded guest window, staff review recent/pending branch POS requests, acknowledge the review and pass a fresh server-verified maintenance PIN before guest entry. Retry cannot bypass this gate; the acknowledgement is a human declaration. This PIN cannot review or sell.",
+        "The guest submits a request and receives a request code and server estimate. The screen keeps checking after staff acceptance until POS records a terminal result. A request is not a bill or receipt, does not take cash, and creates no kitchen work.",
+        "In /pos, search the code in Counter pickup requests. Review branch, lines, price, and stock; accept or reject with a reason using a cashier PIN and pos.sell. Confirm changed items or estimates with the guest; review again if the quote changes before the confirmation reaches POS.",
+        "Take cash and record the sale through POS only. If the final amount differs, explain and adjust the tender before retrying. After SOLD, open the linked bill in recent POS sales to print its receipt.",
+      ],
+      warning: "Pilot only: no table, DINE_IN, delivery, kitchen/KDS, guest payment or guest receipt. Restored DB and physical screen/MDM checks remain required before customer use.",
+    },
+    {
       title: "Restaurant: from table or take-away opening to receipt hand-off",
       desc: "One /pos/restaurant device handles both DINE_IN and TAKEAWAY.",
       steps: [
@@ -2755,6 +2783,7 @@ const EN: ManualContent = {
         "Select the open check, add dishes under Order, and send every new round to the kitchen. Checkout stays blocked while a line is unsent for either service mode.",
         "Self-ordering is DINE_IN only: a restaurant.floor.manage user issues and prints the table QR from Floor Plan. Guests can submit only while that table has an OPEN check; proposals wait under QR and never reach the kitchen automatically.",
         "Under QR, review the table, quantities, choices, and notes, then accept the whole proposal with the operator PIN. Send or remove any existing staff draft first, or reject the proposal with a reason.",
+        "Android Kiosk remains a source pilot and Desktop Kiosk an assisted pilot. After pairing, a fresh app launch, crash, reload or discarded guest window, both hold the guest closed while staff check recent and pending requests in branch POS, acknowledge that review, and pass a fresh server-verified maintenance PIN. The acknowledgement is a human declaration, not server proof of POS review; this PIN cannot accept orders or sell.",
         "Under Queue, review chat table requests marked Awaiting review. Accept with the operator PIN before calling or seating the party; acceptance adds it to the reservation board and does not guarantee a table. Seat the party through the normal table-opening flow.",
         "Maintain the menu's allergen declarations, reviewed flag and dietary labels under Products. The customer assistant reports missing declarations as unknown and never certifies allergy safety or cross-contact prevention.",
         "Guests can use the floating bell from every QR-page tab. Watch the Calls badge, acknowledge when someone is heading over, and mark the request done after helping the table.",

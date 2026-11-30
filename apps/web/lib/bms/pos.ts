@@ -31,6 +31,7 @@ import { assertManageablePosAccountInTx } from "./userAdmin";
 import { buildReturnFinancialSnapshot } from "./returnFinancialSnapshot";
 import { resetMenuAvailabilityForLocationInTx } from "./menuAvailability";
 import { lockKioskShiftReadinessInTx } from "./restaurantKioskReadiness";
+import { linkRetailKioskSaleInTx } from "./retailKioskSaleLink";
 import { refreshSessionFromGroupsInTx } from "./boardGameSessionStatus";
 import { createOrder, createOrderInTx, cancelOrder, type OrderItemInput } from "./orders";
 import { parsePosOpenItems, type PosOpenItem } from "./posOpenItems";
@@ -2412,6 +2413,8 @@ export type PosSaleInput = {
   cashierUserId: string;
   /** สร้างที่เครื่อง: {device}-{shift}-{seq} — ยิงซ้ำต้องได้บิลเดิม ไม่ใช่บิลใหม่ */
   idempotencyKey: string;
+  /** Server-derived, accepted food_beverage proposal. The sale key is fixed to this ID. */
+  retailKioskSubmissionId?: string | null;
   /** เวลาที่รับเงินจริงขณะเครื่องติดต่อ BMS ไม่ได้; ใช้เฉพาะ retail cash offline tender */
   offlineTenderedAt?: string | null;
   /** SALE = รับเต็มยอดและส่งของทันที; DEPOSIT = จองของและรับมัดจำงวดแรก */
@@ -3787,6 +3790,18 @@ export function validateOfflinePosArchetype(
 export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult> {
   const { tenantId } = input;
   const isDeposit = input.mode === "DEPOSIT";
+  if (input.idempotencyKey?.startsWith("retail-kiosk:") && !input.retailKioskSubmissionId)
+    return { status: "PAYMENT_FAILED", reason: "คีย์คำขอ Kiosk ใช้ได้เฉพาะเส้นทางตรวจคำขอ" };
+  if (input.retailKioskSubmissionId && (isDeposit || input.restaurantCheckId ||
+    input.boardGameBillingGroupId || input.offlineTenderedAt || input.openItems?.length ||
+    input.extraLines?.length || input.couponCode || Number(input.pointsToRedeem ?? 0) > 0 ||
+    Number(input.manualDiscount ?? 0) > 0 || input.pharmacyApprovedAssessmentId ||
+    input.pharmacistCounterAuthorization || input.payments.length !== 1 ||
+    input.payments[0]?.method !== "CASH" ||
+    (input.salesSurface ?? "RETAIL_POS") !== "RETAIL_POS" ||
+    input.idempotencyKey !== `retail-kiosk:${input.retailKioskSubmissionId}`)) {
+    return { status: "PAYMENT_FAILED", reason: "คำขอ Kiosk ค้าปลีกต้องขายผ่านบิล POS ปกติเท่านั้น" };
+  }
   const boardGameBillingGroupId = input.boardGameBillingGroupId?.trim() || null;
   const parsedOpenItems = parsePosOpenItems(input.openItems);
   if (!parsedOpenItems.ok) return { status: "PAYMENT_FAILED", reason: parsedOpenItems.reason };
@@ -4141,7 +4156,10 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   // "ยอดเงินปัดเศษ" บนใบกำกับจริงที่ใช้อ้างอิง)
   const paid = Math.round(requestedPayments.reduce((sum, payment) => sum + payment.amount, 0) * 100) / 100;
   if (Math.abs(paid - amountToCollect) > 0.01) {
-    await cancelOrder(tenantId, orderId);
+    // The kiosk proposal owns a stable sale key. Keep its PENDING reservation so
+    // the cashier can correct the tender and replay that same order exactly once.
+    // Cancelling here would consume the key and strand an ACCEPTED proposal.
+    if (!input.retailKioskSubmissionId) await cancelOrder(tenantId, orderId);
     return {
       status: "PAYMENT_MISMATCH",
       expected: amountToCollect,
@@ -4765,6 +4783,11 @@ async function finalizePosSale(args: {
       loadBoardGameReceiptNotes(client, input.tenantId, orderId),
     ]);
 
+    if (input.retailKioskSubmissionId) {
+      await linkRetailKioskSaleInTx(client, { tenantId: input.tenantId,
+        locationId: shift.location_id, submissionId: input.retailKioskSubmissionId,
+        orderId, cashierUserId: input.cashierUserId });
+    }
     await client.query("COMMIT");
     const loyaltyRow = loyalty.rows[0];
     // ร้านที่ปิดโปรแกรมสะสมแต้มต้องไม่พิมพ์ "แต้มที่ได้บิลนี้ +0" — ลูกค้าอ่านว่า

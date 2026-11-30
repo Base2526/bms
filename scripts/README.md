@@ -1,5 +1,11 @@
 # scripts/ — ชุดเทสและเครื่องมือตรวจของ repo นี้
 
+- `node scripts/android-kiosk-manual-browser-smoke.mjs`: local Next server at
+  `BMS_SMOKE_URL` (default `http://localhost:3217`), real Chrome with synthetic admin API
+  responses. Checks the Android Kiosk pilot warning in `/admin/manual` in Thai and English at
+  1440/390 px and rejects page overflow. Set `BMS_CHROME_PATH` if Chrome is elsewhere.
+  Screenshots go under ignored `apps/kiosk-android/build/manual-browser/`; no POS request is sent.
+
 - `node scripts/playground-denial-browser-smoke.mjs`: local synthetic AI Playground smoke at
   `BMS_SMOKE_URL` (default `http://127.0.0.1:3000`), with optional `BMS_PLAYWRIGHT_MODULE`.
   Chrome and Firefox at 1280/390 px verify 403 and 413 show useful errors without inventing an

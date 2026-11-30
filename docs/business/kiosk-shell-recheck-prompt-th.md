@@ -1,0 +1,31 @@
+# Prompt: recheck Desktop และ Android Kiosk แบบครบเส้นทาง
+
+คัดลอกข้อความด้านล่างไปใช้กับ coding agent ที่ทำงานใน BMS repository ได้ทันที งานนี้เป็นการตรวจและแก้ source ของ **customer Kiosk shell** สองตัว (`apps/kiosk-desktop/`, `apps/kiosk-android/`) ร่วมกับ Web/POS contract เท่าที่จำเป็น ไม่ใช่การรับรองพร้อมใช้จริง
+
+```text
+ทำงานใน BMS repository เพื่อตรวจ Desktop Kiosk และ Android Kiosk แบบครบเส้นทาง ตรวจพบแล้วแก้ source/test/docs ได้เลย วน coding → narrow test → fix → retest → broader test จนไม่มีข้อผิดพลาดที่ตรวจแก้ได้จาก source เหลืออยู่ ไม่จำกัดเวลา ห้าม deploy production, publish installer/APK หรือเปิดใช้กับลูกค้าจริง
+
+1. ก่อนแก้: อ่าน AGENTS.md (รวมไฟล์ย่อย), CLAUDE.md, docs/agent-invariants.md ส่วน authentication/tenancy, POS, Restaurant POS/Kiosk, food/beverage counter pickup, frontend และ migrations; อ่าน docs/business/pos.md, restaurant-kiosk-pilot-checklist.md, retail-kiosk-pilot-checklist.md, Android install/recovery runbook และ README ของสองแอป ตรวจ git branch/status และบันทึกไฟล์ dirty ที่มีอยู่ ห้ามลบ เขียนทับ หรือ commit การเปลี่ยนแปลงอื่นของผู้ใช้ ไฟล์ลับ local env dump ข้อมูลลูกค้า และ generated artifacts
+
+2. แยกสอง business workflow ให้ชัด: restaurant ใช้ /kiosk/[token] กับ restaurant Kiosk API/check/POS restaurant; food_beverage ใช้ /retail-kiosk/[token] กับ counter pickup proposal และ retail /pos แบบ TAKEAWAY assisted pilot. ห้ามข้าม archetype guard, เอา restaurant check ไปใช้กับ food_beverage, ให้ shell รับเงิน/ตัดสต็อก/พิมพ์ใบเสร็จ หรือให้ maintenance PIN มีสิทธิ์ขาย. Server เป็น authority ของ tenant, branch, workflow, ราคา, สต็อก, สถานะ และการขาย; shell เก็บ credential และแสดง Web page เท่านั้น
+
+3. ไล่เส้นทาง pairing จริง: admin ออก URL/ลงทะเบียนอุปกรณ์, one-time device credential, ตั้ง/เปลี่ยน maintenance PIN, Web device status/bind/verifyPin/public menu, URL parser และ origin allowlist ของแต่ละ shell. ทดสอบ URL ผิด origin, path, query, fragment, token, สาขา, workflow, revoked/rotated/expired URL, revoked/rotated device, PIN changed/locked, 429, Redis/503, server 5xx, TLS, timeout และ response ผิดรูปแบบ. ต้อง fail closed และไม่ log URL token/PIN/credential หรือ note
+
+4. Desktop: ตรวจ Electron main/preload/staff renderer/guest renderer, IPC sender/frame check, window creation, secure storage บน Windows/macOS/Linux (Linux basic_text ต้องปฏิเสธ), session partition, sandbox/Node isolation, window.open/navigation/download/permission/referrer policy, autostart, fullscreen/window mode, minimize/restore, late async callbacks, stale pairing และ release packaging. Guest ต้องไม่มี preload, IPC, POS token หรือ payment authority. ตรวจ UI hint หลัง pairing ว่าแสดงชนิด URL ถูกโดยปิด token
+
+5. Android: ตรวจ manifest, backup/data extraction, cleartext, URL/origin policy, transport redirect/TLS/size/timeouts, Keystore/noBackup atomic config, WebView settings, cookies, storage, navigation/resource blocking, downloads/permissions, lock-task DPC/MDM gate, lifecycle onCreate/onPause/onResume/onDestroy, WebView renderer death, foreground/background, retry และ PIN. Debug test origin ต้องจำกัดเฉพาะ debug build; release ใช้ HTTPS origin ที่อนุมัติ. ไม่มีรุ่นจอ/MDM เป้าหมายให้คง PENDING HARDWARE / No-Go
+
+6. Recovery สำคัญ: หลังจับคู่, cold start, process death, renderer crash, main-frame reload, minimize/restore หรือการทิ้ง guest ที่เคยอาจส่ง proposal แล้ว ทั้งสอง workflow ต้องปิด guest และให้พนักงานตรวจรหัสคำขอรอรับ/ล่าสุดใน POS ของสาขา จากนั้นยืนยันการตรวจและผ่าน maintenance PIN ที่ server ตรวจใหม่ก่อนสร้าง guest session ใหม่. Retry, Back, reload, URL change, Dock activation หรือ callback เก่าต้องข้าม gate ไม่ได้. การติ๊กยืนยันเป็นคำรับรองของคน ไม่ใช่ server proof ว่าดู POS แล้ว. ห้าม persist cart, proposal body, customer note, payment data หรือ retry ด้วย idempotency key ใหม่โดยอัตโนมัติหลังผล POST ไม่แน่ชัด
+
+7. เชื่อม Web/POS contract: จออ่าน catalog ที่เปิด Kiosk โดยสาขาเท่านั้น แสดงราคาเป็น estimate และสถานะคำขอจริง; Kiosk ส่ง proposal อย่าง idempotent แต่ไม่สร้าง sale/receipt/kitchen work เอง. POS รับ/ปฏิเสธและขายด้วย cashier PIN, permission, open shift, tenant/branch scope, audit และบริการ recordPosSale() กับ stable key. ตรวจ response หายหลัง commit, กดซ้ำ/พร้อมกัน, quote/stock เปลี่ยน, reject/expire, receipt/return. ถ้าพบข้อบกพร่องใน Web ให้แก้ที่ apps/web/lib/bms service และ thin adapter พร้อม test ตาม domain invariant; อย่าย้าย business logic ลง shell
+
+8. เขียน narrow regression ก่อนหรือพร้อม fix อย่างน้อยสำหรับ restaurant และ food_beverage cold start, pairing, reload, renderer death, guest disposal, PIN ผิด/ถูก, retry bypass, response เก่ามาทีหลัง, revoked/rotated URL/credential, 429/503/network, tenant/branch mismatch, resource/navigation escape, secure storage failure และ Android process recovery. ตรวจ duplicate review-resume/guest creation. ทดสอบกรณีที่เคยพังจริงก่อน แล้ว rerun หลังแก้
+
+9. รันคำสั่งจริงและบันทึก exit code/test count: apps/kiosk-desktop npm run lint, npm test, npm run test:integration และ native smoke ที่เกี่ยวข้อง; apps/kiosk-android :app:testDebugUnitTest, :app:lintDebug, :app:assembleDebug, :app:assembleDebugAndroidTest. รัน connectedDebugAndroidTest เฉพาะ disposable managed device; ถ้าไม่มีให้ระบุว่าไม่ได้รัน. ถ้าแก้ Web รัน narrow contract suites, typecheck, npm run gate จาก apps/web. ถ้าแก้ route/layout/CSS ให้เปิดภาพจริง desktop/mobile และไทย/อังกฤษ รวม error/overflow ตาม AGENTS.md. รัน DB suite เฉพาะ restored throwaway DB หลังตรวจ host/database ชัดเจน; ห้ามแตะ production
+
+10. อัปเดต README, docs/business/pos.md, domain invariants, pilot checklists, installation/recovery runbook และ in-app manual เฉพาะขั้นตอนที่เปลี่ยน. ระบุ source pilot/assisted pilot ตามจริง. สรุปเป็นตาราง: กรณี, สภาพก่อน, สาเหตุและไฟล์, วิธีแก้, test ที่รันจริง, หลักฐาน, ความเสี่ยงคงเหลือ. ระบุ branch, ไฟล์ที่แก้, migration/schema ถ้ามี, คำสั่ง/exit code/test count, สิ่งที่ไม่ได้รัน และ Go/No-Go. ห้ามอ้างว่าการ build test APK เท่ากับ instrumented test บนจอจริง
+
+เกณฑ์ส่งงาน: source ที่ตรวจได้เสร็จและ tests ที่มีสภาพแวดล้อมให้รันผ่านจริง; ไม่มี shell business logic, ข้าม review gate หรือ credential leak. สถานะลูกค้าจริงยัง No-Go จน restored DB, POS/receipt, จอ Android/MDM หรือ Desktop OS lockdown, field recovery และผู้รับผิดชอบตาม pilot checklist ลงชื่อครบ
+```
+
+ผล recheck ให้บันทึกแยกจาก prompt นี้ พร้อมคำสั่งที่รันจริงและข้อจำกัดของเครื่องทดสอบในแต่ละครั้ง

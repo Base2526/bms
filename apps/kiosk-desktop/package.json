@@ -9,10 +9,10 @@
   "main": "src/main.mjs",
   "scripts": {
     "start": "electron .",
-    "lint": "node --check src/main.mjs && node --check src/preload.cjs && node --check src/controls-preload.cjs && node --check src/config-store.mjs && node --check src/device-api.mjs && node --check src/url-policy.mjs && node --check src/window-policy.mjs && node --check src/launch-at-login.mjs && node --check renderer/shell.js && node --check renderer/controls.js",
+    "lint": "node --check src/main.mjs && node --check src/preload.cjs && node --check src/controls-preload.cjs && node --check src/config-store.mjs && node --check src/device-api.mjs && node --check src/url-policy.mjs && node --check src/window-policy.mjs && node --check src/secure-storage.mjs && node --check src/launch-at-login.mjs && node --check renderer/shell.js && node --check renderer/controls.js",
     "test": "node --test test/*.test.mjs",
     "test:smoke": "electron test/smoke.mjs",
-    "test:integration": "electron test/main-integration-smoke.mjs && electron test/remembered-window-mode-smoke.mjs && electron test/legacy-window-mode-smoke.mjs && electron test/locked-window-mode-smoke.mjs",
+    "test:integration": "electron test/main-integration-smoke.mjs && electron test/remembered-window-mode-smoke.mjs && electron test/legacy-window-mode-smoke.mjs && electron test/locked-window-mode-smoke.mjs && electron test/retail-recovery-integration-smoke.mjs && electron test/restaurant-recovery-integration-smoke.mjs",
     "pack:win": "electron-builder --win nsis --x64",
     "pack:mac": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --x64 --arm64"
   },
