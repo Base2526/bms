@@ -223,7 +223,7 @@ If a guest session loses its binding, the first recovery screen shows a plain
 customer message and a staff action; device steps appear in the operator
 recovery view without displaying the raw URL or credential.
 
-The current pilot APK is `versionCode 10` / `versionName 0.1.0-pilot.10`.
+The current pilot APK is `versionCode 11` / `versionName 0.1.0-pilot.11`.
 Increment both values in `app/build.gradle` for each APK handed to a test
 device so Android can recognize a newer build during installation.
 
@@ -246,7 +246,7 @@ emulator, the equivalent commands are:
 
 ```bash
 ./apps/mobile/android/gradlew -p apps/kiosk-android :app:assembleDebug
-adb -s emulator-5556 install -r apps/kiosk-android/app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5556 install -r apps/kiosk-android/app/build/outputs/apk/debug/bms-kiosk_debug_0.1.0-pilot.11.apk
 adb -s emulator-5556 shell am start -n \
   com.jachoei.bms.kiosk.debug/com.jachoei.bms.kiosk.DemoKioskActivity
 ```
@@ -295,7 +295,7 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 ```
 
 The debug APK is named `bms-kiosk_debug_<versionName>.apk` in
-`app/build/outputs/apk/debug/` (`bms-kiosk_debug_0.1.0-pilot.10.apk` for this
+`app/build/outputs/apk/debug/` (`bms-kiosk_debug_0.1.0-pilot.11.apk` for this
 version). A signed release would use `bms-kiosk_release_<versionName>.apk`.
 The Android test APK retains Gradle's test-artifact name.
 
@@ -323,13 +323,22 @@ Thai and English views under `app/build/test-screenshots/`; it uses a synthetic
 only on that isolated emulator. The real Android → server → POS → check/order
 flow and its payment states remain untested because there is no confirmed
 isolated, restorable restaurant fixture tenant and no target Android hardware.
-The latest idle-privacy change passed `:app:testDebugUnitTest :app:lintDebug`
+An earlier idle-privacy change passed `:app:testDebugUnitTest :app:lintDebug`
 (34/34 JVM tests) and compiled `:app:assembleDebugAndroidTest`. The new
 instrumentation checks that a synthetic paid queue disappears from the screen
-after idle while its encrypted attempt remains. It has **not run**: `adb devices`
-returned no attached device. The Web gate passed 4,070/4,076 pure tests (6
+after idle while its encrypted attempt remains. At that point it had **not run**:
+`adb devices` returned no attached device. The Web gate passed 4,070/4,076 pure tests (6
 skipped), typecheck and build; `/admin/manual` browser fixture passed Thai/English
 at 1440/390 px. These checks do not establish real payment or paper output.
+For `0.1.0-pilot.11` on 1 Dec 2026, a separate Pixel 9 Pro-sized Android 17
+(API 37) AVD installed the debug APK. A fresh-boot run found that the offline
+demo instrumentation waited only two seconds for the first WebView JavaScript
+callback; its repeat passed. After allowing ten seconds for only that first
+callback, a rebooted AVD passed all 10/10 instrumentation tests, including the
+idle-privacy check. JVM tests passed 34/34 and lint reported 0 errors and 22
+warnings. The normal server launcher displayed the unpaired branch setup
+screen. No test tenant URL/device credential or restorable fixture database
+was available, so ordering through POS and payment remain unverified.
 The instrumentation tests check Keystore roundtrip, tamper rejection,
 interrupted atomic-write recovery, that a saved config cold start shows
 the review and PIN on one screen without creating a WebView, and that the device credential
