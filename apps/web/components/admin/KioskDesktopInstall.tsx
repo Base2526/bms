@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "reac
 import { Alert, Button, Card, Input, Popconfirm, Select, Space, Tag, Typography } from "antd";
 import { DownloadOutlined, UploadOutlined } from "@ant-design/icons";
 import { hashKioskInstaller, parseWindowsKioskInstallerName } from "./kioskInstallerFile";
+import { readKioskAdminResponse } from "./kioskAdminResponse";
 
 type Release = {
   id: string; version: string; channel: "pilot" | "stable"; status: "DRAFT" | "PUBLISHED" | "HIDDEN";
@@ -17,6 +18,22 @@ type Verification = {
   signerThumbprint: string | null; signerApproved: boolean;
   ready: boolean; reason: string;
 };
+
+class InstallDisplayError extends Error {}
+
+function installReadError(status: number, en: boolean, drafts = false): string {
+  if (status === 401) return en ? "Session expired. Sign in again to view installers." : "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่เพื่อดูไฟล์ติดตั้ง";
+  if (status === 403) return drafts
+    ? (en ? "No permission to view release drafts." : "ไม่มีสิทธิ์ดูรายการ release draft")
+    : (en ? "You cannot view installers for this branch." : "ไม่มีสิทธิ์ดูไฟล์ติดตั้งของสาขานี้");
+  if (status === 404) return en ? "Branch not found or inactive. Select a branch again." : "ไม่พบสาขาหรือสาขาไม่เปิดใช้งาน กรุณาเลือกสาขาใหม่";
+  if (status === 400) return en ? "Branch selection is invalid. Refresh the branch list." : "ข้อมูลสาขาไม่ถูกต้อง กรุณารีเฟรชรายการสาขา";
+  if (status === 429) return en ? "Too many requests. Wait and refresh again." : "เรียกข้อมูลถี่เกินไป กรุณารอแล้วรีเฟรชอีกครั้ง";
+  return drafts
+    ? (en ? "Could not load release drafts. Ask your manager to check." : "อ่านรายการ release draft ไม่ได้ กรุณาให้ผู้จัดการตรวจสอบ")
+    : (en ? "Installer status is unavailable. Refresh or ask your manager to check."
+      : "อ่านสถานะไฟล์ติดตั้งไม่ได้ กรุณารีเฟรชหรือให้ผู้จัดการตรวจสอบ");
+}
 
 const platformLabel = {
   windows: "Windows",
@@ -42,6 +59,7 @@ export default function KioskDesktopInstall({ locationId, lang }: {
 }) {
   const en = lang === "en";
   const [release, setRelease] = useState<Release | null>(null);
+  const [branchReleaseKnown, setBranchReleaseKnown] = useState(false);
   const [publisherReleases, setPublisherReleases] = useState<Release[]>([]);
   const [canPublish, setCanPublish] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -62,42 +80,66 @@ export default function KioskDesktopInstall({ locationId, lang }: {
   const [verification, setVerification] = useState<Record<string, Verification>>({});
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const hashController = useRef<AbortController | null>(null);
+  const currentLocation = useRef(locationId);
+  currentLocation.current = locationId;
+  const refreshSequence = useRef(0);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const requestedLocation = locationId;
+    const sequence = ++refreshSequence.current;
+    const isCurrent = () => !signal?.aborted && currentLocation.current === requestedLocation
+      && refreshSequence.current === sequence;
+    if (!isCurrent()) return;
     setVerification({});
-    if (!locationId) { setRelease(null); setPublisherReleases([]); setCanPublish(false); return; }
-    setLoading(true); setError("");
+    if (!requestedLocation) {
+      setRelease(null); setBranchReleaseKnown(false); setPublisherReleases([]); setCanPublish(false); setError(""); setLoading(false); return;
+    }
+    setLoading(true); setError(""); setCanPublish(false); setBranchReleaseKnown(false);
+    let branchRelease: Release | null = null;
     try {
-      const response = await fetch(`/api/bms/kiosk-desktop-releases?locationId=${encodeURIComponent(locationId)}`,
+      const response = await fetch(`/api/bms/kiosk-desktop-releases?locationId=${encodeURIComponent(requestedLocation)}`,
         { cache: "no-store", signal });
-      if (!response.ok) throw new Error(response.status === 403
-        ? (en ? "You cannot view installers for this branch." : "ไม่มีสิทธิ์ดูไฟล์ติดตั้งของสาขานี้")
-        : (en ? "Installer status is unavailable. Ask your manager to check." : "อ่านสถานะไฟล์ติดตั้งไม่ได้ กรุณาให้ผู้จัดการตรวจสอบ"));
-      const body = await response.json();
-      if (signal?.aborted) return;
-      setRelease(body.release ?? null);
-      setCanPublish(body.canPublish === true);
-      if (body.canPublish === true) {
+      const result = await readKioskAdminResponse(response);
+      if (!isCurrent()) return;
+      if (result.kind === "http") throw new InstallDisplayError(installReadError(result.status, en));
+      if (result.kind === "invalid" || typeof result.body.canPublish !== "boolean"
+        || !("release" in result.body) || (result.body.release !== null
+          && (typeof result.body.release !== "object" || !result.body.release
+            || typeof (result.body.release as Release).id !== "string"))) {
+        throw new InstallDisplayError(en ? "Installer response is invalid. Refresh and try again."
+          : "ข้อมูลไฟล์ติดตั้งที่ได้รับไม่ถูกต้อง กรุณารีเฟรช");
+      }
+      branchRelease = result.body.release as Release | null;
+      setRelease(branchRelease);
+      setBranchReleaseKnown(true);
+      setCanPublish(result.body.canPublish);
+      if (result.body.canPublish) {
         const admin = await fetch("/api/admin/kiosk-desktop-releases", { cache: "no-store", signal });
-        if (!admin.ok) throw new Error(en ? "Could not load release drafts." : "อ่านรายการ release draft ไม่สำเร็จ");
-        const adminBody = await admin.json();
-        if (!signal?.aborted) setPublisherReleases(adminBody.releases ?? []);
+        const adminResult = await readKioskAdminResponse(admin);
+        if (!isCurrent()) return;
+        if (adminResult.kind === "http") throw new InstallDisplayError(installReadError(adminResult.status, en, true));
+        if (adminResult.kind === "invalid" || !Array.isArray(adminResult.body.releases)) {
+          throw new InstallDisplayError(en ? "Release draft response is invalid. Refresh and try again."
+            : "ข้อมูล release draft ที่ได้รับไม่ถูกต้อง กรุณารีเฟรช");
+        }
+        setPublisherReleases(adminResult.body.releases as Release[]);
       } else setPublisherReleases([]);
     } catch (cause) {
-      if (!signal?.aborted) {
-        setRelease(null);
+      if (isCurrent()) {
+        setRelease(branchRelease);
         setPublisherReleases([]);
-        setError(cause instanceof Error ? cause.message :
-          (en ? "Could not load installer." : "อ่านข้อมูลไฟล์ติดตั้งไม่ได้"));
+        setError(cause instanceof InstallDisplayError ? cause.message
+          : (en ? "Network error. Check your connection and refresh installer status."
+            : "เชื่อมต่อไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วรีเฟรชสถานะไฟล์ติดตั้ง"));
       }
-    } finally { if (!signal?.aborted) setLoading(false); }
+    } finally { if (isCurrent()) setLoading(false); }
   }, [locationId, en]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setRelease(null); setPublisherReleases([]); setFile(null); setError("");
+    setRelease(null); setBranchReleaseKnown(false); setPublisherReleases([]); setFile(null); setError("");
     setVersion(""); setSha256(""); setFileError(""); setHashing(false);
-    setSelectedFileName(""); setSelectedFileSize(0);
+    setSelectedFileName(""); setSelectedFileSize(0); setBusy(false); setVerifyingId(null);
     void refresh(controller.signal);
     return () => { controller.abort(); hashController.current?.abort(); };
   }, [refresh]);
@@ -108,7 +150,11 @@ export default function KioskDesktopInstall({ locationId, lang }: {
     const href = `/api/bms/kiosk-desktop-releases/${encodeURIComponent(release.id)}/download?locationId=${encodeURIComponent(locationId)}`;
     try {
       const response = await fetch(href, { method: "HEAD", cache: "no-store" });
-      if (!response.ok) throw new Error(response.status === 429
+      if (!response.ok) throw new InstallDisplayError(response.status === 401
+        ? (en ? "Session expired. Sign in again to download." : "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่ก่อนดาวน์โหลด")
+        : response.status === 403
+          ? (en ? "No permission to download for this branch." : "ไม่มีสิทธิ์ดาวน์โหลดไฟล์ของสาขานี้")
+        : response.status === 429
         ? (en ? "Too many downloads. Wait and try again." : "ดาวน์โหลดถี่เกินไป กรุณารอแล้วลองใหม่")
         : response.status === 503
           ? (en ? "Installer verification is unavailable. Ask staff to check the release." : "ตรวจไฟล์ติดตั้งไม่ได้ กรุณาให้ผู้ดูแลตรวจ release")
@@ -119,7 +165,7 @@ export default function KioskDesktopInstall({ locationId, lang }: {
       document.body.append(link);
       link.click();
       link.remove();
-    } catch (cause) { setError(cause instanceof Error ? cause.message :
+    } catch (cause) { setError(cause instanceof InstallDisplayError ? cause.message :
       (en ? "Download failed. Ask staff to check." : "ดาวน์โหลดไม่สำเร็จ กรุณาให้ผู้ดูแลตรวจสอบ")); }
     finally { setBusy(false); }
   }
@@ -130,41 +176,61 @@ export default function KioskDesktopInstall({ locationId, lang }: {
       || !version || !minimumOs || busy) return;
     setBusy(true); setError("");
     const form = new FormData();
+    const requestedLocation = locationId;
     form.append("version", version.trim()); form.append("channel", channel);
     form.append("sha256", sha256.trim().toLowerCase()); form.append("minOs", minimumOs.trim());
     form.append("releaseNotes", notes.trim()); form.append("file", file);
     try {
       const response = await fetch("/api/admin/kiosk-desktop-releases-upload", { method: "POST", body: form });
-      const body = await response.json();
-      if (!response.ok) throw new Error(en ? `Upload rejected (${body.code || response.status}). Check filename, checksum and version.`
-        : `อัปโหลดไม่ผ่าน (${body.code || response.status}) กรุณาตรวจชื่อไฟล์ SHA-256 และเวอร์ชัน`);
+      const result = await readKioskAdminResponse(response);
+      if (currentLocation.current !== requestedLocation) return;
+      if (result.kind === "http") throw new InstallDisplayError(result.status === 401 || result.status === 403
+        ? installReadError(result.status, en, true)
+        : result.status === 429
+          ? (en ? "Too many uploads. Wait before trying again." : "อัปโหลดถี่เกินไป กรุณารอก่อนลองใหม่")
+          : (en ? "Upload rejected. Check the filename, checksum and version, then ask IT if it continues."
+            : "อัปโหลดไม่ผ่าน กรุณาตรวจชื่อไฟล์ SHA-256 และเวอร์ชัน หากยังไม่ผ่านให้ IT ตรวจสอบ"));
+      if (result.kind === "invalid" || !result.body.release || typeof result.body.release !== "object"
+        || typeof (result.body.release as Release).id !== "string") throw new InstallDisplayError(en
+        ? "Upload result is uncertain. Check the draft list before uploading again."
+        : "ยังไม่ทราบผลอัปโหลด กรุณาตรวจรายการ draft ก่อนอัปโหลดซ้ำ");
       setFile(null); setVersion(""); setSha256(""); setNotes("");
       setSelectedFileName(""); setSelectedFileSize(0);
       await refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message :
-      (en ? "Upload failed." : "อัปโหลดไม่สำเร็จ")); }
-    finally { setBusy(false); }
+    } catch (cause) { if (currentLocation.current === requestedLocation) setError(cause instanceof InstallDisplayError ? cause.message :
+      (en ? "Could not confirm the upload. Check the draft list before trying again."
+        : "ยืนยันผลอัปโหลดไม่ได้ กรุณาตรวจรายการ draft ก่อนลองใหม่")); }
+    finally { if (currentLocation.current === requestedLocation) setBusy(false); }
   }
 
   async function manage(action: "publish" | "hide", target: Release) {
     if (!locationId || busy) return;
     if (action === "publish" && verification[target.id]?.ready !== true) return;
+    const requestedLocation = locationId;
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/admin/kiosk-desktop-releases", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action, releaseId: target.id, locationId, confirmed: true }),
+        body: JSON.stringify({ action, releaseId: target.id, locationId: requestedLocation, confirmed: true }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.code === "SIGNER_NOT_APPROVED"
+      const result = await readKioskAdminResponse(response);
+      if (currentLocation.current !== requestedLocation) return;
+      if (result.kind === "http") throw new InstallDisplayError(result.body?.code === "SIGNER_NOT_APPROVED"
         ? (en ? "The installer signer is not approved by the platform. Ask IT to verify the certificate and configure the approved thumbprint."
           : "ผู้ลงนามไฟล์ติดตั้งยังไม่ได้รับอนุมัติจากแพลตฟอร์ม ให้ IT ตรวจใบรับรองและตั้งค่าลายนิ้วมือที่อนุมัติ")
-        : (en ? `Release change rejected (${body.code || response.status}). Check signature, branch and stored file.`
-          : `เปลี่ยนสถานะ release ไม่สำเร็จ (${body.code || response.status}) กรุณาตรวจลายเซ็น สาขา และไฟล์`));
+        : result.status === 401 || result.status === 403 || result.status === 404 || result.status === 429
+          ? installReadError(result.status, en, true)
+          : (en ? "Release change rejected. Check the signature, branch and stored file."
+            : "เปลี่ยนสถานะ release ไม่สำเร็จ กรุณาตรวจลายเซ็น สาขา และไฟล์"));
+      if (result.kind === "invalid" || !result.body.release || typeof result.body.release !== "object"
+        || typeof (result.body.release as Release).id !== "string") throw new InstallDisplayError(en
+        ? "Release change result is uncertain. Refresh its status before trying again."
+        : "ยังไม่ทราบผลการเปลี่ยน release กรุณารีเฟรชสถานะก่อนลองใหม่");
       await refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message :
-      (en ? "Could not change release." : "เปลี่ยนสถานะ release ไม่สำเร็จ")); }
-    finally { setBusy(false); }
+    } catch (cause) { if (currentLocation.current === requestedLocation) setError(cause instanceof InstallDisplayError ? cause.message :
+      (en ? "Could not confirm the release change. Refresh its status before trying again."
+        : "ยืนยันผลการเปลี่ยน release ไม่ได้ กรุณารีเฟรชสถานะก่อนลองใหม่")); }
+    finally { if (currentLocation.current === requestedLocation) setBusy(false); }
   }
 
   async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
@@ -198,18 +264,24 @@ export default function KioskDesktopInstall({ locationId, lang }: {
 
   async function verifyRelease(target: Release) {
     if (busy || verifyingId) return;
+    const requestedLocation = locationId;
     setVerifyingId(target.id); setError("");
     try {
       const response = await fetch(`/api/admin/kiosk-desktop-releases/${encodeURIComponent(target.id)}/verify`,
         { cache: "no-store" });
-      const body = await response.json();
-      if (!response.ok) throw new Error(en
-        ? `Verification unavailable (${body.code || response.status}). Try again later.`
-        : `ตรวจไฟล์ไม่ได้ (${body.code || response.status}) กรุณาลองใหม่`);
-      setVerification((current) => ({ ...current, [target.id]: body as Verification }));
-    } catch (cause) { setError(cause instanceof Error ? cause.message :
-      (en ? "Verification failed." : "ตรวจไฟล์ไม่สำเร็จ")); }
-    finally { setVerifyingId(null); }
+      const result = await readKioskAdminResponse(response);
+      if (currentLocation.current !== requestedLocation) return;
+      if (result.kind === "http") throw new InstallDisplayError(installReadError(result.status, en, true));
+      if (result.kind === "invalid" || result.body.releaseId !== target.id
+        || typeof result.body.ready !== "boolean" || typeof result.body.reason !== "string") {
+        throw new InstallDisplayError(en ? "Installer verification response is invalid. Try again later."
+          : "ข้อมูลผลตรวจไฟล์ติดตั้งไม่ถูกต้อง กรุณาลองใหม่ภายหลัง");
+      }
+      setVerification((current) => ({ ...current, [target.id]: result.body as Verification }));
+    } catch (cause) { if (currentLocation.current === requestedLocation) setError(cause instanceof InstallDisplayError ? cause.message :
+      (en ? "Could not verify the installer. Check your connection and try again."
+        : "ตรวจไฟล์ติดตั้งไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่")); }
+    finally { if (currentLocation.current === requestedLocation) setVerifyingId(null); }
   }
 
   return <Card size="small" title={en ? "Install BMS Kiosk" : "ติดตั้ง BMS Kiosk"} loading={loading && !release}
@@ -230,7 +302,7 @@ export default function KioskDesktopInstall({ locationId, lang }: {
         <Tag color={release ? "green" : "default"}>{release
           ? (en ? "Published for this branch" : "เผยแพร่ให้สาขานี้แล้ว")
           : loading ? (en ? "Checking branch release" : "กำลังตรวจรุ่นของสาขา")
-            : error ? (en ? "Availability unknown" : "ยังตรวจสถานะไม่ได้")
+            : error && !branchReleaseKnown ? (en ? "Availability unknown" : "ยังตรวจสถานะไม่ได้")
               : !locationId ? (en ? "Select a branch" : "เลือกสาขาก่อน")
                 : (en ? "No installer for this branch" : "ยังไม่มีไฟล์ติดตั้งสำหรับสาขานี้")}</Tag>
         <Typography.Paragraph style={{ marginTop: 12, marginBottom: 6 }}>{en
@@ -239,7 +311,7 @@ export default function KioskDesktopInstall({ locationId, lang }: {
         <Typography.Paragraph type="secondary">{en
           ? "A build alone is not a release. Publishing requires a matching SHA-256, valid Authenticode signature and approved signer."
           : "สร้างไฟล์ได้ยังไม่เท่ากับเผยแพร่ ต้องตรวจ SHA-256, ลายเซ็น Authenticode และผู้ลงนามที่อนุมัติ"}</Typography.Paragraph>
-        {!loading && !error && !release && <Alert type="info" showIcon closable message={locationId
+        {!loading && (!error || branchReleaseKnown) && !release && <Alert type="info" showIcon closable message={locationId
           ? (en ? "No installer has been published for this branch. Contact the BMS release administrator."
             : "ยังไม่มีไฟล์ติดตั้งสำหรับสาขานี้ กรุณาติดต่อผู้ดูแลการเผยแพร่ BMS")
           : (en ? "Select a branch to check installer availability." : "เลือกสาขาเพื่อตรวจไฟล์ติดตั้ง")} />}

@@ -24,11 +24,15 @@ try {
   for (const { width, lang } of [
     { width: 1440, lang: 'th' }, { width: 800, lang: 'th' }, { width: 390, lang: 'th' },
     { width: 1440, lang: 'en' }, { width: 800, lang: 'en' }, { width: 390, lang: 'en' },
-  ]) {
+  ].filter(({ width }) => !process.env.BMS_SMOKE_WIDTH || width === Number(process.env.BMS_SMOKE_WIDTH))) {
     let releaseMode = 'published';
+    let draftMode = 'ready';
+    let deviceMode = 'ready';
     let traceMode = 'ready';
     let issuedFixture = false;
     let invalidLocationFixture = false;
+    let twoBranches = false;
+    let delayFirstBranch = false;
     let invalidAttractRequests = 0;
     const releaseId = '11111111-1111-4111-8111-111111111111';
     const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block',
@@ -61,6 +65,13 @@ try {
           issuedFixture = true;
           return route.fulfill({ json: { deviceId: 'FAKE-device-second', credential: `bmsk_${'a'.repeat(43)}` } });
         }
+        if (deviceMode === 'empty-json') return route.fulfill({ status: 200,
+          contentType: 'application/json', body: '' });
+        const requestedBranch = new URL(route.request().url()).searchParams.get('locationId');
+        if (requestedBranch === 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd') {
+          return route.fulfill({ json: { activeCount: 0, totalCount: 0, page: 1, pageSize: 20, devices: [] } });
+        }
+        if (delayFirstBranch) await new Promise((resolve) => setTimeout(resolve, 1200));
         return route.fulfill({ json: { activeCount: issuedFixture ? 2 : 1, totalCount: issuedFixture ? 3 : 2,
           page: 1, pageSize: 20, devices: [
         ...(issuedFixture ? [{ id: 'FAKE-device-second', locationId: 'abababab-abab-4bab-8bab-abababababab', label: 'จอที่สอง', active: true,
@@ -74,6 +85,7 @@ try {
       }
       if (path === '/api/bms/restaurant-kiosk-attract') {
         const selected = new URL(route.request().url()).searchParams.get('locationId');
+        if (selected === 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd') return route.fulfill({ json: { images: [] } });
         if (selected === 'FAKE-branch') {
           invalidAttractRequests += 1;
           return route.fulfill({ status: 400, json: { error: 'invalid location' } });
@@ -143,7 +155,15 @@ try {
         revenue: null,
       } });
       if (path === '/api/bms/kiosk-desktop-releases') {
+        const requestedBranch = new URL(route.request().url()).searchParams.get('locationId');
+        if (requestedBranch === 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd') {
+          return route.fulfill({ json: { canPublish: true, release: null } });
+        }
+        if (releaseMode === 'empty-json') return route.fulfill({ status: 200,
+          contentType: 'application/json', body: '' });
+        if (delayFirstBranch) await new Promise((resolve) => setTimeout(resolve, 1200));
         if (releaseMode === 'error') return route.fulfill({ status: 503, json: { code: 'RELEASE_UNAVAILABLE' } });
+        if (releaseMode === 'unauthorized') return route.fulfill({ status: 401, json: { code: 'UNAUTHORIZED' } });
         if (releaseMode === 'denied') return route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } });
         return route.fulfill({ json: { canPublish: true, release: releaseMode === 'none' ? null : {
           id: releaseId, version: '0.1.0-pilot.2', channel: 'pilot', status: 'PUBLISHED',
@@ -151,6 +171,9 @@ try {
           sha256: 'a'.repeat(64), signatureStatus: 'VALID', minimumOs: 'Windows 10 x64',
           releaseNotes: 'Fixture release notes', publishedAt: '2026-11-27T00:00:00.000Z',
         } } });
+      }
+      if (path === '/api/admin/kiosk-desktop-releases' && draftMode === 'error') {
+        return route.fulfill({ status: 503, json: { code: 'RELEASE_UNAVAILABLE' } });
       }
       if (path === '/api/admin/kiosk-desktop-releases') return route.fulfill({ json: { releases: [
         { id: '22222222-2222-4222-8222-222222222222', version: '0.1.0-pilot.1',
@@ -182,8 +205,10 @@ try {
           if (name === 'bmsManagementReport') data[alias] = { archetype: {
             profile: { archetype: 'restaurant', group: 'FOOD_SERVICE', moduleKeys: ['RESTAURANT'] },
           }, branches: [] };
-          if (name === 'bmsRestaurantFloorLocations') data[alias] = [{ id: invalidLocationFixture
-            ? 'FAKE-branch' : 'abababab-abab-4bab-8bab-abababababab', name: 'สาขาทดสอบ', active: true }];
+          if (name === 'bmsRestaurantFloorLocations') data[alias] = [
+            { id: invalidLocationFixture ? 'FAKE-branch' : 'abababab-abab-4bab-8bab-abababababab', name: 'สาขาทดสอบ', active: true },
+            ...(twoBranches ? [{ id: 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd', name: 'Fixture Second', active: true }] : []),
+          ];
           if (name === 'bmsRestaurantFloorAdmin') data[alias] = { publishTableDetails: false, areas: [], tables: [] };
           if (name === 'bmsRestaurantKioskAdminState') data[alias] = { active: true, pendingCount: 2 };
         }
@@ -291,7 +316,7 @@ try {
     assert.equal(await page.locator('body').evaluate(body => body.scrollWidth <= window.innerWidth + 2), true);
     assert.deepEqual(errors, []);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/floor-${width}-${lang}.png`, fullPage: true });
-    await page.getByText(lang === 'en' ? 'Idle screen promotions' : 'ประชาสัมพันธ์เมื่อจอว่าง').waitFor();
+    await page.getByText(lang === 'en' ? 'Idle screen promotions' : 'ประชาสัมพันธ์เมื่อจอว่าง').first().waitFor();
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/attract-${width}-${lang}.png`, fullPage: true });
     traceMode = 'split';
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -312,8 +337,17 @@ try {
     await page.getByText(lang === 'en' ? 'No installer has been published for this branch.' : 'ยังไม่มีไฟล์ติดตั้งสำหรับสาขานี้ กรุณาติดต่อผู้ดูแลการเผยแพร่ BMS').waitFor();
     assert.equal(await page.getByRole('button', { name: /Download BMS Kiosk|ดาวน์โหลด BMS Kiosk/ }).count(), 0);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/install-empty-${width}-${lang}.png`, fullPage: true });
-    releaseMode = 'error';
+    draftMode = 'error';
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText(lang === 'en' ? 'No installer has been published for this branch.' : 'ยังไม่มีไฟล์ติดตั้งสำหรับสาขานี้ กรุณาติดต่อผู้ดูแลการเผยแพร่ BMS').waitFor();
+    await page.getByText(lang === 'en' ? 'Could not load release drafts.' : 'อ่านรายการ release draft ไม่ได้').waitFor();
+    draftMode = 'ready';
+    releaseMode = 'error';
+    const unavailableResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/bms/kiosk-desktop-releases');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const unavailable = await unavailableResponse;
+    assert.equal(unavailable.status(), 503);
+    assert.match(unavailable.headers()['content-type'] || '', /application\/json/);
     await page.getByText(lang === 'en' ? 'Installer status is unavailable.' : 'อ่านสถานะไฟล์ติดตั้งไม่ได้').waitFor();
     await page.getByText(lang === 'en' ? 'Availability unknown' : 'ยังตรวจสถานะไม่ได้').waitFor();
     assert.equal(await page.getByRole('button', { name: /Download BMS Kiosk|ดาวน์โหลด BMS Kiosk/ }).count(), 0);
@@ -322,6 +356,31 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(lang === 'en' ? 'You cannot view installers for this branch.' : 'ไม่มีสิทธิ์ดูไฟล์ติดตั้งของสาขานี้').waitFor();
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/install-denied-${width}-${lang}.png`, fullPage: true });
+    releaseMode = 'unauthorized';
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText(lang === 'en' ? 'Session expired. Sign in again to view installers.' : 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่เพื่อดูไฟล์ติดตั้ง').waitFor();
+    deviceMode = 'empty-json';
+    releaseMode = 'empty-json';
+    const emptyDevicesResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/bms/restaurant-kiosk-devices');
+    const emptyReleaseResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/bms/kiosk-desktop-releases');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    for (const response of [await emptyDevicesResponse, await emptyReleaseResponse]) {
+      assert.equal(response.request().method(), 'GET');
+      assert.equal(response.request().resourceType(), 'fetch');
+      assert.equal(response.request().redirectedFrom(), null);
+      assert.equal(response.status(), 200);
+      assert.match(response.headers()['content-type'] || '', /application\/json/);
+      assert.equal((await response.body()).length, 0);
+    }
+    await page.getByText(lang === 'en' ? 'Kiosk device response is invalid. Refresh and try again.'
+      : 'ข้อมูลเครื่อง Kiosk ที่ได้รับไม่ถูกต้อง กรุณารีเฟรช').waitFor();
+    await page.getByText(lang === 'en' ? 'Installer response is invalid. Refresh and try again.'
+      : 'ข้อมูลไฟล์ติดตั้งที่ได้รับไม่ถูกต้อง กรุณารีเฟรช').waitFor();
+    assert.equal(await page.getByText(/Failed to execute 'json'|Unexpected end of JSON input/).count(), 0);
+    await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/invalid-json-${width}-${lang}.png`, fullPage: true });
+    deviceMode = 'ready';
+    releaseMode = 'published';
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: lang === 'en' ? 'Change PIN' : 'เปลี่ยน PIN' }).click();
     await page.getByText(lang === 'en' ? 'Set PIN · จอหน้าร้าน' : 'ตั้ง PIN · จอหน้าร้าน').waitFor();
     await page.waitForTimeout(400);
@@ -341,6 +400,20 @@ try {
     assert.equal(await page.getByText(lang === 'en' ? 'Order created at acceptance' : 'ออเดอร์ตอนรับคำขอ').count(), 0);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/trace-expired-${width}-${lang}.png`, fullPage: true });
     if (width === 390) {
+      twoBranches = true;
+      delayFirstBranch = true;
+      await page.goto(`${base}/admin/restaurant-floor`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await page.locator('label[class*="branchPicker"] .ant-select').click();
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await page.getByText(lang === 'en' ? 'Active screens: 0' : 'เครื่องที่เปิดใช้งาน: 0').waitFor();
+      await page.getByText(lang === 'en' ? 'No installer has been published for this branch.'
+        : 'ยังไม่มีไฟล์ติดตั้งสำหรับสาขานี้ กรุณาติดต่อผู้ดูแลการเผยแพร่ BMS').waitFor();
+      await page.waitForTimeout(1400);
+      assert.equal(await page.getByText('จอหน้าร้าน', { exact: true }).count(), 0, 'old branch device must not reappear');
+      assert.equal(await page.getByRole('button', { name: /Download BMS Kiosk|ดาวน์โหลด BMS Kiosk/ }).count(), 0);
+      twoBranches = false;
+      delayFirstBranch = false;
       invalidLocationFixture = true;
       await page.goto(`${base}/admin/restaurant-floor`, { waitUntil: 'domcontentloaded', timeout: 120000 });
       await page.getByText(lang === 'en' ? 'Branch ID is invalid. Refresh the branch list.'
