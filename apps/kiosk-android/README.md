@@ -1,5 +1,11 @@
 # BMS Android Kiosk (source pilot)
 
+Thai step-by-step [operator guide](../../docs/business/android-kiosk-operator-guide-th.md)
+covers branch/POS setup, one-time device credential, maintenance PIN, LAN printer,
+TAKEAWAY requests, cashier settlement, receipt/pickup queue, reports and recovery.
+IT deployment and rollback remain in the
+[install runbook](../../docs/business/android-kiosk-install-runbook-th.md).
+
 **Status, 1 Dec 2026:** Kotlin/Android source with a native restaurant customer UI
 that calls the existing public Kiosk API. The food/beverage retail customer route
 still uses the restricted WebView. This is a source pilot, not a proven Android →

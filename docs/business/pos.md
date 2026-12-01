@@ -8,6 +8,10 @@
 > back on submission. A changed quote requires another review; the quote is not
 > the final POS total, stock reservation or payment evidence.
 
+The current operator sequence from Android device/PIN/printer setup through
+restaurant POS settlement, receipt, pickup queue and reporting is in the
+[Thai Android Kiosk operator guide](android-kiosk-operator-guide-th.md).
+
 Order origin labels are separate from the payment surface: a restaurant check may include BMS
 Kiosk, table QR and POS-staff lines even though its order channel is `pos`. The POS check shows
 source evidence per line when available; settlement still uses the ordinary `recordPosSale()` and
