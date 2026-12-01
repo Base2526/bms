@@ -201,12 +201,28 @@ food/beverage retail ยังคงเป็น WebView. การทดสอ�
 ภาพหน้าสถานะ server ขัดข้องไทย/อังกฤษเก็บใน Android build output. ภาพนี้ใช้
 fixture ตอบ 503 เพื่อพิสูจน์ UI เมื่อผิดพลาด ไม่ได้พิสูจน์เมนูหรือคำขอจริง.
 
+หลังรวม PR งาน printer: Android maintenance เพิ่มการค้นหา DNS-SD/กรอก private
+IPv4 สำหรับ LAN ESC/POS, ตรวจ `DLE EOT` และพิมพ์ใบ **ทดสอบ** ภาษาไทย/QR;
+ยังไม่มีงานพิมพ์ใบเสร็จจริง. หน้าลูกค้า native แสดงสถานะคิวจาก POS/KDS
+เมื่อ private status ยืนยัน `PAID`; เลขคิวที่ยังไม่ออกต้องแจ้งพนักงาน.
+ข้อเสนอ self-checkout และ gate อยู่ใน [แบบระบบ](android-kiosk-self-checkout-design-th.md).
+ผลทดสอบ source printer บน branch เดิมวันที่ 30 พ.ย.: Android JVM 21/21,
+Web gate 4,062 ผ่าน/6 ข้าม และ browser fixture 8 ขนาดจอผ่าน; ตัวเลขนี้
+เป็นผลก่อนรวม native guest flow และไม่ใช่ผลทดสอบเครื่องพิมพ์จริง.
+หลังรวมทั้งสองงานวันที่ 1 ธ.ค. รัน Android JVM 32/32, lint, debug app และ
+Android test APK ผ่าน; `adb devices` ไม่พบเครื่องในรอบนี้ จึงยังไม่ใช่ผล
+instrumentation หรือเครื่องพิมพ์จริงของโค้ดที่รวมแล้ว.
+`cd apps/web && npm run gate` หลังรวมผ่าน pure 4,063/4,069 (6 ข้าม,
+0 ล้มเหลว), typecheck และ build; browser fixture ของร้านอาหารผ่าน 8 ขนาดจอ
+ทั้ง desktop/mobile ด้วย API จำลอง. ยังไม่ได้ตรวจเงินจริง/DB restore/เครื่องพิมพ์จริง.
+
 | ขั้นตอน | ผลที่ต้องเห็น | หลักฐานที่ยังต้องเก็บ |
 | --- | --- | --- |
 | รัน instrumentation test บน debug app เครื่องทดสอบ และตรวจ backup policy | Keystore roundtrip, tamper fail closed; manifest และ restore test ยืนยันว่า credential ไม่ถูกสำรอง/ย้ายเครื่อง | device/build, test report และ manifest/restore evidence ที่ไม่มี credential |
 | provision 2 จอ URL สาขาเดียว credential แยกกัน | bind แยก, revoke จอ A ไม่กระทบ B, rotate URL กระทบทั้งคู่ | server audit, redacted network trace |
 | DPC allowlist และ lock task บนรุ่นจริง | ลูกค้าออกด้วย Home/Back/gesture/notification/USB ไม่ได้; IT กู้ได้ | policy revision, คลิปบนเครื่องจริง |
 | ส่ง proposal → POS accept → KDS → payment/receipt | ขอบเขตธุรกิจอยู่ที่ Web/POS, ส่งซ้ำได้คำขอเดิม | restored DB/POS/KDS/receipt fixture |
+| ตั้งค่า LAN printer ด้วย PIN ดูแลจอ; ค้นหา/กรอก IP, ตรวจสถานะ, พิมพ์ใบทดสอบ | ต้องเห็นกระดาษจริง ภาษาไทยและ QR สแกนได้; กระดาษหมด/ฝาเปิด/timeout ไม่กลายเป็นผลสำเร็จ | รุ่น printer/firmware, ภาพถาด, scan result, network trace ที่ตัดข้อมูล |
 | network 429/503/TLS, revoke/PIN change, sleep/reboot/update | ไม่เปิด guest ผิดสถานะ, ไม่ล้าง cart ชั่วคราว, ไม่ submit ซ้ำ, signed update/recovery ได้ | คลิปและ HTTP trace ที่ตัด token/PIN |
 | kill process/reboot ระหว่างส่ง proposal ที่ผลตอบรับไม่แน่ชัด | startup review gate ปิด guest; พนักงานค้น POS, ยืนยันด้วยคนและผ่าน PIN ก่อนเริ่มคำขอใหม่; ไม่มี auto retry | ทดสอบบนจอจริง, idempotency key ที่ตัดข้อมูล, POS proposal audit; source gate มีแล้วแต่ Web page ยังเก็บ retry key ใน memory |
 

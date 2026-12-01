@@ -1049,6 +1049,10 @@ deployment profile. The operator contract and remaining release gates live in
   gate after pairing, cold start, guest disposal, process death or uncertain POST
   for both restaurant and food/beverage workflows. No shell has business rules or
   cashier authority. Source pilot is No-Go pending restored DB and field checks.
+  Android's maintenance-only LAN printer configuration may print a synthetic
+  test page after a fresh server PIN; it grants no sale-receipt job or POS
+  authority. A TCP connection alone is not printer readiness, and an unknown
+  print result is never automatically retried.
 
 ## Restaurant POS (dine-in)
 

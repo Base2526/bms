@@ -120,10 +120,19 @@ class RestaurantKioskApiTest {
         val id = "11111111-1111-4111-8111-111111111111"
         assertEquals("COUNTER_ONLY", api.status(url, id, "fixed-key-123").payment?.state)
         stub.reply = HttpReply(200, """{"status":"ACCEPTED","serviceMode":"TAKEAWAY",
-            "payment":{"state":"PAID","pickupNumber":"F-007"}}""")
+            "payment":{"state":"PAID","pickupNumber":"F-007","pickupStatus":"READY"}}""")
         val paid = api.status(url, id, "fixed-key-123")
         assertEquals("PAID", paid.payment?.state)
         assertEquals("F-007", paid.payment?.pickupNumber)
+        assertEquals("READY", paid.payment?.pickupStatus)
+        stub.reply = HttpReply(200, """{"status":"ACCEPTED",
+            "payment":{"state":"PAID","pickupNumber":"F-007","pickupStatus":"UNKNOWN"}}""")
+        try { api.status(url, id, "fixed-key-123"); fail("Unknown pickup state must not render") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
+        stub.reply = HttpReply(200, """{"status":"ACCEPTED",
+            "payment":{"state":"PAID","pickupStatus":42}}""")
+        try { api.status(url, id, "fixed-key-123"); fail("Malformed pickup state must not render") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
         stub.reply = HttpReply(200, """{"status":"ACCEPTED","payment":{"state":"UNKNOWN"}}""")
         try { api.status(url, id, "fixed-key-123"); fail("Unknown payment state must not render") }
         catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }

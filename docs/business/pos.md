@@ -1,5 +1,10 @@
 # Point of Sale (POS)
 
+> Android restaurant Kiosk QR self-checkout remains a [No-Go design](android-kiosk-self-checkout-design-th.md).
+> The Android printer setting prints a synthetic test page only. Cashier PIN and human
+> confirmation still govern restaurant Kiosk POS settlement; no automatic sale or receipt
+> printing has been enabled.
+
 Order origin labels are separate from the payment surface: a restaurant check may include BMS
 Kiosk, table QR and POS-staff lines even though its order channel is `pos`. The POS check shows
 source evidence per line when available; settlement still uses the ordinary `recordPosSale()` and

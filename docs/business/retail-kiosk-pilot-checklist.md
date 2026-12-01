@@ -18,10 +18,15 @@ customer use is approved by source completion.
   acknowledgement and a fresh server-verified maintenance PIN. Concurrent
   review attempts open one guest only. macOS/Linux and target kiosk hardware
   were not tested.
-- `apps/kiosk-android`: 19/19 JVM tests, `lintDebug`, `assembleDebug` and
+- `apps/kiosk-android`: 21/21 JVM tests, `lintDebug`, `assembleDebug` and
   `assembleDebugAndroidTest` passed. `adb devices` found no device; connected
   instrumentation, DPC/lock task and reboot/process-death tests on hardware
   were not run. A built test APK is not an executed device test.
+
+The combined Android source on 1 Dec 2026 passed 32/32 JVM tests, lint and
+debug build, including the maintenance-only LAN printer setup. The retail guest
+still uses the restricted WebView; the combined app and printer were not tested
+on a physical device.
 
 The gates below remain **Pending** despite these source results.
 

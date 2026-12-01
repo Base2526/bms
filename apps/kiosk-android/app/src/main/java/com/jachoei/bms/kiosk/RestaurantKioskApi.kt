@@ -12,6 +12,7 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val proposalStates = setOf("PENDING", "ACCEPTED", "REJECTED", "EXPIRED")
     private val paymentStates = setOf("NOT_AVAILABLE", "COUNTER_ONLY", "READY", "PAID", "UNAVAILABLE")
+    private val pickupStates = setOf("PREPARING", "READY", "COLLECTED", "CANCELLED")
     data class Size(val name: String, val available: Boolean)
     data class MenuItem(val sku: String, val name: String, val category: String?, val price: Double,
         val imageUrl: String?, val sellable: Boolean, val availability: String, val sizes: List<Size>)
@@ -23,7 +24,7 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
         val unitName: String, val price: Double, val modifiers: List<Modifier>)
     data class PaymentLine(val name: String, val quantity: Int, val amount: Double)
     data class Payment(val state: String, val amountDue: Double?, val methods: List<String>,
-        val pickupNumber: String?, val lines: List<PaymentLine>)
+        val pickupNumber: String?, val pickupStatus: String?, val lines: List<PaymentLine>)
     data class Submission(val id: String, val status: String, val rejectionReason: String?,
         val payment: Payment?)
 
@@ -113,10 +114,13 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
         val payment = pay?.let {
             val state = it.requiredText("state")
             if (state !in paymentStates) throw KioskApiError("INVALID_RESPONSE")
+            val pickupStatus = it.optionalText("pickupStatus")
+            if (it.has("pickupStatus") && !it.isNull("pickupStatus") && pickupStatus !in pickupStates)
+                throw KioskApiError("INVALID_RESPONSE")
             Payment(state, it.optionalAmount("amountDue"),
                 (it.optJSONArray("methods") ?: JSONArray()).let { methods ->
                     (0 until methods.length()).mapNotNull { i -> methods.optString(i).takeIf(String::isNotBlank) }
-                }, it.optionalText("pickupNumber"),
+                }, it.optionalText("pickupNumber"), pickupStatus,
                 if (lines == null) emptyList() else (0 until minOf(lines.length(), 50)).map { i ->
                     val line = lines.optJSONObject(i) ?: throw KioskApiError("INVALID_RESPONSE")
                     PaymentLine(line.requiredText("name"), line.optInt("quantity"), line.amount("amount"))

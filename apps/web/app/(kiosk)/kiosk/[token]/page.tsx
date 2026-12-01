@@ -23,6 +23,7 @@ function lineEstimate(line: CartLine) {
 type Submission = { submissionId: string; status: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
   rejectionReason?: string | null; payment?: { state: "NOT_AVAILABLE" | "COUNTER_ONLY" | "READY" | "PAID" | "UNAVAILABLE";
     amountDue?: number; methods?: string[]; pickupNumber?: string | null;
+    pickupStatus?: "PREPARING" | "READY" | "COLLECTED" | "CANCELLED" | null;
     lines?: Array<{ name: string; quantity: number; amount: number }> } };
 type AttractImage = { id: string; url: string };
 const THAI_KEYS = [
@@ -623,12 +624,15 @@ export default function RestaurantKioskPage() {
     {screen === "STATUS" && submission && <main className={`${styles.statusPage} ${submission.payment?.state === "READY" || submission.payment?.state === "PAID" ? styles.paymentStatusPage : ""}`}>
       <span className={styles.statusSymbol} aria-hidden="true">{submission.status === "ACCEPTED" ? "✓" : submission.status === "PENDING" ? "⌛" : "!"}</span>
       <h1>{submission.status === "PENDING" ? (th ? "ส่งคำขอแล้ว" : "Request sent")
+        : submission.status === "ACCEPTED" && submission.payment?.state === "PAID" ? (th ? "ชำระเงินสำเร็จ" : "Payment confirmed")
         : submission.status === "ACCEPTED" ? (th ? "ร้านรับรายการแล้ว" : "Order accepted")
         : submission.status === "REJECTED" ? (th ? "ร้านไม่สามารถรับรายการ" : "Request declined")
         : (th ? "คำขอหมดอายุ" : "Request expired")}</h1>
       <p>{th ? "รหัสคำขอ" : "Request code"}</p><strong className={styles.requestCode}>{submission.submissionId.slice(0, 8).toUpperCase()}</strong>
       <small className={styles.fullCode}>{th ? "รหัสเต็ม" : "Full request ID"}: {submission.submissionId}</small>
       <p className={styles.statusMessage}>{submission.status === "PENDING" ? (th ? "รอพนักงานตรวจ กรุณาแจ้งรหัสนี้ที่เคาน์เตอร์" : "Waiting for staff. Show this code at the counter.")
+        : submission.status === "ACCEPTED" && submission.payment?.state === "PAID" ? (th
+          ? "POS ยืนยันการชำระเงินแล้ว" : "The POS has confirmed payment.")
         : submission.status === "ACCEPTED" ? (th ? "พนักงานรับรายการแล้ว รอ POS ยืนยันยอดหรือชำระที่เคาน์เตอร์" : "Staff accepted the request. Wait for the POS-confirmed amount or pay at the counter.")
         : submission.status === "REJECTED" ? (submission.rejectionReason || (th ? "กรุณาติดต่อพนักงาน" : "Please ask staff for help."))
         : (th ? "กรุณาติดต่อพนักงานก่อนสั่งใหม่" : "Please ask staff before ordering again.")}</p>
@@ -662,10 +666,19 @@ export default function RestaurantKioskPage() {
       {submission.status === "ACCEPTED" && submission.payment?.state === "PAID" && <div className={styles.paymentSuccess} role="status">
         <b>{th ? "ชำระสำเร็จตามบิล POS" : "Payment confirmed by POS"}</b>
         {submission.payment.pickupNumber && <p>{th ? "เลขรับอาหาร" : "Pickup number"}: <strong>{submission.payment.pickupNumber}</strong></p>}
+        {submission.payment.pickupStatus === "PREPARING" && <p>{th ? "กำลังเตรียมอาหาร" : "Preparing your order"}</p>}
+        {submission.payment.pickupStatus === "READY" && <p>{th ? "พร้อมรับอาหารที่เคาน์เตอร์" : "Ready to collect at the counter"}</p>}
+        {submission.payment.pickupStatus === "COLLECTED" && <p>{th ? "รับอาหารแล้ว" : "Collected"}</p>}
+        {submission.payment.pickupStatus === "CANCELLED" && <p>{th ? "เลขคิวนี้ถูกยกเลิก กรุณาติดต่อพนักงาน" : "This pickup number was cancelled. Please ask staff."}</p>}
+        {mode === "TAKEAWAY" && !submission.payment.pickupNumber && <p>{th
+          ? "ยังไม่มีเลขรับอาหาร กรุณาแจ้งรหัสคำขอให้พนักงานตรวจ"
+          : "No pickup number is available yet. Ask staff to check the request code."}</p>}
       </div>}
       {statusError && <div className={styles.networkNotice} role="alert"><b>{th ? "ติดตามสถานะไม่ได้" : "Cannot check status"}</b>
         <p>{th ? "กรุณาแจ้งรหัสคำขอให้พนักงานตรวจใน POS" : "Ask staff to check this request code in the POS."}</p></div>}
-      <p className={styles.statusHint}>{mode === "TAKEAWAY"
+      <p className={styles.statusHint}>{mode === "TAKEAWAY" && submission.payment?.state === "PAID" && submission.payment.pickupNumber
+        ? (th ? "กรุณารอเรียกเลขรับอาหารที่เคาน์เตอร์" : "Please wait for your pickup number to be called at the counter.")
+        : mode === "TAKEAWAY"
         ? (th ? "รหัสคำขอนี้ไม่ใช่เลขรับอาหาร เลขรับอาหารอาจออกหลังชำระเงินที่ POS" : "This request code is not a pickup number. A pickup number may be issued after POS payment.")
         : (th ? "พนักงานจะยืนยันโต๊ะและผูกคำขอกับบิลของคุณ" : "Staff will confirm your table and link this request to your bill.")}</p>
       <button type="button" className={styles.primary} onClick={reset}>{th ? "เสร็จสิ้น / เริ่มลูกค้าคนถัดไป" : "Done / next customer"}</button>

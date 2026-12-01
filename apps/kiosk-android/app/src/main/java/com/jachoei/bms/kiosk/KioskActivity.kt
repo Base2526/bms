@@ -63,6 +63,9 @@ class KioskActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val api = KioskDeviceApi(HttpsKioskTransport())
+    private val printerStore by lazy { KioskPrinterConfigStore(this) }
+    private val printerDiscovery by lazy { KioskPrinterDiscovery(this) }
+    private val lanPrinter = KioskLanPrinter()
     private val allowedOrigins = KioskUrlPolicy.originsForBuild(if (BuildConfig.DEBUG) BuildConfig.DEBUG_ORIGIN else "")
     private lateinit var store: SecureConfigStore
     private lateinit var root: FrameLayout
@@ -118,6 +121,7 @@ class KioskActivity : ComponentActivity() {
 
     override fun onPause() {
         foreground = false
+        printerDiscovery.stop()
         if (lockMaintenanceOnPause(session.screen, maintenanceDeadline, guestPresent())) {
             if (config == null && session.screen == Screen.SETUP) {
                 // First pairing has no saved device or guest request to recover.
@@ -136,6 +140,7 @@ class KioskActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        printerDiscovery.stop()
         destroyGuest()
         worker.shutdownNow()
         super.onDestroy()
@@ -426,17 +431,19 @@ class KioskActivity : ComponentActivity() {
                     verifySaved(true); return@button
                 }
                 try {
+                    if (config != proposal) printerStore.clear() // A new pairing must not retain another branch's printer.
                     store.write(proposal)
                     config = proposal
                     maintenanceDeadline = 0L
                     showReview()
-                } catch (_: KioskConfigError) { showRecovery("STORAGE") }
+                } catch (_: Exception) { showRecovery("STORAGE") }
             })
             column.addView(button("ยกเลิก", secondary = true) { showSetup(fromMaintenance = fromMaintenance) })
         }
     }
 
     private fun verifySaved(freshGuest: Boolean, coverWhileChecking: Boolean = true) {
+        printerDiscovery.stop()
         if (freshGuest && guestPresent()) destroyGuest()
         if (reviewGate.required) { showReview(); return }
         if (freshGuest) maintenanceDeadline = 0L
@@ -807,7 +814,7 @@ class KioskActivity : ComponentActivity() {
                 runTask(ticket, Screen.VERIFYING, { api.verifyPin(parsed, saved.credential, value) },
                     { version ->
                         if (version != saved.pinVersion) showRecovery("PIN_CHANGED")
-                        else showMaintenance()
+                        else showMaintenance(fromVerifiedPin = true)
                     }, { code ->
                         if (code == "REVOKED") showRecovery(code)
                         else showPin(code)
@@ -817,8 +824,13 @@ class KioskActivity : ComponentActivity() {
         }
     }
 
-    private fun showMaintenance() {
-        maintenanceDeadline = SystemClock.elapsedRealtime() + 120_000
+    private fun showMaintenance(fromVerifiedPin: Boolean = false) {
+        if (!fromVerifiedPin && (!foreground || SystemClock.elapsedRealtime() >= maintenanceDeadline)) {
+            verifySaved(true)
+            return
+        }
+        printerDiscovery.stop()
+        if (fromVerifiedPin) maintenanceDeadline = SystemClock.elapsedRealtime() + 120_000
         session.move(Screen.MAINTENANCE)
         val saved = config ?: run { showRecovery("STORAGE"); return }
         panel("ดูแลจอ", "สิทธิ์ตั้งค่าเครื่องหมดใน 2 นาที และต้องยืนยัน PIN ใหม่เมื่อหมดเวลา") { column ->
@@ -828,12 +840,108 @@ class KioskActivity : ComponentActivity() {
                 if (SystemClock.elapsedRealtime() > maintenanceDeadline) verifySaved(true)
                 else showSetup(fromMaintenance = true)
             })
+            column.addView(button("ตั้งค่าเครื่องพิมพ์ใบเสร็จ") { showPrinterSettings() })
         }
         handler.postDelayed({
-            if (maintenanceDeadline > 0L && session.screen in setOf(Screen.MAINTENANCE, Screen.SETUP, Screen.VERIFYING) &&
+            if (maintenanceDeadline > 0L && session.screen in setOf(Screen.MAINTENANCE, Screen.PRINTER, Screen.SETUP, Screen.VERIFYING) &&
                 SystemClock.elapsedRealtime() >= maintenanceDeadline)
                 verifySaved(true)
-        }, 120_000)
+        }, (maintenanceDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+    }
+
+    private fun showPrinterSettings() {
+        if (!foreground || SystemClock.elapsedRealtime() >= maintenanceDeadline) { verifySaved(true); return }
+        printerDiscovery.stop()
+        val ticket = session.move(Screen.PRINTER)
+        val saved = printerStore.read()
+        panel("ตั้งค่าเครื่องพิมพ์", "เฉพาะ LAN ESC/POS ที่ตอบสถานะ DLE EOT; เครื่องพิมพ์ USB/Bluetooth ต้องรอรุ่นเป้าหมาย") { column ->
+            val status = label(if (saved == null) "ยังไม่ตั้งค่า" else "บันทึก ${saved.host}:${saved.port} · ${saved.paperWidth} มม. (ยังไม่ได้ตรวจสถานะ)", 16f)
+            val host = field("IPv4 เครื่องพิมพ์ในเครือข่ายภายใน").apply { setText(saved?.host ?: "") }
+            val port = field("พอร์ต TCP (ปกติ 9100)").apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText((saved?.port ?: 9100).toString())
+            }
+            var width = saved?.paperWidth ?: 80
+            val widthLabel = label("กระดาษ $width มม.", 16f)
+            column.addView(status)
+            column.addView(host)
+            column.addView(port)
+            column.addView(widthLabel)
+            column.addView(button("กระดาษ 58 มม.") { width = 58; widthLabel.text = "กระดาษ 58 มม." })
+            column.addView(button("กระดาษ 80 มม.") { width = 80; widthLabel.text = "กระดาษ 80 มม." })
+            val foundList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val foundAddresses = mutableSetOf<String>()
+            column.addView(button("ค้นหาเครื่องพิมพ์ LAN") {
+                if (!foreground || !session.isCurrent(ticket, Screen.PRINTER)) return@button
+                foundList.removeAllViews(); foundAddresses.clear()
+                status.text = "กำลังค้นหาเครื่องที่ประกาศ raw TCP บน LAN; หากไม่พบให้กรอก IP เอง"
+                printerDiscovery.start({ name, found -> runOnUiThread {
+                    if (foreground && session.isCurrent(ticket, Screen.PRINTER)) {
+                        val address = "${found.host}:${found.port}"
+                        if (foundAddresses.add(address)) {
+                            foundList.addView(button("เลือก $name · $address") {
+                                host.setText(found.host)
+                                port.setText(found.port.toString())
+                                status.text = "พบ $name ($address) · กดตรวจการเชื่อมต่อก่อนบันทึก"
+                            })
+                        }
+                        status.text = "พบเครื่องพิมพ์ ${foundAddresses.size} เครื่อง · เลือกเครื่องที่ต้องการ"
+                    }
+                } }, { runOnUiThread {
+                    if (session.isCurrent(ticket, Screen.PRINTER)) status.text = "ค้นหาไม่สำเร็จ; กรอก IPv4 เองได้"
+                } })
+                handler.postDelayed({ if (session.isCurrent(ticket, Screen.PRINTER)) {
+                    printerDiscovery.stop()
+                    status.text = if (foundAddresses.isEmpty()) "ไม่พบเครื่องที่ประกาศ raw TCP · กรอก IPv4 เองได้"
+                        else "พบเครื่องพิมพ์ ${foundAddresses.size} เครื่อง · เลือกเครื่องที่ต้องการ"
+                } }, 10_000)
+            })
+            column.addView(foundList)
+            column.addView(button("ตรวจการเชื่อมต่อและบันทึก") {
+                if (!foreground || !session.isCurrent(ticket, Screen.PRINTER)) return@button
+                val proposal = KioskPrinterConfig.parse(host.text.toString(), port.text.toString(), width)
+                if (proposal == null) { status.text = "กรุณากรอก IPv4 ภายใน, พอร์ต 1024–65535 และกระดาษ 58/80 มม."; return@button }
+                status.text = "กำลังตรวจสถานะเครื่องพิมพ์…"
+                worker.execute {
+                    val result = try { lanPrinter.check(proposal); null }
+                    catch (error: KioskPrinterException) { error.message ?: "เชื่อมต่อไม่ได้" }
+                    catch (_: Exception) { "เชื่อมต่อไม่ได้" }
+                    runOnUiThread {
+                        if (!isDestroyed && foreground && session.isCurrent(ticket, Screen.PRINTER)) {
+                            if (result == null) {
+                                try { printerStore.write(proposal); status.text = "พร้อม · บันทึกเครื่องพิมพ์แล้ว" }
+                                catch (_: Exception) { status.text = "เครื่องพิมพ์พร้อม แต่บันทึกการตั้งค่าไม่ได้" }
+                            } else status.text = result
+                        }
+                    }
+                }
+            })
+            column.addView(button("พิมพ์ใบทดสอบ") {
+                if (!foreground || !session.isCurrent(ticket, Screen.PRINTER)) return@button
+                val current = printerStore.read()
+                if (current == null) { status.text = "ตรวจและบันทึกเครื่องพิมพ์ก่อน"; return@button }
+                if (KioskPrinterConfig.parse(host.text.toString(), port.text.toString(), width) != current) {
+                    status.text = "ข้อมูลบนจอเปลี่ยนแล้ว กรุณาตรวจและบันทึกก่อนพิมพ์ทดสอบ"
+                    return@button
+                }
+                status.text = "กำลังส่งใบทดสอบ…"
+                worker.execute {
+                    val result = try { lanPrinter.printTest(current); "ส่งข้อมูลแล้ว กรุณาตรวจกระดาษที่เครื่องพิมพ์" }
+                    catch (error: KioskPrinterException) { error.message ?: "ไม่ทราบผลพิมพ์" }
+                    catch (_: Exception) { "ไม่ทราบผลพิมพ์ กรุณาตรวจกระดาษก่อนพิมพ์ซ้ำ" }
+                    runOnUiThread { if (!isDestroyed && foreground && session.isCurrent(ticket, Screen.PRINTER)) status.text = result }
+                }
+            })
+            column.addView(button("ลบการตั้งค่าเครื่องพิมพ์") {
+                if (!foreground || !session.isCurrent(ticket, Screen.PRINTER)) return@button
+                try {
+                    printerStore.clear()
+                    host.setText(""); port.setText("9100")
+                    status.text = "ยังไม่ตั้งค่า"
+                } catch (_: Exception) { status.text = "ลบการตั้งค่าไม่ได้ กรุณาแจ้งผู้ดูแล" }
+            })
+            column.addView(button("กลับหน้าดูแลจอ") { if (session.isCurrent(ticket, Screen.PRINTER)) showMaintenance() })
+        }
     }
 
     private fun showRecovery(code: String, operatorView: Boolean = false) {
