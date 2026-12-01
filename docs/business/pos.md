@@ -2940,6 +2940,11 @@ exclude old return rows without `pack_qty`. Payment, refunds, discounts and VAT 
 allocated to Kiosk lines, so Kiosk net sales, refund amount and source-specific tax remain unknown.
 The public estimated menu price must not be described as before VAT: POS prices are configured
 inclusive, and the POS alone finalizes the bill and tax breakdown.
+New assisted Kiosk proposals after migration `10.156` reject reuse of the same
+idempotency key for a different normalized basket, service mode, branch or
+submitted catalog quote. Existing proposal rows compare their frozen basket.
+This does not make a quote a POS payable total or reserve stock; the separate
+QR branch preference remains default-off with no settlement path.
 
 Before closing a shift, check the server pending count and resolve or hand over pending request
 codes. Closing the last POS shift temporarily pauses new kiosk requests; it does not disable the

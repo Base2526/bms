@@ -17,6 +17,7 @@ test("kiosk migrations reapply and bms_app enforces token/tenant RLS, branch FK 
   const hardening = await migration("10.145__bms_restaurant_kiosk_rls_scope.sql");
   const acceptedOrder = await migration("10.148__bms_restaurant_kiosk_accepted_order.sql");
   const lineTrace = await migration("10.149__bms_restaurant_kiosk_item_trace.sql");
+  const replayAndQrGate = await migration("10.156__bms_restaurant_kiosk_request_fingerprint_and_qr_gate.sql");
   const uuid = async (sql: string, args: unknown[] = []) =>
     (await client.query<{ id: string }>(sql, args)).rows[0].id;
   const reject = async (sql: string, args: unknown[], state: string) => {
@@ -36,6 +37,8 @@ test("kiosk migrations reapply and bms_app enforces token/tenant RLS, branch FK 
     await client.query(acceptedOrder);
     await client.query(lineTrace);
     await client.query(lineTrace);
+    await client.query(replayAndQrGate);
+    await client.query(replayAndQrGate);
     const acceptedColumn = await client.query(
       `SELECT 1 FROM information_schema.columns
         WHERE table_name='bms_restaurant_kiosk_submissions' AND column_name='accepted_order_id'`);
@@ -68,6 +71,9 @@ test("kiosk migrations reapply and bms_app enforces token/tenant RLS, branch FK 
     const branch = await uuid(
       "INSERT INTO bms_locations (tenant_id, code, name, branch_code) VALUES ($1,'MAIN',$2,'00000') RETURNING id",
       [tenant, tag]);
+    const qrDefault = await client.query<{ restaurant_kiosk_qr_enabled: boolean }>(
+      "SELECT restaurant_kiosk_qr_enabled FROM bms_locations WHERE id=$1", [branch]);
+    assert.equal(qrDefault.rows[0].restaurant_kiosk_qr_enabled, false);
     const branch2 = await uuid(
       "INSERT INTO bms_locations (tenant_id, code, name, branch_code, is_head_office) VALUES ($1,'B2',$2,'00002',FALSE) RETURNING id",
       [tenant, `${tag}-branch2`]);
@@ -94,6 +100,12 @@ test("kiosk migrations reapply and bms_app enforces token/tenant RLS, branch FK 
          (tenant_id, location_id, kiosk_id, service_mode, idempotency_key, items)
        VALUES ($1,$2,$3,'TAKEAWAY','test-key-123','[{"sku":"FAKE","packQty":1}]'::jsonb) RETURNING id`,
       [tenant, branch, kiosk]);
+    await client.query(
+      "UPDATE bms_restaurant_kiosk_submissions SET request_fingerprint=$2 WHERE id=$1",
+      [submission, "a".repeat(64)]);
+    await reject(
+      "UPDATE bms_restaurant_kiosk_submissions SET request_fingerprint=$2 WHERE id=$1",
+      [submission, "wrong"], "23514");
     await reject(
       `UPDATE bms_restaurant_kiosk_submissions
           SET status='ACCEPTED', check_id=$4, reviewed_by=$5, reviewed_at=now()
@@ -129,6 +141,14 @@ test("kiosk migrations reapply and bms_app enforces token/tenant RLS, branch FK 
     assert.equal(await count("bms_restaurant_kiosk_submissions"), 0);
     await client.query("SELECT set_config('bms.tenant_id', $1, true)", [tenant]);
     assert.equal((await client.query("SELECT id, accepted_order_id FROM bms_restaurant_kiosk_submissions WHERE id = $1", [submission])).rowCount, 1);
+    const newFields = await client.query<{ request_fingerprint: string;
+      restaurant_kiosk_qr_enabled: boolean }>(
+      `SELECT s.request_fingerprint, l.restaurant_kiosk_qr_enabled
+         FROM bms_restaurant_kiosk_submissions s
+         JOIN bms_locations l ON l.tenant_id=s.tenant_id AND l.id=s.location_id
+        WHERE s.id=$1`, [submission]);
+    assert.deepEqual(newFields.rows[0], { request_fingerprint: "a".repeat(64),
+      restaurant_kiosk_qr_enabled: false });
     assert.equal(await count("bms_restaurant_kiosks"), 1);
   } finally {
     await client.query("ROLLBACK");

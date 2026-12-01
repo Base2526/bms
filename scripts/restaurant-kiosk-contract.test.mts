@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { kioskQuoteChanged, kioskReviewFingerprint, normalizeKioskRequestCode } from "../apps/web/lib/bms/restaurantKioskReview.ts";
+import { kioskQuoteChanged, kioskReviewFingerprint, kioskSubmissionFingerprint,
+  kioskSubmissionReplayMatches, normalizeKioskRequestCode } from "../apps/web/lib/bms/restaurantKioskReview.ts";
 import { KIOSK_BODY_MAX_BYTES, readRestaurantKioskJson } from "../apps/web/lib/bms/restaurantKioskRequestBody.ts";
 import { restaurantMenuStartingPrice } from "../apps/web/lib/bms/restaurantMenuStartingPrice.ts";
 import { checkRestaurantKioskRateLimit } from "../apps/web/lib/bms/restaurantKioskEdge.ts";
@@ -18,6 +19,44 @@ test("review quote fingerprints change with priced lines, branch and service mod
   assert.notEqual(base, kioskReviewFingerprint("branch-2", "TAKEAWAY", "priced-lines-1"));
   assert.notEqual(base, kioskReviewFingerprint("branch-1", "DINE_IN", "priced-lines-1"));
   assert.notEqual(base, kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-2"));
+});
+
+test("assisted proposal replay binds the key to branch, mode, items and quote version", async () => {
+  const items = [{ sku: "RICE", size: null, packCode: null, packQty: 1,
+    modifierCodes: ["EGG"], kitchenNote: null }];
+  const request = { locationId: "branch-1", serviceMode: "TAKEAWAY" as const,
+    items, quoteFingerprint: "catalog-quote-v1" };
+  const fingerprint = kioskSubmissionFingerprint(request);
+  assert.match(fingerprint, /^[0-9a-f]{64}$/);
+  assert.equal(kioskSubmissionFingerprint(request), fingerprint);
+  for (const changed of [
+    { ...request, locationId: "branch-2" },
+    { ...request, serviceMode: "DINE_IN" as const },
+    { ...request, quoteFingerprint: "catalog-quote-v2" },
+    { ...request, items: [{ ...items[0], packQty: 2 }] },
+    { ...request, items: [{ ...items[0], modifierCodes: ["CHEESE"] }] },
+  ]) assert.notEqual(kioskSubmissionFingerprint(changed), fingerprint);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items: [] }), true);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: "0".repeat(64),
+    serviceMode: "TAKEAWAY", items }), false);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: null,
+    serviceMode: "TAKEAWAY", items: items.map((item) => ({ ...item, submittedQuote: {} })) }), true);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: null,
+    serviceMode: "DINE_IN", items }), false);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: null,
+    serviceMode: "TAKEAWAY", items: [{ ...items[0], packQty: 2 }] }), false);
+  const migration = code(await read("db/migrations/10.156__bms_restaurant_kiosk_request_fingerprint_and_qr_gate.sql"));
+  const service = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS request_fingerprint TEXT/);
+  assert.match(migration, /restaurant_kiosk_qr_enabled BOOLEAN NOT NULL DEFAULT FALSE/);
+  assert.match(service, /ON CONFLICT \(tenant_id, kiosk_id, idempotency_key\) DO NOTHING/);
+  assert.equal((service.match(/kioskSubmissionReplayMatches\(/g) ?? []).length, 2);
 });
 
 test("kiosk schema is branch-bound, tenant-isolated and idempotent", async () => {

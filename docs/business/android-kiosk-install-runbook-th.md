@@ -1,5 +1,10 @@
 # Runbook ติดตั้งและกู้คืน BMS Android Kiosk
 
+สถานะ QR self-checkout: migration `10.156` เพิ่มเพียงการผูก assisted
+idempotency key กับรายการและค่า QR สาขาที่ปิดไว้ ไม่มีขั้นตอนเปิด QR ให้
+ลูกค้าใช้จริง ยังไม่มี provider/sandbox, ฐาน restore ที่ทิ้งได้ หรือรุ่น
+Android/printer สำหรับตรวจรับ จึงต้องใช้ flow พนักงานรับเงินใน POS ตามคู่มือ
+
 ขั้นตอนปฏิบัติงานของผู้จัดการและพนักงาน ตั้งแต่ลงทะเบียนเครื่อง/ตั้ง PIN
 จนถึงรับคำขอ POS ใบเสร็จ เลขคิว และรายงาน อยู่ใน
 [คู่มือ Android Restaurant Kiosk](android-kiosk-operator-guide-th.md).

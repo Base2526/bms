@@ -3,6 +3,9 @@
 Thai step-by-step [operator guide](../../docs/business/android-kiosk-operator-guide-th.md)
 covers branch/POS setup, one-time device credential, maintenance PIN, LAN printer,
 TAKEAWAY requests, cashier settlement, receipt/pickup queue, reports and recovery.
+Backend migration `10.156` rejects a repeated assisted request key with changed
+items or quote fingerprint and adds a default-off QR branch preference. It does
+not add a QR payment screen, receipt print job or Android printer command.
 IT deployment and rollback remain in the
 [install runbook](../../docs/business/android-kiosk-install-runbook-th.md).
 

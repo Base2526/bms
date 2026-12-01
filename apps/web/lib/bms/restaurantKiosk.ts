@@ -2,7 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { listRestaurantMenu, quoteRestaurantKioskItems } from "./restaurantPos";
-import { kioskQuoteChanged, kioskReviewFingerprint, normalizeKioskRequestCode } from "./restaurantKioskReview";
+import {
+  kioskQuoteChanged, kioskReviewFingerprint, kioskSubmissionFingerprint,
+  kioskSubmissionReplayMatches, normalizeKioskRequestCode,
+} from "./restaurantKioskReview";
 import { kioskTenantRead } from "./restaurantKioskTenantRead";
 import { normalizeSubmissionItems, type RestaurantQrItemInput } from "./restaurantQrOrdering";
 import { RestaurantCheckError } from "./restaurantPosErrors";
@@ -240,6 +243,12 @@ export async function submitRestaurantKioskOrder(input: {
   if (idempotencyKey.length < 8 || idempotencyKey.length > 120) {
     throw new RestaurantCheckError("รหัสป้องกันการส่งซ้ำไม่ถูกต้อง");
   }
+  const items = normalizeSubmissionItems(input.items);
+  if (items.length > 20) throw new RestaurantCheckError("หนึ่งครั้งสั่งได้ไม่เกิน 20 รายการ");
+  const requestFingerprint = kioskSubmissionFingerprint({
+    locationId: kiosk.locationId, serviceMode: input.serviceMode,
+    items, quoteFingerprint: input.expectedQuoteFingerprint,
+  });
   // A native screen can identify its physical device without giving that credential
   // to the guest WebView. Public/browser proposals remain deliberately unattributed.
   const deviceHash = input.deviceCredential === undefined ? null :
@@ -256,15 +265,21 @@ export async function submitRestaurantKioskOrder(input: {
   }
   const deviceId = device?.rows[0]?.id ?? null;
   const replay = await kioskTenantRead(kiosk.tenantId, (client) => client.query<{
-    id: string; status: string; device_id: string | null;
+    id: string; status: string; device_id: string | null; request_fingerprint: string | null;
+    service_mode: string; items: unknown;
   }>(
-    `SELECT id, device_id, CASE WHEN status = 'PENDING' AND submitted_at <= now() - interval '30 minutes'
+    `SELECT id, device_id, request_fingerprint, service_mode, items,
+            CASE WHEN status = 'PENDING' AND submitted_at <= now() - interval '30 minutes'
                      THEN 'EXPIRED' ELSE status END AS status
        FROM bms_restaurant_kiosk_submissions
       WHERE tenant_id = $1 AND kiosk_id = $2 AND idempotency_key = $3`,
     [kiosk.tenantId, kiosk.id, idempotencyKey]
   ));
   if (replay.rowCount) {
+    if (!kioskSubmissionReplayMatches({ requestFingerprint, serviceMode: input.serviceMode, items }, {
+      requestFingerprint: replay.rows[0].request_fingerprint,
+      serviceMode: replay.rows[0].service_mode, items: replay.rows[0].items,
+    })) throw new RestaurantCheckError("รหัสคำขอนี้ใช้กับรายการอื่น กรุณาแจ้งพนักงาน");
     if (replay.rows[0].device_id && replay.rows[0].device_id !== deviceId) {
       throw new RestaurantCheckError("คำขอนี้ผูกกับเครื่องอื่น กรุณาแจ้งพนักงาน");
     }
@@ -272,8 +287,6 @@ export async function submitRestaurantKioskOrder(input: {
     logProposalOutcome(result);
     return result;
   }
-  const items = normalizeSubmissionItems(input.items);
-  if (items.length > 20) throw new RestaurantCheckError("หนึ่งครั้งสั่งได้ไม่เกิน 20 รายการ");
   // This price evidence comes from the server, never from the shared browser.
   const submittedQuote = await quoteRestaurantKioskItems(kiosk.tenantId, kiosk.locationId, items);
   if (input.expectedQuoteFingerprint && input.expectedQuoteFingerprint !==
@@ -313,22 +326,33 @@ export async function submitRestaurantKioskOrder(input: {
     if (Number(pending.rows[0]?.n ?? 0) >= 100) {
       throw new RestaurantCheckError("มีคำขอรอตรวจมากเกินไป กรุณาติดต่อพนักงาน");
     }
-    const created = await client.query<{ id: string; status: string; device_id: string | null }>(
+    const created = await client.query<{
+      id: string; status: string; device_id: string | null;
+      request_fingerprint: string | null; service_mode: string; items: unknown;
+    }>(
       `INSERT INTO bms_restaurant_kiosk_submissions
-         (tenant_id, location_id, kiosk_id, service_mode, idempotency_key, items, device_id)
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
+         (tenant_id, location_id, kiosk_id, service_mode, idempotency_key, items, device_id, request_fingerprint)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8)
        ON CONFLICT (tenant_id, kiosk_id, idempotency_key) DO NOTHING
-       RETURNING id, status, device_id`,
-      [kiosk.tenantId, kiosk.locationId, kiosk.id, input.serviceMode, idempotencyKey, JSON.stringify(quotedItems), deviceId]
+       RETURNING id, status, device_id, request_fingerprint, service_mode, items`,
+      [kiosk.tenantId, kiosk.locationId, kiosk.id, input.serviceMode, idempotencyKey,
+        JSON.stringify(quotedItems), deviceId, requestFingerprint]
     );
-    const row = created.rows[0] ?? (await client.query<{ id: string; status: string; device_id: string | null }>(
-      `SELECT id, device_id, CASE WHEN status = 'PENDING' AND submitted_at <= now() - interval '30 minutes'
+    const row = created.rows[0] ?? (await client.query<{
+      id: string; status: string; device_id: string | null;
+      request_fingerprint: string | null; service_mode: string; items: unknown;
+    }>(
+      `SELECT id, device_id, request_fingerprint, service_mode, items,
+              CASE WHEN status = 'PENDING' AND submitted_at <= now() - interval '30 minutes'
                        THEN 'EXPIRED' ELSE status END AS status
          FROM bms_restaurant_kiosk_submissions
         WHERE tenant_id = $1 AND kiosk_id = $2 AND idempotency_key = $3`,
       [kiosk.tenantId, kiosk.id, idempotencyKey]
     )).rows[0];
     if (!row) throw new RestaurantCheckError("ส่งคำขอไม่สำเร็จ กรุณาลองใหม่");
+    if (!kioskSubmissionReplayMatches({ requestFingerprint, serviceMode: input.serviceMode, items }, {
+      requestFingerprint: row.request_fingerprint, serviceMode: row.service_mode, items: row.items,
+    })) throw new RestaurantCheckError("รหัสคำขอนี้ใช้กับรายการอื่น กรุณาแจ้งพนักงาน");
     if (row.device_id && row.device_id !== deviceId) {
       throw new RestaurantCheckError("คำขอนี้ผูกกับเครื่องอื่น กรุณาแจ้งพนักงาน");
     }

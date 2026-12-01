@@ -1246,6 +1246,16 @@ own dine-in service. Operator detail:
   used to create a QR, receipt, payment status or pickup number. No merchant
   provider, target hardware or auto-settlement policy approval exists for this pilot;
   a cashier still settles with their own POS PIN.
+  Migration `10.156` binds each *new assisted proposal* idempotency key to a
+  SHA-256 fingerprint of its normalized items, branch, mode and submitted quote
+  fingerprint. Both the early replay and the insert-conflict path reject a
+  different payload; legacy rows without a fingerprint compare frozen items.
+  This is proposal identity, not payment evidence. The same migration adds a
+  separate branch QR preference defaulting to false. No writer or payment
+  adapter enables it yet, so assisted ordering remains the only runtime flow.
+  `restaurantKioskSelfCheckoutPolicy` is a pure future-flow guard for exact
+  provider-attempt binding, late/duplicate review and uncertain print retry.
+  It does not authenticate a webhook, persist evidence or grant payment authority.
   A standalone Desktop Kiosk (`10.146`) has a separate branch-bound device
   credential and maintenance PIN. Neither is a cashier PIN or POS device token.
   `10.150` allows multiple active devices in one branch, each with its own
