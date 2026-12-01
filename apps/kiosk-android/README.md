@@ -204,10 +204,14 @@ The customer UI distinguishes loading, empty menu, READY, PAUSED, network/DNS,
 TLS, timeout, rate limit, server failure, unavailable URL, rejected/expired
 proposal and uncertain submission. It offers retry or staff guidance without
 showing a raw URL, token, credential, PIN or server code. Refreshing readiness
-does not erase a cart; ordinary 120-second idle reset clears only a cart that
-has no frozen proposal. A frozen proposal survives process death in an
-encrypted, no-backup file and must be resolved with the same key after the
-staff review/PIN gate. Release still requires managed lock task. This native
+does not erase a cart. After 120 seconds idle, an unsent cart is cleared;
+a submitted or uncertain request instead shows a privacy screen with no code,
+payment or queue. Staff must check the branch POS, pass the device maintenance
+PIN, and use **Check POS and start next customer** to clear the saved attempt.
+The server request is not cancelled. A frozen proposal survives process death
+in an encrypted, no-backup file until staff clears it; returning to the guest
+screen after the PIN gate restores the same attempt. Release still requires
+managed lock task. This native
 flow has not yet been exercised against an isolated/restorable DB tenant or
 physical Android screen, so POS acceptance, check/order creation and payment
 remain unverified for this APK.
@@ -315,6 +319,13 @@ Thai and English views under `app/build/test-screenshots/`; it uses a synthetic
 only on that isolated emulator. The real Android → server → POS → check/order
 flow and its payment states remain untested because there is no confirmed
 isolated, restorable restaurant fixture tenant and no target Android hardware.
+The latest idle-privacy change passed `:app:testDebugUnitTest :app:lintDebug`
+(34/34 JVM tests) and compiled `:app:assembleDebugAndroidTest`. The new
+instrumentation checks that a synthetic paid queue disappears from the screen
+after idle while its encrypted attempt remains. It has **not run**: `adb devices`
+returned no attached device. The Web gate passed 4,070/4,076 pure tests (6
+skipped), typecheck and build; `/admin/manual` browser fixture passed Thai/English
+at 1440/390 px. These checks do not establish real payment or paper output.
 The instrumentation tests check Keystore roundtrip, tamper rejection,
 interrupted atomic-write recovery, that a saved config cold start shows
 the review and PIN on one screen without creating a WebView, and that the device credential

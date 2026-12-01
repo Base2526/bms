@@ -1260,6 +1260,10 @@ own dine-in service. Operator detail:
   trace remains available through staff branch scope. Manager trace may label
   a line PAID only with a non-voided completed POS order and a confirmed payment;
   a review result must not display a pickup status as current.
+  Native Android masks a submitted or uncertain request after 120 seconds idle
+  without dropping its encrypted attempt. A staff member must review branch POS
+  and pass the maintenance PIN before clearing the device attempt for the next
+  customer; clearing the device does not cancel or settle the server request.
   `restaurantKioskSelfCheckoutPolicy` is a pure future-flow guard for exact
   provider-attempt binding, late/duplicate review and uncertain print retry.
   It does not authenticate a webhook, persist evidence or grant payment authority.
