@@ -1,5 +1,9 @@
 # Payments
 
+> Android restaurant Kiosk QR self-checkout remains a [No-Go design](android-kiosk-self-checkout-design-th.md).
+> The maintenance-only LAN printer test and POS-backed queue-status display do not create a
+> bill-bound provider payment attempt. The current Kiosk still requires cashier settlement.
+
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Tools: [../ai/tools.md](../ai/tools.md) · Data: `bms_payments` ([../architecture/database.md](../architecture/database.md))
 
 An order cannot move to `PAID` without payment verification, and **only the backend confirms

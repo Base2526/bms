@@ -640,7 +640,8 @@ class RestaurantKioskGuest(
         }
         val title = when (current.status) {
             "PENDING" -> t("ส่งคำขอแล้ว · รอพนักงานตรวจ", "Request sent · waiting for staff")
-            "ACCEPTED" -> t("ร้านรับรายการแล้ว", "Staff accepted the request")
+            "ACCEPTED" -> if (current.payment?.state == "PAID" && statusError == null)
+                t("ชำระเงินสำเร็จ", "Payment confirmed") else t("ร้านรับรายการแล้ว", "Staff accepted the request")
             "REJECTED" -> t("ร้านไม่สามารถรับรายการ", "Request declined")
             "EXPIRED" -> t("คำขอหมดอายุ", "Request expired")
             else -> t("กำลังตรวจสถานะ", "Checking status")
@@ -649,7 +650,9 @@ class RestaurantKioskGuest(
         add(parent, text(t("รหัสคำขอ: ", "Request code: ") + current.id.take(8).uppercase(), 20f, true))
         add(parent, text(when (current.status) {
             "PENDING" -> t("คำขอยังไม่ใช่ออเดอร์ พนักงานจะตรวจรายการก่อน", "This is not an order yet. Staff will review it.")
-            "ACCEPTED" -> t("พนักงานรับรายการแล้ว รอยอดจาก POS หรือชำระที่เคาน์เตอร์", "Accepted. Wait for the POS total or pay at the counter.")
+            "ACCEPTED" -> if (current.payment?.state == "PAID" && statusError == null)
+                t("POS ยืนยันการชำระเงินแล้ว", "The POS has confirmed payment.")
+                else t("พนักงานรับรายการแล้ว รอยอดจาก POS หรือชำระที่เคาน์เตอร์", "Accepted. Wait for the POS total or pay at the counter.")
             "REJECTED" -> current.rejectionReason ?: t("กรุณาเรียกพนักงาน", "Please ask staff.")
             else -> t("กรุณาเรียกพนักงานก่อนสั่งใหม่", "Please ask staff before ordering again.")
         }))
@@ -666,6 +669,17 @@ class RestaurantKioskGuest(
             "PAID" -> {
                 add(parent, text(t("POS ยืนยันรับเงินแล้ว", "Payment confirmed by POS"), 20f, true).apply { setTextColor(Color.rgb(18, 104, 60)) })
                 current.payment?.pickupNumber?.let { add(parent, text(t("เลขรับอาหาร: ", "Pickup number: ") + it, 21f, true)) }
+                val pickupMessage = when (current.payment?.pickupStatus) {
+                    "PREPARING" -> t("กำลังเตรียมอาหาร", "Preparing your order")
+                    "READY" -> t("พร้อมรับอาหารที่เคาน์เตอร์", "Ready to collect at the counter")
+                    "COLLECTED" -> t("รับอาหารแล้ว", "Collected")
+                    "CANCELLED" -> t("เลขคิวนี้ถูกยกเลิก กรุณาติดต่อพนักงาน", "This pickup number was cancelled. Please ask staff.")
+                    else -> null
+                }
+                pickupMessage?.let { add(parent, text(it, 19f)) }
+                if (current.payment?.pickupNumber == null) add(parent, text(t(
+                    "ยังไม่มีเลขรับอาหาร กรุณาแจ้งรหัสคำขอให้พนักงานตรวจ",
+                    "No pickup number is available yet. Ask staff to check the request code.")))
             }
             "COUNTER_ONLY" -> add(parent, text(t("กรุณาชำระที่เคาน์เตอร์ ยอดบนจอนี้อาจเปลี่ยนแล้ว", "Please pay at the counter. The bill may have changed.")))
         }

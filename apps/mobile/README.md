@@ -437,7 +437,10 @@ outside temporary `build/` output. Background: [Ninja Windows long-path issue](h
 No generated Ninja file or scanner dependency source needs a manual edit, and non-Windows builds
 retain their existing staging location. Very deep checkout roots can still require shorter paths.
 
-The development artifact is `android/app/build/outputs/apk/debug/app-debug.apk`. It requires Metro
+The development artifact is `android/app/build/outputs/apk/debug/bms-pos_debug_<versionName>.apk`
+(`bms-pos_debug_1.0.1.apk` at the current version). Gradle names release variants
+`bms-pos_release_<versionName>.apk`; the filename does not prove release signing.
+The debug build requires Metro
 on port 8082 and is not the upload-signed release package. Do not uninstall an existing shop app to
 work around a debug/release signing mismatch. Native scanner operation, camera permissions,
 Google scanner UI availability and pairing retention still require a real-device upgrade test.

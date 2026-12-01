@@ -35,8 +35,10 @@ The exact bound URL
 selects the corresponding `restaurant-kiosk-device` or `retail-kiosk-device`
 endpoint; the server checks the credential, archetype and branch. It uses
 GET/POST there for status, binding and maintenance PIN. Native restaurant
-requests and the retail guest WebView use only the public kiosk URL. The shell never receives cashier credentials,
-accepts proposals, calculates prices, settles checks or prints receipts.
+requests and the retail guest WebView use only the public kiosk URL. The shell
+never receives cashier credentials, accepts proposals, calculates prices,
+settles checks or prints sale receipts. The native maintenance screen can print
+only a synthetic printer test page.
 `apps/mobile/` remains the staff POS; `apps/kiosk-desktop/` remains a separate
 assisted-pilot Electron customer shell.
 
@@ -138,6 +140,15 @@ assisted-pilot Electron customer shell.
   so use an isolated test tenant and branch only. The normal server launcher
   contains no synthetic catalog or submit stub. OS policy, boot launch,
   remote exit, USB controls and updates belong to the MDM/DPC and are unverified.
+- After a fresh server-verified maintenance PIN, staff can configure a LAN
+  ESC/POS printer by private IPv4, TCP port and 58/80 mm width. A bounded
+  DNS-SD search lists `_pdl-datastream._tcp.` devices if they advertise it;
+  manual entry remains available. Saving requires online/cover/paper `DLE EOT`
+  replies. The Thai/QR test page is marked **not a receipt**. Pairing to a
+  different URL/credential clears this device preference. Returning from
+  printer settings does not extend the two-minute PIN window. No paid-receipt
+  print job, USB/Bluetooth/OEM driver or automatic QR payment integration
+  exists. Physical paper, Thai font and QR scanning remain unverified.
 
 ## Build and tests
 
@@ -154,6 +165,9 @@ review. `ACCEPTED` can expose POS-confirmed amount and cash-at-counter steps;
 cashier PIN, POS token or Electron bridge is present in the guest UI. Product
 images load only from same-origin numeric public file routes, with a neutral
 fallback for missing, external or broken images.
+When a paid takeaway has an issued pickup queue, native status shows the
+server-reported PREPARING/READY/COLLECTED state. A paid order without a queue
+number asks staff to check the request code; it does not invent a number.
 
 The customer UI distinguishes loading, empty menu, READY, PAUSED, network/DNS,
 TLS, timeout, rate limit, server failure, unavailable URL, rejected/expired
@@ -241,7 +255,21 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 & .\apps\mobile\android\gradlew.bat -p .\apps\kiosk-android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
+The debug APK is named `bms-kiosk_debug_<versionName>.apk` in
+`app/build/outputs/apk/debug/` (`bms-kiosk_debug_0.1.0-pilot.10.apk` for this
+version). A signed release would use `bms-kiosk_release_<versionName>.apk`.
+The Android test APK retains Gradle's test-artifact name.
+
 The debug APK and Android test APK stay under ignored `build/` directories.
+After merging the printer setup with the native restaurant guest flow on
+1 Dec 2026, 32/32 JVM tests, `lintDebug`, `assembleDebug` and
+`assembleDebugAndroidTest` passed. No Android device was attached for this
+combined build; printer paper and the combined native UI remain untested on
+hardware.
+The combined Web `npm run gate` passed 4,063 of 4,069 pure tests (6 skipped,
+0 failed), typecheck and production build. The restaurant browser fixture then
+passed at eight desktop/mobile sizes with POS-backed PAID/READY copy in Thai
+and English. These are mocked browser APIs, not payment or printer evidence.
 The shared Web `restaurant-kiosk` pure contract filter passed 35/35 tests
 on 1 Dec 2026; DB-backed contracts and physical POS/KDS flows were not run.
 The broader Web gate passed 4,059 of 4,069 pure tests (10 skipped,
