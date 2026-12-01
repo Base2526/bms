@@ -11,6 +11,7 @@ class RestaurantKioskGuestPolicyTest {
         }
         assertTrue(isDefiniteKioskSubmitRejection("REJECTED"))
         assertTrue(isDefiniteKioskSubmitRejection("PAUSED"))
+        assertTrue(isDefiniteKioskSubmitRejection("QUOTE_CHANGED"))
     }
 
     @Test fun staleAmountDisappearsWhenServerStatusOrReadinessFails() {

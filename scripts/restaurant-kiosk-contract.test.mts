@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { kioskQuoteChanged, normalizeKioskRequestCode } from "../apps/web/lib/bms/restaurantKioskReview.ts";
+import { kioskQuoteChanged, kioskReviewFingerprint, normalizeKioskRequestCode } from "../apps/web/lib/bms/restaurantKioskReview.ts";
 import { KIOSK_BODY_MAX_BYTES, readRestaurantKioskJson } from "../apps/web/lib/bms/restaurantKioskRequestBody.ts";
 import { restaurantMenuStartingPrice } from "../apps/web/lib/bms/restaurantMenuStartingPrice.ts";
 import { checkRestaurantKioskRateLimit } from "../apps/web/lib/bms/restaurantKioskEdge.ts";
@@ -10,6 +10,15 @@ const root = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, root), "utf8");
 const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/^[ \t]*\/\/.*$/gm, "").replace(/^[ \t]*--.*$/gm, "");
+
+test("review quote fingerprints change with priced lines, branch and service mode", () => {
+  const base = kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-1");
+  assert.match(base, /^[0-9a-f]{64}$/);
+  assert.equal(base, kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-1"));
+  assert.notEqual(base, kioskReviewFingerprint("branch-2", "TAKEAWAY", "priced-lines-1"));
+  assert.notEqual(base, kioskReviewFingerprint("branch-1", "DINE_IN", "priced-lines-1"));
+  assert.notEqual(base, kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-2"));
+});
 
 test("kiosk schema is branch-bound, tenant-isolated and idempotent", async () => {
   const migration = code(await read("db/migrations/10.144__bms_restaurant_kiosk_ordering.sql"));
@@ -125,7 +134,7 @@ test("shift handoff pauses only new branch proposals and keeps the URL/device in
   assert.match(page, /window\.setInterval\(refreshMenu, 10_000\)/);
   assert.match(page, /readiness !== "READY"/);
   assert.match(posPage, /if \(actionName === "CLOSE"\) lockOperator\(\)/);
-  assert.match(route, /code: error instanceof RestaurantCheckError && error\.code === "KIOSK_PAUSED"/);
+  assert.match(route, /error\.code === "KIOSK_PAUSED" \|\| error\.code === "QUOTE_CHANGED"/);
   const close = shifts.slice(shifts.indexOf("export async function closePosShift"), shifts.indexOf("export type PosSaleLine", shifts.indexOf("export async function closePosShift")));
   assert.doesNotMatch(close, /bms_restaurant_kiosks|bms_restaurant_kiosk_devices|bms_restaurant_kiosk_submissions/);
 });

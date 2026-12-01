@@ -1234,6 +1234,12 @@ own dine-in service. Operator detail:
   only linked return-item quantities with a stored `pack_qty` count as kiosk pieces.
   Legacy missing links or quantities remain unknown. The customer screen displays menu
   prices as estimates; only POS determines the final payment and VAT breakdown.
+  Android's native cart requests a read-only, versioned server catalog quote before
+  submission and returns its branch/mode/line fingerprint. A mismatch rejects a new
+  proposal for another customer review. The quote reserves no stock and cannot be
+  used to create a QR, receipt, payment status or pickup number. No merchant
+  provider, target hardware or auto-settlement policy approval exists for this pilot;
+  a cashier still settles with their own POS PIN.
   A standalone Desktop Kiosk (`10.146`) has a separate branch-bound device
   credential and maintenance PIN. Neither is a cashier PIN or POS device token.
   `10.150` allows multiple active devices in one branch, each with its own

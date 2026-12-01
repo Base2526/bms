@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { listRestaurantMenu, quoteRestaurantKioskItems } from "./restaurantPos";
-import { kioskQuoteChanged, normalizeKioskRequestCode } from "./restaurantKioskReview";
+import { kioskQuoteChanged, kioskReviewFingerprint, normalizeKioskRequestCode } from "./restaurantKioskReview";
 import { kioskTenantRead } from "./restaurantKioskTenantRead";
 import { normalizeSubmissionItems, type RestaurantQrItemInput } from "./restaurantQrOrdering";
 import { RestaurantCheckError } from "./restaurantPosErrors";
@@ -210,8 +210,27 @@ export async function restaurantKioskMenuItem(input: {
   };
 }
 
+/** Fresh catalog quote for guest review. It does not reserve stock or authorize payment. */
+export async function restaurantKioskReviewQuote(input: {
+  token: string; serviceMode: unknown; items: RestaurantQrItemInput[];
+}) {
+  const kiosk = await requireKiosk(input.token);
+  if (input.serviceMode !== "DINE_IN" && input.serviceMode !== "TAKEAWAY") {
+    throw new RestaurantCheckError("กรุณาเลือกกินในร้านหรือรับกลับ");
+  }
+  const items = normalizeSubmissionItems(input.items);
+  if (items.length > 20) throw new RestaurantCheckError("หนึ่งครั้งสั่งได้ไม่เกิน 20 รายการ");
+  const quote = await quoteRestaurantKioskItems(kiosk.tenantId, kiosk.locationId, items);
+  return {
+    version: 1 as const, storeName: kiosk.storeName, locationName: kiosk.locationName,
+    serviceMode: input.serviceMode, ...quote,
+    fingerprint: kioskReviewFingerprint(kiosk.locationId, input.serviceMode, quote.fingerprint),
+  };
+}
+
 export async function submitRestaurantKioskOrder(input: {
   token: string; serviceMode: unknown; idempotencyKey: string; items: RestaurantQrItemInput[];
+  expectedQuoteFingerprint?: string;
 }) {
   const kiosk = await requireKiosk(input.token);
   if (input.serviceMode !== "DINE_IN" && input.serviceMode !== "TAKEAWAY") {
@@ -237,6 +256,10 @@ export async function submitRestaurantKioskOrder(input: {
   if (items.length > 20) throw new RestaurantCheckError("หนึ่งครั้งสั่งได้ไม่เกิน 20 รายการ");
   // This price evidence comes from the server, never from the shared browser.
   const submittedQuote = await quoteRestaurantKioskItems(kiosk.tenantId, kiosk.locationId, items);
+  if (input.expectedQuoteFingerprint && input.expectedQuoteFingerprint !==
+      kioskReviewFingerprint(kiosk.locationId, input.serviceMode, submittedQuote.fingerprint)) {
+    throw new RestaurantCheckError("ราคา หรือรายการเปลี่ยน กรุณาตรวจยอดใหม่", "QUOTE_CHANGED");
+  }
   const quotedItems = items.map((item, index) => ({ ...item, submittedQuote: submittedQuote.lines[index] }));
   const client = await getClient();
   try {

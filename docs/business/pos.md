@@ -4,6 +4,9 @@
 > The Android printer setting prints a synthetic test page only. Cashier PIN and human
 > confirmation still govern restaurant Kiosk POS settlement; no automatic sale or receipt
 > printing has been enabled.
+> Android cart review reads the server catalog quote and sends its fingerprint
+> back on submission. A changed quote requires another review; the quote is not
+> the final POS total, stock reservation or payment evidence.
 
 Order origin labels are separate from the payment surface: a restaurant check may include BMS
 Kiosk, table QR and POS-staff lines even though its order channel is `pos`. The POS check shows
