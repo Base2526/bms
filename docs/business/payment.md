@@ -12,6 +12,9 @@
 > payment authority. No provider merchant account or sandbox has been selected.
 > Pure self-checkout guards require exact attempt terms and route late or second
 > success to staff review, but no authenticated provider adapter calls them yet.
+> Assisted guest status is limited to 24 hours and is not phone tracking for a
+> future QR checkout. Manager trace requires a confirmed payment and non-voided
+> POS order before calling a linked line PAID.
 
 See the [Android Kiosk operator guide](android-kiosk-operator-guide-th.md) for
 the current cashier-confirmed payment workflow and its reporting/recovery steps.

@@ -263,6 +263,31 @@ Pure contract อีกชุดสำหรับ binding ของ provider at
 `npx tsc --noEmit` ผ่านหลังเพิ่มชุดนี้. ยังไม่มี adapter ที่ใช้ contract
 ดังกล่าว จึงไม่ใช่ผลทดสอบรับเงินหรือพิมพ์ใบเสร็จ.
 
+Recheck source รอบถัดมา: Android ส่ง quote version `1` ในคำขอใหม่และคง body
+เก่าสำหรับ replay; public/private guest status จำกัด 24 ชั่วโมงและ `no-store`;
+manager trace ไม่แสดง PAID/สถานะคิวจากบิล void หรือบิลที่ไม่มี payment ยืนยัน.
+ยังต้องพิสูจน์ replay พร้อมกัน, RLS และ SQL read บนฐาน restore ที่ทิ้งได้;
+pure tests ไม่ยืนยัน transaction หรือ payment ใน PostgreSQL.
+
+ผลตรวจ source รอบนี้ (1 ธ.ค. 2026):
+`cd apps/web && npm run gate` ผ่าน pure 4,070/4,076 (ข้าม 6), typecheck
+และ production build. Narrow contracts ของ kiosk request, payment และ trace
+ผ่าน 17/17, 4/4 และ 5/5 ตามลำดับ. Android ใช้ JDK/SDK ในเครื่องรัน
+`gradlew :app:testDebugUnitTest :app:lintDebug` ผ่าน JVM 34/34 และ lint.
+Browser บน local build: `android-kiosk-manual-browser-smoke.mjs` ผ่าน 4
+รูปแบบไทย/อังกฤษ 1440/390 px; `restaurant-kiosk-admin-browser-smoke.mjs`
+ผ่าน 6 รูปแบบไทย/อังกฤษ 1440/800/390 px;
+`restaurant-kiosk-pos-browser-smoke.mjs` ผ่าน 6 รูปแบบ;
+`restaurant-kiosk-browser-smoke.mjs` ผ่าน 8 ขนาดจอ. Browser scripts ใช้
+fixture API จึงไม่พิสูจน์ฐาน POS หรือเงิน. `node --check` ของ
+`restaurant-pos-db-contract.test.mts` ผ่าน แต่ **ไม่ได้รัน DB mode**:
+`POSTGRES_HOST`, `POSTGRES_DB` และ restored-DB marker ไม่ได้ตั้ง.
+Assertions ที่ยังต้องรันบนฐาน restore: apply/reapply 10.155/10.156,
+tenant RLS/grants/FK, replay key เดิมทั้งปกติและสอง payload แข่งกัน,
+24 ชั่วโมง guest status, manager trace หลัง void และ POS sale/queue uniqueness.
+`adb devices` ไม่พบเครื่องและ SDK นี้ไม่มี emulator executable จึง **ไม่ได้รัน
+instrumentation**. Provider sandbox, เงินจริงและกระดาษจริงยังไม่ได้ทดสอบ.
+
 ก่อนขยายหลายสาขา: พิสูจน์ RLS/token locator ที่เพิ่มแล้ว; เสนอให้แปลง `PENDING` ที่เกิน 30 นาทีเป็น `EXPIRED` แล้วลบ proposal ที่ปฏิเสธ/หมดอายุเมื่อเกิน 30 วัน และลบ proposal ที่รับแล้วเมื่อเกิน 365 วัน โดยคง check/order/payment/receipt/audit ตามนโยบายหลักของระบบและเก็บ mapping ใน audit — ต้องให้เจ้าของข้อมูลอนุมัติช่วงเวลาและทดสอบ cleanup/restore ก่อนเปิด worker; เพิ่ม monitoring อายุ pending, acceptance failure, rate-limit, queue issue, KDS/print โดยใช้ metrics/structured logs ที่มีอยู่แทนการเขียน per-request ลง Postgres; load test Redis outage/429/503 หลาย instance และ fleet ceiling, 100 pending. URL ระดับสาขายังคงใช้ร่วมกันทุกเครื่อง. Kiosk throttling ไม่ใช้ `x-forwarded-for` เป็นฐาน IP limit
 
 P2 ต้องทำ discovery แยก: เลือกโต๊ะเอง, ชำระที่จอ, พิมพ์ใบรับคำขอ/เลขคิวจากจอ, คาดการณ์เวลารอ

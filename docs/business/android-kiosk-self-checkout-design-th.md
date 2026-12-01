@@ -10,6 +10,10 @@ tenant, branch, checkout, version, satang amount, THB and provider reference;
 late/different success goes to staff review, and uncertain printer output
 cannot be retried without a human tray check. It is not wired to a payment
 provider, database checkout or Android print worker and cannot produce PAID.
+The assisted recheck now sends quote version explicitly from Android and keeps
+old encrypted submit bodies replayable. Guest reads expire after 24 hours and
+use no-store; the manager trace rejects voided or payment-unconfirmed PAID
+claims. This does not implement future phone tracking or QR checkout status.
 
 ## Implementation ledger (1 Dec 2026)
 

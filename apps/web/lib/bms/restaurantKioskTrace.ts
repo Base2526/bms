@@ -67,7 +67,10 @@ export async function listRestaurantKioskTrace(tenantId: string, locationId: str
               i.product_name, i.pack_qty, i.status AS item_status,
               i.check_id AS current_check_id, kt.status AS kitchen_status,
               c.status AS check_status, c.current_order_id AS order_id,
-              o.status AS order_status, o.paid_at, oi.id AS order_item_id,
+              o.status AS order_status, o.paid_at, o.voided_at, oi.id AS order_item_id,
+              COALESCE((SELECT COUNT(*)::int FROM bms_payments p
+                         WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
+                           AND p.status = 'CONFIRMED'), 0) AS confirmed_payment_count,
               COALESCE(ret.returned_qty, 0)::int AS returned_qty
          FROM bms_restaurant_kiosk_submission_items m
          JOIN bms_restaurant_check_items i

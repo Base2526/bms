@@ -33,7 +33,7 @@ class RestaurantKioskApi(private val transport: KioskTransport,
     data class QuoteLine(val name: String, val size: String, val quantity: Int,
         val modifiers: List<String>, val amount: Double)
     data class ReviewQuote(val store: String, val branch: String, val serviceMode: String,
-        val fingerprint: String, val total: Double, val lines: List<QuoteLine>)
+        val version: Int, val fingerprint: String, val total: Double, val lines: List<QuoteLine>)
 
     private fun call(url: KioskUrl, body: JSONObject? = null,
                      deviceBoundSubmit: Boolean = false): JSONObject {
@@ -143,7 +143,7 @@ class RestaurantKioskApi(private val transport: KioskTransport,
         if (parsed.sumOf { (it.amount * 100).roundToLong() } != (total * 100).roundToLong())
             throw KioskApiError("INVALID_RESPONSE")
         return ReviewQuote(body.requiredText("storeName"), body.requiredText("locationName"),
-            mode, fingerprint, total, parsed)
+            mode, 1, fingerprint, total, parsed)
     }
 
     fun status(url: KioskUrl, id: String, key: String): Submission {

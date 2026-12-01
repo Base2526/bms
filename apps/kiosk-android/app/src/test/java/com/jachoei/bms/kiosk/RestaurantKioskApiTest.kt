@@ -108,6 +108,7 @@ class RestaurantKioskApiTest {
         val items = JSONArray("""[{"sku":"MEAL","packQty":1}]""")
         val quote = api.quote(url, "TAKEAWAY", items)
         assertEquals(125.0, quote.total, 0.001)
+        assertEquals(1, quote.version)
         assertEquals("Hot", quote.lines.single().modifiers.single())
         assertEquals(fingerprint, quote.fingerprint)
         assertEquals("quote", JSONObject(stub.lastBody!!).getString("action"))

@@ -47,7 +47,8 @@ import { acceptRestaurantQrSubmission } from "../apps/web/lib/bms/restaurantPos.
 import { listRestaurantKioskTrace } from "../apps/web/lib/bms/restaurantKioskTrace.ts";
 import { confirmRestaurantKioskPaymentTotal, restaurantKioskPrivateStatus } from "../apps/web/lib/bms/restaurantKioskPayment.ts";
 import { getRestaurantKioskAttribution } from "../apps/web/lib/bms/restaurantKioskAttribution.ts";
-import { issueRestaurantKiosk, restaurantKioskMenu, listRestaurantKioskSubmissions, previewRestaurantKioskSubmission,
+import { issueRestaurantKiosk, restaurantKioskMenu, restaurantKioskReviewQuote,
+  listRestaurantKioskSubmissions, previewRestaurantKioskSubmission,
   restaurantKioskSubmissionStatus, submitRestaurantKioskOrder } from "../apps/web/lib/bms/restaurantKiosk.ts";
 import {
   addRestaurantWaitlistEntry,
@@ -2316,6 +2317,15 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
   const duplicate = await submitRestaurantKioskOrder(inputs[0]);
   assert.equal(duplicate.submissionId, submissions[0].submissionId);
   assert.equal(duplicate.replayed, true);
+  await assert.rejects(submitRestaurantKioskOrder({ ...inputs[0],
+    items: [{ sku, size: "BASE", packQty: 3 }] }), /รหัสคำขอนี้ใช้กับรายการอื่น/);
+  const reviewed = await restaurantKioskReviewQuote({ token, serviceMode: "TAKEAWAY",
+    items: inputs[0].items });
+  await assert.rejects(submitRestaurantKioskOrder({ ...inputs[0],
+    expectedQuoteVersion: reviewed.version,
+    expectedQuoteFingerprint: reviewed.fingerprint }), /รหัสคำขอนี้ใช้กับรายการอื่น/);
+  await assert.rejects(submitRestaurantKioskOrder({ ...inputs[0],
+    expectedQuoteVersion: 2, expectedQuoteFingerprint: reviewed.fingerprint }), /รุ่นข้อมูลราคา/);
   const reviews = await Promise.all(submissions.map((submission) => previewRestaurantKioskSubmission({
     tenantId, locationId, submissionId: submission.submissionId,
   })));
@@ -2586,6 +2596,35 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
       WHERE tenant_id=$1 AND order_id=$2 AND doc_type='ABBREVIATED'`, [tenantId, voidOrderId]);
   assert.equal(voidedDoc.rowCount, 1);
   assert.ok(voidedDoc.rows[0].cancelled_at);
+  const voidedTrace = (await listRestaurantKioskTrace(tenantId, locationId,
+    dineRequest.submissionId.slice(0, 8)))[0];
+  assert.notEqual(voidedTrace.settlement, "PAID");
+  assert.equal(voidedTrace.pickupStatus, null);
+
+  // Run the extra pending race after report assertions so it cannot change
+  // their request counts; one key must never create two different proposals.
+  const raceKey = `fake-kiosk-mismatch-${Date.now()}`;
+  const race = await Promise.allSettled([1, 2].map((packQty) => submitRestaurantKioskOrder({
+    token, serviceMode: "TAKEAWAY", idempotencyKey: raceKey,
+    items: [{ sku, size: "BASE", packQty }],
+  })));
+  assert.equal(race.filter((outcome) => outcome.status === "fulfilled").length, 1);
+  assert.equal(race.filter((outcome) => outcome.status === "rejected").length, 1);
+  assert.match(String((race.find((outcome) => outcome.status === "rejected") as PromiseRejectedResult).reason),
+    /รหัสคำขอนี้ใช้กับรายการอื่น/);
+  const raceRows = await query<{ n: string }>(
+    `SELECT COUNT(*)::text AS n FROM bms_restaurant_kiosk_submissions
+      WHERE tenant_id=$1 AND idempotency_key=$2`, [tenantId, raceKey]);
+  assert.equal(raceRows.rows[0].n, "1");
+  await query(`UPDATE bms_restaurant_kiosk_submissions
+    SET submitted_at=now() - interval '25 hours'
+    WHERE tenant_id=$1 AND id=$2`, [tenantId, submissions[0].submissionId]);
+  await assert.rejects(restaurantKioskSubmissionStatus(token, submissions[0].submissionId),
+    /ไม่พบคำขอ/);
+  await assert.rejects(restaurantKioskPrivateStatus(token, submissions[0].submissionId,
+    inputs[0].idempotencyKey), /ไม่พบคำขอ/);
+  assert.equal((await listRestaurantKioskTrace(tenantId, locationId,
+    submissions[0].submissionId.slice(0, 8)))[0].requestCode, submissions[0].submissionId);
 });
 
 test("kiosk shift handoff follows every open POS shift without changing its URL or pending proposals", async () => {

@@ -1253,6 +1253,13 @@ own dine-in service. Operator detail:
   This is proposal identity, not payment evidence. The same migration adds a
   separate branch QR preference defaulting to false. No writer or payment
   adapter enables it yet, so assisted ordering remains the only runtime flow.
+  New Android submissions send the reviewed quote version explicitly; the
+  request fingerprint includes it. Older saved submit bodies keep the prior
+  fingerprint format for exact replay. Public and private guest status reads
+  expire 24 hours after submission, use rate limits and `no-store`; manager
+  trace remains available through staff branch scope. Manager trace may label
+  a line PAID only with a non-voided completed POS order and a confirmed payment;
+  a review result must not display a pickup status as current.
   `restaurantKioskSelfCheckoutPolicy` is a pure future-flow guard for exact
   provider-attempt binding, late/duplicate review and uncertain print retry.
   It does not authenticate a webhook, persist evidence or grant payment authority.
