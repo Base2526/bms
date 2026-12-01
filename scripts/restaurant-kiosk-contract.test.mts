@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { kioskQuoteChanged, normalizeKioskRequestCode } from "../apps/web/lib/bms/restaurantKioskReview.ts";
+import { kioskQuoteChanged, kioskReviewFingerprint, kioskSubmissionFingerprint,
+  kioskSubmissionReplayMatches, normalizeKioskRequestCode } from "../apps/web/lib/bms/restaurantKioskReview.ts";
 import { KIOSK_BODY_MAX_BYTES, readRestaurantKioskJson } from "../apps/web/lib/bms/restaurantKioskRequestBody.ts";
 import { restaurantMenuStartingPrice } from "../apps/web/lib/bms/restaurantMenuStartingPrice.ts";
 import { checkRestaurantKioskRateLimit } from "../apps/web/lib/bms/restaurantKioskEdge.ts";
@@ -10,6 +11,63 @@ const root = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, root), "utf8");
 const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/^[ \t]*\/\/.*$/gm, "").replace(/^[ \t]*--.*$/gm, "");
+
+test("review quote fingerprints change with priced lines, branch and service mode", () => {
+  const base = kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-1");
+  assert.match(base, /^[0-9a-f]{64}$/);
+  assert.equal(base, kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-1"));
+  assert.notEqual(base, kioskReviewFingerprint("branch-2", "TAKEAWAY", "priced-lines-1"));
+  assert.notEqual(base, kioskReviewFingerprint("branch-1", "DINE_IN", "priced-lines-1"));
+  assert.notEqual(base, kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-2"));
+});
+
+test("assisted proposal replay binds the key to branch, mode, items and quote version", async () => {
+  const items = [{ sku: "RICE", size: null, packCode: null, packQty: 1,
+    modifierCodes: ["EGG"], kitchenNote: null }];
+  const request = { locationId: "branch-1", serviceMode: "TAKEAWAY" as const,
+    items, quoteVersion: 1, quoteFingerprint: "catalog-quote-v1" };
+  const fingerprint = kioskSubmissionFingerprint(request);
+  assert.match(fingerprint, /^[0-9a-f]{64}$/);
+  assert.equal(kioskSubmissionFingerprint(request), fingerprint);
+  for (const changed of [
+    { ...request, locationId: "branch-2" },
+    { ...request, serviceMode: "DINE_IN" as const },
+    { ...request, quoteFingerprint: "catalog-quote-v2" },
+    { ...request, quoteVersion: 2 },
+    { ...request, items: [{ ...items[0], packQty: 2 }] },
+    { ...request, items: [{ ...items[0], modifierCodes: ["CHEESE"] }] },
+  ]) assert.notEqual(kioskSubmissionFingerprint(changed), fingerprint);
+  const oldClientRequest = { locationId: request.locationId, serviceMode: request.serviceMode,
+    items: request.items, quoteFingerprint: request.quoteFingerprint };
+  assert.notEqual(kioskSubmissionFingerprint(oldClientRequest), fingerprint);
+  assert.equal(kioskSubmissionFingerprint(oldClientRequest), kioskSubmissionFingerprint({ ...oldClientRequest }));
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items: [] }), true);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: "0".repeat(64),
+    serviceMode: "TAKEAWAY", items }), false);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: null,
+    serviceMode: "TAKEAWAY", items: items.map((item) => ({ ...item, submittedQuote: {} })) }), true);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: null,
+    serviceMode: "DINE_IN", items }), false);
+  assert.equal(kioskSubmissionReplayMatches({ requestFingerprint: fingerprint,
+    serviceMode: "TAKEAWAY", items }, { requestFingerprint: null,
+    serviceMode: "TAKEAWAY", items: [{ ...items[0], packQty: 2 }] }), false);
+  const migration = code(await read("db/migrations/10.156__bms_restaurant_kiosk_request_fingerprint_and_qr_gate.sql"));
+  const service = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS request_fingerprint TEXT/);
+  assert.match(migration, /restaurant_kiosk_qr_enabled BOOLEAN NOT NULL DEFAULT FALSE/);
+  assert.match(service, /ON CONFLICT \(tenant_id, kiosk_id, idempotency_key\) DO NOTHING/);
+  assert.equal((service.match(/kioskSubmissionReplayMatches\(/g) ?? []).length, 2);
+  assert.match(service, /input\.expectedQuoteVersion !== 1/);
+  const route = code(await read("apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts"));
+  const android = code(await read("apps/kiosk-android/app/src/main/java/com/jachoei/bms/kiosk/RestaurantKioskGuest.kt"));
+  assert.match(route, /expectedQuoteVersion: body\.quoteVersion/);
+  assert.match(android, /\.put\("quoteVersion", quote\.version\)/);
+});
 
 test("kiosk schema is branch-bound, tenant-isolated and idempotent", async () => {
   const migration = code(await read("db/migrations/10.144__bms_restaurant_kiosk_ordering.sql"));
@@ -63,12 +121,14 @@ test("public kiosk can only read the restaurant menu and create bounded proposal
   assert.match(service, /normalizeSubmissionItems\(input\.items\)/);
   assert.match(service, /quoteRestaurantKioskItems\(kiosk\.tenantId, kiosk\.locationId, items\)/);
   assert.match(service, /status = 'PENDING' AND submitted_at <= now\(\) - interval '30 minutes'/);
+  assert.match(service, /submitted_at > now\(\) - interval '24 hours'/);
   assert.match(service, /status = 'PENDING'\s+AND submitted_at > now\(\) - interval '30 minutes'/);
   assert.match(service, /ON CONFLICT \(tenant_id, kiosk_id, idempotency_key\) DO NOTHING/);
   assert.match(service, /beginTenantTx\(client, kiosk\.tenantId\)/);
   assert.match(route, /checkRestaurantKioskRateLimit\(token, action, ceiling\)/);
   assert.match(route, /readRestaurantKioskJson\(req\)/);
   assert.match(route, /publicErrorMessage\(/);
+  assert.match(route, /restaurantKioskSubmissionStatus\(token, submissionId\),\s*\{ headers: \{ "cache-control": "no-store" \} \}/);
   assert.doesNotMatch(route, /tenantId:\s*body|locationId:\s*body|checkId:\s*body/);
   assert.doesNotMatch(route, /recordPosSale|sendRestaurantKitchenRound|openRestaurantCheck/);
 });
@@ -125,7 +185,7 @@ test("shift handoff pauses only new branch proposals and keeps the URL/device in
   assert.match(page, /window\.setInterval\(refreshMenu, 10_000\)/);
   assert.match(page, /readiness !== "READY"/);
   assert.match(posPage, /if \(actionName === "CLOSE"\) lockOperator\(\)/);
-  assert.match(route, /code: error instanceof RestaurantCheckError && error\.code === "KIOSK_PAUSED"/);
+  assert.match(route, /error\.code === "KIOSK_PAUSED" \|\| error\.code === "QUOTE_CHANGED"/);
   const close = shifts.slice(shifts.indexOf("export async function closePosShift"), shifts.indexOf("export type PosSaleLine", shifts.indexOf("export async function closePosShift")));
   assert.doesNotMatch(close, /bms_restaurant_kiosks|bms_restaurant_kiosk_devices|bms_restaurant_kiosk_submissions/);
 });

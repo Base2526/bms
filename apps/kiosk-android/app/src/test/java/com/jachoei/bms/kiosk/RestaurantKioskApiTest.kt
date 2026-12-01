@@ -3,6 +3,7 @@ package com.jachoei.bms.kiosk
 import org.junit.Assert.*
 import org.junit.Test
 import org.json.JSONObject
+import org.json.JSONArray
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
@@ -80,6 +81,51 @@ class RestaurantKioskApiTest {
         assertEquals(listOf("CASH"), status.payment!!.methods)
         assertTrue(stub.lastBody!!.contains("fixed-key-123"))
         assertFalse(stub.lastUrl.contains("fixed-key-123"))
+    }
+
+    @Test fun nativeDeviceCredentialOnlyTravelsWithSubmission() {
+        val credential = "bmsk_${"d".repeat(43)}"
+        val stub = Stub(HttpReply(201, """{"submissionId":"11111111-1111-4111-8111-111111111111",
+            "status":"PENDING","replayed":false}"""))
+        val api = RestaurantKioskApi(stub, credential)
+        api.submit(url, """{"action":"submit","idempotencyKey":"fixed-key-123"}""")
+        assertEquals(credential, stub.lastCredential)
+        assertFalse(stub.lastBody!!.contains(credential))
+        assertFalse(stub.lastUrl.contains(credential))
+        stub.reply = HttpReply(200, """{"submissionId":"11111111-1111-4111-8111-111111111111",
+            "status":"PENDING"}""")
+        api.status(url, "11111111-1111-4111-8111-111111111111", "fixed-key-123")
+        assertNull(stub.lastCredential)
+    }
+
+    @Test fun quoteUsesServerAmountAndRequiresMatchingVersionAndMode() {
+        val fingerprint = "a".repeat(64)
+        val stub = Stub(HttpReply(200, """{"version":1,"storeName":"Fixture","locationName":"Branch",
+            "serviceMode":"TAKEAWAY","fingerprint":"$fingerprint","total":125,
+            "lines":[{"productName":"Meal","size":"L","packQty":1,"lineAmount":125,
+            "modifiers":[{"name":"Hot"}]}]}"""))
+        val api = RestaurantKioskApi(stub)
+        val items = JSONArray("""[{"sku":"MEAL","packQty":1}]""")
+        val quote = api.quote(url, "TAKEAWAY", items)
+        assertEquals(125.0, quote.total, 0.001)
+        assertEquals(1, quote.version)
+        assertEquals("Hot", quote.lines.single().modifiers.single())
+        assertEquals(fingerprint, quote.fingerprint)
+        assertEquals("quote", JSONObject(stub.lastBody!!).getString("action"))
+        assertNull(stub.lastCredential)
+        stub.reply = HttpReply(200, """{"version":2,"storeName":"Fixture","locationName":"Branch",
+            "serviceMode":"TAKEAWAY","fingerprint":"$fingerprint","total":125,"lines":[]}""")
+        try { api.quote(url, "TAKEAWAY", items); fail("Unexpected quote version") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
+        stub.reply = HttpReply(200, """{"version":1,"storeName":"Fixture","locationName":"Branch",
+            "serviceMode":"TAKEAWAY","fingerprint":"$fingerprint","total":126,
+            "lines":[{"productName":"Meal","size":"L","packQty":1,"lineAmount":125,
+            "modifiers":[]}]}""")
+        try { api.quote(url, "TAKEAWAY", items); fail("Mismatched amount") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
+        stub.reply = HttpReply(409, """{"code":"QUOTE_CHANGED"}""")
+        try { api.submit(url, """{"action":"submit"}"""); fail("Changed quote must be definite") }
+        catch (error: KioskApiError) { assertEquals("QUOTE_CHANGED", error.code) }
     }
 
     @Test fun revokedPausedAndRateLimitedRemainDifferent() {

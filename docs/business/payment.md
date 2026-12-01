@@ -3,6 +3,21 @@
 > Android restaurant Kiosk QR self-checkout remains a [No-Go design](android-kiosk-self-checkout-design-th.md).
 > The maintenance-only LAN printer test and POS-backed queue-status display do not create a
 > bill-bound provider payment attempt. The current Kiosk still requires cashier settlement.
+> Android now checks a branch-bound catalog quote fingerprint at review and
+> submission. This is neither a stock reservation nor payment evidence.
+> `10.155` may identify the native device that submitted a proposal, but that
+> credential never confirms funds or permits settlement.
+> Migration `10.156` only tightens assisted proposal replay and adds a default-off
+> branch QR preference. Neither creates a provider attempt, payment event, or
+> payment authority. No provider merchant account or sandbox has been selected.
+> Pure self-checkout guards require exact attempt terms and route late or second
+> success to staff review, but no authenticated provider adapter calls them yet.
+> Assisted guest status is limited to 24 hours and is not phone tracking for a
+> future QR checkout. Manager trace requires a confirmed payment and non-voided
+> POS order before calling a linked line PAID.
+
+See the [Android Kiosk operator guide](android-kiosk-operator-guide-th.md) for
+the current cashier-confirmed payment workflow and its reporting/recovery steps.
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Tools: [../ai/tools.md](../ai/tools.md) · Data: `bms_payments` ([../architecture/database.md](../architecture/database.md))
 

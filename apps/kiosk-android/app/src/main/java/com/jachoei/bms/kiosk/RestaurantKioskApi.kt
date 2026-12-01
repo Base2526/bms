@@ -5,10 +5,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import kotlin.math.roundToLong
 import javax.net.ssl.SSLException
 
-/** Public, branch-bound guest contract. This client never receives the device credential or a POS session. */
-class RestaurantKioskApi(private val transport: KioskTransport) {
+/** Branch-bound native guest contract. Only submit carries the native device credential;
+ *  the guest UI never receives a POS session or a JavaScript bridge. */
+class RestaurantKioskApi(private val transport: KioskTransport,
+                         private val deviceCredential: String? = null) {
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val proposalStates = setOf("PENDING", "ACCEPTED", "REJECTED", "EXPIRED")
     private val paymentStates = setOf("NOT_AVAILABLE", "COUNTER_ONLY", "READY", "PAID", "UNAVAILABLE")
@@ -27,11 +30,17 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
         val pickupNumber: String?, val pickupStatus: String?, val lines: List<PaymentLine>)
     data class Submission(val id: String, val status: String, val rejectionReason: String?,
         val payment: Payment?)
+    data class QuoteLine(val name: String, val size: String, val quantity: Int,
+        val modifiers: List<String>, val amount: Double)
+    data class ReviewQuote(val store: String, val branch: String, val serviceMode: String,
+        val version: Int, val fingerprint: String, val total: Double, val lines: List<QuoteLine>)
 
-    private fun call(url: KioskUrl, body: JSONObject? = null): JSONObject {
+    private fun call(url: KioskUrl, body: JSONObject? = null,
+                     deviceBoundSubmit: Boolean = false): JSONObject {
         if (url.workflow != "restaurant") throw KioskApiError("INVALID_INPUT")
         val reply = try { transport.request("${url.origin}/api/bms/restaurant-kiosk/${url.publicToken}",
-            if (body == null) "GET" else "POST", body = body?.toString()) }
+            if (body == null) "GET" else "POST",
+            credential = if (deviceBoundSubmit) deviceCredential else null, body = body?.toString()) }
         catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
         catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
@@ -45,6 +54,7 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
         if (reply.status >= 500) throw KioskApiError(if (data.optString("code") == "RATE_LIMIT_UNAVAILABLE")
             "REDIS_UNAVAILABLE" else "SERVER")
         if (reply.status == 409 && data.optString("code") == "KIOSK_PAUSED") throw KioskApiError("PAUSED")
+        if (reply.status == 409 && data.optString("code") == "QUOTE_CHANGED") throw KioskApiError("QUOTE_CHANGED")
         if (reply.status !in 200..299) throw KioskApiError("REJECTED")
         return data
     }
@@ -99,11 +109,41 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
     }
 
     fun submit(url: KioskUrl, body: String): Submission {
-        val result = call(url, JSONObject(body))
+        val result = call(url, JSONObject(body), deviceBoundSubmit = true)
         val id = result.requiredText("submissionId")
         val status = result.requiredText("status")
         if (!uuid.matches(id) || status !in proposalStates) throw KioskApiError("INVALID_RESPONSE")
         return Submission(id, status, null, null)
+    }
+
+    fun quote(url: KioskUrl, serviceMode: String, items: JSONArray): ReviewQuote {
+        val body = call(url, JSONObject().put("action", "quote")
+            .put("serviceMode", serviceMode).put("items", items))
+        if ((body.opt("version") as? Number)?.toDouble() != 1.0) throw KioskApiError("INVALID_RESPONSE")
+        val fingerprint = body.requiredText("fingerprint")
+        if (!Regex("[0-9a-f]{64}").matches(fingerprint)) throw KioskApiError("INVALID_RESPONSE")
+        val lines = body.array("lines", 20)
+        if (lines.length() == 0) throw KioskApiError("INVALID_RESPONSE")
+        val parsed = (0 until lines.length()).map { index ->
+            val line = lines.optJSONObject(index) ?: throw KioskApiError("INVALID_RESPONSE")
+            val modifiers = line.array("modifiers", 100)
+            val quantityValue = (line.opt("packQty") as? Number)?.toDouble()
+                ?: throw KioskApiError("INVALID_RESPONSE")
+            if (quantityValue % 1.0 != 0.0 || quantityValue !in 1.0..99.0)
+                throw KioskApiError("INVALID_RESPONSE")
+            val quantity = quantityValue.toInt()
+            QuoteLine(line.requiredText("productName"), line.optionalText("size") ?: "", quantity,
+                (0 until modifiers.length()).map { i ->
+                    modifiers.optJSONObject(i)?.requiredText("name") ?: throw KioskApiError("INVALID_RESPONSE")
+                }, line.amount("lineAmount"))
+        }
+        val mode = body.requiredText("serviceMode")
+        if (mode != serviceMode) throw KioskApiError("INVALID_RESPONSE")
+        val total = body.amount("total")
+        if (parsed.sumOf { (it.amount * 100).roundToLong() } != (total * 100).roundToLong())
+            throw KioskApiError("INVALID_RESPONSE")
+        return ReviewQuote(body.requiredText("storeName"), body.requiredText("locationName"),
+            mode, 1, fingerprint, total, parsed)
     }
 
     fun status(url: KioskUrl, id: String, key: String): Submission {

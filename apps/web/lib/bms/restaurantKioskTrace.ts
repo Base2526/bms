@@ -9,6 +9,7 @@ export async function listRestaurantKioskTrace(tenantId: string, locationId: str
   return kioskTenantRead(tenantId, async (client) => {
     const result = await client.query<RestaurantKioskTraceRow>(
     `SELECT s.id, s.service_mode, s.kiosk_id, s.location_id, loc.name AS location_name,
+            s.device_id, device.label AS device_label,
             jsonb_array_length(s.items) AS item_count,
             CASE WHEN s.status = 'PENDING' AND s.submitted_at <= now() - interval '30 minutes'
                  THEN 'EXPIRED' ELSE s.status END AS status,
@@ -25,6 +26,9 @@ export async function listRestaurantKioskTrace(tenantId: string, locationId: str
                        AND child.opened_at > s.reviewed_at) AS has_split_descendant
        FROM bms_restaurant_kiosk_submissions s
        JOIN bms_locations loc ON loc.tenant_id=s.tenant_id AND loc.id=s.location_id
+       LEFT JOIN bms_restaurant_kiosk_devices device
+         ON device.tenant_id = s.tenant_id AND device.location_id = s.location_id
+        AND device.id = s.device_id
        LEFT JOIN bms_restaurant_checks c
          ON c.tenant_id = s.tenant_id AND c.location_id = s.location_id AND c.id = s.check_id
        LEFT JOIN bms_orders o
@@ -63,7 +67,10 @@ export async function listRestaurantKioskTrace(tenantId: string, locationId: str
               i.product_name, i.pack_qty, i.status AS item_status,
               i.check_id AS current_check_id, kt.status AS kitchen_status,
               c.status AS check_status, c.current_order_id AS order_id,
-              o.status AS order_status, o.paid_at, oi.id AS order_item_id,
+              o.status AS order_status, o.paid_at, o.voided_at, oi.id AS order_item_id,
+              COALESCE((SELECT COUNT(*)::int FROM bms_payments p
+                         WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
+                           AND p.status = 'CONFIRMED'), 0) AS confirmed_payment_count,
               COALESCE(ret.returned_qty, 0)::int AS returned_qty
          FROM bms_restaurant_kiosk_submission_items m
          JOIN bms_restaurant_check_items i

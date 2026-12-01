@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { hasKioskPaidEvidence, isCurrentKioskPaymentConfirmation, isSingleSourceKioskCheck } from
   "../apps/web/lib/bms/restaurantKioskPaymentPolicy.ts";
@@ -36,4 +37,13 @@ test("paid display requires completed POS order and confirmed payment evidence",
   assert.equal(hasKioskPaidEvidence({ ...paid, orderStatus: "PENDING" }), false);
   assert.equal(hasKioskPaidEvidence({ ...paid, confirmedPaymentCount: 0 }), false);
   assert.equal(hasKioskPaidEvidence({ ...paid, voidedAt: new Date() }), false);
+});
+
+test("private assisted status expires after 24 hours and never reads provider money", async () => {
+  const service = await readFile(new URL("../apps/web/lib/bms/restaurantKioskPayment.ts", import.meta.url), "utf8");
+  const route = await readFile(new URL("../apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts", import.meta.url), "utf8");
+  assert.match(service, /submitted_at > now\(\) - interval '24 hours'/);
+  assert.match(service, /constantTimeTextEqual\(row\.idempotency_key, key\)/);
+  assert.match(route, /"cache-control": "no-store"/);
+  assert.doesNotMatch(service, /providerReference|createAttempt|QR_ISSUED/);
 });

@@ -7,7 +7,15 @@
 
 สถานะเอกสาร: ขั้นตอนตรวจที่ต้องทำบนฐานที่ restore และฮาร์ดแวร์จริง ยังไม่ใช่ผลผ่านการทดสอบ
 
+`10.156` เพิ่ม fingerprint ป้องกัน replay ของคำขอ assisted และค่า QR รายสาขา
+default off เท่านั้น. Pure contract ของ replay ผ่าน แต่ DB contract ที่ apply
+migration ซ้ำ, ตรวจ default/constraint/RLS ยังไม่รันเพราะไม่มีฐาน restore ที่
+ทิ้งได้. ต้องพิสูจน์ก่อนเปิด assisted pilot; QR self-checkout ยังไม่มี
+checkout, stock reservation, provider, staff settlement หรือ Android print job.
+
 Android source pilot แยกจาก Desktop shell: [README](../../apps/kiosk-android/README.md),
+[คู่มือปฏิบัติงานตั้งแต่ตั้งเครื่องถึงรายงาน](android-kiosk-operator-guide-th.md),
+[คู่มือสาธารณะ Kiosk และ Flow 11 จุด](../ui/learning-center.md#kiosk-pilot-guide),
 [แผนงาน](android-kiosk-install-plan-th.md),
 [prompt พัฒนา](android-kiosk-implementation-prompt-th.md),
 [prompt recheck](android-kiosk-recheck-prompt-th.md) และ
@@ -220,13 +228,79 @@ instrumentation หรือเครื่องพิมพ์จริงข�
 | --- | --- | --- |
 | รัน instrumentation test บน debug app เครื่องทดสอบ และตรวจ backup policy | Keystore roundtrip, tamper fail closed; manifest และ restore test ยืนยันว่า credential ไม่ถูกสำรอง/ย้ายเครื่อง | device/build, test report และ manifest/restore evidence ที่ไม่มี credential |
 | provision 2 จอ URL สาขาเดียว credential แยกกัน | bind แยก, revoke จอ A ไม่กระทบ B, rotate URL กระทบทั้งคู่ | server audit, redacted network trace |
+| Android native ส่งคำขอพร้อมหลักฐานเครื่องหลัง `10.155` | Trace แสดง device record ของเครื่องที่ส่งจริง; คำขอ public/legacy เป็น unknown; credential อีกสาขาหรือถูก revoke ใช้ไม่ได้; replay จากเครื่องอื่นไม่ย้ายคำขอ | restored-DB/FK/RLS, API และ Android network trace ที่ปกปิด credential |
 | DPC allowlist และ lock task บนรุ่นจริง | ลูกค้าออกด้วย Home/Back/gesture/notification/USB ไม่ได้; IT กู้ได้ | policy revision, คลิปบนเครื่องจริง |
 | ส่ง proposal → POS accept → KDS → payment/receipt | ขอบเขตธุรกิจอยู่ที่ Web/POS, ส่งซ้ำได้คำขอเดิม | restored DB/POS/KDS/receipt fixture |
+| คู่มือผู้ปฏิบัติงานซ้อมตั้งค่า → สั่ง → POS → คิว → รายงาน | บันทึกผลทุกแถวใน [ใบซ้อมภาษาไทย](android-kiosk-operator-guide-th.md) รวม Products, สาขา, PIN, LAN printer, POS receipt และเวลาส่งคำขอ/เวลาชำระ | รหัสคำขอ/บิลที่ปกปิดข้อมูล, เวลา, ผลผ่าน/ไม่ผ่าน/ไม่ได้ทดสอบ; ไม่มี URL, PIN หรือข้อมูลลูกค้า |
+| Android ตรวจรายการก่อนส่ง | quote ใหม่มาจาก server, แสดงสาขา/บรรทัด/ยอด, fingerprint เปลี่ยนเมื่อราคา/ตัวเลือก/สาขาเปลี่ยน, คำขอใหม่ถูกปฏิเสธเมื่อ quote เปลี่ยน | API/Android contract, browser fixture และ DB ที่กู้คืนได้; quote นี้ไม่กันสต็อกหรือพิสูจน์ยอด POS |
+| Android ส่งคำขอแล้วปล่อยจอ 2 นาที | จอซ่อนรหัสคำขอ/ชำระ/คิว; คำขอยังคงใน server และ attempt เข้ารหัสบนเครื่อง; พนักงานตรวจ POS และผ่าน PIN ดูแลจอก่อนล้าง attempt เพื่อเริ่มลูกค้าคนถัดไป | วิดีโอเครื่องจริงก่อน/หลัง idle, POS trace และทดสอบ reboot/เน็ตหลุด; source/JVM build ไม่พิสูจน์การซ่อนจริง |
 | ตั้งค่า LAN printer ด้วย PIN ดูแลจอ; ค้นหา/กรอก IP, ตรวจสถานะ, พิมพ์ใบทดสอบ | ต้องเห็นกระดาษจริง ภาษาไทยและ QR สแกนได้; กระดาษหมด/ฝาเปิด/timeout ไม่กลายเป็นผลสำเร็จ | รุ่น printer/firmware, ภาพถาด, scan result, network trace ที่ตัดข้อมูล |
 | network 429/503/TLS, revoke/PIN change, sleep/reboot/update | ไม่เปิด guest ผิดสถานะ, ไม่ล้าง cart ชั่วคราว, ไม่ submit ซ้ำ, signed update/recovery ได้ | คลิปและ HTTP trace ที่ตัด token/PIN |
 | kill process/reboot ระหว่างส่ง proposal ที่ผลตอบรับไม่แน่ชัด | startup review gate ปิด guest; พนักงานค้น POS, ยืนยันด้วยคนและผ่าน PIN ก่อนเริ่มคำขอใหม่; ไม่มี auto retry | ทดสอบบนจอจริง, idempotency key ที่ตัดข้อมูล, POS proposal audit; source gate มีแล้วแต่ Web page ยังเก็บ retry key ใน memory |
 
 **Go เฉพาะ pilot มีพนักงานกำกับ 1 สาขา** เมื่อฐาน restore ผ่านทุกกรณี P0 ที่มีเงินจริง/สต็อก, จอ touch + POS + KDS/เครื่องพิมพ์ + receipt/queue ผ่านจริง, พนักงานซ้อม fallback, มีผู้เฝ้าคำขอทุกช่วงเปิดจอ และผู้จัดการลงชื่อรับความเสี่ยงที่ยังเหลือ หากข้อใดไม่มีผลทดสอบ ให้เป็น **No-Go** แม้ `npm run gate` ผ่าน
+
+**QR self-checkout No-Go (1 ธ.ค. 2026):** เจ้าของระบบแจ้งว่ายังไม่มี merchant/sandbox provider, ยังไม่เลือกรุ่น Android/เครื่องพิมพ์ และยังไม่อนุมัติ backend auto settlement. Pilot ต้องให้พนักงานที่มีสิทธิ์ยืนยัน POS ด้วย PIN ของตน. ต้องมีบัญชี provider สำหรับสาขาทดสอบ, สัญญา webhook/lookup/refund ที่ตรวจสอบได้, อุปกรณ์จริง และผลทดสอบเงิน/กระดาษก่อนเปิด QR หรือรับรองว่าใบเสร็จพิมพ์ได้.
+
+หลักฐาน source รอบ `10.155`: Web gate ผ่าน pure 4,065/4,071 (6 ข้าม) และ build;
+Android JVM 34/34 กับ lint ผ่าน; browser fixture หน้า trace ไทย/อังกฤษ 1440/800/390 px
+และ in-app manual ไทย/อังกฤษ 1440/390 px ผ่าน. DB contract เริ่มไม่ได้เพราะไม่มี
+`POSTGRES_HOST`/`POSTGRES_DB` สำหรับฐาน restore; `adb devices` ว่างและไม่มี
+emulator executable ใน SDK รอบนี้. ยังไม่มี provider sandbox, กระดาษจริง,
+POS/KDS end-to-end หรือ MDM บนเครื่องเป้าหมาย จึงไม่เปลี่ยน Go/No-Go.
+
+หลักฐาน source รอบ `10.156` (1 ธ.ค. 2026):
+`cd apps/web && node ../../scripts/run-contract-tests.mjs pure restaurant-kiosk-contract`
+ผ่าน 17/17; `npx tsc --noEmit` ผ่าน; `cd apps/web && npm run gate` ผ่าน
+pure 4,066/4,072 (6 ข้าม), typecheck และ production build; และ
+`node scripts/android-kiosk-manual-browser-smoke.mjs` ผ่าน 4 รูปแบบ
+(ไทย/อังกฤษ × 1440/390 px) บน local build โดยจำลอง admin API เท่านั้น.
+`restaurant-kiosk-db-contract` มี assertion ใหม่สำหรับ reapply/default/
+constraint แต่ **ไม่ได้รัน** เพราะยังไม่มีฐาน PostgreSQL restore ที่ทิ้งได้.
+ไม่มีหลักฐาน provider, POS settlement ใหม่หรือกระดาษจาก Android; Go/No-Go
+ไม่เปลี่ยน.
+Pure contract อีกชุดสำหรับ binding ของ provider attempt, late/duplicate result
+และ print UNKNOWN ผ่าน 3/3 ด้วย
+`cd apps/web && node ../../scripts/run-contract-tests.mjs pure restaurant-kiosk-self-checkout-policy-contract`;
+`npx tsc --noEmit` ผ่านหลังเพิ่มชุดนี้. ยังไม่มี adapter ที่ใช้ contract
+ดังกล่าว จึงไม่ใช่ผลทดสอบรับเงินหรือพิมพ์ใบเสร็จ.
+
+Recheck source รอบถัดมา: Android ส่ง quote version `1` ในคำขอใหม่และคง body
+เก่าสำหรับ replay; public/private guest status จำกัด 24 ชั่วโมงและ `no-store`;
+manager trace ไม่แสดง PAID/สถานะคิวจากบิล void หรือบิลที่ไม่มี payment ยืนยัน.
+ยังต้องพิสูจน์ replay พร้อมกัน, RLS และ SQL read บนฐาน restore ที่ทิ้งได้;
+pure tests ไม่ยืนยัน transaction หรือ payment ใน PostgreSQL.
+
+Recheck ความเป็นส่วนตัวของ Android: source เดิมไม่ reset จอหลังส่งคำขอ ทำให้
+สถานะ/คิวค้างเห็นได้เมื่อไม่มีคนแตะจอ. แก้ให้หลัง idle 120 วินาทีซ่อน
+รายละเอียดโดยเก็บ attempt เดิม และเพิ่มทางให้พนักงานตรวจ POS ผ่าน PIN
+แล้วล้าง attempt ก่อนเปิดลูกค้าคนถัดไป. `:app:testDebugUnitTest :app:lintDebug`
+ผ่าน JVM 34/34 และ lint; ยังไม่ได้ทดสอบ idle บนเครื่อง Android จริง.
+เพิ่ม instrumentation สำหรับสถานะจำลองที่แสดงคิวก่อน idle แล้วตรวจว่า
+หน้าพักซ่อนรหัส/คิวและยังเก็บ encrypted attempt; test APK compile ผ่าน
+แต่ `adb devices` ว่าง จึง **ยังไม่ได้รัน** instrumentation นี้.
+`cd apps/web && npm run gate` ผ่าน pure 4,070/4,076 (ข้าม 6), typecheck
+และ production build; คู่มือ `/admin/manual` บน browser fixture ไทย/อังกฤษ
+1440/390 px ผ่าน 4/4. ผลนี้ไม่พิสูจน์การกู้คำขอหรือการซ่อนจอบนเครื่องจริง.
+
+ผลตรวจ source รอบนี้ (1 ธ.ค. 2026):
+`cd apps/web && npm run gate` ผ่าน pure 4,070/4,076 (ข้าม 6), typecheck
+และ production build. Narrow contracts ของ kiosk request, payment และ trace
+ผ่าน 17/17, 4/4 และ 5/5 ตามลำดับ. Android ใช้ JDK/SDK ในเครื่องรัน
+`gradlew :app:testDebugUnitTest :app:lintDebug` ผ่าน JVM 34/34 และ lint.
+Browser บน local build: `android-kiosk-manual-browser-smoke.mjs` ผ่าน 4
+รูปแบบไทย/อังกฤษ 1440/390 px; `restaurant-kiosk-admin-browser-smoke.mjs`
+ผ่าน 6 รูปแบบไทย/อังกฤษ 1440/800/390 px;
+`restaurant-kiosk-pos-browser-smoke.mjs` ผ่าน 6 รูปแบบ;
+`restaurant-kiosk-browser-smoke.mjs` ผ่าน 8 ขนาดจอ. Browser scripts ใช้
+fixture API จึงไม่พิสูจน์ฐาน POS หรือเงิน. `node --check` ของ
+`restaurant-pos-db-contract.test.mts` ผ่าน แต่ **ไม่ได้รัน DB mode**:
+`POSTGRES_HOST`, `POSTGRES_DB` และ restored-DB marker ไม่ได้ตั้ง.
+Assertions ที่ยังต้องรันบนฐาน restore: apply/reapply 10.155/10.156,
+tenant RLS/grants/FK, replay key เดิมทั้งปกติและสอง payload แข่งกัน,
+24 ชั่วโมง guest status, manager trace หลัง void และ POS sale/queue uniqueness.
+`adb devices` ไม่พบเครื่องและ SDK นี้ไม่มี emulator executable จึง **ไม่ได้รัน
+instrumentation**. Provider sandbox, เงินจริงและกระดาษจริงยังไม่ได้ทดสอบ.
 
 ก่อนขยายหลายสาขา: พิสูจน์ RLS/token locator ที่เพิ่มแล้ว; เสนอให้แปลง `PENDING` ที่เกิน 30 นาทีเป็น `EXPIRED` แล้วลบ proposal ที่ปฏิเสธ/หมดอายุเมื่อเกิน 30 วัน และลบ proposal ที่รับแล้วเมื่อเกิน 365 วัน โดยคง check/order/payment/receipt/audit ตามนโยบายหลักของระบบและเก็บ mapping ใน audit — ต้องให้เจ้าของข้อมูลอนุมัติช่วงเวลาและทดสอบ cleanup/restore ก่อนเปิด worker; เพิ่ม monitoring อายุ pending, acceptance failure, rate-limit, queue issue, KDS/print โดยใช้ metrics/structured logs ที่มีอยู่แทนการเขียน per-request ลง Postgres; load test Redis outage/429/503 หลาย instance และ fleet ceiling, 100 pending. URL ระดับสาขายังคงใช้ร่วมกันทุกเครื่อง. Kiosk throttling ไม่ใช้ `x-forwarded-for` เป็นฐาน IP limit
 

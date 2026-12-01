@@ -4,6 +4,15 @@
 > The Android printer setting prints a synthetic test page only. Cashier PIN and human
 > confirmation still govern restaurant Kiosk POS settlement; no automatic sale or receipt
 > printing has been enabled.
+> Android cart review reads the server catalog quote and sends its fingerprint
+> back on submission. A changed quote requires another review; the quote is not
+> the final POS total, stock reservation or payment evidence.
+> New native Android proposals can carry a separately verified physical device
+> ID in the manager trace after `10.155`; this gives no cashier or print authority.
+
+The current operator sequence from Android device/PIN/printer setup through
+restaurant POS settlement, receipt, pickup queue and reporting is in the
+[Thai Android Kiosk operator guide](android-kiosk-operator-guide-th.md).
 
 Order origin labels are separate from the payment surface: a restaurant check may include BMS
 Kiosk, table QR and POS-staff lines even though its order channel is `pos`. The POS check shows
@@ -2931,6 +2940,16 @@ exclude old return rows without `pack_qty`. Payment, refunds, discounts and VAT 
 allocated to Kiosk lines, so Kiosk net sales, refund amount and source-specific tax remain unknown.
 The public estimated menu price must not be described as before VAT: POS prices are configured
 inclusive, and the POS alone finalizes the bill and tax breakdown.
+New assisted Kiosk proposals after migration `10.156` reject reuse of the same
+idempotency key for a different normalized basket, service mode, branch or
+submitted catalog quote. Existing proposal rows compare their frozen basket.
+New Android submissions include quote version `1` in the replay identity;
+older saved submit bodies retain the prior hash format for exact retry.
+This does not make a quote a POS payable total or reserve stock; the separate
+QR branch preference remains default-off with no settlement path.
+The manager request trace now requires an active confirmed POS payment and a
+non-voided completed order before labelling linked lines PAID. A voided or
+payment-evidence-missing line needs POS review, and its pickup status is hidden.
 
 Before closing a shift, check the server pending count and resolve or hand over pending request
 codes. Closing the last POS shift temporarily pauses new kiosk requests; it does not disable the
