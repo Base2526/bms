@@ -5,6 +5,7 @@ import { learningLang, learningMetadata, Sidebar } from "../shared";
 import { ReadingChecklist } from "../Controls";
 import { BusinessGuideOverview } from "../BusinessGuideOverview";
 import { InventoryGuideOverview } from "../InventoryGuideOverview";
+import { KioskGuideOverview } from "../KioskGuideOverview";
 import type { BusinessTrackId } from "@/lib/learning/businessGuideFlow";
 import s from "../learning.module.css";
 import StructuredData from "@/components/seo/StructuredData";
@@ -94,6 +95,8 @@ export default async function TrackPage(
     ? (th ? ["สมัครและเข้าใช้", "ตั้งร้านและทีม", "เชื่อมช่องทางและ POS", "ตรวจผลก่อนเปิดจริง"] : ["Sign up and sign in", "Set up shop and staff", "Connect channels and POS", "Verify before go-live"])
     : id === "inventory"
     ? (th ? ["รับสินค้า", "โอนย้ายสาขา", "นับสต็อก", "ตัดสต็อก"] : ["Receive", "Transfer", "Count", "Deduct"])
+    : id === "kiosk"
+    ? (th ? ["ตั้งร้านและเครื่อง", "รับคำขอใน POS", "คิว / ใบเสร็จ", "ซ้อมก่อนเปิด"] : ["Set up shop & device", "Review in POS", "Queue / receipt", "Rehearse first"])
     : id === "retail"
       ? (th ? ["สินค้า / บาร์โค้ด", "POS", "คืนสินค้า", "รายงาน"] : ["Products / barcodes", "POS", "Returns", "Reports"])
       : id === "pet-supply"
@@ -118,7 +121,7 @@ export default async function TrackPage(
       <nav className={s.breadcrumb} aria-label="Breadcrumb"><Link href={localizedPublicPath("/learn", lang)}>{th ? "ศูนย์เรียนรู้" : "Learning center"}</Link><span>/</span><span>{localize(track.title, lang)}</span></nav>
       <section className={`${s.trackHero} ${s.inventoryTrackHero} ${id === "inventory" ? "" : s.businessTrackHero}`} data-track={id}>
         <div className={s.inventoryHeroCopy}>
-          <span className={s.eyebrow}>{items.length} {id === "building-materials" ? (th ? "บทเรียน · คู่มือทดลอง · ยังไม่พร้อมใช้ครบ" : "lessons · Pilot guide · Incomplete for rollout") : (th ? "บทเรียน · อ่านได้โดยไม่ต้องสมัคร" : "lessons · No signup needed")}</span>
+          <span className={s.eyebrow}>{items.length} {id === "building-materials" || id === "kiosk" ? (th ? "บทเรียน · คู่มือทดลอง · ยังไม่พร้อมเปิดจริง" : "lessons · Pilot guide · Not ready for live use") : (th ? "บทเรียน · อ่านได้โดยไม่ต้องสมัคร" : "lessons · No signup needed")}</span>
           <h1>{track.icon} {th ? "คู่มือ" : "Guide:"} {localize(track.title, lang)}</h1>
           <p>{localize(track.description, lang)}</p>
           {isDownloadablePosGuide(id) && <div className={s.guideDownloadActions} aria-label={th ? "ดาวน์โหลดคู่มือภาษาไทย" : "Download Thai-language guide"}>
@@ -154,9 +157,9 @@ export default async function TrackPage(
         <p className={s.formatNotice}>{formatNotice(format, lang)}</p>
       </section>}
 
-      {id === "inventory" ? <InventoryGuideOverview lang={lang} /> : id === "getting-started" ? <section className={s.callout}><h2>{th ? "เดินตามลำดับ แล้วตรวจผลจริง" : "Follow the path and verify real results"}</h2><p>{th ? "ทุกบทอ่านได้โดยไม่ต้องล็อกอิน การตั้งค่าร้านและข้อมูลจริงยังต้องใช้บัญชีและสิทธิ์ของร้าน ใช้ร้านทดสอบและข้อมูลสมมติเมื่อซ้อมงาน" : "Every lesson is public. Shop settings and live records still require an authorized account. Rehearse in a test shop with fictional data."}</p></section> : <BusinessGuideOverview track={id as BusinessTrackId} lang={lang} />}
+      {id === "inventory" ? <InventoryGuideOverview lang={lang} /> : id === "kiosk" ? <KioskGuideOverview lang={lang} /> : id === "getting-started" ? <section className={s.callout}><h2>{th ? "เดินตามลำดับ แล้วตรวจผลจริง" : "Follow the path and verify real results"}</h2><p>{th ? "ทุกบทอ่านได้โดยไม่ต้องล็อกอิน การตั้งค่าร้านและข้อมูลจริงยังต้องใช้บัญชีและสิทธิ์ของร้าน ใช้ร้านทดสอบและข้อมูลสมมติเมื่อซ้อมงาน" : "Every lesson is public. Shop settings and live records still require an authorized account. Rehearse in a test shop with fictional data."}</p></section> : <BusinessGuideOverview track={id as BusinessTrackId} lang={lang} />}
 
-      {id !== "inventory" && id !== "getting-started" && <section className={`${s.callout} ${s.businessInventoryCallout}`}><div><h2>{th ? "ต้องทำงานสต็อกแบบละเอียด?" : "Need the full inventory workflow?"}</h2><p>{th ? "งานรับเข้า โอน ตรวจนับ ยอดจอง ล็อต กักกัน ของเสีย และกระทบยอดอยู่ในคู่มือเฉพาะงาน" : "Receiving, transfers, counts, reservations, lots, quarantine, wastage and reconciliation live in the specialist guide."}</p></div><Link href={localizedPublicPath("/learn/inventory", lang)}>{th ? "เปิดคู่มือสต็อกและคลังสินค้า →" : "Open inventory & warehouse guide →"}</Link></section>}
+      {id !== "inventory" && id !== "kiosk" && id !== "getting-started" && <section className={`${s.callout} ${s.businessInventoryCallout}`}><div><h2>{th ? "ต้องทำงานสต็อกแบบละเอียด?" : "Need the full inventory workflow?"}</h2><p>{th ? "งานรับเข้า โอน ตรวจนับ ยอดจอง ล็อต กักกัน ของเสีย และกระทบยอดอยู่ในคู่มือเฉพาะงาน" : "Receiving, transfers, counts, reservations, lots, quarantine, wastage and reconciliation live in the specialist guide."}</p></div><Link href={localizedPublicPath("/learn/inventory", lang)}>{th ? "เปิดคู่มือสต็อกและคลังสินค้า →" : "Open inventory & warehouse guide →"}</Link></section>}
 
       <section className={s.inventoryLessonCatalog} aria-labelledby={`${id}-lessons-title`}>
         <div className={s.inventoryLessonCatalogHeading}><div><span aria-hidden="true">▣</span><h2 id={`${id}-lessons-title`}>{th ? "รายการบทเรียนทั้งหมด" : "All lessons"}</h2></div><strong>{items.length} {th ? "บทเรียน" : "lessons"}</strong></div>
