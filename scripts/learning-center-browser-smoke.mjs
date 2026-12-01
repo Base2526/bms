@@ -21,7 +21,7 @@ try {
     page.on("request", (request) => { if (request.url().includes("/api/")) requests.push(new URL(request.url()).pathname); });
     for (const width of [1440, 1100, 390, 320]) {
       await page.setViewportSize({ width, height: 950 });
-      for (const path of ["/learn", "/learn/getting-started", "/learn/retail", "/learn/board-game", "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/twenty-baht-shop", "/learn/factory-twine-straw", "/learn/guides/sign-in-account", "/learn/guides/retail-pos-sale", "/learn/guides/board-game-move-split", "/learn/guides/desktop-hardware", "/learn/guides/restaurant-service", "/learn/guides/restaurant-rehearsal", "/learn/guides/pharmacy-counter-sale", "/learn/guides/pharmacy-rehearsal", "/learn/guides/building-materials-quotations", "/learn/guides/building-materials-weighted", "/learn/guides/inventory-transfer-control", "/learn/guides/inventory-rehearsal", "/learn/guides/board-game-deposits", "/learn/guides/board-game-rehearsal"]) {
+      for (const path of ["/learn", "/learn/getting-started", "/learn/retail", "/learn/board-game", "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/kiosk", "/learn/twenty-baht-shop", "/learn/factory-twine-straw", "/learn/guides/sign-in-account", "/learn/guides/retail-pos-sale", "/learn/guides/board-game-move-split", "/learn/guides/desktop-hardware", "/learn/guides/restaurant-service", "/learn/guides/restaurant-rehearsal", "/learn/guides/pharmacy-counter-sale", "/learn/guides/pharmacy-rehearsal", "/learn/guides/building-materials-quotations", "/learn/guides/building-materials-weighted", "/learn/guides/inventory-transfer-control", "/learn/guides/inventory-rehearsal", "/learn/guides/kiosk-rehearsal", "/learn/guides/board-game-deposits", "/learn/guides/board-game-rehearsal"]) {
         const response = await page.goto(`${baseURL}${path}`, { waitUntil: "networkidle" });
         assert.equal(response.status(), 200, path);
         await page.locator("h1").waitFor();
@@ -172,6 +172,45 @@ try {
       assert.ok((await page.locator("article").innerText()).length > 600, `${articlePath}: missing content`);
     }
     console.log(`Verified ${inventoryPaths.length} inventory articles in ${lang}`);
+    await page.goto(`${baseURL}/learn/kiosk`);
+    assert.equal(await page.getByRole("region", { name: lang === "th" ? "ตารางสถานะ Kiosk" : "Kiosk status table" }).getByRole("table").count(), 1);
+    const kioskFlow = page.locator('section[aria-labelledby="kiosk-flow-overview-title"]');
+    assert.equal(await kioskFlow.locator('[data-track="kiosk"] li').count(), 11);
+    assert.equal(await kioskFlow.locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
+    await kioskFlow.locator('[data-track="kiosk"] li').nth(5).getByRole('button').click();
+    assert.match(await kioskFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /6\s*\/\s*11/);
+    assert.equal(await kioskFlow.locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
+    assert.match(await kioskFlow.getByRole('status').innerText(), lang === 'th' ? /เสียงจากอุปกรณ์.*AI Studio ยังไม่ครบ/ : /Device speech.*AI Studio recordings pending/);
+    const speed = kioskFlow.getByRole('combobox', { name: lang === 'th' ? 'ความเร็ว' : 'Speed' });
+    await speed.selectOption('1.25');
+    assert.equal(await speed.inputValue(), '1.25');
+    await kioskFlow.getByRole('button', { name: lang === 'th' ? 'ถัดไป' : 'Next' }).click();
+    assert.match(await kioskFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /7\s*\/\s*11/);
+    await kioskFlow.getByRole('button', { name: lang === 'th' ? 'ถัดไป' : 'Next' }).click();
+    assert.match(await kioskFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /8\s*\/\s*11/);
+    const kioskFullscreen = kioskFlow.getByRole('button', { name: lang === 'th' ? 'ดู Flow เต็มจอ' : 'View flow full screen' });
+    await kioskFullscreen.click();
+    assert.equal(await page.getByRole('dialog').locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
+    assert.ok((await page.getByRole('dialog').innerText()).includes(lang === 'th' ? 'ตรวจบิลขายสำเร็จ' : 'Verify the completed POS bill'));
+    await page.getByRole('dialog').getByRole('button', { name: lang === 'th' ? 'ออกจากโหมดเต็มจอ' : 'Exit full screen' }).click();
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    for (const selector of ['main h1', 'main section[class*="kioskPilotNotice"] h2', 'main table tbody td', 'main div[class*="kioskRoleGrid"] a']) {
+      const foreground = await page.locator(selector).first().evaluate((element) => getComputedStyle(element).color);
+      assert.equal(foreground, 'rgb(15, 23, 42)', `${selector}: light card must stay readable in ${lang} theme`);
+    }
+    assert.equal(await page.locator('main a[download]').count(), 0, "Kiosk has no verified download artifact");
+    const kioskPaths = await page.locator('main ol a[href*="track=kiosk"]').evaluateAll((links) =>
+      [...new Set(links.map((link) => link.getAttribute("href")))]);
+    assert.equal(kioskPaths.length, 8, "Kiosk path must have eight lessons");
+    for (const articlePath of kioskPaths) {
+      const response = await page.goto(`${baseURL}${articlePath}`);
+      assert.equal(response.status(), 200, articlePath);
+      assert.ok(await page.locator("article ol li").count() >= 4, `${articlePath}: missing steps`);
+      assert.ok((await page.locator("article").innerText()).length > 600, `${articlePath}: missing content`);
+      const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: innerWidth }));
+      assert.ok(size.scroll <= size.width + 1, `${articlePath}: mobile overflow`);
+    }
+    console.log(`Verified ${kioskPaths.length} Kiosk articles in ${lang}`);
     assert.ok(requests.every((path) => path === "/api/auth/me"), `Unexpected public API calls: ${requests.join(",")}`);
     await page.goto(`${baseURL}/learn`);
     await page.getByRole("searchbox").fill("แยกกลุ่ม");
@@ -229,6 +268,8 @@ try {
   assert.equal(sitemap.status(), 200);
   assert.match(await sitemap.text(), /\/learn\/guides\/board-game-checkout/);
   assert.match(await sitemap.text(), /\/learn\/building-materials/);
+  assert.match(await sitemap.text(), /\/learn\/kiosk/);
+  assert.match(await sitemap.text(), /\/learn\/guides\/kiosk-rehearsal/);
   await context.close();
   const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const mobile = await mobileContext.newPage();
@@ -270,7 +311,7 @@ try {
   await noJsMobileContext.close();
   const headerDestinations = [
     "/", "/learn", "/learn/getting-started", "/learn/retail", "/learn/board-game",
-    "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory",
+    "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/kiosk",
     "/learn/twenty-baht-shop", "/learn/factory-twine-straw", "/learn/guides/pos-devices",
     "/learn/guides/line-ai-booking", "/learn/guides/outages-support", "/learn/guides/launch-checklist",
   ];
@@ -310,7 +351,7 @@ try {
   await navigation.getByRole("heading", { name: /ไม่พบบทเรียนนี้|Lesson not found/ }).waitFor();
   for (const width of [1440, 1024, 390]) {
     await navigation.setViewportSize({ width, height: 950 });
-    await navigation.goto(`${baseURL}/`, { waitUntil: "domcontentloaded" });
+    await navigation.goto(`${baseURL}/`, { waitUntil: "networkidle" });
     await navigation.locator('footer a[href$="/learn"]').waitFor();
     await navigation.locator('footer a[href$="/learn/retail"]').waitFor();
     await navigation.locator('footer a[href$="/learn/restaurant"]').waitFor();

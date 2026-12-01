@@ -7,6 +7,7 @@ import { businessTrackIds, getTrackLessons, isRestaurantFormat, isRetailFormat, 
 import { inventoryNarrationCues } from "../apps/web/lib/learning/inventoryNarration.ts";
 import { businessGuideFlows, businessNarrationCues, type BusinessTrackId } from "../apps/web/lib/learning/businessGuideFlow.ts";
 import { factoryNodes } from "../apps/web/lib/learning/factoryGuideFlow.ts";
+import { kioskFlowLanes, kioskFlowNodes } from "../apps/web/lib/learning/kioskGuideFlow.ts";
 import { twentyBahtFlow, twentyBahtSteps } from "../apps/web/lib/learning/twentyBahtGuide.ts";
 
 test("twenty-baht pilot guide ships complete bilingual steps and verified Thai clips", () => {
@@ -40,8 +41,8 @@ test("public learning paths resolve unique bilingual lessons and real action des
     const path = getTrackLessons(track);
     assert.equal(path.length, trackOrder[track].length);
     assert.equal(new Set(path.map((lesson) => lesson.slug)).size, path.length);
-    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
-    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
+    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "kiosk" ? "kiosk-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
+    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "kiosk" ? "kiosk-rehearsal" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
     for (const lesson of path) assert.ok(lesson.tracks.includes(track));
     assert.deepEqual(new Set(path.map((lesson) => lesson.slug)), new Set(lessons.filter((lesson) => lesson.tracks.includes(track)).map((lesson) => lesson.slug)));
   }
@@ -53,7 +54,7 @@ test("public learning paths resolve unique bilingual lessons and real action des
       assert.doesNotMatch(`${field.th} ${field.en}`, /TODO|bms_\w+|BMS_SECRET|sk-[a-zA-Z0-9]+/);
     }
     assert.ok(["", "(main)", "(admin)", "(auth)", "(pos)"].some((group) => existsSync(resolve(import.meta.dirname, "../apps/web/app", group, lesson.action.slice(1), "page.tsx")))
-      || (lesson.action === "/learn/getting-started" && isTrack("getting-started") && existsSync(resolve(import.meta.dirname, "../apps/web/app/learn/[track]/page.tsx"))), `Missing destination: ${lesson.action}`);
+      || ((lesson.action === "/learn/getting-started" || lesson.action === "/learn/kiosk") && isTrack(lesson.action.split("/").at(-1)!) && existsSync(resolve(import.meta.dirname, "../apps/web/app/learn/[track]/page.tsx"))), `Missing destination: ${lesson.action}`);
   }
 });
 
@@ -88,7 +89,7 @@ test("getting-started path is ordered, public, bilingual and linked from task pa
 
 test("inventory is a cross-business specialist guide with the complete controlled stock lifecycle", () => {
   assert.deepEqual(businessTrackIds, ["retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials"]);
-  assert.deepEqual(specialistTrackIds, ["inventory"]);
+  assert.deepEqual(specialistTrackIds, ["inventory", "kiosk"]);
   const path = getTrackLessons("inventory");
   const slugs = path.map((lesson) => lesson.slug);
   for (const required of [
@@ -107,6 +108,35 @@ test("inventory is a cross-business specialist guide with the complete controlle
   assert.match(inventoryText, /Excel.*CSV.*PDF|Excel, CSV or PDF/);
   assert.match(inventoryText, /human.*confirm|คน.*ยืนยัน/);
   assert.equal(isTrack("inventory"), true);
+});
+
+test("kiosk pilot guide is bilingual, ordered, searchable and separated from payment authority", () => {
+  const path = getTrackLessons("kiosk");
+  assert.deepEqual(path.map((lesson) => lesson.slug), trackOrder.kiosk);
+  assert.equal(path.length, 8);
+  assert.equal(isTrack("kiosk"), true);
+  assert.ok(searchLessons("PIN ดูแลจอ", "th", "kiosk").some((lesson) => lesson.slug === "kiosk-pair-device"));
+  assert.ok(searchLessons("queue receipt", "en", "kiosk").some((lesson) => lesson.slug === "kiosk-queue-receipt"));
+  const copy = path.flatMap((lesson) => [lesson.title, lesson.summary, lesson.menu, lesson.prerequisite,
+    ...lesson.steps, lesson.example, lesson.check, lesson.caution].filter(Boolean))
+    .map((field) => `${field!.th} ${field!.en}`).join(" ");
+  for (const required of ["Restaurant", "Retail", "DINE_IN", "TAKEAWAY", "POS", "cashier PIN",
+    "LAN", "pickup", "report.view", "No-Go", "sandbox"]) {
+    assert.ok(copy.includes(required), `Missing Kiosk topic: ${required}`);
+  }
+  assert.match(copy, /ไม่ใช่ใบเสร็จขาย/);
+  assert.match(copy, /ไม่มี.*print job|no sale-receipt print job/i);
+  const overview = readFileSync(new URL("../apps/web/app/learn/KioskGuideOverview.tsx", import.meta.url), "utf8");
+  assert.match(overview, /ทำได้ตอนนี้ใน source pilot/);
+  assert.match(overview, /ยังไม่รองรับ/);
+  assert.match(overview, /ต้องทดสอบก่อนเปิดจริง/);
+  assert.match(overview, /QR self-checkout/);
+  assert.match(overview, /ตรวจและรับคำขอ → ส่งครัว → รับเงินใน POS/);
+  const requestLesson = path.find((lesson) => lesson.slug === "kiosk-request-pos")!;
+  assert.match(requestLesson.check.th, /PAID จากบิลขายสำเร็จและ payment ที่ยืนยันแล้ว ใบเสร็จต้องตรวจแยก/);
+  assert.match(path.find((lesson) => lesson.slug === "kiosk-rehearsal")!.summary.en, /kitchen → POS payment/);
+  const layout = readFileSync(new URL("../apps/web/app/learn/layout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /path: "\/learn\/kiosk"/);
 });
 
 test("inventory Thai narration ships one verified recording for every highlighted cue", () => {
@@ -231,6 +261,42 @@ test("factory narration is either device-backed or a complete verified Gemini 3.
     const clip = manifest[String(index)];
     assert.equal(clip.text, node.explanation.th);
     assert.match(clip.file, /^\/audio\/learning-factory\/th\/[a-f0-9]{24}\.wav$/);
+    assert.ok(clip.duration > 0.2 && clip.duration < 90);
+    const file = new URL(`../apps/web/public${clip.file}`, import.meta.url);
+    assert.ok(statSync(file).size > 1000);
+    assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), clip.sha256);
+    assert.equal(provenance.cues[index].sha256, clip.sha256);
+  }
+});
+
+test("Kiosk Flow stays assisted and publishes AI Studio voice only as a complete verified pack", () => {
+  assert.equal(kioskFlowLanes.length, 3);
+  assert.equal(kioskFlowNodes.length, 11);
+  assert.equal(new Set(kioskFlowNodes.map((node) => node.id)).size, kioskFlowNodes.length);
+  assert.deepEqual(kioskFlowNodes.map((node) => node.role).filter((role) => role === "guest"), ["guest", "guest"]);
+  for (const node of kioskFlowNodes) {
+    assert.ok(getTrackLessons("kiosk").some((lesson) => lesson.slug === node.lesson));
+    for (const field of [node.title, node.detail, node.narration]) assert.ok(field.th.trim() && field.en.trim());
+  }
+  const thai = kioskFlowNodes.map((node) => node.narration.th).join(" ");
+  assert.match(thai, /ยังไม่กันสต็อก/);
+  assert.match(thai, /ส่งครัว.*ยังไม่ได้รับเงิน/);
+  assert.match(thai, /PIN ของตน/);
+  assert.match(thai, /ยังไม่พิมพ์ใบเสร็จขาย/);
+  assert.match(thai, /payment ที่ยืนยันใน POS แล้วตรวจใบเสร็จของบิลนั้นแยกกัน/);
+  assert.match(thai, /QR self-checkout ยังปิด/);
+  const manifest = JSON.parse(readFileSync(new URL("../apps/web/app/learn/kioskThaiAudio.json", import.meta.url), "utf8"));
+  const indices = Object.keys(manifest);
+  assert.ok(indices.length === 0 || indices.length === kioskFlowNodes.length, "Never publish a partial Kiosk voice pack");
+  if (!indices.length) return;
+  const provenance = JSON.parse(readFileSync(new URL("../apps/web/public/audio/learning-kiosk/th/provenance.json", import.meta.url), "utf8"));
+  assert.equal(provenance.provider, "google-ai-studio");
+  assert.equal(provenance.model, "gemini-3.8-flash-tts");
+  assert.equal(provenance.cues.length, kioskFlowNodes.length);
+  for (const [index, node] of kioskFlowNodes.entries()) {
+    const clip = manifest[String(index)];
+    assert.equal(clip.text, node.narration.th);
+    assert.match(clip.file, /^\/audio\/learning-kiosk\/th\/[a-f0-9]{24}\.wav$/);
     assert.ok(clip.duration > 0.2 && clip.duration < 90);
     const file = new URL(`../apps/web/public${clip.file}`, import.meta.url);
     assert.ok(statSync(file).size > 1000);

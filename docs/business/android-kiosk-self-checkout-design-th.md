@@ -1,11 +1,53 @@
 # Android Kiosk TAKEAWAY self-checkout: design and release gates
 
-**Status (30 พ.ย. 2026): design only / No-Go for QR self-checkout.** The Android
-source has a maintenance-only LAN printer setup and a synthetic test page. The
+**Status (1 ธ.ค. 2026): assisted review quote implemented; QR self-checkout No-Go.**
+Migration `10.156` now binds new assisted request keys to the normalized basket,
+branch, mode and submitted catalog quote. It adds a default-off branch QR
+preference only; there is no management writer or checkout/payment runtime for
+that flag. Its DB contract has not run because no disposable restored DB exists.
+The pure `restaurantKioskSelfCheckoutPolicy` contract compares exact merchant,
+tenant, branch, checkout, version, satang amount, THB and provider reference;
+late/different success goes to staff review, and uncertain printer output
+cannot be retried without a human tray check. It is not wired to a payment
+provider, database checkout or Android print worker and cannot produce PAID.
+The assisted recheck now sends quote version explicitly from Android and keeps
+old encrypted submit bodies replayable. Guest reads expire after 24 hours and
+use no-store; the manager trace rejects voided or payment-unconfirmed PAID
+claims. This does not implement future phone tracking or QR checkout status.
+
+## Implementation ledger (1 Dec 2026)
+
+| Area | Verified in source | Engineering still required | External evidence/owner |
+| --- | --- | --- | --- |
+| Assisted request | Native review quote, device attribution, cashier acceptance, POS-backed status; `10.156` rejects changed-payload replay | Restore-DB migration, RLS, concurrency and transaction proof | Engineer/DB operator supplies disposable restored database |
+| Prepayment checkout | Read-only catalog quote only | Final POS-priced versioned quote, expiring stock reservation, changed-quote acknowledgment, no-kitchen prepay lifecycle | Engineer; DB proof required before release |
+| QR money | Default-off branch column and pure binding/transition guards only | Provider adapter, authenticated raw-body webhook, attempt/event store, reconciliation, late/duplicate review and staff worklist | Owner selects merchant provider and supplies sandbox/API contract, without posting secrets |
+| POS and queue | Assisted cashier sale and existing pickup queue | Separate provider-paid cashier PIN settlement, after-sale kitchen dispatch and same-order queue retry | Owner confirms cashier-confirmed policy; engineer implements and DB-tests |
+| Android receipt | LAN discovery/configuration, synthetic test page and pure unknown/retry guard only | Server device-bound sale receipt job, native claim/write/unknown handling, staff reprint audit | Owner selects Android/printer models; engineer tests real paper and fault cases |
+| Reports/status | Assisted request trace and source-limited report | Separate checkout evidence/status/review views; source-line allocation before net/VAT/refund claims | Engineer; provider and DB test evidence |
+
+**Go/No-Go:** assisted pilot remains **No-Go** pending restored-DB and physical
+pilot evidence. QR self-checkout remains **No-Go** because the prepay lifecycle,
+provider integration, cashier settlement and receipt pipeline are absent. A
+passed build, emulator run or pure contract does not establish real money or
+paper output. No auto-settlement exception has been approved; the proposed
+pilot requires the authorized cashier's own PIN.
+The Android source has a maintenance-only LAN printer setup and a synthetic test page. The
 restaurant guest still submits proposals; a cashier accepts, settles and issues
 the existing pickup queue. No bill-bound payment-provider account, webhook,
 automatic POS sale, paid-receipt print job, target printer or field evidence has
 been supplied. Never label a generated amount QR as proof of payment.
+
+The native restaurant cart now requests a fresh server catalog quote before the
+guest can submit. It shows the branch, priced lines and the server quote, then
+sends a versioned branch/mode/line fingerprint; the server recomputes and rejects
+a changed quote before creating a proposal. This read-only quote does **not**
+reserve stock, include final POS VAT/discounts, create a sale, issue a queue or
+open a QR attempt. A cashier still reviews and settles the accepted check.
+New native proposal submissions can also carry a verified physical-device
+credential. Migration `10.155` records the same-branch device ID for manager
+trace; public/legacy requests remain unknown. This is the identity prerequisite
+for a future device-assigned print job, not an implemented receipt pipeline.
 
 ## Product boundary
 
@@ -109,6 +151,20 @@ The native app has no guest JavaScript print bridge. A real receipt job needs
 a separate authenticated server contract and a POS-backed receipt payload;
 the maintenance test page is never a receipt.
 
+Source audit for the next implementation: `listRecentPosSales()` in
+`apps/web/lib/bms/pos.ts` builds the authoritative receipt payload but its
+existing caller is scoped to a POS device and the object contains member
+details. The Kiosk must not call the POS recent-sales route or copy that object
+to the guest. Extract an exact-order, tenant/branch-checked receipt projection
+from the same POS snapshot, omit member and payment reference data unnecessary
+for paper, and create the job only after the POS sale and real pickup number
+exist. The existing `KioskLanPrinter.printTest()` writes a synthetic raster;
+it has no sale-receipt renderer, claim/ack protocol or server audit. A device
+claim must bind the private submission proof to a verified kiosk credential
+in a tenant transaction. A lost ack after any bytes are written becomes
+UNKNOWN/STAFF_REVIEW, never a blind resend. This is outstanding engineering
+work, followed by printer-model, Thai, QR, paper-out and reboot tests.
+
 ## Authorization decision required before automatic settlement
 
 `AGENTS.md` currently requires RBAC, cashier PIN and explicit human
@@ -121,6 +177,23 @@ embedded PIN, a forged user, the kiosk maintenance credential or a cron secret
 to bypass this boundary.
 
 ## Provider and printer selection gates
+
+As of 1 Dec 2026 the owner has confirmed: no merchant provider or sandbox
+account, no selected Android/printer model, and no approval for automatic POS
+settlement. The pilot must use a cashier's own POS PIN. These are release gates,
+not implementation defaults. The quote API is usable for assisted review only;
+it must not be relabeled as a payment checkout.
+
+Official-document research, **candidate only**: Omise PromptPay exposes a
+bill-created source/charge with THB minor units, a QR document, expiry and
+`charge.complete`; its current webhook guide specifies HMAC-SHA256 over
+`timestamp.raw_body` with a base64-decoded secret and a signature rotation
+format. Its PromptPay guide says those charges cannot be voided or refunded
+through Omise. Therefore the owner must resolve a documented manual refund
+procedure or choose a different provider before selection. This document does
+not select Omise or authorize an adapter without an account and sandbox tests.
+Sources: [PromptPay](https://docs.omise.co/promptpay),
+[Webhooks](https://docs.omise.co/api-webhooks).
 
 - Select a provider only after checking its current official API contract,
   merchant identity, dynamic QR, webhook authentication, transaction lookup,
@@ -144,3 +217,19 @@ to bypass this boundary.
 Related contracts: [payment.md](payment.md), [pos.md](pos.md),
 [agent-invariants.md](../agent-invariants.md),
 [Android source](../../apps/kiosk-android/README.md).
+
+## Verification recorded on `codex/kiosk-qr-pilot` (1 Dec 2026)
+
+| Command | Observed result | Limit |
+| --- | --- | --- |
+| `node ../../scripts/run-contract-tests.mjs pure restaurant-kiosk-contract` from `apps/web` | 16 passed, 0 failed | No database or provider |
+| `npm run gate` from `apps/web` after `10.155` work | typecheck/build passed; pure 4,065 passed, 6 skipped, 0 failed | No DB suite or live money |
+| Android Gradle `:app:testDebugUnitTest :app:lintDebug` after native device attribution | 34 JVM tests passed, lint passed | No attached Android device or printer; no APK release build in this change |
+| `node scripts/restaurant-kiosk-browser-smoke.mjs` against local production build | 8 fixture viewports passed, including 390×844 and 320×700 | Mock API; does not exercise native Android quote or POS |
+| `node scripts/restaurant-kiosk-admin-browser-smoke.mjs` against local production build | Thai/English manager trace passed at 1440/800/390 px, including known native vs unknown legacy device | Fixture API, not DB proof |
+| `node scripts/android-kiosk-manual-browser-smoke.mjs` against local production build | Thai/English manual passed at 1440/390 px with no horizontal overflow | Fixture login, not operator sign-off |
+| DB contract runner for device attribution | Could not start: `POSTGRES_HOST`/`POSTGRES_DB` test configuration absent | Migration/RLS/FK still unproved on restored DB |
+
+No restored-DB contract, provider sandbox, instrumentation on target hardware,
+cashier-to-kitchen end-to-end, physical Thai print, paper-error or MDM evidence
+was available for this branch. The release decision remains **No-Go**.

@@ -1,5 +1,24 @@
 # BMS Android Kiosk (source pilot)
 
+Thai step-by-step [operator guide](../../docs/business/android-kiosk-operator-guide-th.md)
+covers branch/POS setup, one-time device credential, maintenance PIN, LAN printer,
+TAKEAWAY requests, cashier settlement, receipt/pickup queue, reports and recovery.
+The public [bilingual pilot lessons and 11-step Flow](../../docs/ui/learning-center.md#kiosk-pilot-guide)
+follow the same assisted sequence; staff accept and send kitchen work before
+cashier payment. PAID comes from POS sale/payment evidence, not an Android
+receipt print or the synthetic LAN test page.
+Backend migration `10.156` rejects a repeated assisted request key with changed
+items or quote fingerprint and adds a default-off QR branch preference. It does
+not add a QR payment screen, receipt print job or Android printer command.
+New assisted submissions send quote version `1` with the fingerprint. Encrypted
+older submit bodies retain their prior form for safe retry. Guest status reads
+expire after 24 hours; staff can continue tracing an older request in POS.
+An earlier 1 Dec 2026 source-only check after that change passed 34/34 JVM tests
+and Android lint with the local JDK/SDK. No connected device or emulator
+executable was available in that run; this does not establish physical kiosk behavior.
+IT deployment and rollback remain in the
+[install runbook](../../docs/business/android-kiosk-install-runbook-th.md).
+
 **Status, 1 Dec 2026:** Kotlin/Android source with a native restaurant customer UI
 that calls the existing public Kiosk API. The food/beverage retail customer route
 still uses the restricted WebView. This is a source pilot, not a proven Android →
@@ -19,7 +38,7 @@ Food/beverage counter pickup has its own
 model, firmware, WebView provider and distribution path are
 **PENDING HARDWARE**.
 
-The 1 Dec 2026 recheck passed 21/21 JVM tests, Android lint and
+Another 1 Dec 2026 run passed 21/21 JVM tests, Android lint and
 7/7 emulator instrumentation tests, including a bundled-asset/readiness check
 and offline pairing retry with network disabled. A real Android phone has not yet been tested with this
 APK.
@@ -35,7 +54,12 @@ The exact bound URL
 selects the corresponding `restaurant-kiosk-device` or `retail-kiosk-device`
 endpoint; the server checks the credential, archetype and branch. It uses
 GET/POST there for status, binding and maintenance PIN. Native restaurant
-requests and the retail guest WebView use only the public kiosk URL. The shell
+proposal submissions include the active device credential in a native HTTPS
+header so the server can bind a new submission to this physical device. Menu,
+quote and status reads still use only the public kiosk URL. The retail guest
+WebView never receives this header or a JavaScript bridge. A shared public URL
+or a browser proposal remains unattributed; `10.155` adds only verified device
+attribution, not payment or print authority. The shell
 never receives cashier credentials, accepts proposals, calculates prices,
 settles checks or prints sale receipts. The native maintenance screen can print
 only a synthetic printer test page.
@@ -149,6 +173,16 @@ assisted-pilot Electron customer shell.
   printer settings does not extend the two-minute PIN window. No paid-receipt
   print job, USB/Bluetooth/OEM driver or automatic QR payment integration
   exists. Physical paper, Thai font and QR scanning remain unverified.
+- Native restaurant cart review now requests the existing server-priced catalog
+  quote and displays the branch, lines and amount before submitting. It sends a
+  versioned fingerprint back; a changed price/option/branch is rejected for a
+  fresh review. The quote is an estimate before POS tax/discount and is not a
+  stock reservation or QR payment attempt. The old cashier-assisted flow remains
+  in force; there is no provider account, selected printer hardware or approval
+  for automatic POS settlement.
+  On the `codex/kiosk-qr-pilot` source branch, 33/33 Android JVM tests,
+  `lintDebug`, `assembleDebug` and `assembleDebugAndroidTest` passed. No Android
+  device was attached for instrumentation or physical printing in this run.
 
 ## Build and tests
 
@@ -158,6 +192,7 @@ After server-verified pairing, POS review and maintenance PIN, the restaurant
 guest uses Android Views and the existing public `GET/POST
 /api/bms/restaurant-kiosk/[token]` API. It selects dine-in/takeaway, reads the
 live menu, fetches server-priced size/modifier details, edits a local cart,
+sends a read-only quote request and displays the server-priced review,
 sends one frozen proposal, and polls private status using the submission ID
 and idempotency key in a POST body. A proposal remains `PENDING` until POS staff
 review. `ACCEPTED` can expose POS-confirmed amount and cash-at-counter steps;
@@ -173,10 +208,14 @@ The customer UI distinguishes loading, empty menu, READY, PAUSED, network/DNS,
 TLS, timeout, rate limit, server failure, unavailable URL, rejected/expired
 proposal and uncertain submission. It offers retry or staff guidance without
 showing a raw URL, token, credential, PIN or server code. Refreshing readiness
-does not erase a cart; ordinary 120-second idle reset clears only a cart that
-has no frozen proposal. A frozen proposal survives process death in an
-encrypted, no-backup file and must be resolved with the same key after the
-staff review/PIN gate. Release still requires managed lock task. This native
+does not erase a cart. After 120 seconds idle, an unsent cart is cleared;
+a submitted or uncertain request instead shows a privacy screen with no code,
+payment or queue. Staff must check the branch POS, pass the device maintenance
+PIN, and use **Check POS and start next customer** to clear the saved attempt.
+The server request is not cancelled. A frozen proposal survives process death
+in an encrypted, no-backup file until staff clears it; returning to the guest
+screen after the PIN gate restores the same attempt. Release still requires
+managed lock task. This native
 flow has not yet been exercised against an isolated/restorable DB tenant or
 physical Android screen, so POS acceptance, check/order creation and payment
 remain unverified for this APK.
@@ -284,6 +323,13 @@ Thai and English views under `app/build/test-screenshots/`; it uses a synthetic
 only on that isolated emulator. The real Android → server → POS → check/order
 flow and its payment states remain untested because there is no confirmed
 isolated, restorable restaurant fixture tenant and no target Android hardware.
+The latest idle-privacy change passed `:app:testDebugUnitTest :app:lintDebug`
+(34/34 JVM tests) and compiled `:app:assembleDebugAndroidTest`. The new
+instrumentation checks that a synthetic paid queue disappears from the screen
+after idle while its encrypted attempt remains. It has **not run**: `adb devices`
+returned no attached device. The Web gate passed 4,070/4,076 pure tests (6
+skipped), typecheck and build; `/admin/manual` browser fixture passed Thai/English
+at 1440/390 px. These checks do not establish real payment or paper output.
 The instrumentation tests check Keystore roundtrip, tamper rejection,
 interrupted atomic-write recovery, that a saved config cold start shows
 the review and PIN on one screen without creating a WebView, and that the device credential

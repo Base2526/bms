@@ -1219,6 +1219,12 @@ own dine-in service. Operator detail:
   immutable check-item links. Migration `10.152` adds append-only evidence for direct staff
   check-item adds and newly accepted table-QR lines, plus trusted non-restaurant order entry.
   The shared public URL identifies a branch kiosk record, not a physical Desktop machine.
+  Migration `10.155` optionally records `device_id` on a new native Android
+  submission only after the service verifies an active, PIN-configured device
+  credential against that tenant and branch, then rechecks it under the tenant
+  transaction. A public/legacy request has no verified device. A replay from
+  another device cannot claim an already device-bound request. This attribution
+  does not authorize payment, POS settlement or receipt printing.
   `bms_orders.channel=pos` is a workflow value, not proof of staff entry. A paid restaurant bill
   is proven Kiosk-only only when all current order lines link to accepted Kiosk items and there
   are no extra lines; a proven mixed bill needs another proven source. Unlinked or legacy lines
@@ -1234,6 +1240,38 @@ own dine-in service. Operator detail:
   only linked return-item quantities with a stored `pack_qty` count as kiosk pieces.
   Legacy missing links or quantities remain unknown. The customer screen displays menu
   prices as estimates; only POS determines the final payment and VAT breakdown.
+  Android's native cart requests a read-only, versioned server catalog quote before
+  submission and returns its branch/mode/line fingerprint. A mismatch rejects a new
+  proposal for another customer review. The quote reserves no stock and cannot be
+  used to create a QR, receipt, payment status or pickup number. No merchant
+  provider, target hardware or auto-settlement policy approval exists for this pilot;
+  a cashier still settles with their own POS PIN.
+  Migration `10.156` binds each *new assisted proposal* idempotency key to a
+  SHA-256 fingerprint of its normalized items, branch, mode and submitted quote
+  fingerprint. Both the early replay and the insert-conflict path reject a
+  different payload; legacy rows without a fingerprint compare frozen items.
+  This is proposal identity, not payment evidence. The same migration adds a
+  separate branch QR preference defaulting to false. No writer or payment
+  adapter enables it yet, so assisted ordering remains the only runtime flow.
+  New Android submissions send the reviewed quote version explicitly; the
+  request fingerprint includes it. Older saved submit bodies keep the prior
+  fingerprint format for exact replay. Public and private guest status reads
+  expire 24 hours after submission, use rate limits and `no-store`; manager
+  trace remains available through staff branch scope. Manager trace may label
+  a line PAID only with a non-voided completed POS order and a confirmed payment;
+  a review result must not display a pickup status as current.
+  Native Android masks a submitted or uncertain request after 120 seconds idle
+  without dropping its encrypted attempt. A staff member must review branch POS
+  and pass the maintenance PIN before clearing the device attempt for the next
+  customer; clearing the device does not cancel or settle the server request.
+  `restaurantKioskSelfCheckoutPolicy` is a pure future-flow guard for exact
+  provider-attempt binding, late/duplicate review and uncertain print retry.
+  It does not authenticate a webhook, persist evidence or grant payment authority.
+  The public `/learn/kiosk` lessons and 11-step Flow are instructional views of
+  this assisted lifecycle: staff acceptance sends kitchen work before POS
+  settlement. PAID requires completed sale and confirmed payment evidence;
+  receipt availability is checked separately. The audio label must reflect
+  published transcript-matched recordings, not an AI Studio browser preview.
   A standalone Desktop Kiosk (`10.146`) has a separate branch-bound device
   credential and maintenance PIN. Neither is a cashier PIN or POS device token.
   `10.150` allows multiple active devices in one branch, each with its own

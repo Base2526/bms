@@ -1944,6 +1944,11 @@ Acceptance resolves the quote on its order transaction's connection, checks froz
 prices and re-reads the quote before commit. A changed fingerprint is rejected. It also rechecks the selected
 dine-in check's version, table and opening time under the transaction lock. The recorded quote is
 not the settlement ledger; promotions, VAT and discounts remain in the ordinary POS order/payment.
+Android assisted review calls a stateless, versioned catalog quote endpoint. Its
+SHA-256 fingerprint binds the priced lines, branch and service mode. Submission
+recomputes it before creating a proposal and rejects a mismatch. This adds no
+checkout, reservation, payment-attempt or print-job table; the review quote is
+not persisted and does not reserve inventory.
 The existing `10.144` migration is not rewritten for these application-only fields. Migration
 `10.145` replaces its permissive RLS fallback: submissions require the tenant GUC, while an
 active kiosk locator may be read only when its token hash matches the transaction-local
@@ -2023,6 +2028,34 @@ are not a payment intent or money evidence; they expire after five minutes and
 are invalidated by split/merge, a later kitchen round, settlement, cancellation or
 an amount/version change. No new RLS surface is created; writes retain the table's
 tenant policy, POS cashier permission and same-transaction audit.
+
+Migration `10.155` adds nullable `device_id` to restaurant kiosk submissions with
+a composite `(tenant_id, location_id, device_id)` FK to the separately paired
+physical kiosk. A partial index supports tenant/branch/device trace reads. The
+existing forced tenant RLS and `bms_app` grants on the submission table apply;
+there is no new payment or receipt table. Only a native submission carrying an
+active same-branch device credential can set this field. Public URL and legacy
+submissions stay NULL. Deploy the migration before the matching native/API
+changes; a disposable restored-DB test must prove reapply, FK and RLS behavior.
+
+Migration `10.156` adds nullable `request_fingerprint` to
+`bms_restaurant_kiosk_submissions`, constrained to a lowercase 64-character
+SHA-256 hex string. New assisted submissions bind their idempotency key to the
+normalized proposal and submitted catalog quote; legacy rows stay NULL for
+frozen-item replay comparison. It also adds
+`bms_locations.restaurant_kiosk_qr_enabled BOOLEAN NOT NULL DEFAULT FALSE`.
+These are existing tenant-owned tables with their existing RLS and grants; no
+payment attempt, stock reservation or print job table exists yet. There is no
+management writer for this flag and no runtime QR flow. The DB contract applies
+the migration twice and checks the default and constraint, but remains unrun
+until a disposable restored database is available.
+The Android/API assisted submit contract now carries quote version `1` as well
+as the quote fingerprint; its request digest uses a new format for that explicit
+version. Old saved bodies without a version preserve their earlier digest for
+replay. No schema change is needed beyond `10.156`. Guest status reads expire
+after 24 hours; the manager's branch-scoped trace remains available. Trace
+reads check the order void marker and count confirmed payments before labelling
+linked lines PAID; this is a read rule, not a new financial record.
 
 Migration `10.151` adds `bms_restaurant_kiosk_attract_media` for up to three
 branch-scoped still images shown only while an empty customer kiosk is idle.

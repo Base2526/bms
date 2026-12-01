@@ -540,6 +540,7 @@ class KioskActivity : ComponentActivity() {
             root.setPadding(0, 0, 0, 0)
         }
         if (url.workflow == "restaurant") {
+            val credential = config?.credential ?: run { showRecovery("STORAGE"); return }
             if (admission == GuestAdmission.MANAGED) {
                 ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
                     val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -549,7 +550,8 @@ class KioskActivity : ComponentActivity() {
                 ViewCompat.requestApplyInsets(root)
             }
             val native = RestaurantKioskGuest(this, url, worker, KioskAttemptStore(this),
-                onStaff = { confirmMaintenance() }, onRevoked = { showRecovery("URL_UNAVAILABLE") })
+                onStaff = { confirmMaintenance() }, onRevoked = { showRecovery("URL_UNAVAILABLE") },
+                api = RestaurantKioskApi(HttpsKioskTransport(1_048_576), credential))
             nativeGuest = native
             guestPageState = GuestPageState.READY // Native UI has its own visible loading/error states.
             if (admission == GuestAdmission.PERSONAL_TEST) {
@@ -836,6 +838,24 @@ class KioskActivity : ComponentActivity() {
         panel("ดูแลจอ", "สิทธิ์ตั้งค่าเครื่องหมดใน 2 นาที และต้องยืนยัน PIN ใหม่เมื่อหมดเวลา") { column ->
             column.addView(infoRow("URL จอลูกค้าที่ผูก", KioskUrlPolicy.masked(saved.url)))
             column.addView(button("กลับจอลูกค้า") { verifySaved(true) })
+            if (KioskUrlPolicy.parse(saved.url, allowedOrigins)?.workflow == "restaurant") {
+                column.addView(button("ตรวจ POS แล้วเริ่มลูกค้าคนถัดไป", secondary = true) {
+                    if (!foreground || SystemClock.elapsedRealtime() >= maintenanceDeadline) {
+                        verifySaved(true); return@button
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("ล้างคำขอเดิมบนเครื่อง?")
+                        .setMessage("ตรวจรหัสคำขอและผลส่งล่าสุดใน POS ของสาขาก่อน คำขอที่ส่งถึง server ยังอยู่ แต่เครื่องนี้จะไม่สามารถกู้รหัสส่วนตัวหรือส่งซ้ำด้วย key เดิมได้")
+                        .setNegativeButton("ยกเลิก", null)
+                        .setPositiveButton("ตรวจแล้ว · ล้างและเปิดจอใหม่") { _, _ ->
+                            if (!foreground || SystemClock.elapsedRealtime() >= maintenanceDeadline) {
+                                verifySaved(true); return@setPositiveButton
+                            }
+                            KioskAttemptStore(this).clear()
+                            verifySaved(true)
+                        }.show()
+                })
+            }
             column.addView(button("เปลี่ยน URL / รหัสเครื่อง", secondary = true) {
                 if (SystemClock.elapsedRealtime() > maintenanceDeadline) verifySaved(true)
                 else showSetup(fromMaintenance = true)

@@ -15,6 +15,7 @@ test("desktop kiosk device migration reapply, branch binding, RLS and redacted r
   const client = await getClient();
   const source = await readFile(new URL("../db/migrations/10.146__bms_restaurant_kiosk_desktop_devices.sql", import.meta.url), "utf8");
   const multiple = await readFile(new URL("../db/migrations/10.150__bms_restaurant_kiosk_multiple_devices.sql", import.meta.url), "utf8");
+  const attribution = await readFile(new URL("../db/migrations/10.155__bms_restaurant_kiosk_physical_device_attribution.sql", import.meta.url), "utf8");
   const id = async (sql: string, args: unknown[]) =>
     (await client.query<{ id: string }>(sql, args)).rows[0].id;
   const reject = async (sql: string, args: unknown[], code: string) => {
@@ -29,10 +30,13 @@ test("desktop kiosk device migration reapply, branch binding, RLS and redacted r
     await client.query(source);
     await client.query(multiple);
     await client.query(multiple);
+    await client.query(attribution);
+    await client.query(attribution);
     const tag = `fake-kiosk-device-${Date.now()}`;
     const tenant = await id("INSERT INTO bms_tenants(name,slug) VALUES($1,$1) RETURNING id", [tag]);
     const other = await id("INSERT INTO bms_tenants(name,slug) VALUES($1,$1) RETURNING id", [`${tag}-other`]);
     const branch = await id("INSERT INTO bms_locations(tenant_id,code,name,branch_code) VALUES($1,'MAIN',$2,'00000') RETURNING id", [tenant, tag]);
+    const siblingBranch = await id("INSERT INTO bms_locations(tenant_id,code,name,branch_code) VALUES($1,'ALT',$2,'00001') RETURNING id", [tenant, `${tag}-alt`]);
     const otherBranch = await id("INSERT INTO bms_locations(tenant_id,code,name,branch_code) VALUES($1,'MAIN',$2,'00000') RETURNING id", [other, `${tag}-other`]);
     const user = await id(`INSERT INTO users(name,username,email,role,role_id,tenant_id,password_hash,fake_test)
       SELECT $2,$3,$3,'Administrator',r.id,$1,'x',TRUE FROM roles r WHERE r.name='Administrator' LIMIT 1 RETURNING id`,
@@ -45,7 +49,25 @@ test("desktop kiosk device migration reapply, branch binding, RLS and redacted r
       "SELECT pin_revision FROM bms_restaurant_kiosk_devices WHERE id=$1", [device])).rows[0].pin_revision;
     const second = await inserted(branch, "b".repeat(64));
     const third = await inserted(branch, "c".repeat(64));
+    const siblingDevice = await inserted(siblingBranch, "f".repeat(64));
     assert.equal(new Set([device, second, third]).size, 3);
+    const kiosk = await id(`INSERT INTO bms_restaurant_kiosks
+      (tenant_id,location_id,token_hash,created_by) VALUES($1,$2,$3,$4) RETURNING id`,
+      [tenant, branch, "e".repeat(64), user]);
+    const submit = (deviceId: string | null, key: string) => id(`INSERT INTO bms_restaurant_kiosk_submissions
+      (tenant_id,location_id,kiosk_id,service_mode,idempotency_key,items,device_id)
+      VALUES($1,$2,$3,'TAKEAWAY',$4,'[{"code":"FAKE"}]'::jsonb,$5) RETURNING id`,
+      [tenant, branch, kiosk, key, deviceId]);
+    const nativeSubmission = await submit(device, "native-12345678");
+    const legacySubmission = await submit(null, "legacy-12345678");
+    assert.notEqual(nativeSubmission, legacySubmission);
+    const linked = await client.query<{ device_id: string | null }>(
+      "SELECT device_id FROM bms_restaurant_kiosk_submissions WHERE id=$1", [nativeSubmission]);
+    assert.equal(linked.rows[0].device_id, device);
+    await reject(`INSERT INTO bms_restaurant_kiosk_submissions
+      (tenant_id,location_id,kiosk_id,service_mode,idempotency_key,items,device_id)
+      VALUES($1,$2,$3,'TAKEAWAY','wrong-device-12345678','[{"code":"FAKE"}]'::jsonb,$4)`,
+      [tenant, branch, kiosk, siblingDevice], "23503");
     await reject(`INSERT INTO bms_restaurant_kiosk_devices
       (tenant_id,location_id,label,credential_hash,created_by) VALUES($1,$2,'duplicate',$3,$4)`,
       [tenant, branch, "b".repeat(64), user], "23505");
@@ -61,15 +83,24 @@ test("desktop kiosk device migration reapply, branch binding, RLS and redacted r
     assert.equal("credential_hash" in revision.rows[0].snapshot, false);
     assert.equal("pin_hash" in revision.rows[0].snapshot, false);
     await client.query("SET LOCAL ROLE bms_app");
+    const visibleSubmissions = async () => Number((await client.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM bms_restaurant_kiosk_submissions WHERE id IN ($1,$2)",
+      [nativeSubmission, legacySubmission])).rows[0].n);
+    assert.equal(await visibleSubmissions(), 0);
     const visible = async () => Number((await client.query<{ n: string }>(
       "SELECT count(*)::text AS n FROM bms_restaurant_kiosk_devices")).rows[0].n);
     assert.equal(await visible(), 0);
     await client.query("SELECT set_config('bms.kiosk_device_hash',$1,true)", ["a".repeat(64)]);
     assert.equal(await visible(), 1);
+    assert.equal(await visibleSubmissions(), 0); // device locator alone cannot read guest submissions
     const revisionsWithoutTenant = await client.query("SELECT count(*)::text AS n FROM bms_restaurant_kiosk_devices_revisions");
     assert.equal(Number(revisionsWithoutTenant.rows[0].n), 0);
     await client.query("SELECT set_config('bms.tenant_id',$1,true)", [other]);
     assert.equal(await visible(), 1); // locator remains bound to device hash, never broad tenant access
+    assert.equal(await visibleSubmissions(), 0);
+    await client.query("SELECT set_config('bms.tenant_id',$1,true)", [tenant]);
+    assert.equal(await visibleSubmissions(), 2);
+    await client.query("SELECT set_config('bms.tenant_id',$1,true)", [other]);
     await client.query("SELECT set_config('bms.kiosk_device_hash','',true)");
     assert.equal(await visible(), 0);
     await client.query("ROLLBACK");

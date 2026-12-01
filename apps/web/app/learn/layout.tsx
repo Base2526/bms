@@ -18,6 +18,7 @@ export default async function LearningLayout({ children }: { children: React.Rea
   ];
   const specialistLinks = [
     { path: "/learn/inventory", icon: "📦", th: "สต็อกและคลังสินค้า", en: "Inventory & warehouse" },
+    { path: "/learn/kiosk", icon: "🖥️", th: "Kiosk (คู่มือทดลอง)", en: "Kiosk (pilot guide)" },
     { path: "/learn/guides/pos-devices", icon: "▣", th: "POS และอุปกรณ์", en: "POS & hardware" },
     { path: "/learn/guides/line-ai-booking", icon: "◉", th: "LINE OA + AI", en: "LINE OA + AI" },
     { path: "/learn/guides/outages-support", icon: "◇", th: "แก้ปัญหาหน้างาน", en: "Troubleshooting" },

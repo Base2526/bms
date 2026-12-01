@@ -1,14 +1,14 @@
 # Public learning center
 
 The public entry point is `/learn`, linked from the public header (including the mobile menu),
-footer and existing `/admin/manual`. `/learn/board-game`, `/learn/restaurant` and the pilot
-`/learn/building-materials` provide ordered
+footer and existing `/admin/manual`. `/learn/board-game`, `/learn/restaurant`, the pilot
+`/learn/building-materials`, and the specialist pilot `/learn/kiosk` provide ordered
 learning paths. Shared articles have a single canonical `/learn/guides/[slug]` URL; `?track=` only
 preserves previous/next navigation. Unknown tracks/articles render a not-found page.
 
 ## Content and maintenance
 
-The five business cards offer an anonymous Thai Word download. Each matching track page
+The six business cards offer an anonymous Thai Word download. Each matching track page
 offers both Thai Word and PDF beside the title, with the review date and an explicit
 Thai-language label on English pages. The building-materials download is marked PILOT.
 The handbooks are authored in `docs/public-pos-guides/`, generated into
@@ -17,13 +17,42 @@ The handbooks are authored in `docs/public-pos-guides/`, generated into
 path and downloadable content aligned; a dated file can be forwarded after the site
 changes, so the online path remains the latest reference.
 
-`apps/web/lib/learning/catalog.ts` is an explicitly authored, bilingual public catalogue: 105 unique
+`apps/web/lib/learning/catalog.ts` is an explicitly authored, bilingual public catalogue: 124 unique
 articles, reused in the board-game, restaurant and building-materials paths. Every article has
 audience, menu, prerequisites, steps, success check and relevant limitations. It does not expose
 internal documentation, assistant tool metadata, permissions catalogues or tenant data. Content is
 reviewed against board-game-cafe.md, the restaurant manuals, pos.md, the in-app manual, desktop
 README and implemented routes. Update both languages and the reviewed date when behavior changes.
 Do not publish a capability just because it was in a proposed manual outline.
+
+## Kiosk pilot guide
+
+`/learn/kiosk` is a bilingual specialist path with eight ordered lessons in
+`apps/web/lib/learning/kioskLessons.ts`. It separates Restaurant Desktop/Android,
+food/beverage Retail and DINE_IN table QR, and labels both assisted pilots and
+QR self-checkout **No-Go**. The track overview has an explicit current/unsupported/
+required-evidence matrix and installer, staff and manager entry links. It covers
+branch/products/POS preparation, per-device pairing and maintenance PIN, a
+TAKEAWAY assisted request, POS receipt and pickup queue, trace/report, recovery
+and a fictional rehearsal. The practical sequence follows Android Restaurant
+TAKEAWAY; Retail and table QR use their own workflows. The Android LAN printer
+test page is not a sale receipt.
+The overview also has an 11-node, three-lane assisted Flow with bilingual
+transcripts, step controls and the shared fullscreen viewer. Guest submission,
+staff kitchen acceptance, POS settlement and queue/receipt evidence are separate
+nodes. Staff acceptance sends kitchen work before POS payment; the guest's PAID
+status derives from sale/payment evidence, while receipt and issued pickup number
+are checked separately. Thai speech uses the device engine while `kioskThaiAudio.json` is empty;
+the page does not claim an AI Studio recording or call Gemini at runtime.
+`scripts/generate-kiosk-guide-tts.mts` is the offline Google AI Studio Gemini TTS
+build path for a complete reviewed Thai pack with hashes and provenance. Publish
+all 11 recordings together after listening and checking the transcript; a
+partial pack must not appear as recorded narration.
+The guide contains no live shop data, credential or provider QR. Public reading
+does not enable the branch QR preference. No Word/PDF download is shown because
+no Kiosk file has been authored and visually verified through the download
+pipeline; the online lessons are the current public version. The detailed Thai
+operator instructions remain in `docs/business/android-kiosk-operator-guide-th.md`.
 
 The `/learn/getting-started` path is the public, cross-business entry point. Its 16 bilingual
 articles live in `apps/web/lib/learning/gettingStartedLessons.ts` and reuse the existing lesson
@@ -78,8 +107,8 @@ reading progress, print, copy-link and related lessons remain available with com
 
 The shared header now keeps four desktop choices: All guides, Getting started, Business types and
 Specialist guides. The latter two are native disclosure menus, so their server-rendered links remain
-available without JavaScript. The Business types menu contains the five business tracks; Specialist
-guides contains inventory, both pilot paths, POS and hardware, LINE OA + AI, troubleshooting and the
+available without JavaScript. The Business types menu contains the six business tracks; Specialist
+guides contains inventory, the Kiosk pilot, both existing pilot paths, POS and hardware, LINE OA + AI, troubleshooting and the
 launch checklist. The brand still goes home, and the original sidebar and footer stay available.
 LanguageControl remains in the header and preserves the current path, query and hash. StoreLink
 continues to determine its destination from the account state; it appears beside the desktop menu
@@ -104,6 +133,7 @@ Header navigation parity (all destinations are localized with `localizedPublicPa
 | `/learn/pharmacy` | Flat header link; sidebar link | Business types; sidebar link | Business guides group; sidebar link |
 | `/learn/building-materials` | Flat header link; sidebar link, pilot label | Business types; sidebar link, pilot label | Business guides group; sidebar link, pilot label |
 | `/learn/inventory` | Flat header link; sidebar link | Specialist guides; sidebar link | Specialist guides group; sidebar link |
+| `/learn/kiosk` | No public path | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |
 | `/learn/twenty-baht-shop` | Flat header link; sidebar link, pilot label | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |
 | `/learn/factory-twine-straw` | Flat header link; sidebar link, pilot label | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |
 | `/learn/guides/pos-devices` | Sidebar link | Also in Specialist guides | Also in Specialist guides group |
