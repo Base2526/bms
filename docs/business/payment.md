@@ -7,6 +7,11 @@
 > submission. This is neither a stock reservation nor payment evidence.
 > `10.155` may identify the native device that submitted a proposal, but that
 > credential never confirms funds or permits settlement.
+> Migration `10.156` only tightens assisted proposal replay and adds a default-off
+> branch QR preference. Neither creates a provider attempt, payment event, or
+> payment authority. No provider merchant account or sandbox has been selected.
+> Pure self-checkout guards require exact attempt terms and route late or second
+> success to staff review, but no authenticated provider adapter calls them yet.
 
 See the [Android Kiosk operator guide](android-kiosk-operator-guide-th.md) for
 the current cashier-confirmed payment workflow and its reporting/recovery steps.

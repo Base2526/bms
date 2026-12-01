@@ -1,6 +1,33 @@
 # Android Kiosk TAKEAWAY self-checkout: design and release gates
 
 **Status (1 ธ.ค. 2026): assisted review quote implemented; QR self-checkout No-Go.**
+Migration `10.156` now binds new assisted request keys to the normalized basket,
+branch, mode and submitted catalog quote. It adds a default-off branch QR
+preference only; there is no management writer or checkout/payment runtime for
+that flag. Its DB contract has not run because no disposable restored DB exists.
+The pure `restaurantKioskSelfCheckoutPolicy` contract compares exact merchant,
+tenant, branch, checkout, version, satang amount, THB and provider reference;
+late/different success goes to staff review, and uncertain printer output
+cannot be retried without a human tray check. It is not wired to a payment
+provider, database checkout or Android print worker and cannot produce PAID.
+
+## Implementation ledger (1 Dec 2026)
+
+| Area | Verified in source | Engineering still required | External evidence/owner |
+| --- | --- | --- | --- |
+| Assisted request | Native review quote, device attribution, cashier acceptance, POS-backed status; `10.156` rejects changed-payload replay | Restore-DB migration, RLS, concurrency and transaction proof | Engineer/DB operator supplies disposable restored database |
+| Prepayment checkout | Read-only catalog quote only | Final POS-priced versioned quote, expiring stock reservation, changed-quote acknowledgment, no-kitchen prepay lifecycle | Engineer; DB proof required before release |
+| QR money | Default-off branch column and pure binding/transition guards only | Provider adapter, authenticated raw-body webhook, attempt/event store, reconciliation, late/duplicate review and staff worklist | Owner selects merchant provider and supplies sandbox/API contract, without posting secrets |
+| POS and queue | Assisted cashier sale and existing pickup queue | Separate provider-paid cashier PIN settlement, after-sale kitchen dispatch and same-order queue retry | Owner confirms cashier-confirmed policy; engineer implements and DB-tests |
+| Android receipt | LAN discovery/configuration, synthetic test page and pure unknown/retry guard only | Server device-bound sale receipt job, native claim/write/unknown handling, staff reprint audit | Owner selects Android/printer models; engineer tests real paper and fault cases |
+| Reports/status | Assisted request trace and source-limited report | Separate checkout evidence/status/review views; source-line allocation before net/VAT/refund claims | Engineer; provider and DB test evidence |
+
+**Go/No-Go:** assisted pilot remains **No-Go** pending restored-DB and physical
+pilot evidence. QR self-checkout remains **No-Go** because the prepay lifecycle,
+provider integration, cashier settlement and receipt pipeline are absent. A
+passed build, emulator run or pure contract does not establish real money or
+paper output. No auto-settlement exception has been approved; the proposed
+pilot requires the authorized cashier's own PIN.
 The Android source has a maintenance-only LAN printer setup and a synthetic test page. The
 restaurant guest still submits proposals; a cashier accepts, settles and issues
 the existing pickup queue. No bill-bound payment-provider account, webhook,

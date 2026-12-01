@@ -7,6 +7,12 @@
 
 สถานะเอกสาร: ขั้นตอนตรวจที่ต้องทำบนฐานที่ restore และฮาร์ดแวร์จริง ยังไม่ใช่ผลผ่านการทดสอบ
 
+`10.156` เพิ่ม fingerprint ป้องกัน replay ของคำขอ assisted และค่า QR รายสาขา
+default off เท่านั้น. Pure contract ของ replay ผ่าน แต่ DB contract ที่ apply
+migration ซ้ำ, ตรวจ default/constraint/RLS ยังไม่รันเพราะไม่มีฐาน restore ที่
+ทิ้งได้. ต้องพิสูจน์ก่อนเปิด assisted pilot; QR self-checkout ยังไม่มี
+checkout, stock reservation, provider, staff settlement หรือ Android print job.
+
 Android source pilot แยกจาก Desktop shell: [README](../../apps/kiosk-android/README.md),
 [คู่มือปฏิบัติงานตั้งแต่ตั้งเครื่องถึงรายงาน](android-kiosk-operator-guide-th.md),
 [แผนงาน](android-kiosk-install-plan-th.md),
@@ -240,6 +246,22 @@ Android JVM 34/34 กับ lint ผ่าน; browser fixture หน้า trac
 `POSTGRES_HOST`/`POSTGRES_DB` สำหรับฐาน restore; `adb devices` ว่างและไม่มี
 emulator executable ใน SDK รอบนี้. ยังไม่มี provider sandbox, กระดาษจริง,
 POS/KDS end-to-end หรือ MDM บนเครื่องเป้าหมาย จึงไม่เปลี่ยน Go/No-Go.
+
+หลักฐาน source รอบ `10.156` (1 ธ.ค. 2026):
+`cd apps/web && node ../../scripts/run-contract-tests.mjs pure restaurant-kiosk-contract`
+ผ่าน 17/17; `npx tsc --noEmit` ผ่าน; `cd apps/web && npm run gate` ผ่าน
+pure 4,066/4,072 (6 ข้าม), typecheck และ production build; และ
+`node scripts/android-kiosk-manual-browser-smoke.mjs` ผ่าน 4 รูปแบบ
+(ไทย/อังกฤษ × 1440/390 px) บน local build โดยจำลอง admin API เท่านั้น.
+`restaurant-kiosk-db-contract` มี assertion ใหม่สำหรับ reapply/default/
+constraint แต่ **ไม่ได้รัน** เพราะยังไม่มีฐาน PostgreSQL restore ที่ทิ้งได้.
+ไม่มีหลักฐาน provider, POS settlement ใหม่หรือกระดาษจาก Android; Go/No-Go
+ไม่เปลี่ยน.
+Pure contract อีกชุดสำหรับ binding ของ provider attempt, late/duplicate result
+และ print UNKNOWN ผ่าน 3/3 ด้วย
+`cd apps/web && node ../../scripts/run-contract-tests.mjs pure restaurant-kiosk-self-checkout-policy-contract`;
+`npx tsc --noEmit` ผ่านหลังเพิ่มชุดนี้. ยังไม่มี adapter ที่ใช้ contract
+ดังกล่าว จึงไม่ใช่ผลทดสอบรับเงินหรือพิมพ์ใบเสร็จ.
 
 ก่อนขยายหลายสาขา: พิสูจน์ RLS/token locator ที่เพิ่มแล้ว; เสนอให้แปลง `PENDING` ที่เกิน 30 นาทีเป็น `EXPIRED` แล้วลบ proposal ที่ปฏิเสธ/หมดอายุเมื่อเกิน 30 วัน และลบ proposal ที่รับแล้วเมื่อเกิน 365 วัน โดยคง check/order/payment/receipt/audit ตามนโยบายหลักของระบบและเก็บ mapping ใน audit — ต้องให้เจ้าของข้อมูลอนุมัติช่วงเวลาและทดสอบ cleanup/restore ก่อนเปิด worker; เพิ่ม monitoring อายุ pending, acceptance failure, rate-limit, queue issue, KDS/print โดยใช้ metrics/structured logs ที่มีอยู่แทนการเขียน per-request ลง Postgres; load test Redis outage/429/503 หลาย instance และ fleet ceiling, 100 pending. URL ระดับสาขายังคงใช้ร่วมกันทุกเครื่อง. Kiosk throttling ไม่ใช้ `x-forwarded-for` เป็นฐาน IP limit
 

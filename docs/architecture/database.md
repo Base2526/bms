@@ -2038,6 +2038,18 @@ active same-branch device credential can set this field. Public URL and legacy
 submissions stay NULL. Deploy the migration before the matching native/API
 changes; a disposable restored-DB test must prove reapply, FK and RLS behavior.
 
+Migration `10.156` adds nullable `request_fingerprint` to
+`bms_restaurant_kiosk_submissions`, constrained to a lowercase 64-character
+SHA-256 hex string. New assisted submissions bind their idempotency key to the
+normalized proposal and submitted catalog quote; legacy rows stay NULL for
+frozen-item replay comparison. It also adds
+`bms_locations.restaurant_kiosk_qr_enabled BOOLEAN NOT NULL DEFAULT FALSE`.
+These are existing tenant-owned tables with their existing RLS and grants; no
+payment attempt, stock reservation or print job table exists yet. There is no
+management writer for this flag and no runtime QR flow. The DB contract applies
+the migration twice and checks the default and constraint, but remains unrun
+until a disposable restored database is available.
+
 Migration `10.151` adds `bms_restaurant_kiosk_attract_media` for up to three
 branch-scoped still images shown only while an empty customer kiosk is idle.
 Rows reference a tenant-owned private `files` record, carry draft/published
