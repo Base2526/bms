@@ -48,6 +48,7 @@ wrong, and update the doc in the same change.
 | `apps/desktop/` | Electron POS shell for Windows/Linux/macOS — first-run pairing, OS-keystore device token, origin-restricted IPC bridge; it hosts `/pos` and owns no business rule |
 | `apps/kiosk-desktop/` | Separate assisted-pilot customer ordering shell for restaurant `/kiosk/[token]` and food/beverage `/retail-kiosk/[token]`; branch-bound device credential and maintenance PIN, no POS token or payment authority |
 | `apps/kiosk-android/` | Source-only Android customer Kiosk pilot shell for both public page/device contracts; no signed release, target hardware or MDM validation yet |
+| `apps/web/app/learn/` · `apps/web/lib/learning/` | Public bilingual Kiosk pilot lessons and Flow; instructional content only, with no POS or payment authority |
 | `apps/retail-local-agent/` · `deploy/retail-local/` | Go host agent (resumable staging, update transaction, signed licence evidence, local licence UI, installation telemetry) · Retail Local Compose profile, Managed Runtime and online/offline installer builds — a delivery layer that owns no business rule |
 | `apps/ws/` · `packages/graphql-core/` | Subscription-only WebSocket gateway (no database connection, ever) · shared typeDefs/resolvers used by both web and ws |
 | `packages/realtime/` | The one realtime contract: event union + per-event audience/permission rules, topic builders, validation/redaction, ticket claims, `subscriptionAuth`, `NAMED_REALTIME_SUBSCRIPTIONS` |
@@ -156,6 +157,7 @@ before changing that domain.
   server-backed receipt raster after `DLE EOT` checks.
 
 **Domains**
+- Kiosk public guides must follow the assisted proposal → staff kitchen acceptance → POS payment order. A request code is not a queue number; a catalog quote or printer test page is not payment or receipt evidence. Recorded guide audio requires published files matching its transcript and provenance.
 - Catalog (`9.40`–`9.52`): sizes come from `bms_product_variants`, never `bms_inventory`; channel
   visibility is `bms_product_sales_surfaces`; only `RECIPE`/`MODIFIER`/`WEIGHTED_PRODUCT`/`WASTAGE`/
   `KITCHEN_WORKFLOW` capabilities gate behaviour.

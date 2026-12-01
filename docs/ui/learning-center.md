@@ -40,7 +40,9 @@ test page is not a sale receipt.
 The overview also has an 11-node, three-lane assisted Flow with bilingual
 transcripts, step controls and the shared fullscreen viewer. Guest submission,
 staff kitchen acceptance, POS settlement and queue/receipt evidence are separate
-nodes. Thai speech uses the device engine while `kioskThaiAudio.json` is empty;
+nodes. Staff acceptance sends kitchen work before POS payment; the guest's PAID
+status derives from sale/payment evidence, while receipt and issued pickup number
+are checked separately. Thai speech uses the device engine while `kioskThaiAudio.json` is empty;
 the page does not claim an AI Studio recording or call Gemini at runtime.
 `scripts/generate-kiosk-guide-tts.mts` is the offline Google AI Studio Gemini TTS
 build path for a complete reviewed Thai pack with hashes and provenance. Publish

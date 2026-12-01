@@ -1267,6 +1267,11 @@ own dine-in service. Operator detail:
   `restaurantKioskSelfCheckoutPolicy` is a pure future-flow guard for exact
   provider-attempt binding, late/duplicate review and uncertain print retry.
   It does not authenticate a webhook, persist evidence or grant payment authority.
+  The public `/learn/kiosk` lessons and 11-step Flow are instructional views of
+  this assisted lifecycle: staff acceptance sends kitchen work before POS
+  settlement. PAID requires completed sale and confirmed payment evidence;
+  receipt availability is checked separately. The audio label must reflect
+  published transcript-matched recordings, not an AI Studio browser preview.
   A standalone Desktop Kiosk (`10.146`) has a separate branch-bound device
   credential and maintenance PIN. Neither is a cashier PIN or POS device token.
   `10.150` allows multiple active devices in one branch, each with its own
