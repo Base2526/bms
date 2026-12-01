@@ -221,8 +221,10 @@ instrumentation หรือเครื่องพิมพ์จริงข�
 | --- | --- | --- |
 | รัน instrumentation test บน debug app เครื่องทดสอบ และตรวจ backup policy | Keystore roundtrip, tamper fail closed; manifest และ restore test ยืนยันว่า credential ไม่ถูกสำรอง/ย้ายเครื่อง | device/build, test report และ manifest/restore evidence ที่ไม่มี credential |
 | provision 2 จอ URL สาขาเดียว credential แยกกัน | bind แยก, revoke จอ A ไม่กระทบ B, rotate URL กระทบทั้งคู่ | server audit, redacted network trace |
+| Android native ส่งคำขอพร้อมหลักฐานเครื่องหลัง `10.155` | Trace แสดง device record ของเครื่องที่ส่งจริง; คำขอ public/legacy เป็น unknown; credential อีกสาขาหรือถูก revoke ใช้ไม่ได้; replay จากเครื่องอื่นไม่ย้ายคำขอ | restored-DB/FK/RLS, API และ Android network trace ที่ปกปิด credential |
 | DPC allowlist และ lock task บนรุ่นจริง | ลูกค้าออกด้วย Home/Back/gesture/notification/USB ไม่ได้; IT กู้ได้ | policy revision, คลิปบนเครื่องจริง |
 | ส่ง proposal → POS accept → KDS → payment/receipt | ขอบเขตธุรกิจอยู่ที่ Web/POS, ส่งซ้ำได้คำขอเดิม | restored DB/POS/KDS/receipt fixture |
+| คู่มือผู้ปฏิบัติงานซ้อมตั้งค่า → สั่ง → POS → คิว → รายงาน | บันทึกผลทุกแถวใน [ใบซ้อมภาษาไทย](android-kiosk-operator-guide-th.md) รวม Products, สาขา, PIN, LAN printer, POS receipt และเวลาส่งคำขอ/เวลาชำระ | รหัสคำขอ/บิลที่ปกปิดข้อมูล, เวลา, ผลผ่าน/ไม่ผ่าน/ไม่ได้ทดสอบ; ไม่มี URL, PIN หรือข้อมูลลูกค้า |
 | Android ตรวจรายการก่อนส่ง | quote ใหม่มาจาก server, แสดงสาขา/บรรทัด/ยอด, fingerprint เปลี่ยนเมื่อราคา/ตัวเลือก/สาขาเปลี่ยน, คำขอใหม่ถูกปฏิเสธเมื่อ quote เปลี่ยน | API/Android contract, browser fixture และ DB ที่กู้คืนได้; quote นี้ไม่กันสต็อกหรือพิสูจน์ยอด POS |
 | ตั้งค่า LAN printer ด้วย PIN ดูแลจอ; ค้นหา/กรอก IP, ตรวจสถานะ, พิมพ์ใบทดสอบ | ต้องเห็นกระดาษจริง ภาษาไทยและ QR สแกนได้; กระดาษหมด/ฝาเปิด/timeout ไม่กลายเป็นผลสำเร็จ | รุ่น printer/firmware, ภาพถาด, scan result, network trace ที่ตัดข้อมูล |
 | network 429/503/TLS, revoke/PIN change, sleep/reboot/update | ไม่เปิด guest ผิดสถานะ, ไม่ล้าง cart ชั่วคราว, ไม่ submit ซ้ำ, signed update/recovery ได้ | คลิปและ HTTP trace ที่ตัด token/PIN |
@@ -231,6 +233,13 @@ instrumentation หรือเครื่องพิมพ์จริงข�
 **Go เฉพาะ pilot มีพนักงานกำกับ 1 สาขา** เมื่อฐาน restore ผ่านทุกกรณี P0 ที่มีเงินจริง/สต็อก, จอ touch + POS + KDS/เครื่องพิมพ์ + receipt/queue ผ่านจริง, พนักงานซ้อม fallback, มีผู้เฝ้าคำขอทุกช่วงเปิดจอ และผู้จัดการลงชื่อรับความเสี่ยงที่ยังเหลือ หากข้อใดไม่มีผลทดสอบ ให้เป็น **No-Go** แม้ `npm run gate` ผ่าน
 
 **QR self-checkout No-Go (1 ธ.ค. 2026):** เจ้าของระบบแจ้งว่ายังไม่มี merchant/sandbox provider, ยังไม่เลือกรุ่น Android/เครื่องพิมพ์ และยังไม่อนุมัติ backend auto settlement. Pilot ต้องให้พนักงานที่มีสิทธิ์ยืนยัน POS ด้วย PIN ของตน. ต้องมีบัญชี provider สำหรับสาขาทดสอบ, สัญญา webhook/lookup/refund ที่ตรวจสอบได้, อุปกรณ์จริง และผลทดสอบเงิน/กระดาษก่อนเปิด QR หรือรับรองว่าใบเสร็จพิมพ์ได้.
+
+หลักฐาน source รอบ `10.155`: Web gate ผ่าน pure 4,065/4,071 (6 ข้าม) และ build;
+Android JVM 34/34 กับ lint ผ่าน; browser fixture หน้า trace ไทย/อังกฤษ 1440/800/390 px
+และ in-app manual ไทย/อังกฤษ 1440/390 px ผ่าน. DB contract เริ่มไม่ได้เพราะไม่มี
+`POSTGRES_HOST`/`POSTGRES_DB` สำหรับฐาน restore; `adb devices` ว่างและไม่มี
+emulator executable ใน SDK รอบนี้. ยังไม่มี provider sandbox, กระดาษจริง,
+POS/KDS end-to-end หรือ MDM บนเครื่องเป้าหมาย จึงไม่เปลี่ยน Go/No-Go.
 
 ก่อนขยายหลายสาขา: พิสูจน์ RLS/token locator ที่เพิ่มแล้ว; เสนอให้แปลง `PENDING` ที่เกิน 30 นาทีเป็น `EXPIRED` แล้วลบ proposal ที่ปฏิเสธ/หมดอายุเมื่อเกิน 30 วัน และลบ proposal ที่รับแล้วเมื่อเกิน 365 วัน โดยคง check/order/payment/receipt/audit ตามนโยบายหลักของระบบและเก็บ mapping ใน audit — ต้องให้เจ้าของข้อมูลอนุมัติช่วงเวลาและทดสอบ cleanup/restore ก่อนเปิด worker; เพิ่ม monitoring อายุ pending, acceptance failure, rate-limit, queue issue, KDS/print โดยใช้ metrics/structured logs ที่มีอยู่แทนการเขียน per-request ลง Postgres; load test Redis outage/429/503 หลาย instance และ fleet ceiling, 100 pending. URL ระดับสาขายังคงใช้ร่วมกันทุกเครื่อง. Kiosk throttling ไม่ใช้ `x-forwarded-for` เป็นฐาน IP limit
 

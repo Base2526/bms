@@ -89,6 +89,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : "",
       items: Array.isArray(body.items) ? body.items as any[] : [],
       expectedQuoteFingerprint: typeof body.quoteFingerprint === "string" ? body.quoteFingerprint : undefined,
+      deviceCredential: req.headers.get("x-kiosk-device-token") ?? undefined,
     });
     return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
   } catch (error) {

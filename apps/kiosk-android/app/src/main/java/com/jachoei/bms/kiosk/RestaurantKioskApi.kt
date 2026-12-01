@@ -8,8 +8,10 @@ import java.net.UnknownHostException
 import kotlin.math.roundToLong
 import javax.net.ssl.SSLException
 
-/** Public, branch-bound guest contract. This client never receives the device credential or a POS session. */
-class RestaurantKioskApi(private val transport: KioskTransport) {
+/** Branch-bound native guest contract. Only submit carries the native device credential;
+ *  the guest UI never receives a POS session or a JavaScript bridge. */
+class RestaurantKioskApi(private val transport: KioskTransport,
+                         private val deviceCredential: String? = null) {
     private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val proposalStates = setOf("PENDING", "ACCEPTED", "REJECTED", "EXPIRED")
     private val paymentStates = setOf("NOT_AVAILABLE", "COUNTER_ONLY", "READY", "PAID", "UNAVAILABLE")
@@ -33,10 +35,12 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
     data class ReviewQuote(val store: String, val branch: String, val serviceMode: String,
         val fingerprint: String, val total: Double, val lines: List<QuoteLine>)
 
-    private fun call(url: KioskUrl, body: JSONObject? = null): JSONObject {
+    private fun call(url: KioskUrl, body: JSONObject? = null,
+                     deviceBoundSubmit: Boolean = false): JSONObject {
         if (url.workflow != "restaurant") throw KioskApiError("INVALID_INPUT")
         val reply = try { transport.request("${url.origin}/api/bms/restaurant-kiosk/${url.publicToken}",
-            if (body == null) "GET" else "POST", body = body?.toString()) }
+            if (body == null) "GET" else "POST",
+            credential = if (deviceBoundSubmit) deviceCredential else null, body = body?.toString()) }
         catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
         catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
@@ -105,7 +109,7 @@ class RestaurantKioskApi(private val transport: KioskTransport) {
     }
 
     fun submit(url: KioskUrl, body: String): Submission {
-        val result = call(url, JSONObject(body))
+        val result = call(url, JSONObject(body), deviceBoundSubmit = true)
         val id = result.requiredText("submissionId")
         val status = result.requiredText("status")
         if (!uuid.matches(id) || status !in proposalStates) throw KioskApiError("INVALID_RESPONSE")

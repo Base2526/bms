@@ -92,6 +92,7 @@ try {
         if (traceMode === 'expired') return route.fulfill({ json: { submissions: [{
           requestCode: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', serviceMode: 'DINE_IN',
           kioskId: null, locationId: 'abababab-abab-4bab-8bab-abababababab', locationName: 'Fixture Branch',
+          deviceId: null, deviceLabel: null,
           status: 'EXPIRED', submittedAt: '2026-11-27T01:00:00.000Z', reviewedAt: null,
           reviewerName: null, checkId: null, checkStatus: null, currentOrderId: null,
           acceptedOrderId: null, orderStatus: null, settlement: 'NOT_APPLICABLE',
@@ -103,6 +104,7 @@ try {
         return route.fulfill({ json: { submissions: requestCode && !['11111111', '11111111-1111-4111-8111-111111111111'].includes(requestCode) ? [] : [
           { requestCode: '11111111-1111-4111-8111-111111111111', serviceMode: 'TAKEAWAY',
             kioskId: '99999999-9999-4999-8999-999999999999', locationId: 'abababab-abab-4bab-8bab-abababababab', locationName: 'Fixture Branch',
+            deviceId: '77777777-7777-4777-8777-777777777777', deviceLabel: 'Counter-01',
             status: 'ACCEPTED', submittedAt: '2026-11-27T01:00:00.000Z',
             reviewedAt: '2026-11-27T01:01:00.000Z', reviewerName: 'Fixture cashier',
             checkId: '22222222-2222-4222-8222-222222222222', checkStatus: 'PAID',
@@ -203,7 +205,7 @@ try {
     await page.getByRole('dialog').getByRole('button', { name: lang === 'en' ? 'Cancel' : 'ยกเลิก' }).click();
     await page.getByText(lang === 'en' ? 'Track BMS Kiosk requests' : 'ติดตามคำขอ BMS Kiosk').waitFor();
     await page.getByText('Fixture Branch').waitFor();
-    await page.getByText(lang === 'en' ? 'Sending device unknown' : 'ไม่ทราบเครื่องที่ส่ง').waitFor();
+    await page.getByText(lang === 'en' ? 'Verified sending device: Counter-01' : 'เครื่องที่ส่งซึ่ง server ตรวจแล้ว: Counter-01').waitFor();
     await page.getByText(lang === 'en' ? 'All request items paid at POS' : 'รายการจากคำขอนี้ชำระครบที่ POS').waitFor();
     await page.getByText('RC-123').waitFor();
     await page.getByText(lang === 'en' ? 'Order created at acceptance' : 'ออเดอร์ตอนรับคำขอ').waitFor();
@@ -335,6 +337,7 @@ try {
     await page.goto(`${base}/admin/restaurant-floor`, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await page.getByText(lang === 'en'
       ? 'Kept here for review; no order was created.' : 'เก็บคำขอไว้ตรวจสอบ แม้ยังไม่เกิดออเดอร์', { exact: false }).waitFor();
+    await page.getByText(lang === 'en' ? 'Sending device unknown' : 'ไม่ทราบเครื่องที่ส่ง').waitFor();
     assert.equal(await page.getByText(lang === 'en' ? 'Order created at acceptance' : 'ออเดอร์ตอนรับคำขอ').count(), 0);
     await page.screenshot({ path: `.test-output/restaurant-kiosk-admin-browser/trace-expired-${width}-${lang}.png`, fullPage: true });
     if (width === 390) {

@@ -7,6 +7,8 @@
 > Android cart review reads the server catalog quote and sends its fingerprint
 > back on submission. A changed quote requires another review; the quote is not
 > the final POS total, stock reservation or payment evidence.
+> New native Android proposals can carry a separately verified physical device
+> ID in the manager trace after `10.155`; this gives no cashier or print authority.
 
 The current operator sequence from Android device/PIN/printer setup through
 restaurant POS settlement, receipt, pickup queue and reporting is in the

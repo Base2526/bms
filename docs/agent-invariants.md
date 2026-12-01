@@ -1219,6 +1219,12 @@ own dine-in service. Operator detail:
   immutable check-item links. Migration `10.152` adds append-only evidence for direct staff
   check-item adds and newly accepted table-QR lines, plus trusted non-restaurant order entry.
   The shared public URL identifies a branch kiosk record, not a physical Desktop machine.
+  Migration `10.155` optionally records `device_id` on a new native Android
+  submission only after the service verifies an active, PIN-configured device
+  credential against that tenant and branch, then rechecks it under the tenant
+  transaction. A public/legacy request has no verified device. A replay from
+  another device cannot claim an already device-bound request. This attribution
+  does not authorize payment, POS settlement or receipt printing.
   `bms_orders.channel=pos` is a workflow value, not proof of staff entry. A paid restaurant bill
   is proven Kiosk-only only when all current order lines link to accepted Kiosk items and there
   are no extra lines; a proven mixed bill needs another proven source. Unlinked or legacy lines

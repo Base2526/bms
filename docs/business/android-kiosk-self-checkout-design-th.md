@@ -13,6 +13,10 @@ sends a versioned branch/mode/line fingerprint; the server recomputes and reject
 a changed quote before creating a proposal. This read-only quote does **not**
 reserve stock, include final POS VAT/discounts, create a sale, issue a queue or
 open a QR attempt. A cashier still reviews and settles the accepted check.
+New native proposal submissions can also carry a verified physical-device
+credential. Migration `10.155` records the same-branch device ID for manager
+trace; public/legacy requests remain unknown. This is the identity prerequisite
+for a future device-assigned print job, not an implemented receipt pipeline.
 
 ## Product boundary
 
@@ -188,9 +192,12 @@ Related contracts: [payment.md](payment.md), [pos.md](pos.md),
 | Command | Observed result | Limit |
 | --- | --- | --- |
 | `node ../../scripts/run-contract-tests.mjs pure restaurant-kiosk-contract` from `apps/web` | 16 passed, 0 failed | No database or provider |
-| `npm run gate` from `apps/web` | typecheck/build passed; pure 4,064 passed, 6 skipped, 0 failed | No DB suite or live money |
-| Android Gradle `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest` | 33 JVM tests passed; lint and APK builds passed | No attached Android device or printer |
+| `npm run gate` from `apps/web` after `10.155` work | typecheck/build passed; pure 4,065 passed, 6 skipped, 0 failed | No DB suite or live money |
+| Android Gradle `:app:testDebugUnitTest :app:lintDebug` after native device attribution | 34 JVM tests passed, lint passed | No attached Android device or printer; no APK release build in this change |
 | `node scripts/restaurant-kiosk-browser-smoke.mjs` against local production build | 8 fixture viewports passed, including 390×844 and 320×700 | Mock API; does not exercise native Android quote or POS |
+| `node scripts/restaurant-kiosk-admin-browser-smoke.mjs` against local production build | Thai/English manager trace passed at 1440/800/390 px, including known native vs unknown legacy device | Fixture API, not DB proof |
+| `node scripts/android-kiosk-manual-browser-smoke.mjs` against local production build | Thai/English manual passed at 1440/390 px with no horizontal overflow | Fixture login, not operator sign-off |
+| DB contract runner for device attribution | Could not start: `POSTGRES_HOST`/`POSTGRES_DB` test configuration absent | Migration/RLS/FK still unproved on restored DB |
 
 No restored-DB contract, provider sandbox, instrumentation on target hardware,
 cashier-to-kitchen end-to-end, physical Thai print, paper-error or MDM evidence

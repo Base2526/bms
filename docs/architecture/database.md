@@ -2029,6 +2029,15 @@ are invalidated by split/merge, a later kitchen round, settlement, cancellation 
 an amount/version change. No new RLS surface is created; writes retain the table's
 tenant policy, POS cashier permission and same-transaction audit.
 
+Migration `10.155` adds nullable `device_id` to restaurant kiosk submissions with
+a composite `(tenant_id, location_id, device_id)` FK to the separately paired
+physical kiosk. A partial index supports tenant/branch/device trace reads. The
+existing forced tenant RLS and `bms_app` grants on the submission table apply;
+there is no new payment or receipt table. Only a native submission carrying an
+active same-branch device credential can set this field. Public URL and legacy
+submissions stay NULL. Deploy the migration before the matching native/API
+changes; a disposable restored-DB test must prove reapply, FK and RLS behavior.
+
 Migration `10.151` adds `bms_restaurant_kiosk_attract_media` for up to three
 branch-scoped still images shown only while an empty customer kiosk is idle.
 Rows reference a tenant-owned private `files` record, carry draft/published

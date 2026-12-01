@@ -41,7 +41,12 @@ The exact bound URL
 selects the corresponding `restaurant-kiosk-device` or `retail-kiosk-device`
 endpoint; the server checks the credential, archetype and branch. It uses
 GET/POST there for status, binding and maintenance PIN. Native restaurant
-requests and the retail guest WebView use only the public kiosk URL. The shell
+proposal submissions include the active device credential in a native HTTPS
+header so the server can bind a new submission to this physical device. Menu,
+quote and status reads still use only the public kiosk URL. The retail guest
+WebView never receives this header or a JavaScript bridge. A shared public URL
+or a browser proposal remains unattributed; `10.155` adds only verified device
+attribution, not payment or print authority. The shell
 never receives cashier credentials, accepts proposals, calculates prices,
 settles checks or prints sale receipts. The native maintenance screen can print
 only a synthetic printer test page.

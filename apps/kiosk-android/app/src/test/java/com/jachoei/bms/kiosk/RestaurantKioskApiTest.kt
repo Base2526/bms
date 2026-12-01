@@ -83,6 +83,21 @@ class RestaurantKioskApiTest {
         assertFalse(stub.lastUrl.contains("fixed-key-123"))
     }
 
+    @Test fun nativeDeviceCredentialOnlyTravelsWithSubmission() {
+        val credential = "bmsk_${"d".repeat(43)}"
+        val stub = Stub(HttpReply(201, """{"submissionId":"11111111-1111-4111-8111-111111111111",
+            "status":"PENDING","replayed":false}"""))
+        val api = RestaurantKioskApi(stub, credential)
+        api.submit(url, """{"action":"submit","idempotencyKey":"fixed-key-123"}""")
+        assertEquals(credential, stub.lastCredential)
+        assertFalse(stub.lastBody!!.contains(credential))
+        assertFalse(stub.lastUrl.contains(credential))
+        stub.reply = HttpReply(200, """{"submissionId":"11111111-1111-4111-8111-111111111111",
+            "status":"PENDING"}""")
+        api.status(url, "11111111-1111-4111-8111-111111111111", "fixed-key-123")
+        assertNull(stub.lastCredential)
+    }
+
     @Test fun quoteUsesServerAmountAndRequiresMatchingVersionAndMode() {
         val fingerprint = "a".repeat(64)
         val stub = Stub(HttpReply(200, """{"version":1,"storeName":"Fixture","locationName":"Branch",

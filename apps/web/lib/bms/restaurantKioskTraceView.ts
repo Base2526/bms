@@ -1,6 +1,7 @@
 export type RestaurantKioskTraceRow = {
   id: string; service_mode: "DINE_IN" | "TAKEAWAY"; status: string; item_count: number;
   kiosk_id?: string; location_id?: string; location_name?: string;
+  device_id?: string | null; device_label?: string | null;
   submitted_at: Date; reviewed_at: Date | null; reviewer_name: string | null;
   check_id: string | null; check_status: string | null; order_id: string | null;
   accepted_order_id: string | null;
@@ -56,6 +57,7 @@ export function mapRestaurantKioskTrace(row: RestaurantKioskTraceRow, pickupLabe
   return {
     requestCode: row.id, serviceMode: row.service_mode, status: row.status,
     kioskId: row.kiosk_id ?? null, locationId: row.location_id ?? null,
+    deviceId: row.device_id ?? null, deviceLabel: row.device_label ?? null,
     locationName: row.location_name ?? null,
     submittedAt: row.submitted_at.toISOString(), reviewedAt: row.reviewed_at?.toISOString() ?? null,
     reviewerName: row.reviewer_name, checkId: row.check_id, checkStatus: row.check_status,

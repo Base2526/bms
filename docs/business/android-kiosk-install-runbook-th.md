@@ -5,7 +5,7 @@
 [คู่มือ Android Restaurant Kiosk](android-kiosk-operator-guide-th.md).
 
 สถานะ: **ร่างขั้นตอนสำหรับ pilot; มี debug APK สำหรับพัฒนา แต่ยังไม่มี signed
-release, MDM policy หรือเครื่อง Android ที่ผ่านการตรวจรับ** · 30 พ.ย. 2026
+release, MDM policy หรือเครื่อง Android ที่ผ่านการตรวจรับ** · 1 ธ.ค. 2026
 
 เอกสารนี้ใช้เมื่อพัฒนาและตรวจรับแอปตาม
 [implementation contract](android-kiosk-implementation-prompt-th.md) และ
@@ -68,6 +68,10 @@ ESC/POS `DLE EOT` สำหรับ online, cover และ paper; แค่เ
 ฟังก์ชันนี้ยังไม่พิมพ์ใบเสร็จจากบิลที่ชำระจริง และไม่รองรับ USB, Bluetooth
 หรือเครื่องพิมพ์ในตัวจอโดยไม่มี SDK รุ่นเป้าหมาย. หากผลส่งใบทดสอบไม่แน่ชัด
 ให้ตรวจกระดาษก่อนพิมพ์ซ้ำ; ห้ามใช้ผลส่งข้อมูลเป็นหลักฐานว่าใบพิมพ์ออกแล้ว.
+หลัง migration `10.155` คำขอใหม่จากหน้าร้านอาหาร native จะส่ง credential ของ
+เครื่องผ่าน HTTPS เฉพาะตอนส่งคำขอ; server เก็บเพียง device record ID ที่ตรวจ
+tenant/สาขาแล้วใน Trace. คำขอจาก URL สาธารณะหรือข้อมูลเก่าจะไม่ทราบเครื่อง.
+การระบุเครื่องนี้ยังไม่สร้าง print job หรือให้สิทธิ์ Android พิมพ์ใบเสร็จขาย.
 
 ## 1. เลือกช่องทางติดตั้งตามเครื่องจริง
 
