@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { checkRestaurantKioskRateLimit } from "@/lib/bms/restaurantKioskEdge";
 import {
   restaurantKioskMenu, restaurantKioskMenuItem, restaurantKioskSubmissionStatus,
-  submitRestaurantKioskOrder,
+  restaurantKioskScope, submitRestaurantKioskOrder,
 } from "@/lib/bms/restaurantKiosk";
 import { publicErrorMessage } from "@/lib/publicErrorMessage";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -28,10 +28,16 @@ async function limited(token: string, action: string, ceiling: number) {
 async function handleGET(req: NextRequest, { params }: RouteContext) {
   const token = (await params).token;
   const submissionId = req.nextUrl.searchParams.get("submissionId");
-  const block = await limited(token, submissionId ? "status" : "menu", 60);
+  const identity = req.nextUrl.searchParams.get("identity") === "1";
+  const block = await limited(token, submissionId ? "status" : identity ? "identity" : "menu", 60);
   if (block) return block;
   try {
     if (submissionId) return NextResponse.json(await restaurantKioskSubmissionStatus(token, submissionId));
+    if (identity) {
+      const scope = await restaurantKioskScope(token);
+      return NextResponse.json({ storeName: scope.storeName, locationName: scope.locationName },
+        { headers: { "cache-control": "no-store" } });
+    }
     const menu = await restaurantKioskMenu(token);
     const attractImages = await publicKioskAttractImages(token);
     return NextResponse.json({ ...menu, attractImages });

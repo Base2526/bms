@@ -1,0 +1,129 @@
+package com.jachoei.bms.kiosk
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+
+/** Public, branch-bound guest contract. This client never receives the device credential or a POS session. */
+class RestaurantKioskApi(private val transport: KioskTransport) {
+    private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    private val proposalStates = setOf("PENDING", "ACCEPTED", "REJECTED", "EXPIRED")
+    private val paymentStates = setOf("NOT_AVAILABLE", "COUNTER_ONLY", "READY", "PAID", "UNAVAILABLE")
+    data class Size(val name: String, val available: Boolean)
+    data class MenuItem(val sku: String, val name: String, val category: String?, val price: Double,
+        val imageUrl: String?, val sellable: Boolean, val availability: String, val sizes: List<Size>)
+    data class Menu(val store: String, val branch: String, val readiness: String, val items: List<MenuItem>)
+    data class Modifier(val code: String, val name: String, val priceDelta: Double,
+        val groupCode: String, val groupName: String, val selectionType: String,
+        val minSelect: Int, val maxSelect: Int?, val defaultSelected: Boolean)
+    data class Detail(val sku: String, val name: String, val size: String?, val packCode: String?,
+        val unitName: String, val price: Double, val modifiers: List<Modifier>)
+    data class PaymentLine(val name: String, val quantity: Int, val amount: Double)
+    data class Payment(val state: String, val amountDue: Double?, val methods: List<String>,
+        val pickupNumber: String?, val lines: List<PaymentLine>)
+    data class Submission(val id: String, val status: String, val rejectionReason: String?,
+        val payment: Payment?)
+
+    private fun call(url: KioskUrl, body: JSONObject? = null): JSONObject {
+        if (url.workflow != "restaurant") throw KioskApiError("INVALID_INPUT")
+        val reply = try { transport.request("${url.origin}/api/bms/restaurant-kiosk/${url.publicToken}",
+            if (body == null) "GET" else "POST", body = body?.toString()) }
+        catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
+        catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
+        catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
+        catch (_: IOException) { throw KioskApiError("NETWORK") }
+        if (reply.status == 410) throw KioskApiError("REVOKED")
+        if (reply.status == 429) throw KioskApiError("RATE_LIMITED")
+        if (reply.status in 300..399) throw KioskApiError("REDIRECT")
+        val data = try { JSONObject(reply.body) } catch (_: Exception) {
+            throw KioskApiError(if (reply.status >= 500) "SERVER" else "INVALID_RESPONSE")
+        }
+        if (reply.status >= 500) throw KioskApiError(if (data.optString("code") == "RATE_LIMIT_UNAVAILABLE")
+            "REDIS_UNAVAILABLE" else "SERVER")
+        if (reply.status == 409 && data.optString("code") == "KIOSK_PAUSED") throw KioskApiError("PAUSED")
+        if (reply.status !in 200..299) throw KioskApiError("REJECTED")
+        return data
+    }
+
+    private fun JSONObject.requiredText(key: String): String =
+        (opt(key) as? String)?.takeIf { it.isNotBlank() } ?: throw KioskApiError("INVALID_RESPONSE")
+    private fun JSONObject.amount(key: String): Double =
+        (opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
+            ?: throw KioskApiError("INVALID_RESPONSE")
+    private fun JSONObject.array(key: String, cap: Int): JSONArray =
+        (opt(key) as? JSONArray)?.takeIf { it.length() <= cap } ?: throw KioskApiError("INVALID_RESPONSE")
+    private fun JSONObject.optionalText(key: String): String? = opt(key) as? String
+    private fun JSONObject.optionalAmount(key: String): Double? =
+        (opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
+
+    fun menu(url: KioskUrl): Menu {
+        val body = call(url)
+        val readiness = body.requiredText("readiness")
+        if (readiness !in setOf("READY", "PAUSED")) throw KioskApiError("INVALID_RESPONSE")
+        val items = body.array("items", 500)
+        return Menu(body.requiredText("storeName"), body.requiredText("locationName"), readiness,
+            (0 until items.length()).map { index ->
+                val item = items.optJSONObject(index) ?: throw KioskApiError("INVALID_RESPONSE")
+                val sizes = item.array("availableSizes", 50)
+                MenuItem(item.requiredText("sku"), item.requiredText("name"), item.optionalText("category"),
+                    item.amount("price"), item.optionalText("imageUrl"),
+                    item.opt("sellable") as? Boolean ?: throw KioskApiError("INVALID_RESPONSE"),
+                    item.requiredText("availability"), (0 until sizes.length()).map { i ->
+                        val size = sizes.optJSONObject(i) ?: throw KioskApiError("INVALID_RESPONSE")
+                        Size(size.requiredText("size"), size.opt("available") as? Boolean
+                            ?: throw KioskApiError("INVALID_RESPONSE"))
+                    })
+            })
+    }
+
+    fun detail(url: KioskUrl, sku: String, size: String?): Detail {
+        val body = call(url, JSONObject().put("action", "detail").put("sku", sku).put("size", size))
+        val modifiers = body.array("modifiers", 100)
+        return Detail(body.requiredText("sku"), body.requiredText("productName"),
+            body.optionalText("size"), body.optionalText("packCode"), body.optionalText("unitName") ?: "",
+            body.amount("packPrice"), (0 until modifiers.length()).map { index ->
+                val m = modifiers.optJSONObject(index) ?: throw KioskApiError("INVALID_RESPONSE")
+                val max = m.opt("maxSelect") as? Number
+                Modifier(m.requiredText("code"), m.requiredText("name"),
+                    (m.opt("priceDelta") as? Number)?.toDouble()?.takeIf { it.isFinite() }
+                        ?: throw KioskApiError("INVALID_RESPONSE"),
+                    m.requiredText("groupCode"), m.requiredText("groupName"),
+                    m.requiredText("selectionType"), (m.opt("minSelect") as? Number)?.toInt()
+                        ?: throw KioskApiError("INVALID_RESPONSE"), max?.toInt(),
+                    m.opt("defaultSelected") as? Boolean ?: throw KioskApiError("INVALID_RESPONSE"))
+            })
+    }
+
+    fun submit(url: KioskUrl, body: String): Submission {
+        val result = call(url, JSONObject(body))
+        val id = result.requiredText("submissionId")
+        val status = result.requiredText("status")
+        if (!uuid.matches(id) || status !in proposalStates) throw KioskApiError("INVALID_RESPONSE")
+        return Submission(id, status, null, null)
+    }
+
+    fun status(url: KioskUrl, id: String, key: String): Submission {
+        val body = call(url, JSONObject().put("action", "status").put("submissionId", id)
+            .put("idempotencyKey", key))
+        val pay = body.optJSONObject("payment")
+        val lines = pay?.optJSONArray("lines")
+        val payment = pay?.let {
+            val state = it.requiredText("state")
+            if (state !in paymentStates) throw KioskApiError("INVALID_RESPONSE")
+            Payment(state, it.optionalAmount("amountDue"),
+                (it.optJSONArray("methods") ?: JSONArray()).let { methods ->
+                    (0 until methods.length()).mapNotNull { i -> methods.optString(i).takeIf(String::isNotBlank) }
+                }, it.optionalText("pickupNumber"),
+                if (lines == null) emptyList() else (0 until minOf(lines.length(), 50)).map { i ->
+                    val line = lines.optJSONObject(i) ?: throw KioskApiError("INVALID_RESPONSE")
+                    PaymentLine(line.requiredText("name"), line.optInt("quantity"), line.amount("amount"))
+                })
+        }
+        val state = body.requiredText("status")
+        if (!uuid.matches(id) || state !in proposalStates) throw KioskApiError("INVALID_RESPONSE")
+        return Submission(id, state, body.optionalText("rejectionReason"), payment)
+    }
+}

@@ -27,6 +27,11 @@ object GuestNavigationPolicy {
         }
         catch (_: Exception) { return false }
         if (isStaffRoute(decoded) || isStaffRoute(normalized)) return false
+        // Product gallery images are public files. Keep this allowance narrower
+        // than the generic file API, which also serves private staff documents.
+        if (normalized == "/api/files" || normalized.startsWith("/api/files/"))
+            return decoded == normalized && uri.rawQuery == null &&
+                Regex("/api/files/[1-9][0-9]*").matches(normalized)
         if (normalized == "/api/bms" || normalized.startsWith("/api/bms/")) {
             val publicApi = "/api/bms/${bound.apiStem}/${bound.publicToken}"
             return decoded == normalized && (normalized == publicApi ||
