@@ -23,6 +23,11 @@ export function isMaintenanceShortcut(input) {
     && (input.code === "KeyK" || input.key?.toLowerCase() === "k");
 }
 
+export function isStaffPasteShortcut(input) {
+  return input.type === "keyDown" && input.meta && !input.control && !input.alt && !input.shift
+    && (input.code === "KeyV" || input.key?.toLowerCase() === "v");
+}
+
 export function redactExternalReferrer(requestUrl, boundOrigin, requestHeaders) {
   let external = true;
   try { external = new URL(requestUrl).origin !== boundOrigin; } catch {}

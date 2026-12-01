@@ -32,6 +32,11 @@ physical touchscreen behavior.
    that explicitly saved **CUSTOMER_LOCKED** remains locked. Staff window mode
    exposes the Mac desktop without a maintenance PIN; use locked mode for an
    unattended customer-facing machine.
+   On the Mac setup screen, click the URL or device credential field and press
+   `Command+V`, or right-click that field and choose **วาง / Paste**. Paste is
+   available only in the local staff setup screen, not as a native bridge on
+   the customer page. The masked URL shown in an empty field is a placeholder,
+   not the URL value that will be verified.
 4. In staff window mode, click the app window to make **BMS Kiosk** the active
    macOS app, then open its menu **BMS Kiosk →
    เปลี่ยน URL / ตั้งค่าเครื่อง…**. The window toolbar has no settings

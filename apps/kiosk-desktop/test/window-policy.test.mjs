@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, staffWindowSize } from "../src/window-policy.mjs";
+import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, isStaffPasteShortcut, staffWindowSize } from "../src/window-policy.mjs";
 
 test("staff windows open smaller than the screen and keep a resized window", () => {
   assert.deepEqual(staffWindowSize({ width: 1280, height: 800 }), { width: 960, height: 640 });
@@ -18,6 +18,17 @@ test("maintenance shortcut recognizes the physical K key on macOS", () => {
   assert.equal(isMaintenanceShortcut({ ...macOptionK, control: false }), false);
   assert.equal(isMaintenanceShortcut({ ...macOptionK, code: "KeyJ" }), false);
   assert.equal(isMaintenanceShortcut({ ...macOptionK, key: "k", code: "" }), true);
+});
+
+test("staff paste shortcut recognizes Command+V across keyboard layouts without other modifiers", () => {
+  const commandV = { type: "keyDown", key: "v", code: "KeyV", meta: true, control: false, alt: false, shift: false };
+  assert.equal(isStaffPasteShortcut(commandV), true);
+  assert.equal(isStaffPasteShortcut({ ...commandV, key: "ใ" }), true);
+  assert.equal(isStaffPasteShortcut({ ...commandV, type: "keyUp" }), false);
+  assert.equal(isStaffPasteShortcut({ ...commandV, meta: false }), false);
+  assert.equal(isStaffPasteShortcut({ ...commandV, alt: true }), false);
+  assert.equal(isStaffPasteShortcut({ ...commandV, shift: true }), false);
+  assert.equal(isStaffPasteShortcut({ ...commandV, code: "KeyB", key: "b" }), false);
 });
 
 test("customer renderer has no staff preload, IPC or persistent partition", () => {
