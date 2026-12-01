@@ -40,8 +40,8 @@ test("public learning paths resolve unique bilingual lessons and real action des
     const path = getTrackLessons(track);
     assert.equal(path.length, trackOrder[track].length);
     assert.equal(new Set(path.map((lesson) => lesson.slug)).size, path.length);
-    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
-    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
+    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "kiosk" ? "kiosk-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
+    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "kiosk" ? "kiosk-rehearsal" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
     for (const lesson of path) assert.ok(lesson.tracks.includes(track));
     assert.deepEqual(new Set(path.map((lesson) => lesson.slug)), new Set(lessons.filter((lesson) => lesson.tracks.includes(track)).map((lesson) => lesson.slug)));
   }
@@ -53,7 +53,7 @@ test("public learning paths resolve unique bilingual lessons and real action des
       assert.doesNotMatch(`${field.th} ${field.en}`, /TODO|bms_\w+|BMS_SECRET|sk-[a-zA-Z0-9]+/);
     }
     assert.ok(["", "(main)", "(admin)", "(auth)", "(pos)"].some((group) => existsSync(resolve(import.meta.dirname, "../apps/web/app", group, lesson.action.slice(1), "page.tsx")))
-      || (lesson.action === "/learn/getting-started" && isTrack("getting-started") && existsSync(resolve(import.meta.dirname, "../apps/web/app/learn/[track]/page.tsx"))), `Missing destination: ${lesson.action}`);
+      || ((lesson.action === "/learn/getting-started" || lesson.action === "/learn/kiosk") && isTrack(lesson.action.split("/").at(-1)!) && existsSync(resolve(import.meta.dirname, "../apps/web/app/learn/[track]/page.tsx"))), `Missing destination: ${lesson.action}`);
   }
 });
 
@@ -88,7 +88,7 @@ test("getting-started path is ordered, public, bilingual and linked from task pa
 
 test("inventory is a cross-business specialist guide with the complete controlled stock lifecycle", () => {
   assert.deepEqual(businessTrackIds, ["retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials"]);
-  assert.deepEqual(specialistTrackIds, ["inventory"]);
+  assert.deepEqual(specialistTrackIds, ["inventory", "kiosk"]);
   const path = getTrackLessons("inventory");
   const slugs = path.map((lesson) => lesson.slug);
   for (const required of [
@@ -107,6 +107,31 @@ test("inventory is a cross-business specialist guide with the complete controlle
   assert.match(inventoryText, /Excel.*CSV.*PDF|Excel, CSV or PDF/);
   assert.match(inventoryText, /human.*confirm|คน.*ยืนยัน/);
   assert.equal(isTrack("inventory"), true);
+});
+
+test("kiosk pilot guide is bilingual, ordered, searchable and separated from payment authority", () => {
+  const path = getTrackLessons("kiosk");
+  assert.deepEqual(path.map((lesson) => lesson.slug), trackOrder.kiosk);
+  assert.equal(path.length, 8);
+  assert.equal(isTrack("kiosk"), true);
+  assert.ok(searchLessons("PIN ดูแลจอ", "th", "kiosk").some((lesson) => lesson.slug === "kiosk-pair-device"));
+  assert.ok(searchLessons("queue receipt", "en", "kiosk").some((lesson) => lesson.slug === "kiosk-queue-receipt"));
+  const copy = path.flatMap((lesson) => [lesson.title, lesson.summary, lesson.menu, lesson.prerequisite,
+    ...lesson.steps, lesson.example, lesson.check, lesson.caution].filter(Boolean))
+    .map((field) => `${field!.th} ${field!.en}`).join(" ");
+  for (const required of ["Restaurant", "Retail", "DINE_IN", "TAKEAWAY", "POS", "cashier PIN",
+    "LAN", "pickup", "report.view", "No-Go", "sandbox"]) {
+    assert.ok(copy.includes(required), `Missing Kiosk topic: ${required}`);
+  }
+  assert.match(copy, /ไม่ใช่ใบเสร็จขาย/);
+  assert.match(copy, /ไม่มี.*print job|no sale-receipt print job/i);
+  const overview = readFileSync(new URL("../apps/web/app/learn/KioskGuideOverview.tsx", import.meta.url), "utf8");
+  assert.match(overview, /ทำได้ตอนนี้ใน source pilot/);
+  assert.match(overview, /ยังไม่รองรับ/);
+  assert.match(overview, /ต้องทดสอบก่อนเปิดจริง/);
+  assert.match(overview, /QR self-checkout/);
+  const layout = readFileSync(new URL("../apps/web/app/learn/layout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /path: "\/learn\/kiosk"/);
 });
 
 test("inventory Thai narration ships one verified recording for every highlighted cue", () => {
