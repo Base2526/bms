@@ -23,6 +23,11 @@ customer use is approved by source completion.
   instrumentation, DPC/lock task and reboot/process-death tests on hardware
   were not run. A built test APK is not an executed device test.
 
+The combined Android source on 1 Dec 2026 passed 32/32 JVM tests, lint and
+debug build, including the maintenance-only LAN printer setup. The retail guest
+still uses the restricted WebView; the combined app and printer were not tested
+on a physical device.
+
 The gates below remain **Pending** despite these source results.
 
 ## Contract to verify

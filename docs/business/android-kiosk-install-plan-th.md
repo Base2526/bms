@@ -1,7 +1,7 @@
 # แผนติดตั้ง BMS Android Kiosk สำหรับจอสั่งอาหาร
 
 สถานะ: **มี source Android shell และ debug build สำหรับพัฒนา; ยังไม่มี signed release,
-รุ่นจอ/MDM ที่เลือก หรือช่องทางติดตั้งใช้งานจริง** · 30 พ.ย. 2026
+รุ่นจอ/MDM ที่เลือก หรือช่องทางติดตั้งใช้งานจริง** · 1 ธ.ค. 2026
 
 เอกสารใช้งานร่วมกัน: [prompt พัฒนา Android](android-kiosk-implementation-prompt-th.md) ·
 [prompt recheck และผล source audit](android-kiosk-recheck-prompt-th.md) ·
@@ -13,28 +13,31 @@
 ติดตั้งจอ Android สำหรับลูกค้าสั่งอาหารที่สาขาเดียวก่อน แล้วขยายเมื่อผ่านหลักฐานจริง.
 ใช้หน้า `/kiosk/[token]` และ backend คำขอ Kiosk ที่มีอยู่: ลูกค้าส่งข้อเสนอ,
 พนักงานรับเข้าบิลด้วยเครื่อง POS, PIN และสิทธิ์เดิม, จากนั้น POS รับเงินและออกใบเสร็จ.
-แอป Android ทำหน้าที่แสดงหน้าเว็บ จับคู่เครื่อง เก็บ credential และกู้หน้าจอเท่านั้น;
+แอป Android ใช้ UI native สำหรับร้านอาหาร และ WebView สำหรับ food/beverage retail;
+ทั้งคู่จับคู่เครื่อง เก็บ credential และกู้หน้าจอโดยไม่ถือกฎธุรกิจ;
 ไม่คำนวณราคา ไม่ถือกฎสต็อก ไม่รับเงิน ไม่พิมพ์ใบเสร็จขาย และไม่ใช้ POS device token.
 หน้าดูแลจอมีการตั้งค่า LAN ESC/POS และใบทดสอบสังเคราะห์แล้ว แต่ยังไม่มีงานพิมพ์
 ใบเสร็จจากบิลจริงหรือการเชื่อมผู้ให้บริการ QR รายบิล.
 แยก source เป็น `apps/kiosk-android/` จาก `apps/mobile/` ซึ่งเป็น POS พนักงาน.
 
 สิ่งที่ลงมือแล้ว: [Android source](../../apps/kiosk-android/README.md) มี setup,
-API client, Keystore storage, WebView policy, PIN/recovery และ lock-task gate.
-JVM tests รอบล่าสุดผ่าน 21/21, lint ไม่มี issue, debug APK และ Android test APK build ได้บนเครื่องพัฒนา.
+API client, Keystore storage, WebView policy ของ retail, native restaurant guest,
+PIN/recovery และ lock-task gate. หลังรวมงาน printer กับ native guest,
+JVM tests 32/32, lint, debug APK และ Android test APK build ผ่านบนเครื่องพัฒนา.
 source เพิ่ม review gate หลังจับคู่หรือ cold start: พนักงานต้องตรวจ POS,
 ยืนยันด้วยคนและผ่าน PIN ดูแลจอที่ server ตรวจใหม่ก่อนเปิด guest. ยังไม่ได้
 พิสูจน์ขั้นตอนนี้บนจอ/MDM จริง.
-Instrumentation test ยังไม่ได้รัน เพราะไม่มี device/emulator. ยังไม่มี DPC,
+งาน native guest เดิมผ่าน instrumentation 9/9 บน emulator แยกแล้ว แต่โค้ดที่รวม
+printer ยังไม่ได้รันบน emulator หรืออุปกรณ์จริงในรอบนี้. ยังไม่มี MDM เป้าหมาย,
 signed artifact หรือ end-to-end test บนจอจริง; **No-Go** สำหรับลูกค้า.
 
 เส้นทางข้อมูลที่ต้องคงไว้:
 
 ```text
-Android guest WebView → GET menu / POST proposal ผ่าน public kiosk URL
+Android guest native (restaurant) / WebView (retail) → GET menu / POST proposal ผ่าน public kiosk URL
                     → พนักงานตรวจและ accept ใน POS ด้วย cashier PIN + permission
                     → check / KDS / payment / receipt โดยบริการ Web/POS เดิม
-Android native      → status / bind / verifyPin ด้วย per-device credential
+Android maintenance → status / bind / verifyPin ด้วย per-device credential; LAN printer test เท่านั้น
 MDM/DPC             → enroll / install / lock task / update / recovery ของ OS
 ```
 
