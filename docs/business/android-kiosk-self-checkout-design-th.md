@@ -1,11 +1,18 @@
 # Android Kiosk TAKEAWAY self-checkout: design and release gates
 
-**Status (30 พ.ย. 2026): design only / No-Go for QR self-checkout.** The Android
-source has a maintenance-only LAN printer setup and a synthetic test page. The
+**Status (1 ธ.ค. 2026): assisted review quote implemented; QR self-checkout No-Go.**
+The Android source has a maintenance-only LAN printer setup and a synthetic test page. The
 restaurant guest still submits proposals; a cashier accepts, settles and issues
 the existing pickup queue. No bill-bound payment-provider account, webhook,
 automatic POS sale, paid-receipt print job, target printer or field evidence has
 been supplied. Never label a generated amount QR as proof of payment.
+
+The native restaurant cart now requests a fresh server catalog quote before the
+guest can submit. It shows the branch, priced lines and the server quote, then
+sends a versioned branch/mode/line fingerprint; the server recomputes and rejects
+a changed quote before creating a proposal. This read-only quote does **not**
+reserve stock, include final POS VAT/discounts, create a sale, issue a queue or
+open a QR attempt. A cashier still reviews and settles the accepted check.
 
 ## Product boundary
 
@@ -122,6 +129,23 @@ to bypass this boundary.
 
 ## Provider and printer selection gates
 
+As of 1 Dec 2026 the owner has confirmed: no merchant provider or sandbox
+account, no selected Android/printer model, and no approval for automatic POS
+settlement. The pilot must use a cashier's own POS PIN. These are release gates,
+not implementation defaults. The quote API is usable for assisted review only;
+it must not be relabeled as a payment checkout.
+
+Official-document research, **candidate only**: Omise PromptPay exposes a
+bill-created source/charge with THB minor units, a QR document, expiry and
+`charge.complete`; its current webhook guide specifies HMAC-SHA256 over
+`timestamp.raw_body` with a base64-decoded secret and a signature rotation
+format. Its PromptPay guide says those charges cannot be voided or refunded
+through Omise. Therefore the owner must resolve a documented manual refund
+procedure or choose a different provider before selection. This document does
+not select Omise or authorize an adapter without an account and sandbox tests.
+Sources: [PromptPay](https://docs.omise.co/promptpay),
+[Webhooks](https://docs.omise.co/api-webhooks).
+
 - Select a provider only after checking its current official API contract,
   merchant identity, dynamic QR, webhook authentication, transaction lookup,
   expiry, late/duplicate payment, refunds and sandbox. A configured receiving
@@ -144,3 +168,16 @@ to bypass this boundary.
 Related contracts: [payment.md](payment.md), [pos.md](pos.md),
 [agent-invariants.md](../agent-invariants.md),
 [Android source](../../apps/kiosk-android/README.md).
+
+## Verification recorded on `codex/kiosk-qr-pilot` (1 Dec 2026)
+
+| Command | Observed result | Limit |
+| --- | --- | --- |
+| `node ../../scripts/run-contract-tests.mjs pure restaurant-kiosk-contract` from `apps/web` | 16 passed, 0 failed | No database or provider |
+| `npm run gate` from `apps/web` | typecheck/build passed; pure 4,064 passed, 6 skipped, 0 failed | No DB suite or live money |
+| Android Gradle `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest` | 33 JVM tests passed; lint and APK builds passed | No attached Android device or printer |
+| `node scripts/restaurant-kiosk-browser-smoke.mjs` against local production build | 8 fixture viewports passed, including 390×844 and 320×700 | Mock API; does not exercise native Android quote or POS |
+
+No restored-DB contract, provider sandbox, instrumentation on target hardware,
+cashier-to-kitchen end-to-end, physical Thai print, paper-error or MDM evidence
+was available for this branch. The release decision remains **No-Go**.

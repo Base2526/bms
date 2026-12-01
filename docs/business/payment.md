@@ -3,6 +3,8 @@
 > Android restaurant Kiosk QR self-checkout remains a [No-Go design](android-kiosk-self-checkout-design-th.md).
 > The maintenance-only LAN printer test and POS-backed queue-status display do not create a
 > bill-bound provider payment attempt. The current Kiosk still requires cashier settlement.
+> Android now checks a branch-bound catalog quote fingerprint at review and
+> submission. This is neither a stock reservation nor payment evidence.
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Tools: [../ai/tools.md](../ai/tools.md) · Data: `bms_payments` ([../architecture/database.md](../architecture/database.md))
 

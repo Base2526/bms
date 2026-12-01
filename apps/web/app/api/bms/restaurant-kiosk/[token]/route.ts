@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { checkRestaurantKioskRateLimit } from "@/lib/bms/restaurantKioskEdge";
 import {
   restaurantKioskMenu, restaurantKioskMenuItem, restaurantKioskSubmissionStatus,
-  restaurantKioskScope, submitRestaurantKioskOrder,
+  restaurantKioskScope, restaurantKioskReviewQuote, submitRestaurantKioskOrder,
 } from "@/lib/bms/restaurantKiosk";
 import { publicErrorMessage } from "@/lib/publicErrorMessage";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -60,8 +60,9 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       ? "คำขอใหญ่เกิน 32 KiB" : "ข้อมูลคำขอไม่ถูกต้อง" },
       { status: error instanceof Error && error.message === "BODY_TOO_LARGE" ? 413 : 400 });
   }
-  const action = body.action === "detail" ? "detail" : body.action === "status" ? "status" : "submit";
-  const block = await limited(token, action, action === "submit" ? 10 : 60);
+  const action = body.action === "detail" ? "detail" : body.action === "status" ? "status"
+    : body.action === "quote" ? "quote" : "submit";
+  const block = await limited(token, action, action === "submit" ? 10 : action === "quote" ? 30 : 60);
   if (block) return block;
   try {
     if (action === "detail") {
@@ -74,17 +75,26 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
     if (action === "status") {
       return NextResponse.json(await restaurantKioskPrivateStatus(token,
         typeof body.submissionId === "string" ? body.submissionId : "",
-        typeof body.idempotencyKey === "string" ? body.idempotencyKey : ""));
+        typeof body.idempotencyKey === "string" ? body.idempotencyKey : ""),
+        { headers: { "cache-control": "no-store" } });
+    }
+    if (action === "quote") {
+      return NextResponse.json(await restaurantKioskReviewQuote({
+        token, serviceMode: body.serviceMode,
+        items: Array.isArray(body.items) ? body.items as any[] : [],
+      }), { headers: { "cache-control": "no-store" } });
     }
     const result = await submitRestaurantKioskOrder({
       token, serviceMode: body.serviceMode,
       idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : "",
       items: Array.isArray(body.items) ? body.items as any[] : [],
+      expectedQuoteFingerprint: typeof body.quoteFingerprint === "string" ? body.quoteFingerprint : undefined,
     });
     return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
   } catch (error) {
     if (!(error instanceof RestaurantCheckError)) throw error;
-    return NextResponse.json({ code: error instanceof RestaurantCheckError && error.code === "KIOSK_PAUSED" ? "KIOSK_PAUSED" : undefined,
+    return NextResponse.json({ code: error instanceof RestaurantCheckError
+      && (error.code === "KIOSK_PAUSED" || error.code === "QUOTE_CHANGED") ? error.code : undefined,
       error: publicErrorMessage(error, "ส่งคำขอไม่สำเร็จ กรุณาติดต่อพนักงาน") },
       { status: error instanceof RestaurantCheckError && error.code === "KIOSK_UNAVAILABLE" ? 410 : 409 });
   }

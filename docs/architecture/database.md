@@ -1944,6 +1944,11 @@ Acceptance resolves the quote on its order transaction's connection, checks froz
 prices and re-reads the quote before commit. A changed fingerprint is rejected. It also rechecks the selected
 dine-in check's version, table and opening time under the transaction lock. The recorded quote is
 not the settlement ledger; promotions, VAT and discounts remain in the ordinary POS order/payment.
+Android assisted review calls a stateless, versioned catalog quote endpoint. Its
+SHA-256 fingerprint binds the priced lines, branch and service mode. Submission
+recomputes it before creating a proposal and rejects a mismatch. This adds no
+checkout, reservation, payment-attempt or print-job table; the review quote is
+not persisted and does not reserve inventory.
 The existing `10.144` migration is not rewritten for these application-only fields. Migration
 `10.145` replaces its permissive RLS fallback: submissions require the tenant GUC, while an
 active kiosk locator may be read only when its token hash matches the transaction-local

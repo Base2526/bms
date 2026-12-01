@@ -1,3 +1,13 @@
+import { createHash } from "node:crypto";
+
+/** Bind the review fingerprint to this branch and service mode as well as its priced lines. */
+export function kioskReviewFingerprint(
+  locationId: string, serviceMode: "DINE_IN" | "TAKEAWAY", pricedLinesFingerprint: string
+) {
+  return createHash("sha256")
+    .update(JSON.stringify([1, locationId, serviceMode, pricedLinesFingerprint])).digest("hex");
+}
+
 export type KioskPriceEvidenceLine = {
   sku: string; productName: string; size: string; packCode: string | null; packQty: number;
   basePrice: number; unitPrice: number; lineAmount: number;

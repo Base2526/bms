@@ -149,6 +149,16 @@ assisted-pilot Electron customer shell.
   printer settings does not extend the two-minute PIN window. No paid-receipt
   print job, USB/Bluetooth/OEM driver or automatic QR payment integration
   exists. Physical paper, Thai font and QR scanning remain unverified.
+- Native restaurant cart review now requests the existing server-priced catalog
+  quote and displays the branch, lines and amount before submitting. It sends a
+  versioned fingerprint back; a changed price/option/branch is rejected for a
+  fresh review. The quote is an estimate before POS tax/discount and is not a
+  stock reservation or QR payment attempt. The old cashier-assisted flow remains
+  in force; there is no provider account, selected printer hardware or approval
+  for automatic POS settlement.
+  On the `codex/kiosk-qr-pilot` source branch, 33/33 Android JVM tests,
+  `lintDebug`, `assembleDebug` and `assembleDebugAndroidTest` passed. No Android
+  device was attached for instrumentation or physical printing in this run.
 
 ## Build and tests
 
@@ -158,6 +168,7 @@ After server-verified pairing, POS review and maintenance PIN, the restaurant
 guest uses Android Views and the existing public `GET/POST
 /api/bms/restaurant-kiosk/[token]` API. It selects dine-in/takeaway, reads the
 live menu, fetches server-priced size/modifier details, edits a local cart,
+sends a read-only quote request and displays the server-priced review,
 sends one frozen proposal, and polls private status using the submission ID
 and idempotency key in a POST body. A proposal remains `PENDING` until POS staff
 review. `ACCEPTED` can expose POS-confirmed amount and cash-at-counter steps;

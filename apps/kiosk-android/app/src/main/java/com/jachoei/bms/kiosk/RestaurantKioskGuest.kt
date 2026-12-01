@@ -73,6 +73,11 @@ class RestaurantKioskGuest(
     private val cart = mutableListOf<CartLine>()
     private var attempt: KioskAttemptStore.Attempt? = null
     private var submission: RestaurantKioskApi.Submission? = null
+    private var reviewQuote: RestaurantKioskApi.ReviewQuote? = null
+    private var reviewSignature: String? = null
+    private var reviewCheckedAt = 0L
+    private var reviewError: String? = null
+    private var reviewBusy = false
     private var readinessUpdatedAt = 0L
     private var stateLabel: TextView? = null
     private val menuPoll = object : Runnable {
@@ -94,6 +99,7 @@ class RestaurantKioskGuest(
             if (!active) return
             if (attempt == null && !busy) {
                 cart.clear(); mode = null; category = null; query = ""; selected = null
+                reviewQuote = null; reviewSignature = null
                 kitchenNote = ""; lang = "th"; screen = "MENU"; render()
             }
         }
@@ -175,6 +181,7 @@ class RestaurantKioskGuest(
         "TIMEOUT" -> t("เซิร์ฟเวอร์ตอบช้า ลองตรวจอีกครั้ง", "The server is slow. Please retry.")
         "RATE_LIMITED" -> t("มีคำขอมากเกินไป กรุณารอสักครู่แล้วลองใหม่", "Too many requests. Please wait and retry.")
         "PAUSED" -> t("ร้านยังไม่พร้อมรับคำขอ กรุณารอหรือเรียกพนักงาน", "Ordering is paused. Please wait or ask staff.")
+        "QUOTE_CHANGED" -> t("ราคา หรือรายการเปลี่ยน กรุณาตรวจยอดจากระบบอีกครั้ง", "An item or price changed. Refresh the server quote.")
         "REJECTED" -> t("รายการไม่พร้อมขายหรือราคาเปลี่ยน ตรวจเมนูและตะกร้าอีกครั้ง", "An item or price changed. Review the menu and cart.")
         "SERVER", "REDIS_UNAVAILABLE" -> t("ระบบร้านขัดข้องชั่วคราว กรุณาลองอีกครั้งหรือเรียกพนักงาน", "The store system is unavailable. Retry or ask staff.")
         else -> t("ตรวจข้อมูลไม่ได้ กรุณาลองอีกครั้งหรือเรียกพนักงาน", "Could not check the information. Retry or ask staff.")
@@ -235,20 +242,58 @@ class RestaurantKioskGuest(
         epoch++ // Ignore a status response for the previous customer.
         attempts.clear(); attempt = null; submission = null; statusError = null
         cart.clear(); mode = null; category = null; query = ""; selected = null
+        reviewQuote = null; reviewSignature = null
         screen = "MENU"; render(); refreshMenu()
+    }
+
+    private fun cartItems(): org.json.JSONArray = org.json.JSONArray().apply {
+        cart.forEach { line -> put(org.json.JSONObject().put("sku", line.detail.sku)
+            .put("size", line.detail.size).put("packCode", line.detail.packCode)
+            .put("packQty", line.quantity).put("modifierCodes", org.json.JSONArray(line.codes.sorted()))
+            .put("kitchenNote", line.note)) }
+    }
+
+    private fun cartSignature(): String = "$mode:${cartItems()}"
+
+    private fun refreshReviewQuote() {
+        val selectedMode = mode ?: return
+        if (cart.isEmpty() || reviewBusy || attempt != null) return
+        val items = cartItems()
+        val signature = cartSignature()
+        reviewQuote = null; reviewSignature = null; reviewError = null
+        reviewBusy = true; render()
+        task({ api.quote(url, selectedMode, items) }, { quote ->
+            reviewBusy = false
+            if (screen == "CART" && signature == cartSignature()) {
+                reviewQuote = quote; reviewSignature = signature
+                reviewCheckedAt = System.currentTimeMillis(); reviewError = null; render()
+            } else if (screen == "CART" && cart.isNotEmpty()) refreshReviewQuote()
+        }, { code ->
+            reviewBusy = false
+            if (screen == "CART" && signature == cartSignature()) {
+                reviewError = code; render()
+            } else if (screen == "CART" && cart.isNotEmpty()) refreshReviewQuote()
+        })
+    }
+
+    private fun cartChanged() {
+        reviewQuote = null; reviewSignature = null; reviewCheckedAt = 0L
+        if (screen == "CART" && cart.isNotEmpty() && !reviewBusy) refreshReviewQuote()
+        else render()
     }
     private fun submit() {
         if (busy || menuError != null || menu?.readiness != "READY" ||
             System.currentTimeMillis() - readinessUpdatedAt > 20_000 || cart.isEmpty() || mode == null) return
+        val quote = reviewQuote
+        if (quote == null || reviewSignature != cartSignature() ||
+            System.currentTimeMillis() - reviewCheckedAt > 30_000) {
+            refreshReviewQuote(); return
+        }
         val current = attempt ?: run {
             val key = UUID.randomUUID().toString()
             val body = org.json.JSONObject().put("action", "submit").put("serviceMode", mode)
-                .put("idempotencyKey", key).put("items", org.json.JSONArray().apply {
-                    cart.forEach { line -> put(org.json.JSONObject().put("sku", line.detail.sku)
-                        .put("size", line.detail.size).put("packCode", line.detail.packCode)
-                        .put("packQty", line.quantity).put("modifierCodes", org.json.JSONArray(line.codes.toList()))
-                        .put("kitchenNote", line.note)) }
-                }).toString()
+                .put("idempotencyKey", key).put("quoteFingerprint", quote.fingerprint)
+                .put("items", cartItems()).toString()
             KioskAttemptStore.Attempt(url.value, body, key, null).also {
                 try { attempts.write(it); attempt = it }
                 catch (_: KioskConfigError) {
@@ -272,6 +317,7 @@ class RestaurantKioskGuest(
                 attempts.clear(); attempt = null
                 if (code == "PAUSED") menu = menu?.copy(readiness = "PAUSED")
                 notice = errorText(code); screen = "CART"
+                reviewQuote = null; reviewSignature = null
             } else {
                 // A timeout, 5xx or lost response is uncertain. The exact body and key remain encrypted.
                 notice = errorText(code); screen = "UNCERTAIN"
@@ -338,7 +384,7 @@ class RestaurantKioskGuest(
             notice = t("หนึ่งคำขอเพิ่มได้ไม่เกิน 20 รายการ", "Up to 20 lines per request."); render(); return
         }
         if (at != null && at in cart.indices) cart[at] = line else cart.add(line)
-        selected = null; editIndex = null; screen = "MENU"; render()
+        selected = null; editIndex = null; screen = "MENU"; cartChanged()
     }
 
     private fun render() {
@@ -373,7 +419,7 @@ class RestaurantKioskGuest(
         if (screen == "MENU" && cart.isNotEmpty()) {
             val bar = action(t("ตะกร้า ${cart.sumOf { it.quantity }} ชิ้น · ${money(cart.sumOf { it.estimate() })}",
                 "Cart ${cart.sumOf { it.quantity }} items · ${money(cart.sumOf { it.estimate() })}"), true) {
-                screen = "CART"; render()
+                screen = "CART"; refreshReviewQuote()
             }
             outer.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)))
         }
@@ -597,25 +643,40 @@ class RestaurantKioskGuest(
             if (line.note.isNotBlank()) add(card, text(t("หมายเหตุ: ", "Note: ") + line.note))
             add(card, text(money(line.estimate()) + " · " + t("ประมาณการ", "estimate")).apply { setTextColor(red) })
             add(card, row(action("−") {
-                line.quantity = maxOf(1, line.quantity - 1); render()
+                line.quantity = maxOf(1, line.quantity - 1); cartChanged()
             }, text(line.quantity.toString(), 18f, true).apply { gravity = Gravity.CENTER }, action("+") {
-                line.quantity = minOf(99, line.quantity + 1); render()
+                line.quantity = minOf(99, line.quantity + 1); cartChanged()
             }))
             add(card, row(action(t("แก้ตัวเลือก", "Edit options")) {
                 val item = menu?.items?.firstOrNull { it.sku == line.detail.sku }
                 if (item == null || !item.sellable) { notice = errorText("REJECTED"); render() }
                 else openItem(item, line.detail.size, index)
-            }, action(t("ลบ", "Remove")) { cart.removeAt(index); render() }))
+            }, action(t("ลบ", "Remove")) { cart.removeAt(index); cartChanged() }))
             panel(parent, card)
         }
-        add(parent, text(t("ยอดประมาณการ", "Estimated total") + " ${money(cart.sumOf { it.estimate() })}", 20f, true))
+        val quote = reviewQuote?.takeIf { reviewSignature == cartSignature() }
+        if (quote != null) {
+            add(parent, text("${quote.store} · ${quote.branch}"))
+            quote.lines.forEach { line ->
+                add(parent, text("${line.name} ${line.size} × ${line.quantity} · ${money(line.amount)}"))
+                if (line.modifiers.isNotEmpty()) add(parent, text(line.modifiers.joinToString(" · ")))
+            }
+            add(parent, text(t("ยอดจากระบบขณะตรวจ", "Server quote at review") + " ${money(quote.total)}", 20f, true))
+        } else {
+            add(parent, text(t("กำลังตรวจราคาและรายการกับระบบ", "Checking items and prices with the server")))
+        }
+        reviewError?.let { add(parent, text(errorText(it)).apply { setTextColor(red) }) }
+        add(parent, action(if (reviewBusy) t("กำลังตรวจ…", "Checking…") else t("ตรวจยอดอีกครั้ง", "Refresh quote")) {
+            refreshReviewQuote()
+        }.apply { isEnabled = !reviewBusy && cart.isNotEmpty() })
         add(parent, text(t("พนักงานจะตรวจราคา สต็อก และยอดจริงใน POS ก่อนรับคำขอ คำขอนี้ยังไม่ใช่ยอดขายหรือการชำระเงิน",
             "Staff will confirm prices, stock and the final total in POS. This request is not a sale or payment.")).apply { setTextColor(muted) })
         if (menuError != null || menu?.readiness != "READY") add(parent,
             text(errorText(menuError ?: "PAUSED")).apply { setTextColor(red) })
         add(parent, action(if (busy) t("กำลังส่ง…", "Submitting…") else t("ส่งให้พนักงานตรวจ", "Send for staff review"), true) {
             submit()
-        }.apply { isEnabled = !busy && menuError == null && menu?.readiness == "READY" && mode != null })
+        }.apply { isEnabled = !busy && !reviewBusy && quote != null && menuError == null
+            && menu?.readiness == "READY" && mode != null })
     }
 
     private fun uncertainContent(parent: LinearLayout) {
@@ -648,6 +709,9 @@ class RestaurantKioskGuest(
         }
         add(parent, text(title, 23f, true))
         add(parent, text(t("รหัสคำขอ: ", "Request code: ") + current.id.take(8).uppercase(), 20f, true))
+        add(parent, text(t("รหัสนี้ยังไม่ใช่เลขคิวรับอาหาร", "This request code is not the pickup number.")).apply {
+            setTextColor(muted)
+        })
         add(parent, text(when (current.status) {
             "PENDING" -> t("คำขอยังไม่ใช่ออเดอร์ พนักงานจะตรวจรายการก่อน", "This is not an order yet. Staff will review it.")
             "ACCEPTED" -> if (current.payment?.state == "PAID" && statusError == null)
