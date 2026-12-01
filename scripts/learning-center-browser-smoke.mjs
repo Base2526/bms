@@ -174,6 +174,18 @@ try {
     console.log(`Verified ${inventoryPaths.length} inventory articles in ${lang}`);
     await page.goto(`${baseURL}/learn/kiosk`);
     assert.equal(await page.getByRole("region", { name: lang === "th" ? "ตารางสถานะ Kiosk" : "Kiosk status table" }).getByRole("table").count(), 1);
+    const kioskFlow = page.locator('section[aria-labelledby="kiosk-flow-overview-title"]');
+    assert.equal(await kioskFlow.locator('[data-track="kiosk"] li').count(), 11);
+    assert.equal(await kioskFlow.locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
+    await kioskFlow.locator('[data-track="kiosk"] li').nth(5).getByRole('button').click();
+    assert.match(await kioskFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /6\s*\/\s*11/);
+    assert.equal(await kioskFlow.locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
+    assert.match(await kioskFlow.getByRole('status').innerText(), lang === 'th' ? /เสียงจากอุปกรณ์.*AI Studio|เสียงไทยสร้างด้วย Google AI Studio/ : /Device speech.*AI Studio|Thai audio generated with Gemini/);
+    const kioskFullscreen = kioskFlow.getByRole('button', { name: lang === 'th' ? 'ดู Flow เต็มจอ' : 'View flow full screen' });
+    await kioskFullscreen.click();
+    assert.equal(await page.getByRole('dialog').locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
+    await page.getByRole('dialog').getByRole('button', { name: lang === 'th' ? 'ออกจากโหมดเต็มจอ' : 'Exit full screen' }).click();
+    assert.equal(await page.getByRole('dialog').count(), 0);
     for (const selector of ['main h1', 'main section[class*="kioskPilotNotice"] h2', 'main table tbody td', 'main div[class*="kioskRoleGrid"] a']) {
       const foreground = await page.locator(selector).first().evaluate((element) => getComputedStyle(element).color);
       assert.equal(foreground, 'rgb(15, 23, 42)', `${selector}: light card must stay readable in ${lang} theme`);

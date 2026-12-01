@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { localizedPublicPath } from "@/lib/publicSeo";
+import { KioskFlowOverview } from "./KioskFlowOverview";
 import s from "./learning.module.css";
 
 export function KioskGuideOverview({ lang }: { lang: "th" | "en" }) {
@@ -30,6 +31,7 @@ export function KioskGuideOverview({ lang }: { lang: "th" | "en" }) {
       <p>{th ? "บทเรียนปฏิบัติด้านล่างใช้ตัวอย่าง Android Restaurant TAKEAWAY แบบพนักงานช่วย; Retail และ QR โต๊ะใช้ workflow ต่างกันตามตารางและคู่มือที่ลิงก์ไว้ การอ่านคู่มือไม่เปิดฟีเจอร์หรืออนุมัติให้รับลูกค้าจริง QR self-checkout ยังไม่เปิด และ PIN ดูแลจอไม่ใช่ PIN แคชเชียร์" : "The practical lessons below follow staff-assisted Android Restaurant TAKEAWAY. Retail and table QR use different workflows shown in the table and linked guides. Reading does not enable a feature or authorize live customer use. QR self-checkout is off; the device maintenance PIN is not a cashier PIN."}</p>
       <p><Link href={localizedPublicPath("/learn/restaurant", lang)}>{th ? "คู่มือร้านอาหาร" : "Restaurant guide"}</Link> · <Link href={localizedPublicPath("/learn/retail", lang)}>{th ? "คู่มือค้าปลีก" : "Retail guide"}</Link></p>
     </section>
+    <KioskFlowOverview lang={lang} />
     <section className={s.kioskMatrixSection} aria-labelledby="kiosk-status-title">
       <h2 id="kiosk-status-title">{th ? "แต่ละแบบทำอะไรได้ตอนนี้" : "What each variant can do now"}</h2>
       <div className={s.kioskMatrixScroll} role="region" aria-label={th ? "ตารางสถานะ Kiosk" : "Kiosk status table"} tabIndex={0}>

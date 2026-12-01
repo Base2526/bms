@@ -7,6 +7,7 @@ import { businessTrackIds, getTrackLessons, isRestaurantFormat, isRetailFormat, 
 import { inventoryNarrationCues } from "../apps/web/lib/learning/inventoryNarration.ts";
 import { businessGuideFlows, businessNarrationCues, type BusinessTrackId } from "../apps/web/lib/learning/businessGuideFlow.ts";
 import { factoryNodes } from "../apps/web/lib/learning/factoryGuideFlow.ts";
+import { kioskFlowLanes, kioskFlowNodes } from "../apps/web/lib/learning/kioskGuideFlow.ts";
 import { twentyBahtFlow, twentyBahtSteps } from "../apps/web/lib/learning/twentyBahtGuide.ts";
 
 test("twenty-baht pilot guide ships complete bilingual steps and verified Thai clips", () => {
@@ -256,6 +257,41 @@ test("factory narration is either device-backed or a complete verified Gemini 3.
     const clip = manifest[String(index)];
     assert.equal(clip.text, node.explanation.th);
     assert.match(clip.file, /^\/audio\/learning-factory\/th\/[a-f0-9]{24}\.wav$/);
+    assert.ok(clip.duration > 0.2 && clip.duration < 90);
+    const file = new URL(`../apps/web/public${clip.file}`, import.meta.url);
+    assert.ok(statSync(file).size > 1000);
+    assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), clip.sha256);
+    assert.equal(provenance.cues[index].sha256, clip.sha256);
+  }
+});
+
+test("Kiosk Flow stays assisted and publishes AI Studio voice only as a complete verified pack", () => {
+  assert.equal(kioskFlowLanes.length, 3);
+  assert.equal(kioskFlowNodes.length, 11);
+  assert.equal(new Set(kioskFlowNodes.map((node) => node.id)).size, kioskFlowNodes.length);
+  assert.deepEqual(kioskFlowNodes.map((node) => node.role).filter((role) => role === "guest"), ["guest", "guest"]);
+  for (const node of kioskFlowNodes) {
+    assert.ok(getTrackLessons("kiosk").some((lesson) => lesson.slug === node.lesson));
+    for (const field of [node.title, node.detail, node.narration]) assert.ok(field.th.trim() && field.en.trim());
+  }
+  const thai = kioskFlowNodes.map((node) => node.narration.th).join(" ");
+  assert.match(thai, /ยังไม่กันสต็อก/);
+  assert.match(thai, /ส่งครัว.*ยังไม่ได้รับเงิน/);
+  assert.match(thai, /PIN ของตน/);
+  assert.match(thai, /ยังไม่พิมพ์ใบเสร็จขาย/);
+  assert.match(thai, /QR self-checkout ยังปิด/);
+  const manifest = JSON.parse(readFileSync(new URL("../apps/web/app/learn/kioskThaiAudio.json", import.meta.url), "utf8"));
+  const indices = Object.keys(manifest);
+  assert.ok(indices.length === 0 || indices.length === kioskFlowNodes.length, "Never publish a partial Kiosk voice pack");
+  if (!indices.length) return;
+  const provenance = JSON.parse(readFileSync(new URL("../apps/web/public/audio/learning-kiosk/th/provenance.json", import.meta.url), "utf8"));
+  assert.equal(provenance.provider, "google-ai-studio");
+  assert.equal(provenance.model, "gemini-3.8-flash-tts");
+  assert.equal(provenance.cues.length, kioskFlowNodes.length);
+  for (const [index, node] of kioskFlowNodes.entries()) {
+    const clip = manifest[String(index)];
+    assert.equal(clip.text, node.narration.th);
+    assert.match(clip.file, /^\/audio\/learning-kiosk\/th\/[a-f0-9]{24}\.wav$/);
     assert.ok(clip.duration > 0.2 && clip.duration < 90);
     const file = new URL(`../apps/web/public${clip.file}`, import.meta.url);
     assert.ok(statSync(file).size > 1000);

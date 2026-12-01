@@ -113,6 +113,14 @@ checksum-verifies WAV clips under ignored `.test-output/`, then publishes the co
 `factoryThaiAudio.json` manifest, public WAVs and provenance together. Never commit the API key.
 Without a complete recorded pack, the factory guide uses the device speech engine; the public
 runtime makes no Google API call. Regenerate the pack when a Thai caption changes.
+
+The Kiosk learning Flow follows the same offline AI Studio pattern. Its 11 Thai
+transcripts are authored in `apps/web/lib/learning/kioskGuideFlow.ts`; run
+`node scripts/generate-kiosk-guide-tts.mts` at the repository root only in a
+shell with `GEMINI_API_KEY` set. Review every resulting WAV against the authored
+text before committing the complete `kioskThaiAudio.json`, WAV files and
+`provenance.json`. Until the full pack exists, `/learn/kiosk` labels its narration
+as device speech and makes no Google request at runtime. Never commit the key.
 - `node scripts/restaurant-public-browser-smoke.mjs`: local web at `BMS_SMOKE_URL` (default port
   3107); TH/EN at 1440/390 px, every diagram, zoom/pan, deep links/history, text transcript,
   light/dark themes, session-aware CTA, homepage/footer links and page overflow. Uses intercepted
