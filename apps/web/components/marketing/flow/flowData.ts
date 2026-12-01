@@ -1,6 +1,6 @@
 import type { FlowEdge, FlowNode, FlowScenario, ShopScenario } from "./flowTypes";
 
-export const FLOW_STATUS_UPDATED_AT = "2026-09-29";
+export const FLOW_STATUS_UPDATED_AT = "2026-12-01";
 
 const allShops: ShopScenario[] = ["all", "retail", "restaurant", "boardgame", "pharmacy"];
 
@@ -36,14 +36,19 @@ export const flowNodes: FlowNode[] = [
     status: "ready", scenarios: ["all", "restaurant"], compact: true,
   },
   {
+    id: "in-kiosk", group: "orderIntake", icon: "monitor", labelKey: "bmsFlow.nodes.inKiosk.label",
+    shortKey: "bmsFlow.nodes.inKiosk.short", detail: { whatKey: "bmsFlow.nodes.inKiosk.what", noteKey: "bmsFlow.nodes.inKiosk.note" },
+    status: "pilot", scenarios: ["all", "restaurant"], compact: true,
+  },
+  {
     id: "in-grabfood", group: "orderIntake", icon: "bag", labelKey: "bmsFlow.nodes.inGrabfood.label",
     shortKey: "bmsFlow.nodes.inGrabfood.short", detail: { whatKey: "bmsFlow.nodes.inGrabfood.what", noteKey: "bmsFlow.nodes.inGrabfood.note" },
-    status: "pilot", scenarios: ["all", "restaurant"], compact: true,
+    status: "sandbox", scenarios: ["all", "restaurant"], compact: true,
   },
   {
     id: "in-lineman", group: "orderIntake", icon: "bag", labelKey: "bmsFlow.nodes.inLineman.label",
     shortKey: "bmsFlow.nodes.inLineman.short", detail: { whatKey: "bmsFlow.nodes.inLineman.what", noteKey: "bmsFlow.nodes.inLineman.note" },
-    status: "pilot", scenarios: ["all", "restaurant"], compact: true,
+    status: "planned", scenarios: ["all", "restaurant"], compact: true,
   },
   {
     id: "intake-accept", group: "orderIntake", icon: "ucheck", labelKey: "bmsFlow.nodes.intakeAccept.label",
@@ -93,7 +98,7 @@ export const flowNodes: FlowNode[] = [
   {
     id: "m-loyalty", group: "module", icon: "gift", labelKey: "bmsFlow.nodes.mLoyalty.label",
     shortKey: "bmsFlow.nodes.mLoyalty.short", detail: { whatKey: "bmsFlow.nodes.mLoyalty.what" },
-    status: "ready", scenarios: ["all", "retail", "restaurant", "boardgame"], compact: false,
+    status: "ready", scenarios: ["all", "retail", "restaurant", "boardgame"], compact: true,
   },
   {
     id: "m-stock", group: "module", icon: "box", labelKey: "bmsFlow.nodes.mStock.label",
@@ -113,7 +118,7 @@ export const flowNodes: FlowNode[] = [
   {
     id: "m-purchase", group: "module", icon: "cart", labelKey: "bmsFlow.nodes.mPurchase.label",
     shortKey: "bmsFlow.nodes.mPurchase.short", detail: { whatKey: "bmsFlow.nodes.mPurchase.what" },
-    status: "ready", scenarios: ["all", "retail", "restaurant", "pharmacy"], compact: false,
+    status: "ready", scenarios: ["all", "retail", "restaurant", "pharmacy"], compact: true,
   },
   {
     id: "o-kds", group: "output", icon: "chef", labelKey: "bmsFlow.nodes.oKds.label",
@@ -123,7 +128,7 @@ export const flowNodes: FlowNode[] = [
   {
     id: "o-shipping", group: "output", icon: "truck", labelKey: "bmsFlow.nodes.oShipping.label",
     shortKey: "bmsFlow.nodes.oShipping.short", detail: { whatKey: "bmsFlow.nodes.oShipping.what", noteKey: "bmsFlow.nodes.oShipping.note" },
-    status: "ready", scenarios: ["all", "retail", "pharmacy"], compact: false,
+    status: "ready", scenarios: ["all", "retail", "pharmacy"], compact: true,
   },
   {
     id: "o-live", group: "output", icon: "pulse", labelKey: "bmsFlow.nodes.oLive.label",
@@ -133,7 +138,7 @@ export const flowNodes: FlowNode[] = [
   {
     id: "o-reports", group: "output", icon: "chart", labelKey: "bmsFlow.nodes.oReports.label",
     shortKey: "bmsFlow.nodes.oReports.short", detail: { whatKey: "bmsFlow.nodes.oReports.what" },
-    status: "ready", scenarios: allShops, compact: false,
+    status: "ready", scenarios: allShops, compact: true,
   },
   {
     id: "o-action", group: "output", icon: "target", labelKey: "bmsFlow.nodes.oAction.label",
@@ -147,10 +152,14 @@ export const flowNodes: FlowNode[] = [
   },
 ];
 
+export function isFlowNodeRelevant(node: FlowNode, scenario: ShopScenario): boolean {
+  return scenario === "all" || node.scenarios.includes(scenario);
+}
+
 export const flowEdges: FlowEdge[] = [
   ...["ch-line", "ch-facebook", "ch-instagram", "ch-tiktok", "ch-web"].map((from) => ({ from, to: "ai-inbox", kind: "main" as const })),
-  ...["in-qr", "in-grabfood", "in-lineman"].map((from) => ({ from, to: "intake-accept", kind: "main" as const })),
-  { from: "intake-accept", to: "cloud-pos", kind: "handoff" },
+  ...["in-qr", "in-kiosk"].map((from) => ({ from, to: "intake-accept", kind: "main" as const })),
+  { from: "intake-accept", to: "confirm", kind: "main" },
   ...["pos-web", "pos-desktop", "pos-mobile"].map((from) => ({ from, to: "cloud-pos", kind: "main" as const })),
   { from: "ai-inbox", to: "confirm", kind: "main" },
   { from: "cloud-pos", to: "confirm", kind: "main" },
@@ -160,6 +169,11 @@ export const flowEdges: FlowEdge[] = [
   { from: "o-action", to: "loop-retention", kind: "main" },
   { from: "loop-retention", to: "ch-line", kind: "loop", labelKey: "bmsFlow.edge.retention" },
 ];
+
+export function getFlowTransition(steps: FlowScenario["steps"], index: number, edges: readonly FlowEdge[] = flowEdges): FlowEdge | null {
+  if (index < 1 || index >= steps.length) return null;
+  return edges.find((edge) => edge.from === steps[index - 1].nodeId && edge.to === steps[index].nodeId) ?? null;
+}
 
 export const flowScenarios: FlowScenario[] = [
   {
@@ -173,9 +187,9 @@ export const flowScenarios: FlowScenario[] = [
   {
     id: "restaurant", labelKey: "bmsFlow.scenarios.restaurant.label", steps: [
       ["in-qr", "bmsFlow.scenarios.restaurant.step1"], ["intake-accept", "bmsFlow.scenarios.restaurant.step2"],
-      ["cloud-pos", "bmsFlow.scenarios.restaurant.step3"], ["o-kds", "bmsFlow.scenarios.restaurant.step4"],
-      ["m-payment", "bmsFlow.scenarios.restaurant.step5"], ["m-tax", "bmsFlow.scenarios.restaurant.step6"],
-      ["o-reports", "bmsFlow.scenarios.restaurant.step7"],
+      ["confirm", "bmsFlow.scenarios.restaurant.step3"], ["bms-core", "bmsFlow.scenarios.restaurant.step4"],
+      ["o-kds", "bmsFlow.scenarios.restaurant.step5"], ["m-payment", "bmsFlow.scenarios.restaurant.step6"],
+      ["m-tax", "bmsFlow.scenarios.restaurant.step7"], ["o-reports", "bmsFlow.scenarios.restaurant.step8"],
     ].map(([nodeId, captionKey]) => ({ nodeId, captionKey: captionKey as `bmsFlow.${string}` })),
   },
   {
@@ -188,8 +202,8 @@ export const flowScenarios: FlowScenario[] = [
   {
     id: "pharmacy", labelKey: "bmsFlow.scenarios.pharmacy.label", steps: [
       ["ch-line", "bmsFlow.scenarios.pharmacy.step1"], ["ai-inbox", "bmsFlow.scenarios.pharmacy.step2"],
-      ["confirm", "bmsFlow.scenarios.pharmacy.step3"], ["cloud-pos", "bmsFlow.scenarios.pharmacy.step4"],
-      ["bms-core", "bmsFlow.scenarios.pharmacy.step5"], ["m-stock", "bmsFlow.scenarios.pharmacy.step6"],
+      ["confirm", "bmsFlow.scenarios.pharmacy.step3"], ["bms-core", "bmsFlow.scenarios.pharmacy.step4"],
+      ["m-stock", "bmsFlow.scenarios.pharmacy.step5"],
     ].map(([nodeId, captionKey]) => ({ nodeId, captionKey: captionKey as `bmsFlow.${string}` })),
   },
 ];
