@@ -232,6 +232,7 @@ instrumentation หรือเครื่องพิมพ์จริงข�
 | ส่ง proposal → POS accept → KDS → payment/receipt | ขอบเขตธุรกิจอยู่ที่ Web/POS, ส่งซ้ำได้คำขอเดิม | restored DB/POS/KDS/receipt fixture |
 | คู่มือผู้ปฏิบัติงานซ้อมตั้งค่า → สั่ง → POS → คิว → รายงาน | บันทึกผลทุกแถวใน [ใบซ้อมภาษาไทย](android-kiosk-operator-guide-th.md) รวม Products, สาขา, PIN, LAN printer, POS receipt และเวลาส่งคำขอ/เวลาชำระ | รหัสคำขอ/บิลที่ปกปิดข้อมูล, เวลา, ผลผ่าน/ไม่ผ่าน/ไม่ได้ทดสอบ; ไม่มี URL, PIN หรือข้อมูลลูกค้า |
 | Android ตรวจรายการก่อนส่ง | quote ใหม่มาจาก server, แสดงสาขา/บรรทัด/ยอด, fingerprint เปลี่ยนเมื่อราคา/ตัวเลือก/สาขาเปลี่ยน, คำขอใหม่ถูกปฏิเสธเมื่อ quote เปลี่ยน | API/Android contract, browser fixture และ DB ที่กู้คืนได้; quote นี้ไม่กันสต็อกหรือพิสูจน์ยอด POS |
+| Android ส่งคำขอแล้วปล่อยจอ 2 นาที | จอซ่อนรหัสคำขอ/ชำระ/คิว; คำขอยังคงใน server และ attempt เข้ารหัสบนเครื่อง; พนักงานตรวจ POS และผ่าน PIN ดูแลจอก่อนล้าง attempt เพื่อเริ่มลูกค้าคนถัดไป | วิดีโอเครื่องจริงก่อน/หลัง idle, POS trace และทดสอบ reboot/เน็ตหลุด; source/JVM build ไม่พิสูจน์การซ่อนจริง |
 | ตั้งค่า LAN printer ด้วย PIN ดูแลจอ; ค้นหา/กรอก IP, ตรวจสถานะ, พิมพ์ใบทดสอบ | ต้องเห็นกระดาษจริง ภาษาไทยและ QR สแกนได้; กระดาษหมด/ฝาเปิด/timeout ไม่กลายเป็นผลสำเร็จ | รุ่น printer/firmware, ภาพถาด, scan result, network trace ที่ตัดข้อมูล |
 | network 429/503/TLS, revoke/PIN change, sleep/reboot/update | ไม่เปิด guest ผิดสถานะ, ไม่ล้าง cart ชั่วคราว, ไม่ submit ซ้ำ, signed update/recovery ได้ | คลิปและ HTTP trace ที่ตัด token/PIN |
 | kill process/reboot ระหว่างส่ง proposal ที่ผลตอบรับไม่แน่ชัด | startup review gate ปิด guest; พนักงานค้น POS, ยืนยันด้วยคนและผ่าน PIN ก่อนเริ่มคำขอใหม่; ไม่มี auto retry | ทดสอบบนจอจริง, idempotency key ที่ตัดข้อมูล, POS proposal audit; source gate มีแล้วแต่ Web page ยังเก็บ retry key ใน memory |
@@ -268,6 +269,18 @@ Recheck source รอบถัดมา: Android ส่ง quote version `1` ใ
 manager trace ไม่แสดง PAID/สถานะคิวจากบิล void หรือบิลที่ไม่มี payment ยืนยัน.
 ยังต้องพิสูจน์ replay พร้อมกัน, RLS และ SQL read บนฐาน restore ที่ทิ้งได้;
 pure tests ไม่ยืนยัน transaction หรือ payment ใน PostgreSQL.
+
+Recheck ความเป็นส่วนตัวของ Android: source เดิมไม่ reset จอหลังส่งคำขอ ทำให้
+สถานะ/คิวค้างเห็นได้เมื่อไม่มีคนแตะจอ. แก้ให้หลัง idle 120 วินาทีซ่อน
+รายละเอียดโดยเก็บ attempt เดิม และเพิ่มทางให้พนักงานตรวจ POS ผ่าน PIN
+แล้วล้าง attempt ก่อนเปิดลูกค้าคนถัดไป. `:app:testDebugUnitTest :app:lintDebug`
+ผ่าน JVM 34/34 และ lint; ยังไม่ได้ทดสอบ idle บนเครื่อง Android จริง.
+เพิ่ม instrumentation สำหรับสถานะจำลองที่แสดงคิวก่อน idle แล้วตรวจว่า
+หน้าพักซ่อนรหัส/คิวและยังเก็บ encrypted attempt; test APK compile ผ่าน
+แต่ `adb devices` ว่าง จึง **ยังไม่ได้รัน** instrumentation นี้.
+`cd apps/web && npm run gate` ผ่าน pure 4,070/4,076 (ข้าม 6), typecheck
+และ production build; คู่มือ `/admin/manual` บน browser fixture ไทย/อังกฤษ
+1440/390 px ผ่าน 4/4. ผลนี้ไม่พิสูจน์การกู้คำขอหรือการซ่อนจอบนเครื่องจริง.
 
 ผลตรวจ source รอบนี้ (1 ธ.ค. 2026):
 `cd apps/web && npm run gate` ผ่าน pure 4,070/4,076 (ข้าม 6), typecheck

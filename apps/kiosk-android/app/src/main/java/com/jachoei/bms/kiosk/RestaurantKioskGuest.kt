@@ -95,13 +95,21 @@ class RestaurantKioskGuest(
         }
     }
     private val idleReset = object : Runnable {
-        override fun run() {
-            if (!active) return
-            if (attempt == null && !busy) {
-                cart.clear(); mode = null; category = null; query = ""; selected = null
-                reviewQuote = null; reviewSignature = null
-                kitchenNote = ""; lang = "th"; screen = "MENU"; render()
-            }
+        override fun run() = onIdleTimeout()
+    }
+    /** Visible to instrumentation so the privacy transition can be checked without waiting two minutes. */
+    internal fun onIdleTimeout() {
+        if (!active) return
+        if (busy) {
+            handler.postDelayed(idleReset, 10_000)
+        } else if (attempt != null) {
+            // Keep the encrypted retry payload, but never leave a previous
+            // customer's request code, payment or queue visible unattended.
+            screen = "PRIVACY"; notice = null; render()
+        } else {
+            cart.clear(); mode = null; category = null; query = ""; selected = null
+            reviewQuote = null; reviewSignature = null
+            kitchenNote = ""; lang = "th"; screen = "MENU"; render()
         }
     }
     data class CartLine(val detail: RestaurantKioskApi.Detail, var quantity: Int,
@@ -120,7 +128,7 @@ class RestaurantKioskGuest(
         onInteraction()
     }
 
-    /** Ordinary idle privacy reset never discards a submission or frozen retry payload. */
+    /** Idle hides submitted details without discarding the frozen retry payload. */
     fun onInteraction() {
         if (!active) return
         handler.removeCallbacks(idleReset)
@@ -189,8 +197,11 @@ class RestaurantKioskGuest(
     private fun showHelp() {
         AlertDialog.Builder(context)
             .setTitle(t("ต้องการความช่วยเหลือ", "Need help?"))
-            .setMessage(t("กรุณาเรียกพนักงานที่เคาน์เตอร์ หากส่งคำขอแล้ว ให้แจ้งรหัสคำขอที่แสดงบนจอนี้",
-                "Please ask staff at the counter. If you sent a request, show the request code on this screen."))
+            .setMessage(if (screen == "PRIVACY") t(
+                "ข้อมูลคำขอก่อนหน้าถูกซ่อนแล้ว กรุณาเรียกพนักงานเพื่อตรวจ POS ก่อนเปิดจอให้ลูกค้าคนถัดไป",
+                "Previous request details are hidden. Ask staff to check POS before opening the next customer screen.")
+                else t("กรุณาเรียกพนักงานที่เคาน์เตอร์ หากส่งคำขอแล้ว ให้แจ้งรหัสคำขอที่แสดงบนจอนี้",
+                    "Please ask staff at the counter. If you sent a request, show the request code on this screen."))
             .setNegativeButton(t("ปิด", "Close"), null)
             .setPositiveButton(t("พนักงานดูแลเครื่อง", "Staff device controls")) { _, _ -> onStaff() }
             .show()
@@ -413,6 +424,7 @@ class RestaurantKioskGuest(
             "CART" -> cartContent(body)
             "STATUS" -> statusContent(body)
             "UNCERTAIN" -> uncertainContent(body)
+            "PRIVACY" -> privacyContent(body)
             else -> menuContent(body)
         }
         scroll.addView(body)
@@ -429,6 +441,7 @@ class RestaurantKioskGuest(
     }
     private fun updateHeaderState() {
         stateLabel?.text = when {
+            screen == "PRIVACY" -> t("รอพนักงาน", "Waiting for staff")
             menuError != null -> t("เชื่อมต่อไม่ได้", "Connection unavailable")
             menu == null -> t("กำลังโหลด", "Loading")
             menu?.readiness == "READY" -> t("พร้อมสั่ง", "Ready to order")
@@ -438,6 +451,12 @@ class RestaurantKioskGuest(
 
     private fun commonNotice(parent: LinearLayout) {
         notice?.let { add(parent, text(it).apply { setTextColor(red) }, bottom = 12) }
+    }
+    private fun privacyContent(parent: LinearLayout) {
+        add(parent, text(t("จอพัก · กรุณาเรียกพนักงาน", "Screen paused · ask staff"), 23f, true))
+        add(parent, text(t("ข้อมูลคำขอก่อนหน้าถูกซ่อนเพื่อความเป็นส่วนตัว พนักงานต้องตรวจคำขอใน POS และใช้ PIN ดูแลจอก่อนเริ่มลูกค้าคนถัดไป",
+            "Previous request details are hidden for privacy. Staff must check POS and use the device PIN before the next customer.")))
+        add(parent, action(t("เรียกพนักงาน", "Ask staff")) { onStaff() })
     }
     private fun menuContent(parent: LinearLayout) {
         commonNotice(parent)
