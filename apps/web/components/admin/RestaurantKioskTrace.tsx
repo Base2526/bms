@@ -7,6 +7,7 @@ import { ReloadOutlined } from "@ant-design/icons";
 type Trace = {
   requestCode: string; serviceMode: "DINE_IN" | "TAKEAWAY"; status: string;
   kioskId: string | null; locationId: string | null; locationName: string | null;
+  deviceId?: string | null; deviceLabel?: string | null;
   submittedAt: string; reviewedAt: string | null; reviewerName: string | null;
   checkId: string | null; checkStatus: string | null; currentOrderId: string | null;
   acceptedOrderId: string | null;
@@ -141,7 +142,10 @@ export default function RestaurantKioskTrace({ locationId, lang }: {
         ? "Kept here for review; no order was created. Requests expire after 30 minutes without acceptance or when the screen link is revoked. This record does not distinguish those causes."
         : "เก็บคำขอไว้ตรวจสอบ แม้ยังไม่เกิดออเดอร์ คำขอหมดอายุได้เมื่อไม่มีผู้รับภายใน 30 นาที หรือเมื่อเพิกถอนลิงก์จอ ข้อมูลนี้ไม่แยกสาเหตุ"}</p>}
       {row.locationName && <p>{en ? "Branch" : "สาขา"}: {row.locationName}</p>}
-      {row.kioskId && <p>{en ? "Kiosk record" : "รหัสจอสั่ง"}: {row.kioskId.slice(0, 8).toUpperCase()} · {en ? "Sending device unknown" : "ไม่ทราบเครื่องที่ส่ง"}</p>}
+      {row.kioskId && <p>{en ? "Kiosk record" : "รหัสจอสั่ง"}: {row.kioskId.slice(0, 8).toUpperCase()}</p>}
+      <p>{row.deviceId && row.deviceLabel
+        ? `${en ? "Verified sending device" : "เครื่องที่ส่งซึ่ง server ตรวจแล้ว"}: ${row.deviceLabel} · ${row.deviceId.slice(0, 8).toUpperCase()}`
+        : (en ? "Sending device unknown (public URL or legacy request)" : "ไม่ทราบเครื่องที่ส่ง (URL สาธารณะหรือคำขอเดิม)")}</p>
       <p>{en ? "Full request ID" : "รหัสคำขอเต็ม"}: <Typography.Text copyable style={{ overflowWrap: "anywhere" }}>{row.requestCode}</Typography.Text></p>
       {row.reviewedAt && <p>{en ? "Reviewed" : "ตรวจรับเมื่อ"}: {date(row.reviewedAt)}
         {row.reviewerName ? ` · ${row.reviewerName}` : ""}</p>}

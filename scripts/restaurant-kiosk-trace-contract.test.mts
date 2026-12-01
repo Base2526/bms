@@ -28,6 +28,12 @@ const line = {
 test("manager trace separates proposal, accepted check and paid sale", () => {
   const pending = mapRestaurantKioskTrace(row);
   assert.equal(pending.settlement, "NOT_APPLICABLE");
+  assert.equal(pending.deviceId, null);
+  assert.equal(pending.deviceLabel, null);
+  const native = mapRestaurantKioskTrace({ ...row,
+    device_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", device_label: "Counter-01" });
+  assert.equal(native.deviceId, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  assert.equal(native.deviceLabel, "Counter-01");
   assert.equal(pending.currentOrderId, null);
   assert.equal(pending.acceptedOrderId, null);
   assert.equal(pending.pickupNumber, null);
@@ -119,6 +125,8 @@ test("manager trace route enforces staff and branch scope before reading data", 
   assert.match(service, /child\.split_from_check_id = s\.check_id/);
   assert.match(service, /child\.opened_at > s\.reviewed_at/);
   assert.match(service, /jsonb_array_length\(s\.items\)/);
+  assert.match(service, /device\.tenant_id = s\.tenant_id AND device\.location_id = s\.location_id/);
+  assert.match(service, /device\.id = s\.device_id/);
   assert.match(service, /m\.submission_id = ANY\(\$3::uuid\[\]\)/);
   assert.doesNotMatch(service, /SELECT s\.items|s\.idempotency_key|token_hash/);
 });
@@ -133,4 +141,18 @@ test("accepted order is frozen in the same transaction and migration preserves l
   assert.match(migration, /OLD\.status = 'ACCEPTED'/);
   assert.match(migration, /OLD\.status <> 'ACCEPTED'/);
   assert.doesNotMatch(migration, /UPDATE bms_restaurant_kiosk_submissions SET accepted_order_id/);
+});
+
+test("native proposal device attribution stays branch bound and never grants payment authority", async () => {
+  const service = await readFile(new URL("../apps/web/lib/bms/restaurantKiosk.ts", import.meta.url), "utf8");
+  const route = await readFile(new URL("../apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts", import.meta.url), "utf8");
+  const migration = await readFile(new URL("../db/migrations/10.155__bms_restaurant_kiosk_physical_device_attribution.sql", import.meta.url), "utf8");
+  assert.match(route, /deviceCredential: req\.headers\.get\("x-kiosk-device-token"\)/);
+  assert.match(service, /credential_hash = \$3\s+AND active AND pin_hash IS NOT NULL/);
+  assert.match(service, /credential_hash = \$4 AND active AND pin_hash IS NOT NULL\s+FOR SHARE/);
+  assert.match(service, /row\.device_id !== deviceId/);
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS device_id UUID/);
+  assert.match(migration, /FOREIGN KEY \(tenant_id, location_id, device_id\)/);
+  assert.match(migration, /REFERENCES bms_restaurant_kiosk_devices \(tenant_id, location_id, id\)/);
+  assert.doesNotMatch(migration, /CREATE TABLE|bms_payments|bms_pos_receipts/i);
 });

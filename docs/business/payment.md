@@ -5,6 +5,8 @@
 > bill-bound provider payment attempt. The current Kiosk still requires cashier settlement.
 > Android now checks a branch-bound catalog quote fingerprint at review and
 > submission. This is neither a stock reservation nor payment evidence.
+> `10.155` may identify the native device that submitted a proposal, but that
+> credential never confirms funds or permits settlement.
 
 See the [Android Kiosk operator guide](android-kiosk-operator-guide-th.md) for
 the current cashier-confirmed payment workflow and its reporting/recovery steps.

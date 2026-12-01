@@ -540,6 +540,7 @@ class KioskActivity : ComponentActivity() {
             root.setPadding(0, 0, 0, 0)
         }
         if (url.workflow == "restaurant") {
+            val credential = config?.credential ?: run { showRecovery("STORAGE"); return }
             if (admission == GuestAdmission.MANAGED) {
                 ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
                     val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -549,7 +550,8 @@ class KioskActivity : ComponentActivity() {
                 ViewCompat.requestApplyInsets(root)
             }
             val native = RestaurantKioskGuest(this, url, worker, KioskAttemptStore(this),
-                onStaff = { confirmMaintenance() }, onRevoked = { showRecovery("URL_UNAVAILABLE") })
+                onStaff = { confirmMaintenance() }, onRevoked = { showRecovery("URL_UNAVAILABLE") },
+                api = RestaurantKioskApi(HttpsKioskTransport(1_048_576), credential))
             nativeGuest = native
             guestPageState = GuestPageState.READY // Native UI has its own visible loading/error states.
             if (admission == GuestAdmission.PERSONAL_TEST) {
