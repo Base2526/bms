@@ -116,6 +116,20 @@ The native app has no guest JavaScript print bridge. A real receipt job needs
 a separate authenticated server contract and a POS-backed receipt payload;
 the maintenance test page is never a receipt.
 
+Source audit for the next implementation: `listRecentPosSales()` in
+`apps/web/lib/bms/pos.ts` builds the authoritative receipt payload but its
+existing caller is scoped to a POS device and the object contains member
+details. The Kiosk must not call the POS recent-sales route or copy that object
+to the guest. Extract an exact-order, tenant/branch-checked receipt projection
+from the same POS snapshot, omit member and payment reference data unnecessary
+for paper, and create the job only after the POS sale and real pickup number
+exist. The existing `KioskLanPrinter.printTest()` writes a synthetic raster;
+it has no sale-receipt renderer, claim/ack protocol or server audit. A device
+claim must bind the private submission proof to a verified kiosk credential
+in a tenant transaction. A lost ack after any bytes are written becomes
+UNKNOWN/STAFF_REVIEW, never a blind resend. This is outstanding engineering
+work, followed by printer-model, Thai, QR, paper-out and reboot tests.
+
 ## Authorization decision required before automatic settlement
 
 `AGENTS.md` currently requires RBAC, cashier PIN and explicit human
