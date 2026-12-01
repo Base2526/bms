@@ -162,18 +162,59 @@ GUI integration fixture แยกชื่อแอปและ userData ชั�
 
 ### Android Kiosk shell (source pilot; PENDING HARDWARE)
 
-วันที่ 30 พ.ย. 2026: `apps/kiosk-android` รัน JVM tests 21/21 ผ่าน, lint ไม่พบ issue,
-และ build debug APK กับ Android test APK ได้. `adb devices` ไม่พบ device/emulator;
-instrumentation test, touch, DPC/lock task, signed release และ end-to-end
-บนจอจริง **ไม่ได้ทดสอบ**. ไม่มีรุ่นจอหรือ MDM ที่เลือก.
-Android maintenance เพิ่มการค้นหา DNS-SD/กรอก private IPv4 สำหรับ LAN ESC/POS,
-ตรวจ `DLE EOT` และพิมพ์ใบ **ทดสอบ** ภาษาไทย/QR; ยังไม่มีงานพิมพ์ใบเสร็จจริง.
-ข้อเสนอ self-checkout และ gate แยกอยู่ใน [แบบระบบ](android-kiosk-self-checkout-design-th.md).
-ผล source check รอบนี้: `cd apps/web && npm run gate` ผ่าน (pure 4,062 ผ่าน,
-6 ข้าม, 0 ล้มเหลว; typecheck และ production build ผ่าน). หลังแก้ข้อความ
-สถานะ PAID รัน `npm run typecheck`, `npm run build` และ browser fixture
-`scripts/restaurant-kiosk-browser-smoke.mjs` ซ้ำ ผ่านทั้ง 8 ขนาดจอ
-พร้อมข้อความ READY ไทย/อังกฤษ. Fixture ไม่ใช่หลักฐานรับเงินจริงหรือพิมพ์จริง.
+วันที่ 30 พ.ย. 2026: `apps/kiosk-android` รัน JVM tests 19/19 และ instrumentation
+tests 5/5 บน Pixel_6a API 37 emulator แยกข้อมูล ผ่าน และ 5/5 บน AVD แยกที่ใช้
+skin Pixel 9 Pro ขนาด 1280×2856/480 dpi กับ API 37 ผ่าน, lint ไม่พบ issue,
+และ build debug APK กับ Android test APK ได้. หน้าตรวจ POS และกรอก PIN อยู่หน้าเดียว;
+emulator ไม่มี DPC จึงเปิด guest ภายใต้ lock task ไม่ได้. การกดสัมผัสบนจอจริง,
+DPC/lock task บนรุ่นเป้าหมาย, signed release และ end-to-end บนจอจริง
+**ยังไม่ได้ทดสอบ**. ไม่มีรุ่นจอหรือ MDM ที่เลือก. หน้าตั้งค่าผ่านการตรวจ inset
+ของ status bar/รอยบากและการเลื่อนเหนือคีย์บอร์ดบน emulator ขนาดปกติและจอแคบ
+พร้อมตัวอักษร 1.3 เท่า; ยังต้องตรวจคีย์บอร์ดไทยและรอยบากบนเครื่องจริง.
+AVD API 37 อีกชุดหนึ่งตั้ง DPC fixture เป็น Device Owner, allowlist เฉพาะ DPC
+fixture กับแพ็กเกจ Kiosk debug, ตรวจ `isLockTaskPermitted()` เป็นจริง และเมื่อ
+เปิดแอป `mLockTaskModeState=LOCKED`; ยังไม่ได้ใช้ URL/รหัส fixture เพื่อเปิด
+guest WebView หรือทดสอบคำขอ end-to-end.
+
+วันที่ 1 ธ.ค. 2026: debug APK `0.1.0-pilot.6` มีตัวเลือกทดสอบ server บนโทรศัพท์
+ส่วนตัวโดยไม่ใช้ DPC หลังจับคู่เครื่อง ตรวจสาขา ทบทวน POS และยืนยัน PIN กับ server
+พร้อมคำยอมรับแยกว่าเครื่องไม่ถูกล็อก โหมดนี้อยู่ใน debug package เท่านั้น;
+release ยังต้อง `LOCK_TASK_MODE_LOCKED` ตามเดิม ตัวเลือก launcher แยก
+**BMS Kiosk · Server** กับ **BMS Kiosk ออฟไลน์** เพื่อไม่ให้เข้าใจว่า synthetic
+`PENDING` เป็นคำขอจริง การจับคู่เครื่องอ่านเฉพาะชื่อร้าน/สาขาจาก token ที่
+server ตรวจ ไม่อ่านเมนูเต็มผ่านตัวอ่าน native ที่จำกัด 16 KiB; จอลูกค้าโหลด
+catalog จาก server หลังผ่านการตรวจเครื่องและ PIN แล้ว JVM tests 21/21,
+Android instrumentation 7/7 บน emulator,
+lint และ build debug ผ่าน แต่ยังไม่มี tenant/DB fixture ที่แยกและกู้คืนได้
+จึง **ยังไม่ได้ทดสอบ DB หรือคำขอจริงตั้งแต่ Android → POS → check → payment**;
+ยังไม่ได้ทดสอบบนโทรศัพท์/จอจริง โหมดนี้ไม่เปลี่ยนสถานะ No-Go.
+
+งานต่อวันที่ 1 ธ.ค. 2026: `0.1.0-pilot.10` เปลี่ยน guest ร้านอาหารใน Android
+เป็น UI native ที่เรียก public restaurant Kiosk API สำหรับเมนู รายละเอียด
+modifier ตะกร้า ส่งคำขอ และ private status โดยไม่มี device credential ในคำขอ
+guest. คำขอที่ผลไม่แน่ชัดเก็บ body/key แบบเข้ารหัสและ retry ด้วย key เดิม;
+สถานะชำระเงินอ่านจาก POS-backed status เท่านั้น และ QR ยังปิด. เส้นทาง
+food/beverage retail ยังคงเป็น WebView. การทดสอบ parser, emulator และการ build
+ไม่ใช่หลักฐาน Android → server → POS → check/order; ยังต้องมี tenant/DB fixture
+ที่แยกและกู้คืนได้ รวมถึงจอ Android/MDM เป้าหมายก่อนเปลี่ยน No-Go.
+ผลตรวจ APK รุ่นนี้: JVM 30/30, lint 0 errors/9 warnings, emulator แยก 9/9;
+ภาพหน้าสถานะ server ขัดข้องไทย/อังกฤษเก็บใน Android build output. ภาพนี้ใช้
+fixture ตอบ 503 เพื่อพิสูจน์ UI เมื่อผิดพลาด ไม่ได้พิสูจน์เมนูหรือคำขอจริง.
+
+หลังรวม PR งาน printer: Android maintenance เพิ่มการค้นหา DNS-SD/กรอก private
+IPv4 สำหรับ LAN ESC/POS, ตรวจ `DLE EOT` และพิมพ์ใบ **ทดสอบ** ภาษาไทย/QR;
+ยังไม่มีงานพิมพ์ใบเสร็จจริง. หน้าลูกค้า native แสดงสถานะคิวจาก POS/KDS
+เมื่อ private status ยืนยัน `PAID`; เลขคิวที่ยังไม่ออกต้องแจ้งพนักงาน.
+ข้อเสนอ self-checkout และ gate อยู่ใน [แบบระบบ](android-kiosk-self-checkout-design-th.md).
+ผลทดสอบ source printer บน branch เดิมวันที่ 30 พ.ย.: Android JVM 21/21,
+Web gate 4,062 ผ่าน/6 ข้าม และ browser fixture 8 ขนาดจอผ่าน; ตัวเลขนี้
+เป็นผลก่อนรวม native guest flow และไม่ใช่ผลทดสอบเครื่องพิมพ์จริง.
+หลังรวมทั้งสองงานวันที่ 1 ธ.ค. รัน Android JVM 32/32, lint, debug app และ
+Android test APK ผ่าน; `adb devices` ไม่พบเครื่องในรอบนี้ จึงยังไม่ใช่ผล
+instrumentation หรือเครื่องพิมพ์จริงของโค้ดที่รวมแล้ว.
+`cd apps/web && npm run gate` หลังรวมผ่าน pure 4,063/4,069 (6 ข้าม,
+0 ล้มเหลว), typecheck และ build; browser fixture ของร้านอาหารผ่าน 8 ขนาดจอ
+ทั้ง desktop/mobile ด้วย API จำลอง. ยังไม่ได้ตรวจเงินจริง/DB restore/เครื่องพิมพ์จริง.
 
 | ขั้นตอน | ผลที่ต้องเห็น | หลักฐานที่ยังต้องเก็บ |
 | --- | --- | --- |

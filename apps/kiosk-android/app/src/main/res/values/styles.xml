@@ -1,0 +1,9 @@
+<resources>
+    <style name="BmsKioskTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#C8102E</item>
+        <item name="android:statusBarColor">#FCF9F8</item>
+        <item name="android:navigationBarColor">#FCF9F8</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

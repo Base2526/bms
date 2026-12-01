@@ -27,6 +27,7 @@ class GuestNavigationPolicyTest {
         assertTrue(GuestNavigationPolicy.allowResource("${url.origin}/_next/static/chunk.js", url))
         assertTrue(GuestNavigationPolicy.allowResource("${url.origin}/api/bms/restaurant-kiosk/${url.publicToken}", url))
         assertTrue(GuestNavigationPolicy.allowResource("${url.origin}/api/bms/restaurant-kiosk/${url.publicToken}/attract/1", url))
+        assertTrue(GuestNavigationPolicy.allowResource("${url.origin}/api/files/123", url))
         for (target in listOf("https://evil.example/logo.png", "http://bms.jachoei.com/logo.png",
             "${url.origin}/pos", "${url.origin}/pos/restaurant", "${url.origin}/admin",
             "${url.origin}/api/pos/sale", "${url.origin}/graphql",
@@ -35,6 +36,8 @@ class GuestNavigationPolicyTest {
             "${url.origin}/api/bms/restaurant-kiosk-device",
             "${url.origin}/api/bms/restaurant-kiosk-devices",
             "${url.origin}/api/bms/restaurant-kiosk/${"B".repeat(43)}",
+            "${url.origin}/api/files/123/edit", "${url.origin}/api/files/abc",
+            "${url.origin}/api/files/123?download=1",
             "content://provider/file",
             "file:///sdcard/image", "javascript:alert(1)"))
             assertFalse(target, GuestNavigationPolicy.allowResource(target, url))

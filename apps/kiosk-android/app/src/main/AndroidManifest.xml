@@ -8,11 +8,12 @@
         android:usesCleartextTraffic="false"
         android:icon="@drawable/kiosk_icon"
         android:label="BMS Kiosk"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/BmsKioskTheme">
         <activity
             android:name=".KioskActivity"
             android:exported="true"
-            android:lockTaskMode="if_whitelisted">
+            android:lockTaskMode="if_whitelisted"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

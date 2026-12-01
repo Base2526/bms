@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 class KioskDeviceApiTest {
@@ -29,7 +30,7 @@ class KioskDeviceApiTest {
         catch (actual: KioskApiError) { assertEquals(code, actual.code) }
     }
 
-    @Test fun statusBindAndPublicMenuKeepNativeCredentialOutOfGuestRequest() {
+    @Test fun statusBindAndPublicIdentityKeepNativeCredentialOutOfGuestRequest() {
         val fake = FakeTransport(
             HttpReply(200, """{"pinConfigured":true,"pinVersion":"$version","storeName":"Shop","locationName":"Branch"}"""),
             HttpReply(200, """{"storeName":"Shop","locationName":"Branch"}"""),
@@ -37,11 +38,11 @@ class KioskDeviceApiTest {
         val api = KioskDeviceApi(fake)
         assertEquals(version, api.status(url, credential).pinVersion)
         assertEquals("Branch", api.bind(url, credential, version).locationName)
-        assertEquals("Shop", api.publicMenu(url).storeName)
+        assertEquals("Shop", api.publicIdentity(url).storeName)
         assertEquals(credential, fake.calls[0][2])
         assertEquals(credential, fake.calls[1][2])
         assertNull(fake.calls[2][2])
-        assertEquals("${url.origin}/api/bms/restaurant-kiosk/$token", fake.calls[2][0])
+        assertEquals("${url.origin}/api/bms/restaurant-kiosk/$token?identity=1", fake.calls[2][0])
         assertTrue(fake.calls[1][3]!!.contains("\"action\":\"bind\""))
     }
 
@@ -51,6 +52,8 @@ class KioskDeviceApiTest {
             .bind(url, credential, version) }
         error("URL_UNAVAILABLE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"code":"URL_UNAVAILABLE"}""")))
             .bind(url, credential, version) }
+        error("URL_UNAVAILABLE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"error":"Unavailable"}""")))
+            .publicIdentity(url) }
         error("REDIRECT") { KioskDeviceApi(FakeTransport(HttpReply(302, ""))).status(url, credential) }
         error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(200,
             """{"pinConfigured":true,"pinVersion":"$version","storeName":42,"locationName":"Branch"}""")))
@@ -68,10 +71,10 @@ class KioskDeviceApiTest {
         val api = KioskDeviceApi(fake)
         api.status(retail, credential)
         api.bind(retail, credential, version)
-        api.publicMenu(retail)
+        api.publicIdentity(retail)
         assertEquals("${retail.origin}/api/bms/retail-kiosk-device", fake.calls[0][0])
         assertEquals("${retail.origin}/api/bms/retail-kiosk-device", fake.calls[1][0])
-        assertEquals("${retail.origin}/api/bms/retail-kiosk/$token", fake.calls[2][0])
+        assertEquals("${retail.origin}/api/bms/retail-kiosk/$token?identity=1", fake.calls[2][0])
         assertNull(fake.calls[2][2])
     }
 
@@ -88,6 +91,11 @@ class KioskDeviceApiTest {
                 throw SocketTimeoutException("synthetic timeout")
         }
         error("TIMEOUT") { KioskDeviceApi(timeout).status(url, credential) }
+        val dns = object : KioskTransport {
+            override fun request(url: String, method: String, credential: String?, body: String?): HttpReply =
+                throw UnknownHostException("synthetic unavailable host")
+        }
+        error("DNS_ERROR") { KioskDeviceApi(dns).status(url, credential) }
         val tls = object : KioskTransport {
             override fun request(url: String, method: String, credential: String?, body: String?): HttpReply =
                 throw SSLException("synthetic certificate failure")
