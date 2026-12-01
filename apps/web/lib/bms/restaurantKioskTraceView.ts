@@ -18,7 +18,8 @@ export type RestaurantKioskTraceLineRow = {
   product_name: string; pack_qty: number; item_status: string;
   current_check_id: string; kitchen_status: string | null;
   check_status: string; order_id: string | null;
-  order_status: string | null; paid_at: Date | null;
+  order_status: string | null; paid_at: Date | null; voided_at: Date | null;
+  confirmed_payment_count: number;
   order_item_id: string | null; returned_qty: number;
 };
 
@@ -28,7 +29,8 @@ export function mapRestaurantKioskTraceLine(row: RestaurantKioskTraceLineRow) {
     : returnedQuantity > 0 ? "PARTIAL_RETURN"
     : row.item_status === "CANCELLED" ? "CANCELLED"
     : row.order_item_id && row.check_status === "PAID"
-      && row.order_status === "COMPLETED" && row.paid_at ? "PAID"
+      && row.order_status === "COMPLETED" && row.paid_at && !row.voided_at
+      && Number(row.confirmed_payment_count) > 0 ? "PAID"
     : row.order_item_id && row.check_status === "OPEN" && row.order_status === "PENDING"
       ? "UNPAID" : "REVIEW";
   return {
@@ -70,6 +72,6 @@ export function mapRestaurantKioskTrace(row: RestaurantKioskTraceRow, pickupLabe
     splitGroupNo: row.split_group_no,
     hasSplitDescendant: row.has_split_descendant,
     pickupNumber: settlement === "PAID" ? pickupLabel : null,
-    pickupStatus: row.queue_status,
+    pickupStatus: settlement === "PAID" ? row.queue_status : null,
   };
 }

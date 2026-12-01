@@ -114,7 +114,8 @@ export async function restaurantKioskPrivateStatus(token: string, submissionId: 
               check_id, payment_confirmed_check_id, payment_confirmed_order_id,
               payment_confirmed_check_version, payment_confirmed_total, payment_confirmed_at
          FROM bms_restaurant_kiosk_submissions
-        WHERE tenant_id = $1 AND location_id = $2 AND kiosk_id = $3 AND id = $4`,
+        WHERE tenant_id = $1 AND location_id = $2 AND kiosk_id = $3 AND id = $4
+          AND submitted_at > now() - interval '24 hours'`,
       [kiosk.tenantId, kiosk.locationId, kiosk.id, submissionId]
     );
     const row = result.rows[0];

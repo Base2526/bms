@@ -2943,8 +2943,13 @@ inclusive, and the POS alone finalizes the bill and tax breakdown.
 New assisted Kiosk proposals after migration `10.156` reject reuse of the same
 idempotency key for a different normalized basket, service mode, branch or
 submitted catalog quote. Existing proposal rows compare their frozen basket.
+New Android submissions include quote version `1` in the replay identity;
+older saved submit bodies retain the prior hash format for exact retry.
 This does not make a quote a POS payable total or reserve stock; the separate
 QR branch preference remains default-off with no settlement path.
+The manager request trace now requires an active confirmed POS payment and a
+non-voided completed order before labelling linked lines PAID. A voided or
+payment-evidence-missing line needs POS review, and its pickup status is hidden.
 
 Before closing a shift, check the server pending count and resolve or hand over pending request
 codes. Closing the last POS shift temporarily pauses new kiosk requests; it does not disable the

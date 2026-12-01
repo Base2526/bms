@@ -16,10 +16,15 @@ export type NormalizedKioskRequestItem = {
 /** Idempotency identity for an assisted proposal; it is never money evidence. */
 export function kioskSubmissionFingerprint(input: {
   locationId: string; serviceMode: "DINE_IN" | "TAKEAWAY";
-  items: NormalizedKioskRequestItem[]; quoteFingerprint?: string;
+  items: NormalizedKioskRequestItem[]; quoteFingerprint?: string; quoteVersion?: number;
 }) {
-  return createHash("sha256").update(JSON.stringify([2, input.locationId, input.serviceMode,
-    input.items, input.quoteFingerprint ?? null])).digest("hex");
+  // Preserve the v2 digest for requests saved by older Android builds. New
+  // clients explicitly bind the review protocol version as well as its hash.
+  const identity = input.quoteVersion === undefined
+    ? [2, input.locationId, input.serviceMode, input.items, input.quoteFingerprint ?? null]
+    : [3, input.locationId, input.serviceMode, input.items, input.quoteVersion,
+      input.quoteFingerprint ?? null];
+  return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 }
 
 /** Legacy submissions have no request hash, so compare their frozen request items. */

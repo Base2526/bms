@@ -292,7 +292,8 @@ class RestaurantKioskGuest(
         val current = attempt ?: run {
             val key = UUID.randomUUID().toString()
             val body = org.json.JSONObject().put("action", "submit").put("serviceMode", mode)
-                .put("idempotencyKey", key).put("quoteFingerprint", quote.fingerprint)
+                .put("idempotencyKey", key).put("quoteVersion", quote.version)
+                .put("quoteFingerprint", quote.fingerprint)
                 .put("items", cartItems()).toString()
             KioskAttemptStore.Attempt(url.value, body, key, null).also {
                 try { attempts.write(it); attempt = it }

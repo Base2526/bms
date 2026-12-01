@@ -233,7 +233,7 @@ export async function restaurantKioskReviewQuote(input: {
 
 export async function submitRestaurantKioskOrder(input: {
   token: string; serviceMode: unknown; idempotencyKey: string; items: RestaurantQrItemInput[];
-  expectedQuoteFingerprint?: string; deviceCredential?: string;
+  expectedQuoteFingerprint?: string; expectedQuoteVersion?: unknown; deviceCredential?: string;
 }) {
   const kiosk = await requireKiosk(input.token);
   if (input.serviceMode !== "DINE_IN" && input.serviceMode !== "TAKEAWAY") {
@@ -243,11 +243,16 @@ export async function submitRestaurantKioskOrder(input: {
   if (idempotencyKey.length < 8 || idempotencyKey.length > 120) {
     throw new RestaurantCheckError("รหัสป้องกันการส่งซ้ำไม่ถูกต้อง");
   }
+  if (input.expectedQuoteVersion !== undefined
+    && (input.expectedQuoteVersion !== 1 || !input.expectedQuoteFingerprint)) {
+    throw new RestaurantCheckError("รุ่นข้อมูลราคาหรือรายการเปลี่ยน กรุณาตรวจยอดใหม่", "QUOTE_CHANGED");
+  }
   const items = normalizeSubmissionItems(input.items);
   if (items.length > 20) throw new RestaurantCheckError("หนึ่งครั้งสั่งได้ไม่เกิน 20 รายการ");
   const requestFingerprint = kioskSubmissionFingerprint({
     locationId: kiosk.locationId, serviceMode: input.serviceMode,
     items, quoteFingerprint: input.expectedQuoteFingerprint,
+    quoteVersion: input.expectedQuoteVersion as number | undefined,
   });
   // A native screen can identify its physical device without giving that credential
   // to the guest WebView. Public/browser proposals remain deliberately unattributed.
@@ -378,7 +383,8 @@ export async function restaurantKioskSubmissionStatus(token: string, submissionI
                  THEN 'EXPIRED' ELSE status END AS status,
             service_mode, rejection_reason
        FROM bms_restaurant_kiosk_submissions
-      WHERE tenant_id = $1 AND kiosk_id = $2 AND id = $3`,
+      WHERE tenant_id = $1 AND kiosk_id = $2 AND id = $3
+        AND submitted_at > now() - interval '24 hours'`,
     [kiosk.tenantId, kiosk.id, submissionId]
   ));
   if (!result.rowCount) throw new RestaurantCheckError("ไม่พบคำขอ");

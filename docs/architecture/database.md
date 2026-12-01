@@ -2049,6 +2049,13 @@ payment attempt, stock reservation or print job table exists yet. There is no
 management writer for this flag and no runtime QR flow. The DB contract applies
 the migration twice and checks the default and constraint, but remains unrun
 until a disposable restored database is available.
+The Android/API assisted submit contract now carries quote version `1` as well
+as the quote fingerprint; its request digest uses a new format for that explicit
+version. Old saved bodies without a version preserve their earlier digest for
+replay. No schema change is needed beyond `10.156`. Guest status reads expire
+after 24 hours; the manager's branch-scoped trace remains available. Trace
+reads check the order void marker and count confirmed payments before labelling
+linked lines PAID; this is a read rule, not a new financial record.
 
 Migration `10.151` adds `bms_restaurant_kiosk_attract_media` for up to three
 branch-scoped still images shown only while an empty customer kiosk is idle.
