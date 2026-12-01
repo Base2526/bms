@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { checkRestaurantKioskRateLimit } from "@/lib/bms/restaurantKioskEdge";
 import { readRestaurantKioskJson } from "@/lib/bms/restaurantKioskRequestBody";
-import { RetailKioskError, retailKioskMenu, retailKioskStatus, submitRetailKiosk } from "@/lib/bms/retailKiosk";
+import { RetailKioskError, retailKioskMenu, retailKioskScope, retailKioskStatus, submitRetailKiosk } from "@/lib/bms/retailKiosk";
 import { publicErrorMessage } from "@/lib/publicErrorMessage";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
@@ -25,11 +25,19 @@ function failed(error: unknown) {
     { status: error.code === "UNAVAILABLE" ? 410 : error.code === "INVALID" ? 400 : 409 });
 }
 
-async function handleGET(_req: NextRequest, { params }: RouteContext) {
+async function handleGET(req: NextRequest, { params }: RouteContext) {
   const token = (await params).token;
-  const blocked = await admitted(token, "menu", 20);
+  const identity = req.nextUrl.searchParams.get("identity") === "1";
+  const blocked = await admitted(token, identity ? "identity" : "menu", identity ? 60 : 20);
   if (blocked) return blocked;
-  try { return NextResponse.json(await retailKioskMenu(token), { headers: { "cache-control": "no-store" } }); }
+  try {
+    if (identity) {
+      const scope = await retailKioskScope(token);
+      return NextResponse.json({ storeName: scope.storeName, locationName: scope.locationName },
+        { headers: { "cache-control": "no-store" } });
+    }
+    return NextResponse.json(await retailKioskMenu(token), { headers: { "cache-control": "no-store" } });
+  }
   catch (error) { return failed(error); }
 }
 async function handlePOST(req: NextRequest, { params }: RouteContext) {
