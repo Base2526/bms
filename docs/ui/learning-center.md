@@ -37,6 +37,15 @@ TAKEAWAY assisted request, POS receipt and pickup queue, trace/report, recovery
 and a fictional rehearsal. The practical sequence follows Android Restaurant
 TAKEAWAY; Retail and table QR use their own workflows. The Android LAN printer
 test page is not a sale receipt.
+The overview also has an 11-node, three-lane assisted Flow with bilingual
+transcripts, step controls and the shared fullscreen viewer. Guest submission,
+staff kitchen acceptance, POS settlement and queue/receipt evidence are separate
+nodes. Thai speech uses the device engine while `kioskThaiAudio.json` is empty;
+the page does not claim an AI Studio recording or call Gemini at runtime.
+`scripts/generate-kiosk-guide-tts.mts` is the offline Google AI Studio Gemini TTS
+build path for a complete reviewed Thai pack with hashes and provenance. Publish
+all 11 recordings together after listening and checking the transcript; a
+partial pack must not appear as recorded narration.
 The guide contains no live shop data, credential or provider QR. Public reading
 does not enable the branch QR preference. No Word/PDF download is shown because
 no Kiosk file has been authored and visually verified through the download
