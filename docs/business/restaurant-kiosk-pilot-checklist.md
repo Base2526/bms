@@ -8,6 +8,7 @@
 สถานะเอกสาร: ขั้นตอนตรวจที่ต้องทำบนฐานที่ restore และฮาร์ดแวร์จริง ยังไม่ใช่ผลผ่านการทดสอบ
 
 Android source pilot แยกจาก Desktop shell: [README](../../apps/kiosk-android/README.md),
+[คู่มือปฏิบัติงานตั้งแต่ตั้งเครื่องถึงรายงาน](android-kiosk-operator-guide-th.md),
 [แผนงาน](android-kiosk-install-plan-th.md),
 [prompt พัฒนา](android-kiosk-implementation-prompt-th.md),
 [prompt recheck](android-kiosk-recheck-prompt-th.md) และ

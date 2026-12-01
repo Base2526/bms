@@ -1,5 +1,9 @@
 # Runbook ติดตั้งและกู้คืน BMS Android Kiosk
 
+ขั้นตอนปฏิบัติงานของผู้จัดการและพนักงาน ตั้งแต่ลงทะเบียนเครื่อง/ตั้ง PIN
+จนถึงรับคำขอ POS ใบเสร็จ เลขคิว และรายงาน อยู่ใน
+[คู่มือ Android Restaurant Kiosk](android-kiosk-operator-guide-th.md).
+
 สถานะ: **ร่างขั้นตอนสำหรับ pilot; มี debug APK สำหรับพัฒนา แต่ยังไม่มี signed
 release, MDM policy หรือเครื่อง Android ที่ผ่านการตรวจรับ** · 30 พ.ย. 2026
 

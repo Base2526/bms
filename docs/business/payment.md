@@ -6,6 +6,9 @@
 > Android now checks a branch-bound catalog quote fingerprint at review and
 > submission. This is neither a stock reservation nor payment evidence.
 
+See the [Android Kiosk operator guide](android-kiosk-operator-guide-th.md) for
+the current cashier-confirmed payment workflow and its reporting/recovery steps.
+
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Tools: [../ai/tools.md](../ai/tools.md) · Data: `bms_payments` ([../architecture/database.md](../architecture/database.md))
 
 An order cannot move to `PAID` without payment verification, and **only the backend confirms
