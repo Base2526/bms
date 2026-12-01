@@ -3,6 +3,7 @@
   --flow-ink: #0f1b2d;
   --flow-muted: #5b6780;
   --flow-line: #d9e0ec;
+  --flow-wire: #9fb2d0;
   --flow-surface: #fff;
   --flow-bg: #f5f7fb;
   --flow-chat: #1747d1;
@@ -29,6 +30,7 @@
   --flow-ink: #f8fafc;
   --flow-muted: #b7c2d4;
   --flow-line: #334155;
+  --flow-wire: #6884a9;
   --flow-surface: #172033;
   --flow-bg: #0f172a;
   --flow-chat: #78a6ff;
@@ -190,18 +192,18 @@
 
 .svgEdges path {
   fill: none;
-  marker-end: inherit;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke: #b9c6db;
-  stroke-width: 2;
+  stroke: var(--flow-wire);
+  stroke-width: 2.4;
   transition: opacity 180ms ease, stroke 180ms ease, stroke-width 180ms ease;
   vector-effect: non-scaling-stroke;
 }
 
-.svgEdges marker path,
-.flowSvg marker path { fill: #9cafcb; }
-.svgEdges .loopEdge { opacity: .82; stroke: var(--flow-retention); }
+.svgEdges .chatEdge { stroke: var(--flow-chat); }
+.svgEdges .intakeEdge { stroke: var(--flow-intake); }
+.svgEdges .posEdge { stroke: var(--flow-pos); }
+.svgEdges .loopEdge { stroke: var(--flow-retention); }
 .svgEdges .edgeActive { opacity: 1; stroke: var(--flow-primary); stroke-width: 3; }
 .svgEdges .edgeDimmed { opacity: .25; }
 .scenarioDot { fill: var(--flow-retention); filter: drop-shadow(0 0 5px var(--flow-retention)); }
@@ -210,6 +212,7 @@
   color: var(--flow-primary);
   cursor: pointer;
   outline: none;
+  pointer-events: bounding-box;
   transform-box: fill-box;
   transform-origin: center;
   transition: opacity 180ms ease, filter 180ms ease;
@@ -254,8 +257,8 @@
 
 .svgHubHalo { fill: none; stroke: var(--flow-line); stroke-width: 1.5; }
 .svgHub { stroke: color-mix(in srgb, var(--flow-primary) 35%, transparent); stroke-width: 4; }
-.svgHubTitle { fill: #fff; font-size: 38px; font-weight: 800; }
-.svgHubShort { fill: #fff; font-size: 15px; font-weight: 700; }
+.svgHubTitle { fill: #fff; font-size: 30px; font-weight: 800; }
+.svgHubShort { fill: #fff; font-size: 12px; font-weight: 700; }
 .svgNode[data-flow-node="bms-core"] > svg { color: #fff; }
 
 .svgModuleCircle { fill: var(--flow-surface); stroke: currentColor; stroke-width: 3; }
@@ -276,8 +279,12 @@
 .svgVerifyLabel,
 .svgOutputHeading { font-size: 16px; font-weight: 800; }
 
-.svgPilot rect { fill: #fef3c7; stroke: #eab308; }
-.svgPilot text { fill: #854d0e; font-size: 9px; font-weight: 900; }
+.svgStatus rect { fill: #fef3c7; stroke: #eab308; }
+.svgStatus text { fill: #854d0e; font-size: 9px; font-weight: 900; }
+.svgStatus_sandbox rect { fill: #e0f2fe; stroke: #0284c7; }
+.svgStatus_sandbox text { fill: #075985; }
+.svgStatus_planned rect { fill: #f1f5f9; stroke: #64748b; }
+.svgStatus_planned text { fill: #334155; }
 .svgConfig { fill: var(--flow-muted); font-size: 17px; }
 
 .detailPanel {
@@ -306,6 +313,7 @@
 .status_pilot { background: #fef3c7; border-color: #eab308; color: #854d0e; }
 .status_config { background: #eff6ff; border-color: #93c5fd; color: #1e40af; }
 .status_planned { background: #f1f5f9; border-color: #94a3b8; color: #334155; }
+.status_sandbox { background: #e0f2fe; border-color: #0284c7; color: #075985; }
 
 .exampleBox,
 .noteBox { border-radius: 14px; display: grid; gap: 6px; line-height: 1.6; margin: 0; padding: 13px 14px; }
@@ -329,13 +337,18 @@
 :global(html.dark) .detailedCta { color: #08101f; }
 
 .fullExtras { display: grid; gap: 18px; }
-.extraCards { display: grid; gap: 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.extraCards { display: grid; gap: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kioskCard,
 .localCard,
 .connectingCard { background: var(--flow-surface); border: 1px solid var(--flow-line); border-radius: 20px; display: grid; gap: 10px; padding: 22px; }
+.kioskCard { border-color: color-mix(in srgb, var(--flow-intake) 45%, transparent); }
 .localCard { border-color: color-mix(in srgb, var(--flow-pos) 45%, transparent); }
+.kioskCard h3,
 .localCard h3,
 .connectingCard h3 { color: var(--flow-ink); margin: 0; }
+.kioskCard h3 span,
 .localCard h3 span { background: #fef3c7; border: 1px solid #eab308; border-radius: 999px; color: #854d0e; font-size: 9px; margin-left: 6px; padding: 3px 7px; }
+.kioskCard p,
 .localCard p,
 .connectingCard p { color: var(--flow-muted); line-height: 1.65; margin: 0; }
 .connectingCard small { color: var(--flow-muted); }
@@ -349,9 +362,10 @@
 .mobileStepper { display: none; }
 .visuallyHidden { clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; overflow: hidden; position: absolute; white-space: nowrap; width: 1px; }
 
-@media (max-width: 1180px) and (min-width: 992px) {
+@media (max-width: 1279px) and (min-width: 992px) {
   .flowRoot { padding: 24px; }
-  .diagramWithDetail.hasDetail { grid-template-columns: minmax(0, 1fr) 280px; }
+  .diagramWithDetail.hasDetail { grid-template-columns: minmax(0, 1fr); }
+  .detailPanel { position: static; }
 }
 
 @media (max-width: 991px) {
@@ -366,6 +380,7 @@
   .mobileStage h3 > span { align-items: center; background: var(--flow-primary); border-radius: 999px; color: #fff; display: inline-flex; height: 32px; justify-content: center; width: 32px; }
   :global(html.dark) .mobileStage h3 > span { color: #08101f; }
   .mobileCardList { display: grid; gap: 10px; }
+  .mobileGroupTitle { color: var(--flow-muted); font-size: 13px; margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--flow-primary); }
   .mobileModuleGrid { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mobileNode { background: var(--flow-surface); border: 1px solid var(--flow-line); border-radius: 16px; overflow: hidden; transition: border-color 180ms ease, opacity 180ms ease, box-shadow 180ms ease; }
   .mobileNodeActive { border-color: var(--flow-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--flow-primary) 14%, transparent); }
@@ -383,7 +398,8 @@
   .mobileDetail > p { margin: 0; }
   .mobileDetail .exampleBox,
   .mobileDetail .noteBox { display: grid; }
-  .mobileArrow { color: var(--flow-primary); font-size: 28px; text-align: center; }
+  .mobileConnector { display: block; height: 36px; margin-left: 10px; width: 40px; }
+  .mobileConnector path { fill: none; stroke: var(--flow-primary); stroke-linecap: round; stroke-width: 2.5; }
   .extraCards { grid-template-columns: 1fr; }
   .trustBar { align-items: flex-start; flex-direction: column; flex-wrap: nowrap; width: 100%; }
   .trustBar > strong { flex: none; }
