@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
 import java.util.UUID
 import javax.net.ssl.SSLException
@@ -17,7 +18,7 @@ interface KioskTransport {
     fun request(url: String, method: String, credential: String? = null, body: String? = null): HttpReply
 }
 
-class HttpsKioskTransport : KioskTransport {
+class HttpsKioskTransport(private val maxResponseBytes: Int = 16_384) : KioskTransport {
     override fun request(url: String, method: String, credential: String?, body: String?): HttpReply {
         val target = URL(url)
         if (target.protocol != "https") throw IOException("HTTPS required")
@@ -43,7 +44,7 @@ class HttpsKioskTransport : KioskTransport {
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    if (bytes.size() + count > 16384) throw IOException("Response too large")
+                    if (bytes.size() + count > maxResponseBytes) throw IOException("Response too large")
                     bytes.write(buffer, 0, count)
                 }
             }
@@ -62,12 +63,14 @@ class KioskDeviceApi(private val transport: KioskTransport) {
     private fun get(origin: String, path: String, credential: String? = null): HttpReply =
         try { transport.request("$origin$path", "GET", credential) }
         catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
+        catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
         catch (_: IOException) { throw KioskApiError("NETWORK") }
 
     private fun post(url: KioskUrl, credential: String, body: JSONObject): HttpReply =
         try { transport.request("${url.origin}/api/bms/${url.apiStem}-device", "POST", credential, body.toString()) }
         catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
+        catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
         catch (_: IOException) { throw KioskApiError("NETWORK") }
 
@@ -75,6 +78,7 @@ class KioskDeviceApi(private val transport: KioskTransport) {
         if (reply.status in 300..399) throw KioskApiError("REDIRECT")
         if (reply.status == 401) throw KioskApiError("REVOKED")
         if (reply.status == 429) throw KioskApiError("RATE_LIMITED")
+        if (reply.status == 410 && action == "identity") throw KioskApiError("URL_UNAVAILABLE")
         val data = try { JSONObject(reply.body) } catch (_: JSONException) {
             throw KioskApiError(if (reply.status >= 500) "SERVER" else "INVALID_RESPONSE")
         }
@@ -111,8 +115,8 @@ class KioskDeviceApi(private val transport: KioskTransport) {
         return value.lowercase()
     }
 
-    fun publicMenu(url: KioskUrl): BranchIdentity = branch(content(
-        get(url.origin, "/api/bms/${url.apiStem}/${url.publicToken}"), "menu"))
+    fun publicIdentity(url: KioskUrl): BranchIdentity = branch(content(
+        get(url.origin, "/api/bms/${url.apiStem}/${url.publicToken}?identity=1"), "identity"))
 
     fun status(url: KioskUrl, credential: String): DeviceStatus {
         val data = content(get(url.origin, "/api/bms/${url.apiStem}-device", credential), "status")

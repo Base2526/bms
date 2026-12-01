@@ -73,6 +73,19 @@ test("public kiosk can only read the restaurant menu and create bounded proposal
   assert.doesNotMatch(route, /recordPosSale|sendRestaurantKitchenRound|openRestaurantCheck/);
 });
 
+test("native pairing reads bounded branch identity without loading a full catalog", async () => {
+  const restaurant = code(await read("apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts"));
+  const retail = code(await read("apps/web/app/api/bms/retail-kiosk/[token]/route.ts"));
+  assert.match(restaurant, /req\.nextUrl\.searchParams\.get\("identity"\) === "1"/);
+  assert.match(restaurant, /restaurantKioskScope\(token\)/);
+  assert.match(retail, /req\.nextUrl\.searchParams\.get\("identity"\) === "1"/);
+  assert.match(retail, /retailKioskScope\(token\)/);
+  for (const route of [restaurant, retail]) {
+    assert.match(route, /storeName: scope\.storeName, locationName: scope\.locationName/);
+    assert.match(route, /"cache-control": "no-store"/);
+  }
+});
+
 test("public kiosk treats unexpected server failures as uncertain rather than definite rejection", async () => {
   const route = code(await read("apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts"));
   const catches = [...route.matchAll(/catch \(error\) \{([\s\S]*?)\n  \}/g)].map((match) => match[1]);
