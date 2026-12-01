@@ -120,7 +120,9 @@ transcripts are authored in `apps/web/lib/learning/kioskGuideFlow.ts`; run
 shell with `GEMINI_API_KEY` set. Review every resulting WAV against the authored
 text before committing the complete `kioskThaiAudio.json`, WAV files and
 `provenance.json`. Until the full pack exists, `/learn/kiosk` labels its narration
-as device speech and makes no Google request at runtime. Never commit the key.
+as device speech and makes no Google request at runtime. The learning-center
+contract checks all 11 manifest entries, transcript text, published WAV hashes
+and provenance before recorded narration can be claimed. Never commit the key.
 - `node scripts/restaurant-public-browser-smoke.mjs`: local web at `BMS_SMOKE_URL` (default port
   3107); TH/EN at 1440/390 px, every diagram, zoom/pan, deep links/history, text transcript,
   light/dark themes, session-aware CTA, homepage/footer links and page overflow. Uses intercepted

@@ -18,11 +18,11 @@ export function KioskGuideOverview({ lang }: { lang: "th" | "en" }) {
   ];
   const roles = th ? [
     ["ผู้ติดตั้ง", "เตรียมสาขา → จับคู่เครื่องและ PIN", "kiosk-prepare-branch"],
-    ["พนักงาน", "รับคำขอ → POS → ครัว → คิว/ใบเสร็จ", "kiosk-request-pos"],
+    ["พนักงาน", "ตรวจและรับคำขอ → ส่งครัว → รับเงินใน POS → คิว/ใบเสร็จ", "kiosk-request-pos"],
     ["ผู้จัดการ", "ค้นรหัสคำขอ → รายงาน → ตรวจ No-Go", "kiosk-manager-report"],
   ] : [
     ["Installer", "Prepare branch → pair device and PIN", "kiosk-prepare-branch"],
-    ["Staff", "Review request → POS → kitchen → queue/receipt", "kiosk-request-pos"],
+    ["Staff", "Review and accept → kitchen → settle in POS → queue/receipt", "kiosk-request-pos"],
     ["Manager", "Trace code → report → review No-Go gates", "kiosk-manager-report"],
   ];
   return <>

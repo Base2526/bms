@@ -65,7 +65,7 @@ export const kioskFlowLanes: { label: Copy; nodes: KioskFlowNode[] }[] = [
       id: "receipt-queue", icon: "▤", role: "staff", lesson: "kiosk-queue-receipt", tone: "green",
       title: { th: "ใบเสร็จและคิว", en: "Receipt & queue" },
       detail: { th: "จากบิล POS ที่ขายสำเร็จ", en: "From settled POS bill" },
-      narration: { th: "ตรวจ payment กับใบเสร็จของบิล POS เดียวกัน ถ้าสาขาเปิดคิวและระบบออกเลขแล้วจึงแจ้งเลขคิวจริง Android แสดง PAID จากหลักฐาน server แต่ยังไม่พิมพ์ใบเสร็จขาย", en: "Verify payment and receipt on the same settled POS bill. Give a pickup number only when the branch queue issues one. Android reads PAID from server evidence but cannot print the sale receipt." },
+      narration: { th: "ตรวจบิลขายสำเร็จและ payment ที่ยืนยันใน POS แล้วตรวจใบเสร็จของบิลนั้นแยกกัน ถ้าสาขาเปิดคิวและระบบออกเลขแล้วจึงแจ้งเลขคิวจริง Android แสดง PAID จากหลักฐานบิลและเงินบน server แม้เครื่องพิมพ์ขัดข้อง แต่ยังไม่พิมพ์ใบเสร็จขาย", en: "Verify the completed POS bill and confirmed payment, then check its receipt separately. Give a pickup number only when the branch queue issues one. Android reads PAID from server sale and payment evidence even if printing fails, but cannot print the sale receipt." },
     },
     {
       id: "pickup-status", icon: "✓", role: "staff", lesson: "kiosk-queue-receipt", tone: "green",

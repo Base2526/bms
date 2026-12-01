@@ -131,6 +131,10 @@ test("kiosk pilot guide is bilingual, ordered, searchable and separated from pay
   assert.match(overview, /ยังไม่รองรับ/);
   assert.match(overview, /ต้องทดสอบก่อนเปิดจริง/);
   assert.match(overview, /QR self-checkout/);
+  assert.match(overview, /ตรวจและรับคำขอ → ส่งครัว → รับเงินใน POS/);
+  const requestLesson = path.find((lesson) => lesson.slug === "kiosk-request-pos")!;
+  assert.match(requestLesson.check.th, /PAID จากบิลขายสำเร็จและ payment ที่ยืนยันแล้ว ใบเสร็จต้องตรวจแยก/);
+  assert.match(path.find((lesson) => lesson.slug === "kiosk-rehearsal")!.summary.en, /kitchen → POS payment/);
   const layout = readFileSync(new URL("../apps/web/app/learn/layout.tsx", import.meta.url), "utf8");
   assert.match(layout, /path: "\/learn\/kiosk"/);
 });
@@ -279,6 +283,7 @@ test("Kiosk Flow stays assisted and publishes AI Studio voice only as a complete
   assert.match(thai, /ส่งครัว.*ยังไม่ได้รับเงิน/);
   assert.match(thai, /PIN ของตน/);
   assert.match(thai, /ยังไม่พิมพ์ใบเสร็จขาย/);
+  assert.match(thai, /payment ที่ยืนยันใน POS แล้วตรวจใบเสร็จของบิลนั้นแยกกัน/);
   assert.match(thai, /QR self-checkout ยังปิด/);
   const manifest = JSON.parse(readFileSync(new URL("../apps/web/app/learn/kioskThaiAudio.json", import.meta.url), "utf8"));
   const indices = Object.keys(manifest);

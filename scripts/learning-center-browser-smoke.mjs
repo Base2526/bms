@@ -180,10 +180,18 @@ try {
     await kioskFlow.locator('[data-track="kiosk"] li').nth(5).getByRole('button').click();
     assert.match(await kioskFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /6\s*\/\s*11/);
     assert.equal(await kioskFlow.locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
-    assert.match(await kioskFlow.getByRole('status').innerText(), lang === 'th' ? /เสียงจากอุปกรณ์.*AI Studio|เสียงไทยสร้างด้วย Google AI Studio/ : /Device speech.*AI Studio|Thai audio generated with Gemini/);
+    assert.match(await kioskFlow.getByRole('status').innerText(), lang === 'th' ? /เสียงจากอุปกรณ์.*AI Studio ยังไม่ครบ/ : /Device speech.*AI Studio recordings pending/);
+    const speed = kioskFlow.getByRole('combobox', { name: lang === 'th' ? 'ความเร็ว' : 'Speed' });
+    await speed.selectOption('1.25');
+    assert.equal(await speed.inputValue(), '1.25');
+    await kioskFlow.getByRole('button', { name: lang === 'th' ? 'ถัดไป' : 'Next' }).click();
+    assert.match(await kioskFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /7\s*\/\s*11/);
+    await kioskFlow.getByRole('button', { name: lang === 'th' ? 'ถัดไป' : 'Next' }).click();
+    assert.match(await kioskFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /8\s*\/\s*11/);
     const kioskFullscreen = kioskFlow.getByRole('button', { name: lang === 'th' ? 'ดู Flow เต็มจอ' : 'View flow full screen' });
     await kioskFullscreen.click();
     assert.equal(await page.getByRole('dialog').locator('[data-track="kiosk"] li[data-flow-active="true"]').count(), 1);
+    assert.ok((await page.getByRole('dialog').innerText()).includes(lang === 'th' ? 'ตรวจบิลขายสำเร็จ' : 'Verify the completed POS bill'));
     await page.getByRole('dialog').getByRole('button', { name: lang === 'th' ? 'ออกจากโหมดเต็มจอ' : 'Exit full screen' }).click();
     assert.equal(await page.getByRole('dialog').count(), 0);
     for (const selector of ['main h1', 'main section[class*="kioskPilotNotice"] h2', 'main table tbody td', 'main div[class*="kioskRoleGrid"] a']) {

@@ -3,15 +3,19 @@
 Thai step-by-step [operator guide](../../docs/business/android-kiosk-operator-guide-th.md)
 covers branch/POS setup, one-time device credential, maintenance PIN, LAN printer,
 TAKEAWAY requests, cashier settlement, receipt/pickup queue, reports and recovery.
+The public [bilingual pilot lessons and 11-step Flow](../../docs/ui/learning-center.md#kiosk-pilot-guide)
+follow the same assisted sequence; staff accept and send kitchen work before
+cashier payment. PAID comes from POS sale/payment evidence, not an Android
+receipt print or the synthetic LAN test page.
 Backend migration `10.156` rejects a repeated assisted request key with changed
 items or quote fingerprint and adds a default-off QR branch preference. It does
 not add a QR payment screen, receipt print job or Android printer command.
 New assisted submissions send quote version `1` with the fingerprint. Encrypted
 older submit bodies retain their prior form for safe retry. Guest status reads
 expire after 24 hours; staff can continue tracing an older request in POS.
-The 1 Dec 2026 recheck after that change passed 34/34 JVM tests and Android
-lint with the local JDK/SDK. No connected device or emulator executable was
-available for instrumentation; this does not establish physical kiosk behavior.
+An earlier 1 Dec 2026 source-only check after that change passed 34/34 JVM tests
+and Android lint with the local JDK/SDK. No connected device or emulator
+executable was available in that run; this does not establish physical kiosk behavior.
 IT deployment and rollback remain in the
 [install runbook](../../docs/business/android-kiosk-install-runbook-th.md).
 
@@ -34,7 +38,7 @@ Food/beverage counter pickup has its own
 model, firmware, WebView provider and distribution path are
 **PENDING HARDWARE**.
 
-The 1 Dec 2026 recheck passed 21/21 JVM tests, Android lint and
+Another 1 Dec 2026 run passed 21/21 JVM tests, Android lint and
 7/7 emulator instrumentation tests, including a bundled-asset/readiness check
 and offline pairing retry with network disabled. A real Android phone has not yet been tested with this
 APK.
