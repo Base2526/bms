@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createKioskConfigStore, KioskConfigRestoreError, LOCKED_MODE, STAFF_WINDOW_MODE, displayModeForDevice } from "./config-store.mjs";
 import { createKioskDeviceApi } from "./device-api.mjs";
 import { CLOUD_ORIGINS, parseKioskUrl, validDeviceCredential, maskedKioskUrl } from "./url-policy.mjs";
-import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, staffWindowSize } from "./window-policy.mjs";
+import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, isStaffPasteShortcut, staffWindowSize } from "./window-policy.mjs";
 import { configureKioskAutostart } from "./launch-at-login.mjs";
 import { kioskSecureStorageReady } from "./secure-storage.mjs";
 
@@ -160,9 +160,24 @@ function openShell(nextView, nextReason = reason) {
       && !(shellFallbackActive && target === SHELL_FALLBACK_URL)) event.preventDefault();
   });
   shell.webContents.on("before-input-event", (event, input) => {
+    // The restricted Mac app menu has no Edit role. Restore paste for the
+    // local provisioning fields only; the untrusted guest window gets no bridge.
+    if (process.platform === "darwin" && view === "setup" && isStaffPasteShortcut(input)) {
+      event.preventDefault();
+      currentShell.webContents.paste();
+      return;
+    }
     if (input.key === "F12" || (input.control && input.shift && input.key.toLowerCase() === "i")
       || input.meta && (["h", "q", "w"].includes(input.key.toLowerCase())
         || input.key.toLowerCase() === "m" && !shellWindowed)) event.preventDefault();
+  });
+  shell.webContents.on("context-menu", (_event, params) => {
+    if (process.platform !== "darwin" || view !== "setup" || !params.isEditable
+      || shell !== currentShell || currentShell.isDestroyed()) return;
+    Menu.buildFromTemplate([{ label: "วาง / Paste", click: () => {
+      if (view === "setup" && shell === currentShell && !currentShell.isDestroyed())
+        currentShell.webContents.paste();
+    } }]).popup({ window: currentShell });
   });
   const currentShell = shell;
   currentShell.on("closed", () => { if (shell === currentShell) shell = null; });
