@@ -6,7 +6,7 @@ assert.ok(["localhost", "127.0.0.1"].includes(new URL(base).hostname), "browser 
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  for (const lang of ["th", "en"]) for (const width of [1024, 390]) {
+  for (const lang of ["th", "en"]) for (const width of [1440, 1024, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     await page.route("**/*", (route) => {
       const host = new URL(route.request().url()).hostname;
@@ -18,12 +18,31 @@ try {
     assert.equal(response.status(), 200);
     await page.getByRole("button", { name: /ใช้เฉพาะที่จำเป็น|Necessary only/i }).first().click({ timeout: 1000 }).catch(() => {});
     const flow = page.locator('section[class*="BmsFlowDiagram_flowRoot"]');
+    if (width >= 992) {
+      const textGeometry = await flow.locator('svg[class*="flowSvg"]').evaluate((svg) => {
+        const hub = svg.querySelector('g[data-flow-node="bms-core"]');
+        const radius = Number(hub.querySelectorAll("circle")[1].getAttribute("r")) - 8;
+        const hubTextFits = [...hub.querySelectorAll("text")].every((text) => {
+          const box = text.getBBox();
+          return [box.x, box.x + box.width].every((x) =>
+            [box.y, box.y + box.height].every((y) => x * x + y * y <= radius * radius));
+        });
+        const chatIds = ["ch-line", "ch-facebook", "ch-instagram", "ch-tiktok", "ch-web"];
+        const chatShorts = chatIds.map((id) =>
+          svg.querySelector(`g[data-flow-node="${id}"] text[class*="svgInputShort"]`).getBoundingClientRect());
+        const chatShortsSeparated = chatShorts.every((box, index) =>
+          index === chatShorts.length - 1 || box.right + 4 <= chatShorts[index + 1].left);
+        return { hubTextFits, chatShortsSeparated };
+      });
+      assert.equal(textGeometry.hubTextFits, true, "all hub text must fit inside the blue circle");
+      assert.equal(textGeometry.chatShortsSeparated, true, "chat captions must not touch");
+    }
     const filters = flow.locator("button[aria-pressed]");
     await filters.nth(4).click();
-    const kiosk = width < 992 ? flow.locator('article[data-flow-node="in-kiosk"]') : flow.locator('g[data-flow-node="in-kiosk"]');
-    assert.match(await kiosk.getAttribute("class"), /nodeDimmed/, "Kiosk does not apply to pharmacy");
+    const kioskSelector = width < 992 ? 'article[data-flow-node="in-kiosk"]' : 'g[data-flow-node="in-kiosk"]';
+    await flow.locator(`${kioskSelector}[class*="nodeDimmed"]`).waitFor();
     await filters.nth(2).click();
-    assert.doesNotMatch(await kiosk.getAttribute("class"), /nodeDimmed/, "Kiosk applies to restaurants");
+    await flow.locator(`${kioskSelector}:not([class*="nodeDimmed"])`).waitFor();
 
     if (width >= 992) {
       const payment = flow.locator('g[data-flow-node="m-payment"]');
