@@ -71,6 +71,7 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
   const [reducedMotion, setReducedMotion] = useState(false);
   const nodeRefs = useRef(new Map<string, SVGGElement>());
   const detailRef = useRef<HTMLElement>(null);
+  const focusDetailRef = useRef(false);
 
   const nodes = useMemo(() => flowNodes.filter((node) => variant === "full" || node.compact), [variant]);
   const visibleIds = useMemo(() => new Set(nodes.map((node) => node.id)), [nodes]);
@@ -125,10 +126,20 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
     detailRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "nearest" });
   }, [selectedNodeId, reducedMotion]);
 
+  useEffect(() => {
+    if (!selectedNodeId || !focusDetailRef.current) return;
+    focusDetailRef.current = false;
+    detailRef.current?.focus();
+  }, [selectedNodeId]);
+
   const closeDetail = useCallback((restoreFocus = true) => {
     const previous = selectedNodeId;
     setSelectedNodeId(null);
-    if (restoreFocus && previous) window.setTimeout(() => nodeRefs.current.get(previous)?.focus(), 0);
+    if (restoreFocus && previous) window.setTimeout(() => {
+      if (window.matchMedia("(max-width: 991px)").matches) {
+        document.querySelector<HTMLElement>(`article[data-flow-node="${previous}"] button`)?.focus();
+      } else nodeRefs.current.get(previous)?.focus();
+    }, 0);
   }, [selectedNodeId]);
 
   useEffect(() => {
@@ -157,15 +168,18 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
     setPlaying(!reducedMotion);
   };
 
-  const selectNode = (node: FlowNode) => {
+  const selectNode = (node: FlowNode, focusDetail = false) => {
     if (selectedNodeId === node.id) closeDetail(false);
-    else setSelectedNodeId(node.id);
+    else {
+      focusDetailRef.current = focusDetail;
+      setSelectedNodeId(node.id);
+    }
   };
 
   const handleNodeKey = (event: React.KeyboardEvent<SVGGElement>, node: FlowNode) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      selectNode(node);
+      selectNode(node, true);
     }
   };
 
@@ -199,6 +213,8 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
     const active = activeNodeId === node.id || hoveredNodeId === node.id || selectedNodeId === node.id;
     const commonProps = {
       "aria-label": `${t(node.labelKey)}: ${t(node.shortKey)}`,
+      "aria-expanded": selectedNodeId === node.id,
+      "aria-controls": "bms-flow-detail",
       className: `${styles.svgNode} ${styles[`group_${node.group}`]} ${dimmed ? styles.nodeDimmed : ""} ${active ? styles.nodeActive : ""}`,
       "data-flow-node": node.id,
       onBlur: () => setHoveredNodeId(null),

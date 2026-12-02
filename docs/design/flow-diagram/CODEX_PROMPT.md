@@ -1,5 +1,11 @@
 # Prompt สำหรับ Codex: BMS Interactive Flow Diagram
 
+> บันทึกการใช้งาน 2 ธันวาคม 2026: นี่เป็น prompt ออกแบบเดิม ไม่ใช่ทะเบียนสถานะปัจจุบัน
+> โค้ดใน `apps/web/components/marketing/flow/`, `docs/agent-invariants.md` และ
+> `docs/integrations/delivery-platforms.md` เป็นหลักสำหรับการแก้ไขรอบใหม่
+> ปัจจุบันทุก node มีรายละเอียดสองภาษาและปลายทางที่ตรวจแล้ว; GrabFood/LINE MAN ยังติดสัญญา
+> ส่วน sandbox/shadow เป็นงานเชื่อมต่ออีกผู้ให้บริการ ไม่ใช่สถานะของ GrabFood
+
 > ไฟล์นี้อยู่ที่ `docs/design/flow-diagram/CODEX_PROMPT.md`
 > ไฟล์อ้างอิงอยู่ในโฟลเดอร์เดียวกัน: `bms-flow-diagram-v8.jpg` (ภาพเป้าหมาย) และ `bms-flow-diagram-v8.html` (SVG ต้นฉบับ)
 > สั่ง Codex: "อ่าน docs/design/flow-diagram/CODEX_PROMPT.md แล้วทำตามทุกข้อ เริ่มจากขั้นที่ 0"
@@ -134,8 +140,8 @@ export interface FlowScenario {
 | id | label | status | detail.what | example | note |
 |---|---|---|---|---|---|
 | `in-qr` | QR สั่งที่โต๊ะ | ready | ลูกค้าสแกน QR ที่โต๊ะแล้วสั่งเอง ออร์เดอร์รอพนักงานกดรับก่อนเข้าครัว | สแกน QR โต๊ะ 5 → สั่งข้าวผัด → พนักงานกดรับ → เข้าจอครัว | สำหรับร้านอาหาร |
-| `in-grabfood` | GrabFood | pilot | ออร์เดอร์จาก GrabFood เด้งเข้า POS ให้พนักงานกดรับ | — | ยังรอสัญญาพาร์ตเนอร์ · แสดงบน Web/Desktop POS |
-| `in-lineman` | LINE MAN | pilot | ออร์เดอร์จาก LINE MAN เด้งเข้า POS ให้พนักงานกดรับ | — | ยังรอสัญญาพาร์ตเนอร์ · แสดงบน Web/Desktop POS |
+| `in-grabfood` | GrabFood | planned | ยังไม่รับออร์เดอร์ร้านจริง | — | ยังรอสัญญา สิทธิ์ และเอกสาร API จากผู้ให้บริการ |
+| `in-lineman` | LINE MAN | planned | ยังไม่รับออร์เดอร์ร้านจริง | — | ยังรอสัญญา สิทธิ์ และเอกสาร API จากผู้ให้บริการ |
 
 Node รวม `intake-accept`: "พนักงานกดรับที่ POS" · short: "ก่อนเข้าครัวทุกครั้ง" · status ready · what: "ออร์เดอร์ที่ลูกค้าสั่งเองยังไม่เข้าครัวทันที พนักงานต้องกดรับก่อน ป้องกันออร์เดอร์หลอกหรือของหมด"
 

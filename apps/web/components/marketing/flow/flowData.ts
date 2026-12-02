@@ -1,10 +1,11 @@
 import type { FlowEdge, FlowNode, FlowScenario, ShopScenario } from "./flowTypes";
+import { flowDetails } from "./flowDetails";
 
-export const FLOW_STATUS_UPDATED_AT = "2026-12-01";
+export const FLOW_STATUS_UPDATED_AT = "2026-12-02";
 
 const allShops: ShopScenario[] = ["all", "retail", "restaurant", "boardgame", "pharmacy"];
 
-export const flowNodes: FlowNode[] = [
+const baseFlowNodes: Omit<FlowNode, "href">[] = [
   {
     id: "ch-line", group: "chat", icon: "chat", labelKey: "bmsFlow.nodes.chLine.label",
     shortKey: "bmsFlow.nodes.chLine.short", detail: { whatKey: "bmsFlow.nodes.chLine.what", noteKey: "bmsFlow.nodes.chLine.note" },
@@ -43,7 +44,7 @@ export const flowNodes: FlowNode[] = [
   {
     id: "in-grabfood", group: "orderIntake", icon: "bag", labelKey: "bmsFlow.nodes.inGrabfood.label",
     shortKey: "bmsFlow.nodes.inGrabfood.short", detail: { whatKey: "bmsFlow.nodes.inGrabfood.what", noteKey: "bmsFlow.nodes.inGrabfood.note" },
-    status: "sandbox", scenarios: ["all", "restaurant"], compact: true,
+    status: "planned", scenarios: ["all", "restaurant"], compact: true,
   },
   {
     id: "in-lineman", group: "orderIntake", icon: "bag", labelKey: "bmsFlow.nodes.inLineman.label",
@@ -133,7 +134,7 @@ export const flowNodes: FlowNode[] = [
   {
     id: "o-live", group: "output", icon: "pulse", labelKey: "bmsFlow.nodes.oLive.label",
     shortKey: "bmsFlow.nodes.oLive.short", detail: { whatKey: "bmsFlow.nodes.oLive.what" },
-    status: "ready", scenarios: allShops, compact: true, href: "/live-dashboard",
+    status: "ready", scenarios: allShops, compact: true,
   },
   {
     id: "o-reports", group: "output", icon: "chart", labelKey: "bmsFlow.nodes.oReports.label",
@@ -151,6 +152,11 @@ export const flowNodes: FlowNode[] = [
     status: "ready", scenarios: ["all", "retail", "restaurant", "boardgame"], compact: true,
   },
 ];
+
+export const flowNodes: FlowNode[] = baseFlowNodes.map((node) => ({
+  ...node,
+  href: flowDetails[node.id].href,
+}));
 
 export function isFlowNodeRelevant(node: FlowNode, scenario: ShopScenario): boolean {
   return scenario === "all" || node.scenarios.includes(scenario);
@@ -207,6 +213,3 @@ export const flowScenarios: FlowScenario[] = [
     ].map(([nodeId, captionKey]) => ({ nodeId, captionKey: captionKey as `bmsFlow.${string}` })),
   },
 ];
-
-export const realFlowRoutes = ["/live-dashboard", "/retail-local", "/roadmap"] as const;
-

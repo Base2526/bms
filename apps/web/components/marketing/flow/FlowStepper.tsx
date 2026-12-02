@@ -1,8 +1,7 @@
 import { Fragment } from "react";
 import type { FlowNode, ShopScenario } from "./flowTypes";
 import { FlowIcon } from "./FlowIcons";
-import Link from "next/link";
-import { localizedPublicPath } from "@/lib/publicSeo";
+import { FlowDetailFields } from "./FlowNodeDetail";
 import { isFlowNodeRelevant } from "./flowData";
 import styles from "./BmsFlowDiagram.module.css";
 
@@ -56,6 +55,7 @@ export function FlowStepper({
                   >
                     <button
                       aria-expanded={expanded}
+                      aria-controls={`flow-mobile-detail-${node.id}`}
                       className={styles.mobileNodeButton}
                       onClick={() => onSelect(node)}
                       type="button"
@@ -70,11 +70,8 @@ export function FlowStepper({
                       <span aria-hidden="true" className={styles.mobileChevron}>{expanded ? "−" : "+"}</span>
                     </button>
                     {expanded && (
-                      <div className={styles.mobileDetail}>
-                        <p>{t(node.detail.whatKey)}</p>
-                        {node.detail.exampleKey && <p className={styles.exampleBox}><strong>{t("bmsFlow.example")}</strong><span>{t(node.detail.exampleKey)}</span></p>}
-                        {node.detail.noteKey && <p className={styles.noteBox}><strong>{t("bmsFlow.note")}</strong><span>{t(node.detail.noteKey)}</span></p>}
-                        {node.href && <Link className={styles.detailLink} href={localizedPublicPath(node.href, lang)}>{t("bmsFlow.learnMore")} →</Link>}
+                      <div className={styles.mobileDetail} id={`flow-mobile-detail-${node.id}`}>
+                        <FlowDetailFields lang={lang} node={node} t={t} />
                       </div>
                     )}
                   </article>

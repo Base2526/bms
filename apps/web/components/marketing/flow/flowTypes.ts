@@ -47,7 +47,7 @@ export interface FlowNode {
   status: FeatureStatus;
   scenarios: ShopScenario[];
   compact: boolean;
-  href?: string;
+  href: string;
 }
 
 export interface FlowEdge {

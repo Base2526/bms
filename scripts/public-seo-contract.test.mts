@@ -28,6 +28,8 @@ test("public SEO paths have stable language prefixes and reciprocal alternates",
   assert.equal(localeFromPublicPath("/en/cost-pricing"), "en");
   assert.equal(stripPublicLocale("/th/learn/restaurant"), "/learn/restaurant");
   assert.equal(isLocalizedPublicPath("/learn/guides/start-here"), true);
+  assert.equal(localizedPublicPath("/how-it-works/details/m-purchase", "th"), "/th/how-it-works/details/m-purchase");
+  assert.equal(isLocalizedPublicPath("/how-it-works/details/m-purchase"), true);
   assert.equal(isLocalizedPublicPath("/admin/dashboard"), false);
   assert.deepEqual(publicAlternates("/restaurant", "th"), {
     canonical: "/th/restaurant",

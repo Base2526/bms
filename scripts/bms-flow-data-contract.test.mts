@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { existsSync } from "node:fs";
 
 import { getMessage } from "../apps/web/i18n/index.ts";
 import {
@@ -8,8 +9,10 @@ import {
   flowScenarios,
   getFlowTransition,
   isFlowNodeRelevant,
-  realFlowRoutes,
 } from "../apps/web/components/marketing/flow/flowData.ts";
+import { flowDetails } from "../apps/web/components/marketing/flow/flowDetails.ts";
+import { getLesson } from "../apps/web/lib/learning/catalog.ts";
+import { localizedPublicPath } from "../apps/web/lib/publicSeo.ts";
 
 const ids = new Set(flowNodes.map((node) => node.id));
 const forbiddenProviders = [
@@ -38,11 +41,11 @@ test("BMS flow edges and scenarios reference existing nodes", () => {
 
 test("unavailable intake is labeled and cannot feed the live flow", () => {
   const unavailable = flowNodes.filter((node) => node.status === "planned");
-  assert.deepEqual(unavailable.map((node) => node.id), ["in-lineman"]);
+  assert.deepEqual(unavailable.map((node) => node.id), ["in-grabfood", "in-lineman"]);
   assert.equal(flowEdges.some((edge) => edge.from === "in-lineman"), false);
   assert.equal(getMessage("th", "bmsFlow.status.planned"), "ยังไม่เปิด");
   assert.equal(getMessage("en", "bmsFlow.status.planned"), "Not available");
-  assert.equal(flowNodes.find((node) => node.id === "in-grabfood")?.status, "sandbox");
+  assert.equal(flowNodes.find((node) => node.id === "in-grabfood")?.status, "planned");
   assert.equal(flowNodes.find((node) => node.id === "in-kiosk")?.status, "pilot");
 });
 
@@ -114,9 +117,33 @@ test("BMS flow data contains no prohibited provider name", () => {
   for (const provider of forbiddenProviders) assert.equal(serialized.includes(provider), false, provider);
 });
 
-test("node links point only at verified public routes", () => {
-  const routes = new Set<string>(realFlowRoutes);
-  for (const node of flowNodes) if (node.href) assert.ok(routes.has(node.href), node.href);
+test("every selectable node has bilingual detail and an exact existing destination", () => {
+  assert.deepEqual(Object.keys(flowDetails).sort(), [...ids].sort());
+  const publicPages = new Set(["/live-dashboard", "/ai-business-system"]);
+  const dedicatedTemplate = new URL("../apps/web/app/(main)/how-it-works/details/[id]/page.tsx", import.meta.url);
+  assert.ok(existsSync(dedicatedTemplate));
+  for (const node of flowNodes) {
+    const detail = flowDetails[node.id];
+    assert.equal(node.href, detail.href);
+    assert.ok(node.href.startsWith("/") && !node.href.startsWith("/admin/"), node.id);
+    for (const lang of ["th", "en"] as const) {
+      for (const field of ["step", "actors", "requirements"] as const) {
+        assert.ok(detail[lang][field].trim().length >= 20, `${node.id} ${lang} ${field}`);
+      }
+      const localized = localizedPublicPath(node.href, lang);
+      assert.ok(localized === node.href || localized.startsWith(`/${lang}/`), `${node.id} ${lang} destination`);
+    }
+    if (node.href.startsWith("/learn/guides/")) {
+      const lesson = getLesson(node.href.slice("/learn/guides/".length));
+      assert.ok(lesson, node.href);
+      assert.ok(lesson.title.th && lesson.title.en && lesson.summary.th && lesson.summary.en, node.href);
+    } else if (node.href.startsWith("/how-it-works/details/")) {
+      assert.equal(node.href, `/how-it-works/details/${node.id}`);
+    } else {
+      assert.ok(publicPages.has(node.href), node.href);
+      assert.ok(existsSync(new URL(`../apps/web/app/(main)${node.href}/page.tsx`, import.meta.url)), node.href);
+    }
+  }
 });
 
 
