@@ -48,7 +48,6 @@ type RoadmapItem = {
   status: Status;
   goals: string[];
   deliverables: string[];
-  tags?: string[];
   icon?: React.ReactNode;
 };
 
@@ -136,7 +135,7 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       roadmap: "Delivery roadmap",
       status: "Status",
       goals: "Goals",
-      deliverables: "Definition of done",
+      deliverables: "Scope and checks",
     },
     capabilities: [
       {
@@ -272,7 +271,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q1 - First release",
         title: "Today's Action Center",
         status: "done",
-        tags: ["killer-feature", "phase-1", "action-center", "measurement"],
         goals: [
           "Give the owner one prioritized list of what the store should do today",
           "Turn existing alerts and operational signals into traceable, measurable actions",
@@ -289,7 +287,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q2 - Inventory intelligence",
         title: "Buy the right stock and release trapped cash",
         status: "done",
-        tags: ["phase-1", "inventory", "cash-flow", "reorder"],
         goals: [
           "Reduce stock-outs without creating excess stock",
           "Identify slow-moving, dead, and expiring inventory early enough to act",
@@ -306,7 +303,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q3 - Customer retention",
         title: "Bring valuable customers back",
         status: "done",
-        tags: ["crm", "rfm", "retention"],
         goals: [
           "Detect customers whose buying rhythm has changed before they are lost",
           "Give staff a specific next-best action instead of a generic customer list",
@@ -323,7 +319,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q4 - Profit and growth",
         title: "Diagnose profit and simulate growth decisions",
         status: "planned",
-        tags: ["profit", "growth", "simulation"],
         goals: [
           "Explain why sales or profit changed and which controllable factor matters most",
           "Help owners test pricing and promotion decisions before committing",
@@ -340,7 +335,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q5 - Board game cafe",
         title: "Timed table play and game-library operations",
         status: "done",
-        tags: ["board-game", "pos", "membership", "discovery"],
         goals: [
           "Operate tables, time, participants, member rates, and playable game copies without mixing those concerns into product inventory",
           "Settle frozen time charges through the existing POS and publish nearby-cafe discovery only when each branch opts in",
@@ -357,7 +351,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q6 - POS mobile",
         title: "POS mobile app (iOS/Android)",
         status: "in_progress",
-        tags: ["pos", "mobile", "cashier", "realtime"],
         goals: [
           "Run retail, restaurant, board-game, shift, and branch workflows on phones and tablets through the existing device-token + cashier PIN model",
           "Finish native hardware and release verification without duplicating pricing, tax, stock, or authorization logic",
@@ -376,7 +369,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q7 - Insurance discovery",
         title: "Explore whether an insurance workflow belongs in BMS",
         status: "planned",
-        tags: ["insurance", "discovery", "regulatory-review"],
         goals: [
           "Validate the business need, licensed roles and regulatory scope with qualified reviewers",
           "Decide whether existing Inbox and CRM boundaries are suitable before designing a new module",
@@ -467,7 +459,7 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       roadmap: "แผนส่งมอบ",
       status: "สถานะ",
       goals: "เป้าหมาย",
-      deliverables: "เกณฑ์ส่งมอบ",
+      deliverables: "ขอบเขตและสิ่งที่ต้องตรวจ",
     },
     capabilities: [
       {
@@ -603,7 +595,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q1 - รุ่นแรก",
         title: "ศูนย์รวม วันนี้ร้านควรทำอะไร",
         status: "done",
-        tags: ["killer-feature", "phase-1", "action-center", "measurement"],
         goals: [
           "เปิดระบบมาแล้วเห็นรายการสำคัญที่ร้านควรจัดการวันนี้ เรียงตามผลกระทบ",
           "เปลี่ยน Alert และสัญญาณที่ระบบมีอยู่ให้เป็น Action ที่ติดตามและวัดผลได้",
@@ -620,7 +611,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q2 - Inventory Intelligence",
         title: "ซื้อของให้พอดีและปลดเงินที่จมในสต็อก",
         status: "done",
-        tags: ["phase-1", "inventory", "cash-flow", "reorder"],
         goals: [
           "ลดโอกาสของหมดโดยไม่ทำให้ร้านแบกสต็อกเกินจำเป็น",
           "พบสินค้าขายช้า ค้างสต็อก และใกล้หมดอายุก่อนที่จะสายเกินแก้",
@@ -637,7 +627,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q3 - Customer Retention",
         title: "พาลูกค้าที่มีคุณค่ากลับมาซื้อ",
         status: "done",
-        tags: ["crm", "rfm", "retention"],
         goals: [
           "ตรวจจับว่าจังหวะการซื้อของลูกค้าเปลี่ยนไปก่อนที่จะเสียลูกค้า",
           "ให้ทีมงานเห็น Next-best-action ที่เฉพาะเจาะจงแทนรายชื่อลูกค้าทั่วไป",
@@ -654,7 +643,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q4 - Profit & Growth",
         title: "วิเคราะห์ต้นเหตุกำไรและจำลองการเติบโต",
         status: "planned",
-        tags: ["profit", "growth", "simulation"],
         goals: [
           "อธิบายว่ายอดขายหรือกำไรเปลี่ยนเพราะอะไร และปัจจัยใดแก้ได้ก่อน",
           "ช่วยเจ้าของร้านทดสอบการตั้งราคาและ Promotion ก่อนตัดสินใจจริง",
@@ -671,7 +659,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q5 - ร้านบอร์ดเกมคาเฟ่",
         title: "จัดการเวลาโต๊ะและคลังเกมสำหรับเล่นในร้าน",
         status: "done",
-        tags: ["board-game", "pos", "membership", "discovery"],
         goals: [
           "จัดการโต๊ะ เวลา ผู้เล่น เรทสมาชิก และกล่องเกม โดยไม่ปนกับ Product/Inventory ที่มีไว้ขาย",
           "ชำระค่าเวลาที่ freeze แล้วผ่าน POS เดิม และเผยร้านใกล้ฉันเมื่อแต่ละสาขากดยินยอมเท่านั้น",
@@ -688,7 +675,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q6 - POS มือถือ",
         title: "แอป POS บนมือถือ (iOS/Android)",
         status: "in_progress",
-        tags: ["pos", "mobile", "cashier", "realtime"],
         goals: [
           "ให้มือถือ/แท็บเล็ตทำ workflow Retail, Restaurant, Board Game, Shift และ Branch ผ่าน Device token + Cashier PIN เดิม",
           "ปิดงาน Native hardware และการปล่อยใช้งาน โดยไม่ทำ Logic ราคา ภาษี สต็อก หรือสิทธิ์ซ้ำในแอป",
@@ -707,7 +693,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q7 - ศึกษางานประกันภัย",
         title: "ศึกษาความเหมาะสมของงานประกันภัยใน BMS",
         status: "planned",
-        tags: ["insurance", "discovery", "regulatory-review"],
         goals: [
           "ตรวจความต้องการธุรกิจ บทบาทผู้มีใบอนุญาต และขอบเขตกำกับกับผู้เชี่ยวชาญ",
           "พิจารณาว่า Inbox และ CRM เดิมรองรับงานนี้ได้หรือไม่ก่อนออกแบบโมดูล",
@@ -753,8 +738,8 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
 };
 
 function statusColor(status: Status) {
-  if (status === "done") return "green";
-  if (status === "in_progress") return "blue";
+  if (status === "done") return "blue";
+  if (status === "in_progress") return "gold";
   return "default";
 }
 
@@ -852,14 +837,6 @@ export default function RoadmapPage() {
           </Col>
         </Row>
 
-        {item.tags?.length ? (
-          <Space wrap style={{ marginTop: 6 }}>
-            {item.tags.map((tag) => (
-              <Tag key={tag}>{tag}</Tag>
-            ))}
-          </Space>
-        ) : null}
-
         <Divider style={{ margin: "12px 0 0" }} />
       </div>
     ),
@@ -889,11 +866,11 @@ export default function RoadmapPage() {
           <Col>
             <Space wrap>
               {doneCount > 0 ? (
-                <Tag color="green">
+                <Tag color="blue">
                   {content.labels.done}: {doneCount}
                 </Tag>
               ) : null}
-              <Tag color="blue">
+              <Tag color="gold">
                 {content.labels.inProgress}: {inProgressCount}
               </Tag>
               <Tag>
