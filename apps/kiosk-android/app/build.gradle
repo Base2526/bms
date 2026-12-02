@@ -32,8 +32,8 @@ android {
         applicationId 'com.jachoei.bms.kiosk'
         minSdk 26 // Provisional until the target screen/firmware is chosen.
         targetSdk 36
-        versionCode 10
-        versionName '0.1.0-pilot.10'
+        versionCode 11
+        versionName '0.1.0-pilot.11'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'DEBUG_ORIGIN', '""'
     }

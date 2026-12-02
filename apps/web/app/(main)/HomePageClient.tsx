@@ -435,7 +435,7 @@ export default function HomePage({ initialPlans }: { initialPlans: Promise<Publi
       </section>
 
       <BmsFlowDiagram variant="compact" />
-      <Space wrap size={10} style={{ display: "flex", justifyContent: "center", margin: "24px 0" }}>
+      <Space wrap size={10} className={styles.flowCtas} style={{ display: "flex", justifyContent: "center", margin: "24px 0" }}>
         <Link href={localizedPublicPath("/about", lang)}><Button size="large">{lang === "th" ? "BMS POS+ คืออะไร" : "What is BMS POS+?"}</Button></Link>
         <Link href={localizedPublicPath("/ai-business-system", lang)}><Button size="large">{lang === "th" ? "AI ใน BMS POS+ ทำงานอย่างไร" : "How AI works in BMS POS+"}</Button></Link>
         <Link href={localizedPublicPath("/restaurant", lang)}><Button size="large">{t("landing.restaurantGuideCta")}</Button></Link>

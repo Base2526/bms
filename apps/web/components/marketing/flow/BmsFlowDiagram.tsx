@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useI18n } from "@/lib/i18nContext";
-import { flowEdges, flowNodes, flowScenarios, FLOW_STATUS_UPDATED_AT } from "./flowData";
+import { flowEdges, flowNodes, flowScenarios, FLOW_STATUS_UPDATED_AT, getFlowTransition, isFlowNodeRelevant } from "./flowData";
 import { FlowIcon } from "./FlowIcons";
 import { FlowNodeDetail } from "./FlowNodeDetail";
 import { FlowStepper } from "./FlowStepper";
@@ -18,7 +18,8 @@ type Point = { x: number; y: number };
 const positions: Record<string, Point> = {
   "ch-line": { x: 80, y: 150 }, "ch-facebook": { x: 142, y: 150 }, "ch-instagram": { x: 204, y: 150 },
   "ch-tiktok": { x: 266, y: 150 }, "ch-web": { x: 328, y: 150 },
-  "in-qr": { x: 448, y: 150 }, "in-grabfood": { x: 565, y: 150 }, "in-lineman": { x: 682, y: 150 },
+  "in-qr": { x: 435, y: 150 }, "in-kiosk": { x: 522, y: 150 },
+  "in-grabfood": { x: 609, y: 150 }, "in-lineman": { x: 696, y: 150 },
   "pos-web": { x: 810, y: 150 }, "pos-desktop": { x: 900, y: 150 }, "pos-mobile": { x: 990, y: 150 },
   "ai-inbox": { x: 204, y: 275 }, "intake-accept": { x: 565, y: 275 }, "cloud-pos": { x: 900, y: 275 },
   confirm: { x: 540, y: 375 }, "bms-core": { x: 540, y: 560 },
@@ -38,30 +39,26 @@ function edgePath(
   fromId?: string,
   toId?: string,
 ) {
-  // Keep the retention loop around the diagram perimeter. The former wide
-  // cubic crossed the output row and collided with the Action Center edge.
   if (kind === "loop") return "M 50 990 C 30 990, 20 972, 20 940 L 20 225 C 20 180, 34 150, 50 150";
-
-  // Join Action Center to the retention card along their right edges instead
-  // of drawing a large curve through the middle of the output section.
   if (fromId === "o-action" && toId === "loop-retention") {
     return "M 1000 835 C 1025 848, 1028 920, 1000 952";
   }
-
-  // Fan the output lines out from the lower edge of the hub. A quadratic arc
-  // stays above the output cards and avoids the wide S-curves that looked
-  // distorted when an output was highlighted.
   if (fromId === "bms-core" && toId?.startsWith("o-")) {
-    const direction = Math.sign(to.x - from.x);
-    const startX = from.x + direction * 22;
-    const startY = from.y + 88;
-    const endY = to.y - 40;
-    const controlX = (startX + to.x) / 2;
-    return `M ${startX} ${startY} Q ${controlX} 710, ${to.x} ${endY}`;
+    return `M ${from.x} ${from.y + 90} C ${from.x} 700, ${to.x} 760, ${to.x} ${to.y - 40}`;
   }
-
-  const midY = from.y + (to.y - from.y) * 0.52;
-  return `M ${from.x} ${from.y} C ${from.x} ${midY}, ${to.x} ${midY}, ${to.x} ${to.y}`;
+  if (fromId === "bms-core" && toId?.startsWith("m-")) {
+    const dx = to.x - from.x, dy = to.y - from.y, length = Math.hypot(dx, dy);
+    const start = { x: from.x + dx / length * 90, y: from.y + dy / length * 90 };
+    const end = { x: to.x - dx / length * 34, y: to.y - dy / length * 34 };
+    return `M ${start.x} ${start.y} Q ${(start.x + end.x) / 2} ${end.y} ${end.x} ${end.y}`;
+  }
+  if (fromId === "intake-accept" && toId === "confirm") return "M 710 275 C 726 275, 730 290, 730 320 C 730 337, 708 346, 675 346";
+  if (toId === "confirm" && fromId === "ai-inbox") return "M 204 304 C 204 349, 267 375, 330 375";
+  if (toId === "confirm" && fromId === "cloud-pos") return "M 900 304 C 900 349, 813 375, 750 375";
+  const fromRadius = fromId === "confirm" || fromId === "ai-inbox" || fromId === "cloud-pos" || fromId === "intake-accept" ? 29 : 30;
+  const toRadius = toId === "bms-core" ? 112 : toId === "confirm" || toId === "ai-inbox" || toId === "cloud-pos" || toId === "intake-accept" ? 29 : 30;
+  const startY = from.y + fromRadius, endY = to.y - toRadius;
+  return `M ${from.x} ${startY} C ${from.x} ${startY + (endY - startY) * .58}, ${to.x} ${endY - (endY - startY) * .48}, ${to.x} ${endY}`;
 }
 export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant }) {
   const { lang, t } = useI18n();
@@ -89,6 +86,10 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
   );
   const activeStep = scenarioStarted ? scenarioSteps[scenarioStep] : undefined;
   const activeNodeId = activeStep?.nodeId ?? null;
+  const activeTransition = scenarioStarted ? getFlowTransition(scenarioSteps, scenarioStep, visibleEdges) : null;
+  const transitionSource = activeTransition ? nodes.find((node) => node.id === activeTransition.from) : null;
+  const showTransitionDot = activeTransition && transitionSource && transitionSource.group !== "chat" && transitionSource.group !== "pos"
+    && (transitionSource.group !== "orderIntake" || transitionSource.id === "intake-accept");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -118,6 +119,11 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
       block: "center",
     });
   }, [activeNodeId, reducedMotion]);
+
+  useEffect(() => {
+    if (!selectedNodeId || !window.matchMedia("(min-width: 992px) and (max-width: 1279px)").matches) return;
+    detailRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "nearest" });
+  }, [selectedNodeId, reducedMotion]);
 
   const closeDetail = useCallback((restoreFocus = true) => {
     const previous = selectedNodeId;
@@ -163,13 +169,16 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
     }
   };
 
-  const isRelevant = (node: FlowNode) => selectedScenario === "all" || node.scenarios.includes("all") || node.scenarios.includes(selectedScenario);
+  const isRelevant = (node: FlowNode) => isFlowNodeRelevant(node, selectedScenario);
   const isConnected = (nodeId: string) => !hoveredNodeId || nodeId === hoveredNodeId || visibleEdges.some(
     (edge) => (edge.from === hoveredNodeId && edge.to === nodeId) || (edge.to === hoveredNodeId && edge.from === nodeId),
   );
 
   const renderStatus = (node: FlowNode) => {
-    if (node.status === "pilot") return <g className={styles.svgPilot}><rect height="20" rx="10" width="52" x="-26" y="-58" /><text textAnchor="middle" y="-44">PILOT</text></g>;
+    if (node.status === "pilot" || node.status === "sandbox" || node.status === "planned") {
+      const width = node.status === "pilot" ? 52 : node.status === "sandbox" ? 68 : 76;
+      return <g className={`${styles.svgStatus} ${styles[`svgStatus_${node.status}`]}`}><rect height="18" rx="9" width={width} x={-width / 2} y="74" /><text textAnchor="middle" y="87">{t(`bmsFlow.status.${node.status}`)}</text></g>;
+    }
     if (node.status === "config") {
       return (
         <g className={styles.svgConfig}>
@@ -281,7 +290,6 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
             <desc id="bms-flow-svg-desc">{t("bmsFlow.intro")}</desc>
             <defs>
               <linearGradient id={`bms-flow-hub-${variant}`} x1="0" x2="1" y1="0" y2="1"><stop stopColor="#0c2a7a" /><stop offset=".55" stopColor="#1747d1" /><stop offset="1" stopColor="#0fb5a6" /></linearGradient>
-              <marker id={`bms-flow-arrow-${variant}`} markerHeight="7" markerWidth="7" orient="auto" refX="6" refY="3.5"><path d="M0 0L7 3.5 0 7z" /></marker>
             </defs>
             <g className={styles.svgCards}>
               <rect height="245" rx="22" width="340" x="34" y="52" /><rect className={styles.cardAccentChat} height="5" rx="3" width="44" x="62" y="52" />
@@ -293,21 +301,24 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
             </g>
             <g className={styles.svgEdges}>
               {visibleEdges.map((edge) => {
+                // Source icons live inside their group card. The visible group
+                // pill is its connector; individual wires would cross labels.
+                const sourceGroup = nodes.find((node) => node.id === edge.from)?.group;
+                if (sourceGroup === "chat" || sourceGroup === "pos" || (sourceGroup === "orderIntake" && edge.from !== "intake-accept")) return null;
                 const connected = hoveredNodeId && (edge.from === hoveredNodeId || edge.to === hoveredNodeId);
                 const activeEdge = activeNodeId && (edge.from === activeNodeId || edge.to === activeNodeId);
-                const retentionConnector = edge.to === "loop-retention";
-                return <path className={`${edge.kind === "loop" ? styles.loopEdge : ""} ${connected || activeEdge ? styles.edgeActive : ""} ${hoveredNodeId && !connected ? styles.edgeDimmed : ""}`} d={edgePath(positions[edge.from], positions[edge.to], edge.kind, edge.from, edge.to)} key={`${edge.from}-${edge.to}`} markerEnd={edge.kind === "loop" || retentionConnector ? undefined : `url(#bms-flow-arrow-${variant})`} />;
+                return <path className={`${edge.kind === "loop" || edge.to === "loop-retention" ? styles.loopEdge : ""} ${edge.from === "ai-inbox" ? styles.chatEdge : ""} ${edge.from === "intake-accept" ? styles.intakeEdge : ""} ${edge.from === "cloud-pos" ? styles.posEdge : ""} ${connected || activeEdge ? styles.edgeActive : ""} ${hoveredNodeId && !connected ? styles.edgeDimmed : ""}`} d={edgePath(positions[edge.from], positions[edge.to], edge.kind, edge.from, edge.to)} key={`${edge.from}-${edge.to}`} />;
               })}
             </g>
-            <text className={styles.svgVerifyLabel} textAnchor="middle" x="540" y="337">② {t("bmsFlow.groups.verify")}</text>
-            <rect className={styles.svgOutputHeadingBg} height="36" rx="18" width="250" x="415" y="716" />
+            <text className={styles.svgVerifyLabel} textAnchor="middle" x="540" y="321">② {t("bmsFlow.groups.verify")}</text>
+            <rect className={styles.svgOutputHeadingBg} height="36" rx="18" width="300" x="390" y="716" />
             <text className={styles.svgOutputHeading} textAnchor="middle" x="540" y="740">③ {t("bmsFlow.groups.outputs")}</text>
-            {scenarioStarted && scenarioStep > 0 && activeNodeId && !reducedMotion && (
+            {showTransitionDot && !reducedMotion && (
               <circle className={styles.scenarioDot} key={`${selectedScenario}-${scenarioStep}`} r="6">
                 <animateMotion
                   dur=".7s"
                   fill="freeze"
-                  path={edgePath(positions[scenarioSteps[scenarioStep - 1].nodeId], positions[activeNodeId], "main")}
+                  path={edgePath(positions[activeTransition.from], positions[activeTransition.to], activeTransition.kind, activeTransition.from, activeTransition.to)}
                 />
               </circle>
             )}
@@ -318,8 +329,14 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
           </ol>
         </div>
 
-        <FlowStepper activeNodeId={activeNodeId} nodes={nodes} onSelect={selectNode} selectedNodeId={selectedNodeId} selectedScenario={selectedScenario} t={t} />
-        {selectedNode && <FlowNodeDetail node={selectedNode} onClose={() => closeDetail()} panelRef={detailRef} t={t} />}
+        <FlowStepper activeNodeId={activeNodeId} lang={lang} nodes={nodes} onSelect={selectNode} selectedNodeId={selectedNodeId} selectedScenario={selectedScenario} t={t} />
+        {selectedNode && <FlowNodeDetail lang={lang} node={selectedNode} onClose={() => closeDetail()} panelRef={detailRef} t={t} />}
+      </div>
+
+      <div className={styles.extraCards}>
+        <article className={styles.kioskCard}><div><h3>{t("bmsFlow.supplements.kioskTitle")} <span>PILOT</span></h3><p>{t("bmsFlow.supplements.kioskBody")}</p></div></article>
+        <article className={styles.localCard}><div><h3>{t("bmsFlow.supplements.localTitle")} <span>PILOT</span></h3><p>{t("bmsFlow.supplements.localBody")}</p></div><Link href={localizedPublicPath("/retail-local", lang)}>{t("bmsFlow.learnMore")} →</Link></article>
+        <article className={styles.connectingCard}><div><h3>{t("bmsFlow.supplements.connectingTitle")}</h3><small>{t("bmsFlow.supplements.connectingHint")}</small></div><p>{t("bmsFlow.supplements.connecting")}</p><Link href={localizedPublicPath("/roadmap", lang)}>{t("bmsFlow.learnMore")} →</Link></article>
       </div>
 
       {scenarioStarted && activeStep && (
@@ -337,10 +354,6 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
         </div>
       ) : (
         <div className={styles.fullExtras}>
-          <div className={styles.extraCards}>
-            <article className={styles.localCard}><div><h3>{t("bmsFlow.supplements.localTitle")} <span>PILOT</span></h3><p>{t("bmsFlow.supplements.localBody")}</p></div><Link href={localizedPublicPath("/retail-local", lang)}>{t("bmsFlow.learnMore")} →</Link></article>
-            <article className={styles.connectingCard}><div><h3>{t("bmsFlow.supplements.connectingTitle")}</h3><small>{t("bmsFlow.supplements.connectingHint")}</small></div><p>{t("bmsFlow.supplements.connecting")}</p><Link href={localizedPublicPath("/roadmap", lang)}>{t("bmsFlow.learnMore")} →</Link></article>
-          </div>
           <div className={styles.trustBar}><strong>{t("bmsFlow.supplements.trustTitle")}</strong>{[1, 2, 3, 4, 5].map((index) => <span key={index}><FlowIcon name={index === 1 ? "ucheck" : index === 2 ? "lock" : index === 3 ? "hist" : index === 4 ? "shield" : "doc"} /><span className={styles.trustItemText}>{t(`bmsFlow.supplements.trust${index}`)}</span></span>)}</div>
           <div className={styles.footnotes}><span>* {t("bmsFlow.supplements.pharmacyFootnote")}</span><span>* {t("bmsFlow.supplements.offlineFootnote")}</span><span>* {t("bmsFlow.supplements.updated", { date: formattedDate })}</span></div>
         </div>

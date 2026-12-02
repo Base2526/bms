@@ -464,7 +464,7 @@ export default function RestaurantFloorPage() {
 
       <RestaurantKioskAttract key={locationId ?? "none"} locationId={locationId} lang={lang} />
 
-      <RestaurantKioskDevices locationId={locationId}
+      <RestaurantKioskDevices key={locationId ?? "none"} locationId={locationId}
         locationName={locations.find((location) => location.id === locationId)?.name ?? null} lang={lang} />
 
       <Card className={styles.toolbarCard}>

@@ -1,14 +1,33 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Input, Modal, Popconfirm, Space, Table, Tag, Typography } from "antd";
 import { copyTextToClipboard } from "@/lib/pos/clipboard";
 import KioskDesktopInstall from "./KioskDesktopInstall";
+import { readKioskAdminResponse } from "./kioskAdminResponse";
 
 type Device = {
   id: string; locationId: string; label: string; active: boolean;
   hasPin: boolean; pinSetAt: string | null; pinLockedUntil: string | null; createdAt: string;
 };
+
+class DeviceDisplayError extends Error {}
+
+function deviceReadError(status: number, en: boolean): string {
+  if (status === 401) return en ? "Session expired. Sign in again to view kiosk screens." : "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่เพื่อดูเครื่อง Kiosk";
+  if (status === 403) return en ? "No permission to view kiosk screens in this branch." : "ไม่มีสิทธิ์ดูเครื่อง Kiosk ของสาขานี้";
+  if (status === 404) return en ? "Branch not found or inactive. Select a branch again." : "ไม่พบสาขาหรือสาขาไม่เปิดใช้งาน กรุณาเลือกสาขาใหม่";
+  if (status === 400) return en ? "Branch selection is invalid. Refresh the branch list." : "ข้อมูลสาขาไม่ถูกต้อง กรุณารีเฟรชรายการสาขา";
+  if (status === 429) return en ? "Too many requests. Wait and refresh again." : "เรียกข้อมูลถี่เกินไป กรุณารอแล้วรีเฟรชอีกครั้ง";
+  return en ? "Could not load kiosk screens. Refresh or ask your manager to check the server."
+    : "อ่านรายการเครื่อง Kiosk ไม่ได้ กรุณารีเฟรชหรือให้ผู้จัดการตรวจสอบ server";
+}
+
+function deviceWriteError(status: number, en: boolean): string {
+  if (status === 409) return en ? "Device or PIN state changed. Refresh before trying again." : "สถานะเครื่องหรือ PIN เปลี่ยนแล้ว กรุณารีเฟรชก่อนลองใหม่";
+  if (status === 400) return en ? "Device information is invalid. Check the form and try again." : "ข้อมูลเครื่องไม่ถูกต้อง กรุณาตรวจแบบฟอร์มแล้วลองใหม่";
+  return deviceReadError(status, en);
+}
 
 export default function RestaurantKioskDevices({ locationId, locationName, lang }: {
   locationId: string | null; locationName: string | null; lang: "th" | "en";
@@ -29,29 +48,44 @@ export default function RestaurantKioskDevices({ locationId, locationName, lang 
   const [credential, setCredential] = useState<{ value: string; label: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [showScopeWarning, setShowScopeWarning] = useState(true);
+  const currentLocation = useRef(locationId);
+  currentLocation.current = locationId;
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
-    if (!locationId) { setDevices([]); setActiveCount(0); setTotalCount(0); return; }
+    const requestedLocation = locationId;
+    const isCurrent = () => !signal?.aborted && currentLocation.current === requestedLocation;
+    if (!requestedLocation) {
+      setDevices([]); setActiveCount(0); setTotalCount(0); setError(""); setLoading(false); return;
+    }
     setLoading(true); setError("");
     try {
-      const response = await fetch(`/api/bms/restaurant-kiosk-devices?locationId=${encodeURIComponent(locationId)}&page=${page}`,
+      const response = await fetch(`/api/bms/restaurant-kiosk-devices?locationId=${encodeURIComponent(requestedLocation)}&page=${page}`,
         { cache: "no-store", signal });
-      const body = await response.json();
-      if (!response.ok) throw new Error(en ? (response.status === 403
-        ? "No permission to view this branch" : "Could not load kiosk devices")
-        : (body.error || "โหลดรายการเครื่อง Kiosk ไม่สำเร็จ"));
-      if (!signal?.aborted) {
-        setDevices(body.devices ?? []);
-        setActiveCount(body.activeCount ?? 0);
-        setTotalCount(body.totalCount ?? 0);
+      const result = await readKioskAdminResponse(response);
+      if (!isCurrent()) return;
+      if (result.kind === "http") throw new DeviceDisplayError(deviceReadError(result.status, en));
+      if (result.kind === "invalid" || !Array.isArray(result.body.devices)
+        || typeof result.body.activeCount !== "number" || typeof result.body.totalCount !== "number"
+        || !result.body.devices.every((device) => device && typeof device === "object"
+          && (device as Device).locationId === requestedLocation)) {
+        throw new DeviceDisplayError(en ? "Kiosk device response is invalid. Refresh and try again."
+          : "ข้อมูลเครื่อง Kiosk ที่ได้รับไม่ถูกต้อง กรุณารีเฟรช");
       }
+      setDevices(result.body.devices as Device[]);
+      setActiveCount(result.body.activeCount);
+      setTotalCount(result.body.totalCount);
     } catch (cause) {
-      if (!signal?.aborted) setError(cause instanceof Error ? cause.message : (en ? "Could not load kiosk devices" : "โหลดรายการเครื่อง Kiosk ไม่สำเร็จ"));
-    } finally { if (!signal?.aborted) setLoading(false); }
+      if (isCurrent()) {
+        setDevices([]); setActiveCount(0); setTotalCount(0);
+        setError(cause instanceof DeviceDisplayError ? cause.message
+          : (en ? "Network error. Check your connection and refresh kiosk screens."
+            : "เชื่อมต่อไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วรีเฟรชรายการเครื่อง Kiosk"));
+      }
+    } finally { if (isCurrent()) setLoading(false); }
   }, [locationId, en, page]);
 
   useEffect(() => {
-    setPage(1); setCredential(null); setPinDevice(null); setPin(""); setDevices([]);
+    setPage(1); setCredential(null); setPinDevice(null); setPin(""); setDevices([]); setError(""); setBusy(false);
   }, [locationId]);
 
   useEffect(() => {
@@ -62,24 +96,31 @@ export default function RestaurantKioskDevices({ locationId, locationName, lang 
 
   async function mutate(action: "issue" | "setPin" | "resetPin" | "clearPin" | "rotateCredential" | "revoke", device?: Device) {
     if (!locationId || busy) return;
+    const requestedLocation = locationId;
     setBusy(true); setError(""); setCredential(null); setCopied(false);
     try {
       const response = await fetch("/api/bms/restaurant-kiosk-devices", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action, locationId, deviceId: device?.id,
+        body: JSON.stringify({ action, locationId: requestedLocation, deviceId: device?.id,
           label: action === "issue" ? label.trim() : undefined,
           pin: action === "setPin" || action === "resetPin" ? pin : undefined, confirmed: true }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(en ? (response.status === 409
-        ? "Device or PIN state changed. Refresh and try again." : response.status === 403
-          ? "No permission to manage this branch" : "Could not update kiosk device")
-        : (body.error || "จัดการเครื่อง Kiosk ไม่สำเร็จ"));
+      const result = await readKioskAdminResponse(response);
+      if (currentLocation.current !== requestedLocation) return;
+      if (result.kind === "http") throw new DeviceDisplayError(deviceWriteError(result.status, en));
+      if (result.kind === "invalid" || ((action === "issue" || action === "rotateCredential")
+        && (typeof result.body.credential !== "string" || !result.body.credential))) throw new DeviceDisplayError(en
+        ? "Device update result is uncertain. Refresh the list before trying again."
+        : "ยังไม่ทราบผลการจัดการเครื่อง กรุณารีเฟรชรายการก่อนลองใหม่");
+      const body = result.body;
       setPin(""); setPinDevice(null); setRegisterOpen(false); setLabel("");
-      if (body.credential) setCredential({ value: body.credential, label: action === "issue" ? label.trim() : (device?.label ?? "") });
+      if (typeof body.credential === "string") setCredential({ value: body.credential, label: action === "issue" ? label.trim() : (device?.label ?? "") });
       if (page !== 1) setPage(1); else await refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (en ? "Could not update kiosk device" : "จัดการเครื่อง Kiosk ไม่สำเร็จ")); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      if (currentLocation.current === requestedLocation) setError(cause instanceof DeviceDisplayError ? cause.message
+        : (en ? "Could not confirm the device update. Refresh the list before trying again."
+          : "ยืนยันผลการจัดการเครื่องไม่ได้ กรุณารีเฟรชรายการก่อนลองใหม่"));
+    } finally { if (currentLocation.current === requestedLocation) setBusy(false); }
   }
 
   return <Card title={en ? "Kiosk screen · maintenance PIN" : "จอ Kiosk · PIN ดูแลเครื่อง"} loading={loading && !devices.length}>
