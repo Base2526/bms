@@ -14,7 +14,7 @@ import {
   Modal,
   Badge,
 } from "antd";
-import type { InputRef } from "antd";
+import type { RefSelectProps } from "antd";
 import type { MenuProps } from "antd";
 import {
   UserOutlined,
@@ -181,8 +181,8 @@ export default function HeaderBar({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [isMacKeyboard, setIsMacKeyboard] = useState(false);
 
-  const searchInputRef = useRef<InputRef | null>(null);
-  const mobileSearchInputRef = useRef<InputRef | null>(null);
+  const searchInputRef = useRef<RefSelectProps | null>(null);
+  const mobileSearchInputRef = useRef<RefSelectProps | null>(null);
 
   useEffect(() => {
     setIsMacKeyboard(navigator.platform.toLowerCase().includes("mac"));
@@ -666,6 +666,7 @@ export default function HeaderBar({
             <div className="jachoei-header-center">
               <div className="jachoei-search-wrap">
                 <AutoComplete
+                  ref={searchInputRef}
                   value={searchValue}
                   onChange={setSearchValue}
                   onSelect={handleSearchSelect}
@@ -673,7 +674,6 @@ export default function HeaderBar({
                   popupMatchSelectWidth
                 >
                   <Input
-                    ref={searchInputRef}
                     size={isTabletView ? "middle" : "large"}
                     placeholder={t("header.searchPlaceholder")}
                     prefix={
@@ -1008,6 +1008,7 @@ export default function HeaderBar({
             </div>
 
             <AutoComplete
+              ref={mobileSearchInputRef}
               value={searchValue}
               onChange={setSearchValue}
               onSelect={handleSearchSelect}
@@ -1017,7 +1018,6 @@ export default function HeaderBar({
               style={{ width: "100%" }}
             >
               <Input
-                ref={mobileSearchInputRef}
                 size="large"
                 placeholder={t("header.searchPlaceholder")}
                 prefix={<SearchOutlined style={{ color: "var(--app-muted)" }} />}
