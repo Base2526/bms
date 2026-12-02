@@ -218,7 +218,7 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
       return <g key={node.id} {...commonProps}><rect className={styles.svgPill} height="58" rx="29" width={width} x={-width / 2} y="-29" /><FlowIcon name={node.icon} size={24} x={-width / 2 + 20} y={-12} /><text className={styles.svgPillLabel} textAnchor="middle" y="-2">{t(node.labelKey)}</text><text className={styles.svgShort} textAnchor="middle" y="18">{t(node.shortKey)}</text>{renderStatus(node)}</g>;
     }
     if (node.id === "bms-core") {
-      return <g key={node.id} {...commonProps}><circle className={styles.svgHubHalo} r="112" /><circle className={styles.svgHub} fill={`url(#bms-flow-hub-${variant})`} r="90" /><FlowIcon name={node.icon} size={30} x={-15} y={-60} /><text className={styles.svgHubTitle} textAnchor="middle" y="5">BMS POS+</text><text className={styles.svgHubShort} textAnchor="middle" y="34">{t(node.shortKey)}</text></g>;
+      return <g key={node.id} {...commonProps}><circle className={styles.svgHubHalo} r="112" /><circle className={styles.svgHub} fill={`url(#bms-flow-hub-${variant})`} r="90" /><FlowIcon name={node.icon} size={26} x={-13} y={-73} /><text className={styles.svgHubTitle} textAnchor="middle" y="-14">BMS</text><text className={styles.svgHubTitle} textAnchor="middle" y="20">POS+</text><text className={styles.svgHubShort} textAnchor="middle" y="45">{t(node.shortKey)}</text></g>;
     }
     if (node.group === "module") {
       const left = point.x < 540;
@@ -230,7 +230,8 @@ export default function BmsFlowDiagram({ variant = "full" }: { variant?: Variant
     if (node.group === "loop") {
       return <g key={node.id} {...commonProps}><rect className={styles.svgRetention} height="76" rx="20" width="980" x="-490" y="-38" /><FlowIcon name={node.icon} size={30} x={430} y={-15} /><text className={styles.svgRetentionLabel} x="-455" y="-5">{t(node.labelKey)}</text><text className={styles.svgRetentionShort} x="-455" y="20">{t(node.shortKey)}</text></g>;
     }
-    return <g key={node.id} {...commonProps}><circle className={styles.svgInputCircle} r="30" /><FlowIcon name={node.icon} size={24} x={-12} y={-12} /><text className={styles.svgInputLabel} lengthAdjust="spacingAndGlyphs" textAnchor="middle" textLength={label.length >= 8 ? 54 : undefined} y="51">{label}</text><text className={styles.svgInputShort} textAnchor="middle" y="69">{t(node.shortKey)}</text>{renderStatus(node)}</g>;
+    const short = t(node.shortKey);
+    return <g key={node.id} {...commonProps}><circle className={styles.svgInputCircle} r="30" /><FlowIcon name={node.icon} size={24} x={-12} y={-12} /><text className={styles.svgInputLabel} lengthAdjust="spacingAndGlyphs" textAnchor="middle" textLength={label.length >= 8 ? 54 : undefined} y="51">{label}</text><text className={styles.svgInputShort} lengthAdjust="spacingAndGlyphs" textAnchor="middle" textLength={node.group === "chat" && short.length >= 10 ? 54 : undefined} y="69">{short}</text>{renderStatus(node)}</g>;
   };
 
   const formattedDate = new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "th-TH", {
