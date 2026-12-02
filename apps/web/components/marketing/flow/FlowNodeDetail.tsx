@@ -3,16 +3,19 @@ import type { RefObject } from "react";
 
 import type { FlowNode } from "./flowTypes";
 import { FlowIcon } from "./FlowIcons";
+import { localizedPublicPath } from "@/lib/publicSeo";
 import styles from "./BmsFlowDiagram.module.css";
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
 export function FlowNodeDetail({
+  lang,
   node,
   onClose,
   panelRef,
   t,
 }: {
+  lang: "th" | "en";
   node: FlowNode;
   onClose: () => void;
   panelRef: RefObject<HTMLElement | null>;
@@ -50,7 +53,7 @@ export function FlowNodeDetail({
           <span>{t(node.detail.noteKey)}</span>
         </div>
       )}
-      {node.href && <Link className={styles.detailLink} href={node.href}>{t("bmsFlow.learnMore")} →</Link>}
+      {node.href && <Link className={styles.detailLink} href={localizedPublicPath(node.href, lang)}>{t("bmsFlow.learnMore")} →</Link>}
     </aside>
   );
 }

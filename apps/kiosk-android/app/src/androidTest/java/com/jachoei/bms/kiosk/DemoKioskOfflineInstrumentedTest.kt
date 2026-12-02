@@ -58,7 +58,10 @@ class DemoKioskOfflineInstrumentedTest {
                         "document.body.innerText.includes('Fixture') && document.body.innerText.includes('ข้าวผัด')",
                     ) { result -> rendered = result == "true"; done.countDown() }
                 }
-                assertTrue(done.await(2, TimeUnit.SECONDS))
+                // A fresh emulator may need extra time to start the WebView renderer.
+                assertTrue("WebView did not answer JavaScript", done.await(
+                    if (attempt == 0) 10 else 2, TimeUnit.SECONDS,
+                ))
                 if (rendered) break
                 SystemClock.sleep(250)
             }
