@@ -16,28 +16,31 @@ try {
       { name: "theme", value: "light", url: base },
     ]);
     await context.addInitScript(() => localStorage.setItem("pdpa_consent_v1", JSON.stringify({ value: "reject", at: new Date().toISOString() })));
-    await context.routeWebSocket("**/*", socket => socket.close());
-    await context.route("**/*", route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== new URL(base).origin) return route.abort();
-      if (url.pathname === "/api/auth/me") return route.fulfill({ json: { isAuthenticated: false, user: null, admin: null } });
-      if (url.pathname.endsWith("/graphql")) return route.fulfill({ json: { data: {} } });
-      if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {} });
-      return route.continue();
-    });
-
+    await context.route("**/api/auth/me", route => route.fulfill({ json: { isAuthenticated: false, user: null, admin: null } }));
+    await context.route("**/api/graphql", route => route.fulfill({ json: { data: {} } }));
     const page = await context.newPage();
     const errors = [];
+    const refWarnings = [];
     page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+      if (message.text().includes("Accessing element.ref was removed in React 19")) {
+        refWarnings.push(message.text());
+      }
+    });
     page.setDefaultTimeout(30000);
     try {
-      await page.goto(base, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await page.goto(`${base}/${lang}`, { waitUntil: "domcontentloaded", timeout: 60000 });
       const trigger = page.locator("[data-public-learning-search-trigger]");
       await trigger.waitFor();
+      await page.waitForFunction(() => {
+        const element = document.querySelector("[data-public-learning-search-trigger]");
+        return element && Object.keys(element).some(key => key.startsWith("__reactProps$"));
+      });
       await page.screenshot({ path: `${output}/header-${lang}-${width}.png`, fullPage: true });
       await trigger.click();
       const dialog = page.locator(".jachoei-mobile-search-card");
       await dialog.waitFor();
+      await page.waitForFunction(() => document.activeElement?.matches(".jachoei-mobile-search-card input"));
       assert.equal(await page.evaluate(() => document.body.style.overflow), "hidden");
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
@@ -52,7 +55,11 @@ try {
       await page.waitForURL(url => url.pathname === expectedPath && url.searchParams.get("q") === query);
       await page.getByText(lang === "th" ? /^ผลการค้นหา · [1-9]/ : /^Search results · [1-9]/).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2), false);
-      await page.goto(base, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await page.goto(`${base}/${lang}`, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await page.waitForFunction(() => {
+        const element = document.querySelector("[data-public-learning-search-trigger]");
+        return element && Object.keys(element).some(key => key.startsWith("__reactProps$"));
+      });
       await page.locator("[data-public-learning-search-trigger]").click();
       const storedHistory = page.locator(`[data-search-history-item="${query}"]`);
       await storedHistory.waitFor();
@@ -69,6 +76,7 @@ try {
         [],
       );
       assert.deepEqual(errors, []);
+      assert.deepEqual(refWarnings, [], "header search must not pass a ref-bearing input element to rc-select");
       await page.screenshot({ path: `${output}/${lang}-${width}.png`, fullPage: true });
       console.log(`PASS ${lang}/${width}: public search opens localized results, persists visible history, and has no overflow`);
     } catch (error) {

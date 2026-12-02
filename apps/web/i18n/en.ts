@@ -9762,7 +9762,7 @@ const en = {
       aiInbox: { label: "AI Inbox", short: "AI uses verified data", what: "All chats meet in one inbox. AI helps answer, check products, and summarize baskets using real system prices and stock—never guesses." },
       cloudPos: { label: "Cloud POS", short: "One set of sales data", what: "Every register uses the same data for retail, restaurant, board-game, and pharmacy operations." },
       confirm: { label: "Verify and confirm", short: "A person confirms first", what: "The system checks real information and asks the customer or staff to confirm according to the channel. Kiosk requests await staff acceptance; a bill follows the POS workflow." },
-      bmsCore: { label: "One BMS POS+ data set", short: "Numbers agree everywhere", what: "Every channel shares customers, prices, stock, and reports, so the numbers agree wherever a sale starts." },
+      bmsCore: { label: "One BMS POS+ data set", short: "One set of numbers", what: "Every channel shares customers, prices, stock, and reports, so the numbers agree wherever a sale starts." },
       mCrm: { label: "CRM", short: "Customer 360", what: "See purchase history, points, coupons, and conversations together. Staff confirm cross-channel customer merges; the system never guesses from a name or phone number." },
       mLoyalty: { label: "Members & coupons", short: "Points · gift cards", what: "Run points, membership tiers, coupons, gift cards, and branch-specific promotions." },
       mStock: { label: "Inventory", short: "Multi-branch · FEFO", what: "Branch stock, two-step transfers, lots, expiry dates, and FEFO selling from the earliest-expiring lot." },
