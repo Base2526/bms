@@ -22,6 +22,7 @@ import {
   preparePickupQueueAnnouncement,
   type PickupQueueVoiceSettings,
 } from "@/lib/pos/pickupQueueVoice";
+import { shouldPlayCashierQueueAnnouncement } from "@/lib/pos/cashierQueueAudio";
 
 type DayRow = PickupQueueRow & { orderId: string; queueNo: number; closedAt: string | null };
 type Filter = "OPEN" | "PREPARING" | "READY" | "CLOSED";
@@ -196,7 +197,9 @@ export function PickupQueueManager({ token, cashierUserId, cashierPin, onClose, 
       await postPickupQueue(token, { action, entryId: row.id, cashierUserId, cashierPin }, posText);
       completed = true;
       if (action === "call") {
-        void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        if (await shouldPlayCashierQueueAnnouncement(token)) {
+          void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        }
       }
       setNotice({ ok: true, text: posText("{v0} {v1} แล้ว", { v0: ACTION_DONE(posText)[action], v1: row.label }) });
       setConfirmCancel(null);
