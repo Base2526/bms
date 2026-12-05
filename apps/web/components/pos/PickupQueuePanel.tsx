@@ -21,6 +21,7 @@ import {
   preparePickupQueueAnnouncement,
   type PickupQueueVoiceSettings,
 } from "@/lib/pos/pickupQueueVoice";
+import { shouldPlayCashierQueueAnnouncement } from "@/lib/pos/cashierQueueAudio";
 
 const PICKUP_QUEUE_PREF_PREFIX = "bms.pos.pickupQueue.";
 export const PICKUP_QUEUE_POLL_MS = 5000;
@@ -208,7 +209,9 @@ export function PickupQueueStrip({ token, cashierUserId, cashierPin, refreshKey,
         return;
       }
       if (action === "call") {
-        void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        if (await shouldPlayCashierQueueAnnouncement(token)) {
+          void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        }
       }
       const refreshed = await load();
       if (!refreshed) {

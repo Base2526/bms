@@ -2367,8 +2367,9 @@ waiting for an **order**.
   that customer role. Each queue screen can use its own locally saved layout, or select Follow default
   to remove its override and track later changes to the workstation layout. All queue screens show the same branch queue and media; they are not separate
   queue groups. Exactly one active managed queue window owns announcements, chosen automatically or
-  by the operator. This selects among the queue TVs; the cashier's existing immediate local call
-  feedback is separate. If that screen disconnects, the first remaining active queue window takes audio.
+  by the operator. This selects among the queue TVs. The cashier's local call announcement is
+  suppressed while an active managed queue screen owns sound, and remains available if the screen
+  is disconnected or muted. If that screen disconnects, the first remaining active queue window takes audio.
   Temporary previews may stay open together on the cashier display and are muted; they never change
   the saved roles. Legacy single-screen settings migrate to one screen without enabling more screens.
   Older shells show an update prompt instead of sending the operator to a manual URL. The screen uses the till's device token
