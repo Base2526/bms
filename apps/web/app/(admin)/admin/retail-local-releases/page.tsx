@@ -138,6 +138,7 @@ export default function RetailLocalReleasesPage() {
   const { lang } = useI18n();
   const th = lang === "th";
   const [rows, setRows] = useState<ReleaseAsset[]>([]);
+  const [showHidden, setShowHidden] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -176,6 +177,7 @@ export default function RetailLocalReleasesPage() {
     created: "สร้างเมื่อ",
     actions: "จัดการ",
     latest: "Latest",
+    showHidden: "แสดงรายการ hidden",
     trialLock: "แจกผ่าน Onboarding",
     save: "บันทึก",
     download: "ทดสอบดาวน์โหลด",
@@ -217,6 +219,7 @@ export default function RetailLocalReleasesPage() {
     created: "Created",
     actions: "Actions",
     latest: "Latest",
+    showHidden: "Show hidden releases",
     trialLock: "Onboarding only",
     save: "Save",
     download: "Test download",
@@ -258,6 +261,11 @@ export default function RetailLocalReleasesPage() {
     hashAbort.current = null;
     hashGeneration.current += 1;
   }, []);
+
+  const visibleRows = useMemo(
+    () => showHidden ? rows : rows.filter((row) => row.status !== "hidden"),
+    [rows, showHidden],
+  );
 
   const latestByPlatform = useMemo(() => {
     const result = new Map<string, ReleaseAsset>();
@@ -491,10 +499,12 @@ export default function RetailLocalReleasesPage() {
           ))}
         </Row>
 
+        <Space align="center"><Switch checked={showHidden} onChange={setShowHidden} /><Typography.Text>{copy.showHidden}</Typography.Text></Space>
+
         <Table
           rowKey="id"
           loading={loading}
-          dataSource={rows}
+          dataSource={visibleRows}
           scroll={{ x: 1240 }}
           columns={[
             {
