@@ -575,7 +575,8 @@ Release status controls the website:
   `(platform, package_type)` may be latest.
 - `supported`, `legacy`, and `deprecated` remain in the archive for controlled rollback or
   diagnostics.
-- `hidden` is not listed and cannot be downloaded from the Retail Local endpoint.
+- `hidden` is not listed and cannot be downloaded from the Retail Local endpoint. The platform-admin
+  release table hides it by default; **Show hidden releases** reveals it for inspection and file purge.
 
 To reclaim installer storage, a platform administrator must first change the asset to `hidden` and
 then explicitly confirm **Delete file**. The purge is same-origin and platform-admin guarded, locks
