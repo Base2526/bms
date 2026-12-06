@@ -99,6 +99,14 @@ contextBridge.exposeInMainWorld("bmsDesktop", {
   },
   getQueueDisplayState: () => ipcRenderer.invoke("bms-pos:get-queue-display-state"),
   getQueueWindowPresentation: () => ipcRenderer.invoke("bms-pos:get-queue-window-presentation"),
+  getQueueWindowFullscreen: () => ipcRenderer.invoke("bms-pos:get-queue-window-fullscreen"),
+  setQueueWindowFullscreen: (desired) => ipcRenderer.invoke("bms-pos:set-queue-window-fullscreen", desired === true),
+  onQueueWindowFullscreenChanged: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const handler = (_event, fullscreen) => listener(fullscreen === true);
+    ipcRenderer.on("bms-pos:queue-window-fullscreen-changed", handler);
+    return () => ipcRenderer.removeListener("bms-pos:queue-window-fullscreen-changed", handler);
+  },
   onQueueWindowPresentationChanged: (listener) => {
     if (typeof listener !== "function") return () => {};
     const handler = (_event, state) => listener(state);
