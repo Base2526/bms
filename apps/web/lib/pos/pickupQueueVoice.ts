@@ -34,8 +34,11 @@ export async function hasPickupQueueVoicePack(
   language: "th" | "en" = "th",
   profile: PickupQueueVoiceProfile = "KORE",
 ): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2000);
   try {
-    const response = await fetch(pickupQueueVoiceManifestUrl(language, profile), { cache: "no-store" });
+    const response = await fetch(pickupQueueVoiceManifestUrl(language, profile),
+      { cache: "no-store", signal: controller.signal });
     if (!response.ok) return false;
     const manifest = await response.json().catch(() => null);
     return manifest?.profile === profile
@@ -47,6 +50,8 @@ export async function hasPickupQueueVoicePack(
       && manifest.files.includes("digit-9.wav");
   } catch {
     return false;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -69,6 +74,13 @@ export function pickupQueueVoiceSegments(
 }
 
 const decoded = new Map<string, Promise<AudioBuffer>>();
+const packReadiness = new Map<string, { checkedAt: number; result: Promise<boolean> }>();
+const PACK_CHECK_TTL_MS = 60_000;
+
+function packStatus(language: "th" | "en", profile: PickupQueueVoiceProfile): Promise<boolean> | null {
+  const entry = packReadiness.get(voicePackRoot(language, profile));
+  return entry && Date.now() - entry.checkedAt < PACK_CHECK_TTL_MS ? entry.result : null;
+}
 
 export type PickupQueueVoiceSettings = {
   voiceMode?: "AI_STUDIO" | "VOICE_CHIME" | "CHIME" | "OFF";
@@ -82,6 +94,11 @@ export type PickupQueueVoiceSettings = {
 export type QueueBoardChimeTone = "CLASSIC" | "COUNTER_BELL" | "DOUBLE_BEEP" | "SOFT_PING";
 
 let cashierAudioContext: AudioContext | null = null;
+const nextAudioAt = new WeakMap<AudioContext, number>();
+
+function voiceRepeat(value: number | undefined): number {
+  return Number.isFinite(value) ? Math.min(3, Math.max(1, Math.trunc(value!))) : 1;
+}
 
 function audioContextConstructor(): typeof AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -124,7 +141,7 @@ export function playPickupQueueChime(
   tone: QueueBoardChimeTone = "CLASSIC",
 ): void {
   if (!context) return;
-  const now = context.currentTime;
+  const now = Math.max(context.currentTime, nextAudioAt.get(context) ?? 0);
   const patterns: Record<QueueBoardChimeTone, ReadonlyArray<readonly [number, number, number, OscillatorType]>> = {
     CLASSIC: [[0, 880, 0.6, "sine"], [0.35, 660, 0.6, "sine"]],
     COUNTER_BELL: [[0, 1568, 0.22, "triangle"], [0.07, 2093, 0.55, "sine"]],
@@ -146,6 +163,7 @@ export function playPickupQueueChime(
     oscillator.start(now + offset);
     oscillator.stop(now + offset + duration + 0.05);
   }
+  nextAudioAt.set(context, now + Math.max(...patterns[tone].map(([offset, , duration]) => offset + duration)) + 0.05);
 }
 
 const THAI_DIGITS = ["ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
@@ -168,6 +186,7 @@ export function pickupQueueSpeechText(label: string, language: "th" | "en" = "th
 export function speakPickupQueueWithSystemVoice(
   label: string,
   settings: PickupQueueVoiceSettings | null = null,
+  onFinished?: () => void,
 ): boolean {
   if (typeof window === "undefined"
     || typeof window.speechSynthesis === "undefined"
@@ -176,8 +195,6 @@ export function speakPickupQueueWithSystemVoice(
   const text = pickupQueueSpeechText(label, language);
   if (!text) return false;
   try {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = language === "th" ? "th-TH" : "en-US";
     const profile = settings?.voiceProfile ?? "KORE";
     const delivery = {
       KORE: { rate: language === "th" ? 0.92 : 0.96, pitch: 1, voiceIndex: 0 },
@@ -185,17 +202,26 @@ export function speakPickupQueueWithSystemVoice(
       PUCK: { rate: language === "th" ? 0.96 : 1, pitch: 0.84, voiceIndex: 2 },
       CHARON: { rate: language === "th" ? 0.84 : 0.88, pitch: 0.76, voiceIndex: 3 },
     }[profile];
-    utterance.rate = delivery.rate;
-    utterance.pitch = delivery.pitch;
-    utterance.volume = Math.min(1, Math.max(0, Number(settings?.voiceVolume ?? 80) / 100));
     const matchingVoices = window.speechSynthesis.getVoices()
       .filter((voice) => voice.lang.toLowerCase().startsWith(language));
     const preferred = matchingVoices.length
       ? matchingVoices[delivery.voiceIndex % matchingVoices.length]
       : undefined;
-    if (preferred) utterance.voice = preferred;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
+    const repeat = voiceRepeat(settings?.voiceRepeat);
+    for (let pass = 0; pass < repeat; pass += 1) {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = language === "th" ? "th-TH" : "en-US";
+      utterance.rate = delivery.rate;
+      utterance.pitch = delivery.pitch;
+      utterance.volume = Math.min(1, Math.max(0, Number(settings?.voiceVolume ?? 80) / 100));
+      if (preferred) utterance.voice = preferred;
+      if (pass === repeat - 1 && onFinished) {
+        utterance.onend = onFinished;
+        utterance.onerror = onFinished;
+      }
+      // speechSynthesis queues utterances; cancel() would cut off a call still speaking.
+      window.speechSynthesis.speak(utterance);
+    }
     return true;
   } catch {
     return false;
@@ -205,12 +231,15 @@ export function speakPickupQueueWithSystemVoice(
 async function decode(context: AudioContext, url: string): Promise<AudioBuffer> {
   const existing = decoded.get(url);
   if (existing) return existing;
-  const pending = fetch(url, { cache: "force-cache" })
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2000);
+  const pending = fetch(url, { cache: "force-cache", signal: controller.signal })
     .then((response) => {
       if (!response.ok) throw new Error("PICKUP_QUEUE_VOICE_SEGMENT_MISSING");
       return response.arrayBuffer();
     })
-    .then((bytes) => context.decodeAudioData(bytes));
+    .then((bytes) => context.decodeAudioData(bytes))
+    .finally(() => clearTimeout(timeout));
   decoded.set(url, pending);
   try {
     return await pending;
@@ -228,10 +257,18 @@ export async function preloadPickupQueueVoice(
 ): Promise<boolean> {
   const urls = pickupQueueVoiceSegments(label, language, profile);
   if (!urls.length) return false;
+  const root = voicePackRoot(language, profile);
+  let status = packStatus(language, profile);
+  if (!status) {
+    status = hasPickupQueueVoicePack(language, profile);
+    packReadiness.set(root, { checkedAt: Date.now(), result: status });
+  }
+  if (!await status) return false;
   try {
     await Promise.all(urls.map((url) => decode(context, url)));
     return true;
   } catch {
+    packReadiness.set(root, { checkedAt: Date.now(), result: Promise.resolve(false) });
     return false;
   }
 }
@@ -241,8 +278,12 @@ export async function playPickupQueueVoice(
   label: string,
   options: { language?: "th" | "en"; repeat?: number; volume?: number; profile?: PickupQueueVoiceProfile } = {},
 ): Promise<boolean> {
-  const urls = pickupQueueVoiceSegments(label, options.language ?? "th", options.profile ?? "KORE");
+  const language = options.language ?? "th";
+  const profile = options.profile ?? "KORE";
+  const urls = pickupQueueVoiceSegments(label, language, profile);
   if (!urls.length) return false;
+  const status = packStatus(language, profile);
+  if (status && !await status) return false;
   let buffers: AudioBuffer[];
   try {
     buffers = await Promise.all(urls.map((url) => decode(context, url)));
@@ -252,8 +293,8 @@ export async function playPickupQueueVoice(
   const gain = context.createGain();
   gain.gain.value = Math.min(1, Math.max(0, Number(options.volume ?? 80) / 100));
   gain.connect(context.destination);
-  let at = context.currentTime + 0.04;
-  const repeat = Math.min(3, Math.max(1, Math.trunc(options.repeat ?? 1)));
+  let at = Math.max(context.currentTime + 0.04, nextAudioAt.get(context) ?? 0);
+  const repeat = voiceRepeat(options.repeat);
   for (let pass = 0; pass < repeat; pass += 1) {
     for (const buffer of buffers) {
       const source = context.createBufferSource();
@@ -264,6 +305,7 @@ export async function playPickupQueueVoice(
     }
     at += 0.45;
   }
+  nextAudioAt.set(context, at);
   return true;
 }
 
@@ -291,9 +333,12 @@ export async function playPickupQueueAnnouncement(
     volume,
     profile: settings?.voiceProfile ?? "KORE",
   });
-  const usedSystemVoice = !played && speakPickupQueueWithSystemVoice(label, settings);
+  const usedSystemVoice = !played && speakPickupQueueWithSystemVoice(label, settings,
+    mode === "VOICE_CHIME" ? () => {
+      if (context.state !== "closed") playPickupQueueChime(context, volume, settings?.chimeTone);
+    } : undefined);
   const usedChime = (!played && !usedSystemVoice) || mode === "VOICE_CHIME";
-  if (usedChime) playPickupQueueChime(context, volume, settings?.chimeTone);
+  if (usedChime && !usedSystemVoice) playPickupQueueChime(context, volume, settings?.chimeTone);
   return { played, usedSystemVoice, usedChime };
 }
 

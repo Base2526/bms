@@ -22,6 +22,7 @@ import {
   type PickupQueueVoiceSettings,
 } from "@/lib/pos/pickupQueueVoice";
 import { shouldPlayCashierQueueAnnouncement } from "@/lib/pos/cashierQueueAudio";
+import { notifyQueueBoardRefresh } from "@/lib/pos/queueBoardRefresh";
 
 const PICKUP_QUEUE_PREF_PREFIX = "bms.pos.pickupQueue.";
 export const PICKUP_QUEUE_POLL_MS = 5000;
@@ -208,15 +209,17 @@ export function PickupQueueStrip({ token, cashierUserId, cashierPin, refreshKey,
         setError(data?.error ?? posText("ทำรายการไม่สำเร็จ (HTTP {v0})", { v0: res.status }));
         return;
       }
+      if (data?.entry?.id === row.id) {
+        setRows((previous) => previous.map((item) => item.id === row.id ? data.entry as PickupQueueRow : item));
+      }
+      setError(null);
+      notifyQueueBoardRefresh();
       if (action === "call") {
-        if (await shouldPlayCashierQueueAnnouncement(token)) {
-          void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
-        }
+        void shouldPlayCashierQueueAnnouncement(token).then((playHere) => {
+          if (playHere) void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        });
       }
-      const refreshed = await load();
-      if (!refreshed) {
-        setError(posText("ทำรายการคิวสำเร็จแล้ว · แต่โหลดสถานะล่าสุดไม่สำเร็จ"));
-      }
+      void load();
     } catch {
       setError(posText("ส่งคำสั่งคิวไม่สำเร็จ · ตรวจการเชื่อมต่อแล้วลองใหม่"));
     } finally {
