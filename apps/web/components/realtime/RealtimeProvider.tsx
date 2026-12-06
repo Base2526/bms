@@ -496,7 +496,10 @@ function PosRealtimeIndicator() {
     || pathname.startsWith("/pos/restaurant")
     || pathname.startsWith("/pos/display")
     || pathname.startsWith("/pos/manual");
-  if (status === "connected" || ownsStatusControl) return null;
+  // The customer-facing queue board polls its own API and shows its own connection state.
+  // A WebSocket fallback chip here obscures the POS guide button and can falsely imply
+  // that the queue API is offline.
+  if (status === "connected" || ownsStatusControl || pathname === "/pos/queue-board") return null;
   return (
     <div className={styles.posConnectionFloating}>
       <PosConnectionStatus />
