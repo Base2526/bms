@@ -542,6 +542,38 @@ function queueWindowPresentationForEvent(event) {
   return { displayId: null, audioEnabled: queueDisplayWindows.size === 0, preview: false };
 }
 
+function managedQueueWindowForEvent(event) {
+  const presentation = queueWindowPresentationForEvent(event);
+  if (!presentation?.displayId || presentation.preview) return null;
+  const window = queueDisplayWindows.get(presentation.displayId);
+  return window && !window.isDestroyed() && event.sender === window.webContents ? window : null;
+}
+
+function queueWindowFullscreenState(window) {
+  return Boolean(window.isFullScreen() || (process.platform === "darwin" && window.isSimpleFullScreen()));
+}
+
+function broadcastQueueWindowFullscreen(window) {
+  if (!window.isDestroyed()) window.webContents.send("bms-pos:queue-window-fullscreen-changed", queueWindowFullscreenState(window));
+}
+
+function waitForQueueWindowFullscreen(window, desired) {
+  if (queueWindowFullscreenState(window) === desired) return Promise.resolve();
+  return new Promise((resolve) => {
+    const eventName = desired ? "enter-full-screen" : "leave-full-screen";
+    const done = () => { clearTimeout(timer); window.removeListener(eventName, done); resolve(); };
+    const timer = setTimeout(done, 7000);
+    window.on(eventName, done);
+  });
+}
+
+async function waitForQueueWindowState(window, desired) {
+  const deadline = Date.now() + 5000;
+  while (!window.isDestroyed() && queueWindowFullscreenState(window) !== desired && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 function isPosPath(pathname) {
   return pathname === "/pos" || pathname.startsWith("/pos/");
 }
@@ -959,7 +991,7 @@ function createQueueDisplayWindow(targetDisplay, kind = "managed") {
   const existing = preview ? queuePreviewWindow : queueDisplayWindows.get(targetId);
   if (existing && !existing.isDestroyed()) {
     if (!preview) {
-      try { existing.setBounds(displayUsableBounds(targetDisplay)); } catch {}
+      try { if (!queueWindowFullscreenState(existing)) existing.setBounds(displayUsableBounds(targetDisplay)); } catch {}
     }
     existing.showInactive();
     return;
@@ -972,6 +1004,7 @@ function createQueueDisplayWindow(targetDisplay, kind = "managed") {
     skipTaskbar: preview ? false : !isWaylandSession(),
     resizable: preview,
     maximizable: preview,
+    fullscreenable: true,
     title: preview ? posText("BMS POS+ — ทดสอบจอเรียกคิว") : posText("BMS POS+ — จอเรียกคิว"),
     backgroundColor: "#0f172a",
     autoHideMenuBar: true,
@@ -987,14 +1020,24 @@ function createQueueDisplayWindow(targetDisplay, kind = "managed") {
   });
   if (preview) queuePreviewWindow = window;
   else queueDisplayWindows.set(targetId, window);
+  if (!preview) {
+    for (const name of ["enter-full-screen", "leave-full-screen"]) {
+      window.on(name, () => broadcastQueueWindowFullscreen(window));
+    }
+    window.webContents.on("before-input-event", (event, input) => {
+      if (input.type === "keyDown" && input.key === "Escape" && queueWindowFullscreenState(window)) {
+        event.preventDefault();
+        if (process.platform === "darwin" && window.isSimpleFullScreen()) window.setSimpleFullScreen(false);
+        else window.setFullScreen(false);
+        void waitForQueueWindowState(window, false).then(() => broadcastQueueWindowFullscreen(window));
+      }
+    });
+  }
   setupWindowSecurity(window.webContents.session);
   window.once("ready-to-show", () => {
     if (window.isDestroyed()) return;
-    try {
-      window.setBounds(preview
-        ? queueDisplayPreviewBounds(targetDisplay)
-        : displayUsableBounds(targetDisplay));
-    } catch {}
+    try { if (!queueWindowFullscreenState(window)) window.setBounds(preview
+      ? queueDisplayPreviewBounds(targetDisplay) : displayUsableBounds(targetDisplay)); } catch {}
     window.showInactive();
   });
   window.on("closed", () => {
@@ -2181,6 +2224,45 @@ function registerIpc() {
 
   ipcMain.handle("bms-pos:get-queue-window-presentation", async (event) => {
     return queueWindowPresentationForEvent(event);
+  });
+
+  ipcMain.handle("bms-pos:get-queue-window-fullscreen", (event) => {
+    const window = managedQueueWindowForEvent(event);
+    return window ? queueWindowFullscreenState(window) : null;
+  });
+  ipcMain.handle("bms-pos:set-queue-window-fullscreen", async (event, desired) => {
+    const window = managedQueueWindowForEvent(event);
+    if (!window || typeof desired !== "boolean") return { ok: false, fullscreen: false };
+    try {
+      if (queueWindowFullscreenState(window) !== desired) {
+        if (process.platform === "darwin") {
+          window.setSimpleFullScreen(desired);
+          await waitForQueueWindowState(window, desired);
+        } else {
+          const changed = waitForQueueWindowFullscreen(window, desired);
+          window.setFullScreen(desired);
+          await changed;
+        }
+      }
+      const fullscreen = queueWindowFullscreenState(window);
+      broadcastQueueWindowFullscreen(window);
+      if (!fullscreen && !desired) {
+        const display = screen.getAllDisplays().find((item) => String(item.id) === String(queueWindowPresentationForEvent(event)?.displayId));
+        if (display) {
+          try { window.setBounds(displayUsableBounds(display)); }
+          catch (error) { console.warn("Queue display windowed bounds could not be restored", error?.message); }
+        }
+      }
+      if (fullscreen !== desired) console.error("Queue display fullscreen state mismatch", {
+        requested: desired, fullscreen, native: window.isFullScreen(),
+        simple: process.platform === "darwin" ? window.isSimpleFullScreen() : false,
+        focused: window.isFocused(), resizable: window.isResizable(), maximizable: window.isMaximizable(),
+      });
+      return { ok: fullscreen === desired, fullscreen };
+    } catch (error) {
+      console.error("Queue display fullscreen change failed", { name: error?.name, message: error?.message });
+      return { ok: false, fullscreen: queueWindowFullscreenState(window) };
+    }
   });
 
   ipcMain.handle("bms-pos:set-queue-display-config", async (event, input) => {

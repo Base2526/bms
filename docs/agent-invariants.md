@@ -580,6 +580,9 @@ notes; `lib/bms/etax/*` (`7.94`) owns the e-Tax submission queue. Full operator/
   shell may own independent `/pos/queue-board` windows on detected external screens, with one
   read-only audio owner and per-screen local layout. Queue settings and window presentation remain
   shell concerns; queue state and media still come from the server's device-scoped board API. The
+  managed queue window alone may request its own fullscreen state through a paired-origin,
+  main-frame and window-identity checked IPC; preview, cashier and legacy popup frames cannot call
+  it. Fullscreen IPC carries no POS command, token or display assignment authority. The
   shell may request generic OS-level attention for a newly observed incoming order, but that IPC is
   cashier-frame-only, throttled and accepts no renderer-supplied notification text or order data;
   the web surface still owns the badge, sound, accept/reject/ready/handoff and pause/resume flow.

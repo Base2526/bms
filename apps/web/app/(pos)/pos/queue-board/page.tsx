@@ -63,6 +63,24 @@ type BoardSettings = {
   voiceVolume: number;
 };
 
+type SoundStatusKind = "device-muted" | "authority-unknown" | "other-owner" | "branch-muted"
+  | "ai-ready" | "system-voice" | "fallback-chime" | "chime-ready" | "preparing" | "activate";
+
+function SoundStatusIcon({ kind }: { kind: SoundStatusKind }) {
+  const muted = kind === "device-muted" || kind === "authority-unknown" || kind === "branch-muted";
+  const bell = kind === "fallback-chime" || kind === "chime-ready";
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {bell ? <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+      <path d="M10 21h4" /></> : <><path d="M4 9v6h4l5 4V5L8 9H4" />
+      {muted ? <path d="M17 9l5 6m0-6l-5 6" /> : <><path d="M17 9a5 5 0 0 1 0 6" />
+        <path d="M19 6a9 9 0 0 1 0 12" /></>}</>}
+    {kind === "other-owner" && <path d="M14 21h7m-3-3l3 3-3 3" />}
+    {kind === "preparing" && <circle cx="19" cy="18" r="3" />}
+    {kind === "activate" && <path d="m17 17 4 3-4 3z" />}
+  </svg>;
+}
+
 const POLL_MS = 3000;
 /** How long a freshly called number stays highlighted. */
 /**
@@ -91,7 +109,7 @@ const QUEUE_BOARD_CSS = `
     flex-direction: column;
     gap: clamp(14px, 1.8vw, 24px);
   }
-  .pq-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-width: 0; }
+  .pq-header { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-width: 0; }
   .pq-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
   .pq-mark {
     width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center;
@@ -101,21 +119,51 @@ const QUEUE_BOARD_CSS = `
   .pq-branch { margin-top: 3px; font-size: clamp(14px, 1.2vw, 19px); color: #9fb0c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pq-controls { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; color: #b7c3d4; font-size: 14px; }
   .pq-page .pq-sound-button {
-    min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid #42526a;
+    width: 44px; min-width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
+    border-radius: 12px; border: 1px solid #69819e;
     background: #15243a; color: #f8fafc; cursor: pointer; font: inherit; font-weight: 650;
   }
+  .pq-page .pq-sound-button svg { width: 23px; height: 23px; }
   .pq-page .pq-fullscreen-button {
-    min-height: 44px; padding: 8px 12px; border-radius: 12px; border: 1px solid #42526a;
+    width: 44px; min-width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
+    border-radius: 12px; border: 1px solid #69819e;
     background: #15243a; color: #f8fafc; cursor: pointer; font: inherit; font-weight: 650;
   }
+  .pq-page .pq-fullscreen-button svg { width: 22px; height: 22px; }
   .pq-page .pq-fullscreen-button:hover:not(:disabled),
   .pq-page .pq-sound-button:hover:not(:disabled) { background: #1b3551; border-color: #6b849f; }
-  .pq-page .pq-fullscreen-button:focus-visible { outline: 2px solid #9ff3c8; outline-offset: 2px; }
+  .pq-page .pq-fullscreen-button:focus-visible,
+  .pq-page .pq-sound-button:focus-visible,
+  .pq-page .pq-sound-details summary:focus-visible { outline: 2px solid #9ff3c8; outline-offset: 2px; }
   .pq-page .pq-fullscreen-button:disabled { opacity: .65; cursor: wait; }
-  .pq-sound-state { padding: 8px 12px; border-radius: 999px; background: #153b30; color: #9ff3c8; }
-  .pq-sound-off { padding: 8px 12px; border-radius: 999px; background: #2b3545; color: #cbd5e1; }
+  .pq-sound-details { position: relative; flex: none; }
+  .pq-sound-details summary {
+    list-style: none; width: 44px; height: 44px; display: grid; place-items: center; position: relative;
+    border-radius: 14px; background: #153b30; color: #9ff3c8; cursor: pointer;
+    border: 1px solid #417a68;
+  }
+  .pq-sound-details summary::-webkit-details-marker { display: none; }
+  .pq-sound-details summary svg { width: 22px; height: 22px; }
+  .pq-sound-details[data-sound-status="device-muted"] summary,
+  .pq-sound-details[data-sound-status="authority-unknown"] summary,
+  .pq-sound-details[data-sound-status="other-owner"] summary,
+  .pq-sound-details[data-sound-status="branch-muted"] summary { background: #2b3545; color: #cbd5e1; border-color: #526175; }
+  .pq-sound-details[data-sound-status="system-voice"] summary,
+  .pq-sound-details[data-sound-status="fallback-chime"] summary,
+  .pq-sound-details[data-sound-status="preparing"] summary { background: #4b381d; color: #fcd34d; border-color: #9a763a; }
+  .pq-sound-info {
+    position: absolute; right: -4px; bottom: -4px; width: 16px; height: 16px;
+    display: grid; place-items: center; border: 1px solid currentColor; border-radius: 50%;
+    background: #0f172a; font-size: 10px; font-weight: 800; line-height: 1;
+  }
+  .pq-sound-popover {
+    position: absolute; right: 0; top: calc(100% + 8px); z-index: 5; min-width: 220px;
+    max-width: min(280px, calc(100vw - 36px)); padding: 10px 12px;
+    border: 1px solid #526175; border-radius: 12px; background: #15243a;
+    color: #f8fafc; box-shadow: 0 12px 32px #02061788; text-align: left; line-height: 1.35;
+  }
   .pq-warning { color: #fcd34d; }
-  .pq-error { color: #fecaca; }
+  .pq-error { color: #fecaca; max-width: 210px; font-size: 12px; line-height: 1.25; }
   .pq-message {
     margin-top: -4px; padding: 9px 16px; border: 1px solid #30435f; border-radius: 12px;
     background: #14223a; color: #d8e2ef; text-align: center; font-size: clamp(16px, 1.5vw, 23px);
@@ -291,14 +339,22 @@ export default function PickupQueueBoardPage() {
   }, []);
 
   useEffect(() => {
+    const bridge = window.bmsDesktop;
     const update = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      if (!presentation?.displayId || !bridge?.getQueueWindowFullscreen) setIsFullscreen(Boolean(document.fullscreenElement));
       setFullscreenError(false);
     };
     document.addEventListener("fullscreenchange", update);
     update();
-    return () => document.removeEventListener("fullscreenchange", update);
-  }, []);
+    if (presentation?.displayId && bridge?.getQueueWindowFullscreen) {
+      void bridge.getQueueWindowFullscreen().then((value) => { if (value !== null) setIsFullscreen(value); });
+    }
+    const unsubscribe = bridge?.onQueueWindowFullscreenChanged?.((value) => {
+      setIsFullscreen(value);
+      if (value) setFullscreenError(false);
+    });
+    return () => { document.removeEventListener("fullscreenchange", update); unsubscribe?.(); };
+  }, [presentation?.displayId]);
 
   const toggleFullscreen = async () => {
     if (fullscreenBusyRef.current) return;
@@ -306,6 +362,13 @@ export default function PickupQueueBoardPage() {
     setFullscreenBusy(true);
     setFullscreenError(false);
     try {
+      const native = presentation?.displayId && window.bmsDesktop?.setQueueWindowFullscreen;
+      if (native) {
+        const result = await native(!isFullscreen);
+        setIsFullscreen(result.fullscreen);
+        if (!result.ok) throw new Error("Native queue window fullscreen was rejected");
+        return;
+      }
       const entering = !document.fullscreenElement;
       const board = document.querySelector<HTMLElement>(".pq-page");
       if (entering && !board) throw new Error("Queue board unavailable");
@@ -333,7 +396,14 @@ export default function PickupQueueBoardPage() {
       });
       // macOS can finish its native window animation after the DOM reports fullscreen.
       await new Promise((resolve) => window.setTimeout(resolve, 1500));
-    } catch {
+    } catch (error) {
+      console.warn("Queue board fullscreen failed", {
+        name: error instanceof Error ? error.name : "UnknownError",
+        message: error instanceof Error ? error.message : String(error),
+        documentFullscreen: Boolean(document.fullscreenElement),
+        managedDisplay: presentation?.displayId ?? null,
+        focused: document.hasFocus(),
+      });
       setFullscreenError(true);
     } finally {
       fullscreenBusyRef.current = false;
@@ -597,6 +667,24 @@ export default function PickupQueueBoardPage() {
   const chimeReadyLabel = audioStyle === "DOUBLE_BEEP"
     ? posText("บี๊บสองครั้งพร้อม")
     : audioStyle === "SOFT_PING" ? posText("เสียงนุ่มพร้อม") : posText("กระดิ่งเคาน์เตอร์พร้อม");
+  const soundStatus: { kind: SoundStatusKind; label: string } | null = (() => {
+    if (soundEnabled === false) return { kind: "device-muted", label: posText("ปิดเสียงจากการตั้งค่าเครื่อง") };
+    if (soundEnabled === true && desktopPresentationRequired && presentationResolved && !presentation) {
+      return { kind: "authority-unknown", label: posText("ยืนยันจอประกาศเสียงไม่ได้") };
+    }
+    if (soundEnabled === true && presentation && !presentation.audioEnabled) {
+      return { kind: "other-owner", label: posText("เสียงประกาศออกที่จอคิวอีกจอ") };
+    }
+    if (effectiveSoundEnabled !== true || !soundOn) return null;
+    if (effectiveVoiceSettings.voiceMode === "OFF") {
+      return { kind: "branch-muted", label: posText("ปิดเสียงจากการตั้งค่าสาขา") };
+    }
+    if (effectiveVoiceSettings.voiceMode === "CHIME") return { kind: "chime-ready", label: chimeReadyLabel };
+    if (voiceStatus === "AI_STUDIO") return { kind: "ai-ready", label: posText("AI Studio voice พร้อม") };
+    if (voiceStatus === "SYSTEM") return { kind: "system-voice", label: posText("ใช้เสียงพูดภาษาไทยของเครื่อง") };
+    if (voiceStatus === "CHIME") return { kind: "fallback-chime", label: posText("ใช้กริ่งสำรอง") };
+    return { kind: "preparing", label: posText("กำลังเตรียมเสียง…") };
+  })();
   const pageRows = (rows: BoardEntry[], limit: number) => {
     const pages = Math.max(1, Math.ceil(rows.length / limit));
     const pageIndex = pageTick % pages;
@@ -672,37 +760,36 @@ export default function PickupQueueBoardPage() {
         </div>
         <div className="pq-controls">
           <button type="button" className="pq-fullscreen-button" aria-pressed={isFullscreen}
+            aria-label={isFullscreen ? posText("ออกจากเต็มหน้าจอ") : posText("เต็มหน้าจอ")}
+            title={isFullscreen ? posText("ออกจากเต็มหน้าจอ") : posText("เต็มหน้าจอ")}
             disabled={fullscreenBusy}
             onClick={() => void toggleFullscreen()}>
-            {isFullscreen ? posText("ออกจากเต็มหน้าจอ") : posText("เต็มหน้าจอ")}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {isFullscreen ? <path d="M9 3v6H3m12-6v6h6M3 15h6v6m12-6h-6v6" />
+                : <path d="M3 9V3h6m6 0h6v6M3 15v6h6m12-6v6h-6" />}
+            </svg>
           </button>
           {fullscreenError && <span className="pq-error" role="alert">
-            {posText("เปลี่ยนโหมดเต็มหน้าจอไม่ได้ กรุณาลองอีกครั้ง")}
+            {posText("เต็มจอไม่ได้ · ปิดแล้วเปิดจอคิวใหม่")}
           </span>}
           {offline && <span className="pq-warning">{posText("กำลังเชื่อมต่อใหม่…")}</span>}
           {error && <span className="pq-error">{error}</span>}
-          {soundEnabled === false && <span className="pq-sound-off">{posText("🔇 ปิดเสียงจากการตั้งค่าเครื่อง")}</span>}
-          {soundEnabled === true && desktopPresentationRequired && presentationResolved && !presentation &&
-            <span className="pq-sound-off">{posText("🔇 ยืนยันจอประกาศเสียงไม่ได้")}</span>}
-          {soundEnabled === true && presentation && !presentation.audioEnabled &&
-            <span className="pq-sound-off">{posText("🔇 เสียงประกาศออกที่จอคิวอีกจอ")}</span>}
           {effectiveSoundEnabled === true && !soundOn && (
-            <button type="button" onClick={() => void startSound(true)} className="pq-sound-button">
-              {posText("🔊 แตะเพื่อเปิดเสียง") + " "}</button>
+            <button type="button" onClick={() => void startSound(true)} className="pq-sound-button"
+              data-sound-status="activate"
+              aria-label={posText("แตะเพื่อเปิดเสียง")} title={posText("แตะเพื่อเปิดเสียง")}>
+              <SoundStatusIcon kind="activate" />
+            </button>
           )}
-          {effectiveSoundEnabled === true && soundOn && effectiveVoiceSettings.voiceMode === "OFF" && (
-            <span className="pq-sound-off">{posText("🔇 ปิดเสียงจากการตั้งค่าสาขา")}</span>
-          )}
-          {effectiveSoundEnabled === true && soundOn && effectiveVoiceSettings.voiceMode !== "OFF" && (
-            <span className={voiceStatus === "CHIME" ? "pq-warning" : "pq-sound-state"}>
-              {effectiveVoiceSettings.voiceMode === "CHIME"
-                ? chimeReadyLabel
-                : voiceStatus === "AI_STUDIO"
-                  ? posText("AI Studio voice พร้อม")
-                  : voiceStatus === "SYSTEM"
-                    ? posText("ใช้เสียงพูดภาษาไทยของเครื่อง")
-                    : voiceStatus === "CHIME" ? posText("ใช้กริ่งสำรอง") : posText("กำลังเตรียมเสียง…")}
-            </span>
+          {soundStatus && (
+            <details className="pq-sound-details" data-sound-status={soundStatus.kind}>
+              <summary aria-label={`${posText("รายละเอียดสถานะเสียง")}: ${soundStatus.label}`}
+                title={`${posText("รายละเอียดสถานะเสียง")}: ${soundStatus.label}`}>
+                <SoundStatusIcon kind={soundStatus.kind} />
+                <span className="pq-sound-info" aria-hidden="true">i</span>
+              </summary>
+              <div className="pq-sound-popover">{soundStatus.label}</div>
+            </details>
           )}
         </div>
       </header>

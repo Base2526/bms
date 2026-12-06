@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
  * device token arrives through `bmsDesktop.getDeviceToken()` exactly as in the paired app. A fake
  * board API stands in for the server and is changed between polls to drive the screen.
  */
-const { app, BrowserWindow, ipcMain } = electronMain;
+const { app, BrowserWindow, ipcMain, screen } = electronMain;
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.resolve(here, "../../web");
@@ -78,9 +78,34 @@ async function run() {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const win = new BrowserWindow({ show: false, width: 1440, height: 900,
-    frame: false, resizable: false, maximizable: false, autoHideMenuBar: true, webPreferences: {
+    frame: false, resizable: false, maximizable: false, fullscreenable: true, autoHideMenuBar: true, webPreferences: {
     preload: path.resolve(here, "../src/preload.cjs"), sandbox: true, contextIsolation: true,
     nodeIntegration: false, backgroundThrottling: false } });
+  let rejectNativeFullscreen = false;
+  ipcMain.handle("bms-pos:get-queue-window-fullscreen", (event) => event.sender === win.webContents
+    ? win.isFullScreen() || process.platform === "darwin" && win.isSimpleFullScreen() : null);
+  ipcMain.handle("bms-pos:set-queue-window-fullscreen", async (event, desired) => {
+    if (event.sender !== win.webContents || typeof desired !== "boolean") return { ok: false, fullscreen: false };
+    if (rejectNativeFullscreen) return { ok: false, fullscreen: false };
+    if (process.platform === "darwin") win.setSimpleFullScreen(desired);
+    else win.setFullScreen(desired);
+    const deadline = Date.now() + 5000;
+    while ((win.isFullScreen() || process.platform === "darwin" && win.isSimpleFullScreen()) !== desired
+      && Date.now() < deadline) await new Promise(done => setTimeout(done, 50));
+    const active = win.isFullScreen() || process.platform === "darwin" && win.isSimpleFullScreen();
+    win.webContents.send("bms-pos:queue-window-fullscreen-changed", active);
+    return { ok: active === desired, fullscreen: active };
+  });
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown" || input.key !== "Escape" || !win.isSimpleFullScreen()) return;
+    event.preventDefault();
+    win.setSimpleFullScreen(false);
+    void (async () => {
+      const deadline = Date.now() + 5000;
+      while (win.isSimpleFullScreen() && Date.now() < deadline) await new Promise(done => setTimeout(done, 50));
+      win.webContents.send("bms-pos:queue-window-fullscreen-changed", win.isSimpleFullScreen());
+    })();
+  });
   const errors = [];
   win.webContents.on("console-message", event => { if (event.level === "error") errors.push(event.message); });
   // Hidden windows paint lazily: wait for two frames so the capture shows the state just asserted.
@@ -122,19 +147,39 @@ async function run() {
     let body = await text();
     assert.ok(body.includes("กำลังเตรียม") && body.includes("พร้อมรับ"), "both columns render");
     assert.ok(!body.includes("เชิญรับที่เคาน์เตอร์"), "opening the screen must not replay old calls");
-    await waitFor(win, "document.body.innerText.includes('AI Studio voice พร้อม') || document.body.innerText.includes('ใช้เสียงพูดภาษาไทยของเครื่อง')");
+    await waitFor(win, "!!document.querySelector('.pq-sound-details[data-sound-status=ai-ready], .pq-sound-details[data-sound-status=system-voice]')");
+    const soundDisclosure = await win.webContents.executeJavaScript(`(() => {
+      const details = document.querySelector('.pq-sound-details');
+      const summary = details.querySelector('summary');
+      const rect = summary.getBoundingClientRect();
+      const label = summary.getAttribute('aria-label');
+      summary.click();
+      const opened = details.open && details.querySelector('.pq-sound-popover').innerText.length > 0;
+      summary.click();
+      return { width: rect.width, height: rect.height, icon: !!summary.querySelector('svg'),
+        label, opened, closed: !details.open, action: !!document.querySelector('.pq-sound-button') };
+    })()`);
+    assert.ok(soundDisclosure.width >= 44 && soundDisclosure.height >= 44 && soundDisclosure.icon,
+      "audio details use a visible touch target and SVG icon");
+    assert.ok(soundDisclosure.label.includes("รายละเอียดสถานะเสียง") && soundDisclosure.opened && soundDisclosure.closed,
+      "audio status details open and close without becoming an audio action");
+    assert.equal(soundDisclosure.action, false);
+    await win.webContents.executeJavaScript("document.querySelector('.pq-sound-details summary').click()");
+    await shot("board-audio-details-1440x900");
+    await win.webContents.executeJavaScript("document.querySelector('.pq-sound-details summary').click()");
     body = await text();
-    assert.ok(!body.includes("แตะเพื่อเปิดเสียง"), "desktop arms queue-board sound by default");
+    assert.ok(!await win.webContents.executeJavaScript("!!document.querySelector('.pq-sound-button')"),
+      "desktop arms queue-board sound by default");
     presentation = null;
     await win.reload();
-    await waitFor(win, "document.body.innerText.includes('พร้อมรับ') && !document.body.innerText.includes('กำลังเตรียมเสียง')");
-    assert.equal((await text()).includes("AI Studio voice พร้อม"), false,
+    await waitFor(win, "document.body.innerText.includes('พร้อมรับ') && !!document.querySelector('[data-sound-status=authority-unknown]')");
+    assert.equal(await win.webContents.executeJavaScript("!!document.querySelector('[data-sound-status=ai-ready]')"), false,
       "a Desktop window with unresolved presentation authority stays silent");
-    assert.ok((await text()).includes("ยืนยันจอประกาศเสียงไม่ได้"),
+    assert.ok(await win.webContents.executeJavaScript("document.querySelector('[data-sound-status=authority-unknown] summary')?.getAttribute('aria-label')?.includes('ยืนยันจอประกาศเสียงไม่ได้')"),
       "a muted board explains why it cannot announce");
     presentation = { displayId: null, audioEnabled: true, preview: false };
     await win.reload();
-    await waitFor(win, "document.body.innerText.includes('AI Studio voice พร้อม') || document.body.innerText.includes('ใช้เสียงพูดภาษาไทยของเครื่อง')");
+    await waitFor(win, "!!document.querySelector('.pq-sound-details[data-sound-status=ai-ready], .pq-sound-details[data-sound-status=system-voice]')");
     await waitFor(win, "!!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')");
     const font = await win.webContents.executeJavaScript("getComputedStyle(document.querySelector('main')).fontFamily");
     assert.ok(/system-ui|IBM Plex Sans Thai/.test(font), `call screen must not fall back to a serif font (got ${font})`);
@@ -147,7 +192,7 @@ async function run() {
       board.requestFullscreen = () => Promise.reject(new Error('window manager rejected fullscreen'));
       board.querySelector('.pq-fullscreen-button').click();
     })()`);
-    await waitFor(win, "document.querySelector('.pq-controls [role=alert]')?.innerText.includes('เปลี่ยนโหมดเต็มหน้าจอไม่ได้')");
+    await waitFor(win, "!!document.querySelector('.pq-controls [role=alert]')");
     assert.equal(win.isFullScreen(), false, "a rejected fullscreen request leaves the managed window unchanged");
     await win.webContents.executeJavaScript(`(() => {
       const board = document.querySelector('.pq-page');
@@ -317,7 +362,7 @@ async function run() {
       "localStorage.setItem('bms.pos.queueBoardAudio.queue-board-smoke', 'COUNTER_BELL')",
     );
     await win.reload();
-    await waitFor(win, "document.querySelector('[data-queue-layout=\"spotlight\"][data-queue-audio=\"counter_bell\"]') && document.body.innerText.includes('กระดิ่งเคาน์เตอร์พร้อม')");
+    await waitFor(win, "document.querySelector('[data-queue-layout=\"spotlight\"][data-queue-audio=\"counter_bell\"]') && document.querySelector('[data-sound-status=chime-ready]')");
     state.entries = [...state.entries, entry("078", "READY", 0)];
     await waitFor(win, "document.querySelector('[role=status]')?.innerText.includes('078')", 8000);
     await shot("busy-called-1440x900");
@@ -352,8 +397,10 @@ async function run() {
       "localStorage.setItem('bms.pos.queueBoardSound.queue-board-smoke', '0')",
     );
     await win.reload();
-    await waitFor(win, "document.body.innerText.includes('ปิดเสียงจากการตั้งค่าเครื่อง')");
-    assert.ok(!(await text()).includes("แตะเพื่อเปิดเสียง"), "muted boards do not offer a conflicting autoplay recovery action");
+    await waitFor(win, "!!document.querySelector('[data-sound-status=device-muted]')");
+    assert.ok(await win.webContents.executeJavaScript("document.querySelector('[data-sound-status=device-muted] summary')?.getAttribute('aria-label')?.includes('ปิดเสียงจากการตั้งค่าเครื่อง')"));
+    assert.ok(!await win.webContents.executeJavaScript("!!document.querySelector('.pq-sound-button')"),
+      "muted boards do not offer a conflicting autoplay recovery action");
     await win.webContents.executeJavaScript(
       "localStorage.removeItem('bms.pos.queueBoardSound.queue-board-smoke')",
     );
@@ -367,15 +414,35 @@ async function run() {
       "localStorage.setItem('bms.pos.queueBoardLayout.queue-board-smoke.screen.30', 'MINIMAL')",
     );
     await win.reload();
-    await waitFor(win, "document.querySelector('[data-queue-layout=minimal][data-queue-display-id=\"30\"]') && document.body.innerText.includes('เสียงประกาศออกที่จอคิวอีกจอ')");
-    assert.ok(!(await text()).includes("แตะเพื่อเปิดเสียง"), "a secondary TV never asks to enable audio");
+    await waitFor(win, "document.querySelector('[data-queue-layout=minimal][data-queue-display-id=\"30\"]') && document.querySelector('[data-sound-status=other-owner]')");
+    assert.ok(await win.webContents.executeJavaScript("document.querySelector('[data-sound-status=other-owner] summary')?.getAttribute('aria-label')?.includes('เสียงประกาศออกที่จอคิวอีกจอ')"));
+    assert.ok(!await win.webContents.executeJavaScript("!!document.querySelector('.pq-sound-button')"),
+      "a secondary TV never asks to enable audio");
+    await win.webContents.executeJavaScript(`(() => {
+      window.__originalQueueAudioResume = AudioContext.prototype.resume;
+      AudioContext.prototype.resume = () => Promise.reject(new Error('gesture required'));
+    })()`);
     win.webContents.send("bms-pos:queue-window-presentation-changed",
       { displayId: "30", audioEnabled: true, preview: false });
-    await waitFor(win, "!document.body.innerText.includes('เสียงประกาศออกที่จอคิวอีกจอ') && (document.body.innerText.includes('voice พร้อม') || document.body.innerText.includes('ใช้เสียงพูดภาษาไทยของเครื่อง'))");
+    await waitFor(win, "!!document.querySelector('.pq-sound-button[data-sound-status=activate]')");
+    const activation = await win.webContents.executeJavaScript(`(() => {
+      const button = document.querySelector('.pq-sound-button');
+      const rect = button.getBoundingClientRect();
+      return { width: rect.width, height: rect.height, icon: !!button.querySelector('svg'),
+        label: button.getAttribute('aria-label'), title: button.getAttribute('title') };
+    })()`);
+    assert.ok(activation.width >= 44 && activation.height >= 44 && activation.icon
+      && activation.label.includes("แตะเพื่อเปิดเสียง") && activation.title === activation.label,
+      "gesture recovery remains a separate accessible sound action");
+    await win.webContents.executeJavaScript(`(() => {
+      AudioContext.prototype.resume = window.__originalQueueAudioResume;
+      document.querySelector('.pq-sound-button').click();
+    })()`);
+    await waitFor(win, "!document.querySelector('[data-sound-status=other-owner]') && !!document.querySelector('[data-sound-status=ai-ready], [data-sound-status=system-voice]')");
     await waitFor(win, "!!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')");
     win.webContents.send("bms-pos:queue-window-presentation-changed",
       { displayId: "30", audioEnabled: false, preview: false });
-    await waitFor(win, "document.body.innerText.includes('เสียงประกาศออกที่จอคิวอีกจอ')");
+    await waitFor(win, "!!document.querySelector('[data-sound-status=other-owner]')");
     await waitFor(win, "!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')");
 
     state.entries = [entry("041", "READY", 60_000)];
@@ -433,6 +500,47 @@ async function run() {
     assert.ok(!body.includes("device token ไม่ถูกต้อง"), "raw credential errors are not operator guidance");
     await shot("token-rejected-1440x900");
     assert.deepEqual(errors, []);
+    // The managed path is separate from the browser Fullscreen API exercised above.
+    token = TOKEN;
+    presentation = { displayId: "30", audioEnabled: true, preview: false };
+    await win.loadURL(origin);
+    await waitFor(win, "document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'false'");
+    await waitFor(win, "document.querySelector('[data-queue-display-id=\"30\"]') && !document.querySelector('.pq-fullscreen-button').disabled");
+    const external = screen.getAllDisplays().find(display => display.id !== screen.getPrimaryDisplay().id);
+    if (external) win.setBounds(external.workArea);
+    win.show();
+    win.focus();
+    await waitFor(win, "document.hasFocus()");
+    rejectNativeFullscreen = true;
+    await clickFullscreen();
+    await waitFor(win, "!!document.querySelector('.pq-controls [role=alert]')");
+    rejectNativeFullscreen = false;
+    await waitFor(win, "!document.querySelector('.pq-fullscreen-button').disabled");
+    await clickFullscreen();
+    await waitFor(win, "document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'true'");
+    assert.equal(win.isFullScreen() || process.platform === "darwin" && win.isSimpleFullScreen(), true,
+      "managed queue window enters Electron fullscreen");
+    if (external) assert.deepEqual(win.getBounds(), external.bounds,
+      "Electron fullscreen covers the connected external display bounds");
+    await shot("board-native-fullscreen");
+    assert.equal(await win.webContents.executeJavaScript("!!document.fullscreenElement"), false,
+      "managed queue fullscreen does not rely on the browser API");
+    await win.reload();
+    await waitFor(win, "document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'true'");
+    await waitFor(win, "!document.querySelector('.pq-fullscreen-button').disabled");
+    await clickFullscreen();
+    await waitFor(win, "document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'false'");
+    assert.equal(win.isFullScreen() || process.platform === "darwin" && win.isSimpleFullScreen(), false,
+      "managed queue window leaves Electron fullscreen");
+    if (process.platform === "darwin") {
+      await waitFor(win, "!document.querySelector('.pq-fullscreen-button').disabled");
+      await clickFullscreen();
+      await waitFor(win, "document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'true'");
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      await waitFor(win, "document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'false'");
+      assert.equal(win.isSimpleFullScreen(), false, "Escape exits the managed macOS queue window");
+    }
     console.log(`Queue board: state change→audio ${callAudioAt - callVisibleFrom}ms, refresh hint→UI ${refreshToUiMs}ms in fake server; layout, audio, slow-poll, recovery and auth checks passed. Screenshots: ${output}`);
   } finally {
     state.releaseHeld?.();
