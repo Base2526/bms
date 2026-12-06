@@ -153,6 +153,9 @@ declare global {
       /** Added with pickup queue display management; optional for older desktop shells. */
       getQueueDisplayState?(): Promise<DesktopQueueDisplayState | null>;
       getQueueWindowPresentation?(): Promise<DesktopQueueWindowPresentation | null>;
+      getQueueWindowFullscreen?(): Promise<boolean | null>;
+      setQueueWindowFullscreen?(desired: boolean): Promise<{ ok: boolean; fullscreen: boolean }>;
+      onQueueWindowFullscreenChanged?(listener: (fullscreen: boolean) => void): () => void;
       onQueueWindowPresentationChanged?(
         listener: (state: DesktopQueueWindowPresentation) => void,
       ): () => void;

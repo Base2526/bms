@@ -703,6 +703,26 @@ test('queue window presentation is read-only, frame-scoped and assigns audio to 
   assert.equal(request(managedB.webContents),null);
 });
 
+test('fullscreen authority is limited to a paired managed queue main frame',()=>{
+  const managed={isDestroyed:()=>false,webContents:{}};
+  const preview={isDestroyed:()=>false,webContents:{}};
+  const context=vm.createContext({URL,queueDisplayWindows:new Map([['20',managed]]),
+    queuePreviewWindow:preview,isPairedPosFrame:()=>true,
+    currentQueueDisplayState:()=>({audioDisplayId:'20'})});
+  vm.runInContext(`${body('queueWindowPresentationForEvent')};${body('managedQueueWindowForEvent')}`,context);
+  const request=(sender,url='https://shop.example/pos/queue-board',subframe=false)=>{
+    const frame={url};sender.mainFrame=subframe?{}:frame;
+    return context.managedQueueWindowForEvent({sender,senderFrame:frame});
+  };
+  assert.equal(request(managed.webContents),managed);
+  assert.equal(request(preview.webContents),null);
+  assert.equal(request({},'https://shop.example/pos/queue-board'),null);
+  assert.equal(request(managed.webContents,'https://shop.example/pos/app'),null);
+  assert.equal(request(managed.webContents,'https://shop.example/pos/queue-board',true),null);
+  context.isPairedPosFrame=()=>false;
+  assert.equal(request(managed.webContents),null);
+});
+
 test('assigning a customer monitor releases only that monitor from a three-screen queue',async()=>{
   const handlers=new Map(),writes=[];
   const screens=[{id:10},{id:20},{id:30},{id:40}];
