@@ -46,7 +46,8 @@ async function run() {
   ipcMain.handle("bms-pos:get-device-token", () => token);
   ipcMain.handle("bms-pos:get-storage-namespace", () => "queue-board-smoke");
   ipcMain.handle("bms-pos:get-queue-window-presentation", () => presentation);
-  const state = { entries: [], status: 200, media: null, holdNext: false, heldStarted: null, releaseHeld: null };
+  const state = { entries: [], status: 200, media: null, delayMs: 0, dropAll: false,
+    holdNext: false, heldStarted: null, releaseHeld: null };
   const promoImage = await readFile(path.resolve(web, "public/sample/starter/food_beverage/04.jpg"));
   const seen = [];
   const server = createServer(async (req, res) => {
@@ -60,6 +61,7 @@ async function run() {
       seen.push({ view: url.searchParams.get("view"), token: req.headers["x-pos-device-token"] ?? null });
       res.setHeader("Content-Type", "application/json");
       if (req.headers["x-pos-device-token"] !== TOKEN) { res.writeHead(401); res.end(JSON.stringify({ error: "device token ไม่ถูกต้อง" })); return; }
+      if (state.dropAll) { req.socket.destroy(); return; }
       if (state.status !== 200) { res.writeHead(state.status); res.end(JSON.stringify({ error: "เซิร์ฟเวอร์ขัดข้อง" })); return; }
       const payload = JSON.stringify({ entries: state.entries, media: state.media, serverTime: iso() });
       if (state.holdNext) {
@@ -67,6 +69,7 @@ async function run() {
         await new Promise((resolve) => { state.releaseHeld = resolve; state.heldStarted?.(); });
         state.releaseHeld = null;
       }
+      if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs));
       res.end(payload);
       return;
     }
@@ -74,7 +77,8 @@ async function run() {
   });
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const win = new BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: {
+  const win = new BrowserWindow({ show: false, width: 1440, height: 900,
+    frame: false, resizable: false, maximizable: false, autoHideMenuBar: true, webPreferences: {
     preload: path.resolve(here, "../src/preload.cjs"), sandbox: true, contextIsolation: true,
     nodeIntegration: false, backgroundThrottling: false } });
   const errors = [];
@@ -85,6 +89,15 @@ async function run() {
   const shot = async name => {
     await painted();
     await writeFile(path.join(output, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+  };
+  const clickFullscreen = async () => {
+    const point = await win.webContents.executeJavaScript(`(() => {
+      const rect = document.querySelector('.pq-fullscreen-button').getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    win.focus();
+    win.webContents.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...point });
+    win.webContents.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...point });
   };
   const fits = () => win.webContents.executeJavaScript(
     "({ wide: document.documentElement.scrollWidth > innerWidth, tall: document.documentElement.scrollHeight > innerHeight + 2 })");
@@ -122,11 +135,75 @@ async function run() {
     presentation = { displayId: null, audioEnabled: true, preview: false };
     await win.reload();
     await waitFor(win, "document.body.innerText.includes('AI Studio voice พร้อม') || document.body.innerText.includes('ใช้เสียงพูดภาษาไทยของเครื่อง')");
+    await waitFor(win, "!!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')");
     const font = await win.webContents.executeJavaScript("getComputedStyle(document.querySelector('main')).fontFamily");
     assert.ok(/system-ui|IBM Plex Sans Thai/.test(font), `call screen must not fall back to a serif font (got ${font})`);
+    assert.ok(await win.webContents.executeJavaScript("!!document.querySelector('.pq-fullscreen-button[aria-pressed=false]')"),
+      "the board offers an explicit fullscreen control");
+    win.showInactive();
+    await win.webContents.executeJavaScript(`(() => {
+      const board = document.querySelector('.pq-page');
+      board.__originalRequestFullscreen = board.requestFullscreen;
+      board.requestFullscreen = () => Promise.reject(new Error('window manager rejected fullscreen'));
+      board.querySelector('.pq-fullscreen-button').click();
+    })()`);
+    await waitFor(win, "document.querySelector('.pq-controls [role=alert]')?.innerText.includes('เปลี่ยนโหมดเต็มหน้าจอไม่ได้')");
+    assert.equal(win.isFullScreen(), false, "a rejected fullscreen request leaves the managed window unchanged");
+    await win.webContents.executeJavaScript(`(() => {
+      const board = document.querySelector('.pq-page');
+      board.requestFullscreen = board.__originalRequestFullscreen;
+    })()`);
+    await clickFullscreen();
+    await waitFor(win, "!!document.fullscreenElement && document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'true'");
+    assert.equal(await win.webContents.executeJavaScript("document.querySelector('.pq-controls [role=alert]') === null"), true,
+      "a successful retry clears the previous fullscreen error");
+    assert.equal(await win.webContents.executeJavaScript("document.querySelector('.pq-fullscreen-button').disabled"), true,
+      "a second click during the native fullscreen animation is blocked");
+    const enterDeadline = Date.now() + 5000;
+    while (!win.isFullScreen() && Date.now() < enterDeadline) await new Promise(done => setTimeout(done, 50));
+    assert.equal(win.isFullScreen(), true, "HTML fullscreen covers the Electron display");
+    await waitFor(win, "!document.querySelector('.pq-fullscreen-button').disabled");
+    await shot("board-fullscreen");
+    await clickFullscreen();
+    await waitFor(win, "!document.fullscreenElement && document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'false'");
+    const exitDeadline = Date.now() + 5000;
+    while (win.isFullScreen() && Date.now() < exitDeadline) await new Promise(done => setTimeout(done, 50));
+    assert.equal(win.isFullScreen(), false, "leaving HTML fullscreen restores the Electron window");
+    await waitFor(win, "!document.querySelector('.pq-fullscreen-button').disabled");
+    await clickFullscreen();
+    await waitFor(win, "!!document.fullscreenElement && !document.querySelector('.pq-fullscreen-button').disabled || !!document.querySelector('.pq-controls [role=alert]')");
+    assert.equal(await win.webContents.executeJavaScript("!!document.fullscreenElement"), true,
+      "the board can re-enter fullscreen after the exit animation");
+    win.focus();
+    win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+    await waitFor(win, "!document.fullscreenElement && document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'false'");
+    const escapeDeadline = Date.now() + 5000;
+    while (win.isFullScreen() && Date.now() < escapeDeadline) await new Promise(done => setTimeout(done, 50));
+    assert.equal(win.isFullScreen(), false, "Escape restores the managed queue window");
+    await waitFor(win, "!document.querySelector('.pq-fullscreen-button').disabled");
+    await new Promise(done => setTimeout(done, 3000));
+    await clickFullscreen();
+    await waitFor(win, "!!document.fullscreenElement && !document.querySelector('.pq-fullscreen-button').disabled || !!document.querySelector('.pq-controls [role=alert]')");
+    assert.equal(await win.webContents.executeJavaScript("!!document.fullscreenElement"), true,
+      "the board can re-enter fullscreen after Escape");
+    await win.reload();
+    await waitFor(win, "!document.fullscreenElement && document.querySelector('.pq-fullscreen-button')?.getAttribute('aria-pressed') === 'false'");
+    const reloadDeadline = Date.now() + 5000;
+    while (win.isFullScreen() && Date.now() < reloadDeadline) await new Promise(done => setTimeout(done, 50));
+    assert.equal(win.isFullScreen(), false, "reload restores windowed mode and the button label");
+    await waitFor(win, "!!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')");
+    assert.ok(await win.webContents.executeJavaScript("!!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')"),
+      "fullscreen transitions must not release the queue window's audio ownership");
+    win.hide();
+    // The real managed queue window is fixed; allow resizing only for viewport snapshots below.
+    win.setResizable(true);
     for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800], [1024, 768], [800, 600], [768, 1024]]) {
       win.setContentSize(width, height);
       await new Promise(done => setTimeout(done, 150));
+      const viewport = await win.webContents.executeJavaScript("[window.innerWidth, window.innerHeight]");
+      assert.equal(viewport[0], width, `${width}x${height}: Electron must restore windowed width after fullscreen`);
+      assert.ok(viewport[1] > 0 && viewport[1] <= height, `${width}x${height}: Electron must restore windowed height after fullscreen`);
       const size = await fits();
       assert.equal(size.wide, false, `${width}x${height}: horizontal overflow`);
       if (width >= 1024) assert.equal(size.tall, false, `${width}x${height}: vertical overflow`);
@@ -135,9 +212,20 @@ async function run() {
 
     // 3. A number is called: it is spotlighted on the next poll, newest first in the ready column.
     win.setContentSize(1440, 900);
+    await win.webContents.executeJavaScript(`(() => {
+      window.__queueSpeeches = [];
+      window.speechSynthesis.speak = utterance => {
+        window.__queueSpeeches.push({ text: utterance.text, at: Date.now() });
+      };
+    })()`);
+    const callVisibleFrom = Date.now();
     state.entries = [entry("043", "PREPARING"), entry("044", "PREPARING"),
       entry("041", "READY", 0), entry("039", "READY", 60_000), entry("040", "READY", 30_000)];
     await waitFor(win, "document.body.innerText.includes('เชิญรับที่เคาน์เตอร์')", 8000);
+    await waitFor(win, "window.__queueSpeeches.length === 1", 8000);
+    const callAudioAt = await win.webContents.executeJavaScript("window.__queueSpeeches[0].at");
+    assert.ok(callAudioAt >= callVisibleFrom && callAudioAt - callVisibleFrom < 4000,
+      "fresh call starts one announcement within the normal polling window");
     const spotlight = await win.webContents.executeJavaScript(
       "document.querySelector('[role=status]')?.innerText ?? ''");
     assert.ok(spotlight.includes("041"), "the called number is the one spotlighted");
@@ -146,6 +234,9 @@ async function run() {
     const readyOrder = await win.webContents.executeJavaScript(
       "document.querySelector('.pq-ready .pq-numbers').innerText.split(/\\s+/).filter(t => /^\\d{3}$/.test(t))");
     assert.deepEqual(readyOrder, ["041", "040", "039"], "ready column lists the latest call first");
+    await new Promise(done => setTimeout(done, 3300));
+    assert.equal(await win.webContents.executeJavaScript("window.__queueSpeeches.length"), 1,
+      "the next poll must not announce the same call again");
 
     // 4. Busy lunch after a reconnect: numbers called minutes ago appear in the ready column but
     //    are not re-announced, and a fresh call plus a full board still fits the screen.
@@ -281,9 +372,11 @@ async function run() {
     win.webContents.send("bms-pos:queue-window-presentation-changed",
       { displayId: "30", audioEnabled: true, preview: false });
     await waitFor(win, "!document.body.innerText.includes('เสียงประกาศออกที่จอคิวอีกจอ') && (document.body.innerText.includes('voice พร้อม') || document.body.innerText.includes('ใช้เสียงพูดภาษาไทยของเครื่อง'))");
+    await waitFor(win, "!!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')");
     win.webContents.send("bms-pos:queue-window-presentation-changed",
       { displayId: "30", audioEnabled: false, preview: false });
     await waitFor(win, "document.body.innerText.includes('เสียงประกาศออกที่จอคิวอีกจอ')");
+    await waitFor(win, "!localStorage.getItem('bms.pos.queueBoardAudioPresence.queue-board-smoke')");
 
     state.entries = [entry("041", "READY", 60_000)];
     await waitFor(win, "document.body.innerText.includes('041')", 9000);
@@ -299,6 +392,37 @@ async function run() {
     assert.equal(await win.webContents.executeJavaScript("document.body.innerText.includes('099')"), true,
       "a delayed older poll must not replace the latest queue state");
 
+    // A real network failure shows the offline banner. A later slow success must clear it even
+    // when the next 3-second poll has started; the old guard discarded every 4-second response.
+    state.dropAll = true;
+    await win.webContents.executeJavaScript(`(() => {
+      const channel = new BroadcastChannel('bms-pos-pickup-queue-refresh');
+      channel.postMessage('refresh');
+      channel.close();
+    })()`);
+    await waitFor(win, "document.body.innerText.includes('กำลังเชื่อมต่อใหม่…')", 4000);
+    state.dropAll = false;
+    state.entries = [entry("100", "READY", 0)];
+    state.delayMs = 4000;
+    await win.webContents.executeJavaScript(`(() => {
+      const channel = new BroadcastChannel('bms-pos-pickup-queue-refresh');
+      channel.postMessage('refresh');
+      channel.close();
+    })()`);
+    await waitFor(win, "document.body.innerText.includes('100') && !document.body.innerText.includes('กำลังเชื่อมต่อใหม่…')", 6500);
+    assert.ok(!(await text()).includes("กำลังเชื่อมต่อใหม่…"),
+      "a slow successful response must not be reported as offline");
+    state.delayMs = 0;
+    state.entries = [entry("102", "READY", 0)];
+    const refreshSentAt = Date.now();
+    await win.webContents.executeJavaScript(`(() => {
+      const channel = new BroadcastChannel('bms-pos-pickup-queue-refresh');
+      channel.postMessage('refresh');
+      channel.close();
+    })()`);
+    await waitFor(win, "document.body.innerText.includes('102')", 2500);
+    const refreshToUiMs = Date.now() - refreshSentAt;
+
     // 10. A stale/revoked credential never leaks the API error. It stops polling and points the
     //    operator back to the managed display control, which will reopen with the current token.
     token = "STALE-device-token";
@@ -309,7 +433,7 @@ async function run() {
     assert.ok(!body.includes("device token ไม่ถูกต้อง"), "raw credential errors are not operator guidance");
     await shot("token-rejected-1440x900");
     assert.deepEqual(errors, []);
-    console.log(`Queue board: 6 layouts with media, image rotation/default, phone viewport, sound, calls, paging, recovery, expiry and rejected-token guidance passed. Screenshots: ${output}`);
+    console.log(`Queue board: state change→audio ${callAudioAt - callVisibleFrom}ms, refresh hint→UI ${refreshToUiMs}ms in fake server; layout, audio, slow-poll, recovery and auth checks passed. Screenshots: ${output}`);
   } finally {
     state.releaseHeld?.();
     win.destroy();

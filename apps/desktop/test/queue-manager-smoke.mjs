@@ -47,6 +47,8 @@ async function run() {
     status: "READY", readySource: "KITCHEN", createdAt: iso(120), readyAt: iso(110), calledAt: iso(110), closedAt: null };
   const posts = [];
   let getStatus = 200;
+  let getDelayMs = 0;
+  let lastPostAnsweredAt = 0;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     if (url.pathname === "/") { res.setHeader("Content-Type", "text/html"); res.end(html); return; }
@@ -65,6 +67,7 @@ async function run() {
       const queueNo = url.searchParams.get("queueNo");
       const rows = queueNo ? [olderEntry, olderReady, ...entries].filter(e => e.queueNo === Number(queueNo))
         : day ? entries : entries.filter(e => e.status === "PREPARING" || e.status === "READY");
+      if (getDelayMs) await new Promise(done => setTimeout(done, getDelayMs));
       res.end(JSON.stringify({
         entries: rows,
         settings: { voiceMode: "AI_STUDIO", voiceLanguage: "th", voiceRepeat: 1, voiceVolume: 80 },
@@ -82,6 +85,7 @@ async function run() {
     if (body.action === "collect") Object.assign(entry, { status: "COLLECTED", closedAt: iso(0) });
     if (body.action === "cancel") Object.assign(entry, { status: "CANCELLED", closedAt: iso(0) });
     if (body.action === "unready") Object.assign(entry, { status: "PREPARING", readySource: null, readyAt: null, calledAt: null });
+    lastPostAnsweredAt = Date.now();
     res.end(JSON.stringify({ entry }));
   });
   await new Promise(done => server.listen(0, "127.0.0.1", done));
@@ -177,9 +181,12 @@ async function run() {
     for (const key of ["4", "2"]) await click(key);
     await waitFor(win, "document.querySelector('[data-pickup-queue-manager]').innerText.includes('คิว 042 · กำลังเตรียม')");
     await shot("manager-keypad-1366");
+    // A slow follow-up GET must not hold the call button or its confirmed READY state.
+    getDelayMs = 4000;
+    const clickedAt = Date.now();
     await click("เรียกคิว");
     try {
-      await waitFor(win, "document.querySelector('[data-pickup-queue-manager]').innerText.includes('เรียกคิว 042 แล้ว')");
+      await waitFor(win, "document.querySelector('[data-pickup-queue-manager]').innerText.includes('เรียกคิว 042 แล้ว') && document.querySelector('[data-pickup-row=\"042\"]')?.innerText.includes('พร้อมรับ')", 1200);
     } catch (error) {
       console.error("Queue call diagnostic", {
         posts,
@@ -188,13 +195,26 @@ async function run() {
       });
       throw error;
     }
+    const visibleAt = Date.now();
+    const clickToUiMs = visibleAt - clickedAt;
+    const postToUiMs = visibleAt - lastPostAnsweredAt;
+    assert.ok(lastPostAnsweredAt >= clickedAt && postToUiMs < 1000,
+      `confirmed status must render promptly after POST despite a 4-second GET (POST to UI ${postToUiMs}ms)`);
+    getDelayMs = 0;
     assert.deepEqual(posts.at(-1), { action: "call", entryId: "e42", cashierUserId: "FAKE-cashier", cashierPin: "0000" });
+    assert.equal(posts.length, 1, "one click sends one queue mutation");
     await waitFor(win, "window.__queueSpeeches.length === 1");
     assert.deepEqual(await js_("window.__queueSpeeches[0]"), {
       text: "ขอเชิญคิวหมายเลข ศูนย์ สี่ สอง กรุณารับที่เคาน์เตอร์ค่ะ",
       lang: "th-TH",
     });
     assert.equal(await js_("window.__queueChimes"), 0, "spoken fallback must not also play the failure chime");
+    await clickInRow("042", "เรียกซ้ำ");
+    await waitFor(win, "window.__queueSpeeches.length === 2");
+    assert.equal(posts.length, 2, "one recall sends one additional mutation");
+    await new Promise(done => setTimeout(done, 1100));
+    assert.equal(await js_("window.__queueSpeeches.length"), 2,
+      "the manager refresh must not repeat the recall announcement");
 
     // 3. An unknown number is refused without a request.
     const before = posts.length;
@@ -310,7 +330,7 @@ async function run() {
     await click("ปิด");
 
     assert.deepEqual(errors, []);
-    console.log(`Queue manager: strip entry, keypad lookup/call, unknown-number guard, confirmed cancel, ready actions, closed history, tablet fit, retry and stale-feed guard passed. Screenshots: ${output}`);
+    console.log(`Queue manager: call click→UI ${clickToUiMs}ms, POST→UI ${postToUiMs}ms with 4s follow-up GET; keypad, recall, cancel, tablet, retry and stale-feed checks passed. Screenshots: ${output}`);
   } finally {
     win.destroy();
     await new Promise(done => server.close(done));

@@ -34,6 +34,8 @@ import {
   playPickupQueueChime,
   preloadPickupQueueVoice,
 } from "@/lib/pos/pickupQueueVoice";
+import { onQueueBoardRefresh } from "@/lib/pos/queueBoardRefresh";
+import { markQueueBoardAudioPresent, clearQueueBoardAudioPresent } from "@/lib/pos/queueBoardAudioPresence";
 
 type BoardEntry = {
   label: string;
@@ -98,10 +100,18 @@ const QUEUE_BOARD_CSS = `
   .pq-title { font-size: clamp(24px, 2.25vw, 38px); line-height: 1.12; font-weight: 750; letter-spacing: -.02em; }
   .pq-branch { margin-top: 3px; font-size: clamp(14px, 1.2vw, 19px); color: #9fb0c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pq-controls { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; color: #b7c3d4; font-size: 14px; }
-  .pq-sound-button {
+  .pq-page .pq-sound-button {
     min-height: 44px; padding: 8px 14px; border-radius: 12px; border: 1px solid #42526a;
     background: #15243a; color: #f8fafc; cursor: pointer; font: inherit; font-weight: 650;
   }
+  .pq-page .pq-fullscreen-button {
+    min-height: 44px; padding: 8px 12px; border-radius: 12px; border: 1px solid #42526a;
+    background: #15243a; color: #f8fafc; cursor: pointer; font: inherit; font-weight: 650;
+  }
+  .pq-page .pq-fullscreen-button:hover:not(:disabled),
+  .pq-page .pq-sound-button:hover:not(:disabled) { background: #1b3551; border-color: #6b849f; }
+  .pq-page .pq-fullscreen-button:focus-visible { outline: 2px solid #9ff3c8; outline-offset: 2px; }
+  .pq-page .pq-fullscreen-button:disabled { opacity: .65; cursor: wait; }
   .pq-sound-state { padding: 8px 12px; border-radius: 999px; background: #153b30; color: #9ff3c8; }
   .pq-sound-off { padding: 8px 12px; border-radius: 999px; background: #2b3545; color: #cbd5e1; }
   .pq-warning { color: #fcd34d; }
@@ -262,6 +272,11 @@ export default function PickupQueueBoardPage() {
   const [audioStyle, setAudioStyle] = useState<QueueBoardAudioStyle>("AI_STUDIO");
   const [pageTick, setPageTick] = useState(0);
   const [voiceStatus, setVoiceStatus] = useState<"AI_STUDIO" | "SYSTEM" | "CHIME" | null>(null);
+  const [boardReady, setBoardReady] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenBusy, setFullscreenBusy] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState(false);
+  const fullscreenBusyRef = useRef(false);
   const audioRef = useRef<AudioContext | null>(null);
   const audioSessionRef = useRef(0);
   const settingsRef = useRef<BoardSettings | null>(null);
@@ -269,10 +284,62 @@ export default function PickupQueueBoardPage() {
   // does not replay every number that was called earlier.
   const announcedRef = useRef<Map<string, string> | null>(null);
   const loadSequence = useRef(0);
+  const appliedSequence = useRef(0);
 
   useEffect(() => {
     void readPosDeviceToken().then((value) => setToken(value || ""));
   }, []);
+
+  useEffect(() => {
+    const update = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      setFullscreenError(false);
+    };
+    document.addEventListener("fullscreenchange", update);
+    update();
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    if (fullscreenBusyRef.current) return;
+    fullscreenBusyRef.current = true;
+    setFullscreenBusy(true);
+    setFullscreenError(false);
+    try {
+      const entering = !document.fullscreenElement;
+      const board = document.querySelector<HTMLElement>(".pq-page");
+      if (entering && !board) throw new Error("Queue board unavailable");
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (error?: unknown) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          document.removeEventListener("fullscreenchange", onChange);
+          if (error) reject(error);
+          else resolve();
+        };
+        const onChange = () => {
+          if (Boolean(document.fullscreenElement) === entering) finish();
+        };
+        const timer = window.setTimeout(() => finish(new Error("Fullscreen transition timed out")), 5000);
+        document.addEventListener("fullscreenchange", onChange);
+        try {
+          const change = entering ? board!.requestFullscreen() : document.exitFullscreen();
+          void change.then(() => finish(), (error) => finish(error));
+        } catch (error) {
+          finish(error);
+        }
+      });
+      // macOS can finish its native window animation after the DOM reports fullscreen.
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    } catch {
+      setFullscreenError(true);
+    } finally {
+      fullscreenBusyRef.current = false;
+      setFullscreenBusy(false);
+    }
+  };
 
   useEffect(() => {
     const bridge = window.bmsDesktop;
@@ -378,6 +445,26 @@ export default function PickupQueueBoardPage() {
     setVoiceStatus(null);
   }, [effectiveSoundEnabled, startSound]);
 
+  useEffect(() => {
+    if (!token || !boardReady || !effectiveSoundEnabled || !soundOn || offline || error) return;
+    let active = true;
+    let timer: number | null = null;
+    let namespace = "";
+    let ownMark: string | null = null;
+    void posDeviceStorageNamespace(token).then((value) => {
+      if (!active) return;
+      namespace = value;
+      const mark = () => { ownMark = markQueueBoardAudioPresent(namespace); };
+      mark();
+      timer = window.setInterval(mark, 1000);
+    });
+    return () => {
+      active = false;
+      if (timer !== null) window.clearInterval(timer);
+      clearQueueBoardAudioPresent(namespace, ownMark);
+    };
+  }, [token, boardReady, effectiveSoundEnabled, soundOn, offline, error]);
+
   const load = useCallback(async () => {
     if (!token) return;
     const sequence = ++loadSequence.current;
@@ -387,7 +474,9 @@ export default function PickupQueueBoardPage() {
         cache: "no-store",
       });
       const data = await res.json().catch(() => null);
-      if (sequence !== loadSequence.current) return;
+      // A slow poll is still useful until a newer response has actually been applied.
+      if (sequence <= appliedSequence.current) return;
+      appliedSequence.current = sequence;
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
           // Keep the stored credential untouched because the cashier window may still need it.
@@ -400,6 +489,7 @@ export default function PickupQueueBoardPage() {
           setSpotlight(null);
           setError(null);
           setOffline(false);
+          setBoardReady(false);
           loadSequence.current += 1;
           setToken("");
           return;
@@ -433,12 +523,13 @@ export default function PickupQueueBoardPage() {
         }
       }
       announcedRef.current = seen;
+      setBoardReady(true);
       if (fresh.length > 0) {
         const latest = fresh.sort((a, b) => String(b.calledAt).localeCompare(String(a.calledAt)))[0];
         setSpotlight({ label: latest.label, until: Date.now() + Math.max(5, nextSettings?.spotlightSeconds ?? 12) * 1000 });
         const context = audioRef.current;
         const voiceSettings = applyQueueBoardAudioStyle(nextSettings, audioStyle);
-        if (effectiveSoundEnabled && context && (voiceSettings.voiceMode ?? "AI_STUDIO") !== "OFF") {
+        if (effectiveSoundEnabled && soundOn && context && (voiceSettings.voiceMode ?? "AI_STUDIO") !== "OFF") {
           const session = audioSessionRef.current;
           void playPickupQueueAnnouncement(context, latest.label, voiceSettings).then((result) => {
             if (session === audioSessionRef.current) {
@@ -448,15 +539,19 @@ export default function PickupQueueBoardPage() {
         }
       }
     } catch {
-      if (sequence === loadSequence.current) setOffline(true);
+      if (sequence > appliedSequence.current) {
+        appliedSequence.current = sequence;
+        setOffline(true);
+      }
     }
-  }, [audioStyle, effectiveSoundEnabled, token]);
+  }, [audioStyle, effectiveSoundEnabled, soundOn, token]);
 
   useEffect(() => {
     if (!token) return;
     void load();
     const timer = window.setInterval(() => void load(), POLL_MS);
-    return () => { window.clearInterval(timer); loadSequence.current += 1; };
+    const stopRefresh = onQueueBoardRefresh(() => void load());
+    return () => { window.clearInterval(timer); stopRefresh(); appliedSequence.current = ++loadSequence.current; };
   }, [token, load]);
 
   useEffect(() => {
@@ -576,6 +671,14 @@ export default function PickupQueueBoardPage() {
           </div>
         </div>
         <div className="pq-controls">
+          <button type="button" className="pq-fullscreen-button" aria-pressed={isFullscreen}
+            disabled={fullscreenBusy}
+            onClick={() => void toggleFullscreen()}>
+            {isFullscreen ? posText("ออกจากเต็มหน้าจอ") : posText("เต็มหน้าจอ")}
+          </button>
+          {fullscreenError && <span className="pq-error" role="alert">
+            {posText("เปลี่ยนโหมดเต็มหน้าจอไม่ได้ กรุณาลองอีกครั้ง")}
+          </span>}
           {offline && <span className="pq-warning">{posText("กำลังเชื่อมต่อใหม่…")}</span>}
           {error && <span className="pq-error">{error}</span>}
           {soundEnabled === false && <span className="pq-sound-off">{posText("🔇 ปิดเสียงจากการตั้งค่าเครื่อง")}</span>}

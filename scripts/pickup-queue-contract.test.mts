@@ -175,6 +175,15 @@ test("desktop opens the call screen inside the app but never as a cashier frame"
   assert.match(DESKTOP_MAIN, /pathname !== "\/pos\/queue-board"/);
 });
 
+test("customer queue board excludes operator overlays and keeps its own fullscreen control", () => {
+  const guide = code(read("apps/web/components/work-assistant/PosGuideAssistant.tsx"));
+  const realtime = code(read("apps/web/components/realtime/RealtimeProvider.tsx"));
+  assert.match(guide, /pathname === "\/pos\/queue-board"\) return null/);
+  assert.match(realtime, /pathname === "\/pos\/queue-board"\) return null/);
+  assert.match(BOARD_PAGE, /requestFullscreen\(\)/);
+  assert.match(BOARD_PAGE, /document\.exitFullscreen\(\)/);
+});
+
 test("issuing is idempotent per order and scoped to this device and branch", () => {
   const issue = sliceFrom(SERVICE, "export async function issuePickupQueueNumber", 5000);
   assert.match(issue, /o\.pos_device_id = \$3/);
@@ -437,7 +446,7 @@ test("AI Studio is release-time only; the call screen has a same-origin voice pa
   assert.match(VOICE_GENERATOR, /language: "th-TH"/);
   assert.match(QUEUE_VOICE, /\/audio\/pickup-queue\/\$\{language\}/);
   assert.doesNotMatch(QUEUE_VOICE, /googleapis|GEMINI_API_KEY|gemini-/);
-  assert.match(QUEUE_VOICE, /fetch\(url, \{ cache: "force-cache" \}\)/);
+  assert.match(QUEUE_VOICE, /fetch\(url, \{ cache: "force-cache", signal: controller\.signal \}\)/);
   assert.match(QUEUE_VOICE, /export async function hasPickupQueueVoicePack/);
   assert.match(QUEUE_VOICE, /pickupQueueVoiceManifestUrl\(language, profile\)/);
   assert.match(QUEUE_BOARD_PREFERENCES, /ยังไม่ได้ติดตั้ง voice-pack AI Studio เสียงนี้/);
