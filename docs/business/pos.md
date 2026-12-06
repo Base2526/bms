@@ -2360,12 +2360,20 @@ waiting for an **order**.
 - **Voiding a bill takes its number off the screen** in the void transaction.
 - The customer-facing queue board omits the operator guide assistant and the floating WebSocket
   fallback indicator. It reports its own queue API connectivity in the header; a disconnected
-  realtime socket alone does not mean the polled queue is offline. The header has a **เต็มหน้าจอ**
-  button that enters browser fullscreen on the selected display; **ออกจากเต็มหน้าจอ** or Escape
-  restores the normal window. A rejected fullscreen request shows a retry message, and the control
-  ignores repeated taps while macOS finishes its window transition. After an external screen
-  disconnects and reconnects, the Desktop shell reopens the saved screen in windowed mode; the
-  operator taps **เต็มหน้าจอ** again. This adds no IPC or POS permission to the board.
+  realtime socket alone does not mean the polled queue is offline. The header has a 44 px icon
+  control with bilingual expand/exit labels. A managed Desktop queue window uses a window-identity
+  and paired-origin checked Electron fullscreen command (simple fullscreen on macOS, where the
+  fixed managed window did not enter Spaces fullscreen);
+  preview and older shells use browser fullscreen. The icon or Escape exits fullscreen. A rejected
+  request shows a short retry message; repeated taps during a transition are ignored. Reload keeps
+  the native managed window's fullscreen state. After an external screen disconnects and reconnects,
+  the Desktop shell reopens the saved screen in windowed mode; the operator taps the expand icon
+  again. The fullscreen bridge has no POS action, device token or display configuration authority.
+- The board header shows a compact, read-only audio status icon. Tapping its information disclosure
+  shows the full source or mute reason. Green indicates ready, amber a system-voice/chime fallback or
+  preparation, and gray a mute or another audio owner. The separate speaker button appears only when
+  the device
+  needs a user gesture to enable audio. Opening audio details does not change sound or audio ownership.
 - **The call screen** is `/pos/queue-board`. A current Desktop shell configures it together with the
   customer display under POS Settings → External displays. The Desktop shell can open **one queue
   window per selected external monitor**. Auto mode offers the count of free external monitors and
