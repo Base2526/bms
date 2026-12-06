@@ -23,6 +23,7 @@ import {
   type PickupQueueVoiceSettings,
 } from "@/lib/pos/pickupQueueVoice";
 import { shouldPlayCashierQueueAnnouncement } from "@/lib/pos/cashierQueueAudio";
+import { notifyQueueBoardRefresh } from "@/lib/pos/queueBoardRefresh";
 
 type DayRow = PickupQueueRow & { orderId: string; queueNo: number; closedAt: string | null };
 type Filter = "OPEN" | "PREPARING" | "READY" | "CLOSED";
@@ -74,7 +75,7 @@ export async function postPickupQueue(token: string, body: Record<string, unknow
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error ?? posText("ทำรายการไม่สำเร็จ (HTTP {v0})", { v0: res.status }));
-  return data as { entry?: { id: string; label: string; status: string } };
+  return data as { entry?: DayRow };
 }
 
 async function fetchPickupQueueNumber(token: string, queueNo: number, posText: PosTranslator): Promise<DayRow | null> {
@@ -129,7 +130,7 @@ export function PickupQueueManager({ token, cashierUserId, cashierPin, onClose, 
       setRows(Array.isArray(data?.entries) ? data.entries : []);
       if (data?.settings && typeof data.settings === "object") setVoiceSettings(data.settings);
       setFeedStatus("LIVE");
-      setNotice(null);
+      setNotice((previous) => previous?.ok ? previous : null);
       return true;
     } catch {
       if (sequence === loadSequence.current) {
@@ -192,29 +193,26 @@ export function PickupQueueManager({ token, cashierUserId, cashierPin, onClose, 
       : null;
     actionLock.current = true;
     setBusy(row.id);
-    let completed = false;
     try {
-      await postPickupQueue(token, { action, entryId: row.id, cashierUserId, cashierPin }, posText);
-      completed = true;
+      const result = await postPickupQueue(token, { action, entryId: row.id, cashierUserId, cashierPin }, posText);
+      if (result.entry?.id === row.id) {
+        setRows((previous) => previous.map((item) => item.id === row.id ? result.entry! : item));
+      }
+      notifyQueueBoardRefresh();
       if (action === "call") {
-        if (await shouldPlayCashierQueueAnnouncement(token)) {
-          void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
-        }
+        void shouldPlayCashierQueueAnnouncement(token).then((playHere) => {
+          if (playHere) void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        });
       }
       setNotice({ ok: true, text: posText("{v0} {v1} แล้ว", { v0: ACTION_DONE(posText)[action], v1: row.label }) });
       setConfirmCancel(null);
       if (action === "call" || action === "collect") setTyped("");
       onChanged?.();
+      void load();
     } catch (error) {
       setNotice({ ok: false, text: error instanceof Error ? error.message : posText("ทำรายการไม่สำเร็จ") });
     } finally {
       setBusy(null);
-    }
-    if (completed) {
-      const refreshed = await load();
-      setNotice({ ok: true, text: refreshed
-        ? posText("{v0} {v1} แล้ว", { v0: ACTION_DONE(posText)[action], v1: row.label })
-        : posText("{v0} {v1} แล้ว · แต่โหลดสถานะล่าสุดไม่สำเร็จ", { v0: ACTION_DONE(posText)[action], v1: row.label }) });
     }
     actionLock.current = false;
   };

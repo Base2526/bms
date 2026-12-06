@@ -27,6 +27,7 @@
     "test:customer-display": "electron test/customer-display-smoke.mjs",
     "test:managed-displays": "electron test/managed-display-smoke.mjs",
     "test:queue-board": "electron test/queue-board-smoke.mjs",
+    "test:queue-board-route": "electron test/queue-board-route-smoke.mjs",
     "test:queue-manager": "electron test/queue-manager-smoke.mjs",
     "test:smoke": "electron test/smoke-main.mjs",
     "test:keystore-smoke": "electron test/keystore-smoke.mjs",
