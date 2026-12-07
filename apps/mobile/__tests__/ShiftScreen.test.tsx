@@ -7,8 +7,10 @@ import { ThemeProvider } from '../src/theme/ThemeProvider';
 import { Button } from '../src/components/Button';
 
 const mockMovement = jest.fn(),
-  mockOpen = jest.fn();
+  mockOpen = jest.fn(),
+  mockRefreshKiosk = jest.fn();
 let mockIsOpen = true;
+let mockMode = 'general';
 jest.mock('@apollo/client', () => ({ useQuery: () => ({ data: undefined }) }));
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({}) }));
 jest.mock('../src/navigation/RootNavigationActions', () => ({
@@ -20,7 +22,12 @@ jest.mock('../src/state/SessionContext', () => ({
   }),
 }));
 jest.mock('../src/state/StoreModeContext', () => ({
-  useStoreMode: () => ({ mode: 'general' }),
+  useStoreMode: () => ({ mode: mockMode }),
+}));
+jest.mock('../src/state/RestaurantOperationsContext', () => ({
+  useRestaurantOperations: () => ({
+    refreshKiosk: mockRefreshKiosk,
+  }),
 }));
 jest.mock('../src/state/ShiftContext', () => ({
   useShift: () => ({
@@ -47,6 +54,8 @@ const button = (label: string) =>
 beforeEach(async () => {
   jest.clearAllMocks();
   mockIsOpen = true;
+  mockMode = 'general';
+  mockRefreshKiosk.mockResolvedValue(null);
   await act(async () => {
     tree = Renderer.create(
       <SafeAreaProvider
@@ -78,6 +87,34 @@ beforeEach(async () => {
       .find(n => n.props.accessibilityLabel === 'เหตุผล')!
       .props.onChangeText('Change');
   });
+});
+
+test('shift close shows the authoritative kiosk handoff and keeps failed reads unknown', async () => {
+  await act(async () => tree.root.findAllByType(Modal)[0].props.onRequestClose());
+  mockMode = 'restaurant';
+  mockRefreshKiosk.mockResolvedValueOnce({ pendingCount: 4, openShiftCount: 1 });
+  await act(async () =>
+    tree.root.findAll(n => ['ภาพรวม', 'ภาพรวมกะ'].includes(n.props.label))[0].props.onPress(),
+  );
+  await act(async () => button('ปิดกะและนับเงินในลิ้นชัก').props.onPress());
+  expect(mockRefreshKiosk).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(tree.toJSON())).toContain('4 รายการ');
+  expect(JSON.stringify(tree.toJSON())).toContain('กะสุดท้าย');
+
+  await act(async () =>
+    tree.root.findAllByType(Modal).find(modal => modal.props.visible)!.props.onRequestClose(),
+  );
+  mockRefreshKiosk.mockRejectedValueOnce(new Error('connection failed'));
+  await act(async () => button('ปิดกะและนับเงินในลิ้นชัก').props.onPress());
+  expect(JSON.stringify(tree.toJSON())).toContain('ตรวจจำนวนคำขอ');
+  expect(JSON.stringify(tree.toJSON())).not.toContain('4 รายการ');
+
+  await act(async () =>
+    tree.root.findAllByType(Modal).find(modal => modal.props.visible)!.props.onRequestClose(),
+  );
+  await act(async () => button('ปิดกะและนับเงินในลิ้นชัก').props.onPress());
+  expect(JSON.stringify(tree.toJSON())).toContain('ตรวจจำนวนคำขอ');
+  expect(JSON.stringify(tree.toJSON())).not.toContain('0 รายการ');
 });
 
 test('opening float requires a typed value and preserves explicit zero', async () => {

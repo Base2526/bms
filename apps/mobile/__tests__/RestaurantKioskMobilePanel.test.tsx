@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, TextInput } from 'react-native';
 import Renderer, { act } from 'react-test-renderer';
 import { Button } from '../src/components/Button';
 import { RestaurantKioskMobilePanel } from '../src/screens/operations/RestaurantKioskMobilePanel';
@@ -118,4 +118,25 @@ test('poll failure shows stale-data warning instead of an empty inbox claim', as
   const warning = tree.root.findAll(node => node.props.accessibilityRole === 'alert');
   expect(JSON.stringify(warning[0].props.children)).toContain('ข้อมูลที่เห็นอาจเก่า');
   expect(JSON.stringify(tree.toJSON())).not.toContain('ไม่มีคำขอจากจอ');
+});
+
+test('a rejection reason typed for one request is never sent for another', async () => {
+  const otherId = 'eeeeeeee-0000-4000-8000-000000000005';
+  mockReject.mockResolvedValue({ data: { bmsPosRestaurantKioskReject: { status: 'REJECTED' } } });
+  await act(async () => tree.update(<ThemeProvider><RestaurantKioskMobilePanel
+    submissions={[submission, { ...submission, id: otherId, serviceMode: 'TAKEAWAY' }] as any} floor={floor as any}
+    credentials={{ cashierUserId: 'cashier', pin: '1234' }}
+    refresh={refresh} openCheck={openCheck}
+  /></ThemeProvider>));
+  const reasonInputs = tree.root.findAllByType(TextInput).filter(node => node.props.accessibilityLabel === 'เหตุผลที่ปฏิเสธ');
+  expect(reasonInputs).toHaveLength(2);
+  await act(async () => reasonInputs[0].props.onChangeText('ลูกค้ายกเลิก'));
+  const rejectButtons = tree.root.findAllByType(Button).filter(node => node.props.label === 'ปฏิเสธ');
+  await act(async () => rejectButtons[1].props.onPress());
+  expect(mockReject).not.toHaveBeenCalled();
+  await act(async () => rejectButtons[0].props.onPress());
+  expect(mockReject).toHaveBeenCalledTimes(1);
+  expect(mockReject).toHaveBeenCalledWith({ variables: { input: expect.objectContaining({
+    submissionId: dineId, reason: 'ลูกค้ายกเลิก',
+  }) } });
 });

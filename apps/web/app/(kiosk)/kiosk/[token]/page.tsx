@@ -4,27 +4,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { unmetModifierGroups } from "@/lib/pos/modifierSelection";
 import { canShowKioskAttract } from "@/lib/kioskAttract";
+import { parseRestaurantKioskMenu, parseRestaurantKioskDetail, parseRestaurantKioskSubmission,
+  restaurantKioskSubmitFailure,
+  restaurantKioskMayApplyStatus, readKioskGuestJson, type RestaurantKioskMenuItem as MenuItem,
+  type RestaurantKioskModifier as Modifier, type RestaurantKioskDetail as Detail,
+  type RestaurantKioskSubmission as Submission,
+} from "@/lib/bms/restaurantKioskClient";
 import styles from "./kiosk.module.css";
 
 type Mode = "DINE_IN" | "TAKEAWAY";
-type MenuItem = { sku: string; name: string; category: string | null; price: number; imageUrl: string | null;
-  sellable: boolean; availability: "AVAILABLE" | "SOLD_OUT_TODAY" | "OUT_OF_STOCK";
-  availableSizes: Array<{ size: string; available: boolean }> };
-type Modifier = { code: string; name: string; priceDelta: number; groupCode: string; groupName: string;
-  selectionType: "SINGLE" | "MULTIPLE"; minSelect: number; maxSelect: number | null; defaultSelected: boolean };
-type Detail = { sku: string; productName: string; size: string | null; packCode: string | null;
-  unitName: string; packPrice: number; modifiers: Modifier[] };
 type CartLine = Detail & { id: string; qty: number; modifierCodes: string[]; kitchenNote: string };
 const MAX_QTY = 99;
 function lineEstimate(line: CartLine) {
   return (line.packPrice + line.modifiers.filter((item) => line.modifierCodes.includes(item.code))
     .reduce((sum, item) => sum + item.priceDelta, 0)) * line.qty;
 }
-type Submission = { submissionId: string; status: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
-  rejectionReason?: string | null; payment?: { state: "NOT_AVAILABLE" | "COUNTER_ONLY" | "READY" | "PAID" | "UNAVAILABLE";
-    amountDue?: number; methods?: string[]; pickupNumber?: string | null;
-    pickupStatus?: "PREPARING" | "READY" | "COLLECTED" | "CANCELLED" | null;
-    lines?: Array<{ name: string; quantity: number; amount: number }> } };
 type AttractImage = { id: string; url: string };
 const THAI_KEYS = [
   ["ๅ", "/", "-", "ภ", "ถ", "ุ", "ึ", "ค", "ต", "จ", "ข", "ช"],
@@ -60,14 +54,21 @@ function MenuImage({ src, className }: { src: string | null; className: string }
 async function api<T>(token: string, init?: RequestInit, submissionId?: string): Promise<T> {
   const suffix = submissionId ? `?submissionId=${encodeURIComponent(submissionId)}` : "";
   const response = await fetch(`/api/bms/restaurant-kiosk/${encodeURIComponent(token)}${suffix}`, {
-    ...init, cache: "no-store",
+    ...init, cache: "no-store", signal: init?.signal ?? AbortSignal.timeout(8000),
     headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers },
   });
-  const body = await response.json().catch(() => ({}));
-  if (response.status === 410) throw new KioskUnavailableError("จอสั่งอาหารนี้ปิดใช้งานแล้ว");
-  if (body.code === "KIOSK_PAUSED") throw new KioskPausedError("KIOSK_PAUSED");
-  if (!response.ok && response.status < 500) throw new KioskRejectedError(body.error || "จอสั่งอาหารไม่พร้อมใช้งาน");
-  if (!response.ok) throw new Error(body.error || "จอสั่งอาหารไม่พร้อมใช้งาน");
+  const parsed = await readKioskGuestJson(response).catch(() => null);
+  const body = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown> : {};
+  if (!response.ok) {
+    const failure = restaurantKioskSubmitFailure(response.status, parsed);
+    if (failure === "UNAVAILABLE") throw new KioskUnavailableError("จอสั่งอาหารนี้ปิดใช้งานแล้ว");
+    if (failure === "PAUSED") throw new KioskPausedError("KIOSK_PAUSED");
+    if (failure === "REJECTED")
+      throw new KioskRejectedError("รายการไม่พร้อมรับ กรุณาให้พนักงานตรวจใน POS");
+    // A mismatched/replayed key, 429, or malformed 4xx cannot prove that nothing was created.
+    throw new Error(response.status === 429 ? "กรุณารอสักครู่แล้วลองใหม่" : "จอสั่งอาหารไม่พร้อมใช้งาน");
+  }
   return body as T;
 }
 
@@ -111,12 +112,14 @@ export default function RestaurantKioskPage() {
   const submissionKey = useRef<string | null>(null);
   const statusPollVersion = useRef(0);
   const [submissionUncertain, setSubmissionUncertain] = useState(false);
+  const [privacyHold, setPrivacyHold] = useState(false);
   const idleExpiredWhileSubmitting = useRef(false);
   const sessionVersion = useRef(0);
   const unavailable = useRef(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
   const detailRequestId = useRef(0);
+  const menuRequestId = useRef(0);
   const modalCloseRef = useRef<HTMLButtonElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -134,6 +137,9 @@ export default function RestaurantKioskPage() {
     setError(""); setStatusError(""); setBusy(false); setHelpOpen(false); setAttractActive(false);
     setScreen(unavailable.current ? "UNAVAILABLE" : "HOME"); submitAttempt.current = null;
     setSubmissionUncertain(false); idleExpiredWhileSubmitting.current = false;
+    setPrivacyHold(false);
+    // The next guest on a shared screen starts in the shop's default language.
+    setLang("th"); setKeyboardLanguage("th");
   }, []);
   const closeKiosk = useCallback(() => {
     unavailable.current = true;
@@ -145,7 +151,8 @@ export default function RestaurantKioskPage() {
       if (idleTimer.current) clearTimeout(idleTimer.current);
       idleTimer.current = setTimeout(() => {
         if (submitAttempt.current) {
-          if (!submissionUncertain) idleExpiredWhileSubmitting.current = true;
+          idleExpiredWhileSubmitting.current = true;
+          setPrivacyHold(true);
           return;
         }
         reset();
@@ -157,7 +164,7 @@ export default function RestaurantKioskPage() {
       if (idleTimer.current) clearTimeout(idleTimer.current);
       for (const event of ["pointerdown", "keydown"] as const) window.removeEventListener(event, bump);
     };
-  }, [reset, submissionUncertain, attractActive]);
+  }, [reset, attractActive]);
   useEffect(() => {
     const clearPrevious = (event: PageTransitionEvent) => { if (event.persisted) reset(); };
     window.addEventListener("pageshow", clearPrevious);
@@ -177,19 +184,25 @@ export default function RestaurantKioskPage() {
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [helpOpen]);
   const refreshMenu = useCallback(() => {
+    const session = sessionVersion.current;
+    const requestId = ++menuRequestId.current;
     void api<{ storeName: string; locationName: string; items: MenuItem[]; readiness: "READY" | "PAUSED";
       attractImages?: AttractImage[] }>(token)
-      .then((data) => { if (!unavailable.current) {
-        setStore(data.storeName); setBranch(data.locationName); setMenu(data.items);
-        setReadiness(data.readiness); setMenuError("");
-        setAttractImages(Array.isArray(data.attractImages) ? data.attractImages : []);
-      } })
+      .then((data) => {
+        if (session !== sessionVersion.current || requestId !== menuRequestId.current || unavailable.current) return;
+        const parsed = parseRestaurantKioskMenu(data);
+        if (!parsed) throw new Error("INVALID_RESPONSE");
+        setStore(parsed.storeName); setBranch(parsed.locationName); setMenu(parsed.items);
+        setReadiness(parsed.readiness); setMenuError("");
+        setAttractImages(parsed.attractImages ?? []);
+      })
       .catch((cause) => {
+        if (session !== sessionVersion.current || requestId !== menuRequestId.current) return;
         if (cause instanceof KioskUnavailableError) { closeKiosk(); return; }
         if (unavailable.current) return;
         setReadiness(null);
         setSelected(null); setSelectedSummary(null); setSearchKeyboardOpen(false);
-        setMenuError(cause instanceof Error ? cause.message : "จอสั่งอาหารไม่พร้อมใช้งาน");
+        setMenuError("จอสั่งอาหารไม่พร้อมใช้งาน กรุณาเรียกพนักงาน");
       });
   }, [token, closeKiosk]);
   useEffect(() => {
@@ -236,7 +249,10 @@ export default function RestaurantKioskPage() {
   useEffect(() => {
     if (!submission?.submissionId || !["PENDING", "ACCEPTED"].includes(submission.status)) return;
     const session = sessionVersion.current;
+    let inFlight = false;
     const poll = () => {
+      if (inFlight) return;
+      inFlight = true;
       const version = ++statusPollVersion.current;
       const key = submissionKey.current;
       const request = key
@@ -247,7 +263,11 @@ export default function RestaurantKioskPage() {
       void request
         .then((state) => { if (!unavailable.current && sessionVersion.current === session
           && version === statusPollVersion.current) {
-          setSubmission({ ...state, submissionId: submission.submissionId }); setStatusError("");
+          const parsed = parseRestaurantKioskSubmission(state, submission.submissionId);
+          if (!parsed) throw new Error("INVALID_RESPONSE");
+          setSubmission((current) => current?.submissionId === submission.submissionId
+            && restaurantKioskMayApplyStatus(current.status, parsed.status) ? parsed : current);
+          setStatusError("");
         } })
         .catch((cause) => {
           if (sessionVersion.current !== session || version !== statusPollVersion.current) return;
@@ -255,13 +275,14 @@ export default function RestaurantKioskPage() {
           if (unavailable.current) return;
           setSubmission((current) => current?.submissionId === submission.submissionId
             ? { ...current, payment: { state: "UNAVAILABLE" } } : current);
-          setStatusError(cause instanceof Error ? cause.message : "ติดตามสถานะไม่ได้");
-        });
+          setStatusError(th ? "ติดตามสถานะล่าสุดไม่ได้ กรุณาให้พนักงานตรวจใน POS" : "Cannot confirm the latest status. Ask staff to check POS.");
+        })
+        .finally(() => { inFlight = false; });
     };
     poll();
     const timer = window.setInterval(poll, 5000);
-    return () => clearInterval(timer);
-  }, [submission?.submissionId, submission?.status, token, closeKiosk]);
+    return () => { clearInterval(timer); statusPollVersion.current += 1; };
+  }, [submission?.submissionId, submission?.status, token, closeKiosk, th]);
 
   const categories = useMemo(() => Array.from(new Set(menu.map((item) => item.category?.trim()).filter(
     (value): value is string => Boolean(value)))).sort((a, b) => a.localeCompare(b, th ? "th" : "en")), [menu, th]);
@@ -339,11 +360,14 @@ export default function RestaurantKioskPage() {
       if (item.availableSizes.length && !item.availableSizes.some((value) => value.size === chosenSize && value.available)) {
         throw new Error(th ? "ขนาดนี้ไม่พร้อมขาย" : "This size is unavailable");
       }
-      const detail = await api<Detail>(token, { method: "POST", body: JSON.stringify({
+      const rawDetail = await api<Detail>(token, { method: "POST", body: JSON.stringify({
         action: "detail", sku: item.sku,
         size: chosenSize,
       }) });
       if (unavailable.current || sessionVersion.current !== session || detailRequestId.current !== requestId) return;
+      const detail = parseRestaurantKioskDetail(rawDetail);
+      if (!detail || detail.sku !== item.sku || (chosenSize && detail.size !== chosenSize))
+        throw new Error("INVALID_RESPONSE");
       setSelected(detail); setSelectedSummary(item);
       setEditingLineId(edit?.id ?? null);
       setSelectedModifiers(edit
@@ -400,31 +424,42 @@ export default function RestaurantKioskPage() {
         kitchenNote: line.kitchenNote })),
     }) };
     try {
-      const result = await api<Submission>(token, { method: "POST", body: submitAttempt.current.body });
+      const rawResult = await api<Submission>(token, { method: "POST", body: submitAttempt.current.body });
       if (unavailable.current || sessionVersion.current !== session) return;
-      if (idleExpiredWhileSubmitting.current) { reset(); return; }
+      const result = parseRestaurantKioskSubmission(rawResult);
+      if (!result) throw new Error("INVALID_RESPONSE");
+      if (idleExpiredWhileSubmitting.current) return;
       submissionKey.current = JSON.parse(submitAttempt.current.body).idempotencyKey;
       setSubmission(result); setScreen("STATUS"); setCart([]); submitAttempt.current = null; setSubmissionUncertain(false);
     } catch (cause) { if (sessionVersion.current !== session) return;
       if (cause instanceof KioskUnavailableError) { closeKiosk(); return; }
       if (cause instanceof KioskPausedError) {
+        if (idleExpiredWhileSubmitting.current) return;
         submitAttempt.current = null; idleExpiredWhileSubmitting.current = false;
         setSubmissionUncertain(false); setReadiness("PAUSED"); setError(""); return;
       }
       if (unavailable.current) return;
       if (cause instanceof KioskRejectedError) {
+        if (idleExpiredWhileSubmitting.current) return;
         submitAttempt.current = null; idleExpiredWhileSubmitting.current = false;
         setSubmissionUncertain(false);
         setError(th ? `${cause.message} กรุณาตรวจรายการแล้วลองใหม่` : "Please review the items and try again.");
         return;
       }
-      idleExpiredWhileSubmitting.current = false;
       setSubmissionUncertain(true);
       setError(`${th && cause instanceof Error ? cause.message : th ? "ส่งคำขอไม่สำเร็จ" : "The request could not be confirmed."} ${th
       ? "หากเน็ตหลุด ผลอาจไม่แน่นอน ให้พนักงานตรวจรายการรอรับใน POS ก่อนคีย์ใหม่ หรือกดส่งซ้ำด้วยคำขอเดิม"
       : "If the network failed, ask staff to check the pending POS list before entering a new order. Retrying here uses the same request key."}`); }
     finally { if (sessionVersion.current === session) setBusy(false); }
   }
+
+  if (privacyHold) return <main className={styles.statusPage} role="alert" style={{ minHeight: "100vh" }}>
+    <span className={styles.statusSymbol} aria-hidden="true">!</span>
+    <h1>{th ? "หมดเวลาใช้งานหน้าจอ" : "Screen session expired"}</h1>
+    <p className={styles.statusMessage}>{th
+      ? "กรุณาแจ้งพนักงานให้ตรวจคำขอใน POS ก่อนเริ่มใหม่ คำขอเดิมอาจส่งถึงร้านแล้ว"
+      : "Ask staff to check the request in POS before starting again. The previous request may have reached the shop."}</p>
+  </main>;
 
   return <div className={styles.page}>
     {attractActive && attractEligible && attractImages[attractIndex] && <div className={styles.attractScreen}

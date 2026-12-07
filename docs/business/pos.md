@@ -51,6 +51,9 @@ rather than silently hiding selected items.
 The guest page obtains a server quote and submits a bounded, idempotent proposal.
 The guest sees a request code and the actual PENDING/ACCEPTED/REJECTED/EXPIRED/SOLD
 status; it keeps checking after ACCEPTED until POS records a terminal outcome.
+Guest JSON and status shapes are validated before display. If a send has an uncertain result,
+the page keeps the exact body/key for retry but masks the previous guest's cart after 120 seconds;
+staff must check POS before restarting the screen. A late response cannot clear this privacy hold.
 The displayed amount is only a base-price estimate. POS remains the
 authority for tax, promotions, cash rounding, stock reservation, and final amount.
 Staff open the branch inbox in retail `/pos`, search the code, and use a server
@@ -59,6 +62,11 @@ requires explicit confirmation with the guest. A rejected or expired request is
 never counted as a sale. The confirmation is tied to the exact server quote
 shown to staff; if the quote changes again before accept or sale, POS asks for
 review again rather than applying an earlier acknowledgement to a new price.
+A confirmation made at the sale step is saved (with audit) before the bill is
+built, so correcting a cash tender does not ask again. If the guest leaves after
+acceptance, staff use **Cancel request (no sale)** with a reason; it is refused
+while a live POS bill exists for that request and ends as REJECTED. Each screen
+holds at most 100 pending requests per 30 minutes.
 
 Selling uses `recordPosSale()` with a stable `retail-kiosk:<submission-id>` key,
 normal POS device/shift checks and cash tender. The finalization transaction
@@ -2848,14 +2856,16 @@ estimate and a request code, not a pickup queue number. A PIN-authenticated `pos
 reviews the request on `/pos/restaurant` → Kiosk. For takeaway, acceptance opens a tableless check;
 for dine-in, the operator selects a real OPEN table check. Acceptance revalidates the menu and
 stock and commits the normal reservation and kitchen round with the review and audit. The cashier
-then settles the check through the existing POS flow. The customer screen clears its cart/status
-after inactivity. Pending proposals expire after 30 minutes; rotating or disabling the URL expires
+then settles the check through the existing POS flow. The customer screen resets after 120 seconds
+of ordinary inactivity; an uncertain send retains its exact retry and masks the prior cart until
+staff review. Pending proposals expire after 30 minutes; rotating or disabling the URL expires
 them immediately. Kiosk payment and
 unseated dine-in orders are outside this phase.
 
-An unexpected kiosk API failure returns 500, so the customer screen keeps the same frozen
-submission body and idempotency key for a retry. A definite menu or readiness rejection returns
-409/410 and follows the existing correction/recovery path. After a proposal commits, an
+An unexpected kiosk API failure leaves the send uncertain, so the customer screen keeps the same
+frozen submission body and idempotency key for a retry. Only an explicit quote change or pause
+clears the attempt; a generic 409 or unverified 410 does not prove rejection or URL rotation.
+Malformed JSON/status also cannot be displayed as a successful proposal. After a proposal commits, an
 informational server log records its eight-character request-code prefix, status, replay flag,
 tenant, branch and kiosk record ID. It does not record the URL token, idempotency key, item JSON,
 customer note or an unverified physical device identity. POS accept/reject audit rows and the
@@ -2874,6 +2884,8 @@ prompts the next employee to verify their own PIN. An open shift is not evidence
 the inbox; assign an operator during the pilot. The server serializes final shift close and
 proposal submission under a branch transaction lock. An existing request keeps its original
 30-minute expiry. Only an intentional branch URL rotation/disable expires pending proposals.
+The Mobile shift-close dialog refreshes the branch count and open-shift count from device GraphQL;
+an unavailable count tells staff to check the Kiosk inbox instead of displaying zero.
 
 **One-branch assisted pilot procedure.** Assign one cashier to watch the Kiosk badge and one
 floor worker to help guests; they may be the same person only while the badge remains visible.
@@ -3012,9 +3024,10 @@ large touch controls, keyboard focus/close handling and Thai/English UI. The cur
 does not take payment, select a table, print a ticket or estimate wait time. Reset invalidates
 in-flight detail/submit/status responses so a late reply cannot restore the previous guest's data.
 
-**Pilot gate:** this implementation still needs a disposable restored-DB test of `10.144`, RLS,
-grants, FK, duplicate accept and rollback, followed by live touch/POS/KDS/receipt/queue tests.
-Typecheck, build and source-level contracts alone do not authorize customer traffic. The public
+**Pilot gate:** a local disposable restored-DB fixture passed the recorded Kiosk and restaurant POS
+suites in the [2026-12-07 connection/printer ledger](../architecture/kiosk-backend-printer-recheck-2026-12-07.md).
+Target database/migration sign-off and live touch/POS/KDS/receipt/queue tests remain open.
+Fixture, typecheck, build and source-level contracts do not authorize customer traffic. The public
 route bounds JSON to 32 KiB while streaming, and the Caddy ingress caps that route at 32 KiB.
 Kiosk rate limits use Redis counters shared across instances and return 503 when Redis is
 unavailable, rather than a process-local fallback. A global and token-digest counter are used;
@@ -3090,7 +3103,8 @@ Unsigned, hidden, draft and corrupt artifacts are not distributed. The
 previous locally built installer was `NotSigned`; signing, restored-DB tests
 and installation on pilot hardware are still required before any live use.
 
-Before the first live pilot, apply and verify `10.144` through `10.152` in order on a disposable restored database and exercise the
+Before the first live pilot, apply and verify `10.144` through `10.156` in order on the target
+restored database; the local fixture checks in the 2026-12-07 ledger do not sign off that target. Exercise the
 following with a paired POS, an open shift and a separate touch screen. Use test products and
 reverse test bills through the normal POS flow; do not run these checks against live customer data.
 
@@ -3098,7 +3112,7 @@ reverse test bills through the normal POS flow; do not run these checks against 
 | --- | --- |
 | Open and rotate the kiosk URL | Only the new URL opens; pending requests on the old screen expire; the token is shown once. |
 | Browse both modes, sizes and required modifiers | Only RESTAURANT_POS menu items appear; unavailable menus are disabled and required choices are enforced. |
-| Add multiple items, remove one, try a 21st line, leave screen idle | The estimate changes; the 21st line is refused; after 2 minutes the next customer sees an empty home screen. |
+| Add multiple items, remove one, try a 21st line, leave screen idle | The estimate changes; the 21st line is refused; ordinary idle resets after 2 minutes. An uncertain send masks the old cart but retains the exact retry for staff recovery. |
 | Submit the same request twice or lose the first response | One proposal exists; the same request code is returned. |
 | Accept takeaway with an open shift and `pos.sell` PIN | One tableless check and kitchen round are created; payment is still due at the POS. |
 | Accept dine-in without an open table check | Acceptance fails without a reservation, kitchen ticket or partial bill. |

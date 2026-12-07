@@ -4,6 +4,9 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -11,7 +14,15 @@ import java.net.URL
 import java.util.UUID
 import javax.net.ssl.SSLException
 
-data class HttpReply(val status: Int, val body: String)
+data class HttpReply(val status: Int, val body: String, val contentType: String? = "application/json")
+class KioskResponseTooLargeException : IOException("Kiosk response exceeds limit")
+class KioskResponseInvalidEncodingException : IOException("Kiosk response encoding is invalid")
+
+fun decodeKioskResponse(bytes: ByteArray): String = try {
+    Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes)).toString()
+} catch (_: CharacterCodingException) { throw KioskResponseInvalidEncodingException() }
 
 interface KioskTransport {
     @Throws(IOException::class)
@@ -44,11 +55,11 @@ class HttpsKioskTransport(private val maxResponseBytes: Int = 16_384) : KioskTra
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    if (bytes.size() + count > maxResponseBytes) throw IOException("Response too large")
+                    if (bytes.size() + count > maxResponseBytes) throw KioskResponseTooLargeException()
                     bytes.write(buffer, 0, count)
                 }
             }
-            return HttpReply(status, bytes.toString(Charsets.UTF_8.name()))
+            return HttpReply(status, decodeKioskResponse(bytes.toByteArray()), connection.contentType)
         } finally {
             connection.disconnect()
         }
@@ -62,6 +73,8 @@ data class DeviceStatus(val pinConfigured: Boolean, val pinVersion: String, val 
 class KioskDeviceApi(private val transport: KioskTransport) {
     private fun get(origin: String, path: String, credential: String? = null): HttpReply =
         try { transport.request("$origin$path", "GET", credential) }
+        catch (_: KioskResponseTooLargeException) { throw KioskApiError("INVALID_RESPONSE") }
+        catch (_: KioskResponseInvalidEncodingException) { throw KioskApiError("INVALID_RESPONSE") }
         catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
         catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
@@ -69,16 +82,20 @@ class KioskDeviceApi(private val transport: KioskTransport) {
 
     private fun post(url: KioskUrl, credential: String, body: JSONObject): HttpReply =
         try { transport.request("${url.origin}/api/bms/${url.apiStem}-device", "POST", credential, body.toString()) }
+        catch (_: KioskResponseTooLargeException) { throw KioskApiError("INVALID_RESPONSE") }
+        catch (_: KioskResponseInvalidEncodingException) { throw KioskApiError("INVALID_RESPONSE") }
         catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
         catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
         catch (_: IOException) { throw KioskApiError("NETWORK") }
 
-    private fun content(reply: HttpReply, action: String): JSONObject {
+    private fun content(reply: HttpReply, action: String, identityUnavailableCode: String? = null): JSONObject {
         if (reply.status in 300..399) throw KioskApiError("REDIRECT")
-        if (reply.status == 401) throw KioskApiError("REVOKED")
+        if (reply.status == 401) throw KioskApiError(if (action == "identity") "AUTHENTICATION" else "REVOKED")
         if (reply.status == 429) throw KioskApiError("RATE_LIMITED")
-        if (reply.status == 410 && action == "identity") throw KioskApiError("URL_UNAVAILABLE")
+        if (reply.status == 408) throw KioskApiError("TIMEOUT")
+        if (reply.status in 200..299 && reply.contentType?.substringBefore(';')?.trim()?.lowercase()
+            !in setOf("application/json", "application/problem+json")) throw KioskApiError("INVALID_RESPONSE")
         val data = try { JSONObject(reply.body) } catch (_: JSONException) {
             throw KioskApiError(if (reply.status >= 500) "SERVER" else "INVALID_RESPONSE")
         }
@@ -86,12 +103,23 @@ class KioskDeviceApi(private val transport: KioskTransport) {
             if (data.optString("code") == "RATE_LIMIT_UNAVAILABLE") "REDIS_UNAVAILABLE" else "SERVER")
         if (reply.status !in 200..299) {
             val code = data.optString("code")
-            if (action == "bind" && code in setOf("WRONG_BRANCH", "PIN_CHANGED", "NO_PIN", "URL_UNAVAILABLE"))
+            if (reply.status == 410 && action == "identity") {
+                if (code == identityUnavailableCode)
+                    throw KioskApiError("URL_UNAVAILABLE")
+                throw KioskApiError("INVALID_RESPONSE")
+            }
+            if (action == "bind" && reply.status in setOf(409, 410)
+                && code in setOf("WRONG_BRANCH", "PIN_CHANGED", "NO_PIN", "URL_UNAVAILABLE"))
                 throw KioskApiError(code)
-            if (action == "pin") throw KioskApiError(when (data.optString("status")) {
-                "LOCKED" -> "LOCKED"; "NO_PIN" -> "NO_PIN"; else -> "INVALID_PIN"
-            })
-            throw KioskApiError("BINDING")
+            if (action == "pin" && reply.status == 423 && data.optString("status") == "LOCKED")
+                throw KioskApiError("LOCKED")
+            if (action == "pin" && reply.status == 403) when (data.optString("status")) {
+                "NO_PIN" -> throw KioskApiError("NO_PIN")
+                "INVALID" -> throw KioskApiError("INVALID_PIN")
+            }
+            if (reply.status == 403) throw KioskApiError("PERMISSION")
+            if (action == "bind" && reply.status == 409) throw KioskApiError("BINDING")
+            throw KioskApiError("INVALID_RESPONSE")
         }
         return data
     }
@@ -116,7 +144,8 @@ class KioskDeviceApi(private val transport: KioskTransport) {
     }
 
     fun publicIdentity(url: KioskUrl): BranchIdentity = branch(content(
-        get(url.origin, "/api/bms/${url.apiStem}/${url.publicToken}?identity=1"), "identity"))
+        get(url.origin, "/api/bms/${url.apiStem}/${url.publicToken}?identity=1"), "identity",
+        if (url.apiStem == "retail-kiosk") "UNAVAILABLE" else "KIOSK_UNAVAILABLE"))
 
     fun status(url: KioskUrl, credential: String): DeviceStatus {
         val data = content(get(url.origin, "/api/bms/${url.apiStem}-device", credential), "status")

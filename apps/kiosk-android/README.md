@@ -173,6 +173,11 @@ assisted-pilot Electron customer shell.
   printer settings does not extend the two-minute PIN window. No paid-receipt
   print job, USB/Bluetooth/OEM driver or automatic QR payment integration
   exists. Physical paper, Thai font and QR scanning remain unverified.
+- Device and restaurant API clients reject HTML, invalid UTF-8, oversized or malformed 200
+  replies as protocol errors. HTTP 408 is a timeout; 401 and 403 remain distinct
+  except the documented maintenance-PIN denial. An unverified 410 or unknown
+  409/404 does not prove URL rotation or guest proposal rejection. An uncertain send retains its encrypted
+  body and key for POS review; the retail WebView masks it after two idle minutes.
 - Native restaurant cart review now requests the existing server-priced catalog
   quote and displays the branch, lines and amount before submitting. It sends a
   versioned fingerprint back; a changed price/option/branch is rejected for a

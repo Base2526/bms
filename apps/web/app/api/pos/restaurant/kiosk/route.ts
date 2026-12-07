@@ -9,6 +9,7 @@ import { authenticateRestaurantMutation, authenticateRestaurantRead } from "../r
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function handleGET(req: NextRequest) {
   const auth = await authenticateRestaurantRead(req);
@@ -36,6 +37,13 @@ async function handlePOST(req: NextRequest) {
   }
   const submissionId = typeof body.submissionId === "string" ? body.submissionId.trim() : "";
   if (!submissionId) return NextResponse.json({ error: "ต้องระบุคำขอ" }, { status: 400 });
+  // Malformed IDs are an operator input error (400), never a database 500.
+  if (!UUID.test(submissionId)) return NextResponse.json({ error: "รหัสคำขอไม่ถูกต้อง" }, { status: 400 });
+  for (const field of ["checkId", "expectedTableId"] as const) {
+    const value = body[field];
+    if (typeof value === "string" && value !== "" && !UUID.test(value))
+      return NextResponse.json({ error: "รหัสบิลหรือโต๊ะไม่ถูกต้อง" }, { status: 400 });
+  }
   if (action === "preview") {
     return NextResponse.json(await previewRestaurantKioskSubmission({
       tenantId: auth.device.tenantId, locationId: auth.device.locationId,

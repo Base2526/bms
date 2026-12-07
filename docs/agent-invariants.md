@@ -1042,6 +1042,15 @@ deployment profile. The operator contract and remaining release gates live in
   confirmation of that exact fingerprint; a further change requires another
   review. The guest polls PENDING and ACCEPTED until a terminal result. No proposal writes money,
   order, inventory or kitchen rows.
+- Replay compares parsed `{sku,size,qty}` lines, never raw JSONB text (JSONB reorders keys);
+  quoted lines are built in a fixed key order so the stored fingerprint is reproducible.
+  A sale-step price confirmation is persisted with audit (`retail.kiosk.sale_quote_confirmed`)
+  before `recordPosSale()`, so a corrected cash tender sells once. An ACCEPTED proposal with no
+  live POS bill can be cancelled to REJECTED under the sale lock (`retail.kiosk.cancel_accepted`).
+  Each kiosk holds at most 100 PENDING proposals within 30 minutes; expiry uses the database clock
+  and writes `retail.kiosk.expire`. The guest page resets after 120 s idle and returns to Thai
+  when no send is uncertain. An uncertain send retains its exact body/key and masks the prior
+  guest's cart after 120 s; staff must check POS before restarting the screen.
 - `recordPosSale()` is the sole money/stock path. It uses the stable proposal
   idempotency key; finalization verifies the exact bill lines and links `order_id`
   to the proposal with audit in that transaction. Never infer kiosk sales from
@@ -1209,8 +1218,10 @@ own dine-in service. Operator detail:
   the last shift only pauses new proposals; it does not revoke the URL, device credential or PIN,
   alter existing PENDING rows, reset their 30-minute expiry, or trigger native recovery. Opening
   a shift resumes ordering automatically. Shift handoff uses the new cashier's POS PIN; a shift
-  does not prove an operator is watching the inbox. Before closing, POS shows the server's pending
-  count; a missing or malformed count is unknown and must never be displayed as zero. `10.148`
+  does not prove an operator is watching the inbox. Before closing, Web/Desktop and Mobile POS show
+  the server's branch pending count; a missing or malformed count is unknown and must never be
+  displayed as zero. Mobile uses the count from the device-scoped Kiosk GraphQL query, not the
+  bounded inbox array. `10.148`
   freezes the exact acceptance order ID on new proposals; older rows may be NULL. `10.149` also
   inserts each newly accepted line's immutable check-item ID in the acceptance transaction. Trace
   reads follow those IDs to their current check/order after later rounds or split/merge and inspect
@@ -1234,8 +1245,9 @@ own dine-in service. Operator detail:
   are partial/unknown, never implicitly staff. See [the source decision table](business/order-origin.md).
   Do not allocate mixed-bill discounts, VAT,
   payments or refunds to a kiosk revenue figure without per-line financial evidence.
-  The attribution report rechecks `report.view` and the reader's allowed branches in
-  every aggregate, including an all-branch request. Request counts use submission time,
+  The attribution route checks `report.view` once per request (`authorizeAdminRoute`), and
+  every aggregate statement rechecks the reader's allowed branches, including an all-branch
+  request. Request counts use submission time,
   historical paid-bill counts use POS payment time, and linked return/void events use
   return creation time. A returned or voided bill remains in the ever-paid cohort;
   current full returns and voids of bills with a proven kiosk line are separate using

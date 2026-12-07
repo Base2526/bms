@@ -4,6 +4,7 @@ import { readRestaurantKioskJson } from "@/lib/bms/restaurantKioskRequestBody";
 import {
   retailKioskDeviceStatus, validateRetailKioskBinding, verifyRetailKioskPin,
 } from "@/lib/bms/retailKioskDevices";
+import { retailKioskDeviceAction } from "@/lib/bms/retailKioskPolicy";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -11,6 +12,8 @@ export const dynamic = "force-dynamic";
 
 async function admission(credential: string, action: string, ceiling: number) {
   const result = await checkRestaurantKioskRateLimit(credential, `retail-device:${action}`, ceiling);
+  if (result.status === 410) return NextResponse.json({ error: "เครื่องไม่พร้อมใช้งาน" },
+    { status: 401, headers: { "cache-control": "no-store" } });
   return result.status === 200 ? null : NextResponse.json({
     code: result.status === 503 ? "RATE_LIMIT_UNAVAILABLE" : "RATE_LIMITED",
     error: result.status === 503 ? "ตรวจการจำกัดคำขอไม่ได้ กรุณาติดต่อพนักงาน"
@@ -38,8 +41,10 @@ async function handlePOST(req: NextRequest) {
   try { body = await readRestaurantKioskJson(req); }
   catch (error) { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" },
     { status: error instanceof Error && error.message === "BODY_TOO_LARGE" ? 413 : 400 }); }
-  const action = body.action;
-  const blocked = await admission(credential, String(action), action === "verifyPin" ? 8 : 20);
+  // Allowlist first: an arbitrary action string must never name a new rate-limit key.
+  const action = retailKioskDeviceAction(body.action);
+  if (!action) return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });
+  const blocked = await admission(credential, action, action === "verifyPin" ? 8 : 20);
   if (blocked) return blocked;
   try {
     if (action === "bind") {

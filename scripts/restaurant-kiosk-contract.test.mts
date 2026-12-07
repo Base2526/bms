@@ -11,6 +11,14 @@ const root = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, root), "utf8");
 const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/^[ \t]*\/\/.*$/gm, "").replace(/^[ \t]*--.*$/gm, "");
+/** Source slice between two anchors; a missing anchor fails instead of yielding a vacuous slice. */
+const between = (source: string, start: string, end: string) => {
+  const from = source.indexOf(start);
+  assert.ok(from >= 0, `anchor not found: ${start}`);
+  const to = source.indexOf(end, from + start.length);
+  assert.ok(to > from, `anchor not found after ${start}: ${end}`);
+  return source.slice(from, to);
+};
 
 test("review quote fingerprints change with priced lines, branch and service mode", () => {
   const base = kioskReviewFingerprint("branch-1", "TAKEAWAY", "priced-lines-1");
@@ -100,8 +108,7 @@ test("desktop kiosk multi-device migration and manager API keep per-device autho
   assert.match(service, /ORDER BY active DESC, created_at DESC, id DESC LIMIT \$3 OFFSET \$4/);
   assert.match(service, /SELECT id FROM bms_locations WHERE tenant_id = \$1 AND id = \$2 AND active FOR UPDATE/);
   assert.match(service, /newCredential\(\) \{ return `bmsk_\$\{randomBytes\(32\)/);
-  assert.doesNotMatch(service.slice(service.indexOf("export async function issueKioskDesktopDevice"),
-    service.indexOf("export async function manageKioskDesktopDevice")), /existing\.rowCount|rotateRestaurantKiosk/);
+  assert.doesNotMatch(between(service, "export async function issueKioskDesktopDevice", "export async function manageKioskDesktopDevice"), /existing\.rowCount|rotateRestaurantKiosk/);
   assert.match(route, /authorizeAdminRoute\("restaurant\.floor\.manage"\)/);
   assert.match(route, /userCanAccessLocation\(auth\.tenantId/);
   assert.match(route, /body\.confirmed !== true/);
@@ -158,7 +165,7 @@ test("public kiosk treats unexpected server failures as uncertain rather than de
 
 test("proposal outcome log correlates a request without copying its secret or item payload", async () => {
   const service = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
-  const logger = service.slice(service.indexOf("function logProposalOutcome"), service.indexOf("function digest"));
+  const logger = between(service, "function logProposalOutcome", "function digest");
   assert.match(logger, /correlationId: result\.submissionId\.slice\(0, 8\)\.toUpperCase\(\)/);
   assert.match(logger, /status: result\.status/);
   assert.match(logger, /replayed: result\.replayed/);
@@ -185,8 +192,8 @@ test("shift handoff pauses only new branch proposals and keeps the URL/device in
   assert.match(page, /window\.setInterval\(refreshMenu, 10_000\)/);
   assert.match(page, /readiness !== "READY"/);
   assert.match(posPage, /if \(actionName === "CLOSE"\) lockOperator\(\)/);
-  assert.match(route, /error\.code === "KIOSK_PAUSED" \|\| error\.code === "QUOTE_CHANGED"/);
-  const close = shifts.slice(shifts.indexOf("export async function closePosShift"), shifts.indexOf("export type PosSaleLine", shifts.indexOf("export async function closePosShift")));
+  assert.match(route, /\["KIOSK_PAUSED", "QUOTE_CHANGED", "IDEMPOTENCY_MISMATCH", "KIOSK_UNAVAILABLE"\]\.includes\(error\.code\)/);
+  const close = between(shifts, "export async function closePosShift", "export type PosSaleLine");
   assert.doesNotMatch(close, /bms_restaurant_kiosks|bms_restaurant_kiosk_devices|bms_restaurant_kiosk_submissions/);
 });
 
@@ -216,8 +223,7 @@ test("public kiosk body parser rejects oversized, malformed and invalid UTF-8 bo
 test("staff review enforces PIN, permission and one check/kitchen transaction", async () => {
   const route = code(await read("apps/web/app/api/pos/restaurant/kiosk/route.ts"));
   const service = code(await read("apps/web/lib/bms/restaurantPos.ts"));
-  const accept = service.slice(service.indexOf("export async function acceptRestaurantKioskSubmission"),
-    service.indexOf("export async function moveRestaurantCheck"));
+  const accept = between(service, "export async function acceptRestaurantKioskSubmission", "export async function moveRestaurantCheck");
   assert.match(route, /authenticateRestaurantMutation\(req, body,/);
   assert.match(route, /"restaurant\.floor\.manage" : "pos\.sell"/);
   assert.match(route, /deviceId: auth\.device\.id, shiftId: auth\.shift\.id/);
@@ -265,14 +271,60 @@ test("kiosk admission is fleet-wide, ignores spoofable forwarded IP and fails cl
     keys.push(`${key}:${limit}`);
     return { ok: true, remaining: limit - 1, retryAfter: 0 };
   };
-  assert.deepEqual(await checkRestaurantKioskRateLimit("token", "submit", 10, allow), { status: 200, retryAfter: 0 });
+  const token = "A".repeat(43);
+  assert.deepEqual(await checkRestaurantKioskRateLimit(token, "submit", 10, allow), { status: 200, retryAfter: 0 });
   assert.equal(keys.length, 2);
   assert.match(keys[0], /:fleet:1200$/);
   assert.match(keys[1], /:token:[0-9a-f]{64}:10$/);
   assert.ok(keys.every((key) => !key.includes("x-forwarded-for") && !key.includes("198.51.100.1")));
-  assert.deepEqual(await checkRestaurantKioskRateLimit("token", "submit", 10, async () => null), { status: 503, retryAfter: 1 });
-  assert.deepEqual(await checkRestaurantKioskRateLimit("token", "submit", 10, async () => { throw new Error("Redis down"); }), { status: 503, retryAfter: 1 });
-  assert.deepEqual(await checkRestaurantKioskRateLimit("token", "submit", 10, async () => ({ ok: false, remaining: 0, retryAfter: 12 })), { status: 429, retryAfter: 12 });
+  assert.deepEqual(await checkRestaurantKioskRateLimit(token, "submit", 10, async () => null), { status: 503, retryAfter: 1 });
+  assert.deepEqual(await checkRestaurantKioskRateLimit(token, "submit", 10, async () => { throw new Error("Redis down"); }), { status: 503, retryAfter: 1 });
+  assert.deepEqual(await checkRestaurantKioskRateLimit(token, "submit", 10, async () => ({ ok: false, remaining: 0, retryAfter: 12 })), { status: 429, retryAfter: 12 });
+});
+
+test("malformed public tokens and device credentials never charge the shared fleet bucket", async () => {
+  const keys: string[] = [];
+  const allow = async (key: string, limit: number) => {
+    keys.push(key);
+    return { ok: true, remaining: limit - 1, retryAfter: 0 };
+  };
+  for (const junk of ["", "token", "A".repeat(42), "A".repeat(44), `${"A".repeat(42)}=`, "bmsk_short", "../x"])
+    assert.deepEqual(await checkRestaurantKioskRateLimit(junk, "menu", 20, allow), { status: 410, retryAfter: 0 });
+  assert.equal(keys.length, 0, "a junk token must be refused before any shared counter is touched");
+  assert.equal((await checkRestaurantKioskRateLimit(`bmsk_${"b".repeat(43)}`, "device:bind", 20, allow)).status, 200);
+  for (const route of ["apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts",
+    "apps/web/app/api/bms/retail-kiosk/[token]/route.ts",
+    "apps/web/app/api/bms/restaurant-kiosk/[token]/attract/[id]/route.ts"]) {
+    assert.match(code(await read(route)), /\.status === 410/, `${route} must map a malformed token to 410`);
+  }
+  for (const route of ["apps/web/app/api/bms/restaurant-kiosk-device/route.ts",
+    "apps/web/app/api/bms/retail-kiosk-device/route.ts"]) {
+    assert.match(code(await read(route)), /result\.status === 410\) return NextResponse\.json\([\s\S]{0,120}status: 401/,
+      `${route} must map a malformed credential to 401`);
+  }
+});
+
+test("submit failures carry codes that separate 'nothing created' from 'proposal exists'", async () => {
+  const service = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
+  const route = code(await read("apps/web/app/api/bms/restaurant-kiosk/[token]/route.ts"));
+  assert.equal((service.match(/"IDEMPOTENCY_MISMATCH"\)/g) ?? []).length, 4,
+    "both replay paths label payload and device mismatches");
+  assert.equal((service.match(/"ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_DEVICE_UNAVAILABLE"\)/g) ?? []).length, 3);
+  assert.doesNotMatch(service, /"ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_UNAVAILABLE"/);
+  assert.match(route, /error\.code === "KIOSK_DEVICE_UNAVAILABLE" \? "DEVICE_UNAVAILABLE"/);
+  assert.match(route, /"IDEMPOTENCY_MISMATCH"/);
+  assert.match(route, /x-kiosk-device-token"\) \|\| undefined/);
+  const android = await read("apps/kiosk-android/app/src/main/java/com/jachoei/bms/kiosk/RestaurantKioskApi.kt");
+  assert.match(android, /"IDEMPOTENCY_MISMATCH"\)\s*\n\s*throw KioskApiError\("IDEMPOTENCY_MISMATCH"\)/);
+});
+
+test("a rate-limited retry keeps the exact saved request body and key", async () => {
+  const page = code(await read("apps/web/app/(kiosk)/kiosk/[token]/page.tsx"));
+  const api = page.slice(page.indexOf("async function api<T>"), page.indexOf("export default function"));
+  assert.ok(api.length > 100, "api() helper must be found");
+  assert.match(api, /restaurantKioskSubmitFailure\(response\.status, parsed\)/);
+  assert.match(api, /failure === "REJECTED"[\s\S]*throw new KioskRejectedError/);
+  assert.match(api, /response\.status === 429 \? "กรุณารอสักครู่แล้วลองใหม่"/);
 });
 
 test("request-code lookup accepts only a bounded UUID prefix or full id", () => {
@@ -285,8 +337,7 @@ test("request-code lookup accepts only a bounded UUID prefix or full id", () => 
 
 test("rotation and disable expire unreviewed proposals without exposing the old token", async () => {
   const service = code(await read("apps/web/lib/bms/restaurantKiosk.ts"));
-  const issue = service.slice(service.indexOf("export async function issueRestaurantKiosk"),
-    service.indexOf("export async function restaurantKioskState"));
+  const issue = between(service, "export async function issueRestaurantKiosk", "export async function restaurantKioskState");
   assert.match(issue, /randomBytes\(32\)\.toString\("base64url"\)/);
   assert.match(issue, /SET status = 'EXPIRED'/);
   assert.match(issue, /restaurant\.kiosk\.disable/);
@@ -302,11 +353,57 @@ test("customer and operator surfaces expose both modes and clear shared-screen s
   assert.match(page, /setMode\("DINE_IN"\)/);
   assert.match(page, /idleTimer\.current = setTimeout\(\(\) => \{/);
   assert.match(page, /idleExpiredWhileSubmitting\.current = true/);
-  assert.match(page, /if \(idleExpiredWhileSubmitting\.current\) \{ reset\(\); return; \}/);
+  assert.doesNotMatch(page, /if \(idleExpiredWhileSubmitting\.current\) \{ reset\(\); return; \}/);
+  assert.match(page, /if \(idleExpiredWhileSubmitting\.current\) return;/);
   assert.match(page, /submitAttempt\.current \|\|= \{ body: JSON\.stringify\(\{/);
   assert.match(page, /body: submitAttempt\.current\.body/);
   assert.match(page, /cause instanceof KioskRejectedError/);
   assert.match(pos, /screen === "KIOSK"/);
   assert.match(pos, /badge: pendingKioskSubmissions\.length/);
   assert.match(providers, /pathname\.startsWith\("\/kiosk\/"\)/);
+});
+
+test("a failed Mobile kiosk poll shows an unknown count, not zero waiting", async () => {
+  const screen = code(await read("apps/mobile/src/screens/operations/OperationsScreen.tsx"));
+  assert.match(screen, /const kioskCountLabel = kioskError \? '\?' : String\(pendingKioskCount\);/);
+  assert.doesNotMatch(screen, /\$\{pendingKioskCount\}/);
+  assert.equal((screen.match(/kioskCountLabel/g) ?? []).length, 4);
+});
+
+test("the POS kiosk REST route rejects malformed request, check and table ids before any service call", async () => {
+  const route = code(await read("apps/web/app/api/pos/restaurant/kiosk/route.ts"));
+  const post = between(route, "async function handlePOST", "if (action === \"preview\")");
+  assert.match(post, /if \(!UUID\.test\(submissionId\)\) return NextResponse\.json\([^)]*\{ status: 400 \}\)/);
+  assert.match(post, /for \(const field of \["checkId", "expectedTableId"\] as const\)/);
+  assert.match(route, /const UUID = \/\^\[0-9a-f\]\{8\}-/);
+});
+
+test("an idle reset returns both customer screens to Thai for the next guest", async () => {
+  const restaurant = code(await read("apps/web/app/(kiosk)/kiosk/[token]/page.tsx"));
+  const reset = between(restaurant, "const reset = useCallback(() => {", "}, []);");
+  assert.match(reset, /setLang\("th"\); setKeyboardLanguage\("th"\);/);
+  const retail = code(await read("apps/web/app/(kiosk)/retail-kiosk/[token]/page.tsx"));
+  assert.match(between(retail, "function reset() {", "const resetRef = useRef(reset)"), /setLang\?\.\("th"\)/);
+});
+
+test("restaurant guest validates every successful network reply and masks an uncertain idle session", async () => {
+  const page = code(await read("apps/web/app/(kiosk)/kiosk/[token]/page.tsx"));
+  assert.match(page, /parseRestaurantKioskMenu\(data\)/);
+  assert.match(page, /parseRestaurantKioskDetail\(rawDetail\)/);
+  assert.match(page, /parseRestaurantKioskSubmission\(rawResult\)/);
+  assert.match(page, /parseRestaurantKioskSubmission\(state, submission\.submissionId\)/);
+  assert.match(page, /readKioskGuestJson\(response\)/);
+  assert.match(page, /AbortSignal\.timeout\(8000\)/);
+  const idle = between(page, "idleTimer.current = setTimeout(() => {", "}, 120_000);");
+  assert.match(idle, /submitAttempt\.current[\s\S]*setPrivacyHold\(true\)/);
+  assert.doesNotMatch(idle, /submitAttempt\.current = null/);
+  assert.match(page, /if \(privacyHold\) return <main/);
+});
+
+test("Android WebView does not infer URL rotation from an unverified document HTTP status", async () => {
+  const activity = code(await read("apps/kiosk-android/app/src/main/java/com/jachoei/bms/kiosk/KioskActivity.kt"));
+  const callback = between(activity, "override fun onReceivedHttpError", "override fun onReceivedError");
+  assert.doesNotMatch(callback, /showRecovery\("URL_UNAVAILABLE"\)/);
+  assert.match(callback, /guestPageState = guestPageState\.onMainFrameFailure\(\)/);
+  assert.match(callback, /coverGuest\(/);
 });

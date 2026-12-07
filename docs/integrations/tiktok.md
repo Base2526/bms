@@ -1,8 +1,9 @@
-# TikTok Shop / TikTok Chat
+# TikTok Chat (inbound Inbox only)
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Other channels: [line.md](line.md) · [lazada.md](lazada.md) · Pipeline: [../ai/workflow.md](../ai/workflow.md)
 
 **Status: inbound-only webhook path implemented; outbound send API and automatic AI replies are not implemented.**
+This is a chat-message intake path, not TikTok Shop checkout or marketplace order sync.
 
 - Route: `POST /api/bms/tiktok/webhook/[tenantId]` — [`route.ts`](../../apps/web/app/api/bms/tiktok/webhook/%5BtenantId%5D/route.ts)
 - Signature verification: `HMAC-SHA256` hex digest against the shop's `channel_secret`, checked

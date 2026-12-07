@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseRetailKioskLines, retailKioskAcceptDecision, retailKioskOrderLinesMatch,
-  retailKioskSaleKey, retailKioskShouldPoll, validRetailKioskKey,
+  parseRetailKioskLines, retailKioskAcceptDecision, retailKioskDeviceAction, retailKioskOrderLinesMatch,
+  retailKioskReplayMatches, retailKioskSaleKey, retailKioskSaleQuoteStep, retailKioskShouldPoll,
+  validRetailKioskKey,
 } from "../apps/web/lib/bms/retailKioskPolicy.ts";
 
 test("retail kiosk accepts only bounded catalog identities and quantities", () => {
@@ -43,6 +44,37 @@ test("retail kiosk requires price confirmation and derives one sale key from pro
   assert.equal(retailKioskAcceptDecision({ status: "ACCEPTED", expired: false,
     quoteChanged: false, currentFingerprint: "quote-b", confirmedFingerprint: "quote-b" }), "ALREADY_REVIEWED");
   assert.equal(retailKioskSaleKey("123"), "retail-kiosk:123");
+});
+
+test("same-key replay matches stored JSONB lines regardless of object key order", () => {
+  const items = parseRetailKioskLines([{ sku: "DRINK", size: "250 ml", qty: 2 },
+    { sku: "SNACK", size: "S", qty: 1 }])!;
+  // PostgreSQL returns JSONB objects with keys sorted by length then bytes.
+  const stored = JSON.parse(`[{"qty": 2, "sku": "DRINK", "size": "250 ml"},
+    {"qty": 1, "sku": "SNACK", "size": "S"}]`);
+  assert.notEqual(JSON.stringify(stored), JSON.stringify(items), "fixture must reproduce JSONB key order");
+  assert.equal(retailKioskReplayMatches(stored, items), true);
+  assert.equal(retailKioskReplayMatches([{ ...stored[0], qty: 3 }, stored[1]], items), false);
+  assert.equal(retailKioskReplayMatches([stored[1], stored[0]], items), false, "line order is part of the request");
+  assert.equal(retailKioskReplayMatches(stored.slice(0, 1), items), false);
+  assert.equal(retailKioskReplayMatches(null, items), false);
+  assert.equal(retailKioskReplayMatches([{ sku: "DRINK" }], items), false);
+});
+
+test("a sale-step price confirmation is persisted before POS creates the pending bill", () => {
+  assert.equal(retailKioskSaleQuoteStep({ quoteChanged: false, currentFingerprint: "a" }), "SELL");
+  assert.equal(retailKioskSaleQuoteStep({ quoteChanged: true, currentFingerprint: "b" }), "CONFIRM_REQUIRED");
+  assert.equal(retailKioskSaleQuoteStep({ quoteChanged: true, currentFingerprint: "c",
+    confirmedFingerprint: "b" }), "CONFIRM_REQUIRED", "a further change needs another confirmation");
+  assert.equal(retailKioskSaleQuoteStep({ quoteChanged: true, currentFingerprint: "b",
+    confirmedFingerprint: "b" }), "RECORD_CONFIRMATION");
+});
+
+test("device route admits only known actions before deriving a rate-limit bucket", () => {
+  assert.equal(retailKioskDeviceAction("bind"), "bind");
+  assert.equal(retailKioskDeviceAction("verifyPin"), "verifyPin");
+  for (const bad of ["", "BIND", "verifypin", "x".repeat(500), 1, null, undefined, {}])
+    assert.equal(retailKioskDeviceAction(bad), null);
 });
 
 test("guest keeps polling accepted proposals until POS records a terminal result", () => {

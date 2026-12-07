@@ -28,6 +28,7 @@ const copy = {
     noPinTitle:"ยังไม่ได้ตั้ง PIN ดูแลจอ",noPinDescription:"กรุณาให้ผู้จัดการตั้ง PIN ในหลังบ้านก่อนเปิดจอ",
     storageTitle:"อ่านข้อมูลเครื่องไม่ได้",storageDescription:"กรุณาให้ IT ตรวจบัญชีเครื่องและที่เก็บข้อมูลปลอดภัย",
     serverTitle:"บริการไม่พร้อมชั่วคราว",serverDescription:"กรุณาติดต่อพนักงานและลองอีกครั้งภายหลัง",
+    protocolTitle:"ข้อมูลจาก BMS ไม่ถูกต้อง",protocolDescription:"กรุณาให้ IT ตรวจ URL และเวอร์ชันจอ ก่อนลองใหม่ อย่าเริ่มคำขอใหม่จนพนักงานตรวจ POS",
     timeoutTitle:"ตรวจสอบนานเกินไป",timeoutDescription:"กรุณาตรวจเครือข่าย ให้พนักงานตรวจคำขอใน POS แล้วลองใหม่",
     redisTitle:"ระบบจำกัดคำขอไม่พร้อม",redisDescription:"กรุณาติดต่อพนักงาน ระบบยังตรวจความถี่คำขอไม่ได้",
     rateTitle:"ส่งคำขอถี่เกินไป",rateDescription:"กรุณารอสักครู่แล้วลองใหม่ หรือให้พนักงานช่วยตรวจจอ",
@@ -39,6 +40,7 @@ const copy = {
     pinLocked:"ใส่ PIN ผิดหลายครั้ง เครื่องถูกล็อกชั่วคราว",pinNoPin:"ยังไม่ได้ตั้ง PIN ดูแลจอในหลังบ้าน",
     failed:"ตรวจสอบไม่สำเร็จ กรุณาติดต่อพนักงาน",pinNetwork:"ตรวจ PIN ไม่ได้ กรุณาตรวจเครือข่าย",
     pinTimeout:"ตรวจ PIN นานเกินไป กรุณาตรวจเครือข่าย",pinServer:"บริการตรวจ PIN ไม่พร้อม กรุณาติดต่อพนักงาน",
+    pinProtocol:"ผลตรวจ PIN จาก BMS ไม่ถูกต้อง กรุณาให้ IT ตรวจ URL และเวอร์ชันจอ",
     pinRedis:"ระบบจำกัดการลอง PIN ไม่พร้อม กรุณาติดต่อพนักงาน",
     pinRate:"ลอง PIN ถี่เกินไป กรุณารอสักครู่",retryLater:"กรุณารอ 5 วินาทีก่อนลองใหม่",
     leaveTitle:"เปลี่ยน URL หรือตั้งค่าเครื่อง",leaveWarning:"หากมีรายการในตะกร้าบนจอนี้ การดำเนินการต่อจะล้างรายการนั้นและเริ่มหน้าลูกค้าใหม่ คำขอที่ส่งแล้วใน POS ไม่เปลี่ยน หลังกรอก PIN เลือก เปลี่ยน URL / ตั้งค่าเครื่อง",
@@ -77,6 +79,7 @@ const copy = {
     noPinTitle:"Maintenance PIN not set",noPinDescription:"Ask a manager to set the PIN in the back office before opening this screen.",
     storageTitle:"Cannot read device settings",storageDescription:"Ask IT to check the OS account and secure storage.",
     serverTitle:"Service temporarily unavailable",serverDescription:"Please ask staff and try again later.",
+    protocolTitle:"Invalid BMS response",protocolDescription:"Ask IT to check the URL and screen version before retrying. Staff should check POS before a new request.",
     timeoutTitle:"Verification timed out",timeoutDescription:"Check the network, ask staff to check the request in POS, then retry.",
     redisTitle:"Request limiting unavailable",redisDescription:"Ask staff for help. Request frequency cannot be checked right now.",
     rateTitle:"Too many requests",rateDescription:"Wait a moment and retry, or ask staff to check the screen.",
@@ -88,6 +91,7 @@ const copy = {
     pinNoPin:"No maintenance PIN has been set in the back office.",failed:"Could not verify. Please ask staff.",
     pinNetwork:"Cannot verify PIN. Check the network.",pinTimeout:"PIN verification timed out. Check the network.",
     pinServer:"PIN verification service unavailable. Ask staff for help.",
+    pinProtocol:"Invalid PIN verification response. Ask IT to check the URL and screen version.",
     pinRedis:"PIN attempt limiting unavailable. Ask staff for help.",
     pinRate:"Too many PIN attempts. Wait a moment.",retryLater:"Please wait 5 seconds before retrying.",
     leaveTitle:"Change URL or device settings",leaveWarning:"Continuing clears any cart on this screen and starts a fresh customer session. Requests already sent to POS are unchanged. After entering the PIN, choose Change URL / device settings.",
@@ -125,6 +129,7 @@ function setupError(code) {
           : code === "REVOKED" ? "revokedDescription" : code === "NETWORK" ? "setupNetwork"
             : code === "TIMEOUT" ? "timeoutDescription" : code === "SERVER" ? "serverDescription"
               : code === "REDIS_UNAVAILABLE" ? "redisDescription" : code === "RATE_LIMITED" ? "rateDescription"
+              : code === "INVALID_RESPONSE" || code === "REDIRECT" ? "protocolDescription"
                 : code === "STORAGE" ? "storageFailed" : "failed");
 }
 
@@ -144,7 +149,7 @@ function render() {
     : reason === "BINDING" || reason === "URL_UNAVAILABLE" ? "binding"
       : reason === "WRONG_BRANCH" ? "wrongBranch" : reason === "PIN_CHANGED" ? "pinChanged"
         : reason === "NO_PIN" ? "noPin" : reason === "STORAGE" ? "storage"
-    : reason === "SERVER" ? "server" : reason === "CRASH" ? "crash"
+    : reason === "SERVER" ? "server" : reason === "INVALID_RESPONSE" || reason === "REDIRECT" ? "protocol" : reason === "CRASH" ? "crash"
       : reason === "PAGE_UNAVAILABLE" ? "page"
             : reason === "TIMEOUT" ? "timeout" : reason === "REDIS_UNAVAILABLE" ? "redis"
               : reason === "RATE_LIMITED" ? "rate" : "network";
@@ -233,7 +238,8 @@ $("pin-form").addEventListener("submit", async (event) => {
         : error.message === "REVOKED" ? "revokedDescription"
           : error.message === "NETWORK" ? "pinNetwork" : error.message === "TIMEOUT" ? "pinTimeout"
             : error.message === "REDIS_UNAVAILABLE" ? "pinRedis"
-              : error.message === "SERVER" ? "pinServer" : "pinInvalid"));
+              : error.message === "SERVER" ? "pinServer"
+                : error.message === "INVALID_RESPONSE" || error.message === "REDIRECT" ? "pinProtocol" : "pinInvalid"));
   } finally { $("pin-submit").disabled = false; }
 });
 
@@ -281,6 +287,7 @@ $("pos-review").addEventListener("submit", async (event) => {
   try {
     const result = await window.bmsKiosk.reviewResume(acknowledged, pin);
     if (!result?.ok) showStatus("recovery-status", setupError(result?.code || "SERVER"));
+    else { $("pos-review-ack").checked = false; showStatus("recovery-status", ""); }
   } catch { showStatus("recovery-status", say("networkDescription")); }
   finally { $("pos-review-submit").disabled = false; }
 });
@@ -289,6 +296,11 @@ void refreshState().catch(() => { view = "recovery"; reason = "SERVER"; render()
 window.bmsKiosk.onStateChanged(() => {
   $("maintenance-pin").value = "";
   $("device-token").value = "";
+  // Every new stop needs a fresh POS check: never carry a ticked acknowledgement
+  // (or a half-typed PIN) from an earlier review into the next one.
+  $("pos-review-ack").checked = false;
+  $("pos-review-pin").value = "";
+  showStatus("recovery-status", "");
   $("setup-open").hidden = true;
   showStatus("setup-status", "");
   showStatus("pin-status", "");

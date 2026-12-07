@@ -33,7 +33,8 @@ const server = createServer(async (req, res) => {
     res.end("<!doctype html><title>FAKE kiosk</title><h1>FAKE customer page</h1>"); return;
   }
   if (path === `/api/bms/restaurant-kiosk/${token}`) {
-    json(revoked || urlGone ? 410 : 200, revoked || urlGone ? { error: "gone" } :
+    json(revoked || urlGone ? 410 : 200, revoked || urlGone ?
+      { code: "KIOSK_UNAVAILABLE", error: "gone" } :
       { storeName: "FAKE Restaurant", locationName: "FAKE Branch", items: [] }); return;
   }
   if (path === "/api/bms/restaurant-kiosk-device") {
@@ -42,7 +43,7 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET") {
       if (failNextStatus) { failNextStatus = false; json(503, { code: "RATE_LIMIT_UNAVAILABLE" }); return; }
       json(200, { pinConfigured: true, pinSetAt: "2026-11-27T00:00:00.000Z",
-        pinVersion: pinRevision }); return;
+        pinVersion: pinRevision, storeName: "FAKE Restaurant", locationName: "FAKE Branch" }); return;
     }
     let raw = "";
     for await (const chunk of req) raw += chunk;

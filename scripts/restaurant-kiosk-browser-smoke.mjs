@@ -47,7 +47,8 @@ try {
     await context.route("**/api/bms/restaurant-kiosk/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      if (closed) return route.fulfill({ status: 410, json: { error: "จอสั่งอาหารนี้ไม่พร้อมใช้งาน" } });
+      if (closed) return route.fulfill({ status: 410,
+        json: { code: "KIOSK_UNAVAILABLE", error: "จอสั่งอาหารนี้ไม่พร้อมใช้งาน" } });
       if (request.method() === "GET" && url.searchParams.has("submissionId")) {
         return route.fulfill(pollFails ? { status: 503, json: { error: "temporary outage" } }
           : { json: { status: state, serviceMode: "TAKEAWAY", rejectionReason: state === "REJECTED" ? "หมดวันนี้" : null } });
@@ -86,7 +87,7 @@ try {
         if (paused) return route.fulfill({ status: 409, json: { code: "KIOSK_PAUSED", error: "กำลังเปลี่ยนกะ" } });
         if (rejectSubmitOnce) {
           rejectSubmitOnce = false;
-          return route.fulfill({ status: 409, json: { error: "เมนูไม่พร้อมขาย" } });
+          return route.fulfill({ status: 409, json: { code: "QUOTE_CHANGED", error: "เมนูไม่พร้อมขาย" } });
         }
         posted += 1;
         assert.equal(body.serviceMode, "TAKEAWAY");
@@ -479,7 +480,7 @@ try {
       await page.getByRole("button", { name: /Start over/ }).click();
       await thaiButton.click();
       if (width === 1440) for (const nextState of ["REJECTED", "EXPIRED"]) {
-        posted = 0; submittedKey = ""; firstSubmitBody = null; state = nextState;
+        posted = 0; submittedKey = ""; firstSubmitBody = null; state = nextState; paymentState = "COUNTER_ONLY";
         await page.getByRole("button", { name: /รับกลับ/ }).click();
         await page.getByRole("button", { name: /ข้าวผัด/ }).click();
         await dialog.getByRole("button", { name: "เพิ่มลงตะกร้า" }).click();
@@ -499,10 +500,12 @@ try {
         await page.getByRole("button", { name: /ตรวจรายการ/ }).click();
         await page.getByRole("button", { name: "ส่งให้พนักงานตรวจ" }).click();
         await page.clock.fastForward(120_000);
-        await page.getByRole("heading", { name: /มื้ออร่อย/ }).waitFor();
+        await page.getByRole("heading", { name: "หมดเวลาใช้งานหน้าจอ" }).waitFor();
         await new Promise((resolve) => setTimeout(resolve, 500));
         assert.equal(await page.getByText(id(1)).count(), 0, "late response exposed the prior guest's code");
+        assert.equal(await page.getByText("ข้าวผัด").count(), 0, "idle hold exposed the prior guest's cart");
         delaySubmitResponse = false;
+        await page.reload({ waitUntil: "networkidle" });
       }
       paused = true;
       await page.clock.fastForward(10_000);

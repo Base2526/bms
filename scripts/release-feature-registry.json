@@ -34,6 +34,7 @@
     "users.access": ["scripts/user-admin-contract.test.mts"],
     "pos.operations": ["scripts/pos-sale-retry-contract.test.mts"],
     "restaurant.qr-ordering": ["scripts/restaurant-qr-ordering-contract.test.mts"],
+    "restaurant.kiosk-self-order": ["scripts/restaurant-kiosk-contract.test.mts", "scripts/restaurant-kiosk-db-contract.test.mts", "scripts/restaurant-kiosk-device-db-contract.test.mts", "scripts/restaurant-kiosk-attribution-contract.test.mts", "scripts/kiosk-desktop-release-contract.test.mts"],
     "restaurant.dine-in": ["scripts/restaurant-pos-db-contract.test.mts"],
     "pharmacy.workflow": ["scripts/pharmacy-approval-reuse-db-contract.test.mts"],
     "receivables.credit-sales": ["scripts/ar-contract.test.mts", "scripts/ar-db-contract.test.mts"],
