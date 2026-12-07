@@ -241,6 +241,8 @@ export async function hideKioskDesktopRelease(input: {
 
 export async function findKioskDesktopReleaseForBranch(input: {
   tenantId: string; locationId: string; releaseId?: string;
+  /** Re-hash the stored installer. Downloads always do; the page summary reads metadata only. */
+  verifyStoredBytes?: boolean;
 }) {
   requireUuid(input.locationId);
   if (input.releaseId) requireUuid(input.releaseId);
@@ -267,12 +269,14 @@ export async function findKioskDesktopReleaseForBranch(input: {
       process.env.BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS) })) {
     throw new KioskDesktopReleaseError("FILE_UNAVAILABLE", 503);
   }
-  await assertStoredIntegrity(row);
+  if (input.verifyStoredBytes !== false) await assertStoredIntegrity(row);
   return row;
 }
 
 export async function kioskDesktopReleaseSummary(input: { tenantId: string; locationId: string }) {
-  const row = await findKioskDesktopReleaseForBranch(input);
+  // Opening the Admin page must not read and hash a ~100 MB installer each time.
+  // Every HEAD/GET download still verifies size, SHA-256 and installer format.
+  const row = await findKioskDesktopReleaseForBranch({ ...input, verifyStoredBytes: false });
   return row ? serialize(row) : null;
 }
 

@@ -463,6 +463,48 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     relatedCapabilityIds: [],
   },
   {
+    id: "restaurant.kiosk-setup", module: "restaurant", pageId: "restaurant-floor", route: "/admin/restaurant-floor",
+    title: both("ตั้งจอ Kiosk สั่งอาหารเองและติดตั้งแอปจอ", "Set up the self-order Kiosk and install its app"),
+    summary: both("ออก URL จอของสาขา ลงทะเบียนเครื่องพร้อม PIN ดูแลจอ ติดตั้งแอป Desktop Kiosk แล้วให้พนักงานตรวจคำขอใน POS", "Issue the branch screen URL, register a device with a maintenance PIN, install the Desktop Kiosk app, and let staff review requests in POS."),
+    aliases: aliases([
+      "ตั้งค่า kiosk ร้านอาหาร", "ออก URL จอสั่งอาหาร", "ลงทะเบียนเครื่อง kiosk", "ตั้ง PIN ดูแลจอ",
+      "ติดตั้งแอป kiosk", "ดาวน์โหลดตัวติดตั้ง kiosk", "รับคำขอจากจอสั่งอาหาร",
+      "ตั้งจอ kiosk", "ติดตั้งแอปจอ", "ติดตั้งแอปจอ kiosk",
+    ], [
+      "set up restaurant kiosk", "issue kiosk URL", "register kiosk device", "kiosk maintenance PIN",
+      "install kiosk app", "download kiosk installer", "accept kiosk requests",
+    ]),
+    requiredPermissions: ["restaurant.floor.manage"],
+    prerequisites: lists([
+      "ร้านเป็นร้านอาหาร เลือกสาขาก่อน และสาขาต้องมีกะ POS เปิดอยู่จึงจะรับคำขอได้",
+    ], [
+      "The shop is a restaurant, a branch is selected, and the branch needs an open POS shift to accept requests.",
+    ]),
+    steps: lists([
+      "ในส่วนจอสั่งอาหารของหน้าผังร้าน ออก URL ของสาขา (หมุนหรือปิดได้ คำขอที่ยังไม่ตรวจจะหมดอายุ)",
+      "ลงทะเบียนเครื่อง Kiosk เก็บรหัสจับคู่ที่แสดงครั้งเดียว และตั้ง PIN ดูแลจอ (ไม่ใช่ PIN พนักงาน POS)",
+      "ดาวน์โหลดตัวติดตั้ง Windows เมื่อมี release ที่ลงนามแล้วถูกเผยแพร่ให้สาขา ติดตั้ง แล้ววาง URL และรหัสจับคู่",
+      "ลูกค้าส่งคำขอ; พนักงานเปิดงานจอสั่งอาหารใน POS ค้นรหัส เลือกบิลโต๊ะ ตรวจราคาล่าสุด แล้วกดรับเพื่อส่งครัว",
+      "รับเงินและออกใบเสร็จที่ POS ตามปกติ",
+    ], [
+      "In the ordering-screen section of the floor page, issue the branch URL (rotate or disable it; unreviewed requests expire).",
+      "Register the Kiosk device, keep its one-time pairing credential, and set the maintenance PIN (not a POS cashier PIN).",
+      "Download the Windows installer once a signed release is published to the branch, install it, then paste the URL and pairing credential.",
+      "Guests submit requests; staff open kiosk work in POS, search the code, pick the table bill, review the latest price and accept to send it to the kitchen.",
+      "Take payment and print the receipt in POS as usual.",
+    ]),
+    warnings: lists([
+      "คำขอยังไม่ใช่ออร์เดอร์ จอไม่รับเงิน และ QR self-checkout ปิดอยู่",
+      "assisted pilot เท่านั้น ยังไม่อนุมัติให้ลูกค้าใช้เองโดยไม่มีพนักงาน",
+      "หลังแอปเปิดใหม่หรือจอขัดข้อง พนักงานต้องตรวจคำขอใน POS ก่อน ห้ามให้ลูกค้าส่งซ้ำด้วยรหัสใหม่",
+    ], [
+      "A request is not an order, the screen takes no payment, and QR self-checkout stays off.",
+      "Assisted pilot only; not approved for unattended live customers.",
+      "After the app restarts or the screen fails, staff must check requests in POS first; never let a guest resend with a new code.",
+    ]),
+    relatedCapabilityIds: ["restaurant.kiosk-self-order"],
+  },
+  {
     id: "restaurant.floor-management", module: "restaurant", pageId: "restaurant-floor", route: "/admin/restaurant-floor",
     title: both("จัดโซน โต๊ะ และผังร้านอาหาร", "Manage restaurant areas, tables and floor plan"),
     summary: both("เลือกสาขา จัดโซนและโต๊ะ แล้วลากโต๊ะบนผังเพื่อบันทึกตำแหน่งใช้งานจริง", "Choose a branch, manage its areas and tables, then drag tables into their real floor positions."),
