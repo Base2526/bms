@@ -11,6 +11,17 @@ export function guestWebPreferences(partition) {
 
 export function guestMayNavigate(target, boundUrl) { return target === boundUrl; }
 
+/**
+ * `will-navigate` only sees the main frame. A child frame may stay on the bound
+ * branch origin (or a blank document); it must never load another site inside
+ * the locked customer window.
+ */
+export function guestFrameMayNavigate(target, isMainFrame, boundUrl) {
+  if (isMainFrame) return guestMayNavigate(target, boundUrl);
+  if (target === "about:blank" || target === "about:srcdoc") return true;
+  try { return new URL(target).origin === new URL(boundUrl).origin; } catch { return false; }
+}
+
 export function staffWindowSize(workArea, previousSize) {
   const defaultWidth = Math.max(640, Math.min(960, Math.floor(workArea.width * 0.8)));
   const defaultHeight = Math.max(480, Math.min(700, Math.floor(workArea.height * 0.8)));

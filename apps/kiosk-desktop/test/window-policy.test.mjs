@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, isStaffPasteShortcut, staffWindowSize } from "../src/window-policy.mjs";
+import { staffWebPreferences, guestWebPreferences, guestMayNavigate, guestFrameMayNavigate, redactExternalReferrer, isMaintenanceShortcut, isStaffPasteShortcut, staffWindowSize } from "../src/window-policy.mjs";
 
 test("staff windows open smaller than the screen and keep a resized window", () => {
   assert.deepEqual(staffWindowSize({ width: 1280, height: 800 }), { width: 960, height: 640 });
@@ -46,4 +46,17 @@ test("customer renderer has no staff preload, IPC or persistent partition", () =
   assert.deepEqual(redactExternalReferrer("https://images.example.invalid/food.jpg", "https://bms.jachoei.com", headers),
     { Accept: "image/webp" });
   assert.deepEqual(redactExternalReferrer("https://bms.jachoei.com/api/menu", "https://bms.jachoei.com", headers), headers);
+});
+
+test("child frames stay on the bound branch origin; the main frame stays on the exact URL", () => {
+  const bound = "https://bms.jachoei.com/kiosk/" + "a".repeat(43);
+  assert.equal(guestFrameMayNavigate(bound, true, bound), true);
+  assert.equal(guestFrameMayNavigate("https://bms.jachoei.com/pos", true, bound), false);
+  assert.equal(guestFrameMayNavigate("https://bms.jachoei.com/kiosk/attract/1", false, bound), true);
+  assert.equal(guestFrameMayNavigate("about:blank", false, bound), true);
+  assert.equal(guestFrameMayNavigate("about:srcdoc", false, bound), true);
+  for (const target of ["https://evil.example/", "http://bms.jachoei.com/x", "https://bms.jachoei.com.evil.example/",
+    "javascript:alert(1)", "data:text/html,x", "file:///C:/", "not a url"]) {
+    assert.equal(guestFrameMayNavigate(target, false, bound), false, target);
+  }
 });

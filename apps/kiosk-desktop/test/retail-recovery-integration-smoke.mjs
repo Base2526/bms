@@ -16,6 +16,8 @@ const token = "a".repeat(43);
 const credential = `bmsk_${"b".repeat(43)}`;
 const pinVersion = "11111111-1111-4111-8111-111111111111";
 let pinChecks = 0;
+let foreignFrameHits = 0;
+let sameOriginFrameHits = 0;
 const server = createServer(async (req, res) => {
   const pathname = new URL(req.url, "http://127.0.0.1").pathname;
   const json = (status, data) => {
@@ -23,9 +25,14 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(data));
   };
   if (pathname === `/${publicPath}/${token}`) {
+    // localhost and 127.0.0.1 are different origins: the first frame must be blocked.
+    const port = server.address().port;
     res.writeHead(200, { "content-type": "text/html" });
-    res.end("<!doctype html><title>FAKE retail kiosk</title><h1>FAKE customer page</h1>"); return;
+    res.end(`<!doctype html><title>FAKE retail kiosk</title><h1>FAKE customer page</h1>
+      <iframe src="http://localhost:${port}/frame-foreign"></iframe><iframe src="/frame-same"></iframe>`); return;
   }
+  if (pathname === "/frame-foreign") { foreignFrameHits += 1; res.end("foreign"); return; }
+  if (pathname === "/frame-same") { sameOriginFrameHits += 1; res.end("same"); return; }
   if (pathname === `/api/bms/${apiPath}/${token}`) {
     json(200, { storeName: "FAKE shop", locationName: "FAKE branch", items: [] }); return;
   }
@@ -78,6 +85,8 @@ app.whenReady().then(async () => { try {
   await until(() => local.webContents.executeJavaScript("!document.querySelector('#pos-review').hidden"),
     "review gate visible");
   assert.equal(guest(), undefined, "cold start must not open guest automatically");
+  // Staff ticks the acknowledgement; a later stop must not inherit it.
+  await local.webContents.executeJavaScript("document.querySelector('#pos-review-ack').checked = true");
   assert.equal((await local.webContents.executeJavaScript("window.bmsKiosk.retry()")).code, "REVIEW_REQUIRED");
   assert.equal((await local.webContents.executeJavaScript("window.bmsKiosk.reviewResume(false,'123456')")).ok, false);
   assert.equal(pinChecks, 0, "unchecked acknowledgement must not consume PIN attempt");
@@ -92,6 +101,10 @@ app.whenReady().then(async () => { try {
   assert.equal(pinChecks, 2);
   await first.webContents.executeJavaScript("location.reload()").catch(() => undefined);
   await until(() => !guest() && shell()?.isVisible(), "reload requires POS review again");
+  assert.equal(await local.webContents.executeJavaScript("document.querySelector('#pos-review-ack').checked"), false,
+    "a new stop starts with an unticked POS review acknowledgement");
+  assert.ok(sameOriginFrameHits > 0, "same-origin child frame loads (control)");
+  assert.equal(foreignFrameHits, 0, "a child frame never loads another origin in the guest window");
   assert.equal((await local.webContents.executeJavaScript("window.bmsKiosk.retry()")).code, "REVIEW_REQUIRED");
   assert.equal((await local.webContents.executeJavaScript("window.bmsKiosk.reviewResume(true,'123456')")).ok, true);
   await until(() => guest()?.isVisible(), "guest after reload review and PIN");
@@ -102,6 +115,12 @@ app.whenReady().then(async () => { try {
   assert.equal((await local.webContents.executeJavaScript("window.bmsKiosk.reviewResume(true,'123456')")).ok, true);
   await until(() => guest()?.isVisible(), "guest after crash review and PIN");
   assert.equal(pinChecks, 4);
+  await guest().webContents.executeJavaScript("location.reload()").catch(() => undefined);
+  await until(() => !guest() && shell()?.isVisible(), "reload before shortcut check");
+  shell().webContents.sendInputEvent({ type: "keyDown", keyCode: "K", modifiers: ["control", "alt"] });
+  await until(async () => (await shell().webContents.executeJavaScript("window.bmsKiosk.getState()")).view === "pin",
+    "Ctrl+Alt+K on the local status screen opens the maintenance PIN");
+  assert.equal(foreignFrameHits, 0);
   console.log(`${apiPath} recovery fixture: cold start, retry, PIN denial, reload, crash and fresh review passed`);
 } catch (error) {
   console.error(error);
