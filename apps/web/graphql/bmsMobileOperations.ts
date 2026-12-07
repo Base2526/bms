@@ -6,7 +6,7 @@ import {
   upsertCommissionRule,
   type CommissionScope,
 } from "@/lib/bms/commission";
-import { listLocations, listLocationsForUser } from "@/lib/bms/locations";
+import { allowedLocationIdsForUser, listLocationsForUser } from "@/lib/bms/locations";
 import { commandStaffStockTransfer } from "@/lib/bms/staffStockTransfers";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getPosReturnAuditSummary, getPosReturnSummary } from "@/lib/bms/reports";
@@ -110,6 +110,8 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
     code: String
     expiresAt: String
     note: String
+    "Retry key: with no code, the same key returns the same card instead of issuing a second one."
+    idempotencyKey: String
   }
 
   input BmsCommissionRuleInput {
@@ -469,9 +471,10 @@ export const bmsMobileOperationsResolvers = {
       const status = COUNT_STATUSES.includes(args.status as StockCountStatus)
         ? args.status as StockCountStatus
         : null;
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actorId(ctx));
       const [counts, locations] = await Promise.all([
-        listStockCounts(tenantId, status),
-        listLocations(tenantId),
+        listStockCounts(tenantId, status, 50, null, null, allowedLocationIds),
+        listLocationsForUser(tenantId, actorId(ctx)),
       ]);
       return { counts, locations };
     },
@@ -529,11 +532,13 @@ export const bmsMobileOperationsResolvers = {
       await requirePermission(ctx, action === "apply" ? "inventory.count.apply" : "inventory.count");
       const tenantId = getTenantId(ctx);
       const actingUserId = actorId(ctx);
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actingUserId);
       if (action === "create") return createStockCount({
         tenantId,
         locationId: uuidInput(input.locationId, "สาขาไม่ถูกต้อง"),
         note: typeof input.note === "string" ? input.note : null,
         createdBy: actingUserId,
+        allowedLocationIds,
       });
       const countId = uuidInput(input.countId, "countId ไม่ถูกต้อง");
       if (action === "item") return recordCountItem({
@@ -544,9 +549,10 @@ export const bmsMobileOperationsResolvers = {
         countedQty: typeof input.countedQty === "number" ? input.countedQty : Number.NaN,
         note: typeof input.note === "string" ? input.note : null,
         actorUserId: actingUserId,
+        allowedLocationIds,
       });
-      if (action === "apply") return applyStockCount({ tenantId, countId, actorUserId: actingUserId });
-      if (action === "cancel") return cancelStockCount({ tenantId, countId, actorUserId: actingUserId });
+      if (action === "apply") return applyStockCount({ tenantId, countId, actorUserId: actingUserId, allowedLocationIds });
+      if (action === "cancel") return cancelStockCount({ tenantId, countId, actorUserId: actingUserId, allowedLocationIds });
       throw mobileGraphqlError("action ไม่ถูกต้อง", "BAD_USER_INPUT");
     },
 
@@ -578,6 +584,7 @@ export const bmsMobileOperationsResolvers = {
         expiresAt: typeof input.expiresAt === "string" ? input.expiresAt : null,
         note: typeof input.note === "string" ? input.note : null,
         issuedBy: actorId(ctx),
+        idempotencyKey: typeof input.idempotencyKey === "string" ? input.idempotencyKey : null,
       });
     },
 

@@ -117,6 +117,33 @@ test("generated codes are not guessable from one another", () => {
   }
 });
 
+test("a retried issue with the same key returns the same card instead of issuing twice", async () => {
+  const idempotencyKey = `${TAG}-issue-retry-${process.pid}`;
+  const first = await issueStoreCredit({ tenantId, amount: 250, issuedBy: cashierId, note: TAG, idempotencyKey });
+  assert.equal(first.status, "ISSUED", JSON.stringify(first));
+  if (first.status !== "ISSUED") return;
+  assert.match(first.credit.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+  const retry = await issueStoreCredit({ tenantId, amount: 250, issuedBy: cashierId, note: TAG, idempotencyKey });
+  assert.equal(retry.status, "ISSUED", JSON.stringify(retry));
+  if (retry.status === "ISSUED") {
+    assert.equal(retry.credit.code, first.credit.code, "a lost response must not mint a second card");
+    assert.equal(retry.replayed, true);
+  }
+  const changed = await issueStoreCredit({ tenantId, amount: 300, issuedBy: cashierId, note: TAG, idempotencyKey });
+  assert.equal(changed.status, "INVALID", "the same key with another amount is a conflict, not a replay");
+
+  const count = await query<{ n: string; total: string }>(
+    `SELECT COUNT(*)::text AS n, COALESCE(SUM(l.amount), 0)::text AS total
+       FROM bms_store_credits c
+       JOIN bms_store_credit_ledger l ON l.tenant_id = c.tenant_id AND l.credit_id = c.id AND l.kind = 'ISSUE'
+      WHERE c.tenant_id = $1 AND c.code = $2`,
+    [tenantId, first.credit.code]
+  );
+  assert.equal(Number(count.rows[0].n), 1);
+  assert.equal(Number(count.rows[0].total), 250);
+});
+
 test("paying with the card debits it inside the sale, and cash is untouched", async () => {
   const sale = await recordPosSale({
     tenantId, deviceId, shiftId, cashierUserId: cashierId,
