@@ -85,7 +85,7 @@ export function webhookHarness(channel: "line" | "facebook" | "instagram", optio
   };
   const route = loadWithStubs(`apps/web/app/api/bms/${channel}/webhook/[tenantId]/route.ts`, {
     "next/server": { NextResponse: { json: (body: unknown, options?: { status: number }) => ({ body, status: options?.status ?? 200 }) } },
-    "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) },
+    "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) }, "@/lib/bms/webhookRateLimit": { limitUnverifiedWebhook: async () => ({ ok: true }) },
     "@/lib/bms/webhookBody": {
       readBoundedWebhookText: async (req: { text: () => Promise<string> }) => ({ ok: true, text: await req.text() }),
       readBoundedBodyBytes: async (resp: { arrayBuffer: () => Promise<ArrayBuffer> }) =>

@@ -18,6 +18,7 @@ import { logConversation } from "@/lib/bms/inbox";
 import { claimInboundEvent } from "@/lib/bms/inboundEvents";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { readBoundedWebhookText } from "@/lib/bms/webhookBody";
+import { isActiveTenantId, isTenantIdShape } from "@/lib/bms/publicTenant";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,9 +38,16 @@ export async function OPTIONS() {
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tenantId: string }> }) {
   const tenantId = (await params).tenantId?.trim();
   if (!tenantId) return NextResponse.json({ error: "tenant required" }, { status: 400, headers: CORS });
+  // The id comes from the URL of a public widget: reject junk before it becomes a rate-limit key.
+  if (!isTenantIdShape(tenantId)) return NextResponse.json({ error: "shop not found" }, { status: 404, headers: CORS });
 
   const rl = await rateLimit(`${CHANNEL}:${tenantId}`, 120, 60_000);
   if (!rl.ok) return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { ...CORS, "retry-after": String(rl.retryAfter) } });
+
+  // An unknown or deactivated shop must not run the AI pipeline or mint chat sessions.
+  if (!(await isActiveTenantId(tenantId))) {
+    return NextResponse.json({ error: "shop not found" }, { status: 404, headers: CORS });
+  }
 
   // ถ้าตั้ง channel ไว้และปิดอยู่ → ไม่ให้ใช้; ถ้ายังไม่ตั้ง = เปิดโดยปริยาย
   const cfg = await getChannel(tenantId, CHANNEL);

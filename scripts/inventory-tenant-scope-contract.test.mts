@@ -178,7 +178,7 @@ test("every /api/bms route is guarded, or public by design with a rate limit", (
     const reason = PUBLIC_BY_DESIGN.get(rel);
     if (reason) {
       // เปิดสาธารณะได้ แต่ต้องมีเพดาน ไม่งั้นเป็นช่องเผาเงินค่าโมเดล
-      if (!/rateLimit\(|require(?:RestaurantQr|BoardGameGuest|Checkout)RateLimit\(|checkRestaurantKioskRateLimit\(/.test(src)) unlimited.push(rel);
+      if (!/rateLimit\(|limitUnverifiedWebhook\(|require(?:RestaurantQr|BoardGameGuest|Checkout)RateLimit\(|checkRestaurantKioskRateLimit\(/.test(src)) unlimited.push(rel);
       continue;
     }
     if (!ROUTE_GUARDS.some((guard) => src.includes(guard))) unguarded.push(rel);
