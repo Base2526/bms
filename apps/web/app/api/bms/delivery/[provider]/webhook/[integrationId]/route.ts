@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { rateLimit } from "@/lib/bms/rateLimit";
+import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
 import { intakeDeliveryWebhook } from "@/lib/bms/deliveryPlatforms/webhooks";
 import type { DeliveryProvider } from "@/lib/bms/deliveryPlatforms";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -27,7 +27,7 @@ async function handlePOST(
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
 
-  const limited = await rateLimit(`delivery-webhook:${provider}:${integrationId}`, 240, 60_000);
+  const limited = await limitUnverifiedWebhook(req, `delivery-webhook:${provider}:${integrationId}`);
   if (!limited.ok) {
     return NextResponse.json(
       { error: "rate limit exceeded" },

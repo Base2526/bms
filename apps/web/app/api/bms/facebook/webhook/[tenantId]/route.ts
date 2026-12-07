@@ -11,6 +11,7 @@ import type { NextRequest } from "next/server";
 import { getChannel } from "@/lib/bms/channels";
 import { verifyMetaSignature } from "@/lib/bms/crypto";
 import { rateLimit } from "@/lib/bms/rateLimit";
+import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
 import { metaChallenge, metaEnvelopeMatches, parseMetaEvents, parseMetaInboxSignals } from "@/lib/bms/meta";
 import { applyMetaInboxSignals } from "@/lib/bms/metaInboxSignals";
 import { recordWebhookVerifyFailed } from "@/lib/bms/channelHealth";
@@ -34,7 +35,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   const tenantId = (await params).tenantId?.trim();
   if (!tenantId) return NextResponse.json({ error: "tenant required" }, { status: 400 });
 
-  const rl = await rateLimit(`${CHANNEL}:${tenantId}`, 120, 60_000);
+  const rl = await limitUnverifiedWebhook(req, `${CHANNEL}:${tenantId}`);
   if (!rl.ok) return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(rl.retryAfter) } });
 
   const cfg = await getChannel(tenantId, CHANNEL);
@@ -56,6 +57,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   if (!ok) {
     await recordWebhookVerifyFailed(tenantId, CHANNEL);
     return NextResponse.json({ error: "invalid signature" }, { status: 401 });
+  }
+
+  // Only a delivery that proved it came from the platform spends the shop's own budget.
+  const verifiedLimit = await rateLimit(`${CHANNEL}:${tenantId}`, 120, 60_000);
+  if (!verifiedLimit.ok) {
+    return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(verifiedLimit.retryAfter) } });
   }
 
   let body: unknown;

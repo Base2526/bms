@@ -12,7 +12,7 @@ for (const channel of ["tiktok", "shopee", "lazada"] as const) {
       "next/server": { NextResponse: { json: (body: unknown, options?: { status?: number }) => ({ body, status: options?.status ?? 200 }) } },
       "@/lib/bms/pipeline": { runPipeline: async () => { calls.pipeline++; return { reply: "FAKE-reply" }; } },
       "@/lib/bms/channels": { getChannel: async () => ({ active: true, channel_secret: "FAKE-secret" }) },
-      "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) },
+      "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) }, "@/lib/bms/webhookRateLimit": { limitUnverifiedWebhook: async () => ({ ok: true }) },
       "@/lib/bms/webhookBody": { readBoundedWebhookText },
       "@/lib/bms/inbox": {
         logConversation: async () => "FAKE-conversation",
