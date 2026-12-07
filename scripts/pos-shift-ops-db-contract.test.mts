@@ -28,6 +28,7 @@ import { query } from "../apps/web/lib/db.ts";
 import { updateVatSettings, getVatSettings } from "../apps/web/lib/bms/taxDocuments.ts";
 import {
   closePosShift,
+  completePosRefundAllocation,
   deleteParkedSale,
   getPosShiftReport,
   issuePosDeviceToken,
@@ -102,6 +103,14 @@ test("setup: shop, product, register, cashier PIN", async () => {
      VALUES ($1,$2,$3,100,TRUE,'V')
      ON CONFLICT (tenant_id, sku) DO UPDATE SET price = 100, active = TRUE`,
     [tenantId, SKU, `FAKE ${TAG} product`]
+  );
+  // ตั้งแต่ `9.51` สินค้าที่ไม่ประกาศช่องทางขายเป็น "ฉบับร่าง" — ขายที่เคาน์เตอร์ไม่ได้
+  // (`INVALID_PACK`) · fixture ที่ INSERT bms_products ตรง ๆ ไม่ผ่าน upsertProduct จึงต้อง
+  // ประกาศเอง ไม่งั้นทั้งชุดล้มตั้งแต่บิลแรกแล้วเทสที่เหลือได้ orderId เป็นสตริงว่าง
+  await query(
+    `INSERT INTO bms_product_sales_surfaces (tenant_id, product_sku, surface)
+     VALUES ($1,$2,'RETAIL_POS') ON CONFLICT DO NOTHING`,
+    [tenantId, SKU]
   );
   await query(
     `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
@@ -196,10 +205,15 @@ test("drawer movements land in the drawer and refuse to overdraw it", async () =
   });
   assert.equal(putReplay.status, "RECORDED");
   assert.equal(putReplay.status === "RECORDED" ? putReplay.replayed : false, true);
+  const changedReplay = await recordCashMovement({
+    tenantId, deviceId, shiftId, direction: "IN", amount: 501,
+    reason: "แลกเหรียญมาเพิ่ม", actorUserId: cashierId, idempotencyKey: key("cash-in"),
+  });
+  assert.equal(changedReplay.status, "INVALID", "key เดิมกับยอดใหม่ต้องไม่ตอบว่าสำเร็จ");
 
   const take = await recordCashMovement({
     tenantId, deviceId, shiftId, direction: "OUT", amount: 300,
-    reason: "นำส่งธนาคาร", actorUserId: cashierId, approvedByUserId: cashierId,
+    reason: "นำส่งธนาคาร", actorUserId: cashierId, approvedByUserId: approverId,
     idempotencyKey: key("cash-out"),
   });
   assert.equal(take.status, "RECORDED");
@@ -208,7 +222,7 @@ test("drawer movements land in the drawer and refuse to overdraw it", async () =
   // พิมพ์ 99999 แทน 999 — รายการที่ทำให้ยอดที่ควรมีติดลบคือรายการที่กรอกผิดแน่นอน
   const tooMuch = await recordCashMovement({
     tenantId, deviceId, shiftId, direction: "OUT", amount: 99999,
-    reason: "พิมพ์ผิด", actorUserId: cashierId, approvedByUserId: cashierId,
+    reason: "พิมพ์ผิด", actorUserId: cashierId, approvedByUserId: approverId,
     idempotencyKey: key("cash-overdraw"),
   });
   assert.equal(tooMuch.status, "WOULD_OVERDRAW");
@@ -223,6 +237,17 @@ test("a movement with no reason is refused", async () => {
     reason: "  ", actorUserId: cashierId, idempotencyKey: key("cash-no-reason"),
   });
   assert.equal(res.status, "INVALID");
+});
+
+test("drawer cash-out service refuses a missing or identical second person before DB access", async () => {
+  for (const approvedByUserId of [undefined, cashierId, ` ${cashierId.toUpperCase()} `]) {
+    const result = await recordCashMovement({
+      tenantId, deviceId, shiftId, direction: "OUT", amount: 1,
+      reason: "ต้องมีผู้อนุมัติคนละคน", actorUserId: cashierId, approvedByUserId,
+      idempotencyKey: key("cash-self-approval"),
+    });
+    assert.equal(result.status, "INVALID");
+  }
 });
 
 // ---- ค่าใช้จ่ายเงินสดย่อย --------------------------------------------
@@ -480,7 +505,7 @@ test("void puts the stock back, cancels the tax document, and leaves the sales f
 
   const res = await voidPosSale({
     tenantId, deviceId, shiftId, orderId: soldOrderId,
-    actorUserId: cashierId, approvedByUserId: cashierId,
+    actorUserId: cashierId, approvedByUserId: approverId,
     reason: "สแกนซ้ำ", idempotencyKey: key("void"),
   });
   assert.equal(res.status, "VOIDED", JSON.stringify(res));
@@ -522,19 +547,24 @@ test("a voided bill is flagged as a void, not as a customer return", async () =>
   const recent = await listRecentPosSales(tenantId, deviceId, 20);
   const row = recent.find((r) => r.orderId === soldOrderId);
   assert.ok(row?.voidedAt, "จอต้องแยกป้าย 'ยกเลิกแล้ว' ออกจาก 'คืนแล้ว' ได้");
+  assert.equal(row?.returnEvents.length, 1);
+  assert.equal(row?.returnEvents[0].isVoid, true, "Timeline ต้องเรียกเหตุการณ์นี้ว่ายกเลิกบิล");
+  assert.equal(row?.returnEvents[0].refundAmount, 300);
+  assert.ok(row?.returnEvents[0].returnedByName);
+  assert.ok(row?.returnEvents[0].approvedByName);
 });
 
 test("voiding twice is safe, and a void with no reason is refused", async () => {
   const again = await voidPosSale({
     tenantId, deviceId, shiftId, orderId: soldOrderId,
-    actorUserId: cashierId, approvedByUserId: cashierId,
+    actorUserId: cashierId, approvedByUserId: approverId,
     reason: "กดซ้ำเพราะเน็ตหลุด", idempotencyKey: key("void-2"),
   });
   assert.equal(again.status, "VOIDED", "ยิงซ้ำต้องตอบว่าสำเร็จ ไม่ใช่ error");
 
   const noReason = await voidPosSale({
     tenantId, deviceId, shiftId, orderId: soldOrderId,
-    actorUserId: cashierId, approvedByUserId: cashierId,
+    actorUserId: cashierId, approvedByUserId: approverId,
     reason: "   ", idempotencyKey: key("void-3"),
   });
   assert.equal(noReason.status, "NOT_VOIDABLE");
@@ -583,7 +613,7 @@ test("split-payment return is counted once, while pending/cancelled bills are no
   assert.equal(sale.status, "SOLD", JSON.stringify(sale));
   if (sale.status !== "SOLD") return;
   const returned = await returnPosSale({
-    tenantId, deviceId, orderId: sale.orderId, actorUserId: cashierId,
+    tenantId, deviceId, shiftId, orderId: sale.orderId, actorUserId: cashierId,
     note: "ทดสอบ split refund", idempotencyKey: key("split-return"),
   });
   assert.equal(returned.status, "RETURNED", JSON.stringify(returned));
@@ -594,6 +624,55 @@ test("split-payment return is counted once, while pending/cancelled bills are no
   assert.equal(report!.returnCount, 1, "หนึ่ง return ที่มีสอง allocation ต้องนับครั้งเดียว");
   assert.equal(report!.returnTotal, 100, "refund amount ต้องไม่ถูกคูณตามจำนวน allocation");
   assert.equal(report!.cashRefunds, 100);
+
+  const recent = await listRecentPosSales(tenantId, deviceId, 20);
+  const row = recent.find((item) => item.orderId === sale.orderId);
+  assert.equal(row?.returnEvents.length, 1, "split refund ต้องเป็นเหตุการณ์คืนเดียวใน Timeline");
+  assert.equal(row?.returnEvents[0].refunds.length, 2, "แต่ยังต้องเห็นเงินคืนทั้งสอง allocation");
+  assert.equal(
+    row?.returnEvents[0].refunds.reduce((sum, allocation) => sum + allocation.amount, 0),
+    100,
+    "ยอดใน Timeline ต้องไม่ถูกคูณหรือหายเมื่อมีหลาย allocation"
+  );
+});
+
+test("bill history follows a non-cash refund from pending to completed", async () => {
+  const sale = await recordPosSale({
+    tenantId, deviceId, shiftId, cashierUserId: cashierId, idempotencyKey: key("card-sale"),
+    lines: [{ sku: SKU, size: SIZE, packQty: 1 }],
+    payments: [{ method: "CARD", amount: 100, ref: "CARD-SALE-REF" }],
+  });
+  assert.equal(sale.status, "SOLD", JSON.stringify(sale));
+  if (sale.status !== "SOLD") return;
+
+  const returned = await returnPosSale({
+    tenantId, deviceId, shiftId, orderId: sale.orderId, actorUserId: cashierId,
+    note: "ทดสอบ pending card refund", idempotencyKey: key("card-return"),
+  });
+  assert.equal(returned.status, "RETURNED", JSON.stringify(returned));
+  if (returned.status !== "RETURNED") return;
+  assert.equal(returned.settlementStatus, "PENDING");
+  assert.equal(returned.refunds.length, 1);
+
+  let recent = await listRecentPosSales(tenantId, deviceId, 20);
+  let event = recent.find((item) => item.orderId === sale.orderId)?.returnEvents[0];
+  assert.equal(event?.settlementStatus, "PENDING");
+  assert.equal(event?.refunds[0].status, "PENDING");
+  assert.equal(event?.refunds[0].completedAt, null);
+
+  const settled = await completePosRefundAllocation({
+    tenantId, deviceId, locationId, shiftId, allocationId: returned.refunds[0].id,
+    actorUserId: approverId, externalRef: "CARD-REFUND-REF",
+  });
+  assert.equal(settled.status, "COMPLETED", JSON.stringify(settled));
+
+  recent = await listRecentPosSales(tenantId, deviceId, 20);
+  event = recent.find((item) => item.orderId === sale.orderId)?.returnEvents[0];
+  assert.equal(event?.settlementStatus, "COMPLETED");
+  assert.equal(event?.refunds[0].status, "COMPLETED");
+  assert.equal(event?.refunds[0].externalRef, "CARD-REFUND-REF");
+  assert.ok(event?.refunds[0].completedAt);
+  assert.ok(event?.refunds[0].completedByName);
 });
 
 // ---- no-sale + นับปิดตา (8.0) ----------------------------------------
@@ -645,7 +724,7 @@ test("blind close hides expected cash while the shift is open, everywhere it cou
   // ถอนเกินยังต้องถูกปฏิเสธ แต่ห้ามบอกว่าเหลือเท่าไร
   const over = await recordCashMovement({
     tenantId, deviceId, shiftId, direction: "OUT", amount: 99999,
-    reason: "ทดสอบ", actorUserId: cashierId, approvedByUserId: cashierId,
+    reason: "ทดสอบ", actorUserId: cashierId, approvedByUserId: approverId,
     idempotencyKey: key("cash-blind-overdraw"),
   });
   assert.equal(over.status, "WOULD_OVERDRAW");
@@ -676,6 +755,123 @@ test("expected cash agrees between the report and closePosShift", async () => {
   assert.equal(closed.shift.expectedCash, reportExpected,
     "สองสูตรนี้ต้องได้เลขเดียวกัน ไม่งั้นกระดาษที่ผู้จัดการเซ็นจะไม่ตรงกับลิ้นชัก");
   assert.equal(closed.shift.cashVariance, -50);
+});
+
+test("a pending POS sale recovers after UNKNOWN product VAT is classified", async () => {
+  const before = await getVatSettings(tenantId);
+  const opened = await openPosShift({
+    tenantId, deviceId, openedBy: cashierId, openingFloat: 0,
+  });
+  assert.ok(opened.status === "OPENED" || opened.status === "ALREADY_OPEN", JSON.stringify(opened));
+  if (opened.status !== "OPENED" && opened.status !== "ALREADY_OPEN") return;
+  const recoveryShiftId = opened.shift.id;
+  const input = {
+    tenantId, deviceId, shiftId: recoveryShiftId, cashierUserId: cashierId,
+    idempotencyKey: key("vat-recovery"),
+    lines: [{ sku: SKU, size: SIZE, packQty: 1 }],
+    payments: [{ method: "CASH", amount: 100, cashTendered: 100 }],
+  } as any;
+
+  try {
+    await updateVatSettings(tenantId, {
+      ...before,
+      vatRegistered: true,
+      abbreviatedApproved: true,
+      cashRounding: "NONE",
+    });
+    await query(
+      `UPDATE bms_products SET vat_category = 'UNKNOWN' WHERE tenant_id = $1 AND sku = $2`,
+      [tenantId, SKU]
+    );
+
+    const stockSnapshot = async () => (await query<{ current_stock: number; reserved_stock: number }>(
+      `SELECT current_stock, reserved_stock FROM bms_inventory
+        WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4`,
+      [tenantId, locationId, SKU, SIZE]
+    )).rows[0];
+    const stockBefore = await stockSnapshot();
+    const first = await recordPosSale(input);
+    assert.equal(first.status, "PAYMENT_FAILED", JSON.stringify(first));
+    assert.match(String((first as any).reason ?? ""), /ยังไม่ได้ระบุประเภท VAT/);
+
+    // Both clients preserve this exact key/payload while the operator corrects VAT.
+    const stockPending = await stockSnapshot();
+    assert.equal(Number(stockPending.current_stock), Number(stockBefore.current_stock));
+    assert.equal(Number(stockPending.reserved_stock), Number(stockBefore.reserved_stock) + 1);
+    for (let retry = 0; retry < 2; retry++) {
+      const refused = await recordPosSale(input);
+      assert.equal(refused.status, "PAYMENT_FAILED");
+      assert.deepEqual(await stockSnapshot(), stockPending, "repeated refusal must not reserve more stock");
+    }
+
+    const pending = await query<{ id: string; status: string; vat_category: string }>(
+      `SELECT o.id, o.status, oi.vat_category
+         FROM bms_orders o
+         JOIN bms_order_items oi ON oi.tenant_id = o.tenant_id AND oi.order_id = o.id
+        WHERE o.tenant_id = $1 AND o.idempotency_key = $2`,
+      [tenantId, input.idempotencyKey]
+    );
+    assert.equal(pending.rows[0]?.status, "PENDING", "invoice failure must leave the reserved order retryable");
+    assert.equal(pending.rows.length, 1, "repeated VAT refusal still owns exactly one order/item");
+    assert.equal(pending.rows[0]?.vat_category, "UNKNOWN", "the original order captured the unresolved VAT value");
+
+    await query(
+      `UPDATE bms_products SET vat_category = 'N' WHERE tenant_id = $1 AND sku = $2`,
+      [tenantId, SKU]
+    );
+    const retried = await recordPosSale(input);
+    assert.equal(retried.status, "SOLD", JSON.stringify(retried));
+    assert.equal(retried.status === "SOLD" ? retried.replayed : false, true,
+      "the retry must finish the original order rather than create another bill");
+    const replayed = await recordPosSale(input);
+    assert.equal(replayed.status, "SOLD");
+    if (replayed.status === "SOLD" && retried.status === "SOLD") {
+      assert.equal(replayed.orderId, pending.rows[0].id);
+      assert.equal(replayed.orderId, retried.orderId);
+    }
+    const stockSold = await stockSnapshot();
+    assert.equal(Number(stockSold.current_stock), Number(stockBefore.current_stock) - 1);
+    assert.equal(Number(stockSold.reserved_stock), Number(stockBefore.reserved_stock));
+    const paymentCount = await query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM bms_payments WHERE tenant_id=$1 AND order_id=$2`,
+      [tenantId, pending.rows[0].id]
+    );
+    assert.equal(Number(paymentCount.rows[0].n), 1, "successful retries must not collect payment twice");
+
+    const repaired = await query<{
+      orders: string;
+      vat_category: string;
+      taxable_amount: string;
+      exempt_amount: string;
+    }>(
+      `SELECT COUNT(DISTINCT o.id)::text AS orders,
+              MIN(oi.vat_category) AS vat_category,
+              MIN(doc.taxable_amount)::text AS taxable_amount,
+              MIN(doc.exempt_amount)::text AS exempt_amount
+         FROM bms_orders o
+         JOIN bms_order_items oi ON oi.tenant_id = o.tenant_id AND oi.order_id = o.id
+         LEFT JOIN bms_tax_documents doc ON doc.tenant_id = o.tenant_id AND doc.order_id = o.id
+        WHERE o.tenant_id = $1 AND o.idempotency_key = $2`,
+      [tenantId, input.idempotencyKey]
+    );
+    assert.equal(Number(repaired.rows[0]?.orders), 1, "same key must still own exactly one order");
+    assert.equal(repaired.rows[0]?.vat_category, "N");
+    assert.equal(Number(repaired.rows[0]?.taxable_amount), 0);
+    assert.equal(Number(repaired.rows[0]?.exempt_amount), 100);
+  } finally {
+    await query(`UPDATE bms_products SET vat_category = 'V' WHERE tenant_id = $1 AND sku = $2`, [tenantId, SKU]);
+    await updateVatSettings(tenantId, before);
+    const report = await getPosShiftReport(tenantId, recoveryShiftId);
+    if (report) {
+      await closePosShift({
+        tenantId,
+        shiftId: recoveryShiftId,
+        closedBy: cashierId,
+        countedCash: Number(report.expectedCash ?? 0),
+        note: `${TAG} VAT recovery close`,
+      });
+    }
+  }
 });
 
 test("expense retries return their committed result after the shift has closed", async () => {

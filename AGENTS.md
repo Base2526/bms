@@ -7,7 +7,8 @@ BMS is an AI-first business operating system, not a chatbot: `Customer -> AI -> 
 Inventory -> Payment -> Shipping -> Dashboard`. The database and backend services are the source of
 truth; AI interprets intent, selects approved tools, and explains verified results.
 
-Docs index: [CLAUDE.md](CLAUDE.md). **Full per-domain rules:
+Docs index: [CLAUDE.md](CLAUDE.md). Thai customer/sales overview:
+[docs/business/product-overview-th.md](docs/business/product-overview-th.md). **Full per-domain rules:
 [docs/agent-invariants.md](docs/agent-invariants.md)** — this file has the short form; read the
 matching section there before changing that domain. Two are required reading, not optional:
 [docs/AI_GUIDELINES.md](docs/AI_GUIDELINES.md) before changing prompts/AI orchestration/AI
@@ -35,125 +36,172 @@ wrong, and update the doc in the same change.
 | --- | --- |
 | `apps/web/lib/bms/` | Shared business services — the only BMS layer allowed to run SQL |
 | `apps/web/lib/bms/tools/` | AI tool catalog + runtime, shared by customer pipeline and staff assistant |
+| `apps/web/lib/bms/assistantKnowledge/` | Deterministic bilingual capability/guide catalog + retrieval (no DB, no network) |
 | `apps/web/lib/bms/pharmacy/` | Flag-gated pharmacy intake |
+| `apps/web/lib/bms/deliveryPlatforms/` | Delivery-platform adapters, capability matrix, webhook inbox and command outbox workers (foodpanda sandbox/shadow; GrabFood and LINE MAN contract-blocked) |
 | `apps/web/app/api/bms/` · `apps/web/graphql/` | REST/webhooks/cron · GraphQL schema + resolvers |
 | `apps/web/app/(admin)/admin/` | Admin UI (incl. `assistant`, `revisions`, `manual`, `system-health`) |
+| `apps/web/components/work-assistant/` | Global admin assistant Drawer, shared confirm mutations, POS register guide surface |
 | `apps/web/app/(main)/` · `(auth)/` · `(checkout)/` | Public landing/products/`live-dashboard` · auth+signup · signed-link checkout |
-| `apps/ws/` · `packages/` | WebSocket gateway · shared GraphQL + Redis pub/sub |
+| `apps/mobile/` | Bare React Native POS — secure device pairing, generated Apollo GraphQL reads/commands, cashier PIN/RBAC, Wi-Fi/LAN ESC/POS receipt printing, and named WS invalidation for retail/restaurant/board-game/branch-inventory/shift workflows |
+| `apps/web/scheduler/` · `apps/web/Dockerfile` (`scheduler` target) | Opt-in central cron dispatcher — timing only; all business logic stays in the Web cron routes |
+| `apps/desktop/` | Electron POS shell for Windows/Linux/macOS — first-run pairing, OS-keystore device token, origin-restricted IPC bridge; it hosts `/pos` and owns no business rule |
+| `apps/kiosk-desktop/` | Separate assisted-pilot customer ordering shell for restaurant `/kiosk/[token]` and food/beverage `/retail-kiosk/[token]`; branch-bound device credential and maintenance PIN, no POS token or payment authority |
+| `apps/kiosk-android/` | Source-only Android customer Kiosk pilot shell for both public page/device contracts; no signed release, target hardware or MDM validation yet |
+| `apps/web/app/learn/` · `apps/web/lib/learning/` | Public bilingual Kiosk pilot lessons and Flow; instructional content only, with no POS or payment authority |
+| `apps/retail-local-agent/` · `deploy/retail-local/` | Go host agent (resumable staging, update transaction, signed licence evidence, local licence UI, installation telemetry) · Retail Local Compose profile, Managed Runtime and online/offline installer builds — a delivery layer that owns no business rule |
+| `apps/ws/` · `packages/graphql-core/` | Subscription-only WebSocket gateway (no database connection, ever) · shared typeDefs/resolvers used by both web and ws |
+| `packages/realtime/` | The one realtime contract: event union + per-event audience/permission rules, topic builders, validation/redaction, ticket claims, `subscriptionAuth`, `NAMED_REALTIME_SUBSCRIPTIONS` |
+| `schema.graphql` | Committed SDL artifact used by in-repo RN codegen and external clients (`npm run schema:export`) |
 | `db/migrations/` · `docs/` · `scripts/` | Ordered idempotent migrations · docs · log triage, AI evals, load tests |
 
 ## Hard invariants (short form)
 
-- **AI tool-calling** — two surfaces, one runtime. Customer (`pipeline.ts`) gets only
-  `customerTools()`; no sensitive tool is ever exposed there. Staff (`/admin/assistant`) gets
-  `staffTools(perms)`, re-checked by `requirePermission()` immediately before execution; sensitive
-  tools (refund, cancel, adjust stock, merge, confirm/reject payment, email a report) are
-  **propose-only** — the UI's Confirm fires the pre-existing permission-gated mutation. Every attempt
-  is audited as `ai.tool_call` without raw args. Quota is consumed once per loop, not per round-trip.
-- **Multi-item customer requests** — one chat message can name several products at once.
-  `requestedItems.ts` (`parseRequestedItems`) is the *only* splitter for "how many things did the
-  customer ask for" — it never resolves a SKU, never converts a pack unit into a piece count, and
-  never defaults a missing quantity to 1; do not write a second splitter. A pack's `packCode`
-  reaches `create_order` as a name only — pieces-per-pack and pack price always come from
-  `bms_product_packs`, resolved server-side, never supplied by the model. `evaluatePharmacySale()`
-  reports every blocking SKU in one pass, but a basket with any blocker is still rejected whole —
-  never let some lines through because others failed.
-- **Customer-surface PII** — checkout tools resolve the customer only from the server-established
-  `(tenant_id, channel, customer_ref)`, never an id the model supplies, and return *completeness*
-  (booleans/counts/`missingFields`), never the raw name, phone, or address.
-- **Payment channels** — never name a method the shop has not configured
-  (`paymentConfiguration.ts`). No hardcoded bank/PromptPay/QR examples on the customer surface.
-- **Signed checkout link** — the HMAC token is the only authority; never accept tenant id, order id,
-  amount, or customer identity from the request body. Amount comes from the order. It creates
-  `PENDING` only — never auto-confirm a payment.
-- **AI usage accounting** — keep `billable_credits` (charged), `provider_calls` (attempts), and
-  `actual_cost_usd` (attributed cost) separate. A retry or provider fallback shares one
-  `meta.usage_group_id` and bills **one** credit. Unknown cost is `NULL`, never `0`. Cost attribution
-  is not a provider invoice.
-- **Shared-provider completions** flow through `finalizeAiUsageEvent()` — a parallel success/error
-  path silently stops AI Provider Health from covering it.
-- **Failure alerting** — never hook it off a tool's audit `outcome` (that merges real exceptions with
-  ordinary "product not found"). Report next to the existing `console.error` sites, and keep the
-  notification step time-bounded — it is awaited on the customer-reply path.
-- **Carriers** — Flash/Kerry are mock-ready scaffolds, not live adapters; do not "finish" one by
-  guessing endpoints or payloads. A carrier call never runs inside the fulfillment transaction, the
-  shipment UUID is the idempotency key, and a failed booking stays visible and retryable rather than
-  degrading silently into "manual".
-- **POS/tax** — a device token is not a user; every mutating `/api/pos/*` route re-checks the
-  cashier PIN and an action permission server-side. Settlement (stock, FEFO lots, tax document) is
-  one atomic transaction, and every mutating action — sale, return, refund settlement, and (since
-  `9.5`) a standalone drawer cash in/out, and (since `9.6`) a POS PO receipt — takes a stable client idempotency key so a lost response
-  replays the original write instead of double-charging or moving cash twice. Refund allocations
-  split cash (immediate) from non-cash (pending until `payment.refund`); a shift can't close with a
-  pending allocation, and a return refunded across cash + card must still count once, not once per
-  allocation row. Tax documents are immutable once issued; e-Tax submission (`7.94`) is a separate
-  gated queue, not automatic, and its cron route doesn't yet call `recordJobRun()` like the others —
-  don't copy that. `pos_only` accounts are hard-blocked from `/admin` login, not just hidden from the
-  menu. **A manual discount, a void, and cash out of the drawer each demand a second person's PIN
-  even when the operator holds the permission themselves** — holding a right and exercising it must
-  be two separate acts in the evidence. A void is not a return: it reuses the return machinery but
-  carries `isVoid`, and its `voided_at` stamp, tax-document cancellation, and audit row happen
-  **inside that reversal's transaction**, never a second one afterwards. Serial-number checks (`8.3`)
-  span the whole bill, not one line at a time, and the DB write that marks a serial `SOLD` is
-  race-safe against two bills claiming it at once. A shift report only answers to the device that
-  owns the shift. POS PO receiving derives the branch from the device, re-checks `purchase.receive`,
-  and commits stock/movement/audit/retry result together. Bluetooth HID is globally captured only
-  after a configured positive prefix; timing/focus is never treated as proof of a scanner. Full detail:
-  [agent-invariants.md § POS and tax](docs/agent-invariants.md#pos-and-tax).
-- **Branch inventory ops (`7.98`)** — a transfer is two steps (send, then receive) so goods in
-  transit belong to no branch; that is what keeps a count at the source correct while the van moves.
-  A send never moves reserved stock, and a short receive books the shortfall as lost in transit at
-  the source rather than letting it vanish between two branch totals. A count applies
-  `counted − snapshot` (snapshot taken when the line was first entered), never an absolute, so sales
-  during the count survive; applying is refused if it would drop stock below what customers reserved.
-  `inventory.count` and `inventory.count.apply` are separate on purpose — walking the shelves and
-  signing off the shrinkage are different jobs.
-- **Decision intelligence (`9.12`–`9.14`)** — Q1/Q2 recommendations are advisory: refreshing an
-  action never creates a PO or mutates stock, and lost-sale/restock feedback must represent observed
-  demand rather than a guess. Q3 retention uses identified customers and paid orders only. A
-  next-product suggestion must come from verified basket history; no evidence means no product.
-  Treatment is propose-only (`NEW -> ACCEPTED -> CONTACTED`), holdout rows can never be contacted,
-  and conversion attribution is bounded to 30 days before open cases expire. Keep `retention.view`
-  independent from `followup.view`; sharing a page must not silently widen either permission.
-- **Cross-tenant jobs** — a manual "run now" over a cron/service function that scans all tenants must
-  pass the caller's own `tenantId`. A tenant-scoped grant firing a fleet-wide job is a tenancy leak.
-- **Redis** backs five separate things (pub/sub, read-through cache, admin session revocation, job
-  runs, GraphQL request-latency metrics behind `/admin/system-health`) — do not conflate them or add
-  a new client; reuse `sharedRedisClient` from `lib/cache.ts`. The cache is fail-open; **rate limiting
-  is not** (it degrades to a per-instance window, never to "allow everything"). Do not cache
-  product/catalog reads — they are intentionally always-fresh.
-- **Multi-instance** — file bytes go through `lib/storageDrivers/`, fleet-wide state goes to Redis or
-  Postgres (never a module-level `Map`), and a scheduled job that reads-then-acts must claim its
-  batch (`FOR UPDATE SKIP LOCKED` or compare-and-set) or two schedulers double-fire it.
-- **Env knobs** — a new key/model/URL/rate needs an entry in the `web` service `environment:` block of
-  **all three** compose files. `--env-file` does not inject it; a missing one reads as `undefined`
-  with no error.
+One line per rule. Long form: [docs/agents-long-form.md](docs/agents-long-form.md) · authoritative
+detail per domain: [docs/agent-invariants.md](docs/agent-invariants.md) — read the matching section
+before changing that domain.
+
+**AI and customer chat**
+- Two surfaces, one runtime: customer gets `customerTools()` only (no sensitive tool); staff gets
+  `staffTools(perms)` re-checked by `requirePermission()` before execution; sensitive staff tools are
+  propose-only and the Confirm button must show the mutation and its server-composed args. Every
+  attempt audits `ai.tool_call` without raw args; quota is spent once per loop.
+- `requestedItems.ts` is the only multi-item splitter; it never resolves SKUs, converts pack units
+  or defaults a missing quantity to 1. Pack size/price always come from `bms_product_packs`.
+- Customer PII: resolve the customer only from server-established `(tenant, channel, customer_ref)`;
+  tools return completeness, never raw name/phone/address. Never name an unconfigured payment
+  method. The signed checkout HMAC is the only authority and creates `PENDING` only.
+- Customer chat states published facts only (`10.43`, `10.51`–`10.53`): unknown = "not provided",
+  capacity ≠ vacancy, truncated ≠ absent, no invented wait time. Answer evidence (`10.53`) is
+  provenance in a savepoint, never a verdict, never retries a business action.
+- Pharmacy (`10.44`–`10.47`): chat stays non-clinical; a clinical question gets an `APPROVED`
+  per-shop guidance body or the fixed handoff verbatim; only a licensed pharmacist approves (licence
+  row locked until commit, no Administrator shortcut); editing approved text returns it to `DRAFT`.
+  Emergency wording is checked on the raw message before any DB read. Shift evidence ≠ "pharmacist
+  present now".
+- A pharmacist approval is spent once, in the sale's own transaction (`markAssessmentOrderCreatedInTx`);
+  a cancelled bill does not return it. `ONLINE_SALE_PROHIBITED` is per channel; `evaluatePharmacySale()`
+  defaults to `"online"` (strict). Clinical evidence streams only from
+  `/api/bms/pharmacy/evidence/[id]/file` with `pharmacy.evidence.read` (Pharmacist only).
+- AI accounting: keep `billable_credits`, `provider_calls`, `actual_cost_usd` separate; retries
+  share one `usage_group_id`; unknown cost is `NULL`. Monthly points (`10.56`, `10.102`): Free 100 /
+  Pro 1,000 / Growth 2,500 / Business 5,000 after the scheduled `10.73` transition
+  (old Business allowance through rollout month),
+  reset 00:00 Asia/Bangkok; no USD cap; attempts recorded before I/O; only
+  DB-verified platform admins change plans/points. Shared-provider completions go through
+  `finalizeAiUsageEvent()`. Never hook failure alerts off a tool's audit outcome.
+- Customer merges need `customer.edit` + a ten-minute signed preview + reason/method/evidence/
+  confirmation, committed with the `customer.merge` audit; AI never supplies proof. Web-chat
+  `sessionId` is an opaque 30-day tenant-bound signed token; unsigned ids start a new identity.
+
+**Security and platform**
+- Every `/api/**` route guards itself (`middleware.ts` covers `/admin/**` only):
+  `authorizeAdminRoute(perm)` for staff, signatures for webhooks, `authorizeCronRequest()` for cron
+  (503 when the secret is unset — never `if (secret && …)`). Never read the tenant from the body;
+  public routes need `rateLimit()`.
+- Secrets resolve in a function that throws in production when missing; never `process.env.X ||
+  "literal"`, never a module-level const, never exported. Compare secrets/signatures in constant time
+  (`lib/bms/crypto.ts`), never with `===`; a cashier PIN never goes in a URL (`x-pos-cashier-pin`).
+- Anonymous routes answer with `publicErrorMessage()`, never a raw caught `error.message`; a file id
+  taken from user text is read with its `tenant_id`.
+- Files: `files.tenant_id` mismatch answers 404; `visibility` missing = private; uploads bind the
+  owner from session/device/signed token only. Personal uploads carry `owner_user_id` (`10.109`);
+  community-chat images/audio are private and stream only to members of the referencing chat (a
+  session alone is not enough); key/config/script-like artifacts are never generic public downloads.
+- Nothing touches `bms_inventory` without `tenant_id` (+ branch); every stock change writes a
+  movement in the same transaction. Who holds reserved stock is derived from `bms_order_stock_lines`.
+- A manual "run now" of a fleet-wide job passes the caller's own tenant. Redis has five separate
+  uses — reuse `sharedRedisClient`; cache is fail-open, rate limiting is not. Multi-instance state goes
+  to Redis/Postgres, never a module `Map`; scheduled read-then-act jobs claim with `SKIP LOCKED`.
+- A new env knob goes into the `web` `environment:` block of all three compose files.
+- Mail: `MAIL_PROVIDER=smtp` uses implicit TLS on 465/2465 and requires STARTTLS elsewhere;
+  `normalizeReplyTo()` drops invalid reply-to; apply `10.59` before enabling SMTP. One cron owner:
+  the Docker `scheduler` (timing only, no DB/AI credentials) or GitHub, chosen by `BMS_CRON_RUNNER`.
+
+**POS, tax and money**
+- A device token is not a user: every mutating `/api/pos/*` and GraphQL POS op re-checks cashier PIN
+  + permission; settlement is one transaction; every money/stock/drawer action carries a stable
+  idempotency key. Manual discount, void and drawer cash-out need a second person's PIN.
+- A void reuses the return machinery inside its own transaction; serial checks span the bill; shift
+  reports answer only the owning device; refund allocations split cash (now) from non-cash (pending).
+- A return reconciles lot identity before refunding in the same transaction. Unknown source lots,
+  mixed tracked/untracked stock, conflicting expiry, or a no-receipt return into existing/tracked
+  lots fails closed with `STOCK_REVIEW_REQUIRED`; no stock/refund/return evidence may partially land.
+- Open-item retail sales (`10.129`–`10.130`) are cash-only, PIN/`pos.sell`/`pos.open_item.sell`
+  gated, and record app-role append-only `bms_order_open_items` instead of creating a SKU, stock
+  movement, or `bms_order_extra_lines` service fee. Freeze label, quantity, amount, and `V`/`N`
+  tax choice at sale;
+  cost stays unknown. Return/void appends `bms_pos_return_open_items` without adding stock; an
+  exchange needs a separate new sale. Reject open items in deposit, pharmacy, restaurant, board-game,
+  coupon, points redemption, manual-discount, and Emergency Offline flows. Preserve an open-item basket when
+  switching or resuming workflows.
+- Money authority is `bms_order_items.line_amount` (`10.13`), never `unit_price × qty`. Tax documents
+  are immutable; a full invoice issues only for a completed, never-voided/returned bill; back office
+  refuses cancel/return/refund with an active tax document.
+- Expenses (`10.11`): input VAT only on a valid `TAX_INVOICE`; corrections are `VOID`. Supplier
+  notes (`10.37`) store positive differences, claim in the month received, move no cash/stock.
+- Bank reconciliation (`10.110`) is a feature-flagged evidence sidecar: statement import and
+  human-confirmed links never update payment, AR, expense, refund, settlement, tax or ledger rows.
+  Generic file download must not bypass its dedicated tenant/RBAC route.
+- Receipt-QR invoice requests (`10.38`–`10.39`): tenant/order from the signature, hashed tracking
+  secret, 3 submissions within 168 h, staff issue with `tax.document.issue` + branch + reviewed
+  version. PDF email (`10.58`) is an outbox committed with the invoice; failure never undoes issuance;
+  the copy is never e-Tax.
+- `BUY_A_GET_B` (`10.41`) gifts are real direct-stock lines frozen in `pricing_snapshot`; returns
+  use the frozen rule.
+- Credit sales (`9.30`) open AR in the settlement transaction; collection is a drawer cash-in on the
+  collecting shift. Store credit/points/deposits are liabilities, never Product SKUs.
+- Emergency Offline (`10.5`) is a plain-retail cash queue on the phone only; replay uses the original
+  idempotency key; accepted cash is never discarded. The desktop shell owns only the keystore
+  credential (Linux refuses `basic_text`) and no business rule. Native Wi-Fi printing sends only
+  server-backed receipt raster after `DLE EOT` checks.
+
+**Domains**
+- Kiosk public guides must follow the assisted proposal → staff kitchen acceptance → POS payment order. A request code is not a queue number; a catalog quote or printer test page is not payment or receipt evidence. Recorded guide audio requires published files matching its transcript and provenance.
+- Catalog (`9.40`–`9.52`): sizes come from `bms_product_variants`, never `bms_inventory`; channel
+  visibility is `bms_product_sales_surfaces`; only `RECIPE`/`MODIFIER`/`WEIGHTED_PRODUCT`/`WASTAGE`/
+  `KITCHEN_WORKFLOW` capabilities gate behaviour.
+- Restaurant (`9.44`–`9.62`): a check settles through `recordPosSale()`; round replacement is one
+  transaction; modifiers are server-priced and valid only on `RECIPE`; restaurant permissions are its
+  own. Online orders need branch + `fulfillmentType`; payment never creates kitchen work; shift-open
+  clears only expired sold-out rows; line cancellation reuses `processPosReturn()`.
+- Board game (`9.79`–`10.7`, `10.40`–`10.50`): a billing group owns money, a seating owns the table;
+  time/passes/offers are entitlements, never SKUs; coverage applies only at group close. Chat booking
+  previews without writing, writes after the latest-summary affirmative, `CONFIRMED` only with
+  `chat_auto_confirm` on a no-deposit branch, ≤3 active CHAT bookings per customer.
+- Branch inventory (`7.98`): transfers are send then receive; counts apply `counted − snapshot`;
+  native ops use the `9.88` idempotency record. Counts refuse lot/expiry identity they cannot carry.
+  `10.107` transfer-lot code and migration are committed, but remain WIP for rollout; clone DB
+  verification is not production deployment. Do not claim the feature available in production.
+- Store operations (`10.91`–`10.98`): checklists/rosters are evidence, not payroll/presence proof;
+  production moves stock only on explicit post; material plans never move stock; quality holds
+  restrict usable lots without changing physical or valuation balances.
+- Delivery platforms (`10.12`–`10.21`): capability-gated, never guessed; verified mappings only;
+  provider calls run after commit from the outbox; GrabFood/LINE MAN contract-blocked.
+- Retail Local is a deployment profile, not a fork; licensing is evidence-only and fail-open; never
+  fall back to an offline bundle silently; technical pilot, not GA.
+- Social Login (`10.22`): per-surface switch AND ready config; secrets in env only. Sample data
+  (`10.26`) is deleted by ledger, never by name prefix. Decision intelligence (`9.12`–`9.14`) is
+  advisory/propose-only.
+- Realtime: outbox row in the same tenant tx, dispatched after commit; `apps/ws` never touches
+  Postgres; new events use `packages/realtime` only; 18 named views share one authorizer.
+- Typed GraphQL: regenerate `schema.graphql` in the same change; no caller-supplied scope; business
+  rejections stay in `data.<op>.status`, not GraphQL errors. A module type resolver runs only if
+  `graphql/resolvers.ts` lists it (`graphql-type-resolver-wiring-contract`).
 
 ## i18n
 
-Four mechanisms; the first three are real, the fourth is dead:
-
-1. `apps/web/i18n/` + `useI18n()` — the shared dictionary (**68 namespaces / 3,552 keys per language,
-   exact th↔en parity** as of 2026-08-15). This is what the per-user language preference switches.
-2. `resolveBilingual()` (`lib/static-page-i18n.ts`) — page-local content objects. Use for new
-   prose-heavy public pages.
-3. Inline `lang === "en" ? … : …` — used by `/shop/**` and `/checkout` metadata. Fine as-is.
-4. `lib/i18n.ts` + `useTranslation()` + `locales/` — **dead**; delete rather than extend.
-
-Coverage: all public/auth/legal pages, storefront, checkout, nav chrome, and **48 of 78** admin
-`.tsx` files. The remaining 30 are layout/loading guards and English-only legacy platform pages
-(`admin/roles`, `admin/logs`, `admin/files`, `admin/posts`/`post/**`, `admin/operations-schedule`,
-`admin/dev/sql-console`) — not Thai leaks.
-
-**Thai a grep will flag but that must NOT be "fixed"**: customer-facing brand voice, regexes matching
-a customer's raw typed Thai, CRM tag *values*, the CSV import template's header map,
-`admin/playground` sample prompts, `฿`, and `admin/pharmacy-review-mockup`'s mock case data.
-
-Counts are snapshots — re-run
-`grep -rl "useI18n\|resolveBilingual" "apps/web/app/(admin)/admin" --include=*.tsx | wc -l` rather
-than trusting them, and update this section after any i18n pass. Per-file detail and the reusable
-per-user-preference pattern:
-[agent-invariants.md § i18n](docs/agent-invariants.md#i18n-coverage-what-bilingual-actually-means-today).
+- Operational scripts (PowerShell/shell/release tools) print English, ASCII where practical; keep
+  existing UTF-8 BOMs (PowerShell 5.1) and LF for Unix scripts.
+- `apps/web/i18n/` + `useI18n()` is the shared dictionary (exact th↔en parity). **A key must live in
+  the namespace its `t()` prefix names** — a miss renders the raw key while `tsc`/build stay green.
+  `i18n-keys-contract` checks literal keys; runtime-built keys and `adminNavigation.ts` labels
+  (checked by `admin-navigation-contract`) need care.
+- `resolveBilingual()` for prose-heavy public pages; inline `lang === "en"` is fine where it exists;
+  `lib/i18n.ts` + `locales/` is dead — delete, don't extend.
+- Don't "fix" intentional Thai: brand voice, regexes on customer-typed Thai, CRM tag values, CSV
+  import headers, playground prompts, `฿`, mockup data.
+- Counts and per-change history: [docs/agents-long-form.md § i18n](docs/agents-long-form.md#i18n-long-form-including-dictionary-count-history).
 
 ## Frontend and CSS Modules
 
@@ -164,6 +212,9 @@ per-user-preference pattern:
   silently dropped. Target third-party classes with ordinary descendant selectors.
 - Keep public auth routes in `isAuthPath()` and other public standalone routes (e.g. `/checkout`) in
   `skipsSessionLayer()` (`ClientProviders.tsx`). Two different gates; don't widen the wrong one.
+- antd v5 `message`/`notification`/static `Modal` render nothing on React 19 without
+  `lib/antdReact19Render.ts`, which stays the first import of `ClientProviders.tsx`. `srcDoc` iframes
+  get `sandbox=""`; a shop "today" is `bangkokDateKey()`.
 - Scope Thai-only typography through `html[lang="th"]` so English layout is unaffected.
 - Public CTAs are session-aware: with a valid admin session, send the user to `/admin/dashboard`
   instead of showing "start free" / "log in" again.
@@ -186,8 +237,11 @@ per-user-preference pattern:
 
 ## Database and migration rules
 
-- Add a new numbered migration; never rewrite one that may already have been applied. Migrations must
-  be safe to re-run (guarded/idempotent style already in `db/migrations/`).
+- Add a new numbered migration; never rewrite one that may already have been applied. Before choosing
+  the number, inspect all migration filenames numerically and search for cross-branch collisions.
+  A migration number/name is deployment identity: if an unapplied collision is renumbered, update
+  every code/test/doc reference in the same change and document handling for environments that ran
+  the old name. Migrations must be safe to re-run (guarded/idempotent style in `db/migrations/`).
 - Every new tenant-owned `bms_*` table needs `tenant_id`, an RLS policy, and `bms_app` grants — follow
   `4.2__bms_rls.sql` and `4.3__bms_rls_role.sql`.
 - Use `beginTenantTx()` for tenant writes; keep multi-step stock/order/payment changes atomic. Pass
@@ -205,9 +259,39 @@ per-user-preference pattern:
   `CURRENT_DATE`: an app on `Asia/Bangkok` against a UTC database then issues duplicates every
   morning until 07:00.
 - Parameterized queries only. Preserve append-only audit/history semantics.
+- **A trigger that runs inside a business transaction can roll that business write back**, so the
+  realtime triggers (`9.71`/`9.72`) are held to stricter rules than "it compiles":
+  - **One function may only reference columns that exist on every table it is attached to.**
+    PL/pgSQL resolves `NEW.<field>` against the real row type, and a `CASE`/`IF` guard on
+    `TG_TABLE_NAME` is not proof that the other branch is never resolved. Use `to_jsonb(NEW)->>'x'`
+    or a function per table. `9.73` only added table-name branches to the old shared POS trigger;
+    `9.74` deliberately replaced it with `bms_realtime_pos_device_trigger()` and
+    `bms_realtime_pos_shift_trigger()` because `bms_pos_devices` has `active` while
+    `bms_pos_shifts` has `status`/`device_id`. Do not collapse those functions back into one shared
+    `NEW.status`/`NEW.active` implementation without proving it on the throwaway database.
+    `9.84` also keeps `last_seen_at`/receipt-counter bookkeeping out of the device trigger; otherwise
+    authenticating an RN GraphQL request emits `device.session.changed` and prompts a needless
+    verify/refetch cycle.
+  - **`SECURITY DEFINER` + `BYPASSRLS` does not replace a table grant.** `BYPASSRLS` skips the row
+    policy only; a missing `GRANT` is still `42501` and rolls back the caller's write. Grant every
+    table the function reads, plus `INSERT` on the outbox and `USAGE` on its sequence, at column
+    level following `8.4__grant_bms_app_read_users_roles.sql`.
+  - `9.70` runs `CREATE ROLE … BYPASSRLS`, so **that file needs a superuser connection**; it will
+    start failing the day `app` is downgraded to a non-superuser as planned.
+  - Retention (`bms_cleanup_realtime_outbox`) only deletes `PUBLISHED`/`FAILED`. Installing the
+    triggers while nothing drains the outbox grows `PENDING` without a bound, and the
+    `REALTIME_*_ENABLED` flags do not stop event production — they gate delivery. The only way to
+    stop production today is to drop the triggers, so a migration in this family needs a written
+    `ROLLBACK` block.
+  - Prove any change on the throwaway instance in
+    [docs/architecture/realtime-test-database.md](docs/architecture/realtime-test-database.md),
+    against a restored dump. `db/migrations` cannot build an empty database (`1.24` vs `001`).
 - Document new tables, states, constraints, and dependencies in `docs/architecture/database.md` and
   the relevant business doc. If operator workflows change, update the in-app manual
   (`app/(admin)/admin/manual/page.tsx`) in the same change.
+- `business_archetype` is a starter preset only. Migration `9.43` locks it after the tenant's first
+  real order; demo rows marked `FAKE-*` do not count. Any UI list for the field should use the shared
+  bilingual `shop_archetypes.*` labels rather than hardcoded strings.
 - Inbox diagnostics stay split: `Emit` publishes a realtime event only (no rows, no external calls);
   `Create Msg` writes diagnostic rows but never runs the AI pipeline or sends to a channel.
 
@@ -220,6 +304,13 @@ per-user-preference pattern:
 - `401` for missing/invalid auth, `403` for authenticated-without-permission. A permission failure is
   never a logout.
 - Hiding a menu item is not authorization. Enforce on the server.
+- Cloud feature gates (`10.74`): Pro+ scheduled reports, Business new Retention analyses. Legacy
+  tenant version 1 permanently keeps both; new tenants default to 2. Never revoke existing work,
+  gate core data/POS or Retail Local, reset legacy status on rerun, or bypass existing RBAC.
+- A REST route mirrors the permission of the GraphQL resolver doing the same job (`order.pay`,
+  `purchase.receive`, `report.view`, `inbox.reply`, …) — do not invent a second, looser rule for the
+  same action. "Logged in" is not a permission: an upload endpoint gates on the permission the step
+  that consumes the file needs.
 - Public login/registration normalizes identity through `lib/auth/identity.ts` (trim + NFKC +
   lowercase); never add an auth path that queries raw `email = $1`. Google ID tokens must be verified
   with `google-auth-library` (decoding claims is an account takeover); Facebook debug-token
@@ -244,11 +335,13 @@ Platform-admin, **read-only** page answering "how is the system doing right now"
 never add a button here that writes, restarts, or mutates anything. `lib/bms/systemHealth.ts` is a
 **composition layer, not a new subsystem**: reuse an existing service if one exists, and every read
 returns `{ok:false, error}` instead of throwing (an unapplied migration must degrade to one warning
-card, not a 500). GraphQL latency/error-rate metrics live in Redis histograms
+card, not a 500). GraphQL and wrapped REST latency/error-rate metrics live in Redis histograms
 (`lib/bms/requestMetrics.ts`), not Postgres, on purpose — do not add a per-request DB write here or a
-process-local `Map`. Full rationale, what it does not answer yet (slow-query, REST latency,
+process-local `Map`. Full rationale, what it does not answer yet (slow-query, unwrapped REST latency,
 container CPU/memory), and the request-metrics design tradeoffs:
 [agent-invariants.md § Observability](docs/agent-invariants.md#observability-adminsystem-health).
+For incident triage, distinguish `system_logs.level` from structured `status`; use
+[the log runbook](docs/architecture/logging-and-triage.md) before classifying a row as a server fault.
 
 ## Working method
 
@@ -265,36 +358,26 @@ dumps. Never commit `.env*`, tokens, customer data, or credentials.
 
 ## Testing and verification
 
-No repository-wide test script. Use checks proportional to the change:
-
 ```bash
-cd apps/web && npx tsc --noEmit && npm run build
+cd apps/web && npm run gate   # release features → regression inventory → typecheck → every DB-free contract suite → production build
 ```
 
-(`apps/ws`, `packages/graphql-core`, `packages/realtime` each have their own `npm run build`.)
-
-- Never claim a check passed unless it was run successfully.
-- Schema changes: migration ordering, idempotency, RLS, grants, tenant isolation.
-- API changes: authentication, permission denial, invalid input, success path.
-- Order/inventory/payment: state transitions, rollback, duplicate requests, stock invariants.
-- AI changes: verified facts, missing facts, malformed model output, provider failure, deterministic
-  fallback.
-- Deterministic contract suites need **no network or database** — run the ones covering what you
-  touched (`cd apps/web && npx tsx --test ../../scripts/<path>`):
-
-| Suite | Covers |
-| --- | --- |
-| `ai-eval/runtime-contract` | tool runtime, RBAC/surface denial, propose-only, usage accounting |
-| `ai-eval/slip-reader-contract` | OCR adapters, provider fallback, cost attribution |
-| `ai-eval/customer-policy-contract` · `customer-message-routing-contract` | customer reply policy and routing |
-| `ai-eval/checkout-token-contract` | signed checkout link scope/tamper/expiry |
-| `ai-eval/archetype-policy-contract` · `restock-lifecycle-contract` · `pharmacy-intake-contract` | archetype policy · restock consent · pharmacy intake |
-| `auth-identity-contract` · `user-admin-contract` | auth identity · staff management |
-| `multi-item-request-contract` · `pharmacy-trigger-contract` · `pharmacy-policy-decision-contract` | multi-item message splitting/pack units · pharmacy product-vs-symptom classification · basket-wide policy blockers |
-| `infra/multi-instance-contract` | storage driver, fleet-wide state, cron claim-before-act |
-
-  The **live-model** suite (`scripts/ai-eval/run.mjs`) writes real data — development/sandbox tenants
-  only. See [scripts/ai-eval/README.md](scripts/ai-eval/README.md).
+- `npm run test:pure` (no DB) · `npm run test:db` (`-db-contract`, local host only, writes data —
+  never production). The runner walks `scripts/`, `scripts/ai-eval/`, and `scripts/infra/`
+  (`*.test.mts`, plus the Retail Local migration-checksum `.test.mjs`);
+  `gate.yml` runs the same steps as `npm run gate`, never DB mode, so "pure green" ≠ DB path exercised.
+- One file from `apps/web`: `node ../../scripts/run-contract-tests.mjs <pure|db> <name-filter>`
+  (a filter matching nothing exits 2). From the repository root, omit the leading `../../`.
+- Never claim a check passed unless it ran. Cover what you touched: schema (ordering, idempotency,
+  RLS, grants, isolation) · API (auth, denial, bad input, success) · money/stock (transitions,
+  rollback, duplicates) · AI (verified/missing facts, malformed output, provider failure).
+- Realtime DB suites need `9.70`–`9.74`/`9.84`–`9.86`; prove on the throwaway instance
+  ([realtime-test-database.md](docs/architecture/realtime-test-database.md)) with a baseline first.
+- `apps/mobile` (Jest) and `apps/desktop` (`node --test`) have their own suites that `gate.yml`
+  does not run. Browser smokes (`scripts/*-browser-smoke.mjs`) and the live-model suite
+  (`scripts/ai-eval/run.mjs`, dev tenants only) run by hand.
+- Which suite covers what: [docs/agents-long-form.md § Testing](docs/agents-long-form.md#testing-and-verification-long-form-with-suite-table)
+  and [scripts/README.md](scripts/README.md).
 
 ## Definition of done
 

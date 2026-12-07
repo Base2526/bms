@@ -45,6 +45,8 @@ import {
   upsertMembershipTier,
 } from "../apps/web/lib/bms/membership.ts";
 import { upsertCoupon } from "../apps/web/lib/bms/coupons.ts";
+import { customerOrderDetail } from "../apps/web/lib/bms/customers.ts";
+import { DECLARE_FAKE_SALES_SURFACES_SQL } from "./testing/salesSurfaces.mts";
 
 const TAG = "pos-loyalty-test";
 const SKU = `FAKE-${TAG}-SKU`;
@@ -58,6 +60,7 @@ let deviceToken = "";
 let cashierId = "";
 let shiftId = "";
 let memberId = "";
+let attributedMemberId = "";
 let tierId = "";
 let soldOrderId = "";
 
@@ -93,6 +96,8 @@ test("setup: shop, product, register, cashier PIN, member with points", async ()
      ON CONFLICT (tenant_id, sku) DO UPDATE SET price = 100, active = TRUE`,
     [tenantId, SKU, `FAKE ${TAG} product`]
   );
+  // สินค้าที่ INSERT ตรง ๆ เป็นฉบับร่างตั้งแต่ 9.51 — ต้องประกาศช่องทางขายเอง
+  await query(DECLARE_FAKE_SALES_SURFACES_SQL, [tenantId]);
   await query(
     `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
      VALUES ($1,$2,$3,$4,10000,0)
@@ -169,6 +174,37 @@ test("open shift", async () => {
   if (res.status === "OPENED" || res.status === "ALREADY_OPEN") shiftId = res.shift.id;
 });
 
+test("POS enrollment keeps its verified branch, register, shift, and employee", async () => {
+  const phone = `0944${String(Date.now()).slice(-6)}`;
+  const enrolled = await enrollMember(tenantId, {
+    phone,
+    name: `FAKE ${TAG} attributed member`,
+    actorUserId: cashierId,
+    enrollmentChannel: "POS",
+    enrolledLocationId: locationId,
+    enrolledPosDeviceId: deviceId,
+    enrolledShiftId: shiftId,
+  });
+  assert.equal(enrolled.status, "ENROLLED");
+  if (enrolled.status === "INVALID") return assert.fail(enrolled.reason);
+  attributedMemberId = enrolled.member.customerId;
+  assert.equal(enrolled.member.enrollmentChannel, "POS");
+  assert.equal(enrolled.member.enrolledLocationId, locationId);
+  assert.equal(enrolled.member.enrolledPosDeviceId, deviceId);
+  assert.equal(enrolled.member.enrolledShiftId, shiftId);
+  assert.equal(enrolled.member.enrolledByUserId, cashierId);
+
+  const repeated = await enrollMember(tenantId, {
+    phone,
+    actorUserId: cashierId,
+    enrollmentChannel: "ADMIN",
+  });
+  assert.equal(repeated.status, "ALREADY_MEMBER");
+  if (repeated.status === "INVALID") return assert.fail(repeated.reason);
+  assert.equal(repeated.member.enrollmentChannel, "POS", "สมัครซ้ำห้ามเขียนทับต้นทางครั้งแรก");
+  assert.equal(repeated.member.enrolledLocationId, locationId);
+});
+
 test("counter sale: tier + coupon + points on one bill, receipt agrees with the ledger", async () => {
   // 10 × 100 = 1000 · tier 5% = 50 · คูปอง 100 · แลก 200 แต้ม = 20 → เก็บ 830
   const sale = await recordPosSale({
@@ -209,6 +245,17 @@ test("counter sale: tier + coupon + points on one bill, receipt agrees with the 
   assert.equal(Number(order.rows[0].total_amount), 830);
   assert.equal(order.rows[0].status, "COMPLETED");
   assert.equal(order.rows[0].customer_id, memberId, "บิล POS ต้องผูกลูกค้าแล้ว (เดิมเป็น NULL ทุกใบ)");
+  const detail = await customerOrderDetail(tenantId, memberId, soldOrderId);
+  assert.equal(detail?.lines.length, 1);
+  assert.equal(detail.lines[0].kind, "PRODUCT");
+  assert.equal(detail.lines[0].sku, SKU);
+  assert.equal(detail.lines[0].qty, 10);
+  assert.equal(detail.lines[0].saleQty, 10);
+  assert.equal(detail.lines[0].lineAmount, 1000);
+  assert.equal(Number(detail.orderAmount), 830);
+  assert.equal(Number(detail.discountAmount), 170);
+  assert.equal(Number(detail.totalAmount), 830 + Number(detail.shippingAmount));
+  assert.deepEqual(detail.points.map((entry: any) => [entry.kind, entry.points]).sort(), [["EARN", 830], ["REDEEM", -200]]);
 
   // ใบกำกับอย่างย่อ (ถ้าร้านจด VAT) ต้องคิดฐานจากยอดหลังส่วนลด ไม่ใช่ 1000
   if (sale.vat) {
@@ -277,6 +324,7 @@ test("partial return: half the bill reverses half the points both ways", async (
   const ret = await partiallyReturnPosSale({
     tenantId,
     deviceId,
+    shiftId,
     orderId: soldOrderId,
     actorUserId: cashierId,
     lines: [{ orderItemId: Number(items.rows[0].id), packQty: 5 }],
@@ -291,15 +339,22 @@ test("partial return: half the bill reverses half the points both ways", async (
   assert.equal(ret.pointsReturned, 100, "คืนแต้มที่แลกไปครึ่งหนึ่ง");
   // 950 − 415 + 100 = 635
   assert.equal((await getMember(tenantId, memberId))?.pointsUsable, 635);
+  const detail = await customerOrderDetail(tenantId, memberId, soldOrderId);
+  assert.equal(detail?.lines[0].qty, 10, "purchase history retains the original saved quantity");
+  assert.deepEqual(detail.points.filter((entry: any) => entry.kind === "REVERSE"), [{ kind: "REVERSE", points: -315 }]);
 
   // ยิงคีย์เดิมซ้ำต้องได้ผลเดิมและไม่คิดแต้มใหม่
   const replay = await partiallyReturnPosSale({
-    tenantId, deviceId, orderId: soldOrderId, actorUserId: cashierId,
+    tenantId, deviceId, shiftId, orderId: soldOrderId, actorUserId: cashierId,
     lines: [{ orderItemId: Number(items.rows[0].id), packQty: 5 }],
     idempotencyKey: key("ret-1"),
   });
   assert.equal(replay.status, "PARTIAL_RETURNED");
-  if (replay.status === "PARTIAL_RETURNED") assert.equal(replay.replayed, true);
+  if (replay.status === "PARTIAL_RETURNED") {
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.creditNoteNo ?? null, ret.creditNoteNo ?? null,
+      "retry ต้องได้เลขใบลดหนี้เดิม ไม่ข้ามงานเอกสารหลัง replay");
+  }
   assert.equal((await getMember(tenantId, memberId))?.pointsUsable, 635);
 });
 
@@ -308,13 +363,131 @@ test("recent sales carry the member so an exchange can re-attach them", async ()
   const mine = recent.find((r) => r.orderId === soldOrderId);
   assert.ok(mine, "บิลที่ขายไปต้องอยู่ในรายการบิลล่าสุด");
   assert.ok(mine!.memberNo, "ต้องมีเลขสมาชิกติดมาด้วย ไม่งั้น exchange ยกสมาชิกมาไม่ได้");
+  assert.equal(mine!.returnEvents.length, 1, "ประวัติบิลต้องรวมการคืนบางส่วนครั้งนี้");
+  assert.equal(mine!.returnEvents[0].returnMode, "PARTIAL");
+  assert.equal(mine!.returnEvents[0].refundAmount, 415);
+  assert.equal(mine!.returnEvents[0].items.length, 1);
+  assert.equal(mine!.returnEvents[0].items[0].packQty, 5);
+  assert.equal(mine!.returnEvents[0].refunds.length, 1);
+  assert.equal(mine!.returnEvents[0].refunds[0].status, "COMPLETED", "คืนเงินสดต้องสำเร็จทันที");
+  assert.ok(mine!.returnEvents[0].returnedByName, "Timeline ต้องบอกผู้ทำรายการ");
   const lines = await listOrderDiscounts(tenantId, soldOrderId);
   assert.equal(lines.length, 3);
 });
 
+test("partial return loses wholesale eligibility while the original receipt stays immutable", async () => {
+  await query(
+    `INSERT INTO bms_product_price_tiers
+       (tenant_id, product_sku, min_qty, scope, discount_pct, unit_price, size)
+     VALUES ($1,$2,5,'CROSS_VARIANT_PERCENT',10,NULL,NULL)`,
+    [tenantId, SKU]
+  );
+
+  const sale = await recordPosSale({
+    tenantId,
+    deviceId,
+    shiftId,
+    cashierUserId: cashierId,
+    idempotencyKey: key("wholesale-sale"),
+    lines: [{ sku: SKU, size: SIZE, packQty: 5 }],
+    payments: [{ method: "CASH", amount: 450, cashTendered: 500 }],
+  });
+  assert.equal(sale.status, "SOLD", JSON.stringify(sale));
+  if (sale.status !== "SOLD") return;
+  assert.deepEqual(
+    sale.discountLines.map((line) => [line.source, line.amount]),
+    [["PRICING", 50]],
+    "ใบแรกต้องแยกราคาป้าย 500 − ส่วนลดราคาส่ง 50"
+  );
+
+  const stored = await query<{ id: string; unit_price: string; receipt_unit_price: string }>(
+    `SELECT id, unit_price, receipt_unit_price
+       FROM bms_order_items
+      WHERE tenant_id = $1 AND order_id = $2`,
+    [tenantId, sale.orderId]
+  );
+  assert.equal(Number(stored.rows[0].unit_price), 90, "ราคาที่ใช้คิดเงินจริงต้องเป็นราคาส่ง");
+  assert.equal(Number(stored.rows[0].receipt_unit_price), 100, "ราคาป้ายบนใบเสร็จต้อง snapshot แยก");
+
+  let recent = await listRecentPosSales(tenantId, deviceId, 20);
+  let reprint = recent.find((row) => row.orderId === sale.orderId);
+  assert.ok(reprint);
+  assert.equal(reprint!.lines[0].packPrice, 100, "พิมพ์ซ้ำก่อนคืนต้องไม่เปลี่ยน 100 เป็น 90");
+  assert.equal(reprint!.total, 450);
+  assert.deepEqual(reprint!.discountLines.map((line) => [line.source, line.amount]), [["PRICING", 50]]);
+
+  const returned = await partiallyReturnPosSale({
+    tenantId,
+    deviceId,
+    shiftId,
+    orderId: sale.orderId,
+    actorUserId: cashierId,
+    lines: [{ orderItemId: Number(stored.rows[0].id), packQty: 1 }],
+    note: `${TAG} wholesale partial`,
+    idempotencyKey: key("wholesale-return"),
+  });
+  assert.equal(returned.status, "PARTIAL_RETURNED", JSON.stringify(returned));
+  if (returned.status !== "PARTIAL_RETURNED") return;
+  assert.equal(returned.refundAmount, 50,
+    "คืนหนึ่งแล้วเหลือ 4 ต่ำกว่าขั้น 5: จ่ายเดิม 450 − มูลค่าคงเหลือ 400 = คืน 50");
+  assert.equal(returned.returnedItems[0].refundAmount, 50);
+  assert.equal(returned.pricingAdjustmentAmount, 40,
+    "ราคาส่งเดิม 90 ถูกหักสิทธิ์คืน 40 เพราะของคงเหลือกลับไปเป็นราคาป้าย");
+  assert.equal(returned.remainingAmount, 400);
+
+  recent = await listRecentPosSales(tenantId, deviceId, 20);
+  reprint = recent.find((row) => row.orderId === sale.orderId);
+  assert.ok(reprint);
+  assert.equal(reprint!.lines[0].packPrice, 100, "คืนแล้วใบขายเดิมยังต้องแสดงราคาป้ายเดิม");
+  assert.equal(reprint!.lines[0].returnedPackQty, 1);
+  assert.equal(reprint!.total, 450, "ใบขายเดิมเป็นเอกสารเดิม ยอดสุทธิตอนขายห้ามถูกเขียนทับ");
+  assert.deepEqual(reprint!.discountLines.map((line) => [line.source, line.amount]), [["PRICING", 50]]);
+});
+
+test("legacy bill without an exact sale-time snapshot keeps proportional refund", async () => {
+  const sale = await recordPosSale({
+    tenantId,
+    deviceId,
+    shiftId,
+    cashierUserId: cashierId,
+    idempotencyKey: key("legacy-wholesale-sale"),
+    lines: [{ sku: SKU, size: SIZE, packQty: 5 }],
+    payments: [{ method: "CASH", amount: 450, cashTendered: 500 }],
+  });
+  assert.equal(sale.status, "SOLD", JSON.stringify(sale));
+  if (sale.status !== "SOLD") return;
+
+  const stored = await query<{ id: string }>(
+    `UPDATE bms_order_items
+        SET pricing_snapshot = pricing_snapshot - 'source'
+      WHERE tenant_id = $1 AND order_id = $2
+      RETURNING id`,
+    [tenantId, sale.orderId]
+  );
+  assert.equal(stored.rowCount, 1);
+
+  const returned = await partiallyReturnPosSale({
+    tenantId,
+    deviceId,
+    shiftId,
+    orderId: sale.orderId,
+    actorUserId: cashierId,
+    lines: [{ orderItemId: Number(stored.rows[0].id), packQty: 1 }],
+    note: `${TAG} legacy proportional refund`,
+    idempotencyKey: key("legacy-wholesale-return"),
+  });
+  assert.equal(returned.status, "PARTIAL_RETURNED", JSON.stringify(returned));
+  if (returned.status !== "PARTIAL_RETURNED") return;
+  assert.equal(returned.refundAmount, 90,
+    "ไม่มี snapshot ตอนขายจริงต้องคืนราคาสุทธิเดิม ห้ามเดากฎปัจจุบันย้อนหลัง");
+  assert.equal(returned.pricingAdjustmentAmount, 0);
+  assert.equal(returned.remainingAmount, 360);
+});
+
 test("close shift", async () => {
   const res = await closePosShift({
-    tenantId, shiftId, closedBy: cashierId, countedCash: 1000 + 830 - 415,
+    tenantId, shiftId, closedBy: cashierId,
+    countedCash: 1000 + 830 - 415 + 450 - 50 + 450 - 90,
   });
   // PENDING_REFUNDS ก็ถือว่าถูก: เงินคืนที่ไม่ใช่เงินสดต้องมีคนยืนยันก่อนปิดกะ
   assert.ok(["CLOSED", "PENDING_REFUNDS"].includes(res.status), JSON.stringify(res));
@@ -334,6 +507,10 @@ test("teardown: remove every row this suite created", async () => {
   if (memberId) {
     await query(`DELETE FROM bms_loyalty_ledger WHERE tenant_id = $1 AND customer_id = $2`, [tenantId, memberId]);
     await query(`DELETE FROM bms_customers WHERE tenant_id = $1 AND id = $2`, [tenantId, memberId]);
+  }
+  if (attributedMemberId) {
+    await query(`DELETE FROM bms_loyalty_ledger WHERE tenant_id = $1 AND customer_id = $2`, [tenantId, attributedMemberId]);
+    await query(`DELETE FROM bms_customers WHERE tenant_id = $1 AND id = $2`, [tenantId, attributedMemberId]);
   }
   await query(`DELETE FROM bms_pos_shifts WHERE tenant_id = $1 AND device_id = $2`, [tenantId, deviceId]);
   await query(`DELETE FROM bms_pos_devices WHERE tenant_id = $1 AND id = $2`, [tenantId, deviceId]);

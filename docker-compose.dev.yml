@@ -1,4 +1,10 @@
 services:
+  scheduler:
+    environment:
+      BMS_SCHEDULER_BASE_URL: ${BMS_SCHEDULER_BASE_URL:-http://web:3000}
+      BMS_CRON_SECRET: ${BMS_CRON_SECRET:-}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+
   ws:
     command: >
       sh -c "test -f node_modules/.package-lock.json || npm ci &&
@@ -7,19 +13,62 @@ services:
              npm run dev"
     environment:
       NODE_ENV: development
+      NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED: ${NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED:-false}
+      BMS_BANK_RECONCILIATION_ENABLED: ${BMS_BANK_RECONCILIATION_ENABLED:-false}
+      BMS_BANK_FINGERPRINT_SECRET: ${BMS_BANK_FINGERPRINT_SECRET:-${JWT_SECRET}}
+      JWT_SECRET: ${JWT_SECRET}
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      WS_TRUST_PROXY: ${WS_TRUST_PROXY:-1}
+      REALTIME_REDIS_COMMAND_TIMEOUT_MS: ${REALTIME_REDIS_COMMAND_TIMEOUT_MS:-2000}
+      WS_MAX_CONNECTIONS_PER_IP: ${WS_MAX_CONNECTIONS_PER_IP:-100}
+      WS_MAX_CONNECTIONS_PER_USER: ${WS_MAX_CONNECTIONS_PER_USER:-10}
+      WS_MAX_CONNECTIONS_PER_TENANT: ${WS_MAX_CONNECTIONS_PER_TENANT:-1000}
+      WS_MAX_SUBSCRIPTIONS_PER_CONNECTION: ${WS_MAX_SUBSCRIPTIONS_PER_CONNECTION:-20}
+      WS_CONNECTION_INIT_TIMEOUT_MS: ${WS_CONNECTION_INIT_TIMEOUT_MS:-10000}
+      WS_IDLE_TIMEOUT_MS: ${WS_IDLE_TIMEOUT_MS:-90000}
+      WS_PING_INTERVAL_MS: ${WS_PING_INTERVAL_MS:-25000}
+      WS_AUTH_RECHECK_MS: ${WS_AUTH_RECHECK_MS:-15000}
+      WS_MAX_MESSAGE_BYTES: ${WS_MAX_MESSAGE_BYTES:-65536}
+      WS_MAX_QUERY_BYTES: ${WS_MAX_QUERY_BYTES:-16384}
+      WS_MAX_VARIABLES_BYTES: ${WS_MAX_VARIABLES_BYTES:-16384}
+      WS_MAX_BUFFERED_BYTES: ${WS_MAX_BUFFERED_BYTES:-1048576}
+      REALTIME_SUBSCRIPTIONS_ENABLED: ${REALTIME_SUBSCRIPTIONS_ENABLED:-0}
+      REALTIME_ORDERS_ENABLED: ${REALTIME_ORDERS_ENABLED:-1}
+      REALTIME_RESTAURANT_ENABLED: ${REALTIME_RESTAURANT_ENABLED:-1}
+      REALTIME_INVENTORY_ENABLED: ${REALTIME_INVENTORY_ENABLED:-1}
+      REALTIME_PAYMENTS_ENABLED: ${REALTIME_PAYMENTS_ENABLED:-1}
+      REALTIME_INBOX_ENABLED: ${REALTIME_INBOX_ENABLED:-1}
+      REALTIME_SHIPPING_ENABLED: ${REALTIME_SHIPPING_ENABLED:-1}
+      REALTIME_PHARMACY_ENABLED: ${REALTIME_PHARMACY_ENABLED:-1}
+      REALTIME_ADMIN_ENABLED: ${REALTIME_ADMIN_ENABLED:-1}
+      REALTIME_POS_ENABLED: ${REALTIME_POS_ENABLED:-1}
     ports:
       - "8081:8080"
     volumes:
       - ./apps/ws:/app/apps/ws
+      # The source bind mount comes from macOS, but esbuild/tsx must use Linux binaries
+      # inside the container. Keep every dependency tree behind its own Docker volume.
+      - ws_node_modules:/app/apps/ws/node_modules
       - ./packages:/app/packages
+      - realtime_node_modules:/app/packages/realtime/node_modules
+      - graphql_core_node_modules:/app/packages/graphql-core/node_modules
 
   web:
     command: >
-      sh -c "test -f node_modules/.package-lock.json || npm ci &&
+      sh -c "(npm ls --depth=0 --omit=optional >/dev/null 2>&1 || (npm ci && find .next -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +)) &&
+             (test -f ../../packages/realtime/node_modules/.package-lock.json || npm --prefix ../../packages/realtime ci) &&
+             (test -f ../../packages/graphql-core/node_modules/.package-lock.json || npm --prefix ../../packages/graphql-core ci) &&
              npm run dev"
     environment:
+      # Optional public-page analytics; empty means no Google tag or collection.
+      PUBLIC_GA4_MEASUREMENT_ID: ${PUBLIC_GA4_MEASUREMENT_ID:-}
       NODE_ENV: development
-      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-${NEXT_PUBLIC_FACEBOOK_APP_SECRET}}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${NEXT_PUBLIC_GOOGLE_CLIENT_ID}}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-${NEXT_PUBLIC_FACEBOOK_APP_ID}}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v26.0}
+      BMS_FACEBOOK_PRESALES_TENANT_ID: ${BMS_FACEBOOK_PRESALES_TENANT_ID:-}
+      BMS_FACEBOOK_PRESALES_PAGE_ID: ${BMS_FACEBOOK_PRESALES_PAGE_ID:-}
       COOKIE_SECURE: ${COOKIE_SECURE}
       DEBUG_LOG: ${DEBUG_LOG}
       DB_LOG: ${DB_LOG}
@@ -30,14 +79,46 @@ services:
       # BMS
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       BMS_AI_MODEL: ${BMS_AI_MODEL}
+      RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL: ${RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL:-}
+      BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS: ${BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS:-}
+      RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL: ${RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL:-}
+      RETAIL_LOCAL_MACOS_DOWNLOAD_URL: ${RETAIL_LOCAL_MACOS_DOWNLOAD_URL:-}
+      # ความลับที่โค้ดต้องใช้ตอน runtime — ต้องอยู่ใน environment: ไม่ใช่แค่ใน .env
+      # (compose ส่งเข้า container เฉพาะตัวที่ระบุที่นี่ · --env-file ไม่ inject ให้)
+      # ไม่ตั้ง = production throw ตั้งใจ ดู lib/auth/token.ts และ lib/bms/crypto.ts
+      JWT_SECRET: ${JWT_SECRET}
+      BMS_SECRET_KEY: ${BMS_SECRET_KEY}
       BMS_CRON_SECRET: ${BMS_CRON_SECRET}
+      BMS_JOB_TOKEN: ${BMS_JOB_TOKEN}
       BMS_CHECKOUT_SECRET: ${BMS_CHECKOUT_SECRET:-${JWT_SECRET}}
+      REALTIME_OUTBOX_BATCH_SIZE: ${REALTIME_OUTBOX_BATCH_SIZE:-100}
+      REALTIME_OUTBOX_LEASE_MS: ${REALTIME_OUTBOX_LEASE_MS:-30000}
+      REALTIME_OUTBOX_MAX_ATTEMPTS: ${REALTIME_OUTBOX_MAX_ATTEMPTS:-12}
+      REALTIME_OUTBOX_BASE_RETRY_MS: ${REALTIME_OUTBOX_BASE_RETRY_MS:-500}
+      REALTIME_OUTBOX_DISPATCH_ENABLED: ${REALTIME_OUTBOX_DISPATCH_ENABLED:-1}
+      REALTIME_OUTBOX_POLL_MS: ${REALTIME_OUTBOX_POLL_MS:-250}
+      REALTIME_RETENTION_SECONDS: ${REALTIME_RETENTION_SECONDS:-604800}
+      REALTIME_FAILED_RETENTION_SECONDS: ${REALTIME_FAILED_RETENTION_SECONDS:-2592000}
+      WS_TICKET_TTL_SECONDS: ${WS_TICKET_TTL_SECONDS:-60}
+      # Keep the explicit DB limits here as well as in the base compose file: this
+      # overlay is also inspected on its own by deployment/configuration checks.
+      POSTGRES_POOL_MAX: ${POSTGRES_POOL_MAX:-}
+      POSTGRES_POOL_IDLE_TIMEOUT_MS: ${POSTGRES_POOL_IDLE_TIMEOUT_MS:-}
+      POSTGRES_POOL_CONNECT_TIMEOUT_MS: ${POSTGRES_POOL_CONNECT_TIMEOUT_MS:-}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${POSTGRES_STATEMENT_TIMEOUT_MS:-60000}
       # Mail provider switch (sendgrid ค่า default / gmail = ส่งผ่าน Gmail SMTP แทน) — ดู lib/mailer.ts
       MAIL_PROVIDER: ${MAIL_PROVIDER}
       GMAIL_SMTP_USER: ${GMAIL_SMTP_USER}
       GMAIL_SMTP_APP_PASSWORD: ${GMAIL_SMTP_APP_PASSWORD}
-      GMAIL_SMTP_FROM_NAME: ${GMAIL_SMTP_FROM_NAME}
+      GMAIL_SMTP_FROM_NAME: ${GMAIL_SMTP_FROM_NAME:-}
+      # SMTP relay ทั่วไป (MAIL_PROVIDER=smtp) — Resend/SES/Postmark/Brevo/Mailgun
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       PHARMACY_INTAKE_ENABLED: ${PHARMACY_INTAKE_ENABLED}
+      BMS_CLINIC_PILOT_TENANTS: ${BMS_CLINIC_PILOT_TENANTS:-}
       PHARMACY_AI_ENABLED: ${PHARMACY_AI_ENABLED}
       PHARMACY_PROTOCOLS_ENABLED: ${PHARMACY_PROTOCOLS_ENABLED}
     ports:
@@ -50,12 +131,21 @@ services:
       - web_node_modules:/app/apps/web/node_modules
       - web_next_cache:/app/apps/web/.next
       - ./packages:/app/packages
+      - realtime_node_modules:/app/packages/realtime/node_modules
+      - graphql_core_node_modules:/app/packages/graphql-core/node_modules
       - ./storage:/app/storage
+      - ./releases:/app/releases
 
   caddy:
     ports:
       - "443:443"
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./apps/web/Caddyfile.local:/etc/caddy/Caddyfile:ro
 
 volumes:
+  ws_node_modules:
+  realtime_node_modules:
+  graphql_core_node_modules:
   web_node_modules:
   web_next_cache:

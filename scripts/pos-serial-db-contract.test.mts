@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { query } from "../apps/web/lib/db.ts";
+import { DECLARE_FAKE_SALES_SURFACES_SQL } from "./testing/salesSurfaces.mts";
 import {
   findSerial,
   issuePosDeviceToken,
@@ -69,6 +70,8 @@ test("setup: one serial-tracked product and one ordinary one", async () => {
          SET price = 1000, active = TRUE, serial_tracked = EXCLUDED.serial_tracked`,
       [tenantId, sku, `FAKE ${TAG} ${sku}`, tracked]
     );
+    // สินค้าที่ INSERT ตรง ๆ เป็นฉบับร่างตั้งแต่ 9.51 — ต้องประกาศช่องทางขายเอง
+    await query(DECLARE_FAKE_SALES_SURFACES_SQL, [tenantId]);
     await query(
       `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
        VALUES ($1,$2,$3,$4,50,0)
@@ -81,7 +84,7 @@ test("setup: one serial-tracked product and one ordinary one", async () => {
     `INSERT INTO bms_product_packs
        (tenant_id, product_sku, size, pack_code, unit_name, base_qty, price, active)
      VALUES ($1,$2,$3,'BOX10','กล่อง',10,10000,TRUE)
-     ON CONFLICT (tenant_id, product_sku, size, pack_code) DO UPDATE
+     ON CONFLICT (tenant_id, product_sku, size, pack_code) WHERE size IS NOT NULL DO UPDATE
        SET base_qty = 10, price = 10000, active = TRUE`,
     [tenantId, SKU, SIZE]
   );
@@ -240,7 +243,7 @@ test("two simultaneous bills cannot both claim the same serial", async () => {
 
 test("returning the whole bill frees its serials to be sold again", async () => {
   const ret = await returnPosSale({
-    tenantId, deviceId, orderId: soldOrderId, actorUserId: cashierId,
+    tenantId, deviceId, shiftId, orderId: soldOrderId, actorUserId: cashierId,
     approvedByUserId: cashierId, note: "ลูกค้าเปลี่ยนใจ",
     idempotencyKey: key("return"),
   });

@@ -28,11 +28,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { query } from "../apps/web/lib/db.ts";
-import { createOrder } from "../apps/web/lib/bms/orders.ts";
-import { addToDeposit, closeDeposit, getDepositByOrder, listDeposits, takeDeposit } from "../apps/web/lib/bms/deposits.ts";
+import { createOrder, getOrderJourney } from "../apps/web/lib/bms/orders.ts";
+import { DECLARE_FAKE_SALES_SURFACES_SQL } from "./testing/salesSurfaces.mts";
+import {
+  addToDeposit,
+  closeDeposit,
+  getDepositByOrder,
+  listDepositCandidateOrders,
+  listDeposits,
+  takeDeposit,
+} from "../apps/web/lib/bms/deposits.ts";
 import {
   issuePosDeviceToken,
   openPosShift,
+  recordPosSale,
   setCashierPin,
   settleDepositSale,
   upsertPosDevice,
@@ -89,6 +98,8 @@ test("setup: a ฿1,000 product, a register, an open shift", async () => {
      ON CONFLICT (tenant_id, sku) DO UPDATE SET price = 1000, active = TRUE`,
     [tenantId, SKU, `FAKE ${TAG} product`]
   );
+  // สินค้าที่ INSERT ตรง ๆ เป็นฉบับร่างตั้งแต่ 9.51 — ต้องประกาศช่องทางขายเอง
+  await query(DECLARE_FAKE_SALES_SURFACES_SQL, [tenantId]);
   await query(
     `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
      VALUES ($1,$2,$3,$4,100,0)
@@ -111,9 +122,53 @@ test("setup: a ฿1,000 product, a register, an open shift", async () => {
   if (opened.status === "OPENED" || opened.status === "ALREADY_OPEN") shiftId = opened.shift.id;
 });
 
+test("a walk-in POS cart creates its own order and first deposit idempotently", async () => {
+  const before = await stock();
+  const idempotencyKey = key("cart-take");
+  const input = {
+    tenantId,
+    deviceId,
+    shiftId,
+    cashierUserId: cashierId,
+    idempotencyKey,
+    mode: "DEPOSIT" as const,
+    lines: [{ sku: SKU, size: SIZE, packQty: 2 }],
+    payments: [{ method: "CASH" as const, amount: 500, cashTendered: 500 }],
+  };
+
+  const first = await recordPosSale(input);
+  assert.equal(first.status, "DEPOSIT_TAKEN", JSON.stringify(first));
+  if (first.status !== "DEPOSIT_TAKEN") return;
+  assert.ok(typeof first.orderId === "string");
+  assert.ok(first.deposit && typeof first.deposit === "object"
+    && "depositPaid" in first.deposit && "balanceDue" in first.deposit);
+  orders.push(first.orderId);
+  assert.equal(first.total, 2000);
+  assert.equal(first.deposit.depositPaid, 500);
+  assert.equal(first.deposit.balanceDue, 1500);
+  assert.equal(first.replayed, false);
+
+  const replay = await recordPosSale(input);
+  assert.equal(replay.status, "DEPOSIT_TAKEN", JSON.stringify(replay));
+  if (replay.status === "DEPOSIT_TAKEN") {
+    assert.ok(replay.deposit && typeof replay.deposit === "object" && "depositPaid" in replay.deposit);
+    assert.equal(replay.orderId, first.orderId);
+    assert.equal(replay.deposit.depositPaid, 500, "retry must not collect the first deposit twice");
+    assert.equal(replay.replayed, true);
+  }
+
+  const after = await stock();
+  assert.equal(after.current, before.current, "taking a deposit does not deduct stock");
+  assert.equal(after.reserved, before.reserved + 2, "the POS-created order reserves its cart");
+});
+
 test("taking a deposit reserves the goods without deducting them", async () => {
   const before = await stock();
   const order = await newOrder(5);   // 5,000
+  assert.ok(
+    (await listDepositCandidateOrders(tenantId, locationId)).some((candidate) => candidate.orderId === order.orderId),
+    "บิล PENDING ของสาขาที่ยังไม่รับเงินต้องอยู่ในรายการให้ POS เลือก"
+  );
 
   const res = await takeDeposit({
     tenantId, orderId: order.orderId, amount: 1000, method: "CASH",
@@ -123,6 +178,11 @@ test("taking a deposit reserves the goods without deducting them", async () => {
   assert.equal(res.status, "TAKEN", JSON.stringify(res));
   if (res.status !== "TAKEN") return;
   mainDepositOrderId = order.orderId;
+  assert.equal(
+    (await listDepositCandidateOrders(tenantId, locationId)).some((candidate) => candidate.orderId === order.orderId),
+    false,
+    "รับมัดจำแล้วต้องย้ายออกจากรายการรับครั้งแรก"
+  );
   assert.equal(res.deposit.totalAmount, 5000);
   assert.equal(res.deposit.depositPaid, 1000);
   assert.equal(res.deposit.balanceDue, 4000);
@@ -224,6 +284,18 @@ test("collecting the balance completes the sale through the ordinary path", asyn
   const closed = await getDepositByOrder(tenantId, dep!.orderId);
   assert.equal(closed!.status, "COMPLETED");
   assert.equal(closed!.balanceDue, 0);
+  const paid = async () => (await query(
+    "SELECT amount::float AS amount FROM bms_payments WHERE tenant_id=$1 AND order_id=$2 AND status='CONFIRMED' ORDER BY amount",
+    [tenantId, dep.orderId],
+  )).rows.map((r) => r.amount);
+  assert.deepEqual(await paid(), [1000, 1500, 2500], "collect only the balance after both instalments");
+  const replay = await settleDepositSale({
+    tenantId, deviceId, shiftId, cashierUserId: cashierId, orderId: dep.orderId,
+    payments: [{ method: "CASH", amount: 2500, cashTendered: 2500 }],
+  });
+  assert.equal(replay.status, "DEPOSIT_NOT_FOUND");
+  assert.deepEqual(await paid(), [1000, 1500, 2500]);
+  assert.deepEqual(await stock(), after, "settlement retry cannot collect or deduct twice");
 });
 
 test("paying the wrong balance is refused rather than accepted quietly", async () => {
@@ -270,6 +342,37 @@ test("closing a deposit records the decision without moving money on its own", a
   );
   assert.equal(order.rows[0].status, "CANCELLED");
   assert.equal((await stock()).reserved, reservedBefore - 2, "ปิดมัดจำต้องคืนของจองใน commit เดียวกัน");
+});
+
+test("a full deposit refund shows the operator comment in the order journey", async () => {
+  const order = await newOrder(1);
+  const taken = await takeDeposit({
+    tenantId, orderId: order.orderId, amount: 400, method: "CASH",
+    deviceId, shiftId, createdBy: cashierId, idempotencyKey: key("take-cancel-comment"),
+  });
+  assert.equal(taken.status, "TAKEN");
+
+  const reason = "ลูกค้าเปลี่ยนใจ คืนเงินมัดจำให้ครบแล้ว";
+  const closed = await closeDeposit({
+    tenantId, orderId: order.orderId, outcome: "CANCELLED", reason,
+    actorUserId: cashierId, locationId,
+  });
+  assert.deepEqual(closed, { status: "CANCELLED", refundable: 400 });
+
+  const stored = await query<{ cancel_reason: string | null }>(
+    `SELECT cancel_reason FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2`,
+    [tenantId, order.orderId]
+  );
+  assert.equal(stored.rows[0].cancel_reason, reason);
+
+  const journey = await getOrderJourney(tenantId, order.orderId);
+  assert.ok(journey);
+  assert.ok(journey.steps.some((step) => step.status === "CANCELLED" && step.reached));
+  const closeEvent = journey.events.find((event) => event.kind === "deposit_close");
+  assert.ok(closeEvent);
+  assert.match(closeEvent.text, /คืนมัดจำเต็มจำนวน ฿400\.00/);
+  assert.match(closeEvent.text, new RegExp(reason));
+  assert.ok(closeEvent.actorName, "ประวัติต้องบอกผู้ที่ปิดมัดจำ");
 });
 
 test("overdue deposits are visible — reserved goods nobody can sell", async () => {

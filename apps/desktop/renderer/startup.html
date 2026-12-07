@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'" />
+    <title>กำลังเปิด BMS POS+</title>
+    <link rel="stylesheet" href="./fonts/fonts.css" />
+    <link rel="stylesheet" href="./startup.css" />
+  </head>
+  <body>
+
+    <main class="startup-shell">
+      <section class="startup-card" aria-live="polite">
+    <div class="language-control"><label for="language">Language / ภาษา</label>
+      <select id="language"><option value="th">ไทย</option><option value="en">English</option></select>
+      <span id="language-status" role="status"></span>
+    </div>
+        <img src="./app-icon.svg" alt="" width="62" height="62" />
+        <div id="loading-state">
+          <div class="spinner" aria-hidden="true"></div>
+          <p class="eyebrow">BMS POS+</p>
+          <h1 id="loading-heading">กำลังเชื่อมต่อเครื่องขาย</h1>
+          <p id="loading-message" class="description">กำลังตรวจสอบเซิร์ฟเวอร์และเตรียมหน้าขาย กรุณารอสักครู่</p>
+        </div>
+        <div id="error-state" hidden>
+          <div class="error-mark" aria-hidden="true">!</div>
+          <p class="eyebrow">เปิดหน้าขายไม่สำเร็จ</p>
+          <h1 id="error-heading">ยังเชื่อมต่อเซิร์ฟเวอร์ไม่ได้</h1>
+          <p id="error-message" class="description">กรุณาตรวจอินเทอร์เน็ตหรือเซิร์ฟเวอร์แล้วลองใหม่</p>
+          <p id="diagnostic-reference" class="diagnostic-reference" role="status"></p>
+          <div class="actions">
+            <button id="retry-button" class="primary" type="button">ลองใหม่</button>
+            <button id="change-server-button" type="button">เปลี่ยนเซิร์ฟเวอร์</button>
+            <button id="export-diagnostics-button" type="button">ส่งออกข้อมูลตรวจสอบจากเครื่อง</button>
+          </div>
+          <p id="diagnostic-export-status" class="diagnostic-reference" role="status"></p>
+        </div>
+        <p class="safe-note">ปุ่มลองใหม่จะใช้ข้อมูลจับคู่เครื่องเดิม ไม่ต้องจับคู่ใหม่</p>
+        <p class="safe-note" id="transaction-note" hidden>หากผลรายการก่อนหน้าไม่ชัดเจน ให้ตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ</p>
+      </section>
+    </main>
+    <script src="./locale.cjs"></script>
+    <script src="./language-control.js"></script>
+    <script src="./startup.js"></script>
+  </body>
+</html>

@@ -23,9 +23,12 @@
 
 import type { PoolClient } from "pg";
 import { checkPharmacistDraftPolicyInTx } from "./productPolicy";
+import type { PharmacySaleChannel } from "./productPolicyDecision";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "../tenant";
-import { sendStaffMessage } from "../inbox";
+import { getVariantBasePriceInTx } from "../productPacks";
+import { sendStaffMessage, getAiConversationState, setAiConversationState } from "../inbox";
+import { createPendingConversationChoice, inputChoiceOptions, renderConversationChoices } from "../conversationChoices";
 import { getConversation, listMessages } from "../inbox";
 import { recordPharmacyEvent } from "./events";
 import {
@@ -62,7 +65,9 @@ async function notifyCustomerOfDecision(
   assessmentId: string,
   text: string,
   via: "approved" | "rejected" | "referred_to_doctor" | "emergency_referral",
-  staffActor: string | null = null
+  staffActor: string | null = null,
+  checkoutDraft?: PharmacyCheckoutOrderDraft | null,
+  fallbackText?: string
 ): Promise<void> {
   try {
     const row = await query<{ conversation_id: string | null }>(
@@ -71,6 +76,18 @@ async function notifyCustomerOfDecision(
     );
     const conversationId = row.rows[0]?.conversation_id;
     if (!conversationId) return; // no chat conversation to deliver into (e.g. a staff-created case)
+    if (via === "approved" && checkoutDraft?.items.length) {
+      try {
+        const state = await getAiConversationState(tenantId, conversationId);
+        await setAiConversationState(tenantId, conversationId, { ...state,
+          pendingConversationChoice: createPendingConversationChoice({ kind: "PHARMACY_CHECKOUT", prompt: text,
+            options: inputChoiceOptions(["ยืนยันสั่งซื้อ", "ยังไม่สั่งซื้อ"]),
+            context: { caseId: assessmentId, stage: "APPROVED" } }) });
+      } catch (error) {
+        console.error("[BMS] pharmacy checkout menu persistence failed:", (error as { code?: string })?.code ?? "UNKNOWN");
+        text = fallbackText ?? text;
+      }
+    }
     await sendStaffMessage(tenantId, conversationId, text, staffActor);
     await recordPharmacyEvent({
       tenantId,
@@ -230,11 +247,12 @@ function normalizeCheckoutOrderDraft(value: any): PharmacyCheckoutOrderDraft | n
 function buildApprovedCustomerMessage(baseResponse: string, orderDraft: PharmacyCheckoutOrderDraft | null): string {
   const trimmed = baseResponse.trim();
   if (!orderDraft || orderDraft.items.length === 0) return trimmed;
-  return [
+  return renderConversationChoices([
     trimmed,
     "",
-    'หากต้องการสั่งซื้อตามรายการยานี้ ตอบว่า "ยืนยันสั่งซื้อ" ได้เลยค่ะ ระบบจะส่งลิงก์ checkout กลับให้อัตโนมัติ',
-  ].join("\n");
+    ...orderDraft.items.map(item => `${item.sku} / ${item.size} × ${item.qty}`),
+    'หากต้องการสั่งซื้อตามรายการนี้ เลือกยืนยันสั่งซื้อเพื่อรับลิงก์ checkout ค่ะ',
+  ].join("\n"), inputChoiceOptions(["ยืนยันสั่งซื้อ", "ยังไม่สั่งซื้อ"]));
 }
 
 function mapRow(r: any): PharmacyAssessmentRow {
@@ -321,6 +339,179 @@ export async function getApprovedAssessmentCheckoutDraftByConversation(
   const draft = normalizeCheckoutOrderDraft(res.rows[0].checkout_order_draft);
   if (!draft) return null;
   return { assessmentId: res.rows[0].id, draft };
+}
+
+/**
+ * Consume an approval inside the caller's own transaction.
+ *
+ * The fire-and-forget variant below runs after the sale has already committed,
+ * so a failure there left the case still spendable while the goods were gone —
+ * the same approval could dispense a pharmacist-approval item again. Callers
+ * that move stock or take money must use this one, so the approval is spent in
+ * the same transaction that spends the inventory. checkPharmacySaleInTx() takes
+ * FOR UPDATE on the same row, which is what serialises two registers racing on
+ * one case code.
+ */
+export async function markAssessmentOrderCreatedInTx(
+  client: PoolClient,
+  tenantId: string,
+  assessmentId: string,
+  orderId: string,
+  actor = "system:pharmacy-order"
+): Promise<void> {
+  const current = await client.query<{ checkout_order_draft: any }>(
+    `SELECT checkout_order_draft
+       FROM bms_pharmacy_assessments
+      WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
+    [tenantId, assessmentId]
+  );
+  const draft = normalizeCheckoutOrderDraft(current.rows[0]?.checkout_order_draft);
+  if (!draft) return;
+  const nextDraft: PharmacyCheckoutOrderDraft = {
+    ...draft,
+    status: "ORDER_CREATED",
+    createdOrderId: orderId,
+  };
+  await client.query(
+    `UPDATE bms_pharmacy_assessments
+        SET checkout_order_draft = $3::jsonb,
+            updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
+    [tenantId, assessmentId, JSON.stringify(nextDraft)]
+  );
+  // Inlined rather than calling recordPharmacyEvent(): that helper opens its own
+  // connection and swallows its own errors, so the trail could commit apart from
+  // the sale it describes.
+  await client.query(
+    `INSERT INTO bms_pharmacy_assessment_events
+       (tenant_id, assessment_id, actor, action, previous_state, next_state, meta)
+     VALUES ($1, $2, $3, 'assessment.checkout_order_created', NULL, NULL, $4::jsonb)`,
+    [tenantId, assessmentId, actor, JSON.stringify({ orderId })]
+  );
+}
+
+export type CounterSupersedeOutcome =
+  | "CLOSED"
+  | "NOT_FOUND"
+  | "NOT_THIS_REGISTERS_CASE"
+  | "NOT_THIS_BASKET"
+  | "ALREADY_SPENT"
+  | "NOT_CLOSABLE";
+
+/**
+ * ปิดเคสในคิวที่ถูกแทนที่ด้วยการอนุมัติของเภสัชกรที่เคาน์เตอร์ (9.29)
+ *
+ * ร้านยาจริงเกิดเรื่องนี้ทุกวัน: แคชเชียร์ส่งเคสเข้าคิวไว้ แล้วเภสัชกรเดินมาที่เครื่อง
+ * ดูของแล้วกด PIN อนุมัติเลย — เคสในคิวจึงไม่มีความหมายอีก **และต้องไม่เหลือไว้**
+ * เพราะถ้ามีคนไปกดอนุมัติเคสนั้นทีหลัง จะได้ใบอนุมัติที่ยังใช้ขายตะกร้าเดิมได้อีกใบ
+ * ทั้งที่ของออกจากร้านไปแล้ว
+ *
+ * เรียก **ก่อนไปแตะ `bms_inventory`** เหมือนการประทับเภสัชกรประจำกะ: แถวเคสถูกล็อก
+ * (`FOR UPDATE`) และ `checkPharmacySaleInTx()` ก็ล็อกแถวเคสก่อนสต็อกอยู่แล้ว การล็อก
+ * เคส→สต็อก ให้เหมือนกันทุกเส้นทางคือสิ่งที่กัน deadlock ข้ามคำขอ
+ *
+ * อยู่ใน **ทรานแซกชันเดียวกับบิล** โดยตั้งใจ (เดิมเป็น best-effort หลัง commit ซึ่งมี
+ * ช่องแข่ง: คิวอนุมัติเคสคาบเกี่ยวกับการขาย แล้ว `closeAssessment()` ปิดไม่ได้เพราะไม่รับ
+ * สถานะ APPROVED → ใบอนุมัติที่ยังใช้ได้ค้างอยู่เงียบ ๆ) · ที่นี่จึงรับ **APPROVED ด้วย**
+ * แต่ไม่รับใบที่ถูกใช้สร้างบิลไปแล้ว (`ORDER_CREATED`) เพราะนั่นเป็นหลักฐานของบิลอื่น
+ *
+ * ผู้เรียกส่ง id มาจากหน้าจอ จึงตรวจสามชั้นก่อนแตะแถว — ห้ามเชื่อว่า id ที่ส่งมาคือเคส
+ * ของบิลนี้จริง ไม่งั้นเครื่องหนึ่งเครื่องปิดเคสของลูกค้าคนอื่นในร้านเดียวกันได้:
+ *   1. ต้องเป็นเคสที่เกิดจากเครื่องขาย (`channel_id = 'pos'`)
+ *   2. ต้องเป็นเคสของกะที่กำลังขายอยู่ (`complaint.sourceMeta.shiftId`)
+ *   3. รายการใน draft ของเคสต้องอยู่ในตะกร้าใบนี้ครบทุกบรรทัด (ต่อ sku+ไซซ์)
+ */
+export async function closeAssessmentSupersededByCounterInTx(
+  client: PoolClient,
+  tenantId: string,
+  assessmentId: string,
+  args: {
+    posShiftId: string | null;
+    basket: Array<{ sku: string; size: string; qty: number }>;
+    pharmacistUserId: string;
+  }
+): Promise<CounterSupersedeOutcome> {
+  const CLOSABLE_FROM = [
+    "DRAFT",
+    "COLLECTING_INFORMATION",
+    "WAITING_FOR_PHARMACIST",
+    "PHARMACIST_REVIEWING",
+    "NEED_MORE_INFORMATION",
+    // ตัวที่ closeAssessment() เดิมไม่รับ — คือช่องแข่งที่ทำให้ใบอนุมัติค้าง
+    "APPROVED",
+  ];
+
+  const cur = await client.query<{
+    status: string;
+    channel_id: string | null;
+    complaint: any;
+    checkout_order_draft: any;
+  }>(
+    `SELECT status, channel_id, complaint, checkout_order_draft
+       FROM bms_pharmacy_assessments
+      WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+      FOR UPDATE`,
+    [tenantId, assessmentId]
+  );
+  const row = cur.rows[0];
+  if (!row) return "NOT_FOUND";
+
+  // ช่องทางอ่านจาก `channel_id` ไม่ใช่ `complaint.sourceMeta` — คอลัมน์นั้นเป็นค่าคงที่
+  // ตอนสร้างเคส ส่วน complaint เป็น JSONB ที่ updateAnswers() เขียนทับได้ทั้งก้อน
+  if (String(row.channel_id ?? "") !== "pos") return "NOT_THIS_REGISTERS_CASE";
+  const caseShiftId = String(row.complaint?.sourceMeta?.shiftId ?? "");
+  if (!args.posShiftId || caseShiftId !== args.posShiftId) return "NOT_THIS_REGISTERS_CASE";
+
+  const draft = normalizeCheckoutOrderDraft(row.checkout_order_draft);
+  if (!draft) return "NOT_THIS_BASKET";
+  if (draft.status === "ORDER_CREATED") return "ALREADY_SPENT";
+
+  const keyOf = (sku: string, size: unknown) => `${sku}\u0000${String(size ?? "")}`;
+  const basketQty = new Map<string, number>();
+  for (const line of args.basket) {
+    const key = keyOf(line.sku, line.size);
+    basketQty.set(key, (basketQty.get(key) ?? 0) + line.qty);
+  }
+  const draftQty = new Map<string, number>();
+  for (const item of draft.items) {
+    const key = keyOf(item.sku, item.size);
+    draftQty.set(key, (draftQty.get(key) ?? 0) + item.qty);
+  }
+  if (draftQty.size === 0) return "NOT_THIS_BASKET";
+  for (const [key, qty] of draftQty) {
+    if ((basketQty.get(key) ?? 0) < qty) return "NOT_THIS_BASKET";
+  }
+
+  const closed = await client.query(
+    `UPDATE bms_pharmacy_assessments
+        SET status = 'CLOSED',
+            decision_reason = 'dispensed_at_counter_with_pharmacist_authorization',
+            closed_at = now(),
+            updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+        AND status = ANY($3::text[])`,
+    [tenantId, assessmentId, CLOSABLE_FROM]
+  );
+  if (!closed.rowCount) return "NOT_CLOSABLE";
+
+  // Inlined for the same reason as markAssessmentOrderCreatedInTx(): the trail
+  // must commit with the sale it describes, not on its own connection.
+  await client.query(
+    `INSERT INTO bms_pharmacy_assessment_events
+       (tenant_id, assessment_id, actor, action, previous_state, next_state, meta)
+     VALUES ($1, $2, $3, 'assessment.closed', $4, 'CLOSED', $5::jsonb)`,
+    [
+      tenantId,
+      assessmentId,
+      `user:${args.pharmacistUserId}`,
+      row.status,
+      // ไม่มี orderId ที่นี่โดยตั้งใจ — ตอนล็อกแถวเคส บิลยังไม่ถูกสร้าง (ดูเหตุผลเรื่อง
+      // ลำดับการล็อกใน createOrder) · ทางกลับ: audit `pharmacy.counter_authorization`
+      // ของบิลนั้นถือ `supersededAssessmentId` ไว้ให้ไล่ต่อได้
+      JSON.stringify({ reason: "dispensed_at_counter_with_pharmacist_authorization" }),
+    ]
+  );
+  return "CLOSED";
 }
 
 export async function markAssessmentOrderCreated(
@@ -504,9 +695,12 @@ export type CreateAssessmentResult =
 export async function createProductReviewAssessmentOnce(input: {
   tenantId: string;
   channelId: string;
-  conversationId: string;
+  conversationId?: string | null;
+  customerId?: string | null;
+  locationId?: string | null;
   items: Array<{ sku: string; size: string; qty: number }>;
   requiresSafetyCheck?: boolean;
+  sourceMeta?: Record<string, unknown> | null;
 }): Promise<CreateAssessmentResult> {
   const merged = new Map<string, { sku: string; size: string; qty: number }>();
   for (const item of input.items) {
@@ -521,60 +715,114 @@ export async function createProductReviewAssessmentOnce(input: {
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId);
-    const conversation = await client.query<{ customer_id: string | null }>(
-      `SELECT customer_id FROM bms_conversations
-        WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
-      [input.tenantId, input.conversationId]
-    );
-    if (!conversation.rowCount) throw new Error("ไม่พบบทสนทนาสำหรับสร้างเคส Product Review");
-    const active = await client.query<{ id: string; status: AssessmentStatus }>(
-      `SELECT id, status FROM bms_pharmacy_assessments
-        WHERE tenant_id = $1 AND conversation_id = $2
-          AND status IN (
-            'DRAFT','COLLECTING_INFORMATION','PENDING_CONFIRMATION',
-            'WAITING_FOR_PHARMACIST','PHARMACIST_REVIEWING','NEED_MORE_INFORMATION'
-          ) AND deleted_at IS NULL
-        ORDER BY created_at DESC LIMIT 1`,
-      [input.tenantId, input.conversationId]
-    );
-    if (active.rows[0]) {
-      await client.query("COMMIT");
-      return { status: "ALREADY_EXISTS", assessmentId: active.rows[0].id, assessmentStatus: active.rows[0].status };
+    const conversationId = input.conversationId?.trim() || null;
+    let customerId = input.customerId?.trim() || null;
+    const sourceMeta =
+      input.sourceMeta && typeof input.sourceMeta === "object" ? input.sourceMeta : null;
+    const posShiftId =
+      sourceMeta && typeof sourceMeta.shiftId === "string" && sourceMeta.shiftId.trim()
+        ? sourceMeta.shiftId.trim()
+        : null;
+    const posIdempotencyKey =
+      sourceMeta && typeof sourceMeta.idempotencyKey === "string" && sourceMeta.idempotencyKey.trim()
+        ? sourceMeta.idempotencyKey.trim()
+        : null;
+    const posSource =
+      sourceMeta && typeof sourceMeta.source === "string" ? sourceMeta.source.trim() : "";
+    if (conversationId) {
+      const conversation = await client.query<{ customer_id: string | null }>(
+        `SELECT customer_id FROM bms_conversations
+          WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+        [input.tenantId, conversationId]
+      );
+      if (!conversation.rowCount) throw new Error("ไม่พบบทสนทนาสำหรับสร้างเคส Product Review");
+      customerId = conversation.rows[0].customer_id ?? customerId;
+      const active = await client.query<{ id: string; status: AssessmentStatus }>(
+        `SELECT id, status FROM bms_pharmacy_assessments
+          WHERE tenant_id = $1 AND conversation_id = $2
+            AND status IN (
+              'DRAFT','COLLECTING_INFORMATION','PENDING_CONFIRMATION',
+              'WAITING_FOR_PHARMACIST','PHARMACIST_REVIEWING','NEED_MORE_INFORMATION'
+            ) AND deleted_at IS NULL
+          ORDER BY created_at DESC LIMIT 1`,
+        [input.tenantId, conversationId]
+      );
+      if (active.rows[0]) {
+        await client.query("COMMIT");
+        return { status: "ALREADY_EXISTS", assessmentId: active.rows[0].id, assessmentStatus: active.rows[0].status };
+      }
+    } else if (posSource === "pos" && posShiftId && posIdempotencyKey) {
+      await client.query(
+        `SELECT id
+           FROM bms_pos_shifts
+          WHERE tenant_id = $1 AND id = $2
+          FOR UPDATE`,
+        [input.tenantId, posShiftId]
+      );
+      const existing = await client.query<{ id: string; status: AssessmentStatus }>(
+        `SELECT id, status
+           FROM bms_pharmacy_assessments
+          WHERE tenant_id = $1
+            AND channel_id = $2
+            AND complaint->>'requestType' = 'PRODUCT_PURCHASE'
+            AND complaint->'sourceMeta'->>'source' = 'pos'
+            AND complaint->'sourceMeta'->>'shiftId' = $3
+            AND complaint->'sourceMeta'->>'idempotencyKey' = $4
+            AND status IN (
+              'WAITING_FOR_PHARMACIST',
+              'PHARMACIST_REVIEWING',
+              'NEED_MORE_INFORMATION',
+              'APPROVED'
+            )
+            AND deleted_at IS NULL
+          ORDER BY created_at DESC
+          LIMIT 1`,
+        [input.tenantId, input.channelId, posShiftId, posIdempotencyKey]
+      );
+      if (existing.rows[0]) {
+        await client.query("COMMIT");
+        return { status: "ALREADY_EXISTS", assessmentId: existing.rows[0].id, assessmentStatus: existing.rows[0].status };
+      }
     }
 
     const skus = [...new Set(items.map((item) => item.sku))];
-    const products = await client.query<{ sku: string; name: string; price: string }>(
-      `SELECT sku, name, price FROM bms_products
+    const products = await client.query<{ sku: string; name: string }>(
+      `SELECT sku, name FROM bms_products
         WHERE tenant_id = $1 AND sku = ANY($2::text[]) AND active = TRUE`,
       [input.tenantId, skus]
     );
     const bySku = new Map(products.rows.map((product) => [product.sku, product]));
     for (const item of items) {
       const inventory = await client.query<{ available: number }>(
-        `SELECT (current_stock - reserved_stock) AS available
+        `SELECT COALESCE(SUM(current_stock - reserved_stock), 0) AS available
            FROM bms_inventory
-          WHERE tenant_id = $1 AND product_sku = $2 AND size = $3`,
-        [input.tenantId, item.sku, item.size]
+          WHERE tenant_id = $1
+            AND product_sku = $2
+            AND size = $3
+            AND ($4::uuid IS NULL OR location_id = $4)`,
+        [input.tenantId, item.sku, item.size, input.locationId ?? null]
       );
-      if (!inventory.rowCount) throw new Error(`ไม่พบสินค้า ${item.sku} ขนาด ${item.size}`);
       if (Number(inventory.rows[0].available) < item.qty) {
         throw new Error(`สินค้า ${item.sku} ขนาด ${item.size} มีจำนวนไม่พอสำหรับส่งตรวจ`);
       }
     }
-    const draftItems = items.map((item) => {
+    const draftItems: PharmacyCheckoutOrderDraft["items"] = [];
+    for (const item of items) {
       const product = bySku.get(item.sku);
       if (!product) throw new Error(`ไม่พบสินค้า ${item.sku} หรือสินค้าไม่พร้อมขาย`);
-      return {
+      const unitPrice = await getVariantBasePriceInTx(client, input.tenantId, item.sku, item.size);
+      if (unitPrice == null) throw new Error(`ไม่พบราคาสินค้า ${item.sku} ขนาด ${item.size}`);
+      draftItems.push({
         sku: item.sku,
         size: item.size,
         qty: item.qty,
-        unitPrice: Number(product.price),
+        unitPrice,
         productName: product.name,
         drugName: null,
         dosageInstruction: null,
         pharmacistNote: null,
-      };
-    });
+      });
+    }
     const estimatedTotal = draftItems.reduce((sum, item) => sum + item.qty * item.unitPrice, 0);
     const checkoutDraft: PharmacyCheckoutOrderDraft = {
       status: "AWAITING_CUSTOMER_CONFIRMATION",
@@ -595,6 +843,11 @@ export async function createProductReviewAssessmentOnce(input: {
       generatedAt: new Date().toISOString(),
     };
     const ttlMinutes = pharmacyAssessmentTtlMinutes();
+    const complaintMeta = {
+      requestType: "PRODUCT_PURCHASE",
+      requiresSafetyCheck: input.requiresSafetyCheck === true,
+      ...(input.sourceMeta && Object.keys(input.sourceMeta).length > 0 ? { sourceMeta: input.sourceMeta } : {}),
+    };
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO bms_pharmacy_assessments
          (tenant_id, customer_id, channel_id, conversation_id, protocol_id,
@@ -609,10 +862,10 @@ export async function createProductReviewAssessmentOnce(input: {
        RETURNING id`,
       [
         input.tenantId,
-        conversation.rows[0].customer_id,
+        customerId,
         input.channelId,
-        input.conversationId,
-        JSON.stringify({ requestType: "PRODUCT_PURCHASE", requiresSafetyCheck: input.requiresSafetyCheck === true }),
+        conversationId,
+        JSON.stringify(complaintMeta),
         input.requiresSafetyCheck ? ["patient_relationship", "patient_age_years", "allergies", "current_medications"] : [],
         input.requiresSafetyCheck ? "INCOMPLETE" : "COMPLETE",
         JSON.stringify(summary),
@@ -621,11 +874,13 @@ export async function createProductReviewAssessmentOnce(input: {
       ]
     );
     const assessmentId = inserted.rows[0].id;
-    await client.query(
-      `UPDATE bms_conversations SET pharmacy_intake_case_id = $3, updated_at = now()
-        WHERE tenant_id = $1 AND id = $2`,
-      [input.tenantId, input.conversationId, assessmentId]
-    );
+    if (conversationId) {
+      await client.query(
+        `UPDATE bms_conversations SET pharmacy_intake_case_id = $3, updated_at = now()
+          WHERE tenant_id = $1 AND id = $2`,
+        [input.tenantId, conversationId, assessmentId]
+      );
+    }
     await client.query("COMMIT");
     await recordPharmacyEvent({
       tenantId: input.tenantId,
@@ -1577,7 +1832,7 @@ export async function approveAssessment(
   ctx?: any
 ): Promise<PharmacistDecisionResult> {
   const trimmedResponse = (pharmacistResponse || "").trim();
-  const normalizedOrderDraft = normalizeCheckoutOrderDraft(orderDraft);
+  const suppliedOrderDraft = normalizeCheckoutOrderDraft(orderDraft);
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actorUserId });
@@ -1591,9 +1846,12 @@ export async function approveAssessment(
       completeness_status: CompletenessStatus;
       customer_confirmation_status: CustomerConfirmationStatus;
       has_manual_override: boolean;
+      checkout_order_draft: any;
+      channel_id: string | null;
     }>(
       `SELECT a.status, a.version, a.expires_at, a.missing_fields, a.conflicting_fields,
               a.anomalies, a.completeness_status, a.customer_confirmation_status,
+              a.checkout_order_draft, a.channel_id,
               EXISTS (
                 SELECT 1 FROM bms_pharmacy_assessment_events e
                  WHERE e.tenant_id = a.tenant_id AND e.assessment_id = a.id
@@ -1656,11 +1914,33 @@ export async function approveAssessment(
       return { status: "NOT_A_LICENSED_PHARMACIST" };
     }
 
+    // A caller that supplies no draft must not ERASE one the case already
+    // carries. A counter case (createProductReviewAssessmentOnce) is born with
+    // the scanned basket already in checkout_order_draft, and that draft is what
+    // checkPharmacySaleInTx() reads to clear the parked bill. Overwriting it with
+    // NULL used to leave the case APPROVED but unusable: the cashier resumed the
+    // bill, pressed Pay, and got PHARMACY_REVIEW_REQUIRED again — with no way
+    // back, because an APPROVED case cannot be approved a second time.
+    // A draft the caller DOES supply still wins: reducing or editing the basket
+    // is a pharmacist's decision to make.
+    const existingOrderDraft = normalizeCheckoutOrderDraft(row.checkout_order_draft);
+    const normalizedOrderDraft =
+      suppliedOrderDraft ??
+      (existingOrderDraft?.status === "AWAITING_CUSTOMER_CONFIRMATION" ? existingOrderDraft : null);
+
+    // A case raised by a register is handed over at the counter, not shipped.
+    // Read `channel_id` — a plain column stamped once when the case was created —
+    // not `complaint.sourceMeta`: complaint is a JSONB blob that updateAnswers()
+    // replaces wholesale, so a future intake write could silently turn a counter
+    // case into an "online" one and make its prescription items unapprovable.
+    const draftChannel: PharmacySaleChannel = row.channel_id === "pos" ? "counter" : "online";
+
     if (normalizedOrderDraft) {
       const productPolicy = await checkPharmacistDraftPolicyInTx(
         client,
         tenantId,
-        normalizedOrderDraft.items.map((item) => ({ sku: item.sku, qty: item.qty }))
+        normalizedOrderDraft.items.map((item) => ({ sku: item.sku, qty: item.qty })),
+        draftChannel
       );
       if (!productPolicy.allowed) {
         await client.query("ROLLBACK");
@@ -1698,7 +1978,9 @@ export async function approveAssessment(
       assessmentId,
       buildApprovedCustomerMessage(trimmedResponse, normalizedOrderDraft),
       "approved",
-      staffActor
+      staffActor,
+      normalizedOrderDraft,
+      trimmedResponse
     );
     return { status: "OK" };
   } catch (err) {

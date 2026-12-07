@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'" />
+    <title>ตั้งค่า BMS POS+</title>
+    <link rel="stylesheet" href="./fonts/fonts.css" />
+    <link rel="stylesheet" href="./setup.css" />
+  </head>
+  <body>
+
+    <main class="setup-shell">
+      <section class="setup-panel" aria-labelledby="setup-title">
+        <aside class="setup-aside">
+          <header class="brand-row">
+            <img src="./app-icon.svg" alt="" width="52" height="52" />
+            <div>
+              <div class="brand-name">BMS POS+</div>
+              <div id="client-label" class="brand-subtitle">Desktop Client</div>
+            </div>
+          </header>
+          <div class="aside-copy">
+            <div class="eyebrow">ตั้งค่าครั้งแรก</div>
+            <h2>เครื่องขายที่ปลอดภัย<br />บนทุกระบบปฏิบัติการ</h2>
+            <p>เชื่อมต่อกับระบบร้านเดิม โดยราคา สต็อก สิทธิ์ และการชำระเงินยังตรวจจากเซิร์ฟเวอร์ทุกครั้ง</p>
+          </div>
+          <ol class="flow-steps">
+            <li class="active"><span>1</span><div><strong>เลือกเซิร์ฟเวอร์</strong><small>จับคู่เครื่องกับร้าน</small></div></li>
+            <li><span>2</span><div><strong>ใส่ PIN</strong><small>ยืนยันตัวพนักงาน</small></div></li>
+            <li><span>3</span><div><strong>เริ่มขาย</strong><small>เปิดกะและรับชำระ</small></div></li>
+          </ol>
+        </aside>
+        <div class="setup-content">
+    <div class="language-control"><label for="language">Language / ภาษา</label>
+      <select id="language"><option value="th">ไทย</option><option value="en">English</option></select>
+      <span id="language-status" role="status"></span>
+    </div>
+          <div class="intro">
+            <div class="eyebrow">ขั้นตอนที่ 1 จาก 3</div>
+            <h1 id="setup-title">เชื่อมต่อเครื่องแคชเชียร์</h1>
+            <p>คัดลอกลิงก์จับคู่จากหน้า “เครื่อง POS” ในระบบหลังบ้าน แล้ววางด้านล่าง</p>
+          </div>
+          <form id="pairing-form" novalidate>
+            <label for="server-url">Server URL</label>
+            <input id="server-url" name="serverUrl" type="url" autocomplete="url" inputmode="url" placeholder="https://shop.example.com" />
+            <div class="field-hint">เว้นว่างได้เมื่อวางลิงก์จับคู่แบบเต็ม</div>
+            <label for="pairing-input">ลิงก์จับคู่ หรือ Device Token</label>
+            <textarea id="pairing-input" name="pairingInput" rows="3" autocomplete="off" spellcheck="false" placeholder="https://shop.example.com/pos?t=pos_..."></textarea>
+            <p id="admin-link-row" class="admin-link-row" hidden>
+              ยังไม่มีลิงก์?
+              <button id="admin-link" class="admin-link" type="button">
+                <span id="admin-link-label" class="button-label">สร้างจากระบบหลังบ้าน</span>
+                <span class="button-progress" hidden>กำลังเปิด...</span>
+                <svg class="admin-link-icon" aria-hidden="true" viewBox="0 0 16 16" width="12" height="12"><path d="M9 3h4v4M13 3 7.5 8.5M12 9.5V13H3V4h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </p>
+            <div id="status" class="status" role="status" aria-live="polite" hidden>
+              <span id="status-message"></span>
+              <button id="status-close" class="status-close" type="button" aria-label="ปิดการแจ้งเตือน" title="ปิด">×</button>
+            </div>
+            <div class="setup-actions">
+              <button id="pair-button" type="submit">
+                <span class="button-label">ตรวจสอบและเชื่อมต่อ</span>
+                <span class="button-progress" hidden>กำลังตรวจสอบ...</span>
+              </button>
+              <button id="export-diagnostics-button" class="diagnostic-export-button" type="button">ส่งออกข้อมูลตรวจสอบจากเครื่อง</button>
+            </div>
+            <span id="diagnostic-export-status" role="status"></span>
+          </form>
+          <footer>
+            <span id="security-note">token ถูกเข้ารหัสด้วยที่เก็บข้อมูลปลอดภัยของระบบปฏิบัติการ</span>
+            <span id="app-version"></span>
+          </footer>
+        </div>
+      </section>
+    </main>
+    <script src="./locale.cjs"></script>
+    <script src="./language-control.js"></script>
+    <script src="./setup.js"></script>
+  </body>
+</html>

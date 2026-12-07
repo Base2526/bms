@@ -8,7 +8,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { authenticatePosDevice } from "@/lib/bms/pos";
-import { listSellableProducts } from "@/lib/bms/products";
+import { listPrimaryProductImages, listSellableProducts } from "@/lib/bms/products";
 import { normalizePosSearchQuery } from "@/lib/bms/posRouteHelpers";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
@@ -30,7 +30,16 @@ async function handleGET(req: NextRequest) {
     sort: "relevance",
     limit: 8,
     locationId: device.locationId,
+    salesSurface: "RETAIL_POS",
   });
+
+  // รูปย่อสำหรับ "เลือกด้วยตา" — ผลค้นหาคือจุดที่แคชเชียร์ยังไม่รู้ว่าใช่ตัวไหน
+  // (ของที่ชื่อคล้ายกันคนละสูตร/คนละกลิ่น) ต่างจากการยิงบาร์โค้ดที่ยืนยันตัวสินค้า
+  // ได้แม่นกว่ารูปอยู่แล้ว · คิวรีเพิ่มหนึ่งครั้งต่อการค้น ไม่ใช่ต่อการยิงขาย
+  const imagesBySku = await listPrimaryProductImages(
+    device.tenantId,
+    items.map((item) => item.sku)
+  );
 
   return NextResponse.json({
     items: items.map((item) => ({
@@ -38,7 +47,9 @@ async function handleGET(req: NextRequest) {
       name: item.name,
       price: item.price,
       availableTotal: item.availableTotal,
+      availability: item.availability,
       availableSizes: item.availableSizes,
+      imageUrl: imagesBySku.get(item.sku) ?? null,
     })),
   });
 }

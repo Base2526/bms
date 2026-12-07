@@ -20,22 +20,28 @@ import {
   composeDiscounts,
   consumedToCoverDeficit,
   DEFAULT_LOYALTY_SETTINGS,
+  evaluatePointsEarn,
   pointsEarnedFor,
   pointsToDiscount,
+  shouldPrintMemberPoints,
   tierDiscountAmount,
   type LoyaltyEarnBase,
   type LoyaltyEarnMode,
   type LoyaltySettings,
   type MemberDiscountBreakdown,
   type MembershipTier,
+  type PointsEarnBlock,
   type TierDiscountType,
 } from "./loyaltyMath";
+import { isEnrollablePhone, normalizeEnrollPhone } from "@/lib/pos/memberEnroll";
 
 // เลขคณิตส่วนลดอยู่ใน loyaltyMath.ts (pure, เทสได้โดยไม่ต้องมี DB) — re-export
 // ให้ผู้เรียกเดิมไม่ต้องรู้ว่าย้ายไฟล์
 export {
   composeDiscounts,
+  evaluatePointsEarn,
   pointsToDiscount,
+  shouldPrintMemberPoints,
   tierDiscountAmount,
   pointsEarnedFor,
 } from "./loyaltyMath";
@@ -45,10 +51,13 @@ export type {
   LoyaltySettings,
   MemberDiscountBreakdown,
   MembershipTier,
+  PointsEarnBlock,
+  PointsEarnOutcome,
   TierDiscountType,
 } from "./loyaltyMath";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const PAID_ORDER_STATUSES = ["PAID", "PACKING", "SHIPPED", "COMPLETED"] as const;
 
 // ---------------------------------------------------------------
 // ตั้งค่าโปรแกรม
@@ -79,7 +88,7 @@ export async function getLoyaltySettings(tenantId: string): Promise<LoyaltySetti
   return res.rows[0] ? mapSettings(res.rows[0]) : DEFAULT_LOYALTY_SETTINGS;
 }
 
-async function getLoyaltySettingsInTx(client: PoolClient, tenantId: string): Promise<LoyaltySettings> {
+export async function getLoyaltySettingsInTx(client: PoolClient, tenantId: string): Promise<LoyaltySettings> {
   const res = await client.query(`SELECT ${SETTINGS_COLUMNS} FROM bms_loyalty_settings WHERE tenant_id = $1`, [tenantId]);
   return res.rows[0] ? mapSettings(res.rows[0]) : DEFAULT_LOYALTY_SETTINGS;
 }
@@ -240,6 +249,16 @@ export type MemberSummary = {
   phone: string | null;
   memberNo: string | null;
   memberSince: string | null;
+  enrollmentChannel: "POS" | "ADMIN" | "ONLINE" | "IMPORT" | null;
+  enrolledLocationId: string | null;
+  enrolledLocationName: string | null;
+  enrolledBranchCode: string | null;
+  enrolledPosDeviceId: string | null;
+  enrolledPosDeviceName: string | null;
+  enrolledRegisteredPosNo: string | null;
+  enrolledShiftId: string | null;
+  enrolledByUserId: string | null;
+  enrolledByName: string | null;
   tier: MembershipTier | null;
   /** SUM(points) ทั้ง ledger — ติดลบได้ */
   pointsBalance: number;
@@ -247,8 +266,36 @@ export type MemberSummary = {
   pointsUsable: number;
 };
 
+export type PosMemberSummary = Pick<
+  MemberSummary,
+  "customerId" | "name" | "phone" | "memberNo" | "memberSince" | "tier" | "pointsBalance" | "pointsUsable"
+>;
+
+/** POS responses do not need enrollment staff names or internal location/device/shift ids. */
+export function toPosMemberSummary(member: MemberSummary): PosMemberSummary {
+  return {
+    customerId: member.customerId,
+    name: member.name,
+    phone: member.phone,
+    memberNo: member.memberNo,
+    memberSince: member.memberSince,
+    tier: member.tier,
+    pointsBalance: member.pointsBalance,
+    pointsUsable: member.pointsUsable,
+  };
+}
+
 const MEMBER_SELECT = `
   SELECT c.id, c.name, c.phone, c.member_no, c.member_since, c.points_balance,
+         c.enrollment_channel, c.enrolled_location_id, c.enrolled_pos_device_id,
+         c.enrolled_shift_id, c.enrolled_by,
+         enrollment_location.name AS enrolled_location_name,
+         enrollment_location.branch_code AS enrolled_branch_code,
+         enrollment_device.name AS enrolled_pos_device_name,
+         enrollment_device.code AS enrolled_pos_device_code,
+         enrollment_device.registered_pos_no AS enrolled_registered_pos_no,
+         enrollment_user.name AS enrolled_by_name,
+         enrollment_user.email AS enrolled_by_email,
          t.id AS tier_id, t.code AS tier_code, t.name AS tier_name,
          t.discount_type, t.discount_value, t.qualify_spend_12m, t.qualify_points,
          t.sort_order, t.active AS tier_active,
@@ -260,7 +307,16 @@ const MEMBER_SELECT = `
               AND (l.expires_at IS NULL OR l.expires_at > now())
          ), 0) AS points_usable
     FROM bms_customers c
-    LEFT JOIN bms_membership_tiers t ON t.tenant_id = c.tenant_id AND t.id = c.tier_id`;
+    LEFT JOIN bms_membership_tiers t ON t.tenant_id = c.tenant_id AND t.id = c.tier_id
+    LEFT JOIN bms_locations enrollment_location
+      ON enrollment_location.tenant_id = c.tenant_id
+     AND enrollment_location.id = c.enrolled_location_id
+    LEFT JOIN bms_pos_devices enrollment_device
+      ON enrollment_device.tenant_id = c.tenant_id
+     AND enrollment_device.id = c.enrolled_pos_device_id
+    LEFT JOIN users enrollment_user
+      ON enrollment_user.tenant_id = c.tenant_id
+     AND enrollment_user.id = c.enrolled_by`;
 
 function mapMember(r: any): MemberSummary {
   return {
@@ -269,6 +325,16 @@ function mapMember(r: any): MemberSummary {
     phone: r.phone ?? null,
     memberNo: r.member_no ?? null,
     memberSince: r.member_since ? new Date(r.member_since).toISOString() : null,
+    enrollmentChannel: r.enrollment_channel ?? null,
+    enrolledLocationId: r.enrolled_location_id ?? null,
+    enrolledLocationName: r.enrolled_location_name ?? null,
+    enrolledBranchCode: r.enrolled_branch_code ?? null,
+    enrolledPosDeviceId: r.enrolled_pos_device_id ?? null,
+    enrolledPosDeviceName: r.enrolled_pos_device_name ?? r.enrolled_pos_device_code ?? null,
+    enrolledRegisteredPosNo: r.enrolled_registered_pos_no ?? null,
+    enrolledShiftId: r.enrolled_shift_id ?? null,
+    enrolledByUserId: r.enrolled_by ?? null,
+    enrolledByName: r.enrolled_by_name ?? r.enrolled_by_email ?? null,
     tier: r.tier_id
       ? mapTier({
           id: r.tier_id, code: r.tier_code, name: r.tier_name,
@@ -359,15 +425,57 @@ export type EnrollMemberResult =
  */
 export async function enrollMember(
   tenantId: string,
-  input: { name?: string | null; phone: string; actorUserId?: string | null }
+  input: {
+    name?: string | null;
+    phone: string;
+    actorUserId?: string | null;
+    enrollmentChannel?: "POS" | "ADMIN" | "ONLINE" | "IMPORT" | null;
+    enrolledLocationId?: string | null;
+    enrolledPosDeviceId?: string | null;
+    enrolledShiftId?: string | null;
+  }
 ): Promise<EnrollMemberResult> {
-  const phone = input.phone.replace(/[\s-]/g, "").trim();
-  if (!/^[0-9+]{8,20}$/.test(phone)) return { status: "INVALID", reason: "เบอร์โทรไม่ถูกต้อง" };
+  // กฎของเบอร์อยู่ที่ `lib/pos/memberEnroll.ts` ที่เดียว — จอทั้งสองหน้าอ่านตัวเดียวกัน
+  // จึงไม่มีทางที่จอจะยอมส่งเบอร์ที่ตรงนี้ปฏิเสธ (หรือกันเบอร์ที่ตรงนี้รับได้)
+  const phone = normalizeEnrollPhone(input.phone);
+  if (!isEnrollablePhone(phone)) return { status: "INVALID", reason: "เบอร์โทรไม่ถูกต้อง" };
   const name = (input.name ?? "").trim();
 
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: input.actorUserId });
+
+    const enrollmentChannel = input.enrollmentChannel ?? null;
+    const enrolledLocationId = enrollmentChannel === "POS" ? input.enrolledLocationId ?? null : null;
+    const enrolledPosDeviceId = enrollmentChannel === "POS" ? input.enrolledPosDeviceId ?? null : null;
+    const enrolledShiftId = enrollmentChannel === "POS" ? input.enrolledShiftId ?? null : null;
+    if (enrollmentChannel === "POS") {
+      if (!enrolledLocationId || !enrolledPosDeviceId) {
+        return finishInvalid(client, "ไม่พบสาขาหรือเครื่อง POS ที่รับสมัคร");
+      }
+      const origin = await client.query(
+        `SELECT 1
+           FROM bms_pos_devices device
+           JOIN bms_locations location
+             ON location.tenant_id = device.tenant_id
+            AND location.id = device.location_id
+          WHERE device.tenant_id = $1
+            AND device.id = $2
+            AND device.location_id = $3
+            AND (
+              $4::uuid IS NULL
+              OR EXISTS (
+                SELECT 1 FROM bms_pos_shifts shift
+                 WHERE shift.tenant_id = device.tenant_id
+                   AND shift.id = $4
+                   AND shift.device_id = device.id
+                   AND shift.location_id = device.location_id
+              )
+            )`,
+        [tenantId, enrolledPosDeviceId, enrolledLocationId, enrolledShiftId]
+      );
+      if (!origin.rowCount) return finishInvalid(client, "ข้อมูลสาขา เครื่อง หรือกะที่รับสมัครไม่ตรงกัน");
+    }
 
     const existing = await client.query<{ id: string; member_no: string | null; name: string }>(
       `SELECT id, member_no, name FROM bms_customers
@@ -412,14 +520,35 @@ export async function enrollMember(
       await client.query(
         `UPDATE bms_customers
             SET member_no = $3, member_since = now(), tier_id = $4,
-                tier_reviewed_at = now(), updated_at = now()
+                tier_reviewed_at = now(),
+                enrollment_channel = $5,
+                enrolled_location_id = $6,
+                enrolled_pos_device_id = $7,
+                enrolled_shift_id = $8,
+                enrolled_by = $9,
+                updated_at = now()
           WHERE tenant_id = $1 AND id = $2`,
-        [tenantId, customerId, await nextMemberNoInTx(client, tenantId), tier.rows[0]?.id ?? null]
+        [
+          tenantId,
+          customerId,
+          await nextMemberNoInTx(client, tenantId),
+          tier.rows[0]?.id ?? null,
+          enrollmentChannel,
+          enrolledLocationId,
+          enrolledPosDeviceId,
+          enrolledShiftId,
+          input.actorUserId ?? null,
+        ]
       );
       await client.query(
         `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
          VALUES ($1, $2, 'member.enroll', $3, $4)`,
-        [tenantId, input.actorUserId ?? "system", customerId, JSON.stringify({ phone })]
+        [tenantId, input.actorUserId ?? "system", customerId, JSON.stringify({
+          enrollmentChannel,
+          locationId: enrolledLocationId,
+          deviceId: enrolledPosDeviceId,
+          shiftId: enrolledShiftId,
+        })]
       );
     }
 
@@ -461,6 +590,25 @@ async function nextMemberNoInTx(client: PoolClient, tenantId: string): Promise<s
 // ---------------------------------------------------------------
 
 /** preview สำหรับจอ POS — คืนตัวเลขชุดเดียวกับที่ createOrder จะคิด */
+/**
+ * สิ่งที่จอต้องรู้เกี่ยวกับโปรแกรมสะสมแต้ม นอกเหนือจากตัวเลขส่วนลด
+ *
+ * ⚠️ ส่งเป็น "ผลลัพธ์ที่คิดแล้ว" ไม่ใช่อัตราให้จอไปคูณเอง — จอที่คูณเองคือสูตร
+ * ชุดที่สองซึ่งจะ drift แล้ววันหนึ่งจะโฆษณาแต้มที่ลูกค้าไม่ได้จริง (อัตราแลกสามตัว
+ * ล่างเป็นข้อยกเว้นที่จอต้องมีเพื่อปรับจำนวนแต้มเป็นก้าวละหน่วยแลก)
+ */
+export type MemberPreviewLoyalty = {
+  /** โปรแกรมของร้านเปิดอยู่ไหม — จอต้องเตือนตอนผูกสมาชิก ไม่ใช่ให้ไปเจอตอนใบเสร็จออก */
+  loyaltyEnabled: boolean;
+  /** แต้มที่บิลนี้จะได้ถ้าปิดการขายตอนนี้ · null = ยังไม่ได้ผูกสมาชิก (ไม่มีใครได้แต้ม) */
+  pointsWillEarn: number | null;
+  /** เหตุที่จะได้ 0 แต้ม · null = ได้แต้มจริง หรือยังไม่ได้ผูกสมาชิก */
+  pointsEarnBlock: PointsEarnBlock | null;
+  redeemPointsPerUnit: number;
+  redeemBahtPerUnit: number;
+  redeemMinPoints: number;
+};
+
 export async function previewMemberDiscount(args: {
   tenantId: string;
   customerId: string | null;
@@ -469,7 +617,9 @@ export async function previewMemberDiscount(args: {
   couponDiscount?: number;
   /** ส่วนลดมือที่หัวหน้าอนุมัติ — พรีวิวต้องรวมด้วย ไม่งั้นยอดที่จอโชว์ไม่ตรงกับที่ createOrder คิด */
   manualDiscount?: number;
-}): Promise<MemberDiscountBreakdown & { member: MemberSummary | null }> {
+  /** Saved non-discountable service charges still belong to the order's earn basis. */
+  earnExtraAmount?: number;
+}): Promise<MemberDiscountBreakdown & { member: MemberSummary | null } & MemberPreviewLoyalty> {
   const settings = await getLoyaltySettings(args.tenantId);
   const member = args.customerId ? await getMember(args.tenantId, args.customerId) : null;
   const breakdown = composeDiscounts({
@@ -481,7 +631,25 @@ export async function previewMemberDiscount(args: {
     pointsAvailable: member?.pointsUsable ?? 0,
     manualDiscount: args.manualDiscount,
   });
-  return { ...breakdown, member };
+  // ต้องใช้ฐานเดียวกับ earnPointsForOrderInTx ตอน commit: total_amount (= netTotal)
+  // กับ discount_amount (= totalDiscount) ไม่ใช่ subtotal ดิบ
+  const earn = evaluatePointsEarn(settings, {
+    netTotal: Math.round((breakdown.netTotal + Math.max(0, args.earnExtraAmount ?? 0)) * 100) / 100,
+    discountAmount: breakdown.totalDiscount,
+  });
+  // ลูกค้าที่มีแถวใน CRM แต่ยังไม่สมัครสมาชิกไม่ได้แต้ม (earnPointsForOrderInTx
+  // บังคับ member_no) พรีวิวจึงต้องเงียบเหมือนกัน ไม่ใช่โชว์ 0 ให้ตีความเอง
+  const isMember = Boolean(member?.memberNo);
+  return {
+    ...breakdown,
+    member,
+    loyaltyEnabled: settings.enabled,
+    pointsWillEarn: isMember ? earn.points : null,
+    pointsEarnBlock: isMember ? earn.block : null,
+    redeemPointsPerUnit: settings.redeemPointsPerUnit,
+    redeemBahtPerUnit: settings.redeemBahtPerUnit,
+    redeemMinPoints: settings.redeemMinPoints,
+  };
 }
 
 // ---------------------------------------------------------------
@@ -897,6 +1065,23 @@ export async function listOrderDiscounts(tenantId: string, orderId: string): Pro
   }));
 }
 
+/** Order list reads discounts for up to 200 bills with one tenant-scoped query. */
+export async function listOrderDiscountsBatch(tenantId: string, orderIds: readonly string[]): Promise<Map<string, OrderDiscountLine[]>> {
+  const grouped = new Map<string, OrderDiscountLine[]>();
+  if (!orderIds.length) return grouped;
+  for (const id of orderIds) grouped.set(String(id), []);
+  const res = await query(
+    `SELECT order_id, source, label, amount, points_used FROM bms_order_discounts
+      WHERE tenant_id = $1 AND order_id = ANY($2::uuid[]) ORDER BY order_id, id`,
+    [tenantId, orderIds]
+  );
+  for (const row of res.rows) grouped.get(String(row.order_id))?.push({
+    source: row.source, label: row.label, amount: Number(row.amount),
+    pointsUsed: Number(row.points_used ?? 0),
+  });
+  return grouped;
+}
+
 // ---------------------------------------------------------------
 // ปรับแต้มด้วยมือ / ประวัติ / รายงาน
 // ---------------------------------------------------------------
@@ -1060,7 +1245,7 @@ export async function reviewMemberTier(
        COALESCE((
          SELECT SUM(o.total_amount) FROM bms_orders o
           WHERE o.tenant_id = $1 AND o.customer_id = $2
-            AND o.status NOT IN ('CANCELLED','RETURNED')
+            AND o.status = ANY($3::text[])
             AND o.created_at > now() - interval '12 months'
        ), 0) AS spend_12m,
        COALESCE((
@@ -1068,7 +1253,7 @@ export async function reviewMemberTier(
           WHERE l.tenant_id = $1 AND l.customer_id = $2 AND l.points > 0
        ), 0) AS lifetime_points,
        (SELECT tier_id FROM bms_customers WHERE tenant_id = $1 AND id = $2) AS tier_id`,
-    [tenantId, customerId]
+    [tenantId, customerId, PAID_ORDER_STATUSES]
   );
   const spend = Number(stats.rows[0]?.spend_12m ?? 0);
   const lifetime = Number(stats.rows[0]?.lifetime_points ?? 0);
@@ -1274,7 +1459,7 @@ export async function loyaltyActivityReport(tenantId: string, months = 6): Promi
   const res = await query<{
     month: Date; earned: string; redeemed: string; expired: string; reversed: string; adjusted: string;
   }>(
-    `SELECT date_trunc('month', created_at) AS month,
+    `SELECT date_trunc('month', created_at AT TIME ZONE 'Asia/Bangkok')::date AS month,
             COALESCE(SUM(points) FILTER (WHERE kind = 'EARN'), 0) AS earned,
             COALESCE(-SUM(points) FILTER (WHERE kind = 'REDEEM'), 0) AS redeemed,
             COALESCE(-SUM(points) FILTER (WHERE kind = 'EXPIRE'), 0) AS expired,
@@ -1282,7 +1467,10 @@ export async function loyaltyActivityReport(tenantId: string, months = 6): Promi
             COALESCE(SUM(points) FILTER (WHERE kind = 'ADJUST'), 0) AS adjusted
        FROM bms_loyalty_ledger
       WHERE tenant_id = $1
-        AND created_at >= date_trunc('month', now()) - ($2::int - 1) * interval '1 month'
+        AND created_at >= (
+          (date_trunc('month', now() AT TIME ZONE 'Asia/Bangkok') - ($2::int - 1) * interval '1 month')
+          AT TIME ZONE 'Asia/Bangkok'
+        )
       GROUP BY 1
       ORDER BY 1 DESC`,
     [tenantId, span]
@@ -1326,11 +1514,11 @@ export async function salesByTierReport(tenantId: string): Promise<SalesByTierRo
                                 AND c.member_no IS NOT NULL
        LEFT JOIN bms_membership_tiers t ON t.tenant_id = c.tenant_id AND t.id = c.tier_id
       WHERE o.tenant_id = $1
-        AND o.status NOT IN ('CANCELLED','RETURNED')
+        AND o.status = ANY($2::text[])
         AND o.created_at > now() - interval '12 months'
       GROUP BY t.code, t.name, t.sort_order
       ORDER BY t.sort_order NULLS FIRST`,
-    [tenantId]
+    [tenantId, PAID_ORDER_STATUSES]
   );
   return res.rows.map((r) => {
     const orders = Number(r.orders);

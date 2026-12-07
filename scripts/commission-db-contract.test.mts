@@ -27,6 +27,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { query } from "../apps/web/lib/db.ts";
+import { DECLARE_FAKE_SALES_SURFACES_SQL } from "./testing/salesSurfaces.mts";
 import {
   getCommissionReport,
   listCommissionRules,
@@ -46,14 +47,27 @@ import {
 const TAG = "commission-test";
 const SKU = `FAKE-${TAG}-A`;
 const SKU_HOT = `FAKE-${TAG}-HOT`;
+const SKU_PACK = `FAKE-${TAG}-PACK`;
 const SIZE = "M";
 const PIN = "3155";
-const TODAY = new Date().toISOString().slice(0, 10);
+/**
+ * "วันนี้" ต้องเป็นวันของร้าน ไม่ใช่ของ UTC
+ *
+ * `getCommissionReport()` ตัดช่วงวันด้วย `AT TIME ZONE 'Asia/Bangkok'` (ถูกต้อง — รายงานคอมของ
+ * ร้านไทยต้องเป็นวันตามหน้าร้าน) แต่บรรทัดนี้เคยคำนวณจาก `toISOString()` ซึ่งเป็น UTC · ผลคือ
+ * **ทุกคืนระหว่าง 00:00–07:00 เวลาไทย** ชุดนี้แดง 6 ตัวโดยที่โค้ดไม่มีอะไรผิด: บิลที่เพิ่งขาย
+ * ตกอยู่ในวันพรุ่งนี้ของกรุงเทพ ขณะที่ช่วงที่ขอไปคือเมื่อวานของกรุงเทพ (เจอตอนรัน 01:06 +07)
+ * เทสที่แดงตามเวลาของวันคือเทสที่คนเลิกอ่าน
+ */
+const TODAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
 
 let tenantId = "";
 let locationId = "";
 let deviceId = "";
 let cashierId = "";
+let approverId = "";
 let shiftId = "";
 let firstOrderId = "";
 
@@ -75,7 +89,7 @@ test("setup: two products at ฿1,000, a register, an open shift", async () => {
   // ปิดโปรแกรมสมาชิกไว้ ไม่ให้ส่วนลดชั้น/แต้มมากวนตัวเลขคอม
   await query(`UPDATE bms_loyalty_settings SET enabled = FALSE WHERE tenant_id = $1`, [tenantId]);
 
-  for (const [sku, category] of [[SKU, null], [SKU_HOT, `${TAG}-CAT`]] as Array<[string, string | null]>) {
+  for (const [sku, category] of [[SKU, null], [SKU_HOT, `${TAG}-CAT`], [SKU_PACK, null]] as Array<[string, string | null]>) {
     await query(
       `INSERT INTO bms_products (tenant_id, sku, name, price, active, vat_category, category)
        VALUES ($1,$2,$3,1000,TRUE,'V',$4)
@@ -83,6 +97,8 @@ test("setup: two products at ฿1,000, a register, an open shift", async () => {
          SET price = 1000, active = TRUE, category = EXCLUDED.category`,
       [tenantId, sku, `FAKE ${TAG} ${sku}`, category]
     );
+    // สินค้าที่ INSERT ตรง ๆ เป็นฉบับร่างตั้งแต่ 9.51 — ต้องประกาศช่องทางขายเอง
+    await query(DECLARE_FAKE_SALES_SURFACES_SQL, [tenantId]);
     await query(
       `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
        VALUES ($1,$2,$3,$4,500,0)
@@ -92,6 +108,16 @@ test("setup: two products at ฿1,000, a register, an open shift", async () => {
     );
   }
   await query(`DELETE FROM bms_commission_rules WHERE tenant_id = $1`, [tenantId]);
+  await query(
+    `INSERT INTO bms_product_packs
+       (tenant_id, product_sku, size, pack_code, unit_name, base_qty, price, active)
+     VALUES ($1,$2,$3,'BOX','กล่อง',10,800,TRUE)
+     -- ดัชนีของ bms_product_packs เป็น partial: (tenant_id, product_sku, size, pack_code)
+     -- ใช้ได้เฉพาะแถวที่มี size · ละ size ออกจาก arbiter = "no unique constraint matching"
+     ON CONFLICT (tenant_id, product_sku, size, pack_code) WHERE size IS NOT NULL DO UPDATE
+       SET size = EXCLUDED.size, base_qty = 10, price = 800, active = TRUE`,
+    [tenantId, SKU_PACK, SIZE]
+  );
 
   const device = await upsertPosDevice(tenantId, {
     locationId, code: `${TAG}-REG`, name: `FAKE ${TAG} register`, active: true,
@@ -102,6 +128,12 @@ test("setup: two products at ฿1,000, a register, an open shift", async () => {
     `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
       WHERE u.tenant_id = $1 AND r.name = 'Administrator' ORDER BY u.created_at LIMIT 1`,
     [tenantId]
+  )).rows[0].id;
+  approverId = (await query<{ id: string }>(
+    `INSERT INTO users (name, email, role, role_id, tenant_id, password_hash, fake_test)
+     SELECT $2, $3, role, role_id, tenant_id, password_hash, TRUE
+       FROM users WHERE tenant_id=$1 AND id=$4 RETURNING id`,
+    [tenantId, `FAKE ${TAG} approver`, `${TAG}-${process.pid}@example.invalid`, cashierId]
   )).rows[0].id;
   await setCashierPin(tenantId, cashierId, PIN);
   const opened = await openPosShift({ tenantId, deviceId, openedBy: cashierId, openingFloat: 20000 });
@@ -176,6 +208,23 @@ test("a bill-level discount is spread across lines, so commission follows the mo
     "ถ้าไม่เกลี่ยส่วนลด จะจ่ายคอมบนยอดที่ร้านไม่ได้รับจริง");
 });
 
+test("commission follows the sold pack amount instead of base-unit shelf price", async () => {
+  const before = await mine();
+  const sale = await recordPosSale({
+    tenantId, deviceId, shiftId, cashierUserId: cashierId,
+    idempotencyKey: key("pack"),
+    lines: [{ sku: SKU_PACK, size: SIZE, packQty: 1, packCode: "BOX" }],
+    payments: [{ method: "CASH", amount: 800, cashTendered: 800 }],
+  } as any);
+  assert.equal(sale.status, "SOLD", JSON.stringify(sale));
+
+  const after = await mine();
+  assert.equal(Math.round((after!.grossSales - before!.grossSales) * 100) / 100, 800,
+    "กล่อง 10 ชิ้นราคา 800 ต้องไม่กลายเป็นยอดหน้าชั้น 10,000");
+  assert.equal(Math.round((after!.commission - before!.commission) * 100) / 100, 16,
+    "คอม 2% ต้องคิดจากราคา pack ที่รับเงินจริง");
+});
+
 test("returned goods take their commission back", async () => {
   const before = await mine();
 
@@ -184,7 +233,7 @@ test("returned goods take their commission back", async () => {
     [tenantId, firstOrderId]
   );
   const ret = await partiallyReturnPosSale({
-    tenantId, deviceId, orderId: firstOrderId, actorUserId: cashierId,
+    tenantId, deviceId, shiftId, orderId: firstOrderId, actorUserId: cashierId,
     approvedByUserId: cashierId, note: "คืน 1 ชิ้น",
     lines: [{ orderItemId: Number(items.rows[0].id), packQty: 1 }],
     idempotencyKey: key("ret"),
@@ -213,7 +262,7 @@ test("a voided bill earns nothing", async () => {
 
   const voided = await voidPosSale({
     tenantId, deviceId, shiftId, orderId: sale.orderId,
-    actorUserId: cashierId, approvedByUserId: cashierId,
+    actorUserId: cashierId, approvedByUserId: approverId,
     reason: "กดผิด", idempotencyKey: key("void"),
   });
   assert.equal(voided.status, "VOIDED", JSON.stringify(voided));
@@ -279,10 +328,17 @@ test("teardown: remove every row this suite created", async () => {
   await query(`DELETE FROM bms_pos_cash_movements WHERE tenant_id = $1 AND device_id = $2`, [tenantId, deviceId]);
   await query(`DELETE FROM bms_pos_shifts WHERE tenant_id = $1 AND device_id = $2`, [tenantId, deviceId]);
   await query(`DELETE FROM bms_pos_devices WHERE tenant_id = $1 AND id = $2`, [tenantId, deviceId]);
+  await query(`DELETE FROM users WHERE tenant_id = $1 AND id = $2`, [tenantId, approverId]);
+  // ⚠️ ต้องรวม SKU_PACK ด้วย — ชุดนี้ใช้ร้านจริงของฐาน dev ซึ่งอยู่แพ็กเกจ Free (สินค้าสูงสุด 5)
+  // สินค้าที่ค้างไว้หนึ่งตัวกินโควตาของชุดที่รันถัดไปจนล้มด้วย "เกินโควตาแพ็กเกจ" ที่อ่านแล้ว
+  // ไม่มีทางเดาว่าเป็นเศษของเทสตัวก่อน
+  const ownSkus = [SKU, SKU_HOT, SKU_PACK];
+  await query(`DELETE FROM bms_product_packs WHERE tenant_id = $1 AND product_sku = ANY($2::text[])`,
+    [tenantId, ownSkus]);
   await query(`DELETE FROM bms_stock_movements WHERE tenant_id = $1 AND product_sku = ANY($2::text[])`,
-    [tenantId, [SKU, SKU_HOT]]);
+    [tenantId, ownSkus]);
   await query(`DELETE FROM bms_inventory WHERE tenant_id = $1 AND product_sku = ANY($2::text[])`,
-    [tenantId, [SKU, SKU_HOT]]);
-  await query(`DELETE FROM bms_products WHERE tenant_id = $1 AND sku = ANY($2::text[])`, [tenantId, [SKU, SKU_HOT]]);
+    [tenantId, ownSkus]);
+  await query(`DELETE FROM bms_products WHERE tenant_id = $1 AND sku = ANY($2::text[])`, [tenantId, ownSkus]);
   await query(`UPDATE bms_loyalty_settings SET enabled = TRUE WHERE tenant_id = $1`, [tenantId]);
 });

@@ -37,9 +37,12 @@ import {
   upsertMembershipTier,
 } from "../apps/web/lib/bms/membership.ts";
 import { deleteCustomer, mergeCustomers } from "../apps/web/lib/bms/customers.ts";
-import { cancelOrder, createOrder, payOrder, returnOrder } from "../apps/web/lib/bms/orders.ts";
+import { fakeCustomerMergeReview } from "./testing/customerMerge.mts";
+import { cancelOrder, createOrder, returnOrder } from "../apps/web/lib/bms/orders.ts";
+import { submitPayment, confirmPayment } from "../apps/web/lib/bms/payments.ts";
 import { upsertCoupon } from "../apps/web/lib/bms/coupons.ts";
 import { listOrderDiscounts } from "../apps/web/lib/bms/membership.ts";
+import { DECLARE_FAKE_SALES_SURFACES_SQL } from "./testing/salesSurfaces.mts";
 
 const TAG = "loyalty-test";
 let tenantId = "";
@@ -271,6 +274,26 @@ test("redeem: refuses when short, and the unique index blocks a second redeem pe
   );
 });
 
+test("redeem: 3,045 points redeems 3,000 and preserves the 45-point remainder", async () => {
+  const phone = `021${String(Date.now()).slice(-7)}`;
+  const r = await enrollMember(tenantId, { phone, name: `FAKE ${TAG} redeem remainder` });
+  if (r.status === "INVALID") return assert.fail(r.reason);
+  const id = r.member.customerId;
+  await adjustPoints({ tenantId, customerId: id, points: 3045, note: "remainder regression" });
+
+  const order = await makeOrder(id, 5000);
+  const redeemed = await inTx((c) =>
+    redeemPointsInTx(c, { tenantId, customerId: id, orderId: order, points: 3000, discount: 300 })
+  );
+  assert.deepEqual(redeemed, { ok: true, pointsUsed: 3000, discount: 300 });
+
+  const member = await getMember(tenantId, id);
+  assert.equal(member?.pointsUsable, 45, "เศษแต้มที่ไม่ครบหน่วยต้องยังอยู่ใช้ในอนาคต");
+  assert.equal(member?.pointsBalance, 45, "cache ยอดแต้มต้องตรงกับ ledger");
+  assert.equal(await usableFromLedger(id), 45);
+  assert.equal(await balanceFromLedger(id), 45);
+});
+
 test("cancel: releasing an order returns redeemed points and claws back earned ones", async () => {
   const phone = `01${String(Date.now()).slice(-8)}`;
   const r = await enrollMember(tenantId, { phone, name: `FAKE ${TAG} cancel` });
@@ -429,7 +452,8 @@ test("merge: points follow the customer and the merged row releases its number",
   await adjustPoints({ tenantId, customerId: keep.member.customerId, points: 100, note: "keep pts" });
   await adjustPoints({ tenantId, customerId: merge.member.customerId, points: 250, note: "merge pts" });
 
-  await mergeCustomers(tenantId, keep.member.customerId, merge.member.customerId);
+  await mergeCustomers(tenantId, keep.member.customerId, merge.member.customerId,
+    await fakeCustomerMergeReview(tenantId, keep.member.customerId, merge.member.customerId));
 
   const kept = await getMember(tenantId, keep.member.customerId);
   assert.equal(kept?.pointsUsable, 350, "แต้มของทั้งสองต้องมารวมที่คนที่เก็บไว้");
@@ -450,10 +474,10 @@ test("delete: a member holding usable points cannot be soft-deleted", async () =
   const id = r.member.customerId;
   await adjustPoints({ tenantId, customerId: id, points: 120, note: "block delete" });
 
-  await assert.rejects(() => deleteCustomer(tenantId, id), /แต้มใช้ได้ค้างอยู่/);
+  await assert.rejects(() => deleteCustomer(tenantId, id, id), /แต้มใช้ได้ค้างอยู่/);
 
   await adjustPoints({ tenantId, customerId: id, points: -120, note: "clear before delete" });
-  assert.equal(await deleteCustomer(tenantId, id), true, "เคลียร์แต้มแล้วต้องลบได้");
+  assert.equal(await deleteCustomer(tenantId, id, id), true, "เคลียร์แต้มแล้วต้องลบได้");
 });
 
 test("the outstanding report never disagrees with the ledger", async () => {
@@ -480,6 +504,8 @@ async function ensureProduct(): Promise<void> {
      ON CONFLICT (tenant_id, sku) DO UPDATE SET price = 100, active = TRUE`,
     [tenantId, SKU, `FAKE ${TAG} product`]
   );
+  // สินค้าที่ INSERT ตรง ๆ เป็นฉบับร่างตั้งแต่ 9.51 — ต้องประกาศช่องทางขายเอง
+  await query(DECLARE_FAKE_SALES_SURFACES_SQL, [tenantId]);
   await query(
     `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
      VALUES ($1,$2,$3,$4,10000,0)
@@ -546,7 +572,14 @@ test("createOrder: tier + coupon + points stack, and the parts sum to discount_a
   assert.equal((await getMember(tenantId, id))?.pointsUsable, 120);
 
   // จ่ายเงินแล้วต้องได้แต้มจากยอดหลังส่วนลด (830) — ไม่ใช่ 1000
-  assert.equal(await payOrder(tenantId, created.orderId), true);
+  const submitted = await submitPayment({ tenantId, orderId: created.orderId, method: "CASH" });
+  assert.equal(submitted.status, "SUBMITTED");
+  if (submitted.status !== "SUBMITTED") return;
+  const actorId = (await query<{ id: string }>(
+    `SELECT id FROM users WHERE tenant_id=$1 ORDER BY created_at LIMIT 1`, [tenantId]
+  )).rows[0]?.id;
+  assert.ok(actorId);
+  assert.equal((await confirmPayment(tenantId, submitted.paymentId, actorId)).status, "CONFIRMED");
   await new Promise((r) => setTimeout(r, 250)); // reviewMemberTierForOrder ยิงหลัง commit
   assert.equal((await getMember(tenantId, id))?.pointsUsable, 950, "120 + 830");
 
@@ -642,6 +675,8 @@ test("teardown: remove every row this suite created", async () => {
   const orderIds = orders.rows.map((r) => r.id);
 
   if (orderIds.length) {
+    await query(`DELETE FROM bms_payments WHERE tenant_id = $1 AND order_id = ANY($2::uuid[])`,
+      [tenantId, orderIds]);
     await query(`DELETE FROM bms_pos_returns WHERE tenant_id = $1 AND order_id = ANY($2::uuid[])`,
       [tenantId, orderIds]);
     await query(`DELETE FROM bms_loyalty_ledger WHERE tenant_id = $1 AND order_id = ANY($2::uuid[])`,

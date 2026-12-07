@@ -10,13 +10,14 @@ const isProd = process.env.NODE_ENV === "production";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Do not advertise the framework/version family in every HTTP response.
+  poweredByHeader: false,
+  // Local Caddy serves the dev app at this hostname; Next must allow its dev assets/HMR.
+  allowedDevOrigins: isProd ? undefined : ['jachoei.com'],
   experimental: {
     // appDir: true,
     optimizePackageImports: ['antd'],
     externalDir: true,
-    // เปิด instrumentation.ts — ใช้ดัก unhandledRejection/uncaughtException ของ
-    // background task ที่ไม่มี request ให้ตอบกลับ (Next 14 ยังต้องเปิด flag นี้เอง)
-    instrumentationHook: true,
     // Next spawns up to (CPUs - 1) parallel build workers, each its own V8
     // isolate that can grow independently. On a 10-CPU host that's ~9 workers
     // competing for the Docker Desktop VM's memory at once — the aggregate
@@ -54,13 +55,23 @@ const nextConfig = {
   webpack: (config, { isServer }) => {
     // alias ไปที่แพ็กเกจ core (src) เพื่อ dev-hot-reload
     config.resolve.alias['@core'] = path.resolve(__dirname, '../../packages/graphql-core/src');
+    config.resolve.alias['@pos-core'] = path.resolve(__dirname, '../../packages/pos-client-core/src');
+
+    // Shared NodeNext packages keep explicit `.js` specifiers so their compiled output runs in
+    // Node ESM. Next consumes those packages from TypeScript source during development/build, so
+    // teach webpack to resolve the source extension before looking for a not-yet-built `.js` file.
+    config.resolve.extensionAlias = {
+      ...(config.resolve.extensionAlias || {}),
+      '.js': ['.ts', '.tsx', '.js'],
+      '.mjs': ['.mts', '.mjs'],
+      '.cjs': ['.cts', '.cjs'],
+    };
 
     return config;
   },
   transpilePackages: [ "antd", "events" ],
 
   productionBrowserSourceMaps: false,
-  swcMinify: true,
   env: {
     NEXT_PUBLIC_BUILD_TIME: new Date().toISOString(),
   },

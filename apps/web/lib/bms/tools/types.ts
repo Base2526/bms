@@ -11,6 +11,7 @@ import type { BmsPermission } from "../permissions";
 import type { Channel } from "../pipeline";
 
 export type ToolSurface = "customer" | "staff";
+export type CustomerAssistantMode = "shop_commerce" | "bms_presales";
 
 /** context ที่ runtime ส่งให้ execute() — tenant มาจาก server เสมอ (model เลือกไม่ได้) */
 export type ExecCtx = {
@@ -21,6 +22,8 @@ export type ExecCtx = {
   /** customer surface: ช่องทาง + external ref ของลูกค้า (ใช้ scope การอ่านให้เป็นของลูกค้าคนนั้น) */
   channel?: Channel;
   customerRef?: string | null;
+  /** Server-derived customer assistant role. The model and webhook payload cannot select it. */
+  customerMode?: CustomerAssistantMode;
   /**
    * แชทที่กำลังคุยอยู่ — ใช้เฉพาะการแจ้งเตือน/ไล่ปัญหา (reportBmsFailure) ให้ลิงก์
    * ไปแชทที่ได้รับผลกระทบได้ ห้ามใช้ scope การอ่านข้อมูล (ยังต้องใช้ channel +
@@ -32,6 +35,23 @@ export type ExecCtx = {
    * customer pipeline replace the model's closing prose with the verified checkout link.
    */
   createdOrderId?: string;
+  restaurantRequestId?: string;
+  /** Server-only signal: a restaurant table request was recorded, not accepted or confirmed. */
+  restaurantReservationRequestId?: string;
+  boardGameReservationRequestId?: string;
+  boardGameReservationResultStatus?: string;
+  pendingBoardGameChatAction?: import('../boardGameChatActionPolicy').BoardGameChatActionQuote;
+  confirmedBoardGameChatAction?: import('../boardGameChatActionPolicy').BoardGameChatActionQuote;
+  boardGameChatActionResult?: import('../boardGameChatActionPolicy').BoardGameChatActionResult;
+  boardGameReservationStatuses?: Awaited<ReturnType<typeof import('../boardGameWaitlist').listChatBoardGameReservationsForCustomer>>;
+  pendingBoardGameReservation?: import('../boardGameReservationPolicy').BoardGameReservationQuote;
+  confirmedBoardGameReservation?: { fingerprint: string; expiresAt: number; requestKey?: string };
+  restaurantReservationRequestStatus?: "REQUESTED" | "WAITING" | "CALLED";
+  restaurantRequestQuote?: {
+    draft: import('../restaurantRequestPolicy').RestaurantRequestDraft;
+    fingerprint: string; lines: OrderQuoteLine[]; locationName: string;
+    fulfillmentType: string; requestedAt: string | null; note: string;
+  };
   /** Server-only tracking id for a product purchase routed to pharmacist review. */
   pharmacyReviewCaseId?: string;
   /**
@@ -47,9 +67,25 @@ export type ExecCtx = {
    * than finished prose so the pipeline — which is the only layer that knows the
    * conversation language — composes the wording.
    */
-  pendingOrderQuote?: { fingerprint: string; lines: OrderQuoteLine[] };
+  pendingOrderQuote?: { fingerprint: string; lines: OrderQuoteLine[]; draft?: import("../orderQuote").OrderQuoteDraft };
+  customerInputChoices?: { question: string; labels: string[] };
+  /** Latest completed store read for this turn only; recorded by the runtime, never model args. */
+  customerStoreRead?: { facts: import('../customerStoreContext').CustomerStoreFacts; branch: string | null };
   /** staff surface: GraphQL ctx จริง (สำหรับ requirePermission/audit) */
   ctx?: any;
+  /**
+   * Server-derived effective permissions for capability/guide explanations.
+   * Tools with a permission still pass requirePermission() before execution.
+   */
+  permissions?: ReadonlySet<string>;
+  /** Server-derived account class for help-link visibility; never grants tool execution. */
+  role?: string | null;
+  isPlatformAdmin?: boolean;
+  /** Server-derived retrieval hints. They never grant authorization. */
+  currentPath?: string | null;
+  pageId?: string | null;
+  /** Presentation locale only; never authorization. */
+  locale?: "th" | "en";
 };
 
 /** JSON schema แบบ Anthropic tool (input_schema) */
@@ -79,6 +115,8 @@ export type BmsTool = {
   description: string;
   inputSchema: ToolInputSchema;
   surfaces: ToolSurface[];
+  /** Customer tools are withheld from the other customer mode and re-checked at execution. */
+  customerMode?: CustomerAssistantMode;
   /** staff RBAC — customer surface ไม่ใช้ (เปิดเฉพาะทูลปลอดภัยตั้งแต่ registry) */
   permission?: BmsPermission;
   /** true = propose-only (ไม่ execute จาก AI) */
@@ -97,6 +135,16 @@ export type BmsTool = {
   commonMistakes?: string[];
   /** ตัวอย่าง args ที่ถูกต้อง 1 ชุด (+ note อธิบายบริบท) สำหรับ docs/registry */
   example?: { input: Record<string, unknown>; note?: string };
+  /**
+   * Server-composed, bounded reply from a successful verified read. The runtime uses it only when
+   * the provider fails to finish its prose after this tool has already returned data.
+   * This function is registry metadata and is never sent to the model/provider.
+   */
+  fallbackReply?: (
+    data: unknown,
+    execCtx: ExecCtx,
+    args: Record<string, any>
+  ) => string | null;
 };
 
 /** Fail fast when the authoritative registry drifts into an unsafe or unusable shape. */
@@ -120,6 +168,9 @@ export function assertValidToolRegistry(tools: readonly BmsTool[]): void {
     }
     if (tool.sensitive && (tool.surfaces.length !== 1 || tool.surfaces[0] !== "staff")) {
       throw new Error(`Sensitive AI tool must be staff-only: ${tool.name}`);
+    }
+    if (tool.customerMode && !tool.surfaces.includes("customer")) {
+      throw new Error(`Customer-mode AI tool must include the customer surface: ${tool.name}`);
     }
     if (tool.inputSchema.type !== "object" || !tool.inputSchema.properties) {
       throw new Error(`AI tool registry input schema is invalid: ${tool.name}`);
@@ -208,7 +259,7 @@ export function enumVal<T extends string>(
 export function reqItems(
   args: Record<string, any>,
   key = "items"
-): Array<{ sku: string; size: string; qty: number; packCode?: string }> {
+): Array<{ sku: string; size: string; qty: number; packCode?: string; modifierCodes?: string[] }> {
   const raw = args?.[key];
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new ToolArgError(`ต้องระบุ "${key}" อย่างน้อย 1 รายการ`);
@@ -219,9 +270,18 @@ export function reqItems(
     const size = typeof it.size === "string" ? it.size.trim() : "";
     const qty = Number(it.qty);
     const packCode = typeof it.packCode === "string" ? it.packCode.trim() : "";
+    const modifierCodes: string[] = Array.isArray(it.modifierCodes)
+      ? Array.from(new Set<string>(it.modifierCodes.map((code: unknown) =>
+          typeof code === "string" ? code.trim().toUpperCase() : ""
+        ).filter((code: string) => code.length > 0 && code.length <= 64))).slice(0, 20)
+      : [];
     if (!sku) throw new ToolArgError(`${key}[${i}].sku ต้องระบุ`);
     if (!size) throw new ToolArgError(`${key}[${i}].size ต้องระบุ`);
     if (!Number.isInteger(qty) || qty < 1) throw new ToolArgError(`${key}[${i}].qty ต้องเป็นจำนวนเต็ม ≥ 1`);
-    return packCode ? { sku, size, qty, packCode } : { sku, size, qty };
+    return {
+      sku, size, qty,
+      ...(packCode ? { packCode } : {}),
+      ...(modifierCodes.length ? { modifierCodes } : {}),
+    };
   });
 }

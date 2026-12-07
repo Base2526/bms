@@ -6,11 +6,17 @@
 // ยึด docs/AI_GUIDELINES.md — tenant มาจาก server, validate args, bounded output
 // =============================================================
 
+import { randomUUID } from "node:crypto";
 import { audit } from "../audit";
+import { getBoardGameTopGamesTool, getBoardGameTableRevenueTool, listBoardGameReportBranchesTool,
+  getBoardGameReportTool, getBoardGameLiveOperationsTool, getBoardGamePassBalancesTool, getBoardGameLibraryReportTool,
+  boardGameReportExportArgs } from "./boardGameAnalytics";
+import { formatCustomerOrderHistoryFallback, type CustomerOrderHistoryPage } from "../customerOrderHistoryPresentation";
 import type { Channel } from "../pipeline";
 import type { BmsPermission } from "../permissions";
 import {
   type BmsTool,
+  type CustomerAssistantMode,
   type ExecCtx,
   ToolArgError,
   type ToolResult,
@@ -31,9 +37,26 @@ import {
   listLowStock,
   type SellableProduct,
 } from "../products";
-import { checkStock } from "../stock";
+import { listProductModifiers } from "../productRecipes";
+import { publishedTechnicalSpecsForTool, searchPublishedTechnicalSpecs } from "../productTechnicalSpecs";
+import { customerFoodProfile } from "../productFoodSafety";
+import { getPharmacyCustomerServiceStatus, getCustomerPharmacyCaseStatus, getPharmacyProductFacts } from "../pharmacyCustomer";
+import { listRestaurantOrderLocations } from "../restaurantOrdering";
+import {
+  getRestaurantCustomerAvailability,
+  listCustomerRestaurantReservations,
+  requestRestaurantReservation,
+} from "../restaurantCustomer";
+import { readBoardGameCustomerInfo, readBoardGameCustomerPasses, readBoardGameCustomerCatalog, type BoardGameCustomerRead } from "../boardGameCustomerInfo";
+import { executeBoardGameReservationRequest } from "../boardGameReservationPolicy";
+import { BOARD_GAME_CHAT_ACTIONS, executeBoardGameChatAction } from "../boardGameChatActionPolicy";
+import { previewBoardGameChatAction, commitBoardGameChatAction, validateBoardGameChatAction } from "../boardGameChatActions";
+import { previewChatBoardGameReservation, requestChatBoardGameReservation, listChatBoardGameReservationsForCustomer, ChatBoardGameReservationRejection } from "../boardGameWaitlist";
+import { isIdempotencyConflictError } from "../idempotencyErrors";
+import { checkStock, listVariantReservations } from "../stock";
 import { CARRIER_CODES } from "../carriers/constants";
 import { quoteShipping } from "../shippingRates";
+import { shippingEstimateItems } from "./shippingEstimateInput";
 import {
   createOrder,
   recalculateOrderShipping,
@@ -47,6 +70,7 @@ import {
 import { resolveSellablePack } from "../productPacks";
 import { orderQuoteFingerprint, type OrderQuoteLine } from "../orderQuote";
 import { createProductReviewAssessmentOnce } from "../pharmacy/assessments";
+import { isPharmacistReviewableBasket } from "../pharmacy/productPolicyDecision";
 import { submitPayment, submitPaymentOnce, verifyPaymentSlip, listPayments, PAYMENT_METHODS } from "../payments";
 import {
   createShipment,
@@ -59,8 +83,6 @@ import {
   MARKETPLACE_CHANNELS,
 } from "../shipping";
 import {
-  createPurchaseOrder,
-  receivePurchaseOrder,
   listPurchaseOrders,
   getPurchaseOrder,
   listSuppliers,
@@ -68,7 +90,7 @@ import {
 import {
   listCustomers,
   getCustomer,
-  customerOrders,
+  customerOrderHistory,
   upsertCustomer,
   setCustomerTags,
   getCustomerCheckoutStatus,
@@ -83,26 +105,141 @@ import {
   getLifetimeSalesSummary,
   getLifetimeTopSellingProducts,
 } from "../reports";
+import {
+  findPosShiftOrderReference,
+  getPosShiftExportData,
+  isPosShiftOverviewDate,
+  listPosShiftOverview,
+  type PosShiftOverviewRow,
+} from "../pos";
 import { getDashboard } from "../dashboard";
+import { explainInventoryRisk, findInventoryTransferOpportunities, getInventoryForecastAccuracy, getInventoryIntelligence } from "../inventoryIntelligence";
+import { getInventoryAnomalies } from "../inventoryAnomalies";
+import { getSupplierIntelligence } from "../supplierIntelligence";
+import { getCustomerBranchParking, listLocationsForUser, userHasLocationScope } from "../locations";
 import { assignConversation, setConversationStatus, setConversationTags, addNote, getConversation, listMessages } from "../inbox";
 import { subscribeToRestock } from "../restockSubscriptions";
 import { getStoreProfile } from "../storeProfile";
+import { receiveRestaurantRequest, listRestaurantRequests } from "../restaurantRequests";
+import { isRestaurantRequestRejection, restaurantRequestInputChoices } from "../restaurantRequestPolicy";
 import {
   configuredPaymentAccounts,
   isCustomerPaymentMethod,
   supportsCustomerPaymentMethod,
 } from "../paymentConfiguration";
 import { getTenantName, getTenantSlug } from "../platform";
-import { generateInvoice, generateQuotation } from "../documents";
-import { forecastDemand, predictStockOut, suggestPurchaseOrder } from "../forecast";
+import { generateInvoice, generateQuotation, QuotationValidationError } from "../documents";
 import { understand } from "../nlu";
 import { checkCouponForCustomer, listAvailableCouponsForCustomer, listCustomerCouponWallet } from "../coupons";
 import { recordSynonymCandidate } from "../aiSynonyms";
 import { generateReport, REPORT_TYPES, REPORT_FORMATS } from "../reportEngine";
 import { isKnownReportRecipient } from "../reportEmail";
+import { getAssistantSelfProfile, getTenantStaffUserAccess, searchTenantStaffUsers } from "../assistantAccess";
+import {
+  SYSTEM_CAPABILITIES,
+  SYSTEM_GUIDES,
+  faqsForGuide,
+  limitsForGuide,
+  groupPermissionDescriptions,
+  searchAssistantKnowledge,
+} from "../assistantKnowledge";
+import {
+  consolidateBranchRequisitions,
+  listBranchRequisitions,
+  requisitionMetrics,
+  RequisitionFilterError,
+} from "../branchRequisitions";
+import { productionWorkspace } from "../operationProductionReads";
+import { ChecklistError } from "../operationChecklistPolicy";
+import { loadPermissions } from "../permissions";
+import {
+  BMS_PRESALES_KNOWLEDGE,
+  composeBmsPlanReply,
+  composePresalesKnowledgeReply,
+  listBmsPublicPlans,
+  searchBmsPresalesKnowledge,
+  type PresalesLocale,
+} from "../platformPresales";
 
 const CONV_STATUSES = ["OPEN", "PENDING", "CLOSED"] as const;
 const STAFF_CHANNELS = ["line", "tiktok", "facebook", "instagram", "web", "shopee", "lazada"] as const;
+
+const searchBmsPresalesTool: BmsTool = {
+  name: "search_bms_presales",
+  description:
+    "Search verified public BMS product knowledge for prospects: what BMS is, supported businesses, capabilities, channels, deployments, security, onboarding and current limitations. Use only facts returned here. Do not use the shop product catalog for questions about the BMS platform.",
+  surfaces: ["customer"],
+  customerMode: "bms_presales",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", minLength: 1, maxLength: 2000 },
+      topicIds: { type: "array", items: { type: "string", enum: BMS_PRESALES_KNOWLEDGE.map(entry => entry.id) }, minItems: 1, maxItems: 5 },
+      locale: { type: "string", enum: ["th", "en"] },
+      limit: { type: "integer", minimum: 1, maximum: 5 },
+    },
+    required: ["query"],
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const requestedLocale = enumVal(args, "locale", ["th", "en"] as const, false);
+    const locale = ec.locale ?? requestedLocale ?? "th";
+    const query = reqString(args, "query");
+    if (query.length > 2000) throw new ToolArgError("query is too long");
+    const limit = optInt(args, "limit", 1, 5) ?? 3;
+    const ids = args.topicIds;
+    if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.length > 5 ||
+      ids.some(id => typeof id !== "string" || !BMS_PRESALES_KNOWLEDGE.some(entry => entry.id === id)))) {
+      throw new ToolArgError("topicIds must contain 1-5 known public BMS topics");
+    }
+    const entries = Array.isArray(ids)
+      ? [...new Set(ids)].map(id => ({ ...BMS_PRESALES_KNOWLEDGE.find(entry => entry.id === id)!, score: 100 }))
+      : searchBmsPresalesKnowledge(query, locale, limit);
+    const matches = entries.map(entry => ({
+      id: entry.id,
+      title: entry.title[locale],
+      answer: entry.answer[locale],
+      availability: entry.availability,
+      requiresPlans: Boolean(entry.requiresPlans),
+      nextQuestion: entry.nextQuestion?.[locale] ?? null,
+      score: entry.score,
+    }));
+    return { ok: true, data: { verifiedAt: new Date().toISOString(), locale, matches } };
+  },
+  fallbackReply: (data, ec) => {
+    const payload = data as { locale?: PresalesLocale; matches?: Array<{ answer?: string; nextQuestion?: string | null }> };
+    const locale = payload.locale ?? ec.locale ?? "th";
+    const matches = (payload.matches ?? []).map(match => ({
+      answer: { th: match.answer ?? "", en: match.answer ?? "" },
+      nextQuestion: match.nextQuestion
+        ? { th: match.nextQuestion, en: match.nextQuestion }
+        : undefined,
+    }));
+    return composePresalesKnowledgeReply(matches, locale);
+  },
+};
+
+const listBmsPublicPlansTool: BmsTool = {
+  name: "list_bms_public_plans",
+  description:
+    "Read current public BMS subscription prices and capacity limits. Use for plan comparisons or numeric allowances, not product-price configuration, loyalty points, hardware prices or private shop entitlements. Never quote remembered subscription prices.",
+  surfaces: ["customer"],
+  customerMode: "bms_presales",
+  inputSchema: {
+    type: "object",
+    properties: { locale: { type: "string", enum: ["th", "en"] } },
+    additionalProperties: false,
+  },
+  execute: async (args): Promise<ToolResult> => {
+    const locale = enumVal(args, "locale", ["th", "en"] as const, false) ?? "th";
+    const plans = await listBmsPublicPlans();
+    return { ok: true, data: { verifiedAt: plans[0]?.verifiedAt ?? new Date().toISOString(), locale, plans } };
+  },
+  fallbackReply: (data, ec) => {
+    const payload = data as { locale?: PresalesLocale; plans?: Awaited<ReturnType<typeof listBmsPublicPlans>> };
+    return composeBmsPlanReply(payload.plans ?? [], payload.locale ?? ec.locale ?? "th");
+  },
+};
 
 // ---- shared helpers ----
 
@@ -111,7 +248,27 @@ function auditCtxOf(ec: ExecCtx): any {
   return ec.ctx ?? { tenant_id: ec.tenantId, admin: { email: ec.actor } };
 }
 async function auditWrite(ec: ExecCtx, action: string, target: string | null, meta: Record<string, unknown>) {
-  await audit(auditCtxOf(ec), action, target, { ...meta, via: `ai:${ec.surface}` });
+  await audit(auditCtxOf(ec), action, target, {
+    ...meta, via: `ai:${ec.surface}`, conversationId: ec.conversationId ?? null,
+  }, { actorKind: "AI", source: ec.surface === "customer" ? "CUSTOMER_AI" : "STAFF_AI" });
+}
+
+async function inventoryToolScope(ec: ExecCtx, locationId?: string | null) {
+  const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+  if (!actorId || ec.surface !== "staff") throw new ToolArgError("ต้องมีบัญชีพนักงานเพื่ออ่านข้อมูลสต็อก");
+  const locationScoped = actorId ? await userHasLocationScope(ec.tenantId, actorId) : false;
+  const allowedLocationIds = actorId
+    ? (await listLocationsForUser(ec.tenantId, actorId)).map((location) => location.id)
+    : null;
+  if (locationId && allowedLocationIds && !allowedLocationIds.includes(locationId)) {
+    throw new ToolArgError("ไม่มีสิทธิ์ดูสาขานี้");
+  }
+  return {
+    allowedLocationIds,
+    locationId: locationId ?? null,
+    includeUnallocated: !locationScoped,
+    includeTenantWide: !locationScoped,
+  };
 }
 
 /** customer scope guard: order นี้เป็นของลูกค้าคนที่กำลังคุยจริงไหม (กันเดา orderId คนอื่น) */
@@ -138,12 +295,24 @@ function safeCatalogProduct(product: SellableProduct, tenantSlug: string | null)
   return {
     sku: product.sku,
     name: product.name,
-    price: product.price,
+    price: product.stockPolicy === "WEIGHTED" ? null : product.price,
+    priceBasis: product.stockPolicy === "WEIGHTED" ? "NOT_VERIFIED_FOR_CUSTOMER" : "CATALOG_BASE_UNIT",
     description: product.description?.slice(0, 400) ?? null,
     category: product.category,
     brand: product.brand,
-    availableTotal: product.availableTotal,
-    availableSizes: product.availableSizes.filter((variant) => variant.available > 0),
+    foodProfile: customerFoodProfile({
+      allergenCodes: product.allergenCodes,
+      allergenInformationProvided: product.allergenInformationProvided,
+      dietaryTags: product.dietaryTags,
+      foodSafetyNote: product.foodSafetyNote,
+    }),
+    availability: product.availability,
+    ...(product.stockPolicy === "NON_STOCK" || product.stockPolicy === "RECIPE"
+      ? {}
+      : {
+          availableTotal: product.availableTotal,
+          availableSizes: product.availableSizes.filter((variant) => variant.available > 0),
+        }),
     createdAt: product.createdAt,
     updatedAt: product.updatedAt,
     publicPath,
@@ -176,6 +345,261 @@ function safeCoupon(c: any) {
 // =============================================================
 // A1 — read-only
 // =============================================================
+
+const searchSystemCapabilitiesTool: BmsTool = {
+  name: "search_system_capabilities",
+  description:
+    "Search verified BMS capabilities when staff ask whether the system supports something. Returns implementation status, limitations, route, and whether the current actor has the required permissions. Product support is not proof that this tenant enabled or configured the feature.",
+  surfaces: ["staff"],
+  whenToUse: "The user asks whether BMS can do something, which formats are supported, or whether a named integration is live, conditional, mock, or unavailable.",
+  whenNotToUse: "Do not use it for live shop figures, tenant configuration, customer eligibility, or record status; those require the relevant business/configuration tool.",
+  commonMistakes: [
+    "Do not report CONDITIONAL as enabled for this shop without a configuration tool result.",
+    "Do not report MOCK or BETA as live.",
+  ],
+  example: { input: { query: "export PDF Excel ได้ไหม" }, note: "Capability discovery, not a request to generate a report." },
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "Capability question in Thai or English." },
+      locale: { type: "string", enum: ["th", "en"], description: "Response language (default th)." },
+      limit: { type: "integer", description: "Maximum results (default 5, max 10)." },
+    },
+    required: ["query"],
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const locale = enumVal(args, "locale", ["th", "en"] as const, false) ?? "th";
+    const ranked = searchAssistantKnowledge(reqString(args, "query"), {
+      locale,
+      currentPath: ec.currentPath,
+      pageId: ec.pageId,
+      permissions: ec.permissions,
+      role: ec.role,
+      isPlatformAdmin: ec.isPlatformAdmin,
+      kind: "capability",
+      limit: 24,
+    });
+    const rankedIds = ranked.map((result) => result.id);
+    const resultById = new Map(ranked.map((result) => [result.id, result]));
+    const rank = new Map(rankedIds.map((id, index) => [id, index]));
+    const limit = optInt(args, "limit", 1, 10) ?? 5;
+    const capabilities = SYSTEM_CAPABILITIES
+      .filter((entry) => rank.has(entry.id))
+      .sort((a, b) => (rank.get(a.id) ?? 99) - (rank.get(b.id) ?? 99))
+      .slice(0, limit)
+      .map((entry) => {
+        const match = resultById.get(entry.id);
+        const missingPermissions = match?.missingPermissions ?? [];
+        return {
+          id: entry.id,
+          title: entry.title[locale],
+          description: entry.description[locale],
+          status: entry.status,
+          route: entry.route,
+          formats: entry.formats ?? [],
+          configurationRequired: entry.configurationDependencies.length > 0,
+          configurationDependencies: entry.configurationDependencies,
+          limitations: entry.limitations[locale],
+          requiredPermissions: entry.requiredPermissions,
+          anyOfPermissions: entry.anyOfPermissions ?? [],
+          missingPermissions,
+          accessible: match?.accessible === true,
+          accessRequirement: entry.accessRequirement ?? "any_staff",
+          accessNote: match?.accessNote ?? null,
+        };
+      });
+    return { ok: true, data: { capabilities } };
+  },
+};
+
+const searchSystemGuidesTool: BmsTool = {
+  name: "search_system_guides",
+  description:
+    "Search verified bilingual BMS usage guides. Returns prerequisites, steps, warnings, route, verified FAQ answers, and current-actor access. Use this to answer how a page or workflow is used; never invent missing steps, and prefer quoting a matching FAQ answer over composing one from the steps.",
+  surfaces: ["staff"],
+  whenToUse: "The user asks how to use a page, menu, workflow, button, or why a documented prerequisite is blocking them.",
+  whenNotToUse: "Do not use guide text as live business data or proof that the actor is authorized; execution remains backend-gated.",
+  commonMistakes: [
+    "Current page is only a retrieval hint and never grants permission.",
+    "If no verified guide matches, say coverage is unavailable instead of inventing steps.",
+  ],
+  example: { input: { query: "เปิดกะ POS อย่างไร" }, note: "Returns the verified POS shift guide." },
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "How-to question in Thai or English." },
+      locale: { type: "string", enum: ["th", "en"], description: "Response language (default th)." },
+      limit: { type: "integer", description: "Maximum results (default 5, max 10)." },
+    },
+    required: ["query"],
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const locale = enumVal(args, "locale", ["th", "en"] as const, false) ?? "th";
+    const ranked = searchAssistantKnowledge(reqString(args, "query"), {
+      locale,
+      currentPath: ec.currentPath,
+      pageId: ec.pageId,
+      permissions: ec.permissions,
+      role: ec.role,
+      isPlatformAdmin: ec.isPlatformAdmin,
+      kind: "guide",
+      limit: 24,
+    });
+    const rankedIds = ranked.map((result) => result.id);
+    const resultById = new Map(ranked.map((result) => [result.id, result]));
+    const rank = new Map(rankedIds.map((id, index) => [id, index]));
+    const limit = optInt(args, "limit", 1, 10) ?? 5;
+    const guides = SYSTEM_GUIDES
+      .filter((entry) => rank.has(entry.id))
+      .sort((a, b) => (rank.get(a.id) ?? 99) - (rank.get(b.id) ?? 99))
+      .slice(0, limit)
+      .map((entry, index) => {
+        const match = resultById.get(entry.id);
+        const missingPermissions = match?.missingPermissions ?? [];
+        return {
+          id: entry.id,
+          title: entry.title[locale],
+          summary: entry.summary[locale],
+          route: entry.route,
+          prerequisites: entry.prerequisites[locale],
+          steps: entry.steps[locale],
+          warnings: entry.warnings[locale],
+          requiredPermissions: entry.requiredPermissions,
+          anyOfPermissions: entry.anyOfPermissions ?? [],
+          missingPermissions,
+          accessible: match?.accessible === true,
+          accessRequirement: entry.accessRequirement ?? "any_staff",
+          accessNote: match?.accessNote ?? null,
+          // Verified question/answer pairs owned by this guide. Quote them; do not paraphrase a
+          // second version of an answer the shop already publishes in its manual.
+          faqs: faqsForGuide(entry.id).map((faq) => ({
+            question: faq.question[locale],
+            answer: faq.answer[locale],
+          })),
+          // Verified limits and traps for this workflow. Only the two best-ranked guides carry
+          // them: 97 rules across the catalog would crowd out the answer they exist to protect.
+          limits: index < 2
+            ? limitsForGuide(entry.id).map((group) => ({
+                title: group.title[locale],
+                items: group.items[locale],
+              }))
+            : [],
+        };
+      });
+    return { ok: true, data: { guides } };
+  },
+};
+
+const getMyAccessTool: BmsTool = {
+  name: "get_my_access",
+  description:
+    "Return the current signed-in staff actor's server-derived role, effective permission codes, and POS-only scope. Use it to explain what this actor can do or why a menu/action is unavailable. It does not grant or change access.",
+  surfaces: ["staff"],
+  inputSchema: {
+    type: "object",
+    properties: { locale: { type: "string", enum: ["th", "en"], description: "Response language (default th)." } },
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const locale = enumVal(args, "locale", ["th", "en"] as const, false) ?? "th";
+    const permissions = [...(ec.permissions ?? [])].sort();
+    const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    // name / username / pos_only are not session claims — read them, do not infer them from ctx.
+    const profile = actorId ? await getAssistantSelfProfile(actorId) : null;
+    return { ok: true, data: {
+      id: actorId,
+      displayName: profile?.displayName ?? null,
+      username: profile?.username ?? null,
+      role: ec.ctx?.admin?.role ?? null,
+      posOnly: profile?.posOnly ?? null,
+      permissions,
+      permissionGroups: groupPermissionDescriptions(permissions, locale),
+    } };
+  },
+};
+
+const searchStaffUsersTool: BmsTool = {
+  name: "search_staff_users",
+  description:
+    "Search staff accounts in the current tenant by name or username. Requires user.view. Returns bounded exact/similar matches without email, phone, PIN, tokens, sessions, or platform identities. If the word 'person' could mean staff or customer, clarify before calling.",
+  surfaces: ["staff"],
+  permission: "user.view",
+  whenToUse: "The user explicitly asks whether a named staff/user account exists in this shop or wants to select a staff account for a later access lookup.",
+  whenNotToUse: "Do not use for customers; use customer tools after clarifying. Do not infer that a similar match is the requested person.",
+  commonMistakes: ["If several or only similar matches return, present choices and do not pick one."],
+  example: { input: { query: "suprims", limit: 5 } },
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "Staff display name or username." },
+      limit: { type: "integer", description: "Maximum matches (default 5, max 10)." },
+    },
+    required: ["query"],
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const users = await searchTenantStaffUsers(
+      ec.tenantId,
+      reqString(args, "query"),
+      optInt(args, "limit", 1, 10) ?? 5
+    );
+    return { ok: true, data: { users, count: users.length } };
+  },
+};
+
+const getStaffUserAccessTool: BmsTool = {
+  name: "get_staff_user_access",
+  description:
+    "Read one selected current-tenant staff account's role and effective permissions. Requires user.view. Call only with an id returned by search_staff_users; never guess an id from a name.",
+  surfaces: ["staff"],
+  permission: "user.view",
+  whenToUse: "After the user selected one unambiguous result from search_staff_users and asks what that account can do.",
+  whenNotToUse: "Do not call before resolving duplicate or similar name matches, and do not use it to modify access.",
+  commonMistakes: ["A role name alone is not the effective permission list; use this tool result."],
+  example: { input: { userId: "selected-user-id" } },
+  inputSchema: {
+    type: "object",
+    properties: {
+      userId: { type: "string", description: "Exact id returned by search_staff_users." },
+      locale: { type: "string", enum: ["th", "en"], description: "Response language (default th)." },
+    },
+    required: ["userId"],
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const user = await getTenantStaffUserAccess(ec.tenantId, reqString(args, "userId"));
+    const locale = enumVal(args, "locale", ["th", "en"] as const, false) ?? "th";
+    return user
+      ? { ok: true, data: { user: { ...user, permissionGroups: groupPermissionDescriptions(user.permissions, locale) } } }
+      : { ok: false, error: "ไม่พบบัญชีผู้ใช้ในร้านปัจจุบัน" };
+  },
+};
+
+const getLoyaltyProgramStatusTool: BmsTool = {
+  name: "get_loyalty_program_status",
+  description:
+    "Read whether this tenant has enabled its loyalty program and the verified earning/redemption settings. Product capability alone is not tenant enablement. Never use this tool as a customer's point balance.",
+  surfaces: ["staff"],
+  permission: "member.view",
+  inputSchema: { type: "object", properties: {} },
+  execute: async (_args, ec): Promise<ToolResult> => {
+    const settings = await getLoyaltySettings(ec.tenantId);
+    return {
+      ok: true,
+      data: {
+        supported: true,
+        enabled: settings.enabled,
+        earnMode: settings.earnMode,
+        earnBase: settings.earnBase,
+        earnPointsPerBaht: settings.earnPointsPerBaht,
+        visitPoints: settings.visitPoints,
+        earnMinSpend: settings.earnMinSpend,
+        redeemPointsPerUnit: settings.redeemPointsPerUnit,
+        redeemBahtPerUnit: settings.redeemBahtPerUnit,
+        redeemMinPoints: settings.redeemMinPoints,
+        maxDiscountPct: settings.maxDiscountPct,
+        pointsExpireMonths: settings.pointsExpireMonths,
+      },
+    };
+  },
+};
 
 const searchProducts: BmsTool = {
   name: "search_products",
@@ -221,6 +645,7 @@ const searchProducts: BmsTool = {
     return {
       ok: true,
       data: {
+        verifiedAt: new Date().toISOString(),
         total,
         products: items.map((product) => safeCatalogProduct(product, tenantSlug)),
       },
@@ -278,6 +703,7 @@ const browseCatalogTool: BmsTool = {
     return {
       ok: true,
       data: {
+        verifiedAt: new Date().toISOString(),
         total,
         products: items.map((product) => safeCatalogProduct(product, tenantSlug)),
       },
@@ -316,6 +742,7 @@ const listNewArrivalsTool: BmsTool = {
     return {
       ok: true,
       data: {
+        verifiedAt: new Date().toISOString(),
         basis: "created_at",
         total,
         products: items.map((product) => safeCatalogProduct(product, tenantSlug)),
@@ -341,6 +768,7 @@ const findAlternativesTool: BmsTool = {
       keyword: { type: "string", description: "Customer's requested product text, if SKU is unknown." },
       category: { type: "string", description: "Known desired category, if any." },
       size: { type: "string", description: "Requested size/variant, if any." },
+      locationId: { type: "string", description: "Active branch id selected by the customer, when branch-specific stock matters." },
       limit: { type: "integer", description: "Maximum alternatives (default 3, max 5)." },
     },
   },
@@ -349,17 +777,19 @@ const findAlternativesTool: BmsTool = {
     const keyword = optString(args, "keyword");
     const category = optString(args, "category") ?? null;
     const size = optString(args, "size") ?? null;
+    const locationId = optString(args, "locationId") ?? null;
     if (!sku && !keyword && !category) {
       throw new ToolArgError('ต้องระบุ "sku", "keyword" หรือ "category" อย่างน้อยหนึ่งค่า');
     }
     const limit = optInt(args, "limit", 1, 5) ?? 3;
     const [result, tenantSlug] = await Promise.all([
-      findAlternativeProducts(ec.tenantId, { sku, keyword, category, size, limit }),
+      findAlternativeProducts(ec.tenantId, { sku, keyword, category, size, locationId, limit }),
       getTenantSlug(ec.tenantId),
     ]);
     return {
       ok: true,
       data: {
+        verifiedAt: new Date().toISOString(),
         source: result.source,
         alternatives: result.alternatives.map((product) =>
           safeCatalogProduct(product, tenantSlug)
@@ -372,7 +802,7 @@ const findAlternativesTool: BmsTool = {
 const getProduct: BmsTool = {
   name: "get_product",
   description:
-    "Get one product by sku, including every size, remaining stock, and its customer-safe publicPath/publicUrl for sharing.",
+    "Get one product by sku, including every size, remaining stock, and published sourced technical facts. Never infer dimensions, material grade, standards or structural/electrical suitability from free text; unprovided facts are unknown.",
   surfaces: ["customer", "staff"],
   permission: "product.view",
   inputSchema: {
@@ -392,24 +822,54 @@ const getProduct: BmsTool = {
     ]);
     const p = items.find((x) => x.sku.toLowerCase() === sku.toLowerCase());
     if (!p) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
-    const variants = await listVariants(ec.tenantId, p.sku);
+    const [variants, sellableResult, technicalSpecs] = await Promise.all([
+      listVariants(ec.tenantId, p.sku),
+      listSellableProducts(ec.tenantId, { search: p.sku, limit: 5 }),
+      publishedTechnicalSpecsForTool(ec.tenantId, p.sku),
+    ]);
+    const sellable = sellableResult.items.find((item) => item.sku.toLowerCase() === p.sku.toLowerCase()) ?? null;
+    if (ec.surface === "customer" && !sellable) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
+    const uncounted = sellable?.stockPolicy === "NON_STOCK" || sellable?.stockPolicy === "RECIPE";
+    const variantPrices = variants.map((variant) => Number(variant.price));
     return {
       ok: true,
       data: {
+        verifiedAt: new Date().toISOString(),
         sku: p.sku,
         name: p.name,
-        price: Number(p.price),
+        price: sellable?.stockPolicy === "WEIGHTED" ? null
+          : variantPrices.length ? Math.min(...variantPrices) : Number(p.price),
+        maxPrice: sellable?.stockPolicy === "WEIGHTED" ? null
+          : variantPrices.length ? Math.max(...variantPrices) : Number(p.price),
         description: p.description?.slice(0, 800) ?? null,
         category: p.category,
         brand: p.brand,
+        technicalFactsStatus: technicalSpecs.status,
+        technicalFacts: technicalSpecs.items.map((spec) => ({
+          variantCode: spec.variant_code,
+          revisionNo: spec.revision_no,
+          publishedAt: spec.published_at,
+          lengthMm: spec.length_mm == null ? null : Number(spec.length_mm),
+          widthMm: spec.width_mm == null ? null : Number(spec.width_mm),
+          diameterMm: spec.diameter_mm == null ? null : Number(spec.diameter_mm),
+          thicknessMm: spec.thickness_mm == null ? null : Number(spec.thickness_mm),
+          nominalWeightG: spec.nominal_weight_g == null ? null : Number(spec.nominal_weight_g),
+          grade: spec.grade, standardCode: spec.standard_code,
+          usageLimitations: spec.usage_limitations,
+        })),
+        foodProfile: customerFoodProfile({
+          allergenCodes: p.allergen_codes,
+          allergenInformationProvided: p.allergen_information_provided,
+          dietaryTags: p.dietary_tags,
+          foodSafetyNote: p.food_safety_note,
+        }),
         active: p.active,
         createdAt: p.created_at instanceof Date ? p.created_at.toISOString() : String(p.created_at),
         updatedAt: p.updated_at instanceof Date ? p.updated_at.toISOString() : String(p.updated_at),
-        availableTotal: variants.reduce(
-          (sum, variant) =>
-            sum + Math.max(0, variant.current_stock - variant.reserved_stock),
-          0
-        ),
+        availability: sellable?.availability ?? null,
+        ...(!uncounted ? { availableTotal: variants.reduce(
+          (sum, variant) => sum + Math.max(0, variant.current_stock - variant.reserved_stock), 0
+        ) } : {}),
         publicPath: tenantSlug
           ? `/shop/${encodeURIComponent(tenantSlug)}/products/${encodeURIComponent(p.sku)}`
           : null,
@@ -420,19 +880,50 @@ const getProduct: BmsTool = {
         // /shop/{tenantSlug}/products/{sku} ไม่ใช่ URL ไฟล์ใน storage
         variants: variants.map((v) => ({
           size: v.size,
-          available: Math.max(0, v.current_stock - v.reserved_stock),
+          ...(!uncounted ? { available: Math.max(0, v.current_stock - v.reserved_stock) } : {}),
+          price: Number(v.price),
         })),
       },
     };
   },
 };
 
+const searchProductSpecs: BmsTool = {
+  name: "search_product_specs",
+  description: "Search only published, sourced technical facts by product, variant, grade or standard. Results do not certify structural/electrical safety, suitability or compatibility. Unknown facts stay unknown.",
+  surfaces: ["customer", "staff"],
+  permission: "product.view",
+  whenToUse: "The customer asks for a stated dimension, grade, standard or documented use limit, including when they do not know the SKU.",
+  whenNotToUse: "Do not infer engineering suitability, load capacity, electrical safety or compatibility; hand those questions to qualified staff.",
+  inputSchema: { type: "object", properties: { keyword: { type: "string", description: "Product, grade, standard or variant to look up." } }, required: ["keyword"] },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const keyword = reqString(args, "keyword");
+    if (keyword.length > 100) return { ok: false, error: "Search term is too long" };
+    const result = await searchPublishedTechnicalSpecs(ec.tenantId, keyword);
+    return { ok: true, data: { verifiedAt: new Date().toISOString(),
+      technicalFactsStatus: result.status,
+      products: result.items.map((row) => ({
+        sku: row.product_sku, name: row.product_name, variantCode: row.variant_code,
+        revisionNo: row.revision_no, publishedAt: row.published_at,
+        lengthMm: row.length_mm == null ? null : Number(row.length_mm),
+        widthMm: row.width_mm == null ? null : Number(row.width_mm),
+        diameterMm: row.diameter_mm == null ? null : Number(row.diameter_mm),
+        thicknessMm: row.thickness_mm == null ? null : Number(row.thickness_mm),
+        nominalWeightG: row.nominal_weight_g == null ? null : Number(row.nominal_weight_g),
+        grade: row.grade, standardCode: row.standard_code,
+        usageLimitations: row.usage_limitations,
+      })) } };
+  },
+};
+
 const listAvailableCouponsTool: BmsTool = {
   name: "list_available_coupons",
   description:
-    "List active coupons this customer is genuinely still eligible for, after the time window, quota, per-customer limit and minimum have been checked. Call this before answering when the customer asks about coupons or requests a discount.",
+    "List coupons that are available now after time window, quota and known minimum-spend checks. Customer surface, or staff with channel+customerRef: returns that resolved customer's genuine eligibility/wallet rules. Staff with no customer identity: returns shop-wide generally available coupons only and must not be described as eligibility for a particular customer.",
   surfaces: ["customer", "staff"],
   permission: "coupon.view",
+  whenToUse: "Use without customer identity for 'what coupons does the shop have available now'; include channel+customerRef for one customer's eligibility.",
+  whenNotToUse: "Do not claim a shop-wide result is usable by a named customer; resolve the customer first.",
   inputSchema: {
     type: "object",
     properties: {
@@ -542,14 +1033,257 @@ const checkStockTool: BmsTool = {
     properties: {
       product: { type: "string", description: "Product name or search term." },
       size: { type: "string", description: "Size, if the customer gave one." },
+      locationId: { type: "string", description: "Optional exact active branch UUID returned by list_restaurant_order_locations." },
     },
     required: ["product"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const product = reqString(args, "product");
     const size = optString(args, "size") ?? null;
-    const res = await checkStock(ec.tenantId, product, size);
-    return { ok: true, data: res };
+    const locationId = optString(args, "locationId") ?? null;
+    const res = await checkStockForBranch(ec.tenantId, product, size, locationId);
+    return { ok: true, data: { ...res, verifiedAt: new Date().toISOString() } };
+  },
+};
+
+const listMenuModifiersTool: BmsTool = {
+  name: "list_menu_modifiers",
+  description:
+    "List the shop-defined option groups for one exact menu SKU and size. Returns verified option codes, names and price deltas. Pass selected codes to create_order as modifierCodes; never invent a code or price.",
+  surfaces: ["customer", "staff"],
+  permission: "product.view",
+  whenToUse: "After resolving an exact menu SKU and size, before creating an order when the customer asks for preparation options or the menu has required choices.",
+  whenNotToUse: "The SKU or size is still ambiguous — resolve it with search_products/check_stock first.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      sku: { type: "string", description: "Exact SKU returned by a product tool." },
+      size: { type: "string", description: "Exact menu variant/size." },
+    },
+    required: ["sku", "size"],
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const sku = reqString(args, "sku");
+    const size = reqString(args, "size");
+    const rows = (await listProductModifiers(ec.tenantId, sku, size)).filter((row) => row.active);
+    const groups = new Map<string, {
+      code: string; name: string; selectionType: "SINGLE" | "MULTIPLE";
+      minSelect: number; maxSelect: number | null;
+      options: Array<{ code: string; name: string; priceDelta: number; defaultSelected: boolean }>;
+    }>();
+    for (const row of rows) {
+      const group = groups.get(row.groupCode) ?? {
+        code: row.groupCode,
+        name: row.groupName,
+        selectionType: row.selectionType,
+        minSelect: row.minSelect,
+        maxSelect: row.maxSelect,
+        options: [],
+      };
+      group.options.push({
+        code: row.code,
+        name: row.name,
+        priceDelta: row.priceDelta,
+        defaultSelected: row.defaultSelected,
+      });
+      groups.set(row.groupCode, group);
+    }
+    return { ok: true, data: { sku, size, groups: [...groups.values()], verifiedAt: new Date().toISOString() } };
+  },
+};
+
+/**
+ * A branch id the model invented is a bad argument, not a broken system. Left as a plain Error it
+ * reaches the model as "ดึงข้อมูลไม่สำเร็จ" and also raises an ai.tool_failed incident, so the one
+ * thing that would fix it — call list_restaurant_order_locations and use a real id — is never said.
+ */
+async function checkStockForBranch(
+  tenantId: string, product: string, size: string | null, locationId: string | null
+) {
+  try {
+    return await checkStock(tenantId, product, size, locationId);
+  } catch (error: any) {
+    if (String(error?.message) === "INVALID_OR_INACTIVE_LOCATION") {
+      throw new ToolArgError(
+        "locationId ไม่ใช่สาขาที่เปิดใช้งานของร้านนี้ — เรียก list_restaurant_order_locations แล้วใช้ id ที่ทูลคืนมา"
+      );
+    }
+    throw error;
+  }
+}
+
+const listRestaurantOrderLocationsTool: BmsTool = {
+  name: "list_restaurant_order_locations",
+  description: "List active restaurant branches a customer may choose for pickup or delivery. Return and pass the selected verified UUID as locationId to create_order; never invent a branch id.",
+  surfaces: ["customer", "staff"],
+  permission: "product.view",
+  inputSchema: { type: "object", properties: {} },
+  execute: async (_args, ec): Promise<ToolResult> => ({
+    ok: true,
+    data: { locations: await listRestaurantOrderLocations(ec.tenantId), verifiedAt: new Date().toISOString() },
+  }),
+};
+
+const getPharmacyProductFactsTool: BmsTool = {
+  name: "get_pharmacy_product_facts",
+  description: "Read exact SKU label facts maintained by the shop: active ingredients, labelled strength, dosage form, selling packs, registration number and regulatory/sale classification ONLY from APPROVED Product Policy (null means unknown). No approved usage quotations exist, even for household remedies. Optional expiry snapshot needs BOTH branch ID from get_pharmacy_service_status and exact size from check_stock. NEVER infer clinical equivalence, recommend a substitute/dose, or promise the dispatched lot. Product Policy is not permission to publish label instructions.",
+  surfaces: ["customer"], permission: "product.view",
+  inputSchema: { type: "object", properties: {
+    sku: { type: "string" }, locationId: { type: "string" }, size: { type: "string" },
+  }, required: ["sku"] },
+  execute: async (args, ec) => {
+    const locationId = optString(args, "locationId");
+    const size = optString(args, "size");
+    if (Boolean(locationId) !== Boolean(size)) throw new ToolArgError("ต้องระบุสาขาและตัวเลือกสินค้าให้ครบเพื่อตรวจวันหมดอายุ");
+    if (locationId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(locationId)) throw new ToolArgError("เลือก locationId จาก get_pharmacy_service_status");
+    const data = await getPharmacyProductFacts(ec.tenantId, reqString(args, "sku"), locationId, size);
+    return data ? { ok: true, data } : { ok: false, error: "ไม่พบสินค้าที่เปิดให้ลูกค้าดู" };
+  },
+};
+
+const getPharmacyServiceStatusTool: BmsTool = {
+  name: "get_pharmacy_service_status",
+  description: "Read pharmacy branch IDs/names and whether a licensed pharmacist is recorded on an open POS shift. This is historical shift evidence, NOT confirmed current presence or availability. No record does not prove absence. Consultation hours and reply estimates are unknown; ask the shop before travelling.",
+  surfaces: ["customer"], permission: "product.view",
+  inputSchema: { type: "object", properties: {} },
+  execute: async (_args, ec) => ({ ok: true, data: await getPharmacyCustomerServiceStatus(ec.tenantId) }),
+};
+
+const getPharmacyCaseStatusTool: BmsTool = {
+  name: "get_pharmacy_case_status",
+  description: "Read this chat customer's pharmacy case statuses, short references and expiry only. Optionally narrow by the customer's explicit caseReference (8 hex characters or UUID); a reference never authorizes access to another identity's case. No clinical text. No reply ETA; expiry is not a response promise. Ambiguous references require contacting staff, never choosing a case.",
+  surfaces: ["customer"], permission: "order.view",
+  inputSchema: { type: "object", properties: { caseReference: { type: "string" } } },
+  execute: async (args, ec) => {
+    if (!ec.channel || !ec.customerRef) return { ok: false, error: "ไม่พบตัวตนลูกค้าจากช่องทางนี้" };
+    const reference = optString(args, "caseReference");
+    if (reference && !/^(?:[0-9a-f]{8}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(reference)) throw new ToolArgError("เลขเคสไม่ถูกต้อง");
+    const cases = await getCustomerPharmacyCaseStatus(ec.tenantId, ec.channel, ec.customerRef, reference);
+    const referenceAmbiguous = Boolean(reference && cases.length > 1);
+    return { ok: true, data: { cases: referenceAmbiguous ? [] : cases, referenceAmbiguous, estimatedResponseMinutes: null } };
+  },
+};
+
+const getRestaurantAvailabilityTool: BmsTool = {
+  name: "get_restaurant_availability",
+  description:
+    "Read current customer-safe restaurant branch aggregates: available tables/seats, walk-in queue counts, unseated reservation-request counts, open kitchen tickets and configured kitchen SLA. When the branch explicitly opts in, tableDetails contains public area/floor labels and capacity-grouped total/available counts only—never table numbers, ids, occupants or checks. Accepted reservations are not counted as a live physical queue. It never returns identities or a promised wait/preparation time. Call list_restaurant_order_locations first and pass its exact locationId.",
+  surfaces: ["customer"],
+  permission: "product.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      locationId: { type: "string", description: "Exact active branch UUID returned by list_restaurant_order_locations." },
+    },
+    required: ["locationId"],
+  },
+  execute: async (args, ec) => {
+    try {
+      return { ok: true, data: await getRestaurantCustomerAvailability(ec.tenantId, reqString(args, "locationId")) };
+    } catch (error) {
+      if (isRestaurantRequestRejection(error)) return { ok: false, error: error.message };
+      throw error;
+    }
+  },
+};
+
+const requestRestaurantReservationTool: BmsTool = {
+  name: "request_restaurant_reservation",
+  description:
+    "Submit a restaurant table REQUEST for staff review. This never reserves or confirms a table. Requires an exact branch locationId, party size, an ISO-8601 desired time with timezone, and a saved customer name and phone. Read completeness with get_customer_checkout and save only name/phone explicitly supplied by the customer; never put PII in this tool's arguments.",
+  surfaces: ["customer"],
+  permission: "order.create",
+  inputSchema: {
+    type: "object",
+    properties: {
+      locationId: { type: "string", description: "Exact active branch UUID returned by list_restaurant_order_locations." },
+      partySize: { type: "integer", minimum: 1, maximum: 100 },
+      desiredAt: { type: "string", description: "ISO-8601 appointment time including timezone offset, after the customer states date and time." },
+      note: { type: "string", maxLength: 300, description: "Optional non-PII customer note; name and phone must not be passed here." },
+    },
+    required: ["locationId", "partySize", "desiredAt"],
+  },
+  execute: async (args, ec) => {
+    if (!ec.channel || !ec.customerRef) return { ok: false, error: "ไม่พบตัวตนลูกค้าจากช่องทางนี้" };
+    const customerId = await findCustomerIdByIdentity(ec.tenantId, ec.channel, ec.customerRef);
+    if (!customerId) return { ok: false, error: "ยังไม่มีข้อมูลติดต่อของลูกค้า กรุณาเก็บชื่อและเบอร์ก่อนส่งคำขอจอง" };
+    const contact = await getCustomerCheckoutStatus(ec.tenantId, ec.channel, ec.customerRef);
+    const missingContact = [
+      ...(!contact.hasRecipientName ? ["recipientName"] : []),
+      ...(!contact.hasPhone ? ["phone"] : []),
+    ];
+    if (missingContact.length) {
+      return {
+        ok: false,
+        error: `ข้อมูลติดต่อยังไม่ครบ: ${missingContact.join(", ")} กรุณาขอเฉพาะข้อมูลที่ขาด แล้วใช้ save_customer_checkout_details ก่อนส่งคำขอจอง`,
+      };
+    }
+    try {
+      const result = await requestRestaurantReservation({
+        tenantId: ec.tenantId,
+        locationId: reqString(args, "locationId"),
+        customerId,
+        partySize: reqInt(args, "partySize", 1),
+        desiredAt: reqString(args, "desiredAt"),
+        note: optString(args, "note") ?? null,
+      });
+      ec.restaurantReservationRequestId = result.requestId;
+      ec.restaurantReservationRequestStatus = result.status;
+      return { ok: true, data: result };
+    } catch (error) {
+      if (isRestaurantRequestRejection(error)) return { ok: false, error: error.message };
+      throw error;
+    }
+  },
+};
+
+const getRestaurantReservationStatusTool: BmsTool = {
+  name: "get_restaurant_reservation_status",
+  description:
+    "List this customer's five latest restaurant table requests and their real status. REQUESTED is awaiting staff review; WAITING/CALLED means accepted into the restaurant board; it is never a guaranteed table until SEATED.",
+  surfaces: ["customer"],
+  permission: "order.view",
+  inputSchema: { type: "object", properties: {} },
+  execute: async (_args, ec) => {
+    if (!ec.channel || !ec.customerRef) return { ok: false, error: "ไม่พบตัวตนลูกค้าจากช่องทางนี้" };
+    const customerId = await findCustomerIdByIdentity(ec.tenantId, ec.channel, ec.customerRef);
+    if (!customerId) return { ok: true, data: { requests: [] } };
+    return { ok: true, data: { requests: await listCustomerRestaurantReservations(ec.tenantId, customerId) } };
+  },
+};
+
+const getVariantReservationsTool: BmsTool = {
+  name: "get_variant_reservations",
+  description:
+    "List the active orders that explain reserved stock for one SKU and optional size. " +
+    "The result includes totals, bundle sources, branch context, unattributed holds, and over-attribution. " +
+    "Use this for 'which order is holding this stock'; never claim the order list explains the full hold when unattributed or overAttributed is non-zero.",
+  surfaces: ["staff"],
+  permission: "order.view",
+  whenToUse: "Staff asks who is holding reserved stock for a known SKU or size.",
+  whenNotToUse: "The SKU is unknown -> search_products first. Do not use this as a general stock check.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      sku: { type: "string", description: "Exact product SKU from a verified product result." },
+      size: { type: "string", description: "Optional size; omit to inspect every size for the SKU." },
+    },
+    required: ["sku"],
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const sku = reqString(args, "sku");
+    const size = optString(args, "size") ?? null;
+    const reservations = await listVariantReservations(ec.tenantId, sku, size);
+    return {
+      ok: true,
+      data: {
+        ...reservations,
+        // The page resolver may show phone/reference to an authorized human. The Assistant only
+        // needs the order and a display name to answer who holds stock, so omit extra PII here.
+        orders: reservations.orders.map(({ customerPhone: _phone, customerRef: _ref, ...order }) => order),
+        verifiedAt: new Date().toISOString(),
+      },
+    };
   },
 };
 
@@ -663,7 +1397,8 @@ const getOrderStatus: BmsTool = {
     if (ec.surface === "customer") {
       if (!ec.customerRef || !ec.channel) return { ok: true, data: { orders: [] } };
       const orders = await listCustomerOrderStatuses(ec.tenantId, ec.channel, ec.customerRef, 10);
-      return { ok: true, data: { orders } };
+      const requests = await listRestaurantRequests({ tenantId: ec.tenantId, channel: ec.channel, customerRef: ec.customerRef });
+      return { ok: true, data: { orders, requests } };
     }
     // staff
     const orderId = reqString(args, "orderId");
@@ -789,17 +1524,21 @@ const getTopProductsTool: BmsTool = {
 const getDashboardTool: BmsTool = {
   name: "get_dashboard",
   description:
-    "Today's overview: total and today's revenue, order count, products running low, orders broken down by status, and top products and customers.",
+    "Live-read store overview: total and today's revenue, order count, products running low, orders broken down by status, and top products and customers. " +
+    "Returns fetchedAt, which is the time this tool read the data; it is not the last-change timestamp of every underlying record.",
   surfaces: ["staff"],
   permission: "report.view",
   inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => ({ ok: true, data: await getDashboard(ec.tenantId) }),
+  execute: async (_args, ec): Promise<ToolResult> => ({
+    ok: true,
+    data: { ...(await getDashboard(ec.tenantId)), fetchedAt: new Date().toISOString(), source: "live_query" },
+  }),
 };
 
 const generateReportTool: BmsTool = {
   name: "generate_report",
   description:
-    "Generate a downloadable report file (Excel/CSV/PDF) for Sales, Inventory, or Profit and return a download link. " +
+    "Generate a downloadable report file (Excel/CSV/PDF) for Sales, Inventory, Profit, Products, Payments, Purchases, Customers, or Operations and return a download link. " +
     "Produces a real file the user can open/download — use this instead of get_sales_summary/get_inventory_summary " +
     "when the user explicitly asks to export/download/generate a document (e.g. 'export sales to Excel', " +
     "'generate a PDF profit report'), not when they're just asking a question you can answer in chat.",
@@ -817,6 +1556,8 @@ const generateReportTool: BmsTool = {
     type: "object",
     properties: {
       reportType: { type: "string", enum: [...REPORT_TYPES], description: "Which report to generate." },
+      locationId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified permitted branch UUID; omit only for requested all branches." },
+      areaId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified area UUID, requires locationId. This report supports XLSX only and explicit dates up to 92 days." },
       dateFrom: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       dateTo: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       format: { type: "string", enum: [...REPORT_FORMATS], description: "Output file format." },
@@ -826,6 +1567,7 @@ const generateReportTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const result = await generateReport(ec.tenantId, ec.ctx, {
+      ...boardGameReportExportArgs(args),
       reportType: enumVal(args, "reportType", REPORT_TYPES) as string,
       dateFrom: optString(args, "dateFrom") ?? null,
       dateTo: optString(args, "dateTo") ?? null,
@@ -864,6 +1606,8 @@ const emailReportTool: BmsTool = {
     type: "object",
     properties: {
       reportType: { type: "string", enum: [...REPORT_TYPES], description: "Which report to generate." },
+      locationId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified permitted branch UUID." },
+      areaId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified area UUID; requires branch. XLSX and explicit 1–92 day dates required." },
       dateFrom: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       dateTo: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       format: { type: "string", enum: [...REPORT_FORMATS], description: "Output file format." },
@@ -884,6 +1628,7 @@ const emailReportTool: BmsTool = {
     // generate ไฟล์จริงตอนนี้เลย (ไม่ sensitive — เหมือน generate_report เดิมทุกประการ, แค่ยังดาวน์โหลด
     // เองได้ปกติแม้จะยกเลิกคำขอส่งอีเมลทีหลัง) มีแค่ "ส่งออกไปที่ไหน" เท่านั้นที่รอการยืนยัน
     const generated = await generateReport(ec.tenantId, ec.ctx, {
+      ...boardGameReportExportArgs(args),
       reportType,
       dateFrom: optString(args, "dateFrom") ?? null,
       dateTo: optString(args, "dateTo") ?? null,
@@ -908,7 +1653,368 @@ const emailReportTool: BmsTool = {
           format: generated.format,
           isKnownRecipient: known,
         },
-        summary: `ส่งรายงาน${generated.reportType === "SALES" ? "ยอดขาย" : generated.reportType === "INVENTORY" ? "สต็อกสินค้า" : "กำไร"} (${generated.format}) ไปที่ ${to}`,
+        summary: `ส่งรายงาน ${generated.reportType} (${generated.format}) ไปที่ ${to}`,
+      },
+    };
+  },
+};
+
+const POS_SHIFT_SIGNALS = [
+  "ALL",
+  "VARIANCE",
+  "STALE_OPEN",
+  "PENDING_REFUND",
+  "OPEN_EXPENSE",
+  "RETURN",
+  "VOID",
+  "NO_SALE",
+] as const;
+
+function requireValidDate(value: string | undefined, key: string): string | null {
+  if (!value) return null;
+  if (!isPosShiftOverviewDate(value)) throw new ToolArgError(`"${key}" ต้องเป็น YYYY-MM-DD`);
+  return value;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{12}$/i;
+
+function optUuid(args: Record<string, any>, key: string): string | undefined {
+  const value = optString(args, key);
+  if (!value) return undefined;
+  if (!UUID_RE.test(value)) throw new ToolArgError(`"${key}" ต้องเป็น UUID ที่ถูกต้อง`);
+  return value;
+}
+
+function shortId(id: string): string {
+  return id.slice(0, 8);
+}
+
+function summarizeShiftSignals(row: PosShiftOverviewRow) {
+  return {
+    hasCashVariance: row.cashVariance != null && Math.abs(row.cashVariance) >= 0.01,
+    hasPendingRefunds: row.pendingRefundCount > 0,
+    hasOpenExpenses: row.openExpenseCount > 0,
+    hasReturns: row.returnCount > 0,
+    hasVoids: row.voidCount > 0,
+    hasNoSales: row.noSaleCount > 0,
+    isStaleOpen: row.isStaleOpen,
+  };
+}
+
+function compactShiftRow(row: PosShiftOverviewRow) {
+  return {
+    shiftId: row.id,
+    shortShiftId: shortId(row.id),
+    status: row.status,
+    openedAt: row.openedAt,
+    closedAt: row.closedAt,
+    locationName: row.locationName,
+    deviceCode: row.deviceCode,
+    deviceName: row.deviceName,
+    openedByName: row.openedByName,
+    closedByName: row.closedByName,
+    cashierNames: row.cashierNames,
+    billCount: row.billCount,
+    salesTotal: row.salesTotal,
+    discountTotal: row.discountTotal,
+    voidCount: row.voidCount,
+    voidTotal: row.voidTotal,
+    returnCount: row.returnCount,
+    returnTotal: row.returnTotal,
+    cashIn: row.cashIn,
+    cashOut: row.cashOut,
+    cashRefunds: row.cashRefunds,
+    expectedCash: row.expectedCash,
+    expectedCashHidden: row.expectedCashHidden,
+    countedCash: row.countedCash,
+    cashVariance: row.cashVariance,
+    pendingRefundCount: row.pendingRefundCount,
+    pendingRefundAmount: row.pendingRefundAmount,
+    openExpenseCount: row.openExpenseCount,
+    openExpenseAmount: row.openExpenseAmount,
+    noSaleCount: row.noSaleCount,
+    signals: summarizeShiftSignals(row),
+  };
+}
+
+const analyzePosShiftTool: BmsTool = {
+  name: "analyze_pos_shift",
+  description:
+    "Analyze a POS shift from verified backend data for cash variance, returns, voids, drawer cash movements, pending refunds, expenses, no-sale events, and payment-method totals. Use when staff ask what is wrong in a shift, whether the drawer cash is correct, or which POS shift/order/bill evidence to inspect. If the user gives counted cash, pass countedCash to compare without saving it.",
+  surfaces: ["staff"],
+  permission: "pos.shift.report.all",
+  whenToUse:
+    "Staff asks about a POS shift, X/Z report, drawer cash, cash shortage/overage, refunds, voids, no-sales, or asks 'กะนี้ผิดตรงไหน'.",
+  whenNotToUse:
+    "Do not use for general sales summaries that do not mention POS shifts/drawers; use get_sales_summary. Do not close a shift, approve a refund, or change cash records.",
+  commonMistakes: [
+    "Do not infer a shift when multiple candidates match; show the candidates and ask which shift to inspect.",
+    "Do not reveal expectedCash when expectedCashHidden is true.",
+    "Do not treat personal-funded or petty-cash expenses as drawer cash out.",
+  ],
+  example: {
+    input: { openedFrom: "2026-08-29", openedTo: "2026-08-29", deviceCode: "001", latest: true },
+    note: "Inspect the latest matching POS shift using backend facts.",
+  },
+  inputSchema: {
+    type: "object",
+    properties: {
+      shiftId: { type: "string", description: "Exact POS shift UUID when known." },
+      orderId: { type: "string", description: "Exact POS order UUID when the user asks about one order/bill." },
+      receiptNo: { type: "string", description: "Receipt/tax document number shown on the POS receipt." },
+      openedFrom: { type: "string", description: "YYYY-MM-DD in Asia/Bangkok, inclusive." },
+      openedTo: { type: "string", description: "YYYY-MM-DD in Asia/Bangkok, inclusive." },
+      deviceCode: { type: "string", description: "POS device code shown on screen, e.g. 001." },
+      status: { type: "string", enum: ["OPEN", "CLOSED", "ALL"], description: "Shift status filter." },
+      signal: {
+        type: "string",
+        enum: POS_SHIFT_SIGNALS,
+        description: "Optional exception filter for finding candidate shifts.",
+      },
+      latest: { type: "boolean", description: "Use the newest matching shift when the user said latest/current/open shift." },
+      countedCash: { type: "number", description: "Cash physically counted by the user; compare only, do not save." },
+      detailLimit: { type: "integer", description: "Maximum ledger rows per evidence group (default 12, max 25)." },
+    },
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const shiftId = optUuid(args, "shiftId");
+    const orderId = optUuid(args, "orderId");
+    const receiptNo = optString(args, "receiptNo");
+    const openedFrom = requireValidDate(optString(args, "openedFrom"), "openedFrom");
+    const openedTo = requireValidDate(optString(args, "openedTo"), "openedTo");
+    if (openedFrom && openedTo && openedFrom > openedTo) {
+      return { ok: false, error: "openedFrom ต้องไม่มากกว่า openedTo" };
+    }
+    const deviceCode = optString(args, "deviceCode");
+    const status = enumVal(args, "status", ["OPEN", "CLOSED", "ALL"] as const, false) ?? "ALL";
+    const signal = enumVal(args, "signal", POS_SHIFT_SIGNALS, false) ?? "ALL";
+    const latest = args.latest === true;
+    const countedCash = optMoney(args, "countedCash");
+    const detailLimit = optInt(args, "detailLimit", 1, 25) ?? 12;
+
+    let selectedShiftId = shiftId ?? null;
+    let candidateNote: unknown = null;
+
+    if (!selectedShiftId && (orderId || receiptNo)) {
+      const ref = await findPosShiftOrderReference(ec.tenantId, { orderId, receiptNo });
+      if (!ref) {
+        return {
+          ok: true,
+          data: {
+            needsSelection: true,
+            reason: "ไม่พบบิล POS ตาม orderId หรือเลขใบเสร็จที่ระบุ",
+            filters: { orderId, receiptNo },
+          },
+        };
+      }
+      if (!ref.shiftId) {
+        return {
+          ok: true,
+          data: {
+            needsSelection: true,
+            reason: "พบบิล POS แต่ไม่มีข้อมูลกะที่ผูกกับบิลนี้",
+            orderReference: ref,
+          },
+        };
+      }
+      selectedShiftId = ref.shiftId;
+      candidateNote = {
+        resolvedFrom: { orderId, receiptNo },
+        orderReference: ref,
+      };
+    }
+
+    if (!selectedShiftId) {
+      const firstPass = await listPosShiftOverview(ec.tenantId, {
+        openedFrom,
+        openedTo,
+        status,
+        signal,
+        limit: 25,
+        offset: 0,
+      });
+      const exactDevice = deviceCode
+        ? firstPass.filters.devices.find((device) => device.code.toLowerCase() === deviceCode.toLowerCase())
+        : null;
+      if (deviceCode && !exactDevice) {
+        return {
+          ok: true,
+          data: {
+            needsSelection: true,
+            reason: "ไม่พบเครื่อง POS ตาม deviceCode ที่ระบุ",
+            filters: { openedFrom, openedTo, deviceCode, status, signal },
+            availableDevices: firstPass.filters.devices.map((device) => ({
+              deviceId: device.id,
+              code: device.code,
+              name: device.name,
+            })),
+          },
+        };
+      }
+      const overview = await listPosShiftOverview(ec.tenantId, {
+        openedFrom,
+        openedTo,
+        deviceId: exactDevice?.id ?? null,
+        status,
+        signal,
+        limit: latest ? 1 : 6,
+        offset: 0,
+      });
+      if (overview.rows.length === 0) {
+        return {
+          ok: true,
+          data: {
+            needsSelection: true,
+            reason: "ไม่พบกะ POS ตามเงื่อนไขที่ระบุ",
+            filters: { openedFrom, openedTo, deviceCode, status, signal },
+            summary: overview.summary,
+          },
+        };
+      }
+      if (!latest && overview.rows.length !== 1) {
+        return {
+          ok: true,
+          data: {
+            needsSelection: true,
+            reason: "พบหลายกะ ต้องให้ผู้ใช้เลือก shiftId หรือบอกว่าเอากะล่าสุด",
+            filters: { openedFrom, openedTo, deviceCode, status, signal },
+            candidates: overview.rows.map(compactShiftRow),
+            totalMatches: overview.total,
+            summary: overview.summary,
+          },
+        };
+      }
+      selectedShiftId = overview.rows[0].id;
+      candidateNote = {
+        resolvedFrom: { openedFrom, openedTo, deviceCode, status, signal, latest },
+        totalMatches: overview.total,
+      };
+    }
+
+    const data = await getPosShiftExportData(ec.tenantId, selectedShiftId, null);
+    if (!data) return { ok: false, error: `ไม่พบกะ POS ${selectedShiftId}` };
+    const report = data.report;
+    if (report.expectedCashHidden) {
+      return {
+        ok: true,
+        data: {
+          source: "backend_pos_shift_report",
+          generatedAt: new Date().toISOString(),
+          candidateNote,
+          report: {
+            shiftId: report.shiftId,
+            shortShiftId: shortId(report.shiftId),
+            deviceCode: report.deviceCode,
+            locationName: report.locationName,
+            status: report.status,
+            openedAt: report.openedAt,
+            openedByName: report.openedByName,
+            closedAt: report.closedAt,
+            closedByName: report.closedByName,
+            expectedCash: null,
+            expectedCashHidden: true,
+            countedCash: report.countedCash,
+            cashVariance: report.cashVariance,
+          },
+          signals: {
+            expectedCashHidden: true,
+          },
+          note:
+            "กะนี้ยังเปิดอยู่และร้านใช้ blind close จึงไม่เปิดเผย expected cash หรือรายการประกอบยอดที่ทำให้คำนวณ expected cash ย้อนกลับได้ ต้องปิด/นับกะก่อนจึงวิเคราะห์ยอดเงินสดละเอียดได้",
+        },
+      };
+    }
+    const calculatedExpectedCash = report.expectedCashHidden
+      ? null
+      : Math.round((report.openingFloat + (report.byMethod.find((m) => m.method === "CASH")?.amount ?? 0)
+        - report.cashRefunds + report.cashIn - report.cashOut) * 100) / 100;
+    const countedCashComparison = countedCash == null || report.expectedCashHidden
+      ? null
+      : {
+          countedCash,
+          expectedCash: report.expectedCash,
+          difference: report.expectedCash == null
+            ? null
+            : Math.round((countedCash - report.expectedCash) * 100) / 100,
+        };
+
+    const topRefunds = data.refunds
+      .slice(0, detailLimit)
+      .map((refund) => ({
+        returnId: refund.returnId,
+        shortReturnId: shortId(refund.returnId),
+        orderId: refund.orderId,
+        shortOrderId: shortId(refund.orderId),
+        receiptNo: refund.receiptNo,
+        returnedAt: refund.returnedAt,
+        kind: refund.kind,
+        returnMode: refund.returnMode,
+        returnAmount: refund.returnAmount,
+        settlementStatus: refund.settlementStatus,
+        method: refund.method,
+        allocationAmount: refund.allocationAmount,
+        allocationStatus: refund.allocationStatus,
+        completedAt: refund.completedAt,
+        returnedBy: refund.returnedBy,
+        approvedBy: refund.approvedBy,
+      }));
+
+    return {
+      ok: true,
+      data: {
+        source: "backend_pos_shift_export",
+        generatedAt: new Date().toISOString(),
+        candidateNote,
+        report: {
+          ...report,
+          shortShiftId: shortId(report.shiftId),
+          calculatedExpectedCash,
+          countedCashComparison,
+        },
+        formulas: {
+          expectedCash: report.expectedCashHidden
+            ? "hidden by blind-close while shift is open"
+            : "openingFloat + CASH payments - completed cash refunds + drawer cash IN - drawer cash OUT",
+          countedCashDifference: "countedCash - expectedCash",
+          drawerCashExclusions: "personal-funded expenses and branch petty-cash expenses do not change drawer expected cash",
+        },
+        signals: {
+          hasCashVariance: report.cashVariance != null && Math.abs(report.cashVariance) >= 0.01,
+          hasPendingRefunds: data.refunds.some((refund) => refund.allocationStatus === "PENDING"),
+          hasOpenExpenses: report.openExpenseCount > 0,
+          hasReturns: report.returnCount > 0,
+          hasVoids: report.voidCount > 0,
+          hasNoSales: report.noSaleCount > 0,
+        },
+        evidence: {
+          paymentsByMethod: report.byMethod,
+          cashiers: report.byCashier,
+          cashMovements: data.cashMovements.slice(0, detailLimit),
+          refunds: topRefunds,
+          expenses: data.expenses.slice(0, detailLimit),
+          noSales: data.noSales.slice(0, detailLimit),
+          creditActivity: data.creditActivity.slice(0, detailLimit),
+          bills: data.bills.slice(0, detailLimit).map((bill) => ({
+            orderId: bill.orderId,
+            shortOrderId: shortId(bill.orderId),
+            receiptNo: bill.receiptNo,
+            soldAt: bill.soldAt,
+            cashier: bill.cashier,
+            status: bill.status,
+            itemCount: bill.itemCount,
+            netTotal: bill.netTotal,
+            discountTotal: bill.discountTotal,
+            voidedAt: bill.voidedAt,
+          })),
+          truncated: {
+            bills: Math.max(0, data.bills.length - detailLimit),
+            cashMovements: Math.max(0, data.cashMovements.length - detailLimit),
+            refunds: Math.max(0, data.refunds.length - detailLimit),
+            expenses: Math.max(0, data.expenses.length - detailLimit),
+            noSales: Math.max(0, data.noSales.length - detailLimit),
+            creditActivity: Math.max(0, data.creditActivity.length - detailLimit),
+          },
+        },
       },
     };
   },
@@ -947,17 +2053,44 @@ const listCustomersTool: BmsTool = {
 
 const customerOrdersTool: BmsTool = {
   name: "customer_orders",
-  description: "List every order belonging to one customer, by customerId.",
+  description:
+    "List the latest purchase-history orders belonging to one customer by customerId. " +
+    "First resolve the customerId with list_customers. Returns a bounded page plus totalCount (all statuses), " +
+    "successfulCount, nextOffset and truncated. Summarize only the returned rows and state when more history " +
+    "exists instead of trying to print every order. For 'show more/older' use the previous nextOffset.",
   surfaces: ["staff"],
   permission: "customer.view",
   inputSchema: {
     type: "object",
-    properties: { customerId: { type: "string" } },
+    properties: {
+      customerId: { type: "string" },
+      limit: { type: "integer", minimum: 1, maximum: 10 },
+      offset: { type: "integer", minimum: 0, maximum: 10000 },
+    },
     required: ["customerId"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const id = reqString(args, "customerId");
-    return { ok: true, data: { orders: await customerOrders(ec.tenantId, id) } };
+    const history = await customerOrderHistory(
+      ec.tenantId,
+      id,
+      optInt(args, "limit", 1, 10) ?? 5,
+      optInt(args, "offset", 0, 10_000) ?? 0
+    );
+    return { ok: true, data: history };
+  },
+  whenToUse: "A staff member asks what a named customer bought or asks for that customer's order history.",
+  commonMistakes: [
+    "Do not pass a customer name as customerId; resolve it with list_customers first.",
+    "If list_customers returns more than one plausible customer, ask staff to choose instead of guessing.",
+    "Do not claim all orders were shown when truncated is true.",
+    "Do not confuse totalCount (all statuses) with successfulCount.",
+  ],
+  fallbackReply: (data, ec) => {
+    return formatCustomerOrderHistoryFallback(
+      data && typeof data === "object" ? data as CustomerOrderHistoryPage : null,
+      ec.locale
+    );
   },
 };
 
@@ -1106,6 +2239,12 @@ const createOrderTool: BmsTool = {
               description:
                 'Selling-unit code when the customer counted in packs instead of pieces — "2 แผง" is qty 2 with the blister pack code. Omit for base units. Only use a code that appeared in a tool result; never invent one, and never send a price or a pieces-per-pack number: the shop\'s own pack data decides both.',
             },
+            modifierCodes: {
+              type: "array",
+              description: "Menu option codes selected by the customer. Use only codes returned by list_menu_modifiers; never send a price.",
+              maxItems: 20,
+              items: { type: "string", maxLength: 64 },
+            },
           },
           required: ["sku", "size", "qty"],
         },
@@ -1118,11 +2257,46 @@ const createOrderTool: BmsTool = {
         description:
           "Carrier the customer asked for. Only pass a code listed in get_store_info's enabledCarriers, and only if the customer named one — never guess. This is a preference the shop confirms at packing time, not a guarantee, and it does not change the shipping fee.",
       },
+      locationId: { type: "string", description: "Exact active branch UUID returned by list_restaurant_order_locations." },
+      fulfillmentType: { type: "string", enum: ["DELIVERY", "PICKUP"], description: "How the customer will receive a restaurant order." },
+      promisedAt: { type: "string", description: "ISO-8601 promised delivery/pickup time after the customer agrees." },
+      requestNote: { type: "string", maxLength: 1000, description: "Restaurant request only: customer-supplied preparation instructions, with exact line/portion references. These await human review, not a promise to the kitchen." },
     },
     required: ["items"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const requested = reqItems(args);
+    const requestedLocationId = optString(args, "locationId") ?? null;
+    if (ec.surface === "customer" && (await getStoreProfile(ec.tenantId)).businessArchetype === "restaurant") {
+      if (!ec.channel || !ec.customerRef) return { ok: false, error: "ไม่พบตัวตนลูกค้าสำหรับรับคำขอ" };
+      let result: Awaited<ReturnType<typeof receiveRestaurantRequest>>;
+      try {
+        result = await receiveRestaurantRequest({
+          tenantId: ec.tenantId, channel: ec.channel, customerRef: ec.customerRef, items: requested,
+          locationId: requestedLocationId, fulfillmentType: optString(args, "fulfillmentType"),
+          requestedAt: optString(args, "promisedAt"), note: optString(args, "requestNote"),
+          couponCode: optString(args, "couponCode"), confirmedFingerprint: ec.customerConfirmedQuote?.fingerprint,
+        });
+      } catch (error) {
+        // A refusal is an answer, not a crash. Letting it throw would hand the model
+        // "ดึงข้อมูลไม่สำเร็จ" (runtime.ts hides non-ToolArgError text) and open an
+        // ai.tool_failed incident — once per customer message for something as ordinary
+        // as the shop being closed, or as fixable as a missing branch id. Every other
+        // refusal in the ordering path is a returned status for exactly this reason.
+        if (isRestaurantRequestRejection(error)) return { ok: false, error: error.message };
+        throw error;
+      }
+      if (result.status === "CONFIRMATION_REQUIRED") {
+        ec.restaurantRequestQuote = result;
+        ec.pendingOrderQuote = { fingerprint: result.fingerprint, lines: result.lines };
+      } else if (result.status === "REQUEST_RECEIVED") {
+        ec.restaurantRequestId = result.requestId;
+      }
+      ec.customerInputChoices = restaurantRequestInputChoices(result, ec.locale === "en") ?? undefined;
+      // Anything else is a shop-state refusal carrying createOrderInTx's own status, which the
+      // model and orderReply() already know how to explain. It is a result, not an error.
+      return { ok: true, data: result };
+    }
     if (requested.length > 20) {
       throw new ToolArgError("หนึ่งออร์เดอร์รับได้ไม่เกิน 20 รายการ กรุณาแบ่งเป็นหลายออร์เดอร์");
     }
@@ -1133,7 +2307,7 @@ const createOrderTool: BmsTool = {
     const items: OrderItemInput[] = [];
     for (const it of requested) {
       if (!it.packCode) {
-        items.push({ sku: it.sku, size: it.size, qty: it.qty });
+        items.push({ sku: it.sku, size: it.size, qty: it.qty, modifierCodes: it.modifierCodes });
         continue;
       }
       const pack = await resolveSellablePack(ec.tenantId, it.sku, it.size, it.packCode);
@@ -1152,6 +2326,7 @@ const createOrderTool: BmsTool = {
         packUnitName: pack.unitName,
         packQty: it.qty,
         packUnitPrice: pack.price,
+        modifierCodes: it.modifierCodes,
       });
     }
 
@@ -1164,13 +2339,29 @@ const createOrderTool: BmsTool = {
     // ไม่มีออร์เดอร์ไหนหายจากกฎนี้ — ครั้งแรกกลายเป็นคำถามยืนยัน ครั้งที่สอง (หลังลูกค้าตอบ)
     // เดินเส้นทางเขียนเดิมทั้งเส้น · staff surface ไม่ถูกแตะ (แอดมินเห็นหน้าจอที่ตัวเองกรอกอยู่)
     if (ec.surface === "customer") {
-      const fingerprint = orderQuoteFingerprint(requested);
+      const locationId = requestedLocationId ?? "";
+      const fulfillmentType = enumVal(args, "fulfillmentType", ["DELIVERY", "PICKUP"], false) ?? "";
+      const promisedAt = optString(args, "promisedAt") ?? "";
+      const fulfillmentFingerprint = locationId || fulfillmentType || promisedAt
+        ? `#${locationId}#${fulfillmentType}#${promisedAt}`
+        : "";
+      const fingerprint = `${orderQuoteFingerprint(requested)}${fulfillmentFingerprint}`;
       if (ec.customerConfirmedQuote?.fingerprint !== fingerprint) {
         const quoteLines: OrderQuoteLine[] = [];
         for (const it of requested) {
-          const stock = await checkStock(ec.tenantId, it.sku, it.size);
+          const stock = await checkStockForBranch(ec.tenantId, it.sku, it.size, requestedLocationId);
           const name = "name" in stock ? stock.name : it.sku;
           const basePrice = "price" in stock ? Number(stock.price) : null;
+          const availableModifiers = (await listProductModifiers(ec.tenantId, it.sku, it.size))
+            .filter((modifier) => modifier.active);
+          const modifiers = (it.modifierCodes ?? []).map((code) => {
+            const modifier = availableModifiers.find((candidate) => candidate.code.toUpperCase() === code);
+            if (!modifier) {
+              throw new ToolArgError(`ไม่พบตัวเลือก "${code}" ของเมนู ${it.sku} (ไซซ์ ${it.size})`);
+            }
+            return { code, name: modifier.name, priceDelta: modifier.priceDelta };
+          });
+          const modifierPrice = modifiers.reduce((sum, modifier) => sum + modifier.priceDelta, 0);
           const pack = it.packCode
             ? await resolveSellablePack(ec.tenantId, it.sku, it.size, it.packCode)
             : null;
@@ -1183,11 +2374,19 @@ const createOrderTool: BmsTool = {
             // ราคายกหน่วยที่ร้านตั้งไว้ชนะเสมอ ถ้าไม่ได้ตั้งไว้จึงคิดจากราคาต่อหน่วยฐาน ×
             // baseQty — สูตรเดียวกับที่ stock.ts บอกไว้ที่ StockPackOption.price
             unitPrice: pack
-              ? pack.price ?? (basePrice != null ? basePrice * pack.baseQty : null)
-              : basePrice,
+              ? (() => {
+                  const resolvedPackPrice = pack.price ?? (basePrice != null ? basePrice * pack.baseQty : null);
+                  return resolvedPackPrice == null ? null : resolvedPackPrice + modifierPrice;
+                })()
+              : basePrice == null ? null : basePrice + modifierPrice,
+            modifiers,
           });
         }
-        ec.pendingOrderQuote = { fingerprint, lines: quoteLines };
+        ec.pendingOrderQuote = { fingerprint, lines: quoteLines, draft: {
+          items: requested,
+          ...Object.fromEntries(["couponCode", "preferredCarrier", "locationId", "fulfillmentType", "promisedAt", "requestNote"]
+            .filter(key => args[key] != null).map(key => [key, args[key]])),
+        } };
         return {
           ok: true,
           data: {
@@ -1223,19 +2422,22 @@ const createOrderTool: BmsTool = {
     const r = await createOrder({
       tenantId: ec.tenantId,
       channel,
+      entryOrigin: ec.surface === "customer" ? "ONLINE_CUSTOMER" : "STAFF_BACKOFFICE",
       customerRef,
       items,
       editorId: ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,
+      auditConversationId: ec.conversationId ?? null,
       couponCode: optString(args, "couponCode") ?? null,
       preferredCarrier: requestedCarrier ?? null,
+      locationId: requestedLocationId,
+      fulfillmentType: enumVal(args, "fulfillmentType", ["DELIVERY", "PICKUP"], false) as "DELIVERY" | "PICKUP" | undefined,
+      promisedAt: optString(args, "promisedAt") ?? null,
     });
     const pharmacyBlockers = "blockers" in r && Array.isArray(r.blockers) ? r.blockers : [];
-    const reviewablePharmacyBasket = pharmacyBlockers.length > 0
-      ? pharmacyBlockers.every((blocker) =>
-          blocker.status === "PHARMACY_REVIEW_REQUIRED" ||
-          blocker.status === "PHARMACY_SAFETY_CHECK_REQUIRED"
-        )
-      : r.status === "PHARMACY_REVIEW_REQUIRED" || r.status === "PHARMACY_SAFETY_CHECK_REQUIRED";
+    // เกณฑ์ "เคสนี้เภสัชกรตัดสินได้ไหม" อยู่ที่ productPolicyDecision.ts ที่เดียว —
+    // เดิมสามจุดเขียนรายการสถานะเองแยกกัน ซึ่งเป็นเหตุที่ยาต้องมีใบสั่งขายไม่ได้เลย
+    // (ตัวประเมินยอมให้เคสที่ approve แล้วผ่าน แต่ไม่มีใครเปิดเคสให้ตั้งแต่แรก)
+    const reviewablePharmacyBasket = isPharmacistReviewableBasket(r.status, pharmacyBlockers);
     if (
       ec.surface === "customer" &&
       ec.conversationId &&
@@ -1268,7 +2470,6 @@ const createOrderTool: BmsTool = {
     }
     if (r.status === "CREATED") {
       if (ec.surface === "customer") ec.createdOrderId = r.orderId;
-      await auditWrite(ec, "order.create", r.orderId, { itemCount: items.length, total: r.total });
       if (ec.surface === "customer" && ec.channel && ec.customerRef) {
         return {
           ok: true,
@@ -1420,6 +2621,12 @@ const submitPaymentTool: BmsTool = {
       }
     }
     let orderId = optString(args, "orderId") ?? null;
+    // Deliberately NOT gated on the restaurant archetype. This tool never creates an order: it
+    // attaches a payment notice to an existing PENDING order (findCustomerPayableOrder), which
+    // in a restaurant only exists because a human confirmed a request. Refusing here told a
+    // customer who had already transferred money to submit the whole order again, and left the
+    // shop with no record that a slip had arrived. With no confirmed bill the tool already
+    // answers ORDER_NOT_FOUND, which is the correct answer.
     if (ec.surface === "customer") {
       if (!ec.customerRef || !ec.channel) {
         return { ok: false, error: "ไม่พบตัวตนลูกค้าจากช่องทางนี้" };
@@ -1476,6 +2683,13 @@ const reorderTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     let orderId = optString(args, "orderId") ?? null;
+    // 9.66: in a restaurant, chat may only *record demand*. This tool creates a real order and
+    // reserves stock from a previous one with no human review and without the customer seeing
+    // the lines again, so it is a second door straight past the gate create_order was rerouted
+    // through. customerTools() already withholds it from the model; this refuses a direct call.
+    if (ec.surface === "customer" && (await getStoreProfile(ec.tenantId)).businessArchetype === "restaurant") {
+      return { ok: false, error: "ร้านอาหารรับเป็นคำขอก่อน: อ่านรายการเดิมด้วย get_order_status แล้วส่งรายการนั้นเข้า create_order พร้อมสาขาและวิธีรับ เพื่อให้ลูกค้ายืนยันคำขอใหม่" };
+    }
     if (!orderId) {
       if (ec.surface !== "customer" || !ec.customerRef || !ec.channel) {
         return { ok: false, error: "ต้องระบุ orderId" };
@@ -1493,11 +2707,11 @@ const reorderTool: BmsTool = {
       ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,
       ec.surface === "customer" && ec.channel && ec.customerRef
         ? { channel: ec.channel, customerRef: ec.customerRef }
-        : null
+        : null,
+      ec.conversationId ?? null
     );
     if ((r as any).status === "CREATED") {
       if (ec.surface === "customer") ec.createdOrderId = (r as any).orderId;
-      await auditWrite(ec, "order.create", (r as any).orderId, { reorderFrom: orderId });
     }
     return { ok: true, data: r };
   },
@@ -1506,7 +2720,7 @@ const reorderTool: BmsTool = {
 const createShipmentTool: BmsTool = {
   name: "create_shipment",
   description:
-    "Create a shipment with its carrier and tracking number and actually dispatch it (order PACKING → SHIPPED, and stock is deducted).",
+    "Create a carrier shipment for a delivery order and dispatch it (order PACKING → SHIPPED, stock deducted). Pickup orders use order handover instead.",
   surfaces: ["staff"],
   permission: "shipping.create",
   inputSchema: {
@@ -1529,8 +2743,8 @@ const createShipmentTool: BmsTool = {
       trackingNo: optString(args, "trackingNo") ?? null,
       note: optString(args, "note") ?? null,
       actor: ec.actor,
+      auditVia: "ai:staff",
     });
-    if (r.status === "CREATED") await auditWrite(ec, "shipping.create", r.shipmentId, { orderId, carrier });
     return { ok: true, data: r };
   },
 };
@@ -1586,9 +2800,10 @@ const setShipmentStatusTool: BmsTool = {
 
 const createPurchaseOrderTool: BmsTool = {
   name: "create_purchase_order",
-  description: "Create a purchase order (PO) for a supplier (stock does not move until the goods are received).",
+  description: "Propose a purchase order (PO) for a supplier. Stock does not move until receiving, and a human must review the forecast/evidence and press Confirm before this PO is created.",
   surfaces: ["staff"],
   permission: "purchase.edit",
+  sensitive: true,
   inputSchema: {
     type: "object",
     properties: {
@@ -1604,6 +2819,9 @@ const createPurchaseOrderTool: BmsTool = {
             size: { type: "string" },
             qty: { type: "integer" },
             unitCost: { type: "number" },
+            supplierSku: { type: "string" },
+            supplierProductName: { type: "string" },
+            supplierBarcode: { type: "string" },
           },
           required: ["sku", "size", "qty"],
         },
@@ -1611,63 +2829,26 @@ const createPurchaseOrderTool: BmsTool = {
     },
     required: ["items"],
   },
-  execute: async (args, ec): Promise<ToolResult> => {
+  execute: async (args): Promise<ToolResult> => {
     const items = reqItems(args).map((it, i) => ({
       ...it,
       unitCost: typeof (args.items?.[i]?.unitCost) === "number" ? args.items[i].unitCost : undefined,
+      supplierSku: typeof (args.items?.[i]?.supplierSku) === "string" ? args.items[i].supplierSku : undefined,
+      supplierProductName: typeof (args.items?.[i]?.supplierProductName) === "string" ? args.items[i].supplierProductName : undefined,
+      supplierBarcode: typeof (args.items?.[i]?.supplierBarcode) === "string" ? args.items[i].supplierBarcode : undefined,
     }));
-    const r = await createPurchaseOrder({
-      tenantId: ec.tenantId,
-      supplierId: optString(args, "supplierId") ?? null,
-      supplierName: optString(args, "supplierName") ?? null,
-      note: optString(args, "note") ?? null,
-      items,
-      actor: ec.actor,
-    });
-    if (r.status === "CREATED") await auditWrite(ec, "purchase.edit", r.poId, { itemCount: items.length });
-    return { ok: true, data: r };
-  },
-};
-
-const receivePurchaseOrderTool: BmsTool = {
-  name: "receive_purchase_order",
-  description: "Receive goods from a purchase order into stock, partially or in full → increases current_stock and records STOCK_IN.",
-  surfaces: ["staff"],
-  permission: "purchase.receive",
-  inputSchema: {
-    type: "object",
-    properties: {
-      poId: { type: "string" },
-      items: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: { sku: { type: "string" }, size: { type: "string" }, qty: { type: "integer" } },
-          required: ["sku", "size", "qty"],
-        },
-      },
-    },
-    required: ["poId", "items"],
-  },
-  execute: async (args, ec): Promise<ToolResult> => {
-    const poId = reqString(args, "poId");
-    const items = reqItems(args);
-    const r = await receivePurchaseOrder(
-      ec.tenantId,
-      poId,
-      items,
-      ec.actor,
-      ec.ctx?.admin?.id ?? null,
-      { audit: { actor: ec.actor, meta: { surface: `ai:${ec.surface}` } } }
-    );
-    return { ok: true, data: r };
+    const payload={supplierId:optString(args,"supplierId")??null,supplierName:optString(args,"supplierName")??null,
+      note:optString(args,"note")??null,items};
+    const requestId=`ai-po-${randomUUID()}`;
+    return {ok:true,proposal:{tool:"create_purchase_order",mutation:"bmsCreatePurchaseOrder",args:{...payload,requestId},
+      summary:`สร้าง PO ${items.length} รายการ รวม ${items.reduce((sum,item)=>sum+item.qty,0)} หน่วย`}};
   },
 };
 
 const upsertCustomerTool: BmsTool = {
   name: "upsert_customer",
   description:
-    "Create or edit a customer (name, phone, note, tags) — pass customerId to edit an existing one; omit it to create a new one.",
+    "Create or edit a customer (name, phone, note). Omitted phone/note keep their saved values; use set_customer_tags for tags. Pass customerId to edit; omit it to create.",
   surfaces: ["staff"],
   permission: "customer.edit",
   inputSchema: {
@@ -1681,13 +2862,14 @@ const upsertCustomerTool: BmsTool = {
     required: ["name"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
+    const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!actorId) throw new ToolArgError("ต้องมีบัญชีพนักงานเพื่อแก้ข้อมูลลูกค้า");
     const c = await upsertCustomer(ec.tenantId, {
       id: optString(args, "customerId") ?? null,
       name: reqString(args, "name"),
-      phone: optString(args, "phone") ?? null,
-      note: optString(args, "note") ?? null,
-    });
-    await auditWrite(ec, "customer.edit", (c as any)?.id ?? null, { kind: "upsert" });
+      ...(args.phone === undefined ? {} : { phone: optString(args, "phone") }),
+      ...(args.note === undefined ? {} : { note: optString(args, "note") }),
+    }, actorId);
     return { ok: true, data: c };
   },
 };
@@ -1706,13 +2888,21 @@ const setCustomerTagsTool: BmsTool = {
     required: ["customerId", "tags"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
+    const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!actorId) throw new ToolArgError("ต้องมีบัญชีพนักงานเพื่อแก้ข้อมูลลูกค้า");
     const id = reqString(args, "customerId");
     const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
-    const ok = await setCustomerTags(ec.tenantId, id, tags);
-    if (ok) await auditWrite(ec, "customer.edit", id, { kind: "tags" });
+    const ok = await setCustomerTags(ec.tenantId, id, tags, actorId);
     return { ok: true, data: { updated: ok } };
   },
 };
+
+function staffInboxMutationOptions(ec: ExecCtx): { actor: string; restrictedUserId?: string } {
+  const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+  if (!actorId) throw new ToolArgError("ต้องมีบัญชีพนักงานเพื่อจัดการแชท");
+  return { actor: ec.actor,
+    ...(ec.ctx?.admin?.role === "Sales" ? { restrictedUserId: actorId } : {}) };
+}
 
 const assignConversationTool: BmsTool = {
   name: "assign_conversation",
@@ -1726,8 +2916,7 @@ const assignConversationTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const id = reqString(args, "conversationId");
-    const ok = await assignConversation(ec.tenantId, id, reqString(args, "userId"));
-    if (ok) await auditWrite(ec, "inbox.assign", id, {});
+    const ok = await assignConversation(ec.tenantId, id, reqString(args, "userId"), staffInboxMutationOptions(ec));
     return { ok: true, data: { updated: ok } };
   },
 };
@@ -1748,8 +2937,7 @@ const setConversationStatusTool: BmsTool = {
   execute: async (args, ec): Promise<ToolResult> => {
     const id = reqString(args, "conversationId");
     const status = enumVal(args, "status", CONV_STATUSES)!;
-    const ok = await setConversationStatus(ec.tenantId, id, status);
-    if (ok) await auditWrite(ec, "inbox.manage", id, { status });
+    const ok = await setConversationStatus(ec.tenantId, id, status, staffInboxMutationOptions(ec));
     return { ok: true, data: { updated: ok } };
   },
 };
@@ -1770,8 +2958,7 @@ const setConversationTagsTool: BmsTool = {
   execute: async (args, ec): Promise<ToolResult> => {
     const id = reqString(args, "conversationId");
     const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
-    const ok = await setConversationTags(ec.tenantId, id, tags);
-    if (ok) await auditWrite(ec, "inbox.manage", id, { kind: "tags" });
+    const ok = await setConversationTags(ec.tenantId, id, tags, staffInboxMutationOptions(ec));
     return { ok: true, data: { updated: ok } };
   },
 };
@@ -1788,8 +2975,9 @@ const addNoteTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const id = reqString(args, "conversationId");
-    const note = await addNote(ec.tenantId, id, ec.actor, reqString(args, "body"));
-    if (note) await auditWrite(ec, "inbox.manage", id, { kind: "note" });
+    const scope = staffInboxMutationOptions(ec);
+    const note = await addNote(ec.tenantId, id, ec.actor, reqString(args, "body"), null,
+      scope.restrictedUserId ? { restrictedUserId: scope.restrictedUserId } : {});
     return { ok: true, data: note ?? { added: false } };
   },
 };
@@ -1806,7 +2994,9 @@ const verifyPaymentSlipTool: BmsTool = {
     required: ["paymentId"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const v = await verifyPaymentSlip(ec.tenantId, reqString(args, "paymentId"));
+    const v = await verifyPaymentSlip(
+      ec.tenantId, reqString(args, "paymentId"), ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null
+    );
     if (!v) return { ok: false, error: "ไม่พบการชำระเงิน หรือไม่มีสลิปให้ตรวจ" };
     return { ok: true, data: v };
   },
@@ -1904,7 +3094,7 @@ const A3_TOOLS: BmsTool[] = [
   }),
   proposalTool({
     name: "adjust_stock",
-    description: "Adjust stock up or down for a sku and size.",
+    description: "Propose a stock adjustment for an exact branch, sku, and size. Never guess a branch id.",
     mutation: "bmsAdjustStock",
     permission: "stock.adjust",
     inputSchema: {
@@ -1912,23 +3102,39 @@ const A3_TOOLS: BmsTool[] = [
       properties: {
         sku: { type: "string" },
         size: { type: "string" },
+        locationId: { type: "string", description: "Verified branch UUID. Ask for clarification if unavailable." },
         delta: { type: "integer", description: "Amount to adjust by (+ to add / - to remove)." },
         note: { type: "string" },
       },
-      required: ["sku", "size", "delta"],
+      required: ["sku", "size", "locationId", "delta"],
     },
     buildArgs: (a) => ({
       sku: reqString(a, "sku"),
       size: reqString(a, "size"),
+      locationId: reqString(a, "locationId"),
       delta: reqInt(a, "delta", -1_000_000),
       note: optString(a, "note") ?? null,
     }),
-    summary: (a) => `ปรับสต็อก ${a.sku} ไซซ์ ${a.size} จำนวน ${a.delta}`,
+    summary: (a) => `ปรับสต็อก ${a.sku} ไซซ์ ${a.size} ที่สาขา ${String(a.locationId).slice(0, 8)} จำนวน ${a.delta}`,
+  }),
+  proposalTool({
+    name:"propose_stock_transfer",
+    description:"Propose a draft stock transfer between two exact verified branches. Use find_inventory_transfer_opportunities first and never guess a branch id. Creating the draft does not send goods; send and receive remain separate human-controlled steps.",
+    mutation:"bmsCreateStockTransfer",
+    permission:"inventory.transfer",
+    inputSchema:{type:"object",properties:{fromLocationId:{type:"string"},toLocationId:{type:"string"},items:{type:"array",items:{type:"object",properties:{sku:{type:"string"},size:{type:"string"},qty:{type:"integer"}},required:["sku","size","qty"]}},note:{type:"string"}},required:["fromLocationId","toLocationId","items"],additionalProperties:false},
+    buildArgs:(a)=>{
+      const items=reqItems(a);
+      const payload={fromLocationId:reqString(a,"fromLocationId"),toLocationId:reqString(a,"toLocationId"),items,note:optString(a,"note")??null};
+      const idempotencyKey=`ai-transfer-${randomUUID()}`;
+      return {input:{...payload,idempotencyKey}};
+    },
+    summary:(a)=>`สร้างใบโอนฉบับร่าง ${reqItems(a).length} รายการ จาก ${String(a.fromLocationId).slice(0,8)} ไป ${String(a.toLocationId).slice(0,8)} (ยังไม่ส่งของ)`,
   }),
   proposalTool({
     name: "merge_customers",
     description:
-      "Merge duplicate customers (moves everything from mergeId onto keepId, then deletes mergeId — this cannot be undone).",
+      "Propose merging duplicate customers. Staff must review server-calculated impacts and enter their own verification method and evidence reference before confirming. Never supply or invent verification evidence. The source is soft-deleted; there is no automatic undo.",
     mutation: "bmsMergeCustomers",
     permission: "customer.edit",
     inputSchema: {
@@ -1963,13 +3169,167 @@ const A3_TOOLS: BmsTool[] = [
 // B1 — store profile (read, customer + staff)
 // =============================================================
 
+const BOARD_GAME_CUSTOMER_TOOLS = new Set([
+  "manage_board_game_booking",
+  "request_board_game_reservation", "get_board_game_reservation_status",
+  "get_board_game_rates", "search_board_game_library", "get_board_game_availability",
+  "get_board_game_my_passes",
+  "get_board_game_pass_plans", "get_board_game_offers",
+]);
+
+
+const requestBoardGameReservationTool: BmsTool = {
+  name: "request_board_game_reservation", surfaces: ["customer"], permission: "order.create",
+  description: "Prepare a board-game booking. First call returns a server summary and writes nothing. After customer confirmation, branches with autoConfirm enabled allocate an available table and return CONFIRMED; others return REQUESTED for staff review. Only report success from the returned status. Requires saved name/phone (get_customer_checkout and save_customer_checkout_details). Use only the exact branch/date/time/duration/party size stated by the customer. Deposits require staff. No PII in note.",
+  inputSchema: { type: "object", properties: {
+    branch: { type: "string", maxLength: 120 },
+    reservedLocal: { type: "string", description: "YYYY-MM-DDTHH:mm in the branch timezone; never infer a missing date or time." },
+    durationMinutes: { type: "integer", minimum: 30, maximum: 720 },
+    partySize: { type: "integer", minimum: 1, maximum: 500 },
+    note: { type: "string", maxLength: 300, description: "Non-PII note only; no name, phone or email." },
+  }, required: ["branch", "reservedLocal", "durationMinutes", "partySize"] },
+  execute: async (args, ec) => {
+    try {
+      return await executeBoardGameReservationRequest({
+        branch: reqString(args, "branch"), reservedLocal: reqString(args, "reservedLocal"),
+        durationMinutes: reqInt(args, "durationMinutes", 30), partySize: reqInt(args, "partySize", 1),
+        note: optString(args, "note"),
+      }, ec, {
+        resolveCustomer: () => findCustomerIdByIdentity(ec.tenantId, ec.channel!, ec.customerRef!),
+        contact: () => getCustomerCheckoutStatus(ec.tenantId, ec.channel!, ec.customerRef!),
+        preview: draft => previewChatBoardGameReservation({ ...draft, tenantId: ec.tenantId }),
+        create: input => requestChatBoardGameReservation({ ...input, tenantId: ec.tenantId }),
+      });
+    } catch (error) {
+      if (error instanceof ChatBoardGameReservationRejection) return { ok: false, error: `${error.code}: ${error.message}` };
+      if (isIdempotencyConflictError(error)) return { ok: false, error: "REQUEST_CONFLICT: Please check your existing requests." };
+      throw error;
+    }
+  },
+};
+const getBoardGameReservationStatusTool: BmsTool = {
+  name: "get_board_game_reservation_status", surfaces: ["customer"], permission: "order.view",
+  description: "Read this customer's latest five chat bookings only. REQUESTED awaits staff review; CONFIRMED means the table/time was confirmed. Never expose a table number. Use the returned reference with manage_board_game_booking for cancellation or rescheduling. Rejected/expired/cancelled requests are not active bookings.",
+  inputSchema: { type: "object", properties: {} },
+  execute: async (_args, ec) => {
+    if (!ec.channel || !ec.customerRef) return { ok: false, error: "CUSTOMER_IDENTITY_REQUIRED" };
+    const customerId = await findCustomerIdByIdentity(ec.tenantId, ec.channel, ec.customerRef);
+    const requests = customerId ? await listChatBoardGameReservationsForCustomer({ tenantId: ec.tenantId, customerId }) : [];
+    ec.boardGameReservationStatuses = requests;
+    return { ok: true, data: { requests } };
+  },
+};
+
+const manageBoardGameBookingTool: BmsTool = {
+  name: "manage_board_game_booking", surfaces: ["customer"], permission: "order.create",
+  description: "Preview a customer-owned chat booking cancellation (CANCEL) or reschedule (RESCHEDULE), or a staff Inbox request (REFUND, EXTEND_TIME, DISCOUNT, STAFF). First call writes nothing and asks for customer confirmation. CANCEL/RESCHEDULE execute only after server-verified consent. RESCHEDULE requires a confirmed no-deposit booking and exact customer-stated new local date/time; omit durationMinutes and partySize to keep their verified current values, and send either only when the customer explicitly changes it. Read get_board_game_reservation_status to select a reference; never guess it. Other actions send a request to staff, never refund money or grant discounts/free time. Include a short non-PII note describing the requested help, amount or extra minutes; staff verify it. Do not claim staff have acted or read the request.",
+  inputSchema: { type: "object", additionalProperties: false, properties: {
+    action: { type: "string", enum: [...BOARD_GAME_CHAT_ACTIONS] },
+    reference: { type: "string", pattern: "^[a-fA-F0-9]{8}$" },
+    reservedLocal: { type: "string", description: "RESCHEDULE only: YYYY-MM-DDTHH:mm in branch timezone" },
+    durationMinutes: { type: "integer", minimum: 30, maximum: 720 },
+    partySize: { type: "integer", minimum: 1, maximum: 500 },
+    note: { type: "string", maxLength: 300 },
+  }, required: ["action"] },
+  execute: async (args, ec) => {
+    try {
+      const allowed = new Set(["action", "reference", "reservedLocal", "durationMinutes", "partySize", "note"]);
+      if (Object.keys(args).some(key => !allowed.has(key))) throw new ToolArgError("Unknown action argument");
+      const draft = {
+        action: enumVal(args, "action", BOARD_GAME_CHAT_ACTIONS)!, reference: optString(args, "reference"),
+        reservedLocal: optString(args, "reservedLocal"),
+        durationMinutes: args.durationMinutes == null ? undefined : reqInt(args, "durationMinutes", 30),
+        partySize: args.partySize == null ? undefined : reqInt(args, "partySize", 1), note: optString(args, "note"),
+      };
+      validateBoardGameChatAction(draft);
+      const authority = (customerId: string) => ({ tenantId: ec.tenantId, customerId, channel: ec.channel!, customerRef: ec.customerRef! });
+      return await executeBoardGameChatAction(draft, ec, {
+        resolveCustomer: () => findCustomerIdByIdentity(ec.tenantId, ec.channel!, ec.customerRef!),
+        preview: (customerId, input) => previewBoardGameChatAction(authority(customerId), input),
+        commit: (customerId, quote) => commitBoardGameChatAction(authority(customerId), quote),
+      });
+    } catch (error) {
+      if (error instanceof ChatBoardGameReservationRejection) return { ok: false, error: `${error.code}: ${error.message}` };
+      if (isIdempotencyConflictError(error)) return { ok: false, error: "REQUEST_CONFLICT: Check the current booking status" };
+      throw error;
+    }
+  },
+};
+
+function boardGameCustomerReadTool(name: string, kind: BoardGameCustomerRead, description: string): BmsTool {
+  return {
+    name, description, surfaces: ["customer"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        branch: { type: "string", maxLength: 120, description: "Exact branch name returned by this shop's chat tools. Omit unless the customer selected a branch; multiple branches require clarification." },
+        ...(kind === "library" ? {
+          keyword: { type: "string", maxLength: 120, description: "Title or tag, e.g. Catan. Omit for a general recommendation; never substitute retail catalog." },
+          players: { type: "integer", minimum: 1, maximum: 100, description: "Party size, or minimum party size for a range." },
+          playersTo: { type: "integer", minimum: 1, maximum: 100, description: "Maximum party size for a range, e.g. players=8, playersTo=10. Requires players. Every result supports the entire range." },
+          difficulty: { type: "string", enum: ["LIGHT", "MEDIUM", "HEAVY", "CUSTOM"], description: "Use LIGHT for beginner/easy-game requests. Missing metadata never counts as easy." },
+          limit: { type: "integer", minimum: 1, maximum: 20 },
+        } : {}),
+      },
+    },
+    execute: async (args, ec) => ({
+      ok: true,
+      data: await readBoardGameCustomerInfo(ec.tenantId, kind, {
+        branch: optString(args, "branch"),
+        ...(kind === "library" ? {
+          keyword: optString(args, "keyword"),
+          players: args.players == null ? undefined : reqInt(args, "players"),
+          playersTo: args.playersTo == null ? undefined : reqInt(args, "playersTo"),
+          difficulty: args.difficulty == null ? undefined : enumVal(args, "difficulty", ["LIGHT", "MEDIUM", "HEAVY", "CUSTOM"] as const),
+          limit: optInt(args, "limit", 1, 20),
+        } : {}),
+      }),
+    }),
+  };
+}
+const getBoardGameRatesTool = boardGameCustomerReadTool("get_board_game_rates", "rates",
+  "Read this shop's chat-enabled play-time hourly rates by participant type, minimum/rounding/grace minutes, independently of public-directory listing. Not retail prices. Offers, passes and final bill calculations are not exposed. NOT_PUBLISHED means not enabled for chat, not free or no rates. BRANCH_REQUIRED means ask which listed branch.");
+const searchBoardGameLibraryTool = boardGameCustomerReadTool("search_board_game_library", "library",
+  "Search this shop's publicly visible playable titles by title/tag and player count, independently of public-directory listing. A saved active branch profile is required; NOT_PUBLISHED means not enabled for chat, not no games. Returns metadata and aggregate copy counts only, never borrowers or tables. Use for games to PLAY and recommendations; retail search is for games to BUY. Recommend only matching real titles. Null difficulty/player ranges are unknown, not beginner-friendly. No game rules provided.");
+const getBoardGameAvailabilityTool = boardGameCustomerReadTool("get_board_game_availability", "availability",
+  "Read this shop's branch information/hours, current aggregate table counts, opt-in customer-safe area/floor and capacity groups, and booking/deposit policy. Table details contain public area labels, seat capacity and grouped counts only—never table numbers, ids, occupants or sessions. When booking.canSubmitViaChat is true, use request_board_game_reservation for a customer-confirmed booking; booking.autoConfirm determines automatic confirmation versus staff review. This read never submits or confirms a booking. Use manage_board_game_booking for changes or staff requests. Cannot predict waiting time or guarantee future availability. NOT_PUBLISHED or null fields mean not enabled for chat, not zero.");
+
+const getBoardGameMyPassesTool: BmsTool = {
+  name: "get_board_game_my_passes", surfaces: ["customer"], permission: "order.view",
+  description: "Read this channel-verified customer's purchased board-game time passes, remaining minutes and expiry. No arguments or customer identifiers. A null remainingMinutes is not zero: unlimited, inactive, or a ledger discrepancy; for REVIEW_REQUIRED ask staff to check the balance. This is not the catalog of passes for sale and does not reveal current prices, promotions, or eligibility. Do not treat loyalty points as play-time minutes.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  execute: async (args, ec) => {
+    if (Object.keys(args).length) throw new ToolArgError("This tool accepts no arguments");
+    if (!ec.channel || !ec.customerRef) return { ok: false, error: "CUSTOMER_IDENTITY_REQUIRED" };
+    const customerId = await findCustomerIdByIdentity(ec.tenantId, ec.channel, ec.customerRef);
+    if (!customerId) return { ok: true, data: { status: "NO_CUSTOMER", passes: [], truncated: false } };
+    return { ok: true, data: await readBoardGameCustomerPasses(ec.tenantId, customerId) };
+  },
+};
+
+function boardGamePublishedCatalogTool(kind: "plans" | "offers"): BmsTool {
+  return {
+    name: kind === "plans" ? "get_board_game_pass_plans" : "get_board_game_offers",
+    surfaces: ["customer"],
+    description: kind === "plans"
+      ? "Read active board-game play-time pass plans explicitly published to customer chat for a branch. Listed price and duration are not proof that the customer bought a pass. A 30-day pass is not necessarily a calendar-month subscription. Ask which branch if ambiguous; do not infer unpublished plans are unavailable."
+      : "Read active, unexpired board-game play-time offers explicitly published to customer chat for a branch. Return stated conditions only: dates, local weekday/time, party size, minimum play time and whether a product purchase is required. Never guarantee eligibility, stacking with a pass or a final bill. Ask which branch if ambiguous; no listed offers means none published to chat, not no promotions in the shop.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      branch: { type: "string", maxLength: 120, description: "Exact branch name returned by shop chat tools; omit if the customer has not selected one." },
+    } },
+    execute: async (args, ec) => ({ ok: true, data: await readBoardGameCustomerCatalog(ec.tenantId, kind, optString(args, "branch")) }),
+  };
+}
+const getBoardGamePassPlansTool = boardGamePublishedCatalogTool("plans");
+const getBoardGameOffersTool = boardGamePublishedCatalogTool("offers");
+
 const getStoreInfoTool: BmsTool = {
   name: "get_store_info",
   description:
-    "Shop information: name, description, address, phone, opening hours, and the shipping and return policies. Use for the general questions customers ask most.",
+    "Shop information: name, description, address, phone, opening hours, shipping/return policies and published branchParking for every shop type. Parking capacity is not live vacancy. Match the requested branch or ask which branch; null parking means not published, UNKNOWN means unspecified, NONE means no shop-provided parking. branch is an optional exact branch name, useful when the first 20 branches are truncated. Never infer missing details from absence or old freeform about text.",
   surfaces: ["customer", "staff"],
-  inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => {
+  inputSchema: { type: "object", properties: { branch: { type: "string", minLength: 1, maxLength: 200, description: "Exact branch name explicitly requested by the customer; omit if unknown." } }, additionalProperties: false },
+  execute: async (args, ec): Promise<ToolResult> => {
     const p = await getStoreProfile(ec.tenantId);
     // ชื่อร้าน = bms_tenants.name (ชื่อเดียวทั้งระบบ ไม่ใช้ store_name แล้ว)
     const storeName = await getTenantName(ec.tenantId);
@@ -1977,11 +3337,15 @@ const getStoreInfoTool: BmsTool = {
       ok: true,
       data: {
         storeName,
+        branchParking: await getCustomerBranchParking(ec.tenantId, args.branch),
         businessType: p.businessType,
+        businessArchetype: p.businessArchetype,
         about: p.about, address: p.address, phone: p.phone,
         contactEmail: p.contactEmail, website: p.website,
         country: p.country, timezone: p.timezone,
         businessHours: p.businessHours, shippingPolicy: p.shippingPolicy, returnPolicy: p.returnPolicy,
+        restaurantOrderHours: p.restaurantOrderHours,
+        restaurantOrdersPaused: p.restaurantOrdersPaused,
         // Carriers the shop uses. Empty = do not offer the customer any carrier choice.
         // Picking one does not change the fee or delivery estimate (no carrier API is wired up),
         // and the shop confirms the real carrier at packing time.
@@ -2002,7 +3366,16 @@ const getPaymentInfoTool: BmsTool = {
   inputSchema: { type: "object", properties: {} },
   execute: async (_args, ec): Promise<ToolResult> => {
     const p = await getStoreProfile(ec.tenantId);
-    const paymentAccounts = configuredPaymentAccounts(p.paymentAccounts);
+    // The provider-issued QR payload is for the authenticated local POS display,
+    // not useful customer-chat context. Keep it out of the model/tool result.
+    const paymentAccounts = configuredPaymentAccounts(p.paymentAccounts).map((account) => ({
+      type: account.type,
+      bankName: account.bankName ?? null,
+      accountName: account.accountName ?? null,
+      accountNo: account.accountNo ?? null,
+      promptpayId: account.promptpayId ?? null,
+      note: account.note ?? null,
+    }));
     return {
       ok: true,
       data: {
@@ -2016,47 +3389,50 @@ const getPaymentInfoTool: BmsTool = {
 const getShippingEstimateTool: BmsTool = {
   name: "get_shipping_estimate",
   description:
-    "Estimate shipping cost and delivery time from the rates the shop configured. Pass the order subtotal so any free-shipping threshold is applied, " +
-    "and pass province when the customer has stated their destination so the zone rate is used instead of the shop's flat rate. " +
-    "Read `warnings` before answering: if it says the province was guessed or product weights are missing, tell the customer the fee is an estimate to be confirmed.",
+    "Estimate shipping cost and delivery time from the rates the shop configured. Customer chat cannot supply a subtotal; the final free-shipping threshold is checked at checkout. Staff may pass a verified what-if subtotal. " +
+    "Pass province when the customer has stated their destination so the zone rate is used instead of the shop's flat rate. " +
+    "Read `warnings` before answering: an unknown destination or missing product weights makes this an estimate to be confirmed. Never invent a province or item quantity.",
   surfaces: ["customer", "staff"],
   inputSchema: {
     type: "object",
     properties: {
       subtotal: {
         type: "number",
-        description: "Order subtotal, if known, used to check free shipping.",
+        description: "Staff-only verified what-if subtotal; never pass from customer chat.",
       },
       province: {
         type: "string",
+        maxLength: 200,
         description: "Destination province, only when the customer stated it. Never invent one.",
       },
       items: {
         type: "array",
-        description: "Line items, if known, so parcel weight can be summed for weight-based rates.",
+        maxItems: 20,
+        description: "Verified SKU and explicit positive whole-unit quantity for each known line, up to 20. Omit items if quantity is unknown; never assume one.",
         items: {
           type: "object",
-          properties: { sku: { type: "string" }, qty: { type: "integer" } },
+          additionalProperties: false,
+          properties: { sku: { type: "string", minLength: 1, maxLength: 200 }, qty: { type: "integer", minimum: 1 } },
           required: ["sku", "qty"],
         },
       },
     },
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const subtotal = typeof args.subtotal === "number" ? args.subtotal : null;
-    const rawItems = Array.isArray(args.items) ? args.items : null;
-    const items = rawItems
-      ? rawItems
-          .map((r: any) => ({ sku: String(r?.sku ?? "").trim(), qty: Number(r?.qty) || 1 }))
-          .filter((r) => r.sku)
-      : null;
+    const subtotal = optMoney(args, "subtotal");
+    if (ec.surface === "customer" && subtotal !== null) {
+      throw new ToolArgError('"subtotal" ต้องตรวจจากยอดออร์เดอร์ของเซิร์ฟเวอร์ก่อน ไม่รับยอดที่โมเดลส่งมา');
+    }
+    const items = shippingEstimateItems(args.items);
+    const province = optString(args, "province") ?? null;
+    if (province && province.length > 200) throw new ToolArgError('"province" ยาวเกินไป');
     return {
       ok: true,
       data: await quoteShipping({
         tenantId: ec.tenantId,
         subtotal,
-        province: optString(args, "province") ?? null,
-        items: items && items.length ? items : null,
+        province,
+        items,
       }),
     };
   },
@@ -2082,7 +3458,7 @@ const generateInvoiceTool: BmsTool = {
 const generateQuotationTool: BmsTool = {
   name: "generate_quotation",
   description:
-    "Generate a quotation from a list of items (priced at current prices plus estimated shipping; it is not tied to any order and reserves no stock).",
+    "Generate a provisional staff quotation from current catalog prices. Every requested line must be valid; unavailable lines reject the whole quotation. Unknown shipping makes total null. This reserves no stock, fixes no price, and is not an approved project quote.",
   surfaces: ["staff"],
   permission: "order.view",
   inputSchema: {
@@ -2101,15 +3477,213 @@ const generateQuotationTool: BmsTool = {
     required: ["items"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const items = reqItems(args);
-    const doc = await generateQuotation(ec.tenantId, items, optString(args, "customerRef") ?? null);
-    return { ok: true, data: doc };
+    // Let the service report all invalid lines together, including malformed model output.
+    const items = args.items as Array<{ sku: string; size: string; qty: number }>;
+    try {
+      const doc = await generateQuotation(ec.tenantId, items, optString(args, "customerRef") ?? null);
+      return { ok: true, data: doc };
+    } catch (error) {
+      if (error instanceof QuotationValidationError) return { ok: false, error: error.message };
+      throw error;
+    }
   },
 };
 
 // =============================================================
 // B3 — forecast (staff, report.view) · heuristic + uncertainty
 // =============================================================
+
+const getInventoryIntelligenceTool: BmsTool = {
+  name: "get_inventory_intelligence",
+  description:
+    "Read branch-aware inventory intelligence from verified stock consumption, usable lots, confirmed demand, branch policy and allocated incoming supply. " +
+    "Use it for low stock, stockout risk, reorder, slow/dead stock or expiry questions. Unallocated demand/incoming is reported separately and is never duplicated into every branch.",
+  surfaces: ["staff"],
+  permission: "report.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      view: { type: "string", enum: ["SUMMARY", "STOCKOUT", "REORDER", "SLOW", "EXPIRY"] },
+      locationId: { type: "string", description: "Exact verified branch UUID; omit to read all permitted branches." },
+      sku: { type: "string" }, size: { type: "string" },
+      windowDays: { type: "integer" }, coverageDays: { type: "integer" }, limit: { type: "integer" }, offset: { type: "integer" },
+    },
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const locationId = optString(args, "locationId");
+    const scope = await inventoryToolScope(ec, locationId);
+    const result = await getInventoryIntelligence({ tenantId:ec.tenantId,...scope,sku:optString(args,"sku"),size:optString(args,"size"),
+      windowDays:optInt(args,"windowDays",7,180) ?? 30,coverageDays:optInt(args,"coverageDays",1,180) ?? 30,
+      limit:optInt(args,"limit",1,50) ?? 20,offset:optInt(args,"offset",0,100000) ?? 0 });
+    const view = enumVal(args,"view",["SUMMARY","STOCKOUT","REORDER","SLOW","EXPIRY"] as const,false) ?? "SUMMARY";
+    const selected = view === "STOCKOUT" ? result.stockoutRisk : view === "REORDER" ? result.purchaseSuggestions
+      : view === "SLOW" ? result.slowMoving : view === "EXPIRY" ? result.expiringLots : result.items;
+    return { ok:true,data:{method:result.method,methodVersion:result.methodVersion,generatedAt:result.generatedAt,
+      dataQuality:result.dataQuality,disclaimer:result.disclaimer,summary:result.summary,view,items:selected,
+      unallocatedDemand:result.unallocatedDemand,unallocatedIncoming:result.unallocatedIncoming,
+      totalCount:result.totalCount,truncated:result.truncated,nextOffset:result.nextOffset} };
+  },
+};
+
+const explainInventoryRiskTool: BmsTool = {
+  name: "explain_inventory_risk",
+  description:
+    "Explain exactly why one verified SKU/size is at risk or has a reorder suggestion, separated by permitted branch. Returns the backend formula and evidence; never recompute or invent a quantity.",
+  surfaces:["staff"],permission:"report.view",
+  inputSchema:{type:"object",properties:{sku:{type:"string"},size:{type:"string"},locationId:{type:"string"},windowDays:{type:"integer"},coverageDays:{type:"integer"}},required:["sku","size"],additionalProperties:false},
+  execute:async(args,ec):Promise<ToolResult>=>{
+    const locationId=optString(args,"locationId"); const scope=await inventoryToolScope(ec,locationId);
+    return {ok:true,data:await explainInventoryRisk({tenantId:ec.tenantId,...scope,sku:reqString(args,"sku"),size:reqString(args,"size"),
+      windowDays:optInt(args,"windowDays",7,180)??30,coverageDays:optInt(args,"coverageDays",1,180)??30})};
+  },
+};
+
+// =============================================================
+// Central kitchen reads (staff, read-only) — requests and production batches
+// -------------------------------------------------------------
+// Both reuse the services behind /admin/branch-requisitions and /admin/operations so
+// branch scope (bms_user_allowed_locations) and RBAC are the same as the screens.
+// Neither tool creates, approves, transfers, produces or posts anything.
+// =============================================================
+
+function staffActorId(ec: ExecCtx): string {
+  const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+  if (!actorId || ec.surface !== "staff") throw new ToolArgError("ต้องมีบัญชีพนักงานเพื่ออ่านข้อมูลนี้");
+  return actorId;
+}
+
+const getBranchRequisitionsTool: BmsTool = {
+  name: "get_branch_requisitions",
+  description:
+    "Read branch stock requests (central kitchen / warehouse replenishment) for the branches this staff member may see. " +
+    "view=LIST: requests with requested, approved, in-transit, received and remaining quantities per line. " +
+    "view=DEMAND: outstanding approved demand consolidated by product across branches. " +
+    "view=METRICS: fulfilment rate, overdue requests, discrepancies and median review/delivery hours (null = not enough evidence, never zero). " +
+    "Read-only: it never creates, approves, transfers, purchases or closes a request.",
+  surfaces: ["staff"],
+  permission: "inventory.requisition.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      view: { type: "string", enum: ["LIST", "DEMAND", "METRICS"] },
+      status: { type: "string", enum: ["DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "CLOSED", "CANCELLED"] },
+      locationId: { type: "string", description: "Exact requesting-branch UUID; omit for all permitted branches." },
+      search: { type: "string", description: "Request number or SKU text." },
+      limit: { type: "integer" },
+      offset: { type: "integer" },
+    },
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const scope = { tenantId: ec.tenantId, actorId: staffActorId(ec) };
+    const view = enumVal(args, "view", ["LIST", "DEMAND", "METRICS"] as const, false) ?? "LIST";
+    const perms = await loadPermissions(ec.ctx);
+    // Same pairing as the GraphQL resolvers: consolidated demand and metrics are reviewer views.
+    if (view !== "LIST" && !perms.has("inventory.requisition.review"))
+      throw new ToolArgError("ต้องมีสิทธิ์ตรวจคำขอเติมของ (inventory.requisition.review) จึงดูยอดรวมหรือตัวชี้วัดได้");
+    if (view === "METRICS") return { ok: true, data: { view, metrics: await requisitionMetrics(scope) } };
+    if (view === "DEMAND") {
+      const demand = await consolidateBranchRequisitions(scope, optString(args, "search") ?? "", optInt(args, "offset", 0, 100000) ?? 0);
+      return { ok: true, data: { view, total: demand.total, rows: demand.rows } };
+    }
+    try {
+      const list = await listBranchRequisitions(scope, {
+        status: optString(args, "status"),
+        locationId: optString(args, "locationId"),
+        search: optString(args, "search"),
+        limit: optInt(args, "limit", 1, 50) ?? 20,
+        offset: optInt(args, "offset", 0, 100000) ?? 0,
+      }, perms.has("purchase.view"));
+      return { ok: true, data: { view, total: list.total, rows: list.rows } };
+    } catch (error) {
+      if (error instanceof RequisitionFilterError) throw new ToolArgError(error.message);
+      throw error;
+    }
+  },
+};
+
+const getProductionBatchesTool: BmsTool = {
+  name: "get_production_batches",
+  description:
+    "Read central-kitchen / preparation production batches for permitted branches: output SKU, planned and actual yield, status (DRAFT, READY, POSTED, CANCELLED), due time and expiry date. " +
+    "Read-only: it never creates, posts, cancels or disposes a batch, and it does not plan production from demand.",
+  surfaces: ["staff"],
+  permission: "operations.checklist.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      locationId: { type: "string", description: "Exact branch UUID; omit for all permitted branches." },
+      status: { type: "string", enum: ["DRAFT", "READY", "POSTED", "CANCELLED"] },
+      from: { type: "string", description: "Due date from, YYYY-MM-DD (Bangkok)." },
+      to: { type: "string", description: "Due date to, YYYY-MM-DD (Bangkok)." },
+      search: { type: "string", description: "Output SKU or batch id text." },
+      offset: { type: "integer" },
+    },
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const scope = { tenantId: ec.tenantId, actorId: staffActorId(ec), permissions: await loadPermissions(ec.ctx) };
+    try {
+      const result = await productionWorkspace(scope, {
+        locationId: optString(args, "locationId") ?? undefined,
+        status: optString(args, "status") ?? "",
+        from: optString(args, "from") ?? undefined,
+        to: optString(args, "to") ?? undefined,
+        search: optString(args, "search") ?? "",
+        offset: optInt(args, "offset", 0, 100000) ?? 0,
+      });
+      // Catalog option lists are form helpers for the screen, not facts about production.
+      return { ok: true, data: { total: result.total, pageSize: 25, rows: result.rows } };
+    } catch (error) {
+      if (error instanceof ChecklistError) throw new ToolArgError(`อ่านงานผลิตไม่ได้: ${error.status}`);
+      throw error;
+    }
+  },
+};
+
+const getInventoryAnomaliesTool: BmsTool = {
+  name:"get_inventory_anomalies",
+  description:"Read deterministic inventory integrity warnings for permitted branches: reservation attribution, lot reconciliation, stale transfers/POs, repeated adjustments, wastage/loss and missing branch policy. It only recommends what to inspect and never fixes stock.",
+  surfaces:["staff"],permission:"report.view",
+  inputSchema:{type:"object",properties:{locationId:{type:"string"},limit:{type:"integer"}},additionalProperties:false},
+  execute:async(args,ec):Promise<ToolResult>=>{
+    const locationId=optString(args,"locationId"); const scope=await inventoryToolScope(ec,locationId);
+    return {ok:true,data:await getInventoryAnomalies({tenantId:ec.tenantId,...scope,limit:optInt(args,"limit",1,100)??50})};
+  },
+};
+
+const findInventoryTransfersTool: BmsTool = {
+  name:"find_inventory_transfer_opportunities",
+  description:"Find review-only branch rebalancing opportunities. It uses usable surplus above the donor branch safety/coverage target and a verified shortage at the receiver. It does not create, send or receive a transfer.",
+  surfaces:["staff"],permission:"report.view",
+  inputSchema:{type:"object",properties:{sku:{type:"string"},size:{type:"string"},windowDays:{type:"integer"},coverageDays:{type:"integer"},limit:{type:"integer"}},additionalProperties:false},
+  execute:async(args,ec):Promise<ToolResult>=>{
+    const scope=await inventoryToolScope(ec,null);
+    return {ok:true,data:await findInventoryTransferOpportunities({tenantId:ec.tenantId,...scope,sku:optString(args,"sku"),size:optString(args,"size"),
+      windowDays:optInt(args,"windowDays",7,180)??30,coverageDays:optInt(args,"coverageDays",1,180)??30,limit:optInt(args,"limit",1,50)??20})};
+  },
+};
+
+const getInventoryForecastAccuracyTool: BmsTool = {
+  name:"get_inventory_forecast_accuracy",
+  description:"Read MAE, WAPE and bias from matured branch forecast snapshots. A small sample is reported as limited evidence and is never a guarantee of future demand.",
+  surfaces:["staff"],permission:"report.view",
+  inputSchema:{type:"object",properties:{locationId:{type:"string"},days:{type:"integer"}},additionalProperties:false},
+  execute:async(args,ec):Promise<ToolResult>=>{
+    const locationId=optString(args,"locationId"); const scope=await inventoryToolScope(ec,locationId);
+    return {ok:true,data:await getInventoryForecastAccuracy({tenantId:ec.tenantId,...scope,days:optInt(args,"days",7,365)??90})};
+  },
+};
+
+const getSupplierIntelligenceTool: BmsTool = {
+  name:"get_supplier_intelligence",
+  description:"Read supplier history from purchase orders: recorded fill rate, approximate age from creation to last update of received POs, comparable product cost changes and evidence count. The age is not a verified delivery duration. Missing delivery promises or quality evidence remain unknown.",
+  surfaces:["staff"],permission:"purchase.view",
+  inputSchema:{type:"object",properties:{supplierId:{type:"string"},days:{type:"integer"},limit:{type:"integer"}},additionalProperties:false},
+  execute:async(args,ec):Promise<ToolResult>=>({ok:true,data:await getSupplierIntelligence({tenantId:ec.tenantId,
+    supplierId:optString(args,"supplierId"),days:optInt(args,"days",30,730)??180,limit:optInt(args,"limit",1,100)??25})}),
+};
 
 const forecastDemandTool: BmsTool = {
   name: "forecast_demand",
@@ -2122,14 +3696,13 @@ const forecastDemandTool: BmsTool = {
     properties: {
       windowDays: { type: "integer", description: "How many days of past data to use (default 30)." },
       horizonDays: { type: "integer", description: "How many days ahead to forecast (default 30)." },
+      locationId: { type: "string", description: "Exact verified branch UUID; omit for all permitted branches." },
     },
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const data = await forecastDemand(
-      ec.tenantId,
-      optInt(args, "windowDays", 1, 365) ?? 30,
-      optInt(args, "horizonDays", 1, 365) ?? 30
-    );
+    const scope=await inventoryToolScope(ec,optString(args,"locationId"));
+    const data = await getInventoryIntelligence({tenantId:ec.tenantId,...scope,windowDays:optInt(args,"windowDays",7,180)??30,
+      coverageDays:optInt(args,"horizonDays",1,180)??30,limit:50});
     return { ok: true, data };
   },
 };
@@ -2140,9 +3713,10 @@ const predictStockOutTool: BmsTool = {
     "Estimate how many days until each size runs out of stock, based on recent sales velocity (heuristic — highest risk listed first).",
   surfaces: ["staff"],
   permission: "report.view",
-  inputSchema: { type: "object", properties: { windowDays: { type: "integer" } } },
+  inputSchema: { type: "object", properties: { windowDays: { type: "integer" }, locationId:{type:"string"} } },
   execute: async (args, ec): Promise<ToolResult> => {
-    const data = await predictStockOut(ec.tenantId, optInt(args, "windowDays", 1, 365) ?? 30);
+    const scope=await inventoryToolScope(ec,optString(args,"locationId"));
+    const data = await getInventoryIntelligence({tenantId:ec.tenantId,...scope,windowDays:optInt(args,"windowDays",7,180)??30,limit:30});
     return { ok: true, data };
   },
 };
@@ -2158,14 +3732,13 @@ const suggestPurchaseOrderTool: BmsTool = {
     properties: {
       windowDays: { type: "integer" },
       coverageDays: { type: "integer", description: "How many days of sales the stock should cover (default 30)." },
+      locationId:{type:"string",description:"Exact verified branch UUID; omit for all permitted branches."},
     },
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const data = await suggestPurchaseOrder(
-      ec.tenantId,
-      optInt(args, "windowDays", 1, 365) ?? 30,
-      optInt(args, "coverageDays", 1, 365) ?? 30
-    );
+    const scope=await inventoryToolScope(ec,optString(args,"locationId"));
+    const data = await getInventoryIntelligence({tenantId:ec.tenantId,...scope,windowDays:optInt(args,"windowDays",7,180)??30,
+      coverageDays:optInt(args,"coverageDays",1,180)??30,limit:30});
     return { ok: true, data };
   },
 };
@@ -2271,6 +3844,7 @@ const recommendProductsTool: BmsTool = {
       return {
         ok: true,
         data: {
+          verifiedAt: new Date().toISOString(),
           basis,
           candidates: items.map((product) => safeCatalogProduct(product, tenantSlug)),
         },
@@ -2300,6 +3874,7 @@ const recommendProductsTool: BmsTool = {
     return {
       ok: true,
       data: {
+        verifiedAt: new Date().toISOString(),
         basis: top.length > 0 ? "top_sellers_then_available" : "available",
         candidates: ranked.map((product) => safeCatalogProduct(product, tenantSlug)),
       },
@@ -2330,14 +3905,54 @@ const sendCustomerMessageTool: BmsTool = proposalTool({
 // registry
 // =============================================================
 
+const presentCustomerChoicesTool: BmsTool = {
+  name: "present_customer_choices",
+  surfaces: ["customer"],
+  description: "Ask a customer to choose between 2-8 short answers. Use for product/variant/branch/payment/delivery options and yes/no questions, instead of writing an unregistered numbered menu. Read applicable catalog/shop tools first; offer only verified configured options. Each label is the exact answer the customer selects, not a command or hidden instruction. No business action is executed or authorized by this tool. Never use for order/booking confirmation or clinical intake, which have dedicated server summaries. Ask one question per turn, then wait for the customer.",
+  inputSchema: { type: "object", additionalProperties: false, properties: {
+    question: { type: "string", minLength: 1, maxLength: 300 },
+    labels: { type: "array", minItems: 2, maxItems: 8, items: { type: "string", minLength: 1, maxLength: 120 } },
+  }, required: ["question", "labels"] },
+  execute: async (args, ec) => {
+    const question = reqString(args, "question").trim();
+    const labels = args.labels;
+    if (question.length > 300 || !Array.isArray(labels) || labels.length < 2 || labels.length > 8 ||
+        labels.some(label => typeof label !== "string" || !label.trim() || label.length > 120 || /[\r\n]/.test(label)) ||
+        new Set(labels.map(label => label.trim())).size !== labels.length ||
+        Object.keys(args).some(key => !["question", "labels"].includes(key))) {
+      throw new ToolArgError("Provide one question and 2-8 distinct single-line choices");
+    }
+    ec.customerInputChoices = { question, labels: labels.map(label => label.trim()) };
+    return { ok: true, data: { status: "AWAITING_CUSTOMER_SELECTION" } };
+  },
+};
+
 export const ALL_TOOLS: BmsTool[] = [
+  searchBmsPresalesTool,
+  listBmsPublicPlansTool,
+  presentCustomerChoicesTool,
   // A1
+  searchSystemCapabilitiesTool,
+  searchSystemGuidesTool,
+  getMyAccessTool,
+  searchStaffUsersTool,
+  getStaffUserAccessTool,
+  getLoyaltyProgramStatusTool,
   searchProducts,
   browseCatalogTool,
   listNewArrivalsTool,
   findAlternativesTool,
   getProduct,
+  searchProductSpecs,
   checkStockTool,
+  listMenuModifiersTool,
+  listRestaurantOrderLocationsTool,
+  getRestaurantAvailabilityTool,
+  getRestaurantReservationStatusTool,
+  getPharmacyServiceStatusTool,
+  getPharmacyCaseStatusTool,
+  getPharmacyProductFactsTool,
+  getVariantReservationsTool,
   subscribeRestockNotificationTool,
   listCustomerCouponsTool,
   listAvailableCouponsTool,
@@ -2349,7 +3964,15 @@ export const ALL_TOOLS: BmsTool[] = [
   getInventorySummaryTool,
   getSalesSummaryTool,
   getTopProductsTool,
+  listBoardGameReportBranchesTool,
+  getBoardGameTopGamesTool,
+  getBoardGameTableRevenueTool,
+  getBoardGameReportTool,
+  getBoardGameLiveOperationsTool,
+  getBoardGamePassBalancesTool,
+  getBoardGameLibraryReportTool,
   getDashboardTool,
+  analyzePosShiftTool,
   getCustomerTool,
   listCustomersTool,
   customerOrdersTool,
@@ -2361,6 +3984,7 @@ export const ALL_TOOLS: BmsTool[] = [
   listSuppliersTool,
   // A2
   createOrderTool,
+  requestRestaurantReservationTool,
   saveCustomerCheckoutDetailsTool,
   submitPaymentTool,
   reorderTool,
@@ -2368,7 +3992,6 @@ export const ALL_TOOLS: BmsTool[] = [
   updateTrackingTool,
   setShipmentStatusTool,
   createPurchaseOrderTool,
-  receivePurchaseOrderTool,
   upsertCustomerTool,
   setCustomerTagsTool,
   assignConversationTool,
@@ -2380,12 +4003,29 @@ export const ALL_TOOLS: BmsTool[] = [
   emailReportTool,
   // B1 — store profile (read)
   getStoreInfoTool,
+  getBoardGameRatesTool,
+  manageBoardGameBookingTool,
+  requestBoardGameReservationTool,
+  getBoardGameReservationStatusTool,
+  searchBoardGameLibraryTool,
+  getBoardGameAvailabilityTool,
+  getBoardGameMyPassesTool,
+  getBoardGamePassPlansTool,
+  getBoardGameOffersTool,
   getPaymentInfoTool,
   getShippingEstimateTool,
   // B2 — documents
   generateInvoiceTool,
   generateQuotationTool,
   // B3 — forecast
+  getInventoryIntelligenceTool,
+  getBranchRequisitionsTool,
+  getProductionBatchesTool,
+  explainInventoryRiskTool,
+  getInventoryAnomaliesTool,
+  findInventoryTransfersTool,
+  getInventoryForecastAccuracyTool,
+  getSupplierIntelligenceTool,
   forecastDemandTool,
   predictStockOutTool,
   suggestPurchaseOrderTool,
@@ -2403,8 +4043,31 @@ export const ALL_TOOLS: BmsTool[] = [
 assertValidToolRegistry(ALL_TOOLS);
 
 /** ทูลฝั่งลูกค้า: เฉพาะ surface=customer (ไม่มี A3/A2-staff ตั้งแต่ต้น) */
-export function customerTools(): BmsTool[] {
-  return ALL_TOOLS.filter((t) => t.surfaces.includes("customer"));
+export function customerTools(
+  businessArchetype?: string | null,
+  customerMode: CustomerAssistantMode = "shop_commerce"
+): BmsTool[] {
+  const restaurant = businessArchetype === "restaurant";
+  return ALL_TOOLS.filter((tool) => {
+    if (!tool.surfaces.includes("customer")) return false;
+    if ((tool.customerMode ?? "shop_commerce") !== customerMode) return false;
+    // No archetype passed = "just the customer-surface names" (progress counters, direct
+    // deterministic calls). Only the list actually handed to the model is narrowed.
+    if (businessArchetype === undefined) return true;
+    if (["get_pharmacy_service_status", "get_pharmacy_case_status", "get_pharmacy_product_facts"].includes(tool.name)) return businessArchetype === "pharmacy";
+    if (BOARD_GAME_CUSTOMER_TOOLS.has(tool.name)) return businessArchetype === "board_game_cafe";
+    if ([
+      "list_restaurant_order_locations",
+      "get_restaurant_availability",
+      "request_restaurant_reservation",
+      "get_restaurant_reservation_status",
+    ].includes(tool.name)) return restaurant;
+    // 9.66: reorder writes an order and reserves stock from a previous one. A restaurant takes
+    // demand as a request a human reviews, so the model must never be offered a second door to
+    // the write path — see reorderTool.execute for the direct-call refusal.
+    if (tool.name === "reorder" && restaurant) return false;
+    return true;
+  });
 }
 
 /** ทูลฝั่งแอดมิน: surface=staff + ผ่าน RBAC (ทูลที่ role ไม่มีสิทธิ์จะไม่ถูกเสนอให้ AI เลย) */

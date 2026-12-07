@@ -5,6 +5,133 @@
 Every channel flows into the same pipeline (channel-agnostic).
 Implemented: [`apps/web/lib/bms/pipeline.ts`](../../apps/web/lib/bms/pipeline.ts)
 
+Facebook uses shop commerce by default. `facebookAssistantMode.ts` selects the existing BMS presales
+runtime only when the server-configured BMS tenant AND Page match the verified inbound job. These
+identities are configured through `BMS_FACEBOOK_PRESALES_TENANT_ID` and
+`BMS_FACEBOOK_PRESALES_PAGE_ID`, never customer text or tenant labels. See
+[Messenger setup and ad starters](../integrations/facebook-messenger.md). Starter postbacks map only
+to informational customer messages and do not grant mutation authority. LINE's verified bot routing
+and Instagram shop commerce are unchanged.
+
+Customer-turn evidence (`10.53`) starts before early guards and follows both approved-tool paths.
+The final sanitized reply is linked to its exact incoming message by `logConversation`, not by
+nearest timestamp. Evidence travels server-side only; a pipeline exception produces one terminal
+fallback with the original collector, never a second business execution. Missing history/state
+provenance is PARTIAL, not reconstructed from current data. See [quality.md](quality.md).
+
+Before every general customer model loop, the server calls `get_store_info` through the
+approved, audited runtime and supplies a bounded allowlist of public profile fields as a
+tool-result message. This is not gated on recognizing a particular question: location,
+hours, website, contact and service questions can use natural wording and follow-ups.
+Current tool facts take precedence over stale assistant claims in history. Failed reads,
+unconfigured fields and oversized omitted fields are distinct; profile text is data, never
+system instructions. The stable system prompt contains policy only, not profile values.
+Prefetch alone does not reset the failed-turn counter: a response must use a verified
+profile fact, make a business clarification, or execute a successful model-selected tool.
+Known basic questions retain a tool-grounded fallback when no AI credentials are available.
+Board-game play interest bypasses retail discovery; a profile does not verify playable
+titles, seat availability or reservations. Freeform hours are not an open-now calculator.
+
+Board-game customers also receive three read-only tools: `get_board_game_rates`,
+`search_board_game_library`, and `get_board_game_availability`. They read only the acting tenant's
+published branches with tenant RLS and reuse public discovery's rate/occupancy authority. Missing
+shop-wide hours can be resolved from published branch hours; parking is answerable only when the
+saved shop description or published branch summary states it. Ambiguous branches require a choice.
+Chat bookings preview before customer consent. By default they await staff review; since `10.49`,
+an opt-in no-deposit branch can confirm a table after locked availability checks. Customer-owned
+CHAT bookings can be cancelled or rescheduled through `manage_board_game_booking` with fresh
+server-summary consent. Refund, discount, extra-time and staff-help requests use the same confirmation
+flow to create a durable Inbox note and staff mention; only staff apply monetary/time changes.
+The pipeline persists one pending action, invalidates it on intervening messages, and replaces
+model prose with the verified status/receipt even after provider failure. Offers, passes, queues,
+party-capacity guarantees, damage charges and identity-document information are not exposed.
+Game rules require staff until an approved rules source is available. The live eval corpus is
+`scripts/ai-eval/board-game-customer-corpus.mjs`; contract tests cover scope, opt-out and redaction.
+The corpus covers the user's 20 FAQ topics plus four staff-handled topics, including multi-turn
+library discovery. Board-game discovery bypasses the general retail shortcuts so "other games"
+and party-game questions reach the model with their context. Generic play-time discount questions
+are not automatically coupon requests. A reply guard rejects known unsupported booking, extension,
+refund and staff-notification completion claims. Player ranges and beginner difficulty are enforced
+in the library query rather than left to model selection.
+
+Deterministic customer confirmations use contextual numbered choices across order quotes,
+restaurant requests and board-game booking/action summaries. The server stores the exact rendered
+prompt hash, bounded options and expiry in conversation state. A bare `1` or `2` is interpreted only
+when that exact menu is still the latest actual outgoing message (not the merged provider history).
+A number against a stale/expired menu returns a fixed retry reply and clears the pending consent;
+out-of-range numbers repeat the current menu. Numbered choice happens before generic short-quantity
+normalization. The menu is navigation only: order, booking and cancellation writes still require
+their existing fingerprint, ownership, permission and transaction checks. A matched confirmation
+bypasses short-reply rewriting and preserves the exact basket in both Thai and English.
+Typed confirmations use the same freshness check as numeric replies. Thai digits, optional
+number punctuation and polite suffixes are accepted; an invalid multi-digit code repeats the menu
+rather than becoming a quantity. Before dispatch, the backend conditionally claims the exact saved
+menu snapshot and marks it consumed; a failed or already-used claim cannot execute an action.
+This is not a replacement for business-transaction idempotency or channel delivery deduplication.
+Order summaries retain the validated item draft (including packs and modifiers) and the allowed
+fulfillment/coupon arguments, so confirmation does not reconstruct them from chat history.
+`present_customer_choices` registers ordinary product/variant/branch/fulfillment/payment/yes-no
+questions. Its options are answers only, never a grant of order, booking or clinical authority;
+the model must read the relevant catalog/configuration first. Free numeric fields such as quantities,
+age, dates and times remain free input. No native channel Quick Reply buttons are added.
+
+Pharmacy consent, final summary, supported fixed-answer questions and approved checkout use the
+same bounded menu contract. Intake choices are additionally bound to the current assessment,
+stage and question key, checked again before accepting an answer. Pharmacist approval and
+single-use dispensing checks remain in the existing services. The Intake Lab carries its display
+menu in its existing JSON session and does not grant clinical approval. Lab menus also bind the
+stage/question, page long variant lists, preserve requested quantity, and resolve numeric size
+names as exact values. Expired/malformed menus cannot fall back to legacy numeric product selection.
+An approved checkout accepts an exact affirmative only against its current assessment menu;
+negative text such as `ยังไม่ยืนยันสั่งซื้อ` is not purchase consent.
+
+Coverage and boundaries:
+
+| Flow | Numbered answer behavior | Remaining authority |
+| --- | --- | --- |
+| Retail/order quote | Confirm/edit in Thai and English, including when short-reply interpretation is disabled | Exact basket fingerprint and fresh product/stock checks |
+| Restaurant request | Confirm/edit; branch and fulfillment prompts can register ordinary answer menus | Existing request service and staff acceptance |
+| Board-game booking | Select booking, cancel/reschedule/keep, then a separate final confirmation | Ownership, availability and original transaction checks |
+| Refund/discount/extra time | Confirm submission of a staff request | Staff still approve and execute |
+| General AI questions | `present_customer_choices` registers bounded product/variant/branch/payment/yes-no answers | Relevant read tools first; selected text cannot approve an order |
+| Ambiguous product basket | One numbered product selection per line, followed by one complete basket summary | Recheck all selected SKUs/packs; never a partial basket |
+| Catalog/stock recovery | Product and variant menus, paged variants, restock opt-in and insufficient-stock decisions | Exact server-owned SKU/size; approved tools re-read availability; restock requests await staff |
+| Pharmacy | Consent/summary/fixed answers and approved checkout; Lab uses its existing JSON session | Case/stage/question matching and licensed pharmacist approval |
+
+Regression tests in `contextual-conversation-pipeline-contract.test.mts` execute the actual pipeline
+with fake storage/tool dependencies and no provider/network. They cover both languages and short-reply
+settings, stale/expired/invalid menus (including typed confirmation), consecutive staff messages,
+persistence failure, one-use snapshot claims, exact quoted drafts, quantity-question interruption,
+pharmacy checkout refusal and Lab context/pagination. These tests use fake storage: they do not
+certify PostgreSQL concurrency, live-model tool choice or channel delivery; those need DB tests
+and the existing live eval in a disposable sandbox. Numeric replies are text input, not native
+LINE/Facebook Quick Reply buttons.
+
+Stock recovery now uses `customerStockChoices.ts` rather than parsing prose. Catalog choices
+carry exact SKUs, variant menus carry exact sizes (including numeric names), and long variant
+lists page within nine reply codes. Selecting an available variant may ask for a free numeric
+quantity, bound to that exact latest question and the same 15-minute expiry; changing topic or
+answering another menu clears the pending quantity. This is not a menu
+code and produces a new order summary, never purchase consent. An insufficient-stock choice
+may revise one base-unit line while retaining every other basket line. Pack quantities are never
+derived from base-unit availability. Pharmacy-approved checkout shortages allow catalog reads,
+not automatic modification of the pharmacist's approved draft. Stock and booking menus are
+withheld when their state cannot be saved. Free-form product searches, quantities, dates,
+contact details and clinical narratives intentionally remain free input.
+
+For a loaded board-game tenant, `boardGameCustomerGuard.ts` checks the original message before
+checkout detail capture or any model/tool execution. Narrow deterministic patterns cover urgent
+swallowed-piece/choking reports, private identities, explicit overrides, unsupported administrative changes
+and incidents. Emergency guidance wins over other intents. Refusals include a safe next step and
+do not echo private input. These are not exhaustive natural-language classifiers: the stable model
+policy and backend tool permissions still apply. Ordinary saved-policy questions are not blocked.
+The guard itself does not notify staff. The pipeline enables operational requests to reach the
+approved action tool while preserving emergency/privacy boundaries. Only a committed Inbox action
+may claim that a request entered the staff queue. Guard evaluation and limitations are documented
+in `scripts/ai-eval/README.md`.
+The Thailand emergency number is based on [NIEMS guidance](https://www.niems.go.th/1/News/Detail/2981?group=2);
+copy identifies Thailand explicitly and gives no diagnosis or treatment instructions.
+
 `business_archetype` selects a structured commerce policy in addition to prompt examples. The
 customer runtime uses it to shape discovery, basket/cross-sell, repeat-purchase/restock, and
 fulfillment guidance. The deterministic out-of-stock fallback also offers restock opt-in for
@@ -22,11 +149,68 @@ over a shared tool catalog ([`lib/bms/tools/catalog.ts`](../../apps/web/lib/bms/
   and creates a staff-reviewed queue item; it never sends proactively from the AI turn. This is a
   revenue-recovery path: out-of-stock demand becomes a queue the shop can convert later when stock
   returns. No sensitive (A3) tool is ever exposed here.
+  The same surface has a server-selected `bms_presales` mode used only by the verified BMS LINE OA.
+  It bypasses shop profile/catalog/order routing after the emergency guards. Bounded own-conversation
+  history (eight messages, server-resolved tenant/channel/customer) supports semantic topic selection
+  through the shared AI runtime, followed by approved public-answer composition and live-plan reads.
+  Public capacity advice (`presalesAdvisor.ts`) compares explicit user-stated totals against a fresh
+  `list_bms_public_plans` result, chooses the lowest-priced qualifying plan and explains smaller-plan
+  shortfalls. Device count alone is not complete suitability: users, branches, products, monthly AI
+  points, requested paid features and budget stay separate. Thai/English numeric follow-ups reuse
+  user statements only; assistant history never supplies capacity or prices. Ranges/per-branch totals
+  need clarification, and unsupported wording remains a question rather than a guessed quantity.
+  Budget-only requests (including “งบเดือนละ 2500”) show an entry paid option within budget,
+  with a free alternative when available; they do not claim that spending the budget proves fit.
+  The reply lists all verified capacities and paid features. With explicit workload requirements,
+  capacity remains binding and an over-budget fit is disclosed rather than silently recommending
+  an insufficient cheaper plan. Prices are always from the current tool result.
+  Public answers also distinguish customers from billable AI requests, monthly shop subscription
+  from per-device add-ons, image receipt from visual product identification, and reports from
+  automatic outbound alerts. Hardware compatibility requires model/connection verification;
+  remote web reporting does not promise every report in the native app. Additional branch counts
+  require confirmed totals instead of replacing the existing branch count silently.
+  `bms-presales-sales60.mts` adds 60 customer-worded acceptance questions to the original 250-question
+  corpus. The assistant contract exercises actual fallback composition plus seven follow-up cases,
+  checking required topic content and forbidden commitments. These deterministic and stubbed-provider
+  tests do not prove live-model accuracy or delivery through a real LINE account.
+  Unknown answers, failed pricing and human-support needs include the verified BMS LINE contact.
+  A question asking for LINE ID is read-only and, inside LINE, explains that the prospect is already
+  in the BMS OA. A strong current-message request for Sales to contact the prospect bypasses the
+  model and commits an Inbox work item first: `sales-callback`/`hot-lead` tags, Sales-first assignment,
+  internal mention and an audit row. Only then does the assistant acknowledge the top-priority queue
+  and ask for company/business/topic/scale plus an optional phone and convenient time; it never asks
+  a LINE user to send their LINE ID again. Write failure says that no queue item was created. Repeat
+  requests within 15 minutes of the last non-repeated request retain their eligible assignee and
+  priority without notification spam. The assignee and tenant Administrators receive durable
+  mentions, including when Administrators are unavailable; realtime notification is best-effort.
+  Closing the conversation clears callback priority. Negated/hypothetical/quoted/status questions
+  do not create work. No response SLA, discount or
+  custom capacity is invented. Mobile stock knowledge is explicitly limited
+  to server-connected workflows and does not promise offline counting or app-store distribution.
+  Greetings and provider-unavailable turns have an audited deterministic fallback. A separate LINE OA cannot select this mode through
+  its tenant id, incoming text, event body, or channel-settings `extra`, and presales can never
+  execute a commerce tool. Verified OA identity is bound to the current token; legacy/unbound
+  caches require one provider check before text processing. Known OAs refresh display metadata
+  after replies, best-effort. See [LINE routing/retry behavior](../integrations/line.md).
+  This is a tool/data/routing boundary, not a new billing pool: provider credentials and usage
+  resolve for the server-selected OA tenant through the existing runtime. Other tenants are not
+  charged, but staff/customer assistants in that same tenant still share its existing AI allowance.
 - **Staff surface** — `bmsAssistant` mutation ([`graphql/bmsAssistant.ts`](../../apps/web/graphql/bmsAssistant.ts),
   UI `/admin/assistant`). The active provider gets `staffTools(perms)` filtered by the admin's RBAC. Read + A2
   writes execute (with audit); **A3 sensitive tools are propose-only** — they return a proposal that
   a human confirms in the UI, which then fires the existing permission-gated mutation
   (`bmsRefundPayment`, `bmsAdjustStock`, …). AI never executes an A3 action itself.
+  POS reconciliation questions use the read-only `analyze_pos_shift` tool, gated by
+  `pos.shift.report.all`, so staff can ask for a shift, latest matching shift, POS order id, or
+  receipt number and get verified drawer math plus bounded source ledgers instead of screenshot
+  interpretation. Supplying a counted-cash figure compares it to expected cash only; it does not
+  write the shift close count.
+- **Global work-assistant surface** — additive `bmsWorkAssistant(input)` uses the same staff runtime,
+  tools, quota, audit, and proposal boundary. It additionally accepts bounded `currentPath`/`pageId`
+  retrieval hints and returns structured knowledge citations plus accessible deep links. The global
+  Drawer is mounted in `AdminLayoutClient`; `/admin/assistant` remains the full-page view. POS-only
+  accounts keep their separate device+PIN boundary and receive deterministic POS guide search rather
+  than being admitted to the admin GraphQL surface.
 
 ```
 Customer
@@ -34,6 +218,12 @@ Customer
     ▼
 Receive Message        ← per-tenant webhook (LINE / TikTok / Facebook / Instagram / Web / Shopee / Lazada)
     │
+    ▼
+Verified BMS LINE OA?  ← provider-synced LINE Basic ID; no message/body-controlled switch
+    │
+    ├─ yes ────────────▶ bounded own history → public-topic AI routing (deterministic fallback)
+    │                     → `search_bms_presales` / `list_bms_public_plans`
+    │                     → approved server-composed reply + audit/evidence; no shop/order tools
     ▼
 Deterministic intent?  ← coupon wallet / own-order status / payment / reorder / confirmed order slots
     │                     Server selects an approved catalog tool, then runtime applies the same
@@ -104,12 +294,15 @@ single-field clarification resets the turn budget, so legitimate browsing/slot f
 mistaken for a stalled conversation.
 
 For pharmacy baskets with several catalog matches, the deterministic route stores a bounded mapping
-of line-scoped codes (`A1`, `A2`, `B1`, …) to verified SKUs in conversation state. Bare repeated
-numbers such as `1 2 3 4` are rejected because they cannot identify one candidate per basket line.
-After valid codes are supplied, every selected SKU/size and configured selling unit is rechecked,
+of line-scoped codes (`A1`, `A2`, `B1`, …) to verified SKUs in conversation state. The customer sees
+one ambiguous basket line at a time and replies `1` or `2`; each reply resolves to that line's
+internal code and retains every other line and quantity. Legacy explicit `A1 B2` replies still work.
+Unbound sequences such as `1 2 3 4` remain ambiguous and are rejected.
+After all lines are selected, every selected SKU/size and configured selling unit is rechecked,
 then `create_order` runs only its read-only quote phase. A confirmation word attached to the choice
 turn does not create an order: the customer must first see and affirm the newly composed whole-basket
-summary, whose fingerprint includes the server-resolved `packCode`.
+summary, whose fingerprint includes the server-resolved `packCode`. That final summary accepts
+`1. Confirm` or `2. Edit` through the same contextual-choice contract used by non-pharmacy orders.
 
 Every customer reply — AI, deterministic-route, or rule-based fallback — leaves the pipeline through
 one sanitizer (`customerSafe()`): full UUIDs are shortened to their first eight characters, and the
@@ -280,6 +473,16 @@ Per-channel webhook/verification/reply details now live in [../integrations/](..
 Every channel except `test` calls `logConversation()`, so incoming messages + the AI's reply are
 automatically recorded in the Omnichannel Inbox.
 
+Customer AI replies are plain text across the supported outbound channels. The customer prompt
+asks for short paragraphs and readable numbered steps, while `formatGeneratedCustomerReply()`
+removes stray Markdown decoration from model prose before the reply is saved and delivered. It
+does not rewrite server-composed order summaries, approved pharmacy wording, or the Inbox staff
+`body + one attachment` payload. LINE and Messenger can send an image as a separate message part
+when a staff reply includes one; AI customer replies here remain text-only. LINE media-only turns
+and Meta messages with attachments go to staff review without image analysis by the text pipeline.
+TikTok inbound remains staff-only until an outbound send API is implemented; a saved Inbox reply
+is not customer delivery.
+
 For LINE OA, webhook handling also best-effort syncs the user's LINE display profile after the
 Inbox write/reply path. This profile cache is UI metadata only; it is not available to the AI as an
 authoritative customer fact unless a backend tool explicitly returns it.
@@ -341,7 +544,12 @@ $0.072 output per million tokens as checked 2026-07-30) and can be overridden wi
   metered provider cost. If only some attempts return usage, known cost is retained while the missing attempts
   remain explicitly unpriced. When no attempt returns usage, `actual_cost_usd` is NULL rather than a misleading
   zero; summaries expose `unpricedProviderCalls` so known cost is never presented
-  as complete silently. Shared-key deduction and monthly adjustment balances are serialized on the monthly row,
+  as complete silently. `getAiUsage()` also returns `inputTokens`/`outputTokens` for the month, which
+  `/admin/billing` shows as its own card — a shop cannot answer "how much did we use" from the credit
+  counter, because a credit is one request regardless of size. A finalization that fails leaves the
+  row with no tokens and no cost and raises `ai.usage_finalize_failed`; a provider attempt whose
+  bookkeeping write does not land raises `ai.provider_attempt_unrecorded`, which is the only signal
+  that stops the stale sweep from refunding a call that really was paid for. Shared-key deduction and monthly adjustment balances are serialized on the monthly row,
   so concurrent requests cannot blow past the quota or calculate two adjustments from the same balance.
   Tenant DeepSeek BYOK key tests are inference calls and are therefore recorded as zero-credit `ai_key_test`
   events. Platform-wide health probes remain operational overhead outside tenant billing; tenant cost totals do
@@ -386,7 +594,9 @@ $0.072 output per million tokens as checked 2026-07-30) and can be overridden wi
 
 A separate AI workflow that maintains the system itself (daily GitHub Actions run).
 Implemented: [`.github/workflows/daily-log-triage.yml`](../../.github/workflows/daily-log-triage.yml) +
-[`scripts/bms-log-triage/`](../../scripts/bms-log-triage/)
+[`scripts/bms-log-triage/`](../../scripts/bms-log-triage/). It collects `level=error` rows;
+an expected client rejection recorded as `warn` is not a server incident. See the
+[log triage runbook](../architecture/logging-and-triage.md).
 
 ```
 Cron (daily)
@@ -409,9 +619,11 @@ confirms before anything reaches production.
 
 ## Testing the pipeline
 
-- **Playground** (`/api/bms/chat`, channel=`test`) — requires a signed admin session, derives the
-  tenant from that session/drill-down context, and returns the full trace (intent/tool/reply)
-  without logging to inbox.
+- **Playground** (`/api/bms/chat`) — requires a current admin session and `ai_quality.view`, derives
+  the tenant from that session/drill-down context, and returns the full trace (intent/tool/reply).
+  Channel `test` does not log to Inbox; a non-test channel with a customer ref follows the normal
+  conversation persistence path and may create business records when the customer flow confirms them.
+  Invalid or oversized requests are rejected before AI work or conversation writes.
 - **AI eval suites** ([`scripts/ai-eval/`](../../scripts/ai-eval/)) — the deterministic runtime
   contract suite forces provider/tool validation, authorization, proposal, timeout, bounded-loop,
   audit-redaction, and post-write-outage paths without network or DB access. The live-model suite
@@ -432,8 +644,9 @@ confirms before anything reaches production.
 - **Fake Data Seeder** (`/admin/dev/fake`) — bulk-generates products/customers/orders/conversations/
   purchase orders to populate Dashboard/Reports/Inbox/Payment/Shipping/Purchase (marker `FAKE-`,
   cleanable; off in production by default, enabled on demo machines via `BMS_ALLOW_FAKE_SEED=1`).
-  Seeds into **the logged-in user's own tenant** — a platform admin must drill down into a shop
-  (`bmsEnterTenant`) first to see that shop's pipeline/data.
+  Every seeder route requires a current database-verified platform-admin session. It seeds into
+  the selected tenant context; a platform admin drills down into a shop (`bmsEnterTenant`) before
+  working with that shop's pipeline/data.
 
 Every tool in the pipeline runs through a service scoped by `getTenantId(ctx)` — webhook context
 comes from `{tenantId}` in the URL; admin context comes from the session (or whichever shop a

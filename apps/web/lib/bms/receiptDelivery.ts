@@ -18,8 +18,17 @@
 // =============================================================
 
 import { query } from "@/lib/db";
+import QRCode from "qrcode";
+import { taxRequestUrl } from "./taxRequestToken";
 import { sendEmail } from "@/lib/mailer";
 import { deliverToChannel } from "./inbox";
+import {
+  isReceiptLanguageMode,
+  receiptDocumentTitle,
+  receiptLabel,
+  receiptLocale,
+  type ReceiptLanguageMode,
+} from "@/lib/pos/receiptI18n";
 
 export type ReceiptDeliveryChannel = "email" | "line";
 
@@ -31,10 +40,12 @@ export type ReceiptDeliveryResult =
 
 type ReceiptData = {
   orderId: string;
+  taxRequestUrl: string | null;
   docNo: string | null;
   soldAt: string;
   total: number;
   storeName: string | null;
+  storeContactEmail: string | null;
   taxId: string | null;
   vat: { rate: number; taxable: number; exempt: number; vat: number; rounding: number } | null;
   lines: Array<{ name: string; size: string | null; qty: number; amount: number }>;
@@ -42,13 +53,20 @@ type ReceiptData = {
   customerEmail: string | null;
   customerLineId: string | null;
   customerName: string | null;
+  languageMode: ReceiptLanguageMode;
 };
 
 async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptData | null> {
   const head = await query<any>(
     `SELECT o.id, o.total_amount, o.shipping_fee, o.discount_amount, o.created_at,
+            o.status, o.voided_at,
+            EXISTS(SELECT 1 FROM bms_pos_returns pr WHERE pr.tenant_id=o.tenant_id AND pr.order_id=o.id AND pr.is_void=FALSE) AS has_return,
+            COALESCE((SELECT SUM(extra.qty * extra.unit_amount)
+                        FROM bms_order_extra_lines extra
+                       WHERE extra.tenant_id = o.tenant_id AND extra.order_id = o.id), 0) AS extra_total,
             d.doc_no, d.vat_rate, d.taxable_amount, d.exempt_amount, d.vat_amount, d.rounding_amount,
-            sp.store_name, sp.tax_id,
+            COALESCE(t.name, sp.store_name) AS store_name, sp.tax_id, sp.receipt_language_mode,
+            sp.contact_email AS store_contact_email,
             c.email AS customer_email, c.name AS customer_name,
             -- LINE id อยู่ที่ bms_customer_identities ไม่ใช่คอลัมน์บน bms_customers
             -- (7.74 แยก identity ต่อช่องทางออกมา — ลูกค้าคนเดียวมีได้หลายช่องทาง)
@@ -63,6 +81,7 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
          ON d.tenant_id = o.tenant_id AND d.order_id = o.id
         AND d.doc_type = 'ABBREVIATED' AND d.cancelled_at IS NULL
        LEFT JOIN bms_store_profile sp ON sp.tenant_id = o.tenant_id
+       LEFT JOIN bms_tenants t ON t.id = o.tenant_id
        LEFT JOIN bms_customers c ON c.tenant_id = o.tenant_id AND c.id = o.customer_id
       WHERE o.tenant_id = $1 AND o.id = $2`,
     [tenantId, orderId]
@@ -71,17 +90,33 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
   if (!r) return null;
 
   const items = await query<any>(
-    `SELECT product_name, size, qty, unit_price, pack_qty, pack_unit_price
+    `SELECT product_name, size, qty, unit_price, receipt_unit_price, pack_qty, pack_unit_price
        FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
     [tenantId, orderId]
   );
+  const openItems = await query<any>(
+    `SELECT label,qty,line_amount FROM bms_order_open_items
+      WHERE tenant_id=$1 AND order_id=$2 ORDER BY id`, [tenantId, orderId]
+  );
+
+  const receiptGross = items.rows.reduce((sum: number, item: any) =>
+    sum + Number(item.receipt_unit_price) * Number(item.pack_qty ?? item.qty), 0);
+  const productTotalBeforeOrderDiscount = Number(r.total_amount)
+    + Number(r.discount_amount ?? 0)
+    - Number(r.extra_total ?? 0)
+    - openItems.rows.reduce((sum: number, item: any) => sum + Number(item.line_amount), 0);
+  const pricingDiscount = Math.round(
+    Math.max(0, receiptGross - productTotalBeforeOrderDiscount) * 100
+  ) / 100;
 
   return {
     orderId: r.id,
+    taxRequestUrl: r.doc_no && r.status === "COMPLETED" && !r.voided_at && !r.has_return ? taxRequestUrl(tenantId, orderId) : null,
     docNo: r.doc_no ?? null,
     soldAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
     total: Number(r.total_amount) + Number(r.shipping_fee ?? 0),
     storeName: r.store_name ?? null,
+    storeContactEmail: r.store_contact_email ?? null,
     taxId: r.tax_id ?? null,
     // ตัวเลขภาษีมาจากเอกสารที่ออกไปแล้วเท่านั้น — ไม่มีเอกสาร = ไม่พิมพ์บล็อก VAT
     vat: r.doc_no
@@ -93,73 +128,83 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
           rounding: Number(r.rounding_amount ?? 0),
         }
       : null,
-    discountTotal: Number(r.discount_amount ?? 0),
-    lines: items.rows.map((i: any) => ({
+    discountTotal: Math.round((Number(r.discount_amount ?? 0) + pricingDiscount) * 100) / 100,
+    lines: [...items.rows.map((i: any) => ({
       name: i.product_name,
       size: i.size && i.size !== "-" ? i.size : null,
       qty: Number(i.pack_qty ?? i.qty),
-      amount: i.pack_unit_price != null && i.pack_qty != null
-        ? Number(i.pack_unit_price) * Number(i.pack_qty)
-        : Number(i.unit_price) * Number(i.qty),
-    })),
+      amount: Number(i.receipt_unit_price) * Number(i.pack_qty ?? i.qty),
+    })), ...openItems.rows.map((i: any) => ({
+      name: i.label, size: null, qty: Number(i.qty), amount: Number(i.line_amount),
+    }))],
     customerEmail: r.customer_email ?? null,
     customerLineId: r.customer_line_id ?? null,
     customerName: r.customer_name ?? null,
+    languageMode: isReceiptLanguageMode(r.receipt_language_mode) ? r.receipt_language_mode : "th",
   };
 }
 
-const money = (n: number) => n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (n: number, mode: ReceiptLanguageMode) => n.toLocaleString(receiptLocale(mode), {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
 /** ข้อความล้วน — ใช้กับ LINE และเป็น text ทางเลือกของอีเมล */
 function receiptText(data: ReceiptData): string {
   const lines: string[] = [];
+  const label = (thai: string, english: string) => receiptLabel(data.languageMode, thai, english);
   if (data.storeName) lines.push(data.storeName);
-  if (data.taxId) lines.push(`เลขประจำตัวผู้เสียภาษี ${data.taxId}`);
-  lines.push(data.docNo ? `ใบกำกับภาษีอย่างย่อ ${data.docNo}` : `ใบเสร็จ ${data.orderId.slice(0, 8)}`);
-  lines.push(new Date(data.soldAt).toLocaleString("th-TH"));
+  if (data.taxId) lines.push(`${label("เลขประจำตัวผู้เสียภาษี", "Tax ID")} ${data.taxId}`);
+  lines.push(data.docNo
+    ? `${receiptDocumentTitle(data.languageMode, "sale", true)} ${data.docNo}`
+    : `${receiptDocumentTitle(data.languageMode, "sale")} ${data.orderId.slice(0, 8)}`);
+  lines.push(new Date(data.soldAt).toLocaleString(receiptLocale(data.languageMode)));
   lines.push("");
   for (const line of data.lines) {
-    lines.push(`${line.qty}× ${line.name}${line.size ? ` (${line.size})` : ""}  ฿${money(line.amount)}`);
+    lines.push(`${line.qty}x ${line.name}${line.size ? ` (${line.size})` : ""}  ฿${money(line.amount, data.languageMode)}`);
   }
-  if (data.discountTotal > 0) lines.push(`ส่วนลด −฿${money(data.discountTotal)}`);
+  if (data.discountTotal > 0) lines.push(`${label("ส่วนลด", "Discount")} -฿${money(data.discountTotal, data.languageMode)}`);
   lines.push("");
-  lines.push(`รวม ฿${money(data.total)}`);
+  lines.push(`${label("รวม", "Total")} ฿${money(data.total, data.languageMode)}`);
   if (data.vat) {
-    lines.push(`  มูลค่าสินค้าที่เสีย VAT ฿${money(data.vat.taxable - data.vat.vat)}`);
-    if (data.vat.exempt > 0) lines.push(`  สินค้ายกเว้น VAT ฿${money(data.vat.exempt)}`);
-    lines.push(`  VAT ${data.vat.rate}% ฿${money(data.vat.vat)}`);
-    if (data.vat.rounding !== 0) lines.push(`  ปัดเศษเงินสด ฿${money(data.vat.rounding)}`);
+    lines.push(`  ${label("มูลค่าสินค้าที่เสีย VAT", "Net before VAT")} ฿${money(data.vat.taxable - data.vat.vat, data.languageMode)}`);
+    if (data.vat.exempt > 0) lines.push(`  ${label("สินค้ายกเว้น VAT", "VAT-exempt goods")} ฿${money(data.vat.exempt, data.languageMode)}`);
+    lines.push(`  VAT ${data.vat.rate}% ฿${money(data.vat.vat, data.languageMode)}`);
+    if (data.vat.rounding !== 0) lines.push(`  ${label("ปัดเศษเงินสด", "Cash rounding")} ฿${money(data.vat.rounding, data.languageMode)}`);
   }
+  if (data.taxRequestUrl) lines.push("", label("ขอใบกำกับภาษีเต็มรูป", "Request full tax invoice"), data.taxRequestUrl);
   return lines.join("\n");
 }
 
 function receiptHtml(data: ReceiptData): string {
+  const label = (thai: string, english: string) => receiptLabel(data.languageMode, thai, english);
   const rows = data.lines
-    .map((l) => `<tr><td>${l.qty}× ${escapeHtml(l.name)}${l.size ? ` <small>(${escapeHtml(l.size)})</small>` : ""}</td>`
-      + `<td align="right">฿${money(l.amount)}</td></tr>`)
+    .map((l) => `<tr><td>${l.qty}x ${escapeHtml(l.name)}${l.size ? ` <small>(${escapeHtml(l.size)})</small>` : ""}</td>`
+      + `<td align="right">฿${money(l.amount, data.languageMode)}</td></tr>`)
     .join("");
   const vatBlock = data.vat
     ? `<tr><td colspan="2"><hr></td></tr>`
-      + `<tr><td>มูลค่าสินค้าที่เสีย VAT</td><td align="right">฿${money(data.vat.taxable - data.vat.vat)}</td></tr>`
-      + (data.vat.exempt > 0 ? `<tr><td>สินค้ายกเว้น VAT</td><td align="right">฿${money(data.vat.exempt)}</td></tr>` : "")
-      + `<tr><td>VAT ${data.vat.rate}%</td><td align="right">฿${money(data.vat.vat)}</td></tr>`
-      + (data.vat.rounding !== 0 ? `<tr><td>ปัดเศษเงินสด</td><td align="right">฿${money(data.vat.rounding)}</td></tr>` : "")
+      + `<tr><td>${label("มูลค่าสินค้าที่เสีย VAT", "Net before VAT")}</td><td align="right">฿${money(data.vat.taxable - data.vat.vat, data.languageMode)}</td></tr>`
+      + (data.vat.exempt > 0 ? `<tr><td>${label("สินค้ายกเว้น VAT", "VAT-exempt goods")}</td><td align="right">฿${money(data.vat.exempt, data.languageMode)}</td></tr>` : "")
+      + `<tr><td>VAT ${data.vat.rate}%</td><td align="right">฿${money(data.vat.vat, data.languageMode)}</td></tr>`
+      + (data.vat.rounding !== 0 ? `<tr><td>${label("ปัดเศษเงินสด", "Cash rounding")}</td><td align="right">฿${money(data.vat.rounding, data.languageMode)}</td></tr>` : "")
     : "";
 
   return `<div style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:420px">
     ${data.storeName ? `<h2 style="margin:0 0 4px">${escapeHtml(data.storeName)}</h2>` : ""}
-    ${data.taxId ? `<div style="font-size:12px;color:#666">เลขประจำตัวผู้เสียภาษี ${escapeHtml(data.taxId)}</div>` : ""}
+    ${data.taxId ? `<div style="font-size:12px;color:#666">${label("เลขประจำตัวผู้เสียภาษี", "Tax ID")} ${escapeHtml(data.taxId)}</div>` : ""}
     <div style="font-size:13px;margin:8px 0">
-      ${data.docNo ? `ใบกำกับภาษีอย่างย่อ <strong>${escapeHtml(data.docNo)}</strong>` : `ใบเสร็จ ${data.orderId.slice(0, 8)}`}<br>
-      ${new Date(data.soldAt).toLocaleString("th-TH")}
+      ${data.docNo ? `${receiptDocumentTitle(data.languageMode, "sale", true)} <strong>${escapeHtml(data.docNo)}</strong>` : `${receiptDocumentTitle(data.languageMode, "sale")} ${data.orderId.slice(0, 8)}`}<br>
+      ${new Date(data.soldAt).toLocaleString(receiptLocale(data.languageMode))}
     </div>
     <table style="width:100%;font-size:13px;border-collapse:collapse">
       ${rows}
-      ${data.discountTotal > 0 ? `<tr><td>ส่วนลด</td><td align="right">−฿${money(data.discountTotal)}</td></tr>` : ""}
+      ${data.discountTotal > 0 ? `<tr><td>${label("ส่วนลด", "Discount")}</td><td align="right">-฿${money(data.discountTotal, data.languageMode)}</td></tr>` : ""}
       <tr><td colspan="2"><hr></td></tr>
-      <tr><td><strong>รวม</strong></td><td align="right"><strong>฿${money(data.total)}</strong></td></tr>
+      <tr><td><strong>${label("รวม", "Total")}</strong></td><td align="right"><strong>฿${money(data.total, data.languageMode)}</strong></td></tr>
       ${vatBlock}
     </table>
+    ${data.taxRequestUrl ? `<p><a href="${escapeHtml(data.taxRequestUrl)}">${label("ขอใบกำกับภาษีเต็มรูป (หรือสแกน QR ในไฟล์แนบ)", "Request full tax invoice (or scan the attached QR)")}</a></p>` : ""}
   </div>`;
 }
 
@@ -198,10 +243,14 @@ export async function sendReceipt(input: {
         {
           to,
           subject: data.docNo
-            ? `ใบเสร็จ ${data.docNo}${data.storeName ? ` — ${data.storeName}` : ""}`
-            : `ใบเสร็จการซื้อ${data.storeName ? ` — ${data.storeName}` : ""}`,
+            ? `${receiptLabel(data.languageMode, "ใบเสร็จ", "Receipt")} ${data.docNo}${data.storeName ? ` - ${data.storeName}` : ""}`
+            : `${receiptLabel(data.languageMode, "ใบเสร็จการซื้อ", "Purchase receipt")}${data.storeName ? ` - ${data.storeName}` : ""}`,
           html: receiptHtml(data),
           text: receiptText(data),
+          attachments: data.taxRequestUrl ? [{ filename: "tax-invoice-request-qr.png", mimeType: "image/png",
+            content: await QRCode.toBuffer(data.taxRequestUrl, { errorCorrectionLevel: "M", margin: 4, width: 400 }) }] : undefined,
+          // ลูกค้ากดตอบใบเสร็จแล้วต้องถึงร้าน ไม่ใช่ถึงอีเมลส่งของแพลตฟอร์ม
+          replyTo: data.storeContactEmail,
         },
         { tenantId: input.tenantId, category: "order" }
       );

@@ -9,7 +9,7 @@
 // is a copy of the existing tree into a bucket, not a data migration.
 // -------------------------------------------------------------
 import crypto from "crypto";
-import type { Readable } from "stream";
+import { Readable } from "stream";
 import { query } from "@/lib/db";
 import { getStorageDriver, toStorageKey } from "@/lib/storageDrivers";
 import type { ByteRange, StoredStat } from "@/lib/storageDrivers";
@@ -33,6 +33,9 @@ export type StoredFileRow = {
   updated_at: string;
 };
 
+/** Bytes already written to the storage driver but not yet registered in `files`. */
+export type PendingStoredFile = Omit<StoredFileRow, "id" | "created_at" | "updated_at">;
+
 /** คีย์โฟลเดอร์ย่อยตามวันที่: YYYY/MM/DD */
 export function dateKeyPrefix(): string {
   const now = new Date();
@@ -49,9 +52,26 @@ export function makeSafeName(name: string) {
 }
 
 function buildKey(rawName: string): { key: string; storedName: string } {
-  const storedName = `${Date.now()}-${makeSafeName(rawName || "file.bin")}`;
+  const safeName = makeSafeName(rawName || "file.bin");
+  const extensionAt = safeName.lastIndexOf(".");
+  const hasExtension = extensionAt > 0;
+  const stem = hasExtension ? safeName.slice(0, extensionAt) : safeName;
+  const extension = hasExtension ? safeName.slice(extensionAt) : "";
+  // Keep the established `<timestamp>-<kind>-...` prefix used by the private-file
+  // authorization classifiers, while making every physical object key collision-proof.
+  const storedName = `${Date.now()}-${stem}-${crypto.randomUUID()}${extension}`;
   return { key: `${dateKeyPrefix()}/${storedName}`, storedName };
 }
+
+/**
+ * public  = /api/files/[id] เสิร์ฟให้ทุกคนโดยไม่ต้องล็อกอิน (รูปสินค้าหน้าร้าน,
+ *           ไฟล์ของฟีเจอร์ชุมชนเดิม)
+ * private = route นั้นต้องมี session (สลิปโอนเงิน, ไฟล์แนบ Inbox, รายงาน)
+ *
+ * ค่าปริยายของคอลัมน์ในฐาน (9.26) คือ private — โค้ดใหม่ที่ลืมระบุจะได้ของที่
+ * ปลอดภัยกว่า ไม่ใช่หลุดออกไป
+ */
+export type FileVisibility = "public" | "private";
 
 async function insertFileRow(params: {
   storedName: string;
@@ -60,10 +80,15 @@ async function insertFileRow(params: {
   size: number;
   checksum: string;
   key: string;
+  visibility: FileVisibility;
+  /** ร้านเจ้าของไฟล์ (9.27) — null = ไม่ผูกร้าน (ไฟล์ของฟีเจอร์ชุมชนเดิม) */
+  tenantId?: string | null;
+  /** ผู้ใช้อัปโหลด/เจ้าของ (10.109) — derive จาก session เท่านั้น */
+  ownerUserId?: string | null;
 }): Promise<StoredFileRow> {
   const { rows } = await query(
-    `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath)
-     VALUES ($1,$2,$3,$4,$5,$6)
+    `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath, visibility, tenant_id, owner_user_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
      RETURNING id, filename, original_name, mimetype, size, checksum, relpath, created_at, updated_at`,
     [
       params.storedName,
@@ -72,13 +97,22 @@ async function insertFileRow(params: {
       params.size,
       params.checksum,
       params.key,
+      params.visibility,
+      params.tenantId ?? null,
+      params.ownerUserId ?? null,
     ]
   );
   return rows[0] as StoredFileRow;
 }
 
 /** รับ Web File → เซฟผ่าน storage driver → คืนข้อมูล row ในตาราง files */
-export async function persistWebFile(file: File, renameTo?: string): Promise<StoredFileRow> {
+export async function persistWebFile(
+  file: File,
+  renameTo?: string,
+  visibility: FileVisibility = "private",
+  tenantId?: string | null,
+  ownerUserId?: string | null
+): Promise<StoredFileRow> {
   const buf = Buffer.from(await file.arrayBuffer());
   const checksum = crypto.createHash("sha256").update(buf).digest("hex");
   const { key, storedName } = buildKey(renameTo || file.name || "file.bin");
@@ -92,7 +126,47 @@ export async function persistWebFile(file: File, renameTo?: string): Promise<Sto
     size: buf.length,
     checksum,
     key,
+    visibility,
+    tenantId,
+    ownerUserId,
   });
+}
+
+export type GraphQLUploadInput = {
+  /** graphql-upload and graphql-upload-nextjs use different field names. */
+  filename?: string | null;
+  fileName?: string | null;
+  mimetype?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  encoding?: string | null;
+  createReadStream: () => NodeJS.ReadableStream;
+};
+
+export type PersistUploadOptions = {
+  visibility?: FileVisibility;
+  tenantId?: string | null;
+  ownerUserId?: string | null;
+  maxBytes?: number;
+  allowedMimeTypes?: readonly string[];
+};
+
+function uploadLimitError(maxBytes: number): Error {
+  const error = new Error(`File is too large (maximum ${Math.floor(maxBytes / 1024 / 1024)} MB)`);
+  error.name = "FileUploadLimitError";
+  return error;
+}
+
+function limitUploadStream(stream: NodeJS.ReadableStream, maxBytes: number): Readable {
+  return Readable.from((async function* () {
+    let total = 0;
+    for await (const chunk of stream as AsyncIterable<Buffer | Uint8Array | string>) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) throw uploadLimitError(maxBytes);
+      yield buf;
+    }
+  })());
 }
 
 /**
@@ -100,29 +174,77 @@ export async function persistWebFile(file: File, renameTo?: string): Promise<Sto
  * → เซฟผ่าน storage driver
  */
 export async function persistUploadStream(
-  upload: {
-    filename: string;
-    mimetype?: string | null;
-    encoding?: string | null;
-    createReadStream: () => NodeJS.ReadableStream;
-  },
-  renameTo?: string
+  upload: GraphQLUploadInput,
+  renameTo?: string,
+  options: PersistUploadOptions = {}
 ): Promise<StoredFileRow> {
-  const { key, storedName } = buildKey(renameTo || upload.filename || "file.bin");
+  const filename = String(upload.filename || upload.fileName || "file.bin");
+  const mimetype = String(upload.mimetype || upload.mimeType || "")
+    .split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+  const maxBytes = options.maxBytes ?? 25 * 1024 * 1024;
+  const declaredSize = Number(upload.fileSize ?? 0);
 
-  const { size, checksum } = await getStorageDriver().writeStream(
-    key,
-    upload.createReadStream()
+  if (declaredSize > maxBytes) throw uploadLimitError(maxBytes);
+  if (
+    options.allowedMimeTypes?.length &&
+    !options.allowedMimeTypes.includes(mimetype)
+  ) {
+    throw new Error("File type is not allowed");
+  }
+
+  const stored = await writeWebFileStream(
+    limitUploadStream(upload.createReadStream(), maxBytes),
+    filename,
+    mimetype || null,
+    renameTo
   );
 
-  return insertFileRow({
-    storedName,
-    originalName: upload.filename || null,
-    mimetype: upload.mimetype || null,
+  try {
+    return await insertFileRow({
+      storedName: stored.filename,
+      originalName: stored.original_name,
+      mimetype: stored.mimetype,
+      size: stored.size,
+      checksum: stored.checksum,
+      key: stored.relpath,
+      visibility: options.visibility ?? "private",
+      tenantId: options.tenantId,
+      ownerUserId: options.ownerUserId,
+    });
+  } catch (error) {
+    // A metadata failure must not strand bytes written before the INSERT.
+    try { await deleteStoredFile(stored.relpath); }
+    catch (cleanupError) { console.error("[storage] upload cleanup failed:", cleanupError); }
+    throw error;
+  }
+}
+
+/**
+ * Stream request bytes straight to the configured storage driver without
+ * creating a database row. Bulk-upload callers can then register the file and
+ * the owning domain row in one database transaction. If that transaction
+ * fails, the caller must delete `relpath`.
+ */
+export async function writeWebFileStream(
+  stream: NodeJS.ReadableStream,
+  filename: string,
+  mimetype?: string | null,
+  renameTo?: string
+): Promise<PendingStoredFile> {
+  const originalName = filename || "file.bin";
+  const { key, storedName } = buildKey(renameTo || originalName);
+  const { size, checksum } = await getStorageDriver().writeStream(key, stream);
+
+  return {
+    filename: storedName,
+    original_name: filename || null,
+    mimetype: mimetype || null,
     size,
     checksum,
-    key,
-  });
+    relpath: key,
+  };
 }
 
 /**
@@ -132,10 +254,17 @@ export async function persistUploadStream(
 export async function persistBuffer(
   buf: Buffer,
   filename: string,
-  mimetype: string | null
+  mimetype: string | null,
+  // ผู้ใช้จริงของฟังก์ชันนี้คือไฟล์รายงานที่ generate เอง ซึ่งมี route ดาวน์โหลด
+  // ที่ตรวจ tenant อยู่แล้ว — private เป็นค่าปริยายที่ถูกต้อง
+  visibility: FileVisibility = "private",
+  tenantId?: string | null,
+  // Stored/key name when it must differ from the display name (e.g. Inbox media is recognized by
+  // its stored name — lib/bms/storedFileKinds.ts). original_name stays `filename`.
+  storageName?: string
 ): Promise<StoredFileRow> {
   const checksum = crypto.createHash("sha256").update(buf).digest("hex");
-  const { key, storedName } = buildKey(filename);
+  const { key, storedName } = buildKey(storageName || filename);
 
   await getStorageDriver().write(key, buf);
 
@@ -146,12 +275,19 @@ export async function persistBuffer(
     size: buf.length,
     checksum,
     key,
+    visibility,
+    tenantId,
   });
 }
 
 /** อ่านไฟล์ทั้งก้อน (ใช้กับไฟล์ที่รู้ว่าเล็ก เช่น สลิป/รายงานที่จะแนบอีเมล) */
 export async function readStoredFile(relpath: string): Promise<Buffer> {
   return getStorageDriver().read(toStorageKey(relpath));
+}
+
+/** ลบ bytes ผ่าน storage driver; เรียกซ้ำได้เมื่อ object ถูกลบไปแล้ว */
+export async function deleteStoredFile(relpath: string): Promise<void> {
+  return getStorageDriver().delete(toStorageKey(relpath));
 }
 
 /** คืน null เมื่อไฟล์ไม่มีอยู่ (แปลงเป็น 404 ที่ route ได้ตรง ๆ) */
@@ -165,6 +301,19 @@ export async function openStoredFileStream(
   range?: ByteRange
 ): Promise<Readable> {
   return getStorageDriver().openStream(toStorageKey(relpath), range);
+}
+
+/** Hash stored bytes through a bounded stream; no installer is buffered in memory. */
+export async function inspectStoredFile(relpath: string): Promise<{ size: number; checksum: string }> {
+  const stream = await getStorageDriver().openStream(toStorageKey(relpath));
+  const hash = crypto.createHash("sha256");
+  let size = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer | Uint8Array | string>) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    hash.update(buffer);
+  }
+  return { size, checksum: hash.digest("hex") };
 }
 
 /** สร้าง URL เสิร์ฟไฟล์ (แบบ REST ผ่าน id) */

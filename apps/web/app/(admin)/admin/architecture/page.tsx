@@ -30,7 +30,7 @@ const CONTENT = {
       { t: "bms_products", pk: "(tenant_id, sku)", cols: "name, price, keywords[], barcode, active", note: "สินค้า (sku ซ้ำข้ามร้านได้)" },
       { t: "bms_inventory", pk: "(tenant_id, product_sku, size)", cols: "current_stock, reserved_stock, reorder_point", note: "สต็อกต่อไซซ์ · FK→products" },
       { t: "bms_orders", pk: "id (uuid)", cols: "tenant_id, channel, customer_id, customer_ref, status, total_amount", note: "ออเดอร์ · FK→customers" },
-      { t: "bms_order_items", pk: "id", cols: "tenant_id, order_id, product_sku, size, qty, unit_price", note: "FK→orders, →products, →inventory" },
+      { t: "bms_order_items", pk: "id", cols: "tenant_id, order_id, product_sku, size, qty, unit_price, line_amount", note: "FK→orders, →products, →inventory" },
       { t: "bms_stock_movements", pk: "id", cols: "tenant_id, product_sku, size, type, qty, ref_order_id, actor", note: "ledger การเคลื่อนไหวสต็อก" },
       { t: "bms_customers", pk: "id (uuid)", cols: "tenant_id, name, phone, email, preferred_language, timezone, tags[], deleted_at", note: "ลูกค้า (soft delete) · email/language/timezone เพิ่มใน 6.2" },
       { t: "bms_customer_identities", pk: "id", cols: "tenant_id, customer_id, channel, external_ref, display_name, picture_url", note: "map ช่องทาง→ลูกค้า + cache profile ช่องทาง · uniq(tenant,channel,ref)" },
@@ -173,7 +173,7 @@ const CONTENT = {
       { t: "bms_products", pk: "(tenant_id, sku)", cols: "name, price, keywords[], barcode, active", note: "Products (SKU can repeat across shops)" },
       { t: "bms_inventory", pk: "(tenant_id, product_sku, size)", cols: "current_stock, reserved_stock, reorder_point", note: "Stock per size · FK→products" },
       { t: "bms_orders", pk: "id (uuid)", cols: "tenant_id, channel, customer_id, customer_ref, status, total_amount", note: "Orders · FK→customers" },
-      { t: "bms_order_items", pk: "id", cols: "tenant_id, order_id, product_sku, size, qty, unit_price", note: "FK→orders, →products, →inventory" },
+      { t: "bms_order_items", pk: "id", cols: "tenant_id, order_id, product_sku, size, qty, unit_price, line_amount", note: "FK→orders, →products, →inventory" },
       { t: "bms_stock_movements", pk: "id", cols: "tenant_id, product_sku, size, type, qty, ref_order_id, actor", note: "Stock movement ledger" },
       { t: "bms_customers", pk: "id (uuid)", cols: "tenant_id, name, phone, email, preferred_language, timezone, tags[], deleted_at", note: "Customers (soft delete) · email/language/timezone added in 6.2" },
       { t: "bms_customer_identities", pk: "id", cols: "tenant_id, customer_id, channel, external_ref, display_name, picture_url", note: "Channel→customer map + cached channel profile · uniq(tenant,channel,ref)" },
@@ -337,7 +337,7 @@ export default function Page() {
               <li>{c.s1Layer3}</li>
               <li>{c.s1Layer4}</li>
             </ul>
-            <Alert type="info" showIcon style={{ marginTop: 8 }} message={c.s1Alert} />
+            <Alert closable type="info" showIcon style={{ marginTop: 8 }} message={c.s1Alert} />
           </Sec>
 
           <Sec id="a-data">
@@ -387,7 +387,7 @@ export default function Page() {
           <Sec id="a-webhook">
             <Title level={4}>{c.s3Title}</Title>
             <Steps direction="vertical" size="small" current={-1} items={c.webhookSteps} />
-            <Alert style={{ marginTop: 8 }} type="warning" showIcon message={c.s3Warning} />
+            <Alert closable style={{ marginTop: 8 }} type="warning" showIcon message={c.s3Warning} />
             <Paragraph style={{ marginTop: 8 }} type="secondary">{c.s3Other}</Paragraph>
             <Paragraph type="secondary">{c.s3Diag}</Paragraph>
           </Sec>
@@ -402,7 +402,7 @@ export default function Page() {
           <Sec id="a-rbac">
             <Title level={4}>{c.s5Title}</Title>
             <Paragraph>{c.s5Body}</Paragraph>
-            <Alert type="success" showIcon message={c.s5Alert} />
+            <Alert closable type="success" showIcon message={c.s5Alert} />
           </Sec>
 
           <Sec id="a-billing">
@@ -422,13 +422,13 @@ export default function Page() {
             <Title level={4}>{c.s8Title}</Title>
             <Paragraph>{c.s8Body}</Paragraph>
             <Steps direction="vertical" size="small" current={-1} items={c.s8Steps} />
-            <Alert type="warning" showIcon style={{ marginTop: 8 }} message={c.s8Warning} />
+            <Alert closable type="warning" showIcon style={{ marginTop: 8 }} message={c.s8Warning} />
             <Paragraph style={{ marginTop: 8 }} type="secondary">{c.s8Note}</Paragraph>
           </Sec>
 
           <Sec id="a-prod">
             <Title level={4}>{c.s9Title}</Title>
-            <Alert type="error" showIcon message={c.s9AlertMsg} description={
+            <Alert closable type="error" showIcon message={c.s9AlertMsg} description={
               <ul style={{ margin: 0, paddingLeft: 18 }}>
                 {c.s9Items.map((item, i) => <li key={i}>{item}</li>)}
               </ul>
@@ -441,7 +441,7 @@ export default function Page() {
             <ul>
               {c.s10Items.map((item, i) => <li key={i}>{item}</li>)}
             </ul>
-            <Alert type="info" showIcon style={{ marginTop: 8 }} message={c.s10AlertMsg} description={c.s10AlertDesc} />
+            <Alert closable type="info" showIcon style={{ marginTop: 8 }} message={c.s10AlertMsg} description={c.s10AlertDesc} />
           </Sec>
         </Col>
 

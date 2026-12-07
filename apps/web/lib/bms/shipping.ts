@@ -3,7 +3,7 @@
 // -------------------------------------------------------------
 // createShipment    : ผูก carrier/tracking + ship จริง (order PACKING → SHIPPED
 //                     + ตัดสต็อก + SHIP movement) atomic; ถ้า order SHIPPED แล้ว
-//                     แค่แนบ shipment ไม่ตัดสต็อกซ้ำ
+//                     แนบได้ครั้งแรกเท่านั้น คำขอซ้ำคืน shipment เดิม
 // updateTracking    : แก้เลขพัสดุ / carrier
 // setShipmentStatus : เปลี่ยนสถานะ shipment; DELIVERED → order → COMPLETED
 // getShipmentLabel  : ข้อมูลสำหรับพิมพ์ label (จาก order + customer + address)
@@ -12,20 +12,23 @@
 // =============================================================
 
 import { getClient, query } from "@/lib/db";
-import { recordOrderMovements } from "./movements";
+import { consumeReservedOrderStockInTx } from "./orderShippingStock";
 import { beginTenantTx } from "./tenant";
 import { notifyOrderStatusEmail } from "./orderNotify";
 import { getCarrierClient } from "./carriers";
 import { runCarrierCall } from "./carriers/safeCall";
+import { buildTrackingSnapshot, getMasterCarrier } from "./shippingMaster";
 import type {
   CarrierClientStatus,
   CarrierCreateShipmentRequest,
   CarrierTrackResult,
 } from "./carriers/types";
 
-// Lazada/Shopee keep the shipping address in Seller Center. All other implemented channels,
-// including TikTok Chat, require a shipping address stored in BMS before fulfillment can ship.
-export const MARKETPLACE_CHANNELS = new Set(["lazada", "shopee"]);
+// These platforms own the customer delivery/rider leg. BMS must neither require
+// a CRM address nor book Flash/Kerry for them. TikTok here is chat, not TikTok Shop.
+export const MARKETPLACE_CHANNELS = new Set([
+  "lazada", "shopee", "grabfood", "lineman", "foodpanda",
+]);
 
 // Carrier codes/labels live in carriers/constants.ts so client components can import them
 // without pulling in @/lib/db. Re-exported here to keep existing `from "./shipping"` imports working.
@@ -47,12 +50,14 @@ export type CreateShipmentInput = {
   trackingNo?: string | null;
   note?: string | null;
   actor?: string | null;
+  auditVia?: "ai:staff";
 };
 
 export type CreateShipmentResult =
   | {
       status: "CREATED";
       shipmentId: string;
+      replayed: boolean;
       orderShipped: boolean;
       trackingNo: string | null;
       labelUrl: string | null;
@@ -63,7 +68,10 @@ export type CreateShipmentResult =
     }
   | { status: "ORDER_NOT_FOUND" }
   | { status: "BAD_CARRIER" }
+  | { status: "PICKUP_ORDER" }
+  | { status: "QUOTE_SITE_DELIVERY_UNSUPPORTED" }
   | { status: "MISSING_SHIPPING_ADDRESS" }
+  | { status: "SHIPMENT_EXISTS"; shipmentId: string }
   | { status: "INVALID_STATE"; current: string };
 
 export type SyncShipmentLiveResult =
@@ -177,9 +185,9 @@ async function buildCarrierCreateShipmentRequest(
             sp.address AS sender_address,
             sp.shipping_origin_province AS sender_province,
             sp.shipping_origin_postcode AS sender_postcode,
-            a.address,
-            a.province,
-            a.postcode
+            COALESCE(o.quote_site_address, a.address) AS address,
+            CASE WHEN o.quote_site_address IS NULL THEN a.province ELSE NULL END AS province,
+            CASE WHEN o.quote_site_address IS NULL THEN a.postcode ELSE NULL END AS postcode
        FROM bms_orders o
        JOIN bms_tenants t ON t.id = o.tenant_id
        LEFT JOIN bms_store_profile sp ON sp.tenant_id = o.tenant_id
@@ -374,6 +382,8 @@ export async function bookShipmentLive(tenantId: string, shipmentId: string): Pr
   }
   const trackingNo = cleanCarrierValue(result.trackingNo);
   const labelUrl = normalizeCarrierLabelUrl(result.labelUrl);
+  const carrierMaster = await getMasterCarrier(carrier, true);
+  const trackingSnapshot = buildTrackingSnapshot(carrierMaster, carrier, trackingNo);
 
   try {
     const persisted = await query(
@@ -385,13 +395,17 @@ export async function bookShipmentLive(tenantId: string, shipmentId: string): Pr
               carrier_tracking_source = $7,
               carrier_booking_status = 'booked',
               carrier_booking_error = NULL,
+              carrier_name = $8,
+              tracking_url = $9,
+              tracking_no_warning = $10,
               updated_at = now()
         WHERE tenant_id = $1 AND id = $2 AND carrier = $3
           AND external_shipment_id IS NULL
           AND tracking_no IS NULL
           AND status NOT IN ('DELIVERED', 'RETURNED', 'CANCELLED')
           AND carrier_booking_status = 'booking'`,
-      [tenantId, shipmentId, carrier, externalShipmentId, trackingNo, labelUrl, result.source]
+      [tenantId, shipmentId, carrier, externalShipmentId, trackingNo, labelUrl, result.source,
+       trackingSnapshot.carrierName, trackingSnapshot.trackingUrl, trackingSnapshot.trackingNoWarning]
     );
     if ((persisted.rowCount ?? 0) === 0) {
       return { status: "STALE_SHIPMENT", detail: "Shipment changed while the carrier request was in progress" };
@@ -410,6 +424,9 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
   const { tenantId } = input;
   if (!isCarrier(input.carrier)) return { status: "BAD_CARRIER" };
   const manualTrackingNo = cleanCarrierValue(input.trackingNo);
+  const carrierMaster = await getMasterCarrier(input.carrier);
+  if (!carrierMaster) return { status: "BAD_CARRIER" };
+  const carrierSnapshot = buildTrackingSnapshot(carrierMaster, input.carrier, manualTrackingNo);
 
   const client = await getClient();
   let shipmentId: string;
@@ -418,8 +435,9 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
   try {
     await beginTenantTx(client, tenantId);
 
-    const ord = await client.query<{ status: string; channel: string; customer_id: string | null }>(
-      `SELECT status, channel, customer_id
+    const ord = await client.query<{ status: string; channel: string; customer_id: string | null;
+      fulfillment_type: string | null; retail_fulfillment_type: string | null; quote_site_address: string | null }>(
+      `SELECT status, channel, customer_id, fulfillment_type, retail_fulfillment_type, quote_site_address
          FROM bms_orders
         WHERE tenant_id = $1 AND id = $2
         FOR UPDATE`,
@@ -429,11 +447,53 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
       await client.query("ROLLBACK");
       return { status: "ORDER_NOT_FOUND" };
     }
+    if (ord.rows[0].fulfillment_type === "PICKUP" || ord.rows[0].retail_fulfillment_type === "PICKUP") {
+      await client.query("ROLLBACK");
+      return { status: "PICKUP_ORDER" };
+    }
+    // Quote site addresses are free text. Carrier booking requires a structured destination;
+    // the own-truck delivery workflow must be used until that contract is implemented.
+    if (ord.rows[0].quote_site_address) {
+      await client.query("ROLLBACK");
+      return { status: "QUOTE_SITE_DELIVERY_UNSUPPORTED" };
+    }
     const cur = ord.rows[0].status;
     marketplaceManaged = MARKETPLACE_CHANNELS.has(ord.rows[0].channel);
     if (cur !== "PACKING" && cur !== "SHIPPED") {
       await client.query("ROLLBACK");
       return { status: "INVALID_STATE", current: cur };
+    }
+
+    // The order lock serializes concurrent creates, including an order shipped by another
+    // workflow before its first parcel was attached. Existing legacy duplicates need staff
+    // review; another create must never silently add a third parcel.
+    const existing = await client.query<{
+      id: string; carrier: Carrier; tracking_no: string | null; note: string | null;
+      label_url: string | null; external_shipment_id: string | null;
+      carrier_tracking_source: "manual" | "live" | "mock";
+      carrier_booking_status: string;
+    }>(
+      `SELECT id, carrier, tracking_no, note, label_url, external_shipment_id,
+              carrier_tracking_source, carrier_booking_status
+         FROM bms_shipments
+        WHERE tenant_id = $1 AND order_id = $2
+        ORDER BY created_at, id LIMIT 2 FOR UPDATE`,
+      [tenantId, input.orderId]
+    );
+    if (existing.rows.length) {
+      const row = existing.rows[0];
+      await client.query("ROLLBACK");
+      if (cur !== "SHIPPED" || existing.rows.length !== 1 || row.carrier !== input.carrier
+        || row.tracking_no !== manualTrackingNo || row.note !== (input.note ?? null)) {
+        return { status: "SHIPMENT_EXISTS", shipmentId: row.id };
+      }
+      return {
+        status: "CREATED", shipmentId: row.id, replayed: true, orderShipped: false,
+        trackingNo: row.tracking_no, labelUrl: row.label_url,
+        externalShipmentId: row.external_shipment_id,
+        carrierIntegration: row.carrier_tracking_source ?? "manual",
+        carrierBookingStatus: row.carrier_booking_status ?? "manual", carrierWarning: null,
+      };
     }
 
     if (cur === "PACKING" && !MARKETPLACE_CHANNELS.has(ord.rows[0].channel)) {
@@ -459,20 +519,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
           WHERE tenant_id = $1 AND id = $2`,
         [tenantId, input.orderId]
       );
-      await client.query(
-        `UPDATE bms_inventory inv
-            SET current_stock  = current_stock  - oi.qty,
-                reserved_stock = reserved_stock - oi.qty,
-                updated_at = now()
-           FROM bms_order_items oi
-          WHERE oi.order_id = $1
-            AND inv.tenant_id = oi.tenant_id
-            AND inv.location_id = oi.location_id
-            AND inv.product_sku = oi.product_sku
-            AND inv.size = oi.size`,
-        [input.orderId]
-      );
-      await recordOrderMovements(client, [input.orderId], "SHIP", input.actor ?? "system");
+      await consumeReservedOrderStockInTx(client, tenantId, input.orderId, input.actor ?? "system");
       orderShipped = true;
     }
 
@@ -481,8 +528,9 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
     const ins = await client.query<{ id: string }>(
       `INSERT INTO bms_shipments
          (tenant_id, order_id, carrier, tracking_no, status, note,
-          carrier_tracking_source, carrier_booking_status)
-       VALUES ($1, $2, $3, $4, 'SHIPPED', $5, 'manual', $6)
+          carrier_tracking_source, carrier_booking_status, carrier_name,
+          tracking_url, tracking_no_warning)
+       VALUES ($1, $2, $3, $4, 'SHIPPED', $5, 'manual', $6, $7, $8, $9)
        RETURNING id`,
       [
         tenantId,
@@ -491,9 +539,21 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
         manualTrackingNo,
         input.note ?? null,
         canBookWithCarrier ? "ready" : "manual",
+        carrierSnapshot.carrierName,
+        carrierSnapshot.trackingUrl,
+        carrierSnapshot.trackingNoWarning,
       ]
     );
     shipmentId = ins.rows[0].id;
+
+    await client.query(
+      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+       VALUES ($1, $2, 'shipping.create', $3, $4::jsonb)`,
+      [tenantId, input.actor || "system", shipmentId, JSON.stringify({
+        orderId: input.orderId, orderShipped, carrier: input.carrier,
+        ...(input.auditVia ? { via: input.auditVia } : {}),
+      })]
+    );
 
     await client.query("COMMIT");
   } catch (err) {
@@ -511,6 +571,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
     return {
       status: "CREATED",
       shipmentId,
+      replayed: false,
       orderShipped,
       trackingNo: manualTrackingNo,
       labelUrl: null,
@@ -526,6 +587,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
     return {
       status: "CREATED",
       shipmentId,
+      replayed: false,
       orderShipped,
       trackingNo: booking.trackingNo,
       labelUrl: booking.labelUrl,
@@ -539,6 +601,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
   return {
     status: "CREATED",
     shipmentId,
+    replayed: false,
     orderShipped,
     trackingNo: null,
     labelUrl: null,
@@ -557,11 +620,38 @@ export async function updateTracking(
   actor?: string | null
 ): Promise<boolean> {
   if (patch.carrier != null && !isCarrier(patch.carrier)) return false;
-  const res = await query(
-    `UPDATE bms_shipments
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    const current = await client.query<{ carrier: Carrier; tracking_no: string | null }>(
+      `SELECT carrier,tracking_no FROM bms_shipments
+        WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+      [tenantId, shipmentId]
+    );
+    if (current.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    const nextCarrier = patch.carrier ?? current.rows[0].carrier;
+    const nextTrackingNo = patch.trackingNo ?? current.rows[0].tracking_no;
+    const carrierMaster = await client.query(
+      `SELECT name_th,tracking_url_template,tracking_no_pattern,active
+         FROM bms_master_carriers WHERE code=$1`,
+      [nextCarrier]
+    );
+    if (patch.carrier != null && (carrierMaster.rowCount === 0 || !carrierMaster.rows[0].active)) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    const snapshot = buildTrackingSnapshot(carrierMaster.rows[0] ?? null, nextCarrier, nextTrackingNo);
+    const res = await client.query(
+      `UPDATE bms_shipments
         SET tracking_no = COALESCE($3, tracking_no),
             carrier     = COALESCE($4, carrier),
             note        = COALESCE($5, note),
+            carrier_name = $6,
+            tracking_url = $7,
+            tracking_no_warning = $8,
             external_shipment_id = CASE
               WHEN ($3 IS NOT NULL AND tracking_no IS DISTINCT FROM $3)
                 OR ($4 IS NOT NULL AND carrier IS DISTINCT FROM $4) THEN NULL
@@ -590,9 +680,25 @@ export async function updateTracking(
       WHERE tenant_id = $1 AND id = $2
         AND status NOT IN ('CANCELLED','RETURNED')
         AND carrier_booking_status <> 'booking'`,
-    [tenantId, shipmentId, patch.trackingNo ?? null, patch.carrier ?? null, actor ? `updated by ${actor}` : null]
-  );
-  return (res.rowCount ?? 0) > 0;
+      [tenantId, shipmentId, patch.trackingNo ?? null, patch.carrier ?? null,
+       actor ? `updated by ${actor}` : null, snapshot.carrierName,
+       snapshot.trackingUrl, snapshot.trackingNoWarning]
+    );
+    if ((res.rowCount ?? 0) > 0) {
+      await client.query(
+        `INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta)
+         VALUES ($1,$2,'shipping.update_tracking',$3,$4::jsonb)`,
+        [tenantId, actor || "system", shipmentId, JSON.stringify({ carrier: patch.carrier ?? null, trackingNoChanged: patch.trackingNo != null })]
+      );
+    }
+    await client.query("COMMIT");
+    return (res.rowCount ?? 0) > 0;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 // ---- set status (DELIVERED → order COMPLETED) ----------------
@@ -656,12 +762,13 @@ export function cancelShipment(tenantId: string, shipmentId: string) {
 // ---- read ----------------------------------------------------
 export async function getShipment(tenantId: string, id: string) {
   const res = await query(
-    `SELECT id, order_id, carrier, tracking_no, status, label_url, note, external_shipment_id,
+    `SELECT id, order_id, carrier, carrier_name, tracking_no, tracking_url, tracking_no_warning,
+            status, label_url, note, external_shipment_id,
             carrier_last_synced_at, carrier_tracking_source, carrier_booking_status,
             carrier_booking_error, carrier_booking_attempted_at, created_at, updated_at,
             EXISTS (SELECT 1 FROM bms_orders o
                      WHERE o.tenant_id = bms_shipments.tenant_id AND o.id = bms_shipments.order_id
-                       AND o.channel IN ('lazada', 'shopee')) AS marketplace_managed
+                       AND o.channel IN ('lazada', 'shopee', 'grabfood', 'lineman', 'foodpanda')) AS marketplace_managed
        FROM bms_shipments WHERE tenant_id = $1 AND id = $2`,
     [tenantId, id]
   );
@@ -676,12 +783,13 @@ export async function listShipments(
   const offset = Math.max(Number(opts.offset ?? 0), 0);
   const search = opts.search?.trim() || null;
   const res = await query(
-    `SELECT id, order_id, carrier, tracking_no, status, label_url, note, created_at, updated_at
+    `SELECT id, order_id, carrier, carrier_name, tracking_no, tracking_url, tracking_no_warning,
+            status, label_url, note, created_at, updated_at
             , external_shipment_id, carrier_last_synced_at, carrier_tracking_source
             , carrier_booking_status, carrier_booking_error, carrier_booking_attempted_at
             , EXISTS (SELECT 1 FROM bms_orders o
                        WHERE o.tenant_id = bms_shipments.tenant_id AND o.id = bms_shipments.order_id
-                         AND o.channel IN ('lazada', 'shopee')) AS marketplace_managed
+                         AND o.channel IN ('lazada', 'shopee', 'grabfood', 'lineman', 'foodpanda')) AS marketplace_managed
        FROM bms_shipments
       WHERE tenant_id = $1
         AND ($2::uuid IS NULL OR order_id = $2)
@@ -910,7 +1018,10 @@ export type ShipmentLabel = {
   shipmentId: string;
   orderId: string;
   carrier: string;
+  carrierName: string;
   trackingNo: string | null;
+  trackingUrl: string | null;
+  trackingNoWarning: string | null;
   labelUrl: string | null;
   shipTo: { name: string | null; phone: string | null; address: string | null };
   items: { sku: string; size: string; qty: number }[];
@@ -919,10 +1030,13 @@ export type ShipmentLabel = {
 
 export async function getShipmentLabel(tenantId: string, shipmentId: string): Promise<ShipmentLabel | null> {
   const head = await query<{
-    id: string; order_id: string; carrier: string; tracking_no: string | null; label_url: string | null; created_at: any;
+    id: string; order_id: string; carrier: string; carrier_name: string | null;
+    tracking_no: string | null; tracking_url: string | null; tracking_no_warning: string | null;
+    label_url: string | null; created_at: any;
     name: string | null; phone: string | null; address: string | null;
   }>(
-    `SELECT s.id, s.order_id, s.carrier, s.tracking_no, s.label_url, s.created_at,
+    `SELECT s.id, s.order_id, s.carrier, s.carrier_name, s.tracking_no,
+            s.tracking_url, s.tracking_no_warning, s.label_url, s.created_at,
             c.name, c.phone,
             (SELECT a.address FROM bms_customer_addresses a
               WHERE a.tenant_id = s.tenant_id AND a.customer_id = o.customer_id
@@ -947,7 +1061,10 @@ export async function getShipmentLabel(tenantId: string, shipmentId: string): Pr
     shipmentId: h.id,
     orderId: h.order_id,
     carrier: h.carrier,
+    carrierName: h.carrier_name || h.carrier,
     trackingNo: h.tracking_no,
+    trackingUrl: normalizeCarrierLabelUrl(h.tracking_url),
+    trackingNoWarning: h.tracking_no_warning,
     labelUrl: normalizeCarrierLabelUrl(h.label_url),
     shipTo: { name: h.name, phone: h.phone, address: h.address },
     items: items.rows.map((r) => ({ sku: r.product_sku, size: r.size, qty: r.qty })),

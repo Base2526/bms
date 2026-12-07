@@ -1,5 +1,6 @@
 // GraphQL resolver — BMS AI config (BYOK ต่อร้าน + usage/quota + ทดสอบ key)
 import { GraphQLError } from "graphql/error";
+import { requireTenantSettingsAdministrator } from "./tenantSettingsAuth";
 import { requireAuth } from "@/lib/auth";
 import { getTenantId } from "@/lib/bms/tenant";
 import {
@@ -20,12 +21,14 @@ import { listAiProviderHealth, countUnhealthyAiProviders } from "@/lib/bms/aiPro
 import { audit } from "@/lib/bms/audit";
 import { requirePlatformAdmin } from "@/lib/bms/platform";
 import { requirePermission } from "@/lib/bms/permissions";
+import { listAiLimitNotifications, readAiLimitNotification } from "@/lib/bms/aiLimitNotices";
 
 function requireTenantAdmin(ctx: any) {
   const auth = requireAuth(ctx);
   if (auth.scope !== "admin") {
     throw new GraphQLError("Admin only", { extensions: { code: "FORBIDDEN", http: { status: 403 } } });
   }
+  return auth;
 }
 
 const EVAL_REF_PATTERN = /^EVAL-[A-Za-z0-9._:-]{1,180}$/;
@@ -33,6 +36,10 @@ const AI_FEATURE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 
 export const bmsAiConfigResolvers = {
   Query: {
+    async bmsAiLimitNotifications(_p: unknown, _a: unknown, ctx: any) {
+      const auth = requireTenantAdmin(ctx);
+      return listAiLimitNotifications(getTenantId(ctx), String(auth.author_id));
+    },
     async bmsAiConfig(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
       return getTenantAiConfigMasked(getTenantId(ctx));
@@ -85,37 +92,36 @@ export const bmsAiConfigResolvers = {
     },
   },
   Mutation: {
+    async bmsReadAiLimitNotification(_p: unknown, args: { id: string }, ctx: any) {
+      const auth = requireTenantAdmin(ctx);
+      return readAiLimitNotification(getTenantId(ctx), String(auth.author_id), args.id);
+    },
     async bmsSetAiKey(
       _p: unknown,
       args: { apiKey?: string; model?: string; provider?: string },
       ctx: any
     ) {
-      requireTenantAdmin(ctx);
+      await requireTenantSettingsAdministrator(ctx);
       const ok = await setTenantAiKey(getTenantId(ctx), {
         apiKey: args.apiKey,
         model: args.model,
         provider: args.provider,
-      });
-      await audit(ctx, "ai.set_key", null, {
-        provider: args.provider ?? "unchanged",
-        model: args.model ?? null,
-      });
+      }, String(ctx.admin.id));
       return ok;
     },
     async bmsRemoveAiKey(_p: unknown, _a: unknown, ctx: any) {
-      requireTenantAdmin(ctx);
-      const ok = await removeTenantAiKey(getTenantId(ctx));
-      await audit(ctx, "ai.remove_key");
+      await requireTenantSettingsAdministrator(ctx);
+      const ok = await removeTenantAiKey(getTenantId(ctx), String(ctx.admin.id));
       return ok;
     },
     async bmsTestAiKey(_p: unknown, _a: unknown, ctx: any) {
-      requireTenantAdmin(ctx);
+      await requireTenantSettingsAdministrator(ctx);
       const result = await testTenantAiKey(getTenantId(ctx));
       await audit(ctx, "ai.test_key", null, { ok: result.ok });
       return result;
     },
     async bmsAdjustAiCredits(_p: unknown, args: { amount: number; note?: string | null }, ctx: any) {
-      requireTenantAdmin(ctx);
+      await requirePlatformAdmin(ctx);
       const ok = await adjustAiCredits(getTenantId(ctx), args.amount, args.note ?? null);
       await audit(ctx, "ai.adjust_credits", null, { amount: args.amount, note: args.note ?? null });
       return ok;

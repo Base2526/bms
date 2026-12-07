@@ -30,6 +30,7 @@ import test from "node:test";
 import { query } from "../apps/web/lib/db.ts";
 import { createOrder } from "../apps/web/lib/bms/orders.ts";
 import { computeVat } from "../apps/web/lib/bms/vat.ts";
+import { DECLARE_FAKE_SALES_SURFACES_SQL } from "./testing/salesSurfaces.mts";
 
 const TAG = "extraline-test";
 const SKU = `FAKE-${TAG}-SKU`;
@@ -65,6 +66,8 @@ test("setup: one ฿100 product", async () => {
      ON CONFLICT (tenant_id, sku) DO UPDATE SET price = 100, active = TRUE, vat_category = 'V'`,
     [tenantId, SKU, `FAKE ${TAG} product`]
   );
+  // สินค้าที่ INSERT ตรง ๆ เป็นฉบับร่างตั้งแต่ 9.51 — ต้องประกาศช่องทางขายเอง
+  await query(DECLARE_FAKE_SALES_SURFACES_SQL, [tenantId]);
   await query(
     `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
      VALUES ($1,$2,$3,$4,500,0)
@@ -145,7 +148,7 @@ test("charges are inside the VAT base, not bolted on after it", async () => {
   // และ query ที่ใบกำกับใช้ต้องดึงบรรทัดค่าบริการมาด้วยจริง
   const lines = await query<{ product_sku: string; amount: string }>(
     `SELECT product_sku, amount FROM (
-       SELECT product_sku, COALESCE(pack_unit_price * pack_qty, unit_price * qty) AS amount
+       SELECT product_sku, line_amount AS amount
          FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2
        UNION ALL
        SELECT 'EXTRA:' || label, unit_amount * qty

@@ -337,6 +337,20 @@ html.dark .ant-drawer-mask {
   opacity: 1 !important;
 }
 
+/* Sidebar: ปุ่มในรางที่ไม่มีกรอบ (ค้นหาตอนย่อ, ผู้ช่วย/คู่มือ, โปรไฟล์) — ไม่มีพื้นหลังของตัวเอง
+   จึงต้องมี hover เป็นตัวเดียวที่บอกว่ากดได้ ใช้โทนเดียวกับ hover ของ .ant-menu-item เพื่อไม่ให้
+   รางมีสองภาษาของการ "ชี้อยู่" · transition สั้นและถูกปิดเมื่อผู้ใช้ตั้ง prefers-reduced-motion */
+.bms-sider-quiet {
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.bms-sider-quiet:hover {
+  background: rgba(var(--app-text-rgb), 0.06);
+  color: var(--app-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bms-sider-quiet { transition: none; }
+}
+
 /* Sidebar: label เมนูยาว (เช่น "Pharmacy Intake Lab"/"Pharmacy Protocols") เดิมโดน antd ตัดเป็น
    "..." ด้วย ellipsis + height คงที่ของ .ant-menu-item อ่านไม่ออกว่าเมนูอะไร — scope เฉพาะ sidebar
    (ไม่แตะ Menu อื่นในแอป เช่น dropdown) เปลี่ยนเป็นขึ้นบรรทัดใหม่แทนตัดคำ
@@ -362,6 +376,20 @@ html.dark .ant-drawer-mask {
   word-break: break-word;
 }
 
+/* โหมดแพลตฟอร์มมีสีประจำตัว — เครื่องมือของแพลตฟอร์ม (ENV, Logs, Dev Console) อยู่คนละโลก
+   กับเมนูของร้าน คนต้องรู้จากหางตาว่ากำลังอยู่โหมดไหนโดยไม่ต้องอ่านป้ายบนสวิตช์
+   ⚠️ สีนี้เป็น "โหมดของเครื่องมือ" ไม่ใช่ "ร้านที่กำลังดูอยู่" — ร้านที่ drill-down เข้าไป
+   ยังประกาศด้วยแถบสีส้มเต็มความกว้างของหน้าเหมือนเดิม สองอย่างนี้ตั้งฉากกัน */
+/* ป้ายต้องอ่านจบ — Segmented ของ antd ใส่ padding-inline 11px ต่อช่อง ซึ่งกินความกว้าง
+   ของแถบ 264px ไปมากจน "แพลตฟอร์ม" โดนตัด (เห็นจากหน้าจอจริงหลัง deploy)
+   ⚠️ สวิตช์นี้ตั้งใจ "ไม่มีสีประจำโหมด" — เคยลองพื้นม่วง (ทึบแล้วก็อ่อน) สองรอบ ทั้งคู่ตีกับ
+   สีน้ำเงินที่แอปใช้ทั้งระบบ และทำให้ปุ่มที่กดวันละไม่กี่ครั้งเด่นกว่าเมนูที่ใช้ทุกวัน
+   ถ้าจะบอกโหมดอีกครั้ง ให้ใช้ทางที่ไม่ใช่สี (ไอคอน/ตัวหนา) */
+.bms-workspace-switch .ant-segmented-item-label {
+  padding-inline: 4px;
+  font-size: 12.5px;
+}
+
 /* overlay เวลา +more รูป */
 .chat-image-overlay {
   position: absolute;
@@ -373,4 +401,81 @@ html.dark .ant-drawer-mask {
   color: #fff;
   font-size: 22px;
   font-weight: 600;
+}
+
+/* POS print targets stay in the page for instant printing but their paper-only
+   heading must not take space on the register screen. */
+[data-pos-print-only] {
+  display: none !important;
+}
+
+/* [data-print-root] — a page opts into "print just this, not the sidebar/
+   header/filters around it" by wrapping its content in an element with this
+   attribute (see /admin/pharmacy-manual's Print button). Lives in global
+   CSS, not a CSS module, because a pure `:global(body *)` selector is
+   rejected by Next.js's CSS-module loader (modules require a local class in
+   every selector). */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  [data-print-root],
+  [data-print-root] * {
+    visibility: visible;
+  }
+  [data-print-root] {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+  }
+
+  /* POS has two unrelated paper surfaces in one route. The body marker is set
+     immediately before window.print(), so a shift report can never be hidden
+     by (or printed together with) the last receipt that remains in the DOM. */
+  body[data-pos-print-target="receipt"] #pos-receipt,
+  body[data-pos-print-target="receipt"] #pos-receipt * {
+    visibility: visible;
+  }
+  body[data-pos-print-target="receipt"] #pos-receipt {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 72mm !important;
+  }
+  body[data-pos-print-target="shift"] [data-pos-shift-print-root],
+  body[data-pos-print-target="shift"] [data-pos-shift-print-root] * {
+    visibility: visible;
+  }
+  body[data-pos-print-target="shift"] [data-pos-shift-print-root] {
+    position: absolute !important;
+    inset: 0 !important;
+    width: auto !important;
+    min-height: 0 !important;
+    padding: 10mm !important;
+    margin: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+  body[data-pos-print-target="shift"] [data-pos-print-only] {
+    display: block !important;
+  }
+}
+
+/* The public restaurant guide mounts its paginated print surface at body level.
+   Scope isolation to that surface so other print workflows keep their rules. */
+@media print {
+  html:has([data-restaurant-print]), body:has([data-restaurant-print]) {
+    margin: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  body:has([data-restaurant-print]) > :not([data-restaurant-print]) {
+    display: none !important;
+  }
+  [data-restaurant-print], [data-restaurant-print] * {
+    visibility: visible !important;
+  }
 }

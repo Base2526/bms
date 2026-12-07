@@ -4,18 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { PublicProduct, PublicProductCard } from "@/lib/bms/products";
 import { useBreadcrumbsOverride } from "@/components/breadcrumbs-context";
+import { addCartLine } from "../../cart/cartStorage";
+import { safePublicWebsiteUrl } from "@/lib/safeLinkUrl";
 import styles from "./page.module.css";
-
-function safeWebsite(value: string | null): string | null {
-  if (!value) return null;
-  try {
-    const candidate = /^https?:\/\//i.test(value) ? value : `https://${value}`;
-    const url = new URL(candidate);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
 
 function formatPrice(price: number, currency: string, lang: "th" | "en") {
   try {
@@ -27,6 +18,12 @@ function formatPrice(price: number, currency: string, lang: "th" | "en") {
   } catch {
     return `${price.toLocaleString(lang === "th" ? "th-TH" : "en-US")} ${currency}`;
   }
+}
+
+function formatPriceRange(min: number, max: number, currency: string, lang: "th" | "en") {
+  return max > min
+    ? `${formatPrice(min, currency, lang)} - ${formatPrice(max, currency, lang)}`
+    : formatPrice(min, currency, lang);
 }
 
 function formatUpdatedAt(value: string | null, lang: "th" | "en") {
@@ -55,8 +52,9 @@ export default function PublicProductView({
   const { shop, product } = data;
   const [selectedImage, setSelectedImage] = useState(0);
   const [actionState, setActionState] = useState<"idle" | "copied" | "shared" | "copyError" | "shareError">("idle");
+  const [cartState, setCartState] = useState<"idle" | "added" | "full">("idle");
   const { clearOverride, setOverride } = useBreadcrumbsOverride();
-  const website = useMemo(() => safeWebsite(shop.website), [shop.website]);
+  const website = useMemo(() => safePublicWebsiteUrl(shop.website), [shop.website]);
   const phoneHref = shop.phone ? `tel:${shop.phone.replace(/[^+\d]/g, "")}` : null;
   const totalAvailable = product.variants.reduce((sum, variant) => sum + variant.available, 0);
   const updatedLabel = formatUpdatedAt(product.updatedAt, lang);
@@ -94,6 +92,11 @@ export default function PublicProductView({
         shareFailed: "Share failed",
         imageLabel: "View image",
         shareText: "Take a look at this product",
+        addToCart: "Add to cart",
+        viewCart: "View cart",
+        cartAdded: "Added to cart",
+        cartFull: "The cart holds up to 10 different items",
+        packPrice: "Pack price confirmed in cart",
       }
     : {
         sku: "SKU",
@@ -123,6 +126,11 @@ export default function PublicProductView({
         shareFailed: "แชร์ไม่สำเร็จ",
         imageLabel: "ดูรูป",
         shareText: "ลองดูสินค้านี้",
+        addToCart: "ใส่ตะกร้า",
+        viewCart: "ดูตะกร้า",
+        cartAdded: "ใส่ตะกร้าแล้ว",
+        cartFull: "ตะกร้าใส่ได้สูงสุด 10 รายการต่างชนิด",
+        packPrice: "ตรวจราคาแพ็กที่ตะกร้า",
       };
 
   useEffect(() => {
@@ -245,7 +253,7 @@ export default function PublicProductView({
             <span className={styles.sku}>{copy.sku}: {product.sku}</span>
           </div>
 
-          <div className={styles.price}>{formatPrice(product.price, shop.currency, lang)}</div>
+          <div className={styles.price}>{formatPriceRange(product.price, product.maxPrice, shop.currency, lang)}</div>
 
           <div className={styles.actionRow}>
             <button type="button" className={styles.secondaryAction} onClick={copyCurrentLink}>
@@ -254,6 +262,7 @@ export default function PublicProductView({
             <button type="button" className={styles.secondaryAction} onClick={handleShareLink}>
               {copy.shareLink}
             </button>
+            {product.orderable && <Link className={styles.secondaryAction} href={`/shop/${encodeURIComponent(shop.slug)}/cart`}>{copy.viewCart}</Link>}
           </div>
 
           <div className={styles.copyStatus} aria-live="polite">
@@ -294,12 +303,23 @@ export default function PublicProductView({
                     <span className={styles.variantStatus}>{variant.available > 0 ? copy.availableNow : copy.out}</span>
                   </div>
                   <span className={styles.variantCount}>
-                    {variant.available > 0 ? `${variant.available} ${copy.units}` : copy.out}
+                    {formatPrice(variant.price, shop.currency, lang)} · {variant.available > 0 ? `${variant.available} ${copy.units}` : copy.out}
                   </span>
+                  {product.orderable && variant.available > 0 && <button type="button" className={styles.secondaryAction} onClick={() => {
+                    setCartState(addCartLine(shop.slug, { sku: product.sku, size: variant.size, qty: 1, name: product.name }) ? "added" : "full");
+                  }}>{copy.addToCart}</button>}
+                  {product.orderable && product.packs.filter((pack) => (pack.size === null || pack.size === variant.size)
+                    && variant.available >= pack.baseQty).map((pack) =>
+                    <button type="button" key={`${pack.size ?? "*"}:${pack.packCode}`} className={styles.secondaryAction}
+                      title={copy.packPrice} onClick={() => {
+                        setCartState(addCartLine(shop.slug, { sku: product.sku, size: variant.size, qty: 1,
+                          name: product.name, packCode: pack.packCode, packUnitName: pack.unitName }) ? "added" : "full");
+                      }}>{copy.addToCart} · {pack.unitName} ({pack.baseQty} {copy.units})</button>)}
                 </div>
               ))}
             </div>
           ) : <p className={styles.muted}>{copy.out}</p>}
+          <div className={styles.copyStatus} aria-live="polite">{cartState === "added" ? copy.cartAdded : cartState === "full" ? copy.cartFull : "\u00a0"}</div>
 
           <div className={styles.summaryCard}>
             <div className={styles.summaryBody}>
@@ -351,7 +371,7 @@ export default function PublicProductView({
                   {item.imageUrl ? <img className={styles.relatedImage} src={item.imageUrl} alt={item.name} /> : <div className={styles.relatedPlaceholder}>▧</div>}
                 </div>
                 <div className={styles.relatedCardName}>{item.name}</div>
-                <div className={styles.relatedCardPrice}>{formatPrice(item.price, shop.currency, lang)}</div>
+                <div className={styles.relatedCardPrice}>{formatPriceRange(item.price, item.maxPrice, shop.currency, lang)}</div>
                 <div className={styles.relatedCardStock}>
                   {item.available > 0 ? `${copy.availableNow}` : copy.out}
                 </div>

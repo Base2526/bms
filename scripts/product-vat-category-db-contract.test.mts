@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { query } from "../apps/web/lib/db.ts";
-import { setVatCategoryForUnknown, upsertProduct } from "../apps/web/lib/bms/products.ts";
+import { setProductActive, setVatCategoryForUnknown, upsertProduct } from "../apps/web/lib/bms/products.ts";
 
 const TAG = "vatcat-test";
 const SKU_A = `FAKE-${TAG}-A`;
@@ -48,8 +48,10 @@ const catOf = async (sku: string): Promise<string> => {
 const base = (sku: string) => ({ sku, name: `FAKE ${TAG} ${sku}`, price: 100, active: true });
 
 test("setup", async () => {
-  tenantId = (await query<{ id: string }>(`SELECT id FROM bms_tenants ORDER BY created_at LIMIT 1`)).rows[0].id;
-  await query(`DELETE FROM bms_products WHERE tenant_id = $1 AND sku LIKE $2`, [tenantId, `FAKE-${TAG}-%`]);
+  tenantId = (await query<{ id: string }>(
+    `INSERT INTO bms_tenants (name, slug) VALUES ($1,$2) RETURNING id`,
+    [`FAKE ${TAG}`, `fake-${TAG}-${crypto.randomUUID()}`]
+  )).rows[0].id;
 
   const others = await query<{ sku: string }>(
     `SELECT sku FROM bms_products
@@ -73,6 +75,19 @@ test("the form can set it, which was impossible before", async () => {
   assert.equal(await catOf(SKU_A), "N", "เปลี่ยนไปมาได้");
 });
 
+test("food metadata arrays round-trip, survive omitted fields, and clear only explicitly", async () => {
+  const food = async () => (await query(
+    "SELECT allergen_codes, dietary_tags FROM bms_products WHERE tenant_id=$1 AND sku=$2",
+    [tenantId, SKU_A],
+  )).rows[0];
+  await upsertProduct(tenantId, { ...base(SKU_A), allergen_codes: ["MILK"], dietary_tags: ["VEGETARIAN"] });
+  assert.deepEqual(await food(), { allergen_codes: ["MILK"], dietary_tags: ["VEGETARIAN"] });
+  await upsertProduct(tenantId, base(SKU_A));
+  assert.deepEqual(await food(), { allergen_codes: ["MILK"], dietary_tags: ["VEGETARIAN"] });
+  await upsertProduct(tenantId, { ...base(SKU_A), allergen_codes: [], dietary_tags: [] });
+  assert.deepEqual(await food(), { allergen_codes: [], dietary_tags: [] });
+});
+
 test("omitting the field keeps the stored value — the regression that would wipe every shop", async () => {
   await upsertProduct(tenantId, { ...base(SKU_A), vat_category: "V" });
   // บันทึกจากฟอร์ม/ตัวนำเข้าที่ไม่รู้จักคอลัมน์นี้
@@ -89,6 +104,10 @@ test("the bulk setter touches only UNKNOWN rows", async () => {
   await upsertProduct(tenantId, { ...base(SKU_A), vat_category: "N" });   // ตั้งไว้แล้ว
   await upsertProduct(tenantId, base(SKU_B));                             // UNKNOWN
   await upsertProduct(tenantId, { ...base(SKU_C), active: false });        // UNKNOWN + ปิดขาย
+  // ⚠️ ตั้งแต่ `9.51` สินค้าใหม่เป็น "ฉบับร่าง" เสมอ — ฟิลด์ `active` ที่ส่งเข้า upsertProduct
+  // ไม่มีผลอีกแล้ว ต้องกดเปิดขายผ่านเส้นทางจริง ไม่งั้นตัว bulk (activeOnly) ข้ามมันไป
+  // แล้วเทสนี้จะกลายเป็นการยืนยันว่า "ไม่แตะอะไรเลย" ซึ่งไม่ใช่สิ่งที่มันมีไว้ตรวจ
+  await setProductActive(tenantId, SKU_B, true);
 
   const changed = await setVatCategoryForUnknown(tenantId, "V");
   assert.equal(await catOf(SKU_A), "N", "สินค้าที่ตั้งค่าไว้แล้วต้องไม่ถูกเขียนทับ");
@@ -112,4 +131,5 @@ test("teardown: remove test products and put real ones back to UNKNOWN", async (
       [tenantId, preexistingUnknown]
     );
   }
+  await query(`DELETE FROM bms_tenants WHERE id = $1`, [tenantId]);
 });

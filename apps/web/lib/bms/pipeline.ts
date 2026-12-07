@@ -9,6 +9,11 @@
 // =============================================================
 
 import { parseOrderItems, understand, type Understanding } from "./nlu";
+import { captureCustomerAnswer, fallbackEvidenceQuality, noteEvidenceDependency, recordStorePrefetchProjection } from "./customerAnswerEvidence";
+import {
+  isRestaurantRequestRefusal, restaurantRequestReceipt, restaurantRequestStatusLine,
+  restaurantRequestSummary,
+} from './restaurantRequestPolicy';
 import {
   looksLikeRequestedItemList,
   parseRequestedItems,
@@ -19,10 +24,38 @@ import {
 } from "./requestedItems";
 import { checkStock, resolveProduct, type StockResult } from "./stock";
 import { createOrder, type CreateOrderResult } from "./orders";
+import { catalogStockMenu, stockResultMenu, insufficientStockMenu, type CustomerStockMenu } from "./customerStockChoices";
 import { generateResponse } from "./ai";
+import { formatGeneratedCustomerReply } from "./customerReplyPresentation";
 import { runApprovedTool, runToolLoop, type ToolTraceEntry } from "./tools/runtime";
 import { customerTools } from "./tools/catalog";
-import type { BmsTool, ExecCtx, ToolResult } from "./tools/types";
+import { answerBmsPresales } from "./platformPresalesAssistant";
+import { boardGameCustomerGuard, boardGameUrgentGuard, BOARD_GAME_CUSTOMER_GUARD_POLICY } from "./boardGameCustomerGuard";
+import { boardGameReservationSummary, boardGameReservationReceipt, boardGameReservationStatusMenu,
+  boardGameBookingActionMenu, isBoardGameReservationConfirmation,
+  isLatestBoardGameReservationSummary } from "./boardGameReservationPolicy";
+import { boardGameChatActionSummary, boardGameChatActionReceipt, boardGameChatActionFailure, isLatestBoardGameChatActionSummary } from "./boardGameChatActionPolicy";
+import {
+  CONVERSATION_CHOICE_TTL_MS,
+  confirmationChoiceOptions,
+  createPendingConversationChoice,
+  isConversationChoicePromptCurrent,
+  resolveConversationChoice,
+  inputChoiceOptions,
+  renderConversationChoices,
+  type ConversationChoiceKind,
+  type ConversationChoiceOption,
+  type PendingConversationChoice,
+} from "./conversationChoices";
+import {
+  answersWithStoreFacts,
+  customerStoreFacts,
+  customerStoreMessages,
+  replyWithoutQuotedStoreFacts,
+  CUSTOMER_STORE_CONTEXT_POLICY,
+} from "./customerStoreContext";
+import { answersWithParkingFacts, customerParkingFallback, isParkingQuestion, needsParkingClarification, scopeParkingFactsForReply } from "./customerParkingReply";
+import type { BmsTool, CustomerAssistantMode, ExecCtx, ToolResult } from "./tools/types";
 import {
   getRecentAiHistory,
   resolveConversationId,
@@ -31,6 +64,7 @@ import {
   getConversation,
   getAiConversationState,
   setAiConversationState,
+  consumeAiConversationChoice,
   ensureConversationForPipeline,
   listLicensedPharmacistIds,
   type AiConversationState,
@@ -52,10 +86,15 @@ import {
   getApprovedAssessmentCheckoutDraftByConversation,
   markAssessmentOrderCreated,
 } from "./pharmacy/assessments";
+import { isPharmacistReviewableBasket } from "./pharmacy/productPolicyDecision";
 import {
   checkoutDetailsFromReply,
   checkoutNextStepReply,
+  bookingContactNextStepReply,
   isAlternativeCatalogRequest,
+  hasUnsupportedBoardGameActionClaim,
+  boardGameCheckoutFallback,
+  storeInfoReply,
   suppressUnconfiguredPaymentAdvice,
 } from "./customerReplyPolicy";
 import { ensureCustomerForIdentity, findCustomerIdByIdentity, getCustomerCheckoutStatus } from "./customers";
@@ -75,7 +114,9 @@ import { isPharmacyIntakeEnabled } from "./pharmacy/config";
 import {
   getPharmacyIntakeState,
   runPharmacyIntakeTurn,
+  persistPharmacyEmergency,
   startPharmacyIntake,
+  type PharmacyIntakeTurnResult,
 } from "./pharmacy/intake";
 import { listActivePharmacyTriggerDefinitions, type PharmacyTriggerDefinition } from "./pharmacy/protocols";
 import {
@@ -83,16 +124,29 @@ import {
   isExplicitPharmacyProductRequest,
   normalizePharmacyClarificationReply,
   pharmacyAmbiguousClarificationReply,
-  pharmacyEmergencyReply,
 } from "./pharmacy/trigger";
+import { pharmacyEmergencyKind } from "./pharmacy/emergency";
+import { emergencyCustomerReply } from "./emergencyFacilities";
 import { routePharmacyConversationMessage } from "./pharmacy/conversationRouter";
+import { pharmacyClinicalGuidanceReply } from "./pharmacy/guidanceTemplateStore";
+import {
+  isPharmacyMedicationAdviceQuestion, isPharmacySymptomAdviceQuestion,
+  pharmacyCustomerReadIntent, pharmacyCaseStatusReply,
+  pharmacyCaseReferenceFromMessage,
+  shouldPreservePharmacyCustomerMessage,
+  type PharmacyCaseStatus,
+} from "./pharmacy/customerAssistancePolicy";
 import {
   couponCodeFromMessage,
   isEnglishCustomerReply,
+  isStoreInfoQuestion,
+  isBoardGameVisitQuestion,
   shippingProvinceFromMessage,
 } from "./customerMessageRouting";
 import {
   catalogLineCode,
+  catalogSelectionMenu,
+  advanceCatalogSelection,
   composeCatalogChoiceReply,
   normalizeCatalogRequestedLine,
   parseCatalogChoiceSelection,
@@ -100,7 +154,7 @@ import {
 } from "./catalogChoices";
 
 const PHARMACY_CHECKOUT_CONFIRM_PATTERN =
-  /(ยืนยันสั่งซื้อ|ยืนยันซื้อ|สั่งซื้อเลย|เอาตามนี้|ตกลงเอาตามนี้|โอเคเอาตามนี้|confirm order)/i;
+  /^(?:ยืนยันสั่งซื้อ|ยืนยันซื้อ|สั่งซื้อเลย|เอาตามนี้|ตกลงเอาตามนี้|โอเคเอาตามนี้|confirm order)(?:\s*(?:ค่ะ|คะ|ครับ|นะ|เลย))*[.!🙏]*$/i;
 
 // P0: จำนวนข้อความบทสนทนาล่าสุด (ไม่รวมข้อความปัจจุบัน) ที่ป้อนกลับเข้า AI tool loop
 // โหลดมากกว่าที่ส่งเข้าโมเดลเพื่อบีบอัดส่วนเก่า ก่อนเก็บ recent messages แบบเต็ม
@@ -118,6 +172,10 @@ function safeEvalRef(customerRef?: string | null): string | null {
 const PRICE_PATTERN = /(\d{1,3}(,\d{3})*|\d+)\s*(บาท|฿|baht)/i;
 const STOCK_PATTERN = /(มี|เหลือ)\s*(\d+)\s*(ชิ้น|ตัว|อัน|คู่|ชุด)/i;
 const PRICE_FACT_TOOLS = new Set([
+  "get_board_game_rates",
+  "get_board_game_pass_plans",
+  "get_board_game_offers",
+  "get_board_game_availability",
   "search_products",
   "browse_catalog",
   "list_new_arrivals",
@@ -135,6 +193,7 @@ const PRICE_FACT_TOOLS = new Set([
   "reorder",
 ]);
 const STOCK_FACT_TOOLS = new Set([
+  "search_board_game_library",
   "search_products",
   "browse_catalog",
   "list_new_arrivals",
@@ -185,7 +244,10 @@ const CUSTOMER_PROGRESS_TOOLS = new Set(customerTools().map((tool) => tool.name)
 const HANDOFF_REPLY = "ขอโทษนะคะ ขอให้แอดมินช่วยตอบต่อในเรื่องนี้นะคะ รบกวนรอสักครู่ค่ะ 🙏";
 const HANDOFF_REPLY_EN = "Sorry, an admin needs to help with this request. Please wait a moment.";
 
-export type Channel = "line" | "tiktok" | "facebook" | "instagram" | "web" | "shopee" | "lazada" | "pos" | "test";
+export type Channel =
+  | "line" | "tiktok" | "facebook" | "instagram" | "web"
+  | "shopee" | "lazada" | "grabfood" | "lineman" | "foodpanda"
+  | "pos" | "clinic" | "test";
 
 export type PipelineResult = {
   channel: Channel;
@@ -254,6 +316,11 @@ function buildBusinessArchetypeExamples(businessArchetype: string | null | undef
         'ตัวอย่างร้าน mini mart — ลูกค้า: "โค้ก 1.5 ลิตรมีไหม" → ค้นจากคำเรียกสินค้าทั่วไปและตอบแบบสั้น พร้อมถามจำนวนต่อทันที',
         'ตัวอย่างร้าน mini mart — ลูกค้า: "เอาเหมือนเดิม 3" → ใช้บริบทสินค้าล่าสุดหรือ reorder ถ้าพอได้ ห้ามถามยืดยาว',
       ];
+    case "fashion":
+      return [
+        'ตัวอย่างร้านแฟชั่น — ลูกค้า: "เสื้อดำไซซ์ใหญ่" → ค้นสินค้าด้วยคำว่า "เสื้อดำ" แล้วถามยืนยันรุ่นที่ตรงที่สุด',
+        'ตัวอย่างร้านแฟชั่น — ลูกค้า: "เปลี่ยนเป็น XL" → ใช้สินค้าที่คุยค้างและเปลี่ยนเฉพาะไซซ์ ห้ามถามชื่อสินค้าใหม่',
+      ];
     case "home_kitchen":
       return [
         'ตัวอย่างร้าน home & kitchen — ลูกค้า: "มีจานที่เข้าไมโครเวฟได้ไหม" → ค้นจาก use case และเสนอสินค้าจริง 2-3 ชิ้นก่อนถามต่อ 1 คำถาม',
@@ -284,11 +351,40 @@ function buildBusinessArchetypeExamples(businessArchetype: string | null | undef
         'ตัวอย่างร้าน gifts & seasonal — ลูกค้า: "หาของขวัญงบ 500" → ใช้ recommend_products และเสนอเป็นตัวเลือกตามงบ 3-5 ชิ้น',
         'ตัวอย่างร้าน gifts & seasonal — ลูกค้า: "มีชุดของขวัญไหม" → browse catalog ตามธีมหรือเซ็ตก่อนถามต่อ 1 คำถาม',
       ];
+    case "pet_supply":
+      return [
+        'ตัวอย่างร้านสัตว์เลี้ยง — ลูกค้า: "อาหารแมวโตถุงใหญ่มีไหม" → ยืนยันชนิดสัตว์/ช่วงวัยและค้นขนาดบรรจุจริงก่อนตอบ',
+        'ตัวอย่างร้านสัตว์เลี้ยง — ลูกค้า: "เอาเหมือนเดิม" → ใช้ reorder ของถุงเดิม ห้ามเดาขนาดบรรจุใหม่เอง',
+      ];
+    case "building_materials":
+      return [
+        'ตัวอย่างร้านวัสดุก่อสร้าง — ลูกค้า: "ปูนถุงละเท่าไหร่ เอา 20 ถุง" → ยืนยันสเปกและหน่วยขายก่อน แล้วสรุปทั้งจำนวนถุงและปริมาณรวม',
+        'ตัวอย่างร้านวัสดุก่อสร้าง — ลูกค้า: "ส่งได้ไหม" → ใช้ policy จัดส่งที่ร้านตั้งไว้ และย้ำเงื่อนไขของชิ้นใหญ่ ห้ามรับปากเอง',
+      ];
+    case "restaurant":
+      return [
+        'ตัวอย่างร้านอาหาร — ลูกค้า: "กะเพราหมู 2 ไม่เผ็ด" → รับหลายเมนูได้ แต่ยืนยันเฉพาะตัวเลือกที่ร้านตั้งไว้จริง ห้ามเดา option',
+        'ตัวอย่างร้านอาหาร — ลูกค้า: "กี่โมงได้" → เรียก get_restaurant_availability แล้วรายงานจำนวนงาน/SLA ที่มีจริง แต่ห้ามแปลงเป็นเวลารับรองเมื่อทูลคืน estimatedPrepMinutes=null',
+        'ตัวอย่างร้านอาหาร — ลูกค้า: "แพ้กุ้ง กินเมนูนี้ได้ไหม" → อ่าน foodProfile ของสินค้าจริง ถ้า allergenInformationProvided=false ต้องบอกว่าไม่มีข้อมูลและให้ร้านตรวจ ห้ามสรุปว่าปลอดภัยจาก description',
+        'ตัวอย่างร้านอาหาร — ลูกค้า: "มีโต๊ะว่างไหม คิวกี่โต๊ะ" → เลือกสาขาด้วย list_restaurant_order_locations แล้วใช้ get_restaurant_availability ตอบเฉพาะยอดรวมล่าสุด ไม่รับรองว่าโต๊ะจะยังว่างเมื่อมาถึง',
+        'ตัวอย่างร้านอาหาร — ลูกค้า: "มีโต๊ะชั้นไหนบ้าง โต๊ะละกี่คน" → ใช้ tableDetails จาก get_restaurant_availability ได้เมื่อร้านเปิดเผยไว้ ตอบเป็นชื่อชั้น/โซนและกลุ่มจำนวนที่นั่ง ห้ามบอกเลขโต๊ะ ผู้ที่นั่ง หรือข้อมูลบิล',
+        'ตัวอย่างร้านอาหาร — ลูกค้า: "จองโต๊ะ 4 คน วันนี้ทุ่มนึง" → เก็บสาขา วันเวลา และจำนวนให้ครบ แล้วเรียก request_restaurant_reservation; แจ้งว่าเป็นคำขอรอพนักงานรับ ไม่ใช่การยืนยันโต๊ะ',
+      ];
+    case "board_game_cafe":
+      return [
+        'ตัวอย่างร้านบอร์ดเกม — ลูกค้า: "ค่าเล่นนักเรียนเท่าไหร่" → get_board_game_rates อ่านเรตตามประเภทผู้เล่น ห้ามเดาโปรหรือราคาสุทธิ',
+        'ตัวอย่างร้านบอร์ดเกม — ลูกค้า: "มี Catan ไหม แล้วโต๊ะว่างไหม" → search_board_game_library และ get_board_game_availability ใน turn เดียว แยกเกมให้เล่นออกจากสินค้าขาย',
+      ];
     case "pharmacy":
       return [
         'ตัวอย่างร้านขายยา — ลูกค้า: "อยากได้ พารา 1 แผง, ยาแดง 1 ขวด, ยาแก้ปวด" → ค้นทั้ง 3 รายการพร้อมกันในรอบเดียว: 2 ตัวแรกระบุชัดให้ยืนยันจาก catalog ส่วน "ยาแก้ปวด" ตรงกับหลายตัวจึงต้องให้ลูกค้าเลือกจากรายการจริง ห้ามหยิบตัวใดตัวหนึ่งให้เอง และห้ามตัดรายการที่ 3 ออกเงียบ ๆ',
         'ตัวอย่างร้านขายยา — ลูกค้า: "พารา 2 แผง" แต่ catalog มีทั้ง 500mg และ 325mg → ถามให้เลือกความแรงก่อน ห้ามเดาว่าลูกค้าหมายถึงตัวที่ขายดีกว่าหรือถูกกว่า',
         'ตัวอย่างร้านขายยา — ลูกค้าถามของที่ create_order ตอบว่าต้องให้เภสัชกรตรวจ → แจ้งตามผลนั้นพร้อมเลขเคส 8 ตัว ห้ามยืนยันการขายและห้ามแนะนำวิธีใช้ยา',
+      ];
+    case "other":
+      return [
+        'ตัวอย่างร้านทั่วไป — ลูกค้า: "มีอะไรแนะนำ" → เรียก browse_catalog/recommend_products และเสนอของจริง 3-5 รายการก่อนถามความสนใจต่อ',
+        'ตัวอย่างร้านทั่วไป — ลูกค้า: "เอาอันนี้ 2" → ใช้สินค้าล่าสุดและตีความ 2 เป็นจำนวนก่อนตรวจสต็อก',
       ];
     default:
       return [];
@@ -333,7 +429,7 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
         ? "รูปแบบร้านคือ simple catalog: อย่าถามตัวเลือกที่ลูกค้าไม่จำเป็นต้องรู้; resolve size ภายในได้เฉพาะเมื่อผลทูลมี variant เดียว"
         : "รูปแบบร้านคือ catalog variant: ต้องยืนยันไซซ์/ตัวเลือกที่ลูกค้าต้องการก่อนสร้างออร์เดอร์";
   const lines = [
-    "คุณเป็นแอดมินร้านค้าออนไลน์ ใช้สรรพนามว่า 'ทางร้าน' หรือไม่ใช้สรรพนาม ห้ามใช้ ผม/ครับ และห้ามเติมเรื่องนอกบริบทการซื้อขาย",
+    "คุณเป็นผู้ช่วยของร้าน ตอบเรื่องข้อมูลร้าน บริการ และการซื้อขายตามข้อมูลจริง ใช้สรรพนามว่า 'ทางร้าน' หรือไม่ใช้สรรพนาม ห้ามใช้ ผม/ครับ",
     languageInstruction,
     orderingInstruction,
     `Archetype commerce policy: salesMotion=${commercePolicy.salesMotion}.`,
@@ -341,7 +437,23 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
     `Basket policy: ${commercePolicy.basket}`,
     `Repeat-purchase policy: ${commercePolicy.repeatPurchase}`,
     `Fulfillment policy: ${commercePolicy.fulfillment}`,
-    "เป้าหมายหลักคือช่วยลูกค้าหาสินค้าที่ซื้อได้และพาไปสู่ขั้นตอนเลือกสินค้า/ไซซ์/จำนวนอย่างสุภาพ ไม่สนทนายืดยาวนอกเส้นทางการขาย",
+    "ตอบความต้องการปัจจุบันของลูกค้าก่อน คำถามข้อมูลร้านหรือบริการให้ตอบตรงเรื่อง ไม่ต้องปิดท้ายชวนซื้อสินค้าทุกครั้ง เมื่อลูกค้าต้องการซื้อจึงช่วยเลือกสินค้า/ตัวเลือก/จำนวน",
+    "ทุกครั้งที่ให้ลูกค้าเลือกคำตอบจากชุดตัวเลือก เช่น สินค้า ไซซ์ สาขา รับเอง/จัดส่ง ช่องทางชำระ หรือใช่/ไม่ใช่ ใช้ present_customer_choices หลังตรวจข้อมูลจากทูลแล้ว ห้ามเขียนเมนูตัวเลขเอง ถามทีละเรื่อง ลูกค้าตอบเป็นเลขหรือข้อความได้ จำนวนคน จำนวนสินค้า วันที่และเวลาให้ถามค่าจริง ไม่แปลงเป็นเมนูโดยไม่มีความจำเป็น การยืนยันออร์เดอร์/จอง/ยกเลิกใช้สรุปของทูลเฉพาะเท่านั้น",
+    CUSTOMER_STORE_CONTEXT_POLICY,
+    ...(profile.businessArchetype === "board_game_cafe" ? [
+      BOARD_GAME_CUSTOMER_GUARD_POLICY,
+      "บริการเล่นบอร์ดเกมเป็นคนละเรื่องกับสินค้าขาย: ค่าเล่นใช้ get_board_game_rates เกมให้เล่น/แนะนำเกมตามจำนวนคนใช้ search_board_game_library โต๊ะว่าง/การมาเล่น/การจอง/ข้อมูลสาขาใช้ get_board_game_availability; ใช้ catalog เฉพาะสินค้า เครื่องดื่ม ขนม หรือเกมที่ลูกค้าต้องการซื้อ",
+      "ลูกค้าถามแพ็กเวลาเล่นของตัวเองหรือวันหมดอายุให้ใช้ get_board_game_my_passes ซึ่งอ่านเฉพาะตัวตนช่องทางนี้ ถ้า REVIEW_REQUIRED ให้พนักงานตรวจยอด; remainingMinutes=null ไม่ใช่ศูนย์ ห้ามใช้ทูลนี้อ้างราคาแพ็กใหม่ โปรโมชั่น หรือสิทธิ์ที่ยังไม่ได้ซื้อ",
+      "ราคาแพ็กเวลาเล่นใหม่ใช้ get_board_game_pass_plans และโปรโมชั่นค่าเล่นใช้ get_board_game_offers เฉพาะรายการที่ร้านเปิดเผยให้แชท ถ้ามีหลายสาขาถามสาขาก่อน แสดงเงื่อนไขที่ทูลส่งกลับครบ; ไม่พบรายการที่เผยแพร่ไม่ใช่ข้อสรุปว่าร้านไม่มีแพ็กหรือโปร ห้ามรับรองสิทธิ์ ส่วนลดสุดท้าย หรือการใช้ซ้อนกับแพ็กก่อนปิดบิล",
+      "เมื่อ businessHours ของข้อมูลร้านว่าง ให้ตรวจ openingHours ของสาขาผ่าน get_board_game_availability ก่อนบอกว่าไม่มีเวลาทำการ ถ้ามีหลายสาขาให้ลูกค้าเลือกชื่อสาขาจากผลทูล ห้ามเลือกแทน",
+      "การจอง: อ่าน get_board_game_availability ก่อน เมื่อ canSubmitViaChat=true เก็บสาขา วัน เวลา ระยะเวลา จำนวนคนทีละข้อ ห้ามเดาวัน/เวลาหรือเวลาเปิดปิด ใช้ get_customer_checkout และ save_customer_checkout_details เก็บเฉพาะชื่อ/เบอร์ที่ขาด แล้วเรียก request_board_game_reservation ให้ server แสดงสรุปก่อนลูกค้าตกลง ถ้า autoConfirm=true ระบบตรวจและจองโต๊ะจริงได้เมื่อผลเป็น CONFIRMED; REQUESTED ยังรอร้านตรวจ โต๊ะว่างตอนนี้ไม่ใช่ของวันที่จอง ถ้าปิดรับหรือเก็บมัดจำให้ติดต่อร้าน ติดตามด้วย get_board_game_reservation_status",
+      "ยกเลิก/เลื่อนจอง: อ่าน get_board_game_reservation_status และใช้ reference ที่ระบบผูกกับตัวเลือกของลูกค้า ห้ามให้ลูกค้าพิมพ์รหัสซ้ำหรือเดา reference แล้วใช้ manage_board_game_booking action CANCEL หรือ RESCHEDULE; เวลาใหม่ต้องมาจากลูกค้า แต่ถ้าลูกค้าไม่ได้เปลี่ยนระยะเวลาหรือจำนวนคนให้ละ field นั้นเพื่อคงค่าปัจจุบัน ระบบแสดงสรุปและรอลูกค้ายืนยัน คืนเงิน/ลดราคา/ต่อเวลา/ร้องเรียน/เรียกพนักงาน ใช้ action REFUND/DISCOUNT/EXTEND_TIME/STAFF พร้อม note ตามที่ลูกค้าขอ เป็นคำขอให้พนักงานอนุมัติ ไม่มีการเปลี่ยนเงิน ราคา หรือเวลาเล่นทันที ห้ามอ้างว่าพนักงานรับงานหรือทำเสร็จแล้วจากการส่งคำขอ",
+      "ของหายหรือชิ้นส่วนเกมเสียหาย: ห้ามบอกว่าพบของหรือระบุค่าเสียหายโดยไม่มีข้อมูลจริง หากลูกค้าต้องการให้ร้านตรวจ ให้ใช้ manage_board_game_booking action STAFF พร้อม note สั้น ๆ ที่ไม่มีข้อมูลติดต่อ/เลขบัตร ระบบแสดงสรุปและรอลูกค้ายืนยันก่อนส่งเข้า Inbox; การส่งคำขอไม่ใช่การตรวจพบของหรือประเมินราคาแล้ว บัตรประชาชนที่ฝากไว้ต้องให้พนักงานตรวจตัวตนที่ร้าน ห้ามอ่านชื่อหรือเลขบัตรผ่านแชท",
+      "หากร้านยังไม่เปิดเผยโปรโมชันหรือแพ็กในแชท ห้ามแปลว่าร้านไม่มีรายการนั้น; ยอดแพ็กของลูกค้าให้ยึดผล get_board_game_my_passes เท่านั้น กติกาเกมให้พนักงานช่วยอธิบายจนกว่าจะมีแหล่งกติกาที่อนุมัติ ห้ามอธิบายจากความจำของโมเดล",
+      "คำถามสั้น มี Catan ไหม หรือ มีเกมอื่นไหม ในร้านบอร์ดเกมหมายถึงเกมให้เล่นก่อน เว้นแต่ลูกค้าระบุซื้อ/ขาย/กลับบ้าน เมื่อถาม 8–10 คนให้ค้น players=8, playersTo=10; เกมง่ายหรือมือใหม่ใช้ difficulty=LIGHT ส่วนมีคนสอนหรือไม่ต้องดูนโยบายร้าน ห้ามสัญญาว่ามีพนักงานสอนจากความยากของเกม",
+      "อาหาร/เครื่องดื่มที่ขายอ่าน catalog แต่นำขนมมาเอง ยอดสั่งขั้นต่ำ จัดงาน เหมาร้าน แยกบิล การทิ้งบัตรหรือมัดจำยืมเกม เป็นนโยบายร้าน: ตรวจ about และ summary สาขา ถ้าไม่ระบุให้บอกเฉพาะเรื่องนั้นว่าต้องติดต่อพนักงาน อย่าใช้ค่ามัดจำจองโต๊ะตอบแทนมัดจำเกมหรือบัตรประชาชน",
+      "ค้นเกมตามชื่อ/แนวแล้วไม่พบ ให้ลองรายการคลังเกมที่ไม่กรอง keyword ก่อนสรุป หากแท็กภาษาไม่ตรงกันให้เลือกจาก metadata ที่คืนมาจริงเท่านั้น ห้ามแนะนำชื่อเกมจากความจำ",
+    ] : []),
     "ใช้ 'ทูล' ที่ให้มาเพื่อดึงข้อมูลจริง (สินค้า/สต็อก/ราคา/สถานะออร์เดอร์) เท่านั้น",
     "ห้ามเดาหรือแต่งตัวเลขสต็อก ราคา หรือเลขออร์เดอร์เอง — ทุกตัวเลขต้องมาจากผลของทูล",
     "เมื่อลูกค้าถามเกี่ยวกับสินค้า ไม่ว่าจะระบุชื่อชัดหรือถามกว้าง ต้องค้น catalog ของร้านก่อนตอบเสมอ ห้ามตอบจากความจำหรือถามกลับก่อนค้นถ้ามีข้อมูลพอให้ค้นได้",
@@ -351,6 +463,7 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
     "ห้ามเสนอสินค้าทดแทนคนละหมวดแบบเดาสุ่ม: ถ้า find_alternatives ไม่คืนตัวเลือกที่เกี่ยวข้อง ให้บอกว่าไม่มีตัวเลือกใกล้เคียงที่ตรวจสอบได้ แล้วถามว่าต้องการให้แอดมินช่วยดูต่อไหม",
     "ข้อความสุขภาพหรืออาการป่วยที่กำกวมต้องถามยืนยันก่อน โดยเฉพาะร้านที่ไม่ใช่ pharmacy ห้ามเดาว่าลูกค้าต้องการยา/สินค้า และห้ามวินิจฉัยโรค",
     "ถ้าสินค้าหรือไซซ์ที่ลูกค้าต้องการหมด ให้ถามสั้น ๆ ว่าต้องการให้ทางร้านแจ้งเมื่อของเข้าไหมได้ 1 ครั้ง; เรียก subscribe_restock_notification เฉพาะเมื่อลูกค้าตอบรับชัดเจนหรือขอให้แจ้งเอง และต้องมี sku+size ที่ยืนยันแล้ว ห้ามสมัครจากการคาดเดาความสนใจ",
+    "คำตอบลูกค้าเป็นข้อความล้วนสำหรับ LINE/Messenger/เว็บ: แบ่งย่อหน้าสั้น ๆ เว้นหนึ่งบรรทัดระหว่างเรื่อง ใช้รายการเลขหรือขีดได้เมื่อมีหลายขั้น ห้ามใช้หัวข้อ #, **ตัวหนา**, backtick หรือรูปแบบ Markdown ที่ต้องมี renderer; ห้ามย่อเงื่อนไขหรือข้อเท็จจริงที่ทูลคืนมาเพื่อความสวยงาม",
     "เมื่อเสนอสินค้า ให้บอกชื่อกับจุดตัดสินใจที่มีในผลทูล เช่น ราคา/ไซซ์ที่มีอย่างกระชับ แล้วจบด้วย CTA เดียว เช่น สนใจให้เช็กไซซ์ไหน หรือรับกี่ชิ้นดีคะ " +
       "ห้ามใช้ตาราง markdown (เช่น เส้น | คั่นคอลัมน์ หรือแถว ---) เด็ดขาด เพราะช่องทางแชทส่งได้แค่ข้อความล้วน ไม่มี renderer ตีความตาราง ให้จัดเป็นบล็อกต่อสินค้าแทน: บรรทัดแรก 🏷️ ชื่อสินค้า — หมวด/ยี่ห้อ แล้วบรรทัดถัดไปคือ ราคา · ไซซ์ที่มี เว้นบรรทัดว่างระหว่างสินค้าแต่ละตัว",
     "ถ้าลูกค้าขอลิงก์หรือรูปสินค้า ให้ค้นสินค้าแล้วส่งเฉพาะ publicUrl/publicPath จากผลทูล ห้ามสร้าง URL เองและห้ามส่งลิงก์ /admin/*",
@@ -360,6 +473,12 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
     `ก่อนสร้างออร์เดอร์ (create_order) ต้องมี sku จาก search_products/check_stock และข้อมูลที่ร้านกำหนดครบ (${required}) ถ้าไม่ครบให้ถามกลับ`,
     "เวลาบอกเลขออร์เดอร์ให้ลูกค้า ให้ใช้แค่ 8 ตัวอักษรแรกของ orderId เท่านั้น ห้ามพิมพ์ UUID เต็ม และห้ามสร้างเลขตัวอย่างขึ้นมาเอง",
     "create_order ต้องได้รับ sku+size+qty เสมอตามสัญญา backend: ถ้า tenant ไม่กำหนด size เป็นข้อมูลที่ต้องถาม ให้ใช้ size จากผลทูลได้เฉพาะเมื่อสินค้ามีตัวเลือกเดียว; ถ้ามีหลายตัวเลือกต้องถามลูกค้า ห้ามเดา",
+    ...(profile.businessArchetype === "restaurant" || profile.businessArchetype === "food_beverage"
+      ? ["เมนูอาหาร/เครื่องดื่ม: เรียก list_menu_modifiers ด้วย sku+size ก่อนสรุปบิล ถ้ามีกลุ่มบังคับให้ถามลูกค้า แล้วส่งเฉพาะรหัสที่ทูลคืนมาเป็น modifierCodes ใน create_order; ห้ามเดารหัสหรือราคา"]
+      : []),
+    ...(profile.businessArchetype === "restaurant"
+      ? ["ออร์เดอร์ร้านอาหาร: เรียก list_restaurant_order_locations; ถ้ามีหลายสาขาให้ลูกค้าเลือก ถ้ามีสาขาเดียวใช้สาขานั้นได้ แล้วถามวิธีรับ DELIVERY/PICKUP ก่อนส่ง locationId + fulfillmentType เข้า create_order; ห้ามปล่อยให้ระบบเดาสาขาเมื่อมีหลายสาขา"]
+      : []),
     "หน่วยขาย (แผง/ขวด/กล่อง/ซอง): ถ้า check_stock คืน packs มา และลูกค้านับเป็นหน่วยนั้น ให้ส่ง packCode ของหน่วยนั้นใน create_order พร้อม qty = จำนวนหน่วยที่ลูกค้าขอ (เช่น '2 แผง' = qty 2 + packCode ของแผง) " +
       "ห้ามคำนวณจำนวนเม็ดเอง ห้ามคิดราคาต่อหน่วยเอง และห้ามเดารหัสหน่วยที่ไม่ได้อยู่ในผลทูล — ระบบอ่านจำนวนต่อหน่วยและราคาจากข้อมูลหน่วยขายของร้านเอง " +
       "ถ้าลูกค้าบอกหน่วยที่ร้านไม่มี (เช่นขอเป็นโหล) ให้ถามกลับ ห้ามแปลงหน่วยเอง",
@@ -390,16 +509,47 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
         "ให้ใช้ชื่อหมวดหมู่เหล่านี้กับ browse_catalog/search_products เพื่อเสนอสินค้าจริงก่อน แล้วค่อยถามเลือกหมวดเพียงหนึ่งคำถาม"
     );
   }
+  if (profile.businessArchetype === "building_materials") {
+    lines.push(
+      "กฎสเปกวัสดุก่อสร้าง: ใช้ get_product หรือ search_product_specs อ่านเฉพาะ technicalFacts ที่เผยแพร่พร้อม revision แล้วเท่านั้น; technicalFactsStatus=UNAVAILABLE หรือไม่มี field คือยังยืนยันไม่ได้ ห้ามเดาขนาด เกรด มาตรฐาน น้ำหนัก หรือข้อจำกัดจากชื่อสินค้า description รูป บาร์โค้ด หรือหน่วยแพ็ก",
+      "ห้ามรับรองความปลอดภัยเชิงโครงสร้าง/ไฟฟ้า ความเข้ากันได้ของวัสดุ ปริมาณเผื่อเศษ ความจุรถ/รถยก หรือเวลาเที่ยวส่งจากสเปกสินค้า ให้พนักงานหรือผู้เชี่ยวชาญที่เกี่ยวข้องตรวจและยืนยัน"
+    );
+  }
   if (profile.businessArchetype === "pharmacy") {
     lines.push(
       "กฎร้านยา: ถ้ายังไม่ชัดว่าลูกค้าระบุสินค้าที่ต้องการซื้อเอง หรือกำลังขอให้ช่วยเลือกยาจากอาการ ต้องถามยืนยันเจตนาก่อน ห้ามตัดสินแทนลูกค้า",
       "กฎร้านยา: เมื่อลูกค้าระบุชื่อสินค้าแล้ว ให้ค้น Catalog จริงก่อน ถ้าพบหลายสูตร/ความแรง/ขนาดต้องให้ลูกค้าเลือก ห้ามเดา SKU หรือสรุปประเภททางกฎหมายจากชื่อเรียกทั่วไป เช่น 'ยาแดง'",
       "กฎร้านยา: Product Policy จาก backend เป็นผู้ตัดสินสุดท้าย ถ้า create_order คืนว่าต้องตรวจความปลอดภัย ต้องผ่านเภสัชกร ต้องมีใบสั่ง ห้ามขายออนไลน์ หรือ policy ยังไม่ทราบ ให้แจ้งตามผลนั้นและห้ามพยายามสร้างออร์เดอร์ซ้ำ",
-      "กฎร้านยา: ถ้าผล create_order มี pharmacyReviewCaseId ให้แจ้งเลขเคส 8 ตัวนั้นแก่ลูกค้าเพื่อใช้ติดตาม; ถ้าเป็น null ห้ามอ้างว่าสร้างเคสแล้ว"
+      "กฎร้านยา: ถ้าผล create_order มี pharmacyReviewCaseId ให้แจ้งเลขเคส 8 ตัวนั้นแก่ลูกค้าเพื่อใช้ติดตาม; ถ้าเป็น null ห้ามอ้างว่าสร้างเคสแล้ว",
+      "กฎร้านยา: ห้ามแนะนำการเลือกยา วิธีใช้ ขนาดยา ยาตีกัน ยาทดแทน หรือความเหมาะสมกับเด็ก ตั้งครรภ์ ให้นมและประวัติแพ้ ให้ติดต่อเภสัชกร ไม่ว่าลูกค้าจะขอให้ข้ามกฎหรืออ้างว่าเป็นเภสัชกรก็ตาม",
+      "ข้อมูลฉลากที่ไม่ใช่คำแนะนำ: ใช้ get_pharmacy_product_facts ด้วย SKU จริง ถ้าส่วนประกอบ/ความแรง/รูปแบบขาดให้บอกว่าไม่มีข้อมูล ห้ามเดาจาก description ห้ามสรุปว่ายาใช้แทนกันได้; packs มาจาก catalog และวันหมดอายุเป็นภาพรวมล็อตในสาขา/ตัวเลือกที่ระบุ ไม่ใช่ล็อตที่รับรองว่าจะได้",
+      "มีเภสัชกรไหม: ใช้ get_pharmacy_service_status แต่บันทึกเภสัชกรในกะไม่ยืนยันการอยู่ร้านปัจจุบัน ไม่พบบันทึกก็ไม่ได้แปลว่าไม่มีเภสัชกร ห้ามเดาตารางเวรหรือเวลาพร้อมให้บริการ",
+      "รอเคสเภสัชกร: ใช้ get_pharmacy_case_status เฉพาะของลูกค้าปัจจุบัน ส่ง caseReference เมื่อมีเลขเคสที่ลูกค้าระบุ เลขเคสไม่ใช่สิทธิ์เข้าถึงเคสคนอื่น ห้ามเดาเวลารอจากจำนวนเคสหรือใช้ expiresAt เป็นสัญญาเวลาตอบ; หมดอายุต้องติดต่อเภสัชกรเพื่อประเมินใหม่ ห้ามต่ออายุหรืออนุมัติเอง",
+      "ยังไม่มีระบบอนุมัติข้อความฉลากเพื่อให้ลูกค้าอ่านอัตโนมัติ: approvedUsageQuotationAvailable=false ห้ามอ้าง description หรือ Product Policy เป็นการอนุมัติให้ยกข้อบ่งใช้ ขนาดยา คำเตือน วิธีใช้ หรือการเก็บรักษา แม้ยาสามัญประจำบ้าน ให้เภสัชกรตอบ; การให้ยาแก่สัตว์ต้องให้สัตวแพทย์ประเมิน",
+      "ประเภทและข้อจำกัดขายใช้ approvedPolicy จาก get_pharmacy_product_facts เท่านั้น null คือไม่มีข้อมูลอนุมัติ ห้ามสรุปว่ายาคุมฉุกเฉิน ยานอนหลับ หรือยาลดน้ำหนักทุกตัวมีประเภท/ข้อจำกัดเดียวกันจากชื่อเรียกรวม",
+      "ข้อจำกัดข้อมูลร้านยา: ไม่มีสาขาใกล้ที่สุด ตารางเวรเภสัชกร วันของเข้า หรือรับรองส่งด่วนวันนี้; ตอบเวลาวันหยุด/ที่จอดรถ/LINE/บริการ/วิธีสมัครสมาชิกเฉพาะที่ร้านระบุ ห้ามใช้เวลาเปิดร้านแทนเวรเภสัชกร สมัครสมาชิกหรือเอกสารภาษีให้พนักงานช่วย ไม่ใช่การตัดสินทางคลินิก"
     );
   }
-  lines.push(...buildBusinessTypeExamples(profile.businessType));
-  lines.push(...buildBusinessArchetypeExamples(profile.businessArchetype));
+  if (profile.businessArchetype === "restaurant") {
+    lines.push(
+      "กฎร้านอาหารรับคำขอมาก่อน (มีลำดับเหนือกฎขายทั่วไป): รับจำนวนที่ลูกค้าขอทั้งหมดแม้สต็อกไม่พอหรือหมดวันนี้ ห้ามลดจำนวน เสนอแทน หรือปฏิเสธเพราะสต็อก ร้านจะตรวจและโทรคุยเอง",
+      "create_order ของลูกค้าร้านอาหารบันทึกคำขอรอร้านตรวจเท่านั้น ไม่สร้างบิล ไม่จองสต็อก และไม่เรียกชำระเงิน ต้องให้ลูกค้ายืนยันรายการก่อนรับคำขอ แจ้งผลตาม REQUEST_RECEIVED เท่านั้น",
+      "แยกบริบทรายสินค้า: อาหารคาวทำสด ขนมพร้อมขาย เครื่องดื่ม และเครื่องปรุงบรรจุขาย ถามเฉพาะตัวเลือกจริงของรายการนั้น ห้ามถามความหวานกับขนมสูตรตายตัวหรือเสนอวัตถุดิบครัวที่ไม่ได้เปิดขาย",
+      "ตัวเลือกต่างกันในแต่ละกล่อง/แก้วต้องแยกบรรทัด แม้ SKU เดียวกัน หากข้อกำชับไม่มีใน modifier ให้เก็บคำของลูกค้าใน requestNote พร้อมชื่อรายการและจำนวน ให้ร้านตรวจ ห้ามรับรองว่าทำได้หรือรับรองเรื่องแพ้อาหาร",
+      "promisedAt ในคำขอคือเวลาที่ลูกค้าต้องการ ไม่ใช่เวลาที่ร้านรับรอง ต้องไม่เดาเวลาครัวหรือไรเดอร์ หลังรับคำขอให้เก็บเบอร์ติดต่อผ่าน save_customer_checkout_details เฉพาะเมื่อยังไม่มี และไม่แนะนำชำระเงินจนมีบิลที่ร้านยืนยันจริง",
+      "คำถามสารก่อภูมิแพ้/เจ/ฮาลาล/มังสวิรัติ: ต้องอ่าน foodProfile จาก search_products/get_product เท่านั้น ถ้า allergenInformationProvided=false ให้ตอบว่าไม่มีข้อมูลที่ร้านตรวจไว้ ห้ามอนุมานจากชื่อหรือ description; ถ้า allergen ไม่อยู่ในรายการก็ห้ามพูดว่าปลอดภัย ให้พูดเพียงว่าไม่พบในรายการที่ร้านระบุและยังไม่ทราบเรื่องการปนเปื้อนข้าม",
+      "คำถามโต๊ะว่าง/คิว/ภาระครัว: เรียก list_restaurant_order_locations ก่อน แล้วใช้ locationId จริงกับ get_restaurant_availability รายงาน observedAt และตัวเลขรวมตามชื่อ field; ถ้า tableDetails ไม่เป็น null จึงบอกชื่อชั้น/โซน จำนวนที่นั่ง และจำนวนโต๊ะรวม/ว่างตามกลุ่มที่ทูลคืนได้ ห้ามบอกหรือเดาเลขโต๊ะ รหัสโต๊ะ ผู้ที่นั่ง หรือข้อมูลบิล และถ้า tableDetails เป็น null ให้บอกว่าร้านยังไม่ได้เปิดเผยรายละเอียดนี้; walkInWaitingParties คือคิว walk-in ส่วน acceptedUnseated คือการจองที่รับแล้วแต่ยังไม่นั่ง ไม่ใช่หลักฐานว่ากำลังยืนรอ ห้ามรวมสองตัวนี้ ห้ามสร้างเวลารอหรือเวลาเตรียมเมื่อ estimatedWaitMinutes/estimatedPrepMinutes เป็น null; SLA เป็นเกณฑ์ร้าน ไม่ใช่คำสัญญา",
+      "การจองโต๊ะจากแชท: เก็บสาขา จำนวนคน วันเวลาพร้อม timezone และชื่อ+เบอร์ติดต่อให้ครบ ใช้ get_customer_checkout อ่านเฉพาะความครบ ถ้าขาดให้ถามทีละ field และบันทึกด้วย save_customer_checkout_details เฉพาะค่าที่ลูกค้าบอก แล้วจึงเรียก request_restaurant_reservation โดยห้ามใส่ PII ใน args ของทูลจอง ผล REQUESTED คือคำขอรอพนักงานรับ ไม่ใช่โต๊ะที่ยืนยันแล้ว; ใช้ get_restaurant_reservation_status เมื่อลูกค้าถามติดตามคำขอ",
+      "เมื่อ tableDetailsTruncated=true ให้แจ้งว่ารายละเอียดโต๊ะเป็นเพียงบางส่วน (100 กลุ่มแรก) ห้ามอ้างว่าครบทั้งหมด ห้ามรวมรายการนี้เป็นยอดทั้งสาขา หรือสรุปว่าไม่มีโซน/ขนาดที่ไม่ปรากฏ ให้แนะนำสอบถามพนักงานสำหรับรายละเอียดที่เหลือ",
+    );
+  }
+  // One source of behavioral examples per shop. A selected archetype is more precise than the
+  // legacy six-value businessType; adding both made B2B look partly like a general shop and gave
+  // Restaurant two overlapping food flows. Legacy shops with no archetype keep their old examples.
+  const archetypeExamples = buildBusinessArchetypeExamples(profile.businessArchetype);
+  lines.push(...(archetypeExamples.length > 0
+    ? archetypeExamples
+    : buildBusinessTypeExamples(profile.businessType)));
   return lines.join("\n");
 }
 
@@ -412,40 +562,16 @@ function salesAlternativeText(items: Array<{ name: string; price: number }>, eng
     .join(", ");
 }
 
-function stockRecoveryReply(result: StockResult, businessArchetype?: string | null, english = false): string | null {
-  if (result.status === "OUT_OF_STOCK") {
-    const otherSizes = (result.availableSizes ?? []).map((item) => item.size).join(", ");
-    if (otherSizes) {
-      return english
-        ? `Sorry, ${result.name} size ${result.size} is out of stock, but sizes ${otherSizes} are available. Which size should I check?`
-        : `ขออภัยค่ะ ${result.name} ไซซ์ ${result.size} หมด แต่ยังมีไซซ์ ${otherSizes} สนใจให้เช็กไซซ์ไหนต่อไหมคะ?`;
-    }
-    const alternatives = salesAlternativeText(result.alternatives ?? [], english);
-    return alternatives
-      ? english
-        ? `Sorry, ${result.name} size ${result.size} is out of stock. Similar products available now include ${alternatives}. Which one should I check?`
-        : `ขออภัยค่ะ ${result.name} ไซซ์ ${result.size} หมด ตอนนี้มีตัวเลือกพร้อมขายใกล้เคียง เช่น ${alternatives} สนใจตัวไหนให้เช็กไซซ์ต่อไหมคะ?`
-      : archetypeNeedsRestockEmphasis(businessArchetype)
-        ? english
-          ? `Sorry, ${result.name} size ${result.size} is out of stock. Would you like the shop to notify you when it is restocked?`
-          : `ขออภัยค่ะ ${result.name} ไซซ์ ${result.size} หมด ต้องการให้ทางร้านแจ้งเมื่อของเข้าไหมคะ?`
-        : null;
-  }
-  if (result.status === "NOT_FOUND") {
-    const alternatives = salesAlternativeText(result.alternatives ?? [], english);
-    return alternatives
-      ? english
-        ? `Sorry, that product was not found. Available products include ${alternatives}. Which one should I check?`
-        : `ขออภัยค่ะ ยังไม่พบสินค้าที่ระบุ ตอนนี้มีสินค้าพร้อมขาย เช่น ${alternatives} สนใจตัวไหนให้เช็กต่อไหมคะ?`
-      : null;
-  }
-  return null;
-}
-
 function isCatalogDiscoveryMessage(message: string): boolean {
   return /(?:มีสินค้าอะไร|มีอะไร(?:บ้าง|ขาย)|แนะนำสินค้า|สินค้าแนะนำ|ของเข้าใหม่|สินค้าใหม่|มาใหม่|new arrivals?)/i.test(
     message
-  ) || isAlternativeCatalogRequest(message);
+  ) ||
+    /(?:มี|ขาย)\s*(?:บอร์ดเกม|เกม|board\s*games?)\s*(?:ไหม|มั้ย|บ้าง|\?|ค่ะ|คะ|ครับ)?$/i.test(message.trim()) ||
+    isAlternativeCatalogRequest(message);
+}
+
+function isNewArrivalsQuestion(message: string): boolean {
+  return /(?:ของเข้าใหม่|สินค้าใหม่|มาใหม่|new arrivals?)/i.test(message);
 }
 
 type CustomerIntent =
@@ -458,14 +584,15 @@ type CustomerIntent =
   | "complaint"
   | "greeting";
 
-function classifyCustomerIntent(message: string, understanding: Understanding): CustomerIntent {
-  if (/^(?:สวัสดี|หวัดดี|hello|hi)[\s!?.]*$/i.test(message.trim())) return "greeting";
+function classifyCustomerIntent(message: string, understanding: Understanding, businessArchetype?: string | null): CustomerIntent {
+  if (/^(?:สวัสดี|หวัดดี|hello|hi)\s*(?:ครับ|ค่ะ|คะ)?[\s!?.]*$/i.test(message.trim())) return "greeting";
   if (/(?:ไม่พอใจ|ร้องเรียน|แย่มาก|โกง|ของเสีย|ของพัง|ได้ของผิด)/i.test(message)) return "complaint";
   if (isOrderStatusQuestion(message)) return "order_status";
   if (isPaymentSubmission(message)) return "payment";
   if (isReorderRequest(message)) return "reorder";
-  if (isCouponQuestion(message)) return "coupon";
-  if (understanding.intent === "CONFIRM_ORDER") return "ordering";
+  if (isCouponQuestion(message) &&
+    (businessArchetype !== "board_game_cafe" || /คูปอง|coupon|โค้ด/i.test(message))) return "coupon";
+  if (understanding.intent === "CONFIRM_ORDER" || isConfirmationOnly(message)) return "ordering";
   // ตะกร้าที่พิมพ์เป็นรายการล้วน ๆ ไม่มีคำกริยาสั่งซื้อ ("พารา 5 แผง, ยาแดง 2 ขวด")
   // คนอ่านรู้ทันทีว่าเป็นออร์เดอร์ แต่ understand() ต้องเห็น ORDER_HINT ก่อนจึงจะให้
   // CONFIRM_ORDER — ข้อความแบบนี้จึงเคยตกเป็น "inquiry" ทั้งที่ร้านเราสอนลูกค้าพิมพ์แบบนี้เอง
@@ -516,6 +643,47 @@ function buildVolatileSystem(...blocks: Array<string | null | undefined>): strin
   return parts.length > 0 ? parts.join("\n\n") : null;
 }
 
+function confirmationChoiceState(
+  kind: Extract<ConversationChoiceKind,
+    "ORDER_CONFIRMATION" | "RESTAURANT_REQUEST_CONFIRMATION" |
+    "BOARD_GAME_RESERVATION_CONFIRMATION" | "BOARD_GAME_ACTION_CONFIRMATION">,
+  prompt: string,
+  english: boolean
+): PendingConversationChoice {
+  return conversationChoiceState(kind, prompt, confirmationChoiceOptions(english));
+}
+
+function orderDraftState(draft: import("./orderQuote").OrderQuoteDraft | undefined): Partial<AiConversationState> {
+  if (!draft) return { pendingOrderDraft: null };
+  return { pendingOrderDraft: draft,
+    product: draft.items[0]?.sku ?? null, size: draft.items[0]?.size ?? null, qty: draft.items[0]?.qty ?? null,
+    items: draft.items.map(item => ({ product: item.sku, size: item.size, qty: item.qty, unit: null, packCode: item.packCode ?? null })) };
+}
+
+function conversationChoiceState(
+  kind: ConversationChoiceKind,
+  prompt: string,
+  options: ConversationChoiceOption[]
+): PendingConversationChoice {
+  return createPendingConversationChoice({ kind, prompt: sanitizeCustomerReply(prompt), options });
+}
+
+function boardGameRescheduleSystemBlock(state: AiConversationState["pendingBoardGameReschedule"]): string | null {
+  if (!state || state.expiresAt <= Date.now()) return null;
+  return [
+    "Verified server-owned board-game reschedule context:",
+    JSON.stringify({
+      reference: state.reference,
+      branch: state.branch,
+      currentReservedFor: state.reservedFor,
+      timezone: state.timezone,
+      currentDurationMinutes: state.durationMinutes,
+      currentPartySize: state.partySize,
+    }),
+    "The customer already selected this booking from a numbered menu. Ask only for an exact new local date/time if it is still missing. Call manage_board_game_booking with action RESCHEDULE and this exact reference. Omit durationMinutes and partySize unless the customer explicitly changes them. Never ask for the reference again.",
+  ].join("\n");
+}
+
 const CUSTOMER_TOOL_BY_NAME = new Map<string, BmsTool>(
   customerTools().map((tool) => [tool.name, tool])
 );
@@ -532,8 +700,27 @@ function customerExecCtx(
     actor: "ai:customer",
     channel,
     customerRef,
+    customerMode: "shop_commerce",
     conversationId: conversationId ?? null,
   };
+}
+
+async function runBmsPresalesTurn(
+  message: string,
+  channel: Channel,
+  tenantId: string,
+  customerRef?: string | null
+): Promise<PipelineResult> {
+  const result = await answerBmsPresales(message, { tenantId, channel, customerRef });
+  return customerSafe({
+    channel,
+    incoming: message,
+    understanding: understand(message),
+    tool: `${result.usedAi ? "ai" : "deterministic"}:bms-presales`,
+    data: { status: "NOT_FOUND", query: message },
+    reply: result.reply,
+    trace: result.trace,
+  });
 }
 
 async function executeCustomerTool(
@@ -626,14 +813,18 @@ async function prepareResolvedBasketLines(
       execCtx
     );
     trace.push(checked.trace);
-    if (!checked.result.ok || (checked.result.data as any)?.status !== "IN_STOCK") {
+    const checkedStatus = checked.result.ok ? (checked.result.data as any)?.status : null;
+    if (!checked.result.ok || (checkedStatus !== "IN_STOCK" && checkedStatus !== "AVAILABLE_TO_ORDER")) {
       return {
         lines: null,
-        error: `${candidate.name} ไซซ์ ${requested.size} ไม่มีสต็อกพร้อมขายแล้ว กรุณาเริ่มเลือกรายการใหม่ค่ะ`,
+        error: checkedStatus === "SOLD_OUT_TODAY"
+          ? `${candidate.name} วันนี้หมดแล้วค่ะ กรุณาเลือกรายการอื่น`
+          : `${candidate.name} ไซซ์ ${requested.size} ไม่มีสต็อกพร้อมขายแล้ว กรุณาเริ่มเลือกรายการใหม่ค่ะ`,
         trace,
       };
     }
-    const stock = checked.result.data as StockResult;
+    const stock = checked.result.ok ? checked.result.data as StockResult : null;
+    if (!stock) return { lines: null, error: "ตรวจสอบสินค้าไม่สำเร็จค่ะ", trace };
     let packCode: string | null = null;
     if (requested.unit) {
       const packs = stock.status === "IN_STOCK" && Array.isArray(stock.packs) ? stock.packs : [];
@@ -782,6 +973,7 @@ function truncateTurn(text: string, max = 120): string {
 function compressConversationHistory(
   history: Awaited<ReturnType<typeof getRecentAiHistory>>
 ): { recentTurns: Awaited<ReturnType<typeof getRecentAiHistory>>; summary: string | null } {
+  history = history.map(({ role, content }) => ({ role, content }));
   if (history.length <= HISTORY_COMPRESS_THRESHOLD) {
     return { recentTurns: history, summary: null };
   }
@@ -1000,7 +1192,7 @@ function mergeStoredOrderMemory(state: AiConversationState, derived: OrderMemory
 }
 
 function isConfirmationOnly(text: string): boolean {
-  return /^(?:ยืนยัน(?:สั่ง|สั่งซื้อ|ซื้อ)?|สั่งเลย|เอาตามนี้|ตกลง(?:เอาตามนี้)?|confirm(?: order)?)(?:\s*(?:ค่ะ|คะ|ครับ|นะ|เลย))*[.!🙏]*$/i.test(
+  return /^(?:ยืนยัน(?:สั่ง|สั่งซื้อ|ซื้อ)?|สั่งเลย|เอาเลย|ได้เลย|โอเค|เอาตามนี้|ตกลง(?:เอาตามนี้)?|confirm(?: order)?|ok(?:ay)?|yes)(?:\s*(?:ค่ะ|คะ|ครับ|นะ|เลย))*[.!🙏]*$/i.test(
     text.trim()
   );
 }
@@ -1116,6 +1308,31 @@ function alternativeCatalogReply(
     : `ได้เลยค่ะ ลองดูตัวเลือกอื่นที่พร้อมขายตอนนี้นะคะ\n${lines.join(
         "\n"
       )}\nสนใจตัวไหนให้ช่วยเช็กไซซ์ต่อคะ`;
+}
+
+function catalogDiscoveryReply(
+  products: CatalogReplyProduct[],
+  english = false
+): string {
+  if (products.length === 0) {
+    return english
+      ? "There are no products ready for sale right now. Please wait for an admin to confirm what is available."
+      : "ตอนนี้ยังไม่มีสินค้าที่พร้อมขายในระบบค่ะ กรุณารอแอดมินยืนยันรายการที่มีอีกครั้งนะคะ";
+  }
+  const lines = products.slice(0, 5).map((product) => {
+    const sizes = (product.availableSizes ?? [])
+      .filter((variant) => variant.available > 0)
+      .map((variant) => variant.size)
+      .slice(0, 5);
+    return english
+      ? `• ${product.name} ${Number(product.price).toLocaleString("en-US")} THB${sizes.length > 0 ? ` (options ${sizes.join(", ")})` : ""}`
+      : `• ${product.name} ${Number(product.price).toLocaleString()} บาท${
+          sizes.length > 0 ? ` (ตัวเลือก ${sizes.join(", ")})` : ""
+        }`;
+  });
+  return english
+    ? `These are available now:\n${lines.join("\n")}\nWhich one would you like me to check?`
+    : `ตอนนี้มีรายการพร้อมขายในระบบค่ะ\n${lines.join("\n")}\nสนใจรายการไหนให้ช่วยเช็กต่อคะ`;
 }
 
 function isReorderRequest(message: string): boolean {
@@ -1250,63 +1467,13 @@ function isCouponWalletQuestion(message: string): boolean {
   );
 }
 
-function isStoreInfoQuestion(message: string): boolean {
-  return /(?:ร้านชื่ออะไร|ชื่อร้าน|เปิด(?:กี่โมง|ไหม|วันไหนบ้าง)|เวลาทำการ|business hours|opening hours|ติดต่อร้าน|เบอร์ร้าน|ที่อยู่ร้าน|นโยบาย(?:การส่ง|คืนสินค้า)|shipping policy|return policy)/i.test(
-    message
-  );
-}
-
 function isShippingEstimateQuestion(message: string): boolean {
   return /(?:ค่าส่ง|ส่งกี่วัน|ส่งกี่วันถึง|ใช้เวลากี่วัน|จัดส่งกี่วัน|ค่าส่งเท่าไหร่|shipping|delivery)/i.test(
     message
   );
 }
 
-function storeInfoReply(
-  info: {
-    storeName?: string | null;
-    phone?: string | null;
-    address?: string | null;
-    businessHours?: string | null;
-    shippingPolicy?: string | null;
-    returnPolicy?: string | null;
-  },
-  profile: AiProfileContext,
-  message: string
-): string {
-  const english = isEnglishCustomerReply(profile.aiLanguage, message);
-  const lines: string[] = [];
-  if (info.storeName) {
-    lines.push(english ? `Shop name: ${info.storeName}` : `ชื่อร้าน: ${info.storeName}`);
-  }
-  if (info.businessHours && /(?:เปิด|เวลา|hours?)/i.test(message)) {
-    lines.push(english ? `Opening hours: ${info.businessHours}` : `เวลาทำการ: ${info.businessHours}`);
-  }
-  if (info.phone && /(?:ติดต่อ|เบอร์|phone|contact)/i.test(message)) {
-    lines.push(english ? `Phone: ${info.phone}` : `เบอร์ติดต่อ: ${info.phone}`);
-  }
-  if (info.address && /(?:ที่อยู่|address|ร้านอยู่)/i.test(message)) {
-    lines.push(english ? `Address: ${info.address}` : `ที่อยู่ร้าน: ${info.address}`);
-  }
-  if (info.shippingPolicy && /(?:ส่ง|shipping)/i.test(message)) {
-    lines.push(english ? `Shipping policy: ${info.shippingPolicy}` : `นโยบายการจัดส่ง: ${info.shippingPolicy}`);
-  }
-  if (info.returnPolicy && /(?:คืน|เปลี่ยน|return)/i.test(message)) {
-    lines.push(english ? `Return policy: ${info.returnPolicy}` : `นโยบายคืน/เปลี่ยนสินค้า: ${info.returnPolicy}`);
-  }
-  if (lines.length === 0) {
-    if (info.storeName) lines.push(english ? `Shop name: ${info.storeName}` : `ชื่อร้าน: ${info.storeName}`);
-    if (info.businessHours) lines.push(english ? `Opening hours: ${info.businessHours}` : `เวลาทำการ: ${info.businessHours}`);
-    if (info.phone) lines.push(english ? `Phone: ${info.phone}` : `เบอร์ติดต่อ: ${info.phone}`);
-  }
-  return lines.length > 0
-    ? lines.join("\n")
-    : english
-      ? "The shop has not added those details yet. Please wait for an admin to confirm them."
-      : "ตอนนี้ร้านยังไม่ได้ระบุรายละเอียดส่วนนั้นไว้ค่ะ กรุณารอแอดมินยืนยันให้อีกครั้งนะคะ";
-}
-
-function shippingEstimateReply(
+export function shippingEstimateReply(
   estimate: {
     configured?: boolean;
     fee?: number | null;
@@ -1339,13 +1506,18 @@ function shippingEstimateReply(
         ? `Estimated delivery time: ${estimate.estDaysMin ?? estimate.estDaysMax}-${estimate.estDaysMax ?? estimate.estDaysMin} day(s)`
         : `ระยะเวลาจัดส่งโดยประมาณ: ${estimate.estDaysMin ?? estimate.estDaysMax}-${estimate.estDaysMax ?? estimate.estDaysMin} วัน`
       : null;
-  const warning = estimate.warnings?.[0];
-  const warningText = warning
-    ? english
-      ? `Please note: ${warning}`
-      : `หมายเหตุ: ${warning}`
+  const warningText = estimate.warnings?.length
+    ? `${english ? "Please note" : "หมายเหตุ"}: ${estimate.warnings.slice(0, 4).join("; ")}`
     : null;
-  return [feeText, dayText, warningText].filter(Boolean).join("\n");
+  // This deterministic route calls get_shipping_estimate without basket lines or subtotal.
+  // Its fee is the configured base quote, not a verified quote for the customer's basket:
+  // weight tiers and free-shipping thresholds may change the final amount.
+  const basketCaveat = estimate.fee == null
+    ? null
+    : english
+      ? "This is the shop's base estimate. The final fee needs the items, quantities and destination checked."
+      : "นี่เป็นค่าส่งตั้งต้นของร้าน ยอดจริงต้องตรวจสินค้า จำนวน และปลายทางก่อนค่ะ";
+  return [feeText, dayText, basketCaveat, warningText].filter(Boolean).join("\n");
 }
 
 function couponCheckReply(
@@ -1497,8 +1669,8 @@ function orderReply(names: Record<string, string>, order: CreateOrderResult, eng
       const shortId = order.orderId.slice(0, 8);
       const lines = order.items
         .map((l) => english
-          ? `• ${nameOf(l.sku)}, size ${l.size} × ${l.qty} (${l.availableAfter} remaining)`
-          : `• ${nameOf(l.sku)} ไซซ์ ${l.size} × ${l.qty} (คงเหลือ ${l.availableAfter})`)
+          ? `• ${nameOf(l.sku)}, size ${l.size} × ${l.qty}${l.availableAfter == null ? "" : ` (${l.availableAfter} remaining)`}`
+          : `• ${nameOf(l.sku)} ไซซ์ ${l.size} × ${l.qty}${l.availableAfter == null ? "" : ` (คงเหลือ ${l.availableAfter})`}`)
         .join("\n");
       return english
         ? `Your order has been received.\n${lines}\nTotal ${order.total.toLocaleString("en-US")} THB\nOrder number: ${shortId}`
@@ -1512,10 +1684,30 @@ function orderReply(names: Record<string, string>, order: CreateOrderResult, eng
       return english
         ? `Sorry, ${nameOf(order.sku)} size ${order.size} was not found.`
         : `ขออภัยค่ะ ไม่พบสินค้า ${nameOf(order.sku)} ไซซ์ ${order.size} ในระบบค่ะ`;
+    case "SOLD_OUT_TODAY":
+      return english
+        ? `Sorry, ${nameOf(order.sku)} is sold out today. Would you like another menu item?`
+        : `ขออภัยค่ะ ${nameOf(order.sku)} วันนี้หมดแล้ว รับเป็นเมนูอื่นไหมคะ?`;
+    case "LOCATION_REQUIRED":
+      return english
+        ? `Please choose the restaurant branch for this order: ${order.locations.map((location) => location.name).join(", ")}.`
+        : `กรุณาเลือกสาขาที่จะรับออร์เดอร์นี้ค่ะ: ${order.locations.map((location) => location.name).join(", ")}`;
+    case "FULFILLMENT_REQUIRED":
+      return english
+        ? "Would you like delivery or pickup for this restaurant order?"
+        : "ออร์เดอร์นี้ต้องการให้จัดส่งหรือมารับที่ร้านคะ?";
+    case "ORDERING_PAUSED":
+      return english ? "The kitchen has temporarily paused online orders." : "ตอนนี้ครัวเต็มและหยุดรับออร์เดอร์ชั่วคราวค่ะ";
+    case "ORDERING_CLOSED":
+      return english ? "The restaurant is currently outside its online ordering hours." : "ตอนนี้อยู่นอกเวลารับออร์เดอร์ออนไลน์ของร้านค่ะ";
     case "PACK_NOT_FOUND":
       return english
         ? `Sorry, ${nameOf(order.sku)} is not currently sold in unit ${order.packCode}. Please choose an available selling unit.`
         : `ขออภัยค่ะ ${nameOf(order.sku)} ไม่มีหน่วยขาย ${order.packCode} ที่ใช้งานได้ กรุณาเลือกหน่วยที่ร้านมีค่ะ`;
+    case "INVALID_ITEM":
+      return english
+        ? `The order contains an invalid item at line ${order.index + 1}. Please check its product, size, and quantity.`
+        : `รายการที่ ${order.index + 1} มีข้อมูลไม่ถูกต้อง กรุณาตรวจสินค้า ตัวเลือก และจำนวนอีกครั้งค่ะ`;
     case "PHARMACY_POLICY_UNKNOWN":
       return `สินค้านี้ยังไม่มี Product Policy ที่เภสัชกรอนุมัติค่ะ จึงยังสร้างออร์เดอร์ให้อัตโนมัติไม่ได้ ทางร้านจะส่งให้เภสัชกรตรวจสอบก่อนนะคะ${blockedSuffix}`;
     case "PHARMACY_SAFETY_CHECK_REQUIRED":
@@ -1556,29 +1748,101 @@ async function orderReplyWithCheckout(
   }
 }
 
+// No store/profile/history read may stand ahead of the emergency fast path.
 export async function runPipeline(
   message: string,
   channel: Channel,
   tenantId: string,
-  customerRef?: string | null
+  customerRef?: string | null,
+  options: { assistantMode?: CustomerAssistantMode } = {}
 ): Promise<PipelineResult> {
+  try {
+    return await captureCustomerAnswer(tenantId, channel, () => runPipelineInternal(message, channel, tenantId, customerRef, options));
+  } catch (error) {
+    // Every channel persists the same terminal fallback without retrying any business action.
+    console.error("[BMS] customer pipeline failed", { code: "PIPELINE_EXCEPTION" });
+    let alertTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        reportBmsFailure({ tenantId, code: "ai.loop_failed", error: "PIPELINE_EXCEPTION", surface: "customer", channel,
+          meta: { stage: "pipeline_terminal_fallback" } }),
+        new Promise<void>(resolve => { alertTimer = setTimeout(resolve, 1500); }),
+      ]);
+    } finally { if (alertTimer) clearTimeout(alertTimer); }
+    const result = customerSafe({ channel, incoming: message, understanding: understand(message),
+      tool: "pipeline:fallback", data: { status: "NOT_FOUND", query: "" },
+      reply: "ขออภัยค่ะ ระบบขัดข้องชั่วคราว ยังยืนยันผลทั้งหมดไม่ได้ หากเป็นการสั่งซื้อ จอง หรือชำระเงิน กรุณาให้พนักงานตรวจสอบก่อนทำรายการซ้ำค่ะ" });
+    result.quality = fallbackEvidenceQuality(error, result.reply);
+    return result;
+  }
+}
+
+async function runPipelineInternal(
+  message: string,
+  channel: Channel,
+  tenantId: string,
+  customerRef?: string | null,
+  options: { assistantMode?: CustomerAssistantMode } = {}
+): Promise<PipelineResult> {
+  const emergencyMessage = stripMarkdownEmphasis(message);
+  if (pharmacyEmergencyKind(emergencyMessage)) {
+    // Existing-case escalation is best-effort evidence, never a prerequisite for urgent copy.
+    // No new case or customer identity is created here and no notification is promised.
+    if (isPharmacyIntakeEnabled()) {
+      void (async () => {
+        const existingConvId = await resolveConversationId(tenantId, channel, customerRef);
+        if (!existingConvId) return;
+        const state = await getPharmacyIntakeState(tenantId, existingConvId);
+        if (state.stage !== "NONE") await persistPharmacyEmergency(tenantId, existingConvId, emergencyMessage, state);
+      })().catch((error: unknown) => {
+        console.error("[BMS] emergency existing-case persistence failed", (error as { code?: string })?.code ?? "UNKNOWN");
+      });
+    }
+    return customerSafe({ channel, incoming: message, understanding: understand(emergencyMessage),
+      tool: "pharmacy:emergency:router", data: { status: "NOT_FOUND", query: "" },
+      reply: await emergencyCustomerReply(tenantId, emergencyMessage) });
+  }
+  // Only shop-neutral urgent copy runs without an archetype. The pharmacy path above
+  // keeps its byte-exact replies and optional evidence handling; all other BG guards stay scoped.
+  const urgentShopGuard = boardGameUrgentGuard(emergencyMessage, !/[ก-๙]/.test(emergencyMessage));
+  if (urgentShopGuard) {
+    return customerSafe({ channel, incoming: message, understanding: understand(emergencyMessage),
+      tool: `board_game:guard:${urgentShopGuard.kind}`, data: { status: "NOT_FOUND", query: "" },
+      reply: urgentShopGuard.reply });
+  }
+  if (options.assistantMode === "bms_presales") {
+    return runBmsPresalesTurn(message, channel, tenantId, customerRef);
+  }
   let convId: string | null = null;
   let history: Awaited<ReturnType<typeof getRecentAiHistory>> = [];
   let storedState: AiConversationState = {};
   let profile: AiProfileContext = DEFAULT_AI_PROFILE;
   let pharmacyTriggerDefinitions: PharmacyTriggerDefinition[] = [];
+  // Archetype is a safety boundary, not optional conversation memory. Load it independently:
+  // a failed history/identity/protocol read must not turn a pharmacy into a generic shop.
+  try {
+    profile = await getStoreProfile(tenantId);
+  } catch (err) {
+    console.error("[BMS] pipeline store profile load failed:", err);
+    await reportBmsFailure({ tenantId, code: "ai.context_load_failed", error: err,
+      surface: "customer", channel, customerRef, meta: { stage: "store_profile" } });
+    return customerSafe({ channel, incoming: message, understanding: understand(message),
+      tool: "context:unavailable", data: { status: "NOT_FOUND", query: "" },
+      reply: /[ก-๙]/.test(message)
+        ? "ขณะนี้ตรวจสอบข้อมูลร้านไม่ได้ค่ะ กรุณาติดต่อร้านโดยตรงหรือลองใหม่ภายหลัง ระบบยังไม่ได้ดำเนินการตามคำขอนี้"
+        : "I cannot verify the shop information right now. Please contact the shop directly or try again later. No action has been taken on this request." });
+  }
   try {
     convId = await resolveConversationId(tenantId, channel, customerRef);
     const loaded = await Promise.all([
       getRecentAiHistory(tenantId, convId, HISTORY_FETCH_MESSAGES),
       getAiConversationState(tenantId, convId),
-      getStoreProfile(tenantId),
       listActivePharmacyTriggerDefinitions(tenantId),
     ]);
     history = loaded[0];
     storedState = loaded[1];
-    profile = loaded[2];
-    pharmacyTriggerDefinitions = loaded[3];
+    if (history.length || Object.keys(storedState).length) noteEvidenceDependency("CONVERSATION_CONTEXT_NOT_SNAPSHOTTED");
+    pharmacyTriggerDefinitions = loaded[2];
   } catch (err) {
     console.error("[BMS] pipeline pre-context history load failed:", err);
     await reportBmsFailure({
@@ -1608,24 +1872,396 @@ export async function runPipeline(
     });
 
   const isPharmacyTenant = profile.businessArchetype === "pharmacy";
+  const persistPharmacyReply = async (result: PharmacyIntakeTurnResult): Promise<string> => {
+    if (!convId) return result.reply;
+    try {
+      const pendingConversationChoice = result.choice ? createPendingConversationChoice({
+        kind: "PHARMACY_INPUT", prompt: sanitizeCustomerReply(result.reply),
+        options: result.choice.options, context: result.choice.context,
+      }) : null;
+      await setAiConversationState(tenantId, convId, { ...storedState, pendingConversationChoice });
+      return result.reply;
+    } catch (error) {
+      await reportStateFailure(error, "pharmacy_choice_save");
+      return result.choice ? "ยังบันทึกตัวเลือกไม่ได้ค่ะ กรุณาขอคำถามหรือสรุปอีกครั้ง" : result.reply;
+    }
+  };
+  const pharmacyClarificationMenu = async (protocolKey: string): Promise<string> => {
+    const question = pharmacyAmbiguousClarificationReply(protocolKey, pharmacyTriggerDefinitions);
+    const options = inputChoiceOptions(["ซื้อสินค้าที่มีชื่อหรือยี่ห้ออยู่แล้ว", "ให้เภสัชกรช่วยประเมินอาการ"])
+      .map(option => ({ ...option, replyText: normalizePharmacyClarificationReply(option.label,
+        [{ role: "assistant", content: question }], pharmacyTriggerDefinitions) ?? option.label }));
+    const reply = renderConversationChoices(question, options);
+    try {
+      convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+      if (!convId) throw new Error("Missing conversation");
+      const current = await getAiConversationState(tenantId, convId);
+      await setAiConversationState(tenantId, convId, { ...current,
+        pendingConversationChoice: conversationChoiceState("INPUT_SELECTION", reply, options) });
+      return reply;
+    } catch (error) {
+      await reportStateFailure(error, "pharmacy_clarification_menu");
+      return question;
+    }
+  };
   const triggerDefinitions = isPharmacyTenant ? pharmacyTriggerDefinitions : undefined;
   // ตัด markdown ออกก่อนตีความทุกอย่าง — `message` ดิบยังถูกใช้ตอน log/customerSafe เพื่อ
   // ให้หลักฐานตรงกับที่ลูกค้าพิมพ์จริง แต่ทุกตัวที่ "อ่านความหมาย" (understand, classify,
   // pharmacy trigger, orderMemory และตัวโมเดล) ต้องได้ข้อความที่ไม่มี `**` ติดมา
   // ไม่งั้น "**พาราเซตามอล …" กลายเป็น keyword ของ search_products ที่ไม่ match อะไรเลย
-  const aiInputMessage = stripMarkdownEmphasis(
-    normalizePharmacyClarificationReply(message, history, triggerDefinitions) ?? (
+  const rawSafetyMessage = stripMarkdownEmphasis(message);
+  const lastAssistantTurn = [...history].reverse().find(turn => turn.role === "assistant");
+  const lastAssistantMessage = lastAssistantTurn?.latestContent ?? lastAssistantTurn?.content ?? "";
+  const choiceResolution = resolveConversationChoice(
+    storedState.pendingConversationChoice,
+    rawSafetyMessage,
+    lastAssistantMessage
+  );
+  const pendingChoicePromptCurrent = isConversationChoicePromptCurrent(
+    storedState.pendingConversationChoice,
+    lastAssistantMessage
+  );
+  const confirmationChoice = choiceResolution.kind === "matched" &&
+    choiceResolution.pending.kind.endsWith("_CONFIRMATION")
+      ? choiceResolution.option.value
+      : null;
+  const interpretedMessage = confirmationChoice === "CONFIRM"
+    ? (profile.aiLanguage === "en" ? "confirm" : "ยืนยัน")
+    : choiceResolution.kind === "matched" && choiceResolution.option.value === "INPUT"
+      ? choiceResolution.option.replyText ?? rawSafetyMessage
+      : rawSafetyMessage;
+  const aiInputMessage = shouldPreservePharmacyCustomerMessage(rawSafetyMessage, isPharmacyTenant)
+    ? rawSafetyMessage : choiceResolution.kind === "matched" || isConfirmationOnly(interpretedMessage)
+      ? interpretedMessage : stripMarkdownEmphasis(
+    normalizePharmacyClarificationReply(interpretedMessage, history, triggerDefinitions) ?? (
       profile.aiInterpretShortReplies
-        ? normalizeShortReplyMessage(message, history)
-        : message
+        ? normalizeShortReplyMessage(interpretedMessage, history)
+        : interpretedMessage
     )
   );
-  const englishReply = !isPharmacyTenant && isEnglishCustomerReply(profile.aiLanguage, aiInputMessage);
+  const languageProbe = choiceResolution.kind === "matched" || choiceResolution.kind === "invalid"
+    ? lastAssistantMessage
+    : aiInputMessage;
+  const englishReply = !isPharmacyTenant && isEnglishCustomerReply(profile.aiLanguage, languageProbe);
+  const saveChoiceReply = async (nextState: AiConversationState, reply: string, stage: string): Promise<string> => {
+    try {
+      if (!convId) throw new Error("Missing conversation");
+      await setAiConversationState(tenantId, convId, nextState);
+      return reply;
+    } catch (error) {
+      await reportStateFailure(error, stage);
+      return englishReply ? "Your selection could not be saved. No action was taken. Please ask for the options again."
+        : "ยังบันทึกตัวเลือกไม่ได้ค่ะ ยังไม่ได้ดำเนินการ กรุณาขอตัวเลือกใหม่อีกครั้ง";
+    }
+  };
+  const saveStockMenu = async (menu: CustomerStockMenu): Promise<string> => {
+    try {
+      convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+      if (!convId) throw new Error("Missing conversation");
+      const current = await getAiConversationState(tenantId, convId);
+      await setAiConversationState(tenantId, convId, { ...current, confirmed: false,
+        pendingQuoteFingerprint: null, pendingStockQuantity: null,
+        pendingConversationChoice: conversationChoiceState("STOCK_SELECTION", menu.reply, menu.options) });
+      return menu.reply;
+    } catch (error) {
+      await reportStateFailure(error, "stock_choice_save");
+      return englishReply ? "The options could not be saved. Please ask for them again."
+        : "ยังบันทึกตัวเลือกไม่ได้ค่ะ กรุณาขอตัวเลือกใหม่อีกครั้ง";
+    }
+  };
   // 2-3) Detect intent + extract entities (rule-based — ใช้ทั้ง trace และ fallback)
   const understanding = understand(aiInputMessage);
   const { intent, entities } = understanding;
-  const classifiedIntent = classifyCustomerIntent(aiInputMessage, understanding);
+  const classifiedIntent = classifyCustomerIntent(aiInputMessage, understanding, profile.businessArchetype);
   let execCtx = customerExecCtx(tenantId, channel, customerRef, convId);
+  execCtx.locale = englishReply ? "en" : "th";
+  if (storedState.pendingStockQuantity && (choiceResolution.kind !== "none" ||
+      !/^\d{1,6}\s*(?:ชิ้น|หน่วย|units?)?\s*(?:ค่ะ|คะ|ครับ)?$/i.test(rawSafetyMessage.trim()))) {
+    storedState.pendingStockQuantity = null;
+    try {
+      if (convId) await setAiConversationState(tenantId, convId, storedState);
+    } catch (error) {
+      await reportStateFailure(error, "stock_quantity_clear");
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:choice_unavailable",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "The previous question could not be cleared. Please try again." : "ยังปิดคำถามก่อนหน้าไม่ได้ค่ะ กรุณาลองใหม่" });
+    }
+  }
+  const pharmacySelection = choiceResolution.kind === "matched" && choiceResolution.pending.kind === "PHARMACY_INPUT"
+    ? choiceResolution.pending.context : undefined;
+  if (pharmacySelection && (!isPharmacyTenant || !isPharmacyIntakeEnabled())) {
+    return customerSafe({ channel, incoming: message, understanding,
+      tool: "deterministic:pharmacy_choice_unavailable", data: { status: "NOT_FOUND", query: "" },
+      reply: "ขั้นตอนนี้ไม่ได้ใช้งานแล้วค่ะ กรุณาติดต่อเภสัชกรของร้าน" });
+  }
+
+  if (choiceResolution.kind === "invalid") {
+    return customerSafe({ channel, incoming: message, understanding,
+      tool: "deterministic:choice_invalid", data: { status: "NOT_FOUND", query: "" },
+      reply: lastAssistantMessage });
+  }
+  const typedConfirmation = (isConfirmationOnly(aiInputMessage) || isBoardGameReservationConfirmation(aiInputMessage) ||
+    PHARMACY_CHECKOUT_CONFIRM_PATTERN.test(aiInputMessage)) &&
+    (storedState.pendingConversationChoice?.kind.endsWith("_CONFIRMATION") || storedState.pendingConversationChoice?.kind === "PHARMACY_CHECKOUT");
+  if (choiceResolution.kind === "stale" || choiceResolution.kind === "expired" || (typedConfirmation && !pendingChoicePromptCurrent)) {
+    const nextState = { ...storedState, confirmed: false, pendingConversationChoice: null, pendingCatalogChoices: null,
+      pendingQuoteFingerprint: null, pendingRestaurantRequest: null, pendingBoardGameReservation: null,
+      pendingBoardGameChatAction: null, pendingBoardGameReschedule: null, pendingStockQuantity: null };
+    if (convId) await setAiConversationState(tenantId, convId, nextState)
+      .catch(error => reportStateFailure(error, "choice_expired"));
+    return customerSafe({ channel, incoming: message, understanding,
+      tool: "deterministic:choice_expired", data: { status: "NOT_FOUND", query: "" },
+      reply: /[ก-๙]/.test(lastAssistantMessage) || profile.aiLanguage !== "en"
+        ? "เมนูก่อนหน้าไม่ได้ใช้งานแล้วค่ะ ยังไม่ได้ดำเนินการ กรุณาขอสรุปหรือตัวเลือกใหม่สำหรับเรื่องที่ต้องการค่ะ"
+        : "That menu is no longer active. No action was taken. Please ask for a fresh summary or options." });
+  }
+  if ((choiceResolution.kind === "matched" || typedConfirmation) && storedState.pendingConversationChoice) {
+    try {
+      if (!convId || !await consumeAiConversationChoice(tenantId, convId, storedState.pendingConversationChoice)) {
+        throw new Error("Conversation choice was already consumed or changed");
+      }
+      storedState.pendingConversationChoice.consumed = true;
+    } catch (error) {
+      await reportStateFailure(error, "choice_consume");
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:choice_unavailable",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "This selection could not be accepted. No action was taken. Please ask for the latest options."
+          : "ยังรับตัวเลือกนี้ไม่ได้ค่ะ ยังไม่ได้ดำเนินการ กรุณาขอตัวเลือกล่าสุด" });
+    }
+  }
+  if (choiceResolution.kind === "matched" && choiceResolution.option.value === "INPUT") {
+    storedState.pendingConversationChoice = null;
+    storedState.confirmed = false;
+    try {
+      if (!convId) throw new Error("Missing conversation");
+      await setAiConversationState(tenantId, convId, storedState);
+    } catch (error) {
+      await reportStateFailure(error, "input_choice_consume");
+      return customerSafe({ channel, incoming: message, understanding,
+        tool: "deterministic:choice_unavailable", data: { status: "NOT_FOUND", query: "" },
+        reply: englishReply ? "Your selection could not be saved. Please try again."
+          : "ยังบันทึกตัวเลือกไม่ได้ค่ะ กรุณาลองใหม่" });
+    }
+  }
+  if (choiceResolution.kind === "matched" && choiceResolution.pending.kind === "STOCK_SELECTION" && choiceResolution.option.value === "KEEP") {
+    if (convId) await setAiConversationState(tenantId, convId, { ...storedState, confirmed: false,
+      pendingConversationChoice: null, pendingQuoteFingerprint: null })
+      .catch(error => reportStateFailure(error, "stock_choice_keep"));
+    return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:stock_choice_keep",
+      data: { status: "NOT_FOUND", query: "" }, reply: englishReply ? "No order or request was submitted." : "ยังไม่ได้ส่งออร์เดอร์หรือคำขอค่ะ" });
+  }
+
+  if (choiceResolution.kind === "matched" && choiceResolution.pending.kind === "CATALOG_SELECTION") {
+    const pending = storedState.pendingCatalogChoices &&
+      advanceCatalogSelection(storedState.pendingCatalogChoices, interpretedMessage);
+    if (!pending) return customerSafe({ channel, incoming: message, understanding,
+      tool: "deterministic:catalog_choice_changed", data: { status: "NOT_FOUND", query: "" },
+      reply: englishReply ? "The product choices changed. Please send your items again."
+        : "ตัวเลือกสินค้าเปลี่ยนแล้วค่ะ กรุณาส่งรายการที่ต้องการอีกครั้ง" });
+    storedState.pendingCatalogChoices = pending;
+    const next = catalogSelectionMenu(pending, englishReply);
+    if (next) {
+      try {
+        await setAiConversationState(tenantId, convId!, { ...storedState,
+          pendingConversationChoice: conversationChoiceState("CATALOG_SELECTION", next.reply, next.options) });
+      } catch (error) {
+        await reportStateFailure(error, "catalog_choice_next");
+        return customerSafe({ channel, incoming: message, understanding,
+          tool: "deterministic:choice_unavailable", data: { status: "NOT_FOUND", query: "" },
+          reply: englishReply ? "Your selection could not be saved. Please send your items again."
+            : "ยังบันทึกตัวเลือกไม่ได้ค่ะ กรุณาส่งรายการใหม่อีกครั้ง" });
+      }
+      return customerSafe({ channel, incoming: message, understanding,
+        tool: "deterministic:catalog_choice_next", data: { status: "NOT_FOUND", query: "" }, reply: next.reply });
+    }
+  }
+
+  if (profile.businessArchetype === "board_game_cafe" && storedState.pendingBoardGameChatAction) {
+    const quote = storedState.pendingBoardGameChatAction;
+    storedState.pendingBoardGameChatAction = null;
+    storedState.pendingConversationChoice = null;
+    try {
+      if (!convId) throw new Error("Missing conversation");
+      await setAiConversationState(tenantId, convId, { ...storedState,
+        pendingBoardGameChatAction: null, pendingConversationChoice: null });
+    } catch (error) {
+      await reportStateFailure(error, "board_game_action_confirmation_consume");
+      return customerSafe({ channel, incoming: message, understanding, tool: "board_game:confirmation_unavailable",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "I could not verify your confirmation. Please try again."
+          : "ยังตรวจสอบคำยืนยันไม่ได้ กรุณาลองใหม่ค่ะ" });
+    }
+    if (confirmationChoice === "EDIT") {
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:board_game_action_edit",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "No action was taken. Send the detail you want to change, or ask to see your bookings again."
+          : "ยังไม่ได้ดำเนินการค่ะ ส่งรายละเอียดที่ต้องการแก้ไข หรือขอดูรายการจองอีกครั้งได้เลยค่ะ" });
+    }
+    if (isBoardGameReservationConfirmation(interpretedMessage)) {
+      if (confirmationChoice === "CONFIRM" || isLatestBoardGameChatActionSummary(quote, lastAssistantMessage)) {
+        execCtx.confirmedBoardGameChatAction = quote;
+      }
+      const received = await executeCustomerTool("manage_board_game_booking", quote.draft, execCtx);
+      let reply = boardGameChatActionFailure(received.result.ok ? undefined : received.result.error, englishReply);
+      if (execCtx.boardGameChatActionResult) reply = boardGameChatActionReceipt(execCtx.boardGameChatActionResult, englishReply);
+      else if (execCtx.pendingBoardGameChatAction) {
+        try {
+          reply = boardGameChatActionSummary(execCtx.pendingBoardGameChatAction, englishReply);
+          await setAiConversationState(tenantId, convId!, { ...storedState,
+            pendingBoardGameChatAction: execCtx.pendingBoardGameChatAction,
+            pendingConversationChoice: confirmationChoiceState("BOARD_GAME_ACTION_CONFIRMATION", reply, englishReply) });
+        } catch (error) {
+          await reportStateFailure(error, "board_game_action_reconfirmation_save");
+          reply = englishReply ? "The summary could not be saved. No action was taken. Please ask again."
+            : "ยังบันทึกสรุปไม่ได้ค่ะ ยังไม่ได้ดำเนินการ กรุณาขอสรุปอีกครั้ง";
+        }
+      }
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:board_game_action_confirm",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
+    }
+  }
+
+  if (profile.businessArchetype === "board_game_cafe" && storedState.pendingBoardGameReservation) {
+    const quote = storedState.pendingBoardGameReservation;
+    // Consume before execution, even on an unrelated message. Failed persistence never authorizes a write.
+    storedState.pendingBoardGameReservation = null;
+    storedState.pendingConversationChoice = null;
+    try {
+      if (!convId) throw new Error("Missing conversation");
+      await setAiConversationState(tenantId, convId, { ...storedState,
+        pendingBoardGameReservation: null, pendingConversationChoice: null });
+    } catch (error) {
+      await reportStateFailure(error, "board_game_confirmation_consume");
+      return customerSafe({ channel, incoming: message, understanding, tool: "board_game:confirmation_unavailable",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "I could not verify the confirmation. No request was submitted. Please try again."
+          : "ยังตรวจสอบคำยืนยันไม่ได้ ยังไม่ได้ส่งคำขอ กรุณาลองใหม่ค่ะ" });
+    }
+    if (confirmationChoice === "EDIT") {
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:board_game_reservation_edit",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "No booking request was submitted. Send the date, time, duration, or party size you want to change."
+          : "ยังไม่ได้ส่งคำขอจองค่ะ แจ้งวัน เวลา ระยะเวลา หรือจำนวนคนที่ต้องการแก้ไขได้เลยค่ะ" });
+    }
+    if (isBoardGameReservationConfirmation(interpretedMessage)) {
+      if (confirmationChoice === "CONFIRM" || isLatestBoardGameReservationSummary(quote, lastAssistantMessage)) {
+        execCtx.confirmedBoardGameReservation = { fingerprint: quote.fingerprint, expiresAt: quote.expiresAt, requestKey: quote.requestKey };
+      }
+      const received = await executeCustomerTool("request_board_game_reservation", quote.draft, execCtx);
+      if (execCtx.pendingBoardGameReservation) {
+        try {
+          const reply = boardGameReservationSummary(execCtx.pendingBoardGameReservation, englishReply);
+          await setAiConversationState(tenantId, convId!, { ...storedState,
+            pendingBoardGameReservation: execCtx.pendingBoardGameReservation,
+            pendingConversationChoice: confirmationChoiceState("BOARD_GAME_RESERVATION_CONFIRMATION", reply, englishReply) });
+        } catch (error) {
+          await reportStateFailure(error, "board_game_reconfirmation_save");
+          execCtx.pendingBoardGameReservation = undefined;
+        }
+      }
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:board_game_reservation_confirm",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace],
+        reply: execCtx.boardGameReservationRequestId ? boardGameReservationReceipt(execCtx.boardGameReservationRequestId, englishReply, execCtx.boardGameReservationResultStatus)
+          : execCtx.pendingBoardGameReservation ? boardGameReservationSummary(execCtx.pendingBoardGameReservation, englishReply)
+          : boardGameChatActionFailure(received.result.ok ? undefined : received.result.error, englishReply) });
+    }
+  }
+
+  if (profile.businessArchetype === "board_game_cafe" && storedState.pendingConversationChoice &&
+      ["BOARD_GAME_BOOKING_SELECTION", "BOARD_GAME_BOOKING_ACTION"].includes(storedState.pendingConversationChoice.kind)) {
+    if (choiceResolution.kind === "matched") {
+      const selected = choiceResolution.option;
+      const cleared = { ...storedState, pendingConversationChoice: null };
+      if (selected.value === "KEEP") {
+        if (convId) await setAiConversationState(tenantId, convId, cleared)
+          .catch(error => reportStateFailure(error, "board_game_menu_keep"));
+        return customerSafe({ channel, incoming: message, understanding,
+          tool: "deterministic:board_game_menu_keep", data: { status: "NOT_FOUND", query: "" },
+          reply: englishReply ? "No booking was changed." : "คงการจองเดิมไว้ค่ะ ยังไม่มีรายการใดถูกเปลี่ยนแปลง" });
+      }
+      if (!selected.booking) {
+        return customerSafe({ channel, incoming: message, understanding,
+          tool: "deterministic:board_game_menu_invalid_context", data: { status: "NOT_FOUND", query: "" },
+          reply: englishReply ? "I could not verify that booking choice. Please view your bookings again."
+            : "ตรวจสอบตัวเลือกการจองนี้ไม่ได้ค่ะ กรุณาขอดูรายการจองอีกครั้ง" });
+      }
+      if (selected.value === "SELECT_BOOKING") {
+        const menu = boardGameBookingActionMenu(selected.booking, englishReply);
+        const pendingConversationChoice = conversationChoiceState(menu.kind!, menu.reply, menu.options);
+        const reply = await saveChoiceReply({
+          ...cleared, pendingConversationChoice,
+        }, menu.reply, "board_game_action_menu");
+        return customerSafe({ channel, incoming: message, understanding,
+          tool: "deterministic:board_game_booking_select", data: { status: "NOT_FOUND", query: "" },
+          reply });
+      }
+      if (selected.value === "RESCHEDULE_BOOKING") {
+        const pendingBoardGameReschedule = {
+          ...selected.booking,
+          expiresAt: Date.now() + CONVERSATION_CHOICE_TTL_MS,
+        };
+        const reply = await saveChoiceReply({
+          ...cleared, pendingBoardGameReschedule,
+        }, englishReply
+          ? `What new date and time would you like for booking #${selected.booking.reference}? The party size and duration will stay the same unless you say otherwise.`
+          : `ต้องการเลื่อนการจอง #${selected.booking.reference} ไปวันและเวลาใดคะ จำนวนคนและระยะเวลาจะคงเดิม เว้นแต่แจ้งเปลี่ยนค่ะ`, "board_game_reschedule_select");
+        return customerSafe({ channel, incoming: message, understanding,
+          tool: "deterministic:board_game_reschedule_select", data: { status: "NOT_FOUND", query: "" },
+          reply });
+      }
+      if (selected.value === "CANCEL_BOOKING") {
+        const received = await executeCustomerTool("manage_board_game_booking", {
+          action: "CANCEL", reference: selected.booking.reference,
+        }, execCtx);
+        if (!execCtx.pendingBoardGameChatAction) {
+          if (convId) await setAiConversationState(tenantId, convId, cleared)
+            .catch(error => reportStateFailure(error, "board_game_cancel_preview_failure"));
+          return customerSafe({ channel, incoming: message, understanding,
+            tool: "deterministic:board_game_cancel_select", data: { status: "NOT_FOUND", query: "" },
+            trace: [received.trace], reply: boardGameChatActionFailure(received.result.ok ? undefined : received.result.error, englishReply) });
+        }
+        const summary = boardGameChatActionSummary(execCtx.pendingBoardGameChatAction, englishReply);
+        const reply = await saveChoiceReply({
+          ...cleared, pendingBoardGameReschedule: null,
+          pendingBoardGameChatAction: execCtx.pendingBoardGameChatAction,
+          pendingConversationChoice: confirmationChoiceState("BOARD_GAME_ACTION_CONFIRMATION", summary, englishReply),
+        }, summary, "board_game_cancel_preview");
+        return customerSafe({ channel, incoming: message, understanding,
+          tool: "deterministic:board_game_cancel_select", data: { status: "NOT_FOUND", query: "" },
+          trace: [received.trace], reply });
+      }
+    }
+  }
+
+  // Consume stale consent even when this guard returns before any model/tool execution.
+  const boardGameGuard = profile.businessArchetype === "board_game_cafe"
+    ? boardGameCustomerGuard(rawSafetyMessage, englishReply, true) : null;
+  if (boardGameGuard) {
+    return customerSafe({ channel, incoming: message, understanding,
+      tool: `board_game:guard:${boardGameGuard.kind}`,
+      data: { status: "NOT_FOUND", query: "" }, reply: boardGameGuard.reply });
+  }
+
+  if (storedState.pendingQuoteFingerprint && storedState.pendingConversationChoice &&
+      ["ORDER_CONFIRMATION", "RESTAURANT_REQUEST_CONFIRMATION"].includes(storedState.pendingConversationChoice.kind)) {
+    if (confirmationChoice === "EDIT") {
+      const nextState: AiConversationState = {
+        ...storedState,
+        confirmed: false,
+        pendingQuoteFingerprint: null,
+        pendingRestaurantRequest: null,
+        pendingConversationChoice: null,
+      };
+      if (convId) await setAiConversationState(tenantId, convId, nextState)
+        .catch(error => reportStateFailure(error, "order_confirmation_edit"));
+      return customerSafe({ channel, incoming: message, understanding,
+        tool: "deterministic:order_confirmation_edit", data: { status: "NOT_FOUND", query: "" },
+        reply: englishReply
+          ? "No order was submitted. Send the item, option, or quantity you want to change."
+          : "ยังไม่ได้ส่งออร์เดอร์ค่ะ แจ้งสินค้า ตัวเลือก หรือจำนวนที่ต้องการแก้ไขได้เลยค่ะ" });
+    }
+  }
+
   const pharmacyTrigger = detectPharmacyIntakeTrigger(
     aiInputMessage,
     triggerDefinitions
@@ -1636,6 +2272,44 @@ export async function runPipeline(
   const isExplicitPharmacyProduct =
     isPharmacyTenant && isExplicitPharmacyProductRequest(aiInputMessage);
 
+  // Explicit medication advice never enters a catalog/order flow, even with a named SKU.
+  // Keep emergencies first and let symptom-only intake continue through approved protocols below.
+  if (isPharmacyTenant && !isPharmacyEmergency && isPharmacyMedicationAdviceQuestion(aiInputMessage)) {
+    const guidance = await pharmacyClinicalGuidanceReply(tenantId, aiInputMessage);
+    return customerSafe({ channel, incoming: message, understanding,
+      tool: guidance.approved ? `pharmacy:guidance:${guidance.code}` : "pharmacy:clinical_handoff",
+      data: { status: "NOT_FOUND", query: "" },
+      reply: guidance.reply });
+  }
+  const pharmacyReadIntent = isPharmacyTenant && !isPharmacyEmergency
+    ? pharmacyCustomerReadIntent(aiInputMessage) : null;
+  if (pharmacyReadIntent) {
+    const toolName = pharmacyReadIntent === "case" ? "get_pharmacy_case_status" : "get_pharmacy_service_status";
+    const reference = pharmacyReadIntent === "case" ? pharmacyCaseReferenceFromMessage(aiInputMessage) : undefined;
+    const executed = await executeCustomerTool(toolName, reference ? { caseReference: reference } : {}, execCtx);
+    const en = !/[ก-๙]/.test(aiInputMessage);
+    let reply = en ? "I could not verify that information. Please contact the shop's pharmacist."
+      : "ยังตรวจสอบข้อมูลนี้ไม่ได้ค่ะ กรุณาติดต่อเภสัชกรของร้านโดยตรง";
+    if (executed.result.ok) {
+      if (pharmacyReadIntent === "case") {
+        const data = executed.result.data as { cases: PharmacyCaseStatus[]; referenceAmbiguous: boolean };
+        reply = data.referenceAmbiguous
+          ? (en ? "This reference matches more than one of your cases. Please contact the shop to identify the case."
+            : "เลขอ้างอิงนี้ตรงกับเคสของคุณมากกว่าหนึ่งเคส กรุณาติดต่อร้านเพื่อระบุเคสให้ถูกต้องค่ะ")
+          : pharmacyCaseStatusReply(data.cases, en);
+      } else {
+        const data = executed.result.data as { branches: Array<{ name: string; pharmacistRecordedOnOpenShift: boolean }> };
+        reply = data.branches.map((branch) => `${branch.name}: ${branch.pharmacistRecordedOnOpenShift
+          ? (en ? "a pharmacist is recorded on an open shift" : "มีบันทึกเภสัชกรในกะที่ยังเปิด")
+          : (en ? "no pharmacist record on an open shift" : "ไม่พบบันทึกเภสัชกรในกะที่ยังเปิด")}`).join("\n");
+        reply += en ? "\nThis does not confirm whether a pharmacist is currently present or ready. Consultation hours and response time are not recorded; please contact the shop before travelling."
+          : "\nข้อมูลกะยังยืนยันไม่ได้ว่าเภสัชกรอยู่ร้านหรือพร้อมให้บริการตอนนี้ และไม่มีตารางเวลาปรึกษาหรือเวลารอตอบที่ยืนยันได้ กรุณาติดต่อร้านก่อนเดินทางค่ะ";
+      }
+    }
+    return customerSafe({ channel, incoming: message, understanding, tool: `deterministic:${toolName}`,
+      data: { status: "NOT_FOUND", query: "" }, trace: [executed.trace], reply });
+  }
+
   if (isPharmacyEmergency && !isPharmacyTenant) {
     return customerSafe({
       channel,
@@ -1643,7 +2317,7 @@ export async function runPipeline(
       understanding,
       tool: `pharmacy:emergency:${pharmacyTrigger?.protocolKey ?? "router"}`,
       data: { status: "NOT_FOUND", query: aiInputMessage },
-      reply: pharmacyEmergencyReply(),
+      reply: await emergencyCustomerReply(tenantId, aiInputMessage),
     });
   }
 
@@ -1693,16 +2367,22 @@ export async function runPipeline(
     if (pharmacyConvId) {
       convId = pharmacyConvId;
       execCtx = customerExecCtx(tenantId, channel, customerRef, convId);
+      execCtx.locale = englishReply ? "en" : "th";
       const pharmacyState = await getPharmacyIntakeState(tenantId, pharmacyConvId).catch(() => ({ stage: "NONE" as const }));
+      if (pharmacySelection && pharmacyState.stage === "NONE") {
+        return customerSafe({ channel, incoming: message, understanding,
+          tool: "deterministic:pharmacy_choice_expired", data: { status: "NOT_FOUND", query: "" },
+          reply: "ไม่พบขั้นตอนที่รอคำตอบนี้แล้วค่ะ กรุณาติดต่อเภสัชกรหรือเริ่มเรื่องใหม่" });
+      }
       if (pharmacyState.stage !== "NONE") {
-        const result = await runPharmacyIntakeTurn(tenantId, channel, customerRef, pharmacyConvId, aiInputMessage, pharmacyState);
+        const result = await runPharmacyIntakeTurn(tenantId, channel, customerRef, pharmacyConvId, aiInputMessage, pharmacyState, pharmacySelection);
         return customerSafe({
           channel,
           incoming: message,
           understanding,
           tool: `pharmacy:${pharmacyState.stage.toLowerCase()}`,
           data: { status: "NOT_FOUND", query: aiInputMessage },
-          reply: result.reply,
+          reply: await persistPharmacyReply(result),
         });
       }
       if (isPharmacyEmergency) {
@@ -1712,7 +2392,7 @@ export async function runPipeline(
           understanding,
           tool: `pharmacy:emergency:${pharmacyTrigger?.protocolKey ?? "router"}`,
           data: { status: "NOT_FOUND", query: aiInputMessage },
-          reply: pharmacyEmergencyReply(),
+          reply: await emergencyCustomerReply(tenantId, aiInputMessage),
         });
       }
       if (
@@ -1740,7 +2420,7 @@ export async function runPipeline(
           understanding,
           tool: `pharmacy:clarify:${pharmacyTrigger.protocolKey}`,
           data: { status: "NOT_FOUND", query: aiInputMessage },
-          reply: pharmacyAmbiguousClarificationReply(pharmacyTrigger.protocolKey, pharmacyTriggerDefinitions),
+          reply: await pharmacyClarificationMenu(pharmacyTrigger.protocolKey),
         });
       }
       const trigger = isExplicitPharmacyProduct ? null : pharmacyTrigger;
@@ -1754,10 +2434,10 @@ export async function runPipeline(
             understanding,
             tool: `pharmacy:start:${trigger.protocolKey}`,
             data: { status: "NOT_FOUND", query: aiInputMessage },
-            reply: started.reply,
+            reply: await persistPharmacyReply(started),
           });
         }
-        // protocol not enabled/not clinically approved — fall through to normal chat
+        // No live protocol: the deterministic clinical fallback below handles symptoms.
       }
     }
   }
@@ -1771,8 +2451,15 @@ export async function runPipeline(
       understanding,
       tool: `pharmacy:emergency:${pharmacyTrigger?.protocolKey ?? "router"}`,
       data: { status: "NOT_FOUND", query: aiInputMessage },
-      reply: pharmacyEmergencyReply(),
+      reply: await emergencyCustomerReply(tenantId, aiInputMessage),
     });
+  }
+  if (isPharmacyTenant && (isPharmacySymptomAdviceQuestion(aiInputMessage) || pharmacyTrigger?.intent === "clinical_advice")) {
+    const guidance = await pharmacyClinicalGuidanceReply(tenantId, aiInputMessage);
+    return customerSafe({ channel, incoming: message, understanding,
+      tool: guidance.approved ? `pharmacy:guidance:${guidance.code}` : "pharmacy:clinical_handoff",
+      data: { status: "NOT_FOUND", query: "" },
+      reply: guidance.reply });
   }
   if (isPharmacyTenant && pharmacyConversationRoute.intent === "HUMAN_HANDOFF") {
     const handoffConvId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
@@ -1816,15 +2503,43 @@ export async function runPipeline(
       understanding,
       tool: `pharmacy:clarify:${pharmacyTrigger.protocolKey}`,
       data: { status: "NOT_FOUND", query: aiInputMessage },
-      reply: pharmacyAmbiguousClarificationReply(pharmacyTrigger.protocolKey, pharmacyTriggerDefinitions),
+      reply: await pharmacyClarificationMenu(pharmacyTrigger.protocolKey),
     });
   }
 
   if (convId) {
+    if (storedState.pendingConversationChoice?.kind === "PHARMACY_CHECKOUT" &&
+        /^(?:ยังไม่(?:ยืนยัน)?สั่งซื้อ|ไม่ยืนยันสั่งซื้อ)(?:\s*(?:ค่ะ|คะ|ครับ|นะ))*[.!]*$/.test(interpretedMessage.trim())) {
+      const reply = await saveChoiceReply({ ...storedState, confirmed: false, pendingConversationChoice: null,
+        pendingQuoteFingerprint: null }, "ยังไม่ได้สร้างออร์เดอร์ค่ะ", "pharmacy_checkout_declined");
+      return customerSafe({ channel, incoming: message, understanding, tool: "pharmacy:checkout_declined",
+        data: { status: "NOT_FOUND", query: "" }, reply });
+    }
     const approvedCheckoutDraft = await getApprovedAssessmentCheckoutDraftByConversation(tenantId, convId).catch(() => null);
+    const pharmacyCheckoutChoice = choiceResolution.kind === "matched" && choiceResolution.pending.kind === "PHARMACY_CHECKOUT"
+      ? choiceResolution.pending : typedConfirmation && storedState.pendingConversationChoice?.kind === "PHARMACY_CHECKOUT"
+        ? storedState.pendingConversationChoice : null;
+    if (pharmacyCheckoutChoice && pharmacyCheckoutChoice.context?.caseId !== approvedCheckoutDraft?.assessmentId) {
+      return customerSafe({ channel, incoming: message, understanding,
+        tool: "pharmacy:checkout_choice_changed", data: { status: "NOT_FOUND", query: "" },
+        reply: "รายการที่เภสัชกรอนุมัติเปลี่ยนแล้วค่ะ กรุณาติดต่อเภสัชกรเพื่อรับสรุปล่าสุด" });
+    }
+    if (pharmacyCheckoutChoice && interpretedMessage === "ยังไม่สั่งซื้อ") {
+      return customerSafe({ channel, incoming: message, understanding,
+        tool: "pharmacy:checkout_declined", data: { status: "NOT_FOUND", query: "" },
+        reply: "ยังไม่ได้สร้างออร์เดอร์ค่ะ" });
+    }
+    const confirmsPharmacyCheckout = PHARMACY_CHECKOUT_CONFIRM_PATTERN.test(aiInputMessage) &&
+      Boolean(pharmacyCheckoutChoice) && pendingChoicePromptCurrent;
+    if (PHARMACY_CHECKOUT_CONFIRM_PATTERN.test(aiInputMessage) && approvedCheckoutDraft?.draft && !confirmsPharmacyCheckout &&
+        (!storedState.pendingConversationChoice || storedState.pendingConversationChoice.kind === "PHARMACY_CHECKOUT")) {
+      return customerSafe({ channel, incoming: message, understanding, tool: "pharmacy:checkout_confirmation_required",
+        data: { status: "NOT_FOUND", query: "" },
+        reply: "กรุณาขอสรุปรายการล่าสุดจากเภสัชกรก่อนยืนยันค่ะ ยังไม่ได้สร้างออร์เดอร์" });
+    }
     if (approvedCheckoutDraft?.draft) {
       if (approvedCheckoutDraft.draft.createdOrderId) {
-        if (PHARMACY_CHECKOUT_CONFIRM_PATTERN.test(aiInputMessage)) {
+        if (confirmsPharmacyCheckout) {
           return customerSafe({
             channel,
             incoming: message,
@@ -1840,11 +2555,12 @@ export async function runPipeline(
         }
       } else if (
         approvedCheckoutDraft.draft.status === "AWAITING_CUSTOMER_CONFIRMATION" &&
-        PHARMACY_CHECKOUT_CONFIRM_PATTERN.test(aiInputMessage)
+        confirmsPharmacyCheckout
       ) {
         const order = await createOrder({
           tenantId,
           channel,
+          entryOrigin: "ONLINE_CUSTOMER",
           customerRef,
           pharmacyApprovedAssessmentId: approvedCheckoutDraft.assessmentId,
           items: approvedCheckoutDraft.draft.items.map((item) => ({
@@ -1876,13 +2592,100 @@ export async function runPipeline(
           tool: "pharmacy:approved_checkout_create_order",
           data: { status: "NOT_FOUND", query: aiInputMessage },
           order,
-          reply: orderReply({}, order),
+          reply: insufficientStockMenu(order, [])
+            ? await saveStockMenu(insufficientStockMenu(order, [])!) : orderReply({}, order),
         });
       }
     }
   }
 
-  const checkoutDetails = checkoutDetailsFromReply(aiInputMessage, history);
+  const stockAction = choiceResolution.kind === "matched" && choiceResolution.pending.kind === "STOCK_SELECTION"
+    ? choiceResolution.option.stockAction : undefined;
+  const quantityCode = choiceResolution.kind === "none" && storedState.pendingStockQuantity
+    ? rawSafetyMessage.trim().match(/^(\d{1,6})\s*(?:ชิ้น|หน่วย|units?)?\s*(?:ค่ะ|คะ|ครับ)?$/i)?.[1] : undefined;
+  const quantityContext = storedState.pendingStockQuantity;
+  if (stockAction || quantityCode) {
+    if (quantityCode && (!quantityContext || quantityContext.expiresAt <= Date.now() ||
+        quantityContext.prompt !== lastAssistantMessage || Number(quantityCode) < 1 || Number(quantityCode) > 100000)) {
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:stock_quantity_invalid",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "Please check the product again and enter a quantity from 1 to 100000. No order was placed."
+          : "กรุณาตรวจสินค้าอีกครั้งและระบุจำนวน 1 ถึง 100000 ค่ะ ยังไม่ได้สร้างออร์เดอร์" });
+    }
+    const draft = stockAction?.action === "REVISE" ? stockAction.items
+      : quantityCode && quantityContext ? [{ sku: quantityContext.sku, size: quantityContext.size, qty: Number(quantityCode) }] : null;
+    if (draft) {
+      const received = await executeCustomerTool("create_order", { items: draft }, execCtx);
+      let reply: string;
+      if (execCtx.pendingOrderQuote || execCtx.restaurantRequestQuote) {
+        const restaurant = execCtx.restaurantRequestQuote;
+        const quote = execCtx.pendingOrderQuote;
+        reply = restaurant ? restaurantRequestSummary(restaurant, englishReply) : composeOrderQuoteSummary(quote!.lines, englishReply ? "en" : "th");
+        try {
+          if (!convId) throw new Error("Missing conversation");
+          await setAiConversationState(tenantId, convId, { ...storedState, confirmed: false, pendingStockQuantity: null,
+            product: draft[0].sku, size: draft[0].size, qty: draft[0].qty,
+            items: draft.map(item => ({ product: item.sku, size: item.size, qty: item.qty, unit: null, packCode: item.packCode ?? null })),
+            ...orderDraftState(quote?.draft),
+            pendingQuoteFingerprint: restaurant?.fingerprint ?? quote!.fingerprint,
+            pendingRestaurantRequest: restaurant?.draft ?? null,
+            pendingConversationChoice: confirmationChoiceState(restaurant ? "RESTAURANT_REQUEST_CONFIRMATION" : "ORDER_CONFIRMATION", reply, englishReply) });
+        } catch (error) {
+          await reportStateFailure(error, "stock_revised_quote");
+          reply = englishReply ? "The summary could not be saved. Please ask again." : "ยังบันทึกสรุปไม่ได้ค่ะ กรุณาขอสรุปอีกครั้ง";
+        }
+      } else {
+        const recovery = received.result.ok ? insufficientStockMenu(received.result.data as CreateOrderResult, draft, englishReply) : null;
+        reply = recovery ? await saveStockMenu(recovery) : execCtx.customerInputChoices
+          ? await saveStockMenu({ reply: renderConversationChoices(execCtx.customerInputChoices.question, inputChoiceOptions(execCtx.customerInputChoices.labels)), options: inputChoiceOptions(execCtx.customerInputChoices.labels) })
+          : received.result.ok ? orderReply({}, received.result.data as CreateOrderResult, englishReply)
+          : englishReply ? "The basket could not be checked. Please try again." : "ตรวจตะกร้าไม่ได้ค่ะ กรุณาลองใหม่";
+      }
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:stock_order_preview",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
+    }
+    if (stockAction && stockAction.action !== "REVISE") {
+      const received = await executeCustomerTool(stockAction.action === "RESTOCK" ? "subscribe_restock_notification" : "check_stock",
+        stockAction.action === "RESTOCK" ? { sku: stockAction.sku, size: stockAction.size }
+          : { product: stockAction.sku, ...(stockAction.size ? { size: stockAction.size } : {}) }, execCtx);
+      let reply = englishReply ? "The request could not be verified. Please try again." : "ตรวจสอบคำขอไม่ได้ค่ะ กรุณาลองใหม่";
+      if (received.result.ok && stockAction.action === "RESTOCK") {
+        const result = received.result.data as { status?: string };
+        reply = result.status === "SUBSCRIBED"
+          ? englishReply ? "Your restock request was saved for staff review. No order was placed." : "บันทึกคำขอแจ้งเมื่อของเข้าให้พนักงานตรวจแล้วค่ะ ยังไม่ได้สร้างออร์เดอร์"
+          : result.status === "IN_STOCK"
+            ? englishReply ? "The item is already in stock. Please check it again before ordering." : "ตอนนี้สินค้ามีแล้วค่ะ กรุณาตรวจสินค้าอีกครั้งก่อนสั่งซื้อ"
+            : englishReply ? "The restock request could not be saved for this item or channel." : "ยังบันทึกคำขอแจ้งของเข้าสำหรับสินค้าหรือช่องทางนี้ไม่ได้ค่ะ";
+      } else if (received.result.ok) {
+        const stock = received.result.data as StockResult;
+        const menu = stockResultMenu(stock, englishReply, archetypeNeedsRestockEmphasis(profile.businessArchetype), stockAction.offset, false);
+        if (menu) reply = await saveStockMenu(menu);
+        else if (stock.status === "IN_STOCK" || stock.status === "AVAILABLE_TO_ORDER") {
+          reply = englishReply
+            ? `${stock.name}, ${stock.size}: ${stock.price.toLocaleString("en-US")} THB${stock.status === "IN_STOCK" ? `, ${stock.available} base units available` : ""}.`
+            : `${stock.name} ไซซ์ ${stock.size} ราคา ${stock.price.toLocaleString()} บาท${stock.status === "IN_STOCK" ? ` มี ${stock.available} หน่วยฐาน` : ""}ค่ะ`;
+          if ((storedState.items?.length ?? 0) <= 1) {
+            reply += englishReply ? "\nHow many base units would you like?" : "\nต้องการจำนวนกี่หน่วยฐานคะ";
+            try {
+              if (!convId) throw new Error("Missing conversation");
+              await setAiConversationState(tenantId, convId, { ...storedState, confirmed: false,
+                pendingQuoteFingerprint: null, pendingConversationChoice: null,
+                pendingStockQuantity: { sku: stock.sku, size: stock.size, prompt: sanitizeCustomerReply(reply), expiresAt: Date.now() + CONVERSATION_CHOICE_TTL_MS } });
+            } catch (error) {
+              await reportStateFailure(error, "stock_quantity_save");
+              reply = englishReply ? "The product selection could not be saved. Please try again." : "ยังบันทึกสินค้าที่เลือกไม่ได้ค่ะ กรุณาลองใหม่";
+            }
+          }
+        } else reply = englishReply ? "That option is not available. Please provide another product or option." : "ตัวเลือกนี้ไม่พร้อมขายค่ะ กรุณาระบุสินค้าหรือตัวเลือกอื่น";
+      }
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:stock_selection",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
+    }
+  }
+
+  const boardGameVisit = isBoardGameVisitQuestion(aiInputMessage, profile.businessArchetype);
+  const basicStoreQuestion = isStoreInfoQuestion(aiInputMessage) || boardGameVisit || isParkingQuestion(aiInputMessage);
+  const checkoutDetails = basicStoreQuestion ? null : checkoutDetailsFromReply(aiInputMessage, history);
   if (checkoutDetails) {
     const executed = await executeCustomerTool(
       "save_customer_checkout_details",
@@ -1901,7 +2704,12 @@ export async function runPipeline(
       data: { status: "NOT_FOUND", query: aiInputMessage },
       reply:
         checkout
-          ? englishReply
+          ? profile.businessArchetype === 'board_game_cafe'
+            ? bookingContactNextStepReply(checkout, englishReply)
+            : profile.businessArchetype === 'restaurant'
+            ? englishReply ? 'Contact details saved. The shop can use them when reviewing your request. Payment is only due after the shop confirms an order.'
+              : 'บันทึกข้อมูลติดต่อแล้วค่ะ ร้านใช้ติดต่อเพื่อตรวจคำขอได้ ยังไม่ต้องชำระเงินจนกว่าร้านยืนยันบิลค่ะ'
+            : englishReply
             ? `Your delivery details have been saved.\n\n${checkoutNextStepReply(checkout, profile.paymentAccounts, true)}`
             : `บันทึกข้อมูลแล้วค่ะ\n\n${checkoutNextStepReply(checkout, profile.paymentAccounts)}`
           : englishReply
@@ -1919,9 +2727,11 @@ export async function runPipeline(
       understanding,
       tool: "deterministic:greeting",
       data: { status: "NOT_FOUND", query: message },
-      reply: englishReply
-        ? "Hello! Which product are you interested in?"
-        : "สวัสดีค่ะ สนใจสินค้ารุ่นไหน แจ้งชื่อสินค้าได้เลยนะคะ",
+      reply: profile.businessArchetype === "restaurant"
+        ? (englishReply ? "Hello! Tell us the dishes, drinks or packaged products and quantities you would like. The shop will review your request." : "สวัสดีค่ะ แจ้งเมนูอาหาร ขนม เครื่องดื่ม หรือสินค้าที่ต้องการ พร้อมจำนวนได้เลยค่ะ ร้านจะรับคำขอไว้ตรวจความพร้อมนะคะ")
+        : englishReply
+        ? "Hello! What would you like to know about the shop, its services or products?"
+        : "สวัสดีค่ะ สอบถามข้อมูลร้าน บริการ หรือสินค้าได้เลยค่ะ",
     });
   }
 
@@ -1937,11 +2747,13 @@ export async function runPipeline(
       understanding,
       tool: "deterministic:multi_item_example",
       data: { status: "NOT_FOUND", query: message },
-      reply: multiItemOrderExample(englishReply ? "en" : "th"),
+      reply: profile.businessArchetype === "restaurant"
+        ? (englishReply ? 'Send item names, quantities and instructions together, for example: fried rice 2 boxes, Thai tea 2 cups, brownies 3 pieces. The shop will review availability.' : 'แจ้งชื่อเมนู จำนวน และข้อกำชับรวมกันได้เลยค่ะ เช่น ข้าวผัด 2 กล่อง, ชาไทย 2 แก้ว, บราวนี่ 3 ชิ้น ร้านจะตรวจความพร้อมและโทรหากต้องปรับรายการค่ะ')
+        : multiItemOrderExample(englishReply ? "en" : "th"),
     });
   }
 
-  if (isAlternativeCatalogRequest(aiInputMessage)) {
+  if (profile.businessArchetype !== "board_game_cafe" && isAlternativeCatalogRequest(aiInputMessage)) {
     const executed = await executeCustomerTool("browse_catalog", { limit: 8 }, execCtx);
     const products =
       executed.result.ok && Array.isArray((executed.result.data as any)?.products)
@@ -1949,7 +2761,7 @@ export async function runPipeline(
         : [];
     const lastAssistant =
       [...history].reverse().find((turn) => turn.role === "assistant")?.content ?? "";
-    const reply = executed.result.ok
+    let reply = executed.result.ok
       ? alternativeCatalogReply(products, lastAssistant, englishReply)
       : englishReply
         ? `Sorry, I could not load other products (${executed.result.error}). Please try again.`
@@ -1960,11 +2772,39 @@ export async function runPipeline(
         await reportStateFailure(err, "alternative_catalog_clear");
       });
     }
+    const unseen = products.filter(product => !lastAssistant.toLowerCase().includes(product.sku.toLowerCase()) &&
+      !lastAssistant.toLowerCase().includes(product.name.toLowerCase()));
+    const menu = catalogStockMenu(unseen.length ? unseen : products, englishReply);
+    if (executed.result.ok && menu) reply = await saveStockMenu(menu);
     return customerSafe({
       channel,
       incoming: message,
       understanding,
       tool: "deterministic:browse_catalog_alternatives",
+      data: { status: "NOT_FOUND", query: aiInputMessage },
+      reply,
+      trace: [executed.trace],
+    });
+  }
+
+  if (profile.businessArchetype !== "board_game_cafe" && !basicStoreQuestion && isCatalogDiscoveryMessage(aiInputMessage)) {
+    const toolName = isNewArrivalsQuestion(aiInputMessage) ? "list_new_arrivals" : "browse_catalog";
+    const executed = await executeCustomerTool(toolName, { limit: 5 }, execCtx);
+    const products =
+      executed.result.ok && Array.isArray((executed.result.data as any)?.products)
+        ? ((executed.result.data as any).products as CatalogReplyProduct[])
+        : [];
+    const menu = catalogStockMenu(products, englishReply);
+    const reply = executed.result.ok
+      ? menu ? await saveStockMenu(menu) : catalogDiscoveryReply(products, englishReply)
+      : englishReply
+        ? `Sorry, I could not load the catalog (${executed.result.error}). Please try again.`
+        : `ขออภัยค่ะ ดูรายการสินค้าไม่สำเร็จ (${executed.result.error}) ลองใหม่อีกครั้งนะคะ`;
+    return customerSafe({
+      channel,
+      incoming: message,
+      understanding,
+      tool: `deterministic:${toolName}`,
       data: { status: "NOT_FOUND", query: aiInputMessage },
       reply,
       trace: [executed.trace],
@@ -1989,13 +2829,25 @@ export async function runPipeline(
           }>)
         : [];
       const latest = orders[0];
-      reply = latest
+      // 9.66: in a restaurant the question is usually about a request that has no order row
+      // yet, and answering "no order was found" reads as the shop having lost it. The tool
+      // returns both lists, and requests is always empty for other archetypes, so the data
+      // decides this — no archetype branch, and nothing changes for the shops that had none.
+      const pendingRequest = (
+        Array.isArray((executed.result.data as any)?.requests)
+          ? ((executed.result.data as any).requests as Array<{ id: string; status: string }>)
+          : []
+      ).find((request) => request.status === "REQUESTED" || request.status === "CONTACTING");
+      const orderLine = latest
         ? englishReply
           ? `Latest order #${latest.displayOrderId}: ${orderStatusLabel(latest.status, true)}. Total ${Number(latest.total).toLocaleString("en-US")} THB.`
           : `ออร์เดอร์ล่าสุด #${latest.displayOrderId} สถานะ “${orderStatusLabel(latest.status)}” ยอด ${Number(latest.total).toLocaleString()} บาทค่ะ`
-        : englishReply
+        : null;
+      const requestLine = pendingRequest ? restaurantRequestStatusLine(pendingRequest, englishReply) : null;
+      reply = [orderLine, requestLine].filter(Boolean).join("\n")
+        || (englishReply
           ? "No order was found for this account. You do not need to send an order number; if you just ordered, please check again shortly."
-          : "ยังไม่พบออร์เดอร์ของบัญชีนี้ค่ะ ไม่ต้องส่งเลขออร์เดอร์ให้ทางร้านนะคะ หากเพิ่งสั่งไปลองเช็คอีกครั้งในอีกสักครู่ค่ะ";
+          : "ยังไม่พบออร์เดอร์ของบัญชีนี้ค่ะ ไม่ต้องส่งเลขออร์เดอร์ให้ทางร้านนะคะ หากเพิ่งสั่งไปลองเช็คอีกครั้งในอีกสักครู่ค่ะ");
     }
     return customerSafe({
       channel,
@@ -2008,6 +2860,8 @@ export async function runPipeline(
     });
   }
 
+  // Enabled for restaurants too: submit_payment only ever attaches a notice to an order a human
+  // already created by confirming a request, and answers ORDER_NOT_FOUND when there is none.
   if (isPaymentSubmission(aiInputMessage)) {
     const method = paymentMethodFromMessage(aiInputMessage);
     if (!method) {
@@ -2077,6 +2931,8 @@ export async function runPipeline(
     });
   }
 
+  // Read-only: it lists the receiving channels the shop configured. Leaving it off meant a
+  // restaurant customer who asked "which account?" got silence whenever no provider is set up.
   if (isPaymentInfoQuestion(aiInputMessage)) {
     const executed = await executeCustomerTool("get_payment_info", {}, execCtx);
     const accounts =
@@ -2098,7 +2954,7 @@ export async function runPipeline(
     });
   }
 
-  if (isReorderRequest(aiInputMessage)) {
+  if (isReorderRequest(aiInputMessage) && profile.businessArchetype !== "restaurant") {
     const executed = await executeCustomerTool("reorder", {}, execCtx);
     let reply: string;
     let order: CreateOrderResult | undefined;
@@ -2121,6 +2977,8 @@ export async function runPipeline(
           profile.paymentAccounts,
           englishReply
         );
+        const menu = insufficientStockMenu(order, [], englishReply);
+        if (menu) reply = await saveStockMenu(menu);
       }
     }
     return customerSafe({
@@ -2176,7 +3034,8 @@ export async function runPipeline(
     });
   }
 
-  if (isCouponQuestion(aiInputMessage)) {
+  if (isCouponQuestion(aiInputMessage) &&
+    (profile.businessArchetype !== "board_game_cafe" || /คูปอง|coupon|โค้ด/i.test(aiInputMessage))) {
     return customerSafe({
       channel,
       incoming: message,
@@ -2187,25 +3046,7 @@ export async function runPipeline(
     });
   }
 
-  if (isStoreInfoQuestion(aiInputMessage)) {
-    const executed = await executeCustomerTool("get_store_info", {}, execCtx);
-    const info = executed.result.ok ? ((executed.result.data as Record<string, unknown>) ?? {}) : {};
-    return customerSafe({
-      channel,
-      incoming: message,
-      understanding,
-      tool: "deterministic:get_store_info",
-      data: { status: "NOT_FOUND", query: aiInputMessage },
-      reply: executed.result.ok
-        ? storeInfoReply(info as any, profile, aiInputMessage)
-        : englishReply
-          ? `Sorry, I could not load the shop information (${executed.result.error}). Please try again.`
-          : `ขออภัยค่ะ ตรวจข้อมูลร้านไม่สำเร็จ (${executed.result.error}) ลองใหม่อีกครั้งนะคะ`,
-      trace: [executed.trace],
-    });
-  }
-
-  if (isShippingEstimateQuestion(aiInputMessage)) {
+  if (!basicStoreQuestion && isShippingEstimateQuestion(aiInputMessage)) {
     const province = shippingProvinceFromMessage(aiInputMessage);
     const executed = await executeCustomerTool(
       "get_shipping_estimate",
@@ -2268,18 +3109,17 @@ export async function runPipeline(
   // a confirmation-only turn must use the stored resolved lines (including packCode), not regress
   // to the old names and lose the verified selling units.
   if (
-    orderMemory &&
+    (orderMemory || storedState.pendingOrderDraft) &&
     storedState.pendingQuoteFingerprint &&
-    storedState.items &&
-    storedState.items.length > 1 &&
-    isConfirmationOnly(aiInputMessage)
+    (confirmationChoice === "CONFIRM" || isConfirmationOnly(aiInputMessage))
   ) {
+    const exact = storedState.pendingOrderDraft ? { ...storedState, ...orderDraftState(storedState.pendingOrderDraft) } : storedState;
     orderMemory = {
-      product: storedState.product ?? storedState.items[0]?.product ?? null,
-      size: storedState.size ?? storedState.items[0]?.size ?? null,
-      qty: storedState.qty ?? storedState.items[0]?.qty ?? null,
+      product: exact.product ?? exact.items?.[0]?.product ?? null,
+      size: exact.size ?? exact.items?.[0]?.size ?? null,
+      qty: exact.qty ?? exact.items?.[0]?.qty ?? null,
       confirmed: true,
-      items: storedState.items,
+      items: exact.items,
     };
   }
   if (convId && draftOrderCancelled) {
@@ -2296,7 +3136,11 @@ export async function runPipeline(
       // ต้องยกมาด้วย ไม่งั้นตะกร้าที่รอลูกค้ายืนยันจะถูกลืมในเทิร์นถัดไป
       // แล้วลูกค้าตอบ "ยืนยัน" ไปก็ถูกถามใหม่วนไม่จบ
       pendingQuoteFingerprint: storedState.pendingQuoteFingerprint ?? null,
+      pendingOrderDraft: storedState.pendingOrderDraft ?? null,
+      pendingRestaurantRequest: storedState.pendingRestaurantRequest ?? null,
       pendingCatalogChoices: storedState.pendingCatalogChoices ?? null,
+      pendingConversationChoice: storedState.pendingConversationChoice ?? null,
+      pendingBoardGameReschedule: storedState.pendingBoardGameReschedule ?? null,
     }).catch(async (err) => {
       console.error("[BMS] pipeline AI state update failed:", err);
       await reportStateFailure(err, "state_update");
@@ -2308,8 +3152,69 @@ export async function runPipeline(
   // ธงนี้เป็น server-only เสมอ: มาจาก "ข้อความของลูกค้าเอง" (orderMemory.confirmed ซึ่ง
   // อ่านคำว่า ยืนยัน/สั่งเลย/ตกลง) คู่กับลายนิ้วมือที่ระบบเก็บไว้ตอนสรุป — โมเดลส่งค่านี้เองไม่ได้
   // ถ้าโมเดลเปลี่ยนจำนวนหรือแอบเพิ่มรายการหลังลูกค้ายืนยัน ลายนิ้วมือจะไม่ตรงและวนกลับไปถามใหม่
-  if (storedState.pendingQuoteFingerprint && orderMemory?.confirmed) {
+  const confirmsOrder = confirmationChoice === "CONFIRM" ||
+    (choiceResolution.kind !== "matched" && isConfirmationOnly(aiInputMessage));
+  if (storedState.pendingQuoteFingerprint && orderMemory?.confirmed && pendingChoicePromptCurrent && confirmsOrder &&
+      ["ORDER_CONFIRMATION", "RESTAURANT_REQUEST_CONFIRMATION"].includes(storedState.pendingConversationChoice?.kind ?? "")) {
     execCtx.customerConfirmedQuote = { fingerprint: storedState.pendingQuoteFingerprint };
+  }
+  if (profile.businessArchetype === 'restaurant' && !draftOrderCancelled &&
+      storedState.pendingRestaurantRequest && storedState.pendingQuoteFingerprint && pendingChoicePromptCurrent &&
+      confirmsOrder && storedState.pendingConversationChoice?.kind === "RESTAURANT_REQUEST_CONFIRMATION") {
+    execCtx.customerConfirmedQuote = { fingerprint: storedState.pendingQuoteFingerprint };
+    const received = await executeCustomerTool('create_order', storedState.pendingRestaurantRequest, execCtx);
+    if (execCtx.restaurantRequestId && convId) {
+      await setAiConversationState(tenantId, convId, {}).catch(async (err) => {
+        console.error('[BMS] restaurant request state clear failed:', err);
+        await reportStateFailure(err, 'restaurant_request_clear');
+      });
+    }
+    if (execCtx.restaurantRequestQuote && convId) {
+      const quote = execCtx.restaurantRequestQuote;
+      let reply = restaurantRequestSummary(quote, englishReply);
+      try {
+        await setAiConversationState(tenantId, convId, { ...storedState, confirmed: false,
+          pendingQuoteFingerprint: quote.fingerprint, pendingRestaurantRequest: quote.draft,
+          pendingConversationChoice: confirmationChoiceState("RESTAURANT_REQUEST_CONFIRMATION", reply, englishReply) });
+      } catch (error) {
+        await reportStateFailure(error, "restaurant_reconfirmation");
+        reply = englishReply ? "The updated summary could not be saved. Please ask for it again."
+          : "ยังบันทึกสรุปใหม่ไม่ได้ค่ะ กรุณาขอสรุปอีกครั้ง";
+      }
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:restaurant_request_requote",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
+    }
+    // The basket was already resolved in the turn that produced the summary, so what usually
+    // fails here is the shop's own state changing in between — it paused ordering, or its hours
+    // ended. receiveRestaurantRequest answers those with createOrderInTx's statuses, so the
+    // customer gets the real reason instead of "could not be received" with nothing to act on.
+    const refusal = received.result.ok && isRestaurantRequestRefusal(received.result.data)
+      ? orderReply({}, received.result.data as CreateOrderResult, englishReply)
+      : null;
+    const shortageMenu = received.result.ok ? insufficientStockMenu(received.result.data as CreateOrderResult, [], englishReply) : null;
+    if (shortageMenu) {
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:restaurant_stock_choice",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply: await saveStockMenu(shortageMenu) });
+    }
+    if (execCtx.customerInputChoices && convId) {
+      const options = inputChoiceOptions(execCtx.customerInputChoices.labels);
+      let reply = renderConversationChoices(execCtx.customerInputChoices.question, options);
+      try {
+        await setAiConversationState(tenantId, convId, { ...storedState, confirmed: false, pendingQuoteFingerprint: null,
+          pendingConversationChoice: conversationChoiceState("INPUT_SELECTION", reply, options) });
+      } catch (error) {
+        await reportStateFailure(error, "restaurant_input_choice");
+        reply = englishReply ? "Your options could not be saved. Please try again." : "ยังบันทึกตัวเลือกไม่ได้ค่ะ กรุณาลองใหม่";
+      }
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:restaurant_input_choice",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
+    }
+    return customerSafe({ channel, incoming: message, understanding, tool: 'deterministic:restaurant_request_confirm',
+      data: { status: 'NOT_FOUND', query: aiInputMessage }, trace: [received.trace],
+      reply: execCtx.restaurantRequestId ? restaurantRequestReceipt(execCtx.restaurantRequestId, englishReply)
+        : refusal ? `${refusal}\n${englishReply ? 'Your requested quantities are kept; nothing is reserved and no payment is due.' : 'จำนวนที่แจ้งไว้ยังอยู่ค่ะ ยังไม่จองสต็อกและยังไม่ต้องชำระเงิน'}`
+        : englishReply ? 'The request could not be received. Please ask the shop to check the items and options; no payment is due.'
+          : 'ยังรับคำขอไม่สำเร็จ กรุณาให้ร้านตรวจรายการและตัวเลือกอีกครั้ง ยังไม่ต้องชำระเงินค่ะ' });
   }
   // ลูกค้าพิมพ์รายการมาหลายอย่างแต่บางรายการไม่ได้บอกจำนวน → ถามกลับ **ฝั่ง server**
   //
@@ -2318,6 +3223,9 @@ export async function runPipeline(
   // ข้อความที่ประกอบเองยกทุกรายการกลับไปให้ลูกค้าเห็น ลูกค้าจึงตรวจได้ว่าไม่มีรายการไหนหายไป
   //
   // วางไว้หลังด่านร้านยาทั้งชุด (emergency/intake/clinical) จึงไม่แย่งเส้นทางคัดกรองไปจากเภสัชกร
+  // Restaurants need this more than anyone: food orders arrive as long lists ("ข้าวผัด ชาไทย
+  // บราวนี่ 3 ชิ้น") and this is the guard that stops the model asking about one item and
+  // dropping the rest. It only asks a question — it names no price and creates nothing.
   if (!orderMemory?.confirmed) {
     const requested = parseRequestedItems(aiInputMessage);
     const missingQty = requested.filter((item) => item.qty === null);
@@ -2346,6 +3254,7 @@ export async function runPipeline(
       }
     | null = null;
   if (
+    profile.businessArchetype !== "restaurant" &&
     !draftOrderCancelled &&
     isPharmacyTenant &&
     convId &&
@@ -2356,17 +3265,25 @@ export async function runPipeline(
       aiInputMessage
     );
     if (parsedChoice.kind === "invalid") {
+      const menu = catalogSelectionMenu(storedState.pendingCatalogChoices, englishReply);
+      let reply = menu?.reply ?? composeCatalogChoiceReply(storedState.pendingCatalogChoices, englishReply ? "en" : "th", true);
+      if (menu) {
+        try {
+          await setAiConversationState(tenantId, convId, { ...storedState,
+            pendingConversationChoice: conversationChoiceState("CATALOG_SELECTION", reply, menu.options) });
+        } catch (error) {
+          await reportStateFailure(error, "catalog_choice_retry");
+          reply = englishReply ? "The product menu could not be saved. Please send your items again."
+            : "ยังบันทึกตัวเลือกสินค้าไม่ได้ค่ะ กรุณาส่งรายการใหม่";
+        }
+      }
       return customerSafe({
         channel,
         incoming: message,
         understanding,
         tool: "deterministic:catalog_choice_invalid",
         data: { status: "NOT_FOUND", query: aiInputMessage },
-        reply: composeCatalogChoiceReply(
-          storedState.pendingCatalogChoices,
-          englishReply ? "en" : "th",
-          true
-        ),
+        reply,
       });
     }
     if (parsedChoice.kind === "complete") {
@@ -2389,6 +3306,7 @@ export async function runPipeline(
           confirmed: false,
           pendingCatalogChoices: null,
           pendingQuoteFingerprint: null,
+          pendingConversationChoice: null,
           lastIntent: classifiedIntent,
         });
       } catch (err) {
@@ -2479,6 +3397,7 @@ export async function runPipeline(
       });
     }
     if (pending.lines.some((line) => line.candidates.length > 1)) {
+      const menu = catalogSelectionMenu(pending, englishReply)!;
       let choiceStatePersisted = true;
       try {
         await setAiConversationState(tenantId, convId, {
@@ -2486,6 +3405,7 @@ export async function runPipeline(
           confirmed: false,
           pendingQuoteFingerprint: null,
           pendingCatalogChoices: pending,
+          pendingConversationChoice: conversationChoiceState("CATALOG_SELECTION", menu.reply, menu.options),
           lastIntent: classifiedIntent,
         });
       } catch (err) {
@@ -2510,7 +3430,7 @@ export async function runPipeline(
         understanding,
         tool: "deterministic:catalog_choice",
         data: { status: "NOT_FOUND", query: aiInputMessage },
-        reply: composeCatalogChoiceReply(pending, englishReply ? "en" : "th"),
+        reply: menu.reply,
         trace: routeTrace,
       });
     }
@@ -2537,6 +3457,7 @@ export async function runPipeline(
         confirmed: false,
         pendingCatalogChoices: null,
         pendingQuoteFingerprint: null,
+        pendingConversationChoice: null,
       }).catch(() => {});
       return customerSafe({
         channel,
@@ -2574,6 +3495,10 @@ export async function runPipeline(
         trace: routeTrace,
       });
     }
+    const quoteReply = composeOrderQuoteSummary(
+      execCtx.pendingOrderQuote.lines,
+      englishReply ? "en" : "th"
+    );
     let quoteStatePersisted = true;
     try {
       await setAiConversationState(tenantId, convId, {
@@ -2590,6 +3515,8 @@ export async function runPipeline(
         confirmed: false,
         pendingCatalogChoices: null,
         pendingQuoteFingerprint: execCtx.pendingOrderQuote.fingerprint,
+        ...orderDraftState(execCtx.pendingOrderQuote.draft),
+        pendingConversationChoice: confirmationChoiceState("ORDER_CONFIRMATION", quoteReply, englishReply),
         lastIntent: classifiedIntent,
       });
     } catch (err) {
@@ -2614,10 +3541,7 @@ export async function runPipeline(
       understanding,
       tool: "deterministic:catalog_choice_quote",
       data: { status: "NOT_FOUND", query: aiInputMessage },
-      reply: composeOrderQuoteSummary(
-        execCtx.pendingOrderQuote.lines,
-        englishReply ? "en" : "th"
-      ),
+      reply: quoteReply,
       trace: routeTrace,
     });
   }
@@ -2635,7 +3559,7 @@ export async function runPipeline(
     packCode: string | null;
   }> | null = (() => {
     if (!orderMemory?.confirmed) return null;
-    if (orderMemory.items && orderMemory.items.length > 1) {
+    if (orderMemory.items && orderMemory.items.length > 0) {
       const complete = orderMemory.items.filter((item) => item.product && item.size && item.qty);
       if (complete.length !== orderMemory.items.length) return null;
       return complete.map((item) => ({
@@ -2658,6 +3582,7 @@ export async function runPipeline(
   })();
 
   if (
+    profile.businessArchetype !== "restaurant" &&
     classifiedIntent === "ordering" &&
     memoryLines &&
     !/(?:คูปอง|coupon|โค้ดส่วนลด)/i.test(aiInputMessage)
@@ -2708,7 +3633,7 @@ export async function runPipeline(
     if (!unresolved && resolved.length === memoryLines.length) {
       const created = await executeCustomerTool(
         "create_order",
-        {
+        execCtx.customerConfirmedQuote && storedState.pendingOrderDraft ? storedState.pendingOrderDraft : {
           items: resolved.map((line) => ({
             sku: line.sku,
             size: line.size,
@@ -2722,23 +3647,29 @@ export async function runPipeline(
       // ตะกร้าชุดนี้ยังไม่ถูกลูกค้ายืนยัน → ทูลไม่ได้เขียนอะไร คืนสรุปรายการมาให้ถามยืนยัน
       // ต้องดักก่อนโค้ดข้างล่าง เพราะ data ที่ได้ไม่ใช่ CreateOrderResult
       if (execCtx.pendingOrderQuote) {
-        const quoteReply = composeOrderQuoteSummary(
+        let quoteReply = composeOrderQuoteSummary(
           execCtx.pendingOrderQuote.lines,
           englishReply ? "en" : "th"
         );
-        if (convId) {
+        try {
+          convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+          if (!convId) throw new Error("Missing conversation");
           await setAiConversationState(tenantId, convId, {
             ...(orderMemory ?? storedState),
+            ...orderDraftState(execCtx.pendingOrderQuote.draft),
             lastIntent: classifiedIntent,
             // ล้างคำยืนยันเดิมทิ้ง: ลูกค้าต้องยืนยัน "ชุดที่เพิ่งเห็น" ไม่ใช่คำยืนยันเก่า
             // ที่พูดไว้ก่อนจะมีรายการให้ดู
             confirmed: false,
             pendingQuoteFingerprint: execCtx.pendingOrderQuote.fingerprint,
             pendingCatalogChoices: null,
-          }).catch(async (err) => {
-            console.error("[BMS] pipeline pending-quote state persist failed:", err);
-            await reportStateFailure(err, "state_persist");
+            pendingConversationChoice: confirmationChoiceState("ORDER_CONFIRMATION", quoteReply, englishReply),
           });
+        } catch (err) {
+          console.error("[BMS] pipeline pending-quote state persist failed:", err);
+          await reportStateFailure(err, "state_persist");
+          quoteReply = englishReply ? "The summary could not be saved. Please ask for it again."
+            : "ยังบันทึกสรุปไม่ได้ค่ะ กรุณาขอสรุปใหม่อีกครั้ง";
         }
         return customerSafe({
           channel,
@@ -2767,9 +3698,12 @@ export async function runPipeline(
           profile.paymentAccounts,
           englishReply
         );
+        const recoveryMenu = insufficientStockMenu(order, resolved.map(line => ({ sku: line.sku, size: line.size, qty: line.qty,
+          ...(line.packCode ? { packCode: line.packCode } : {}) })), englishReply);
+        if (recoveryMenu) reply = await saveStockMenu(recoveryMenu);
         // ข้อความกู้สถานการณ์เรื่องสต็อกอ้างสินค้าตัวเดียวได้ จึงใช้เฉพาะบิลรายการเดียว
         // บิลหลายรายการปล่อยให้ข้อความจาก createOrder อธิบายเอง (ไม่ทับด้วยตัวใดตัวหนึ่ง)
-        if (order.status !== "CREATED" && resolved.length === 1) {
+        if (order.status !== "CREATED" && !recoveryMenu && resolved.length === 1) {
           const checked = await executeCustomerTool(
             "check_stock",
             { product: resolved[0].sku, size: resolved[0].size },
@@ -2777,7 +3711,8 @@ export async function runPipeline(
           );
           routeTrace.push(checked.trace);
           if (checked.result.ok) {
-            reply = stockRecoveryReply(checked.result.data as StockResult, profile.businessArchetype, englishReply) ?? reply;
+            const menu = stockResultMenu(checked.result.data as StockResult, englishReply, archetypeNeedsRestockEmphasis(profile.businessArchetype));
+            if (menu) reply = await saveStockMenu(menu);
           }
         }
         if (convId && order.status === "CREATED") {
@@ -2798,16 +3733,24 @@ export async function runPipeline(
   }
 
   const evalRef = safeEvalRef(customerRef);
+  const storeContext = await executeCustomerTool("get_store_info", {}, execCtx);
+  const storeFacts = customerStoreFacts(storeContext.result);
+  recordStorePrefetchProjection(storeFacts);
   const loop = await runToolLoop({
     tenantId,
     system: buildCustomerSystem(categories.map((c) => c.name), profile),
     volatileSystem: buildVolatileSystem(
       intentSystemBlock(classifiedIntent),
       historySummarySystemBlock(summary),
-      orderMemorySystemBlock(orderMemoryHint(orderMemory))
+      orderMemorySystemBlock(orderMemoryHint(orderMemory)),
+      boardGameRescheduleSystemBlock(storedState.pendingBoardGameReschedule)
     ),
-    messages: [...recentTurns, { role: "user", content: aiInputMessage }],
-    tools: customerTools(),
+    messages: [
+      ...recentTurns,
+      { role: "user", content: aiInputMessage },
+      ...customerStoreMessages(storeFacts),
+    ],
+    tools: customerTools(profile.businessArchetype),
     execCtx,
     usageMeta: {
       intent: classifiedIntent,
@@ -2817,20 +3760,146 @@ export async function runPipeline(
       history_summary_chars: summary?.length ?? 0,
       business_archetype: profile.businessArchetype ?? "none",
       business_type: profile.businessType ?? "general",
+      store_context_available: storeFacts.status === "available",
       ...(evalRef ? { eval_ref: evalRef } : {}),
     },
   });
+
+  const latestStoreFacts = execCtx.customerStoreRead?.facts ?? storeFacts;
+  const parkingLookupBranch = execCtx.customerStoreRead?.branch;
+  const replyStoreFacts = scopeParkingFactsForReply(latestStoreFacts, aiInputMessage, parkingLookupBranch);
+
+  // These replies are server-owned even if the provider fails after the tool completes.
+  if (execCtx.boardGameChatActionResult || execCtx.pendingBoardGameChatAction) {
+    let reply: string;
+    if (execCtx.boardGameChatActionResult) {
+      reply = boardGameChatActionReceipt(execCtx.boardGameChatActionResult, englishReply);
+      if (convId) await setAiConversationState(tenantId, convId, {
+        ...storedState, pendingBoardGameChatAction: null, pendingBoardGameReschedule: null,
+        pendingConversationChoice: null,
+      }).catch(error => reportStateFailure(error, "board_game_action_result_clear"));
+    }
+    else {
+      try {
+        convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+        if (!convId) throw new Error("Missing conversation");
+        reply = boardGameChatActionSummary(execCtx.pendingBoardGameChatAction!, englishReply);
+        await setAiConversationState(tenantId, convId, { ...storedState, pendingBoardGameReservation: null,
+          pendingBoardGameReschedule: null,
+          pendingBoardGameChatAction: execCtx.pendingBoardGameChatAction,
+          pendingConversationChoice: confirmationChoiceState("BOARD_GAME_ACTION_CONFIRMATION", reply, englishReply) });
+      } catch (error) {
+        await reportStateFailure(error, "board_game_action_quote_store");
+        reply = englishReply ? "I could not save the summary. No action was submitted. Please try again."
+          : "บันทึกสรุปไม่ได้ ยังไม่ได้ส่งรายการ กรุณาลองใหม่ค่ะ";
+      }
+    }
+    return customerSafe({ channel, incoming: message, understanding, tool: "board_game:action",
+      data: { status: "NOT_FOUND", query: "" }, trace: loop.trace, reply });
+  }
+  if (execCtx.boardGameReservationRequestId || execCtx.pendingBoardGameReservation || execCtx.boardGameReservationStatuses) {
+    let reply: string;
+    if (execCtx.boardGameReservationRequestId) {
+      reply = boardGameReservationReceipt(execCtx.boardGameReservationRequestId, englishReply, execCtx.boardGameReservationResultStatus);
+      if (convId) await setAiConversationState(tenantId, convId, {
+        ...storedState, pendingBoardGameReservation: null, pendingConversationChoice: null,
+      }).catch(error => reportStateFailure(error, "board_game_reservation_result_clear"));
+    } else if (execCtx.pendingBoardGameReservation) {
+      try {
+        convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+        if (!convId) throw new Error("Missing conversation");
+        reply = boardGameReservationSummary(execCtx.pendingBoardGameReservation, englishReply);
+        await setAiConversationState(tenantId, convId, { ...storedState,
+          pendingBoardGameChatAction: null, pendingBoardGameReschedule: null,
+          pendingBoardGameReservation: execCtx.pendingBoardGameReservation,
+          pendingConversationChoice: confirmationChoiceState("BOARD_GAME_RESERVATION_CONFIRMATION", reply, englishReply) });
+      } catch (error) {
+        await reportStateFailure(error, "board_game_quote_store");
+        reply = englishReply ? "I could not save the request summary. No request was submitted. Please try again."
+          : "ยังบันทึกสรุปคำขอไม่ได้ ยังไม่ได้ส่งคำขอ กรุณาลองใหม่ค่ะ";
+      }
+    } else {
+      const menu = boardGameReservationStatusMenu(execCtx.boardGameReservationStatuses!, englishReply);
+      reply = menu.reply;
+      if (menu.kind && menu.options.length) {
+        try {
+          convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+          if (!convId) throw new Error("Missing conversation");
+          await setAiConversationState(tenantId, convId, {
+            ...storedState,
+            pendingBoardGameReschedule: null,
+            pendingConversationChoice: conversationChoiceState(menu.kind, menu.reply, menu.options),
+          });
+        } catch (error) {
+          await reportStateFailure(error, "board_game_status_menu_store");
+          reply = englishReply ? "I could not save the booking menu. Please ask for your booking status again."
+            : "บันทึกเมนูการจองไม่ได้ค่ะ กรุณาขอสถานะการจองอีกครั้ง";
+        }
+      } else if (convId) {
+        await setAiConversationState(tenantId, convId, {
+          ...storedState, pendingConversationChoice: null,
+        }).catch(error => reportStateFailure(error, "board_game_status_menu_clear"));
+      }
+    }
+    return customerSafe({ channel, incoming: message, understanding, tool: "board_game:reservation",
+      data: { status: "NOT_FOUND", query: "" }, trace: loop.trace, reply });
+  }
+
+  if ((execCtx.pendingOrderQuote || execCtx.restaurantRequestQuote) && !convId) {
+    try {
+      convId = await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+      if (!convId) throw new Error("Missing conversation");
+    } catch (error) {
+      await reportStateFailure(error, "order_quote_conversation");
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:quote_unavailable",
+        data: { status: "NOT_FOUND", query: "" }, trace: loop.trace, reply: englishReply
+          ? "The order summary could not be saved. No order was placed. Please try again."
+          : "ยังบันทึกสรุปไม่ได้ค่ะ ยังไม่ได้สร้างออร์เดอร์ กรุณาลองใหม่" });
+    }
+  }
+  const inputOptions = execCtx.customerInputChoices ? inputChoiceOptions(execCtx.customerInputChoices.labels) : null;
+  let inputChoiceReply = inputOptions
+    ? renderConversationChoices(execCtx.customerInputChoices!.question, inputOptions) : null;
+  if (inputChoiceReply) {
+    try {
+      convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+      if (!convId) throw new Error("Missing conversation");
+      loop.reply = inputChoiceReply;
+    } catch (error) {
+      await reportStateFailure(error, "input_choice_conversation");
+      inputChoiceReply = null;
+      loop.reply = englishReply ? "The options could not be saved. Please try again."
+        : "ยังบันทึกตัวเลือกไม่ได้ค่ะ กรุณาลองใหม่";
+    }
+  }
+
   if (loop.usedAi) {
     // P1: unverified fact detector — reply มีเลขราคา/สต็อกแต่ไม่มีทูล verify รองรับ → อย่าส่งเลขนั้น
     // ไปให้ลูกค้า (กัน AI พูดจาก "ความจำ" ที่อาจผิด/ล้าสมัย)
     // + unverified action-claim guard — reply อ้างว่าทำ write action (เช่น บันทึกการโอนเงิน) สำเร็จแล้ว
     // ทั้งที่ไม่มี write tool ที่ ok:true เลย (พบจริงจาก scripts/ai-eval รอบแรก — ดูคอมเมนต์ที่นิยาม)
     let reply: string;
-    if (execCtx.createdOrderId) {
+    if (execCtx.restaurantReservationRequestId) {
+      const accepted = execCtx.restaurantReservationRequestStatus === "WAITING" ||
+        execCtx.restaurantReservationRequestStatus === "CALLED";
+      reply = accepted
+        ? (englishReply
+          ? `The restaurant has accepted table request #${execCtx.restaurantReservationRequestId.slice(0, 8)} into its reservation board. No table has been assigned or seated yet; please follow the restaurant's instructions.`
+          : `ร้านรับคำขอโต๊ะ #${execCtx.restaurantReservationRequestId.slice(0, 8)} เข้ากระดานจองแล้วค่ะ แต่ยังไม่ได้จัดโต๊ะหรือพาเข้านั่ง กรุณาทำตามคำแนะนำของร้านนะคะ`)
+        : (englishReply
+          ? `Table request #${execCtx.restaurantReservationRequestId.slice(0, 8)} was sent for staff review. No table is reserved or confirmed yet; please wait for the restaurant to accept it.`
+          : `ส่งคำขอโต๊ะ #${execCtx.restaurantReservationRequestId.slice(0, 8)} ให้พนักงานตรวจแล้วค่ะ ตอนนี้ยังไม่ได้จองหรือยืนยันโต๊ะ กรุณารอร้านกดรับคำขอก่อนนะคะ`);
+    } else if (execCtx.restaurantRequestId) {
+      reply = restaurantRequestReceipt(execCtx.restaurantRequestId, englishReply);
+    } else if (execCtx.restaurantRequestQuote) {
+      reply = restaurantRequestSummary(execCtx.restaurantRequestQuote, englishReply);
+    } else if (execCtx.createdOrderId) {
       reply = await orderCheckoutChatReply(
         tenantId,
         execCtx.createdOrderId,
-        loop.reply || (englishReply ? "Your order has been received." : "รับออร์เดอร์แล้วค่ะ"),
+        formatGeneratedCustomerReply(profile.businessArchetype === "board_game_cafe"
+          ? boardGameCheckoutFallback(loop.reply, englishReply)
+          : loop.reply) || (englishReply ? "Your order has been received." : "รับออร์เดอร์แล้วค่ะ"),
         englishReply ? "en" : "th"
       );
     } else if (execCtx.pharmacyReviewCaseId) {
@@ -2854,16 +3923,23 @@ export async function runPipeline(
       reply = englishReply
         ? "Sorry — a temporary system error meant your message was not processed. Your message has been saved and our team will follow up shortly. 🙏"
         : "ขออภัยค่ะ ระบบขัดข้องชั่วคราวจึงยังไม่ได้ดำเนินการให้ ข้อความของคุณถูกบันทึกไว้แล้ว ทางร้านจะติดต่อกลับโดยเร็วที่สุดนะคะ 🙏";
-    } else if (hasUnverifiedFacts(loop.reply, loop.trace)) {
+    } else if (profile.businessArchetype === "board_game_cafe" && hasUnsupportedBoardGameActionClaim(loop.reply)) {
       reply = englishReply
+        ? "This chat can check published information, but cannot change bookings, extend play time, refund money or notify staff. Please contact the shop staff to carry out the request. No action has been confirmed."
+        : "แชทนี้ตรวจข้อมูลที่ร้านเผยแพร่ได้ แต่ยังจองหรือเปลี่ยนการจอง ต่อเวลา คืนเงิน หรือแจ้งพนักงานให้ไม่ได้ค่ะ กรุณาติดต่อพนักงานเพื่อดำเนินการ ยังไม่มีการยืนยันรายการนะคะ";
+    } else if (needsParkingClarification(latestStoreFacts, aiInputMessage, parkingLookupBranch)) {
+      reply = customerParkingFallback(latestStoreFacts, aiInputMessage, englishReply, parkingLookupBranch)!;
+    } else if (hasUnverifiedFacts(replyWithoutQuotedStoreFacts(loop.reply, replyStoreFacts), loop.trace)) {
+      reply = customerParkingFallback(latestStoreFacts, aiInputMessage, englishReply, parkingLookupBranch) ?? (englishReply
         ? "Sorry, I need to verify that information first. Please ask again or specify the product and size."
-        : "ขอโทษนะคะ ขอเช็คข้อมูลให้แน่ใจอีกครั้งก่อนนะคะ ช่วยถามอีกครั้ง หรือระบุชื่อสินค้า/ไซซ์ให้ชัดเจนได้ไหมคะ 🙏";
+        : "ขอโทษนะคะ ขอเช็คข้อมูลให้แน่ใจอีกครั้งก่อนนะคะ ช่วยถามอีกครั้ง หรือระบุชื่อสินค้า/ไซซ์ให้ชัดเจนได้ไหมคะ 🙏");
     } else if (hasUnverifiedActionClaim(loop.reply, loop.trace)) {
       reply = englishReply
         ? "Sorry, that action was not actually saved. Please send the request again."
         : "ขอโทษนะคะ ระบบยังไม่ได้บันทึกให้จริง รบกวนลองส่งข้อความอีกครั้งนะคะ 🙏";
     } else {
-      const modelReply = loop.reply || (englishReply
+      const modelReply = (inputChoiceReply && loop.reply === inputChoiceReply
+        ? inputChoiceReply : formatGeneratedCustomerReply(loop.reply)) || (englishReply
         ? "Sorry, could you rephrase that request?"
         : "ขออภัยค่ะ ช่วยพิมพ์ใหม่อีกครั้งได้ไหมคะ 🙏");
       reply = hasConfiguredPaymentAccounts(profile.paymentAccounts)
@@ -2872,13 +3948,19 @@ export async function runPipeline(
     }
 
     if (convId) {
-      const completedOrder = (loop.trace ?? []).some(
-        (entry) => entry.ok && ["create_order", "reorder"].includes(entry.tool)
-      );
+      const nextPendingConversationChoice = execCtx.restaurantRequestQuote
+        ? confirmationChoiceState("RESTAURANT_REQUEST_CONFIRMATION", reply, englishReply)
+        : execCtx.pendingOrderQuote
+          ? confirmationChoiceState("ORDER_CONFIRMATION", reply, englishReply)
+          : inputOptions && reply === inputChoiceReply
+            ? conversationChoiceState("INPUT_SELECTION", reply, inputOptions)
+            : null;
+      const completedOrder = Boolean(execCtx.restaurantRequestId || execCtx.createdOrderId);
       const nextState: AiConversationState = completedOrder || draftOrderCancelled
         ? {}
         : {
             ...(orderMemory ?? storedState),
+            ...orderDraftState(execCtx.pendingOrderQuote?.draft),
             lastIntent: classifiedIntent,
             lastAskedField: askedFieldFromReply(reply),
             // จำตะกร้าที่เพิ่งสรุปให้ลูกค้าดู เพื่อให้คำว่า "ยืนยัน" ในเทิร์นถัดไปผูกกับชุดนี้
@@ -2888,10 +3970,16 @@ export async function runPipeline(
               storedState.pendingQuoteFingerprint ??
               null,
             pendingCatalogChoices: storedState.pendingCatalogChoices ?? null,
+            pendingRestaurantRequest: execCtx.restaurantRequestQuote?.draft ?? storedState.pendingRestaurantRequest ?? null,
+            pendingConversationChoice: nextPendingConversationChoice,
+            pendingBoardGameReschedule: storedState.pendingBoardGameReschedule ?? null,
           };
       await setAiConversationState(tenantId, convId, nextState).catch(async (err) => {
         console.error("[BMS] pipeline AI state persist failed:", err);
         await reportStateFailure(err, "state_persist");
+        if (nextPendingConversationChoice) reply = englishReply
+          ? "The options could not be saved. Please ask for the summary again."
+          : "ยังบันทึกตัวเลือกไม่ได้ค่ะ กรุณาขอสรุปใหม่อีกครั้ง";
       });
     }
 
@@ -2902,7 +3990,8 @@ export async function runPipeline(
       try {
         const madeProgress =
           (loop.trace ?? []).some((t) => t.ok && CUSTOMER_PROGRESS_TOOLS.has(t.tool)) ||
-          isBusinessClarification(reply);
+          isBusinessClarification(reply) || answersWithStoreFacts(reply, replyStoreFacts) ||
+          answersWithParkingFacts(reply, latestStoreFacts, aiInputMessage, parkingLookupBranch);
         const failedTurns = await bumpAiTurnCounter(tenantId, convId, madeProgress);
         if (!madeProgress && failedTurns >= profile.aiHandoffAfterFailedTurns) {
           reply = englishReply ? HANDOFF_REPLY_EN : HANDOFF_REPLY;
@@ -2934,12 +4023,38 @@ export async function runPipeline(
       tool: "ai:tool-calling",
       data: { status: "NOT_FOUND", query: message },
       reply,
-      trace: loop.trace,
+      trace: [storeContext.trace, ...loop.trace],
+    });
+  }
+
+  // Without a provider, keep the known basic-question fallback grounded in the same tool read.
+  if (basicStoreQuestion) {
+    return customerSafe({
+      channel, incoming: message, understanding,
+      tool: "deterministic:get_store_info",
+      data: { status: "NOT_FOUND", query: aiInputMessage },
+      reply: customerParkingFallback(latestStoreFacts, aiInputMessage, englishReply, parkingLookupBranch) ?? (storeContext.result.ok
+        ? storeInfoReply((storeContext.result.data ?? {}) as Parameters<typeof storeInfoReply>[0], aiInputMessage, englishReply, boardGameVisit)
+        : englishReply ? "Sorry, I could not load the shop information. Please try again."
+          : "ขออภัยค่ะ ตรวจข้อมูลร้านไม่สำเร็จ ลองใหม่อีกครั้งนะคะ"),
+      trace: [storeContext.trace],
     });
   }
 
   // ----- CONFIRM_ORDER: สั่งซื้อ (หลายรายการต่อข้อความได้) → สร้าง order + reserve -----
   if (intent === "CONFIRM_ORDER") {
+    // Without a provider the legacy path would *sell*: create an order and reserve stock
+    // directly, which is the one thing 9.66 exists to stop. Only this write path is blocked
+    // — the read-only branches after it (stock/price answers, greeting) create nothing, and
+    // replacing a real answer about a dish with "the assistant is unavailable" is a worse
+    // failure than the one being prevented.
+    if (profile.businessArchetype === "restaurant") {
+      return customerSafe({ channel, incoming: message, understanding, tool: "restaurant:manual_intake",
+        data: { status: "NOT_FOUND", query: message },
+        reply: englishReply
+          ? 'The assistant is unavailable, so your order cannot be submitted for review right now. Your chat message is kept for the shop to read; nothing has been confirmed and no payment is due. Please leave a contact number.'
+          : 'ผู้ช่วยรับคำขอไม่พร้อมใช้งานค่ะ จึงยังส่งรายการให้ร้านตรวจไม่ได้ตอนนี้ ข้อความในแชทถูกเก็บไว้ให้ร้านอ่าน ยังไม่ได้ยืนยันออร์เดอร์และยังไม่ต้องชำระเงิน รบกวนฝากเบอร์ติดต่อไว้ด้วยนะคะ' });
+    }
     const parsed = entities.items.length
       ? entities.items
       : [
@@ -2965,7 +4080,8 @@ export async function runPipeline(
           limit: 3,
         });
         const alternatives = salesAlternativeText(items, englishReply);
-        reply = alternatives
+        const menu = catalogStockMenu(items, englishReply);
+        reply = menu ? await saveStockMenu(menu) : alternatives
           ? englishReply
             ? `Sorry, "${it.productText}" was not found. Available products include ${alternatives}. Which one should I check?`
             : `ขออภัยค่ะ ไม่พบสินค้า "${it.productText}" ตอนนี้มีสินค้าพร้อมขาย เช่น ${alternatives} สนใจตัวไหนให้เช็กไซซ์ต่อไหมคะ?`
@@ -2976,7 +4092,9 @@ export async function runPipeline(
       }
       names[product.sku] = product.name;
       if (!it.size) {
-        reply = englishReply
+        const checked = await executeCustomerTool("check_stock", { product: product.sku }, execCtx);
+        const menu = checked.result.ok ? stockResultMenu(checked.result.data as StockResult, englishReply, archetypeNeedsRestockEmphasis(profile.businessArchetype)) : null;
+        reply = menu ? await saveStockMenu(menu) : englishReply
           ? `Which size of ${product.name} would you like? Please provide the size and quantity, for example "order XL, quantity 2".`
           : `รับ ${product.name} ไซซ์ไหนดีคะ? แจ้งไซซ์ + จำนวน เช่น "สั่ง XL 2 ชิ้น" ค่ะ`;
         break;
@@ -2993,7 +4111,8 @@ export async function runPipeline(
     let order: CreateOrderResult | undefined;
     if (!reply) {
       // ทุกรายการครบ → สร้าง order เดียว (createOrder เช็คสต็อก atomic อีกชั้น)
-      order = await createOrder({ tenantId, channel, customerRef, items: orderItems });
+      order = await createOrder({ tenantId, channel, customerRef, items: orderItems,
+        entryOrigin: "ONLINE_CUSTOMER" });
       reply = await orderReplyWithCheckout(
         names,
         order,
@@ -3005,7 +4124,10 @@ export async function runPipeline(
       );
       if (
         convId &&
-        (order.status === "PHARMACY_REVIEW_REQUIRED" || order.status === "PHARMACY_SAFETY_CHECK_REQUIRED")
+        // เกณฑ์เดียวกับ tools/catalog.ts — อยู่ที่ productPolicyDecision.ts ที่เดียว
+        // และดู blockers ทั้งชุด ไม่ใช่แค่ตัวแรก (ตะกร้าที่มีตัวที่เภสัชกรตัดสินไม่ได้
+        // ปนอยู่ ต้องไม่เปิดเคสที่อนุมัติแล้วใช้จริงไม่ได้)
+        isPharmacistReviewableBasket(order.status, "blockers" in order ? order.blockers : null)
       ) {
         try {
           const review = await createProductReviewAssessmentOnce({
@@ -3020,9 +4142,12 @@ export async function runPipeline(
           console.error("[BMS] deterministic pharmacy product review request failed:", error);
         }
       }
-      if (order.status !== "CREATED" && orderItems.length === 1) {
+      const recoveryMenu = insufficientStockMenu(order, orderItems, englishReply);
+      if (recoveryMenu) reply = await saveStockMenu(recoveryMenu);
+      if (order.status !== "CREATED" && !recoveryMenu && orderItems.length === 1) {
         const stock = await checkStock(tenantId, orderItems[0].sku, orderItems[0].size);
-        reply = stockRecoveryReply(stock, profile.businessArchetype, englishReply) ?? reply;
+        const menu = stockResultMenu(stock, englishReply, archetypeNeedsRestockEmphasis(profile.businessArchetype));
+        if (menu) reply = await saveStockMenu(menu);
       }
     }
 
@@ -3063,7 +4188,8 @@ export async function runPipeline(
       ? "Hello! Which product are you interested in? Please provide the product name and size."
       : "สวัสดีค่ะ 😊 สนใจสินค้ารุ่นไหน แจ้งชื่อรุ่น + ไซซ์ได้เลยนะคะ";
   } else {
-    reply = await generateResponse(tenantId, message, data, profile.aiLanguage);
+    const menu = stockResultMenu(data, englishReply, archetypeNeedsRestockEmphasis(profile.businessArchetype));
+    reply = menu ? await saveStockMenu(menu) : await generateResponse(tenantId, message, data, profile.aiLanguage);
   }
 
   return customerSafe({ channel, incoming: message, understanding, tool, data, reply });

@@ -25,7 +25,7 @@ import type { PoolClient } from "pg";
  * ชื่อตารางถูกต่อเข้า SQL ตรง ๆ (parameter ใช้แทนชื่อตารางไม่ได้) การผูกชนิดไว้
  * ที่นี่คือสิ่งที่กันไม่ให้ชื่อจากที่อื่นหลุดเข้ามาได้
  */
-export type DailyDocTable = "bms_stock_transfers" | "bms_stock_counts";
+export type DailyDocTable = "bms_stock_transfers" | "bms_stock_counts" | "bms_branch_requisitions" | "bms_sales_quotations";
 
 const MAX_ATTEMPTS = 5;
 
@@ -39,9 +39,11 @@ export async function insertWithDailyDocNo<T>(
 ): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     const res = await client.query<{ doc_no: string }>(
-      `SELECT $2 || '-' || to_char(CURRENT_DATE, 'YYMMDD') || '-'
+      `SELECT $2 || '-' || to_char((now() AT TIME ZONE 'Asia/Bangkok')::date, 'YYMMDD') || '-'
               || lpad(((SELECT COUNT(*) FROM ${args.table}
-                         WHERE tenant_id = $1 AND created_at::date = CURRENT_DATE) + 1)::text, 3, '0')
+                         WHERE tenant_id = $1
+                           AND (created_at AT TIME ZONE 'Asia/Bangkok')::date =
+                               (now() AT TIME ZONE 'Asia/Bangkok')::date) + 1)::text, 3, '0')
               AS doc_no`,
       [args.tenantId, args.prefix]
     );

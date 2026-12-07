@@ -1,5 +1,11 @@
 # AI Tool Catalog
 
+Customer evidence (`10.53`): every actual `customerTools()` entry must have an explicit projection
+policy in `customerAnswerEvidence.ts`. The registry contract test checks factory-created tools
+too. This records safe result snapshots for QA, not raw args in `ai.tool_call`; no new AI tool or
+permission is introduced. Unknown/new tools fail closed to metadata-only PARTIAL capture until
+their policy is reviewed. See [quality.md](quality.md) for bounds and privacy limitations.
+
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · AI pipeline: [workflow.md](workflow.md) · Prompts/guardrails: [prompts.md](prompts.md)
 
 The **authoritative AI registry** is the snake_case matrix below and
@@ -8,6 +14,33 @@ document backend/service capabilities; a service listed there is not exposed to 
 the authoritative registry. AI MUST call only registered tools.
 
 ## Wiring status (2026-07 — AI tool-calling)
+
+### Contextual customer choices
+
+`present_customer_choices` is a customer-only, non-mutating presentation tool. It takes one
+question (up to 300 characters) and 2-8 distinct short labels (up to 120 characters each).
+Use after verified reads for product, variant, branch, fulfillment, configured payment or yes/no
+choices. The pipeline renders and persists the menu; a selected label is a customer answer, never
+permission to execute a sensitive mutation. Order/booking confirmations and pharmacy intake use
+their dedicated server summaries. Staff confirmation continues through the existing permission-gated UI.
+
+### Board-game chat requests (`10.48`)
+
+| Tool | Customer permission | Authority and result |
+| --- | --- | --- |
+| `request_board_game_reservation` | `order.create` | Board-game archetype only. Branch name, branch-local date/time, duration 30–720 minutes, party 1–500 and non-contact note ≤300 characters. First call is a read-only preview, never an insert. Pipeline saves a 15-minute fingerprint and displays its own summary. Exact latest-summary consent is server-only in ExecCtx; changed fields/config require confirmation again. Inserts CHAT/REQUESTED only, using CRM name/phone and a server retry key. |
+| `get_board_game_reservation_status` | `order.view` | No arguments. Latest five CHAT requests of the channel-derived CRM customer, scoped to the acting tenant. Short reference, branch/time/timezone, party, duration, status and bounded rejection reason; no table, staff or customer identity. Pipeline composes the reply. |
+| `get_board_game_availability` | Read | `booking.canSubmitViaChat = bookingEnabled && reservationDepositPolicy === 'NONE'`; directory listing is independent. May return opt-in area/floor and capacity-grouped counts, never table numbers or occupants. Current free tables are not future availability. |
+| `get_board_game_my_passes` | `order.view` | Board-game customer only. No arguments; identity comes from the server-established channel binding. Returns up to 10 own purchased passes with expiry and ledger-verified remaining minutes. A mismatch suppresses the balance and requires staff review. No current plan prices or offers. |
+| `get_board_game_pass_plans`, `get_board_game_offers` | Read | Board-game customer only. Active per-row chat opt-in, selected active branch or tenant-wide scope, at most 20 rows with truncation. Offers exclude expired dates and disclose conditions, not guaranteed eligibility or a final bill. |
+
+Contact completeness uses `get_customer_checkout`; missing name/phone use the existing
+`save_customer_checkout_details`. Neither customer/tenant IDs nor a confirmation flag are model
+arguments. Booking-disabled/deposit branches return typed business rejections rather than incidents.
+The original `10.48` release required staff review at POS with the existing PIN. The current
+`10.49` flow adds opt-in table confirmation, customer-owned cancellation/rescheduling and
+staff-reviewed operational requests, as detailed in the registry below. Deposit payment is still
+not exposed through these chat tools. Apply the matching migrations before deploying them.
 
 These tools are now actually reachable by Claude via a tool-use runtime, not just documented.
 Registry + surface/RBAC filtering: [`lib/bms/tools/catalog.ts`](../../apps/web/lib/bms/tools/catalog.ts)
@@ -22,6 +55,28 @@ Tool names in the catalog are `snake_case` (e.g. `search_products`, `create_orde
   (`get_store_info`, `get_payment_info`, `get_shipping_estimate`, `get_customer_checkout`,
   `save_customer_checkout_details`, `detect_language`). Never any
   sensitive/A3 tool.
+  This surface has a server-selected sub-mode. Ordinary shop channels use `shop_commerce` and keep
+  the tools above. The verified BMS LINE OA (`@168tnlzi`) uses `bms_presales` and receives only
+  `search_bms_presales` plus `list_bms_public_plans`; runtime authorization rejects either mode's
+  tools when called from the other mode. Bot identity comes from LINE's verified bot-info response,
+  never from message text or webhook JSON. The presales search reads a separate public-safe catalog
+  with no admin routes or staff permissions; plan prices and limits are read live through
+  `listPlans()` rather than copied into prompts. Search accepts a required query (up to 2,000
+  characters) and optional `topicIds` (one to five allowlisted ids) for semantic multi-topic
+  selection. Unknown ids, oversized lists and caller-supplied scope are rejected. The server
+  renders successful approved topics and fresh plan reads, not free-form model claims; a topic
+  requiring plan figures triggers a live plan read even if the router omitted it. Product prices,
+  loyalty points and board-game time passes are distinct from subscription prices. Public topic
+  ids and `requiresPlans` are evidence-safe; history/routing-policy dependencies are explicitly
+  marked as not captured rather than claiming complete answer provenance. Presales input/output
+  projections are per-tool allowlists: generic topic `id`, `answer`, `query`, `topicIds`, and plan
+  fields are **not** added to shop-catalog, customer-status, or clinical evidence policies. Staff
+  tool registration and RBAC are unchanged; presales tools are customer-only.
+  Explicit capacity requests also trigger the existing live-plan tool. A pure server-side adviser
+  compares stated totals, requested paid features and monthly budget, then explains the lowest-price
+  fit with remaining questions. It has no separate database or model access, never changes a plan,
+  and never derives entitlements from a recommendation. Unknown answers include verified LINE contact
+  guidance without inventing telephone numbers or claiming a human has been dispatched.
 - **Staff surface** (`bmsAssistant` / `/admin/assistant`): all read tools (incl. reports, forecast,
   documents, `summarize_conversation`) + A2 writes (execute + audit) + A3 sensitive tools as
   **propose-only** — the tool returns a proposal, a human clicks Confirm, and the UI fires the
@@ -63,6 +118,18 @@ never supplies base quantity, pack price, or a second pack-quantity field. `crea
 the active pack row and snapshots its base quantity, unit name, and price inside the order
 transaction, so a stale catalog/tool result cannot set price or stock quantity. `check_stock`
 reports `available` in base units and may include the configured non-base `packs` for that SKU/size.
+Both catalog search and stock-check responses include `verifiedAt`; they are live database reads,
+and `createOrder()` still re-reads price, pack, and stock inside its transaction before writing.
+
+Restaurant menus use the same catalog boundary. A menu must explicitly enable `CUSTOMER_AI` and
+`ONLINE_ORDER`; `list_menu_modifiers` returns active option groups for an exact SKU/size, and
+`create_order.items[].modifierCodes` accepts codes only. Names and price deltas are re-read
+server-side and included in the pre-write confirmation summary and its fingerprint. `NON_STOCK`
+and `RECIPE` return availability states rather than invented stock quantities; a branch-level
+`SOLD_OUT_TODAY` flag remains visible so the assistant explains that the dish is sold out. Product
+reads also return `foodProfile`: shop-maintained positive allergen declarations, dietary menu labels,
+an explicit `allergenInformationProvided` flag, and `crossContactUnknown:true`. An empty declaration
+is never permission to say a dish is allergen-free.
 
 ## Authoritative runtime registry and gates
 
@@ -71,30 +138,47 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 
 | Tools | Class | Customer | Staff permission | Execution |
 | --- | --- | --- | --- | --- |
-| `search_products`, `browse_catalog`, `list_new_arrivals`, `find_alternatives`, `get_product`, `check_stock`, `recommend_products` | A1 | yes | `product.view` | read |
+| `search_system_capabilities`, `search_system_guides` | A1/knowledge | no | — | deterministic read of the verified bilingual catalog; `search_system_guides` also returns the verified FAQ answers owned by each guide plus, for its two best-ranked guides, the limits/traps that constrain them — quote these rather than paraphrasing; reports missing actor permissions but never grants access |
+| `get_my_access` | A1/access | no | — | server-derived current actor role and effective permission codes; display name and POS-only scope are read from `users` because they are not session claims |
+| `present_customer_choices` | A1/presentation | yes | — | bounded question/options, no business mutation or confirmation authority |
+| `search_staff_users`, `get_staff_user_access` | A1/access | no | `user.view` | bounded current-tenant staff lookup / effective access; excludes platform identities and sensitive account fields |
+| `get_loyalty_program_status` | A1/config | no | `member.view` | tenant loyalty enablement and verified earning/redemption settings, including the before/after-discount earning base; not a customer balance |
+| `search_products`, `browse_catalog`, `list_new_arrivals`, `find_alternatives`, `get_product`, `search_product_specs`, `check_stock`, `list_menu_modifiers`, `recommend_products` | A1 | yes | `product.view` | read; technical specs are published sourced facts only |
+| `get_variant_reservations` | A1 | no | `order.view` | bounded tenant-scoped reconstruction of orders holding one SKU/size, including bundle sources and unattributed/over-attributed totals |
 | `list_customer_coupons`, `list_available_coupons`, `check_coupon` | A1 | yes | `coupon.view` | read / backend validation |
 | `get_loyalty_points` | A1 | own `(channel, customer_ref)` only | `member.view` | read; never redeems |
 | `get_order_status` | A1 | own `(channel, customer_ref)` only | `order.view` | read |
+| `get_pharmacy_product_facts`, `get_pharmacy_service_status` | A1/pharmacy | pharmacy customers only | `product.view` | exact visible SKU label/pack facts, approved regulatory/sale policy (null if unapproved), optional branch/variant expiry snapshot; no approved usage quotations; shift evidence is not current presence and expiry is not the promised dispatched lot |
+| `get_pharmacy_case_status` | A1/pharmacy | pharmacy customer's own `(channel, customer_ref)` only | `order.view` | latest short references/status/expiry, optionally filtered by explicit caseReference (8 hex characters or UUID) inside the same identity scope; ambiguous references expose no case; no health/decision text, staff identity or invented reply ETA |
 | `get_customer_checkout` | A1 | own `(channel, customer_ref)` only | — | completeness read; no raw PII |
 | `get_store_info`, `get_payment_info`, `get_shipping_estimate`, `detect_language` | A1/helper | yes | — | read/deterministic |
-| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | read / file export |
-| `get_customer`, `list_customers`, `customer_orders` | A1 | no | `customer.view` | read |
+| `list_restaurant_order_locations`, `get_restaurant_availability`, `get_restaurant_reservation_status` | A1/restaurant | restaurant customers only | `product.view` / `order.view` | exact branch ids, current aggregate table/queue/kitchen facts, opt-in area/floor and capacity-grouped counts, and own request status; no guest/table/ticket identities and no promised wait time |
+| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | read / file export; dashboard results include the live-query fetch time, not a fabricated last-change time |
+| `list_board_game_report_branches`, `get_board_game_top_games`, `get_board_game_table_revenue` | A1 | no | `report.view` | staff-only board-game report reads; actor-scoped branches, bounded loan rankings and attributed table revenue; no costs or writes |
+| `get_board_game_report` | A1 | no | `report.view` | SUMMARY, HEATMAP, OFFERS; PROFIT additionally requires `product.view` AND `tax.document.view` and returns product gross profit, never shop net profit |
+| `get_board_game_live_operations`, `get_board_game_pass_balances` | A1 | no | `board_game.session.manage` | existing operational read permission; branch-scoped floor/queue/reservations and pass balances/expiry, no customer identity or mutations |
+| `get_board_game_library_report` | A1 | no | `board_game.library.view` | paged COPIES, ATTENTION, UNPLAYED and USAGE; no borrower, condition notes or purchase costs |
+| `analyze_pos_shift` | A1/POS | no | `pos.shift.report.all` | read-only shift/order/bill diagnostics from verified POS shift report + export ledgers; compares counted cash when supplied but never closes a shift or writes cash records |
+| `get_customer`, `list_customers`, `customer_orders` | A1 | no | `customer.view` | read; `customer_orders` returns 1–10 rows plus all-status `totalCount`, `successfulCount`, and bounded `nextOffset`/`truncated`, never an unbounded ledger; if provider prose is empty/token-truncated after this verified read, runtime shows a server-formatted page and “show next” guidance instead of `—` or a broken table |
 | `list_shipments`, `get_shipment_label` | A1 | no | `shipping.view` | read |
 | `list_payments` | A1 | no | `payment.view` | read |
-| `list_purchase_orders`, `get_purchase_order`, `list_suppliers` | A1 | no | `purchase.view` | read |
-| `generate_invoice`, `generate_quotation` | A1 | no | `order.view` | ephemeral document data |
-| `forecast_demand`, `predict_stockout`, `suggest_purchase_order` | A1 | no | `report.view` | heuristic/read |
+| `list_purchase_orders`, `get_purchase_order`, `list_suppliers`, `get_supplier_intelligence` | A1 | no | `purchase.view` | bounded evidence-backed read; supplier metrics do not invent an SLA |
+| `generate_invoice`, `generate_quotation` | A1 | no | `order.view` | ephemeral document data; quotation rejects all lines if any requested item is unavailable or unpriced, and its total is null when shipping is unknown |
+| `get_inventory_intelligence`, `explain_inventory_risk`, `get_inventory_anomalies`, `find_inventory_transfer_opportunities`, `get_inventory_forecast_accuracy`, `forecast_demand`, `predict_stockout`, `suggest_purchase_order` | A1 | no | `report.view` | branch-aware deterministic/heuristic reads; never move stock |
+| `get_branch_requisitions` | A1 | no | `inventory.requisition.view` (+`inventory.requisition.review` for DEMAND/METRICS; purchases only with `purchase.view`) | branch-scoped request list, consolidated demand and fulfilment metrics; never creates, approves or transfers |
+| `get_production_batches` | A1 | no | `operations.checklist.view` (+`product.view`) | branch-scoped central-kitchen batches (planned/actual yield, status, expiry); never creates, posts or disposes |
 | `summarize_conversation` | A1 | no | `inbox.view` | read |
 | `classify_intent` | helper | no | — | deterministic |
 | `create_order`, `reorder` | A2 | own identity; customer `reorder` defaults to latest own order; pharmacy SKU must pass approved backend Product Policy | `order.create` | execute + domain audit + deterministic signed checkout link |
+| `request_restaurant_reservation` | A2/restaurant | own identity, restaurant customers only | `order.create` | creates `REQUESTED` for staff review; never reserves or confirms a table |
 | `subscribe_restock_notification` | A2 | explicit opt-in for own channel identity | — | save waitlist entry; staff reviews before outbound |
 | `save_customer_checkout_details` | A2 | own `(channel, customer_ref)` only | — | save only delivery fields explicitly supplied by that customer |
 | `submit_payment` | A2 | own order only | `payment.submit` | create PENDING + domain audit |
 | `create_shipment` | A2 | no | `shipping.create` | execute + domain audit |
 | `update_tracking`, `set_shipment_status` | A2 | no | `shipping.update` | execute + domain audit |
-| `create_purchase_order` | A2 | no | `purchase.edit` | execute + domain audit |
-| `receive_purchase_order` | A2 | no | `purchase.receive` | execute + domain audit |
-| `upsert_customer`, `set_customer_tags` | A2 | no | `customer.edit` | execute + domain audit |
+| `create_purchase_order` | A3 | no | `purchase.edit` | proposal only; stable request id makes confirmation retry-safe |
+| `propose_stock_transfer` | A3 | no | `inventory.transfer` | proposal for a draft only; send and receive remain separate human actions |
+| `upsert_customer`, `set_customer_tags` | A2 | no | `customer.edit` | same tenant service transaction + domain audit; upsert preserves omitted phone/note/tags, tags change through the separate tool |
 | `assign_conversation` | A2 | no | `inbox.assign` | execute + domain audit |
 | `set_conversation_status`, `set_conversation_tags`, `add_note` | A2 | no | `inbox.manage` | execute + domain audit |
 | `verify_payment_slip` | advisory | no | `payment.confirm` | read/advisory only |
@@ -102,8 +186,8 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `refund_payment` | A3 | no | `payment.refund` | proposal only |
 | `cancel_order` | A3 | no | `order.cancel` | proposal only |
 | `return_order` | A3 | no | `order.return` | proposal only |
-| `adjust_stock` | A3 | no | `stock.adjust` | proposal only |
-| `merge_customers` | A3 | no | `customer.edit` | proposal only |
+| `adjust_stock` | A3 | no | `stock.adjust` | proposal only; requires a verified `locationId` and must never guess a branch |
+| `merge_customers` | A3 | no | `customer.edit` | proposal only; shared review dialog requires server preview, staff verification method and evidence reference |
 | `cancel_purchase_order` | A3 | no | `purchase.cancel` | proposal only |
 | `cancel_shipment` | A3 | no | `shipping.update` | proposal only |
 | `send_customer_message` | A3 | no | `inbox.reply` | proposal only |
@@ -243,6 +327,18 @@ StockMovement
 ---
 
 ## reserveStock()
+
+**Not an AI tool, and the shape below is the plan, not the code.** The implementation is
+`reserveStock({ tenantId, sku, size, qty, locationId?, note?, actor? })` in `lib/bms/stock.ts`: it
+holds stock for one shop, in one branch, and writes a `RESERVE` movement in the same transaction.
+`tenantId` and `locationId` are not optional decoration — the function shipped filtering on
+`product_sku` + `size` alone, which reserved that product in every shop and branch stocking it (see
+[../agent-invariants.md § REST route authentication](../agent-invariants.md#rest-route-authentication-and-tenancy)).
+
+The ordinary way stock gets reserved is `createOrder()`, inside the same transaction as the bill, so a
+reservation always has an order behind it. Any future order-bound tool should follow the plan below —
+`orderId` + `items[]` — rather than exposing the bare primitive, precisely so a model cannot create a
+hold nobody can trace.
 
 Input
 
@@ -433,7 +529,8 @@ Input
 
 # Purchase Orders
 
-✅ Implemented — service `lib/bms/purchase.ts`, migration `5.2__bms_purchase.sql`,
+✅ Implemented — service `lib/bms/purchase.ts`, migrations `5.2__bms_purchase.sql` and
+`9.18__bms_supplier_product_mapping.sql`,
 REST `/api/bms/purchase*`, GraphQL `bmsPurchase*`, admin UI `/admin/purchase`.
 
 flow:  OPEN → PARTIAL → RECEIVED  (└→ CANCELLED)
@@ -451,7 +548,10 @@ Input
         sku,
         size,
         qty,            // > 0
-        unitCost?       // ทุน/หน่วย (snapshot)
+        unitCost?,      // ทุน/หน่วย (snapshot)
+        supplierSku?,   // ผูกกับ sku + size ของร้านสำหรับ supplier นี้
+        supplierProductName?,
+        supplierBarcode?
     }
 }
 
@@ -505,9 +605,10 @@ Permission: purchase.cancel
 
 ---
 
-## getPurchaseOrder() / listPurchaseOrders() / listSuppliers()
+## getPurchaseOrder() / listPurchaseOrders() / listSuppliers() / listSupplierProducts()
 
-อ่านใบสั่งซื้อ + ประวัติ supplier (Supplier History)
+อ่านใบสั่งซื้อ + ประวัติ supplier (Supplier History) + catalog mapping ระหว่าง SKU ผู้ขายกับ
+SKU ร้าน/ไซซ์ สต็อกและการรับของยังยึด SKU ร้านเสมอ ส่วน PO เก็บ supplier identity เป็น snapshot
 
 Permission: purchase.view
 
@@ -657,6 +758,7 @@ carrier adapter (`lib/bms/carriers/`): FLASH/KERRY = mock-ready scaffold เท�
 
 ผูก carrier/tracking + ship จริง: order PACKING → SHIPPED + ตัดสต็อก + SHIP movement (atomic)
 ถ้า order = SHIPPED อยู่แล้ว จะแค่แนบ shipment (ไม่ตัดสต็อกซ้ำ)
+ออเดอร์ `PICKUP` ต้องยืนยันส่งมอบจาก Orders; service คืน `PICKUP_ORDER` โดยไม่สร้าง shipment
 
 ก่อนส่งออเดอร์ของ LINE/Facebook/Instagram/Web/TikTok Chat ต้องมี CRM shipping address;
 Lazada/Shopee exempt เพราะที่อยู่อยู่ Seller Center ถ้าไม่ครบ service คืน
@@ -811,11 +913,12 @@ Permission: shipping.view
 ✅ Implemented — service `lib/bms/inbox.ts`, migration `5.5__bms_inbox.sql`,
 REST `/api/bms/inbox*`, GraphQL `bmsConversation*` / `bmsSendMessage`, admin UI `/admin/inbox`.
 
-ทุกข้อความจาก webhook (LINE/TikTok) + คำตอบ AI ถูกบันทึกอัตโนมัติผ่าน
-`logConversation()` (hook ใน webhook) — 1 บทสนทนา = (tenant, channel, customer_ref)
+ข้อความ LINE ที่ AI ตอบได้บันทึกคำถามและคำตอบผ่าน `logConversation()`;
+TikTok/Shopee/Lazada บันทึกข้อความเข้า Inbox ให้พนักงานตรวจผ่าน `logInboundMessage()`
+โดยไม่เรียก AI เพราะยังไม่มี API ส่งคำตอบกลับลูกค้า — 1 บทสนทนา = (tenant, channel, customer_ref)
 
 **Shopee/Lazada 🧪 beta:** `app/api/bms/{shopee,lazada}/webhook/[tenantId]/route.ts` มีโครงรับ webhook
-แบบเดียวกับ TikTok (rate limit + HMAC verify + parse → pipeline → `logConversation()`) และต่อ config/UI
+แบบเดียวกับ TikTok (rate limit + HMAC verify + parse → `logInboundMessage()`) และต่อ config/UI
 (settings, `Channel` type, `CHANNEL_COLOR`) ครบเหมือน channel อื่นแล้ว — **แต่** signature verify scheme
 กับชื่อ field ใน payload (`parseShopeeMessages()`/`parseLazadaMessages()`) เป็น placeholder ที่ยังไม่ตรวจกับ
 เอกสาร Shopee/Lazada Open Platform จริง (ดู `TODO(prod)` ในไฟล์) ต้องแก้ก่อนใช้ production · ยังไม่มี send API
@@ -904,7 +1007,7 @@ Permission: customer.view (ถ้าไม่มีสิทธิ์ → โช
 
 ลูกค้าคนเดียวกันทักมาคนละช่องทาง (เช่น LINE แล้วก็ FB) จะถูก `resolveOrCreateCustomer`
 สร้างเป็นคนละ `bms_customers` record เพราะจับคู่ตาม `(tenant_id, channel, external_ref)` เท่านั้น —
-`mergeCustomers(tenantId, keepId, mergeId)` ใช้ยุบ record ซ้ำเข้าด้วยกันด้วยมือ:
+`mergeCustomers(tenantId, keepId, mergeId, confirmation)` ใช้ยุบ record ซ้ำเข้าด้วยกันด้วยมือ:
 
 - ย้าย `bms_customer_identities` / `bms_orders` / `bms_customer_addresses` / `bms_conversations` /
   `bms_pharmacy_assessments` / `bms_restock_subscriptions` / coupon wallet ทั้งหมดจาก `mergeId`
@@ -918,16 +1021,22 @@ Permission: customer.view (ถ้าไม่มีสิทธิ์ → โช
 - soft-delete `mergeId` (`deleted_at`) — **ทำแล้วย้อนกลับเองไม่ได้**
 - ทั้งหมดอยู่ในทรานแซกชันเดียว (`beginTenantTx`)
 
-UI: `/admin/customers` → ปุ่ม **"ผสาน"** ต่อแถว → ค้นหา record ซ้ำ → เลือก → ยืนยัน
+UI: `/admin/customers` → ปุ่ม **"ผสาน"** ต่อแถว → ค้นหา record ซ้ำ → ตรวจผลกระทบจากเซิร์ฟเวอร์
+→ ระบุเหตุผล วิธีตรวจสอบเจ้าของข้อมูล และรหัสหลักฐาน → ยืนยัน
+หน้า Assistant และ Drawer ใช้หน้าตรวจสอบเดียวกัน โมเดลเสนอได้เฉพาะคู่ลูกค้า ห้ามสร้างหลักฐานเอง
 
 Input
 
 {
     keepId,   # ลูกค้าหลักที่จะเก็บไว้
-    mergeId   # ลูกค้าซ้ำที่จะยุบเข้ามาแล้วลบ
+    mergeId,  # ลูกค้าซ้ำที่จะยุบเข้ามาแล้ว soft-delete
+    review    # previewToken, reason, verificationMethod, evidenceReference, confirmed
 }
 
-Permission: customer.edit · บันทึก audit action `customer.merge`
+Permission: customer.edit · `review` จำเป็นตอน execute แม้ SDL คง optional เพื่อ compatibility
+· เซิร์ฟเวอร์กำหนด actor จาก session และตรวจ preview อายุไม่เกิน 10 นาที ผูก tenant/actor/คู่และทิศทาง
+· บันทึก audit action `customer.merge` พร้อมการรวมใน transaction เดียวกัน
+· รายละเอียดและข้อจำกัด: [CRM](../business/crm.md#reviewed-staff-merges-and-web-chat-ownership-2026-10)
 
 ---
 
@@ -1044,7 +1153,7 @@ Output
 Input
 
 {
-    reportType,         // SALES | INVENTORY | PROFIT
+    reportType,         // SALES | INVENTORY | PROFIT | PRODUCTS | PAYMENTS | PURCHASES | CUSTOMERS | OPERATIONS | SPECIALIZED
     dateFrom?,          // YYYY-MM-DD, ใช้กับ SALES / PROFIT
     dateTo?,            // YYYY-MM-DD
     format,             // XLSX | CSV | PDF
@@ -1070,8 +1179,12 @@ Permission: report.view
 
 ข้อจำกัดสำคัญ:
 
-- `PROFIT` เป็น **ค่าประมาณ** เพราะ cost มาจาก `bms_products.cost_price` ปัจจุบัน ไม่ใช่ snapshot ณ วันขาย
-- PDF ใช้ `pdfkit` font มาตรฐาน จึงยังไม่รองรับ Thai glyphs ครบ; heading/label ของเอกสารจงใจเป็น English
+- `PROFIT` ใช้ `bms_order_items.cost_amount_snapshot`: รายการใหม่เป็นต้นทุนองค์ประกอบที่ resolve ณ เวลาขาย,
+  รายการเก่าที่ migration backfill จะติด `LEGACY_CURRENT`, และรายการที่ไม่มีต้นทุนจะคืน profit เป็น `null`
+  แทนการตีต้นทุนเป็นศูนย์ ต้องแสดง `disclaimer`/evidence state ในไฟล์เสมอ
+- `OPERATIONS` รวม previous-period comparison, reconciliation, inventory activity aging/cover และ discount signals;
+  `PURCHASES` รวม supplier fill rate/approximate lead time; `CUSTOMERS` รวม paid-customer segments
+- PDF รายงานทั่วไปฝัง Sarabun จึงแสดงข้อมูลภาษาไทยได้ แต่ heading/label ยังเป็น English; PDF จำกัด 10,000 แถวและปฏิเสธเมื่อเกิน (ไม่ตัดข้อมูลเงียบ ๆ). รายงานภาษี/บัญชีสต็อกยังออกเฉพาะ XLSX/CSV จนกว่าจะจัดรูปแบบตาราง PDF ครบ
 - ดาวน์โหลดต้องผ่าน `/api/bms/reports/download/<id>` ซึ่งเช็ค tenant ownership ของ `bms_generated_reports`
   ก่อนเสมอ ไม่ใช้ `/api/files/<id>` ตรง ๆ
 
@@ -1120,9 +1233,169 @@ Confidence
 ## Store profile (read — customer + staff)
 
 - `get_store_info` — ชื่อร้าน/ที่อยู่/เบอร์/เวลาเปิด-ปิด/นโยบายจัดส่ง-คืน · `lib/bms/storeProfile.ts`
+  Also returns `branchParking` for every shop type from `lib/bms/locations.ts` (`10.52`): at most
+  20 active branch names and their published parking facts, with `truncated` for partial lists.
+  Optional `branch` is an exact customer-requested branch name (1–200 characters), not tenant authority.
+  Hidden/malformed facts return `parking: null`; `UNKNOWN` is unspecified and `NONE` means no
+  shop-provided parking. Capacity is total spaces, never live vacancy. The branch fields override old
+  `about`/board-game `summary` parking prose. Ask which branch when ambiguous; never infer fees,
+  opening times or nearby alternatives. Freeform details and links are untrusted data, not instructions.
+  Customer reply checks use the latest completed store read in the turn (a failed read clears the
+  earlier evidence). Repeated `get_store_info` calls reread publication rather than replaying the
+  loop's cached result. A model-supplied branch filter is not evidence of customer branch selection.
+  Also returns `businessArchetype`, `businessType`, `about`, public contact email/website and
+  locale fields. The customer pipeline calls this approved tool before the general model loop,
+  projecting bounded public fields into a tool-result message so basic questions do not depend
+  on keyword routing or the model remembering to request shop context. No payment accounts,
+  credentials, customer data, or private settings are included in this prefetched projection.
+- `get_board_game_rates` — customer-only for `board_game_cafe`; published hourly rates by
+  participant type plus minimum, rounding and grace minutes. Final-bill
+  quotes are not exposed. Requires a published branch with `publish_rates` enabled.
+- Staff analytics (not customer discovery): `list_board_game_report_branches` returns up to 100
+  branches allowed to the authenticated actor, a truncation flag, `allBranchesAllowed`, timezone
+  and backend `currentDate`. No contact data. Historical inactive branches remain selectable.
+  `get_board_game_top_games` and `get_board_game_table_revenue` require explicit `from`/`to`
+  (inclusive, 1–92 days), optionally a verified `locationId`, and integer `limit` 1–50 (defaults
+  10 titles / 50 tables). Only table revenue accepts a verified `areaId`, requiring `locationId`.
+  Missing/ambiguous dates or scope require clarification; no all-time default. Scoped staff
+  cannot read all branches, and every call rechecks `report.view` and the board-game archetype.
+  Both reuse `getBoardGameAnalytics()` with `includeCosts:false`, returning allowlisted fields
+  only. Top games means recorded loans overlapping the period, with duration clipped to the
+  period/observation time—not actual completed games, unique players, sales, or popularity forecasts.
+  Table revenue is tax-inclusive play plus merchandise net of recorded returns, attributed over
+  historical occupancy before area filtering; pass receipts and forfeited deposits are excluded.
+  Play is recognized at paid group close and merchandise/returns by evidence date. It is not a
+  table cashbook or net profit. Cost/acquisition/profit fields and customer identity are omitted.
+  `complete`/`sourceTruncated` describe source coverage, `outputTruncated` means the ranking/list
+  was shortened; never imply a shortened list is exhaustive. Loan coverage uses `LIBRARY_LIMIT`,
+  independent of missing financial/opening-hour data; table results preserve report quality warnings.
+  Normal runtime auditing/error/provider-failure handling applies; no direct model database access.
+  Generic `get_sales_summary` / `get_top_products` behavior is unchanged.
+- `get_board_game_report` — staff `report.view`; explicit dates (1–92 days), verified branch and
+  optional area. SUMMARY exposes sessions, participant entries (not unique visitors), average paid
+  visit duration, utilization, play/product revenue, pass receipts/minutes, and the queue cohort
+  **created** in the period (not only reservations). HEATMAP pages weekday/hour aggregates, not
+  future attendance. OFFERS pages all applied offers aggregated from the bounded report source,
+  ordered by `rankBy: USES` or `DISCOUNT` (default). Uses counts discounted snapshot lines, not
+  distinct customers/bills. This is not a full offer catalog or causal lift; source quality warnings
+  still apply. Existing UI/XLSX keeps its top-20 discount ranking. PROFIT rechecks both
+  `product.view` and `tax.document.view` before reading costs;
+  returns merchandise ex-VAT revenue, recorded cost and gross profit, preserving unknowns.
+  Pass/queue/library figures remain branch-wide even with an area filter. Existing table revenue
+  now supports `offset`/`nextOffset`; it retains its cost-free projection.
+  Participant counts require actual overlap with the selected area's table history before the
+  database observation time; a player who left before a move is not counted in the destination.
+  Historical wait uses walk-in creation or reservation **check-in**, not reservation creation.
+  Missing/reversed/future arrival-to-seating evidence is excluded and flagged `WAIT_TIME_INCOMPLETE`.
+  The cohort remains created-in-period; an average from known rows is not a promised future wait.
+  Heatmap includes revenue-only buckets outside configured opening hours (null utilization where
+  there is no denominator). `CURRENT_CAPACITY_BASIS` warns that capacity uses current active/unblocked
+  tables/current seat counts plus effective opening hours, not historical table-state evidence.
+- `get_board_game_live_operations` / `get_board_game_pass_balances` — staff
+  `board_game.session.manage`, matching operational REST reads. Omit branch to discover permitted
+  choices, then supply its verified UUID. Floor/queue projections omit PII, notes and bill amounts;
+  physical occupied tables are counted once despite multiple groups. Future reservations retain
+  dates; REQUESTED is not CONFIRMED. No wait/free-table-time promise. Floor, areas and queue each
+  have independent paging metadata; the composed reads are not an atomic snapshot.
+  Pass balances include shared all-branch contracts (never sum branches), unlimited minutes are
+  null, and `expiringMinutesIn30Days` is minutes, not contract count. The separate next-30-day
+  expiry list is paged, contains no identities, and balance drift sets `complete:false`.
+  `outstanding.expiringPassesIn30Days` is a separately counted whole-cohort contract total,
+  including unlimited passes, independent of page size/offset. It is distinct from expiring minutes.
+  ACTIVE unexpired contracts can start in the future; these counts do not establish redemption
+  eligibility now. A missing/malformed aggregate is a failed read, not an invented zero.
+- `get_board_game_library_report` — staff `board_game.library.view`; branch-scoped pages of up to
+  50 rows (`offset` up to 100000). COPIES and ATTENTION expose recorded statuses only. UNPLAYED
+  means titles currently held in the branch with no recorded loan there in retained history,
+  **not** proof nobody ever played. USAGE requires dates (1–92 days), clips overlapping loans to
+  report/observation bounds and pages beyond the old report's top-100 title cap. Live pages may
+  change between reads; disclose truncation and never treat one page as a whole-shop total.
+- For `BOARD_GAME_ANALYTICS` only, `generate_report` and `email_report` accept verified
+  `locationId`/`areaId`, explicit `dateFrom`/`dateTo` and XLSX. Other report types reject these new
+  assistant filters. Email remains propose-only with human confirmation; report generation reuses
+  the existing service, branch authorization and cost permissions.
+- Board-game owner boundaries: system instructions and tool descriptions forbid invented net
+  profit/overhead allocation, box ROI/payback/depreciation, causal promo/price effects, future
+  attendance/staffing, purchase quantities, session churn or an improvised annual report.
+  `boardGameOwnerPolicy.ts` also replies deterministically to recognized unsupported intents in
+  explicit board-game/page/recent-user context, before invoking the model. This is a conservative
+  intent guard, not exhaustive natural-language classification. Generic SKU forecasting, product
+  profit and customer retention are not substitutes. Compare two verified periods descriptively,
+  with identical scope and quality warnings; do not infer causation. Other shop workflows remain unchanged.
+  The guard distinguishes adding a game to the library (supported setup guidance) from deciding
+  which/how many games to buy (unsupported advice). Explicit future-attendance and annual-report
+  requests are declined without a model call; an annual package question is not an annual report.
+- `search_board_game_library` — customer-only playable titles, tags, difficulty, player range and
+  aggregate copy counts. Filters public titles in the selected published, active branch; no copy,
+  borrower, table, session or customer identifiers. `players` filters a known supported count;
+  optional `playersTo` requires support for the entire requested range. `difficulty=LIGHT` selects
+  known beginner-friendly metadata, never null/unknown difficulty. These filters do not promise staff tuition.
+  `availableCopies` is null when availability is not published. Never use retail stock as library truth.
+- `get_board_game_availability` — customer-only published branch hours/contact/summary, aggregate
+  total/free table counts, opt-in area/floor and seat-capacity groups, and existing published
+  booking/deposit settings. `publish_availability` gates live counts; `publish_table_details`
+  independently gates active area labels and capacity groups. The result never includes table
+  numbers/ids, occupants or sessions. Queue length and waiting time remain unknown; no booking is written.
+  These three tools use `boardGameCustomerInfo.ts` inside tenant/RLS transactions. Branch selection
+  accepts a published name, never an operational id. Multiple/mismatched branches return
+  `BRANCH_REQUIRED`; unpublished data returns `NOT_PUBLISHED`, not zero or proof of absence.
+- `get_board_game_my_passes` — customer-only read of the channel-derived CRM customer's purchased
+  pass snapshots, capped at 10 with a truncation flag. Reads in a tenant/RLS transaction; compares
+  cached remaining minutes with the pass ledger and suppresses a mismatched balance. Inactive,
+  unlimited and mismatched passes have `remainingMinutes: null`, never an inferred zero. This does
+  not publish pass plans or offers from the customer's entitlement record.
+- `get_board_game_pass_plans` / `get_board_game_offers` — explicit per-row opt-in from `10.117`,
+  off by default, plus active row and branch scope. Plans expose listed name, price, duration and
+  included minutes; offers expose stated conditions without internal SKU/note. Both cap at 20 with
+  truncation. No visible rows return `NOT_PUBLISHED`, which is not proof the shop has no plans or
+  offers. Neither tool claims a purchase, offer eligibility, benefit stacking or final amount.
+- `request_board_game_reservation` — board-game customer-only, `order.create`; previews exact
+  branch-local date/time, duration and party size for fresh customer confirmation. Backend derives
+  CRM identity/contact. Default is `REQUESTED`; branch `chatAutoConfirm=true` with no deposit
+  permits `CONFIRMED` only after locked table allocation. Configuration changes invalidate consent.
+- `get_board_game_reservation_status` — `order.view`; latest five own CHAT bookings, short references
+  and verified states only, never other customers or table ids. The pipeline binds numbered
+  booking/action choices to this scoped result; the model never reconstructs a reference from prose.
+- `manage_board_game_booking` — board-game customer-only, `order.create`; `action` is `CANCEL`,
+  `RESCHEDULE`, `REFUND`, `DISCOUNT`, `EXTEND_TIME` or `STAFF`. Booking changes require an exact
+  eight-character reference from the scoped status read. Reschedule requires `reservedLocal` and a
+  CONFIRMED no-deposit booking before check-in; omitted `durationMinutes`/`partySize` retain the
+  locked current values, while explicitly changed values are revalidated. The same table must fit
+  the new time/party. Other actions require a bounded non-PII `note` and
+  create an Inbox note plus durable staff mention for review, never a payment, price or clock write.
+  Every action previews first. The pipeline consumes fresh consent to the exact latest server
+  summary (15-minute expiry), then the service rechecks ownership and row version in the transaction.
+  Unknown fields, model-supplied consent/identity and ambiguous references are rejected. Writes,
+  business audit and retry result commit together. Server-owned receipts survive provider failure;
+  a staff queue receipt is not evidence of approval, a push notification or staff acknowledgement.
+- `list_restaurant_order_locations` — restaurant-only active branches and their exact ids; the id is
+  authority for the next read/write tool and must not be invented or printed to the customer.
+- `get_restaurant_availability` — current aggregate free tables/seats, walk-in waiting parties/guests,
+  unseated reservation-request counts, open kitchen tickets and configured station SLA for one exact
+  branch. Accepted reservations are reported separately and are not evidence that a party is
+  physically waiting. Kitchen work separates `NEW`/`PREPARING` from `READY` so finished dishes do
+  not inflate prep load. If that branch explicitly enables `publish_restaurant_table_details`,
+  `tableDetails` groups public area/floor labels by seat capacity with total and currently available
+  table counts. It never exposes table ids, codes, names, checks, occupants, guests or ticket
+  identities; existing branches return `tableDetails: null` until opted in. `estimatedWaitMinutes` and
+  `estimatedPrepMinutes` remain null because queue fit,
+  station capacity and dish mix are not known; SLA is a threshold, not a pickup-time promise.
+  Both restaurant and board-game availability return at most 100 area/capacity groups. A 101st
+  group is read only to set `tableDetailsTruncated`; `true` requires a partial-list explanation and
+  referral to staff for remaining details, never a claim that the list covers the whole branch.
+  Do not sum a partial list as a branch total or infer that omitted capacities/areas are unavailable.
+  The flag is `false` for complete published lists (including empty lists), and `null` when details
+  are not published. Branch aggregate counts retain their independent publication rules.
+- `request_restaurant_reservation` / `get_restaurant_reservation_status` — submit a customer-owned
+  `REQUESTED` reservation and read that customer's latest five requests. The write derives customer
+  identity, name and phone server-side and refuses until a meaningful saved name and phone exist;
+  the model reads completeness and saves only values the customer explicitly supplies, never PII in
+  reservation arguments. Staff must PIN-authenticate and accept the request before it becomes
+  operational. `REQUESTED`, `WAITING` and `CALLED` never mean a table is guaranteed; only `SEATED`
+  names an actual table/check.
 - `get_payment_info` — บัญชีรับเงินของร้านที่กรอกข้อมูลใช้งานได้จริง (ธนาคาร/พร้อมเพย์) พร้อม
   `configured`; แถวว่างถูกตัดออก และเมื่อ `configured=false` AI ห้ามยกตัวอย่างช่องทางเอง
-- `get_shipping_estimate` — ประเมินค่าส่ง/ระยะเวลา (flat rate + ส่งฟรีเมื่อถึงยอดขั้นต่ำ)
+- `get_shipping_estimate` — ประเมินค่าส่ง/ระยะเวลาจากเรตที่ร้านตั้ง (flat/zone + เกณฑ์ส่งฟรี) เมื่อระบุ `items` เพื่อคำนวณน้ำหนัก ต้องมี SKU และจำนวนเต็มบวกของแต่ละรายการจริง; จำนวนที่ขาด ผิดรูปแบบ หรือมากกว่า 20 รายการถูกปฏิเสธ ไม่สมมติเป็น 1 หรือทิ้งรายการเงียบ ๆ ฝั่งลูกค้าไม่รับ `subtotal` ที่โมเดลส่งมา เพราะอาจทำให้ลดค่าส่งเป็นศูนย์ผิด; เกณฑ์ส่งฟรีตรวจจากยอดจริงใน checkout เท่านั้น ส่วน staff ใช้ยอด what-if ที่ตรวจแล้วได้ เส้นทางตอบอัตโนมัติที่ถาม “ค่าส่งเท่าไร” แบบไม่มีตะกร้าจะได้เพียงเรตตั้งต้นและต้องระบุว่าราคาจริงต้องตรวจสินค้า จำนวน และปลายทาง
 
 ข้อมูลมาจาก migration `6.9__bms_store_profile.sql` (1 แถวต่อร้าน) กรอกที่ `/admin/settings` (การ์ด
 "ข้อมูลร้าน") ผ่าน `bmsStoreProfile`/`bmsUpsertStoreProfile` (gate `requireTenantAdmin`, ไม่มี permission ใหม่)
@@ -1132,11 +1405,33 @@ Confidence
 - `generate_invoice(orderId)` — ใบแจ้งหนี้จากออร์เดอร์จริง (ราคา snapshot, ผลลัพธ์ชั่วคราวไม่ persist)
 - `generate_quotation(items[])` — ใบเสนอราคา (ตีราคาปัจจุบัน + ค่าส่งประเมิน ยังไม่ผูกออร์เดอร์)
 
-## Forecast (staff, `report.view`) — `lib/bms/forecast.ts` · **heuristic เท่านั้น ต้องบอก uncertainty**
+## Inventory intelligence (staff, `report.view`) — `lib/bms/inventoryIntelligence.ts` · **heuristic เท่านั้น ต้องบอก uncertainty**
 
 - `forecast_demand(windowDays?, horizonDays?)` — คาดการณ์ยอดต่อ sku จากค่าเฉลี่ยยอดขายย้อนหลัง
 - `predict_stockout(windowDays?)` — ประเมินวันที่จะหมดสต็อกต่อไซซ์ จาก velocity
 - `suggest_purchase_order(windowDays?, coverageDays?)` — เสนอจำนวนสั่งซื้อให้พอขาย N วัน
+- `get_inventory_intelligence(...)` / `explain_inventory_risk(...)` — อ่านสูตรและหลักฐานแยกสาขา
+- `get_inventory_anomalies(...)` — สัญญาณ integrity/เหตุการณ์ผิดปกติแบบ deterministic; ไม่แก้ยอด
+- `find_inventory_transfer_opportunities(...)` — review-only; ใช้เฉพาะ surplus เหนือ safety/coverage
+- `get_inventory_forecast_accuracy(...)` — MAE/WAPE/bias จาก snapshot ที่ครบกำหนดแล้ว
+- `get_supplier_intelligence(...)` (`purchase.view`) — fill rate, อายุ PO จากวันสร้างถึงแก้ไขล่าสุดของ PO ที่รับครบ (ไม่ใช่เวลาส่งจริง) และ cost change ของ SKU เดิม
+
+Every forecast response includes `generatedAt` and `dataQuality` (paid-order count, Bangkok sales days,
+and the required floor). Each branch needs seven paid orders and three distinct sales days; otherwise
+its rows are `INSUFFICIENT_DATA` with no purchase recommendation, stockout date or forecast snapshot.
+Observed stock rows remain available. The summary's day count is the maximum branch count, not a
+claim that every branch has sufficient data. The model must relay row-level limitations.
+Accuracy method `2.1` compares paid stock consumption over an exact horizon; unfulfilled demand is
+excluded from that baseline and uncalibrated bounds remain unknown.
+
+All inventory rows are scoped by permitted branch. Demand and incoming PO quantities without a
+verified branch are returned separately and never duplicated into branch recommendations. The
+assistant cannot receive a PO. Creating a PO or draft transfer returns a shared confirmation proposal;
+only the existing backend mutation can perform the write after staff confirms it. A new proposal has
+a fresh key; retrying its saved confirmation retains the same key. Transfer suggestions conserve
+donor surplus across receivers and reserve safety, lead-time and coverage stock. Partial PO allocation
+is conservative when receipt attribution is unknown; residual incoming stock stays unallocated.
+Unallocated result lists expose their own truncation flags; a partial list never proves absence.
 
 ## AI-native (data providers — deterministic)
 
@@ -1145,6 +1440,9 @@ Confidence
 - `search_products(keyword?, category?, maxPrice?)` — ค้น active catalog จากชื่อ/SKU/barcode/alias/
   หมวด/แบรนด์ คืนราคา สต็อกรวม ไซซ์ที่มี วันที่เพิ่ม และ public product path/URL
 - `get_product(sku)` — อ่านรายละเอียด/ราคา/สต็อกทุกไซซ์ของ SKU พร้อม public path/URL ที่ส่งให้
+  ลูกค้า; `technicalFactsStatus` แยกข้อเท็จจริงที่เผยแพร่แล้วออกจากข้อมูลที่ยังไม่พร้อม
+- `search_product_specs(keyword)` — ค้นเฉพาะสเปกตามรุ่นที่พนักงานอีกคนอนุมัติพร้อมแหล่งอ้างอิง
+  ห้ามตีความว่าเป็นการรับรองความปลอดภัยโครงสร้าง/ไฟฟ้าหรือความเข้ากันได้ของวัสดุ
   ลูกค้าได้; ห้ามประกอบ URL หรือส่ง `/admin/*` เอง
 - `browse_catalog(keyword?, category?, minPrice?, maxPrice?, limit?)` — สำหรับคำถามกว้าง คืนเฉพาะ
   สินค้าที่มีของขายจริงแบบ bounded; pipeline ใช้ทูลนี้โดยตรงเมื่อมี follow-up ว่า
@@ -1186,8 +1484,8 @@ Claude วิเคราะห์ + เสนอแพตช์ → เปิ�
 
 ✅ **Fake Data Seeder (dev)** — `/admin/dev/fake` + `app/api/dev/fake/*` สร้างข้อมูลทดสอบทีละมากๆ
 (products/customers/orders+pay+ship/conversations/purchase) · marker `FAKE-`/tag `fake` → cleanup ลบทีเดียว
-· **seed ลง tenant ของผู้ล็อกอิน** (ร้านค้าเทสเองได้ · เมนูโชว์ให้คนมีสิทธิ์ `product.edit`) · cleanup scope เฉพาะร้านตัวเอง
-· ปิดใน production default · เปิดเครื่อง demo ด้วย env `BMS_ALLOW_FAKE_SEED=1` (`lib/dev-guards.ts` → `fakeSeedDisabled()`) · posts/users fixture ยังปิด production
+· เฉพาะ platform admin ที่มี session/role ปัจจุบันจากฐานข้อมูล และยังต้อง scope การสร้าง/ลบตาม tenant ที่เลือก
+· ปิดใน production default · `BMS_ALLOW_FAKE_SEED=1` เปิดใช้ได้เฉพาะเมื่อผ่าน platform-admin guard (`lib/dev-guards.ts`); posts fixture ปิดใน production เสมอ ส่วน users fixture ใช้ flag นี้
 
 The explicit onboarding action `/api/bms/onboarding/sample-data` is separate from these dev routes:
 it is Administrator/Manager-only, accepts only the current empty tenant, and uses a resumable
@@ -1205,7 +1503,7 @@ tenant-scoped seed ledger, so it is intentionally available in production withou
 
 ## bmsSignup() — public
 สมัครใช้งานเอง → เก็บ pending signup และส่งลิงก์ยืนยันอีเมลก่อน โดยยังไม่สร้างร้าน; เมื่อเจ้าของอีเมล
-กดลิงก์จึงสร้าง tenant (plan free) + owner (role Manager) แบบ atomic. ไม่ต้อง auth. (`lib/bms/signup.ts`)
+กดลิงก์จึงสร้าง tenant (plan free) + owner (role Administrator ของร้าน) แบบ atomic. ไม่ต้อง auth. เส้นทางสมัครด้วยโซเชียลใช้บทบาทเดียวกันหลังตรวจตัวตนจากผู้ให้บริการแล้ว (`lib/bms/signup.ts`)
 
 ## bmsTenants() / bmsIsPlatformAdmin()
 list ทุกร้าน + สถิติ (users/products/orders/revenue). `bmsIsPlatformAdmin` ใช้ gate เมนู/หน้า UI.
@@ -1230,7 +1528,9 @@ Permission: admin ที่ล็อกอิน
 
 ## Quota staff ต่อแพ็กเกจ (`enforceUserQuota()`)
 เช็คก่อนสร้าง user ใหม่ (`upsertUser` ตอน INSERT) — เกิน `bms_plans.max_users` ของร้านนั้น → throw พร้อมข้อความแนะนำอัปเกรด
-free=3 · pro=10 · business=ไม่จำกัด (`-1`). **platform admin ไม่ถูกจำกัด**. ดู `lib/bms/plans.ts` (`enforceProductQuota` ทำงานแบบเดียวกันฝั่งสินค้า)
+หลัง `10.73`: free=2 · pro=5 · business=20 รวมเจ้าของร้าน นับบัญชีเดิมทุกบัญชีและไม่ปิดผู้ใช้ที่เกินเพดาน
+Retail Local ไม่ใช้เพดานผู้ใช้ Cloud นี้ บัญชี platform ที่ไม่สังกัด tenant ไม่อยู่ในโควตาร้าน
+ดู `lib/bms/plans.ts` (`enforceProductQuota` ทำงานแบบเดียวกันฝั่งสินค้า)
 
 ## Loyalty points (`get_loyalty_points`, migration 7.96)
 

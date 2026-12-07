@@ -1,4 +1,6 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation, useLazyQuery } from "@apollo/client";
 import {
   Table, Button, Space, Tag, message, Alert, Popconfirm,
@@ -20,7 +22,8 @@ import { useI18n } from "@/lib/i18nContext";
 type ShipStatus = "PENDING" | "SHIPPED" | "IN_TRANSIT" | "DELIVERED" | "RETURNED" | "CANCELLED";
 type Carrier = CarrierCode;
 type Shipment = {
-  id: string; orderId: string; carrier: Carrier; trackingNo: string | null;
+  id: string; orderId: string; carrier: Carrier; carrierName: string; trackingNo: string | null;
+  trackingUrl: string | null; trackingNoWarning: string | null;
   externalShipmentId: string | null; carrierLastSyncedAt: string | null;
   carrierTrackingSource: "manual" | "live" | "mock" | null;
   carrierBookingStatus: string; carrierBookingError: string | null;
@@ -33,7 +36,7 @@ type Shipment = {
 const Q_SHIPMENTS = gql`
   query BmsShipments($search: String, $status: BmsShipmentStatus, $limit: Int) {
     bmsShipments(search: $search, status: $status, limit: $limit) {
-      id orderId carrier trackingNo externalShipmentId carrierLastSyncedAt carrierTrackingSource
+      id orderId carrier carrierName trackingNo trackingUrl trackingNoWarning externalShipmentId carrierLastSyncedAt carrierTrackingSource
       carrierBookingStatus carrierBookingError carrierBookingAttemptedAt
       marketplaceManaged
       status note createdAt updatedAt
@@ -43,10 +46,11 @@ const Q_SHIPMENTS = gql`
 const Q_PACKING_ORDERS = gql`
   query { bmsOrders(status: PACKING, limit: 200) { id customer_ref total_amount shipping_fee amount_due preferred_carrier } }
 `;
+const Q_CARRIERS = gql`query { bmsMasterCarriers { code nameTh nameEn integrationStatus active } }`;
 const Q_LABEL = gql`
   query ($id: ID!) {
     bmsShipmentLabel(id: $id) {
-      shipmentId orderId carrier trackingNo labelUrl createdAt
+      shipmentId orderId carrier carrierName trackingNo trackingUrl trackingNoWarning labelUrl createdAt
       shipTo { name phone address }
       items { sku size qty }
     }
@@ -83,6 +87,8 @@ const M_BOOK_LIVE = gql`
     }
   }
 `;
+const Q_ZONES = gql`query { bmsShippingZones { provinceCode nameTh nameEn defaultZone overrideZone effectiveZone } }`;
+const M_ZONE = gql`mutation ($provinceCode:String!,$zone:String){bmsSetShippingZoneOverride(provinceCode:$provinceCode,zone:$zone)}`;
 
 const STATUS_COLOR: Record<ShipStatus, string> = {
   PENDING: "orange", SHIPPED: "geekblue", IN_TRANSIT: "cyan", DELIVERED: "green", RETURNED: "red", CANCELLED: "default",
@@ -104,6 +110,7 @@ const NEXT_STATUS: ShipStatus[] = ["IN_TRANSIT", "DELIVERED", "RETURNED"];
 const FILTERS = ["ALL", "PENDING", "SHIPPED", "IN_TRANSIT", "DELIVERED", "RETURNED", "CANCELLED"] as const;
 
 function ShipmentManagement() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const { can } = useBmsPermissions();
   const isMobile = useIsMobile();
@@ -111,6 +118,7 @@ function ShipmentManagement() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editShip, setEditShip] = useState<Shipment | null>(null);
   const [labelId, setLabelId] = useState<string | null>(null);
+  const [zonesOpen, setZonesOpen] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
 
@@ -122,6 +130,11 @@ function ShipmentManagement() {
   const { data, loading, error, refetch } = useQuery(Q_SHIPMENTS, {
     variables: { search: search || null, status: filter === "ALL" ? null : filter, limit: 200 },
     fetchPolicy: "cache-and-network",
+  });
+  const zonesQuery = useQuery(Q_ZONES, { skip: !zonesOpen, fetchPolicy: "network-only" });
+  const [saveZone, zoneState] = useMutation(M_ZONE, {
+    onCompleted: (d:any) => d?.bmsSetShippingZoneOverride ? (message.success(t("admin_shipment.zone_saved")), zonesQuery.refetch()) : message.error(t("admin_shipment.action_failed")),
+    onError: (e:any) => onErr(e),
   });
 
   const onErr = (e: any) => message.error(e?.message || t("admin_shipment.action_failed"));
@@ -205,26 +218,24 @@ function ShipmentManagement() {
     const btns: any[] = [];
     const done = r.status === "DELIVERED" || r.status === "CANCELLED" || r.status === "RETURNED";
     if (can("shipping.view")) {
-      btns.push(<Button key="label" type="link" size="small" icon={<PrinterOutlined />} onClick={() => setLabelId(r.id)}>Label</Button>);
+      btns.push(<Button key="label" type="link" size="small" icon={<PrinterOutlined />} onClick={() => setLabelId(r.id)}>{uiText("admin_ui.en_label_74341")}</Button>);
     }
     if (can("shipping.update") && r.trackingNo && SYNCABLE_CARRIERS.includes(r.carrier)) {
       btns.push(
         <Button key="sync" type="link" size="small" icon={<SyncOutlined spin={syncingId === r.id} />}
           disabled={busy && syncingId !== r.id} loading={syncingId === r.id} onClick={() => runSync(r.id)}>
-          Sync carrier
-        </Button>
+          {uiText("admin_ui.en_sync_carrier_63a06")}</Button>
       );
     }
     if (!done && !r.marketplaceManaged && can("shipping.update") && !r.trackingNo && SYNCABLE_CARRIERS.includes(r.carrier)) {
       btns.push(
         <Button key="book" type="link" size="small" icon={<SyncOutlined spin={bookingId === r.id} />}
           disabled={busy && bookingId !== r.id} loading={bookingId === r.id} onClick={() => runBooking(r.id)}>
-          Book carrier
-        </Button>
+          {uiText("admin_ui.en_book_carrier_60523")}</Button>
       );
     }
     if (!done && can("shipping.update")) {
-      btns.push(<Button key="edit" type="link" size="small" icon={<EditOutlined />} disabled={busy} onClick={() => setEditShip(r)}>tracking</Button>);
+      btns.push(<Button key="edit" type="link" size="small" icon={<EditOutlined />} disabled={busy} onClick={() => setEditShip(r)}>{uiText("admin_ui.en_tracking_da4df")}</Button>);
       NEXT_STATUS.forEach((s) => {
         btns.push(
           <Button key={s} type="link" size="small" disabled={busy}
@@ -246,21 +257,21 @@ function ShipmentManagement() {
 
   const columns = useMemo(
     () => [
-      { title: "Shipment", dataIndex: "id", key: "id", width: 100,
+      { title: uiText("admin_ui.en_shipment_0cd0f"), dataIndex: "id", key: "id", width: 100,
         render: (id: string) => <Typography.Text code>{id.slice(0, 8)}</Typography.Text> },
-      { title: "Order", dataIndex: "orderId", key: "orderId", width: 100,
+      { title: uiText("admin_ui.en_order_1d757"), dataIndex: "orderId", key: "orderId", width: 100,
         render: (id: string) => <Typography.Text code>{id.slice(0, 8)}</Typography.Text> },
       { title: t("admin_shipment.col_carrier"), dataIndex: "carrier", key: "carrier", width: 130,
-        render: (c: Carrier) => CARRIER_LABEL[c] || c },
+        render: (_c: Carrier, r: Shipment) => r.carrierName || CARRIER_LABEL[r.carrier] || r.carrier },
       { title: t("admin_shipment.col_tracking"), dataIndex: "trackingNo", key: "trackingNo",
-        render: (t: string | null) => t ? <Typography.Text copyable>{t}</Typography.Text> : <span style={{ color: "#999" }}>—</span> },
+        render: (value: string | null, r: Shipment) => value ? <Space direction="vertical" size={0}><Typography.Text copyable>{value}</Typography.Text>{r.trackingUrl&&<Typography.Link href={r.trackingUrl} target="_blank" rel="noreferrer">{uiText("admin_ui.en_tracking_e81a1")}</Typography.Link>}{r.trackingNoWarning&&<Typography.Text type="warning">{r.trackingNoWarning}</Typography.Text>}</Space> : <span style={{ color: "#999" }}>—</span> },
       { title: t("admin_shipment.col_status"), dataIndex: "status", key: "status", width: 140,
         render: (s: ShipStatus) => <Tag color={STATUS_COLOR[s]}>{s} · {statusLabel(s, t)}</Tag> },
-      { title: "Carrier sync", key: "carrierSync", width: 170,
+      { title: uiText("admin_ui.en_carrier_sync_b417e"), key: "carrierSync", width: 170,
         render: (_: any, r: Shipment) => r.carrierLastSyncedAt ? (
           <Space direction="vertical" size={0}>
-            <Tag color={r.carrierTrackingSource === "live" ? "green" : "blue"}>{r.carrierTrackingSource || "carrier"}</Tag>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{new Date(r.carrierLastSyncedAt).toLocaleString()}</Typography.Text>
+            <Tag color={r.carrierTrackingSource === "live" ? "green" : "blue"}>{r.carrierTrackingSource || uiText("admin_ui.en_carrier_12cb5")}</Tag>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{new Date(r.carrierLastSyncedAt).toLocaleString(uiText.locale)}</Typography.Text>
           </Space>
         ) : (
           <Space direction="vertical" size={0}>
@@ -271,18 +282,18 @@ function ShipmentManagement() {
           </Space>
         ) },
       { title: t("admin_shipment.col_created"), dataIndex: "createdAt", key: "createdAt", width: 160,
-        render: (d: string) => new Date(d).toLocaleString() },
-      { title: "Actions", key: "actions", width: 320,
+        render: (d: string) => new Date(d).toLocaleString(uiText.locale) },
+      { title: uiText("admin_ui.en_actions_c3cd6"), key: "actions", width: 320,
         render: (_: any, r: Shipment) => <Space size={0} wrap>{actionsFor(r)}</Space> },
     ],
-    [busy, can]
+    [uiText, busy, can]
   );
 
-  if (error) return <Alert type="error" message={t("admin_shipment.load_error")} description={error.message} showIcon />;
+  if (error) return <Alert closable type="error" message={t("admin_shipment.load_error")} description={error.message} showIcon />;
 
   return (
     <div>
-      <AdminPageHeader title="BMS Shipping">
+      <AdminPageHeader title={uiText("admin_ui.en_bms_shipping_adfad")}>
         <Input.Search
           placeholder={t("admin_shipment.search_placeholder")}
           allowClear
@@ -299,7 +310,8 @@ function ShipmentManagement() {
         {can("shipping.create") && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>{t("admin_shipment.btn_create")}</Button>
         )}
-        <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>Refresh</Button>
+        {can("shipping.update") && <Button onClick={()=>setZonesOpen(true)}>{t("admin_shipment.zone_overrides")}</Button>}
+        <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
       </AdminPageHeader>
 
       <Alert
@@ -321,7 +333,7 @@ function ShipmentManagement() {
                 <Space size={6} wrap>
                   <Typography.Text code>{r.id.slice(0, 8)}</Typography.Text>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {CARRIER_LABEL[r.carrier] || r.carrier}
+                    {r.carrierName || CARRIER_LABEL[r.carrier] || r.carrier}
                   </Typography.Text>
                 </Space>
               }
@@ -331,16 +343,16 @@ function ShipmentManagement() {
                 {
                   label: t("admin_shipment.col_tracking"),
                   value: r.trackingNo
-                    ? <Typography.Text copyable>{r.trackingNo}</Typography.Text>
+                    ? <Space direction="vertical" size={0}><Typography.Text copyable>{r.trackingNo}</Typography.Text>{r.trackingUrl&&<Typography.Link href={r.trackingUrl} target="_blank" rel="noreferrer">{uiText("admin_ui.en_tracking_e81a1")}</Typography.Link>}{r.trackingNoWarning&&<Typography.Text type="warning">{r.trackingNoWarning}</Typography.Text>}</Space>
                     : <span style={{ color: "#999" }}>—</span>,
                 },
                 {
-                  label: "Carrier sync",
+                  label: uiText("admin_ui.en_carrier_sync_b417e"),
                   value: r.carrierLastSyncedAt
-                    ? `${r.carrierTrackingSource || "carrier"} · ${new Date(r.carrierLastSyncedAt).toLocaleString()}`
+                    ? `${r.carrierTrackingSource || "carrier"} · ${new Date(r.carrierLastSyncedAt).toLocaleString(uiText.locale)}`
                     : `${r.carrierBookingStatus}${r.carrierBookingError ? ` · ${r.carrierBookingError}` : ""}`,
                 },
-                { label: t("admin_shipment.col_created"), value: new Date(r.createdAt).toLocaleString() },
+                { label: t("admin_shipment.col_created"), value: new Date(r.createdAt).toLocaleString(uiText.locale) },
               ]}
               actions={actionsFor(r)}
             />
@@ -349,13 +361,21 @@ function ShipmentManagement() {
       ) : (
         <Table rowKey="id" loading={loading} dataSource={shipments} columns={columns}
           scroll={{ x: "max-content" }}
-          pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], showTotal: (t) => `Total ${t} shipment(s)` }}
+          pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], showTotal: (t) => uiText("admin_ui.en_total_shipment_s_f6136", { v0: t }) }}
         />
       )}
 
       <CreateShipmentModal open={createOpen} onClose={() => setCreateOpen(false)} onDone={() => { setCreateOpen(false); refetch(); }} />
       <EditTrackingModal shipment={editShip} onClose={() => setEditShip(null)} onDone={() => { setEditShip(null); refetch(); }} />
       <LabelModal shipmentId={labelId} onClose={() => setLabelId(null)} />
+      <Modal title={t("admin_shipment.zone_overrides")} open={zonesOpen} onCancel={()=>setZonesOpen(false)} footer={null} width={panelWidth(isMobile, 760)} destroyOnClose>
+        <Alert closable showIcon type="info" style={{marginBottom:12}} message={t("admin_shipment.zone_help")}/>
+        <Table rowKey="provinceCode" size="small" loading={zonesQuery.loading||zoneState.loading} dataSource={zonesQuery.data?.bmsShippingZones??[]} pagination={{pageSize:15}} scroll={{x:620}} columns={[
+          {title:t("admin_master_data.province"),render:(_:any,r:any)=>`${r.nameTh} · ${r.nameEn}`},
+          {title:t("admin_shipment.zone_default"),dataIndex:"defaultZone",width:130},
+          {title:t("admin_shipment.zone_override"),width:190,render:(_:any,r:any)=><Select allowClear placeholder={t("admin_shipment.zone_use_default")} value={r.overrideZone??undefined} style={{width:"100%"}} options={["BANGKOK","PERIMETER","UPCOUNTRY"].map(value=>({value}))} onChange={(zone)=>saveZone({variables:{provinceCode:r.provinceCode,zone:zone??null}})}/>},
+        ]}/>
+      </Modal>
     </div>
   );
 }
@@ -366,6 +386,8 @@ function CreateShipmentModal({ open, onClose, onDone }: { open: boolean; onClose
   const isMobile = useIsMobile();
   const [form] = Form.useForm();
   const { data } = useQuery(Q_PACKING_ORDERS, { fetchPolicy: "cache-and-network", skip: !open });
+  const { data: carrierData } = useQuery(Q_CARRIERS, { fetchPolicy: "cache-and-network", skip: !open });
+  const carrierOptions = (carrierData?.bmsMasterCarriers ?? []).map((c:any)=>({value:c.code,label:`${c.nameTh} · ${c.integrationStatus}`}));
   const orders: { id: string; customer_ref: string | null; total_amount: number; shipping_fee: number; amount_due: number; preferred_carrier: Carrier | null }[] =
     data?.bmsOrders || [];
 
@@ -404,7 +426,7 @@ function CreateShipmentModal({ open, onClose, onDone }: { open: boolean; onClose
   return (
     <Modal title={t("admin_shipment.modal_create_title")} open={open} onCancel={onClose} onOk={submit} width={panelWidth(isMobile, 520)}
       confirmLoading={loading} okText={t("admin_shipment.btn_create_ok")} cancelText={t("admin_shipment.btn_cancel")} destroyOnClose>
-      <Alert type="warning" showIcon style={{ marginBottom: 16 }}
+      <Alert closable type="warning" showIcon style={{ marginBottom: 16 }}
         message={t("admin_shipment.create_alert")} />
       <Form form={form} layout="vertical">
         <Form.Item name="orderId" label={t("admin_shipment.form_order")} rules={[{ required: true, message: t("admin_shipment.form_order_required") }]}>
@@ -430,7 +452,7 @@ function CreateShipmentModal({ open, onClose, onDone }: { open: boolean; onClose
               : undefined
           }
         >
-          <Select options={CARRIERS.map((c) => ({ value: c, label: CARRIER_LABEL[c] }))} />
+          <Select options={carrierOptions.length?carrierOptions:CARRIERS.map((c) => ({ value: c, label: CARRIER_LABEL[c] }))} />
         </Form.Item>
         <Form.Item name="trackingNo" label={t("admin_shipment.form_tracking_optional")}>
           <Input placeholder={t("admin_shipment.form_tracking_placeholder")} />
@@ -448,6 +470,8 @@ function EditTrackingModal({ shipment, onClose, onDone }: { shipment: Shipment |
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const [form] = Form.useForm();
+  const { data: carrierData } = useQuery(Q_CARRIERS, { fetchPolicy: "cache-and-network", skip: !shipment });
+  const carrierOptions = (carrierData?.bmsMasterCarriers ?? []).map((c:any)=>({value:c.code,label:`${c.nameTh} · ${c.integrationStatus}`}));
   useEffect(() => {
     if (shipment) form.setFieldsValue({ trackingNo: shipment.trackingNo, carrier: shipment.carrier });
   }, [shipment, form]);
@@ -469,7 +493,7 @@ function EditTrackingModal({ shipment, onClose, onDone }: { shipment: Shipment |
       confirmLoading={loading} okText={t("admin_shipment.btn_save")} cancelText={t("admin_shipment.btn_close")} destroyOnClose>
       <Form form={form} layout="vertical">
         <Form.Item name="carrier" label={t("admin_shipment.form_carrier")}>
-          <Select options={CARRIERS.map((c) => ({ value: c, label: CARRIER_LABEL[c] }))} />
+          <Select options={carrierOptions.length?carrierOptions:CARRIERS.map((c) => ({ value: c, label: CARRIER_LABEL[c] }))} />
         </Form.Item>
         <Form.Item name="trackingNo" label={t("admin_shipment.form_tracking")}>
           <Input placeholder={t("admin_shipment.form_tracking_placeholder")} />
@@ -481,6 +505,7 @@ function EditTrackingModal({ shipment, onClose, onDone }: { shipment: Shipment |
 
 // ---- Label modal --------------------------------------------
 function LabelModal({ shipmentId, onClose }: { shipmentId: string | null; onClose: () => void }) {
+  const uiText = useUiText();
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const [load, { data, loading }] = useLazyQuery(Q_LABEL, { fetchPolicy: "network-only" });
@@ -501,9 +526,9 @@ function LabelModal({ shipmentId, onClose }: { shipmentId: string | null; onClos
           )}
           {/* มือถือใช้ layout แนวตั้งเพื่อให้ที่อยู่ยังอ่านได้ */}
           <Descriptions bordered column={1} size="small" layout={isMobile ? "vertical" : "horizontal"}>
-            <Descriptions.Item label={t("admin_shipment.col_carrier")}>{CARRIER_LABEL[label.carrier as Carrier] || label.carrier}</Descriptions.Item>
-            <Descriptions.Item label={t("admin_shipment.col_tracking")}>{label.trackingNo || "—"}</Descriptions.Item>
-            <Descriptions.Item label="Order">{label.orderId.slice(0, 8)}</Descriptions.Item>
+            <Descriptions.Item label={t("admin_shipment.col_carrier")}>{label.carrierName || CARRIER_LABEL[label.carrier as Carrier] || label.carrier}</Descriptions.Item>
+            <Descriptions.Item label={t("admin_shipment.col_tracking")}><Space direction="vertical" size={0}><span>{label.trackingNo || "—"}</span>{label.trackingUrl&&<Typography.Link href={label.trackingUrl} target="_blank" rel="noreferrer">{uiText("admin_ui.en_tracking_e81a1")}</Typography.Link>}{label.trackingNoWarning&&<Typography.Text type="warning">{label.trackingNoWarning}</Typography.Text>}</Space></Descriptions.Item>
+            <Descriptions.Item label={uiText("admin_ui.en_order_1d757")}>{label.orderId.slice(0, 8)}</Descriptions.Item>
             <Descriptions.Item label={t("admin_shipment.label_recipient")}>{label.shipTo?.name || "—"}</Descriptions.Item>
             <Descriptions.Item label={t("admin_shipment.label_phone")}>{label.shipTo?.phone || "—"}</Descriptions.Item>
             <Descriptions.Item label={t("admin_shipment.label_address")}>{label.shipTo?.address || "—"}</Descriptions.Item>
@@ -511,12 +536,12 @@ function LabelModal({ shipmentId, onClose }: { shipmentId: string | null; onClos
               {(label.items || []).map((it: any) => `${it.sku} ${it.size} ×${it.qty}`).join(", ") || "—"}
             </Descriptions.Item>
             {trackingEvents.length > 0 && (
-              <Descriptions.Item label="Tracking timeline">
+              <Descriptions.Item label={uiText("admin_ui.en_tracking_timeline_12175")}>
                 <Space direction="vertical" size={4}>
                   {trackingEvents.map((event: any) => (
                     <Typography.Text key={event.id} style={{ fontSize: 12 }}>
-                      {new Date(event.occurredAt).toLocaleString()} · {event.carrierStatus} · {event.description}
-                      {event.source === "mock" ? " (mock)" : ""}
+                      {new Date(event.occurredAt).toLocaleString(uiText.locale)} · {event.carrierStatus} · {event.description}
+                      {event.source === "mock" ? uiText("admin_ui.en_mock_c8138") : ""}
                     </Typography.Text>
                   ))}
                 </Space>
@@ -525,7 +550,7 @@ function LabelModal({ shipmentId, onClose }: { shipmentId: string | null; onClos
           </Descriptions>
         </>
       )}
-      <Alert type="info" showIcon style={{ marginTop: 16 }}
+      <Alert closable type="info" showIcon style={{ marginTop: 16 }}
         message={t("admin_shipment.label_footer")} />
     </Modal>
   );

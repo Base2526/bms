@@ -1,7 +1,8 @@
 /* =============================================================
    จอขายหน้าร้าน — สไตล์เฉพาะ /pos
    -------------------------------------------------------------
-   เขียน CSS เองแทนใช้ antd เพราะจอขายมี component ไม่กี่ตัวแต่ต้องการ
+   ใช้ Ant Design 5 token/visual language แต่ยังเขียน CSS ของจอขายเอง เพราะมี component
+   ไม่กี่ตัวและต้องการ
    ปุ่มใหญ่กว่าปกติมาก (antd ออกแบบมาสำหรับเมาส์ ต้อง override แทบทุกจุด)
    และแท็บเล็ตหน้าร้านมักเป็นเครื่องเก่า — ไม่ควรโหลด component library
    ทั้งก้อนเพื่อใช้ปุ่มกับ input
@@ -13,29 +14,36 @@
    ============================================================= */
 
 .pos-root {
-  --pos-bg: #f2f3f5;
+  /* Ant Design 5-aligned semantic tokens.  The POS keeps its larger touch targets instead of
+     importing desktop-sized Ant controls, but every surface/state now speaks the same language. */
+  --pos-bg: #f5f7fa;
   --pos-surface: #ffffff;
-  --pos-sunken: #f7f8fa;
-  --pos-line: #e4e6ea;
-  --pos-line-strong: #cfd3d9;
-  --pos-text: #1b1d21;
-  --pos-muted: #6b7280;
-  --pos-accent: #1f6feb;
-  --pos-accent-bg: #e8f1ff;
-  --pos-money: #1a7f37;
-  --pos-money-bg: #e9f7ee;
-  --pos-warn: #9a6700;
-  --pos-warn-bg: #fff5d6;
-  --pos-danger: #b42318;
-  --pos-danger-bg: #fdeceb;
+  --pos-sunken: #fafafa;
+  --pos-line: #e5e7eb;
+  --pos-line-strong: #d9d9d9;
+  --pos-text: #1f1f1f;
+  --pos-muted: #667085;
+  --pos-accent: #1677ff;
+  --pos-accent-hover: #4096ff;
+  --pos-accent-active: #0958d9;
+  --pos-accent-bg: #e6f4ff;
+  --pos-money: #389e0d;
+  --pos-money-bg: #f6ffed;
+  --pos-warn: #ad6800;
+  --pos-warn-bg: #fffbe6;
+  --pos-danger: #cf1322;
+  --pos-danger-bg: #fff2f0;
   --pos-alt: #6f42c1;
   --pos-alt-bg: #f1ebfd;
-  --pos-radius: 10px;
+  --pos-radius: 8px;
+  --pos-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.035);
+  --pos-shadow-float: 0 8px 24px rgba(15, 23, 42, 0.10);
 
-  min-height: 100vh;
+  min-height: 100dvh;
   background: var(--pos-bg);
   color: var(--pos-text);
   font-size: 14px;
+  font-family: var(--font-pos), "IBM Plex Sans Thai", "Noto Sans Thai", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   /* จอสัมผัส: กันเลือกข้อความค้างตอนกดรัว ๆ */
   user-select: none;
   -webkit-user-select: none;
@@ -43,7 +51,24 @@
 }
 
 /* ---- พื้นฐาน ---- */
-.pos-root button {
+/* ⚠️ `:not(.ant-btn)` ไม่ใช่การกันไว้เผื่อ — ปุ่มของ antd ถูกกฎนี้ทำพังจริงมาแล้วสองแบบ
+   ที่กล่องรับชำระของหน้าร้านอาหารในธีมมืด:
+
+     • `<Button danger>` — antd ชนะเรื่อง "พื้น" (โปร่งใสทับพื้นมืดของ modal) แต่กฎนี้ชนะ
+       เรื่อง "สีตัวอักษร" (--pos-text ของธีมสว่าง) → ตัวหนังสือเกือบดำบนพื้นเกือบดำ
+       วัดได้ contrast **1.09** (เกณฑ์ปกติคือ 4.5) = ปุ่มที่อ่านไม่ออกเลย
+     • ปุ่ม primary ที่ถูก disable — กลับข้างกันพอดี: antd ให้สีตัวอักษรธีมมืด
+       (`rgba(255,255,255,.25)`) ส่วนกฎนี้ให้พื้นขาว → ขาวบนขาว contrast **1**
+
+   ต้นเหตุร่วมคือกฎนี้ทาแค่ "ครึ่งเดียว" ของปุ่ม antd ทำให้สองครึ่งมาจากคนละธีม · ปล่อยให้
+   antd แต่งปุ่มของตัวเองทั้งใบจึงเป็นทางเดียวที่ทั้งใบมาจากธีมเดียวกันเสมอ
+   ⚠️ ต้องห่อ `.pos-root` ด้วย `:where()` ด้วย — `:not(.ant-btn)` เพิ่ม specificity ขึ้นหนึ่งคลาส
+   ถ้าไม่ชดเชย กฎนี้จะกลายเป็น (0,2,1) แล้วไป **ทับสีปุ่มของ CSS module** (`.page .btnDanger`
+   = (0,2,0)) ทั้งหน้า · `:where()` นับเป็น 0 ผลรวมจึงเท่าเดิมเป๊ะ (0,1,1) — เปลี่ยนแค่ว่า
+   ปุ่มของ antd ไม่โดน ไม่ได้เปลี่ยนลำดับกับใครอีกเลย
+   (ปุ่มของหน้าจอเองใช้คลาสจาก CSS module ซึ่งมี `.page` นำหน้าอยู่แล้ว ไม่กระทบ) */
+/* Switch owns its track/thumb geometry. :where keeps the existing button specificity. */
+:where(.pos-root) button:not(.ant-btn):not(:where(.ant-switch)) {
   font: inherit;
   border: 1px solid var(--pos-line-strong);
   background: var(--pos-surface);
@@ -52,11 +77,20 @@
   padding: 10px 14px;
   min-height: 44px;
   cursor: pointer;
-  transition: background 120ms ease, transform 60ms ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease, color 120ms ease, background 120ms ease, transform 60ms ease;
 }
-.pos-root button:hover:not(:disabled) { background: var(--pos-sunken); }
-.pos-root button:active:not(:disabled) { transform: scale(0.97); }
-.pos-root button:disabled { opacity: 0.55; cursor: not-allowed; }
+:where(.pos-root) button:not(.ant-btn):not(:where(.ant-switch)):hover:not(:disabled) {
+  border-color: var(--pos-accent-hover);
+  background: var(--pos-surface);
+  color: var(--pos-accent);
+}
+:where(.pos-root) button:not(.ant-btn):not(:where(.ant-switch)):active:not(:disabled) { transform: scale(0.97); }
+:where(.pos-root) button:not(.ant-btn):not(:where(.ant-switch)):disabled { opacity: 0.55; cursor: not-allowed; }
+:where(.pos-root) button:not(.ant-btn):not(:where(.ant-switch)):focus-visible {
+  outline: 2px solid rgba(22, 119, 255, 0.32);
+  outline-offset: 2px;
+}
 
 .pos-root input,
 .pos-root select {
@@ -69,6 +103,18 @@
   min-height: 44px;
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* Ant components ที่เปิดจากหน้า POS ต้องใช้ face เดียวกับ shell ด้วย ไม่เช่นนั้น modal/tooltip
+   จะเด้งกลับไป system font แม้ข้อความรอบข้างเป็น Noto Sans Thai แล้ว. */
+.pos-root .ant-btn,
+.pos-root .ant-input,
+.pos-root .ant-input-number,
+.pos-root .ant-select,
+.pos-root .ant-modal,
+.pos-root .ant-message,
+.pos-root .ant-tooltip {
+  font-family: var(--font-pos), "IBM Plex Sans Thai", "Noto Sans Thai", sans-serif;
 }
 .pos-root input:focus,
 .pos-root select:focus {
@@ -85,36 +131,626 @@
 .pos-root select[aria-invalid="true"]:focus {
   outline: none;
   border-color: var(--pos-danger);
-  box-shadow: 0 0 0 3px #f7b7b2;
+  box-shadow: 0 0 0 3px var(--posx-danger-line, #f7b7b2);
 }
-.pos-root input::placeholder { color: #9aa1ab; }
+.pos-root input::placeholder { color: var(--posx-muted, #9aa1ab); }
 
 .pos-card {
   background: var(--pos-surface);
   border: 1px solid var(--pos-line);
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 12px;
+  box-shadow: var(--pos-shadow-card);
+}
+
+/* คู่มืออยู่ใน rail บนจอเครื่องขาย จึงไม่ลอยทับปุ่มรับชำระเหมือนเดิม.
+   มือถือยังใช้ปุ่มลอยเพราะ rail ถูกเปลี่ยนเป็นแถบล่างและพื้นที่แนวนอนไม่พอ. */
+.pos-guide-rail { margin-top: auto; }
+.pos-page + .pos-guide-floating { display: none !important; }
+.pos-desktop-app + .pos-guide-floating { display: none !important; }
+
+/* โต๊ะ/เวลาเป็น workspace เต็มจอ: เมื่อปิดเวลาแล้ว component จะพาไปแท็บขายเอง
+   การคงแผงชำระเงินว่าง ๆ ไว้ครึ่งจอทำให้ผังโต๊ะและทุกฟอร์มเล็กลงโดยไม่มีงานให้ทำตรงนั้น */
+.pos-main-grid--boardgame {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+/* แผงชำระเงิน render เฉพาะแท็บขายแล้ว จึงห้ามซ่อน :last-child ตรงนี้ —
+   ในแท็บบอร์ดเกม work panel เป็นทั้งลูกตัวแรกและตัวสุดท้าย การซ่อนตัวสุดท้าย
+   เท่ากับซ่อน BoardGamePanel ทั้งหน้า. เล็งชื่อ panel โดยตรงเพื่อไม่ผูกกับลำดับลูก. */
+.pos-main-grid--boardgame > .pos-work-panel {
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* ---- workspace สอง panel -------------------------------------------
+   มีเฉพาะแท็บขาย: งานหลัก 64% / แผงรับชำระ 36%.
+   คืน/รับของ/มัดจำ/กะ/ตั้งค่าเป็นงานคนละ flow และใช้พื้นที่เต็มจอ จึงไม่วาด
+   แผงยอดชำระของบิลขายมาหลอกว่าต้องรับเงินในหน้าพวกนั้น. */
+.pos-main-grid--sell {
+  grid-template-columns: minmax(0, 64fr) minmax(380px, 36fr) !important;
+  gap: 12px !important;
+}
+
+.pos-work-panel,
+.pos-sale-checkout {
+  padding: 14px;
+  border-radius: 12px;
+}
+
+.pos-sale-checkout {
+  display: grid !important;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* `.pos-pane { overflow-y:auto }` อยู่ใน style tag ของหน้าและถูกประกาศทีหลัง;
+     บังคับให้เลื่อนเฉพาะเนื้อหากลาง ไม่ดันปุ่มรับชำระหลุดล่างจอ */
+  overflow: hidden !important;
+}
+
+.pos-sale-totalbar {
+  position: relative;
+  z-index: 2;
+  margin: -14px -14px 0;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--pos-line);
+  border-radius: 12px 12px 0 0;
+  background: var(--posx-soft, #f7fbff);
+}
+.pos-sale-total-label { color: var(--posx-ink2, #344054); font-size: 13px; font-weight: 600; }
+.pos-sale-totalbar > .pos-total-row {
+  align-items: flex-end;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--pos-line);
+}
+.pos-sale-totalbar .pos-total-value {
+  color: var(--pos-accent-active);
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+}
+.pos-sale-totalbar > .pos-sale-summary {
+  margin-top: 0;
+  padding-top: 10px;
+  border-top: 0;
+}
+
+.pos-sale-checkout-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 3px 10px 0;
+  scrollbar-gutter: stable;
+}
+
+/* ยอดบนสุดถูกย้ายออกจากพื้นที่เลื่อนเพื่อไม่ให้ภาพเริ่มกลางฟอร์มเหมือนก่อนหน้า */
+.pos-sale-checkout-scroll > .pos-total > .pos-total-row,
+.pos-sale-checkout-scroll > .pos-total > .pos-sale-summary {
+  display: none;
+}
+
+.pos-sale-checkout-scroll > .pos-total {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.pos-sale-customer-discount {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid var(--pos-line);
+  border-radius: 10px;
+  background: var(--pos-surface);
+}
+.pos-root .pos-sale-customer-discount-toggle {
+  width: 100%;
+  min-height: 50px;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--pos-text);
+  text-align: left;
+  cursor: pointer;
+}
+.pos-root .pos-sale-customer-discount-toggle:hover { background: var(--pos-sunken); }
+.pos-root .pos-sale-customer-discount-toggle:focus-visible {
+  outline: 2px solid var(--pos-accent);
+  outline-offset: -2px;
+}
+.pos-sale-customer-discount-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--pos-accent-bg);
+  color: var(--pos-accent);
+}
+.pos-sale-customer-discount-icon svg { width: 18px; height: 18px; }
+.pos-sale-customer-discount-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pos-sale-customer-discount-copy strong { font-size: 13px; font-weight: 600; }
+.pos-sale-customer-discount-copy > span {
+  overflow: hidden;
+  color: var(--pos-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pos-sale-discount-chip {
+  max-width: 124px;
+  overflow: hidden;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--pos-sunken);
+  color: var(--pos-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pos-sale-discount-chip.has-discount {
+  background: var(--pos-money-bg);
+  color: var(--pos-money);
+}
+.pos-sale-customer-discount-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--pos-accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pos-sale-customer-discount-action svg {
+  width: 15px;
+  height: 15px;
+  transition: transform 140ms ease;
+}
+.pos-sale-customer-discount.is-open .pos-sale-customer-discount-action svg { transform: rotate(180deg); }
+.pos-sale-customer-discount-body {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 10px 8px;
+  border-top: 1px solid var(--pos-line);
+  background: var(--pos-surface);
+}
+
+.pos-sale-discount-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--pos-line);
+}
+.pos-sale-coupon,
+.pos-sale-manual-discount { min-width: 0; }
+.pos-sale-coupon > summary,
+.pos-root .pos-sale-manual-discount > button {
+  min-height: 40px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 11px;
+  border: 1px solid var(--pos-line-strong);
+  border-radius: 8px;
+  background: var(--pos-surface);
+  color: var(--pos-text);
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px !important;
+  font-weight: 500;
+}
+.pos-sale-coupon > summary::-webkit-details-marker { display: none; }
+.pos-sale-coupon[open],
+.pos-sale-manual-discount.is-open { grid-column: 1 / -1; }
+.pos-sale-coupon[open] > summary { background: var(--pos-sunken); }
+.pos-sale-coupon-body,
+.pos-sale-manual-discount.is-open {
+  margin-top: 7px;
+  padding: 9px;
+  border: 1px solid var(--pos-line);
+  border-radius: 8px;
+  background: var(--pos-sunken);
+}
+.pos-sale-coupon-row { display: flex; align-items: center; gap: 7px; }
+.pos-sale-coupon-row input { min-width: 0; flex: 1; min-height: 40px; }
+.pos-root .pos-sale-coupon-row button { min-height: 40px; padding: 7px 11px; }
+.pos-sale-coupon-status { display: block; margin-top: 6px; font-size: 12px; }
+.pos-sale-coupon-status.is-error { color: var(--pos-danger); }
+.pos-sale-coupon-status.is-ok { color: var(--pos-money); }
+.pos-sale-manual-discount {
+  display: block;
+  margin: 0;
+  color: var(--pos-text);
+}
+.pos-sale-manual-discount.is-open { display: flex; flex-direction: column; }
+.pos-sale-manual-label {
+  display: flex;
+  align-items: center;
+  margin-bottom: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pos-sale-customer-discount .pos-sale-member {
+  width: 100%;
+  display: block;
+  margin: 0;
+  padding: 8px 0 0;
+  border-bottom: 0;
+  color: var(--pos-text);
+}
+.pos-sale-member-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.pos-sale-member-heading strong { font-size: 13px; font-weight: 600; }
+.pos-sale-member-heading span { color: var(--pos-muted); font-size: 12px; }
+.pos-sale-member input { min-height: 40px; }
+.pos-root .pos-sale-member .pos-btn-ghost { min-height: 40px; padding: 7px 13px; }
+
+.pos-sale-basket {
+  display: flex;
+  flex-direction: column;
+}
+
+.pos-sale-basket-head {
+  min-height: 54px;
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--pos-line);
+}
+
+.pos-sale-basket-title { font-size: 17px; font-weight: 600; letter-spacing: -0.1px; }
+.pos-sale-basket-meta { margin-top: 2px; color: var(--pos-muted); font-size: 12px; }
+.pos-sale-basket-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.pos-root .pos-sale-basket-actions button {
+  min-height: 42px;
+  padding: 7px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pos-sale-action-icon { width: 18px; height: 18px; flex: none; }
+.pos-sale-basket-actions kbd,
+.pos-sale-footer-park kbd,
+.pos-scan-shortcut {
+  min-width: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--posx-info-bg, #f0f5ff);
+  color: var(--pos-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+}
+.pos-root .pos-sale-basket-actions button[aria-pressed="true"] {
+  border-color: var(--pos-warn);
+  background: var(--pos-warn-bg);
+  color: var(--pos-warn);
+}
+
+.pos-sale-lines {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.pos-sale-line-header,
+.pos-sale-basket .pos-line-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 118px 86px;
+  gap: 8px;
+  align-items: center;
+}
+
+.pos-sale-line-header {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--pos-line);
+  border-radius: 8px 8px 0 0;
+  background: var(--pos-sunken);
+  color: var(--pos-muted);
+  font-size: 12px;
+}
+
+.pos-sale-line-header > :not(:first-child) { text-align: right; }
+.pos-sale-basket .pos-line-item {
+  min-height: 86px;
+  margin-top: 8px;
+  padding: 12px 10px;
+  border: 1px solid var(--pos-line);
+  border-radius: 10px;
+  background: var(--pos-surface);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
+}
+.pos-sale-basket .pos-line-item + .pos-line-item { margin-top: 8px; }
+.pos-line-product { min-width: 0; display: flex; align-items: flex-start; gap: 12px; }
+.pos-line-product-copy { min-width: 0; flex: 1; }
+.pos-line-unit-price {
+  text-align: right;
+  color: var(--pos-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pos-sale-basket .pos-line-amount { min-width: 0; }
+
+.pos-sale-empty {
+  flex: 1;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--pos-muted);
+  text-align: center;
+}
+.pos-sale-empty strong { color: var(--pos-text); font-size: 15px; font-weight: 600; }
+.pos-sale-empty-icon { margin-bottom: 4px; color: var(--pos-line-strong); font-size: 28px; }
+
+.pos-sale-checkout .pos-total { padding: 12px; }
+.pos-sale-checkout .pos-sale-adjustments {
+  width: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.pos-sale-summary {
+  margin-top: 12px;
+  padding-top: 9px;
+  border-top: 1px solid var(--pos-line);
+}
+.pos-sale-summary > div {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--pos-muted);
+}
+.pos-sale-summary strong {
+  color: var(--pos-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pos-sale-summary .pos-sale-summary-total {
+  color: var(--pos-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pos-sale-payment-methods { margin-top: 6px; }
+.pos-sale-payment-head {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+.pos-sale-method-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.pos-root .pos-sale-method {
+  min-width: 0;
+  min-height: 42px;
+  padding: 7px 5px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.pos-root .pos-sale-method[aria-pressed="true"] {
+  border-color: var(--posx-info-line, #69b1ff);
+  background: var(--pos-accent-bg);
+  color: var(--pos-accent);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(22, 119, 255, 0.08);
+}
+.pos-sale-method-icon { width: 16px; height: 16px; flex: none; }
+
+.pos-sale-cash { margin-top: 6px; }
+.pos-sale-checkout .pos-cash-field {
+  min-height: 50px;
+  padding: 4px 12px;
+  border-radius: 8px;
+}
+.pos-sale-checkout .pos-cash-field input { padding: 3px 0; font-size: 24px; font-variant-numeric: tabular-nums; }
+.pos-sale-checkout .pos-quick {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 5px;
+}
+.pos-root .pos-sale-checkout .pos-quick button {
+  min-height: 38px;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.pos-sale-checkout .pos-change { min-height: 38px; }
+.pos-root .pos-sale-checkout .pos-pay {
+  border-radius: 8px;
+  background: var(--pos-accent);
+}
+.pos-root .pos-sale-checkout .pos-pay:hover:not(:disabled) { background: var(--pos-accent-hover); color: #fff; }
+.pos-root .pos-sale-checkout .pos-pay:disabled {
+  border: 1px solid var(--pos-line);
+  background: var(--pos-sunken);
+  color: var(--pos-muted);
+}
+.pos-root .pos-sale-clear-bill { min-height: 42px; border-radius: 8px; color: var(--pos-danger); }
+
+.pos-sale-checkout-footer {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px solid var(--pos-line);
+  background: var(--pos-surface);
+}
+.pos-root .pos-sale-checkout-footer .pos-pay {
+  min-height: 48px;
+  margin-top: 0 !important;
+  padding: 12px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pos-root .pos-sale-footer-park {
+  width: 100%;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 8px 10px;
+  font-weight: 600;
+}
+.pos-sale-footer-park > :first-child { justify-self: end; margin-inline-end: 7px; }
+.pos-sale-footer-park > kbd { justify-self: end; margin-inline-end: 38px; }
+.pos-sale-status {
+  min-height: 40px;
+  min-width: 0;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  color: var(--pos-muted);
+  background: var(--pos-sunken);
+  font-size: 12px;
+}
+.pos-sale-status[data-state="blocked"] {
+  border: 1px solid var(--posx-danger-line, #ffccc7);
+  background: var(--pos-danger-bg);
+  color: var(--pos-danger);
+  font-weight: 600;
+}
+.pos-sale-status[data-state="ready"] {
+  border: 1px solid var(--posx-ok-line, #b7eb8f);
+  background: var(--pos-money-bg);
+  color: var(--pos-money);
+}
+.pos-sale-status span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pos-sale-bill-options { margin-top: 0; }
+.pos-sale-checkout-footer > .pos-sale-bill-options {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  z-index: 4;
+}
+.pos-sale-checkout-footer > .pos-sale-bill-options > summary {
+  width: 34px;
+  min-height: 32px;
+  padding: 0;
+  font-size: 0;
+}
+.pos-sale-checkout-footer > .pos-sale-bill-options > summary::before {
+  content: "•••";
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+.pos-sale-checkout-footer > .pos-sale-bill-options .pos-sale-bill-options-body {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(360px, 50vh);
+  margin-top: 0;
+  box-shadow: var(--pos-shadow-float);
+}
+.pos-sale-bill-options > summary {
+  min-height: 40px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--pos-line-strong);
+  border-radius: 8px;
+  color: var(--pos-muted);
+  background: var(--pos-surface);
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pos-sale-bill-options > summary::-webkit-details-marker { display: none; }
+.pos-sale-bill-options[open] {
+  grid-column: 1 / -1;
+}
+.pos-sale-bill-options[open] > summary { background: var(--pos-sunken); }
+.pos-sale-bill-options-body {
+  max-height: 220px;
+  margin-top: 6px;
+  padding: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--pos-line);
+  border-radius: 8px;
+  background: var(--pos-sunken);
+}
+.pos-root .pos-sale-bill-options-body .pos-sale-bill-options-close {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  padding: 8px;
+  margin-bottom: 6px;
+  background: var(--pos-surface);
+}
+.pos-root .pos-sale-bill-options-body .pos-sale-clear-bill {
+  width: 100%;
+  margin-top: 0 !important;
+  background: var(--pos-surface);
 }
 
 /* ---- แถบบน ---- */
 .pos-topbar {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; flex-wrap: wrap;
+  gap: 12px; flex-wrap: wrap; min-height: 72px;
 }
 .pos-shop { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .pos-shop-mark {
-  width: 38px; height: 38px; border-radius: 10px; flex: none;
+  width: 42px; height: 42px; border-radius: 10px; flex: none;
   background: var(--pos-accent-bg); color: var(--pos-accent);
   display: flex; align-items: center; justify-content: center;
   font-size: 17px; font-weight: 600;
 }
 .pos-shop-name {
-  font-size: 15px; font-weight: 600;
+  font-size: 17px; font-weight: 650;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .pos-chips { display: flex; gap: 5px; margin-top: 3px; flex-wrap: wrap; }
 .pos-chip {
-  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; padding: 3px 8px; border-radius: 6px;
   background: var(--pos-sunken); color: var(--pos-muted); white-space: nowrap;
 }
 .pos-chip--ok { background: var(--pos-money-bg); color: var(--pos-money); }
@@ -125,14 +761,63 @@
 /* ---- ตะกร้า ---- */
 .pos-scan {
   display: flex; align-items: center; gap: 10px;
-  border: 1px solid var(--pos-line-strong); border-radius: var(--pos-radius);
-  background: var(--pos-sunken); padding: 0 12px;
+  border: 1px solid var(--posx-info-line, #91caff); border-radius: 10px;
+  background: var(--pos-surface); padding: 0 12px;
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.08);
 }
 .pos-scan input {
   flex: 1; border: none; background: transparent; box-shadow: none;
   font-size: 16px; padding: 13px 0; min-height: 48px;
 }
 .pos-scan input:focus { box-shadow: none; }
+.pos-scan-shortcut { flex: none; }
+
+/* Purchase receiving: choose the receiver and PO before working in the draft. */
+.pos-stock-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pos-stock-heading { justify-content: space-between; padding: 0 2px; }
+.pos-stock-heading .pos-block-title { font-size: 21px; line-height: 1.35; }
+.pos-stock-setup {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .6fr) minmax(0, 1.3fr) auto;
+  gap: 10px; align-items: end; padding: 15px;
+  background: var(--pos-surface); border: 1px solid var(--pos-line); border-radius: var(--pos-radius);
+}
+.pos-stock-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 12px; color: var(--pos-muted); }
+.pos-stock-field input, .pos-stock-field select { width: 100%; min-width: 0; }
+.pos-stock-step { color: var(--pos-accent); font-size: 12px; font-weight: 600; }
+.pos-stock-load { white-space: nowrap; }
+.pos-stock-setup-hint { background: var(--pos-accent-bg); color: var(--pos-text); }
+.pos-stock-work-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 25%); gap: 14px; align-items: start; }
+.pos-stock-panel { min-width: 0; padding: 17px; background: var(--pos-surface); border: 1px solid var(--pos-line); border-radius: var(--pos-radius); }
+.pos-stock-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.pos-stock-panel-head .pos-block-title, .pos-stock-summary .pos-block-title { font-size: 17px; margin: 3px 0 0; }
+.pos-stock-list-panel .pos-scan { margin-bottom: 12px; }
+.pos-stock-po-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 9px 0; font-size: 12px; }
+.pos-stock-po-meta strong { overflow-wrap: anywhere; }
+.pos-stock-lines { display: flex; flex-direction: column; }
+.pos-stock-line { padding: 13px 0; border-top: 1px solid var(--pos-line); }
+.pos-stock-line strong { overflow-wrap: anywhere; }
+.pos-stock-lot-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.pos-stock-lot-fields > label { min-width: 0; }
+.pos-stock-lot-fields input { width: 100%; min-width: 0; }
+.pos-stock-empty { color: var(--pos-muted); text-align: center; padding: 42px 12px; background: var(--pos-sunken); border-radius: var(--pos-radius); }
+.pos-stock-summary-row { display: flex; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--pos-line); font-size: 12px; }
+.pos-stock-summary-row span { color: var(--pos-muted); }
+.pos-stock-summary-row strong { text-align: right; overflow-wrap: anywhere; }
+.pos-stock-confirm-note { margin: 14px 0; padding: 11px; border-radius: var(--pos-radius); background: var(--pos-accent-bg); font-size: 12px; line-height: 1.5; }
+.pos-root .pos-stock-confirm { width: 100%; background: var(--pos-accent); border-color: var(--pos-accent); color: #fff; font-weight: 600; }
+.pos-root .pos-stock-confirm:hover:not(:disabled) { background: var(--pos-accent-hover); color: #fff; }
+@media (max-width: 1120px) {
+  .pos-stock-setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .pos-stock-work-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .pos-stock-setup { grid-template-columns: minmax(0, 1fr); padding: 13px; }
+  .pos-stock-panel { padding: 13px; }
+  .pos-stock-lot-fields { grid-template-columns: minmax(0, 1fr); }
+  .pos-stock-heading { align-items: flex-start; }
+}
 
 /* ปุ่มกล้อง (โหมดเทส) — ทรงกลมล้วน ๆ ให้ต่างจากกรอบสี่เหลี่ยมของช่องยิง
    ต้องเขียนคู่กับ .pos-root ให้ specificity ชนะ `.pos-root button` ด้านบน
@@ -185,7 +870,7 @@
   background: var(--pos-sunken); border-radius: 12px; padding: 14px;
 }
 .pos-total-row { display: flex; align-items: baseline; justify-content: space-between; }
-.pos-total-value { font-size: 36px; font-weight: 700; line-height: 1; letter-spacing: -0.5px; }
+.pos-total-value { font-size: 36px; font-weight: 700; line-height: 1; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
 .pos-total-break {
   display: flex; justify-content: space-between;
   font-size: 12px; color: var(--pos-muted); margin-top: 3px;
@@ -213,7 +898,7 @@
 .pos-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .pos-root .pos-quick button { padding: 13px 0; font-size: 14px; font-weight: 500; }
 .pos-quick .pos-exact {
-  background: var(--pos-money-bg); border-color: var(--pos-money-bg);
+  background: var(--pos-money-bg); border-color: var(--posx-ok-line, #b7eb8f);
   color: var(--pos-money); font-weight: 700;
 }
 .pos-quick .pos-clear { color: var(--pos-danger); }
@@ -228,15 +913,15 @@
   border-radius: 12px; border-color: transparent;
   background: var(--pos-money); color: #fff; min-height: 58px;
 }
-.pos-root .pos-pay:hover:not(:disabled) { background: #15682c; }
+.pos-root .pos-pay:hover:not(:disabled) { background: var(--posx-ok-bg, #15682c); }
 .pos-root .pos-pay:disabled {
   background: var(--pos-sunken); color: var(--pos-muted);
-  border: 1px dashed var(--pos-line-strong); opacity: 1; font-weight: 600;
+  border: 1px solid var(--pos-line-strong); opacity: 1; font-weight: 600;
 }
 
 /* ---- หลังขายจบ ---- */
 .pos-success {
-  background: var(--pos-money-bg); border: 1px solid #b7e3c5;
+  background: var(--pos-money-bg); border: 1px solid var(--posx-ok-line, #b7e3c5);
   border-radius: 14px; padding: 16px;
 }
 .pos-success-head {
@@ -252,7 +937,7 @@
 
 /* ---- แถบแจ้งเตือน ---- */
 .pos-note { border-radius: 12px; padding: 12px 14px; font-size: 14px; }
-.pos-note--ok { background: var(--pos-money-bg); color: #12602b; }
+.pos-note--ok { background: var(--pos-money-bg); color: var(--posx-ok-text, #12602b); }
 .pos-note--err { background: var(--pos-danger-bg); color: var(--pos-danger); }
 .pos-note--warn { background: var(--pos-warn-bg); color: var(--pos-warn); }
 
@@ -296,23 +981,23 @@
 .pos-root .pos-shift-btn-primary {
   background: var(--pos-accent); border-color: var(--pos-accent); color: #fff; font-weight: 500;
 }
-.pos-root .pos-shift-btn-primary:hover:not(:disabled) { background: #1a5fd0; }
+.pos-root .pos-shift-btn-primary:hover:not(:disabled) { background: var(--posx-info-bg, #1a5fd0); }
 
 /* กล่องผู้อนุมัติ: เดิมช่อง PIN โผล่มาเฉย ๆ ตอนเลือก "นำเงินออก"
    โดยไม่บอกว่าทำไมต้องมีคนที่สอง */
 .pos-approve {
-  background: var(--pos-warn-bg); border: 1px solid #f2dfa8;
+  background: var(--pos-warn-bg); border: 1px solid var(--posx-warn-line, #f2dfa8);
   border-radius: var(--pos-radius); padding: 10px 12px; margin-top: 8px;
 }
 .pos-approve-why { font-size: 12px; color: var(--pos-warn); margin-bottom: 8px; }
 .pos-approve-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 8px; }
 .pos-approve--personal {
-  background: var(--pos-accent-bg); border-color: #bfd8ff;
+  background: var(--pos-accent-bg); border-color: var(--posx-info-line, #bfd8ff);
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .pos-approve--personal .pos-approve-why { color: var(--pos-accent); margin-bottom: 0; }
 .pos-approve--petty {
-  background: var(--pos-money-bg); border-color: #b7e3c5;
+  background: var(--pos-money-bg); border-color: var(--posx-ok-line, #b7e3c5);
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
 .pos-approve--petty .pos-approve-why { color: var(--pos-money); margin-bottom: 0; }
@@ -334,6 +1019,129 @@
   gap: 8px; margin-top: 9px;
 }
 .pos-petty-history { border-top: 1px solid var(--pos-line); margin-top: 9px; padding-top: 6px; }
+
+/* Deposit work is split by bill origin so amounts cannot be mistaken for another bill. */
+.pos-deposit-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pos-deposit-heading { justify-content: space-between; padding: 0 2px; }
+.pos-deposit-heading .pos-block-title { font-size: 21px; line-height: 1.35; }
+.pos-deposit-work-grid {
+  display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 14px; align-items: start;
+}
+.pos-deposit-panel {
+  min-width: 0; background: var(--pos-surface); border: 1px solid var(--pos-line);
+  border-radius: var(--pos-radius); padding: 17px;
+}
+.pos-deposit-panel .pos-block-title { font-size: 17px; line-height: 1.35; margin-bottom: 10px; }
+.pos-deposit-intro {
+  color: var(--pos-muted); line-height: 1.5; margin-bottom: 14px;
+}
+.pos-deposit-cart-fields,
+.pos-deposit-existing-fields,
+.pos-deposit-actions,
+.pos-deposit-close-fields {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+.pos-deposit-cart-fields > *,
+.pos-deposit-existing-fields > *,
+.pos-deposit-actions > *,
+.pos-deposit-close-fields > * { min-width: 0; }
+.pos-deposit-panel input,
+.pos-deposit-panel select { width: 100%; min-width: 0; }
+.pos-deposit-cart-fields > button,
+.pos-deposit-actions > button:last-child,
+.pos-deposit-close-fields > button { grid-column: 1 / -1; }
+.pos-deposit-cart-fields > button,
+.pos-deposit-actions > button { min-height: 48px; }
+.pos-deposit-existing-fields { margin-top: 14px; }
+.pos-deposit-actions { margin-top: 10px; }
+.pos-deposit-close {
+  border-top: 1px solid var(--pos-line); margin-top: 16px; padding-top: 16px;
+}
+.pos-deposit-close-fields > label { width: 100%; }
+.pos-deposit-search > div:nth-child(2) { align-items: stretch; }
+.pos-deposit-search > div:nth-child(2) input { flex: 1 1 320px; width: auto; }
+.pos-root .pos-deposit-row {
+  border: 1px solid transparent; border-radius: var(--pos-radius); padding: 10px 12px;
+  margin-top: 4px;
+}
+.pos-root .pos-deposit-row:hover:not(:disabled) { background: var(--pos-accent-bg); }
+.pos-root .pos-deposit-row[aria-pressed="true"] {
+  background: var(--pos-accent-bg); border-color: var(--pos-accent);
+}
+@media (max-width: 980px) {
+  .pos-deposit-work-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .pos-deposit-panel { padding: 13px; }
+  .pos-deposit-cart-fields,
+  .pos-deposit-existing-fields,
+  .pos-deposit-actions,
+  .pos-deposit-close-fields { grid-template-columns: minmax(0, 1fr); }
+  .pos-deposit-search > div:nth-child(2) input { flex-basis: 100%; }
+  .pos-deposit-row { flex-wrap: wrap; }
+  .pos-deposit-row > .pos-num { width: 100%; text-align: right; }
+}
+
+/* Keep the shift actions intact while giving each task a clear, scan-friendly place. */
+.pos-shift-page {
+  display: flex; flex-direction: column; gap: 14px; min-width: 0;
+}
+.pos-shift-title {
+  justify-content: space-between; padding: 0 2px;
+}
+.pos-shift-title .pos-block-title {
+  font-size: 21px; line-height: 1.3;
+}
+.pos-shift-summary {
+  gap: 0; overflow: hidden; background: var(--pos-surface);
+  border: 1px solid var(--pos-line); border-radius: var(--pos-radius);
+}
+.pos-shift-summary .pos-stat {
+  min-width: 0; padding: 15px 17px; background: transparent;
+  border-radius: 0; border-right: 1px solid var(--pos-line);
+}
+.pos-shift-summary .pos-stat:last-child { border-right: 0; }
+.pos-shift-work-grid,
+.pos-shift-ops-grid {
+  display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(290px, .9fr);
+  gap: 14px; align-items: start;
+}
+.pos-shift-side { min-width: 0; }
+.pos-shift-side { display: flex; flex-direction: column; gap: 14px; }
+.pos-shift-panel {
+  min-width: 0; padding: 17px; background: var(--pos-surface);
+  border: 1px solid var(--pos-line); border-radius: var(--pos-radius);
+}
+.pos-block.pos-shift-panel { border: 1px solid var(--pos-line); padding-top: 17px; }
+.pos-shift-panel .pos-block-title { font-size: 17px; line-height: 1.35; }
+.pos-shift-close > div:not(.pos-block-title) { width: 100%; }
+.pos-shift-close label { flex: 1 1 180px; min-width: 0; }
+.pos-shift-close .pos-num { width: 100% !important; }
+.pos-shift-close .pos-shift-btn-primary { margin-left: auto; }
+.pos-shift-side > .pos-petty-wallet {
+  margin-top: 0; background: var(--pos-surface);
+}
+.pos-shift-side .pos-petty-wallet-head b { font-size: 17px; }
+.pos-shift-side .pos-petty-fund-grid { grid-template-columns: minmax(0, 1fr); }
+.pos-shift-side .pos-petty-fund-grid > * { width: 100%; min-width: 0; }
+.pos-shift-ops-grid .pos-block { margin: 0; }
+.pos-shift-report,
+.pos-shift-history { width: 100%; }
+@media (max-width: 1100px) {
+  .pos-shift-work-grid,
+  .pos-shift-ops-grid { grid-template-columns: minmax(0, 1fr); }
+  .pos-shift-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .pos-shift-summary { grid-template-columns: minmax(0, 1fr); }
+  .pos-shift-summary .pos-stat {
+    border-right: 0; border-bottom: 1px solid var(--pos-line);
+  }
+  .pos-shift-summary .pos-stat:last-child { border-bottom: 0; }
+  .pos-shift-panel { padding: 13px; }
+  .pos-block.pos-shift-panel { padding-top: 13px; }
+}
 
 .pos-move-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
@@ -362,9 +1170,1495 @@
 /* ---- จอแคบ: เรียงบนล่างแทนสองคอลัมน์ ---- */
 @media (max-width: 860px) {
   .pos-main-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .pos-sale-checkout {
+    order: -1;
+    min-height: auto;
+    display: flex !important;
+    overflow: visible;
+  }
+  .pos-sale-checkout-scroll { overflow: visible; padding-right: 0; scrollbar-gutter: auto; }
+  .pos-sale-checkout-footer { position: static; }
+  .pos-sale-basket { min-height: 520px; }
   .pos-approve-row { grid-template-columns: minmax(0, 1fr); }
   .pos-expense-grid { grid-template-columns: minmax(0, 1fr); }
   .pos-petty-fund-grid { grid-template-columns: minmax(0, 1fr); }
   .pos-total-value { font-size: 30px; }
   .pos-success-value { font-size: 38px; }
+}
+
+@media (max-width: 600px) {
+  .pos-sale-basket-head { align-items: flex-start; flex-direction: column; padding: 8px 0; }
+  .pos-sale-basket-actions { width: 100%; justify-content: stretch; }
+  .pos-sale-basket-actions > button { flex: 1; }
+  .pos-sale-line-header { display: none; }
+  .pos-sale-basket .pos-line-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .pos-sale-basket .pos-line-item > :first-child { grid-column: 1 / -1; }
+  .pos-line-unit-price { display: none; }
+  .pos-sale-method-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pos-root .pos-sale-customer-discount-toggle { grid-template-columns: 28px minmax(0, 1fr) auto; }
+  .pos-sale-discount-chip { display: none; }
+  .pos-root .pos-sale-method { min-height: 42px; }
+  .pos-sale-checkout .pos-quick { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pos-root .pos-sale-checkout .pos-quick button { min-height: 40px; }
+  .pos-sale-empty { min-height: 280px; }
+}
+
+@media (max-width: 767px) {
+  .pos-page .pos-guide-rail { display: none !important; }
+  .pos-page + .pos-guide-floating { display: flex !important; }
+}
+
+/* ---- แท็บคืนสินค้า: รายการบิล + ประวัติบิล -----------------------
+   เดิมบล็อกนี้เป็น inline style ล้วนและใช้สีดิบ (#fafafa/#eee/#8a6100)
+   ที่ไม่ผูกกับระบบสีของจอนี้เลย ผลคือทุกอย่างน้ำหนักเท่ากันหมด —
+   ยอดเงิน สถานะ และปุ่มแข่งความสำคัญกันจนตากวาดหาไม่เจอ
+
+   สิ่งที่โครงนี้บังคับ:
+   • สถานะอ่านได้ก่อนตัวหนังสือ — แถบสีข้างซ้าย + ป้ายกลม
+   • เลขเงินชิดขวาแนวเดียว tabular-nums เทียบข้ามบิลได้โดยไม่ต้องนับหลัก
+   • ปุ่มมีลำดับชั้น: หลัก(ทึบ) / รอง(โปร่ง) / อันตราย(แดง)
+   • ส่วนที่กางออก (ฟอร์มคืน, ประวัติ) แยกพื้นผิวด้วยเส้นประ + พื้นจม
+   ------------------------------------------------------------------- */
+.pos-ret {
+  /* เขียวของแท็บนี้มีอยู่เดิมแล้ว (กล่อง "ขั้นที่ 1") — ยกมาเป็นตัวแปรให้ทั้งบล็อกใช้ร่วม
+     แทนที่จะเขียนสีดิบซ้ำหลายที่แบบเดิม */
+  --ret-accent: var(--posx-ok-text, #1f6f5c);
+  --ret-accent-ink: var(--posx-ok-text, #0f4437);
+  --ret-accent-bg: var(--posx-ok-bg, #e2efe9);
+  --ret-accent-line: var(--posx-ok-line, #bcdccd);
+  --ret-faint: var(--posx-muted, #9aa1ab);
+  --ret-void: var(--posx-muted, #6f7364);
+  --ret-void-bg: var(--posx-soft, #ececeb);
+  /* ตัวเลขเรียงหลักเท่ากันโดยไม่โหลดเว็บฟอนต์ (จอนี้อยู่หน้าเคาน์เตอร์ เน็ตร้านหลุดได้)
+     ต่อท้ายด้วยฟอนต์ไทย เพราะสตริงพวกนี้มี ฿ และคำไทยปนอยู่ ถ้าไม่ใส่ เบราว์เซอร์จะตก
+     ไปที่ serif ปริยาย แล้วครึ่งบรรทัดกลายเป็นคนละแบบอักษรกับทั้งจอ */
+  --ret-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas,
+    "Noto Sans Thai", "Sarabun", "Leelawadee UI", system-ui, monospace;
+}
+
+/* คืนสินค้า: ค้นบิลเป็นงานหลัก ส่วนงานค้างและการอนุมัติอยู่ในแถบข้าง */
+.pos-returns-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 310px);
+  grid-template-areas: "heading heading" "receipts rail";
+  align-content: start;
+  align-items: start;
+  gap: 16px;
+  padding: 20px;
+}
+.pos-returns-header {
+  grid-area: heading;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--pos-line);
+}
+.pos-returns-header-title { display: flex; align-items: center; gap: 6px; }
+.pos-returns-header h2 { margin: 0; font-size: 23px; line-height: 1.3; }
+.pos-returns-header p { margin: 3px 0 0; color: var(--pos-muted); font-size: 12.5px; }
+.pos-returns-header-status { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; color: var(--pos-muted); font-size: 12.5px; }
+.pos-returns-rail { grid-area: rail; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pos-returns-pending > div,
+.pos-returns-rail-card { border: 1px solid var(--pos-line); border-radius: 10px; padding: 13px; background: var(--pos-surface); }
+.pos-returns-rail-card + .pos-returns-rail-card { margin-top: 12px; }
+.pos-returns-rail-card h3 { margin: 0; font-size: 14px; line-height: 1.4; }
+.pos-returns-rail-card p { margin: 5px 0 11px; color: var(--pos-muted); font-size: 12px; line-height: 1.5; }
+.pos-returns-rail-card > .pos-btn-ghost { width: 100%; white-space: normal; text-align: center; }
+.pos-returns-approver-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0; background: transparent; border: 0; color: var(--pos-text); font-size: 14px; font-weight: 700; text-align: left; }
+.pos-returns-approved { display: block; margin-top: 5px; color: var(--pos-money); font-size: 12px; }
+.pos-returns-approver-form { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 10px; }
+.pos-returns-approver-form select,
+.pos-returns-approver-form input { width: 100%; min-width: 0 !important; }
+.pos-returns-rail-card select,
+.pos-returns-rail-card input { max-width: 100%; }
+.pos-returns-blind-form select,
+.pos-returns-blind-form input { flex: 1 1 130px; min-width: 0 !important; }
+.pos-returns-pending .pos-ret-pending-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+.pos-returns-pending .pos-ret-pending-row input { width: 100%; }
+.pos-returns-pending .pos-ret-pending-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pos-returns-pending .pos-ret-pending-actions .pos-ret-btn { white-space: normal; }
+.pos-returns-main { grid-area: receipts; min-width: 0; }
+.pos-returns-search-heading { margin-bottom: 13px; }
+.pos-returns-search-heading h3 { margin: 0; font-size: 17px; }
+.pos-returns-search-heading p { margin: 4px 0 0; color: var(--pos-muted); font-size: 12px; line-height: 1.5; }
+.pos-returns-main .pos-ret-hint { margin-bottom: 12px; }
+
+@media (max-width: 1100px) {
+  .pos-returns-workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "heading" "receipts" "rail"; }
+  .pos-returns-rail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pos-returns-pending { grid-column: 1 / -1; }
+  .pos-returns-side-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .pos-returns-rail-card + .pos-returns-rail-card { margin-top: 0; }
+}
+@media (max-width: 650px) {
+  .pos-returns-header { align-items: flex-start; flex-direction: column; }
+  .pos-returns-header-status { justify-content: flex-start; }
+  .pos-returns-rail { display: flex; }
+  .pos-returns-side-actions { display: flex; flex-direction: column; }
+  .pos-returns-workspace { padding: 12px; gap: 12px; }
+}
+
+/* ---- หัวแท็บ: กล่องบอกขั้นตอน + ช่องค้น ---- */
+.pos-ret-hint {
+  display: flex; gap: 10px; align-items: flex-start;
+  background: var(--ret-accent-bg); border: 1px solid var(--ret-accent-line);
+  color: var(--ret-accent-ink);
+  border-radius: var(--pos-radius); padding: 10px 12px; margin-bottom: 14px;
+}
+.pos-ret-hint-icon { font-size: 15px; line-height: 1.4; flex: none; }
+.pos-ret-hint-title { font-size: 13px; font-weight: 700; margin-bottom: 2px; }
+.pos-ret-hint-body { font-size: 12.5px; line-height: 1.5; opacity: 0.92; }
+
+.pos-ret-search {
+  display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 8px;
+}
+.pos-ret-search-field {
+  flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+}
+.pos-ret-search-field label {
+  font-size: 11.5px; font-weight: 700; color: var(--ret-accent-ink);
+}
+.pos-root .pos-ret-search-field input {
+  font-size: 13px; padding: 9px 12px; min-height: 40px; width: 100%; max-width: 100%;
+}
+.pos-root .pos-ret-toggle {
+  font-size: 12.5px; font-weight: 600; padding: 9px 13px; min-height: 40px;
+  border-radius: 8px; background: var(--pos-sunken); white-space: nowrap;
+}
+.pos-root .pos-ret-toggle:hover:not(:disabled) {
+  border-color: var(--ret-accent); color: var(--ret-accent-ink);
+}
+.pos-ret-help {
+  font-size: 12px; color: var(--ret-faint); line-height: 1.6; margin-bottom: 14px;
+}
+.pos-ret-empty { margin-top: 16px; font-size: 12.5px; color: var(--ret-faint); }
+
+/* ---- การ์ดบิล ---- */
+.pos-ret-list { display: flex; flex-direction: column; gap: 10px; }
+
+.pos-ret-card {
+  border: 1px solid var(--pos-line); border-left: 4px solid var(--pos-money);
+  border-radius: var(--pos-radius); background: var(--pos-surface);
+  text-align: left;
+}
+.pos-ret-card--returned { border-left-color: var(--pos-danger); }
+.pos-ret-card--void { border-left-color: var(--ret-void); }
+
+.pos-ret-head {
+  display: flex; justify-content: space-between; gap: 14px; padding: 13px 14px 10px;
+}
+.pos-ret-id { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pos-ret-docno {
+  font-family: var(--ret-mono); font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em;
+}
+.pos-ret-pill {
+  font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+  line-height: 1.6; white-space: nowrap;
+}
+.pos-ret-pill--ok { background: var(--pos-money-bg); color: var(--pos-money); }
+.pos-ret-pill--returned { background: var(--pos-danger-bg); color: var(--pos-danger); }
+.pos-ret-pill--void { background: var(--ret-void-bg); color: var(--ret-void); }
+
+/* บรรทัดสรุปในการ์ดตัดท้ายด้วย ellipsis — การ์ดมีไว้ให้ "หาบิลเจอ" ไม่ใช่อ่านทั้งใบ */
+.pos-ret-meta,
+.pos-ret-store {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pos-ret-meta { font-size: 12.5px; color: var(--pos-muted); margin-top: 5px; }
+.pos-ret-store { font-size: 12px; color: var(--ret-faint); margin-top: 3px; }
+.pos-ret-store--offsite { color: var(--pos-warn); }
+
+.pos-ret-money { text-align: right; flex: none; }
+.pos-ret-money-label {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--ret-faint);
+}
+.pos-ret-money-total {
+  font-family: var(--ret-mono); font-variant-numeric: tabular-nums;
+  font-size: 17px; font-weight: 600; margin-top: 1px;
+}
+.pos-ret-money-net {
+  font-family: var(--ret-mono); font-variant-numeric: tabular-nums;
+  font-size: 12.5px; font-weight: 600; color: var(--pos-money); margin-top: 3px;
+}
+
+/* แถบสรุปการคืน: สีส้มเพราะเป็นตัวเลขที่ "ต้องดู" ไม่ใช่ยอดขายปกติ */
+.pos-ret-summary {
+  margin: 0 14px 10px; padding: 8px 11px;
+  background: var(--pos-warn-bg); border: 1px solid var(--posx-warn-line, #f2dfa8);
+  border-radius: 8px; color: var(--pos-warn);
+  font-family: var(--ret-mono); font-variant-numeric: tabular-nums; font-size: 12px;
+  display: flex; flex-wrap: wrap; gap: 5px 10px;
+}
+.pos-ret-summary b { font-weight: 700; }
+.pos-ret-summary .pos-ret-summary-ok { color: var(--pos-money); }
+.pos-ret-summary-sep { color: var(--posx-warn-text, #dcc68d); }
+
+.pos-ret-refunds {
+  margin: 0 14px 10px; padding: 8px 11px;
+  background: var(--pos-sunken); border: 1px dashed var(--pos-line-strong);
+  border-radius: 8px; display: flex; flex-direction: column; gap: 8px;
+}
+.pos-ret-refund-row {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: 12px;
+}
+.pos-ret-refund-method {
+  font-family: var(--ret-mono); font-variant-numeric: tabular-nums; font-weight: 600;
+}
+.pos-ret-refund-status { font-size: 11.5px; font-weight: 600; color: var(--pos-warn); }
+.pos-ret-refund-status--ok { color: var(--pos-money); }
+.pos-ret-refund-note { color: var(--ret-faint); }
+.pos-ret-refund-settle {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1 1 240px;
+}
+.pos-root .pos-ret-refund-settle input {
+  flex: 1 1 160px; min-width: 0; font-size: 12px; padding: 7px 10px; min-height: 34px;
+}
+
+/* ---- ปุ่ม: สามน้ำหนัก ----
+   ปุ่มทั้งแถวเคยหน้าตาเหมือนกันหมด "ดู/พิมพ์" กับ "ยกเลิกบิล" จึงดึงสายตาเท่ากัน */
+.pos-ret-actions {
+  display: flex; gap: 6px; flex-wrap: wrap; padding: 0 14px 13px;
+}
+.pos-root .pos-ret-btn {
+  font-size: 12.5px; font-weight: 600; padding: 8px 13px; min-height: 38px;
+  border-radius: 7px; border: 1px solid var(--pos-line-strong);
+  background: var(--pos-surface); color: var(--pos-text);
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+}
+.pos-root .pos-ret-btn:hover:not(:disabled) {
+  background: var(--pos-surface);
+  border-color: var(--ret-accent, var(--pos-accent));
+  color: var(--ret-accent-ink, var(--pos-accent));
+}
+.pos-root .pos-ret-btn--primary {
+  background: var(--ret-accent, var(--pos-accent));
+  border-color: var(--ret-accent, var(--pos-accent));
+  color: #fff;
+}
+.pos-root .pos-ret-btn--primary:hover:not(:disabled) {
+  background: var(--ret-accent, var(--pos-accent));
+  border-color: var(--ret-accent, var(--pos-accent));
+  color: #fff;
+}
+/* ปุ่มที่กางส่วนขยายอยู่ ต้องบอกตัวเองว่า "ของที่เปิดอยู่คือของฉัน" */
+.pos-root .pos-ret-btn--open {
+  background: var(--ret-accent-bg, var(--pos-accent-bg));
+  border-color: var(--ret-accent, var(--pos-accent));
+  color: var(--ret-accent-ink, var(--pos-accent));
+}
+.pos-root .pos-ret-btn--open:hover:not(:disabled) {
+  background: var(--ret-accent-bg, var(--pos-accent-bg));
+}
+.pos-root .pos-ret-btn--warn { color: var(--pos-warn); }
+.pos-root .pos-ret-btn--danger { color: var(--pos-danger); border-color: var(--posx-danger-line, #e8bdb8); }
+.pos-root .pos-ret-btn--danger:hover:not(:disabled) {
+  background: var(--pos-danger-bg); border-color: var(--pos-danger); color: var(--pos-danger);
+}
+/* คืนทั้งบิล = ปุ่มเดียวในฟอร์มที่จบงาน จึงเป็นตัวทึบ ที่เหลือเป็นขอบเปล่า */
+.pos-root .pos-ret-btn--solid {
+  background: var(--pos-text); border-color: var(--pos-text); color: var(--pos-surface);
+}
+.pos-root .pos-ret-btn--solid:hover:not(:disabled) {
+  background: var(--posx-inkbg, #33363c); border-color: var(--posx-line, #33363c); color: var(--pos-surface);
+}
+.pos-root .pos-ret-btn--sm { font-size: 11.5px; padding: 6px 10px; min-height: 34px; }
+.pos-ret-note { font-size: 12px; color: var(--ret-faint); align-self: center; padding: 8px 2px; }
+
+/* ---- ส่วนที่กางออก (ฟอร์มคืน / ประวัติบิล) ----
+   เส้นประ + พื้นจม บอกว่า "นี่คือของที่กางออกมาจากการ์ดใบนี้"
+   ไม่ใช่เนื้อหาถัดไปที่ไหลต่อกันเป็นพรืด */
+.pos-ret-expand {
+  margin: 0 14px 14px; padding: 13px 14px; border-radius: 9px;
+  background: var(--pos-sunken); border: 1px dashed var(--pos-line-strong);
+}
+
+.pos-ret-reason {
+  display: grid; grid-template-columns: minmax(140px, 190px) minmax(0, 1fr);
+  gap: 8px; margin-bottom: 10px;
+}
+.pos-root .pos-ret-reason select,
+.pos-root .pos-ret-reason input {
+  font-size: 12.5px; padding: 8px 10px; min-height: 38px; border-radius: 7px;
+}
+
+.pos-ret-method {
+  border: 1px solid var(--posx-info-line, #b5d4f4); background: var(--pos-accent-bg);
+  border-radius: 8px; padding: 8px 10px; margin-bottom: 10px;
+}
+.pos-ret-method-label {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  font-size: 12px; font-weight: 600;
+}
+.pos-root .pos-ret-method select {
+  min-width: 220px; font-size: 12px; padding: 7px 10px; min-height: 36px; border-radius: 7px;
+}
+.pos-ret-method-hint { font-size: 11px; color: var(--pos-muted); margin-top: 4px; line-height: 1.5; }
+.pos-ret-method-single { color: var(--pos-money); }
+
+.pos-ret-line {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 9px 0; border-top: 1px solid var(--pos-line);
+}
+.pos-ret-line-info { min-width: 0; }
+.pos-ret-line-name { font-size: 12.5px; font-weight: 600; }
+.pos-ret-line-sub { font-size: 11.5px; color: var(--ret-faint); margin-top: 2px; }
+.pos-ret-step { display: flex; align-items: center; gap: 8px; flex: none; }
+/* 34px ไม่ใช่ 28px ตาม mockup — ปุ่มนี้ตัดสินว่าคืนเงินกี่ชิ้น และจอนี้กดด้วยนิ้วโป้ง */
+.pos-root .pos-ret-step button {
+  width: 34px; min-width: 34px; height: 34px; min-height: 34px;
+  padding: 0; font-size: 16px; line-height: 1; border-radius: 7px;
+}
+.pos-ret-step-value {
+  font-variant-numeric: tabular-nums; min-width: 20px; text-align: center;
+  font-weight: 600; font-size: 13px;
+}
+.pos-ret-form-note {
+  font-size: 11.5px; color: var(--pos-warn); line-height: 1.55; margin: 10px 0;
+}
+.pos-ret-form-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---- ประวัติบิล: ไทม์ไลน์ ----
+   เรียงตามเวลาจริง จุดสีบอกชนิดเหตุการณ์ (ขาย/คืน/ยกเลิก) และเส้นแนวตั้ง
+   บอกว่าทุกอย่างเป็นสายเดียวกันของบิลใบนี้ */
+.pos-ret-hist-head {
+  display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--pos-line);
+}
+.pos-ret-hist-title { font-size: 13.5px; font-weight: 700; overflow-wrap: anywhere; }
+.pos-ret-hist-sub { font-size: 11.5px; color: var(--ret-faint); margin-top: 2px; }
+.pos-ret-hist-money { text-align: right; font-size: 12.5px; }
+.pos-ret-hist-money b { font-variant-numeric: tabular-nums; }
+.pos-ret-hist-money-net { color: var(--pos-money); font-weight: 600; margin-top: 2px; }
+.pos-ret-hist-money-net--pending { color: var(--pos-warn); }
+
+.pos-ret-timeline { list-style: none; margin: 0; padding: 0; }
+.pos-ret-event { display: flex; gap: 12px; position: relative; padding-bottom: 16px; }
+.pos-ret-event:last-child { padding-bottom: 0; }
+.pos-ret-event::before {
+  content: ""; position: absolute; left: 5px; top: 16px; bottom: -2px;
+  width: 1.5px; background: var(--pos-line-strong);
+}
+.pos-ret-event:last-child::before { display: none; }
+.pos-ret-dot {
+  width: 11px; height: 11px; border-radius: 999px; margin-top: 4px; flex: none;
+  border: 2px solid var(--pos-sunken);
+  background: var(--pos-money); box-shadow: 0 0 0 1.5px var(--pos-money);
+}
+.pos-ret-event--return .pos-ret-dot {
+  background: var(--pos-warn); box-shadow: 0 0 0 1.5px var(--pos-warn);
+}
+.pos-ret-event--void .pos-ret-dot {
+  background: var(--pos-danger); box-shadow: 0 0 0 1.5px var(--pos-danger);
+}
+.pos-ret-event-body { flex: 1; min-width: 0; }
+.pos-ret-event-row {
+  display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12.5px;
+}
+.pos-ret-event-row strong { font-weight: 700; color: var(--pos-money); }
+.pos-ret-event--return .pos-ret-event-row strong { color: var(--pos-warn); }
+.pos-ret-event--void .pos-ret-event-row strong { color: var(--pos-danger); }
+.pos-ret-event-time {
+  font-family: var(--ret-mono); font-variant-numeric: tabular-nums;
+  font-size: 11.5px; color: var(--ret-faint);
+}
+.pos-ret-event-detail {
+  font-size: 11.5px; color: var(--pos-muted); margin-top: 3px; overflow-wrap: anywhere;
+}
+.pos-ret-event-detail--warn { color: var(--pos-warn); }
+.pos-ret-event-items {
+  margin-top: 7px; padding: 7px 9px; border-radius: 7px;
+  background: var(--pos-surface); border: 1px solid var(--pos-line);
+}
+.pos-ret-event-item {
+  display: flex; justify-content: space-between; gap: 8px;
+  font-size: 11.5px; font-variant-numeric: tabular-nums;
+}
+.pos-ret-event-item span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.pos-ret-event-item span:last-child { flex: none; }
+.pos-ret-event-refund {
+  display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  font-size: 11.5px; font-weight: 600; margin-top: 8px; color: var(--pos-warn);
+}
+.pos-ret-event-refund--ok { color: var(--pos-money); }
+.pos-ret-event-refund span { min-width: 0; overflow-wrap: anywhere; }
+.pos-ret-event-refund-by { font-weight: 400; color: var(--ret-faint); }
+.pos-ret-event-remaining { font-size: 11.5px; color: var(--ret-faint); margin-top: 4px; }
+.pos-ret-hist-none { font-size: 12px; color: var(--ret-faint); padding: 2px 0 8px; }
+
+/* ---- กล่องยกเลิกบิล ---- */
+.pos-ret-void {
+  margin: 0 14px 14px; padding: 11px 12px; border-radius: 9px;
+  background: var(--pos-danger-bg); border: 1px solid var(--posx-danger-line, #f2d0d4);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.pos-ret-void-why { font-size: 12px; color: var(--pos-danger); line-height: 1.55; }
+.pos-ret-void-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.pos-root .pos-ret-void input,
+.pos-root .pos-ret-void select {
+  font-size: 12.5px; padding: 8px 10px; min-height: 38px; border-radius: 7px;
+}
+
+@media (max-width: 480px) {
+  .pos-ret-head { flex-direction: column; }
+  .pos-ret-money { text-align: left; }
+  .pos-ret-reason { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- ใบเสร็จบนจอ (components/pos/ReceiptPaper.tsx) ----
+   กระดาษต้องหน้าตาเหมือนกระดาษเสมอ: พื้นขาว ตัวหนังสือดำ ฟอนต์ความกว้างคงที่ ไม่ว่า
+   จอจะอยู่ธีมไหน — เพราะสิ่งที่คนเห็นบนจอคือคำสัญญาว่ากระดาษจะออกมาแบบนี้ ถ้าจอเป็น
+   ธีมมืดแล้วใบเสร็จมืดตาม จะเทียบกับของจริงไม่ได้เลย
+   กฎ `@media print` ที่เล็ง `#pos-receipt` อยู่ใน globals.css (CSS module ประกาศ
+   `body *` ไม่ได้) — ที่นี่คุมแค่หน้าตาบนจอ */
+.pos-receipt-paper {
+  background: var(--posx-surface, #fff); color: var(--posx-ink, #111);
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.6;
+  width: 100%; max-width: 320px; margin: 0 auto;
+  padding: 14px 16px; border-radius: 6px;
+  border: 1px solid var(--posx-line, #e3e3e3);
+  /* ใบยาว ๆ ต้องเลื่อนดูได้ในกล่อง ไม่ใช่ดันกล่องจนปุ่มพิมพ์หลุดจอ */
+  max-height: 46vh; overflow-y: auto;
+}
+.pos-receipt-head, .pos-receipt-foot { text-align: center; }
+.pos-receipt-head b { display: block; font-size: 13.5px; }
+.pos-receipt-logo {
+  display: block; width: 96px; height: 72px; max-width: 100%;
+  object-fit: contain; margin: 0 auto 12px;
+}
+.pos-receipt-muted { color: var(--posx-ink, #333); font-size: 11px; line-height: 1.35; word-break: break-word; }
+.pos-receipt-foot { margin-top: 10px; }
+.pos-receipt-foot .pos-receipt-row { text-align: left; }
+.pos-receipt-rule { border-top: 1px dashed var(--posx-line, #bbb); margin: 8px 0; }
+.pos-receipt-row {
+  display: flex; justify-content: space-between; gap: 12px;
+  align-items: baseline;
+}
+.pos-receipt-row > span:first-child { flex: 1; word-break: break-word; }
+.pos-receipt-row > span:last-child { white-space: nowrap; }
+
+@media print {
+  /* ตอนพิมพ์ผ่าน print dialog กล่องต้องคลายเพดานความสูงและกรอบทิ้ง ไม่งั้นได้กระดาษ
+     ที่ตัดครึ่งใบเท่าที่เลื่อนดูอยู่พอดี */
+  .pos-receipt-paper {
+    max-height: none !important; overflow: visible !important;
+    border: 0 !important; border-radius: 0 !important;
+    max-width: none !important; padding: 0 !important;
+  }
+}
+.pos-receipt-note { color: var(--posx-ink2, #555); font-size: 11px; line-height: 1.5; margin: 4px 0; }
+
+/* ---- แท็บโต๊ะ/เวลาเล่น (components/pos/BoardGamePanel.tsx) ---------------
+   บล็อกนี้เคยเป็น inline style ล้วนทั้งแท็บ ซึ่งพังสองอย่างที่วัดได้บนจอโทรศัพท์:
+
+   • **ปุ่มหลุดออกนอกจอแล้วกดไม่ถึง** — แถว "เกมที่ยืม" เป็น
+     `justify-content: space-between` ที่ไม่มี `flex-wrap` ส่วนคอลัมน์ข้อความไม่มี
+     `min-width: 0` และ `.pos-ret-btn` เป็น `white-space: nowrap` · วัดที่ 320px:
+     แถวกว้าง 240 จบที่ x=280 แต่กลุ่มปุ่มกว้าง 181 ไปจบที่ **x=327** = พ้นจอ 7px
+     โดยที่หน้าไม่มี scroller แนวนอนให้เลื่อนไปหา (`scrollWidth === 320`)
+     · ที่ 375px แถวเดียวกันได้ 106 + 8 + 181 = **295 เท่าความกว้างพอดีเป๊ะ** ชื่อเกม
+     ที่ยาวกว่านี้อีกนิดเดียวก็ล้นเหมือนกัน
+     ปุ่มที่หลุดคือ "คืนแบบมีปัญหา" ซึ่งเป็นทางเดียวที่ร้านบันทึกว่ากล่องหาย/พัง
+   • **ผังโต๊ะกลายเป็นรายการแนวตั้ง** — ราง `minmax(min(168px,100%),1fr)` ทำให้
+     `auto-fill` ได้ **คอลัมน์เดียวทั้งที่ 320 และ 375** (พื้นที่จริง 270/295px)
+     ผังที่แสดงโต๊ะละแถวไม่ใช่ผัง มันคือลิสต์ — ซึ่งเป็นสิ่งเดียวที่จอนี้มีไว้แทน
+
+   กฎของบล็อกนี้: ทุกแถวต้องยุบตัวเองได้ก่อนจะล้น · ปุ่มที่กินเต็มแถวต้องตัดบรรทัดได้
+   ไม่ใช่ยืดออกนอกกรอบ · และตัวเลขเงินต้องมาจากค่าที่ server แช่ไว้จริงเท่านั้น
+   ------------------------------------------------------------------------- */
+
+.pos-bg-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  background: var(--pos-bg);
+}
+
+.pos-bg-floor-head,
+.pos-bg-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pos-bg-floor-refresh {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pos-bg-floor-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 2px;
+}
+
+.pos-bg-stat-pill {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--pos-sunken);
+  color: var(--pos-muted);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pos-bg-stat-pill--on {
+  border-color: var(--posx-info-line, #b9d6ff);
+  background: var(--pos-accent-bg);
+  color: var(--pos-accent);
+  font-weight: 650;
+}
+.pos-bg-stat-pill--playing { color: var(--posx-info-text, #1f69c8); background: var(--posx-info-bg, #eef6ff); }
+.pos-bg-stat-pill--warn { color: var(--pos-warn); background: var(--pos-warn-bg); }
+.pos-bg-stat-pill--danger { color: var(--pos-danger); background: var(--pos-danger-bg); }
+
+.pos-bg-attention {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--posx-warn-line, #e6c46d);
+  border-radius: 10px;
+  background: var(--pos-warn-bg);
+}
+.pos-bg-attention--critical {
+  border-color: var(--posx-danger-line, #df8b82);
+  background: var(--posx-danger-bg, #fff7f6);
+}
+.pos-bg-attention-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.pos-bg-attention-icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--pos-danger);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+}
+.pos-bg-attention-head > div > strong,
+.pos-bg-attention-head > div > span {
+  display: block;
+}
+.pos-bg-attention-head > div > span {
+  color: var(--pos-muted);
+  font-size: 12px;
+}
+.pos-root .pos-bg-attention-filter {
+  border-color: var(--posx-danger-line, #f2a7a0);
+  background: var(--posx-surface, #fff);
+  color: var(--pos-danger);
+}
+.pos-bg-area { order: 0; margin-top: 14px; }
+.pos-bg-area-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 7px;
+}
+.pos-bg-area-head > span { color: var(--pos-muted); font-size: 12px; }
+.pos-bg-zone-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--pos-text);
+  font-size: 13px;
+}
+.pos-bg-zone-title strong { font-weight: 700; }
+.pos-bg-zone-title span {
+  color: var(--pos-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.pos-bg-floor-empty {
+  order: 0;
+  margin-top: 18px;
+  padding: 28px 16px;
+  border: 1px dashed var(--pos-line-strong);
+  border-radius: 10px;
+  color: var(--pos-muted);
+  text-align: center;
+}
+.pos-bg-floor-loading {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 32px 18px;
+  border: 1px dashed var(--pos-line-strong);
+  border-radius: 12px;
+  color: var(--pos-muted);
+  text-align: center;
+}
+.pos-bg-floor-loading strong { color: var(--pos-text); }
+.pos-bg-floor-loading--error { border-color: var(--posx-danger-line, #df8b82); background: var(--pos-danger-bg); }
+.pos-bg-floor-loading--error strong { color: var(--pos-danger); }
+.pos-bg-loading-spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--pos-line-strong);
+  border-top-color: var(--pos-accent);
+  border-radius: 999px;
+  animation: pos-bg-spin 0.8s linear infinite;
+}
+@keyframes pos-bg-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .pos-bg-loading-spinner { animation: none; border-top-color: var(--pos-line-strong); }
+}
+.pos-bg-open-card { padding: 2px; }
+
+/* ผังโต๊ะใช้สัดส่วนเดียวกับหน้าขาย: ผัง 64% / รายละเอียด 36% */
+.pos-bg-master-detail {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(420px, 64fr) minmax(380px, 36fr);
+  gap: 12px;
+}
+.pos-bg-master-pane,
+.pos-bg-detail-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--pos-line);
+  border-radius: 12px;
+  background: var(--pos-surface);
+  box-shadow: var(--pos-shadow-card);
+}
+.pos-bg-master-pane { display: flex; flex-direction: column; gap: 0; }
+
+.pos-bg-detail-empty {
+  min-height: 260px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 24px 12px;
+  text-align: center;
+}
+.pos-bg-detail-empty-icon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--pos-accent-bg);
+  color: var(--pos-accent);
+  font-size: 22px;
+}
+
+.pos-bg-session-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  align-items: start;
+}
+.pos-bg-session-head,
+.pos-bg-session-summary,
+.pos-bg-session-parties,
+.pos-bg-section--checkout { grid-column: 1 / -1; }
+.pos-bg-session-head { order: -5; }
+.pos-bg-section--checkout { order: -4; }
+.pos-bg-detail-tabs { order: -3; }
+.pos-bg-session-summary { order: -2; }
+.pos-bg-session-parties { order: -1; margin: 8px 0 0; }
+
+.pos-bg-session-hero {
+  padding: 14px;
+  border: 1px solid var(--posx-info-line, #d8e8ff);
+  border-radius: 12px;
+  background: var(--posx-info-bg, #f4f8ff);
+}
+.pos-bg-session-hero-top,
+.pos-bg-session-heading,
+.pos-bg-session-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pos-bg-session-hero-top { justify-content: space-between; align-items: flex-start; }
+.pos-bg-session-heading { min-width: 0; flex-wrap: wrap; }
+.pos-bg-session-badges { justify-content: flex-end; flex-wrap: wrap; }
+.pos-bg-session-title { margin-bottom: 0; font-size: 22px; line-height: 1.2; }
+.pos-bg-zone-badge,
+.pos-bg-session-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.pos-bg-zone-badge { background: var(--posx-info-bg, #e9eef6); color: var(--pos-muted); }
+.pos-bg-session-status--playing { background: var(--posx-info-bg, #e5f1ff); color: var(--pos-accent); }
+.pos-bg-session-status--overdue { background: var(--posx-danger-bg, #ffe7e5); color: var(--pos-danger); }
+.pos-bg-session-status--ending_soon { background: var(--pos-warn-bg); color: var(--pos-warn); }
+.pos-bg-session-meta { margin-top: 5px; color: var(--pos-muted); font-size: 12px; }
+.pos-bg-session-money-note {
+  margin-top: 12px;
+  padding: 11px 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  border-radius: 10px;
+  background: var(--posx-info-bg, #e7f1ff);
+}
+.pos-bg-session-money-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--posx-surface, #fff);
+  color: var(--pos-accent);
+  font-weight: 700;
+}
+.pos-bg-session-money-note strong,
+.pos-bg-session-money-note span { display: block; }
+.pos-bg-session-money-note strong { color: var(--pos-text); font-size: 13px; }
+.pos-bg-session-money-note > div > span { margin-top: 2px; color: var(--pos-muted); font-size: 11px; }
+
+.pos-bg-detail-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 12px 0 6px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--pos-sunken);
+}
+.pos-root .pos-bg-detail-tab {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--pos-muted);
+  white-space: normal;
+  line-height: 1.25;
+}
+.pos-root .pos-bg-detail-tab--on,
+.pos-root .pos-bg-detail-tab--on:hover:not(:disabled) {
+  border-color: var(--pos-line);
+  background: var(--pos-surface);
+  color: var(--pos-text);
+  font-weight: 600;
+}
+
+.pos-bg-session-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.pos-bg-session-summary > div {
+  padding: 10px 8px;
+  border: 1px solid var(--pos-line);
+  border-radius: 9px;
+  background: var(--pos-surface);
+  text-align: center;
+}
+.pos-bg-session-summary b,
+.pos-bg-session-summary span { display: block; }
+.pos-bg-session-summary b { color: var(--pos-text); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pos-bg-session-summary span { margin-top: 2px; color: var(--pos-muted); font-size: 11px; }
+
+.pos-bg-section {
+  min-width: 0;
+  margin-top: 0 !important;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--pos-line);
+  border-radius: 0;
+  background: transparent;
+}
+.pos-bg-section.pos-block { border-top: 1px solid var(--pos-line); }
+.pos-bg-section--players { order: 0; }
+.pos-bg-section--preclose { order: 1; }
+.pos-bg-section--service { order: 2; }
+.pos-bg-section--advanced { order: 3; align-self: stretch; }
+.pos-bg-section-head { margin-bottom: 4px; }
+.pos-bg-section-head .pos-block-title { margin-bottom: 0; }
+.pos-bg-section-head > span { color: var(--pos-muted); font-size: 11px; }
+
+.pos-bg-section--checkout {
+  padding: 10px 0 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+}
+.pos-bg-section--checkout > .pos-block-title { display: none; }
+.pos-bg-actions-stack--primary { order: -1; }
+.pos-root .pos-bg-primary-action,
+.pos-root .pos-bg-primary-action:hover:not(:disabled) {
+  min-height: 50px;
+  border-color: var(--pos-accent);
+  background: var(--pos-accent);
+  color: #fff;
+  font-weight: 650;
+}
+.pos-root .pos-bg-secondary-action { min-height: 42px; }
+
+.pos-bg-section--advanced > summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--pos-muted);
+  font-size: 12px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pos-bg-section--advanced > summary::-webkit-details-marker { display: none; }
+.pos-bg-section--advanced > summary::after { content: "+"; color: var(--pos-muted); font-size: 20px; }
+.pos-bg-section--advanced[open] > summary::after { content: "−"; }
+.pos-bg-advanced-group { padding: 12px 0; border-top: 1px solid var(--pos-line); }
+.pos-bg-advanced-group:first-of-type { margin-top: 6px; }
+.pos-bg-advanced-group--danger { color: var(--pos-danger); }
+
+.pos-bg-quick-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) minmax(0, 1.45fr);
+  gap: 8px;
+}
+.pos-bg-session-sticky {
+  order: 10;
+  position: sticky;
+  bottom: -14px;
+  z-index: 4;
+  margin: 12px -14px -14px;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--pos-line);
+  background: var(--posx-surface, #fff);
+  box-shadow: 0 -8px 18px rgba(30, 42, 60, 0.05);
+}
+.pos-bg-add-player-form {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--posx-info-line, #cfe2ff);
+  border-radius: 10px;
+  background: var(--posx-soft, #f5f9ff);
+}
+.pos-bg-close-choices {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--pos-line);
+  border-radius: 10px;
+  background: var(--pos-sunken);
+}
+.pos-bg-row-state { color: var(--pos-muted); font-size: 12px; }
+.pos-bg-row-state--warn { color: var(--pos-warn); }
+
+.pos-bg-player-groups { display: grid; gap: 8px; }
+.pos-bg-player-group {
+  overflow: visible;
+  border: 1px solid var(--pos-line);
+  border-radius: 10px;
+  background: var(--pos-surface);
+}
+.pos-bg-player-group-head {
+  min-height: 38px;
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  border-radius: 9px 9px 0 0;
+  background: var(--pos-sunken);
+  color: var(--pos-muted);
+  font-size: 11px;
+}
+.pos-bg-player-group-head strong { color: var(--pos-text); font-size: 12px; }
+.pos-bg-player-rate { font-variant-numeric: tabular-nums; }
+.pos-bg-player-row {
+  min-height: 42px;
+  padding: 6px 9px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  border-top: 1px solid var(--pos-line);
+}
+.pos-bg-player-row--past { opacity: .52; }
+.pos-bg-player-index {
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--posx-info-bg, #e7edf5);
+  color: var(--pos-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+.pos-bg-player-name { min-width: 0; }
+.pos-bg-player-name strong,
+.pos-bg-player-name span { display: block; }
+.pos-bg-player-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.pos-bg-player-name span { margin-top: 1px; color: var(--pos-muted); font-size: 10px; }
+.pos-bg-player-name .pos-bg-player-rate-line { color: var(--pos-text); font-weight: 550; }
+.pos-bg-player-name .pos-bg-player-time-line { margin-top: 3px; font-variant-numeric: tabular-nums; }
+.pos-bg-player-menu { position: relative; }
+.pos-bg-player-menu > summary {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--pos-muted);
+  cursor: pointer;
+  list-style: none;
+  font-size: 18px;
+}
+.pos-bg-player-menu > summary::-webkit-details-marker { display: none; }
+.pos-bg-player-menu[open] > summary { background: var(--pos-sunken); }
+.pos-bg-player-menu > div {
+  position: absolute;
+  right: 0;
+  top: 32px;
+  z-index: 8;
+  min-width: 128px;
+  padding: 5px;
+  border: 1px solid var(--pos-line);
+  border-radius: 8px;
+  background: var(--posx-surface, #fff);
+  box-shadow: 0 10px 24px rgba(30, 42, 60, 0.14);
+}
+.pos-bg-player-menu button {
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pos-danger);
+  text-align: left;
+  cursor: pointer;
+}
+.pos-bg-player-menu button:hover { background: var(--pos-danger-bg); }
+
+.pos-bg-floor { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pos-bg-table {
+  min-width: 0;
+  min-height: 116px;
+  padding: 11px;
+  text-align: left;
+  border: 1px solid var(--pos-line);
+  border-radius: 10px;
+  background: var(--pos-surface);
+}
+.pos-root .pos-bg-table--playing { border-color: var(--posx-info-line, #9fc4f8); background: var(--pos-accent-bg); }
+.pos-root .pos-bg-table--ending { border-color: var(--posx-warn-line, #e6c46d); background: var(--pos-warn-bg); }
+.pos-root .pos-bg-table--overdue { border-color: var(--posx-danger-line, #df8b82); background: var(--pos-danger-bg); }
+.pos-root .pos-bg-table--paying { border-color: var(--posx-warn-line, #e6c46d); background: var(--pos-warn-bg); }
+.pos-root .pos-bg-table--on { padding: 10px; border: 2px solid var(--pos-accent); box-shadow: 0 0 0 2px var(--posx-info-line, #dceaff); }
+.pos-bg-table:disabled { opacity: 0.5; cursor: not-allowed; }
+.pos-bg-table-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.pos-bg-table-code { min-width: 0; font-weight: 650; line-height: 1.25; }
+.pos-bg-table-id { margin-top: 2px; color: var(--pos-muted); font-size: 10px; }
+.pos-bg-table-badge {
+  flex: 0 0 auto;
+  max-width: 45%;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  text-align: center;
+}
+.pos-bg-table-badge--available { background: var(--posx-ok-bg, #eaf8e8); color: var(--posx-ok-text, #30972a); }
+.pos-bg-table-badge--playing { background: var(--posx-info-bg, #dfedff); color: var(--pos-accent); }
+.pos-bg-table-badge--ending,
+.pos-bg-table-badge--paying { background: var(--posx-warn-bg, #fff1ca); color: var(--pos-warn); }
+.pos-bg-table-badge--overdue { background: var(--posx-danger-bg, #ffe3e1); color: var(--pos-danger); }
+.pos-bg-table-badge--blocked { background: var(--posx-soft, #e9edf2); color: var(--pos-muted); }
+.pos-bg-table-sub { color: var(--pos-muted); font-size: 11px; }
+.pos-bg-table-body { margin-top: 6px; font-size: 12px; }
+.pos-bg-table-state { display: flex; gap: 5px; align-items: center; color: var(--pos-muted); font-size: 11px; }
+.pos-bg-table-state--danger { color: var(--pos-danger); font-weight: 650; }
+.pos-bg-table-clock { margin-top: 3px; color: var(--pos-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.pos-bg-table-clock--danger { color: var(--pos-danger); font-weight: 650; }
+.pos-bg-table-money { margin-top: 6px; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pos-bg-table-meta { margin-top: 7px; display: flex; gap: 10px; flex-wrap: wrap; color: var(--pos-muted); font-size: 10px; }
+
+/* แถวรายการ: ข้อความซ้าย ปุ่มขวา — ปุ่มตกลงบรรทัดถัดไปเองเมื่อที่ไม่พอ
+   แทนที่จะยืดออกนอกกรอบ (นั่นคือทั้งหมดของ R1 ข้างบน) */
+.pos-bg-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 4px 0; flex-wrap: wrap;
+}
+.pos-bg-row-main { font-size: 13px; flex: 1 1 60%; min-width: 0; }
+.pos-bg-row-main--past { opacity: 0.55; }
+.pos-bg-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ปฏิทินการจอง — วันคือแกนหลักของงาน ไม่ใช่ช่องกรองอีกช่องข้าง datetime-local
+   รายการจองของเดือนอยู่บนภาพเดียวกัน และการเลือกวันเป็นทั้งตัวกรองกับวันที่ของรายการใหม่ */
+.pos-bg-reservation-tools {
+  margin-top: 10px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pos-bg-reservation-tools > .pos-bg-field { flex: 1 1 260px; }
+.pos-bg-reservation-month-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+.pos-bg-reservation-month-actions strong {
+  min-width: 150px;
+  color: var(--pos-text);
+  font-size: 13px;
+  text-align: center;
+}
+.pos-root .pos-bg-reservation-month-actions > button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px 10px;
+}
+.pos-bg-reservation-calendar {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.pos-bg-reservation-weekday {
+  padding: 4px 2px;
+  color: var(--pos-muted);
+  font-size: 10px;
+  font-weight: 650;
+  text-align: center;
+}
+.pos-root .pos-bg-reservation-day {
+  min-width: 0;
+  min-height: 68px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  border: 1px solid var(--pos-line);
+  border-radius: 8px;
+  background: var(--pos-surface);
+  color: var(--pos-text);
+  text-align: left;
+  white-space: normal;
+  box-shadow: none;
+}
+.pos-root .pos-bg-reservation-day:hover:not(:disabled) {
+  border-color: var(--posx-info-line, #9cc7ff);
+  background: var(--posx-soft, #f5f9ff);
+  box-shadow: none;
+}
+.pos-root .pos-bg-reservation-day--outside { color: var(--posx-muted, #aab3c2); background: var(--pos-sunken); }
+.pos-root .pos-bg-reservation-day--today .pos-bg-reservation-day-number {
+  color: var(--pos-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pos-root .pos-bg-reservation-day--selected,
+.pos-root .pos-bg-reservation-day--selected:hover:not(:disabled) {
+  border-color: var(--pos-accent);
+  background: var(--pos-accent-bg);
+  box-shadow: inset 0 0 0 1px var(--pos-accent);
+}
+.pos-bg-reservation-day-number { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pos-bg-reservation-day-events { display: grid; gap: 2px; }
+.pos-bg-reservation-count {
+  overflow: hidden;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: var(--posx-ok-bg, #eaf8e8);
+  color: var(--posx-ok-text, #237b20);
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pos-bg-reservation-count--request { background: var(--pos-warn-bg); color: var(--pos-warn); }
+.pos-bg-reservation-editor {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--pos-line);
+  border-radius: 10px;
+  background: var(--pos-sunken);
+}
+.pos-bg-reservation-editor-head,
+.pos-bg-reservation-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pos-bg-reservation-editor-head > div > strong,
+.pos-bg-reservation-editor-head > div > span,
+.pos-bg-reservation-list-head > strong,
+.pos-bg-reservation-list-head > span { display: block; }
+.pos-bg-reservation-editor-head strong,
+.pos-bg-reservation-list-head strong { color: var(--pos-text); font-size: 13px; }
+.pos-bg-reservation-editor-head span,
+.pos-bg-reservation-list-head span { margin-top: 2px; color: var(--pos-muted); font-size: 11px; }
+.pos-bg-reservation-list-head {
+  margin-top: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--pos-line);
+}
+.pos-bg-reservation-total {
+  margin-top: 0 !important;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--pos-accent-bg);
+  color: var(--pos-accent) !important;
+  font-weight: 700;
+}
+/* การจองล่วงหน้าเป็น **คอนเทนเนอร์ของตัวเอง** — การ์ดใบนี้อยู่ในแผงซ้ายของ master/detail
+   ซึ่งกว้างราว 62% ของจอ การวัดด้วย `@media` (= ความกว้างของ *จอ*) จึงตอบผิดเสมอ:
+   วัดจริงที่หน้าต่าง 1240px ของเครื่องเดสก์ท็อป แผงกว้าง 773 เหลือที่ให้การ์ด **728**
+   แต่กฎฐาน 6 คอลัมน์ต้องการ 818 → การ์ด `scrollWidth` 816 เทียบ `clientWidth` 726
+   แล้ว `overflow: hidden` **กลืนส่วนที่เกินทิ้งเงียบ ๆ** โดยหน้าไม่มี scroller แนวนอน
+   (`document.scrollWidth === 1240`) · ปุ่ม "เช็กอิน" ซึ่งเป็นทางเดียวที่เปลี่ยนการจอง
+   เป็นคิวจริง ถูกตัดหายไป 80 จาก 121px = **ปุ่มที่กดไม่ถึงเท่ากับไม่มีปุ่ม**
+   (รูปเดียวกับ "ปุ่มคืนแบบมีปัญหาหลุดออกนอกจอ" ที่เคยเจอเมื่อ 2026-09-16)
+
+   ⚠️ ห้ามเปลี่ยนกลับไปใช้ `@media` — จอกว้างไม่ได้แปลว่าแผงกว้าง และเดสก์ท็อปย่อหน้าต่างได้
+   ทุกขนาด · เกณฑ์ทุกตัวข้างล่างคิดจาก **ผลรวมความกว้างขั้นต่ำของคอลัมน์จริง** ไม่ใช่เลขกลม */
+.pos-bg-reservation-section {
+  container-type: inline-size;
+  container-name: pos-bg-reservation;
+}
+.pos-bg-reservation-card {
+  position: relative;
+  margin-top: 8px;
+  padding: 10px 10px 10px 14px;
+  display: grid;
+  /* ฐาน = แคบสุด (2 คอลัมน์) แล้วค่อยกางออกเมื่อคอนเทนเนอร์กว้างพอจริง ๆ — เริ่มจากกว้างสุด
+     แล้วหดลงด้วย max-width แปลว่าคอนเทนเนอร์ที่ยังไม่ถูกประกาศจะได้เลย์เอาต์ที่ล้น */
+  grid-template-columns: minmax(90px, .75fr) minmax(0, 1.25fr);
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  border: 1px solid var(--pos-line);
+  border-radius: 10px;
+  background: var(--pos-surface);
+}
+.pos-bg-reservation-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--posx-ok-bg, #2d9a37);
+}
+.pos-bg-reservation-card--requested::before { background: var(--pos-warn); }
+.pos-bg-reservation-card-status,
+.pos-bg-reservation-card-person { display: grid; align-content: center; gap: 3px; min-width: 0; }
+.pos-bg-reservation-card-status > strong {
+  color: var(--pos-text);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+.pos-bg-reservation-status {
+  width: max-content;
+  max-width: 100%;
+  padding: 3px 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--posx-ok-bg, #eaf8e8);
+  color: var(--posx-ok-text, #237b20);
+  font-size: 10px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pos-bg-reservation-status--requested { background: var(--pos-warn-bg); color: var(--pos-warn); }
+.pos-bg-reservation-card-person > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-bg-reservation-card-person > span { color: var(--pos-muted); font-size: 11px; }
+.pos-bg-reservation-card-fact {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pos-muted);
+  font-size: 12px;
+}
+.pos-bg-reservation-card-fact > strong,
+.pos-bg-reservation-card-fact strong { color: var(--pos-text); }
+.pos-bg-reservation-card-table strong {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.pos-bg-reservation-card-fact,
+.pos-bg-reservation-card-note,
+.pos-bg-reservation-card-actions { grid-column: 1 / -1; }
+.pos-bg-reservation-card-note {
+  color: var(--pos-muted);
+  font-size: 10px;
+}
+.pos-bg-reservation-card-actions {
+  min-width: 0;
+  width: 100%;
+  display: grid;
+  /* ปุ่มเลือกจำนวนคอลัมน์จากที่ที่มีจริง ไม่ใช่จากเลข 2 ที่ตั้งไว้ล่วงหน้า · `.pos-ret-btn`
+     เป็น `white-space: nowrap` ปุ่มที่ถูกบีบจึงไม่หดตาม ตัวหนังสือจะพ้นกรอบไปทับของข้าง ๆ
+     — 116px คือความกว้างที่ป้ายยาวสุด ("แก้ไข/เลื่อน") ยังวาดจบในกรอบของตัวเอง
+     ⚠️ `min(116px, 100%)` ต้องคงไว้เสมอตามกฎเดิมของรีโป: `minmax(116px, 1fr)` เปล่า ๆ
+     ยืนกรานความกว้างขั้นต่ำแม้กล่องจะแคบกว่านั้น แล้วล้นออกข้าง */
+  grid-template-columns: repeat(auto-fit, minmax(min(116px, 100%), 1fr));
+  gap: 6px;
+  justify-content: stretch;
+}
+.pos-root .pos-bg-reservation-card-actions > button {
+  min-width: 0;
+  width: 100%;
+  padding-inline: 8px;
+  justify-content: center;
+}
+.pos-bg-reservation-card-actions > select {
+  min-width: 0;
+  width: 100%;
+  grid-column: 1 / -1;
+}
+
+/* 5 คอลัมน์ · ขั้นต่ำของแถว = 90+140+70+140+80 = 520 + gap 40 = 560 และการ์ดกิน
+   padding 24 + เส้นขอบ 2 → คอนเทนเนอร์ต้องมี 586 · ตั้ง 600 ไว้ให้เหลือที่หายใจ */
+@container pos-bg-reservation (min-width: 600px) {
+  .pos-bg-reservation-card {
+    grid-template-columns: minmax(90px, .7fr) minmax(140px, 1.2fr) minmax(70px, .6fr)
+      minmax(140px, 1fr) minmax(80px, .7fr);
+  }
+  .pos-bg-reservation-card-fact { grid-column: auto; }
+  .pos-bg-reservation-card-note { grid-column: 2 / -1; }
+  .pos-bg-reservation-card-actions { width: min(100%, 360px); justify-self: end; }
+}
+
+/* 6 คอลัมน์ (กลุ่มปุ่มขึ้นไปอยู่แถวเดียวกับข้อมูล) · ขั้นต่ำ = 94+130+64+130+76+248 = 742
+   + gap 50 = 792 → คอนเทนเนอร์ต้องมี 818 · **นี่คือเลขที่หน้าต่าง 1240px ให้ไม่ถึง (728)**
+   จึงเป็นเกณฑ์ที่ทำให้ปุ่มหาย ถ้าใครจะขยับ ต้องวัดผลรวมคอลัมน์ใหม่ก่อน */
+@container pos-bg-reservation (min-width: 840px) {
+  .pos-bg-reservation-card {
+    grid-template-columns: minmax(94px, .75fr) minmax(130px, 1.15fr) minmax(64px, .55fr)
+      minmax(130px, 1.2fr) minmax(76px, .65fr) minmax(248px, 300px);
+  }
+  .pos-bg-reservation-card-note { grid-column: 2 / 6; }
+  .pos-bg-reservation-card-actions {
+    grid-column: 6;
+    grid-row: 1 / span 2;
+    width: 100%;
+    justify-self: stretch;
+  }
+}
+
+.pos-bg-reservation-add-toggle {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 10px;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid var(--posx-info-line, #9cc7ff);
+  border-radius: 10px;
+  background: var(--pos-surface);
+  color: var(--pos-accent);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+}
+.pos-bg-reservation-add-toggle:hover { background: var(--pos-accent-bg); }
+
+/* QR สำหรับลิงก์เรียกพนักงานเป็นผลลัพธ์ของคำสั่ง ไม่ใช่ข้อมูลรองในแถวเล็ก ๆ ของฟอร์ม:
+   เปิดเป็น dialog เพื่อให้ยกโทรศัพท์สแกนได้ทันที และยังมี URL จริงให้คัดลอก/ส่งต่อได้ */
+.pos-bg-guest-link-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1600;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, .5);
+  backdrop-filter: blur(2px);
+}
+.pos-bg-guest-link-dialog {
+  width: min(460px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  border: 1px solid var(--pos-line);
+  border-radius: 16px;
+  background: var(--pos-surface);
+  box-shadow: 0 24px 70px rgba(15, 23, 42, .24);
+}
+.pos-bg-guest-link-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--pos-line);
+}
+.pos-bg-guest-link-head h2 { margin: 0; color: var(--pos-text); font-size: 18px; }
+.pos-bg-guest-link-head p { margin: 4px 0 0; color: var(--pos-muted); font-size: 12px; }
+.pos-root .pos-bg-guest-link-head > button {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--pos-muted);
+  font-size: 24px;
+  line-height: 1;
+}
+.pos-bg-guest-link-body { padding: 18px 20px; }
+.pos-bg-guest-qr {
+  width: min(280px, 100%);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  margin: 0 auto;
+  padding: 10px;
+  border: 1px solid var(--pos-line);
+  border-radius: 14px;
+  background: var(--posx-surface, #fff);
+  color: var(--pos-muted);
+  font-size: 12px;
+}
+.pos-bg-guest-qr img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.pos-bg-guest-link-copy { margin-top: 16px; }
+.pos-bg-guest-link-copy > label { display: block; margin-bottom: 6px; color: var(--pos-text); font-size: 12px; font-weight: 650; }
+.pos-bg-guest-link-copy > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.pos-bg-guest-link-copy input { min-width: 0; width: 100%; font-size: 12px; }
+.pos-bg-guest-link-copy p { margin: 7px 0 0; color: var(--pos-danger); font-size: 11px; }
+.pos-bg-guest-link-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 18px;
+}
+.pos-bg-guest-link-actions a { margin-right: auto; color: var(--pos-accent); font-size: 12px; font-weight: 650; }
+.pos-root .pos-bg-guest-link-actions button { min-height: 38px; }
+
+/* แถวฟอร์ม — ช่องกรอกยืดเต็มความกว้างที่เหลือ ไม่ใช่ตรึงเป็นพิกเซล */
+.pos-bg-form {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-top: 8px;
+}
+.pos-bg-field { font-size: 12px; flex: 1 1 180px; min-width: 0; }
+.pos-bg-field > input, .pos-bg-field > select { display: block; width: 100%; }
+.pos-bg-loan-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.pos-root .pos-bg-loan-form > button { min-height: 44px; }
+/* ช่องตัวเลขสั้น ๆ (นาที/จำนวน/กลุ่มบิล) — ยังหดได้ ไม่ตรึงความกว้าง */
+.pos-bg-field--num { flex: 0 1 120px; }
+.pos-bg-member-search { align-self: flex-start; }
+.pos-bg-member-search label > input { display: block; width: 100%; }
+.pos-bg-member-status { color: var(--pos-muted); margin-top: 4px; }
+.pos-bg-member-status:empty { display: none; }
+.pos-bg-member-results { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; margin-top: 6px; }
+.pos-root .pos-bg-member-option { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 44px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.pos-bg-member-option small, .pos-bg-member-selected small { display: block; color: var(--pos-muted); font-size: 12px; }
+.pos-bg-member-selected { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; margin-top: 6px; background: var(--pos-accent-bg); border-radius: 6px; overflow-wrap: anywhere; }
+.pos-bg-member-selected > span { min-width: 0; }
+.pos-bg-member-selected > button { flex: none; }
+.pos-bg-member-error { display: grid; justify-items: start; gap: 6px; margin-top: 6px; color: var(--pos-danger); }
+
+/* ปุ่มที่จบงานของทั้งบล็อก — กินเต็มแถวและ **ตัดบรรทัดได้**
+   `.pos-ret-btn` เป็น nowrap ซึ่งถูกสำหรับปุ่มในแถว แต่ป้ายอย่าง
+   "ไปเก็บเงินกลุ่ม 2 (฿245.00)" เหลือที่ว่างแค่ราวหนึ่งบรรทัดในกล่อง 240px ที่ 320px ·
+   วัดแล้ว: พอป้ายยาวพ้นราว 214px ตัวหนังสือจะ **พ้นกรอบปุ่มออกไปวาดทับของข้าง ๆ**
+   (textRight 314 บนปุ่มที่จบที่ 280) เพราะปุ่มถูกยืดเต็มคอลัมน์อยู่แล้ว มันจึงไม่โต
+   ตามป้าย · ให้ตัดบรรทัดได้ = เอาหน้าผานั้นออกไป ไม่ใช่รอให้ร้านแรกเดินไปเจอ */
+.pos-root .pos-bg-action {
+  white-space: normal; text-align: center; justify-content: center;
+  width: 100%; line-height: 1.35;
+}
+.pos-bg-actions-stack { display: flex; flex-direction: column; gap: 6px; }
+
+/* สถานะสายข้อมูล — จอที่ค้างเงียบ ๆ อ่านไม่ต่างจากจอที่ข้อมูลถูกต้อง
+   (กฎเดียวกับจอครัวและจอร้านอาหารซึ่งใช้ feedHealth() ตัวเดียวกัน) */
+.pos-bg-feed { font-size: 11px; color: var(--pos-muted); white-space: nowrap; }
+.pos-bg-feed--slow { color: var(--pos-warn); }
+.pos-bg-feed--stale { color: var(--pos-danger); font-weight: 600; }
+
+@media (max-width: 520px) {
+  .pos-bg-floor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pos-bg-table { padding: 8px; min-height: 108px; }
+  .pos-bg-attention-head { grid-template-columns: auto minmax(0, 1fr); }
+  .pos-bg-attention-filter { grid-column: 1 / -1; width: 100%; }
+  .pos-bg-session-hero-top { align-items: flex-start; flex-direction: column; }
+  .pos-bg-session-badges { justify-content: flex-start; }
+  .pos-bg-session-title { font-size: 18px; }
+  .pos-bg-quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pos-bg-session-sticky .pos-bg-primary-action { grid-column: 1 / -1; }
+  .pos-bg-player-group-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .pos-bg-player-rate { grid-column: 1 / -1; }
+  .pos-bg-reservation-month-actions { width: 100%; margin-left: 0; justify-content: space-between; }
+  .pos-bg-reservation-month-actions strong { min-width: 0; flex: 1 1 auto; }
+  .pos-root .pos-bg-reservation-day { min-height: 54px; padding: 4px 2px; border-radius: 6px; }
+  .pos-bg-reservation-count { padding-inline: 2px; font-size: 8px; }
+}
+
+@media (max-width: 920px) {
+  .pos-main-grid--boardgame > .pos-work-panel { overflow-y: auto; }
+  .pos-bg-workspace { height: auto; }
+  .pos-bg-master-detail { grid-template-columns: minmax(0, 1fr); }
+  .pos-bg-master-detail--selected .pos-bg-detail-pane { order: -1; }
+  .pos-bg-master-pane,
+  .pos-bg-detail-pane { overflow: visible; scrollbar-gutter: auto; }
+  .pos-bg-session-head,
+  .pos-bg-session-summary,
+  .pos-bg-session-parties,
+  .pos-bg-section--checkout { grid-column: 1; }
+  /* การ์ดการจองไม่มีกฎที่นี่โดยตั้งใจ — มันวัดจากคอนเทนเนอร์ของตัวเองแล้ว
+     (ดู `@container pos-bg-reservation` ข้างบน) จอกว้างไม่ได้แปลว่าแผงกว้าง */
+}
+
+@media (max-width: 520px) {
+  .pos-bg-master-pane,
+  .pos-bg-detail-pane { padding: 10px; }
+  .pos-bg-session-sticky { bottom: -10px; margin: 12px -10px -10px; padding: 10px; }
+  .pos-bg-open-card { padding: 0; }
+  .pos-bg-floor-refresh { align-items: flex-end; flex-direction: column; }
+  .pos-bg-feed { white-space: normal; text-align: right; }
+  .pos-bg-guest-link-backdrop { padding: 10px; }
+  .pos-bg-guest-link-dialog { max-height: calc(100dvh - 20px); }
+  .pos-bg-guest-link-head,
+  .pos-bg-guest-link-body { padding-inline: 14px; }
+  .pos-bg-guest-link-copy > div { grid-template-columns: minmax(0, 1fr); }
+  .pos-bg-guest-link-actions { padding-inline: 14px; }
 }

@@ -10,8 +10,14 @@
 
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { authenticatePosDevice, resolvePosScan } from "@/lib/bms/pos";
-import { query } from "@/lib/db";
+import {
+  authenticatePosDevice,
+  getPosVariantAvailable,
+  isPosVariantSelectionRequiredError,
+  listPosVariantChoices,
+  resolvePosScan,
+} from "@/lib/bms/pos";
+import { listPrimaryProductImages } from "@/lib/bms/products";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -26,22 +32,63 @@ async function handleGET(req: NextRequest) {
   const code = (req.nextUrl.searchParams.get("code") ?? "").trim();
   // ไม่แปลงเป็นตัวพิมพ์ใหญ่ — "150 ml" ต้องคงรูปไว้ให้ตรงกับ bms_inventory
   const size = (req.nextUrl.searchParams.get("size") ?? "").trim() || null;
+  // ใช้ตอน POS ตรวจราคาในตะกร้าซ้ำก่อนรับเงิน: SKU อย่างเดียวระบุ pack ไม่พอ
+  // แต่ packCode ยังเป็นเพียงตัวค้นหา ราคา/baseQty ถูกอ่านจากฐานข้อมูลเสมอ
+  const packCode = (req.nextUrl.searchParams.get("packCode") ?? "").trim() || null;
+  const requestedSurface = (req.nextUrl.searchParams.get("surface") ?? "").trim().toUpperCase();
+  const surface = requestedSurface === "RESTAURANT_POS" ? "RESTAURANT_POS" : "RETAIL_POS";
   if (!code) return NextResponse.json({ error: "ต้องระบุ code" }, { status: 400 });
 
-  const hit = await resolvePosScan(device.tenantId, code, { size, locationId: device.locationId });
+  let hit: Awaited<ReturnType<typeof resolvePosScan>>;
+  try {
+    hit = await resolvePosScan(device.tenantId, code, {
+      size,
+      locationId: device.locationId,
+      packCode,
+      surface,
+    });
+  } catch (error) {
+    if (!isPosVariantSelectionRequiredError(error)) throw error;
+    const [variants, images] = await Promise.all([
+      listPosVariantChoices(device.tenantId, error.sku, device.locationId),
+      listPrimaryProductImages(device.tenantId, [error.sku]),
+    ]);
+    return NextResponse.json({
+      error: error.message,
+      reason: "VARIANT_SELECTION_REQUIRED",
+      selection: {
+        sku: error.sku,
+        productName: error.productName,
+        imageUrl: images.get(error.sku) ?? null,
+        variants,
+      },
+    }, { status: 409 });
+  }
   if (!hit) return NextResponse.json({ error: "ไม่พบสินค้าจากรหัสนี้", code }, { status: 404 });
 
   // ของคงเหลือของสาขานี้ — จอขายต้องเห็นก่อนกดเพิ่มลงตะกร้า
-  const stock = await query<{ available: string }>(
-    `SELECT (current_stock - reserved_stock) AS available
-       FROM bms_inventory
-      WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4`,
-    [device.tenantId, device.locationId, hit.sku, hit.size]
+  const available = await getPosVariantAvailable(
+    device.tenantId,
+    device.locationId,
+    hit.sku,
+    hit.size,
   );
+
+  // รูปเฉพาะโหมด "เช็คของ" ที่คนกำลังดูว่าใช่ตัวไหน — การยิงเพื่อ "ขาย" ไม่ขอ
+  // เพราะเป็นเส้นทางที่ถูกเรียกทุกชิ้นของทุกบิล คิวรีที่เพิ่มมาตรงนั้นคือความหน่วง
+  // ที่แคชเชียร์รู้สึกได้ แลกกับรูปที่ไม่มีใครดูตอนกำลังยิงของเข้าตะกร้า
+  //
+  // ไม่ขอ = ไม่ส่งฟิลด์นี้เลย (ไม่ใช่ส่ง null) เพราะจอเอาผลการยิงไป spread ทับ
+  // บรรทัดในตะกร้าตอนตรวจราคาซ้ำก่อนรับเงิน — ส่ง null มาจะลบรูปที่บรรทัดนั้นถืออยู่
+  const wantImage = req.nextUrl.searchParams.get("withImage") === "1";
+  const imagePatch = wantImage
+    ? { imageUrl: (await listPrimaryProductImages(device.tenantId, [hit.sku])).get(hit.sku) ?? null }
+    : {};
 
   return NextResponse.json({
     ...hit,
-    available: stock.rowCount ? Number(stock.rows[0].available) : 0,
+    available,
+    ...imagePatch,
   });
 }
 

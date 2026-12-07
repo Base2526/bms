@@ -7,6 +7,7 @@
 //   PENDING → BUILT → SIGNED → SENT → ACCEPTED
 //                                  └→ REJECTED   (ปลายทางไม่รับ — ต้องแก้เอกสาร)
 //   ล้มระหว่างทาง → FAILED + นับครั้ง + เลื่อนเวลาลองใหม่แบบถอยเพิ่มขึ้น
+//   เอกสารถูกยกเลิกก่อนส่ง → CANCELLED (เก็บ payload/ประวัติไว้ แต่ไม่หยิบส่งอีก)
 //
 // ทำไมไม่ส่งทันทีตอนขาย: เครื่องหน้าร้านต้องขายต่อได้แม้ RD ล่ม การนำส่งเป็น
 // งานเบื้องหลังที่ยอมช้าได้ แต่ยอมหายไม่ได้
@@ -18,10 +19,11 @@ import { beginTenantTx } from "../tenant";
 import { etaxEnabledGlobally, resolveProvider, resolveSigner } from "./providers";
 import type { EtaxDocumentData } from "./types";
 import { buildEtaxXml, validateEtaxDocument } from "./xml";
+import { resolveEtaxDocumentCodes } from "../taxMaster";
 
 const MAX_ATTEMPTS = 6;
 
-export type EtaxStatus = "PENDING" | "BUILT" | "SIGNED" | "SENT" | "ACCEPTED" | "REJECTED" | "FAILED";
+export type EtaxStatus = "PENDING" | "BUILT" | "SIGNED" | "SENT" | "ACCEPTED" | "REJECTED" | "FAILED" | "CANCELLED";
 
 export type EtaxSubmission = {
   id: string;
@@ -80,7 +82,7 @@ export async function enqueueTaxDocument(
 ): Promise<void> {
   if (!(await etaxEnabledForTenant(tenantId))) return;
   const sql = `INSERT INTO bms_etax_submissions (tenant_id, document_id, status)
-               VALUES ($1, $2, 'PENDING')
+               SELECT tenant_id,id,'PENDING' FROM bms_tax_documents WHERE tenant_id=$1 AND id=$2 AND cancelled_at IS NULL AND adjustment_kind IS NULL AND doc_type <> 'DEBIT_NOTE'
                ON CONFLICT (document_id) DO NOTHING`;
   // ต้องเข้าคิวใน "ทรานแซกชันเดียวกับที่สร้างเอกสาร" เมื่อผู้เรียกอยู่ในทรานแซกชัน
   // ไม่งั้น FK ชี้ไปหาแถวที่ยังไม่ commit → ล้มทุกครั้งอย่างเงียบ ๆ
@@ -89,30 +91,58 @@ export async function enqueueTaxDocument(
   else await query(sql, [tenantId, documentId]);
 }
 
+/**
+ * Stop an unsent e-Tax job when its tax document is superseded in the same
+ * transaction. Keep the row and generated payload as an audit trail; documents
+ * that have reached SENT/ACCEPTED are deliberately left alone because an
+ * external recipient may already have received them.
+ */
+export async function cancelQueuedTaxDocumentInTx(
+  client: PoolClient,
+  tenantId: string,
+  documentId: string,
+  reason: string
+): Promise<void> {
+  await client.query(
+    `UPDATE bms_etax_submissions
+        SET status = 'CANCELLED', last_error = $3, next_attempt_at = NULL,
+            settled_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND document_id = $2
+        AND status IN ('PENDING', 'BUILT', 'SIGNED', 'FAILED')`,
+    [tenantId, documentId, reason]
+  );
+}
+
 /** ดึงข้อมูลเอกสาร + รายการ มาประกอบ XML */
 async function loadDocumentData(tenantId: string, documentId: string): Promise<EtaxDocumentData | null> {
   const res = await query<any>(
-    `SELECT d.id, d.doc_type, d.doc_no, d.issue_date, d.order_id,
+    `SELECT d.id, d.doc_type, d.doc_no, d.issue_date::text AS issue_date, d.order_id,
             d.buyer_name, d.buyer_tax_id, d.buyer_branch_code, d.buyer_address,
-            d.taxable_amount, d.exempt_amount, d.vat_amount, d.vat_rate, d.grand_total,
+            d.taxable_amount, d.exempt_amount, d.vat_amount, d.vat_rate, d.rounding_amount, d.grand_total,
             prev.doc_no AS replaces_doc_no,
-            s.store_name, s.tax_id AS seller_tax_id, s.address AS seller_address,
+            -- ชื่อผู้ประกอบการคือ bms_tenants.name · store_name เลิกใช้ตั้งแต่ 7.17
+            COALESCE(d.seller_name, NULLIF(btrim(t.name), ''), s.store_name) AS seller_name,
+            COALESCE(d.seller_tax_id, s.tax_id) AS seller_tax_id,
+            COALESCE(d.seller_address, l.address, s.address) AS seller_address,
+            COALESCE(d.seller_branch_code, l.branch_code) AS seller_branch_code,
             s.etax_operator_id,
             l.branch_code
        FROM bms_tax_documents d
        JOIN bms_locations l ON l.id = d.location_id
+       JOIN bms_tenants t ON t.id = d.tenant_id
        LEFT JOIN bms_store_profile s ON s.tenant_id = d.tenant_id
        LEFT JOIN bms_tax_documents prev ON prev.id = d.replaces_document_id
-      WHERE d.tenant_id = $1 AND d.id = $2`,
+      WHERE d.tenant_id = $1 AND d.id = $2 AND d.adjustment_kind IS NULL AND d.doc_type <> 'DEBIT_NOTE'`,
     [tenantId, documentId]
   );
   const d = res.rows[0];
   if (!d) return null;
 
   const items = await query<any>(
-    `SELECT product_sku, product_name, size, qty, unit_price, vat_category,
-            pack_unit_name, pack_qty, pack_unit_price
-       FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
+    `SELECT oi.product_sku, oi.product_name, oi.size, oi.qty, oi.unit_price, oi.line_amount, oi.vat_category,
+            oi.pack_unit_name, oi.pack_unit_code, oi.pack_qty, oi.pack_unit_price
+       FROM bms_order_items oi
+      WHERE oi.tenant_id = $1 AND oi.order_id = $2 ORDER BY oi.id`,
     [tenantId, d.order_id]
   );
 
@@ -120,12 +150,13 @@ async function loadDocumentData(tenantId: string, documentId: string): Promise<E
     documentId: d.id,
     docType: d.doc_type,
     docNo: d.doc_no,
-    issueDate: String(d.issue_date instanceof Date ? d.issue_date.toISOString().slice(0, 10) : d.issue_date).slice(0, 10),
+    // อ่านเป็น text จาก SQL — Date ของ pg + toISOString() ถอย 1 วันบนเครื่องที่ไม่ใช่ UTC
+    issueDate: String(d.issue_date).slice(0, 10),
     operatorId: d.etax_operator_id ?? null,
     seller: {
-      name: d.store_name ?? "",
+      name: d.seller_name ?? "",
       taxId: d.seller_tax_id ?? "",
-      branchCode: d.branch_code ?? "00000",
+      branchCode: d.seller_branch_code ?? d.branch_code ?? "00000",
       address: d.seller_address ?? null,
     },
     buyer: {
@@ -140,14 +171,16 @@ async function loadDocumentData(tenantId: string, documentId: string): Promise<E
       name: r.product_name + (r.size && r.size !== "-" ? ` (${r.size})` : ""),
       qty: r.pack_qty ?? Number(r.qty),
       unitName: r.pack_unit_name ?? null,
-      unitPrice: Number(r.pack_unit_price ?? r.unit_price),
-      amount: Number(r.pack_unit_price ?? r.unit_price) * Number(r.pack_qty ?? r.qty),
+      unitCode: r.pack_unit_code ?? null,
+      unitPrice: Number(r.line_amount) / Number(r.pack_qty ?? r.qty),
+      amount: Number(r.line_amount),
       vatCategory: (r.vat_category ?? "UNKNOWN") as "V" | "N" | "UNKNOWN",
     })),
     taxableAmount: Number(d.taxable_amount),
     exemptAmount: Number(d.exempt_amount),
     vatAmount: Number(d.vat_amount),
     vatRate: Number(d.vat_rate),
+    roundingAmount: Number(d.rounding_amount),
     grandTotal: Number(d.grand_total),
     replacesDocNo: d.replaces_doc_no ?? null,
   };
@@ -176,12 +209,16 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
     try {
       await beginTenantTx(client, tenantId);
       const claim = await client.query<{ id: string; document_id: string; attempts: number }>(
-        `SELECT id, document_id, attempts FROM bms_etax_submissions
-          WHERE tenant_id = $1
-            AND status IN ('PENDING', 'BUILT', 'SIGNED', 'FAILED')
-            AND attempts < $2
-            AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-          ORDER BY created_at
+        `SELECT s.id, s.document_id, s.attempts
+           FROM bms_etax_submissions s
+           JOIN bms_tax_documents d
+             ON d.tenant_id = s.tenant_id AND d.id = s.document_id
+          WHERE s.tenant_id = $1
+            AND s.status IN ('PENDING', 'BUILT', 'SIGNED', 'FAILED')
+            AND d.cancelled_at IS NULL
+            AND s.attempts < $2
+            AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now())
+          ORDER BY s.created_at
           LIMIT 1
           FOR UPDATE SKIP LOCKED`,
         [tenantId, MAX_ATTEMPTS]
@@ -234,7 +271,9 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
         continue;
       }
 
-      const xml = buildEtaxXml(doc);
+      // Resolve by the immutable document issue date, never by today's code list.
+      const documentCodes = await resolveEtaxDocumentCodes(doc.issueDate);
+      const xml = buildEtaxXml(doc, documentCodes);
       await query(
         `UPDATE bms_etax_submissions SET xml = $2, status = 'BUILT', built_at = now(), updated_at = now() WHERE id = $1`,
         [claimedId, xml]
@@ -330,7 +369,7 @@ export async function getEtaxSummary(tenantId: string): Promise<EtaxSummary> {
        count(*) FILTER (WHERE s.status = 'REJECTED') AS rejected,
        count(*) FILTER (WHERE s.status = 'FAILED')   AS failed,
        (SELECT count(*) FROM bms_tax_documents d
-         WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL
+         WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL AND d.adjustment_kind IS NULL AND d.doc_type <> 'DEBIT_NOTE'
            AND NOT EXISTS (SELECT 1 FROM bms_etax_submissions x WHERE x.document_id = d.id)
        ) AS not_queued
      FROM bms_etax_submissions s WHERE s.tenant_id = $1`,
@@ -355,7 +394,7 @@ export async function backfillEtaxQueue(tenantId: string, limit = 500): Promise<
     `INSERT INTO bms_etax_submissions (tenant_id, document_id, status)
      SELECT d.tenant_id, d.id, 'PENDING'
        FROM bms_tax_documents d
-      WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL
+      WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL AND d.adjustment_kind IS NULL AND d.doc_type <> 'DEBIT_NOTE'
         AND NOT EXISTS (SELECT 1 FROM bms_etax_submissions x WHERE x.document_id = d.id)
       ORDER BY d.issued_at
       LIMIT $2

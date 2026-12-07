@@ -3,17 +3,22 @@
 import { listCoupons, upsertCoupon, deleteCoupon, listCouponRedemptions, assignCouponToCustomer, type UpsertCouponInput } from "@/lib/bms/coupons";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
-import { audit } from "@/lib/bms/audit";
 import { requireAuth } from "@/lib/auth";
 import { GraphQLError } from "graphql/error";
 import { resolveActiveCustomerId } from "@/lib/bms/customers";
 import { query } from "@/lib/db";
+import { listLocationsForUser, userCanAccessLocation, userHasLocationScope } from "@/lib/bms/locations";
 
 export const bmsCouponsResolvers = {
   Query: {
     async bmsCoupons(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "coupon.view");
       return listCoupons(getTenantId(ctx));
+    },
+    async bmsCouponLocations(_p: unknown, _a: unknown, ctx: any) {
+      await requirePermission(ctx, "coupon.view");
+      const auth = requireAuth(ctx);
+      return listLocationsForUser(getTenantId(ctx), String(auth.author_id || ""));
     },
     async bmsCouponRedemptions(_p: unknown, args: { couponId: string }, ctx: any) {
       await requirePermission(ctx, "coupon.view");
@@ -24,8 +29,21 @@ export const bmsCouponsResolvers = {
     async bmsUpsertCoupon(_p: unknown, args: { input: UpsertCouponInput }, ctx: any) {
       await requirePermission(ctx, "coupon.manage");
       try {
-        const coupon = await upsertCoupon(getTenantId(ctx), args.input, requireAuth(ctx).author_id);
-        await audit(ctx, "coupon.upsert", coupon.id, { code: coupon.code });
+        const auth = requireAuth(ctx);
+        const tenantId = getTenantId(ctx);
+        const userId = String(auth.author_id || "");
+        if (await userHasLocationScope(tenantId, userId)) {
+          const ids = Array.isArray(args.input.locationIds) ? args.input.locationIds.filter(Boolean) : [];
+          if (ids.length === 0) {
+            throw new Error("ผู้ใช้ที่ถูกจำกัดสาขาต้องเลือกสาขาของคูปองอย่างน้อย 1 สาขา");
+          }
+          for (const locationId of ids) {
+            if (!(await userCanAccessLocation(tenantId, userId, locationId))) {
+              throw new Error("ไม่มีสิทธิ์ตั้งคูปองให้สาขานี้");
+            }
+          }
+        }
+        const coupon = await upsertCoupon(tenantId, args.input, auth.author_id);
         return coupon;
       } catch (e: any) {
         throw new GraphQLError(e?.message || "บันทึกโค้ดส่วนลดไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
@@ -33,8 +51,7 @@ export const bmsCouponsResolvers = {
     },
     async bmsDeleteCoupon(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "coupon.manage");
-      const ok = await deleteCoupon(getTenantId(ctx), args.id);
-      if (ok) await audit(ctx, "coupon.delete", args.id);
+      const ok = await deleteCoupon(getTenantId(ctx), args.id, String(requireAuth(ctx).author_id));
       return ok;
     },
     async bmsAssignCouponToCustomer(
@@ -79,7 +96,6 @@ export const bmsCouponsResolvers = {
       if (!ok) {
         throw new GraphQLError("ไม่พบคูปองนี้ หรือยังไม่สามารถแจกให้ลูกค้าได้", { extensions: { code: "BAD_USER_INPUT" } });
       }
-      await audit(ctx, "coupon.assign_customer", activeCustomerId, { code: String(args.code || "").trim().toUpperCase() });
       return true;
     },
   },

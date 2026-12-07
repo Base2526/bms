@@ -46,37 +46,106 @@ function maskValue(v: string) {
 }
 
 function isSensitiveKey(key: string) {
-  return /(SECRET|TOKEN|KEY|PASSWORD|PASS|PRIVATE|COOKIE|SESSION|AUTH|JWT)/i.test(key);
+  return /(SECRET|TOKEN|KEY|PASSWORD|PASS|PRIVATE|COOKIE|SESSION|AUTH|JWT|CREDENTIAL|SALT|SIGNATURE|WEBHOOK)/i.test(key);
 }
 
-function pickEnv(obj: NodeJS.ProcessEnv): EnvRow[] {
+/**
+ * ค่าที่พาความลับมาเองแม้ชื่อจะไม่บอก — DSN/URL แบบ `scheme://user:pass@host`
+ *
+ * `REDIS_URL` เป็นตัวอย่างจริง: วันนี้ไม่มีรหัส แต่โน้ตของโปรเจกต์ระบุว่าต้องใส่
+ * password ให้ Redis ก่อนขึ้น production · ถ้าดูแต่ชื่อ วันนั้นรหัสจะโผล่บนหน้านี้
+ */
+function valueLooksSensitive(value: string) {
+  return /^[a-z][a-z0-9+.-]*:\/\/[^/@\s]*:[^/@\s]+@/i.test(value);
+}
+
+/**
+ * ตัวที่ต้องรายงาน **แค่ว่าตั้งไว้หรือไม่และรูปแบบถูกไหม** ไม่แสดงเสี้ยวไหนของค่าเลย
+ *
+ * maskValue() โชว์ 3 ตัวแรก + 3 ตัวท้าย ซึ่งพอรับได้กับ API key ทั่วไป แต่กับคีย์ที่
+ * ใช้เซ็น session หรือเข้ารหัสความลับของทุกร้าน การรั่วแม้เสี้ยวเดียวไม่มีเหตุผลให้ทำ
+ * — คำถามที่คนเปิดหน้านี้อยากรู้คือ "ตั้งแล้วยัง" ไม่ใช่ "ค่าคืออะไร"
+ */
+const PRESENCE_ONLY = new Set([
+  "JWT_SECRET",
+  "BMS_SECRET_KEY",
+  "BMS_CHECKOUT_SECRET",
+  "BMS_CRON_SECRET",
+  "BMS_JOB_TOKEN",
+  "ADMIN_TOKEN",
+  "POSTGRES_PASSWORD",
+  "REDIS_PASSWORD",
+]);
+
+/** คีย์ที่ต้องเป็น hex 64 ตัว — ตั้งผิดรูปอันตรายกว่าไม่ตั้ง เพราะดูเหมือนตั้งแล้ว */
+const HEX64_KEYS = new Set(["BMS_SECRET_KEY"]);
+
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+
+function describePresence(t: Translate, key: string, value: string): string {
+  if (!value) return t("admin_env.env_not_set");
+  if (HEX64_KEYS.has(key)) {
+    return /^[0-9a-fA-F]{64}$/.test(value)
+      ? t("admin_env.env_set_hex64_ok")
+      : t("admin_env.env_set_hex64_bad", { n: value.length });
+  }
+  return t("admin_env.env_set_len", { n: value.length });
+}
+
+function pickEnv(t: Translate, obj: NodeJS.ProcessEnv): EnvRow[] {
   // ปรับ prefix ที่อยากแสดงได้ตามโปรเจค
-  const allowPrefixes = [
-    "NODE_",
-    "NEXT_",
-    "DATABASE_",
-    "REDIS_",
-    "S3_",
-    "AWS_",
-    "SMTP_",
-    "MAIL_",
-    "X_",
-    "GOOGLE_",
-    "LINE_",
-    "ANTHROPIC_",
-    "DEEPSEEK_",
-    "QWEN_OCR_",
-    "BMS_AI_",
-    "BMS_SLIP_",
-    "BMS_AI_MODEL",
+  // ไม่มี allowlist แล้ว — แสดง env ทุกตัวที่โปรเซสเห็น
+  //
+  // เดิมกรองด้วย prefix ผลคือ env ที่สำคัญที่สุดต่อการตรวจสอบ
+  // (JWT_SECRET, BMS_SECRET_KEY, BMS_CRON_SECRET, BMS_JOB_TOKEN, ADMIN_TOKEN,
+  // POSTGRES_*, ธงเปิด/ปิดฟีเจอร์) ไม่โผล่เลยแม้แต่ตัวเดียว — คนเปิดหน้านี้เพื่อ
+  // เช็คว่า "ตั้ง BMS_SECRET_KEY แล้วยัง" จึงได้คำตอบว่า "ไม่มี" ทั้งที่ตั้งแล้ว
+  // (เจอจริง 2026-08-27) · หน้าที่บอกไม่ครบแต่ดูเหมือนครบ แย่กว่าไม่มีหน้านี้
+  const allowExact = [
+    "JWT_SECRET",
+    "BMS_SECRET_KEY",
+    "BMS_CHECKOUT_SECRET",
+    "BMS_CRON_SECRET",
+    "BMS_JOB_TOKEN",
+    "ADMIN_TOKEN",
+    "BMS_ALLOW_FAKE_SEED",
+    "BMS_APP_BASE_URL",
+    "ETAX_ENABLED",
+    "PHARMACY_INTAKE_ENABLED",
+    "PHARMACY_AI_ENABLED",
+    "PHARMACY_PROTOCOLS_ENABLED",
+    "COOKIE_SECURE",
+    "STORAGE_DRIVER",
+    "META_GRAPH_VERSION",
+    "MAIL_PROVIDER",
   ];
 
   const out: EnvRow[] = [];
+  const seen = new Set<string>();
+
+  // ตัวที่ประกาศชื่อไว้ตรง ๆ ต้องขึ้นแม้ค่าจะว่าง — "ไม่ได้ตั้ง" คือคำตอบที่คนมาหา
+  for (const key of allowExact) {
+    seen.add(key);
+    const value = String(obj[key] ?? "");
+    out.push({
+      key,
+      value: PRESENCE_ONLY.has(key)
+        ? describePresence(t, key, value)
+        : value || t("admin_env.env_not_set"),
+      masked: PRESENCE_ONLY.has(key),
+    });
+  }
+
   for (const [k, raw] of Object.entries(obj)) {
-    if (!allowPrefixes.some((p) => k.startsWith(p))) continue;
+    if (seen.has(k)) continue;
 
     const value = String(raw ?? "");
-    const sensitive = isSensitiveKey(k);
+    if (PRESENCE_ONLY.has(k)) {
+      out.push({ key: k, value: describePresence(t, k, value), masked: true });
+      continue;
+    }
+    // ปิดบังจากทั้งชื่อและค่า — ชื่อที่ไม่บอกว่าเป็นความลับอาจถือ DSN ที่มีรหัสอยู่ข้างใน
+    const sensitive = isSensitiveKey(k) || valueLooksSensitive(value);
 
     out.push({
       key: k,
@@ -130,7 +199,7 @@ function buildActiveProviderSummary(t: (key: string, vars?: Record<string, strin
   return [
     {
       scope: "chat",
-      label: "Chat / Tool Calling",
+      label: t("admin_ui.en_chat_tool_calling_a07ff"),
       configuredProvider: configuredChat,
       effectiveProvider: effectiveChat?.provider ?? null,
       model: effectiveChat?.model ?? null,
@@ -147,7 +216,7 @@ function buildActiveProviderSummary(t: (key: string, vars?: Record<string, strin
     },
     {
       scope: "sensitive",
-      label: "Sensitive / Baseline",
+      label: t("admin_ui.en_sensitive_baseline_9b1d4"),
       configuredProvider: configuredSensitive,
       effectiveProvider: effectiveSensitive?.provider ?? null,
       model: effectiveSensitive?.model ?? null,
@@ -164,7 +233,7 @@ function buildActiveProviderSummary(t: (key: string, vars?: Record<string, strin
     },
     {
       scope: "ocr",
-      label: "Slip OCR",
+      label: t("admin_ui.en_slip_ocr_d0c22"),
       configuredProvider: configuredOcr,
       effectiveProvider: effectiveOcr?.provider ?? null,
       model: effectiveOcr?.model ?? null,
@@ -289,10 +358,10 @@ function buildConfigDiagnostics(t: (key: string, vars?: Record<string, string | 
 }
 
 export default async function EnvPage() {
-  const lang = (cookies().get("lang")?.value === "en" ? "en" : "th") as Lang;
+  const lang = ((await cookies()).get("lang")?.value === "en" ? "en" : "th") as Lang;
   const t = (key: string, vars?: Record<string, string | number>) => getMessage(lang, key, vars);
 
-  const env = pickEnv(process.env);
+  const env = pickEnv(t, process.env);
   const activeProviders = buildActiveProviderSummary(t);
   const recentUsage = await listRecentAiUsageEventsGlobal(10);
   const providerHealth = await listAiProviderHealth();

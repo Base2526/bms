@@ -6,11 +6,10 @@
     "dev": "tsx watch src/ws.ts",
     "build": "tsc",
     "start_a": "node dist/ws.js",
-
-     "start": "NODE_ENV=production tsx src/ws.ts"
+    "start": "NODE_ENV=production tsx src/ws.ts"
   },
   "dependencies": {
-    "@graphql-tools/schema": "^10.0.0",
+    "@graphql-tools/schema": "10.1.5",
     "cookie": "^1.0.2",
     "graphql": "^16.9.0",
     "graphql-subscriptions": "^2.0.0",
@@ -21,6 +20,7 @@
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",
+    "@types/ws": "^8.18.1",
     "typescript": "^5.4.0"
   }
 }

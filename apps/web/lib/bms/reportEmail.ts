@@ -41,7 +41,17 @@ export type EmailReportResult = {
 const REPORT_LABEL_TH: Record<ReportType, string> = {
   SALES: "ยอดขาย",
   INVENTORY: "สต็อกสินค้า",
-  PROFIT: "กำไร (ประมาณการ)",
+  PROFIT: "กำไรขั้นต้น",
+  PRODUCTS: "ประสิทธิภาพสินค้า",
+  PAYMENTS: "การรับเงินและกระทบยอด",
+  PURCHASES: "จัดซื้อและซัพพลายเออร์",
+  CUSTOMERS: "ลูกค้า",
+  OPERATIONS: "ปฏิบัติการและการควบคุม",
+  SPECIALIZED: "รายงานเฉพาะประเภทร้าน",
+  VAT_SALES: "รายงานภาษีขาย",
+  VAT_PURCHASE: "รายงานภาษีซื้อ",
+  STOCK_LEDGER: "รายงานสินค้าและวัตถุดิบ",
+  BOARD_GAME_ANALYTICS: "กำไรและการใช้โต๊ะบอร์ดเกม",
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -74,7 +84,7 @@ export async function emailGeneratedReport(
 
   // ต้องมีแถวใน bms_generated_reports ที่ tenant นี้เป็นเจ้าของ fileId นี้จริง — กัน enumerate
   // fileId ข้าม tenant (pattern เดียวกับ route ดาวน์โหลด)
-  const owned = await findGeneratedReportByFileId(tenantId, input.fileId);
+  const owned = await findGeneratedReportByFileId(tenantId, input.fileId, ctx);
   if (!owned) throw new Error("ไม่พบรายงานนี้ หรือไม่ใช่ของร้านนี้");
 
   const { rows } = await query<{
