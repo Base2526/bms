@@ -1048,8 +1048,9 @@ deployment profile. The operator contract and remaining release gates live in
   before `recordPosSale()`, so a corrected cash tender sells once. An ACCEPTED proposal with no
   live POS bill can be cancelled to REJECTED under the sale lock (`retail.kiosk.cancel_accepted`).
   Each kiosk holds at most 100 PENDING proposals within 30 minutes; expiry uses the database clock
-  and writes `retail.kiosk.expire`. The guest page resets after 120 s idle, never while a send is
-  uncertain, and returns to Thai.
+  and writes `retail.kiosk.expire`. The guest page resets after 120 s idle and returns to Thai
+  when no send is uncertain. An uncertain send retains its exact body/key and masks the prior
+  guest's cart after 120 s; staff must check POS before restarting the screen.
 - `recordPosSale()` is the sole money/stock path. It uses the stable proposal
   idempotency key; finalization verifies the exact bill lines and links `order_id`
   to the proposal with audit in that transaction. Never infer kiosk sales from
