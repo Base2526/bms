@@ -15,6 +15,12 @@ import type { PairingTarget } from './pairing';
 
 const SERVICE = 'com.bms.pos.device';
 
+// THIS_DEVICE_ONLY: the token never travels in an iCloud/iTunes backup to another device.
+// Background reads after the first unlock keep working exactly as before. Loading never writes
+// (DeviceContext relies on that), so an item saved by an older build keeps its class until the
+// device is paired again.
+const ACCESSIBLE = Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY;
+
 /** ค่าที่อ่านไม่ได้ (Keychain ล้ม/ยังไม่ปลดล็อกเครื่อง) ต่างจาก "ยังไม่เคยจับคู่" — ผู้เรียกต้องแยกสองอย่างนี้ */
 export type LoadResult =
   | { status: 'PAIRED'; target: PairingTarget }
@@ -45,7 +51,7 @@ export async function savePairing(target: PairingTarget): Promise<void> {
       service: SERVICE,
       // หลังบูตต้องปลดล็อกเครื่องครั้งแรกก่อน จากนั้นอ่านได้แม้หน้าจอล็อกอีกครั้ง
       // หากเปิดก่อนปลดล็อก DeviceProvider จะลองอ่านซ้ำเมื่อแอปกลับมา foreground
-      accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
+      accessible: ACCESSIBLE,
     },
   );
   if (!stored)
