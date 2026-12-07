@@ -37,6 +37,9 @@ object GuestNavigationPolicy {
             return decoded == normalized && (normalized == publicApi ||
                 (bound.workflow == "restaurant" && normalized.startsWith("$publicApi/attract/")))
         }
+        // The customer page uses only the two API families above. Every other API
+        // (GraphQL at /api/graphql, auth, public retail, cron, ...) stays unreachable.
+        if (normalized == "/api" || normalized.startsWith("/api/")) return false
         return true
     }
 }
