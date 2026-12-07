@@ -11,6 +11,8 @@ type RouteContext = { params: Promise<{ token: string }> };
 
 async function admitted(token: string, action: string, ceiling: number) {
   const result = await checkRestaurantKioskRateLimit(token, `retail:${action}`, ceiling);
+  if (result.status === 410) return NextResponse.json({ code: "UNAVAILABLE", error: "จอนี้ไม่พร้อมใช้งาน" },
+    { status: 410, headers: { "cache-control": "no-store" } });
   return result.status === 200 ? null : NextResponse.json({
     code: result.status === 503 ? "RATE_LIMIT_UNAVAILABLE" : "RATE_LIMITED",
     error: result.status === 503 ? "จอไม่พร้อมใช้งาน กรุณาติดต่อพนักงาน" : "กรุณารอสักครู่แล้วลองใหม่",

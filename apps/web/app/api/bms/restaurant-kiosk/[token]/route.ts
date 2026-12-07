@@ -18,6 +18,8 @@ type RouteContext = { params: Promise<{ token: string }> };
 async function limited(token: string, action: string, ceiling: number) {
   const result = await checkRestaurantKioskRateLimit(token, action, ceiling);
   if (result.status === 200) return null;
+  if (result.status === 410) return NextResponse.json({ code: "KIOSK_UNAVAILABLE",
+    error: "จอสั่งอาหารนี้ปิดใช้งานแล้ว" }, { status: 410, headers: { "cache-control": "no-store" } });
   return NextResponse.json({ code: result.status === 503 ? "RATE_LIMIT_UNAVAILABLE" : "RATE_LIMITED",
     error: result.status === 503
     ? "จอสั่งอาหารขัดข้องชั่วคราว กรุณาติดต่อพนักงาน"
@@ -42,7 +44,8 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
     }
     const menu = await restaurantKioskMenu(token);
     const attractImages = await publicKioskAttractImages(token);
-    return NextResponse.json({ ...menu, attractImages });
+    // Readiness and token-bearing image URLs must never be served from a shared cache.
+    return NextResponse.json({ ...menu, attractImages }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     if (!(error instanceof RestaurantCheckError)) throw error;
     return NextResponse.json({ error: publicErrorMessage(error, "จอสั่งอาหารไม่พร้อมใช้งาน") },
@@ -94,15 +97,21 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       items: Array.isArray(body.items) ? body.items as any[] : [],
       expectedQuoteFingerprint: typeof body.quoteFingerprint === "string" ? body.quoteFingerprint : undefined,
       expectedQuoteVersion: body.quoteVersion,
-      deviceCredential: req.headers.get("x-kiosk-device-token") ?? undefined,
+      // An empty header is absent, never a failed device check that would clear the screen.
+      deviceCredential: req.headers.get("x-kiosk-device-token") || undefined,
     });
     return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
   } catch (error) {
     if (!(error instanceof RestaurantCheckError)) throw error;
-    return NextResponse.json({ code: error instanceof RestaurantCheckError
-      && (error.code === "KIOSK_PAUSED" || error.code === "QUOTE_CHANGED") ? error.code : undefined,
+    // Explicit codes let native clients tell "nothing was created" (PAUSED, QUOTE_CHANGED) from
+    // "a proposal already exists for this key" (IDEMPOTENCY_MISMATCH). A failed device check
+    // keeps 410 for existing clients but is labelled apart from a rotated URL.
+    const code = error.code === "KIOSK_DEVICE_UNAVAILABLE" ? "DEVICE_UNAVAILABLE"
+      : ["KIOSK_PAUSED", "QUOTE_CHANGED", "IDEMPOTENCY_MISMATCH", "KIOSK_UNAVAILABLE"].includes(error.code)
+        ? error.code : undefined;
+    return NextResponse.json({ code,
       error: publicErrorMessage(error, "ส่งคำขอไม่สำเร็จ กรุณาติดต่อพนักงาน") },
-      { status: error instanceof RestaurantCheckError && error.code === "KIOSK_UNAVAILABLE" ? 410 : 409,
+      { status: error.code === "KIOSK_UNAVAILABLE" || error.code === "KIOSK_DEVICE_UNAVAILABLE" ? 410 : 409,
         headers: { "cache-control": "no-store" } });
   }
 }

@@ -143,6 +143,17 @@ class RestaurantKioskApiTest {
         }
     }
 
+    @Test fun idempotencyMismatchKeepsTheSavedAttempt() {
+        // The proposal for this key exists on the server; the device must not drop its only link.
+        val stub = Stub(HttpReply(409, """{"code":"IDEMPOTENCY_MISMATCH","error":"x"}"""))
+        try { RestaurantKioskApi(stub).submit(url, """{"action":"submit","idempotencyKey":"fixed-key-123"}""")
+            fail("Expected IDEMPOTENCY_MISMATCH") }
+        catch (error: KioskApiError) {
+            assertEquals("IDEMPOTENCY_MISMATCH", error.code)
+            assertFalse(isDefiniteKioskSubmitRejection(error.code))
+        }
+    }
+
     @Test fun networkAndInvalidResponseFailClosed() {
         val stub = Stub()
         val api = RestaurantKioskApi(stub)

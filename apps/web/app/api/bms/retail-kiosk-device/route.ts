@@ -12,6 +12,8 @@ export const dynamic = "force-dynamic";
 
 async function admission(credential: string, action: string, ceiling: number) {
   const result = await checkRestaurantKioskRateLimit(credential, `retail-device:${action}`, ceiling);
+  if (result.status === 410) return NextResponse.json({ error: "เครื่องไม่พร้อมใช้งาน" },
+    { status: 401, headers: { "cache-control": "no-store" } });
   return result.status === 200 ? null : NextResponse.json({
     code: result.status === 503 ? "RATE_LIMIT_UNAVAILABLE" : "RATE_LIMITED",
     error: result.status === 503 ? "ตรวจการจำกัดคำขอไม่ได้ กรุณาติดต่อพนักงาน"

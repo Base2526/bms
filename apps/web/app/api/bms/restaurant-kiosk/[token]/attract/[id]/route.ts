@@ -12,6 +12,7 @@ type Context = { params: Promise<{ token: string; id: string }> };
 async function handleGET(_req: Request, { params }: Context) {
   const { token, id } = await params;
   const limited = await checkRestaurantKioskRateLimit(token, "attract-media", 120);
+  if (limited.status === 410) return NextResponse.json({ error: "unavailable" }, { status: 410 });
   if (limited.status !== 200) return NextResponse.json({ error: "unavailable" }, { status: limited.status });
   try {
     const scope = await restaurantKioskScope(token);

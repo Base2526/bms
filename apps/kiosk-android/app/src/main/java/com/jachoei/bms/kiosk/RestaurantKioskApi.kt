@@ -55,6 +55,9 @@ class RestaurantKioskApi(private val transport: KioskTransport,
             "REDIS_UNAVAILABLE" else "SERVER")
         if (reply.status == 409 && data.optString("code") == "KIOSK_PAUSED") throw KioskApiError("PAUSED")
         if (reply.status == 409 && data.optString("code") == "QUOTE_CHANGED") throw KioskApiError("QUOTE_CHANGED")
+        // A proposal already exists for this key: not a definite rejection, keep the attempt.
+        if (reply.status == 409 && data.optString("code") == "IDEMPOTENCY_MISMATCH")
+            throw KioskApiError("IDEMPOTENCY_MISMATCH")
         if (reply.status !in 200..299) throw KioskApiError("REJECTED")
         return data
     }
