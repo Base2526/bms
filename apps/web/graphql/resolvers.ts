@@ -1,4 +1,5 @@
 import crypto, { randomUUID }  from "crypto";
+import { isoTimestampValue } from "./timestampFields";
 import { GraphQLError } from "graphql/error";
 import bcrypt from 'bcryptjs';
 import { getClient, query, runInTransaction } from "@/lib/db";
@@ -812,7 +813,15 @@ const rawResolvers = {
       }
     },
   },
+  Notification: {
+    created_at: (parent: any) => isoTimestampValue(parent?.created_at),
+  },
+  Comment: {
+    created_at: (parent: any) => isoTimestampValue(parent?.created_at),
+    updated_at: (parent: any) => isoTimestampValue(parent?.updated_at ?? parent?.created_at),
+  },
   User: {
+    created_at: (parent: any) => isoTimestampValue(parent?.created_at),
     email: (parent: any, _: any, ctx: any) => canReadStaffContact(parent, ctx) ? parent?.email ?? null : null,
     phone: (parent: any, _: any, ctx: any) => canReadStaffContact(parent, ctx) ? parent?.phone ?? null : null,
     themePreference: (parent: any) => parent?.themePreference ?? parent?.theme_preference ?? null,

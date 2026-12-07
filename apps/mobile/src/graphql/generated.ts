@@ -2966,6 +2966,8 @@ export type SchemaBmsIssueStoreCreditInput = {
   code: InputMaybe<Scalars['String']['input']>;
   customerId: InputMaybe<Scalars['ID']['input']>;
   expiresAt: InputMaybe<Scalars['String']['input']>;
+  /** Retry key: with no code, the same key returns the same card instead of issuing a second one. */
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -11603,6 +11605,7 @@ export type SchemaMutationBmsAdjustLoyaltyPointsArgs = {
 
 export type SchemaMutationBmsAdjustStockArgs = {
   delta: Scalars['Int']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   locationId: Scalars['ID']['input'];
   note: InputMaybe<Scalars['String']['input']>;
   size: Scalars['String']['input'];

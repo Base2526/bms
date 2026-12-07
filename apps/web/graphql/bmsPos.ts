@@ -7,8 +7,8 @@ import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { loadPermissions, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
-import { audit } from "@/lib/bms/audit";
-import { listLocations, listLocationsForUser, upsertLocation } from "@/lib/bms/locations";
+import { audit, auditActorFromCtx } from "@/lib/bms/audit";
+import { listLocations, listLocationsForUser, upsertLocation, userCanAccessLocation } from "@/lib/bms/locations";
 import {
   clearCashierPin,
   closePosShift,
@@ -19,6 +19,8 @@ import {
   listTenantStaff,
   listPosDevices,
   openPosShift,
+  posDeviceLocationId,
+  posShiftLocationId,
   setCashierAccountMode,
   setCashierPin,
   upsertPosDevice,
@@ -253,12 +255,9 @@ export const bmsPosResolvers = {
     async bmsUpdateTaxSettings(_p: unknown, args: { input: any }, ctx: any) {
       await requirePermission(ctx, "tax.setting.manage");
       const tenantId = getTenantId(ctx);
-      const before = await getVatSettings(tenantId);
       try {
-        const after = await updateVatSettings(tenantId, args.input);
-        // ค่าพวกนี้เปลี่ยนเอกสารที่ออกให้ลูกค้า — ต้องรู้ว่าใครเปลี่ยนจากอะไรเป็นอะไร
-        await audit(ctx, "tax.setting.update", tenantId, { before, after });
-        return after;
+        // The service writes the before/after audit in the same transaction as the settings row.
+        return await updateVatSettings(tenantId, args.input, auditActorFromCtx(ctx));
       } catch (e: any) {
         throw new GraphQLError(e?.message || "บันทึกค่าตั้งภาษีไม่สำเร็จ", {
           extensions: { code: "BAD_USER_INPUT" },
@@ -352,11 +351,8 @@ export const bmsPosResolvers = {
     async bmsUpsertProductPack(_p: unknown, args: { input: UpsertPackInput }, ctx: any) {
       await requirePermission(ctx, "product.edit");
       try {
-        const pack = await upsertProductPack(getTenantId(ctx), args.input);
-        await audit(ctx, "product.pack.upsert", pack.id, {
-          sku: pack.productSku, size: pack.size, packCode: pack.packCode,
-        });
-        return pack;
+        // The service writes the audit (price before/after) in the same transaction as the pack.
+        return await upsertProductPack(getTenantId(ctx), args.input, auditActorFromCtx(ctx));
       } catch (e: any) {
         throw new GraphQLError(e?.message || "บันทึกหน่วยขายไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
       }
@@ -364,9 +360,7 @@ export const bmsPosResolvers = {
 
     async bmsDeleteProductPack(_p: unknown, args: { id: ID_ }, ctx: any) {
       await requirePermission(ctx, "product.edit");
-      const ok = await deleteProductPack(getTenantId(ctx), args.id);
-      if (ok) await audit(ctx, "product.pack.delete", args.id);
-      return ok;
+      return deleteProductPack(getTenantId(ctx), args.id, auditActorFromCtx(ctx));
     },
 
     /** เดินคิวด้วยมือ — ปกติ cron ทำให้ แต่ต้องกดเองได้ตอนไล่ปัญหา */
@@ -391,10 +385,17 @@ export const bmsPosResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pos.shift.open");
+      const tenantId = getTenantId(ctx);
+      const openedBy = String(requireAuth(ctx).author_id);
+      // A device outside the caller's branches answers like a missing device.
+      const deviceLocation = await posDeviceLocationId(tenantId, args.deviceId);
+      if (!deviceLocation || !(await userCanAccessLocation(tenantId, openedBy, deviceLocation))) {
+        return { status: "DEVICE_NOT_FOUND" };
+      }
       const result = await openPosShift({
-        tenantId: getTenantId(ctx),
+        tenantId,
         deviceId: args.deviceId,
-        openedBy: String(requireAuth(ctx).author_id),
+        openedBy,
         openingFloat: args.openingFloat ?? 0,
         pharmacistUserId: args.pharmacistUserId ?? null,
       });
@@ -432,10 +433,17 @@ export const bmsPosResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pos.shift.close");
+      const tenantId = getTenantId(ctx);
+      const closedBy = String(requireAuth(ctx).author_id);
+      // A shift outside the caller's branches answers like a shift that is not open.
+      const shiftLocation = await posShiftLocationId(tenantId, args.shiftId);
+      if (!shiftLocation || !(await userCanAccessLocation(tenantId, closedBy, shiftLocation))) {
+        return { status: "NOT_OPEN" };
+      }
       const result = await closePosShift({
-        tenantId: getTenantId(ctx),
+        tenantId,
         shiftId: args.shiftId,
-        closedBy: String(requireAuth(ctx).author_id),
+        closedBy,
         countedCash: args.countedCash,
         note: args.note ?? null,
       });

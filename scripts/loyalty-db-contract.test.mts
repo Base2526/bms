@@ -407,6 +407,15 @@ test("expiry: only overdue grants are consumed, FIFO, and rerunning is a no-op",
   const mine = await listLoyaltyLedger(tenantId, id, 50);
   assert.equal(mine.filter((e) => e.kind === "EXPIRE").length, 1,
     `รันซ้ำต้องไม่สร้าง EXPIRE เพิ่ม (รอบสองตัดไป ${second.points})`);
+  // K2a (recheck 2026-12-07): the audit row commits with the EXPIRE ledger row, once per expiry.
+  const expiryAudit = await query<{ actor_kind: string; points: string }>(
+    `SELECT actor_kind, meta->>'points' AS points FROM bms_audit_log
+      WHERE tenant_id = $1 AND action = 'loyalty.expire' AND target = $2`,
+    [tenantId, id]
+  );
+  assert.equal(expiryAudit.rowCount, 1, "ตัดแต้มหนึ่งครั้งต้องมี audit หนึ่งแถว");
+  assert.equal(expiryAudit.rows[0].actor_kind, "SYSTEM", "รันโดยไม่มีผู้ใช้ = SYSTEM");
+  assert.ok(Number(expiryAudit.rows[0].points) >= 400, "audit บอกจำนวนแต้มที่ตัด");
 });
 
 test("tier: review picks the highest threshold met, and non-members get no tier", async () => {

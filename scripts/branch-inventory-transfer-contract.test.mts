@@ -68,7 +68,8 @@ test("device scope lookup addresses an exact transfer or count instead of only t
     /AND \(\$5::uuid IS NULL OR t\.from_location = \$5 OR t\.to_location = \$5\)/,
   );
   assert.match(counts, /AND \(\$4::uuid IS NULL OR c\.id = \$4\)/);
-  assert.match(counts, /listStockCounts\(tenantId, null, 1, id\)/);
+  // The exact-id lookup keeps the caller's branch scope (recheck 2026-12-07).
+  assert.match(counts, /listStockCounts\(tenantId, null, 1, id, null, allowedLocationIds\)/);
   assert.match(counts, /AND \(\$5::uuid IS NULL OR c\.location_id = \$5\)/);
   assert.match(
     posDevice,

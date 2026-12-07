@@ -956,6 +956,24 @@ Because `/admin/permissions` itself stays behind `requireSuper` (`bmsDashboard.t
 can never grant `user.manage` to anyone — only the shop `Administrator` can, which also makes
 unticking it the kill switch for this feature.
 
+### POS + backend recheck changes (2026-12-07)
+
+No migration. Ledger: [pos-backend-recheck-2026-12-07.md](pos-backend-recheck-2026-12-07.md).
+
+- `bmsAdjustStock(..., idempotencyKey: String)` — optional retry key stored in
+  `bms_inventory_operation_idempotency` (`9.88`); the same key replays the first result, a different
+  request with that key is refused. The admin bulk dialog sends one key per row.
+- `BmsIssueStoreCreditInput.idempotencyKey` — optional; with no `code`, the card code is derived
+  from the tenant and key, so a retry returns the same card instead of issuing a second one.
+- `report.view` resolvers, saved single-location reports, the shift overview/export
+  (`/api/bms/pos-shifts`) and admin open/close shift stay inside the caller's
+  `bms_user_allowed_locations`: one branch is the default, several must be picked, an outside branch
+  answers `NOT_FOUND`/404. The tenant-wide `bmsDashboard` is a known residual.
+- `x-scope: web` requests whose storefront user differs from the staff session get `FORBIDDEN`
+  (`MIXED_IDENTITY`) instead of staff permissions.
+- POS device-only member, recent sale and deposit reads return a masked phone (last four digits).
+- `User.createdAt`, `Notification.createdAt` and `Comment.createdAt` are ISO strings.
+
 ### Orders and Customer 360 Quick Actions
 
 - `bmsCreateOrder(channel, customerRef, items)` requires `order.create`, derives the tenant and

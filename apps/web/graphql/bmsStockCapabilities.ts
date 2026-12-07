@@ -2,6 +2,7 @@ import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
+import { userCanAccessLocation } from "@/lib/bms/locations";
 import {
   isCapabilityEnabledInTx,
   listStoreCapabilities,
@@ -345,10 +346,25 @@ export const bmsStockCapabilityResolvers = {
     },
     async bmsRecordInventoryWastage(_p: unknown, args: { input: any }, ctx: any) {
       await requirePermission(ctx, "stock.adjust");
+      const tenantId = getTenantId(ctx);
+      const input = args.input ?? {};
+      // Same branch rule as bmsAdjustStock: write-off moves stock, so a branch-limited actor may only
+      // record it for a branch they hold.
+      const permissionActor = String(ctx?.admin?.id ?? "");
+      if (!permissionActor || !(await userCanAccessLocation(tenantId, permissionActor, input.locationId))) {
+        throw new GraphQLError("ไม่มีสิทธิ์จัดการสต็อกของสาขานี้", {
+          extensions: { code: "FORBIDDEN", http: { status: 403 } },
+        });
+      }
       try {
         return await recordInventoryWastage({
-          ...args.input,
-          tenantId: getTenantId(ctx),
+          locationId: input.locationId,
+          productSku: input.productSku,
+          size: input.size,
+          qty: input.qty,
+          reason: input.reason,
+          orderId: input.orderId ?? null,
+          tenantId,
           actorUserId: String(requireAuth(ctx).author_id),
         });
       } catch (error) {

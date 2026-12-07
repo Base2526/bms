@@ -110,13 +110,22 @@ import {
   getPosShiftExportData,
   isPosShiftOverviewDate,
   listPosShiftOverview,
+  posShiftLocationId,
   type PosShiftOverviewRow,
 } from "../pos";
 import { getDashboard } from "../dashboard";
 import { explainInventoryRisk, findInventoryTransferOpportunities, getInventoryForecastAccuracy, getInventoryIntelligence } from "../inventoryIntelligence";
 import { getInventoryAnomalies } from "../inventoryAnomalies";
 import { getSupplierIntelligence } from "../supplierIntelligence";
-import { getCustomerBranchParking, listLocationsForUser, userHasLocationScope } from "../locations";
+import { allowedLocationIdsForUser, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
+
+/** Staff report tools follow the user's branch scope; `null` location = the whole shop. */
+async function staffReportLocation(ec: ExecCtx): Promise<{ ok: true; locationId: string | null } | { ok: false; error: string }> {
+  const userId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+  if (!userId) return { ok: false, error: "ต้องเข้าสู่ระบบในฐานะพนักงาน" };
+  const scope = await resolveReportLocationScope(ec.tenantId, userId, null);
+  return scope.ok ? scope : { ok: false, error: REPORT_SCOPE_MESSAGES[scope.reason] };
+}
 import { assignConversation, setConversationStatus, setConversationTags, addNote, getConversation, listMessages } from "../inbox";
 import { subscribeToRestock } from "../restockSubscriptions";
 import { getStoreProfile } from "../storeProfile";
@@ -1452,7 +1461,11 @@ const getInventorySummaryTool: BmsTool = {
   surfaces: ["staff"],
   permission: "report.view",
   inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => ({ ok: true, data: await getInventorySummary(ec.tenantId) }),
+  execute: async (_args, ec): Promise<ToolResult> => {
+    const scope = await staffReportLocation(ec);
+    if (!scope.ok) return scope;
+    return { ok: true, data: await getInventorySummary(ec.tenantId, scope.locationId) };
+  },
 };
 
 const getSalesSummaryTool: BmsTool = {
@@ -1481,9 +1494,15 @@ const getSalesSummaryTool: BmsTool = {
     if (scope && scope !== "all_time") return { ok: false, error: "scope ไม่ถูกต้อง" };
     if (scope === "all_time") {
       if (from || to) return { ok: false, error: "scope=all_time ห้ามส่ง from/to พร้อมกัน" };
+      const reportScope = await staffReportLocation(ec);
+      if (!reportScope.ok) return reportScope;
+      // Lifetime totals are shop-wide only.
+      if (reportScope.locationId) return { ok: false, error: "ยอดตั้งแต่เปิดร้านเป็นยอดทั้งร้าน บัญชีที่จำกัดสาขาให้ระบุช่วงวันที่แทน" };
       return { ok: true, data: await getLifetimeSalesSummary(ec.tenantId) };
     }
-    return { ok: true, data: await getSalesSummary(ec.tenantId, from, to) };
+    const reportScope = await staffReportLocation(ec);
+    if (!reportScope.ok) return reportScope;
+    return { ok: true, data: await getSalesSummary(ec.tenantId, from, to, reportScope.locationId) };
   },
 };
 
@@ -1515,9 +1534,14 @@ const getTopProductsTool: BmsTool = {
     if (scope && scope !== "all_time") return { ok: false, error: "scope ไม่ถูกต้อง" };
     if (scope === "all_time") {
       if (from || to) return { ok: false, error: "scope=all_time ห้ามส่ง from/to พร้อมกัน" };
+      const reportScope = await staffReportLocation(ec);
+      if (!reportScope.ok) return reportScope;
+      if (reportScope.locationId) return { ok: false, error: "อันดับตั้งแต่เปิดร้านเป็นของทั้งร้าน บัญชีที่จำกัดสาขาให้ระบุช่วงวันที่แทน" };
       return { ok: true, data: await getLifetimeTopSellingProducts(ec.tenantId, limit) };
     }
-    return { ok: true, data: await getTopSellingProducts(ec.tenantId, from, to, limit) };
+    const reportScope = await staffReportLocation(ec);
+    if (!reportScope.ok) return reportScope;
+    return { ok: true, data: await getTopSellingProducts(ec.tenantId, from, to, limit, reportScope.locationId) };
   },
 };
 
@@ -1794,6 +1818,9 @@ const analyzePosShiftTool: BmsTool = {
 
     let selectedShiftId = shiftId ?? null;
     let candidateNote: unknown = null;
+    // Staff assistant reads follow the signed-in user's branch scope (null = every branch).
+    const shiftActorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    const shiftScope = shiftActorId ? await allowedLocationIdsForUser(ec.tenantId, shiftActorId) : [];
 
     if (!selectedShiftId && (orderId || receiptNo)) {
       const ref = await findPosShiftOrderReference(ec.tenantId, { orderId, receiptNo });
@@ -1826,6 +1853,7 @@ const analyzePosShiftTool: BmsTool = {
 
     if (!selectedShiftId) {
       const firstPass = await listPosShiftOverview(ec.tenantId, {
+        allowedLocationIds: shiftScope,
         openedFrom,
         openedTo,
         status,
@@ -1852,6 +1880,7 @@ const analyzePosShiftTool: BmsTool = {
         };
       }
       const overview = await listPosShiftOverview(ec.tenantId, {
+        allowedLocationIds: shiftScope,
         openedFrom,
         openedTo,
         deviceId: exactDevice?.id ?? null,
@@ -1891,6 +1920,11 @@ const analyzePosShiftTool: BmsTool = {
       };
     }
 
+    // Branch scope applies to an exact shift/order reference too; outside it reads as not found.
+    const selectedLocation = await posShiftLocationId(ec.tenantId, selectedShiftId);
+    if (!selectedLocation || !shiftActorId || !(await userCanAccessLocation(ec.tenantId, shiftActorId, selectedLocation))) {
+      return { ok: false, error: `ไม่พบกะ POS ${selectedShiftId}` };
+    }
     const data = await getPosShiftExportData(ec.tenantId, selectedShiftId, null);
     if (!data) return { ok: false, error: `ไม่พบกะ POS ${selectedShiftId}` };
     const report = data.report;

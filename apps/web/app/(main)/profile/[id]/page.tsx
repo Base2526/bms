@@ -9,6 +9,10 @@ import { useSessionCtx } from '@/lib/session-context';
 
 import { maskEmailKeepLength } from "@/lib/maskEmail";
 
+/** Timestamps arrive as ISO text (User) or epoch strings (older fields); accept both. */
+const toDate = (value: string | number) =>
+  new Date(typeof value === "number" || /^\d+$/.test(String(value)) ? Number(value) : value);
+
 const Q = gql`
   query($id: ID!) {
     user(id: $id) {
@@ -74,7 +78,7 @@ function Profile({ id }: { id: string }) {
           <Descriptions.Item label="Phone">{u.phone || "-"}</Descriptions.Item>
           <Descriptions.Item label="Role">{u.role}</Descriptions.Item>
           <Descriptions.Item label="Joined">
-            {new Date(Number(u.created_at)).toLocaleString()}
+            {toDate(u.created_at).toLocaleString()}
           </Descriptions.Item>
         </Descriptions>
       </Card>
@@ -126,7 +130,7 @@ function Profile({ id }: { id: string }) {
                       <span style={{ fontSize: 12, opacity: 0.7 }}>
                         Created at:{" "}
                         {p.created_at
-                          ? new Date( Number(p.created_at) ).toLocaleString()
+                          ? toDate(p.created_at).toLocaleString()
                           : "-"}
                       </span>
                     </div>

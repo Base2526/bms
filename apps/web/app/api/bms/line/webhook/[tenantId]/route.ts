@@ -12,6 +12,7 @@ import { runPipeline } from "@/lib/bms/pipeline";
 import { getChannel } from "@/lib/bms/channels";
 import { verifyLineSignature } from "@/lib/bms/crypto";
 import { rateLimit } from "@/lib/bms/rateLimit";
+import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
 import { logConversation, notifyInboxConversationChanged, logInboundMessage, recordAiReplyDelivery, type Attachment, type ChannelDeliveryResult } from "@/lib/bms/inbox";
 import { fallbackEvidenceQuality } from "@/lib/bms/customerAnswerEvidence";
 import { persistBuffer, buildFileUrlById } from "@/lib/storage";
@@ -313,8 +314,8 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   const tenantId = (await params).tenantId?.trim();
   if (!tenantId) return NextResponse.json({ error: "tenant required" }, { status: 400 });
 
-  // rate limit ต่อร้าน (กัน abuse / flood)
-  const rl = await rateLimit(`line:${tenantId}`, 120, 60_000);
+  // stage 1: bound unverified work per shop + caller (stage 2 = per-shop bucket after the signature)
+  const rl = await limitUnverifiedWebhook(req, `line:${tenantId}`);
   if (!rl.ok) {
     return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(rl.retryAfter) } });
   }
@@ -339,6 +340,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   if (!ok) {
     await recordWebhookVerifyFailed(tenantId, "line");
     return NextResponse.json({ error: "invalid signature" }, { status: 401 });
+  }
+
+  // Only a delivery that proved it came from the platform spends the shop's own budget.
+  const verifiedLimit = await rateLimit(`line:${tenantId}`, 120, 60_000);
+  if (!verifiedLimit.ok) {
+    return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(verifiedLimit.retryAfter) } });
   }
 
   let body: { events?: LineEvent[] };

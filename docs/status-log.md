@@ -1345,3 +1345,17 @@ and Android 38/38 JVM tests with lint/debug and test APK builds. This supersedes
 Android build blocker for source validation only. Connected Android instrumentation, chosen
 screen/MDM, signed installer, real KDS and sale-receipt printer acceptance remain open; both
 customer pilots are still **No-Go**. Neither ledger proves production deployment.
+
+**POS + backend recheck (2026-12-07, no migration; branch `codex/pos-backend-recheck-20261207`)** —
+ran [pos-backend-recheck-prompt-th.md](business/pos-backend-recheck-prompt-th.md); findings, fixes and
+residuals are in [architecture/pos-backend-recheck-2026-12-07.md](architecture/pos-backend-recheck-2026-12-07.md).
+Fixes: a deposit key reused for another payment is refused; store credit issue and admin bulk stock
+adjust are retry-safe; stock counts, wastage, shift overview/export and `report.view` reads stay
+inside the user's branches; webhooks verify the shop before spending its budget and web chat 404s
+unknown shops; price/value writes (packs, AI points, loyalty expiry, VAT) audit inside their
+transaction; expense and e-Tax writes run under tenant scope; staff permissions refuse a different
+storefront identity; device-only reads mask phone numbers; Desktop sets Electron fuses and narrows
+the token and link bridges; Mobile pairs over `https` only in release builds and keeps the token out
+of backups. Verified on throwaway restored databases, desktop/mobile suites and an unpacked desktop
+build only; the tenant-wide dashboard scope, mobile return/void key persistence, sale body hashing
+and a loyalty adjust key remain residual. Nothing was deployed.

@@ -2,7 +2,10 @@ import * as Keychain from 'react-native-keychain';
 import { clearPairing, loadPairing, savePairing } from '../src/lib/deviceStore';
 
 jest.mock('react-native-keychain', () => ({
-  ACCESSIBLE: { AFTER_FIRST_UNLOCK: 'AfterFirstUnlock' },
+  ACCESSIBLE: {
+    AFTER_FIRST_UNLOCK: 'AfterFirstUnlock',
+    AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'AccessibleAfterFirstUnlockThisDeviceOnly',
+  },
   getGenericPassword: jest.fn(),
   setGenericPassword: jest.fn(),
   resetGenericPassword: jest.fn(),
@@ -21,6 +24,7 @@ describe('device secure pairing store', () => {
     await expect(loadPairing()).resolves.toEqual({ status: 'PAIRED', target });
     await expect(loadPairing()).resolves.toEqual({ status: 'PAIRED', target });
     expect(Keychain.getGenericPassword).toHaveBeenLastCalledWith({ service: 'com.bms.pos.device' });
+    expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
     expect(Keychain.resetGenericPassword).not.toHaveBeenCalled();
   });
 
@@ -32,6 +36,19 @@ describe('device secure pairing store', () => {
     (Keychain.getGenericPassword as jest.Mock).mockResolvedValueOnce({ username: target.serverUrl, password: '' });
     await expect(loadPairing()).resolves.toMatchObject({ status: 'UNAVAILABLE' });
     expect(Keychain.resetGenericPassword).not.toHaveBeenCalled();
+    expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
+  });
+
+  test('keeps the device token out of backups (THIS_DEVICE_ONLY) and never writes on load', async () => {
+    (Keychain.setGenericPassword as jest.Mock).mockResolvedValue(true);
+    await savePairing(target);
+    expect(Keychain.setGenericPassword).toHaveBeenLastCalledWith(target.serverUrl, target.token, {
+      service: 'com.bms.pos.device',
+      accessible: 'AccessibleAfterFirstUnlockThisDeviceOnly',
+    });
+    (Keychain.setGenericPassword as jest.Mock).mockClear();
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue({ username: target.serverUrl, password: target.token });
+    await loadPairing();
     expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
   });
 

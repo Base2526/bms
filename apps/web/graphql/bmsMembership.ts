@@ -8,7 +8,7 @@ import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
-import { audit } from "@/lib/bms/audit";
+import { audit, auditActorFromCtx } from "@/lib/bms/audit";
 import {
   adjustPoints,
   countMembers,
@@ -192,9 +192,8 @@ export const bmsMembershipResolvers = {
     async bmsExpireLoyaltyPoints(_p: unknown, _a: unknown, ctx: any) {
       // ยังไม่มี cron จริงในระบบนี้ — ปุ่มในหน้าแอดมินคือทางเดียวที่ตัดแต้มหมดอายุได้
       await requirePermission(ctx, "loyalty.settings");
-      const res = await expireLoyaltyPoints(getTenantId(ctx));
-      await audit(ctx, "loyalty.expire", null, res);
-      return res;
+      // Each customer's EXPIRE ledger rows and their audit commit together inside the service.
+      return expireLoyaltyPoints(getTenantId(ctx), auditActorFromCtx(ctx));
     },
   },
 };

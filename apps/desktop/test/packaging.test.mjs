@@ -103,3 +103,17 @@ test("every native packaging workflow gates the build on setup smoke and retains
     assert.ok(workflow.includes("path: apps/desktop/dist-smoke/*.png"));
   }
 });
+
+test("packaged Desktop disables Node entry points and verifies its own archive (recheck 2026-12-07, K6)", () => {
+  assert.deepEqual(pkg.build.electronFuses, {
+    runAsNode: false,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableNodeCliInspectArguments: false,
+    onlyLoadAppFromAsar: true,
+    enableEmbeddedAsarIntegrityValidation: true,
+    resetAdHocDarwinSignature: true,
+  });
+  assert.equal(pkg.build.asar, true, "asar integrity needs an asar payload");
+  const main = read("src/main.mjs");
+  assert.doesNotMatch(main, /ELECTRON_RUN_AS_NODE|utilityProcess\.fork|child_process/, "nothing relies on run-as-node");
+});
