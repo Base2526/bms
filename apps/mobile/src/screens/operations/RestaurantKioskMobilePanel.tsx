@@ -127,8 +127,8 @@ export function RestaurantKioskMobilePanel({
         if (outcome?.status !== 'REJECTED') throw new Error(outcome?.reason ?? outcome?.status ?? posText('ปฏิเสธไม่สำเร็จ'));
       }
       resetPreview();
-      setSelectedChecks(current => { const { [item.id]: _check, ...rest } = current; return rest; });
-      setReasons(current => { const { [item.id]: _reason, ...rest } = current; return rest; });
+      setSelectedChecks(current => { const next = { ...current }; delete next[item.id]; return next; });
+      setReasons(current => { const next = { ...current }; delete next[item.id]; return next; });
       await refresh().catch(() => undefined);
       if (searchResults) await search(requestCode);
     } catch (cause) {
