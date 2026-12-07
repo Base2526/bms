@@ -29,7 +29,10 @@ test("kiosk report keeps channel accounting intact and refuses invented line rev
   assert.match(ui, /KioskAttribution/);
   assert.match(reports, /GROUP BY channel/);
   assert.match(pos, /BMS Kiosk/);
+  // POS shows a verified device only from the server's 10.155 link, otherwise "unknown".
+  assert.match(pos, /submission\.deviceId && submission\.deviceLabel/);
   assert.match(pos, /ไม่ทราบเครื่องที่ส่ง/);
+  assert.match(await read("apps/web/lib/bms/restaurantKiosk.ts"), /LEFT JOIN bms_restaurant_kiosk_devices d\s+ON d\.tenant_id = s\.tenant_id AND d\.location_id = s\.location_id AND d\.id = s\.device_id/);
   assert.match(trace, /BMS Kiosk/);
   assert.doesNotMatch(service, /UPDATE bms_orders SET channel/);
 });

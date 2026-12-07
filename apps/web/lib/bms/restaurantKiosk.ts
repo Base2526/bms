@@ -406,9 +406,10 @@ export async function listRestaurantKioskSubmissions(tenantId: string, locationI
     rejection_reason: string | null;
     check_status: string | null; order_id: string | null;
     table_code: string | null; table_name: string | null; area_name: string | null;
-    split_group_no: number | null;
+    split_group_no: number | null; device_id: string | null; device_label: string | null;
   }>(
     `SELECT s.id, s.service_mode, s.kiosk_id, s.location_id, loc.name AS location_name,
+            s.device_id, d.label AS device_label,
             CASE WHEN s.status = 'PENDING' AND s.submitted_at <= now() - interval '30 minutes'
                  THEN 'EXPIRED' ELSE s.status END AS status,
             s.items, s.check_id, s.accepted_order_id, s.submitted_at, s.reviewed_at, s.rejection_reason,
@@ -417,6 +418,8 @@ export async function listRestaurantKioskSubmissions(tenantId: string, locationI
             c.split_group_no
        FROM bms_restaurant_kiosk_submissions s
        JOIN bms_locations loc ON loc.tenant_id=s.tenant_id AND loc.id=s.location_id
+       LEFT JOIN bms_restaurant_kiosk_devices d
+         ON d.tenant_id = s.tenant_id AND d.location_id = s.location_id AND d.id = s.device_id
        LEFT JOIN bms_restaurant_checks c
          ON c.tenant_id = s.tenant_id AND c.location_id = s.location_id AND c.id = s.check_id
        LEFT JOIN bms_restaurant_tables t
@@ -445,6 +448,8 @@ export async function listRestaurantKioskSubmissions(tenantId: string, locationI
     checkStatus: row.check_status, orderId: row.order_id, acceptedOrderId: row.accepted_order_id,
     tableCode: row.table_code, tableName: row.table_name, areaName: row.area_name,
     splitGroupNo: row.split_group_no,
+    // Set only by the server after verifying a native device credential (10.155).
+    deviceId: row.device_id, deviceLabel: row.device_label,
   }));
 }
 

@@ -163,6 +163,9 @@ export default function OperationsScreen({
     refreshServiceCalls,
     refreshWaitlist,
   } = useRestaurantOperations();
+  // A failed kiosk poll leaves no rows; showing 0 would tell staff nobody is
+  // waiting. Show an unknown count until the inbox reads again.
+  const kioskCountLabel = kioskError ? '?' : String(pendingKioskCount);
 
   const registerDataVisible = section === 'OVERVIEW' || section === 'REGISTER';
   const bootstrap = useQuery(PosBootstrapDocument, { skip: !session });
@@ -1109,7 +1112,7 @@ export default function OperationsScreen({
               onPress={() => setRestaurantView('QR')}
             />
             <Button
-              label={`${posText('จอสั่งอาหาร')} ${pendingKioskCount}`}
+              label={`${posText('จอสั่งอาหาร')} ${kioskCountLabel}`}
               variant={restaurantView === 'KIOSK' ? 'primary' : 'secondary'}
               onPress={() => setRestaurantView('KIOSK')}
             />
@@ -1132,7 +1135,7 @@ export default function OperationsScreen({
             <Heading text={posText("ผังโต๊ะและสถานะเมนู")} />
             <Info
               title={posText("{v0} คิว · {v1} คน", { v0: activeWaitlistCount, v1: waitingGuests })}
-              detail={`${pendingQrCount} QR · ${pendingKioskCount} ${posText('คำขอจากจอ')} · ${pendingServiceCallCount} ${posText('คำเรียกค้าง')}`}
+              detail={`${pendingQrCount} QR · ${kioskCountLabel} ${posText('คำขอจากจอ')} · ${pendingServiceCallCount} ${posText('คำเรียกค้าง')}`}
             />
             {!(floor.data?.bmsPosRestaurantFloor.tables.length ?? 0) ? (
               <>
@@ -1283,7 +1286,7 @@ export default function OperationsScreen({
             ))}
           </Card>
           <Card style={{ display: restaurantView === 'KIOSK' ? 'flex' : 'none' }}>
-            <Heading text={`${posText('จอสั่งอาหาร')} (${pendingKioskCount})`} />
+            <Heading text={`${posText('จอสั่งอาหาร')} (${kioskCountLabel})`} />
             {restaurantView === 'KIOSK' && <RestaurantKioskMobilePanel
               submissions={kioskSubmissions}
               error={kioskError}
