@@ -763,3 +763,26 @@ test('kitchen journal serializes late writes and continues after a disk error',a
   assert.equal(writes[1].one.status,'PRINTING');
   assert.equal(writes[1].two.status,'PRINTING');
 });
+
+test('the device token bridge answers only a top-level paired POS page (recheck 2026-12-07, K6)', async () => {
+  const frame = {url:'https://shop.example/pos'};
+  const sender = {mainFrame:frame};
+  const handlers = new Map();
+  const context=vm.createContext({posText,URL,mainWindow:{webContents:sender,isDestroyed:()=>false},
+    activePairing:{serverUrl:'https://shop.example',token:'pos_secret'},
+    ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on:()=>{}}});
+  vm.runInContext(`${body('isPosPath')};${body('isPairedPosFrame')};${body('isPairedCashierFrame')};${body('registerIpc')};registerIpc();`,context);
+  const read=handlers.get('bms-pos:get-device-token');
+  assert.equal(await read({sender,senderFrame:frame}),'pos_secret');
+  assert.equal(await read({sender,senderFrame:{url:'https://shop.example/pos'}}),null,'an embedded same-origin frame gets nothing');
+  assert.equal(await read({sender,senderFrame:{url:'https://other.example/pos'}}),null);
+});
+
+test('links out of the POS open in the browser only over https or local http (recheck 2026-12-07, K6)', () => {
+  const opened=[];
+  const context=vm.createContext({URL,shell:{openExternal:async(url)=>{opened.push(url);}}});
+  vm.runInContext(`${body('isExternalBrowserTarget')};${body('openExternalHttp')};`,context);
+  for (const url of ['https://docs.example/a','http://localhost:3000/admin','http://127.0.0.1/x']) context.openExternalHttp(url);
+  for (const url of ['http://shop.example/pos','http://192.168.1.20/admin','file:///C:/x','javascript:alert(1)','smb://host/share']) context.openExternalHttp(url);
+  assert.deepEqual(opened,['https://docs.example/a','http://localhost:3000/admin','http://127.0.0.1/x']);
+});

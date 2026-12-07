@@ -587,10 +587,18 @@ function isActiveOrigin(value) {
   }
 }
 
+function isExternalBrowserTarget(target) {
+  // A link out of the POS opens in the system browser only over https; plain http is limited to
+  // this computer (a Retail Local admin page), never a LAN or internet host (recheck 2026-12-07, K6).
+  if (target.protocol === "https:") return true;
+  return target.protocol === "http:"
+    && (target.hostname === "localhost" || target.hostname === "127.0.0.1" || target.hostname === "[::1]");
+}
+
 function openExternalHttp(value) {
   try {
     const target = new URL(value);
-    if (target.protocol === "https:" || target.protocol === "http:") void shell.openExternal(target.toString());
+    if (isExternalBrowserTarget(target)) void shell.openExternal(target.toString());
   } catch {}
 }
 
@@ -1988,7 +1996,8 @@ function registerIpc() {
   });
 
   ipcMain.handle("bms-pos:get-device-token", async (event) => {
-    if (!isPairedPosFrame(event)) return null;
+    // Only a window's own top-level POS page, never an embedded frame of it.
+    if (!isPairedPosFrame(event) || event.senderFrame !== event.sender.mainFrame) return null;
     return activePairing?.token ?? null;
   });
 
