@@ -153,7 +153,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `get_customer_checkout` | A1 | own `(channel, customer_ref)` only | — | completeness read; no raw PII |
 | `get_store_info`, `get_payment_info`, `get_shipping_estimate`, `detect_language` | A1/helper | yes | — | read/deterministic |
 | `list_restaurant_order_locations`, `get_restaurant_availability`, `get_restaurant_reservation_status` | A1/restaurant | restaurant customers only | `product.view` / `order.view` | exact branch ids, current aggregate table/queue/kitchen facts, opt-in area/floor and capacity-grouped counts, and own request status; no guest/table/ticket identities and no promised wait time |
-| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | read / file export; dashboard results include the live-query fetch time, not a fabricated last-change time |
+| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_sales_insights`, `get_sales_diagnostic`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | read / file export; sales insights compare equal-length periods and return bounded aggregate evidence, without customer PII; dashboard results include the live-query fetch time, not a fabricated last-change time |
 | `list_board_game_report_branches`, `get_board_game_top_games`, `get_board_game_table_revenue` | A1 | no | `report.view` | staff-only board-game report reads; actor-scoped branches, bounded loan rankings and attributed table revenue; no costs or writes |
 | `get_board_game_report` | A1 | no | `report.view` | SUMMARY, HEATMAP, OFFERS; PROFIT additionally requires `product.view` AND `tax.document.view` and returns product gross profit, never shop net profit |
 | `get_board_game_live_operations`, `get_board_game_pass_balances` | A1 | no | `board_game.session.manage` | existing operational read permission; branch-scoped floor/queue/reservations and pass balances/expiry, no customer identity or mutations |
@@ -1104,6 +1104,53 @@ Output
     byStatus[]  { status, count },
     byChannel[] { channel, revenue, orders }
 }
+
+---
+
+## get_sales_insights (staff)
+
+`report.view` only; tenant and allowed branch come from the authenticated server context. Optional
+`from`/`to` use the same store-local date validation and 30-day default as `get_sales_summary`.
+Alternatively `period: TODAY | YESTERDAY | THIS_MONTH | LAST_MONTH | THIS_YEAR | LAST_YEAR`
+derives dates on the server in the store timezone and cannot be combined with `from`/`to`;
+`THIS_MONTH` and `THIS_YEAR` are through the store's current day, not full future months/years;
+range is at most 367 days. Returns the current sales summary (gross receipt merchandise totals,
+completed refund events, net, bill count and gross average), the immediately preceding **equal
+number of calendar days**, percent changes (`null` for zero-to-nonzero; zero-to-zero is 0%), store-local
+hourly, weekday and branch gross receipt counts (weekday includes days observed; branch list is
+bounded to 30), identified new/returning customer **counts for the period and preceding equal
+period** (including a zero-base-safe returning-customer change), current catalog
+category line totals (top 15), basket pairs with counts and small-sample flags (top 10), a bounded
+top-10 product ranking and current low-stock overlap (at most 3 variants per ranked SKU and 20 output rows), `fetchedAt`, store timezone, branch scope,
+truncation flags, definitions, caveats and `/admin/reports` as the source report path. Trend is daily for up to 62
+days and monthly for longer ranges. Anonymous orders are separate and cannot be classified.
+
+The customer's first paid-or-later order in the period is called returning only if an earlier
+paid-or-later order exists in shop-wide history; a branch filter applies to the selected period.
+Hourly values and category lines are gross, not net after refunds; category totals may differ from receipts because open items and other order components are outside catalog lines. The existing top-product ranking
+excludes returned receipts, so its revenue cannot be reconciled with gross receipts. Pair counts include only positive-amount SKU lines, including returned receipts but excluding zero-amount gifts, and do not prove
+incremental sales. A zero-receipt hour/day does not establish that the shop was open or demand
+was absent. Current category labels may differ from sale-time labels. Low-stock is
+current evidence, not historical outage duration or lost sales. This tool does not establish a
+cause for sales movement, profit, promotion lift, targets, or a forecast. For those questions use
+the separate verified reports/tools if available, or state that the evidence is missing. Read-only
+recommendations never create promotions, change price or stock, or place a purchase order.
+
+---
+
+## get_sales_diagnostic (staff)
+
+`report.view` only, same server-derived tenant/branch and date validation as Reports. Requires
+`topic: DISCOUNTS | PROFIT | RETURNS`; `from`/`to` optional, or the same store-local `period`
+preset as `get_sales_insights` (never both). Reuses the existing management,
+gross-profit and POS-return report services respectively, returning a small facts bundle to the
+model. DISCOUNTS gives observed order/discount/promotion counts and amounts, **not** promotion
+lift or causation. PROFIT returns `null` cost/profit when cost evidence is incomplete, plus the
+existing evidence method/disclaimer and legacy-cost count. RETURNS gives POS return request,
+settled and pending amounts separately, aggregate reason **codes** from the five most common
+recorded notes (only known POS codes; other prefixes become `UNSPECIFIED`), and cancelled/returned order status counts; raw notes, staff and customer names,
+and recent return records are not sent to the model. POS request totals and completed refund
+events are different measures; never equate them.
 
 ---
 
