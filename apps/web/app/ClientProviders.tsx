@@ -1,30 +1,39 @@
 "use client";
 
+// Must run before any antd static message/Modal/notification call (React 19 render hook).
+import "@/lib/antdReact19Render";
 import React from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { ApolloProvider } from "@apollo/client";
-import { Spin } from "antd";
 import { client } from "@/lib/apollo";
 
-import { I18nProvider } from "@/lib/i18nContext";
+import { I18nProvider, useI18n } from "@/lib/i18nContext";
 import type { Lang } from "@/i18n";
 import AntdThemeProvider from "@/app/AntdThemeProvider";
-import RouteProgress from "@/components/RouteProgress";
+import { PosRealtimeProvider } from "@/components/realtime/RealtimeProvider";
+import { SessionProvider } from "@/lib/session-context";
+import { isLocalizedPublicPath, stripPublicLocale } from "@/lib/publicSeo";
 
-// ssr:false = server ส่ง placeholder เปล่าให้เสมอสำหรับทุกอย่างใต้ SessionLayer (รวม
+// ssr:false = server ส่ง loading placeholder ให้เสมอสำหรับทุกอย่างใต้ SessionLayer (รวม
 // AdminSidebar) เพราะ session มาจาก cookie ที่รู้ได้แค่ฝั่ง client (SWR ไป /api/auth/me)
-// เดิมไม่มี `loading` เลย → หน้าขาวล้วนจนกว่า client bundle จะโหลด+parse+hydrate เสร็จ
-// (สาเหตุหลักของ "เมนู loading ช้ามาก" ตอนโหลดครั้งแรก/reload) — spinner นี้ server-render
-// ลงไปใน HTML แรกได้ปกติเพราะเป็น component ธรรมดาไม่พึ่ง client-only API เลย ไม่กระทบ
-// auth logic ใด ๆ (SessionLayer เองไม่เปลี่ยน)
+// Keep the fallback in plain HTML/CSS so an admin waiting for the client bundle
+// sees a loading state even before Ant styles or SessionLayer are available.
+// It renders inside I18nProvider, so it follows the language the user chose.
+function SessionLoading() {
+  const { t } = useI18n();
+  return (
+    <div
+      role="status"
+      aria-label={t("common.loading_app_label")}
+      style={{ minHeight: "100vh", width: "100%", display: "grid", placeItems: "center", color: "#4b5563", fontFamily: "sans-serif" }}
+    >{t("common.loading_app")}</div>
+  );
+}
+
 const SessionLayer = dynamic(() => import("@/app/SessionLayer"), {
   ssr: false,
-  loading: () => (
-    <div style={{ display: "flex", justifyContent: "center", padding: "80px 0" }}>
-      <Spin size="large" />
-    </div>
-  ),
+  loading: () => <SessionLoading />,
 });
 
 function isAuthPath(pathname: string) {
@@ -39,7 +48,12 @@ function isAuthPath(pathname: string) {
 }
 
 function skipsSessionLayer(pathname: string) {
-  return isAuthPath(pathname) || pathname === "/checkout" || pathname === "/pos";
+  pathname = stripPublicLocale(pathname);
+  return isAuthPath(pathname) || pathname === "/learn" || pathname.startsWith("/learn/")
+    || pathname === "/installer-report" || pathname === "/checkout" || pathname === "/pos"
+    || pathname.startsWith("/pos/restaurant") || pathname.startsWith("/q/")
+    || pathname.startsWith("/kiosk/") || pathname.startsWith("/retail-kiosk/")
+    || pathname === "/tax-invoice/request";
 }
 
 export default function ClientProviders({
@@ -50,16 +64,29 @@ export default function ClientProviders({
   children: React.ReactNode;
 }) {
   const pathname = usePathname() || "";
+  const publicPathname = stripPublicLocale(pathname);
   const onPublicStandaloneRoute = skipsSessionLayer(pathname);
+  const onPublicSeoRoute = isLocalizedPublicPath(publicPathname);
+  const onPosRoute = pathname === "/pos" || pathname.startsWith("/pos/");
 
   return (
     <ApolloProvider client={client}>
-      <AntdThemeProvider>
-        <I18nProvider lang={lang}>
-          <RouteProgress />
-          {onPublicStandaloneRoute ? children : <SessionLayer>{children}</SessionLayer>}
-        </I18nProvider>
-      </AntdThemeProvider>
+      {/* I18nProvider ต้องอยู่ "นอก" AntdThemeProvider — provider ตัวนั้นอ่าน lang เพื่อเลือก
+          locale ของ antd (ปุ่ม Cancel/OK ในตัว) ถ้าอยู่ข้างในจะได้ค่า default ของ context
+          แทนภาษาที่ผู้ใช้เลือกไว้จริง */}
+      <I18nProvider lang={lang}>
+        <AntdThemeProvider>
+          {onPosRoute
+            ? <PosRealtimeProvider>{children}</PosRealtimeProvider>
+            : onPublicStandaloneRoute
+              ? children
+              : onPublicSeoRoute
+                // Public marketing copy must remain in the server HTML. SessionProvider
+                // starts in a loading state and hydrates the CTA without blanking children.
+                ? <SessionProvider>{children}</SessionProvider>
+                : <SessionLayer>{children}</SessionLayer>}
+        </AntdThemeProvider>
+      </I18nProvider>
     </ApolloProvider>
   );
 }

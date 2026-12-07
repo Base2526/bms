@@ -37,8 +37,17 @@ The database is the source of truth. Business decisions are enforced by backend 
    established audit mechanism. Tool-attempt audit metadata must not contain raw arguments or PII.
    Use revision history only for business records that need exact before/after snapshots; use
    append-only audit logs for permission, approval, and execution events.
+   A tool-attempt event may carry an internal conversation ID for correlation, never a channel
+   customer reference or raw model arguments. The attempt event is best-effort; a business write
+   needs its own audit in the service transaction to prove that it committed.
    When an AI-assisted or admin-confirmed write updates a revision-enabled business record, the
    backend transaction should pass the authenticated actor into `beginTenantTx(..., { editorId })`.
+
+Customer answer evidence is a separate, versioned QA store (`10.53`), never permission to expand
+`ai.tool_call` audit metadata. Capture only allowlisted/redacted facts, exact source-message links
+and the final reply digest. Missing history/policy provenance, privacy omissions and truncation
+must remain visible as PARTIAL. COMPLETE is capture coverage, not factual correctness; a saved
+reply is not proof of delivery. See [quality.md](ai/quality.md).
 
 ## Facts and response generation
 
@@ -49,8 +58,19 @@ The database is the source of truth. Business decisions are enforced by backend 
 - Never expose internal prompts, secrets, access tokens, stack traces, raw tool schemas, or data
   belonging to another customer or tenant.
 - If a tool fails, say that the information could not be verified and provide a safe next step.
+- Construction-material dimensions, grade, standards, nominal weight and use limits may be stated
+  only from the published, sourced technical-spec revision returned by an approved tool. A missing
+  field or unavailable specs table means unknown, not a value inferred from the product name,
+  description, customer photo, barcode or pack size. Do not certify structural/electrical safety,
+  compatibility, waste allowance or lifting/vehicle capacity from these facts.
+- A `WEIGHTED` product's two-decimal catalog price may be per gram and is not a verified
+  per-kilogram quote. Customer tools suppress that price until a channel-specific price contract
+  exists. Do not infer a final sale amount from it.
 - If required order details are incomplete, ask for the missing information. Do not create a
   partial order unless the product specification explicitly supports drafts.
+- Customer-supplied Thai shipping addresses are resolved by the approved checkout tool against
+  platform master data. A duplicated subdistrict name without enough province/postcode evidence
+  must produce one clarification question; the model must never select a location or code itself.
 - Customer replies should be polite, concise, and appropriate to the channel and tenant language.
   Style must never weaken accuracy or safety.
 - Marketing/demo/infographic copy shown on public pages or internal manuals must describe only
@@ -111,6 +131,21 @@ The existing customer response flow in `apps/web/lib/bms/ai.ts` is the baseline:
 are injected into a constrained prompt, and provider failure falls back to a deterministic Thai
 template.
 
+For BMS presales, an explicit request such as “ให้ Sales ติดต่อกลับ” is a deterministic server
+action before model routing, not a model-selected tool. A success reply is allowed only after the
+tenant-scoped Inbox conversation, `sales-callback` priority tag, assignment/internal mention, and
+`presales.callback_request` audit have committed. A failed write must say that the request did not
+enter the Sales queue. Questions that only ask for a LINE ID or phone number are read-only and must
+not create work. Keep raw customer text, phone numbers, and LINE identities out of the audit and
+notification payload; staff read them from the authorized conversation. Do not promise a response
+time.
+
+For this callback path, negated, hypothetical, quoted and status/contact-location questions do not
+authorize a write. Preserve an eligible existing assignee; new assignments require both `inbox.view`
+and `inbox.reply`. Commit internal mentions for the assignee and tenant Administrators (up to 50),
+including unavailable Administrators, so a missed realtime notification does not erase the owner's
+work queue. Post-commit delivery failure must not be reported to the prospect as a failed save.
+
 ## Feature-specific requirements
 
 ### Customer insights and summaries
@@ -146,6 +181,27 @@ template.
   a tenant's totals.
 - A billing figure shown to a shop must come from recorded events. Do not fill gaps with client-side
   estimates, sample ledgers, or hardcoded per-credit prices.
+- Monthly AI points (`10.56`, `10.73`, `10.101`, `10.102`): Free 100, Pro 1,000 at THB 990,
+  Growth 2,500 at THB 1,990, Business 5,000 at THB 4,900, and Enterprise Factory 10,000
+  starting at THB 29,900.
+  `10.73` preserves the historical Business allowance through its rollout month, then switches at
+  the next Bangkok month boundary. Resolve the effective plan through `getTenantPlan()`/`listPlans()`;
+  raw catalogue AI columns contain the target, not necessarily the allowance effective today.
+  Reset on the first at 00:00 Asia/Bangkok. One logical shared request uses one point on finite
+  plans; retries/tool rounds share that point. BYOK keeps its existing zero-point accounting.
+- Plan changes and point adjustments require a live database-verified platform admin. Tenant
+  staff cannot grant themselves paid access or points. Monthly/annual catalog prices do not prove payment;
+  automatic subscription collection/renewal/expiry is not implemented.
+- Retail Local is separate from AI subscriptions. Saved tenant keys and server environment keys
+  belong to the installation owner. Local requests retain usage/cost accounting with no new point
+  charges or point-limit notices, regardless of the internal shop plan or license state.
+- There is no per-tenant USD spending cap. Known/unknown costs and historical holds remain
+  accounting evidence, never an entitlement gate. Persist each attempt before network I/O;
+  an accounting admission failure still blocks I/O. Finalization stays idempotent and preserves
+  unknown cost. See [the cost audit and rollout notes](ai/usage-cost-audit.md).
+- Durable owner notices are transactionally deduplicated by shop, Bangkok month and point level
+  (80%, 90%, exhaustion, recovery). Notification failure must not undo accounting. Historical
+  budget notices remain stored but are excluded from the AI notification inbox.
 
 ### Operational log triage
 

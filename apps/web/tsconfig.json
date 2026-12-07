@@ -7,11 +7,18 @@
     ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "jsx": "preserve",
+    "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./*"],
-      "@core/*": ["../../packages/graphql-core/src/*"]
+      "@/*": [
+        "./*"
+      ],
+      "@core/*": [
+        "../../packages/graphql-core/src/*"
+      ],
+      "@pos-core/*": [
+        "../../packages/pos-client-core/src/*"
+      ]
     },
     "strict": true,
     "allowJs": true,
@@ -29,6 +36,7 @@
   },
   "include": [
     "app",
+    "pages",
     "i18n",
     "graphql",
     "lib",
@@ -37,7 +45,8 @@
     "store",
     "next-env.d.ts",
     ".next/types/**/*.ts",
-    "types/**/*.d.ts"
+    "types/**/*.d.ts",
+    ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

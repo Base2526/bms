@@ -2,6 +2,10 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { LineIcon, LineOaQr } from "@/components/marketing/LineOa";
+import { BMS_LINE_OA_ID, BMS_LINE_OA_URL } from "@/lib/bms/lineOfficialAccount";
+import { localizedPublicPath } from "@/lib/publicSeo";
+import { useSession } from "@/lib/useSession";
 import {
   ApiOutlined,
   BarChartOutlined,
@@ -10,6 +14,8 @@ import {
   CloseCircleOutlined,
   CodeOutlined,
   CustomerServiceOutlined,
+  DesktopOutlined,
+  FacebookFilled,
   FileTextOutlined,
   LockOutlined,
   MessageOutlined,
@@ -18,46 +24,44 @@ import {
   SafetyCertificateOutlined,
   SettingOutlined,
   ShopOutlined,
+  YoutubeFilled,
 } from "@ant-design/icons";
 
-type ConsentValue = "allow" | "reject";
+import { readAnalyticsConsent, writeAnalyticsConsent, syncAnalyticsConsent, ANALYTICS_CONSENT_EVENT, type ConsentValue } from "@/lib/analyticsConsent";
 type Lang = "th" | "en";
 
-const CONSENT_KEY = "pdpa_consent_v1";
-
-function readConsent(): { value: ConsentValue; at: string } | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(CONSENT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed?.value === "allow" || parsed?.value === "reject") return parsed;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeConsent(value: ConsentValue) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(CONSENT_KEY, JSON.stringify({ value, at: new Date().toISOString() }));
-  } catch {
-    // Local storage may be unavailable in privacy mode. Consent remains session-only.
-  }
-}
+const BMS_FACEBOOK_PAGE_URL = "https://www.facebook.com/bmsaipos";
+const BMS_YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@bmspos-ai";
 
 const COPY = {
   th: {
     description: "ระบบบริหารธุรกิจที่เปลี่ยนทุกบทสนทนาของลูกค้าให้เป็น Workflow ที่ตรวจสอบได้",
     start: "เริ่มใช้ฟรี",
+    lineAdd: "เพิ่มเพื่อน LINE",
+    lineNote: "สอบถาม/แจ้งปัญหา",
+    lineQrAria: "QR code เพิ่มเพื่อน LINE ของ BMS POS+",
+    follow: "ติดตาม BMS POS+",
+    facebookAria: "ติดตาม BMS POS+ บน Facebook",
+    youtubeAria: "ดูวิดีโอ BMS POS+ บน YouTube",
     product: "ผลิตภัณฑ์",
-    workflow: "การทำงานของ BMS",
+    about: "BMS POS+ คืออะไร",
+    aiSystem: "AI ใน BMS POS+ ทำงานอย่างไร",
+    workflow: "การทำงานของ BMS POS+",
     demo: "ทดลองคุยกับ AI",
     security: "ความปลอดภัย",
     pricing: "แพ็กเกจราคา",
     dashboard: "Dashboard ร้านค้า",
+    retailLocal: "Retail Local",
+    restaurant: "ร้านอาหารและคาเฟ่",
+    costPricing: "คำนวณต้นทุนและราคาขาย",
     resources: "เรียนรู้และช่วยเหลือ",
+    learn: "ศูนย์เรียนรู้และคู่มือ",
+    gettingStartedGuide: "เริ่มต้นใช้งานและตั้งค่าร้าน",
+    retailGuide: "คู่มือร้านค้าปลีกและค้าส่ง",
+    restaurantGuide: "คู่มือร้านอาหารและคาเฟ่",
+    boardGameGuide: "คู่มือร้านบอร์ดเกม",
+    pharmacyGuide: "คู่มือร้านขายยา",
+    inventoryGuide: "คู่มือสต็อกและคลังสินค้า",
     help: "ศูนย์ช่วยเหลือ",
     roadmap: "Roadmap",
     support: "ติดต่อทีมงาน",
@@ -70,11 +74,11 @@ const COPY = {
     footerLine: "AI Business Management System",
     pdpa: "ตั้งค่า PDPA",
     pdpaTitle: "PDPA / Cookies",
-    pdpaDesc: "เราใช้คุกกี้ที่จำเป็นเพื่อให้เว็บไซต์ทำงาน และอาจใช้คุกกี้วิเคราะห์เพื่อปรับปรุงประสบการณ์ใช้งาน คุณสามารถเลือกอนุญาตหรือปฏิเสธได้",
-    allow: "อนุญาต",
-    reject: "ปฏิเสธ",
+    pdpaDesc: "คุกกี้ที่จำเป็นช่วยให้เว็บไซต์ทำงาน หากคุณอนุญาต เมื่อเปิดใช้ Google Analytics เราจะวัดการเข้าชมหน้าสาธารณะ แหล่งที่มา และการคลิกติดต่อ/เริ่มใช้งาน คุณเปลี่ยนใจได้ที่ตั้งค่า PDPA โดยไม่กระทบการใช้งาน",
+    allow: "อนุญาตการวิเคราะห์",
+    reject: "ใช้เฉพาะที่จำเป็น",
     close: "ปิด",
-    homeAria: "หน้าแรก BMS",
+    homeAria: "หน้าแรก BMS POS+",
     pdpaDialogAria: "การตั้งค่าคุกกี้ PDPA",
     allowedState: "อนุญาตแล้ว",
     rejectedState: "ปฏิเสธแล้ว",
@@ -82,13 +86,31 @@ const COPY = {
   en: {
     description: "A business operating system that turns every customer conversation into an auditable workflow.",
     start: "Start free",
+    lineAdd: "Add us on LINE",
+    lineNote: "Questions and support",
+    lineQrAria: "QR code to add BMS POS+ on LINE",
+    follow: "Follow BMS POS+",
+    facebookAria: "Follow BMS POS+ on Facebook",
+    youtubeAria: "Watch BMS POS+ on YouTube",
     product: "Product",
-    workflow: "How BMS works",
+    about: "What is BMS POS+?",
+    aiSystem: "How AI works in BMS POS+",
+    workflow: "How BMS POS+ works",
     demo: "Try the AI",
     security: "Security",
     pricing: "Pricing",
     dashboard: "Store dashboard",
+    retailLocal: "Retail Local",
+    restaurant: "Restaurants and cafes",
+    costPricing: "Costs and selling prices",
     resources: "Learn and support",
+    learn: "Learning center & guides",
+    gettingStartedGuide: "Getting started & shop setup",
+    retailGuide: "Retail & wholesale guide",
+    restaurantGuide: "Restaurant & cafe guide",
+    boardGameGuide: "Board-game cafe guide",
+    pharmacyGuide: "Pharmacy guide",
+    inventoryGuide: "Inventory & warehouse guide",
     help: "Help center",
     roadmap: "Roadmap",
     support: "Contact support",
@@ -101,11 +123,11 @@ const COPY = {
     footerLine: "AI Business Management System",
     pdpa: "PDPA settings",
     pdpaTitle: "PDPA / Cookies",
-    pdpaDesc: "We use necessary cookies to keep the website working and may use analytics cookies to improve your experience. You can allow or reject them.",
-    allow: "Allow",
-    reject: "Reject",
+    pdpaDesc: "Necessary cookies keep this site working. With your permission, when Google Analytics is configured, we measure public-page visits, referral categories and contact/signup clicks. Change your choice in PDPA settings at any time without affecting access.",
+    allow: "Allow analytics",
+    reject: "Necessary only",
     close: "Close",
-    homeAria: "BMS home",
+    homeAria: "BMS POS+ home",
     pdpaDialogAria: "PDPA cookie settings",
     allowedState: "Allowed",
     rejectedState: "Rejected",
@@ -113,6 +135,7 @@ const COPY = {
 } as const;
 
 function AppFooterInner({ lang }: { lang?: Lang }) {
+  const { admin } = useSession();
   const locale = lang === "en" ? "en" : "th";
   const t = COPY[locale];
   const year = useMemo(() => new Date().getFullYear(), []);
@@ -120,47 +143,64 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
   const [showPdpa, setShowPdpa] = useState(false);
 
   useEffect(() => {
-    const current = readConsent();
-    if (current?.value) {
-      setConsent(current.value);
+    const current = readAnalyticsConsent();
+    if (current) {
+      setConsent(current);
       setShowPdpa(false);
     } else {
       setShowPdpa(true);
     }
+    const sync = () => setConsent(readAnalyticsConsent());
+    const storage = (event: StorageEvent) => { syncAnalyticsConsent(event); sync(); };
+    window.addEventListener(ANALYTICS_CONSENT_EVENT, sync);
+    window.addEventListener("storage", storage);
+    return () => { window.removeEventListener(ANALYTICS_CONSENT_EVENT, sync); window.removeEventListener("storage", storage); };
   }, []);
 
   const onAllow = useCallback(() => {
-    writeConsent("allow");
+    writeAnalyticsConsent("allow");
     setConsent("allow");
     setShowPdpa(false);
   }, []);
 
   const onReject = useCallback(() => {
-    writeConsent("reject");
+    writeAnalyticsConsent("reject");
     setConsent("reject");
     setShowPdpa(false);
   }, []);
 
   const productLinks = [
-    { href: "/#workflow", label: t.workflow, icon: <ApiOutlined /> },
-    { href: "/demo", label: t.demo, icon: <MessageOutlined /> },
-    { href: "/#security", label: t.security, icon: <LockOutlined /> },
-    { href: "/#pricing", label: t.pricing, icon: <ShopOutlined /> },
+    { href: localizedPublicPath("/about", locale), label: t.about, icon: <QuestionCircleOutlined /> },
+    { href: localizedPublicPath("/ai-business-system", locale), label: t.aiSystem, icon: <ApiOutlined /> },
+    { href: localizedPublicPath("/#workflow", locale), label: t.workflow, icon: <ApiOutlined /> },
+    { href: localizedPublicPath("/demo", locale), label: t.demo, icon: <MessageOutlined /> },
+    { href: localizedPublicPath("/#security", locale), label: t.security, icon: <LockOutlined /> },
+    { href: localizedPublicPath("/#pricing", locale), label: t.pricing, icon: <ShopOutlined /> },
     { href: "/admin/dashboard", label: t.dashboard, icon: <BarChartOutlined /> },
+    { href: localizedPublicPath("/retail-local", locale), label: t.retailLocal, icon: <DesktopOutlined /> },
+    { href: localizedPublicPath("/restaurant", locale), label: t.restaurant, icon: <ShopOutlined /> },
+    { href: localizedPublicPath("/cost-pricing", locale), label: t.costPricing, icon: <ShopOutlined /> },
   ];
 
   const resourceLinks = [
-    { href: "/help", label: t.help, icon: <QuestionCircleOutlined /> },
-    { href: "/roadmap", label: t.roadmap, icon: <ApiOutlined /> },
-    { href: "/support", label: t.support, icon: <CustomerServiceOutlined /> },
-    { href: "/help", label: t.faq, icon: <BookOutlined /> },
+    { href: localizedPublicPath("/learn", locale), label: t.learn, icon: <BookOutlined /> },
+    { href: localizedPublicPath("/learn/getting-started", locale), label: t.gettingStartedGuide, icon: <BookOutlined /> },
+    { href: localizedPublicPath("/learn/retail", locale), label: t.retailGuide, icon: <ShopOutlined /> },
+    { href: localizedPublicPath("/learn/restaurant", locale), label: t.restaurantGuide, icon: <ShopOutlined /> },
+    { href: localizedPublicPath("/learn/board-game", locale), label: t.boardGameGuide, icon: <ShopOutlined /> },
+    { href: localizedPublicPath("/learn/pharmacy", locale), label: t.pharmacyGuide, icon: <SafetyCertificateOutlined /> },
+    { href: localizedPublicPath("/learn/inventory", locale), label: t.inventoryGuide, icon: <ShopOutlined /> },
+    { href: localizedPublicPath("/help", locale), label: t.help, icon: <QuestionCircleOutlined /> },
+    { href: localizedPublicPath("/roadmap", locale), label: t.roadmap, icon: <ApiOutlined /> },
+    { href: localizedPublicPath("/support", locale), label: t.support, icon: <CustomerServiceOutlined /> },
+    { href: localizedPublicPath("/help", locale), label: t.faq, icon: <BookOutlined /> },
   ];
 
   const legalLinks = [
-    { href: "/terms", label: t.terms, icon: <FileTextOutlined /> },
-    { href: "/privacy", label: t.privacy, icon: <SafetyCertificateOutlined /> },
-    { href: "/open-source", label: t.openSource, icon: <CodeOutlined /> },
-    { href: "/license", label: t.license, icon: <BookOutlined /> },
+    { href: localizedPublicPath("/terms", locale), label: t.terms, icon: <FileTextOutlined /> },
+    { href: localizedPublicPath("/privacy", locale), label: t.privacy, icon: <SafetyCertificateOutlined /> },
+    { href: localizedPublicPath("/open-source", locale), label: t.openSource, icon: <CodeOutlined /> },
+    { href: localizedPublicPath("/license", locale), label: t.license, icon: <BookOutlined /> },
   ];
 
   return (
@@ -169,14 +209,36 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
         <div className="bms-footer-shell">
           <div className="bms-footer-grid">
             <div className="bms-footer-brand">
-              <Link href="/" className="bms-footer-brand-line" aria-label={t.homeAria}>
+              <Link href={localizedPublicPath("/", locale)} className="bms-footer-brand-line" aria-label={t.homeAria}>
                 <span className="bms-footer-logo">
                   <img src="/icons/icon.svg" alt="" width={48} height={48} />
                 </span>
-                <span><strong>BMS</strong><small>{t.footerLine}</small></span>
+                <span><strong>BMS POS+</strong><small>{t.footerLine}</small></span>
               </Link>
               <p>{t.description}</p>
-              <Link href="/shop-signup" className="bms-footer-cta"><RocketOutlined />{t.start}</Link>
+              <Link href={admin ? "/admin/dashboard" : "/shop-signup"} className="bms-footer-cta"><RocketOutlined />{admin ? t.dashboard : t.start}</Link>
+              <div className="bms-footer-line">
+                <span className="bms-footer-line-qr"><LineOaQr url={BMS_LINE_OA_URL} label={t.lineQrAria} /></span>
+                <span className="bms-footer-line-copy">
+                  <a href={BMS_LINE_OA_URL} target="_blank" rel="noopener noreferrer" className="bms-footer-line-btn">
+                    <LineIcon size={16} />{t.lineAdd}
+                  </a>
+                  <small>{BMS_LINE_OA_ID} · {t.lineNote}</small>
+                </span>
+              </div>
+              <div className="bms-footer-social">
+                <span className="bms-footer-social-label">{t.follow}</span>
+                <div className="bms-footer-social-links">
+                  <a href={BMS_FACEBOOK_PAGE_URL} target="_blank" rel="noopener noreferrer"
+                    className="bms-footer-social-link bms-footer-social-link--facebook" aria-label={t.facebookAria}>
+                    <FacebookFilled />Facebook Page
+                  </a>
+                  <a href={BMS_YOUTUBE_CHANNEL_URL} target="_blank" rel="noopener noreferrer"
+                    className="bms-footer-social-link bms-footer-social-link--youtube" aria-label={t.youtubeAria}>
+                    <YoutubeFilled />YouTube
+                  </a>
+                </div>
+              </div>
             </div>
 
             <div className="bms-footer-columns">
@@ -187,7 +249,7 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
           </div>
 
           <div className="bms-footer-bottom">
-            <span>© {year} BMS · {t.footerLine}</span>
+            <span>© {year} BMS POS+ · {t.footerLine}</span>
             <button type="button" onClick={() => setShowPdpa(true)} aria-label={t.pdpa}>
               <SettingOutlined />{t.pdpa}{consent ? <em>({consent === "allow" ? t.allowedState : t.rejectedState})</em> : null}
             </button>
@@ -201,7 +263,7 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
             <div className="bms-pdpa-copy">
               <strong>{t.pdpaTitle}</strong>
               <span>{t.pdpaDesc}</span>
-              <span className="bms-pdpa-links"><Link href="/privacy">{t.privacy}</Link><Link href="/terms">{t.terms}</Link></span>
+              <span className="bms-pdpa-links"><Link href={localizedPublicPath("/privacy", locale)}>{t.privacy}</Link><Link href={localizedPublicPath("/terms", locale)}>{t.terms}</Link></span>
             </div>
             <div className="bms-pdpa-actions">
               <button type="button" className="bms-pdpa-secondary" onClick={onReject}><CloseCircleOutlined />{t.reject}</button>
@@ -212,7 +274,7 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
         </div>
       )}
 
-      <style>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         .bms-footer {
           background: var(--app-bg);
           padding: 26px 16px 30px;
@@ -274,6 +336,51 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
           font-weight: 600;
           box-shadow: 0 10px 24px rgba(var(--app-primary-rgb),.18);
         }
+
+        .bms-footer-line { display: flex; align-items: center; gap: 12px; }
+        .bms-footer-line-qr { display: inline-flex; border: 1px solid var(--app-border); border-radius: 10px; overflow: hidden; flex: none; }
+        .bms-footer-line-copy { display: grid; gap: 6px; justify-items: start; }
+        .bms-footer-line-copy small { color: var(--app-muted); }
+        /* #06893B is LINE green darkened to keep white text at 4.5:1. */
+        .bms-footer-line-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          border-radius: 999px;
+          padding: 7px 14px;
+          background: #06893b;
+          color: #fff;
+          text-decoration: none;
+          font-weight: 600;
+        }
+        .bms-footer-line-btn:hover { background: #057a34; color: #fff; }
+
+        .bms-footer-social { display: grid; gap: 7px; }
+        .bms-footer-social-label { color: var(--app-text); font-size: 13px; font-weight: 600; }
+        .bms-footer-social-links { display: flex; flex-wrap: wrap; gap: 8px; }
+
+        .bms-footer-social-link {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          min-height: 34px;
+          border: 1px solid var(--app-border);
+          border-radius: 9px;
+          padding: 6px 11px;
+          background: var(--app-surface);
+          color: var(--app-text);
+          text-decoration: none;
+          font-size: 13px;
+          font-weight: 500;
+          transition: background .16s ease, border-color .16s ease;
+        }
+
+        .bms-footer-social-link:hover { color: var(--app-text); }
+        .bms-footer-social-link--facebook :where(.anticon) { color: #1877f2; }
+        .bms-footer-social-link--facebook:hover { border-color: rgba(24, 119, 242, .45); background: rgba(24, 119, 242, .06); }
+        .bms-footer-social-link--youtube :where(.anticon) { color: #f00; }
+        .bms-footer-social-link--youtube:hover { border-color: rgba(255, 0, 0, .38); background: rgba(255, 0, 0, .05); }
 
         .bms-footer-column { display: grid; align-content: start; gap: 11px; }
         .bms-footer-column h2 { margin: 0 0 4px; color: var(--app-text); font-size: 14px; }
@@ -377,6 +484,14 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
           .bms-footer-brand-line strong { font-size: 16px; }
           .bms-footer-brand-line small { font-size: 12.5px; }
           .bms-footer-cta { width: 100%; justify-content: center; font-size: 13.5px; padding: 10px 15px; }
+          /* A phone can't scan its own screen: show only the button, which
+             opens the LINE app directly. */
+          .bms-footer-line-qr { display: none; }
+          .bms-footer-line, .bms-footer-line-copy, .bms-footer-line-btn { width: 100%; }
+          .bms-footer-line-btn { justify-content: center; padding: 10px 15px; }
+          .bms-footer-line-copy { justify-items: center; }
+          .bms-footer-social-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+          .bms-footer-social-link { min-width: 0; padding-inline: 8px; }
 
           /* Collapse the 3 link columns into a tighter 2-up grid so the footer
              doesn't run into one long stack of rows on narrow screens. */
@@ -399,7 +514,7 @@ function AppFooterInner({ lang }: { lang?: Lang }) {
           .bms-pdpa-actions button { justify-content: center; flex: 1; }
           .bms-pdpa-primary { order: -1; flex: 1 1 100%; }
         }
-      `}</style>
+      ` }} />
     </>
   );
 }

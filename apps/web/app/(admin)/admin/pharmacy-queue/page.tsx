@@ -1,7 +1,11 @@
-'use client';
+"use client";
+
+import { pharmacyCaseStatus, pharmacyRiskLabel, pharmacyReviewValue } from "@/i18n/pharmacyReview";
+
+import { useUiText, thaiUiText, type UiTranslator } from "@/lib/useUiText";
 import { gql, useQuery } from "@apollo/client";
-import { Table, Tag, Alert, Typography, Tabs, Space, Select, Input } from "antd";
-import { ReloadOutlined } from "@ant-design/icons";
+import { Table, Tag, Alert, Typography, Tabs, Space, Select, Input, Button, Card } from "antd";
+import { ReadOutlined, ReloadOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
@@ -21,6 +25,128 @@ const Q = gql`
     }
   }
 `;
+
+/**
+ * บันทึกการจ่ายยาที่เคาน์เตอร์ (9.29)
+ *
+ * ตารางหลักฐานถูกเขียนพร้อมบิลตั้งแต่ 9.29 แต่ไม่มีที่ไหนอ่าน — หลักฐานที่ต้องเปิด psql
+ * เพื่อดู เท่ากับตอบคำถามของคนไม่ได้ · วางไว้หน้าคิวเพราะนี่คือหน้าที่เภสัชกรอยู่จริง
+ * · สิทธิ์ pharmacy.audit.read (Pharmacist + Manager) เกณฑ์เดียวกับ audit ของเคส
+ */
+const Q_COUNTER_LOG = gql`
+  query PharmacyCounterLog($from: String) {
+    bmsPharmacistCounterAuthorizations(from: $from, limit: 100) {
+      total
+      items {
+        id orderId orderCode taxDocNo productSku productName size qty
+        salePolicy policyStatus pharmacistName cashierName note createdAt
+      }
+    }
+  }
+`;
+
+/** ป้ายนโยบายที่ถูกปลด — สีเดียวกับความหมายที่หน้า POS ใช้ */
+const POLICY_COLOR: Record<string, string> = {
+  PRESCRIPTION_REQUIRED: "volcano",
+  ONLINE_SALE_PROHIBITED: "magenta",
+  PHARMACIST_APPROVAL: "orange",
+  SHORT_SAFETY_CHECK: "gold",
+  UNKNOWN: "default",
+};
+
+function CounterAuthorizationLog({ timeRange }: { timeRange: string }) {
+  const uiText = useUiText();
+  const { t } = useI18n();
+  const { data, loading } = useQuery(Q_COUNTER_LOG, {
+    variables: { from: createdAfterFor(timeRange) },
+    fetchPolicy: "cache-and-network",
+  });
+  const page = data?.bmsPharmacistCounterAuthorizations;
+  const rows = page?.items ?? [];
+
+  return (
+    <Card
+      size="small"
+      style={{ marginTop: 16 }}
+      title={t("admin_pharmacy_queue.counter_log_title")}
+      extra={
+        <Text type="secondary">
+          {t("admin_pharmacy_queue.counter_log_total", { count: page?.total ?? 0 })}
+        </Text>
+      }
+    >
+      <Text type="secondary" style={{ display: "block", marginBottom: 10 }}>
+        {t("admin_pharmacy_queue.counter_log_hint")}
+      </Text>
+      <Table
+        rowKey="id"
+        size="small"
+        loading={loading}
+        dataSource={rows}
+        pagination={{ pageSize: 10, hideOnSinglePage: true }}
+        scroll={{ x: "max-content" }}
+        locale={{ emptyText: t("admin_pharmacy_queue.counter_log_empty") }}
+        columns={[
+          {
+            title: t("admin_pharmacy_queue.counter_col_time"),
+            dataIndex: "createdAt",
+            key: "createdAt",
+            render: (v: string) => new Date(v).toLocaleString(uiText.locale),
+          },
+          {
+            title: t("admin_pharmacy_queue.counter_col_bill"),
+            key: "bill",
+            render: (_: unknown, row: any) => (
+              <Space direction="vertical" size={0}>
+                <Text code>{row.orderCode}</Text>
+                {row.taxDocNo ? <Text type="secondary">{row.taxDocNo}</Text> : null}
+              </Space>
+            ),
+          },
+          {
+            title: t("admin_pharmacy_queue.counter_col_drug"),
+            key: "product",
+            render: (_: unknown, row: any) => (
+              <Space direction="vertical" size={0}>
+                <Text>{row.productName || row.productSku}</Text>
+                <Text type="secondary">{row.productSku} · {row.size}</Text>
+              </Space>
+            ),
+          },
+          { title: t("admin_pharmacy_queue.counter_col_qty"), dataIndex: "qty", key: "qty" },
+          {
+            title: t("admin_pharmacy_queue.counter_col_policy"),
+            key: "salePolicy",
+            render: (_: unknown, row: any) => (
+              <Space direction="vertical" size={0}>
+                <Tag color={POLICY_COLOR[row.salePolicy] ?? "default"}>{row.salePolicy}</Tag>
+                <Text type="secondary">{row.policyStatus}</Text>
+              </Space>
+            ),
+          },
+          {
+            title: t("admin_pharmacy_queue.counter_col_pharmacist"),
+            dataIndex: "pharmacistName",
+            key: "pharmacistName",
+            render: (v: string | null) => v || "—",
+          },
+          {
+            title: t("admin_pharmacy_queue.counter_col_cashier"),
+            dataIndex: "cashierName",
+            key: "cashierName",
+            render: (v: string | null) => v || "—",
+          },
+          {
+            title: t("admin_pharmacy_queue.counter_col_note"),
+            dataIndex: "note",
+            key: "note",
+            render: (v: string | null) => v || "—",
+          },
+        ]}
+      />
+    </Card>
+  );
+}
 
 const RISK_COLOR: Record<string, string> = {
   EMERGENCY: "red",
@@ -42,7 +168,7 @@ const STATUS_COLOR: Record<string, string> = {
   EMERGENCY_REFERRAL: "red",
   CLOSED: "default",
 };
-const STATUS_OPTIONS = Object.keys(STATUS_COLOR).map((v) => ({ value: v, label: v }));
+const STATUS_VALUES = Object.keys(STATUS_COLOR);
 
 function timeOptions(t: (key: string) => string) {
   return [
@@ -83,14 +209,14 @@ function priorityForRow(row: any): number {
   return 6;
 }
 
-function buildColumns(t: (key: string, vars?: Record<string, any>) => string) {
+function buildColumns(t: (key: string, vars?: Record<string, any>) => string, uiText: UiTranslator = thaiUiText) {
   function renderConfirmationStatus(row: any) {
     const confirmationStatus = normalizeConfirmationStatus(row);
     if (confirmationStatus === "CONFIRMED") {
       return (
         <Space direction="vertical" size={2}>
           <Tag color="green">{t("admin_pharmacy_queue.confirm_confirmed")}</Tag>
-          <Text type="secondary">{row.customerConfirmedAt ? new Date(row.customerConfirmedAt).toLocaleString() : "—"}</Text>
+          <Text type="secondary">{row.customerConfirmedAt ? new Date(row.customerConfirmedAt).toLocaleString(uiText.locale) : "—"}</Text>
         </Space>
       );
     }
@@ -127,19 +253,19 @@ function buildColumns(t: (key: string, vars?: Record<string, any>) => string) {
       key: "id",
       render: (id: string) => <Link href={`/admin/pharmacy-queue/${id}`}>{id.slice(0, 8)}</Link>,
     },
-    { title: t("admin_pharmacy_queue.col_patient"), dataIndex: "patientRelationship", key: "patientRelationship" },
+    { title: t("admin_pharmacy_queue.col_patient"), dataIndex: "patientRelationship", key: "patientRelationship", render: (value: string | null) => pharmacyReviewValue(value, uiText) },
     { title: t("admin_pharmacy_queue.col_channel"), dataIndex: "channelId", key: "channelId", render: (v: string | null) => v || "—" },
     {
       title: t("admin_pharmacy_queue.col_risk"),
       dataIndex: "riskLevel",
       key: "riskLevel",
-      render: (v: string) => <Tag color={RISK_COLOR[v] || "default"}>{v}</Tag>,
+      render: (v: string) => <Tag color={RISK_COLOR[v] || "default"}>{pharmacyRiskLabel(v, uiText)}</Tag>,
     },
     {
       title: t("admin_pharmacy_queue.col_status"),
       dataIndex: "status",
       key: "status",
-      render: (v: string) => <Tag color={STATUS_COLOR[v] || "default"}>{v}</Tag>,
+      render: (v: string) => <Tag color={STATUS_COLOR[v] || "default"}>{pharmacyCaseStatus(v, uiText)}</Tag>,
     },
     {
       title: t("admin_pharmacy_queue.col_confirmation"),
@@ -157,11 +283,12 @@ function buildColumns(t: (key: string, vars?: Record<string, any>) => string) {
       key: "needsManualIntake",
       render: (v: boolean) => (v ? <Tag color="red">{t("admin_pharmacy_queue.ai_manual_required")}</Tag> : <Tag color="default">{t("admin_pharmacy_queue.ai_normal")}</Tag>),
     },
-    { title: t("admin_pharmacy_queue.col_updated_at"), dataIndex: "updatedAt", key: "updatedAt", render: (v: string) => new Date(v).toLocaleString() },
+    { title: t("admin_pharmacy_queue.col_updated_at"), dataIndex: "updatedAt", key: "updatedAt", render: (v: string) => new Date(v).toLocaleString(uiText.locale) },
   ];
 }
 
 export default function PharmacyQueuePage() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const { can, loading: permsLoading } = useBmsPermissions();
   const [tab, setTab] = useState<"emergency" | "urgent" | "normal" | "all">("emergency");
@@ -192,9 +319,9 @@ export default function PharmacyQueuePage() {
   });
 
   if (!permsLoading && !can("pharmacy.assessment.read")) {
-    return <Alert type="warning" showIcon message={t("admin_pharmacy_queue.no_permission")} />;
+    return <Alert closable type="warning" showIcon message={t("admin_pharmacy_queue.no_permission")} />;
   }
-  if (error) return <Alert type="error" showIcon message={t("admin_pharmacy_queue.load_error")} description={error.message} />;
+  if (error) return <Alert closable type="error" showIcon message={t("admin_pharmacy_queue.load_error")} description={error.message} />;
 
   const baseRows = data?.bmsPharmacyAssessments || [];
   const confirmationCounts = baseRows.reduce(
@@ -222,10 +349,11 @@ export default function PharmacyQueuePage() {
     <div>
       <AdminPageHeader title={<Typography.Title level={4} style={{ margin: 0 }}>{t("admin_pharmacy_queue.title")}</Typography.Title>}>
         <Space>
+          <Link href="/admin/pharmacy-manual"><Button icon={<ReadOutlined />}>{t("admin_pharmacy_queue.manual_link")}</Button></Link>
           <a onClick={() => refetch()}><ReloadOutlined /> {t("admin_pharmacy_queue.refresh")}</a>
         </Space>
       </AdminPageHeader>
-      <Alert
+      <Alert closable
         type="warning"
         showIcon
         style={{ marginBottom: 12 }}
@@ -269,7 +397,7 @@ export default function PharmacyQueuePage() {
           allowClear
           placeholder={t("admin_pharmacy_queue.filter_status_placeholder")}
           style={{ width: 220 }}
-          options={STATUS_OPTIONS}
+          options={STATUS_VALUES.map(value => ({ value, label: pharmacyCaseStatus(value, uiText) }))}
           value={statusFilter}
           onChange={(v) => setStatusFilter(v)}
         />
@@ -287,7 +415,9 @@ export default function PharmacyQueuePage() {
         />
         <Select style={{ width: 160 }} options={timeOptions(t)} value={timeRange} onChange={(v) => setTimeRange(v)} />
       </Space>
-      <Table rowKey="id" loading={loading} dataSource={rows} columns={buildColumns(t)} pagination={{ pageSize: 20 }} scroll={{ x: "max-content" }} />
+      <Table rowKey="id" loading={loading} dataSource={rows} columns={buildColumns(t, uiText)} pagination={{ pageSize: 20 }} scroll={{ x: "max-content" }} />
+      {/* ตัวกรองช่วงเวลาเดียวกับคิว — คนที่ถามว่า "วันนี้จ่ายอะไรออกไป" ไม่ต้องตั้งค่าสองที่ */}
+      {can("pharmacy.audit.read") && <CounterAuthorizationLog timeRange={timeRange} />}
     </div>
   );
 }

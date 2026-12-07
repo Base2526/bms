@@ -1,4 +1,6 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
 import {
   Table, Button, Space, Tag, message, Alert, Popconfirm,
@@ -14,12 +16,17 @@ import { useIsMobile, panelWidth } from "@/app/hooks/useMediaQuery";
 import AdminPageHeader, { ResponsiveStatusFilter } from "@/components/admin/AdminPageHeader";
 import { AdminMobileList, AdminRecordCard } from "@/components/admin/AdminMobileList";
 import { useI18n } from "@/lib/i18nContext";
+import { safeStoredLinkUrl } from "@/lib/safeLinkUrl";
 
 // ---- Types --------------------------------------------------
 type PayStatus = "PENDING" | "CONFIRMED" | "REJECTED" | "REFUNDED";
-type PayMethod = "BANK_TRANSFER" | "QR" | "CARD" | "TIKTOK" | "CASH";
+type PayMethod = "BANK_TRANSFER" | "QR" | "CARD" | "TIKTOK" | "CASH" | "WALLET" | "STORE_CREDIT" | "CREDIT" | "RESERVATION_DEPOSIT";
 type Payment = {
-  id: string; orderId: string; method: PayMethod; amount: number; status: PayStatus;
+  id: string; orderId: string | null; targetType: string; reservationId: string | null;
+  memberPassId: string | null;
+  reservationDepositStatus: string | null; sourcePaymentId: string | null;
+  method: PayMethod; amount: number; status: PayStatus;
+  completedRefundAmount: number; pendingRefundAmount: number; netAmount: number;
   slipUrl: string | null; slipRef: string | null; verifyResult: string | null;
   note: string | null; verifiedBy: string | null; createdAt: string; updatedAt: string;
 };
@@ -28,12 +35,16 @@ type Payment = {
 const Q_PAYMENTS = gql`
   query BmsPayments($search: String, $status: BmsPaymentStatus, $limit: Int) {
     bmsPayments(search: $search, status: $status, limit: $limit) {
-      id orderId method amount status slipUrl slipRef verifyResult note verifiedBy createdAt updatedAt
+      id orderId targetType reservationId memberPassId reservationDepositStatus sourcePaymentId
+      method amount completedRefundAmount pendingRefundAmount netAmount
+      status slipUrl slipRef verifyResult note verifiedBy createdAt updatedAt
     }
   }
 `;
 const Q_PENDING_ORDERS = gql`
-  query { bmsOrders(status: PENDING, limit: 200) { id customer_ref total_amount shipping_fee amount_due } }
+  query PendingPaymentOrders($search: String) {
+    bmsOrders(status: PENDING, search: $search, limit: 200) { id customer_ref total_amount shipping_fee amount_due }
+  }
 `;
 const M_SUBMIT = gql`
   mutation ($orderId: ID!, $method: BmsPaymentMethod!, $amount: Float, $slipUrl: String, $slipRef: String, $note: String) {
@@ -42,7 +53,7 @@ const M_SUBMIT = gql`
     }
   }
 `;
-const M_CONFIRM = gql`mutation ($id: ID!) { bmsConfirmPayment(id: $id) { status message } }`;
+const M_CONFIRM = gql`mutation ($id: ID!) { bmsConfirmPayment(id: $id, confirmed: true) { status message } }`;
 const M_REJECT = gql`mutation ($id: ID!, $note: String) { bmsRejectPayment(id: $id, note: $note) }`;
 const M_REFUND = gql`mutation ($id: ID!) { bmsRefundPayment(id: $id) }`;
 const M_VERIFY = gql`
@@ -62,7 +73,7 @@ function statusLabels(t: (key: string) => string): Record<PayStatus, string> {
     REFUNDED: t("admin_payment.status_refunded"),
   };
 }
-const METHODS: PayMethod[] = ["BANK_TRANSFER", "QR", "CARD", "TIKTOK", "CASH"];
+const SUBMIT_METHODS: PayMethod[] = ["BANK_TRANSFER", "QR", "CARD", "TIKTOK", "CASH", "WALLET", "STORE_CREDIT"];
 function methodLabels(t: (key: string) => string): Record<PayMethod, string> {
   return {
     BANK_TRANSFER: t("admin_payment.method_bank_transfer"),
@@ -70,11 +81,44 @@ function methodLabels(t: (key: string) => string): Record<PayMethod, string> {
     CARD: t("admin_payment.method_card"),
     TIKTOK: "TikTok Pay",
     CASH: t("admin_payment.method_cash"),
+    WALLET: t("admin_payment.method_wallet"),
+    STORE_CREDIT: t("admin_payment.method_store_credit"),
+    CREDIT: t("admin_payment.method_credit"),
+    RESERVATION_DEPOSIT: t("admin_payment.method_reservation_deposit"),
   };
 }
 const FILTERS = ["ALL", "PENDING", "CONFIRMED", "REJECTED", "REFUNDED"] as const;
 
+const baht = (n: number) => `${Number(n || 0).toLocaleString()} ฿`;
+
+function PaymentAmountBreakdown({ payment }: { payment: Payment }) {
+  const { t } = useI18n();
+  const completedRefund = Number(payment.completedRefundAmount || 0);
+  const pendingRefund = Number(payment.pendingRefundAmount || 0);
+  const hasRefund = completedRefund > 0 || pendingRefund > 0;
+  if (!hasRefund) return <Typography.Text>{baht(payment.amount)}</Typography.Text>;
+  return (
+    <Space direction="vertical" size={0} style={{ textAlign: "right" }}>
+      <Typography.Text>{t("admin_payment.amount_received")} {baht(payment.amount)}</Typography.Text>
+      {completedRefund > 0 && (
+        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+          {t("admin_payment.amount_refunded")} {baht(completedRefund)}
+        </Typography.Text>
+      )}
+      {pendingRefund > 0 && (
+        <Typography.Text type="warning" style={{ fontSize: 12 }}>
+          {t("admin_payment.amount_pending_refund")} {baht(pendingRefund)}
+        </Typography.Text>
+      )}
+      <Typography.Text type="success" strong style={{ fontSize: 12 }}>
+        {t("admin_payment.amount_net")} {baht(payment.netAmount)}
+      </Typography.Text>
+    </Space>
+  );
+}
+
 function PaymentManagement() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const STATUS_LABEL = statusLabels(t);
   const METHOD_LABEL = methodLabels(t);
@@ -82,8 +126,17 @@ function PaymentManagement() {
   const isMobile = useIsMobile();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("ALL");
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [linkedOrderId, setLinkedOrderId] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    const orderId = new URLSearchParams(window.location.search).get("orderId")?.trim();
+    if (orderId && /^[0-9a-f-]{36}$/i.test(orderId)) {
+      setLinkedOrderId(orderId);
+      setSearchInput(orderId);
+    }
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput.trim()), 300);
@@ -124,7 +177,7 @@ function PaymentManagement() {
             <p>{t("admin_payment.verify_amount_due")} <b>{Number(v.expectedAmount).toLocaleString()} ฿</b></p>
             <p>{t("admin_payment.verify_amount_match")} <Tag color={v.amountMatch ? "green" : "red"}>{v.amountMatch ? t("admin_payment.verify_match_yes") : t("admin_payment.verify_match_no")}</Tag></p>
             <p>{v.reason}</p>
-            <Alert type="warning" showIcon message={t("admin_payment.verify_ai_disclaimer")} />
+            <Alert closable type="warning" showIcon message={t("admin_payment.verify_ai_disclaimer")} />
           </div>
         ),
       });
@@ -141,7 +194,14 @@ function PaymentManagement() {
       if (can("payment.confirm")) {
         btns.push(<Button key="verify" type="link" size="small" icon={<ScanOutlined />} disabled={busy} onClick={() => verify(v)}>{t("admin_payment.btn_verify")}</Button>);
         btns.push(
-          <Popconfirm key="confirm" title={t("admin_payment.confirm_confirm_title")} description={t("admin_payment.confirm_confirm_desc")} okText={t("admin_payment.confirm_ok_text")} cancelText={t("admin_payment.no_text")} disabled={busy} onConfirm={() => confirm(v)}>
+          <Popconfirm key="confirm" title={t("admin_payment.confirm_confirm_title")}
+            description={<div>
+              <p>{t("admin_payment.confirm_confirm_desc")}</p>
+              <p>ID: {r.id}</p>
+              <p>{t("admin_payment.col_amount")}: {baht(r.amount)}</p>
+              <p>{t("admin_payment.col_method")}: {METHOD_LABEL[r.method]}</p>
+            </div>}
+            okText={t("admin_payment.confirm_ok_text")} cancelText={t("admin_payment.no_text")} disabled={busy} onConfirm={() => confirm(v)}>
             <Button type="link" size="small" icon={<CheckCircleOutlined />} disabled={busy}>{t("admin_payment.btn_confirm")}</Button>
           </Popconfirm>
         );
@@ -151,7 +211,10 @@ function PaymentManagement() {
           </Popconfirm>
         );
       }
-    } else if (r.status === "CONFIRMED" && can("payment.refund")) {
+    } else if (r.status === "CONFIRMED" && !r.sourcePaymentId && !r.memberPassId
+      && (!r.reservationId || r.reservationDepositStatus === "REFUND_PENDING")
+      && r.completedRefundAmount <= 0 && r.pendingRefundAmount <= 0
+      && can("payment.refund")) {
       btns.push(
         <Popconfirm key="refund" title={t("admin_payment.refund_confirm_title")} description={t("admin_payment.refund_confirm_desc")} okText={t("admin_payment.refund_ok_text")} okButtonProps={{ danger: true }} cancelText={t("admin_payment.no_text")} disabled={busy} onConfirm={() => refund(v)}>
           <Button type="link" size="small" danger icon={<RollbackOutlined />} disabled={busy}>{t("admin_payment.btn_refund")}</Button>
@@ -163,35 +226,41 @@ function PaymentManagement() {
 
   const columns = useMemo(
     () => [
-      { title: "Payment", dataIndex: "id", key: "id", width: 100,
+      { title: uiText("admin_ui.en_payment_b41a9"), dataIndex: "id", key: "id", width: 100,
         render: (id: string) => <Typography.Text code>{id.slice(0, 8)}</Typography.Text> },
-      { title: "Order", dataIndex: "orderId", key: "orderId", width: 100,
-        render: (id: string) => <Typography.Text code>{id.slice(0, 8)}</Typography.Text> },
+      { title: t("admin_payment.col_target"), key: "target", width: 150,
+        render: (_: unknown, r: Payment) => <Typography.Text code>
+          {r.orderId
+            ? `${t("admin_payment.target_order")} ${r.orderId.slice(0, 8)}`
+            : r.memberPassId
+              ? `${t("admin_payment.target_member_pass")} ${r.memberPassId.slice(0, 8)}`
+              : `${t("admin_payment.target_reservation")} ${r.reservationId?.slice(0, 8) ?? "-"}`}
+        </Typography.Text> },
       { title: t("admin_payment.col_method"), dataIndex: "method", key: "method", width: 130,
         render: (m: PayMethod) => METHOD_LABEL[m] || m },
-      { title: t("admin_payment.col_amount"), dataIndex: "amount", key: "amount", width: 110, align: "right" as const,
-        render: (v: number) => `${Number(v).toLocaleString()} ฿` },
+      { title: t("admin_payment.col_amount"), dataIndex: "amount", key: "amount", width: 190, align: "right" as const,
+        render: (_v: number, r: Payment) => <PaymentAmountBreakdown payment={r} /> },
       { title: t("admin_payment.col_ref_slip"), key: "ref",
-        render: (_: any, r: Payment) => r.slipUrl
-          ? <a href={r.slipUrl} target="_blank" rel="noreferrer">{t("admin_payment.view_slip")}</a>
+        render: (_: any, r: Payment) => safeStoredLinkUrl(r.slipUrl)
+          ? <a href={safeStoredLinkUrl(r.slipUrl)!} target="_blank" rel="noreferrer">{t("admin_payment.view_slip")}</a>
           : (r.slipRef || <span style={{ color: "#999" }}>—</span>) },
       { title: t("admin_payment.col_status"), dataIndex: "status", key: "status", width: 140,
         render: (s: PayStatus) => <Tag color={STATUS_COLOR[s]}>{s} · {STATUS_LABEL[s]}</Tag> },
       { title: t("admin_payment.col_verified_by"), dataIndex: "verifiedBy", key: "verifiedBy",
         render: (v: string | null) => v || <span style={{ color: "#999" }}>—</span> },
       { title: t("admin_payment.col_created"), dataIndex: "createdAt", key: "createdAt", width: 160,
-        render: (d: string) => new Date(d).toLocaleString() },
-      { title: "Actions", key: "actions", width: 220,
+        render: (d: string) => new Date(d).toLocaleString(uiText.locale) },
+      { title: uiText("admin_ui.en_actions_c3cd6"), key: "actions", width: 220,
         render: (_: any, r: Payment) => <Space size="small">{actionsFor(r)}</Space> },
     ],
-    [busy, can, STATUS_LABEL, METHOD_LABEL, t]
+    [uiText, busy, can, STATUS_LABEL, METHOD_LABEL, t]
   );
 
-  if (error) return <Alert type="error" message={t("admin_payment.load_error")} description={error.message} showIcon />;
+  if (error) return <Alert closable type="error" message={t("admin_payment.load_error")} description={error.message} showIcon />;
 
   return (
     <div>
-      <AdminPageHeader title="BMS Payment">
+      <AdminPageHeader title={uiText("admin_ui.en_bms_payment_e20c2")}>
         <Input.Search
           placeholder={t("admin_payment.search_placeholder")}
           allowClear
@@ -208,7 +277,7 @@ function PaymentManagement() {
         {can("payment.submit") && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setSubmitOpen(true)}>{t("admin_payment.btn_submit_payment")}</Button>
         )}
-        <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>Refresh</Button>
+        <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
       </AdminPageHeader>
 
       <Alert
@@ -236,16 +305,22 @@ function PaymentManagement() {
               }
               extra={<Tag color={STATUS_COLOR[r.status]} style={{ marginInlineEnd: 0 }}>{STATUS_LABEL[r.status]}</Tag>}
               fields={[
-                { label: t("admin_payment.field_order"), value: <Typography.Text code>{r.orderId.slice(0, 8)}</Typography.Text> },
-                { label: t("admin_payment.col_amount"), value: <Typography.Text strong>{`${Number(r.amount).toLocaleString()} ฿`}</Typography.Text> },
+                { label: t("admin_payment.col_target"), value: <Typography.Text code>
+                  {r.orderId
+                    ? `${t("admin_payment.target_order")} ${r.orderId.slice(0, 8)}`
+                    : r.memberPassId
+                      ? `${t("admin_payment.target_member_pass")} ${r.memberPassId.slice(0, 8)}`
+                      : `${t("admin_payment.target_reservation")} ${r.reservationId?.slice(0, 8) ?? "-"}`}
+                </Typography.Text> },
+                { label: t("admin_payment.col_amount"), value: <PaymentAmountBreakdown payment={r} /> },
                 {
                   label: t("admin_payment.col_ref_slip"),
-                  value: r.slipUrl
-                    ? <a href={r.slipUrl} target="_blank" rel="noreferrer">{t("admin_payment.view_slip")}</a>
+                  value: safeStoredLinkUrl(r.slipUrl)
+                    ? <a href={safeStoredLinkUrl(r.slipUrl)!} target="_blank" rel="noreferrer">{t("admin_payment.view_slip")}</a>
                     : (r.slipRef || <span style={{ color: "#999" }}>—</span>),
                 },
                 { label: t("admin_payment.col_verified_by"), value: r.verifiedBy || <span style={{ color: "#999" }}>—</span> },
-                { label: t("admin_payment.col_created"), value: new Date(r.createdAt).toLocaleString() },
+                { label: t("admin_payment.col_created"), value: new Date(r.createdAt).toLocaleString(uiText.locale) },
               ]}
               actions={actionsFor(r)}
             />
@@ -254,22 +329,32 @@ function PaymentManagement() {
       ) : (
         <Table rowKey="id" loading={loading} dataSource={payments} columns={columns}
           scroll={{ x: "max-content" }}
-          pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], showTotal: (t) => `Total ${t} payment(s)` }}
+          pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], showTotal: (t) => uiText("admin_ui.en_total_payment_s_e61ae", { v0: t }) }}
         />
       )}
 
-      <SubmitPaymentModal open={submitOpen} onClose={() => setSubmitOpen(false)} onDone={() => { setSubmitOpen(false); refetch(); }} />
+      <SubmitPaymentModal open={submitOpen} initialOrderId={linkedOrderId}
+        onClose={() => setSubmitOpen(false)} onDone={() => { setSubmitOpen(false); refetch(); }} />
     </div>
   );
 }
 
 // ---- Submit payment modal -----------------------------------
-function SubmitPaymentModal({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+function SubmitPaymentModal({ open, initialOrderId, onClose, onDone }: {
+  open: boolean; initialOrderId: string | null; onClose: () => void; onDone: () => void;
+}) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const [form] = Form.useForm();
-  const { data } = useQuery(Q_PENDING_ORDERS, { fetchPolicy: "cache-and-network", skip: !open });
+  const { data } = useQuery(Q_PENDING_ORDERS, {
+    variables: { search: initialOrderId }, fetchPolicy: "cache-and-network", skip: !open,
+  });
   const orders: { id: string; customer_ref: string | null; total_amount: number; shipping_fee: number; amount_due: number }[] = data?.bmsOrders || [];
+  useEffect(() => {
+    if (open && initialOrderId && orders.some((order) => order.id === initialOrderId)) {
+      form.setFieldValue("orderId", initialOrderId);
+    }
+  }, [open, initialOrderId, orders, form]);
   const methodLabelMap = methodLabels(t);
 
   const [submit, { loading }] = useMutation(M_SUBMIT, {
@@ -293,7 +378,7 @@ function SubmitPaymentModal({ open, onClose, onDone }: { open: boolean; onClose:
   return (
     <Modal title={t("admin_payment.submit_modal_title")} open={open} onCancel={onClose} onOk={submitForm} width={panelWidth(isMobile, 520)}
       confirmLoading={loading} okText={t("admin_payment.submit_ok_text")} cancelText={t("admin_payment.submit_cancel_text")} destroyOnClose>
-      <Alert type="info" showIcon style={{ marginBottom: 16 }}
+      <Alert closable type="info" showIcon style={{ marginBottom: 16 }}
         message={t("admin_payment.submit_alert")} />
       <Form form={form} layout="vertical">
         <Form.Item name="orderId" label={t("admin_payment.order_label")} rules={[{ required: true, message: t("admin_payment.order_required") }]}>
@@ -306,7 +391,7 @@ function SubmitPaymentModal({ open, onClose, onDone }: { open: boolean; onClose:
           />
         </Form.Item>
         <Form.Item name="method" label={t("admin_payment.method_label")} rules={[{ required: true, message: t("admin_payment.method_required") }]}>
-          <Select options={METHODS.map((m) => ({ value: m, label: methodLabelMap[m] }))} />
+          <Select options={SUBMIT_METHODS.map((m) => ({ value: m, label: methodLabelMap[m] }))} />
         </Form.Item>
         <Form.Item name="amount" label={t("admin_payment.amount_label")}>
           <InputNumber min={0} style={{ width: isMobile ? "100%" : 200 }} />

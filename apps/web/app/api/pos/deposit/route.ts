@@ -9,6 +9,7 @@
 // =============================================================
 
 import { NextResponse } from "next/server";
+import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import type { NextRequest } from "next/server";
 import {
   authenticatePosDevice,
@@ -17,8 +18,15 @@ import {
   settleDepositSale,
   verifyCashierPin,
 } from "@/lib/bms/pos";
-import { addToDeposit, closeDeposit, listDeposits, takeDeposit } from "@/lib/bms/deposits";
-import { parsePosPayments } from "@/lib/bms/posRouteHelpers";
+import {
+  addToDeposit,
+  closeDeposit,
+  listDepositCandidateOrders,
+  listDeposits,
+  searchDeposits,
+  takeDeposit,
+} from "@/lib/bms/deposits";
+import { isPosUuid, parsePosPayments } from "@/lib/bms/posRouteHelpers";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -27,8 +35,19 @@ export const dynamic = "force-dynamic";
 async function handleGET(req: NextRequest) {
   const device = await authenticatePosDevice(req.headers.get("x-pos-device-token") ?? "");
   if (!device) return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
+  // ?q= ค้นทั้งร้าน (รวมสาขาอื่น) — ลูกค้าถือใบเสร็จมาแล้วพนักงานต้องหาใบนั้นให้เจอ
+  // ส่วนรายการปกติยังเป็นของสาขาเครื่องนี้เท่านั้น เพราะนั่นคือของที่ทำรายการได้จริง
+  const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
+  const [deposits, candidateOrders, searchResults] = await Promise.all([
+    listDeposits(device.tenantId, "OPEN", { locationId: device.locationId }),
+    listDepositCandidateOrders(device.tenantId, device.locationId),
+    q ? searchDeposits(device.tenantId, q, { locationId: device.locationId }) : Promise.resolve([]),
+  ]);
   return NextResponse.json({
-    deposits: await listDeposits(device.tenantId, "OPEN", { locationId: device.locationId }),
+    deposits,
+    candidateOrders,
+    searchResults,
+    searchQuery: q || null,
   });
 }
 
@@ -46,6 +65,9 @@ async function handlePOST(req: NextRequest) {
   const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
   if (!cashierUserId || !pin) return NextResponse.json({ error: "ต้องระบุพนักงานและ PIN" }, { status: 400 });
   if (!orderId) return NextResponse.json({ error: "ต้องระบุบิล" }, { status: 400 });
+  if (!isPosUuid(orderId)) {
+    return NextResponse.json({ error: "เลขนี้ไม่ใช่บิลในระบบ กรุณาเลือกบิลจากรายการ ไม่ใช่เลขบาร์โค้ดสินค้า" }, { status: 400 });
+  }
 
   const auth = await verifyCashierPin(device.tenantId, cashierUserId, pin);
   if (!auth.ok) return NextResponse.json({ error: "PIN ไม่ถูกต้อง", reason: auth.reason }, { status: 403 });
@@ -53,7 +75,7 @@ async function handlePOST(req: NextRequest) {
   // ยกเลิก/ยึดมัดจำเป็นการตัดสินใจเรื่องเงินของลูกค้า จึงใช้สิทธิ์ที่สูงกว่าการรับเงิน
   const needed = action === "close" ? "pos.deposit.cancel" : "pos.deposit.take";
   if (!(await cashierHasPermission(device.tenantId, auth.userId, needed))) {
-    return NextResponse.json({ error: "ไม่มีสิทธิ์ทำรายการนี้" }, { status: 403 });
+    return NextResponse.json({ error: await posPermissionDeniedMessage(device.tenantId, needed) }, { status: 403 });
   }
 
   if (action === "take" || action === "add") {

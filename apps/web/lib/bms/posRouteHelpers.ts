@@ -1,4 +1,9 @@
-const POS_PAYMENT_METHODS = ["BANK_TRANSFER", "QR", "CARD", "TIKTOK", "CASH", "WALLET", "STORE_CREDIT"] as const;
+// CREDIT = ขายเชื่อ (9.30) · route ตรวจสิทธิ์/PIN ผู้อนุมัติก่อนส่งต่อ และ
+// recordPosSale ตรวจวงเงินอีกชั้นก่อนตัดสต็อก — ที่นี่แค่รับรูปแบบ
+const POS_PAYMENT_METHODS = ["BANK_TRANSFER", "QR", "CARD", "TIKTOK", "CASH", "WALLET", "STORE_CREDIT", "CREDIT"] as const;
+
+/** เพดานกันตะกร้าที่ใส่ตัวเลือกมาเป็นพัน ๆ ตัว — เมนูจริงมีไม่กี่ตัวเลือกต่อบรรทัด */
+const MAX_POS_MODIFIER_CODES = 20;
 
 type ParsedPosSaleLine = {
   sku: string;
@@ -10,6 +15,17 @@ type ParsedPosSaleLine = {
   packPrice: number | null;
   /** เลขเครื่องต่อชิ้น (8.3) — ตัดตัวว่างและตัดช่องว่างหัวท้ายทิ้ง */
   serials: string[] | null;
+  /**
+   * ตัวเลือกของเมนู (9.40) — มีผลกับ "วัตถุดิบที่ถูกตัด" ไม่ใช่ราคา
+   * รับจาก body ได้เพราะ resolveStockConsumptionInTx ตรวจว่ามีจริงและ active
+   * สำหรับ (sku, size) นั้นก่อนเสมอ (MODIFIER_NOT_FOUND ถ้าไม่ตรง)
+   */
+  modifierCodes: string[] | null;
+  /**
+   * ป้ายจากเครื่องชั่ง prefix 22 ดิบ ๆ (9.41) — server แกะน้ำหนักใหม่เองตอนปิดบิล
+   * ไม่เชื่อ baseQty ที่ browser ส่งมา
+   */
+  scaleBarcode: string | null;
 };
 
 type ParsedPosPaymentInput = {
@@ -24,6 +40,12 @@ export function normalizePosSearchQuery(raw: string | null | undefined): string 
   return String(raw ?? "").trim();
 }
 
+export function isPosUuid(raw: string | null | undefined): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    String(raw ?? "").trim()
+  );
+}
+
 export function isDistinctPosApprover(actorUserId: string, approverUserId: string): boolean {
   const actor = actorUserId.trim().toLowerCase();
   const approver = approverUserId.trim().toLowerCase();
@@ -34,8 +56,11 @@ export function decoratePosSale(
   sale: Record<string, unknown>,
   extras: { storeName: string | null; branchCode: string | null; posLabel: string | null; vatRegistered: boolean }
 ) {
+  const docNo = typeof sale.docNo === "string" && sale.docNo.trim() ? sale.docNo : null;
   return {
     ...sale,
+    receiptNo: typeof sale.receiptNo === "string" && sale.receiptNo.trim() ? sale.receiptNo : docNo,
+    billNo: typeof sale.billNo === "string" && sale.billNo.trim() ? sale.billNo : docNo,
     storeName: extras.storeName,
     branchCode: extras.branchCode,
     posLabel: extras.posLabel,
@@ -59,11 +84,54 @@ export function parsePosSaleLines(rawLines: unknown): ParsedPosSaleLine[] {
       serials: Array.isArray(line?.serials)
         ? (line.serials as unknown[]).map((x) => String(x ?? "").trim()).filter(Boolean)
         : null,
+      // ⚠️ ตัวแยกนี้เป็น allowlist — ฟิลด์ที่ไม่ได้เขียนไว้ตรงนี้ "หายเงียบ" ระหว่างทาง
+      // ระหว่างจอกับ recordPosSale · ตอน 9.40/9.41 สองตัวนี้ตกหล่นไป ผลคือเมนูที่ลูกค้า
+      // สั่งพร้อมตัวเลือกถูกตัดวัตถุดิบตามสูตรเปล่า (เงียบสนิท) และสินค้าชั่งขายถูกคิดเป็น
+      // 1 หน่วยฐานแทนน้ำหนักจริง จนยอดไม่ตรงแล้วบิลโดน PAYMENT_MISMATCH ทิ้งทั้งใบ
+      modifierCodes: Array.isArray(line?.modifierCodes)
+        ? Array.from(new Set(
+            (line.modifierCodes as unknown[])
+              .map((code) => String(code ?? "").trim().toUpperCase())
+              .filter(Boolean)
+          )).sort().slice(0, MAX_POS_MODIFIER_CODES)
+        : null,
+      scaleBarcode: typeof line?.scaleBarcode === "string" && line.scaleBarcode.trim()
+        ? line.scaleBarcode.trim()
+        : null,
     }))
     .filter((line) => line.sku && line.size && Number.isInteger(line.packQty) && line.packQty > 0);
 }
 
-export function parsePosPayments(rawPayments: unknown): { ok: true; payments: ParsedPosPaymentInput[] } | { ok: false; error: string } {
+/** A partial return must never refund only the valid subset of a submitted request. */
+export function parsePosReturnLines(rawLines: unknown): Array<{ orderItemId: number; packQty: number }> | null {
+  if (!Array.isArray(rawLines)) return null;
+  const lines = rawLines.map((line: any) => ({
+    orderItemId: Number(line?.orderItemId),
+    packQty: Number(line?.packQty),
+  }));
+  return lines.every((line) => Number.isSafeInteger(line.orderItemId)
+    && line.orderItemId !== 0
+    && Number.isSafeInteger(line.packQty)
+    && line.packQty > 0)
+    ? lines
+    : null;
+}
+
+/**
+ * แยกรายการชำระเงินจาก body
+ *
+ * ⚠️ `allowEmpty` ไม่ใช่สวิตช์ทั่วไป — เปิดได้เฉพาะเส้นทางที่ **มีตัวตัดสินยอดอีกชั้นรออยู่**
+ * วันนี้มีทางเดียวคือบิลค่าเล่นบอร์ดเกมที่ส่ง `boardGameBillingGroupId` มาด้วย ซึ่งแพ็กเกจ
+ * สมาชิก (`9.92`) อาจครอบคลุมเต็มจำนวนจนยอดเป็น ฿0 จริง ๆ · `recordPosSale()` ล็อกกลุ่มบิล
+ * อ่านยอดที่แช่ไว้ แล้วเทียบกับผลรวมที่ส่งมาเสมอ บิลที่ยังค้างเงินจึงตกเป็น `PAYMENT_MISMATCH`
+ *
+ * เปิดให้เส้นทางอื่นเมื่อไร = บิลที่ไม่มีใครจ่ายผ่านด่านเดียวที่กันเรื่องนี้ไว้
+ * (`scripts/pos-contract.test.mts` ตรึงไว้ว่าค่าปริยายยังต้องปฏิเสธ)
+ */
+export function parsePosPayments(
+  rawPayments: unknown,
+  options: { allowEmpty?: boolean } = {},
+): { ok: true; payments: ParsedPosPaymentInput[] } | { ok: false; error: string } {
   const list = Array.isArray(rawPayments) ? rawPayments : [];
   const payments: ParsedPosPaymentInput[] = [];
   for (const payment of list as any[]) {
@@ -86,7 +154,7 @@ export function parsePosPayments(rawPayments: unknown): { ok: true; payments: Pa
       ref: payment?.ref ? String(payment.ref) : null,
     });
   }
-  return payments.length > 0
+  return payments.length > 0 || options.allowEmpty === true
     ? { ok: true, payments }
     : { ok: false, error: "ต้องระบุการชำระเงินอย่างน้อย 1 รายการ" };
 }

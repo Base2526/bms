@@ -21,16 +21,16 @@ import { getStoreProfile, type StoreProfile } from "./storeProfile";
 import { getCarrierClient } from "./carriers";
 import { runCarrierCall } from "./carriers/safeCall";
 import { isCarrier, type Carrier } from "./carriers/constants";
+import { resolveShippingZone } from "./shippingMaster";
 import {
   guessProvinceFromAddress,
   parseWeightTiers,
   parseZoneRates,
-  zoneForProvince,
   type ShippingZone,
   type WeightTier,
 } from "./shippingZones";
 
-export type ShippingFeeSource = "carrier" | "zone" | "flat" | "none";
+export type ShippingFeeSource = "carrier" | "zone" | "flat" | "none" | "quote";
 
 // Parsers live in shippingZones.ts (which imports nothing) so storeProfile.ts can
 // validate with them without a circular import back through this module.
@@ -65,6 +65,8 @@ export type ShippingQuoteInput = {
   subtotal?: number | null;
   /** Explicit destination province (preferred). */
   province?: string | null;
+  /** Structured province code. When present, master data + shop override is authoritative. */
+  provinceCode?: string | null;
   /** Free-text address used only to guess the province when none was given. */
   addressText?: string | null;
   /** Total parcel weight if already known; otherwise pass items to have it summed. */
@@ -142,7 +144,11 @@ export async function quoteShipping(input: ShippingQuoteInput): Promise<Shipping
       warnings.push(`เดาจังหวัดจากที่อยู่ว่า "${guessed}" (ไม่ได้กรอกจังหวัดแยก) — ควรยืนยันก่อนเก็บเงิน`);
     }
   }
-  const zone = zoneForProvince(province);
+  const zone = await resolveShippingZone({
+    tenantId: input.tenantId,
+    provinceCode: input.provinceCode,
+    province,
+  });
 
   // ---- น้ำหนัก ----
   let totalGrams = num(input.totalGrams);
@@ -217,10 +223,12 @@ export async function quoteShipping(input: ShippingQuoteInput): Promise<Shipping
   }
 
   // ---- 3) flat ----
-  if (source === "none" && p.shippingFlatRate != null) {
+  if (source === "none" && p.shippingFlatRate != null && Number.isFinite(p.shippingFlatRate) && p.shippingFlatRate >= 0) {
     source = "flat";
     baseFee = p.shippingFlatRate;
     breakdown.push(`ค่าส่งเหมา: ${p.shippingFlatRate.toLocaleString()} ${currency}`);
+  } else if (source === "none" && p.shippingFlatRate != null) {
+    warnings.push("ค่าส่งเหมาที่บันทึกไว้ไม่ถูกต้อง — ไม่สามารถเสนอราคาค่าส่งได้");
   }
 
   // ---- ค่าน้ำหนักส่วนเพิ่ม (ใช้กับ zone/flat เท่านั้น — carrier คิดน้ำหนักมาให้แล้ว) ----
@@ -234,7 +242,11 @@ export async function quoteShipping(input: ShippingQuoteInput): Promise<Shipping
   let fee = baseFee === null ? null : baseFee + weightSurcharge;
 
   // ---- ส่งฟรีเมื่อยอดถึงเกณฑ์ (ทับทุกแหล่งราคา) ----
-  const threshold = p.shippingFreeThreshold;
+  const threshold = p.shippingFreeThreshold != null && Number.isFinite(p.shippingFreeThreshold)
+    && p.shippingFreeThreshold >= 0 ? p.shippingFreeThreshold : null;
+  if (p.shippingFreeThreshold != null && threshold === null) {
+    warnings.push("ยอดขั้นต่ำส่งฟรีที่บันทึกไว้ไม่ถูกต้อง — ไม่ใช้เงื่อนไขส่งฟรีนี้");
+  }
   const subtotal = num(input.subtotal);
   let freeShippingApplied = false;
   if (threshold != null && subtotal != null && subtotal >= threshold && fee !== null && fee > 0) {

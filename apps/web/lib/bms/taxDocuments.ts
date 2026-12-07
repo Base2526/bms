@@ -21,12 +21,27 @@
 import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
-import { computeVat, unresolvedVatSkus, type VatCategory, type VatRounding, type VatSettings } from "./vat";
+import { bahtText, computeVat, unresolvedVatSkus, type VatCategory, type VatRounding, type VatSettings } from "./vat";
 import { cashRoundingDelta, isCashRounding, type CashRounding } from "@/lib/pos/cashRounding";
 import { invalidateStoreProfileCache } from "./storeProfile";
-import { enqueueTaxDocument } from "./etax/queue";
+import { cancelQueuedTaxDocumentInTx, enqueueTaxDocument } from "./etax/queue";
+import { resolveThaiAddressCodesInTx, structuredAddressSnapshot } from "./thaiAddress";
+import {
+  abbreviatedInvoicePrefix,
+  buildTaxDocNo,
+  creditNotePrefix,
+  fullInvoicePrefix,
+  taxClockOf,
+  type TaxClock,
+  type TaxDocLocation,
+} from "./taxDocumentNumber";
+import { isValidThaiTaxId } from "./thaiTaxId";
+import { normalizeTaxBuyer } from "./taxBuyer";
+import { getTaxBuyerRule } from "./taxMaster";
+import type { TaxBuyerType } from "./taxBuyer";
+import { creditNoteFigures, parseCreditReason } from "./creditNoteMath";
 
-export type TaxDocType = "ABBREVIATED" | "FULL" | "CREDIT_NOTE";
+export type TaxDocType = "ABBREVIATED" | "FULL" | "CREDIT_NOTE" | "DEBIT_NOTE";
 
 export type TaxDocument = {
   id: string;
@@ -45,6 +60,11 @@ export type TaxDocument = {
   buyerBranchCode: string | null;
   buyerAddress: string | null;
   buyerPhone: string | null;
+  sellerName: string | null;
+  sellerTaxId: string | null;
+  sellerBranchCode: string | null;
+  sellerAddress: string | null;
+  sellerPhone: string | null;
   taxableAmount: number;
   exemptAmount: number;
   vatAmount: number;
@@ -56,9 +76,18 @@ export type TaxDocument = {
 function toISO(v: unknown): string {
   return v instanceof Date ? v.toISOString() : String(v);
 }
-function toDate(v: unknown): string {
-  return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+/**
+ * `pg` คืนคอลัมน์ DATE เป็น Date ตอนเที่ยงคืน "เวลาท้องถิ่นของเครื่อง"
+ * `.toISOString()` จึงถอยไป 1 วันบนเครื่องที่อยู่ตะวันออกของ UTC (เช่นเครื่องในไทย)
+ * ต้องอ่านจากส่วนประกอบท้องถิ่น ไม่ใช่ UTC
+ */
+export function pgDateToIso(v: unknown): string {
+  if (v instanceof Date) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`;
+  }
+  return String(v).slice(0, 10);
 }
+const toDate = pgDateToIso;
 
 function mapDoc(r: any): TaxDocument {
   return {
@@ -78,6 +107,11 @@ function mapDoc(r: any): TaxDocument {
     buyerBranchCode: r.buyer_branch_code ?? null,
     buyerAddress: r.buyer_address ?? null,
     buyerPhone: r.buyer_phone ?? null,
+    sellerName: r.seller_name ?? null,
+    sellerTaxId: r.seller_tax_id ?? null,
+    sellerBranchCode: r.seller_branch_code ?? null,
+    sellerAddress: r.seller_address ?? null,
+    sellerPhone: r.seller_phone ?? null,
     taxableAmount: Number(r.taxable_amount),
     exemptAmount: Number(r.exempt_amount),
     vatAmount: Number(r.vat_amount),
@@ -92,44 +126,85 @@ function mapDoc(r: any): TaxDocument {
 // ---------------------------------------------------------------
 
 /**
- * กันเลขถัดไปแบบ atomic — UPDATE ... RETURNING ล็อกแถวตัวนับให้เอง
- * สองเครื่องยิงพร้อมกันจะได้คนละเลขเสมอ
+ * กันเลขถัดไปแบบ atomic — UPSERT ผูกกับ partial unique index ที่ตรงกับ device_id
+ * สองทรานแซกชันที่สร้าง counter แถวแรกพร้อมกันจึงได้คนละเลขและไม่ชน 23505
  */
-async function nextSequenceInTx(
+export async function nextSequenceInTx(
   client: PoolClient,
   args: { tenantId: string; locationId: string; deviceId: string | null; docType: TaxDocType; periodKey: string }
 ): Promise<number> {
   const { tenantId, locationId, deviceId, docType, periodKey } = args;
 
-  const upd = await client.query<{ next_seq: string }>(
-    `UPDATE bms_document_counters
-        SET next_seq = next_seq + 1, updated_at = now()
-      WHERE tenant_id = $1 AND location_id = $2 AND doc_type = $4 AND period_key = $5
-        AND device_id IS NOT DISTINCT FROM $3::uuid
-      RETURNING next_seq - 1 AS next_seq`,
-    [tenantId, locationId, deviceId, docType, periodKey]
-  );
-  if (upd.rowCount) return Number(upd.rows[0].next_seq);
-
-  const ins = await client.query<{ next_seq: string }>(
-    `INSERT INTO bms_document_counters (tenant_id, location_id, device_id, doc_type, period_key, next_seq)
-     VALUES ($1, $2, $3, $4, $5, 2)
-     RETURNING 1 AS next_seq`,
-    [tenantId, locationId, deviceId, docType, periodKey]
-  );
-  return Number(ins.rows[0].next_seq);
+  // 7.88 has two partial unique indexes because device_id may be NULL. Name the
+  // matching predicate in each UPSERT so PostgreSQL can infer the real arbiter;
+  // UPDATE-then-INSERT allowed two first issuers to race into 23505.
+  const result = deviceId == null
+    ? await client.query<{ next_seq: string }>(
+        `INSERT INTO bms_document_counters
+           (tenant_id, location_id, device_id, doc_type, period_key, next_seq)
+         VALUES ($1,$2,NULL,$3,$4,2)
+         ON CONFLICT (tenant_id, location_id, doc_type, period_key) WHERE device_id IS NULL
+         DO UPDATE SET next_seq = bms_document_counters.next_seq + 1, updated_at = now()
+         RETURNING next_seq - 1 AS next_seq`,
+        [tenantId, locationId, docType, periodKey]
+      )
+    : await client.query<{ next_seq: string }>(
+        `INSERT INTO bms_document_counters
+           (tenant_id, location_id, device_id, doc_type, period_key, next_seq)
+         VALUES ($1,$2,$3,$4,$5,2)
+         ON CONFLICT (tenant_id, location_id, device_id, doc_type, period_key) WHERE device_id IS NOT NULL
+         DO UPDATE SET next_seq = bms_document_counters.next_seq + 1, updated_at = now()
+         RETURNING next_seq - 1 AS next_seq`,
+        [tenantId, locationId, deviceId, docType, periodKey]
+      );
+  return Number(result.rows[0].next_seq);
 }
 
 /**
- * ประกอบเลขเอกสาร: prefix + ปี(2หลัก) + เดือน + วัน + ลำดับ 4 หลัก
- * เลียนแบบใบวราภรณ์ (2512010004 = 25/12/01 ลำดับ 0004) เป็นค่าเริ่มต้น
- * ร้านที่มีรูปแบบของตัวเองตั้ง receipt_prefix ทับได้ และคอลัมน์เก็บเป็น TEXT
- * เพราะของจริงมีทั้ง KFC2522205 และ 006/8731
+ * เวลาของเอกสาร = `now()` ของทรานแซกชันนี้ (ตัวเดียวกับ DEFAULT ของ issued_at)
+ * แปลงเป็นวันที่ไทย — ไม่ใช้นาฬิกาของ Node เพราะสองนาฬิกาต่างกันได้ไม่กี่วินาที
+ * แล้วบิลตอน 23:59:59 จะได้ issued_at วันหนึ่งแต่ issue_date อีกวัน
  */
-function buildDocNo(prefix: string | null, date: Date, seq: number, era: "BE" | "CE"): string {
-  const year = (era === "BE" ? date.getFullYear() + 543 : date.getFullYear()) % 100;
-  const stamp = `${String(year).padStart(2, "0")}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
-  return `${prefix ?? ""}${stamp}${String(seq).padStart(4, "0")}`;
+export async function taxClockInTx(client: PoolClient): Promise<TaxClock> {
+  const res = await client.query<{ now: Date }>(`SELECT now() AS now`);
+  return taxClockOf(new Date(res.rows[0].now));
+}
+
+export async function taxDocLocationInTx(
+  client: PoolClient,
+  tenantId: string,
+  locationId: string
+): Promise<TaxDocLocation> {
+  const res = await client.query<{ is_head_office: boolean; branch_code: string | null }>(
+    `SELECT is_head_office, branch_code FROM bms_locations WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, locationId]
+  );
+  const r = res.rows[0];
+  // ไม่พบสาขา = ปล่อยรูปแบบเดิม ให้ FK ของ INSERT เป็นคนปฏิเสธ
+  return { isHeadOffice: r?.is_head_office ?? true, branchCode: r?.branch_code ?? null };
+}
+
+async function taxDocumentSellerInTx(client: PoolClient, tenantId: string, locationId: string) {
+  const res = await client.query<{
+    name: string; tax_id: string | null; branch_code: string; address: string | null; phone: string | null;
+  }>(
+    `SELECT t.name, s.tax_id, l.branch_code,
+            COALESCE(NULLIF(btrim(l.address), ''), NULLIF(btrim(s.address), '')) AS address,
+            COALESCE(NULLIF(btrim(l.phone), ''), NULLIF(btrim(s.phone), '')) AS phone
+       FROM bms_tenants t
+       JOIN bms_locations l ON l.tenant_id = t.id AND l.id = $2
+       LEFT JOIN bms_store_profile s ON s.tenant_id = t.id
+      WHERE t.id = $1`,
+    [tenantId, locationId]
+  );
+  const row = res.rows[0];
+  return {
+    name: row?.name?.trim() || null,
+    taxId: row?.tax_id?.trim() || null,
+    branchCode: row?.branch_code?.trim() || null,
+    address: row?.address?.trim() || null,
+    phone: row?.phone?.trim() || null,
+  };
 }
 
 // ---------------------------------------------------------------
@@ -148,8 +223,8 @@ export type TenantVatSettings = VatSettings & {
   blindClose: boolean;
 };
 
-export async function getVatSettings(tenantId: string): Promise<TenantVatSettings> {
-  const res = await query<any>(
+export async function getVatSettings(tenantId: string, reader: { query: typeof query } = { query }): Promise<TenantVatSettings> {
+  const res = await reader.query<any>(
     `SELECT vat_registered, price_includes_vat, vat_rate, vat_rounding, calendar_era,
             abbreviated_tax_invoice_approved, cash_rounding, pos_blind_close
        FROM bms_store_profile WHERE tenant_id = $1`,
@@ -205,6 +280,9 @@ export async function updateVatSettings(
   }
   if (!isCashRounding(input.cashRounding)) {
     throw new Error(`วิธีปัดเศษเงินสดไม่ถูกต้อง: ${input.cashRounding}`);
+  }
+  if (!input.priceIncludesVat) {
+    throw new Error("ขณะนี้ระบบรองรับเฉพาะราคาที่รวม VAT แล้ว เพราะทุกช่องทางเก็บเงินตามราคาสินค้าโดยไม่บวก VAT เพิ่ม");
   }
 
   await query(
@@ -272,7 +350,7 @@ async function loadOrderLinesInTx(client: PoolClient, tenantId: string, orderId:
   const res = await client.query<any>(
     `SELECT product_sku,
             vat_category,
-            COALESCE(pack_unit_price * pack_qty, unit_price * qty) AS amount,
+            line_amount AS amount,
             TRUE AS discount_eligible
        FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2
      UNION ALL
@@ -280,7 +358,13 @@ async function loadOrderLinesInTx(client: PoolClient, tenantId: string, orderId:
             vat_category,
             unit_amount * qty AS amount,
             FALSE AS discount_eligible
-       FROM bms_order_extra_lines WHERE tenant_id = $1 AND order_id = $2`,
+       FROM bms_order_extra_lines WHERE tenant_id = $1 AND order_id = $2
+      UNION ALL
+      SELECT 'OPEN:' || id AS product_sku,
+             vat_category,
+             line_amount AS amount,
+             FALSE AS discount_eligible
+        FROM bms_order_open_items WHERE tenant_id = $1 AND order_id = $2`,
     [tenantId, orderId]
   );
   return res.rows.map((r: any) => ({
@@ -367,27 +451,47 @@ export async function issueAbbreviatedInvoiceInTx(
   const missing = unresolvedVatSkus(lines);
   if (missing.length > 0) return { status: "VAT_CATEGORY_MISSING", skus: missing };
 
-  const now = new Date();
+  const clock = await taxClockInTx(client);
   const seq = await nextSequenceInTx(client, {
     tenantId, locationId, deviceId, docType: "ABBREVIATED",
-    periodKey: String(now.getFullYear()),
+    periodKey: String(clock.year),
   });
 
-  const prefixRes = deviceId
-    ? await client.query<{ receipt_prefix: string | null }>(
-        `SELECT receipt_prefix FROM bms_pos_devices WHERE tenant_id = $1 AND id = $2`, [tenantId, deviceId]
+  // เครื่องที่ prefix ซ้ำกับเครื่องอื่นของร้าน (รวมเครื่องที่ปิดไปแล้ว และหลายเครื่องที่
+  // ไม่ได้ตั้งเลย) ต้องได้เลขที่ไม่ชนกัน — ดู abbreviatedInvoicePrefix()
+  const deviceRes = deviceId
+    ? await client.query<{ receipt_prefix: string | null; code: string; shared: boolean }>(
+        `SELECT d.receipt_prefix, d.code,
+                EXISTS (
+                  SELECT 1 FROM bms_pos_devices o
+                   WHERE o.tenant_id = d.tenant_id AND o.id <> d.id
+                     AND btrim(COALESCE(o.receipt_prefix, '')) = btrim(COALESCE(d.receipt_prefix, ''))
+                ) AS shared
+           FROM bms_pos_devices d WHERE d.tenant_id = $1 AND d.id = $2`,
+        [tenantId, deviceId]
       )
     : null;
+  const device = deviceRes?.rows[0];
+  const prefix = device
+    ? abbreviatedInvoicePrefix({
+        receiptPrefix: device.receipt_prefix,
+        code: device.code,
+        sharedWithAnotherDevice: device.shared,
+      })
+    : null;
 
-  const docNo = buildDocNo(prefixRes?.rows[0]?.receipt_prefix ?? null, now, seq, settings.calendarEra);
+  const docNo = buildTaxDocNo(prefix, clock, seq, settings.calendarEra);
+  const seller = await taxDocumentSellerInTx(client, tenantId, locationId);
 
   const res = await client.query(
     `INSERT INTO bms_tax_documents
-       (tenant_id, location_id, order_id, device_id, doc_type, doc_no,
+       (tenant_id, location_id, order_id, device_id, doc_type, doc_no, issue_date,
+        seller_name, seller_tax_id, seller_branch_code, seller_address, seller_phone,
         taxable_amount, exempt_amount, vat_amount, rounding_amount, grand_total, vat_rate, issued_by)
-     VALUES ($1, $2, $3, $4, 'ABBREVIATED', $5, $6, $7, $8, $9, $10, $11, $12)
+     VALUES ($1, $2, $3, $4, 'ABBREVIATED', $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
      RETURNING *`,
-    [tenantId, locationId, orderId, deviceId, docNo,
+    [tenantId, locationId, orderId, deviceId, docNo, clock.isoDate,
+      seller.name, seller.taxId, seller.branchCode, seller.address, seller.phone,
       breakdown.taxableAmount, breakdown.exemptAmount, breakdown.vatAmount,
       breakdown.roundingAmount, breakdown.grandTotal, breakdown.vatRate, args.issuedBy ?? null]
   );
@@ -404,52 +508,150 @@ export async function issueAbbreviatedInvoiceInTx(
 // ลูกค้าขอใบเต็ม → ยกเลิกใบย่อ + ออกใบเต็มแทน
 // ---------------------------------------------------------------
 
+/**
+ * ประเภทผู้ซื้อ — เลขผู้เสียภาษีและสาขาบังคับเฉพาะผู้ซื้อที่เป็นผู้ประกอบการจด VAT
+ * (ประกาศอธิบดีฯ ภาษีมูลค่าเพิ่ม ฉบับที่ 199) บุคคลธรรมดา/ชาวต่างชาติใส่แค่ชื่อและที่อยู่ได้
+ */
+export const TAX_BUYER_KINDS = ["INDIVIDUAL", "COMPANY", "FOREIGNER"] as const;
+export type TaxBuyerKind = typeof TAX_BUYER_KINDS[number];
+
 export type FullInvoiceBuyer = {
   name: string;
-  taxId: string;
+  /** บังคับเฉพาะผู้ซื้อที่เป็นนิติบุคคล/ผู้ประกอบการ (buyerType COMPANY หรือไม่ระบุ) */
+  taxId?: string | null;
   branchCode?: string | null;
+  /** ไม่ระบุ = ผู้ประกอบการ (พฤติกรรมเดิม: ต้องมีเลขผู้เสียภาษีและสาขา) */
+  buyerType?: TaxBuyerKind | null;
+  vatRegistered?: boolean | null;
   address?: string | null;
   phone?: string | null;
+  provinceCode?: string | null;
+  districtCode?: string | null;
+  subdistrictCode?: string | null;
+  postcode?: string | null;
+  province?: string | null;
+  district?: string | null;
+  subdistrict?: string | null;
+  /** Internal only: tax-request JSON was already resolved and must remain an immutable snapshot. */
+  preserveAddressSnapshot?: boolean;
 };
 
 export type IssueFullResult =
-  | { status: "ISSUED"; document: TaxDocument; cancelledAbbreviated: TaxDocument | null }
+  | {
+      status: "ISSUED";
+      document: TaxDocument;
+      cancelledAbbreviated: TaxDocument | null;
+      /** Compatibility field; partial-return conversions are no longer permitted. */
+      reissuedCreditNotes: TaxDocument[];
+    }
   | { status: "ALREADY_ISSUED"; document: TaxDocument }
   | { status: "NOT_VAT_REGISTERED" }
   | { status: "VAT_CATEGORY_MISSING"; skus: string[] }
   | { status: "ORDER_NOT_FOUND" }
+  | { status: "ORDER_NOT_INVOICEABLE"; reason: string }
+  | { status: "SELLER_INCOMPLETE"; reason: string }
   | { status: "BUYER_INCOMPLETE"; reason: string };
 
 /**
  * ออกใบกำกับเต็มรูปแทนใบย่อ — ทั้งสองขั้นอยู่ในทรานแซกชันเดียว
  * ยกเลิกใบย่อแล้วออกใบเต็มไม่สำเร็จ = ลูกค้าเหลือแค่ใบที่ถูกยกเลิกในมือ
  */
-export async function issueFullTaxInvoice(args: {
+export type IssueFullInvoiceArgs = {
   tenantId: string;
   orderId: string;
   buyer: FullInvoiceBuyer;
   issuedBy?: string | null;
-}): Promise<IssueFullResult> {
-  const { tenantId, orderId, buyer } = args;
-  if (!buyer?.name?.trim()) return { status: "BUYER_INCOMPLETE", reason: "ต้องระบุชื่อผู้ซื้อ" };
-  if (!buyer?.taxId?.trim()) return { status: "BUYER_INCOMPLETE", reason: "ต้องระบุเลขประจำตัวผู้เสียภาษี" };
+  /** ขอบเขตสาขาของผู้ออก — null = ทุกสาขา (เส้นทางภายใน) */
+  allowedLocationIds?: string[] | null;
+};
 
-  const settings = await getVatSettings(tenantId);
-  if (!settings.vatRegistered) return { status: "NOT_VAT_REGISTERED" };
-
+export async function issueFullTaxInvoice(args: IssueFullInvoiceArgs): Promise<IssueFullResult> {
   const client = await getClient();
   try {
-    await beginTenantTx(client, tenantId, { editorId: args.issuedBy ?? null });
+    await beginTenantTx(client, args.tenantId, { editorId: args.issuedBy ?? null });
+    const result = await issueFullTaxInvoiceInTx(client, args);
+    await client.query(result.status === "ISSUED" ? "COMMIT" : "ROLLBACK");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally { client.release(); }
+}
 
-    const ord = await client.query<{ location_id: string }>(
-      `SELECT location_id FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+/** Caller owns the transaction: request review and tax issuance must commit together. */
+export async function issueFullTaxInvoiceInTx(client: PoolClient, args: IssueFullInvoiceArgs): Promise<IssueFullResult> {
+  const { tenantId, orderId, buyer } = args;
+  let normalizedBuyer: ReturnType<typeof normalizeTaxBuyer>;
+  try {
+    const kind = ["COMPANY","INDIVIDUAL","FOREIGNER"].includes(String(buyer?.buyerType))
+      ? String(buyer.buyerType) as TaxBuyerType : null;
+    const rule = kind ? await getTaxBuyerRule(kind, undefined, client) : null;
+    if (kind && !rule) throw new Error("ไม่พบกติกาประเภทผู้ซื้อที่มีผล / Buyer reference is not configured");
+    normalizedBuyer = normalizeTaxBuyer(buyer ?? {}, rule);
+  }
+  catch (error) { return { status: "BUYER_INCOMPLETE", reason: (error as Error).message }; }
+  const buyerTaxId = normalizedBuyer.taxId;
+  const buyerBranchCode = normalizedBuyer.branchCode;
+  let structuredBuyerAddress: Awaited<ReturnType<typeof resolveThaiAddressCodesInTx>> = null;
+  try {
+    structuredBuyerAddress = buyer.preserveAddressSnapshot && buyer.provinceCode && buyer.districtCode && buyer.subdistrictCode
+      && buyer.province && buyer.district && buyer.subdistrict && buyer.postcode
+      ? { provinceCode:buyer.provinceCode,districtCode:buyer.districtCode,subdistrictCode:buyer.subdistrictCode,
+          province:buyer.province,district:buyer.district,subdistrict:buyer.subdistrict,postcode:buyer.postcode }
+      : await resolveThaiAddressCodesInTx(client, buyer);
+  }
+  catch (error) { return { status: "BUYER_INCOMPLETE", reason: (error as Error).message }; }
+  const buyerAddress = structuredBuyerAddress
+    ? structuredAddressSnapshot(buyer.address?.trim() || "", structuredBuyerAddress)
+    : buyer.address?.trim() || null;
+
+  const settings = await getVatSettings(tenantId, client);
+  if (!settings.vatRegistered) return { status: "NOT_VAT_REGISTERED" };
+
+
+    const ord = await client.query<{ location_id: string; status: string; voided_at: Date | null }>(
+      `SELECT location_id, status, voided_at
+         FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [tenantId, orderId]
     );
     if (!ord.rowCount) {
-      await client.query("ROLLBACK");
       return { status: "ORDER_NOT_FOUND" };
     }
+    // ผู้ออกที่ถูกจำกัดสาขาต้องไม่เห็นว่าบิลของสาขาอื่นมีอยู่ — ตอบเหมือนไม่พบ
+    if (args.allowedLocationIds && !args.allowedLocationIds.includes(ord.rows[0].location_id)) {
+      return { status: "ORDER_NOT_FOUND" };
+    }
+    if (ord.rows[0].status !== "COMPLETED" || ord.rows[0].voided_at != null) {
+      return {
+        status: "ORDER_NOT_INVOICEABLE",
+        reason: ord.rows[0].voided_at != null
+          ? "บิลถูก void แล้ว จึงออกใบกำกับภาษีเต็มรูปไม่ได้"
+          : `บิลสถานะ ${ord.rows[0].status} ยังไม่ใช่การขายที่เสร็จสมบูรณ์`,
+      };
+    }
+    // A partially returned sale needs credit-note accounting first. Rebuilding a
+    // full invoice from the original basket would overstate the remaining sale.
+    const returned = await client.query(
+      `SELECT 1 FROM bms_pos_returns
+        WHERE tenant_id = $1 AND order_id = $2 AND is_void = FALSE LIMIT 1`,
+      [tenantId, orderId]
+    );
+    if (returned.rowCount) {
+      return {
+        status: "ORDER_NOT_INVOICEABLE",
+        reason: "บิลนี้มีการคืนสินค้าบางส่วนแล้ว กรุณาใช้เอกสารเดิมและใบลดหนี้",
+      };
+    }
     const locationId = ord.rows[0].location_id;
+
+    const sellerIdentity = await taxDocumentSellerInTx(client, tenantId, locationId);
+    if (!sellerIdentity.name || !sellerIdentity.address || !sellerIdentity.branchCode
+        || !sellerIdentity.taxId || !isValidThaiTaxId(sellerIdentity.taxId)) {
+      return {
+        status: "SELLER_INCOMPLETE",
+        reason: "กรุณาตั้งชื่อ ที่อยู่สถานประกอบการ และเลขผู้เสียภาษีของร้านที่ checksum ถูกต้องก่อนออกใบเต็ม",
+      };
+    }
 
     const already = await client.query(
       `SELECT * FROM bms_tax_documents
@@ -457,14 +659,19 @@ export async function issueFullTaxInvoice(args: {
       [tenantId, orderId]
     );
     if (already.rowCount) {
-      await client.query("ROLLBACK");
       return { status: "ALREADY_ISSUED", document: mapDoc(already.rows[0]) };
     }
 
-    const { breakdown, lines } = await applyOrderVatInTx(client, tenantId, orderId, settings);
+    // Replacing an issued receipt must preserve sale-time tax, even if settings changed later.
+    const original = await client.query(
+      `SELECT * FROM bms_tax_documents WHERE tenant_id=$1 AND order_id=$2
+        AND doc_type='ABBREVIATED' AND cancelled_at IS NULL FOR UPDATE`, [tenantId, orderId]
+    );
+    const { breakdown, lines } = original.rows[0]
+      ? { breakdown: mapDoc(original.rows[0]), lines: await loadOrderLinesInTx(client, tenantId, orderId) }
+      : await applyOrderVatInTx(client, tenantId, orderId, settings);
     const missing = unresolvedVatSkus(lines);
     if (missing.length > 0) {
-      await client.query("ROLLBACK");
       return { status: "VAT_CATEGORY_MISSING", skus: missing };
     }
 
@@ -478,39 +685,65 @@ export async function issueFullTaxInvoice(args: {
       [tenantId, orderId]
     );
     const cancelled = abbr.rowCount ? mapDoc(abbr.rows[0]) : null;
+    if (cancelled) {
+      await cancelQueuedTaxDocumentInTx(
+        client,
+        tenantId,
+        cancelled.id,
+        "ยกเลิกก่อนนำส่ง: ออกใบกำกับภาษีเต็มรูปแทน"
+      );
+    }
 
-    const now = new Date();
+    const clock = await taxClockInTx(client);
     const seq = await nextSequenceInTx(client, {
       tenantId, locationId, deviceId: null, docType: "FULL",
-      periodKey: String(now.getFullYear()),
+      periodKey: String(clock.year),
     });
-    const docNo = buildDocNo(null, now, seq, settings.calendarEra);
+    const location = await taxDocLocationInTx(client, tenantId, locationId);
+    const docNo = buildTaxDocNo(fullInvoicePrefix(location), clock, seq, settings.calendarEra);
 
     const res = await client.query(
       `INSERT INTO bms_tax_documents
-         (tenant_id, location_id, order_id, doc_type, doc_no, replaces_document_id,
+         (tenant_id, location_id, order_id, doc_type, doc_no, issue_date, replaces_document_id,
           buyer_name, buyer_tax_id, buyer_branch_code, buyer_address, buyer_phone,
+          buyer_province_code,buyer_district_code,buyer_subdistrict_code,
+          buyer_province,buyer_district,buyer_subdistrict,buyer_postcode,
+          seller_name, seller_tax_id, seller_branch_code, seller_address, seller_phone,
           taxable_amount, exempt_amount, vat_amount, rounding_amount, grand_total, vat_rate, issued_by)
-       VALUES ($1, $2, $3, 'FULL', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+       VALUES ($1, $2, $3, 'FULL', $4, $23::date, $5, $6, $7, $8, $9, $10,
+               $24,$25,$26,$27,$28,$29,$30,
+               $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
        RETURNING *`,
       [tenantId, locationId, orderId, docNo, cancelled?.id ?? null,
-        buyer.name.trim(), buyer.taxId.trim(), buyer.branchCode ?? "00000",
-        buyer.address ?? null, buyer.phone ?? null,
+        buyer.name.trim(), buyerTaxId, buyerBranchCode,
+        buyerAddress, buyer.phone?.trim() || null,
+        sellerIdentity.name, sellerIdentity.taxId, sellerIdentity.branchCode,
+        sellerIdentity.address, sellerIdentity.phone,
         breakdown.taxableAmount, breakdown.exemptAmount, breakdown.vatAmount,
         breakdown.roundingAmount, breakdown.grandTotal, breakdown.vatRate,
-        args.issuedBy ?? null]
+        args.issuedBy ?? null, clock.isoDate,
+        structuredBuyerAddress?.provinceCode ?? null, structuredBuyerAddress?.districtCode ?? null,
+        structuredBuyerAddress?.subdistrictCode ?? null, structuredBuyerAddress?.province ?? null,
+        structuredBuyerAddress?.district ?? null, structuredBuyerAddress?.subdistrict ?? null,
+        structuredBuyerAddress?.postcode ?? (buyer.postcode?.trim() || null)]
     );
 
     const full = mapDoc(res.rows[0]);
+    const printSnapshot = await getFullTaxInvoiceView(tenantId, full.id, null, client);
+    await client.query(`UPDATE bms_tax_documents SET buyer_vat_registered=$3, print_snapshot=$4::jsonb
+      WHERE tenant_id=$1 AND id=$2`, [tenantId, full.id, normalizedBuyer.vatRegistered, JSON.stringify(printSnapshot)]);
     await enqueueTaxDocument(tenantId, full.id, client);
-    await client.query("COMMIT");
-    return { status: "ISSUED", document: full, cancelledAbbreviated: cancelled };
-  } catch (err) {
-    try { await client.query("ROLLBACK"); } catch {}
-    throw err;
-  } finally {
-    client.release();
-  }
+
+    await client.query(
+      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+       VALUES ($1,$2,'tax.document.issue_full',$3,$4::jsonb)`,
+      [tenantId, args.issuedBy ?? "system", full.id, JSON.stringify({
+        orderId,
+        docNo: full.docNo,
+        replaces: cancelled?.docNo ?? null,
+      })]
+    );
+    return { status: "ISSUED", document: full, cancelledAbbreviated: cancelled, reissuedCreditNotes: [] };
 }
 
 // ---------------------------------------------------------------
@@ -560,6 +793,7 @@ export async function issueCreditNote(args: {
   try {
     await beginTenantTx(client, tenantId, { editorId: args.issuedBy ?? null });
 
+    await client.query(`SELECT id FROM bms_orders WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, orderId]);
     // ใบกำกับที่ยังมีผลของบิลนี้ — ใบเต็มมาก่อนใบย่อถ้ามีทั้งคู่
     const orig = await client.query<any>(
       `SELECT * FROM bms_tax_documents
@@ -611,7 +845,10 @@ export async function issueCreditNote(args: {
     const byLine = itemIds.length > 0
       ? await client.query<{ id: number; vat_category: string }>(
           `SELECT id, vat_category FROM bms_order_items
-            WHERE tenant_id = $1 AND order_id = $2 AND id = ANY($3::bigint[])`,
+            WHERE tenant_id = $1 AND order_id = $2 AND id = ANY($3::bigint[])
+           UNION ALL
+           SELECT -id AS id, vat_category FROM bms_order_open_items
+            WHERE tenant_id = $1 AND order_id = $2 AND -id = ANY($3::bigint[])`,
           [tenantId, orderId, itemIds]
         )
       : null;
@@ -633,33 +870,52 @@ export async function issueCreditNote(args: {
       vat = Math.round(original.vatAmount * share * 100) / 100;
     }
 
-    const now = new Date();
+    const credited = await client.query(`SELECT
+      COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -grand_total ELSE grand_total END),0) AS total,
+      COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -taxable_amount ELSE taxable_amount END),0) AS taxable,
+      COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -exempt_amount ELSE exempt_amount END),0) AS exempt,
+      COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -vat_amount ELSE vat_amount END),0) AS vat
+      FROM bms_tax_documents WHERE tenant_id=$1 AND references_document_id=$2 AND cancelled_at IS NULL`, [tenantId, original.id]);
+    const prior = credited.rows[0];
+    if (amount + Number(prior.total) > original.grandTotal + 0.01 || taxable + Number(prior.taxable) > original.taxableAmount + 0.01 || exempt + Number(prior.exempt) > original.exemptAmount + 0.01 || vat + Number(prior.vat) > original.vatAmount + 0.01) {
+      await client.query("ROLLBACK");
+      return { status: "BAD_AMOUNT", reason: "ยอดลดหนี้สะสมเกินยอดใบกำกับเดิม" };
+    }
+    const clock = await taxClockInTx(client);
     const seq = await nextSequenceInTx(client, {
       tenantId,
       locationId: original.locationId,
       deviceId: null,
       docType: "CREDIT_NOTE",
-      periodKey: String(now.getFullYear()),
+      periodKey: String(clock.year),
     });
-    const docNo = buildDocNo("CN", now, seq, settings.calendarEra);
+    const location = await taxDocLocationInTx(client, tenantId, original.locationId);
+    const docNo = buildTaxDocNo(creditNotePrefix(location), clock, seq, settings.calendarEra);
 
     const res = await client.query(
       `INSERT INTO bms_tax_documents
-         (tenant_id, location_id, order_id, doc_type, doc_no, references_document_id,
+         (tenant_id, location_id, order_id, doc_type, doc_no, issue_date, references_document_id,
           credit_reason, original_total,
           buyer_name, buyer_tax_id, buyer_branch_code, buyer_address, buyer_phone,
+          seller_name, seller_tax_id, seller_branch_code, seller_address, seller_phone,
           taxable_amount, exempt_amount, vat_amount, grand_total, vat_rate, issued_by)
-       VALUES ($1, $2, $3, 'CREDIT_NOTE', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+       VALUES ($1, $2, $3, 'CREDIT_NOTE', $4, $24::date, $5, $6, $7, $8, $9, $10, $11, $12,
+               $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
        RETURNING *`,
       [tenantId, original.locationId, orderId, docNo, original.id,
         args.returnRef ? `${args.reason} [${args.returnRef}]` : args.reason,
         original.grandTotal,
         original.buyerName, original.buyerTaxId, original.buyerBranchCode,
         original.buyerAddress, original.buyerPhone,
-        taxable, exempt, vat, amount, original.vatRate, args.issuedBy ?? null]
+        original.sellerName, original.sellerTaxId, original.sellerBranchCode,
+        original.sellerAddress, original.sellerPhone,
+        taxable, exempt, vat, amount, original.vatRate, args.issuedBy ?? null, clock.isoDate]
     );
 
     const note = mapDoc(res.rows[0]);
+    const snapshot = await getCreditNoteView(tenantId, note.id, null, client);
+    await client.query(`UPDATE bms_tax_documents SET print_snapshot=$3::jsonb WHERE tenant_id=$1 AND id=$2`, [tenantId, note.id, JSON.stringify(snapshot)]);
+    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'tax.document.issue_credit',$3,'{}'::jsonb)`, [tenantId,args.issuedBy ?? "system",note.id]);
     await enqueueTaxDocument(tenantId, note.id, client);
     await client.query("COMMIT");
     return { status: "ISSUED", document: note };
@@ -687,4 +943,307 @@ export async function listTaxDocumentsForOrder(tenantId: string, orderId: string
 export async function getTaxDocument(tenantId: string, id: string): Promise<TaxDocument | null> {
   const res = await query(`SELECT * FROM bms_tax_documents WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
   return res.rowCount ? mapDoc(res.rows[0]) : null;
+}
+
+export type FullTaxInvoiceView = {
+  id: string;
+  orderId: string;
+  docNo: string;
+  issueDate: string;
+  seller: { name: string; taxId: string; branchCode: string; address: string; phone: string | null; locationName: string };
+  /** taxId/branchCode เป็น null ได้เมื่อผู้ซื้อไม่ได้เป็นผู้ประกอบการจด VAT */
+  buyer: { name: string; taxId: string | null; branchCode: string | null; address: string; phone: string | null };
+  replacesDocNo: string | null;
+  /** ปีบนเอกสารต้องตามที่ร้านตั้ง (พ.ศ./ค.ศ.) เหมือนเลขเอกสาร */
+  calendarEra: "BE" | "CE";
+  lines: Array<{ sku: string; name: string; size: string; qty: number; unit: string; unitPrice: number; amount: number }>;
+  subtotal: number;
+  discount: number;
+  shipping: number;
+  netBeforeVat: number;
+  exemptAmount: number;
+  vatAmount: number;
+  vatRate: number;
+  roundingAmount: number;
+  grandTotal: number;
+  amountText: string;
+};
+
+/** ข้อมูลสำหรับ preview/print ใบเต็ม อ่านจาก snapshot ของบิลและเอกสารฝั่ง server เท่านั้น */
+export async function getFullTaxInvoiceView(
+  tenantId: string,
+  documentId: string,
+  allowedLocationIds?: string[] | null,
+  reader: { query: typeof query } = { query }
+): Promise<FullTaxInvoiceView | null> {
+  const res = await reader.query<any>(
+    `SELECT d.*, prev.doc_no AS replaces_doc_no,
+            COALESCE(d.seller_name, t.name) AS seller_name,
+            COALESCE(d.seller_tax_id, s.tax_id) AS seller_tax_id,
+            COALESCE(d.seller_address, NULLIF(btrim(l.address), ''), NULLIF(btrim(s.address), '')) AS seller_address,
+            COALESCE(d.seller_phone, NULLIF(btrim(l.phone), ''), NULLIF(btrim(s.phone), '')) AS seller_phone,
+            l.name AS location_name, l.branch_code, s.calendar_era,
+            o.discount_amount, o.shipping_fee
+       FROM bms_tax_documents d
+       JOIN bms_tenants t ON t.id = d.tenant_id
+       JOIN bms_locations l ON l.tenant_id = d.tenant_id AND l.id = d.location_id
+       JOIN bms_orders o ON o.tenant_id = d.tenant_id AND o.id = d.order_id
+       LEFT JOIN bms_store_profile s ON s.tenant_id = d.tenant_id
+       LEFT JOIN bms_tax_documents prev
+              ON prev.tenant_id = d.tenant_id AND prev.id = d.replaces_document_id
+      WHERE d.tenant_id = $1 AND d.id = $2 AND d.doc_type = 'FULL' AND d.cancelled_at IS NULL
+        AND ($3::uuid[] IS NULL OR d.location_id = ANY($3::uuid[]))`,
+    [tenantId, documentId, allowedLocationIds ?? null]
+  );
+  const d = res.rows[0];
+  if (!d) return null;
+  if (d.print_snapshot) return d.print_snapshot as FullTaxInvoiceView;
+  const items = await reader.query<any>(
+    `SELECT oi.product_sku, oi.size, oi.qty, oi.line_amount, oi.pack_qty, oi.pack_unit_name,
+            COALESCE(NULLIF(oi.product_name, ''), oi.product_sku) AS item_name
+       FROM bms_order_items oi
+      WHERE oi.tenant_id = $1 AND oi.order_id = $2
+      ORDER BY oi.id`,
+    [tenantId, d.order_id]
+  );
+  const lines = items.rows.map((row: any) => {
+    const qty = Number(row.pack_qty ?? row.qty);
+    const amount = Number(row.line_amount);
+    return {
+      sku: row.product_sku,
+      name: row.item_name,
+      size: row.size,
+      qty,
+      unit: row.pack_unit_name ?? "หน่วย",
+      unitPrice: qty === 0 ? 0 : Math.round((amount / qty) * 100) / 100,
+      amount,
+    };
+  });
+  const extras = await reader.query<any>(
+    `SELECT label,qty,unit_amount FROM bms_order_extra_lines
+      WHERE tenant_id=$1 AND order_id=$2 ORDER BY id`, [tenantId, d.order_id]
+  );
+  for (const row of extras.rows) {
+    lines.push({ sku: "", name: row.label, size: "", qty: Number(row.qty), unit: "หน่วย",
+      unitPrice: Number(row.unit_amount), amount: Math.round(Number(row.qty) * Number(row.unit_amount) * 100) / 100 });
+  }
+  const openItems = await reader.query<any>(
+    `SELECT label,qty,unit_amount,line_amount FROM bms_order_open_items
+      WHERE tenant_id=$1 AND order_id=$2 ORDER BY id`, [tenantId, d.order_id]
+  );
+  for (const row of openItems.rows) {
+    lines.push({ sku: "", name: row.label, size: "", qty: Number(row.qty), unit: "ชิ้น",
+      unitPrice: Number(row.unit_amount), amount: Number(row.line_amount) });
+  }
+  const subtotal = Math.round(lines.reduce((sum: number, line: any) => sum + line.amount, 0) * 100) / 100;
+  const taxableAmount = Number(d.taxable_amount);
+  const exemptAmount = Number(d.exempt_amount);
+  const vatAmount = Number(d.vat_amount);
+  const grandTotal = Number(d.grand_total);
+  return {
+    id: d.id,
+    orderId: d.order_id,
+    docNo: d.doc_no,
+    issueDate: toDate(d.issue_date),
+    seller: {
+      name: d.seller_name ?? "",
+      taxId: d.seller_tax_id ?? "",
+      branchCode: d.seller_branch_code ?? d.branch_code ?? "00000",
+      address: d.seller_address ?? "",
+      phone: d.seller_phone ?? null,
+      locationName: d.location_name ?? "",
+    },
+    buyer: {
+      name: d.buyer_name ?? "",
+      taxId: d.buyer_tax_id || null,
+      branchCode: d.buyer_branch_code || null,
+      address: d.buyer_address ?? "",
+      phone: d.buyer_phone ?? null,
+    },
+    replacesDocNo: d.replaces_doc_no ?? null,
+    calendarEra: d.calendar_era === "CE" ? "CE" : "BE",
+    lines,
+    subtotal,
+    discount: Number(d.discount_amount ?? 0),
+    shipping: Number(d.shipping_fee ?? 0),
+    netBeforeVat: Math.round((taxableAmount - vatAmount + exemptAmount) * 100) / 100,
+    exemptAmount,
+    vatAmount,
+    vatRate: Number(d.vat_rate),
+    roundingAmount: Number(d.rounding_amount),
+    grandTotal,
+    amountText: bahtText(grandTotal),
+  };
+}
+
+// ---------------------------------------------------------------
+// ใบลดหนี้เต็มรูป — ข้อมูลสำหรับ preview/print (มาตรา 86/10)
+// ---------------------------------------------------------------
+
+export type CreditNoteView = {
+  id: string;
+  orderId: string;
+  docNo: string;
+  issueDate: string;
+  cancelledAt: string | null;
+  cancelledReason: string | null;
+  seller: { name: string; taxId: string; branchCode: string; address: string; phone: string | null; locationName: string };
+  /** null = ใบกำกับเดิมเป็นใบอย่างย่อที่ไม่มีข้อมูลผู้ซื้อ */
+  buyer: { name: string; taxId: string | null; branchCode: string | null; address: string | null; phone: string | null } | null;
+  original: { docNo: string; docType: TaxDocType; issueDate: string };
+  /** ใบลดหนี้ที่ออกใหม่แทนใบเดิม (ตอนออกใบเต็มแทนใบย่อ) */
+  replacesDocNo: string | null;
+  calendarEra: "BE" | "CE";
+  reason: string;
+  /** รายการที่คืนจริง — ว่างได้เมื่อหาการคืนต้นทางไม่เจอ (เอกสารยุคก่อน/ลดหนี้ด้วยวิธีอื่น) */
+  lines: Array<{ name: string; size: string; qty: number; unit: string; amount: number }>;
+  /**
+   * ผลต่างจากผลรวมรายการ — ยอดคืนอาจไม่เท่าราคารายการที่คืน เมื่อของที่เหลือเสียสิทธิ์
+   * ราคาส่ง/โปรโมชัน (9.23) · แสดงเป็นบรรทัดแยกให้เอกสารบวกลงตัว ไม่ซ่อนส่วนต่าง
+   */
+  lineAdjustment: number;
+  originalValue: number;
+  previouslyCredited: number;
+  correctValue: number;
+  difference: number;
+  differenceBeforeVat: number;
+  exemptAmount: number;
+  vatAmount: number;
+  vatRate: number;
+  amountText: string;
+};
+
+/** อ่านจาก snapshot ของเอกสารฝั่ง server เท่านั้น — ไม่คำนวณยอดภาษีใหม่ */
+export async function getCreditNoteView(
+  tenantId: string,
+  documentId: string,
+  allowedLocationIds?: string[] | null,
+  reader: { query: typeof query } = { query }
+): Promise<CreditNoteView | null> {
+  const res = await reader.query<any>(
+    `SELECT d.*,
+            orig.doc_no AS original_doc_no, orig.doc_type AS original_doc_type,
+            orig.issue_date AS original_issue_date, orig.grand_total AS original_grand_total,
+            COALESCE(d.seller_name, t.name) AS seller_name,
+            COALESCE(d.seller_tax_id, s.tax_id) AS seller_tax_id,
+            COALESCE(d.seller_address, NULLIF(btrim(l.address), ''), NULLIF(btrim(s.address), '')) AS seller_address,
+            COALESCE(d.seller_phone, NULLIF(btrim(l.phone), ''), NULLIF(btrim(s.phone), '')) AS seller_phone,
+            l.name AS location_name, l.branch_code, s.calendar_era,
+            dprev.doc_no AS replaces_doc_no,
+            -- ใบลดหนี้ที่ออกใหม่ทั้งชุดในทรานแซกชันเดียวมีเวลาออกเท่ากัน จึงเรียงตามเวลาของใบเดิม
+            (SELECT COALESCE(SUM(p.grand_total), 0)
+               FROM bms_tax_documents p
+               LEFT JOIN bms_tax_documents pprev
+                      ON pprev.tenant_id = p.tenant_id AND pprev.id = p.replaces_document_id
+              WHERE p.tenant_id = d.tenant_id
+                AND p.doc_type = 'CREDIT_NOTE'
+                AND p.references_document_id = d.references_document_id
+                AND p.cancelled_at IS NULL
+                AND p.id <> d.id
+                AND (COALESCE(pprev.issued_at, p.issued_at), COALESCE(pprev.id, p.id))
+                  < (COALESCE(dprev.issued_at, d.issued_at), COALESCE(dprev.id, d.id))) AS previously_credited
+       FROM bms_tax_documents d
+       JOIN bms_tenants t ON t.id = d.tenant_id
+       LEFT JOIN bms_tax_documents dprev
+              ON dprev.tenant_id = d.tenant_id AND dprev.id = d.replaces_document_id
+       JOIN bms_locations l ON l.tenant_id = d.tenant_id AND l.id = d.location_id
+       JOIN bms_tax_documents orig
+         ON orig.tenant_id = d.tenant_id AND orig.id = d.references_document_id
+       LEFT JOIN bms_store_profile s ON s.tenant_id = d.tenant_id
+      WHERE d.tenant_id = $1 AND d.id = $2 AND d.doc_type = 'CREDIT_NOTE'
+        AND ($3::uuid[] IS NULL OR d.location_id = ANY($3::uuid[]))`,
+    [tenantId, documentId, allowedLocationIds ?? null]
+  );
+  const d = res.rows[0];
+  if (!d) return null;
+  if (d.print_snapshot) return { ...d.print_snapshot, cancelledAt: d.cancelled_at ? toISO(d.cancelled_at) : null, cancelledReason: d.cancelled_reason ?? null } as CreditNoteView;
+
+  const { reason, returnRef } = parseCreditReason(d.credit_reason);
+  // ผูกการคืนกับบิลของใบลดหนี้ด้วย — รหัสในเหตุผลเป็นข้อความ ไม่ใช่ FK
+  const items = returnRef
+    ? await reader.query<any>(
+        `SELECT ri.qty, ri.pack_qty, ri.refund_amount, oi.size, oi.pack_unit_name,
+                COALESCE(NULLIF(oi.product_name, ''), oi.product_sku) AS item_name
+           FROM bms_pos_return_items ri
+           JOIN bms_pos_returns pr ON pr.tenant_id = ri.tenant_id AND pr.id = ri.pos_return_id
+           JOIN bms_order_items oi ON oi.tenant_id = ri.tenant_id AND oi.id = ri.order_item_id
+          WHERE ri.tenant_id = $1 AND ri.pos_return_id = $2 AND pr.order_id = $3
+          ORDER BY ri.id`,
+        [tenantId, returnRef, d.order_id]
+      )
+    : { rows: [] as any[] };
+  const openReturnItems = returnRef
+    ? await reader.query<any>(
+        `SELECT ri.qty,ri.refund_amount,oi.label AS item_name
+           FROM bms_pos_return_open_items ri
+           JOIN bms_pos_returns pr ON pr.tenant_id=ri.tenant_id AND pr.id=ri.pos_return_id
+           JOIN bms_order_open_items oi ON oi.tenant_id=ri.tenant_id AND oi.id=ri.order_open_item_id
+          WHERE ri.tenant_id=$1 AND ri.pos_return_id=$2 AND pr.order_id=$3
+          ORDER BY ri.id`,
+        [tenantId, returnRef, d.order_id]
+      )
+    : { rows: [] as any[] };
+  const lines = items.rows.map((row: any) => ({
+    name: row.item_name,
+    size: row.size ?? "",
+    qty: Number(row.pack_qty ?? row.qty),
+    unit: row.pack_unit_name ?? "หน่วย",
+    amount: Number(row.refund_amount),
+  }));
+  for (const row of openReturnItems.rows) {
+    lines.push({ name: row.item_name, size: "", qty: Number(row.qty), unit: "ชิ้น",
+      amount: Number(row.refund_amount) });
+  }
+
+  const figures = creditNoteFigures({
+    originalTotal: Number(d.original_total ?? d.original_grand_total),
+    previouslyCredited: Number(d.previously_credited),
+    amount: Number(d.grand_total),
+    taxableAmount: Number(d.taxable_amount),
+    exemptAmount: Number(d.exempt_amount),
+    vatAmount: Number(d.vat_amount),
+  });
+
+  return {
+    id: d.id,
+    orderId: d.order_id,
+    docNo: d.doc_no,
+    issueDate: toDate(d.issue_date),
+    cancelledAt: d.cancelled_at ? toISO(d.cancelled_at) : null,
+    cancelledReason: d.cancelled_reason ?? null,
+    seller: {
+      name: d.seller_name ?? "",
+      taxId: d.seller_tax_id ?? "",
+      branchCode: d.seller_branch_code ?? d.branch_code ?? "00000",
+      address: d.seller_address ?? "",
+      phone: d.seller_phone ?? null,
+      locationName: d.location_name ?? "",
+    },
+    buyer: d.buyer_name
+      ? {
+          name: d.buyer_name,
+          taxId: d.buyer_tax_id ?? null,
+          branchCode: d.buyer_branch_code ?? null,
+          address: d.buyer_address ?? null,
+          phone: d.buyer_phone ?? null,
+        }
+      : null,
+    original: {
+      docNo: d.original_doc_no,
+      docType: d.original_doc_type,
+      issueDate: toDate(d.original_issue_date),
+    },
+    replacesDocNo: d.replaces_doc_no ?? null,
+    calendarEra: d.calendar_era === "CE" ? "CE" : "BE",
+    reason,
+    lines,
+    lineAdjustment: lines.length
+      ? Math.round((figures.difference - lines.reduce((sum, line) => sum + line.amount, 0)) * 100) / 100
+      : 0,
+    ...figures,
+    exemptAmount: Number(d.exempt_amount),
+    vatAmount: figures.differenceVat,
+    vatRate: Number(d.vat_rate),
+    amountText: bahtText(figures.difference),
+  };
 }

@@ -1,7 +1,7 @@
-# 🤖 BMS — AI Business Management System
+# 🤖 BMS POS+ — AI Business Management System
 
 > Every customer conversation should become an executable business workflow.
-> **BMS is not an AI chatbot — it is an AI Business Operating System.**
+> **BMS POS+ is not an AI chatbot — it is an AI Business Operating System.**
 
 ---
 
@@ -16,19 +16,24 @@
 
 ### 📌 Overview
 
-**BMS** is an AI-first Business Management System that automates business
+**BMS POS+** is an AI-first Business Management System that automates business
 operations from the very first customer message all the way to fulfillment.
 
-Unlike traditional ERP/CRM, BMS treats **the conversation** as the starting
+Unlike traditional ERP/CRM, BMS POS+ treats **the conversation** as the starting
 point of every workflow:
 
 ```
 Customer → AI → CRM → Order → Inventory → Payment → Shipping → Dashboard
 ```
 
-**Supported channels:** LINE Official Account, TikTok Shop / TikTok Chat,
-Facebook Messenger, Instagram, Website Live Chat.
+**Channel surfaces:** LINE Official Account, TikTok Chat (inbound Inbox only),
+Facebook Messenger, Instagram, Website Live Chat. TikTok Shop checkout is not integrated.
 _Roadmap:_ WhatsApp, Email, Voice AI.
+
+**BMS POS+ Cloud and Hybrid POS are one product.** Cloud remains the source of truth; Hybrid POS is
+the included **Emergency Offline Mode** capability currently limited to plain retail cash sales on
+Mobile POS. Desktop and richer workflows still require Cloud—this is not a local-server or full-
+offline claim. See [the product contract](./docs/business/cloud-hybrid-pos.md).
 
 > 📖 The product vision, modules, and rules live in
 > [`CLAUDE.md`](./CLAUDE.md) (entry point) → [`docs/`](./docs/) (architecture / business / ai / integrations / ui).
@@ -99,11 +104,17 @@ Receive → Detect Intent → Extract Entities → Select Tool
 | **Orders (OMS)** | Draft → Pending → Paid → Packing → Shipped → Completed / Cancelled / Refunded |
 | **Purchase** ✅ | Supplier POs, receive / partial receive, supplier history — `OPEN → PARTIAL → RECEIVED` (stock-in on receive) |
 | **Payment** ✅ | Bank transfer, QR, card, TikTok Pay, cash — payment records + confirm/reject/refund + AI slip verification (`verifyPaymentSlip`, advisory only) |
-| **Shipping** ✅ | Flash, Kerry, DHL, Australia Post, NZ Post — shipments, tracking, status flow, label (`createShipment`/`updateTracking`); `DELIVERED → order COMPLETED` |
+| **POS** ✅ | Browser, Mobile, and Desktop surfaces share one server settlement path; Mobile adds bounded Emergency Offline Mode for plain retail cash sales |
+| **Shipping** ✅ | Shipments, tracking numbers, status flow and labels for Flash, Kerry, DHL, Australia Post, NZ Post or other carriers (`createShipment`/`updateTracking`); `DELIVERED → order COMPLETED`. 🧪 Flash/Kerry live booking adapters are mock-ready only — no verified merchant API contract yet ([carriers.md](docs/integrations/carriers.md)) |
 | **Reports** ✅ | Dashboard + date-range **sales summary** (by day/status/channel), **inventory summary** (stock value, low/out-of-stock), **top sellers** — `/admin/reports` |
 
 > ⚠️ **Every stock change must create a Stock Movement record.** Never update
 > stock without logging the movement.
+
+This table is a short overview. The current build status (including restaurant, board-game cafe,
+Thai tax documents, Retail Local and bank reconciliation, and what is still 🧪 not
+production-ready) is kept in [CLAUDE.md § Current status](CLAUDE.md) and
+[docs/feature-inventory.md](docs/feature-inventory.md).
 
 ---
 
@@ -121,7 +132,7 @@ Receive → Detect Intent → Extract Entities → Select Tool
 | AI | Multi-provider: Anthropic Claude and DeepSeek for chat/tool-calling (`BMS_AI_PROVIDER`, per-tenant BYOK), Qwen for payment-slip OCR (`BMS_SLIP_READER_PROVIDER`) — all optional; without credentials the AI layer falls back to deterministic templates |
 | Orchestration | **Docker Compose** |
 
-The BMS business logic lives in [`apps/web/lib/bms/`](./apps/web/lib/bms/)
+The BMS POS+ business logic lives in [`apps/web/lib/bms/`](./apps/web/lib/bms/)
 (`stock`, `orders`, `products`, `customers`, `nlu`, `ai`, `pipeline`,
 `tenant`, `permissions`, `plans`, `channels`, `audit`, …), exposed via the API
 routes under [`apps/web/app/api/bms/`](./apps/web/app/api/bms/).
@@ -133,14 +144,14 @@ routes under [`apps/web/app/api/bms/`](./apps/web/app/api/bms/).
 ```
 /
 ├── apps/
-│   ├── web/                     # Next.js app (UI + GraphQL API + BMS logic)
+│   ├── web/                     # Next.js app (UI + GraphQL API + BMS POS+ logic)
 │   │   ├── app/
 │   │   │   ├── (admin)/         # Admin console: orders, products, customers,
 │   │   │   │                    #   inventory, billing, roles, permissions, audit
 │   │   │   ├── (auth)/          # Login, register, shop signup, verify email
 │   │   │   ├── (main)/          # Public / customer-facing pages
 │   │   │   └── api/
-│   │   │       └── bms/         # BMS endpoints:
+│   │   │       └── bms/         # BMS POS+ endpoints:
 │   │   │           ├── chat/                    # AI conversation pipeline
 │   │   │           ├── line/webhook/[tenantId]/ # per-tenant LINE webhook
 │   │   │           ├── tiktok/webhook/[tenantId]/
@@ -173,7 +184,7 @@ routes under [`apps/web/app/api/bms/`](./apps/web/app/api/bms/).
 
 ### 🏢 Multi-Tenancy
 
-BMS is **multi-tenant** (SaaS). Each shop (tenant) has:
+BMS POS+ is **multi-tenant** (SaaS). Each shop (tenant) has:
 
 - Self-serve signup that auto-creates a tenant + plan/billing
 - Per-tenant webhooks for LINE, TikTok, **Facebook Messenger, Instagram DM**
@@ -206,6 +217,13 @@ BMS is **multi-tenant** (SaaS). Each shop (tenant) has:
 
    This brings up **postgres**, **redis**, **web** (Next.js), **ws** (WebSocket
    gateway), **caddy**, and **pgAdmin** (http://localhost:5050).
+
+   For the `.env.dev` workflow, run `./dev.sh` (or `./dev.sh -d` for background
+   services). The script resolves paths from the repository, checks Docker and
+   Compose, and starts Docker Desktop on macOS when the selected local daemon
+   is unavailable, waiting up to 120 seconds for readiness. On other platforms,
+   start the Docker daemon first. If Claude is installed on macOS, the script
+   also opens its existing Terminal workflow after configuration validation.
 
 3. **Or run apps locally** (against Docker Postgres/Redis):
 
@@ -265,7 +283,7 @@ by default — set `BMS_ALLOW_FAKE_SEED=1` to enable on a demo box.
 
 | Generator | Fills |
 | --- | --- |
-| BMS Staff (users) | Users — role Sales/Warehouse, bound to your tenant |
+| BMS POS+ Staff (users) | Users — role Sales/Warehouse, bound to your tenant |
 | Products / Customers | Products, Customers |
 | Orders (+ payment/shipment) | Dashboard, Reports, CRM, Payment, Shipping |
 | Conversations (+ messages) | Inbox |
@@ -281,18 +299,24 @@ by default — set `BMS_ALLOW_FAKE_SEED=1` to enable on a demo box.
 
 ### 📌 ภาพรวม
 
-**BMS** คือระบบบริหารธุรกิจแบบ AI-first ที่ทำให้งานตั้งแต่
+**BMS POS+** คือระบบบริหารธุรกิจแบบ AI-first ที่ทำให้งานตั้งแต่
 "ข้อความแรกของลูกค้า" ไปจนถึงการจัดส่ง เป็นอัตโนมัติ
 
-ต่างจาก ERP/CRM ทั่วไป ตรงที่ BMS ถือว่า **บทสนทนา** คือจุดเริ่มต้นของ
+ต่างจาก ERP/CRM ทั่วไป ตรงที่ BMS POS+ ถือว่า **บทสนทนา** คือจุดเริ่มต้นของ
 ทุก workflow:
 
 ```
 ลูกค้า → AI → CRM → ออร์เดอร์ → สต็อก → ชำระเงิน → จัดส่ง → Dashboard
 ```
 
-**ช่องทางที่รองรับ:** LINE OA, TikTok Shop / TikTok Chat, Facebook Messenger,
-Instagram, Live Chat หน้าเว็บ — _อนาคต:_ WhatsApp, Email, Voice AI
+**ช่องทางที่เชื่อมต่อ:** LINE OA, TikTok Chat (รับเข้า Inbox เท่านั้น), Facebook Messenger,
+Instagram, Live Chat หน้าเว็บ; ยังไม่เชื่อม checkout ของ TikTok Shop — _อนาคต:_ WhatsApp, Email, Voice AI
+
+**BMS POS+ Cloud และ Hybrid POS เป็นผลิตภัณฑ์เดียวกัน** โดย Cloud ยังเป็นแหล่งข้อมูลจริง ส่วน
+Hybrid POS คือความสามารถ **Emergency Offline Mode** ที่รวมอยู่ในระบบ และปัจจุบันจำกัดเฉพาะการ
+ขายปลีกธรรมดาที่รับเงินสดบน Mobile POS; Desktop และ workflow ที่ซับซ้อนยังต้องเชื่อมต่อ Cloud
+จึงไม่ใช่การรับรองว่าเป็น Local Server หรือ Full Offline ดูรายละเอียดใน
+[Product contract](./docs/business/cloud-hybrid-pos.md)
 
 > 📖 วิสัยทัศน์ โมดูล และกฎต่าง ๆ อยู่ใน [`CLAUDE.md`](./CLAUDE.md) (entry point) →
 > [`docs/`](./docs/) (architecture / business / ai / integrations / ui)
@@ -358,10 +382,15 @@ Pipeline ของ AI ใช้ร่วมกันได้ทุกช่อ�
 | **Orders (OMS)** | Draft → Pending → Paid → Packing → Shipped → Completed / Cancelled / Refunded |
 | **Purchase** ✅ | ใบสั่งซื้อผู้ขาย, รับของ / รับบางส่วน, ประวัติซัพพลายเออร์ — `OPEN → PARTIAL → RECEIVED` (สต็อกเข้าตอนรับของ) |
 | **Payment** ✅ | โอน, QR, บัตร, TikTok Pay, เงินสด — บันทึกการชำระ + ยืนยัน/ปฏิเสธ/คืนเงิน + ตรวจสลิปด้วย AI (`verifyPaymentSlip` แนะนำเท่านั้น) |
-| **Shipping** ✅ | Flash, Kerry, DHL, Australia Post, NZ Post — จัดส่ง, tracking, สถานะ, label (`createShipment`/`updateTracking`); `DELIVERED → order COMPLETED` |
+| **POS** ✅ | หน้า Browser, Mobile และ Desktop ใช้ Server settlement เดียวกัน; Mobile เพิ่ม Emergency Offline Mode แบบจำกัดสำหรับการขายปลีกธรรมดาที่รับเงินสด |
+| **Shipping** ✅ | บันทึกการจัดส่ง เลข tracking สถานะ และ label ของ Flash, Kerry, DHL, Australia Post, NZ Post หรือขนส่งอื่น (`createShipment`/`updateTracking`); `DELIVERED → order COMPLETED` · 🧪 การจองขนส่งอัตโนมัติของ Flash/Kerry ยังเป็น adapter แบบ mock — ยังไม่มีสัญญา merchant API ที่ยืนยันแล้ว ([carriers.md](docs/integrations/carriers.md)) |
 | **Reports** ✅ | Dashboard + รายงานยอดขายตามช่วงวันที่ (รายวัน/สถานะ/ช่องทาง), สรุปสต็อก (มูลค่า, ใกล้หมด/หมด), สินค้าขายดี — `/admin/reports` |
 
 > ⚠️ **ทุกการเปลี่ยนสต็อกต้องสร้าง Stock Movement** ห้ามอัปเดตสต็อกโดยไม่บันทึก
+
+ตารางนี้เป็นภาพรวมย่อ สถานะการสร้างฟีเจอร์ปัจจุบัน (รวมร้านอาหาร ร้านบอร์ดเกม เอกสารภาษีไทย Retail Local
+การกระทบยอดธนาคาร และรายการ 🧪 ที่ยังไม่พร้อม production) อยู่ที่ [CLAUDE.md § Current status](CLAUDE.md)
+และ [docs/feature-inventory.md](docs/feature-inventory.md)
 
 ---
 
@@ -386,7 +415,7 @@ API routes ใน [`apps/web/app/api/bms/`](./apps/web/app/api/bms/)
 
 ### 🏢 Multi-Tenancy
 
-BMS เป็นระบบ **หลายผู้เช่า (SaaS)** — แต่ละร้าน (tenant) มี:
+BMS POS+ เป็นระบบ **หลายผู้เช่า (SaaS)** — แต่ละร้าน (tenant) มี:
 
 - สมัครเองแล้วสร้าง tenant + แพ็กเกจ/บิลลิ่งอัตโนมัติ
 - Webhook แยกต่อร้าน: LINE, TikTok, **Facebook Messenger, Instagram DM**
@@ -453,6 +482,11 @@ Caddy จะจัดการ TLS และ reverse-proxy ไปยัง **web
 
 ### 🤖 ระบบอัตโนมัติ — Daily AI Log Triage
 
+งาน cron ระบบ 17 รายการมี service `scheduler` ใน Docker Compose แล้ว เปิดด้วย profile
+`scheduler` และเลือกให้ Docker หรือ GitHub เป็นผู้รันเพียงตัวเดียว ดู
+[การตั้งค่า scheduler กลาง](docs/architecture/scheduler.md) รวมคำสั่งเปิดใช้งานและการตรวจผลจริง
+ส่วนงาน AI วิเคราะห์ log และเปิด PR ด้านล่างยังใช้ workflow แยกเดิม
+
 GitHub Actions รันทุกวัน: ดึง error จาก `system_logs` → ให้ Claude วิเคราะห์ + เสนอแพตช์
 → เปิด **draft PR** (คนรีวิว ไม่ merge เอง) → แจ้งเตือนทีมผ่าน **LINE** พร้อมลิงก์ PR
 
@@ -475,7 +509,7 @@ cron รายวัน → ดึง+redact log → Claude แก้ → draft 
 
 | Generator | เติมหน้า |
 | --- | --- |
-| BMS Staff (users) | Users — role Sales/Warehouse ผูกร้านตัวเอง |
+| BMS POS+ Staff (users) | Users — role Sales/Warehouse ผูกร้านตัวเอง |
 | Products / Customers | Products, Customers |
 | Orders (+ payment/shipment) | Dashboard, Reports, CRM, Payment, Shipping |
 | Conversations (+ messages) | Inbox |
@@ -492,4 +526,4 @@ cron รายวัน → ดึง+redact log → Claude แก้ → draft 
 > ทุกอย่างเริ่มจากบทสนทนา
 > **Conversation → Intent → Business Function → Business Data → Business Action → Customer Response**
 >
-> BMS ไม่ใช่แชทบอท — แต่คือ **AI Business Operating System**
+> BMS POS+ ไม่ใช่แชทบอท — แต่คือ **AI Business Operating System**

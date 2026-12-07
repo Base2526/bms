@@ -155,16 +155,15 @@ export async function getCommissionReport(
     `WITH sold AS (
        SELECT o.id                AS order_id,
               o.cashier_user_id   AS staff_id,
-              o.created_at::date  AS sold_on,
+              (COALESCE(o.paid_at,o.created_at) AT TIME ZONE 'Asia/Bangkok')::date AS sold_on,
               oi.id               AS item_id,
               oi.product_sku,
-              oi.qty,
-              oi.unit_price,
+              COALESCE(oi.pack_qty, oi.qty) AS qty,
               p.category,
               -- มูลค่ารายการหลังเกลี่ยส่วนลดทั้งบิลตามสัดส่วน
-              (oi.unit_price * oi.qty)
-                * CASE WHEN SUM(oi.unit_price * oi.qty) OVER (PARTITION BY o.id) > 0
-                       THEN 1 - (o.discount_amount / SUM(oi.unit_price * oi.qty) OVER (PARTITION BY o.id))
+              oi.line_amount
+                * CASE WHEN SUM(oi.line_amount) OVER (PARTITION BY o.id) > 0
+                       THEN 1 - (o.discount_amount / SUM(oi.line_amount) OVER (PARTITION BY o.id))
                        ELSE 1 END                                        AS net_line,
               -- จำนวนที่ถูกคืนของรายการนี้
               COALESCE((
@@ -181,8 +180,8 @@ export async function getCommissionReport(
           AND o.cashier_user_id IS NOT NULL
           AND o.voided_at IS NULL
           AND o.status IN ('COMPLETED','RETURNED')
-          AND o.created_at >= $2::date
-          AND o.created_at < $3::date + interval '1 day'
+          AND COALESCE(o.paid_at,o.created_at) >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok')
+          AND COALESCE(o.paid_at,o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
      ),
      priced AS (
        SELECT s.*,

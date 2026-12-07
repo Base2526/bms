@@ -21,11 +21,56 @@
 
 import "server-only";
 
+import crypto from "crypto";
 import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { verifyAdminSession } from "@/lib/auth/server";
+import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { writeLogServer } from "./writeLog.server";
 import { ERROR_WINDOW_MS, shouldLog } from "./logThrottle";
+import { isRestaurantCheckError } from "@/lib/bms/restaurantPosErrors";
+import { withScheduledJobTrace } from "@/lib/bms/scheduledJobTrace";
+import { recordRequestMetric } from "@/lib/bms/requestMetrics";
+import { sanitizeLogText } from "./sanitize";
+import { safePosAttemptId } from "@pos-core/connectionFailure";
 
 type RouteHandler<Args extends any[]> = (...args: Args) => Promise<Response> | Response;
+
+/** A client attempt is evidence only when this server actually received its valid UUID. */
+function posAttemptId(routeName: string, args: unknown[]): string | null {
+  if (!routeName.startsWith("/api/graphql") && !/(?:GET|POST|PUT|PATCH|DELETE) \/api\/(?:pos\/|bms\/realtime\/ticket)/.test(routeName)) return null;
+  const req = args[0] as NextRequest | undefined;
+  if (routeName === "/api/graphql" && req?.headers?.get?.("x-scope") !== "pos") return null;
+  const value = req?.headers?.get?.("x-pos-attempt-id")?.trim() ?? "";
+  return safePosAttemptId(value);
+}
+
+function safeErrorText(value: unknown, max = 2_000): string | null {
+  if (value == null) return null;
+  return sanitizeLogText(value, max);
+}
+
+async function errorSourceKey(args: unknown[]) {
+  const req = args[0] as NextRequest | undefined;
+  const posToken = req?.headers?.get?.("x-pos-device-token")?.trim();
+  if (posToken) return `pos:${crypto.createHash("sha256").update(posToken).digest("hex").slice(0, 16)}`;
+  const admin = await verifyAdminSession();
+  return admin?.id ? `admin:${admin.id}` : "anonymous";
+}
+
+async function resolveErrorTenant(args: unknown[]) {
+  try {
+    const admin = await authorizeAdminRoute(null);
+    if (admin.ok) return admin.tenantId;
+    const req = args[0] as NextRequest | undefined;
+    const posToken = req?.headers?.get?.("x-pos-device-token")?.trim();
+    if (!posToken) return null;
+    const { authenticatePosDevice } = await import("@/lib/bms/pos");
+    return (await authenticatePosDevice(posToken))?.tenantId ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * @param routeName เช่น "POST /api/pos/sale" — ใช้เป็น action/routeName ใน log
@@ -34,47 +79,113 @@ export function withRouteErrorLog<Args extends any[]>(
   routeName: string,
   handler: RouteHandler<Args>
 ): (...args: Args) => Promise<Response> {
-  return async (...args: Args): Promise<Response> => {
+  // This is a static route label supplied by the handler, never the request URL.
+  // Keep the suffix distinct when long labels exceed the Redis metric field limit.
+  const rawMetricName = `rest:${routeName.replace(/\s+/, ":")}`;
+  const metricName = rawMetricName.length <= 60 ? rawMetricName
+    : `${rawMetricName.slice(0, 51)}:${crypto.createHash("sha256").update(rawMetricName).digest("hex").slice(0, 8)}`;
+  const handled = (...args: Args): Promise<Response> => withScheduledJobTrace(args[0], async () => {
     try {
       return await handler(...args);
     } catch (error: any) {
+      // การปฏิเสธตามกฎธุรกิจไม่ใช่ "error ที่ไม่มีใครรับ" — ตอบ 409 พร้อมข้อความจริง
+      // และ **ไม่เขียน log ระดับ error** เพราะมันคือคำตอบที่ตั้งใจ ไม่ใช่ระบบพัง
+      //
+      // ถ้าปล่อยให้ตกไปที่ 500 ด้านล่าง ข้อความจะถูก errorResponse() ลบทิ้งบน production
+      // (เจอจริง: จอ POS ร้านอาหารขึ้น "เซิร์ฟเวอร์ผิดพลาด (เซิร์ฟเวอร์ผิดพลาด)" แล้วสั่งให้
+      // กดชำระเงินซ้ำ ทั้งที่เหตุผลจริงคือใบจองถูกยกเลิกและกดกี่ครั้งก็ไม่ผ่าน) และ
+      // system_logs จะเต็มไปด้วยกฎธุรกิจปกติจนกลบ error จริง
+      if (isRestaurantCheckError(error)) {
+        return NextResponse.json({ status: error.code, error: error.message }, { status: 409 });
+      }
       const detail = {
-        code: error?.code ?? null,             // SQLSTATE ถ้ามาจาก pg
-        constraint: error?.constraint ?? null,
-        detail: error?.detail ?? null,
-        message: error?.message ?? null,
+        code: safeErrorText(error?.code, 80),             // SQLSTATE ถ้ามาจาก pg
+        constraint: safeErrorText(error?.constraint, 160),
+        message: safeErrorText(error?.message),
       };
       // console เขียนทุกครั้งเสมอ ไม่ throttle — เป็นทางถอยเดียวตอนฐานล่มจนเขียน
       // system_logs ไม่ได้ และไม่มีต้นทุนอะไรนอกจากบรรทัดใน stdout
-      console.error(`[route] unhandled ${routeName}`, { ...detail, stack: error?.stack ?? null });
+      const safeStack = safeErrorText(error?.stack, 12_000);
+      const correlationId = posAttemptId(routeName, args);
+      const posRoute = /(?:GET|POST|PUT|PATCH|DELETE) \/api\/pos\//.test(routeName);
+      console.error(`[route] unhandled ${routeName}`, { ...detail, correlationId, stack: safeStack });
 
       // error เดียวกันรัว ๆ (ฐานล่ม → ทุก request พังเหมือนกัน) ไม่ต้องเขียนทุกครั้ง
       // จำนวนครั้งยังนับครบที่ requestMetrics อยู่แล้ว
-      if (!shouldLog(`api|${routeName}|${detail.code ?? detail.message ?? ""}`, ERROR_WINDOW_MS)) {
-        return errorResponse(detail.message);
+      const sourceKey = await errorSourceKey(args);
+      if (!shouldLog(`api|${sourceKey}|${routeName}|${detail.code ?? detail.message ?? ""}`, ERROR_WINDOW_MS)) {
+        return errorResponse(detail.message, routeName, args);
       }
 
       // ไม่ await — ถ้าต้นเหตุคือฐานล่ม การรอเขียน log จะหน่วง response เปล่า ๆ
       // (writeLogServer กลืน error ของตัวเองอยู่แล้ว ไม่มีทาง throw กลับมา)
-      void writeLogServer("error", "api", `unhandled error: ${routeName}`, {
-        action: "api.route.unhandled",
-        status: "500",
-        routeName,
-        errorMessage: detail.message,
-        stack: error?.stack ?? null,
-        sqlstate: detail.code,
-        constraint: detail.constraint,
-        detail: detail.detail,
-      });
+      void resolveErrorTenant(args).then((tenantId) => writeLogServer(
+        "error",
+        "api",
+        `unhandled error: ${routeName}`,
+        {
+          action: "api.route.unhandled",
+          status: "500",
+          routeName,
+          correlationId,
+          errorMessage: posRoute ? null : detail.message,
+          stack: posRoute ? null : safeStack,
+          sqlstate: posRoute
+            ? /^[0-9A-Z]{5}$/.test(detail.code ?? "") ? detail.code : null
+            : detail.code,
+          constraint: posRoute ? null : detail.constraint,
+          tenantId,
+        }
+      ));
 
-      return errorResponse(detail.message);
+      return errorResponse(detail.message, routeName, args);
+    }
+  });
+  return async (...args: Args): Promise<Response> => {
+    const startedAt = performance.now();
+    let status = 500;
+    try {
+      const response = await handled(...args);
+      const attemptId = posAttemptId(routeName, args);
+      if (attemptId) {
+        try { response.headers.set("x-pos-attempt-id", attemptId); }
+        catch { /* A frozen response must not change the business result. */ }
+      }
+      status = response.status;
+      return response;
+    } finally {
+      // Apollo already records its own operation names; avoid counting it twice.
+      // Metric failure must never change the handler's response.
+      if (routeName !== "/api/graphql") {
+        try {
+          recordRequestMetric({
+            name: metricName,
+            durationMs: performance.now() - startedAt,
+            ok: status < 400,
+            errorCode: status >= 400 ? `HTTP_${status}` : null,
+          });
+        } catch {
+          // Observability is fail-open, including synchronous Redis failures.
+        }
+      }
     }
   };
 }
 
-function errorResponse(message: string | null) {
+function errorResponse(message: string | null, routeName: string, args: unknown[]) {
+  const request = args[0] as NextRequest | undefined;
+  const english = /^en\b/i.test(request?.headers?.get?.("accept-language") ?? "");
+  const read = /^GET\s/i.test(routeName);
+  const posRoute = /^(?:GET|POST|PUT|PATCH|DELETE) \/api\/pos\//.test(routeName);
+  const publicMessage = process.env.NODE_ENV === "production" || posRoute
+    ? read
+      ? english ? "Could not load data. Refresh this page. If the problem continues, contact support."
+        : "โหลดข้อมูลไม่ได้ กรุณารีเฟรชหน้า หากยังไม่หายให้แจ้งผู้ดูแลระบบ"
+      : english ? "The result of this action is unknown. Check the latest record before trying again. If the problem continues, contact support."
+        : "ยังยืนยันผลของรายการนี้ไม่ได้ กรุณาตรวจรายการล่าสุดก่อนกดซ้ำ หากยังไม่หายให้แจ้งผู้ดูแลระบบ"
+    : (message ? String(message) : "เซิร์ฟเวอร์ผิดพลาด");
   return NextResponse.json(
-    { status: "SERVER_ERROR", error: message ? String(message) : "เซิร์ฟเวอร์ผิดพลาด" },
+    { status: "SERVER_ERROR", error: publicMessage },
     { status: 500 }
   );
 }

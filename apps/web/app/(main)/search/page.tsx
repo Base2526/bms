@@ -66,7 +66,7 @@ const Q_GLOBAL_SEARCH = gql`
 `;
 
 export default function SearchPage() {
-  const searchParams = useSearchParams();
+  const searchParams = useSearchParams()!;
   const router = useRouter();
   const { t } = useI18n();
 
@@ -181,7 +181,7 @@ export default function SearchPage() {
 
       {/* Error */}
       {error && (
-        <Alert
+        <Alert closable
           type="error"
           message={t("searchPage.errorTitle")}
           description={error.message}

@@ -2,6 +2,9 @@
 import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { getDashboard, getInventoryActionCenter, getOperationalAlerts } from "@/lib/bms/dashboard";
+import { getInventoryAnomalies } from "@/lib/bms/inventoryAnomalies";
+import { getInventoryForecastAccuracy } from "@/lib/bms/inventoryIntelligence";
+import { listLocationsForUser, userCanAccessLocation, userHasLocationScope } from "@/lib/bms/locations";
 import { getAiFailureSummary } from "@/lib/bms/aiUsage";
 import { getTenantId } from "@/lib/bms/tenant";
 import {
@@ -13,6 +16,8 @@ import {
   setRolePermissions,
 } from "@/lib/bms/permissions";
 import { audit, listAudit } from "@/lib/bms/audit";
+import { listAuditTimeline, type AuditTimelineFilter } from "@/lib/bms/auditTimeline";
+import { requirePlatformAdmin } from "@/lib/bms/platform";
 import { getActionMetrics, listActions, recordDemandEvent, refreshActions, transitionAction, upsertInventoryPolicy } from "@/lib/bms/actionCenter";
 
 // จัดการ RBAC ได้เฉพาะ Administrator (super)
@@ -37,24 +42,53 @@ export const bmsDashboardResolvers = {
     },
     async bmsInventoryActionCenter(
       _p: unknown,
-      args: { windowDays?: number; coverageDays?: number; limit?: number },
+      args: { windowDays?: number; coverageDays?: number; limit?: number; offset?: number; locationId?: string | null; sku?: string | null; size?: string | null },
       ctx: any
     ) {
       await requirePermission(ctx, "report.view");
+      const tenantId = getTenantId(ctx);
+      const actor = String(requireAuth(ctx).author_id);
+      const locationScoped = await userHasLocationScope(tenantId, actor);
+      const allowedLocationIds = (await listLocationsForUser(tenantId, actor)).map((location) => location.id);
       return getInventoryActionCenter(
-        getTenantId(ctx),
+        tenantId,
         args.windowDays ?? 30,
         args.coverageDays ?? 30,
-        args.limit ?? 5
+        args.limit ?? 5,
+        { locationId:args.locationId,sku:args.sku,size:args.size,offset:args.offset ?? 0,allowedLocationIds,
+          includeUnallocated:!locationScoped }
       );
+    },
+    async bmsInventoryIntelligenceLocations(_p: unknown, _a: unknown, ctx: any) {
+      await requirePermission(ctx, "report.view");
+      return listLocationsForUser(getTenantId(ctx), String(requireAuth(ctx).author_id));
+    },
+    async bmsInventoryAnomalies(_p: unknown, args: { locationId?: string | null; limit?: number }, ctx: any) {
+      await requirePermission(ctx, "report.view");
+      const tenantId = getTenantId(ctx);
+      const actor = String(requireAuth(ctx).author_id);
+      const locationScoped = await userHasLocationScope(tenantId, actor);
+      const allowedLocationIds = (await listLocationsForUser(tenantId, actor)).map((location) => location.id);
+      return getInventoryAnomalies({ tenantId, locationId:args.locationId, limit:args.limit, allowedLocationIds,
+        includeTenantWide:!locationScoped });
+    },
+    async bmsInventoryForecastAccuracy(_p: unknown, args: { locationId?: string | null; days?: number }, ctx: any) {
+      await requirePermission(ctx, "report.view");
+      const tenantId = getTenantId(ctx);
+      const actor = String(requireAuth(ctx).author_id);
+      const allowedLocationIds = (await listLocationsForUser(tenantId, actor)).map((location) => location.id);
+      return getInventoryForecastAccuracy({tenantId,locationId:args.locationId,days:args.days,allowedLocationIds});
     },
     async bmsAiFailureSummary(_p: unknown, args: { days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
       return getAiFailureSummary(getTenantId(ctx), args.days ?? 7);
     },
-    async bmsActions(_p: unknown, args: { limit?: number }, ctx: any) {
+    async bmsActions(_p: unknown, args: { limit?: number; group?: string; offset?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return listActions(getTenantId(ctx), args.limit ?? 50);
+      if (!["ALL", "NEW", "ACCEPTED", "HISTORY"].includes(args.group ?? "ALL") || (args.offset ?? 0) < 0) {
+        throw new GraphQLError("invalid action filter", { extensions: { code: "BAD_USER_INPUT" } });
+      }
+      return listActions(getTenantId(ctx), args.limit ?? 50, args.group ?? "ALL", args.offset ?? 0);
     },
     async bmsActionMetrics(_p: unknown, args: { days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
@@ -75,6 +109,18 @@ export const bmsDashboardResolvers = {
       requireSuper(ctx);
       return listAudit(getTenantId(ctx), args.limit ?? 100);
     },
+    async bmsAuditTimeline(_p: unknown, args: { filter?: AuditTimelineFilter; platformGlobal?: boolean }, ctx: any) {
+      if (args.platformGlobal === true) await requirePlatformAdmin(ctx);
+      else if (ctx?.admin?.role === "Administrator") requireSuper(ctx);
+      else await requirePlatformAdmin(ctx);
+      const tenantId = args.platformGlobal === true ? null : ctx?.admin?.tenant_id ?? null;
+      if (!tenantId) await requirePlatformAdmin(ctx);
+      const page = await listAuditTimeline(tenantId, args.filter ?? {});
+      return {
+        ...page,
+        nodes: page.nodes.map((row) => ({ ...row, actorUserId: row.actor_user_id })),
+      };
+    },
   },
   Mutation: {
     async bmsRefreshActions(_p: unknown, _a: unknown, ctx: any) {
@@ -93,25 +139,35 @@ export const bmsDashboardResolvers = {
     async bmsRecordInventoryDemand(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "action.manage");
       const actor = String(requireAuth(ctx).author_id);
-      try { return await recordDemandEvent(getTenantId(ctx), actor, args.input); }
+      const tenantId = getTenantId(ctx);
+      if (!(await userCanAccessLocation(tenantId, actor, args.input?.locationId))) {
+        throw new GraphQLError("ไม่มีสิทธิ์สาขานี้", { extensions:{code:"FORBIDDEN"} });
+      }
+      try { return await recordDemandEvent(tenantId, actor, args.input); }
       catch (err: any) { throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } }); }
     },
     async bmsUpsertInventoryPolicy(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "action.manage");
       const actor = String(requireAuth(ctx).author_id);
-      try { return await upsertInventoryPolicy(getTenantId(ctx), actor, args.input); }
+      const tenantId = getTenantId(ctx);
+      if (!(await userCanAccessLocation(tenantId, actor, args.input?.locationId))) {
+        throw new GraphQLError("ไม่มีสิทธิ์สาขานี้", { extensions:{code:"FORBIDDEN"} });
+      }
+      try { return await upsertInventoryPolicy(tenantId, actor, args.input); }
       catch (err: any) { throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } }); }
     },
     async bmsSetRolePermissions(
       _p: unknown,
-      args: { roleId: string; permissions: string[] },
+      args: { roleId: string; permissions: string[]; confirmed: boolean },
       ctx: any
     ) {
       requireSuper(ctx);
+      if (args.confirmed !== true) {
+        throw new GraphQLError("ต้องยืนยันการเปลี่ยนสิทธิ์", { extensions: { code: "BAD_USER_INPUT" } });
+      }
       try {
-        const ok = await setRolePermissions(getTenantId(ctx), args.roleId, args.permissions);
-        if (ok) await audit(ctx, "rbac.set", args.roleId, { count: args.permissions.length });
-        return ok;
+        return await setRolePermissions(getTenantId(ctx), args.roleId, args.permissions,
+          String(requireAuth(ctx).author_id));
       } catch (err: any) {
         throw err instanceof GraphQLError
           ? err

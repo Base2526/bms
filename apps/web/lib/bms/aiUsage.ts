@@ -10,8 +10,13 @@
 import crypto from "crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { getClient, query } from "@/lib/db";
+import { beginTenantTx } from "./tenant";
 import { reportBmsFailure } from "./failureAlert";
 import { getTenantPlan, type Plan } from "./plans";
+import { getAiBillingContext, type AiBillingMode } from "./aiConfig";
+import { isRetailLocalDeployment } from "./deploymentMode";
+import { aiPeriodResetsAt, aiYearMonth, creditLimitStatus, type AiLimitStatus } from "./aiLimitStatus";
+import { recordAiLimitNoticesInTx } from "./aiLimitNotices";
 import {
   recordProviderError,
   recordProviderSuccess,
@@ -33,11 +38,19 @@ function run<T extends QueryResultRow = QueryResultRow>(client: PoolClient | und
 }
 
 export function currentYearMonth(): string {
-  const d = new Date();
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  return aiYearMonth();
 }
 
 export type AiUsage = {
+  billingMode: AiBillingMode;
+  connectionProvider: string | null;
+  connectionModel: string | null;
+  tenantId: string;
+  yearMonth: string;
+  resetsAt: string;
+  creditStatus: AiLimitStatus;
+  sharedBudgetStatus: AiLimitStatus;
+  sharedBudgetRequiredUsd: number;
   count: number;
   limit: number;
   remaining: number;
@@ -56,11 +69,26 @@ export type AiUsage = {
   actualCostUsd: number;
   unpricedProviderCalls: number;
   estimatedCost: number;
+  /**
+   * โทเคนรวมของเดือนนี้ — **ไม่ใช่หน่วยของโควตา** โควตาหัก 1 credit ต่อ 1 logical request
+   * ไม่ว่ารายการนั้นจะกินโทเคนเท่าไร (วัดจากข้อมูลจริง ~20,000 โทเคนต่อ 1 credit)
+   * มีไว้ตอบว่า "ใช้ไปเท่าไรจริง" ซึ่งเป็นคำถามที่ตัวเลขโควตาตอบไม่ได้
+   * นับเฉพาะแถวที่ finalize สำเร็จ แถวที่ไม่สำเร็จเหลือ NULL และถูกนับใน unpricedProviderCalls
+   */
+  inputTokens: number;
+  outputTokens: number;
+  sharedBudgetLimitUsd: number;
+  sharedBudgetSpentUsd: number;
+  sharedBudgetReservedUsd: number;
+  sharedBudgetRemainingUsd: number;
+  sharedBudgetUnaccountedCalls: number;
+  sharedBudgetBlocked: boolean;
 };
 
 export type AiUsageContext = {
   surface?: "customer" | "staff" | "system";
   feature?: string;
+  requiresVision?: boolean;
   channel?: string | null;
   provider?: string;
   model?: string | null;
@@ -111,6 +139,9 @@ export type AiUsageBreakdownRow = {
   unpricedProviderCalls: number;
   actualCostUsd: number;
   estimatedCost: number;
+  /** ยอดรวมตอบว่า "ใช้ไปเท่าไร" แต่ตอบไม่ได้ว่าฟีเจอร์ไหนกิน — คำถามถัดไปเสมอ */
+  inputTokens: number;
+  outputTokens: number;
 };
 
 export type RecentAiUsageEvent = {
@@ -147,16 +178,11 @@ export type TenantAiUsageEvent = Omit<
   sensitive: boolean;
 };
 
-const DEFAULT_ANTHROPIC_RATE = {
-  inputPerMillionUsd: 3,
-  outputPerMillionUsd: 15,
-  cacheCreationMultiplier: 1.25,
-  cacheReadMultiplier: 0.1,
-};
-
 const DEFAULT_DEEPSEEK_RATE = {
-  inputPerMillionUsd: 0.14,
-  outputPerMillionUsd: 0.28,
+  // Conservative peak list rates, verified 2026-10-09. Off-peak discounts are
+  // not assumed; attribution is a configured rate card, never an invoice.
+  inputPerMillionUsd: 0.3,
+  outputPerMillionUsd: 1.2,
   cacheCreationMultiplier: 1,
   cacheReadMultiplier: 0.02,
 };
@@ -171,11 +197,24 @@ const DEFAULT_QWEN_OCR_RATE = {
 };
 
 function positiveEnvRate(name: string, fallback: number): number {
-  const value = Number(process.env[name]);
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
+  const raw = process.env[name]?.trim();
+  const value = raw ? Number(raw) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-type AiTokenRate = typeof DEFAULT_ANTHROPIC_RATE;
+type AiTokenRate = { inputPerMillionUsd: number; outputPerMillionUsd: number; cacheCreationMultiplier: number; cacheReadMultiplier: number };
+
+type ResolvedAiTokenRate = AiTokenRate & { version: string; source: "DATABASE" | "CODE_FALLBACK" };
+
+export type AiProviderUsage = {
+  provider: string;
+  model: string;
+  /** Regular input tokens; cache tokens are separate provider-reported fields. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheCreationInputTokens?: number | null;
+  cacheReadInputTokens?: number | null;
+};
 
 function priceForModel(
   model?: string | null,
@@ -184,53 +223,132 @@ function priceForModel(
   const p = String(provider || "anthropic").toLowerCase();
   const m = String(model || "").toLowerCase();
   if (p === "deepseek") {
-    if (m.includes("pro")) {
+    if (m === "deepseek-v4-pro") {
       return {
-        inputPerMillionUsd: 0.435,
-        outputPerMillionUsd: 0.87,
+        inputPerMillionUsd: 1.32,
+        outputPerMillionUsd: 3.96,
         cacheCreationMultiplier: 1,
-        cacheReadMultiplier: Number((0.003625 / 0.435).toFixed(6)),
+        cacheReadMultiplier: 0.044 / 1.32,
       };
     }
-    return m.includes("v4-flash") ? DEFAULT_DEEPSEEK_RATE : null;
+    return ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"].includes(m)
+      ? DEFAULT_DEEPSEEK_RATE : null;
   }
   if (p === "qwen") {
-    if (!m.includes("qwen-vl-ocr")) return null;
+    if (!["qwen-vl-ocr", "qwen-vl-ocr-latest", "qwen-vl-ocr-2025-11-20"].includes(m)) return null;
+    const international = (process.env.QWEN_OCR_BASE_URL ?? "").includes("dashscope-intl.aliyuncs.com");
     return {
       ...DEFAULT_QWEN_OCR_RATE,
       inputPerMillionUsd: positiveEnvRate(
         "QWEN_OCR_INPUT_USD_PER_MILLION",
-        DEFAULT_QWEN_OCR_RATE.inputPerMillionUsd
+        international ? 0.07 : DEFAULT_QWEN_OCR_RATE.inputPerMillionUsd
       ),
       outputPerMillionUsd: positiveEnvRate(
         "QWEN_OCR_OUTPUT_USD_PER_MILLION",
-        DEFAULT_QWEN_OCR_RATE.outputPerMillionUsd
+        international ? 0.16 : DEFAULT_QWEN_OCR_RATE.outputPerMillionUsd
       ),
     };
   }
-  if (m.includes("haiku") && /4[-_.]?5/.test(m)) {
-    return { inputPerMillionUsd: 1, outputPerMillionUsd: 5, cacheCreationMultiplier: 1.25, cacheReadMultiplier: 0.1 };
-  }
-  if (m.includes("haiku") && /3[-_.]?5/.test(m)) {
-    return { inputPerMillionUsd: 0.8, outputPerMillionUsd: 4, cacheCreationMultiplier: 1.25, cacheReadMultiplier: 0.1 };
-  }
-  if (m.includes("claude-3-haiku") || m.includes("haiku-3")) {
-    return { inputPerMillionUsd: 0.25, outputPerMillionUsd: 1.25, cacheCreationMultiplier: 1.2, cacheReadMultiplier: 0.12 };
-  }
-  if (/sonnet[-_.]?5(?:[-_.]|$)/.test(m)) {
-    const promotionalRateEndsAt = Date.UTC(2026, 8, 1);
-    return Date.now() < promotionalRateEndsAt
-      ? { inputPerMillionUsd: 2, outputPerMillionUsd: 10, cacheCreationMultiplier: 1.25, cacheReadMultiplier: 0.1 }
-      : DEFAULT_ANTHROPIC_RATE;
-  }
-  if (m.includes("sonnet")) return DEFAULT_ANTHROPIC_RATE;
-  if (m.includes("opus") && /4[-_.]?(?:5|6|7|8)/.test(m)) {
-    return { inputPerMillionUsd: 5, outputPerMillionUsd: 25, cacheCreationMultiplier: 1.25, cacheReadMultiplier: 0.1 };
-  }
-  if (m.includes("opus") && /(?:claude-)?(?:opus[-_.]?)?4(?:[-_.]?1)?(?:[-_.]|$)/.test(m)) {
-    return { inputPerMillionUsd: 15, outputPerMillionUsd: 75, cacheCreationMultiplier: 1.25, cacheReadMultiplier: 0.1 };
-  }
+  // Exact version families only. A future model must not inherit an older
+  // model's cheaper price just because its name contains "sonnet" or "pro".
+  const family = m.replace(/[_.]/g, "-").replace(/-(?:[0-9]{8}|latest|fake)$/, "");
+  const rates: Record<string, [number, number]> = {
+    "claude-haiku-4-5": [1, 5], "claude-3-5-haiku": [0.8, 4],
+    "claude-3-haiku": [0.25, 1.25],
+    "claude-sonnet-5": [2, 10],
+    "claude-sonnet-4-6": [3, 15], "claude-sonnet-4-5": [3, 15], "claude-sonnet-4": [3, 15],
+    "claude-3-7-sonnet": [3, 15], "claude-3-5-sonnet": [3, 15], "claude-3-sonnet": [3, 15],
+    "claude-opus-4-8": [5, 25], "claude-opus-4-7": [5, 25], "claude-opus-4-6": [5, 25], "claude-opus-4-5": [5, 25],
+    "claude-opus-4-1": [15, 75], "claude-opus-4": [15, 75], "claude-3-opus": [15, 75],
+  };
+  const rate = rates[family];
+  if (rate) return { inputPerMillionUsd: rate[0], outputPerMillionUsd: rate[1], cacheCreationMultiplier: 1.25, cacheReadMultiplier: 0.1 };
   return null;
+}
+
+function applyRateEnvOverrides(rate: AiTokenRate, provider?: string|null): AiTokenRate {
+  if (String(provider||"").toLowerCase() !== "qwen") return rate;
+  const international = (process.env.QWEN_OCR_BASE_URL ?? "").includes("dashscope-intl.aliyuncs.com");
+  return { ...rate,
+    inputPerMillionUsd:positiveEnvRate("QWEN_OCR_INPUT_USD_PER_MILLION",international?0.07:rate.inputPerMillionUsd),
+    outputPerMillionUsd:positiveEnvRate("QWEN_OCR_OUTPUT_USD_PER_MILLION",international?0.16:rate.outputPerMillionUsd) };
+}
+
+async function resolveAiRateForEvent(model:string|null,provider:string|null,eventAt:Date|string): Promise<ResolvedAiTokenRate|null> {
+  const fallback=priceForModel(model,provider);
+  try {
+    const exists=await query<{name:string|null}>(`SELECT to_regclass('public.bms_master_ai_rates')::text AS name`);
+    if (!exists.rows[0]?.name) return fallback?{...fallback,version:"2026-10-09",source:"CODE_FALLBACK"}:null;
+    const result=await query<any>(`SELECT input_usd_per_million,output_usd_per_million,cache_creation_multiplier,
+      cache_read_multiplier,effective_from,source_version FROM bms_master_ai_rates
+      WHERE active AND lower(provider)=lower($1) AND lower(model)=lower($2) AND effective_from <= $3
+        AND (effective_to IS NULL OR effective_to > $3)
+      ORDER BY effective_from DESC LIMIT 1`,[provider||"anthropic",model||"",eventAt]);
+    const row=result.rows[0];
+    if (!row) return fallback?{...fallback,version:"2026-10-09",source:"CODE_FALLBACK"}:null;
+    const configured=applyRateEnvOverrides({inputPerMillionUsd:Number(row.input_usd_per_million),outputPerMillionUsd:Number(row.output_usd_per_million),
+      cacheCreationMultiplier:Number(row.cache_creation_multiplier),cacheReadMultiplier:Number(row.cache_read_multiplier)},provider);
+    return {...configured,version:String(row.source_version||new Date(row.effective_from).toISOString()),source:"DATABASE"};
+  } catch {
+    return fallback?{...applyRateEnvOverrides(fallback,provider),version:"2026-10-09",source:"CODE_FALLBACK"}:null;
+  }
+}
+
+function rawCachedCostWithRate(usage:{inputTokens?:number|null;cacheCreationInputTokens?:number|null;cacheReadInputTokens?:number|null;outputTokens?:number|null},price:AiTokenRate|null) {
+  if (!price) return 0;
+  const inputTokens=Math.max(0,Number(usage.inputTokens??0));
+  const cacheCreationInputTokens=Math.max(0,Number(usage.cacheCreationInputTokens??0));
+  const cacheReadInputTokens=Math.max(0,Number(usage.cacheReadInputTokens??0));
+  const outputTokens=Math.max(0,Number(usage.outputTokens??0));
+  return (((inputTokens+cacheCreationInputTokens*price.cacheCreationMultiplier+cacheReadInputTokens*price.cacheReadMultiplier)/1_000_000)*price.inputPerMillionUsd)+(outputTokens/1_000_000)*price.outputPerMillionUsd;
+}
+
+function estimateCachedCostWithRate(usage:{inputTokens?:number|null;cacheCreationInputTokens?:number|null;cacheReadInputTokens?:number|null;outputTokens?:number|null},price:AiTokenRate|null) {
+  return Number(rawCachedCostWithRate(usage, price).toFixed(8));
+}
+
+/** Legacy API compatibility: -1 means no USD cap. Entitlement is monthly AI points. */
+export const SHARED_AI_MONTHLY_BUDGET_USD = -1;
+
+export class AiUsageAdmissionError extends Error {
+  constructor(readonly code: "AI_BUDGET_EXHAUSTED" | "AI_BUDGET_UNPRICED" | "AI_USAGE_UNAVAILABLE") {
+    super(code);
+    this.name = "AiUsageAdmissionError";
+  }
+}
+
+/** Legacy USD-hold estimate retained for historical reconciliation/tests, never admission. */
+export function aiAttemptReservationUsd(model: string | null, provider: string | null, maxOutputTokens = 1_000_000): number | null {
+  const rate = priceForModel(model, provider);
+  if (!rate || !Number.isInteger(maxOutputTokens) || maxOutputTokens <= 0 || maxOutputTokens > 1_000_000) return null;
+  const cost = rate.inputPerMillionUsd * Math.max(1, rate.cacheCreationMultiplier, rate.cacheReadMultiplier)
+    + maxOutputTokens / 1_000_000 * rate.outputPerMillionUsd;
+  return Math.ceil(cost * 1e8) / 1e8;
+}
+
+async function lockUsageMonth(client: PoolClient, tenantId: string, yearMonth: string) {
+  await client.query(
+    `SELECT tenant_id FROM bms_ai_usage_monthly WHERE tenant_id = $1 AND year_month = $2 FOR UPDATE`,
+    [tenantId, yearMonth]
+  );
+}
+
+async function readSharedBudget(client: PoolClient, tenantId: string, yearMonth: string) {
+  const result = await client.query<{ spent: string; reserved: string; unaccounted: number }>(
+    `SELECT COALESCE(SUM(actual_cost_usd), 0)::numeric AS spent,
+            COALESCE(SUM(budget_reserved_usd), 0)::numeric AS reserved,
+            COALESCE(SUM(GREATEST(provider_calls, 1)) FILTER (
+              WHERE budget_reserved_usd = 0 AND
+                ((provider_calls > 0 AND (actual_cost_usd IS NULL OR unpriced_provider_calls > 0))
+                 OR error_message = 'provider_attempt_unrecorded')
+            ), 0)::int AS unaccounted
+       FROM bms_ai_usage_events
+      WHERE tenant_id = $1 AND year_month = $2 AND source = 'shared'`,
+    [tenantId, yearMonth]
+  );
+  return {
+    spent: Number(result.rows[0].spent), reserved: Number(result.rows[0].reserved), unaccounted: Number(result.rows[0].unaccounted),
+  };
 }
 
 /** True only when token usage for this provider/model can be attributed to a configured rate. */
@@ -263,23 +381,8 @@ export function estimateCachedAiCostUsd(
   model?: string | null,
   provider?: string | null
 ) {
-  const inputTokens = Math.max(0, Number(usage.inputTokens ?? 0));
-  const cacheCreationInputTokens = Math.max(
-    0,
-    Number(usage.cacheCreationInputTokens ?? 0)
-  );
-  const cacheReadInputTokens = Math.max(0, Number(usage.cacheReadInputTokens ?? 0));
-  const outputTokens = Math.max(0, Number(usage.outputTokens ?? 0));
   const price = priceForModel(model, provider);
-  if (!price) return 0;
-  const inputCost =
-    ((inputTokens +
-      cacheCreationInputTokens * price.cacheCreationMultiplier +
-      cacheReadInputTokens * price.cacheReadMultiplier) /
-      1_000_000) *
-    price.inputPerMillionUsd;
-  const outputCost = (outputTokens / 1_000_000) * price.outputPerMillionUsd;
-  return Number((inputCost + outputCost).toFixed(8));
+  return estimateCachedCostWithRate(usage,price);
 }
 
 type MonthlyUsageRow = {
@@ -295,6 +398,8 @@ type MonthlyUsageRow = {
 };
 
 function planCreditLimit(plan: Plan): number {
+  // Local credentials belong to the installation owner, including server env keys.
+  if (isRetailLocalDeployment()) return -1;
   if (typeof plan.ai_credits_monthly === "number") return plan.ai_credits_monthly;
   return plan.max_ai_messages_month;
 }
@@ -306,6 +411,13 @@ function creditGrantForPlan(plan: Plan): number {
 
 function balanceFromRow(row: MonthlyUsageRow): number {
   return Math.max((row.credits_granted ?? 0) + (row.credits_bonus ?? 0) + (row.credits_adjusted ?? 0) - (row.credits_consumed ?? 0), 0);
+}
+
+/** Lock tenant -> month -> event. Never reconcile a grant from a pre-transaction plan. */
+async function getAccountingPlan(client: PoolClient, tenantId: string, at: Date): Promise<Plan> {
+  const tenant = await client.query(`SELECT id FROM bms_tenants WHERE id = $1 FOR SHARE`, [tenantId]);
+  if (!tenant.rowCount) throw new Error("Tenant not found");
+  return getTenantPlan(tenantId, client, at.getTime());
 }
 
 async function ensureMonthlySummary(
@@ -450,11 +562,35 @@ async function insertUsageEvent(
   return id;
 }
 
-async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+async function transaction<T>(tenantId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await getClient();
   try {
-    await client.query("BEGIN");
+    await beginTenantTx(client, tenantId);
     const result = await work(client);
+    // Notification trouble must never undo point/attempt accounting.
+    // A savepoint permits a later request/poll to retry the notice.
+    await client.query('SAVEPOINT ai_notices');
+    try {
+      const timeout = (await client.query('SHOW statement_timeout')).rows[0].statement_timeout;
+      await client.query("SET LOCAL statement_timeout = '2000ms'");
+      const at = new Date();
+      const month = aiYearMonth(at);
+      const monthly = (await client.query<MonthlyUsageRow>(
+        `SELECT * FROM bms_ai_usage_monthly WHERE tenant_id=$1 AND year_month=$2 FOR UPDATE`, [tenantId, month])).rows[0];
+      if (monthly && !isRetailLocalDeployment()) {
+        const plan = await getTenantPlan(tenantId, client, at.getTime());
+        await recordAiLimitNoticesInTx(client, tenantId, month, {
+          CREDITS: creditLimitStatus(planCreditLimit(plan) < 0,
+            monthly.credits_granted + monthly.credits_bonus + monthly.credits_adjusted, monthly.credits_consumed),
+        });
+      }
+      await client.query("SELECT set_config('statement_timeout',$1,true)", [timeout]);
+      await client.query('RELEASE SAVEPOINT ai_notices');
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT ai_notices');
+      await client.query('RELEASE SAVEPOINT ai_notices');
+      console.error('[BMS] AI limit notice deferred', error instanceof Error ? error.message : 'unknown');
+    }
     await client.query("COMMIT");
     return result;
   } catch (err) {
@@ -476,13 +612,16 @@ async function reconcileStaleAiReservations(
   tenantId: string,
   yearMonth: string
 ): Promise<void> {
-  await transaction(async (client) => {
+  await transaction(tenantId, async (client) => {
+    // Every usage writer locks month -> event, including admission and finalize.
+    await lockUsageMonth(client, tenantId, yearMonth);
     const stale = await client.query<{
       id: string;
       billable_credits: number;
       provider_calls: number;
+      created_at: Date | string;
     }>(
-      `SELECT id, billable_credits, provider_calls
+      `SELECT id, billable_credits, provider_calls, created_at
          FROM bms_ai_usage_events
         WHERE tenant_id = $1
           AND year_month = $2
@@ -496,31 +635,58 @@ async function reconcileStaleAiReservations(
     if (stale.rows.length === 0) return;
 
     const ids = stale.rows.map((row) => row.id);
+    // `provider_calls = 0` มีสองความหมายที่ต้องปฏิบัติต่างกัน:
+    //   (ก) request ถูก abort ก่อนถึง provider จริง → ยังไม่มีใครเสียเงิน คืน credit ถูกต้อง
+    //   (ข) เรียก provider ไปแล้วแต่ `recordAiProviderAttempt` เขียนไม่ลง → เสียเงินไปแล้ว
+    //       **คืน credit คือการแจกโควตาฟรีให้ค่าใช้ที่เกิดขึ้นจริง**
+    // แยกได้จาก incident ที่ (ข) ทิ้งไว้เท่านั้น — ตัวแถวเองหน้าตาเหมือนกันเป๊ะทั้งสองกรณี
+    // bound ด้วย created_at ของแถวที่เก่าสุดเพื่อให้วิ่งบน idx_bms_failure_incidents_cooldown
+    const oldestStaleAt = stale.rows[0]?.created_at ?? null;
+    const unrecorded = await client.query<{ event_id: string | null }>(
+      `SELECT meta->>'eventId' AS event_id
+         FROM bms_failure_incidents
+        WHERE tenant_id = $1
+          AND code = 'ai.provider_attempt_unrecorded'
+          AND created_at >= $2::timestamptz`,
+      [tenantId, oldestStaleAt]
+    );
+    const unrecordedIds = new Set(
+      unrecorded.rows.map((row) => row.event_id).filter((id): id is string => Boolean(id))
+    );
+    const refundableIds = stale.rows
+      .filter((row) => Number(row.provider_calls ?? 0) === 0 && !unrecordedIds.has(row.id))
+      .map((row) => row.id);
     const refundCredits = stale.rows.reduce(
       (sum, row) =>
-        sum + (Number(row.provider_calls ?? 0) === 0 ? Number(row.billable_credits ?? 0) : 0),
+        sum + (refundableIds.includes(row.id) ? Number(row.billable_credits ?? 0) : 0),
       0
     );
+    // สามสถานะ ไม่ใช่สอง — `refundable` เป็นชุด id ที่คำนวณมาแล้ว ห้ามกลับไปตัดสินด้วย
+    // `provider_calls = 0` ตรง ๆ ใน SQL เพราะนั่นคือเงื่อนไขที่รวมกรณี (ข) เข้ามาด้วย
     await client.query(
       `UPDATE bms_ai_usage_events
           SET status = 'failed',
-              credits_used = CASE WHEN provider_calls = 0 THEN 0 ELSE credits_used END,
-              billable_credits = CASE WHEN provider_calls = 0 THEN 0 ELSE billable_credits END,
-              actual_cost_usd = CASE WHEN provider_calls = 0 THEN 0 ELSE actual_cost_usd END,
+              credits_used = CASE WHEN id = ANY($2::uuid[]) THEN 0 ELSE credits_used END,
+              billable_credits = CASE WHEN id = ANY($2::uuid[]) THEN 0 ELSE billable_credits END,
+              actual_cost_usd = CASE WHEN id = ANY($2::uuid[]) THEN 0 ELSE actual_cost_usd END,
               error_message = COALESCE(
                 error_message,
-                CASE WHEN provider_calls = 0
-                  THEN 'provider_not_started_timeout'
+                CASE
+                  WHEN id = ANY($2::uuid[]) THEN 'provider_not_started_timeout'
+                  WHEN provider_calls = 0 THEN 'provider_attempt_unrecorded'
                   ELSE 'usage_finalization_timeout'
                 END
               ),
-              meta = meta || CASE WHEN provider_calls = 0
-                THEN '{"credit_refund_reason":"stale_provider_reservation"}'::jsonb
+              meta = meta || CASE
+                WHEN id = ANY($2::uuid[])
+                  THEN '{"credit_refund_reason":"stale_provider_reservation"}'::jsonb
+                WHEN provider_calls = 0
+                  THEN '{"cost_status":"partial_or_unavailable","stale_usage_finalization":true,"credit_kept_reason":"provider_attempt_unrecorded"}'::jsonb
                 ELSE '{"cost_status":"partial_or_unavailable","stale_usage_finalization":true}'::jsonb
               END,
               completed_at = now()
         WHERE id = ANY($1::uuid[])`,
-      [ids]
+      [ids, refundableIds]
     );
     const summary = await client.query<MonthlyUsageRow>(
       `UPDATE bms_ai_usage_monthly
@@ -555,14 +721,14 @@ async function reconcileStaleAiReservations(
 }
 
 export async function getAiUsage(tenantId: string): Promise<AiUsage> {
-  const plan = await getTenantPlan(tenantId);
-  const yearMonth = currentYearMonth();
-  const limit = planCreditLimit(plan);
-  const grant = creditGrantForPlan(plan);
-
+  const billing = await getAiBillingContext(tenantId);
+  // One instant owns both entitlement and ledger month, even across a slow DB read.
+  const at = new Date();
+  const yearMonth = aiYearMonth(at);
   await reconcileStaleAiReservations(tenantId, yearMonth);
 
-  const { row, accounting } = await transaction(async (client) => {
+  const { row, accounting, budget, plan } = await transaction(tenantId, async (client) => {
+    const plan = await getAccountingPlan(client, tenantId, at);
     const row = await ensureMonthlySummary(client, tenantId, yearMonth, plan);
     const accounting = await client.query<{
       requests: number;
@@ -570,6 +736,8 @@ export async function getAiUsage(tenantId: string): Promise<AiUsage> {
       provider_calls: number;
       unpriced_provider_calls: number;
       actual_cost_usd: string | number;
+      input_tokens: number;
+      output_tokens: number;
     }>(
       `SELECT COUNT(DISTINCT COALESCE(meta->>'usage_group_id', id::text)) FILTER (
                 WHERE status IN ('started','completed','failed','fallback')
@@ -577,23 +745,33 @@ export async function getAiUsage(tenantId: string): Promise<AiUsage> {
               COALESCE(SUM(billable_credits), 0)::int AS billable_credits,
               COALESCE(SUM(provider_calls), 0)::int AS provider_calls,
               COALESCE(SUM(unpriced_provider_calls), 0)::int AS unpriced_provider_calls,
-              COALESCE(SUM(actual_cost_usd), 0)::numeric AS actual_cost_usd
+              COALESCE(SUM(actual_cost_usd), 0)::numeric AS actual_cost_usd,
+              COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
+              COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens
          FROM bms_ai_usage_events
         WHERE tenant_id = $1
           AND year_month = $2`,
       [tenantId, yearMonth]
     );
-    return { row, accounting: accounting.rows[0] };
+    const budget = await readSharedBudget(client, tenantId, yearMonth);
+    return { row, accounting: accounting.rows[0], budget, plan };
   });
 
+  const limit = planCreditLimit(plan);
+  const grant = creditGrantForPlan(plan);
   const remaining = limit < 0 ? -1 : balanceFromRow(row);
   return {
+    ...billing,
+    tenantId, yearMonth, resetsAt: aiPeriodResetsAt(yearMonth),
+    creditStatus: creditLimitStatus(limit < 0, row.credits_granted + row.credits_bonus + row.credits_adjusted, row.credits_consumed),
+    sharedBudgetStatus: 'NORMAL',
+    sharedBudgetRequiredUsd: 0,
     count: row.credits_consumed ?? row.count ?? 0,
     limit,
     remaining,
     unlimited: limit < 0,
-    planCode: plan.code,
-    planName: plan.name,
+    planCode: isRetailLocalDeployment() ? 'retail-local' : plan.code,
+    planName: isRetailLocalDeployment() ? 'Retail Local' : plan.name,
     requestCount: Number(accounting?.requests ?? 0),
     sharedRequests: row.shared_requests ?? 0,
     byokRequests: row.byok_requests ?? 0,
@@ -606,13 +784,23 @@ export async function getAiUsage(tenantId: string): Promise<AiUsage> {
     actualCostUsd: Number(accounting?.actual_cost_usd ?? 0),
     unpricedProviderCalls: Number(accounting?.unpriced_provider_calls ?? 0),
     estimatedCost: Number(row.estimated_cost ?? 0),
+    inputTokens: Number(accounting?.input_tokens ?? 0),
+    outputTokens: Number(accounting?.output_tokens ?? 0),
+    sharedBudgetLimitUsd: SHARED_AI_MONTHLY_BUDGET_USD,
+    sharedBudgetSpentUsd: budget.spent,
+    sharedBudgetReservedUsd: budget.reserved,
+    sharedBudgetRemainingUsd: -1,
+    sharedBudgetUnaccountedCalls: budget.unaccounted,
+    sharedBudgetBlocked: false,
   };
 }
 
 export async function recordByokAiUsage(tenantId: string, ctx?: AiUsageContext): Promise<string> {
-  const plan = await getTenantPlan(tenantId);
-  const yearMonth = currentYearMonth();
-  return transaction(async (client) => {
+  // One instant owns both entitlement and ledger month, even across a slow DB read.
+  const at = new Date();
+  const yearMonth = aiYearMonth(at);
+  return transaction(tenantId, async (client) => {
+    const plan = await getAccountingPlan(client, tenantId, at);
     await ensureMonthlySummary(client, tenantId, yearMonth, plan);
     await client.query(
       `UPDATE bms_ai_usage_monthly
@@ -631,18 +819,22 @@ export async function recordSharedAiRetryUsage(
   tenantId: string,
   ctx?: AiUsageContext
 ): Promise<string> {
-  const plan = await getTenantPlan(tenantId);
-  const yearMonth = currentYearMonth();
-  return transaction(async (client) => {
+  // One instant owns both entitlement and ledger month, even across a slow DB read.
+  const at = new Date();
+  const yearMonth = aiYearMonth(at);
+  return transaction(tenantId, async (client) => {
+    const plan = await getAccountingPlan(client, tenantId, at);
     await ensureMonthlySummary(client, tenantId, yearMonth, plan);
     return insertUsageEvent(client, tenantId, yearMonth, "shared", "started", 0, ctx);
   });
 }
 
 export async function recordAiFallback(tenantId: string, reason: "quota_exhausted" | "no_credentials", ctx?: AiUsageContext): Promise<string> {
-  const plan = await getTenantPlan(tenantId);
-  const yearMonth = currentYearMonth();
-  return transaction(async (client) => {
+  // One instant owns both entitlement and ledger month, even across a slow DB read.
+  const at = new Date();
+  const yearMonth = aiYearMonth(at);
+  return transaction(tenantId, async (client) => {
+    const plan = await getAccountingPlan(client, tenantId, at);
     await ensureMonthlySummary(client, tenantId, yearMonth, plan);
     await client.query(
       `UPDATE bms_ai_usage_monthly
@@ -664,13 +856,14 @@ export async function tryConsumeAiQuota(
   tenantId: string,
   ctx?: AiUsageContext
 ): Promise<{ ok: boolean; eventId?: string }> {
-  const plan = await getTenantPlan(tenantId);
-  const yearMonth = currentYearMonth();
-  const unlimited = planCreditLimit(plan) < 0;
-
+  // One instant owns both entitlement and ledger month, even across a slow DB read.
+  const at = new Date();
+  const yearMonth = aiYearMonth(at);
   await reconcileStaleAiReservations(tenantId, yearMonth);
 
-  return transaction(async (client) => {
+  return transaction(tenantId, async (client) => {
+    const plan = await getAccountingPlan(client, tenantId, at);
+    const unlimited = planCreditLimit(plan) < 0;
     await ensureMonthlySummary(client, tenantId, yearMonth, plan);
 
     if (!unlimited) {
@@ -760,6 +953,8 @@ export async function finalizeAiUsageEvent(
     costMeasured?: boolean;
     /** False when any metered provider response used a model absent from the rate card. */
     costRateKnown?: boolean;
+    /** Per-response evidence lets effective-dated rates price retries and provider fallback correctly. */
+    providerUsages?: AiProviderUsage[];
     /** Bounded operational metadata only; never prompts, tool args, or customer data. */
     meta?: Record<string, string | number | boolean | null>;
     /** Per-attempt health result when one logical event crossed providers. */
@@ -780,10 +975,6 @@ export async function finalizeAiUsageEvent(
   const cacheCreationInputTokens = tokenCount(result.cacheCreationInputTokens);
   // เขียน meta เฉพาะตอน caller รู้ค่าจริง (path ที่ไม่ได้ตั้ง cache_control จะไม่มี key เหล่านี้เลย
   // ซึ่งต่างจากการมี key แล้วเป็น 0 — 0 หมายถึง "ตั้ง cache_control แล้วแต่ไม่ hit")
-  const rawProviderCalls = Number(result.providerCalls ?? 1);
-  const providerCalls = Number.isFinite(rawProviderCalls)
-    ? Math.min(2_147_483_647, Math.max(0, Math.floor(rawProviderCalls)))
-    : 0;
   const explicitEstimatedCost = Number(result.estimatedCost);
   const hasValidExplicitCost =
     result.estimatedCost != null &&
@@ -797,16 +988,6 @@ export async function finalizeAiUsageEvent(
   const hasCompleteUsage =
     hasValidExplicitCost ||
     (inputTokens !== null && outputTokens !== null);
-  const rawUnpricedProviderCalls = Number(
-    result.unpricedProviderCalls ??
-      (providerCalls === 0 || hasCompleteUsage ? 0 : providerCalls)
-  );
-  const reportedUnpricedProviderCalls = Number.isFinite(rawUnpricedProviderCalls)
-    ? Math.min(
-        providerCalls,
-        Math.max(0, Math.floor(rawUnpricedProviderCalls))
-      )
-    : providerCalls;
   const cacheUsageMeta =
     cacheReadInputTokens === null && cacheCreationInputTokens === null
       ? {}
@@ -827,19 +1008,44 @@ export async function finalizeAiUsageEvent(
     provider: string | null;
     source: string | null;
     feature: string | null;
+    provider_calls: number;
+    created_at: Date | string;
   };
   // Finalization is intentionally one-shot. Callers can encounter overlapping
   // success/error cleanup paths, but an event must contribute to the monthly
   // cost or refund a provider-free reservation only once.
   let current: FinalizedEvent | null;
   try {
-    current = await transaction<FinalizedEvent | null>(async (client) => {
+    const owner = await query<FinalizedEvent>(
+      `SELECT tenant_id,year_month,model,provider,created_at FROM bms_ai_usage_events WHERE id = $1`, [eventId]
+    );
+    if (!owner.rows[0]) return;
+    const providerUsages = result.providerUsages;
+    const resolvedRate = providerUsages?.length
+      ? null
+      : await resolveAiRateForEvent(owner.rows[0].model,owner.rows[0].provider,owner.rows[0].created_at);
+    const rateByModel = new Map<string, Promise<ResolvedAiTokenRate | null>>();
+    const ratedUsages = providerUsages?.length
+      ? await Promise.all(providerUsages.map(async (usage) => {
+          const key = JSON.stringify([usage.provider.toLowerCase(), usage.model.toLowerCase()]);
+          let rate = rateByModel.get(key);
+          if (!rate) {
+            rate = resolveAiRateForEvent(usage.model, usage.provider, owner.rows[0].created_at);
+            rateByModel.set(key, rate);
+          }
+          return { usage, rate: await rate };
+        }))
+      : null;
+    current = await transaction<FinalizedEvent | null>(owner.rows[0].tenant_id, async (client) => {
+    await lockUsageMonth(client, owner.rows[0].tenant_id, owner.rows[0].year_month);
     const event = await client.query<FinalizedEvent & {
       billable_credits: number;
       completed_at: Date | string | null;
+      provider_calls: number;
+      budget_reserved_usd: string;
     }>(
-      `SELECT tenant_id, year_month, model, provider, source, feature,
-              billable_credits, completed_at
+      `SELECT tenant_id, year_month, model, provider, source, feature,created_at,
+              billable_credits, completed_at, provider_calls, budget_reserved_usd
          FROM bms_ai_usage_events
         WHERE id = $1
         FOR UPDATE`,
@@ -848,15 +1054,45 @@ export async function finalizeAiUsageEvent(
     const row = event.rows[0];
     if (!row || row.completed_at) return null;
 
-    const rateKnown =
-      providerCalls === 0 ||
-      (result.costRateKnown ?? priceForModel(row.model, row.provider) !== null);
-    const unpricedProviderCalls = rateKnown
-      ? reportedUnpricedProviderCalls
+    // Admission persists every attempt before I/O. A failed admission made no
+    // provider call; late/incorrect cleanup must never erase a persisted attempt.
+    const providerCalls = Math.max(Number(row.provider_calls), providerUsages?.length ?? 0, result.providerCalls == null
+      ? Number(row.provider_calls)
+      : Number.isFinite(result.providerCalls) ? Math.min(2_147_483_647, Math.max(0, Math.floor(result.providerCalls))) : Number(row.provider_calls));
+    const rawUnpricedProviderCalls = Number(result.unpricedProviderCalls ??
+      (providerCalls === 0 || hasCompleteUsage ? 0 : providerCalls));
+    const reportedUnpricedProviderCalls = Number.isFinite(rawUnpricedProviderCalls)
+      ? Math.min(providerCalls, Math.max(0, Math.floor(rawUnpricedProviderCalls)))
       : providerCalls;
+
+    const ratedCompleteCalls = ratedUsages?.filter(({ usage, rate }) =>
+      rate !== null && tokenCount(usage.inputTokens) !== null && tokenCount(usage.outputTokens) !== null
+    ).length;
+    const ratedKnownSubtotal = ratedUsages?.some(({ usage, rate }) => rate !== null &&
+      (tokenCount(usage.inputTokens) !== null || tokenCount(usage.outputTokens) !== null));
+    const rateKnown = providerCalls === 0 || (ratedUsages
+      ? ratedUsages.every(({ rate }) => rate !== null)
+      : (result.costRateKnown ?? resolvedRate !== null));
+    const unpricedProviderCalls = ratedUsages
+      ? Math.max(0, providerCalls - (ratedCompleteCalls ?? 0))
+      : rateKnown || (hasValidExplicitCost && explicitEstimatedCost > 0)
+        ? Math.min(providerCalls, Math.max(rateKnown ? 0 : 1, result.unpricedProviderCalls == null
+            ? (providerCalls === 0 || hasCompleteUsage ? 0 : providerCalls)
+            : reportedUnpricedProviderCalls))
+        : providerCalls;
+    const ratedCost = ratedUsages?.reduce((sum, { usage, rate }) => sum +
+      rawCachedCostWithRate({
+        inputTokens: tokenCount(usage.inputTokens),
+        outputTokens: tokenCount(usage.outputTokens),
+        cacheCreationInputTokens: tokenCount(usage.cacheCreationInputTokens),
+        cacheReadInputTokens: tokenCount(usage.cacheReadInputTokens),
+      }, rate), 0);
     const rawEstimatedCost = Number(
-      (hasValidExplicitCost ? explicitEstimatedCost : null) ??
-        estimateAiCostUsd(inputTokens, outputTokens, row.model, row.provider)
+      ratedCost ?? (hasValidExplicitCost ? explicitEstimatedCost : null) ??
+        estimateCachedCostWithRate({
+          inputTokens: Math.max(0, (inputTokens ?? 0) - (cacheReadInputTokens ?? 0) - (cacheCreationInputTokens ?? 0)),
+          cacheReadInputTokens, cacheCreationInputTokens, outputTokens,
+        }, resolvedRate)
     );
     const estimatedCost =
       Number.isFinite(rawEstimatedCost) && rawEstimatedCost >= 0
@@ -867,7 +1103,7 @@ export async function finalizeAiUsageEvent(
     const actualCostUsd =
       providerCalls === 0
         ? 0
-        : rateKnown && hasAnyMeteredUsage
+        : (ratedUsages ? ratedKnownSubtotal : hasAnyMeteredUsage && (rateKnown || (hasValidExplicitCost && explicitEstimatedCost > 0)))
           ? estimatedCost
           : null;
     const refundCredits = providerCalls === 0 ? Number(row.billable_credits ?? 0) : 0;
@@ -875,6 +1111,14 @@ export async function finalizeAiUsageEvent(
       provider_calls: providerCalls,
       credit_policy: "logical_request",
       cost_basis: "provider_usage_rate_card",
+      rate_card_version: ratedUsages
+        ? [...new Set(ratedUsages.map(({ rate }) => rate?.version).filter(Boolean))].join(",") || null
+        : resolvedRate?.version??null,
+      rate_card_source: ratedUsages
+        ? [...new Set(ratedUsages.map(({ rate }) => rate?.source ?? "UNPRICED"))].join(",")
+        : hasValidExplicitCost ? "CALLER_ESTIMATE" : resolvedRate?.source??"UNPRICED",
+      ...(row.provider === "deepseek" || result.providerOutcomes?.some(o => o.provider === "deepseek")
+        ? { deepseek_pricing: "conservative_peak_list_rate" } : {}),
       cost_status:
         unpricedProviderCalls === 0 ? "measured" : "partial_or_unavailable",
       rate_status: rateKnown ? "known" : "unknown_model",
@@ -893,6 +1137,8 @@ export async function finalizeAiUsageEvent(
               provider_calls = $8,
               unpriced_provider_calls = $10,
               actual_cost_usd = $9,
+              budget_reserved_usd = CASE WHEN $8 = 0 OR $10 = 0 THEN 0
+                ELSE GREATEST(budget_reserved_usd - COALESCE($9::numeric, 0), 0) END,
               billable_credits = GREATEST(billable_credits - $11, 0),
               credits_used = GREATEST(credits_used - $11, 0),
               error_message = COALESCE($6, error_message),
@@ -914,8 +1160,14 @@ export async function finalizeAiUsageEvent(
       ]
     );
     const summary = await client.query<MonthlyUsageRow>(
+      // ⚠️ `$3::numeric` ไม่ใช่การตกแต่ง — ปล่อย `COALESCE($3, 0)` เปล่า ๆ Postgres จะ infer ชนิดของ
+      // พารามิเตอร์จาก literal `0` ที่ไม่ระบุชนิด = **integer** แล้ว actualCostUsd
+      // ที่เป็นทศนิยม (เช่น 0.00014537) จะ throw `invalid input syntax for type integer`
+      // ทำให้ทรานแซกชัน rollback ทั้งก้อน → token/cost ไม่เคยลงเลย แล้วแถวค้าง 'started'
+      // จนตัวกวาด stale มาปิดเป็น 'failed' (เห็นบน BMS-LIVE แล้วจริง ก่อนแก้สำเร็จ 0%)
+      // คำสั่งที่เขียน event ห่างข้างบนใช้ `COALESCE($5, estimated_cost)` อีกฝั่งเป็น numeric จึง infer ถูกมาตลอด
       `UPDATE bms_ai_usage_monthly
-          SET estimated_cost = estimated_cost + COALESCE($3, 0),
+          SET estimated_cost = estimated_cost + COALESCE($3::numeric, 0),
               credits_consumed = GREATEST(credits_consumed - $4, 0),
               updated_at = now(),
               last_event_at = now()
@@ -944,7 +1196,7 @@ export async function finalizeAiUsageEvent(
         ]
       );
     }
-      return row;
+      return { ...row, provider_calls: providerCalls };
     });
   } catch (err) {
     // Accounting is observability after the provider call. Keep the provisional
@@ -970,7 +1222,7 @@ export async function finalizeAiUsageEvent(
           code: "ai.usage_finalize_failed",
           error: err,
           surface: "system",
-          meta: { eventId, status: result.status, providerCalls },
+          meta: { eventId, status: result.status, providerCalls: result.providerCalls ?? null },
         });
       }
     } catch (reportErr) {
@@ -985,7 +1237,7 @@ export async function finalizeAiUsageEvent(
   // Runtime ที่ข้าม provider ส่งผลต่อ attempt มาแยกกัน เพื่อไม่ให้ Anthropic ที่กู้ request สำเร็จ
   // กลบ DeepSeek timeout เป็น success ผิดตัว ส่วน caller เก่าที่ยังไม่ส่ง outcomes จะใช้สถานะรวม
   // completed/failed เหมือนเดิม และข้าม fallback เชิงธุรกิจที่ไม่ใช่สัญญาณว่า provider ล่ม
-  if (providerCalls > 0 && current.source === "shared") {
+  if (current.provider_calls > 0 && current.source === "shared") {
     const purpose = aiProviderPurposeFromFeature(current.feature);
     const outcomes = result.providerOutcomes?.length
       ? result.providerOutcomes
@@ -1013,18 +1265,43 @@ export async function finalizeAiUsageEvent(
  * fact that a provider request was started. Finalization replaces these
  * provisional counters with the exact totals and pricing result.
  */
-export async function recordAiProviderAttempt(eventId: string): Promise<void> {
+export async function recordAiProviderAttempt(
+  eventId: string,
+  attempt?: { provider: string; model: string; maxOutputTokens: number }
+): Promise<void> {
   try {
-    await query(
-      `UPDATE bms_ai_usage_events
-          SET provider_calls = provider_calls + 1,
-              unpriced_provider_calls = unpriced_provider_calls + 1
-        WHERE id = $1
-          AND completed_at IS NULL`,
-      [eventId]
+    const owner = await query<{ tenant_id: string; year_month: string }>(
+      `SELECT tenant_id, year_month FROM bms_ai_usage_events WHERE id = $1`, [eventId]
     );
+    if (!owner.rows[0]) throw new AiUsageAdmissionError("AI_USAGE_UNAVAILABLE");
+    const { tenant_id: tenantId, year_month: yearMonth } = owner.rows[0];
+    await transaction(tenantId, async (client) => {
+      await lockUsageMonth(client, tenantId, yearMonth);
+      const event = await client.query<{
+        source: string; provider: string; model: string; completed_at: Date | null;
+      }>(`SELECT source, provider, model, completed_at FROM bms_ai_usage_events WHERE id = $1 FOR UPDATE`, [eventId]);
+      const row = event.rows[0];
+      if (!row || row.completed_at || yearMonth !== currentYearMonth()) {
+        throw new AiUsageAdmissionError("AI_USAGE_UNAVAILABLE");
+      }
+      // Persist usage before I/O; cost and unknown cost never gate plan points.
+      // Existing reservations remain historical evidence for finalization.
+      await client.query(
+        `UPDATE bms_ai_usage_events
+            SET provider_calls = provider_calls + 1,
+                unpriced_provider_calls = unpriced_provider_calls + 1,
+                meta = meta || $2::jsonb
+          WHERE id = $1`,
+        [eventId, JSON.stringify({ budget_policy: "points_bangkok_month_v1", budget_last_provider: attempt?.provider ?? row.provider })]
+      );
+      return null;
+    });
   } catch (err) {
-    console.error("[BMS] failed to persist AI provider attempt:", err);
+    // Pre-I/O admission must fail closed. Post-I/O finalization still preserves
+    // a valid answer on DB failure and preserves any historical cost hold.
+    if (err instanceof AiUsageAdmissionError) throw err;
+    console.error("[BMS] AI provider admission failed:", err);
+    throw new AiUsageAdmissionError("AI_USAGE_UNAVAILABLE");
   }
 }
 
@@ -1033,13 +1310,16 @@ export async function adjustAiCredits(
   amount: number,
   note?: string | null
 ): Promise<boolean> {
-  if (!Number.isInteger(amount) || amount === 0) throw new Error("จำนวนเครดิตต้องเป็นจำนวนเต็มและต้องไม่เป็น 0");
-  const plan = await getTenantPlan(tenantId);
-  const yearMonth = currentYearMonth();
-  return transaction(async (client) => {
+  if (isRetailLocalDeployment()) throw new Error("Retail Local does not use AI plan points");
+  if (!Number.isInteger(amount) || amount === 0) throw new Error("จำนวน point ต้องเป็นจำนวนเต็มและต้องไม่เป็น 0");
+  // One instant owns both entitlement and ledger month, even across a slow DB read.
+  const at = new Date();
+  const yearMonth = aiYearMonth(at);
+  return transaction(tenantId, async (client) => {
+    const plan = await getAccountingPlan(client, tenantId, at);
     const row = await ensureMonthlySummary(client, tenantId, yearMonth, plan);
     const nextAdjusted = (row.credits_adjusted ?? 0) + amount;
-    const nextBalance = Math.max(balanceFromRow(row) + amount, 0);
+    const nextBalance = balanceFromRow({ ...row, credits_adjusted: nextAdjusted });
     await client.query(
       `UPDATE bms_ai_usage_monthly
           SET credits_adjusted = credits_adjusted + $3,
@@ -1156,7 +1436,9 @@ export async function listAiUsageBreakdown(tenantId: string, limit = 12): Promis
             COALESCE(SUM(billable_credits), 0)::int AS billable_credits,
             COALESCE(SUM(provider_calls), 0)::int AS provider_calls,
             COALESCE(SUM(unpriced_provider_calls), 0)::int AS unpriced_provider_calls,
-            COALESCE(SUM(actual_cost_usd), 0)::numeric AS actual_cost_usd
+            COALESCE(SUM(actual_cost_usd), 0)::numeric AS actual_cost_usd,
+            COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
+            COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens
        FROM bms_ai_usage_events
       WHERE tenant_id = $1
         AND year_month = $2
@@ -1175,6 +1457,8 @@ export async function listAiUsageBreakdown(tenantId: string, limit = 12): Promis
     unpricedProviderCalls: Number(row.unpriced_provider_calls),
     actualCostUsd: Number(row.actual_cost_usd ?? 0),
     estimatedCost: Number(row.actual_cost_usd ?? 0),
+    inputTokens: Number(row.input_tokens ?? 0),
+    outputTokens: Number(row.output_tokens ?? 0),
   }));
 }
 

@@ -1,6 +1,7 @@
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { getInventoryActionCenter, getOperationalAlerts } from "./dashboard";
+import { getInventoryAnomalies } from "./inventoryAnomalies";
 import { listChannelHealth } from "./channelHealth";
 import { listChannelsMasked } from "./channels";
 
@@ -20,6 +21,71 @@ type Signal = {
   dueHours: number;
   deepLink: string;
 };
+
+async function collectDeliverySignals(tenantId: string): Promise<Signal[]> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    const result = await client.query<{
+      acceptance_due: number; action_events: number; mapping_actions: number;
+      failed_commands: number; pause_failures: number; refund_pending: number;
+      settlement_mismatches: number; credential_expiring: number; unhealthy_integrations: number;
+      webhook_stale: number;
+    }>(
+      `SELECT
+        (SELECT COUNT(*)::int FROM bms_delivery_orders
+          WHERE tenant_id=$1 AND local_status IN ('RECEIVED','AWAITING_ACCEPTANCE')
+            AND acceptance_deadline_at IS NOT NULL AND acceptance_deadline_at <= now()+interval '10 minutes') AS acceptance_due,
+        (SELECT COUNT(*)::int FROM bms_delivery_events
+          WHERE tenant_id=$1 AND processing_status IN ('ACTION_REQUIRED','DEAD_LETTER')) AS action_events,
+        (SELECT COUNT(*)::int FROM bms_delivery_menu_mappings
+          WHERE tenant_id=$1 AND mapping_status IN ('UNMAPPED','STALE')) AS mapping_actions,
+        (SELECT COUNT(*)::int FROM bms_delivery_commands
+          WHERE tenant_id=$1 AND status IN ('FAILED','MANUAL_ACTION_REQUIRED')) AS failed_commands,
+        (SELECT COUNT(*)::int FROM bms_delivery_intake_controls
+          WHERE tenant_id=$1 AND desired_state <> provider_state
+            AND sync_status IN ('FAILED','MANUAL_ACTION_REQUIRED')) AS pause_failures,
+        (SELECT COUNT(DISTINCT ra.id)::int
+           FROM bms_pos_refund_allocations ra
+           JOIN bms_pos_returns pr ON pr.tenant_id=ra.tenant_id AND pr.id=ra.pos_return_id
+           JOIN bms_orders o ON o.tenant_id=pr.tenant_id AND o.id=pr.order_id
+          WHERE ra.tenant_id=$1 AND ra.method='PLATFORM_SETTLEMENT'
+            AND ra.status='PENDING') AS refund_pending,
+        (SELECT COUNT(*)::int FROM bms_delivery_settlements
+          WHERE tenant_id=$1 AND status IN ('MISMATCH','DISPUTED')) AS settlement_mismatches,
+        (SELECT COUNT(*)::int FROM bms_delivery_integrations
+          WHERE tenant_id=$1 AND active AND credential_expires_at IS NOT NULL
+            AND credential_expires_at <= now()+interval '14 days') AS credential_expiring,
+        (SELECT COUNT(*)::int FROM bms_delivery_integrations
+          WHERE tenant_id=$1 AND active AND health_status NOT IN ('HEALTHY','DISABLED')) AS unhealthy_integrations,
+        (SELECT COUNT(*)::int FROM bms_delivery_integrations
+          WHERE tenant_id=$1 AND active AND rollout_mode <> 'OFF'
+            AND (last_webhook_at IS NULL OR last_webhook_at < now()-interval '30 minutes')) AS webhook_stale`,
+      [tenantId],
+    );
+    await client.query("COMMIT");
+    const r = result.rows[0];
+    if (!r) return [];
+    const signals: Signal[] = [];
+    const add = (count: number, signal: Omit<Signal, "evidence">) => {
+      if (Number(count) > 0) signals.push({ ...signal, evidence: { count: Number(count) } });
+    };
+    add(r.acceptance_due, { key:"delivery:acceptance-due",category:"OPERATIONS",priority:"CRITICAL",title:"รับหรือแก้ออเดอร์เดลิเวอรีก่อนหมดเวลา",titleEn:"Accept or resolve delivery orders before timeout",expectedImpact:"ป้องกันออเดอร์หมดเวลาและสต็อกค้างจอง",expectedImpactEn:"Prevent provider timeouts and stranded reservations",confidence:1,dueHours:1,deepLink:"/pos?tab=incoming" });
+    add(r.action_events, { key:"delivery:event-action",category:"OPERATIONS",priority:"CRITICAL",title:"แก้เหตุการณ์เดลิเวอรีที่ต้องตรวจด้วยคน",titleEn:"Resolve delivery events requiring human review",expectedImpact:"หยุด event ที่ผิด mapping หรือขัดแย้งก่อนกระทบงานครัวและเงิน",expectedImpactEn:"Contain mapping or state conflicts before they affect kitchen and finance",confidence:1,dueHours:1,deepLink:"/admin/delivery-platforms?tab=operations" });
+    add(r.mapping_actions, { key:"delivery:mapping-action",category:"OPERATIONS",priority:"HIGH",title:"ตรวจ menu mapping ที่ยังไม่พร้อม",titleEn:"Review incomplete or stale delivery menu mappings",expectedImpact:"ป้องกันการสร้างออเดอร์บางส่วนหรือจับคู่สินค้าผิด",expectedImpactEn:"Prevent partial orders and incorrect item mapping",confidence:1,dueHours:4,deepLink:"/admin/delivery-platforms?tab=mappings" });
+    add(r.failed_commands, { key:"delivery:command-failed",category:"OPERATIONS",priority:"CRITICAL",title:"แก้คำสั่ง provider ที่ล้มเหลว",titleEn:"Resolve failed provider commands",expectedImpact:"ทำให้สถานะจริงของร้านและ provider กลับมาตรงกัน",expectedImpactEn:"Restore agreement between local and provider state",confidence:1,dueHours:1,deepLink:"/admin/delivery-platforms?tab=operations" });
+    add(r.pause_failures, { key:"delivery:pause-failed",category:"OPERATIONS",priority:"CRITICAL",title:"ตรวจการหยุดรับออเดอร์ที่ยังไม่ยืนยันบน provider",titleEn:"Review intake pauses not confirmed by providers",expectedImpact:"ลดความเสี่ยงรับออเดอร์ต่อทั้งที่ร้านตั้งใจปิด",expectedImpactEn:"Reduce the risk of receiving orders while the shop intends to be paused",confidence:1,dueHours:1,deepLink:"/admin/delivery-platforms?tab=operations" });
+    add(r.refund_pending, { key:"delivery:refund-pending",category:"OPERATIONS",priority:"HIGH",title:"ติดตาม refund เดลิเวอรีที่ยังรอ provider",titleEn:"Follow up delivery refunds pending provider confirmation",expectedImpact:"ปิดยอดคืนเงินโดยไม่ถือว่าการกดใน BMS คือผลสำเร็จ",expectedImpactEn:"Close refunds without treating a local request as provider confirmation",confidence:1,dueHours:24,deepLink:"/admin/delivery-platforms?tab=finance" });
+    add(r.settlement_mismatches, { key:"delivery:settlement-mismatch",category:"MARGIN",priority:"HIGH",title:"กระทบยอด settlement เดลิเวอรีที่ไม่ตรง",titleEn:"Reconcile mismatched delivery settlements",expectedImpact:"ค้นหาค่าธรรมเนียม คืนเงิน หรือยอดโอนที่ขาด",expectedImpactEn:"Identify missing fees, refunds, or payouts",confidence:1,dueHours:24,deepLink:"/admin/delivery-platforms?tab=finance" });
+    add(r.credential_expiring, { key:"delivery:credential-expiring",category:"OPERATIONS",priority:"HIGH",title:"หมุน credential เดลิเวอรีที่ใกล้หมดอายุ",titleEn:"Rotate expiring delivery credentials",expectedImpact:"ป้องกันการเชื่อมต่อหยุดโดยไม่ตั้งใจ",expectedImpactEn:"Prevent avoidable integration outages",confidence:1,dueHours:24,deepLink:"/admin/delivery-platforms?tab=integrations" });
+    add(r.unhealthy_integrations, { key:"delivery:integration-unhealthy",category:"OPERATIONS",priority:"CRITICAL",title:"แก้การเชื่อมต่อเดลิเวอรีที่ไม่ healthy",titleEn:"Fix unhealthy delivery integrations",expectedImpact:"กู้การรับออเดอร์และการยืนยันสถานะ provider",expectedImpactEn:"Restore order intake and provider acknowledgements",confidence:1,dueHours:1,deepLink:"/admin/delivery-platforms?tab=integrations" });
+    add(r.webhook_stale, { key:"delivery:webhook-stale",category:"OPERATIONS",priority:"HIGH",title:"ตรวจ provider ที่ไม่มี webhook ล่าสุด",titleEn:"Check providers with stale webhook activity",expectedImpact:"ค้นหา webhook ที่หยุดก่อนเกิดออเดอร์ตกหล่น",expectedImpactEn:"Detect stopped webhooks before orders are missed",confidence:.85,dueHours:2,deepLink:"/admin/delivery-platforms?tab=operations" });
+    return signals;
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally { client.release(); }
+}
 
 const row = (r: any) => ({
   id: r.id,
@@ -44,19 +110,78 @@ const row = (r: any) => ({
 });
 
 async function collectSignals(tenantId: string): Promise<Signal[]> {
-  const [ops, inventory, margin, retention, sales, pos, channelHealth, channelConfig] = await Promise.all([
+  const [ops, inventory, inventoryAnomalies, margin, retention, sales, pos, customerQuality, duplicateCustomers, paymentConflicts, orderOutliers, channelHealth, channelConfig, deliverySignals] = await Promise.all([
     getOperationalAlerts(tenantId),
     getInventoryActionCenter(tenantId, 30, 30, 20),
-    query<any>(`SELECT COUNT(*)::int AS count FROM bms_products WHERE tenant_id=$1 AND active AND cost_price IS NOT NULL AND price <= cost_price`, [tenantId]),
+    getInventoryAnomalies({ tenantId, limit: 100 }),
+    query<any>(`SELECT
+      COUNT(*) FILTER (WHERE cost_price IS NOT NULL AND price <= cost_price)::int AS non_positive_count,
+      COUNT(*) FILTER (WHERE cost_price IS NULL)::int AS missing_cost_count,
+      COUNT(*) FILTER (WHERE price = 0)::int AS zero_price_count
+      FROM bms_products WHERE tenant_id=$1 AND active`, [tenantId]),
     query<any>(`SELECT COUNT(*)::int AS count FROM bms_customers c WHERE c.tenant_id=$1
       AND EXISTS (SELECT 1 FROM bms_orders o WHERE o.tenant_id=$1 AND o.customer_id=c.id AND o.status=ANY($2) AND o.created_at < now()-interval '60 days')
       AND NOT EXISTS (SELECT 1 FROM bms_orders o WHERE o.tenant_id=$1 AND o.customer_id=c.id AND o.status=ANY($2) AND o.created_at >= now()-interval '60 days')`, [tenantId, ["PAID","PACKING","SHIPPED","COMPLETED"]]),
     query<any>(`SELECT COUNT(*)::int AS count FROM bms_orders WHERE tenant_id=$1 AND status='PENDING' AND created_at < now() - interval '2 hours'`, [tenantId]),
     query<any>(`SELECT COUNT(*)::int AS count FROM bms_pos_shifts WHERE tenant_id=$1 AND status='OPEN' AND opened_at < now() - interval '16 hours'`, [tenantId]),
+    query<any>(`SELECT COUNT(DISTINCT c.id)::int AS count
+      FROM bms_customers c
+      WHERE c.tenant_id=$1 AND c.deleted_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM bms_orders o
+           WHERE o.tenant_id=$1 AND o.customer_id=c.id
+             AND o.status NOT IN ('CANCELLED','RETURNED')
+             AND o.channel NOT IN ('lazada','shopee','grabfood','lineman','foodpanda')
+        )
+        AND (
+          NULLIF(btrim(c.phone),'') IS NULL
+          OR NOT EXISTS (
+            SELECT 1 FROM bms_customer_addresses a
+             WHERE a.tenant_id=$1 AND a.customer_id=c.id AND a.address_type='shipping'
+          )
+        )`, [tenantId]),
+    query<any>(`WITH normalized AS (
+        SELECT regexp_replace(phone, '[^0-9]+', '', 'g') AS phone_key
+          FROM bms_customers
+         WHERE tenant_id=$1 AND deleted_at IS NULL AND NULLIF(btrim(phone),'') IS NOT NULL
+      ), duplicates AS (
+        SELECT phone_key, COUNT(*)::int AS customers
+          FROM normalized WHERE length(phone_key) >= 8
+         GROUP BY phone_key HAVING COUNT(*) > 1
+      )
+      SELECT COUNT(*)::int AS group_count, COALESCE(SUM(customers),0)::int AS customer_count
+        FROM duplicates`, [tenantId]),
+    query<any>(`SELECT COUNT(DISTINCT p.id)::int AS count
+      FROM bms_payments p
+      JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
+      WHERE p.tenant_id=$1 AND p.status='CONFIRMED' AND o.status='PENDING'`, [tenantId]),
+    query<any>(`WITH paid AS (
+        SELECT (total_amount+COALESCE(shipping_fee,0))::numeric AS amount
+          FROM bms_orders
+         WHERE tenant_id=$1 AND status=ANY($2)
+           AND COALESCE(paid_at,created_at) >= now()-interval '90 days'
+      ), stats AS (
+        SELECT COUNT(*)::int AS sample_size, AVG(amount) AS avg_amount,
+               COALESCE(STDDEV_SAMP(amount),0) AS stddev_amount FROM paid
+      ), candidates AS (
+        SELECT (total_amount+COALESCE(shipping_fee,0))::numeric AS amount
+          FROM bms_orders
+         WHERE tenant_id=$1 AND status NOT IN ('CANCELLED','RETURNED')
+           AND created_at >= now()-interval '90 days'
+      )
+      SELECT stats.sample_size,
+             COUNT(*) FILTER (
+               WHERE candidates.amount > 50000
+                  OR (stats.sample_size >= 20
+                      AND candidates.amount > stats.avg_amount + 4*stats.stddev_amount)
+             )::int AS outlier_count
+        FROM stats LEFT JOIN candidates ON TRUE
+       GROUP BY stats.sample_size, stats.avg_amount, stats.stddev_amount`, [tenantId, ["PAID","PACKING","SHIPPED","COMPLETED"]]),
     listChannelHealth(tenantId),
     listChannelsMasked(tenantId),
+    collectDeliverySignals(tenantId),
   ]);
-  const signals: Signal[] = [];
+  const signals: Signal[] = [...deliverySignals];
   const add = (condition: boolean, signal: Signal) => { if (condition) signals.push(signal); };
   add(ops.chatWaitingCount > 0, { key:"ops:chat-waiting",category:"SALES",priority:"CRITICAL",title:"ตอบลูกค้าที่กำลังรอ",titleEn:"Reply to waiting customers",evidence:{count:ops.chatWaitingCount},expectedImpact:"ลดโอกาสเสียลูกค้าจากการตอบช้า",expectedImpactEn:"Reduce lost customers caused by slow replies",confidence:.95,dueHours:1,deepLink:"/admin/inbox" });
   add(ops.slipPendingCount > 0, { key:"ops:slip-pending",category:"OPERATIONS",priority:"HIGH",title:"ตรวจสลิปรออนุมัติ",titleEn:"Review pending payment slips",evidence:{count:ops.slipPendingCount},expectedImpact:"ปลดออเดอร์ให้เดินหน้าต่อและลดเวลารอชำระ",expectedImpactEn:"Release orders for processing and reduce payment wait time",confidence:1,dueHours:4,deepLink:"/admin/payment?status=PENDING" });
@@ -64,7 +189,17 @@ async function collectSignals(tenantId: string): Promise<Signal[]> {
   add(inventory.summary.stockoutWithin7DaysCount > 0, { key:"stock:stockout-7d",category:"STOCK",priority:"HIGH",title:"ทบทวนสินค้าที่เสี่ยงหมดใน 7 วัน",titleEn:"Review variants at risk of stocking out within 7 days",evidence:{count:inventory.summary.stockoutWithin7DaysCount,suggestedUnits:inventory.summary.totalSuggestedQty},expectedImpact:"ลด Lost sales จากของหมด",expectedImpactEn:"Reduce lost sales caused by stock-outs",confidence:.75,dueHours:24,deepLink:"/admin/purchase" });
   add(inventory.summary.slowMovingCount > 0, { key:"stock:slow-moving",category:"STOCK",priority:"MEDIUM",title:"จัดการสินค้าขายช้าและเงินจม",titleEn:"Act on slow-moving and dead stock",evidence:{count:inventory.summary.slowMovingCount},expectedImpact:"คืนเงินสดจากสต็อกที่หมุนช้า",expectedImpactEn:"Release cash trapped in slow inventory",confidence:.7,dueHours:72,deepLink:"/admin/products" });
   add(inventory.summary.expiringLotCount > 0, { key:"stock:expiring",category:"STOCK",priority:"HIGH",title:"จัดการล็อตใกล้หมดอายุ",titleEn:"Act on expiring inventory lots",evidence:{count:inventory.summary.expiringLotCount,units:inventory.summary.expiringUnits},expectedImpact:"ลดของเสียจากหมดอายุด้วย FEFO, ลดราคา หรือโอนสาขา",expectedImpactEn:"Reduce expiry waste with FEFO, markdowns, or transfers",confidence:.95,dueHours:24,deepLink:"/admin/products" });
-  add(Number(margin.rows[0]?.count)>0, { key:"margin:non-positive",category:"MARGIN",priority:"HIGH",title:"ตรวจสินค้าที่ราคาขายไม่สูงกว่าทุน",titleEn:"Review products priced at or below cost",evidence:{count:Number(margin.rows[0]?.count)},expectedImpact:"หยุดการขายที่ไม่สร้างกำไรขั้นต้น",expectedImpactEn:"Stop sales that produce no gross margin",confidence:.9,dueHours:24,deepLink:"/admin/products" });
+  const criticalInventoryAnomalies = inventoryAnomalies.items.filter((item) => item.severity === "CRITICAL");
+  const highInventoryAnomalies = inventoryAnomalies.items.filter((item) => item.severity === "HIGH");
+  add(criticalInventoryAnomalies.length > 0, { key:"stock:integrity-critical",category:"STOCK",priority:"CRITICAL",title:"ตรวจความไม่สอดคล้องของสต็อกที่กระทบยอดพร้อมใช้",titleEn:"Review critical inventory integrity mismatches",evidence:{count:criticalInventoryAnomalies.length,totalDetected:inventoryAnomalies.totalCount,codes:[...new Set(criticalInventoryAnomalies.map((item) => item.code))]},expectedImpact:"หยุดการตัดสินใจจากยอดจองหรือล็อตที่ไม่ตรงกับแหล่งอ้างอิง",expectedImpactEn:"Prevent decisions based on reservations or lot totals that disagree with source records",confidence:1,dueHours:1,deepLink:"/admin/dashboard?focus=inventory-anomalies" });
+  add(highInventoryAnomalies.length > 0, { key:"stock:anomaly-review",category:"STOCK",priority:"HIGH",title:"ตรวจเหตุการณ์สต็อกผิดปกติ",titleEn:"Review unusual inventory activity",evidence:{count:highInventoryAnomalies.length,totalDetected:inventoryAnomalies.totalCount,codes:[...new Set(highInventoryAnomalies.map((item) => item.code))]},expectedImpact:"ลดความเสียหายจากรายการปรับยอด ของเสีย การโอน หรือ PO ที่ค้างผิดปกติ",expectedImpactEn:"Reduce losses from unusual adjustments, wastage, transfers, or stale purchase orders",confidence:.9,dueHours:24,deepLink:"/admin/dashboard?focus=inventory-anomalies" });
+  add(Number(margin.rows[0]?.non_positive_count)>0, { key:"margin:non-positive",category:"MARGIN",priority:"HIGH",title:"ตรวจสินค้าที่ราคาขายไม่สูงกว่าทุน",titleEn:"Review products priced at or below cost",evidence:{count:Number(margin.rows[0]?.non_positive_count)},expectedImpact:"หยุดการขายที่ไม่สร้างกำไรขั้นต้น",expectedImpactEn:"Stop sales that produce no gross margin",confidence:.9,dueHours:24,deepLink:"/admin/products" });
+  add(Number(margin.rows[0]?.missing_cost_count)>0, { key:"margin:missing-cost",category:"MARGIN",priority:"HIGH",title:"เติมต้นทุนสินค้าที่หาย",titleEn:"Complete missing product costs",evidence:{count:Number(margin.rows[0]?.missing_cost_count)},expectedImpact:"ทำให้รายงานกำไรไม่ตีต้นทุนที่หายเป็นศูนย์",expectedImpactEn:"Prevent profit reports from treating missing costs as zero",confidence:1,dueHours:24,deepLink:"/admin/products" });
+  add(Number(margin.rows[0]?.zero_price_count)>0, { key:"margin:zero-price",category:"MARGIN",priority:"HIGH",title:"ตรวจสินค้าที่ราคาขายเป็นศูนย์",titleEn:"Review zero-priced products",evidence:{count:Number(margin.rows[0]?.zero_price_count)},expectedImpact:"ยืนยันว่าราคาศูนย์เป็นของแจกโดยตั้งใจ ไม่ใช่ข้อมูลผิด",expectedImpactEn:"Confirm zero prices are intentional giveaways rather than bad data",confidence:1,dueHours:24,deepLink:"/admin/products" });
+  add(Number(customerQuality.rows[0]?.count)>0, { key:"customer:missing-checkout",category:"SALES",priority:"HIGH",title:"เติมข้อมูลจัดส่งลูกค้าที่ไม่ครบ",titleEn:"Complete missing customer delivery data",evidence:{count:Number(customerQuality.rows[0]?.count)},expectedImpact:"ลดออเดอร์ที่ค้างเพราะไม่มีเบอร์หรือที่อยู่จัดส่ง",expectedImpactEn:"Reduce orders blocked by missing phone or shipping address",confidence:1,dueHours:24,deepLink:"/admin/customers" });
+  add(Number(duplicateCustomers.rows[0]?.group_count)>0, { key:"customer:possible-duplicates",category:"SALES",priority:"MEDIUM",title:"ตรวจลูกค้าที่อาจซ้ำข้ามช่องทาง",titleEn:"Review possible cross-channel duplicate customers",evidence:{groups:Number(duplicateCustomers.rows[0]?.group_count),customers:Number(duplicateCustomers.rows[0]?.customer_count)},expectedImpact:"รวมประวัติของคนเดียวกันหลังพนักงานยืนยันตัวตน",expectedImpactEn:"Unify one person's history after staff verifies identity",confidence:.7,dueHours:72,deepLink:"/admin/customers" });
+  add(Number(paymentConflicts.rows[0]?.count)>0, { key:"payment:order-conflict",category:"OPERATIONS",priority:"CRITICAL",title:"แก้ payment ยืนยันแล้วแต่ออเดอร์ยัง PENDING",titleEn:"Resolve confirmed payments with pending orders",evidence:{count:Number(paymentConflicts.rows[0]?.count)},expectedImpact:"คืนความสอดคล้องของสถานะเงินและออเดอร์ก่อนทำงานต่อ",expectedImpactEn:"Restore payment/order consistency before fulfillment continues",confidence:1,dueHours:1,deepLink:"/admin/payment?status=CONFIRMED" });
+  add(Number(orderOutliers.rows[0]?.outlier_count)>0, { key:"sales:high-value-outlier",category:"SALES",priority:"HIGH",title:"ตรวจออเดอร์มูลค่าสูงผิดปกติ",titleEn:"Review unusually high-value orders",evidence:{count:Number(orderOutliers.rows[0]?.outlier_count),sampleSize:Number(orderOutliers.rows[0]?.sample_size),rule:"over 50000 absolute, or mean + 4sd with at least 20 paid orders"},expectedImpact:"แยกยอดขายจริงออกจากการกรอกผิดหรือทุจริต",expectedImpactEn:"Distinguish genuine sales from input errors or fraud",confidence:.85,dueHours:4,deepLink:"/admin/orders" });
   add(Number(retention.rows[0]?.count)>0, { key:"retention:dormant-60d",category:"RETENTION",priority:"MEDIUM",title:"ทบทวนลูกค้าที่เงียบเกิน 60 วัน",titleEn:"Review customers inactive for over 60 days",evidence:{count:Number(retention.rows[0]?.count)},expectedImpact:"สร้างโอกาสซื้อซ้ำจากฐานลูกค้าเดิม",expectedImpactEn:"Create repeat-purchase opportunities from existing customers",confidence:.6,dueHours:72,deepLink:"/admin/followup-queue" });
   add(Number(sales.rows[0]?.count)>0, { key:"sales:pending-2h",category:"SALES",priority:"HIGH",title:"ตามออเดอร์ที่ยังไม่ชำระเกิน 2 ชั่วโมง",titleEn:"Follow up orders unpaid for over 2 hours",evidence:{count:Number(sales.rows[0]?.count)},expectedImpact:"เพิ่ม Conversion จากออเดอร์ที่ค้าง",expectedImpactEn:"Improve conversion from pending orders",confidence:.85,dueHours:4,deepLink:"/admin/orders?status=PENDING" });
   add(Number(pos.rows[0]?.count)>0, { key:"pos:shift-open-16h",category:"POS",priority:"HIGH",title:"ตรวจสอบกะ POS ที่เปิดนานผิดปกติ",titleEn:"Review POS shifts open for over 16 hours",evidence:{count:Number(pos.rows[0]?.count),thresholdHours:16},expectedImpact:"ลดความเสี่ยงยอดเงินสดและกะค้างข้ามวัน",expectedImpactEn:"Reduce cash discrepancy and overnight-shift risk",confidence:.95,dueHours:2,deepLink:"/pos" });
@@ -124,12 +259,18 @@ export async function refreshActions(tenantId: string): Promise<number> {
   } finally { client.release(); }
 }
 
-export async function listActions(tenantId: string, limit = 50) {
+export async function listActions(tenantId: string, limit = 50, group = "ALL", offset = 0) {
+  if (!["ALL", "NEW", "ACCEPTED", "HISTORY"].includes(group)) throw new Error("invalid action group");
+  if (!Number.isInteger(offset) || offset < 0) throw new Error("invalid action offset");
   const res = await query<any>(
     `SELECT a.*, u.name AS owner_name FROM bms_actions a LEFT JOIN users u ON u.id=a.owner_id
-     WHERE a.tenant_id=$1 ORDER BY CASE a.status WHEN 'NEW' THEN 0 WHEN 'ACCEPTED' THEN 1 ELSE 2 END,
-       CASE a.priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, a.due_at NULLS LAST LIMIT $2`,
-    [tenantId, Math.min(Math.max(limit, 1), 100)]
+     WHERE a.tenant_id=$1 AND ($3='ALL' OR a.status=$3
+       OR ($3='HISTORY' AND a.status IN ('COMPLETED','DISMISSED','EXPIRED')))
+     ORDER BY CASE a.status WHEN 'NEW' THEN 0 WHEN 'ACCEPTED' THEN 1 ELSE 2 END,
+       CASE WHEN a.status IN ('COMPLETED','DISMISSED','EXPIRED') THEN a.updated_at END DESC,
+       CASE a.priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END,
+       a.due_at NULLS LAST, a.id LIMIT $2 OFFSET $4`,
+    [tenantId, Math.min(Math.max(limit, 1), 100), group, offset]
   );
   return res.rows.map(row);
 }
@@ -173,27 +314,32 @@ export async function transitionAction(tenantId: string, actionId: string, actor
   } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
 }
 
-export async function recordDemandEvent(tenantId: string, actorId: string, input: { sku: string; size: string; kind: "LOST_SALE" | "RESTOCK_REQUEST"; qty: number; note?: string | null }) {
+export async function recordDemandEvent(tenantId: string, actorId: string, input: { locationId?: string | null; sku: string; size: string; kind: "LOST_SALE" | "RESTOCK_REQUEST"; qty: number; note?: string | null }) {
   if (!(["LOST_SALE", "RESTOCK_REQUEST"] as const).includes(input.kind)) throw new Error("invalid demand kind");
   if (!Number.isInteger(input.qty) || input.qty < 1 || input.qty > 10000) throw new Error("qty must be 1-10000");
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actorId });
-    const result = await client.query<any>(`INSERT INTO bms_inventory_demand_events (tenant_id,product_sku,size,kind,qty,note,actor_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [tenantId, input.sku.trim(), input.size.trim().toUpperCase(), input.kind, input.qty, input.note?.trim() || null, actorId]);
-    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.demand.record',$3,$4)`, [tenantId, actorId, result.rows[0].id, JSON.stringify({ sku: input.sku, size: input.size, kind: input.kind, qty: input.qty })]);
+    const result = await client.query<any>(`INSERT INTO bms_inventory_demand_events (tenant_id,location_id,product_sku,size,kind,qty,note,actor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [tenantId, input.locationId ?? null, input.sku.trim(), input.size.trim().toUpperCase(), input.kind, input.qty, input.note?.trim() || null, actorId]);
+    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.demand.record',$3,$4)`, [tenantId, actorId, result.rows[0].id, JSON.stringify({ locationId:input.locationId ?? null,sku: input.sku, size: input.size, kind: input.kind, qty: input.qty })]);
     await client.query("COMMIT"); return result.rows[0].id;
   } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
 }
 
-export async function upsertInventoryPolicy(tenantId: string, actorId: string, input: { sku: string; size: string; safetyStockDays: number; leadTimeDays: number }) {
+export async function upsertInventoryPolicy(tenantId: string, actorId: string, input: { locationId?: string | null; sku: string; size: string; safetyStockDays: number; leadTimeDays: number }) {
   if (!Number.isInteger(input.safetyStockDays) || input.safetyStockDays < 0 || input.safetyStockDays > 90) throw new Error("safetyStockDays must be 0-90");
   if (!Number.isInteger(input.leadTimeDays) || input.leadTimeDays < 0 || input.leadTimeDays > 180) throw new Error("leadTimeDays must be 0-180");
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actorId });
-    await client.query(`INSERT INTO bms_inventory_policies (tenant_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6)
-      ON CONFLICT (tenant_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
-    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.policy.update',$3,$4)`, [tenantId,actorId,`${input.sku}:${input.size}`,JSON.stringify({ safetyStockDays:input.safetyStockDays,leadTimeDays:input.leadTimeDays })]);
+    if (input.locationId) {
+      await client.query(`INSERT INTO bms_inventory_location_policies (tenant_id,location_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (tenant_id,location_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.locationId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
+    } else {
+      await client.query(`INSERT INTO bms_inventory_policies (tenant_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6)
+        ON CONFLICT (tenant_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
+    }
+    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.policy.update',$3,$4)`, [tenantId,actorId,`${input.locationId ?? "tenant"}:${input.sku}:${input.size}`,JSON.stringify({ locationId:input.locationId ?? null,safetyStockDays:input.safetyStockDays,leadTimeDays:input.leadTimeDays })]);
     await client.query("COMMIT"); return true;
   } catch (error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; } finally { client.release(); }
 }

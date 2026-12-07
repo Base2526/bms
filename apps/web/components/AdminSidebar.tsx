@@ -1,8 +1,12 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 import Link from 'next/link';
-import { Layout, Menu, Avatar, Button, message, Tooltip, Drawer, Badge, Skeleton } from 'antd';
+import { aiCreditCapacity } from '@/lib/aiUsageClient';
+import { Layout, Menu, Avatar, Button, Dropdown, message, Tooltip, Drawer, Badge, Skeleton, Segmented } from 'antd';
 import type { MenuProps } from 'antd';
 import {
+  SearchOutlined,
   UserOutlined,
   FileTextOutlined,
   FileImageOutlined,
@@ -13,17 +17,21 @@ import {
   ExperimentOutlined,
   TeamOutlined,
   DashboardOutlined,
-  SafetyOutlined,
   ApiOutlined,
   CreditCardOutlined,
   ShopOutlined,
   MailOutlined,
   AppstoreOutlined,
   BookOutlined,
+  ReadOutlined,
   PartitionOutlined,
   ImportOutlined,
   SwapOutlined,
+  BuildOutlined,
+  CoffeeOutlined,
+  DeleteOutlined,
   ContainerOutlined,
+  AuditOutlined,
   DollarOutlined,
   CarOutlined,
   MessageOutlined,
@@ -35,6 +43,7 @@ import {
   HistoryOutlined,
   NotificationOutlined,
   BellOutlined,
+  GiftOutlined,
   TagsOutlined,
   TrophyOutlined,
   CodeOutlined,
@@ -48,7 +57,6 @@ import {
   SafetyCertificateOutlined,
   HeartOutlined,
   ClusterOutlined,
-  ShoppingOutlined,
   ScanOutlined,
   PrinterOutlined,
   PercentageOutlined,
@@ -64,14 +72,34 @@ import {
   AlertOutlined,
   ProfileOutlined,
   ControlOutlined,
+  MoreOutlined,
+  GlobalOutlined,
+  DownloadOutlined,
+  CloudUploadOutlined,
 } from '@ant-design/icons';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { setLangCookie } from '@/lib/lang';
+import type { Lang } from '@/i18n';
 import { gql, useQuery } from '@apollo/client';
 import { useBmsPermissions } from '@/app/hooks/useBmsPermissions';
 import { useIsMobile } from '@/app/hooks/useMediaQuery';
 import { useSessionCtx } from '@/lib/session-context';
 import { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18nContext';
+import {
+  ADMIN_NAV_SECTION_LABELS,
+  buildAdminNavigation,
+  hasPlatformWorkspace,
+  searchableAdminNavItems,
+  selectAdminNavItem,
+  workspaceForRoute,
+  type AdminNavBadge,
+  type AdminNavContext,
+  type AdminNavItem,
+  type AdminNavSectionId,
+  type AdminWorkspace,
+} from '@/lib/bms/adminNavigation';
+import AdminCommandPalette from '@/components/work-assistant/AdminCommandPalette';
 
 const Q_SIDEBAR_BOOTSTRAP = gql`
   query {
@@ -79,6 +107,9 @@ const Q_SIDEBAR_BOOTSTRAP = gql`
     bmsStoreProfile {
       businessArchetype
     }
+    bmsKitchenBoardEnabled
+    bmsWastageEnabled
+    bmsPackToolsConfigured
   }
 `;
 const Q_INBOX_UNREAD = gql`query { bmsInboxUnreadCount }`;
@@ -95,7 +126,7 @@ const Q_AI_PROVIDER_HEALTH_COUNT = gql`query { bmsAiProviderHealthCount }`;
 const Q_AI_USAGE = gql`
   query {
     bmsAiConfig { has_key }
-    bmsAiUsage { count limit remaining unlimited }
+    bmsAiUsage { billingMode count limit remaining unlimited grantedCredits bonusCredits adjustedCredits }
   }
 `;
 const COLLAPSE_STORAGE_KEY = 'bms_admin_sidebar_collapsed';
@@ -160,38 +191,149 @@ const link = (
     ),
 });
 
+// ⚠️ ใช้ label จาก labelKey ของรายการเมนูเดียวกัน ห้ามอ่านคีย์ของตัวเอง — ไม่งั้นเมนูนี้จะมีชื่อ
+// สองที่ แก้ที่นิยามเมนูแล้วหน้าจอไม่เปลี่ยน (กับดักเดียวกับที่ CLAUDE.md เรียกว่า "สองสำเนา")
 const pharmacyQueueLink = (
-  t: (key: string) => string,
+  route: string,
+  label: string,
   collapsed: boolean,
   emergencyCount: number,
   pendingConfirmationCount: number,
+  pendingLabel: string,
+  emergencyLabel: string,
 ) => {
   const totalBadge = emergencyCount + pendingConfirmationCount;
   return {
-    key: '/admin/pharmacy-queue',
+    key: route,
     icon: collapsed && totalBadge > 0
       ? iconWithBadge(<AlertOutlined />, totalBadge)
       : <AlertOutlined />,
     label: !collapsed ? (
       // whiteSpace: 'normal' (ไม่ nowrap/ellipsis) — เดิมตัดข้อความยาวเป็น "..." อ่านไม่ออกว่าเมนูอะไร
-      <Link href="/admin/pharmacy-queue" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+      <Link href={route} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ flex: 1, minWidth: 0, whiteSpace: 'normal', wordBreak: 'break-word' }}>
-          Pharmacy Intake Queue
+          {label}
         </span>
         {/* เดิม hardcode ไทยตรง ๆ ไม่มี fallback ภาษาอังกฤษเลย — ต่างกับ label อื่นในไฟล์นี้ที่เป็น
             English เสมอหรือผ่าน t() ทั้งคู่ ตอนนี้ผ่าน t() ให้ตรงตาม lang cookie จริง */}
-        {pendingConfirmationCount > 0 ? <span style={{ ...GOLD_PILL_STYLE, flexShrink: 0 }}>{t('admin.pharmacy_queue_pending')} {badgeText(pendingConfirmationCount)}</span> : null}
-        {emergencyCount > 0 ? <span style={{ ...PILL_STYLE, flexShrink: 0 }}>{t('admin.pharmacy_queue_emergency')} {badgeText(emergencyCount)}</span> : null}
+        {pendingConfirmationCount > 0 ? <span style={{ ...GOLD_PILL_STYLE, flexShrink: 0 }}>{pendingLabel} {badgeText(pendingConfirmationCount)}</span> : null}
+        {emergencyCount > 0 ? <span style={{ ...PILL_STYLE, flexShrink: 0 }}>{emergencyLabel} {badgeText(emergencyCount)}</span> : null}
       </Link>
     ) : (
-      <Link href="/admin/pharmacy-queue">Pharmacy Intake Queue</Link>
+      <Link href={route}>{label}</Link>
     ),
   };
 };
 
-export default function AdminSidebar() {
-  const { t } = useI18n();
-  const pathname = usePathname();
+// ไอคอนอยู่ที่นี่ไม่ได้อยู่ในนิยามเมนู — นิยามต้องเป็นโมดูล pure ที่เทสได้โดยไม่ต้องมี React
+const SECTION_ICONS: Record<AdminNavSectionId, React.ReactNode> = {
+  sales: <OrderedListOutlined />,
+  inventory: <ShoppingCartOutlined />,
+  customers: <MessageOutlined />,
+  finance: <DollarOutlined />,
+  shopfloor: <MedicineBoxOutlined />,
+  settings: <ControlOutlined />,
+  platform_shops: <BankOutlined />,
+  platform_content: <FileTextOutlined />,
+  platform_ops: <AppstoreOutlined />,
+};
+
+const NAV_ICONS: Record<string, React.ReactNode> = {
+  'overview.dashboard': <DashboardOutlined />,
+  'overview.getting-started': <ThunderboltOutlined />,
+  'sales.orders': <OrderedListOutlined />,
+  'sales.quotations': <FileTextOutlined />,
+  'sales.shipment': <CarOutlined />,
+  'sales.pos-shifts': <ProfileOutlined />,
+  'sales.operations': <ProfileOutlined />,
+  'sales.clinic': <FileSearchOutlined />,
+  'sales.kitchen': <CoffeeOutlined />,
+  'sales.restaurant-floor': <ShopOutlined />,
+  'sales.retail-kiosk': <ShopOutlined />,
+  'sales.delivery-platforms': <CloudOutlined />,
+  'platform.delivery-provider-settings': <ApiOutlined />,
+  'platform.master-data': <DatabaseOutlined />,
+  'sales.board-game': <AppstoreOutlined />,
+  'sales.pos-manual': <ReadOutlined />,
+  'inventory.products': <ShoppingCartOutlined />,
+  'inventory.product-specs': <ProfileOutlined />,
+  'inventory.weighted-prices': <ProfileOutlined />,
+  'inventory.stock-models': <BuildOutlined />,
+  'inventory.product-packs': <ScanOutlined />,
+  'inventory.product-labels': <PrinterOutlined />,
+  'inventory.purchase': <ImportOutlined />,
+  'inventory.fish-intake': <ImportOutlined />,
+  'inventory.fish-owner': <ProfileOutlined />,
+  'inventory.stock-transfers': <SwapOutlined />,
+  'inventory.branch-requisitions': <SwapOutlined />,
+  'inventory.stock-counts': <ContainerOutlined />,
+  'inventory.wastage': <DeleteOutlined />,
+  'customers.inbox': <MessageOutlined />,
+  'customers.mentions': <NotificationOutlined />,
+  'customers.customers': <TeamOutlined />,
+  'customers.restock': <BellOutlined />,
+  'customers.loyalty': <TrophyOutlined />,
+  'customers.coupons': <TagsOutlined />,
+  'customers.promotions': <GiftOutlined />,
+  'customers.followup-rules': <BranchesOutlined />,
+  'customers.followup-queue': <ClockCircleOutlined />,
+  'finance.payment': <DollarOutlined />,
+  'finance.receivables': <AuditOutlined />,
+  'finance.tax-documents': <FileTextOutlined />,
+  'finance.expenses': <AuditOutlined />,
+  'finance.bank-reconciliation': <BankOutlined />,
+  'finance.commission': <PercentageOutlined />,
+  'finance.reports': <BarChartOutlined />,
+  'shopfloor.pharmacy-queue': <AlertOutlined />,
+  'shopfloor.pharmacy-intake-lab': <FileSearchOutlined />,
+  'shopfloor.pharmacy-protocols': <FileProtectOutlined />,
+  'shopfloor.pharmacy-guidance': <MedicineBoxOutlined />,
+  'shopfloor.pharmacist-licenses': <IdcardOutlined />,
+  'shopfloor.pharmacist-manual': <ReadOutlined />,
+  'settings.store': <ApiOutlined />,
+  'settings.locations': <ClusterOutlined />,
+  'settings.pos-devices': <DesktopOutlined />,
+  'settings.pos-readiness': <SafetyCertificateOutlined />,
+  'settings.users': <UserOutlined />,
+  'settings.permissions': <KeyOutlined />,
+  'settings.revisions': <HistoryOutlined />,
+  'settings.audit': <ProfileOutlined />,
+  'settings.billing': <CreditCardOutlined />,
+  'settings.ai-quality': <FundViewOutlined />,
+  'settings.playground': <ExperimentOutlined />,
+  'settings.support-diagnostics': <CustomerServiceOutlined />,
+  'settings.realtime-diagnostics': <BugOutlined />,
+  'settings.manual': <BookOutlined />,
+  'platform.tenants': <BankOutlined />,
+  'platform.retail-local-licenses': <SafetyCertificateOutlined />,
+  'settings.local-license': <SafetyCertificateOutlined />,
+  'platform.retail-local-releases': <DownloadOutlined />,
+  'platform.retail-local-runtime-releases': <CloudUploadOutlined />,
+  'platform.installer-reports': <BugOutlined />,
+  'platform.roles': <SnippetsOutlined />,
+  'platform.report-schedule': <ScheduleOutlined />,
+  'platform.support-tickets': <CustomerServiceOutlined />,
+  'platform.posts': <FileTextOutlined />,
+  'platform.files': <FileImageOutlined />,
+  'platform.architecture': <PartitionOutlined />,
+  'platform.logs': <DatabaseOutlined />,
+  'platform.mail-log': <MailOutlined />,
+  'platform.operations-schedule': <ControlOutlined />,
+  'platform.auth-settings': <KeyOutlined />,
+  'platform.app-downloads': <DownloadOutlined />,
+  'platform.system-health': <HeartOutlined />,
+  'platform.env': <EnvironmentOutlined />,
+  'platform.sql-console': <CodeOutlined />,
+  'platform.fake-data': <ThunderboltOutlined />,
+};
+
+const WORKSPACE_STORAGE_KEY = 'bms_admin_workspace';
+
+export default function AdminSidebar({ retailLocal = false }: { retailLocal?: boolean }) {
+  const uiText = useUiText();
+  const { t, lang, setLang } = useI18n();
+  const pathname = usePathname()!;
+  const router = useRouter();
   // จอมือถือไม่มีที่ให้ rail 64px (เหลือเนื้อหา ~272px บนจอ 360px) → ซ่อน Sider ทั้งตัว
   // แล้วเปิดเมนูเดิมใน Drawer จากแถบบนแทน
   const isMobile = useIsMobile();
@@ -225,26 +367,10 @@ export default function AdminSidebar() {
   const isPlatformAdmin = bootstrapData?.bmsIsPlatformAdmin === true;
   const { admin, refreshSession } = useSessionCtx();
   const isAdministrator = admin?.role === 'Administrator';
-  const canManageAccess = isAdministrator || isPlatformAdmin; // เห็น Permissions/Audit/Revisions
-  const { can, loading: permsLoading } = useBmsPermissions();
+  const { can, perms, loading: permsLoading } = useBmsPermissions();
   // เกือบทุกรายการเมนูด้านล่างนี้ถูกกำหนดด้วย can(...)/isPlatformAdmin ซึ่งทั้งคู่เป็น false
   // เสมอก่อน query จะตอบกลับรอบแรก (แคชว่าง) — ใช้ธงนี้โชว์ skeleton แทนเมนูที่ดูเหมือนหายไป
   const menuGateLoading = permsLoading || bootstrapLoading;
-  // Users แยกออกจาก canManageAccess แล้ว — role ที่มี user.view (seed ให้ Manager ที่ 7.78)
-  // เห็นเมนู Users ได้ แต่ต้อง **ไม่** เห็น Permissions (ยกระดับสิทธิ์ตัวเองได้)/Audit/Revisions
-  // ซึ่ง resolver ฝั่งนั้น gate ด้วย requireSuper อยู่แล้ว กดเข้าไปก็ 403 เปล่า ๆ
-  const canViewUsers = canManageAccess || can('user.view');
-  const canViewReports = can('report.view');
-  // Fake data (dev): platform admin เท่านั้น — ต้องตรงกับ requirePlatformAdminPage() ใน
-  // app/(admin)/admin/dev/fake/layout.tsx และ requirePlatformAdminSeeder() ที่ API
-  // (เดิมผูกกับ can('product.edit') ทำให้ staff เห็นเมนูแล้วกดเข้าไปโดน redirect)
-  const canSeedFake = isPlatformAdmin;
-  // ระบบ = ของระดับแพลตฟอร์ม (Posts/Files/Queue/Logs/ENV) → platform admin เท่านั้น
-  // + ai_quality.view เพิ่มมาเพราะ Playground (dev tool ทดสอบ AI) ย้ายเข้ากลุ่มนี้แล้ว และ
-  // Manager (ที่มี ai_quality.view แต่ไม่ใช่ platform admin) ต้องเห็นกลุ่มนี้เพื่อเห็น Playground —
-  // รายการอื่นในกลุ่มยังกรองด้วย isPlatformAdmin ของตัวเองอยู่แล้ว ไม่หลุดออกไปเพิ่ม
-  const showSystemGroup = isPlatformAdmin || canSeedFake || can('ai_quality.view');
-
   // แชทเข้าคือจุดเริ่ม workflow ทั้งหมด (ตาม CLAUDE.md) — badge unread ต้อง poll เอง
   // เพราะ sidebar ติดอยู่ทุกหน้า ไม่ใช่แค่หน้า Inbox
   const canViewInbox = can('inbox.view');
@@ -281,7 +407,10 @@ export default function AdminSidebar() {
     skip: !canViewPharmacy, fetchPolicy: 'cache-and-network', pollInterval: 30000,
   });
   const pharmacyPendingConfirmationCount: number = pharmacyPendingConfirmationData?.bmsPharmacyAssessments?.length ?? 0;
-  const isPharmacyShop = bootstrapData?.bmsStoreProfile?.businessArchetype === "pharmacy";
+  // กระดานครัวตามความสามารถที่ร้านเปิดจริง ไม่ใช่ตามประเภทร้าน — preset ของร้านอาหาร
+  // เปิด KITCHEN_WORKFLOW ให้อยู่แล้ว ส่วนร้านประเภทอื่นที่เปิดเองก็ต้องเห็นเมนูนี้ด้วย
+  // (เดิม gate ด้วย archetype === "restaurant" ร้านที่เปิดเองจึงมีตั๋วครัวแต่ไม่มีทางเปิดดู)
+  const kitchenBoardEnabled = bootstrapData?.bmsKitchenBoardEnabled === true;
 
   // shared AI provider (Anthropic/DeepSeek/Qwen) configured แต่เชื่อมต่อไม่ได้จริง —
   // platform-wide ไม่ผูก tenant จึงเช็คเฉพาะ platform admin (คนอื่น query นี้ก็ FORBIDDEN อยู่แล้ว)
@@ -290,36 +419,53 @@ export default function AdminSidebar() {
   });
   const aiProviderHealthCount: number = aiProviderHealthData?.bmsAiProviderHealthCount ?? 0;
 
-  // โควตา AI (shared key ฟรี) — poll ห่างกว่า inbox/channel เพราะเปลี่ยนไม่บ่อย (นับเป็นเดือน ไม่ใช่วินาที)
-  const { data: aiData } = useQuery(Q_AI_USAGE, {
-    fetchPolicy: 'cache-first', pollInterval: 300000,
+  // Local mutations refresh immediately via Apollo; polling covers webhook/worker use.
+  const { data: aiData, refetch: refetchAiUsage } = useQuery(Q_AI_USAGE, {
+    fetchPolicy: 'cache-and-network', pollInterval: 30000,
   });
-  const aiHasKey: boolean = aiData?.bmsAiConfig?.has_key ?? false;
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void refetchAiUsage().catch(() => undefined); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [refetchAiUsage]);
   const aiUsage = aiData?.bmsAiUsage;
-  const aiOverLimit = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.remaining === 0;
-  const aiNearLimit = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.limit > 0 && aiUsage.remaining > 0 && aiUsage.remaining <= aiUsage.limit * 0.2;
-  const aiShouldShow = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.limit > 0;
+  const localAi = retailLocal || aiUsage?.billingMode?.startsWith('LOCAL_');
+  const localAiUnconfigured = aiUsage?.billingMode === 'LOCAL_UNCONFIGURED';
+  const localAiLabel = aiUsage ? t(localAiUnconfigured ? 'retail_local_ai.unconfigured' : 'retail_local_ai.own_key') : t('retail_local_ai.title');
+  const aiCapacity = localAi ? 0 : aiCreditCapacity(aiUsage);
+  const aiOverLimit = !localAi && aiUsage && (!aiUsage.unlimited && aiUsage.remaining === 0);
+  const aiNearLimit = !localAi && aiUsage && !aiUsage.unlimited && aiCapacity > 0 && aiUsage.remaining > 0 && aiUsage.remaining <= aiCapacity * 0.2;
+  const aiShouldShow = !localAi && aiUsage && !aiUsage.unlimited && aiCapacity > 0;
   const aiNeedsManualAttention = aiOverLimit && inboxUnread > 0;
   const aiTone = aiOverLimit ? '#e5484d' : aiNearLimit ? '#d48806' : '#1677ff';
   const aiBg = aiOverLimit ? 'rgba(229,72,77,0.1)' : aiNearLimit ? 'rgba(212,136,6,0.1)' : 'rgba(22,119,255,0.1)';
-  const aiTooltip = aiOverLimit
+  const aiTooltip = localAi ? localAiLabel : aiOverLimit
     ? aiNeedsManualAttention
       ? t('admin.ai_tooltip_exhausted_pending', { n: inboxUnread })
       : t('admin.ai_tooltip_exhausted')
     : aiNearLimit
-      ? t('admin.ai_tooltip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiUsage?.limit ?? 0 })
-      : t('admin.ai_tooltip_normal', { count: aiUsage?.count ?? 0, limit: aiUsage?.limit ?? 0 });
+      ? t('admin.ai_tooltip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiCapacity })
+      : aiUsage?.unlimited
+        ? t('admin.ai_unlimited')
+        : t('admin.ai_tooltip_normal', { count: aiUsage?.count ?? 0, limit: aiCapacity });
   const aiStripText = aiOverLimit
     ? aiNeedsManualAttention
       ? t('admin.ai_strip_exhausted_pending', { n: inboxUnread })
       : t('admin.ai_strip_exhausted')
     : aiNearLimit
-      ? t('admin.ai_strip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiUsage?.limit ?? 0 })
-      : t('admin.ai_strip_normal', { count: aiUsage?.count ?? 0, limit: aiUsage?.limit ?? 0 });
+      ? t('admin.ai_strip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiCapacity })
+      : t('admin.ai_strip_normal', { count: aiUsage?.count ?? 0, limit: aiCapacity });
 
   // จำสถานะ ย่อ/ขยาย ข้ามหน้า (localStorage) — ผสมกับจอแคบ (breakpoint="lg" ของ Sider ด้านล่าง)
   // ต้องคำนวณทั้งสองเงื่อนไขในเอฟเฟกต์เดียวกัน ไม่งั้นเอฟเฟกต์ breakpoint ของ Sider (child)
   // กับเอฟเฟกต์นี้ (parent) จะแย่งกันเซ็ต state ตอน mount แล้วค่าจอแคบโดนทับกลับเป็นขยาย
+  // พื้นที่ทำงานที่ผู้ใช้เลือกไว้ (ดูแลร้าน / ดูแลแพลตฟอร์ม) — เป็นการเลือก "ชุดเครื่องมือ"
+  // ไม่ใช่การสลับ tenant: drill-down กับแถบเตือนร้านที่กำลังดูแลยังทำงานเหมือนเดิมทั้งสองพื้นที่
+  const [workspace, setWorkspace] = useState<AdminWorkspace>('SHOP');
+  useEffect(() => {
+    if (window.localStorage.getItem(WORKSPACE_STORAGE_KEY) === 'PLATFORM') setWorkspace('PLATFORM');
+  }, []);
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     const stored = window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === '1';
@@ -344,160 +490,187 @@ export default function AdminSidebar() {
     const res = await fetch('/api/auth/logout-admin', { method: 'POST' });
     refreshSession();
     if (res.ok) {
-      message.success('Logged out');
+      message.success(uiText("admin_ui.en_logged_out_25edf"));
       window.location.href = '/admin/login';
     } else {
-      message.error('Logout failed');
+      message.error(uiText("admin_ui.en_logout_failed_d2313"));
     }
   }
 
-  // จัดกลุ่มเมนูเป็นหมวด → submenu แบบ inline
-  // Inbox = จุดเริ่ม workflow ทั้งหมด (ลูกค้าทักเข้ามา) → ดึงออกมาเป็น top-level แยกจาก
-  // กลุ่ม "ร้านค้า" เดิม (เคยฝังลึก 2 คลิกกว่าจะถึง) พร้อม badge unread ให้เห็นทันที
-  // Reports/คู่มือ ใช้ไม่บ่อยเท่า Inbox → Reports ย้ายลงมาไว้หลังกลุ่มร้านค้า, คู่มือย้ายไปแถบล่างสุด
+  // เมนูทั้งหมดมาจาก lib/bms/adminNavigation.ts (pure, ทดสอบได้โดยไม่ต้อง render แอป)
+  // ไฟล์นี้เหลือหน้าที่ 3 อย่าง: ผูกไอคอน, ผูก badge จากตัวนับที่ poll อยู่แล้ว, และเรนเดอร์
+  // ⚠️ การซ่อนเมนูไม่ใช่การกันสิทธิ์ — ทุกหน้ายังตรวจสิทธิ์ของตัวเองฝั่ง server เหมือนเดิม
+  const navContext: AdminNavContext = {
+    retailLocal,
+    can,
+    isPlatformAdmin,
+    isAdministrator,
+    archetype: bootstrapData?.bmsStoreProfile?.businessArchetype ?? null,
+    kitchenBoardEnabled,
+    wastageEnabled: bootstrapData?.bmsWastageEnabled === true,
+    packToolsConfigured: bootstrapData?.bmsPackToolsConfigured === true,
+  };
+  const platformAvailable = hasPlatformWorkspace(navContext);
+  // พื้นที่ทำงานตามหน้าที่เปิดอยู่ชนะค่าที่ผู้ใช้เลือกไว้ — deep link หรือ back/forward เข้าหน้า
+  // ของอีกพื้นที่แล้วเมนูต้องสอดคล้องกับหน้าที่เห็น ไม่ใช่ค้างอยู่พื้นที่เดิม
+  const routeWorkspace = workspaceForRoute(pathname);
+  const effectiveWorkspace: AdminWorkspace = !platformAvailable
+    ? 'SHOP'
+    : routeWorkspace ?? workspace;
+  const { topLevel, sections } = buildAdminNavigation(navContext, effectiveWorkspace);
+  const selectedNavItem = selectAdminNavItem(pathname);
+
+  // ⚠️ กดสวิตช์ตอนยืนอยู่บนหน้าของอีกพื้นที่ต้องพาไปหน้าแรกของพื้นที่ที่เลือก — ไม่งั้น
+  // routeWorkspace (ซึ่งชนะโดยตั้งใจ เพื่อให้ deep link/back สอดคล้อง) จะทับค่าที่เพิ่งเลือก
+  // แล้วปุ่มดูเหมือนกดไม่ติดจนกว่าจะเปลี่ยนหน้าเอง
+  const chooseWorkspace = (next: AdminWorkspace) => {
+    setWorkspace(next);
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, next);
+    if (routeWorkspace && routeWorkspace !== next) {
+      const nextNav = buildAdminNavigation(navContext, next);
+      const target = nextNav.topLevel[0]?.route ?? nextNav.sections[0]?.items[0]?.route;
+      if (target) router.push(target);
+    }
+  };
+
+  // ค้นหาเมนู (⌘K / Ctrl+K) — ครอบคลุมทั้งสองพื้นที่เสมอ ไม่ผูกกับ effectiveWorkspace ปัจจุบัน
+  // เพราะประโยชน์หลักคือกระโดดข้ามพื้นที่ได้โดยไม่ต้องสลับสวิตช์ก่อน (ดู searchableAdminNavItems)
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const searchableItems = searchableAdminNavItems(navContext);
+  const labelForNavItem = (item: AdminNavItem) => t(localAi && item.id === 'settings.billing' ? 'retail_local_ai.title' : item.labelKey);
+  const sectionLabelForNavItem = (item: AdminNavItem) => t(ADMIN_NAV_SECTION_LABELS[item.section]);
+  const iconForNavItem = (item: AdminNavItem) => NAV_ICONS[item.id] ?? <AppstoreOutlined />;
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const badgeCounts: Record<AdminNavBadge, number> = {
+    inbox: inboxUnread,
+    mentions: mentionsUnread,
+    restockReady: restockReady,
+    channelHealth: channelHealthCount,
+    pharmacyQueue: pharmacyEmergencyCount + pharmacyPendingConfirmationCount,
+    aiProviderHealth: aiProviderHealthCount,
+  };
+
+  // topLevel = หน้าแรกที่คนกลับมาทั้งวัน + คิวที่มีคนรออยู่ เรนเดอร์แบน ๆ เหนือทุกหมวด
+  // คิวโชว์ badge บนไอคอนตอนย่อด้วย เพราะหัวหมวดของ antd ไม่รวมเลขของลูก และหมวดที่ยุบอยู่
+  // กลายเป็น popup ที่ต้อง hover → เลขที่อยู่ในหมวดมองไม่เห็นจากทุกหน้าที่ไม่ใช่หน้านั้นเอง
+  const renderItem = (item: AdminNavItem) => (
+    item.id === 'shopfloor.pharmacy-queue'
+      ? pharmacyQueueLink(
+          item.route,
+          labelForNavItem(item),
+          effectiveCollapsed,
+          pharmacyEmergencyCount,
+          pharmacyPendingConfirmationCount,
+          t('admin.pharmacy_queue_pending'),
+          t('admin.pharmacy_queue_emergency'),
+        )
+      : link(
+          item.route,
+          labelForNavItem(item),
+          NAV_ICONS[item.id] ?? <AppstoreOutlined />,
+          item.badge ? badgeCounts[item.badge] : 0,
+          effectiveCollapsed,
+          item.topLevel === 'queue',
+        )
+  );
+
   const items: MenuProps['items'] = [
-    ...(canViewReports ? [link('/admin/dashboard', 'Dashboard', <DashboardOutlined />)] : []),
-    ...(canViewInbox ? [link('/admin/inbox', 'Inbox', <MessageOutlined />, inboxUnread, effectiveCollapsed, true)] : []),
-    ...(canViewInbox ? [link('/admin/restock-subscriptions', t('admin.menu_restock_subscriptions'), <BellOutlined />, restockReady, effectiveCollapsed, true)] : []),
-    ...(canViewInbox ? [link('/admin/inbox/mentions', t('admin.menu_mentions'), <NotificationOutlined />, mentionsUnread, effectiveCollapsed, true)] : []),
-    // ผู้ช่วย AI หลังบ้าน — ถาม/สั่งงานด้วยภาษาพูด (tool-calling); งาน sensitive ต้องกดยืนยันเอง
-    link('/admin/assistant', t('admin.menu_assistant'), <RobotOutlined />),
-    // Architecture = เอกสาร dev ภายใน (ERD/security/migrations) → platform admin เท่านั้น
-    ...(isPlatformAdmin ? [link('/admin/architecture', 'Architecture', <PartitionOutlined />)] : []),
-    {
-      key: 'g-bms',
-      icon: <ShopOutlined />,
-      label: t('admin.group_shop'),
-      // เรียงตามความถี่ใช้จริง: งานประจำวัน (Orders/Payment/Shipping คู่ Products/Customers) ก่อน
-      // งานที่ตั้งค่าเป็นระยะ (Coupons/Follow-up/Purchase) — Revision History/Playground/เมนู
-      // เภสัชกรรมย้ายออกไปกลุ่มอื่นแล้ว (ดู g-pharmacy, g-access, g-system ด้านล่าง) เพราะคนละ
-      // audience/permission set ไม่ใช่งานร้านค้าทั่วไป — ก่อนหน้านี้ยัดรวมกัน 11-15 รายการในลิสต์เดียว
-      children: [
-        ...(can('product.view') ? [link('/admin/products', 'Products', <ShoppingCartOutlined />)] : []),
-        ...(can('order.view') ? [link('/admin/orders', 'Orders', <OrderedListOutlined />)] : []),
-        ...(can('payment.view') ? [link('/admin/payment', 'Payment', <DollarOutlined />)] : []),
-        ...(can('shipping.view') ? [link('/admin/shipment', 'Shipping', <CarOutlined />)] : []),
-        ...(can('customer.view') ? [link('/admin/customers', 'Customers', <TeamOutlined />)] : []),
-        ...(can('coupon.view') ? [link('/admin/coupons', 'Coupons', <TagsOutlined />)] : []),
-        ...(can('member.view') ? [link('/admin/loyalty', 'Members & Points', <TrophyOutlined />)] : []),
-        ...(can('followup.view') ? [link('/admin/followup-rules', 'Follow-up Rules', <BranchesOutlined />)] : []),
-        ...(can('followup.view') ? [link('/admin/followup-queue', 'Follow-up Queue', <ClockCircleOutlined />)] : []),
-        ...(can('purchase.view') ? [link('/admin/purchase', 'Purchase (PO)', <ImportOutlined />)] : []),
-        // สาขา (9.1) วางก่อน Stock Transfers เพราะต้องมีสาขาที่สองก่อนถึงจะมี
-        // อะไรให้โอนย้าย — สิทธิ์ location.manage ให้ Manager เท่านั้น (โครงสร้างร้าน
-        // ไม่ใช่งานประจำวัน)
-        ...(can('location.manage') ? [link('/admin/locations', 'Locations', <ClusterOutlined />)] : []),
-        // งานคลัง (7.98) วางต่อจาก Purchase เพราะเป็นงานตระกูลเดียวกัน (ของเข้า/ของย้าย/ของขาด)
-        // สิทธิ์คนละตัวกัน: คลังสินค้าเห็นสองเมนูนี้ได้โดยไม่ต้องมีสิทธิ์ดูออร์เดอร์
-        ...(can('inventory.transfer') ? [link('/admin/stock-transfers', 'Stock Transfers', <SwapOutlined />)] : []),
-        ...(can('inventory.count') ? [link('/admin/stock-counts', 'Stock Counts', <ContainerOutlined />)] : []),
-      ],
-    },
-    // เภสัชกรรม — เฉพาะร้านยา (isPharmacyShop) แยกจาก "ร้านค้า" เพราะ permission set/audience
-    // คนละกลุ่ม (เภสัชกร ไม่ใช่ Sales ทั่วไป) และ workflow เชื่อมกันเอง (รับยา→คิว→protocol→license)
-    // ไอคอนตั้งใจให้ต่างกันทั้ง 3 หน้า (เดิมใช้ MedicineBoxOutlined ซ้ำ 2 หน้า + ExperimentOutlined
-    // ชนกับ Playground) — เลือกให้สื่อความหมายจริง: ตรวจรับ/คิวคนไข้ (คงกล่องยา)/เอกสาร policy/บัตรรับรอง
-    ...(isPharmacyShop && (canViewPharmacy || can('pharmacy.protocol.manage') || isAdministrator) ? [{
-      key: 'g-pharmacy',
-      icon: <MedicineBoxOutlined />,
-      label: t('admin.group_pharmacy'),
-      children: [
-        ...(canViewPharmacy ? [link('/admin/pharmacy-intake-lab', 'Pharmacy Intake Lab', <FileSearchOutlined />)] : []),
-        ...(canViewPharmacy ? [pharmacyQueueLink(t, effectiveCollapsed, pharmacyEmergencyCount, pharmacyPendingConfirmationCount)] : []),
-        ...(can('pharmacy.protocol.manage') ? [link('/admin/pharmacy-protocols', 'Pharmacy Protocols', <FileProtectOutlined />)] : []),
-        ...(isAdministrator ? [link('/admin/pharmacy-protocols/licenses', 'Pharmacist Licenses', <IdcardOutlined />)] : []),
-      ],
-    }] : []),
-    // ขายหน้าร้าน — แยกกลุ่มเพราะ audience คือแคชเชียร์/หัวหน้ากะ ไม่ใช่คนทำงานออนไลน์
-    // และงานคือ "เตรียมจุดขาย" (เครื่อง/PIN/ความพร้อมก่อนเปิด) ไม่ใช่จัดการออร์เดอร์
-    ...(can('pos.device.manage') || can('pos.pin.manage') || can('pharmacy.policy.read') ? [{
-      key: 'g-pos',
-      icon: <ShoppingOutlined />,
-      label: t('admin.group_pos'),
-      children: [
-        ...(can('pos.device.manage') || can('pos.pin.manage')
-          ? [link('/admin/pos-devices', t('admin.menu_pos_devices'), <DesktopOutlined />)] : []),
-        ...(can('product.view')
-          ? [link('/admin/product-packs', t('admin.menu_product_packs'), <ScanOutlined />)] : []),
-        ...(can('product.view')
-          ? [link('/admin/product-labels', t('admin.menu_product_labels'), <PrinterOutlined />)] : []),
-        ...(can('pharmacy.policy.read')
-          ? [link('/admin/pos-readiness', t('admin.menu_pos_readiness'), <SafetyCertificateOutlined />)] : []),
-      ],
-    }] : []),
-    ...(canViewReports ? [link('/admin/reports', 'Reports', <BarChartOutlined />)] : []),
-    ...(can('commission.view') ? [link('/admin/commission', t('admin.menu_commission'), <PercentageOutlined />)] : []),
-    ...(can('ai_quality.view') ? [link('/admin/ai-quality', 'AI Quality', <FundViewOutlined />)] : []),
-    {
-      key: 'g-saas',
-      icon: <CloudOutlined />,
-      label: 'SaaS',
-      children: [
-        link('/admin/settings', t('admin.menu_settings_channels'), <ApiOutlined />, channelHealthCount, effectiveCollapsed),
-        ...(canManageAccess ? [link('/admin/inbox/realtime-diagnostics', 'Realtime Diagnostics', <BugOutlined />)] : []),
-        link('/admin/billing', 'Billing & Plan', <CreditCardOutlined />),
-        ...(isPlatformAdmin ? [link('/admin/tenants', t('admin.menu_all_shops'), <BankOutlined />)] : []),
-        ...(isPlatformAdmin ? [link('/admin/report-schedule', t('admin.menu_report_schedule'), <ScheduleOutlined />)] : []),
-      ],
-    },
-    ...(canViewUsers ? [{
-      key: 'g-access',
-      icon: <SafetyOutlined />,
-      label: t('admin.group_access'),
-      children: [
-        ...(canViewUsers ? [link('/admin/users', 'Users', <UserOutlined />)] : []),
-        // Roles = นิยามกลางทั้งระบบ → เฉพาะ platform admin
-        ...(isPlatformAdmin ? [link('/admin/roles', 'Roles', <SnippetsOutlined />)] : []),
-        // Permissions/Audit/Revisions = Administrator/platform admin เท่านั้น (resolver ก็ requireSuper)
-        // Manager ที่มีแค่ user.view จะเห็นกลุ่มนี้โดยมีแต่ Users
-        ...(canManageAccess ? [
-          link('/admin/permissions', 'Permissions', <KeyOutlined />),
-          link('/admin/audit', 'Audit log', <ProfileOutlined />),
-          // ย้ายมาจาก "ร้านค้า" — ทั้ง Audit log และ Revision History เป็นธีมเดียวกัน
-          // ("ใครแก้อะไรเมื่อไหร่") คนที่เปิดกลุ่มนี้อยู่แล้วคือคนที่สนใจเรื่องนี้จริง
-          link('/admin/revisions', 'Revision History', <HistoryOutlined />),
-        ] : []),
-      ],
-    }] : []),
-    ...(showSystemGroup ? [{
-      key: 'g-system',
-      icon: <AppstoreOutlined />,
-      label: t('admin.group_system'),
-      children: [
-        // ระดับแพลตฟอร์ม → platform admin เท่านั้น
-        ...(isPlatformAdmin ? [
-          // ⚠️ ต้องส่ง effectiveCollapsed ทุกครั้งที่ส่ง badge (เหมือน ENV ด้านล่าง) — ถ้าลืม
-          // ค่า default `collapsed = false` จะบังคับ label เป็น flex+pill เสมอ แล้วตอน sidebar ย่อ
-          // เมนูกลุ่มนี้เปิดเป็น popup flyout ที่แคบ span flex:1 minWidth:0 จะยุบเหลือ 0 → ข้อความหาย
-          // เห็นแต่ไอคอน (เคสเดียวกับที่เคยเจอที่เมนู Users)
-          link('/admin/posts', 'Posts', <FileTextOutlined />, 2, effectiveCollapsed),
-          link('/admin/files', 'Files', <FileImageOutlined />, 5, effectiveCollapsed),
-          link('/admin/logs', 'Logs', <DatabaseOutlined />, 1, effectiveCollapsed),
-          link('/admin/mail-log', 'Mail log', <MailOutlined />),
-          link('/admin/support-tickets', 'Support Tickets', <CustomerServiceOutlined />),
-          link('/admin/operations-schedule', 'Batch & Cron', <ControlOutlined />),
-          link('/admin/system-health', 'System Health', <HeartOutlined />),
-          link('/admin/env', 'ENV', <EnvironmentOutlined />, aiProviderHealthCount, effectiveCollapsed),
-          link('/admin/dev/sql-console', 'Dev Console', <CodeOutlined />),
-        ] : []),
-        // Fake data (dev) → ร้านค้าเทสในมุมตัวเองได้
-        ...(canSeedFake ? [link('/admin/dev/fake', 'Fake data', <ThunderboltOutlined />)] : []),
-        // ย้ายมาจาก "ร้านค้า" — ไม่ใช่งานธุรกิจ เป็นเครื่องมือ dev สำหรับจำลองแชตทดสอบ AI pipeline
-        // เดิมไม่มี permission gate เลย (Sales/Warehouse เห็น+ใช้ได้) ตอนนี้ gate ด้วย
-        // ai_quality.view เหมือนหน้าเพจเอง (ไม่ใช่แค่ซ่อนเมนู — ดู page.tsx)
-        ...(can('ai_quality.view') ? [link('/admin/playground', 'Playground', <ExperimentOutlined />)] : []),
-      ],
-    }] : []),
+    ...topLevel.map(renderItem),
+    ...sections.map((section) => ({
+      key: `nav-${section.id}`,
+      icon: SECTION_ICONS[section.id],
+      label: t(section.labelKey),
+      children: section.items.map(renderItem),
+    })),
   ];
 
-  // ไฮไลต์เมนูที่ตรง path ปัจจุบัน + เปิด submenu ของกลุ่มที่ path อยู่ (เฉพาะตอนขยาย)
-  const selectedKeys = [pathname];
-  const openGroupKey = ['g-bms', 'g-pharmacy', 'g-saas', 'g-access', 'g-system'].find((g) =>
-    (items.find((i: any) => i?.key === g) as any)?.children?.some((c: any) => c.key === pathname)
-  );
+  // ไฮไลต์เมนูที่ "เป็นเจ้าของ" path ปัจจุบัน (จับคู่ตามขอบเขต route เลือกตัวที่เจาะจงที่สุด)
+  // หน้ารายละเอียดอย่าง /admin/users/new หรือ /admin/pharmacy-queue/<id> จึงเลือกเมนูแม่ถูก
+  const selectedKeys = selectedNavItem ? [selectedNavItem.route] : [];
+  // รายการที่อยู่ด้านบนไม่มีหมวดให้เปิด — ยืนอยู่บนกล่องข้อความไม่ควรไปกางหมวดอื่นทิ้งไว้
+  const activeSectionKey = selectedNavItem && !selectedNavItem.topLevel
+    ? `nav-${selectedNavItem.section}`
+    : null;
+  // ⚠️ hook นี้ต้องอยู่หลัง activeSectionKey (const ตัวนั้นอยู่ใน TDZ ถ้าเรียกก่อน)
+  // ย้ายไปหมวดใหม่ = เปิดหมวดนั้นหมวดเดียว (เดิมเวอร์ชันแรกของผมสะสมไปเรื่อย ๆ เดินไป 5 หมวด
+  // แล้วเมนูกางค้างทั้ง 5 ซึ่งกลับหัวกับเหตุผลที่จัดหมวดตั้งแต่แรก) · เดินภายในหมวดเดิมไม่รีเซ็ต
+  // อะไร ผู้ใช้จึงยังกางหลายหมวดเทียบกันเองได้ตามต้องการ
+  const [openKeys, setOpenKeys] = useState<string[]>(() => (activeSectionKey ? [activeSectionKey] : []));
+  useEffect(() => {
+    if (!activeSectionKey) return;
+    setOpenKeys((prev) => (prev.includes(activeSectionKey) ? prev : [activeSectionKey]));
+  }, [activeSectionKey]);
 
   // เนื้อเมนู — ใช้ร่วมกันทั้ง Sider (desktop) และ Drawer (มือถือ)
   // `mini` = โหมดย่อเหลือไอคอน · `inDrawer` = อยู่ใน Drawer (ไม่ต้องมีปุ่มย่อ/ขยาย)
+  // สัดส่วนโควตาที่ใช้ไป — วาดเป็นวงแหวนรอบไอคอนบนแถวผู้ช่วย (RING_CIRCUMFERENCE) แทนตัวเลขที่
+  // ต้องอ่านแล้วคำนวณเอง หรือ tooltip ที่ hover ไม่ได้บนจอสัมผัส (เจอจากภาพหน้าจอจริง) ·
+  // `quotaMeter` (แถบเต็มความกว้าง) เหลือไว้แค่กรณีเดียว: รางย่อตอนไม่มีแถว/ไอคอนให้วงล้อม
+  const aiQuotaPct = aiShouldShow && aiCapacity
+    ? Math.min(100, Math.max(0, ((aiUsage.count ?? 0) / aiCapacity) * 100))
+    : 0;
+  // r = 15.9155 ทำให้เส้นรอบวง ≈ 100 พอดี — dasharray รับเปอร์เซ็นต์ตรง ๆ ได้โดยไม่ต้องคูณ 2πr เอง
+  const RING_R = 15.9155;
+  const quotaMeter = aiShouldShow ? (
+    <div aria-hidden style={{ height: 3, background: 'var(--app-border)', flexShrink: 0 }}>
+      <div style={{ width: `${aiQuotaPct}%`, height: '100%', background: aiTone }} />
+    </div>
+  ) : null;
+
+  // เมนู ⋯ ของแถวตัวตน — ของที่กดไม่กี่ครั้งต่อวัน (คู่มือ/โปรไฟล์/ออกจากระบบ) ย้ายมาอยู่ที่นี่
+  // ⚠️ ไม่มี "สลับธีม" ในเมนูนี้โดยตั้งใจ — ThemeToggle อยู่บน HeaderBar ทุกหน้าแล้ว
+  //    การมีสองที่ทำเรื่องเดียวกันคือสิ่งที่งานนี้ทำมาเพื่อเลิก
+  // ⚠️ เมนูนี้ถือเฉพาะสิ่งที่แถบ *ในโหมดนั้น* ไม่มีเป้าของตัวเองให้ — ตอนขยายทั้งผู้ช่วยและโปรไฟล์
+  // มีแถวของตัวเองอยู่แล้ว การใส่ซ้ำคือสองทางไปที่เดียวกันที่ห่างกัน 40px (เหตุผลเดียวกับที่ไม่ใส่
+  // "สลับธีม") · ตอนย่อรางกว้าง 64px ไม่มีที่ให้แถวไหนเลย เมนูจึงต้องรับทั้งสองไว้แทน
+  const changeLanguage = (nextLanguage: Lang) => {
+    if (nextLanguage === lang) return;
+    setLangCookie(nextLanguage);
+    setLang?.(nextLanguage);
+    // Refresh server copy in place, retaining client forms and pending commands.
+    router.refresh();
+  };
+  const accountMenuItems = (compact: boolean): MenuProps['items'] => [
+    ...(compact
+      ? [{
+          key: 'assistant',
+          icon: <RobotOutlined />,
+          label: <Link href="/admin/assistant">{t('admin_nav.assistant')}</Link>,
+        }]
+      : []),
+    { key: 'manual', icon: <BookOutlined />, label: <Link href="/admin/manual">{t('admin.manual')}</Link> },
+    ...(compact
+      ? [{
+          key: 'profile',
+          icon: <UserOutlined />,
+          label: <Link href="/admin/profile">{t('admin.profile')}</Link>,
+        }]
+      : []),
+    {
+      key: 'language',
+      icon: <GlobalOutlined />,
+      label: t('settingsPage.language'),
+      children: (['th', 'en'] as const).map(language => ({
+        key: `language-${language}`,
+        disabled: language === lang,
+        label: <span data-admin-language={language}>{language === 'th' ? t('settingsPage.language_th') : t('settingsPage.language_en')}</span>,
+        onClick: () => changeLanguage(language),
+      })),
+    },
+    { type: 'divider' },
+    { key: 'logout', icon: <LogoutOutlined />, danger: true, label: t('admin.logout'), onClick: onLogout },
+  ];
+
   const sidebarBody = (mini: boolean, inDrawer = false) => (
       /* wrapper flex ของตัวเอง — .ant-layout-sider-children ที่ antd แทรกให้ไม่ใช่ flex container
           ถ้าไม่มี div นี้ flex:1 ของเมนูด้านล่างจะไม่มีผล โปรไฟล์/logout จะไม่ติดล่างสุด */
@@ -513,7 +686,7 @@ export default function AdminSidebar() {
         {!mini && (
           <Link href="/admin" style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--app-text)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden' }}>
             <ShopOutlined />
-            <span>BMS</span>
+            <span>BMS POS+</span>
           </Link>
         )}
         {!inDrawer && (
@@ -532,6 +705,75 @@ export default function AdminSidebar() {
         )}
       </div>
 
+      {/* ค้นหาเมนู — ทางเข้าเดียวกับ ⌘K/Ctrl+K แต่ต้องมีปุ่มให้กดเห็น ๆ ด้วย เพราะ rail ย่อ 64px
+          และ Drawer มือถือไม่มีคีย์บอร์ดจริงให้กด ⌘K เลย ปุ่มนี้จึงเป็นทางเข้าเดียวของทั้งสองกรณี */}
+      <div style={{ padding: mini ? '0 10px 8px' : '0 16px 10px', flexShrink: 0 }}>
+        <button
+          type="button"
+          className="bms-sider-quiet"
+          onClick={() => setPaletteOpen(true)}
+          aria-label={t('admin_nav.search_placeholder')}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+            justifyContent: mini ? 'center' : 'flex-start',
+            padding: mini ? '8px 0' : '8px 10px', cursor: 'pointer', borderRadius: 8,
+            // กรอบ+พื้นหลังคงไว้ทั้งสองโหมด — ช่องค้นหาเป็นคนละชนิดกับรายการเมนู มันคือกล่องรับ
+            // คำพิมพ์ ไม่ใช่ปลายทาง จึงควรอ่านออกว่าเป็นตัวรับข้อความแม้ตอนเหลือแค่ไอคอน
+            background: 'var(--app-surface-2)',
+            border: '1px solid var(--app-border)',
+            color: 'var(--text-secondary)', fontSize: 13,
+          }}
+        >
+          <SearchOutlined />
+          {!mini && <span style={{ flex: 1, textAlign: 'left' }}>{t('admin_nav.search_placeholder')}</span>}
+          {!mini && !inDrawer && (
+            <span style={{ display: 'flex', gap: 3, flexShrink: 0 }}>
+              <kbd style={{ fontSize: 10.5, border: '1px solid var(--app-border)', borderRadius: 4, padding: '1px 5px' }}>⌘</kbd>
+              <kbd style={{ fontSize: 10.5, border: '1px solid var(--app-border)', borderRadius: 4, padding: '1px 5px' }}>K</kbd>
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* สลับพื้นที่ทำงาน — เฉพาะคนที่มีเครื่องมือระดับแพลตฟอร์มจริง (คนอื่นไม่เห็นแถบนี้เลย)
+          ⚠️ นี่คือการสลับ "ชุดเมนู" ไม่ใช่การสลับร้าน — drill-down/แถบเตือนร้านที่กำลังดูแล
+          ทำงานเหมือนเดิมทั้งสองพื้นที่ และไม่มีสิทธิ์ใดถูกเพิ่มจากการกดปุ่มนี้ */}
+      {platformAvailable && !menuGateLoading && (
+        <div className="bms-workspace-switch" style={{ padding: mini ? '0 6px 8px' : '0 12px 10px', flexShrink: 0 }}>
+          {/* ป้ายสั้น ("ร้าน"/"แพลตฟอร์ม") เพราะแถบกว้าง 264px ตัดคำยาวทิ้ง — ของเดิม
+              "ดูแลแพลตฟอร์ม" เหลือ "ดูแลแพ…" ซึ่งเป็นปุ่มที่อ่านไม่จบ · ความหมายเต็มอยู่ที่
+              tooltip/aria-label ทั้งสองโหมด ไม่ใช่เฉพาะตอนแถบย่อ */}
+          <Segmented
+            block
+            size="small"
+            value={effectiveWorkspace}
+            onChange={(value) => chooseWorkspace(value as AdminWorkspace)}
+            aria-label={t('admin_nav.workspace_switch_label')}
+            options={mini
+              ? [
+                  { value: 'SHOP', icon: <Tooltip title={t('admin_nav.workspace_shop_full')} placement="right"><ShopOutlined /></Tooltip> },
+                  { value: 'PLATFORM', icon: <Tooltip title={t('admin_nav.workspace_platform_full')} placement="right"><CloudOutlined /></Tooltip> },
+                ]
+              : [
+                  // ไม่ใส่ icon ในโหมดเต็มโดยตั้งใจ — Segmented block แบ่งครึ่งความกว้างเท่ากัน
+                  // พอมีไอคอน + padding ป้าย "แพลตฟอร์ม" ยังถูกตัดเป็น "แพลตฟ…" อยู่ดี
+                  // (เห็นจากหน้าจอจริงหลัง deploy) · ตัวอักษรอ่านจบสำคัญกว่าไอคอนประดับ
+                  // ส่วนโหมดย่อยังเป็นไอคอนล้วนเหมือนเดิมเพราะไม่มีที่ให้ตัวหนังสือ
+                  {
+                    value: 'SHOP',
+                    label: <Tooltip title={t('admin_nav.workspace_shop_full')} placement="bottom">
+                      <span>{t('admin_nav.workspace_shop')}</span></Tooltip>,
+                  },
+                  {
+                    value: 'PLATFORM',
+                    label: <Tooltip title={t('admin_nav.workspace_platform_full')} placement="bottom">
+                      <span>{t('admin_nav.workspace_platform')}</span></Tooltip>,
+                  },
+                ]}
+          />
+        </div>
+      )}
+
       {/* เมนู — เลื่อนได้เฉพาะส่วนนี้ (overflowX ต้อง visible ไม่งั้น badge ที่ล้นขอบไอคอนโดนตัด) */}
       <div style={{ flex: 1, overflowY: 'auto', overflowX: 'visible' }}>
         {menuGateLoading ? (
@@ -546,93 +788,153 @@ export default function AdminSidebar() {
             mode="inline"
             items={items}
             selectedKeys={selectedKeys}
-            defaultOpenKeys={openGroupKey ? [openGroupKey] : []}
+            openKeys={openKeys}
+            onOpenChange={(keys) => setOpenKeys(keys as string[])}
             style={{ background: 'transparent', borderRight: 'none' }}
           />
         )}
       </div>
 
-      {/* โควตา AI shared key ฟรี — โชว์ตลอดเมื่อใช้ Shared Key และยกระดับสีเมื่อใกล้/เกินโควตา
-          ปักไว้เหนือคู่มือ/โปรไฟล์ เหมือน balance strip ของ Claude Console */}
-      {aiShouldShow && (
-        <div style={{ padding: mini ? '0 10px' : '0 10px 8px', flexShrink: 0 }}>
-          <Tooltip
-            title={aiTooltip}
-            placement="right"
-          >
-            <Link
-              href="/admin/settings"
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8,
-                justifyContent: mini ? 'center' : 'flex-start',
-                padding: mini ? '6px 0' : '6px 8px', borderRadius: 8,
-                background: aiBg,
-                color: aiTone,
-              }}
-            >
-              <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <RobotOutlined />
-                <span style={{
-                  position: 'absolute', top: -2, right: -3, width: 7, height: 7, borderRadius: '50%',
-                  background: aiTone, boxShadow: '0 0 0 1.5px var(--app-surface)',
-                }} />
-              </span>
-              {!mini && (
-                <span style={{ fontSize: 12, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {aiStripText}
+      {/* ท้ายแถบ: ผู้ช่วย AI + โควตาในแถวเดียวกัน แล้วแถวตัวตนที่ถือคู่มือ/โปรไฟล์/ออกจากระบบ ไว้ใน
+          เมนู ⋯ — เดิมเป็น 5 บล็อกใน 3 container สูงรวม 191px (ตอนย่อ 223px คือ *มากกว่า* ตอนขยาย
+          เพราะทุกแถวได้ padding ใหญ่ขึ้นเพื่อแยกไอคอนออกจากกัน) และปุ่มออกจากระบบซึ่งกดน้อยที่สุด
+          ในหน้าเป็นของที่ดังที่สุดบนแถบทั้งแถบ — ดังกว่าเมนูของหน้าที่เปิดอยู่จริง
+          ⚠️ container เดียวโดยตั้งใจ: ทุกแถวในนี้คือเรื่อง "ตัวฉัน / ช่วยฉัน" ชุดเดียวกัน การมีเส้นคั่น
+          และ padding ของตัวเองสามชุดคือที่มาของ 191px นั้น
+          ⚠️ รางโควตาต้องอยู่นอก padding ของแถว (จึงเต็มความกว้าง) แต่ยังอยู่ใน container ใบนี้ */}
+      <div style={{ borderTop: '1px solid var(--app-border)', flexShrink: 0 }}>
+        {/* ตอนย่อไม่มีที่ให้ label ผู้ช่วยจึงยุบเข้าเมนู ⋯ — เหลือไอคอน 16px ที่ต้อง hover ถึงจะรู้ว่า
+            อะไร ไม่คุ้ม 43px ที่เสียไป · ยกเว้นตอนโควตาหมด ซึ่งเป็นสถานะเดียวที่ *มีอะไรให้ทำ*
+            จึงยอมให้ดังและกินที่เพิ่มเฉพาะตอนนั้น */}
+        {(!mini || aiOverLimit) && (
+          <div style={{ padding: mini ? '10px 10px 0' : '8px 10px 0' }}>
+            <Tooltip title={aiUsage ? aiTooltip : mini ? t('admin_nav.assistant') : ''} placement="right">
+              <Link
+                className="bms-sider-quiet"
+                aria-label={aiUsage ? aiTooltip : t('admin_nav.assistant')}
+                href={localAiUnconfigured ? '/admin/settings?focus=ai' : aiOverLimit ? '/admin/settings' : '/admin/assistant'}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 8, height: 32,
+                  justifyContent: mini ? 'center' : 'flex-start',
+                  padding: mini ? 0 : '0 8px', borderRadius: 8,
+                  background: aiOverLimit ? aiBg : undefined,
+                  color: aiOverLimit || aiNearLimit ? aiTone : 'var(--app-text)',
+                }}
+              >
+                {/* Finite shared credits get a ring, including shops that also have BYOK. */}
+                <span style={{ position: 'relative', width: 24, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {aiShouldShow && (
+                    <svg viewBox="0 0 36 36" style={{ position: 'absolute', inset: 0, transform: 'rotate(-90deg)' }}>
+                      <circle cx="18" cy="18" r={RING_R} fill="none" stroke="var(--app-border)" strokeWidth="3" />
+                      {/* aiTone ครอบทั้งสามสถานะอยู่แล้ว (ปกติ/ใกล้หมด/หมด) — ไม่ต้องมีสีสำรองซ้ำ */}
+                      <circle
+                        cx="18" cy="18" r={RING_R} fill="none" stroke={aiTone}
+                        strokeWidth="3" strokeLinecap="round" strokeDasharray={`${aiQuotaPct} 100`}
+                      />
+                    </svg>
+                  )}
+                  <RobotOutlined style={{ position: 'relative', fontSize: 12 }} />
+                  {aiOverLimit && (
+                    <span style={{
+                      position: 'absolute', top: -1, right: -1, width: 7, height: 7, borderRadius: '50%',
+                      background: aiTone, boxShadow: '0 0 0 1.5px var(--app-surface)',
+                    }} />
+                  )}
                 </span>
-              )}
-            </Link>
-          </Tooltip>
-        </div>
-      )}
-
-      {/* คู่มือ + โปรไฟล์ + Logout (ปักล่างสุด) — คู่มือใช้ไม่บ่อย เลยลดความสำคัญมาไว้แถบนี้แทน top-level */}
-      <div style={{ borderTop: '1px solid var(--app-border)', padding: '10px 10px 0', flexShrink: 0 }}>
-        <Tooltip title={mini ? t('admin.manual') : ''} placement="right">
-          <Link
-            href="/admin/manual"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8,
-              justifyContent: mini ? 'center' : 'flex-start',
-              padding: '4px 8px', marginBottom: 6, borderRadius: 8,
-              color: 'var(--app-text-secondary, #888)', fontSize: 13,
-            }}
-          >
-            <BookOutlined />
-            {!mini && <span>{t('admin.manual')}</span>}
-          </Link>
-        </Tooltip>
-      </div>
-      {admin && (
-        <div style={{ padding: '0 10px 10px', flexShrink: 0 }}>
-          <Link
-            href="/admin/profile"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8,
-              justifyContent: mini ? 'center' : 'flex-start',
-              padding: '4px', marginBottom: 8, borderRadius: 8, color: 'var(--app-text)',
-            }}
-          >
-            <Avatar size={26} src={admin.avatar || undefined} icon={<UserOutlined />} />
-            {!mini && (
-              <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
-                <span style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {admin.name || admin.username || admin.email}
-                </span>
-                <span style={{ fontSize: 11, color: 'var(--app-text-secondary, #888)' }}>{admin.role}</span>
-              </span>
+                {!mini && (
+                  <>
+                    <span style={{
+                      flex: 1, minWidth: 0, fontSize: 13, fontWeight: aiOverLimit ? 600 : 400,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>
+                      {localAi ? localAiLabel : aiOverLimit ? aiStripText : t('admin_nav.assistant')}
+                    </span>
+                    {!localAi && (aiShouldShow || aiUsage?.unlimited) && !aiOverLimit && (
+                      <span style={{
+                        flexShrink: 0, fontSize: 11, fontVariantNumeric: 'tabular-nums',
+                        color: aiNearLimit ? aiTone : 'var(--text-secondary)',
+                        fontWeight: aiNearLimit ? 600 : 400,
+                      }}>
+                        {aiUsage?.unlimited ? t('admin.ai_unlimited')
+                          : t('admin.ai_quota_remaining', { remaining: aiUsage?.remaining ?? 0, limit: aiCapacity })}
+                      </span>
+                    )}
+                  </>
+                )}
+              </Link>
+            </Tooltip>
+          </div>
+        )}
+        {/* ⚠️ ไม่มีรางเต็มความกว้างที่นี่แล้ว — สัดส่วนย้ายเข้าวงแหวนรอบไอคอนของแถวข้างบนหมดแล้ว
+            รางเต็มความกว้างเหลือไว้แค่กรณีเดียว (ท้ายไฟล์): ตอนย่อและไม่ได้โควตาหมด ซึ่งไม่มีทั้ง
+            แถวและวงแหวนให้เห็นเลย */}
+        {(!mini || aiOverLimit) && <div style={{ height: 6 }} />}
+        {admin && (
+          <div style={{ padding: mini ? (aiOverLimit ? '0 10px 10px' : '10px') : '0 10px 8px' }}>
+            {mini ? (
+              /* ⚠️ ตอนย่อ avatar ต้องเป็นตัวเปิดเมนู ไม่ใช่ลิงก์ไปโปรไฟล์ — รางกว้าง 64px มีที่ให้
+                 เป้าเดียว ถ้าเป้านั้นพาไปโปรไฟล์ ทางออกจากระบบจะหายไปทั้งโหมด */
+              <Dropdown menu={{ items: accountMenuItems(true) }} trigger={['click']} placement="topLeft">
+                <button
+                  type="button"
+                  className="bms-sider-quiet"
+                  aria-label={t('admin.account_menu')}
+                  aria-haspopup="menu"
+                  style={{
+                    width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    height: 36, padding: 0, borderRadius: 8,
+                    background: 'transparent', border: 0, cursor: 'pointer',
+                    color: 'var(--app-text)', font: 'inherit',
+                  }}
+                >
+                  <Avatar data-admin-sidebar-avatar size={26} src={admin.avatar || undefined} icon={<UserOutlined />} />
+                </button>
+              </Dropdown>
+            ) : (
+              /* สองเป้าแยกกัน: แถวที่เขียนชื่อตัวเองพาไปโปรไฟล์ตัวเอง ส่วน ⋮ เปิดเมนูที่เหลือ —
+                 ให้ทั้งแถวเปิดเมนูจะทำให้โปรไฟล์ ซึ่งเป็นสิ่งที่แถวนี้แสดงอยู่ ต้องกดสองที
+                 · ทั้งคู่โฟกัสได้ด้วยคีย์บอร์ด (ลิงก์ + ปุ่ม) และมีชื่อของตัวเองคนละชื่อ */
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                <Link
+                  className="bms-sider-quiet"
+                  href="/admin/profile"
+                  style={{
+                    flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8,
+                    height: 34, padding: 4, borderRadius: 8, color: 'var(--app-text)',
+                  }}
+                >
+                  <Avatar data-admin-sidebar-avatar size={26} src={admin.avatar || undefined} icon={<UserOutlined />} />
+                  <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {admin.name || admin.username || admin.email}
+                    </span>
+                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{admin.role}</span>
+                  </span>
+                </Link>
+                <Dropdown menu={{ items: accountMenuItems(false) }} trigger={['click']} placement="topRight">
+                  <button
+                    type="button"
+                    className="bms-sider-quiet"
+                    aria-label={t('admin.account_menu')}
+                    aria-haspopup="menu"
+                    style={{
+                      /* 40 ไม่ใช่ 32: ชื่อยาวสุดที่พบจริงกินแค่ ~93px จากกล่อง 122px การกว้างขึ้น
+                         8px จึงไม่ทำให้ชื่อไหนถูกตัดเพิ่ม แต่เป็นเป้าแตะที่ถือปุ่มออกจากระบบอยู่ */
+                      flexShrink: 0, width: 40, height: 34, display: 'flex',
+                      alignItems: 'center', justifyContent: 'center', borderRadius: 8,
+                      background: 'transparent', border: 0, cursor: 'pointer',
+                      color: 'var(--text-secondary)', font: 'inherit',
+                    }}
+                  >
+                    <MoreOutlined />
+                  </button>
+                </Dropdown>
+              </div>
             )}
-          </Link>
-          <Button
-            danger type="primary" icon={<LogoutOutlined />} onClick={onLogout}
-            block={!mini}
-            style={mini ? { width: 32, height: 32, padding: 0, minWidth: 0 } : {}}
-          >
-            {!mini && 'Logout'}
-          </Button>
-        </div>
-      )}
+          </div>
+        )}
+        {mini && !aiOverLimit ? quotaMeter : null}
+      </div>
       </div>
   );
 
@@ -662,18 +964,18 @@ export default function AdminSidebar() {
             style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--app-text)', fontWeight: 600 }}
           >
             <ShopOutlined />
-            <span>BMS</span>
+            <span>BMS POS+</span>
           </Link>
           {canViewInbox && alerts > 0 && (
             <Link href="/admin/inbox" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
               <Badge count={alerts > 99 ? '99+' : alerts} size="small" offset={[-2, 2]}>
-                <MessageOutlined style={{ fontSize: 18, color: 'var(--app-text-secondary, #888)' }} />
+                <MessageOutlined style={{ fontSize: 18, color: 'var(--text-secondary)' }} />
               </Badge>
             </Link>
           )}
           {admin && (
             <Link href="/admin/profile" style={{ marginLeft: canViewInbox && alerts > 0 ? 0 : 'auto', display: 'flex' }}>
-              <Avatar size={28} src={admin.avatar || undefined} icon={<UserOutlined />} />
+              <Avatar data-admin-sidebar-avatar size={28} src={admin.avatar || undefined} icon={<UserOutlined />} />
             </Link>
           )}
         </div>
@@ -687,27 +989,49 @@ export default function AdminSidebar() {
         >
           {sidebarBody(false, true)}
         </Drawer>
+        <AdminCommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          items={searchableItems}
+          labelFor={labelForNavItem}
+          sectionLabelFor={sectionLabelForNavItem}
+          iconFor={iconForNavItem}
+          searchContext={{ locale: lang, permissions: perms, role: admin?.role, isPlatformAdmin }}
+          t={t}
+        />
       </>
     );
   }
 
   return (
-    <Sider
-      collapsed={collapsed}
-      collapsedWidth={64}
-      width={220}
-      breakpoint="lg"
-      onCollapse={onCollapse}
-      style={{
-        background: 'var(--app-surface)',
-        borderRight: '1px solid var(--app-border)',
-        height: '100vh',
-        position: 'sticky',
-        top: 0,
-        overflow: 'hidden',
-      }}
-    >
-      {sidebarBody(collapsed)}
-    </Sider>
+    <>
+      <Sider
+        collapsed={collapsed}
+        collapsedWidth={64}
+        width={220}
+        breakpoint="lg"
+        onCollapse={onCollapse}
+        style={{
+          background: 'var(--app-surface)',
+          borderRight: '1px solid var(--app-border)',
+          height: '100vh',
+          position: 'sticky',
+          top: 0,
+          overflow: 'hidden',
+        }}
+      >
+        {sidebarBody(collapsed)}
+      </Sider>
+      <AdminCommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        items={searchableItems}
+        labelFor={labelForNavItem}
+        sectionLabelFor={sectionLabelForNavItem}
+        iconFor={iconForNavItem}
+        searchContext={{ locale: lang, permissions: perms, role: admin?.role, isPlatformAdmin }}
+        t={t}
+      />
+    </>
   );
 }

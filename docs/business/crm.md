@@ -47,6 +47,15 @@ order can move from `PACKING` to `SHIPPED`; `shipOrder()` and `createShipment()`
 Lazada/Shopee are exempt because the shipping address stays in Seller Center. Customers are **never
 hard deleted** — only soft-deleted (`deleted_at`).
 
+Customer profile, tags, address, default-address and soft-delete writes use a tenant transaction with
+the authenticated staff editor and an audit row before commit. Choosing a new default clears the old
+one in that same transaction; two choices for one customer serialize on the customer row. A failed
+audit or second update rolls back the entire change. Soft delete rechecks usable member points in
+its serializable transaction. An API update that omits phone, note or tags preserves the saved value;
+explicit null clears it. Address updates likewise preserve omitted Thai-address codes and clear
+the saved codes/text/postcode when the editor explicitly clears the structured fields. The staff
+AI customer tool uses the same service and never supplies a model-selected tenant or editor.
+
 The customer chat checkout reads delivery completeness through `getCustomerCheckoutStatus()`, scoped
 to the channel identity. Its AI tool returns only booleans/counts, an optional address label, and
 ordered missing-field names; raw CRM PII is not sent merely to decide whether a form is needed.
@@ -54,11 +63,17 @@ Complete saved details are reused automatically. Incomplete details are collecte
 time and saved by `saveCustomerCheckoutDetails()` only when the customer explicitly supplied them.
 An identical shipping address is selected as default rather than inserted again.
 
+Since `10.77`, new non-marketplace delivery addresses resolve through the platform Thai-address
+hierarchy and save both stable codes and Thai display snapshots. Checkout forms use cascading
+province/district/subdistrict selection. The customer AI tool resolves customer-typed address text
+against the same master rows; a subdistrict name matching more than one province is a clarification,
+never a guess. Legacy address rows without codes remain valid for ordering, shipping and display.
+
 Customer-safe own-order status, payment submission, and reorder resolve the channel identity to its
 canonical `customer_id` first. After staff merges duplicate LINE/Facebook/etc. records, those reads
 therefore see the combined cross-channel order history. Legacy orders with no `customer_id` remain
 readable only through their exact server-established `(channel, customer_ref)` key. A customer
-reorder creates the new order on the channel currently talking to BMS, even when its source order
+reorder creates the new order on the channel currently talking to BMS POS+, even when its source order
 came from another merged identity.
 
 Payment auto-selection is deliberately narrower: it uses only the latest `PENDING` order whose
@@ -67,24 +82,130 @@ selects a merged order from another channel, and Lazada/Shopee remain Seller Cen
 Repeated customer notices reuse an existing active payment instead of inserting another `PENDING`
 payment row.
 
+### Customer-visible memory and “do not ask twice” behavior
+
+Memory is scoped to the canonical customer that the server resolved; the model never chooses a
+customer id. For ordinary commerce, a complete saved delivery profile is reused without asking the
+customer to fill the form again. If it is incomplete, the assistant asks only the next missing field
+and saves only what the customer explicitly supplied. A reorder may use verified order history, but
+the server still composes a fresh itemized basket confirmation before creating the new order.
+
+Pharmacy patient memory is narrower because it is health data. For the same canonical customer and
+`SELF` relationship, intake may reuse only consented, customer-confirmed age (up to 365 days),
+biological sex, allergies, and chronic diseases. Current symptoms, current medications, pregnancy,
+breastfeeding, and every dependent-patient case are collected again. Reuse is disclosed without
+echoing health values early; the final intake summary shows every reused and newly collected value
+for customer confirmation before the case enters the pharmacist queue. Purchase history alone is
+not consent. Full rules and a sample conversation are in
+[the pharmacy README](../../apps/web/lib/bms/pharmacy/README.md#customer-facing-intake-and-final-confirmation-example).
+
 Manual merge preserves customer-level profile fields as well as linked rows: tags are unioned;
 missing phone/email/note/language/timezone values are filled from the merged record; and follow-up
 opt-out is combined conservatively with boolean OR so merging can never silently re-enable messages
-for a customer who opted out on either identity.
+for a customer who opted out on either identity. It also moves orders, channel identities,
+addresses, conversations, pharmacy/restock/coupon/loyalty history, POS deposits, identified
+no-receipt returns, and store-credit ownership to the kept customer. Non-conflicting retention cases
+move too; a same-period collision stays attached to the soft-deleted source row so treatment/holdout
+evidence is not destroyed or combined unsafely.
+
+Action Center detects possible duplicates by a sufficiently long normalized phone and shows counts
+only, never the phone itself. This is review evidence, not proof: LINE and Instagram records are
+merged only after staff verifies they are the same person. It also flags identified non-marketplace
+customers with an active order but no phone or shipping address; checkout/shipping continue to block
+at the normal completeness boundary rather than letting AI invent the missing PII.
+
+### Reviewed staff merges and web-chat ownership (2026-10)
+
+Customers, the assistant page and the global assistant drawer share one review dialog.
+`bmsCustomerMergePreview` requires `customer.edit` and shows both customers, channel names,
+masked phones, member numbers, and server-calculated counts/balances for orders, addresses,
+conversations, pharmacy cases (no clinical text), ledger points, coupons, store credit, open
+deposits, game passes/renewals and reservation requests. Recorded balances are not promises
+of redeemable availability. Existing merge conflict/business rules remain in force.
+
+`bmsMergeCustomers` retains its name and IDs but requires a `review` at execution time:
+a ten-minute signed preview bound to tenant, actor, direction and snapshot; a reason
+(`DUPLICATE_CHANNELS` / `DUPLICATE_ENTRY`); a verification method (`BOTH_CHANNELS`, `IN_PERSON`,
+`SUPPORT_CASE`); a 3–120 character internal evidence reference; and explicit confirmation.
+Old callers without review receive an actionable refusal. This is a staff attestation,
+**not** automatic OTP verification or proof that an external case exists. Staff keep actual
+evidence in the referenced record; never enter PII, credentials or health data in the reference.
+AI only proposes IDs; staff enter evidence themselves.
+
+The service re-reads the snapshot inside a serializable tenant transaction, locks customer rows
+in ID order, checks the preview, and writes `customer.merge` before commit. Audit failure rolls
+back the merge. Audit holds IDs, method, reason, evidence reference, impact totals and snapshot
+digest, never raw contacts/clinical details or tokens. The private snapshot includes exact identity
+bindings, so replacing/adding an account on the same channel also invalidates the preview; those
+bindings never leave the service in the preview or audit. Revisions receive the authenticated editor.
+Refresh and re-confirm after expired/changed previews or serialization conflicts. No automatic unmerge.
+
+Web chat retains `{message, sessionId?, messageId?}` and `{reply, sessionId}`. The returned
+`sessionId` is now an opaque signed bearer token valid for 30 days and bound to the URL's tenant.
+Clients must store the **returned** value for subsequent requests. Only its verified internal
+`web-UUID` reaches CRM/pipeline/Inbox. Responses add `sessionReset` and `Cache-Control: no-store`.
+Message deduplication is scoped to the visitor as well as tenant/channel. Before a client has a
+signed token, a separate bootstrap claim uses the legacy id (if any) and message id strictly for
+deduplication, never identity ownership. Use a unique message id (or `Idempotency-Key`, allowed by
+CORS) for every new message and keep it on retries. Bootstrap retries return `duplicate: true`
+without the original reply/token/history; a lost initial token cannot be recovered using public ids.
+Requests without a message id have no duplicate protection, as before.
+
+Unsigned legacy IDs start a fresh visitor with `sessionReset: true`; historical CRM data is
+retained but cannot be claimed with that unsigned ID. This one-time history discontinuity is
+necessary because the old API recorded no ownership proof. Invalid/expired signed tokens return
+401 `INVALID_CHAT_SESSION` before AI or Inbox work. The client should explicitly start a new
+conversation without `sessionId`; never reattach old history by name/phone. This is anonymous
+session continuity, not authenticated membership. Tokens must not be shared, put in URLs or logged.
+There is no individual token revocation yet.
+
+Both purposes reuse existing secret precedence: `BMS_CHECKOUT_SECRET`, `NEXTAUTH_SECRET`,
+`AUTH_SECRET`, `JWT_SECRET`; production without a secret fails closed. Purposes are signed to
+prevent token substitution. Rotation invalidates existing chat/review tokens. No database
+migration or new required configuration is introduced.
 
 ## Omnichannel Inbox
 
 Every conversation belongs to exactly one customer and is **never deleted**. Internal notes are
 never visible to the customer.
 
-**Implemented** (`bms_conversations` / `bms_messages` / `bms_conversation_notes`): every message
-from every channel — plus the AI's replies — is logged automatically via `logConversation()`.
+**Implemented** (`bms_conversations` / `bms_messages` / `bms_conversation_notes`): accepted
+text turns and supported media events are logged by the channel adapter when Inbox persistence succeeds.
 One conversation = `(tenant, channel, customer_ref)`. Staff can assign conversations, set status
 (`OPEN`/`PENDING`/`CLOSED`), tag, add internal notes (`inbox.manage` only), reply directly
 (`sendStaffMessage`, with image/file attachments), and view a merged timeline of
 messages + notes + orders. Since this session, a dedicated "ลูกค้า" tab also surfaces purchase
 history, lifetime spend, tags, and notes the moment a conversation is opened — see
 [../ui/customer360.md](../ui/customer360.md).
+Sales reads enforce owner/helper scope in each service SQL statement, including nested GraphQL
+messages, notes, helpers, events and each timeline source; an adapter check alone is not sufficient
+when another staff member can reassign the conversation. New-conversation auto-assignment locks an
+unassigned row and commits the owner and `inbox.assign` audit together; a human assignment wins if
+it committed first. Pipeline conversation creation also uses a tenant transaction; an assignment
+failure after creation does not make the created conversation disappear from the caller's result.
+The self-availability switch requires `inbox.view` and the signed-in user's own ID. Migration
+`10.118` provides a narrow `bms_app` function that checks the acting tenant and editor inside the
+transaction before updating the legacy `users` table; it does not grant direct table UPDATE.
+
+The list and selected detail use separate reads. Detail includes bounded message, note and system
+event fields; `bms_audit_log.target` is text, so the event query compares it to the conversation
+UUID converted to text. A selected chat shows loading, error/Retry, or not-found/access-denied
+states instead of the unselected prompt. Its link keeps `?c=<id>` across refreshes. The page
+marks unread as read only after a current message has loaded, and passes that message ID to
+`bmsMarkConversationRead`. The server leaves unread intact if a newer inbound message committed
+before the mark-read transaction. The optional ID keeps older callers compatible.
+
+**Incoming-message alerts (2026-09):** `GlobalInboxNotifier` is mounted for every admin session with
+`inbox.view`, not only on the Inbox route. A committed unread customer message outside the chat the
+operator is currently viewing produces a local two-beep sound, an in-app toast and (when permitted)
+a browser notification, all deep-linking to that conversation. The realtime payload names its
+message source so staff replies and automated outbound follow-ups never alert the sender; repeated
+delivery of the same message is deduplicated by its stable message id, including across several
+open tabs on the same device. Diagnostic messages update the Inbox without ringing every coworker's
+device. Browser autoplay restrictions are surfaced through the single global sound-recovery banner
+shared with order alerts rather than failing silently. The in-app toast can show the conversation
+context; the browser/OS notification uses a generic title without customer or message details so
+the lock screen does not reveal them.
 
 **@mention in internal notes (2026-07):** typing `@name` while writing a note opens a picker over
 `bmsAssignableStaff` (Sales/Manager/Administrator only, same list used for assign/helper); selecting
@@ -95,29 +216,59 @@ free text, so a duplicate/misspelled name can't misfire. Each valid mention is b
 a future "my mentions" view) and pushed through the existing generic `notifications` table/
 `notificationCreated` subscription — no new realtime channel. `GlobalMentionNotifier` (mounted
 alongside `GlobalInboxNotifier`) turns that into a browser notification deep-linking to
-`/admin/inbox?c=<id>`. Gated by the existing `inbox.manage` permission (creating a mention) and
+`/admin/inbox?c=<id>` without putting note text on the lock screen. Gated by the existing
+`inbox.manage` permission (creating a mention) and
 `inbox.view` (reading your own); no new permission was added. A sidebar badge next to a dedicated
 "เมนชันของฉัน" page (`/admin/inbox/mentions`, `bmsMyMentionsUnreadCount`/`bmsMyMentions`) lists a
 user's own mentions, filterable by unread, with mark-read/mark-all-read actions
 (`bmsMarkMentionRead`/`bmsMarkAllMentionsRead`) that use the `read_at` column reserved when the
-mentions table was first created.
+mentions table was first created. These updates and the AI handoff counter use tenant transactions;
+mention list joins bind note, conversation and customer rows to the same tenant.
 
 The desktop right-hand Customer 360 panel also provides permission-gated Quick Actions: staff can
 create a `PENDING` order for the active identity through the shared order service and can preview/
 print an ephemeral invoice from an existing order. These actions do not move CRM or order business
 rules into the frontend.
 
-**Outbound message status (Phase 1):** capability-gated per channel. LINE/Facebook/Instagram can
-actually push and actually fail (`SENT`/`FAILED` + a "ส่งใหม่" retry button); Web/TikTok/Shopee/Lazada
-don't push at all yet, so they're just marked `SENT` once persisted (no fake failure state). Read
+**Outbound message status (Phase 1):** capability-gated per channel. LINE/Facebook/Instagram AI replies
+start `PENDING` when saved, then become `SENT` or `FAILED` after the channel call. `FAILED` shows a
+"ส่งใหม่" retry button; the server permits retry only while the message is still failed. Web/TikTok/
+Shopee/Lazada don't push at all yet, so they're marked `SENT` once persisted (no fake failure state). Read
 receipts are not implemented on channels that can't genuinely report them (LINE, TikTok).
+
+The Inbox composer reads `supportsOutboundPush` from the backend. For web/TikTok/Shopee/Lazada it
+labels the action as **Save in Inbox** and warns that the text will only be visible to staff. A
+failed LINE/Meta push keeps the saved message, shows a failure, and permits a server-checked retry
+only for an explicit `FAILED` status. An uncertain or partly accepted provider request is held for
+manual review. If the provider accepted a staff reply but its status write failed, the mutation
+reports the acceptance with `needsReview`; the stored row stays `PENDING` and the UI asks staff to
+check the channel before replying again. Shopee and Lazada webhook payload/signature mappings
+remain unverified scaffolds;
+their Inbox presence is not evidence of a production chat integration. TikTok has no outbound send
+API in BMS POS+ yet. Inbound text on TikTok/Shopee/Lazada is saved for staff without running AI or
+committing an unseen business action. Web chat returns an AI reply in the widget's HTTP response; staff Inbox drafts are
+not pushed back to the widget.
+
+Meta messages that contain an attachment and a text caption are saved together as an inbound Inbox
+message for staff. The AI text pipeline does not inspect attachments, so it does not answer those
+messages as if it had seen the media.
+If LINE media cannot be downloaded, Inbox records a clear unavailable-file note so staff can ask
+the customer to send it again; the attachment is never shown as if it were stored.
 
 **Diagnostics:** `/admin/inbox/realtime-diagnostics` is not a customer channel. `Emit` proves only
 that realtime invalidation reaches the browser; it does not create a conversation. `Create Msg`
 creates a tenant-scoped diagnostic conversation/message with `customer_ref =
 diagnostic:{channel}:{adminId}` and `sender = diagnostic` so staff can verify that the Inbox list
 updates immediately. It does not call the AI pipeline and does not send anything to external
-platforms.
+platforms. Conversation/message/audit commit together, so a failed diagnostic write leaves no
+partial test message. Non-AI inbound media likewise commits its conversation unread update with
+its message; failure rolls both back. Post-commit auto-assignment failure does not misreport a
+persisted message as lost.
+If a LINE/TikTok/Shopee/Lazada non-text event cannot be saved, its pre-effect idempotency claim is
+released and the webhook fails so a provider retry can try again. A missing LINE user identity is
+reported and never enters the AI or Inbox path. Meta's durable worker marks an unsaved media turn
+or an unsaved AI turn for manual review instead of recording a false success; a text turn may already
+have performed an action or sent a reply, so it is never replayed automatically.
 
 Permissions: `inbox.view` / `inbox.reply` / `inbox.manage` · `customer.view` / `customer.edit`.
 
@@ -132,7 +283,16 @@ Sale/Recover Abandoned Cart) and is stored in `bms_messages` like a normal AI re
 already replied, conversation closed, retry limit reached, customer opted out, rule disabled — are
 **always enforced by the scheduler**, not something a rule can turn off. Managed at
 `/admin/followup-rules` (`followup.manage`) and observed at `/admin/followup-queue`
-(`followup.view`, seeded to Sales as read-only). As of 2026-08-11, the queue page also includes a
+(`followup.view`, seeded to Sales as read-only). A completed job is not silently scheduled again for
+the same inbound customer message; a later inbound message can start a new round. An outbound row
+is committed before provider I/O; a confirmed
+delivery failure leaves failed work for staff, while an uncertain or partial result stops subsequent
+automatic rounds until staff checks the actual channel. An accepted provider send whose final DB
+status cannot be written also stops later rounds for manual review. Each job outcome, history row and audit row
+commit in one tenant transaction.
+New jobs are scheduled only for LINE/Facebook/Instagram, the channels with an outbound API.
+Older jobs on Web/TikTok/Shopee/Lazada stop as `channel_no_outbound` before generating AI text.
+As of 2026-08-11, the queue page also includes a
 **heuristic opportunity score** (`HOT/WARM/COOL`) per job plus a lightweight analytics summary for
 the last 30 days: sent/skipped/failed counts, reply rate after follow-up, order-after-follow-up
 rate, top goals/intents, and a 7-day trend. These v2 metrics are intentionally heuristic and
@@ -172,3 +332,10 @@ treatment and holdout conversion rates; `treatment rate - holdout rate` is repor
 lift. Conversion attribution is bounded to 30 days from contact for treatment and case creation for
 holdout; open cases older than that window expire so later organic orders are not misattributed.
 This is an experiment estimate, not proof of causality when cohorts are small.
+
+## Structured Thai address references (`10.76`)
+
+Customer addresses may store nullable province, district and subdistrict codes plus the existing
+postcode and free-text address. New back-office selections are validated against the platform
+master hierarchy and save the Thai province/postcode snapshot. Existing text-only addresses remain
+readable and editable and do not block orders or tax documents.

@@ -6,6 +6,7 @@
 // =============================================================
 
 import { NextResponse } from "next/server";
+import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import type { NextRequest } from "next/server";
 import { authenticatePosDevice, cashierHasPermission, verifyCashierPin } from "@/lib/bms/pos";
 import { findStoreCredit } from "@/lib/bms/storeCredit";
@@ -19,7 +20,8 @@ async function handleGET(req: NextRequest) {
   if (!device) return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
 
   const userId = req.nextUrl.searchParams.get("cashierUserId") ?? "";
-  const pin = req.nextUrl.searchParams.get("pin") ?? "";
+  // PIN in a header, never the query string: URLs land in proxy access logs and history.
+  const pin = req.headers.get("x-pos-cashier-pin") ?? "";
   const code = req.nextUrl.searchParams.get("code") ?? "";
   if (!userId || !pin) return NextResponse.json({ error: "ต้องระบุพนักงานและ PIN" }, { status: 400 });
   if (!code.trim()) return NextResponse.json({ error: "ต้องระบุโค้ดบัตร" }, { status: 400 });
@@ -27,7 +29,7 @@ async function handleGET(req: NextRequest) {
   const auth = await verifyCashierPin(device.tenantId, userId, pin);
   if (!auth.ok) return NextResponse.json({ error: "PIN ไม่ถูกต้อง", reason: auth.reason }, { status: 403 });
   if (!(await cashierHasPermission(device.tenantId, auth.userId, "storecredit.redeem"))) {
-    return NextResponse.json({ error: "พนักงานคนนี้ไม่มีสิทธิ์รับบัตร" }, { status: 403 });
+    return NextResponse.json({ error: await posPermissionDeniedMessage(device.tenantId, "storecredit.redeem") }, { status: 403 });
   }
 
   const credit = await findStoreCredit(device.tenantId, code);

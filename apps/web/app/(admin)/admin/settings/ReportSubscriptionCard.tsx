@@ -1,15 +1,22 @@
-'use client';
+"use client";
+
+import { deliveryStatusLabel } from "@/i18n/deliveryStatus";
+
+import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
 import { Card, Input, Button, Space, Tag, message, Form, Divider, Typography, Select, Switch, InputNumber, List, Alert, Modal } from "antd";
 import { MailOutlined, SaveOutlined, SendOutlined, FileSearchOutlined, CopyOutlined, DownloadOutlined, ExportOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
 import { parseRecipientList, invalidEmails, invalidSlackWebhookUrls, invalidLineUserIds } from "@/lib/bms/reportRecipients";
 import { useI18n } from "@/lib/i18nContext";
+import FeatureAccessNotice from "@/components/billing/FeatureAccessNotice";
+import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 
 const { Text } = Typography;
 
 const Q = gql`
   query {
+    bmsFeatureAccess { feature minimumPlan allowed source }
     bmsReportSubscription {
       frequency sendHour sendWeekday sendDayOfMonth
       emailEnabled recipientEmail
@@ -75,7 +82,9 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 }
 
 export default function ReportSubscriptionCard() {
+  const uiText = useUiText();
   const { t } = useI18n();
+  const { can, loading: permissionsLoading } = useBmsPermissions();
   const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({ value: h, label: t("admin_report_subscription.hour_suffix", { h: String(h).padStart(2, "0") }) }));
   const WEEKDAY_OPTIONS = [
     { value: 1, label: t("admin_report_subscription.weekday_mon") }, { value: 2, label: t("admin_report_subscription.weekday_tue") },
@@ -90,7 +99,7 @@ export default function ReportSubscriptionCard() {
   };
 
   const [form] = Form.useForm();
-  const { data, loading, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
+  const { data, loading, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network", skip: !can("report.view") });
   const [save, { loading: saving }] = useMutation(M_SAVE, {
     onCompleted: () => { message.success(t("admin_report_subscription.save_success")); refetch(); },
     onError: (e) => message.error(e.message || t("admin_report_subscription.save_failed")),
@@ -114,6 +123,7 @@ export default function ReportSubscriptionCard() {
   const [lineEnabled, setLineEnabled] = useState(false);
 
   const sub = data?.bmsReportSubscription;
+  const featureAccess = data?.bmsFeatureAccess?.find((f: any) => f.feature === "REPORT_SCHEDULE");
   const deliveries = data?.bmsReportDeliveries || [];
 
   useEffect(() => {
@@ -133,6 +143,7 @@ export default function ReportSubscriptionCard() {
   }, [sub, form]);
 
   const onFinish = (values: any) => {
+    if (!featureAccess?.allowed || !can("report.email")) return;
     save({
       variables: {
         input: {
@@ -152,14 +163,20 @@ export default function ReportSubscriptionCard() {
     });
   };
 
+  if (!can("report.view")) return <Card loading={permissionsLoading}>
+    <Alert closable type="warning" showIcon message={t("admin_report_subscription.permission_read")} />
+  </Card>;
+
   return (
     <Card title={<Space><MailOutlined /> {t("admin_report_subscription.card_title")}</Space>} loading={loading} style={{ marginTop: 16 }}>
-      <Alert
+      <Alert closable
         type="info" showIcon style={{ marginBottom: 16 }}
         message={t("admin_report_subscription.intro_alert")}
         description={t("admin_report_subscription.intro_alert_desc")}
       />
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+      <FeatureAccessNotice access={featureAccess} />
+      {!can("report.email") && <Alert closable type="info" showIcon message={t("admin_report_subscription.permission_send")} />}
+      <Form form={form} layout="vertical" onFinish={onFinish} disabled={!featureAccess?.allowed || !can("report.email")}>
         <SectionTitle>{t("admin_report_subscription.section_frequency")}</SectionTitle>
         <Space wrap align="start">
           <Form.Item name="frequency" label={t("admin_report_subscription.frequency_label")} style={{ marginBottom: 8 }}>
@@ -270,14 +287,14 @@ export default function ReportSubscriptionCard() {
         <Divider />
         <Space>
           <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>{t("admin_report_subscription.save_btn")}</Button>
-          <Button icon={<SendOutlined />} loading={testing} onClick={() => sendTest()}>{t("admin_report_subscription.send_test_btn")}</Button>
+          <Button icon={<SendOutlined />} loading={testing} disabled={!featureAccess?.allowed || !can("report.email")} onClick={() => sendTest()}>{t("admin_report_subscription.send_test_btn")}</Button>
         </Space>
       </Form>
 
       {sub?.lastSentAt && (
         <Text type="secondary" style={{ display: "block", marginTop: 12, fontSize: 12.5 }}>
-          {t("admin_report_subscription.last_sent_prefix", { time: new Date(sub.lastSentAt).toLocaleString("th-TH") })}{" "}
-          <Tag color={STATUS_COLOR[sub.lastStatus] || "default"} style={{ marginLeft: 4 }}>{sub.lastStatus}</Tag>
+          {t("admin_report_subscription.last_sent_prefix", { time: new Date(sub.lastSentAt).toLocaleString(uiText.locale) })}{" "}
+          <Tag color={STATUS_COLOR[sub.lastStatus] || "default"} style={{ marginLeft: 4 }}>{deliveryStatusLabel(sub.lastStatus, uiText)}</Tag>
         </Text>
       )}
 
@@ -291,9 +308,9 @@ export default function ReportSubscriptionCard() {
               <List.Item>
                 <div style={{ width: "100%" }}>
                   <Space>
-                    <Tag color={STATUS_COLOR[d.status] || "default"}>{d.status}</Tag>
+                    <Tag color={STATUS_COLOR[d.status] || "default"}>{deliveryStatusLabel(d.status, uiText)}</Tag>
                     <Text>{CHANNEL_LABEL[d.channel] || d.channel}</Text>
-                    <Text type="secondary" style={{ fontSize: 12 }}>{new Date(d.createdAt).toLocaleString("th-TH")}</Text>
+                    <Text type="secondary" style={{ fontSize: 12 }}>{new Date(d.createdAt).toLocaleString(uiText.locale)}</Text>
                   </Space>
                   {/* รายละเอียด response ต่อผู้รับ — FAILED โชว์ error เต็มไม่ตัดทอน, SUCCESS โชว์ preview
                       ของสิ่งที่ส่งจริง (payloadSnapshot) — ซ่อนไว้หลังปุ่มกันรายการยาวเกิน */}
@@ -324,7 +341,7 @@ export default function ReportSubscriptionCard() {
         width={detailDelivery?.status === "SUCCESS" && detailDelivery?.channel === "EMAIL" ? 640 : 520}
         title={
           detailDelivery
-            ? `${CHANNEL_LABEL[detailDelivery.channel] || detailDelivery.channel} · ${detailDelivery.status} · ${new Date(detailDelivery.createdAt).toLocaleString("th-TH")}`
+            ? `${CHANNEL_LABEL[detailDelivery.channel] || detailDelivery.channel} · ${deliveryStatusLabel(detailDelivery.status, uiText)} · ${new Date(detailDelivery.createdAt).toLocaleString(uiText.locale)}`
             : ""
         }
       >

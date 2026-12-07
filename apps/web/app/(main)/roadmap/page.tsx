@@ -1,14 +1,16 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Badge, Card, Col, Divider, Progress, Row, Space, Tag, Timeline, Typography } from "antd";
+import { Badge, Card, Col, Divider, Row, Space, Tag, Timeline, Typography } from "antd";
 import type { TimelineProps } from "antd";
 import {
   AlertOutlined,
   BarChartOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  FileProtectOutlined,
   FileTextOutlined,
+  MobileOutlined,
   RocketOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
@@ -22,7 +24,7 @@ import { resolveBilingual } from "@/lib/static-page-i18n";
 const { Title, Text, Paragraph } = Typography;
 
 type Status = "done" | "in_progress" | "planned";
-type CapabilityStatus = "available" | "limited";
+type CapabilityStatus = "implemented" | "limited";
 
 type CapabilityGroup = {
   id: string;
@@ -46,7 +48,6 @@ type RoadmapItem = {
   status: Status;
   goals: string[];
   deliverables: string[];
-  tags?: string[];
   icon?: React.ReactNode;
 };
 
@@ -58,6 +59,7 @@ type RoadmapPageContent = {
     inProgress: string;
     planned: string;
     progressLabel: string;
+    releaseNote: string;
     keyObjectives: string;
     objectives: string[];
     notes: string;
@@ -87,13 +89,14 @@ type RoadmapPageContent = {
 const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
   en: {
     labels: {
-      pageTitle: "BMS Product Roadmap",
+      pageTitle: "BMS POS+ Product Roadmap",
       subtitle:
         "A delivery roadmap connecting POS, online commerce, inventory, and CRM into a digital business advisor that tells each store what to do next.",
-      done: "Done",
-      inProgress: "In progress",
-      planned: "Planned",
-      progressLabel: "Q1-Q4 estimated progress",
+      done: "Built in source",
+      inProgress: "Building / verifying",
+      planned: "Planned only",
+      progressLabel: "Before a shop can use it",
+      releaseNote: "A source milestone needs an exact release commit, target schema and configuration, boundary tests, a tenant pilot, and operator approval. Each gate is recorded separately.",
       keyObjectives: "Product principles",
       objectives: [
         "Data -> Insight -> Recommended action -> Verified business outcome",
@@ -104,52 +107,54 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       notes: "Delivery model",
       recommendTag: "Important",
       notesText:
-        "Q1-Q4 are delivery phases rather than fixed calendar promises. Each phase builds on existing BMS services and must produce measurable actions before the next intelligence layer is added.",
+        "Reviewed against the repository on December 2, 2026. Q1–Q9 are workstreams, not calendar quarters or delivery dates. Built in source does not mean enabled for every shop. Target migrations, permissions, database and browser checks, provider or hardware pilots, and release approval are separate gates.",
       tip1:
         "Start with deterministic rules and verified data; add model-generated explanations only after the recommendation can be reproduced.",
       tip2:
         "Measure action acceptance, completion, and business impact so recommendations improve instead of becoming another alert feed.",
-      availableNow: "Available in BMS today",
+      availableNow: "Implemented in the BMS POS+ repository",
       availableNowNote:
-        "These capabilities are already built. Items marked limited have a feature flag, beta integration, hardware dependency, or production verification still outstanding.",
-      available: "Available",
+        "Source implementation does not promise availability for a particular shop. Check its plan, configuration, permissions, target schema and pilot evidence before use.",
+      available: "Built in source",
       limited: "Limited / verification pending",
-      intelligenceLayers: "Core intelligence layers",
+      intelligenceLayers: "Built and planned intelligence layers",
       layers: [
         { color: "red", text: "Today's Action Center" },
         { color: "orange", text: "Smart reorder and stock-out risk" },
         { color: "gold", text: "Slow-moving, dead-stock, and expiry actions" },
         { color: "cyan", text: "At-risk customer and comeback actions" },
         { color: "blue", text: "RFM and next-best-offer" },
-        { color: "green", text: "Profit and margin diagnosis" },
-        { color: "geekblue", text: "Basket and cross-sell opportunities" },
-        { color: "magenta", text: "Promotion, pricing, and scenario simulation" },
+        { color: "green", text: "Planned: profit and margin diagnosis" },
+        { color: "geekblue", text: "Planned: basket and cross-sell opportunities" },
+        { color: "magenta", text: "Planned: promotion, pricing, and scenario simulation" },
       ],
-      packages: "Go-to-market packaging",
+      packages: "Pilot themes",
       packagesNote:
-        "Sell the roadmap as outcome-based phases. Phase 1 bundles Q1 and Q2 into one clear promise: know what to do today and buy the right stock with confidence.",
+        "Use these as pilot conversation themes. Confirm each shop's data, plan and rollout evidence before making a delivery or savings claim.",
       packageIncludes: "Includes",
-      roadmap: "Delivery roadmap (Q1-Q4)",
+      roadmap: "Delivery roadmap",
       status: "Status",
       goals: "Goals",
-      deliverables: "Definition of done",
+      deliverables: "Scope and checks",
     },
     capabilities: [
       {
         id: "channels-ai",
         title: "Omnichannel inbox and AI",
-        status: "available",
+        status: "implemented",
         features: [
           "LINE, Facebook, Instagram, TikTok, and Web inbound channels with a unified inbox",
           "Customer 360, identities across channels, assignments, notes, tags, attachments, and search",
           "Customer AI workflow and staff assistant using permission-aware approved tools",
+          "Work assistant on every back-office page: how-to guidance for every menu, what the system supports, and live data or actions your permissions already allow",
+          "Answers are grounded in a verified bilingual capability and guide catalog, so the assistant states what is implemented rather than guessing; the register gets the same guidance offline",
           "AI quality review, usage/cost accounting, provider health, channel health, and failure alerts",
         ],
       },
       {
         id: "commerce-crm",
         title: "Commerce, CRM, and repeat sales",
-        status: "available",
+        status: "implemented",
         features: [
           "Products, variants, categories, brands, galleries, and CSV/XLSX bulk import",
           "CRM merge, orders, staff reorder, coupons, and consent-based restock notifications",
@@ -160,7 +165,7 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       {
         id: "inventory-purchase",
         title: "Inventory and purchasing",
-        status: "available",
+        status: "implemented",
         features: [
           "Current, reserved, and available stock with an append-only movement history",
           "Supplier purchase orders and retry-safe receiving at admin and POS surfaces",
@@ -171,18 +176,30 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       {
         id: "pos-tax",
         title: "POS and Thai tax",
-        status: "available",
+        status: "implemented",
         features: [
           "Counter sales, returns, refunds, voids, parked bills, discounts, and split payments",
           "Cashier PIN permissions, shifts, drawer movements, and X/Z reports",
           "Member lookup, loyalty, PO receiving, barcode scanning, product packs, FEFO lots, and serial controls",
           "VAT invoices, credit notes, cash rounding, whole-bill serial checks, and idempotent settlement",
+          "One BMS POS+ codebase: the backend and database are authoritative in Cloud and the Retail Local technical pilot; mobile Emergency Offline Mode queues plain retail cash sales for server revalidation",
+        ],
+      },
+      {
+        id: "vertical-operations",
+        title: "Restaurant and board-game operations",
+        status: "implemented",
+        features: [
+          "Restaurant floor, dine-in and takeaway checks, kitchen rounds, QR proposals, service calls, waitlist, and POS settlement",
+          "Board-game zones and tables, open-ended or fixed-duration sessions, time alerts, participant rates, and split billing groups",
+          "Playable game titles and physical copies with checkout, return, condition, and missing-parts workflows",
+          "Board-game POS settlement and receipts plus opt-in nearby-cafe discovery with aggregate availability only",
         ],
       },
       {
         id: "reports-automation",
         title: "Reports and automation",
-        status: "available",
+        status: "implemented",
         features: [
           "Sales, inventory, customer, and profit-estimate dashboards",
           "Generated XLSX, CSV, and PDF reports plus an AI report generator",
@@ -193,7 +210,7 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       {
         id: "platform-control",
         title: "SaaS administration and control",
-        status: "available",
+        status: "implemented",
         features: [
           "Self-serve signup, shop archetypes, sample data, plans, and tenant isolation",
           "Staff management, RBAC, RLS, audit log, revision history, and tenant drill-down",
@@ -209,8 +226,12 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
           "Shopee/Lazada inbound webhooks are beta; real Open Platform signature verification is pending",
           "Flash/Kerry booking, tracking, and label safety layer is built; live merchant adapters are pending",
           "Pharmacy intake and e-Tax submission queue are flag-gated; licensed/provider verification is required",
-          "ESC/POS WebUSB printing needs real hardware testing; the public live dashboard still uses mock numbers",
+          "Mobile Wi-Fi/LAN ESC/POS receipt printing and camera/focused HID scanning are built but still need real-device verification; Bluetooth/USB/AirPrint printing, cash-drawer control, suspended-app push, and pharmacy evidence capture are not delivered",
+          "On the public live dashboard, the live-stream viewer, conversion, and comment tiles are still sample numbers",
+          "Retail Local is a self-hosted technical pilot, not a commercial or GA release; Desktop Emergency Offline Mode, signed installers and outage evidence remain rollout work",
           "Advanced POS features including blind close, price tiers, blind returns, commission, promotions, bundles, store credit, and deposits passed development verification but await production migrations",
+          "Restaurant and food/beverage customer kiosks are No-Go assisted pilots: guests propose, staff accept and take payment at POS; restored-DB, physical device and release acceptance remain open. Restaurant QR self-checkout has no live payment provider",
+          "Outpatient clinic is a flag-disabled single-branch technical pilot on synthetic data; clinical, privacy, tax and end-to-end acceptance remain open",
         ],
       },
     ],
@@ -219,11 +240,11 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         id: "phase1",
         title: "Phase 1 - Daily Action + Inventory Cashflow",
         summary: "Know what to do today and buy the right stock with confidence.",
-        tag: "Primary sales package",
+        tag: "Pilot theme",
         bullets: [
-          "Bundle Q1 Today's Action Center with Q2 Inventory Intelligence as the first commercial package",
-          "Lead with owner-facing daily priorities, then prove ROI through stock-out reduction and trapped-cash release",
-          "Best fit for new deals, pilots, and first expansion inside existing shops",
+          "Pilot Q1 Today's Action Center with Q2 Inventory Intelligence where shop data and permissions are ready",
+          "Start with owner-facing daily priorities; measure stock-outs and tied-up inventory during a pilot",
+          "Record a baseline and compare outcomes before offering this to more shops",
         ],
       },
       {
@@ -240,8 +261,8 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         title: "Phase 3 - Profit Diagnosis and Growth Simulation",
         summary: "Explain margin shifts and test pricing or promotion decisions before committing.",
         bullets: [
-          "Use Q4 as the premium owner/manager intelligence layer",
-          "Sell after the business trusts daily actions, stock recommendations, and retention workflows",
+          "Q4 is a planned capability; existing profit estimates and isolated price planning do not complete it",
+          "Review data quality and contribution-margin assumptions before promising a scenario result",
         ],
       },
     ],
@@ -251,7 +272,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q1 - First release",
         title: "Today's Action Center",
         status: "done",
-        tags: ["killer-feature", "phase-1", "action-center", "measurement"],
         goals: [
           "Give the owner one prioritized list of what the store should do today",
           "Turn existing alerts and operational signals into traceable, measurable actions",
@@ -268,7 +288,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q2 - Inventory intelligence",
         title: "Buy the right stock and release trapped cash",
         status: "done",
-        tags: ["phase-1", "inventory", "cash-flow", "reorder"],
         goals: [
           "Reduce stock-outs without creating excess stock",
           "Identify slow-moving, dead, and expiring inventory early enough to act",
@@ -285,7 +304,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q3 - Customer retention",
         title: "Bring valuable customers back",
         status: "done",
-        tags: ["crm", "rfm", "retention"],
         goals: [
           "Detect customers whose buying rhythm has changed before they are lost",
           "Give staff a specific next-best action instead of a generic customer list",
@@ -302,7 +320,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q4 - Profit and growth",
         title: "Diagnose profit and simulate growth decisions",
         status: "planned",
-        tags: ["profit", "growth", "simulation"],
         goals: [
           "Explain why sales or profit changed and which controllable factor matters most",
           "Help owners test pricing and promotion decisions before committing",
@@ -314,17 +331,97 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
           "Human-confirmed price recommendations and what-if scenarios with assumptions shown",
         ],
       },
+      {
+        id: "q5",
+        quarter: "Q5 - Board game cafe",
+        title: "Timed table play and game-library operations",
+        status: "done",
+        goals: [
+          "Operate tables, time, participants, member rates, and playable game copies without mixing those concerns into product inventory",
+          "Settle frozen time charges through the existing POS and publish nearby-cafe discovery only when each branch opts in",
+        ],
+        deliverables: [
+          "Tenant/branch-scoped zones, tables, hourly rates, sessions, participant billing groups, alerts, overrides, and cancellation",
+          "Game title/copy library with checkout, return, issue, condition, and availability states",
+          "Atomic POS settlement with receipt/reprint service lines and retry-safe session linkage",
+          "Bilingual admin operations, dev fixtures, and a rate-limited public nearby-cafe directory exposing only published aggregate data",
+        ],
+      },
+      {
+        id: "q6",
+        quarter: "Q6 - POS mobile",
+        title: "POS mobile app (iOS/Android)",
+        status: "in_progress",
+        goals: [
+          "Run retail, restaurant, board-game, shift, and branch workflows on phones and tablets through the existing device-token + cashier PIN model",
+          "Finish native hardware and release verification without duplicating pricing, tax, stock, or authorization logic",
+        ],
+        deliverables: [
+          "Done: bare React Native app with generated Apollo operations, device pairing, PIN/RBAC, retail and restaurant workflows, returns, shifts, and named realtime invalidation",
+          "Done: stable idempotency keys survive unknown network outcomes for money and stock actions",
+          "Done: encrypted Emergency Offline Mode for plain retail cash sales, with server revalidation before a real receipt exists",
+          "Done: Q6B feature parity for Board Game tables/time/members/game loans/POS checkout plus branch Stock Transfer and snapshot-delta Stock Count",
+          "Remaining: verify Wi-Fi/LAN receipt printing and camera/focused HID scanning on real devices; build and verify cash-drawer control, suspended-app push, and pharmacy evidence capture",
+          "Remaining: internal TestFlight / Play distribution and production recovery/load evidence",
+        ],
+      },
+      {
+        id: "q7",
+        quarter: "Q7 - Insurance discovery",
+        title: "Explore whether an insurance workflow belongs in BMS",
+        status: "planned",
+        goals: [
+          "Validate the business need, licensed roles and regulatory scope with qualified reviewers",
+          "Decide whether existing Inbox and CRM boundaries are suitable before designing a new module",
+        ],
+        deliverables: [
+          "Write a reviewed scope, source-of-truth map, privacy and compliance assessment before any schema or customer-facing promise",
+          "Require explicit human authorization for any future sensitive action; AI must not bind coverage or claim a verified policy",
+          "Build and test only after the product and regulatory decision is recorded",
+        ],
+      },
+      {
+        id: "q8",
+        quarter: "Q8 - Assisted customer kiosks",
+        title: "Prove the staff-assisted proposal and POS sale on real devices",
+        status: "in_progress",
+        goals: [
+          "Keep restaurant and food/beverage guest requests separate from payment authority",
+          "Qualify the Web, Desktop and Android shells for a staffed branch pilot",
+        ],
+        deliverables: [
+          "Built: guest proposal, staff acceptance and POS payment boundaries; source and fixture checks exist",
+          "Remaining: restored-database isolation and replay, physical touch/KDS/printer/POS receipt, signed release and branch approval",
+          "Restaurant QR self-checkout remains No-Go until a payment provider and settlement proof exist",
+        ],
+      },
+      {
+        id: "q9",
+        quarter: "Q9 - Release qualification",
+        title: "Prove each workflow before enabling it for a shop",
+        status: "in_progress",
+        goals: [
+          "Tie the feature inventory to exact release evidence and tenant scope",
+          "Complete transaction, security, provider and device checks for each pilot",
+        ],
+        deliverables: [
+          "Record a clean commit, artifact digest, target migrations, flags and permissions",
+          "Run isolated database, browser and native checks; rehearse backup and restore",
+          "Record operator approval and provider or hardware acceptance before tenant rollout",
+        ],
+      },
     ],
   },
   th: {
     labels: {
-      pageTitle: "Roadmap การพัฒนาระบบ BMS",
+      pageTitle: "Roadmap การพัฒนาระบบ BMS POS+",
       subtitle:
         "แผนส่งมอบที่เชื่อม POS, Online commerce, Inventory และ CRM ให้เป็น Digital Business Advisor ที่บอกเจ้าของร้านได้ว่าวันนี้ควรทำอะไร",
-      done: "เสร็จแล้ว",
-      inProgress: "กำลังทำ",
-      planned: "วางแผน",
-      progressLabel: "ความคืบหน้า Q1-Q4 โดยประมาณ",
+      done: "มีโค้ดแล้ว",
+      inProgress: "กำลังทำ/ตรวจรับ",
+      planned: "ยังเป็นแผน",
+      progressLabel: "ก่อนเปิดใช้ให้ร้าน",
+      releaseNote: "งานที่มีโค้ดต้องมี commit สำหรับ release, schema และค่าตั้งต้นของระบบเป้าหมาย, เทสขอบเขต, ร้านนำร่อง และผู้อนุมัติ โดยบันทึกหลักฐานของแต่ละด่านแยกกัน",
       keyObjectives: "หลักการของ Product",
       objectives: [
         "Data -> Insight -> Action ที่แนะนำ -> ผลลัพธ์ธุรกิจที่ตรวจสอบได้",
@@ -335,52 +432,54 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       notes: "รูปแบบการส่งมอบ",
       recommendTag: "สำคัญ",
       notesText:
-        "Q1-Q4 ในหน้านี้คือลำดับการส่งมอบ ไม่ใช่คำสัญญาตามเดือนตายตัว แต่ละช่วงจะต่อยอดจาก service ที่ BMS มีอยู่ และต้องสร้าง Action ที่วัดผลได้ก่อนเพิ่ม intelligence ชั้นถัดไป",
+        "ทบทวนตามหลักฐานในรีโปวันที่ 2 ธันวาคม 2026 Q1–Q9 เป็นกลุ่มงาน ไม่ใช่ไตรมาสหรือกำหนดส่ง การมีโค้ดไม่ได้แปลว่าทุกร้านเปิดใช้แล้ว การลง migration และตรวจสิทธิ์บนระบบเป้าหมาย การทดสอบฐานข้อมูล/เบราว์เซอร์ ผู้ให้บริการ/อุปกรณ์จริง และอนุมัติปล่อยใช้งานเป็นคนละด่าน",
       tip1:
         "เริ่มจากกฎที่ตรวจสอบซ้ำได้และข้อมูลจริงก่อน แล้วค่อยใช้ AI ช่วยอธิบายเมื่อระบบพิสูจน์ที่มาของคำแนะนำได้",
       tip2:
         "วัดการยอมรับ การทำสำเร็จ และผลลัพธ์ของ Action เพื่อให้ระบบเรียนรู้ ไม่กลายเป็นแค่กล่องแจ้งเตือนอีกใบ",
-      availableNow: "ความสามารถที่ BMS มีแล้ววันนี้",
+      availableNow: "ความสามารถที่มีโค้ดในรีโป BMS POS+",
       availableNowNote:
-        "รายการเหล่านี้สร้างในระบบแล้ว ส่วนรายการที่ระบุว่าจำกัดยังมี Feature flag, การเชื่อมต่อแบบ beta, ข้อจำกัดด้าน Hardware หรือรอการตรวจสอบก่อนใช้งาน Production",
-      available: "พร้อมใช้งาน",
+        "การมีโค้ดไม่รับประกันว่าร้านใดเปิดใช้ได้ ต้องตรวจแพ็กเกจ การตั้งค่า สิทธิ์ schema ของระบบเป้าหมาย และหลักฐานนำร่องก่อน",
+      available: "มีโค้ดแล้ว",
       limited: "มีข้อจำกัด / รอตรวจสอบ",
-      intelligenceLayers: "ชั้น Intelligence หลัก",
+      intelligenceLayers: "ชั้น Intelligence ที่มีโค้ดและที่วางแผน",
       layers: [
         { color: "red", text: "ศูนย์รวม วันนี้ร้านควรทำอะไร" },
         { color: "orange", text: "Smart reorder และความเสี่ยงของหมด" },
         { color: "gold", text: "Slow-moving, Dead stock และสินค้าใกล้หมดอายุ" },
         { color: "cyan", text: "ลูกค้าเสี่ยงหายและ Action เรียกกลับ" },
         { color: "blue", text: "RFM และ Next-best-offer" },
-        { color: "green", text: "วิเคราะห์ต้นเหตุด้านกำไรและ Margin" },
-        { color: "geekblue", text: "Basket analysis และโอกาส Cross-sell" },
-        { color: "magenta", text: "Promotion, Pricing และ Scenario simulation" },
+        { color: "green", text: "วางแผน: วิเคราะห์ต้นเหตุกำไรและ Margin" },
+        { color: "geekblue", text: "วางแผน: Basket analysis และโอกาส Cross-sell" },
+        { color: "magenta", text: "วางแผน: Promotion, Pricing และ Scenario simulation" },
       ],
-      packages: "แพ็กเกจสำหรับการขาย",
+      packages: "หัวข้อสำหรับนำร่อง",
       packagesNote:
-        "สื่อสาร roadmap เป็น Phase ตามผลลัพธ์ธุรกิจ โดยให้ Phase 1 รวม Q1 และ Q2 เป็นคำสัญญาที่เข้าใจง่าย: รู้ว่าวันนี้ต้องทำอะไร และซื้อของได้แม่นขึ้นอย่างมั่นใจ",
+        "ใช้หัวข้อเหล่านี้คุยกับร้านนำร่อง ตรวจข้อมูล แพ็กเกจ และหลักฐานเปิดใช้ของแต่ละร้านก่อนสัญญาวันส่งมอบหรือผลประหยัด",
       packageIncludes: "ประกอบด้วย",
-      roadmap: "แผนส่งมอบ Q1-Q4",
+      roadmap: "แผนส่งมอบ",
       status: "สถานะ",
       goals: "เป้าหมาย",
-      deliverables: "เกณฑ์ส่งมอบ",
+      deliverables: "ขอบเขตและสิ่งที่ต้องตรวจ",
     },
     capabilities: [
       {
         id: "channels-ai",
         title: "Omnichannel Inbox และ AI",
-        status: "available",
+        status: "implemented",
         features: [
           "รับข้อความจาก LINE, Facebook, Instagram, TikTok และ Web เข้าสู่ Inbox กลาง",
           "Customer 360, ตัวตนข้ามช่องทาง, มอบหมายงาน, Note, Tag, Attachment และ Search",
           "AI workflow ฝั่งลูกค้าและ Staff assistant ผ่าน Approved tools ที่ตรวจสิทธิ์",
+          "ผู้ช่วยการทำงานอยู่ทุกหน้าหลังบ้าน: ถามวิธีใช้แต่ละเมนู ระบบทำอะไรได้ และดูข้อมูลจริงหรือสั่งงานได้เท่าที่สิทธิ์ของคุณอนุญาต",
+          "คำตอบอ้างอิงคลังความสามารถและคู่มือสองภาษาที่ตรวจสอบแล้ว จึงบอกตามที่ระบบทำได้จริงไม่ใช่เดา และเครื่องขายหน้าร้านใช้คู่มือชุดเดียวกันแบบไม่ต้องต่อ AI",
           "AI quality, Usage/Cost, Provider health, Channel health และ Failure alert",
         ],
       },
       {
         id: "commerce-crm",
         title: "Commerce, CRM และการขายซ้ำ",
-        status: "available",
+        status: "implemented",
         features: [
           "สินค้า Variant หมวด Brand รูปภาพ และ Bulk import CSV/XLSX",
           "CRM merge, Order, Reorder, Coupon และแจ้งของเข้าเมื่อได้รับ Consent",
@@ -391,7 +490,7 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       {
         id: "inventory-purchase",
         title: "Inventory และ Purchase",
-        status: "available",
+        status: "implemented",
         features: [
           "Current, Reserved และ Available stock พร้อมประวัติ Movement แบบ Append-only",
           "Purchase order และการรับสินค้าแบบ Retry-safe ทั้งหน้า Admin และ POS",
@@ -402,18 +501,30 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       {
         id: "pos-tax",
         title: "POS และภาษีไทย",
-        status: "available",
+        status: "implemented",
         features: [
           "ขาย คืน Refund Void พักบิล ส่วนลด และรับชำระหลายช่องทางในบิลเดียว",
           "Cashier PIN, กะ, เงินเข้าออกลิ้นชัก และรายงาน X/Z",
           "ค้นสมาชิก, Loyalty, รับ PO, Scan barcode, Product pack, FEFO lot และ Serial number",
           "ใบกำกับภาษี VAT, Credit note, Cash rounding และ Settlement แบบ Atomic/Idempotent",
+          "BMS POS+ ใช้โค้ดชุดเดียว: Backend และฐานข้อมูลเป็นแหล่งจริงทั้ง Cloud และ Retail Local ที่ยังเป็น technical pilot; Emergency Offline Mode บนมือถือเก็บคิวขายปลีกเงินสดเพื่อให้ Server ตรวจซ้ำ",
+        ],
+      },
+      {
+        id: "vertical-operations",
+        title: "งานปฏิบัติการร้านอาหารและร้านบอร์ดเกม",
+        status: "implemented",
+        features: [
+          "ผังร้านอาหาร บิลนั่งทาน/ซื้อกลับบ้าน รอบครัว QR proposal, เรียกพนักงาน คิวรอ และชำระผ่าน POS",
+          "โซน/โต๊ะบอร์ดเกม session ไม่จำกัดเวลาหรือกำหนดเวลา แจ้งเตือน เรทผู้เล่น และกลุ่มแยกบิล",
+          "คลังเกมที่แยกชื่อเกมและกล่องจริง พร้อมยืม คืน ตรวจสภาพ และสถานะชิ้นส่วนไม่ครบ",
+          "ชำระค่าเวลาผ่าน POS/ใบเสร็จ และค้นหาร้านใกล้ฉันแบบ opt-in ที่เผยเฉพาะจำนวนว่างรวม",
         ],
       },
       {
         id: "reports-automation",
         title: "Reports และ Automation",
-        status: "available",
+        status: "implemented",
         features: [
           "Dashboard ยอดขาย สต็อก ลูกค้า และประมาณการกำไร",
           "รายงาน XLSX, CSV และ PDF พร้อม AI Report Generator",
@@ -424,7 +535,7 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
       {
         id: "platform-control",
         title: "SaaS Administration และ Control",
-        status: "available",
+        status: "implemented",
         features: [
           "Self-serve signup, Shop archetype, Sample data, Plan และ Tenant isolation",
           "Staff management, RBAC, RLS, Audit log, Revision history และ Tenant drill-down",
@@ -440,8 +551,12 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
           "Shopee/Lazada inbound เป็น beta และยังรอยืนยัน Signature กับ Open Platform จริง",
           "Safety layer ของ Flash/Kerry booking, tracking และ label พร้อม แต่ยังรอ Live merchant adapter",
           "Pharmacy intake และ e-Tax queue ปิดด้วย Feature flag และยังต้องมีผู้เชี่ยวชาญ/Provider ยืนยัน",
-          "ESC/POS WebUSB ยังต้องทดสอบ Hardware จริง และหน้า Public live dashboard ยังเป็นข้อมูล Mock",
+          "การพิมพ์ใบเสร็จผ่าน Wi-Fi/LAN ESC/POS และการสแกนด้วยกล้องหรือ HID ขณะช่องรับข้อมูลทำงานมีโค้ดแล้ว แต่ยังต้องตรวจบนอุปกรณ์จริง; การพิมพ์ Bluetooth/USB/AirPrint, ควบคุมลิ้นชักเงิน, Push เมื่อแอปพัก และบันทึกหลักฐานร้านยายังไม่ได้ส่งมอบ",
+          "หน้า Public live dashboard ยังใช้ตัวเลขตัวอย่างเฉพาะการ์ดผู้ชมไลฟ์, Conversion และคอมเมนต์",
+          "Retail Local มี self-hosted technical pilot แต่ยังไม่ผ่านเกณฑ์ Commercial/GA; Desktop Emergency Offline Mode, installer ที่ลงนาม และหลักฐาน outage ยังเป็นงาน rollout",
           "Advanced POS ชุด Blind close, Price tier, Blind return, Commission, Promotion, Bundle, Store credit และ Deposit ผ่าน Dev verification แต่ยังรอ Migration Production",
+          "Kiosk ร้านอาหารและเครื่องดื่มเป็น assisted pilot สถานะ No-Go: ลูกค้าเสนอรายการ พนักงานรับและชำระที่ POS; ยังรอ DB ที่ restore, อุปกรณ์จริง และเกณฑ์ปล่อยใช้ ส่วน QR self-checkout ร้านอาหารยังไม่มีผู้ให้บริการชำระเงินจริง",
+          "คลินิกผู้ป่วยนอกเป็น technical pilot สาขาเดียว ปิด flag โดยค่าเริ่มต้นและทดสอบด้วยข้อมูลสังเคราะห์; ยังรอตรวจรับทางคลินิก ความเป็นส่วนตัว ภาษี และ end-to-end",
         ],
       },
     ],
@@ -450,11 +565,11 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         id: "phase1",
         title: "Phase 1 - วันนี้ต้องทำอะไร + ซื้อของแม่นขึ้น",
         summary: "รู้ว่าวันนี้ต้องทำอะไร และซื้อของให้พอดีอย่างมั่นใจ",
-        tag: "แพ็กขายหลัก",
+        tag: "หัวข้อนำร่อง",
         bullets: [
-          "รวม Q1 ศูนย์รวม Action รายวัน กับ Q2 Inventory Intelligence เป็นแพ็กเชิงพาณิชย์ชุดแรก",
-          "เปิดการขายด้วยรายการที่เจ้าของร้านเห็นแล้วลงมือทำได้ทันที แล้วพิสูจน์ ROI ด้วยการลดของขาดและปลดเงินจมสต็อก",
-          "เหมาะที่สุดสำหรับดีลใหม่ การทดลองใช้งาน และการขยายในร้านที่ใช้อยู่แล้ว",
+          "นำร่อง Q1 ศูนย์รวม Action รายวัน กับ Q2 Inventory Intelligence ในร้านที่ข้อมูลและสิทธิ์พร้อม",
+          "เริ่มจากรายการสำคัญที่เจ้าของร้านเห็นแล้วลงมือทำได้ และวัดของขาดกับเงินจมสต็อกระหว่างนำร่อง",
+          "เก็บค่าตั้งต้นและเทียบผลลัพธ์ก่อนขยายไปยังร้านอื่น",
         ],
       },
       {
@@ -471,8 +586,8 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         title: "Phase 3 - วินิจฉัยกำไรและจำลองการเติบโต",
         summary: "อธิบายการเปลี่ยนแปลงของ Margin และลองแผนราคา/โปรโมชั่นก่อนตัดสินใจจริง",
         bullets: [
-          "ใช้ Q4 เป็นชั้น intelligence ระดับ owner/manager แบบพรีเมียม",
-          "ขายต่อเมื่อธุรกิจเชื่อใจ action รายวัน คำแนะนำสต็อก และ workflow retention แล้ว",
+          "Q4 ยังเป็นแผน; ตัวเลขประมาณการกำไรและเครื่องมือวางแผนราคาเฉพาะส่วนยังไม่ทำให้ Q4 เสร็จ",
+          "ตรวจคุณภาพข้อมูลและสมมติฐาน contribution margin ก่อนสัญญาผลลัพธ์ของ scenario",
         ],
       },
     ],
@@ -482,7 +597,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q1 - รุ่นแรก",
         title: "ศูนย์รวม วันนี้ร้านควรทำอะไร",
         status: "done",
-        tags: ["killer-feature", "phase-1", "action-center", "measurement"],
         goals: [
           "เปิดระบบมาแล้วเห็นรายการสำคัญที่ร้านควรจัดการวันนี้ เรียงตามผลกระทบ",
           "เปลี่ยน Alert และสัญญาณที่ระบบมีอยู่ให้เป็น Action ที่ติดตามและวัดผลได้",
@@ -499,7 +613,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q2 - Inventory Intelligence",
         title: "ซื้อของให้พอดีและปลดเงินที่จมในสต็อก",
         status: "done",
-        tags: ["phase-1", "inventory", "cash-flow", "reorder"],
         goals: [
           "ลดโอกาสของหมดโดยไม่ทำให้ร้านแบกสต็อกเกินจำเป็น",
           "พบสินค้าขายช้า ค้างสต็อก และใกล้หมดอายุก่อนที่จะสายเกินแก้",
@@ -516,7 +629,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q3 - Customer Retention",
         title: "พาลูกค้าที่มีคุณค่ากลับมาซื้อ",
         status: "done",
-        tags: ["crm", "rfm", "retention"],
         goals: [
           "ตรวจจับว่าจังหวะการซื้อของลูกค้าเปลี่ยนไปก่อนที่จะเสียลูกค้า",
           "ให้ทีมงานเห็น Next-best-action ที่เฉพาะเจาะจงแทนรายชื่อลูกค้าทั่วไป",
@@ -533,7 +645,6 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
         quarter: "Q4 - Profit & Growth",
         title: "วิเคราะห์ต้นเหตุกำไรและจำลองการเติบโต",
         status: "planned",
-        tags: ["profit", "growth", "simulation"],
         goals: [
           "อธิบายว่ายอดขายหรือกำไรเปลี่ยนเพราะอะไร และปัจจัยใดแก้ได้ก่อน",
           "ช่วยเจ้าของร้านทดสอบการตั้งราคาและ Promotion ก่อนตัดสินใจจริง",
@@ -545,13 +656,92 @@ const ROADMAP_CONTENT: { en: RoadmapPageContent; th: RoadmapPageContent } = {
           "คำแนะนำราคาแบบให้คนยืนยัน และ What-if scenario ที่แสดงสมมติฐานชัดเจน",
         ],
       },
+      {
+        id: "q5",
+        quarter: "Q5 - ร้านบอร์ดเกมคาเฟ่",
+        title: "จัดการเวลาโต๊ะและคลังเกมสำหรับเล่นในร้าน",
+        status: "done",
+        goals: [
+          "จัดการโต๊ะ เวลา ผู้เล่น เรทสมาชิก และกล่องเกม โดยไม่ปนกับ Product/Inventory ที่มีไว้ขาย",
+          "ชำระค่าเวลาที่ freeze แล้วผ่าน POS เดิม และเผยร้านใกล้ฉันเมื่อแต่ละสาขากดยินยอมเท่านั้น",
+        ],
+        deliverables: [
+          "โซน โต๊ะ เรทรายชั่วโมง session, billing group, alert, override และ cancel ที่ scope ตาม tenant/สาขา",
+          "Game Library แยกชื่อเกม/กล่องจริง พร้อมยืม คืน พบปัญหา สภาพ และสถานะพร้อมเล่น",
+          "POS settlement แบบ atomic พร้อม service line บนใบเสร็จ/พิมพ์ซ้ำ และ session linkage ที่ retry-safe",
+          "หน้าปฏิบัติการสองภาษา fake fixture และหน้าค้นหาร้านใกล้ฉันที่ rate-limit และไม่เปิดเผยข้อมูลโต๊ะ/ลูกค้า",
+        ],
+      },
+      {
+        id: "q6",
+        quarter: "Q6 - POS มือถือ",
+        title: "แอป POS บนมือถือ (iOS/Android)",
+        status: "in_progress",
+        goals: [
+          "ให้มือถือ/แท็บเล็ตทำ workflow Retail, Restaurant, Board Game, Shift และ Branch ผ่าน Device token + Cashier PIN เดิม",
+          "ปิดงาน Native hardware และการปล่อยใช้งาน โดยไม่ทำ Logic ราคา ภาษี สต็อก หรือสิทธิ์ซ้ำในแอป",
+        ],
+        deliverables: [
+          "เสร็จแล้ว: Bare React Native + generated Apollo, device pairing, PIN/RBAC, ขาย/คืน/กะ, restaurant workflow และ named realtime invalidation",
+          "เสร็จแล้ว: idempotency key เดิมถูกเก็บไว้เมื่อผลลัพธ์ network ไม่แน่นอนใน action เงิน/สต็อก",
+          "เสร็จแล้ว: Emergency Offline Mode แบบเข้ารหัสสำหรับการขายปลีกธรรมดาที่รับเงินสด โดย Server ตรวจซ้ำก่อนออกบิลจริง",
+          "เสร็จแล้ว: Q6B Feature parity สำหรับโต๊ะ/เวลา/สมาชิก/ยืมคืนเกม/ชำระเงิน Board Game รวมถึง Stock Transfer และ Stock Count แบบ snapshot-delta",
+          "คงเหลือ: ตรวจการพิมพ์ Wi-Fi/LAN และสแกนด้วยกล้อง/HID บนอุปกรณ์จริง; พัฒนาและตรวจระบบลิ้นชักเงิน, Push เมื่อแอปพัก และการบันทึกหลักฐานร้านยา",
+          "คงเหลือ: Internal TestFlight / Play distribution และหลักฐาน production recovery/load",
+        ],
+      },
+      {
+        id: "q7",
+        quarter: "Q7 - ศึกษางานประกันภัย",
+        title: "ศึกษาความเหมาะสมของงานประกันภัยใน BMS",
+        status: "planned",
+        goals: [
+          "ตรวจความต้องการธุรกิจ บทบาทผู้มีใบอนุญาต และขอบเขตกำกับกับผู้เชี่ยวชาญ",
+          "พิจารณาว่า Inbox และ CRM เดิมรองรับงานนี้ได้หรือไม่ก่อนออกแบบโมดูล",
+        ],
+        deliverables: [
+          "ทำขอบเขตที่ผ่านการทบทวน แผนแหล่งข้อมูลจริง และประเมินความเป็นส่วนตัว/ข้อกำกับก่อนสร้าง schema หรือสัญญากับลูกค้า",
+          "งานอ่อนไหวในอนาคตต้องให้คนมีอำนาจยืนยัน; AI ห้ามผูกความคุ้มครองหรืออ้างว่ากรมธรรม์ผ่านตรวจแล้ว",
+          "เริ่มสร้างและทดสอบหลังบันทึกมติด้านผลิตภัณฑ์และข้อกำกับแล้วเท่านั้น",
+        ],
+      },
+      {
+        id: "q8",
+        quarter: "Q8 - Kiosk แบบมีพนักงานช่วย",
+        title: "พิสูจน์การเสนอรายการและขายผ่าน POS บนอุปกรณ์จริง",
+        status: "in_progress",
+        goals: [
+          "แยกคำขอของลูกค้าร้านอาหารและเครื่องดื่มออกจากอำนาจรับเงิน",
+          "ตรวจ Web, Desktop และ Android shell สำหรับนำร่องหนึ่งสาขาที่มีพนักงานดูแล",
+        ],
+        deliverables: [
+          "มีโค้ด: ลูกค้าเสนอรายการ พนักงานรับ และชำระผ่าน POS; มีเทส source และ fixture",
+          "คงเหลือ: DB ที่ restore พร้อมตรวจ isolation/replay, จอสัมผัส/KDS/เครื่องพิมพ์/ใบเสร็จจริง, release ที่ลงนาม และผู้อนุมัติสาขา",
+          "QR self-checkout ร้านอาหารยัง No-Go จนกว่าจะมีผู้ให้บริการชำระเงินจริงและหลักฐาน settlement",
+        ],
+      },
+      {
+        id: "q9",
+        quarter: "Q9 - ตรวจรับก่อนเปิดใช้",
+        title: "พิสูจน์แต่ละ workflow ก่อนเปิดให้ร้านใช้",
+        status: "in_progress",
+        goals: [
+          "ผูกทะเบียนฟีเจอร์กับหลักฐาน release และขอบเขตร้านที่ใช้จริง",
+          "ตรวจธุรกรรม ความปลอดภัย ผู้ให้บริการ และอุปกรณ์ของงานนำร่องแต่ละชุด",
+        ],
+        deliverables: [
+          "บันทึก commit ที่สะอาด, artifact digest, migration, flag และสิทธิ์บนระบบเป้าหมาย",
+          "รันเทสฐานข้อมูลแยก เบราว์เซอร์ และ native พร้อมซ้อม backup/restore",
+          "บันทึกผู้อนุมัติและหลักฐาน provider หรือ hardware ก่อนเปิดใช้ให้ tenant",
+        ],
+      },
     ],
   },
 };
 
 function statusColor(status: Status) {
-  if (status === "done") return "green";
-  if (status === "in_progress") return "blue";
+  if (status === "done") return "blue";
+  if (status === "in_progress") return "gold";
   return "default";
 }
 
@@ -570,12 +760,18 @@ export default function RoadmapPage() {
     q2: <TeamOutlined />,
     q3: <ShareAltOutlined />,
     q4: <BarChartOutlined />,
+    q5: <ShopOutlined />,
+    q6: <MobileOutlined />,
+    q7: <FileProtectOutlined />,
+    q8: <SafetyCertificateOutlined />,
+    q9: <SafetyCertificateOutlined />,
   };
   const capabilityIconsById: Record<string, React.ReactNode> = {
     "channels-ai": <ShareAltOutlined />,
     "commerce-crm": <TeamOutlined />,
     "inventory-purchase": <SearchOutlined />,
     "pos-tax": <ShopOutlined />,
+    "vertical-operations": <ClockCircleOutlined />,
     "reports-automation": <BarChartOutlined />,
     "platform-control": <SafetyCertificateOutlined />,
     limited: <AlertOutlined />,
@@ -593,12 +789,6 @@ export default function RoadmapPage() {
   const doneCount = items.filter((item) => item.status === "done").length;
   const inProgressCount = items.filter((item) => item.status === "in_progress").length;
   const plannedCount = items.filter((item) => item.status === "planned").length;
-  const progress = Math.round(
-    items.reduce(
-      (sum, item) => sum + (item.status === "done" ? 100 : item.status === "in_progress" ? 50 : 0),
-      0
-    ) / items.length
-  );
 
   const timelineItems: TimelineProps["items"] = items.map((item) => ({
     dot: item.icon ?? statusIcon(item.status),
@@ -649,14 +839,6 @@ export default function RoadmapPage() {
           </Col>
         </Row>
 
-        {item.tags?.length ? (
-          <Space wrap style={{ marginTop: 6 }}>
-            {item.tags.map((tag) => (
-              <Tag key={tag}>{tag}</Tag>
-            ))}
-          </Space>
-        ) : null}
-
         <Divider style={{ margin: "12px 0 0" }} />
       </div>
     ),
@@ -677,7 +859,7 @@ export default function RoadmapPage() {
         <Row align="middle" justify="space-between" gutter={[12, 8]} style={{ marginBottom: 8 }}>
           <Col flex="auto">
             <Space direction="vertical" size={0}>
-              <Title level={4} style={{ margin: 0 }}>
+              <Title level={1} style={{ margin: 0, fontSize: 20 }}>
                 {content.labels.pageTitle}
               </Title>
               <Text type="secondary">{content.labels.subtitle}</Text>
@@ -686,11 +868,11 @@ export default function RoadmapPage() {
           <Col>
             <Space wrap>
               {doneCount > 0 ? (
-                <Tag color="green">
+                <Tag color="blue">
                   {content.labels.done}: {doneCount}
                 </Tag>
               ) : null}
-              <Tag color="blue">
+              <Tag color="gold">
                 {content.labels.inProgress}: {inProgressCount}
               </Tag>
               <Tag>
@@ -705,7 +887,7 @@ export default function RoadmapPage() {
         <Row gutter={[12, 12]}>
           <Col xs={24} md={12}>
             <Card size="small" title={content.labels.progressLabel} variant="outlined">
-              <Progress percent={progress} />
+              <Paragraph style={{ marginBottom: 0 }}>{content.labels.releaseNote}</Paragraph>
             </Card>
             <Card size="small" title={content.labels.keyObjectives} variant="outlined" style={{ marginTop: 12 }}>
               <ul style={{ margin: 0, paddingLeft: 18 }}>
@@ -750,7 +932,7 @@ export default function RoadmapPage() {
           style={{ marginBottom: 12 }}
           extra={
             <Space wrap>
-              <Tag color="green" icon={<CheckCircleOutlined />}>
+              <Tag color="blue" icon={<CheckCircleOutlined />}>
                 {content.labels.available}
               </Tag>
               <Tag color="gold" icon={<AlertOutlined />}>
@@ -777,10 +959,10 @@ export default function RoadmapPage() {
                   }
                   extra={
                     <Tag
-                      color={capability.status === "available" ? "green" : "gold"}
-                      icon={capability.status === "available" ? <CheckCircleOutlined /> : <AlertOutlined />}
+                      color={capability.status === "implemented" ? "blue" : "gold"}
+                      icon={capability.status === "implemented" ? <CheckCircleOutlined /> : <AlertOutlined />}
                     >
-                      {capability.status === "available" ? content.labels.available : content.labels.limited}
+                      {capability.status === "implemented" ? content.labels.available : content.labels.limited}
                     </Tag>
                   }
                 >

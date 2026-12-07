@@ -1,8 +1,10 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 
 import Link from "next/link";
 import { gql, useMutation, useQuery } from "@apollo/client";
-import { Alert, Button, Card, Col, Divider, Progress, Row, Space, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Divider, Modal, Progress, Row, Space, Tag, Typography, message } from "antd";
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
@@ -13,13 +15,15 @@ import {
   RobotOutlined,
   BellOutlined,
 } from "@ant-design/icons";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  SHOP_ARCHETYPE_OPTIONS,
   archetypeNeedsRestockEmphasis,
+  localizedShopArchetypeLabel,
   onboardingChecklistKeysForArchetype,
+  shopArchetypeHasStarterCatalog,
 } from "@/lib/bms/shopArchetypes";
 import { useI18n } from "@/lib/i18nContext";
+import GuideLinks from "@/components/learning/GuideLinks";
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -52,6 +56,11 @@ const M_PROGRESS = gql`
     }
   }
 `;
+const M_APPLY_STARTER_CATEGORIES = gql`
+  mutation ApplyStarterCategories {
+    bmsApplyStarterCategories { appliedCount createdCount }
+  }
+`;
 
 type StepItem = {
   key: string;
@@ -64,15 +73,26 @@ type StepItem = {
   icon: React.ReactNode;
 };
 
-function archetypeLabel(value: string | null | undefined) {
-  return SHOP_ARCHETYPE_OPTIONS.find((x) => x.value === value)?.label || "General / Not set";
-}
+type SampleStatus = {
+  id: string;
+  mode: "STARTER_CATALOG" | "FULL_DEMO";
+  archetype: string;
+  status: "RUNNING" | "ACTIVE" | "FAILED" | "DELETING" | "DELETED";
+  counts: Record<string, number>;
+  products: Array<{ sku: string; name: string; modified: boolean; referenced: boolean; converted: boolean }>;
+  blocked: boolean;
+};
 
 export default function Page() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
   const [saveProgress] = useMutation(M_PROGRESS);
+  const [applyStarterCategories, { loading: applyingCategories }] = useMutation(M_APPLY_STARTER_CATEGORIES);
   const [creatingSample, setCreatingSample] = useState(false);
+  const [deletingSample, setDeletingSample] = useState(false);
+  const [sampleStatus, setSampleStatus] = useState<SampleStatus | null>(null);
+  const [sampleStatusLoaded, setSampleStatusLoaded] = useState(false);
   const syncedProgress = useRef(false);
 
   const tenant = data?.bmsMyTenant;
@@ -82,7 +102,26 @@ export default function Page() {
   const archetype = profile?.businessArchetype || null;
   const checklistKeys = onboardingChecklistKeysForArchetype(archetype);
   const restockFirstClass = archetypeNeedsRestockEmphasis(archetype);
-  const canOfferSampleData = productTotal === 0;
+  const canOfferSampleData = sampleStatusLoaded && !sampleStatus && productTotal === 0 &&
+    shopArchetypeHasStarterCatalog(archetype);
+  const activeSample = sampleStatus?.status === "ACTIVE" ? sampleStatus : null;
+
+  const loadSampleStatus = useCallback(async () => {
+    setSampleStatusLoaded(false);
+    try {
+      const res = await fetch("/api/bms/onboarding/sample-data", { credentials: "include" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error || t("admin_getting_started.sample_status_failed"));
+      setSampleStatus(body?.sample?.status === "DELETED" ? null : (body?.sample ?? null));
+      setSampleStatusLoaded(true);
+    } catch (e: any) {
+      message.error(e?.message || t("admin_getting_started.sample_status_failed"));
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void loadSampleStatus();
+  }, [loadSampleStatus]);
 
   const shopInfoDone = Boolean(
     tenant?.name &&
@@ -163,7 +202,7 @@ export default function Page() {
   }, [completedKeys.join("|"), data, loading, saveProgress, skippedKeys.join("|"), storedProgress?.dismissedAt]);
 
   if (error) {
-    return <Alert type="error" showIcon message={t("admin_getting_started.load_error")} description={error.message} />;
+    return <Alert closable type="error" showIcon message={t("admin_getting_started.load_error")} description={error.message} />;
   }
 
   const completed = steps.filter((s) => s.done).length;
@@ -175,17 +214,51 @@ export default function Page() {
       const res = await fetch("/api/bms/onboarding/sample-data", {
         method: "POST",
         credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mode: "STARTER_CATALOG" }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body?.error || t("admin_getting_started.sample_failed"));
       message.success(t("admin_getting_started.sample_success"));
       syncedProgress.current = false;
-      await refetch();
+      await Promise.all([refetch(), loadSampleStatus()]);
     } catch (e: any) {
       message.error(e?.message || t("admin_getting_started.sample_failed"));
     } finally {
       setCreatingSample(false);
     }
+  }
+
+  function confirmDeleteSampleData() {
+    Modal.confirm({
+      title: t("admin_getting_started.sample_delete_confirm_title"),
+      content: t("admin_getting_started.sample_delete_confirm_desc"),
+      okText: t("admin_getting_started.btn_delete_sample"),
+      okButtonProps: { danger: true },
+      cancelText: t("common.cancel"),
+      onOk: async () => {
+        setDeletingSample(true);
+        try {
+          const res = await fetch("/api/bms/onboarding/sample-data", {
+            method: "DELETE",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ confirmation: "DELETE SAMPLE" }),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(body?.error || t("admin_getting_started.sample_delete_failed"));
+          message.success(t("admin_getting_started.sample_delete_success"));
+          setSampleStatus(null);
+          syncedProgress.current = false;
+          await Promise.all([refetch(), loadSampleStatus()]);
+        } catch (e: any) {
+          message.error(e?.message || t("admin_getting_started.sample_delete_failed"));
+          throw e;
+        } finally {
+          setDeletingSample(false);
+        }
+      },
+    });
   }
 
   async function skipStep(key: string) {
@@ -202,6 +275,7 @@ export default function Page() {
 
   return (
     <div style={{ maxWidth: 1120 }}>
+      <GuideLinks start slugs={["shop-team-users", "pos-pin-readiness", "opening-checklist"]} />
       <Card loading={loading} style={{ marginBottom: 16 }}>
         <Space direction="vertical" size={4} style={{ width: "100%" }}>
           <Title level={2} style={{ margin: 0 }}>{t("admin_getting_started.page_title")}</Title>
@@ -210,9 +284,9 @@ export default function Page() {
           </Paragraph>
           <Space wrap>
             <Tag color="blue">{tenant?.name || t("admin_getting_started.your_shop")}</Tag>
-            <Tag>{tenant?.slug ? `/${tenant.slug}` : "slug pending"}</Tag>
-            <Tag color="purple">{archetypeLabel(archetype)}</Tag>
-            {profile?.businessType ? <Tag color="geekblue">businessType: {profile.businessType}</Tag> : null}
+            <Tag>{tenant?.slug ? `/${tenant.slug}` : uiText("admin_ui.en_slug_pending_c8da4")}</Tag>
+            <Tag color="purple">{localizedShopArchetypeLabel(archetype, t)}</Tag>
+            {profile?.businessType ? <Tag color="geekblue">{uiText("admin_ui.en_businesstype_d1ff0")} {profile.businessType}</Tag> : null}
           </Space>
         </Space>
         <Divider />
@@ -239,7 +313,7 @@ export default function Page() {
         </Row>
       </Card>
 
-      <Alert
+      <Alert closable
         style={{ marginBottom: 16 }}
         type={restockFirstClass ? "success" : "info"}
         showIcon
@@ -258,21 +332,40 @@ export default function Page() {
         }
       />
 
+      {archetype && (
+        <Card style={{ marginBottom: 16 }}>
+          <Space direction="vertical" size={8} style={{ width: "100%" }}>
+            <Title level={4} style={{ margin: 0 }}>{t("admin_getting_started.category_templates_title")}</Title>
+            <Paragraph style={{ marginBottom: 0 }}>{t("admin_getting_started.category_templates_desc")}</Paragraph>
+            <Button loading={applyingCategories} onClick={async () => {
+              try {
+                const result = await applyStarterCategories();
+                const count = Number(result.data?.bmsApplyStarterCategories?.createdCount ?? 0);
+                message.success(count > 0
+                  ? `${t("admin_getting_started.category_templates_success")} ${count}`
+                  : t("admin_getting_started.category_templates_unchanged"));
+              } catch (e: any) {
+                message.error(e?.message || t("admin_getting_started.category_templates_failed"));
+              }
+            }}>
+              {t("admin_getting_started.btn_apply_categories")}
+            </Button>
+          </Space>
+        </Card>
+      )}
+
       {canOfferSampleData && (
         <Card style={{ marginBottom: 16 }}>
           <Space direction="vertical" size={8} style={{ width: "100%" }}>
             <Title level={4} style={{ margin: 0 }}>{t("admin_getting_started.sample_card_title")}</Title>
             <Paragraph style={{ marginBottom: 0 }}>
-              {t("admin_getting_started.sample_card_desc_1")}{restockFirstClass ? " restock subscriptions" : t("admin_getting_started.sample_card_desc_workflow")}.
+              {t("admin_getting_started.sample_card_desc")}
             </Paragraph>
             <Space wrap>
               <Tag color="blue">{t("admin_getting_started.tag_products")}</Tag>
-              <Tag color="blue">{t("admin_getting_started.tag_customers")}</Tag>
-              <Tag color="blue">{t("admin_getting_started.tag_orders")}</Tag>
-              <Tag color="blue">{t("admin_getting_started.tag_conversations")}</Tag>
-              <Tag color="blue">{t("admin_getting_started.tag_coupons")}</Tag>
-              <Tag color="cyan">{t("admin_getting_started.tag_purchase_orders")}</Tag>
-              {restockFirstClass ? <Tag color="gold">Restock 8</Tag> : null}
+              <Tag>{t("admin_getting_started.tag_draft")}</Tag>
+              <Tag>{t("admin_getting_started.tag_zero_stock")}</Tag>
+              <Tag>{t("admin_getting_started.tag_offline_only")}</Tag>
             </Space>
             <Space wrap>
               <Button type="primary" loading={creatingSample} onClick={createSampleData}>
@@ -286,6 +379,46 @@ export default function Page() {
         </Card>
       )}
 
+      {activeSample && (
+        <Card style={{ marginBottom: 16 }}>
+          <Space direction="vertical" size={8} style={{ width: "100%" }}>
+            <Title level={4} style={{ margin: 0 }}>{t("admin_getting_started.sample_active_title")}</Title>
+            <Paragraph style={{ marginBottom: 0 }}>
+              {t("admin_getting_started.sample_active_desc")}
+            </Paragraph>
+            <Space wrap>
+              <Tag color="purple">{localizedShopArchetypeLabel(activeSample.archetype, t)}</Tag>
+              <Tag color="blue">{activeSample.products.length} {t("admin_getting_started.sample_products_unit")}</Tag>
+              <Tag color={activeSample.blocked ? "orange" : "green"}>
+                {activeSample.blocked
+                  ? t("admin_getting_started.sample_delete_blocked_tag")
+                  : t("admin_getting_started.sample_delete_ready_tag")}
+              </Tag>
+            </Space>
+            {activeSample.blocked ? (
+              <Alert
+                closable
+                type="warning"
+                showIcon
+                message={t("admin_getting_started.sample_delete_blocked_title")}
+                description={t("admin_getting_started.sample_delete_blocked_desc")}
+              />
+            ) : null}
+            <Space wrap>
+              <Link href="/admin/products"><Button>{t("admin_getting_started.btn_review_sample")}</Button></Link>
+              <Button
+                danger
+                loading={deletingSample}
+                disabled={activeSample.blocked}
+                onClick={confirmDeleteSampleData}
+              >
+                {t("admin_getting_started.btn_delete_sample")}
+              </Button>
+            </Space>
+          </Space>
+        </Card>
+      )}
+
       <Row gutter={[16, 16]}>
         {steps.map((step) => (
           <Col xs={24} md={12} key={step.key}>
@@ -294,7 +427,7 @@ export default function Page() {
                 <Space>
                   {step.icon}
                   <span>{step.title}</span>
-                  {step.recommended ? <Tag color="gold">Recommended</Tag> : null}
+                  {step.recommended ? <Tag color="gold">{uiText("admin_ui.en_recommended_9ef93")}</Tag> : null}
                 </Space>
               }
               extra={
@@ -305,6 +438,7 @@ export default function Page() {
               style={{ height: "100%" }}
             >
               <Paragraph>{step.description}</Paragraph>
+              <GuideLinks slugs={step.key === "shop" ? ["shop-profile-setup"] : step.key === "payment" || step.key === "products" ? ["opening-payments-products"] : step.key === "channels" ? ["channel-setup-overview", "verify-inbox-channels"] : ["opening-checklist"]} />
               <Space wrap>
                 <Link href={step.href}>
                   <Button type={step.done ? "default" : "primary"}>{step.buttonLabel}</Button>

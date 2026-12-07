@@ -5,7 +5,6 @@ import {
   Layout,
   Button,
   Tooltip,
-  Space,
   Avatar,
   Typography,
   Dropdown,
@@ -15,7 +14,7 @@ import {
   Modal,
   Badge,
 } from "antd";
-import type { InputRef } from "antd";
+import type { RefSelectProps } from "antd";
 import type { MenuProps } from "antd";
 import {
   UserOutlined,
@@ -38,7 +37,7 @@ import {
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { gql, useQuery } from "@apollo/client";
 
 import { useSession } from "@/lib/useSession";
@@ -47,13 +46,33 @@ import { useI18n } from "@/lib/i18nContext";
 import ThemeToggle from "@/components/ThemeToggle";
 import type { Lang } from "@/i18n";
 import { getLangCookie, setLangCookie } from "@/lib/lang";
+import { localeFromPublicPath, localizedPublicPath, stripPublicLocale } from "@/lib/publicSeo";
 
 const { Header } = Layout;
 const { Text } = Typography;
 
-// ปิดไว้ก่อน — ค้นหา/ศูนย์ช่วยเหลือยังเป็นของ project เดิม (ไม่เกี่ยว BMS) เปิดใหม่เมื่อมีของจริงให้ผูก
-const SHOW_HEADER_SEARCH = false;
+// Admin ค้น catalog ตามสิทธิ์; ผู้ใช้ทั่วไปค้นเฉพาะบทเรียนสาธารณะที่ /learn
+const SHOW_HEADER_SEARCH = true;
 const SHOW_HEADER_HELP = false;
+const HEADER_SEARCH_HISTORY_KEY = "bmsKnowledgeSearchHistory";
+const PUBLIC_SEARCH_HISTORY_KEY = "bmsPublicLearningSearchHistory";
+const SEARCH_HISTORY_LIMIT = 10;
+
+function normalizeSearchHistory(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const term = item.trim();
+    if (!term || seen.has(term)) continue;
+    seen.add(term);
+    normalized.push(term);
+    if (normalized.length === SEARCH_HISTORY_LIMIT) break;
+  }
+  return normalized;
+}
 
 const labelOf: Record<Lang, string> = { th: "ไทย", en: "English" };
 const flagOf: Record<Lang, string> = { th: "🇹🇭", en: "🇺🇸" };
@@ -110,10 +129,16 @@ export default function HeaderBar({
   isMobile = false,
 }: HeaderBarProps) {
   const router = useRouter();
+  const pathname = usePathname() || "/";
   const { user: userSession, admin: adminSession, refreshSession } = useSession();
   const { t, lang, setLang } = useI18n();
   const isAdminSession = Boolean(adminSession);
   const hasSession = Boolean(userSession || adminSession);
+  const showHeaderSearch = SHOW_HEADER_SEARCH && isAdminSession;
+  const showPublicLearningSearch = SHOW_HEADER_SEARCH && !isAdminSession;
+  const searchHistoryKey = isAdminSession
+    ? `${HEADER_SEARCH_HISTORY_KEY}:${adminSession?.id ?? "unknown-admin"}`
+    : PUBLIC_SEARCH_HISTORY_KEY;
 
   const [viewMode, setViewMode] = useState<ViewMode>(isMobile ? "mobile" : "desktop");
   const isMobileView = viewMode === "mobile";
@@ -154,11 +179,13 @@ export default function HeaderBar({
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [isMacKeyboard, setIsMacKeyboard] = useState(false);
 
-  const searchInputRef = useRef<InputRef | null>(null);
-  const mobileSearchInputRef = useRef<InputRef | null>(null);
+  const searchInputRef = useRef<RefSelectProps | null>(null);
+  const mobileSearchInputRef = useRef<RefSelectProps | null>(null);
 
   useEffect(() => {
+    setIsMacKeyboard(navigator.platform.toLowerCase().includes("mac"));
     const updateMode = () => {
       setViewMode(getViewMode(window.innerWidth));
     };
@@ -181,17 +208,20 @@ export default function HeaderBar({
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      const raw = window.localStorage.getItem("globalSearchHistory");
+      const raw = window.localStorage.getItem(searchHistoryKey);
+      setSearchHistory([]);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setSearchHistory(parsed.filter((x) => typeof x === "string"));
+        const normalized = normalizeSearchHistory(parsed);
+        setSearchHistory(normalized);
+        if (JSON.stringify(parsed) !== JSON.stringify(normalized)) {
+          window.localStorage.setItem(searchHistoryKey, JSON.stringify(normalized));
         }
       }
     } catch (e) {
       console.warn("[Search] load history error", e);
     }
-  }, []);
+  }, [searchHistoryKey]);
 
   useEffect(() => {
     if (!isDesktopView) return;
@@ -201,13 +231,14 @@ export default function HeaderBar({
       const metaPressed = isMac ? e.metaKey : e.ctrlKey;
       if (metaPressed && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        searchInputRef.current?.focus?.();
+        if (showHeaderSearch) searchInputRef.current?.focus?.();
+        else if (showPublicLearningSearch) setMobileSearchOpen(true);
       }
     };
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [isDesktopView]);
+  }, [isDesktopView, showHeaderSearch, showPublicLearningSearch]);
 
   useEffect(() => {
     if (!mobileSearchOpen) return;
@@ -217,11 +248,31 @@ export default function HeaderBar({
     return () => window.clearTimeout(id);
   }, [mobileSearchOpen]);
 
+  useEffect(() => {
+    if (!mobileSearchOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileSearchOpen(false);
+    };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [mobileSearchOpen]);
+
   const changeLang = (nextLang: Lang) => {
     if (nextLang === currentLang) return;
     setLangCookie(nextLang);
     setCurrentLang(nextLang);
     setLang?.(nextLang);
+    if (localeFromPublicPath(pathname)) {
+      const nextPath = localizedPublicPath(stripPublicLocale(pathname), nextLang);
+      window.location.assign(`${nextPath}${window.location.search}${window.location.hash}`);
+      return;
+    }
     router.refresh();
   };
 
@@ -254,14 +305,18 @@ export default function HeaderBar({
   const saveHistory = (list: string[]) => {
     setSearchHistory(list);
     if (typeof window !== "undefined") {
-      window.localStorage.setItem("globalSearchHistory", JSON.stringify(list));
+      try {
+        window.localStorage.setItem(searchHistoryKey, JSON.stringify(list));
+      } catch (e) {
+        console.warn("[Search] save history error", e);
+      }
     }
   };
 
   const addToHistory = (term: string) => {
     const trimmed = term.trim();
     if (!trimmed) return;
-    const next = [trimmed, ...searchHistory.filter((x) => x !== trimmed)].slice(0, 10);
+    const next = normalizeSearchHistory([trimmed, ...searchHistory]);
     saveHistory(next);
   };
 
@@ -277,7 +332,10 @@ export default function HeaderBar({
     addToHistory(q);
     setSearchValue(q);
     setMobileSearchOpen(false);
-    router.push(`/search?q=${encodeURIComponent(q)}`, { scroll: false });
+    const destination = isAdminSession
+      ? "/admin/search"
+      : localizedPublicPath("/learn", currentLang);
+    router.push(`${destination}?q=${encodeURIComponent(q)}`, { scroll: false });
   };
 
   const handleSearchSelect = (value: string) => {
@@ -465,9 +523,9 @@ export default function HeaderBar({
         items.push(
           {
             key: "help",
-            label: t("header.help") || "Help",
+            label: t("header.help"),
             icon: <QuestionCircleOutlined />,
-            onClick: () => router.push("/help"),
+            onClick: () => router.push(localizedPublicPath("/help", currentLang)),
           },
           { type: "divider" }
         );
@@ -478,25 +536,25 @@ export default function HeaderBar({
           key: "demo",
           label: t("header.demo"),
           icon: <MessageOutlined />,
-          onClick: () => router.push("/demo"),
+          onClick: () => router.push(localizedPublicPath("/demo", currentLang)),
         },
         {
           key: "workflow",
           label: t("header.workflow"),
           icon: <ApiOutlined />,
-          onClick: () => router.push("/#workflow"),
+          onClick: () => router.push(localizedPublicPath("/#workflow", currentLang)),
         },
         {
           key: "security",
           label: t("header.security"),
           icon: <SafetyOutlined />,
-          onClick: () => router.push("/#security"),
+          onClick: () => router.push(localizedPublicPath("/#security", currentLang)),
         },
         {
           key: "pricing",
           label: t("header.pricing"),
           icon: <ShopOutlined />,
-          onClick: () => router.push("/#pricing"),
+          onClick: () => router.push(localizedPublicPath("/#pricing", currentLang)),
         },
         {
           key: "signup",
@@ -510,15 +568,21 @@ export default function HeaderBar({
       if (SHOW_HEADER_HELP) items.push(
         {
           key: "help",
-          label: t("header.help") || "Help",
+          label: t("header.help"),
           icon: <QuestionCircleOutlined />,
-          onClick: () => router.push("/help"),
+          onClick: () => router.push(localizedPublicPath("/help", currentLang)),
         },
         { type: "divider" }
       );
     }
 
     items.push(
+      {
+        key: "learning-center",
+        label: t("header.learningCenter"),
+        icon: <QuestionCircleOutlined />,
+        onClick: () => router.push(localizedPublicPath("/learn", currentLang)),
+      },
       {
         key: "lang-th",
         disabled: currentLang === "th",
@@ -551,12 +615,12 @@ export default function HeaderBar({
   return (
     <>
       <Header
+        className="jachoei-header"
         style={{
           background: "rgba(var(--app-surface-rgb),0.88)",
           backdropFilter: "blur(14px)",
           WebkitBackdropFilter: "blur(14px)",
           padding: 0,
-          height: isMobileView ? 58 : 72,
           borderBottom: "1px solid var(--app-border)",
           position: "sticky",
           top: 0,
@@ -567,13 +631,13 @@ export default function HeaderBar({
       >
         <div className="jachoei-header-shell">
           <div className="jachoei-header-left">
-            <Link href="/" aria-label={t("common.go_home")} className="jachoei-brand-link">
+            <Link href={localizedPublicPath("/", currentLang)} aria-label={t("common.go_home")} className="jachoei-brand-link">
               <span className="jachoei-brand-icon">
                 <img
                   src="/icons/icon.svg"
                   width={46}
                   height={46}
-                  alt="BMS"
+                  alt="BMS POS+"
                   style={{
                     display: "block",
                     width: "100%",
@@ -598,10 +662,11 @@ export default function HeaderBar({
             </Link>
           </div>
 
-          {!isMobileView && SHOW_HEADER_SEARCH && (
+          {!isMobileView && showHeaderSearch && (
             <div className="jachoei-header-center">
               <div className="jachoei-search-wrap">
                 <AutoComplete
+                  ref={searchInputRef}
                   value={searchValue}
                   onChange={setSearchValue}
                   onSelect={handleSearchSelect}
@@ -609,7 +674,6 @@ export default function HeaderBar({
                   popupMatchSelectWidth
                 >
                   <Input
-                    ref={searchInputRef}
                     size={isTabletView ? "middle" : "large"}
                     placeholder={t("header.searchPlaceholder")}
                     prefix={
@@ -653,7 +717,7 @@ export default function HeaderBar({
                               gap: 4,
                             }}
                           >
-                            <span className="jachoei-kbd">Ctrl</span>
+                            <span className="jachoei-kbd">{isMacKeyboard ? "⌘" : "Ctrl"}</span>
                             <span style={{ opacity: 0.7 }}>+</span>
                             <span className="jachoei-kbd">K</span>
                           </span>
@@ -697,18 +761,19 @@ export default function HeaderBar({
             </div>
           )}
 
-          {!isMobileView && !hasSession && !SHOW_HEADER_SEARCH && (
+          {!isMobileView && !hasSession && !showHeaderSearch && (
             <nav className="jachoei-product-nav" aria-label={t("header.productNavigation")}>
-              <Link href="/#workflow">{t("header.workflow")}</Link>
-              <Link href="/demo">{t("header.demo")}</Link>
-              <Link href="/#security">{t("header.security")}</Link>
-              <Link href="/#pricing">{t("header.pricing")}</Link>
+              <Link href={localizedPublicPath("/#workflow", currentLang)}>{t("header.workflow")}</Link>
+              <Link href={localizedPublicPath("/demo", currentLang)}>{t("header.demo")}</Link>
+              <Link href={localizedPublicPath("/#security", currentLang)}>{t("header.security")}</Link>
+              <Link href={localizedPublicPath("/#pricing", currentLang)}>{t("header.pricing")}</Link>
+              <Link href={localizedPublicPath("/learn", currentLang)}>{t("header.learningCenter")}</Link>
             </nav>
           )}
 
           <div className="jachoei-header-right">
-            <Space size={isMobileView ? 4 : 6} align="center">
-              {isMobileView && SHOW_HEADER_SEARCH && (
+            <div className="jachoei-header-actions">
+              {isMobileView && showHeaderSearch && (
                 <Tooltip title={t("header.searchPlaceholder")}>
                   <Button
                     type="text"
@@ -721,7 +786,7 @@ export default function HeaderBar({
 
               {userSession && (
                 <>
-                  <Tooltip title={t("header.newPost") || "New post"}>
+                  <Tooltip title={t("header.newPost")}>
                     <Button
                       type="text"
                       style={iconButtonStyle}
@@ -759,9 +824,22 @@ export default function HeaderBar({
                 </>
               )}
 
+              {showPublicLearningSearch && (
+                <Tooltip title={t("header.searchPlaceholder")}>
+                  <Button
+                    type="text"
+                    data-public-learning-search-trigger
+                    style={iconButtonStyle}
+                    onClick={() => setMobileSearchOpen(true)}
+                    icon={<SearchOutlined style={{ fontSize: 18 }} />}
+                    aria-label={t("header.searchPlaceholder")}
+                  />
+                </Tooltip>
+              )}
+
               <ThemeToggle />
 
-              {!isMobileView ? (
+              <span className="jachoei-desktop-language">
                 <Dropdown
                   menu={{ items: languageMenu }}
                   trigger={["click"]}
@@ -785,7 +863,8 @@ export default function HeaderBar({
                     </span>
                   </Button>
                 </Dropdown>
-              ) : (
+              </span>
+              <span className="jachoei-mobile-menu">
                 <Dropdown
                   menu={{ items: mobileOverflowMenu }}
                   trigger={["click"]}
@@ -802,7 +881,7 @@ export default function HeaderBar({
                     />
                   </Tooltip>
                 </Dropdown>
-              )}
+              </span>
 
               {isDesktopView && SHOW_HEADER_HELP && (
                 <Tooltip title={t("header.help")}>
@@ -867,8 +946,9 @@ export default function HeaderBar({
                     arrow
                   >
                     <Avatar
+                      data-header-profile-avatar
                       size={isMobileView ? 34 : 38}
-                      src={isAdminSession ? undefined : me?.avatar}
+                      src={(isAdminSession ? adminSession?.avatar : me?.avatar) || undefined}
                       style={{
                         background: "linear-gradient(135deg, #64748b 0%, #334155 100%)",
                         cursor: "pointer",
@@ -881,42 +961,41 @@ export default function HeaderBar({
                 </>
               ) : (
                 <>
-                  {isDesktopView && (
-                    <Button
-                      type="primary"
-                      icon={<RocketOutlined />}
-                      size="large"
-                      onClick={() => router.push("/shop-signup")}
-                      className="jachoei-signup-btn"
-                    >
-                      {t("header.startFree")}
-                    </Button>
-                  )}
+                  <Button
+                    type="primary"
+                    icon={<RocketOutlined />}
+                    size="large"
+                    onClick={() => router.push("/shop-signup")}
+                    className="jachoei-signup-btn"
+                  >
+                    {t("header.startFree")}
+                  </Button>
                   <Button
                     icon={<LoginOutlined />}
                     size={isMobileView ? "middle" : "large"}
                     onClick={() => router.push("/admin/login")}
                     className="jachoei-login-btn"
                   >
-                    {!isMobileView && t("common.login")}
+                    <span className="jachoei-login-label">{t("common.login")}</span>
                   </Button>
                 </>
               )}
-            </Space>
+            </div>
           </div>
         </div>
       </Header>
 
-      {isMobileView && SHOW_HEADER_SEARCH && mobileSearchOpen && (
+      {(showPublicLearningSearch || (isMobileView && showHeaderSearch)) && mobileSearchOpen && (
         <div className="jachoei-mobile-search-backdrop" onClick={() => setMobileSearchOpen(false)}>
           <div
             className="jachoei-mobile-search-card"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
+            aria-modal="true"
             aria-label={t("common.search")}
           >
             <div className="jachoei-mobile-search-top">
-              <Text style={{ fontWeight: 700, color: "var(--app-text)" }}>
+              <Text className="jachoei-mobile-search-title">
                 {t("header.searchPlaceholder")}
               </Text>
 
@@ -924,18 +1003,21 @@ export default function HeaderBar({
                 type="text"
                 onClick={() => setMobileSearchOpen(false)}
                 icon={<CloseCircleFilled style={{ color: "var(--app-muted)" }} />}
+                aria-label={t("header.searchClose")}
               />
             </div>
 
             <AutoComplete
+              ref={mobileSearchInputRef}
               value={searchValue}
               onChange={setSearchValue}
               onSelect={handleSearchSelect}
               options={searchOptions}
               popupMatchSelectWidth
+              className="jachoei-mobile-search-autocomplete"
+              style={{ width: "100%" }}
             >
               <Input
-                ref={mobileSearchInputRef}
                 size="large"
                 placeholder={t("header.searchPlaceholder")}
                 prefix={<SearchOutlined style={{ color: "var(--app-muted)" }} />}
@@ -964,456 +1046,43 @@ export default function HeaderBar({
                 onPressEnter={() => handleSearchSubmit()}
               />
             </AutoComplete>
+
+            {searchHistory.length > 0 && (
+              <section className="jachoei-search-history" data-search-history>
+                <div className="jachoei-search-history-header">
+                  <Text className="jachoei-search-history-title">
+                    <HistoryOutlined aria-hidden="true" />
+                    {t("header.searchRecent")}
+                  </Text>
+                  <Button
+                    type="text"
+                    size="small"
+                    className="jachoei-search-history-clear"
+                    onClick={clearHistory}
+                  >
+                    {t("header.searchClearHistory")}
+                  </Button>
+                </div>
+                <div className="jachoei-search-history-list">
+                  {searchHistory.map((term) => (
+                    <button
+                      type="button"
+                      key={term}
+                      className="jachoei-search-history-item"
+                      data-search-history-item={term}
+                      onClick={() => handleSearchSelect(term)}
+                    >
+                      <HistoryOutlined aria-hidden="true" />
+                      <span>{term}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         </div>
       )}
 
-      <style>{`
-        .jachoei-header-shell {
-          max-width: 1400px;
-          margin: 0 auto;
-          height: 100%;
-          display: grid;
-          /* คอลัมน์กลางต้อง min เป็น 0 เสมอ — ตอน login แล้วมันว่างเปล่า (search ปิดด้วย
-             SHOW_HEADER_SEARCH, product nav โชว์เฉพาะตอนยังไม่ login) ถ้าตั้ง min เป็น 500px
-             ค้างไว้ พื้นที่นั้นจะถูกจองทั้งที่ไม่มีอะไรอยู่ แล้วดันคอลัมน์ขวา (ปุ่ม Live
-             Dashboard/Inbox/Dashboard) ล้นออกนอกจอ ทำให้ทั้งหน้าเลื่อนแนวนอน */
-          grid-template-columns: minmax(240px, 360px) minmax(0, 1fr) auto;
-          align-items: center;
-          gap: 18px;
-          padding: 0 18px;
-        }
-
-        .jachoei-header-left {
-          min-width: 0;
-          overflow: hidden;
-        }
-
-        .jachoei-brand-link {
-          display: inline-flex;
-          align-items: center;
-          gap: 12px;
-          text-decoration: none;
-          padding: 6px 4px;
-          border-radius: 18px;
-          min-width: 0;
-          max-width: 100%;
-        }
-
-        .jachoei-brand-icon {
-          width: 46px;
-          height: 46px;
-          border-radius: 16px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          overflow: hidden;
-          // background: linear-gradient(135deg, #0f172a 0%, #334155 100%);
-          // box-shadow: 0 10px 24px rgba(15,23,42,0.14);
-          flex-shrink: 0;
-        }
-
-        .jachoei-brand-copy {
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-        }
-
-        .jachoei-brand-title {
-          color: var(--app-text) !important;
-          font-size: 20px;
-          font-weight: 800;
-          letter-spacing: -0.3px;
-          line-height: 1.1;
-          margin: 0;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-
-        .jachoei-brand-subtitle {
-          color: rgba(var(--app-text-rgb),0.52) !important;
-          font-size: 12px;
-          line-height: 1.2;
-          margin-top: 3px;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-
-        .jachoei-header-center {
-          min-width: 0;
-          display: flex;
-          justify-content: center;
-        }
-
-        .jachoei-product-nav {
-          min-width: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 26px;
-        }
-
-        .jachoei-product-nav a {
-          color: rgba(var(--app-text-rgb),0.66);
-          font-size: 14px;
-          font-weight: 600;
-          text-decoration: none;
-          transition: color .18s ease;
-          white-space: nowrap;
-        }
-
-        .jachoei-product-nav a:hover {
-          color: var(--app-primary);
-        }
-
-        .jachoei-search-wrap {
-          width: 100%;
-          max-width: 100%;
-          min-width: 420px;
-        }
-
-        .jachoei-kbd {
-          padding: 2px 7px;
-          border-radius: 8px;
-          background: rgba(var(--app-surface-rgb),0.86);
-          border: 1px solid var(--app-border);
-          box-shadow: inset 0 1px 0 rgba(var(--app-surface-rgb),0.9);
-        }
-
-        .jachoei-header-right {
-          grid-column: 3;
-          flex-shrink: 0;
-          display: flex;
-          align-items: center;
-          justify-content: flex-end;
-          min-width: 0;
-        }
-
-        .jachoei-lang-btn {
-          border-radius: 14px !important;
-          height: 38px !important;
-          padding-inline: 12px !important;
-          color: var(--app-text) !important;
-        }
-
-        .jachoei-lang-content {
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-          line-height: 1;
-        }
-
-        .jachoei-lang-globe {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          line-height: 1;
-        }
-
-        .jachoei-lang-flag {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 18px;
-          line-height: 1;
-        }
-
-        .jachoei-lang-label {
-          display: inline-flex;
-          align-items: center;
-          line-height: 1;
-        }
-
-        .jachoei-lang-btn .anticon {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          line-height: 1;
-          vertical-align: 0;
-        }
-
-        .jachoei-login-btn {
-          border-radius: 999px !important;
-          padding-inline: 16px !important;
-          height: 40px !important;
-          border: 1px solid var(--app-border) !important;
-          box-shadow: 0 8px 18px rgba(var(--app-shadow-rgb),0.05) !important;
-        }
-
-        .jachoei-admin-quick-actions {
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          margin-right: 2px;
-          padding: 4px;
-          border-radius: 999px;
-          background: rgba(var(--app-text-rgb),0.04);
-          border: 1px solid var(--app-border);
-        }
-
-        .jachoei-admin-icon-btn {
-          position: relative;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 38px;
-          height: 38px;
-          border-radius: 999px;
-          border: none;
-          background: transparent;
-          color: var(--app-text-secondary, var(--app-text));
-          font-size: 18px;
-          cursor: pointer;
-          transition: background 120ms ease, color 120ms ease, transform 120ms ease;
-        }
-
-        .jachoei-admin-icon-btn:hover {
-          background: rgba(var(--app-text-rgb),0.08);
-          color: var(--app-text);
-          transform: translateY(-1px);
-        }
-
-        .jachoei-admin-icon-btn:focus-visible {
-          outline: 2px solid var(--app-primary);
-          outline-offset: 2px;
-        }
-
-        .jachoei-admin-icon-btn-primary {
-          background: var(--app-primary);
-          color: #fff;
-        }
-
-        .jachoei-admin-icon-btn-primary:hover {
-          background: var(--app-primary);
-          color: #fff;
-          filter: brightness(1.06);
-        }
-
-        /* Live Dashboard: ring เต้น + จุดแดงกระพริบ สื่อว่า "กำลังถ่ายทอดสด" */
-        .jachoei-admin-live-icon::before {
-          content: "";
-          position: absolute;
-          inset: -3px;
-          border-radius: 999px;
-          border: 1.5px solid #e5484d;
-          opacity: 0.55;
-          animation: jachoei-live-ring 2.2s ease-out infinite;
-        }
-
-        .jachoei-admin-live-icon::after {
-          content: "";
-          position: absolute;
-          top: 4px;
-          right: 4px;
-          width: 7px;
-          height: 7px;
-          border-radius: 999px;
-          background: #e5484d;
-          box-shadow: 0 0 0 2px var(--app-surface);
-          animation: jachoei-live-dot 1.6s ease-in-out infinite;
-        }
-
-        @keyframes jachoei-live-ring {
-          0% {
-            transform: scale(0.9);
-            opacity: 0.55;
-          }
-          70%,
-          100% {
-            transform: scale(1.35);
-            opacity: 0;
-          }
-        }
-
-        @keyframes jachoei-live-dot {
-          0%,
-          100% {
-            opacity: 1;
-          }
-          50% {
-            opacity: 0.35;
-          }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .jachoei-admin-live-icon::before {
-            animation: none;
-            opacity: 0.55;
-          }
-          .jachoei-admin-live-icon::after {
-            animation: none;
-          }
-        }
-
-        .jachoei-signup-btn {
-          border-radius: 999px !important;
-          padding-inline: 16px !important;
-          height: 40px !important;
-          box-shadow: 0 10px 24px rgba(var(--app-primary-rgb),0.18) !important;
-        }
-
-        .jachoei-admin-inbox-badge {
-          position: absolute;
-          top: -3px;
-          right: -3px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          min-width: 16px;
-          height: 16px;
-          padding: 0 4px;
-          border-radius: 999px;
-          background: #e5484d;
-          color: #fff;
-          font-size: 9.5px;
-          font-weight: 800;
-          line-height: 1;
-          box-shadow: 0 0 0 2px var(--app-surface);
-          font-variant-numeric: tabular-nums;
-        }
-
-        .jachoei-mobile-search-backdrop {
-          position: fixed;
-          inset: 0;
-          z-index: 1200;
-          background: var(--app-overlay);
-          backdrop-filter: blur(4px);
-          display: flex;
-          align-items: flex-start;
-          justify-content: center;
-          padding: 72px 10px 10px;
-        }
-
-        .jachoei-mobile-search-card {
-          width: 100%;
-          max-width: 640px;
-          background: rgba(var(--app-surface-rgb),0.98);
-          border: 1px solid var(--app-border);
-          border-radius: 20px;
-          padding: 12px;
-          box-shadow: 0 20px 50px rgba(var(--app-shadow-rgb),0.18);
-        }
-
-        html.dark .jachoei-kbd {
-          background: rgba(var(--app-text-rgb),0.06);
-          border-color: var(--app-border);
-          box-shadow: none;
-          color: var(--app-text);
-        }
-
-        html.dark .jachoei-login-btn {
-          border-color: var(--app-border) !important;
-        }
-
-        .jachoei-mobile-search-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 10px;
-        }
-
-        @media (max-width: 1399px) {
-          .jachoei-header-shell {
-            grid-template-columns: minmax(220px, 320px) minmax(0, 1fr) auto;
-            gap: 16px;
-            padding: 0 16px;
-          }
-
-          .jachoei-search-wrap {
-            min-width: 360px;
-          }
-        }
-
-        @media (max-width: 1179px) {
-          .jachoei-header-shell {
-            grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) auto;
-            gap: 12px;
-            padding: 0 12px;
-          }
-
-          .jachoei-brand-title {
-            font-size: 17px;
-          }
-
-          .jachoei-search-wrap {
-            min-width: 240px;
-          }
-
-          .jachoei-lang-btn {
-            padding-inline: 10px !important;
-          }
-
-          .jachoei-product-nav {
-            gap: 16px;
-          }
-
-          .jachoei-admin-quick-actions {
-            gap: 8px;
-          }
-        }
-
-        @media (max-width: 939px) {
-          .jachoei-product-nav {
-            display: none;
-          }
-        }
-
-        @media (max-width: 767px) {
-          .jachoei-header-shell {
-            grid-template-columns: minmax(0, 1fr) auto;
-            gap: 8px;
-            padding: 0 10px;
-          }
-
-          .jachoei-header-left {
-            min-width: 0;
-          }
-
-          .jachoei-header-right {
-            grid-column: 2;
-          }
-
-          .jachoei-brand-link {
-            gap: 8px;
-            width: 100%;
-            min-width: 0;
-          }
-
-          .jachoei-brand-icon {
-            width: 38px;
-            height: 38px;
-            border-radius: 14px;
-          }
-
-          .jachoei-brand-copy {
-            min-width: 0;
-            max-width: 100%;
-          }
-
-          .jachoei-brand-title {
-            font-size: 14px;
-          }
-
-          .jachoei-lang-btn {
-            height: 34px !important;
-            padding-inline: 8px !important;
-          }
-
-          .jachoei-login-btn {
-            height: 36px !important;
-            padding-inline: 12px !important;
-          }
-        }
-
-        @media (max-width: 359px) {
-          .jachoei-brand-copy {
-            display: none;
-          }
-        }
-      `}</style>
     </>
   );
 }

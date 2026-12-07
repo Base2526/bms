@@ -1,9 +1,12 @@
+import { meteredUsage } from "./aiMetering";
 // =============================================================
 // BMS AI config — ร้านตั้ง API key ของตัวเองได้ (BYOK) + ทดสอบ key
 // (เข้ารหัส api_key เหมือน channel_secret ใน lib/bms/channels.ts)
 // =============================================================
 
-import { query } from "@/lib/db";
+import { getClient, query } from "@/lib/db";
+import { beginTenantTx } from "./tenant";
+import { isRetailLocalDeployment } from "./deploymentMode";
 import {
   callAnthropicCompatibleMessages,
   DEFAULT_DEEPSEEK_MODEL,
@@ -64,46 +67,93 @@ export async function getTenantAiConfigMasked(tenantId: string) {
   };
 }
 
+export type AiBillingMode = "PLAN_POINTS" | "LOCAL_OWN_KEY" | "LOCAL_UNCONFIGURED";
+
+/** Configuration only: never tests a key, consumes quota or returns credentials. */
+export async function getAiBillingContext(tenantId: string): Promise<{
+  billingMode: AiBillingMode; connectionProvider: string | null; connectionModel: string | null;
+}> {
+  if (!isRetailLocalDeployment()) {
+    return { billingMode: "PLAN_POINTS", connectionProvider: null, connectionModel: null };
+  }
+  const own = await getTenantAiConfig(tenantId);
+  const configured = own?.apiKey?.trim()
+    ? resolveTenantByokProvider(own.apiKey, own.model, own.provider)
+    : resolveSharedAiProvider();
+  return {
+    billingMode: configured ? "LOCAL_OWN_KEY" : "LOCAL_UNCONFIGURED",
+    connectionProvider: configured?.provider ?? null,
+    connectionModel: configured?.model ?? null,
+  };
+}
+
 export async function setTenantAiKey(
   tenantId: string,
-  input: { apiKey?: string | null; model?: string | null; provider?: string | null }
+  input: { apiKey?: string | null; model?: string | null; provider?: string | null },
+  actorId?: string | null
 ): Promise<boolean> {
-  const cur = await query<any>(
-    `SELECT api_key_encrypted, model, provider
-       FROM bms_tenant_ai_config
-      WHERE tenant_id = $1`,
-    [tenantId]
-  );
-  const prev = cur.rows[0];
-
   const hasNew = (v: unknown) => typeof v === "string" && v.trim() !== "";
   if (input.provider != null && !normalizeAiProvider(input.provider)) {
     throw new Error("รองรับ AI provider เฉพาะ anthropic หรือ deepseek");
   }
-  const provider = normalizeAiProvider(input.provider ?? prev?.provider) ?? "anthropic";
-  const previousProvider = normalizeAiProvider(prev?.provider) ?? "anthropic";
-  if (prev?.api_key_encrypted && provider !== previousProvider && !hasNew(input.apiKey)) {
-    throw new Error("เมื่อเปลี่ยน AI provider ต้องกรอก API Key ของ provider ใหม่");
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, actorId ? { editorId: actorId } : undefined);
+    const tenant = await client.query(`SELECT id FROM bms_tenants WHERE id=$1 FOR UPDATE`, [tenantId]);
+    if (!tenant.rowCount) throw new Error("ไม่พบร้าน");
+    const cur = await client.query<any>(
+      `SELECT api_key_encrypted, model, provider FROM bms_tenant_ai_config
+        WHERE tenant_id=$1 FOR UPDATE`, [tenantId]
+    );
+    const prev = cur.rows[0];
+    const provider = normalizeAiProvider(input.provider ?? prev?.provider) ?? "anthropic";
+    const previousProvider = normalizeAiProvider(prev?.provider) ?? "anthropic";
+    if (prev?.api_key_encrypted && provider !== previousProvider && !hasNew(input.apiKey)) {
+      throw new Error("เมื่อเปลี่ยน AI provider ต้องกรอก API Key ของ provider ใหม่");
+    }
+    const apiKey = hasNew(input.apiKey) ? encryptSecret(input.apiKey as string) : prev?.api_key_encrypted ?? null;
+    const model = input.model !== undefined ? input.model : prev?.model ?? null;
+    await client.query(
+      `INSERT INTO bms_tenant_ai_config (tenant_id, api_key_encrypted, model, provider)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id) DO UPDATE SET
+         api_key_encrypted=EXCLUDED.api_key_encrypted, model=EXCLUDED.model,
+         provider=EXCLUDED.provider, updated_at=now()`,
+      [tenantId, apiKey, model, provider]
+    );
+    if (actorId) await client.query(
+      `INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+       VALUES($1,$2,'ai.set_key',$1::uuid::text,$3::jsonb)`,
+      [tenantId, actorId, JSON.stringify({ provider, model })]
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
   }
-  const apiKey = hasNew(input.apiKey) ? encryptSecret(input.apiKey as string) : prev?.api_key_encrypted ?? null;
-  const model = input.model !== undefined ? input.model : prev?.model ?? null;
-
-  await query(
-    `INSERT INTO bms_tenant_ai_config (tenant_id, api_key_encrypted, model, provider)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (tenant_id) DO UPDATE SET
-       api_key_encrypted = EXCLUDED.api_key_encrypted,
-       model             = EXCLUDED.model,
-       provider          = EXCLUDED.provider,
-       updated_at        = now()`,
-    [tenantId, apiKey, model, provider]
-  );
-  return true;
 }
 
-export async function removeTenantAiKey(tenantId: string): Promise<boolean> {
-  await query(`DELETE FROM bms_tenant_ai_config WHERE tenant_id = $1`, [tenantId]);
-  return true;
+export async function removeTenantAiKey(tenantId: string, actorId?: string | null): Promise<boolean> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, actorId ? { editorId: actorId } : undefined);
+    await client.query(`DELETE FROM bms_tenant_ai_config WHERE tenant_id=$1`, [tenantId]);
+    if (actorId) await client.query(
+      `INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+       VALUES($1,$2,'ai.remove_key',$1::uuid::text,'{}'::jsonb)`,
+      [tenantId, actorId]
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export type TestAiKeyResult = { ok: boolean; message: string };
@@ -169,7 +219,6 @@ export async function testTenantAiKey(tenantId: string): Promise<TestAiKeyResult
     if (!resp.ok) {
       await finalizeAiUsageEvent(usageEventId, {
         status: "failed",
-        providerCalls: 1,
         errorMessage: `DeepSeek API ${resp.status}`,
       });
       return {
@@ -182,9 +231,7 @@ export async function testTenantAiKey(tenantId: string): Promise<TestAiKeyResult
     };
     await finalizeAiUsageEvent(usageEventId, {
       status: "completed",
-      providerCalls: 1,
-      inputTokens: payload.usage?.input_tokens ?? null,
-      outputTokens: payload.usage?.output_tokens ?? null,
+      ...meteredUsage(payload.usage),
     });
     return {
       ok: true,
@@ -193,7 +240,6 @@ export async function testTenantAiKey(tenantId: string): Promise<TestAiKeyResult
   } catch (e: any) {
     await finalizeAiUsageEvent(usageEventId, {
       status: "failed",
-      providerCalls: 1,
       errorMessage: e?.message || "DeepSeek key test failed",
     });
     return {

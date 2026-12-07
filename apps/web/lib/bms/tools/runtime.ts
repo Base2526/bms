@@ -14,15 +14,19 @@ import {
   type AiCredentials,
 } from "../ai";
 import { callAnthropicCompatibleMessages } from "../aiProvider";
+import { recordCustomerToolEvidence } from "../customerAnswerEvidence";
 import {
   estimateCachedAiCostUsd,
   finalizeAiUsageEvent,
+  AiUsageAdmissionError,
   hasAiCostRate,
   recordAiProviderAttempt,
+  type AiProviderUsage,
 } from "../aiUsage";
 import { audit } from "../audit";
 import { reportBmsFailure, type BmsFailureCode } from "../failureAlert";
 import { requirePermission } from "../permissions";
+import { customerStoreFacts } from "../customerStoreContext";
 import {
   ToolArgError,
   type BmsTool,
@@ -38,6 +42,14 @@ export type ToolTraceEntry = {
   ok: boolean;
   summary: string;
 };
+
+function rememberStoreRead(toolName: string, result: ToolResult, input: Record<string, unknown>, ec: ExecCtx) {
+  if (toolName !== "get_store_info" || ec.surface !== "customer") return;
+  ec.customerStoreRead = {
+    facts: customerStoreFacts(result),
+    branch: typeof input.branch === "string" ? input.branch.trim() : null,
+  };
+}
 
 export type ToolLoopResult = {
   reply: string;
@@ -174,6 +186,8 @@ const SENSITIVE_TOOL_INTENT: Readonly<Record<string, RegExp>> = {
   refund_payment: /(คืนเงิน|refund)/i,
   cancel_order: /(ยกเลิก|cancel).*(ออเดอร์|order|คำสั่งซื้อ)/i,
   adjust_stock: /(ปรับ|แก้|เพิ่ม|ลด|adjust).*(สต็อก|stock|inventory)/i,
+  create_purchase_order: /(สร้าง|ทำ|เปิด|create).*(ใบสั่งซื้อ|purchase order|\bpo\b)/i,
+  propose_stock_transfer: /(สร้าง|ทำ|เสนอ|โอน|transfer).*(ใบโอน|สต็อก|stock|inventory|สาขา)/i,
   merge_customers: /(รวม|merge).*(ลูกค้า|customer)/i,
   cancel_purchase_order: /(ยกเลิก|cancel).*(ใบสั่งซื้อ|purchase order|\bpo\b)/i,
   cancel_shipment: /(ยกเลิก|cancel).*(จัดส่ง|ขนส่ง|shipment)/i,
@@ -214,6 +228,7 @@ export function hasSensitiveStaffIntent(
  * ค้างยังต้องพึ่ง statement_timeout ฝั่ง Postgres ตามปกติ
  */
 const TOOL_TIMEOUT_MS = 30_000;
+class ToolEvidenceTimeout extends Error {}
 
 async function executeToolBounded(
   tool: BmsTool,
@@ -226,7 +241,7 @@ async function executeToolBounded(
       tool.execute(input, ec),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`ทูล ${tool.name} ใช้เวลาเกิน ${TOOL_TIMEOUT_MS} ms`)),
+          () => reject(new ToolEvidenceTimeout(`ทูล ${tool.name} ใช้เวลาเกิน ${TOOL_TIMEOUT_MS} ms`)),
           TOOL_TIMEOUT_MS
         );
       }),
@@ -247,6 +262,13 @@ async function authorizeTool(tool: BmsTool, ec: ExecCtx): Promise<void> {
   if (ec.surface === "customer" && tool.sensitive) {
     throw new ToolAccessError("ลูกค้าเรียกทูลที่ต้องยืนยันไม่ได้");
   }
+  if (ec.surface === "customer") {
+    const actualMode = ec.customerMode ?? "shop_commerce";
+    const requiredMode = tool.customerMode ?? "shop_commerce";
+    if (actualMode !== requiredMode) {
+      throw new ToolAccessError(`ทูล ${tool.name} ใช้กับ customer mode นี้ไม่ได้`);
+    }
+  }
   if (ec.surface === "staff" && tool.permission) {
     if (!ec.ctx) throw new ToolAccessError("ไม่มี staff context สำหรับตรวจสิทธิ์");
     try {
@@ -260,7 +282,7 @@ async function authorizeTool(tool: BmsTool, ec: ExecCtx): Promise<void> {
 function assertSingleCustomerOrderWrite(tool: BmsTool, ec: ExecCtx): void {
   if (
     ec.surface === "customer" &&
-    ec.createdOrderId &&
+    (ec.createdOrderId || ec.restaurantRequestId) &&
     (tool.name === "create_order" || tool.name === "reorder")
   ) {
     throw new ToolArgError(
@@ -284,7 +306,9 @@ async function auditToolCall(
     permission: tool?.permission ?? null,
     sensitive: Boolean(tool?.sensitive),
     channel: ec.surface === "customer" ? ec.channel ?? null : null,
-  });
+    customerMode: ec.surface === "customer" ? ec.customerMode ?? "shop_commerce" : null,
+    conversationId: ec.conversationId ?? null,
+  }, { actorKind: "AI", source: ec.surface === "customer" ? "CUSTOMER_AI" : "STAFF_AI", targetKind: "AI_TOOL" });
 }
 
 async function callProviderMessages(
@@ -343,6 +367,8 @@ function isRetryableProviderError(err: unknown): boolean {
 
 export type ToolLoopOptions = {
   tenantId: string;
+  /** Reject a text-only configured model before the provider call or quota charge. */
+  requiresVision?: boolean;
   /** ส่วนที่ต้อง byte-identical ทุก request ของร้านเดียวกัน — เป็น prefix ที่ถูก cache */
   system: string;
   /**
@@ -397,6 +423,8 @@ async function runApprovedToolInternal(
   const auditAttempt = deps.auditAttempt ?? auditToolCall;
   const reportFailure = deps.reportFailure ?? reportBmsFailure;
   const { tool, execCtx } = opts;
+  const evidenceStartedAt = new Date().toISOString();
+  let evidenceOutcome: string | undefined;
   let input: Record<string, unknown> = {};
   let outcome: "ok" | "error" | "denied" | "proposal" = "error";
   let result: ToolResult;
@@ -429,6 +457,7 @@ async function runApprovedToolInternal(
       trace = { tool: tool.name, input, ok: false, summary: executed.error };
     }
   } catch (err) {
+    if (err instanceof ToolEvidenceTimeout) evidenceOutcome = "timeout_effect_unknown";
     const denied = err instanceof ToolAccessError;
     outcome = denied ? "denied" : "error";
     const message =
@@ -444,6 +473,10 @@ async function runApprovedToolInternal(
     }
   }
 
+  rememberStoreRead(tool.name, result, input, execCtx);
+  recordCustomerToolEvidence({ tenantId: execCtx.tenantId, surface: execCtx.surface,
+    tool: tool.name, input, output: result.ok ? result.data : {}, outcome: evidenceOutcome ?? outcome,
+    source: "SERVER_SELECTED", startedAt: evidenceStartedAt });
   await auditAttempt(execCtx, tool.name, outcome, tool);
   return { result, trace };
 }
@@ -471,6 +504,7 @@ async function runToolLoopInternal(
   const creds = await resolveCredentials(opts.tenantId, {
     surface: opts.execCtx.surface,
     feature: opts.execCtx.surface === "staff" ? "staff_assistant" : "customer_tool_loop",
+    requiresVision: opts.requiresVision,
     channel: opts.execCtx.surface === "customer" ? opts.execCtx.channel ?? null : null,
     meta: {
       actor: opts.execCtx.actor,
@@ -529,8 +563,10 @@ async function runToolLoopInternal(
       resultContent: string;
       outcome: "ok" | "proposal";
       summary: string;
+      fallbackReply?: string | null;
     }
   >();
+  let latestVerifiedFallback: string | null = null;
   let inputTokens = 0;
   let cacheCreationInputTokens = 0;
   let cacheReadInputTokens = 0;
@@ -540,6 +576,7 @@ async function runToolLoopInternal(
   let hasAnyMeteredUsage = false;
   let allMeteredRatesKnown = true;
   let estimatedCost = 0;
+  const providerUsages: AiProviderUsage[] = [];
   const providerOutcomes: Array<{
     provider: string;
     status: "completed" | "failed";
@@ -559,6 +596,7 @@ async function runToolLoopInternal(
       costMeasured: hasAnyMeteredUsage,
       costRateKnown: hasAnyMeteredUsage ? allMeteredRatesKnown : undefined,
       estimatedCost,
+      providerUsages,
       meta: {
         providers_attempted: attemptedProviders.join(","),
         runtime_fallback_used: runtimeFallbackUsed,
@@ -574,9 +612,12 @@ async function runToolLoopInternal(
     for (let round = 0; round < MAX_ROUNDS; round++) {
       let resp: any;
       while (true) {
+        if (creds.usageEventId) await persistProviderAttempt(creds.usageEventId, {
+          provider: activeCreds.provider, model: activeCreds.model,
+          maxOutputTokens: maxTokensForSurface(opts.execCtx.surface),
+        });
         providerCalls += 1;
         attemptedProviders.push(activeCreds.provider);
-        if (creds.usageEventId) await persistProviderAttempt(creds.usageEventId);
         try {
           resp = await callProvider(
             activeCreds,
@@ -612,13 +653,16 @@ async function runToolLoopInternal(
       }
       if (
         Number.isFinite(resp?.usage?.input_tokens) &&
-        Number.isFinite(resp?.usage?.output_tokens)
+        resp.usage.input_tokens >= 0 &&
+        Number.isFinite(resp?.usage?.output_tokens) &&
+        resp.usage.output_tokens >= 0 &&
+        hasAiCostRate(activeCreds.model, activeCreds.provider)
       ) {
         pricedProviderCalls += 1;
       }
       if (
-        Number.isFinite(resp?.usage?.input_tokens) ||
-        Number.isFinite(resp?.usage?.output_tokens)
+        (Number.isFinite(resp?.usage?.input_tokens) && resp.usage.input_tokens >= 0) ||
+        (Number.isFinite(resp?.usage?.output_tokens) && resp.usage.output_tokens >= 0)
       ) {
         hasAnyMeteredUsage = true;
         if (!hasAiCostRate(activeCreds.model, activeCreds.provider)) {
@@ -631,6 +675,18 @@ async function runToolLoopInternal(
       );
       cacheReadInputTokens += tokenCount(resp?.usage?.cache_read_input_tokens);
       outputTokens += tokenCount(resp?.usage?.output_tokens);
+      providerUsages.push({
+        provider: activeCreds.provider,
+        model: activeCreds.model,
+        inputTokens: Number.isFinite(resp?.usage?.input_tokens) && resp.usage.input_tokens >= 0
+          ? tokenCount(resp.usage.input_tokens) : null,
+        outputTokens: Number.isFinite(resp?.usage?.output_tokens) && resp.usage.output_tokens >= 0
+          ? tokenCount(resp.usage.output_tokens) : null,
+        cacheCreationInputTokens: Number.isFinite(resp?.usage?.cache_creation_input_tokens) && resp.usage.cache_creation_input_tokens >= 0
+          ? tokenCount(resp.usage.cache_creation_input_tokens) : null,
+        cacheReadInputTokens: Number.isFinite(resp?.usage?.cache_read_input_tokens) && resp.usage.cache_read_input_tokens >= 0
+          ? tokenCount(resp.usage.cache_read_input_tokens) : null,
+      });
       estimatedCost += estimateCachedAiCostUsd(
         {
           inputTokens: tokenCount(resp?.usage?.input_tokens),
@@ -658,9 +714,12 @@ async function runToolLoopInternal(
         // เดิมเคสนี้ถูกปิดเป็น status "completed" แล้วคืน reply ว่าง ทำให้ caller ไปใช้
         // ข้อความ "ช่วยพิมพ์ใหม่" — ลูกค้าพิมพ์ถูกแต่ถูกโทษ และ ops ไม่เห็นอะไรเลย
         // (เจอบน production 2026-08-19 ตะกร้า 3 รายการของร้านยา)
-        if (!reply) {
+        const hasBoundedFallbackForTruncation =
+          resp?.stop_reason === "max_tokens" && Boolean(latestVerifiedFallback);
+        if (!reply || hasBoundedFallbackForTruncation) {
           const stopReason = typeof resp?.stop_reason === "string" ? resp.stop_reason : "unknown";
-          const detail = `empty_model_reply (stop_reason=${stopReason}, tool_use_blocks=${toolUses.length}, round=${round + 1})`;
+          const failureKind = reply ? "truncated_model_reply" : "empty_model_reply";
+          const detail = `${failureKind} (stop_reason=${stopReason}, tool_use_blocks=${toolUses.length}, round=${round + 1})`;
           if (creds.usageEventId) {
             await finalizeUsage(creds.usageEventId, {
               status: "fallback",
@@ -675,8 +734,13 @@ async function runToolLoopInternal(
             maxTokens: maxTokensForSurface(opts.execCtx.surface),
             toolsCalled: trace.map((t) => t.tool),
           });
-          // reply ว่างไว้เหมือนเดิม แต่ติดธงให้ caller เลือกข้อความตามภาษาของบทสนทนา
-          return { reply: "", proposals, trace, usedAi: true, systemFailure: "empty_reply" };
+          return {
+            reply: latestVerifiedFallback ?? "",
+            proposals,
+            trace,
+            usedAi: true,
+            systemFailure: "empty_reply",
+          };
         }
         if (creds.usageEventId) {
           await finalizeUsage(creds.usageEventId, {
@@ -692,6 +756,9 @@ async function runToolLoopInternal(
 
       const toolResults: any[] = [];
       for (const tu of toolUses) {
+        const evidenceStartedAt = new Date().toISOString();
+        let evidenceSource = "MODEL_SELECTED";
+        let evidenceOutcome: string | undefined;
         const toolName = typeof tu?.name === "string" ? tu.name : "unknown";
         const tool = byName.get(toolName);
         let resultContent: string;
@@ -702,15 +769,20 @@ async function runToolLoopInternal(
           resultContent = JSON.stringify({ error: `ไม่รู้จักทูล ${toolName}` });
           trace.push({ tool: toolName, input: {}, ok: false, summary: "unknown tool" });
         } else {
+          // A failed/timed-out fresh read must not leave earlier public facts authoritative.
+          rememberStoreRead(toolName, { ok: false, error: "read_pending" }, {}, opts.execCtx);
           try {
             await authorizeTool(tool, opts.execCtx);
             traceInput = inputRecord(tu.input ?? {});
             validateKnownFields(tool, traceInput);
             const callKey = `${toolName}:${stableJson(traceInput)}`;
-            const completed = completedCalls.get(callKey);
+            // Store publication may change within a turn; do not replay an older parking read.
+            const completed = toolName === "get_store_info" ? undefined : completedCalls.get(callKey);
             if (completed) {
+              evidenceSource = "DUPLICATE_SUPPRESSED";
               outcome = completed.outcome;
               resultContent = completed.resultContent;
+              if (completed.fallbackReply) latestVerifiedFallback = completed.fallbackReply;
               trace.push({
                 tool: toolName,
                 input: traceInput,
@@ -720,6 +792,7 @@ async function runToolLoopInternal(
             } else {
               assertSingleCustomerOrderWrite(tool, opts.execCtx);
               const r = await executeToolBounded(tool, traceInput, opts.execCtx);
+              rememberStoreRead(toolName, r, traceInput, opts.execCtx);
               if (r.ok && r.proposal) {
                 if (!tool.sensitive) throw new Error("non-sensitive tool returned a proposal");
                 proposals.push(r.proposal);
@@ -736,7 +809,23 @@ async function runToolLoopInternal(
                 if (tool.sensitive) throw new Error("sensitive tool must return a proposal");
                 outcome = "ok";
                 resultContent = JSON.stringify(r.data ?? { ok: true });
-                completedCalls.set(callKey, { resultContent, outcome, summary: "ok" });
+                let fallbackReply: string | null = null;
+                if (tool.fallbackReply) {
+                  try {
+                    const formatted = tool.fallbackReply(r.data, opts.execCtx, traceInput);
+                    fallbackReply = typeof formatted === "string"
+                      ? formatted.trim().slice(0, 4_000) || null
+                      : null;
+                  } catch (formatError) {
+                    console.error(`[BMS] tool ${toolName} fallback formatter failed:`, formatError);
+                    await reportToolFailure(reportFailure, "ai.tool_failed", opts.execCtx, formatError, {
+                      tool: toolName,
+                      route: "fallback_formatter",
+                    });
+                  }
+                }
+                if (fallbackReply) latestVerifiedFallback = fallbackReply;
+                completedCalls.set(callKey, { resultContent, outcome, summary: "ok", fallbackReply });
                 trace.push({ tool: toolName, input: traceInput, ok: true, summary: "ok" });
               } else {
                 outcome = "error";
@@ -745,6 +834,7 @@ async function runToolLoopInternal(
               }
             }
           } catch (err: any) {
+            if (err instanceof ToolEvidenceTimeout) evidenceOutcome = "timeout_effect_unknown";
             const denied = err instanceof ToolAccessError;
             outcome = denied ? "denied" : "error";
             const msg = err instanceof ToolArgError || denied ? err.message : "ดึงข้อมูลไม่สำเร็จ";
@@ -759,6 +849,9 @@ async function runToolLoopInternal(
             }
           }
         }
+        recordCustomerToolEvidence({ tenantId: opts.execCtx.tenantId, surface: opts.execCtx.surface,
+          tool: toolName, input: traceInput, output: {}, serializedOutput: outcome === "ok" ? resultContent : undefined,
+          outcome: evidenceOutcome ?? outcome, source: evidenceSource, startedAt: evidenceStartedAt });
         await auditAttempt(opts.execCtx, toolName, outcome, tool);
         toolResults.push({ type: "tool_result", tool_use_id: tu.id, content: resultContent });
       }
@@ -781,7 +874,7 @@ async function runToolLoopInternal(
       { rounds: MAX_ROUNDS, toolsCalled: trace.map((t) => t.tool) }
     );
     return {
-      reply: "ขออภัยค่ะ ระบบประมวลผลนานเกินไป ลองใหม่อีกครั้งนะคะ 🙏",
+      reply: latestVerifiedFallback ?? "ขออภัยค่ะ ระบบประมวลผลนานเกินไป ลองใหม่อีกครั้งนะคะ",
       proposals,
       trace,
       usedAi: true,
@@ -794,6 +887,16 @@ async function runToolLoopInternal(
         errorMessage: err instanceof Error ? err.message : "tool-loop error",
       });
     }
+    if (err instanceof AiUsageAdmissionError) {
+      return {
+        reply: latestVerifiedFallback ?? (opts.execCtx.surface === "customer"
+          ? "ขออภัยค่ะ ผู้ช่วยอัตโนมัติไม่พร้อมใช้งานในขณะนี้ กรุณาติดต่อเจ้าหน้าที่ร้านเพื่อช่วยตรวจสอบค่ะ"
+          : opts.execCtx.locale === "en"
+          ? "Platform AI spending is paused because its budget or usage records cannot safely cover another call. Please check AI usage in Billing or contact an administrator."
+          : "พักการใช้ AI ส่วนกลาง เนื่องจากงบหรือข้อมูลต้นทุนยังไม่รองรับการเรียกเพิ่มอย่างปลอดภัย กรุณาตรวจการใช้ AI ในหน้าการเรียกเก็บเงินหรือติดต่อผู้ดูแล"),
+        proposals, trace, usedAi: true,
+      };
+    }
     // provider call ล้มเหลว (network/timeout/!=2xx) — คืน usedAi:true กันการ retry แบบ rule-based
     // (ถ้ามีทูล write ทำงานไปแล้วในรอบก่อน จะไม่ถูกทำซ้ำ)
     console.error("[BMS] tool-loop error:", err);
@@ -801,7 +904,7 @@ async function runToolLoopInternal(
       toolsCalled: trace.map((t) => t.tool),
     });
     return {
-      reply: "ขออภัยค่ะ ระบบขัดข้องชั่วคราว ลองใหม่อีกครั้งนะคะ 🙏",
+      reply: latestVerifiedFallback ?? "ขออภัยค่ะ ระบบขัดข้องชั่วคราว ลองใหม่อีกครั้งนะคะ",
       proposals,
       trace,
       usedAi: true,

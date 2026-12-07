@@ -13,30 +13,34 @@ import {
   getRedisHealth,
   getChannelHealthOverview,
   getFailureIncidentsOverview,
+  getRealtimeOutboxHealth,
 } from "@/lib/bms/systemHealth";
 import { listAiProviderHealth } from "@/lib/bms/aiProviderHealth";
 import { listLatestJobRunPerJob } from "@/lib/bms/jobRuns";
 import { listOperationSchedules } from "@/lib/bms/operationsSchedule";
 import { getRequestMetrics } from "@/lib/bms/requestMetrics";
 import SystemHealthClient from "./SystemHealthClient";
+import GuideLinks from "@/components/learning/GuideLinks";
 
 // อ่านสดทุกครั้ง — หน้านี้คือสถานะ ณ ตอนนี้ ห้ามให้ Next cache ค้าง
 export const dynamic = "force-dynamic";
 
 const ALLOWED_WINDOWS = [15, 60, 180];
 
-export default async function SystemHealthPage({
-  searchParams,
-}: {
-  searchParams?: { window?: string };
-}) {
+export default async function SystemHealthPage(
+  props: {
+    searchParams?: Promise<{ window?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const requested = Number(searchParams?.window);
   const windowMinutes = ALLOWED_WINDOWS.includes(requested) ? requested : 60;
 
-  const [db, redis, aiProviders, jobRuns, jobDefs, channelHealth, failureIncidents, requestMetrics] =
+  const [db, redis, realtimeOutbox, aiProviders, jobRuns, jobDefs, channelHealth, failureIncidents, requestMetrics] =
     await Promise.all([
       getDbHealth(),
       getRedisHealth(),
+      getRealtimeOutboxHealth(),
       listAiProviderHealth().catch((err) => ({ error: String(err?.message ?? err) })),
       listLatestJobRunPerJob().catch((err) => ({ error: String(err?.message ?? err) })),
       listOperationSchedules().catch(() => []),
@@ -48,10 +52,13 @@ export default async function SystemHealthPage({
   const jobNameByKey = new Map(jobDefs.map((d) => [d.key, d.name]));
 
   return (
+    <>
+    <GuideLinks slugs={["logs-diagnostics-guide"]} />
     <SystemHealthClient
       generatedAt={new Date().toISOString()}
       db={db}
       redis={redis}
+      realtimeOutbox={realtimeOutbox}
       aiProviders={Array.isArray(aiProviders) ? aiProviders : null}
       aiProvidersError={Array.isArray(aiProviders) ? null : aiProviders.error}
       jobRuns={Array.isArray(jobRuns) ? jobRuns : null}
@@ -63,5 +70,6 @@ export default async function SystemHealthPage({
       windowMinutes={windowMinutes}
       windowOptions={ALLOWED_WINDOWS}
     />
+    </>
   );
 }

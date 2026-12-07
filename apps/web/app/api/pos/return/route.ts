@@ -1,6 +1,16 @@
 import { NextResponse } from "next/server";
+import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import type { NextRequest } from "next/server";
-import { authenticatePosDevice, cashierHasPermission, partiallyReturnPosSale, returnPosSale, verifyCashierPin } from "@/lib/bms/pos";
+import {
+  authenticatePosDevice,
+  cashierHasPermission,
+  getOpenPosShift,
+  partiallyReturnPosSale,
+  returnPosSale,
+  verifyCashierPin,
+} from "@/lib/bms/pos";
+import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/bms/payments";
+import { parsePosReturnLines } from "@/lib/bms/posRouteHelpers";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -33,7 +43,7 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: message, reason: auth.reason, lockedUntil: auth.lockedUntil }, { status: 403 });
   }
   if (!(await cashierHasPermission(device.tenantId, auth.userId, "order.return"))) {
-    return NextResponse.json({ error: "พนักงานคนนี้ไม่มีสิทธิ์คืนสินค้า" }, { status: 403 });
+    return NextResponse.json({ error: await posPermissionDeniedMessage(device.tenantId, "order.return") }, { status: 403 });
   }
 
   const mode = String(body.mode ?? "").toUpperCase();
@@ -48,6 +58,16 @@ async function handlePOST(req: NextRequest) {
   if (!idempotencyKey || idempotencyKey.length > 240) {
     return badRequest("idempotencyKey จำเป็นและต้องยาวไม่เกิน 240 ตัวอักษร");
   }
+  const preferredRefundMethodRaw = typeof body.preferredRefundMethod === "string"
+    ? body.preferredRefundMethod.trim().toUpperCase()
+    : "";
+  if (preferredRefundMethodRaw
+      && !PAYMENT_METHODS.includes(preferredRefundMethodRaw as PaymentMethod)) {
+    return badRequest("preferredRefundMethod ไม่ใช่วิธีชำระเงินที่รองรับ");
+  }
+  const preferredRefundMethod = preferredRefundMethodRaw
+    ? preferredRefundMethodRaw as PaymentMethod
+    : null;
 
   const approvalUserId = typeof body.approvalUserId === "string" ? body.approvalUserId.trim() : "";
   const approvalPin = typeof body.approvalPin === "string" ? body.approvalPin : "";
@@ -65,39 +85,42 @@ async function handlePOST(req: NextRequest) {
   }
 
   const rawLines = Array.isArray(body.lines) ? body.lines : [];
-  const partialLines = rawLines
-    .map((line: any) => ({
-      orderItemId: Number(line?.orderItemId),
-      packQty: Number(line?.packQty),
-    }))
-    .filter((line) => Number.isInteger(line.orderItemId) && Number.isInteger(line.packQty) && line.packQty > 0);
+  const partialLines = parsePosReturnLines(rawLines);
 
-  if (mode === "PARTIAL" && partialLines.length === 0) {
-    return badRequest("การคืนบางรายการต้องมี lines ที่ถูกต้องอย่างน้อย 1 รายการ");
+  if (mode === "PARTIAL" && (!partialLines || partialLines.length === 0)) {
+    return badRequest("การคืนบางรายการต้องมี lines ที่ถูกต้องทุกบรรทัด");
   }
   if (mode === "FULL" && rawLines.length > 0) {
     return badRequest("การคืนทั้งบิลต้องไม่ส่ง lines");
   }
+
+  // ส่ง null เข้า service ได้เพื่อให้ idempotent replay ของรายการที่ commit แล้ว
+  // ยังตอบเดิมหลังปิดกะ; คำขอใหม่จะถูก service ปฏิเสธด้วย SHIFT_NOT_OPEN
+  const shiftId = (await getOpenPosShift(device.tenantId, device.id))?.id ?? null;
 
   const result =
     mode === "PARTIAL"
       ? await partiallyReturnPosSale({
           tenantId: device.tenantId,
           deviceId: device.id,
+          shiftId,
           orderId,
           actorUserId: auth.userId,
-          lines: partialLines,
+          lines: partialLines ?? [],
           note,
           approvedByUserId,
+          preferredRefundMethod,
           idempotencyKey,
         })
       : await returnPosSale({
           tenantId: device.tenantId,
           deviceId: device.id,
+          shiftId,
           orderId,
           actorUserId: auth.userId,
           note,
           approvedByUserId,
+          preferredRefundMethod,
           idempotencyKey,
         });
 
@@ -106,9 +129,15 @@ async function handlePOST(req: NextRequest) {
     : result.status === "PARTIAL_RETURNED" ? 200
     : result.status === "ORDER_NOT_FOUND" ? 404
     : result.status === "ORDER_NOT_POS" ? 409
+    : result.status === "CHANNEL_RETURN_MANAGED_EXTERNALLY" ? 409
+    : result.status === "CROSS_BRANCH_APPROVAL_REQUIRED" ? 403
+    : result.status === "CROSS_BRANCH_SERIAL_PARTIAL_UNSUPPORTED" ? 409
     : result.status === "APPROVAL_REQUIRED" ? 403
     : result.status === "NO_CONFIRMED_PAYMENTS" ? 409
+    : result.status === "REFUND_METHOD_UNAVAILABLE" ? 409
     : result.status === "IDEMPOTENCY_CONFLICT" ? 409
+    : result.status === "SHIFT_NOT_OPEN" ? 409
+    : result.status === "WOULD_OVERDRAW" ? 409
     : 409;
 
   return NextResponse.json(result, { status });

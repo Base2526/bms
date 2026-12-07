@@ -1,3 +1,4 @@
+import { meteredUsage } from "./aiMetering";
 // =============================================================
 // BMS AI Report & Document Generation — MVP core
 // -------------------------------------------------------------
@@ -14,8 +15,21 @@
 import { query } from "@/lib/db";
 import { audit } from "./audit";
 import { persistBuffer } from "@/lib/storage";
-import { getSalesSummary, getInventorySummary, getTopSellingProducts, getProfitSummary } from "./reports";
+import {
+  getInventorySummary,
+  getManagementReport,
+  getProfitSummary,
+  getSalesSummary,
+  getTopSellingProducts,
+} from "./reports";
 import { listLowStock } from "./products";
+import { getSalesTaxReport } from "./taxReports";
+import { getInputVatReport } from "./expenseDocuments";
+import { getStockLedger } from "./stockLedger";
+import { formatTaxDate } from "./taxReportMath";
+import { taxClockOf } from "./taxDocumentNumber";
+import { getLocation, listLocationsForUser, userHasLocationScope } from "./locations";
+import { loadPermissions, requirePermission } from "./permissions";
 import { resolveAiCredentials } from "./ai";
 import { finalizeAiUsageEvent, recordAiProviderAttempt } from "./aiUsage";
 import { callAnthropicCompatibleMessages } from "./aiProvider";
@@ -23,13 +37,51 @@ import {
   buildSalesReportDoc,
   buildInventoryReportDoc,
   buildProfitReportDoc,
+  buildProductsReportDoc,
+  buildPaymentsReportDoc,
+  buildPurchasesReportDoc,
+  buildCustomersReportDoc,
+  buildOperationsReportDoc,
+  buildSpecializedReportDoc,
+  buildSalesTaxReportDoc,
+  buildInputVatReportDoc,
+  buildStockLedgerReportDoc,
+  buildBoardGameAnalyticsReportDoc,
   buildXlsx,
   buildCsv,
   buildPdf,
   type ReportDoc,
 } from "./documentGenerator";
 
-export const REPORT_TYPES = ["SALES", "INVENTORY", "PROFIT"] as const;
+export const REPORT_TYPES = [
+  "SALES",
+  "INVENTORY",
+  "PROFIT",
+  "PRODUCTS",
+  "PAYMENTS",
+  "PURCHASES",
+  "CUSTOMERS",
+  "OPERATIONS",
+  "SPECIALIZED",
+  // รายงานภาษีขายรายสถานประกอบการ ประกอบ ภ.พ.30 (ดู taxReports.ts)
+  "VAT_SALES",
+  // รายงานภาษีซื้อจากหลักฐานรายจ่าย ตามเดือนที่เลือกใช้สิทธิ์
+  "VAT_PURCHASE",
+  // รายงานสินค้าและวัตถุดิบรายสถานประกอบการ (ดู stockLedger.ts)
+  "STOCK_LEDGER",
+  "BOARD_GAME_ANALYTICS",
+] as const;
+
+/** Statutory sheets need a dedicated PDF layout for preamble, grouped headings and totals. */
+const STATUTORY_XLSX_CSV_REPORT_TYPES: ReadonlySet<string> = new Set(["VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER"]);
+
+/** เดือนปัจจุบันตามเวลาไทย — ค่าปริยายของรายงานภาษีที่ต้องมีช่วงวันที่เสมอ */
+function currentTaxMonth(): { from: string; to: string } {
+  const now = taxClockOf(new Date());
+  const last = new Date(Date.UTC(now.year, now.month, 0)).getUTCDate();
+  const mm = String(now.month).padStart(2, "0");
+  return { from: `${now.year}-${mm}-01`, to: `${now.year}-${mm}-${String(last).padStart(2, "0")}` };
+}
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 export const REPORT_FORMATS = ["XLSX", "CSV", "PDF"] as const;
@@ -39,6 +91,8 @@ export type GenerateReportInput = {
   reportType: string;
   dateFrom?: string | null;
   dateTo?: string | null;
+  locationId?: string | null;
+  areaId?: string | null;
   format: string;
   includeSummary?: boolean;
 };
@@ -65,22 +119,81 @@ function assertFormat(v: string): ReportFormat {
   return v as ReportFormat;
 }
 
-async function collectReportDoc(tenantId: string, reportType: ReportType, dateFrom: string | null, dateTo: string | null): Promise<ReportDoc> {
+async function collectReportDoc(
+  tenantId: string,
+  reportType: ReportType,
+  dateFrom: string | null,
+  dateTo: string | null,
+  locationId: string | null,
+  allowedLocationIds: string[] | null,
+  actorId: string | null,
+  includeCosts: boolean,
+  areaId: string | null = null,
+): Promise<ReportDoc> {
   switch (reportType) {
     case "SALES": {
       const [summary, topProducts] = await Promise.all([
-        getSalesSummary(tenantId, dateFrom, dateTo),
-        getTopSellingProducts(tenantId, dateFrom, dateTo, 20),
+        getSalesSummary(tenantId, dateFrom, dateTo, locationId),
+        getTopSellingProducts(tenantId, dateFrom, dateTo, 20, locationId),
       ]);
       return buildSalesReportDoc({ summary, topProducts });
     }
     case "INVENTORY": {
-      const [summary, lowStock] = await Promise.all([getInventorySummary(tenantId), listLowStock(tenantId)]);
+      const [summary, lowStock] = await Promise.all([getInventorySummary(tenantId, locationId), listLowStock(tenantId, locationId)]);
       return buildInventoryReportDoc({ summary, lowStock });
     }
     case "PROFIT": {
-      const summary = await getProfitSummary(tenantId, dateFrom, dateTo);
+      const summary = await getProfitSummary(tenantId, dateFrom, dateTo, locationId);
       return buildProfitReportDoc({ summary });
+    }
+    case "PRODUCTS":
+      return buildProductsReportDoc(await getManagementReport(tenantId, dateFrom, dateTo, locationId));
+    case "PAYMENTS":
+      return buildPaymentsReportDoc(await getManagementReport(tenantId, dateFrom, dateTo, locationId));
+    case "PURCHASES":
+      return buildPurchasesReportDoc(await getManagementReport(tenantId, dateFrom, dateTo, locationId));
+    case "CUSTOMERS":
+      return buildCustomersReportDoc(await getManagementReport(tenantId, dateFrom, dateTo, locationId));
+    case "OPERATIONS":
+      return buildOperationsReportDoc(await getManagementReport(tenantId, dateFrom, dateTo, locationId));
+    case "SPECIALIZED":
+      return buildSpecializedReportDoc(await getManagementReport(tenantId, dateFrom, dateTo, locationId));
+    case "VAT_SALES": {
+      const month = currentTaxMonth();
+      const report = await getSalesTaxReport(tenantId, {
+        from: dateFrom ?? month.from,
+        to: dateTo ?? month.to,
+        locationId,
+        allowedLocationIds,
+      });
+      return buildSalesTaxReportDoc(report, (iso) => formatTaxDate(iso, report.seller.calendarEra), { includeSellerEstablishment: !locationId });
+    }
+    case "VAT_PURCHASE": {
+      const month = currentTaxMonth();
+      const report = await getInputVatReport(tenantId, {
+        from: dateFrom ?? month.from,
+        to: dateTo ?? month.to,
+        locationId,
+        allowedLocationIds,
+      });
+      return buildInputVatReportDoc(report, (iso) => formatTaxDate(iso, "BE"), { includeBuyerEstablishment: !locationId });
+    }
+    case "STOCK_LEDGER": {
+      const month = currentTaxMonth();
+      const report = await getStockLedger(tenantId, {
+        from: dateFrom ?? month.from,
+        to: dateTo ?? month.to,
+        locationId,
+        allowedLocationIds,
+      });
+      return buildStockLedgerReportDoc(report, (iso) => formatTaxDate(iso, "BE"));
+    }
+    case "BOARD_GAME_ANALYTICS": {
+      if (!actorId || !dateFrom || !dateTo) throw new Error("รายงานบอร์ดเกมต้องระบุผู้ใช้และช่วงวันที่");
+      const { getBoardGameAnalytics } = await import("./boardGameAnalytics");
+      return buildBoardGameAnalyticsReportDoc(await getBoardGameAnalytics(
+        tenantId, actorId, { from: dateFrom, to: dateTo, locationId, areaId, granularity: "TABLE" }, undefined, { includeCosts },
+      ));
     }
   }
 }
@@ -94,7 +207,7 @@ async function draftSummary(tenantId: string, doc: ReportDoc): Promise<string | 
   const creds = await resolveAiCredentials(tenantId, { surface: "system", feature: "report_summary" });
   if (!creds) return null;
   try {
-    if (creds.usageEventId) await recordAiProviderAttempt(creds.usageEventId);
+    if (creds.usageEventId) await recordAiProviderAttempt(creds.usageEventId, { provider: creds.provider, model: creds.model, maxOutputTokens: 180 });
     const factsText = [doc.title, doc.subtitle, ...doc.meta.map((m) => `${m.label}: ${m.value}`)].join("\n");
     const resp = await callAnthropicCompatibleMessages(creds, {
       model: creds.model,
@@ -110,8 +223,7 @@ async function draftSummary(tenantId: string, doc: ReportDoc): Promise<string | 
     if (creds.usageEventId) {
       await finalizeAiUsageEvent(creds.usageEventId, {
         status: text ? "completed" : "failed",
-        inputTokens: json.usage?.input_tokens ?? null,
-        outputTokens: json.usage?.output_tokens ?? null,
+        ...meteredUsage(json.usage),
       });
     }
     return text;
@@ -133,6 +245,72 @@ const FORMAT_MIME: Record<ReportFormat, string> = {
   PDF: "application/pdf",
 };
 const FORMAT_EXT: Record<ReportFormat, string> = { XLSX: "xlsx", CSV: "csv", PDF: "pdf" };
+const LOCATION_SENSITIVE_REPORT_TYPES: ReadonlySet<string> = new Set(["VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER", "BOARD_GAME_ANALYTICS"]);
+
+function actorUserId(ctx: any): string | null {
+  return ctx?.admin?.id == null ? null : String(ctx.admin.id);
+}
+
+/** null = ผู้ใช้นี้ไม่ได้ถูกจำกัดสาขา (หรือเป็นงานระบบที่ไม่มีตัวตนผู้ใช้) */
+async function allowedReportLocationIds(tenantId: string, ctx: any): Promise<string[] | null> {
+  const userId = actorUserId(ctx);
+  if (!userId || !(await userHasLocationScope(tenantId, userId))) return null;
+  return (await listLocationsForUser(tenantId, userId)).map((location) => location.id);
+}
+
+/** Interactive print has the same source and branch permissions as saved tax exports. */
+export async function getTaxPrintReport(tenantId: string, ctx: any, input: {
+  reportType: string; from: string; to: string; locationId?: string | null;
+}): Promise<ReportDoc> {
+  await requirePermission(ctx, "report.view");
+  if (input.reportType !== "VAT_SALES" && input.reportType !== "VAT_PURCHASE") throw new Error("ชนิดรายงานภาษีไม่ถูกต้อง");
+  await requirePermission(ctx, input.reportType === "VAT_SALES" ? "tax.document.view" : "expense.view");
+  const allowedLocationIds = await allowedReportLocationIds(tenantId, ctx);
+  if (input.locationId && allowedLocationIds && !allowedLocationIds.includes(input.locationId)) throw new Error("ไม่มีสิทธิ์ดูสถานประกอบการนี้");
+  const filter = { from: input.from, to: input.to, locationId: input.locationId, allowedLocationIds };
+  if (input.reportType === "VAT_SALES") {
+    const report = await getSalesTaxReport(tenantId, filter);
+    return buildSalesTaxReportDoc(report, iso => formatTaxDate(iso, report.seller.calendarEra), { includeSellerEstablishment: !input.locationId });
+  }
+  return buildInputVatReportDoc(await getInputVatReport(tenantId, filter), iso => formatTaxDate(iso, "BE"), { includeBuyerEstablishment: !input.locationId });
+}
+
+async function reportPermissionFlags(ctx: any): Promise<{ salesTax: boolean; purchaseTax: boolean; boardCosts: boolean }> {
+  // งานระบบภายในที่ไม่มี admin context ใช้ service ได้ตามเดิม; ทุก HTTP/GraphQL/tool entry
+  // point ส่ง ctx มาและต้องผ่านสิทธิ์จริง
+  if (!ctx) return { salesTax: true, purchaseTax: true, boardCosts: true };
+  const permissions = await loadPermissions(ctx);
+  return {
+    salesTax: permissions.has("tax.document.view"),
+    purchaseTax: permissions.has("expense.view"),
+    boardCosts: permissions.has("product.view") && permissions.has("tax.document.view"),
+  };
+}
+
+// รายงานภาษีและสต็อกมีข้อมูลรายสาขาที่ละเอียดกว่า report เดิม จึงห้ามผู้ใช้ที่ถูกจำกัด
+// สาขาเห็นไฟล์ all-branch/สาขาอื่นจาก history หรือเดา file id แล้วดาวน์โหลดตรง
+const GENERATED_REPORT_SCOPE_SQL = `(
+  report_type NOT IN ('VAT_SALES', 'VAT_PURCHASE', 'STOCK_LEDGER', 'BOARD_GAME_ANALYTICS')
+  OR $3::text[] IS NULL
+  OR params->>'locationId' = ANY($3::text[])
+  OR (
+    jsonb_typeof(params->'locationIds') = 'array'
+    AND jsonb_array_length(params->'locationIds') > 0
+    AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(params->'locationIds') AS scoped(location_id)
+       WHERE NOT (scoped.location_id = ANY($3::text[]))
+    )
+  )
+)`;
+const GENERATED_REPORT_PERMISSION_SQL = `(
+  (report_type <> 'VAT_SALES' OR $4::boolean)
+  AND (report_type <> 'VAT_PURCHASE' OR $5::boolean)
+  AND (
+    report_type <> 'BOARD_GAME_ANALYTICS'
+    OR NOT COALESCE((params->>'includeCosts')::boolean, false)
+    OR $6::boolean
+  )
+)`;
 
 export async function generateReport(
   tenantId: string,
@@ -143,9 +321,47 @@ export async function generateReport(
   const format = assertFormat(input.format);
   const dateFrom = input.dateFrom || null;
   const dateTo = input.dateTo || null;
-  const includeSummary = input.includeSummary ?? true;
+  const locationId = input.locationId || null;
+  // สรุปด้วย AI ไม่มีประโยชน์กับรายงานภาษี และส่งตัวเลขภาษีของร้านออกไปหา provider เปล่า ๆ
+  const includeSummary = reportType === "BOARD_GAME_ANALYTICS"
+    ? false
+    : STATUTORY_XLSX_CSV_REPORT_TYPES.has(reportType) ? false : input.includeSummary ?? true;
+  if (reportType === "BOARD_GAME_ANALYTICS" && format !== "XLSX") {
+    throw new Error("รายงานกำไรและการใช้โต๊ะบอร์ดเกมออกได้เฉพาะ XLSX");
+  }
+  if (format === "PDF" && STATUTORY_XLSX_CSV_REPORT_TYPES.has(reportType)) {
+    throw new Error("รายงานภาษีและบัญชีสต็อกนี้ออกได้เฉพาะ XLSX หรือ CSV (PDF ยังไม่มีรูปแบบตารางครบ)");
+  }
+  if (reportType === "VAT_SALES") await requirePermission(ctx, "tax.document.view");
+  if (reportType === "VAT_PURCHASE") await requirePermission(ctx, "expense.view");
 
-  const doc = await collectReportDoc(tenantId, reportType, dateFrom, dateTo);
+  const allowedLocationIds = await allowedReportLocationIds(tenantId, ctx);
+  if (locationId && allowedLocationIds && !allowedLocationIds.includes(locationId)) {
+    throw new Error("ไม่มีสิทธิ์สร้างรายงานของสาขานี้");
+  }
+  const location = locationId ? await getLocation(tenantId, locationId) : null;
+  if (locationId && !location) throw new Error("ไม่พบสาขานี้ หรือสาขาไม่ได้อยู่ในร้านปัจจุบัน");
+  const permissions = ctx ? await loadPermissions(ctx) : new Set<string>();
+  const includeCosts = permissions.has("product.view") && permissions.has("tax.document.view");
+  const doc = await collectReportDoc(
+    tenantId,
+    reportType,
+    dateFrom,
+    dateTo,
+    locationId,
+    LOCATION_SENSITIVE_REPORT_TYPES.has(reportType) ? allowedLocationIds : null,
+    actorUserId(ctx),
+    includeCosts,
+    reportType === "BOARD_GAME_ANALYTICS" ? input.areaId ?? null : null,
+  );
+  doc.meta.unshift({
+    label: "Branch scope",
+    value: location
+      ? `${location.code} — ${location.name}`
+      : allowedLocationIds && LOCATION_SENSITIVE_REPORT_TYPES.has(reportType)
+        ? `Assigned branches (${allowedLocationIds.length})`
+        : "All branches",
+  });
   const summary = includeSummary ? await draftSummary(tenantId, doc) : null;
 
   let buf: Buffer;
@@ -154,7 +370,8 @@ export async function generateReport(
   else buf = await buildPdf(doc, summary);
 
   const filename = `${reportType.toLowerCase()}-report-${Date.now()}.${FORMAT_EXT[format]}`;
-  const file = await persistBuffer(buf, filename, FORMAT_MIME[format]);
+  // รายงานเป็นของร้านที่สั่งสร้าง — ผูก tenant ไว้เพื่อให้ /api/files ปฏิเสธร้านอื่น (9.27)
+  const file = await persistBuffer(buf, filename, FORMAT_MIME[format], "private", tenantId);
 
   await query(
     `INSERT INTO bms_generated_reports (tenant_id, report_type, format, params, file_id, summary, generated_by)
@@ -163,13 +380,23 @@ export async function generateReport(
       tenantId,
       reportType,
       format,
-      JSON.stringify({ dateFrom, dateTo, includeSummary }),
+      JSON.stringify({
+        dateFrom,
+        dateTo,
+        locationId,
+        includeSummary,
+        includeCosts: reportType === "BOARD_GAME_ANALYTICS" ? includeCosts : undefined,
+        areaId: reportType === "BOARD_GAME_ANALYTICS" ? input.areaId ?? null : undefined,
+        locationIds: LOCATION_SENSITIVE_REPORT_TYPES.has(reportType)
+          ? locationId ? [locationId] : allowedLocationIds
+          : undefined,
+      }),
       file.id,
       summary,
       ctx?.admin?.email || ctx?.admin?.id || "system",
     ]
   );
-  await audit(ctx, "report.generate", String(file.id), { reportType, format, dateFrom, dateTo });
+  await audit(ctx, "report.generate", String(file.id), { reportType, format, dateFrom, dateTo, locationId });
 
   return {
     fileId: file.id,
@@ -180,12 +407,18 @@ export async function generateReport(
   };
 }
 
-export async function listGeneratedReports(tenantId: string, limit = 50) {
+export async function listGeneratedReports(tenantId: string, limit = 50, ctx?: any) {
+  const [allowedLocationIds, permissionFlags] = await Promise.all([
+    allowedReportLocationIds(tenantId, ctx),
+    reportPermissionFlags(ctx),
+  ]);
   const res = await query(
     `SELECT id, report_type, format, params, file_id, summary, generated_by, created_at
        FROM bms_generated_reports WHERE tenant_id = $1
+        AND ${GENERATED_REPORT_SCOPE_SQL}
+        AND ${GENERATED_REPORT_PERMISSION_SQL}
       ORDER BY created_at DESC LIMIT $2`,
-    [tenantId, Math.min(Math.max(limit, 1), 200)]
+    [tenantId, Math.min(Math.max(limit, 1), 200), allowedLocationIds, permissionFlags.salesTax, permissionFlags.purchaseTax, permissionFlags.boardCosts]
   );
   return res.rows.map((r: any) => ({
     id: r.id,
@@ -201,10 +434,18 @@ export async function listGeneratedReports(tenantId: string, limit = 50) {
 }
 
 /** ใช้โดย download route เพื่อยืนยันว่า fileId นี้เป็นของ tenant นี้จริง ก่อนจะเสิร์ฟไฟล์ */
-export async function findGeneratedReportByFileId(tenantId: string, fileId: number) {
+export async function findGeneratedReportByFileId(tenantId: string, fileId: number, ctx?: any) {
+  const [allowedLocationIds, permissionFlags] = await Promise.all([
+    allowedReportLocationIds(tenantId, ctx),
+    reportPermissionFlags(ctx),
+  ]);
   const res = await query(
-    `SELECT id, tenant_id, file_id FROM bms_generated_reports WHERE tenant_id = $1 AND file_id = $2 LIMIT 1`,
-    [tenantId, fileId]
+    `SELECT id, tenant_id, file_id FROM bms_generated_reports
+      WHERE tenant_id = $1 AND file_id = $2
+        AND ${GENERATED_REPORT_SCOPE_SQL}
+        AND ${GENERATED_REPORT_PERMISSION_SQL}
+      LIMIT 1`,
+    [tenantId, fileId, allowedLocationIds, permissionFlags.salesTax, permissionFlags.purchaseTax, permissionFlags.boardCosts]
   );
   return res.rows[0] ?? null;
 }

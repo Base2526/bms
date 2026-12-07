@@ -1,4 +1,5 @@
 import type { PaymentAccount } from "./storeProfile";
+import { promptPayRecipientId, validateReusablePromptPayQrPayload } from "./promptPayQr";
 
 export type CustomerPaymentMethod =
   | "BANK_TRANSFER"
@@ -6,6 +7,12 @@ export type CustomerPaymentMethod =
   | "CARD"
   | "TIKTOK"
   | "CASH";
+
+export type PosPaymentQr = {
+  payload: string;
+  accountName: string | null;
+  promptpayId: string | null;
+};
 
 /**
  * วิธีชำระเงินที่ "ถามลูกค้าทางไกลได้" — ไม่รวม WALLET (7.87) เพราะ e-wallet
@@ -34,6 +41,32 @@ export function configuredPaymentAccounts(accounts: PaymentAccount[]): PaymentAc
     if (type === "PROMPTPAY" || type === "QR") return Boolean(value(account.promptpayId));
     return Boolean(value(account.accountNo) || value(account.promptpayId) || value(account.note));
   });
+}
+
+/**
+ * Return the first provider-issued reusable, amount-free QR configured for an authenticated POS.
+ * The customer display preserves its recipient data and adds only the current
+ * QR tender amount plus a fresh CRC; it never generates authority from an ID.
+ */
+export function configuredPosPaymentQr(accounts: PaymentAccount[]): PosPaymentQr | null {
+  for (const account of configuredPaymentAccounts(accounts)) {
+    const type = normalizedType(account);
+    const payload = value(account.qrPayload);
+    if ((type === "PROMPTPAY" || type === "QR") && payload) {
+      try {
+        const recipientId = promptPayRecipientId(validateReusablePromptPayQrPayload(payload));
+        if (recipientId !== value(account.promptpayId).replace(/\D/g, "")) continue;
+      } catch {
+        continue;
+      }
+      return {
+        payload: payload.slice(0, 2048),
+        accountName: value(account.accountName).slice(0, 160) || null,
+        promptpayId: value(account.promptpayId).slice(0, 80) || null,
+      };
+    }
+  }
+  return null;
 }
 
 export function hasConfiguredPaymentAccounts(accounts: PaymentAccount[]): boolean {

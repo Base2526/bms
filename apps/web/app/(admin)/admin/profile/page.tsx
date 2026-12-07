@@ -1,4 +1,6 @@
-'use client';
+"use client";
+
+import { useUiText, thaiUiText, type UiTranslator } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
 import { Card, Descriptions, Avatar, Tag, Space, Alert, Button, Row, Col, Empty, Upload, Form, Input, Select, message } from "antd";
 import { UserOutlined, ReloadOutlined, CrownOutlined, ShopOutlined, SafetyOutlined, UploadOutlined, SaveOutlined } from "@ant-design/icons";
@@ -8,6 +10,7 @@ import { useTheme } from "@/lib/useTheme";
 import type { ThemeMode } from "@/lib/theme";
 import { getLangCookie, setLangCookie, isLang } from "@/lib/lang";
 import { useI18n } from "@/lib/i18nContext";
+import { useSessionCtx } from "@/lib/session-context";
 
 const Q = gql`
   query {
@@ -41,10 +44,11 @@ const M_UPDATE_ME = gql`
   }
 `;
 
-const fmtDate = (v?: string | null) =>
-  v ? new Date(v).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "-";
+const fmtDate = (v?: string | null, uiText: UiTranslator = thaiUiText) =>
+  v ? new Date(v).toLocaleString(uiText.locale, { dateStyle: "medium", timeStyle: "short" }) : "-";
 
 export default function Page() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const [form] = Form.useForm();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
@@ -52,6 +56,7 @@ export default function Page() {
   const [updateMe, { loading: saving }] = useMutation(M_UPDATE_ME);
   const [avatarUrl, setAvatarUrl] = useState<string>("");
   const { setTheme } = useTheme();
+  const { refreshSession } = useSessionCtx();
   const router = useRouter();
 
   const me = data?.bmsMe;
@@ -70,7 +75,7 @@ export default function Page() {
     setAvatarUrl(me.avatar || "");
   }, [form, me]);
 
-  if (error) return <Alert type="error" showIcon message={t("admin_profile.load_error")} description={error.message} />;
+  if (error) return <Alert closable type="error" showIcon message={t("admin_profile.load_error")} description={error.message} />;
 
   async function handleUpload(file: File) {
     if (!me?.id) return false;
@@ -79,8 +84,9 @@ export default function Page() {
       const url = data?.uploadAvatar;
       if (url) {
         setAvatarUrl(url);
+        await refetch();
+        await refreshSession();
         message.success(t("admin_profile.avatar_upload_success"));
-        refetch();
       } else {
         message.error(t("admin_profile.avatar_upload_error"));
       }
@@ -116,7 +122,8 @@ export default function Page() {
           router.refresh();
         }
         message.success(t("admin_profile.save_success"));
-        refetch();
+        await refetch();
+        await refreshSession();
       } else {
         message.error(t("admin_profile.save_error"));
       }
@@ -140,7 +147,13 @@ export default function Page() {
           <Col xs={24} md={8}>
             <Card>
               <Space direction="vertical" align="center" style={{ width: "100%" }} size={12}>
-                <Avatar size={88} src={avatarUrl || undefined} icon={<UserOutlined />} />
+                <Avatar
+                  key={avatarUrl || "no-avatar"}
+                  data-admin-profile-avatar
+                  size={88}
+                  src={avatarUrl || undefined}
+                  icon={<UserOutlined />}
+                />
                 <Upload accept="image/*" showUploadList={false} beforeUpload={handleUpload}>
                   <Button icon={<UploadOutlined />} loading={uploadingAvatar}>
                     {t("admin_profile.change_avatar")}
@@ -148,7 +161,7 @@ export default function Page() {
                 </Upload>
                 <div style={{ textAlign: "center" }}>
                   <div style={{ fontSize: 18, fontWeight: 600 }}>{me.name || me.username || me.email}</div>
-                  <div style={{ color: "var(--app-text-secondary, #888)" }}>{me.email}</div>
+                  <div style={{ color: "var(--text-secondary)" }}>{me.email}</div>
                 </div>
                 <Space wrap style={{ justifyContent: "center" }}>
                   <Tag color="blue" icon={<SafetyOutlined />}>{me.role}</Tag>
@@ -228,8 +241,8 @@ export default function Page() {
                 </Row>
 
                 <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" style={{ marginBottom: 16 }}>
-                  <Descriptions.Item label={t("admin_profile.member_since")} span={2}>{fmtDate(me.created_at)}</Descriptions.Item>
-                  <Descriptions.Item label="User ID" span={2}>
+                  <Descriptions.Item label={t("admin_profile.member_since")} span={2}>{fmtDate(me.created_at, uiText)}</Descriptions.Item>
+                  <Descriptions.Item label={uiText("admin_ui.en_user_id_23bf4")} span={2}>
                     <span style={{ fontFamily: "monospace", fontSize: 12 }}>{me.id}</span>
                   </Descriptions.Item>
                 </Descriptions>
@@ -249,9 +262,9 @@ export default function Page() {
               {me.tenant ? (
                 <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small">
                   <Descriptions.Item label={t("admin_profile.tenant_name")}>{me.tenant.name}</Descriptions.Item>
-                  <Descriptions.Item label="Slug">/{me.tenant.slug}</Descriptions.Item>
+                  <Descriptions.Item label={uiText("admin_ui.en_slug_094da")}>/{me.tenant.slug}</Descriptions.Item>
                   <Descriptions.Item label={t("admin_profile.tenant_plan")}><Tag color="green">{me.tenant.plan}</Tag></Descriptions.Item>
-                  <Descriptions.Item label="Tenant ID">
+                  <Descriptions.Item label={uiText("admin_ui.en_tenant_id_3422c")}>
                     <span style={{ fontFamily: "monospace", fontSize: 12 }}>{me.tenant.id}</span>
                   </Descriptions.Item>
                 </Descriptions>
