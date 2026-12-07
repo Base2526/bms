@@ -322,11 +322,9 @@ test("a rate-limited retry keeps the exact saved request body and key", async ()
   const page = code(await read("apps/web/app/(kiosk)/kiosk/[token]/page.tsx"));
   const api = page.slice(page.indexOf("async function api<T>"), page.indexOf("export default function"));
   assert.ok(api.length > 100, "api() helper must be found");
-  const rateLimited = api.indexOf("response.status === 429");
-  const rejected = api.indexOf("throw new KioskRejectedError");
-  assert.ok(rateLimited >= 0 && rejected > rateLimited,
-    "429 must be handled as uncertain before any 4xx becomes a definite rejection");
-  assert.doesNotMatch(api.slice(rateLimited, rejected), /KioskRejectedError/);
+  assert.match(api, /restaurantKioskSubmitFailure\(response\.status, parsed\)/);
+  assert.match(api, /failure === "REJECTED"[\s\S]*throw new KioskRejectedError/);
+  assert.match(api, /response\.status === 429 \? "กรุณารอสักครู่แล้วลองใหม่"/);
 });
 
 test("request-code lookup accepts only a bounded UUID prefix or full id", () => {
@@ -355,7 +353,8 @@ test("customer and operator surfaces expose both modes and clear shared-screen s
   assert.match(page, /setMode\("DINE_IN"\)/);
   assert.match(page, /idleTimer\.current = setTimeout\(\(\) => \{/);
   assert.match(page, /idleExpiredWhileSubmitting\.current = true/);
-  assert.match(page, /if \(idleExpiredWhileSubmitting\.current\) \{ reset\(\); return; \}/);
+  assert.doesNotMatch(page, /if \(idleExpiredWhileSubmitting\.current\) \{ reset\(\); return; \}/);
+  assert.match(page, /if \(idleExpiredWhileSubmitting\.current\) return;/);
   assert.match(page, /submitAttempt\.current \|\|= \{ body: JSON\.stringify\(\{/);
   assert.match(page, /body: submitAttempt\.current\.body/);
   assert.match(page, /cause instanceof KioskRejectedError/);
@@ -384,5 +383,27 @@ test("an idle reset returns both customer screens to Thai for the next guest", a
   const reset = between(restaurant, "const reset = useCallback(() => {", "}, []);");
   assert.match(reset, /setLang\("th"\); setKeyboardLanguage\("th"\);/);
   const retail = code(await read("apps/web/app/(kiosk)/retail-kiosk/[token]/page.tsx"));
-  assert.match(between(retail, "function reset() {", "\n"), /setLang\?\.\("th"\)/);
+  assert.match(between(retail, "function reset() {", "const resetRef = useRef(reset)"), /setLang\?\.\("th"\)/);
+});
+
+test("restaurant guest validates every successful network reply and masks an uncertain idle session", async () => {
+  const page = code(await read("apps/web/app/(kiosk)/kiosk/[token]/page.tsx"));
+  assert.match(page, /parseRestaurantKioskMenu\(data\)/);
+  assert.match(page, /parseRestaurantKioskDetail\(rawDetail\)/);
+  assert.match(page, /parseRestaurantKioskSubmission\(rawResult\)/);
+  assert.match(page, /parseRestaurantKioskSubmission\(state, submission\.submissionId\)/);
+  assert.match(page, /readKioskGuestJson\(response\)/);
+  assert.match(page, /AbortSignal\.timeout\(8000\)/);
+  const idle = between(page, "idleTimer.current = setTimeout(() => {", "}, 120_000);");
+  assert.match(idle, /submitAttempt\.current[\s\S]*setPrivacyHold\(true\)/);
+  assert.doesNotMatch(idle, /submitAttempt\.current = null/);
+  assert.match(page, /if \(privacyHold\) return <main/);
+});
+
+test("Android WebView does not infer URL rotation from an unverified document HTTP status", async () => {
+  const activity = code(await read("apps/kiosk-android/app/src/main/java/com/jachoei/bms/kiosk/KioskActivity.kt"));
+  const callback = between(activity, "override fun onReceivedHttpError", "override fun onReceivedError");
+  assert.doesNotMatch(callback, /showRecovery\("URL_UNAVAILABLE"\)/);
+  assert.match(callback, /guestPageState = guestPageState\.onMainFrameFailure\(\)/);
+  assert.match(callback, /coverGuest\(/);
 });
