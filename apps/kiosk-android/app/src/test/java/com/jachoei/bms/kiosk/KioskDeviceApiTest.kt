@@ -8,6 +8,11 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 class KioskDeviceApiTest {
+    @Test fun malformedUtf8CannotBecomePlausibleJson() {
+        try { decodeKioskResponse(byteArrayOf(0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22,
+            0xc3.toByte(), 0x28, 0x22, 0x7d)); fail("Malformed UTF-8 must fail closed") }
+        catch (_: KioskResponseInvalidEncodingException) { }
+    }
     private val token = "A".repeat(43)
     private val credential = "bmsk_${"B".repeat(43)}"
     private val version = "12345678-1234-4123-8123-123456789abc"
@@ -52,8 +57,15 @@ class KioskDeviceApiTest {
             .bind(url, credential, version) }
         error("URL_UNAVAILABLE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"code":"URL_UNAVAILABLE"}""")))
             .bind(url, credential, version) }
-        error("URL_UNAVAILABLE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"error":"Unavailable"}""")))
+        error("URL_UNAVAILABLE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"code":"KIOSK_UNAVAILABLE"}""")))
             .publicIdentity(url) }
+        error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"error":"Unavailable"}""")))
+            .publicIdentity(url) }
+        error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"code":"UNAVAILABLE"}""")))
+            .publicIdentity(url) }
+        error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(410, """{"code":"KIOSK_UNAVAILABLE"}""")))
+            .publicIdentity(retail) }
+        error("AUTHENTICATION") { KioskDeviceApi(FakeTransport(HttpReply(401, "{}"))).publicIdentity(url) }
         error("REDIRECT") { KioskDeviceApi(FakeTransport(HttpReply(302, ""))).status(url, credential) }
         error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(200,
             """{"pinConfigured":true,"pinVersion":"$version","storeName":42,"locationName":"Branch"}""")))
@@ -80,6 +92,7 @@ class KioskDeviceApiTest {
 
     @Test fun distinguishesRateLimitRedisOutageNetworkAndPinLock() {
         error("RATE_LIMITED") { KioskDeviceApi(FakeTransport(HttpReply(429, "{}"))).status(url, credential) }
+        error("TIMEOUT") { KioskDeviceApi(FakeTransport(HttpReply(408, "{}"))).status(url, credential) }
         error("REDIS_UNAVAILABLE") { KioskDeviceApi(FakeTransport(HttpReply(503,
             """{"code":"RATE_LIMIT_UNAVAILABLE"}"""))).status(url, credential) }
         error("LOCKED") { KioskDeviceApi(FakeTransport(HttpReply(423,
@@ -108,5 +121,22 @@ class KioskDeviceApiTest {
             HttpsKioskTransport().request("http://127.0.0.1:9999/device", "GET", credential)
             fail("cleartext must be rejected before connecting")
         } catch (_: IOException) { /* expected */ }
+    }
+
+    @Test fun malformedSuccessAndOversizedReplyAreProtocolErrors() {
+        error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(200,
+            """{"pinConfigured":true,"pinVersion":"$version","storeName":"Shop","locationName":"Branch"}""",
+            "text/html"))).status(url, credential) }
+        val oversized = object : KioskTransport {
+            override fun request(url: String, method: String, credential: String?, body: String?): HttpReply =
+                throw KioskResponseTooLargeException()
+        }
+        error("INVALID_RESPONSE") { KioskDeviceApi(oversized).status(url, credential) }
+        error("PERMISSION") { KioskDeviceApi(FakeTransport(HttpReply(403, "{}"))).status(url, credential) }
+        error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(404, "{}"))).status(url, credential) }
+        error("INVALID_RESPONSE") { KioskDeviceApi(FakeTransport(HttpReply(404, "{}")))
+            .verifyPin(url, credential, "123456") }
+        error("PERMISSION") { KioskDeviceApi(FakeTransport(HttpReply(403, """{"code":"PERMISSION"}""")))
+            .verifyPin(url, credential, "123456") }
     }
 }

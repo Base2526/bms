@@ -186,6 +186,12 @@ request throttling (429), unavailable shared rate limiting (503), network
 timeout, server error, secure-storage failure and renderer crash. A 429 is not
 a PIN lock; staff should wait and retry, while a locked PIN requires the
 manager's back-office action or the lock interval to expire.
+Public URL validation requests the small `?identity=1` response and requires
+bounded JSON with a store and branch. HTTP 410 with the expected API code closes
+the guest as an invalid URL; unexpected 400/401/403/404, HTML, empty or oversized replies are protocol
+errors and do not prove rotation. After an uncertain submission sits idle for
+two minutes, the Web guest masks the old cart and asks staff to inspect POS;
+restarting the native guest still requires its POS-review and maintenance-PIN gate.
 Device and URL checks use Electron's network stack and the operating system's
 trusted certificate authorities. A local development certificate must be
 trusted by the OS; the app never disables HTTPS certificate verification.
