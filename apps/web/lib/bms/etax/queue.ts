@@ -233,8 +233,8 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
         `UPDATE bms_etax_submissions
             SET attempts = attempts + 1, next_attempt_at = now() + ($2 || ' minutes')::interval,
                 updated_at = now()
-          WHERE id = $1`,
-        [claimedId, String(backoffMinutes(claim.rows[0].attempts + 1))]
+          WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, String(backoffMinutes(claim.rows[0].attempts + 1)), tenantId]
       );
       await client.query("COMMIT");
     } catch (err) {
@@ -248,8 +248,8 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
     out.processed++;
 
     const row = await query<{ document_id: string }>(
-      `SELECT document_id FROM bms_etax_submissions WHERE id = $1`,
-      [claimedId]
+      `SELECT document_id FROM bms_etax_submissions WHERE id = $1 AND tenant_id = $2`,
+      [claimedId, tenantId]
     );
     const documentId = row.rows[0]?.document_id;
 
@@ -264,8 +264,8 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
           `UPDATE bms_etax_submissions
               SET status = 'REJECTED', last_error = $2, settled_at = now(),
                   next_attempt_at = NULL, updated_at = now()
-            WHERE id = $1`,
-          [claimedId, problems.join(" · ")]
+            WHERE id = $1 AND tenant_id = $3`,
+          [claimedId, problems.join(" · "), tenantId]
         );
         out.rejected++;
         continue;
@@ -275,22 +275,22 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
       const documentCodes = await resolveEtaxDocumentCodes(doc.issueDate);
       const xml = buildEtaxXml(doc, documentCodes);
       await query(
-        `UPDATE bms_etax_submissions SET xml = $2, status = 'BUILT', built_at = now(), updated_at = now() WHERE id = $1`,
-        [claimedId, xml]
+        `UPDATE bms_etax_submissions SET xml = $2, status = 'BUILT', built_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, xml, tenantId]
       );
 
       const signed = await signer.sign(xml, tenantId);
       await query(
         `UPDATE bms_etax_submissions
             SET signed_xml = $2, status = 'SIGNED', signed_at = now(), updated_at = now()
-          WHERE id = $1`,
-        [claimedId, signed.signedXml]
+          WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, signed.signedXml, tenantId]
       );
 
       const provider = resolveProvider(null);
       await query(
-        `UPDATE bms_etax_submissions SET provider = $2, status = 'SENT', sent_at = now(), updated_at = now() WHERE id = $1`,
-        [claimedId, provider.name]
+        `UPDATE bms_etax_submissions SET provider = $2, status = 'SENT', sent_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, provider.name, tenantId]
       );
 
       const result = await provider.submit(signed.signedXml, doc, tenantId);
@@ -299,8 +299,8 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
           `UPDATE bms_etax_submissions
               SET status = 'ACCEPTED', provider_ref = $2, settled_at = now(),
                   next_attempt_at = NULL, last_error = NULL, updated_at = now()
-            WHERE id = $1`,
-          [claimedId, result.providerRef]
+            WHERE id = $1 AND tenant_id = $3`,
+          [claimedId, result.providerRef, tenantId]
         );
         out.accepted++;
       } else if (result.status === "REJECTED") {
@@ -308,22 +308,22 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
           `UPDATE bms_etax_submissions
               SET status = 'REJECTED', provider_ref = $2, last_error = $3,
                   settled_at = now(), next_attempt_at = NULL, updated_at = now()
-            WHERE id = $1`,
-          [claimedId, result.providerRef, result.reason]
+            WHERE id = $1 AND tenant_id = $4`,
+          [claimedId, result.providerRef, result.reason, tenantId]
         );
         out.rejected++;
       } else {
         // ส่งแล้วแต่ยังไม่รู้ผล — ปล่อยไว้ที่ SENT แล้วให้ poll ตามทีหลัง
         await query(
-          `UPDATE bms_etax_submissions SET provider_ref = $2, updated_at = now() WHERE id = $1`,
-          [claimedId, result.providerRef]
+          `UPDATE bms_etax_submissions SET provider_ref = $2, updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+          [claimedId, result.providerRef, tenantId]
         );
       }
     } catch (e: any) {
       const message = String(e?.message ?? e);
       await query(
-        `UPDATE bms_etax_submissions SET status = 'FAILED', last_error = $2, updated_at = now() WHERE id = $1`,
-        [claimedId, message]
+        `UPDATE bms_etax_submissions SET status = 'FAILED', last_error = $2, updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, message, tenantId]
       );
       out.failed++;
     }
