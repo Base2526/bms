@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import type { PoolClient } from "pg";
-import { query, runInTransaction } from "@/lib/db";
+import { query } from "@/lib/db";
+import { runInTenantTransaction } from "./tenantTx";
 import { assertTaxPeriod, isIsoCalendarDate, round2 } from "./taxReportMath";
 import { isValidThaiTaxId } from "./thaiTaxId";
 import { expenseDocumentSign, isExpenseAdjustment, normalizeExpenseAdjustment } from "./expenseAdjustments";
@@ -205,7 +206,7 @@ async function insertAudit(client: PoolClient, tenantId: string, actor: string, 
 export async function createExpenseDocument(tenantId: string, actorUserId: string, input: ExpenseDocumentInput) {
   const n = normalizedInput(input);
   const requestHash = hashRequest(n);
-  return (await runInTransaction(actorUserId, async (client) => {
+  return (await runInTenantTransaction(tenantId, actorUserId, async (client) => {
     // Serialise same-key retries before the read. Without this, two requests that arrive together
     // both see no prior row and the loser gets a unique violation instead of the promised replay.
     await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0))`, [tenantId, n.idempotencyKey]);
@@ -273,7 +274,7 @@ export async function createExpenseDocument(tenantId: string, actorUserId: strin
 export async function voidExpenseDocument(tenantId: string, actorUserId: string, id: string, reason: string, allowedLocationIds?: string[] | null) {
   const why = clean(reason);
   if (!why) throw new Error("ต้องระบุเหตุผลที่ยกเลิก");
-  return (await runInTransaction(actorUserId, async (client) => {
+  return (await runInTenantTransaction(tenantId, actorUserId, async (client) => {
     const locked = await client.query(`SELECT status FROM bms_expense_documents WHERE tenant_id=$1 AND id=$2 AND ($3::uuid[] IS NULL OR location_id=ANY($3)) FOR UPDATE`, [tenantId,id,allowedLocationIds ?? null]);
     if (!locked.rows[0]) throw new Error("ไม่พบเอกสารรายจ่าย");
     if (locked.rows[0].status === "VOID") throw new Error("เอกสารถูกยกเลิกแล้ว");
