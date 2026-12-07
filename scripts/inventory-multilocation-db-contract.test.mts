@@ -122,6 +122,22 @@ test("adjustStock hits the branch it is told to, not always the default", async 
   assert.equal(await stockAt(branchLocation), 25);
 });
 
+test("a stock adjust retried with its key moves stock once; a changed request conflicts (recheck 2026-12-07, K1)", async () => {
+  const before = await stockAt(branchLocation);
+  const key = `${TAG}-adjust-retry`;
+  const first = await adjustStock(tenantId, SKU, SIZE, 4, `${TAG} bulk row`, "test", actorId, branchLocation, key);
+  const again = await adjustStock(tenantId, SKU, SIZE, 4, `${TAG} bulk row`, "test", actorId, branchLocation, key);
+  assert.equal(await stockAt(branchLocation), before + 4, "the retry must not move stock a second time");
+  assert.equal(again.current_stock, first.current_stock, "the retry answers with the first result");
+  await assert.rejects(
+    () => adjustStock(tenantId, SKU, SIZE, 9, `${TAG} bulk row`, "test", actorId, branchLocation, key),
+    IdempotencyConflictError,
+  );
+  assert.equal(await stockAt(branchLocation), before + 4);
+  // Put the branch back so the following tests keep their expected quantities.
+  await adjustStock(tenantId, SKU, SIZE, -4, `${TAG} undo retry test`, "test", actorId, branchLocation);
+});
+
 test("branch variants stay separate and reorder targets the named branch", async () => {
   const variants = await listVariants(tenantId, SKU);
   const main = variants.find((row) => row.location_id === mainLocation && row.size === SIZE);
