@@ -281,6 +281,7 @@ $("pos-review").addEventListener("submit", async (event) => {
   try {
     const result = await window.bmsKiosk.reviewResume(acknowledged, pin);
     if (!result?.ok) showStatus("recovery-status", setupError(result?.code || "SERVER"));
+    else { $("pos-review-ack").checked = false; showStatus("recovery-status", ""); }
   } catch { showStatus("recovery-status", say("networkDescription")); }
   finally { $("pos-review-submit").disabled = false; }
 });
@@ -289,6 +290,11 @@ void refreshState().catch(() => { view = "recovery"; reason = "SERVER"; render()
 window.bmsKiosk.onStateChanged(() => {
   $("maintenance-pin").value = "";
   $("device-token").value = "";
+  // Every new stop needs a fresh POS check: never carry a ticked acknowledgement
+  // (or a half-typed PIN) from an earlier review into the next one.
+  $("pos-review-ack").checked = false;
+  $("pos-review-pin").value = "";
+  showStatus("recovery-status", "");
   $("setup-open").hidden = true;
   showStatus("setup-status", "");
   showStatus("pin-status", "");
