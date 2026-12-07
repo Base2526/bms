@@ -1706,6 +1706,11 @@ export type PosShiftOverviewFilters = {
   signal?: "VARIANCE" | "STALE_OPEN" | "PENDING_REFUND" | "OPEN_EXPENSE" | "RETURN" | "VOID" | "NO_SALE" | "ALL" | null;
   limit?: number | null;
   offset?: number | null;
+  /**
+   * Server-resolved branch scope of the caller (`allowedLocationIdsForUser`). `null`/omitted =
+   * every branch; an array limits rows, totals and filter options to those branches.
+   */
+  allowedLocationIds?: string[] | null;
 };
 
 export type PosShiftOverviewRow = {
@@ -1815,6 +1820,10 @@ function buildPosShiftOverviewWhere(filters: PosShiftOverviewFilters) {
   if (typeof filters.locationId === "string" && filters.locationId) {
     params.push(filters.locationId);
     where.push(`s.location_id = $${params.length}::uuid`);
+  }
+  if (Array.isArray(filters.allowedLocationIds)) {
+    params.push(filters.allowedLocationIds);
+    where.push(`s.location_id = ANY($${params.length}::uuid[])`);
   }
   if (typeof filters.deviceId === "string" && filters.deviceId) {
     params.push(filters.deviceId);
@@ -2074,6 +2083,8 @@ export async function listPosShiftOverview(
   where.params[0] = tenantId;
   const baseSql = posShiftOverviewBaseSql(where.whereSql);
   const vat = await getVatSettings(tenantId);
+  // Filter options follow the same branch scope as the rows (null = every branch).
+  const scope = Array.isArray(filters.allowedLocationIds) ? filters.allowedLocationIds : null;
 
   const [rows, summary, options] = await Promise.all([
     query<any>(
@@ -2107,18 +2118,29 @@ export async function listPosShiftOverview(
     Promise.all([
       query<any>(
         `SELECT id, name, branch_code FROM bms_locations
-          WHERE tenant_id = $1 ORDER BY is_head_office DESC, name`,
-        [tenantId]
+          WHERE tenant_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+          ORDER BY is_head_office DESC, name`,
+        [tenantId, scope]
       ),
       query<any>(
         `SELECT id, location_id, code, name FROM bms_pos_devices
-          WHERE tenant_id = $1 ORDER BY code`,
-        [tenantId]
+          WHERE tenant_id = $1 AND ($2::uuid[] IS NULL OR location_id = ANY($2::uuid[]))
+          ORDER BY code`,
+        [tenantId, scope]
       ),
       query<any>(
         `SELECT DISTINCT u.id, COALESCE(u.name, u.email) AS label
            FROM users u
           WHERE u.tenant_id = $1
+            AND ($2::uuid[] IS NULL OR EXISTS (
+              SELECT 1 FROM bms_pos_shifts ss
+               WHERE ss.tenant_id = u.tenant_id
+                 AND ss.location_id = ANY($2::uuid[])
+                 AND (ss.opened_by = u.id OR ss.closed_by = u.id OR ss.pharmacist_user_id = u.id
+                      OR EXISTS (SELECT 1 FROM bms_orders so
+                                  WHERE so.tenant_id = ss.tenant_id AND so.pos_shift_id = ss.id
+                                    AND so.cashier_user_id = u.id))
+            ))
             AND EXISTS (
               SELECT 1 FROM bms_pos_shifts s
                WHERE s.tenant_id = u.tenant_id
@@ -2146,7 +2168,7 @@ export async function listPosShiftOverview(
                WHERE n.tenant_id = u.tenant_id AND n.actor_user_id = u.id
             )
           ORDER BY label`,
-        [tenantId]
+        [tenantId, scope]
       ),
     ]),
   ]);
@@ -2264,6 +2286,24 @@ export async function getPosShiftReturnSummary(tenantId: string, deviceId: strin
  * (amount ของ payment คือยอดบิล ไม่ใช่เงินที่ยื่นมา → เงินทอนหักไปแล้วในตัว)
  * ส่วนต่างคำนวณโดยฐานข้อมูล (generated column) ไม่ให้แอปคิดเอง
  */
+/** Branch of a POS device, for admin-side branch-scope checks (null = no such device). */
+export async function posDeviceLocationId(tenantId: string, deviceId: string): Promise<string | null> {
+  const res = await query<{ location_id: string }>(
+    `SELECT location_id FROM bms_pos_devices WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, deviceId]
+  );
+  return res.rows[0]?.location_id ?? null;
+}
+
+/** Branch of a POS shift, for admin-side branch-scope checks (null = no such shift). */
+export async function posShiftLocationId(tenantId: string, shiftId: string): Promise<string | null> {
+  const res = await query<{ location_id: string }>(
+    `SELECT location_id FROM bms_pos_shifts WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, shiftId]
+  );
+  return res.rows[0]?.location_id ?? null;
+}
+
 export async function closePosShift(input: {
   tenantId: string;
   shiftId: string;

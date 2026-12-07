@@ -321,7 +321,7 @@ export async function generateReport(
   const format = assertFormat(input.format);
   const dateFrom = input.dateFrom || null;
   const dateTo = input.dateTo || null;
-  const locationId = input.locationId || null;
+  let locationId = input.locationId || null;
   // สรุปด้วย AI ไม่มีประโยชน์กับรายงานภาษี และส่งตัวเลขภาษีของร้านออกไปหา provider เปล่า ๆ
   const includeSummary = reportType === "BOARD_GAME_ANALYTICS"
     ? false
@@ -338,6 +338,12 @@ export async function generateReport(
   const allowedLocationIds = await allowedReportLocationIds(tenantId, ctx);
   if (locationId && allowedLocationIds && !allowedLocationIds.includes(locationId)) {
     throw new Error("ไม่มีสิทธิ์สร้างรายงานของสาขานี้");
+  }
+  // Single-location report types filter by one branch only; a branch-restricted user without a
+  // branch would otherwise read the whole shop (recheck 2026-12-07, K9a).
+  if (!locationId && allowedLocationIds && !LOCATION_SENSITIVE_REPORT_TYPES.has(reportType)) {
+    if (allowedLocationIds.length !== 1) throw new Error("บัญชีนี้ดูได้เฉพาะบางสาขา — เลือกสาขาก่อนสร้างรายงาน");
+    locationId = allowedLocationIds[0];
   }
   const location = locationId ? await getLocation(tenantId, locationId) : null;
   if (locationId && !location) throw new Error("ไม่พบสาขานี้ หรือสาขาไม่ได้อยู่ในร้านปัจจุบัน");
