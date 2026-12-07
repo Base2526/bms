@@ -188,6 +188,8 @@ class RestaurantKioskGuest(
         "TLS_ERROR" -> t("ตรวจความปลอดภัยของการเชื่อมต่อไม่ผ่าน กรุณาเรียกพนักงาน", "Secure connection failed. Please ask staff.")
         "TIMEOUT" -> t("เซิร์ฟเวอร์ตอบช้า ลองตรวจอีกครั้ง", "The server is slow. Please retry.")
         "RATE_LIMITED" -> t("มีคำขอมากเกินไป กรุณารอสักครู่แล้วลองใหม่", "Too many requests. Please wait and retry.")
+        "AUTHENTICATION" -> t("ระบบขอการยืนยันตัวตนที่จอลูกค้าไม่มี กรุณาเรียกพนักงาน", "The screen was asked to sign in. Please ask staff.")
+        "PERMISSION" -> t("ระบบไม่อนุญาตคำขอจากจอนี้ กรุณาเรียกพนักงาน", "This screen was denied access. Please ask staff.")
         "PAUSED" -> t("ร้านยังไม่พร้อมรับคำขอ กรุณารอหรือเรียกพนักงาน", "Ordering is paused. Please wait or ask staff.")
         "QUOTE_CHANGED" -> t("ราคา หรือรายการเปลี่ยน กรุณาตรวจยอดจากระบบอีกครั้ง", "An item or price changed. Refresh the server quote.")
         "REJECTED" -> t("รายการไม่พร้อมขายหรือราคาเปลี่ยน ตรวจเมนูและตะกร้าอีกครั้ง", "An item or price changed. Review the menu and cart.")
@@ -314,7 +316,7 @@ class RestaurantKioskGuest(
                 }
             }
         }
-        busy = true; notice = t("กำลังโหลดตัวเลือกเมนู…", "Loading item options…"); render()
+        busy = true; notice = t("กำลังส่งคำขอ…", "Sending request…"); render()
         task({ api.submit(url, current.body) }, { result ->
             val saved = current.copy(submissionId = result.id)
             try { attempts.write(saved) } catch (_: KioskConfigError) {

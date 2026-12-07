@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createKioskConfigStore, KioskConfigRestoreError, LOCKED_MODE, STAFF_WINDOW_MODE, displayModeForDevice } from "./config-store.mjs";
 import { createKioskDeviceApi } from "./device-api.mjs";
 import { CLOUD_ORIGINS, parseKioskUrl, validDeviceCredential, maskedKioskUrl } from "./url-policy.mjs";
-import { staffWebPreferences, guestWebPreferences, guestMayNavigate, redactExternalReferrer, isMaintenanceShortcut, isStaffPasteShortcut, staffWindowSize } from "./window-policy.mjs";
+import { staffWebPreferences, guestWebPreferences, guestMayNavigate, guestFrameMayNavigate, redactExternalReferrer, isMaintenanceShortcut, isStaffPasteShortcut, staffWindowSize } from "./window-policy.mjs";
 import { configureKioskAutostart } from "./launch-at-login.mjs";
 import { kioskSecureStorageReady } from "./secure-storage.mjs";
 
@@ -160,6 +160,9 @@ function openShell(nextView, nextReason = reason) {
       && !(shellFallbackActive && target === SHELL_FALLBACK_URL)) event.preventDefault();
   });
   shell.webContents.on("before-input-event", (event, input) => {
+    // Windows has no app menu: the same staff shortcut must work on the local
+    // status screens, otherwise recovery depends on finding the on-screen button.
+    if (isMaintenanceShortcut(input)) { event.preventDefault(); openStaffEntry(); return; }
     // The restricted Mac app menu has no Edit role. Restore paste for the
     // local provisioning fields only; the untrusted guest window gets no bridge.
     if (process.platform === "darwin" && view === "setup" && isStaffPasteShortcut(input)) {
@@ -386,6 +389,10 @@ async function customerWindow(url, isCurrent = () => true) {
   currentGuest.webContents.on("will-navigate", (event, target) => {
     if (!(retiringGuests.has(currentGuest) && target === "about:blank") && !guestMayNavigate(target, url)) event.preventDefault();
   });
+  currentGuest.webContents.on("will-frame-navigate", (details) => {
+    if (details.isMainFrame) return; // handled by will-navigate above
+    if (!guestFrameMayNavigate(details.url, false, url)) details.preventDefault();
+  });
   let guestNavigationReady = false;
   currentGuest.webContents.on("did-finish-load", () => {
     if (guest === currentGuest && currentGuest.webContents.getURL() === url) guestNavigationReady = true;
@@ -571,7 +578,8 @@ async function recover() {
     }
     const code = error?.code || error?.message || "SERVER";
     openShell("recovery", ["REVIEW_REQUIRED", "REVOKED", "BINDING", "URL_UNAVAILABLE", "WRONG_BRANCH",
-      "PIN_CHANGED", "NO_PIN", "NETWORK", "TIMEOUT", "REDIS_UNAVAILABLE", "RATE_LIMITED"].includes(code)
+      "PIN_CHANGED", "NO_PIN", "NETWORK", "TIMEOUT", "REDIS_UNAVAILABLE", "RATE_LIMITED",
+      "INVALID_RESPONSE", "REDIRECT"].includes(code)
       ? code : "SERVER");
     return { ok: false, code };
   }
@@ -610,11 +618,16 @@ function registerIpc() {
     const current = () => staffRevision === revision && view === "staff"
       && Date.now() < unlockUntil && localSender(event);
     const nextMode = windowedMode ? LOCKED_MODE : STAFF_WINDOW_MODE;
-    try { await store.write({ ...config, displayMode: nextMode }); }
+    const writtenConfig = config;
+    try { await store.write({ ...writtenConfig, displayMode: nextMode }); }
     catch { return { ok: false, code: "STORAGE" }; }
+    // The record on disk is now the truth for the next start; memory must match
+    // it even when this staff screen went stale during the write.
+    if (config === writtenConfig) {
+      config = { ...writtenConfig, displayMode: nextMode };
+      windowedMode = nextMode === STAFF_WINDOW_MODE;
+    }
     if (!current()) return { ok: false, code: "STALE" };
-    config = { ...config, displayMode: nextMode };
-    windowedMode = nextMode === STAFF_WINDOW_MODE;
     clearMaintenance();
     const result = await recover();
     return { ok: result.ok, code: result.code || null };
@@ -645,7 +658,12 @@ function registerIpc() {
   });
   ipcMain.handle("kiosk:retry", async (event) => {
     if (!localSender(event)) return { ok: false, code: "LOCKED" };
-    if (posReviewRequired) return { ok: false, code: "REVIEW_REQUIRED" };
+    if (posReviewRequired) {
+      // e.g. "Try again" on the minimize-unavailable screen: show the POS review
+      // form instead of a button that silently does nothing.
+      if (view !== "recovery" && config) openShell("recovery", "REVIEW_REQUIRED");
+      return { ok: false, code: "REVIEW_REQUIRED" };
+    }
     if (Date.now() - lastRetryAt < 5000) return { ok: false, code: "RATE_LIMITED" };
     lastRetryAt = Date.now();
     return recover();
@@ -747,13 +765,16 @@ function registerIpc() {
       }
       await store.write({ url: proposal.url, deviceToken: proposal.deviceToken,
         displayMode: proposal.displayMode });
-      if (!current()) return { ok: false, code: "STALE" };
+      // Once written, the new binding is what the next start reads. Apply it in
+      // memory even if this setup screen went stale during the write, and send
+      // staff to the POS review gate for the newly bound branch.
       config = { url: proposal.url, deviceToken: proposal.deviceToken,
         displayMode: proposal.displayMode };
       windowedMode = process.platform === "darwin" && proposal.displayMode === STAFF_WINDOW_MODE;
       pinVersion = status.pinVersion;
       verifiedBranch = { storeName: binding.storeName, locationName: binding.locationName };
       posReviewRequired = true;
+      if (!current()) await closeGuest();
       openShell("recovery", "REVIEW_REQUIRED");
       return { ok: true };
     } catch (error) { return { ok: false, code: !current() ? "STALE"

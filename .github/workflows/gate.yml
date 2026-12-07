@@ -69,18 +69,19 @@ jobs:
         working-directory: apps/web
         run: npm run test:pure
 
+      # Next build rewrites tracked next-env.d.ts; capture the clean source first.
+      - name: Capture candidate release features
+        working-directory: apps/web
+        run: |
+          npx tsx ../../scripts/release-features.mts --version "${{ github.sha }}" --output ../../.test-output/release
+          node ../../scripts/check-regression-inventory.mjs --output ../../.test-output/release/regression-inventory.json
+
       # ไม่ตั้ง JWT_SECRET/BMS_SECRET_KEY โดยตั้งใจ — ความลับถูกอ่านตอนรัน ไม่ใช่ตอน
       # คอมไพล์ (แก้ไว้แล้ว 2026-08-27) ถ้า build เริ่มพังเพราะไม่มี env แปลว่ามีใคร
       # เอา fallback ระดับโมดูลกลับมา ซึ่งเป็นสิ่งที่ต้องรู้ ไม่ใช่สิ่งที่ควรกลบด้วยค่าปลอม
       - name: Build
         working-directory: apps/web
         run: npm run build
-
-      - name: Capture candidate release features
-        working-directory: apps/web
-        run: |
-          npx tsx ../../scripts/release-features.mts --version "${{ github.sha }}" --output ../../.test-output/release
-          node ../../scripts/check-regression-inventory.mjs --output ../../.test-output/release/regression-inventory.json
 
       - name: Upload candidate release features
         uses: actions/upload-artifact@v4

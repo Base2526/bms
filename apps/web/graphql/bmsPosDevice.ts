@@ -1693,6 +1693,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
 
   type BmsPosRestaurantKioskOrdersResult {
     active: Boolean!
+    pendingCount: Int!
+    openShiftCount: Int!
     submissions: [BmsPosRestaurantKioskSubmission!]!
   }
 
@@ -4025,7 +4027,12 @@ export const bmsPosDeviceResolvers = {
           args.requestCode ?? undefined,
         ),
       ]);
-      return { active: state.active, submissions };
+      return {
+        active: state.active,
+        pendingCount: state.pendingCount,
+        openShiftCount: state.openShiftCount,
+        submissions,
+      };
     },
 
     async bmsPosRestaurantServiceCalls(

@@ -7,6 +7,7 @@ import { copyTextToClipboard } from "@/lib/pos/clipboard";
 export type KioskSubmission = {
   id: string; serviceMode: "DINE_IN" | "TAKEAWAY";
   kioskId?: string; locationId?: string; locationName?: string;
+  deviceId?: string | null; deviceLabel?: string | null;
   status: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
   checkId: string | null; submittedAt: string; rejectionReason: string | null;
   checkStatus?: string | null; orderId?: string | null; acceptedOrderId?: string | null;
@@ -176,7 +177,9 @@ export default function RestaurantKioskPanel({
             : "pos_restaurant.qr_rejected")}</span>
         </header>
         <small>{submission.locationName ? `${submission.locationName} · ` : ""}{new Date(submission.submittedAt).toLocaleString()}</small>
-        {submission.kioskId && <small style={{ display: "block" }}>{isEnglish ? "Kiosk record" : "รหัสจอสั่ง"}: {submission.kioskId.slice(0, 8).toUpperCase()} · {isEnglish ? "Sending device unknown" : "ไม่ทราบเครื่องที่ส่ง"}</small>}
+        {submission.kioskId && <small style={{ display: "block" }}>{isEnglish ? "Kiosk record" : "รหัสจอสั่ง"}: {submission.kioskId.slice(0, 8).toUpperCase()} · {submission.deviceId && submission.deviceLabel
+          ? `${isEnglish ? "Verified sending device" : "เครื่องที่ส่งซึ่ง server ตรวจแล้ว"}: ${submission.deviceLabel}`
+          : isEnglish ? "Sending device unknown (public URL or legacy request)" : "ไม่ทราบเครื่องที่ส่ง (URL สาธารณะหรือคำขอเดิม)"}</small>}
         <small style={{ display: "block", overflowWrap: "anywhere" }}>{isEnglish ? "Full request ID" : "รหัสคำขอเต็ม"}: {submission.id}</small>
         {submission.checkId && <div style={{ padding: 12, marginTop: 10, background: "#eef6ff", overflowWrap: "anywhere" }}>
           <b>{isEnglish ? "Linked POS bill" : "บิล POS ที่ผูกกับคำขอ"}</b>
@@ -210,7 +213,9 @@ export default function RestaurantKioskPanel({
             <strong>{isEnglish ? "Server quote before promotion, VAT and discounts" : "ยอดตรวจล่าสุดก่อนโปรโมชัน VAT และส่วนลด"}: ฿{previews[submission.id].quote.total.toFixed(2)}</strong>
             <ul>{previews[submission.id].quote.lines.map((line, index) => <li key={`${line.sku}:${index}`}>
               {line.packQty} × {line.productName} · {line.size} · {line.modifiers.map((modifier) => modifier.name).join(", ")} · ฿{line.lineAmount.toFixed(2)}
-              <small style={{ display: "block" }}>{isEnglish ? "At submission" : "ตอนลูกค้าส่ง"}: ฿{Number(previews[submission.id].submittedLines[index]?.lineAmount ?? 0).toFixed(2)}</small>
+              <small style={{ display: "block" }}>{isEnglish ? "At submission" : "ตอนลูกค้าส่ง"}: {previews[submission.id].submittedLines[index]?.lineAmount == null
+                ? (isEnglish ? "not recorded (older request)" : "ไม่มีบันทึก (คำขอรุ่นเก่า)")
+                : `฿${Number(previews[submission.id].submittedLines[index]?.lineAmount).toFixed(2)}`}</small>
             </li>)}</ul>
             {previews[submission.id].priceChanged && <label style={{ display: "block", color: "#9a3412" }}>
               <input type="checkbox" checked={confirmedPrice[submission.id] === true} onChange={(event) => setConfirmedPrice((current) => ({ ...current, [submission.id]: event.target.checked }))} />

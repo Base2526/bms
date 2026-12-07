@@ -8,6 +8,7 @@ import {
   issueKioskDesktopDevice, kioskDesktopDeviceStatus, manageKioskDesktopDevice,
   listKioskDesktopDevices, validateKioskDesktopBinding, verifyKioskDesktopPin,
 } from "../apps/web/lib/bms/restaurantKioskDevices.ts";
+import { listRestaurantKioskSubmissions } from "../apps/web/lib/bms/restaurantKiosk.ts";
 
 test("desktop kiosk device migration reapply, branch binding, RLS and redacted revision", {
   skip: process.env.BMS_KIOSK_RESTORED_DB !== "1" && "requires disposable restored development database",
@@ -227,6 +228,60 @@ test("desktop kiosk PIN/device service serializes attempts and invalidates old c
   } finally {
     if (tenant) {
       try {
+        await client.query("DELETE FROM bms_restaurant_kiosk_devices WHERE tenant_id=$1", [tenant]);
+        await client.query("DELETE FROM bms_restaurant_kiosks WHERE tenant_id=$1", [tenant]);
+        if (user) await client.query("DELETE FROM users WHERE id=$1", [user]);
+        await client.query("DELETE FROM bms_locations WHERE tenant_id=$1", [tenant]);
+        await client.query("DELETE FROM bms_tenants WHERE id=$1", [tenant]);
+      } finally { client.release(); }
+    } else client.release();
+  }
+});
+
+test("the POS kiosk inbox names the verified sending device and leaves legacy requests unattributed", {
+  skip: process.env.BMS_KIOSK_RESTORED_DB !== "1" && "requires disposable restored development database",
+}, async () => {
+  const client = await getClient();
+  let tenant = "";
+  let user = "";
+  try {
+    const tag = `fake-kiosk-label-${randomUUID()}`;
+    tenant = (await client.query<{ id: string }>(
+      "INSERT INTO bms_tenants(name,slug) VALUES($1,$1) RETURNING id", [tag])).rows[0].id;
+    const branch = (await client.query<{ id: string }>(
+      "INSERT INTO bms_locations(tenant_id,code,name,branch_code) VALUES($1,'MAIN',$2,'00000') RETURNING id",
+      [tenant, tag])).rows[0].id;
+    user = (await client.query<{ id: string }>(`INSERT INTO users(name,username,email,role,role_id,tenant_id,password_hash,fake_test)
+      SELECT $2,$3,$3,'Administrator',r.id,$1,'x',TRUE FROM roles r WHERE r.name='Administrator' LIMIT 1 RETURNING id`,
+      [tenant, tag, `${tag}@example.invalid`])).rows[0].id;
+    const device = (await client.query<{ id: string }>(`INSERT INTO bms_restaurant_kiosk_devices
+      (tenant_id,location_id,label,credential_hash,created_by) VALUES($1,$2,'Front counter',$3,$4) RETURNING id`,
+      [tenant, branch, randomBytes(32).toString("hex"), user])).rows[0].id;
+    const kiosk = (await client.query<{ id: string }>(`INSERT INTO bms_restaurant_kiosks
+      (tenant_id,location_id,token_hash,created_by) VALUES($1,$2,$3,$4) RETURNING id`,
+      [tenant, branch, randomBytes(32).toString("hex"), user])).rows[0].id;
+    const submit = async (deviceId: string | null, key: string) => (await client.query<{ id: string }>(
+      `INSERT INTO bms_restaurant_kiosk_submissions
+        (tenant_id,location_id,kiosk_id,service_mode,idempotency_key,items,device_id)
+       VALUES($1,$2,$3,'TAKEAWAY',$4,'[{"sku":"FAKE-LABEL","packQty":1,"modifierCodes":[]}]'::jsonb,$5) RETURNING id`,
+      [tenant, branch, kiosk, key, deviceId])).rows[0].id;
+    const native = await submit(device, `native-${randomUUID()}`);
+    const legacy = await submit(null, `legacy-${randomUUID()}`);
+    const rows = await listRestaurantKioskSubmissions(tenant, branch);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    assert.equal(byId.get(native)?.deviceId, device);
+    assert.equal(byId.get(native)?.deviceLabel, "Front counter");
+    assert.equal(byId.get(legacy)?.deviceId, null);
+    assert.equal(byId.get(legacy)?.deviceLabel, null);
+    // A different branch's inbox never sees either request, attributed or not.
+    const sibling = (await client.query<{ id: string }>(
+      "INSERT INTO bms_locations(tenant_id,code,name,branch_code) VALUES($1,'ALT',$2,'00001') RETURNING id",
+      [tenant, `${tag}-alt`])).rows[0].id;
+    assert.deepEqual(await listRestaurantKioskSubmissions(tenant, sibling), []);
+  } finally {
+    if (tenant) {
+      try {
+        await client.query("DELETE FROM bms_restaurant_kiosk_submissions WHERE tenant_id=$1", [tenant]);
         await client.query("DELETE FROM bms_restaurant_kiosk_devices WHERE tenant_id=$1", [tenant]);
         await client.query("DELETE FROM bms_restaurant_kiosks WHERE tenant_id=$1", [tenant]);
         if (user) await client.query("DELETE FROM users WHERE id=$1", [user]);

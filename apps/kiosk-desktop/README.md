@@ -17,7 +17,10 @@ for an unattended customer screen.
 The 30 Nov 2026 Windows source recheck ran lint, 11/11 Node unit tests,
 10 renderer-smoke screenshots at desktop/mobile sizes in Thai/English, and
 six native-main integration fixtures covering both URL workflows. Physical
-touch, restored-DB/POS/receipt and macOS/Linux acceptance remain untested.
+touch, real POS/receipt and macOS/Linux acceptance remain untested. A later
+[2026-12-07 local fixture recheck](../../docs/architecture/kiosk-backend-printer-recheck-2026-12-07.md)
+ran disposable restored-DB Kiosk suites, browser fixtures and Electron checks;
+it did not verify the target deployment or physical acceptance.
 
 The optional idle promotion is configured per branch in the Web manager floor
 screen. Only published private still images are shown after 60 seconds on a
@@ -186,6 +189,12 @@ request throttling (429), unavailable shared rate limiting (503), network
 timeout, server error, secure-storage failure and renderer crash. A 429 is not
 a PIN lock; staff should wait and retry, while a locked PIN requires the
 manager's back-office action or the lock interval to expire.
+Public URL validation requests the small `?identity=1` response and requires
+bounded JSON with a store and branch. HTTP 410 with the expected API code closes
+the guest as an invalid URL; unexpected 400/401/403/404, HTML, empty or oversized replies are protocol
+errors and do not prove rotation. After an uncertain submission sits idle for
+two minutes, the Web guest masks the old cart and asks staff to inspect POS;
+restarting the native guest still requires its POS-review and maintenance-PIN gate.
 Device and URL checks use Electron's network stack and the operating system's
 trusted certificate authorities. A local development certificate must be
 trusted by the OS; the app never disables HTTPS certificate verification.

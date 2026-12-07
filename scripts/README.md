@@ -6,6 +6,15 @@
   1440/390 px and rejects page overflow. Set `BMS_CHROME_PATH` if Chrome is elsewhere.
   Screenshots go under ignored `apps/kiosk-android/build/manual-browser/`; no POS request is sent.
 
+- `node scripts/kiosk-learning-browser-smoke.mjs`: local Next server at `BMS_SMOKE_URL`
+  (default `http://localhost:3217`), optional `BMS_PLAYWRIGHT_MODULE`. Checks the public
+  Kiosk lessons and rehearsal guide at 1440/390 px in Thai/English for a visible title and
+  no horizontal overflow. The only intercepted API is anonymous auth; no POS write occurs.
+
+- `node scripts/retail-kiosk-uncertain-browser-smoke.mjs`: local Playwright fixture for
+  a Retail Kiosk `409 CONFLICT`. It verifies that retry sends the exact frozen request
+  body/key and two idle minutes mask the previous guest's cart in Thai and English.
+
 - `node scripts/playground-denial-browser-smoke.mjs`: local synthetic AI Playground smoke at
   `BMS_SMOKE_URL` (default `http://127.0.0.1:3000`), with optional `BMS_PLAYWRIGHT_MODULE`.
   Chrome and Firefox at 1280/390 px verify 403 and 413 show useful errors without inventing an

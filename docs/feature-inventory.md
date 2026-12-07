@@ -7,8 +7,9 @@
 > รายการนัดหมายจำกัด 500 ต่อช่วงเวลาและแสดงคำเตือนเมื่อข้อมูลถูกตัด; ยังไม่ผ่าน load test ของคิวขนาดใหญ่.
 > [รายละเอียดและ release gates](business/clinic-pilot-technical-th.md) · [ผลตรวจรับการถอนสิทธิ์ฉุกเฉิน](business/clinic-emergency-revocation-acceptance-2026-11-26-th.md) · [บัญชีฟีเจอร์คลินิกทุกหมวด](business/clinic-full-feature-matrix-th.md)
 
-> อัปเดตการตรวจ 17 พ.ย. 2026: ตัวเลขรวมด้านล่างเป็น snapshot เก่าของ 9 พ.ย. 2026
-> แคตตาล็อกใน source ปัจจุบันมี 55 ความสามารถ และ release registry รู้จัก 88 workflow
+> อัปเดตการตรวจ source 7 ธ.ค. 2026: ตัวเลขรวมด้านล่างเป็น snapshot เก่าของ 9 พ.ย. 2026
+> แคตตาล็อกใน source ปัจจุบันมี 56 ความสามารถ (พร้อมใช้ 23 · ต้องตั้งค่า 25 · เบต้า 7 · จำลอง 1)
+> และ 145 คู่มือ; release registry รู้จัก 96 workflow
 > (ยังไม่ใช่รายการครบทั้งระบบ) โดย 2 รายการยังไม่มี test เชิง workflow โดยตรง
 > ดู [แผนปิดช่องว่าง](feature-completion-plan.md) และ
 > [ทะเบียน release](../scripts/release-feature-registry.json) ก่อนใช้ตัวเลขตัดสินใจ deploy
@@ -77,7 +78,7 @@ BMS **ไม่ใช่แชทบอท** — AI ไม่เคยเขี�
 
 ---
 
-## ตัวเลขรวม
+## ตัวเลขรวม (snapshot 9 พ.ย. 2026; ดูค่าปัจจุบันในหมายเหตุด้านบน)
 
 | | จำนวน | ที่มา |
 | --- | ---: | --- |
@@ -437,6 +438,7 @@ AI ซักประวัติได้ แต่**การตัดสิ�
 | **GrabFood / LINE MAN / foodpanda** | 🧪 `10.12` มี tenant/RLS foundation, encrypted setup, verified mapping, webhook/command inbox-outbox, shadow/live gate, Admin setup/mapping/operations, Action Center, manual settlement reconciliation, POS accept/ready/handoff, pause/timed resume, acceptance guard และ scheduled preparation แล้ว; foodpanda ใช้ public Partner API subset ส่วน GrabFood/LINE MAN ยัง contract-blocked และทั้งชุดยังห้ามอ้างว่า production-ready ก่อน sandbox/shadow/tax/settlement cycle · [รายละเอียด](integrations/delivery-platforms.md) |
 | **แอปเครื่องขายมือถือ (iOS/Android)** | 🧪 core workflow ใช้ GraphQL + device token/cashier PIN แล้ว; กล้องสแกนแบบ one-shot และโหมด Bluetooth/USB HID ที่รับรหัสใน modal โดยต้องโฟกัสทำแล้ว พร้อมจำโหมดบนเครื่อง สิ่งที่ยังขาดคือ global key capture นอก modal · ทดสอบเครื่องสแกนจริงหลายรุ่น/CR+LF บนเครื่องจริง · พิมพ์/เปิดลิ้นชัก · จอลูกค้าเครื่องที่สอง · push ตอนแอปพัก · หลักฐานเภสัช · จับคู่เครื่องด้วย QR จาก `/admin/pos-devices` ทำแล้ว (QR สร้างบนหน้าแอดมิน ปิด QR ไม่ได้ยกเลิก token · ออก token ใหม่ = ของเก่าใช้ไม่ได้ทันที · มี `pos-device-token-contract` + Jest + browser smoke) · audit iOS/Android 3 พ.ย. 2026 เป็นการตรวจโค้ด + เทสอัตโนมัติ (Jest 307 เทส, Android debug build) **ไม่ใช่การรับรองบนเครื่องจริง** ยังไม่ได้ build iOS native และ release Android ไม่ sign ถ้าไม่มี upload key |
 | **Desktop POS** | 🧪 เป็น Electron shell ที่เชื่อม `/pos`; ไม่มี offline tender แพ็กเกจยังไม่ signed/notarized และไม่มี auto-update ที่ผ่าน release gate · ไฟล์จับคู่อ่านไม่ได้ตอนอัปเกรดจะเปิดหน้ากู้คืนแทนการตั้งค่าใหม่ และ unpair/หน้าต่างถูกจัดลำดับกันไม่ให้ข้อมูลจับคู่เก่ากลับมา (เทส Node + smoke บน Windows · ยังไม่ใช่การทดสอบอัปเกรดตัวติดตั้งจริง/keystore macOS-Linux) |
+| **Kiosk ร้านอาหารและรับที่เคาน์เตอร์** | 🧪 assisted source pilots / **No-Go ลูกค้าจริง** · Web, Desktop Kiosk และ Android shell ส่งเพียงคำขอ; พนักงานตรวจใน POS และใช้ cashier PIN ก่อนครัว/การขายตาม workflow. รอบ 7 ธ.ค. มี pure, fixture/browser, ฐาน restore ที่ทิ้งได้ และ Android JVM/build; ยังไม่มี production migration, signed installer, เครื่องเป้าหมาย, KDS/ใบเสร็จ/เครื่องพิมพ์จริงที่รับรอง · [หลักฐาน](architecture/kiosk-backend-printer-recheck-2026-12-07.md) · [ประตูร้านอาหาร](business/restaurant-kiosk-pilot-checklist.md) · [ประตูรับที่เคาน์เตอร์](business/retail-kiosk-pilot-checklist.md) |
 | **Retail Local** | 🧪 ตัวระบบและ candidate installer/update/backup paths มีแล้ว แต่ยังไม่ Commercial/GA จนกว่าจะผ่าน signing, clean-machine, update/rollback, replacement restore, power-loss/disk-full, peripheral และ support gates |
 | **Insurance Sales Inbox** | 📋 แผน — ต้องผ่านการตรวจข้อกำกับ (คปภ.) ก่อน |
 | **แยกเครื่องพิมพ์ตามสถานีครัว** | 🧪 Desktop มี pilot จับคู่สถานีกับเครื่องพิมพ์ OS ของ workstation นั้นแล้ว; ยังไม่มี profile/routing กลางข้าม workstation, browser/mobile printing หรือผลรับรองเครื่องจริง · [ขอบเขต](business/pos.md) |

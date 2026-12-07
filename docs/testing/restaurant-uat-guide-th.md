@@ -13,9 +13,9 @@ browser fixtures ผ่าน 3 ชุด และตัวเลขตัว�
 
 - [ข้อมูลตัวอย่าง JSON](restaurant-uat-sample-data.json): ข้อมูลตั้งต้น ไม่ใช่ payload สำหรับนำเข้าระบบโดยตรง
 - [สคริปต์ตรวจตัวเลข](../../scripts/restaurant-uat-example.mts): เรียกตัวคำนวณ BMS และคำนวณบัญชีเทียบอิสระ ไม่มี SQL, HTTP หรือคำสั่งสร้างร้าน
-- [ผลตัวเลขที่รันจริง](../../.test-output/restaurant-uat-2026-10-27/example-results.json)
-- [ผล pure tests](../../.test-output/restaurant-uat-2026-10-27/pure-console.log)
-- [ผล build](../../.test-output/restaurant-uat-2026-10-27/build.log)
+- ผลตัวเลขที่รันจริง: `.test-output/restaurant-uat-2026-10-27/example-results.json`
+- ผล pure tests: `.test-output/restaurant-uat-2026-10-27/pure-console.log`
+- ผล build: `.test-output/restaurant-uat-2026-10-27/build.log`
 
 ไฟล์ผลรันอยู่ใน `.test-output` ของเครื่องที่ทดสอบ ซึ่ง Git ไม่เก็บไว้ ส่วนคู่มือ ข้อมูลตัวอย่าง
 และสคริปต์สามารถเก็บร่วมกับโครงการได้ ต้องแนบผลรันเข้ารายงานตรวจรับเมื่อต้องส่งต่อหลักฐาน
@@ -316,9 +316,9 @@ browser fixtures ผ่าน 3 ชุด และตัวเลขตัว�
 | บัญชีเทียบหนึ่งวัน | PASS เฉพาะการคำนวณอิสระ | สคริปต์ยืนยันยอด 235/55/715 และสต็อกปลายวัน ไม่ได้ทำ sale/refund/PO ในฐานจริง |
 | UAT 62 กรณีกับฐานจริงและอุปกรณ์ | NOT_RUN รอบนี้ | ต้องดำเนินตามตาราง เก็บ ID และภาพหลักฐานก่อนเปลี่ยนเป็น PASS |
 
-หลักฐาน browser: [หน้า Diagram](../../.test-output/restaurant-uat-2026-10-27/restaurant-public-browser.log),
-[คำขอเติมสินค้า](../../.test-output/restaurant-uat-2026-10-27/branch-requisitions-browser.log),
-[ใบโอน](../../.test-output/restaurant-uat-2026-10-27/stock-transfers-browser.log)
+หลักฐาน browser ใน `.test-output/restaurant-uat-2026-10-27/` ของเครื่องที่ทดสอบ:
+`restaurant-public-browser.log`, `branch-requisitions-browser.log` และ
+`stock-transfers-browser.log` (ไฟล์เหล่านี้ไม่อยู่ใน Git; ต้องแนบแยกเมื่อตรวจรับ)
 
 ไม่มีการทำ POS sale จริง คืนเงินจริง ส่งข้อความลูกค้า ออกเอกสารภาษีจริง หรือทดสอบเครื่องพิมพ์ในรอบนี้
 

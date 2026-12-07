@@ -28,6 +28,18 @@ debug build, including the maintenance-only LAN printer setup. The retail guest
 still uses the restricted WebView; the combined app and printer were not tested
 on a physical device.
 
+The 7 Dec 2026 full recheck ([ledger](../architecture/kiosk-recheck-2026-12-07.md)) fixed
+same-key replay, the phantom price-change prompt, sale-step confirmation persistence, an
+ACCEPTED cancel path, a pending cap, DB-clock expiry and idle reset, and added
+`retail-kiosk-db-contract` (5/5 on a throwaway fixture DB). It is still source evidence only.
+
+The [connection and printer recheck](../architecture/kiosk-backend-printer-recheck-2026-12-07.md)
+validates guest JSON/status before display and masks an uncertain request after two idle minutes
+while retaining its frozen retry. Desktop/Android distinguish protocol failures from proven URL
+rotation or PIN denial. Browser fixtures, local disposable restored-DB suites and JVM/Electron
+checks are source/fixture evidence; target DB sign-off, target screen, POS receipt and any
+physical printer remain **Pending / No-Go**.
+
 The gates below remain **Pending** despite these source results.
 
 ## Contract to verify

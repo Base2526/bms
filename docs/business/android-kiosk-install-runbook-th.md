@@ -196,7 +196,8 @@ MDM หรือ `dumpsys package <packageId>` บน test device. ถ้า Pla
    ก่อนรัน DB tests ตาม [pilot checklist](restaurant-kiosk-pilot-checklist.md).
    สำหรับ production pilot ต้องมี change approval, backup/recovery และ
    ผล gate ที่ผ่านแล้ว; runbook นี้ไม่อนุญาต deploy เอง.
-2. ตรวจ migration Kiosk `10.144`–`10.152`, RLS/token locator, HTTPS,
+2. ตรวจ migration Kiosk `10.144`–`10.156` ตามลำดับ (รวม `10.154` ของจอรับที่เคาน์เตอร์),
+   RLS/token locator, HTTPS,
    Redis/rate limiting, backend health และ POS ที่จับคู่/เปิดกะอยู่.
    ถ้า Redis rate limiting ใช้ไม่ได้ public/device route อาจตอบ 503;
    อย่า bypass rate limit เพื่อเปิดจอ.

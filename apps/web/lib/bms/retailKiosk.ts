@@ -6,9 +6,10 @@ import { kioskTenantRead } from "./restaurantKioskTenantRead";
 import { resolvePosScan, type PosSaleLine } from "./pos";
 import { usableStockSql } from "./lotQuality";
 import { resolveStockConsumptionInTx } from "./stockConsumption";
-import { parseRetailKioskLines, retailKioskAcceptDecision, type RetailKioskLine,
-  validRetailKioskKey } from "./retailKioskPolicy";
+import { parseRetailKioskLines, retailKioskAcceptDecision, retailKioskReplayMatches,
+  type RetailKioskLine, validRetailKioskKey } from "./retailKioskPolicy";
 
+export const RETAIL_KIOSK_PENDING_CAP = 100;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -100,7 +101,9 @@ async function quote(client: PoolClient, scope: Pick<Scope, "tenantId" | "locati
     }
     const unitPrice = hit.packPrice;
     if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw new RetailKioskError("CONFLICT", "ราคาไม่พร้อมใช้งาน");
-    quoted.push({ ...line, name: hit.productName, unitPrice,
+    // Fixed key order: lines read back from JSONB arrive as {qty,sku,size}; spreading them
+    // would change the fingerprint and report a price change that never happened.
+    quoted.push({ sku: line.sku, size: line.size, qty: line.qty, name: hit.productName, unitPrice,
       lineAmount: Math.round(unitPrice * line.qty * 100) / 100 });
     pricingRules.push({ promotion: hit.promotion, priceTiers: hit.priceTiers });
   }
@@ -164,7 +167,7 @@ export async function submitRetailKiosk(input: { token: string; idempotencyKey: 
         WHERE tenant_id=$1 AND kiosk_id=$2 AND idempotency_key=$3 FOR UPDATE`,
       [scope.tenantId, scope.kioskId, input.idempotencyKey]);
     if (prior.rows[0]) {
-      if (JSON.stringify(prior.rows[0].items) !== JSON.stringify(items))
+      if (!retailKioskReplayMatches(prior.rows[0].items, items))
         throw new RetailKioskError("CONFLICT", "รหัสส่งคำขอนี้ใช้กับรายการอื่นแล้ว");
       await client.query("COMMIT");
       return { submissionId: prior.rows[0].id, requestCode: prior.rows[0].id.slice(0, 8).toUpperCase(),
@@ -173,6 +176,13 @@ export async function submitRetailKiosk(input: { token: string; idempotencyKey: 
     const shifts = await client.query(`SELECT 1 FROM bms_pos_shifts
       WHERE tenant_id=$1 AND location_id=$2 AND status='OPEN' LIMIT 1`, [scope.tenantId, scope.locationId]);
     if (!shifts.rowCount) throw new RetailKioskError("PAUSED", "สาขานี้ยังไม่เปิดรับคำขอ กรุณาติดต่อพนักงาน");
+    // Bounded like the restaurant kiosk: the kiosk row lock above serializes this count.
+    const pending = await client.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM bms_retail_kiosk_submissions
+        WHERE tenant_id=$1 AND kiosk_id=$2 AND status='PENDING'
+          AND submitted_at > now() - interval '30 minutes'`, [scope.tenantId, scope.kioskId]);
+    if (Number(pending.rows[0]?.n ?? 0) >= RETAIL_KIOSK_PENDING_CAP)
+      throw new RetailKioskError("PAUSED", "มีคำขอรอตรวจมากเกินไป กรุณาติดต่อพนักงาน");
     const current = await quote(client, scope, items);
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO bms_retail_kiosk_submissions
@@ -192,14 +202,16 @@ export async function retailKioskStatus(token: string, submissionId: string, key
   const scope = await retailKioskScope(token);
   if (!UUID.test(submissionId) || !validRetailKioskKey(key)) throw new RetailKioskError("INVALID", "คำขอไม่ถูกต้อง");
   return kioskTenantRead(scope.tenantId, async (client) => {
-    const rows = await client.query<{ status: string; rejection_reason: string | null; submitted_at: string }>(
-      `SELECT status, rejection_reason, submitted_at FROM bms_retail_kiosk_submissions
-        WHERE tenant_id=$1 AND location_id=$2 AND kiosk_id=$3 AND id=$4 AND idempotency_key=$5`,
+    // Same bounded guest read as the restaurant kiosk: 24 hours, and expiry on the DB clock.
+    const rows = await client.query<{ status: string; rejection_reason: string | null; expired: boolean }>(
+      `SELECT status, rejection_reason, submitted_at <= now() - interval '30 minutes' AS expired
+         FROM bms_retail_kiosk_submissions
+        WHERE tenant_id=$1 AND location_id=$2 AND kiosk_id=$3 AND id=$4 AND idempotency_key=$5
+          AND submitted_at > now() - interval '24 hours'`,
       [scope.tenantId, scope.locationId, scope.kioskId, submissionId, key]);
     const row = rows.rows[0];
     if (!row) throw new RetailKioskError("UNAVAILABLE", "ไม่พบคำขอนี้");
-    const status = row.status === "PENDING" && Date.now() - new Date(row.submitted_at).getTime() > 30 * 60_000
-      ? "EXPIRED" : row.status;
+    const status = row.status === "PENDING" && row.expired ? "EXPIRED" : row.status;
     return { submissionId, requestCode: submissionId.slice(0, 8).toUpperCase(), status,
       rejectionReason: status === "REJECTED" ? row.rejection_reason : null };
   });
@@ -292,16 +304,18 @@ export async function listRetailKioskSubmissions(tenantId: string, locationId: s
   if (search && !/^[0-9a-f]{1,8}$/.test(search)) throw new RetailKioskError("INVALID", "รหัสคำขอไม่ถูกต้อง");
   return kioskTenantRead(tenantId, async (client) => {
     await requireBranch(client, tenantId, locationId);
+    // Open work (PENDING/ACCEPTED) is listed first so newer sold rows never push it out of view.
     const rows = await client.query<{ id: string; status: string; items: RetailKioskLine[];
       estimate_amount: string; accepted_amount: string | null; submitted_at: string;
-      rejection_reason: string | null; order_id: string | null }>(
-      `SELECT id,status,items,estimate_amount,accepted_amount,submitted_at,rejection_reason,order_id
+      rejection_reason: string | null; order_id: string | null; expired: boolean }>(
+      `SELECT id,status,items,estimate_amount,accepted_amount,submitted_at,rejection_reason,order_id,
+              submitted_at <= now() - interval '30 minutes' AS expired
          FROM bms_retail_kiosk_submissions WHERE tenant_id=$1 AND location_id=$2
           AND ($3::text IS NULL OR left(id::text, length($3))=$3)
-        ORDER BY submitted_at DESC LIMIT 50`, [tenantId, locationId, search]);
+        ORDER BY (status IN ('PENDING','ACCEPTED')) DESC, submitted_at DESC LIMIT 50`,
+      [tenantId, locationId, search]);
     return rows.rows.map((row) => ({ id: row.id, requestCode: row.id.slice(0, 8).toUpperCase(),
-      status: row.status === "PENDING" && Date.now() - new Date(row.submitted_at).getTime() > 30 * 60_000
-        ? "EXPIRED" : row.status,
+      status: row.status === "PENDING" && row.expired ? "EXPIRED" : row.status,
       items: row.items, estimateAmount: Number(row.estimate_amount),
       acceptedAmount: row.accepted_amount == null ? null : Number(row.accepted_amount),
       submittedAt: row.submitted_at, rejectionReason: row.rejection_reason, orderId: row.order_id }));
@@ -319,16 +333,20 @@ export async function reviewRetailKiosk(input: { tenantId: string; locationId: s
     await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
     await requireBranch(client, input.tenantId, input.locationId, true);
     const rows = await client.query<{ status: string; items: RetailKioskLine[]; estimate_amount: string;
-      quote_fingerprint: string;
-      submitted_at: string }>(`SELECT status,items,estimate_amount,quote_fingerprint,submitted_at
+      quote_fingerprint: string; expired: boolean }>(
+      `SELECT status,items,estimate_amount,quote_fingerprint,
+              submitted_at <= now() - interval '30 minutes' AS expired
         FROM bms_retail_kiosk_submissions WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE`,
       [input.tenantId, input.locationId, input.submissionId]);
     const row = rows.rows[0];
     if (!row) throw new RetailKioskError("UNAVAILABLE", "ไม่พบคำขอนี้ในสาขา");
-    const expired = Date.now() - new Date(row.submitted_at).getTime() > 30 * 60_000;
+    const expired = row.expired;
     if (expired && row.status === "PENDING") {
       await client.query(`UPDATE bms_retail_kiosk_submissions SET status='EXPIRED',updated_at=now()
         WHERE tenant_id=$1 AND id=$2`, [input.tenantId, input.submissionId]);
+      await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+        VALUES ($1,$2,'retail.kiosk.expire',$3,$4::jsonb)`, [input.tenantId, input.actorUserId,
+          input.submissionId, JSON.stringify({ locationId: input.locationId, attempted: input.action })]);
       await client.query("COMMIT");
       return { status: "EXPIRED" as const };
     }
@@ -402,6 +420,89 @@ export async function acceptedRetailKioskSale(tenantId: string, locationId: stri
       quoteChanged: current.fingerprint !== row.accepted_fingerprint, currentAmount: current.estimateAmount,
       currentLines: current.lines, quoteFingerprint: current.fingerprint, orderId: row.order_id };
   });
+}
+
+async function lockedAcceptedProposal(client: PoolClient, tenantId: string, locationId: string,
+  submissionId: string) {
+  const rows = await client.query<{ status: string; items: RetailKioskLine[];
+    accepted_amount: string | null; accepted_fingerprint: string | null }>(
+    `SELECT status,items,accepted_amount,accepted_fingerprint FROM bms_retail_kiosk_submissions
+      WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE`, [tenantId, locationId, submissionId]);
+  const row = rows.rows[0];
+  if (!row) throw new RetailKioskError("UNAVAILABLE", "ไม่พบคำขอนี้ในสาขา");
+  if (row.status !== "ACCEPTED") throw new RetailKioskError("CONFLICT", "คำขอนี้ไม่อยู่สถานะรอขายแล้ว");
+  const order = await client.query<{ status: string }>(
+    `SELECT status FROM bms_orders WHERE tenant_id=$1 AND idempotency_key=$2 AND channel='pos'
+      AND status <> 'CANCELLED' LIMIT 1`, [tenantId, `retail-kiosk:${submissionId}`]);
+  return { row, openOrderStatus: order.rows[0]?.status ?? null };
+}
+
+/**
+ * Records the cashier's confirmation of a changed quote at the sale step, before POS builds its
+ * PENDING bill from that quote. Without this, a corrected cash tender on the same key would be
+ * compared with the older accepted fingerprint and the proposal could never be sold.
+ * Call only inside withRetailKioskSaleLock().
+ */
+export async function confirmRetailKioskSaleQuote(input: { tenantId: string; locationId: string;
+  submissionId: string; actorUserId: string; confirmedFingerprint: string }) {
+  if (!UUID.test(input.submissionId)) throw new RetailKioskError("INVALID", "คำขอไม่ถูกต้อง");
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
+    await requireBranch(client, input.tenantId, input.locationId);
+    const { row, openOrderStatus } = await lockedAcceptedProposal(client, input.tenantId,
+      input.locationId, input.submissionId);
+    if (openOrderStatus) throw new RetailKioskError("CONFLICT",
+      "คำขอนี้มีบิลค้างอยู่แล้ว ให้พนักงานตรวจบิลก่อนยืนยันราคาใหม่");
+    const current = await quote(client, input, row.items);
+    if (current.fingerprint !== input.confirmedFingerprint) {
+      await client.query("ROLLBACK");
+      return { status: "PRICE_CONFIRMATION_REQUIRED" as const,
+        previousAmount: Number(row.accepted_amount), currentAmount: current.estimateAmount,
+        lines: current.lines, quoteFingerprint: current.fingerprint };
+    }
+    await client.query(`UPDATE bms_retail_kiosk_submissions SET accepted_amount=$3,accepted_fingerprint=$4,
+      updated_at=now() WHERE tenant_id=$1 AND id=$2`,
+      [input.tenantId, input.submissionId, current.estimateAmount, current.fingerprint]);
+    await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+      VALUES ($1,$2,'retail.kiosk.sale_quote_confirmed',$3,$4::jsonb)`, [input.tenantId,
+        input.actorUserId, input.submissionId, JSON.stringify({ locationId: input.locationId,
+          previousAmount: Number(row.accepted_amount), currentAmount: current.estimateAmount })]);
+    await client.query("COMMIT");
+    return { status: "CONFIRMED" as const, amount: current.estimateAmount };
+  } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
+  finally { client.release(); }
+}
+
+/**
+ * Gives an ACCEPTED proposal a terminal, non-sale outcome (guest walked away, item unavailable,
+ * pending bill cancelled). A live POS bill on the proposal key must be cancelled in POS first.
+ * The acceptance amount and fingerprint stay in the audit row. Call inside withRetailKioskSaleLock().
+ */
+export async function cancelAcceptedRetailKiosk(input: { tenantId: string; locationId: string;
+  submissionId: string; actorUserId: string; reason: string }) {
+  if (!UUID.test(input.submissionId)) throw new RetailKioskError("INVALID", "คำขอไม่ถูกต้อง");
+  const reason = input.reason.trim();
+  if (!reason || reason.length > 300) throw new RetailKioskError("INVALID", "ต้องระบุเหตุผล 1–300 ตัวอักษร");
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
+    await requireBranch(client, input.tenantId, input.locationId);
+    const { row, openOrderStatus } = await lockedAcceptedProposal(client, input.tenantId,
+      input.locationId, input.submissionId);
+    if (openOrderStatus) throw new RetailKioskError("CONFLICT",
+      "คำขอนี้มีบิลในระบบ POS อยู่ ให้ยกเลิกบิลค้างใน POS ก่อนยกเลิกคำขอ");
+    await client.query(`UPDATE bms_retail_kiosk_submissions SET status='REJECTED',rejection_reason=$3,
+      accepted_amount=NULL,accepted_fingerprint=NULL,reviewed_by=$4,reviewed_at=now(),updated_at=now()
+      WHERE tenant_id=$1 AND id=$2`, [input.tenantId, input.submissionId, reason, input.actorUserId]);
+    await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+      VALUES ($1,$2,'retail.kiosk.cancel_accepted',$3,$4::jsonb)`, [input.tenantId, input.actorUserId,
+        input.submissionId, JSON.stringify({ locationId: input.locationId,
+          acceptedAmount: Number(row.accepted_amount), acceptedFingerprint: row.accepted_fingerprint })]);
+    await client.query("COMMIT");
+    return { status: "REJECTED" as const };
+  } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
+  finally { client.release(); }
 }
 
 /** A session lock spans POS's order creation and settlement transactions. A retry on another

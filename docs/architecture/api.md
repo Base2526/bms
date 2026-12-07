@@ -14,6 +14,26 @@ The POS check read returns `sourceKind` and an optional short display of the Kio
 for each line under device/branch scope. These fields are descriptive and do not change settlement,
 payments, returns or tax. See [order-origin.md](../business/order-origin.md).
 
+## Assisted customer Kiosk pilots (`10.144`–`10.156`)
+
+`GET/POST /api/bms/restaurant-kiosk/[token]` serves the restaurant public identity/menu,
+item detail, quote, proposal and status. `GET/POST /api/bms/retail-kiosk/[token]` is the separate
+food/beverage counter menu, proposal and status route. Both take a bounded request body, apply
+public rate limits, resolve the tenant and branch from the server-side URL binding, and return
+no-store responses for proposal/status evidence. A request code is not a pickup number or a sale.
+
+`GET/POST /api/bms/{restaurant,retail}-kiosk-device` uses a separate branch-bound device
+credential for binding and maintenance PIN checks. The public URL, device credential, maintenance
+PIN and cashier PIN confer different authority; the device route has no settlement action.
+`GET/POST /api/pos/restaurant/kiosk` and `/api/pos/retail-kiosk` use the paired POS device for
+branch-scoped reads. Their mutations additionally require an open shift, cashier PIN, branch
+access and the action's permission. Restaurant acceptance creates the check and
+kitchen round through the restaurant service; retail sale calls `recordPosSale()` with a stable
+idempotency key. The guest cannot call either staff route. See the
+[restaurant](../business/restaurant-kiosk-pilot-checklist.md) and
+[counter](../business/retail-kiosk-pilot-checklist.md) pilot gates. Both remain No-Go for live
+customers pending target-device, POS/receipt and rollout evidence.
+
 ## Outpatient clinic technical pilot
 
 `GET/POST /api/bms/clinic` is a session-authenticated admin adapter. Actions cover bootstrap,

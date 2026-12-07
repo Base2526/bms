@@ -644,8 +644,9 @@ class KioskActivity : ComponentActivity() {
             override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest,
                                              response: android.webkit.WebResourceResponse) {
                 if (guest !== web || !request.isForMainFrame) return
-                if (response.statusCode == 410) showRecovery("URL_UNAVAILABLE")
-                else if (response.statusCode >= 400) {
+                if (response.statusCode >= 400) {
+                    // A WebView document status has no authenticated API error code. The
+                    // separate device/URL check decides whether the binding is revoked.
                     guestPageState = guestPageState.onMainFrameFailure()
                     coverGuest("หน้า Kiosk ใช้งานไม่ได้ กรุณาเรียกพนักงาน")
                 }
@@ -1107,6 +1108,10 @@ class KioskActivity : ComponentActivity() {
         "TIMEOUT" -> "BMS ตอบช้าเกินไป กรุณาลองใหม่"
         "TLS_ERROR" -> "ตรวจใบรับรอง HTTPS ไม่ผ่าน กรุณาให้ IT ตรวจเครือข่าย"
         "SERVER" -> "BMS ยังตอบไม่ได้"
+        "INVALID_RESPONSE" -> "ข้อมูลตอบกลับจาก BMS ไม่ถูกต้อง ให้ IT ตรวจ URL และเวอร์ชันแอปก่อนลองใหม่"
+        "REDIRECT" -> "BMS ส่งต่อไป URL อื่น ให้ IT ตรวจ URL และการตั้งค่าเซิร์ฟเวอร์"
+        "AUTHENTICATION" -> "BMS ขอการยืนยันตัวตนจากจอลูกค้า ให้ IT ตรวจ URL และการตั้งค่าเซิร์ฟเวอร์"
+        "PERMISSION" -> "BMS ไม่อนุญาตคำขอจากจอนี้ ให้ IT ตรวจสิทธิ์และการตั้งค่าเซิร์ฟเวอร์"
         "INVALID_INPUT" -> "URL หรือรหัสเครื่องไม่ถูกต้อง"
         else -> "ตรวจสอบ Kiosk ไม่สำเร็จ ($code)"
     }

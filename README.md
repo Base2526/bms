@@ -26,8 +26,8 @@ point of every workflow:
 Customer → AI → CRM → Order → Inventory → Payment → Shipping → Dashboard
 ```
 
-**Supported channels:** LINE Official Account, TikTok Shop / TikTok Chat,
-Facebook Messenger, Instagram, Website Live Chat.
+**Channel surfaces:** LINE Official Account, TikTok Chat (inbound Inbox only),
+Facebook Messenger, Instagram, Website Live Chat. TikTok Shop checkout is not integrated.
 _Roadmap:_ WhatsApp, Email, Voice AI.
 
 **BMS POS+ Cloud and Hybrid POS are one product.** Cloud remains the source of truth; Hybrid POS is
@@ -309,8 +309,8 @@ by default — set `BMS_ALLOW_FAKE_SEED=1` to enable on a demo box.
 ลูกค้า → AI → CRM → ออร์เดอร์ → สต็อก → ชำระเงิน → จัดส่ง → Dashboard
 ```
 
-**ช่องทางที่รองรับ:** LINE OA, TikTok Shop / TikTok Chat, Facebook Messenger,
-Instagram, Live Chat หน้าเว็บ — _อนาคต:_ WhatsApp, Email, Voice AI
+**ช่องทางที่เชื่อมต่อ:** LINE OA, TikTok Chat (รับเข้า Inbox เท่านั้น), Facebook Messenger,
+Instagram, Live Chat หน้าเว็บ; ยังไม่เชื่อม checkout ของ TikTok Shop — _อนาคต:_ WhatsApp, Email, Voice AI
 
 **BMS POS+ Cloud และ Hybrid POS เป็นผลิตภัณฑ์เดียวกัน** โดย Cloud ยังเป็นแหล่งข้อมูลจริง ส่วน
 Hybrid POS คือความสามารถ **Emergency Offline Mode** ที่รวมอยู่ในระบบ และปัจจุบันจำกัดเฉพาะการ

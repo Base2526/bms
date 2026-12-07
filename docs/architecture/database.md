@@ -1973,7 +1973,8 @@ so concurrent attempts share one count. Device/PIN changes and lock/unlock write
 audit in the same transaction. The custom revision trigger removes both hashes
 from OLD snapshots, and revision RLS fails closed without a tenant GUC. The
 credential cannot perform a POS mutation or change the public kiosk URL.
-Disposable restored-DB apply/reapply and RLS/grant tests remain a pilot gate.
+Local disposable restored-DB checks are recorded in the
+[Kiosk recheck](kiosk-recheck-2026-12-07.md); target DB and installer sign-off remain pilot gates.
 Migration `10.150` drops only the partial unique index that limited active
 devices to one per `(tenant_id, location_id)`. A branch may have multiple active
 screens with distinct IDs, labels, credentials and PIN state. The credential
@@ -1992,8 +1993,9 @@ branch through a tenant/location composite FK. It has forced, fail-closed RLS,
 `bms_app` grants and revisions. Upload, publish, grant and hide decisions write
 audit in the same DB transaction as the decision. Download checks the grant,
 release state and stored-byte checksum, then streams the private file. No
-release is seeded by the migration. Apply/reapply, RLS/grant/FK and real file
-verification still require a disposable restored database before pilot use.
+release is seeded by the migration. Local release DB checks are recorded in the
+[Kiosk recheck](kiosk-recheck-2026-12-07.md); target DB and signed-file verification
+still require pilot sign-off.
 
 Migration `10.148` adds `accepted_order_id` to the existing kiosk submission.
 The acceptance transaction stores the exact newly reserved order ID with the
@@ -2004,8 +2006,8 @@ order in the same branch, and a trigger requires it for new accept transitions
 while leaving older accepted rows NULL rather than guessing their history.
 The existing fail-closed RLS, `bms_app` grants and revision trigger cover the
 new column. A branch-scoped index on `split_from_check_id` supports the bounded
-manager trace's conservative split detection. Apply/reapply and the constraint/trigger behavior need a disposable
-restored-DB test before pilot use.
+manager trace's conservative split detection. The local disposable restored-DB Kiosk suite
+reapplied `10.148`; target-schema and operator sign-off remain pilot gates.
 
 Migration `10.149` adds append-only `bms_restaurant_kiosk_submission_items` to
 bind each newly accepted kiosk proposal line number to the exact restaurant
@@ -2017,9 +2019,9 @@ line or check item being linked twice. The table has forced fail-closed tenant R
 `bms_app` SELECT/INSERT only, and a scoped revision table. Later kitchen rounds
 may replace `current_order_id`, and split/merge may change an item's `check_id`;
 the immutable item ID resolves the current check/order/payment/return on read.
-No backfill guesses identities for legacy accepted requests. Apply/reapply,
-RLS/grants/FKs and service behavior still require a disposable restored-DB test
-before pilot use; deploy this migration before the matching service and trace UI.
+No backfill guesses identities for legacy accepted requests. The local disposable
+restored-DB Kiosk suite reapplied `10.149`; target-schema and end-to-end trace
+sign-off remain pilot gates. Deploy this migration before the matching service and trace UI.
 
 Migration `10.153` adds nullable POS-confirmed display amount, check/order/version,
 timestamp and confirmer columns to `bms_restaurant_kiosk_submissions`. The public
@@ -2036,7 +2038,8 @@ existing forced tenant RLS and `bms_app` grants on the submission table apply;
 there is no new payment or receipt table. Only a native submission carrying an
 active same-branch device credential can set this field. Public URL and legacy
 submissions stay NULL. Deploy the migration before the matching native/API
-changes; a disposable restored-DB test must prove reapply, FK and RLS behavior.
+changes. Local fixture evidence is recorded in the
+[Kiosk recheck](kiosk-recheck-2026-12-07.md); target-schema FK/RLS sign-off remains open.
 
 Migration `10.156` adds nullable `request_fingerprint` to
 `bms_restaurant_kiosk_submissions`, constrained to a lowercase 64-character
@@ -2047,8 +2050,10 @@ frozen-item replay comparison. It also adds
 These are existing tenant-owned tables with their existing RLS and grants; no
 payment attempt, stock reservation or print job table exists yet. There is no
 management writer for this flag and no runtime QR flow. The DB contract applies
-the migration twice and checks the default and constraint, but remains unrun
-until a disposable restored database is available.
+the migration twice and checks the default and constraint. It ran in the local
+disposable restored-DB fixture recorded in the
+[2026-12-07 Kiosk recheck](kiosk-recheck-2026-12-07.md); this does not prove a target database
+has the migration or grant production use.
 The Android/API assisted submit contract now carries quote version `1` as well
 as the quote fingerprint; its request digest uses a new format for that explicit
 version. Old saved bodies without a version preserve their earlier digest for

@@ -1255,6 +1255,8 @@ query MobileRestaurantQrOrders {
 query MobileRestaurantKioskOrders($requestCode: String) {
   bmsPosRestaurantKioskOrders(requestCode: $requestCode) {
     active
+      pendingCount
+      openShiftCount
     submissions {
       id serviceMode status checkId checkStatus orderId
       tableCode tableName areaName splitGroupNo

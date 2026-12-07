@@ -21,6 +21,16 @@ type ServiceCall =
   MobileRestaurantServiceCallsQuery['bmsPosRestaurantServiceCalls']['calls'][number];
 type WaitlistEntry =
   MobileRestaurantWaitlistQuery['bmsPosRestaurantWaitlist']['entries'][number];
+type KioskHandoff = { pendingCount: number; openShiftCount: number };
+
+function readKioskHandoff(value: unknown): KioskHandoff | null {
+  if (!value || typeof value !== 'object') return null;
+  const { pendingCount, openShiftCount } = value as Record<string, unknown>;
+  return typeof pendingCount === 'number' && Number.isSafeInteger(pendingCount) && pendingCount >= 0 &&
+    typeof openShiftCount === 'number' && Number.isSafeInteger(openShiftCount) && openShiftCount >= 0
+    ? { pendingCount, openShiftCount }
+    : null;
+}
 
 const EMPTY_QR_SUBMISSIONS: QrSubmission[] = [];
 const EMPTY_KIOSK_SUBMISSIONS: KioskSubmission[] = [];
@@ -45,7 +55,7 @@ interface RestaurantOperationsContextValue {
   totalPendingCount: number;
   initialized: boolean;
   refreshQr: () => Promise<void>;
-  refreshKiosk: () => Promise<void>;
+  refreshKiosk: () => Promise<KioskHandoff | null>;
   refreshServiceCalls: () => Promise<void>;
   refreshWaitlist: () => Promise<void>;
 }
@@ -119,7 +129,8 @@ export function RestaurantOperationsProvider({
     await qr.refetch();
   }, [qr]);
   const refreshKiosk = useCallback(async () => {
-    await kiosk.refetch();
+    const result = await kiosk.refetch();
+    return result.error ? null : readKioskHandoff(result.data?.bmsPosRestaurantKioskOrders);
   }, [kiosk]);
   const refreshServiceCalls = useCallback(async () => {
     await calls.refetch();

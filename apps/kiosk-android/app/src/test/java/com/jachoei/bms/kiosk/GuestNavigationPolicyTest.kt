@@ -30,7 +30,9 @@ class GuestNavigationPolicyTest {
         assertTrue(GuestNavigationPolicy.allowResource("${url.origin}/api/files/123", url))
         for (target in listOf("https://evil.example/logo.png", "http://bms.jachoei.com/logo.png",
             "${url.origin}/pos", "${url.origin}/pos/restaurant", "${url.origin}/admin",
-            "${url.origin}/api/pos/sale", "${url.origin}/graphql",
+            "${url.origin}/api/pos/sale", "${url.origin}/graphql", "${url.origin}/api/graphql",
+            "${url.origin}/api/auth/session", "${url.origin}/api/public/retail-cart",
+            "${url.origin}/api",
             "${url.origin}/%70os/restaurant", "${url.origin}/public/../pos",
             "${url.origin}/api/%70os/sale", "${url.origin}//admin",
             "${url.origin}/api/bms/restaurant-kiosk-device",

@@ -132,7 +132,7 @@ class RestaurantKioskApiTest {
         val stub = Stub()
         val api = RestaurantKioskApi(stub)
         for ((reply, code) in listOf(
-            HttpReply(410, "{}") to "REVOKED",
+            HttpReply(410, """{"code":"KIOSK_UNAVAILABLE"}""") to "REVOKED",
             HttpReply(409, """{"code":"KIOSK_PAUSED"}""") to "PAUSED",
             HttpReply(429, "{}") to "RATE_LIMITED",
             HttpReply(503, "{}") to "SERVER"
@@ -140,6 +140,48 @@ class RestaurantKioskApiTest {
             stub.reply = reply
             try { api.menu(url); fail("Expected $code") }
             catch (error: KioskApiError) { assertEquals(code, error.code) }
+        }
+        stub.reply = HttpReply(410, "<html>proxy</html>", "text/html")
+        try { api.menu(url); fail("Unverified 410 cannot prove URL rotation") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
+        stub.reply = HttpReply(409, "{}")
+        try { api.submit(url, """{"action":"submit"}"""); fail("Unknown 409 may have saved the key") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
+    }
+
+    @Test fun publicApiSeparatesHttpTimeoutAndProtocolFailureFromNetworkLoss() {
+        val stub = Stub(HttpReply(408, "{}"))
+        val api = RestaurantKioskApi(stub)
+        try { api.menu(url); fail("HTTP timeout must stay transient") }
+        catch (error: KioskApiError) { assertEquals("TIMEOUT", error.code) }
+        stub.reply = HttpReply(200, """{"storeName":"Shop","locationName":"Branch",
+            "readiness":"READY","items":[]}""", "text/html")
+        try { api.menu(url); fail("HTML response must not become a valid menu") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
+        stub.failure = KioskResponseTooLargeException()
+        try { api.menu(url); fail("Oversized response is a protocol failure") }
+        catch (error: KioskApiError) { assertEquals("INVALID_RESPONSE", error.code) }
+        stub.failure = null
+        for ((reply, expected) in listOf(HttpReply(401, "{}") to "AUTHENTICATION",
+            HttpReply(403, "{}") to "PERMISSION", HttpReply(404, "{}") to "INVALID_RESPONSE")) {
+            stub.reply = reply
+            try { api.submit(url, """{"action":"submit","idempotencyKey":"fixed-key-123"}""")
+                fail("HTTP denial must not discard an uncertain proposal") }
+            catch (error: KioskApiError) {
+                assertEquals(expected, error.code)
+                assertFalse(isDefiniteKioskSubmitRejection(error.code))
+            }
+        }
+    }
+
+    @Test fun idempotencyMismatchKeepsTheSavedAttempt() {
+        // The proposal for this key exists on the server; the device must not drop its only link.
+        val stub = Stub(HttpReply(409, """{"code":"IDEMPOTENCY_MISMATCH","error":"x"}"""))
+        try { RestaurantKioskApi(stub).submit(url, """{"action":"submit","idempotencyKey":"fixed-key-123"}""")
+            fail("Expected IDEMPOTENCY_MISMATCH") }
+        catch (error: KioskApiError) {
+            assertEquals("IDEMPOTENCY_MISMATCH", error.code)
+            assertFalse(isDefiniteKioskSubmitRejection(error.code))
         }
     }
 
