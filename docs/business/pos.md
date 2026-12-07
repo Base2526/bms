@@ -2879,6 +2879,8 @@ prompts the next employee to verify their own PIN. An open shift is not evidence
 the inbox; assign an operator during the pilot. The server serializes final shift close and
 proposal submission under a branch transaction lock. An existing request keeps its original
 30-minute expiry. Only an intentional branch URL rotation/disable expires pending proposals.
+The Mobile shift-close dialog refreshes the branch count and open-shift count from device GraphQL;
+an unavailable count tells staff to check the Kiosk inbox instead of displaying zero.
 
 **One-branch assisted pilot procedure.** Assign one cashier to watch the Kiosk badge and one
 floor worker to help guests; they may be the same person only while the badge remains visible.

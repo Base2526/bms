@@ -1217,8 +1217,10 @@ own dine-in service. Operator detail:
   the last shift only pauses new proposals; it does not revoke the URL, device credential or PIN,
   alter existing PENDING rows, reset their 30-minute expiry, or trigger native recovery. Opening
   a shift resumes ordering automatically. Shift handoff uses the new cashier's POS PIN; a shift
-  does not prove an operator is watching the inbox. Before closing, POS shows the server's pending
-  count; a missing or malformed count is unknown and must never be displayed as zero. `10.148`
+  does not prove an operator is watching the inbox. Before closing, Web/Desktop and Mobile POS show
+  the server's branch pending count; a missing or malformed count is unknown and must never be
+  displayed as zero. Mobile uses the count from the device-scoped Kiosk GraphQL query, not the
+  bounded inbox array. `10.148`
   freezes the exact acceptance order ID on new proposals; older rows may be NULL. `10.149` also
   inserts each newly accepted line's immutable check-item ID in the acceptance transaction. Trace
   reads follow those IDs to their current check/order after later rounds or split/merge and inspect
