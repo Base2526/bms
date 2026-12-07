@@ -66,6 +66,9 @@ async function api<T>(token: string, init?: RequestInit, submissionId?: string):
   const body = await response.json().catch(() => ({}));
   if (response.status === 410) throw new KioskUnavailableError("จอสั่งอาหารนี้ปิดใช้งานแล้ว");
   if (body.code === "KIOSK_PAUSED") throw new KioskPausedError("KIOSK_PAUSED");
+  // 429 is decided by the rate limiter before the server looks for an existing request, so it
+  // proves nothing about a previous send: keep the saved body and key, exactly like a 5xx.
+  if (response.status === 429) throw new Error(body.error || "กรุณารอสักครู่แล้วลองใหม่");
   if (!response.ok && response.status < 500) throw new KioskRejectedError(body.error || "จอสั่งอาหารไม่พร้อมใช้งาน");
   if (!response.ok) throw new Error(body.error || "จอสั่งอาหารไม่พร้อมใช้งาน");
   return body as T;

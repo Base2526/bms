@@ -258,7 +258,7 @@ export async function submitRestaurantKioskOrder(input: {
   // to the guest WebView. Public/browser proposals remain deliberately unattributed.
   const deviceHash = input.deviceCredential === undefined ? null :
     /^bmsk_[A-Za-z0-9_-]{43}$/.test(input.deviceCredential) ? digest(input.deviceCredential) : "";
-  if (deviceHash === "") throw new RestaurantCheckError("ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_UNAVAILABLE");
+  if (deviceHash === "") throw new RestaurantCheckError("ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_DEVICE_UNAVAILABLE");
   const device = deviceHash ? await kioskTenantRead(kiosk.tenantId, (client) => client.query<{ id: string }>(
     `SELECT id FROM bms_restaurant_kiosk_devices
       WHERE tenant_id = $1 AND location_id = $2 AND credential_hash = $3
@@ -266,7 +266,7 @@ export async function submitRestaurantKioskOrder(input: {
     [kiosk.tenantId, kiosk.locationId, deviceHash]
   )) : null;
   if (deviceHash && !device?.rows[0]) {
-    throw new RestaurantCheckError("ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_UNAVAILABLE");
+    throw new RestaurantCheckError("ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_DEVICE_UNAVAILABLE");
   }
   const deviceId = device?.rows[0]?.id ?? null;
   const replay = await kioskTenantRead(kiosk.tenantId, (client) => client.query<{
@@ -284,9 +284,9 @@ export async function submitRestaurantKioskOrder(input: {
     if (!kioskSubmissionReplayMatches({ requestFingerprint, serviceMode: input.serviceMode, items }, {
       requestFingerprint: replay.rows[0].request_fingerprint,
       serviceMode: replay.rows[0].service_mode, items: replay.rows[0].items,
-    })) throw new RestaurantCheckError("รหัสคำขอนี้ใช้กับรายการอื่น กรุณาแจ้งพนักงาน");
+    })) throw new RestaurantCheckError("รหัสคำขอนี้ใช้กับรายการอื่น กรุณาแจ้งพนักงาน", "IDEMPOTENCY_MISMATCH");
     if (replay.rows[0].device_id && replay.rows[0].device_id !== deviceId) {
-      throw new RestaurantCheckError("คำขอนี้ผูกกับเครื่องอื่น กรุณาแจ้งพนักงาน");
+      throw new RestaurantCheckError("คำขอนี้ผูกกับเครื่องอื่น กรุณาแจ้งพนักงาน", "IDEMPOTENCY_MISMATCH");
     }
     const result = { submissionId: replay.rows[0].id, status: replay.rows[0].status, replayed: true };
     logProposalOutcome(result);
@@ -317,7 +317,7 @@ export async function submitRestaurantKioskOrder(input: {
           FOR SHARE`,
         [kiosk.tenantId, kiosk.locationId, deviceId, deviceHash]
       );
-      if (!boundDevice.rowCount) throw new RestaurantCheckError("ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_UNAVAILABLE");
+      if (!boundDevice.rowCount) throw new RestaurantCheckError("ตรวจเครื่อง Kiosk ไม่ผ่าน", "KIOSK_DEVICE_UNAVAILABLE");
     }
     if (await kioskOpenShiftCountInTx(client, kiosk.tenantId, kiosk.locationId) === 0) {
       throw new RestaurantCheckError("กำลังเปลี่ยนกะ กรุณารอสักครู่หรือแจ้งพนักงาน", "KIOSK_PAUSED");
@@ -357,9 +357,9 @@ export async function submitRestaurantKioskOrder(input: {
     if (!row) throw new RestaurantCheckError("ส่งคำขอไม่สำเร็จ กรุณาลองใหม่");
     if (!kioskSubmissionReplayMatches({ requestFingerprint, serviceMode: input.serviceMode, items }, {
       requestFingerprint: row.request_fingerprint, serviceMode: row.service_mode, items: row.items,
-    })) throw new RestaurantCheckError("รหัสคำขอนี้ใช้กับรายการอื่น กรุณาแจ้งพนักงาน");
+    })) throw new RestaurantCheckError("รหัสคำขอนี้ใช้กับรายการอื่น กรุณาแจ้งพนักงาน", "IDEMPOTENCY_MISMATCH");
     if (row.device_id && row.device_id !== deviceId) {
-      throw new RestaurantCheckError("คำขอนี้ผูกกับเครื่องอื่น กรุณาแจ้งพนักงาน");
+      throw new RestaurantCheckError("คำขอนี้ผูกกับเครื่องอื่น กรุณาแจ้งพนักงาน", "IDEMPOTENCY_MISMATCH");
     }
     await client.query("COMMIT");
     const result = { submissionId: row.id, status: row.status, replayed: !created.rowCount };
