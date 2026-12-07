@@ -2,7 +2,8 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { getArShiftSummary } from "@/lib/bms/ar";
-import { getPosShiftExportData } from "@/lib/bms/pos";
+import { getPosShiftExportData, posShiftLocationId } from "@/lib/bms/pos";
+import { userCanAccessLocation } from "@/lib/bms/locations";
 import { buildPosShiftWorkbook } from "@/lib/bms/posShiftExport";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { recordSecurityEvent } from "@/lib/bms/securityEvents";
@@ -27,6 +28,11 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: "valid shiftId is required" }, { status: 400 });
   }
 
+  // A shift outside the caller's branches answers exactly like a missing one.
+  const locationId = await posShiftLocationId(auth.tenantId, shiftId);
+  if (!locationId || !(await userCanAccessLocation(auth.tenantId, String(auth.adminId), locationId))) {
+    return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
   const data = await getPosShiftExportData(auth.tenantId, shiftId, null);
   if (!data) return NextResponse.json({ error: "not found" }, { status: 404 });
   if (data.report.expectedCashHidden) {

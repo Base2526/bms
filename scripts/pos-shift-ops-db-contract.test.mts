@@ -34,8 +34,10 @@ import {
   issuePosDeviceToken,
   listCashMovements,
   listParkedSales,
+  listPosShiftOverview,
   listRecentPosSales,
   openPosShift,
+  posShiftLocationId,
   parkSale,
   listNoSales,
   recordCashMovement,
@@ -927,6 +929,24 @@ test("parallel wrong PIN attempts still reach the lock threshold", async () => {
   if (!correctWhileLocked.ok) assert.equal(correctWhileLocked.reason, "LOCKED");
   // ไม่ทิ้ง Administrator ของ dev tenant ไว้ในสถานะล็อกหลังชุดทดสอบ
   await setCashierPin(tenantId, cashierId, PIN);
+});
+
+test("shift overview honours the caller's branch scope (recheck 2026-12-07, K9a)", async () => {
+  const branch = await posShiftLocationId(tenantId, shiftId);
+  assert.ok(branch, "the suite's shift has a branch");
+  const mine = await listPosShiftOverview(tenantId, { allowedLocationIds: [branch!], limit: 100 });
+  assert.ok(mine.rows.some((row) => row.id === shiftId), "own branch keeps its shift");
+  const other = await listPosShiftOverview(tenantId, {
+    allowedLocationIds: ["00000000-0000-4000-8000-00000000abcd"],
+    limit: 100,
+  });
+  assert.equal(other.rows.length, 0, "another branch's shifts never appear");
+  assert.equal(other.summary.totalShifts, 0, "totals follow the same scope");
+  assert.equal(other.filters.locations.length, 0, "branch options follow the scope");
+  assert.equal(other.filters.devices.length, 0, "device options follow the scope");
+  assert.equal(other.filters.people.length, 0, "people options follow the scope");
+  const whole = await listPosShiftOverview(tenantId, { limit: 100 });
+  assert.ok(whole.rows.some((row) => row.id === shiftId), "unrestricted callers still see every branch");
 });
 
 test("teardown: remove every row this suite created", async () => {

@@ -8,7 +8,7 @@ import { requireAuth } from "@/lib/auth";
 import { loadPermissions, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
 import { audit, auditActorFromCtx } from "@/lib/bms/audit";
-import { listLocations, listLocationsForUser, upsertLocation } from "@/lib/bms/locations";
+import { listLocations, listLocationsForUser, upsertLocation, userCanAccessLocation } from "@/lib/bms/locations";
 import {
   clearCashierPin,
   closePosShift,
@@ -19,6 +19,8 @@ import {
   listTenantStaff,
   listPosDevices,
   openPosShift,
+  posDeviceLocationId,
+  posShiftLocationId,
   setCashierAccountMode,
   setCashierPin,
   upsertPosDevice,
@@ -383,10 +385,17 @@ export const bmsPosResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pos.shift.open");
+      const tenantId = getTenantId(ctx);
+      const openedBy = String(requireAuth(ctx).author_id);
+      // A device outside the caller's branches answers like a missing device.
+      const deviceLocation = await posDeviceLocationId(tenantId, args.deviceId);
+      if (!deviceLocation || !(await userCanAccessLocation(tenantId, openedBy, deviceLocation))) {
+        return { status: "DEVICE_NOT_FOUND" };
+      }
       const result = await openPosShift({
-        tenantId: getTenantId(ctx),
+        tenantId,
         deviceId: args.deviceId,
-        openedBy: String(requireAuth(ctx).author_id),
+        openedBy,
         openingFloat: args.openingFloat ?? 0,
         pharmacistUserId: args.pharmacistUserId ?? null,
       });
@@ -424,10 +433,17 @@ export const bmsPosResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pos.shift.close");
+      const tenantId = getTenantId(ctx);
+      const closedBy = String(requireAuth(ctx).author_id);
+      // A shift outside the caller's branches answers like a shift that is not open.
+      const shiftLocation = await posShiftLocationId(tenantId, args.shiftId);
+      if (!shiftLocation || !(await userCanAccessLocation(tenantId, closedBy, shiftLocation))) {
+        return { status: "NOT_OPEN" };
+      }
       const result = await closePosShift({
-        tenantId: getTenantId(ctx),
+        tenantId,
         shiftId: args.shiftId,
-        closedBy: String(requireAuth(ctx).author_id),
+        closedBy,
         countedCash: args.countedCash,
         note: args.note ?? null,
       });
