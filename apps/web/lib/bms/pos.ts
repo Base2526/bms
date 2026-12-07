@@ -116,6 +116,7 @@ import { promotionFromRow } from "./crossSkuPromotions";
 import { missingGiftReturns } from "@pos-core/crossSkuPromotion";
 import { normalizePricingSnapshot } from "./pricing";
 import { getEffectiveVatReference } from "./taxMaster";
+import { maskPhoneForDevice } from "./phoneMask";
 
 export const POS_CHANNEL = "pos" as const;
 const COUNTER_RETURN_UNSUPPORTED_CHANNELS = new Set([
@@ -5572,7 +5573,8 @@ export async function listRecentPosSales(
     cashierName: row.cashier_name ?? null,
     memberNo: row.member_no ?? null,
     memberName: row.member_no ? (row.member_name ?? null) : null,
-    memberPhone: row.member_phone ?? null,
+    // Device reads (recent/last sale) answer without a PIN: show only the last four digits.
+    memberPhone: maskPhoneForDevice(row.member_phone),
     // เลขคิวรับของ (10.111) — พิมพ์ซ้ำจากเซิร์ฟเวอร์ต้องได้เลขเดียวกับใบแรก
     pickupQueueLabel: row.pickup_queue_no == null ? null
       : formatPickupQueueNo(Number(row.pickup_queue_no), String(row.pickup_queue_prefix ?? "")),

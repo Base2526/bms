@@ -17,6 +17,7 @@ import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { insertAuditInTx, type AuditActorInput } from "./audit";
+import { maskPhoneForDevice } from "./phoneMask";
 import {
   composeDiscounts,
   consumedToCoverDeficit,
@@ -277,7 +278,8 @@ export function toPosMemberSummary(member: MemberSummary): PosMemberSummary {
   return {
     customerId: member.customerId,
     name: member.name,
-    phone: member.phone,
+    // POS member search answers a device token; three characters match any phone containing them.
+    phone: maskPhoneForDevice(member.phone),
     memberNo: member.memberNo,
     memberSince: member.memberSince,
     tier: member.tier,

@@ -17,6 +17,7 @@
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { afterOrderCancellationCommitted, cancelOrderInTx } from "./orders";
+import { maskPhoneForDevice } from "./phoneMask";
 
 export type Deposit = {
   id: string;
@@ -81,7 +82,8 @@ function mapDeposit(r: any, viewerLocationId: string | null = null): Deposit {
     // บอกล่วงหน้าว่า "เจอแล้ว แต่ต้องไปทำที่สาขานั้น" แทนที่จะปล่อยให้กดแล้วโดนปฏิเสธ
     isOtherLocation: Boolean(viewerLocationId) && r.location_id !== viewerLocationId,
     customerName: r.customer_name ?? null,
-    customerPhone: r.customer_phone ?? null,
+    // Deposits are read only by POS devices; a lookup needs the last four digits, not the number.
+    customerPhone: maskPhoneForDevice(r.customer_phone),
     memberNo: r.member_no ?? null,
     itemQty: Number(r.item_qty ?? 0),
     items: (() => {
