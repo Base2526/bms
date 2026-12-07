@@ -137,6 +137,8 @@ export default function RestaurantKioskPage() {
     setError(""); setStatusError(""); setBusy(false); setHelpOpen(false); setAttractActive(false);
     setScreen(unavailable.current ? "UNAVAILABLE" : "HOME"); submitAttempt.current = null;
     setSubmissionUncertain(false); idleExpiredWhileSubmitting.current = false;
+    // The next guest on a shared screen starts in the shop's default language.
+    setLang("th"); setKeyboardLanguage("th");
   }, []);
   const closeKiosk = useCallback(() => {
     unavailable.current = true;

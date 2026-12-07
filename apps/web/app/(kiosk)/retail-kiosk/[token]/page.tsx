@@ -96,7 +96,8 @@ export default function RetailKioskPage() {
     } catch { setError(t("retail_kiosk.uncertain")); }
     finally { setBusy(false); }
   }
-  function reset() { attempt.current = null; setStatus(null); setCart([]); setError(""); void load(); }
+  // Idle reset only: the next guest starts in Thai, not the previous guest's language.
+  function reset() { attempt.current = null; setStatus(null); setCart([]); setError(""); setLang?.("th"); void load(); }
   const resetRef = useRef(reset);
   resetRef.current = reset;
   // Shared-screen privacy: after 120 s without a touch the next guest must not see or extend the
