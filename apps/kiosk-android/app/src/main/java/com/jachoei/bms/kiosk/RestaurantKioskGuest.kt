@@ -314,7 +314,7 @@ class RestaurantKioskGuest(
                 }
             }
         }
-        busy = true; notice = t("กำลังโหลดตัวเลือกเมนู…", "Loading item options…"); render()
+        busy = true; notice = t("กำลังส่งคำขอ…", "Sending request…"); render()
         task({ api.submit(url, current.body) }, { result ->
             val saved = current.copy(submissionId = result.id)
             try { attempts.write(saved) } catch (_: KioskConfigError) {
