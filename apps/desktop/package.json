@@ -50,6 +50,14 @@
     "directories": { "output": "dist" },
     "files": ["src/**/*", "renderer/**/*", "package.json"],
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "resetAdHocDarwinSignature": true
+    },
     "afterPack": "./scripts/verify-packaged-app.cjs",
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
