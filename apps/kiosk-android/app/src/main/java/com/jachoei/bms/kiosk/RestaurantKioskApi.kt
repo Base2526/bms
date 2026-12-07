@@ -41,24 +41,32 @@ class RestaurantKioskApi(private val transport: KioskTransport,
         val reply = try { transport.request("${url.origin}/api/bms/restaurant-kiosk/${url.publicToken}",
             if (body == null) "GET" else "POST",
             credential = if (deviceBoundSubmit) deviceCredential else null, body = body?.toString()) }
+        catch (_: KioskResponseTooLargeException) { throw KioskApiError("INVALID_RESPONSE") }
+        catch (_: KioskResponseInvalidEncodingException) { throw KioskApiError("INVALID_RESPONSE") }
         catch (_: SocketTimeoutException) { throw KioskApiError("TIMEOUT") }
         catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
         catch (_: IOException) { throw KioskApiError("NETWORK") }
-        if (reply.status == 410) throw KioskApiError("REVOKED")
+        if (reply.status == 401) throw KioskApiError("AUTHENTICATION")
+        if (reply.status == 403) throw KioskApiError("PERMISSION")
         if (reply.status == 429) throw KioskApiError("RATE_LIMITED")
+        if (reply.status == 408) throw KioskApiError("TIMEOUT")
         if (reply.status in 300..399) throw KioskApiError("REDIRECT")
+        if (reply.status in 200..299 && reply.contentType?.substringBefore(';')?.trim()?.lowercase()
+            !in setOf("application/json", "application/problem+json")) throw KioskApiError("INVALID_RESPONSE")
         val data = try { JSONObject(reply.body) } catch (_: Exception) {
             throw KioskApiError(if (reply.status >= 500) "SERVER" else "INVALID_RESPONSE")
         }
         if (reply.status >= 500) throw KioskApiError(if (data.optString("code") == "RATE_LIMIT_UNAVAILABLE")
             "REDIS_UNAVAILABLE" else "SERVER")
+        if (reply.status == 410) throw KioskApiError(if (data.optString("code") in
+            setOf("KIOSK_UNAVAILABLE", "DEVICE_UNAVAILABLE")) "REVOKED" else "INVALID_RESPONSE")
         if (reply.status == 409 && data.optString("code") == "KIOSK_PAUSED") throw KioskApiError("PAUSED")
         if (reply.status == 409 && data.optString("code") == "QUOTE_CHANGED") throw KioskApiError("QUOTE_CHANGED")
         // A proposal already exists for this key: not a definite rejection, keep the attempt.
         if (reply.status == 409 && data.optString("code") == "IDEMPOTENCY_MISMATCH")
             throw KioskApiError("IDEMPOTENCY_MISMATCH")
-        if (reply.status !in 200..299) throw KioskApiError("REJECTED")
+        if (reply.status !in 200..299) throw KioskApiError("INVALID_RESPONSE")
         return data
     }
 

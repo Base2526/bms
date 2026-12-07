@@ -578,7 +578,8 @@ async function recover() {
     }
     const code = error?.code || error?.message || "SERVER";
     openShell("recovery", ["REVIEW_REQUIRED", "REVOKED", "BINDING", "URL_UNAVAILABLE", "WRONG_BRANCH",
-      "PIN_CHANGED", "NO_PIN", "NETWORK", "TIMEOUT", "REDIS_UNAVAILABLE", "RATE_LIMITED"].includes(code)
+      "PIN_CHANGED", "NO_PIN", "NETWORK", "TIMEOUT", "REDIS_UNAVAILABLE", "RATE_LIMITED",
+      "INVALID_RESPONSE", "REDIRECT"].includes(code)
       ? code : "SERVER");
     return { ok: false, code };
   }
