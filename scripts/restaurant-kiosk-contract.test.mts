@@ -378,3 +378,11 @@ test("the POS kiosk REST route rejects malformed request, check and table ids be
   assert.match(post, /for \(const field of \["checkId", "expectedTableId"\] as const\)/);
   assert.match(route, /const UUID = \/\^\[0-9a-f\]\{8\}-/);
 });
+
+test("an idle reset returns both customer screens to Thai for the next guest", async () => {
+  const restaurant = code(await read("apps/web/app/(kiosk)/kiosk/[token]/page.tsx"));
+  const reset = between(restaurant, "const reset = useCallback(() => {", "}, []);");
+  assert.match(reset, /setLang\("th"\); setKeyboardLanguage\("th"\);/);
+  const retail = code(await read("apps/web/app/(kiosk)/retail-kiosk/[token]/page.tsx"));
+  assert.match(between(retail, "function reset() {", "\n"), /setLang\?\.\("th"\)/);
+});
