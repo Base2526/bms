@@ -26,7 +26,9 @@ for (const policy of ["lot_tracking", "expiry_tracking"]) {
       throw new Error(`Unexpected SQL after tracked adjustment: ${sql}`);
     } };
     const service = load("products", { "@/lib/db": { getClient: async () => client },
-      "./tenant": { beginTenantTx: async () => {} } });
+      "./tenant": { beginTenantTx: async () => {} },
+      "./inventoryIdempotency": { inventoryIdempotency: () => null, replayInventoryResult: async () => null,
+        storeInventoryResult: async () => {} } });
     await assert.rejects(service.adjustStock("tenant", "SKU", "BASE", 1, null, "actor", "actor", "branch"), /ล็อต/);
     assert.equal(calls.at(-1), "ROLLBACK");
   });
@@ -124,6 +126,8 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
     "@/lib/auth": { requireAuth: () => ({ author_id: "actor" }) },
     "@/lib/bms/permissions": { requirePermission: async () => {} },
     "@/lib/bms/tenant": { getTenantId: () => "tenant" },
+    // Counts are branch-scoped (recheck 2026-12-07); null = an actor with every branch.
+    "@/lib/bms/locations": { allowedLocationIdsForUser: async () => null, listLocationsForUser: async () => [] },
   };
   const rest = load("../../app/api/bms/inventory/counts/route", deps);
   const gql = load("../../graphql/bmsMobileOperations", deps);

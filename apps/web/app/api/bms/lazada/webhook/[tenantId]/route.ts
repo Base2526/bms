@@ -15,6 +15,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getChannel } from "@/lib/bms/channels";
 import { rateLimit } from "@/lib/bms/rateLimit";
+import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
 import { logInboundMessage, type Attachment } from "@/lib/bms/inbox";
 import { recordInboundEvent, recordWebhookVerifyFailed } from "@/lib/bms/channelHealth";
 import { verifyHexHmacSignature } from "@/lib/bms/crypto";
@@ -70,7 +71,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   const tenantId = (await params).tenantId?.trim();
   if (!tenantId) return NextResponse.json({ error: "tenant required" }, { status: 400 });
 
-  const rl = await rateLimit(`lazada:${tenantId}`, 120, 60_000);
+  const rl = await limitUnverifiedWebhook(req, `lazada:${tenantId}`);
   if (!rl.ok) {
     return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(rl.retryAfter) } });
   }
@@ -94,6 +95,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   if (!verifyHexHmacSignature(cfg.channel_secret, raw, sig)) {
     await recordWebhookVerifyFailed(tenantId, "lazada");
     return NextResponse.json({ error: "invalid signature" }, { status: 401 });
+  }
+
+  // Only a delivery that proved it came from the platform spends the shop's own budget.
+  const verifiedLimit = await rateLimit(`lazada:${tenantId}`, 120, 60_000);
+  if (!verifiedLimit.ok) {
+    return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(verifiedLimit.retryAfter) } });
   }
 
   let body: unknown;

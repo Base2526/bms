@@ -23,6 +23,7 @@ whichever is wrong, in the same change.
 - [Membership and loyalty points](#membership-and-loyalty-points)
 - [Branch inventory operations](#branch-inventory-operations)
 - [REST route authentication and tenancy](#rest-route-authentication-and-tenancy)
+- [POS and backend recheck rules (2026-12-07)](#pos-and-backend-recheck-rules-2026-12-07)
 - [Reserved stock: who is holding it](#reserved-stock-who-is-holding-it)
 - [AI provider selection, BYOK, and health](#ai-provider-selection-byok-and-health)
 - [Follow-up automation scheduler](#follow-up-automation-scheduler)
@@ -2374,6 +2375,45 @@ Added by the 2026-11-24 recheck (each pinned by the named contract):
 - **Public intake is bounded per sender and per IP** before it writes or sends mail
   (`createSupportTicket` → `enforceAuthRateLimit`). Client log batches cannot use the reserved
   `log-admin` category (`client-log-category-contract`).
+
+## POS and backend recheck rules (2026-12-07)
+
+Source of each rule: [pos-backend-recheck-2026-12-07.md](architecture/pos-backend-recheck-2026-12-07.md).
+
+- **A retry key replays only the identical request.** Deposits compare order, amount and method
+  (`depositKeyState`); store credit derives the card code from `HMAC(jwtSecret, tenant|key)` and
+  replays only the same customer and amount; `adjustStock`/`bmsAdjustStock` use
+  `bms_inventory_operation_idempotency`. The same key with a different request is refused, never
+  replayed. A multi-row UI (bulk stock adjust) keeps one key per row until the dialog reopens.
+- **Tenant writes run under the tenant role.** Use `runInTenantTransaction` / `beginTenantTx`, never
+  `lib/db.runInTransaction` (pool login role, no `bms.tenant_id`, RLS admits any tenant). Statements
+  after a claim transaction still filter `tenant_id` (e-Tax queue).
+- **Price/value changes audit inside their transaction.** Pack price upsert/delete, AI point
+  adjustments, loyalty expiry (cron = `SYSTEM`) and VAT settings take `AuditActorInput` and call
+  `insertAuditInTx` before `COMMIT`; their resolvers pass `auditActorFromCtx(ctx)` and do not add a
+  second post-commit `audit()` row.
+- **Branch-restricted users read only their branches.** Stock counts and wastage take
+  `allowedLocationIds`; the admin shift overview/export and admin open/close shift check the
+  device/shift branch; `report.view` resolvers, single-location saved reports and staff report
+  tools use `resolveReportLocationScope` (single branch = default, several = must pick, never the
+  whole shop). Lifetime totals refuse restricted users. The tenant-wide dashboard is a known
+  residual.
+- **Staff permissions never run with another storefront identity.** `loadPermissions` refuses
+  `x-scope: web` when the storefront user id differs from the staff id (`MIXED_IDENTITY`).
+- **POS device-only reads mask phone numbers.** Member search/preview/enrol summaries, recent/last
+  sale and deposit mappers return `maskPhoneForDevice()` (last four digits). Admin and PIN-gated
+  reads keep their own mappers. The restaurant waitlist keeps the guest phone (branch scoped; staff
+  call the guest).
+- **Webhooks spend the shop's budget only after the signature.** Stage 1 is a shop+caller bucket
+  (`limitUnverifiedWebhook`); the shop bucket follows verification. Web chat answers 404 for a
+  malformed, unknown or inactive shop before the pipeline.
+- **GraphQL timestamps are ISO strings** (`isoTimestampValue`) for `User`, `Notification` and
+  `Comment`.
+- **Desktop:** packaged builds set Electron fuses (no run-as-node, `NODE_OPTIONS` or inspect; asar
+  only with integrity). `bms-pos:get-device-token` answers only a window's top-level paired POS page.
+  Links leaving the POS open only over `https` or loopback `http`.
+- **Mobile:** release builds pair only over `https` (loopback `http` is `__DEV__` only); the pairing
+  is stored `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` and loading it never writes.
 
 ## Reserved stock: who is holding it
 

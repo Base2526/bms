@@ -8,6 +8,7 @@ import { metaChallenge, metaEnvelopeMatches, parseMetaEvents, parseMetaInboxSign
 import { applyMetaInboxSignals } from "@/lib/bms/metaInboxSignals";
 import { enqueueMetaInboundEvents, runMetaInboundBatch } from "@/lib/bms/metaInboundJobs";
 import { rateLimit } from "@/lib/bms/rateLimit";
+import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { readBoundedWebhookText } from "@/lib/bms/webhookBody";
 
@@ -27,7 +28,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   const tenantId = (await params).tenantId?.trim();
   if (!tenantId) return NextResponse.json({ error: "tenant required" }, { status: 400 });
 
-  const limited = await rateLimit(`${CHANNEL}:${tenantId}`, 120, 60_000);
+  const limited = await limitUnverifiedWebhook(req, `${CHANNEL}:${tenantId}`);
   if (!limited.ok) {
     return NextResponse.json(
       { error: "rate limit exceeded" },
@@ -51,6 +52,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   if (!verifyMetaSignature(cfg.channel_secret, raw, req.headers.get("x-hub-signature-256"))) {
     await recordWebhookVerifyFailed(tenantId, CHANNEL);
     return NextResponse.json({ error: "invalid signature" }, { status: 401 });
+  }
+
+  // Only a delivery that proved it came from the platform spends the shop's own budget.
+  const verifiedLimit = await rateLimit(`${CHANNEL}:${tenantId}`, 120, 60_000);
+  if (!verifiedLimit.ok) {
+    return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(verifiedLimit.retryAfter) } });
   }
 
   let body: unknown;

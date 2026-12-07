@@ -382,7 +382,7 @@ export const bmsProductsResolvers = {
     },
     async bmsAdjustStock(
       _p: unknown,
-      args: { sku: string; size: string; delta: number; note?: string; locationId: string },
+      args: { sku: string; size: string; delta: number; note?: string; locationId: string; idempotencyKey?: string | null },
       ctx: any
     ) {
       await requirePermission(ctx, "stock.adjust");
@@ -397,7 +397,8 @@ export const bmsProductsResolvers = {
           args.note ?? null,
           `admin:${ctx?.admin?.email ?? ctx?.admin?.id ?? "?"}`,
           auth.author_id,
-          args.locationId
+          args.locationId,
+          args.idempotencyKey ?? null
         );
         return shapeVariant(row);
       } catch (err) {

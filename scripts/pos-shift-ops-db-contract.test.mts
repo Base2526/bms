@@ -34,8 +34,10 @@ import {
   issuePosDeviceToken,
   listCashMovements,
   listParkedSales,
+  listPosShiftOverview,
   listRecentPosSales,
   openPosShift,
+  posShiftLocationId,
   parkSale,
   listNoSales,
   recordCashMovement,
@@ -730,7 +732,19 @@ test("blind close hides expected cash while the shift is open, everywhere it cou
   assert.equal(over.status, "WOULD_OVERDRAW");
   assert.equal(over.status === "WOULD_OVERDRAW" ? over.available : 0, null);
 
-  await updateVatSettings(tenantId, { ...before, blindClose: false });
+  // K2a (recheck 2026-12-07): a staff change writes its before/after audit in the same transaction.
+  await updateVatSettings(tenantId, { ...before, blindClose: false }, { actor: "recheck@example.test", actorUserId: null });
+  const settingAudit = await query<{ before_blind: boolean; after_blind: boolean }>(
+    `SELECT (meta->'before'->>'blindClose')::boolean AS before_blind,
+            (meta->'after'->>'blindClose')::boolean AS after_blind
+       FROM bms_audit_log
+      WHERE tenant_id = $1 AND action = 'tax.setting.update' AND actor = 'recheck@example.test'
+      ORDER BY created_at DESC LIMIT 1`,
+    [tenantId]
+  );
+  assert.equal(settingAudit.rowCount, 1, "การแก้ค่าภาษีต้องมี audit ในทรานแซกชันเดียวกัน");
+  assert.equal(settingAudit.rows[0].before_blind, true);
+  assert.equal(settingAudit.rows[0].after_blind, false);
   const open = await getPosShiftReport(tenantId, shiftId);
   assert.notEqual(open!.expectedCash, null, "ปิดโหมดแล้วต้องกลับมาเห็น");
 });
@@ -915,6 +929,24 @@ test("parallel wrong PIN attempts still reach the lock threshold", async () => {
   if (!correctWhileLocked.ok) assert.equal(correctWhileLocked.reason, "LOCKED");
   // ไม่ทิ้ง Administrator ของ dev tenant ไว้ในสถานะล็อกหลังชุดทดสอบ
   await setCashierPin(tenantId, cashierId, PIN);
+});
+
+test("shift overview honours the caller's branch scope (recheck 2026-12-07, K9a)", async () => {
+  const branch = await posShiftLocationId(tenantId, shiftId);
+  assert.ok(branch, "the suite's shift has a branch");
+  const mine = await listPosShiftOverview(tenantId, { allowedLocationIds: [branch!], limit: 100 });
+  assert.ok(mine.rows.some((row) => row.id === shiftId), "own branch keeps its shift");
+  const other = await listPosShiftOverview(tenantId, {
+    allowedLocationIds: ["00000000-0000-4000-8000-00000000abcd"],
+    limit: 100,
+  });
+  assert.equal(other.rows.length, 0, "another branch's shifts never appear");
+  assert.equal(other.summary.totalShifts, 0, "totals follow the same scope");
+  assert.equal(other.filters.locations.length, 0, "branch options follow the scope");
+  assert.equal(other.filters.devices.length, 0, "device options follow the scope");
+  assert.equal(other.filters.people.length, 0, "people options follow the scope");
+  const whole = await listPosShiftOverview(tenantId, { limit: 100 });
+  assert.ok(whole.rows.some((row) => row.id === shiftId), "unrestricted callers still see every branch");
 });
 
 test("teardown: remove every row this suite created", async () => {

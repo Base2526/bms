@@ -18,7 +18,7 @@ import {
   listRecentAiUsageEvents,
 } from "@/lib/bms/aiUsage";
 import { listAiProviderHealth, countUnhealthyAiProviders } from "@/lib/bms/aiProviderHealth";
-import { audit } from "@/lib/bms/audit";
+import { audit, auditActorFromCtx } from "@/lib/bms/audit";
 import { requirePlatformAdmin } from "@/lib/bms/platform";
 import { requirePermission } from "@/lib/bms/permissions";
 import { listAiLimitNotifications, readAiLimitNotification } from "@/lib/bms/aiLimitNotices";
@@ -122,9 +122,8 @@ export const bmsAiConfigResolvers = {
     },
     async bmsAdjustAiCredits(_p: unknown, args: { amount: number; note?: string | null }, ctx: any) {
       await requirePlatformAdmin(ctx);
-      const ok = await adjustAiCredits(getTenantId(ctx), args.amount, args.note ?? null);
-      await audit(ctx, "ai.adjust_credits", null, { amount: args.amount, note: args.note ?? null });
-      return ok;
+      // The service audits inside the ledger transaction; nothing is written when it throws.
+      return adjustAiCredits(getTenantId(ctx), args.amount, args.note ?? null, auditActorFromCtx(ctx));
     },
     async bmsTestPlatformAiKey(
       _p: unknown,

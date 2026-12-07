@@ -5794,7 +5794,7 @@ export const typeDefs = /* GraphQL */ `
     bmsApplyStarterCategories: BmsStarterCategoryApplyResult!
     bmsRenameProductCategory(id: ID!, name: String!): BmsProductCategory!
     bmsDeleteProductCategory(id: ID!): Boolean!
-    bmsAdjustStock(sku: String!, size: String!, locationId: ID!, delta: Int!, note: String): BmsVariant!
+    bmsAdjustStock(sku: String!, size: String!, locationId: ID!, delta: Int!, note: String, idempotencyKey: String): BmsVariant!
     bmsSetReorderPoint(sku: String!, size: String!, locationId: ID!, reorderPoint: Int!): BmsVariant!
 
     # ===== BMS purchase (admin) — PO lifecycle =====

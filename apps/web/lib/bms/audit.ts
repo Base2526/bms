@@ -8,6 +8,18 @@ import { getTenantId } from "./tenant";
 
 export type AuditActorKind = "STAFF" | "CUSTOMER" | "AI" | "SYSTEM" | "PROVIDER";
 
+/** Who to name in an in-transaction audit row (resolvers build it from the admin session). */
+export type AuditActorInput = { actor: string; actorUserId?: string | null };
+
+/** Same actor label the best-effort `audit()` helper writes, for services that audit in-tx. */
+export function auditActorFromCtx(ctx: any): AuditActorInput {
+  const admin = ctx?.admin;
+  return {
+    actor: String(admin?.email ?? admin?.id ?? "unknown"),
+    actorUserId: admin?.id != null ? String(admin.id) : null,
+  };
+}
+
 /** Required audit for a business write: call on the same client before COMMIT. */
 export async function insertAuditInTx(client: PoolClient, input: {
   tenantId: string;

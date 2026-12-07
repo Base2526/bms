@@ -45,7 +45,7 @@ test("delivery webhook route rejects oversized and invalid text before provider 
   const route = loadWithStubs("apps/web/app/api/bms/delivery/[provider]/webhook/[integrationId]/route.ts", {
     "next/server": { NextResponse: { json: (body: unknown, options?: { status: number }) =>
       ({ body, status: options?.status ?? 200 }) } },
-    "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) },
+    "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) }, "@/lib/bms/webhookRateLimit": { limitUnverifiedWebhook: async () => ({ ok: true }) },
     "@/lib/bms/deliveryPlatforms/webhooks": { intakeDeliveryWebhook: async () => {
       intakes++; return { status: "ACCEPTED", duplicate: false };
     } },
@@ -69,7 +69,7 @@ test("Retail Local evidence route bounds the body before processing the signed e
     "next/server": { NextResponse: { json: (body: unknown, options?: { status: number }) =>
       ({ body, status: options?.status ?? 200 }) } },
     "node:crypto": { default: await import("node:crypto") },
-    "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) },
+    "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) }, "@/lib/bms/webhookRateLimit": { limitUnverifiedWebhook: async () => ({ ok: true }) },
     "@/lib/bms/retailLocalLicensing": { ingestRetailLocalLicenseEvidence: async () => {
       ingestions++; return { duplicate: false };
     }, RetailLocalLicenseError: class extends Error {} },

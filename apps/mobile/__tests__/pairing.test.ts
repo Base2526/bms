@@ -70,6 +70,21 @@ describe('pairing display helpers', () => {
     );
   });
 
+  test('accepts loopback http only in a dev build (recheck 2026-12-07, K9d)', () => {
+    expect(
+      normalizeServerUrl('http://localhost:3000/pos', { allowLoopbackHttp: true }),
+    ).toBe('http://localhost:3000');
+    expect(
+      normalizeServerUrl('http://localhost:3000/pos', { allowLoopbackHttp: false }),
+    ).toBeNull();
+    expect(
+      normalizeServerUrl('http://127.0.0.1:3000', { allowLoopbackHttp: false }),
+    ).toBeNull();
+    expect(
+      normalizeServerUrl('https://localhost:3000', { allowLoopbackHttp: false }),
+    ).toBe('https://localhost:3000');
+  });
+
   test('never returns the full token for display', () => {
     expect(maskToken(TOKEN)).toBe(`••••${TOKEN.slice(-6)}`);
     expect(maskToken(TOKEN)).not.toContain(TOKEN);

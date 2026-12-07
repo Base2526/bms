@@ -11,6 +11,7 @@ import crypto from "crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
 import { reportBmsFailure } from "./failureAlert";
 import { getTenantPlan, type Plan } from "./plans";
 import { getAiBillingContext, type AiBillingMode } from "./aiConfig";
@@ -1308,7 +1309,8 @@ export async function recordAiProviderAttempt(
 export async function adjustAiCredits(
   tenantId: string,
   amount: number,
-  note?: string | null
+  note?: string | null,
+  actor?: AuditActorInput
 ): Promise<boolean> {
   if (isRetailLocalDeployment()) throw new Error("Retail Local does not use AI plan points");
   if (!Number.isInteger(amount) || amount === 0) throw new Error("จำนวน point ต้องเป็นจำนวนเต็มและต้องไม่เป็น 0");
@@ -1336,6 +1338,13 @@ export async function adjustAiCredits(
         VALUES ($1, $2, 'adjustment', $3, $4, 'manual_adjustment', gen_random_uuid()::text, $5)`,
       [tenantId, yearMonth, amount, nextBalance, note ?? (amount > 0 ? "Manual AI credit top-up" : "Manual AI credit adjustment")]
     );
+    if (actor) {
+      await insertAuditInTx(client, {
+        tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
+        action: "ai.adjust_credits", targetKind: "ai_credit_ledger",
+        meta: { amount, note: note ?? null, yearMonth, balanceAfter: nextBalance },
+      });
+    }
     return nextAdjusted !== row.credits_adjusted;
   });
 }

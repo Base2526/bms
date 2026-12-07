@@ -8,6 +8,7 @@ import { receiptPromotionNotes } from "../apps/web/lib/bms/receiptPromotionNotes
 import { boardGameReceiptNotes } from "../apps/web/lib/bms/boardGameReceiptNotes.ts";
 import { taxRequestUnavailableReason } from "../apps/web/lib/bms/taxRequestToken.ts";
 import { POS_LAST_SALE_QUERY } from "../apps/web/lib/pos/mobileFlowGraphql.ts";
+import { maskPhoneForDevice } from "../apps/web/lib/bms/phoneMask.ts";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
@@ -45,6 +46,7 @@ async function history(overrides = {}) {
     mapReceiptVat: () => null,
     shouldPrintMemberPoints, receiptPromotionNotes, boardGameReceiptNotes, taxRequestUnavailableReason,
     COUNTER_RETURN_UNSUPPORTED_CHANNELS: new Set(),
+    maskPhoneForDevice,
   };
   const list = new Function(...Object.keys(deps), `${compiled}; return listRecentPosSales;`)(...Object.values(deps));
   const [receipt] = await list("tenant-test", "device-test", 1);

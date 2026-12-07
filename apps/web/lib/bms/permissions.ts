@@ -258,6 +258,14 @@ export async function loadPermissions(ctx: any): Promise<Set<string>> {
       extensions: { code: "FORBIDDEN", http: { status: 403 } },
     });
   }
+  // x-scope: web with a storefront user cookie AND a different staff cookie: permissions would come
+  // from the staff account while requireAuth().author_id names the storefront user, so writes and
+  // audits would credit the wrong person. Refuse the ambiguous request (recheck 2026-12-07, K3).
+  if (auth.scope === "web" && ctx?.user?.id != null && String(ctx.user.id) !== String(ctx.admin.id)) {
+    throw new GraphQLError("บัญชีที่เข้าสู่ระบบหน้าร้านกับบัญชีพนักงานเป็นคนละบัญชี — ออกจากระบบหน้าร้านหรือใช้งานจากหน้าแอดมิน", {
+      extensions: { code: "FORBIDDEN", reason: "MIXED_IDENTITY", http: { status: 403 } },
+    });
+  }
 
   const roleName: string = ctx?.admin?.role || "";
   let perms: Set<string>;

@@ -9,6 +9,7 @@ import { markRestockSubscriptionsReady } from "./restockSubscriptions";
 import { beginTenantTx } from "./tenant";
 import { assertWeightedKgSalesSurfacesSupportedInTx } from "./weightedKgPricing";
 import { insertAuditInTx } from "./audit";
+import { inventoryIdempotency, replayInventoryResult, storeInventoryResult } from "./inventoryIdempotency";
 import { assertNoQualityHold, usableStockSql } from "./lotQuality";
 import { resolveDefaultLocationIdInTx } from "./locations";
 import { findDefaultLocationId, resolveDefaultLocationId } from "./locations";
@@ -2006,14 +2007,27 @@ export async function adjustStock(
    * ร้านที่มีหลายสาขาปรับสต็อกสาขาอื่นไม่ได้เลย ทั้งที่ 7.84 แยก location_id ไว้แล้ว
    * และ POS แต่ละเครื่องตัดสต็อกตามสาขาตัวเอง — ยอดจึงเพี้ยนโดยไม่มีทางแก้
    */
-  locationIdArg?: string | null
+  locationIdArg?: string | null,
+  /**
+   * Optional retry key (recheck 2026-12-07, K1). The same key with the same request returns the
+   * first result without moving stock again; with a different request it is refused.
+   */
+  idempotencyKey?: string | null
 ): Promise<VariantRow> {
   if (!Number.isInteger(delta) || delta === 0) throw new Error("delta ต้องเป็นจำนวนเต็มที่ไม่ใช่ 0");
   const sizeUp = size.trim().toUpperCase();
+  const idempotency = inventoryIdempotency("stock.adjust", idempotencyKey, {
+    sku, size: sizeUp, delta, locationId: locationIdArg ?? null, note: note ?? null,
+  });
 
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId });
+    const replay = await replayInventoryResult<VariantRow>(client, tenantId, idempotency);
+    if (replay) {
+      await client.query("COMMIT");
+      return replay;
+    }
 
     const prod = await client.query<{ lot_tracking: boolean; expiry_tracking: boolean }>(
       `SELECT COALESCE(policy.lot_tracking, false) AS lot_tracking,
@@ -2108,6 +2122,7 @@ export async function adjustStock(
       action: "stock.adjust", target: sku, targetKind: "INVENTORY", source: "PRODUCT_SERVICE",
       meta: { locationId, size: sizeUp, delta },
     });
+    await storeInventoryResult(client, tenantId, idempotency, row);
 
     await client.query("COMMIT");
     if (delta > 0) {

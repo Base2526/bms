@@ -135,7 +135,9 @@ test("foodpanda normalization rejects implicit currency and never invents provid
 test("webhook boundary derives tenant from integration and enforces auth, size and rate limits", () => {
   const route = read("apps/web/app/api/bms/delivery/[provider]/webhook/[integrationId]/route.ts");
   const service = read("apps/web/lib/bms/deliveryPlatforms/webhooks.ts");
-  assert.match(route, /rateLimit\(/);
+  // Unsigned requests spend a shop+caller bucket, never the integration's own budget.
+  assert.match(route, /limitUnverifiedWebhook\(req, /);
+  assert.doesNotMatch(route, /rateLimit\(`delivery-webhook:\$\{provider\}:\$\{integrationId\}`/);
   assert.match(route, /256 \* 1024/);
   assert.match(route, /readBoundedWebhookText\(req, MAX_BODY_BYTES\)/);
   assert.match(service, /verifyWebhook/);
