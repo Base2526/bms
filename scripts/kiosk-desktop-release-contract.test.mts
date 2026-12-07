@@ -11,6 +11,10 @@ import {
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, root), "utf8");
+/** Source without comments, so a comment describing a rule never satisfies it. */
+const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/^[ \t]*\/\/.*$/gm, "").replace(/^[ \t]*--.*$/gm, "");
+const readCode = async (path: string) => code(await read(path));
 
 test("Windows installer selection fills version and hashes the selected bytes in chunks", async () => {
   const name = "BMS-Kiosk-Setup-0.1.0-pilot.17-x64.exe";
@@ -143,12 +147,13 @@ test("signature verification checks stored bytes and rejects non-NSIS content", 
 });
 
 test("release migration and routes preserve branch scope, RLS and private streaming", async () => {
-  const migration = await read("db/migrations/10.147__bms_kiosk_desktop_releases.sql");
-  const service = await read("apps/web/lib/bms/kioskDesktopReleases.ts");
-  const download = await read("apps/web/app/api/bms/kiosk-desktop-releases/[id]/download/route.ts");
-  const upload = await read("apps/web/pages/api/admin/kiosk-desktop-releases-upload.ts");
-  const verify = await read("apps/web/app/api/admin/kiosk-desktop-releases/[id]/verify/route.ts");
-  const generic = await read("apps/web/app/api/files/[id]/route.ts");
+  const migration = await readCode("db/migrations/10.147__bms_kiosk_desktop_releases.sql");
+  const service = await readCode("apps/web/lib/bms/kioskDesktopReleases.ts");
+  const download = await readCode("apps/web/app/api/bms/kiosk-desktop-releases/[id]/download/route.ts");
+  const summary = await readCode("apps/web/app/api/bms/kiosk-desktop-releases/route.ts");
+  const upload = await readCode("apps/web/pages/api/admin/kiosk-desktop-releases-upload.ts");
+  const verify = await readCode("apps/web/app/api/admin/kiosk-desktop-releases/[id]/verify/route.ts");
+  const generic = await readCode("apps/web/app/api/files/[id]/route.ts");
   assert.match(migration, /UNIQUE \(app_kind, platform, channel, version\)/);
   assert.match(migration, /FOREIGN KEY \(tenant_id, location_id\)/);
   assert.match(migration, /ENABLE ROW LEVEL SECURITY/);
@@ -161,6 +166,15 @@ test("release migration and routes preserve branch scope, RLS and private stream
   assert.match(download, /authorizeAdminRoute\("restaurant\.floor\.manage"\)/);
   assert.match(download, /userCanAccessLocation/);
   assert.match(download, /distributedRateLimit/);
+  // The page summary is rate-limited and never re-hashes the installer; downloads do.
+  assert.match(summary, /distributedRateLimit\(`kiosk-release-summary:\$\{auth\.adminId\}`/);
+  assert.match(service, /findKioskDesktopReleaseForBranch\(\{ \.\.\.input, verifyStoredBytes: false \}\)/);
+  assert.match(service, /if \(input\.verifyStoredBytes !== false\) await assertStoredIntegrity\(row\);/);
+  const downloadPath = service.slice(service.indexOf("async function downloadRow"));
+  assert.ok(downloadPath.startsWith("async function downloadRow"), "downloadRow anchor");
+  const downloadEnd = downloadPath.search(/\r?\n\}/);
+  assert.ok(downloadEnd > 0, "downloadRow end anchor");
+  assert.doesNotMatch(downloadPath.slice(0, downloadEnd), /verifyStoredBytes/);
   assert.match(upload, /authorizePlatformAdminCookieHeader/);
   assert.match(verify, /authorizePlatformAdminRoute/);
   assert.match(verify, /inspectKioskDesktopReleaseForPublisher/);
