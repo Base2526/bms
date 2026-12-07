@@ -38,10 +38,13 @@ import {
 } from "../apps/web/lib/bms/stockTransfers.ts";
 import {
   applyStockCount,
+  cancelStockCount,
   createStockCount,
+  getStockCount,
   listStockCounts,
   recordCountItem,
 } from "../apps/web/lib/bms/stockCounts.ts";
+import { allowedLocationIdsForUser } from "../apps/web/lib/bms/locations.ts";
 
 const TAG = "inv-multiloc-test";
 const SKU = `FAKE-${TAG}-SKU`;
@@ -429,6 +432,53 @@ test("คีย์เดิมกับข้อมูลคนละชุด�
   );
   assert.equal(Number(stored.rows[0].n), 1, "คีย์หนึ่งใบต้องผูกกับผลลัพธ์ชุดเดียว");
   await cancelStockTransfer({ tenantId, transferId: first.transferId, actorUserId: actorId });
+});
+
+test("a branch-limited actor cannot see, create, fill, apply or cancel another branch's count", async () => {
+  // allowedLocationIdsForUser is what REST and GraphQL pass down; an actor with explicit rows gets them.
+  const priorScope = await query(
+    `SELECT 1 FROM bms_user_allowed_locations WHERE tenant_id = $1 AND user_id = $2`, [tenantId, actorId]);
+  if (!priorScope.rowCount) {
+    await query(`INSERT INTO bms_user_allowed_locations (tenant_id, user_id, location_id) VALUES ($1,$2,$3)`,
+      [tenantId, actorId, branchLocation]);
+    try {
+      assert.deepEqual(await allowedLocationIdsForUser(tenantId, actorId), [branchLocation]);
+    } finally {
+      await query(`DELETE FROM bms_user_allowed_locations WHERE tenant_id = $1 AND user_id = $2`, [tenantId, actorId]);
+    }
+    assert.equal(await allowedLocationIdsForUser(tenantId, actorId), null, "no rows = unrestricted");
+  }
+
+  const branchOnly = [branchLocation];
+  const refused = await createStockCount({
+    tenantId, locationId: mainLocation, createdBy: actorId, allowedLocationIds: branchOnly,
+  });
+  assert.equal(refused.status, "INVALID", "creating a count in a branch outside scope must be refused");
+
+  const mainCount = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
+  assert.equal(mainCount.status, "CREATED");
+  if (mainCount.status !== "CREATED") return;
+  const visible = await listStockCounts(tenantId, "DRAFT", 200, null, null, branchOnly);
+  assert.equal(visible.some((count) => count.id === mainCount.countId), false, "list hides other branches");
+  assert.equal(await getStockCount(tenantId, mainCount.countId, branchOnly), null);
+
+  const item = await recordCountItem({
+    tenantId, countId: mainCount.countId, sku: SKU, size: SIZE, countedQty: 1,
+    actorUserId: actorId, allowedLocationIds: branchOnly,
+  });
+  assert.equal(item.status, "NOT_FOUND");
+  const applied = await applyStockCount({
+    tenantId, countId: mainCount.countId, actorUserId: actorId, allowedLocationIds: branchOnly,
+  });
+  assert.equal(applied.status, "NOT_FOUND");
+  const cancelled = await cancelStockCount({
+    tenantId, countId: mainCount.countId, actorUserId: actorId, allowedLocationIds: branchOnly,
+  });
+  assert.equal(cancelled.status, "NOT_FOUND");
+  assert.equal((await getStockCount(tenantId, mainCount.countId))?.status, "DRAFT", "nothing moved");
+
+  const ownCancel = await cancelStockCount({ tenantId, countId: mainCount.countId, actorUserId: actorId });
+  assert.equal(ownCancel.status, "OK", "an unrestricted actor still manages every branch");
 });
 
 test("teardown: remove every row this suite created", async () => {

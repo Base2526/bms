@@ -53,3 +53,33 @@ test("a branch-restricted actor cannot adjust stock or reorder points in another
   await resolvers.Mutation.bmsSetReorderPoint(null, { ...base, reorderPoint: 3, locationId: "FAKE-branch-A" }, ctx);
   assert.deepEqual(calls, ["adjust:FAKE-branch-A", "reorder:FAKE-branch-A"]);
 });
+
+test("a branch-restricted actor cannot record wastage in another branch", async () => {
+  const calls: string[] = [];
+  const resolvers = loadWithStubs("apps/web/graphql/bmsStockCapabilities.ts", {
+    "graphql/error": { GraphQLError: FakeGraphQLError },
+    "@/lib/auth": { requireAuth: (ctx: any) => ({ scope: "admin", author_id: ctx.admin.id }) },
+    "@/lib/bms/permissions": { requirePermission: async () => undefined },
+    "@/lib/bms/tenant": { getTenantId: () => "FAKE-tenant" },
+    "@/lib/bms/locations": {
+      userCanAccessLocation: async (_tenant: string, _user: string, locationId: string) => locationId === "FAKE-branch-A",
+    },
+    "@/lib/bms/wastage": {
+      listInventoryWastage: async () => [],
+      recordInventoryWastage: async (input: any) => { calls.push(`waste:${input.locationId}:${"lotId" in input}`); return { id: "FAKE-waste" }; },
+    },
+    "@/lib/bms/storeCapabilities": {}, "@/lib/db": {}, "@/lib/bms/productStockPolicies": {},
+    "@/lib/bms/productRecipes": {}, "@/lib/bms/productBundles": {}, "@/lib/bms/kitchen": {},
+    "@/lib/bms/kitchenSla": {}, "@/lib/bms/kitchenStations": {}, "@/lib/bms/restaurantPos": {},
+    "@/lib/bms/productConfiguration": {}, "@/lib/bms/recipeCostEstimates": {},
+  }).bmsStockCapabilityResolvers;
+  const ctx = { admin: { id: "FAKE-manager", tenant_id: "FAKE-tenant" } };
+  const input = { productSku: "FAKE-SKU", size: "M", qty: 1, reason: "FAKE broken" };
+  await assert.rejects(
+    resolvers.Mutation.bmsRecordInventoryWastage(null, { input: { ...input, locationId: "FAKE-branch-B" } }, ctx),
+    (error: any) => error.extensions?.code === "FORBIDDEN",
+  );
+  assert.deepEqual(calls, [], "the wastage writer must not run for a branch outside the actor's scope");
+  await resolvers.Mutation.bmsRecordInventoryWastage(null, { input: { ...input, locationId: "FAKE-branch-A" } }, ctx);
+  assert.deepEqual(calls, ["waste:FAKE-branch-A:false"]);
+});
