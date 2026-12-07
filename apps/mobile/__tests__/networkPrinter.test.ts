@@ -117,6 +117,49 @@ test('an open TCP service without printer status times out closed', async () => 
   expect(client.getSnapshot().status).toBe('error');
   jest.useRealTimers();
 });
+test('a late status reply after a timeout can never answer a later query (recheck 2026-12-07, K9e)', async () => {
+  jest.useFakeTimers();
+  const { client, socket } = setup();
+  socket.statuses[2] = null;
+  const failed = client.connect(config).catch(error => error);
+  await jest.advanceTimersByTimeAsync(10000);
+  expect(await failed).toEqual(
+    expect.objectContaining({ message: expect.stringContaining('ไม่ตอบกลับ') }),
+  );
+  // The timed-out connection is destroyed, so the stray reply has no query to satisfy.
+  expect(socket.destroyed).toBe(true);
+  const queries = socket.writes.length;
+  socket.emit('data', new Uint8Array([0x12]));
+  await jest.advanceTimersByTimeAsync(10);
+  expect(client.getSnapshot().status).toBe('error');
+  expect(socket.writes.length).toBe(queries);
+  jest.useRealTimers();
+});
+test('a stray status byte between queries is dropped, not kept for the next query', async () => {
+  const { client, socket } = setup();
+  await client.connect(config);
+  // Paper-out byte arrives while nothing is waiting: no listener, so it cannot be consumed later.
+  socket.emit('data', new Uint8Array([0x72]));
+  await client.refresh();
+  expect(client.getSnapshot().status).toBe('ready');
+});
+test('automatic status back bytes do not satisfy a DLE EOT query', async () => {
+  const { client, socket } = setup();
+  const write = socket.write.bind(socket);
+  socket.write = (bytes, encoding, callback) => {
+    if (bytes[0] === 0x10 && bytes[1] === 0x04 && bytes[2] === 4) {
+      // ASB header 0xx1xx00 first, then the real paper-out reply.
+      socket.writes.push(bytes.slice());
+      Promise.resolve().then(() => {
+        callback?.();
+        socket.emit('data', new Uint8Array([0x10, 0x72]));
+      });
+      return true;
+    }
+    return write(bytes, encoding, callback);
+  };
+  await expect(client.connect(config)).rejects.toThrow('กระดาษ');
+});
 test('a remote disconnect disables the button state', async () => {
   const { client, socket } = setup();
   await client.connect(config);
