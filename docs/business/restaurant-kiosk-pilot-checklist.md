@@ -75,6 +75,11 @@ staff/QR append-only link และตัวกรอง Orders (`10.152`) ต�
 token ขยะที่กินโควตารวม, ป้ายเครื่องที่ส่งคำขอใน POS, สถานะตรวจแยกตามคำขอบน Mobile และการตรวจ POS ซ้ำทุกครั้งบน Desktop Kiosk
 ทั้งหมดเป็นหลักฐานระดับ source/ฐานทิ้งได้ ยังไม่ใช่การรับรองภาคสนาม และ Android ยัง build ไม่ได้ในรอบนั้น
 
+รอบตรวจ connection/printer ในวันเดียวกันมี [ledger เพิ่มเติม](../architecture/kiosk-backend-printer-recheck-2026-12-07.md):
+Web ตรวจรูปแบบ JSON/status ก่อนแสดงข้อมูล, จอซ่อนตะกร้าหลังคำขอที่ผลไม่แน่ชัดค้าง 2 นาที,
+Desktop/Android แยก protocol error จาก URL ปิดและ PIN ผิด, Android unit/build/lint ผ่าน.
+ยังต้องใช้ฐาน restore ที่ยืนยันตัวตน, จอเป้าหมาย, KDS และใบเสร็จ/เครื่องพิมพ์จริง; สถานะลูกค้าจริง **No-Go**.
+
 ## ฐานข้อมูลที่ทิ้งได้
 
 เพิ่ม `10.147`, `10.148` และ `10.149` ในการ apply/reapply บนฐาน restore: ตรวจ release identity
