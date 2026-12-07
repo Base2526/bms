@@ -1322,3 +1322,15 @@ Pure release filename (4/4), online-build identity (2/2), identity diagnostic (1
 `release:features:check` passed on 2026-11-25. The two new DB contracts
 (`retail-local-release-flow-db-contract`, `retail-local-release-identity-migration-db-contract`),
 typecheck and build were not run in that pass.
+
+**Kiosk full recheck (2026-12-07, no migration; branch `codex/kiosk-full-recheck-20261207`)** — ran
+[kiosk-full-recheck-prompt-th.md](business/kiosk-full-recheck-prompt-th.md) across retail and
+restaurant guest/staff surfaces, Mobile, Desktop/Android shells, installer releases and the staff
+assistant; 30 findings with fixes and tests are in
+[architecture/kiosk-recheck-2026-12-07.md](architecture/kiosk-recheck-2026-12-07.md). Highlights:
+retail same-key retries replay instead of duplicating, sale-step price confirmations persist, a
+429 keeps the restaurant request key, Mobile review state is per request, Desktop requires a fresh
+POS acknowledgement on every stop and blocks cross-origin child frames, and the installer summary
+no longer hashes the file on every page load. Verified on a throwaway fixture DB and local
+Electron/browser fixtures only; Android changes are source-only (Gradle blocked in that
+environment). Live-customer status stays No-Go.

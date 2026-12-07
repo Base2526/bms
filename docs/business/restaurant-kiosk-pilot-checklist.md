@@ -71,6 +71,10 @@ staff/QR append-only link และตัวกรอง Orders (`10.152`) ต�
 
 บันทึกวันเวลา สาขาทดสอบ (รหัสสังเคราะห์), commit/working-tree hash, ฐาน restore และคำยืนยันว่าไม่ใช่ production, migration ที่ apply, เครื่อง POS/กะ/ผู้ทดสอบ, รุ่น/ขนาด/ความละเอียดจอ, OS/browser, HDMI/USB touch, network path, KDS/station/printer, การตั้งค่าเลขรับอาหาร และรูป/คลิป/SQL assertion พร้อมเวลาแต่ละกรณี อย่าใส่ token, PIN, raw note หรือข้อมูลลูกค้าจริงในหลักฐาน
 
+รอบตรวจทั้งระบบ 7 ธ.ค. 2026 ([ledger](../architecture/kiosk-recheck-2026-12-07.md)) แก้การเก็บรหัสคำขอเมื่อโดน 429,
+token ขยะที่กินโควตารวม, ป้ายเครื่องที่ส่งคำขอใน POS, สถานะตรวจแยกตามคำขอบน Mobile และการตรวจ POS ซ้ำทุกครั้งบน Desktop Kiosk
+ทั้งหมดเป็นหลักฐานระดับ source/ฐานทิ้งได้ ยังไม่ใช่การรับรองภาคสนาม และ Android ยัง build ไม่ได้ในรอบนั้น
+
 ## ฐานข้อมูลที่ทิ้งได้
 
 เพิ่ม `10.147`, `10.148` และ `10.149` ในการ apply/reapply บนฐาน restore: ตรวจ release identity

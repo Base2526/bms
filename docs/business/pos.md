@@ -59,6 +59,11 @@ requires explicit confirmation with the guest. A rejected or expired request is
 never counted as a sale. The confirmation is tied to the exact server quote
 shown to staff; if the quote changes again before accept or sale, POS asks for
 review again rather than applying an earlier acknowledgement to a new price.
+A confirmation made at the sale step is saved (with audit) before the bill is
+built, so correcting a cash tender does not ask again. If the guest leaves after
+acceptance, staff use **Cancel request (no sale)** with a reason; it is refused
+while a live POS bill exists for that request and ends as REJECTED. Each screen
+holds at most 100 pending requests per 30 minutes.
 
 Selling uses `recordPosSale()` with a stable `retail-kiosk:<submission-id>` key,
 normal POS device/shift checks and cash tender. The finalization transaction

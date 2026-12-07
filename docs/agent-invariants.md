@@ -1042,6 +1042,14 @@ deployment profile. The operator contract and remaining release gates live in
   confirmation of that exact fingerprint; a further change requires another
   review. The guest polls PENDING and ACCEPTED until a terminal result. No proposal writes money,
   order, inventory or kitchen rows.
+- Replay compares parsed `{sku,size,qty}` lines, never raw JSONB text (JSONB reorders keys);
+  quoted lines are built in a fixed key order so the stored fingerprint is reproducible.
+  A sale-step price confirmation is persisted with audit (`retail.kiosk.sale_quote_confirmed`)
+  before `recordPosSale()`, so a corrected cash tender sells once. An ACCEPTED proposal with no
+  live POS bill can be cancelled to REJECTED under the sale lock (`retail.kiosk.cancel_accepted`).
+  Each kiosk holds at most 100 PENDING proposals within 30 minutes; expiry uses the database clock
+  and writes `retail.kiosk.expire`. The guest page resets after 120 s idle, never while a send is
+  uncertain, and returns to Thai.
 - `recordPosSale()` is the sole money/stock path. It uses the stable proposal
   idempotency key; finalization verifies the exact bill lines and links `order_id`
   to the proposal with audit in that transaction. Never infer kiosk sales from

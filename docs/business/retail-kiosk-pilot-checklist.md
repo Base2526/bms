@@ -28,6 +28,11 @@ debug build, including the maintenance-only LAN printer setup. The retail guest
 still uses the restricted WebView; the combined app and printer were not tested
 on a physical device.
 
+The 7 Dec 2026 full recheck ([ledger](../architecture/kiosk-recheck-2026-12-07.md)) fixed
+same-key replay, the phantom price-change prompt, sale-step confirmation persistence, an
+ACCEPTED cancel path, a pending cap, DB-clock expiry and idle reset, and added
+`retail-kiosk-db-contract` (5/5 on a throwaway fixture DB). It is still source evidence only.
+
 The gates below remain **Pending** despite these source results.
 
 ## Contract to verify
