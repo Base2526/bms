@@ -148,6 +148,14 @@ AI. AI-native helpers
 outbound (`send_customer_message` → `bmsSendMessage`, LINE/Meta only — TikTok send and email have no
 real API yet, so they are intentionally not implemented rather than stubbed).
 
+Staff sales decision reads use `lib/bms/salesInsights.ts` through `get_sales_insights` and
+`get_sales_diagnostic` only, with `report.view` rechecked at runtime and the actor's server-derived
+branch scope. The brief reuses `getSalesSummary()` for receipt/refund authority, compares an equal
+number of preceding store-local days, sends only aggregate customer counts and bounded rankings,
+and marks zero-base percentages and truncated lists. Diagnostic topics reuse the management,
+profit and POS-return services; missing cost stays `null`, raw return notes never enter model
+context, and neither promotion counts nor current low stock prove causal lift or lost sales.
+
 Generated report exports (`lib/bms/reportEngine.ts`, `lib/bms/documentGenerator.ts`, migration
 `7.53__bms_generated_reports.sql`) are also shared across three entry points: staff AI tool
 `generate_report`, GraphQL `bmsGenerateReport`/`bmsGeneratedReports`, and REST

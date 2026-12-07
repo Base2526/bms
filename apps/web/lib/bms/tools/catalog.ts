@@ -105,6 +105,7 @@ import {
   getLifetimeSalesSummary,
   getLifetimeTopSellingProducts,
 } from "../reports";
+import { getSalesDiagnostic, getSalesInsights } from "../salesInsights";
 import {
   findPosShiftOrderReference,
   getPosShiftExportData,
@@ -1503,6 +1504,66 @@ const getSalesSummaryTool: BmsTool = {
     const reportScope = await staffReportLocation(ec);
     if (!reportScope.ok) return reportScope;
     return { ok: true, data: await getSalesSummary(ec.tenantId, from, to, reportScope.locationId) };
+  },
+};
+
+const getSalesInsightsTool: BmsTool = {
+  name: "get_sales_insights",
+  description:
+    "Verified sales decision brief for a specific date range or server-resolved store-local day/month/year preset: gross/refunds/net, equal-length previous period, store-local hourly pattern, aggregate new/returning customers, current catalog categories, basket-pair counts, top products and current low-stock overlap. " +
+    "Use for 'why did sales change', 'best hours', 'repeat customers', and 'what should I check today'. Give facts, observations, then proposed checks; cite /admin/reports. " +
+    "Always state period, store time zone, branch scope and metric definitions. A null percentage means a zero previous base followed by a nonzero value, not zero growth. " +
+    "Pairings include sample counts; small samples are marked limited. State when branchesTruncated, categoriesTruncated, pairsTruncated or topProductLowStockTruncated is true. The category-line and top-product bases do not reconcile to gross receipt totals. Do not claim causes, historical stockout duration, lost sales, profit, or customer identities from this brief.",
+  surfaces: ["staff"],
+  permission: "report.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      from: { type: "string", description: "YYYY-MM-DD, inclusive store-local date; default last 30 days" },
+      to: { type: "string", description: "YYYY-MM-DD, inclusive store-local date" },
+      period: { type: "string", enum: ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"], description: "Server-derived store-local period; omit from/to." },
+    },
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const from = optString(args, "from") ?? null;
+    const to = optString(args, "to") ?? null;
+    const period = enumVal(args, "period", ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"] as const, false);
+    if (period && (from || to)) return { ok: false, error: "ห้ามส่งช่วงวันพร้อม period" };
+    const scope = await staffReportLocation(ec);
+    if (!scope.ok) return scope;
+    return { ok: true, data: await getSalesInsights(ec.tenantId, from, to, scope.locationId, period) };
+  },
+};
+
+const getSalesDiagnosticTool: BmsTool = {
+  name: "get_sales_diagnostic",
+  description:
+    "Read an existing verified report for one topic: DISCOUNTS (observed discount and promotion counts, not causal lift), PROFIT (gross profit only when cost evidence is complete), or RETURNS (POS return counts, payment state and bounded recorded reason codes plus cancelled/returned order status counts). " +
+    "Always state store-local date range and branch scope; a POS return request amount is not a completed cash refund. Never invent missing costs, causes, or a promotion's incremental effect.",
+  surfaces: ["staff"],
+  permission: "report.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      topic: { type: "string", enum: ["DISCOUNTS", "PROFIT", "RETURNS"] },
+      from: { type: "string", description: "YYYY-MM-DD, inclusive store-local date" },
+      to: { type: "string", description: "YYYY-MM-DD, inclusive store-local date" },
+      period: { type: "string", enum: ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"], description: "Server-derived store-local period; omit from/to." },
+    },
+    required: ["topic"],
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const topic = enumVal(args, "topic", ["DISCOUNTS", "PROFIT", "RETURNS"] as const);
+    if (!topic) return { ok: false, error: "ต้องระบุ topic" };
+    const from = optString(args, "from") ?? null;
+    const to = optString(args, "to") ?? null;
+    const period = enumVal(args, "period", ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"] as const, false);
+    if (period && (from || to)) return { ok: false, error: "ห้ามส่งช่วงวันพร้อม period" };
+    const scope = await staffReportLocation(ec);
+    if (!scope.ok) return scope;
+    return { ok: true, data: await getSalesDiagnostic(ec.tenantId, topic, from, to, scope.locationId, period) };
   },
 };
 
@@ -3997,6 +4058,8 @@ export const ALL_TOOLS: BmsTool[] = [
   listLowStockTool,
   getInventorySummaryTool,
   getSalesSummaryTool,
+  getSalesInsightsTool,
+  getSalesDiagnosticTool,
   getTopProductsTool,
   listBoardGameReportBranchesTool,
   getBoardGameTopGamesTool,

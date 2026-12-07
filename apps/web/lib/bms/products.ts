@@ -1993,6 +1993,30 @@ export async function listLowStock(tenantId: string, locationId?: string | null)
   return res.rows;
 }
 
+/** At most three current low-stock variants for each SKU in a bounded report ranking. */
+export async function listLowStockForSkus(tenantId: string, skus: readonly string[], locationId?: string | null): Promise<
+  Array<{ sku: string; location_name: string; size: string; available: number; reorder_point: number }>
+> {
+  if (skus.length === 0) return [];
+  if (skus.length > 10) throw new Error("Too many ranked SKUs");
+  const res = await query<any>(
+    `SELECT sku, location_name, size, available, reorder_point FROM (
+       SELECT i.product_sku AS sku, loc.name AS location_name, i.size,
+              (i.current_stock - i.reserved_stock) AS available, i.reorder_point,
+              ROW_NUMBER() OVER (PARTITION BY i.product_sku
+                ORDER BY (i.current_stock - i.reserved_stock), loc.name, i.size) AS rank
+         FROM bms_inventory i
+         JOIN bms_products p ON p.tenant_id=i.tenant_id AND p.sku=i.product_sku
+         JOIN bms_locations loc ON loc.tenant_id=i.tenant_id AND loc.id=i.location_id
+        WHERE i.tenant_id=$1 AND i.product_sku=ANY($2::text[])
+          AND ($3::uuid IS NULL OR i.location_id=$3::uuid)
+          AND (i.current_stock - i.reserved_stock) <= i.reorder_point AND p.active
+     ) ranked WHERE rank <= 3`,
+    [tenantId, skus, locationId || null]
+  );
+  return res.rows;
+}
+
 /**
  * ปรับสต็อก (เติม/ลด current_stock) แบบ atomic ในร้านนั้น — upsert ไซซ์ใหม่ได้
  * ป้องกัน: current ห้ามติดลบ และห้ามต่ำกว่า reserved
