@@ -22,7 +22,8 @@ function failed(error: unknown) {
   }, { status: 503, headers: { "retry-after": "1" } });
   return NextResponse.json({ code: error.code,
     error: publicErrorMessage(error, "จอไม่พร้อมใช้งาน กรุณาติดต่อพนักงาน") },
-    { status: error.code === "UNAVAILABLE" ? 410 : error.code === "INVALID" ? 400 : 409 });
+    { status: error.code === "UNAVAILABLE" ? 410 : error.code === "INVALID" ? 400 : 409,
+      headers: { "cache-control": "no-store" } });
 }
 
 async function handleGET(req: NextRequest, { params }: RouteContext) {
@@ -55,9 +56,11 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
   try {
     if (action === "status") return NextResponse.json(await retailKioskStatus(token,
       typeof body.submissionId === "string" ? body.submissionId : "",
-      typeof body.idempotencyKey === "string" ? body.idempotencyKey : ""));
+      typeof body.idempotencyKey === "string" ? body.idempotencyKey : ""),
+      { headers: { "cache-control": "no-store" } });
     const result = await submitRetailKiosk({ token, idempotencyKey: body.idempotencyKey, items: body.items });
-    return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
+    return NextResponse.json(result, { status: result.replayed ? 200 : 201,
+      headers: { "cache-control": "no-store" } });
   } catch (error) { return failed(error); }
 }
 export const GET = withRouteErrorLog("GET /api/bms/retail-kiosk/[token]", handleGET);

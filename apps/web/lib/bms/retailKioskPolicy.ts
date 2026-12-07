@@ -23,6 +23,34 @@ export function parseRetailKioskLines(value: unknown): RetailKioskLine[] | null 
   return result;
 }
 
+/**
+ * A same-key retry must replay, not conflict. JSONB returns object keys in its own order
+ * (`qty, sku, size`), so compare the normalized line identity in submitted line order.
+ */
+export function retailKioskReplayMatches(stored: unknown, items: RetailKioskLine[]): boolean {
+  const normalized = parseRetailKioskLines(stored);
+  return normalized !== null && normalized.length === items.length &&
+    normalized.every((line, index) => line.sku === items[index].sku &&
+      line.size === items[index].size && line.qty === items[index].qty);
+}
+
+/**
+ * At the sale step a changed quote needs the cashier to confirm that exact fingerprint. The
+ * confirmation is recorded on the proposal before POS creates its PENDING bill, so a corrected
+ * cash tender on the same key is compared against the price the bill was actually built from.
+ */
+export function retailKioskSaleQuoteStep(args: {
+  quoteChanged: boolean; currentFingerprint: string; confirmedFingerprint?: string;
+}): "SELL" | "CONFIRM_REQUIRED" | "RECORD_CONFIRMATION" {
+  if (!args.quoteChanged) return "SELL";
+  return args.confirmedFingerprint === args.currentFingerprint ? "RECORD_CONFIRMATION" : "CONFIRM_REQUIRED";
+}
+
+/** Device POST actions are allowlisted before they name a rate-limit bucket. */
+export function retailKioskDeviceAction(value: unknown): "bind" | "verifyPin" | null {
+  return value === "bind" || value === "verifyPin" ? value : null;
+}
+
 export function validRetailKioskKey(value: unknown): value is string {
   return typeof value === "string" && keyPattern.test(value);
 }

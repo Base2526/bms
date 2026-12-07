@@ -4,6 +4,7 @@ import { readRestaurantKioskJson } from "@/lib/bms/restaurantKioskRequestBody";
 import {
   retailKioskDeviceStatus, validateRetailKioskBinding, verifyRetailKioskPin,
 } from "@/lib/bms/retailKioskDevices";
+import { retailKioskDeviceAction } from "@/lib/bms/retailKioskPolicy";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -38,8 +39,10 @@ async function handlePOST(req: NextRequest) {
   try { body = await readRestaurantKioskJson(req); }
   catch (error) { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" },
     { status: error instanceof Error && error.message === "BODY_TOO_LARGE" ? 413 : 400 }); }
-  const action = body.action;
-  const blocked = await admission(credential, String(action), action === "verifyPin" ? 8 : 20);
+  // Allowlist first: an arbitrary action string must never name a new rate-limit key.
+  const action = retailKioskDeviceAction(body.action);
+  if (!action) return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });
+  const blocked = await admission(credential, action, action === "verifyPin" ? 8 : 20);
   if (blocked) return blocked;
   try {
     if (action === "bind") {
