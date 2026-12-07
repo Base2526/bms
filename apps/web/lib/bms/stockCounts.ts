@@ -78,12 +78,18 @@ export type StockCount = {
 const toISO = (v: unknown): string =>
   v instanceof Date ? v.toISOString() : String(v ?? "");
 
+function locationAllowed(allowed: string[] | null | undefined, locationId: string): boolean {
+  return !allowed || allowed.includes(locationId);
+}
+
 export async function listStockCounts(
   tenantId: string,
   status?: StockCountStatus | null,
   limit = 50,
   id?: string | null,
   locationId?: string | null,
+  /** `null`/omitted = every branch (unrestricted actor or a device already pinned to its branch). */
+  allowedLocationIds?: string[] | null,
 ): Promise<StockCount[]> {
   const res = await query<any>(
     `SELECT c.*, l.name AS location_name, COALESCE(u.name, u.email) AS created_by_name
@@ -94,6 +100,7 @@ export async function listStockCounts(
         AND ($2::text IS NULL OR c.status = $2)
         AND ($4::uuid IS NULL OR c.id = $4)
         AND ($5::uuid IS NULL OR c.location_id = $5)
+        AND ($6::uuid[] IS NULL OR c.location_id = ANY($6::uuid[]))
       ORDER BY c.created_at DESC
       LIMIT $3`,
     [
@@ -102,6 +109,7 @@ export async function listStockCounts(
       Math.min(Math.max(limit, 1), 200),
       id ?? null,
       locationId ?? null,
+      allowedLocationIds ?? null,
     ],
   );
   if (!res.rows.length) return [];
@@ -151,8 +159,9 @@ export async function listStockCounts(
 export async function getStockCount(
   tenantId: string,
   id: string,
+  allowedLocationIds?: string[] | null,
 ): Promise<StockCount | null> {
-  const counts = await listStockCounts(tenantId, null, 1, id);
+  const counts = await listStockCounts(tenantId, null, 1, id, null, allowedLocationIds);
   return counts[0] ?? null;
 }
 
@@ -166,7 +175,11 @@ export async function createStockCount(input: {
   note?: string | null;
   createdBy: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<CreateCountResult> {
+  if (input.allowedLocationIds && !input.allowedLocationIds.includes(input.locationId)) {
+    return { status: "INVALID", reason: "ไม่มีสิทธิ์นับสต็อกของสาขานี้" };
+  }
   const idempotency = inventoryIdempotency(
     "count.create",
     input.idempotencyKey,
@@ -262,6 +275,7 @@ export async function recordCountItem(input: {
   note?: string | null;
   actorUserId: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<CountItemResult> {
   const size = input.size.trim().toUpperCase();
   const counted = input.countedQty;
@@ -297,7 +311,8 @@ export async function recordCountItem(input: {
       `SELECT status, location_id FROM bms_stock_counts WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [input.tenantId, input.countId],
     );
-    if (!head.rowCount) {
+    // A count in a branch the actor cannot see does not exist for them.
+    if (!head.rowCount || !locationAllowed(input.allowedLocationIds, head.rows[0].location_id)) {
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
     }
@@ -411,6 +426,7 @@ export async function applyStockCount(input: {
   countId: string;
   actorUserId: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<ApplyCountResult> {
   const idempotency = inventoryIdempotency(
     "count.apply",
@@ -443,7 +459,7 @@ export async function applyStockCount(input: {
         WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [input.tenantId, input.countId],
     );
-    if (!head.rowCount) {
+    if (!head.rowCount || !locationAllowed(input.allowedLocationIds, head.rows[0].location_id)) {
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
     }
@@ -613,6 +629,7 @@ export async function cancelStockCount(input: {
   countId: string;
   actorUserId: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<
   | { status: "OK" }
   | { status: "NOT_FOUND" }
@@ -644,14 +661,17 @@ export async function cancelStockCount(input: {
       `UPDATE bms_stock_counts
           SET status = 'CANCELLED', cancelled_by = $3, cancelled_at = now(), updated_at = now()
         WHERE tenant_id = $1 AND id = $2 AND status = 'DRAFT'
+          AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))
         RETURNING count_no`,
-      [input.tenantId, input.countId, input.actorUserId],
+      [input.tenantId, input.countId, input.actorUserId, input.allowedLocationIds ?? null],
     );
 
     if (!res.rowCount) {
       const cur = await client.query<{ status: StockCountStatus }>(
-        `SELECT status FROM bms_stock_counts WHERE tenant_id = $1 AND id = $2`,
-        [input.tenantId, input.countId],
+        `SELECT status FROM bms_stock_counts
+          WHERE tenant_id = $1 AND id = $2
+            AND ($3::uuid[] IS NULL OR location_id = ANY($3::uuid[]))`,
+        [input.tenantId, input.countId, input.allowedLocationIds ?? null],
       );
       await client.query("ROLLBACK");
       if (!cur.rowCount) return { status: "NOT_FOUND" };

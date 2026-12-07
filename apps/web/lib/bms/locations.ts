@@ -156,6 +156,15 @@ export async function listLocationsForUser(tenantId: string, userId: string): Pr
   return res.rows.map(mapRow);
 }
 
+/**
+ * Branch ids an actor may act on, or `null` when the actor has no branch restriction. Services take
+ * this list and filter inside their own SQL so REST and GraphQL cannot drift apart.
+ */
+export async function allowedLocationIdsForUser(tenantId: string, userId: string): Promise<string[] | null> {
+  if (!userId || !(await userHasLocationScope(tenantId, userId))) return userId ? null : [];
+  return (await listLocationsForUser(tenantId, userId)).map((location) => location.id);
+}
+
 export async function userCanAccessLocation(
   tenantId: string,
   userId: string,
