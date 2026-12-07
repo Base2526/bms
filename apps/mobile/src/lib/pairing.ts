@@ -26,7 +26,16 @@ const TOKEN_SHAPE = /^pos_[A-Za-z0-9_-]{16,}$/;
  * (`https://a.com/pos?t=x` → `https://a.com`) — เก็บ path ไว้ไม่มีประโยชน์และทำให้ประกอบ
  * URL ของ API ผิดทีหลัง
  */
-export function normalizeServerUrl(raw: string): string | null {
+/** Release builds never send the bearer token over cleartext, not even to loopback. */
+function devBuild(): boolean {
+  return typeof __DEV__ !== 'undefined' && __DEV__ === true;
+}
+
+export function normalizeServerUrl(
+  raw: string,
+  options: { allowLoopbackHttp?: boolean } = {},
+): string | null {
+  const allowLoopbackHttp = options.allowLoopbackHttp ?? devBuild();
   const s = raw.trim();
   if (!s) return null;
   // ยอมให้พิมพ์แค่โดเมนได้ (คนหน้าร้านไม่พิมพ์ https:// เอง) — เติม https ให้ ไม่ใช่ http
@@ -49,8 +58,8 @@ export function normalizeServerUrl(raw: string): string | null {
   if (!local && !ipv4 && !dns) {
     return null;
   }
-  // bearer token ห้ามวิ่งผ่าน cleartext; ยอม http เฉพาะ loopback สำหรับ dev/simulator
-  if (scheme !== 'https' && !local) return null;
+  // bearer token ห้ามวิ่งผ่าน cleartext; ยอม http เฉพาะ loopback ใน dev build (simulator)
+  if (scheme !== 'https' && !(local && allowLoopbackHttp)) return null;
   return `${scheme}://${authority}`;
 }
 
