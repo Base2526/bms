@@ -271,16 +271,21 @@ export async function takeDeposit(input: {
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.createdBy });
 
-    const replay = await client.query<any>(
-      `SELECT d.*
-         FROM bms_payments p
-         JOIN bms_pos_deposits d ON d.tenant_id = p.tenant_id AND d.order_id = p.order_id
-        WHERE p.tenant_id = $1 AND p.idempotency_key = $2`,
-      [input.tenantId, idempotencyKey]
-    );
-    if (replay.rows[0]) {
+    const expectedPayment = { orderId: input.orderId, amount, method: input.method };
+    const earlyKeyState = await depositKeyState(client, input.tenantId, idempotencyKey, expectedPayment);
+    if (earlyKeyState === "CONFLICT") {
       await client.query("ROLLBACK");
-      return { status: "TAKEN", deposit: mapDeposit(replay.rows[0]), replayed: true };
+      return { status: "INVALID", reason: DEPOSIT_KEY_CONFLICT_REASON };
+    }
+    if (earlyKeyState === "REPLAY") {
+      const replay = await client.query<any>(
+        `SELECT * FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2`,
+        [input.tenantId, input.orderId]
+      );
+      if (replay.rows[0]) {
+        await client.query("ROLLBACK");
+        return { status: "TAKEN", deposit: mapDeposit(replay.rows[0]), replayed: true };
+      }
     }
 
     const ord = await client.query<any>(
@@ -336,7 +341,12 @@ export async function takeDeposit(input: {
     if (existing.rowCount) {
       await client.query("ROLLBACK");
       if (existing.rows[0].replay) {
-        return { status: "TAKEN", deposit: mapDeposit(existing.rows[0]), replayed: true };
+        // A concurrent first attempt committed while we waited on the order lock: re-check that it
+        // was this exact payment before reporting it as ours.
+        const lateKeyState = await depositKeyState(client, input.tenantId, idempotencyKey, expectedPayment);
+        return lateKeyState === "REPLAY"
+          ? { status: "TAKEN", deposit: mapDeposit(existing.rows[0]), replayed: true }
+          : { status: "INVALID", reason: DEPOSIT_KEY_CONFLICT_REASON };
       }
       return { status: "INVALID", reason: "บิลนี้มีมัดจำอยู่แล้ว" };
     }
@@ -376,6 +386,33 @@ export async function takeDeposit(input: {
   }
 }
 
+const DEPOSIT_KEY_CONFLICT_REASON =
+  "idempotencyKey นี้ใช้กับรายการเงินอื่นแล้ว — รายการก่อนหน้าอาจบันทึกไปแล้ว ตรวจยอดมัดจำก่อนทำใหม่";
+
+/**
+ * A deposit payment key replays only the exact payment it was first used for. The same key with a
+ * different bill, amount or method is a conflict: reporting the earlier payment as this request's
+ * success would tell the cashier money was recorded that never was.
+ */
+async function depositKeyState(
+  client: import("pg").PoolClient,
+  tenantId: string,
+  key: string,
+  expected: { orderId: string; amount: number; method: string },
+): Promise<"NONE" | "REPLAY" | "CONFLICT"> {
+  const res = await client.query<{ order_id: string; amount: string; method: string }>(
+    `SELECT order_id, amount, method FROM bms_payments WHERE tenant_id = $1 AND idempotency_key = $2 LIMIT 1`,
+    [tenantId, key]
+  );
+  const row = res.rows[0];
+  if (!row) return "NONE";
+  return row.order_id === expected.orderId
+    && round2(Number(row.amount)) === expected.amount
+    && row.method === expected.method
+    ? "REPLAY"
+    : "CONFLICT";
+}
+
 /** เพิ่มเงินมัดจำงวดถัดไป (ลูกค้ามาจ่ายเพิ่มแต่ยังไม่ครบ) */
 export async function addToDeposit(input: {
   tenantId: string; orderId: string; amount: number; method: string; actorUserId: string;
@@ -402,13 +439,14 @@ export async function addToDeposit(input: {
       await client.query("ROLLBACK");
       return { status: "INVALID", reason: "ไม่พบมัดจำที่ยังเปิดอยู่ของบิลนี้" };
     }
-    const replay = await client.query(
-      `SELECT 1 FROM bms_payments WHERE tenant_id = $1 AND idempotency_key = $2`,
-      [input.tenantId, idempotencyKey]
-    );
-    if (replay.rowCount) {
+    const keyState = await depositKeyState(client, input.tenantId, idempotencyKey, {
+      orderId: input.orderId, amount, method: input.method,
+    });
+    if (keyState !== "NONE") {
       await client.query("ROLLBACK");
-      return { status: "TAKEN", deposit: mapDeposit(dep), replayed: true };
+      return keyState === "REPLAY"
+        ? { status: "TAKEN", deposit: mapDeposit(dep), replayed: true }
+        : { status: "INVALID", reason: DEPOSIT_KEY_CONFLICT_REASON };
     }
     const remaining = round2(Number(dep.total_amount) - Number(dep.deposit_paid));
     if (amount >= remaining) {

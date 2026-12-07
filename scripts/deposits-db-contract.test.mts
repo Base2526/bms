@@ -251,6 +251,36 @@ test("paying more in instalments moves the balance, and overpaying is refused", 
   if (replay.status === "TAKEN") assert.equal(replay.deposit.balanceDue, 2500,
     "retry key เดิมต้องไม่รับเงินงวดเดิมซ้ำ");
 
+  // A client that edits the amount (or method) after an unknown result and resends under the old
+  // key must get a conflict, never the earlier instalment reported as this new one's success.
+  for (const changed of [{ amount: 1200, method: "CASH" }, { amount: 1500, method: "QR" }]) {
+    const conflict = await addToDeposit({
+      tenantId, orderId: dep.orderId, ...changed, actorUserId: cashierId,
+      idempotencyKey: key("add-main"),
+    });
+    assert.equal(conflict.status, "INVALID", `same key, different ${JSON.stringify(changed)} must conflict`);
+    if (conflict.status === "INVALID") assert.match(conflict.reason, /idempotencyKey/);
+  }
+  const takeConflict = await takeDeposit({
+    tenantId, orderId: dep.orderId, amount: 900, method: "CASH",
+    deviceId, shiftId, createdBy: cashierId, idempotencyKey: key("take-main"),
+  });
+  assert.equal(takeConflict.status, "INVALID", "a first-deposit key replayed with another amount must conflict");
+  const otherOrder = await newOrder(1);
+  const otherTaken = await takeDeposit({
+    tenantId, orderId: otherOrder.orderId, amount: 100, method: "CASH",
+    deviceId, shiftId, createdBy: cashierId, idempotencyKey: key("take-cross-order"),
+  });
+  assert.equal(otherTaken.status, "TAKEN", JSON.stringify(otherTaken));
+  const crossOrder = await addToDeposit({
+    tenantId, orderId: otherOrder.orderId, amount: 100, method: "CASH", actorUserId: cashierId,
+    idempotencyKey: key("add-main"),
+  });
+  assert.equal(crossOrder.status, "INVALID", "a key already used on another bill must not report this bill as paid");
+  assert.equal((await getDepositByOrder(tenantId, otherOrder.orderId))?.depositPaid, 100);
+  const afterConflicts = await getDepositByOrder(tenantId, dep.orderId);
+  assert.equal(afterConflicts?.balanceDue, 2500, "conflicting retries must not move the balance");
+
   const over = await addToDeposit({
     tenantId, orderId: dep.orderId, amount: 9999, method: "CASH", actorUserId: cashierId,
     idempotencyKey: key("add-over"),
