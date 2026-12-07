@@ -17,7 +17,10 @@ for an unattended customer screen.
 The 30 Nov 2026 Windows source recheck ran lint, 11/11 Node unit tests,
 10 renderer-smoke screenshots at desktop/mobile sizes in Thai/English, and
 six native-main integration fixtures covering both URL workflows. Physical
-touch, restored-DB/POS/receipt and macOS/Linux acceptance remain untested.
+touch, real POS/receipt and macOS/Linux acceptance remain untested. A later
+[2026-12-07 local fixture recheck](../../docs/architecture/kiosk-backend-printer-recheck-2026-12-07.md)
+ran disposable restored-DB Kiosk suites, browser fixtures and Electron checks;
+it did not verify the target deployment or physical acceptance.
 
 The optional idle promotion is configured per branch in the Web manager floor
 screen. Only published private still images are shown after 60 seconds on a

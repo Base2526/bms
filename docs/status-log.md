@@ -2,7 +2,8 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-11-25 (through PR #451 and branch migration `10.139`); the
+Earlier entries were brought up to date on 2026-11-25 (through PR #451 and branch migration `10.139`);
+the 2026-12-07 Kiosk follow-up is at the end of this log. The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1334,3 +1335,13 @@ POS acknowledgement on every stop and blocks cross-origin child frames, and the 
 no longer hashes the file on every page load. Verified on a throwaway fixture DB and local
 Electron/browser fixtures only; Android changes are source-only (Gradle blocked in that
 environment). Live-customer status stays No-Go.
+
+**Kiosk connection and printer follow-up (2026-12-07; separate source/fixture evidence)** —
+[connection/printer ledger](architecture/kiosk-backend-printer-recheck-2026-12-07.md) records
+bounded JSON/status validation for both guest pages, uncertain-send privacy hold after 120 seconds
+with the exact retry preserved, and tighter Desktop/Android classification of URL, device and PIN
+failures. Its recorded checks include browser fixtures, a disposable restored DB, Electron suites
+and Android 38/38 JVM tests with lint/debug and test APK builds. This supersedes the older run's
+Android build blocker for source validation only. Connected Android instrumentation, chosen
+screen/MDM, signed installer, real KDS and sale-receipt printer acceptance remain open; both
+customer pilots are still **No-Go**. Neither ledger proves production deployment.

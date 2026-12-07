@@ -151,7 +151,7 @@ WebView guest ไม่ควรมี `addJavascriptInterface`; Android ระ�
 
 ## ขั้นตอนติดตั้งหนึ่งเครื่องในสาขา pilot
 
-1. ใช้ staging/ฐาน restore ที่ทิ้งได้ ตรวจ migration `10.144`–`10.152`, RLS,
+1. ใช้ staging/ฐาน restore ที่ทิ้งได้ ตรวจ migration `10.144`–`10.156` ตามลำดับ, RLS,
    Redis, HTTPS และเส้นทาง POS ก่อนแตะเครื่องลูกค้า.
 2. IT ลงทะเบียน Android เครื่องเป้าหมายใน MDM/DPC และใช้ policy สำหรับ
    dedicated device. ติดตั้ง release ที่ลงนามและตรวจ version/hash จากช่องทาง

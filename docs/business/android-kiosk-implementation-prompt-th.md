@@ -49,7 +49,7 @@ deploy production หรือเปลี่ยนสถานะจาก No-G
 > **ตรวจ contract ก่อนแก้:** อ่าน `apps/kiosk-desktop/src/device-api.mjs`,
 > `url-policy.mjs`, `main.mjs`; `apps/web/app/api/bms/restaurant-kiosk-device/route.ts`,
 > `apps/web/lib/bms/restaurantKioskDevices.ts`, public kiosk route/service,
-> migrations `10.144`–`10.152` และ tests ของ Kiosk. Endpoint device ปัจจุบันคือ
+> migrations `10.144`–`10.156` และ tests ของ Kiosk. Endpoint device ปัจจุบันคือ
 > `GET /api/bms/restaurant-kiosk-device` สำหรับ status และ `POST` action
 > `bind`/`verifyPin`, credential อยู่ใน header `x-kiosk-device-token`.
 > `bind` รับ `publicToken` กับ `pinVersion`; public menu อ่านจาก

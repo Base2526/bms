@@ -36,8 +36,9 @@ ACCEPTED cancel path, a pending cap, DB-clock expiry and idle reset, and added
 The [connection and printer recheck](../architecture/kiosk-backend-printer-recheck-2026-12-07.md)
 validates guest JSON/status before display and masks an uncertain request after two idle minutes
 while retaining its frozen retry. Desktop/Android distinguish protocol failures from proven URL
-rotation or PIN denial. Browser fixtures and JVM/Electron checks are source evidence; restored DB,
-target screen, POS receipt and any physical printer remain **Pending / No-Go**.
+rotation or PIN denial. Browser fixtures, local disposable restored-DB suites and JVM/Electron
+checks are source/fixture evidence; target DB sign-off, target screen, POS receipt and any
+physical printer remain **Pending / No-Go**.
 
 The gates below remain **Pending** despite these source results.
 
