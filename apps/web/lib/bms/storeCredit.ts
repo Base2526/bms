@@ -10,7 +10,9 @@
 // ใครอนุมัติ · บังคับทั้งใน CHECK ของตารางและในโค้ดนี้
 // =============================================================
 
+import { createHmac } from "crypto";
 import type { PoolClient } from "pg";
+import { jwtSecret } from "@/lib/auth/token";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 
@@ -43,8 +45,22 @@ export function generateCreditCode(): string {
   return `${chars.slice(0, 4).join("")}-${chars.slice(4, 8).join("")}-${chars.slice(8, 12).join("")}`;
 }
 
+/**
+ * A retry-safe card code: the same tenant + idempotency key always derive the same code, keyed by
+ * the server secret so nobody who sees one key (or one code) can predict another card. Without
+ * it a retry after a lost response generated a fresh random code and issued the credit twice.
+ */
+export function idempotentCreditCode(tenantId: string, idempotencyKey: string): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const digest = createHmac("sha256", jwtSecret())
+    .update(`store-credit-issue|${tenantId}|${idempotencyKey}`)
+    .digest();
+  const chars = Array.from(digest.subarray(0, 12), (b) => alphabet[b % alphabet.length]);
+  return `${chars.slice(0, 4).join("")}-${chars.slice(4, 8).join("")}-${chars.slice(8, 12).join("")}`;
+}
+
 export type IssueCreditResult =
-  | { status: "ISSUED"; credit: StoreCredit }
+  | { status: "ISSUED"; credit: StoreCredit; replayed?: boolean }
   | { status: "INVALID"; reason: string };
 
 /** ออกบัตรใหม่ / ออกเครดิตให้ลูกค้า — ยอดตั้งต้นลง ledger เป็น ISSUE */
@@ -56,22 +72,48 @@ export async function issueStoreCredit(input: {
   expiresAt?: string | null;
   note?: string | null;
   issuedBy: string;
+  /** Optional retry key. With no explicit code, the card code is derived from it. */
+  idempotencyKey?: string | null;
 }): Promise<IssueCreditResult> {
   const amount = round2(Number(input.amount));
   if (!Number.isFinite(amount) || amount <= 0) return { status: "INVALID", reason: "จำนวนเงินต้องมากกว่า 0" };
+  const idempotencyKey = (input.idempotencyKey ?? "").trim();
+  if (idempotencyKey.length > 240) return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
+  const explicitCode = (input.code ?? "").trim();
+  const customerId = input.customerId ?? null;
 
-  const code = (input.code ?? "").trim() || generateCreditCode();
+  const code = explicitCode
+    || (idempotencyKey ? idempotentCreditCode(input.tenantId, idempotencyKey) : generateCreditCode());
 
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.issuedBy });
-    const dup = await client.query(
-      `SELECT 1 FROM bms_store_credits WHERE tenant_id = $1 AND code = $2`,
+    if (idempotencyKey) {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+        [JSON.stringify(["store-credit-issue", input.tenantId, code])]);
+    }
+    const dup = await client.query<{ customer_id: string | null; issued: string | null }>(
+      `SELECT c.customer_id,
+              (SELECT l.amount FROM bms_store_credit_ledger l
+                WHERE l.tenant_id = c.tenant_id AND l.credit_id = c.id AND l.kind = 'ISSUE'
+                ORDER BY l.created_at LIMIT 1) AS issued
+         FROM bms_store_credits c WHERE c.tenant_id = $1 AND c.code = $2`,
       [input.tenantId, code]
     );
     if (dup.rowCount) {
       await client.query("ROLLBACK");
-      return { status: "INVALID", reason: "โค้ดนี้มีอยู่แล้วในร้าน" };
+      const prior = dup.rows[0];
+      // Replay only the exact issue this key made; anything else is a conflict, never a second card.
+      if (idempotencyKey && prior.customer_id === customerId && round2(Number(prior.issued)) === amount) {
+        const credit = await findStoreCredit(input.tenantId, code);
+        if (credit) return { status: "ISSUED", credit, replayed: true };
+      }
+      return {
+        status: "INVALID",
+        reason: idempotencyKey
+          ? "idempotencyKey นี้ใช้ออกบัตรอื่นแล้ว — ตรวจบัตรที่ออกไปก่อนทำใหม่"
+          : "โค้ดนี้มีอยู่แล้วในร้าน",
+      };
     }
 
     const ins = await client.query<{ id: string }>(
@@ -79,7 +121,7 @@ export async function issueStoreCredit(input: {
          (tenant_id, code, customer_id, balance, expires_at, issued_by, note)
        VALUES ($1,$2,$3,$4,$5::timestamptz,$6,$7)
        RETURNING id`,
-      [input.tenantId, code, input.customerId ?? null, amount,
+      [input.tenantId, code, customerId, amount,
         input.expiresAt ?? null, input.issuedBy, input.note ?? null]
     );
     await client.query(

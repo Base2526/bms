@@ -2763,6 +2763,11 @@ input BmsIssueStoreCreditInput {
   code: String
   customerId: ID
   expiresAt: String
+
+  """
+  Retry key: with no code, the same key returns the same card instead of issuing a second one.
+  """
+  idempotencyKey: String
   note: String
 }
 

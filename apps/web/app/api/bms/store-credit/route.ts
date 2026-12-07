@@ -42,6 +42,7 @@ async function handlePOST(req: NextRequest) {
     expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : null,
     note: typeof body.note === "string" ? body.note : null,
     issuedBy: String(auth.adminId),
+    idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : null,
   });
   return NextResponse.json(result, { status: result.status === "ISSUED" ? 200 : 400 });
 }
