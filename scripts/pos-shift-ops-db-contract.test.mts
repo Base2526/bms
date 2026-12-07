@@ -730,7 +730,19 @@ test("blind close hides expected cash while the shift is open, everywhere it cou
   assert.equal(over.status, "WOULD_OVERDRAW");
   assert.equal(over.status === "WOULD_OVERDRAW" ? over.available : 0, null);
 
-  await updateVatSettings(tenantId, { ...before, blindClose: false });
+  // K2a (recheck 2026-12-07): a staff change writes its before/after audit in the same transaction.
+  await updateVatSettings(tenantId, { ...before, blindClose: false }, { actor: "recheck@example.test", actorUserId: null });
+  const settingAudit = await query<{ before_blind: boolean; after_blind: boolean }>(
+    `SELECT (meta->'before'->>'blindClose')::boolean AS before_blind,
+            (meta->'after'->>'blindClose')::boolean AS after_blind
+       FROM bms_audit_log
+      WHERE tenant_id = $1 AND action = 'tax.setting.update' AND actor = 'recheck@example.test'
+      ORDER BY created_at DESC LIMIT 1`,
+    [tenantId]
+  );
+  assert.equal(settingAudit.rowCount, 1, "การแก้ค่าภาษีต้องมี audit ในทรานแซกชันเดียวกัน");
+  assert.equal(settingAudit.rows[0].before_blind, true);
+  assert.equal(settingAudit.rows[0].after_blind, false);
   const open = await getPosShiftReport(tenantId, shiftId);
   assert.notEqual(open!.expectedCash, null, "ปิดโหมดแล้วต้องกลับมาเห็น");
 });

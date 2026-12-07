@@ -16,6 +16,7 @@
 import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
 import {
   composeDiscounts,
   consumedToCoverDeficit,
@@ -1175,7 +1176,10 @@ export async function adjustPoints(args: {
  * ตัดแต้มหมดอายุ — idempotent รันซ้ำได้ (ก้อนที่ consume ครบแล้วไม่ถูกนับอีก)
  * ยังไม่มี cron จริงในระบบนี้ ต้องยิงมือหรือผูก scheduler เพิ่ม
  */
-export async function expireLoyaltyPoints(tenantId: string): Promise<{ customers: number; points: number }> {
+export async function expireLoyaltyPoints(
+  tenantId: string,
+  actor?: AuditActorInput
+): Promise<{ customers: number; points: number }> {
   const settings = await getLoyaltySettings(tenantId);
   if (settings.pointsExpireMonths === 0) return { customers: 0, points: 0 };
 
@@ -1206,6 +1210,17 @@ export async function expireLoyaltyPoints(tenantId: string): Promise<{ customers
           note: `แต้มหมดอายุ ${taken.consumed} แต้ม`,
         });
         await syncPointsBalanceInTx(client, tenantId, row.customer_id);
+        // Points are value: the audit row commits with this customer's EXPIRE ledger row.
+        await insertAuditInTx(client, {
+          tenantId,
+          actor: actor?.actor ?? "system:loyalty-expiry",
+          actorUserId: actor?.actorUserId ?? null,
+          actorKind: actor ? "STAFF" : "SYSTEM",
+          action: "loyalty.expire",
+          target: row.customer_id,
+          targetKind: "customer",
+          meta: { points: taken.consumed },
+        });
         customers += 1;
         totalPoints += taken.consumed;
       }

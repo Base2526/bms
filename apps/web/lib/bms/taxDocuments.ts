@@ -24,6 +24,7 @@ import { beginTenantTx } from "./tenant";
 import { bahtText, computeVat, unresolvedVatSkus, type VatCategory, type VatRounding, type VatSettings } from "./vat";
 import { cashRoundingDelta, isCashRounding, type CashRounding } from "@/lib/pos/cashRounding";
 import { invalidateStoreProfileCache } from "./storeProfile";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
 import { cancelQueuedTaxDocumentInTx, enqueueTaxDocument } from "./etax/queue";
 import { resolveThaiAddressCodesInTx, structuredAddressSnapshot } from "./thaiAddress";
 import {
@@ -266,7 +267,8 @@ const VAT_ROUNDING_MODES: VatRounding[] = ["BASE_FIRST", "VAT_FIRST_TRUNCATE", "
  */
 export async function updateVatSettings(
   tenantId: string,
-  input: TenantVatSettingsInput
+  input: TenantVatSettingsInput,
+  actor?: AuditActorInput
 ): Promise<TenantVatSettings> {
   const rate = Number(input.vatRate);
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
@@ -285,7 +287,15 @@ export async function updateVatSettings(
     throw new Error("ขณะนี้ระบบรองรับเฉพาะราคาที่รวม VAT แล้ว เพราะทุกช่องทางเก็บเงินตามราคาสินค้าโดยไม่บวก VAT เพิ่ม");
   }
 
-  await query(
+  const client = await getClient();
+  let after: TenantVatSettings;
+  try {
+    await beginTenantTx(client, tenantId);
+    const reader = { query: client.query.bind(client) as unknown as typeof query };
+    // Lock the profile row so the before snapshot in the audit is the row this write replaces.
+    await client.query(`SELECT 1 FROM bms_store_profile WHERE tenant_id = $1 FOR UPDATE`, [tenantId]);
+    const before = await getVatSettings(tenantId, reader);
+    await client.query(
     `INSERT INTO bms_store_profile (
        tenant_id, vat_registered, price_includes_vat, vat_rate, vat_rounding,
        calendar_era, abbreviated_tax_invoice_approved, cash_rounding, pos_blind_close
@@ -311,10 +321,26 @@ export async function updateVatSettings(
       input.cashRounding,
       Boolean(input.blindClose),
     ]
-  );
+    );
+    after = await getVatSettings(tenantId, reader);
+    if (actor) {
+      // These values change customer tax documents: who changed what commits with the change.
+      await insertAuditInTx(client, {
+        tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
+        action: "tax.setting.update", target: tenantId, targetKind: "store_profile",
+        meta: { before, after },
+      });
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
+  }
   // โปรไฟล์ร้านอยู่แถวเดียวกันและถูก cache ไว้ — ไม่ล้างแล้วหน้าอื่นจะเห็นค่าเก่า
   await invalidateStoreProfileCache(tenantId);
-  return getVatSettings(tenantId);
+  return after;
 }
 
 type OrderLineForVat = {
