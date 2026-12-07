@@ -26,7 +26,9 @@ for (const policy of ["lot_tracking", "expiry_tracking"]) {
       throw new Error(`Unexpected SQL after tracked adjustment: ${sql}`);
     } };
     const service = load("products", { "@/lib/db": { getClient: async () => client },
-      "./tenant": { beginTenantTx: async () => {} } });
+      "./tenant": { beginTenantTx: async () => {} },
+      "./inventoryIdempotency": { inventoryIdempotency: () => null, replayInventoryResult: async () => null,
+        storeInventoryResult: async () => {} } });
     await assert.rejects(service.adjustStock("tenant", "SKU", "BASE", 1, null, "actor", "actor", "branch"), /ล็อต/);
     assert.equal(calls.at(-1), "ROLLBACK");
   });
