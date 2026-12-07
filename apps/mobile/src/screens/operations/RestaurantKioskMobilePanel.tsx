@@ -32,11 +32,13 @@ export function RestaurantKioskMobilePanel({
   const { colors, typography, minTouchTarget } = useTheme();
   const [requestCode, setRequestCode] = useState('');
   const [searchResults, setSearchResults] = useState<Submission[] | null>(null);
-  const [selectedCheck, setSelectedCheck] = useState('');
+  // Keyed by request id: polling can re-render several pending requests and a
+  // table or reason chosen for one must never be submitted for another.
+  const [selectedChecks, setSelectedChecks] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [confirmedTable, setConfirmedTable] = useState(false);
   const [confirmedPrice, setConfirmedPrice] = useState(false);
-  const [reason, setReason] = useState('');
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [lookup] = useLazyQuery(MobileRestaurantKioskOrdersDocument, { fetchPolicy: 'network-only' });
   const [previewMutation] = useMutation(MobileRestaurantKioskPreviewDocument);
@@ -71,6 +73,7 @@ export function RestaurantKioskMobilePanel({
   }
 
   async function review(item: Submission) {
+    const selectedCheck = selectedChecks[item.id] ?? '';
     if (item.serviceMode === 'DINE_IN' && !selectedCheck) {
       Alert.alert(posText('กรุณาเลือกบิลโต๊ะก่อนตรวจราคา'));
       return;
@@ -89,6 +92,8 @@ export function RestaurantKioskMobilePanel({
   }
 
   async function decide(item: Submission, action: 'accept' | 'reject') {
+    const selectedCheck = selectedChecks[item.id] ?? '';
+    const reason = reasons[item.id] ?? '';
     if (action === 'reject' && !reason.trim()) {
       Alert.alert(posText('กรุณาระบุเหตุผลที่ปฏิเสธ'));
       return;
@@ -122,8 +127,8 @@ export function RestaurantKioskMobilePanel({
         if (outcome?.status !== 'REJECTED') throw new Error(outcome?.reason ?? outcome?.status ?? posText('ปฏิเสธไม่สำเร็จ'));
       }
       resetPreview();
-      setSelectedCheck('');
-      setReason('');
+      setSelectedChecks(current => { const { [item.id]: _check, ...rest } = current; return rest; });
+      setReasons(current => { const { [item.id]: _reason, ...rest } = current; return rest; });
       await refresh().catch(() => undefined);
       if (searchResults) await search(requestCode);
     } catch (cause) {
@@ -154,7 +159,7 @@ export function RestaurantKioskMobilePanel({
         Alert.alert(posText('รีเฟรชไม่สำเร็จ'), cause instanceof Error ? cause.message : posText('กรุณาลองใหม่')))} />
     </View>
     {shown.length === 0 && !error && <Text style={{ color: colors.text }}>{searchResults ? posText('ไม่พบรหัสคำขอในสาขานี้') : posText('ไม่มีคำขอจากจอ')}</Text>}
-    {shown.map(item => <View key={item.id} style={{ gap: 10, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 10 }}>
+    {shown.map(item => { const selectedCheck = selectedChecks[item.id] ?? ''; return <View key={item.id} style={{ gap: 10, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 10 }}>
       <Text style={[typography.bodyStrong, { color: colors.text }]}>{item.id.slice(0, 8).toUpperCase()} · {item.serviceMode} · {item.status}</Text>
       <Text selectable style={{ color: colors.text }}>{item.id}</Text>
       {item.items.map((line, index) => <Text key={`${line.sku}:${index}`} style={{ color: colors.text }}>
@@ -170,7 +175,7 @@ export function RestaurantKioskMobilePanel({
         {item.serviceMode === 'DINE_IN' && <View style={{ gap: 6 }}>
           <Text style={{ color: colors.text }}>{posText('เลือกโต๊ะและบิลที่ลูกค้าอยู่จริง')}</Text>
           {checks.map(check => <Pressable key={check.id} accessibilityRole="radio" accessibilityState={{ selected: selectedCheck === check.id }}
-            onPress={() => { setSelectedCheck(check.id); resetPreview(); }}
+            onPress={() => { setSelectedChecks(current => ({ ...current, [item.id]: check.id })); resetPreview(); }}
             style={{ minHeight: minTouchTarget, padding: 8, borderWidth: 1, borderColor: selectedCheck === check.id ? colors.primary : colors.border }}>
             <Text style={{ color: colors.text }}>{selectedCheck === check.id ? '● ' : '○ '}{check.label}</Text>
           </Pressable>)}
@@ -180,7 +185,10 @@ export function RestaurantKioskMobilePanel({
           <Text style={[typography.bodyStrong, { color: colors.text }]}>{posText('ยอดก่อน VAT โปรโมชัน และส่วนลด')} ฿{preview.quote.total.toFixed(2)}</Text>
           {preview.quote.lines.map((line, index) => <Text key={`${line.sku}:${index}`} style={{ color: colors.text }}>
             {line.packQty} × {line.productName} · {line.size} · {line.modifiers.map(option => option.name).join(', ')} · ฿{line.lineAmount.toFixed(2)}
-            {'\n'}{posText('ตอนลูกค้าส่ง')} ฿{Number(preview.submittedLines?.[index]?.lineAmount ?? 0).toFixed(2)}
+            {'\n'}{posText('ตอนลูกค้าส่ง')}{' '}
+            {preview.submittedLines?.[index]?.lineAmount == null
+              ? posText('ไม่มีบันทึก (คำขอรุ่นเก่า)')
+              : `฿${Number(preview.submittedLines[index].lineAmount).toFixed(2)}`}
           </Text>)}
           {preview.priceChanged && checkbox(posText('ยืนยันเมนู ตัวเลือก หรือราคาใหม่กับลูกค้าแล้ว'), confirmedPrice, () => setConfirmedPrice(!confirmedPrice))}
           {preview.check && <>
@@ -188,7 +196,7 @@ export function RestaurantKioskMobilePanel({
             {checkbox(posText('ยืนยันว่าลูกค้าอยู่โต๊ะและบิลนี้จริง'), confirmedTable, () => setConfirmedTable(!confirmedTable))}
           </>}
         </View>}
-        <TextInput accessibilityLabel={posText('เหตุผลที่ปฏิเสธ')} value={reason} onChangeText={setReason}
+        <TextInput accessibilityLabel={posText('เหตุผลที่ปฏิเสธ')} value={reasons[item.id] ?? ''} onChangeText={text => setReasons(current => ({ ...current, [item.id]: text }))}
           placeholder={posText('เหตุผลที่ปฏิเสธ')} maxLength={300}
           style={{ minHeight: minTouchTarget, borderWidth: 1, borderColor: colors.border, color: colors.text, padding: 10 }} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -196,6 +204,6 @@ export function RestaurantKioskMobilePanel({
           <Button label={posText('ปฏิเสธ')} variant="danger" disabled={busy} onPress={() => decide(item, 'reject')} />
         </View>
       </View>}
-    </View>)}
+    </View>; })}
   </View>;
 }

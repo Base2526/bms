@@ -363,3 +363,18 @@ test("customer and operator surfaces expose both modes and clear shared-screen s
   assert.match(pos, /badge: pendingKioskSubmissions\.length/);
   assert.match(providers, /pathname\.startsWith\("\/kiosk\/"\)/);
 });
+
+test("a failed Mobile kiosk poll shows an unknown count, not zero waiting", async () => {
+  const screen = code(await read("apps/mobile/src/screens/operations/OperationsScreen.tsx"));
+  assert.match(screen, /const kioskCountLabel = kioskError \? '\?' : String\(pendingKioskCount\);/);
+  assert.doesNotMatch(screen, /\$\{pendingKioskCount\}/);
+  assert.equal((screen.match(/kioskCountLabel/g) ?? []).length, 4);
+});
+
+test("the POS kiosk REST route rejects malformed request, check and table ids before any service call", async () => {
+  const route = code(await read("apps/web/app/api/pos/restaurant/kiosk/route.ts"));
+  const post = between(route, "async function handlePOST", "if (action === \"preview\")");
+  assert.match(post, /if \(!UUID\.test\(submissionId\)\) return NextResponse\.json\([^)]*\{ status: 400 \}\)/);
+  assert.match(post, /for \(const field of \["checkId", "expectedTableId"\] as const\)/);
+  assert.match(route, /const UUID = \/\^\[0-9a-f\]\{8\}-/);
+});

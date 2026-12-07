@@ -1234,8 +1234,9 @@ own dine-in service. Operator detail:
   are partial/unknown, never implicitly staff. See [the source decision table](business/order-origin.md).
   Do not allocate mixed-bill discounts, VAT,
   payments or refunds to a kiosk revenue figure without per-line financial evidence.
-  The attribution report rechecks `report.view` and the reader's allowed branches in
-  every aggregate, including an all-branch request. Request counts use submission time,
+  The attribution route checks `report.view` once per request (`authorizeAdminRoute`), and
+  every aggregate statement rechecks the reader's allowed branches, including an all-branch
+  request. Request counts use submission time,
   historical paid-bill counts use POS payment time, and linked return/void events use
   return creation time. A returned or voided bill remains in the ever-paid cohort;
   current full returns and voids of bills with a proven kiosk line are separate using
