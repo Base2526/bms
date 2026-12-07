@@ -34,7 +34,7 @@ full per-domain rules: [docs/agent-invariants.md](docs/agent-invariants.md) · p
 | Thai manuals: [inbox](docs/manual/inbox.md) · [restaurant POS](docs/restaurant-pos-guide.md) · [ร้านอาหาร](docs/คู่มือร้านอาหาร.md) · [ร้านยา](docs/คู่มือร้านขายยา.md) · [ร้านวัสดุก่อสร้าง (pilot)](docs/คู่มือร้านวัสดุก่อสร้าง.md) · [product examples](docs/shop-product-examples.md) | Operator guides |
 | [Public learning center](docs/ui/learning-center.md) · [Kiosk pilot guide](docs/ui/learning-center.md#kiosk-pilot-guide) · [Kiosk Flow prompt](docs/business/kiosk-learning-flow-prompt-th.md) · [public POS guides](docs/public-pos-guides/README.md) | `/learn/kiosk`: eight bilingual assisted-pilot lessons and an 11-step Flow with transcripts. Its audio manifest is empty, so playback uses device speech where available; no Google AI Studio recording or Kiosk Word/PDF download is published. `/learn` also hosts other searchable paths and verified POS handbooks. |
 
-## Current status (2026-11)
+## Current status (repository index updated 2026-12-07)
 
 **Not production-ready (🧪):** Shopee/Lazada (signatures unverified) · Flash/Kerry (await merchant
 contract) · AI Pharmacy Intake (flag off) · e-Tax submission (no verified provider) · ESC/POS and
@@ -43,10 +43,15 @@ cash drawer, browser and native Wi-Fi printing (never certified on real hardware
 GrabFood/LINE MAN contract-blocked) · Retail Local (technical pilot) · tax-invoice PDF email and
 SMTP relay (not sent through a real provider) · automated AI plan billing (none) · bank
 reconciliation (`10.110`, flags off by default, controlled pilot) · Q4 profit/growth simulation
-(planned). Pharmacy guidance texts are not clinically reviewed.
+(planned) · restaurant and food/beverage customer Kiosks (assisted source pilots, No-Go for live
+customers) · outpatient clinic (`10.141`–`10.143`, flag off, clinical/privacy acceptance pending).
+Pharmacy guidance texts are not clinically reviewed. Kiosk source, local fixture, disposable restored
+DB and Android build evidence are recorded in the [connection/printer ledger](docs/architecture/kiosk-backend-printer-recheck-2026-12-07.md);
+none certifies a production migration, signed installer or physical printer.
 
-Everything else is built unless the row below is explicitly marked WIP/pilot. Area index (narrative
-per entry in [status-log.md](docs/status-log.md)):
+The remaining rows describe source implementations unless explicitly marked WIP/pilot; they do not
+prove a target tenant is enabled or migrated. Area index (narrative per entry in
+[status-log.md](docs/status-log.md)):
 
 | Area | Migrations | Doc |
 | --- | --- | --- |
@@ -56,8 +61,8 @@ per entry in [status-log.md](docs/status-log.md)):
 | Decision intelligence (Action Center, purchasing, retention) | `9.12`–`9.14` | [dashboard.md](docs/ui/dashboard.md) · [retention-engine.md](docs/ui/retention-engine.md) |
 | Catalog variants, sales surfaces, stock policies, archetypes | `9.40`–`9.43`, `9.51`–`9.52` | [inventory.md](docs/business/inventory.md) |
 | Restaurant POS, kitchen stations, chat delivery, floor editor, table QR | `9.44`–`9.62` | [pos.md](docs/business/pos.md) · [restaurant-chat-delivery.md](docs/business/restaurant-chat-delivery.md) |
-| Restaurant self-order Kiosk, separate Desktop Kiosk device and private Windows installer | `10.144`–`10.152` — **assisted pilot / No-Go for live customers; restored DB, signed installer and physical acceptance pending** | [pilot checklist](docs/business/restaurant-kiosk-pilot-checklist.md) · [Kiosk shell](apps/kiosk-desktop/README.md) |
-| Food/beverage counter pickup Kiosk | `10.154` — **TAKEAWAY assisted source pilot / No-Go for live customers; restored DB, POS/receipt and target-screen acceptance pending** | [pilot checklist](docs/business/retail-kiosk-pilot-checklist.md) · [POS contract](docs/business/pos.md#food-and-beverage-counter-pickup-kiosk-10154-assisted-source-pilot) |
+| Restaurant self-order Kiosk, separate Desktop Kiosk device and private Windows installer | `10.144`–`10.153`, `10.155`–`10.156` — **assisted pilot / No-Go for live customers; target DB sign-off, signed installer and physical acceptance pending** | [pilot checklist](docs/business/restaurant-kiosk-pilot-checklist.md) · [Kiosk shell](apps/kiosk-desktop/README.md) |
+| Food/beverage counter pickup Kiosk | `10.154` — **TAKEAWAY assisted source pilot / No-Go for live customers; target DB sign-off, physical POS/receipt and target-screen acceptance pending** | [pilot checklist](docs/business/retail-kiosk-pilot-checklist.md) · [POS contract](docs/business/pos.md#food-and-beverage-counter-pickup-kiosk-10154-assisted-source-pilot) |
 | Android customer Kiosk shell | **source pilot only** — JVM/debug and emulator instrumentation exist; no selected target hardware, MDM policy, signed release, target-device run or live-customer approval | [Android source](apps/kiosk-android/README.md) · [install plan](docs/business/android-kiosk-install-plan-th.md) |
 | Restaurant bill-bound QR self-checkout | `10.156` adds a default-off branch preference and assisted replay fingerprint only — **No-Go**; no provider checkout, settlement or Android sale-receipt job | [self-checkout design](docs/business/android-kiosk-self-checkout-design-th.md) · [payment rules](docs/business/payment.md) |
 | Proven order entry and restaurant line source, separate from channel/payment | `10.149`, `10.152` — **source-tree implementation; isolated SQL fixture only, full BMS DB/deployment unverified** | [order-origin.md](docs/business/order-origin.md) · [database.md](docs/architecture/database.md) |

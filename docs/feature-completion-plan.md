@@ -5,11 +5,15 @@ on 2026-11-17. The release registry remains `baseline-in-progress`; a code statu
 filename, or a linked test does not prove tenant enablement or live-provider behavior.
 The detailed work packages at the end of this document cover the 36 known gaps from the
 2026-11-17 recheck. They are a scoped backlog, not a promise that the registry is exhaustive.
+The 2026-12-07 registry check reports 96 known features and two without direct feature-level
+test links; the tracker below preserves the 2026-11-17 progress snapshot. New Kiosk source
+evidence and remaining physical gates are in the
+[connection/printer ledger](architecture/kiosk-backend-printer-recheck-2026-12-07.md).
 
 ## A–J execution tracker
 
 These ten tracks translate the work below into reviewable completion gates. **None is fully
-closed.** “Repository progress” describes the current working tree; it is not a deployed release.
+closed.** “Repository progress” is the 2026-11-17 review snapshot; it is not a deployed release.
 
 | Track | Work | Repository progress | Closure still required |
 | --- | --- | --- | --- |

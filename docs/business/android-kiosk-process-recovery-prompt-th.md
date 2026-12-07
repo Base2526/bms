@@ -38,7 +38,7 @@ fixture tests ได้ก่อน แต่ห้ามเปลี่ยน�
 > `AGENTS.md`, `CLAUDE.md`, `docs/agent-invariants.md` ส่วน POS/Restaurant,
 > `docs/business/restaurant-kiosk-pilot-checklist.md`, README ของ
 > `apps/kiosk-android/`, source Android, หน้า `/kiosk/[token]`, public route,
-> `restaurantKiosk.ts`, `restaurantKioskPayment.ts`, migrations `10.144`–`10.152`
+> `restaurantKiosk.ts`, `restaurantKioskPayment.ts`, migrations `10.144`–`10.156`
 > และ tests ที่เกี่ยวข้องก่อนแก้. บันทึก `git status`; อย่าแตะการเปลี่ยนแปลง
 > อื่นของผู้ใช้, `.env*`, signing keys, token/PIN จริง, ข้อมูลลูกค้า หรือ dump.
 > ไม่ deploy production, ไม่ sign/publish APK และไม่เปลี่ยน Go/No-Go โดยไม่มี
