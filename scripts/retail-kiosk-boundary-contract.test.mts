@@ -51,7 +51,10 @@ test("POS review uses cashier PIN and sale links the exact order in settlement",
   assert.match(service, /pg_try_advisory_lock/);
   assert.match(route, /recordPosSale\(/);
   assert.match(route, /retailKioskSaleKey\(submissionId\)/);
-  assert.match(route, /body\.confirmedFingerprint !== proposal\.quoteFingerprint/);
+  assert.match(route, /retailKioskSaleQuoteStep\(\{ quoteChanged: proposal\.quoteChanged/);
+  // A sale-step confirmation is persisted before POS builds the PENDING bill from that quote.
+  assert.match(route, /step === "RECORD_CONFIRMATION"[\s\S]*?confirmRetailKioskSaleQuote\([\s\S]*?recordPosSale\(/);
+  assert.match(route, /action === "cancel"[\s\S]*?withRetailKioskSaleLock[\s\S]*?cancelAcceptedRetailKiosk\(/);
   assert.match(service, /confirmedFingerprint: input\.confirmedFingerprint/);
   assert.match(link, /FROM bms_order_items/);
   assert.match(link, /retailKioskOrderLinesMatch\(row\.items, actual\.rows\)/);

@@ -49,12 +49,15 @@ export default function RetailKioskPanel({ token, cashierUserId, cashierPin }: {
     return () => clearInterval(timer);
   }, [load, open]);
 
-  async function mutate(row: Request, action: "accept" | "reject" | "sell", confirmedFingerprint?: string) {
+  async function mutate(row: Request, action: "accept" | "reject" | "sell" | "cancel", confirmedFingerprint?: string) {
     if (!cashierUserId || !cashierPin) {
       setError(isEnglish ? "Select a cashier and enter the POS PIN first" : "เลือกพนักงานและใส่ PIN ของ POS ก่อน"); return;
     }
-    const reason = action === "reject" ? window.prompt(isEnglish ? "Reason for rejection" : "เหตุผลที่ปฏิเสธ") : null;
-    if (action === "reject" && !reason?.trim()) return;
+    const reason = action === "reject" ? window.prompt(isEnglish ? "Reason for rejection" : "เหตุผลที่ปฏิเสธ")
+      : action === "cancel" ? window.prompt(isEnglish
+        ? "Reason for cancelling this accepted request (no sale is recorded). Cancel any pending bill for it in POS first."
+        : "เหตุผลที่ยกเลิกคำขอที่รับแล้ว (ไม่บันทึกเป็นยอดขาย) ถ้ามีบิลค้างของคำขอนี้ให้ยกเลิกใน POS ก่อน") : null;
+    if ((action === "reject" || action === "cancel") && !reason?.trim()) return;
     if (action === "sell" && !window.confirm(isEnglish
       ? "Confirm cash was received at this POS and sell this request?"
       : "ยืนยันว่ารับเงินสดที่ POS นี้แล้วและต้องการบันทึกขายคำขอนี้?")) return;
@@ -134,6 +137,8 @@ export default function RetailKioskPanel({ token, cashierUserId, cashierPin }: {
             onChange={(event) => setTendered((value) => ({ ...value, [row.id]: event.target.value }))} /></label>
           <button type="button" disabled={busy === row.id} onClick={() => void mutate(row, "sell", confirmedQuotes[row.id])}>
             {isEnglish ? "Record cash sale in POS" : "บันทึกขายเงินสดผ่าน POS"}</button>
+          <button type="button" disabled={busy === row.id} onClick={() => void mutate(row, "cancel")}>
+            {isEnglish ? "Cancel request (no sale)" : "ยกเลิกคำขอ (ไม่ขาย)"}</button>
         </div>}
         {row.status === "SOLD" && <p>{isEnglish ? "Sold in POS. Open this exact bill in POS recent sales to print its receipt: "
           : "ขายผ่าน POS แล้ว เปิดบิลนี้จากรายการขายล่าสุดเพื่อพิมพ์ใบเสร็จ: "}{row.orderId?.slice(0, 8).toUpperCase()}</p>}

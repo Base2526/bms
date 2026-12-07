@@ -12,6 +12,7 @@ type RequestStatus = { submissionId: string; requestCode: string;
   status: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "SOLD";
   rejectionReason?: string | null };
 type Attempt = { key: string; body: string; submissionId?: string };
+const RETAIL_KIOSK_IDLE_MS = 120_000;
 
 export default function RetailKioskPage() {
   const token = String(useParams<{ token: string }>()?.token ?? "");
@@ -85,7 +86,9 @@ export default function RetailKioskPage() {
         if (response.status === 429 || response.status === 503 || response.status >= 500)
           throw new Error("UNCERTAIN");
         attempt.current = null;
-        setError(body.error || t("retail_kiosk.unavailable"));
+        // Server messages are Thai; English mode uses the translated state instead.
+        setError(lang === "en" ? t(body.code === "PAUSED" ? "retail_kiosk.paused" : "retail_kiosk.unavailable")
+          : body.error || t("retail_kiosk.unavailable"));
         return;
       }
       saved.submissionId = body.submissionId;
@@ -94,6 +97,27 @@ export default function RetailKioskPage() {
     finally { setBusy(false); }
   }
   function reset() { attempt.current = null; setStatus(null); setCart([]); setError(""); void load(); }
+  const resetRef = useRef(reset);
+  resetRef.current = reset;
+  // Shared-screen privacy: after 120 s without a touch the next guest must not see or extend the
+  // previous cart or request code. An uncertain send (attempt saved, no submission id yet) is
+  // never cleared here; its exact retry body stays until staff resolve it.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bump = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (attempt.current && !attempt.current.submissionId) return;
+        resetRef.current();
+      }, RETAIL_KIOSK_IDLE_MS);
+    };
+    for (const event of ["pointerdown", "keydown"] as const) window.addEventListener(event, bump);
+    bump();
+    return () => {
+      if (timer) clearTimeout(timer);
+      for (const event of ["pointerdown", "keydown"] as const) window.removeEventListener(event, bump);
+    };
+  }, []);
   const stateText = status ? t(`retail_kiosk.${status.status.toLowerCase()}`) : "";
   return <div style={{ minHeight: "100vh", background: "#f7f8f7", color: "#162b25", padding: "clamp(14px,3vw,40px)" }}>
     <div style={{ maxWidth: 1100, margin: "0 auto" }}>

@@ -247,7 +247,8 @@ export async function verifyRetailKioskPin(credential: string, pin: string) {
                 THEN now() + ($5::int * interval '1 minute') ELSE NULL END, updated_at=now()
           WHERE tenant_id=$1 AND id=$2`,
         [device.tenant_id, device.id, failures, PIN_MAX_FAILURES, PIN_LOCK_MINUTES]);
-      if (failures === PIN_MAX_FAILURES) await client.query(
+      // Every transition into the locked state is audited, including a re-lock after expiry.
+      if (failures >= PIN_MAX_FAILURES) await client.query(
         `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
          VALUES ($1,$2,'retail.kiosk_device.pin_locked',$3,'{}'::jsonb)`,
         [device.tenant_id, `kiosk-device:${device.id}`, device.id]);
