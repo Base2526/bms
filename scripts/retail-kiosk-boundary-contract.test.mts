@@ -70,6 +70,17 @@ test("guest observes accepted-to-sold transitions and staff confirms the viewed 
   const guest = await source("apps/web/app/(kiosk)/retail-kiosk/[token]/page.tsx");
   const panel = await source("apps/web/components/pos/RetailKioskPanel.tsx");
   assert.match(guest, /retailKioskShouldPoll\(status\.status\)/);
+  const activeCode = guest.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+  assert.match(activeCode, /parseRetailKioskMenu\(await readKioskGuestJson\(response\)\)/);
+  assert.match(activeCode, /parseRetailKioskRequestStatus\(await readKioskGuestJson\(response\), submissionId\)/);
+  assert.match(activeCode, /retailKioskMayApplyStatus\(current\.status, next\.status\)/);
+  assert.match(activeCode, /session !== sessionVersion\.current/);
+  assert.match(activeCode, /setPrivacyHold\(true\)/);
+  assert.match(activeCode, /if \(privacyHold\) return <main/);
+  assert.doesNotMatch(activeCode, /if \(idleExpiredDuringAttempt\.current\) \{ reset\(\); return; \}/);
+  assert.match(activeCode, /if \(idleExpiredDuringAttempt\.current\) return;/);
+  assert.match(activeCode, /AbortSignal\.timeout\(8000\)/);
+  assert.match(activeCode, /retailKioskSubmitFailure\(response\.status, body\)/);
   assert.match(panel, /confirmedFingerprint/);
   assert.match(panel, /body\.quoteFingerprint/);
 });

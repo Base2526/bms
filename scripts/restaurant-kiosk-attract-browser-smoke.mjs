@@ -20,21 +20,25 @@ try {
     await page.clock.install();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await context.route("**/nonexistent-promotional-image.webp", (route) => {
-      brokenRequests += 1; return route.fulfill({ status: 404 });
-    });
     await context.route("**/api/bms/restaurant-kiosk/**", async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
-      if (closed) return route.fulfill({ status: 410, json: { error: "unavailable" } });
-      if (path.includes("/attract/")) return route.fulfill({ status: 404 });
+      if (closed) return route.fulfill({ status: 410,
+        json: { code: "KIOSK_UNAVAILABLE", error: "unavailable" } });
+      if (path.includes("/attract/")) {
+        if (broken) { brokenRequests += 1; return route.fulfill({ status: 404 }); }
+        return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLytQAAAABJRU5ErkJggg==", "base64") });
+      }
       if (request.method() === "GET") {
         if (hasImages) imageMenus += 1;
         if (broken) brokenMenus += 1;
         return route.fulfill({ json: {
         storeName: "Fixture restaurant", locationName: "Fixture branch", readiness: paused ? "PAUSED" : "READY",
-        items: [item], attractImages: hasImages ? [{ id: "FAKE-image", url: broken
-          ? "/nonexistent-promotional-image.webp" : "/sample/restaurant/friedrice-pork.jpg" }] : [],
+        items: [item], attractImages: hasImages ? [{ id: broken
+          ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111",
+          url: `/api/bms/restaurant-kiosk/${token}/attract/${broken
+            ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111"}` }] : [],
       } }); }
       if (request.postDataJSON()?.action === "detail") return route.fulfill({ json: {
         sku: "FAKE-FOOD", productName: "ข้าวผัด", size: null, packCode: "BASE", unitName: "จาน",
@@ -67,11 +71,13 @@ try {
       assert.equal(await page.getByRole("button", { name: /ข้าวผัด/ }).isDisabled(), true);
       await page.getByRole("button", { name: "English", exact: true }).click();
       await page.clock.fastForward(60_100);
-      const overlayEn = page.getByRole("button", { name: "Touch to order" });
-      await overlayEn.waitFor();
-      await page.screenshot({ path: `${out}/attract-en-${width}.png` });
+      await overlayTh.waitFor();
+      assert.equal(await page.getByRole("button", { name: "Touch to order" }).count(), 0,
+        "a new shared-screen guest starts in the default language");
+      await page.screenshot({ path: `${out}/attract-reset-th-${width}.png` });
       await page.keyboard.press("Escape");
-      await overlayEn.waitFor({ state: "hidden" });
+      await overlayTh.waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: "English", exact: true }).click();
       await page.getByRole("button", { name: /Takeaway/ }).click();
       await page.getByRole("button", { name: /ข้าวผัด/ }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Add to cart" }).click();
@@ -80,13 +86,13 @@ try {
         "non-empty cart must not be covered at 60 seconds");
       // Return to an empty session for server-readiness transitions.
       await page.clock.fastForward(60_000);
-      await page.getByRole("heading", { name: /Your meal/ }).waitFor();
+      await page.getByRole("heading", { name: /มื้ออร่อย/ }).waitFor();
       await page.clock.fastForward(60_100);
-      await overlayEn.waitFor();
+      await overlayTh.waitFor();
       paused = true;
       await page.clock.fastForward(10_100);
-      await overlayEn.waitFor({ state: "hidden" });
-      await page.getByRole("status", { name: "Shift change · orders paused" }).waitFor();
+      await overlayTh.waitFor({ state: "hidden" });
+      await page.getByRole("status", { name: "กำลังเปลี่ยนกะ · พักรับคำขอ" }).waitFor();
       paused = false;
       await page.clock.fastForward(10_100);
       broken = true;
@@ -97,15 +103,15 @@ try {
       await page.clock.fastForward(60_100);
       for (let n = 0; n < 100 && !brokenRequests; n += 1) await new Promise((resolve) => setTimeout(resolve, 20));
       assert.ok(brokenRequests, "the image request must actually fail");
-      await overlayEn.waitFor({ state: "hidden" });
+      await overlayTh.waitFor({ state: "hidden" });
       await page.clock.fastForward(60_100);
-      assert.equal(await overlayEn.count(), 0, "broken image must fall back to ordering");
+      assert.equal(await overlayTh.count(), 0, "broken image must fall back to ordering");
       closed = true;
       await page.clock.fastForward(10_100);
-      await page.getByRole("alert").filter({ hasText: /unavailable|ปิดใช้งาน/ }).first().waitFor();
-      assert.equal(await overlayEn.count(), 0);
+      await page.getByRole("alert").filter({ hasText: /unavailable|URL สั่งอาหารใช้ไม่ได้/ }).first().waitFor();
+      assert.equal(await overlayTh.count(), 0);
       assert.deepEqual(errors, []);
-      console.log(`attract fixture: ${width}x${height} th/en, cart, pause, broken image, revoked URL passed`);
+      console.log(`attract fixture: ${width}x${height} language reset, cart, pause, broken image, revoked URL passed`);
     } finally { await context.close(); }
   }
 } finally { await browser.close(); }
