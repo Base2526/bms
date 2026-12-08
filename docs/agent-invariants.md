@@ -155,6 +155,12 @@ number of preceding store-local days, sends only aggregate customer counts and b
 and marks zero-base percentages and truncated lists. Diagnostic topics reuse the management,
 profit and POS-return services; missing cost stays `null`, raw return notes never enter model
 context, and neither promotion counts nor current low stock prove causal lift or lost sales.
+The staff tool loop suppresses a financial model answer when no approved report read succeeded or
+when a currency amount is absent from the read result; a permitted staff member receives a link
+to `/admin/reports`, while a denied actor receives no report link. This numeric guard does not
+certify every model sentence; live evaluations and provenance review are still required.
+Profit claims require a `PROFIT` diagnostic with a known gross-profit figure. Net profit is not
+supported by that diagnostic and must not be inferred from net sales.
 
 Generated report exports (`lib/bms/reportEngine.ts`, `lib/bms/documentGenerator.ts`, migration
 `7.53__bms_generated_reports.sql`) are also shared across three entry points: staff AI tool

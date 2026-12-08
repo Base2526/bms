@@ -242,3 +242,131 @@ test("provider failure after a verified sales read never invents a figure or rer
   assert.equal(result.usedAi, true);
   assert.doesNotMatch(result.reply, /987654321/);
 });
+
+test("a text-only financial model reply cannot claim unverified sales figures", async () => {
+  const ec: ExecCtx = { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+    ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } };
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "เดือนนี้ยอดขายเท่าไร" }], tools: [], execCtx: ec }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "ยอดขายเดือนนี้ 987654321 บาท กำไรดีมาก" }], usage: { input_tokens: 1, output_tokens: 1 } }),
+  });
+  assert.doesNotMatch(result.reply, /987654321|กำไรดีมาก/);
+  assert.match(result.reply, /\/admin\/reports/);
+  assert.match(result.reply, /ตรวจ.*ไม่ได้/);
+});
+
+test("financial fallback respects report permission and a verified report read", async () => {
+  const base: ExecCtx = { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+    ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set() } };
+  const deps = {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic" as const,
+      baseUrl: "https://example.invalid", source: "byok" as const, usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+  };
+  const denied = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "กำไรเท่าไร" }], tools: [], execCtx: base }, {
+    ...deps, callProvider: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "กำไร 900 บาท" }], usage: { input_tokens: 1, output_tokens: 1 } }),
+  });
+  assert.doesNotMatch(denied.reply, /900|\/admin\/reports/);
+  assert.match(denied.reply, /ไม่มีสิทธิ์/);
+
+  const tool: BmsTool = { name: "get_sales_summary", surfaces: ["staff"], permission: "report.view",
+    description: "Fixture verified sales report", inputSchema: { type: "object", properties: {} },
+    execute: async () => ({ ok: true, data: { netRevenue: 123, period: "2026-12" } }) };
+  let round = 0;
+  const permitted = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "ยอดขายเดือนนี้เท่าไร" }], tools: [tool],
+    execCtx: { ...base, ctx: { ...base.ctx, __bmsPerms: new Set(["report.view"]) } } }, {
+    ...deps, callProvider: async () => ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "report-read", name: "get_sales_summary", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: "ยอดขายสุทธิ 123 บาท จากรายงานเดือน 2026-12" }], usage: { input_tokens: 1, output_tokens: 1 } },
+  });
+  assert.equal(permitted.reply, "ยอดขายสุทธิ 123 บาท จากรายงานเดือน 2026-12");
+  assert.equal(permitted.trace.find((entry) => entry.tool === "get_sales_summary")?.ok, true);
+});
+
+test("a model currency claim conflicting with verified report data is not sent", async () => {
+  const tool: BmsTool = { name: "get_sales_summary", surfaces: ["staff"], permission: "report.view",
+    description: "Fixture verified report", inputSchema: { type: "object", properties: {} },
+    execute: async () => ({ ok: true, data: { netRevenue: 123, refundTotal: 7, period: "2026-12" } }) };
+  let round = 0;
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "ยอดขายเดือนนี้เท่าไร" }], tools: [tool],
+    execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "report-read", name: "get_sales_summary", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: "ยอดขายสุทธิ 987654321 บาท" }], usage: { input_tokens: 1, output_tokens: 1 } },
+  });
+  assert.doesNotMatch(result.reply, /987654321/);
+  assert.match(result.reply, /\/admin\/reports/);
+});
+
+test("missing financial facts cannot become an optimistic observation", async () => {
+  const tool: BmsTool = { name: "get_sales_summary", surfaces: ["staff"], permission: "report.view",
+    description: "Fixture report with missing facts", inputSchema: { type: "object", properties: {} },
+    execute: async () => ({ ok: true, data: { netRevenue: null, period: "unknown" } }) };
+  let round = 0;
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "ยอดขายเป็นอย่างไร" }], tools: [tool],
+    execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "missing-read", name: "get_sales_summary", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: "ยอดขายดีมาก ควรขยายร้าน" }], usage: { input_tokens: 1, output_tokens: 1 } },
+  });
+  assert.doesNotMatch(result.reply, /ยอดขายดีมาก|ขยายร้าน/);
+  assert.match(result.reply, /ตรวจ.*ไม่ได้/);
+});
+
+test("net sales cannot be relabeled as profit by a model", async () => {
+  const tool: BmsTool = { name: "get_sales_summary", surfaces: ["staff"], permission: "report.view",
+    description: "Fixture sales only", inputSchema: { type: "object", properties: {} },
+    execute: async () => ({ ok: true, data: { netRevenue: 123 } }) };
+  let round = 0;
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "กำไรสุทธิเดือนนี้เท่าไร" }], tools: [tool],
+    execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "sales-only", name: "get_sales_summary", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: "กำไรสุทธิ 123 บาท" }], usage: { input_tokens: 1, output_tokens: 1 } },
+  });
+  assert.doesNotMatch(result.reply, /กำไรสุทธิ 123/);
+  assert.match(result.reply, /ตรวจ.*ไม่ได้/);
+});
+
+test("verified gross profit remains answerable while net profit remains unverified", async () => {
+  const tool: BmsTool = { name: "get_sales_diagnostic", surfaces: ["staff"], permission: "report.view",
+    description: "Fixture gross profit diagnostic", inputSchema: { type: "object", properties: { topic: { type: "string" } } },
+    execute: async () => ({ ok: true, data: { profit: { grossProfit: 50, revenue: 123, cost: 73 } } }) };
+  const run = async (question: string) => {
+    let round = 0;
+    return __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+      messages: [{ role: "user", content: question }], tools: [tool],
+      execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+        ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } } }, {
+      resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+      recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+      auditAttempt: async () => undefined, reportFailure: async () => undefined,
+      callProvider: async () => ++round === 1
+        ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "profit-read", name: "get_sales_diagnostic", input: { topic: "PROFIT" } }], usage: { input_tokens: 1, output_tokens: 1 } }
+        : { stop_reason: "end_turn", content: [{ type: "text", text: `${question.includes("สุทธิ") ? "กำไรสุทธิ" : "กำไรขั้นต้น"} 50 บาท` }], usage: { input_tokens: 1, output_tokens: 1 } },
+    });
+  };
+  assert.equal((await run("กำไรขั้นต้นเท่าไร")).reply, "กำไรขั้นต้น 50 บาท");
+  assert.doesNotMatch((await run("กำไรสุทธิเท่าไร")).reply, /กำไรสุทธิ 50/);
+});
