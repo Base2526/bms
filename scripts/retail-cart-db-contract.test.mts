@@ -1,11 +1,55 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { query } from "../apps/web/lib/db.ts";
+import { getClient, query } from "../apps/web/lib/db.ts";
 import { previewRetailCart, confirmRetailCart } from "../apps/web/lib/bms/retailCart.ts";
 import { verifyCheckoutToken } from "../apps/web/lib/bms/checkoutToken.ts";
 import { cancelOrder, handoverRetailPickup, markRetailPickupReady, packOrder, shipOrder } from "../apps/web/lib/bms/orders.ts";
 import { getPublicProduct, getPublicShop, listPublicProducts } from "../apps/web/lib/bms/products.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
+import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
+
+test("pickup readiness waits for a concurrent stock loss and does not announce stale availability", async () =>
+  withCostingFixture(async (f) => {
+    const sku = "FAKE-PICKUP-RACE";
+    await f.product(sku, 40, 107);
+    await query(`INSERT INTO bms_product_sales_surfaces(tenant_id,product_sku,surface,enabled)
+      VALUES ($1,$2,'PUBLIC_STOREFRONT',TRUE),($1,$2,'ONLINE_ORDER',TRUE)`, [f.tenant, sku]);
+    const branch = f.locations[1];
+    const preview = await previewRetailCart(`fake-costing-${f.tenant}`, [{ sku, size: "BASE", qty: 1 }], "PICKUP", branch);
+    assert.equal(preview.status, "READY");
+    if (preview.status !== "READY") return;
+    const confirmed = await confirmRetailCart(preview.quoteToken);
+    assert.equal(confirmed.status, "CREATED");
+    if (confirmed.status !== "CREATED") return;
+    const id = verifyCheckoutToken(new URL(confirmed.checkoutUrl).searchParams.get("t") || "")?.orderId;
+    assert.ok(id);
+    await query("UPDATE bms_orders SET status='PAID' WHERE tenant_id=$1 AND id=$2", [f.tenant, id]);
+    assert.equal(await packOrder(f.tenant, id!, f.actor), true);
+
+    const blocker = await getClient();
+    let committed = false;
+    let pending: Promise<boolean> | undefined;
+    try {
+      await beginTenantTx(blocker, f.tenant);
+      // Fault injection: hold an uncommitted loss of this reservation while readiness starts.
+      await blocker.query(`UPDATE bms_inventory SET reserved_stock=0
+        WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size='BASE'`, [f.tenant, branch, sku]);
+      let resolved = false;
+      pending = markRetailPickupReady(f.tenant, id!, f.actor).then((result) => { resolved = true; return result; });
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      assert.equal(resolved, false, "readiness must wait on the stock row lock");
+      await blocker.query("COMMIT");
+      committed = true;
+      assert.equal(await pending, false, "committed stock loss denies readiness");
+      const row = await query<{ retail_pickup_ready_at: Date | null }>(
+        "SELECT retail_pickup_ready_at FROM bms_orders WHERE tenant_id=$1 AND id=$2", [f.tenant, id]);
+      assert.equal(row.rows[0].retail_pickup_ready_at, null);
+    } finally {
+      if (!committed) await blocker.query("ROLLBACK");
+      blocker.release();
+      await pending?.catch(() => {});
+    }
+  }));
 
 test("retail pickup requires ready and verified handover, consumes reserved stock once, and rolls back missing stock", async () =>
   withCostingFixture(async (f) => {
@@ -58,13 +102,16 @@ test("retail pickup requires ready and verified handover, consumes reserved stoc
     await query("UPDATE bms_orders SET status='PAID' WHERE tenant_id=$1 AND id=$2", [f.tenant, lost]);
     assert.equal(await packOrder(f.tenant, lost, f.actor), true);
     assert.equal(await markRetailPickupReady(f.tenant, lost, f.actor), true);
-    await query(`UPDATE bms_inventory SET current_stock=0 WHERE tenant_id=$1 AND location_id=$2
+    await query(`UPDATE bms_inventory SET reserved_stock=0 WHERE tenant_id=$1 AND location_id=$2
       AND product_sku='FAKE-PICKUP-LIFE'`, [f.tenant, branch]);
     await assert.rejects(handoverRetailPickup(f.tenant, lost, f.actor, "ORDER_CODE"), /STOCK_REVIEW_REQUIRED/);
     const rolled = await query<{ status: string; handover: Date | null }>(
       `SELECT status,retail_pickup_handover_at AS handover FROM bms_orders WHERE tenant_id=$1 AND id=$2`, [f.tenant, lost]);
     assert.equal(rolled.rows[0].status, "PACKING");
     assert.equal(rolled.rows[0].handover, null);
+    // Repair the injected reservation corruption before testing ordinary cancellation.
+    await query(`UPDATE bms_inventory SET reserved_stock=1 WHERE tenant_id=$1 AND location_id=$2
+      AND product_sku='FAKE-PICKUP-LIFE'`, [f.tenant, branch]);
     assert.equal(await cancelOrder(f.tenant, lost, f.actor), true);
     assert.equal(Number((await stock()).reserved_stock), 0);
   }));

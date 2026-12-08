@@ -23,3 +23,10 @@ test("retail pickup ready and handover are separate attributed transitions", () 
   assert.match(route, /proofMethod/);
   assert.match(page, /retailPickupReadyAt/);
 });
+
+test("ready locks each reserved stock row before claiming goods are available", () => {
+  const ready = orders.split("export async function markRetailPickupReady(")[1]?.split("export async function handoverRetailPickup(", 1)[0] ?? "";
+  assert.match(ready, /FROM bms_order_stock_lines[\s\S]*?ORDER BY location_id,product_sku,size/);
+  assert.match(ready, /FROM bms_inventory[\s\S]*?FOR UPDATE/);
+  assert.ok(ready.indexOf("FOR UPDATE") < ready.indexOf("retail_pickup_ready_at=now()"));
+});

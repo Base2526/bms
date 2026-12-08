@@ -2265,18 +2265,26 @@ export async function markRetailPickupReady(tenantId: string, orderId: string, a
     );
     if (!order.rows[0]) { await client.query("ROLLBACK"); return false; }
     if (order.rows[0].retail_pickup_ready_at) { await client.query("COMMIT"); return true; }
-    const missing = await client.query(
-      `WITH expected AS (
-         SELECT tenant_id,location_id,product_sku,size,SUM(qty)::integer AS qty
-           FROM bms_order_stock_lines WHERE tenant_id=$1 AND order_id=$2
-          GROUP BY tenant_id,location_id,product_sku,size
-       ) SELECT 1 FROM expected e LEFT JOIN bms_inventory i
-           ON i.tenant_id=e.tenant_id AND i.location_id=e.location_id
-          AND i.product_sku=e.product_sku AND i.size=e.size
-          WHERE i.tenant_id IS NULL OR i.current_stock<e.qty OR i.reserved_stock<e.qty LIMIT 1`,
-      [tenantId, orderId]
+    const expected = await client.query<{ location_id: string; product_sku: string; size: string; qty: number }>(
+      `SELECT location_id,product_sku,size,SUM(qty)::integer AS qty
+         FROM bms_order_stock_lines WHERE tenant_id=$1 AND order_id=$2
+        GROUP BY location_id,product_sku,size
+        ORDER BY location_id,product_sku,size`, [tenantId, orderId]
     );
-    if (missing.rowCount) { await client.query("ROLLBACK"); return false; }
+    // Lock the physical rows through commit. A concurrent count/adjustment must finish before
+    // readiness checks its committed balance; otherwise a stale MVCC read can email "ready".
+    for (const line of expected.rows) {
+      const stock = await client.query<{ current_stock: number; reserved_stock: number }>(
+        `SELECT current_stock,reserved_stock FROM bms_inventory
+          WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4 FOR UPDATE`,
+        [tenantId, line.location_id, line.product_sku, line.size]
+      );
+      if (!stock.rows[0] || Number(stock.rows[0].current_stock) < line.qty ||
+          Number(stock.rows[0].reserved_stock) < line.qty) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+    }
     await client.query(
       `UPDATE bms_orders SET retail_pickup_ready_at=now(), retail_pickup_ready_by=$3,
               updated_at=now() WHERE tenant_id=$1 AND id=$2`, [tenantId, orderId, actor]
