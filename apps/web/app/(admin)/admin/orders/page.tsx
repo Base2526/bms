@@ -80,6 +80,7 @@ type Order = {
   items: OrderItem[];
   hasShippingAddress: boolean;
   retailFulfillmentType: string | null;
+  retailPickupReadyAt: string | null;
   quoteSiteAddress: string | null;
 };
 
@@ -88,7 +89,7 @@ const Q_ORDERS = gql`
   query BmsOrders($search: String, $status: BmsOrderStatus, $originKind: BmsOrderOriginKind, $locationId: ID, $limit: Int, $offset: Int) {
     bmsOrders(search: $search, status: $status, originKind: $originKind, locationId: $locationId, limit: $limit, offset: $offset) {
       id channel originKind customer_ref status total_amount discount_amount shipping_fee amount_due deposit_paid deposit_balance_due deposit_status coupon_code kioskRequestCodes
-      locationId locationName branchCode posDeviceName registeredPosNo posShiftId fulfillmentType retailFulfillmentType quoteSiteAddress promisedAt pendingRefundCount pendingRefundAmount pendingRefundSince created_at updated_at hasShippingAddress
+      locationId locationName branchCode posDeviceName registeredPosNo posShiftId fulfillmentType retailFulfillmentType retailPickupReadyAt quoteSiteAddress promisedAt pendingRefundCount pendingRefundAmount pendingRefundSince created_at updated_at hasShippingAddress
       discountLines { source label amount pointsUsed }
       items { product_sku product_name size qty unit_price line_amount }
     }
@@ -101,7 +102,8 @@ const Q_LOCATIONS = gql`
 `;
 const M_PACK = gql`mutation ($id: ID!) { bmsPackOrder(id: $id) }`;
 const M_SHIP = gql`mutation ($id: ID!) { bmsShipOrder(id: $id) }`;
-const M_RETAIL_HANDOVER = gql`mutation ($id: ID!) { bmsHandoverRetailPickup(id: $id, confirmed: true) }`;
+const M_RETAIL_READY = gql`mutation ($id: ID!) { bmsMarkRetailPickupReady(id: $id, confirmed: true) }`;
+const M_RETAIL_HANDOVER = gql`mutation ($id: ID!) { bmsHandoverRetailPickup(id: $id, confirmed: true, proofMethod: "ORDER_CODE") }`;
 const M_COMPLETE = gql`mutation ($id: ID!) { bmsCompleteOrder(id: $id) }`;
 const M_CANCEL = gql`mutation ($id: ID!) { bmsCancelOrder(id: $id, confirmed: true) }`;
 const M_RETURN = gql`mutation ($id: ID!) { bmsReturnOrder(id: $id, confirmed: true) }`;
@@ -225,11 +227,12 @@ function OrdersManagement() {
 
   const [pack, { loading: l2 }] = useMutation(M_PACK, opts(t("admin_orders.packing_success")));
   const [ship, { loading: l3 }] = useMutation(M_SHIP, opts(t("admin_orders.shipped_success")));
-  const [handoverRetail, { loading: lRetailHandover }] = useMutation(M_RETAIL_HANDOVER, opts(t("admin_orders.shipped_success")));
+  const [markRetailReady, { loading: lRetailReady }] = useMutation(M_RETAIL_READY, opts(t("admin_orders.pickup_ready_success")));
+  const [handoverRetail, { loading: lRetailHandover }] = useMutation(M_RETAIL_HANDOVER, opts(t("admin_orders.pickup_handover_success")));
   const [complete, { loading: l4 }] = useMutation(M_COMPLETE, opts(t("admin_orders.completed_success")));
   const [cancel, { loading: l5 }] = useMutation(M_CANCEL, opts(t("admin_orders.cancelled_success")));
   const [ret, { loading: l6 }] = useMutation(M_RETURN, opts(t("admin_orders.returned_success")));
-  const busy = l2 || l3 || lRetailHandover || l4 || l5 || l6;
+  const busy = l2 || l3 || lRetailReady || lRetailHandover || l4 || l5 || l6;
 
   const fetchedOrders: Order[] = data?.bmsOrders || [];
   const orders = fetchedOrders.slice(0, 100);
@@ -251,9 +254,13 @@ function OrdersManagement() {
       <Button type="link" size="small" icon={<DollarOutlined />} disabled={busy}>{t("admin_orders.btn_pay")}</Button>
     </Link>;
     const packBtn = <Button key="pack" type="link" size="small" icon={<InboxOutlined />} disabled={busy} onClick={() => pack(v)}>{r.fulfillmentType && !r.retailFulfillmentType ? t("admin_orders.btn_accept") : t("admin_orders.btn_pack")}</Button>;
+    const retailPickup = r.retailFulfillmentType === "PICKUP";
+    const readyBtn = <Popconfirm key="ready" title={t("admin_orders.pickup_ready_confirm_title")} description={t("admin_orders.pickup_ready_confirm_desc")} okText={t("admin_orders.btn_ready")} cancelText={t("admin_orders.cancel_text")} disabled={busy} onConfirm={() => markRetailReady(v)}>
+      <Button type="link" size="small" icon={<CheckCircleOutlined />} disabled={busy}>{t("admin_orders.btn_ready")}</Button>
+    </Popconfirm>;
     const shipBtn = r.hasShippingAddress ? (
-      <Popconfirm key="ship" title={r.fulfillmentType === "PICKUP" ? t("admin_orders.pickup_confirm_title") : t("admin_orders.ship_confirm_title")} description={r.quoteSiteAddress ? `${t("admin_orders.quote_site_address")}: ${r.quoteSiteAddress} · ${t("admin_orders.ship_confirm_desc")}` : r.fulfillmentType === "PICKUP" ? t("admin_orders.pickup_confirm_desc") : t("admin_orders.ship_confirm_desc")} okText={r.fulfillmentType === "PICKUP" ? t("admin_orders.btn_handover") : t("admin_orders.ship_ok_text")} cancelText={t("admin_orders.cancel_text")} disabled={busy || lRetailHandover} onConfirm={() => r.fulfillmentType === "PICKUP" ? handoverRetail(v) : ship(v)}>
-        <Button type="link" size="small" icon={<CarOutlined />} disabled={busy}>{r.fulfillmentType === "PICKUP" ? t("admin_orders.btn_handover") : t("admin_orders.btn_ship")}</Button>
+      <Popconfirm key="ship" title={retailPickup ? t("admin_orders.pickup_confirm_title") : t("admin_orders.ship_confirm_title")} description={r.quoteSiteAddress ? `${t("admin_orders.quote_site_address")}: ${r.quoteSiteAddress} · ${t("admin_orders.ship_confirm_desc")}` : retailPickup ? t("admin_orders.pickup_confirm_desc") : t("admin_orders.ship_confirm_desc")} okText={retailPickup ? t("admin_orders.btn_handover") : t("admin_orders.ship_ok_text")} cancelText={t("admin_orders.cancel_text")} disabled={busy} onConfirm={() => retailPickup ? handoverRetail(v) : ship(v)}>
+        <Button type="link" size="small" icon={<CarOutlined />} disabled={busy}>{retailPickup ? t("admin_orders.btn_handover") : t("admin_orders.btn_ship")}</Button>
       </Popconfirm>
     ) : (
       <Space key="ship" size={4}>
@@ -277,7 +284,7 @@ function OrdersManagement() {
         if (can("order.cancel")) btns.push(cancelBtn);
         break;
       case "PACKING":
-        if (can("order.ship")) btns.push(shipBtn);
+        if (can("order.ship")) btns.push(retailPickup && !r.retailPickupReadyAt ? readyBtn : shipBtn);
         if (can("order.cancel")) btns.push(cancelBtn);
         break;
       case "SHIPPED":

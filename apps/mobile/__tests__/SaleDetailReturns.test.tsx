@@ -12,6 +12,7 @@ const mockVoid = jest.fn();
 const mockRefresh = jest.fn();
 const mockReplace = jest.fn();
 const mockResolve = jest.fn();
+let mockPendingAction: any = null;
 const mockSale = {
   id: 'sale', receiptNo: 'TEST-1', createdAt: '2026-11-02T00:00:00Z', total: 100,
   returnEligible: true, voided: false, returns: [],
@@ -28,8 +29,16 @@ jest.mock('../src/state/SalesContext', () => ({ useSales: () => ({ findSale: () 
 jest.mock('../src/state/CartContext', () => ({ useCart: () => ({ lines: [], openItems: [], extraLines: [], replaceForExchange: mockReplace }) }));
 jest.mock('../src/state/CatalogContext', () => ({ useCatalog: () => ({ resolveVariant: mockResolve }) }));
 jest.mock('../src/state/SessionContext', () => ({ useSession: () => ({ session: {
-  cashier: { id: 'cashier' }, credentials: { cashierUserId: 'cashier', pin: '1234' },
+  deviceId: 'device', branch: { id: 'branch' }, cashier: { id: 'cashier' },
+  credentials: { cashierUserId: 'cashier', pin: '1234' },
 } }) }));
+jest.mock('../src/state/DeviceContext', () => ({ useDevice: () => ({ target: { serverUrl: 'https://fake.example' } }) }));
+jest.mock('../src/lib/pendingSaleAction', () => ({
+  pendingSaleActionScope: () => 'scope',
+  loadPendingSaleAction: jest.fn(async () => mockPendingAction),
+  savePendingSaleAction: jest.fn(async (_scope, action) => { mockPendingAction = action; }),
+  clearPendingSaleAction: jest.fn(async () => { mockPendingAction = null; }),
+}));
 jest.mock('../src/components/ReceiptDelivery', () => ({ ReceiptDelivery: () => null }));
 
 let renderer: ReactTestRenderer.ReactTestRenderer;
@@ -39,12 +48,13 @@ const input = (placeholder: string) => renderer.root.findAllByType(TextInput).fi
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockPendingAction = null;
   mockRefresh.mockResolvedValue(undefined);
   mockResolve.mockRejectedValue(new Error('offline catalog'));
   jest.spyOn(Alert, 'alert').mockImplementation((_title, _body, buttons) => {
     buttons?.find(item => item.text === 'ยืนยัน')?.onPress?.();
   });
-  await act(() => {
+  await act(async () => {
     renderer = ReactTestRenderer.create(
       <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, right: 0, bottom: 0, left: 0 } }}>
         <ThemeProvider><SaleDetailScreen route={{ params: { saleId: 'sale' } } as any} navigation={navigation as any} /></ThemeProvider>
@@ -221,4 +231,30 @@ test('an uncertain return blocks switching to void before the original result is
   expect(mockReturn).toHaveBeenCalledTimes(1);
   expect(mockVoid).not.toHaveBeenCalled();
   expect(Alert.alert).toHaveBeenCalledWith('ผลรายการเดิมยังไม่ชัดเจน', expect.any(String));
+});
+
+test('after app restart an uncertain return reuses the saved body and key with a new session PIN', async () => {
+  mockReturn.mockResolvedValueOnce({ data: {} }).mockResolvedValueOnce({
+    data: { bmsPosReturn: { status: 'PARTIAL_RETURNED', refundAmount: 50 } },
+  });
+  await openAction('คืนบางรายการ');
+  await act(async () => { await button('ยืนยัน').props.onPress(); });
+  const first = mockReturn.mock.calls[0][0].variables.input;
+  expect(mockPendingAction).toEqual(expect.objectContaining({
+    idempotencyKey: first.idempotencyKey,
+    request: expect.objectContaining({ lines: first.lines }),
+  }));
+  expect(JSON.stringify(mockPendingAction)).not.toMatch(/pin|1234/i);
+  await act(() => renderer.unmount());
+  await act(async () => {
+    renderer = ReactTestRenderer.create(
+      <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, right: 0, bottom: 0, left: 0 } }}>
+        <ThemeProvider><SaleDetailScreen route={{ params: { saleId: 'sale' } } as any} navigation={navigation as any} /></ThemeProvider>
+      </SafeAreaProvider>,
+    );
+  });
+  await act(async () => { await button('ยืนยัน').props.onPress(); });
+  expect(mockReturn).toHaveBeenCalledTimes(2);
+  expect(mockReturn.mock.calls[1][0].variables.input).toEqual(first);
+  expect(mockPendingAction).toBeNull();
 });

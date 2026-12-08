@@ -374,6 +374,9 @@ Invariants to preserve when touching `lib/bms/checkout.ts`, `lib/bms/checkoutTok
   the chat-surface rule: never surface a payment channel the shop cannot actually receive money on.
 - **The checkout never confirms payment.** It creates `PENDING` only; a human still clicks Confirm
   before the order becomes `PAID`. Do not add auto-confirm, a payment gateway, or card fields.
+- **Confirmation replay reads the durable payment state.** A second authorized call for a
+  `CONFIRMED` payment ID returns the original `CONFIRMED` result after a lost response. It must
+  not repeat loyalty, order state, audit, email or notifications; non-confirmed states still reject.
 - **Lazada/Shopee are rejected, not re-asked.** Those channels report `marketplaceManaged` and keep
   delivery + payment in Seller Center.
 - Delivery edits reuse `saveCustomerCheckoutDetails()`, so omitted fields are preserved rather than
@@ -720,6 +723,20 @@ notes; `lib/bms/etax/*` (`7.94`) owns the e-Tax submission queue. Full operator/
   rounding adjustment by design while `bms_payments.amount` includes it, so without `roundingTotal`
   the sales figure and the payment-method breakdown printed beneath it cannot reconcile on any shop
   with `cash_rounding` enabled.
+- **A POS sale retry key is bound to the original request.** Migration `10.157` adds
+  `bms_orders.pos_sale_request_hash`; `createOrder()` writes the digest in the order reservation
+  transaction. Every completed, pending and concurrent-create replay checks it before any payment
+  or stock action. A changed request or legacy row with no digest fails closed; the read-only
+  recovery endpoint can still locate a completed legacy receipt. The digest excludes only the
+  transient restaurant settlement claim ID and stores no PIN or raw sale payload.
+- **Manual loyalty adjustments are exact-replay staff commands (`10.158`).** GraphQL requires an
+  idempotency key. The service serializes a tenant/key, compares customer/points/reason/actor,
+  and commits the recorded balance result with the ledger and audit. Changed-body replay is a
+  `CONFLICT`; an unknown network outcome retains the original browser attempt until resolved.
+- **Historical Inbox and payment-slip names are private regardless of stale `files.visibility`.**
+  The generic file route applies authentication, tenant and domain permissions plus `no-store`
+  cache headers even before `10.159` reclassifies recognized rows. Run the aggregate read-only
+  diagnostic on each target; source code cannot assert that no older public row exists there.
 - **Every route under `/api/pos/**`carries its own guard, and`scripts/pos-route-guard-contract.test.mts`enforces it.**`middleware.ts`covers`/admin/\*\*` only, and these routes authenticate with a device
   token plus a cashier PIN rather than a session. Device authentication is mandatory; any route that
   writes must verify a person's PIN — a register left on a counter is not anybody's identity — unless
@@ -2059,6 +2076,15 @@ findings from 2026-09-04 are folded in below as durable rules, not "recent bug" 
   (`PAID -> PACKING`) is the human-accept boundary, and it enqueues kitchen tickets only when the
   order carries a `fulfillment_type` — an ordinary retail bill that happens to contain a product
   with a kitchen station must never get a kitchen ticket just because it was packed.
+- **Retail Click & Collect uses `retail_fulfillment_type`, never restaurant
+  `fulfillment_type` (`10.134`, `10.160`).** The public cart quote binds the selected active
+  branch, current catalog price and stock. Confirmation rechecks and reserves the branch in the
+  order transaction. Only a paid `PACKING` retail pickup may be marked ready by a staff actor
+  with `order.ship` and branch access. Ready does not mean handed over; a second explicit
+  order-reference check records actor/time/proof and consumes reserved stock atomically. A
+  signed checkout link may display only recorded readiness. Legacy audited handovers have
+  `LEGACY_UNRECORDED`, never fabricated recipient proof. Uncollected paid orders need human
+  policy; the existing 30-minute cron only releases old `PENDING` reservations.
 - **Restaurant customer assistance (`10.43`) is evidence-first and propose-only where a table is
   involved.** Product tools expose shop-maintained positive allergen declarations and dietary menu
   labels with an explicit reviewed flag; a missing/empty declaration is unknown, and a reviewed list
@@ -2404,8 +2430,11 @@ Source of each rule: [pos-backend-recheck-2026-12-07.md](architecture/pos-backen
   `allowedLocationIds`; the admin shift overview/export and admin open/close shift check the
   device/shift branch; `report.view` resolvers, single-location saved reports and staff report
   tools use `resolveReportLocationScope` (single branch = default, several = must pick, never the
-  whole shop). Lifetime totals refuse restricted users. The tenant-wide dashboard is a known
-  residual.
+  whole shop). Lifetime totals refuse restricted users. `bmsDashboard` and `get_dashboard` derive
+  the allowed branch set from the actor and filter every business read, including coupons and
+  customer-with-order counts; staff AI needs `coupon.view` for coupon details. The admin Dashboard
+  hides shop-wide channel/operational/Action Center/AI health cards for restricted users, and those
+  GraphQL queries reject them because the underlying events lack reliable branch attribution.
 - **Staff permissions never run with another storefront identity.** `loadPermissions` refuses
   `x-scope: web` when the storefront user id differs from the staff id (`MIXED_IDENTITY`).
 - **POS device-only reads mask phone numbers.** Member search/preview/enrol summaries, recent/last

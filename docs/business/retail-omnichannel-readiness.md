@@ -32,7 +32,7 @@
 | รับเงินออนไลน์ | โอน/PromptPay ที่ร้านตั้งค่า + คนยืนยัน | `paymentConfiguration.ts`, `submitPaymentOnce()`; checkout รับเฉพาะ BANK_TRANSFER/QR และสร้าง PENDING ไม่ใช่ตรวจเงินเข้าบัญชีอัตโนมัติ |
 | คูปอง/โปรโมชัน | มี แต่ไม่เท่ากันทุกช่องทาง | [Orders](order.md#coupons-discount-codes), [POS](pos.md); ซื้อ A แถม B ข้าม SKU (`10.41`) เฉพาะ RETAIL_POS และสินค้าตัดสต็อกตรง |
 | แพ็กของ จัดส่ง เลขติดตาม | มี workflow ภายใน | `shipping.ts`; Flash/Kerry ยังไม่มี live booking adapter ที่ยืนยันกับสัญญาร้านจริง ดู [Carriers](../integrations/carriers.md) |
-| สั่งออนไลน์แล้วเลือกรับที่สาขา (ค้าปลีก) | ยังไม่มี workflow เฉพาะนี้ | `orders.ts` ปฏิเสธ `fulfillmentType`/`promisedAt` นอก restaurant online; อย่าใช้ความสามารถ pickup ของร้านอาหารเป็นหลักฐานของค้าปลีก |
+| สั่งออนไลน์แล้วเลือกรับที่สาขา (ค้าปลีก) | มี source workflow; ยังไม่ผ่าน DB/browser pilot | ตะกร้าเว็บเลือกสาขารับและให้ server ตรวจราคา/สต็อกก่อนยืนยัน; `orders.ts` จองสต็อกสาขานั้น, แยก retail จาก restaurant, บันทึกพร้อมรับและส่งมอบพร้อมผู้ปฏิบัติ/การตรวจรหัสออร์เดอร์; signed checkout แสดงสาขาและพร้อมรับจากข้อมูลจริง. ต้อง apply `10.160` และพิสูจน์บนฐาน throwaway กับ tenant เป้าหมายก่อนเปิดใช้จริง |
 | ภาษี รายงานยอดขาย/สต็อก/การเงิน | มีในโค้ด พร้อมเงื่อนไข | [POS](pos.md), [Payments](payment.md), `/admin/reports`; e-Tax ยังไม่ผ่าน live provider และ PDF อีเมลยังต้องทดสอบผู้ให้บริการจริง |
 | สิทธิ์พนักงาน หลายสาขา Audit | มีในโค้ด | `permissions.ts`, tenant transaction/RLS, server-derived device scope; ต้องตรวจ migrations/สิทธิ์บนฐานเป้าหมาย |
 | Mobile/Desktop/Offline | มีขอบเขตเฉพาะ | [Cloud/Hybrid](cloud-hybrid-pos.md); mobile offline เฉพาะคิวขายเงินสดค้าปลีกพื้นฐาน ส่วน Desktop offline ไม่มี และ [Retail Local](retail-local-ga-readiness.md) ยังเป็น pilot |

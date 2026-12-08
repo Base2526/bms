@@ -4,7 +4,7 @@ import { requireAuth } from "@/lib/auth";
 import { getDashboard, getInventoryActionCenter, getOperationalAlerts } from "@/lib/bms/dashboard";
 import { getInventoryAnomalies } from "@/lib/bms/inventoryAnomalies";
 import { getInventoryForecastAccuracy } from "@/lib/bms/inventoryIntelligence";
-import { listLocationsForUser, userCanAccessLocation, userHasLocationScope } from "@/lib/bms/locations";
+import { allowedLocationIdsForUser, listLocationsForUser, userCanAccessLocation, userHasLocationScope } from "@/lib/bms/locations";
 import { getAiFailureSummary } from "@/lib/bms/aiUsage";
 import { getTenantId } from "@/lib/bms/tenant";
 import {
@@ -30,15 +30,31 @@ function requireSuper(ctx: any) {
   }
 }
 
+/** Action Center and operational/AI health summaries have no branch attribution yet. */
+async function requireWholeShopDashboard(ctx: any): Promise<string> {
+  const tenantId = getTenantId(ctx);
+  const actor = String(requireAuth(ctx).author_id);
+  if ((await allowedLocationIdsForUser(tenantId, actor)) !== null) {
+    throw new GraphQLError("ข้อมูลส่วนนี้เป็นยอดรวมทั้งร้านและยังแยกตามสิทธิ์สาขาไม่ได้", {
+      extensions: { code: "FORBIDDEN", http: { status: 403 } },
+    });
+  }
+  return tenantId;
+}
+
 export const bmsDashboardResolvers = {
   Query: {
     async bmsDashboard(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getDashboard(getTenantId(ctx));
+      const tenantId = getTenantId(ctx);
+      const actor = String(requireAuth(ctx).author_id);
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actor);
+      return getDashboard(tenantId, allowedLocationIds);
     },
     async bmsOperationalAlerts(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getOperationalAlerts(getTenantId(ctx));
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return getOperationalAlerts(tenantId);
     },
     async bmsInventoryActionCenter(
       _p: unknown,
@@ -81,18 +97,21 @@ export const bmsDashboardResolvers = {
     },
     async bmsAiFailureSummary(_p: unknown, args: { days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getAiFailureSummary(getTenantId(ctx), args.days ?? 7);
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return getAiFailureSummary(tenantId, args.days ?? 7);
     },
     async bmsActions(_p: unknown, args: { limit?: number; group?: string; offset?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      const tenantId = await requireWholeShopDashboard(ctx);
       if (!["ALL", "NEW", "ACCEPTED", "HISTORY"].includes(args.group ?? "ALL") || (args.offset ?? 0) < 0) {
         throw new GraphQLError("invalid action filter", { extensions: { code: "BAD_USER_INPUT" } });
       }
-      return listActions(getTenantId(ctx), args.limit ?? 50, args.group ?? "ALL", args.offset ?? 0);
+      return listActions(tenantId, args.limit ?? 50, args.group ?? "ALL", args.offset ?? 0);
     },
     async bmsActionMetrics(_p: unknown, args: { days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getActionMetrics(getTenantId(ctx), args.days ?? 30);
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return getActionMetrics(tenantId, args.days ?? 30);
     },
     // สิทธิ์ของ admin ปัจจุบัน (สำหรับ UI ซ่อน/แสดงปุ่ม)
     async myBmsPermissions(_p: unknown, _a: unknown, ctx: any) {
@@ -125,13 +144,15 @@ export const bmsDashboardResolvers = {
   Mutation: {
     async bmsRefreshActions(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "action.manage");
-      return refreshActions(getTenantId(ctx));
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return refreshActions(tenantId);
     },
     async bmsTransitionAction(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "action.manage");
+      const tenantId = await requireWholeShopDashboard(ctx);
       const actor = String(requireAuth(ctx).author_id);
       try {
-        return await transitionAction(getTenantId(ctx), args.id, actor, args.status, args.reason, args.ownerId, args.measuredOutcome);
+        return await transitionAction(tenantId, args.id, actor, args.status, args.reason, args.ownerId, args.measuredOutcome);
       } catch (err: any) {
         throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } });
       }

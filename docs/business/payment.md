@@ -27,6 +27,9 @@ The legacy `bmsPayOrder`/`POST /api/bms/order/:id/pay` Boolean adapters now refu
 order-ID transition. Staff open the Payment page from a pending order, record the actual payment
 if needed, review its identity/method/amount, and explicitly confirm it with `payment.confirm`.
 `confirmPayment()` commits the payment, order, loyalty effects and audit together.
+If a confirmation response is lost after commit, calling it again for the same payment ID returns
+`CONFIRMED` from the locked payment row without earning points, auditing or notifying twice.
+This is source-tested; the new concurrent restored-DB contract is pending an isolated database.
 REST and GraphQL order cancellation/whole-order return are separate goods workflows: they require
 an explicit human confirmation, branch access, and an actor audit in the same stock transaction.
 Returning goods does not itself refund a confirmed payment; the payment refund workflow is separate.

@@ -3,6 +3,9 @@
 Status: implementation backlog, not a production certification. Rechecked against the repository
 on 2026-11-17. The release registry remains `baseline-in-progress`; a code status, a migration
 filename, or a linked test does not prove tenant enablement or live-provider behavior.
+The 2026-12-08 POS+ flow closure work is tracked separately in the
+[A–J ledger](architecture/bms-pos-story-closure-2026-12-08.md); its source fixes and tests do not
+close the restored-DB or target-tenant release gates.
 The detailed work packages at the end of this document cover the 36 known gaps from the
 2026-11-17 recheck. They are a scoped backlog, not a promise that the registry is exhaustive.
 The 2026-12-07 registry check reports 96 known features and two without direct feature-level
@@ -20,7 +23,7 @@ closed.** “Repository progress” is the 2026-11-17 review snapshot; it is not
 | A | Inventory and release evidence | 88 known workflows registered; evidence template/checker added; missing direct test links reduced to 2 | Reconcile every older inventory row and create an exact clean-commit release record |
 | B | Tenant security and RBAC | Permission matrix reads/writes now use tenant RLS context; write, actor audit and confirmation are atomic/explicit | Isolated DB denial, grants and concurrent-edit tests; Administrator UAT |
 | C | Money, stock and order integrity | Existing service and pure/DB contract suites identified; shipment audit moved into its transaction | Restored DB races, replay/rollback, backup restore and shipment-create idempotency policy |
-| D | Retail web cart and pickup | Server-reviewed variant/pack cart and signed checkout are in source; retail pickup is still absent | DB/browser proof, retail pickup state machine and end-to-end customer pilot |
+| D | Retail web cart and pickup | Server-reviewed variant/pack cart, branch pickup selection, staff ready/handover and signed checkout are in source | `10.160` DB/browser proof, uncollected-order policy and end-to-end branch pilot |
 | E | Branch pricing | Base/pack branch overrides, promotion windows, return snapshots and `10.116` dated branch prices exist in source | Isolated DB/browser proof, cross-channel satang tests and target rollout |
 | F | Restaurant counter and notifications | Pickup email templates/queue code exist; report digest now dispatches hourly for local send hours | Apply migrations, durable status-email retry, printer/display tests and branch pilot |
 | G | Mobile and desktop POS | Native suites exist; code and packaging work is active | Signed builds, reconnect/replay, device and OS hardware matrix |
@@ -187,10 +190,12 @@ Public catalog stock and product-detail stock for retail now use the default ord
 restaurant or a shop with no active branch cannot offer the retail cart. Authenticated browser
 checks and a release-commit DB rerun remain open.
 
-Retail pickup needs its own fulfillment contract: selected branch, requested time, recipient,
-preparation, ready and one-time handover. Define when reserved stock becomes consumed, how an
-uncollected order expires, and how refund/tax rules apply. The current `orders.ts` permits
-`fulfillmentType` only for restaurant online orders; do not relabel that flow as retail pickup.
+Retail Click & Collect now has source support for an explicit active branch choice, branch stock
+reservation, staff ready evidence and a second staff-confirmed handover with an order-reference
+attestation (`10.160`). It remains a pilot until the migration, DB race/rollback contract,
+desktop/mobile browser flow and target-tenant setup are verified. Requested collection time,
+uncollected-order expiry and partial refund/tax evidence remain open; restaurant
+`fulfillmentType` is not used as retail authority.
 
 ### Branch pricing
 
@@ -341,15 +346,14 @@ counter, `P3` depends on provider authority, `P4` is regulated, `P5` is pilot qu
 - Exit when a customer can review, confirm once, submit a slip as `PENDING`, and staff can confirm
   payment without an invented gateway result. Pilot one shop with configured payment details.
 
-**[01] Build a retail-specific Click & Collect contract.**
+**[01] Qualify and complete retail-specific Click & Collect.**
 
-- Product owner decides selected branch, requested versus promised collection time, recipient
-  proof, reservation expiry, uncollected order, cancellation/refund and tax treatment. Add retail
-  fulfillment states and service methods without reusing restaurant `fulfillmentType` as authority.
-  Use the existing order/stock/payment services and tenant transactions.
-- Add checkout, staff preparation/ready, customer notification and one-time handover UI. Prove
-  concurrent collection, repeat handover, expired reservation, partial return and branch denial on
-  a DB; run customer and counter browser flows. Exit after a real branch pilot from cart to pickup.
+- Source supports branch selection, signed checkout, staff ready and order-reference attested
+  handover through the existing order/stock/payment services. Run `10.160` and prove concurrent
+  collection, repeat handover, stock loss/rollback, return and branch denial on a restored DB.
+- Product owner must set requested versus promised collection time, reservation expiry and
+  uncollected-order policy. Run customer and counter browser flows at both widths and a real branch
+  pilot; verify payment, tax and refund before public release.
 
 **[17] Qualify scheduled branch prices and define remaining branch price scope.**
 

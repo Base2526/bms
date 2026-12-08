@@ -1445,12 +1445,19 @@ const getCustomerCheckoutTool: BmsTool = {
 
 const listLowStockTool: BmsTool = {
   name: "list_low_stock",
-  description: "List products whose stock is below their reorder point — for staff planning what to restock.",
+  description: "List products whose stock is below their reorder point in a server-authorized branch. Ask a multi-branch restricted user to choose one branch.",
   surfaces: ["staff"],
   permission: "report.view",
-  inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => {
-    const rows = await listLowStock(ec.tenantId);
+  inputSchema: { type: "object", properties: {
+    locationId: { type: "string", description: "Branch UUID, checked against the authenticated staff member's allowed branches." },
+  }, additionalProperties: false },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const userId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!userId) return { ok: false, error: "ต้องเข้าสู่ระบบในฐานะพนักงาน" };
+    const requested = optString(args, "locationId") ?? null;
+    const scope = await resolveReportLocationScope(ec.tenantId, userId, requested);
+    if (!scope.ok) return { ok: false, error: REPORT_SCOPE_MESSAGES[scope.reason] };
+    const rows = await listLowStock(ec.tenantId, scope.locationId);
     return { ok: true, data: { items: rows } };
   },
 };
@@ -1472,7 +1479,7 @@ const getInventorySummaryTool: BmsTool = {
 const getSalesSummaryTool: BmsTool = {
   name: "get_sales_summary",
   description:
-    "Sales summary for a date range (default: the last 30 days). Revenue counts only orders that reached PAID or later. " +
+    "Sales summary for a date range (default: the last 30 days). Revenue is original merchandise receipts including returned orders; refundTotal is completed merchandise refunds on their event date; netRevenue is revenue less refundTotal. These are not cash receipts or net profit. " +
     "If 'all' could mean all time versus all rows, ask the user to clarify before calling; never silently choose the 30-day default.",
   surfaces: ["staff"],
   permission: "report.view",
@@ -1609,15 +1616,41 @@ const getTopProductsTool: BmsTool = {
 const getDashboardTool: BmsTool = {
   name: "get_dashboard",
   description:
-    "Live-read store overview: total and today's revenue, order count, products running low, orders broken down by status, and top products and customers. " +
-    "Returns fetchedAt, which is the time this tool read the data; it is not the last-change timestamp of every underlying record.",
+    "Live-read store overview for the staff member's authorized branches: all-time and today's net merchandise sales after completed refunds, paid receipt sample count, order count, products running low, orders broken down by status, top products and anonymous customer ranks. " +
+    "State when restrictedToBranches is true. This is not cash received or profit. Returns fetchedAt, which is the time this tool read the data; it is not the last-change timestamp of every underlying record.",
   surfaces: ["staff"],
   permission: "report.view",
   inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => ({
-    ok: true,
-    data: { ...(await getDashboard(ec.tenantId)), fetchedAt: new Date().toISOString(), source: "live_query" },
-  }),
+  execute: async (_args, ec): Promise<ToolResult> => {
+    const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!actorId) return { ok: false, error: "ต้องเข้าสู่ระบบในฐานะพนักงาน" };
+    const allowedLocationIds = await allowedLocationIdsForUser(ec.tenantId, actorId);
+    const data = await getDashboard(ec.tenantId, allowedLocationIds);
+    const perms = await loadPermissions(ec.ctx);
+    return { ok: true, data: {
+      ...data,
+      topCustomers: data.topCustomers.map((customer, index) => ({
+        rank: index + 1, spent: customer.spent, orders: customer.orders,
+      })),
+      couponSummary: perms.has("coupon.view") ? {
+        ...data.couponSummary,
+        topCoupons: data.couponSummary.topCoupons.map((coupon) => ({ ...coupon, usages: [] })),
+      } : null,
+      metricDefinitions: {
+        revenue: "Original paid merchandise receipts, including returned bills, less completed refunds on their event dates, capped at merchandise total; excludes shipping and is not cash received or profit.",
+        paidReceiptCount: "All-time count of originally paid merchandise receipts in the authorized branch scope; not a count of refund events.",
+        periods: {
+          revenueTotal: "all_time",
+          revenueToday: data.salesDaily.at(-1)?.day ?? null,
+          salesDailyFrom: data.salesDaily[0]?.day ?? null,
+          salesDailyTo: data.salesDaily.at(-1)?.day ?? null,
+          timeZone: data.timeZone,
+        },
+        limitations: "Top products and customer ranks exclude returned bills; coupon redemption counts include cancelled and returned orders. These rankings do not reconcile to net sales.",
+      },
+      fetchedAt: new Date().toISOString(), source: "live_query",
+    } };
+  },
 };
 
 const generateReportTool: BmsTool = {

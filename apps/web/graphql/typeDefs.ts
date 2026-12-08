@@ -1822,6 +1822,8 @@ export const typeDefs = /* GraphQL */ `
     preferred_carrier: BmsCarrier   # ขนส่งที่ลูกค้าแจ้งไว้ตอนสั่ง — เป็นความต้องการ ไม่ใช่ขนส่งจริงที่ใช้ส่ง (7.46)
     fulfillmentType: String
     retailFulfillmentType: String
+    retailPickupReadyAt: String
+    retailPickupHandoverAt: String
     quoteSiteAddress: String
     promisedAt: String
     pendingRefundCount: Int!
@@ -2975,7 +2977,7 @@ export const typeDefs = /* GraphQL */ `
   type BmsStatusCount { status: String!  count: Int! }
   type BmsTopProduct  { sku: String!  name: String!  qty: Int!  revenue: Float! }
   type BmsTopCustomer { id: ID!  name: String!  tags: [String!]!  spent: Float!  orders: Int! }
-  type BmsDailySales  { day: String!  revenue: Float!  orders: Int! }
+  type BmsDailySales  { day: String!  revenue: Float!  netRevenue: Float  orders: Int! }
 
   # ===== BMS reports (แยกส่วนจาก dashboard) =====
   type BmsChannelSales { channel: String!  revenue: Float!  orders: Int! }
@@ -3309,6 +3311,7 @@ export const typeDefs = /* GraphQL */ `
   }
 
   type BmsDashboard {
+    restrictedToBranches: Boolean!
     revenueTotal: Float!
     revenueToday: Float!
     orderCount: Int!
@@ -5774,7 +5777,8 @@ export const typeDefs = /* GraphQL */ `
     bmsPayOrder(id: ID!): Boolean!        # Legacy adapter returns false; use bmsSubmitPayment + bmsConfirmPayment
     bmsPackOrder(id: ID!): Boolean!       # PAID → PACKING
     bmsShipOrder(id: ID!): Boolean!       # PACKING → SHIPPED (ตัดสต็อก)
-    bmsHandoverRetailPickup(id: ID!, confirmed: Boolean!): Boolean! # retail pickup handover only
+    bmsMarkRetailPickupReady(id: ID!, confirmed: Boolean!): Boolean! # PACKING retail pickup → ready after stock check
+    bmsHandoverRetailPickup(id: ID!, confirmed: Boolean!, proofMethod: String!): Boolean! # verified order reference at handover
     bmsCompleteOrder(id: ID!): Boolean!   # SHIPPED → COMPLETED
     bmsCancelOrder(id: ID!, confirmed: Boolean!): Boolean!     # (PENDING/PAID/PACKING) → CANCELLED (คืน reserved)
     bmsReturnOrder(id: ID!, confirmed: Boolean!): Boolean!     # (SHIPPED/COMPLETED) → RETURNED (คืนสต็อก)
@@ -5894,7 +5898,7 @@ export const typeDefs = /* GraphQL */ `
     bmsUpsertMembershipTier(input: BmsMembershipTierInput!): BmsMembershipTier!
     bmsDeleteMembershipTier(id: ID!): BmsTierDeleteResult!          # ยังมีสมาชิกอยู่ = ปิดใช้งานแทนลบ
     bmsEnrollMember(phone: String!, name: String): BmsEnrollMemberResult!   # permission member.manage
-    bmsAdjustLoyaltyPoints(customerId: ID!, points: Int!, note: String!): BmsLoyaltyBalance!   # permission loyalty.adjust — ต้องมีเหตุผล
+    bmsAdjustLoyaltyPoints(customerId: ID!, points: Int!, note: String!, idempotencyKey: String!): BmsLoyaltyBalance!   # permission loyalty.adjust — ต้องมีเหตุผล
     bmsReviewMemberTier(customerId: ID): BmsTierReviewResult!       # ไม่ส่ง customerId = ทบทวนทุกคน
     bmsExpireLoyaltyPoints: BmsLoyaltyExpireResult!                 # ยังไม่มี cron จริง ต้องกดเอง
 

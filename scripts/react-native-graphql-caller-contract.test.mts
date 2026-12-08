@@ -78,11 +78,12 @@ test("RN money callers retain stable retry keys and filter second-person permiss
     mintsSaleKeyOnce,
     "the sale retry key must be minted once and kept in idempotencyRef, so a retry reuses it"
   );
-  assert.match(detail, /returnKey\.current \?\?= createIdempotencyKey\(/);
+  assert.match(detail, /returnKey\.current \?\?= saved\?\.idempotencyKey \?\? createIdempotencyKey\(/);
+  assert.match(detail, /savePendingSaleAction\(journalScope, journal\)/);
   assert.match(detail, /'exchange-return'/);
   assert.match(detail, /'full-return'/);
   assert.match(detail, /mode: action === 'RETURN_FULL' \? 'FULL' : 'PARTIAL'/);
-  assert.match(detail, /voidKey\.current \?\?= createIdempotencyKey\('void'\)/);
+  assert.match(detail, /voidKey\.current \?\?= saved\?\.idempotencyKey \?\? createIdempotencyKey\('void'\)/);
   assert.match(
     detail,
     /note:\s*`\[\$\{returnReason\}\] \$\{reason\.trim\(\)\}`/
