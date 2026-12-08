@@ -17,5 +17,6 @@ test('manual loyalty adjustment binds key and result in the same transaction as 
   assert.match(service, /IdempotencyConflictError/);
   assert.match(resolver, /idempotencyKey: args\.idempotencyKey/);
   assert.match(schema, /bmsAdjustLoyaltyPoints\(customerId: ID!, points: Int!, note: String!, idempotencyKey: String!\)/);
-  assert.match(ui, /crypto\.randomUUID\(\)/);
+  assert.match(ui, /prepareLoyaltyAdjustment\(/);
+  assert.match(ui, /finishLoyaltyAdjustment\(/);
 });
