@@ -2218,7 +2218,9 @@ numbers, tiers, discounts, and points. Operator detail and the go-live checklist
 - **Customer AI may read only its own balance.** `get_loyalty_points` resolves identity from the
   server-established `(tenant_id, channel, customer_ref)` and never redeems or adjusts points.
 Staff writes require `member.manage`, `loyalty.settings`, or `loyalty.adjust` as appropriate; a
-  manual adjustment requires a reason and audit.
+  manual adjustment requires a reason, audit and a stable request key. The browser persists only
+  a hashed actor/customer/request scope and key before transport, reuses it after reload, and
+  refuses a changed payload or unavailable journal until the uncertain attempt is reviewed.
 - **Maintenance is scheduled work, not a read side effect.**
   `POST /api/bms/loyalty/maintenance` expires grants FIFO and re-reviews tiers. The GitHub workflow
   calls it only when `BMS_APP_BASE_URL` and `BMS_CRON_SECRET` are configured; verify actual runs in
