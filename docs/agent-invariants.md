@@ -2091,7 +2091,9 @@ findings from 2026-09-04 are folded in below as durable rules, not "recent bug" 
   `fulfillment_type` (`10.134`, `10.160`).** The public cart quote binds the selected active
   branch, current catalog price and stock. Confirmation rechecks and reserves the branch in the
   order transaction. Only a paid `PACKING` retail pickup may be marked ready by a staff actor
-  with `order.ship` and branch access. Ready does not mean handed over; a second explicit
+  with `order.ship` and branch access. Readiness locks each reserved inventory row through its
+  commit so a concurrent adjustment cannot make the ready message stale at commit. Ready does
+  not mean handed over; a second explicit
   order-reference check records actor/time/proof and consumes reserved stock atomically. A
   signed checkout link may display only recorded readiness. Legacy audited handovers have
   `LEGACY_UNRECORDED`, never fabricated recipient proof. Uncollected paid orders need human
