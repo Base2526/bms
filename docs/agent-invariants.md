@@ -169,10 +169,13 @@ Generated report exports (`lib/bms/reportEngine.ts`, `lib/bms/documentGenerator.
 shape: date-range validation, report assembly, optional AI executive summary, file persistence, DB row,
 and audit all belong in `generateReport()`, while API layers stay thin. Downloaded files must go through
 the tenant-gated `/api/bms/reports/download/[id]` route, never the bare `/api/files/[id]` path, because
-generated reports may contain revenue/profit/customer data. General PDF output embeds the bundled
-OFL Sarabun font for Thai values, but the report builders still supply English labels and have no
-viewer-language parameter. Statutory VAT/stock-ledger reports remain XLSX/CSV-only until their
-preamble, grouped headings and totals have a complete PDF layout. PDF rejects more than 10,000
+generated reports may contain revenue/profit/customer data. History, direct download and email
+must recheck the actor's current branch rights against the report's persisted scope for every
+report type. A restricted user cannot read an old shop-wide file with no explicit branch scope.
+General PDF output embeds the bundled OFL Sarabun font for Thai values, but the report builders
+still supply English labels and have no viewer-language parameter. Statutory VAT/stock-ledger
+reports remain XLSX/CSV-only until their preamble, grouped headings and totals have a complete
+PDF layout. PDF rejects more than 10,000
 rows instead of silently dropping rows.
 Report field completeness is a two-step contract, not one: a summary query (e.g. `getSalesSummary()`,
 `listLowStock()` in `lib/bms/reports.ts`/`products.ts`) can return a field that never reaches any
