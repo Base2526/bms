@@ -23,6 +23,7 @@ SOURCE = ROOT / "docs" / "public-pos-guides"
 OUTPUT = ROOT / "apps" / "web" / "public" / "guides" / "pos"
 DATE = "21 พฤศจิกายน 2026"
 PET_SUPPLY_DATE = "23 พฤศจิกายน 2026"
+TAX_ACCOUNTING_DATE = "8 ธันวาคม 2026"
 GUIDES = {
     "retail": ("ร้านค้าปลีกและค้าส่ง", False),
     "board-game": ("ร้านบอร์ดเกม", False),
@@ -30,6 +31,7 @@ GUIDES = {
     "pharmacy": ("ร้านขายยา", False),
     "pet-supply": ("ร้านขายอาหารสัตว์", False),
     "building-materials": ("ร้านวัสดุก่อสร้าง", True),
+    "tax-accounting": ("ภาษีและบัญชี", False),
 }
 
 
@@ -222,7 +224,7 @@ def parse_rows(lines):
 
 
 def build_one(slug, label, pilot):
-    date = PET_SUPPLY_DATE if slug == "pet-supply" else DATE
+    date = TAX_ACCOUNTING_DATE if slug == "tax-accounting" else PET_SUPPLY_DATE if slug == "pet-supply" else DATE
     source = SOURCE / f"{slug}-th.md"
     lines = []
     for line in source.read_text(encoding="utf-8").splitlines():

@@ -1674,7 +1674,7 @@ const generateReportTool: BmsTool = {
     type: "object",
     properties: {
       reportType: { type: "string", enum: [...REPORT_TYPES], description: "Which report to generate." },
-      locationId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified permitted branch UUID; omit only for requested all branches." },
+      locationId: { type: "string", description: "For VAT_SALES, VAT_PURCHASE, STOCK_LEDGER or BOARD_GAME_ANALYTICS: verified permitted branch UUID. Omit for all authorized branches." },
       areaId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified area UUID, requires locationId. This report supports XLSX only and explicit dates up to 92 days." },
       dateFrom: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       dateTo: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
@@ -1724,7 +1724,7 @@ const emailReportTool: BmsTool = {
     type: "object",
     properties: {
       reportType: { type: "string", enum: [...REPORT_TYPES], description: "Which report to generate." },
-      locationId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified permitted branch UUID." },
+      locationId: { type: "string", description: "For VAT_SALES, VAT_PURCHASE, STOCK_LEDGER or BOARD_GAME_ANALYTICS: verified permitted branch UUID. Omit for all authorized branches." },
       areaId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified area UUID; requires branch. XLSX and explicit 1–92 day dates required." },
       dateFrom: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       dateTo: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },

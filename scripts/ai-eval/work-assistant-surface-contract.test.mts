@@ -226,7 +226,8 @@ test("a proposal shows what will execute, and an outbound recipient must be revi
   assert.match(drawer, /Object\.entries\(proposal\.args/);
   assert.match(drawer, /isEmailReport/);
   assert.match(drawer, /disabled=\{isEmailReport && !recipientValid\}/);
-  assert.match(drawer, /isKnownRecipient === false/);
+  assert.match(drawer, /isKnownRecipient === true/);
+  assert.match(drawer, /toValue\.trim\(\)\.toLowerCase\(\) === String\(proposal\.args\?\.to/);
 });
 
 test("the register guide surface stays inside the register", () => {

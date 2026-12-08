@@ -262,6 +262,7 @@ export default function TaxDocumentsPage() {
         }
       `}</style>
       <AdminPageHeader title={t("admin_tax_documents.page_title")}>
+        <Button href="/learn/tax-accounting" target="_blank" rel="noopener noreferrer">{t("admin_tax_documents.tax_accounting_guide")}</Button>
         <Select
           allowClear
           value={locationId}
