@@ -12,6 +12,7 @@ import {
   payOrder,
   packOrder,
   shipOrder,
+  markRetailPickupReady,
   handoverRetailPickup,
   completeOrder,
   cancelOrder,
@@ -140,7 +141,7 @@ export const bmsOrdersResolvers = {
                 CASE WHEN d.id IS NULL THEN 0 ELSE GREATEST(d.total_amount - d.deposit_paid, 0) END AS deposit_balance_due,
                 d.status AS deposit_status,
                 o.coupon_code, o.preferred_carrier, o.fulfillment_type, o.retail_fulfillment_type,
-                o.quote_site_address, o.promised_at, o.location_id,
+                o.quote_site_address, o.promised_at, o.location_id, o.retail_pickup_ready_at, o.retail_pickup_handover_at,
                 loc.name AS location_name, loc.branch_code,
                 pd.name AS pos_device_name, pd.registered_pos_no,
                 o.pos_shift_id, o.created_at, o.updated_at,
@@ -229,7 +230,7 @@ export const bmsOrdersResolvers = {
                 CASE WHEN d.id IS NULL THEN 0 ELSE GREATEST(d.total_amount - d.deposit_paid, 0) END AS deposit_balance_due,
                 d.status AS deposit_status,
                 o.coupon_code, o.preferred_carrier, o.fulfillment_type, o.retail_fulfillment_type,
-                o.quote_site_address, o.promised_at, o.location_id,
+                o.quote_site_address, o.promised_at, o.location_id, o.retail_pickup_ready_at, o.retail_pickup_handover_at,
                 loc.name AS location_name, loc.branch_code,
                 pd.name AS pos_device_name, pd.registered_pos_no,
                 o.pos_shift_id, o.created_at, o.updated_at,
@@ -299,12 +300,19 @@ export const bmsOrdersResolvers = {
       const ok = await shipOrder(tenantId, args.id, String(requireAuth(ctx).author_id));
       return ok;
     },
-    async bmsHandoverRetailPickup(_p: unknown, args: { id: string; confirmed: boolean }, ctx: any) {
+    async bmsMarkRetailPickupReady(_p: unknown, args: { id: string; confirmed: boolean }, ctx: any) {
       await requirePermission(ctx, "order.ship");
       if (args.confirmed !== true) return false;
       const tenantId = getTenantId(ctx);
       await assertOrderBranchAccess(ctx, tenantId, args.id);
-      return handoverRetailPickup(tenantId, args.id, String(requireAuth(ctx).author_id));
+      return markRetailPickupReady(tenantId, args.id, String(requireAuth(ctx).author_id));
+    },
+    async bmsHandoverRetailPickup(_p: unknown, args: { id: string; confirmed: boolean; proofMethod: string }, ctx: any) {
+      await requirePermission(ctx, "order.ship");
+      if (args.confirmed !== true || args.proofMethod !== "ORDER_CODE") return false;
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, args.id);
+      return handoverRetailPickup(tenantId, args.id, String(requireAuth(ctx).author_id), args.proofMethod);
     },
     async bmsCompleteOrder(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "order.pay");
@@ -472,6 +480,8 @@ export const bmsOrdersResolvers = {
     retailFulfillmentType: (p: any) => p.retail_fulfillment_type ?? null,
     quoteSiteAddress: (p: any) => p.quote_site_address ?? null,
     promisedAt: (p: any) => p.promised_at instanceof Date ? p.promised_at.toISOString() : p.promised_at ?? null,
+    retailPickupReadyAt: (p: any) => p.retail_pickup_ready_at instanceof Date ? p.retail_pickup_ready_at.toISOString() : p.retail_pickup_ready_at ?? null,
+    retailPickupHandoverAt: (p: any) => p.retail_pickup_handover_at instanceof Date ? p.retail_pickup_handover_at.toISOString() : p.retail_pickup_handover_at ?? null,
     pendingRefundCount: (p: any) => Number(p.pending_refund_count ?? 0),
     pendingRefundAmount: (p: any) => Number(p.pending_refund_amount ?? 0),
     pendingRefundSince: (p: any) => p.pending_refund_since instanceof Date ? p.pending_refund_since.toISOString() : p.pending_refund_since ?? null,

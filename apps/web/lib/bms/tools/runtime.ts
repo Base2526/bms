@@ -217,6 +217,59 @@ export function hasSensitiveStaffIntent(
   );
 }
 
+const FINANCIAL_READ_TOOLS = new Set([
+  "get_dashboard", "get_sales_summary", "get_sales_insights", "get_sales_diagnostic",
+  "get_top_products",
+]);
+
+function collectReportNumbers(value: unknown, found: Set<number>, depth = 0): void {
+  if (depth > 8 || found.size > 2_000) return;
+  if (typeof value === "number" && Number.isFinite(value)) { found.add(value); return; }
+  if (typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value) && value.length < 20) {
+    found.add(Number(value)); return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value.slice(0, 200)) collectReportNumbers(item, found, depth + 1);
+  } else if (value && typeof value === "object") {
+    for (const item of Object.values(value).slice(0, 200)) collectReportNumbers(item, found, depth + 1);
+  }
+}
+
+function unsupportedCurrencyClaim(reply: string, verifiedNumbers: Set<number>): boolean {
+  const claims = [
+    ...reply.matchAll(/฿\s*(-?[\d,]+(?:\.\d+)?)/g),
+    ...reply.matchAll(/(-?[\d,]+(?:\.\d+)?)\s*(?:บาท|THB|baht)/gi),
+  ];
+  return claims.some((match) => {
+    const amount = Number(match[1].replace(/,/g, ""));
+    return !Number.isFinite(amount) || ![...verifiedNumbers].some((verified) => Math.abs(verified - amount) < 0.005);
+  });
+}
+
+/** A financial answer without a successful, authorized read has no figures to explain. */
+function unsupportedFinancialReply(opts: ToolLoopOptions, trace: ToolTraceEntry[], reply: string,
+  verifiedNumbers: Set<number>, verifiedGrossProfitNumbers: Set<number>): string | null {
+  if (opts.execCtx.surface !== "staff") return null;
+  const latest = [...opts.messages].reverse().find((message) => message.role === "user");
+  const question = messageText(latest?.content).trim();
+  if (!/(ยอดขาย|รายได้|รายรับ|กำไร|ขาดทุน|คืนเงิน|ภาษี|ต้นทุน|ลูกหนี้|ยอดรับ|sales|revenue|profit|margin|refund|tax|cost|receivable)/i.test(question)) return null;
+  const profitQuestion = /(กำไร|profit|margin)/i.test(question);
+  const netProfitQuestion = /(กำไรสุทธิ|net\s+profit)/i.test(question);
+  const relevantNumbers = profitQuestion ? verifiedGrossProfitNumbers : verifiedNumbers;
+  if (!netProfitQuestion && relevantNumbers.size > 0
+    && trace.some((entry) => entry.ok && FINANCIAL_READ_TOOLS.has(entry.tool))
+    && !unsupportedCurrencyClaim(reply, relevantNumbers)) return null;
+  const canReport = opts.execCtx.ctx?.__bmsPerms?.has?.("report.view") === true;
+  if (/[ก-๙]/u.test(question)) {
+    return canReport
+      ? "ตรวจตัวเลขนี้จากแชทไม่ได้ เพราะยังไม่มีผลอ่านรายงานที่ยืนยันได้ โปรดเปิด /admin/reports เพื่อตรวจข้อมูลตามสิทธิ์ของคุณ"
+      : "ตรวจตัวเลขนี้จากแชทไม่ได้ และบัญชีนี้ไม่มีสิทธิ์ดูรายงาน โปรดติดต่อผู้ดูแลสิทธิ์ของร้าน";
+  }
+  return canReport
+    ? "I can't verify those figures from this chat because no authorized report result was returned. Open /admin/reports to review the data you can access."
+    : "I can't verify those figures from this chat. This account has no report access; ask your shop administrator.";
+}
+
 /**
  * ลูปนี้เคยถูกเรียกว่า "bounded" แต่คุมแค่ฝั่ง AI (MAX_ROUNDS + timeout ต่อ provider call)
  * ส่วน `tool.execute` ซึ่งไปแตะ Postgres จริงไม่มีเพดานเวลาเลย — lock contention หรือ query
@@ -553,6 +606,8 @@ async function runToolLoopInternal(
 
   const proposals: ToolProposal[] = [];
   const trace: ToolTraceEntry[] = [];
+  const verifiedFinancialNumbers = new Set<number>();
+  const verifiedGrossProfitNumbers = new Set<number>();
   const messages: AnthMessage[] = [...opts.messages];
   // Provider อาจ retry/repeat tool_use เดิมใน loop เดียวกัน หลัง service write สำเร็จแล้ว
   // เก็บเฉพาะผลสำเร็จเพื่อ replay tool_result โดยไม่ execute domain action ซ้ำ; error ไม่ cache
@@ -748,7 +803,8 @@ async function runToolLoopInternal(
             ...usagePayload(),
           });
         }
-        return { reply, proposals, trace, usedAi: true };
+        return { reply: unsupportedFinancialReply(opts, trace, reply, verifiedFinancialNumbers,
+          verifiedGrossProfitNumbers) ?? reply, proposals, trace, usedAi: true };
       }
 
       // เก็บ assistant turn (มี tool_use blocks) ไว้ในสาย
@@ -809,6 +865,11 @@ async function runToolLoopInternal(
                 if (tool.sensitive) throw new Error("sensitive tool must return a proposal");
                 outcome = "ok";
                 resultContent = JSON.stringify(r.data ?? { ok: true });
+                if (FINANCIAL_READ_TOOLS.has(toolName)) collectReportNumbers(r.data, verifiedFinancialNumbers);
+                if (toolName === "get_sales_diagnostic" && traceInput.topic === "PROFIT") {
+                  const grossProfit = (r.data as { profit?: { grossProfit?: unknown } } | undefined)?.profit?.grossProfit;
+                  if (typeof grossProfit === "number" && Number.isFinite(grossProfit)) verifiedGrossProfitNumbers.add(grossProfit);
+                }
                 let fallbackReply: string | null = null;
                 if (tool.fallbackReply) {
                   try {

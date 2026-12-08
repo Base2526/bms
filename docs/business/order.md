@@ -85,6 +85,19 @@ handover uses the locked order stock transition without creating a parcel. Cance
 retain the shared templates. Apply `10.114` before deploying the
 new caller; as with all mail, real-provider delivery still needs an environment-specific check.
 
+An approved **retail quotation** or public cart pickup stores `retail_fulfillment_type='PICKUP'`
+separately from restaurant `fulfillment_type`. The cart quote binds the chosen active branch and
+rechecks current price and stock on confirmation; `createOrder()` reserves that branch in one
+transaction. Public signed checkout asks for recipient name and phone, not a shipping address,
+and shows the branch and recorded ready status. Staff with `order.ship` explicitly mark the
+`PACKING` order ready after checking its reservation; handover requires them to verify the
+presented order reference and confirm again. Only handover consumes reserved stock and records
+an attributed `ORDER_CODE` attestation in the order transaction. After the ready commit, a
+bilingual status email is attempted for customers with an email address (`10.161`); delivery is
+best-effort, and checkout remains the recorded status source. Cancellation before handover
+releases reservation; return after handover uses the shared order return path. This source
+workflow still needs DB/browser proof and a branch pilot before public availability claims.
+
 **Staff action alerts (2026-09):** a committed non-POS order creates a persistent, user-scoped
 notification for staff with `order.view`; reaching `PAID` notifies the staff who hold `order.ship`,
 and an accepted restaurant online order that creates kitchen tickets notifies staff with

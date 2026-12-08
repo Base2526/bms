@@ -327,7 +327,8 @@ async function handleGET(
     //
     // แถวเก่าทั้งหมดถูก backfill เป็น public ตอน migrate เพื่อไม่ให้ของที่ใช้งานอยู่พัง
     // ค่าที่หายไป/ค่าแปลกปลอมถือเป็น private (fail closed) ไม่ใช่ปล่อยผ่าน
-    if (String(row.visibility ?? "private") !== "public") {
+    const sensitiveStoredName = isInboxStoredFilename(row.filename) || isPaymentSlipStoredFilename(row.filename);
+    if (String(row.visibility ?? "private") !== "public" || sensitiveStoredName) {
       actorIds ??= await actorIdsForFileRequest();
       const ownerMatch =
         Boolean(row.owner_user_id) && actorIds.includes(String(row.owner_user_id));
@@ -455,7 +456,7 @@ async function handleGET(
 
     const baseHeaders: Record<string, string> = {
       "Content-Type": mime,
-      "Cache-Control": String(row.visibility ?? "private") === "public"
+      "Cache-Control": String(row.visibility ?? "private") === "public" && !sensitiveStoredName
         ? "public, max-age=31536000, immutable"
         : "private, no-store, max-age=0",
       "Content-Disposition":

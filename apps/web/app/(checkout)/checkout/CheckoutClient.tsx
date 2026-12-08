@@ -329,6 +329,7 @@ export default function CheckoutClient({
               {pickup && <div className={styles.notice}>
                 <strong>{t("checkout.pickup_notice")}</strong>
                 {checkout.fulfillment.locationName && <p>{t("checkout.pickup_branch")}: {checkout.fulfillment.locationName}</p>}
+                {checkout.fulfillment.readyAt && !checkout.fulfillment.handoverAt && <p>{t("checkout.pickup_ready_notice")}</p>}
               </div>}
               {delivery.complete && !editingDelivery ? (
                 <div className={styles.savedDelivery}>

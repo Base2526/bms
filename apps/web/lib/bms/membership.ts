@@ -13,9 +13,11 @@
 // พร้อมกัน ห้ามยิงหลัง commit
 // =============================================================
 
+import crypto from "crypto";
 import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { IdempotencyConflictError, IDEMPOTENCY_CONFLICT_MESSAGE } from "./idempotencyErrors";
 import { insertAuditInTx, type AuditActorInput } from "./audit";
 import { maskPhoneForDevice } from "./phoneMask";
 import {
@@ -1133,15 +1135,35 @@ export async function adjustPoints(args: {
   points: number;
   note: string;
   actorUserId?: string | null;
+  /** Required by the staff mutation; optional only for internal synthetic seed callers. */
+  idempotencyKey?: string;
 }): Promise<{ balance: number }> {
   const points = Math.trunc(args.points);
   if (points === 0) throw new Error("จำนวนแต้มต้องไม่เป็น 0");
   const note = args.note.trim();
   if (!note) throw new Error("ต้องระบุเหตุผลของการปรับแต้ม");
+  const key = args.idempotencyKey?.trim() ?? null;
+  if (args.idempotencyKey !== undefined && (!key || key.length < 8 || key.length > 200))
+    throw new Error("idempotencyKey ไม่ถูกต้อง");
+  const requestHash = key ? crypto.createHash("sha256").update(JSON.stringify({
+    customerId: args.customerId, points, note, actorUserId: args.actorUserId ?? null,
+  })).digest("hex") : null;
 
   const client = await getClient();
   try {
     await beginTenantTx(client, args.tenantId, { editorId: args.actorUserId });
+    if (key) {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [args.tenantId, key]);
+      const prior = await client.query<{ request_hash: string; balance_after: number }>(
+        `SELECT request_hash, balance_after FROM bms_loyalty_adjust_idempotency
+          WHERE tenant_id=$1 AND idempotency_key=$2`, [args.tenantId, key]);
+      if (prior.rowCount) {
+        if (prior.rows[0].request_hash !== requestHash)
+          throw new IdempotencyConflictError(IDEMPOTENCY_CONFLICT_MESSAGE, "loyalty.adjust");
+        await client.query("COMMIT");
+        return { balance: Number(prior.rows[0].balance_after) };
+      }
+    }
     const { balance } = await lockMemberPointsInTx(client, args.tenantId, args.customerId);
     const settings = await getLoyaltySettingsInTx(client, args.tenantId);
 
@@ -1163,6 +1185,12 @@ export async function adjustPoints(args: {
        VALUES ($1, $2, 'loyalty.adjust', $3, $4)`,
       [args.tenantId, args.actorUserId ?? "system", args.customerId,
         JSON.stringify({ points, note, balanceAfter: next })]
+    );
+    if (key) await client.query(
+      `INSERT INTO bms_loyalty_adjust_idempotency
+         (tenant_id, idempotency_key, request_hash, customer_id, balance_after)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [args.tenantId, key, requestHash, args.customerId, next]
     );
     await client.query("COMMIT");
     return { balance: next };

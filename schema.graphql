@@ -1978,6 +1978,7 @@ type BmsCustomerTimelineEntry {
 
 type BmsDailySales {
   day: String!
+  netRevenue: Float
   orders: Int!
   revenue: Float!
 }
@@ -1988,6 +1989,7 @@ type BmsDashboard {
   lowStockCount: Int!
   orderCount: Int!
   ordersByStatus: [BmsStatusCount!]!
+  restrictedToBranches: Boolean!
   revenueToday: Float!
   revenueTotal: Float!
   salesDaily: [BmsDailySales!]!
@@ -4013,6 +4015,8 @@ type BmsOrder {
   quoteSiteAddress: String
   registeredPosNo: String
   retailFulfillmentType: String
+  retailPickupHandoverAt: String
+  retailPickupReadyAt: String
   shipping_fee: Float!
   status: BmsOrderStatus!
   total_amount: Float!
@@ -10589,7 +10593,7 @@ type Mutation {
   bmsAddConversationNote(body: String!, id: ID!, mentionedUserIds: [ID!]): BmsConversationNote
   bmsAddCustomerAddress(address: String!, districtCode: String, id: ID!, isDefault: Boolean, label: String, postcode: String, provinceCode: String, subdistrictCode: String): BmsCustomerAddress!
   bmsAdjustAiCredits(amount: Int!, note: String): Boolean!
-  bmsAdjustLoyaltyPoints(customerId: ID!, note: String!, points: Int!): BmsLoyaltyBalance!
+  bmsAdjustLoyaltyPoints(customerId: ID!, idempotencyKey: String!, note: String!, points: Int!): BmsLoyaltyBalance!
   bmsAdjustStock(delta: Int!, idempotencyKey: String, locationId: ID!, note: String, size: String!, sku: String!): BmsVariant!
   bmsApplyMasterDrugSuggestion(masterDrugCode: String!, productSku: String!): BmsPharmacyProductPolicy!
   bmsApplyStarterCategories: BmsStarterCategoryApplyResult!
@@ -10672,7 +10676,7 @@ type Mutation {
   bmsGenerateInStoreBarcode: String!
   bmsGenerateMedicationSuggestions(assessmentId: ID!): BmsPharmacyAssessment!
   bmsGenerateReport(input: BmsGenerateReportInput!): BmsGenerateReportResult!
-  bmsHandoverRetailPickup(confirmed: Boolean!, id: ID!): Boolean!
+  bmsHandoverRetailPickup(confirmed: Boolean!, id: ID!, proofMethod: String!): Boolean!
   bmsIgnoreBankStatementEntry(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
   bmsImportProducts(commit: Boolean = false, items: [BmsProductImportRowInput!]!): BmsProductImportResult!
   bmsImprovementCommand(input: BmsImprovementInput!): BmsChecklistCommandResult!
@@ -10684,6 +10688,7 @@ type Mutation {
   bmsMarkAllMentionsRead: Boolean!
   bmsMarkConversationRead(id: ID!, observedLatestMessageId: ID): Boolean!
   bmsMarkMentionRead(id: ID!): Boolean!
+  bmsMarkRetailPickupReady(confirmed: Boolean!, id: ID!): Boolean!
   bmsMaterialCommand(input: BmsMaterialInput!): BmsChecklistCommandResult!
   bmsMergeCustomers(keepId: ID!, mergeId: ID!, review: BmsCustomerMergeReviewInput): Boolean!
   bmsOpenPosShift(deviceId: ID!, openingFloat: Float = 0, pharmacistUserId: ID): BmsOpenShiftResult!
