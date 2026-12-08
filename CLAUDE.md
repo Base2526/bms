@@ -72,7 +72,7 @@ prove a target tenant is enabled or migrated. Area index (narrative per entry in
 | Emergency Offline (mobile cash queue) | `10.5` | [cloud-hybrid-pos.md](docs/business/cloud-hybrid-pos.md) |
 | Thai tax evidence, expenses, supplier notes, receipt-QR invoice requests + PDF email | `10.8`–`10.13`, `10.23`–`10.25`, `10.37`–`10.39`, `10.58` | [pos.md](docs/business/pos.md#cloud-receipt-qr--full-tax-invoice-request-1038) |
 | Delivery platforms | `10.12`, `10.14`, `10.21` | [delivery-platforms.md](docs/integrations/delivery-platforms.md) |
-| Retail Local (licence fail-open, registry, installer reports) · release identity (installer filename must match package/platform/version; conflicting rows hidden) | `10.15`–`10.20`, `10.27`–`10.36` · `10.139` — **branch; not applied to production** | [retail-local.md](docs/business/retail-local.md) |
+| Retail Local (licence fail-open, registry, installer reports) · release identity (installer filename must match package/platform/version; conflicting rows hidden) | `10.15`–`10.20`, `10.27`–`10.36` · `10.139` — **merged (#452); not applied to production** | [retail-local.md](docs/business/retail-local.md) |
 | Social Login · sample-data ledger · verified shop owner = Administrator (repair of email-signup owners left on Manager) | `10.22` · `10.26`, `10.30` · `10.121`, `10.128` | [agent-invariants](docs/agent-invariants.md) · [owner-repair rollout](docs/architecture/owner-repair-rollout.md) |
 | Cross-SKU buy-A-get-B gifts | `10.41` | [pos.md](docs/business/pos.md) |
 | Customer chat facts: restaurant/pharmacy assistance, table details, parking, answer evidence | `10.43`–`10.44`, `10.51`–`10.53` | [ai/quality.md](docs/ai/quality.md) |
@@ -93,6 +93,9 @@ prove a target tenant is enabled or migrated. Area index (narrative per entry in
 | Lot identity through branch transfers | `10.107` — **WIP for rollout; committed and clone-DB verified, production deployment unverified** | [system.md](docs/architecture/system.md) · [inventory.md](docs/business/inventory.md) |
 | File ownership + private community-chat media (personal uploads bound to a user; chat media needs membership) | `10.109` | [database.md](docs/architecture/database.md) · [files API README](apps/web/app/api/files/README.md) |
 | Bank reconciliation (imported statements are evidence only; a match exists only after a reviewer confirms it) | `10.110` | [bank-reconciliation.md](docs/business/bank-reconciliation.md) |
+| POS connection incident timeline and Support search (legacy diagnostic free text scrubbed) | `10.140` — **not applied to production** | [support-diagnostics.md](docs/business/support-diagnostics.md) |
+| POS sale request digest, exact-replay loyalty adjustments, private legacy Inbox/slip files, retail Click & Collect ready/handover + ready email, branch-scoped saved reports | `10.157`–`10.161` — **not applied to production** | [database.md](docs/architecture/database.md) · [order.md](docs/business/order.md) · [pos-backend recheck](docs/architecture/pos-backend-recheck-2026-12-07.md) |
+| One-shot generated-report email attempts, branch-scoped VAT/stock-ledger exports, `/learn/tax-accounting` guide | `10.162` — **not applied to production** | [ai/tools.md](docs/ai/tools.md) · [database.md](docs/architecture/database.md) · [learning-center.md](docs/ui/learning-center.md) |
 | Reviewed customer merges, signed web-chat sessions, Work Assistant, desktop shell, native printing, mobile QR pairing, stock integrity (receiving/counts/lots), admin knowledge search + public feature search, Inbox AI reply delivery status, release feature manifest, server-reviewed public retail cart (published packs), retry-safe shipment creation, tenant-settings Administrator gate, Thai/English POS/mobile/desktop language switching, operator error messages, admin-session live gates, log redaction ([logging-and-triage.md](docs/architecture/logging-and-triage.md)), HTTPS-only pairing links, same-shift offline replay, all-or-nothing partial-return lines with replay matching, Inbox list/detail split and race-safe mark-read, supplier master editor (`bmsUpsertSupplier`), transactional customer master writes, validated shipping settings, configured-only realtime WebSocket URL | no migration | [crm.md](docs/business/crm.md) · [work-assistant-coverage.md](docs/ai/work-assistant-coverage.md) · [pos.md](docs/business/pos.md) · [inventory.md](docs/business/inventory.md) · [release-feature-control.md](docs/release-feature-control.md) |
 
 Migrations not yet applied to production: [CLAUDE.local.md](CLAUDE.local.md) § ก่อน production —
@@ -104,7 +107,11 @@ for handling environments that ran the old audit filenames. The building-materia
 `10.133`–`10.137` before its code is deployed: `10.134`, `10.136` and `10.137` are read by every
 order insert, POS price check and PO create/receipt (declared in schema-readiness). `10.139` hides
 existing Retail Local release rows whose filename disagrees with their metadata; run the read-only
-release identity diagnostic before applying it. `npm run gate` passed on 2026-11-24
+release identity diagnostic before applying it. `10.140` irreversibly nulls legacy
+`bms_support_events.message` and non-coded context. `10.157`, `10.158` and `10.160` are read by
+POS sale, loyalty adjustment and order paths (declared in schema-readiness), so apply them before
+deploying current `develop`. `10.159` makes recognised Inbox/slip files private; never revert it to
+public. `npm run gate` passed on 2026-11-24
 (`recheck/full-system-2026-11-24`; DB contract suites green on throwaway databases); this does not
 establish production deployment or DB migration verification.
 

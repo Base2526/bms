@@ -2,8 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Earlier entries were brought up to date on 2026-11-25 (through PR #451 and branch migration `10.139`);
-the 2026-12-07 Kiosk follow-up is at the end of this log. The
+Entries were brought up to date on 2026-12-08 (through PR #481 and migration `10.162`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1295,8 +1294,7 @@ correct schema. `npm run gate` exited 0 (419 pure files, 3,962 tests, 3,956 pass
 some stock/points mutations, post-commit audits, legacy public Inbox files, hardware and providers)
 are listed in the ledger and are not verified in production.
 
-**Retail Local release identity (`10.139`, branch `codex/retail-local-release-identity`, not applied
-to production).** Historical filename inference matched the `BMS-POS-Plus` brand token before the
+**Retail Local release identity (`10.139`, #452, not applied to production).** Historical filename inference matched the `BMS-POS-Plus` brand token before the
 explicit `Server` marker, so a Server installer could be listed or offered to Desktop update as POS.
 - **Upload:** the form and service classify the package only from explicit `POS`, `Server` or
   `Server-POS` filename markers (`retailLocalReleaseFilename.ts`) and reject a mismatch with the
@@ -1324,6 +1322,50 @@ Pure release filename (4/4), online-build identity (2/2), identity diagnostic (1
 (`retail-local-release-flow-db-contract`, `retail-local-release-identity-migration-db-contract`),
 typecheck and build were not run in that pass.
 
+**POS connection diagnostics and support history (`10.140`, #453, not applied to production).**
+POS devices record a server-backed connection incident timeline that Support can search; see
+[business/support-diagnostics.md § POS connection incident timeline](business/support-diagnostics.md).
+**`10.140` permanently scrubs existing data:** it sets every `bms_support_events.message` to NULL
+and keeps only allowlisted coded keys in `context`. The old free text cannot be recovered and is
+no longer searchable.
+
+**Outpatient clinic technical pilot (`10.141`–`10.143`, #454–#461, flag off, not applied to
+production).** The work is a one-branch outpatient pilot behind a disabled flag:
+- appointments with idempotent reschedule (`10.142`) and status transitions;
+- cashier reads;
+- emergency access revocation that guards stale chart views (`10.143`);
+- a public clinic guide with a step-by-step flow;
+- the shop's business type on the platform tenants page.
+
+The EMR source-of-truth decision is still pending, and clinical and privacy acceptance are release
+gates. See [business/clinic-pilot-technical-th.md](business/clinic-pilot-technical-th.md) and the
+phase 1 and emergency revocation acceptance records. #455–#457 also render the public header and
+plan pricing in the initial HTML, and repair the local dev origin.
+
+**Restaurant and food/beverage customer Kiosks (`10.144`–`10.156`, #461–#471 plus direct commits
+`bb87f0a2`/`55b7e992`, assisted pilots, No-Go for live customers).** The work added:
+- restaurant self-order Kiosk ordering (`10.144`–`10.145`);
+- a separate Desktop Kiosk device with a signed private Windows installer and branch download
+  (`10.146`–`10.147`);
+- traces from accepted order and item to sale (`10.148`–`10.149`, `10.152`);
+- multiple devices and attract media (`10.150`–`10.151`);
+- payment confirmation (`10.153`);
+- a food/beverage TAKEAWAY counter-pickup Kiosk (`10.154`);
+- physical-device attribution (`10.155`);
+- a request fingerprint and a default-off QR self-checkout gate (`10.156`).
+
+The native Android customer shell is source-only; it covers LAN printer setup and POS-backed
+queue status and was verified on an API 37 emulator. macOS window controls and setup paste were
+fixed, and a bilingual `/learn/kiosk` guide with a narrated flow was added. Target DB sign-off, the
+signed installer, MDM/target screen and physical printer acceptance remain open. See
+[business/restaurant-kiosk-pilot-checklist.md](business/restaurant-kiosk-pilot-checklist.md),
+[business/retail-kiosk-pilot-checklist.md](business/retail-kiosk-pilot-checklist.md) and
+[business/order-origin.md](business/order-origin.md).
+
+**Queue board audio and fullscreen (#472–#474, no migration).** The managed queue screen owns pickup
+call audio, while queue-board audio, refresh and native fullscreen are more reliable and show a
+compact audio status. Hidden Retail Local releases are hidden in the admin table by default.
+
 **Kiosk full recheck (2026-12-07, no migration; branch `codex/kiosk-full-recheck-20261207`)** — ran
 [kiosk-full-recheck-prompt-th.md](business/kiosk-full-recheck-prompt-th.md) across retail and
 restaurant guest/staff surfaces, Mobile, Desktop/Android shells, installer releases and the staff
@@ -1336,7 +1378,7 @@ no longer hashes the file on every page load. Verified on a throwaway fixture DB
 Electron/browser fixtures only; Android changes are source-only (Gradle blocked in that
 environment). Live-customer status stays No-Go.
 
-**Kiosk connection and printer follow-up (2026-12-07; separate source/fixture evidence)** —
+**Kiosk connection and printer follow-up (2026-12-07, #475; separate source/fixture evidence)** —
 [connection/printer ledger](architecture/kiosk-backend-printer-recheck-2026-12-07.md) records
 bounded JSON/status validation for both guest pages, uncertain-send privacy hold after 120 seconds
 with the exact retry preserved, and tighter Desktop/Android classification of URL, device and PIN
@@ -1346,7 +1388,7 @@ Android build blocker for source validation only. Connected Android instrumentat
 screen/MDM, signed installer, real KDS and sale-receipt printer acceptance remain open; both
 customer pilots are still **No-Go**. Neither ledger proves production deployment.
 
-**POS + backend recheck (2026-12-07, no migration; branch `codex/pos-backend-recheck-20261207`)** —
+**POS + backend recheck (2026-12-07, no migration, #477)** —
 ran [pos-backend-recheck-prompt-th.md](business/pos-backend-recheck-prompt-th.md); findings, fixes and
 residuals are in [architecture/pos-backend-recheck-2026-12-07.md](architecture/pos-backend-recheck-2026-12-07.md).
 Fixes: a deposit key reused for another payment is refused; store credit issue and admin bulk stock
@@ -1358,4 +1400,37 @@ storefront identity; device-only reads mask phone numbers; Desktop sets Electron
 the token and link bridges; Mobile pairs over `https` only in release builds and keeps the token out
 of backups. Verified on throwaway restored databases, desktop/mobile suites and an unpacked desktop
 build only; the tenant-wide dashboard scope, mobile return/void key persistence, sale body hashing
-and a loyalty adjust key remain residual. Nothing was deployed.
+and a loyalty adjust key remain residual. Nothing was deployed. (#480 closed the sale body hashing
+and loyalty adjust key residuals with `10.157`/`10.158`.)
+
+**Profile permissions and staff sales insights (#478–#479, no migration).** The profile page groups
+permissions by area with search. The staff Work Assistant gained sales insight and diagnostic tools;
+see [ai/tools.md](ai/tools.md).
+
+**POS+ branch scope, retries and retail Click & Collect (`10.157`–`10.161`, #480, not applied to
+production).**
+- **`10.157`:** stores the digest of each validated POS sale request, so a retry key only replays a
+  matching body; existing orders keep NULL.
+- **`10.158`:** makes manual loyalty adjustments exact-replay commands, and the retry key survives
+  reloads.
+- **`10.159`:** makes recognised legacy Inbox and payment-slip files private. Its rollback note
+  forbids making them public again.
+- **`10.160`:** adds retail pickup ready/handover columns. Stock is locked before readiness, and
+  handover consumes the reserved stock with proof and audit in one transaction.
+- **`10.161`:** adds a bilingual `order.pickup.ready` email, sent only after the ready commit.
+- **Reports:** saved report files are scoped to the user's current branch rights, and report AI
+  highlights are composed only from verified facts.
+- **Readiness:** `10.157`, `10.158` and `10.160` are in schema-readiness because POS sale, loyalty
+  adjustment and order reads use them. See [architecture/database.md](architecture/database.md).
+
+**Generated-report email attempts and tax-accounting guide (`10.162`, #481, not applied to
+production).**
+- **`10.162`:** adds `bms_report_email_attempts`, which claims one send per tenant, generated file
+  and recipient hash. A success replays without a second email; a provider error becomes `UNKNOWN`
+  and is never retried automatically.
+- **Tax reports:** VAT sales/purchase and stock-ledger reports accept one verified branch.
+- **Guide:** `/learn/tax-accounting` and its Thai Word/PDF handbook were added.
+- **Tests:** pure contracts passed on 2026-12-08; the new DB contracts, typecheck and build were not
+  run in that pass.
+
+See [ai/tools.md](ai/tools.md) and [architecture/database.md](architecture/database.md).
