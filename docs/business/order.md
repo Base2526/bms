@@ -92,7 +92,9 @@ transaction. Public signed checkout asks for recipient name and phone, not a shi
 and shows the branch and recorded ready status. Staff with `order.ship` explicitly mark the
 `PACKING` order ready after checking its reservation; handover requires them to verify the
 presented order reference and confirm again. Only handover consumes reserved stock and records
-an attributed `ORDER_CODE` attestation in the order transaction. Cancellation before handover
+an attributed `ORDER_CODE` attestation in the order transaction. After the ready commit, a
+bilingual status email is attempted for customers with an email address (`10.161`); delivery is
+best-effort, and checkout remains the recorded status source. Cancellation before handover
 releases reservation; return after handover uses the shared order return path. This source
 workflow still needs DB/browser proof and a branch pilot before public availability claims.
 

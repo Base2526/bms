@@ -23,7 +23,7 @@ closed.** “Repository progress” is the 2026-11-17 review snapshot; it is not
 | A | Inventory and release evidence | 88 known workflows registered; evidence template/checker added; missing direct test links reduced to 2 | Reconcile every older inventory row and create an exact clean-commit release record |
 | B | Tenant security and RBAC | Permission matrix reads/writes now use tenant RLS context; write, actor audit and confirmation are atomic/explicit | Isolated DB denial, grants and concurrent-edit tests; Administrator UAT |
 | C | Money, stock and order integrity | Existing service and pure/DB contract suites identified; shipment audit moved into its transaction | Restored DB races, replay/rollback, backup restore and shipment-create idempotency policy |
-| D | Retail web cart and pickup | Server-reviewed variant/pack cart, branch pickup selection, staff ready/handover and signed checkout are in source | `10.160` DB/browser proof, uncollected-order policy and end-to-end branch pilot |
+| D | Retail web cart and pickup | Server-reviewed variant/pack cart, branch pickup selection, staff ready/handover/email and signed checkout are in source | `10.160`–`10.161` DB/browser/provider proof, uncollected-order policy and end-to-end branch pilot |
 | E | Branch pricing | Base/pack branch overrides, promotion windows, return snapshots and `10.116` dated branch prices exist in source | Isolated DB/browser proof, cross-channel satang tests and target rollout |
 | F | Restaurant counter and notifications | Pickup email templates/queue code exist; report digest now dispatches hourly for local send hours | Apply migrations, durable status-email retry, printer/display tests and branch pilot |
 | G | Mobile and desktop POS | Native suites exist; code and packaging work is active | Signed builds, reconnect/replay, device and OS hardware matrix |
@@ -191,8 +191,8 @@ restaurant or a shop with no active branch cannot offer the retail cart. Authent
 checks and a release-commit DB rerun remain open.
 
 Retail Click & Collect now has source support for an explicit active branch choice, branch stock
-reservation, staff ready evidence and a second staff-confirmed handover with an order-reference
-attestation (`10.160`). It remains a pilot until the migration, DB race/rollback contract,
+reservation, staff ready evidence, best-effort ready email and a second staff-confirmed handover
+with an order-reference attestation (`10.160`–`10.161`). It remains a pilot until the migrations, DB race/rollback contract,
 desktop/mobile browser flow and target-tenant setup are verified. Requested collection time,
 uncollected-order expiry and partial refund/tax evidence remain open; restaurant
 `fulfillmentType` is not used as retail authority.
@@ -348,8 +348,8 @@ counter, `P3` depends on provider authority, `P4` is regulated, `P5` is pilot qu
 
 **[01] Qualify and complete retail-specific Click & Collect.**
 
-- Source supports branch selection, signed checkout, staff ready and order-reference attested
-  handover through the existing order/stock/payment services. Run `10.160` and prove concurrent
+- Source supports branch selection, signed checkout, staff ready/email and order-reference attested
+  handover through the existing order/stock/payment services. Run `10.160`–`10.161` and prove concurrent
   collection, repeat handover, stock loss/rollback, return and branch denial on a restored DB.
 - Product owner must set requested versus promised collection time, reservation expiry and
   uncollected-order policy. Run customer and counter browser flows at both widths and a real branch
