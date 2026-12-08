@@ -714,7 +714,8 @@ export default function Page() {
                     if (p.tool === "email_report") {
                       const editKey = `${i}:${pi}`;
                       const toValue = emailEdits[editKey] ?? String(p.args.to ?? "");
-                      const isKnown = p.args.isKnownRecipient === true;
+                      const isKnown = p.args.isKnownRecipient === true
+                        && toValue.trim().toLowerCase() === String(p.args.to ?? "").trim().toLowerCase();
                       const reportLabelKey = REPORT_TYPE_LABEL_KEY[String(p.args.reportType)];
                       const reportLabel = reportLabelKey ? t(reportLabelKey) : String(p.args.reportType ?? "");
                       return (
@@ -730,6 +731,10 @@ export default function Page() {
                           </div>
                           <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
                             <Text strong>{p.summary}</Text>
+                            <Text type="secondary" style={{ fontSize: 11.5, overflowWrap: "anywhere" }}>
+                              {lang === "en" ? "Confirm bmsEmailReport" : "ยืนยัน bmsEmailReport"}: {lang === "en" ? "file" : "ไฟล์"} #{String(p.args.fileId ?? "")}
+                              {p.args.subject ? ` · ${lang === "en" ? "subject" : "หัวเรื่อง"}: ${String(p.args.subject)}` : ""}
+                            </Text>
 
                             <div style={{ display: "inline-flex", alignItems: "center", gap: 8, border: "1px solid var(--app-border)", background: "var(--app-surface-2)", borderRadius: 8, padding: "7px 11px", width: "fit-content" }}>
                               <div style={{ width: 26, height: 26, borderRadius: 6, background: "rgba(26,138,82,0.12)", color: "#1a8a52", display: "grid", placeItems: "center", flex: "none" }}>

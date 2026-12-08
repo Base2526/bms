@@ -3,7 +3,9 @@
 The public entry point is `/learn`, linked from the public header (including the mobile menu),
 footer and existing `/admin/manual`. `/learn/board-game`, `/learn/restaurant`, the pilot
 `/learn/building-materials`, and the specialist pilot `/learn/kiosk` provide ordered
-learning paths. Shared articles have a single canonical `/learn/guides/[slug]` URL; `?track=` only
+learning paths. `/learn/tax-accounting` adds six bilingual steps for reviewing tax exceptions,
+choosing the period and branch, exporting sales VAT, purchase VAT and goods/materials reports,
+checking generated files and handing them to an accountant. Shared articles have a single canonical `/learn/guides/[slug]` URL; `?track=` only
 preserves previous/next navigation. Unknown tracks/articles render a not-found page.
 
 ## Content and maintenance
@@ -16,8 +18,16 @@ The handbooks are authored in `docs/public-pos-guides/`, generated into
 `docs/public-pos-guides/README.md` for regeneration and visual review. Keep the online
 path and downloadable content aligned; a dated file can be forwarded after the site
 changes, so the online path remains the latest reference.
+The tax and accounting specialist track also has real Thai Word and PDF handbooks beside
+its heading. The report data exports described there are XLSX/CSV; full table-layout PDF
+exports are not implemented. These exports support accountant review and are not filing-ready
+PP.30 or PND.3/53 returns. Its public page links to the real tax documents, expenses and reports
+screens, while those screens and the in-app manual link back to the guide. Report generation
+requires `report.view` plus source permissions (`tax.document.view` or `expense.view` as applicable)
+and server-checked branch scope. Staff-assistant email requires `report.email`, source permission
+and human confirmation.
 
-`apps/web/lib/learning/catalog.ts` is an explicitly authored, bilingual public catalogue: 124 unique
+`apps/web/lib/learning/catalog.ts` is an explicitly authored, bilingual public catalogue: 130 unique
 articles, reused in the board-game, restaurant and building-materials paths. Every article has
 audience, menu, prerequisites, steps, success check and relevant limitations. It does not expose
 internal documentation, assistant tool metadata, permissions catalogues or tenant data. Content is
@@ -108,7 +118,7 @@ reading progress, print, copy-link and related lessons remain available with com
 The shared header now keeps four desktop choices: All guides, Getting started, Business types and
 Specialist guides. The latter two are native disclosure menus, so their server-rendered links remain
 available without JavaScript. The Business types menu contains the six business tracks; Specialist
-guides contains inventory, the Kiosk pilot, both existing pilot paths, POS and hardware, LINE OA + AI, troubleshooting and the
+guides contains tax and accounting, inventory, the Kiosk pilot, both existing pilot paths, POS and hardware, LINE OA + AI, troubleshooting and the
 launch checklist. The brand still goes home, and the original sidebar and footer stay available.
 LanguageControl remains in the header and preserves the current path, query and hash. StoreLink
 continues to determine its destination from the account state; it appears beside the desktop menu
@@ -133,6 +143,7 @@ Header navigation parity (all destinations are localized with `localizedPublicPa
 | `/learn/pharmacy` | Flat header link; sidebar link | Business types; sidebar link | Business guides group; sidebar link |
 | `/learn/building-materials` | Flat header link; sidebar link, pilot label | Business types; sidebar link, pilot label | Business guides group; sidebar link, pilot label |
 | `/learn/inventory` | Flat header link; sidebar link | Specialist guides; sidebar link | Specialist guides group; sidebar link |
+| `/learn/tax-accounting` | New guide | Specialist guides; sidebar link | Specialist guides group; sidebar link |
 | `/learn/kiosk` | No public path | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |
 | `/learn/twenty-baht-shop` | Flat header link; sidebar link, pilot label | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |
 | `/learn/factory-twine-straw` | Flat header link; sidebar link, pilot label | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |

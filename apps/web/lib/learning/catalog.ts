@@ -3,9 +3,10 @@ import { buildingMaterialsLessons } from "./buildingMaterialsLessons";
 import { petSupplyLessons } from "./petSupplyLessons";
 import { gettingStartedLessons } from "./gettingStartedLessons";
 import { kioskLessons } from "./kioskLessons";
+import { taxAccountingLessons } from "./taxAccountingLessons";
 
 export const LEARNING_REVIEWED_AT = "2026-10-28";
-export type TrackId = "getting-started" | "retail" | "board-game" | "restaurant" | "pharmacy" | "pet-supply" | "building-materials" | "inventory" | "kiosk";
+export type TrackId = "getting-started" | "retail" | "board-game" | "restaurant" | "pharmacy" | "pet-supply" | "building-materials" | "inventory" | "kiosk" | "tax-accounting";
 export type RestaurantFormat = "dine-in" | "counter-kitchen" | "pickup-delivery";
 export type RetailFormat = "general" | "variants" | "food-counter" | "wholesale";
 export type TrackFormat = RestaurantFormat | RetailFormat;
@@ -49,13 +50,14 @@ export const categoryLabels = {
 // Authored public instructions only. Never import internal tool catalogs, tenant records or secrets.
 const everyTrack: TrackId[] = ["retail", "board-game", "restaurant", "pharmacy", "building-materials"];
 export const businessTrackIds = ["retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials"] as const;
-export const specialistTrackIds = ["inventory", "kiosk"] as const;
+export const specialistTrackIds = ["inventory", "tax-accounting", "kiosk"] as const;
 const all: Role[] = ["owner", "manager", "cashier", "pharmacist"];
 const managers: Role[] = ["owner", "manager"];
 const pharmacyManagers: Role[] = ["owner", "manager", "pharmacist"];
 export const lessons: Lesson[] = [
   ...gettingStartedLessons,
   ...kioskLessons,
+  ...taxAccountingLessons,
   {
     slug: "start-here", title: bi("เริ่มต้น: เตรียมร้านและเลือกประเภทธุรกิจ", "Start here: prepare your shop"),
     summary: bi("สิ่งที่ต้องเตรียมก่อนสมัคร เลือกประเภทร้าน และวางแผนย้ายจากระบบเดิม", "Prepare your information, select a business type and plan a migration."),
@@ -1251,6 +1253,7 @@ export const tracks: Record<TrackId, { title: Localized; description: Localized;
   "pet-supply": { title: bi("ร้านขายอาหารสัตว์", "Pet supply store"), description: bi("อาหาร ขนม ทรายแมว และอุปกรณ์สัตว์เลี้ยงบน POS ค้าปลีก: ตั้งขนาดบรรจุ รับล็อต ขาย ตรวจสต็อก และตอบลูกค้าจากข้อมูลที่ตรวจได้", "Pet food, treats, litter and accessories on retail POS: configure packs, receive lots, sell, check stock and answer from verified facts."), icon: "🐾" },
   "building-materials": { title: bi("ร้านวัสดุก่อสร้าง (ทดลอง)", "Building materials (pilot)"), description: bi("คู่มือทดลองสำหรับสินค้าเป็นถุง/พาเลท ใบเสนอราคา ขายเชื่อ และรับของที่สาขา; งานตัดจากม้วน ส่งหลายเที่ยว และเจ้าหนี้ยังไม่ครบ", "Pilot guide for bags/pallets, quotations, credit sales and branch pickup; roll cutting, multi-trip delivery and payables remain incomplete."), icon: "🧱" },
   inventory: { title: bi("สต็อกและคลังสินค้า", "Inventory & warehouse"), description: bi("คู่มือเฉพาะงานที่ใช้ร่วมทุกประเภทร้าน ตั้ง Catalog รับเข้า เติมสินค้า โอน ตรวจนับ จอง กักกัน ของเสีย และกระทบยอด", "A cross-business specialist guide for catalog, receiving, replenishment, transfers, counts, reservations, quarantine, wastage and reconciliation."), icon: "📦" },
+  "tax-accounting": { title: bi("ภาษีและบัญชี", "Tax & accounting"), description: bi("ตรวจรายการภาษี เลือกงวดและสาขา ส่งออกรายงาน แล้วส่งให้นักบัญชีทำงานต่อ", "Review tax items, choose the period and establishment, export reports, then share them with your accountant."), icon: "▤" },
   kiosk: { title: bi("Kiosk (คู่มือทดลอง)", "Kiosk (pilot guide)"), description: bi("ติดตั้งและซ้อมจอสั่งเองแบบพนักงานช่วย: Restaurant, Retail และ QR โต๊ะ โดยแยกสิทธิ์ POS คิว ใบเสร็จ และข้อจำกัด QR ชำระเงิน", "Install and rehearse staff-assisted Restaurant, Retail and table-QR ordering, with POS authority, queue, receipt and payment-QR limits kept clear."), icon: "🖥️" },
 };
 
@@ -1311,6 +1314,10 @@ export const trackOrder: Record<TrackId, string[]> = {
     "kiosk-overview", "kiosk-prepare-branch", "kiosk-pair-device", "kiosk-request-pos",
     "kiosk-queue-receipt", "kiosk-manager-report", "kiosk-recovery", "kiosk-rehearsal",
   ],
+  "tax-accounting": [
+    "tax-accounting-exceptions", "tax-accounting-period-scope", "tax-accounting-sales-vat",
+    "tax-accounting-purchase-vat", "tax-accounting-stock-ledger", "tax-accounting-share",
+  ],
 };
 
 export function getLesson(slug: string) { return lessons.find((lesson) => lesson.slug === slug); }
@@ -1329,7 +1336,7 @@ export function getTrackLessons(track: TrackId, format?: TrackFormat) {
     .filter((lesson) => track !== "retail" || !format || !isRetailFormat(format) || lessonSupportsRetailFormat(lesson, format))
     .sort((a, b) => categories.indexOf(a.category) - categories.indexOf(b.category));
 }
-export function isTrack(value: string): value is TrackId { return value === "getting-started" || value === "retail" || value === "board-game" || value === "restaurant" || value === "pharmacy" || value === "pet-supply" || value === "building-materials" || value === "inventory" || value === "kiosk"; }
+export function isTrack(value: string): value is TrackId { return value === "getting-started" || value === "retail" || value === "board-game" || value === "restaurant" || value === "pharmacy" || value === "pet-supply" || value === "building-materials" || value === "inventory" || value === "kiosk" || value === "tax-accounting"; }
 export function isRestaurantFormat(value: string): value is RestaurantFormat {
   return value === "dine-in" || value === "counter-kitchen" || value === "pickup-delivery";
 }

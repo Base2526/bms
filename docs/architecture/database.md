@@ -2895,3 +2895,12 @@ Publication moves the previous published row to `SUPERSEDED` and marks the revie
 `PUBLISHED` in one tenant transaction with audit. Request key/hash makes staging retry-safe.
 Customer tools project only published facts and omit the source reference; drafts and previous
 revisions remain staff evidence, not customer claims.
+
+## Generated-report email attempts (`10.162`)
+
+`bms_report_email_attempts` claims one send per tenant, generated file id, and SHA-256
+hash of the normalized recipient. Its `CLAIMED`, `SENT`, and `UNKNOWN` states prevent
+concurrent confirms and blind retries after uncertain provider errors. The file id has no
+foreign key so deletion of an expired report cannot erase the retry guard. Tenant RLS,
+`bms_app` grants, and in-transaction claim/outcome audits protect the record. The table
+stores no recipient address; the existing mail log records delivery details.

@@ -23,7 +23,7 @@ import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { recordMovement } from "../apps/web/lib/bms/movements.ts";
 import { applyStockCount, createStockCount, recordCountItem } from "../apps/web/lib/bms/stockCounts.ts";
 import { getStockLedger } from "../apps/web/lib/bms/stockLedger.ts";
-import { buildStockLedgerReportDoc, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
+import { buildStockLedgerReportDoc, buildCsv, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
 import { taxClockOf } from "../apps/web/lib/bms/taxDocumentNumber.ts";
 
 const TAG = "stockledger-test";
@@ -204,6 +204,17 @@ test("the XLSX export is numeric and Thai-labelled", async () => {
   const a = rows.find((x) => x["รหัสสินค้า"] === SKU_A && x["สถานประกอบการ"].startsWith("สำนักงานใหญ่"));
   assert.equal(a["คงเหลือ"], 22);
   assert.equal(a["ในยอดยกมา: ไม่มีหลักฐาน"], 5);
+});
+
+test("goods and materials CSV retains the movement ledger and reconciliation sheet", async () => {
+  const report = await getStockLedger(tenantId, { from: daysAgo(10), to: today });
+  const csv = buildCsv(buildStockLedgerReportDoc(report, (date) => date));
+  assert.equal(csv.subarray(0, 3).toString("hex"), "efbbbf");
+  const text = csv.toString("utf8");
+  assert.match(text, /# บัญชีเคลื่อนไหว/);
+  assert.match(text, /# สรุปยอดสินค้า/);
+  assert.match(text, /PO:new00000/);
+  assert.match(text, /ในยอดยกมา: ไม่มีหลักฐาน/);
 });
 
 test("teardown", async () => {

@@ -873,6 +873,7 @@ const SIDEBAR_MAP_GROUPS_TH: SidebarMapGroup[] = [
     title: "การเงินและรายงาน",
     items: [
       { label: "Payment", href: ROUTES.payment, note: "ตรวจสลิป, confirm/reject และ refund ตามสิทธิ์" },
+      { label: "คู่มือภาษีและบัญชี", href: "/learn/tax-accounting", note: "ขั้นตอนตรวจรายการ เลือกงวดและสาขา ส่งออกรายงาน แล้วส่งให้นักบัญชีตรวจต่อ พร้อมขอบเขตของไฟล์และสิทธิ์ที่ใช้" },
       { label: "ลูกหนี้การค้า", href: ROUTES.receivables, note: "ยอดค้างต่อลูกค้า อายุหนี้ ใบแจ้งยอดจาก ledger และการรับชำระที่เคาน์เตอร์; ใบแจ้งยอดเป็นตัวอย่างภายใน ไม่ส่งลูกค้า" },
       { label: "ภาษีขาย", href: ROUTES.taxDocuments, note: "ใบกำกับภาษีรายเดือน รายงานภาษีขายประกอบ ภ.พ.30 และรายการที่ต้องตรวจก่อนส่งนักบัญชี — เลือกทุกสถานประกอบการจะเพิ่มช่องสำนักงานใหญ่/สาขาของร้านเราในฐานะผู้ขายในหน้าพิมพ์และไฟล์ส่งออก แยกจากสาขาลูกค้า โดยยังแยกหน้า/ชีตและยอดรวมรายสาขา; เลือกสาขาเดียวใช้รูปแบบเดิม" },
       { label: "รายจ่ายและภาษีซื้อ", href: ROUTES.expenses, note: "บันทึกหลักฐานรายจ่าย ภาษีซื้อ และหัก ณ ที่จ่าย โดยยกเลิกเป็นประวัติแทนการลบ — เลือกทุกสถานประกอบการจะเพิ่มช่องสำนักงานใหญ่/สาขาของร้านเราในฐานะผู้ซื้อในหน้าพิมพ์และไฟล์ส่งออก แยกจากสาขาซัพพลายเออร์ โดยยังแยกหน้า/ชีตและยอดรวมรายสาขา; เลือกสาขาเดียวใช้รูปแบบเดิม" },
@@ -2283,6 +2284,7 @@ const SIDEBAR_MAP_GROUPS_EN: SidebarMapGroup[] = [
     title: "Finance & reports",
     items: [
       { label: "Payment", href: ROUTES.payment, note: "Review slips, confirm/reject payments, and handle refunds when allowed" },
+      { label: "Tax & accounting guide", href: "/learn/tax-accounting", note: "Review exceptions, choose the period and branch, export reports, and hand files to an accountant, with file and permission limits." },
       { label: "Receivables", href: ROUTES.receivables, note: "Customer balances, ageing, an internal ledger-backed statement, and counter collections. The statement sends nothing to the customer." },
       { label: "Sales tax", href: ROUTES.taxDocuments, note: "Monthly tax invoices, the sales tax report for PP.30, and checks before sending to the accountant. All establishments adds our shop's seller head-office/branch columns to print and exports, separately from the customer's branch. Pages/sheets and totals remain per establishment; selecting one branch keeps the compact form." },
       { label: "Expenses & input VAT", href: ROUTES.expenses, note: "Record expense evidence, input VAT and withholding tax; voiding preserves history. All establishments adds our shop's buyer head-office/branch columns to print and exports, separately from the supplier's branch. Pages/sheets and totals remain per establishment; selecting one branch keeps the compact form." },

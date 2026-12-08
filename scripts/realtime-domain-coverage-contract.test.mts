@@ -345,6 +345,8 @@ CLASSIFIED.set("bms_kiosk_desktop_release_branches",
 
 /** การลบทั้ง tenant ไม่มี subscriber เหลืออยู่ และ outbox ของ tenant ถูก cascade ทิ้ง */
 const OPERATION_EXEMPTIONS = new Map<string, string>([
+  ["bms_report_email_attempts:INSERT", "staff-confirmed outbound email claim; the confirming UI receives the mutation result, with no cross-device subscriber"],
+  ["bms_report_email_attempts:UPDATE", "mail provider outcome is returned to the confirming UI; no realtime subscriber reads attempt state"],
   ["bms_loyalty_adjust_idempotency:INSERT", "exact-replay result committed with the points ledger; the customer points event is emitted by the ledger trigger"],
   ["bms_sales_quotations:INSERT", "quote drafts are staff-only evidence; the admin list refreshes after a command"],
   ["bms_sales_quotations:UPDATE", "quote transitions are staff-only and the admin detail/list refresh after a command"],

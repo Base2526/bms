@@ -121,6 +121,7 @@ a.card:hover{border-color:var(--learn-accent);box-shadow:0 5px 18px rgba(var(--a
 .businessTrackHero[data-track=board-game]{background:linear-gradient(110deg,#fff 0%,#faf8ff 58%,#f0edff 100%)}
 .businessTrackHero[data-track=restaurant]{background:linear-gradient(110deg,#fff 0%,#fffaf5 58%,#fff0e2 100%)}
 .businessTrackHero[data-track=pharmacy]{background:linear-gradient(110deg,#fff 0%,#f6fffb 58%,#e7f8ef 100%)}
+.businessTrackHero[data-track=tax-accounting]{background:linear-gradient(110deg,#fff 0%,#f7fbff 58%,#eaf3ff 100%)}
 .businessTrackHero[data-track=pet-supply]{background:linear-gradient(110deg,#fff 0%,#fffaf5 58%,#ffead6 100%)}
 .businessTrackHero[data-track=building-materials]{background:linear-gradient(110deg,#fff 0%,#fffaf1 58%,#f7e7c6 100%)}
 .businessTrackHero[data-track=kiosk]{background:linear-gradient(110deg,#fff 0%,#f4f9ff 58%,#e6f3ff 100%);color:#0f172a}.businessTrackHero[data-track=kiosk] p{color:#475569}
@@ -456,3 +457,39 @@ a.card:hover{border-color:var(--learn-accent);box-shadow:0 5px 18px rgba(var(--a
   .mobileNav>a:not(.button):hover{background:var(--learn-soft)}
 }
 @media(max-width:520px){.header .brand small{display:none}.header .brand img{width:33px;height:33px}.headerActions>.secondary{min-width:40px;padding:8px}.mobileMenu>summary{min-width:44px;padding:8px}.mobileMenu>summary>span{font-size:17px}}
+
+/* Tax & accounting follows the shared specialist-track shell and keeps the flow readable without JavaScript. */
+.taxOverview{margin-top:18px;padding:20px}
+.taxOverview>h2{margin:4px 0;font-size:25px;line-height:1.4}
+.taxOverviewLead{margin:0 0 15px;color:var(--app-text-secondary);font-size:13px;line-height:1.7}
+.taxJumpLinks{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.taxJumpLinks>a{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 14px;border:1px solid var(--app-border);border-radius:8px;background:var(--app-surface);font-size:12px;font-weight:650}
+.taxJumpLinks>a:first-child{border-color:var(--learn-accent);background:var(--learn-accent);color:#fff}
+.taxJumpLinks>a:hover,.taxActionLinks>a:hover{border-color:var(--learn-accent);color:var(--learn-accent)}
+.taxFlow{padding:17px;border:1px solid var(--app-border);border-radius:13px;background:var(--app-surface)}
+.taxFlow>h3{margin:0 0 11px;font-size:17px}
+.taxFirstStep{display:block;padding:15px 17px;border:1px solid #c9dcff;border-radius:11px;background:#eaf3ff;color:#15335e}
+.taxFirstStep:hover{border-color:#1677ff}
+.taxFirstStep>span:first-child{display:block;color:#166fe5;font-size:11px;font-weight:750}
+.taxFirstStep>strong{display:block;margin:5px 0;font-size:17px;line-height:1.5}
+.taxFirstStep>p{margin:0;color:#415673;font-size:12px;line-height:1.75}
+.taxPath{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:12px}
+.taxPath>i{padding:7px 10px;border:1px solid #c9dcf4;border-radius:7px;background:#fff;font-size:11px;font-style:normal;font-weight:700}
+.taxPath>b{color:#77a5e7}
+.taxReportCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:13px}
+.taxReportCard{display:flex;flex-direction:column;min-width:0;padding:13px;border:1px solid var(--app-border);border-radius:10px;background:var(--app-bg)}
+.taxReportCard:hover{border-color:var(--learn-accent)}
+.taxReportCard>span{color:var(--learn-accent);font-size:21px}
+.taxReportCard>strong{margin:3px 0;font-size:13px;line-height:1.5}
+.taxReportCard>p{flex:1;margin:0;color:var(--app-text-secondary);font-size:11px;line-height:1.6}
+.taxReportCard>small{margin-top:6px;color:var(--learn-accent);font-size:11px;font-weight:700}
+.taxWarning{display:flex;gap:9px;margin:13px 0 0;padding:10px 12px;border:1px solid #f6db9b;border-radius:9px;background:#fffbeb;color:#805513;font-size:12px;line-height:1.7}
+.taxWarning>span{flex:none;font-weight:800}
+.taxAudienceGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:13px}
+.taxAudience{min-width:0;padding:14px;border:1px solid var(--app-border);border-radius:10px;background:var(--app-bg)}
+.taxAudience h3{margin:0 0 5px;font-size:15px}
+.taxAudience p{margin:0 0 9px;color:var(--app-text-secondary);font-size:12px;line-height:1.7}
+.taxAudience>a{color:var(--learn-accent);font-size:12px;font-weight:700}
+.taxActionLinks{display:flex;flex-wrap:wrap;gap:7px}
+.taxActionLinks>a{padding:7px 9px;border:1px solid var(--app-border);border-radius:7px;background:var(--app-surface);font-size:11px;font-weight:650}
+@media(max-width:700px){.taxOverview{padding:16px}.taxOverview>h2{font-size:21px}.taxReportCards,.taxAudienceGrid{grid-template-columns:minmax(0,1fr)}.taxReportCard{min-height:0}.taxFirstStep{padding:13px}.taxFlow{padding:13px}}

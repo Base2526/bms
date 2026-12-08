@@ -363,7 +363,7 @@ test("real export adapters forward board-game filters, leave generic exports unc
     const exports: any = {};
     new Function("generateReport", "boardGameReportExportArgs", "REPORT_TYPES", "REPORT_FORMATS", "enumVal", "optString", "reqString", "ToolArgError", "isKnownReportRecipient", "exports", js)(
       async (...values: any[]) => { calls.push(values); return { fileId: 1, reportType: values[2].reportType, format: values[2].format }; },
-      h.boardGameReportExportArgs, ["SALES", "BOARD_GAME_ANALYTICS"], ["XLSX", "CSV", "PDF"], types.enumVal, types.optString, types.reqString, types.ToolArgError, async () => false, exports);
+      h.boardGameReportExportArgs, ["SALES", "VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER", "BOARD_GAME_ANALYTICS"], ["XLSX", "CSV", "PDF"], types.enumVal, types.optString, types.reqString, types.ToolArgError, async () => false, exports);
     const tool = exports[name];
     const valid = { reportType: "BOARD_GAME_ANALYTICS", format: "XLSX", dateFrom: args.from, dateTo: args.to, locationId: location, areaId: area, to: "owner@example.invalid" };
     const result = await tool.execute(valid, ec());
@@ -379,6 +379,13 @@ test("real export adapters forward board-game filters, leave generic exports unc
     await tool.execute({ reportType: "SALES", format: "PDF", to: "owner@example.invalid" }, ec());
     assert.ok(!("locationId" in calls.at(-1)[2]));
     assert.ok(!("areaId" in calls.at(-1)[2]));
+    for (const reportType of ["VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER"]) {
+      await tool.execute({ reportType, format: "XLSX", locationId: location, to: "owner@example.invalid" }, ec());
+      assert.equal(calls.at(-1)[2].locationId, location);
+      const count = calls.length;
+      await assert.rejects(() => tool.execute({ reportType, format: "XLSX", locationId: "other", to: "owner@example.invalid" }, ec()), types.ToolArgError);
+      assert.equal(calls.length, count);
+    }
   }
 });
 

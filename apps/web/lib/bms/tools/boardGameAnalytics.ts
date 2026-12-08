@@ -45,11 +45,19 @@ function scopeInput(args: Record<string, unknown>, tables: boolean) {
   return { locationId, areaId, limit, offset };
 }
 
-/** Only the board-game report opts into these new filters; other report semantics are unchanged. */
+/** Tax and stock exports also accept one verified branch; reportEngine enforces assignment. */
 export function boardGameReportExportArgs(args: Record<string, unknown>) {
   if (args.reportType !== "BOARD_GAME_ANALYTICS") {
-    if (args.locationId !== undefined || args.areaId !== undefined) throw new ToolArgError("These assistant branch/area filters require BOARD_GAME_ANALYTICS");
-    return {};
+    if (args.areaId !== undefined) throw new ToolArgError("areaId requires BOARD_GAME_ANALYTICS");
+    if (args.locationId === undefined) return {};
+    if (!["VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER"].includes(String(args.reportType))) {
+      throw new ToolArgError("This assistant branch filter requires a tax or stock ledger report");
+    }
+    const locationId = args.locationId;
+    if (typeof locationId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(locationId)) {
+      throw new ToolArgError("locationId must be a verified UUID");
+    }
+    return { locationId: locationId.toLowerCase() };
   }
   if (args.format !== "XLSX") throw new ToolArgError("BOARD_GAME_ANALYTICS supports XLSX only");
   const { locationId, areaId } = input({ from: args.dateFrom, to: args.dateTo,
