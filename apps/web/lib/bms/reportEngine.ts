@@ -3,8 +3,8 @@ import { meteredUsage } from "./aiMetering";
 // BMS AI Report & Document Generation — MVP core
 // -------------------------------------------------------------
 // generateReport() is the one place that: validates input, calls the
-// existing read-only business APIs (reports.ts/products.ts — never touches
-// the DB directly itself), optionally drafts an AI executive summary,
+// existing read-only business services (reports.ts/products.ts), optionally
+// selects facts for a server-composed summary,
 // builds the file via documentGenerator.ts, persists it through the same
 // files/STORAGE_DIR mechanism as uploads, and logs an audit row. Both the
 // AI tool (tools/catalog.ts's generate_report) and the GraphQL mutation
@@ -33,6 +33,7 @@ import { loadPermissions, requirePermission } from "./permissions";
 import { resolveAiCredentials } from "./ai";
 import { finalizeAiUsageEvent, recordAiProviderAttempt } from "./aiUsage";
 import { callAnthropicCompatibleMessages } from "./aiProvider";
+import { composeSelectedReportFacts, reportSummaryCandidates } from "./reportSummaryFacts";
 import {
   buildSalesReportDoc,
   buildInventoryReportDoc,
@@ -199,34 +200,40 @@ async function collectReportDoc(
 }
 
 /**
- * สรุป executive summary สั้นๆ จากตัวเลขที่ collect มาแล้วเท่านั้น (ห้ามให้ AI เดาตัวเลขเอง)
+ * AI เลือกเฉพาะ fact ที่ backend ประกอบแล้ว; service เป็นผู้เขียน summary ที่บันทึกจริง
  * ไม่มี AI credentials/quota → คืน null (ไม่ fabricate ประโยคสรุปทั่วไปแทน ต่างจาก Follow-up module
  * ที่มี fallback template ได้ เพราะ "สรุปตัวเลข" ไม่มี template ที่ปลอดภัยจะเดาแทน)
  */
 async function draftSummary(tenantId: string, doc: ReportDoc): Promise<string | null> {
+  const candidates = reportSummaryCandidates(doc);
+  if (candidates.length === 0) return null;
   const creds = await resolveAiCredentials(tenantId, { surface: "system", feature: "report_summary" });
   if (!creds) return null;
   try {
     if (creds.usageEventId) await recordAiProviderAttempt(creds.usageEventId, { provider: creds.provider, model: creds.model, maxOutputTokens: 180 });
-    const factsText = [doc.title, doc.subtitle, ...doc.meta.map((m) => `${m.label}: ${m.value}`)].join("\n");
+    const factsText = [doc.title, doc.subtitle,
+      ...doc.meta.filter((m) => m.label === "Branch scope").map((m) => `${m.label}: ${m.value}`),
+      ...candidates.map((m, index) => `${index}: ${m.label}: ${m.value}`),
+    ].join("\n");
     const resp = await callAnthropicCompatibleMessages(creds, {
       model: creds.model,
       max_tokens: 180,
       system:
-        "Write a 2-4 sentence executive summary of this business report using ONLY the facts given. " +
-        "Never invent a number that isn't in the facts. Reply with only the summary text.",
+        "Select one to three numbered facts most useful to review from this report. " +
+        "Reply with only JSON of the form {\"indices\":[0]}. Do not write a summary or calculate anything.",
       messages: [{ role: "user", content: factsText }],
     });
     if (!resp.ok) throw new Error(`${creds.provider} API ${resp.status}`);
     const json = (await resp.json()) as { content?: Array<{ text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } };
-    const text = json.content?.[0]?.text?.trim() || null;
+    const raw = json.content?.[0]?.text;
+    const summary = composeSelectedReportFacts(doc, raw);
     if (creds.usageEventId) {
       await finalizeAiUsageEvent(creds.usageEventId, {
-        status: text ? "completed" : "failed",
+        status: summary ? "completed" : "failed",
         ...meteredUsage(json.usage),
       });
     }
-    return text;
+    return summary;
   } catch (err) {
     if (creds.usageEventId) {
       await finalizeAiUsageEvent(creds.usageEventId, {

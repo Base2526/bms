@@ -166,12 +166,14 @@ Generated report exports (`lib/bms/reportEngine.ts`, `lib/bms/documentGenerator.
 `7.53__bms_generated_reports.sql`) are also shared across three entry points: staff AI tool
 `generate_report`, GraphQL `bmsGenerateReport`/`bmsGeneratedReports`, and REST
 `POST /api/bms/reports/generate` + `GET /api/bms/reports/download/[id]`. Preserve that single-service
-shape: date-range validation, report assembly, optional AI executive summary, file persistence, DB row,
+shape: date-range validation, report assembly, optional AI-selected verified metadata summary, file persistence, DB row,
 and audit all belong in `generateReport()`, while API layers stay thin. Downloaded files must go through
 the tenant-gated `/api/bms/reports/download/[id]` route, never the bare `/api/files/[id]` path, because
 generated reports may contain revenue/profit/customer data. History, direct download and email
 must recheck the actor's current branch rights against the report's persisted scope for every
 report type. A restricted user cannot read an old shop-wide file with no explicit branch scope.
+The model selects only 1–3 numbered report metadata facts; the service composes the saved summary.
+Malformed selection yields no summary. It must never store free-form model prose as a report fact.
 General PDF output embeds the bundled OFL Sarabun font for Thai values, but the report builders
 still supply English labels and have no viewer-language parameter. Statutory VAT/stock-ledger
 reports remain XLSX/CSV-only until their preamble, grouped headings and totals have a complete

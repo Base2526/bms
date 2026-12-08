@@ -1222,7 +1222,7 @@ Input
     dateFrom?,          // YYYY-MM-DD, ใช้กับ SALES / PROFIT
     dateTo?,            // YYYY-MM-DD
     format,             // XLSX | CSV | PDF
-    includeSummary?     // default true — ให้ AI เขียน executive summary จาก facts เดิมเท่านั้น
+    includeSummary?     // default true — AI เลือกได้ 1–3 ข้อเท็จจริงจาก metadata; backend ประกอบ summary เอง
 }
 
 Output
