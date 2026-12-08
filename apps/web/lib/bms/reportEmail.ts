@@ -18,12 +18,12 @@
 // =============================================================
 
 import { query } from "@/lib/db";
-import { audit } from "./audit";
 import { sendEmail } from "@/lib/mailer";
 import { readStoredFile } from "@/lib/storage";
 import { getStoreProfile } from "./storeProfile";
 import { getTenantName } from "./platform";
 import { findGeneratedReportByFileId, type ReportType, type ReportFormat } from "./reportEngine";
+import { claimReportEmailAttempt, resolveReportEmailAttempt } from "./reportEmailAttempt";
 
 export type EmailReportInput = {
   fileId: number;
@@ -122,17 +122,29 @@ export async function emailGeneratedReport(
     <p style="color:#8a90a0;font-size:12px;">อีเมลนี้ถูกส่งโดยผู้ช่วย AI ของร้านตามคำสั่งของพนักงาน หลังได้รับการยืนยันแล้ว</p>
   `;
 
-  await sendEmail(
-    {
-      to,
-      subject,
-      html,
-      attachments: [{ filename: downloadName, content: buf, mimeType: row.mimetype || "application/octet-stream" }],
-    },
-    { tenantId, category: "other", triggeredBy: "ai:email_report" }
-  );
+  const result = { fileId: input.fileId, to, reportType: row.report_type, format: row.format };
+  const claim = await claimReportEmailAttempt(tenantId, input.fileId, to, ctx);
+  if (claim === "SENT") return result;
+  if (claim !== "NEW") {
+    throw new Error("มีการส่งไฟล์นี้ไปยังผู้รับรายนี้แล้วหรือผลการส่งยังไม่แน่ชัด กรุณาตรวจประวัติอีเมลและผู้รับก่อนสร้างไฟล์ใหม่");
+  }
 
-  await audit(ctx, "report.email", String(input.fileId), { to, reportType: row.report_type, format: row.format });
-
-  return { fileId: input.fileId, to, reportType: row.report_type, format: row.format };
+  try {
+    await sendEmail(
+      {
+        to,
+        subject,
+        html,
+        attachments: [{ filename: downloadName, content: buf, mimeType: row.mimetype || "application/octet-stream" }],
+      },
+      { tenantId, category: "other", triggeredBy: "ai:email_report" }
+    );
+  } catch (error) {
+    await resolveReportEmailAttempt({ tenantId, fileId: input.fileId, to, status: "UNKNOWN",
+      reportType: row.report_type, format: row.format, ctx });
+    throw error;
+  }
+  await resolveReportEmailAttempt({ tenantId, fileId: input.fileId, to, status: "SENT",
+    reportType: row.report_type, format: row.format, ctx });
+  return result;
 }

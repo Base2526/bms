@@ -41,8 +41,8 @@ test("public learning paths resolve unique bilingual lessons and real action des
     const path = getTrackLessons(track);
     assert.equal(path.length, trackOrder[track].length);
     assert.equal(new Set(path.map((lesson) => lesson.slug)).size, path.length);
-    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "kiosk" ? "kiosk-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
-    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "kiosk" ? "kiosk-rehearsal" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
+    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "tax-accounting" ? "tax-accounting-exceptions" : track === "kiosk" ? "kiosk-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
+    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "tax-accounting" ? "tax-accounting-share" : track === "kiosk" ? "kiosk-rehearsal" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
     for (const lesson of path) assert.ok(lesson.tracks.includes(track));
     assert.deepEqual(new Set(path.map((lesson) => lesson.slug)), new Set(lessons.filter((lesson) => lesson.tracks.includes(track)).map((lesson) => lesson.slug)));
   }
@@ -55,6 +55,23 @@ test("public learning paths resolve unique bilingual lessons and real action des
     }
     assert.ok(["", "(main)", "(admin)", "(auth)", "(pos)"].some((group) => existsSync(resolve(import.meta.dirname, "../apps/web/app", group, lesson.action.slice(1), "page.tsx")))
       || ((lesson.action === "/learn/getting-started" || lesson.action === "/learn/kiosk") && isTrack(lesson.action.split("/").at(-1)!) && existsSync(resolve(import.meta.dirname, "../apps/web/app/learn/[track]/page.tsx"))), `Missing destination: ${lesson.action}`);
+  }
+});
+
+test("tax and accounting guide stays bilingual, linked and downloadable", () => {
+  const path = getTrackLessons("tax-accounting");
+  assert.deepEqual(path.map((lesson) => lesson.slug), trackOrder["tax-accounting"]);
+  assert.equal(path.length, 6);
+  const copy = path.flatMap((lesson) => [lesson.title, lesson.summary, lesson.prerequisite, ...lesson.steps, lesson.check, lesson.caution]);
+  for (const field of copy) assert.ok(field.th.trim() && field.en.trim());
+  assert.match(copy.map((field) => field.th).join(" "), /report\.email/);
+  assert.match(copy.map((field) => field.th).join(" "), /ภ\.พ\.30/);
+  const root = resolve(import.meta.dirname, "../apps/web/public/guides/pos");
+  for (const extension of ["docx", "pdf"]) {
+    assert.ok(statSync(resolve(root, `bms-pos-tax-accounting-th.${extension}`)).size > 10_000);
+  }
+  for (const page of ["tax-documents", "expenses", "reports", "manual"]) {
+    assert.match(readFileSync(resolve(import.meta.dirname, "../apps/web/app/(admin)/admin", page, "page.tsx"), "utf8"), /\/learn\/tax-accounting/);
   }
 });
 
@@ -89,7 +106,7 @@ test("getting-started path is ordered, public, bilingual and linked from task pa
 
 test("inventory is a cross-business specialist guide with the complete controlled stock lifecycle", () => {
   assert.deepEqual(businessTrackIds, ["retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials"]);
-  assert.deepEqual(specialistTrackIds, ["inventory", "kiosk"]);
+  assert.deepEqual(specialistTrackIds, ["inventory", "tax-accounting", "kiosk"]);
   const path = getTrackLessons("inventory");
   const slugs = path.map((lesson) => lesson.slug);
   for (const required of [

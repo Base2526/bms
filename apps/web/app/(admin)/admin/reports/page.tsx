@@ -322,6 +322,7 @@ export default function Page() {
   return (
     <div>
       <AdminPageHeader title={t("admin_reports.page_title")}>
+        <Button href="/learn/tax-accounting" target="_blank" rel="noopener noreferrer">{t("admin_reports.tax_accounting_guide")}</Button>
         <Select
           allowClear
           value={locationId}

@@ -6797,6 +6797,7 @@ const en = {
   },
   admin_expenses: {
     page_title: "Expenses, input VAT & withholding tax",
+    tax_accounting_guide: "Tax & accounting guide",
     no_permission: "Your role cannot view expense documents (expense.view is required)",
     intro: "Record expense evidence and supplier VAT adjustments once per document; this does not pay or refund money. This is accounting support, not a tax filing; an accountant must review it before submission.",
     export_input_vat: "Export input VAT report (XLSX)",
@@ -6908,6 +6909,7 @@ const en = {
     kind_debit_note: "Debit note",
 
     page_title: "Tax invoices and sales tax report",
+    tax_accounting_guide: "Tax & accounting guide",
     no_permission: "Your role cannot view tax invoices (requires tax.document.view)",
     head_office: "Head office ({code})",
     branch_no: "Branch {code}",
@@ -7159,6 +7161,7 @@ const en = {
     error: "Preview unavailable. Check inputs, permissions and recipe evidence; old results are not shown.",
   },
   admin_reports: {
+    tax_accounting_guide: "Tax & accounting guide",
     allocation_title: "Monthly expense allocation",
     net_profit_title: "Monthly net profit from recorded evidence",
     net_profit_intro: "Read-only pre-income-tax profit from sales/returns, historical sale costs and reviewed expenses. Separate from estimates and the existing gross-profit report.",
