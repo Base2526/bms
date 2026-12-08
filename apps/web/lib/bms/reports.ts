@@ -17,6 +17,7 @@ import { getStoreCreditOutstanding } from "./storeCredit";
 import { getLocation } from "./locations";
 import { normalizeShopArchetype, type ShopArchetype } from "./shopArchetypes";
 import { DEFAULT_STORE_TIMEZONE, resolveStoreTimezone } from "./storeLocale";
+import { getCompletedMerchandiseRefunds } from "./reportRefunds";
 
 const PAID = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 // A RETURNED order was still a paid receipt. Keep the receipt and its later
@@ -85,47 +86,7 @@ export async function getSalesSummary(
           AND COALESCE(paid_at, created_at) < (($4::date + 1)::timestamp AT TIME ZONE $6)`,
       [tenantId, FINANCIAL_ORDER_STATUSES, r.from, r.to, locationId || null, timeZone]
     ),
-    query(
-      `WITH raw_refund_events AS (
-         -- POS supports partial/split refunds, so the completed allocation is
-         -- the money event. Counting its parent payment would miss partials
-         -- and double-count a fully refunded split payment.
-         SELECT pr.order_id, 'pos:' || a.id::text AS event_id, a.amount,
-                o.total_amount, pr.return_location_id AS location_id,
-                COALESCE(a.completed_at, a.updated_at) AS occurred_at
-           FROM bms_pos_refund_allocations a
-           JOIN bms_pos_returns pr ON pr.tenant_id=a.tenant_id AND pr.id=a.pos_return_id
-           JOIN bms_orders o ON o.tenant_id=pr.tenant_id AND o.id=pr.order_id
-          WHERE a.tenant_id=$1 AND a.status='COMPLETED'
-         UNION ALL
-         SELECT p.order_id, 'payment:' || p.id::text AS event_id, p.amount,
-                o.total_amount, o.location_id,
-                COALESCE(p.refunded_at,p.updated_at) AS occurred_at
-           FROM bms_payments p
-           JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
-          WHERE p.tenant_id=$1 AND p.status='REFUNDED'
-            AND NOT EXISTS (
-              SELECT 1 FROM bms_pos_refund_allocations a
-               WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id
-            )
-       ), refund_events AS (
-         -- Payments and full POS refunds may include shipping/rounding while
-         -- this report's revenue is merchandise-only. Allocate each order's
-         -- refunds to merchandise first and never subtract above total_amount.
-         SELECT GREATEST(LEAST(amount, total_amount - COALESCE(SUM(amount) OVER (
-                  PARTITION BY order_id ORDER BY occurred_at, event_id
-                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-                ),0)),0) AS amount,
-                location_id, occurred_at
-           FROM raw_refund_events
-       )
-       SELECT COALESCE(SUM(amount),0) AS refund_total
-         FROM refund_events
-        WHERE ($4::uuid IS NULL OR location_id=$4::uuid)
-          AND occurred_at >= ($2::date::timestamp AT TIME ZONE $5)
-          AND occurred_at < (($3::date + 1)::timestamp AT TIME ZONE $5)`,
-      [tenantId, r.from, r.to, locationId || null, timeZone]
-    ),
+    getCompletedMerchandiseRefunds(tenantId, timeZone, locationId ? [locationId] : null, r.from, r.to),
     query(
       `SELECT d::date AS day,
               COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = ANY($2::text[])), 0) AS revenue,
@@ -174,7 +135,7 @@ export async function getSalesSummary(
   ]);
 
   const revenue = Number(totals.rows[0].revenue);
-  const refundTotal = Number(refunds.rows[0].refund_total);
+  const refundTotal = refunds.total;
   const orders = Number(totals.rows[0].orders);
   const toISO = (d: any) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
 
@@ -186,7 +147,11 @@ export async function getSalesSummary(
     netRevenue: revenue - refundTotal,
     orderCount: orders,
     avgOrderValue: orders > 0 ? revenue / orders : 0,
-    byDay: byDay.rows.map((x: any) => ({ day: toISO(x.day), revenue: Number(x.revenue), orders: x.orders })),
+    byDay: byDay.rows.map((x: any) => ({
+      day: toISO(x.day), revenue: Number(x.revenue),
+      netRevenue: Number(x.revenue) - (refunds.byDay.get(toISO(x.day)) ?? 0),
+      orders: x.orders,
+    })),
     byStatus: byStatus.rows.map((x: any) => ({ status: x.status, count: x.count })),
     byChannel: byChannel.rows.map((x: any) => ({ channel: x.channel, revenue: Number(x.revenue), orders: x.orders })),
   };
@@ -199,15 +164,17 @@ export async function getSalesSummary(
  */
 export async function getLifetimeSalesSummary(tenantId: string) {
   const timeZone = await resolveStoreTimezone(tenantId);
-  const [totals, byStatus, byChannel] = await Promise.all([
+  const [totals, byStatus, byChannel, refunds] = await Promise.all([
     query(
-      `SELECT MIN((COALESCE(paid_at,created_at) AT TIME ZONE $3)::date) AS first_order_date,
-              MAX((COALESCE(paid_at,created_at) AT TIME ZONE $3)::date) AS last_order_date,
+      `SELECT MIN((COALESCE(paid_at,created_at) AT TIME ZONE $3)::date)
+                FILTER (WHERE status = ANY($2::text[])) AS first_order_date,
+              MAX((COALESCE(paid_at,created_at) AT TIME ZONE $3)::date)
+                FILTER (WHERE status = ANY($2::text[])) AS last_order_date,
               COALESCE(SUM(total_amount) FILTER (WHERE status = ANY($2::text[])), 0) AS revenue,
               COUNT(*) FILTER (WHERE status = ANY($2::text[]))::int AS orders
          FROM bms_orders
         WHERE tenant_id = $1`,
-      [tenantId, PAID, timeZone]
+      [tenantId, FINANCIAL_ORDER_STATUSES, timeZone]
     ),
     query(
       `SELECT status, COUNT(*)::int AS count
@@ -223,8 +190,9 @@ export async function getLifetimeSalesSummary(tenantId: string) {
          FROM bms_orders
         WHERE tenant_id = $1
         GROUP BY channel ORDER BY revenue DESC`,
-      [tenantId, PAID]
+      [tenantId, FINANCIAL_ORDER_STATUSES]
     ),
+    getCompletedMerchandiseRefunds(tenantId, timeZone, null),
   ]);
 
   const row = totals.rows[0];
@@ -241,6 +209,8 @@ export async function getLifetimeSalesSummary(tenantId: string) {
     from: toISO(row.first_order_date),
     to: toISO(row.last_order_date),
     revenue,
+    refundTotal: refunds.total,
+    netRevenue: revenue - refunds.total,
     orderCount: orders,
     avgOrderValue: orders > 0 ? revenue / orders : 0,
     byStatus: byStatus.rows.map((x: any) => ({ status: x.status, count: x.count })),

@@ -120,11 +120,13 @@ test("sales totals retain returned receipts before subtracting refund events", (
   const salesStart = reports.indexOf("export async function getSalesSummary");
   const salesEnd = reports.indexOf("export async function getLifetimeSalesSummary");
   const sales = reports.slice(salesStart, salesEnd);
+  const refundEvents = read("apps/web/lib/bms/reportRefunds.ts");
   assert.match(sales, /FINANCIAL_ORDER_STATUSES/);
   assert.match(sales, /netRevenue: revenue - refundTotal/);
-  assert.match(sales, /PARTITION BY order_id ORDER BY occurred_at, event_id/);
-  assert.match(sales, /GREATEST\(LEAST\(amount, total_amount - COALESCE\(SUM\(amount\) OVER/);
-  assert.match(sales, /pr\.return_location_id AS location_id/);
+  assert.match(sales, /getCompletedMerchandiseRefunds\(/);
+  assert.match(refundEvents, /PARTITION BY order_id ORDER BY occurred_at, event_id/);
+  assert.match(refundEvents, /GREATEST\(LEAST\(amount, total_amount - COALESCE\(SUM\(amount\) OVER/);
+  assert.match(refundEvents, /pr\.return_location_id AS location_id/);
 });
 
 test("report status array parameters are explicitly typed for postgres", () => {

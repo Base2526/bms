@@ -3816,5 +3816,18 @@
   "ยืนยันเมนู ตัวเลือก หรือราคาใหม่กับลูกค้าแล้ว": "I confirmed the changed menu, options or price with the guest",
   "ยืนยันว่าลูกค้าอยู่โต๊ะและบิลนี้จริง": "I confirmed the guest is at this table and on this bill",
   "เหตุผลที่ปฏิเสธ": "Reason for rejection",
-  "อ่านคำขอจากจอไม่ได้ ข้อมูลที่เห็นอาจเก่า กรุณารีเฟรชและตรวจรหัสก่อนคีย์ใหม่": "Could not load screen requests. Visible data may be stale. Refresh and check the request code before entering another order."
+  "อ่านคำขอจากจอไม่ได้ ข้อมูลที่เห็นอาจเก่า กรุณารีเฟรชและตรวจรหัสก่อนคีย์ใหม่": "Could not load screen requests. Visible data may be stale. Refresh and check the request code before entering another order.",
+  "อ่านรายการคืน/Void ที่ค้างไว้ไม่ได้ กรุณาตรวจประวัติบิลกับผู้ดูแล": "Could not read the pending return or void. Check the bill history with an administrator.",
+  "รายการคืน/Void ที่ค้างไว้มีข้อมูลที่ไม่รองรับ กรุณาตรวจประวัติบิลกับผู้ดูแล": "The pending return or void has unsupported data. Check the bill history with an administrator.",
+  "มีรายการคืน/Void เดิมรอตรวจผล กรุณากลับไปทำรายการเดิม": "A previous return or void is awaiting review. Resume that operation first.",
+  "รายการคืน/Void ใหญ่เกินพื้นที่จัดเก็บ": "The return or void request is too large to save safely.",
+  "บันทึกคำขอป้องกันรายการซ้ำไม่ได้ กรุณาลองใหม่": "Could not save the request for duplicate protection. Please try again.",
+  "คำขอคืน/Void ที่เก็บไว้เปลี่ยนไป": "The saved return or void request has changed.",
+  "ล้างรายการคืน/Void ที่บันทึกแล้วไม่ได้ กรุณาตรวจประวัติบิล": "Could not clear the saved return or void. Check the bill history.",
+  "ยังไม่มีข้อมูลเครื่องขายสำหรับตรวจรายการเดิม": "Register details are unavailable for checking the previous operation.",
+  "อ่านรายการที่ค้างไว้ไม่ได้": "Could not read the pending operation.",
+  "รายการคืนหรือ Void เดิมถูกเก็บไว้ กรุณาใส่ PIN ผู้อนุมัติใหม่แล้วตรวจผลด้วยคำขอเดิม": "The previous return or void was saved. Enter the approver PIN again and check it using the original request.",
+  "ตรวจรายการเดิมไม่ได้": "Could not check the previous operation",
+  "กรุณารออ่านรายการที่ค้างไว้": "Please wait while the pending operation is read.",
+  "กรุณาใส่ PIN ผู้อนุมัติอีกครั้ง": "Enter the approver PIN again."
 }

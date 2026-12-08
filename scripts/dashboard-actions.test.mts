@@ -48,7 +48,7 @@ test("invalid groups and offsets never reach SQL", async () => {
 test("the UI action query validates against the exported server schema", () => {
   const source = ui.match(/export const Q_ACTION_LIST = gql`([\s\S]*?)`/)![1];
   assert.deepEqual(validate(buildSchema(read("schema.graphql")), parse(source)), []);
-  assert.match(resolver, /requirePermission\(ctx, "report.view"\);[\s\S]*?listActions\(getTenantId\(ctx\)/);
+  assert.match(resolver, /async bmsActions[\s\S]*?requirePermission\(ctx, "report.view"\);[\s\S]*?requireWholeShopDashboard\(ctx\)[\s\S]*?listActions\(tenantId/);
   assert.match(resolver, /requirePermission\(ctx, "action.manage"\)/);
 });
 test("summary is bounded, metrics are deferred and overview precedes tasks", () => {

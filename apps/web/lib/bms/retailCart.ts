@@ -18,6 +18,9 @@ export type RetailCartReview = {
   discount: number;
   shippingFee: number;
   amountDue: number;
+  fulfillmentType: "DELIVERY" | "PICKUP";
+  locationId: string | null;
+  locationName: string | null;
 };
 export type RetailCartResult =
   | { status: "READY"; review: RetailCartReview; quoteToken: string; expiresAt: string }
@@ -49,7 +52,8 @@ function basket(value: unknown): RetailCartLine[] | null {
   return lines;
 }
 
-function reviewOf(result: Extract<CreateOrderResult, { status: "CREATED" }>): RetailCartReview {
+function reviewOf(result: Extract<CreateOrderResult, { status: "CREATED" }>,
+  fulfillmentType: "DELIVERY" | "PICKUP", locationId: string | null, locationName: string | null): RetailCartReview {
   return {
     lines: result.items.map((line) => ({
       sku: line.sku, name: line.name, size: line.size, qty: line.qty,
@@ -61,6 +65,7 @@ function reviewOf(result: Extract<CreateOrderResult, { status: "CREATED" }>): Re
     discount: result.discount,
     shippingFee: result.shippingFee,
     amountDue: result.amountDue,
+    fulfillmentType, locationId, locationName,
   };
 }
 
@@ -80,6 +85,34 @@ async function publicRetailTenant(slug: string): Promise<string | null> {
   return found.rows[0]?.id ?? null;
 }
 
+export async function getPublicRetailPickupBranches(slug: string): Promise<Array<{ id: string; name: string }>> {
+  const tenantId = await publicRetailTenant(slug);
+  if (!tenantId) return [];
+  const result = await query<{ id: string; name: string }>(
+    `SELECT id, name FROM bms_locations WHERE tenant_id=$1 AND active
+      ORDER BY is_head_office DESC, name, id LIMIT 100`, [tenantId]
+  );
+  return result.rows;
+}
+
+function fulfillmentChoice(rawType: unknown, rawLocation: unknown):
+  { type: "DELIVERY" | "PICKUP"; locationId: string | null } | null {
+  const type = rawType == null ? "DELIVERY" : rawType;
+  if (type === "PICKUP" && typeof rawLocation === "string" && uuid.test(rawLocation))
+    return { type, locationId: rawLocation };
+  if (type === "DELIVERY" && rawLocation == null) return { type, locationId: null };
+  return null;
+}
+
+async function pickupBranchInTx(client: import("pg").PoolClient, tenantId: string, locationId: string | null): Promise<string | null> {
+  if (!locationId) return null;
+  const found = await client.query<{ name: string }>(
+    `SELECT name FROM bms_locations WHERE tenant_id=$1 AND id=$2 AND active FOR SHARE`,
+    [tenantId, locationId]
+  );
+  return found.rows[0]?.name ?? null;
+}
+
 async function publicBasketAllowed(client: import("pg").PoolClient, tenantId: string, lines: RetailCartLine[]): Promise<boolean> {
   const skus = [...new Set(lines.map((line) => line.sku))];
   const found = await client.query<{ sku: string }>(
@@ -97,34 +130,41 @@ async function publicBasketAllowed(client: import("pg").PoolClient, tenantId: st
   return found.rows.length === skus.length;
 }
 
-function orderInput(tenantId: string, lines: RetailCartLine[], nonce: string): {
-  tenantId: string; channel: "web"; entryOrigin: "ONLINE_CUSTOMER"; customerRef: string; items: OrderItemInput[]; idempotencyKey: string;
+function orderInput(tenantId: string, lines: RetailCartLine[], nonce: string,
+  fulfillmentType: "DELIVERY" | "PICKUP", locationId: string | null): {
+  tenantId: string; channel: "web"; entryOrigin: "ONLINE_CUSTOMER"; customerRef: string;
+  items: OrderItemInput[]; idempotencyKey: string; retailPickup: boolean; locationId: string | null;
 } {
   return { tenantId, channel: "web", entryOrigin: "ONLINE_CUSTOMER", customerRef: `web-cart:${nonce}`,
     items: lines.map((line) => line.packCode
       ? { sku: line.sku, size: line.size, qty: line.qty, packCode: line.packCode, packQty: line.qty }
       : { sku: line.sku, size: line.size, qty: line.qty }),
-    idempotencyKey: `retail-cart:${nonce}` };
+    idempotencyKey: `retail-cart:${nonce}`, retailPickup: fulfillmentType === "PICKUP", locationId };
 }
 
 /** Simulate the real order transaction and roll it back, including reservations and customer creation. */
-export async function previewRetailCart(tenantSlug: unknown, rawLines: unknown): Promise<RetailCartResult> {
+export async function previewRetailCart(tenantSlug: unknown, rawLines: unknown,
+  rawFulfillmentType: unknown = "DELIVERY", rawLocationId: unknown = null): Promise<RetailCartResult> {
   const slug = typeof tenantSlug === "string" ? tenantSlug.trim().toLowerCase() : "";
   const lines = basket(rawLines);
-  if (!lines) return { status: "INVALID" };
+  const choice = fulfillmentChoice(rawFulfillmentType, rawLocationId);
+  if (!lines || !choice) return { status: "INVALID" };
+  const fulfillmentType = choice.type, locationId = choice.locationId;
   const tenantId = await publicRetailTenant(slug);
   if (!tenantId) return { status: "SHOP_UNAVAILABLE" };
   const nonce = randomUUID();
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
+    const locationName = await pickupBranchInTx(client, tenantId, locationId);
+    if (fulfillmentType === "PICKUP" && !locationName) return { status: "ORDER_REJECTED" };
     if (!await publicBasketAllowed(client, tenantId, lines)) return { status: "ORDER_REJECTED" };
-    const result = await createOrderInTx(client, orderInput(tenantId, lines, nonce));
+    const result = await createOrderInTx(client, orderInput(tenantId, lines, nonce, fulfillmentType, locationId));
     if (result.status !== "CREATED") return { status: "ORDER_REJECTED", reason: result.status };
-    const review = reviewOf(result);
+    const review = reviewOf(result, fulfillmentType, locationId, locationName);
     const exp = Math.floor(Date.now() / 1000) + QUOTE_SECONDS;
     const quoteToken = signCustomerToken("retail-cart-v1", {
-      tenantId, slug, lines, nonce, fingerprint: fingerprint(review), exp,
+      tenantId, slug, lines, fulfillmentType, locationId, nonce, fingerprint: fingerprint(review), exp,
     });
     return { status: "READY", review, quoteToken, expiresAt: new Date(exp * 1000).toISOString() };
   } finally {
@@ -139,7 +179,9 @@ export async function confirmRetailCart(rawToken: unknown): Promise<RetailCartRe
       !uuid.test(String(token.nonce)) || typeof token.fingerprint !== "string" ||
       !/^[a-f0-9]{64}$/.test(token.fingerprint)) return { status: "INVALID" };
   const lines = basket(token.lines);
-  if (!lines) return { status: "INVALID" };
+  const choice = fulfillmentChoice(token.fulfillmentType, token.locationId);
+  if (!lines || !choice) return { status: "INVALID" };
+  const fulfillmentType = choice.type, locationId = choice.locationId;
   const tenantId = String(token.tenantId);
   const client = await getClient();
   let orderId: string | null = null;
@@ -157,10 +199,12 @@ export async function confirmRetailCart(rawToken: unknown): Promise<RetailCartRe
       replayed = true;
     } else {
       if (await publicRetailTenant(String(token.slug)) !== tenantId) return { status: "SHOP_UNAVAILABLE" };
+      const locationName = await pickupBranchInTx(client, tenantId, locationId);
+      if (fulfillmentType === "PICKUP" && !locationName) return { status: "REVIEW_REQUIRED" };
       if (!await publicBasketAllowed(client, tenantId, lines)) return { status: "REVIEW_REQUIRED" };
-      const result = await createOrderInTx(client, orderInput(tenantId, lines, String(token.nonce)));
+      const result = await createOrderInTx(client, orderInput(tenantId, lines, String(token.nonce), fulfillmentType, locationId));
       if (result.status !== "CREATED") return { status: "REVIEW_REQUIRED", reason: result.status };
-      if (fingerprint(reviewOf(result)) !== token.fingerprint) return { status: "REVIEW_REQUIRED" };
+      if (fingerprint(reviewOf(result, fulfillmentType, locationId, locationName)) !== token.fingerprint) return { status: "REVIEW_REQUIRED" };
       orderId = result.orderId;
     }
     await client.query("COMMIT");

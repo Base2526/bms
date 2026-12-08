@@ -14,10 +14,11 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!orderId) return NextResponse.json({ error: "order id required" }, { status: 400 });
   const body = await req.json().catch(() => null);
   if (body?.confirmed !== true) return NextResponse.json({ error: "confirmation required" }, { status: 400 });
+  if (body?.proofMethod !== "ORDER_CODE") return NextResponse.json({ error: "order reference verification required" }, { status: 400 });
   if (!(await canAccessOrderBranch(auth.tenantId, orderId, String(auth.adminId)))) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
-  const ok = await handoverRetailPickup(auth.tenantId, orderId, String(auth.adminId));
+  const ok = await handoverRetailPickup(auth.tenantId, orderId, String(auth.adminId), body.proofMethod);
   if (!ok) return NextResponse.json({ status: "INVALID_TRANSITION", orderId }, { status: 409 });
   return NextResponse.json({ ok: true, orderId });
 }

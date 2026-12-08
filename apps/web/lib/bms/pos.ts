@@ -44,6 +44,7 @@ import { POS_APPROVAL_PERMISSIONS } from "./posApprovals";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
 import { normalizePosReceiptName } from "./posReceiptDisplay";
 import { matchesPosReturnReplayLines } from "./posReturnReplay";
+import { hashPosSaleRequest, storedPosSaleHashMatches } from "./posSaleRequest";
 import { boardGameReceiptNotes } from "./boardGameReceiptNotes";
 import { type PaymentMethod } from "./payments";
 import { orderRefundPaymentsForAllocation } from "@/lib/pos/refundAllocation";
@@ -3830,6 +3831,11 @@ export function validateOfflinePosArchetype(
 
 export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult> {
   const { tenantId } = input;
+  const requestHash = hashPosSaleRequest(input);
+  const replayConflict = (): PosSaleResult => ({
+    status: "PAYMENT_FAILED",
+    reason: "คีย์คำขอนี้ถูกใช้กับรายละเอียดการขายอื่นแล้ว ให้ตรวจผลบิลเดิมก่อนส่งคำขอใหม่",
+  });
   const isDeposit = input.mode === "DEPOSIT";
   if (input.idempotencyKey?.startsWith("retail-kiosk:") && !input.retailKioskSubmissionId)
     return { status: "PAYMENT_FAILED", reason: "คีย์คำขอ Kiosk ใช้ได้เฉพาะเส้นทางตรวจคำขอ" };
@@ -3891,7 +3897,8 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   // เดิน settlement เดิมต่อได้โดยไม่สร้าง order/payment ซ้ำ
   if (!isDeposit) {
     const replay = await findSaleByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
-    if (replay) return replay;
+    if (replay) return storedPosSaleHashMatches(replay.requestHash, requestHash)
+      ? replay.result : replayConflict();
   }
 
   const requestedPayments = input.payments
@@ -4027,6 +4034,7 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
 
   const existing = await findPosOrderByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
   if (existing) {
+    if (!storedPosSaleHashMatches(existing.requestHash, requestHash)) return replayConflict();
     if (isDeposit) {
       if (existing.status !== "PENDING") {
         return { status: "DEPOSIT_INVALID", reason: `คีย์บิลนี้ถูกใช้กับสถานะ ${existing.status} แล้ว` };
@@ -4105,6 +4113,7 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     posShiftId: shift.id,
     cashierUserId: input.cashierUserId,
     idempotencyKey: key,
+    posSaleRequestHash: requestHash,
     posSalesSurface: input.restaurantCheckId ? "RESTAURANT_POS" : input.salesSurface ?? "RETAIL_POS",
     restaurantCheckId: input.restaurantCheckId ?? null,
     boardGameBillingGroupId,
@@ -4130,9 +4139,11 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   if (created === null) {
     if (!isDeposit) {
       const again = await findSaleByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
-      if (again) return again;
+      if (again) return storedPosSaleHashMatches(again.requestHash, requestHash)
+        ? again.result : replayConflict();
     }
     const pending = await findPosOrderByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
+    if (pending && !storedPosSaleHashMatches(pending.requestHash, requestHash)) return replayConflict();
     if (pending && ["PENDING", "PAID"].includes(pending.status)) {
       if (isDeposit) {
         if (pending.status !== "PENDING") {
@@ -4882,9 +4893,9 @@ async function findPosOrderByIdempotencyKey(
   deviceId: string,
   shiftId: string,
   key: string
-): Promise<{ orderId: string; status: string; amountDue: number } | null> {
-  const res = await query<{ id: string; status: string; total_amount: string; shipping_fee: string | null }>(
-    `SELECT id, status, total_amount, shipping_fee
+): Promise<{ orderId: string; status: string; amountDue: number; requestHash: string | null } | null> {
+  const res = await query<{ id: string; status: string; total_amount: string; shipping_fee: string | null; pos_sale_request_hash: string | null }>(
+    `SELECT id, status, total_amount, shipping_fee, pos_sale_request_hash
        FROM bms_orders
       WHERE tenant_id = $1 AND idempotency_key = $2 AND channel = 'pos'
         AND pos_device_id = $3 AND pos_shift_id = $4
@@ -4896,6 +4907,7 @@ async function findPosOrderByIdempotencyKey(
     orderId: row.id,
     status: row.status,
     amountDue: Number(row.total_amount) + Number(row.shipping_fee ?? 0),
+    requestHash: row.pos_sale_request_hash,
   } : null;
 }
 
@@ -4904,7 +4916,7 @@ async function findSaleByIdempotencyKey(
   deviceId: string,
   shiftId: string | null,
   key: string
-): Promise<(PosSaleResult & { status: "SOLD" }) | null> {
+): Promise<{ result: PosSaleResult & { status: "SOLD" }; requestHash: string | null } | null> {
   const res = await query<{
     id: string;
     total_amount: string;
@@ -4925,8 +4937,9 @@ async function findSaleByIdempotencyKey(
     location_id: string;
     pos_device_id: string;
     pos_shift_id: string;
+    pos_sale_request_hash: string | null;
   }>(
-    `SELECT o.id, o.location_id, o.pos_device_id, o.pos_shift_id,
+    `SELECT o.id, o.location_id, o.pos_device_id, o.pos_shift_id, o.pos_sale_request_hash,
             o.total_amount, o.shipping_fee, o.rounding_amount AS order_rounding,
             pay.cash_tendered, pay.cash_change,
             doc.doc_no, doc.vat_rate, doc.taxable_amount, doc.exempt_amount,
@@ -4960,7 +4973,7 @@ async function findSaleByIdempotencyKey(
   // ยอดปัดเศษเก็บแยกใน rounding_amount และไม่ถูกบวกกลับเข้า total_amount
   // ต้องบวกตอนอ่านเสมอ ไม่งั้นบิลที่พิมพ์ซ้ำจะแสดงยอดคนละตัวกับเงินที่รับจริง
   const rounding = Number(row.order_rounding ?? 0);
-  return {
+  return { requestHash: row.pos_sale_request_hash, result: {
     status: "SOLD",
     orderId: row.id,
     saleLocationId: row.location_id,
@@ -4991,7 +5004,7 @@ async function findSaleByIdempotencyKey(
       }
       : { pointsEarned: null, pointsBalance: null }),
     replayed: true,
-  };
+  } };
 }
 
 /** ตรวจผลคำขอเดิมได้โดยไม่ต้องอาศัยว่ากะนั้นยังเปิดอยู่ */
@@ -5004,7 +5017,7 @@ export async function recoverPosSaleByIdempotencyKey(
   if (!normalized || normalized.length > 240) {
     return { status: "PAYMENT_FAILED", reason: "idempotencyKey ไม่ถูกต้อง" };
   }
-  return (await findSaleByIdempotencyKey(tenantId, deviceId, null, normalized))
+  return (await findSaleByIdempotencyKey(tenantId, deviceId, null, normalized))?.result
     ?? { status: "EMPTY" };
 }
 

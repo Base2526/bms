@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { getPublicShop } from "@/lib/bms/products";
+import { getPublicRetailPickupBranches } from "@/lib/bms/retailCart";
 import CartView from "./CartView";
 
 export const dynamic = "force-dynamic";
@@ -13,5 +14,7 @@ export default async function RetailCartPage(props: { params: Promise<{ tenantSl
   const shop = await getPublicShop(params.tenantSlug);
   if (!shop?.retailCartEnabled) notFound();
   const lang = (await cookies()).get("lang")?.value === "en" ? "en" : "th";
-  return <CartView slug={shop.slug} shopName={shop.name} currency={shop.currency} lang={lang} />;
+  const pickupBranches = await getPublicRetailPickupBranches(shop.slug);
+  return <CartView slug={shop.slug} shopName={shop.name} currency={shop.currency} lang={lang}
+    pickupBranches={pickupBranches} />;
 }

@@ -165,6 +165,8 @@ export type CreateOrderInput = {
   pharmacySupersededAssessmentId?: string | null;
   /** สาขาที่ตัดสต็อก — ไม่ระบุ = สาขาเริ่มต้นของร้าน (7.84) */
   locationId?: string | null;
+  /** Reviewed public retail cart pickup, distinct from restaurant fulfillment. */
+  retailPickup?: boolean;
   /** Online restaurant handoff; NULL preserves ordinary commerce orders. */
   fulfillmentType?: "DELIVERY" | "PICKUP" | null;
   /** ISO timestamp promised to the customer; never hide this scheduling fact in notes. */
@@ -174,6 +176,8 @@ export type CreateOrderInput = {
   posShiftId?: string | null;
   cashierUserId?: string | null;
   idempotencyKey?: string | null;
+  /** Server-computed digest for exact POS sale retries; never supplied by a customer. */
+  posSaleRequestHash?: string | null;
   /** Server workflow only. Accepted, locked quote rows are the sole price authority. */
   approvedQuoteId?: string | null;
   /** POS catalog surface chosen by the server-side POS caller. */
@@ -598,6 +602,11 @@ export async function createOrderInTx(
     ? null
     : await restaurantOrderingStateInTx(client, tenantId);
   const restaurantOnlineOrder = ordering?.isRestaurant === true;
+  const retailPickup = input.retailPickup === true;
+  if (retailPickup && (restaurantOnlineOrder || input.channel !== "web"
+    || input.entryOrigin !== "ONLINE_CUSTOMER" || !input.locationId || input.approvedQuoteId)) {
+    return { status: "INVALID_ITEM", index: -1, reason: "RETAIL_PICKUP_CONTEXT_INVALID" };
+  }
 
   // Branch choice, ordering hours and fulfillment are restaurant-online policy. Keeping this
   // branch explicit prevents a multi-branch retailer or cafe from inheriting restaurant rules.
@@ -874,7 +883,7 @@ export async function createOrderInTx(
     const quotePrices = new Map<string, { agreedUnitPrice: number; packQty: number }>();
     let quoteShippingFee: number | null = null;
     let quoteSiteAddress: string | null = null;
-    let retailFulfillmentType: "PICKUP" | "DELIVERY" | null = null;
+    let retailFulfillmentType: "PICKUP" | "DELIVERY" | null = retailPickup ? "PICKUP" : null;
     if (input.approvedQuoteId) {
       if (input.channel !== "web" || !input.customerId || input.couponCode || input.pointsToRedeem
         || input.manualDiscount || input.extraLines?.length || input.openItems?.length
@@ -1615,7 +1624,7 @@ export async function createOrderInTx(
     // flat shipping สำหรับออร์เดอร์ออนไลน์ไว้ก็ตาม
     const shippingFee = quoteShippingFee != null
       ? { fee: quoteShippingFee, source: "quote" as ShippingFeeSource }
-      : input.channel === "pos" || input.channel === "clinic" || fulfillmentType === "PICKUP"
+      : input.channel === "pos" || input.channel === "clinic" || fulfillmentType === "PICKUP" || retailPickup
       || MARKETPLACE_CHANNELS.has(input.channel)
       ? { fee: 0, source: "none" as ShippingFeeSource }
       : await computeOrderShippingFeeInTx(client, {
@@ -1635,14 +1644,15 @@ export async function createOrderInTx(
       `INSERT INTO bms_orders (tenant_id, location_id, channel, customer_ref, customer_id, status, total_amount, discount_amount, coupon_code, coupon_id, preferred_carrier, shipping_fee, shipping_fee_source,
                                pos_device_id, pos_shift_id, cashier_user_id, idempotency_key, discount_approved_by, discount_reason, restaurant_check_id,
                                fulfillment_type, promised_at, restaurant_service_mode, board_game_session_id,
-                               board_game_billing_group_id, retail_fulfillment_type, quote_site_address)
-       VALUES ($1, $12, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                               board_game_billing_group_id, retail_fulfillment_type, quote_site_address, pos_sale_request_hash)
+       VALUES ($1, $12, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
        RETURNING id`,
       [tenantId, input.channel, input.customerRef ?? null, customerId, finalTotal, discount, appliedCouponCode, appliedCouponId, preferredCarrier, shippingFee.fee, shippingFee.source,
         locationId, input.posDeviceId ?? null, input.posShiftId ?? null, input.cashierUserId ?? null,
         input.idempotencyKey ?? null, input.discountApprovedBy ?? null, input.discountReason ?? null,
         input.restaurantCheckId ?? null, fulfillmentType, promisedAtDate, restaurantServiceMode,
-        boardGameSessionId, boardGameBillingGroupId, retailFulfillmentType, quoteSiteAddress]
+        boardGameSessionId, boardGameBillingGroupId, retailFulfillmentType, quoteSiteAddress,
+        input.posSaleRequestHash ?? null]
     );
     const orderId = ord.rows[0].id;
     if (input.entryOrigin && !input.restaurantCheckId) {
@@ -2185,8 +2195,9 @@ export async function shipOrderInTx(
   retailPickupHandover = false,
 ): Promise<boolean> {
   const info = await client.query<{ channel: string; customer_id: string | null; fulfillment_type: string | null;
-    retail_fulfillment_type: string | null; quote_site_address: string | null }>(
-      `SELECT channel, customer_id, fulfillment_type, retail_fulfillment_type, quote_site_address FROM bms_orders
+    retail_fulfillment_type: string | null; quote_site_address: string | null; retail_pickup_ready_at: Date | null }>(
+      `SELECT channel, customer_id, fulfillment_type, retail_fulfillment_type, quote_site_address,
+              retail_pickup_ready_at FROM bms_orders
         WHERE tenant_id = $1 AND id = $2 AND status = 'PACKING' FOR UPDATE`,
       [tenantId, orderId]
     );
@@ -2195,6 +2206,7 @@ export async function shipOrderInTx(
   // ช่องทางที่ร้านต้องเก็บที่อยู่เอง (ไม่ใช่มาร์เก็ตเพลส) ต้องมีที่อยู่จัดส่งของลูกค้าก่อนถึงจัดส่งได้จริง
   const { channel, customer_id, fulfillment_type, retail_fulfillment_type, quote_site_address } = info.rows[0];
   if ((retail_fulfillment_type === "PICKUP") !== retailPickupHandover) return false;
+  if (retailPickupHandover && !info.rows[0].retail_pickup_ready_at) return false;
   // PICKUP uses the same stock handover transaction, without a delivery address.
   if (fulfillment_type !== "PICKUP" && retail_fulfillment_type !== "PICKUP" && !MARKETPLACE_CHANNELS.has(channel)) {
     const addr = quote_site_address?.trim()
@@ -2217,8 +2229,7 @@ export async function shipOrderInTx(
   if (ord.rowCount === 0) return false;
 
   await consumeReservedOrderStockInTx(client, tenantId, orderId, actor);
-  await auditOrderTransitionInTx(client, tenantId, actor,
-    retailPickupHandover ? "order.retail_pickup_handover" : "order.ship", orderId);
+  if (!retailPickupHandover) await auditOrderTransitionInTx(client, tenantId, actor, "order.ship", orderId);
   return true;
 }
 
@@ -2242,28 +2253,86 @@ export async function shipOrder(tenantId: string, orderId: string, actor = "syst
   }
 }
 
-/** Retail pickup is a stock handover, separate from restaurant kitchen pickup. */
-export async function handoverRetailPickup(tenantId: string, orderId: string, actor: string): Promise<boolean> {
+/** Staff readiness is separate from payment, physical handover and restaurant kitchen pickup. */
+export async function markRetailPickupReady(tenantId: string, orderId: string, actor: string): Promise<boolean> {
   const client = await getClient();
   try {
-    await beginTenantTx(client, tenantId);
-    const replay = await client.query(
-      `SELECT 1 FROM bms_orders o JOIN bms_audit_log a
-         ON a.tenant_id=o.tenant_id AND a.event_key='order.retail_pickup_handover:' || o.id::text
-        WHERE o.tenant_id=$1 AND o.id=$2 AND o.retail_fulfillment_type='PICKUP' LIMIT 1`,
+    await beginTenantTx(client, tenantId, { editorId: actor });
+    const order = await client.query<{ retail_pickup_ready_at: Date | null }>(
+      `SELECT retail_pickup_ready_at FROM bms_orders
+        WHERE tenant_id=$1 AND id=$2 AND retail_fulfillment_type='PICKUP'
+          AND status='PACKING' FOR UPDATE`, [tenantId, orderId]
+    );
+    if (!order.rows[0]) { await client.query("ROLLBACK"); return false; }
+    if (order.rows[0].retail_pickup_ready_at) { await client.query("COMMIT"); return true; }
+    const missing = await client.query(
+      `WITH expected AS (
+         SELECT tenant_id,location_id,product_sku,size,SUM(qty)::integer AS qty
+           FROM bms_order_stock_lines WHERE tenant_id=$1 AND order_id=$2
+          GROUP BY tenant_id,location_id,product_sku,size
+       ) SELECT 1 FROM expected e LEFT JOIN bms_inventory i
+           ON i.tenant_id=e.tenant_id AND i.location_id=e.location_id
+          AND i.product_sku=e.product_sku AND i.size=e.size
+          WHERE i.tenant_id IS NULL OR i.current_stock<e.qty OR i.reserved_stock<e.qty LIMIT 1`,
       [tenantId, orderId]
     );
-    if (replay.rowCount) { await client.query("COMMIT"); return true; }
+    if (missing.rowCount) { await client.query("ROLLBACK"); return false; }
+    await client.query(
+      `UPDATE bms_orders SET retail_pickup_ready_at=now(), retail_pickup_ready_by=$3,
+              updated_at=now() WHERE tenant_id=$1 AND id=$2`, [tenantId, orderId, actor]
+    );
+    await client.query(
+      `INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta,event_key)
+       VALUES($1,$2,'order.retail_pickup_ready',$3,'{}'::jsonb,$4)`,
+      [tenantId, actor, orderId, `order.retail_pickup_ready:${orderId}`]
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally { client.release(); }
+}
+
+/** Retail pickup consumes reserved goods only after staff readiness and handover proof. */
+export async function handoverRetailPickup(tenantId: string, orderId: string, actor: string,
+  proofMethod: "ORDER_CODE"): Promise<boolean> {
+  if (proofMethod !== "ORDER_CODE") return false;
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actor });
+    const replay = await client.query<{ retail_pickup_handover_proof: string | null }>(
+      `SELECT retail_pickup_handover_proof FROM bms_orders
+        WHERE tenant_id=$1 AND id=$2 AND retail_fulfillment_type='PICKUP'
+          AND retail_pickup_handover_at IS NOT NULL LIMIT 1`,
+      [tenantId, orderId]
+    );
+    if (replay.rowCount) {
+      await client.query("ROLLBACK");
+      return replay.rows[0].retail_pickup_handover_proof === proofMethod;
+    }
     const handedOver = await shipOrderInTx(client, tenantId, orderId, actor, true);
     if (!handedOver) {
       // A concurrent request may have committed while this transaction waited on the order lock.
-      const committed = await client.query(
-        `SELECT 1 FROM bms_audit_log WHERE tenant_id=$1 AND event_key=$2 LIMIT 1`,
-        [tenantId, `order.retail_pickup_handover:${orderId}`]
+      const committed = await client.query<{ retail_pickup_handover_proof: string | null }>(
+        `SELECT retail_pickup_handover_proof FROM bms_orders
+          WHERE tenant_id=$1 AND id=$2 AND retail_fulfillment_type='PICKUP'
+            AND retail_pickup_handover_at IS NOT NULL LIMIT 1`, [tenantId, orderId]
       );
       await client.query("ROLLBACK");
-      return Boolean(committed.rowCount);
+      return committed.rows[0]?.retail_pickup_handover_proof === proofMethod;
     }
+    await client.query(
+      `UPDATE bms_orders SET retail_pickup_handover_proof = $3,
+              retail_pickup_handover_at = now(), retail_pickup_handover_by = $4,
+              updated_at=now() WHERE tenant_id=$1 AND id=$2`,
+      [tenantId, orderId, proofMethod, actor]
+    );
+    await client.query(
+      `INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta,event_key)
+       VALUES($1,$2,'order.retail_pickup_handover',$3,$4::jsonb,$5)`,
+      [tenantId, actor, orderId, JSON.stringify({ proofMethod }), `order.retail_pickup_handover:${orderId}`]
+    );
     await client.query("COMMIT");
     void notifyOrderStatusEmail(tenantId, orderId, "shipped");
     return true;

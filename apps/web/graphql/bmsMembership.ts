@@ -8,6 +8,7 @@ import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
+import { isIdempotencyConflictError } from "@/lib/bms/idempotencyErrors";
 import { audit, auditActorFromCtx } from "@/lib/bms/audit";
 import {
   adjustPoints,
@@ -155,7 +156,7 @@ export const bmsMembershipResolvers = {
 
     async bmsAdjustLoyaltyPoints(
       _p: unknown,
-      args: { customerId: string; points: number; note: string },
+      args: { customerId: string; points: number; note: string; idempotencyKey: string },
       ctx: any
     ) {
       // แยกสิทธิ์จาก member.manage โดยตั้งใจ — ปรับแต้มคือการสร้างมูลค่าให้ลูกค้า
@@ -168,10 +169,12 @@ export const bmsMembershipResolvers = {
           points: args.points,
           note: args.note,
           actorUserId: auth.author_id ? String(auth.author_id) : null,
+          idempotencyKey: args.idempotencyKey,
         });
         // adjustPoints เขียน bms_audit_log ให้แล้วในทรานแซกชันเดียวกับ ledger
         return res;
       } catch (e: any) {
+        if (isIdempotencyConflictError(e)) throw e;
         badInput(e, "ปรับแต้มไม่สำเร็จ");
       }
     },

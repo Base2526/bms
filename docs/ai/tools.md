@@ -153,7 +153,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `get_customer_checkout` | A1 | own `(channel, customer_ref)` only | — | completeness read; no raw PII |
 | `get_store_info`, `get_payment_info`, `get_shipping_estimate`, `detect_language` | A1/helper | yes | — | read/deterministic |
 | `list_restaurant_order_locations`, `get_restaurant_availability`, `get_restaurant_reservation_status` | A1/restaurant | restaurant customers only | `product.view` / `order.view` | exact branch ids, current aggregate table/queue/kitchen facts, opt-in area/floor and capacity-grouped counts, and own request status; no guest/table/ticket identities and no promised wait time |
-| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_sales_insights`, `get_sales_diagnostic`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | read / file export; sales insights compare equal-length periods and return bounded aggregate evidence, without customer PII; dashboard results include the live-query fetch time, not a fabricated last-change time |
+| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_sales_insights`, `get_sales_diagnostic`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | branch-checked read / file export; multi-branch restricted staff must choose a branch for `list_low_stock`; sales insights compare equal-length periods; `get_dashboard` gives anonymous customer ranks and no per-customer coupon uses, plus a live-query fetch time rather than a fabricated last-change time |
 | `list_board_game_report_branches`, `get_board_game_top_games`, `get_board_game_table_revenue` | A1 | no | `report.view` | staff-only board-game report reads; actor-scoped branches, bounded loan rankings and attributed table revenue; no costs or writes |
 | `get_board_game_report` | A1 | no | `report.view` | SUMMARY, HEATMAP, OFFERS; PROFIT additionally requires `product.view` AND `tax.document.view` and returns product gross profit, never shop net profit |
 | `get_board_game_live_operations`, `get_board_game_pass_balances` | A1 | no | `board_game.session.manage` | existing operational read permission; branch-scoped floor/queue/reservations and pass balances/expiry, no customer identity or mutations |
@@ -1077,12 +1077,21 @@ permission gate มาก่อน · seed ให้ Manager/Sales ที่ mig
 ## getDashboard()
 
 Today's overview (revenue, low stock, orders by status, top products/customers, 7-day sales).
+The tool resolves allowed branches from the signed-in staff actor. Restricted users receive only
+orders, stock, customer-with-order counts, top lists and coupon use from those branches; orders
+without a branch do not enter that view. It returns `restrictedToBranches` so the model must not
+describe a restricted result as the whole shop. Coupon details are `null` without `coupon.view`.
+The tool has no model-supplied tenant or branch override. Shop-wide Action Center and AI health
+figures are unavailable to branch-restricted staff until the underlying events have branch evidence.
 
 ---
 
 ## getSalesSummary()
 
-ยอดขายตามช่วงวันที่ (default = 30 วันล่าสุด) — revenue นับเฉพาะ PAID ขึ้นไป หากคำว่า
+ยอดขายตามช่วงวันที่ (default = 30 วันล่าสุด) — `revenue` คือยอดค่าสินค้าจากบิลที่เคยจ่ายแล้ว
+รวม `RETURNED`; `refundTotal` คือยอดคืนเงินที่เสร็จจริงตามวันที่เกิดเหตุการณ์และไม่เกินค่าสินค้า;
+`netRevenue` คือส่วนต่าง ไม่ใช่เงินสดรับหรือกำไร `byDay` มีทั้ง `revenue` และ `netRevenue`
+และ all-time tool ใช้นิยามเดียวกัน หากคำว่า
 “ทั้งหมด” ยังไม่ชัดว่าหมายถึงทุกช่วงเวลาหรือทุกรายการ ต้องถามยืนยันก่อน ห้ามปล่อยให้ default 30 วันทำงานแทน
 เมื่อผู้ใช้ยืนยันว่าหมายถึงตั้งแต่เปิดร้าน ให้ส่ง `scope: "all_time"` โดยไม่ส่ง `from`/`to`; โหมดนี้คืน
 aggregate ทั้งช่วงและไม่สร้าง `byDay` รายวัน เพื่อไม่ให้ผลลัพธ์โตตามอายุร้าน
@@ -1099,8 +1108,8 @@ Output
 
 {
     from, to,
-    revenue, orderCount, avgOrderValue,
-    byDay[]     { day, revenue, orders },
+    revenue, refundTotal, netRevenue, orderCount, avgOrderValue,
+    byDay[]     { day, revenue, netRevenue, orders }, // omitted for all_time
     byStatus[]  { status, count },
     byChannel[] { channel, revenue, orders }
 }

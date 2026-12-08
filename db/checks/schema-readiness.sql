@@ -2,6 +2,13 @@
 -- บนเซิร์ฟเวอร์:  docker compose ... exec -T postgres psql -U <user> -d <db> < readiness.sql
 CREATE TEMP TABLE bms_schema_readiness AS
 WITH required(migration, kind, tbl, col, impact, expected) AS (VALUES
+    ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_ready_at', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),
+    ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_ready_by', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),
+    ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_handover_at', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),
+    ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_handover_by', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),
+    ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_handover_proof', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),
+    ('10.158__bms_loyalty_adjust_idempotency.sql', 'table', 'bms_loyalty_adjust_idempotency', NULL, 'Staff point adjustments fail until the exact-replay result table exists', NULL),
+    ('10.157__bms_pos_sale_request_hash.sql', 'column', 'bms_orders', 'pos_sale_request_hash', 'Every order insert and POS replay reads the request digest; sales fail until this column exists', NULL),
     ('10.136__bms_weighted_kg_prices.sql', 'table', 'bms_weighted_kg_prices', NULL, 'Every POS scan and order price check reads current weighted-kilogram rates; sales fail before this table exists', NULL),
     ('10.134__bms_quote_order_fulfillment.sql', 'column', 'bms_orders', 'quote_site_address', 'Every order insert and order status read now needs quote site and retail pickup snapshots, including ordinary sales', NULL),
     ('10.134__bms_quote_order_fulfillment.sql', 'column', 'bms_orders', 'retail_fulfillment_type', 'Every order insert and order status read now needs quote site and retail pickup snapshots, including ordinary sales', NULL),
