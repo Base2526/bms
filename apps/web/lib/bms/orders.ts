@@ -2287,6 +2287,7 @@ export async function markRetailPickupReady(tenantId: string, orderId: string, a
       [tenantId, actor, orderId, `order.retail_pickup_ready:${orderId}`]
     );
     await client.query("COMMIT");
+    void notifyOrderStatusEmail(tenantId, orderId, "ready");
     return true;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}

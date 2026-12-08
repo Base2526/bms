@@ -12,6 +12,11 @@ locks the order, consumes reserved stock and records proof/audit atomically. App
 before the Web binary that selects these columns. Roll back the binary, not the evidence columns.
 The DB contract requires an isolated restored database; it has not run in this source review.
 
+`10.161` adds bilingual `order.pickup.ready` email templates without replacing operator-published
+versions. The ready email is best-effort and sent only after the ready transaction commits; a
+missing customer email or mail-provider failure leaves the recorded order state intact. Apply
+`10.161` before enabling the caller and verify publication with the pickup-mail readiness check.
+
 ## POS sale replay request digest (`10.157`)
 
 `bms_orders.pos_sale_request_hash` is nullable for non-POS and historical orders. New POS sale and
