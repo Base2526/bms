@@ -11,6 +11,7 @@ const ts = require("typescript") as typeof import("typescript");
 for (const [route, service, permission] of [
   ["pack", "packOrder", "order.ship"],
   ["ship", "shipOrder", "order.ship"],
+  ["retail-pickup-ready", "markRetailPickupReady", "order.ship"],
   ["retail-pickup-handover", "handoverRetailPickup", "order.ship"],
   ["complete", "completeOrder", "order.pay"],
   ["cancel", "cancelOrder", "order.cancel"],
@@ -43,17 +44,24 @@ for (const [route, service, permission] of [
     const post = module.exports.POST as (_req: Request, ctx: { params: { id: string } }) => Promise<any>;
     const request = () => new Request(`https://bms.example.invalid/api/bms/order/order-a/${route}`, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ confirmed: true }),
+      body: JSON.stringify({ confirmed: true, ...(route === "retail-pickup-handover" ? { proofMethod: "ORDER_CODE" } : {}) }),
     });
     authenticated = false;
     assert.equal((await post(request(), { params: { id: "order-a" } })).status, 403);
     assert.deepEqual(calls, []);
     authenticated = true;
-    if (route === "cancel" || route === "return" || route === "retail-pickup-handover") {
+    if (route === "cancel" || route === "return" || route === "retail-pickup-ready" || route === "retail-pickup-handover") {
       const unconfirmed = new Request(`https://bms.example.invalid/api/bms/order/order-a/${route}`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmed: false }),
       });
       assert.equal((await post(unconfirmed, { params: { id: "order-a" } })).status, 400);
+      assert.deepEqual(calls, []);
+    }
+    if (route === "retail-pickup-handover") {
+      const withoutProof = new Request(`https://bms.example.invalid/api/bms/order/order-a/${route}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmed: true }),
+      });
+      assert.equal((await post(withoutProof, { params: { id: "order-a" } })).status, 400);
       assert.deepEqual(calls, []);
     }
     assert.equal((await post(request(), { params: { id: "order-a" } })).status, 403);
@@ -62,7 +70,7 @@ for (const [route, service, permission] of [
     allowed = true;
     assert.equal((await post(request(), { params: { id: "order-a" } })).status, 200);
     assert.deepEqual(calls, [["branch", "tenant-a", "order-a", "actor-a"],
-      ["service", "tenant-a", "order-a", "actor-a"]]);
+      ["service", "tenant-a", "order-a", "actor-a", ...(route === "retail-pickup-handover" ? ["ORDER_CODE"] : [])]]);
   });
 }
 
@@ -70,16 +78,17 @@ test("GraphQL cancellation, return and retail handover reject missing confirmati
   const resolvers = readFileSync(path.join(root, "apps/web/graphql/bmsOrders.ts"), "utf8");
   const schema = readFileSync(path.join(root, "schema.graphql"), "utf8");
   for (const [name, service] of [["bmsCancelOrder", "cancelOrder"], ["bmsReturnOrder", "returnOrder"],
+    ["bmsMarkRetailPickupReady", "markRetailPickupReady"],
     ["bmsHandoverRetailPickup", "handoverRetailPickup"]] as const) {
     const body = resolvers.split(`async ${name}(`)[1]?.split("\n    async ")[0] ?? "";
     assert.ok(body.indexOf("args.confirmed !== true") > -1);
     assert.ok(body.indexOf("args.confirmed !== true") < body.indexOf(`${service}(`));
-    assert.ok(schema.includes(`${name}(confirmed: Boolean!, id: ID!): Boolean!`));
+    assert.ok(schema.includes(`${name}(confirmed: Boolean!, id: ID!${name === "bmsHandoverRetailPickup" ? ", proofMethod: String!" : ""}): Boolean!`));
   }
   const page = readFileSync(path.join(root, "apps/web/app/(admin)/admin/orders/page.tsx"), "utf8");
   const assistant = readFileSync(path.join(root, "apps/web/components/work-assistant/confirmMutations.ts"), "utf8");
-  for (const name of ["bmsCancelOrder", "bmsReturnOrder", "bmsHandoverRetailPickup"]) {
-    assert.match(page, new RegExp(`${name}\\(id: \\$id, confirmed: true\\)`));
+  for (const name of ["bmsCancelOrder", "bmsReturnOrder", "bmsMarkRetailPickupReady", "bmsHandoverRetailPickup"]) {
+    assert.match(page, new RegExp(`${name}\\(id: \\$id, confirmed: true${name === "bmsHandoverRetailPickup" ? ', proofMethod: "ORDER_CODE"' : ""}\\)`));
   }
   for (const name of ["bmsCancelOrder", "bmsReturnOrder"]) {
     assert.match(assistant, new RegExp(`${name}\\(id: \\$id, confirmed: true\\)`));

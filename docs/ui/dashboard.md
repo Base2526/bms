@@ -21,6 +21,30 @@ Today's overview in one call: revenue, low-stock alerts, order counts by status,
 products/customers, and a 7-day sales trend. This is the landing page after login
 (`/admin` redirects here).
 
+`revenueTotal`, `revenueToday` and the seven daily points are merchandise sales **after completed
+refunds**. Original paid receipts include `RETURNED` bills; completed refund allocations or payment
+refunds are subtracted on their own event date, capped at each bill's merchandise amount. Shipping
+is outside this figure. A refund today for a sale last month can make today's net sales negative.
+This is neither cash received nor profit. The dated sales report keeps `revenue` as original
+receipts, `refundTotal` as completed refunds and `netRevenue` as their difference; each `byDay`
+row has both gross `revenue` and `netRevenue`. The all-time staff tool now follows those definitions.
+The Live Dashboard's KPI and trend compare daily net sales; its channel split explicitly shows
+gross receipts before refunds because refund attribution by original channel is not available.
+
+The GraphQL resolver and staff `get_dashboard` tool now derive the caller's permitted branch IDs
+on the server and pass the same scope to every overview read: orders, sales trend, stock, customers
+with orders in those branches, top lists and coupon use. A branch-restricted user's customer count
+means distinct CRM customers with an order in an assigned branch; unallocated orders are excluded.
+The tool also omits coupon details unless the actor has `coupon.view`; even with that permission,
+it excludes individual coupon uses and gives anonymous top-customer ranks. `list_low_stock` uses
+the same server-checked branch rule and asks staff with several permitted branches to choose one.
+`restrictedToBranches` in
+`BmsDashboard` tells the UI which view it received. Tenant-wide channel status, operational alerts,
+persisted Action Center actions/metrics and AI health have no reliable branch attribution today,
+so the Dashboard hides those cards for a restricted actor and their direct GraphQL queries reject
+the actor. Inventory intelligence retains its own permitted-branch filter. This is a scoped
+overview, not a shop-wide total for a restricted account.
+
 The dashboard also includes an **AI health** card for the last 7 days, backed by
 `bmsAiFailureSummary`: total tool calls, error/denied calls, force-handoff count, and the tools
 that fail most often. This reuses `bms_audit_log` (`ai.tool_call`) and `bms_conversation_notes`

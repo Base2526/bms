@@ -1,5 +1,5 @@
 import { posText, usePosLanguage, posLocale } from '../../i18n/language';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -32,12 +32,15 @@ import type {
   MobilePosVoidMutationVariables,
 } from '../../graphql/generated';
 import { createIdempotencyKey, isDecidedRejection } from '../../lib/operation';
+import { clearPendingSaleAction, loadPendingSaleAction, pendingSaleActionScope,
+  savePendingSaleAction, type PendingSaleAction } from '../../lib/pendingSaleAction';
 import { paymentMethodLabel } from '../../lib/paymentMath';
 import { exchangeSeedLines, refundPaymentOptions } from '../../lib/returnMath';
 import { useCart } from '../../state/CartContext';
 import { useCatalog } from '../../state/CatalogContext';
 import { useSales } from '../../state/SalesContext';
 import { useSession } from '../../state/SessionContext';
+import { useDevice } from '../../state/DeviceContext';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AppStackParamList } from '../../navigation/types';
 import type { PosCartLine, PosMember } from '../../types/pos';
@@ -79,6 +82,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
   usePosLanguage();
   const { colors, spacing, typography } = useTheme();
   const { session } = useSession();
+  const { target } = useDevice();
   const cart = useCart();
   const { resolveVariant } = useCatalog();
   const { findSale, refresh, loading } = useSales();
@@ -116,6 +120,42 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
   const returnAttempt = useRef<{ action: Action; input: MobilePosReturnMutationVariables['input'] } | null>(null);
   const voidAttempt = useRef<MobilePosVoidMutationVariables['input'] | null>(null);
   const deliveryScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const journalScope = target && session
+    ? pendingSaleActionScope(target.serverUrl, session.deviceId) : null;
+  const pendingJournal = useRef<PendingSaleAction | null>(null);
+  const [journalReady, setJournalReady] = useState(false);
+  const [journalError, setJournalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    pendingJournal.current = null;
+    setJournalReady(false);
+    setJournalError(null);
+    if (!journalScope) { setJournalError(posText('ยังไม่มีข้อมูลเครื่องขายสำหรับตรวจรายการเดิม')); return; }
+    loadPendingSaleAction(journalScope).then(saved => {
+      if (!active) return;
+      pendingJournal.current = saved;
+      setJournalReady(true);
+      if (!saved || saved.orderId !== route.params.saleId || !session
+        || saved.cashierUserId !== session.cashier.id || saved.branchId !== session.branch.id) return;
+      setAction(saved.action);
+      setReason(saved.action === 'VOID' ? saved.request.reason ?? ''
+        : (saved.request.note ?? '').replace(/^\[[^\]]+\]\s*/, ''));
+      setApproverId(saved.request.approvalUserId ?? saved.request.approverUserId ?? '');
+      setPreferredRefundMethod(saved.request.preferredRefundMethod ?? '');
+      setQuantities(Object.fromEntries((saved.request.lines ?? []).map(line =>
+        [line.orderItemId, line.packQty])));
+      if (saved.action !== 'VOID') {
+        const code = /^\[([^\]]+)\]/.exec(saved.request.note ?? '')?.[1];
+        if (RETURN_REASONS.some(reason => reason.code === code)) setReturnReason(code as ReturnReason);
+      }
+      Alert.alert(posText('ผลรายการเดิมยังไม่ชัดเจน'),
+        posText('รายการคืนหรือ Void เดิมถูกเก็บไว้ กรุณาใส่ PIN ผู้อนุมัติใหม่แล้วตรวจผลด้วยคำขอเดิม'));
+    }).catch(error => {
+      if (active) setJournalError(error instanceof Error ? error.message : posText('อ่านรายการที่ค้างไว้ไม่ได้'));
+    });
+    return () => { active = false; };
+  }, [journalScope, route.params.saleId, session?.cashier.id, session?.branch.id]);
 
   const selectedLines = useMemo(
     () =>
@@ -180,6 +220,17 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
 
   const performSubmit = async () => {
     if (!session || !action || submitting) return;
+    if (!journalReady || journalError || !journalScope) {
+      Alert.alert(posText('ตรวจรายการเดิมไม่ได้'), journalError ?? posText('กรุณารออ่านรายการที่ค้างไว้'));
+      return;
+    }
+    const saved = pendingJournal.current;
+    if (saved && (saved.orderId !== sale.id || saved.action !== action
+      || saved.branchId !== session.branch.id || saved.cashierUserId !== session.cashier.id)) {
+      Alert.alert(posText('ผลรายการเดิมยังไม่ชัดเจน'),
+        posText('กรุณากลับไปทำรายการเดิมด้วยคีย์เดิมก่อนเริ่มการคืนหรือ Void แบบอื่น'));
+      return;
+    }
     const isReturnAction = action !== 'VOID';
     if (
       (returnAttempt.current && returnAttempt.current.action !== action) ||
@@ -217,6 +268,10 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
       Alert.alert(posText("ต้องมีผู้อนุมัติ"), posText("Void ต้องใช้ PIN ของผู้อนุมัติคนที่สอง"));
       return;
     }
+    if (saved?.request.approvalUserId && !approverPin) {
+      Alert.alert(posText('ต้องมีผู้อนุมัติ'), posText('กรุณาใส่ PIN ผู้อนุมัติอีกครั้ง'));
+      return;
+    }
     if (action === 'EXCHANGE') {
       if (selectedLines.some(selected => selected.line.orderItemId < 0)) {
         Alert.alert(
@@ -246,14 +301,25 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
     setSubmitting(true);
     try {
       if (isReturnAction) {
-        returnKey.current ??= createIdempotencyKey(
+        returnKey.current ??= saved?.idempotencyKey ?? createIdempotencyKey(
           action === 'EXCHANGE'
             ? 'exchange-return'
             : action === 'RETURN_FULL'
             ? 'full-return'
             : 'return',
         );
-        const candidate: MobilePosReturnMutationVariables['input'] = {
+        const candidate: MobilePosReturnMutationVariables['input'] = saved ? {
+          cashierUserId: session.credentials.cashierUserId,
+          pin: session.credentials.pin,
+          orderId: saved.orderId,
+          mode: saved.request.mode!,
+          note: saved.request.note!,
+          idempotencyKey: saved.idempotencyKey,
+          preferredRefundMethod: saved.request.preferredRefundMethod ?? null,
+          approvalUserId: saved.request.approvalUserId ?? null,
+          approvalPin: saved.request.approvalUserId ? approverPin : null,
+          lines: saved.request.lines ?? [],
+        } : {
           cashierUserId: session.credentials.cashierUserId,
           pin: session.credentials.pin,
           orderId: sale.id,
@@ -270,13 +336,26 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                 packQty: selected.qty,
               })),
         };
-        if (returnAttempt.current && JSON.stringify(returnAttempt.current.input) !== JSON.stringify(candidate)) {
+        if (returnAttempt.current && (JSON.stringify(returnAttempt.current.input.lines) !== JSON.stringify(
+          action === 'RETURN_FULL' ? [] : selectedLines.map(selected => ({
+            orderItemId: selected.line.orderItemId, packQty: selected.qty,
+          }))) || returnAttempt.current.input.note !== `[${returnReason}] ${reason.trim()}`)) {
           if (!(await confirmAction(
             posText("ตรวจผลรายการคืนเดิม"),
             posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งรายการเดิมและคีย์เดิมเพื่อตรวจผล ไม่ใช้จำนวนหรือเหตุผลที่เพิ่งแก้"),
           ))) return;
         }
         returnAttempt.current ??= { action, input: candidate };
+        const journal: PendingSaleAction = saved ?? {
+          orderId: sale.id, branchId: session.branch.id, cashierUserId: session.cashier.id,
+          action, idempotencyKey: returnKey.current,
+          request: { mode: candidate.mode === 'FULL' ? 'FULL' : 'PARTIAL', note: candidate.note,
+            preferredRefundMethod: candidate.preferredRefundMethod,
+            approvalUserId: candidate.approvalUserId == null ? null : String(candidate.approvalUserId),
+            lines: candidate.lines?.map(line => ({ orderItemId: Number(line.orderItemId), packQty: line.packQty })) },
+        };
+        await savePendingSaleAction(journalScope, journal);
+        pendingJournal.current = journal;
         const response = await returnMutation({ variables: { input: returnAttempt.current.input } });
         const result = response.data?.bmsPosReturn;
         if (!result?.status) {
@@ -285,6 +364,8 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
         const successStatus =
           action === 'RETURN_FULL' ? 'RETURNED' : 'PARTIAL_RETURNED';
         if (result?.status !== successStatus) {
+          await clearPendingSaleAction(journalScope, returnKey.current);
+          pendingJournal.current = null;
           returnKey.current = null;
           returnAttempt.current = null;
           throw new Error(
@@ -294,6 +375,8 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
         // The refund has committed; later exchange preparation must not leave it retryable.
         returnKey.current = null;
         returnAttempt.current = null;
+        await clearPendingSaleAction(journalScope, journal.idempotencyKey).catch(() => undefined);
+        pendingJournal.current = null;
         if (action === 'EXCHANGE') {
           const seeds = exchangeSeedLines(
             sale.id,
@@ -404,8 +487,16 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
           posText("ยอดคืนตามเซิร์ฟเวอร์ ฿{v0}", { v0: (result.refundAmount ?? 0).toFixed(2) }),
         );
       } else {
-        voidKey.current ??= createIdempotencyKey('void');
-        const candidate: MobilePosVoidMutationVariables['input'] = {
+        voidKey.current ??= saved?.idempotencyKey ?? createIdempotencyKey('void');
+        const candidate: MobilePosVoidMutationVariables['input'] = saved ? {
+          cashierUserId: session.credentials.cashierUserId,
+          pin: session.credentials.pin,
+          orderId: saved.orderId,
+          reason: saved.request.reason!,
+          idempotencyKey: saved.idempotencyKey,
+          approverUserId: saved.request.approverUserId!,
+          approverPin,
+        } : {
           cashierUserId: session.credentials.cashierUserId,
           pin: session.credentials.pin,
           orderId: sale.id,
@@ -414,25 +505,36 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
           approverUserId: approverId,
           approverPin,
         };
-        if (voidAttempt.current && JSON.stringify(voidAttempt.current) !== JSON.stringify(candidate)) {
+        if (voidAttempt.current && voidAttempt.current.reason !== reason.trim()) {
           if (!(await confirmAction(
             posText("ตรวจผล Void เดิม"),
             posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งเหตุผลและคีย์เดิมเพื่อตรวจผล ไม่ใช้ข้อมูลที่เพิ่งแก้"),
           ))) return;
         }
         voidAttempt.current ??= candidate;
+        const journal: PendingSaleAction = saved ?? {
+          orderId: sale.id, branchId: session.branch.id, cashierUserId: session.cashier.id,
+          action, idempotencyKey: voidKey.current,
+          request: { reason: candidate.reason, approverUserId: String(candidate.approverUserId) },
+        };
+        await savePendingSaleAction(journalScope, journal);
+        pendingJournal.current = journal;
         const response = await voidMutation({ variables: { input: voidAttempt.current } });
         const result = response.data?.bmsPosVoid;
         if (!result?.status) {
           throw new Error(posText("ยังไม่ได้รับผลยืนยัน Void กรุณาลองอีกครั้งด้วยรายการเดิม"));
         }
         if (result?.status !== 'VOIDED') {
+          await clearPendingSaleAction(journalScope, voidKey.current);
+          pendingJournal.current = null;
           voidKey.current = null;
           voidAttempt.current = null;
           throw new Error(result?.reason ?? result?.status ?? posText("Void ไม่สำเร็จ"));
         }
         voidKey.current = null;
         voidAttempt.current = null;
+        await clearPendingSaleAction(journalScope, journal.idempotencyKey).catch(() => undefined);
+        pendingJournal.current = null;
         Alert.alert(
           posText("Void สำเร็จ"),
           posText("ยอดคืน ฿{v0}", { v0: (result.refundAmount ?? 0).toFixed(2) }),
@@ -442,6 +544,11 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
       close();
     } catch (error) {
       if (isDecidedRejection(error)) {
+        if (journalScope) {
+          const key = isReturnAction ? returnKey.current : voidKey.current;
+          if (key) await clearPendingSaleAction(journalScope, key).catch(() => undefined);
+        }
+        pendingJournal.current = null;
         if (isReturnAction) {
           returnKey.current = null;
           returnAttempt.current = null;

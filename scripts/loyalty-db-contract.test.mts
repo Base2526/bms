@@ -16,6 +16,7 @@
 // =============================================================
 
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import test from "node:test";
 
 import { getClient, query } from "../apps/web/lib/db.ts";
@@ -183,6 +184,40 @@ test("adjust: points land in the ledger and the cached balance follows", async (
     /เหตุผล/, "ปรับแต้มต้องบังคับเหตุผล");
   await assert.rejects(() => adjustPoints({ tenantId, customerId: id, points: 0, note: "x" }),
     /ไม่เป็น 0/);
+});
+
+test("manual adjustment retries return one recorded result; changed body conflicts and a rolled-back key remains usable", async () => {
+  const phone = `07${String(Date.now()).slice(-8)}`;
+  const enrolled = await enrollMember(tenantId, { phone, name: `FAKE ${TAG} replay` });
+  assert.notEqual(enrolled.status, "INVALID");
+  if (enrolled.status === "INVALID") return;
+  const customerId = enrolled.member.customerId;
+  const key = `FAKE-${TAG}-adjust-${crypto.randomUUID()}`;
+  const request = { tenantId, customerId, points: 45, note: `${TAG} exact replay`, idempotencyKey: key };
+  const [first, concurrent] = await Promise.all([adjustPoints(request), adjustPoints(request)]);
+  assert.deepEqual(first, concurrent);
+  assert.deepEqual(await adjustPoints(request), first, "lost response after commit returns original balance");
+  assert.equal((await getMember(tenantId, customerId))?.pointsBalance, 45);
+  const rows = await query<{ n: string }>(
+    `SELECT COUNT(*) AS n FROM bms_loyalty_ledger
+      WHERE tenant_id=$1 AND customer_id=$2 AND note=$3`,
+    [tenantId, customerId, request.note]);
+  assert.equal(Number(rows.rows[0].n), 1);
+  await assert.rejects(() => adjustPoints({ ...request, points: 46 }), /คำขอ/);
+  assert.equal((await getMember(tenantId, customerId))?.pointsBalance, 45);
+
+  const rollbackKey = `FAKE-${TAG}-rollback-${crypto.randomUUID()}`;
+  const laterCustomerId = crypto.randomUUID();
+  const delayed = { tenantId, customerId: laterCustomerId, points: 100, note: `${TAG} rollback`, idempotencyKey: rollbackKey };
+  await assert.rejects(() => adjustPoints(delayed), /ไม่พบลูกค้า/);
+  const absent = await query<{ n: string }>(
+    `SELECT COUNT(*) AS n FROM bms_loyalty_adjust_idempotency WHERE tenant_id=$1 AND idempotency_key=$2`,
+    [tenantId, rollbackKey]);
+  assert.equal(Number(absent.rows[0].n), 0);
+  await query(`INSERT INTO bms_customers (id, tenant_id, name, phone, tags)
+    VALUES ($1,$2,$3,$4,ARRAY['fake',$5])`,
+    [laterCustomerId, tenantId, `FAKE ${TAG} delayed`, `06${String(Date.now()).slice(-8)}`, TAG]);
+  assert.equal((await adjustPoints(delayed)).balance, 100);
 });
 
 test("writing points does not create a revision row on bms_customers", async () => {
@@ -694,6 +729,8 @@ test("teardown: remove every row this suite created", async () => {
       [tenantId, orderIds]);
   }
   if (ids.length) {
+    await query(`DELETE FROM bms_loyalty_adjust_idempotency WHERE tenant_id=$1 AND customer_id=ANY($2::uuid[])`,
+      [tenantId, ids]);
     await query(`DELETE FROM bms_customers WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [tenantId, ids]);
   }
   // upsertMembershipTier แปลง code เป็นตัวพิมพ์ใหญ่ ต้องลบแบบไม่สนตัวพิมพ์

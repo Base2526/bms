@@ -1,5 +1,52 @@
 # Database
 
+## Retail Click & Collect readiness and handover (`10.160`)
+
+`bms_orders` records staff-ready time/actor and physical handover time/actor/proof for
+`retail_fulfillment_type='PICKUP'`. The existing order RLS and `bms_app` grants cover the new
+columns; no tenant-owned table or new grant is introduced. The check constraint allows only
+`ORDER_CODE` for new handovers. Historical audited handovers receive their original audit time
+and `LEGACY_UNRECORDED`, without fabricated readiness or recipient evidence. The ready write
+checks the branch reservation and records audit in the same tenant transaction. The handover
+locks the order, consumes reserved stock and records proof/audit atomically. Apply `10.160`
+before the Web binary that selects these columns. Roll back the binary, not the evidence columns.
+The DB contract requires an isolated restored database; it has not run in this source review.
+
+`10.161` adds bilingual `order.pickup.ready` email templates without replacing operator-published
+versions. The ready email is best-effort and sent only after the ready transaction commits; a
+missing customer email or mail-provider failure leaves the recorded order state intact. Apply
+`10.161` before enabling the caller and verify publication with the pickup-mail readiness check.
+
+## POS sale replay request digest (`10.157`)
+
+`bms_orders.pos_sale_request_hash` is nullable for non-POS and historical orders. New POS sale and
+deposit orders store a SHA-256 digest of the server request at creation, in the same reservation
+transaction. Replaying a key with a changed request or a historical NULL digest cannot perform a
+write. The read-only POS recovery path can still retrieve a completed historical receipt. The
+existing `bms_orders` tenant RLS policy and `bms_app` table grants cover this column; no new table
+or policy is introduced. Apply `10.157` before starting Web code that reads or inserts the column.
+
+## Manual loyalty adjustment replay (`10.158`)
+
+`bms_loyalty_adjust_idempotency` stores a tenant/key, request digest and original balance result.
+The staff mutation requires a key. It takes a tenant/key transaction advisory lock, compares the
+request, then commits the result with the points ledger and audit. A changed request returns a
+conflict, and an exact retry returns the recorded result without a second point movement. The table
+has tenant ID, FORCE RLS requiring the tenant GUC, and `bms_app` SELECT/INSERT grants. Apply before
+using the staff loyalty adjustment UI on this release.
+
+## Legacy Inbox and slip visibility (`10.159`)
+
+Migration `10.159` changes only active files with recognized Inbox or payment-slip stored-name
+patterns to `private`; repeated runs change no additional rows. The generic file GET also treats
+those names as private even while a historical row still says `public`, including no-store caching.
+Run `db/checks/legacy-sensitive-files-readonly.sql` with an authorized read-only target role before
+and after migration to count matching rows by visibility and missing tenant ownership. No target
+counts were available in the source review. An old bare Inbox file URL cannot be resent to an
+external provider after the private migration; staff must attach it through the signed Inbox upload
+route. Do not restore public visibility as a rollback.
+
+
 The proposed Android Kiosk QR self-checkout has [design and release gates](../business/android-kiosk-self-checkout-design-th.md),
 but this change adds no quote, reservation, payment-attempt or print-job table and no migration.
 Existing POS payment, order, pickup-queue and Kiosk submission rows retain their current

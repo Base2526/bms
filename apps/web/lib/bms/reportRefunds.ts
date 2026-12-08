@@ -1,0 +1,59 @@
+import { query } from "@/lib/db";
+
+/** Completed merchandise refunds, allocated once per order before date/branch filtering. */
+export async function getCompletedMerchandiseRefunds(
+  tenantId: string,
+  timeZone: string,
+  allowedLocationIds: readonly string[] | null,
+  from: string | null = null,
+  to: string | null = null
+): Promise<{ total: number; byDay: Map<string, number> }> {
+  const result = await query(
+    `WITH raw_refund_events AS (
+       SELECT pr.order_id, 'pos:' || a.id::text AS event_id, a.amount,
+              o.total_amount, pr.return_location_id AS location_id,
+              COALESCE(a.completed_at, a.updated_at) AS occurred_at
+         FROM bms_pos_refund_allocations a
+         JOIN bms_pos_returns pr ON pr.tenant_id=a.tenant_id AND pr.id=a.pos_return_id
+         JOIN bms_orders o ON o.tenant_id=pr.tenant_id AND o.id=pr.order_id
+        WHERE a.tenant_id=$1 AND a.status='COMPLETED'
+       UNION ALL
+       SELECT p.order_id, 'payment:' || p.id::text AS event_id, p.amount,
+              o.total_amount, o.location_id,
+              COALESCE(p.refunded_at,p.updated_at) AS occurred_at
+         FROM bms_payments p
+         JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
+        WHERE p.tenant_id=$1 AND p.status='REFUNDED'
+          AND NOT EXISTS (
+            SELECT 1 FROM bms_pos_refund_allocations a
+             WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id
+          )
+     ), refund_events AS (
+       -- Allocate shipping/rounding after merchandise, and avoid counting a
+       -- completed POS allocation again through its parent payment.
+       SELECT GREATEST(LEAST(amount, total_amount - COALESCE(SUM(amount) OVER (
+                PARTITION BY order_id ORDER BY occurred_at, event_id
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+              ),0)),0) AS amount,
+              location_id, occurred_at
+         FROM raw_refund_events
+     )
+     SELECT (occurred_at AT TIME ZONE $2)::date AS day,
+            COALESCE(SUM(amount),0) AS refund_amount
+       FROM refund_events
+      WHERE ($3::uuid[] IS NULL OR location_id = ANY($3::uuid[]))
+        AND ($4::date IS NULL OR occurred_at >= ($4::date::timestamp AT TIME ZONE $2))
+        AND ($5::date IS NULL OR occurred_at < (($5::date + 1)::timestamp AT TIME ZONE $2))
+      GROUP BY 1 ORDER BY 1`,
+    [tenantId, timeZone, allowedLocationIds === null ? null : [...allowedLocationIds], from, to]
+  );
+  const byDay = new Map<string, number>();
+  let total = 0;
+  for (const row of result.rows) {
+    const day = row.day instanceof Date ? row.day.toISOString().slice(0, 10) : String(row.day).slice(0, 10);
+    const amount = Number(row.refund_amount);
+    byDay.set(day, amount);
+    total += amount;
+  }
+  return { total, byDay };
+}

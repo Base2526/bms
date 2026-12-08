@@ -223,6 +223,12 @@ export async function confirmPayment(
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
     }
+    if (pay.rows[0].status === "CONFIRMED") {
+      // The payment row is the durable outcome after a response was lost.
+      // Do not replay loyalty, audit, email or order notifications.
+      await client.query("ROLLBACK");
+      return { status: "CONFIRMED", paymentId, orderPaid: Boolean(pay.rows[0].order_id) };
+    }
     if (pay.rows[0].status !== "PENDING") {
       const current = pay.rows[0].status;
       await client.query("ROLLBACK");

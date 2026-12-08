@@ -28,6 +28,15 @@ export type Migration = {
 // bms_set_pharmacist_license — เรียกเฉพาะตอน Administrator บันทึกใบอนุญาต และ fail closed) เพราะไม่ใช่
 // สิ่งที่โค้ดอ้างแบบไม่มีเงื่อนไข · ถ้าเปิด flag ของ 10.110 ต้องตรวจตารางของไฟล์นั้นบนฐานเป้าหมายเอง
 export const MIGRATIONS: Migration[] = [
+  {file:'10.160__bms_retail_pickup_ready_handover.sql',impact:'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence',needs:[
+    {kind:'column',table:'bms_orders',name:'retail_pickup_ready_at'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_ready_by'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_handover_at'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_handover_by'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_handover_proof'},
+  ]},
+  {file:'10.158__bms_loyalty_adjust_idempotency.sql',impact:'Staff point adjustments fail until the exact-replay result table exists',needs:[{kind:'table',name:'bms_loyalty_adjust_idempotency'}]},
+  {file:'10.157__bms_pos_sale_request_hash.sql',impact:'Every order insert and POS replay reads the request digest; sales fail until this column exists',needs:[{kind:'column',table:'bms_orders',name:'pos_sale_request_hash'}]},
   {file:'10.136__bms_weighted_kg_prices.sql',impact:'Every POS scan and order price check reads current weighted-kilogram rates; sales fail before this table exists',needs:[{kind:'table',name:'bms_weighted_kg_prices'}]},
   {file:'10.134__bms_quote_order_fulfillment.sql',impact:'Every order insert and order status read now needs quote site and retail pickup snapshots, including ordinary sales',needs:[
     {kind:'column',table:'bms_orders',name:'quote_site_address'},

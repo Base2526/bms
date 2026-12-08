@@ -86,6 +86,7 @@ const Q_SALES = gql`
   ) {
     bmsSalesSummary(from: $from, to: $to) {
       revenue
+      netRevenue
       orderCount
       byStatus {
         status
@@ -101,6 +102,7 @@ const Q_SALES = gql`
       byDay {
         day
         revenue
+        netRevenue
         orders
       }
     }
@@ -108,6 +110,7 @@ const Q_SALES = gql`
       byDay {
         day
         revenue
+        netRevenue
         orders
       }
     }
@@ -285,7 +288,7 @@ type LowStockItem = {
   reorder_point: number;
 };
 
-type DailySalesRow = { day: string; revenue: number; orders: number };
+type DailySalesRow = { day: string; revenue: number; netRevenue?: number | null; orders: number };
 type StatusCountRow = { status: string; count: number };
 type TopProductRow = { sku: string; name: string; qty: number; revenue: number };
 type ChannelSalesRow = { channel: string; revenue: number; orders: number };
@@ -495,18 +498,18 @@ export default function LiveDashboardPage() {
   const todayPoint = currentDaily[currentDaily.length - 1] ?? null;
   const yesterdayPoint = currentDaily[currentDaily.length - 2] ?? null;
 
-  const revenueToday = Number(todaySales?.revenue ?? dashboard?.revenueToday ?? todayPoint?.revenue ?? 0);
+  const revenueToday = Number(todaySales?.netRevenue ?? dashboard?.revenueToday ?? todayPoint?.netRevenue ?? todayPoint?.revenue ?? 0);
   const ordersToday = Number(todaySales?.orderCount ?? todayPoint?.orders ?? 0);
   const avgToday = ordersToday > 0 ? revenueToday / ordersToday : 0;
   const avgYesterday = Number(yesterdayPoint?.orders ?? 0) > 0
-    ? Number(yesterdayPoint?.revenue ?? 0) / Number(yesterdayPoint?.orders ?? 0)
+    ? Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0) / Number(yesterdayPoint?.orders ?? 0)
     : 0;
 
   const hasComparison = Boolean(todayPoint && yesterdayPoint);
   const revenueDelta = !hasComparison
     ? null
-    : Number(yesterdayPoint?.revenue ?? 0) > 0
-    ? ((revenueToday - Number(yesterdayPoint?.revenue ?? 0)) / Number(yesterdayPoint?.revenue ?? 0)) * 100
+    : Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0) > 0
+    ? ((revenueToday - Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0)) / Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0)) * 100
     : 0;
   const orderDelta = hasComparison ? ordersToday - Number(yesterdayPoint?.orders ?? 0) : null;
   const avgDelta = !hasComparison ? null : avgYesterday > 0 ? ((avgToday - avgYesterday) / avgYesterday) * 100 : 0;
@@ -588,8 +591,8 @@ export default function LiveDashboardPage() {
     .map((row) => ({ status: row.status, count: Number(row.count ?? 0), ...statusMeta[row.status] }));
 
   // max ร่วมของสองเส้นในกราฟ (ดูเหตุผลใน trendPath)
-  const trendCurrent = currentWeek.map((row) => Number(row.revenue ?? 0));
-  const trendPrev = previousWeek.map((row) => Number(row.revenue ?? 0));
+  const trendCurrent = currentWeek.map((row) => Number(row.netRevenue ?? row.revenue ?? 0));
+  const trendPrev = previousWeek.map((row) => Number(row.netRevenue ?? row.revenue ?? 0));
   const trendMax = useMemo(() => Math.max(...trendCurrent, ...trendPrev, 1), [trendCurrent, trendPrev]);
 
   const channelDonutCss = useMemo(() => {
@@ -916,7 +919,7 @@ export default function LiveDashboardPage() {
 
             <div className="ld-panel">
               <h2>
-                สัดส่วนยอดขายตามช่องทาง
+                ยอดขายก่อนหักคืนเงินตามช่องทาง
               </h2>
               <div className="ld-donut-row">
                 <div className="ld-donut" style={{ background: channelDonutCss }}>
