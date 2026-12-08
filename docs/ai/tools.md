@@ -202,6 +202,15 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `send_customer_message` | A3 | no | `inbox.reply` | proposal only |
 | `email_report` | A3 | no | `report.email` | generates the file immediately (same as `generate_report`), proposes the *send* only — recipient is free text, never verified, so a human must Confirm before anything is emailed |
 
+For `VAT_SALES`, `VAT_PURCHASE`, and `STOCK_LEDGER`, both report tools accept a verified
+`locationId` for one permitted branch; omitting it uses the server-authorized branch scope.
+`reportEngine` rechecks source permissions and branch assignments. Email confirmation claims
+one attempt per tenant, generated file, and normalized recipient before calling the provider.
+A successful retry returns the prior result without a second email. A provider failure is
+recorded as `UNKNOWN` because delivery may already have happened; staff must inspect the mail
+log and recipient before creating a new report. The claim and outcome are audited in tenant
+transactions (`10.162`).
+
 ## Registry-only tool metadata (disambiguation, not schema)
 
 `BmsTool` (`lib/bms/tools/types.ts`) carries four **optional, registry-only** fields for docs/humans:

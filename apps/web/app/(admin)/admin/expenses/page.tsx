@@ -62,6 +62,7 @@ export default function ExpensesPage(){
   const exportInputVat=async()=>{try{const result=await generateReport({variables:{input:{reportType:"VAT_PURCHASE",format:"XLSX",dateFrom:from,dateTo:to,locationId:locationId??null,includeSummary:false}}});const url=result.data?.bmsGenerateReport?.fileUrl;if(url)window.open(url,"_blank");message.success(t("admin_expenses.export_done"));}catch(err:any){message.error(err?.message||t("admin_expenses.export_failed"));}};
   return <div>
     <AdminPageHeader title={t("admin_expenses.page_title")}>
+      <Button href="/learn/tax-accounting" target="_blank" rel="noopener noreferrer">{t("admin_expenses.tax_accounting_guide")}</Button>
       <DatePicker picker="month" allowClear={false} value={month} onChange={v=>v&&setMonth(v.startOf("month"))}/>
       <Select allowClear style={{width:230}} placeholder={t("admin_expenses.all_branches")} value={locationId} onChange={setLocationId} options={establishments.map((e:any)=>({value:e.locationId,label:`${e.isHeadOffice?uiText("admin_ui.en_hq_2c06b"):e.branchCode} · ${e.name}`}))}/>
       <Button icon={<ReloadOutlined/>} onClick={()=>void docs.refetch()}/>

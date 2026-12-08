@@ -415,11 +415,12 @@ export default function WorkAssistantDrawer() {
                             status={recipientValid ? undefined : "error"}
                             onChange={(event) => setEmailEdits((current) => ({ ...current, [editKey]: event.target.value }))}
                           />
-                          {proposal.args?.isKnownRecipient === false ? (
+                          {!(proposal.args?.isKnownRecipient === true
+                            && toValue.trim().toLowerCase() === String(proposal.args?.to ?? "").trim().toLowerCase()) ? (
                             <div style={{ color: "#ff4d4f", fontSize: 12, marginTop: 4 }}>
                               {en
-                                ? "This address has not received a report from this shop before. Check it before sending."
-                                : "อีเมลนี้ไม่เคยรับรายงานของร้านนี้มาก่อน ตรวจสอบก่อนส่ง"}
+                                ? "This address does not match the shop contact email. Check it before sending."
+                                : "อีเมลนี้ไม่ตรงกับอีเมลติดต่อของร้าน ตรวจสอบก่อนส่ง"}
                             </div>
                           ) : null}
                         </div>

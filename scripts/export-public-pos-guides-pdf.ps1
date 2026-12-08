@@ -2,7 +2,7 @@
 # Requires Word on Windows. Run build-public-pos-guides.py first.
 param(
   [string]$OutputDirectory = "",
-  [string[]]$Guides = @("retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials")
+  [string[]]$Guides = @("retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials", "tax-accounting")
 )
 
 $ErrorActionPreference = "Stop"
