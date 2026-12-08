@@ -287,18 +287,26 @@ async function reportPermissionFlags(ctx: any): Promise<{ salesTax: boolean; pur
   };
 }
 
-// รายงานภาษีและสต็อกมีข้อมูลรายสาขาที่ละเอียดกว่า report เดิม จึงห้ามผู้ใช้ที่ถูกจำกัด
-// สาขาเห็นไฟล์ all-branch/สาขาอื่นจาก history หรือเดา file id แล้วดาวน์โหลดตรง
+// Every generated file may contain shop-wide facts. A restricted actor may read only a report
+// whose persisted branch scope is explicit and wholly inside their current allowed locations.
+// Historical all-branch reports with no scope fail closed, including direct file-id downloads.
 const GENERATED_REPORT_SCOPE_SQL = `(
-  report_type NOT IN ('VAT_SALES', 'VAT_PURCHASE', 'STOCK_LEDGER', 'BOARD_GAME_ANALYTICS')
-  OR $3::text[] IS NULL
-  OR params->>'locationId' = ANY($3::text[])
+  $3::text[] IS NULL
   OR (
-    jsonb_typeof(params->'locationIds') = 'array'
-    AND jsonb_array_length(params->'locationIds') > 0
-    AND NOT EXISTS (
-      SELECT 1 FROM jsonb_array_elements_text(params->'locationIds') AS scoped(location_id)
-       WHERE NOT (scoped.location_id = ANY($3::text[]))
+    (params->>'locationId' IS NOT NULL OR jsonb_typeof(params->'locationIds') = 'array')
+    AND (params->>'locationId' IS NULL OR params->>'locationId' = ANY($3::text[]))
+    AND (
+      params->'locationIds' IS NULL OR jsonb_typeof(params->'locationIds') = 'null'
+      OR (
+        jsonb_typeof(params->'locationIds') = 'array'
+        AND jsonb_array_length(CASE WHEN jsonb_typeof(params->'locationIds') = 'array'
+          THEN params->'locationIds' ELSE '[]'::jsonb END) > 0
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(params->'locationIds') = 'array'
+            THEN params->'locationIds' ELSE '[]'::jsonb END) AS scoped(location_id)
+           WHERE NOT (scoped.location_id = ANY($3::text[]))
+        )
+      )
     )
   )
 )`;
