@@ -1,5 +1,14 @@
 # AI Tool Catalog
 
+Staff financial answers use a final runtime guard: when a sales/profit/tax question has no
+successful approved report read, or a model currency amount is absent from the numeric values
+returned by that read, the raw model prose is replaced with a no-claim message. Only staff with
+`report.view` receive the `/admin/reports` path. This is a conservative contradiction check, not
+proof that every remaining sentence is correct: the model can still omit context or make a
+non-numeric inference. Provider/model evaluations and target-tenant review remain required.
+Profit wording needs a `PROFIT` diagnostic with an actual gross-profit figure; a sales total cannot
+be relabeled as profit. This tool does not establish net profit, so net-profit claims are suppressed.
+
 Customer evidence (`10.53`): every actual `customerTools()` entry must have an explicit projection
 policy in `customerAnswerEvidence.ts`. The registry contract test checks factory-created tools
 too. This records safe result snapshots for QA, not raw args in `ai.tool_call`; no new AI tool or
