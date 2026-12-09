@@ -1752,6 +1752,7 @@ export type SchemaBmsCreateExpenseDocumentInput = {
 };
 
 export type SchemaBmsCreateStockCountInput = {
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   locationId: Scalars['ID']['input'];
   note: InputMaybe<Scalars['String']['input']>;
 };
@@ -2137,6 +2138,7 @@ export type SchemaBmsCustomerTimelineEntry = {
 export type SchemaBmsDailySales = {
   __typename?: 'BmsDailySales';
   day: Scalars['String']['output'];
+  netRevenue: Maybe<Scalars['Float']['output']>;
   orders: Scalars['Int']['output'];
   revenue: Scalars['Float']['output'];
 };
@@ -2148,6 +2150,7 @@ export type SchemaBmsDashboard = {
   lowStockCount: Scalars['Int']['output'];
   orderCount: Scalars['Int']['output'];
   ordersByStatus: Array<SchemaBmsStatusCount>;
+  restrictedToBranches: Scalars['Boolean']['output'];
   revenueToday: Scalars['Float']['output'];
   revenueTotal: Scalars['Float']['output'];
   salesDaily: Array<SchemaBmsDailySales>;
@@ -2964,10 +2967,11 @@ export type SchemaBmsIssueFullTaxInvoiceResult = {
 export type SchemaBmsIssueStoreCreditInput = {
   amount: Scalars['Float']['input'];
   code: InputMaybe<Scalars['String']['input']>;
+  confirmed: Scalars['Boolean']['input'];
   customerId: InputMaybe<Scalars['ID']['input']>;
   expiresAt: InputMaybe<Scalars['String']['input']>;
-  /** Retry key: with no code, the same key returns the same card instead of issuing a second one. */
-  idempotencyKey: InputMaybe<Scalars['String']['input']>;
+  /** Required retry key. The same exact request returns the same card, including a chosen code. */
+  idempotencyKey: Scalars['String']['input'];
   note: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -4278,6 +4282,8 @@ export type SchemaBmsOrder = {
   quoteSiteAddress: Maybe<Scalars['String']['output']>;
   registeredPosNo: Maybe<Scalars['String']['output']>;
   retailFulfillmentType: Maybe<Scalars['String']['output']>;
+  retailPickupHandoverAt: Maybe<Scalars['String']['output']>;
+  retailPickupReadyAt: Maybe<Scalars['String']['output']>;
   shipping_fee: Scalars['Float']['output'];
   status: SchemaBmsOrderStatus;
   total_amount: Scalars['Float']['output'];
@@ -8901,6 +8907,7 @@ export type SchemaBmsReconciliationReport = {
 export type SchemaBmsRecordStockCountItemInput = {
   countId: Scalars['ID']['input'];
   countedQty: Scalars['Int']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
   size: Scalars['String']['input'];
   sku: Scalars['String']['input'];
@@ -10021,6 +10028,7 @@ export type SchemaBmsStockCountInput = {
   action: Scalars['String']['input'];
   countId: InputMaybe<Scalars['ID']['input']>;
   countedQty: InputMaybe<Scalars['Int']['input']>;
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   locationId: InputMaybe<Scalars['ID']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
   size: InputMaybe<Scalars['String']['input']>;
@@ -11208,6 +11216,7 @@ export type SchemaMutation = {
   bmsMarkAllMentionsRead: Scalars['Boolean']['output'];
   bmsMarkConversationRead: Scalars['Boolean']['output'];
   bmsMarkMentionRead: Scalars['Boolean']['output'];
+  bmsMarkRetailPickupReady: Scalars['Boolean']['output'];
   bmsMaterialCommand: SchemaBmsChecklistCommandResult;
   bmsMergeCustomers: Scalars['Boolean']['output'];
   bmsOpenPosShift: SchemaBmsOpenShiftResult;
@@ -11598,6 +11607,7 @@ export type SchemaMutationBmsAdjustAiCreditsArgs = {
 
 export type SchemaMutationBmsAdjustLoyaltyPointsArgs = {
   customerId: Scalars['ID']['input'];
+  idempotencyKey: Scalars['String']['input'];
   note: Scalars['String']['input'];
   points: Scalars['Int']['input'];
 };
@@ -11621,6 +11631,7 @@ export type SchemaMutationBmsApplyMasterDrugSuggestionArgs = {
 
 export type SchemaMutationBmsApplyStockCountArgs = {
   countId: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -11721,6 +11732,7 @@ export type SchemaMutationBmsCancelShipmentArgs = {
 
 export type SchemaMutationBmsCancelStockCountArgs = {
   countId: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -12020,6 +12032,7 @@ export type SchemaMutationBmsGenerateReportArgs = {
 export type SchemaMutationBmsHandoverRetailPickupArgs = {
   confirmed: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
+  proofMethod: Scalars['String']['input'];
 };
 
 
@@ -12076,6 +12089,12 @@ export type SchemaMutationBmsMarkConversationReadArgs = {
 
 
 export type SchemaMutationBmsMarkMentionReadArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsMarkRetailPickupReadyArgs = {
+  confirmed: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
 };
 

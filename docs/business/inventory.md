@@ -649,6 +649,13 @@ because a snapshot that chases every edit would swallow the sales that happened 
 Applying is refused outright (`WOULD_BREAK_RESERVED`) if it would drop stock below what customers
 have reserved at that branch; that situation needs a person to decide, not a silent winner.
 
+Count create, item, apply and cancel accept a retry key at the Admin REST and staff GraphQL
+boundaries. The Admin page stores only the request digest and opaque key in tab session storage
+until a definite result; an uncertain network/server outcome keeps the key for an exact retry.
+Changing the request while one outcome remains uncertain requires the operator to inspect the
+count before clearing that pending key. The service rechecks current branch access before returning
+any saved item/apply/cancel result. Native POS keeps its separate device/PIN-scoped key contract.
+
 `inventory.count` and `inventory.count.apply` are deliberately separate permissions, seeded by
 `7.98` to Warehouse and Manager respectively. Walking the shelves and writing numbers down is a
 warehouse job; signing off that the goods really are gone is an accounting decision.
