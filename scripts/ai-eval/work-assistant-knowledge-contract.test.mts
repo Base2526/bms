@@ -42,6 +42,21 @@ test("promotion questions retrieve verified product and recurring-time rules", (
   }
 });
 
+test("cross-SKU gift guide describes the supported retail POS contract in both languages", () => {
+  const guide = SYSTEM_GUIDES.find((entry) => entry.id === "products.cross-sku-gift");
+  assert.ok(guide);
+  assert.match(guide.summary.th, /รองรับ.*ซื้อ A แถม B/);
+  assert.match(guide.summary.en, /supports.*buy A.*gift B/i);
+  for (const locale of ["th", "en"] as const) {
+    const content = [guide.summary[locale], ...guide.steps[locale], ...guide.warnings[locale]].join(" ");
+    assert.match(content, /RETAIL_POS/);
+    assert.match(content, /10\.41/);
+    assert.doesNotMatch(content, /ยังไม่รองรับโปรแถมข้าม SKU|cross-SKU gifts are not supported/i);
+  }
+  assert.match(guide.steps.th.join(" "), /ใส่.*ของแถม.*ตะกร้า/);
+  assert.match(guide.steps.en.join(" "), /add.*gift.*basket/i);
+});
+
 test("current-page help is explicit and does not swallow named workflows", () => {
   for (const message of [
     "หน้านี้ใช้งานอย่างไร",
