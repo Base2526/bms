@@ -1197,6 +1197,32 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     relatedCapabilityIds: ["tax.sales-report", "tax.documents"],
   },
   {
+    id: "tax.receipt-qr-request", module: "tax", pageId: "tax-documents", route: "/admin/tax-documents",
+    title: both("ตรวจคำขอใบกำกับเต็มรูปจาก QR ใบเสร็จ", "Review receipt QR full tax invoice requests"),
+    summary: both(
+      "ลูกค้าส่งคำขอจาก QR บนใบเสร็จที่เข้าเกณฑ์ แล้วพนักงานตรวจข้อมูลก่อนออกใบกำกับเต็มรูป",
+      "A customer submits a request from an eligible receipt QR; staff review the buyer details before issuing a full tax invoice."
+    ),
+    aliases: aliases(
+      ["ลูกค้าสแกน QR ใบเสร็จขอใบกำกับเต็มรูป", "คิวคำขอใบกำกับ", "ส่ง PDF ใบกำกับให้ลูกค้า", "แก้ข้อมูลใบกำกับจาก QR"],
+      ["receipt QR full tax invoice request", "tax invoice request queue", "email invoice PDF copy", "correct QR invoice request"]
+    ),
+    requiredPermissions: ["tax.document.view"],
+    prerequisites: lists(
+      ["ใช้ได้เฉพาะ Cloud ที่เปิดฟีเจอร์และ apply migration ที่เกี่ยวข้อง", "ต้องเป็นบิล POS ที่สำเร็จและมีใบกำกับอย่างย่อที่ยังเข้าเกณฑ์"],
+      ["The Cloud feature must be enabled with its required migrations.", "The completed POS sale must have an eligible abbreviated tax invoice."]
+    ),
+    steps: lists(
+      ["ให้ลูกค้าสแกน QR บนใบเสร็จและส่งข้อมูลผู้ซื้อด้วยตนเอง", "เปิดคิวที่หน้าเอกสารภาษี ตรวจบิล ยอด และข้อมูลผู้ซื้อ", "ผู้มีสิทธิ์ tax.document.issue ตรวจและยืนยันการออกใบเต็ม หรือขอแก้ข้อมูล/ปฏิเสธพร้อมเหตุผล", "หากเลือกส่ง PDF ให้ตรวจอีเมลปลายทางและสถานะการส่งในคิว"],
+      ["The customer scans the receipt QR and submits buyer details.", "Open the tax-document queue and review the sale, total and buyer details.", "A user with tax.document.issue reviews and confirms issuance, requests corrections, or rejects with a reason.", "If sending a PDF, review the recipient and delivery status in the queue."]
+    ),
+    warnings: lists(
+      ["ลูกค้าส่งหรือแก้ข้อมูลได้ภายใน 168 ชั่วโมงหลังออกใบย่อ และส่งสำเร็จได้รวม 3 ครั้ง; retry เดิมไม่ใช้โควตาเพิ่ม", "QR บนใบเสร็จใช้เริ่มคำขอ ไม่ใช่ลิงก์ดูข้อมูลผู้ซื้อ; ลิงก์ติดตามส่วนตัวต้องเก็บเป็นความลับ", "การส่ง PDF เป็นสำเนา ไม่ใช่ e-Tax และการรับของผู้ให้บริการอีเมลไม่ยืนยันว่าถึงกล่องจดหมาย", "การออกใบกำกับไม่ใช่การรับชำระเงินใหม่ และระบบไม่ออกอัตโนมัติจากการสแกน"],
+      ["Submission and corrections close 168 hours after the abbreviated invoice was issued; there are 3 successful submissions in total, and an exact retry does not spend another slot.", "The receipt QR starts a request; it cannot reveal buyer details. Keep the private tracking link confidential.", "The emailed PDF is a copy, not e-Tax; provider acceptance does not prove inbox delivery.", "Issuance is not another payment and scanning never issues a document automatically."]
+    ),
+    relatedCapabilityIds: ["tax.documents"],
+  },
+  {
     id: "expense.record-document", module: "expense", pageId: "expenses", route: "/admin/expenses",
     title: both("บันทึกรายจ่าย ภาษีซื้อ และหัก ณ ที่จ่าย", "Record expenses, input VAT and withholding tax"),
     summary: both("เก็บหลักฐานเงินจ่ายออกหนึ่งครั้งต่อเอกสาร พร้อมแยก VAT และภาษีหัก ณ ที่จ่าย", "Keep one cash-out event per supporting document, with input VAT and withholding tax separated."),
