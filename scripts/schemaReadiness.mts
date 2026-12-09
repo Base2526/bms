@@ -28,6 +28,11 @@ export type Migration = {
 // bms_set_pharmacist_license — เรียกเฉพาะตอน Administrator บันทึกใบอนุญาต และ fail closed) เพราะไม่ใช่
 // สิ่งที่โค้ดอ้างแบบไม่มีเงื่อนไข · ถ้าเปิด flag ของ 10.110 ต้องตรวจตารางของไฟล์นั้นบนฐานเป้าหมายเอง
 export const MIGRATIONS: Migration[] = [
+  {file:'10.163__bms_store_credit_issue_retry_identity.sql',impact:'Issuing store credit requires an exact retry identity and same-transaction audit',needs:[
+    {kind:'column',table:'bms_store_credits',name:'issue_request_key_hash'},
+    {kind:'column',table:'bms_store_credits',name:'issue_request_hash'},
+    {kind:'constraint',table:'bms_store_credits',name:'bms_store_credit_issue_request_identity_check',contains:'issue_request_key_hash'},
+  ]},
   {file:'10.160__bms_retail_pickup_ready_handover.sql',impact:'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence',needs:[
     {kind:'column',table:'bms_orders',name:'retail_pickup_ready_at'},
     {kind:'column',table:'bms_orders',name:'retail_pickup_ready_by'},

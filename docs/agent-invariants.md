@@ -2259,7 +2259,9 @@ an operator note, and the audit preserves those per-line facts. Never add damage
   device-location + cashier guards. An unknown result retries the same payload/key, never a fresh key.
 - **A count applies a delta, never an absolute.** Each line keeps its first-entry snapshot; apply adds
   `counted_qty - snapshot_qty` to current stock so sales during the count survive. The whole apply is
-  refused if any result would fall below reserved stock.
+  refused if any result would fall below reserved stock. Admin REST and staff GraphQL forward a
+  stable retry key to the shared service; a saved item/apply/cancel result is returned only after
+  current branch access is checked. The Admin tab keeps a digest and key for an uncertain request.
 - **Aggregate stock work must not erase identity.** Counts still carry only integer `SKU + size`
   quantities and therefore refuse lot/expiry-tracked stock. Since `10.107`, transfers allocate usable
   source lots FEFO, snapshot their provenance, and recreate the received good quantity as the same lot
@@ -2430,8 +2432,9 @@ Added by the 2026-11-24 recheck (each pinned by the named contract):
 Source of each rule: [pos-backend-recheck-2026-12-07.md](architecture/pos-backend-recheck-2026-12-07.md).
 
 - **A retry key replays only the identical request.** Deposits compare order, amount and method
-  (`depositKeyState`); store credit derives the card code from `HMAC(jwtSecret, tenant|key)` and
-  replays only the same customer and amount; `adjustStock`/`bmsAdjustStock` use
+  (`depositKeyState`); store credit (`10.163`) persists hashed key and complete request identity
+  even for a staff-chosen code, and records `storecredit.issue` audit with the issue ledger;
+  `adjustStock`/`bmsAdjustStock` use
   `bms_inventory_operation_idempotency`. The same key with a different request is refused, never
   replayed. A multi-row UI (bulk stock adjust) keeps one key per row until the dialog reopens.
 - **Tenant writes run under the tenant role.** Use `runInTenantTransaction` / `beginTenantTx`, never

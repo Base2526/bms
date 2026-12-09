@@ -2,6 +2,9 @@
 -- บนเซิร์ฟเวอร์:  docker compose ... exec -T postgres psql -U <user> -d <db> < readiness.sql
 CREATE TEMP TABLE bms_schema_readiness AS
 WITH required(migration, kind, tbl, col, impact, expected) AS (VALUES
+    ('10.163__bms_store_credit_issue_retry_identity.sql', 'column', 'bms_store_credits', 'issue_request_key_hash', 'Issuing store credit requires an exact retry identity and same-transaction audit', NULL),
+    ('10.163__bms_store_credit_issue_retry_identity.sql', 'column', 'bms_store_credits', 'issue_request_hash', 'Issuing store credit requires an exact retry identity and same-transaction audit', NULL),
+    ('10.163__bms_store_credit_issue_retry_identity.sql', 'constraint', 'bms_store_credits', 'bms_store_credit_issue_request_identity_check', 'Issuing store credit requires an exact retry identity and same-transaction audit', 'issue_request_key_hash'),
     ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_ready_at', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),
     ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_ready_by', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),
     ('10.160__bms_retail_pickup_ready_handover.sql', 'column', 'bms_orders', 'retail_pickup_handover_at', 'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence', NULL),

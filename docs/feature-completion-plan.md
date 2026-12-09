@@ -3,6 +3,9 @@
 Status: implementation backlog, not a production certification. Rechecked against the repository
 on 2026-11-17. The release registry remains `baseline-in-progress`; a code status, a migration
 filename, or a linked test does not prove tenant enablement or live-provider behavior.
+The current source audit and remaining verification gates are tracked in
+[full-feature-recheck-2026-12-10.md](architecture/full-feature-recheck-2026-12-10.md);
+the progress table below remains the historical 2026-11-17 snapshot.
 The 2026-12-08 POS+ flow closure work is tracked separately in the
 [A–J ledger](architecture/bms-pos-story-closure-2026-12-08.md); its source fixes and tests do not
 close the restored-DB or target-tenant release gates.
