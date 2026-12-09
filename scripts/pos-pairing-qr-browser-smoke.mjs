@@ -1,5 +1,6 @@
 // Local UI fixtures only. Never issues a real device token or contacts a remote server.
 import assert from 'node:assert/strict';
+import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { decode } from '../apps/mobile/node_modules/fast-png/lib/index.js';
@@ -92,7 +93,7 @@ try {
         await page.getByRole('button', { name: 'ออกใหม่', exact: true }).click();
       }
       // Hold the network response while the operator repeats the issue action.
-      await page.waitForFunction(() => document.querySelector('.ant-btn-loading') !== null);
+      await waitForPageCondition(page, () => document.querySelector('.ant-btn-loading') !== null);
       await page.getByRole('button', { name: /ออก token/ }).evaluate(button => { button.click(); button.click(); });
       const issueDeadline = Date.now() + 5000;
       while (!releaseIssue && Date.now() < issueDeadline) await new Promise(resolve => setTimeout(resolve, 10));
@@ -103,7 +104,7 @@ try {
       if (origin.startsWith('https:')) {
         const qr = dialog.locator('.ant-qrcode');
         await qr.waitFor();
-        await page.waitForFunction(() => {
+        await waitForPageCondition(page, () => {
           const modal = document.querySelector('.ant-modal');
           return modal && !/zoom/.test(modal.className) && document.querySelector('.ant-qrcode')?.getBoundingClientRect().width >= 255;
         });
@@ -135,7 +136,7 @@ try {
       await dialog.getByRole('button', { name: 'ปิด', exact: true }).click();
       await dialog.waitFor({ state: 'hidden' });
       // Ant Modal destroys children after its closing animation finishes.
-      await page.waitForFunction(() => !Array.from(document.querySelectorAll('textarea')).some(node => node.value.includes('pos_FAKE')));
+      await waitForPageCondition(page, () => !Array.from(document.querySelectorAll('textarea')).some(node => node.value.includes('pos_FAKE')));
       assert.equal(await page.locator('.ant-qrcode').count(), 0);
       assert.equal(await page.locator('textarea').evaluateAll(nodes => nodes.some(node => node.value.includes('pos_FAKE'))), false);
       assert.equal(issued, scenario.failFirst ? 2 : 1);

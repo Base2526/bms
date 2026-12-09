@@ -1,5 +1,6 @@
 // Authenticated desktop-bridge fixture for the real restaurant POS route; no database writes.
 import assert from "node:assert/strict";
+import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir } from "node:fs/promises";
 
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE
@@ -151,7 +152,7 @@ try {
       await page.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).waitFor();
       await page.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).click();
       await page.getByText(`BMS Kiosk · ${takeawayId.slice(0, 8).toUpperCase()}`).last().waitFor();
-      await page.waitForFunction(() => document.querySelector('button[aria-label="คำขอจากจอสั่งเอง"]')?.getAttribute("aria-pressed") === "false");
+      await waitForPageCondition(page, () => document.querySelector('button[aria-label="คำขอจากจอสั่งเอง"]')?.getAttribute("aria-pressed") === "false");
       assert.equal(openedBill, firstCheck);
       await page.getByRole("button", { name: "คำขอจากจอสั่งเอง" }).click();
       await page.locator(`article:has-text("${dineId.slice(0, 8).toUpperCase()}") select`).selectOption(splitCheck);

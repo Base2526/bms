@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForPageCondition } from "./testing/wait-for-page-condition.mjs";
 
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || "playwright");
 const base = process.env.BMS_SMOKE_URL || "http://localhost:3003";
@@ -22,14 +23,14 @@ try {
     });
 
     await page.goto(`${base}/admin/login`, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => {
+    await waitForPageCondition(page, () => {
       const form = document.querySelector("form");
       return form && Object.keys(form).some((key) => key.startsWith("__reactProps$"));
     });
     await page.locator('input[autocomplete="username"]').fill("FAKE-user");
     await page.locator('input[autocomplete="current-password"]').fill("FAKE-password");
     await page.locator('button[type="submit"]').click();
-    await page.waitForFunction(() => document.body?.innerText.includes("FAKE invalid login") === true);
+    await waitForPageCondition(page, () => document.body?.innerText.includes("FAKE invalid login") === true);
     await page.waitForTimeout(200);
     assert.deepEqual(warnings, [], "login feedback must use antd's context-aware message instance");
     console.log(`PASS ${width}px fake login error: visible feedback without static message warning`);

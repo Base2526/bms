@@ -38,6 +38,17 @@ test("connect sources include the configured realtime endpoint without internal 
   assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
 });
 
+test("configured cross-origin GraphQL HTTP remains reachable without opening arbitrary origins", () => {
+  const csp = documentContentSecurityPolicy("testnonce", false, undefined, "https://api.example.test/api/graphql");
+  const connect = csp.match(/connect-src ([^;]+)/)?.[1] ?? "";
+  assert.match(connect, /https:\/\/api\.example\.test/);
+  for (const invalid of ["javascript:alert(1)", "https://user:pass@api.example.test/graphql", "http://api.example.test/graphql", "not-a-url"]) {
+    const restricted = documentContentSecurityPolicy("testnonce", false, undefined, invalid);
+    assert.doesNotMatch(restricted, /api\.example\.test|javascript:|not-a-url/);
+  }
+  assert.match(documentContentSecurityPolicy("testnonce", true, undefined, "http://127.0.0.1:3100/api/graphql"), /http:\/\/127\.0\.0\.1:3100/);
+});
+
 test("private documents do not refer bearer URLs and API route CSPs remain independent", () => {
   for (const path of ["/checkout?t=test", "/pos", "/admin/login", "/kiosk/test", "/retail-kiosk/test"]) {
     const result = request(path);

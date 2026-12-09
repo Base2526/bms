@@ -4,12 +4,22 @@ export function documentContentSecurityPolicy(
   nonce: string,
   development: boolean,
   configuredRealtimeWs: string | undefined,
+  configuredGraphqlHttp?: string,
 ): string {
   const connectSources = [
     "'self'",
     "https://www.google-analytics.com", "https://region1.google-analytics.com",
     "https://www.googletagmanager.com",
   ];
+  if (configuredGraphqlHttp) {
+    try {
+      const http = new URL(configuredGraphqlHttp);
+      if ((http.protocol === "https:" || (development && http.protocol === "http:")) &&
+        !http.username && !http.password) {
+        connectSources.push(http.origin);
+      }
+    } catch { /* Relative URLs are covered by 'self'; invalid URLs do not widen CSP. */ }
+  }
   if (configuredRealtimeWs) {
     try {
       const ws = new URL(configuredRealtimeWs);

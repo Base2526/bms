@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForPageCondition } from "./testing/wait-for-page-condition.mjs";
 import { mkdir } from "node:fs/promises";
 
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE
@@ -212,7 +213,7 @@ try {
       await clearSearch.click();
       assert.equal(await searchBox.inputValue(), "");
       await clearSearch.waitFor({ state: "hidden" });
-      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "ค้นหาเมนู");
+      await waitForPageCondition(page, () => document.activeElement?.getAttribute("aria-label") === "ค้นหาเมนู");
       await searchBox.pressSequentially("ชา");
       assert.equal(await searchBox.inputValue(), "ชา", "search can be typed again after clearing");
       await clearSearch.focus();

@@ -65,7 +65,7 @@ export function middleware(req: NextRequest) {
   const requestHeaders = new Headers(req.headers);
   const nonce = isDocumentPath(pathname) ? btoa(crypto.randomUUID()) : null;
   const contentSecurityPolicy = nonce
-    ? documentContentSecurityPolicy(nonce, process.env.NODE_ENV === "development", process.env.NEXT_PUBLIC_GRAPHQL_WS)
+    ? documentContentSecurityPolicy(nonce, process.env.NODE_ENV === "development", process.env.NEXT_PUBLIC_GRAPHQL_WS, process.env.NEXT_PUBLIC_GRAPHQL_HTTP)
     : null;
   if (contentSecurityPolicy) {
     // Next.js reads the request CSP during dynamic rendering and nonces its own scripts.
