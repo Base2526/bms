@@ -14,19 +14,20 @@ Status vocabulary: `TODO`, `INVESTIGATING`, `CONFIRMED`, `FIXED`, `VERIFIED(sour
 | C | Stock counts | REST and staff GraphQL omitted the service's retry key; item/apply/cancel replay preceded branch access | P1 | FIXED | Adapters forward key, Admin tab journals digest/key, service checks branch before replay; pure adapter tests pass, new DB denial cases unrun without disposable DB; POS Mobile unchanged |
 | D | Order status email | `orders.ts`/`payments.ts` call `void notifyOrderStatusEmail` after commit; `orderNotify.ts` catches failure | P1 | CONFIRMED | Durable outbox, worker and duplicate-send DB proof |
 | E | Dashboard branch scope | `bmsDashboard.ts` and staff tool now pass allowed branch IDs to `getDashboard` | P1 historical | VERIFIED(source) | Previous ledger residual is fixed on current `develop`; target/DB proof remains separate |
-| F | POS replay/mobile retry/offline | Residual list in `pos-backend-recheck-2026-12-07.md`: sale replay binds key without request body, Mobile return/void keys vanish on app kill, loyalty manual adjust has no retry key | P1/P2 | TODO | Reconfirm each on current HEAD; request identity migration, disposable DB and native tests |
-| G | Legacy Inbox files | Target-row visibility unknown; generic file route uses stored visibility | P1 conditional | BLOCKED(target read) | Read-only target diagnostic before any data repair |
+| F | POS replay/mobile retry/offline | `develop` already includes `10.157` sale request hash, `10.158` loyalty adjustment replay and Mobile `pendingSaleAction` journal. Older POS ledger residuals are historical. Offline `NEEDS_REVIEW` policy and installed-device recovery still need field proof | P1/P2 | VERIFIED(source) for the three historical fixes; TODO for field recovery | Current-source tests and disposable DB/native restart proof; do not reopen completed source work |
+| G | Legacy Inbox files | `10.159` backfills recognized legacy Inbox and slip filenames to private, and the generic file route denies these names even before migration | P1 conditional | FIXED(source); BLOCKED(target read) | Read-only target diagnostic must establish whether migration ran and whether any unmatched historical rows remain |
 | H | Release evidence and pilots | Feature registry baseline, Kiosk/hardware/provider/target gates | P2 | TODO | Exact commit tests and external sign-off; never infer production readiness |
+| I | Work Assistant receipt-QR tax request guidance | Coverage inventory had no guide for the review queue, submission limits or PDF-copy boundary | P2 | VERIFIED(source) | New bilingual guide and question pins; content test failed before the guide, then 21/21 knowledge and 11/11 corpus tests passed; live model and tenant flag unrun |
 
 ## Domain sweep
 
 | Domain | Current pass | Evidence still needed |
 | --- | --- | --- |
-| Auth, tenant, RBAC, files | Dashboard branch fix verified in source; legacy Inbox rows remain unknown | Target read-only file visibility check; DB denial tests |
+| Auth, tenant, RBAC, files | Dashboard branch fix and legacy filename guard verified in source; `10.159` backfill is committed | Target read-only file visibility and migration check; DB denial tests |
 | Catalog, order, price, payment, stock, tax, shipping | Store-credit issue defect confirmed and patched; other flows retain prior ledger evidence | Disposable DB money/stock race and rollback; target schema |
-| Web/Desktop/Mobile POS | Prior 2026-12-07 recheck read; Admin/staff count adapters now forward key | New DB denial cases, browser Admin count and installed devices |
+| Web/Desktop/Mobile POS | Prior 2026-12-07 recheck read; current source also has sale request hash and Mobile return/void retry journal; Admin/staff count adapters now forward key | New DB denial cases, browser Admin count and installed-device restart |
 | Restaurant, board game, Kiosk | Prior kiosk source/fixture ledger read | Selected hardware and assisted pilot acceptance |
-| Customer channels and AI | Cross-SKU guide corrected with bilingual content test | Live model/provider and customer response evaluation |
+| Customer channels and AI | Cross-SKU guide corrected; receipt-QR tax request guide added with bilingual content and retrieval tests | Live model/provider and customer response evaluation |
 | Regulated, clinic, factory and Retail Local | No new code verification in this pass | Domain-specific DB/clinical/privacy/physical acceptance |
 | Platform, realtime, cron and email | Status email best-effort path confirmed | Durable email design and DB recovery; live Redis/WS |
 | Release and migrations | `10.163` added with schema-readiness coverage | Disposable apply/test, exact artifact and target deployment evidence |
@@ -52,6 +53,19 @@ Status vocabulary: `TODO`, `INVESTIGATING`, `CONFIRMED`, `FIXED`, `VERIFIED(sour
 | Final Web and Mobile `npm run typecheck` | Both exit 0 after required store-credit input fields | Types only |
 | Admin stock-count browser at desktop/mobile widths | Not run: no local server on port 3000, no disposable DB or authenticated test tenant | Browser UI remains unverified |
 | Disposable DB availability | `pg_isready` 5432/5433/5547: no response; Docker daemon unavailable; no local dump found | Store-credit DB test not run |
+| `node scripts/run-contract-tests.mjs pure loyalty-adjust-replay` | Exit 0, 1/1 on current branch | Staff retry source contract; DB behavior not exercised |
+| `node scripts/run-contract-tests.mjs pure pos-sale-replay` | Exit 2: filter matches no file; no test claim | Use `pos-sale-request-replay` for the relevant suite |
+| `node scripts/run-contract-tests.mjs pure pos-sale-request-replay` | Exit 0, 2/2 on current branch | Request hash paths and normalization; DB replay not exercised |
+| `node scripts/run-contract-tests.mjs pure loyalty-adjust-journal` | Exit 0, 3/3 on current branch | Browser storage/retry helper contract; app restart not exercised |
+| `node scripts/run-contract-tests.mjs pure web-document-security` | Exit 0, 6/6 on current branch | Web response policy source contract; packaged Desktop origin not exercised |
+| `cd apps/mobile && npm test -- --runInBand SaleDetailScreen` | Exit 1: filter matches no file; no test claim | Full Jest suite below includes `SaleDetailReturns` and `pendingSaleAction` |
+| `cd apps/mobile && npm test -- --runInBand --silent` | Exit 0, 68 suites and 535 tests passed | Jest/native source behavior; no physical device restart |
+| `cd apps/desktop && npm test` | Exit 0, 189/189 passed | Electron unit/source tests; installed binary not launched |
+| `node scripts/run-contract-tests.mjs pure work-assistant-knowledge` | New receipt-QR test failed 20/21 before guide; after guide exit 0, 21/21 | Bilingual contract and retrieval ranking |
+| `node scripts/run-contract-tests.mjs pure work-assistant-question-corpus` | Exit 0, 11/11 after two receipt-QR question pins | Corpus ranking, not live-model output |
+| `node scripts/run-contract-tests.mjs pure inbox-legacy-visibility` | Exit 0, 2/2 on current branch | Filename guard and idempotent backfill source; target rows unknown |
+| Intermediate `npm run gate` | Stopped with exit 130 after source changed during its run; no pass claim | A fresh exact-tree run is required |
+| Final `cd apps/web && npm run gate` after guide commit `f0d928892` | Exit 0: 4,201 pure assertions (4,191 pass, 10 skip, 0 fail); release registry, regression inventory, typecheck and production build passed | Current code and tests; no database, provider or browser execution. Next generated `next-env.d.ts` was restored after the build. |
 
 ## Order status email design still open
 
@@ -81,9 +95,10 @@ and requires a disposable restored DB before rollout; the current branch has not
    write. Use a claimed worker with bounded attempts and explicit uncertain-send handling. Test
    crash before send, crash after provider acceptance, duplicate worker, and an order whose status
    label repeats in a later event.
-4. Recheck the `2026-12-07` POS residuals on current source: sale replay request hash, loyalty
-   manual adjustment identity, Mobile return/void retry journal, and Desktop CSP. Confirm with DB,
-   app restart and packaged Desktop runs before changing deployment status.
-5. Read target schema and legacy Inbox file visibility through a read-only account, then run
+4. Verify the already-committed `10.157` sale request hash, `10.158` loyalty adjustment identity,
+   Mobile return/void retry journal, and Web document CSP on a disposable DB or installed client.
+   Desktop shell and local runtime policy need a separate packaged-run review. Do not rebuild these
+   features from the older ledger's residual list.
+5. Read target schema, `10.159` application state and legacy Inbox file visibility through a read-only account, then run
    Kiosk, printer, provider, pharmacy and Retail Local acceptance on their designated fixtures and
    hardware. Keep each source/pilot/production claim separate in the release evidence.
