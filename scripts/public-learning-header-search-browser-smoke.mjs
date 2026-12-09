@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForPageCondition } from "./testing/wait-for-page-condition.mjs";
 import { mkdir } from "node:fs/promises";
 
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || "playwright");
@@ -32,7 +33,7 @@ try {
       await page.goto(`${base}/${lang}`, { waitUntil: "domcontentloaded", timeout: 60000 });
       const trigger = page.locator("[data-public-learning-search-trigger]");
       await trigger.waitFor();
-      await page.waitForFunction(() => {
+      await waitForPageCondition(page, () => {
         const element = document.querySelector("[data-public-learning-search-trigger]");
         return element && Object.keys(element).some(key => key.startsWith("__reactProps$"));
       });
@@ -40,7 +41,7 @@ try {
       await trigger.click();
       const dialog = page.locator(".jachoei-mobile-search-card");
       await dialog.waitFor();
-      await page.waitForFunction(() => document.activeElement?.matches(".jachoei-mobile-search-card input"));
+      await waitForPageCondition(page, () => document.activeElement?.matches(".jachoei-mobile-search-card input"));
       assert.equal(await page.evaluate(() => document.body.style.overflow), "hidden");
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
@@ -56,7 +57,7 @@ try {
       await page.getByText(lang === "th" ? /^ผลการค้นหา · [1-9]/ : /^Search results · [1-9]/).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2), false);
       await page.goto(`${base}/${lang}`, { waitUntil: "domcontentloaded", timeout: 60000 });
-      await page.waitForFunction(() => {
+      await waitForPageCondition(page, () => {
         const element = document.querySelector("[data-public-learning-search-trigger]");
         return element && Object.keys(element).some(key => key.startsWith("__reactProps$"));
       });

@@ -8,8 +8,10 @@ rendered. Middleware generates a fresh nonce, puts the CSP on both the request
 theme/JSON-LD scripts receive the same nonce. Script policy does not allow
 `unsafe-inline`; `unsafe-eval` is development-only. Styles still permit inline
 CSS because Ant Design and existing components inject styles at runtime.
-`connect-src` lists the configured realtime WebSocket endpoint and analytics
+`connect-src` lists the configured GraphQL HTTP and realtime WebSocket endpoints and analytics
 hosts. It does not infer the public host from Next's internal bind address.
+Only HTTPS GraphQL origins are admitted in production; HTTP is accepted for
+local development. Relative GraphQL URLs remain covered by `'self'`.
 `img-src` and `media-src` retain
 HTTPS sources because existing tenant product images and media URLs may refer
 to external hosts; this leaves a bounded but broad source warning in ZAP.
