@@ -1,7 +1,7 @@
 import 'antd/dist/reset.css';
 import "./globals.css";
 import "@/components/HeaderBar.css";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { Metadata } from "next";
 
 import type { Lang } from "@/i18n";
@@ -25,6 +25,7 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const measurementId = validMeasurementId(process.env.PUBLIC_GA4_MEASUREMENT_ID);
   const langCookie = cookieStore.get("lang")?.value as Lang | undefined;
   const lang: Lang = langCookie === "en" ? "en" : "th";
@@ -77,7 +78,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={lang} className={themeClassName} data-theme-mode={themeMode} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <StructuredData id="bms-organization-jsonld" data={organizationJsonLd()} />
         <StructuredData id="bms-website-jsonld" data={websiteJsonLd()} />
       </head>
