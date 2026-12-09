@@ -57,6 +57,29 @@ test("cross-SKU gift guide describes the supported retail POS contract in both l
   assert.match(guide.steps.en.join(" "), /add.*gift.*basket/i);
 });
 
+test("receipt QR tax request guide states review, expiry and PDF copy limits", () => {
+  const guide = SYSTEM_GUIDES.find((entry) => entry.id === "tax.receipt-qr-request");
+  assert.ok(guide);
+  assert.equal(guide.route, "/admin/tax-documents");
+  assert.ok(guide.requiredPermissions.includes("tax.document.view"));
+  for (const locale of ["th", "en"] as const) {
+    const content = [guide.summary[locale], ...guide.prerequisites[locale],
+      ...guide.steps[locale], ...guide.warnings[locale]].join(" ");
+    assert.match(content, /168/);
+    assert.match(content, /3/);
+    assert.match(content, /PDF/);
+    assert.match(content, /e-Tax/);
+  }
+  for (const [query, locale] of [
+    ["ลูกค้าสแกน QR ใบเสร็จขอใบกำกับเต็มรูป", "th"],
+    ["receipt QR full tax invoice request", "en"],
+  ] as const) {
+    const results = searchAssistantKnowledge(query, { locale, permissions: validPermissions,
+      kind: "guide", limit: 5 });
+    assert.equal(results[0]?.id, guide.id, `${locale} must rank the request guide first`);
+  }
+});
+
 test("current-page help is explicit and does not swallow named workflows", () => {
   for (const message of [
     "หน้านี้ใช้งานอย่างไร",
