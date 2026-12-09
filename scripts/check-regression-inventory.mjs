@@ -19,6 +19,7 @@ const candidates = ["scripts", "apps", "packages"].flatMap(walk).filter(file =>
   || file === "apps/kiosk-desktop/test/smoke.mjs"
 ).sort();
 const manualSpecial = new Set([
+  "scripts/web-security-header-smoke.mjs",
   "scripts/audit-actor-flow-perf-smoke.mjs",
   "scripts/audit-timeline-pglite-smoke.mjs",
   "scripts/retail-local-setup-diagnostics.test.ps1",

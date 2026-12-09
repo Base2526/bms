@@ -21,5 +21,5 @@ export function getLangCookie(): Lang | null {
 
 export function setLangCookie(lang: Lang, maxAgeSeconds?: number) {
   if (typeof document === "undefined") return;
-  document.cookie = `lang=${lang}; path=/; samesite=lax${maxAgeSeconds ? `; max-age=${maxAgeSeconds}` : ""}`;
+  document.cookie = `lang=${lang}; path=/; samesite=lax${typeof location !== "undefined" && location.protocol === "https:" ? "; secure" : ""}${maxAgeSeconds ? `; max-age=${maxAgeSeconds}` : ""}`;
 }
