@@ -14,7 +14,7 @@ Status vocabulary: `TODO`, `INVESTIGATING`, `CONFIRMED`, `FIXED`, `VERIFIED(sour
 | C | Stock counts | REST and staff GraphQL omitted the service's retry key; item/apply/cancel replay preceded branch access | P1 | FIXED | Adapters forward key, Admin tab journals digest/key, service checks branch before replay; pure adapter tests pass, new DB denial cases unrun without disposable DB; POS Mobile unchanged |
 | D | Order status email | `orders.ts`/`payments.ts` call `void notifyOrderStatusEmail` after commit; `orderNotify.ts` catches failure | P1 | CONFIRMED | Durable outbox, worker and duplicate-send DB proof |
 | E | Dashboard branch scope | `bmsDashboard.ts` and staff tool now pass allowed branch IDs to `getDashboard` | P1 historical | VERIFIED(source) | Previous ledger residual is fixed on current `develop`; target/DB proof remains separate |
-| F | POS replay/mobile retry/offline | Residual list in `pos-backend-recheck-2026-12-07.md` | P1/P2 | TODO | Reconfirm each on current HEAD; disposable DB and native tests |
+| F | POS replay/mobile retry/offline | Residual list in `pos-backend-recheck-2026-12-07.md`: sale replay binds key without request body, Mobile return/void keys vanish on app kill, loyalty manual adjust has no retry key | P1/P2 | TODO | Reconfirm each on current HEAD; request identity migration, disposable DB and native tests |
 | G | Legacy Inbox files | Target-row visibility unknown; generic file route uses stored visibility | P1 conditional | BLOCKED(target read) | Read-only target diagnostic before any data repair |
 | H | Release evidence and pilots | Feature registry baseline, Kiosk/hardware/provider/target gates | P2 | TODO | Exact commit tests and external sign-off; never infer production readiness |
 
@@ -66,3 +66,24 @@ Do not send the mail inside the business transaction or change a committed order
 failed. The existing `bms_tax_request_emails` outbox is purpose-bound to tax-request copies, so
 its table must not be reused for ordinary order status mail. This work spans all transition callers
 and requires a disposable restored DB before rollout; the current branch has not implemented it.
+
+## Next verification and repair queue
+
+1. Restore a sanitized dump into a disposable local PostgreSQL instance. Apply `10.163` and run
+   `node scripts/run-contract-tests.mjs db store-credit-db` and
+   `node scripts/run-contract-tests.mjs db inventory-multilocation-db` against that instance only.
+   Confirm retry conflicts, one audit/ledger pair, foreign-tenant customer denial, branch-revoked
+   replay denial, and transaction rollback. A pure gate is not evidence for these behaviors.
+2. Run the Admin stock-count page with an authenticated disposable tenant at desktop and mobile
+   widths. Test an interrupted POST, exact retry, edited form after uncertain delivery, 4xx
+   rejection, and branch permission change. Check the rendered page and console, not only `tsc`.
+3. Add order-status mail outbox rows at each actual state transition, committed with the business
+   write. Use a claimed worker with bounded attempts and explicit uncertain-send handling. Test
+   crash before send, crash after provider acceptance, duplicate worker, and an order whose status
+   label repeats in a later event.
+4. Recheck the `2026-12-07` POS residuals on current source: sale replay request hash, loyalty
+   manual adjustment identity, Mobile return/void retry journal, and Desktop CSP. Confirm with DB,
+   app restart and packaged Desktop runs before changing deployment status.
+5. Read target schema and legacy Inbox file visibility through a read-only account, then run
+   Kiosk, printer, provider, pharmacy and Retail Local acceptance on their designated fixtures and
+   hardware. Keep each source/pilot/production claim separate in the release evidence.
