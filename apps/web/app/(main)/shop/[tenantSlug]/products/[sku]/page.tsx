@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { getPublicProduct, listPublicRelatedProducts } from "@/lib/bms/products";
@@ -74,10 +74,11 @@ export default async function PublicProductPage(props: PageProps) {
       availability: available ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
     },
   };
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
+      <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <PublicProductView data={result} related={related} lang={lang} />
     </>
   );

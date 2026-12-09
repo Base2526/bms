@@ -8,6 +8,12 @@ import {
   stripPublicLocale,
   type PublicSeoLocale,
 } from "./lib/publicSeo";
+import {
+  DOCUMENT_PERMISSIONS_POLICY,
+  documentContentSecurityPolicy,
+  documentReferrerPolicy,
+  isDocumentPath,
+} from "./lib/webSecurityPolicy";
 
 // import { useSessionCtx } from './lib/session-context';
 // import { useSession } from './lib/useSession';
@@ -56,6 +62,25 @@ export const config = {
 
 export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
+  const requestHeaders = new Headers(req.headers);
+  const nonce = isDocumentPath(pathname) ? btoa(crypto.randomUUID()) : null;
+  const contentSecurityPolicy = nonce
+    ? documentContentSecurityPolicy(nonce, process.env.NODE_ENV === "development", process.env.NEXT_PUBLIC_GRAPHQL_WS, process.env.NEXT_PUBLIC_GRAPHQL_HTTP)
+    : null;
+  if (contentSecurityPolicy) {
+    // Next.js reads the request CSP during dynamic rendering and nonces its own scripts.
+    requestHeaders.set("Content-Security-Policy", contentSecurityPolicy);
+    requestHeaders.set("x-nonce", nonce!);
+  }
+  const withDocumentPolicy = (response: NextResponse): NextResponse => {
+    if (contentSecurityPolicy) {
+      response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+      response.headers.set("X-Frame-Options", "DENY");
+      response.headers.set("Referrer-Policy", documentReferrerPolicy(pathname));
+      response.headers.set("Permissions-Policy", DOCUMENT_PERMISSIONS_POLICY);
+    }
+    return response;
+  };
 
   const pathLocale = localeFromPublicPath(pathname);
   if (pathLocale) {
@@ -63,7 +88,6 @@ export function middleware(req: NextRequest) {
     if (isLocalizedPublicPath(publicPath)) {
       const rewriteUrl = req.nextUrl.clone();
       rewriteUrl.pathname = publicPath;
-      const requestHeaders = new Headers(req.headers);
       const requestCookies = req.cookies.getAll()
         .filter((cookie) => cookie.name !== "lang")
         .map((cookie) => `${cookie.name}=${cookie.value}`);
@@ -77,7 +101,7 @@ export function middleware(req: NextRequest) {
         sameSite: "lax",
         secure: req.nextUrl.protocol === "https:",
       });
-      return response;
+      return withDocumentPolicy(response);
     }
   }
 
@@ -89,7 +113,7 @@ export function middleware(req: NextRequest) {
     const response = NextResponse.redirect(localizedUrl, 307);
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("Vary", "Cookie");
-    return response;
+    return withDocumentPolicy(response);
   }
 
   if (!pathname.startsWith("/admin")){
@@ -103,23 +127,22 @@ export function middleware(req: NextRequest) {
       // เก็บปลายทางเดิมรวม query string ไว้
       const next = pathname + (search || '');
       loginUrl.searchParams.set('next', next);
-      return NextResponse.redirect(loginUrl);
+      return withDocumentPolicy(NextResponse.redirect(loginUrl));
     }
 
-    return withNoIndexHeader(NextResponse.next(), pathname);
+    return withDocumentPolicy(withNoIndexHeader(NextResponse.next({ request: { headers: requestHeaders } }), pathname));
   } 
-  if (PUBLIC.includes(pathname)) return withNoIndexHeader(NextResponse.next(), pathname);
+  if (PUBLIC.includes(pathname)) return withDocumentPolicy(withNoIndexHeader(NextResponse.next({ request: { headers: requestHeaders } }), pathname));
 
   const token = req.cookies.get(ADMIN_COOKIE)?.value;
 
-  if (!token) return redirectToLogin(req);
+  if (!token) return withDocumentPolicy(redirectToLogin(req));
 
 
   // const pathname = url.pathname; // "/admin/posts"
   // const hostname = url.hostname; // "admin.example.com"
 
   const is_admin = pathname.startsWith("/admin"); // || pathname.startsWith("admin.");
-  const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-scope", is_admin ? "admin" : "web"); // <— ใส่ scope ให้ทุก request
 
   // return NextResponse.next({ request: { headers: requestHeaders } });
@@ -137,7 +160,7 @@ export function middleware(req: NextRequest) {
   //    หมายเหตุ: cookie นี้จะใช้กับ request ถัดไป ไม่ใช่ตัวเดียวกัน
   // res.cookies.set("scope", isAdmin ? "admin" : "web", { path: "/", sameSite: "lax" });
 
-  return res;
+  return withDocumentPolicy(res);
 }
 
 function redirectToLogin(req: NextRequest) {
