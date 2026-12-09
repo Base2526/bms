@@ -3250,8 +3250,10 @@ falls into before copying one pattern verbatim.
   stay the first import of `app/ClientProviders.tsx` (`antd-react19-render-contract`). A page outside
   `ClientProviders` that uses these APIs must import it too.
 - **Stored HTML in an iframe is sandboxed** (`sandbox=""` on every `srcDoc`,
-  `stored-html-iframe-sandbox-contract`): a `srcDoc` document shares the admin origin and there is no
-  CSP.
+  `stored-html-iframe-sandbox-contract`): a `srcDoc` document shares the admin origin;
+  the document CSP is defense in depth and does not replace the sandbox. See
+  [web document security headers](architecture/web-security-headers.md) for nonce,
+  framing, and route-specific policy rules.
 - **Share cards are built from the shop's own messages only.** The Inbox renders coupon/product
   cards for outbound messages; customer text stays text, and card links pass `safeStoredLinkUrl`.
 - **A "today" on a shop screen is the Bangkok day** (`bangkokDateKey()` in `lib/date.ts`), never

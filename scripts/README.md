@@ -1,5 +1,12 @@
 # scripts/ — ชุดเทสและเครื่องมือตรวจของ repo นี้
 
+- `node scripts/web-security-header-smoke.mjs http://127.0.0.1:3114`: read-only
+  HTTP smoke of a running production Web build. Checks nonce CSP, framing,
+  referrer and permissions headers on public/admin/checkout/POS/kiosk pages,
+  API policy isolation and escaped search parameters. Pass the deployed HTTPS
+  origin plus `--expect-proxy` to require Caddy HSTS and nosniff as well. The
+  matching pure contract is `web-document-security`.
+
 - `node scripts/android-kiosk-manual-browser-smoke.mjs`: local Next server at
   `BMS_SMOKE_URL` (default `http://localhost:3217`), real Chrome with synthetic admin API
   responses. Checks the Android Kiosk pilot warning in `/admin/manual` in Thai and English at
