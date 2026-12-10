@@ -116,7 +116,7 @@ missing from the product.
 | Board-game library images (`10.42`) and opt-in table details (`10.50`, `10.51`) | **Not in the catalog** |
 | Cross-SKU gifts (`10.41`) | In: guide `products.cross-sku-gift` |
 | Supplier credit/debit notes (`10.37`) | **Not in the catalog** — `expense.record-document` does not mention them |
-| Cloud receipt-QR tax invoice requests (`10.38`–`10.39`) and PDF email (`10.58`) | **Not in the catalog** — no entry mentions the request queue, its limits or the email copy |
+| Cloud receipt-QR tax invoice requests (`10.38`–`10.39`) and PDF email (`10.58`) | In: guide `tax.receipt-qr-request` covers the review queue, 168-hour/three-submission limit, confirmed issuance and optional PDF copy; no e-Tax claim |
 | Pharmacist-approved guidance (`10.45`, `10.47`) | In: guide `pharmacy.manage-guidance` |
 | Emergency facility directory (`10.46`) | Partial: only an alias on the settings guide ("โรงพยาบาลฉุกเฉินใกล้ร้าน") and a warning line; no dedicated entry |
 | Branch parking (`10.52`) | **Not in the catalog** |

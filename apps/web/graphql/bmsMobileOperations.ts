@@ -57,6 +57,7 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
 
   input BmsStockCountInput {
     action: String!
+    idempotencyKey: String
     locationId: ID
     countId: ID
     sku: String
@@ -81,11 +82,13 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
   }
 
   input BmsCreateStockCountInput {
+    idempotencyKey: String
     locationId: ID!
     note: String
   }
 
   input BmsRecordStockCountItemInput {
+    idempotencyKey: String
     countId: ID!
     sku: String!
     size: String!
@@ -106,12 +109,13 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
 
   input BmsIssueStoreCreditInput {
     amount: Float!
+    confirmed: Boolean!
     customerId: ID
     code: String
     expiresAt: String
     note: String
-    "Retry key: with no code, the same key returns the same card instead of issuing a second one."
-    idempotencyKey: String
+    "Required retry key. The same exact request returns the same card, including a chosen code."
+    idempotencyKey: String!
   }
 
   input BmsCommissionRuleInput {
@@ -404,8 +408,8 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
     bmsCancelStockTransfer(transferId: ID!, idempotencyKey: String): BmsMobileStockTransferActionResult!
     bmsCreateStockCount(input: BmsCreateStockCountInput!): BmsMobileStockCountActionResult!
     bmsRecordStockCountItem(input: BmsRecordStockCountItemInput!): BmsMobileStockCountActionResult!
-    bmsApplyStockCount(countId: ID!): BmsMobileStockCountActionResult!
-    bmsCancelStockCount(countId: ID!): BmsMobileStockCountActionResult!
+    bmsApplyStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
+    bmsCancelStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
     bmsStockTransfer(input: BmsStockTransferInput!): BmsMobileStockTransferActionResult! @deprecated(reason: "Use the named stock-transfer mutations")
     bmsStockCount(input: BmsStockCountInput!): BmsMobileStockCountActionResult! @deprecated(reason: "Use the named stock-count mutations")
     bmsReviewRestaurantRequest(input: BmsReviewRestaurantRequestInput!): BmsMobileRestaurantRequestActionResult!
@@ -533,11 +537,13 @@ export const bmsMobileOperationsResolvers = {
       const tenantId = getTenantId(ctx);
       const actingUserId = actorId(ctx);
       const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actingUserId);
+      const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : null;
       if (action === "create") return createStockCount({
         tenantId,
         locationId: uuidInput(input.locationId, "สาขาไม่ถูกต้อง"),
         note: typeof input.note === "string" ? input.note : null,
         createdBy: actingUserId,
+        idempotencyKey,
         allowedLocationIds,
       });
       const countId = uuidInput(input.countId, "countId ไม่ถูกต้อง");
@@ -549,10 +555,11 @@ export const bmsMobileOperationsResolvers = {
         countedQty: typeof input.countedQty === "number" ? input.countedQty : Number.NaN,
         note: typeof input.note === "string" ? input.note : null,
         actorUserId: actingUserId,
+        idempotencyKey,
         allowedLocationIds,
       });
-      if (action === "apply") return applyStockCount({ tenantId, countId, actorUserId: actingUserId, allowedLocationIds });
-      if (action === "cancel") return cancelStockCount({ tenantId, countId, actorUserId: actingUserId, allowedLocationIds });
+      if (action === "apply") return applyStockCount({ tenantId, countId, actorUserId: actingUserId, idempotencyKey, allowedLocationIds });
+      if (action === "cancel") return cancelStockCount({ tenantId, countId, actorUserId: actingUserId, idempotencyKey, allowedLocationIds });
       throw mobileGraphqlError("action ไม่ถูกต้อง", "BAD_USER_INPUT");
     },
 
@@ -576,6 +583,7 @@ export const bmsMobileOperationsResolvers = {
     async bmsIssueStoreCredit(_parent: unknown, args: { input: unknown }, ctx: any) {
       await requirePermission(ctx, "storecredit.issue");
       const input = inputRecord(args.input);
+      if (input.confirmed !== true) throw mobileGraphqlError("ต้องยืนยันการออกเครดิตร้าน", "BAD_USER_INPUT");
       return issueStoreCredit({
         tenantId: getTenantId(ctx),
         amount: Number(input.amount ?? 0),
@@ -657,12 +665,12 @@ Object.assign(bmsMobileOperationsResolvers.Mutation, {
     },
     async bmsApplyStockCount(parent: unknown, args: Record<string, any>, ctx: any) {
       return namedMobileAction(compatibilityMutations.bmsStockCount, "apply", parent, {
-        input: { countId: args.countId },
+        input: { countId: args.countId, idempotencyKey: args.idempotencyKey },
       }, ctx);
     },
     async bmsCancelStockCount(parent: unknown, args: Record<string, any>, ctx: any) {
       return namedMobileAction(compatibilityMutations.bmsStockCount, "cancel", parent, {
-        input: { countId: args.countId },
+        input: { countId: args.countId, idempotencyKey: args.idempotencyKey },
       }, ctx);
     },
 });

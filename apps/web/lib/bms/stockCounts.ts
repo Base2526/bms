@@ -82,6 +82,19 @@ function locationAllowed(allowed: string[] | null | undefined, locationId: strin
   return !allowed || allowed.includes(locationId);
 }
 
+/** A saved retry result must never bypass today's branch restriction. */
+async function countVisibleInTx(
+  client: PoolClient, tenantId: string, countId: string, allowedLocationIds?: string[] | null,
+): Promise<boolean> {
+  if (allowedLocationIds == null) return true;
+  const found = await client.query(
+    `SELECT 1 FROM bms_stock_counts
+      WHERE tenant_id = $1 AND id = $2 AND location_id = ANY($3::uuid[])`,
+    [tenantId, countId, allowedLocationIds],
+  );
+  return Boolean(found.rowCount);
+}
+
 export async function listStockCounts(
   tenantId: string,
   status?: StockCountStatus | null,
@@ -294,6 +307,10 @@ export async function recordCountItem(input: {
     await beginTenantTx(client, input.tenantId, {
       editorId: input.actorUserId,
     });
+    if (!(await countVisibleInTx(client, input.tenantId, input.countId, input.allowedLocationIds))) {
+      await client.query("ROLLBACK");
+      return { status: "NOT_FOUND" };
+    }
     const replay = await replayInventoryResult<CountItemResult>(
       client,
       input.tenantId,
@@ -440,6 +457,10 @@ export async function applyStockCount(input: {
     await beginTenantTx(client, input.tenantId, {
       editorId: input.actorUserId,
     });
+    if (!(await countVisibleInTx(client, input.tenantId, input.countId, input.allowedLocationIds))) {
+      await client.query("ROLLBACK");
+      return { status: "NOT_FOUND" };
+    }
     const replay = await replayInventoryResult<ApplyCountResult>(
       client,
       input.tenantId,
@@ -647,6 +668,10 @@ export async function cancelStockCount(input: {
     await beginTenantTx(client, input.tenantId, {
       editorId: input.actorUserId,
     });
+    if (!(await countVisibleInTx(client, input.tenantId, input.countId, input.allowedLocationIds))) {
+      await client.query("ROLLBACK");
+      return { status: "NOT_FOUND" };
+    }
     const replay = await replayInventoryResult<{ status: "OK" }>(
       client,
       input.tenantId,

@@ -412,6 +412,32 @@ test("กด apply ใบนับซ้ำด้วยคีย์เดิม 
     "ตัวเลขส่วนต่างที่บัญชีต้องเห็นต้องเป็นชุดเดิม"
   );
   assert.equal(await stockAt(mainLocation), before - 2, "สต็อกต้องถูกปรับครั้งเดียว");
+  const deniedReplay = await applyStockCount({
+    tenantId, countId: created.countId, actorUserId: actorId, idempotencyKey: key,
+    allowedLocationIds: [branchLocation],
+  });
+  assert.equal(deniedReplay.status, "NOT_FOUND", "a saved replay cannot bypass a changed branch scope");
+});
+
+test("saved count item and cancellation results stay behind current branch access", async () => {
+  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
+  if (created.status !== "CREATED") return assert.fail("สร้างใบนับไม่สำเร็จ");
+  const itemKey = key("count-item-scope");
+  const itemInput = {
+    tenantId, countId: created.countId, sku: SKU, size: SIZE,
+    countedQty: await stockAt(mainLocation), actorUserId: actorId, idempotencyKey: itemKey,
+  };
+  assert.equal((await recordCountItem(itemInput)).status, "OK");
+  assert.equal((await recordCountItem({ ...itemInput, allowedLocationIds: [branchLocation] })).status, "NOT_FOUND");
+
+  const cancelKey = key("count-cancel-scope");
+  assert.equal((await cancelStockCount({
+    tenantId, countId: created.countId, actorUserId: actorId, idempotencyKey: cancelKey,
+  })).status, "OK");
+  assert.equal((await cancelStockCount({
+    tenantId, countId: created.countId, actorUserId: actorId, idempotencyKey: cancelKey,
+    allowedLocationIds: [branchLocation],
+  })).status, "NOT_FOUND");
 });
 
 test("คีย์เดิมกับข้อมูลคนละชุดถูกปฏิเสธเป็น conflict ไม่ใช่สร้างใบที่สอง", async () => {
