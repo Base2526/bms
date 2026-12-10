@@ -200,7 +200,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `cancel_purchase_order` | A3 | no | `purchase.cancel` | proposal only |
 | `cancel_shipment` | A3 | no | `shipping.update` | proposal only |
 | `send_customer_message` | A3 | no | `inbox.reply` | proposal only |
-| `email_report` | A3 | no | `report.email` | generates the file immediately (same as `generate_report`), proposes the *send* only — recipient is free text, never verified, so a human must Confirm before anything is emailed |
+| `email_report` | A3 | no | `report.email` + `report.view` | generates the file immediately (same as `generate_report`), proposes the *send* only — recipient is free text, never verified, so a human must Confirm before anything is emailed |
 
 For `VAT_SALES`, `VAT_PURCHASE`, and `STOCK_LEDGER`, both report tools accept a verified
 `locationId` for one permitted branch; omitting it uses the server-authorized branch scope.
@@ -1227,7 +1227,7 @@ Output
 Input
 
 {
-    reportType,         // SALES | INVENTORY | PROFIT | PRODUCTS | PAYMENTS | PURCHASES | CUSTOMERS | OPERATIONS | SPECIALIZED
+    reportType,         // SALES | INVENTORY | PROFIT | PRODUCTS | PAYMENTS | PURCHASES | CUSTOMERS | OPERATIONS | SPECIALIZED | VAT_SALES | VAT_PURCHASE | STOCK_LEDGER | BOARD_GAME_ANALYTICS
     dateFrom?,          // YYYY-MM-DD, ใช้กับ SALES / PROFIT
     dateTo?,            // YYYY-MM-DD
     format,             // XLSX | CSV | PDF
@@ -1247,6 +1247,13 @@ Output
 Permission: report.view
 
 ใช้เมื่อผู้ใช้ "ขอไฟล์" ชัดเจน เช่น "export sales to Excel", "สร้าง PDF รายงานกำไร", "ขอดาวน์โหลดรายงานสต็อก"
+
+รายงาน `VAT_SALES` และ `VAT_PURCHASE` ออกได้ครั้งละหนึ่งเดือนภาษี เป็น XLSX หรือ CSV เท่านั้น
+ถ้าขอรายงานภาษีทั้งปีหรือไม่ระบุว่าภาษีขาย/ซื้อ ให้ถามประเภท เดือน และรูปแบบไฟล์ก่อน
+ผลสำเร็จจาก `generate_report` ต้องแสดงลิงก์ดาวน์โหลดที่ backend คืนมาจริง
+คำขอจาก staff assistant ที่ระบุประเภท เดือน และรูปแบบครบจะผ่าน approved tool โดยตรงก่อน model loop;
+ปี พ.ศ. ในข้อความแปลงเป็นปี ค.ศ. สำหรับการอ่านข้อมูล และไม่เลือกเดือนปัจจุบันแทนคำขอที่กำกวม
+ถ้าระบุชื่อสาขาในแชทแต่ยังตรวจ locationId ไม่ได้ ให้เลือกสาขาในหน้ารายงานก่อนสร้างไฟล์
 
 อย่าใช้เมื่อผู้ใช้แค่ถามตัวเลขในบทสนทนา เช่น "เดือนนี้ขายได้เท่าไหร่" — กรณีนั้นใช้
 `get_sales_summary` / `get_inventory_summary` / `get_top_products` แล้วตอบในแชท

@@ -5,7 +5,7 @@ import test from "node:test";
 import { requireAuth } from "../apps/web/lib/auth.ts";
 import { requirePermission } from "../apps/web/lib/bms/permissions.ts";
 import { requireBoardGameCafeTenant } from "../apps/web/lib/bms/boardGameCafe.ts";
-import { ALL_TOOLS, customerTools, staffTools } from "../apps/web/lib/bms/tools/catalog.ts";
+import { ALL_TOOLS, customerTools, staffTools, validatedTaxExportDates } from "../apps/web/lib/bms/tools/catalog.ts";
 import * as types from "../apps/web/lib/bms/tools/types.ts";
 import * as math from "../apps/web/lib/bms/boardGameAnalyticsMath.ts";
 import * as money from "../apps/web/lib/bms/salesEvidenceMath.ts";
@@ -361,9 +361,9 @@ test("real export adapters forward board-game filters, leave generic exports unc
     const statement = ast.statements.find((s: any) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d: any) => d.name.getText(ast) === name));
     const js = ts.transpileModule(`export ${statement.getText(ast)}`, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
     const exports: any = {};
-    new Function("generateReport", "boardGameReportExportArgs", "REPORT_TYPES", "REPORT_FORMATS", "enumVal", "optString", "reqString", "ToolArgError", "isKnownReportRecipient", "exports", js)(
+    new Function("generateReport", "boardGameReportExportArgs", "validatedTaxExportDates", "requirePermission", "REPORT_TYPES", "REPORT_FORMATS", "enumVal", "optString", "reqString", "ToolArgError", "isKnownReportRecipient", "exports", js)(
       async (...values: any[]) => { calls.push(values); return { fileId: 1, reportType: values[2].reportType, format: values[2].format }; },
-      h.boardGameReportExportArgs, ["SALES", "VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER", "BOARD_GAME_ANALYTICS"], ["XLSX", "CSV", "PDF"], types.enumVal, types.optString, types.reqString, types.ToolArgError, async () => false, exports);
+      h.boardGameReportExportArgs, validatedTaxExportDates, async () => {}, ["SALES", "VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER", "BOARD_GAME_ANALYTICS"], ["XLSX", "CSV", "PDF"], types.enumVal, types.optString, types.reqString, types.ToolArgError, async () => false, exports);
     const tool = exports[name];
     const valid = { reportType: "BOARD_GAME_ANALYTICS", format: "XLSX", dateFrom: args.from, dateTo: args.to, locationId: location, areaId: area, to: "owner@example.invalid" };
     const result = await tool.execute(valid, ec());
@@ -380,10 +380,11 @@ test("real export adapters forward board-game filters, leave generic exports unc
     assert.ok(!("locationId" in calls.at(-1)[2]));
     assert.ok(!("areaId" in calls.at(-1)[2]));
     for (const reportType of ["VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER"]) {
-      await tool.execute({ reportType, format: "XLSX", locationId: location, to: "owner@example.invalid" }, ec());
+      const month = reportType === "STOCK_LEDGER" ? {} : { dateFrom: "2026-02-01", dateTo: "2026-02-28" };
+      await tool.execute({ reportType, format: "XLSX", locationId: location, to: "owner@example.invalid", ...month }, ec());
       assert.equal(calls.at(-1)[2].locationId, location);
       const count = calls.length;
-      await assert.rejects(() => tool.execute({ reportType, format: "XLSX", locationId: "other", to: "owner@example.invalid" }, ec()), types.ToolArgError);
+      await assert.rejects(() => tool.execute({ reportType, format: "XLSX", locationId: "other", to: "owner@example.invalid", ...month }, ec()), types.ToolArgError);
       assert.equal(calls.length, count);
     }
   }

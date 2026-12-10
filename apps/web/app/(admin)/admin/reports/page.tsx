@@ -63,6 +63,7 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
   ];
   const [reportType, setReportType] = useState("SALES");
   const [format, setFormat] = useState("XLSX");
+  const statutoryReport = reportType === "VAT_SALES" || reportType === "VAT_PURCHASE" || reportType === "STOCK_LEDGER";
   const [includeSummary, setIncludeSummary] = useState(true);
   const { data, loading, refetch } = useQuery(Q_GENERATED_REPORTS, { fetchPolicy: "cache-and-network" });
   const [generate, { loading: generating }] = useMutation(M_GENERATE_REPORT, {
@@ -83,8 +84,8 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
         <a href="/admin/assistant">/admin/assistant</a> {t("admin_reports.generator_desc_end")}
       </Typography.Paragraph>
       <Space wrap>
-        <Select value={reportType} onChange={setReportType} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
-        <Select value={format} onChange={setFormat} options={FORMAT_OPTIONS} style={{ width: 160 }} />
+        <Select value={reportType} onChange={(value) => { setReportType(value); if ((value === "VAT_SALES" || value === "VAT_PURCHASE" || value === "STOCK_LEDGER") && format === "PDF") setFormat("XLSX"); }} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
+        <Select value={format} onChange={setFormat} options={FORMAT_OPTIONS.filter((option) => !statutoryReport || option.value !== "PDF")} style={{ width: 160 }} />
         <Space size={6}><Switch checked={includeSummary} onChange={setIncludeSummary} size="small" /> {t("admin_reports.ai_summary_label")}</Space>
         <Button
           type="primary"

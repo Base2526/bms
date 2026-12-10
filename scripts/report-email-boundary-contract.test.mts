@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 
-function harness(options: { owned?: boolean; deleted?: boolean; sendError?: boolean; claim?: "NEW" | "CLAIMED" | "SENT" | "UNKNOWN" } = {}) {
+function harness(options: { owned?: boolean; deleted?: boolean; sendError?: boolean; claim?: "NEW" | "CLAIMED" | "SENT" | "UNKNOWN"; rights?: string[] } = {}) {
   const calls = { queries: [] as unknown[][], reads: [] as string[], sends: [] as any[], claims: [] as any[], resolutions: [] as any[] };
   const report = loadWithStubs("apps/web/lib/bms/reportEmail.ts", {
     "@/lib/db": { query: async (...args: unknown[]) => {
@@ -26,9 +26,22 @@ function harness(options: { owned?: boolean; deleted?: boolean; sendError?: bool
     "./storeProfile": { getStoreProfile: async () => ({ contactEmail: "owner@example.com" }) },
     "./platform": { getTenantName: async () => "<Fake Shop>" },
     "./reportEngine": { findGeneratedReportByFileId: async () => options.owned === false ? null : { fileId: 42 } },
+    "./permissions": { requirePermission: async (_ctx: any, permission: string) => {
+      if (!(options.rights ?? ["report.email", "report.view"]).includes(permission)) throw new Error("FORBIDDEN");
+    } },
   });
   return { report, calls };
 }
+
+test("email service requires both email and read permissions before reading a file", async () => {
+  for (const rights of [[], ["report.email"], ["report.view"]]) {
+    const h = harness({ rights });
+    await assert.rejects(h.report.emailGeneratedReport("tenant-a", {}, { fileId: 42, to: "owner@example.com" }), /FORBIDDEN/);
+    assert.equal(h.calls.queries.length, 0);
+    assert.equal(h.calls.reads.length, 0);
+    assert.equal(h.calls.sends.length, 0);
+  }
+});
 
 test("report email rejects malformed recipient and foreign/deleted report before file access or send", async () => {
   const invalid = harness();
@@ -54,6 +67,7 @@ test("confirmed report email attaches only the owned file and records one succes
   assert.deepEqual(result, { fileId: 42, to: "owner@example.com", reportType: "SALES", format: "XLSX" });
   assert.equal(calls.queries.length, 1);
   assert.match(String(calls.queries[0][0]), /gr\.tenant_id = \$1 AND gr\.file_id = \$2/);
+  assert.match(String(calls.queries[0][0]), /f\.tenant_id = gr\.tenant_id/);
   assert.deepEqual(calls.queries[0][1], ["tenant-a", 42]);
   assert.deepEqual(calls.reads, ["tenant-a/private/report.xlsx"]);
   assert.equal(calls.sends.length, 1);
