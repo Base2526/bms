@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-08 (through PR #481 and migration `10.162`). The
+Entries were brought up to date on 2026-12-10 (through PR #484 and migration `10.163`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1434,3 +1434,35 @@ production).**
   run in that pass.
 
 See [ai/tools.md](ai/tools.md) and [architecture/database.md](architecture/database.md).
+
+**Documentation sync (#482, docs only).** Added the #452–#481 entries above and refreshed the
+CLAUDE.md area index and local notes.
+
+**Web document security headers (#483, no migration).** `apps/web/middleware.ts` applies one policy
+from `lib/webSecurityPolicy.ts` to public, admin, checkout, POS and Kiosk documents.
+- **CSP:** a per-request nonce, with no `unsafe-inline` scripts. `connect-src` lists only the
+  configured GraphQL HTTP and realtime WebSocket endpoints, and production admits only HTTPS
+  GraphQL.
+- **Framing:** documents deny it (`frame-ancestors 'none'`, `X-Frame-Options: DENY`).
+- **API routes:** they keep their own route-specific policies.
+- **Proxy:** do not add a second global CSP at Caddy or in `next.config.js`.
+
+See [architecture/web-security-headers.md](architecture/web-security-headers.md).
+
+**Full feature recheck 2026-12-10 (`10.163`, #484, not applied to production).** The ledger is
+[architecture/full-feature-recheck-2026-12-10.md](architecture/full-feature-recheck-2026-12-10.md).
+- **Store credit (`10.163`):** issue retries are bound to one exact request, including an explicitly
+  chosen code. `10.163` adds `issue_request_key_hash`/`issue_request_hash` to `bms_store_credits`
+  with a unique key index. Issue now checks that the customer belongs to the tenant and writes an
+  audit row. Existing cards keep NULL identity. `10.163` is in schema-readiness.
+- **Stock counts:** REST and staff GraphQL forward the retry key, and branch access is checked before
+  item/apply/cancel replay.
+- **Work Assistant:** it no longer claims `BUY_A_GET_B` is unsupported, and it gained a receipt-QR
+  tax request guide.
+- **Still open (confirmed):** post-commit order status email has no durable outbox. Release evidence,
+  pilots, hardware, providers and target deployment remain TODO.
+
+**Retail Local `0.2.14-pilot.15` (branch `codex/retail-local-pilot-15-build`).** Bumps the Desktop
+package version and updates the bootstrap test for the BMS POS+ admin title. Retail Local remains a
+technical pilot, not GA. `node --test scripts/retail-local-bootstrap-behavior.test.mjs` passed
+21/21 with 21 platform skips on 2026-12-10.
