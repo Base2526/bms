@@ -143,6 +143,8 @@ import { understand } from "../nlu";
 import { checkCouponForCustomer, listAvailableCouponsForCustomer, listCustomerCouponWallet } from "../coupons";
 import { recordSynonymCandidate } from "../aiSynonyms";
 import { generateReport, REPORT_TYPES, REPORT_FORMATS } from "../reportEngine";
+import { assertTaxPeriod } from "../taxReportMath";
+import { requirePermission } from "../permissions";
 import { isKnownReportRecipient } from "../reportEmail";
 import { getAssistantSelfProfile, getTenantStaffUserAccess, searchTenantStaffUsers } from "../assistantAccess";
 import {
@@ -1653,13 +1655,30 @@ const getDashboardTool: BmsTool = {
   },
 };
 
+/** AI export calls must never use reportEngine's current-month default for statutory VAT. */
+export function validatedTaxExportDates(args: Record<string, unknown>, reportType: string) {
+  const dateFrom = optString(args, "dateFrom") ?? null;
+  const dateTo = optString(args, "dateTo") ?? null;
+  if (reportType === "VAT_SALES" || reportType === "VAT_PURCHASE") {
+    if (!dateFrom || !dateTo) throw new ToolArgError("รายงานภาษีต้องระบุเดือนและปีภาษีก่อนสร้างไฟล์");
+    try { assertTaxPeriod(dateFrom, dateTo); }
+    catch { throw new ToolArgError("ช่วงวันที่รายงานภาษีไม่ถูกต้อง"); }
+    if (dateFrom.slice(0, 7) !== dateTo.slice(0, 7) || Number(dateFrom.slice(0, 4)) > 2100) {
+      throw new ToolArgError("รายงานภาษีออกครั้งละหนึ่งเดือน โดยใช้ปี ค.ศ. ในวันที่ของ tool");
+    }
+  }
+  return { dateFrom, dateTo };
+}
+
 const generateReportTool: BmsTool = {
   name: "generate_report",
   description:
     "Generate a downloadable report file (Excel/CSV/PDF) for Sales, Inventory, Profit, Products, Payments, Purchases, Customers, or Operations and return a download link. " +
     "Produces a real file the user can open/download — use this instead of get_sales_summary/get_inventory_summary " +
     "when the user explicitly asks to export/download/generate a document (e.g. 'export sales to Excel', " +
-    "'generate a PDF profit report'), not when they're just asking a question you can answer in chat.",
+    "'generate a PDF profit report'), not when they're just asking a question you can answer in chat. " +
+    "VAT_SALES and VAT_PURCHASE are one tax month per file, XLSX or CSV only. Ask which tax type, month, " +
+    "and format for an ambiguous or annual tax-report request; do not silently export the current month.",
   whenToUse:
     "The user's message asks for a file/export/document (mentions Excel/CSV/PDF, 'export', 'download', 'generate a report').",
   whenNotToUse:
@@ -1684,11 +1703,11 @@ const generateReportTool: BmsTool = {
     required: ["reportType", "format"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
+    const reportType = enumVal(args, "reportType", REPORT_TYPES) as string;
     const result = await generateReport(ec.tenantId, ec.ctx, {
       ...boardGameReportExportArgs(args),
-      reportType: enumVal(args, "reportType", REPORT_TYPES) as string,
-      dateFrom: optString(args, "dateFrom") ?? null,
-      dateTo: optString(args, "dateTo") ?? null,
+      reportType,
+      ...validatedTaxExportDates(args, reportType),
       format: enumVal(args, "format", REPORT_FORMATS) as string,
       includeSummary: args.includeSummary !== false,
     });
@@ -1742,20 +1761,21 @@ const emailReportTool: BmsTool = {
     }
     const reportType = enumVal(args, "reportType", REPORT_TYPES) as string;
     const format = enumVal(args, "format", REPORT_FORMATS) as string;
+    const dates = validatedTaxExportDates(args, reportType);
+    const scope = boardGameReportExportArgs(args);
+    await requirePermission(ec.ctx, "report.view");
+    const known = await isKnownReportRecipient(ec.tenantId, to);
+    const subject = optString(args, "subject") ?? null;
 
     // generate ไฟล์จริงตอนนี้เลย (ไม่ sensitive — เหมือน generate_report เดิมทุกประการ, แค่ยังดาวน์โหลด
     // เองได้ปกติแม้จะยกเลิกคำขอส่งอีเมลทีหลัง) มีแค่ "ส่งออกไปที่ไหน" เท่านั้นที่รอการยืนยัน
     const generated = await generateReport(ec.tenantId, ec.ctx, {
-      ...boardGameReportExportArgs(args),
+      ...scope,
       reportType,
-      dateFrom: optString(args, "dateFrom") ?? null,
-      dateTo: optString(args, "dateTo") ?? null,
+      ...dates,
       format,
       includeSummary: args.includeSummary !== false,
     });
-
-    const known = await isKnownReportRecipient(ec.tenantId, to);
-    const subject = optString(args, "subject") ?? null;
 
     return {
       ok: true,

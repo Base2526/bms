@@ -26,7 +26,7 @@ import { listLowStock } from "./products";
 import { getSalesTaxReport } from "./taxReports";
 import { getInputVatReport } from "./expenseDocuments";
 import { getStockLedger } from "./stockLedger";
-import { formatTaxDate } from "./taxReportMath";
+import { assertTaxPeriod, formatTaxDate } from "./taxReportMath";
 import { taxClockOf } from "./taxDocumentNumber";
 import { getLocation, listLocationsForUser, userHasLocationScope } from "./locations";
 import { loadPermissions, requirePermission } from "./permissions";
@@ -273,6 +273,7 @@ export async function getTaxPrintReport(tenantId: string, ctx: any, input: {
   if (input.reportType !== "VAT_SALES" && input.reportType !== "VAT_PURCHASE") throw new Error("ชนิดรายงานภาษีไม่ถูกต้อง");
   await requirePermission(ctx, input.reportType === "VAT_SALES" ? "tax.document.view" : "expense.view");
   const allowedLocationIds = await allowedReportLocationIds(tenantId, ctx);
+  if (allowedLocationIds?.length === 0) throw new Error("บัญชีนี้ไม่มีสาขาที่อนุญาตให้ดูรายงาน");
   if (input.locationId && allowedLocationIds && !allowedLocationIds.includes(input.locationId)) throw new Error("ไม่มีสิทธิ์ดูสถานประกอบการนี้");
   const filter = { from: input.from, to: input.to, locationId: input.locationId, allowedLocationIds };
   if (input.reportType === "VAT_SALES") {
@@ -332,10 +333,24 @@ export async function generateReport(
   ctx: any,
   input: GenerateReportInput
 ): Promise<GenerateReportResult> {
+  await requirePermission(ctx, "report.view");
   const reportType = assertReportType(input.reportType);
   const format = assertFormat(input.format);
-  const dateFrom = input.dateFrom || null;
-  const dateTo = input.dateTo || null;
+  if (format === "PDF" && STATUTORY_XLSX_CSV_REPORT_TYPES.has(reportType)) {
+    throw new Error("รายงานภาษีและบัญชีสต็อกนี้ออกได้เฉพาะ XLSX หรือ CSV (PDF ยังไม่มีรูปแบบตารางครบ)");
+  }
+  let dateFrom = input.dateFrom || null;
+  let dateTo = input.dateTo || null;
+  if (reportType === "VAT_SALES" || reportType === "VAT_PURCHASE") {
+    if (Boolean(dateFrom) !== Boolean(dateTo)) throw new Error("รายงานภาษีต้องระบุวันเริ่มและวันสิ้นสุดให้ครบ");
+    const requested = dateFrom && dateTo ? assertTaxPeriod(dateFrom, dateTo) : currentTaxMonth();
+    const { from, to } = requested;
+    if (from.slice(0, 7) !== to.slice(0, 7)) throw new Error("รายงานภาษีออกได้ครั้งละหนึ่งเดือนภาษี");
+    const month = from.slice(0, 7);
+    const [year, monthNumber] = month.split("-").map(Number);
+    dateFrom = `${month}-01`;
+    dateTo = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, "0")}`;
+  }
   let locationId = input.locationId || null;
   // สรุปด้วย AI ไม่มีประโยชน์กับรายงานภาษี และส่งตัวเลขภาษีของร้านออกไปหา provider เปล่า ๆ
   const includeSummary = reportType === "BOARD_GAME_ANALYTICS"
@@ -344,13 +359,11 @@ export async function generateReport(
   if (reportType === "BOARD_GAME_ANALYTICS" && format !== "XLSX") {
     throw new Error("รายงานกำไรและการใช้โต๊ะบอร์ดเกมออกได้เฉพาะ XLSX");
   }
-  if (format === "PDF" && STATUTORY_XLSX_CSV_REPORT_TYPES.has(reportType)) {
-    throw new Error("รายงานภาษีและบัญชีสต็อกนี้ออกได้เฉพาะ XLSX หรือ CSV (PDF ยังไม่มีรูปแบบตารางครบ)");
-  }
   if (reportType === "VAT_SALES") await requirePermission(ctx, "tax.document.view");
   if (reportType === "VAT_PURCHASE") await requirePermission(ctx, "expense.view");
 
   const allowedLocationIds = await allowedReportLocationIds(tenantId, ctx);
+  if (allowedLocationIds?.length === 0) throw new Error("บัญชีนี้ไม่มีสาขาที่อนุญาตให้สร้างรายงาน");
   if (locationId && allowedLocationIds && !allowedLocationIds.includes(locationId)) {
     throw new Error("ไม่มีสิทธิ์สร้างรายงานของสาขานี้");
   }

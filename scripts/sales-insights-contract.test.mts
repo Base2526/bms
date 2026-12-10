@@ -258,6 +258,84 @@ test("a text-only financial model reply cannot claim unverified sales figures", 
   assert.match(result.reply, /ตรวจ.*ไม่ได้/);
 });
 
+test("annual tax request explains monthly scope instead of claiming missing report evidence", async () => {
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "รายงานภาษี ประจำปี 2569 ให้หน่อย" }], tools: [],
+    execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "รายงานภาษีพร้อมแล้ว" }], usage: { input_tokens: 1, output_tokens: 1 } }),
+  });
+  assert.match(result.reply, /ครั้งละหนึ่งเดือน/);
+  assert.match(result.reply, /ภาษีขายกับภาษีซื้อ/);
+  assert.doesNotMatch(result.reply, /พร้อมแล้ว|ยังไม่มีผลอ่านรายงาน/);
+});
+
+test("verified generated tax report returns its actual download link", async () => {
+  const tool: BmsTool = { name: "generate_report", surfaces: ["staff"], permission: "report.view",
+    description: "Fixture report export", inputSchema: { type: "object", properties: {} },
+    execute: async () => ({ ok: true, data: { fileUrl: "/api/bms/reports/download/42", reportType: "VAT_SALES", format: "XLSX" } }) };
+  let round = 0;
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "สร้างไฟล์รายงานภาษีขายเดือนพฤศจิกายน 2569 เป็น Excel" }], tools: [tool],
+    execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "tax-export", name: "generate_report", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: "สร้างไฟล์แล้ว /api/bms/reports/download/999" }], usage: { input_tokens: 1, output_tokens: 1 } },
+  });
+  assert.match(result.reply, /\/api\/bms\/reports\/download\/42/);
+  assert.doesNotMatch(result.reply, /download\/999|ยังไม่มีผลอ่านรายงาน/);
+});
+
+test("provider failure after creating a file still returns the verified download link", async () => {
+  const tool: BmsTool = { name: "generate_report", surfaces: ["staff"], permission: "report.view",
+    description: "Fixture report export", inputSchema: { type: "object", properties: {} },
+    execute: async () => ({ ok: true, data: { fileUrl: "/api/bms/reports/download/42", reportType: "VAT_SALES", format: "XLSX" } }) };
+  let round = 0;
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "สร้างไฟล์รายงานภาษีขายเดือนพฤศจิกายน 2569 เป็น Excel" }], tools: [tool],
+    execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "tax-export", name: "generate_report", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : Promise.reject(new Error("FAKE provider outage")),
+  });
+  assert.match(result.reply, /download\/42/);
+  assert.equal(result.trace[0].ok, true);
+});
+
+test("email report proposal is never described as sent despite a misleading model reply", async () => {
+  const tool: BmsTool = { name: "email_report", surfaces: ["staff"], permission: "report.email", sensitive: true,
+    description: "Fixture email proposal", inputSchema: { type: "object", properties: {} },
+    execute: async () => ({ ok: true, data: { fileUrl: "/api/bms/reports/download/43", reportType: "VAT_PURCHASE", format: "CSV" },
+      proposal: { tool: "email_report", mutation: "bmsEmailReport", args: { fileId: 43, to: "accountant@example.invalid" }, summary: "FAKE recipient review" } }) };
+  let round = 0;
+  const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
+    messages: [{ role: "user", content: "ส่งไฟล์รายงานภาษีซื้อเดือนพฤศจิกายน 2569 CSV ทางอีเมล" }], tools: [tool],
+    execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view", "report.email"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "tax-email", name: "email_report", input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: "ส่งอีเมลแล้ว" }], usage: { input_tokens: 1, output_tokens: 1 } },
+  });
+  assert.equal(result.proposals[0]?.mutation, "bmsEmailReport");
+  assert.match(result.reply, /download\/43/);
+  assert.match(result.reply, /รอ.*ยืนยัน/);
+  assert.doesNotMatch(result.reply, /ส่งอีเมลแล้ว/);
+});
+
 test("financial fallback respects report permission and a verified report read", async () => {
   const base: ExecCtx = { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
     ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set() } };

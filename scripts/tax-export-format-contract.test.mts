@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 
 test("all three statutory reports reject incomplete PDF before reading data or persisting a file", async () => {
@@ -13,7 +14,7 @@ test("all three statutory reports reject incomplete PDF before reading data or p
     "./expenseDocuments": { getInputVatReport: async () => { calls.reads += 1; } },
     "./stockLedger": { getStockLedger: async () => { calls.reads += 1; } },
     "./taxReportMath": empty, "./taxDocumentNumber": empty, "./locations": empty,
-    "./permissions": empty, "./ai": empty, "./aiUsage": empty,
+    "./permissions": { requirePermission: async () => {} }, "./ai": empty, "./aiUsage": empty,
     "./aiProvider": empty, "./reportSummaryFacts": empty, "./documentGenerator": empty,
   });
   for (const reportType of ["VAT_SALES", "VAT_PURCHASE", "STOCK_LEDGER"]) {
@@ -22,4 +23,11 @@ test("all three statutory reports reject incomplete PDF before reading data or p
     }), /PDF ยังไม่มีรูปแบบตารางครบ/);
   }
   assert.deepEqual(calls, { reads: 0, writes: 0 });
+});
+
+test("report UI offers no PDF for statutory exports and resets a prior PDF selection", () => {
+  const page = readFileSync(new URL("../apps/web/app/(admin)/admin/reports/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /statutoryReport = reportType === "VAT_SALES" \|\| reportType === "VAT_PURCHASE" \|\| reportType === "STOCK_LEDGER"/);
+  assert.match(page, /statutoryReport \|\| option\.value !== "PDF"/);
+  assert.match(page, /format === "PDF"\) setFormat\("XLSX"\)/);
 });

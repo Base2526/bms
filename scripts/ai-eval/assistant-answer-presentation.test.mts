@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { parseAssistantAnswer } from "../../apps/web/components/work-assistant/assistantAnswerFormat.ts";
 import { formatGeneratedCustomerReply } from "../../apps/web/lib/bms/customerReplyPresentation.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const read = (relative: string) => readFileSync(path.join(ROOT, relative), "utf8");
+const requireWeb = createRequire(new URL("../../apps/web/package.json", import.meta.url));
 
 test("assistant answers separate headings, paragraphs, and steps without changing their wording", () => {
   assert.deepEqual(parseAssistantAnswer("**สินค้า**\r\nจากภาพอยู่เหนือรายการ\r\n\r\n1. เปิดเมนู\r\n2. เลือกหมวด\r\n\r\nดูเพิ่มเติมที่ https://example.test/shop"), [
@@ -25,6 +27,38 @@ test("assistant answers separate headings, paragraphs, and steps without changin
     { kind: "list", ordered: true, start: 6, items: ["Sixth"] },
     { kind: "code", text: "# a comment\nconst n = 3;" },
   ]);
+});
+
+test("a verified report URL renders an actual download button with the exact route", () => {
+  const ts = requireWeb("typescript");
+  const React = requireWeb("react");
+  const { renderToStaticMarkup } = requireWeb("react-dom/server");
+  const source = read("apps/web/components/work-assistant/AssistantAnswer.tsx");
+  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const exports: Record<string, any> = {};
+  const modules: Record<string, any> = {
+    "react": React,
+    "react/jsx-runtime": requireWeb("react/jsx-runtime"),
+    "antd": { Button: ({ children, href }: any) => React.createElement("a", { href }, children),
+      Typography: { Text: ({ children }: any) => React.createElement("code", null, children) } },
+    "@ant-design/icons": { DownloadOutlined: () => null },
+    "./assistantAnswerFormat": { parseAssistantAnswer },
+    "./AssistantAnswer.module.css": { __esModule: true, default: { answer: "answer", blocks: "blocks", paragraph: "paragraph" } },
+  };
+  new Function("require", "exports", compiled)((name: string) => {
+    assert.ok(name in modules, `Unexpected dependency: ${name}`);
+    return modules[name];
+  }, exports);
+  const html = renderToStaticMarkup(React.createElement(exports.AssistantAnswer, {
+    text: "สร้างไฟล์แล้ว ดาวน์โหลด: /api/bms/reports/download/42", downloadLabel: "ดาวน์โหลดไฟล์",
+  }));
+  assert.match(html, /href="\/api\/bms\/reports\/download\/42"/);
+  assert.match(html, /ดาวน์โหลดไฟล์/);
+  const forged = renderToStaticMarkup(React.createElement(exports.AssistantAnswer, {
+    text: "ลิงก์ที่ไม่ได้ยืนยัน: /api/bms/reports/download/not-a-number", downloadLabel: "ดาวน์โหลดไฟล์",
+  }));
+  assert.doesNotMatch(forged, /href=/);
 });
 
 test("customer model prose becomes plain text while verified values and links stay intact", () => {
