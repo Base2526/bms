@@ -1617,6 +1617,7 @@ input BmsCreateExpenseDocumentInput {
 }
 
 input BmsCreateStockCountInput {
+  idempotencyKey: String
   locationId: ID!
   note: String
 }
@@ -2763,13 +2764,14 @@ type BmsIssueFullTaxInvoiceResult {
 input BmsIssueStoreCreditInput {
   amount: Float!
   code: String
+  confirmed: Boolean!
   customerId: ID
   expiresAt: String
 
   """
-  Retry key: with no code, the same key returns the same card instead of issuing a second one.
+  Required retry key. The same exact request returns the same card, including a chosen code.
   """
-  idempotencyKey: String
+  idempotencyKey: String!
   note: String
 }
 
@@ -8486,6 +8488,7 @@ type BmsReconciliationReport {
 input BmsRecordStockCountItemInput {
   countId: ID!
   countedQty: Int!
+  idempotencyKey: String
   note: String
   size: String!
   sku: String!
@@ -9529,6 +9532,7 @@ input BmsStockCountInput {
   action: String!
   countId: ID
   countedQty: Int
+  idempotencyKey: String
   locationId: ID
   note: String
   size: String
@@ -10597,7 +10601,7 @@ type Mutation {
   bmsAdjustStock(delta: Int!, idempotencyKey: String, locationId: ID!, note: String, size: String!, sku: String!): BmsVariant!
   bmsApplyMasterDrugSuggestion(masterDrugCode: String!, productSku: String!): BmsPharmacyProductPolicy!
   bmsApplyStarterCategories: BmsStarterCategoryApplyResult!
-  bmsApplyStockCount(countId: ID!): BmsMobileStockCountActionResult!
+  bmsApplyStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
   bmsApproveAssessment(assessmentId: ID!, expectedVersion: Int!, orderDraft: JSON, pharmacistResponse: String!): BmsPharmacyAssessment!
 
   """
@@ -10620,7 +10624,7 @@ type Mutation {
   bmsCancelPurchaseOrder(id: ID!): Boolean!
   bmsCancelRestockSubscription(id: ID!): Boolean!
   bmsCancelShipment(id: ID!): Boolean!
-  bmsCancelStockCount(countId: ID!): BmsMobileStockCountActionResult!
+  bmsCancelStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
   bmsCancelStockTransfer(idempotencyKey: String, transferId: ID!): BmsMobileStockTransferActionResult!
   bmsChangePlan(planCode: String!): Boolean!
   bmsCheckAllAiProviderHealth: [BmsAiProviderHealth!]!

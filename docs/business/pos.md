@@ -769,6 +769,17 @@ Card codes come from `crypto.getRandomValues`, not a sequence. A gift card is mo
 it can spend, so sequential codes (`GC-0001`, `GC-0002`) mean anyone who buys one can guess the rest.
 Visually ambiguous characters (`I`, `O`, `0`, `1`) are excluded so a code can be read over the phone.
 
+Issuing a card now records the issue ledger and `storecredit.issue` audit in the same tenant
+transaction. Migration `10.163` stores hashes of the retry key and complete issuance request
+(amount, customer, chosen code, expiry, note and actor). Retrying the same key and request returns
+the original card, including when staff chose its code; changing any field returns a conflict.
+Cards issued before `10.163` can claim a matching legacy server-derived-code retry once. Apply
+`10.163` before deploying this service because every issuance reads its new columns. Issuance
+requires a stable retry key plus explicit human confirmation at REST/GraphQL boundaries; a caller
+that omits either is rejected.
+A customer-linked issue checks that the customer is active in the issuing tenant before inserting
+the card; the foreign key alone is not a tenant check.
+
 Outstanding credit is a **liability** (deferred revenue) exactly like outstanding points. Give the
 accountant `getStoreCreditOutstanding()` at period end.
 

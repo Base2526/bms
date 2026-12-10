@@ -405,6 +405,8 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
   { q: "ดูตัวอย่างหน้าจอรีวิวของร้านยา", locale: "th", context: GUIDES, expect: "answer", expectTop: "pharmacy.review-mockup", origin: "coverage" },
   { q: "ดูยอดลูกหนี้ค้างทั้งร้าน", locale: "th", context: GUIDES, expect: "answer", expectTop: "receivables.review", origin: "coverage" },
   { q: "รายงานภาษีขายอยู่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "tax.review-sales-report", origin: "coverage" },
+  { q: "ลูกค้าสแกน QR ใบเสร็จขอใบกำกับเต็มรูป", locale: "th", context: GUIDES, expect: "answer", expectTop: "tax.receipt-qr-request", origin: "coverage" },
+  { q: "receipt QR full tax invoice request", locale: "en", context: GUIDES, expect: "answer", expectTop: "tax.receipt-qr-request", origin: "coverage" },
   { q: "where is the monthly sales tax report", locale: "en", context: GUIDES, expect: "answer", expectTop: "tax.review-sales-report", origin: "coverage" },
   { q: "ทำรายงานสินค้าและวัตถุดิบยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "tax.review-sales-report", origin: "coverage" },
   { q: "พิมพ์ใบลดหนี้เต็มรูปที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "tax.review-sales-report", origin: "coverage" },

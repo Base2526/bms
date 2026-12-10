@@ -21,6 +21,7 @@ import {
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { useCallback, useEffect, useState } from "react";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
+import { useSessionCtx } from "@/lib/session-context";
 import AdminPageHeader, { ResponsiveStatusFilter } from "@/components/admin/AdminPageHeader";
 
 type CountStatus = "DRAFT" | "APPLIED" | "CANCELLED";
@@ -91,6 +92,7 @@ const varianceTag = (v: number, uiText: UiTranslator = thaiUiText) =>
 
 export default function StockCountsPage() {
   const uiText = useUiText();
+  const { admin } = useSessionCtx();
   const { can, loading: permsLoading } = useBmsPermissions();
   const canUse = can("inventory.count");
   const canApply = can("inventory.count.apply");
@@ -132,16 +134,48 @@ export default function StockCountsPage() {
   async function post(payload: Record<string, unknown>): Promise<any | null> {
     setBusy(true);
     try {
+      // Persist only a digest and opaque key, never a count note or the request body.
+      // A network failure may happen after COMMIT; the next attempt must keep both body and key.
+      const scope = String(payload.locationId ?? payload.countId ?? "");
+      const journalName = `bms:stock-count:${admin?.id ?? "unknown"}:${String(payload.action)}:${scope}`;
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+        .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      const saved = sessionStorage.getItem(journalName);
+      const pending = saved ? JSON.parse(saved) as { hash: string; key: string } : null;
+      if (pending && pending.hash !== digest) {
+        Modal.confirm({
+          title: uiText.locale === "en" ? "Review the previous stock count action" : "ตรวจผลการนับสต็อกครั้งก่อน",
+          content: uiText.locale === "en"
+            ? "The previous result is uncertain. Check the stock count before starting a different action. After checking, confirm here and submit again."
+            : "ผลการส่งครั้งก่อนยังไม่ชัดเจน กรุณาตรวจใบนับก่อนเริ่มรายการใหม่ เมื่อตรวจแล้วจึงยืนยันและกดส่งอีกครั้ง",
+          onOk: () => { sessionStorage.removeItem(journalName); },
+        });
+        return null;
+      }
+      const key = pending?.key ?? crypto.randomUUID();
+      if (!pending) sessionStorage.setItem(journalName, JSON.stringify({ hash: digest, key }));
       const res = await fetch("/api/bms/inventory/counts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, idempotencyKey: key }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
+        // A definite input/permission/state rejection cannot have committed this request.
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          sessionStorage.removeItem(journalName);
+        }
         message.error(explain(body, uiText));
         return null;
       }
+      if (!body?.status) {
+        message.error(uiText.locale === "en"
+          ? "The server response could not be verified. Check the count before retrying."
+          : "ตรวจคำตอบจากเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจใบนับก่อนส่งซ้ำ");
+        return null; // An invalid success response is still an uncertain outcome.
+      }
+      sessionStorage.removeItem(journalName);
       return body;
     } catch {
       message.error(uiText("admin_ui.cannot_connect_97b30"));

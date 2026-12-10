@@ -280,12 +280,12 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   {
     id: "products.cross-sku-gift", module: "products", pageId: "promotions", route: "/admin/promotions",
     title: both("ซื้อ A แถม B คนละสินค้า", "Buy A and get a different product B"),
-    summary: both("ยังไม่รองรับโปรแถมข้าม SKU โปรซื้อ X แถม Y ปัจจุบันลดราคาจากจำนวนรวมของสินค้าเดียวกัน ไม่เพิ่มสินค้า B ลงตะกร้าให้", "Cross-SKU gifts are not supported. Current buy-X-get-Y discounts the total quantity of the same product; it does not add a different product B to the cart."),
+    summary: both("รองรับโปรซื้อ A แถม B คนละ SKU ใน RETAIL_POS เมื่อร้านมี migration 10.41 และตั้งโปรโมชันที่เผยแพร่แล้ว", "RETAIL_POS supports buy A and gift B across SKUs when migration 10.41 is applied and the promotion is published."),
     aliases: aliases(["ซื้อสินค้า A แถมสินค้า B", "ซื้อ A แถม B", "แถมคนละสินค้า", "ของแถมคนละ SKU"], ["buy A get B", "cross SKU gift", "free different product"]),
     requiredPermissions: ["product.view"],
-    prerequisites: lists(["ยืนยันก่อนว่าของแถมเป็นสินค้าเดียวกันหรือคนละ SKU"], ["Confirm whether the free item is the same product or a different SKU."]),
-    steps: lists(["หากเป็นสินค้าเดียวกัน ตั้งซื้อ X แถม Y ที่หน้าโปรโมชัน และใส่จำนวนซื้อรวมของแถมในตะกร้า", "หากเป็นคนละ SKU ให้แจ้งว่ายังไม่รองรับ ไม่อ้างว่ามีช่องเลือกสินค้าแถม"], ["For the same product, set buy-X-get-Y in Promotions and include paid plus free units in the cart.", "For a different SKU, state that it is unsupported; do not claim a gift-product selector exists."]),
-    warnings: lists(["ห้ามใช้ค่าเวลาเล่นเป็น SKU หรือสร้างส่วนลด/ของแถมอัตโนมัตินอกบริการคิดเงิน"], ["Never represent play time as a SKU or invent an automatic gift/discount outside the pricing service."]),
+    prerequisites: lists(["ต้องมี migration 10.41 และสิทธิ์ product.edit เพื่อบันทึกโปรโมชัน", "สินค้า A และ B ต้องเป็นคนละ SKU แบบสต็อกตรงและมีรุ่นที่เปิดขาย"], ["Migration 10.41 and product.edit are required to save the promotion.", "A and B must be different, active direct-stock variants."]),
+    steps: lists(["เปิดหน้า Promotions แล้วเลือก BUY_A_GET_B", "เลือก SKU/รุ่นที่ซื้อและ SKU/รุ่นของแถม กำหนดจำนวน สาขา และช่วงเวลา", "บันทึกแล้วใส่ทั้งสินค้าที่ซื้อและของแถมเป็นรายการจริงในตะกร้า RETAIL_POS", "ตรวจ preview ที่เซิร์ฟเวอร์คำนวณก่อนรับเงิน"], ["Open Promotions and choose BUY_A_GET_B.", "Select the purchase and gift SKU/variants, quantities, branch and dates.", "Add both the purchased item and the gift as real lines in the RETAIL_POS basket.", "Review the server-calculated preview before taking payment."]),
+    warnings: lists(["ไม่ใช้กับร้านอาหารหรือออร์เดอร์ออนไลน์; แพ็ก สินค้าแบบชั่ง สูตรอาหาร ซีเรียล และสินค้าตามนโยบายร้านยาไม่เข้าเกณฑ์", "ของแถมต้องอยู่ในตะกร้าจริง ระบบไม่สร้างรายการตัดสต็อกเอง; การคืนใช้กฎที่ตรึงไว้ตอนขาย"], ["This does not apply to restaurant or online orders; packs, weighted goods, recipes, serial items and pharmacy-policy goods are excluded.", "The gift must be a real basket line; the server does not invent stock movement. Returns use the rule frozen at sale."]),
     relatedCapabilityIds: ["catalog.products", "pos.operations"],
   },
   {
@@ -1195,6 +1195,32 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
       ]
     ),
     relatedCapabilityIds: ["tax.sales-report", "tax.documents"],
+  },
+  {
+    id: "tax.receipt-qr-request", module: "tax", pageId: "tax-documents", route: "/admin/tax-documents",
+    title: both("ตรวจคำขอใบกำกับเต็มรูปจาก QR ใบเสร็จ", "Review receipt QR full tax invoice requests"),
+    summary: both(
+      "ลูกค้าส่งคำขอจาก QR บนใบเสร็จที่เข้าเกณฑ์ แล้วพนักงานตรวจข้อมูลก่อนออกใบกำกับเต็มรูป",
+      "A customer submits a request from an eligible receipt QR; staff review the buyer details before issuing a full tax invoice."
+    ),
+    aliases: aliases(
+      ["ลูกค้าสแกน QR ใบเสร็จขอใบกำกับเต็มรูป", "คิวคำขอใบกำกับ", "ส่ง PDF ใบกำกับให้ลูกค้า", "แก้ข้อมูลใบกำกับจาก QR"],
+      ["receipt QR full tax invoice request", "tax invoice request queue", "email invoice PDF copy", "correct QR invoice request"]
+    ),
+    requiredPermissions: ["tax.document.view"],
+    prerequisites: lists(
+      ["ใช้ได้เฉพาะ Cloud ที่เปิดฟีเจอร์และ apply migration ที่เกี่ยวข้อง", "ต้องเป็นบิล POS ที่สำเร็จและมีใบกำกับอย่างย่อที่ยังเข้าเกณฑ์"],
+      ["The Cloud feature must be enabled with its required migrations.", "The completed POS sale must have an eligible abbreviated tax invoice."]
+    ),
+    steps: lists(
+      ["ให้ลูกค้าสแกน QR บนใบเสร็จและส่งข้อมูลผู้ซื้อด้วยตนเอง", "เปิดคิวที่หน้าเอกสารภาษี ตรวจบิล ยอด และข้อมูลผู้ซื้อ", "ผู้มีสิทธิ์ tax.document.issue ตรวจและยืนยันการออกใบเต็ม หรือขอแก้ข้อมูล/ปฏิเสธพร้อมเหตุผล", "หากเลือกส่ง PDF ให้ตรวจอีเมลปลายทางและสถานะการส่งในคิว"],
+      ["The customer scans the receipt QR and submits buyer details.", "Open the tax-document queue and review the sale, total and buyer details.", "A user with tax.document.issue reviews and confirms issuance, requests corrections, or rejects with a reason.", "If sending a PDF, review the recipient and delivery status in the queue."]
+    ),
+    warnings: lists(
+      ["ลูกค้าส่งหรือแก้ข้อมูลได้ภายใน 168 ชั่วโมงหลังออกใบย่อ และส่งสำเร็จได้รวม 3 ครั้ง; retry เดิมไม่ใช้โควตาเพิ่ม", "QR บนใบเสร็จใช้เริ่มคำขอ ไม่ใช่ลิงก์ดูข้อมูลผู้ซื้อ; ลิงก์ติดตามส่วนตัวต้องเก็บเป็นความลับ", "การส่ง PDF เป็นสำเนา ไม่ใช่ e-Tax และการรับของผู้ให้บริการอีเมลไม่ยืนยันว่าถึงกล่องจดหมาย", "การออกใบกำกับไม่ใช่การรับชำระเงินใหม่ และระบบไม่ออกอัตโนมัติจากการสแกน"],
+      ["Submission and corrections close 168 hours after the abbreviated invoice was issued; there are 3 successful submissions in total, and an exact retry does not spend another slot.", "The receipt QR starts a request; it cannot reveal buyer details. Keep the private tracking link confidential.", "The emailed PDF is a copy, not e-Tax; provider acceptance does not prove inbox delivery.", "Issuance is not another payment and scanning never issues a document automatically."]
+    ),
+    relatedCapabilityIds: ["tax.documents"],
   },
   {
     id: "expense.record-document", module: "expense", pageId: "expenses", route: "/admin/expenses",

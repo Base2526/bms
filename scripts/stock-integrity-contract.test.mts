@@ -116,8 +116,11 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
     "@/lib/db": { getClient: async () => assert.fail("invalid count must not access DB") },
     "./inventoryIdempotency": { inventoryIdempotency: () => null },
   });
-  const recordCountItem = async (input: any) => input.countedQty === 0
-    ? { status: "OK", snapshotQty: 5, variance: -5 } : service.recordCountItem(input);
+  const recordCountItem = async (input: any) => {
+    if (input.countedQty !== 0) return service.recordCountItem(input);
+    assert.equal(input.idempotencyKey, "count-retry-key", "staff adapter must forward the retry key");
+    return { status: "OK", snapshotQty: 5, variance: -5 };
+  };
   const deps = {
     "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant", adminId: "actor" }) },
@@ -132,7 +135,8 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
   const rest = load("../../app/api/bms/inventory/counts/route", deps);
   const gql = load("../../graphql/bmsMobileOperations", deps);
   for (const countedQty of [undefined, null, "", false, 0]) {
-    const input = { action: "item", countId: "00000000-0000-4000-8000-000000000001", sku: "SKU", size: "BASE", countedQty };
+    const input = { action: "item", countId: "00000000-0000-4000-8000-000000000001", sku: "SKU", size: "BASE", countedQty,
+      idempotencyKey: "count-retry-key" };
     const response = await rest.POST({ json: async () => input });
     assert.equal(response.status, countedQty === 0 ? 200 : 400);
     assert.equal((await gql.bmsMobileOperationsResolvers.Mutation.bmsStockCount(null, { input }, {})).status,

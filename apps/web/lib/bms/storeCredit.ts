@@ -10,7 +10,7 @@
 // ใครอนุมัติ · บังคับทั้งใน CHECK ของตารางและในโค้ดนี้
 // =============================================================
 
-import { createHmac } from "crypto";
+import { createHash, createHmac } from "crypto";
 import type { PoolClient } from "pg";
 import { jwtSecret } from "@/lib/auth/token";
 import { getClient, query } from "@/lib/db";
@@ -59,6 +59,17 @@ export function idempotentCreditCode(tenantId: string, idempotencyKey: string): 
   return `${chars.slice(0, 4).join("")}-${chars.slice(4, 8).join("")}-${chars.slice(8, 12).join("")}`;
 }
 
+function issueKeyHash(tenantId: string, key: string): string {
+  return createHash("sha256").update(JSON.stringify([tenantId, key])).digest("hex");
+}
+
+function issueRequestHash(input: {
+  amount: number; customerId: string | null; explicitCode: string | null;
+  expiresAt: string | null; note: string | null; issuedBy: string;
+}): string {
+  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+}
+
 export type IssueCreditResult =
   | { status: "ISSUED"; credit: StoreCredit; replayed?: boolean }
   | { status: "INVALID"; reason: string };
@@ -72,15 +83,24 @@ export async function issueStoreCredit(input: {
   expiresAt?: string | null;
   note?: string | null;
   issuedBy: string;
-  /** Optional retry key. With no explicit code, the card code is derived from it. */
-  idempotencyKey?: string | null;
+  /** Required retry key. With no explicit code, the card code is derived from it. */
+  idempotencyKey: string | null;
 }): Promise<IssueCreditResult> {
   const amount = round2(Number(input.amount));
   if (!Number.isFinite(amount) || amount <= 0) return { status: "INVALID", reason: "จำนวนเงินต้องมากกว่า 0" };
   const idempotencyKey = (input.idempotencyKey ?? "").trim();
-  if (idempotencyKey.length > 240) return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
+  if (!idempotencyKey || idempotencyKey.length > 240) return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
   const explicitCode = (input.code ?? "").trim();
   const customerId = input.customerId ?? null;
+  const rawExpiry = input.expiresAt?.trim() || null;
+  const expiryTime = rawExpiry ? new Date(rawExpiry).getTime() : null;
+  if (rawExpiry && !Number.isFinite(expiryTime)) return { status: "INVALID", reason: "วันหมดอายุไม่ถูกต้อง" };
+  const expiresAt = expiryTime === null ? null : new Date(expiryTime).toISOString();
+  const note = input.note ?? null;
+  const requestHash = issueRequestHash({
+    amount, customerId, explicitCode: explicitCode || null, expiresAt, note, issuedBy: input.issuedBy,
+  });
+  const keyHash = idempotencyKey ? issueKeyHash(input.tenantId, idempotencyKey) : null;
 
   const code = explicitCode
     || (idempotencyKey ? idempotentCreditCode(input.tenantId, idempotencyKey) : generateCreditCode());
@@ -90,10 +110,29 @@ export async function issueStoreCredit(input: {
     await beginTenantTx(client, input.tenantId, { editorId: input.issuedBy });
     if (idempotencyKey) {
       await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-        [JSON.stringify(["store-credit-issue", input.tenantId, code])]);
+        [JSON.stringify(["store-credit-issue", input.tenantId, keyHash])]);
+      const replay = await client.query<{ code: string; issue_request_hash: string }>(
+        `SELECT code, issue_request_hash FROM bms_store_credits
+          WHERE tenant_id = $1 AND issue_request_key_hash = $2`,
+        [input.tenantId, keyHash],
+      );
+      if (replay.rowCount) {
+        await client.query("COMMIT");
+        if (replay.rows[0].issue_request_hash !== requestHash) {
+          return { status: "INVALID", reason: "idempotencyKey นี้ใช้กับคำขออื่นแล้ว" };
+        }
+        const credit = await findStoreCredit(input.tenantId, replay.rows[0].code);
+        return credit ? { status: "ISSUED", credit, replayed: true }
+          : { status: "INVALID", reason: "ไม่พบบัตรเดิมของคำขอนี้" };
+      }
     }
-    const dup = await client.query<{ customer_id: string | null; issued: string | null }>(
-      `SELECT c.customer_id,
+    const dup = await client.query<{
+      id: string; code: string; customer_id: string | null; issued: string | null;
+      expires_at: Date | null; note: string | null; issued_by: string | null;
+      issue_request_key_hash: string | null;
+    }>(
+      `SELECT c.id, c.code, c.customer_id, c.expires_at, c.note, c.issued_by,
+              c.issue_request_key_hash,
               (SELECT l.amount FROM bms_store_credit_ledger l
                 WHERE l.tenant_id = c.tenant_id AND l.credit_id = c.id AND l.kind = 'ISSUE'
                 ORDER BY l.created_at LIMIT 1) AS issued
@@ -101,13 +140,26 @@ export async function issueStoreCredit(input: {
       [input.tenantId, code]
     );
     if (dup.rowCount) {
-      await client.query("ROLLBACK");
       const prior = dup.rows[0];
-      // Replay only the exact issue this key made; anything else is a conflict, never a second card.
-      if (idempotencyKey && prior.customer_id === customerId && round2(Number(prior.issued)) === amount) {
+      // The old implementation derived the code from the key but did not persist its request
+      // identity. Claim only an exact legacy derived-code match; explicit-code collisions fail.
+      const priorHash = issueRequestHash({
+        amount: round2(Number(prior.issued)), customerId: prior.customer_id,
+        explicitCode: null,
+        expiresAt: prior.expires_at ? new Date(prior.expires_at).toISOString() : null,
+        note: prior.note, issuedBy: prior.issued_by ?? "",
+      });
+      if (keyHash && !explicitCode && !prior.issue_request_key_hash && priorHash === requestHash) {
+        await client.query(
+          `UPDATE bms_store_credits SET issue_request_key_hash = $3, issue_request_hash = $4
+            WHERE tenant_id = $1 AND id = $2 AND issue_request_key_hash IS NULL`,
+          [input.tenantId, prior.id, keyHash, requestHash],
+        );
+        await client.query("COMMIT");
         const credit = await findStoreCredit(input.tenantId, code);
         if (credit) return { status: "ISSUED", credit, replayed: true };
       }
+      await client.query("ROLLBACK");
       return {
         status: "INVALID",
         reason: idempotencyKey
@@ -116,18 +168,37 @@ export async function issueStoreCredit(input: {
       };
     }
 
+    if (customerId) {
+      const customer = await client.query(
+        `SELECT 1 FROM bms_customers
+          WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
+        [input.tenantId, customerId],
+      );
+      if (!customer.rowCount) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: "ไม่พบลูกค้าของร้านนี้" };
+      }
+    }
+
     const ins = await client.query<{ id: string }>(
       `INSERT INTO bms_store_credits
-         (tenant_id, code, customer_id, balance, expires_at, issued_by, note)
-       VALUES ($1,$2,$3,$4,$5::timestamptz,$6,$7)
+         (tenant_id, code, customer_id, balance, expires_at, issued_by, note,
+          issue_request_key_hash, issue_request_hash)
+       VALUES ($1,$2,$3,$4,$5::timestamptz,$6,$7,$8,$9)
        RETURNING id`,
       [input.tenantId, code, customerId, amount,
-        input.expiresAt ?? null, input.issuedBy, input.note ?? null]
+        expiresAt, input.issuedBy, note, keyHash, keyHash ? requestHash : null]
     );
     await client.query(
       `INSERT INTO bms_store_credit_ledger (tenant_id, credit_id, kind, amount, actor_user_id, note)
        VALUES ($1,$2,'ISSUE',$3,$4,$5)`,
-      [input.tenantId, ins.rows[0].id, amount, input.issuedBy, input.note ?? null]
+      [input.tenantId, ins.rows[0].id, amount, input.issuedBy, note]
+    );
+    await client.query(
+      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+       VALUES ($1,$2,'storecredit.issue',$3,$4::jsonb)`,
+      [input.tenantId, input.issuedBy, ins.rows[0].id,
+        JSON.stringify({ amount, customerLinked: Boolean(customerId), expiresAt: Boolean(expiresAt) })]
     );
     await client.query("COMMIT");
 
