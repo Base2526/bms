@@ -248,18 +248,32 @@ function unsupportedCurrencyClaim(reply: string, verifiedNumbers: Set<number>): 
 
 /** A financial answer without a successful, authorized read has no figures to explain. */
 function unsupportedFinancialReply(opts: ToolLoopOptions, trace: ToolTraceEntry[], reply: string,
-  verifiedNumbers: Set<number>, verifiedGrossProfitNumbers: Set<number>): string | null {
+  verifiedNumbers: Set<number>, verifiedGrossProfitNumbers: Set<number>, generatedReportUrls: Set<string>,
+  proposals: ToolProposal[]): string | null {
   if (opts.execCtx.surface !== "staff") return null;
   const latest = [...opts.messages].reverse().find((message) => message.role === "user");
   const question = messageText(latest?.content).trim();
   if (!/(ยอดขาย|รายได้|รายรับ|กำไร|ขาดทุน|คืนเงิน|ภาษี|ต้นทุน|ลูกหนี้|ยอดรับ|sales|revenue|profit|margin|refund|tax|cost|receivable)/i.test(question)) return null;
+  const canReport = opts.execCtx.ctx?.__bmsPerms?.has?.("report.view") === true;
+  const annualTaxReport = /(?:รายงานภาษี|tax report|VAT)/i.test(question)
+    && /(?:ประจำปี|ทั้งปี|รายปี|annual|yearly|\b(?:25|20)\d{2}\b)/i.test(question)
+    && !/(?:เดือน|month)/i.test(question);
+  if (annualTaxReport) {
+    return canReport
+      ? "รายงานภาษีในระบบออกครั้งละหนึ่งเดือน แยกภาษีขายกับภาษีซื้อ และดาวน์โหลดเป็น Excel หรือ CSV ได้ โปรดระบุประเภทภาษี เดือน และรูปแบบไฟล์ที่ต้องการ หากต้องการทั้งปีต้องออกแยก 12 เดือน"
+      : "บัญชีนี้ไม่มีสิทธิ์ดูรายงาน โปรดติดต่อผู้ดูแลสิทธิ์ของร้าน";
+  }
+  if (generatedReportUrls.size > 0 && /(?:รายงาน|ไฟล์|ดาวน์โหลด|ส่งออก|report|export|download|file)/i.test(question)) {
+    const pendingEmail = proposals.some((proposal) => proposal.tool === "email_report")
+      ? " การส่งอีเมลยังรอให้คุณตรวจผู้รับและกดยืนยันในหน้าจอ" : "";
+    return `สร้างไฟล์รายงานแล้ว ดาวน์โหลดได้ที่ ${[...generatedReportUrls].join(" ")}${pendingEmail}`;
+  }
   const profitQuestion = /(กำไร|profit|margin)/i.test(question);
   const netProfitQuestion = /(กำไรสุทธิ|net\s+profit)/i.test(question);
   const relevantNumbers = profitQuestion ? verifiedGrossProfitNumbers : verifiedNumbers;
   if (!netProfitQuestion && relevantNumbers.size > 0
     && trace.some((entry) => entry.ok && FINANCIAL_READ_TOOLS.has(entry.tool))
     && !unsupportedCurrencyClaim(reply, relevantNumbers)) return null;
-  const canReport = opts.execCtx.ctx?.__bmsPerms?.has?.("report.view") === true;
   if (/[ก-๙]/u.test(question)) {
     return canReport
       ? "ตรวจตัวเลขนี้จากแชทไม่ได้ เพราะยังไม่มีผลอ่านรายงานที่ยืนยันได้ โปรดเปิด /admin/reports เพื่อตรวจข้อมูลตามสิทธิ์ของคุณ"
@@ -608,6 +622,7 @@ async function runToolLoopInternal(
   const trace: ToolTraceEntry[] = [];
   const verifiedFinancialNumbers = new Set<number>();
   const verifiedGrossProfitNumbers = new Set<number>();
+  const generatedReportUrls = new Set<string>();
   const messages: AnthMessage[] = [...opts.messages];
   // Provider อาจ retry/repeat tool_use เดิมใน loop เดียวกัน หลัง service write สำเร็จแล้ว
   // เก็บเฉพาะผลสำเร็จเพื่อ replay tool_result โดยไม่ execute domain action ซ้ำ; error ไม่ cache
@@ -804,7 +819,7 @@ async function runToolLoopInternal(
           });
         }
         return { reply: unsupportedFinancialReply(opts, trace, reply, verifiedFinancialNumbers,
-          verifiedGrossProfitNumbers) ?? reply, proposals, trace, usedAi: true };
+          verifiedGrossProfitNumbers, generatedReportUrls, proposals) ?? reply, proposals, trace, usedAi: true };
       }
 
       // เก็บ assistant turn (มี tool_use blocks) ไว้ในสาย
@@ -851,6 +866,13 @@ async function runToolLoopInternal(
               rememberStoreRead(toolName, r, traceInput, opts.execCtx);
               if (r.ok && r.proposal) {
                 if (!tool.sensitive) throw new Error("non-sensitive tool returned a proposal");
+                if (toolName === "email_report") {
+                  const url = (r.data as { fileUrl?: unknown } | undefined)?.fileUrl;
+                  if (typeof url === "string" && /^\/api\/bms\/reports\/download\/\d+$/.test(url)) {
+                    generatedReportUrls.add(url);
+                    latestVerifiedFallback = `สร้างไฟล์รายงานแล้ว ดาวน์โหลดได้ที่ ${url} การส่งอีเมลยังรอให้คุณตรวจผู้รับและกดยืนยันในหน้าจอ`;
+                  }
+                }
                 proposals.push(r.proposal);
                 outcome = "proposal";
                 resultContent = JSON.stringify({
@@ -865,6 +887,13 @@ async function runToolLoopInternal(
                 if (tool.sensitive) throw new Error("sensitive tool must return a proposal");
                 outcome = "ok";
                 resultContent = JSON.stringify(r.data ?? { ok: true });
+                if (toolName === "generate_report") {
+                  const url = (r.data as { fileUrl?: unknown } | undefined)?.fileUrl;
+                  if (typeof url === "string" && /^\/api\/bms\/reports\/download\/\d+$/.test(url)) {
+                    generatedReportUrls.add(url);
+                    latestVerifiedFallback = `สร้างไฟล์รายงานแล้ว ดาวน์โหลดได้ที่ ${url}`;
+                  }
+                }
                 if (FINANCIAL_READ_TOOLS.has(toolName)) collectReportNumbers(r.data, verifiedFinancialNumbers);
                 if (toolName === "get_sales_diagnostic" && traceInput.topic === "PROFIT") {
                   const grossProfit = (r.data as { profit?: { grossProfit?: unknown } } | undefined)?.profit?.grossProfit;

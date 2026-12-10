@@ -38,7 +38,7 @@ test("only a holder of pharmacy.assessment.read can run the Lab simulator", asyn
       runPharmacyTestHarness: async (tenantId: string) => { runs.push(tenantId); return { reply: "FAKE", session: null }; },
     },
     "@/lib/bms/audit": {}, "@/lib/bms/tools/runtime": {}, "@/lib/bms/tools/catalog": {},
-    "@/lib/bms/pharmacy/labCheckout": {}, "@/lib/bms/staffAssistantClarification": {},
+    "@/lib/bms/pharmacy/labCheckout": {}, "@/lib/bms/staffAssistantClarification": {}, "@/lib/bms/staffTaxReportRequest": {},
     "@/lib/bms/boardGameOwnerPolicy": {}, "@/lib/bms/platform": {}, "@/lib/bms/aiProvider": {},
     "@/lib/bms/workAssistantImage": {}, "@/lib/bms/assistantKnowledge": {}, "@/lib/bms/assistantLoyaltyReply": {},
   }).bmsAssistantResolvers;

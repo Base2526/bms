@@ -21,6 +21,7 @@ import {
 } from "@/lib/bms/pharmacy/testHarness";
 import { createPharmacyLabOrder } from "@/lib/bms/pharmacy/labCheckout";
 import { clarifyAmbiguousStaffRequest } from "@/lib/bms/staffAssistantClarification";
+import { parseStaffTaxReportRequest } from "@/lib/bms/staffTaxReportRequest";
 import { boardGameUnsupportedOwnerReply, BOARD_GAME_OWNER_LIMITS } from "@/lib/bms/boardGameOwnerPolicy";
 import {
   formatLoyaltyRedemptionReply,
@@ -302,6 +303,57 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
       proposals: [],
       trace: [{ tool: trace.tool, ok: trace.ok, summary: trace.summary }],
     };
+  }
+
+  // A statutory VAT file is one verified tax month. Resolve the explicit type, month and format
+  // before any model/tool round so an annual request cannot create the current month's file.
+  if (!image) {
+    const taxRequest = parseStaffTaxReportRequest(message, new Date(), locale);
+    if (taxRequest.kind !== "unrelated") {
+      const denied = locale === "en" ? "This account cannot access that report." : "บัญชีนี้ไม่มีสิทธิ์ดูรายงานนี้";
+      if (!perms.has("report.view")) return { reply: denied, answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [] };
+      if (taxRequest.kind === "clarify") return { reply: taxRequest.reply, answerType: "CLARIFICATION", citations: [], links: [], proposals: [], trace: [] };
+      const sourcePermission = taxRequest.reportType === "VAT_SALES" ? "tax.document.view" : "expense.view";
+      if (!perms.has(sourcePermission) || (taxRequest.to && !perms.has("report.email"))) {
+        return { reply: denied, answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [] };
+      }
+      const toolName = taxRequest.to ? "email_report" : "generate_report";
+      const tool = staffTools(perms).find((candidate) => candidate.name === toolName);
+      if (!tool) throw new Error(`approved ${toolName} tool is unavailable`);
+      const { result, trace } = await runApprovedTool({
+        tool,
+        input: { reportType: taxRequest.reportType, format: taxRequest.format,
+          dateFrom: taxRequest.dateFrom, dateTo: taxRequest.dateTo,
+          ...(taxRequest.to ? { to: taxRequest.to } : {}) },
+        execCtx: { tenantId, surface: "staff", actor: ctx?.admin?.email || String(ctx?.admin?.id ?? "admin"),
+          ctx, permissions: perms, role, isPlatformAdmin: platformAdmin, currentPath, pageId, locale },
+      });
+      const compactTrace = [{ tool: trace.tool, ok: trace.ok, summary: trace.summary }];
+      if (!result.ok) return {
+        reply: locale === "en" ? `The tax report could not be created: ${result.error}` : `สร้างรายงานภาษีไม่สำเร็จ: ${result.error}`,
+        answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace,
+      };
+      const generated = result.data as { fileId?: unknown; fileUrl?: unknown; reportType?: unknown; format?: unknown } | undefined;
+      if (generated?.reportType !== taxRequest.reportType || generated?.format !== taxRequest.format
+        || typeof generated.fileId !== "number" || !Number.isSafeInteger(generated.fileId) || generated.fileId < 1
+        || generated.fileUrl !== `/api/bms/reports/download/${generated.fileId}`) {
+        return { reply: locale === "en" ? "The report result could not be verified. Check Reports before downloading."
+          : "ตรวจผลการสร้างรายงานไม่ครบ กรุณาตรวจในหน้ารายงานก่อนดาวน์โหลด",
+          answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace };
+      }
+      if (taxRequest.to && (!result.proposal || result.proposal.tool !== "email_report"
+        || result.proposal.mutation !== "bmsEmailReport" || result.proposal.args.fileId !== generated.fileId
+        || result.proposal.args.to !== taxRequest.to)) {
+        return { reply: locale === "en" ? "The email review could not be verified. No email was sent."
+          : "ตรวจคำขอยืนยันส่งอีเมลไม่ครบ ยังไม่มีอีเมลถูกส่ง",
+          answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace };
+      }
+      const label = taxRequest.reportType === "VAT_SALES" ? "ภาษีขาย" : "ภาษีซื้อ";
+      const sendNote = taxRequest.to ? " การส่งอีเมลยังรอให้คุณตรวจผู้รับและกดยืนยันในหน้าจอ" : "";
+      const englishReply = `Created the ${taxRequest.reportType === "VAT_SALES" ? "sales" : "purchase"} VAT report for ${taxRequest.dateFrom.slice(0, 7)} (${taxRequest.format}) across your permitted branches. Download: ${generated.fileUrl}${taxRequest.to ? " Email delivery awaits your review and confirmation." : ""}`;
+      return { reply: locale === "en" ? englishReply : `สร้างรายงาน${label}งวด ${taxRequest.dateFrom.slice(0, 7)} (${taxRequest.format}) รวมสาขาที่คุณมีสิทธิ์แล้ว ดาวน์โหลดไฟล์: ${generated.fileUrl}${sendNote}`,
+        answerType: "BUSINESS", citations: [], links: [], proposals: result.proposal ? [result.proposal] : [], trace: compactTrace };
+    }
   }
 
   const clarification = clarifyAmbiguousStaffRequest(message);
