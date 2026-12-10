@@ -283,7 +283,7 @@ Show-SetupCompletion
         '-File', fixture, '-PackageType', packageType, ...(resume ? ['-ResumeConfig', resume] : [])]);
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.match(result.stdout, /http:\/\/127\.0\.0\.1:3100\/admin\/login/);
-      assert.match(result.stdout, /BMS Retail Local Admin/);
+      assert.match(result.stdout, /BMS POS\+ Retail Local Admin/);
       assert.match(result.stdout, /Configure Off-host Backup/);
       assert.equal(result.stdout.includes('POS Devices'), packageType === 'server');
       assert.equal(result.stdout.includes('ACKNOWLEDGED'), Boolean(resume));
