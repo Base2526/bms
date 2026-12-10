@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const { chromium } = require(process.env.BMS_PLAYWRIGHT_PACKAGE || "playwright");
@@ -66,7 +67,7 @@ try {
     assert.ok(dialogBounds.left >= -1 && dialogBounds.right <= dialogBounds.viewportWidth + 1 &&
       dialogBounds.top >= -1 && dialogBounds.bottom <= dialogBounds.viewportHeight + 1,
       `Confirmation dialog must fit the viewport: ${JSON.stringify(dialogBounds)}`);
-    await page.screenshot({ path: new URL(`suspend-${width}.png`, screenshotDir).pathname });
+    await page.screenshot({ path: fileURLToPath(new URL(`suspend-${width}.png`, screenshotDir)) });
     assert.equal(writes.length, 0, "Opening confirmation cannot write");
     await confirm.getByRole("button", { name: "Cancel" }).click();
     await confirm.waitFor({ state: "hidden" });

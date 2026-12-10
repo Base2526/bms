@@ -115,6 +115,7 @@ try {
     await transcript.locator("summary").click();
     await page.goto(`${base}/restaurant?shop=food_beverage#flow-3`);
     await guide.locator("#flow-3").waitFor();
+    await guide.locator('[data-primary-shops] [data-shop="food_beverage"][aria-pressed="true"]').waitFor();
     assert.match(await guide.locator("#flow-3 h3").innerText(), lang === "th" ? /คาเฟ่/ : /Cafe/);
     const player = guide.locator("[data-restaurant-player]");
     assert.ok(await player.locator("select").count() >= 1, "Playback exposes an exclusive case choice");
@@ -122,10 +123,11 @@ try {
     assert.match(await player.innerText(), lang === "th" ? /ขายไม่ได้/ : /unavailable/i);
     await page.goto(`${base}/restaurant?shop=board_game_cafe#flow-3`);
     await guide.locator("#flow-3").waitFor();
+    await guide.locator('[data-additional-shops] [data-shop="board_game_cafe"][aria-pressed="true"]').waitFor();
     assert.match(await guide.locator("#flow-3 h3").innerText(), lang === "th" ? /บอร์ดเกม/ : /Board game/);
     assert.equal(await guide.locator('[data-primary-shops] [data-shop]').count(), 3);
     assert.equal(await guide.locator('[data-additional-shops] [data-shop="board_game_cafe"]').count(), 1);
-    assert.match(await guide.locator('[data-additional-shops] legend').innerText(), lang === "th" ? /เพิ่มเติมที่ BMS รองรับ/ : /Additional shop formats supported by BMS/);
+    assert.match(await guide.locator('[data-additional-shops] legend').innerText(), lang === "th" ? /เพิ่มเติมที่ BMS POS\+ รองรับ/ : /Additional shop formats supported by BMS POS\+/);
     assert.match(await guide.locator('[data-profile-scope]').innerText(), lang === "th" ? /เกมให้ยืมเล่นแยกจากสินค้าขาย/ : /Play-library games are separate/);
     const listedFlows = () => guide.locator('[data-flow-id]').evaluateAll(elements => elements.map(el => Number(el.dataset.flowId)));
     for (const [group, ids] of [[0, [8]], [1, [3]], [2, [10]], [3, [11]]]) {
@@ -138,7 +140,7 @@ try {
     await guide.locator('[data-flow-id="1"]').click();
     await guide.locator('[data-flow-reference]').waitFor();
     await page.emulateMedia({ media: "print" });
-    assert.match(await page.locator('[data-restaurant-print] footer').first().innerText(), lang === "th" ? /รูปแบบร้านเพิ่มเติมที่ BMS รองรับ.*ตัวอย่างบริการรูปแบบอื่น/s : /Additional shop formats.*Other service example/s);
+    assert.match(await page.locator('[data-restaurant-print] footer').first().innerText(), lang === "th" ? /รูปแบบร้านเพิ่มเติมที่ BMS POS\+ รองรับ.*ตัวอย่างบริการรูปแบบอื่น/s : /Additional shop formats.*Other service example/s);
     assert.ok(await page.locator('[data-restaurant-print] > section').evaluateAll(pages => pages.every(section =>
       [...section.children].every(el => el.scrollHeight <= el.clientHeight + 2) && section.scrollHeight <= section.clientHeight + 2)), "Profile/reference scope fits print pages");
     await page.emulateMedia({ media: "screen" });

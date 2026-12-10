@@ -155,7 +155,7 @@ try {
       // Admin posts require a DB-verified platform admin, outside this synthetic smoke.
       await page.goto(`${origin}/${route.startsWith("post/") ? route : `admin/${route}`}`);
       if (route === "pharmacy-queue") await page.getByText(language === "en" ? "Awaiting pharmacist" : "รอเภสัชกร", { exact: true }).first().waitFor();
-      if (route === "orders") await page.getByRole("heading", { name: language === "en" ? "BMS Orders (OMS)" : "จัดการออเดอร์ BMS (OMS)", exact: true }).waitFor();
+      if (route === "orders") await page.getByRole("heading", { name: language === "en" ? "BMS POS+ Orders (OMS)" : "จัดการออเดอร์ BMS POS+ (OMS)", exact: true }).waitFor();
       if (route === "restock-subscriptions") await page.locator("h3").first().waitFor();
       if (route === "post/FAKE-post") await page.getByText(language === "en" ? "2 minutes ago" : "2 นาทีที่ผ่านมา", { exact: true }).waitFor();
       if (route === "loyalty") await page.getByText(language === "en" ? "Nov 2026" : "พ.ย. 2569", { exact: true }).waitFor();

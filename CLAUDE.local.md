@@ -18,7 +18,9 @@
   `10.141`–`10.143` (flag ปิด) · Kiosk ร้านอาหาร/เครื่องดื่ม + Desktop/Android shell `10.144`–`10.156` (No-Go ลูกค้าจริง) ·
   จอคิวเสียง/fullscreen · recheck Kiosk และ POS+backend 2026-12-07 · POS+ retries/Click & Collect `10.157`–`10.161` ·
   สรุปทั้งหมดอยู่ท้าย [docs/status-log.md](docs/status-log.md) · #444 เปลี่ยนชื่อเป็น **BMS POS+** (appId/bundle ID เดิม) ·
-  branch `codex/retail-local-pilot-15-build` = `develop` + Retail Local `0.2.14-pilot.15` + อัปเดตเอกสาร · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
+  branch `codex/retail-local-pilot-15-build` = `develop` + Retail Local `0.2.14-pilot.15` + อัปเดตเอกสาร (push แล้ว ยังไม่ merge) ·
+  branch `codex/full-system-flow-recheck-20261210` = pilot-15 + recheck ทุก flow (แก้ redirect วน `/th/...`, overflow ร้านอาหาร,
+  lint mobile, fixture smoke) — ไม่มี DB ในเครื่องจึงไม่ได้รัน DB contract · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
   `develop` — push ด้วย `git push -u origin <ชื่อ branch>` เสมอ ห้าม `git push` เปล่า ๆ ครั้งแรก
 - **recheck 2026-11-24** = #451 (merge แล้ว, ไม่มี migration) — รายการแก้/ค้างใน
   [system-recheck-2026-11-24.md](docs/architecture/system-recheck-2026-11-24.md) · หลัง `git pull` ต้อง `npm ci` ทุกแพ็กเกจ (host
