@@ -122,6 +122,8 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
   const deliveryScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const journalScope = target && session
     ? pendingSaleActionScope(target.serverUrl, session.deviceId) : null;
+  const cashierId = session?.cashier.id;
+  const branchId = session?.branch.id;
   const pendingJournal = useRef<PendingSaleAction | null>(null);
   const [journalReady, setJournalReady] = useState(false);
   const [journalError, setJournalError] = useState<string | null>(null);
@@ -136,8 +138,8 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
       if (!active) return;
       pendingJournal.current = saved;
       setJournalReady(true);
-      if (!saved || saved.orderId !== route.params.saleId || !session
-        || saved.cashierUserId !== session.cashier.id || saved.branchId !== session.branch.id) return;
+      if (!saved || saved.orderId !== route.params.saleId || !cashierId || !branchId
+        || saved.cashierUserId !== cashierId || saved.branchId !== branchId) return;
       setAction(saved.action);
       setReason(saved.action === 'VOID' ? saved.request.reason ?? ''
         : (saved.request.note ?? '').replace(/^\[[^\]]+\]\s*/, ''));
@@ -147,7 +149,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
         [line.orderItemId, line.packQty])));
       if (saved.action !== 'VOID') {
         const code = /^\[([^\]]+)\]/.exec(saved.request.note ?? '')?.[1];
-        if (RETURN_REASONS.some(reason => reason.code === code)) setReturnReason(code as ReturnReason);
+        if (RETURN_REASONS.some(item => item.code === code)) setReturnReason(code as ReturnReason);
       }
       Alert.alert(posText('ผลรายการเดิมยังไม่ชัดเจน'),
         posText('รายการคืนหรือ Void เดิมถูกเก็บไว้ กรุณาใส่ PIN ผู้อนุมัติใหม่แล้วตรวจผลด้วยคำขอเดิม'));
@@ -155,7 +157,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
       if (active) setJournalError(error instanceof Error ? error.message : posText('อ่านรายการที่ค้างไว้ไม่ได้'));
     });
     return () => { active = false; };
-  }, [journalScope, route.params.saleId, session?.cashier.id, session?.branch.id]);
+  }, [journalScope, route.params.saleId, cashierId, branchId]);
 
   const selectedLines = useMemo(
     () =>
@@ -451,7 +453,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                 variables: { q: sale.member.memberNo, amount: 0 },
               });
               const hit = memberResult.data?.bmsPosMemberSearch.members.find(
-                candidate => candidate.memberNo === sale.member?.memberNo,
+                member => member.memberNo === sale.member?.memberNo,
               );
               if (hit) {
                 replacementMember = {

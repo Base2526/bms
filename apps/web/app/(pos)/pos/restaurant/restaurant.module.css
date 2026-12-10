@@ -1369,7 +1369,7 @@
   .topbar { padding: 6px 8px; }
   .subtitle { display: none; }
   .brand { margin-inline-end: 0; }
-  .topStatusGroup { flex: 1 1 100%; }
+  .topStatusGroup { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; white-space: normal; }
   .topbar .btn { flex: 0 0 auto; }
   .topbar .btnIcon { flex: 0 0 40px; }
   .topbar .incomingBell { flex: 1 1 auto; justify-content: center; }

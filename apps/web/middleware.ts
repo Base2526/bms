@@ -105,7 +105,9 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  if (isLocalizedPublicPath(pathname)) {
+  // A localized URL is internally rewritten to this path. The marker carried
+  // with that rewrite must not trigger another redirect to the same URL.
+  if (isLocalizedPublicPath(pathname) && !requestHeaders.get("x-bms-public-locale")) {
     const cookieLocale: PublicSeoLocale = req.cookies.get("lang")?.value === "en" ? "en" : "th";
     const localizedUrl = req.nextUrl.clone();
     localizedUrl.pathname = localizedPublicPath(pathname, cookieLocale);

@@ -107,7 +107,7 @@ try {
       assert.equal(savedInput.tenantId, undefined); assert.equal(savedInput.amount, undefined);
       await page.screenshot({ path: `${output}/${lang}-${width}-saved.png`, animations: "disabled" });
       readFailure = true;
-      await worksheet.getByRole("button", { name: label("รีเฟรช", "Refresh"), exact: true }).click();
+      await worksheet.getByRole("button", { name: new RegExp(`${label("รีเฟรช", "Refresh")}$`) }).click();
       await worksheet.getByText(label("ร้านยังไม่ได้ตั้งสกุลเงินเป็นบาท (THB) ให้ Administrator ไปที่ตั้งค่า → ข้อมูลร้าน บันทึก THB แล้วโหลดหน้านี้ใหม่", "Set the store currency to Thai baht (THB) in Settings → Store profile, save, then reload this page."), { exact: true }).waitFor();
       assert.equal(await worksheet.getByText(/฿100\.00/).count(), 0);
       readFailure = false; permissions = permissions.filter(p => p !== "expense.manage");

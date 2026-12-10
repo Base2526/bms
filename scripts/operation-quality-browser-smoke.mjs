@@ -39,7 +39,7 @@ try {
       const dict = readFileSync(
         new URL(`../apps/web/i18n/${lang}.ts`, import.meta.url),
         "utf8",
-      );
+      ).replace(/\r\n/g, "\n");
       const start =
         dict.indexOf("operation_quality:") + "operation_quality:".length;
       const tr = JSON.parse(
