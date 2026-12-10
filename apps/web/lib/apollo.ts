@@ -68,11 +68,14 @@ const httpLink = createUploadLink({
 const authLink = setContext((_, { headers }) => {
   if (typeof window === "undefined") return { headers }; // SSR ไม่มี localStorage
 
-  // const token = localStorage.getItem("token");
+  // Admin documents deliberately send no Referer. Tell the GraphQL route which
+  // session to verify instead of relying on its Referer fallback (which becomes web).
+  const pathname = window.location.pathname;
+  const adminScope = pathname === "/admin" || pathname.startsWith("/admin/");
   return {
     headers: {
       ...headers,
-      // Authorization: token ? `Bearer ${token}` : "",
+      ...(adminScope ? { "x-scope": "admin" } : {}),
     },
   };
 });
