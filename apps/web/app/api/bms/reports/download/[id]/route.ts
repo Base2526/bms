@@ -36,8 +36,8 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
   if (!owned) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   const { rows } = await query<{ filename: string; original_name: string | null; mimetype: string | null; relpath: string; deleted_at: string | null }>(
-    `SELECT filename, original_name, mimetype, relpath, deleted_at FROM files WHERE id = $1 LIMIT 1`,
-    [fileId]
+    `SELECT filename, original_name, mimetype, relpath, deleted_at FROM files WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    [fileId, auth.tenantId]
   );
   const row = rows[0];
   if (!row || row.deleted_at) return NextResponse.json({ error: "not found" }, { status: 404 });

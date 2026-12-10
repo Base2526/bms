@@ -179,6 +179,15 @@ still supply English labels and have no viewer-language parameter. Statutory VAT
 reports remain XLSX/CSV-only until their preamble, grouped headings and totals have a complete
 PDF layout. PDF rejects more than 10,000
 rows instead of silently dropping rows.
+Staff VAT export requests are resolved before the model loop: an explicit sales/purchase type,
+one month and XLSX/CSV format select the existing approved report tool with Gregorian dates derived
+from the requested Buddhist year. Annual, ambiguous and PDF requests ask for clarification before
+any file is created; the assistant never substitutes the current month. A verified tool result
+supplies the download URL, while email still produces a proposal that requires human confirmation.
+An unverified branch name in the chat asks for branch selection on the report page; it never widens
+to all permitted branches. Generated VAT metadata stores the full tax month actually rendered.
+Generating and emailing require `report.view` as well as the source permission; emailing additionally
+requires `report.email`. The dedicated download route also checks the file row's tenant.
 Report field completeness is a two-step contract, not one: a summary query (e.g. `getSalesSummary()`,
 `listLowStock()` in `lib/bms/reports.ts`/`products.ts`) can return a field that never reaches any
 output, because each `build*ReportDoc()` function in `documentGenerator.ts` explicitly lists which
@@ -519,6 +528,9 @@ as exports; each establishment paginates separately with page totals and a final
 
 The generated `VAT_PURCHASE` workbook is one tax month at a time, follows `vat_claim_month` rather
 than document or payment date, and contains active tax invoices plus supplier credit/debit notes. The
+expense page's base and document count follow document date, while its VAT card follows claim month;
+those card labels must state the different periods. Compare a tax workbook to the tax-print view for
+the same claim month and branch scope, not to the expense-base card for that month.
 goods/materials workbook contains the actual voucher-by-voucher movement ledger (opening, receipt,
 issue and running balance) as well as the reconciliation summary; reservations, quarantine and lost
 transfers are not legal stock movements and never enter those columns. Both workbooks identify the

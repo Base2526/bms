@@ -16,7 +16,7 @@ class FakeResponse {
 }
 
 function routeHarness(options: { auth?: 401 | 403; owned?: boolean; deleted?: boolean; stored?: boolean } = {}) {
-  const calls = { ownership: 0, metadata: 0, storage: 0, stream: 0, security: 0 };
+  const calls = { ownership: 0, metadata: 0, storage: 0, stream: 0, security: 0, fileTenant: "" };
   const route = loadWithStubs("apps/web/app/api/bms/reports/download/[id]/route.ts", {
     "next/server": { NextResponse: FakeResponse },
     stream: { Readable },
@@ -24,8 +24,10 @@ function routeHarness(options: { auth?: 401 | 403; owned?: boolean; deleted?: bo
       calls.ownership += 1;
       return options.owned === false ? null : { id: "fake-generated-report" };
     } },
-    "@/lib/db": { query: async () => {
+    "@/lib/db": { query: async (sql: string, args: unknown[]) => {
       calls.metadata += 1;
+      assert.match(sql, /tenant_id = \$2/);
+      calls.fileTenant = String(args[1]);
       return { rows: [{ filename: "fake.csv", original_name: "FAKE tax.csv", mimetype: "text/csv",
         relpath: "fake/report.csv", deleted_at: options.deleted ? new Date() : null }] };
     } },
@@ -75,5 +77,5 @@ test("repeat download reauthorizes each time and streams the private file withou
     assert.match(response.headers.get("content-disposition") ?? "", /FAKE tax\.csv/);
     assert.equal(response.headers.get("content-type"), "text/csv");
   }
-  assert.deepEqual(h.calls, { ownership: 2, metadata: 2, storage: 2, stream: 2, security: 2 });
+  assert.deepEqual(h.calls, { ownership: 2, metadata: 2, storage: 2, stream: 2, security: 2, fileTenant: "fake-tenant" });
 });
