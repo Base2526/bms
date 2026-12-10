@@ -1466,3 +1466,22 @@ See [architecture/web-security-headers.md](architecture/web-security-headers.md)
 package version and updates the bootstrap test for the BMS POS+ admin title. Retail Local remains a
 technical pilot, not GA. `node --test scripts/retail-local-bootstrap-behavior.test.mjs` passed
 21/21 with 21 platform skips on 2026-12-10.
+
+**Full system flow recheck 2026-12-10 (no migration; branch `codex/full-system-flow-recheck-20261210`,
+on top of the pilot.15 commit).** The ledger
+[architecture/full-system-flow-recheck-2026-12-10.md](architecture/full-system-flow-recheck-2026-12-10.md)
+walks every end-to-end flow and separates source, test and browser-fixture evidence from DB, device
+and live evidence.
+- **Fixed:** the public middleware redirected an internally rewritten localized path (for example
+  `/th/how-it-works`) to itself in a 307 loop. It now skips that redirect when the rewrite's locale
+  marker is present, while a direct unlocalized URL still redirects once
+  (`web-document-security-contract` 7/7).
+- **Also fixed:** Restaurant register top-status overflow at 390/320 px; a Mobile `SaleDetailScreen`
+  effect-dependency lint error; Mobile control-character lint in open-item labels; and a dozen
+  browser-smoke fixtures realigned with current UI copy and `BMS POS+` text.
+- **Recorded results:** Web `npm run gate` exit 0 (4,196 pass, 6 skip), Desktop 189/189, Kiosk
+  Desktop 14/14 and six native smokes, Mobile 68 suites / 535 tests plus typecheck and lint,
+  Android Kiosk 38/38 JVM tests plus lint, and many TH/EN desktop/mobile browser fixtures.
+- **Not verified:** no PostgreSQL was available, so no DB contract, tenant RLS, money/stock rollback
+  or migration apply ran. There was no Android device or emulator, and no live provider or hardware.
+  Every flow stays `IN PROGRESS` except the release gate and native suites.

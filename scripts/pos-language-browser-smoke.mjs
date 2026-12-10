@@ -416,18 +416,25 @@ const currentPosLanguage = async (page) =>
     session.businessArchetype = "restaurant";
     await page.goto(origin + "/pos/restaurant");
     await page
-      .getByRole("heading", { name: "BMS Restaurant", exact: true })
+      .getByRole("heading", { name: "BMS POS+ Restaurant", exact: true })
       .waitFor();
     await page.getByRole("button", { name: "ตั้งค่าเครื่องขาย", exact: true }).click();
     await choosePosLanguage(page, "en");
     assert.equal(await currentPosLanguage(page), "en");
-    await page.screenshot({ path: out + "/restaurant-en-mobile.png" });
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth
-      ),
-      true
-    );
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.screenshot({ path: out + `/restaurant-en-${width}.png` });
+      const mobileOverflow = await page.evaluate(() => ({
+        width: innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        beyond: [...document.querySelectorAll("body *")]
+          .filter((element) => element.getBoundingClientRect().right > innerWidth + 1)
+          .slice(0, 8)
+          .map((element) => ({ tag: element.tagName, className: String(element.className).slice(0, 100),
+            right: Math.round(element.getBoundingClientRect().right) })),
+      }));
+      assert.ok(mobileOverflow.scrollWidth <= mobileOverflow.width, JSON.stringify(mobileOverflow));
+    }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.screenshot({ path: out + "/restaurant-en-desktop.png" });
     assert.equal(

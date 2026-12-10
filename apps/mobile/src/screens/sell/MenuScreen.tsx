@@ -215,6 +215,7 @@ export default function MenuScreen({ navigation }: Props) {
     const label = openLabel.trim();
     const qty = Number(openQty);
     const unitAmount = Number(openPrice);
+    // eslint-disable-next-line no-control-regex -- Open-item labels must reject control characters.
     if (!label || label.length > 120 || /[\u0000-\u001f\u007f]/u.test(label) ||
       !Number.isInteger(qty) || qty < 1 || qty > 9999 ||
       !Number.isFinite(unitAmount) || unitAmount <= 0 || unitAmount > 9999999.99 ||

@@ -59,6 +59,7 @@ try {
           data = { bmsTransitionAction: { id: a.id, status: a.status } };
         } else if (q.includes("bmsDashboard")) data = { bmsDashboard: {
           revenueTotal: 3500, revenueToday: 500, orderCount: 5, lowStockCount: 4, customerCount: 3,
+          restrictedToBranches: false,
           ordersByStatus: [], topProducts: [], topCustomers: [], salesDaily: [{ day:"2026-11-14", revenue:500, orders:1 }], couponSummary: null,
         } };
         else if (q.includes("bmsLowStock")) data = { bmsLowStock: [{
@@ -190,10 +191,15 @@ try {
       assert.deepEqual(errors, []);
       if (!manage) assert.equal(mutations.length, 0);
       assert.ok(mutations.every(({ q }) => /bmsRefreshActions|bmsTransitionAction/.test(q)));
-      const reportRead = page.waitForRequest((request) => request.url().includes("/api/graphql") && (request.postData() || "").includes("bmsSalesSummary"));
-      await salesLink.press("Enter");
+      if (!manage) {
+        await drawer.locator(".ant-drawer-close").click();
+        await drawer.waitFor({ state: "hidden" });
+      }
+      const reportRead = page.waitForRequest((request) => request.url().includes("/api/graphql") && (request.postData() || "").includes("bmsSalesSummary")).catch(error => error);
+      await salesLink.click();
       await page.waitForURL("**/admin/reports?from=2026-11-14&to=2026-11-14&source=dashboard-kpi#sales-summary");
-      await reportRead;
+      const reportRequest = await reportRead;
+      if (reportRequest instanceof Error) throw reportRequest;
       await page.locator(".ant-picker-range .ant-picker-input input").first().waitFor();
       assert.deepEqual(reportRanges[0], { from:"2026-11-14", to:"2026-11-14" }, "the first report read uses the dashboard day");
       await page.getByText(/รายงานนี้แสดงยอดสุทธิหลังหักเงินคืน/).waitFor();
