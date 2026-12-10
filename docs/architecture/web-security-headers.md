@@ -29,6 +29,10 @@ and tax-invoice documents. Public marketing pages use
 `strict-origin-when-cross-origin`. `Permissions-Policy` allows camera,
 microphone, geolocation, USB, fullscreen, and screen wake lock for the same
 origin because POS scanning, nearby search, printing, and displays use them.
+The Web Apollo client sends `x-scope: admin` from `/admin` pages because those
+documents omit `Referer`; the GraphQL route verifies the admin cookie for that
+scope. It must not rely on the document middleware's `x-scope` request header,
+which is not forwarded to later browser API requests.
 The `lang` and `theme` cookies are client-readable preferences; making them
 `HttpOnly` would break the frontend. Client writes add `Secure` on HTTPS and
 keep `SameSite=Lax`. Authentication cookies remain separate and `HttpOnly`.
