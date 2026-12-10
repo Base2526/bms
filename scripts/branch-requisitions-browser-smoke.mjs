@@ -466,7 +466,7 @@ try {
             exact: true,
           })
           .click();
-        let modal = page.locator(".ant-modal-content").last();
+        let modal = page.locator(".ant-modal-content:visible").last();
         await select(modal.locator(".ant-select").first(), "FAKE Central");
         await modal
           .getByRole("button", {
@@ -495,7 +495,7 @@ try {
             exact: true,
           })
           .click();
-        modal = page.locator(".ant-modal-content").last();
+        modal = page.locator(".ant-modal-content:visible").last();
         await select(modal.locator(".ant-select").first(), "FAKE Supplier");
         await modal
           .getByRole("spinbutton", {
@@ -517,7 +517,7 @@ try {
             exact: true,
           })
           .click();
-        modal = page.locator(".ant-modal-content").last();
+        modal = page.locator(".ant-modal-content:visible").last();
         await select(modal.locator(".ant-select").first(), "FAKE Branch B");
         await select(modal.locator(".ant-select").last(), "FAKE Packaging");
         const faultScenario = lang === "th" && width === 1280;
@@ -575,15 +575,15 @@ try {
         await page.reload({waitUntil:"domcontentloaded"});
         await page.getByRole("button",{name:request.requestNo,exact:true}).click();
         await page.getByRole("button",{name:label("ส่งคำขอ","Submit request"),exact:true}).click();
-        await page.locator('.ant-modal-content').last().getByRole("button",{name:label("ตรวจสอบและยืนยัน","Review and confirm"),exact:true}).click();
+        await page.locator('.ant-modal-content:visible').last().getByRole("button",{name:label("ตรวจสอบและยืนยัน","Review and confirm"),exact:true}).click();
         await page.locator('.ant-modal-confirm').last().getByText(/FAKE-BOX\/BASE: 20/).waitFor();
         await page.locator('.ant-modal-confirm').last().getByRole("button",{name:label("กลับ","Back"),exact:true}).click();
-        await page.locator('.ant-modal-content').last().getByRole("button",{name:label("กลับ","Back"),exact:true}).click();
+        await page.locator('.ant-modal-content:visible').last().getByRole("button",{name:label("กลับ","Back"),exact:true}).click();
         request={...request,status:"SUBMITTED",version:2};
         await page.reload({waitUntil:"domcontentloaded"});
         await page.getByRole("button",{name:request.requestNo,exact:true}).click();
         await page.getByRole("button",{name:label("ตรวจอนุมัติจำนวน","Review quantities"),exact:true}).click();
-        const reviewModal=page.locator('.ant-modal-content').last();
+        const reviewModal=page.locator('.ant-modal-content:visible').last();
         await reviewModal.getByRole("spinbutton").fill("15");
         await reviewModal.getByLabel(`${label("เหตุผลสำหรับรายการนี้","Reason for this line")} FAKE-BOX`,{exact:true}).fill("FAKE line reason");
         await reviewModal.getByRole("button",{name:label("ตรวจสอบและยืนยัน","Review and confirm"),exact:true}).click();

@@ -12,6 +12,22 @@ function request(pathname: string) {
   return middleware(new NextRequest(`https://bms.jachoei.com${pathname}`));
 }
 
+test("localized public rewrite does not redirect its internal target", () => {
+  const localized = request("/th/how-it-works");
+  assert.equal(new URL(localized.headers.get("x-middleware-rewrite")!).pathname, "/how-it-works");
+  assert.equal(localized.headers.get("x-middleware-request-x-bms-public-locale"), "th");
+
+  const rewritten = middleware(new NextRequest("https://bms.jachoei.com/how-it-works", {
+    headers: { cookie: "lang=th", "x-bms-public-locale": "th", "x-bms-public-path": "/how-it-works" },
+  }));
+  assert.equal(rewritten.status, 200);
+  assert.equal(rewritten.headers.get("location"), null);
+
+  const direct = request("/how-it-works");
+  assert.equal(direct.status, 307);
+  assert.equal(new URL(direct.headers.get("location")!).pathname, "/th/how-it-works");
+});
+
 test("document responses carry a fresh nonce CSP and deny framing", () => {
   const first = request("/th");
   const second = request("/th");

@@ -11,7 +11,11 @@ const baseUrl = process.env.BMS_SMOKE_URL || "http://127.0.0.1:3000";
 const output = "apps/desktop/dist-smoke/desktop-update";
 await mkdir(output, { recursive: true });
 const cashier = { id: "FAKE-cashier", name: "kid", email: "fake@example.invalid", hasPin: true, role: "Cashier", isPharmacist: false, posOnly: true };
-const release = { id: "FAKE-release", platform: "macos-arm64", version: "0.2.15", downloadUrl: "/api/retail-local/download/FAKE-release", minOs: "macOS 13+", releaseNotes: "ปรับปรุงการพิมพ์ใบเสร็จ\nเพิ่มความเสถียรของจอลูกค้า" };
+const releaseId = "11111111-1111-4111-8111-111111111111";
+const release = { id: releaseId, platform: "macos-arm64", version: "0.2.15",
+  packageType: "pos", originalFilename: "BMS-POS-Plus-Retail-Local-POS-0.2.15-macos-arm64.dmg",
+  sha256: "a".repeat(64), downloadUrl: `/api/retail-local/download/${releaseId}`,
+  minOs: "macOS 13+", releaseNotes: "ปรับปรุงการพิมพ์ใบเสร็จ\nเพิ่มความเสถียรของจอลูกค้า" };
 const bootstrap = {
   device: { id: "FAKE-device", code: "POS-01", name: "FAKE register", registeredPosNo: "002", scanner: { mode: "OFF", prefixKey: "", suffixKey: "Enter", maxGapMs: 50 } },
   location: { id: "FAKE-location", name: "Rainny Perfume 2 บางขุนเทียน", branchCode: "MAIN" },
@@ -107,7 +111,7 @@ async function openRegister({ arch = "arm64", desktop = true, missingInfo = fals
     await page.getByRole("button", { name: lang === "th" ? "เข้าสู่ระบบ" : "Sign in", exact: true }).click();
   }
   if (businessArchetype === "restaurant") {
-    await page.getByRole("heading", { name: "BMS Restaurant", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "BMS POS+ Restaurant", exact: true }).waitFor();
   } else if (entry === "/pos/app") {
     await page.getByRole("button", { name: "รีเฟรชข้อมูล", exact: true }).waitFor();
     if (businessArchetype === "pharmacy") await page.locator(".pos-page--embedded .pos-topbar").waitFor({ state: "attached" });
@@ -156,7 +160,10 @@ try {
   await page.screenshot({ path: `${output}/header-desktop.png` });
   await trigger.click();
   const panel = page.getByRole("region", { name: "อัปเดต BMS POS+", exact: true });
-  await panel.getByText("v0.2.15", { exact: true }).waitFor();
+  await panel.getByText("v0.2.15", { exact: true }).waitFor().catch(async error => {
+    console.error("Desktop update panel:", await panel.innerText());
+    throw error;
+  });
   await page.screenshot({ path: `${output}/popover-desktop.png` });
   await page.screenshot({ path: `${output}/update-detail.png`, clip: { x: 800, y: 12, width: 632, height: 430 } });
   const checkBounds = async () => {
@@ -201,7 +208,7 @@ try {
   await legacy.page.locator('summary[aria-label="มีอัปเดตใหม่"]').click();
   const legacyPanel = legacy.page.getByRole("region", { name: "อัปเดต BMS POS+", exact: true });
   assert.equal(await legacyPanel.getByRole("button", { name: "ดาวน์โหลดอัปเดต" }).isDisabled(), true);
-  await legacyPanel.getByLabel("รุ่นเครื่อง").selectOption("FAKE-release");
+  await legacyPanel.getByLabel("รุ่นเครื่อง").selectOption(releaseId);
   assert.equal(await legacyPanel.getByRole("link", { name: "ดาวน์โหลดอัปเดต" }).getAttribute("href"), release.downloadUrl);
   assert.deepEqual(legacy.errors, []);
   await legacy.context.close();
