@@ -536,8 +536,11 @@ try {
           await unknownOutcome.waitFor();
           await unknownOutcome.waitFor({ state: "hidden" });
           failReadsAfterWrite = true;
+          // After the aborted response, Ant keeps the visible modal button while
+          // its transient accessibility tree can omit the role lookup.
           await modal
-            .getByRole("button", { name: "บันทึกร่าง", exact: true })
+            .locator("button")
+            .filter({ hasText: "บันทึกร่าง" })
             .click();
           await page
             .getByText("โหลดข้อมูลไม่ได้ โปรดลองรีเฟรชหรือติดต่อผู้ดูแลระบบ", {
