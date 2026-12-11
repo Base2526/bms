@@ -31,8 +31,9 @@ commit, and DB/provider/hardware results must be recorded separately.
 ## Before release
 
 1. Merge changes, then select the **exact clean commit** to release. `npm run gate` checks the
-   registry, regression-file inventory, Web types, all database-free contracts, and the Web production build. Mobile,
-   desktop, DB, browser, and real-provider/hardware checks remain separate. Run the suites for
+   registry, regression-file inventory, Web types, all database-free contracts, the Web production
+   build, and the fixture-only browser catalog. Mobile, desktop, real-DB browser, DB contract,
+   provider and hardware checks remain separate. Run the suites for
    the changed domains on isolated test infrastructure. DB suites write data and must never run
    on production.
 2. From the repo root, run:

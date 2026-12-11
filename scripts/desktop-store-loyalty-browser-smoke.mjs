@@ -88,7 +88,9 @@ try {
         block = "BELOW_MIN_SPEND"; quoteDelay = 700;
         await page.getByLabel("รหัสคูปอง", { exact: true }).fill("FAKE");
         assert.equal(await page.getByText("บิลนี้จะได้ 100 แต้ม", { exact: true }).count(), 0, "old quote hidden while repricing");
-        assert.equal(await page.getByRole("button", { name: "ยืนยันรับเงิน", exact: true }).isDisabled(), true, "pending quote cannot enable settlement");
+        // The restaurant modal adds payment detail to the button's accessible name.
+        assert.equal(await page.locator("button").filter({ hasText: "ยืนยันรับเงิน" }).isDisabled(), true,
+          "pending quote cannot enable settlement");
         await page.getByText("ยอดบิลยังไม่ถึงขั้นต่ำที่ร้านตั้งไว้ · บิลนี้จะไม่ได้แต้ม", { exact: true }).waitFor();
         await page.getByLabel("แต้มที่จะแลก", { exact: true }).fill("100");
         await page.getByRole("button", { name: "ลบ", exact: true }).click();

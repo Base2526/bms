@@ -1,0 +1,1391 @@
+{
+  "schemaVersion": 1,
+  "notes": "A file is cataloged, not proven passing. PR entries use loopback Web or local renderer files, with synthetic browser fixtures where needed; isolated entries require dedicated disposable services. realBackendWrites describes the browser program's real server/DB/session effects, not mocked requests or fixture provisioning.",
+  "smokes": [
+    {
+      "file": "scripts/admin-knowledge-search-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/admin-language-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/admin-login-message-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/ai-usage-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3007",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/android-kiosk-manual-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "raw-chrome",
+      "defaultOrigin": "http://localhost:3217",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_CHROME_PATH"
+      ],
+      "fixture": "CDP synthetic HTTP fixture"
+    },
+    {
+      "file": "scripts/answer-evidence-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3007",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/audit-actor-flow-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/bms-flow-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/board-game-library-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3002",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/board-game-offer-checkout-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/branch-requisitions-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/checkout-invalid-link-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3217",
+      "services": [
+        "built Web on loopback; no database read on missing-token branch"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "public missing-token branch; no API interception"
+    },
+    {
+      "file": "scripts/checkout-signed-link-browser-smoke.mjs",
+      "group": "isolated-checkout",
+      "server": "checkout-synthetic-db",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3218",
+      "services": [
+        "ephemeral labelled PostgreSQL on loopback :55443",
+        "built Web on loopback :3218"
+      ],
+      "realBackendWrites": false,
+      "fixtureSetupWrites": true,
+      "otherEnv": ["BMS_BROWSER_DISPOSABLE=1"],
+      "fixture": "fresh synthetic tenant, order and item; no receiving account or payment provider"
+    },
+    {
+      "file": "scripts/cost-allocation-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/cost-pricing-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3112",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/cross-sku-promotion-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3002",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "local rendered page; inspect script for request interception"
+    },
+    {
+      "file": "scripts/customer-master-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3199",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/customer-merge-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/customer-purchase-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/dashboard-actions-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-checkout-summary-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-costing-prices-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-pickup-queue-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-pos-theme-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-refresh-status-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-scan-selection-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-store-loyalty-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-unpair-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/desktop-update-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/fish-dock-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "firefox",
+      "defaultOrigin": "http://127.0.0.1:3018",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_BROWSER",
+        "BMS_FIREFOX_EXECUTABLE"
+      ],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/followup-queue-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/freemium-feature-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3007",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/getting-started-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "local rendered page; inspect script for request interception"
+    },
+    {
+      "file": "scripts/inbox-detail-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/inbox-partial-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/inbox-real-db-browser-smoke.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3011",
+      "services": [
+        "PostgreSQL",
+        "Redis",
+        "Web :3011"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [],
+      "fixture": "disposable real server fixture"
+    },
+    {
+      "file": "scripts/installer-reports-browser-smoke.mjs",
+      "group": "isolated-installer",
+      "server": "installer-test-server",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3107",
+      "services": [
+        "PostgreSQL",
+        "Web :3107",
+        "test JWT secret"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [],
+      "fixture": "disposable real server fixture"
+    },
+    {
+      "file": "scripts/inventory-intelligence-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3018",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/kiosk-learning-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3217",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/learning-center-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture",
+      "timeoutMs": 900000
+    },
+    {
+      "file": "scripts/monthly-package-browser-smoke.mjs",
+      "group": "isolated-monthly",
+      "server": "monthly-package-test-server",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3007",
+      "services": [
+        "disposable PostgreSQL",
+        "Web :3007",
+        "test JWT secret",
+        "platform and shop admins"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_SMOKE_DEBUG",
+        "BMS_SMOKE_JWT_SECRET",
+        "BMS_SMOKE_PLATFORM_ADMIN_ID",
+        "BMS_SMOKE_SHOP_ADMIN_ID"
+      ],
+      "fixture": "disposable real server fixture"
+    },
+    {
+      "file": "scripts/net-profit-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/operating-cost-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/operation-checklists-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3018",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/operation-improvement-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3018",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_SMOKE_LANG",
+        "BMS_SMOKE_WIDTH"
+      ],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/operation-material-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3018",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/operation-production-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3018",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_SMOKE_ONLY"
+      ],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/operation-quality-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3018",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/order-payment-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/pet-supply-learning-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/platform-tenant-confirmation-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/playground-denial-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/pos-connection-errors-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3194",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_SMOKE_PATH",
+        "BMS_SMOKE_SCENARIO"
+      ],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/pos-language-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "local rendered page; inspect script for request interception"
+    },
+    {
+      "file": "scripts/pos-pairing-qr-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/pos-purchase-status-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3112",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/pos-stock-rejection-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/presales-callback-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3007",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/public-learning-header-search-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/public-package-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3007",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/public-seo-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3114",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_SEO_VISUAL_ONLY"
+      ],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/purchase-landed-cost-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3112",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/recipe-versioning-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-actual-costs-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-completion-live-browser-smoke.mjs",
+      "group": "isolated-costing",
+      "server": "costing-local-https",
+      "browser": "chrome",
+      "defaultOrigin": "https://jachoei.com (DNS pinned to loopback by script; explicit BMS_SMOKE_URL required by runner)",
+      "services": [
+        "disposable PostgreSQL",
+        "local Docker Web/Caddy",
+        "synthetic costing account"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [
+        "BMS_LIVE_COSTING_FIXTURE",
+        "BMS_SMOKE_RUN_SUFFIX"
+      ],
+      "fixture": "disposable real server fixture"
+    },
+    {
+      "file": "scripts/restaurant-costing-gaps-live-browser-smoke.mjs",
+      "group": "isolated-costing",
+      "server": "costing-local-https",
+      "browser": "chrome",
+      "defaultOrigin": "https://jachoei.com (DNS pinned to loopback by script; explicit BMS_SMOKE_URL required by runner)",
+      "services": [
+        "disposable PostgreSQL",
+        "local Docker Web/Caddy",
+        "synthetic costing account"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [
+        "BMS_LIVE_COSTING_FIXTURE"
+      ],
+      "fixture": "disposable real server fixture"
+    },
+    {
+      "file": "scripts/restaurant-costing-live-browser-smoke.mjs",
+      "group": "isolated-costing",
+      "server": "costing-local-https",
+      "browser": "chrome",
+      "defaultOrigin": "https://jachoei.com (DNS pinned to loopback by script; explicit BMS_SMOKE_URL required by runner)",
+      "services": [
+        "disposable PostgreSQL",
+        "local Docker Web/Caddy",
+        "synthetic costing account"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [
+        "BMS_LIVE_COSTING_FIXTURE"
+      ],
+      "fixture": "disposable real server fixture"
+    },
+    {
+      "file": "scripts/restaurant-kiosk-admin-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3194",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_SMOKE_WIDTH"
+      ],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-kiosk-attract-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3194",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-kiosk-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3194",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-kiosk-desktop-browser-smoke.mjs",
+      "group": "pr",
+      "server": "local-file",
+      "browser": "chrome",
+      "defaultOrigin": "local file",
+      "services": [
+        "bundled Kiosk renderer"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "in-page renderer fixture; no backend"
+    },
+    {
+      "file": "scripts/restaurant-kiosk-pos-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3194",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-menu-plan-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-playback-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-price-plan-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-public-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/restaurant-recorded-audio-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/retail-kiosk-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "raw-chrome",
+      "defaultOrigin": "http://localhost:3217",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_CHROME_PATH"
+      ],
+      "fixture": "CDP synthetic HTTP fixture"
+    },
+    {
+      "file": "scripts/retail-kiosk-uncertain-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3217",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/retail-local-ai-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3017",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/retail-local-commercial-browser-smoke.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3011/retail-local",
+      "services": [
+        "labelled Retail Local PostgreSQL fixture",
+        "built Web on loopback",
+        "intercepted lead-write API"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": ["BMS_BROWSER_DISPOSABLE=1", "labelled Retail Local clone"],
+      "fixture": "Real public release read on disposable DB; lead writes intercepted in browser"
+    },
+    {
+      "file": "scripts/retail-local-guide-browser-smoke.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3011",
+      "services": [
+        "PostgreSQL",
+        "Redis",
+        "Web :3011",
+        "Retail Local Web :3012",
+        "published audio"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [],
+      "fixture": "disposable real server fixture"
+    },
+    {
+      "file": "scripts/shop-format-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/stock-transfers-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/store-profile-payment-account-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [
+        "BMS_QR_SMOKE_IMAGE"
+      ],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/supplier-master-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3199",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/system-health-browser-smoke.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3011",
+      "services": [
+        "labelled disposable PostgreSQL",
+        "Redis",
+        "Web :3011"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [],
+      "fixture": "real read-only SSR; synthetic login writes a test session"
+    },
+    {
+      "file": "scripts/tax-controls-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/tax-document-preview-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/tax-request-email-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/tax-request-form-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3003",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/team-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/twenty-baht-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    }
+  ],
+  "adjacent": [
+    {
+      "file": "scripts/retail-local-commercial-integration-browser.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "services": [
+        "PostgreSQL",
+        "Redis",
+        "Web :3011"
+      ],
+      "realBackendWrites": true
+    },
+    {
+      "file": "scripts/retail-local-license-rehearsal-browser.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "services": [
+        "PostgreSQL",
+        "Redis",
+        "Docker",
+        "Go",
+        "Web :3011"
+      ],
+      "realBackendWrites": true
+    },
+    {
+      "file": "scripts/board-game-analytics-browser-preview.mjs",
+      "group": "manual-preview",
+      "server": "self-hosted-preview",
+      "browser": "none",
+      "services": [
+        "esbuild fixture server :3108"
+      ],
+      "realBackendWrites": false
+    }
+  ]
+}

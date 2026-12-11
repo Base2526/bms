@@ -22,9 +22,10 @@ try {
     for (const width of [1440, 1100, 390, 320]) {
       await page.setViewportSize({ width, height: 950 });
       for (const path of ["/learn", "/learn/getting-started", "/learn/retail", "/learn/board-game", "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/kiosk", "/learn/twenty-baht-shop", "/learn/factory-twine-straw", "/learn/guides/sign-in-account", "/learn/guides/retail-pos-sale", "/learn/guides/board-game-move-split", "/learn/guides/desktop-hardware", "/learn/guides/restaurant-service", "/learn/guides/restaurant-rehearsal", "/learn/guides/pharmacy-counter-sale", "/learn/guides/pharmacy-rehearsal", "/learn/guides/building-materials-quotations", "/learn/guides/building-materials-weighted", "/learn/guides/inventory-transfer-control", "/learn/guides/inventory-rehearsal", "/learn/guides/kiosk-rehearsal", "/learn/guides/board-game-deposits", "/learn/guides/board-game-rehearsal"]) {
-        const response = await page.goto(`${baseURL}${path}`, { waitUntil: "networkidle" });
+        const response = await page.goto(`${baseURL}${path}`, { waitUntil: "domcontentloaded" });
         assert.equal(response.status(), 200, path);
         await page.locator("h1").waitFor();
+        await page.evaluate(() => document.fonts.ready);
         assert.equal(await page.locator("h1").count(), 1);
         if (width <= 1100) {
           assert.ok((await page.locator("header").first().boundingBox()).height <= 64, "Mobile header must stay on one row");

@@ -393,10 +393,24 @@ try {
       let factoryModal = page.locator(".ant-modal:visible").filter({ hasText: tr.factory_bom_hint });
       await factoryModal.getByLabel(tr.output, { exact: true }).click();
       await page.locator(".ant-select-item-option:visible").filter({ hasText: "FAKE-PREP" }).click();
+      await page.waitForFunction(() => document.getElementById('output')?.closest('.ant-select')
+        ?.querySelector('.ant-select-selection-item')?.textContent?.includes('FAKE-PREP'));
       await factoryModal.getByLabel(tr.bom_yield, { exact: true }).fill("10");
       await factoryModal.getByRole("button", { name: tr.add_ingredient, exact: true }).click();
-      await factoryModal.getByLabel(tr.ingredient, { exact: true }).click();
-      await page.locator(".ant-select-item-option:visible").filter({ hasText: "FAKE-ING" }).last().click();
+      const ingredientInput = factoryModal.getByLabel(tr.ingredient, { exact: true });
+      await ingredientInput.click();
+      const ingredientListId = await ingredientInput.getAttribute('aria-controls');
+      assert.ok(ingredientListId?.startsWith('ingredients_'), 'Ingredient must own the open select list');
+      // The output dropdown can still be animating out while the ingredient
+      // dropdown animates in. Scope the option to this input's own listbox.
+      const ingredientDropdown = page.locator('.ant-select-dropdown').filter({
+        has: page.locator(`[id="${ingredientListId}"]`),
+      });
+      await ingredientDropdown.locator('.ant-select-item-option').filter({ hasText: 'FAKE-ING' })
+        .evaluate(option => option.click());
+      await page.waitForFunction(id => document.getElementById(id)?.closest('.ant-select')
+        ?.querySelector('.ant-select-selection-item')?.textContent?.includes('FAKE-ING'),
+      'ingredients_0_product');
       await factoryModal.getByLabel(tr.required, { exact: true }).fill("20");
       await factoryModal.getByRole("button", { name: tr.review, exact: true }).click();
       const bomConfirmation = page.locator(".ant-modal:visible").filter({ hasText: tr.factory_bom_confirm });

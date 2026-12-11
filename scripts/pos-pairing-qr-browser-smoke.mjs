@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { decode } from '../apps/mobile/node_modules/fast-png/lib/index.js';
+import { decode } from '../apps/web/node_modules/fast-png/lib/index.js';
 const require = createRequire(import.meta.url);
 const { RGBLuminanceSource, BinaryBitmap, HybridBinarizer, QRCodeReader } = require('../apps/web/node_modules/@zxing/library');
 const { parse } = require('../apps/web/node_modules/graphql');
