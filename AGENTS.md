@@ -359,13 +359,14 @@ dumps. Never commit `.env*`, tokens, customer data, or credentials.
 ## Testing and verification
 
 ```bash
-cd apps/web && npm run gate   # release features → regression inventory → typecheck → every DB-free contract suite → production build
+cd apps/web && npm run gate   # release features → regression inventory → typecheck → DB-free contracts → build → fixture browser smokes
 ```
 
 - `npm run test:pure` (no DB) · `npm run test:db` (`-db-contract`, local host only, writes data —
   never production). The runner walks `scripts/`, `scripts/ai-eval/`, and `scripts/infra/`
   (`*.test.mts`, plus the Retail Local migration-checksum `.test.mjs`);
   `gate.yml` runs the same steps as `npm run gate`, never DB mode, so "pure green" ≠ DB path exercised.
+  Install the pinned Chromium/Firefox binaries with `npm run browser:install` before a local gate.
 - One file from `apps/web`: `node ../../scripts/run-contract-tests.mjs <pure|db> <name-filter>`
   (a filter matching nothing exits 2). From the repository root, omit the leading `../../`.
 - Never claim a check passed unless it ran. Cover what you touched: schema (ordering, idempotency,
@@ -374,8 +375,9 @@ cd apps/web && npm run gate   # release features → regression inventory → ty
 - Realtime DB suites need `9.70`–`9.74`/`9.84`–`9.86`; prove on the throwaway instance
   ([realtime-test-database.md](docs/architecture/realtime-test-database.md)) with a baseline first.
 - `apps/mobile` (Jest) and `apps/desktop` (`node --test`) have their own suites that `gate.yml`
-  does not run. Browser smokes (`scripts/*-browser-smoke.mjs`) and the live-model suite
-  (`scripts/ai-eval/run.mjs`, dev tenants only) run by hand.
+  does not run. Cataloged fixture browser smokes run in the PR gate; real-DB/service browser
+  smokes require the separate disposable-fixture workflow. The live-model suite
+  (`scripts/ai-eval/run.mjs`, dev tenants only) runs by hand.
 - Which suite covers what: [docs/agents-long-form.md § Testing](docs/agents-long-form.md#testing-and-verification-long-form-with-suite-table)
   and [scripts/README.md](scripts/README.md).
 

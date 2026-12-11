@@ -584,8 +584,9 @@ per-user-preference pattern:
 
 ## Testing and verification (long form with suite table)
 
-One command runs the merge gate — typecheck, every database-free contract suite, then a
-production build:
+One command runs the merge gate — release inventory, typecheck, every database-free contract
+suite, a production build, then the cataloged synthetic browser smoke group (after installing
+Playwright browsers):
 
 ```bash
 cd apps/web && npm run gate
@@ -595,9 +596,12 @@ cd apps/web && npm run gate
 `-db-contract` suites and refuses a non-local host. The runner walks `scripts/`,
 `scripts/ai-eval/` and `scripts/infra/`, plus the Retail Local migration-checksum `.test.mjs`.
 `npm run regression:inventory` accounts for the other test/smoke files and fails on an unknown
-path or a mismatch with the contract runner. A suite that only
+path or a mismatch with the contract runner or explicit browser catalog. A suite that only
 runs by hand does not run. `.github/workflows/gate.yml` runs the same steps as `npm run gate`
-(release features → regression inventory → typecheck → pure → build) on every PR, never DB mode. (`apps/ws`, `packages/graphql-core`, `packages/realtime` each have their own `npm run build`.)
+(release features → regression inventory → typecheck → pure → build → fixture browser smokes)
+on every PR, never DB mode. See [the browser smoke matrix](testing/browser-smoke-coverage.md) for
+the separate disposable-fixture workflow. (`apps/ws`, `packages/graphql-core`,
+`packages/realtime` each have their own `npm run build`.)
 
 - Never claim a check passed unless it was run successfully.
 - Schema changes: migration ordering, idempotency, RLS, grants, tenant isolation.
@@ -674,8 +678,9 @@ runs by hand does not run. `.github/workflows/gate.yml` runs the same steps as `
   `retail-local-sample-data-`, `retail-local-onboarding-all-archetypes-`,
   `installer-reports-`, `ai-budget-`, `ai-entitlement-authority-`, `ai-limit-notices-`,
   `retail-local-ai-`, `customer-answer-evidence-` and `board-game-chat-actions-db-contract`.
-  Browser smokes (`tax-request-email-`, `tax-request-form-`, `customer-merge-`, `answer-evidence-`,
-  `ai-usage-`, `retail-local-ai-browser-smoke.mjs`) run only by hand.
+  Fixture-only browser smokes (including `tax-request-email-`, `tax-request-form-`,
+  `customer-merge-`, `answer-evidence-`, `ai-usage-`, `retail-local-ai-browser-smoke.mjs`)
+  run in the PR gate. Their mocked APIs do not verify the real database paths.
 
   `realtime-outbox-db-contract` and `realtime-domain-db-contract` additionally need migrations
   `9.70`–`9.74` and `9.84`–`9.86`. They have local DB contract coverage, but production-like rollout still uses the throwaway instance in
@@ -695,8 +700,10 @@ runs by hand does not run. `.github/workflows/gate.yml` runs the same steps as `
   runs the Go agent tests (`apps/retail-local-agent`) and the Retail Local shell/Node suites on
   Ubuntu, Windows and macOS runners: `retail-local-bootstrap-behavior.test.mjs`,
   `retail-local-unix-diagnostics.test.mjs`, `retail-local-update-transaction.test.sh` and
-  `retail-local-uninstall-container.test.sh`. `retail-local-setup-diagnostics.test.ps1`,
-  and `installer-reports-browser-smoke.mjs` run only by hand.
+  `retail-local-uninstall-container.test.sh`. `retail-local-setup-diagnostics.test.ps1`
+  runs only by hand; `installer-reports-browser-smoke.mjs` uses the manual disposable-browser workflow.
+  That workflow also runs `checkout-signed-link-browser-smoke.mjs` on a fresh synthetic PostgreSQL
+  tmpfs container on `ubuntu-latest`; this covers signed-link SSR and denial, not real payment.
 
   The **live-model** suite (`scripts/ai-eval/run.mjs`) writes real data — development/sandbox tenants
   only. See [scripts/ai-eval/README.md](../scripts/ai-eval/README.md).

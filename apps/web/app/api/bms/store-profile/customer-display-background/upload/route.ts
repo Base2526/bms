@@ -50,8 +50,8 @@ async function handlePOST(req: NextRequest) {
       name: row.original_name ?? file.name ?? null,
       mimeType: row.mimetype ?? file.type ?? null,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error?.message || "upload failed" }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "upload failed" }, { status: 500 });
   }
 }
 

@@ -86,23 +86,30 @@ async function insertFileRow(params: {
   /** ผู้ใช้อัปโหลด/เจ้าของ (10.109) — derive จาก session เท่านั้น */
   ownerUserId?: string | null;
 }): Promise<StoredFileRow> {
-  const { rows } = await query(
-    `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath, visibility, tenant_id, owner_user_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-     RETURNING id, filename, original_name, mimetype, size, checksum, relpath, created_at, updated_at`,
-    [
-      params.storedName,
-      params.originalName,
-      params.mimetype,
-      params.size,
-      params.checksum,
-      params.key,
-      params.visibility,
-      params.tenantId ?? null,
-      params.ownerUserId ?? null,
-    ]
-  );
-  return rows[0] as StoredFileRow;
+  try {
+    const { rows } = await query(
+      `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath, visibility, tenant_id, owner_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING id, filename, original_name, mimetype, size, checksum, relpath, created_at, updated_at`,
+      [
+        params.storedName,
+        params.originalName,
+        params.mimetype,
+        params.size,
+        params.checksum,
+        params.key,
+        params.visibility,
+        params.tenantId ?? null,
+        params.ownerUserId ?? null,
+      ]
+    );
+    return rows[0] as StoredFileRow;
+  } catch (error) {
+    // Every caller wrote bytes before registering them. A failed INSERT must not leave an orphan.
+    try { await deleteStoredFile(params.key); }
+    catch (cleanupError) { console.error("[storage] upload cleanup failed:", cleanupError); }
+    throw error;
+  }
 }
 
 /** รับ Web File → เซฟผ่าน storage driver → คืนข้อมูล row ในตาราง files */
@@ -201,24 +208,17 @@ export async function persistUploadStream(
     renameTo
   );
 
-  try {
-    return await insertFileRow({
-      storedName: stored.filename,
-      originalName: stored.original_name,
-      mimetype: stored.mimetype,
-      size: stored.size,
-      checksum: stored.checksum,
-      key: stored.relpath,
-      visibility: options.visibility ?? "private",
-      tenantId: options.tenantId,
-      ownerUserId: options.ownerUserId,
-    });
-  } catch (error) {
-    // A metadata failure must not strand bytes written before the INSERT.
-    try { await deleteStoredFile(stored.relpath); }
-    catch (cleanupError) { console.error("[storage] upload cleanup failed:", cleanupError); }
-    throw error;
-  }
+  return insertFileRow({
+    storedName: stored.filename,
+    originalName: stored.original_name,
+    mimetype: stored.mimetype,
+    size: stored.size,
+    checksum: stored.checksum,
+    key: stored.relpath,
+    visibility: options.visibility ?? "private",
+    tenantId: options.tenantId,
+    ownerUserId: options.ownerUserId,
+  });
 }
 
 /**

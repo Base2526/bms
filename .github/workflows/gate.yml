@@ -2,10 +2,8 @@ name: Gate
 
 # ประตูก่อน merge — คำสั่งเดียวกับที่คนรันในเครื่อง (npm run gate ที่ apps/web)
 #
-# ทำไมต้องมี: repo นี้มีเทส 43 ไฟล์ที่เขียนไว้ดีมาก แต่ไม่มีที่ไหนรันมันเลย ผลคือเทส
-# กลายเป็นเอกสาร ไม่ใช่ตัวกัน regression — ตอนตั้ง workflow นี้ ชุด pure ที่ควรเขียว
-# กลับแดงอยู่ 2 ตัวโดยไม่มีใครรู้ (ตัวหนึ่งแดงเฉพาะบน Windows อีกตัวตรวจชื่อฟังก์ชันที่
-# ไม่มีใครเรียกแล้วตั้งแต่ refactor 2026-08-24)
+# The browser catalog separates synthetic PR fixtures from scripts that write to
+# labelled disposable databases. Never execute the latter in this job.
 #
 # ชั้นที่ยังไม่อยู่ในนี้: เทส DB 25 ไฟล์ ต้องมี Postgres ที่สร้างจาก db/migrations ทั้งชุด
 # ซึ่งวันนี้สร้างไม่ได้ — scripts/migration-order-contract.test.mts อธิบายไว้ว่าทำไม
@@ -27,7 +25,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 100
 
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +80,22 @@ jobs:
       - name: Build
         working-directory: apps/web
         run: npm run build
+
+      - name: Install browser smoke browsers
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium firefox
+
+      - name: Browser smoke fixtures
+        working-directory: apps/web
+        run: npm run browser:pr -- --skip-build
+
+      - name: Upload browser smoke evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bms-browser-smoke-failure-${{ github.sha }}
+          path: .test-output/browser-smokes/
+          if-no-files-found: ignore
 
       - name: Upload candidate release features
         uses: actions/upload-artifact@v4
