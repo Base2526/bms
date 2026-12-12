@@ -196,7 +196,7 @@ try {
     const port = selectedGroup === 'isolated-installer' ? 3107 : 3007;
     const env = { ...process.env, JWT_SECRET: selectedGroup === 'isolated-installer'
       ? 'installer-reports-isolated-dev-only' : process.env.BMS_SMOKE_JWT_SECRET,
-      ...(selectedGroup === 'isolated-monthly' ? { BMS_ALLOW_FAKE_SEED: '1' } : {}) };
+      ...(selectedGroup === 'isolated-monthly' ? { BMS_ALLOW_FAKE_SEED: '1' } : { BMS_INSTALLER_REPORTS_ENABLED: 'true' }) };
     if (!skipBuild) {
       const result = await runProcess(process.execPath, [nextCli, 'build', '--webpack'], { cwd: web, env,
         logFile: path.join(output, `${selectedGroup}-build.log`), timeout: 1_200_000 });

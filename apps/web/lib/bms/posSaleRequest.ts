@@ -17,6 +17,18 @@ export function hashPosSaleRequest(input: PosSaleInput): string {
   return crypto.createHash("sha256").update(JSON.stringify(stableJsonValue(sale)), "utf8").digest("hex");
 }
 
+/** Only an unpaid, cash-only kiosk reservation can correct the tender.
+ * Separate this digest from every valid sale, even one with a zero balance.
+ */
+export function hashKioskReservation(input: PosSaleInput): string {
+  const basket = hashPosSaleRequest({
+    ...input,
+    payments: input.payments.map(({ amount: _amount, cashTendered: _cash, ...payment }) =>
+      ({ ...payment, amount: 0 })),
+  });
+  return crypto.createHash("sha256").update("kiosk-reservation:" + basket).digest("hex");
+}
+
 /** Legacy rows have no original request body to compare, so write replay must fail closed. */
 export function storedPosSaleHashMatches(stored: string | null, expected: string): boolean {
   return stored !== null && stored === expected;

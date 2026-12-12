@@ -51,7 +51,8 @@ before(async () => {
     CREATE TABLE bms_orders(id uuid PRIMARY KEY,tenant_id uuid NOT NULL,customer_id uuid,location_id uuid,
       status text,channel text,fulfillment_type text,total_amount numeric,preferred_carrier text,
       shipping_fee numeric DEFAULT 0,shipping_fee_source text DEFAULT 'none',updated_at timestamptz DEFAULT now(),
-      quote_site_address text,retail_fulfillment_type text CHECK (retail_fulfillment_type IN ('PICKUP','DELIVERY')));
+      quote_site_address text,retail_pickup_ready_at timestamptz,
+      retail_fulfillment_type text CHECK (retail_fulfillment_type IN ('PICKUP','DELIVERY')));
     CREATE TABLE bms_order_items(id bigserial PRIMARY KEY,tenant_id uuid,order_id uuid,location_id uuid,
       product_sku text,size text,qty integer);
     CREATE TABLE bms_payments(id bigserial PRIMARY KEY,tenant_id uuid,order_id uuid,status text);
@@ -161,6 +162,16 @@ test("pickup handover without address deducts stock only once under concurrent r
   const stock = (await q("SELECT current_stock,reserved_stock FROM bms_inventory WHERE tenant_id=$1", [f.tenant])).rows[0];
   assert.deepEqual(stock, { current_stock: 3, reserved_stock: 0 });
   assert.equal((await q("SELECT * FROM test_movements WHERE tenant_id=$1", [f.tenant])).rowCount, 1);
+});
+
+test("restaurant handover cannot ship a ready retail pickup or consume its stock", async () => {
+  const f = await fixture(null, "PACKING");
+  await q("UPDATE bms_orders SET retail_fulfillment_type='PICKUP', retail_pickup_ready_at=now() WHERE id=$1", [f.order]);
+  assert.equal(await service.shipOrder(f.tenant, f.order), false);
+  assert.equal((await q("SELECT status FROM bms_orders WHERE id=$1", [f.order])).rows[0].status, "PACKING");
+  const stock = (await q("SELECT current_stock,reserved_stock FROM bms_inventory WHERE tenant_id=$1", [f.tenant])).rows[0];
+  assert.deepEqual(stock, { current_stock: 5, reserved_stock: 2 });
+  assert.equal((await q("SELECT * FROM test_movements WHERE tenant_id=$1", [f.tenant])).rowCount, 0);
 });
 
 test("delivery still refuses handover without address; foreign tenant cannot hand over pickup", async () => {

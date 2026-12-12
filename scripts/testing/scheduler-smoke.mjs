@@ -1,8 +1,15 @@
 // Local-only container test. Creates an isolated network, fake HTTP server and disposable Redis.
 // Usage: docker build --target scheduler -t bms-scheduler:review -f apps/web/Dockerfile .
 //        node scripts/testing/scheduler-smoke.mjs
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+
+const jobs = JSON.parse(readFileSync(new URL("../../apps/web/scheduler/jobs.json", import.meta.url), "utf8"));
+const expectedPaths = jobs.map(job => job.path);
+expectedPaths.push("/api/bms/ai/evidence/purge-expired?afterTenant=00000000-0000-4000-8000-000000000001");
+const expectedCounts = Object.fromEntries(expectedPaths.map(path => [path, 1]));
+assert.equal(Object.keys(expectedCounts).length, expectedPaths.length, "duplicate scheduler paths");
 
 const image = "bms-scheduler:review";
 const prefix = `bms-scheduler-smoke-${process.pid}-${Date.now()}`;
@@ -62,13 +69,13 @@ try {
   const second = run("second", ...args);
   const counts = () => JSON.parse(docker("exec", web, "node", "-e",
     "fetch('http://localhost:3000/counts').then(r=>r.text()).then(console.log)"));
-  await until(() => Object.keys(counts()).length === 19, "18 jobs plus retention cursor page");
-  for (const value of Object.values(counts())) assert.equal(value, 1);
+  await until(() => Object.keys(counts()).length >= expectedPaths.length, "all configured jobs plus retention cursor page");
+  assert.deepEqual(counts(), expectedCounts);
   await until(() => { docker("exec", first, "node", "scheduler.mjs", "--healthcheck"); docker("exec", second, "node", "scheduler.mjs", "--healthcheck"); return true; }, "both schedulers healthy");
   console.log("PASS real Redis claims across two containers and paginated retention");
   docker("restart", first);
   await sleep(12_000);
-  for (const value of Object.values(counts())) assert.equal(value, 1);
+  assert.deepEqual(counts(), expectedCounts);
   console.log("PASS restart does not repeat the current UTC slots");
   const failing = run("failure", "--read-only", "--tmpfs", "/tmp",
     "-e", "BMS_CRON_SECRET=FAKE-error-only", "-e", "REDIS_URL=redis://redis:6379/1", image);
@@ -85,7 +92,7 @@ try {
   await sleep(16_000);
   const health = spawnSync("docker", ["exec", first, "node", "scheduler.mjs", "--healthcheck"], { timeout: 15_000 });
   assert.equal(health.status, 1);
-  for (const value of Object.values(counts())) assert.equal(value, 1);
+  assert.deepEqual(counts(), expectedCounts);
   console.log("PASS Redis loss makes health fail without new requests");
   for (const container of [first, second]) {
     docker("stop", "--time", "20", container);

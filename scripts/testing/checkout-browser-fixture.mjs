@@ -47,7 +47,9 @@ export async function startCheckoutFixture() {
     let ready = false;
     for (let attempt = 0; attempt < 60; attempt++) {
       verifyContainer();
-      const probe = spawnSync('docker', ['exec', name, 'pg_isready', '-U', 'app', '-d', database],
+      // The image starts a socket-only server during initdb, then restarts PostgreSQL.
+      // Wait for the final TCP listener before loading the fixture.
+      const probe = spawnSync('docker', ['exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'app', '-d', database],
         { windowsHide: true, stdio: 'ignore' });
       if (probe.status === 0) { ready = true; break; }
       await new Promise(resolve => setTimeout(resolve, 500));
