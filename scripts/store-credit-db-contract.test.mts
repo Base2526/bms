@@ -178,8 +178,9 @@ test("issuing a customer-linked card refuses a customer from another tenant", as
     `INSERT INTO bms_tenants (name, slug) VALUES ('FAKE store-credit scope', $1) RETURNING id`,
     [`fake-store-credit-scope-${crypto.randomUUID()}`],
   )).rows[0].id;
+  let customer: string | undefined;
   try {
-    const customer = (await query<{ id: string }>(
+    customer = (await query<{ id: string }>(
       `INSERT INTO bms_customers (tenant_id, name) VALUES ($1, 'FAKE other-tenant customer') RETURNING id`,
       [other],
     )).rows[0].id;
@@ -189,6 +190,7 @@ test("issuing a customer-linked card refuses a customer from another tenant", as
     });
     assert.equal(issued.status, "INVALID", "a UUID foreign key does not grant cross-tenant ownership");
   } finally {
+    if (customer) await query(`DELETE FROM bms_customers WHERE tenant_id = $1 AND id = $2`, [other, customer]);
     await query(`DELETE FROM bms_tenants WHERE id = $1`, [other]);
   }
 });
@@ -295,7 +297,7 @@ test("returning the whole bill puts the credit back on the card", async () => {
     payments: [{ method: "STORE_CREDIT", amount: 200, ref: cardCode }],
   } as any);
   assert.equal(sale.status, "SOLD", JSON.stringify(sale));
-  if (sale.status !== "SOLD") return;
+  assert.ok(sale.status === "SOLD" && typeof sale.orderId === "string");
   assert.equal((await findStoreCredit(tenantId, cardCode))!.balance, 0);
 
   const ret = await returnPosSale({

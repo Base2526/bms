@@ -25,6 +25,10 @@ transaction. Replaying a key with a changed request or a historical NULL digest 
 write. The read-only POS recovery path can still retrieve a completed historical receipt. The
 existing `bms_orders` tenant RLS policy and `bms_app` table grants cover this column; no new table
 or policy is introduced. Apply `10.157` before starting Web code that reads or inserts the column.
+Kitchen reservations have no payment request yet. The owning restaurant settlement claim binds
+the digest under the check and order locks. Retail kiosk reservations initially hash the fixed
+proposal and cashier context with a separate prefix, allowing cash correction while unpaid.
+Both paths commit the full digest with settlement. A failed payment rolls that change back.
 
 ## Manual loyalty adjustment replay (`10.158`)
 

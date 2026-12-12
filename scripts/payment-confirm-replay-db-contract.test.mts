@@ -25,7 +25,7 @@ test("concurrent payment confirmation and lost response commit one audit and ret
     const state = await query<{ payment_status: string; order_status: string; audits: number }>(
       `SELECT p.status AS payment_status, o.status AS order_status,
               (SELECT COUNT(*)::int FROM bms_audit_log a
-                WHERE a.tenant_id=$1 AND a.target=$2::text AND a.action='payment.confirm') AS audits
+                WHERE a.tenant_id=p.tenant_id AND a.target=p.id::text AND a.action='payment.confirm') AS audits
          FROM bms_payments p JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
         WHERE p.tenant_id=$1 AND p.id=$2`, [f.tenant, id]
     );

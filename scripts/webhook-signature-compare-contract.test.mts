@@ -64,3 +64,17 @@ test("tenant webhooks verify through the shared constant-time helpers", () => {
   assert.match(meta, /constantTimeTextEqual\(\s*token\s*\?\?\s*""\s*,\s*cfg\.webhook_verify_token\s*\)/);
   assert.doesNotMatch(meta, /token\s*!==\s*cfg\.webhook_verify_token/);
 });
+
+test("marketplace beta routes bound input and claim each verified tenant event before inbox writes", () => {
+  for (const channel of ["shopee", "lazada"]) {
+    const source = stripComments(read(`app/api/bms/${channel}/webhook/[tenantId]/route.ts`));
+    let previous = -1;
+    for (const step of ["await limitUnverifiedWebhook(", "await readBoundedWebhookText(",
+      "if (!verifyHexHmacSignature(", `await claimInboundEvent(tenantId, "${channel}", eventId)`,
+      `await logInboundMessage(tenantId, "${channel}", userId`]) {
+      const index = source.indexOf(step);
+      assert.ok(index > previous, `${channel} missing or out of sequence: ${step}`);
+      previous = index;
+    }
+  }
+});

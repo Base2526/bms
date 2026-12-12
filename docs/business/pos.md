@@ -77,6 +77,9 @@ the globally unique POS idempotency key prevents another order across devices.
 A pending order on another register/shift requires staff POS recovery.
 If final POS amount differs from the estimate, that same key keeps the reserved
 `PENDING` order for a corrected tender; no stock or payment has settled yet.
+This correction keeps the same proposal, lines, cashier, device, shift and payment reference.
+After payment, a changed tender cannot replay the completed bill. A dine-in kitchen order
+similarly acquires its sale digest only when the cashier settles under the active check claim.
 If catalog pricing changes after that pending order was made, the route refuses
 to settle its old frozen price. Staff must inspect the pending bill, use the
 authorized order cancellation workflow, and escalate the request to the pilot

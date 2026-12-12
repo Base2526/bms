@@ -19,7 +19,8 @@ after(async () => {
 test("installer purge rejects a published row, removes bytes once, and retains one audited tombstone", async () => {
   const marker = randomUUID();
   const relpath = `release-purge-contract/${marker}.exe`;
-  const filename = `BMS-POS-Plus-Retail-Local-POS-${marker}.exe`;
+  const version = `0.0.0-purge-${marker}`;
+  const filename = `BMS-POS-Plus-Retail-Local-POS-${version}-windows-x64.exe`;
   const size = 12_345;
   const objects = new Map<string, Buffer>([[relpath, Buffer.alloc(size, 0x42)]]);
   __setStorageDriverForTest({
@@ -60,7 +61,7 @@ test("installer purge rejects a published row, removes bytes once, and retains o
           size_bytes,sha256,min_os,release_notes)
        VALUES('windows-x64','pos',$1,'internal','supported','public',FALSE,$2,$3,$4,$5,'Windows x64','contract test')
        RETURNING id`,
-      [`0.0.0-purge-${marker}`, fileId, filename, size, "a".repeat(64)],
+      [version, fileId, filename, size, "a".repeat(64)],
     )).rows[0].id;
 
     await assert.rejects(

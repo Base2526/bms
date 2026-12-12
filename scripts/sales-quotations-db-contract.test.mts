@@ -6,7 +6,7 @@ import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { cancelOrder, shipOrderInTx } from "../apps/web/lib/bms/orders.ts";
 import { createShipment } from "../apps/web/lib/bms/shipping.ts";
 import { recordMovement } from "../apps/web/lib/bms/movements.ts";
-import { createQuoteDraft, reviseQuote, transitionQuote, getQuote } from "../apps/web/lib/bms/salesQuotations.ts";
+import { createQuoteDraft, reviseQuote, transitionQuote, getQuote, type QuoteResult } from "../apps/web/lib/bms/salesQuotations.ts";
 
 const sku = `FAKE-QUOTE-${randomUUID().slice(0, 8)}`;
 let tenantId = "";
@@ -91,12 +91,15 @@ test("draft is idempotent, partial lines reject, and unknown freight cannot be a
 });
 
 test("revision freezes agreed bag/pallet prices and requires another approver", async () => {
-  const revised = await reviseQuote(tenantId, preparerId, draftId, draft(key(), 100));
+  const revised: QuoteResult = await reviseQuote(tenantId, preparerId, draftId, draft(key(), 100));
   assert.equal(revised.status, "DRAFT", JSON.stringify(revised));
   assert.equal(revised.revisionNo, 2);
   assert.equal(revised.total, 3780);
-  revisionId = revised.quoteId!;
-  assert.equal((await getQuote(tenantId, preparerId, draftId))?.status, "SUPERSEDED");
+  assert.ok(revised.quoteId);
+  revisionId = revised.quoteId;
+  const previous = await getQuote(tenantId, preparerId, draftId);
+  assert.ok(previous && "status" in previous);
+  assert.equal(previous.status, "SUPERSEDED");
   assert.equal((await transitionQuote(tenantId, preparerId, revisionId, "APPROVE")).status,
     "SECOND_APPROVER_REQUIRED");
   const approved = await transitionQuote(tenantId, approverId, revisionId, "APPROVE");
@@ -118,7 +121,9 @@ test("conversion rejects insufficient stock atomically; retry keeps quote price 
     `SELECT current_stock,reserved_stock FROM bms_inventory
       WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size='STD'`, [tenantId,locationId,sku]);
   assert.deepEqual(after.rows, before.rows);
-  assert.equal((await getQuote(tenantId, preparerId, revisionId))?.status, "ACCEPTED");
+  const accepted = await getQuote(tenantId, preparerId, revisionId);
+  assert.ok(accepted && "status" in accepted);
+  assert.equal(accepted.status, "ACCEPTED");
   const topup = await getClient();
   try {
     await beginTenantTx(topup, tenantId);
@@ -196,6 +201,10 @@ test("retail pickup stays separate from restaurant pickup and needs handover", a
     await beginTenantTx(client, tenantId);
     await client.query(`UPDATE bms_orders SET status='PACKING' WHERE tenant_id=$1 AND id=$2`, [tenantId,pickupOrderId]);
     assert.equal(await shipOrderInTx(client, tenantId, pickupOrderId, preparerId), false);
+    assert.equal(await shipOrderInTx(client, tenantId, pickupOrderId, preparerId, true), false,
+      "handover requires staff readiness even when the pickup is already packing");
+    await client.query(`UPDATE bms_orders SET retail_pickup_ready_at=now(), retail_pickup_ready_by=$3
+      WHERE tenant_id=$1 AND id=$2`, [tenantId, pickupOrderId, preparerId]);
     assert.equal(await shipOrderInTx(client, tenantId, pickupOrderId, preparerId, true), true);
   } finally { await client.query("ROLLBACK").catch(() => {}); client.release(); }
 });

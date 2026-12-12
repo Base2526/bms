@@ -1,4 +1,4 @@
-import type { PosPaymentInput } from "./payment";
+import type { PosPaymentInput } from "./payment.js";
 
 /** UI-only provenance; never submitted as payment evidence. */
 export type CheckoutPayment = PosPaymentInput & { manualTender?: boolean };
