@@ -300,11 +300,16 @@ test("disposable DB: Inbox list, detail and nested reads preserve types and tena
       "@/lib/db": { getClient: async () => writeClient },
       "./tenant": { beginTenantTx: async () => { await client.query("SAVEPOINT inbox_inbound_write"); } },
     });
+    let throttled = true;
     const route = loadWithStubs("apps/web/app/api/bms/tiktok/webhook/[tenantId]/route.ts", {
       "next/server": { NextResponse: { json: (body: unknown, options?: { status?: number }) =>
         ({ body, status: options?.status ?? 200 }) } },
       "@/lib/bms/channels": { getChannel: async () => ({ active: true, channel_secret: "fixture-secret" }) },
       "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) },
+      "@/lib/bms/webhookRateLimit": { limitUnverifiedWebhook: async (_request: Request, scope: string) => {
+        assert.equal(scope, `tiktok:${tenantA}`);
+        return throttled ? { ok: false, retryAfter: 60 } : { ok: true };
+      } },
       "@/lib/bms/webhookBody": { readBoundedWebhookText },
       "@/lib/bms/crypto": { verifyHexHmacSignature },
       "@/lib/bms/inbox": { logInboundMessage: inbound.logInboundMessage },
@@ -321,6 +326,10 @@ test("disposable DB: Inbox list, detail and nested reads preserve types and tena
         headers: { "x-tiktok-signature": goodSignature ? signature : "invalid" } }),
       { params: { tenantId: tenantA } });
     };
+    assert.equal((await postTikTok("fixture-event-1", "throttled inbound")).status, 429);
+    assert.equal((await query("SELECT count(*)::int AS n FROM bms_inbound_events WHERE tenant_id=$1 AND external_event_id=$2",
+      [tenantA, "fixture-event-1"])).rows[0].n, 0, "pre-verification throttle must not claim an event");
+    throttled = false;
     assert.equal((await postTikTok("fixture-invalid", "invalid", false)).status, 401);
     assert.equal((await postTikTok("fixture-event-1", "first fixture inbound")).status, 200);
     assert.equal((await postTikTok("fixture-event-1", "duplicate fixture inbound")).status, 200);

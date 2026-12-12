@@ -25,9 +25,9 @@ test.after(async () => { await closeDatabasePool(); });
 async function rejectsWith(promise: Promise<unknown>, code: RetailKioskError["code"]) {
   await assert.rejects(promise, (error: unknown) => error instanceof RetailKioskError && error.code === code);
 }
-const sale = (submissionId: string, amount: number) => recordPosSale({ tenantId, deviceId, shiftId,
+const sale = (submissionId: string, amount: number, packQty = 2) => recordPosSale({ tenantId, deviceId, shiftId,
   cashierUserId: actor, idempotencyKey: retailKioskSaleKey(submissionId), retailKioskSubmissionId: submissionId,
-  mode: "SALE", salesSurface: "RETAIL_POS", lines: [{ sku: SKU, size: "M", packQty: 2, packCode: "BASE" }],
+  mode: "SALE", salesSurface: "RETAIL_POS", lines: [{ sku: SKU, size: "M", packQty, packCode: "BASE" }],
   payments: [{ method: "CASH", amount, cashTendered: amount }] });
 const row = async (id: string) => (await query<{ status: string; accepted_amount: string | null;
   accepted_fingerprint: string | null; order_id: string | null; rejection_reason: string | null }>(
@@ -123,7 +123,10 @@ test("a sale-step price confirmation survives a cash mismatch and the corrected 
   const retry = await acceptedRetailKioskSale(tenantId, branch, id, deviceId, shiftId);
   assert.equal(retry.status, "ACCEPTED");
   assert.ok(retry.status === "ACCEPTED" && !retry.quoteChanged);
+  assert.equal((await sale(id, 120, 1)).status, "PAYMENT_FAILED", "reservation still binds the basket");
   const sold = await sale(id, 120);
+  assert.equal((await sale(id, 120)).status, "SOLD");
+  assert.equal((await sale(id, 100)).status, "PAYMENT_FAILED", "completed sale binds the tender");
   assert.equal(sold.status, "SOLD");
   const final = await row(id);
   assert.equal(final.status, "SOLD");

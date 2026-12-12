@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "scope": "baseline-in-progress",
-  "maxUnmappedTests": 2,
+  "maxUnmappedTests": 0,
   "notes": "The assistant capability catalog is included automatically. Additional workflows below have source and test links, but the registry is not yet exhaustive and a test link is not a passing result or production rollout evidence.",
   "capabilityTests": {
     "access.matrix": ["scripts/access-matrix-boundary-contract.test.mts"],
@@ -53,6 +53,8 @@
     "restaurant.waitlist": ["scripts/restaurant-pos-contract.test.mts", "scripts/restaurant-pos-db-contract.test.mts"],
     "settings.byok": ["scripts/tenant-settings-transaction-contract.test.mts"],
     "settings.channels": ["scripts/meta-channel-read-probe.test.mts"],
+    "settings.marketplaces": ["scripts/webhook-signature-compare-contract.test.mts", "scripts/webhook-rate-limit-stage-contract.test.mts"],
+    "shipping.carrier-integrations": ["scripts/store-profile-shipping-contract.test.mts"],
     "shipping.fulfillment": ["scripts/shipping-pickup-boundary-contract.test.mts", "scripts/order-shipping-stock-contract.test.mts", "scripts/lot-shipping-boundary-contract.test.mts", "scripts/shipment-lot-db-contract.test.mts", "scripts/multi-store-stock-db-contract.test.mts", "scripts/master-data-phase3-contract.test.mts"],
     "system.health": ["scripts/system-health-boundary-contract.test.mts"],
     "tax.documents": ["scripts/tax-invoice-eligibility-contract.test.mts", "scripts/tax-backoffice-guards-db-contract.test.mts"],

@@ -19,14 +19,15 @@ export function redactAiHistoryText(value: string, surface: "staff" | "customer"
   if (surface === "customer") return { text: "[ข้อความลูกค้าปกปิด; ดูต้นฉบับตามสิทธิ์ใน Inbox]", capture: "OMITTED" as const };
   const original = String(value ?? "");
   // Addresses, payment details and credentials are too variable to mask safely in place.
-  if (/(?:ที่อยู่|บ้านเลขที่|เลขที่\s*\d|ถนน|ซอย|แขวง|ตำบล|อำเภอ|จังหวัด|address|เลขบัตร|card\s*(?:number|no)|cvv|เลขบัญชี|bank\s*account|promptpay|พร้อมเพย์|iban|password|รหัสผ่าน|otp|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|authorization|private[_ -]?key|bearer\s+|\bsk-[a-z0-9_-]{8,})/i.test(original)) {
+  if (/(?:ที่อยู่|บ้านเลขที่|เลขที่\s*\d|ถนน|ซอย|แขวง|ตำบล|อำเภอ|จังหวัด|address|เลขบัตร|card\s*(?:number|no)|cvv|เลขบัญชี|bank\s*account|promptpay|พร้อมเพย์|iban|password|รหัสผ่าน|(?:\b|_|cashier)pin(?:\b|(?=[0-9_]))|รหัสพิน|otp|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|authorization|private[_ -]?key|bearer\s+|\bsk-[a-z0-9_-]{8,})/i.test(original)) {
     return { text: HIDDEN, capture: "OMITTED" as const };
   }
   let text = original
     .replace(/https?:\/\/\S+/gi, HIDDEN)
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, HIDDEN)
-    .replace(/(?:\+66|0)[ -]?[0-9][0-9 -]{7,12}[0-9]/g, HIDDEN)
-    .replace(/\b\d{13,19}\b/g, HIDDEN);
+    // Mask the entire identifier before the phone matcher can consume only part of it.
+    .replace(/\d(?:[ \u00a0-]?\d){12,}/g, HIDDEN)
+    .replace(/(?:\+66|0)[ -]?[0-9][0-9 -]{7,12}[0-9]/g, HIDDEN);
   const redacted = text !== original;
   const truncated = text.length > 2000;
   if (truncated) text = `${text.slice(0, 2000)} [ตัดข้อความส่วนที่เหลือ]`;

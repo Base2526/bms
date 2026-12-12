@@ -284,6 +284,39 @@ export type SchemaBmsAiRateCardInput = {
   sourceVersion: Scalars['String']['input'];
 };
 
+export type SchemaBmsAiRequestHistory = {
+  __typename?: 'BmsAiRequestHistory';
+  actor: Maybe<Scalars['String']['output']>;
+  actorUserId: Maybe<Scalars['ID']['output']>;
+  channel: Maybe<Scalars['String']['output']>;
+  completedAt: Maybe<Scalars['String']['output']>;
+  completeness: Scalars['String']['output'];
+  costUsd: Maybe<Scalars['Float']['output']>;
+  createdAt: Scalars['String']['output'];
+  creditLedger: Maybe<Scalars['JSON']['output']>;
+  feature: Scalars['String']['output'];
+  generatedFileId: Maybe<Scalars['Int']['output']>;
+  id: Scalars['ID']['output'];
+  inputTokens: Maybe<Scalars['Float']['output']>;
+  outputTokens: Maybe<Scalars['Float']['output']>;
+  points: Scalars['Int']['output'];
+  proposalState: Maybe<Scalars['String']['output']>;
+  providerCalls: Scalars['Int']['output'];
+  replyCapture: Scalars['String']['output'];
+  replyText: Maybe<Scalars['String']['output']>;
+  requestCapture: Scalars['String']['output'];
+  requestText: Scalars['String']['output'];
+  sourceConversationId: Maybe<Scalars['String']['output']>;
+  sourceMessageId: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  surface: Scalars['String']['output'];
+  tenantId: Scalars['ID']['output'];
+  toolAndBusinessAudits: Maybe<Scalars['JSON']['output']>;
+  tools: Scalars['JSON']['output'];
+  unpricedCalls: Scalars['Int']['output'];
+  usageEvents: Scalars['JSON']['output'];
+};
+
 export type SchemaBmsAiSynonymCandidate = {
   __typename?: 'BmsAiSynonymCandidate';
   firstSeenAt: Scalars['String']['output'];
@@ -566,6 +599,7 @@ export type SchemaBmsAssistantResult = {
   __typename?: 'BmsAssistantResult';
   proposals: Array<SchemaBmsAssistantProposal>;
   reply: Scalars['String']['output'];
+  requestId: Maybe<Scalars['ID']['output']>;
   trace: Array<SchemaBmsAssistantTrace>;
 };
 
@@ -10858,6 +10892,7 @@ export type SchemaBmsWorkAssistantResult = {
   links: Array<SchemaBmsAssistantLink>;
   proposals: Array<SchemaBmsAssistantProposal>;
   reply: Scalars['String']['output'];
+  requestId: Maybe<Scalars['ID']['output']>;
   trace: Array<SchemaBmsAssistantTrace>;
 };
 
@@ -11986,6 +12021,7 @@ export type SchemaMutationBmsEditPharmacistDecisionNotesArgs = {
 
 export type SchemaMutationBmsEmailReportArgs = {
   fileId: Scalars['Int']['input'];
+  historyRequestId: InputMaybe<Scalars['ID']['input']>;
   subject: InputMaybe<Scalars['String']['input']>;
   to: Scalars['String']['input'];
 };
@@ -14054,6 +14090,7 @@ export type SchemaQuery = {
   bmsAiConfig: SchemaBmsAiConfig;
   bmsAiCreditLedger: Array<SchemaBmsAiCreditLedgerEntry>;
   bmsAiFailureSummary: SchemaBmsAiFailureSummary;
+  bmsAiLegacyUsageEvents: Scalars['JSON']['output'];
   bmsAiLimitNotifications: SchemaBmsAiLimitInbox;
   bmsAiProviderHealth: Array<SchemaBmsAiProviderHealth>;
   bmsAiProviderHealthCount: Scalars['Int']['output'];
@@ -14061,6 +14098,8 @@ export type SchemaQuery = {
   bmsAiQualityCases: Array<SchemaBmsAiQualityCase>;
   bmsAiQualityMetrics: SchemaBmsAiQualityMetrics;
   bmsAiRateCards: Array<SchemaBmsAiRateCard>;
+  bmsAiRequestHistory: Array<SchemaBmsAiRequestHistory>;
+  bmsAiRequestHistoryItem: Maybe<SchemaBmsAiRequestHistory>;
   bmsAiSynonymCandidates: Array<SchemaBmsAiSynonymCandidate>;
   bmsAiUsage: SchemaBmsAiUsage;
   bmsAiUsageBreakdown: Array<SchemaBmsAiUsageBreakdown>;
@@ -14472,6 +14511,11 @@ export type SchemaQueryBmsAiFailureSummaryArgs = {
 };
 
 
+export type SchemaQueryBmsAiLegacyUsageEventsArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
 export type SchemaQueryBmsAiQualityCaseArgs = {
   id: Scalars['ID']['input'];
 };
@@ -14489,6 +14533,22 @@ export type SchemaQueryBmsAiQualityCasesArgs = {
 
 export type SchemaQueryBmsAiQualityMetricsArgs = {
   days?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsAiRequestHistoryArgs = {
+  actorSearch: InputMaybe<Scalars['String']['input']>;
+  actorUserId: InputMaybe<Scalars['ID']['input']>;
+  feature: InputMaybe<Scalars['String']['input']>;
+  from: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+  to: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsAiRequestHistoryItemArgs = {
+  id: Scalars['ID']['input'];
 };
 
 

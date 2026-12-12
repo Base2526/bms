@@ -178,6 +178,15 @@ test("goods in transit belong to no branch until they are received", async () =>
   assert.equal(await stockAt(branchLocation), 25, "ของยังไม่ถึงปลายทาง — อยู่บนรถ");
 
   assert.equal((await receiveStockTransfer({ tenantId, transferId: created.transferId, actorUserId: actorId })).status, "OK");
+  const repeat = await receiveStockTransfer({ tenantId, transferId: created.transferId, actorUserId: actorId });
+  assert.deepEqual(repeat, { status: "WRONG_STATE", current: "RECEIVED" });
+  const events = await query<{ action: string; actor: string }>(
+    `SELECT action, actor FROM bms_audit_log
+      WHERE tenant_id = $1 AND target = $2 AND action LIKE 'inventory.transfer.%'
+      ORDER BY action`, [tenantId, created.transferId]);
+  assert.deepEqual(events.rows.map(row => row.action),
+    ["inventory.transfer.create", "inventory.transfer.receive", "inventory.transfer.send"]);
+  assert.ok(events.rows.every(row => row.actor === String(actorId)));
   assert.equal(await stockAt(branchLocation), 55);
   assert.equal(await stockAt(mainLocation), 75);
 });
@@ -422,7 +431,7 @@ test("กด apply ใบนับซ้ำด้วยคีย์เดิม 
 test("saved count item and cancellation results stay behind current branch access", async () => {
   const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
   if (created.status !== "CREATED") return assert.fail("สร้างใบนับไม่สำเร็จ");
-  const itemKey = key("count-item-scope");
+  const itemKey = `${TAG}-count-item-scope`;
   const itemInput = {
     tenantId, countId: created.countId, sku: SKU, size: SIZE,
     countedQty: await stockAt(mainLocation), actorUserId: actorId, idempotencyKey: itemKey,
@@ -430,7 +439,7 @@ test("saved count item and cancellation results stay behind current branch acces
   assert.equal((await recordCountItem(itemInput)).status, "OK");
   assert.equal((await recordCountItem({ ...itemInput, allowedLocationIds: [branchLocation] })).status, "NOT_FOUND");
 
-  const cancelKey = key("count-cancel-scope");
+  const cancelKey = `${TAG}-count-cancel-scope`;
   assert.equal((await cancelStockCount({
     tenantId, countId: created.countId, actorUserId: actorId, idempotencyKey: cancelKey,
   })).status, "OK");

@@ -29,7 +29,11 @@ try {
       await page.getByRole('heading', { level: 3, name: lang === 'th' ? 'สุขภาพระบบ' : 'System Health' }).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         `${lang}/${width}: horizontal overflow`);
-      await page.getByRole('button', { name: lang === 'th' ? 'รีเฟรช' : 'Refresh' }).click();
+      // The shared header also has a "Refresh AI status" action. Wait for the health read itself.
+      const refreshed = page.waitForResponse(res => new URL(res.url()).pathname === '/admin/system-health'
+        && res.request().method() === 'GET' && res.request().headers().rsc === '1');
+      await page.getByRole('button', { name: lang === 'th' ? /(?:^|\s)รีเฟรช$/ : /(?:^|\s)Refresh$/ }).click();
+      assert.equal((await refreshed).status(), 200);
       await page.getByRole('heading', { level: 3, name: lang === 'th' ? 'สุขภาพระบบ' : 'System Health' }).waitFor();
       assert.deepEqual(mutations, [], 'The read-only health page must not send a mutation');
       console.log(`PASS disposable system health ${lang} ${width}px`);
