@@ -39,6 +39,7 @@ import {
 } from "@/lib/bms/assistantKnowledge";
 import { isPlatformAdmin } from "@/lib/bms/platform";
 import { AiVisionModelError } from "@/lib/bms/aiProvider";
+import { startAiRequest, finishAiRequest, type AiRequestStatus } from "@/lib/bms/aiRequestHistory";
 import { readWorkAssistantImage, requireBmsScreenshotConfirmation, WorkAssistantImageError, type WorkAssistantUpload } from "@/lib/bms/workAssistantImage";
 
 const STAFF_SYSTEM = [
@@ -156,7 +157,7 @@ function deterministicKnowledgeReply(
   return [heading, ...lines, ending].join("\n");
 }
 
-async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
+async function executeStaffAssistant(input: WorkAssistantInput, ctx: any, aiRequestId?: string) {
   requireAuth(ctx);
   const perms = await loadPermissions(ctx);
   const tenantId = getTenantId(ctx);
@@ -272,6 +273,7 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
       execCtx: {
         tenantId,
         surface: "staff",
+        aiRequestId,
         actor: ctx?.admin?.email || String(ctx?.admin?.id ?? "admin"),
         ctx,
         permissions: perms,
@@ -311,11 +313,11 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
     const taxRequest = parseStaffTaxReportRequest(message, new Date(), locale);
     if (taxRequest.kind !== "unrelated") {
       const denied = locale === "en" ? "This account cannot access that report." : "บัญชีนี้ไม่มีสิทธิ์ดูรายงานนี้";
-      if (!perms.has("report.view")) return { reply: denied, answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [] };
+      if (!perms.has("report.view")) return { reply: denied, answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [], __historyStatus: "DENIED" as const };
       if (taxRequest.kind === "clarify") return { reply: taxRequest.reply, answerType: "CLARIFICATION", citations: [], links: [], proposals: [], trace: [] };
       const sourcePermission = taxRequest.reportType === "VAT_SALES" ? "tax.document.view" : "expense.view";
       if (!perms.has(sourcePermission) || (taxRequest.to && !perms.has("report.email"))) {
-        return { reply: denied, answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [] };
+        return { reply: denied, answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [], __historyStatus: "DENIED" as const };
       }
       const toolName = taxRequest.to ? "email_report" : "generate_report";
       const tool = staffTools(perms).find((candidate) => candidate.name === toolName);
@@ -325,13 +327,13 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
         input: { reportType: taxRequest.reportType, format: taxRequest.format,
           dateFrom: taxRequest.dateFrom, dateTo: taxRequest.dateTo,
           ...(taxRequest.to ? { to: taxRequest.to } : {}) },
-        execCtx: { tenantId, surface: "staff", actor: ctx?.admin?.email || String(ctx?.admin?.id ?? "admin"),
+        execCtx: { tenantId, surface: "staff", aiRequestId, actor: ctx?.admin?.email || String(ctx?.admin?.id ?? "admin"),
           ctx, permissions: perms, role, isPlatformAdmin: platformAdmin, currentPath, pageId, locale },
       });
       const compactTrace = [{ tool: trace.tool, ok: trace.ok, summary: trace.summary }];
       if (!result.ok) return {
         reply: locale === "en" ? `The tax report could not be created: ${result.error}` : `สร้างรายงานภาษีไม่สำเร็จ: ${result.error}`,
-        answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace,
+        answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace, __historyStatus: "TOOL_FAILED" as const,
       };
       const generated = result.data as { fileId?: unknown; fileUrl?: unknown; reportType?: unknown; format?: unknown } | undefined;
       if (generated?.reportType !== taxRequest.reportType || generated?.format !== taxRequest.format
@@ -339,20 +341,21 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
         || generated.fileUrl !== `/api/bms/reports/download/${generated.fileId}`) {
         return { reply: locale === "en" ? "The report result could not be verified. Check Reports before downloading."
           : "ตรวจผลการสร้างรายงานไม่ครบ กรุณาตรวจในหน้ารายงานก่อนดาวน์โหลด",
-          answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace };
+          answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace, __historyStatus: "UNVERIFIED" as const };
       }
       if (taxRequest.to && (!result.proposal || result.proposal.tool !== "email_report"
         || result.proposal.mutation !== "bmsEmailReport" || result.proposal.args.fileId !== generated.fileId
         || result.proposal.args.to !== taxRequest.to)) {
         return { reply: locale === "en" ? "The email review could not be verified. No email was sent."
           : "ตรวจคำขอยืนยันส่งอีเมลไม่ครบ ยังไม่มีอีเมลถูกส่ง",
-          answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace };
+          answerType: "BUSINESS", citations: [], links: [], proposals: [], trace: compactTrace, __historyStatus: "UNVERIFIED" as const };
       }
       const label = taxRequest.reportType === "VAT_SALES" ? "ภาษีขาย" : "ภาษีซื้อ";
       const sendNote = taxRequest.to ? " การส่งอีเมลยังรอให้คุณตรวจผู้รับและกดยืนยันในหน้าจอ" : "";
       const englishReply = `Created the ${taxRequest.reportType === "VAT_SALES" ? "sales" : "purchase"} VAT report for ${taxRequest.dateFrom.slice(0, 7)} (${taxRequest.format}) across your permitted branches. Download: ${generated.fileUrl}${taxRequest.to ? " Email delivery awaits your review and confirmation." : ""}`;
       return { reply: locale === "en" ? englishReply : `สร้างรายงาน${label}งวด ${taxRequest.dateFrom.slice(0, 7)} (${taxRequest.format}) รวมสาขาที่คุณมีสิทธิ์แล้ว ดาวน์โหลดไฟล์: ${generated.fileUrl}${sendNote}`,
-        answerType: "BUSINESS", citations: [], links: [], proposals: result.proposal ? [result.proposal] : [], trace: compactTrace };
+        answerType: "BUSINESS", citations: [], links: [], proposals: result.proposal ? [result.proposal] : [],
+        trace: compactTrace, __generatedFileId: generated.fileId };
     }
   }
 
@@ -387,6 +390,7 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
       execCtx: {
         tenantId,
         surface: "staff",
+        aiRequestId,
         actor: ctx?.admin?.email || String(ctx?.admin?.id ?? "admin"),
         ctx,
         permissions: perms,
@@ -402,7 +406,7 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
     return { reply: locale === "en"
       ? "The configured AI model cannot read images. Ask an administrator to select a vision-capable model, or remove the image and ask with text."
       : error.message,
-      answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [] };
+      answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [], __historyStatus: "PROVIDER_FAILED" as const };
   }
 
   if (!loop.usedAi) {
@@ -410,7 +414,7 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
       reply: locale === "en"
         ? "Image analysis is unavailable because no AI provider is configured or this month's quota is exhausted. Please try again when AI is available. The image was not analyzed."
         : "ยังอ่านภาพไม่ได้ เพราะยังไม่มี AI provider ที่พร้อมใช้หรือโควตาเดือนนี้หมด กรุณาลองอีกครั้งเมื่อ AI พร้อมใช้งาน โดยภาพนี้ยังไม่ได้รับการวิเคราะห์",
-      answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [],
+      answerType: "GENERAL", citations: [], links: [], proposals: [], trace: [], __historyStatus: "FALLBACK" as const,
     };
     // With no provider, page-context guidance is still better than nothing — but it is labelled
     // as "guides for this page", never as an answer to the question.
@@ -429,6 +433,7 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
       links,
       proposals: [],
       trace: [],
+      __historyStatus: "FALLBACK" as const,
     };
   }
 
@@ -452,7 +457,45 @@ async function executeStaffAssistant(input: WorkAssistantInput, ctx: any) {
     links,
     proposals: loop.proposals,
     trace,
+    __generatedFileId: (() => {
+      const match = loop.generatedReportUrls?.[0]?.match(/^\/api\/bms\/reports\/download\/(\d+)$/);
+      const id = match ? Number(match[1]) : null;
+      return id !== null && Number.isSafeInteger(id) && id > 0 ? id : null;
+    })(),
+    __historyStatus: loop.systemFailure ? "PROVIDER_FAILED" as const : undefined,
   };
+}
+
+async function recordedStaffAssistant(input: WorkAssistantInput, ctx: any) {
+  requireAuth(ctx);
+  const tenantId = getTenantId(ctx);
+  const message = String(input.message ?? "").trim();
+  if (!message) throw new GraphQLError("message ว่าง", { extensions: { code: "BAD_USER_INPUT" } });
+  const id = await startAiRequest({ tenantId, actorUserId: String(ctx?.admin?.id ?? "") || null,
+    surface: "staff", feature: "staff_assistant", message });
+  const requestCtx = { ...ctx, __aiRequestId: id };
+  try {
+    const result = await executeStaffAssistant(input, requestCtx, id);
+    const traces = (result.trace ?? []).map((item: any) => ({ tool: item.tool, ok: item.ok,
+      proposal: Boolean(result.proposals?.some((p: any) => p.tool === item.tool)) }));
+    let status: AiRequestStatus = result.answerType === "CLARIFICATION" ? "CLARIFICATION"
+      : traces.some((item: any) => !item.ok) ? "TOOL_FAILED"
+      : /ไม่มีสิทธิ์|cannot access|forbidden/i.test(result.reply) ? "DENIED"
+      : /ยังไม่มีผลอ่าน|ตรวจผล.*ไม่ครบ|could not verify|unverified/i.test(result.reply) ? "UNVERIFIED"
+      : "SUCCESS";
+    if ("__historyStatus" in result && result.__historyStatus) status = result.__historyStatus;
+    const reportedFileId = "__generatedFileId" in result ? result.__generatedFileId : null;
+    const emailFileId = result.proposals?.find((p: any) => p.mutation === "bmsEmailReport")?.args?.fileId;
+    await finishAiRequest({ tenantId, id, surface: "staff", reply: result.reply,
+      status, trace: traces, proposalPending: Boolean(result.proposals?.length),
+      proposalFileId: Number.isSafeInteger(reportedFileId) ? reportedFileId
+        : Number.isSafeInteger(emailFileId) ? Number(emailFileId) : null });
+    return { ...result, requestId: id };
+  } catch (error) {
+    await finishAiRequest({ tenantId, id, surface: "staff",
+      reply: "[คำขอไม่สำเร็จ; ไม่มีคำตอบที่ยืนยันได้]", status: "PROVIDER_FAILED" });
+    throw error;
+  }
 }
 
 export const bmsAssistantResolvers = {
@@ -462,14 +505,14 @@ export const bmsAssistantResolvers = {
       args: { message: string; history?: Turn[] },
       ctx: any
     ) {
-      return executeStaffAssistant(args, ctx);
+      return recordedStaffAssistant(args, ctx);
     },
     async bmsWorkAssistant(
       _p: unknown,
       args: { input: WorkAssistantInput },
       ctx: any
     ) {
-      return executeStaffAssistant(args.input ?? {}, ctx);
+      return recordedStaffAssistant(args.input ?? {}, ctx);
     },
     async bmsPharmacyAssistantTest(
       _p: unknown,

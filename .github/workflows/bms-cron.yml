@@ -158,9 +158,11 @@ jobs:
             path: /api/bms/inventory-intelligence/maintain
           - name: ai-answer-evidence-retention
             path: /api/bms/ai/evidence/purge-expired
+          - name: ai-request-history-retention
+            path: /api/bms/ai/history/purge-expired
     steps:
       - uses: actions/checkout@v4
-        if: matrix.job.name == 'ai-answer-evidence-retention' || matrix.job.name == 'inventory-intelligence-maintenance'
+        if: matrix.job.name == 'ai-answer-evidence-retention' || matrix.job.name == 'ai-request-history-retention' || matrix.job.name == 'inventory-intelligence-maintenance'
       - name: Purge expired AI answer evidence
         if: matrix.job.name == 'ai-answer-evidence-retention'
         env:
@@ -172,8 +174,19 @@ jobs:
             exit 1
           fi
           node --input-type=module -e 'import { runEvidenceRetention } from "./apps/web/answer-evidence-retention.mjs"; await runEvidenceRetention(process.env.BASE_URL, process.env.BMS_CRON_SECRET);'
+      - name: Purge expired AI request history
+        if: matrix.job.name == 'ai-request-history-retention'
+        env:
+          BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
+          BMS_CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$BMS_CRON_SECRET" ]; then
+            echo "::error::AI request history retention requires BMS_APP_BASE_URL / BMS_CRON_SECRET"
+            exit 1
+          fi
+          node --input-type=module -e 'import { runAiRequestHistoryRetention } from "./apps/web/answer-evidence-retention.mjs"; await runAiRequestHistoryRetention(process.env.BASE_URL, process.env.BMS_CRON_SECRET);'
       - name: POST ${{ matrix.job.name }}
-        if: matrix.job.name != 'ai-answer-evidence-retention' && matrix.job.name != 'inventory-intelligence-maintenance'
+        if: matrix.job.name != 'ai-answer-evidence-retention' && matrix.job.name != 'ai-request-history-retention' && matrix.job.name != 'inventory-intelligence-maintenance'
         env:
           BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
           CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}

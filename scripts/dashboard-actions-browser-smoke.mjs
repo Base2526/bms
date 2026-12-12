@@ -80,7 +80,8 @@ try {
         else if (q.includes("bmsProducts(")) data = { bmsProducts:{ items:[],total:0 }, bmsLocations:[], bmsStoreProfile:null };
         else if (q.includes("bmsProductCategories")) data = { bmsProductCategories:[] };
         else if (q.includes("bmsIsPlatformAdmin") && q.includes("bmsStoreProfile")) data = {
-          bmsIsPlatformAdmin: false, bmsStoreProfile: { businessArchetype: "restaurant" },
+          bmsIsPlatformAdmin: false, bmsActingTenant: null,
+          bmsStoreProfile: { businessArchetype: "restaurant" },
           bmsKitchenBoardEnabled: false, bmsWastageEnabled: false, bmsPackToolsConfigured: false,
         };
         else if (q.includes("bmsChannelHealthCount")) data = { bmsChannelHealthCount: 0 };

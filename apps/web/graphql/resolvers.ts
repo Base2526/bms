@@ -76,6 +76,7 @@ import { bmsRestaurantMenuPlanResolvers } from "@/graphql/bmsRestaurantMenuPlans
 import { bmsReportEngineResolvers } from "@/graphql/bmsReportEngine";
 import { bmsCustomer360Resolvers } from "@/graphql/bmsCustomer360";
 import { bmsAssistantResolvers } from "@/graphql/bmsAssistant";
+import { bmsAiRequestHistoryResolvers } from "@/graphql/bmsAiRequestHistory";
 import { bmsStoreProfileResolvers } from "@/graphql/bmsStoreProfile";
 import { bmsStockCapabilityResolvers } from "@/graphql/bmsStockCapabilities";
 import { bmsRevisionsResolvers } from "@/graphql/bmsRevisions";
@@ -2957,6 +2958,7 @@ const rawResolvers = {
     ...bmsAiQualityResolvers.Query,
     ...bmsChannelsResolvers.Query,
     ...bmsAiConfigResolvers.Query,
+    ...bmsAiRequestHistoryResolvers.Query,
     ...bmsSqlConsoleResolvers.Query,
     ...bmsStoreProfileResolvers.Query,
     ...bmsStockCapabilityResolvers.Query,

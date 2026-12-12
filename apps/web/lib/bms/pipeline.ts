@@ -28,6 +28,8 @@ import { catalogStockMenu, stockResultMenu, insufficientStockMenu, type Customer
 import { generateResponse } from "./ai";
 import { formatGeneratedCustomerReply } from "./customerReplyPresentation";
 import { runApprovedTool, runToolLoop, type ToolTraceEntry } from "./tools/runtime";
+import { recordCustomerAiRequest, type AiRequestStatus } from "./aiRequestHistory";
+import { randomUUID } from "crypto";
 import { customerTools } from "./tools/catalog";
 import { answerBmsPresales } from "./platformPresalesAssistant";
 import { boardGameCustomerGuard, boardGameUrgentGuard, BOARD_GAME_CUSTOMER_GUARD_POLICY } from "./boardGameCustomerGuard";
@@ -692,7 +694,8 @@ function customerExecCtx(
   tenantId: string,
   channel: Channel,
   customerRef?: string | null,
-  conversationId?: string | null
+  conversationId?: string | null,
+  aiRequestId?: string,
 ): ExecCtx {
   return {
     tenantId,
@@ -702,6 +705,7 @@ function customerExecCtx(
     customerRef,
     customerMode: "shop_commerce",
     conversationId: conversationId ?? null,
+    aiRequestId,
   };
 }
 
@@ -1756,8 +1760,21 @@ export async function runPipeline(
   customerRef?: string | null,
   options: { assistantMode?: CustomerAssistantMode } = {}
 ): Promise<PipelineResult> {
+  const aiRequestId = randomUUID();
   try {
-    return await captureCustomerAnswer(tenantId, channel, () => runPipelineInternal(message, channel, tenantId, customerRef, options));
+    const result = await captureCustomerAnswer(tenantId, channel,
+      () => runPipelineInternal(message, channel, tenantId, customerRef, options, aiRequestId));
+    const status: AiRequestStatus = result.trace?.some((entry) => !entry.ok) ? "TOOL_FAILED"
+      : result.quality?.outcome === "CLARIFICATION" ? "CLARIFICATION"
+      : result.quality?.outcome === "FAILURE" ? "UNVERIFIED"
+      : result.tool.includes("fallback") ? "FALLBACK" : "SUCCESS";
+    // Urgent safety copy must return without any database read or write.
+    const emergencyMessage = stripMarkdownEmphasis(message);
+    const urgent = pharmacyEmergencyKind(emergencyMessage) ||
+      boardGameUrgentGuard(emergencyMessage, !/[ก-๙]/.test(emergencyMessage));
+    if (!urgent) await recordCustomerAiRequest({ tenantId, id: aiRequestId, channel, message, reply: result.reply,
+      status, trace: result.trace });
+    return result;
   } catch (error) {
     // Every channel persists the same terminal fallback without retrying any business action.
     console.error("[BMS] customer pipeline failed", { code: "PIPELINE_EXCEPTION" });
@@ -1773,6 +1790,8 @@ export async function runPipeline(
       tool: "pipeline:fallback", data: { status: "NOT_FOUND", query: "" },
       reply: "ขออภัยค่ะ ระบบขัดข้องชั่วคราว ยังยืนยันผลทั้งหมดไม่ได้ หากเป็นการสั่งซื้อ จอง หรือชำระเงิน กรุณาให้พนักงานตรวจสอบก่อนทำรายการซ้ำค่ะ" });
     result.quality = fallbackEvidenceQuality(error, result.reply);
+    await recordCustomerAiRequest({ tenantId, id: aiRequestId, channel, message, reply: result.reply,
+      status: "FALLBACK", trace: result.trace });
     return result;
   }
 }
@@ -1782,7 +1801,8 @@ async function runPipelineInternal(
   channel: Channel,
   tenantId: string,
   customerRef?: string | null,
-  options: { assistantMode?: CustomerAssistantMode } = {}
+  options: { assistantMode?: CustomerAssistantMode } = {},
+  aiRequestId?: string,
 ): Promise<PipelineResult> {
   const emergencyMessage = stripMarkdownEmphasis(message);
   if (pharmacyEmergencyKind(emergencyMessage)) {
@@ -1973,7 +1993,7 @@ async function runPipelineInternal(
   const understanding = understand(aiInputMessage);
   const { intent, entities } = understanding;
   const classifiedIntent = classifyCustomerIntent(aiInputMessage, understanding, profile.businessArchetype);
-  let execCtx = customerExecCtx(tenantId, channel, customerRef, convId);
+  let execCtx = customerExecCtx(tenantId, channel, customerRef, convId, aiRequestId);
   execCtx.locale = englishReply ? "en" : "th";
   if (storedState.pendingStockQuantity && (choiceResolution.kind !== "none" ||
       !/^\d{1,6}\s*(?:ชิ้น|หน่วย|units?)?\s*(?:ค่ะ|คะ|ครับ)?$/i.test(rawSafetyMessage.trim()))) {
@@ -2366,7 +2386,7 @@ async function runPipelineInternal(
     const pharmacyConvId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
     if (pharmacyConvId) {
       convId = pharmacyConvId;
-      execCtx = customerExecCtx(tenantId, channel, customerRef, convId);
+      execCtx = customerExecCtx(tenantId, channel, customerRef, convId, aiRequestId);
       execCtx.locale = englishReply ? "en" : "th";
       const pharmacyState = await getPharmacyIntakeState(tenantId, pharmacyConvId).catch(() => ({ stage: "NONE" as const }));
       if (pharmacySelection && pharmacyState.stage === "NONE") {

@@ -36,7 +36,8 @@ test('a sale transport rejection keeps the original error and idempotency key wh
     assert.equal(h.diagnostics[0].outcome, 'unknown');
     assert.equal(h.diagnostics[0].serverResponded, false);
     assert.ok(connection.safePosAttemptId(h.diagnostics[0].correlationId));
-    assert.doesNotMatch(JSON.stringify(h.diagnostics), /1234|secret|private|customer|idempotencyKey/);
+    const [{ correlationId: _safeAttemptId, ...recordedEvidence }] = h.diagnostics;
+    assert.doesNotMatch(JSON.stringify(recordedEvidence), /1234|secret|private|customer|idempotencyKey/);
   } finally { h.restore(); }
 });
 

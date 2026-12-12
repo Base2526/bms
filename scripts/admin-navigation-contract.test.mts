@@ -316,6 +316,10 @@ test("platform tools are separated from shop work and hidden from shop staff", (
   // The shop area stays complete for the same person: switching areas is not switching tenants.
   const shopRoutes = routesOf(buildAdminNavigation(platformAdmin, "SHOP"));
   assert.ok(shopRoutes.includes("/admin/orders"));
+  assert.ok(!shopRoutes.includes("/admin/ai-history"), "platform admin needs an acting tenant for private AI history");
+  assert.ok(routesOf(buildAdminNavigation(administrator({ isPlatformAdmin: true, hasActingTenant: true }), "SHOP"))
+    .includes("/admin/ai-history"));
+  assert.ok(routesOf(buildAdminNavigation(shopAdmin, "SHOP")).includes("/admin/ai-history"));
   assert.ok(!shopRoutes.some((route) => platformRoutes.includes(route)), "an entry belongs to one workspace");
 
   // AI Quality and Playground are tenant permissions, so they stay in the shop area.

@@ -17,6 +17,8 @@ export type CustomerAssistantMode = "shop_commerce" | "bms_presales";
 export type ExecCtx = {
   tenantId: string;
   surface: ToolSurface;
+  /** Server-created opaque correlation for owner history, usage and tool audit. */
+  aiRequestId?: string;
   /** ใช้ลง audit: "ai:customer" (customer) หรือ email แอดมิน (staff) */
   actor: string;
   /** customer surface: ช่องทาง + external ref ของลูกค้า (ใช้ scope การอ่านให้เป็นของลูกค้าคนนั้น) */

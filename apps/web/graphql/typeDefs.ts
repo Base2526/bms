@@ -1662,6 +1662,9 @@ export const typeDefs = /* GraphQL */ `
     bmsAiCreditLedger(limit: Int): [BmsAiCreditLedgerEntry!]!
     bmsAiUsageBreakdown(limit: Int): [BmsAiUsageBreakdown!]!
     bmsAiUsageEvents(limit: Int = 20, evalRef: String, feature: String): [BmsAiUsageEvent!]!
+    bmsAiRequestHistory(from: String, to: String, actorUserId: ID, actorSearch: String, feature: String, status: String, limit: Int = 50): [BmsAiRequestHistory!]!
+    bmsAiRequestHistoryItem(id: ID!): BmsAiRequestHistory
+    bmsAiLegacyUsageEvents(limit: Int = 20): JSON!
     # platform-admin เท่านั้น (ไม่ผูก tenant) — สถานะเชื่อมต่อจริงของ shared AI provider
     bmsAiProviderHealth: [BmsAiProviderHealth!]!
     bmsAiProviderHealthCount: Int!   # จำนวน provider/purpose ที่ configured แต่สถานะไม่ปกติ — badge sidebar
@@ -4309,6 +4312,37 @@ export const typeDefs = /* GraphQL */ `
     createdAt: String!
     completedAt: String
   }
+  type BmsAiRequestHistory {
+    id: ID!
+    tenantId: ID!
+    actorUserId: ID
+    actor: String
+    surface: String!
+    feature: String!
+    channel: String
+    requestText: String!
+    replyText: String
+    requestCapture: String!
+    replyCapture: String!
+    completeness: String!
+    status: String!
+    tools: JSON!
+    proposalState: String
+    generatedFileId: Int
+    sourceConversationId: String
+    sourceMessageId: String
+    createdAt: String!
+    completedAt: String
+    points: Int!
+    providerCalls: Int!
+    unpricedCalls: Int!
+    inputTokens: Float
+    outputTokens: Float
+    costUsd: Float
+    usageEvents: JSON!
+    creditLedger: JSON
+    toolAndBusinessAudits: JSON
+  }
   type BmsTestAiKeyResult { ok: Boolean!  message: String! }
 
   # ===== BMS AI Provider Health (platform-wide, ไม่ผูก tenant — ดู docs/local-notes-archive.md § AI Provider Health) =====
@@ -5549,6 +5583,7 @@ export const typeDefs = /* GraphQL */ `
     summary: String!
   }
   type BmsAssistantResult {
+    requestId: ID
     reply: String!
     proposals: [BmsAssistantProposal!]!
     trace: [BmsAssistantTrace!]!
@@ -5570,6 +5605,7 @@ export const typeDefs = /* GraphQL */ `
     path: String!
   }
   type BmsWorkAssistantResult {
+    requestId: ID
     reply: String!
     answerType: String!
     citations: [BmsAssistantCitation!]!
@@ -5883,7 +5919,7 @@ export const typeDefs = /* GraphQL */ `
     bmsRecordInventoryWastage(input: BmsInventoryWastageInput!): BmsInventoryWastageResult!
     bmsUpdateMyTenant(name: String, slug: String): BmsTenantInfo!          # แก้ชื่อร้าน/slug (Administrator ของร้าน)
     bmsGenerateReport(input: BmsGenerateReportInput!): BmsGenerateReportResult!   # permission report.view
-    bmsEmailReport(fileId: Int!, to: String!, subject: String): BmsEmailReportResult!   # permission report.email — ปุ่ม Confirm ของ proposal email_report (A3) เท่านั้น
+    bmsEmailReport(fileId: Int!, to: String!, subject: String, historyRequestId: ID): BmsEmailReportResult!   # permission report.email — ปุ่ม Confirm ของ proposal email_report (A3) เท่านั้น
     bmsUpsertCoupon(input: BmsCouponInput!): BmsCoupon!    # สร้าง/แก้โค้ดส่วนลด (permission coupon.manage)
     bmsDeleteCoupon(id: ID!): Boolean!
     # โปรโมชันต่อสินค้า: หนึ่งขอบเขต (สินค้า × สาขา/ทั้งร้าน) มีโปร active ได้ทีละหนึ่ง

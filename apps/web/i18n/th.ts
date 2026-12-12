@@ -3232,6 +3232,7 @@ const th = {
     audit: "บันทึกการใช้งาน",
     billing: "แพ็กเกจและค่าบริการ",
     ai_quality: "คุณภาพคำตอบ AI",
+    ai_history: "ประวัติการใช้ AI",
     playground: "ทดลองแชต AI",
     support_diagnostics: "ส่งข้อมูลให้ Support",
     realtime_diagnostics: "ตรวจการเชื่อมต่อเรียลไทม์",

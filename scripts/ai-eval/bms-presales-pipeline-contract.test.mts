@@ -10,6 +10,8 @@ test("actual customer pipeline reaches presales without shop reads/writes and ke
     if (sql.includes("FROM bms_tenant_ai_config")) throw new Error("FAKE-config unavailable; provider must not be contacted");
     if (sql.includes("FROM bms_conversations")) return { rows: [{ id: "FAKE-conversation" }], rowCount: 1 };
     if (sql.includes("FROM bms_messages") || sql.includes("INSERT INTO bms_audit_log")) return { rows: [], rowCount: 0 };
+    if (/^(BEGIN|COMMIT|ROLLBACK|SET LOCAL ROLE)/.test(sql) || sql.includes("set_config(")) return { rows: [], rowCount: 1 };
+    if (sql.includes("bms_ai_request_history")) return { rows: [], rowCount: 1 };
     throw new Error(`unexpected SQL: ${sql}`);
   } };
   globals.__bmsPostgresPool = { ...client, connect: async () => client };
@@ -33,8 +35,11 @@ test("actual customer pipeline reaches presales without shop reads/writes and ke
     }
     assert.equal(network.mock.callCount(), 0);
     for (const call of calls) {
-      assert.match(call.sql, /FROM bms_(?:conversations|messages|tenant_ai_config)|INSERT INTO bms_audit_log/);
-      assert.ok(["FAKE-A", "FAKE-B"].includes(call.args[0]), "every query is scoped to the server tenant");
+      assert.match(call.sql, /FROM bms_(?:conversations|messages|tenant_ai_config)|INSERT INTO bms_audit_log|bms_ai_request_history|^(?:BEGIN|COMMIT|ROLLBACK|SET LOCAL ROLE)|set_config\(/);
+      if (/FROM bms_|INSERT INTO bms_audit_log|bms_ai_request_history|bms\.tenant_id/.test(call.sql))
+        assert.ok(["FAKE-A", "FAKE-B"].includes(call.sql.includes("INSERT INTO bms_ai_request_history") ? call.args[1] : call.args[0]),
+          "every query is scoped to the server tenant");
+      if (call.sql.includes("bms_ai_request_history")) assert.doesNotMatch(JSON.stringify(call.args), /FAKE-customer|BMS คืออะไร/);
     }
     const audit = calls.find(call => call.sql.includes("INSERT INTO bms_audit_log"))!;
     assert.equal(audit.args[2], "ai.tool_call");

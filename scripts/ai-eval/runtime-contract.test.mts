@@ -188,6 +188,18 @@ test("plain provider response is returned and usage is finalized", async () => {
   assert.equal(usage[0].payload.inputTokens, 3);
 });
 
+test("successful report file stays in structured tool evidence even if model reply is wrong", async () => {
+  let round = 0;
+  const tool = makeTool({ name: "generate_report", surfaces: ["staff"],
+    execute: async () => ({ ok: true, data: { fileId: 42, fileUrl: "/api/bms/reports/download/42" } }) });
+  const options = baseOptions([tool]);
+  options.execCtx.surface = "staff";
+  const result = await __toolLoopTest.run(options, depsFor(async () =>
+    round++ === 0 ? toolResponse("generate_report", {}) : textResponse("No file was created")));
+  assert.deepEqual(result.generatedReportUrls,["/api/bms/reports/download/42"]);
+  assert.equal(result.trace[0].ok,true);
+});
+
 test("budget denial prevents network I/O and finalizes a zero-attempt refundable reservation", async () => {
   let networkCalls = 0;
   const usage: Array<{id: string; payload: any}> = [];

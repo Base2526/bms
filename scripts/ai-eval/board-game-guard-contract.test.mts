@@ -104,7 +104,10 @@ test("pipeline urgent path and five context outage seams never reach a provider,
   const calls: string[] = [];
   let respond = (_sql: string): any[] => { throw new Error("FAKE context unavailable"); };
   const sqlClient = { release() {}, query: async (sql: string) => {
-    calls.push(sql); const rows = respond(sql); return { rows, rowCount: rows.length };
+    calls.push(sql);
+    if (/^(BEGIN|COMMIT|ROLLBACK|SET LOCAL ROLE)|set_config\(|bms_ai_request_history/.test(sql))
+      return { rows: [], rowCount: 1 };
+    const rows = respond(sql); return { rows, rowCount: rows.length };
   } };
   globals.__bmsPostgresPool = { ...sqlClient, connect: async () => sqlClient };
   try {
@@ -149,7 +152,7 @@ test("pipeline urgent path and five context outage seams never reach a provider,
         assert.ok(failed, `${failure} seam must actually fail`);
         assert.equal(result.tool, failure === "profile" ? "context:unavailable" : "board_game:guard:privacy");
         assert.equal(network.mock.callCount(), 0);
-        for (const sql of calls) assert.match(sql, /FROM bms_(?:store_profile|conversations|messages|pharmacy_protocols)|SELECT ai_state|INSERT INTO bms_failure_incidents/);
+        for (const sql of calls) assert.match(sql, /FROM bms_(?:store_profile|conversations|messages|pharmacy_protocols)|SELECT ai_state|INSERT INTO bms_failure_incidents|^(?:BEGIN|COMMIT|ROLLBACK|SET LOCAL ROLE)|set_config\(|bms_ai_request_history/);
       });
     }
     await t.test("intervening privacy guard consumes a pending reservation before returning", async () => {

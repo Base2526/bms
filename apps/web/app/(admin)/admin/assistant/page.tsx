@@ -47,6 +47,7 @@ function dayLabel(iso: string, t: TFn, uiText: UiTranslator = thaiUiText) {
 const M_ASSISTANT = gql`
   mutation BmsWorkAssistant($input: BmsWorkAssistantInput!) {
     bmsWorkAssistant(input: $input) {
+      requestId
       reply
       proposals { tool mutation args summary }
       trace { tool ok summary }
@@ -76,6 +77,7 @@ const REPORT_TYPE_LABEL_KEY: Record<string, string> = {
 type Proposal = { tool: string; mutation: string; args: any; summary: string };
 type TraceEntry = { tool: string; ok: boolean; summary: string };
 type Bubble = {
+  requestId?: string;
   role: "user" | "assistant";
   text: string;
   imageName?: string;
@@ -306,6 +308,7 @@ export default function Page() {
         {
           role: "assistant",
           text: res?.reply ?? "—",
+          requestId: res?.requestId,
           createdAt: new Date().toISOString(),
           proposals: res?.proposals ?? [],
           trace: res?.trace ?? [],
@@ -357,6 +360,7 @@ export default function Page() {
             ? {
                 role: "assistant",
                 text: res?.reply ?? "—",
+                requestId: res?.requestId,
                 createdAt: new Date().toISOString(),
                 proposals: res?.proposals ?? [],
                 trace: res?.trace ?? [],
@@ -383,7 +387,8 @@ export default function Page() {
       message.error(t("admin_assistant.confirm_unsupported", { mutation: p.mutation }));
       return;
     }
-    const args = argsOverride ? { ...p.args, ...argsOverride } : p.args;
+    const args = { ...(argsOverride ? { ...p.args, ...argsOverride } : p.args),
+      historyRequestId: p.mutation === "bmsEmailReport" ? chat[bubbleIdx]?.requestId : undefined };
     try {
       await client.mutate({ mutation: entry.doc, variables: entry.vars(args) });
       message.success(t("admin_assistant.confirm_done", { summary: p.summary }));

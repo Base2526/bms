@@ -104,6 +104,7 @@ import AdminCommandPalette from '@/components/work-assistant/AdminCommandPalette
 const Q_SIDEBAR_BOOTSTRAP = gql`
   query {
     bmsIsPlatformAdmin
+    bmsActingTenant { id }
     bmsStoreProfile {
       businessArchetype
     }
@@ -299,6 +300,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'settings.revisions': <HistoryOutlined />,
   'settings.audit': <ProfileOutlined />,
   'settings.billing': <CreditCardOutlined />,
+  'settings.ai-history': <FileTextOutlined />,
   'settings.ai-quality': <FundViewOutlined />,
   'settings.playground': <ExperimentOutlined />,
   'settings.support-diagnostics': <CustomerServiceOutlined />,
@@ -505,6 +507,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
     can,
     isPlatformAdmin,
     isAdministrator,
+    hasActingTenant: Boolean(bootstrapData?.bmsActingTenant?.id),
     archetype: bootstrapData?.bmsStoreProfile?.businessArchetype ?? null,
     kitchenBoardEnabled,
     wastageEnabled: bootstrapData?.bmsWastageEnabled === true,

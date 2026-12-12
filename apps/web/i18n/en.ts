@@ -3230,6 +3230,7 @@ const en = {
     audit: "Audit log",
     billing: "Billing & plan",
     ai_quality: "AI answer quality",
+    ai_history: "AI request history",
     playground: "AI chat playground",
     support_diagnostics: "Support diagnostics",
     realtime_diagnostics: "Realtime diagnostics",

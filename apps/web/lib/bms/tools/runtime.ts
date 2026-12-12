@@ -55,6 +55,8 @@ export type ToolLoopResult = {
   reply: string;
   proposals: ToolProposal[];
   trace: ToolTraceEntry[];
+  /** Server-verified report download routes, independent of model prose. */
+  generatedReportUrls?: string[];
   /** false = ไม่มี AI credentials → caller ต้อง fallback (rule-based/template) */
   usedAi: boolean;
   /**
@@ -366,7 +368,7 @@ async function auditToolCall(
   tool?: BmsTool
 ): Promise<void> {
   const safeName = toolName.replace(/[^a-zA-Z0-9_.:-]/g, "_").slice(0, 120) || "unknown";
-  const ctx = ec.ctx ?? { tenant_id: ec.tenantId, admin: { email: ec.actor } };
+  const ctx = ec.ctx ?? { tenant_id: ec.tenantId, admin: { email: ec.actor }, __aiRequestId: ec.aiRequestId };
   await audit(ctx, "ai.tool_call", safeName, {
     surface: ec.surface,
     outcome,
@@ -375,6 +377,7 @@ async function auditToolCall(
     channel: ec.surface === "customer" ? ec.channel ?? null : null,
     customerMode: ec.surface === "customer" ? ec.customerMode ?? "shop_commerce" : null,
     conversationId: ec.conversationId ?? null,
+    requestId: ec.aiRequestId ?? null,
   }, { actorKind: "AI", source: ec.surface === "customer" ? "CUSTOMER_AI" : "STAFF_AI", targetKind: "AI_TOOL" });
 }
 
@@ -579,9 +582,10 @@ async function runToolLoopInternal(
         opts.execCtx.surface === "staff" &&
         hasSensitiveStaffIntent(opts.messages, opts.tools),
       ...(opts.usageMeta ?? {}),
+      ...(opts.execCtx.aiRequestId ? { request_id: opts.execCtx.aiRequestId } : {}),
     },
   });
-  if (!creds) return { reply: "", proposals: [], trace: [], usedAi: false };
+  if (!creds) return { reply: "", proposals: [], trace: [], generatedReportUrls: [], usedAi: false };
   let activeCreds = creds;
   const attemptedProviders: string[] = [];
   let runtimeFallbackUsed = false;
@@ -808,6 +812,7 @@ async function runToolLoopInternal(
             reply: latestVerifiedFallback ?? "",
             proposals,
             trace,
+            generatedReportUrls: [...generatedReportUrls],
             usedAi: true,
             systemFailure: "empty_reply",
           };
@@ -819,7 +824,8 @@ async function runToolLoopInternal(
           });
         }
         return { reply: unsupportedFinancialReply(opts, trace, reply, verifiedFinancialNumbers,
-          verifiedGrossProfitNumbers, generatedReportUrls, proposals) ?? reply, proposals, trace, usedAi: true };
+          verifiedGrossProfitNumbers, generatedReportUrls, proposals) ?? reply, proposals, trace,
+          generatedReportUrls: [...generatedReportUrls], usedAi: true };
       }
 
       // เก็บ assistant turn (มี tool_use blocks) ไว้ในสาย
@@ -967,6 +973,7 @@ async function runToolLoopInternal(
       reply: latestVerifiedFallback ?? "ขออภัยค่ะ ระบบประมวลผลนานเกินไป ลองใหม่อีกครั้งนะคะ",
       proposals,
       trace,
+      generatedReportUrls: [...generatedReportUrls],
       usedAi: true,
     };
   } catch (err) {
@@ -984,7 +991,7 @@ async function runToolLoopInternal(
           : opts.execCtx.locale === "en"
           ? "Platform AI spending is paused because its budget or usage records cannot safely cover another call. Please check AI usage in Billing or contact an administrator."
           : "พักการใช้ AI ส่วนกลาง เนื่องจากงบหรือข้อมูลต้นทุนยังไม่รองรับการเรียกเพิ่มอย่างปลอดภัย กรุณาตรวจการใช้ AI ในหน้าการเรียกเก็บเงินหรือติดต่อผู้ดูแล"),
-        proposals, trace, usedAi: true,
+        proposals, trace, generatedReportUrls: [...generatedReportUrls], usedAi: true,
       };
     }
     // provider call ล้มเหลว (network/timeout/!=2xx) — คืน usedAi:true กันการ retry แบบ rule-based
@@ -997,6 +1004,7 @@ async function runToolLoopInternal(
       reply: latestVerifiedFallback ?? "ขออภัยค่ะ ระบบขัดข้องชั่วคราว ลองใหม่อีกครั้งนะคะ",
       proposals,
       trace,
+      generatedReportUrls: [...generatedReportUrls],
       usedAi: true,
     };
   }
