@@ -765,6 +765,10 @@ notes; `lib/bms/etax/*` (`7.94`) owns the e-Tax submission queue. Full operator/
   or stock action. A changed request or legacy row with no digest fails closed; the read-only
   recovery endpoint can still locate a completed legacy receipt. The digest excludes only the
   transient restaurant settlement claim ID and stores no PIN or raw sale payload.
+  A kitchen reservation precedes the sale request. Only its locked current CLOSING check and
+  matching claim can bind the first digest during settlement. Cash-only retail kiosk PENDING
+  reservations use a separate digest that omits cash amount and tendered cash while retaining
+  the basket, reference, actor and scope. Successful payment binds the full digest atomically.
 - **Manual loyalty adjustments are exact-replay staff commands (`10.158`).** GraphQL requires an
   idempotency key. The service serializes a tenant/key, compares customer/points/reason/actor,
   and commits the recorded balance result with the ledger and audit. Changed-body replay is a

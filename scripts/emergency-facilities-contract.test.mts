@@ -132,7 +132,8 @@ test("runtime: DB error, saturation, query timeout and raw pipeline emergency us
       assert.ok(calls.includes("ROLLBACK")); assert.equal(releases, 1);
       assert.equal(await service.emergencyCustomerReply("tenant-test", "กินยาเกินขนาด"), pharmacyEmergencyReply("กินยาเกินขนาด"));
     });
-    for (const slowMode of ["slow", "pool"] as const) await t.test(`${slowMode} is bounded including acquisition`, async () => {
+    // A regression that awaits the saturated pool must fail here, before the mutation runner times out.
+    for (const slowMode of ["slow", "pool"] as const) await t.test(`${slowMode} is bounded including acquisition`, { timeout: 2000 }, async () => {
       mode = slowMode;
       const started = performance.now();
       assert.deepEqual(await service.listEmergencyFacilitiesForReply("tenant-test"), []);

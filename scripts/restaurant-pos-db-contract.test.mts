@@ -552,12 +552,14 @@ test("a ticket only moves for the branch that owns it", async () => {
   const ticket = (await listKitchenTickets(tenantId, "NEW", 200, locationId))[0];
   await assert.rejects(
     () => updateKitchenTicketStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketId: ticket.id, status: "PREPARING",
       actorUserId: waiterId, expectedLocationId: otherLocationId,
     }),
     /ไม่พบ Kitchen ticket/
   );
   const moved = await updateKitchenTicketStatus({
+    onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
     tenantId, ticketId: ticket.id, status: "PREPARING",
     actorUserId: waiterId, expectedLocationId: locationId,
   });
@@ -565,6 +567,7 @@ test("a ticket only moves for the branch that owns it", async () => {
   assert.equal(moved.tableCode, tables[1].code);
   await assert.rejects(
     () => updateKitchenTicketStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketId: ticket.id, status: "SERVED", actorUserId: waiterId,
     }),
     /เปลี่ยนสถานะ/,
@@ -585,6 +588,7 @@ test("เลื่อนทั้งใบเป็นทั้งหมดห�
   // ใบที่ขยับไม่ได้ (PREPARING → PREPARING) ปนอยู่ในชุด = ทั้งชุดต้อง rollback
   await assert.rejects(
     () => updateKitchenTicketsStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketIds: [fresh[0].id, stuck.id], status: "PREPARING",
       actorUserId: waiterId, expectedLocationId: locationId,
     }),
@@ -597,6 +601,7 @@ test("เลื่อนทั้งใบเป็นทั้งหมดห�
   // ชุดที่ถูกต้องเลื่อนครบทุกแถวในครั้งเดียว
   const ids = fresh.slice(0, 2).map((row) => row.id);
   const moved = await updateKitchenTicketsStatus({
+    onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
     tenantId, ticketIds: [...ids, ids[0]], status: "PREPARING",
     actorUserId: waiterId, expectedLocationId: locationId,
   });
@@ -608,6 +613,7 @@ test("เลื่อนทั้งใบเป็นทั้งหมดห�
   // สาขาอื่นเลื่อนไม่ได้ แม้รู้ id (ด่านเดียวกับ route ทีละใบ)
   await assert.rejects(
     () => updateKitchenTicketsStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketIds: [ids[0]], status: "READY",
       actorUserId: waiterId, expectedLocationId: otherLocationId,
     }),
@@ -615,12 +621,14 @@ test("เลื่อนทั้งใบเป็นทั้งหมดห�
   );
   await assert.rejects(
     () => updateKitchenTicketsStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketIds: [], status: "PREPARING", actorUserId: waiterId,
     }),
     /ต้องระบุตั๋ว/
   );
   await assert.rejects(
     () => updateKitchenTicketsStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketIds: Array.from({ length: KITCHEN_BULK_LIMIT + 1 }, (_, i) => `id-${i}`),
       status: "PREPARING", actorUserId: waiterId,
     }),
@@ -681,6 +689,13 @@ test("⚠️ a check survives a shift change and a different cashier closing it"
   });
   assert.equal(result.status, "SOLD", `คิดเงินต้องผ่าน แต่ได้ ${JSON.stringify(result)}`);
   assert.equal((result as any).total, due);
+  const replay = (cashTendered: number) => settleRestaurantCheck({
+    tenantId, locationId, deviceId, shiftId: shiftB, checkId: paidCheckId, actorUserId: cashierId,
+    payments: [{ method: "CASH", amount: due, cashTendered }],
+  });
+  const same = await replay(due);
+  assert.ok(same.status === "SOLD" && same.orderId === (result as any).orderId);
+  assert.equal((await replay(due + 10)).status, "PAYMENT_FAILED");
 
   const order = (await query<{ status: string; pos_shift_id: string; cashier_user_id: string; restaurant_check_id: string }>(
     `SELECT status, pos_shift_id, cashier_user_id, restaurant_check_id FROM bms_orders
@@ -814,6 +829,7 @@ test("ย้อนสถานะได้ทีละขั้น แต่ใ�
   const ticket = (await listKitchenTickets(tenantId, "PREPARING", 200, locationId))[0];
   assert.ok(ticket, "ต้องมีใบที่กำลังทำอยู่");
   const back = await updateKitchenTicketStatus({
+    onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
     tenantId, ticketId: ticket.id, status: "NEW",
     actorUserId: waiterId, expectedLocationId: locationId,
   });
@@ -822,6 +838,7 @@ test("ย้อนสถานะได้ทีละขั้น แต่ใ�
   // ข้ามขั้นถอยสองทียังไม่ได้เหมือนเดิม
   await assert.rejects(
     () => updateKitchenTicketStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketId: ticket.id, status: "SERVED",
       actorUserId: waiterId, expectedLocationId: locationId,
     }),
@@ -836,6 +853,7 @@ test("ย้อนสถานะได้ทีละขั้น แต่ใ�
   });
   await assert.rejects(
     () => updateKitchenTicketStatus({
+      onRestaurantCheckLineCancelled: dropKitchenCancelledLineInTx,
       tenantId, ticketId: ticket.id, status: "NEW",
       actorUserId: waiterId, expectedLocationId: locationId,
     }),
@@ -888,6 +906,7 @@ test("cron ปล่อยบิลหมดอายุต้องไม่แ
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: table.id, guestCount: 2,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: FOOD, size: SIZE, packQty: 1,
@@ -936,6 +955,7 @@ test("ใบจองที่หายไปกู้ได้ด้วยก�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: table.id, guestCount: 1,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: DRINK, size: SIZE, packQty: 2,
@@ -1010,6 +1030,7 @@ test("ใบจองที่หายไปยังยกเลิกบิ�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: table.id, guestCount: 2,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: FOOD, size: SIZE, packQty: 1,
@@ -1043,6 +1064,7 @@ test("ครัวยกเลิกรายการได้แม้ใบ�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: table.id, guestCount: 2,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   for (const [sku, qty] of [[FOOD, 1], [DRINK, 1]] as const) {
     await addRestaurantCheckItem({
       tenantId, locationId, checkId: check.id, actorUserId: cashierId,
@@ -1092,6 +1114,7 @@ test("ใบจองที่เก็บเงินไปแล้วต้�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: table.id, guestCount: 1,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: DRINK, size: SIZE, packQty: 1,
@@ -1142,6 +1165,7 @@ test("แอดมินยกเลิกใบจองของโต๊ะ�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: table.id, guestCount: 1,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: DRINK, size: SIZE, packQty: 1,
@@ -1178,6 +1202,7 @@ async function openSentMemberCheck(tableId: string) {
     tenantId, locationId, deviceId, shiftId: shiftB, tableId, guestCount: 1,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: DRINK, size: SIZE, packQty: 1,
@@ -1193,6 +1218,7 @@ test("check receipt line uses the immutable order price including modifier delta
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: tables[0].id, guestCount: 1,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: DRINK, size: SIZE, packQty: 2, modifierCodes: ["EXTRA_ICE"],
@@ -1219,6 +1245,7 @@ test("เมนูเดิมสั่งซ้ำคนละรอบ ยอ�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: tables[0].id, guestCount: 1,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId,
     sku: DRINK, size: SIZE, packQty: 1,
@@ -1279,6 +1306,7 @@ test("restaurant points quote follows discounts and saved service charges, match
     assert.equal(result.status, "SOLD");
     if (result.status !== "SOLD") return;
     assert.equal(result.pointsEarned, preview.pointsWillEarn);
+    assert.ok(typeof result.orderId === "string");
     const detail = await customerOrderDetail(tenantId, memberId, result.orderId);
     assert.ok(detail.lines.some((line: any) => line.sku === DRINK));
     assert.ok(detail.lines.some((line: any) => line.kind === "SERVICE" && line.label === "FAKE service"));
@@ -1310,7 +1338,8 @@ test("ปิดบิลโต๊ะพร้อมสมาชิกต้อ�
   )).rows[0];
   assert.equal(order.customer_id, memberId);
   assert.equal(Number(order.earned), 1);
-  assert.ok((result.pointsEarned ?? 0) > 0);
+  assert.ok(typeof result.orderId === "string");
+  assert.ok(typeof result.pointsEarned === "number" && result.pointsEarned > 0);
 
   const replay = await settleRestaurantCheck({
     tenantId, locationId, deviceId, shiftId: shiftB, checkId: check.id,
@@ -1510,6 +1539,7 @@ test("⚠️ เมนูหลายไซซ์ที่ยังไม่ม�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: free!.id, guestCount: 1,
     actorUserId: cashierId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: cashierId, sku, size: "XL", packQty: 1,
   });
@@ -1538,6 +1568,7 @@ test("⚠️ เมนูที่หมดหลังเสิร์ฟไป�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: free!.id, guestCount: 2,
     actorUserId: waiterId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: waiterId, sku: FOOD, packQty: 1,
   });
@@ -1575,7 +1606,7 @@ test("⚠️ เมนูที่หมดหลังเสิร์ฟไป�
     const due = (await getRestaurantCheck(tenantId, check.id))!.amountDue;
     const paid = await settleRestaurantCheck({
       tenantId, locationId, deviceId, shiftId: shiftB, checkId: check.id, actorUserId: cashierId,
-      payments: [{ method: "CASH", amount: due, received: due }],
+      payments: [{ method: "CASH", amount: due, cashTendered: due }],
     });
     assert.equal(paid.status, "SOLD", "โต๊ะต้องปิดบิลได้ตามปกติ");
 
@@ -1606,6 +1637,7 @@ test("⚠️ คิดเงินพลาดหนึ่งครั้งต�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: free!.id, guestCount: 2,
     actorUserId: waiterId,
   });
+  assert.ok(check);
   await addRestaurantCheckItem({
     tenantId, locationId, checkId: check.id, actorUserId: waiterId, sku: FOOD, packQty: 1,
   });
@@ -1628,7 +1660,7 @@ test("⚠️ คิดเงินพลาดหนึ่งครั้งต�
   // ยอดไม่ตรง — บิลถูก claim เป็น CLOSING แล้วคืนกลับเป็น OPEN
   const mismatch = await settleRestaurantCheck({
     tenantId, locationId, deviceId, shiftId: shiftB, checkId: check.id, actorUserId: cashierId,
-    payments: [{ method: "CASH", amount: 1, received: 1 }],
+    payments: [{ method: "CASH", amount: 1, cashTendered: 1 }],
   });
   assert.equal(mismatch.status, "PAYMENT_MISMATCH", "เทสนี้ต้องเดินผ่านทางที่ CLOSING เกิดจริง");
   assert.equal((await getRestaurantCheck(tenantId, check.id))!.status, "OPEN",
@@ -1653,7 +1685,7 @@ test("⚠️ คิดเงินพลาดหนึ่งครั้งต�
   const due = (await getRestaurantCheck(tenantId, check.id))!.amountDue;
   assert.equal((await settleRestaurantCheck({
     tenantId, locationId, deviceId, shiftId: shiftB, checkId: check.id, actorUserId: cashierId,
-    payments: [{ method: "CASH", amount: due, received: due }],
+    payments: [{ method: "CASH", amount: due, cashTendered: due }],
   })).status, "SOLD");
   assert.equal(await liveSessions(), 0, "ปิดบิลแล้วโทรศัพท์เก่าต้องสั่งต่อไม่ได้");
   assert.equal((await query<{ status: string }>(
@@ -1672,6 +1704,7 @@ test("รับออร์เดอร์ QR ของเมนูที่ห�
     tenantId, locationId, deviceId, shiftId: shiftB, tableId: free!.id, guestCount: 1,
     actorUserId: waiterId,
   });
+  assert.ok(check);
   const { submissionId } = await seedQrSubmission(free!.id, check.id, FOOD);
   await setMenuTemporarilyUnavailable({
     tenantId, locationId, productSku: FOOD, unavailable: true, actorUserId: waiterId,
@@ -2332,13 +2365,18 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
   const acceptInput = (index: number) => ({ tenantId, locationId, deviceId: device, shiftId: shift,
     actorUserId: waiterId, submissionId: submissions[index].submissionId,
     quoteFingerprint: reviews[index].quote.fingerprint });
-  const firstTwo = await Promise.all([acceptRestaurantKioskSubmission(acceptInput(0)),
+  const concurrent = await Promise.all([acceptRestaurantKioskSubmission(acceptInput(0)),
     acceptRestaurantKioskSubmission(acceptInput(0))]);
+  const firstTwo = concurrent.map(result => {
+    assert.ok("check" in result && result.check && "replayed" in result);
+    return result;
+  });
   assert.ok(firstTwo.some((result) => result.replayed === false));
   assert.ok(firstTwo.some((result) => result.replayed === true));
   assert.equal(firstTwo[0].check?.id, firstTwo[1].check?.id);
   const second = await acceptRestaurantKioskSubmission(acceptInput(1));
-  assert.notEqual(firstTwo[0].check?.id, second.check?.id);
+  assert.ok("check" in second && second.check);
+  assert.notEqual(firstTwo[0].check?.id, second.check.id);
   const firstCheck = await getRestaurantCheck(tenantId, firstTwo[0].check!.id);
   const secondCheck = await getRestaurantCheck(tenantId, second.check!.id);
   const reserved = await query<{ id: string; current_order_id: string }>(
@@ -2556,7 +2594,9 @@ test("kiosk proposals map two takeaway requests to distinct reserved bills and r
     lines: [{ orderItemId: Number(firstKioskLine.id), packQty: 1 }] };
   const partial = await partiallyReturnPosSale(partialInput);
   assert.equal(partial.status, "PARTIAL_RETURNED", JSON.stringify(partial));
-  assert.equal((await partiallyReturnPosSale(partialInput)).replayed, true);
+  const partialReplay = await partiallyReturnPosSale(partialInput);
+  assert.equal(partialReplay.status, "PARTIAL_RETURNED");
+  assert.equal(partialReplay.replayed, true);
   const returned = await returnPosSale({ tenantId, deviceId: device, shiftId: shift,
     orderId: orderByCheck.get(secondCheck!.id)!,
     actorUserId: waiterId, approvedByUserId: cashierId,

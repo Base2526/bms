@@ -47,7 +47,7 @@ try {
   await context.addCookies([{ name: "lang", value: "en", url: base }, { name: "theme", value: "light", url: base }]);
   const page = await context.newPage();
   await page.goto(base + "/installer-report");
-  await page.getByRole("heading", { name: "BMS installation report" }).waitFor();
+  await page.getByRole("heading", { name: "BMS POS+ installation report", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Send report", exact: true }).isDisabled(), true);
   await page.locator('input[type="file"]').setInputFiles({ name: "diagnostics.json", mimeType: "application/json", buffer: payload });
   await page.getByRole("checkbox").check();

@@ -96,3 +96,20 @@ test("GraphQL list, detail and legacy reads check Administrator before service a
   await resolvers.Query.bmsAiLegacyUsageEvents(null, {}, { allowed: true });
   assert.deepEqual(calls.slice(3),["auth",`list:${TENANT_A}`,"auth",`get:${TENANT_A}`,"auth",`legacy:${TENANT_A}`]);
 });
+
+test("staff history omits PINs and masks grouped identifiers before either write", async () => {
+  const { history, queries } = historyHarness();
+  for (const message of ["PIN: 1234", "รหัสพิน 1234", "รหัส PIN 1234", "PIN1234", "cashier_pin=1234", "cashierPin: 1234"]) {
+    assert.equal(history.redactAiHistoryText(message, "staff").capture, "OMITTED");
+  }
+  assert.equal(history.redactAiHistoryText("shipping report 2026-12-12", "staff").capture, "COMPLETE");
+  const id = await history.startAiRequest({ tenantId: TENANT_A, surface: "staff",
+    feature: "assistant", message: "ref 1-2345-67890-12-3" });
+  await history.finishAiRequest({ tenantId: TENANT_A, id, surface: "staff",
+    reply: "ref 4111 1111 1111 1111", status: "SUCCESS" });
+  const insert = queries.find(q => q.sql.includes("INSERT INTO bms_ai_request_history"))!;
+  const update = queries.find(q => q.sql.includes("UPDATE bms_ai_request_history"))!;
+  assert.equal(insert.args[7], "REDACTED");
+  assert.equal(update.args[3], "REDACTED");
+  assert.doesNotMatch(JSON.stringify([insert.args, update.args]), /2345|67890|4111|1111 1111/);
+});

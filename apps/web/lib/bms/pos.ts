@@ -44,7 +44,7 @@ import { POS_APPROVAL_PERMISSIONS } from "./posApprovals";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
 import { normalizePosReceiptName } from "./posReceiptDisplay";
 import { matchesPosReturnReplayLines } from "./posReturnReplay";
-import { hashPosSaleRequest, storedPosSaleHashMatches } from "./posSaleRequest";
+import { hashKioskReservation, hashPosSaleRequest, storedPosSaleHashMatches } from "./posSaleRequest";
 import { boardGameReceiptNotes } from "./boardGameReceiptNotes";
 import { type PaymentMethod } from "./payments";
 import { orderRefundPaymentsForAllocation } from "@/lib/pos/refundAllocation";
@@ -4032,9 +4032,20 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     }
   }
 
+  // A kiosk proposal reserves the basket before the cashier can correct a rejected cash
+  // amount. Bind every other field now and the full tender in the payment transaction.
+  const reservationHash = input.retailKioskSubmissionId
+    ? hashKioskReservation(input) : requestHash;
   const existing = await findPosOrderByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
   if (existing) {
-    if (!storedPosSaleHashMatches(existing.requestHash, requestHash)) return replayConflict();
+    // Kitchen rounds reserve stock before there is a sale request. The locked CLOSING
+    // claim below must still own this exact order before we can stamp its first digest.
+    const kitchenReservation = !isDeposit && !boardGameBillingGroupId && input.restaurantCheckId &&
+      input.restaurantSettlementAttemptId && existing.restaurantCheckId === input.restaurantCheckId &&
+      existing.status === "PENDING" && existing.requestHash === null;
+    if (!kitchenReservation && !storedPosSaleHashMatches(existing.requestHash, requestHash) &&
+        !(existing.status === "PENDING" && storedPosSaleHashMatches(existing.requestHash, reservationHash)))
+      return replayConflict();
     if (isDeposit) {
       if (existing.status !== "PENDING") {
         return { status: "DEPOSIT_INVALID", reason: `คีย์บิลนี้ถูกใช้กับสถานะ ${existing.status} แล้ว` };
@@ -4113,7 +4124,7 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     posShiftId: shift.id,
     cashierUserId: input.cashierUserId,
     idempotencyKey: key,
-    posSaleRequestHash: requestHash,
+    posSaleRequestHash: reservationHash,
     posSalesSurface: input.restaurantCheckId ? "RESTAURANT_POS" : input.salesSurface ?? "RETAIL_POS",
     restaurantCheckId: input.restaurantCheckId ?? null,
     boardGameBillingGroupId,
@@ -4143,7 +4154,9 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
         ? again.result : replayConflict();
     }
     const pending = await findPosOrderByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
-    if (pending && !storedPosSaleHashMatches(pending.requestHash, requestHash)) return replayConflict();
+    if (pending && !storedPosSaleHashMatches(pending.requestHash, requestHash) &&
+        !(pending.status === "PENDING" && storedPosSaleHashMatches(pending.requestHash, reservationHash)))
+      return replayConflict();
     if (pending && ["PENDING", "PAID"].includes(pending.status)) {
       if (isDeposit) {
         if (pending.status !== "PENDING") {
@@ -4502,6 +4515,18 @@ async function finalizePosSale(args: {
       }
     } else if (current.board_game_billing_group_id) {
       throw new Error("บิลนี้ต้องระบุกลุ่มบิลบอร์ดเกมก่อนรับชำระ");
+    }
+    if (input.restaurantCheckId || input.retailKioskSubmissionId) {
+      const digest = hashPosSaleRequest(input);
+      const bound = await client.query(
+        `UPDATE bms_orders SET pos_sale_request_hash = $3
+          WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'
+            AND restaurant_check_id IS NOT DISTINCT FROM $4
+            AND (pos_sale_request_hash = $3 OR pos_sale_request_hash IS NOT DISTINCT FROM $5)`,
+        [input.tenantId, orderId, digest, input.restaurantCheckId ?? null,
+          input.retailKioskSubmissionId ? hashKioskReservation(input) : null],
+      );
+      if (!bound.rowCount) throw new Error("บิลไม่ตรงกับคำขอรับชำระ");
     }
     const roundingAmount = args.roundingAmount ?? Number(current.rounding_amount ?? 0);
     if (Math.abs(Number(current.rounding_amount ?? 0) - roundingAmount) > 0.001) {
@@ -4893,9 +4918,9 @@ async function findPosOrderByIdempotencyKey(
   deviceId: string,
   shiftId: string,
   key: string
-): Promise<{ orderId: string; status: string; amountDue: number; requestHash: string | null } | null> {
-  const res = await query<{ id: string; status: string; total_amount: string; shipping_fee: string | null; pos_sale_request_hash: string | null }>(
-    `SELECT id, status, total_amount, shipping_fee, pos_sale_request_hash
+): Promise<{ orderId: string; status: string; amountDue: number; restaurantCheckId: string | null; requestHash: string | null } | null> {
+  const res = await query<{ id: string; status: string; total_amount: string; shipping_fee: string | null; restaurant_check_id: string | null; pos_sale_request_hash: string | null }>(
+    `SELECT id, status, total_amount, shipping_fee, restaurant_check_id, pos_sale_request_hash
        FROM bms_orders
       WHERE tenant_id = $1 AND idempotency_key = $2 AND channel = 'pos'
         AND pos_device_id = $3 AND pos_shift_id = $4
@@ -4907,6 +4932,7 @@ async function findPosOrderByIdempotencyKey(
     orderId: row.id,
     status: row.status,
     amountDue: Number(row.total_amount) + Number(row.shipping_fee ?? 0),
+    restaurantCheckId: row.restaurant_check_id,
     requestHash: row.pos_sale_request_hash,
   } : null;
 }
