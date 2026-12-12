@@ -56,6 +56,7 @@ test("AI tool boundary refuses missing, annual and Buddhist-calendar VAT dates",
 function assistantHarness(permissions: string[], options: { fail?: boolean; wrongResult?: boolean } = {}) {
   const calls: { tool: string; input: any }[] = [];
   const files: any[] = [];
+  const history: any[] = [];
   const tools = ["generate_report", "email_report"].map((name) => ({ name }));
   const resolver = loadWithStubs("apps/web/graphql/bmsAssistant.ts", {
     "graphql/error": { GraphQLError: class extends Error {} },
@@ -84,10 +85,12 @@ function assistantHarness(permissions: string[], options: { fail?: boolean; wron
     "@/lib/bms/assistantKnowledge": { SYSTEM_GUIDES: [], searchAssistantKnowledge: () => [], searchAssistantFaqs: () => [] },
     "@/lib/bms/platform": { isPlatformAdmin: async () => false },
     "@/lib/bms/aiProvider": { AiVisionModelError: class extends Error {} },
+    "@/lib/bms/aiRequestHistory": { startAiRequest: async () => "33333333-3333-3333-3333-333333333333",
+      finishAiRequest: async (input: any) => { history.push(input); } },
     "@/lib/bms/workAssistantImage": { WorkAssistantImageError: class extends Error {} },
   }).bmsAssistantResolvers;
   const ask = (message: string) => resolver.Mutation.bmsAssistant(null, { message }, { admin: { id: "actor-a" } });
-  return { ask, calls, files };
+  return { ask, calls, files, history };
 }
 
 test("assistant stops annual and ambiguous tax requests before any tool/file side effect", async () => {
@@ -107,6 +110,7 @@ test("assistant calls approved tax export with server tenant, exact month and ve
   assert.deepEqual(h.calls, [{ tool: "generate_report", input: { reportType: "VAT_SALES", format: "XLSX", dateFrom: "2026-11-01", dateTo: "2026-11-30" } }]);
   assert.match(result.reply, /download\/42/);
   assert.equal(result.trace[0].tool, "generate_report");
+  assert.equal(h.history[0].proposalFileId, 42, "history links the verified file independently of AI prose");
 });
 
 test("assistant denies missing report/source/email rights without creating a file", async () => {

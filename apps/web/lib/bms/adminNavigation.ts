@@ -42,6 +42,7 @@ export type AdminNavContext = {
   can: (permission: string) => boolean;
   isPlatformAdmin: boolean;
   isAdministrator: boolean;
+  hasActingTenant?: boolean;
   archetype: string | null;
   /** Real capability signals, resolved by the shell's bounded bootstrap query. */
   kitchenBoardEnabled: boolean;
@@ -411,6 +412,11 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     id: "settings.billing", route: "/admin/billing", labelKey: "admin_nav.billing",
     section: "settings", workspace: "SHOP", visible: always,
+  },
+  {
+    id: "settings.ai-history", route: "/admin/ai-history", labelKey: "admin_nav.ai_history",
+    section: "settings", workspace: "SHOP",
+    visible: (ctx) => ctx.isPlatformAdmin ? ctx.hasActingTenant === true : ctx.isAdministrator,
   },
   {
     id: "settings.ai-quality", route: "/admin/ai-quality", labelKey: "admin_nav.ai_quality",

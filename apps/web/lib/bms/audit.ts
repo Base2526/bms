@@ -62,11 +62,13 @@ export async function audit(
       ? ctx.admin.id : null;
     await query(
       `INSERT INTO bms_audit_log
-         (tenant_id, actor, action, target, meta, actor_kind, actor_user_id, source, target_kind)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)`,
+         (tenant_id, actor, action, target, meta, actor_kind, actor_user_id, source, target_kind, request_id)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)`,
       [getTenantId(ctx), String(actor), action, target ?? null, JSON.stringify(meta ?? {}),
         attribution?.actorKind ?? (actorUserId ? "STAFF" : null), actorUserId,
-        attribution?.source ?? null, attribution?.targetKind ?? null]
+        attribution?.source ?? null, attribution?.targetKind ?? null,
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(ctx?.__aiRequestId ?? ""))
+          ? ctx.__aiRequestId : null]
     );
   } catch (e) {
     console.error("[BMS] audit failed:", e);

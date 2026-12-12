@@ -35,6 +35,19 @@ whichever is wrong, in the same change.
 
 ## AI tool-calling (two surfaces)
 
+**Owner request history (`10.164`)**: staff/customer requests get a server UUID shared by the
+redacted 90-day history row, usage event metadata and tool audit `request_id`. Administrator-only
+tenant reads are checked server-side, including platform drill-down; other roles cannot read via
+GraphQL. The `/admin/ai-history` layout uses the same fresh, revocation-aware admin context and
+requires the signed acting-tenant flow for a platform admin before mounting Apollo reads. A denial
+routes the user back to an accessible admin page; it never relaxes the GraphQL check. No raw prompt,
+reply or tool arguments enter `ai.tool_call` or operational logs. Customer
+text is omitted in this history; staff text is visibly redacted/omitted. Usage, ledger and audits
+remain independent sources of accounting and business evidence. Unknown provider cost is `NULL`,
+shown with unpriced-call count. A displayed answer never verifies a tool action. Email proposals
+retain pending/confirmed/sent/unknown independently of file creation and require the same tenant,
+actor and file when linked to a request. Old usage without a history UUID has no reconstructed text.
+
 Since 2026-07, Claude drives two separate tool-calling surfaces over the same runtime
 (`apps/web/lib/bms/tools/runtime.ts`) and catalog (`apps/web/lib/bms/tools/catalog.ts`):
 

@@ -65,9 +65,10 @@ export const WORK_ASSISTANT_CONFIRM_MUTATIONS: Record<
     vars: (args) => ({ id: args.id, body: args.body }),
   },
   bmsEmailReport: {
-    doc: gql`mutation($fileId: Int!, $to: String!, $subject: String) {
-      bmsEmailReport(fileId: $fileId, to: $to, subject: $subject) { fileId to reportType format }
+    doc: gql`mutation($fileId: Int!, $to: String!, $subject: String, $historyRequestId: ID) {
+      bmsEmailReport(fileId: $fileId, to: $to, subject: $subject, historyRequestId: $historyRequestId) { fileId to reportType format }
     }`,
-    vars: (args) => ({ fileId: args.fileId, to: args.to, subject: args.subject ?? null }),
+    vars: (args) => ({ fileId: args.fileId, to: args.to, subject: args.subject ?? null,
+      historyRequestId: args.historyRequestId ?? null }),
   },
 };

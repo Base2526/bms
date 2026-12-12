@@ -75,7 +75,7 @@ test("confirmed report email attaches only the owned file and records one succes
   assert.equal(calls.sends[0][0].attachments[0].filename, "sales_november.xlsx");
   assert.deepEqual(calls.sends[0][0].attachments[0].content, Buffer.from("FAKE report bytes"));
   assert.match(calls.sends[0][0].html, /&lt;Fake Shop&gt;/);
-  assert.deepEqual(calls.claims[0], ["tenant-a", 42, "owner@example.com", ctx]);
+  assert.deepEqual(calls.claims[0], ["tenant-a", 42, "owner@example.com", ctx, null]);
   assert.equal(calls.resolutions[0].status, "SENT");
   assert.equal(calls.resolutions[0].to, "owner@example.com");
 });

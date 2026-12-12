@@ -15,6 +15,7 @@ import { AssistantAnswer } from "./AssistantAnswer";
 const WORK_ASSISTANT = gql`
   mutation BmsWorkAssistant($input: BmsWorkAssistantInput!) {
     bmsWorkAssistant(input: $input) {
+      requestId
       reply
       answerType
       citations { kind id title summary path status accessible missingPermissions accessRequirement accessNote }
@@ -39,6 +40,7 @@ type Citation = {
 };
 type AssistantLink = { label: string; path: string };
 type ChatMessage = {
+  requestId?: string;
   role: "user" | "assistant";
   text: string;
   imageName?: string;
@@ -144,6 +146,7 @@ export default function WorkAssistantDrawer() {
       setMessages((current) => [...current, {
         role: "assistant",
         text: result?.reply || "—",
+        requestId: result?.requestId,
         createdAt: new Date().toISOString(),
         answerType: result?.answerType,
         citations: result?.citations || [],
@@ -200,7 +203,8 @@ export default function WorkAssistantDrawer() {
       toast.error(en ? "This confirmation is not supported here." : "ยังไม่รองรับการยืนยันรายการนี้ใน Drawer");
       return;
     }
-    const args = argsOverride ? { ...proposal.args, ...argsOverride } : proposal.args;
+    const args = { ...(argsOverride ? { ...proposal.args, ...argsOverride } : proposal.args),
+      historyRequestId: proposal.mutation === "bmsEmailReport" ? messages[messageIndex]?.requestId : undefined };
     try {
       await client.mutate({ mutation: config.doc, variables: config.vars(args) });
       setProposalState(messageIndex, proposalIndex, "done");

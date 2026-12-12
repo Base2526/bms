@@ -171,7 +171,7 @@ const CHILD_OF_AGGREGATE = [
 /** ร่องรอย/ตัวชี้วัดของระบบ ไม่ใช่สถานะธุรกิจที่จอไหนเฝ้าดูอยู่ */
 const OPS_TELEMETRY = [
   "bms_package_events", // Platform package pilot refreshes on demand; no operational subscriber.
-  "bms_ai_turn_evidence", "bms_ai_tool_evidence", // QA snapshots refresh on inspection, never business authority.
+  "bms_ai_turn_evidence", "bms_ai_tool_evidence", "bms_ai_request_history", // Owner evidence refreshes on demand; no realtime audience.
   "bms_ai_provider_health", "bms_ai_provider_health_log", "bms_ai_usage_monthly",
   "bms_audit_log", "bms_security_events", // Append-only evidence is read on demand; no realtime audience.
   "bms_channel_health_log", "bms_channel_inbound_jobs", "bms_failure_incidents",

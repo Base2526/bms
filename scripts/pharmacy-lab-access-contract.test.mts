@@ -40,6 +40,7 @@ test("only a holder of pharmacy.assessment.read can run the Lab simulator", asyn
     "@/lib/bms/audit": {}, "@/lib/bms/tools/runtime": {}, "@/lib/bms/tools/catalog": {},
     "@/lib/bms/pharmacy/labCheckout": {}, "@/lib/bms/staffAssistantClarification": {}, "@/lib/bms/staffTaxReportRequest": {},
     "@/lib/bms/boardGameOwnerPolicy": {}, "@/lib/bms/platform": {}, "@/lib/bms/aiProvider": {},
+    "@/lib/bms/aiRequestHistory": {},
     "@/lib/bms/workAssistantImage": {}, "@/lib/bms/assistantKnowledge": {}, "@/lib/bms/assistantLoyaltyReply": {},
   }).bmsAssistantResolvers;
   const call = (ctx: any) => resolvers.Mutation.bmsPharmacyAssistantTest(null, { message: "FAKE ปวดหัว" }, ctx);

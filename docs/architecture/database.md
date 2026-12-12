@@ -568,7 +568,17 @@ debit note increases it (`lib/bms/expenseAdjustments.ts`).
 | Retail Local leads (platform-global) | `bms_retail_local_leads`, `bms_retail_local_leads_revisions`, `bms_retail_local_lead_events` (+ `bms_submit_retail_local_lead()`, `bms_erase_retail_local_lead()`) | `10.105`, `10.106` |
 | Mail log | `bms_mail_log` (platform-wide, nullable `tenant_id`) | `7.40`, `10.59` (`smtp` provider) |
 | Homepage app downloads | `bms_app_download_settings` (platform-global singleton, no `tenant_id`) | `10.57` |
-| AI usage / credits | `bms_tenant_ai_config`, `bms_ai_usage_monthly`, `bms_ai_usage_events`, `bms_ai_credit_ledger`, `bms_ai_limit_notices` | `6.8`, `7.27`, `7.35`, `7.82` (billing/provider/cost split), `10.54` (shared cost reservations, historical since `10.56`), `10.55` (owner notices and refusal status), `10.56` (monthly AI point packages on `bms_plans`; no USD cap) |
+| AI usage / credits | `bms_tenant_ai_config`, `bms_ai_usage_monthly`, `bms_ai_usage_events`, `bms_ai_credit_ledger`, `bms_ai_limit_notices`, `bms_ai_request_history` | `6.8`, `7.27`, `7.35`, `7.82` (billing/provider/cost split), `10.54` (shared cost reservations, historical since `10.56`), `10.55` (owner notices and refusal status), `10.56` (monthly AI point packages on `bms_plans`; no USD cap), `10.164` (90-day redacted request history) |
+
+`10.164__bms_ai_request_history.sql` adds an owner-facing request evidence row keyed by a
+server UUID. It holds tenant and staff actor IDs, surface/feature/channel, bounded redacted
+request/reply text with capture labels, terminal status, sanitized tool names/outcomes, a
+proposal state and optional report file ID. There is no raw tool argument column. RLS is forced
+and requires the tenant GUC for reads and writes; `bms_app` has only the table CRUD grants.
+Tenant/time, tenant/actor/time and expiry indexes support the owner view and daily 90-day
+retention. An expression index on `(tenant_id, meta->>'request_id')` links existing usage events
+without changing point accounting. Request history deletion does not rewrite credit or audit
+ledgers. Older or expired usage events are displayed as events with “ไม่มีข้อมูลย้อนหลัง”.
 | AI context safety / learning | `bms_inbound_events`, `bms_ai_synonym_candidates`; `bms_conversations.ai_state` | `7.30` |
 | AI quality review | `bms_messages.meta.aiQuality`, `bms_ai_quality_reviews` | `7.31`, `7.32` |
 | AI Provider Health | `bms_ai_provider_health`, `bms_ai_provider_health_log` (platform-wide, no `tenant_id`) | `7.34` |

@@ -251,6 +251,38 @@ input BmsAiRateCardInput {
   sourceVersion: String!
 }
 
+type BmsAiRequestHistory {
+  actor: String
+  actorUserId: ID
+  channel: String
+  completedAt: String
+  completeness: String!
+  costUsd: Float
+  createdAt: String!
+  creditLedger: JSON
+  feature: String!
+  generatedFileId: Int
+  id: ID!
+  inputTokens: Float
+  outputTokens: Float
+  points: Int!
+  proposalState: String
+  providerCalls: Int!
+  replyCapture: String!
+  replyText: String
+  requestCapture: String!
+  requestText: String!
+  sourceConversationId: String
+  sourceMessageId: String
+  status: String!
+  surface: String!
+  tenantId: ID!
+  toolAndBusinessAudits: JSON
+  tools: JSON!
+  unpricedCalls: Int!
+  usageEvents: JSON!
+}
+
 type BmsAiSynonymCandidate {
   firstSeenAt: String!
   id: ID!
@@ -517,6 +549,7 @@ type BmsAssistantProposal {
 type BmsAssistantResult {
   proposals: [BmsAssistantProposal!]!
   reply: String!
+  requestId: ID
   trace: [BmsAssistantTrace!]!
 }
 
@@ -10345,6 +10378,7 @@ type BmsWorkAssistantResult {
   links: [BmsAssistantLink!]!
   proposals: [BmsAssistantProposal!]!
   reply: String!
+  requestId: ID
   trace: [BmsAssistantTrace!]!
 }
 
@@ -10669,7 +10703,7 @@ type Mutation {
   bmsDuplicateProduct(sourceSku: String!, targetName: String!, targetSku: String!): BmsProductDuplicateResult!
   bmsEditAssessmentSummary(assessmentId: ID!, summaryText: String!): BmsPharmacyAssessment!
   bmsEditPharmacistDecisionNotes(assessmentId: ID!, decisionNotes: String!, expectedVersion: Int!): BmsPharmacyAssessment!
-  bmsEmailReport(fileId: Int!, subject: String, to: String!): BmsEmailReportResult!
+  bmsEmailReport(fileId: Int!, historyRequestId: ID, subject: String, to: String!): BmsEmailReportResult!
   bmsEmitInboxDiagnosticEvent(channel: String!, probeId: ID!): BmsInboxDiagnosticEventResult!
   bmsEnrollMember(name: String, phone: String!): BmsEnrollMemberResult!
   bmsEnterTenant(tenantId: ID!): Boolean!
@@ -11270,6 +11304,7 @@ type Query {
   bmsAiConfig: BmsAiConfig!
   bmsAiCreditLedger(limit: Int): [BmsAiCreditLedgerEntry!]!
   bmsAiFailureSummary(days: Int = 7): BmsAiFailureSummary!
+  bmsAiLegacyUsageEvents(limit: Int = 20): JSON!
   bmsAiLimitNotifications: BmsAiLimitInbox!
   bmsAiProviderHealth: [BmsAiProviderHealth!]!
   bmsAiProviderHealthCount: Int!
@@ -11277,6 +11312,8 @@ type Query {
   bmsAiQualityCases(days: Int = 30, limit: Int = 50, offset: Int = 0, outcome: String, source: String, status: String): [BmsAiQualityCase!]!
   bmsAiQualityMetrics(days: Int = 30): BmsAiQualityMetrics!
   bmsAiRateCards: [BmsAiRateCard!]!
+  bmsAiRequestHistory(actorSearch: String, actorUserId: ID, feature: String, from: String, limit: Int = 50, status: String, to: String): [BmsAiRequestHistory!]!
+  bmsAiRequestHistoryItem(id: ID!): BmsAiRequestHistory
   bmsAiSynonymCandidates(limit: Int = 50, status: String = "PENDING"): [BmsAiSynonymCandidate!]!
   bmsAiUsage: BmsAiUsage!
   bmsAiUsageBreakdown(limit: Int): [BmsAiUsageBreakdown!]!

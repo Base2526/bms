@@ -51,6 +51,7 @@ function connect(url, fixture) {
       admin: { id: "FAKE", role: "Administrator", name: "FAKE", language: fixture.lang } };
     else if (pathname === "/api/graphql") body = { data: {
       bmsIsPlatformAdmin: false,
+      bmsActingTenant: null,
       bmsStoreProfile: { businessArchetype: "food_beverage" },
       bmsKitchenBoardEnabled: false, bmsWastageEnabled: false,
       bmsPackToolsConfigured: false,

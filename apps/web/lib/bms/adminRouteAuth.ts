@@ -23,7 +23,7 @@ import { requirePermission, type BmsPermission } from "./permissions";
  */
 export type AdminRouteCtx = {
   scope: "admin";
-  admin: JWTPayload & { tenant_id: string };
+  admin: JWTPayload & { tenant_id: string; __actingTenantId?: string };
 };
 
 export type AdminRouteAuth =
@@ -55,6 +55,7 @@ export async function authorizeAdminRoute(permission: BmsPermission | null): Pro
 
   const acting = verifyActTenant((await cookies()).get(ACT_TENANT_COOKIE)?.value);
   let tenantId = admin.tenant_id || DEFAULT_TENANT_ID;
+  let actingTenantId: string | null = null;
   if (
     acting?.actTenantId &&
     String(acting.by) === String(admin.id) &&
@@ -64,10 +65,16 @@ export async function authorizeAdminRoute(permission: BmsPermission | null): Pro
       `SELECT id FROM bms_tenants WHERE id = $1 LIMIT 1`,
       [acting.actTenantId]
     );
-    if (tenant.rows[0]) tenantId = tenant.rows[0].id;
+    if (tenant.rows[0]) {
+      tenantId = tenant.rows[0].id;
+      actingTenantId = tenantId;
+    }
   }
 
-  const ctx: AdminRouteCtx = { scope: "admin", admin: { ...admin, tenant_id: tenantId } };
+  const ctx: AdminRouteCtx = { scope: "admin", admin: {
+    ...admin, tenant_id: tenantId,
+    ...(actingTenantId ? { __actingTenantId: actingTenantId } : {}),
+  } };
 
   if (permission) {
     try {

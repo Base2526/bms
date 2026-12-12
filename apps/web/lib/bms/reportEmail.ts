@@ -30,6 +30,7 @@ export type EmailReportInput = {
   fileId: number;
   to: string;
   subject?: string | null;
+  historyRequestId?: string | null;
 };
 
 export type EmailReportResult = {
@@ -126,7 +127,7 @@ export async function emailGeneratedReport(
   `;
 
   const result = { fileId: input.fileId, to, reportType: row.report_type, format: row.format };
-  const claim = await claimReportEmailAttempt(tenantId, input.fileId, to, ctx);
+  const claim = await claimReportEmailAttempt(tenantId, input.fileId, to, ctx, input.historyRequestId ?? null);
   if (claim === "SENT") return result;
   if (claim !== "NEW") {
     throw new Error("มีการส่งไฟล์นี้ไปยังผู้รับรายนี้แล้วหรือผลการส่งยังไม่แน่ชัด กรุณาตรวจประวัติอีเมลและผู้รับก่อนสร้างไฟล์ใหม่");
@@ -144,10 +145,10 @@ export async function emailGeneratedReport(
     );
   } catch (error) {
     await resolveReportEmailAttempt({ tenantId, fileId: input.fileId, to, status: "UNKNOWN",
-      reportType: row.report_type, format: row.format, ctx });
+      reportType: row.report_type, format: row.format, ctx, historyRequestId: input.historyRequestId ?? null });
     throw error;
   }
   await resolveReportEmailAttempt({ tenantId, fileId: input.fileId, to, status: "SENT",
-    reportType: row.report_type, format: row.format, ctx });
+    reportType: row.report_type, format: row.format, ctx, historyRequestId: input.historyRequestId ?? null });
   return result;
 }

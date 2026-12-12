@@ -256,3 +256,22 @@ Reviewers should be able to answer "yes" to all of the following:
 
 See [docs/ai/workflow.md](ai/workflow.md), [docs/ai/tools.md](ai/tools.md), and
 [docs/ai/prompts.md](ai/prompts.md) for the current implementation details.
+# Administrator AI request history (10.164)
+
+The staff assistant and customer pipeline assign a server-generated UUID to each request. The
+runtime attaches it to usage events and tool audits; the request history stores a bounded copy of
+the command, displayed answer, tool names/outcomes and proposal state. It never stores raw tool
+arguments in history or audit. The customer command and answer are omitted in this owner view;
+staff text is masked or omitted when credentials, contact details, addresses or payment details
+are detected. The capture label must be displayed with every text field. Do not infer older text
+or a tool result from an answer. The request record is retained for 90 days; the existing usage,
+credit ledger and audit retention remain independent. Only a tenant Administrator or a verified
+platform administrator acting in that tenant may read the history GraphQL fields.
+Emergency customer guards return without a database access, so they do not create a request-history
+row. The owner view records the pipeline reply, not evidence that channel delivery succeeded.
+
+Point and cost values are read from the existing `bms_ai_usage_events` accounting authority. A
+missing price remains unknown with its unpriced-call count; this is not a provider invoice.
+Deterministic report generation without a provider call has zero provider calls and zero AI points.
+Email confirmation links to the request only after a server-side tenant, actor and file match;
+provider delivery uncertainty is recorded separately from file creation.
