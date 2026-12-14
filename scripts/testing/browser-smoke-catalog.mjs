@@ -19,7 +19,7 @@ export function validateBrowserCatalog() {
     assert.ok(groups.includes(entry.group), `${entry.file}: unknown group`);
     assert.ok(['web-next', 'local-file', 'checkout-synthetic-db', 'retail-local-stack', 'installer-test-server',
       'monthly-package-test-server', 'costing-local-https'].includes(entry.server), `${entry.file}: unknown server`);
-    assert.ok(['chrome', 'firefox', 'raw-chrome'].includes(entry.browser), `${entry.file}: unknown browser`);
+    assert.ok(['chrome', 'firefox'].includes(entry.browser), `${entry.file}: unknown browser`);
     assert.equal(typeof entry.realBackendWrites, 'boolean', `${entry.file}: writes not classified`);
     assert.ok(Array.isArray(entry.services) && entry.services.length, `${entry.file}: services missing`);
     if (entry.group === 'pr') {

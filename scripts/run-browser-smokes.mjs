@@ -47,10 +47,6 @@ const isPr = selectedGroup === 'pr';
 const web = path.join(root, 'apps/web');
 const nextCli = path.join(web, 'node_modules/next/dist/bin/next');
 const wrapper = path.join(root, 'scripts/testing/playwright-browser-smoke.cjs');
-const playwright = createRequire(path.join(web, 'package.json'))('playwright');
-const chromePath = [process.env.BMS_CHROME_PATH, playwright.chromium.executablePath(),
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', '/opt/google/chrome/chrome',
-  '/usr/bin/google-chrome'].find(candidate => candidate && existsSync(candidate));
 const output = path.join(root, '.test-output/browser-smokes');
 await mkdir(output, { recursive: true });
 
@@ -216,7 +212,7 @@ try {
     const logFile = path.join(attempt, 'run.log');
     const base = servers[0]?.origin || process.env.BMS_SMOKE_URL;
     const env = { ...(checkoutFixture?.env || process.env), BMS_PLAYWRIGHT_MODULE: pathToFileURL(wrapper).href,
-      BMS_PLAYWRIGHT_PACKAGE: wrapper, ...(chromePath ? { BMS_CHROME_PATH: chromePath } : {}),
+      BMS_PLAYWRIGHT_PACKAGE: wrapper,
       BMS_BROWSER_BUNDLED: '1',
       BMS_BROWSER_ARTIFACT_DIR: path.join(attempt, 'captures'),
       ...(isPr || selectedGroup === 'isolated-checkout'
@@ -246,12 +242,6 @@ try {
       console.log(`PASS ${entry.file}`);
     } else {
       console.error(`FAIL ${entry.file} (exit ${outcome.code})`);
-      if (isPr && entry.browser === 'raw-chrome') {
-        const source = entry.file.includes('android-kiosk')
-          ? path.join(root, 'apps/kiosk-android/build/manual-browser')
-          : path.join(root, '.test-output/retail-kiosk-browser');
-        if (existsSync(source)) await cp(source, path.join(attempt, 'captures'), { recursive: true });
-      }
       if (isPr) console.error(outcome.log.split('\n').slice(-25).join('\n'));
       console.error(isPr ? `Evidence: ${attempt}` : `Private evidence: ${attempt}; do not upload live-DB artifacts.`);
     }

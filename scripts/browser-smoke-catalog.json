@@ -62,7 +62,7 @@
       "file": "scripts/android-kiosk-manual-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
-      "browser": "raw-chrome",
+      "browser": "chrome",
       "defaultOrigin": "http://localhost:3217",
       "services": [
         "built Web on loopback",
@@ -1142,7 +1142,7 @@
       "file": "scripts/retail-kiosk-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
-      "browser": "raw-chrome",
+      "browser": "chrome",
       "defaultOrigin": "http://localhost:3217",
       "services": [
         "built Web on loopback",

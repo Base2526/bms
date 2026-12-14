@@ -96,7 +96,9 @@ shipping recalculation, provider settlement or customer tenancy on a production-
 - `node scripts/android-kiosk-manual-browser-smoke.mjs`: local Next server at
   `BMS_SMOKE_URL` (default `http://localhost:3217`), real Chrome with synthetic admin API
   responses. Checks the Android Kiosk pilot warning in `/admin/manual` in Thai and English at
-  1440/390 px and rejects page overflow. Set `BMS_CHROME_PATH` if Chrome is elsewhere.
+  1440/390 px and rejects page overflow. The catalog runner uses pinned Playwright Chromium
+  for both this and the retail kiosk CDP fixture. Direct runs use installed Chrome by default
+  and accept a custom executable via `BMS_CHROME_PATH`.
   Screenshots go under ignored `apps/kiosk-android/build/manual-browser/`; no POS request is sent.
 
 - `node scripts/kiosk-learning-browser-smoke.mjs`: local Next server at `BMS_SMOKE_URL`
