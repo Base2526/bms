@@ -28,6 +28,7 @@ import {
 } from "@ant-design/icons";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
+import PoSuggestionModal from "./PoSuggestionModal";
 
 // ---- Types --------------------------------------------------
 type POStatus = "OPEN" | "PARTIAL" | "RECEIVED" | "CANCELLED";
@@ -151,6 +152,7 @@ function PurchaseManagement() {
   const STATUS_LABEL = statusLabels(t);
   const { can } = useBmsPermissions();
   const [createOpen, setCreateOpen] = useState(false);
+  const [suggestionOpen, setSuggestionOpen] = useState(false);
   const [suppliersOpen, setSuppliersOpen] = useState(false);
   const [receivePO, setReceivePO] = useState<PO | null>(null);
   const [searchInput, setSearchInput] = useState("");
@@ -283,6 +285,7 @@ function PurchaseManagement() {
                 title={!retryScope ? t("admin_purchase.retry_scope_unavailable") : undefined}
                 onClick={() => setCreateOpen(true)}>{t("admin_purchase.btn_create")}</Button>
             )}
+            {can("purchase.edit") && <Button onClick={() => setSuggestionOpen(true)}>{t("admin_purchase.suggestion_title")}</Button>}
             <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
           </Space>
         </Space>
@@ -311,6 +314,9 @@ function PurchaseManagement() {
         onClose={() => setCreateOpen(false)}
         onDone={() => { setCreateOpen(false); refetch(); }}
       />
+      <PoSuggestionModal open={suggestionOpen} suppliers={suppliers}
+        onClose={() => setSuggestionOpen(false)}
+        onCreated={() => { setSuggestionOpen(false); void refetch(); }} />
       <SupplierManager open={suppliersOpen} suppliers={suppliers} onClose={() => setSuppliersOpen(false)}
         onSaved={() => refetchSuppliers()} />
       <ReceivePOModal

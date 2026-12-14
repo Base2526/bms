@@ -394,6 +394,8 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
     origin: "coverage",
   },
   { q: "คิวติดตามลูกค้าใช้ยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "followup.review-queue", origin: "coverage" },
+  { q: "ตรวจแคมเปญ retention ก่อนส่งยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "retention.review-campaign", origin: "coverage" },
+  { q: "ตรวจคำขอคืนสินค้าของลูกค้ายังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "orders.review-return-request", origin: "coverage" },
   { q: "ตั้งกฎติดตามลูกค้ายังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "followup.configure-rules", origin: "coverage" },
   { q: "เคสร้านขายยาเดินยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "pharmacy.case-flow", origin: "coverage" },
   { q: "ทำงานจากคิวเภสัชกรยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "pharmacy.process-queue", origin: "coverage" },

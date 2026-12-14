@@ -2465,6 +2465,9 @@ Source of each rule: [pos-backend-recheck-2026-12-07.md](architecture/pos-backen
   customer-with-order counts; staff AI needs `coupon.view` for coupon details. The admin Dashboard
   hides shop-wide channel/operational/Action Center/AI health cards for restricted users, and those
   GraphQL queries reject them because the underlying events lack reliable branch attribution.
+  The separate source-action work queue reads only payment-slip and packing-order rows with a
+  persisted branch, filters by the actor's allowed locations, and rechecks branch access in the
+  source transition transaction; it never exposes the shop-wide aggregate queue.
 - **Staff permissions never run with another storefront identity.** `loadPermissions` refuses
   `x-scope: web` when the storefront user id differs from the staff id (`MIXED_IDENTITY`).
 - **POS device-only reads mask phone numbers.** Member search/preview/enrol summaries, recent/last

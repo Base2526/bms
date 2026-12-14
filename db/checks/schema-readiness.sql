@@ -2,6 +2,16 @@
 -- บนเซิร์ฟเวอร์:  docker compose ... exec -T postgres psql -U <user> -d <db> < readiness.sql
 CREATE TEMP TABLE bms_schema_readiness AS
 WITH required(migration, kind, tbl, col, impact, expected) AS (VALUES
+    ('10.167__bms_retention_campaigns.sql', 'table', 'bms_retention_marketing_consents', NULL, 'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records', NULL),
+    ('10.167__bms_retention_campaigns.sql', 'table', 'bms_retention_campaigns', NULL, 'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records', NULL),
+    ('10.167__bms_retention_campaigns.sql', 'table', 'bms_retention_campaign_recipients', NULL, 'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records', NULL),
+    ('10.167__bms_retention_campaigns.sql', 'table', 'bms_retention_campaign_events', NULL, 'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records', NULL),
+    ('10.166__bms_customer_return_requests.sql', 'table', 'bms_customer_return_tokens', NULL, 'After-sale customer request and evidence pages require private tokens, requests, events and evidence', NULL),
+    ('10.166__bms_customer_return_requests.sql', 'table', 'bms_customer_return_requests', NULL, 'After-sale customer request and evidence pages require private tokens, requests, events and evidence', NULL),
+    ('10.166__bms_customer_return_requests.sql', 'table', 'bms_customer_return_events', NULL, 'After-sale customer request and evidence pages require private tokens, requests, events and evidence', NULL),
+    ('10.166__bms_customer_return_requests.sql', 'table', 'bms_customer_return_evidence', NULL, 'After-sale customer request and evidence pages require private tokens, requests, events and evidence', NULL),
+    ('10.165__bms_purchase_suggestion_previews.sql', 'table', 'bms_purchase_suggestion_previews', NULL, 'Purchase suggestion review needs a short-lived tenant-bound preview before PO confirmation', NULL),
+    ('10.164__bms_action_source_items.sql', 'table', 'bms_action_source_items', NULL, 'Action Center needs exact source evidence to display and close payment or packing tasks', NULL),
     ('10.163__bms_store_credit_issue_retry_identity.sql', 'column', 'bms_store_credits', 'issue_request_key_hash', 'Issuing store credit requires an exact retry identity and same-transaction audit', NULL),
     ('10.163__bms_store_credit_issue_retry_identity.sql', 'column', 'bms_store_credits', 'issue_request_hash', 'Issuing store credit requires an exact retry identity and same-transaction audit', NULL),
     ('10.163__bms_store_credit_issue_retry_identity.sql', 'constraint', 'bms_store_credits', 'bms_store_credit_issue_request_identity_check', 'Issuing store credit requires an exact retry identity and same-transaction audit', 'issue_request_key_hash'),

@@ -26,6 +26,7 @@ test("order list fetches requested child fields once and denies before reads", a
   const mocks: Record<string, unknown> = {
     "@/lib/db": { query: async () => { calls.push("list-query"); return { rows }; } },
     "@/lib/bms/orders": { canAccessOrderBranch: async () => branchAllowed },
+    "@/lib/bms/customerReturnRequests": {},
     "@/lib/bms/restaurantOrdering": {},
     "@/lib/bms/shipping": { MARKETPLACE_CHANNELS: new Set(["shopee", "lazada"]) },
     "@/lib/bms/membership": {

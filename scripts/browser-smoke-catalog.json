@@ -1117,6 +1117,28 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/retail-growth-admin-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": ["built Web on loopback", "intercepted admin and GraphQL APIs"],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic admin session and GraphQL responses"
+    },
+    {
+      "file": "scripts/retail-growth-public-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": ["built Web on loopback", "invalid public tokens"],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Public invalid-link UI with no customer data or database writes"
+    },
+    {
       "file": "scripts/retail-kiosk-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
