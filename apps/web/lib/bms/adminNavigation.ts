@@ -149,6 +149,10 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     section: "sales", workspace: "SHOP", visible: (ctx) => ctx.can("order.view"),
   },
   {
+    id: "sales.return-requests", route: "/admin/return-requests", labelKey: "admin_nav.return_requests",
+    section: "sales", workspace: "SHOP", visible: (ctx) => ctx.can("order.return"),
+  },
+  {
     id: "sales.quotations", route: "/admin/quotations", labelKey: "admin_nav.quotations",
     section: "sales", workspace: "SHOP", visible: (ctx) => ctx.can("quotation.view"),
   },
@@ -300,6 +304,10 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     id: "customers.followup-queue", route: "/admin/followup-queue", labelKey: "admin_nav.followup_queue",
     section: "customers", workspace: "SHOP", visible: canSeeFollowupQueue,
+  },
+  {
+    id: "customers.retention-campaigns", route: "/admin/retention-campaigns", labelKey: "admin_nav.retention_campaigns",
+    section: "customers", workspace: "SHOP", visible: (ctx) => ctx.can("retention.view"),
   },
 
   // ---- การเงินและรายงาน ----

@@ -19,6 +19,7 @@ import {
   Empty,
   Input,
   Select,
+  Modal,
 } from "antd";
 import Link from "next/link";
 import RestaurantRequestQueue from '@/components/RestaurantRequestQueue';
@@ -107,6 +108,12 @@ const M_RETAIL_HANDOVER = gql`mutation ($id: ID!) { bmsHandoverRetailPickup(id: 
 const M_COMPLETE = gql`mutation ($id: ID!) { bmsCompleteOrder(id: $id) }`;
 const M_CANCEL = gql`mutation ($id: ID!) { bmsCancelOrder(id: $id, confirmed: true) }`;
 const M_RETURN = gql`mutation ($id: ID!) { bmsReturnOrder(id: $id, confirmed: true) }`;
+const M_ISSUE_RETURN_LINK = gql`mutation ($orderId: ID!, $conversationId: ID!, $evidenceMessageId: ID!) {
+  bmsIssueCustomerReturnToken(orderId: $orderId, conversationId: $conversationId, evidenceMessageId: $evidenceMessageId)
+}`;
+const M_REVOKE_RETURN_LINK = gql`mutation ($orderId: ID!) {
+  bmsRevokeCustomerReturnTokens(orderId: $orderId, confirmed: true)
+}`;
 const STAFF_F = `id name avatar email`;
 const Q_JOURNEY = gql`
   query ($orderId: ID!) {
@@ -195,6 +202,14 @@ function OrdersManagement() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
+  const [returnLinkOrderId, setReturnLinkOrderId] = useState<string | null>(null);
+  const [returnConversationId, setReturnConversationId] = useState("");
+  const [returnMessageId, setReturnMessageId] = useState("");
+
+  useEffect(() => {
+    const orderId = new URLSearchParams(window.location.search).get("orderId")?.trim();
+    if (orderId && /^[0-9a-f-]{36}$/i.test(orderId)) setSearchInput(orderId);
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -232,6 +247,28 @@ function OrdersManagement() {
   const [complete, { loading: l4 }] = useMutation(M_COMPLETE, opts(t("admin_orders.completed_success")));
   const [cancel, { loading: l5 }] = useMutation(M_CANCEL, opts(t("admin_orders.cancelled_success")));
   const [ret, { loading: l6 }] = useMutation(M_RETURN, opts(t("admin_orders.returned_success")));
+  const [issueReturnLink, { loading: issuingReturnLink }] = useMutation(M_ISSUE_RETURN_LINK);
+  const [revokeReturnLink, { loading: revokingReturnLink }] = useMutation(M_REVOKE_RETURN_LINK);
+  const issueCustomerLink = async (orderId: string) => {
+    try {
+      const result = await issueReturnLink({ variables: { orderId, conversationId: returnConversationId.trim(),
+        evidenceMessageId: returnMessageId.trim() } });
+      const token = result.data?.bmsIssueCustomerReturnToken?.token;
+      if (!token) throw new Error(t("admin_orders.return_link_failed"));
+      const url = `${window.location.origin}/returns/${encodeURIComponent(token)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        message.success(t("admin_orders.return_link_copied"));
+      } catch {
+        Modal.info({ title: t("admin_orders.return_link_issue"), content: <Typography.Text copyable>{url}</Typography.Text> });
+      }
+      setReturnLinkOrderId(null);
+      setReturnConversationId("");
+      setReturnMessageId("");
+    } catch (error: any) {
+      Modal.error({ title: t("admin_orders.return_link_failed"), content: error?.message || t("admin_orders.return_link_failed") });
+    }
+  };
   const busy = l2 || l3 || lRetailReady || lRetailHandover || l4 || l5 || l6;
 
   const fetchedOrders: Order[] = data?.bmsOrders || [];
@@ -273,6 +310,16 @@ function OrdersManagement() {
     const doneBtn = <Button key="done" type="link" size="small" icon={<CheckCircleOutlined />} disabled={busy} onClick={() => complete(v)}>{t("admin_orders.btn_done")}</Button>;
     const cancelBtn = <CancelBtn key="c" onOk={() => cancel(v)} disabled={busy} t={t} />;
     const returnBtn = <ReturnBtn key="r" onOk={() => ret(v)} disabled={busy} t={t} />;
+    const returnLinkBtn = <Button key="return-link" type="link" size="small" disabled={issuingReturnLink}
+      onClick={() => setReturnLinkOrderId(r.id)}>{t("admin_orders.return_link_issue")}</Button>;
+    const revokeLinkBtn = <Popconfirm key="revoke-return-link" title={t("admin_orders.return_link_revoke_confirm")}
+      okText={t("admin_orders.return_link_revoke")} cancelText={t("common.cancel")}
+      onConfirm={async () => {
+        try { await revokeReturnLink({ variables: { orderId: r.id } }); message.success(t("admin_orders.return_link_revoked")); }
+        catch (error: any) { message.error(error?.message || t("admin_orders.return_link_failed")); }
+      }}>
+      <Button type="link" size="small" disabled={revokingReturnLink}>{t("admin_orders.return_link_revoke")}</Button>
+    </Popconfirm>;
 
     switch (r.status) {
       case "PENDING":
@@ -289,10 +336,10 @@ function OrdersManagement() {
         break;
       case "SHIPPED":
         if (can("order.pay")) btns.push(doneBtn);
-        if (can("order.return")) btns.push(returnBtn);
+        if (can("order.return")) btns.push(returnBtn, returnLinkBtn, revokeLinkBtn);
         break;
       case "COMPLETED":
-        if (can("order.return")) btns.push(returnBtn);
+        if (can("order.return")) btns.push(returnBtn, returnLinkBtn, revokeLinkBtn);
         break;
     }
     return btns.length ? btns : [<span key="none" style={{ color: "#999" }}>—</span>];
@@ -375,6 +422,19 @@ function OrdersManagement() {
 
   return (
     <div>
+      <Modal open={!!returnLinkOrderId} title={t("admin_orders.return_link_verify_title")}
+        onCancel={() => setReturnLinkOrderId(null)} onOk={() => returnLinkOrderId && void issueCustomerLink(returnLinkOrderId)}
+        okText={t("admin_orders.return_link_issue")} okButtonProps={{ disabled: !returnConversationId.trim() || !/^\d+$/.test(returnMessageId) }}
+        confirmLoading={issuingReturnLink}>
+        <Typography.Paragraph>{t("admin_orders.return_link_verify_desc")}</Typography.Paragraph>
+        <Typography.Paragraph copyable>{lang === "en" ? "Request a return link" : "ขอลิงก์คืนสินค้า"}</Typography.Paragraph>
+        <Space direction="vertical" style={{ width: "100%" }}>
+          <Input aria-label={t("admin_orders.return_link_conversation_id")} placeholder={t("admin_orders.return_link_conversation_id")}
+            value={returnConversationId} onChange={event => setReturnConversationId(event.target.value)} />
+          <Input aria-label={t("admin_orders.return_link_message_id")} placeholder={t("admin_orders.return_link_message_id")}
+            inputMode="numeric" value={returnMessageId} onChange={event => setReturnMessageId(event.target.value)} />
+        </Space>
+      </Modal>
       <RestaurantRequestQueue english={lang === 'en'} canReview={can('order.create')} />
       <AdminPageHeader title={t("admin_orders.page_title")}>
         <Input.Search
@@ -408,6 +468,7 @@ function OrdersManagement() {
           options={locations.map((l) => ({ value: l.id, label: `${l.name} (${l.branchCode})` }))}
         />
         <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_orders.refresh")}</Button>
+        {can("order.return") && <Link href="/admin/return-requests"><Button>{t("admin_orders.return_requests_queue")}</Button></Link>}
       </AdminPageHeader>
 
       <Alert

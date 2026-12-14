@@ -6,7 +6,7 @@ const output = ".test-output/dashboard-actions";
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
-  for (const [width, manage] of [[1440, true], [390, true], [1440, false]]) {
+  for (const [width, manage, restricted] of [[1440, true, false], [390, true, false], [1440, false, false], [390, true, true]]) {
     const context = await browser.newContext({ viewport: { width, height: 1000 } });
     await context.addCookies([{ name: "ADMIN_COOKIE", value: "FAKE-browser-fixture", url: base }, { name: "lang", value: "th", url: base }]);
     const actions = Array.from({ length: 30 }, (_, index) => ({
@@ -14,6 +14,8 @@ try {
       evidence: { count: index + 1 }, expectedImpact: "ผลกระทบทดสอบ", expectedImpactEn: "FAKE impact", confidence: 0.85,
       ownerName: null, dueAt: "2026-01-01T10:00:00Z", deepLink: "/admin/orders", status: index < 5 ? "NEW" : index < 8 ? "ACCEPTED" : "EXPIRED",
       statusReason: index >= 8 ? "signal_cleared" : null, measuredOutcome: null,
+      sourceType: null, sourceId: null, sourceLocationId: null, sourceState: null, resolutionState: null,
+      sourceFirstSeenAt: null, sourceVerifiedAt: null,
     }));
     const orderRows = Array.from({ length: 101 }, (_, index) => ({
       id:`FAKE-ORDER-${index}`, channel:"web", customer_ref:`FAKE Customer ${index}`, status:"COMPLETED",
@@ -29,7 +31,7 @@ try {
       total_spent:0, order_count:0, created_at:"2026-11-14T00:00:00Z", identities:[], addresses:[],
       orders:[], coupons:[], membership:null,
     }));
-    const calls = [], mutations = [], errors = [], consoleErrors = [], reportRanges = [], orderOffsets = [], customerOffsets = [];
+    const calls = [], sourceCalls = [], mutations = [], errors = [], consoleErrors = [], reportRanges = [], orderOffsets = [], customerOffsets = [];
     let metricsReads = 0, failList = false;
     await context.route("**/api/**", async route => {
       const path = new URL(route.request().url()).pathname;
@@ -40,7 +42,18 @@ try {
         if (q.includes("bmsSalesSummary")) reportRanges.push({ from:v.from, to:v.to });
         let data = {};
         if (/\bmutation\b/.test(q)) mutations.push({ q, v });
-        if (q.includes("MyBmsPermissions")) data = { myBmsPermissions: ["report.view", ...(manage ? ["action.manage", "order.view", "customer.view", "product.view"] : [])] };
+        if (q.includes("MyBmsPermissions")) data = { myBmsPermissions: ["report.view", ...(manage ? ["action.manage", "order.view", "order.return", "customer.view", "product.view", "payment.view"] : [])] };
+        else if (q.includes("SourceActionQueue")) {
+          sourceCalls.push(v);
+          data = { bmsActionSourceWorkQueue: { totalCount: 1, pendingCount: 1,
+            locations: [{ id: "11111111-1111-4111-8111-111111111111", name: "FAKE Branch", branchCode: "FAKE" }],
+            owners: [{ id: "22222222-2222-4222-8222-222222222222", name: "FAKE owner" }],
+            items: [{ id: "33333333-3333-4333-8333-333333333333", title: "ตรวจสลิป FAKE", titleEn: "Review FAKE slip",
+              status: "NEW", ownerName: "FAKE owner", dueAt: "2026-01-01T10:00:00Z",
+              deepLink: "/admin/payment?paymentId=44444444-4444-4444-8444-444444444444",
+              sourceType: "PAYMENT_SLIP", sourceId: "44444444-4444-4444-8444-444444444444",
+              sourceLocationId: "11111111-1111-4111-8111-111111111111", sourceState: "PENDING", resolutionState: "OPEN" }] } };
+        }
         else if (q.includes("DashboardActionList")) {
           calls.push(v);
           if (failList) return route.fulfill({ json: { errors: [{ message: "FAKE failed read" }] } });
@@ -59,7 +72,7 @@ try {
           data = { bmsTransitionAction: { id: a.id, status: a.status } };
         } else if (q.includes("bmsDashboard")) data = { bmsDashboard: {
           revenueTotal: 3500, revenueToday: 500, orderCount: 5, lowStockCount: 4, customerCount: 3,
-          restrictedToBranches: false,
+          restrictedToBranches: restricted,
           ordersByStatus: [], topProducts: [], topCustomers: [], salesDaily: [{ day:"2026-11-14", revenue:500, orders:1 }], couponSummary: null,
         } };
         else if (q.includes("bmsLowStock")) data = { bmsLowStock: [{
@@ -124,7 +137,30 @@ try {
     const drawer = page.getByRole("dialog");
     try {
       await page.goto(`${base}/admin/dashboard`, { waitUntil: "domcontentloaded", timeout: 120000 });
+      if (restricted) {
+        await page.getByText("คิวงานจากรายการต้นทาง", { exact: true }).waitFor();
+        await page.getByText("ตรวจสลิป FAKE", { exact: true }).waitFor();
+        assert.equal(await tasks.count(), 0, "shop-wide Action Center stays hidden for restricted staff");
+        assert.equal(calls.length, 0, "restricted staff must not call the shop-wide action read");
+        const dueRead = page.waitForRequest(request => request.url().includes("/api/graphql") &&
+          (request.postData() || "").includes('"dueBefore":"2026-12-14"'));
+        await page.locator('input[aria-label="กำหนดเสร็จก่อนวันที่"]').fill("2026-12-14");
+        await dueRead;
+        assert.ok(sourceCalls.some(v => v.dueBefore === "2026-12-14"));
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.screenshot({ path: `${output}/${width}-restricted-source-queue.png`, fullPage: false });
+        assert.deepEqual(errors, []);
+        continue;
+      }
       await tasks.getByRole("button", { name: "งานทดสอบ 0", exact: true }).waitFor();
+      if (manage) {
+        const sourceQueue = page.getByText("คิวงานจากรายการต้นทาง", { exact: true });
+        await sourceQueue.waitFor();
+        await page.getByText("ตรวจสลิป FAKE", { exact: true }).waitFor();
+        assert.ok(sourceCalls.some(v => v.group === "ALL" && v.offset === 0));
+        assert.equal(await page.getByRole("link", { name: "เปิดรายการต้นทาง" }).first().getAttribute("href"),
+          "/admin/payment?paymentId=44444444-4444-4444-8444-444444444444");
+      }
       await page.waitForTimeout(300);
       assert.deepEqual(consoleErrors.filter(text => text.includes("go.apollo.dev/c/err")), [],
         "the complete initial GraphQL fixture must not produce Apollo missing-field errors");
@@ -216,6 +252,16 @@ try {
         await page.waitForURL("**/admin/orders");
         await page.getByRole("button", { name:"รายการชุดถัดไป" }).waitFor();
         await page.getByText("แสดง 100 รายการในชุดนี้").waitFor();
+        await page.getByRole("button", { name: "ออกลิงก์คำขอคืน", exact: true }).first().click();
+        const returnDialog = page.getByRole("dialog");
+        await returnDialog.getByText("ขอลิงก์คืนสินค้า", { exact: true }).waitFor();
+        assert.equal(await returnDialog.getByRole("button", { name: "ออกลิงก์คำขอคืน" }).isDisabled(), true);
+        await returnDialog.getByRole("textbox", { name: "รหัสบทสนทนา LINE ที่ตรวจแล้ว" })
+          .fill("11111111-1111-4111-8111-111111111111");
+        await returnDialog.getByRole("textbox", { name: "รหัสข้อความคำขอขาเข้า" }).fill("42");
+        assert.equal(await returnDialog.getByRole("button", { name: "ออกลิงก์คำขอคืน" }).isEnabled(), true);
+        await returnDialog.getByRole("button", { name: "ยกเลิก" }).click();
+        assert.equal(mutations.some(({ q }) => q.includes("bmsIssueCustomerReturnToken")), false);
         await page.getByRole("button", { name:"รายการชุดถัดไป" }).click();
         await page.getByText("รายการ 101–101").waitFor();
         await page.getByText("แสดง 1 รายการในชุดนี้").waitFor();

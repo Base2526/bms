@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import type { PoolClient } from "pg";
 
 /** Completed merchandise refunds, allocated once per order before date/branch filtering. */
 export async function getCompletedMerchandiseRefunds(
@@ -56,4 +57,42 @@ export async function getCompletedMerchandiseRefunds(
     total += amount;
   }
   return { total, byDay };
+}
+
+/** Exact-order view of the same completed, merchandise-capped events for cohort accounting. */
+export async function getCompletedMerchandiseRefundsForOrdersInTx(
+  client: PoolClient, tenantId: string, orderIds: readonly string[],
+): Promise<Map<string, { total: number; pos: number }>> {
+  const byOrder = new Map<string, { total: number; pos: number }>();
+  if (!orderIds.length) return byOrder;
+  const result = await client.query<{ order_id: string; completed_refunds: string; pos_refunds: string }>(
+    `WITH raw_refund_events AS (
+       SELECT pr.order_id, 'pos:' || a.id::text AS event_id,a.amount,o.total_amount,
+         COALESCE(a.completed_at,a.updated_at) AS occurred_at
+       FROM bms_pos_refund_allocations a
+       JOIN bms_pos_returns pr ON pr.tenant_id=a.tenant_id AND pr.id=a.pos_return_id
+       JOIN bms_orders o ON o.tenant_id=pr.tenant_id AND o.id=pr.order_id
+       WHERE a.tenant_id=$1 AND a.status='COMPLETED'
+       UNION ALL
+       SELECT p.order_id,'payment:' || p.id::text AS event_id,p.amount,o.total_amount,
+         COALESCE(p.refunded_at,p.updated_at) AS occurred_at
+       FROM bms_payments p JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
+       WHERE p.tenant_id=$1 AND p.status='REFUNDED'
+         AND NOT EXISTS(SELECT 1 FROM bms_pos_refund_allocations a
+           WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id)
+     ), refund_events AS (
+       SELECT order_id,event_id,GREATEST(LEAST(amount,total_amount-COALESCE(SUM(amount) OVER (
+         PARTITION BY order_id ORDER BY occurred_at,event_id
+         ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0)),0) AS amount
+       FROM raw_refund_events
+     )
+     SELECT order_id,COALESCE(SUM(amount),0) AS completed_refunds,
+       COALESCE(SUM(amount) FILTER (WHERE event_id LIKE 'pos:%'),0) AS pos_refunds
+       FROM refund_events WHERE order_id=ANY($2::uuid[]) GROUP BY order_id`,
+    [tenantId, [...orderIds]],
+  );
+  for (const row of result.rows) byOrder.set(row.order_id, {
+    total: Number(row.completed_refunds), pos: Number(row.pos_refunds),
+  });
+  return byOrder;
 }
