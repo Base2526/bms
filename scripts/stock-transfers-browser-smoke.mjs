@@ -187,12 +187,17 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("dialog", (dialog) => dialog.accept());
     const select = async (label, value) => {
-      await page.getByLabel(label, { exact: true }).click();
-      await page
-        .locator(".ant-select-item-option:visible")
-        .filter({ hasText: value })
-        .last()
-        .click();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await page.getByLabel(label, { exact: true }).click();
+        try {
+          await page.locator(".ant-select-item-option:visible")
+            .filter({ hasText: value }).last().click({ timeout: 3000 });
+          return;
+        } catch (error) {
+          await page.keyboard.press("Escape");
+          if (attempt === 2) throw error;
+        }
+      }
     };
     const retry = () =>
       page.getByRole("button", { name: "ตรวจผลคำขอเดิม", exact: true });

@@ -13,6 +13,8 @@ import {
 import { getVatSettings } from "@/lib/bms/taxDocuments";
 import { updateTenantIdentity } from "@/lib/bms/platform";
 import { getOnboardingProgress, updateOnboardingProgress } from "@/lib/bms/onboarding";
+import { getGoLiveReadiness } from "@/lib/bms/goLiveReadiness";
+import { loadPermissions } from "@/lib/bms/permissions";
 import { listLocationsForUser } from "@/lib/bms/locations";
 import { listEmergencyFacilities, upsertEmergencyFacility, deactivateEmergencyFacility,
   EmergencyFacilityError, type EmergencyFacilityInput } from "@/lib/bms/emergencyFacilities";
@@ -66,6 +68,10 @@ export const bmsStoreProfileResolvers = {
     async bmsOnboardingProgress(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
       return getOnboardingProgress(getTenantId(ctx));
+    },
+    async bmsGoLiveReadiness(_p: unknown, _a: unknown, ctx: any) {
+      requireTenantAdmin(ctx);
+      return getGoLiveReadiness(getTenantId(ctx), await loadPermissions(ctx));
     },
   },
   Mutation: {
