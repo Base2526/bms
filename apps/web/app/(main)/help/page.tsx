@@ -33,6 +33,13 @@ import { resolveBilingual, type Bilingual } from '@/lib/static-page-i18n';
 
 const { Title, Paragraph, Text } = Typography;
 
+const wrappedTag: React.CSSProperties = {
+  maxWidth: '100%',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  marginInlineEnd: 0,
+};
+
 const ICONS: Record<string, React.ReactNode> = {
   shop: <ShopOutlined />,
   message: <MessageOutlined />,
@@ -665,7 +672,7 @@ export default function HelpPage() {
                 <Space direction="vertical" size={14} style={{ width: '100%' }}>
                   <Tag
                     color="gold"
-                    style={{ width: 'fit-content', borderRadius: 999, paddingInline: 12, margin: 0 }}
+                    style={{ ...wrappedTag, width: 'fit-content', borderRadius: 999, paddingInline: 12, margin: 0 }}
                   >
                     {c.badge}
                   </Tag>
@@ -779,8 +786,10 @@ export default function HelpPage() {
                       {c.restockExamples.map((item) => (
                         <Col xs={24} md={8} key={item.situation}>
                           <Card size="small" style={{ height: '100%', borderRadius: 16 }}>
-                            <Space direction="vertical" size={8}>
-                              <Tag color="gold">{item.situation}</Tag>
+                            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                              <Tag color="gold" style={wrappedTag}>
+                                {item.situation}
+                              </Tag>
                               <Paragraph style={{ margin: 0 }}>{item.outcome}</Paragraph>
                             </Space>
                           </Card>
@@ -803,7 +812,7 @@ export default function HelpPage() {
                       <Col xs={24} md={12} key={item.title}>
                         <Card style={{ height: '100%', borderRadius: 18 }}>
                           <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                            <Tag color="blue">{item.title}</Tag>
+                            <Tag color="blue" style={wrappedTag}>{item.title}</Tag>
                             <div>
                               <Text strong>{c.customerLabel}</Text>
                               <Paragraph style={{ margin: '4px 0 0' }}>{item.customer}</Paragraph>
@@ -878,7 +887,7 @@ export default function HelpPage() {
                         <Space direction="vertical" size={8}>
                           <Text strong>{c.aiCanTitle}</Text>
                           {c.aiCanTags.map((tag) => (
-                            <Tag color="blue" key={tag}>
+                            <Tag color="blue" key={tag} style={wrappedTag}>
                               {tag}
                             </Tag>
                           ))}
@@ -890,7 +899,7 @@ export default function HelpPage() {
                         <Space direction="vertical" size={8}>
                           <Text strong>{c.aiCannotTitle}</Text>
                           {c.aiCannotTags.map((tag) => (
-                            <Tag color="red" key={tag}>
+                            <Tag color="red" key={tag} style={wrappedTag}>
                               {tag}
                             </Tag>
                           ))}
@@ -904,6 +913,7 @@ export default function HelpPage() {
 
             <section id="faq" style={{ scrollMarginTop: 88 }}>
               <Card
+                styles={{ title: { whiteSpace: 'normal', paddingBlock: 12 } }}
                 title={
                   <Space>
                     <QuestionCircleOutlined />
@@ -948,8 +958,8 @@ export default function HelpPage() {
             </Card>
 
             <Card title={c.sidebarStatusTitle} style={{ borderRadius: 20 }}>
-              <Space direction="vertical" size={10}>
-                <Tag color="processing" icon={<BookOutlined />}>
+              <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                <Tag color="processing" icon={<BookOutlined />} style={wrappedTag}>
                   {c.sidebarStatusTag}
                 </Tag>
                 <Paragraph type="secondary" style={{ margin: 0 }}>

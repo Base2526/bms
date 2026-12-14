@@ -4804,6 +4804,7 @@ const en = {
     sample_status_failed: "Couldn't load sample-data status",
     sample_delete_failed: "Couldn't delete the sample data",
     sample_delete_success: "Deleted the entire Starter Catalog",
+    progress_failed: "Could not verify onboarding progress. Reload to check the saved steps.",
     skip_saved: "Saved — this step is marked as skipped",
     page_title: "Get your shop up and running",
     page_subtitle: "Use this checklist to take your shop from “signed up” to “ready to sell through AI and real back-office workflows”",
@@ -7162,6 +7163,7 @@ const en = {
     error: "Preview unavailable. Check inputs, permissions and recipe evidence; old results are not shown.",
   },
   admin_reports: {
+    choose_branch: "Select a branch to view the report",
     tax_accounting_guide: "Tax & accounting guide",
     allocation_title: "Monthly expense allocation",
     net_profit_title: "Monthly net profit from recorded evidence",
@@ -7948,6 +7950,7 @@ const en = {
     copy_message: "Copy message",
   },
   admin_inbox_mentions: {
+    read_failed: "Could not verify read status. Reload your mentions.",
     mark_all_read_success: "All marked as read",
     no_permission: "You don't have permission to view this page",
     page_title: "My Mentions",

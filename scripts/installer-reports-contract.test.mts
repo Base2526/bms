@@ -8,6 +8,7 @@ import { PassThrough } from "node:stream";
 import type { IncomingMessage } from "node:http";
 import { normalizeInstallerReport, unpackInstallerReport, readInstallerReportBody, redactInstallerText } from "../apps/web/lib/bms/installerReportFormat.ts";
 import { readInstallerReportUpload } from "../apps/web/lib/bms/installerReportUpload.ts";
+import { skipPortablePowerShell, windowsPowerShell } from "./testing/portablePowerShell.mjs";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const tar = require("tar-stream");
@@ -63,7 +64,7 @@ test("TAR.GZ is read in memory and only diagnostics are retained", async () => {
   assert.equal(await unpackInstallerReport(body), unix());
   assert.equal(await unpackInstallerReport(Buffer.from(JSON.stringify(windows))), JSON.stringify(windows));
 });
-test("Windows .NET ZIP report round trips and rejects an oversized ZIP entry", { skip: process.platform !== "win32" }, async () => {
+test("Windows .NET ZIP report round trips and rejects an oversized ZIP entry", { skip: skipPortablePowerShell }, async () => {
   const zip = (text: string) => {
     const encoded = Buffer.from(text).toString("base64");
     const command = `Add-Type -AssemblyName System.IO.Compression
@@ -75,12 +76,12 @@ $entry.Write($bytes, 0, $bytes.Length)
 $entry.Dispose()
 $zip.Dispose()
 [Convert]::ToBase64String($stream.ToArray())`;
-    return Buffer.from(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 1024 * 1024 }).trim(), "base64");
+    return Buffer.from(execFileSync(windowsPowerShell, ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 1024 * 1024 }).trim(), "base64");
   };
   assert.equal(normalizeInstallerReport(await unpackInstallerReport(zip(JSON.stringify(windows)))).report.platform, "windows");
   // Avoid the Windows argv limit: expand the compressible input inside PowerShell.
   const bombScript = `Add-Type -AssemblyName System.IO.Compression; $s=New-Object IO.MemoryStream; $z=New-Object IO.Compression.ZipArchive($s,[IO.Compression.ZipArchiveMode]::Create,$true); $w=New-Object IO.StreamWriter($z.CreateEntry('diagnostics.json').Open()); $w.Write(('x'*100000)); $w.Dispose(); $z.Dispose(); [Convert]::ToBase64String($s.ToArray())`;
-  const bomb = Buffer.from(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", bombScript], { encoding: "utf8" }).trim(), "base64");
+  const bomb = Buffer.from(execFileSync(windowsPowerShell, ["-NoProfile", "-NonInteractive", "-Command", bombScript], { encoding: "utf8" }).trim(), "base64");
   await assert.rejects(unpackInstallerReport(bomb));
 });
 test("archives reject traversal, symlinks, duplicates, unknown files and decompression bombs", async () => {

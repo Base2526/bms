@@ -18,7 +18,7 @@ import {
 
 const { Title, Text } = Typography;
 
-const OUTER_STYLE = { display: "flex", justifyContent: "center", padding: "40px 16px" } as const;
+const OUTER_STYLE = { width: "100%", minWidth: 0, boxSizing: "border-box", display: "flex", justifyContent: "center", padding: "40px 16px" } as const;
 const CARD_STYLE = { width: 520, maxWidth: "100%" } as const;
 const TITLE_STYLE = { marginBottom: 8 } as const;
 const FORM_STYLE = { marginTop: 24 } as const;
@@ -347,9 +347,9 @@ function RegisterClientInner() {
             </Checkbox>
           </Form.Item>
 
-          <Space style={{ width: "100%", justifyContent: "space-between" }}>
+          <Space wrap style={{ width: "100%", justifyContent: "space-between" }}>
             <Text type="secondary">
-              {strings.alreadyHave} <a href="/admin/login">{strings.signIn}</a>
+              {strings.alreadyHave} <a href="/login">{strings.signIn}</a>
             </Text>
             <Button type="primary" htmlType="submit" loading={busy}>
               {busy ? strings.submitting : strings.submit}

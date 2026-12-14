@@ -131,13 +131,13 @@ async function newTemplate(extra: any = {}) {
   assert.equal(r.status, "OK");
   return r.id!;
 }
-async function newRun(extra: any = {}) {
+async function newRun(extra: any = {}, dueAt = due()) {
   const t = await newTemplate(extra);
   assert.equal(
     (await cmd({ action: "PUBLISH", id: t, version: 1 })).status,
     "OK",
   );
-  const r = await cmd({ action: "CREATE_RUN", templateId: t, dueAt: due() });
+  const r = await cmd({ action: "CREATE_RUN", templateId: t, dueAt });
   assert.equal(r.status, "OK");
   return r.id!;
 }
@@ -710,7 +710,8 @@ test("Release D: daily confirmation is immutable, rejects stale preview and expo
   }).format(new Date());
   const preview = await operationTeamSummary(scope, loc, date);
   assert.equal(preview.previous, null);
-  const id = await newRun();
+  // One hour from now can fall outside the Bangkok day being reviewed.
+  const id = await newRun({}, `${date}T12:00:00+07:00`);
   assert.equal(
     (
       await team({

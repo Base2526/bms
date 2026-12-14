@@ -88,6 +88,7 @@ export default function Page() {
   const { t } = useI18n();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
   const [saveProgress] = useMutation(M_PROGRESS);
+  const progressFailed = () => { message.error(t("admin_getting_started.progress_failed")); };
   const [applyStarterCategories, { loading: applyingCategories }] = useMutation(M_APPLY_STARTER_CATEGORIES);
   const [creatingSample, setCreatingSample] = useState(false);
   const [deletingSample, setDeletingSample] = useState(false);
@@ -198,7 +199,7 @@ export default function Page() {
         skipped: skippedKeys.filter((key) => !completedKeys.includes(key)),
         dismissed: Boolean(storedProgress?.dismissedAt),
       },
-    });
+    }).catch(progressFailed);
   }, [completedKeys.join("|"), data, loading, saveProgress, skippedKeys.join("|"), storedProgress?.dismissedAt]);
 
   if (error) {
@@ -263,13 +264,23 @@ export default function Page() {
 
   async function skipStep(key: string) {
     const skipped = Array.from(new Set([...skippedKeys, key])).filter((item) => !completedKeys.includes(item));
-    await saveProgress({ variables: { completed: completedKeys, skipped, dismissed: false } });
+    try {
+      await saveProgress({ variables: { completed: completedKeys, skipped, dismissed: false } });
+    } catch {
+      progressFailed();
+      return;
+    }
     message.info(t("admin_getting_started.skip_saved"));
-    await refetch();
+    await refetch().catch(() => message.error(t("admin_getting_started.load_error")));
   }
 
   async function dismissOnboarding() {
-    await saveProgress({ variables: { completed: completedKeys, skipped: skippedKeys, dismissed: true } });
+    try {
+      await saveProgress({ variables: { completed: completedKeys, skipped: skippedKeys, dismissed: true } });
+    } catch {
+      progressFailed();
+      return;
+    }
     window.location.assign("/admin/dashboard");
   }
 

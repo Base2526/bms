@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { getClient, query } from "../apps/web/lib/db.ts";
 import { fishIntakeOptions, getFishIntake, listFishIntakes, saveFishIntake, FishIntakeError } from "../apps/web/lib/bms/fishIntake.ts";
 import { fishLateCost, FishLateCostError } from "../apps/web/lib/bms/fishLateCost.ts";
+import { getFishOwnerAllocatedProfit } from "../apps/web/lib/bms/fishOwnerNet.ts";
 import { getFishOwnerSnapshot } from "../apps/web/lib/bms/fishOwnerRead.ts";
 import { saveFishStorageCount, FishOwnerError } from "../apps/web/lib/bms/fishOwnerOperations.ts";
 import { createFishDeliveryPlan, attachFishDeliveryOrder } from "../apps/web/lib/bms/fishOwnerOperations.ts";
@@ -292,6 +293,17 @@ test("unconfigured store currency explains rejection and leaves fish stock uncha
   const key=randomUUID();
   await query(`UPDATE bms_store_profile SET currency=NULL WHERE tenant_id=$1`,[tenant]);
   try {
+    await assert.rejects(getFishOwnerAllocatedProfit(tenant, actor, "2026-10-01"),
+      /NET_PROFIT_ALL_BRANCH_ACCESS_REQUIRED/);
+    const owner = (await query(`INSERT INTO users(name,username,email,role,role_id,tenant_id,password_hash,fake_test)
+      SELECT 'FAKE fish owner',$2,$2,'Administrator',id,$1,'x',true FROM roles
+      WHERE name='Administrator' ORDER BY id LIMIT 1 RETURNING id`,[tenant,`owner-${tenant}@example.invalid`])).rows[0].id;
+    const net = await getFishOwnerAllocatedProfit(tenant, owner, "2026-10-01");
+    assert.deepEqual(net, {
+      status: "MONTH_EVIDENCE_INCOMPLETE", day: "2026-10-01", month: "2026-10",
+      issues: ["NET_PROFIT_CURRENCY_REVIEW_REQUIRED"],
+    });
+    assert.ok(!("rows" in net), "missing currency cannot yield an allocated profit");
     await assert.rejects(saveFishIntake(tenant,actor,{kind:"LIVE",locationId:location,requestKey:key,
       lines:[{fishName:"FAKE fish",sku,size:"L",supplierName:"FAKE raft",billDate:"2026-11-15",
         receivedDate:"2026-11-15",billKg:"1.000",receivedKg:"1.000",purchaseAmount:"40.00"}]}),

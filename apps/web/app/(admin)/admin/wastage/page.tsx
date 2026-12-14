@@ -37,11 +37,11 @@ export default function WastagePage() {
   const history = useQuery(Q_WASTAGE, { skip: !canView, fetchPolicy: "cache-and-network" });
   const [loadProducts, products] = useLazyQuery(Q_PRODUCTS, { fetchPolicy: "network-only" });
   const [record, recordState] = useMutation(M_WASTAGE);
+  const locationId = Form.useWatch("locationId", form);
   if (!permsLoading && !canView) return <Alert closable type="error" showIcon message={t("admin_wastage.no_permission")} />;
 
   const productRows: Product[] = products.data?.bmsProducts?.items ?? [];
   const selected = productRows.find((row) => row.sku === selectedSku) ?? null;
-  const locationId = Form.useWatch("locationId", form);
   const variants = selected?.variants.filter((variant) => variant.locationId === locationId) ?? [];
   const rows: WastageRow[] = history.data?.bmsInventoryWastage ?? [];
 

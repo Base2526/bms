@@ -187,12 +187,16 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("dialog", (dialog) => dialog.accept());
     const select = async (label, value) => {
-      await page.getByLabel(label, { exact: true }).click();
-      await page
-        .locator(".ant-select-item-option:visible")
-        .filter({ hasText: value })
-        .last()
-        .click();
+      const input = page.getByLabel(label, { exact: true });
+      await input.click();
+      // Both menus list the same branches. The previous popup can still be fading out.
+      const listId = await input.getAttribute("aria-controls");
+      assert.ok(listId);
+      const popup = page.locator(".ant-select-dropdown").filter({
+        has: page.locator(`[id="${listId}"]`),
+      });
+      await popup.locator(".ant-select-item-option").filter({ hasText: value }).click();
+      await popup.waitFor({ state: "hidden" });
     };
     const retry = () =>
       page.getByRole("button", { name: "ตรวจผลคำขอเดิม", exact: true });

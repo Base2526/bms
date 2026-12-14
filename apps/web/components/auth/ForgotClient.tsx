@@ -38,6 +38,8 @@ function ForgotClientInner() {
 
   const outerStyle = useMemo(
     () => ({
+      width: "100%",
+      minWidth: 0,
       minHeight: "100dvh",
       display: "flex",
       alignItems: "flex-start",

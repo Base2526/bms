@@ -341,6 +341,16 @@ try {
     await desktopSummary.click();
     await headerPage.setViewportSize({ width: 1100, height: 900 });
     await headerPage.waitForFunction(() => [...document.querySelectorAll('header details[data-learning-header-menu="desktop"]')].every((menu) => !menu.open));
+    const help = await headerPage.goto(`${baseURL}/${lang}/help`, { waitUntil: "domcontentloaded" });
+    assert.equal(help.status(), 200);
+    await headerPage.getByText(lang === "en" ? "A few concrete examples" : "ตัวอย่างที่เห็นภาพ", { exact: true }).waitFor();
+    await headerPage.evaluate(() => document.fonts.ready);
+    for (const width of [1366, 1024, 768, 390, 320]) {
+      await headerPage.setViewportSize({ width, height: 900 });
+      await headerPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const overflow = await headerPage.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 1, `/help ${lang} at ${width}: overflow ${overflow}`);
+    }
     await headerContext.close();
   }
   const navigationContext = await browser.newContext();

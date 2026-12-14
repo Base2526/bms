@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Statistic, Table, Tabs, Typography, message } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
+import { operatorMessage } from "@/lib/operatorMessage";
 import { useI18n } from "@/lib/i18nContext";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 
@@ -21,7 +22,7 @@ type Profit = { sku: string; size: string; customer_id: string | null; customer_
   lot_no: string; grams: number; revenue: number; cost: number | null; profit: number | null };
 type AllocatedProfitRow = { sku: string; size: string; lotId: string; lotNo: string; customerId: string | null;
   customerName: string | null; revenue: string; grossProfit: string; allocatedSharedCost: string; allocatedNetProfit: string };
-type AllocatedProfit = { status: string; day: string; month: string; rows?: AllocatedProfitRow[];
+type AllocatedProfit = { status: string; day: string; month: string; issues?: string[]; rows?: AllocatedProfitRow[];
   monthlyMerchandiseRevenue?: string; monthlySharedCost?: string; selectedDaySharedCost?: string };
 type Plan = { id: string; location_id: string; customer_id: string; customer_name: string; due_on: string | null;
   note: string | null; arDue: number; pendingPayment: number; lines: Array<{ sku: string; size: string; agreedGrams: number; orderedGrams: number;
@@ -48,7 +49,7 @@ async function json(response: Response) {
 }
 
 export default function FishOwnerPage() {
-  const { lang } = useI18n();
+  const { lang, t: translate } = useI18n();
   const L = (th: string, en: string) => lang === "en" ? en : th;
   const kg = (grams: number | string | null | undefined) => `${(Number(grams ?? 0) / 1000).toLocaleString(lang === "en" ? "en-GB" : "th-TH",{maximumFractionDigits:3})} ${L("กก.","kg")}`;
   const baht = (value: number | string | null | undefined) => `${Number(value ?? 0).toLocaleString(lang === "en" ? "en-GB" : "th-TH",{minimumFractionDigits:2,maximumFractionDigits:2})} ${L("บาท","THB")}`;
@@ -286,7 +287,8 @@ export default function FishOwnerPage() {
           :<Typography.Text type="secondary">{L("กำไรหลังจัดสรรค่าใช้จ่ายต้องมีสิทธิ์รายจ่าย รายรับจากแพลตฟอร์ม และเอกสารภาษีเพิ่ม","Shared-cost allocation also requires expense, delivery-settlement and tax-document permissions")}</Typography.Text>}
         {netError&&<Alert closable type="error" message={netError}/>}
         {net&&net.status!=="READY"&&<Alert closable type="warning" message={L("ยังคำนวณกำไรหลังจัดสรรค่าใช้จ่ายไม่ได้","Shared-cost allocation is unavailable")}
-          description={L("ต้องมีหลักฐานยอดขาย ต้นทุน ล็อต และการจัดประเภทค่าใช้จ่ายครบตลอดเดือน รวมถึงยอดขายเดือนที่เป็นบวก","The month needs complete sales, cost, lot and reviewed-expense evidence, plus positive merchandise revenue")}/>}
+          description={net.issues?.[0]?.startsWith("NET_PROFIT_") ? operatorMessage(net.issues[0], translate) :
+            L("ต้องมีหลักฐานยอดขาย ต้นทุน ล็อต และการจัดประเภทค่าใช้จ่ายครบตลอดเดือน รวมถึงยอดขายเดือนที่เป็นบวก","The month needs complete sales, cost, lot and reviewed-expense evidence, plus positive merchandise revenue")}/>}
         {net?.status==="READY"&&<>
           <Alert closable type="info" message={L("ประมาณการตามสัดส่วนยอดขาย ไม่ใช่กำไรสุทธิตามบัญชีรายล็อต","Revenue-share management estimate, not statutory net profit by lot")}
             description={L(`เดือน ${net.month}: ค่าใช้จ่ายร่วมและผลต่างสต็อก ${baht(net.monthlySharedCost)} จัดสรรให้ยอดขายวันที่เลือก ${baht(net.selectedDaySharedCost)} ตามยอดสินค้าในบิลก่อนคืน ส่วนลดรวมและ VAT; รายการคืนแสดงยอดติดลบแต่ไม่รับค่าใช้จ่ายร่วมซ้ำ`,

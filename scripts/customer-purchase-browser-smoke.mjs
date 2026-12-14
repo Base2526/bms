@@ -97,7 +97,13 @@ try {
   await order.locator("button.ant-table-row-expand-icon").click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByText("FAKE ค่าเล่นบอร์ดเกม 60 นาที", { exact: true }).waitFor();
-  const bounds = await page.getByRole("region", { name: "รายละเอียดรายการ", exact: true }).boundingBox();
+  // The desktop sidebar animates out after the breakpoint changes.
+  const region = page.getByRole("region", { name: "รายละเอียดรายการ", exact: true });
+  await page.waitForFunction(element => {
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
+  }, await region.elementHandle());
+  const bounds = await region.boundingBox();
   assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390, JSON.stringify(bounds));
   await page.screenshot({ path: `${output}/mobile.png`, fullPage: true });
   assert.deepEqual(errors, []);

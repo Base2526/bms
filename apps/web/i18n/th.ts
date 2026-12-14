@@ -4806,6 +4806,7 @@ const th = {
     sample_status_failed: "โหลดสถานะข้อมูลตัวอย่างไม่สำเร็จ",
     sample_delete_failed: "ลบข้อมูลตัวอย่างไม่สำเร็จ",
     sample_delete_success: "ลบ Starter Catalog ทั้งชุดแล้ว",
+    progress_failed: "ยืนยันความคืบหน้าไม่ได้ โหลดหน้าใหม่เพื่อตรวจขั้นตอนที่บันทึกไว้",
     skip_saved: "บันทึกว่าข้ามขั้นตอนนี้ไว้แล้ว",
     page_title: "เริ่มต้นใช้งานร้านของคุณ",
     page_subtitle: "ใช้ checklist นี้เพื่อพาร้านจาก “สมัครสำเร็จ” ไปสู่ “พร้อมขายผ่าน AI และ workflow หลังบ้านจริง”",
@@ -7164,6 +7165,7 @@ const th = {
     error: "คำนวณไม่ได้ ตรวจข้อมูล สิทธิ์ และหลักฐานสูตร ระบบไม่แสดงผลเก่าทดแทน",
   },
   admin_reports: {
+    choose_branch: "เลือกสาขาเพื่อดูรายงาน",
     tax_accounting_guide: "คู่มือภาษีและบัญชี",
     allocation_title: "ปันส่วนค่าใช้จ่ายรายเดือน",
     net_profit_title: "กำไรสุทธิรายเดือนจากหลักฐานที่บันทึก",
@@ -7950,6 +7952,7 @@ const th = {
     copy_message: "คัดลอกข้อความ",
   },
   admin_inbox_mentions: {
+    read_failed: "ยืนยันสถานะการอ่านไม่ได้ โหลดรายการที่กล่าวถึงคุณอีกครั้ง",
     mark_all_read_success: "อ่านทั้งหมดแล้ว",
     no_permission: "ไม่มีสิทธิ์ดูหน้านี้",
     page_title: "เมนชันของฉัน",

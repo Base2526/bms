@@ -19,7 +19,7 @@ import {
 // import { useSession } from './lib/useSession';
 
 const PUBLIC = ["/admin/login"];
-const PROTECTED_PREFIXES = ['/chat']; // ต้องล็อกอินก่อนเข้าดู
+const PROTECTED_PREFIXES = ['/chat', '/my/posts', '/notification']; // ต้องล็อกอินก่อนเข้าดู
 const NOINDEX_PREFIXES = [
   "/admin",
   "/api",
@@ -29,6 +29,7 @@ const NOINDEX_PREFIXES = [
   "/bg/",
   "/tax-invoice/request",
   "/installer-report",
+  "/login",
   "/register",
   "/forgot",
   "/reset",
@@ -124,7 +125,7 @@ export function middleware(req: NextRequest) {
     const { pathname } = req.nextUrl;
 
     // ถ้าไม่มีทั้ง user/admin token และ path นี้อยู่ในกลุ่มที่ต้องล็อกอิน → redirect ไป /login
-    if (!userToken && !adminToken && PROTECTED_PREFIXES.some(p => pathname.startsWith(p))) {
+    if (!userToken && !adminToken && PROTECTED_PREFIXES.some(p => pathname === p || pathname.startsWith(p + "/"))) {
       const loginUrl = new URL('/login', req.url);
       // เก็บปลายทางเดิมรวม query string ไว้
       const next = pathname + (search || '');

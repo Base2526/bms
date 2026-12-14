@@ -17,7 +17,7 @@ import { getTenantId } from "@/lib/bms/tenant";
 import { REPORT_SCOPE_MESSAGES, resolveReportLocationScope } from "@/lib/bms/locations";
 
 /** Branch-restricted users read only their own branches (recheck 2026-12-07, K9a). */
-async function scopedLocation(ctx: any, requested: string | null | undefined): Promise<string | null> {
+export async function scopedLocation(ctx: any, requested: string | null | undefined): Promise<string | null> {
   const userId = ctx?.admin?.id == null ? null : String(ctx.admin.id);
   const scope = await resolveReportLocationScope(getTenantId(ctx), userId, requested);
   if (scope.ok) return scope.locationId;

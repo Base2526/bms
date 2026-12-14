@@ -485,7 +485,8 @@ export default function PostView({
         ? `${window.location.pathname}${window.location.search || ''}`
         : '/';
 
-    router.push(`/admin/login?next=${encodeURIComponent(nextPath)}`);
+    const login = nextPath.startsWith('/admin/') ? '/admin/login' : '/login';
+    router.push(`${login}?next=${encodeURIComponent(nextPath)}`);
     return false;
   }, [router, user]);
 
@@ -796,7 +797,7 @@ export default function PostView({
             </Link>
           )}
 
-          {userId === authorId && (
+          {userId && userId === authorId && (
             <>
               <Tooltip title={uiText("admin_ui.en_clone_d8cdb")}>
                 <Button
