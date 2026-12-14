@@ -1,5 +1,7 @@
 # สิทธิ์ผู้ใช้และขอบเขตรายงาน 13 ธันวาคม 2569
 
+> 14 ธ.ค. 2569 ดู [ผลหลังรวม develop และแก้เลข migration](POS-RECHECK-2026-12-14.md) ก่อนใช้ข้อมูลเดิมด้านล่าง สถานะทั้งระบบ **PARTIALLY VERIFIED**
+
 ฐาน `e552c62bf` ใช้ PostgreSQL 16 และ Redis 7 บน loopback ที่สร้างใหม่ด้วยรหัสสุ่ม ฐาน `bms_permissions_test` ติดตั้งผ่าน Retail Local migration runner และตรวจ schema readiness ก่อนใช้งาน ใช้ Next production build จากสำเนาแยกและข้อมูลสมมติ ไม่มีการส่งคำสั่งไปยังบัญชีหรือร้านจริง
 
 ## การตรวจสิทธิ์
