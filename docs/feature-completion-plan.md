@@ -1,6 +1,6 @@
 # BMS feature completion plan
 
-Retail growth A–E source work (`10.164`–`10.167`) and its still-open DB, browser, provider,
+Retail growth A–E source work (`10.165`–`10.168`) and its still-open DB, browser, provider,
 and pilot gates are tracked in the [2026-12-14 ledger](architecture/retail-growth-implementation-2026-12-14.md).
 The historical progress below is unchanged by source-only implementation.
 

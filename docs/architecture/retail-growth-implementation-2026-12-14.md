@@ -14,8 +14,8 @@ This ledger records source, test, and external evidence separately. No productio
 - Existing onboarding: progress and product import preview/partial commit. Gap: verified readiness
   and retry guidance.
 - Existing retention: propose-only cases and holdout. Gap: consent, delivery evidence, campaign flow.
-- Latest committed migration: `10.163`; numeric filename scan found no collisions on this branch.
-- Four new migrations `10.164`–`10.167` were added. A synthetic disposable PostgreSQL 16
+- After integration, AI history retains `10.164` and Action Center moves to `10.168`. See [upgrade handling](database.md).
+- Four new migrations `10.165`–`10.168` were added. A synthetic disposable PostgreSQL 16
   instance on loopback port 55435 applied all four in order and reapplied them without error.
   `scripts/testing/retail-growth-migration-contract.sql` verified all ten forced-RLS tables,
   ten tenant policies, app-role insert/read and cross-tenant denial. The separate
@@ -27,7 +27,7 @@ This ledger records source, test, and external evidence separately. No productio
 
 | ID | Status | Source and test evidence | Outstanding |
 | --- | --- | --- | --- |
-| A | VERIFIED(source), VERIFIED(DB schema only), VERIFIED(browser fixture) | `10.164`, exact source service/GraphQL/dashboard, 6 dashboard and 3 source tests; synthetic migration/RLS proof; dashboard and follow-up browser smokes pass in full gate | Restored DB race/API and pilot |
+| A | VERIFIED(source), VERIFIED(DB schema only), VERIFIED(browser fixture) | `10.168`, exact source service/GraphQL/dashboard, 6 dashboard and 3 source tests; synthetic migration/RLS proof; dashboard and follow-up browser smokes pass in full gate | Restored DB race/API and pilot |
 | B | VERIFIED(source), VERIFIED(browser fixture) | Readiness service/GraphQL/setup card and import retry helper/UI; focused readiness 1/1, import retry 3/3, workbook 12/12; getting-started browser smoke passes in full gate | Real DB/POS shift pilot |
 | C | VERIFIED(source), VERIFIED(DB schema only), VERIFIED(browser fixture) | `10.166`, private token/request/evidence, public page, staff review/reconcile; focused 3/3 and synthetic migration/RLS proof; public submit retry and admin review passed at desktop/mobile widths | Restored DB concurrency/POS/OMS |
 | D | VERIFIED(source), VERIFIED(DB schema only), VERIFIED(browser fixture) | `10.165`, branch/supplier preview and purchase-service confirm; typecheck, narrow confirmation contract, synthetic migration/RLS proof; stale-preview and successful PO browser fixture passed in Thai/English at desktop/mobile widths | Restored DB stale/race/rollback |
@@ -50,7 +50,7 @@ This ledger records source, test, and external evidence separately. No productio
 
 `npm run test:db` was attempted against the dedicated disposable PostgreSQL on loopback port 55435.
 It could not provide a valid full-suite result because this database contains only the synthetic
-bootstrap for migrations `10.164`–`10.167`, not a restored BMS schema. Legacy suites failed with
+bootstrap for migrations `10.165`–`10.168`, not a restored BMS schema. Legacy suites failed with
 missing table/column errors (`42P01`/`42703`); the run was stopped after this fixture mismatch was
 clear. The passing migration/RLS/constraint SQL fixtures above are the available DB evidence.
 The A–E money/stock/API integration run remains blocked on a sanitized, complete disposable BMS
@@ -65,7 +65,7 @@ The named disposable PostgreSQL container was stopped and removed after collecti
 | `cd apps/web && npm run regression:inventory` | 858 cataloged files passed | Inventory coverage only |
 | `cd apps/mobile && npm run typecheck && npm test -- --runInBand` | Typecheck passed; 68 suites, 535 tests passed | No physical device |
 | `cd apps/desktop && npm test` | 189 tests passed | No installed client or printer |
-| Disposable PostgreSQL 16, `10.164`–`10.167` applied then reapplied; three `scripts/testing/retail-growth-*.sql` fixtures | Applied and reapplied; ten forced-RLS tables, ten policies, app grants/isolation and uniqueness/FK checks passed | Synthetic bootstrap, not restored full schema |
+| Disposable PostgreSQL 16, `10.165`–`10.168` applied then reapplied; three `scripts/testing/retail-growth-*.sql` fixtures | Applied and reapplied; ten forced-RLS tables, ten policies, app grants/isolation and uniqueness/FK checks passed | Synthetic bootstrap, not restored full schema |
 | `cd apps/web && npm run test:db` against the same disposable instance | Attempted, then stopped after legacy suites reported missing schema (`42P01`/`42703`) | No valid full-suite result without sanitized restored fixture |
 | `git diff --check` | Passed (line-ending notices for committed generated schema files) | Does not run code |
 
@@ -88,7 +88,7 @@ preserved. No secret, customer, production or staging file/database was touched.
 
 | Package | UI → adapter → service → SQL/audit → test evidence checked | Acceptance still without proof |
 | --- | --- | --- |
-| A | Dashboard/Action Center links, `bmsDashboard` permission gates, `actionCenter`/`actionSourceItems`, `10.164`, 4 focused source tests. Exact payment/order identity, conflict on still-open/missing source, tenant transaction and action/audit writes are present. All source-backed terminal transitions now verify the source. | Branch-scoped staff are denied the whole-shop action view, so the plan's branch-filtered operator queue is not delivered. Concurrent refresh/source-change and rollback need a full fixture. Direct payment/order authorization and pilot comparison need integration evidence. |
+| A | Dashboard/Action Center links, `bmsDashboard` permission gates, `actionCenter`/`actionSourceItems`, `10.168`, 4 focused source tests. Exact payment/order identity, conflict on still-open/missing source, tenant transaction and action/audit writes are present. All source-backed terminal transitions now verify the source. | Branch-scoped staff are denied the whole-shop action view, so the plan's branch-filtered operator queue is not delivered. Concurrent refresh/source-change and rollback need a full fixture. Direct payment/order authorization and pilot comparison need integration evidence. |
 | B | Getting-started UI, `bmsGoLiveReadiness`, readiness service, import UI/helper, existing product service; focused readiness 2/2 and retry 4/4. Missing DB connection now yields `UNKNOWN`; malformed partial-import outcomes cannot silently skip rows. | Actual import quota/barcode/draft/POS open-close sequence and real bill pilot remain unverified as one flow. The readiness check is a read model, not evidence of a completed sale. |
 | C | Public/staff pages, public rate-limited REST, private evidence route, `bmsOrders`, return-request service, `10.166`; focused 4/4. Token lookup enforces purpose/expiry/revocation; submit is request-only; review does not invoke money/stock writes; reconciliation requires a later POS return or OMS `RETURNED`. | Staff identity verification is asserted with `customerVerified` and audit metadata, with no independent verification record. Full DB concurrency, tax/lot/serial failure, money/stock/refund consistency and pilot return remain unverified. |
 | D | Purchase modal, `bmsPurchase` RBAC, suggestion preview/confirm service, existing PO owner, `10.165`; focused confirmation checks in purchase/retention suite. Confirm re-reads evidence/mapping under serializable tenant transaction and audits with the PO. | Full DB proof for stock/reserved/incoming/cost drift, PO rollback and branch denial; real supplier/unit conversion beyond the deliberately restricted `pack_qty=1` pilot; PO comparison at pilot. |
@@ -115,8 +115,8 @@ full-database concurrency or actual provider behavior.
 
 | Command | Observed result in this pass | Boundary |
 | --- | --- | --- |
-| Numeric migration filename scan | `10.164`–`10.167` follow `10.163`; no duplicate numeric identity | Local tree only |
-| PostgreSQL 16 disposable synthetic bootstrap, apply `10.164`–`10.167` twice, run `retail-growth-migration-contract.sql` and `retail-growth-constraints-contract.sql` | Exit 0, rerun/RLS/grants/isolation/FK/unique fixture checks passed; container removed | Synthetic prerequisite tables; **not** full BMS schema |
+| Numeric migration filename scan | `10.165`–`10.168` follow AI history `10.164` after integration | Local tree only |
+| PostgreSQL 16 disposable synthetic bootstrap, apply `10.165`–`10.168` twice, run `retail-growth-migration-contract.sql` and `retail-growth-constraints-contract.sql` | Exit 0, rerun/RLS/grants/isolation/FK/unique fixture checks passed; container removed | Synthetic prerequisite tables; **not** full BMS schema |
 | `cd apps/mobile; npm run typecheck; npm test -- --runInBand` | Typecheck pass; 68 suites and 535 tests pass | No device or POS/shift integration |
 | `cd apps/desktop; npm test` | 189/189 pass | No installed client, printer or hardware |
 | `git diff --check` | Exit 0; only existing LF/CRLF warnings for schema/readiness artifacts | Whitespace check only |
