@@ -63,6 +63,7 @@ const ROUTES = {
   fishIntake: "/admin/fish-intake",
   fishOwner: "/admin/fish-owner",
   orders: "/admin/orders",
+  returnRequests: "/admin/return-requests",
   quotations: "/admin/quotations",
   payment: "/admin/payment",
   shipment: "/admin/shipment",
@@ -70,6 +71,7 @@ const ROUTES = {
   promotions: "/admin/promotions",
   followupRules: "/admin/followup-rules",
   followupQueue: "/admin/followup-queue",
+  retentionCampaigns: "/admin/retention-campaigns",
   pharmacyIntakeLab: "/admin/pharmacy-intake-lab",
   pharmacyQueue: "/admin/pharmacy-queue",
   pharmacyProtocols: "/admin/pharmacy-protocols",
@@ -475,7 +477,7 @@ const MENU_CARDS_TH: MenuCard[] = [
     desc: "ดูภาพรวมวันนี้, งานค้าง, สต็อกเสี่ยง, action ที่ระบบแนะนำ และสุขภาพช่องทางขาย",
     bullets: [
       "เริ่มวันจากยอดขายวันนี้, จำนวนออเดอร์, ลูกค้า, และ low stock",
-      "บัญชีที่จำกัดสาขาจะเห็นยอดเฉพาะสาขาที่มีสิทธิ์; จำนวนลูกค้านับผู้ที่มีออเดอร์ในสาขานั้น งานค้าง Action Center สุขภาพช่องทางและ AI ที่ยังแยกสาขาไม่ได้จะถูกซ่อน",
+      "บัญชีที่จำกัดสาขาจะเห็นยอดเฉพาะสาขาที่มีสิทธิ์; จำนวนลูกค้านับผู้ที่มีออเดอร์ในสาขานั้น การ์ด Action Center รวมทั้งร้าน สุขภาพช่องทางและ AI จะถูกซ่อน แต่คิวงานสลิป/แพ็กที่ผูกสาขาชัดเจนยังดูได้ตามสิทธิ์",
       "กดการ์ดยอดขายเพื่อเปิดรายงานช่วงวันนี้ตามเขตเวลาร้าน กดออเดอร์หรือลูกค้าเพื่อดูรายการ และกดสินค้าใกล้หมดเพื่อเปิดรายการที่ต้องตรวจในหน้าสินค้า (ต้องมีสิทธิ์ของปลายทาง)",
       "หน้า Orders และ Customers แสดงรายการครั้งละไม่เกิน 100 แถว ถ้ามีรายการมากกว่านั้นให้กด รายการชุดถัดไป หรือใช้ช่องค้นหาเพื่อหาข้อมูลเก่า",
       "ดูการ์ดงานด่วน เช่น แชทรอ, สลิปรอตรวจ, ออเดอร์รอแพ็ก และจองสินค้าที่ใกล้หมดเวลา",
@@ -831,6 +833,7 @@ const SIDEBAR_MAP_GROUPS_TH: SidebarMapGroup[] = [
       { label: "คลินิกผู้ป่วยนอก (pilot)", href: ROUTES.clinic, note: "ใช้ข้อมูลสังเคราะห์เท่านั้น: ลงทะเบียน นัดหมาย เวชระเบียนที่ลงนาม และค่าบริการแบบจำกัด ต้องมีสิทธิ์คลินิกแยก" },
       { label: "งานปฏิบัติการและคุณภาพ", href: ROUTES.operations, note: "ต้นแบบ Checklist งานตามเวลา หลักฐานการตรวจ และงานแก้ไขแยกสาขา" },
       { label: "Orders", href: ROUTES.orders, note: "ติดตามออเดอร์ตั้งแต่ PENDING จนถึงปิดงาน" },
+      { label: "คำขอคืนสินค้า", href: ROUTES.returnRequests, note: "ตรวจคำขอและหลักฐาน ก่อนทำคืนจริงผ่าน POS/OMS" },
       { label: "ใบเสนอราคา", href: ROUTES.quotations, note: "สร้างร่างแบบไม่จองสต็อก ให้ผู้มีสิทธิ์อีกคนอนุมัติ บันทึกว่าส่งและลูกค้ายอมรับ แล้วแปลงเป็นออร์เดอร์โดยตรวจสต็อกซ้ำ; ราคาทุกรายการรวม VAT ค่าส่งต้องทราบ และงานส่งต้องมีที่อยู่หน้างานก่อนอนุมัติ; งานรับที่สาขายืนยันส่งมอบแยกจากร้านอาหาร" },
       { label: "Shipping", href: ROUTES.shipment, note: "สร้าง shipment, ใส่ tracking, sync carrier และปิดงาน" },
       { label: "ภาพรวมกะ POS", href: ROUTES.posShifts, note: "กะที่เปิด/ปิด ยอดขายต่อกะ เงินในลิ้นชัก และส่วนต่างตอนนับ" },
@@ -870,6 +873,7 @@ const SIDEBAR_MAP_GROUPS_TH: SidebarMapGroup[] = [
       { label: "โปรโมชัน", href: ROUTES.promotions, note: "ตั้งซื้อ X แถม Y / N ชิ้นราคาเดียว หรือซื้อ A แถม B คนละ SKU โดยเลือกไซซ์ A/B และจำนวน เฉพาะสินค้าสต็อกปกติที่ Retail POS ต้องเพิ่ม B ในบิลจริง แพ็กไม่ร่วมโปร โปรข้าม SKU ห้ามทับโปรอื่น และการคืน A ต้องคืนของแถมที่เสียสิทธิ์ด้วย คืนข้ามสาขาในร้านเดียวกันต้องมีผู้อนุมัติอีกคน สต็อกเข้าที่สาขารับคืน" },
       { label: "Follow-up Rules", href: ROUTES.followupRules, note: "ตั้งกติกาให้ระบบสร้างงานติดตามอัตโนมัติ" },
       { label: "Follow-up Queue", href: ROUTES.followupQueue, note: "คิวงานติดตามที่ทีมต้องรับทำ ติดต่อ หรือปิดพร้อมเหตุผล" },
+      { label: "แคมเปญลูกค้ากลับมาซื้อซ้ำ", href: ROUTES.retentionCampaigns, note: "ตรวจ consent, holdout และข้อความ ก่อนยืนยันส่ง" },
     ],
   },
   {
@@ -1878,7 +1882,7 @@ const MENU_CARDS_EN: MenuCard[] = [
     desc: "See today's headline numbers, urgent work, stock risk, suggested actions, and channel health in one place",
     bullets: [
       "Start the day from revenue today, order count, customer count, and low-stock items",
-      "Branch-restricted accounts see only assigned branches; customer count includes people with an order there. Shop-wide urgent work, Action Center, channel and AI health cards are hidden until those events can be attributed to branches.",
+      "Branch-restricted accounts see only assigned branches; customer count includes people with an order there. Shop-wide Action Center, channel and AI health cards are hidden. The separate source work queue shows only branch-attributed payment slips and packing orders the account can read.",
       "Use the urgent-work cards for waiting chats, slips pending review, packing delays, and reservations that are about to expire",
       "Phase 1 action cards can be refreshed so the system proposes what to do next, such as restocking, packing sooner, or fixing stock data",
       "Record lost sales or update inventory policy here so the next recommendation cycle learns from real demand",
@@ -2244,6 +2248,7 @@ const SIDEBAR_MAP_GROUPS_EN: SidebarMapGroup[] = [
       { label: "Outpatient clinic (pilot)", href: ROUTES.clinic, note: "Synthetic data only: registration, appointments, signed records and restricted charges require separate clinic access" },
       { label: "Operations & Quality", href: ROUTES.operations, note: "Branch checklist templates, scheduled work, evidence and corrective actions" },
       { label: "Orders", href: ROUTES.orders, note: "Track orders from PENDING through completion" },
+      { label: "Return requests", href: ROUTES.returnRequests, note: "Review the request and evidence before processing the actual POS/OMS return" },
       { label: "Quotations", href: ROUTES.quotations, note: "Draft without reserving stock, get approval from a second staff member, record sending and acceptance, then convert with a fresh stock check; prices include VAT, freight must be known, and delivery needs a site address before approval; branch pickup uses a separate handover" },
       { label: "Shipping", href: ROUTES.shipment, note: "Create shipments, save tracking, sync carriers, and close delivery work" },
       { label: "POS shift overview", href: ROUTES.posShifts, note: "Open and closed shifts, sales per shift, drawer cash and counting variance" },
@@ -2283,6 +2288,7 @@ const SIDEBAR_MAP_GROUPS_EN: SidebarMapGroup[] = [
       { label: "Promotions", href: ROUTES.promotions, note: "Buy-X-get-Y, N-for-a-price, or buy A get B with different SKUs: select both variants and quantities. Cross-SKU gifts are for plain stocked Retail POS items, must be added to the basket, exclude named packs and cannot overlap another product promotion. Return gifts losing eligibility with A. Cross-branch returns within the same shop require a distinct approver and restock the receiving branch." },
       { label: "Follow-up Rules", href: ROUTES.followupRules, note: "Define when the system should create automatic follow-up work" },
       { label: "Follow-up Queue", href: ROUTES.followupQueue, note: "The generated follow-up work queue for staff to accept, contact, or close" },
+      { label: "Retention campaigns", href: ROUTES.retentionCampaigns, note: "Review consent, holdout and message before confirming a send" },
     ],
   },
   {
@@ -3579,6 +3585,20 @@ export default function Page() {
           description={lang === "en"
             ? "Open Follow-up queue > Retention engine, refresh intelligence, review RFM/risk/evidence and the proposed channel, message, offer and product. Accept before contacting. Never contact HOLDOUT rows; they provide the baseline used to measure incremental conversion."
             : "เปิด Follow-up queue > Retention engine แล้วอัปเดตข้อมูล ตรวจ RFM/ความเสี่ยง/หลักฐาน รวมถึง Channel, Message, Offer และสินค้าที่ระบบเสนอ กดรับทำก่อนติดต่อ และห้ามติดต่อแถว HOLDOUT เพราะเป็น Baseline สำหรับวัด Incremental conversion"}
+        />
+        <Alert
+          type="info" showIcon closable style={{ marginTop: 12, borderRadius: 12 }}
+          message={lang === "en" ? "Retail growth review workflows" : "ขั้นตอนตรวจงานร้านค้าปลีก"}
+          description={lang === "en"
+            ? <>Use Getting Started for verified go-live checks and retry only failed product-import rows. Suggested PO drafts in this pilot accept one base unit per supplier unit; receiving remains separate. A return link requires an exact recent request from the customer's linked LINE account, not a staff checkbox. Process the actual POS/OMS return before reconciling the request. For retention, open <Link href="/admin/retention-campaigns">Campaign review</Link>; send the exact opt-in invitation, record the customer's exact reply, review holdout and recipients, then confirm a send. Earlier staff-asserted consent cannot authorize a send. Provider acceptance is not a delivery receipt; real sending is disabled by default.</>
+            : <>ใช้หน้าเริ่มต้นเพื่อตรวจความพร้อมจากข้อมูลจริงและ retry เฉพาะแถวนำเข้าที่ผิด ร่าง PO รุ่นทดลองรองรับหนึ่งหน่วยซื้อเท่ากับหนึ่งหน่วยฐาน และการรับของทำแยก ลิงก์คำขอคืนต้องมีข้อความขอจากบัญชี LINE ของลูกค้าที่ผูกกับออร์เดอร์ ไม่ใช้ช่องติ๊กพนักงาน แล้วทำคืนจริงผ่าน POS/OMS ก่อนบันทึกผลคำขอ สำหรับ retention เปิด <Link href="/admin/retention-campaigns">ตรวจแคมเปญ</Link> ส่งคำเชิญ opt-in ตรงตัวและบันทึกคำตอบตรงตัวจากลูกค้า ตรวจกลุ่มพักไว้และผู้รับก่อนยืนยันส่ง consent เดิมที่พนักงานยืนยันเองใช้ส่งไม่ได้ ผู้ให้บริการรับข้อความไม่ใช่หลักฐานว่าลูกค้าได้รับ และค่าเริ่มต้นปิดการส่งจริง</>}
+        />
+        <Alert
+          type="info" showIcon closable style={{ marginTop: 12, borderRadius: 12 }}
+          message={lang === "en" ? "Action Center: source-linked payment and packing tasks" : "Action Center: งานสลิปและแพ็กที่ผูกกับรายการจริง"}
+          description={lang === "en"
+            ? "Use the source work queue to filter by status, owner, branch and due date; restricted staff see only their branches. Open the exact payment or order, resolve it through its normal workflow, then verify the task. An unresolved source cannot be marked complete. A task marked expired after resolution is not payment or shipment proof."
+            : "ใช้คิวงานต้นทางกรองสถานะ ผู้รับผิดชอบ สาขาและกำหนดเสร็จ ผู้ใช้จำกัดสาขาเห็นเฉพาะสาขาที่มีสิทธิ์ เปิดสลิปหรือออร์เดอร์ที่ระบุจริงและแก้ผ่านขั้นตอนปกติ แล้วตรวจงานอีกครั้ง ต้นทางที่ยังค้างปิดงานไม่ได้ และงานที่หมดอายุหลังต้นทางคลี่คลายไม่ใช่หลักฐานรับเงินหรือส่งของ"}
         />
       </div>
 

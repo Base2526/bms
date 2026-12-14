@@ -1,5 +1,9 @@
 # BMS feature completion plan
 
+Retail growth A–E source work (`10.164`–`10.167`) and its still-open DB, browser, provider,
+and pilot gates are tracked in the [2026-12-14 ledger](architecture/retail-growth-implementation-2026-12-14.md).
+The historical progress below is unchanged by source-only implementation.
+
 Status: implementation backlog, not a production certification. Rechecked against the repository
 on 2026-11-17. The release registry remains `baseline-in-progress`; a code status, a migration
 filename, or a linked test does not prove tenant enablement or live-provider behavior.

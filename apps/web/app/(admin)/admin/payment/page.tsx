@@ -131,7 +131,13 @@ function PaymentManagement() {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    const orderId = new URLSearchParams(window.location.search).get("orderId")?.trim();
+    const params = new URLSearchParams(window.location.search);
+    const paymentId = params.get("paymentId")?.trim();
+    if (paymentId && /^[0-9a-f-]{36}$/i.test(paymentId)) {
+      setSearchInput(paymentId);
+      return;
+    }
+    const orderId = params.get("orderId")?.trim();
     if (orderId && /^[0-9a-f-]{36}$/i.test(orderId)) {
       setLinkedOrderId(orderId);
       setSearchInput(orderId);

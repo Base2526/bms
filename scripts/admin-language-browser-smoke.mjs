@@ -97,9 +97,20 @@ try {
   page.setDefaultTimeout(30000);
   page.on("pageerror", error => { errors.push(error.message); });
   const switchLanguage = async language => {
-    await page.getByRole("button", { name: /^(Account menu|เมนูบัญชีของฉัน)$/ }).click();
-    await page.getByRole("menuitem", { name: /Language|ภาษา/ }).hover();
-    await page.locator(`[data-admin-language="${language}"]`).click();
+    const choice = page.locator(`[data-admin-language="${language}"]`);
+    let opened = false;
+    for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+      await page.getByRole("button", { name: /^(Account menu|เมนูบัญชีของฉัน)$/ }).click();
+      await page.getByRole("menuitem", { name: /Language|ภาษา/ }).hover();
+      try {
+        await choice.waitFor({ state: "visible", timeout: 2000 });
+        opened = true;
+      } catch {
+        await page.keyboard.press("Escape");
+      }
+    }
+    assert.equal(opened, true, `Language menu did not open for ${language}`);
+    await choice.click();
     await page.waitForFunction(value => document.documentElement.lang === value, language);
   };
 

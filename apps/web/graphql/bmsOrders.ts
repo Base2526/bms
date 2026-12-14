@@ -35,6 +35,7 @@ import { audit } from "@/lib/bms/audit";
 import { listLocationsForUser, userCanAccessLocation } from "@/lib/bms/locations";
 import { requireAuth } from "@/lib/auth";
 import { GraphQLError } from "graphql/error";
+import { issueCustomerReturnToken, revokeCustomerReturnTokens, listCustomerReturnRequests, reviewCustomerReturnRequest, reconcileCustomerReturnRequest } from "@/lib/bms/customerReturnRequests";
 
 const ORDER_STATUSES = [
   "PENDING", "PAID", "PACKING", "SHIPPED", "COMPLETED", "CANCELLED", "RETURNED",
@@ -86,6 +87,12 @@ async function resolveWritableLocationId(tenantId: string, userId: string, reque
 
 export const bmsOrdersResolvers = {
   Query: {
+    async bmsCustomerReturnRequests(_p: unknown, args: { status?: string | null; limit?: number; offset?: number }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      const auth = requireAuth(ctx);
+      return listCustomerReturnRequests({ tenantId: getTenantId(ctx), actorId: String(auth.author_id),
+        status: args.status, limit: args.limit, offset: args.offset });
+    },
     async bmsRestaurantCancellationLossReport(_p: unknown, _args: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
       return restaurantCancellationLossReport(getTenantId(ctx));
@@ -278,6 +285,30 @@ export const bmsOrdersResolvers = {
   },
 
   Mutation: {
+    async bmsIssueCustomerReturnToken(_p: unknown, args: { orderId: string; conversationId: string; evidenceMessageId: string }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, args.orderId);
+      return issueCustomerReturnToken({ tenantId, actorId: String(requireAuth(ctx).author_id),
+        orderId: args.orderId, conversationId: args.conversationId, evidenceMessageId: args.evidenceMessageId });
+    },
+    async bmsRevokeCustomerReturnTokens(_p: unknown, args: { orderId: string; confirmed: boolean }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      if (!args.confirmed) return { status: "CONFIRMATION_REQUIRED" };
+      return revokeCustomerReturnTokens({ tenantId: getTenantId(ctx), actorId: String(requireAuth(ctx).author_id), orderId: args.orderId });
+    },
+    async bmsReviewCustomerReturnRequest(_p: unknown, args: {
+      id: string; status: "NEEDS_INFO" | "REJECTED" | "APPROVED_FOR_PROCESSING";
+      note: string; expectedVersion: number; confirmed: boolean;
+    }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      return reviewCustomerReturnRequest({ tenantId: getTenantId(ctx), actorId: String(requireAuth(ctx).author_id), ...args });
+    },
+    async bmsReconcileCustomerReturnRequest(_p: unknown, args: { id: string; confirmed: boolean }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      if (!args.confirmed) return { status: "CONFIRMATION_REQUIRED" };
+      return reconcileCustomerReturnRequest({ tenantId: getTenantId(ctx), actorId: String(requireAuth(ctx).author_id), id: args.id });
+    },
     async bmsPayOrder(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "order.pay");
       const tenantId = getTenantId(ctx);

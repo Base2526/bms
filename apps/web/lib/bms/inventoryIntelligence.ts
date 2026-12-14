@@ -4,6 +4,7 @@ import { forecastDataQualityFromCounts, type ForecastDataQuality } from "./forec
 import { usableStockSql } from "./lotQuality";
 import { beginTenantTx } from "./tenant";
 import { readInventoryEvidence } from "./inventoryEvidenceRead";
+import type { PoolClient } from "pg";
 
 const PAID_STATUSES = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 const METHOD = "branch_stock_consumption_velocity";
@@ -126,7 +127,12 @@ export async function getInventoryIntelligence(input: InventoryIntelligenceInput
   return readInventoryIntelligence(input);
 }
 
-async function readInventoryIntelligence(input: InventoryIntelligenceInput, all = false): Promise<InventoryIntelligenceResult> {
+/** Recheck a purchase preview against one serializable tenant snapshot. Caller owns the transaction. */
+export async function getInventoryIntelligenceInTx(input: InventoryIntelligenceInput, client: PoolClient): Promise<InventoryIntelligenceResult> {
+  return readInventoryIntelligence(input, false, client);
+}
+
+async function readInventoryIntelligence(input: InventoryIntelligenceInput, all = false, txClient?: PoolClient): Promise<InventoryIntelligenceResult> {
   const windowDays = boundedInt(input.windowDays, 7, 180, 30);
   const coverageDays = boundedInt(input.coverageDays, 1, 180, 30);
   const limit = boundedInt(input.limit, 1, 100, 20);
@@ -139,7 +145,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
   if (locationId && allowed && !allowed.includes(locationId)) throw new Error("ไม่มีสิทธิ์ดูสาขานี้");
 
   const params = [input.tenantId, windowDays, PAID_STATUSES, locationId, allowed, sku, size];
-  const [qualityRows, rows, expiring, unallocatedDemandRows, unallocatedIncomingRows] = await readInventoryEvidence(input.tenantId, (client) => Promise.all([
+  const loadEvidence = (client: PoolClient) => Promise.all([
     client.query<{ location_id: string; paid_order_count: number; active_sales_days: number }>(
       `SELECT o.location_id,COUNT(DISTINCT o.id)::int AS paid_order_count,
               COUNT(DISTINCT (COALESCE(o.paid_at,o.created_at) AT TIME ZONE 'Asia/Bangkok')::date)::int AS active_sales_days
@@ -253,7 +259,9 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
         ORDER BY qty DESC`,
       [input.tenantId, sku, size]
     ) : Promise.resolve({ rows: [] }),
-  ]));
+  ]);
+  const [qualityRows, rows, expiring, unallocatedDemandRows, unallocatedIncomingRows] = txClient
+    ? await loadEvidence(txClient) : await readInventoryEvidence(input.tenantId, loadEvidence);
 
   const quality = forecastDataQualityFromCounts(
     qualityRows.rows.reduce((sum, row) => sum + Number(row.paid_order_count), 0),

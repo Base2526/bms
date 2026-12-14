@@ -28,6 +28,24 @@ export type Migration = {
 // bms_set_pharmacist_license — เรียกเฉพาะตอน Administrator บันทึกใบอนุญาต และ fail closed) เพราะไม่ใช่
 // สิ่งที่โค้ดอ้างแบบไม่มีเงื่อนไข · ถ้าเปิด flag ของ 10.110 ต้องตรวจตารางของไฟล์นั้นบนฐานเป้าหมายเอง
 export const MIGRATIONS: Migration[] = [
+  {file:'10.167__bms_retention_campaigns.sql',impact:'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records',needs:[
+    {kind:'table',name:'bms_retention_marketing_consents'},
+    {kind:'table',name:'bms_retention_campaigns'},
+    {kind:'table',name:'bms_retention_campaign_recipients'},
+    {kind:'table',name:'bms_retention_campaign_events'},
+  ]},
+  {file:'10.166__bms_customer_return_requests.sql',impact:'After-sale customer request and evidence pages require private tokens, requests, events and evidence',needs:[
+    {kind:'table',name:'bms_customer_return_tokens'},
+    {kind:'table',name:'bms_customer_return_requests'},
+    {kind:'table',name:'bms_customer_return_events'},
+    {kind:'table',name:'bms_customer_return_evidence'},
+  ]},
+  {file:'10.165__bms_purchase_suggestion_previews.sql',impact:'Purchase suggestion review needs a short-lived tenant-bound preview before PO confirmation',needs:[
+    {kind:'table',name:'bms_purchase_suggestion_previews'},
+  ]},
+  {file:'10.164__bms_action_source_items.sql',impact:'Action Center needs exact source evidence to display and close payment or packing tasks',needs:[
+    {kind:'table',name:'bms_action_source_items'},
+  ]},
   {file:'10.163__bms_store_credit_issue_retry_identity.sql',impact:'Issuing store credit requires an exact retry identity and same-transaction audit',needs:[
     {kind:'column',table:'bms_store_credits',name:'issue_request_key_hash'},
     {kind:'column',table:'bms_store_credits',name:'issue_request_hash'},
