@@ -51,9 +51,14 @@ jobs:
           node -e "require('electron')"
           helper=node_modules/electron/dist/chrome-sandbox
           system_helper=/opt/google/chrome/chrome-sandbox
-          test "$(stat -c '%u:%a' "$system_helper")" = "0:4755"
+          # Some runner images ship the helper without its required setuid bit.
+          # Only install the system copy, never a binary supplied by the PR.
+          stat -c '%U %a %n' "$system_helper"
+          test "$(stat -c '%u' "$system_helper")" = 0
+          sudo install -d -o root -g root -m 0755 /run/bms-electron-smoke
+          sudo install -o root -g root -m 4755 "$system_helper" /run/bms-electron-smoke/chrome-sandbox
           mv "$helper" "$helper.original"
-          ln -s "$system_helper" "$helper"
+          ln -s /run/bms-electron-smoke/chrome-sandbox "$helper"
 
       - name: Smoke-test the Electron setup screen
         run: xvfb-run -a npm run test:smoke
@@ -62,6 +67,7 @@ jobs:
         if: always()
         run: |
           helper=node_modules/electron/dist/chrome-sandbox
+          sudo rm -f /run/bms-electron-smoke/chrome-sandbox
           if test -f "$helper.original"; then mv -f "$helper.original" "$helper"; fi
 
       - name: Upload setup smoke screenshots
