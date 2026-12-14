@@ -86,6 +86,10 @@ jobs:
         run: npx playwright install --with-deps chromium firefox
 
       - name: Browser smoke fixtures
+        # Direct CDP launches need the system Chrome covered by Ubuntu's
+        # sandbox profile. Playwright still uses its pinned browsers.
+        env:
+          BMS_CHROME_PATH: /opt/google/chrome/chrome
         working-directory: apps/web
         run: npm run browser:pr -- --skip-build
 
