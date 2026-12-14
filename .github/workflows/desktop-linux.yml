@@ -45,8 +45,24 @@ jobs:
       - name: Check desktop sources
         run: npm run lint
 
+      - name: Prepare the runner sandbox for Electron
+        run: |
+          # Use the hosted runner's installed Chrome helper only for this smoke test.
+          node -e "require('electron')"
+          helper=node_modules/electron/dist/chrome-sandbox
+          system_helper=/opt/google/chrome/chrome-sandbox
+          test "$(stat -c '%u:%a' "$system_helper")" = "0:4755"
+          mv "$helper" "$helper.original"
+          ln -s "$system_helper" "$helper"
+
       - name: Smoke-test the Electron setup screen
         run: xvfb-run -a npm run test:smoke
+
+      - name: Restore the Electron helper before packaging
+        if: always()
+        run: |
+          helper=node_modules/electron/dist/chrome-sandbox
+          if test -f "$helper.original"; then mv -f "$helper.original" "$helper"; fi
 
       - name: Upload setup smoke screenshots
         if: always()
