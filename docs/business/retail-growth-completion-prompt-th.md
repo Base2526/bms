@@ -20,7 +20,7 @@ implementation ร้านค้าปลีก A–E ตามแผนแล�
 - docs/business/retail-growth-implementation-prompt-th.md
 - docs/architecture/retail-growth-implementation-2026-12-14.md
 - docs/architecture/database.md, scripts/README.md, runbook DB/realtime/โดเมนที่แตะ
-- โค้ด, migration 10.164–10.167, GraphQL schema, browser fixtures และ tests ปัจจุบัน
+- โค้ด, migration 10.165–10.168, GraphQL schema, browser fixtures และ tests ปัจจุบัน
 
 กติกาเริ่มต้น:
 1. ตรวจ git status/branch/diff ก่อนทำอะไร แยกการเปลี่ยนของผู้ใช้กับงานที่จะทำ
@@ -115,13 +115,13 @@ implementation ร้านค้าปลีก A–E ตามแผนแล�
   treatment/holdout อย่างเด็ดขาดโดยไม่มีหลักฐานรองรับ
 
 ฐานข้อมูลและ integration ที่ต้องทำ:
-1. ตรวจ migration 10.164–10.167 กับ migration BMS เต็ม: ordering, rerun, RLS/forced RLS,
+1. ตรวจ migration 10.165–10.168 กับ migration BMS เต็ม: ordering, rerun, RLS/forced RLS,
    bms_app grants/sequence, composite FK, unique/index, enum/state, trigger rollback,
    tenant isolation และความเข้ากันได้กับ parent schema ที่ deploy จริง
    ห้ามแก้ migration ที่อาจถูก apply แล้ว; ถ้าต้องแก้ให้เพิ่มเลขใหม่
 2. ค้นหา/จัดเตรียมฐาน BMS เต็มแบบ disposable และ sanitized จาก fixture/runbook/schema-only
    ที่ได้รับอนุญาต ห้ามใช้ production/staging หรือ dump ที่มีข้อมูลลูกค้าจริง
-   synthetic bootstrap ที่มีเฉพาะตารางสำหรับ 10.164–10.167 ใช้พิสูจน์ migration เฉพาะส่วน
+   synthetic bootstrap ที่มีเฉพาะตารางสำหรับ 10.165–10.168 ใช้พิสูจน์ migration เฉพาะส่วน
    แต่ห้ามนับเป็น full DB fixture หากหาไม่ได้ ให้ลง BLOCKED(full DB fixture) ระบุสิ่งที่
    ลองหาและสิ่งที่ต้องใช้จากเจ้าของ environment แล้วทำ source/fixture tests ที่เหลือให้สุด
 3. เมื่อมีฐานเต็ม: รัน `cd apps/web && npm run test:db` และ flow A–E จากร้าน fixture เดียว

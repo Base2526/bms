@@ -11,7 +11,7 @@ WITH required(migration, kind, tbl, col, impact, expected) AS (VALUES
     ('10.166__bms_customer_return_requests.sql', 'table', 'bms_customer_return_events', NULL, 'After-sale customer request and evidence pages require private tokens, requests, events and evidence', NULL),
     ('10.166__bms_customer_return_requests.sql', 'table', 'bms_customer_return_evidence', NULL, 'After-sale customer request and evidence pages require private tokens, requests, events and evidence', NULL),
     ('10.165__bms_purchase_suggestion_previews.sql', 'table', 'bms_purchase_suggestion_previews', NULL, 'Purchase suggestion review needs a short-lived tenant-bound preview before PO confirmation', NULL),
-    ('10.164__bms_action_source_items.sql', 'table', 'bms_action_source_items', NULL, 'Action Center needs exact source evidence to display and close payment or packing tasks', NULL),
+    ('10.168__bms_action_source_items.sql', 'table', 'bms_action_source_items', NULL, 'Action Center needs exact source evidence to display and close payment or packing tasks', NULL),
     ('10.163__bms_store_credit_issue_retry_identity.sql', 'column', 'bms_store_credits', 'issue_request_key_hash', 'Issuing store credit requires an exact retry identity and same-transaction audit', NULL),
     ('10.163__bms_store_credit_issue_retry_identity.sql', 'column', 'bms_store_credits', 'issue_request_hash', 'Issuing store credit requires an exact retry identity and same-transaction audit', NULL),
     ('10.163__bms_store_credit_issue_retry_identity.sql', 'constraint', 'bms_store_credits', 'bms_store_credit_issue_request_identity_check', 'Issuing store credit requires an exact retry identity and same-transaction audit', 'issue_request_key_hash'),

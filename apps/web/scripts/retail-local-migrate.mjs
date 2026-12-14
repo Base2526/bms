@@ -22,6 +22,16 @@ const EXCLUDED = new Map([
 // Preserve checksum-ledger continuity for migrations renumbered after parallel branches merged.
 const RENAMED_MIGRATIONS = new Map([
   [
+    "10.168__bms_action_source_items.sql",
+    {
+      name: "10.164__bms_action_source_items.sql",
+      checksums: new Set([
+        "d5a1b6c36b9bd33463ea2de31395b313ad34f2fdb685690eb83ed887ee0f8f1a",
+        "a9bec36e43f2e59788884191458ec13640bb7c4e0e0fc05d8ace11ec1f5eff93",
+      ]),
+    },
+  ],
+  [
     "10.131__bms_audit_attribution_security_events.sql",
     {
       name: "10.122__bms_audit_attribution_security_events.sql",

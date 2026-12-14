@@ -664,7 +664,7 @@ lead-time assumptions. `bms_inventory_demand_events` records lost sales and rest
 demand contributes to later purchase recommendations. All four tables use forced tenant RLS and
 `bms_app` grants. Recommendations remain advisory and never create a PO automatically.
 
-**Exact Action Center sources (`10.164`, pending deployment)** —
+**Exact Action Center sources (`10.168`, pending deployment)** —
 `bms_action_source_items` binds one payment slip or overdue packing order to one existing
 `bms_actions` row using `(tenant_id, source_type, source_id)` as its stable identity.
 The source item keeps the branch, first/last observation, last source state and verified
@@ -673,7 +673,7 @@ instead of daily aggregate keys. A refresh marks a source resolved only after re
 persisted terminal payment/order state; an operator's `COMPLETED` transition rechecks and
 locks the source in the same tenant transaction. A missing source stays unresolved.
 The new table has tenant-scoped foreign keys, forced RLS and `bms_app` read/write grants;
-no source item carries copied customer PII or money/stock authority. Apply `10.164`
+no source item carries copied customer PII or money/stock authority. Apply `10.168`
 before deploying the Action Center code that reads this table.
 
 **Phase 2 retention engine (`9.14`)** — `bms_retention_cases` stores one monthly case per tenant and
@@ -2931,9 +2931,16 @@ foreign key so deletion of an expired report cannot erase the retry guard. Tenan
 `bms_app` grants, and in-transaction claim/outcome audits protect the record. The table
 stores no recipient address; the existing mail log records delivery details.
 
-## Retail growth evidence (`10.164`–`10.167`)
+## Retail growth evidence (`10.165`–`10.168`)
 
-`10.164` adds `bms_action_source_items`, unique by tenant, source type and exact source id, and
+The merge reserved `10.164` for AI request history. Action Center moved from
+`10.164__bms_action_source_items.sql` to `10.168__bms_action_source_items.sql` with identical SQL.
+For Retail Local, the runner renames only a matching legacy ledger entry after validating its
+checksum. A mismatch stops the upgrade. Keep the AI entry intact. For manually managed databases,
+verify both filenames separately and apply the idempotent 10.168 migration in numeric order.
+Preserve existing source evidence. Check the table, indexes, tenant policy and grants before rollout.
+
+`10.168` adds `bms_action_source_items`, unique by tenant, source type and exact source id, and
 by tenant and action. Payment-slip and packing-order actions retain their first-seen identity
 across refreshes. Resolution records the checked source state; an Action Center status alone
 does not settle payment or ship an order. The source-only work queue filters by the persisted
