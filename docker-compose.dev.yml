@@ -62,6 +62,7 @@ services:
     environment:
       # Optional public-page analytics; empty means no Google tag or collection.
       PUBLIC_GA4_MEASUREMENT_ID: ${PUBLIC_GA4_MEASUREMENT_ID:-}
+      BMS_RETENTION_SEND_ENABLED: ${BMS_RETENTION_SEND_ENABLED:-false}
       NODE_ENV: development
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${NEXT_PUBLIC_GOOGLE_CLIENT_ID}}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-${NEXT_PUBLIC_FACEBOOK_APP_ID}}

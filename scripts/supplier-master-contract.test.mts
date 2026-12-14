@@ -82,7 +82,9 @@ test("GraphQL denies supplier writes before service and derives tenant and actor
   let allowed = false;
   const calls: unknown[][] = [];
   const resolvers = loadWithStubs("apps/web/graphql/bmsPurchase.ts", {
+    "graphql/error": { GraphQLError: Error },
     "@/lib/bms/purchase": { upsertSupplier: async (...args: unknown[]) => { calls.push(args); return { id: "saved" }; } },
+    "@/lib/bms/purchaseSuggestions": {},
     "@/lib/bms/permissions": { requirePermission: async (_ctx: unknown, permission: string) => {
       assert.equal(permission, "purchase.edit");
       if (!allowed) throw new Error("forbidden");

@@ -664,6 +664,18 @@ lead-time assumptions. `bms_inventory_demand_events` records lost sales and rest
 demand contributes to later purchase recommendations. All four tables use forced tenant RLS and
 `bms_app` grants. Recommendations remain advisory and never create a PO automatically.
 
+**Exact Action Center sources (`10.164`, pending deployment)** —
+`bms_action_source_items` binds one payment slip or overdue packing order to one existing
+`bms_actions` row using `(tenant_id, source_type, source_id)` as its stable identity.
+The source item keeps the branch, first/last observation, last source state and verified
+resolution state. The application creates these two kinds of actions under stable source keys
+instead of daily aggregate keys. A refresh marks a source resolved only after reading a
+persisted terminal payment/order state; an operator's `COMPLETED` transition rechecks and
+locks the source in the same tenant transaction. A missing source stays unresolved.
+The new table has tenant-scoped foreign keys, forced RLS and `bms_app` read/write grants;
+no source item carries copied customer PII or money/stock authority. Apply `10.164`
+before deploying the Action Center code that reads this table.
+
 **Phase 2 retention engine (`9.14`)** — `bms_retention_cases` stores one monthly case per tenant and
 identified customer. It snapshots RFM inputs, expected return date, risk, bilingual recommendation,
 verified channel/product evidence, treatment/holdout cohort, operator lifecycle and attributed order
@@ -2918,3 +2930,44 @@ concurrent confirms and blind retries after uncertain provider errors. The file 
 foreign key so deletion of an expired report cannot erase the retry guard. Tenant RLS,
 `bms_app` grants, and in-transaction claim/outcome audits protect the record. The table
 stores no recipient address; the existing mail log records delivery details.
+
+## Retail growth evidence (`10.164`–`10.167`)
+
+`10.164` adds `bms_action_source_items`, unique by tenant, source type and exact source id, and
+by tenant and action. Payment-slip and packing-order actions retain their first-seen identity
+across refreshes. Resolution records the checked source state; an Action Center status alone
+does not settle payment or ship an order. The source-only work queue filters by the persisted
+`location_id` and current staff branch grants; aggregate actions without trustworthy branches
+remain restricted to whole-shop staff.
+
+`10.165` adds `bms_purchase_suggestion_previews`. A ten-minute, actor-bound JSON evidence
+snapshot and SHA-256 hash guard PO confirmation. Confirmation rechecks branch access, supplier
+mapping and inventory intelligence before calling the existing purchase service in a tenant
+transaction. A preview never moves or receives stock.
+Confirmation also rechecks that the branch remains active inside that transaction. The pilot
+accepts only verified one-to-one supplier packs (`pack_qty=1`); other conversions require review.
+
+`10.166` adds tenant-bound return-request tokens, requests, events and private image evidence.
+Tokens are hashed and purpose-bound; rotation revokes older links. A unique active request per
+order line and sold-minus-returned-minus-pending quantity checks prevent over-requesting.
+Staff review changes request state only; `RETURN_RECORDED` needs a verified POS return line or
+completed OMS return. Refund status is not inferred from request status.
+Issuing a private link requires a recent exact inbound request from the order customer's linked
+LINE identity; a staff checkbox alone cannot create one. The audit records message and
+conversation references without copying the customer's text.
+
+`10.167` adds explicit LINE marketing consent evidence, campaigns, recipient decisions and
+append-only campaign events. One customer can enter at most one campaign per Bangkok month.
+Approval rechecks opt-out and channel state; send claims are durable and uncertain attempts are
+never blindly retried. `SENT_TO_PROVIDER` means provider acceptance only, not delivery. The
+`BMS_RETENTION_SEND_ENABLED` flag is false by default in all Web compose profiles.
+Consent version `marketing-v2` requires an exact staff-sent opt-in prompt and exact inbound
+customer reply in the same linked LINE conversation, after provider acceptance of the prompt.
+Earlier staff-asserted versions are ineligible for sending. Cohort outcome uses the same
+completed POS allocation and refunded-payment cap as the sales report; pending and unverified
+external refunds remain outside the known net figure.
+
+All ten new tables have tenant ids, forced RLS, tenant policies and `bms_app` grants. The
+event sequences grant `USAGE` and `SELECT` to `bms_app`. These migrations were syntax and RLS
+checked on a synthetic disposable PostgreSQL schema; restored-schema and production rollout
+are separate gates.

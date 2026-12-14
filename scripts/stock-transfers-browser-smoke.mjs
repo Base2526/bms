@@ -188,15 +188,24 @@ try {
     page.on("dialog", (dialog) => dialog.accept());
     const select = async (label, value) => {
       const input = page.getByLabel(label, { exact: true });
-      await input.click();
-      // Both menus list the same branches. The previous popup can still be fading out.
-      const listId = await input.getAttribute("aria-controls");
-      assert.ok(listId);
-      const popup = page.locator(".ant-select-dropdown").filter({
-        has: page.locator(`[id="${listId}"]`),
-      });
-      await popup.locator(".ant-select-item-option").filter({ hasText: value }).click();
-      await popup.waitFor({ state: "hidden" });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await input.click();
+        try {
+          // Both menus list the same branches. Target only the popup for this input.
+          const listId = await input.getAttribute("aria-controls");
+          assert.ok(listId);
+          const popup = page.locator(".ant-select-dropdown").filter({
+            has: page.locator(`[id="${listId}"]`),
+          });
+          await popup.locator(".ant-select-item-option")
+            .filter({ hasText: value }).click({ timeout: 3000 });
+          await popup.waitFor({ state: "hidden" });
+          return;
+        } catch (error) {
+          await page.keyboard.press("Escape");
+          if (attempt === 2) throw error;
+        }
+      }
     };
     const retry = () =>
       page.getByRole("button", { name: "ตรวจผลคำขอเดิม", exact: true });

@@ -97,6 +97,7 @@ import { bmsAiQualityResolvers } from "@/graphql/bmsAiQuality";
 import { bmsReportScheduleResolvers } from "@/graphql/bmsReportSchedule";
 import { bmsBoardGameAnalyticsResolvers } from "@/graphql/bmsBoardGameAnalytics";
 import { bmsFollowupsResolvers } from "@/graphql/bmsFollowups";
+import { bmsRetentionCampaignResolvers } from "@/graphql/bmsRetentionCampaigns";
 import { bmsPharmacyResolvers } from "@/graphql/bmsPharmacy";
 import { bmsMailLogResolvers } from "@/graphql/bmsMailLog";
 import { bmsRestockSubscriptionsResolvers } from "@/graphql/bmsRestockSubscriptions";
@@ -2961,6 +2962,7 @@ const rawResolvers = {
     ...bmsArResolvers.Query,
     ...bmsReportScheduleResolvers.Query,
     ...bmsFollowupsResolvers.Query,
+    ...bmsRetentionCampaignResolvers.Query,
     ...bmsPharmacyResolvers.Query,
     ...bmsMailLogResolvers.Query,
     ...bmsSaasResolvers.Query,
@@ -7949,6 +7951,7 @@ const rawResolvers = {
     ...bmsReportScheduleResolvers.Mutation,
     ...bmsBoardGameAnalyticsResolvers.Mutation,
     ...bmsFollowupsResolvers.Mutation,
+    ...bmsRetentionCampaignResolvers.Mutation,
     ...bmsPharmacyResolvers.Mutation,
     ...bmsRestockSubscriptionsResolvers.Mutation,
     ...bmsMasterDataResolvers.Mutation,

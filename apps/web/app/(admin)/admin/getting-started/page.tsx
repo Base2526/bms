@@ -46,6 +46,7 @@ const Q = gql`
     bmsProducts(limit: 1, offset: 0) { total }
     bmsRestockStatusCounts { total }
     bmsOnboardingProgress { completed skipped dismissedAt lastSeenAt }
+    bmsGoLiveReadiness { code status source checkedAt detail href }
   }
 `;
 
@@ -106,6 +107,7 @@ export default function Page() {
   const canOfferSampleData = sampleStatusLoaded && !sampleStatus && productTotal === 0 &&
     shopArchetypeHasStarterCatalog(archetype);
   const activeSample = sampleStatus?.status === "ACTIVE" ? sampleStatus : null;
+  const readiness: Array<{ code: string; status: string; source: string; checkedAt: string; detail: string; href: string }> = data?.bmsGoLiveReadiness || [];
 
   const loadSampleStatus = useCallback(async () => {
     setSampleStatusLoaded(false);
@@ -322,6 +324,28 @@ export default function Page() {
             </Space>
           </Col>
         </Row>
+      </Card>
+
+      <Card title={t("admin_getting_started.readiness_title")} style={{ marginBottom: 16 }}>
+        <Paragraph type="secondary">{t("admin_getting_started.readiness_hint")}</Paragraph>
+        <Space direction="vertical" style={{ width: "100%" }} size={12}>
+          {readiness.map(check => (
+            <div key={check.code} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #eee", paddingBottom: 8 }}>
+              <div>
+                <Text strong>{t(`admin_getting_started.readiness_${check.code.toLowerCase()}`)}</Text>{" "}
+                <Tag color={check.status === "PASS" ? "green" : check.status === "UNKNOWN" ? "default" : "orange"}>
+                  {t(`admin_getting_started.readiness_status_${check.status.toLowerCase()}`)}
+                </Tag>
+                <div><Text type="secondary">{check.detail === "PERMISSION_REQUIRED"
+                  ? t("admin_getting_started.readiness_permission")
+                  : check.detail === "READ_FAILED" || check.detail === "NO_RESULT"
+                    ? t("admin_getting_started.readiness_read_failed")
+                    : `${check.detail} · ${check.source} · ${new Date(check.checkedAt).toLocaleString()}`}</Text></div>
+              </div>
+              <Link href={check.href}><Button size="small">{t("admin_getting_started.readiness_open")}</Button></Link>
+            </div>
+          ))}
+        </Space>
       </Card>
 
       <Alert closable

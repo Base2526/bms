@@ -79,6 +79,13 @@ export type SchemaBmsAction = {
   ownerId: Maybe<Scalars['ID']['output']>;
   ownerName: Maybe<Scalars['String']['output']>;
   priority: Scalars['String']['output'];
+  resolutionState: Maybe<Scalars['String']['output']>;
+  sourceFirstSeenAt: Maybe<Scalars['String']['output']>;
+  sourceId: Maybe<Scalars['ID']['output']>;
+  sourceLocationId: Maybe<Scalars['ID']['output']>;
+  sourceState: Maybe<Scalars['String']['output']>;
+  sourceType: Maybe<Scalars['String']['output']>;
+  sourceVerifiedAt: Maybe<Scalars['String']['output']>;
   status: SchemaBmsActionStatus;
   statusReason: Maybe<Scalars['String']['output']>;
   title: Scalars['String']['output'];
@@ -95,6 +102,21 @@ export type SchemaBmsActionMetrics = {
   days: Scalars['Int']['output'];
   measuredOutcomeCount: Scalars['Int']['output'];
   total: Scalars['Int']['output'];
+};
+
+export type SchemaBmsActionSourceOwner = {
+  __typename?: 'BmsActionSourceOwner';
+  id: Scalars['ID']['output'];
+  name: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsActionSourceWorkQueue = {
+  __typename?: 'BmsActionSourceWorkQueue';
+  items: Array<SchemaBmsAction>;
+  locations: Array<SchemaBmsLocation>;
+  owners: Array<SchemaBmsActionSourceOwner>;
+  pendingCount: Scalars['Int']['output'];
+  totalCount: Scalars['Int']['output'];
 };
 
 export type SchemaBmsActionStatus =
@@ -2671,6 +2693,16 @@ export type SchemaBmsGeneratedReport = {
   summary: Maybe<Scalars['String']['output']>;
 };
 
+export type SchemaBmsGoLiveReadinessCheck = {
+  __typename?: 'BmsGoLiveReadinessCheck';
+  checkedAt: Scalars['String']['output'];
+  code: Scalars['String']['output'];
+  detail: Scalars['String']['output'];
+  href: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+};
+
 export type SchemaBmsImprovementAction =
   | 'ACK_STANDARD'
   | 'ASSESS_STANDARD'
@@ -5005,6 +5037,13 @@ export type SchemaBmsPlatformTimezone = {
   code: Scalars['String']['output'];
   nameEn: Scalars['String']['output'];
   nameTh: Scalars['String']['output'];
+};
+
+export type SchemaBmsPoSuggestionItemInput = {
+  qty: Scalars['Int']['input'];
+  reason: InputMaybe<Scalars['String']['input']>;
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
 };
 
 export type SchemaBmsPosApprover = {
@@ -9591,6 +9630,103 @@ export type SchemaBmsRetentionAnalytics = {
   treatmentTotal: Scalars['Int']['output'];
 };
 
+export type SchemaBmsRetentionAudienceDecision = {
+  __typename?: 'BmsRetentionAudienceDecision';
+  caseId: Scalars['ID']['output'];
+  customerId: Scalars['ID']['output'];
+  eligible: Scalars['Boolean']['output'];
+  reason: Maybe<Scalars['String']['output']>;
+  riskScore: Scalars['Int']['output'];
+  segment: Scalars['String']['output'];
+};
+
+export type SchemaBmsRetentionBatchRecipientResult = {
+  __typename?: 'BmsRetentionBatchRecipientResult';
+  delivered: Maybe<Scalars['Boolean']['output']>;
+  providerAccepted: Maybe<Scalars['Boolean']['output']>;
+  reason: Maybe<Scalars['String']['output']>;
+  recipientId: Scalars['ID']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRetentionBatchResult = {
+  __typename?: 'BmsRetentionBatchResult';
+  results: Array<SchemaBmsRetentionBatchRecipientResult>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRetentionCampaign = {
+  __typename?: 'BmsRetentionCampaign';
+  approvedAt: Maybe<Scalars['String']['output']>;
+  channel: Scalars['String']['output'];
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  maxRecipients: Scalars['Int']['output'];
+  messageBody: Scalars['String']['output'];
+  periodKey: Scalars['String']['output'];
+  queuedCount: Scalars['Int']['output'];
+  recipientCount: Scalars['Int']['output'];
+  sentCount: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+  suppressedCount: Scalars['Int']['output'];
+  title: Scalars['String']['output'];
+  uncertainCount: Scalars['Int']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRetentionCampaignAudience = {
+  __typename?: 'BmsRetentionCampaignAudience';
+  decisions: Array<SchemaBmsRetentionAudienceDecision>;
+  eligibleCount: Scalars['Int']['output'];
+  holdoutCount: Scalars['Int']['output'];
+  periodKey: Scalars['String']['output'];
+  suppressedCount: Scalars['Int']['output'];
+  treatmentCount: Scalars['Int']['output'];
+  truncated: Scalars['Boolean']['output'];
+};
+
+export type SchemaBmsRetentionCampaignCohort = {
+  __typename?: 'BmsRetentionCampaignCohort';
+  cases: Scalars['Int']['output'];
+  cohort: Scalars['String']['output'];
+  conversions: Scalars['Int']['output'];
+  gross: Scalars['Float']['output'];
+  knownCompletedRefunds: Scalars['Float']['output'];
+  knownPosRefunds: Scalars['Float']['output'];
+  netAfterKnownCompletedRefunds: Scalars['Float']['output'];
+  netAfterKnownPosRefunds: Scalars['Float']['output'];
+  returnedOrders: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRetentionCampaignOutcome = {
+  __typename?: 'BmsRetentionCampaignOutcome';
+  caveat: Scalars['String']['output'];
+  cohorts: Array<SchemaBmsRetentionCampaignCohort>;
+};
+
+export type SchemaBmsRetentionCampaignRecipient = {
+  __typename?: 'BmsRetentionCampaignRecipient';
+  attemptedAt: Maybe<Scalars['String']['output']>;
+  caseId: Scalars['ID']['output'];
+  customerId: Scalars['ID']['output'];
+  id: Scalars['ID']['output'];
+  providerMessageId: Maybe<Scalars['String']['output']>;
+  sentAt: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  suppressionReason: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsRetentionCampaignResult = {
+  __typename?: 'BmsRetentionCampaignResult';
+  campaignId: Maybe<Scalars['ID']['output']>;
+  delivered: Maybe<Scalars['Boolean']['output']>;
+  providerAccepted: Maybe<Scalars['Boolean']['output']>;
+  queued: Maybe<Scalars['Int']['output']>;
+  reason: Maybe<Scalars['String']['output']>;
+  replayed: Maybe<Scalars['Boolean']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type SchemaBmsRetentionCase = {
   __typename?: 'BmsRetentionCase';
   cohort: Scalars['String']['output'];
@@ -9614,6 +9750,12 @@ export type SchemaBmsRetentionCase = {
   rfmSegment: Scalars['String']['output'];
   riskScore: Scalars['Int']['output'];
   status: SchemaBmsRetentionStatus;
+};
+
+export type SchemaBmsRetentionRecoveryResult = {
+  __typename?: 'BmsRetentionRecoveryResult';
+  count: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
 };
 
 export type SchemaBmsRetentionStatus =
@@ -11168,6 +11310,7 @@ export type SchemaMutation = {
   bmsApproveAssessment: SchemaBmsPharmacyAssessment;
   /** Licensed pharmacist only (users.is_licensed_pharmacist); version pins the text that was read */
   bmsApprovePharmacyGuidance: SchemaBmsPharmacyGuidanceTemplate;
+  bmsApproveRetentionCampaign: SchemaBmsRetentionCampaignResult;
   bmsArchiveBankAccount: SchemaBmsBankMutationResult;
   /** ปิดใช้งาน ไม่ใช่ลบ — force = ปิดทั้งที่ยังมีสินค้าเปิดขายผูกอยู่ */
   bmsArchiveKitchenStation: SchemaBmsKitchenStation;
@@ -11199,6 +11342,7 @@ export type SchemaMutation = {
   bmsConfirmInventoryValue: SchemaBmsCostingActionResult;
   bmsConfirmMenuNetProfit: SchemaBmsCostingActionResult;
   bmsConfirmPayment: SchemaBmsPaymentResult;
+  bmsConfirmPoSuggestion: Scalars['JSON']['output'];
   bmsCreateBankAccount: SchemaBmsBankAccount;
   bmsCreateExpenseDocument: SchemaBmsExpenseDocument;
   bmsCreateInboxDiagnosticMessage: SchemaBmsInboxDiagnosticMessageResult;
@@ -11209,6 +11353,7 @@ export type SchemaMutation = {
   bmsCreatePurchaseOrder: SchemaBmsPurchaseResult;
   bmsCreateRestaurantArea: SchemaBmsRestaurantArea;
   bmsCreateRestaurantTable: SchemaBmsRestaurantTableAdmin;
+  bmsCreateRetentionCampaignDraft: SchemaBmsRetentionCampaignResult;
   bmsCreateShipment: SchemaBmsShipmentResult;
   bmsCreateStockCount: SchemaBmsMobileStockCountActionResult;
   bmsCreateStockTransfer: SchemaBmsMobileStockTransferActionResult;
@@ -11225,6 +11370,8 @@ export type SchemaMutation = {
   bmsDeleteRestaurantTable: Scalars['Boolean']['output'];
   bmsDeleteTenant: Scalars['Boolean']['output'];
   bmsDismissAiQualityCase: SchemaBmsAiQualityCaseDetail;
+  bmsDispatchRetentionCampaignBatch: SchemaBmsRetentionBatchResult;
+  bmsDispatchRetentionCampaignRecipient: SchemaBmsRetentionCampaignResult;
   bmsDuplicateProduct: SchemaBmsProductDuplicateResult;
   bmsEditAssessmentSummary: SchemaBmsPharmacyAssessment;
   bmsEditPharmacistDecisionNotes: SchemaBmsPharmacyAssessment;
@@ -11243,6 +11390,7 @@ export type SchemaMutation = {
   bmsIgnoreBankStatementEntry: SchemaBmsBankMutationResult;
   bmsImportProducts: SchemaBmsProductImportResult;
   bmsImprovementCommand: SchemaBmsChecklistCommandResult;
+  bmsIssueCustomerReturnToken: Scalars['JSON']['output'];
   bmsIssueFullTaxInvoice: SchemaBmsIssueFullTaxInvoiceResult;
   bmsIssuePosDeviceToken: SchemaBmsPosDeviceToken;
   bmsIssueRestaurantTableQr: SchemaBmsRestaurantTableQr;
@@ -11257,6 +11405,7 @@ export type SchemaMutation = {
   bmsOpenPosShift: SchemaBmsOpenShiftResult;
   bmsOperationTeamCommand: SchemaBmsChecklistCommandResult;
   bmsPackOrder: Scalars['Boolean']['output'];
+  bmsPauseRetentionCampaign: SchemaBmsRetentionCampaignResult;
   bmsPayOrder: Scalars['Boolean']['output'];
   /** แนบหลักฐานทางคลินิกจากหน้าคิว (เภสัชกร) — รูปอัปโหลดผ่าน REST ไม่ผ่าน GraphQL */
   bmsPharmacyAddClinicalEvidence: SchemaBmsPharmacyClinicalEvidence;
@@ -11361,6 +11510,7 @@ export type SchemaMutation = {
   bmsPosUpdateBoardGameReservation: SchemaBmsPosBoardGameWaitlistEntry;
   bmsPosVerifyCashier: SchemaBmsPosCashier;
   bmsPosVoid: SchemaBmsPosReturnActionResult;
+  bmsPreviewPoSuggestion: Scalars['JSON']['output'];
   bmsProductionCommand: SchemaBmsChecklistCommandResult;
   bmsPublishMenuBundle: SchemaBmsPricePublicationResult;
   bmsPublishMessengerProfile: SchemaBmsMessengerProfile;
@@ -11370,11 +11520,14 @@ export type SchemaMutation = {
   bmsReadAiLimitNotification: Scalars['Boolean']['output'];
   bmsReceivePurchaseOrder: SchemaBmsPurchaseResult;
   bmsReceiveStockTransfer: SchemaBmsMobileStockTransferActionResult;
+  bmsReconcileCustomerReturnRequest: Scalars['JSON']['output'];
+  bmsReconcileUncertainRetentionSends: SchemaBmsRetentionRecoveryResult;
   /** รับชำระที่ไม่ใช่เงินสด · เงินสดต้องทำที่เครื่องขายเพื่อให้เข้าลิ้นชักของกะ */
   bmsRecordArReceipt: SchemaBmsArReceiptResult;
   bmsRecordInventoryDemand: Scalars['ID']['output'];
   bmsRecordInventoryWastage: SchemaBmsInventoryWastageResult;
   bmsRecordPharmacyConsent: SchemaBmsPharmacyAssessment;
+  bmsRecordRetentionMarketingConsent: SchemaBmsRetentionCampaignResult;
   bmsRecordStockCountItem: SchemaBmsMobileStockCountActionResult;
   bmsReferAssessmentToDoctor: SchemaBmsPharmacyAssessment;
   bmsRefreshActions: Scalars['Int']['output'];
@@ -11397,12 +11550,15 @@ export type SchemaMutation = {
   bmsReturnOrder: Scalars['Boolean']['output'];
   bmsReviewAiQualityCase: SchemaBmsAiQualityCaseDetail;
   bmsReviewAiSynonymCandidate: SchemaBmsAiSynonymCandidate;
+  bmsReviewCustomerReturnRequest: Scalars['JSON']['output'];
   bmsReviewMasterBarcode: SchemaBmsMasterBarcode;
   bmsReviewMemberTier: SchemaBmsTierReviewResult;
   bmsReviewOperatingCost: SchemaBmsOperatingCostReviewResult;
   bmsReviewPharmacyProductPolicy: SchemaBmsPharmacyProductPolicy;
   bmsReviewPharmacyProtocol: SchemaBmsPharmacyProtocol;
   bmsReviewRestaurantRequest: SchemaBmsMobileRestaurantRequestActionResult;
+  bmsRevokeCustomerReturnTokens: Scalars['JSON']['output'];
+  bmsRevokeRetentionMarketingConsent: SchemaBmsRetentionCampaignResult;
   bmsRunEtaxQueue: SchemaBmsEtaxRunResult;
   bmsRunFollowupsNow: SchemaBmsFollowupRunResult;
   bmsRunReadOnlySql: SchemaBmsSqlResult;
@@ -11463,6 +11619,7 @@ export type SchemaMutation = {
   bmsTestChannel: SchemaBmsTestChannelResult;
   bmsTestPlatformAiKey: SchemaBmsTestAiKeyResult;
   bmsTransitionAction: SchemaBmsAction;
+  bmsTransitionActionSource: SchemaBmsAction;
   bmsTransitionRetentionCase: SchemaBmsRetentionCase;
   bmsUpdateCustomerAddress: SchemaBmsCustomerAddress;
   bmsUpdateKitchenStation: SchemaBmsKitchenStation;
@@ -11684,6 +11841,13 @@ export type SchemaMutationBmsApprovePharmacyGuidanceArgs = {
 };
 
 
+export type SchemaMutationBmsApproveRetentionCampaignArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  expectedVersion: Scalars['Int']['input'];
+};
+
+
 export type SchemaMutationBmsArchiveBankAccountArgs = {
   id: Scalars['ID']['input'];
 };
@@ -11850,6 +12014,12 @@ export type SchemaMutationBmsConfirmPaymentArgs = {
 };
 
 
+export type SchemaMutationBmsConfirmPoSuggestionArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  previewId: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsCreateBankAccountArgs = {
   input: SchemaBmsCreateBankAccountInput;
 };
@@ -11912,6 +12082,14 @@ export type SchemaMutationBmsCreateRestaurantTableArgs = {
   name: Scalars['String']['input'];
   seats: Scalars['Int']['input'];
   shape: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsCreateRetentionCampaignDraftArgs = {
+  maxRecipients: Scalars['Int']['input'];
+  messageBody: Scalars['String']['input'];
+  requestKey: Scalars['ID']['input'];
+  title: Scalars['String']['input'];
 };
 
 
@@ -11996,6 +12174,19 @@ export type SchemaMutationBmsDeleteTenantArgs = {
 
 export type SchemaMutationBmsDismissAiQualityCaseArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsDispatchRetentionCampaignBatchArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  limit: Scalars['Int']['input'];
+};
+
+
+export type SchemaMutationBmsDispatchRetentionCampaignRecipientArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  recipientId: Scalars['ID']['input'];
 };
 
 
@@ -12090,6 +12281,13 @@ export type SchemaMutationBmsImprovementCommandArgs = {
 };
 
 
+export type SchemaMutationBmsIssueCustomerReturnTokenArgs = {
+  conversationId: Scalars['ID']['input'];
+  evidenceMessageId: Scalars['ID']['input'];
+  orderId: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsIssueFullTaxInvoiceArgs = {
   buyer: SchemaBmsTaxInvoiceBuyerInput;
   orderId: Scalars['ID']['input'];
@@ -12161,6 +12359,12 @@ export type SchemaMutationBmsOperationTeamCommandArgs = {
 
 export type SchemaMutationBmsPackOrderArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsPauseRetentionCampaignArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
 };
 
 
@@ -12658,6 +12862,13 @@ export type SchemaMutationBmsPosVoidArgs = {
 };
 
 
+export type SchemaMutationBmsPreviewPoSuggestionArgs = {
+  items: Array<SchemaBmsPoSuggestionItemInput>;
+  locationId: Scalars['ID']['input'];
+  supplierId: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsProductionCommandArgs = {
   input: SchemaBmsProductionInput;
 };
@@ -12708,6 +12919,17 @@ export type SchemaMutationBmsReceiveStockTransferArgs = {
 };
 
 
+export type SchemaMutationBmsReconcileCustomerReturnRequestArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsReconcileUncertainRetentionSendsArgs = {
+  confirmed: Scalars['Boolean']['input'];
+};
+
+
 export type SchemaMutationBmsRecordArReceiptArgs = {
   accountId: Scalars['ID']['input'];
   amount: Scalars['Float']['input'];
@@ -12732,6 +12954,15 @@ export type SchemaMutationBmsRecordPharmacyConsentArgs = {
   assessmentId: Scalars['ID']['input'];
   consentVersion: Scalars['String']['input'];
   status: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsRecordRetentionMarketingConsentArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  consentVersion: Scalars['String']['input'];
+  conversationId: Scalars['ID']['input'];
+  customerId: Scalars['ID']['input'];
+  evidenceMessageId: Scalars['ID']['input'];
 };
 
 
@@ -12856,6 +13087,15 @@ export type SchemaMutationBmsReviewAiSynonymCandidateArgs = {
 };
 
 
+export type SchemaMutationBmsReviewCustomerReturnRequestArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  expectedVersion: Scalars['Int']['input'];
+  id: Scalars['ID']['input'];
+  note: Scalars['String']['input'];
+  status: Scalars['String']['input'];
+};
+
+
 export type SchemaMutationBmsReviewMasterBarcodeArgs = {
   input: SchemaBmsMasterBarcodeReviewInput;
 };
@@ -12885,6 +13125,19 @@ export type SchemaMutationBmsReviewPharmacyProtocolArgs = {
 
 export type SchemaMutationBmsReviewRestaurantRequestArgs = {
   input: SchemaBmsReviewRestaurantRequestInput;
+};
+
+
+export type SchemaMutationBmsRevokeCustomerReturnTokensArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  orderId: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsRevokeRetentionMarketingConsentArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  customerId: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
 };
 
 
@@ -13193,6 +13446,12 @@ export type SchemaMutationBmsTransitionActionArgs = {
   measuredOutcome: InputMaybe<Scalars['JSON']['input']>;
   ownerId: InputMaybe<Scalars['ID']['input']>;
   reason: InputMaybe<Scalars['String']['input']>;
+  status: SchemaBmsActionStatus;
+};
+
+
+export type SchemaMutationBmsTransitionActionSourceArgs = {
+  id: Scalars['ID']['input'];
   status: SchemaBmsActionStatus;
 };
 
@@ -14084,6 +14343,7 @@ export type SchemaQuery = {
   bankDetail: SchemaBankEntityDetail;
   bmsActingTenant: Maybe<SchemaBmsActingTenant>;
   bmsActionMetrics: SchemaBmsActionMetrics;
+  bmsActionSourceWorkQueue: SchemaBmsActionSourceWorkQueue;
   bmsActions: Array<SchemaBmsAction>;
   bmsAiAnswerEvidence: Maybe<Scalars['JSON']['output']>;
   bmsAiAnswerEvidenceCoverage: Scalars['JSON']['output'];
@@ -14157,6 +14417,7 @@ export type SchemaQuery = {
   bmsCustomerLocations: Array<SchemaBmsLocation>;
   bmsCustomerMergePreview: SchemaBmsCustomerMergePreview;
   bmsCustomerOrderDetail: Maybe<SchemaBmsCustomerOrderDetail>;
+  bmsCustomerReturnRequests: Scalars['JSON']['output'];
   bmsCustomerTimeline: Array<SchemaBmsCustomerTimelineEntry>;
   bmsCustomers: Array<SchemaBmsCustomer>;
   bmsDashboard: SchemaBmsDashboard;
@@ -14183,6 +14444,7 @@ export type SchemaQuery = {
   bmsFullTaxInvoiceView: Maybe<SchemaBmsFullTaxInvoiceView>;
   bmsGenerateInvoice: Maybe<SchemaBmsBusinessDoc>;
   bmsGeneratedReports: Array<SchemaBmsGeneratedReport>;
+  bmsGoLiveReadiness: Array<SchemaBmsGoLiveReadinessCheck>;
   bmsImprovementCatalog: Scalars['JSON']['output'];
   bmsImprovementDetail: Scalars['JSON']['output'];
   bmsImprovementForRun: Maybe<Scalars['JSON']['output']>;
@@ -14282,6 +14544,8 @@ export type SchemaQuery = {
   bmsPharmacyProtocols: Array<SchemaBmsPharmacyProtocol>;
   bmsPlanCatalog: Array<SchemaBmsPlanCatalog>;
   bmsPlatformReferences: SchemaBmsPlatformReferences;
+  bmsPoSuggestionCandidates: Scalars['JSON']['output'];
+  bmsPoSuggestionLocations: Array<SchemaBmsLocation>;
   bmsPosArAccount: SchemaBmsPosArAccountResult;
   bmsPosBoardGameCheckout: Maybe<SchemaBmsPosBoardGameCheckout>;
   bmsPosBoardGameServiceCalls: SchemaBmsPosBoardGameServiceCallsResult;
@@ -14380,6 +14644,10 @@ export type SchemaQuery = {
   bmsRestockStatusCounts: SchemaBmsRestockStatusCounts;
   bmsRestockSubscriptions: SchemaBmsRestockSubscriptionConnection;
   bmsRetentionAnalytics: SchemaBmsRetentionAnalytics;
+  bmsRetentionCampaignAudience: SchemaBmsRetentionCampaignAudience;
+  bmsRetentionCampaignOutcome: Maybe<SchemaBmsRetentionCampaignOutcome>;
+  bmsRetentionCampaignRecipients: Array<SchemaBmsRetentionCampaignRecipient>;
+  bmsRetentionCampaigns: Array<SchemaBmsRetentionCampaign>;
   bmsRetentionCases: Array<SchemaBmsRetentionCase>;
   bmsRevisionCompare: Maybe<SchemaBmsRevisionComparison>;
   bmsRevisionDetail: Maybe<SchemaBmsRevisionEntry>;
@@ -14481,6 +14749,16 @@ export type SchemaQueryBankDetailArgs = {
 
 export type SchemaQueryBmsActionMetricsArgs = {
   days?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsActionSourceWorkQueueArgs = {
+  dueBefore: InputMaybe<Scalars['String']['input']>;
+  group?: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  ownerId: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -14795,6 +15073,13 @@ export type SchemaQueryBmsCustomerMergePreviewArgs = {
 export type SchemaQueryBmsCustomerOrderDetailArgs = {
   customerId: Scalars['ID']['input'];
   orderId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsCustomerReturnRequestsArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -15292,6 +15577,12 @@ export type SchemaQueryBmsPharmacyProtocolArgs = {
 };
 
 
+export type SchemaQueryBmsPoSuggestionCandidatesArgs = {
+  locationId: Scalars['ID']['input'];
+  supplierId: Scalars['ID']['input'];
+};
+
+
 export type SchemaQueryBmsPosArAccountArgs = {
   credentials: SchemaBmsPosCredentialsInput;
   customerId: Scalars['ID']['input'];
@@ -15682,6 +15973,21 @@ export type SchemaQueryBmsRestockSubscriptionsArgs = {
   offset?: InputMaybe<Scalars['Int']['input']>;
   search: InputMaybe<Scalars['String']['input']>;
   status: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsRetentionCampaignAudienceArgs = {
+  maxRecipients?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsRetentionCampaignOutcomeArgs = {
+  campaignId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsRetentionCampaignRecipientsArgs = {
+  campaignId: Scalars['ID']['input'];
 };
 
 

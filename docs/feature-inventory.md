@@ -1,5 +1,11 @@
 # ทะเบียนฟีเจอร์ BMS
 
+> งานร้านค้าปลีก A–E (`10.164`–`10.167`, source branch 14 ธ.ค. 2026): Action Center ผูก
+> รายการต้นทาง, go-live readiness/แก้แถวนำเข้า, คำขอคืนสินค้าของลูกค้า,
+> PO suggestion preview และ retention campaign แบบตรวจ consent อยู่ใน source
+> [ดู ledger และหลักฐานทดสอบ](architecture/retail-growth-implementation-2026-12-14.md)
+> ยังไม่ใช่ production-ready; การส่งแคมเปญปิดเป็นค่าเริ่มต้นและยังไม่มี provider/pilot proof.
+
 > 🧪 คลินิกผู้ป่วยนอก (`10.141`–`10.143`, งานตรวจระยะ 1 บน `codex/clinic-outpatient-phase1`): technical pilot แบบปิดค่าเริ่มต้น
 > มี patient/HN แยก CRM, นัดหมาย, encounter, signed note/addendum, ไฟล์เฉพาะ, charge sheet สำหรับ
 > บริการ NON_STOCK/VAT N และส่งต่อ order เดิม เฉพาะข้อมูลสังเคราะห์ ยังไม่ผ่านตรวจรับทางคลินิก,
