@@ -45,30 +45,31 @@ jobs:
       - name: Check desktop sources
         run: npm run lint
 
-      - name: Prepare the runner sandbox for Electron
+      - name: Allow the smoke Electron binary to use its namespace sandbox
         run: |
-          # Use the hosted runner's installed Chrome helper only for this smoke test.
+          # Ubuntu restricts unprivileged user namespaces. Keep the sandbox enabled
+          # and scope the runner exception to this executable for the smoke step.
           node -e "require('electron')"
-          helper=node_modules/electron/dist/chrome-sandbox
-          system_helper=/opt/google/chrome/chrome-sandbox
-          # Some runner images ship the helper without its required setuid bit.
-          # Only install the system copy, never a binary supplied by the PR.
-          stat -c '%U %a %n' "$system_helper"
-          test "$(stat -c '%u' "$system_helper")" = 0
-          sudo install -d -o root -g root -m 0755 /run/bms-electron-smoke
-          sudo install -o root -g root -m 4755 "$system_helper" /run/bms-electron-smoke/chrome-sandbox
-          mv "$helper" "$helper.original"
-          ln -s /run/bms-electron-smoke/chrome-sandbox "$helper"
+          if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
+            cat > "$RUNNER_TEMP/bms-electron-smoke" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bms-electron-smoke "$PWD/node_modules/electron/dist/electron" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -a "$RUNNER_TEMP/bms-electron-smoke"
+          fi
 
       - name: Smoke-test the Electron setup screen
         run: xvfb-run -a npm run test:smoke
 
-      - name: Restore the Electron helper before packaging
+      - name: Remove the smoke profile
         if: always()
         run: |
-          helper=node_modules/electron/dist/chrome-sandbox
-          sudo rm -f /run/bms-electron-smoke/chrome-sandbox
-          if test -f "$helper.original"; then mv -f "$helper.original" "$helper"; fi
+          if [[ -f "$RUNNER_TEMP/bms-electron-smoke" ]]; then
+            sudo apparmor_parser -R "$RUNNER_TEMP/bms-electron-smoke"
+          fi
 
       - name: Upload setup smoke screenshots
         if: always()
