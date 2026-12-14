@@ -23,6 +23,7 @@ import {
   type ParsedProductImportRow,
 } from "@/lib/bms/productImportTemplate";
 import { buildProductImportWorkbook, parseProductImportWorkbook } from "@/lib/bms/productImportWorkbook";
+import { selectProductImportRetryRows } from "@/lib/bms/productImportRetry";
 
 type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -112,6 +113,8 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
   const { t } = useI18n();
   const shopExperience = shopExperienceForArchetype(businessArchetype);
   const [rows, setRows] = useState<DraftRow[]>([]);
+  const [sourceRows, setSourceRows] = useState<DraftRow[]>([]);
+  const [retrying, setRetrying] = useState(false);
   const [stage, setStage] = useState<"upload" | "preview" | "result">("upload");
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [finalResult, setFinalResult] = useState<ImportResult | null>(null);
@@ -122,6 +125,8 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
 
   const reset = () => {
     setRows([]);
+    setSourceRows([]);
+    setRetrying(false);
     setStage("upload");
     setPreview(null);
     setFinalResult(null);
@@ -151,6 +156,7 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
         return false;
       }
       setRows(parsed);
+      setSourceRows(parsed);
       const res = await runImport({ variables: { items: parsed, commit: false } });
       setPreview(res.data.bmsImportProducts);
       setStage("preview");
@@ -160,12 +166,49 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
     return false; // กัน antd Upload อัปโหลดไฟล์เอง
   };
 
+  const handleRetryFile = async (file: File) => {
+    setFileError(null);
+    if (!finalResult || file.size > MAX_FILE_SIZE_BYTES) {
+      setFileError(t("admin_product_import.err_file_too_large"));
+      return false;
+    }
+    try {
+      const parsed = parseWorkbook(await file.arrayBuffer(), t);
+      const selection = selectProductImportRetryRows(sourceRows, parsed, finalResult.rows);
+      if (selection.error === "ROWS_CHANGED") throw new Error(t("admin_product_import.retry_keep_success"));
+      if (selection.error === "DUPLICATE_SUCCESS") throw new Error(t("admin_product_import.retry_duplicate_success"));
+      const candidates = selection.rows;
+      const response = await runImport({ variables: { items: candidates, commit: false } });
+      setRows(candidates);
+      setSourceRows(parsed);
+      setRetrying(true);
+      setPreview(response.data.bmsImportProducts);
+      setStage("preview");
+    } catch (error: any) {
+      setFileError(error?.message || t("admin_product_import.err_read_failed"));
+    }
+    return false;
+  };
+
   const handleConfirm = async () => {
     setCommitting(true);
     try {
       const res = await runImport({ variables: { items: rows, commit: true } });
       const result: ImportResult = res.data.bmsImportProducts;
-      setFinalResult(result);
+      setFinalResult(previous => {
+        if (!retrying || !previous) return result;
+        const byRow = new Map(previous.rows.map(row => [row.rowNumber, row]));
+        for (const row of result.rows) byRow.set(row.rowNumber, row);
+        const merged = [...byRow.values()].sort((a, b) => a.rowNumber - b.rowNumber);
+        return {
+          rows: merged,
+          quotaExceeded: result.quotaExceeded,
+          quotaMessage: result.quotaMessage,
+          createCount: merged.filter(row => row.action === "CREATE").length,
+          updateCount: merged.filter(row => row.action === "UPDATE").length,
+          errorCount: merged.filter(row => row.action === "ERROR").length,
+        };
+      });
       setStage("result");
       if (!result.quotaExceeded && result.createCount + result.updateCount > 0) {
         message.success(t("admin_product_import.import_success", { created: result.createCount, updated: result.updateCount }));
@@ -259,6 +302,7 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
 
       {(stage === "preview" || stage === "result") && current && (
         <div>
+          {fileError && <Alert closable type="error" showIcon message={fileError} style={{ marginBottom: 12 }} />}
           <Space direction="vertical" style={{ width: "100%" }} size={12}>
             <Space wrap>
               <Tag color="green">{t("admin_product_import.summary_create", { count: current.createCount })}</Tag>
@@ -286,6 +330,14 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
               pagination={{ pageSize: 10 }}
               scroll={{ y: 320 }}
             />
+            {stage === "result" && current.errorCount > 0 && (
+              <>
+                <Alert closable type="info" showIcon message={t("admin_product_import.retry_guidance")} />
+                <Upload accept=".csv,.xlsx,.xls" showUploadList={false} beforeUpload={handleRetryFile}>
+                  <Button loading={previewing}>{t("admin_product_import.btn_retry_failed")}</Button>
+                </Upload>
+              </>
+            )}
           </Space>
         </div>
       )}

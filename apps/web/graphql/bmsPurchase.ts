@@ -23,11 +23,25 @@ import { getTenantId } from "@/lib/bms/tenant";
 import { audit } from "@/lib/bms/audit";
 import { requireAuth } from "@/lib/auth";
 import { listLocationsForUser } from "@/lib/bms/locations";
+import { listPoSuggestionCandidates, createPoSuggestionPreview, confirmPoSuggestionPreview } from "@/lib/bms/purchaseSuggestions";
+import { GraphQLError } from "graphql/error";
+
+const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 const toISO = (d: any) => (d instanceof Date ? d.toISOString() : String(d));
 
 export const bmsPurchaseResolvers = {
   Query: {
+    async bmsPoSuggestionLocations(_p: unknown, _a: unknown, ctx: any) {
+      await requirePermission(ctx, "purchase.view");
+      return (await listLocationsForUser(getTenantId(ctx), String(requireAuth(ctx).author_id))).filter(location => location.active);
+    },
+    async bmsPoSuggestionCandidates(_p: unknown, args: { locationId: string; supplierId: string }, ctx: any) {
+      await requirePermission(ctx, "purchase.view");
+      if (!uuid(args.locationId) || !uuid(args.supplierId)) throw new GraphQLError("Invalid id", { extensions: { code: "BAD_USER_INPUT" } });
+      const auth = requireAuth(ctx);
+      return listPoSuggestionCandidates({ tenantId: getTenantId(ctx), actorId: String(auth.author_id), locationId: args.locationId, supplierId: args.supplierId });
+    },
     async bmsPurchaseReceivingLocations(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "purchase.receive");
       const auth = requireAuth(ctx);
@@ -69,6 +83,18 @@ export const bmsPurchaseResolvers = {
   },
 
   Mutation: {
+    async bmsPreviewPoSuggestion(_p: unknown, args: { locationId: string; supplierId: string; items: Array<{ sku: string; size: string; qty: number; reason?: string | null }> }, ctx: any) {
+      await requirePermission(ctx, "purchase.edit");
+      if (!uuid(args.locationId) || !uuid(args.supplierId)) throw new GraphQLError("Invalid id", { extensions: { code: "BAD_USER_INPUT" } });
+      const auth = requireAuth(ctx);
+      return createPoSuggestionPreview({ tenantId: getTenantId(ctx), actorId: String(auth.author_id), locationId: args.locationId, supplierId: args.supplierId, items: args.items });
+    },
+    async bmsConfirmPoSuggestion(_p: unknown, args: { previewId: string; confirmed: boolean }, ctx: any) {
+      await requirePermission(ctx, "purchase.edit");
+      if (!uuid(args.previewId)) throw new GraphQLError("Invalid id", { extensions: { code: "BAD_USER_INPUT" } });
+      const auth = requireAuth(ctx);
+      return confirmPoSuggestionPreview({ tenantId: getTenantId(ctx), actorId: String(auth.author_id), previewId: args.previewId, confirmed: args.confirmed });
+    },
     async bmsUpsertSupplier(_p: unknown, args: { input: {
       id?: string | null; name?: string; phone?: string | null; email?: string | null;
       note?: string | null; taxId?: string | null; branchCode?: string | null;

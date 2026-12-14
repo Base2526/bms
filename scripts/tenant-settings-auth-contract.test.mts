@@ -51,7 +51,9 @@ test("Sales cannot write channel credentials, AI keys or store identity through 
   }).bmsAiConfigResolvers;
   const profile = loadWithStubs("apps/web/graphql/bmsStoreProfile.ts", {
     ...common,
+    "@/lib/bms/permissions": {},
     "@/lib/bms/storeProfile": {}, "@/lib/bms/taxDocuments": {},
+    "@/lib/bms/goLiveReadiness": {},
     "@/lib/bms/platform": { updateTenantIdentity: async () => { calls.push("identity"); return { id: "tenant-1" }; } },
     "@/lib/bms/onboarding": {}, "@/lib/bms/locations": {}, "@/lib/bms/emergencyFacilities": {},
   }).bmsStoreProfileResolvers;
@@ -75,11 +77,13 @@ test("Sales cannot change the emergency directory that customer emergency replie
   const calls: string[] = [];
   const profile = loadWithStubs("apps/web/graphql/bmsStoreProfile.ts", {
     "graphql/error": { GraphQLError: FakeGraphQLError },
+    "@/lib/bms/permissions": {},
     "./tenantSettingsAuth": settings,
     "@/lib/auth": { requireAuth },
     "@/lib/bms/tenant": { getTenantId: () => "tenant-1" },
     "@/lib/bms/audit": { audit: async () => {} },
     "@/lib/bms/storeProfile": {}, "@/lib/bms/taxDocuments": {}, "@/lib/bms/platform": {},
+    "@/lib/bms/goLiveReadiness": {},
     "@/lib/bms/onboarding": {}, "@/lib/bms/locations": {},
     "@/lib/bms/emergencyFacilities": {
       EmergencyFacilityError: class extends Error {},

@@ -289,6 +289,17 @@ const POLLED_OPERATIONAL_SURFACE = [
   "bms_delivery_adjustments", "bms_delivery_disputes",
 ];
 
+// Retail-growth sidecars are read on opening their owning page and explicitly refetched
+// after staff/public commands. The canonical payment, order, stock and PO rows retain their
+// existing realtime contracts; these evidence tables do not authorize those business writes.
+const RETAIL_GROWTH_REFETCHED_EVIDENCE = [
+  "bms_action_source_items", "bms_purchase_suggestion_previews",
+  "bms_customer_return_tokens", "bms_customer_return_requests",
+  "bms_customer_return_events", "bms_customer_return_evidence",
+  "bms_retention_marketing_consents", "bms_retention_campaigns",
+  "bms_retention_campaign_recipients", "bms_retention_campaign_events",
+];
+
 // Immutable financial evidence has no live POS audience. The tax page refreshes on open,
 // explicit reload and after a confirmed write; stale confirmations are rejected by the service.
 const ARCHIVED_FINANCIAL_EVIDENCE = ["bms_tax_document_actions", "bms_tax_period_snapshots",
@@ -333,6 +344,7 @@ for (const [reason, tables] of [
   ["ops/telemetry, not a mobile-visible business state", OPS_TELEMETRY],
   ["configuration read on demand, not a live surface", CONFIGURATION],
   ["authoritative polling plus post-write refresh; no realtime event contract", POLLED_OPERATIONAL_SURFACE],
+  ["owning UI refetches after command or on open; no additional realtime audience", RETAIL_GROWTH_REFETCHED_EVIDENCE],
 ] as const) {
   for (const table of tables) CLASSIFIED.set(table, reason);
 }

@@ -14,7 +14,7 @@ function signature(value: string): string {
   return createHmac("sha256", secret()).update(value).digest("base64url");
 }
 
-type CustomerTokenPurpose = "web-chat-v1" | "customer-merge-v1" | "retail-cart-v1";
+type CustomerTokenPurpose = "web-chat-v1" | "customer-merge-v1" | "retail-cart-v1" | "retention-optout-v1";
 
 export function signCustomerToken(purpose: CustomerTokenPurpose, payload: Record<string, unknown>): string {
   const value = `${purpose}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}`;

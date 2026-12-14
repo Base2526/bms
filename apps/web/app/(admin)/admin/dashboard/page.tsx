@@ -26,6 +26,7 @@ import { useI18n } from "@/lib/i18nContext";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import styles from "./dashboard.module.css";
 import DashboardActions from "@/components/dashboard/DashboardActions";
+import SourceActionQueue from "@/components/dashboard/SourceActionQueue";
 
 const { Text, Title } = Typography;
 
@@ -477,6 +478,8 @@ export default function Page() {
       </div></>}
 
       <DashboardActions enabled={!shouldSkipReportQueries && showWholeShop && !d.restrictedToBranches} canManage={canManageActions} />
+      <SourceActionQueue enabled={!shouldSkipReportQueries && (can("payment.view") || can("order.view"))}
+        canManage={canManageActions} />
 
       <div className={styles.inventorySection} role="region" aria-label={lang === "en" ? "Inventory intelligence" : "วิเคราะห์สต็อก"}>
         <h2>{t("admin_dashboard.phase1_heading")}</h2>
