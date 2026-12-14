@@ -13,6 +13,7 @@ import {
   acceptedRetailKioskSale, cancelAcceptedRetailKiosk, confirmRetailKioskSaleQuote,
   listRetailKioskSubmissions, retailKioskStatus, reviewRetailKiosk, submitRetailKiosk, RetailKioskError,
 } from "../apps/web/lib/bms/retailKiosk.ts";
+import { hashPosSaleRequest } from "../apps/web/lib/bms/posSaleRequest.ts";
 import { retailKioskSaleKey } from "../apps/web/lib/bms/retailKioskPolicy.ts";
 
 const enabled = process.env.BMS_KIOSK_RESTORED_DB === "1" && /^bms_kiosk_fixture_/.test(process.env.POSTGRES_DB ?? "");
@@ -25,10 +26,13 @@ test.after(async () => { await closeDatabasePool(); });
 async function rejectsWith(promise: Promise<unknown>, code: RetailKioskError["code"]) {
   await assert.rejects(promise, (error: unknown) => error instanceof RetailKioskError && error.code === code);
 }
-const sale = (submissionId: string, amount: number, packQty = 2) => recordPosSale({ tenantId, deviceId, shiftId,
+const saleRequest = (submissionId: string, amount: number, packQty = 2): Parameters<typeof recordPosSale>[0] => ({
+  tenantId, deviceId, shiftId,
   cashierUserId: actor, idempotencyKey: retailKioskSaleKey(submissionId), retailKioskSubmissionId: submissionId,
   mode: "SALE", salesSurface: "RETAIL_POS", lines: [{ sku: SKU, size: "M", packQty, packCode: "BASE" }],
   payments: [{ method: "CASH", amount, cashTendered: amount }] });
+const sale = (submissionId: string, amount: number, packQty = 2) =>
+  recordPosSale(saleRequest(submissionId, amount, packQty));
 const row = async (id: string) => (await query<{ status: string; accepted_amount: string | null;
   accepted_fingerprint: string | null; order_id: string | null; rejection_reason: string | null }>(
   `SELECT status,accepted_amount,accepted_fingerprint,order_id,rejection_reason
@@ -185,5 +189,40 @@ test("the POS inbox lists open work before newer finished requests and RLS hides
   } finally {
     try { await client.query("ROLLBACK"); } catch {}
     client.release();
+  }
+});
+
+test("legacy unpaid kiosk reservations require staff recovery without losing stock or taking payment", {
+  skip: !enabled && "requires kiosk fixture DB" }, async () => {
+  const stock = async () => (await query<{ current_stock: number; reserved_stock: number }>(
+    `SELECT current_stock,reserved_stock FROM bms_inventory
+      WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size='M'`, [tenantId, branch, SKU])).rows[0];
+  for (const legacy of ["missing", "rejected-tender"]) {
+    const before = await stock();
+    const { submissionId } = await submitRetailKiosk({ token, idempotencyKey: tag + "-" + legacy,
+      items: [{ sku: SKU, size: "M", qty: 2 }] });
+    await reviewRetailKiosk({ tenantId, locationId: branch, submissionId, actorUserId: actor, action: "accept" });
+    const accepted = await acceptedRetailKioskSale(tenantId, branch, submissionId, deviceId, shiftId);
+    assert.ok(accepted.status === "ACCEPTED" && !accepted.quoteChanged);
+    assert.equal((await sale(submissionId, 1)).status, "PAYMENT_MISMATCH");
+    // Simulate the two persisted formats predating the cash-correction digest on this new fixture only.
+    const previous = legacy === "missing" ? null : hashPosSaleRequest(saleRequest(submissionId, 1));
+    const pending = await query<{ id: string }>(`UPDATE bms_orders SET pos_sale_request_hash=$3
+      WHERE tenant_id=$1 AND idempotency_key=$2 AND status='PENDING' RETURNING id`,
+      [tenantId, retailKioskSaleKey(submissionId), previous]);
+    assert.equal(pending.rowCount, 1);
+    const orderId = pending.rows[0].id;
+    assert.equal((await sale(submissionId, accepted.currentAmount)).status, "PAYMENT_FAILED");
+    assert.deepEqual(await stock(), { ...before, reserved_stock: before.reserved_stock + 2 });
+    await rejectsWith(cancelAcceptedRetailKiosk({ tenantId, locationId: branch, submissionId,
+      actorUserId: actor, reason: "FAKE retry" }), "CONFLICT");
+    assert.equal(await cancelOrder(tenantId, orderId, actor), true);
+    const cancelled = await cancelAcceptedRetailKiosk({ tenantId, locationId: branch, submissionId,
+      actorUserId: actor, reason: "FAKE legacy recovery" });
+    assert.equal(cancelled.status, "REJECTED");
+    assert.deepEqual(await stock(), before);
+    assert.equal((await query("SELECT 1 FROM bms_payments WHERE tenant_id=$1 AND order_id=$2",
+      [tenantId, orderId])).rowCount, 0);
+    assert.equal(await audits(submissionId, "retail.kiosk.cancel_accepted"), 1);
   }
 });

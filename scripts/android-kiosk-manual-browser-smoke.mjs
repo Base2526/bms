@@ -23,7 +23,7 @@ async function waitForPort() {
   throw new Error("Chrome did not expose a CDP port");
 }
 
-function connect(url) {
+function connect(url, lang) {
   const ws = new WebSocket(url);
   const pending = new Map();
   let nextId = 0;
@@ -49,7 +49,7 @@ function connect(url) {
     const requestId = message.params.requestId;
     const pathname = new URL(message.params.request.url).pathname;
     const body = pathname === "/api/auth/me"
-      ? { isAuthenticated: true, admin: { id: "FAKE", role: "Administrator", name: "FAKE", language: "th" } }
+      ? { isAuthenticated: true, admin: { id: "FAKE", role: "Administrator", name: "FAKE", language: lang } }
       : pathname === "/api/graphql" ? { data: { myBmsPermissions: [] } } : {};
     try {
       await call("Fetch.fulfillRequest", { requestId, responseCode: 200,
@@ -64,7 +64,7 @@ async function inspect(port, lang, width) {
   const response = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" });
   assert.equal(response.status, 200);
   const target = await response.json();
-  const cdp = connect(target.webSocketDebuggerUrl);
+  const cdp = connect(target.webSocketDebuggerUrl, lang);
   await cdp.ready;
   try {
     await cdp.call("Network.enable");

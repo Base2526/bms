@@ -29,6 +29,7 @@ try {
     } catch { /* synthetic fixture ignores unrelated frames */ }
   }));
   await context.addCookies([{ name: "ADMIN_COOKIE", value: "FAKE-localization-fixture", url: origin }, { name: "lang", value: "en", url: origin }]);
+  let allowProductView = true;
   await context.route("**/api/**", async route => {
     const pathname = new URL(route.request().url()).pathname;
     let json = { items: [], total: 0 };
@@ -45,7 +46,7 @@ try {
           while (isNonNullType(type)) type = type.ofType;
           data[alias] = isListType(type) ? [] : null;
           if (/Paged$/.test(name)) data[alias] = { items: [], total: 0 };
-          if (name === "myBmsPermissions") data[alias] = permissions;
+          if (name === "myBmsPermissions") data[alias] = allowProductView ? permissions : permissions.filter(p => p !== "product.view");
           if (name === "post") data[alias] = {
             id: "FAKE-post", title: "FAKE post ร้านไทย", detail: "FAKE details", first_last_name: "FAKE name", status: "pending",
             transfer_amount: 0, transfer_date: "2026-11-12", updated_at: "2026-11-12T09:00:00Z", created_at: "2026-11-12T09:00:00Z",
@@ -179,6 +180,11 @@ try {
   await page.keyboard.press("Escape");
   await page.goto(`${origin}/admin/stock-transfers`);
   await page.getByText("Stock transfers between branches", { exact: true }).waitFor();
+  // Loading permissions must transition to a denial without breaking hook order.
+  allowProductView = false;
+  await page.goto(`${origin}/admin/wastage`);
+  await page.getByText("Your role cannot view products, so wastage is unavailable.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Wastage", exact: true }).count(), 0);
   assert.deepEqual(errors, []);
   console.log("PASS admin Thai/English: retained SKU, persisted language, calendar months, role dialogs, transfers, bounded stock preview, pharmacy status, loyalty months, report delivery status and shared comment times at desktop/mobile widths");
 } catch (error) {

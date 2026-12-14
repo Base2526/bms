@@ -1,3 +1,4 @@
+import { listOwnPosts, lockCommunityPosts } from "@/lib/bms/communityPosts";
 import crypto, { randomUUID }  from "crypto";
 import { isoTimestampValue } from "./timestampFields";
 import { GraphQLError } from "graphql/error";
@@ -156,6 +157,10 @@ async function requireUserAdmin(
     actorRole,
     isSuper,
   };
+}
+
+async function canModerateCommunityPosts(ctx: any) {
+  return ctx.scope === "admin" && !ctx.admin?.__actingTenantId && await isPlatformAdmin(ctx);
 }
 
 /** gate เฉพาะ platform admin (เช่น จัดการ role กลางทั้งระบบ) */
@@ -954,7 +959,6 @@ const rawResolvers = {
     // resolver: posts
     posts: async (_: any, { search }: { search?: string }, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, {  optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] posts :", author_id);
 
       const params: any[] = [];
       let sql = `
@@ -980,10 +984,13 @@ const rawResolvers = {
         FROM posts p
         LEFT JOIN users u ON p.author_id = u.id
         LEFT JOIN bookmarks bm ON bm.post_id = p.id
+        WHERE p.status = 'public'
       `;
 
       if (search) {
-        sql += ` WHERE p.title ILIKE $1 OR p.phone ILIKE $1 `;
+        sql += ` AND (p.title ILIKE $1 OR EXISTS (
+          SELECT 1 FROM post_tel_numbers t WHERE t.post_id = p.id AND t.tel ILIKE $1
+        )) `;
         params.push(`%${search}%`);
       }
 
@@ -1011,7 +1018,6 @@ const rawResolvers = {
       ctx: any
     ) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, { optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] postsPaged :", author_id);
 
       const params: any[] = [];
       let whereSql = "";
@@ -1180,7 +1186,6 @@ const rawResolvers = {
     },
     post: async (_: any, { id }: { id: string }, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, {  optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] post :", author_id);
 
       // ✅ 1) ดึง post + author + province + is_bookmarked + social_posts (facebook)
       const { rows } = await query(
@@ -1214,9 +1219,9 @@ const rawResolvers = {
           ON sp_fb.post_id = p.id
         AND sp_fb.platform = 'facebook'
 
-        WHERE p.id = $1
+        WHERE p.id = $1 AND (p.status = 'public' OR p.author_id = $2 OR $3::boolean)
         `,
-        [id, author_id ?? null]
+        [id, author_id ?? null, await canModerateCommunityPosts(ctx)]
       );
 
       const r = rows[0];
@@ -1281,26 +1286,9 @@ const rawResolvers = {
         fb_social_post_id: r.fb_social_post_id ?? null,
       };
     },
-    myPosts: async (_:any, { search }:{search?:string}, ctx:any) => {
-      const { author_id, scope, isAuthenticated } = requireAuth(ctx);
-      console.log("[Query] myPosts :", author_id);
-
-      if (search) {
-        const { rows } = await query(
-          `SELECT p.*, row_to_json(u.*) as author_json
-           FROM posts p LEFT JOIN users u ON p.author_id = u.id
-           WHERE p.author_id=$1 AND (p.title ILIKE $2 OR p.phone ILIKE $2)
-           ORDER BY p.created_at DESC`, [author_id, '%' + search + '%']
-        );
-        return rows.map((r :any)=>({ ...r, author: r.author_json }));
-      }
-      const { rows } = await query(
-        `SELECT p.*, row_to_json(u.*) as author_json
-         FROM posts p LEFT JOIN users u ON p.author_id = u.id
-         WHERE p.author_id=$1
-         ORDER BY p.created_at DESC`, [author_id]
-      );
-      return rows.map((r :any)=>({ ...r, author: r.author_json }));
+    myPosts: async (_: unknown, { search }: { search?: string }, ctx: any) => {
+      const { author_id } = requireAuth(ctx);
+      return listOwnPosts(String(author_id), search);
     },
     getOrCreateDm: async (_:any, { user_id }:{user_id:string}, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx);
@@ -1521,7 +1509,7 @@ const rawResolvers = {
         FROM bookmarks b
         JOIN posts p ON b.post_id = p.id
         LEFT JOIN users u ON p.author_id = u.id
-        WHERE b.user_id = $1
+        WHERE b.user_id = $1 AND (p.status = 'public' OR p.author_id = $1)
         ORDER BY b.created_at DESC
         LIMIT $2 OFFSET $3
         `,
@@ -1841,9 +1829,8 @@ const rawResolvers = {
     },
     postsByUserId: async (_: any, { user_id }: { user_id: string }, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, {  optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] postsByUserId :", author_id, "target:", user_id);
 
-      const params: any[] = [user_id];
+      const params: any[] = [user_id, author_id ?? null, await canModerateCommunityPosts(ctx)];
       const sql = `
         SELECT
           p.*,
@@ -1904,7 +1891,7 @@ const rawResolvers = {
         FROM posts p
         LEFT JOIN users u ON p.author_id = u.id
         LEFT JOIN bookmarks bm ON bm.post_id = p.id
-        WHERE p.author_id = $1
+        WHERE p.author_id = $1 AND (p.status = 'public' OR p.author_id = $2 OR $3::boolean)
         GROUP BY p.id, u.id
         ORDER BY p.created_at DESC
       `;
@@ -2027,7 +2014,6 @@ const rawResolvers = {
     latestPosts: async (_: any, { limit = 5 }: any, ctx: any) => {
       await requirePlatformOnly(ctx);
       const { author_id, scope, isAuthenticated } = requireAuth(ctx);
-      console.log("[Query] latestPosts :", author_id);
       const boundedLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 5, 1), 50);
 
       const { rows } = await query(
@@ -2128,8 +2114,7 @@ const rawResolvers = {
       args: { limit?: number; offset?: number },
       ctx: any
     ) => {
-      const user = ctx.user; // สมมติ auth middleware ใส่มาแล้ว
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
 
       const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit!, 1), 100) : 20;
       const offset = Number.isInteger(args.offset) ? Math.min(Math.max(args.offset!, 0), 10_000) : 0;
@@ -2153,14 +2138,13 @@ const rawResolvers = {
         LIMIT $2
         OFFSET $3
         `,
-        [user.id, limit, offset]
+        [author_id, limit, offset]
       );
 
       return rows;
     },
     myUnreadNotificationCount: async (_: any, __: any, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
 
       const { rows } = await query(
         `
@@ -2169,7 +2153,7 @@ const rawResolvers = {
         WHERE user_id = $1
           AND is_read = FALSE
         `,
-        [user.id]
+        [author_id]
       );
 
       return rows[0]?.count ?? 0;
@@ -2276,7 +2260,7 @@ const rawResolvers = {
               similarity(coalesce(p.detail_unaccent, ''), unaccent($1))
             ) AS sim
           FROM posts p
-          WHERE
+          WHERE p.status = 'public' AND (
                 tsvector_concat(
                   setweight(to_tsvector('simple', coalesce(p.title_unaccent,  '')), 'A'),
                   setweight(to_tsvector('simple', coalesce(p.detail_unaccent, '')), 'C')
@@ -2285,7 +2269,7 @@ const rawResolvers = {
              OR p.detail_unaccent ILIKE unaccent($2)
              -- เผื่อ row เก่าที่ยังไม่ได้ backfill
              OR p.title  ILIKE $2
-             OR p.detail ILIKE $2
+             OR p.detail ILIKE $2)
         ) AS s
         ORDER BY
           (s.ft_rank * 2.0 + s.sim * 5.0) DESC,
@@ -3880,6 +3864,7 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
 
       // ✅ ให้เก็บ postId ไว้ใช้ emit หลัง commit
@@ -3893,6 +3878,10 @@ const rawResolvers = {
       let finalTelNumbers: Array<{ id: number; tel: string }> | null = null;
 
       const { revisionId, result } = await runInTransaction(author_id, async (client, ctx) => {
+        if (id && !(await lockCommunityPosts(client, [id], author_id, moderator))) {
+          throw new GraphQLError("Post not found");
+        }
+
         let postId: string;
 
         // ============================================================
@@ -4125,8 +4114,8 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
-      console.log("[Mutation] deletePost :", author_id, id);
 
       type PostSnap = {
         postId: string;
@@ -4140,6 +4129,10 @@ const rawResolvers = {
       const { revisionId, result } = await runInTransaction<{ ok: boolean; snap: PostSnap | null }>(
         author_id,
         async (client) => {
+          if (!(await lockCommunityPosts(client, [id], author_id, moderator))) {
+            return { ok: false, snap: null };
+          }
+
           // ✅ 0) snapshot ก่อนลบ
           const { rows: posts } = await client.query(
             `SELECT id, title, detail, website, auto_publish
@@ -4199,8 +4192,8 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
-      console.log("[Mutation] deletePosts :", author_id, ids?.length);
 
       if (!Array.isArray(ids) || ids.length === 0) {
         throw new GraphQLError("No IDs provided", { extensions: { code: "BAD_USER_INPUT" } });
@@ -4222,6 +4215,10 @@ const rawResolvers = {
       }> = [];
 
       const { revisionId, result } = await runInTransaction<boolean>(author_id, async (client, ctx) => {
+        if (!(await lockCommunityPosts(client, validIds, author_id, moderator))) {
+          return false;
+        }
+
         // ✅ 0) snapshot ของทุก post ก่อนลบ
         const { rows: posts } = await client.query(
           `SELECT id, title, detail, website, auto_publish
@@ -4286,10 +4283,14 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
-      console.log("[Mutation] clonePost :", author_id, id);
 
       const { revisionId, result } =  await runInTransaction(author_id, async (client, ctx) => {
+        if (!(await lockCommunityPosts(client, [id], author_id, moderator))) {
+          throw new GraphQLError("Source post not found");
+        }
+
         // ==================================
         // 1) หา source post
         // ==================================
@@ -6471,8 +6472,7 @@ const rawResolvers = {
       };
     },
     markNotificationRead: async ( _: any, args: { id: string }, ctx: any ) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
       const { rows } = await query(
         `
         UPDATE notifications
@@ -6481,24 +6481,22 @@ const rawResolvers = {
           AND user_id = $2
         RETURNING id
         `,
-        [args.id, user.id]
+        [args.id, author_id]
       );
 
       return rows.length > 0;
     },
     setNotificationRead: async (_: any, args: { id: string; isRead: boolean }, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
       const { rows } = await query(
         `UPDATE notifications SET is_read = $3
           WHERE id = $1 AND user_id = $2 RETURNING id`,
-        [args.id, user.id, args.isRead]
+        [args.id, author_id, args.isRead]
       );
       return rows.length > 0;
     },
     markAllNotificationsRead: async (_: any, __: any, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
 
       await query(
         `
@@ -6507,17 +6505,16 @@ const rawResolvers = {
         WHERE user_id = $1
           AND is_read = FALSE
         `,
-        [user.id]
+        [author_id]
       );
 
       return true;
     },
     deleteNotification: async (_: any, args: { id: string }, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
       const { rows } = await query(
         `DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id`,
-        [args.id, user.id]
+        [args.id, author_id]
       );
       return rows.length > 0;
     },

@@ -294,7 +294,11 @@ an NSIS installation/upgrade test or a published release.
 
 `npm run test:keystore-smoke` also passed real Windows `safeStorage` encryption/decryption with
 synthetic text and an isolated Electron profile. It does not read the register's pairing or prove an
-installed-client upgrade. Logs for the follow-up are under repository-root `.test-output/cross-app-*`.
+installed-client upgrade. The command starts a separate Electron process and removes its temporary
+profile when the probe exits. The parent stops the probe after 30 seconds even if a synchronous
+native call blocks Electron. A timeout leaves the host keystore unverified.
+
+Logs for the follow-up are under repository-root `.test-output/cross-app-*`.
 
 These are source changes; installed clients need a rebuilt package. Native keystore upgrade tests,
 physical printers/displays and Linux/macOS installation acceptance remain separate checks.

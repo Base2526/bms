@@ -159,11 +159,12 @@ test("report queries never skip a postgres parameter number", () => {
   assert.ok(checked > 0);
 });
 
-test("branch comparison binds only its date range and paid statuses", () => {
+test("branch comparison binds the branch separately from its date range and paid statuses", () => {
   const reports = read("apps/web/lib/bms/reports.ts");
   const branchQuery = reports.slice(reports.indexOf("`SELECT l.id, l.code, l.name"), reports.indexOf("`WITH sold AS"));
   assert.match(branchQuery, /ANY\(\$4::text\[\]\)/);
-  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, PAID\]/);
+  assert.match(branchQuery, /AND \(\$5::uuid IS NULL OR l\.id = \$5::uuid\)/);
+  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, PAID, locationId \|\| null\]/);
 });
 
 test("shipment aggregates use shipment status and timestamps after joining orders", () => {

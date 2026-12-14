@@ -444,9 +444,7 @@ export default function PostForm({ apiBase = '', initialData, onSaved, title }: 
 
     if (newFiles.length > 0) variables.images = newFiles;
 
-    console.log("[variables] =", variables);
-
-    const { data } = await onPost({ variables });
+    const { data } = await onPost({ variables }).catch(() => ({ data: null }));
 
     if (data?.upsertPost?.id) {
       const ap = data?.upsertPost?.auto_publish;

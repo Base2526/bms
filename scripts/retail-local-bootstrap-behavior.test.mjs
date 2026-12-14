@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { skipPortablePowerShell, windowsPowerShell } from './testing/portablePowerShell.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const read = path => readFileSync(join(repo, path), 'utf8');
@@ -19,7 +20,7 @@ function run(command, args, options = {}) {
 }
 
 test('Windows license bridge schedules the paired WSL worker and starts it immediately', {
-  skip: process.platform !== 'win32',
+  skip: skipPortablePowerShell,
 }, t => {
   const root = workspace(t);
   const source = read('deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1');
@@ -43,7 +44,7 @@ ${bridge}
 Register-LicenseUIBridge
 @{Task=$task;Started=$started;Evidence=$evidence;User=$env:USERNAME} | ConvertTo-Json -Depth 6 -Compress
 `);
-  const result = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fixture]);
+  const result = run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fixture]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const state = JSON.parse(result.stdout.trim());
   assert.equal(state.Evidence, true);
@@ -190,7 +191,7 @@ for (const path of [
   'deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1',
 ]) {
   test(`Windows English shop-type choices preserve IDs: ${path}`, {
-    skip: process.platform !== 'win32',
+    skip: skipPortablePowerShell,
   }, t => {
     const root = workspace(t);
     const manifest = join(root, 'shop-archetypes.json');
@@ -205,7 +206,7 @@ function Read-Utf8Text([string]$Path) { [IO.File]::ReadAllText($Path, [Text.Enco
 ${fn}
 Get-ShopArchetypeCatalog $Manifest | ConvertTo-Json -Depth 5
 `);
-    const result = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, manifest]);
+    const result = run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, manifest]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const catalog = JSON.parse(result.stdout);
     assert.equal(catalog.DefaultValue, 'retail');
@@ -261,7 +262,7 @@ test('Windows x86 POS, x64 POS and server setup compile with the error-report bu
 });
 
 test('Windows completion shows the local admin handoff and waits only after reboot resume', {
-  skip: process.platform !== 'win32',
+  skip: skipPortablePowerShell,
 }, t => {
   const root = workspace(t);
   const source = read('deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1');
@@ -279,7 +280,7 @@ Show-SetupCompletion
 `);
   for (const packageType of ['server', 'server-pos']) {
     for (const resume of ['', 'resume.json']) {
-      const result = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      const result = run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
         '-File', fixture, '-PackageType', packageType, ...(resume ? ['-ResumeConfig', resume] : [])]);
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.match(result.stdout, /http:\/\/127\.0\.0\.1:3100\/admin\/login/);
@@ -707,7 +708,7 @@ if ([IO.File]::ReadAllText($path) -ne 'new-value' -or (Test-Path "$path.pending"
 });
 
 test('Windows retries unregistered WSL imports without deleting an orphaned disk', {
-  skip: process.platform !== 'win32',
+  skip: skipPortablePowerShell,
 }, t => {
   const root = workspace(t);
   const source = read('deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1');
@@ -731,7 +732,7 @@ foreach ($attempt in 1..2) {
 }
 if (@(Get-ChildItem $InstallRoot -Directory -Filter 'wsl-import-*').Count -ne 2) { throw 'Retry reused a partial import directory' }
 `);
-  const result = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', harness, root]);
+  const result = run(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', harness, root]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(readFileSync(join(root, 'wsl/ext4.vhdx'), 'utf8'), 'preserve orphaned disk');
 });

@@ -55,7 +55,16 @@ export async function getFishOwnerAllocatedProfit(tenant: string, actor: string,
   if (snapshot.profit.truncated || snapshot.profit.missingLotCount || snapshot.profit.missingCostEvents)
     return { status: "FISH_EVIDENCE_INCOMPLETE" as const, day: selectedDay, month };
 
-  const report = await getNetProfitReport(tenant, actor, month, true);
+  let report: Awaited<ReturnType<typeof getNetProfitReport>>;
+  try {
+    report = await getNetProfitReport(tenant, actor, month, true);
+  } catch (error) {
+    // Keep permission denials and unexpected failures on the route's error path.
+    if (!(error instanceof Error) || ![
+      "NET_PROFIT_CURRENCY_REVIEW_REQUIRED", "NET_PROFIT_VALUATION_LIMIT", "NET_PROFIT_MONTH_UNSUPPORTED",
+    ].includes(error.message)) throw error;
+    return { status: "MONTH_EVIDENCE_INCOMPLETE" as const, day: selectedDay, month, issues: [error.message] };
+  }
   if (!report.complete || !report.totals.complete || report.truncated)
     return { status: "MONTH_EVIDENCE_INCOMPLETE" as const, day: selectedDay, month,
       issues: report.issues.map(issue => issue.code).slice(0, 20) };

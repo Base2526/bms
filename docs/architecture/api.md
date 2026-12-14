@@ -1,5 +1,25 @@
 # API Surface
 
+## Community accounts and live display
+
+The public sign-in page uses `loginUser` and validates its local return path. The admin sign-in
+flow is separate. Community notifications and `myPosts` use the authenticated author ID.
+Public post search, pagination and global search return published posts only. An author can
+also read their own unpublished posts by ID and in their profile. Only the author or a
+database-verified platform administrator outside an acting-tenant session may edit, clone or
+delete a post. A multi-delete locks and checks the entire selection before deleting any rows.
+
+The live display at `/live-dashboard` explicitly requests the admin session for its permission
+and data queries. The GraphQL route verifies that session and each resolver enforces its own
+permissions. Demo mode makes no live dashboard queries.
+
+## Work assistant confirmations
+
+The full page and the drawer render nested proposal arguments and check the business result
+returned by the selected mutation. A rejected payment or failed transfer keeps the proposal
+available for review. A successful stock transfer proposal creates a draft. Stock moves only
+in the subsequent branch workflow.
+
 ## Order-source summary (`10.152`)
 
 `bmsOrders(originKind: BmsOrderOriginKind, search, status, locationId, limit, offset)` returns
@@ -609,6 +629,16 @@ They now call `authorizeAdminRoute(<permission>)` with the same permission as th
 resolver (`order.pay`, `purchase.receive`, `report.view`, …) and take the tenant from the session or
 the drill-down cookie, so an admin of one shop can no longer act on another's data through them.
 `scripts/inventory-tenant-scope-contract.test.mts` fails if any route under `/api/bms` has no guard.
+
+The staff report GET routes for `sales`, `inventory`, `top-products`, `pos-returns` and
+`pos-return-audit` apply `report.view` and resolve `locationId` from the actor's allowed branches.
+An unrestricted account may omit the filter. One assigned branch becomes the default. Several
+assigned branches require an explicit selection (400 `PICK_BRANCH`). A disallowed branch returns
+403 `OUT_OF_SCOPE`, and a malformed UUID returns 400 `INVALID_LOCATION`. A selected management
+report lists sales only for that branch. The report picker reads the allowed branch list separately.
+The mobile `bmsPosReturnSummary` and `bmsPosReturnAuditSummary` queries have no branch selector.
+When a branch choice is required they return `BAD_USER_INPUT` with reason `PICK_BRANCH`.
+Use the report center to choose a permitted branch.
 
 The eight routes that already authenticated by hand — payment confirm/refund/reject, report
 generate/download/pos-returns/pos-return-audit, and the AI playground `chat` — now call the same

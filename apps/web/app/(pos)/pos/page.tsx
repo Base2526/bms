@@ -4214,7 +4214,7 @@ export default function PosPage() {
         return;
       }
       setVoidTarget(null); setVoidReason(""); setVoidApproverPin("");
-      void loadRecentReceipts(recentSalesQuery);
+      void refreshReturnState();
       setNotice({ type: "ok", text: posText("ยกเลิกบิลแล้ว · คืนเงิน ฿{v0}", { v0: baht(data.refundAmount) }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -5165,6 +5165,12 @@ export default function PosPage() {
     } catch (e: any) {
       setNotice({ type: "error", text: posText("โหลดบิลล่าสุดไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
     }
+  }
+
+  // The recent-sales list is filtered and paginated. Only the device session
+  // knows the totals and pending settlements for the entire current shift.
+  async function refreshReturnState() {
+    await Promise.all([loadSession(), loadRecentReceipts(recentSalesQuery)]);
   }
 
   async function loadRecentReceipts(query = recentSalesQuery) {
@@ -6462,7 +6468,7 @@ export default function PosPage() {
         setReturnDrafts((cur) => ({ ...cur, [orderId]: {} }));
         setPreferredRefundMethods((cur) => ({ ...cur, [orderId]: "" }));
         setReturnPanelOrderId(null);
-        void loadRecentReceipts(recentSalesQuery);
+        void refreshReturnState();
         return;
       }
       const message =
@@ -6578,7 +6584,7 @@ export default function PosPage() {
         setReturnReasonCodes((cur) => ({ ...cur, [row.orderId!]: "" }));
         setPreferredRefundMethods((cur) => ({ ...cur, [row.orderId!]: "" }));
         setReturnPanelOrderId(null);
-        void loadRecentReceipts(recentSalesQuery);
+        void refreshReturnState();
         return;
       }
       const message =
@@ -6651,7 +6657,7 @@ export default function PosPage() {
       }
       setNotice({ type: "ok", text: posText("ยืนยันคืนเงินจริง ฿{v0} สำเร็จแล้ว", { v0: baht(allocation.amount) }) });
       setSettlementRefs((cur) => ({ ...cur, [allocation.id]: "" }));
-      await loadRecentReceipts(recentSalesQuery);
+      await refreshReturnState();
       if (receipt?.orderId === row.orderId) await loadLastReceiptFromServer();
     } catch (e: any) {
       setNotice({ type: "error", text: posText("ยืนยันคืนเงินไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
@@ -6831,7 +6837,7 @@ export default function PosPage() {
       setPreferredRefundMethods((cur) => ({ ...cur, [row.orderId!]: "" }));
       setReturnPanelOrderId(null);
       setTab("sell");
-      void loadRecentReceipts(recentSalesQuery);
+      void refreshReturnState();
       const settlementNote = data.settlementStatus === "COMPLETED"
         ? posText("คืนเงินจริงของเดิมครบแล้ว")
         : posText("รับคืนของเดิมแล้ว แต่ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง");
@@ -11407,7 +11413,7 @@ export default function PosPage() {
               background: receipt.receiptType === "return" ? "var(--posx-danger-bg, #fdecec)" : "var(--posx-ok-bg, #e7f6ec)",
               color: receipt.receiptType === "return" ? "var(--posx-danger-text, #a32d2d)" : "var(--posx-ok-text, #1a6b3c)",
             }}>
-              {receipt.receiptType === "return" ? posText("รับคืน") : receipt.receiptType === "exchange" ? posText("เปลี่ยนสินค้า") : posText("สำเร็จ")}
+              {receipt.receiptType === "return" ? posText("ใบรับคืนสินค้า") : receipt.receiptType === "exchange" ? posText("เปลี่ยนสินค้า") : posText("สำเร็จ")}
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
