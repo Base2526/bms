@@ -71,6 +71,15 @@ starts an interactive fixture preview on loopback :3108, not an automated assert
 [browser-smoke-coverage.md](../docs/testing/browser-smoke-coverage.md); a file count is not proof
 that a feature or integration works end to end.
 
+The `isolated-retail` account smoke signs in as a synthetic account, checks post and
+notification ownership, verifies a mixed-owner delete leaves both rows intact and cleans up
+its test records. The live dashboard smoke exercises the store admin's permission query and
+six reads at desktop and mobile widths. The guide smoke needs a provisioned local installation
+bound to the synthetic shop and POS device. Run these against the labelled disposable stack
+with `BMS_BROWSER_DISPOSABLE=1`. The account and system health checks restore the fixture
+language after testing. Avoid running them concurrently with another test using the same login.
+
+
 The signed checkout smoke uses a real SSR read from its ephemeral PostgreSQL database. It verifies
 the signed bearer link and cross-tenant/tamper denial in Thai/English at 1280/390 px, order item and
 server total, no receiving account, zero mutation requests, and zero payment rows. Its deliberately
@@ -87,7 +96,9 @@ shipping recalculation, provider settlement or customer tenancy on a production-
 - `node scripts/android-kiosk-manual-browser-smoke.mjs`: local Next server at
   `BMS_SMOKE_URL` (default `http://localhost:3217`), real Chrome with synthetic admin API
   responses. Checks the Android Kiosk pilot warning in `/admin/manual` in Thai and English at
-  1440/390 px and rejects page overflow. Set `BMS_CHROME_PATH` if Chrome is elsewhere.
+  1440/390 px and rejects page overflow. The catalog runner uses pinned Playwright Chromium
+  for both this and the retail kiosk CDP fixture. Direct runs use installed Chrome by default
+  and accept a custom executable via `BMS_CHROME_PATH`.
   Screenshots go under ignored `apps/kiosk-android/build/manual-browser/`; no POS request is sent.
 
 - `node scripts/kiosk-learning-browser-smoke.mjs`: local Next server at `BMS_SMOKE_URL`
@@ -284,6 +295,13 @@ package factors and unknown-cost rejection, partial package receipt, frozen retr
 tenant/user scoped unresolved creates and storage-write refusal, and
 create/receipt payloads in Thai/English at desktop/mobile widths. Its mocks do not prove stock
 writes; use `purchase-supplier-units-db-contract` on a disposable restored database for that.
+
+For a single synthetic lot through purchase, input VAT, branch transfer, POS settlement,
+refund and reports, run `node scripts/run-contract-tests.mjs db retail-transaction-trace`.
+This suite requires `BMS_TRACE_DISPOSABLE=1` and a marked loopback clone. Its optional upgrade
+case uses a receipt created by the pre-10.157 application. See the
+[trace and upgrade procedure](../docs/qa/full-system-audit/TRANSACTIONS.md).
+
 `node scripts/run-contract-tests.mjs db restaurant-actual-costs` requires the disposable restored
 database described in `docs/architecture/realtime-test-database.md`, including migrations 10.99 and
 10.103. It also proves partial receipt valuation, create replay/conflict, tenant isolation and
@@ -926,6 +944,12 @@ cd apps/web && npm run gate
 cd apps/web && npm run test:pure
 ```
 
+บน macOS และ Linux ถ้ามี PowerShell 7 (`pwsh`) ใน PATH ชุด `installer-reports-contract`,
+`retail-local-optional-activation` และ `retail-local-release-urls` จะรันการสร้าง ZIP ด้วย .NET
+การคืนค่าใบอนุญาต การจำลอง Scheduled Task และการตรวจ URL เพิ่ม 4 กรณี
+`retail-local-bootstrap-behavior.test.mjs` ใช้หลักเดียวกันกับ 5 กรณีที่จำลองคำสั่งของ Windows
+ถ้าไม่พบ pwsh จะรายงาน skip พร้อมเหตุผล บน Windows ยังคงใช้ interpreter เดิมและตรวจเฉพาะระบบต่อไป
+
 ### ผ่าน (สิ่งที่จะได้เห็นบนจอ)
 
 ตัวอย่างนี้มาจากรอบ 2026-09-07 ตอนชุดยังมี 80 ไฟล์ — **รูปแบบยังเหมือนเดิม แต่ตัวเลขปัจจุบันดูหัวไฟล์นี้**
@@ -1113,6 +1137,7 @@ cd apps/web && POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5433 \
 | --- | --- |
 | `bms_realtime_test` (:5433, ต้อง readiness ครบ) | `fish-dock` (หรือ `bms_fish_cost_test`), `operation-production/-material/-quality/-improvement`, `restaurant-costing`, `restaurant-costing-migrations`, `restaurant-actual-costs`, `restaurant-completion`, `stock-integrity`, `pos-offline-product`, `order-list-batch`; ต้องเปิด flag และ `POSTGRES_HOST=127.0.0.1` ด้วย: `audit-traceability` (`BMS_AUDIT_DISPOSABLE_DB=1`), `inbox-read`/`inbox-inbound-claim` (`BMS_INBOX_DISPOSABLE_DB=1`), `team-assistant-access`/`user-admin-audit` (`BMS_TEAM_DISPOSABLE_DB=1`) |
 | `bms_requisition_test` | `branch-requisitions`, `staff-stock-transfer-route` |
+| `bms_permissions_test` หรือฐานทิ้งได้ที่ชื่อมีคำว่า `test`, `fixture` หรือ `qa` แยกด้วยขีดล่าง | `permission-catalog` ตรวจสิทธิ์ทุกชื่อ การเปลี่ยนสิทธิ์พร้อม audit และการแยกข้อมูลรายงานสองร้าน ใช้ schema และ roles เต็มชุด |
 | `bms_operations_test` (ฐานว่าง) | `operation-checklists` |
 | `bms_freemium_test` (ฐานว่าง) | `fake-package`, `freemium-*` |
 | `bms_installer_reports_test` (ฐานว่าง) | `installer-reports` |
@@ -1433,7 +1458,7 @@ seed permission ใหม่ครบทุกร้าน) **จงใจเป
 | `retail-local-update-transaction.test.sh` | workflow เดียวกัน (Ubuntu) |
 | `retail-local-uninstall-container.test.sh` | workflow เดียวกัน — ใน container `ubuntu:24.04` |
 | `retail-local-license-container.test.mjs` | workflow เดียวกัน (job ของ licensing) — `node --test` · **ต้องมี Docker** (probe mailbox ใน container แยก ไม่แตะ stack ของร้าน) |
-| `retail-local-setup-diagnostics.test.ps1` | **รันมือเท่านั้น** — ไม่มี workflow ไหนเรียก |
+| `retail-local-setup-diagnostics.test.ps1` | บน Windows ชุด `retail-local-bootstrap-behavior.test.mjs` เรียกผ่าน Windows PowerShell ทั้ง 64 และ 32 บิต |
 | `installer-reports-browser-smoke.mjs` | `browser-isolated.yml` แบบ manual dispatch บน disposable runner เท่านั้น |
 
 workflow เดียวกันรัน `go test` ของ `apps/retail-local-agent` และสร้างตัวติดตั้งแบบ unsigned เพื่อตรวจ

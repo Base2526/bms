@@ -1,6 +1,6 @@
 # ทะเบียนฟีเจอร์ BMS
 
-> งานร้านค้าปลีก A–E (`10.164`–`10.167`, source branch 14 ธ.ค. 2026): Action Center ผูก
+> งานร้านค้าปลีก A–E (`10.165`–`10.168`, source branch 14 ธ.ค. 2026): Action Center ผูก
 > รายการต้นทาง, go-live readiness/แก้แถวนำเข้า, คำขอคืนสินค้าของลูกค้า,
 > PO suggestion preview และ retention campaign แบบตรวจ consent อยู่ใน source
 > [ดู ledger และหลักฐานทดสอบ](architecture/retail-growth-implementation-2026-12-14.md)

@@ -26,6 +26,7 @@ import {
 import { findStoreCredit, getStoreCreditOutstanding, issueStoreCredit } from "@/lib/bms/storeCredit";
 import { getStoreProfile } from "@/lib/bms/storeProfile";
 import { getTenantId } from "@/lib/bms/tenant";
+import { scopedLocation } from "./bmsReports";
 import { mobileGraphqlError } from "./mobileErrorContract";
 
 export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
@@ -513,14 +514,16 @@ export const bmsMobileOperationsResolvers = {
       return { report: await getCommissionReport(getTenantId(ctx), args.from, args.to) };
     },
 
+    // The mobile summaries lack a branch argument. Reuse the report center's default
+    // for one branch and its PICK_BRANCH response when an explicit selection is required.
     async bmsPosReturnSummary(_parent: unknown, args: { from?: string | null; to?: string | null }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getPosReturnSummary(getTenantId(ctx), args.from ?? null, args.to ?? null);
+      return getPosReturnSummary(getTenantId(ctx), args.from ?? null, args.to ?? null, await scopedLocation(ctx, null));
     },
 
     async bmsPosReturnAuditSummary(_parent: unknown, args: { from?: string | null; to?: string | null }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getPosReturnAuditSummary(getTenantId(ctx), args.from ?? null, args.to ?? null);
+      return getPosReturnAuditSummary(getTenantId(ctx), args.from ?? null, args.to ?? null, await scopedLocation(ctx, null));
     },
   },
 

@@ -37,7 +37,7 @@ chmod 0700 "$HOME/Library/Application Support/BMS" \
 rm -rf -- "$partial_app" "$previous_app"
 trap 'rm -rf -- "$partial_app" "$previous_app"' EXIT HUP INT TERM
 /usr/bin/ditto --noqtn "$SOURCE_APP" "$partial_app"
-[[ -x $partial_app/Contents/Resources/BMS\ POS\ Online\ Setup.command ]] || {
+[[ -x "$partial_app/Contents/Resources/BMS POS+ Online Setup.command" ]] || {
   osascript -e 'display alert "BMS POS+" message "Could not prepare Online Setup. Please try again" as critical'
   exit 1
 }

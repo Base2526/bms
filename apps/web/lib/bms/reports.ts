@@ -1158,9 +1158,10 @@ export async function getManagementReport(
           AND COALESCE(o.paid_at, o.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
           AND COALESCE(o.paid_at, o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
         WHERE l.tenant_id = $1 AND l.active
+          AND ($5::uuid IS NULL OR l.id = $5::uuid)
         GROUP BY l.id, l.code, l.name
         ORDER BY revenue DESC, l.code`,
-      [tenantId, r.from, r.to, PAID]
+      [tenantId, r.from, r.to, PAID, locationId || null]
     ),
     query(
       `WITH sold AS (

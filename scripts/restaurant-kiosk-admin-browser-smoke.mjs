@@ -403,9 +403,11 @@ try {
       twoBranches = true;
       delayFirstBranch = true;
       await page.goto(`${base}/admin/restaurant-floor`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-      await page.locator('label[class*="branchPicker"] .ant-select').click();
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.press('Enter');
+      const picker = page.locator('label[class*="branchPicker"] .ant-select');
+      await picker.getByTitle('สาขาทดสอบ', { exact: true }).waitFor();
+      await picker.click();
+      await page.locator('.ant-select-dropdown:visible').getByText('Fixture Second', { exact: true }).click();
+      await picker.getByTitle('Fixture Second', { exact: true }).waitFor();
       await page.getByText(lang === 'en' ? 'Active screens: 0' : 'เครื่องที่เปิดใช้งาน: 0').waitFor();
       await page.getByText(lang === 'en' ? 'No installer has been published for this branch.'
         : 'ยังไม่มีไฟล์ติดตั้งสำหรับสาขานี้ กรุณาติดต่อผู้ดูแลการเผยแพร่ BMS').waitFor();

@@ -1,44 +1,67 @@
-'use client';
-import { gql, useQuery, useMutation } from "@apollo/client";
-import { Table, Input, Space, Button, Tag, Modal, message } from "antd";
+"use client";
+
+import { gql, useMutation, useQuery } from "@apollo/client";
+import { Alert, Button, Input, Modal, Space, Table, Tag, message } from "antd";
 import { useState } from "react";
+import { useI18n } from "@/lib/i18nContext";
 
-const Q = gql`query($q:String){ myPosts(search:$q){ id title phone status created_at } }`;
-const DEL = gql`mutation($id:ID!){ deletePost(id:$id) }`;
+const MINE = gql`
+  query MyPosts($q: String) {
+    myPosts(search: $q) { id title tel_numbers { id tel } status }
+  }
+`;
+const DELETE = gql`mutation DeletePost($id: ID!) { deletePost(id: $id) }`;
+type Post = { id: string; title: string | null; status: string; tel_numbers: { tel: string }[] };
 
-function MyPostsList(){
-  const [q, setQ] = useState('');
-  const { data, refetch } = useQuery(Q,{ variables:{ q:'' } });
-  const [doDel] = useMutation(DEL);
-  const cols = [
-    { title:'Title', dataIndex:'title' },
-    { title:'Phone', dataIndex:'phone' },
-    { title:'Status', dataIndex:'status', render:(s:string)=><Tag color={s==='public'?'green':'red'}>{s}</Tag> },
-    { title:'Action', render:(_:any,r:any)=><Space>
-        <a href={`/post/${r.id}/edit`}>edit [x]</a>
-        <a onClick={()=>{
-          Modal.confirm({
-            title: 'Delete this post?',
-            onOk: async ()=>{
-              const res = await doDel({ variables:{ id: r.id } });
-              if (res.data?.deletePost) { message.success('Deleted'); refetch(); }
-              else message.error('Delete failed');
-            }
-          });
-        }}>delete</a>
-        <a href={`/post/${r.id}/view`}>view</a>
-      </Space> }
-  ];
-  return (<>
-    <Space style={{marginBottom:16}}>
-      <Input placeholder="Search title/phone" value={q} onChange={e=>setQ(e.target.value)} />
-      <Button onClick={()=>refetch({ q })}>Search</Button>
-      <Button type="primary"><a href="/post/new" style={{ color: 'inherit' }}>+ New Post</a></Button>
-    </Space>
-    <Table rowKey="id" dataSource={data?.myPosts||[]} columns={cols as any} />
-  </>);
-}
+export default function Page() {
+  const en = useI18n().lang === "en";
+  const [q, setQuery] = useState("");
+  const { data, error, loading, refetch } = useQuery(MINE, { variables: { q }, fetchPolicy: "network-only" });
+  const [remove] = useMutation(DELETE);
+  const loadFailed = en ? "Unable to load posts" : "โหลดโพสต์ไม่สำเร็จ";
+  function askDelete(post: Post) {
+    Modal.confirm({
+      title: en ? "Delete this post?" : "ลบโพสต์นี้หรือไม่",
+      content: post.title,
+      okText: en ? "Delete" : "ลบ",
+      cancelText: en ? "Cancel" : "ยกเลิก",
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        const res = await remove({ variables: { id: post.id } }).catch(() => null);
+        if (!res?.data?.deletePost) {
+          message.error(en ? "Could not confirm deletion. Reload to check." : "ยืนยันการลบไม่ได้ โหลดหน้าใหม่เพื่อตรวจสอบ");
+          return;
+        }
+        message.success(en ? "Deleted" : "ลบแล้ว");
+        await refetch().catch(() => message.error(loadFailed));
+      },
+    });
+  }
 
-export default function Page(){
-  return <MyPostsList/>;
+  const search = en ? "Search title or phone" : "ค้นหาชื่อเรื่องหรือเบอร์โทร";
+  return (
+    <>
+      <Space wrap style={{ marginBottom: 16 }}>
+        <Input.Search aria-label={search} placeholder={search} allowClear
+          enterButton={en ? "Search" : "ค้นหา"} onSearch={value => setQuery(value.trim())} />
+        <Button type="primary" href="/post/new">{en ? "New post" : "สร้างโพสต์"}</Button>
+      </Space>
+      {error ? <Alert type="error" message={loadFailed} /> :
+        <Table<Post> rowKey="id" scroll={{ x: 540 }} loading={loading} dataSource={data?.myPosts ?? []}
+          columns={[
+            { title: en ? "Title" : "ชื่อเรื่อง", dataIndex: "title" },
+            { title: en ? "Phone" : "เบอร์โทร", render: (_, post) => post.tel_numbers.map(n => n.tel).join(", ") },
+            { title: en ? "Status" : "สถานะ", render: (_, post) => post.status === "public"
+              ? <Tag color="green">{en ? "Public" : "สาธารณะ"}</Tag>
+              : <Tag>{en ? "Unpublished" : "ไม่เผยแพร่"}</Tag> },
+            { title: en ? "Actions" : "จัดการ", render: (_, post) => (
+              <Space wrap>
+                <a href={`/post/${post.id}/edit`}>{en ? "Edit" : "แก้ไข"}</a>
+                <Button danger type="link" onClick={() => askDelete(post)}>{en ? "Delete" : "ลบ"}</Button>
+                <a href={`/post/${post.id}`}>{en ? "View" : "ดู"}</a>
+              </Space>
+            ) },
+          ]} />}
+    </>
+  );
 }

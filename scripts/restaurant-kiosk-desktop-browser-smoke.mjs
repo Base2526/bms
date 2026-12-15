@@ -17,10 +17,13 @@ try {
     { name: 'mobile', width: 390, height: 844 },
   ]) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+    // The shell gets device state from the native bridge on each load.
+    // Keep that state outside the file:// renderer across reloads.
+    let fixtureState = { view: 'setup', reason: 'NETWORK', canMaintain: false };
+    await context.exposeFunction('readKioskFixture', () => fixtureState);
     await context.addInitScript(() => {
-      window.__state = JSON.parse(sessionStorage.getItem('fixtureState') || '{"view":"setup","reason":"NETWORK","canMaintain":false}');
       window.bmsKiosk = {
-        getState: async () => window.__state,
+        getState: () => window.readKioskFixture(),
         validate: async ({ url }) => {
           await new Promise(resolve => setTimeout(resolve, 200));
           if (url.includes('wrong-branch')) return { ok: false, code: 'WRONG_BRANCH' };
@@ -65,7 +68,7 @@ try {
     await page.screenshot({ path: `${output}/verified-${name}.png` });
     await page.getByRole('button', { name: 'TH · EN' }).first().click();
     await page.getByRole('heading', { name: 'Install the branch URL' }).waitFor();
-    await page.evaluate(() => sessionStorage.setItem('fixtureState', JSON.stringify({ view: 'pin', reason: 'NETWORK', canMaintain: true })));
+    fixtureState = { view: 'pin', reason: 'NETWORK', canMaintain: true };
     await page.reload();
     await page.getByRole('heading', { name: 'PIN ผู้ดูแลจอ' }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -91,27 +94,27 @@ try {
     await page.getByRole('button', { name: 'ปลดล็อกการตั้งค่า' }).click();
     await page.getByText('ระบบจำกัดการลอง PIN ไม่พร้อม กรุณาติดต่อพนักงาน').waitFor();
     await page.screenshot({ path: `${output}/pin-redis-${name}.png` });
-    await page.evaluate(() => sessionStorage.setItem('fixtureState', JSON.stringify({ view: 'recovery', reason: 'NETWORK', canMaintain: true })));
+    fixtureState = { view: 'recovery', reason: 'NETWORK', canMaintain: true };
     await page.reload();
     await page.getByRole('heading', { name: 'เชื่อมต่อไม่ได้ในขณะนี้' }).waitFor();
     await page.screenshot({ path: `${output}/offline-${name}.png` });
-    await page.evaluate(() => sessionStorage.setItem('fixtureState', JSON.stringify({ view: 'recovery', reason: 'REVOKED', canMaintain: true })));
+    fixtureState = { view: 'recovery', reason: 'REVOKED', canMaintain: true };
     await page.reload();
     await page.getByRole('heading', { name: 'เครื่องนี้ถูกปิดใช้งาน' }).waitFor();
     await page.screenshot({ path: `${output}/recovery-${name}.png` });
-    await page.evaluate(() => sessionStorage.setItem('fixtureState', JSON.stringify({ view: 'recovery', reason: 'BINDING', canMaintain: true })));
+    fixtureState = { view: 'recovery', reason: 'BINDING', canMaintain: true };
     await page.reload();
     await page.getByRole('heading', { name: 'URL ใช้ไม่ได้' }).waitFor();
     await page.screenshot({ path: `${output}/url-rotated-${name}.png` });
-    await page.evaluate(() => sessionStorage.setItem('fixtureState', JSON.stringify({ view: 'recovery', reason: 'SERVER', canMaintain: true })));
+    fixtureState = { view: 'recovery', reason: 'SERVER', canMaintain: true };
     await page.reload();
     await page.getByRole('heading', { name: 'บริการไม่พร้อมชั่วคราว' }).waitFor();
     await page.screenshot({ path: `${output}/server-${name}.png` });
-    await page.evaluate(() => sessionStorage.setItem('fixtureState', JSON.stringify({ view: 'recovery', reason: 'CRASH', canMaintain: true })));
+    fixtureState = { view: 'recovery', reason: 'CRASH', canMaintain: true };
     await page.reload();
     await page.getByRole('heading', { name: 'หน้าจอสั่งอาหารหยุดทำงาน' }).waitFor();
     await page.screenshot({ path: `${output}/crash-${name}.png` });
-    await page.evaluate(() => sessionStorage.setItem('fixtureState', JSON.stringify({ view: 'recovery', reason: 'STORAGE', canMaintain: false })));
+    fixtureState = { view: 'recovery', reason: 'STORAGE', canMaintain: false };
     await page.reload();
     await page.getByRole('heading', { name: 'อ่านข้อมูลเครื่องไม่ได้' }).waitFor();
     assert.equal(await page.locator('#open-maintenance').isHidden(), true);
@@ -124,9 +127,7 @@ try {
       ['REDIS_UNAVAILABLE', 'ระบบจำกัดคำขอไม่พร้อม', 'redis-recovery'],
       ['RATE_LIMITED', 'ส่งคำขอถี่เกินไป', 'rate-recovery'],
     ]) {
-      await page.evaluate((code) => sessionStorage.setItem('fixtureState', JSON.stringify({
-        view: 'recovery', reason: code, canMaintain: true,
-      })), reason);
+      fixtureState = { view: 'recovery', reason, canMaintain: true };
       await page.reload();
       await page.getByRole('heading', { name: heading }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

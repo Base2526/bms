@@ -53,6 +53,7 @@ function classify(file) {
   if (/^apps\/desktop\/test\/.+\.test\.mjs$/.test(file)) return "desktop-ci";
   if (/^apps\/kiosk-desktop\/test\/.+\.test\.mjs$/.test(file)) return "desktop-ci";
   if (file === "apps/kiosk-desktop/test/smoke.mjs" || /^apps\/kiosk-desktop\/test\/.+-smoke\.mjs$/.test(file)) return "desktop-ci";
+  if (file === "apps/desktop/scripts/run-keystore-smoke.mjs") return "desktop-manual";
   if (file === "apps/desktop/test/smoke-main.mjs") return "desktop-ci";
   if (/^apps\/desktop\/test\/.+-smoke\.mjs$/.test(file)) return "desktop-manual";
   if (/^apps\/retail-local-agent\/.+_test\.go$/.test(file)) return "go-ci";

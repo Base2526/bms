@@ -62,7 +62,7 @@
       "file": "scripts/android-kiosk-manual-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
-      "browser": "raw-chrome",
+      "browser": "chrome",
       "defaultOrigin": "http://localhost:3217",
       "services": [
         "built Web on loopback",
@@ -1142,7 +1142,7 @@
       "file": "scripts/retail-kiosk-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
-      "browser": "raw-chrome",
+      "browser": "chrome",
       "defaultOrigin": "http://localhost:3217",
       "services": [
         "built Web on loopback",
@@ -1271,6 +1271,36 @@
       "realBackendWrites": false,
       "otherEnv": [],
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/community-account-browser-smoke.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3011",
+      "services": [
+        "labelled disposable PostgreSQL",
+        "Redis",
+        "Web :3011"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [],
+      "fixture": "two synthetic posts, login and search in labelled test database"
+    },
+    {
+      "file": "scripts/live-dashboard-browser-smoke.mjs",
+      "group": "isolated-retail",
+      "server": "retail-local-stack",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3011",
+      "services": [
+        "labelled disposable PostgreSQL",
+        "Redis",
+        "Web :3011"
+      ],
+      "realBackendWrites": true,
+      "otherEnv": [],
+      "fixture": "synthetic store administrator and live dashboard reads"
     },
     {
       "file": "scripts/system-health-browser-smoke.mjs",

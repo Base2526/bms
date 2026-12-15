@@ -7,7 +7,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18nContext";
-import { WORK_ASSISTANT_CONFIRM_MUTATIONS } from "./confirmMutations";
+import { WORK_ASSISTANT_CONFIRM_MUTATIONS, confirmationSucceeded, formatProposalValue } from "./confirmMutations";
 import CustomerMergeReviewModal from "@/components/CustomerMergeReviewModal";
 import { AssistantImageAttachmentControls, AssistantSentImage, useAssistantImageAttachment } from "./AssistantImageAttachment";
 import { AssistantAnswer } from "./AssistantAnswer";
@@ -206,7 +206,11 @@ export default function WorkAssistantDrawer() {
     const args = { ...(argsOverride ? { ...proposal.args, ...argsOverride } : proposal.args),
       historyRequestId: proposal.mutation === "bmsEmailReport" ? messages[messageIndex]?.requestId : undefined };
     try {
-      await client.mutate({ mutation: config.doc, variables: config.vars(args) });
+      const { data } = await client.mutate({ mutation: config.doc, variables: config.vars(args) });
+      const result = data?.[proposal.mutation];
+      if (!confirmationSucceeded(proposal.mutation, result)) {
+        throw new Error(result?.message || result?.reason || (en ? "Confirmation failed." : "ยืนยันไม่สำเร็จ"));
+      }
       setProposalState(messageIndex, proposalIndex, "done");
       toast.success(en ? "Confirmed" : "ยืนยันแล้ว");
     } catch (error: any) {
@@ -407,7 +411,7 @@ export default function WorkAssistantDrawer() {
                       */}
                       <div style={{ fontSize: 11.5, fontFamily: "monospace", color: "var(--text-secondary)", wordBreak: "break-word", marginBottom: 6 }}>
                         {proposal.mutation}({Object.entries(proposal.args || {})
-                          .map(([key, value]) => `${key}: ${value === null || value === undefined ? "—" : String(value)}`)
+                          .map(([key, value]) => `${key}: ${formatProposalValue(value)}`)
                           .join(", ")})
                       </div>
                       {isEmailReport && !state ? (

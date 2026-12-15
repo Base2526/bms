@@ -183,3 +183,12 @@ test("malformed/unsupported pairing and decrypt exceptions never masquerade as a
     });
   }
 });
+
+test("keystore smoke reports failures and interrupts a blocked native call outside Electron", async () => {
+  const { runKeystoreProbe } = await import("../scripts/run-keystore-smoke.mjs");
+  assert.equal(runKeystoreProbe(process.execPath, ["-e", "process.exit(7)"], 10_000), 7);
+  assert.throws(() => runKeystoreProbe(process.execPath, ["-e", `
+    setTimeout(() => process.exit(0), 10);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+  `], 500), { code: "ETIMEDOUT" });
+});

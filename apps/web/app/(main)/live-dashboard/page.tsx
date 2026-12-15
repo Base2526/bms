@@ -32,6 +32,9 @@ import { useSession } from "@/lib/useSession";
 // - ?demo=1 ไม่ยิง query จริงและไม่ render dashboard ตัวอย่างแล้ว
 // =============================================================================
 
+// This display lives outside /admin. Its staff-only reads still use the admin session.
+const staffQueryContext = { headers: { "x-scope": "admin" } };
+
 const Q_PERMS = gql`
   query LiveDashboardPermissions {
     myBmsPermissions
@@ -382,6 +385,7 @@ export default function LiveDashboardPage() {
   }, []);
 
   const { data: permsData, loading: permsLoading } = useQuery(Q_PERMS, {
+    context: staffQueryContext,
     skip: !isAdminSession || isDemo,
     fetchPolicy: "cache-and-network",
   });
@@ -414,6 +418,7 @@ export default function LiveDashboardPage() {
     refetch: refetchDash,
     networkStatus: dashNetworkStatus,
   } = useQuery(Q_DASH, {
+    context: staffQueryContext,
     skip: !canView || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -425,6 +430,7 @@ export default function LiveDashboardPage() {
     refetch: refetchAlerts,
     networkStatus: alertsNetworkStatus,
   } = useQuery(Q_ALERTS, {
+    context: staffQueryContext,
     skip: !canView || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -437,6 +443,7 @@ export default function LiveDashboardPage() {
     refetch: refetchSales,
     networkStatus: salesNetworkStatus,
   } = useQuery(Q_SALES, {
+    context: staffQueryContext,
     variables: {
       from: salesRange.today,
       to: salesRange.today,
@@ -456,6 +463,7 @@ export default function LiveDashboardPage() {
     refetch: refetchChannelHealth,
     networkStatus: channelHealthNetworkStatus,
   } = useQuery(Q_CHANNEL_HEALTH, {
+    context: staffQueryContext,
     skip: !canView || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -467,6 +475,7 @@ export default function LiveDashboardPage() {
     refetch: refetchOrders,
     networkStatus: ordersNetworkStatus,
   } = useQuery(Q_ORDERS, {
+    context: staffQueryContext,
     skip: !canView || !canViewOrders || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -478,6 +487,7 @@ export default function LiveDashboardPage() {
     refetch: refetchLowStock,
     networkStatus: lowStockNetworkStatus,
   } = useQuery(Q_LOW_STOCK, {
+    context: staffQueryContext,
     skip: !canViewLowStock || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,

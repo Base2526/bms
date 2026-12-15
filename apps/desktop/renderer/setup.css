@@ -158,6 +158,15 @@ footer {
   font-size: 10px;
 }
 
+/* Window frames and native menus reduce the usable height on short displays. */
+@media (min-width: 761px) and (max-height: 760px) {
+  .setup-shell { padding-block: 10px; }
+  .setup-content { padding-block: 16px; }
+  .intro { margin-bottom: 12px; }
+  .setup-actions { margin-top: 12px; }
+  footer { padding-top: 8px; }
+}
+
 @media (max-width: 760px) {
   .setup-shell { padding: 0; place-items: stretch; }
   .setup-panel { min-height: 100vh; grid-template-columns: 1fr; border: 0; border-radius: 0; box-shadow: none; }

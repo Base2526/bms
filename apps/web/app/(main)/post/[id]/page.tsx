@@ -81,7 +81,7 @@ export default function Page() {
       const { data: res } = await deletePost({ variables: { id } });
       if (res?.deletePost) {
         message.success("Deleted successfully");
-        router.push('/admin/posts');
+        router.push('/my/posts');
       } else {
         message.warning("Delete failed");
       }
@@ -92,7 +92,6 @@ export default function Page() {
 
   const handleClone = async (id: string) => {
     try {
-      console.log("[handleClone]", id);
       const { data: res } = await clonePost({ variables: { id } });
 
       const newId = res?.clonePost;
@@ -118,7 +117,7 @@ export default function Page() {
           <Button key="retry" onClick={() => refetch()}>
             ลองใหม่อีกครั้ง
           </Button>,
-          <Button key="back" type="primary" onClick={() => router.push('/admin/posts')}>
+          <Button key="back" type="primary" onClick={() => router.push('/post')}>
             กลับหน้ารายการ
           </Button>,
         ]}
@@ -128,7 +127,6 @@ export default function Page() {
 
   const post = data?.post ?? null;
 
-  console.log("[POST] = ", post);
 
   // ❗ ตรงนี้คือ key: ให้ PostView handle loading/skeleton
   return (

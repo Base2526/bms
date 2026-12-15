@@ -54,3 +54,29 @@ test("only a holder of pharmacy.assessment.read can run the Lab simulator", asyn
   await call({ admin: { id: "FAKE-pharmacist", tenant_id: "FAKE-shop" }, perms: ["pharmacy.assessment.read"] });
   assert.deepEqual(runs, ["FAKE-shop"]);
 });
+
+test("malformed pharmacy case links check each permission then return absent data without a case lookup", async () => {
+  const query = loadWithStubs("apps/web/graphql/bmsPharmacy.ts", {
+    "graphql/error": { GraphQLError: FakeGraphQLError },
+    "@/lib/bms/permissions": {
+      requirePermission(ctx: { permission: string }, expected: string) {
+        if (ctx.permission !== expected) throw new Error("FORBIDDEN");
+      },
+    },
+    "@/lib/bms/tenant": { getTenantId: () => { throw new Error("unexpected lookup"); } },
+    "@/lib/auth": {}, "@/lib/db": {}, "@/lib/bms/audit": {}, "@/lib/bms/products": {},
+    ...Object.fromEntries(["clinicalEvidence", "config", "counterAuthorizations", "pharmacistLicense",
+      "ai", "assessments", "protocols", "intake", "demo", "productPolicy", "guidanceTemplateStore",
+      "guidanceTemplates"].map(name => [`@/lib/bms/pharmacy/${name}`, {}])),
+  }).bmsPharmacyResolvers.Query;
+  for (const [key, permission, absent] of [
+    ["bmsPharmacyAssessment", "pharmacy.assessment.read", null],
+    ["bmsPharmacyClinicalEvidence", "pharmacy.evidence.read", []],
+    ["bmsPharmacyAssessmentConversationHistory", "pharmacy.assessment.read", null],
+    ["bmsPharmacyAssessmentEvents", "pharmacy.audit.read", []],
+  ] as const) {
+    const args = { id: "FAKE-invalid", assessmentId: "FAKE-invalid" };
+    await assert.rejects(query[key](null, args, {}), /FORBIDDEN/);
+    assert.deepEqual(await query[key](null, args, { permission }), absent, key);
+  }
+});

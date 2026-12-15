@@ -187,11 +187,19 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("dialog", (dialog) => dialog.accept());
     const select = async (label, value) => {
+      const input = page.getByLabel(label, { exact: true });
       for (let attempt = 0; attempt < 3; attempt++) {
-        await page.getByLabel(label, { exact: true }).click();
+        await input.click();
         try {
-          await page.locator(".ant-select-item-option:visible")
-            .filter({ hasText: value }).last().click({ timeout: 3000 });
+          // Both menus list the same branches. Target only the popup for this input.
+          const listId = await input.getAttribute("aria-controls");
+          assert.ok(listId);
+          const popup = page.locator(".ant-select-dropdown").filter({
+            has: page.locator(`[id="${listId}"]`),
+          });
+          await popup.locator(".ant-select-item-option")
+            .filter({ hasText: value }).click({ timeout: 3000 });
+          await popup.waitFor({ state: "hidden" });
           return;
         } catch (error) {
           await page.keyboard.press("Escape");

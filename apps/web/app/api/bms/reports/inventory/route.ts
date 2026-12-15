@@ -3,15 +3,19 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getInventorySummary } from "@/lib/bms/reports";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { reportRouteScope } from "../scope";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function handleGET(_req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = await authorizeAdminRoute("report.view");
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
-  const summary = await getInventorySummary(auth.tenantId);
+  const url = new URL(req.url);
+  const scope = await reportRouteScope(auth, url);
+  if (!scope.ok) return scope.response;
+  const summary = await getInventorySummary(auth.tenantId, scope.locationId);
   return NextResponse.json(summary);
 }
 

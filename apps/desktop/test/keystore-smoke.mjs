@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import electronMain from "electron/main";
-import { mkdtempSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { secureStorageStatus } from "../src/secure-storage.mjs";
 
 // Exercise the host keystore with synthetic text and a separate Electron profile.
 // Never read the register's real pairing file or persist a device credential.
 const { app, safeStorage } = electronMain;
-app.setPath("userData", mkdtempSync(path.join(os.tmpdir(), "bms-keystore-smoke-")));
-const watchdog = setTimeout(() => { console.error("Keystore smoke timed out"); app.exit(1); }, 30_000);
+if (!process.env.BMS_TEST_KEYSTORE_PROFILE) throw new Error("Run npm run test:keystore-smoke");
+app.setPath("userData", process.env.BMS_TEST_KEYSTORE_PROFILE);
 app.whenReady().then(() => {
   try {
     const backend = process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : null;
@@ -28,7 +25,5 @@ app.whenReady().then(() => {
   } catch (error) {
     console.error(error.message);
     app.exit(1);
-  } finally {
-    clearTimeout(watchdog);
   }
 });

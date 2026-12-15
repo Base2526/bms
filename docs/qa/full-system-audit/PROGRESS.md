@@ -1,5 +1,9 @@
 # จุดทำงานล่าสุด วันที่ 12 ธ.ค. 2569
 
+> 14 ธ.ค. 2569 ดู [ผลหลังรวม develop และแก้เลข migration](POS-RECHECK-2026-12-14.md) ก่อนใช้ข้อมูลเดิมด้านล่าง สถานะทั้งระบบ **PARTIALLY VERIFIED**
+
+> 13 ธันวาคม 2569 — **PARTIALLY VERIFIED** ตรวจซ้ำหลังรวมงานที่ e552c62bf แล้ว ดู [สถานะล่าสุดและจุดทำต่อ](RECHECK-2026-12-13.md) พร้อม [ผลเปิดรายหน้า](ROUTES.md) และ [ข้อจำกัด](BLOCKERS.md)
+
 ฐาน `b82aa3fe5` บน develop มีการแก้ไขที่ยังไม่ commit รายการตรวจและหลักฐานแยกที่ [FEATURE-INVENTORY](FEATURE-INVENTORY.md), [TEST-RESULTS](TEST-RESULTS.md), [NATIVE](NATIVE.md) และ [DATABASE](DATABASE.md)
 
 - ทดสอบ DB ครบ 135 ไฟล์ ผลล่าสุด 1,126/1,126 รวมกรณีที่ตรวจ source อย่างเดียว 7 กรณี หลังแก้ทวนร้านอาหาร 53/53 และ Kiosk 5/5 สองครั้ง
