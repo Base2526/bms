@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import ts from "../apps/web/node_modules/typescript/lib/typescript.js";
 import { buildReturnFinancialSnapshot as build, readReturnFinancialSnapshot as parse } from "../apps/web/lib/bms/returnFinancialSnapshot.ts";
 import { inspectSalesEvidence } from "../apps/web/lib/bms/salesEvidenceMath.ts";
-import { matchesPosReturnReplayLines } from "../apps/web/lib/bms/posReturnReplay.ts";
+import { matchesPosReturnReplayLines, parsePosReturnOrderItemId } from "../apps/web/lib/bms/posReturnReplay.ts";
 import { MIGRATIONS } from "./schemaReadiness.mts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -146,13 +146,13 @@ test("migration is additive, immutable, rerunnable, no backfill; readiness cover
 
 // Execute the actual exported processPosReturn body, with strict SQL/dependency doubles.
 // This proves orchestration/rollback requests, not PostgreSQL locking or RLS.
-function harness() {
+function harness(orderItemId = "1") {
   const controls = { fail: "", exact: true, online: false, method: "CARD", noPayments: false, returnBranch: "branch-a", drawer: 1000, sourceLots: [] as any[] };
   let state: any = { returns: [], items: [], allocations: [], audits: [], movements: [], stock: 0, lots: [], returnedLots: [], inheritedHolds: [] }, backup: any = null;
   const calls: string[] = []; let releases = 0, credits = 0;
   const result = (rows: any[] = []) => ({ rows, rowCount: rows.length });
   const input: any = { tenantId: "tenant-a", orderId: "order-a", deviceId: "device-a", shiftId: "shift-a", actorUserId: "user-a",
-    mode: "PARTIAL", lines: [{ orderItemId: 1, packQty: 1 }], idempotencyKey: "key-a" };
+    mode: "PARTIAL", lines: [{ orderItemId, packQty: 1 }], idempotencyKey: "key-a" };
   const client = { release() { releases++; calls.push("RELEASE"); }, async query(sql: string, p: any[] = []) {
     calls.push(sql);
     if (sql === "BEGIN") { backup = structuredClone(state); return result(); }
@@ -165,7 +165,7 @@ function harness() {
       pos_device_id: input.deviceId, location_id: "branch-a", total_amount: "310.00", shipping_fee: "20.00", rounding_amount: "-0.25", discount_amount: "0.00",
       coupon_id: null, fulfillment_type: "DELIVERY", extra_total: "10.00", extra_taxable: "10.00", taxable_amount: "330.00", exempt_amount: "0.00", vat_amount: "21.59" }]);
     if (sql.includes("FROM bms_tax_documents") && sql.includes("adjustment_kind")) return result();
-    if (sql.includes("FROM bms_order_items oi") && sql.includes("FOR UPDATE")) return result([{ id: "1", qty: 3, pack_qty: null, pack_unit_price: null,
+    if (sql.includes("FROM bms_order_items oi") && sql.includes("FOR UPDATE")) return result([{ id: orderItemId, qty: 3, pack_qty: null, pack_unit_price: null,
       product_sku: "MEAL", size: "BOWL", unit_price: "100.00", receipt_unit_price: "100.00", line_amount: "300.00", pricing_snapshot: {}, vat_category: "V",
       stock_consumption_version: 2, restaurant_check_item_id: "check-item", returned_pack_qty: String(state.items.reduce((a: number, r: any) => a + r.pack_qty, 0)),
       returned_refund_amount: String(state.items.reduce((a: number, r: any) => a + r.refund_amount, 0)) }]);
@@ -239,7 +239,7 @@ function harness() {
     cancelPickupQueueForOrderInTx: async () => {},
     RESTAURANT_CANCELLATION_CAUSES: ["CUSTOMER_CHANGED_MIND"],
     ensurePosReturnCreditNote: async () => { assert.equal(backup, null); assert.equal(calls.at(-1), "RELEASE"); credits++; return null; },
-    toISO: (v: any) => v, matchesPosReturnReplayLines,
+    toISO: (v: any) => v, matchesPosReturnReplayLines, parsePosReturnOrderItemId,
   };
   const source = read("apps/web/lib/bms/pos.ts");
   const start = source.indexOf("export async function processPosReturn(");
@@ -263,6 +263,20 @@ test("real return flow persists snapshot and audit atomically; retries do not wr
   h.controls.fail = "snapshot";
   assert.equal((await h.run()).replayed, true); assert.deepEqual(h.state(), before);
   assert.deepEqual(h.counts(), { releases: 2, credits: 2 });
+});
+
+test("POS return preserves a BIGSERIAL line id beyond JavaScript's safe integer in commit and replay", async () => {
+  const id = "9007199254740993";
+  const h = harness(id);
+  const first = await h.run();
+  assert.equal(first.status, "PARTIAL_RETURNED");
+  assert.deepEqual(first.returnedItems.map((item: any) => item.orderItemId), [id]);
+  assert.equal(h.state().items[0].order_item_id, id);
+  const replay = await h.run();
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.returnedItems.map((item: any) => item.orderItemId), [id]);
+  assert.equal((await h.run({ lines: [{ orderItemId: "9007199254740992", packQty: 1 }] })).status,
+    "IDEMPOTENCY_CONFLICT");
 });
 
 test("real partial then full return preserves refunded money and freezes auxiliaries exactly once", async () => {

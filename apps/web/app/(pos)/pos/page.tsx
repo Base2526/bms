@@ -418,7 +418,7 @@ type CartLine = ScanHit & {
   modifierCodes?: string[];
   /** เลขเครื่องที่พนักงานยิง/พิมพ์ไว้สำหรับบรรทัดนี้ (8.3) */
   serials?: string[];
-  orderItemId?: number;
+  orderItemId?: string;
   returnedPackQty?: number;
   refundablePackQty?: number;
 };
@@ -971,7 +971,7 @@ type Receipt = {
     approvedByName: string | null;
     creditNoteNo: string | null;
     items: Array<{
-      orderItemId: number;
+      orderItemId: string;
       sku: string;
       receiptName: string;
       size: string;
@@ -1525,7 +1525,7 @@ type IncomingRestaurantOrder = {
   providerCommandStatus: string | null;
   providerCommandError: string | null;
   // qty is the quantity still live on the order, in the same unit cancel_lines expects.
-  items: Array<{ orderItemId: number; sku: string; name: string; size: string; qty: number; unitName: string | null; modifierCodes: string[] }>;
+  items: Array<{ orderItemId: string; sku: string; name: string; size: string; qty: number; unitName: string | null; modifierCodes: string[] }>;
 };
 type IncomingRefund = { id: string; orderId: string; amount: number; method: string; channel: string; customerRef: string | null; cancelledBy: string | null; createdAt: string };
 
@@ -5096,7 +5096,7 @@ export default function PosPage() {
         posDeviceId: data.sale.posDeviceId ?? null,
         shiftId: data.sale.shiftId ?? null,
         lines: (data.sale.lines ?? []).map((line: any, idx: number) => ({
-          orderItemId: Number(line.orderItemId ?? 0) || undefined,
+          orderItemId: line.orderItemId == null ? undefined : String(line.orderItemId),
           sku: String(line.sku ?? ""),
           productName: String(line.receiptName ?? ""),
           receiptName: String(line.receiptName ?? ""),
@@ -5136,6 +5136,7 @@ export default function PosPage() {
           ? data.sale.payments.map((payment: any) => {
               const method = String(payment.method ?? "");
               return {
+                id: payment.id == null ? undefined : String(payment.id),
                 method,
                 label: posPaymentMethodLabel(method),
                 amount: Number(payment.amount ?? 0),
@@ -5202,7 +5203,7 @@ export default function PosPage() {
           voidedAt: sale.voidedAt ?? null,
           shiftId: sale.shiftId ?? null,
           lines: (sale.lines ?? []).map((line: any, idx: number) => ({
-            orderItemId: Number(line.orderItemId ?? 0) || undefined,
+            orderItemId: line.orderItemId == null ? undefined : String(line.orderItemId),
             sku: String(line.sku ?? ""),
             productName: String(line.receiptName ?? ""),
             receiptName: String(line.receiptName ?? ""),
@@ -5242,6 +5243,7 @@ export default function PosPage() {
             ? sale.payments.map((payment: any) => {
                 const method = String(payment.method ?? "");
                 return {
+                  id: payment.id == null ? undefined : String(payment.id),
                   method,
                   label: posPaymentMethodLabel(method),
                   amount: Number(payment.amount ?? 0),
@@ -5481,7 +5483,7 @@ export default function PosPage() {
     });
   }
 
-  function updateReturnDraft(orderId: string, orderItemId: number, qty: number, maxQty: number) {
+  function updateReturnDraft(orderId: string, orderItemId: string, qty: number, maxQty: number) {
     setReturnDrafts((cur) => ({
       ...cur,
       [orderId]: {
@@ -5546,7 +5548,7 @@ export default function PosPage() {
   function returnIdempotencyKey(
     row: Receipt,
     mode: "FULL" | "PARTIAL",
-    lines: Array<{ orderItemId: number; packQty: number }> = [],
+    lines: Array<{ orderItemId: string; packQty: number }> = [],
     preferredRefundMethod: string | null = null
   ) {
     const baseline = row.lines.map((line) => `${line.orderItemId ?? 0}:${line.returnedPackQty ?? 0}`).join(",");
@@ -5561,11 +5563,11 @@ export default function PosPage() {
 
   function buildReturnReceiptLines(
     row: Receipt,
-    returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }>
+    returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }>
   ): CartLine[] {
-    const returnedById = new Map(returnedItems.map((item) => [Number(item.orderItemId), item]));
+    const returnedById = new Map(returnedItems.map((item) => [String(item.orderItemId), item]));
     return row.lines.flatMap((line) => {
-      const returned = line.orderItemId ? returnedById.get(Number(line.orderItemId)) : null;
+      const returned = line.orderItemId ? returnedById.get(line.orderItemId) : null;
       const packQty = Number(returned?.packQty ?? 0);
       if (!returned || packQty <= 0) return [];
       // ใบรับคืนแสดงมูลค่าที่คืนจริงของบรรทัด ไม่ใช่ราคาป้ายบนใบขายเดิม
@@ -6690,7 +6692,7 @@ export default function PosPage() {
       setNotice({ type: "error", text: posText("เลือกจำนวนสินค้าที่ต้องการเปลี่ยนอย่างน้อย 1 รายการ") });
       return;
     }
-    if (lines.some((line) => line.orderItemId < 0)) {
+    if (lines.some((line) => line.orderItemId.startsWith("-"))) {
       setNotice({ type: "error", text: posText("สินค้าชั่วคราวทำบิลเปลี่ยนต่ออัตโนมัติไม่ได้ — คืนรายการก่อน แล้วเปิดบิลขายใหม่") });
       return;
     }
@@ -6754,9 +6756,9 @@ export default function PosPage() {
       }
 
       const returnedItems = Array.isArray(data.returnedItems)
-        ? data.returnedItems as Array<{ orderItemId: number; packQty: number; refundAmount: number }>
+        ? data.returnedItems as Array<{ orderItemId: string; packQty: number; refundAmount: number }>
         : [];
-      const returnedById = new Map(returnedItems.map((item) => [Number(item.orderItemId), Number(item.packQty)]));
+      const returnedById = new Map(returnedItems.map((item) => [String(item.orderItemId), Number(item.packQty)]));
       const exchangeSeed = row.lines.flatMap((line, idx): CartLine[] => {
         const packQty = line.orderItemId ? Number(returnedById.get(line.orderItemId) ?? 0) : 0;
         if (packQty <= 0) return [];

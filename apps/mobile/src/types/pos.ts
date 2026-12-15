@@ -173,7 +173,7 @@ export interface PosIncomingOrder {
   promisedAt: string | null;
   status: string;
   lines: Array<{
-    orderItemId: number;
+    orderItemId: string;
     sku: string;
     name: string;
     qty: number;

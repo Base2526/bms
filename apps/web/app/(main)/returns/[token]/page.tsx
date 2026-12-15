@@ -7,8 +7,8 @@ import { useI18n } from "@/lib/i18nContext";
 
 type View = {
   order: { id: string; status: string };
-  lines: Array<{ id: number; sku: string; name: string; size: string; soldQty: number; requestableQty: number }>;
-  requests: Array<{ id: string; order_item_id: number; requested_qty: number; status: string; evidenceUrl: string | null; created_at: string;
+  lines: Array<{ id: string; sku: string; name: string; size: string; soldQty: number; requestableQty: number }>;
+  requests: Array<{ id: string; order_item_id: string; requested_qty: number; status: string; evidenceUrl: string | null; created_at: string;
     events: Array<{ status: string; note: string | null; at: string }> }>;
 };
 
@@ -35,7 +35,7 @@ export default function CustomerReturnPage() {
   }, [token, t]);
   useEffect(() => { if (token) void load(); }, [load, token]);
 
-  const submit = async (values: { orderItemId: number; qty: number; reason: string }) => {
+  const submit = async (values: { orderItemId: string; qty: number; reason: string }) => {
     setSubmitting(true);
     const payload = JSON.stringify({ ...values, imageDataUrl: image });
     const key = pendingSubmission.current?.payload === payload
@@ -70,11 +70,11 @@ export default function CustomerReturnPage() {
       {available.length > 0 && <Card title={t("customer_returns.new_request")}>
         <Form form={form} layout="vertical" onFinish={submit}>
           <Form.Item name="orderItemId" label={t("customer_returns.item")} rules={[{ required: true }]}>
-            <Select options={available.map(line => ({ value: Number(line.id), label: `${line.name} · ${line.size} (${t("customer_returns.max")}: ${line.requestableQty})` }))} />
+            <Select options={available.map(line => ({ value: line.id, label: `${line.name} · ${line.size} (${t("customer_returns.max")}: ${line.requestableQty})` }))} />
           </Form.Item>
           <Form.Item shouldUpdate={(previous, current) => previous.orderItemId !== current.orderItemId} noStyle>
             {({ getFieldValue }) => {
-              const line = available.find(item => Number(item.id) === Number(getFieldValue("orderItemId")));
+              const line = available.find(item => item.id === getFieldValue("orderItemId"));
               return <Form.Item name="qty" label={t("customer_returns.qty")} rules={[{ required: true }]}>
                 <InputNumber min={1} max={line?.requestableQty ?? 1} precision={0} style={{ width: "100%" }} />
               </Form.Item>;
