@@ -165,8 +165,12 @@ test("sendEmail dispatches MAIL_PROVIDER=smtp and passes reply-to to every provi
   assert.ok(/replyTo: normalizeReplyTo\(opts\.replyTo\)/.test(src), "reply-to must be normalised once at the entrypoint");
   const replyToUses = src.match(/replyTo: opts\.replyTo/g) ?? [];
   assert.equal(replyToUses.length, 3, "SendGrid, Gmail and SMTP must all forward reply-to");
-  assert.ok(/process\.env\.SENDGRID_API_KEY \|\| process\.env\.NEXT_PUBLIC_SENDGRID_API_KEY/.test(src),
-    "SendGrid must keep reading the legacy env name until production is renamed");
+  assert.match(src, /process\.env\.SENDGRID_API_KEY/);
+  assert.doesNotMatch(src, /NEXT_PUBLIC_SENDGRID_API_KEY/,
+    "SendGrid must not read a public env alias for a credential");
+  for (const file of ["docker-compose.yml", "docker-compose.prod.yml"]) {
+    assert.doesNotMatch(read(file), /NEXT_PUBLIC_SENDGRID_API_KEY/);
+  }
 });
 
 test("bms_mail_log accepts provider 'smtp' (latest migration that touches the CHECK wins)", () => {

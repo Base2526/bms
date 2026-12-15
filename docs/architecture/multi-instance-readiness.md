@@ -2,11 +2,12 @@
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Forward-looking scale plan: [admin-scale-readiness.md](admin-scale-readiness.md)
 
-Branch `feat/multi-instance-readiness` (2026-08). **Done: removing per-instance state so running more
-than one `web` (or `ws`) container is safe. Not done: actually deploying replicas/a load balancer** —
-every default still preserves single-instance behavior exactly; nothing here requires a new env var to
-keep working as before. `admin session` revocation, `AI conversation state`, `scheduleNewJobs()`, and
-`releaseExpiredOrders()` were checked and were already multi-instance-safe before this pass.
+Original branch `feat/multi-instance-readiness` (2026-08). **Done: removing per-instance state so
+running more than one `web` (or `ws`) container is safe. Not done: actually deploying replicas/a
+load balancer.** The 2026-12-15 security recheck changed the Redis-outage behavior of admin
+sessions and rate-limited routes to deny access. This changes availability during a Redis outage;
+healthy single-instance behavior is unchanged. `AI conversation state`, `scheduleNewJobs()`, and
+`releaseExpiredOrders()` were already multi-instance-safe in the original pass.
 
 ## What changed
 
@@ -21,11 +22,10 @@ keep working as before. `admin session` revocation, `AI conversation state`, `sc
 - **Rate limiting moved to Redis** (`lib/bms/rateLimit.ts`). It was an in-process `Map`, so the
   effective limit was `configured value × instance count`. The dangerous case isn't the 7 webhook call
   sites but `auth:*` (2 call sites in `resolvers.ts`'s `enforceAuthRateLimit`) — login brute-force
-  protection weakens directly with instance count. The Redis fallback is deliberately **not
-  fail-open**: if Redis is unreachable, it falls back to the old in-process `Map` (i.e. per-instance,
-  same as before), not to no limiting at all — unlike `lib/cache.ts`, which can fail open because a
-  cache miss just costs latency, whereas a fail-open rate limiter disables protection for the whole
-  fleet exactly when Redis has a problem. `rateLimit()` is now `async` (9 call sites updated).
+  protection weakens directly with instance count. The original per-instance fallback was removed
+  in the 2026-12-15 security recheck: Redis failure now denies rate-limited traffic across every
+  replica. The cache remains fail-open because a cache miss only costs latency. `rateLimit()` is
+  asynchronous (9 original call sites updated).
   `enforceAuthRateLimit()` fires both counters via `Promise.all`, never short-circuiting — otherwise
   someone who only rotates IPs would never accumulate on the identity-side counter.
 - **Files moved behind a storage driver** (`lib/storageDrivers/`). The part that breaks hardest without

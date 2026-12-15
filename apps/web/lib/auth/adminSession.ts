@@ -5,9 +5,8 @@ import { cookies } from "next/headers";
 import { createAdminSession } from "@/lib/redisSession";
 import { recordSecurityEvent } from "@/lib/bms/securityEvents";
 import { ADMIN_COOKIE, jwtSecret } from "@/lib/auth/token";
+import { secureSessionCookie } from "@/lib/auth/sessionCookie";
 
-const isDev = process.env.NODE_ENV !== "production";
-const useSecureCookie = process.env.COOKIE_SECURE === "true";
 
 export type AdminSessionUser = {
   id: string | number;
@@ -39,7 +38,9 @@ export async function issueAdminSession(
     { expiresIn: sessionMaxAgeSec }
   );
 
-  // Login is not successful until its durable security event exists.
+  // Both the revocation registry and durable security event must exist before
+  // the cookie is issued. An orphaned registry key expires without authority.
+  await createAdminSession(jti, user.id, sessionMaxAgeSec);
   await recordSecurityEvent({
     tenantId: user.tenant_id ?? null,
     actorUserId: String(user.id),
@@ -48,10 +49,9 @@ export async function issueAdminSession(
     source,
     sessionId: jti,
   });
-  await createAdminSession(jti, user.id, sessionMaxAgeSec);
   (await cookies()).set(ADMIN_COOKIE, token, {
     httpOnly: true,
-    secure: useSecureCookie && !isDev,
+    secure: secureSessionCookie(),
     sameSite: "lax",
     path: "/",
     maxAge: sessionMaxAgeSec,

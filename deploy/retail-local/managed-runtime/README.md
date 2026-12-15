@@ -224,6 +224,9 @@ installation, keep the Mac online and open `/Applications/BMS Retail Local.app`.
 
 Developer verification:
 
+The agent's `go.mod` requests Go 1.27.5 for release builds. Prepare that
+toolchain on offline build hosts before running the commands below.
+
 ```bash
 (cd apps/retail-local-agent && go test ./... && go vet ./...)
 node --test --experimental-strip-types scripts/retail-local-managed-runtime-contract.test.mts

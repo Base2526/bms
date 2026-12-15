@@ -15,6 +15,7 @@ import { isPlatformAdmin, requirePlatformAdmin, listTenants, setTenantActive, de
 import { cookies } from "next/headers";
 import { signActTenant, ACT_TENANT_COOKIE } from "@/lib/auth/token";
 import { issueAdminSession } from "@/lib/auth/adminSession";
+import { secureSessionCookie } from "@/lib/auth/sessionCookie";
 import { enforceAuthRateLimit } from "@/lib/auth/rateLimit";
 import { normalizeEmail } from "@/lib/auth/identity";
 import {
@@ -249,7 +250,7 @@ export const bmsSaasResolvers = {
         meta: { targetTenantId: args.tenantId },
       });
       (await cookies()).set(ACT_TENANT_COOKIE, actingToken, {
-        httpOnly: true, sameSite: "lax", path: "/", secure: process.env.NODE_ENV === "production",
+        httpOnly: true, sameSite: "lax", path: "/", secure: secureSessionCookie(),
       });
       return true;
     },
