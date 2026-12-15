@@ -70,11 +70,16 @@ test("POS partial return rejects a mixed valid and malformed request instead of 
     { orderItemId: -7, packQty: 2 },
     { orderItemId: 42, packQty: 1 },
   ]), [
-    { orderItemId: -7, packQty: 2 },
-    { orderItemId: 42, packQty: 1 },
+    { orderItemId: "-7", packQty: 2 },
+    { orderItemId: "42", packQty: 1 },
   ], "open-item receipt lines use negative IDs");
   assert.equal(parsePosReturnLines([{ orderItemId: 42, packQty: "invalid" }]), null);
-  assert.equal(parsePosReturnLines([{ orderItemId: "9007199254740993", packQty: 1 }]), null);
+  assert.deepEqual(parsePosReturnLines([{ orderItemId: "9007199254740993", packQty: 1 }]),
+    [{ orderItemId: "9007199254740993", packQty: 1 }]);
+  assert.deepEqual(parsePosReturnLines([{ orderItemId: "-9007199254740993", packQty: 1 }]),
+    [{ orderItemId: "-9007199254740993", packQty: 1 }]);
+  assert.equal(parsePosReturnLines([{ orderItemId: 9007199254740993, packQty: 1 }]), null);
+  assert.equal(parsePosReturnLines([{ orderItemId: "9223372036854775808", packQty: 1 }]), null);
   assert.equal(parsePosReturnLines(null), null);
 });
 
@@ -94,6 +99,10 @@ test("POS return replay binds a key to the original line quantities including op
     { orderItemId: -8, packQty: 2 },
   ], committed), false);
   assert.equal(matchesPosReturnReplayLines("FULL", [], committed), true);
+  assert.equal(matchesPosReturnReplayLines("PARTIAL", [{ orderItemId: "9007199254740993", packQty: 1 }],
+    [{ orderItemId: "9007199254740993", packQty: 1 }]), true);
+  assert.equal(matchesPosReturnReplayLines("PARTIAL", [{ orderItemId: "9007199254740993", packQty: 1 }],
+    [{ orderItemId: "9007199254740992", packQty: 1 }]), false);
 });
 
 /**

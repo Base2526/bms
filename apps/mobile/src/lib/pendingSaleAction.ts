@@ -14,7 +14,7 @@ export type PendingSaleAction = {
     preferredRefundMethod?: string | null;
     approvalUserId?: string | null;
     approverUserId?: string;
-    lines?: Array<{ orderItemId: number; packQty: number }>;
+    lines?: Array<{ orderItemId: string; packQty: number }>;
   };
 };
 
@@ -25,6 +25,12 @@ export function pendingSaleActionScope(serverUrl: string, deviceId: string): str
 
 function checked(value: unknown): PendingSaleAction {
   const item = value as PendingSaleAction | null;
+  const validLineId = (id: unknown): boolean => {
+    if (typeof id === 'number') return Number.isSafeInteger(id) && id !== 0;
+    if (typeof id !== 'string' || !/^-?[1-9]\d{0,18}$/.test(id)) return false;
+    const absolute = id.startsWith('-') ? id.slice(1) : id;
+    return absolute.length < 19 || absolute <= '9223372036854775807';
+  };
   if (!item || !['RETURN', 'RETURN_FULL', 'EXCHANGE', 'VOID'].includes(item.action)
     || ![item.orderId, item.branchId, item.cashierUserId, item.idempotencyKey]
       .every(v => typeof v === 'string' && v.length > 0)
@@ -36,7 +42,7 @@ function checked(value: unknown): PendingSaleAction {
         || typeof item.request.note !== 'string' || !item.request.note.trim()
         || !Array.isArray(item.request.lines)
         || item.request.lines.length > 200
-        || item.request.lines.some(line => !Number.isInteger(line.orderItemId)
+        || item.request.lines.some(line => !validLineId(line.orderItemId)
           || !Number.isInteger(line.packQty) || line.packQty <= 0))) {
     throw new Error(posText('อ่านรายการคืน/Void ที่ค้างไว้ไม่ได้ กรุณาตรวจประวัติบิลกับผู้ดูแล'));
   }
@@ -46,7 +52,8 @@ function checked(value: unknown): PendingSaleAction {
       'approvalUserId', 'approverUserId', 'lines'].includes(key))) {
     throw new Error(posText('รายการคืน/Void ที่ค้างไว้มีข้อมูลที่ไม่รองรับ กรุณาตรวจประวัติบิลกับผู้ดูแล'));
   }
-  return item;
+  return { ...item, request: { ...item.request,
+    lines: item.request.lines?.map(line => ({ ...line, orderItemId: String(line.orderItemId) })) } };
 }
 
 export async function loadPendingSaleAction(scope: string): Promise<PendingSaleAction | null> {

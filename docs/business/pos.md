@@ -445,6 +445,10 @@ Verification for the shell is `npm run lint` and `npm test` (pairing and keystor
    quantities selected by `orderItemId`, then seeds those returned variants into a fresh cart; the
    replacement is a new sale, not a mutation of the old receipt. The new cart never inherits a
    previous cart's coupon, points, manual discount, pharmacy approval, service lines, or credit account.
+   Sold line IDs are PostgreSQL `BIGSERIAL` values transported as decimal strings through receipt,
+   Web/Mobile selection, REST/GraphQL return input and replay. Open-item receipt IDs use a negative
+   decimal string. A JavaScript number is accepted only while it is a safe integer; clients must
+   keep larger IDs as strings to avoid selecting or refunding a different line.
 8. Returns may be full or partial. A reason code plus detail is mandatory, returned quantities are
    cumulative and cannot exceed the sold quantity, net refund uses the original order-level discount,
    and stock/lot provenance is restored atomically.

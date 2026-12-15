@@ -112,7 +112,7 @@ export default function IncomingOrdersScreen({ navigation }: Props) {
 
   const cancelLine = async (
     order: PosIncomingOrder,
-    orderItemId: number,
+    orderItemId: string,
     qty: number,
   ) => {
     if (!session || operationInFlight.current) return;

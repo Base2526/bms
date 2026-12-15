@@ -17,7 +17,7 @@ const mockSale = {
   id: 'sale', receiptNo: 'TEST-1', createdAt: '2026-11-02T00:00:00Z', total: 100,
   returnEligible: true, voided: false, returns: [],
   payments: [{ id: 'payment', method: 'cash', amount: 100 }],
-  lines: [{ orderItemId: 1, sku: 'SKU', name: 'Product', qty: 2, unitPrice: 50,
+  lines: [{ orderItemId: '1', sku: 'SKU', name: 'Product', qty: 2, unitPrice: 50,
     refundablePackQty: 2, size: 'BASE', packCode: 'BASE', baseQty: 1, unitName: 'piece' }],
 };
 jest.mock('@apollo/client', () => ({
@@ -93,7 +93,7 @@ test.each([
   ['เปลี่ยนสินค้า', 'PARTIAL', 'PARTIAL_RETURNED'],
 ])('%s accepts the server success status and refreshes once', async (label, mode, status) => {
   mockReturn.mockResolvedValue({ data: { bmsPosReturn: { status, refundAmount: 50,
-    returnedItems: [{ orderItemId: 1, packQty: 1, refundAmount: 50 }] } } });
+    returnedItems: [{ orderItemId: '1', packQty: 1, refundAmount: 50 }] } } });
   await openAction(label);
   await act(async () => { await button(label === 'เปลี่ยนสินค้า' ? 'รับคืนและเปิดบิลใหม่' : 'ยืนยัน').props.onPress(); });
   expect(mockReturn).toHaveBeenCalledTimes(1);
@@ -120,7 +120,7 @@ test('VOIDED closes the void action after an approved mutation', async () => {
 
 test('an open item cannot start an exchange return before a replacement SKU exists', async () => {
   const originalId = mockSale.lines[0].orderItemId;
-  mockSale.lines[0].orderItemId = -1;
+  mockSale.lines[0].orderItemId = '-1';
   try {
     await openAction('เปลี่ยนสินค้า');
     await act(async () => { await button('รับคืนและเปิดบิลใหม่').props.onPress(); });

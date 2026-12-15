@@ -18,7 +18,7 @@ const action: PendingSaleAction = {
   orderId: 'FAKE-order', branchId: 'FAKE-branch', cashierUserId: 'FAKE-cashier',
   action: 'RETURN', idempotencyKey: 'FAKE-key',
   request: { mode: 'PARTIAL', note: '[OTHER] FAKE reason', preferredRefundMethod: 'CASH',
-    lines: [{ orderItemId: 1, packQty: 1 }] },
+    lines: [{ orderItemId: '1', packQty: 1 }] },
 };
 beforeEach(() => { mockStore.clear(); jest.clearAllMocks(); });
 
@@ -50,4 +50,18 @@ test('corrupt or unavailable secure storage blocks a new money action', async ()
   expect(mockStore.get('scope')).toBe('{');
   jest.mocked(Keychain.getGenericPassword).mockRejectedValueOnce(new Error('locked'));
   await expect(loadPendingSaleAction('scope')).rejects.toThrow('locked');
+});
+
+test('pending return preserves large line IDs and normalizes legacy safe numeric journals', async () => {
+  const large = { ...action, request: { ...action.request,
+    lines: [{ orderItemId: '9007199254740993', packQty: 1 }] } };
+  await savePendingSaleAction('large', large);
+  expect((await loadPendingSaleAction('large'))?.request.lines?.[0].orderItemId)
+    .toBe('9007199254740993');
+  mockStore.set('legacy', JSON.stringify({ ...action, request: { ...action.request,
+    lines: [{ orderItemId: 42, packQty: 1 }] } }));
+  expect((await loadPendingSaleAction('legacy'))?.request.lines?.[0].orderItemId).toBe('42');
+  mockStore.set('rounded', JSON.stringify({ ...action, request: { ...action.request,
+    lines: [{ orderItemId: 9007199254740993, packQty: 1 }] } }));
+  await expect(loadPendingSaleAction('rounded')).rejects.toThrow();
 });

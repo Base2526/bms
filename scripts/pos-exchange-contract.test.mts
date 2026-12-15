@@ -42,8 +42,10 @@ test("exchange selection stays scoped to the exact sold variant and caps at refu
   ];
 
   assert.deepEqual(selectedReturnLines(lines, { 101: 9, 102: 0 }), [
-    { orderItemId: 101, packQty: 2 },
+    { orderItemId: "101", packQty: 2 },
   ]);
+  assert.deepEqual(selectedReturnLines([{ orderItemId: "9007199254740993", refundablePackQty: 2 }],
+    { "9007199254740993": 1 }), [{ orderItemId: "9007199254740993", packQty: 1 }]);
 });
 
 test("exchange commits the receipt return before replacing the sale cart", () => {

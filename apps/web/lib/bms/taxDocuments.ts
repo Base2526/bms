@@ -804,7 +804,7 @@ export async function issueCreditNote(args: {
    * รายการที่คืนจริง (orderItemId + ยอด) — ถ้าให้มา จะแยก VAT จากของที่คืนจริง
    * ไม่ให้มา = แบ่งตามสัดส่วนของบิลเดิม ซึ่งผิดเมื่อคืนเฉพาะของยกเว้น VAT
    */
-  returnedItems?: Array<{ orderItemId: number; refundAmount: number }>;
+  returnedItems?: Array<{ orderItemId: string | number; refundAmount: number }>;
 }): Promise<CreditNoteResult> {
   const { tenantId, orderId } = args;
   const amount = Math.round((Number(args.amount) + Number.EPSILON) * 100) / 100;
@@ -867,9 +867,9 @@ export async function issueCreditNote(args: {
     let exempt: number;
     let vat: number;
 
-    const itemIds = (args.returnedItems ?? []).map((i) => i.orderItemId);
+    const itemIds = (args.returnedItems ?? []).map((i) => String(i.orderItemId));
     const byLine = itemIds.length > 0
-      ? await client.query<{ id: number; vat_category: string }>(
+      ? await client.query<{ id: string; vat_category: string }>(
           `SELECT id, vat_category FROM bms_order_items
             WHERE tenant_id = $1 AND order_id = $2 AND id = ANY($3::bigint[])
            UNION ALL
@@ -880,10 +880,10 @@ export async function issueCreditNote(args: {
       : null;
 
     if (byLine && byLine.rowCount === itemIds.length) {
-      const catById = new Map(byLine.rows.map((r) => [Number(r.id), r.vat_category]));
+      const catById = new Map(byLine.rows.map((r) => [String(r.id), r.vat_category]));
       let taxableGross = 0;
       for (const it of args.returnedItems ?? []) {
-        if (catById.get(it.orderItemId) !== "N") taxableGross += Number(it.refundAmount);
+        if (catById.get(String(it.orderItemId)) !== "N") taxableGross += Number(it.refundAmount);
       }
       taxable = Math.round(taxableGross * 100) / 100;
       exempt = Math.round((amount - taxable) * 100) / 100;

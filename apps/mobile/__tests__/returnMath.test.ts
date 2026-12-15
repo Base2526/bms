@@ -87,6 +87,16 @@ describe('returnMath', () => {
     ]);
   });
 
+  it('จับคู่รายการคืนด้วย BIGSERIAL string โดยไม่ปัดเลขเกิน Number safe range', () => {
+    const lines = [
+      { orderItemId: '9007199254740992', refundablePackQty: 1 },
+      { orderItemId: '9007199254740993', refundablePackQty: 2 },
+    ];
+    expect(exchangeSeedLines('order-2', lines,
+      [{ orderItemId: '9007199254740993', packQty: 1 }]))
+      .toEqual([{ key: 'exchange-order-2-1-9007199254740993', line: lines[1], qty: 1 }]);
+  });
+
   it('ช่องทางคืนเงินหัก allocation เดิมตาม payment id และรวมตามวิธีชำระ', () => {
     expect(
       refundPaymentOptions(

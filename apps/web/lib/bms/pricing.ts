@@ -120,8 +120,8 @@ export function normalizePricingSnapshot(raw: unknown): PricingSnapshot {
     ...(crossSkuGifts.length ? { crossSkuGifts } : {}) };
 }
 
-export type RemainingPricingLine = {
-  id: number;
+export type RemainingPricingLine<TId extends string | number = number> = {
+  id: TId;
   sku: string;
   size: string;
   /** จำนวนหน่วยฐานในบรรทัดเดิม */
@@ -145,14 +145,14 @@ export type RemainingPricingLine = {
  * ส่งของ SKU เหมือนตอนสร้างออร์เดอร์ ส่วน BASE ต้องทดสอบราคาส่ง/โปรใหม่จากจำนวน
  * คงเหลือทั้งหมด ไม่ใช่รักษาราคาที่เคยผ่านขั้นต่ำไว้ตลอดอายุบิล
  */
-export function priceRemainingLines(
-  lines: RemainingPricingLine[],
-  additionalReturns: ReadonlyMap<number, number> = new Map()
+export function priceRemainingLines<TId extends string | number>(
+  lines: RemainingPricingLine<TId>[],
+  additionalReturns: ReadonlyMap<TId, number> = new Map()
 ): {
   pricingSubtotal: number;
   shelfSubtotal: number;
   pricingDiscount: number;
-  lines: Array<{ id: number; remainingPackQty: number; amount: number; shelfAmount: number }>;
+  lines: Array<{ id: TId; remainingPackQty: number; amount: number; shelfAmount: number }>;
 } {
   const remaining = lines.map((line) => {
     const originalPackQty = Math.max(1, Math.trunc(Number(line.packQty)));
@@ -171,7 +171,7 @@ export function priceRemainingLines(
     qtyBySku.set(line.sku, (qtyBySku.get(line.sku) ?? 0) + line.remainingBaseQty);
   }
 
-  const promotionAmounts = new Map<number, number>();
+  const promotionAmounts = new Map<TId, number>();
   const promotionGroups = new Map<string, typeof remaining>();
   for (const line of remaining) {
     const snapshot = normalizePricingSnapshot(line.pricingSnapshot);

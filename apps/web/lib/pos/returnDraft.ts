@@ -1,7 +1,9 @@
-export type ReturnDraft = Record<number, number>;
+import { parsePosReturnOrderItemId } from "../bms/posReturnReplay";
+
+export type ReturnDraft = Record<string, number>;
 
 type ReturnableReceiptLine = {
-  orderItemId?: number;
+  orderItemId?: string | number;
   refundablePackQty?: number;
 };
 
@@ -15,13 +17,13 @@ type ReturnableReceiptLine = {
 export function selectedReturnLines(
   lines: ReturnableReceiptLine[],
   draft: ReturnDraft
-): Array<{ orderItemId: number; packQty: number }> {
+): Array<{ orderItemId: string; packQty: number }> {
   return lines.flatMap((line) => {
-    const orderItemId = Number(line.orderItemId);
+    const orderItemId = parsePosReturnOrderItemId(line.orderItemId);
+    if (!orderItemId) return [];
     const maxQty = Math.floor(Number(line.refundablePackQty ?? 0));
     const requested = Math.floor(Number(draft[orderItemId] ?? 0));
-    if (!Number.isInteger(orderItemId) || orderItemId <= 0
-        || !Number.isInteger(maxQty) || maxQty <= 0
+    if (!Number.isInteger(maxQty) || maxQty <= 0
         || !Number.isInteger(requested) || requested <= 0) {
       return [];
     }
