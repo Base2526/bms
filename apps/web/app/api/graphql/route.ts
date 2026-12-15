@@ -79,7 +79,7 @@ async function createContext(request: NextRequest) {
     // Redis session revocation (lib/redisSession.ts) — the JWT can still be
     // cryptographically valid (not yet `exp`) but the admin logged out, so this
     // is the actual enforcement point for "logout means logged out now".
-    // Fail-open: Redis error or a pre-existing token with no `jti` → still trusted.
+    // Redis failure or a token without a registry id denies admin access.
     if (admin && !(await isAdminSessionActive(admin.jti))) {
       admin = null;
     }

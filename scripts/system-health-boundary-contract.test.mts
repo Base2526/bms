@@ -9,15 +9,16 @@ const read = (relative: string) => readFileSync(path.join(root, relative), "utf8
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript") as typeof import("typescript");
 
-function loadPlatformGate(admin: { id: string } | null, db: "platform" | "staff" | "error") {
+function loadPlatformGate(admin: { id: string } | null, db: "platform" | "staff" | "stale" | "error") {
   const mocks: Record<string, unknown> = {
     "server-only": {},
     "next/navigation": { redirect: (url: string) => { throw new Error(`redirect:${url}`); } },
     "@/lib/auth/server": { verifyAdminSession: () => admin },
-    "@/lib/db": { query: async (_sql: string, params: unknown[]) => {
-      assert.deepEqual(params, [admin?.id]);
+    "@/lib/auth/adminIdentity": { refreshAdminIdentity: async (session: { id: string }) => {
+      assert.equal(session.id, admin?.id);
       if (db === "error") throw new Error("missing column");
-      return { rows: [{ is_platform_admin: db === "platform" }] };
+      if (db === "stale") return null;
+      return { ...session, is_platform_admin: db === "platform" };
     } },
   };
   const module = { exports: {} as Record<string, any> };
@@ -70,6 +71,7 @@ test("system-health reads are platform gated and display failures as warning dat
 test("system-health platform gate denies missing, staff and uncertain identities", async () => {
   await assert.rejects(loadPlatformGate(null, "staff")(), /redirect:\/admin\/login/);
   await assert.rejects(loadPlatformGate({ id: "staff-1" }, "staff")(), /redirect:\/admin$/);
+  await assert.rejects(loadPlatformGate({ id: "old-session" }, "stale")(), /redirect:\/admin$/);
   await assert.rejects(loadPlatformGate({ id: "staff-1" }, "error")(), /redirect:\/admin$/);
   await assert.doesNotReject(loadPlatformGate({ id: "platform-1" }, "platform")());
 });

@@ -440,7 +440,7 @@ are in [agent-invariants.md](agent-invariants.md). Update this file when a rule 
 - **Redis** backs five separate things (pub/sub, read-through cache, admin session revocation, job
   runs, GraphQL request-latency metrics behind `/admin/system-health`) — do not conflate them or add
   a new client; reuse `sharedRedisClient` from `lib/cache.ts`. The cache is fail-open; **rate limiting
-  is not** (it degrades to a per-instance window, never to "allow everything"). Do not cache
+  is not** (Redis failure denies rate-limited requests). Do not cache
   product/catalog reads — they are intentionally always-fresh.
 - **Multi-instance** — file bytes go through `lib/storageDrivers/`, fleet-wide state goes to Redis or
   Postgres (never a module-level `Map`), and a scheduled job that reads-then-acts must claim its

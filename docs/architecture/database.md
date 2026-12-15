@@ -313,10 +313,21 @@ Summary metrics and transfer timeline are derived reads, never duplicate stock/f
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Architecture overview: [system.md](system.md)
 
-All BMS tables are tenant-scoped (`tenant_id UUID`) and enforced by Postgres Row-Level Security
-(RLS) — see `db/migrations/4.2__bms_rls.sql` / `4.3__bms_rls_role.sql`. Writes go through
-`beginTenantTx()` (`lib/bms/tenant.ts`), which drops the connection to role `bms_app` and sets
-`bms.tenant_id` so RLS applies even if a `WHERE tenant_id = ...` clause is ever missed.
+Tenant-owned BMS tables carry `tenant_id` and RLS policies, but the historical policies are not
+uniformly fail-closed. Migration `4.2__bms_rls.sql` and later files use
+`COALESCE(NULLIF(current_setting('bms.tenant_id', true), '')::uuid, tenant_id)` on some tables;
+without the tenant GUC that expression admits every non-null tenant row to `bms_app`.
+`beginTenantTx()` (`lib/bms/tenant.ts`) sets `bms.tenant_id` and switches to `bms_app` for BMS
+writes. Plain pool queries use the runtime database login, which may be a superuser in existing
+Compose installations and therefore bypass RLS. Service `WHERE tenant_id` checks remain essential.
+The 2026-12-15 security recheck records this as an unresolved defense-in-depth gap: changing the
+older policies and runtime role needs a complete disposable BMS database to inventory every
+policy, grant, trigger and legacy read before rollout. A synthetic fixture cannot prove that change.
+
+Web database connection entry points reject missing `POSTGRES_HOST`, `POSTGRES_DB`,
+`POSTGRES_USER` or `POSTGRES_PASSWORD` in production before opening a connection. The old
+localhost/`appdb`/`app` defaults are development-only; builds can still compile without runtime
+credentials. Deployment must supply all four variables explicitly.
 
 Plain `pg_dump` backups made with `--no-owner` / `--no-privileges` do not include PostgreSQL
 cluster roles or object grants. After restoring one, apply migrations through

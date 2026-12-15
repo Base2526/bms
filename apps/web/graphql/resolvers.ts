@@ -11,6 +11,7 @@ import path from "path";
 import GraphQLJSON from "graphql-type-json";
 
 import { USER_COOKIE, jwtSecret } from "@/lib/auth/token";
+import { secureSessionCookie } from "@/lib/auth/sessionCookie";
 import {
   normalizeEmail,
   normalizeUsername,
@@ -193,7 +194,6 @@ export const NOTI_CREATED   = 'NOTI_CREATED';
 export const INCOMING_MESSAGE  = 'INCOMING_MESSAGE';
 
 const isDev = process.env.NODE_ENV !== "production";
-const useSecureCookie = process.env.COOKIE_SECURE === "true";
 
 type GraphQLUploadFile = {
   filename?: string | null;
@@ -3114,7 +3114,7 @@ const rawResolvers = {
         tenantId: user.tenant_id ?? null, actorUserId: String(user.id),
         event: "auth.login", outcome: "SUCCESS", source: "USER_PASSWORD",
       });
-      (await cookies()).set(USER_COOKIE, token, { httpOnly: true, secure: useSecureCookie && !isDev, sameSite: "lax", path: "/" });
+      (await cookies()).set(USER_COOKIE, token, { httpOnly: true, secure: secureSessionCookie(), sameSite: "lax", path: "/" });
       return {
         ok: true,
         message: "Login success",
@@ -3182,7 +3182,7 @@ const rawResolvers = {
         tenantId: user.tenant_id ?? null, actorUserId: String(user.id),
         event: "auth.login", outcome: "SUCCESS", source: "USER_SOCIAL",
       });
-      (await cookies()).set(USER_COOKIE, token, { httpOnly: true, secure: useSecureCookie && !isDev, sameSite: "lax", path: "/" });
+      (await cookies()).set(USER_COOKIE, token, { httpOnly: true, secure: secureSessionCookie(), sameSite: "lax", path: "/" });
 
       return {
         ok: true,

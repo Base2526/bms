@@ -163,6 +163,7 @@ test("user logout resolves the tenant on the server and always clears the cookie
       } },
       "@/lib/bms/securityEvents": { recordSecurityEventBestEffort: async (event: any) => events.push(event) },
       "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
+      "@/lib/auth/sessionCookie": { secureSessionCookie: () => true },
     }
   );
   await module.POST();

@@ -353,10 +353,11 @@ export default function FishIntakePage() {
   const [costKey,setCostKey]=useState(()=>crypto.randomUUID());
   const [costPreview,setCostPreview]=useState<LateCostPreview|null>(null);
   const [costBusy,setCostBusy]=useState(false);
+  const [costConfirmOpen,setCostConfirmOpen]=useState(false);
   const [costError,setCostError]=useState<string|null>(null);
   const [costResult,setCostResult]=useState<string|null>(null);
   async function openDetail(id:string,resetCost=true) {
-    if (resetCost) {setCostOpen(false);setCostPreview(null);setCostError(null);setCostResult(null);
+    if (resetCost) {setCostOpen(false);setCostConfirmOpen(false);setCostPreview(null);setCostError(null);setCostResult(null);
       setCostAmount("");setCostReason("");setCostReference("");setCostKey(crypto.randomUUID());}
     setDetailId(id);setDetail(null);setDetailError(null);setDetailLoading(true);
     try {
@@ -417,6 +418,11 @@ export default function FishIntakePage() {
     finally {setCostBusy(false);}
   }
   function changeCost(update:()=>void) {update();setCostPreview(null);setCostError(null);}
+  async function confirmLateCost() {
+    if (!costPreview || costBusy) return;
+    await sendLateCost("commit",true);
+    setCostConfirmOpen(false);
+  }
   async function searchProducts(search:string) {
     if (search.trim().length<2) return;
     try {
@@ -469,7 +475,7 @@ export default function FishIntakePage() {
         {title:L("รายละเอียด","Details"),key:"detail",render:(_:unknown,r:{id:string})=><Button type="link" onClick={()=>void openDetail(r.id)}>{L("ดูรายการ / ล็อต","View lines / lots")}</Button>},
       ]}/>
     </Card>}
-    <Modal open={detailId!==null} onCancel={()=>setDetailId(null)} footer={null} width={900} centered
+    <Modal open={detailId!==null} onCancel={()=>{setDetailId(null);setCostConfirmOpen(false);}} footer={null} width={900} centered
       title={L("รายละเอียดใบรับปลา","Fish intake details")} styles={{body:{maxHeight:"70vh",overflowY:"auto"}}}>
       {detailError && <Alert closable type="error" showIcon message={detailError}/>}
       {detailLoading && <Card loading/>}
@@ -512,12 +518,8 @@ export default function FishIntakePage() {
                 <span>{L("ต้นทุนขายในอนาคตจะใช้มูลค่าเฉลี่ยใหม่","Future COGS uses the new moving-average value")}</span>
               </Space>}/>}
             <Space wrap><Button loading={costBusy} onClick={()=>void sendLateCost("preview")}>{L("ตรวจยอดก่อนยืนยัน","Preview totals")}</Button>
-              <Button type="primary" disabled={!costPreview||costBusy} onClick={()=>Modal.confirm({
-                title:L("ยืนยันเพิ่มต้นทุนปลา","Confirm added fish cost"),
-                content:L(`เพิ่ม ${costPreview?.addedAmount} บาทในรายการ ${costLine} โดยไม่บันทึกการจ่ายเงินหรือเจ้าหนี้`,
-                  `Add ${costPreview?.addedAmount} THB to line ${costLine} without creating payment or payable?`),
-                okText:L("ยืนยัน","Confirm"),onOk:()=>sendLateCost("commit",true),
-              })}>{L("ยืนยันเพิ่มค่าใช้จ่าย","Confirm added cost")}</Button></Space>
+              <Button type="primary" disabled={!costPreview||costBusy} onClick={()=>setCostConfirmOpen(true)}>
+                {L("ยืนยันเพิ่มค่าใช้จ่าย","Confirm added cost")}</Button></Space>
           </Space>
         </Card>}
         <Descriptions size="small" column={{xs:1,sm:2}} items={[
@@ -570,6 +572,12 @@ export default function FishIntakePage() {
             </Card>
           </List.Item>}/>
       </Space>}
+    </Modal>
+    <Modal open={costConfirmOpen} title={L("ยืนยันเพิ่มต้นทุนปลา","Confirm added fish cost")}
+      okText={L("ยืนยัน","Confirm")} okButtonProps={{disabled:!costPreview,loading:costBusy}}
+      onCancel={()=>setCostConfirmOpen(false)} onOk={()=>void confirmLateCost()}>
+      {L(`เพิ่ม ${costPreview?.addedAmount} บาทในรายการ ${costLine} โดยไม่บันทึกการจ่ายเงินหรือเจ้าหนี้`,
+        `Add ${costPreview?.addedAmount} THB to line ${costLine} without creating payment or payable?`)}
     </Modal>
   </Space>;
 }

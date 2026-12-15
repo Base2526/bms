@@ -36,6 +36,11 @@ which is not forwarded to later browser API requests.
 The `lang` and `theme` cookies are client-readable preferences; making them
 `HttpOnly` would break the frontend. Client writes add `Secure` on HTTPS and
 keep `SameSite=Lax`. Authentication cookies remain separate and `HttpOnly`.
+Cloud production issues `ADMIN_COOKIE`, `USER_COOKIE`, and acting-tenant cookies
+with `Secure` even when `COOKIE_SECURE` is absent or set to `0`. The only HTTP
+exception is the explicit `BMS_DEPLOYMENT_MODE=retail-local` plus
+`COOKIE_SECURE=0` installed-LAN profile. Login and logout use the same helper so
+deletion works on that profile.
 
 Production Caddy adds `Strict-Transport-Security: max-age=15552000` and
 `X-Content-Type-Options: nosniff` on `bms.jachoei.com`. HSTS has no

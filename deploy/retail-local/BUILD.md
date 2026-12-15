@@ -39,7 +39,10 @@ Unsigned staging candidates are not install-ready online releases; keep them sep
 downloads until signing, publication, and real download/installation verification are complete.
 
 - Windows 11 x64 และ PowerShell 7 (`pwsh`)
-- Go ตาม `apps/retail-local-agent/go.mod`
+- Go ตาม `apps/retail-local-agent/go.mod`: build agent ด้วย toolchain **1.27.5 หรือใหม่กว่า**
+  (มาตรฐาน 1.27.4 มี advisory ที่ `govulncheck` พบในเส้นทางที่เรียกจริง).
+  เครื่อง build แบบ offline ต้องเตรียม toolchain ที่แก้แล้วล่วงหน้า; อย่าให้ release job
+  ใช้ `GOTOOLCHAIN=local` กับ Go รุ่นเก่า.
 - Inno Setup 6
 - WSL2 + Ubuntu สำหรับประกอบแพ็กเกจ `.deb`
 - public-key-only Ed25519 keyring จากระบบ release ที่เชื่อถือได้
