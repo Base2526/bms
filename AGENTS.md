@@ -243,7 +243,9 @@ before changing that domain.
   every code/test/doc reference in the same change and document handling for environments that ran
   the old name. Migrations must be safe to re-run (guarded/idempotent style in `db/migrations/`).
 - Every new tenant-owned `bms_*` table needs `tenant_id`, an RLS policy, and `bms_app` grants — follow
-  `4.2__bms_rls.sql` and `4.3__bms_rls_role.sql`.
+  `4.2__bms_rls.sql` and `4.3__bms_rls_role.sql` for the role/grant pattern, but use a **fail-closed**
+  policy: `tenant_id = NULLIF(current_setting('bms.tenant_id', true), '')::uuid`. The historical
+  `COALESCE(..., tenant_id)` expression admits every tenant row when the GUC is missing; do not copy it.
 - Use `beginTenantTx()` for tenant writes; keep multi-step stock/order/payment changes atomic. Pass
   `{ editorId }` when the write should be attributable in revision history. A "single statement, it
   has its own `WHERE tenant_id`" write is still wrong: without `beginTenantTx` the GUC is unset, the

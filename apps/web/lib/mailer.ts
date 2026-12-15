@@ -46,15 +46,13 @@ export function normalizeReplyTo(value: string | null | undefined): string | und
   return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v) ? v : undefined;
 }
 
-// SendGrid key/from เคยตั้งชื่อขึ้นต้น NEXT_PUBLIC_ ซึ่งผิดสำหรับความลับ (Next ฝังค่า NEXT_PUBLIC_*
-// ลง bundle ฝั่ง browser ทันทีที่ไฟล์ฝั่ง client อ้างถึง) — อ่านชื่อใหม่ก่อน แล้ว fallback ชื่อเดิม
-// เพื่อไม่ให้ production ที่ยังตั้งชื่อเดิมพังตอน deploy
+// SendGrid credentials use server-only names. Never accept NEXT_PUBLIC_* aliases.
 function sendgridApiKey(): string | undefined {
-  return process.env.SENDGRID_API_KEY || process.env.NEXT_PUBLIC_SENDGRID_API_KEY || undefined;
+  return process.env.SENDGRID_API_KEY || undefined;
 }
 
 function sendgridFromEmail(): string | undefined {
-  return process.env.SENDGRID_FROM_EMAIL || process.env.NEXT_PUBLIC_SENDGRID_FROM_EMAIL || undefined;
+  return process.env.SENDGRID_FROM_EMAIL || undefined;
 }
 
 // ---------------- SendGrid ----------------
@@ -71,7 +69,7 @@ function initSendGrid() {
       "error",
       "email",
       "SendGrid init failed: missing API key",
-      { env: "SENDGRID_API_KEY (หรือชื่อเดิม NEXT_PUBLIC_SENDGRID_API_KEY)" }
+      { env: "SENDGRID_API_KEY" }
     );
     throw new Error("Missing SENDGRID_API_KEY");
   }
@@ -90,7 +88,7 @@ async function sendViaSendGrid(opts: SendOpts) {
       "error",
       "email",
       "SendGrid send failed: missing FROM email",
-      { env: "SENDGRID_FROM_EMAIL (หรือชื่อเดิม NEXT_PUBLIC_SENDGRID_FROM_EMAIL)" }
+      { env: "SENDGRID_FROM_EMAIL" }
     );
     throw new Error("Missing SENDGRID_FROM_EMAIL");
   }

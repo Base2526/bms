@@ -400,7 +400,9 @@ try {
   await navigation.getByRole("heading", { name: /ไม่พบบทเรียนนี้|Lesson not found/ }).waitFor();
   for (const width of [1440, 1024, 390]) {
     await navigation.setViewportSize({ width, height: 950 });
-    await navigation.goto(`${baseURL}/`, { waitUntil: "networkidle" });
+    // Realtime and other long-lived requests can keep the network busy after
+    // the page is ready. The link assertions below are the actual readiness gate.
+    await navigation.goto(`${baseURL}/`, { waitUntil: "domcontentloaded" });
     await navigation.locator('footer a[href$="/learn"]').waitFor();
     await navigation.locator('footer a[href$="/learn/retail"]').waitFor();
     await navigation.locator('footer a[href$="/learn/restaurant"]').waitFor();

@@ -1320,8 +1320,8 @@ exist and requires those accounts to be resolved first. Public registration vali
 email, phone, and bcrypt's 72-byte password boundary on the backend, reserves system-like handles,
 and does not issue a login cookie until email verification. `loginUser`, `loginAdmin`, legacy
 `login`, social login, mobile login, and password-reset lookup all use the same canonical identity.
-Auth attempts use bounded in-memory IP + hashed-identity rate limits; this is per app instance and
-must move to Redis before relying on it as a distributed production limit.
+Auth attempts use Redis-backed IP + hashed-identity rate limits across instances. If Redis cannot
+check a counter, the attempt is denied until it recovers.
 
 Google social login verifies the ID token signature, issuer, expiry, audience, subject, and verified
 email through `google-auth-library`; decoding JWT claims without verification is forbidden. Facebook
@@ -1355,8 +1355,9 @@ increments the user's admin session version so existing admin JWTs stop working 
 **Admin session lifetime (2026-07):** `loginAdmin` (`graphql/resolvers.ts`) signs the JWT and sets
 `ADMIN_COOKIE`'s `maxAge` from the same `sessionMaxAgeSec` value, so the two can't drift apart —
 Administrator (full RBAC permissions) gets a 1-day session; Manager/Sales/Warehouse get 7 days.
-Admin session ids are stored in Redis, so logout can revoke an admin token before JWT expiry;
-Redis failures deliberately fail open and trust the still-valid JWT. Expiry itself is enforced only
+Admin session ids are stored in Redis, so logout can revoke an admin token before JWT expiry.
+Registry failure denies login and admin requests; logout reports 503 without clearing the cookie
+when revocation cannot be confirmed. Expiry itself is enforced only
 when the *next* request is made: `verifyTokenString()`
 (`lib/auth/token.ts`) swallows `jwt.verify()`'s `TokenExpiredError` and returns `null`, `requireAuth()`
 (`lib/auth.ts`) then throws `UNAUTHENTICATED`/`reason: "backend_admin"`, and the Apollo `errorLink`
