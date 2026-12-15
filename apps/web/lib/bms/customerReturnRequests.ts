@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { allowedLocationIdsForUser } from "./locations";
-import { parseInboxEvidenceMessageId } from "./inboxEvidenceId";
+import { parseBigserialId } from "./bigserialId";
 
 const RETAIL_ARCHETYPES = new Set([
   "mini_mart", "fashion", "home_kitchen", "beauty_personal_care", "gadgets_accessories",
@@ -20,7 +20,7 @@ async function assertBranch(tenantId: string, actorId: string, locationId: strin
 export async function issueCustomerReturnToken(input: {
   tenantId: string; actorId: string; orderId: string; conversationId: string; evidenceMessageId: string | number;
 }) {
-  const messageId = parseInboxEvidenceMessageId(input.evidenceMessageId);
+  const messageId = parseBigserialId(input.evidenceMessageId);
   if (!UUID.test(input.orderId) || !UUID.test(input.conversationId) || !messageId)
     throw new Error("CUSTOMER_VERIFICATION_REQUIRED");
   const client = await getClient();
@@ -171,12 +171,13 @@ function decodeEvidence(value: unknown): { bytes: Buffer; mime: string } | null 
 }
 
 export async function submitCustomerReturnRequest(input: {
-  token: unknown; orderItemId: number; qty: number; reason: string; imageDataUrl?: unknown; idempotencyKey: string;
+  token: unknown; orderItemId: string | number; qty: number; reason: string; imageDataUrl?: unknown; idempotencyKey: string;
 }) {
   const parsed = parseToken(input.token);
   if (!parsed) return { status: "INVALID_TOKEN" };
+  const orderItemId = parseBigserialId(input.orderItemId);
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
-  if (!Number.isSafeInteger(input.orderItemId) || input.orderItemId <= 0 || !Number.isSafeInteger(input.qty) || input.qty <= 0 ||
+  if (!orderItemId || !Number.isSafeInteger(input.qty) || input.qty <= 0 ||
       reason.length < 5 || reason.length > 1000 || !/^[A-Za-z0-9_-]{16,100}$/.test(input.idempotencyKey)) return { status: "INVALID_INPUT" };
   const evidence = decodeEvidence(input.imageDataUrl);
   const digest = payloadHash({ orderItemId: input.orderItemId, qty: input.qty, reason,
@@ -206,7 +207,7 @@ export async function submitCustomerReturnRequest(input: {
       FROM bms_order_items i LEFT JOIN bms_product_stock_policies policy
         ON policy.tenant_id=i.tenant_id AND policy.product_sku=i.product_sku
       WHERE i.tenant_id=$1 AND i.order_id=$2 AND i.id=$3 AND COALESCE(policy.stock_policy,'DIRECT')='DIRECT'
-      FOR SHARE OF i`, [parsed.tenantId, orderId, input.orderItemId]);
+      FOR SHARE OF i`, [parsed.tenantId, orderId, orderItemId]);
     if (!item.rows[0]) { await client.query("ROLLBACK"); return { status: "LINE_NOT_FOUND" }; }
     const used = await client.query<any>(`SELECT
       COALESCE((SELECT SUM(COALESCE(ri.pack_qty,ri.qty)) FROM bms_pos_return_items ri JOIN bms_pos_returns r
@@ -214,13 +215,13 @@ export async function submitCustomerReturnRequest(input: {
         WHERE ri.tenant_id=$1 AND r.order_id=$2 AND ri.order_item_id=$3),0)::int returned,
       COALESCE((SELECT SUM(requested_qty) FROM bms_customer_return_requests
         WHERE tenant_id=$1 AND order_item_id=$3 AND status IN ('REQUESTED','NEEDS_INFO','APPROVED_FOR_PROCESSING')),0)::int pending`,
-      [parsed.tenantId, orderId, input.orderItemId]);
+      [parsed.tenantId, orderId, orderItemId]);
     const remaining = Number(item.rows[0].sold_qty) - Number(used.rows[0].returned) - Number(used.rows[0].pending);
     if (input.qty > remaining) { await client.query("ROLLBACK"); return { status: "OVER_REQUEST", remaining }; }
     const inserted = await client.query<{ id: string }>(`INSERT INTO bms_customer_return_requests
       (tenant_id,order_id,location_id,order_item_id,customer_id,requested_qty,reason,idempotency_key,payload_hash)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-      [parsed.tenantId, orderId, row.location_id, input.orderItemId, row.customer_id,
+      [parsed.tenantId, orderId, row.location_id, orderItemId, row.customer_id,
         input.qty, reason, input.idempotencyKey, digest]);
     const requestId = inserted.rows[0].id;
     if (evidence) await client.query(`INSERT INTO bms_customer_return_evidence(tenant_id,request_id,mime_type,bytes)
@@ -229,7 +230,7 @@ export async function submitCustomerReturnRequest(input: {
       VALUES($1,$2,'REQUESTED','customer:return-token')`, [parsed.tenantId, requestId]);
     await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
       VALUES($1,'customer:return-token','customer_return.request',$2,$3::jsonb)`,
-      [parsed.tenantId, requestId, JSON.stringify({ orderId, orderItemId: input.orderItemId, qty: input.qty, hasEvidence: Boolean(evidence) })]);
+      [parsed.tenantId, requestId, JSON.stringify({ orderId, orderItemId, qty: input.qty, hasEvidence: Boolean(evidence) })]);
     await client.query("COMMIT");
     return { status: "REQUESTED", requestId, replayed: false };
   } catch (error: any) {

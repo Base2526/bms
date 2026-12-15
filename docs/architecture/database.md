@@ -2962,6 +2962,11 @@ completed OMS return. Refund status is not inferred from request status.
 Issuing a private link requires a recent exact inbound request from the order customer's linked
 LINE identity; a staff checkbox alone cannot create one. The audit records message and
 conversation references without copying the customer's text.
+`bms_order_items.id` and `bms_order_open_items.id` are `BIGSERIAL`: POS receipt,
+partial-return and restaurant cancellation adapters carry their IDs as decimal GraphQL `ID`
+strings (open items use a negative string). The return service uses the same canonical ID for
+locked-line lookup, pricing, replay, stock/return rows and credit-note VAT allocation; it never
+rounds an int8 through JavaScript `Number`. This is an application contract and adds no migration.
 
 `10.167` adds explicit LINE marketing consent evidence, campaigns, recipient decisions and
 append-only campaign events. One customer can enter at most one campaign per Bangkok month.

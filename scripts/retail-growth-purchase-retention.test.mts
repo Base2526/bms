@@ -236,6 +236,52 @@ test("a timed-out provider attempt stays uncertain and is never sent again", asy
   }
 });
 
+test("a watchdog claim during provider I/O cannot create a false sent outcome", async () => {
+  const pool = (globalThis as any).__bmsPostgresPool;
+  const originalConnect = pool.connect;
+  const oldFlag = process.env.BMS_RETENTION_SEND_ENABLED;
+  const oldBase = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.BMS_RETENTION_SEND_ENABLED = "true";
+  process.env.NEXT_PUBLIC_BASE_URL = "https://retail.example.invalid";
+  let state = "QUEUED";
+  const events: string[] = [];
+  pool.connect = async () => ({ release() {}, async query(sql: string) {
+    if (sql.includes("SELECT r.id,r.campaign_id")) return { rows: [{
+      id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", status: state,
+      message_body: "Come back to our store soon", campaign_status: "APPROVED",
+      campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW",
+    }], rowCount: 1 };
+    if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
+      deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2",
+      evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
+      channel_active: true, channel_status: "connected", access_token: "fixture-token",
+    }], rowCount: 1 };
+    if (sql.includes("SELECT c.status,rc.cohort")) return { rows: [{ status: "APPROVED", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
+    if (sql.includes("SET status='SENDING'")) state = "SENDING";
+    if (sql.includes("SET status=$3,suppression_reason=$4,provider_message_id")) return { rows: [], rowCount: 0 };
+    if (sql.includes("SELECT status FROM bms_retention_campaign_recipients")) return { rows: [{ status: state }], rowCount: 1 };
+    if (sql.includes("INSERT INTO bms_retention_campaign_events")) events.push(sql);
+    return { rows: [], rowCount: 1 };
+  } });
+  try {
+    const result = await dispatchRetentionCampaignRecipient({
+      tenantId: "dddddddd-dddd-dddd-dddd-dddddddddddd", actorId: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+      recipientId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", confirmed: true,
+    }, async () => {
+      state = "UNCERTAIN"; // watchdog committed while the provider request was in flight
+      return { delivered: true, providerMessageIds: ["provider-accepted-late"] };
+    });
+    assert.deepEqual(result, { status: "UNCERTAIN", providerAccepted: true, delivered: false });
+    assert.equal(events.length, 1);
+    assert.equal(events.some(sql => sql.includes("'LATE_PROVIDER_OUTCOME'")), true);
+  } finally {
+    pool.connect = originalConnect;
+    if (oldFlag === undefined) delete process.env.BMS_RETENTION_SEND_ENABLED; else process.env.BMS_RETENTION_SEND_ENABLED = oldFlag;
+    if (oldBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL; else process.env.NEXT_PUBLIC_BASE_URL = oldBase;
+  }
+});
+
 test("opt-out after queue claim suppresses the recipient before any provider call", async () => {
   const pool = (globalThis as any).__bmsPostgresPool;
   const originalConnect = pool.connect;

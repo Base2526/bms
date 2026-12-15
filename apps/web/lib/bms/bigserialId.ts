@@ -1,5 +1,5 @@
-/** Preserve the full BIGSERIAL message id through GraphQL and PostgreSQL. */
-export function parseInboxEvidenceMessageId(value: unknown): string | null {
+/** Preserve positive PostgreSQL BIGSERIAL ids without a JavaScript Number round trip. */
+export function parseBigserialId(value: unknown): string | null {
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value) || value < 1) return null;
     value = String(value);

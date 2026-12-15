@@ -39,7 +39,7 @@ async function handlePOST(req: NextRequest) {
     const tokenLimited = await limit(req, token);
     if (tokenLimited) return tokenLimited;
     const result = await submitCustomerReturnRequest({
-      token, orderItemId: body.orderItemId as number, qty: body.qty as number,
+      token, orderItemId: body.orderItemId as string | number, qty: body.qty as number,
       reason: body.reason as string, imageDataUrl: body.imageDataUrl,
       idempotencyKey: body.idempotencyKey as string,
     });

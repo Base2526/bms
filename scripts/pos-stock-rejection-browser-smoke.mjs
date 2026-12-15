@@ -81,7 +81,7 @@ try {
         ]);
         await page.locator('.pos-note--err').filter({ hasText: reason }).waitFor();
         assert.equal(submissions.at(-1).mode, 'PARTIAL');
-        assert.deepEqual(submissions.at(-1).lines, [{ orderItemId: 1, packQty: 1 }]);
+        assert.deepEqual(submissions.at(-1).lines, [{ orderItemId: "1", packQty: 1 }]);
       }
       assert.equal(submissions.length, 3);
       assert.equal(await page.getByText("ดูใบรับคืนล่าสุด", { exact: true }).count(), 0);

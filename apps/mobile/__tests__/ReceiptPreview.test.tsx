@@ -69,7 +69,7 @@ const receipt: MobilePosReceiptFieldsFragment = {
   roundingAmount: 0,
   lines: [
     {
-      orderItemId: 1,
+      orderItemId: '1',
       sku: 'TEST',
       size: 'M',
       receiptName: 'สินค้าทดสอบ',

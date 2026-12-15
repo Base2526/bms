@@ -7,7 +7,7 @@ import { signCustomerToken, readCustomerToken } from "./customerSecurityToken";
 import { deliverToChannelTracked, type ChannelDeliveryResult } from "./inbox";
 import { RETENTION_MARKETING_CONSENT_POLICY } from "./retentionConsentPolicy";
 import { getCompletedMerchandiseRefundsForOrdersInTx } from "./reportRefunds";
-import { parseInboxEvidenceMessageId } from "./inboxEvidenceId";
+import { parseBigserialId } from "./bigserialId";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -40,7 +40,7 @@ export async function recordRetentionMarketingConsent(input: {
   tenantId: string; actorId: string; customerId: string; conversationId: string;
   evidenceMessageId: string | number; consentVersion: string; confirmed: boolean;
 }) {
-  const messageId = parseInboxEvidenceMessageId(input.evidenceMessageId);
+  const messageId = parseBigserialId(input.evidenceMessageId);
   if (!input.confirmed || !UUID.test(input.customerId) || !UUID.test(input.conversationId) ||
       !messageId ||
       input.consentVersion !== RETENTION_MARKETING_CONSENT_POLICY.version) return { status: "INVALID_INPUT" };
@@ -366,10 +366,27 @@ export async function dispatchRetentionCampaignRecipient(input: {
   const finalize = await getClient();
   try {
     await beginTenantTx(finalize, input.tenantId, { editorId: input.actorId });
-    await finalize.query(`UPDATE bms_retention_campaign_recipients
+    const saved = await finalize.query(`UPDATE bms_retention_campaign_recipients
       SET status=$3,suppression_reason=$4,provider_message_id=$5,sent_at=CASE WHEN $3='SENT_TO_PROVIDER' THEN now() ELSE sent_at END,updated_at=now()
       WHERE tenant_id=$1 AND id=$2 AND status='SENDING'`, [input.tenantId, recipient.id, finalStatus, suppression,
       outcome?.providerMessageIds?.[0] ?? null]);
+    if (!saved.rowCount) {
+      const current = await finalize.query<{ status: string }>(
+        `SELECT status FROM bms_retention_campaign_recipients WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+        [input.tenantId, recipient.id]);
+      if (current.rows[0]?.status !== "UNCERTAIN") throw new Error("SEND_STATE_CHANGED");
+      // A watchdog already made the result uncertain. Keep that durable state, but retain
+      // the late provider evidence for a human to reconcile without a second send.
+      await finalize.query(`INSERT INTO bms_retention_campaign_events(tenant_id,campaign_id,recipient_id,event_type,actor,detail)
+        VALUES($1,$2,$3,'LATE_PROVIDER_OUTCOME',$4,$5::jsonb)`, [input.tenantId, recipient.campaign_id,
+        recipient.id, input.actorId, JSON.stringify({ providerAccepted: outcome?.delivered === true,
+          providerMessageId: outcome?.providerMessageIds?.[0] ?? null, attemptedStatus: finalStatus })]);
+      await finalize.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+        VALUES($1,$2,'retention.campaign_late_outcome',$3,$4::jsonb)`, [input.tenantId, input.actorId,
+        recipient.id, JSON.stringify({ status: "UNCERTAIN", providerAccepted: outcome?.delivered === true })]);
+      await finalize.query("COMMIT");
+      return { status: "UNCERTAIN", providerAccepted: outcome?.delivered === true, delivered: false };
+    }
     await finalize.query(`INSERT INTO bms_retention_campaign_events(tenant_id,campaign_id,recipient_id,event_type,actor,detail)
       VALUES($1,$2,$3,$4,$5,$6::jsonb)`, [input.tenantId, recipient.campaign_id, recipient.id,
       finalStatus, input.actorId, JSON.stringify({ providerAccepted: outcome?.delivered === true, providerMessageId: outcome?.providerMessageIds?.[0] ?? null,
