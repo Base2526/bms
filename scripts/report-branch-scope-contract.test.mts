@@ -98,3 +98,46 @@ test("staff assistant report tools follow the same scope", () => {
   assert.equal((src.match(/allowedLocationIds: shiftScope,/g) ?? []).length, 2, "shift tool overview is scoped");
   assert.match(src, /!selectedLocation \|\| !shiftActorId \|\| !\(await userCanAccessLocation\(ec\.tenantId, shiftActorId, selectedLocation\)\)/, "fails closed without a user");
 });
+
+for (const [route, service] of [
+  ["inventory", "getInventorySummary"],
+  ["sales", "getSalesSummary"],
+  ["top-products", "getTopSellingProducts"],
+  ["pos-returns", "getPosReturnSummary"],
+  ["pos-return-audit", "getPosReturnAuditSummary"],
+]) {
+  test(`REST ${route} passes only a verified report branch and denies ambiguous reads`, async () => {
+    const responses = { NextResponse: { json: (body: unknown, init?: { status: number }) =>
+      ({ body, status: init?.status ?? 200 }) } };
+    const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let actor = "single";
+    const locations = locationsWith({ single: [a], multi: [a, b] });
+    const scope = loadWithStubs("apps/web/app/api/bms/reports/scope.ts", {
+      "next/server": responses, "@/lib/bms/locations": locations,
+    });
+    const calls: unknown[][] = [];
+    const mod = loadWithStubs(`apps/web/app/api/bms/reports/${route}/route.ts`, {
+      "next/server": responses,
+      "../scope": scope,
+      "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async (permission: string) => {
+        assert.equal(permission, "report.view");
+        return actor === "denied" ? { ok: false, status: 403 } : { ok: true, tenantId: "shop", adminId: actor };
+      } },
+      "@/lib/bms/reports": { [service]: async (...args: unknown[]) => { calls.push(args); return []; } },
+      "@/lib/log/routeError": { withRouteErrorLog: (_name: string, fn: unknown) => fn },
+    });
+    const get = (id = "") => mod.GET({ url: `http://localhost/reports/${route}?locationId=${id}` });
+    assert.equal((await get()).status, 200);
+    assert.equal((await get(b)).status, 403);
+    assert.equal((await get("bad")).status, 400);
+    actor = "multi";
+    assert.equal((await get()).status, 400);
+    assert.equal((await get(b)).status, 200);
+    actor = "denied";
+    assert.equal((await get(a)).status, 403);
+    actor = "owner";
+    assert.equal((await get()).status, 200);
+    assert.deepEqual(calls.map(args => [args[0], args.at(-1)]), [["shop", a], ["shop", b], ["shop", null]]);
+  });
+}

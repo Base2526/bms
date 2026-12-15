@@ -13,7 +13,7 @@ import {
 } from "@ant-design/icons";
 import { useIsMobile } from "@/app/hooks/useMediaQuery";
 import { useI18n } from "@/lib/i18nContext";
-import { WORK_ASSISTANT_CONFIRM_MUTATIONS } from "@/components/work-assistant/confirmMutations";
+import { WORK_ASSISTANT_CONFIRM_MUTATIONS, confirmationSucceeded, formatProposalValue } from "@/components/work-assistant/confirmMutations";
 import CustomerMergeReviewModal from "@/components/CustomerMergeReviewModal";
 import { AssistantImageAttachmentControls, AssistantSentImage, useAssistantImageAttachment } from "@/components/work-assistant/AssistantImageAttachment";
 import { AssistantAnswer } from "@/components/work-assistant/AssistantAnswer";
@@ -390,7 +390,11 @@ export default function Page() {
     const args = { ...(argsOverride ? { ...p.args, ...argsOverride } : p.args),
       historyRequestId: p.mutation === "bmsEmailReport" ? chat[bubbleIdx]?.requestId : undefined };
     try {
-      await client.mutate({ mutation: entry.doc, variables: entry.vars(args) });
+      const { data } = await client.mutate({ mutation: entry.doc, variables: entry.vars(args) });
+      const result = data?.[p.mutation];
+      if (!confirmationSucceeded(p.mutation, result)) {
+        throw new Error(result?.message || result?.reason || (t("admin_assistant.confirm_failed")));
+      }
       message.success(t("admin_assistant.confirm_done", { summary: p.summary }));
       setChat((c) =>
         c.map((b, i) =>
@@ -818,9 +822,9 @@ export default function Page() {
                             <Text code>{p.tool}</Text>
                           </Space>
                           <Text strong>{p.summary}</Text>
-                          <Text type="secondary" style={{ fontSize: 12 }}>
+                          <Text type="secondary" style={{ fontSize: 12, overflowWrap: "anywhere" }}>
                             {p.mutation}({Object.entries(p.args || {})
-                              .map(([k, v]) => `${k}: ${v === null ? "—" : v}`)
+                              .map(([k, v]) => `${k}: ${formatProposalValue(v)}`)
                               .join(", ")})
                           </Text>
                           {state === "done" ? (

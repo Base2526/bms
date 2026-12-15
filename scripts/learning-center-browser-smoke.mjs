@@ -137,16 +137,54 @@ try {
       await page.getByRole("dialog").getByRole("button", { name: "ออกจากโหมดเต็มจอ" }).click();
       await page.getByRole("button", { name: "หยุดชั่วคราว" }).first().click();
     } else {
+      // Headless Linux can expose Web Speech without an English voice. Only
+      // substitute the output device in this document, keeping real UI events.
+      const simulatedSpeech = await page.evaluate(async () => {
+        const hasEnglishVoice = () => speechSynthesis.getVoices().some(voice => /^en/i.test(voice.lang));
+        if (!hasEnglishVoice()) {
+          await new Promise(resolve => {
+            const ready = () => {
+              speechSynthesis.removeEventListener("voiceschanged", ready);
+              clearTimeout(timer);
+              resolve();
+            };
+            const timer = setTimeout(ready, 3000);
+            speechSynthesis.addEventListener("voiceschanged", ready);
+          });
+        }
+        if (hasEnglishVoice()) return false;
+        let current = null;
+        let paused = false;
+        Object.defineProperty(window, "speechSynthesis", { configurable: true, value: {
+          getVoices: () => [],
+          get speaking() { return current !== null; },
+          get paused() { return paused; },
+          speak(utterance) {
+            if (!(utterance instanceof SpeechSynthesisUtterance) || !utterance.text.trim() || utterance.lang !== "en-US") {
+              throw new Error("Expected a non-empty English narration cue");
+            }
+            current = utterance;
+            paused = false;
+          },
+          pause() { if (current) paused = true; },
+          resume() { paused = false; },
+          cancel() { current = null; paused = false; },
+        } });
+        return true;
+      });
+      console.log(simulatedSpeech ? "English narration: simulated output (no English voice)" : "English narration: device speech");
       await page.getByRole("button", { name: /Play with visual/ }).click();
       await page.waitForFunction(() => window.speechSynthesis.speaking);
       assert.equal(await page.locator('[data-track="building-materials"] [data-flow-active="true"]').first().count(), 1);
       await page.getByRole("button", { name: "Pause" }).first().click();
       await page.waitForFunction(() => document.querySelector('button[aria-pressed]')?.getAttribute("aria-pressed") === "false");
+      if (simulatedSpeech) assert.equal(await page.evaluate(() => speechSynthesis.paused), true);
       const pausedStep = await page.locator('[data-playing] span').first().innerText();
       await page.waitForTimeout(1200);
       assert.equal(await page.locator('[data-playing] span').first().innerText(), pausedStep, "English cue advanced while paused");
       await page.getByRole("button", { name: /Play with visual/ }).click();
       await page.waitForFunction(() => document.querySelector('button[aria-pressed]')?.getAttribute("aria-pressed") === "true");
+      if (simulatedSpeech) assert.equal(await page.evaluate(() => speechSynthesis.speaking && !speechSynthesis.paused), true);
       await page.getByRole("button", { name: "Pause" }).first().click();
       await page.waitForFunction(() => document.querySelector('button[aria-pressed]')?.getAttribute("aria-pressed") === "false");
       await page.locator('[data-playing] button:has-text("Next")').click();
@@ -341,6 +379,16 @@ try {
     await desktopSummary.click();
     await headerPage.setViewportSize({ width: 1100, height: 900 });
     await headerPage.waitForFunction(() => [...document.querySelectorAll('header details[data-learning-header-menu="desktop"]')].every((menu) => !menu.open));
+    const help = await headerPage.goto(`${baseURL}/${lang}/help`, { waitUntil: "domcontentloaded" });
+    assert.equal(help.status(), 200);
+    await headerPage.getByText(lang === "en" ? "A few concrete examples" : "ตัวอย่างที่เห็นภาพ", { exact: true }).waitFor();
+    await headerPage.evaluate(() => document.fonts.ready);
+    for (const width of [1366, 1024, 768, 390, 320]) {
+      await headerPage.setViewportSize({ width, height: 900 });
+      await headerPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const overflow = await headerPage.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 1, `/help ${lang} at ${width}: overflow ${overflow}`);
+    }
     await headerContext.close();
   }
   const navigationContext = await browser.newContext();

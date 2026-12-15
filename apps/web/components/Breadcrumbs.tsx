@@ -10,6 +10,8 @@ import { isLocalizedPublicPath, localeFromPublicPath, localizedPublicPath, strip
 
 const PUBLIC_PRODUCT_PATH_RE = /^\/shop\/[^/]+\/products\/[^/]+$/;
 
+const groupingPaths = new Set(["/my", "/profile", "/coupon", "/board-game/booking", "/how-it-works/details"]);
+
 export default function Breadcrumbs() {
   const pathname = usePathname() || "/";
   const locale = localeFromPublicPath(pathname);
@@ -72,7 +74,8 @@ export default function Breadcrumbs() {
         href,
         label,
         isLast: idx === segments.length - 1,
-        isClickable: true,
+        // These grouping segments have no landing page.
+        isClickable: !groupingPaths.has("/" + segments.slice(0, idx + 1).join("/")),
       };
     });
 

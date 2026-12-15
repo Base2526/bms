@@ -16,8 +16,8 @@ hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg" -quiet
 
 app="$mount/Install BMS POS.app"
 bootstrap="$app/Contents/Resources/bootstrap"
-[[ -x $app/Contents/MacOS/Install\ BMS\ POS ]] || { echo "DMG is missing the setup app" >&2; exit 1; }
-[[ -x $app/Contents/Resources/BMS\ POS\ Online\ Setup.command ]] || { echo "DMG is missing the setup command" >&2; exit 1; }
+[[ -x "$app/Contents/MacOS/Install BMS POS+" ]] || { echo "DMG is missing the setup app" >&2; exit 1; }
+[[ -x "$app/Contents/Resources/BMS POS+ Online Setup.command" ]] || { echo "DMG is missing the setup command" >&2; exit 1; }
 [[ -x $bootstrap/bms-runtime-agent ]] || { echo "DMG is missing the runtime agent" >&2; exit 1; }
 bash -n "$app/Contents/MacOS/Install BMS POS+"
 bash -n "$app/Contents/Resources/BMS POS+ Online Setup.command"

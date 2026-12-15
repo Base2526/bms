@@ -43,7 +43,7 @@ export const MIGRATIONS: Migration[] = [
   {file:'10.165__bms_purchase_suggestion_previews.sql',impact:'Purchase suggestion review needs a short-lived tenant-bound preview before PO confirmation',needs:[
     {kind:'table',name:'bms_purchase_suggestion_previews'},
   ]},
-  {file:'10.164__bms_action_source_items.sql',impact:'Action Center needs exact source evidence to display and close payment or packing tasks',needs:[
+  {file:'10.168__bms_action_source_items.sql',impact:'Action Center needs exact source evidence to display and close payment or packing tasks',needs:[
     {kind:'table',name:'bms_action_source_items'},
   ]},
   {file:'10.163__bms_store_credit_issue_retry_identity.sql',impact:'Issuing store credit requires an exact retry identity and same-transaction audit',needs:[

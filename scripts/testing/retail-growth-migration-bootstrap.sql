@@ -1,4 +1,4 @@
--- Synthetic prerequisite schema for isolated 10.164–10.167 migration syntax/RLS checks.
+-- Synthetic prerequisite schema for isolated 10.165–10.168 migration syntax/RLS checks.
 -- This is deliberately not an application bootstrap or a replacement for a restored DB.
 CREATE ROLE bms_app NOLOGIN NOBYPASSRLS;
 CREATE TABLE bms_tenants (id uuid PRIMARY KEY);

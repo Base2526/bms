@@ -454,7 +454,7 @@ test("bank reconciliation coverage is backed by open/manual/post-write refresh",
   const page = read("apps/web/app/(admin)/admin/bank-reconciliation/page.tsx");
   assert.match(page, /fetchPolicy: "cache-and-network"/);
   assert.match(page, /const refresh = async \(\) => \{[\s\S]*boot\.refetch\(\)[\s\S]*entries\.refetch\(\)/);
-  assert.match(page, /<Button icon=\{<ReloadOutlined \/>\} onClick=\{\(\) => void refresh\(\)\} \/>/);
+  assert.match(page, /<Button aria-label=\{L\("รีเฟรช", "Refresh"\)\} icon=\{<ReloadOutlined \/>\}\s+onClick=\{\(\) => void refresh\(\)\.catch\(\(\) => message\.error\(/);
   for (const table of BANK_RECONCILIATION_EVIDENCE) {
     assert.equal(CLASSIFIED.get(table), "bank-reconciliation evidence; cache-and-network on open plus manual/post-write refresh");
   }

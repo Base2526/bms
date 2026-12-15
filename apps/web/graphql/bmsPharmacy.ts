@@ -224,12 +224,14 @@ export const bmsPharmacyResolvers = {
     },
     async bmsPharmacyAssessment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "pharmacy.assessment.read");
+      if (!assessmentIdPattern.test(args.id)) return null;
       return getAssessment(getTenantId(ctx), args.id);
     },
     // สิทธิ์แคบกว่าตัวเคส (pharmacy.evidence.read seed ให้ Pharmacist เท่านั้น
     // + Administrator ที่เป็น super) — Manager อ่านเคสได้แต่ดูใบสั่งยาไม่ได้
     async bmsPharmacyClinicalEvidence(_p: unknown, args: { assessmentId: string }, ctx: any) {
       await requirePermission(ctx, "pharmacy.evidence.read");
+      if (!assessmentIdPattern.test(args.assessmentId)) return [];
       return listClinicalEvidence(getTenantId(ctx), args.assessmentId);
     },
     async bmsPharmacyAssessmentConversationHistory(
@@ -238,6 +240,7 @@ export const bmsPharmacyResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pharmacy.assessment.read");
+      if (!assessmentIdPattern.test(args.assessmentId)) return null;
       const limit = Math.min(Math.max(args.limit ?? 100, 1), 300);
       return getAssessmentConversationHistory(getTenantId(ctx), args.assessmentId, limit);
     },
@@ -263,6 +266,7 @@ export const bmsPharmacyResolvers = {
     },
     async bmsPharmacyAssessmentEvents(_p: unknown, args: { assessmentId: string; limit?: number }, ctx: any) {
       await requirePermission(ctx, "pharmacy.audit.read");
+      if (!assessmentIdPattern.test(args.assessmentId)) return [];
       const limit = Math.min(Math.max(args.limit ?? 100, 1), 300);
       const res = await query(
         `SELECT * FROM bms_pharmacy_assessment_events
@@ -881,3 +885,6 @@ export const bmsPharmacyResolvers = {
     },
   },
 };
+
+// Invalid links use the same empty results as an absent case after authorization.
+const assessmentIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
