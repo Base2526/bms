@@ -27,6 +27,7 @@ full per-domain rules: [docs/agent-invariants.md](docs/agent-invariants.md) · p
 | [clinic-pilot-technical-th.md](docs/business/clinic-pilot-technical-th.md) · [phase 1 acceptance](docs/business/clinic-phase1-acceptance-2026-11-26-th.md) · [emergency revocation acceptance](docs/business/clinic-emergency-revocation-acceptance-2026-11-26-th.md) | Flag-disabled one-branch outpatient technical pilot (`10.141`–`10.143`), implemented boundaries, current evidence and release gates |
 | [twenty-baht-shop-pilot-th.md](docs/business/twenty-baht-shop-pilot-th.md) · [small-retail-readiness-2026-11-20.md](docs/business/small-retail-readiness-2026-11-20.md) | One-branch twenty-baht-shop pilot scope, code evidence, plan fit and external Go/No-Go gates · per-field small-retail readiness ledger (code path vs. real DB/device evidence) |
 | [feature-completion-plan.md](docs/feature-completion-plan.md) · [system-recheck-2026-11-14.md](docs/architecture/system-recheck-2026-11-14.md) · [system-recheck-2026-11-23.md](docs/architecture/system-recheck-2026-11-23.md) · [system-recheck-2026-11-24.md](docs/architecture/system-recheck-2026-11-24.md) · [full-feature-recheck-2026-12-10.md](docs/architecture/full-feature-recheck-2026-12-10.md) · [full-system-flow-recheck-2026-12-10.md](docs/architecture/full-system-flow-recheck-2026-12-10.md) · [POS + backend recheck prompt](docs/business/pos-backend-recheck-prompt-th.md) | Ordered completion backlog, release evidence and external rollout gates · Inbox/Desktop/Mobile/Admin evidence ledgers and what stays unverified · Thai prompt for the next POS/backend code → test → fix → retest loop |
+| [system-security-recheck-2026-12-15.md](docs/architecture/system-security-recheck-2026-12-15.md) | Repository-wide security/workflow source and test ledger, dependency fixes, and full-DB/provider/hardware boundaries |
 | [AI_GUIDELINES.md](docs/AI_GUIDELINES.md) · [ai/](docs/ai/) ([workflow](docs/ai/workflow.md) · [tools](docs/ai/tools.md) · [prompts](docs/ai/prompts.md) · [quality](docs/ai/quality.md) · [usage-cost-audit](docs/ai/usage-cost-audit.md) · [work-assistant-coverage](docs/ai/work-assistant-coverage.md) · [customer-inbox coverage audit](docs/ai/customer-inbox-coverage-audit-th.md) · [question bank](docs/ai/customer-inbox-question-bank-th.md)) | AI rules, pipeline, tools, evidence, AI points, staff assistant catalog, customer-inbox question coverage |
 | [pharmacy/README.md](apps/web/lib/bms/pharmacy/README.md) | Pharmacy intake, guidance (`10.45`/`10.47`), emergency directory (`10.46`) — read before touching `lib/bms/pharmacy/` |
 | [apps/mobile/README.md](apps/mobile/README.md) · [apps/desktop/README.md](apps/desktop/README.md) | Native RN POS (scanner, Wi-Fi printing) · Electron POS shell |
@@ -36,7 +37,7 @@ full per-domain rules: [docs/agent-invariants.md](docs/agent-invariants.md) · p
 | Thai manuals: [inbox](docs/manual/inbox.md) · [restaurant POS](docs/restaurant-pos-guide.md) · [ร้านอาหาร](docs/คู่มือร้านอาหาร.md) · [ร้านยา](docs/คู่มือร้านขายยา.md) · [ร้านวัสดุก่อสร้าง (pilot)](docs/คู่มือร้านวัสดุก่อสร้าง.md) · [product examples](docs/shop-product-examples.md) | Operator guides |
 | [Public learning center](docs/ui/learning-center.md) · [Kiosk pilot guide](docs/ui/learning-center.md#kiosk-pilot-guide) · [Kiosk Flow prompt](docs/business/kiosk-learning-flow-prompt-th.md) · [public POS guides](docs/public-pos-guides/README.md) | `/learn/kiosk`: eight bilingual assisted-pilot lessons and an 11-step Flow with transcripts. Its audio manifest is empty, so playback uses device speech where available; no Google AI Studio recording or Kiosk Word/PDF download is published. `/learn` also hosts other searchable paths and verified POS handbooks. |
 
-## Current status (repository index updated 2026-12-10)
+## Current status (repository index updated 2026-12-15)
 
 **Not production-ready (🧪):** Shopee/Lazada (signatures unverified) · Flash/Kerry (await merchant
 contract) · AI Pharmacy Intake (flag off) · e-Tax submission (no verified provider) · ESC/POS and
@@ -115,7 +116,7 @@ release identity diagnostic before applying it. `10.140` irreversibly nulls lega
 POS sale, loyalty adjustment and order paths (declared in schema-readiness), so apply them before
 deploying current `develop`. `10.159` makes recognised Inbox/slip files private; never revert it to
 public. `10.163` (store credit issue) is also declared in schema-readiness. `npm run gate` last
-passed on 2026-12-10 (`codex/full-system-flow-recheck-20261210`; no PostgreSQL was available, so
+passed on 2026-12-15 (`codex/system-security-recheck-20261215`; no PostgreSQL was available, so
 no DB contract ran). DB contract suites last ran green on throwaway databases on 2026-11-24. Neither
 establishes production deployment or DB migration verification.
 

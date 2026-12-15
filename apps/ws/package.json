@@ -16,7 +16,7 @@
     "graphql-ws": "^5.14.3",
     "jsonwebtoken": "^9.0.2",
     "tsx": "^4.19.1",
-    "ws": "^8.18.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",

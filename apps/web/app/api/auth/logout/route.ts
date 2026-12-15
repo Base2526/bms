@@ -5,9 +5,8 @@ import { cookies } from "next/headers";
 import { query } from "@/lib/db";
 import { recordSecurityEventBestEffort } from "@/lib/bms/securityEvents";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { secureSessionCookie } from "@/lib/auth/sessionCookie";
 
-const isDev = process.env.NODE_ENV !== "production";
-const useSecureCookie = process.env.COOKIE_SECURE === "true";
 
 async function handlePOST() {
   try {
@@ -32,7 +31,7 @@ async function handlePOST() {
   res.cookies.set(USER_COOKIE, "", {
     path: "/",
     httpOnly: true,
-    secure: useSecureCookie && !isDev,
+    secure: secureSessionCookie(),
     sameSite: "lax",
     maxAge: 0, // ลบ cookie ทันที
   });

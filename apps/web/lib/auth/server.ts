@@ -9,6 +9,7 @@ import {
   ADMIN_COOKIE,
   type JWTPayload,
 } from "./token";
+import { isAdminSessionActive } from "@/lib/redisSession";
 
 // ===== Cookie-based (Web/Admin) =====
 export async function verifyUserSession(): Promise<JWTPayload | null> {
@@ -21,7 +22,7 @@ export async function verifyUserSession(): Promise<JWTPayload | null> {
 export async function verifyAdminSession(): Promise<JWTPayload | null> {
   const token = (await cookies()).get(ADMIN_COOKIE)?.value;
   const payload = verifyTokenString(token);
-  if (!payload?.role) return null;
+  if (!payload?.role || !(await isAdminSessionActive(payload.jti))) return null;
   return payload;
 }
 

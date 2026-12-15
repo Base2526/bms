@@ -340,8 +340,8 @@ approved text. Approval remains per tenant, not a platform-wide publication deci
   enumeration. Keep the 72-byte bcrypt input limit for newly registered/reset passwords. Verification
   and reset tokens are single-use via atomic SQL, not a SELECT followed by a later mark-used UPDATE.
 - Auth rate limiting uses the same `lib/bms/rateLimit.ts` with IP and hashed-identity keys, counted in
-  Redis so it holds across every `web` instance (see § Multi-instance readiness below) — it degrades to
-  the old per-instance in-memory window if Redis is unreachable, it does not fail open. Never put raw
+  Redis so it holds across every `web` instance (see § Multi-instance readiness below). Redis failure
+  denies rate-limited requests; a per-instance fallback cannot enforce the fleet limit. Never put raw
   email, username, token, or password into a rate-limit key/log.
 - Google login must call `google-auth-library.verifyIdToken()` with the configured audience and require
   a verified email. Decoding claims without signature/issuer/expiry/audience validation is an account
@@ -2761,10 +2761,12 @@ reuse `sharedRedisClient` exported from `lib/cache.ts` and namespace your own ke
   newly created product is visible on the very next AI tool call; adding a cache there reintroduces
   exactly the staleness that design avoids.
 - **Admin session revocation** (`apps/web/lib/redisSession.ts`) — the admin JWT (`ADMIN_COOKIE`) is
-  still stateless and still carries its own `exp`; this only adds the ability to revoke it _before_
-  `exp` (logout). Enforced once, in `createContext()` in `app/api/graphql/route.ts`, which is the
-  choke point nearly every admin action goes through. Fail-open on Redis error (trust the JWT alone,
-  same behavior as before this existed) rather than locking out every admin during a Redis outage.
+  still stateless and still carries its own `exp`; the registry revokes it _before_ `exp` (logout).
+  The shared `verifyAdminSession()` checks Redis for server-rendered pages as well as GraphQL,
+  admin REST and session refresh; platform/tenant page gates also call `refreshAdminIdentity()` for
+  current account and session version. Missing `jti` or Redis failure denies admin
+  access; login does not issue a cookie unless the registry write succeeds. Failed logout revocation
+  returns 503 and keeps the cookie so it can be retried rather than falsely reporting sign-out.
   **Not yet extended to the community/`USER_COOKIE` login paths** (`loginUser`/`loginWithSocial`/
   `registerUser` in `resolvers.ts`) — those remain fully stateless JWT; extend using the same
   `jti` + Redis-key pattern if that's ever asked for, don't invent a second mechanism.
@@ -2793,11 +2795,10 @@ Redis auth is opt-in as of 2026-08: set `REDIS_PASSWORD` and the compose redis s
 it holds session ids, rate-limit counters, and (transiently) store payment-account data via the cache.
 TLS is still not configured anywhere; use `rediss://` for any cross-host hop.
 
-Redis is also now load-bearing for rate limiting (`lib/bms/rateLimit.ts`), not just pub/sub, cache and
-session revocation. That path is deliberately **not** fail-open the way `lib/cache.ts` is: a Redis
-outage drops it back to a per-instance in-memory window, which still refuses traffic over the limit.
-Do not "simplify" it into the cache's fail-open shape — that would disable login brute-force
-protection exactly when Redis is unhealthy.
+Redis is also load-bearing for rate limiting (`lib/bms/rateLimit.ts`), not just pub/sub, cache and
+session revocation. A Redis outage denies rate-limited requests with `ok:false`. This sacrifices
+availability until Redis recovers because a per-instance window weakens the configured fleet limit.
+The read-through cache alone remains fail-open.
 
 **Multi-instance readiness (2026-08)**: `web` and `ws` can now run as more than one container with
 every default unchanged from single-instance behavior. If you add a new per-request file write, a

@@ -166,7 +166,7 @@ test("local driver refuses a key that escapes STORAGE_DIR", async () => {
 });
 
 // -------------------------------------------------------------
-// Rate limit — the counter must be shared, and must degrade rather than open
+// Rate limit — the counter must be shared, and an outage must deny admission
 // -------------------------------------------------------------
 
 test(
@@ -213,17 +213,15 @@ test(
 );
 
 test(
-  "rate limit falls back to a per-instance window when Redis is unreachable",
+  "rate limit denies every attempt when the fleet-wide Redis counter is unreachable",
   async () => {
-    // Point a fresh module instance at a dead Redis so the fallback path runs.
+    // Point a fresh module instance at a dead Redis so the outage path runs.
     const previous = process.env.REDIS_URL;
     process.env.REDIS_URL = "redis://127.0.0.1:1";
     try {
       const mod = await import(`../../apps/web/lib/bms/rateLimit.ts?fallback=${crypto.randomUUID()}`);
       const key = `fallback:${crypto.randomUUID()}`;
-      assert.equal((await mod.rateLimit(key, 2, 60_000)).ok, true);
-      assert.equal((await mod.rateLimit(key, 2, 60_000)).ok, true);
-      // Third call must be refused: falling back is not the same as failing open.
+      assert.equal((await mod.rateLimit(key, 2, 60_000)).ok, false);
       assert.equal((await mod.rateLimit(key, 2, 60_000)).ok, false);
     } finally {
       if (previous === undefined) delete process.env.REDIS_URL;
