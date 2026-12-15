@@ -15,7 +15,7 @@ const M_REVIEW = gql`mutation($id: ID!, $status: String!, $note: String!, $expec
 const M_RECONCILE = gql`mutation($id: ID!, $confirmed: Boolean!) {
   bmsReconcileCustomerReturnRequest(id: $id, confirmed: $confirmed)
 }`;
-type RequestRow = { id: string; order_id: string; location_id: string; order_item_id: number;
+type RequestRow = { id: string; order_id: string; location_id: string; order_item_id: string;
   requested_qty: number; reason: string; status: string; version: number; created_at: string; staff_note: string | null; evidence_id: string | null };
 
 export default function ReturnRequestsPage() {
