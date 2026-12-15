@@ -1,3 +1,5 @@
+import { parsePosReturnOrderItemId } from "./posReturnReplay";
+
 // CREDIT = ขายเชื่อ (9.30) · route ตรวจสิทธิ์/PIN ผู้อนุมัติก่อนส่งต่อ และ
 // recordPosSale ตรวจวงเงินอีกชั้นก่อนตัดสต็อก — ที่นี่แค่รับรูปแบบ
 const POS_PAYMENT_METHODS = ["BANK_TRANSFER", "QR", "CARD", "TIKTOK", "CASH", "WALLET", "STORE_CREDIT", "CREDIT"] as const;
@@ -103,18 +105,16 @@ export function parsePosSaleLines(rawLines: unknown): ParsedPosSaleLine[] {
 }
 
 /** A partial return must never refund only the valid subset of a submitted request. */
-export function parsePosReturnLines(rawLines: unknown): Array<{ orderItemId: number; packQty: number }> | null {
+export function parsePosReturnLines(rawLines: unknown): Array<{ orderItemId: string; packQty: number }> | null {
   if (!Array.isArray(rawLines)) return null;
   const lines = rawLines.map((line: any) => ({
-    orderItemId: Number(line?.orderItemId),
+    orderItemId: parsePosReturnOrderItemId(line?.orderItemId),
     packQty: Number(line?.packQty),
   }));
-  return lines.every((line) => Number.isSafeInteger(line.orderItemId)
-    && line.orderItemId !== 0
+  if (!lines.every((line) => line.orderItemId !== null
     && Number.isSafeInteger(line.packQty)
-    && line.packQty > 0)
-    ? lines
-    : null;
+    && line.packQty > 0)) return null;
+  return lines as Array<{ orderItemId: string; packQty: number }>;
 }
 
 /**

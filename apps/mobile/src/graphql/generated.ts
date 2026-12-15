@@ -6317,7 +6317,7 @@ export type SchemaBmsPosIncomingOrderItem = {
   __typename?: 'BmsPosIncomingOrderItem';
   modifierCodes: Maybe<Array<Scalars['String']['output']>>;
   name: Maybe<Scalars['String']['output']>;
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   qty: Scalars['Float']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
@@ -6577,7 +6577,7 @@ export type SchemaBmsPosParkedCartLine = {
   imageUrl: Maybe<Scalars['String']['output']>;
   key: Maybe<Scalars['String']['output']>;
   modifierCodes: Maybe<Array<Scalars['String']['output']>>;
-  orderItemId: Maybe<Scalars['Int']['output']>;
+  orderItemId: Maybe<Scalars['ID']['output']>;
   packCode: Maybe<Scalars['String']['output']>;
   packPrice: Maybe<Scalars['Float']['output']>;
   packQty: Maybe<Scalars['Int']['output']>;
@@ -6846,7 +6846,7 @@ export type SchemaBmsPosReceiptLine = {
   basePrice: Scalars['Float']['output'];
   baseQty: Scalars['Float']['output'];
   lineTotal: Scalars['Float']['output'];
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   packCode: Scalars['String']['output'];
   packPrice: Scalars['Float']['output'];
   packQty: Scalars['Float']['output'];
@@ -6888,7 +6888,7 @@ export type SchemaBmsPosReceiptReturnEvent = {
 
 export type SchemaBmsPosReceiptReturnItem = {
   __typename?: 'BmsPosReceiptReturnItem';
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   packQty: Scalars['Float']['output'];
   receiptName: Scalars['String']['output'];
   refundAmount: Scalars['Float']['output'];
@@ -7016,7 +7016,7 @@ export type SchemaBmsPosRestaurantCancelCheckInput = {
 
 export type SchemaBmsPosRestaurantCancelLineInput = {
   cause: Scalars['String']['input'];
-  orderItemId: Scalars['Int']['input'];
+  orderItemId: Scalars['ID']['input'];
   packQty: Scalars['Int']['input'];
 };
 
@@ -7723,7 +7723,7 @@ export type SchemaBmsPosReturnActionResult = {
   maxUnitRefund: Maybe<Scalars['Float']['output']>;
   method: Maybe<Scalars['String']['output']>;
   orderId: Maybe<Scalars['ID']['output']>;
-  orderItemId: Maybe<Scalars['Int']['output']>;
+  orderItemId: Maybe<Scalars['ID']['output']>;
   pointsReturned: Maybe<Scalars['Float']['output']>;
   pointsReversed: Maybe<Scalars['Float']['output']>;
   posReturnId: Maybe<Scalars['ID']['output']>;
@@ -7779,7 +7779,7 @@ export type SchemaBmsPosReturnInput = {
 };
 
 export type SchemaBmsPosReturnLineInput = {
-  orderItemId: Scalars['Int']['input'];
+  orderItemId: Scalars['ID']['input'];
   packQty: Scalars['Int']['input'];
 };
 
@@ -7805,7 +7805,7 @@ export type SchemaBmsPosReturnSummaryResult = {
 
 export type SchemaBmsPosReturnedItem = {
   __typename?: 'BmsPosReturnedItem';
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   packQty: Scalars['Float']['output'];
   refundAmount: Scalars['Float']['output'];
 };
@@ -17280,7 +17280,7 @@ export type BmsPosRestaurantCancelCheckInput = {
 
 export type BmsPosRestaurantCancelLineInput = {
   cause: string;
-  orderItemId: number;
+  orderItemId: string | number;
   packQty: number;
 };
 
@@ -17460,7 +17460,7 @@ export type BmsPosReturnInput = {
 };
 
 export type BmsPosReturnLineInput = {
-  orderItemId: number;
+  orderItemId: string | number;
   packQty: number;
 };
 
@@ -17626,7 +17626,7 @@ export type VerifyPosCashierMutationVariables = Exact<{
 
 export type VerifyPosCashierMutation = { bmsPosVerifyCashier: { id: string, name: string | null, email: string | null, role: string | null, isPharmacist: boolean, hasPin: boolean, posOnly: boolean } };
 
-export type MobilePosReceiptFieldsFragment = { orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null };
+export type MobilePosReceiptFieldsFragment = { orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null };
 
 export type MobileRestaurantCheckFieldsFragment = { id: string, serviceMode: string, tableId: string | null, tableCode: string, tableName: string, areaName: string, status: string, version: number, guestCount: number, amountDue: number, openedAt: string | null, reservationStatus: string | null, reservationLost: boolean, hasCurrentOrder: boolean, splitGroupNo: number, items: Array<{ id: string, sku: string, size: string, productName: string, packCode: string | null, unitName: string | null, packQty: number, packPrice: number | null, baseQty: number | null, lineAmount: number | null, status: string, kitchenStatus: string | null, kitchenNote: string | null, modifierCodes: Array<string>, modifierNames: Array<string>, roundNo: number | null, sentAt: string | null }> };
 
@@ -17655,19 +17655,19 @@ export type MobilePosSalesQueryVariables = Exact<{
 }>;
 
 
-export type MobilePosSalesQuery = { bmsPosRecentSales: { sales: Array<{ orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null }> } };
+export type MobilePosSalesQuery = { bmsPosRecentSales: { sales: Array<{ orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null }> } };
 
 export type MobilePosLastSaleQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MobilePosLastSaleQuery = { bmsPosLastSale: { orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null } | null };
+export type MobilePosLastSaleQuery = { bmsPosLastSale: { orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null } | null };
 
 export type MobilePosReceiptPreviewQueryVariables = Exact<{
   orderId: string;
 }>;
 
 
-export type MobilePosReceiptPreviewQuery = { bmsPosRecentSales: { sales: Array<{ orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null }> } };
+export type MobilePosReceiptPreviewQuery = { bmsPosRecentSales: { sales: Array<{ orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null }> } };
 
 export type MobilePosParkedSalesQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -17736,7 +17736,7 @@ export type MobileKitchenTicketsQuery = { bmsPosKitchenTickets: { generatedAt: s
 export type MobileRestaurantIncomingQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MobileRestaurantIncomingQuery = { bmsPosRestaurantIncoming: { config: { accepting: boolean, paused: boolean, reason: string | null, hours: Array<{ day: number, open: string, close: string }> }, orders: Array<{ id: string, channel: string, customerRef: string | null, status: string, fulfillmentType: string, createdAt: string, promisedAt: string | null, amountDue: number, items: Array<{ orderItemId: number, sku: string, size: string, name: string | null, unitName: string | null, qty: number, modifierCodes: Array<string> | null }> }>, refunds: Array<{ id: string, orderId: string, method: string, amount: number, channel: string, customerRef: string | null, createdAt: string, cancelledBy: string | null }> } };
+export type MobileRestaurantIncomingQuery = { bmsPosRestaurantIncoming: { config: { accepting: boolean, paused: boolean, reason: string | null, hours: Array<{ day: number, open: string, close: string }> }, orders: Array<{ id: string, channel: string, customerRef: string | null, status: string, fulfillmentType: string, createdAt: string, promisedAt: string | null, amountDue: number, items: Array<{ orderItemId: string, sku: string, size: string, name: string | null, unitName: string | null, qty: number, modifierCodes: Array<string> | null }> }>, refunds: Array<{ id: string, orderId: string, method: string, amount: number, channel: string, customerRef: string | null, createdAt: string, cancelledBy: string | null }> } };
 
 export type MobilePosSaleMutationVariables = Exact<{
   input: BmsPosSaleInput;
@@ -17757,7 +17757,7 @@ export type MobilePosReturnMutationVariables = Exact<{
 }>;
 
 
-export type MobilePosReturnMutation = { bmsPosReturn: { status: string, reason: string | null, orderId: string | null, posReturnId: string | null, refundAmount: number | null, settlementStatus: string | null, creditNoteNo: string | null, returnedAt: string | null, replayed: boolean | null, returnedItems: Array<{ orderItemId: number, packQty: number, refundAmount: number }> | null, refunds: Array<{ id: string, paymentId: string, method: string, amount: number, status: string, externalRef: string | null, completedAt: string | null }> | null } };
+export type MobilePosReturnMutation = { bmsPosReturn: { status: string, reason: string | null, orderId: string | null, posReturnId: string | null, refundAmount: number | null, settlementStatus: string | null, creditNoteNo: string | null, returnedAt: string | null, replayed: boolean | null, returnedItems: Array<{ orderItemId: string, packQty: number, refundAmount: number }> | null, refunds: Array<{ id: string, paymentId: string, method: string, amount: number, status: string, externalRef: string | null, completedAt: string | null }> | null } };
 
 export type MobilePosVoidMutationVariables = Exact<{
   input: BmsPosVoidInput;

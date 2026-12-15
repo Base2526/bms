@@ -13,7 +13,7 @@ import type { PosCartLine, PosMember } from '../types/pos';
 import { useSession } from './SessionContext';
 
 export interface SaleLine extends PosCartLine {
-  orderItemId: number;
+  orderItemId: string;
   refundablePackQty: number;
   returnedPackQty: number;
 }

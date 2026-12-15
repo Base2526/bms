@@ -206,7 +206,7 @@ export async function cancelKitchenTicketsForOrderItemsInTx(
   client: Pick<PoolClient, "query">,
   tenantId: string,
   orderId: string,
-  orderItemIds: number[]
+  orderItemIds: Array<string | number>
 ): Promise<number> {
   if (orderItemIds.length === 0) return 0;
   const result = await client.query(

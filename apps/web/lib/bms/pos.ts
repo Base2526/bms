@@ -43,7 +43,7 @@ import { currentWeightedKgRate, weightedKgLineCents, weightedKgMoney } from "./w
 import { POS_APPROVAL_PERMISSIONS } from "./posApprovals";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
 import { normalizePosReceiptName } from "./posReceiptDisplay";
-import { matchesPosReturnReplayLines } from "./posReturnReplay";
+import { matchesPosReturnReplayLines, parsePosReturnOrderItemId } from "./posReturnReplay";
 import { hashKioskReservation, hashPosSaleRequest, storedPosSaleHashMatches } from "./posSaleRequest";
 import { boardGameReceiptNotes } from "./boardGameReceiptNotes";
 import { type PaymentMethod } from "./payments";
@@ -2877,7 +2877,7 @@ export type PosRecentReceipt = {
     approvedByName: string | null;
     creditNoteNo: string | null;
     items: Array<{
-      orderItemId: number;
+      orderItemId: string;
       sku: string;
       receiptName: string;
       size: string;
@@ -2890,7 +2890,7 @@ export type PosRecentReceipt = {
     }>;
   }>;
   lines: Array<{
-    orderItemId: number;
+    orderItemId: string;
     sku: string;
     receiptName: string;
     size: string;
@@ -5248,7 +5248,7 @@ export async function listRecentPosSales(
   const orderIds = orderRes.rows.map((row) => row.id);
 
   const linesRes = await query<{
-    id: number;
+    id: string;
     order_id: string;
     product_sku: string;
     product_name: string | null;
@@ -5300,7 +5300,7 @@ export async function listRecentPosSales(
       ? JSON.parse(line.pricing_snapshot) as {weightedKg?:unknown}
       : line.pricing_snapshot as {weightedKg?:unknown}|null;
     const mapped = {
-      orderItemId: line.id,
+      orderItemId: String(line.id),
       sku: line.product_sku,
       receiptName: normalizePosReceiptName(line.product_name, line.product_sku),
       size: line.size,
@@ -5337,7 +5337,7 @@ export async function listRecentPosSales(
     const qty = Number(line.qty);
     const returned = Number(line.returned_qty);
     const mapped = {
-      orderItemId: -Number(line.id), sku: "", receiptName: line.label, size: "",
+      orderItemId: `-${line.id}`, sku: "", receiptName: line.label, size: "",
       packCode: "BASE", baseQty: 1, packPrice: Number(line.unit_amount),
       basePrice: Number(line.unit_amount), packQty: qty, returnedPackQty: returned,
       refundablePackQty: Math.max(0, qty - returned), unitName: "ชิ้น",
@@ -5525,7 +5525,7 @@ export async function listRecentPosSales(
   for (const row of returnItemRows.rows) {
     const existing = returnItemsByReturn.get(row.pos_return_id) ?? [];
     existing.push({
-      orderItemId: Number(row.order_item_id),
+      orderItemId: String(row.order_item_id),
       sku: String(row.product_sku),
       receiptName: normalizePosReceiptName(row.product_name, row.product_sku),
       size: String(row.size),
@@ -5650,7 +5650,7 @@ export type PosReturnResult =
       refundAmount: number;
       /** เวลาที่สร้างรายการคืนจริงจากฐานข้อมูล (คงเดิมเมื่อ replay idempotency key) */
       returnedAt: string;
-      returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }>;
+      returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }>;
       settlementStatus: "PENDING" | "COMPLETED";
       refunds: PosRefundAllocation[];
       pricingAdjustmentAmount: number;
@@ -5670,8 +5670,8 @@ export type PosReturnResult =
   | { status: "REFUND_METHOD_UNAVAILABLE"; method: PaymentMethod }
   | { status: "IDEMPOTENCY_CONFLICT" }
   | { status: "EMPTY" }
-  | { status: "ITEM_NOT_FOUND"; orderItemId: number }
-  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: number; remaining: number; requested: number }
+  | { status: "ITEM_NOT_FOUND"; orderItemId: string }
+  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: string; remaining: number; requested: number }
   | { status: "TAX_ADJUSTMENT_REVIEW_REQUIRED"; reason: string }
   | { status: "REPRICE_PAYMENT_REQUIRED"; additionalAmount: number; remainingAmount: number }
   | { status: "SHIFT_NOT_OPEN" }
@@ -5701,7 +5701,7 @@ export type PosPartialReturnResult =
       refundAmount: number;
       /** เวลาที่สร้างรายการคืนจริงจากฐานข้อมูล (คงเดิมเมื่อ replay idempotency key) */
       returnedAt: string;
-      returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }>;
+      returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }>;
       settlementStatus: "PENDING" | "COMPLETED";
       refunds: PosRefundAllocation[];
       /** ยอดคืนที่ลดลงเพราะจำนวนคงเหลือไม่ผ่านราคาตามจำนวนเดิม */
@@ -5727,8 +5727,8 @@ export type PosPartialReturnResult =
   | { status: "REFUND_METHOD_UNAVAILABLE"; method: PaymentMethod }
   | { status: "IDEMPOTENCY_CONFLICT" }
   | { status: "EMPTY" }
-  | { status: "ITEM_NOT_FOUND"; orderItemId: number }
-  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: number; remaining: number; requested: number }
+  | { status: "ITEM_NOT_FOUND"; orderItemId: string }
+  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: string; remaining: number; requested: number }
   | { status: "TAX_ADJUSTMENT_REVIEW_REQUIRED"; reason: string }
   | { status: "REPRICE_PAYMENT_REQUIRED"; additionalAmount: number; remainingAmount: number }
   | { status: "SHIFT_NOT_OPEN" }
@@ -5794,7 +5794,7 @@ export async function partiallyReturnPosSale(input: {
   shiftId: string | null;
   orderId: string;
   actorUserId: string;
-  lines: Array<{ orderItemId: number; packQty: number }>;
+  lines: Array<{ orderItemId: string | number; packQty: number }>;
   note?: string | null;
   approvedByUserId?: string | null;
   preferredRefundMethod?: PaymentMethod | null;
@@ -5808,7 +5808,7 @@ export async function cancelRestaurantOrderLines(input: {
   locationId: string;
   orderId: string;
   actorUserId: string;
-  lines: Array<{ orderItemId: number; packQty: number; cause: RestaurantCancellationCause }>;
+  lines: Array<{ orderItemId: string | number; packQty: number; cause: RestaurantCancellationCause }>;
   idempotencyKey: string;
   managerApprovedByUserId?: string | null;
   note?: string | null;
@@ -5867,7 +5867,7 @@ async function ensurePosReturnCreditNote(input: {
   mode: "FULL" | "PARTIAL";
   refundAmount: number;
   actorUserId: string;
-  returnedItems: Array<{ orderItemId: number; refundAmount: number }>;
+  returnedItems: Array<{ orderItemId: string; refundAmount: number }>;
 }): Promise<string | null> {
   // คืนของได้ 0 บาทเมื่อของที่เก็บไว้เสียสิทธิ์โปรพอดีกับมูลค่าของที่คืน
   // ไม่มีมูลค่าให้ลดหนี้ จึงไม่ควรสร้างเอกสาร 0 บาทหรือรายงาน error หลอก
@@ -5915,7 +5915,7 @@ export async function processPosReturn(input: {
   orderId: string;
   actorUserId: string;
   mode: "FULL" | "PARTIAL";
-  lines: Array<{ orderItemId: number; packQty: number }>;
+  lines: Array<{ orderItemId: string | number; packQty: number }>;
   note?: string | null;
   approvedByUserId?: string | null;
   preferredRefundMethod?: PaymentMethod | null;
@@ -5931,17 +5931,17 @@ export async function processPosReturn(input: {
   voidShiftId?: string | null;
   restaurantCancellation?: {
     expectedLocationId: string;
-    causes: Array<{ orderItemId: number; cause: RestaurantCancellationCause }>;
+    causes: Array<{ orderItemId: string | number; cause: RestaurantCancellationCause }>;
     merchantAbsorbApprovedByUserId?: string | null;
   };
 }): Promise<PosPartialReturnResult> {
-  const requestedMap = new Map<number, number>();
+  const requestedMap = new Map<string, number>();
   for (const line of input.lines) {
-    if (!Number.isSafeInteger(line.orderItemId) || line.orderItemId === 0
-      || !Number.isSafeInteger(line.packQty) || line.packQty <= 0) return { status: "EMPTY" };
-    const quantity = (requestedMap.get(line.orderItemId) ?? 0) + line.packQty;
+    const id = parsePosReturnOrderItemId(line.orderItemId);
+    if (!id || !Number.isSafeInteger(line.packQty) || line.packQty <= 0) return { status: "EMPTY" };
+    const quantity = (requestedMap.get(id) ?? 0) + line.packQty;
     if (!Number.isSafeInteger(quantity)) return { status: "EMPTY" };
-    requestedMap.set(line.orderItemId, quantity);
+    requestedMap.set(id, quantity);
   }
   if (input.mode === "PARTIAL" && requestedMap.size === 0) return { status: "EMPTY" };
 
@@ -6011,7 +6011,7 @@ export async function processPosReturn(input: {
         ),
       ]);
       const returnedItems = [...items.rows, ...openItems.rows].map((row) => ({
-        orderItemId: Number(row.order_item_id),
+        orderItemId: String(row.order_item_id),
         packQty: Number(row.pack_qty),
         refundAmount: Number(row.refund_amount),
       }));
@@ -6183,7 +6183,7 @@ export async function processPosReturn(input: {
     }
 
     const itemsRes = await client.query<{
-      id: number;
+      id: string;
       order_id: string;
       tenant_id: string;
       location_id: string;
@@ -6242,11 +6242,7 @@ export async function processPosReturn(input: {
       [input.tenantId, input.orderId]
     );
 
-    // bms_order_items.id เป็น BIGSERIAL และ pg คืน int8 มาเป็น "string" (ไม่มี
-    // setTypeParser ในโปรเจกต์นี้) ส่วน orderItemId ที่ผู้เรียกส่งมาเป็น number
-    // ถ้าไม่แปลงให้เป็นชนิดเดียวกัน byId.get(978) จะไม่เจอ "978" แล้วการคืนสินค้า
-    // แบบระบุรายการจะตอบ ITEM_NOT_FOUND ทุกครั้ง (คืนทั้งบิลไม่โดนเพราะสร้าง
-    // requestedMap จาก row.id เอง ชนิดจึงตรงกันโดยบังเอิญ)
+    // Preserve BIGSERIAL ids as decimal strings through receipt, selection and refund.
     // The order row is already locked for this return. Open sale lines are append-only
     // under bms_app, so no second row lock is needed (SELECT FOR SHARE requires UPDATE
     // privilege and would defeat the immutable-table grant).
@@ -6268,9 +6264,9 @@ export async function processPosReturn(input: {
       [input.tenantId, input.orderId]
     );
     const orderItems = [
-      ...itemsRes.rows.map((row) => ({ ...row, id: Number(row.id), isOpen: false })),
+      ...itemsRes.rows.map((row) => ({ ...row, id: String(row.id), isOpen: false })),
       ...openRes.rows.map((row) => ({
-        id: -Number(row.id), order_id: input.orderId, tenant_id: input.tenantId,
+        id: `-${row.id}`, order_id: input.orderId, tenant_id: input.tenantId,
         location_id: saleLocationId, product_sku: `OPEN:${row.id}`, size: "",
         qty: Number(row.qty), pack_qty: Number(row.qty), pack_unit_price: null,
         unit_price: row.unit_amount, line_amount: row.line_amount,
@@ -6282,7 +6278,7 @@ export async function processPosReturn(input: {
       })),
     ];
     const byId = new Map(orderItems.map((row) => [row.id, row]));
-    const cancellationCauses = new Map<number, RestaurantCancellationCause>();
+    const cancellationCauses = new Map<string, RestaurantCancellationCause>();
     if (input.mode === "PARTIAL") for (const [orderItemId, packQty] of requestedMap) {
       const line = { orderItemId, packQty };
       const item = byId.get(line.orderItemId);
@@ -6311,7 +6307,7 @@ export async function processPosReturn(input: {
     }
 
     if (onlineCancellation) {
-      const selected = new Map((input.restaurantCancellation?.causes ?? []).map((row) => [row.orderItemId, row.cause]));
+      const selected = new Map((input.restaurantCancellation?.causes ?? []).map((row) => [parsePosReturnOrderItemId(row.orderItemId), row.cause]));
       const unavailable = await client.query<{ product_sku: string }>(
         `SELECT product_sku FROM bms_product_menu_unavailability
           WHERE tenant_id = $1 AND location_id = $2
@@ -6340,7 +6336,7 @@ export async function processPosReturn(input: {
 
     const hasGiftEvidence = orderItems.some((item) =>
       normalizePricingSnapshot(item.pricing_snapshot).crossSkuGifts?.length);
-    const lineNetTotals = new Map<number, number>();
+    const lineNetTotals = new Map<string, number>();
     let allocatedNet = 0;
     let cumulativeGross = 0;
     orderItems.forEach((item, index) => {
@@ -6619,7 +6615,7 @@ export async function processPosReturn(input: {
     );
     const posReturnId = ret.rows[0].id;
 
-    const returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }> = [];
+    const returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }> = [];
 
     for (const line of calculated) {
       const item = line.item;
@@ -6628,7 +6624,7 @@ export async function processPosReturn(input: {
           `INSERT INTO bms_pos_return_open_items
              (tenant_id,pos_return_id,order_open_item_id,qty,refund_amount)
            VALUES ($1,$2,$3,$4,$5)`,
-          [input.tenantId, posReturnId, -item.id, line.packQty, line.refundAmount]
+          [input.tenantId, posReturnId, item.id.slice(1), line.packQty, line.refundAmount]
         );
         returnedItems.push({ orderItemId: item.id, packQty: line.packQty, refundAmount: line.refundAmount });
         continue;

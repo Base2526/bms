@@ -95,6 +95,7 @@ import {
   isPosUuid,
 } from "@/lib/bms/posRouteHelpers";
 import { parsePosOpenItems } from "@/lib/bms/posOpenItems";
+import { parsePosReturnOrderItemId } from "@/lib/bms/posReturnReplay";
 import {
   createPosExpense,
   fundPosPettyCash,
@@ -255,7 +256,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   input BmsPosReturnLineInput {
-    orderItemId: Int!
+    orderItemId: ID!
     packQty: Int!
   }
 
@@ -282,7 +283,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   input BmsPosRestaurantCancelLineInput {
-    orderItemId: Int!
+    orderItemId: ID!
     packQty: Int!
     cause: String!
   }
@@ -1306,7 +1307,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosReceiptReturnItem {
-    orderItemId: Int!
+    orderItemId: ID!
     sku: String!
     receiptName: String!
     size: String!
@@ -1332,7 +1333,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosReceiptLine {
-    orderItemId: Int!
+    orderItemId: ID!
     sku: String!
     receiptName: String!
     size: String!
@@ -1456,7 +1457,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     key: String
     modifierCodes: [String!]
     serials: [String!]
-    orderItemId: Int
+    orderItemId: ID
     returnedPackQty: Float
     refundablePackQty: Float
   }
@@ -1582,7 +1583,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosIncomingOrderItem {
-    orderItemId: Int!
+    orderItemId: ID!
     sku: String!
     name: String
     size: String!
@@ -2004,7 +2005,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosReturnedItem {
-    orderItemId: Int!
+    orderItemId: ID!
     packQty: Float!
     refundAmount: Float!
   }
@@ -2032,7 +2033,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     current: String
     channel: String
     method: String
-    orderItemId: Int
+    orderItemId: ID
     remaining: Float
     requested: Float
     additionalAmount: Float
@@ -6360,13 +6361,13 @@ export const bmsPosDeviceResolvers = {
         const rawLines = Array.isArray(input.lines) ? input.lines : [];
         const lines = rawLines
           .map((line: any) => ({
-            orderItemId: Number(line?.orderItemId),
+            orderItemId: parsePosReturnOrderItemId(line?.orderItemId),
             packQty: Number(line?.packQty),
             cause: String(line?.cause ?? ""),
           }))
           .filter(
             (line) =>
-              Number.isInteger(line.orderItemId) &&
+              line.orderItemId !== null &&
               Number.isInteger(line.packQty) &&
               line.packQty > 0 &&
               ["MERCHANT_OUT_OF_STOCK", "CUSTOMER_CHANGED"].includes(

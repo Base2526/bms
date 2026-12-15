@@ -105,7 +105,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
           ['payment.refund', 'pos.return.cross_branch'].includes(permission),
         ),
   );
-  const [quantities, setQuantities] = useState<Record<number, number>>({});
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [returnReason, setReturnReason] = useState<ReturnReason>('OTHER');
   const [preferredRefundMethod, setPreferredRefundMethod] = useState('');
   const [reason, setReason] = useState('');
@@ -275,7 +275,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
       return;
     }
     if (action === 'EXCHANGE') {
-      if (selectedLines.some(selected => selected.line.orderItemId < 0)) {
+      if (selectedLines.some(selected => selected.line.orderItemId.startsWith('-'))) {
         Alert.alert(
           posText("เปลี่ยนสินค้าไม่ได้"),
           posText("สินค้าชั่วคราวทำบิลเปลี่ยนต่ออัตโนมัติไม่ได้ — คืนรายการก่อน แล้วเปิดบิลขายใหม่"),
@@ -354,7 +354,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
           request: { mode: candidate.mode === 'FULL' ? 'FULL' : 'PARTIAL', note: candidate.note,
             preferredRefundMethod: candidate.preferredRefundMethod,
             approvalUserId: candidate.approvalUserId == null ? null : String(candidate.approvalUserId),
-            lines: candidate.lines?.map(line => ({ orderItemId: Number(line.orderItemId), packQty: line.packQty })) },
+            lines: candidate.lines?.map(line => ({ orderItemId: String(line.orderItemId), packQty: line.packQty })) },
         };
         await savePendingSaleAction(journalScope, journal);
         pendingJournal.current = journal;

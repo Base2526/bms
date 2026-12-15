@@ -198,3 +198,46 @@ database fixture was found in the repository, and the local Docker daemon was un
 `Int`/JavaScript `Number` for `orderItemId`, so processing a POS return with an ID above
 their safe range remains a separate system-wide compatibility gap. No real provider,
 hardware, pilot, migration deployment or customer message was used in this recheck.
+
+## POS return ID completion — 2026-12-15
+
+The `codex/retail-growth-recheck-20261215` branch was clean before this pass. This
+pass closes the POS compatibility gap recorded above. No migration was changed or added.
+The public C request remains review-only; the actual return still goes through the
+existing POS transaction with device/PIN/permission, branch, stock, refund and audit
+checks. GraphQL and REST continue to share that service.
+
+| Defect | Red evidence | Root-cause fix | Retest |
+| --- | --- | --- | --- |
+| POS `bms_order_items.id`/open-item IDs are signed `BIGSERIAL`, but receipt, GraphQL input/output, Web/Mobile return drafts, replay, pricing and credit-note VAT allocation used `Int`/`Number` | `node ../../scripts/run-contract-tests.mjs pure pos-contract` failed the new exact-string assertion (97/98). A string `9007199254740993` was previously rejected by the route parser. | Canonical decimal string IDs through receipt, `BmsPosReturnLineInput`/restaurant cancellation/result SDL, REST parser, locked service lookup, return rows, replay, pricing and credit note. Reject unsafe numeric input; keep safe numeric legacy input. Update committed `schema.graphql` and Mobile codegen; Mobile persisted uncertain-action journals normalize legacy safe numeric IDs. | `pos-contract` 98/98, `pos-exchange-contract` 6/6, `return-financial-snapshot-contract` 38/38, including commit/replay/conflict at `9007199254740993`. Mobile typecheck and 68 suites / 537 tests passed. |
+| Web POS dropped `payments[].id` while mapping both latest and recent receipts, leaving split-payment refund choices empty | Extended `pos-language-browser-smoke` with two original payment IDs: browser timed out waiting for the refund-method select before the fix. | Preserve the server payment ID in both receipt mappers; `getRefundPaymentOptions` can now subtract prior allocations and show available methods. | Same browser fixture passed 1/1 at 390 px: selected CASH, sent the exact large line ID, received a simulated `ITEM_NOT_FOUND`, retried the same key/body, and displayed the return receipt. It also renders the return screen at 1440 px. Fixture calls are intercepted and prove UI transport, not a database refund. |
+| POS stock-rejection browser fixture expected numeric `orderItemId: 1` after the API contract changed to a canonical string | The second full gate reached browser smokes and failed only that stale payload assertion. | Update the fixture to expect `orderItemId: "1"`; keep the rejection and retry behavior under test. | Targeted `pos-stock-rejection-browser-smoke` passed 1/1, then passed again in the complete 85/85 browser suite. |
+
+`npm run schema:export`, Mobile `npm run graphql:codegen`, Web typecheck and
+production build (172 routes) passed. Mobile `npm run typecheck` and
+`npm test -- --runInBand` passed (68 suites, 537 tests); Desktop `npm test`
+passed (190 tests). The first full Web gate was stopped during browser execution
+after discovering the split-payment mapper defect. The second found the stale
+POS stock-rejection browser assertion above. After both fixes, the Web
+`npm run gate` exited 0: release-feature check and regression inventory (867
+files) passed, typecheck passed, pure contracts 4,277 passed / 6 skipped / 0
+failed, production build generated 172 routes, and browser smokes passed 85/85,
+including retail-growth admin/public and both POS return fixtures at desktop and
+mobile widths. These are fixture browser flows, not full-DB or provider proof.
+
+| Package | Acceptance evidence on this pass | Remaining boundary |
+| --- | --- | --- |
+| A | Previous branch-scoped queue/source-transition source contracts remain in the full pure suite; no A code changed here. | Concurrent source refresh, migration/RLS and pilot comparison need the full disposable DB and authorized pilot. |
+| B | Previous readiness `UNKNOWN`/import retry source contracts remain in the full pure suite; no B code changed here. | Actual import → POS sale → shift close and quota/rollback checks need the full disposable DB. |
+| C | Public request large-ID path from the prior recheck plus the POS ID/service/replay/browser evidence above. Review still writes no money or stock. | One-shop request → actual POS/OMS return, lot/serial/tax rollback and report totals need the full disposable DB and pilot. |
+| D | Previous preview/confirm branch, stale evidence and PO source contracts remain in the full pure suite; no D code changed here. | Full-schema supplier/unit/cost/stock concurrency and PO reconciliation need the full disposable DB. |
+| E | Previous consent, holdout, opt-out, uncertainty and refund source contracts remain in the full pure suite; no E code changed here. | Provider receipt, real delivery state, cohort reconciliation on the full DB and pilot remain unproved. |
+
+**BLOCKED(full DB fixture):** repository search found only domain-specific SQL
+fixtures (`clinic-pilot-fixture-base.sql`, `checkout-browser-fixture.sql`,
+`operation-checklists-fixture.sql`), not a complete sanitized BMS fixture.
+`docker info` could not connect to the local Docker Desktop Linux engine. No
+unverified local connection, production/staging DB or customer dump was used;
+`npm run test:db` and a one-shop A–E integration flow were not run. Provider,
+hardware and pilot evidence are separately **BLOCKED(external evidence)**.
+No LINE/email/SMS was sent and no flag, deployment, live migration or merge was made.
