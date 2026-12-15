@@ -174,3 +174,27 @@ The proposed `marketing-v2` Thai invitation is `ร้านนี้ขออ�
 | Desktop `npm test` | 189/189 passed earlier in this completion pass; no printer or installed-client proof |
 | `npm run test:db` and one-shop A–E integration | **BLOCKED(full DB fixture)**: no complete sanitized disposable BMS schema found; the only previous local proof was the synthetic migration bootstrap. |
 | Provider, hardware, pilot, target rollout | **BLOCKED(external evidence)**; no real send, flag change, device validation or deployment |
+
+## Post-merge recheck — 2026-12-15
+
+The clean `develop` checkout already contains the merged A–E work and the resolved
+`10.164` collision (`10.165`–`10.168`). This review runs on
+`codex/retail-growth-recheck-20261215`; it does not reuse the pre-merge gate as proof.
+
+| Defect | Red evidence | Fix and retest |
+| --- | --- | --- |
+| C return-line IDs lost precision | `bms_order_items.id` is `BIGSERIAL`, but the public form used `Number(id)` and the service accepted only a JavaScript number. A retry with ID `9007199254740993` failed `INVALID_INPUT` (6/7 focused). | Keep the line ID as a string through the form, REST and SQL; validate the positive signed-64-bit range with the shared parser. Preserve legacy numeric payload hashes for exact retries. Focused 7/7; public browser fixture with the large ID passed 1/1 at desktop/mobile widths. |
+| E late provider response could contradict the durable send state | A watchdog changing `SENDING` to `UNCERTAIN` during provider I/O caused finalize's conditional update to affect zero rows, yet it still wrote a normal outcome event and returned `SENT_TO_PROVIDER` (13/14 focused). | Check the update count. When the persisted status is `UNCERTAIN`, keep it and append a distinct `LATE_PROVIDER_OUTCOME` event plus audit in the same transaction; never resend. Focused 14/14. |
+
+Web typecheck passed. The final `cd apps/web; npm run gate` exited 0: regression
+inventory 867 files, pure contracts 4,276 passed/6 skipped/0 failed, production
+build and TypeScript passed with 172 generated pages, and browser smokes 85/85
+passed including retail growth admin/public. The run log is
+`apps/web/.test-output/retail-growth-post-merge-recheck-gate.log`.
+No complete sanitized BMS
+database fixture was found in the repository, and the local Docker daemon was unavailable;
+`npm run test:db` and an integrated A–E money/stock/refund flow remain
+**BLOCKED(full DB fixture)**. The existing POS return API and GraphQL still use
+`Int`/JavaScript `Number` for `orderItemId`, so processing a POS return with an ID above
+their safe range remains a separate system-wide compatibility gap. No real provider,
+hardware, pilot, migration deployment or customer message was used in this recheck.

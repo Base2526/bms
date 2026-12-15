@@ -53,8 +53,8 @@ try {
       }
       if (url.searchParams.get("t") !== "FAKE-token") return route.continue();
       return route.fulfill({ json: { order: { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status: "COMPLETED" },
-        lines: [{ id: 3, sku: "FAKE-SKU", name: "FAKE item", size: "BASE", soldQty: 2, requestableQty: posts.length >= 2 ? 1 : 2 }],
-        requests: posts.length >= 2 ? [{ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", order_item_id: 3, requested_qty: 1,
+        lines: [{ id: "9007199254740993", sku: "FAKE-SKU", name: "FAKE item", size: "BASE", soldQty: 2, requestableQty: posts.length >= 2 ? 1 : 2 }],
+        requests: posts.length >= 2 ? [{ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", order_item_id: "9007199254740993", requested_qty: 1,
           status: "REQUESTED", evidenceUrl: null, created_at: "2026-12-14T00:00:00.000Z", events: [] }] : [] } });
     });
     await page.goto(`${base}/returns/FAKE-token`, { waitUntil: "domcontentloaded" });
@@ -69,6 +69,7 @@ try {
     await page.getByRole("button", { name: "Submit request" }).click();
     await page.getByText("bbbbbbbb", { exact: true }).waitFor();
     if (posts.length !== 2 || posts[0].idempotencyKey !== posts[1].idempotencyKey) throw new Error("return retry changed idempotency key");
+    if (posts.some(post => post.orderItemId !== "9007199254740993")) throw new Error("return line BIGSERIAL id lost precision");
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error(`return form overflow at ${width}px`);
     if (errors.length) throw new Error(`page errors at ${width}px: ${errors.join("; ")}`);
     console.log(`PASS public opt-out and return pages at ${width}px`);

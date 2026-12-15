@@ -2,18 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { issueCustomerReturnToken, submitCustomerReturnRequest } from "../apps/web/lib/bms/customerReturnRequests.ts";
-import { parseInboxEvidenceMessageId } from "../apps/web/lib/bms/inboxEvidenceId.ts";
+import { parseBigserialId } from "../apps/web/lib/bms/bigserialId.ts";
 
 const tenant = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const token = `${tenant}.${"A".repeat(43)}`;
 const originalConnect = (globalThis as any).__bmsPostgresPool.connect;
 
 test("inbox evidence preserves BIGSERIAL identifiers beyond GraphQL Int without accepting rounded numbers", () => {
-  assert.equal(parseInboxEvidenceMessageId("4294967297"), "4294967297");
-  assert.equal(parseInboxEvidenceMessageId("9223372036854775807"), "9223372036854775807");
-  assert.equal(parseInboxEvidenceMessageId("9223372036854775808"), null);
-  assert.equal(parseInboxEvidenceMessageId(Number.MAX_SAFE_INTEGER + 1), null);
-  assert.equal(parseInboxEvidenceMessageId("01"), null);
+  assert.equal(parseBigserialId("4294967297"), "4294967297");
+  assert.equal(parseBigserialId("9223372036854775807"), "9223372036854775807");
+  assert.equal(parseBigserialId("9223372036854775808"), null);
+  assert.equal(parseBigserialId(Number.MAX_SAFE_INTEGER + 1), null);
+  assert.equal(parseBigserialId("01"), null);
 });
 
 test("a staff checkbox alone cannot issue a private return link", async () => {
@@ -108,7 +108,8 @@ test("a return request cannot exceed the sold line after returns and pending req
 
 test("an exact retry returns the original request and does not create another event", async () => {
   const calls: string[] = [];
-  const digest = createHash("sha256").update(JSON.stringify({ orderItemId: 3, qty: 1, reason: "Damaged item", image: null })).digest("hex");
+  const orderItemId = "9007199254740993";
+  const digest = createHash("sha256").update(JSON.stringify({ orderItemId, qty: 1, reason: "Damaged item", image: null })).digest("hex");
   (globalThis as any).__bmsPostgresPool.connect = async () => ({
     release() {},
     async query(sql: string) {
@@ -122,7 +123,7 @@ test("an exact retry returns the original request and does not create another ev
     },
   });
   try {
-    const result = await submitCustomerReturnRequest({ token, orderItemId: 3, qty: 1, reason: "Damaged item", idempotencyKey: "request-key-123456" });
+    const result = await submitCustomerReturnRequest({ token, orderItemId, qty: 1, reason: "Damaged item", idempotencyKey: "request-key-123456" });
     assert.deepEqual(result, { status: "REQUESTED", requestId: "request-a", replayed: true });
     assert.equal(calls.some(sql => sql.includes("INSERT INTO bms_customer_return_events")), false);
     assert.equal(calls.at(-1), "COMMIT");
