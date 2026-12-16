@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
+import { captureJourneyStep } from './testing/ui-journey-capture.mjs';
 
 // Real renderer, intercepted API fixtures only; never submits a real stock/refund mutation.
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || "playwright");
@@ -65,6 +66,7 @@ try {
       await page.getByLabel("PIN พนักงาน 4–8 หลัก").fill("1234");
       await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
       await page.getByRole("button", { name: /บิลล่าสุด \(1\)/ }).click();
+      await captureJourneyStep(page, `pos-recent-sale-${width}`, { fixture: true, state: 'recent-sale', variant: `th-${width}` });
       await page.getByRole("button", { name: "▸ คืน/เปลี่ยนสินค้า", exact: true }).click();
       await page.locator(".pos-ret-reason select").selectOption("QUALITY_ISSUE");
       await page.getByPlaceholder("รายละเอียดเหตุผล (บังคับและแสดงในประวัติ)").fill("FAKE stock check");
@@ -86,6 +88,7 @@ try {
       assert.equal(submissions.length, 3);
       assert.equal(await page.getByText("ดูใบรับคืนล่าสุด", { exact: true }).count(), 0);
       await page.locator('.pos-note--err').scrollIntoViewIfNeeded();
+      await captureJourneyStep(page, `pos-return-rejected-${width}`, { fixture: true, state: 'stock-review-required', variant: `th-${width}` });
       await page.screenshot({ path: `${output}/${width}-rejected.png`, fullPage: true });
       assert.deepEqual(errors, []);
       // Also exercise the edited manual route at both viewport sizes.

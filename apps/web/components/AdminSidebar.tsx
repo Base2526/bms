@@ -326,6 +326,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'platform.auth-settings': <KeyOutlined />,
   'platform.app-downloads': <DownloadOutlined />,
   'platform.system-health': <HeartOutlined />,
+  'platform.ui-journeys': <PartitionOutlined />,
   'platform.env': <EnvironmentOutlined />,
   'platform.sql-console': <CodeOutlined />,
   'platform.fake-data': <ThunderboltOutlined />,

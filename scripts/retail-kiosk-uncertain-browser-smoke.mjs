@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { captureJourneyStep } from './testing/ui-journey-capture.mjs';
 
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || "playwright");
 const base = process.env.BMS_SMOKE_URL || "http://localhost:3217";
@@ -22,10 +23,12 @@ try {
       const page = await context.newPage();
       await page.clock.install();
       await page.goto(`${base}/retail-kiosk/${token}`, { waitUntil: "domcontentloaded" });
+      await captureJourneyStep(page, `retail-kiosk-menu-${lang}-${width}`, { fixture: true, state: 'menu', variant: `${lang}-${width}` });
       await page.getByRole("button", { name: lang === "th" ? "เพิ่ม" : "Add" }).click();
       await page.getByRole("button", { name: lang === "th" ? "ส่งคำขอให้พนักงานตรวจ"
         : "Send request for staff review" }).click();
       await page.locator('p[role="alert"]').waitFor();
+      await captureJourneyStep(page, `retail-kiosk-uncertain-${lang}-${width}`, { fixture: true, state: 'retry-prompt', variant: `${lang}-${width}` });
       assert.equal(bodies.length, 1);
       const first = JSON.parse(bodies[0]);
       assert.ok(first.idempotencyKey && first.items.length === 1);
@@ -34,10 +37,12 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 20));
       assert.equal(bodies.length, 2);
       assert.equal(bodies[1], bodies[0], "uncertain retry must send the frozen body and key");
+      await captureJourneyStep(page, `retail-kiosk-retry-${lang}-${width}`, { fixture: true, state: 'retry', variant: `${lang}-${width}` });
       await page.clock.fastForward(120_000);
       await page.getByRole("heading", { name: lang === "th"
         ? "หมดเวลาใช้งานหน้าจอ" : "Screen session expired" }).waitFor();
       assert.equal(await page.getByText("Fixture tea").count(), 0, "old cart must be masked");
+      await captureJourneyStep(page, `retail-kiosk-expired-${lang}-${width}`, { fixture: true, state: 'expired', variant: `${lang}-${width}` });
       console.log(`PASS Retail uncertain retry and idle privacy ${lang} ${width}px`);
     } finally { await context.close(); }
   }

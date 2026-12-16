@@ -2994,3 +2994,17 @@ All ten new tables have tenant ids, forced RLS, tenant policies and `bms_app` gr
 event sequences grant `USAGE` and `SELECT` to `bms_app`. These migrations were syntax and RLS
 checked on a synthetic disposable PostgreSQL schema; restored-schema and production rollout
 are separate gates.
+
+## Private UI journey reviews (`10.169`)
+
+`bms_ui_journey_reviews` stores curated published manifests and revocation state;
+`bms_ui_journey_assets` stores their private image/evidence bytes. These are platform-owned
+artifacts, not tenant business rows. Only DB-verified platform admins may use the dedicated
+service/routes; assets never use `/api/files` or `public/`. Publishing and revocation write a
+tenant-scoped audit row in the same `beginTenantTx` transaction as the review change. The
+25 MiB per-review limit bounds each PostgreSQL bytea bundle; the audit uses the platform
+administrator's home tenant even during acting-tenant drill-down. Physical retention is not
+automated yet, so rollout needs an operator retention policy. Migration presence is not approval
+to publish real customer captures.
+The stored manifest's `reviewer` is replaced with the authenticated publisher ID at publication;
+the uploaded file cannot name an arbitrary reviewer as an authority.
