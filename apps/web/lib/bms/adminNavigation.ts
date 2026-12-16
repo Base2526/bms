@@ -529,6 +529,10 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     section: "platform_ops", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
   },
   {
+    id: "platform.ui-journeys", route: "/admin/ui-journeys", labelKey: "admin_nav.ui_journeys",
+    section: "platform_ops", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
+  },
+  {
     id: "platform.env", route: "/admin/env", labelKey: "admin_nav.env",
     section: "platform_ops", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
     badge: "aiProviderHealth",

@@ -1,5 +1,6 @@
 // Authenticated desktop-bridge fixture for the real restaurant POS route; no database writes.
 import assert from "node:assert/strict";
+import { captureJourneyStep } from './testing/ui-journey-capture.mjs';
 import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir } from "node:fs/promises";
 
@@ -133,8 +134,10 @@ try {
         await page.getByRole("dialog").locator('input[type="password"]').first().fill("1234");
         await page.getByRole("dialog").getByRole("button", { name: "Use this account" }).click();
         await page.getByText("Sending device unknown").first().waitFor();
+        await captureJourneyStep(page, `kiosk-staff-request-en-${width}`, { fixture: true, state: 'staff-request', variant: `en-${width}` });
         await page.getByRole("button", { name: "Open this bill in POS" }).first().click();
         await page.getByText(`BMS Kiosk · ${takeawayId.slice(0, 8).toUpperCase()}`).last().waitFor();
+        await captureJourneyStep(page, `kiosk-bill-open-en-${width}`, { fixture: true, state: 'linked-bill', variant: `en-${width}` });
         await page.screenshot({ path: `${out}/pos-${width}-en.png`, fullPage: true });
         assert.deepEqual(errors, []);
         console.log(`PASS POS kiosk ${width}px en: source badge and branch fixture`);
@@ -150,8 +153,10 @@ try {
       await page.locator(`article:has-text("${takeawayId.slice(0, 8).toUpperCase()}")`)
         .getByText(firstCheck.slice(0, 8).toUpperCase()).first().waitFor();
       await page.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).waitFor();
+      await captureJourneyStep(page, `kiosk-staff-request-th-${width}`, { fixture: true, state: 'staff-request', variant: `th-${width}` });
       await page.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).click();
       await page.getByText(`BMS Kiosk · ${takeawayId.slice(0, 8).toUpperCase()}`).last().waitFor();
+      await captureJourneyStep(page, `kiosk-bill-open-th-${width}`, { fixture: true, state: 'linked-bill', variant: `th-${width}` });
       await waitForPageCondition(page, () => document.querySelector('button[aria-label="คำขอจากจอสั่งเอง"]')?.getAttribute("aria-pressed") === "false");
       assert.equal(openedBill, firstCheck);
       await page.getByRole("button", { name: "คำขอจากจอสั่งเอง" }).click();
@@ -167,8 +172,10 @@ try {
       await dine.getByRole("checkbox").last().check();
       await dine.getByRole("button", { name: "รับและส่งครัว" }).click();
       await page.getByRole("alert").getByText("Fixture accept rejected", { exact: false }).waitFor();
+      await captureJourneyStep(page, `kiosk-accept-rejected-th-${width}`, { fixture: true, state: 'accept-rejected', variant: `th-${width}` });
       await dine.getByRole("button", { name: "รับและส่งครัว" }).click();
       await dine.getByRole("button", { name: "เปิดบิลนี้ใน POS" }).waitFor();
+      await captureJourneyStep(page, `kiosk-accept-retry-th-${width}`, { fixture: true, state: 'accept-retry', variant: `th-${width}` });
       assert.equal(acceptAttempts, 2);
       await page.screenshot({ path: `${out}/pos-${width}.png`, fullPage: true });
       await page.getByRole("button", { name: "จัดการกะและลิ้นชัก" }).click();

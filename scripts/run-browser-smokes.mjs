@@ -9,6 +9,7 @@ import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { adjacent, groups, root, smokes, validateBrowserCatalog } from './testing/browser-smoke-catalog.mjs';
+import { sourceRevision as getSourceRevision } from './testing/source-revision.mjs';
 
 const args = process.argv.slice(2);
 const value = flag => {
@@ -22,7 +23,8 @@ const name = value('--name');
 const list = args.includes('--list');
 const check = args.includes('--check');
 const skipBuild = args.includes('--skip-build');
-const known = new Set(['--group', '--name', '--list', '--check', '--skip-build']);
+const review = args.includes('--review');
+const known = new Set(['--group', '--name', '--list', '--check', '--skip-build', '--review']);
 for (let i = 0; i < args.length; i++) {
   if (!known.has(args[i])) throw new Error(`Unknown argument: ${args[i]}`);
   if (['--group', '--name'].includes(args[i])) i++;
@@ -49,6 +51,7 @@ const nextCli = path.join(web, 'node_modules/next/dist/bin/next');
 const wrapper = path.join(root, 'scripts/testing/playwright-browser-smoke.cjs');
 const output = path.join(root, '.test-output/browser-smokes');
 await mkdir(output, { recursive: true });
+const sourceRevision = getSourceRevision(root);
 
 function assertDisposableTarget() {
   if (isPr) return;
@@ -203,6 +206,7 @@ try {
 
   let failed = 0;
   for (const entry of selected) {
+    const attemptRevision = review ? getSourceRevision(root) : sourceRevision;
     const label = path.basename(entry.file, '.mjs');
     const directory = path.join(output, label);
     await mkdir(directory, { recursive: true });
@@ -215,6 +219,7 @@ try {
       BMS_PLAYWRIGHT_PACKAGE: wrapper,
       BMS_BROWSER_BUNDLED: '1',
       BMS_BROWSER_ARTIFACT_DIR: path.join(attempt, 'captures'),
+      BMS_BROWSER_REVIEW: review ? '1' : '0',
       ...(isPr || selectedGroup === 'isolated-checkout'
         ? { BMS_SMOKE_URL: base, BMS_ADMIN_SMOKE_ORIGIN: base, BMS_POS_SMOKE_ORIGIN: base } : {}),
       ...(entry.file.endsWith('retail-local-commercial-browser-smoke.mjs')
@@ -223,23 +228,28 @@ try {
     try {
       outcome = await runProcess(process.execPath, [path.join(root, entry.file)], {
         env, logFile, timeout: entry.timeoutMs || (isPr ? 300_000 : 600_000) });
-      if (outcome.code) failed++;
     } catch (error) {
-      failed++;
       outcome = { code: 1, log: error.message };
       await writeFile(logFile, `${error.message}\n`);
     }
-    const result = JSON.stringify({ file: entry.file, group: entry.group,
+    if (review && getSourceRevision(root) !== attemptRevision) {
+      outcome = { code: 125, log: `${outcome.log}\nWorktree changed during review capture\n` };
+      await writeFile(logFile, outcome.log);
+    }
+    if (outcome.code) failed++;
+    const result = JSON.stringify({ file: entry.file, group: entry.group, sourceRevision: attemptRevision,
       startedAt, completedAt: new Date().toISOString(), exitCode: outcome.code,
       attempt: path.relative(root, attempt).replaceAll(path.sep, '/') }, null, 2) + '\n';
     await writeFile(path.join(attempt, 'result.json'), result);
     await writeFile(path.join(directory, 'result.json'), result);
     await cp(logFile, path.join(directory, 'run.log'));
-    if (outcome.code === 0) {
+    if (outcome.code === 0 && !review) {
       const captures = path.resolve(attempt, 'captures');
       assert.ok(captures.startsWith(path.resolve(output) + path.sep), 'Capture cleanup escaped test output');
       await rm(captures, { recursive: true, force: true });
       console.log(`PASS ${entry.file}`);
+    } else if (outcome.code === 0) {
+      console.log(`PASS ${entry.file} (private review evidence: ${attempt})`);
     } else {
       console.error(`FAIL ${entry.file} (exit ${outcome.code})`);
       if (isPr) console.error(outcome.log.split('\n').slice(-25).join('\n'));

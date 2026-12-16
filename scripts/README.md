@@ -36,6 +36,26 @@ result and log. On failure, Playwright contexts retain a final screenshot and tr
 that attempt's `captures/` folder; the two raw-Chrome CDP scripts retain screenshots. A successful
 retry removes only its own captures and preserves prior failed attempts. The PR gate runs this group after `npm run build` and uploads
 only this browser evidence when the job fails. The runner never silently skips a failed script.
+
+For an explicit UI Journey Review capture, pass `--review` with `--name` (or `--group`):
+successful attempts then retain private screenshots/traces under `.test-output/browser-smokes/`.
+The default runner and `npm run gate` still delete success captures. Named step captures currently
+exist in the checkout invalid-link, POS stock-rejection, retail Kiosk uncertain-retry and
+restaurant Kiosk staff-handoff smokes.
+Use `node scripts/ui-journey/assemble.mjs <attempt> --surface <surface> --flow <flowId>` to create `journey.json`
+with the registry's explicit unverified gaps,
+then `node scripts/ui-journey/cli.mjs build <attempt>/journey.json --output .test-output/ui-journey/<new-directory>`
+and `node scripts/ui-journey/cli.mjs preview .test-output/ui-journey/<new-directory>` to inspect
+it on loopback. `pack.mjs` creates a private JSON bundle for the separate platform-admin import
+page; inspect all image pixels and metadata before publishing. See [the review plan](../docs/testing/ui-journey-review-plan-th.md).
+`node scripts/ui-journey/coverage.mjs` writes the private check inventory and explicit flow
+registry from `scripts/ui-journey/flows.json` to `.test-output/ui-journey/coverage.json`.
+`test-candidate` means only that a relevant check exists; `partial-fixture-capture` is limited
+to the named captured states; `not-covered` names a flow without a review capture.
+For an optional revision-matched backend node, run
+`node scripts/ui-journey/run-check.mjs <pure-contract-name> --output .test-output/ui-journey/checks/<new-result>.json`
+after the browser capture, then add `--check-result <result.json>` to `assemble.mjs`. A pure
+contract is labelled as such; DB and hardware gaps remain open.
 `learning-center-browser-smoke.mjs` visits more than 200 language/viewport/page combinations;
 its cataloged 15-minute ceiling is longer than the 5-minute default, while each Playwright wait
 still has its own short timeout.
