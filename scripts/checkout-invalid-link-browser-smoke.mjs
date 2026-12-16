@@ -1,5 +1,6 @@
 // Public signed checkout, no-token branch. No database or payment request.
 import assert from 'node:assert/strict';
+import { captureJourneyStep } from './testing/ui-journey-capture.mjs';
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.BMS_SMOKE_URL || 'http://127.0.0.1:3217';
 assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname));
@@ -24,6 +25,7 @@ try {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         `${lang}/${width}: checkout overflows`);
       assert.deepEqual(requests, [], 'Public invalid-link page must not mount admin/API wires');
+      await captureJourneyStep(page, `checkout-invalid-${lang}-${width}`, { fixture: true, state: 'denied', variant: `${lang}-${width}` });
       console.log(`PASS checkout invalid link ${lang} ${width}px`);
     } finally { await context.close(); }
   }

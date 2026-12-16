@@ -1566,3 +1566,15 @@ administrator check. `GET` returns the latest answer-key run for an existing sel
 The tenant must resolve through `resolveExistingTenantId`; a client-provided tenant id is never used
 without that server-side existence/authorization check. This API is for QA only and is not an AI
 tool.
+
+## UI journey reviews
+
+`GET /api/admin/ui-journeys` lists at most 100 published reviews. `POST` accepts a validated,
+size-bounded bundle only from a DB-verified platform admin after explicit metadata/pixel review
+confirmation. POST and DELETE require a same-origin JSON request; the import page previews each
+image before confirmation. `GET /api/admin/ui-journeys/[id]` returns one published manifest, and
+`GET /api/admin/ui-journeys/[id]/asset?path=...` streams only that review's private image/evidence
+with `no-store` and `nosniff`. `DELETE /api/admin/ui-journeys/[id]` requires explicit confirmation
+and revokes the review; its asset URLs then return 404. Publish/revoke and audit share a tenant
+transaction. The `/admin/ui-journeys` list and detail are read-only; management is on a separate
+platform-admin page. This is review evidence, not a release gate or AI tool.
