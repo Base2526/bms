@@ -799,6 +799,7 @@ test("generic adjustment, transfer and direct wastage cannot bypass an active qu
       fromLocationId: f.location,
       toLocationId: f.locations[1],
       createdBy: f.actor,
+      idempotencyKey: `${f.tenant}-quality-count`,
       items: [{ sku: "FAKE-H", size: "BASE", qty: 1 }],
     });
     assert.equal(transfer.status, "CREATED");

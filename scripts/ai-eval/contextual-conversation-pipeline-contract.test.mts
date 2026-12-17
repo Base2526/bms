@@ -61,7 +61,8 @@ test("numbered commerce replies reach the real pipeline with exact consent and u
       stockCalls.push(args);
       return { ok: true, data: stockResult };
     });
-    t.mock.method(ALL_TOOLS.find(tool => tool.name === "subscribe_restock_notification")!, "execute", async (args: any) => {
+    t.mock.method(ALL_TOOLS.find(tool => tool.name === "subscribe_restock_notification")!, "execute", async (args: any, ec: any) => {
+      assert.match(ec.restockConsentHash, /^[0-9a-f]{64}$/);
       restockCalls.push(args);
       return { ok: true, data: { status: "SUBSCRIBED" } };
     });

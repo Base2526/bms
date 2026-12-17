@@ -250,7 +250,7 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   },
   {
     id: "inventory.stock-counts", route: "/admin/stock-counts", labelKey: "admin_nav.stock_counts",
-    section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("inventory.count"),
+    section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("inventory.count") || ctx.can("inventory.count.apply"),
   },
   {
     id: "inventory.wastage", route: "/admin/wastage", labelKey: "admin_nav.wastage",

@@ -93,7 +93,7 @@ test("setup: two establishments with a mixed movement history", async () => {
   await move(branchId, SKU_A, "TRANSFER_IN", 3);
 
   // การนับจริงผ่านเส้นทางของระบบ — ต้องบันทึกทิศทาง
-  const count = await createStockCount({ tenantId, locationId: mainId, createdBy: userId });
+  const count = await createStockCount({ tenantId, locationId: mainId, createdBy: userId, idempotencyKey: `${tenantId}-ledger-count` });
   assert.equal(count.status, "CREATED", JSON.stringify(count));
   if (count.status !== "CREATED") return;
   const item = await recordCountItem({ tenantId, countId: count.countId, sku: SKU_A, size: SIZE, countedQty: 22, actorUserId: userId });

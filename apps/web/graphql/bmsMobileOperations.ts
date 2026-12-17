@@ -8,7 +8,7 @@ import {
 } from "@/lib/bms/commission";
 import { allowedLocationIdsForUser, listLocationsForUser } from "@/lib/bms/locations";
 import { commandStaffStockTransfer } from "@/lib/bms/staffStockTransfers";
-import { requirePermission } from "@/lib/bms/permissions";
+import { myPermissions, requirePermission } from "@/lib/bms/permissions";
 import { getPosReturnAuditSummary, getPosReturnSummary } from "@/lib/bms/reports";
 import { listRestaurantRequests, reviewRestaurantRequest } from "@/lib/bms/restaurantRequests";
 import {
@@ -471,7 +471,10 @@ export const bmsMobileOperationsResolvers = {
     },
 
     async bmsStockCounts(_parent: unknown, args: { status?: string | null }, ctx: any) {
-      await requirePermission(ctx, "inventory.count");
+      const perms = await myPermissions(ctx);
+      if (!perms.includes("inventory.count") && !perms.includes("inventory.count.apply")) {
+        await requirePermission(ctx, "inventory.count");
+      }
       const tenantId = getTenantId(ctx);
       const status = COUNT_STATUSES.includes(args.status as StockCountStatus)
         ? args.status as StockCountStatus

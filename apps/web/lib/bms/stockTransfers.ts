@@ -9,8 +9,9 @@
 // =============================================================
 
 import type { PoolClient } from "pg";
-import { getClient, query } from "@/lib/db";
+import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { assertNoQualityHold, LotQualityHoldError, type QualityHoldRejection } from "./lotQuality";
 import { recordMovement } from "./movements";
 import { allocateLotsForTransferInTx, receiveLotInTx, splitTransferReceiptAcrossLots, validateTransferLotReceiptInTx } from "./lots";
@@ -126,7 +127,7 @@ export async function listStockTransfers(
   locationId?: string | null,
   staffUserId?: string | null,
 ): Promise<StockTransfer[]> {
-  const res = await query<any>(
+  const res = await queryInTenantTx<any>(tenantId,
     `SELECT t.*, lf.name AS from_name, lt.name AS to_name,
             COALESCE(u.name, u.email) AS created_by_name
        FROM bms_stock_transfers t
@@ -155,7 +156,7 @@ export async function listStockTransfers(
   if (!res.rows.length) return [];
 
   const ids = res.rows.map((r: any) => r.id);
-  const items = await query<any>(
+  const items = await queryInTenantTx<any>(tenantId,
     `SELECT i.*, p.name AS product_name
        FROM bms_stock_transfer_items i
        LEFT JOIN bms_products p ON p.sku = i.product_sku AND p.tenant_id = i.tenant_id
@@ -163,7 +164,7 @@ export async function listStockTransfers(
       ORDER BY i.id`,
     [tenantId, ids],
   );
-  const lotRows = await query<any>(
+  const lotRows = await queryInTenantTx<any>(tenantId,
     `SELECT l.transfer_item_id, l.lot_no, l.expiry_date::text AS expiry_date, l.qty, l.received_qty, l.damaged_qty
        FROM bms_stock_transfer_item_lots l
        JOIN bms_stock_transfer_items i ON i.tenant_id = l.tenant_id AND i.id = l.transfer_item_id

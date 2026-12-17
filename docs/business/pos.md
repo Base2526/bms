@@ -2218,11 +2218,16 @@ Treat every line below as a blocker unless explicitly marked as a warning:
 - If the shop runs more than one branch, work through the branch-inventory checklist in
   [inventory.md](inventory.md#go-live-checklist-multi-branch-798) as well — `7.98` seeds
   `inventory.transfer`/`inventory.count` to Manager and Warehouse and `inventory.count.apply`
-  to Manager only, and its two admin screens 403 silently without them.
+  to Manager only. Staff with `inventory.count.apply` may review draft counts but need
+  `inventory.count` to open, edit, or cancel one. Opening a count requires a stable
+  idempotency key; retries with the same key return the same count.
 - Decide who may approve a manual discount (`pos.discount.approve`), a void (`pos.void`), and
   cash out of the drawer (`pos.cash.movement`). All three are "money leaves the count" actions and
   all three demand a second person's PIN at the counter regardless of who is logged in. Petty-cash
   expenses also use `pos.cash.movement` for their second-person approval.
+  The initiating cashier needs `order.return` for void and no-receipt return, and `pos.sell`
+  for a drawer movement. A retry of either return type must reuse the original request body
+  with its key; changing the reason, lines, or approval identity is rejected.
 - If the loyalty program will be used: enable it at `/admin/loyalty`, set the earn/redeem rates, point
   lifetime, and per-bill discount cap, and review the three seeded tiers (Silver/Gold/Platinum are
   defaults, not a recommendation). Then schedule `POST /api/bms/loyalty/maintenance` daily —

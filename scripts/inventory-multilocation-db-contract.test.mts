@@ -285,7 +285,7 @@ test("transferring to the same branch is refused", async () => {
 test("a count applies the difference against its snapshot, so sales mid-count survive", async () => {
   const before = await stockAt(mainLocation);   // 64
 
-  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
+  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId, idempotencyKey: `${TAG}-count-mid-sale` });
   assert.equal(created.status, "CREATED");
   if (created.status !== "CREATED") return;
 
@@ -318,7 +318,7 @@ test("a count that would drop stock below what customers reserved is refused", a
     [tenantId, mainLocation, SKU, SIZE]
   );
 
-  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
+  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId, idempotencyKey: `${TAG}-count-conflict` });
   if (created.status !== "CREATED") return assert.fail("สร้างใบนับไม่สำเร็จ");
   await recordCountItem({
     tenantId, countId: created.countId, sku: SKU, size: SIZE, countedQty: 1, actorUserId: actorId,
@@ -397,7 +397,7 @@ test("ส่งของซ้ำด้วยคีย์เดิม ต้อ�
 
 test("กด apply ใบนับซ้ำด้วยคีย์เดิม ต้องได้ตัวเลขเดิม และไม่ปรับสต็อกซ้ำ", async () => {
   const before = await stockAt(mainLocation);
-  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
+  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId, idempotencyKey: `${TAG}-count-replay` });
   if (created.status !== "CREATED") return assert.fail("สร้างใบนับไม่สำเร็จ");
   await recordCountItem({
     tenantId, countId: created.countId, sku: SKU, size: SIZE,
@@ -429,7 +429,7 @@ test("กด apply ใบนับซ้ำด้วยคีย์เดิม 
 });
 
 test("saved count item and cancellation results stay behind current branch access", async () => {
-  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
+  const created = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId, idempotencyKey: `${TAG}-count-scope` });
   if (created.status !== "CREATED") return assert.fail("สร้างใบนับไม่สำเร็จ");
   const itemKey = `${TAG}-count-item-scope`;
   const itemInput = {
@@ -502,11 +502,11 @@ test("a branch-limited actor cannot see, create, fill, apply or cancel another b
 
   const branchOnly = [branchLocation];
   const refused = await createStockCount({
-    tenantId, locationId: mainLocation, createdBy: actorId, allowedLocationIds: branchOnly,
+    tenantId, locationId: mainLocation, createdBy: actorId, allowedLocationIds: branchOnly, idempotencyKey: `${TAG}-count-refused`,
   });
   assert.equal(refused.status, "INVALID", "creating a count in a branch outside scope must be refused");
 
-  const mainCount = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId });
+  const mainCount = await createStockCount({ tenantId, locationId: mainLocation, createdBy: actorId, idempotencyKey: `${TAG}-count-main-scope` });
   assert.equal(mainCount.status, "CREATED");
   if (mainCount.status !== "CREATED") return;
   const visible = await listStockCounts(tenantId, "DRAFT", 200, null, null, branchOnly);

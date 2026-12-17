@@ -5935,6 +5935,15 @@ export async function processPosReturn(input: {
     merchantAbsorbApprovedByUserId?: string | null;
   };
 }): Promise<PosPartialReturnResult> {
+  const requestHash = crypto.createHash("sha256").update(JSON.stringify({
+    orderId: input.orderId, deviceId: input.deviceId, shiftId: input.shiftId,
+    actorUserId: input.actorUserId, approvedByUserId: input.approvedByUserId?.trim() || null,
+    mode: input.mode, note: input.note ?? null, preferredRefundMethod: input.preferredRefundMethod ?? null,
+    isVoid: input.isVoid === true, voidReason: input.voidReason ?? null, voidShiftId: input.voidShiftId ?? null,
+    restaurantCancellation: input.restaurantCancellation ?? null,
+    lines: input.lines.map((line) => ({ orderItemId: String(line.orderItemId), packQty: line.packQty }))
+      .sort((a, b) => a.orderItemId.localeCompare(b.orderItemId)),
+  })).digest("hex");
   const requestedMap = new Map<string, number>();
   for (const line of input.lines) {
     const id = parsePosReturnOrderItemId(line.orderItemId);
@@ -5970,10 +5979,15 @@ export async function processPosReturn(input: {
       sale_location_id: string | null;
       return_location_id: string | null;
       cross_branch: boolean;
+      request_hash: string | null;
+      note: string | null;
+      returned_by: string;
+      approved_by: string | null;
     }>(
       `SELECT id, order_id, pos_device_id, return_mode, is_void, refund_amount, settlement_status,
               created_at, pricing_adjustment_amount, remaining_amount_after_return,
-              preferred_refund_method, shift_id, sale_location_id, return_location_id, cross_branch
+              preferred_refund_method, shift_id, sale_location_id, return_location_id, cross_branch,
+              request_hash, note, returned_by, approved_by
          FROM bms_pos_returns
         WHERE tenant_id = $1 AND idempotency_key = $2
         LIMIT 1`,
@@ -5982,6 +5996,12 @@ export async function processPosReturn(input: {
     if (replay.rows[0]) {
       const existing = replay.rows[0];
       if (existing.order_id !== input.orderId
+          || (existing.request_hash !== null && existing.request_hash !== requestHash)
+          || (existing.request_hash === null && (existing.note !== (input.note ?? null)
+            || existing.returned_by !== input.actorUserId
+            || (existing.approved_by !== (input.approvedByUserId?.trim() || null)
+              && ((input.approvedByUserId?.trim() || null) !== null
+                || existing.approved_by !== input.actorUserId))))
           || existing.pos_device_id !== input.deviceId
           || existing.return_mode !== input.mode
           || existing.is_void !== (input.isVoid === true)
@@ -6578,7 +6598,7 @@ export async function processPosReturn(input: {
       }
       // ถ้าแคชเชียร์มีสิทธิ์อนุมัติเอง ให้เก็บตัวตนไว้ใน audit column ด้วย
       // ไม่ปล่อย approved_by เป็น NULL จนรายงานแยกไม่ออกว่าอนุมัติแล้วหรือข้อมูลขาด
-      if (!approvedBy && actorCanApprove) approvedBy = input.actorUserId;
+      if (!approverCanApprove && actorCanApprove) approvedBy = input.actorUserId;
     }
 
     // The order row is locked above: prior evidence and this new return share one serialised
@@ -6603,15 +6623,15 @@ export async function processPosReturn(input: {
          (tenant_id, order_id, pos_device_id, shift_id, returned_by, approved_by, return_mode,
           refund_amount, settlement_status, idempotency_key, note, is_void, merchant_absorbed_amount,
           pricing_adjustment_amount, remaining_amount_after_return, preferred_refund_method,
-          source_channel, sale_location_id, return_location_id, cross_branch, financial_snapshot)
+          source_channel, sale_location_id, return_location_id, cross_branch, financial_snapshot, request_hash)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $9, $10, $11, $12, $13, $14, $15,
-               $16, $17, $18, $19, $20::jsonb)
+               $16, $17, $18, $19, $20::jsonb, $21)
        RETURNING id, created_at`,
       [input.tenantId, input.orderId, input.deviceId, input.shiftId, input.actorUserId, approvedBy,
         input.mode, roundedRefundAmount, input.idempotencyKey, input.note ?? null,
         input.isVoid === true, merchantAbsorbedAmount, pricingAdjustmentAmount, remainingAmount,
         input.preferredRefundMethod ?? null, order.channel, saleLocationId, returnLocationId,
-        crossBranch, JSON.stringify(financialSnapshot)]
+        crossBranch, JSON.stringify(financialSnapshot), requestHash]
     );
     const posReturnId = ret.rows[0].id;
 
@@ -8789,16 +8809,25 @@ export async function blindReturnPosSale(input: {
     return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
   }
 
-  const lines = input.lines
-    .map((l) => ({
-      sku: l.sku.trim(),
-      size: l.size.trim(),
-      qty: Math.trunc(Number(l.qty)),
-      unitRefund: Math.round(Number(l.unitRefund) * 100) / 100,
-    }))
-    .filter((l) => l.sku && l.size && Number.isInteger(l.qty) && l.qty > 0
-      && Number.isFinite(l.unitRefund) && l.unitRefund >= 0);
-  if (lines.length === 0) return { status: "EMPTY" };
+  if (!Array.isArray(input.lines) || input.lines.length === 0) return { status: "EMPTY" };
+  if (input.lines.some((line) => !line || typeof line !== "object"
+    || typeof line.sku !== "string" || !line.sku.trim()
+    || typeof line.size !== "string" || !line.size.trim()
+    || typeof line.qty !== "number" || !Number.isSafeInteger(line.qty) || line.qty <= 0
+    || typeof line.unitRefund !== "number" || !Number.isFinite(line.unitRefund)
+    || line.unitRefund < 0 || !Number.isSafeInteger(Math.round(line.unitRefund * 100))
+    || Math.abs(Math.round(line.unitRefund * 100) - line.unitRefund * 100) > 1e-7)) {
+    return { status: "INVALID", reason: "รายการคืนสินค้าไม่ถูกต้อง" };
+  }
+  const lines = input.lines.map((line) => ({
+    sku: line.sku.trim(), size: line.size.trim(), qty: line.qty, unitRefund: line.unitRefund,
+  }));
+  const requestHash = crypto.createHash("sha256").update(JSON.stringify({
+    deviceId: input.deviceId, shiftId: input.shiftId, actorUserId: input.actorUserId,
+    approvedByUserId: input.approvedByUserId, reason, customerId: input.customerId ?? null,
+    customerNote: input.customerNote ?? null,
+    lines: [...lines].sort((a, b) => `${a.sku}:${a.size}:${a.qty}:${a.unitRefund}`.localeCompare(`${b.sku}:${b.size}:${b.qty}:${b.unitRefund}`)),
+  })).digest("hex");
 
   const client = await getClient();
   try {
@@ -8812,12 +8841,35 @@ export async function blindReturnPosSale(input: {
         WHERE tenant_id = $1 AND id = $2 AND device_id = $3 FOR UPDATE`,
       [input.tenantId, input.shiftId, input.deviceId]
     );
-    const replay = await client.query<{ id: string; refund_amount: string }>(
-      `SELECT id, refund_amount FROM bms_pos_blind_returns
+    const replay = await client.query<{ id: string; refund_amount: string; request_hash: string | null;
+      device_id: string; shift_id: string; returned_by: string; approved_by: string;
+      reason: string; customer_id: string | null; customer_note: string | null }>(
+      `SELECT id, refund_amount, request_hash, device_id, shift_id, returned_by, approved_by,
+              reason, customer_id, customer_note FROM bms_pos_blind_returns
         WHERE tenant_id = $1 AND idempotency_key = $2`,
       [input.tenantId, idempotencyKey]
     );
     if (replay.rows[0]) {
+      const existing = replay.rows[0];
+      let legacyMatches = false;
+      if (existing.request_hash === null) {
+        const oldLines = await client.query<{ product_sku: string; size: string; qty: number; unit_refund: string }>(
+          `SELECT product_sku, size, qty, unit_refund FROM bms_pos_blind_return_items
+            WHERE tenant_id = $1 AND blind_return_id = $2`, [input.tenantId, existing.id]);
+        const normalize = (rows: Array<{ sku: string; size: string; qty: number; unitRefund: number }>) =>
+          rows.map((line) => `${line.sku}:${line.size}:${line.qty}:${line.unitRefund.toFixed(2)}`).sort();
+        legacyMatches = existing.device_id === input.deviceId && existing.shift_id === input.shiftId
+          && existing.returned_by === input.actorUserId && existing.approved_by === input.approvedByUserId
+          && existing.reason === reason && existing.customer_id === (input.customerId ?? null)
+          && existing.customer_note === (input.customerNote ?? null)
+          && JSON.stringify(normalize(oldLines.rows.map((line) => ({
+            sku: line.product_sku, size: line.size, qty: Number(line.qty), unitRefund: Number(line.unit_refund),
+          })))) === JSON.stringify(normalize(lines));
+      }
+      if (existing.request_hash === null ? !legacyMatches : existing.request_hash !== requestHash) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: "idempotencyKey นี้ใช้กับรายการคืนอื่นแล้ว" };
+      }
       await client.query("ROLLBACK");
       return {
         status: "RETURNED",
@@ -8885,12 +8937,12 @@ export async function blindReturnPosSale(input: {
     const head = await client.query<{ id: string }>(
       `INSERT INTO bms_pos_blind_returns
          (tenant_id, location_id, device_id, shift_id, returned_by, approved_by,
-          reason, customer_id, customer_note, refund_amount, idempotency_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+          reason, customer_id, customer_note, refund_amount, idempotency_key, request_hash)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        RETURNING id`,
       [input.tenantId, locationId, input.deviceId, input.shiftId, input.actorUserId,
         input.approvedByUserId, reason, input.customerId ?? null, input.customerNote ?? null,
-        refundAmount, idempotencyKey]
+        refundAmount, idempotencyKey, requestHash]
     );
     const blindReturnId = head.rows[0].id;
 

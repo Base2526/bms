@@ -29,7 +29,7 @@ import { generateResponse } from "./ai";
 import { formatGeneratedCustomerReply } from "./customerReplyPresentation";
 import { runApprovedTool, runToolLoop, type ToolTraceEntry } from "./tools/runtime";
 import { recordCustomerAiRequest, type AiRequestStatus } from "./aiRequestHistory";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { customerTools } from "./tools/catalog";
 import { answerBmsPresales } from "./platformPresalesAssistant";
 import { boardGameCustomerGuard, boardGameUrgentGuard, BOARD_GAME_CUSTOMER_GUARD_POLICY } from "./boardGameCustomerGuard";
@@ -1994,6 +1994,17 @@ async function runPipelineInternal(
   const { intent, entities } = understanding;
   const classifiedIntent = classifyCustomerIntent(aiInputMessage, understanding, profile.businessArchetype);
   let execCtx = customerExecCtx(tenantId, channel, customerRef, convId, aiRequestId);
+  const consentText = rawSafetyMessage.trim();
+  const directRestockOptIn = /(?:แจ้งเตือน|แจ้งด้วย|บอกด้วย|ทักเมื่อ|แจ้งเมื่อ|notify me|let me know|alert me)/i.test(consentText)
+    && /(?:ของเข้า|มีของ|มีสินค้า|สินค้าเข้า|stock|available|พร้อมขาย)/i.test(consentText);
+  const previousAssistant = history.at(-1)?.role === "assistant" ? history.at(-1)?.latestContent ?? "" : "";
+  const confirmedRestockOffer = /^(?:ได้|ใช่|ตกลง|โอเค|เอา|ครับ|ค่ะ|yes|sure|ok)(?:ครับ|ค่ะ|คะ)?[.!\s]*$/i.test(consentText)
+    && /(?:แจ้งเตือน|แจ้งเมื่อ|บอกเมื่อ|notify|let you know)/i.test(previousAssistant)
+    && /(?:ของเข้า|มีของ|stock|available)/i.test(previousAssistant);
+  if (directRestockOptIn || confirmedRestockOffer) {
+    execCtx.restockConsentHash = createHash("sha256")
+      .update(JSON.stringify([previousAssistant, consentText])).digest("hex");
+  }
   execCtx.locale = englishReply ? "en" : "th";
   if (storedState.pendingStockQuantity && (choiceResolution.kind !== "none" ||
       !/^\d{1,6}\s*(?:ชิ้น|หน่วย|units?)?\s*(?:ค่ะ|คะ|ครับ)?$/i.test(rawSafetyMessage.trim()))) {
@@ -2665,6 +2676,11 @@ async function runPipelineInternal(
         data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
     }
     if (stockAction && stockAction.action !== "REVISE") {
+      if (stockAction.action === "RESTOCK") {
+        // A server-rendered restock choice is itself an explicit customer opt-in.
+        execCtx.restockConsentHash = createHash("sha256")
+          .update(JSON.stringify([stockAction.sku, stockAction.size, rawSafetyMessage.trim()])).digest("hex");
+      }
       const received = await executeCustomerTool(stockAction.action === "RESTOCK" ? "subscribe_restock_notification" : "check_stock",
         stockAction.action === "RESTOCK" ? { sku: stockAction.sku, size: stockAction.size }
           : { product: stockAction.sku, ...(stockAction.size ? { size: stockAction.size } : {}) }, execCtx);

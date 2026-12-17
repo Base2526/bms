@@ -16,6 +16,8 @@ export type CustomerAssistantMode = "shop_commerce" | "bms_presales";
 /** context ที่ runtime ส่งให้ execute() — tenant มาจาก server เสมอ (model เลือกไม่ได้) */
 export type ExecCtx = {
   tenantId: string;
+  /** Server-verified current-message consent evidence; never supplied by the model. */
+  restockConsentHash?: string;
   surface: ToolSurface;
   /** Server-created opaque correlation for owner history, usage and tool audit. */
   aiRequestId?: string;
