@@ -160,7 +160,8 @@ export async function saveCustomerCheckoutDetails(
   tenantId: string,
   channel: string,
   customerRef: string,
-  input: SaveCustomerCheckoutDetailsInput
+  input: SaveCustomerCheckoutDetailsInput,
+  auditActor?: string | null,
 ): Promise<{ customerId: string; status: CustomerCheckoutStatus }> {
   const recipientName = cleanOptional(input.recipientName);
   const phone = cleanOptional(input.phone);
@@ -285,6 +286,17 @@ export async function saveCustomerCheckoutDetails(
       );
     }
 
+    if (auditActor) {
+      await client.query(
+        `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+         VALUES ($1, $2, 'customer.checkout_update', $3, $4::jsonb)`,
+        [tenantId, auditActor, customerId, JSON.stringify({ fields: [
+          recipientName ? "recipientName" : null, phone ? "phone" : null,
+          shippingAddress ? "shippingAddress" : null, province ? "province" : null,
+          postcode ? "postcode" : null,
+        ].filter(Boolean) })]
+      );
+    }
     await client.query("COMMIT");
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}

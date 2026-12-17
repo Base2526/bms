@@ -101,10 +101,14 @@ export type UpdateLoyaltySettingsInput = Partial<LoyaltySettings>;
 
 export async function updateLoyaltySettings(
   tenantId: string,
-  input: UpdateLoyaltySettingsInput
+  input: UpdateLoyaltySettingsInput,
+  auditActor?: AuditActorInput
 ): Promise<LoyaltySettings> {
-  const cur = await getLoyaltySettings(tenantId);
-  const next: LoyaltySettings = { ...cur, ...input };
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+    const current = await getLoyaltySettingsInTx(client, tenantId);
+    const next: LoyaltySettings = { ...current, ...input };
 
   // กันค่าที่ทำให้บิลคิดไม่ได้ — DB มี CHECK อยู่แล้วแต่ error ที่นี่อ่านง่ายกว่า
   if (next.redeemPointsPerUnit <= 0) throw new Error("จำนวนแต้มต่อหน่วยแลกต้องมากกว่า 0");
@@ -113,7 +117,7 @@ export async function updateLoyaltySettings(
   if (next.pointsExpireMonths < 0) throw new Error("อายุแต้มต้องไม่ติดลบ");
   if (next.earnPointsPerBaht < 0) throw new Error("อัตราได้แต้มต้องไม่ติดลบ");
 
-  await query(
+    await client.query(
     `INSERT INTO bms_loyalty_settings
        (tenant_id, enabled, earn_mode, earn_points_per_baht, visit_points, earn_min_spend,
         earn_base, redeem_points_per_unit, redeem_baht_per_unit, redeem_min_points,
@@ -132,11 +136,22 @@ export async function updateLoyaltySettings(
        max_discount_pct = EXCLUDED.max_discount_pct,
        points_expire_months = EXCLUDED.points_expire_months,
        updated_at = now()`,
-    [tenantId, next.enabled, next.earnMode, next.earnPointsPerBaht, next.visitPoints, next.earnMinSpend,
+      [tenantId, next.enabled, next.earnMode, next.earnPointsPerBaht, next.visitPoints, next.earnMinSpend,
       next.earnBase, next.redeemPointsPerUnit, next.redeemBahtPerUnit, next.redeemMinPoints,
       next.maxDiscountPct, next.pointsExpireMonths]
-  );
-  return next;
+    );
+    if (auditActor) await insertAuditInTx(client, {
+      tenantId, ...auditActor, action: "loyalty.settings.update", targetKind: "loyalty_settings",
+      meta: { ...next },
+    });
+    await client.query("COMMIT");
+    return next;
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // ---------------------------------------------------------------
@@ -182,7 +197,11 @@ export type UpsertTierInput = {
   active: boolean;
 };
 
-export async function upsertMembershipTier(tenantId: string, input: UpsertTierInput): Promise<MembershipTier> {
+export async function upsertMembershipTier(
+  tenantId: string,
+  input: UpsertTierInput,
+  auditActor?: AuditActorInput
+): Promise<MembershipTier> {
   const code = input.code.trim().toUpperCase();
   if (!code) throw new Error("ต้องระบุรหัสชั้นสมาชิก");
   if (input.discountType === "PERCENT" && input.discountValue > 100) {
@@ -190,8 +209,12 @@ export async function upsertMembershipTier(tenantId: string, input: UpsertTierIn
   }
   if (input.discountValue < 0) throw new Error("ส่วนลดต้องไม่ติดลบ");
 
-  if (input.id) {
-    const res = await query(
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+    let tier: MembershipTier;
+    if (input.id) {
+    const res = await client.query(
       `UPDATE bms_membership_tiers
           SET code = $3, name = $4, discount_type = $5, discount_value = $6,
               qualify_spend_12m = $7, qualify_points = $8, sort_order = $9, active = $10,
@@ -202,45 +225,82 @@ export async function upsertMembershipTier(tenantId: string, input: UpsertTierIn
         input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
     );
     if (!res.rowCount) throw new Error("ไม่พบชั้นสมาชิกนี้");
-    return mapTier(res.rows[0]);
+    tier = mapTier(res.rows[0]);
+    } else {
+    const res = await client.query(
+      `INSERT INTO bms_membership_tiers
+         (tenant_id, code, name, discount_type, discount_value, qualify_spend_12m,
+          qualify_points, sort_order, active)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (tenant_id, code) DO UPDATE SET
+         name = EXCLUDED.name, discount_type = EXCLUDED.discount_type,
+         discount_value = EXCLUDED.discount_value, qualify_spend_12m = EXCLUDED.qualify_spend_12m,
+         qualify_points = EXCLUDED.qualify_points, sort_order = EXCLUDED.sort_order,
+         active = EXCLUDED.active, updated_at = now()
+       RETURNING ${TIER_COLUMNS}`,
+      [tenantId, code, input.name.trim(), input.discountType, input.discountValue,
+        input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
+    );
+    tier = mapTier(res.rows[0]);
+    }
+    if (auditActor) await insertAuditInTx(client, {
+      tenantId, ...auditActor, action: "membership.tier.upsert", target: tier.id,
+      targetKind: "membership_tier", meta: { code: tier.code },
+    });
+    await client.query("COMMIT");
+    return tier;
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
   }
-
-  const res = await query(
-    `INSERT INTO bms_membership_tiers
-       (tenant_id, code, name, discount_type, discount_value, qualify_spend_12m,
-        qualify_points, sort_order, active)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-     ON CONFLICT (tenant_id, code) DO UPDATE SET
-       name = EXCLUDED.name, discount_type = EXCLUDED.discount_type,
-       discount_value = EXCLUDED.discount_value, qualify_spend_12m = EXCLUDED.qualify_spend_12m,
-       qualify_points = EXCLUDED.qualify_points, sort_order = EXCLUDED.sort_order,
-       active = EXCLUDED.active, updated_at = now()
-     RETURNING ${TIER_COLUMNS}`,
-    [tenantId, code, input.name.trim(), input.discountType, input.discountValue,
-      input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
-  );
-  return mapTier(res.rows[0]);
 }
 
 /**
  * ปิดใช้งานแทนการลบเมื่อยังมีสมาชิกอยู่ในชั้นนั้น — ลบทิ้งจะทำให้ tier_id ของ
  * ลูกค้ากลายเป็น NULL เงียบ ๆ (ON DELETE SET NULL) แล้วส่วนลดหายโดยไม่มีใครรู้
  */
-export async function deleteMembershipTier(tenantId: string, id: string): Promise<{ deleted: boolean; deactivated: boolean }> {
-  const inUse = await query<{ n: string }>(
+export async function deleteMembershipTier(
+  tenantId: string,
+  id: string,
+  auditActor?: AuditActorInput
+): Promise<{ deleted: boolean; deactivated: boolean }> {
+  const client = await getClient();
+  try {
+  await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+  const inUse = await client.query<{ n: string }>(
     `SELECT COUNT(*) AS n FROM bms_customers WHERE tenant_id = $1 AND tier_id = $2`,
     [tenantId, id]
   );
   if (Number(inUse.rows[0]?.n ?? 0) > 0) {
-    const res = await query(
+    const res = await client.query(
       `UPDATE bms_membership_tiers SET active = FALSE, updated_at = now()
         WHERE tenant_id = $1 AND id = $2`,
       [tenantId, id]
     );
-    return { deleted: false, deactivated: Boolean(res.rowCount) };
+    const result = { deleted: false, deactivated: Boolean(res.rowCount) };
+    if (auditActor) await insertAuditInTx(client, {
+      tenantId, ...auditActor, action: "membership.tier.delete", target: id,
+      targetKind: "membership_tier", meta: result,
+    });
+    await client.query("COMMIT");
+    return result;
   }
-  const res = await query(`DELETE FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
-  return { deleted: Boolean(res.rowCount), deactivated: false };
+  const res = await client.query(`DELETE FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
+  const result = { deleted: Boolean(res.rowCount), deactivated: false };
+  if (auditActor) await insertAuditInTx(client, {
+    tenantId, ...auditActor, action: "membership.tier.delete", target: id,
+    targetKind: "membership_tier", meta: result,
+  });
+  await client.query("COMMIT");
+  return result;
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // ---------------------------------------------------------------

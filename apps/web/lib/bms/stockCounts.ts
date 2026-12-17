@@ -13,8 +13,9 @@
 // =============================================================
 
 import type { PoolClient } from "pg";
-import { getClient, query } from "@/lib/db";
+import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { assertNoQualityHold, LotQualityHoldError, type QualityHoldRejection } from "./lotQuality";
 import { recordMovement } from "./movements";
 import { insertWithDailyDocNo } from "./dailyDocNo";
@@ -104,7 +105,7 @@ export async function listStockCounts(
   /** `null`/omitted = every branch (unrestricted actor or a device already pinned to its branch). */
   allowedLocationIds?: string[] | null,
 ): Promise<StockCount[]> {
-  const res = await query<any>(
+  const res = await queryInTenantTx<any>(tenantId,
     `SELECT c.*, l.name AS location_name, COALESCE(u.name, u.email) AS created_by_name
        FROM bms_stock_counts c
        LEFT JOIN bms_locations l ON l.id = c.location_id AND l.tenant_id = c.tenant_id
@@ -127,7 +128,7 @@ export async function listStockCounts(
   );
   if (!res.rows.length) return [];
 
-  const items = await query<any>(
+  const items = await queryInTenantTx<any>(tenantId,
     `SELECT i.*, p.name AS product_name
        FROM bms_stock_count_items i
        LEFT JOIN bms_products p ON p.sku = i.product_sku AND p.tenant_id = i.tenant_id
@@ -190,6 +191,9 @@ export async function createStockCount(input: {
   idempotencyKey?: string | null;
   allowedLocationIds?: string[] | null;
 }): Promise<CreateCountResult> {
+  if (!input.idempotencyKey?.trim() || input.idempotencyKey.trim().length < 8 || input.idempotencyKey.trim().length > 200) {
+    return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
+  }
   if (input.allowedLocationIds && !input.allowedLocationIds.includes(input.locationId)) {
     return { status: "INVALID", reason: "ไม่มีสิทธิ์นับสต็อกของสาขานี้" };
   }

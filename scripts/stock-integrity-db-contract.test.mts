@@ -252,7 +252,7 @@ for(const corrupt of [false,true]) test(`full return ${corrupt?'rejects missing 
 
 test('count rejects fractional input and applies only the variance after an intervening stock change',async()=>{
   const sku=await product('COUNT',false,10);
-  const c=await createStockCount({tenantId:tenant,locationId:location,createdBy:actor}); assert.equal(c.status,'CREATED'); if(c.status!=='CREATED')return;
+  const c=await createStockCount({tenantId:tenant,locationId:location,createdBy:actor,idempotencyKey:`${tenant}-integrity-count`}); assert.equal(c.status,'CREATED'); if(c.status!=='CREATED')return;
   const input={tenantId:tenant,countId:c.countId,sku,size:'BASE',actorUserId:actor};
   assert.equal((await recordCountItem({...input,countedQty:8.5})).status,'INVALID');
   assert.equal((await recordCountItem({...input,countedQty:8})).status,'OK');

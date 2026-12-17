@@ -156,6 +156,11 @@ rows turns the coupon into a branch-specific promotion. POS coupon preview and `
 check the order/device branch before applying the discount, so a branch-only coupon cannot be shown
 as usable at POS and then fail later at settlement.
 
+Low-stock lists, stock movements, and order reservations on the Products page are filtered to
+the signed-in operator's allowed branches. The staff assistant uses the same branch scope and
+omits customer name, phone and channel reference from its reservation result. An operator assigned to
+no branches receives no rows; an unrestricted operator keeps the shop-wide view.
+
 `bms_user_allowed_locations` is also optional for now. No rows for a user means existing tenant-wide
 RBAC still applies; once branch-restricted staff management is wired, rows in this table become the
 allow-list that list pages and mutations must respect in addition to the normal permission check.
@@ -531,6 +536,12 @@ When a customer explicitly opts in after an exact SKU/size is unavailable, the c
 call `subscribe_restock_notification`. The subscription is scoped to the server-established
 channel identity and is supported only on channels with real proactive push delivery: LINE,
 Facebook, and Instagram. The AI must not infer consent from a product question or purchase intent.
+The server checks the current message, an affirmative reply to the immediately preceding
+notification offer, or a selected server-rendered restock option, then stores a SHA-256 consent
+fingerprint. The SKU must be enabled for both
+`CUSTOMER_AI` and `ONLINE_ORDER`; usable stock across active branches is checked in one tenant
+transaction with the conversation, subscription, and audit writes. A duplicate request for the
+same customer, SKU, and size updates the existing subscription.
 
 This is more than a convenience reminder. It is a **sales-recovery workflow**:
 

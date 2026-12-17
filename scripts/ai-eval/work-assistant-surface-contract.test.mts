@@ -136,14 +136,14 @@ test("how-to replies remain numbered and actionable without an AI provider", () 
 test("live staff facts expose the missing grounding fields through approved tools", () => {
   const catalog = read("apps/web/lib/bms/tools/catalog.ts");
   assert.match(catalog, /name: "get_variant_reservations"[\s\S]*?permission: "order\.view"/);
-  assert.match(catalog, /listVariantReservations\(ec\.tenantId, sku, size\)/);
+  assert.match(catalog, /listVariantReservations\(ec\.tenantId, sku, size, allowedLocationIds\)/);
   assert.match(catalog, /name: "analyze_pos_shift"[\s\S]*?permission: "pos\.shift\.report\.all"/);
   assert.match(catalog, /getPosShiftExportData\(ec\.tenantId, selectedShiftId, null\)/);
   assert.match(catalog, /findPosShiftOrderReference\(ec\.tenantId, \{ orderId, receiptNo \}\)/);
   assert.match(catalog, /expectedCashHidden[\s\S]*hidden by blind-close/);
   assert.match(catalog, /expectedCashHidden[\s\S]*ไม่เปิดเผย expected cash หรือรายการประกอบยอด/);
   assert.match(catalog, /countedCashComparison/);
-  assert.match(catalog, /customerPhone: _phone, customerRef: _ref/);
+  assert.match(catalog, /customerName: _name, customerPhone: _phone, customerRef: _ref/);
   assert.match(catalog, /earnBase: settings\.earnBase/);
   assert.match(catalog, /name: "get_dashboard"[\s\S]*?fetchedAt: new Date\(\)\.toISOString\(\)/);
   assert.match(catalog, /source: "live_query"/);

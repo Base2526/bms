@@ -24,6 +24,28 @@ import {
 } from "../apps/web/lib/bms/loyaltyMath.ts";
 import { priceLinesByQty, type PriceTier } from "../apps/web/lib/bms/pricing.ts";
 
+test("loyalty settings writes are tenant-scoped and audited in the same transaction", () => {
+  const membership = readFileSync(new URL("../apps/web/lib/bms/membership.ts", import.meta.url), "utf8");
+  const resolver = readFileSync(new URL("../apps/web/graphql/bmsMembership.ts", import.meta.url), "utf8");
+  const start = membership.indexOf("export async function updateLoyaltySettings(");
+  const end = membership.indexOf("// ---------------------------------------------------------------\n// ชั้นสมาชิก", start);
+  const service = membership.slice(start, end);
+  assert.match(service, /beginTenantTx\(client, tenantId/);
+  assert.match(service, /getLoyaltySettingsInTx\(client, tenantId\)/);
+  assert.match(service, /insertAuditInTx\(client,[\s\S]*action: "loyalty\.settings\.update"/);
+  assert.ok(service.indexOf("insertAuditInTx(client") < service.indexOf('client.query("COMMIT")'));
+  assert.match(resolver, /updateLoyaltySettings\(getTenantId\(ctx\), args\.input, auditActorFromCtx\(ctx\)\)/);
+
+  const tierStart = membership.indexOf("export async function upsertMembershipTier(");
+  const tierEnd = membership.indexOf("// ---------------------------------------------------------------\n// สมาชิก", tierStart);
+  const tierService = membership.slice(tierStart, tierEnd);
+  assert.match(tierService, /beginTenantTx\(client, tenantId/);
+  assert.match(tierService, /action: "membership\.tier\.upsert"/);
+  assert.match(tierService, /action: "membership\.tier\.delete"/);
+  assert.match(resolver, /upsertMembershipTier\(getTenantId\(ctx\), args\.input, auditActorFromCtx\(ctx\)\)/);
+  assert.match(resolver, /deleteMembershipTier\(getTenantId\(ctx\), args\.id, auditActorFromCtx\(ctx\)\)/);
+});
+
 const settings = (over: Partial<LoyaltySettings> = {}): LoyaltySettings => ({
   ...DEFAULT_LOYALTY_SETTINGS,
   enabled: true,

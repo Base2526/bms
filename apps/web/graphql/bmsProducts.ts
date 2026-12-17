@@ -40,7 +40,13 @@ import {
   upsertProductCatalogVariant,
 } from "@/lib/bms/productConfiguration";
 import { getProductStockPolicy } from "@/lib/bms/productStockPolicies";
-import { userCanAccessLocation } from "@/lib/bms/locations";
+import { allowedLocationIdsForUser, userCanAccessLocation } from "@/lib/bms/locations";
+
+async function readLocationScope(ctx: any): Promise<string[] | null> {
+  const actorId = String(ctx?.admin?.id ?? "");
+  if (!actorId) return [];
+  return allowedLocationIdsForUser(getTenantId(ctx), actorId);
+}
 
 function toGqlError(err: any): never {
   // ทุก error จาก service ถูกห่อเป็น 400 เหมือนกันหมด ทั้งที่บางอันไม่ใช่ความผิด
@@ -142,7 +148,7 @@ export const bmsProductsResolvers = {
     },
     async bmsLowStock(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "product.view");
-      const rows = await listLowStock(getTenantId(ctx));
+      const rows = await listLowStock(getTenantId(ctx), null, await readLocationScope(ctx));
       return rows.map((row) => ({
         ...row,
         locationId: row.location_id,
@@ -156,7 +162,7 @@ export const bmsProductsResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "product.view");
-      return listMovements(getTenantId(ctx), args.sku, args.size ?? null, args.limit ?? 50);
+      return listMovements(getTenantId(ctx), args.sku, args.size ?? null, args.limit ?? 50, await readLocationScope(ctx));
     },
     async bmsVariantReservations(
       _p: unknown,
@@ -175,7 +181,7 @@ export const bmsProductsResolvers = {
         });
       }
       try {
-        return await listVariantReservations(getTenantId(ctx), sku, size);
+        return await listVariantReservations(getTenantId(ctx), sku, size, await readLocationScope(ctx));
       } catch (err) {
         toGqlError(err);
       }

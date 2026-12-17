@@ -864,13 +864,15 @@ export async function listVariantReservations(
    * ที่คนกดก่อนเสมอ ถ้าตอบได้แค่รายไซซ์ คนที่กดตัวรวมจะไม่ได้คำตอบ
    */
   size: string | null,
+  allowedLocationIds?: string[] | null,
 ): Promise<VariantReservations> {
   const inv = await query<{ reserved_total: number }>(
     `SELECT COALESCE(SUM(reserved_stock), 0)::int AS reserved_total
        FROM bms_inventory
       WHERE tenant_id = $1 AND product_sku = $2
-        AND ($3::text IS NULL OR size = $3)`,
-    [tenantId, sku, size],
+        AND ($3::text IS NULL OR size = $3)
+        AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))`,
+    [tenantId, sku, size, allowedLocationIds ?? null],
   );
   const reservedTotal = Number(inv.rows[0]?.reserved_total ?? 0);
 
@@ -921,6 +923,7 @@ export async function listVariantReservations(
       WHERE v.tenant_id = $1
         AND v.product_sku = $2
         AND ($3::text IS NULL OR v.size = $3)
+        AND ($6::uuid[] IS NULL OR v.location_id = ANY($6::uuid[]))
         AND o.status = ANY($4::text[])
       GROUP BY o.id, v.size, o.status, o.channel, o.customer_ref, c.name, c.phone,
                l.name, l.branch_code, d.status
@@ -932,6 +935,7 @@ export async function listVariantReservations(
       size,
       [...RESERVATION_HOLDING_STATUSES],
       RESERVATION_LIST_LIMIT,
+      allowedLocationIds ?? null,
     ],
   );
 
@@ -975,10 +979,11 @@ export async function listVariantReservations(
           WHERE v.tenant_id = $1
             AND v.product_sku = $2
             AND ($3::text IS NULL OR v.size = $3)
+            AND ($5::uuid[] IS NULL OR v.location_id = ANY($5::uuid[]))
             AND o.status = ANY($4::text[])
           GROUP BY v.order_id, v.size
        ) g`,
-    [tenantId, sku, size, [...RESERVATION_HOLDING_STATUSES]],
+    [tenantId, sku, size, [...RESERVATION_HOLDING_STATUSES], allowedLocationIds ?? null],
   );
   const attributedTotal = Number(agg.rows[0]?.attributed_total ?? 0);
 

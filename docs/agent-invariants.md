@@ -60,7 +60,10 @@ Since 2026-07, Claude drives two separate tool-calling surfaces over the same ru
   `reorder`/`subscribe_restock_notification`. No sensitive tool is ever exposed here.
   Out-of-stock/not-found replies must offer a verified alternative size or product from these tools
   rather than ending at "not found", and the model may create a restock subscription only after the
-  customer explicitly opts in. AI-first; falls back to the old deterministic rule-based path only
+  customer explicitly opts in. The server verifies the current customer message, an affirmative
+  reply to the immediately preceding offer, or a server-rendered restock choice; subscription and
+  audit commit together, with a hashed consent fingerprint instead of raw text. AI-first; falls back
+  to the old deterministic rule-based path only
   when the tenant has no AI credentials or has exhausted its shared-key quota — never mid-loop, to
   avoid duplicate writes.
   Post-order delivery collection is **identity-first and PII-minimizing**: `get_customer_checkout` /
@@ -2271,6 +2274,10 @@ fall back to published details with full conditions or an explicit unknown/branc
 `lib/bms/{stockTransfers,stockCounts,dailyDocNo}.ts`, the REST admin routes under
 `/api/bms/inventory/*`, and migration `7.98` own inter-branch transfers and shelf counts. Full state,
 audit, and rollout detail: [business/inventory.md](business/inventory.md#multiple-branches-transfers-and-counts-798).
+Migration `10.170` closes the missing-GUC RLS fallback on transfer, count, transfer-lot and restock
+tables. Their reads run under tenant context. Low-stock, movement and reservation reads use the
+authenticated operator's branch allowlist, including the staff assistant. Count creation needs a
+stable key; `inventory.count.apply` can read draft counts without gaining count/edit/cancel rights.
 
 Since `9.35`, an inventory row also carries non-sellable `quarantine_stock`. Product administration
 must name the branch on every adjustment and reorder-point write. A transfer receive partitions sent

@@ -128,8 +128,8 @@ export default function StockCountsPage() {
   }, [uiText, filter]);
 
   useEffect(() => {
-    if (canUse) void load();
-  }, [canUse, load]);
+    if (canUse || canApply) void load();
+  }, [canUse, canApply, load]);
 
   async function post(payload: Record<string, unknown>): Promise<any | null> {
     setBusy(true);
@@ -248,7 +248,7 @@ export default function StockCountsPage() {
     }
   }
 
-  if (!permsLoading && !canUse) {
+  if (!permsLoading && !canUse && !canApply) {
     return <Alert closable type="error" showIcon message={uiText("admin_ui.you_do_not_have_permission_to_view_this_ec514")} />;
   }
 
@@ -270,7 +270,7 @@ export default function StockCountsPage() {
         <Button
           type="primary"
           icon={<PlusOutlined />}
-          disabled={activeLocations.length === 0}
+          disabled={!canUse || activeLocations.length === 0}
           onClick={() => {
             createForm.resetFields();
             if (activeLocations.length === 1) createForm.setFieldsValue({ locationId: activeLocations[0].id });
@@ -373,7 +373,7 @@ export default function StockCountsPage() {
                 cancelText={uiText("admin_ui.no_d73fb")}
                 onConfirm={() => void cancel(open)}
               >
-                <Button danger>{uiText("admin_ui.cancel_count_74e1b")}</Button>
+                <Button danger disabled={!canUse}>{uiText("admin_ui.cancel_count_74e1b")}</Button>
               </Popconfirm>
               <Popconfirm
                 title={uiText("admin_ui.post_and_adjust_stock_56a22", { v0: open.countNo })}
@@ -427,7 +427,7 @@ export default function StockCountsPage() {
               />
             </Space>
 
-            {open.status === "DRAFT" && (
+            {open.status === "DRAFT" && canUse && (
               <Card size="small" title={uiText("admin_ui.enter_count_8298f")}>
                 <Form
                   form={itemForm}

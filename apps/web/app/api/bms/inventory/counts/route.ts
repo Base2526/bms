@@ -28,7 +28,8 @@ export const dynamic = "force-dynamic";
 const STATUSES: StockCountStatus[] = ["DRAFT", "APPLIED", "CANCELLED"];
 
 async function handleGET(req: NextRequest) {
-  const auth = await authorizeAdminRoute("inventory.count");
+  let auth = await authorizeAdminRoute("inventory.count");
+  if (!auth.ok && auth.status === 403) auth = await authorizeAdminRoute("inventory.count.apply");
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
 
   const raw = req.nextUrl.searchParams.get("status");

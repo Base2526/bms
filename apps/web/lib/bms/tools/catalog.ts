@@ -1285,14 +1285,15 @@ const getVariantReservationsTool: BmsTool = {
   execute: async (args, ec): Promise<ToolResult> => {
     const sku = reqString(args, "sku");
     const size = optString(args, "size") ?? null;
-    const reservations = await listVariantReservations(ec.tenantId, sku, size);
+    const actorId = String(ec.ctx?.admin?.id ?? "");
+    const allowedLocationIds = actorId ? await allowedLocationIdsForUser(ec.tenantId, actorId) : [];
+    const reservations = await listVariantReservations(ec.tenantId, sku, size, allowedLocationIds);
     return {
       ok: true,
       data: {
         ...reservations,
-        // The page resolver may show phone/reference to an authorized human. The Assistant only
-        // needs the order and a display name to answer who holds stock, so omit extra PII here.
-        orders: reservations.orders.map(({ customerPhone: _phone, customerRef: _ref, ...order }) => order),
+        // The staff assistant can identify a hold by bill and branch without exporting CRM identity.
+        orders: reservations.orders.map(({ customerName: _name, customerPhone: _phone, customerRef: _ref, ...order }) => order),
         verifiedAt: new Date().toISOString(),
       },
     };
@@ -1319,6 +1320,9 @@ const subscribeRestockNotificationTool: BmsTool = {
     if (!ec.channel || !ec.customerRef) {
       return { ok: false, error: "ไม่พบตัวตนลูกค้าจากช่องทางนี้" };
     }
+    if (!ec.restockConsentHash) {
+      return { ok: false, error: "ยังไม่มีคำขอแจ้งเตือนของเข้าที่ลูกค้าระบุชัดในข้อความปัจจุบัน" };
+    }
     const result = await subscribeToRestock({
       tenantId: ec.tenantId,
       channel: ec.channel,
@@ -1327,6 +1331,7 @@ const subscribeRestockNotificationTool: BmsTool = {
       size: reqString(args, "size"),
       requestedQty: optInt(args, "requestedQty", 1, 999),
       actor: ec.actor,
+      consentEvidenceHash: ec.restockConsentHash,
     });
     return { ok: true, data: result };
   },
@@ -2697,19 +2702,11 @@ const saveCustomerCheckoutDetailsTool: BmsTool = {
         addressLabel: optString(args, "addressLabel") ?? null,
         province: optString(args, "province") ?? null,
         postcode: optString(args, "postcode") ?? null,
-      }
+      },
+      ec.actor ?? "ai:customer"
     );
     // ที่อยู่/จังหวัดเพิ่งมาถึง → คิดค่าส่งของออร์เดอร์ที่ยังไม่จ่ายใหม่ (7.47)
     if (saved.customerId) await recalculateOrderShipping(ec.tenantId, saved.customerId);
-    await auditWrite(ec, "customer.checkout_update", saved.customerId, {
-      fields: [
-        optString(args, "recipientName") ? "recipientName" : null,
-        optString(args, "phone") ? "phone" : null,
-        optString(args, "shippingAddress") ? "shippingAddress" : null,
-        optString(args, "province") ? "province" : null,
-        optString(args, "postcode") ? "postcode" : null,
-      ].filter(Boolean),
-    });
     return { ok: true, data: saved.status };
   },
 };

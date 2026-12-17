@@ -1972,7 +1972,7 @@ export async function setReorderPoint(
   }
 }
 
-export async function listLowStock(tenantId: string, locationId?: string | null): Promise<
+export async function listLowStock(tenantId: string, locationId?: string | null, allowedLocationIds?: string[] | null): Promise<
   Array<VariantRow & { sku: string; name: string; available: number }>
 > {
   const res = await query<any>(
@@ -1985,10 +1985,11 @@ export async function listLowStock(tenantId: string, locationId?: string | null)
        JOIN bms_locations loc ON loc.tenant_id = i.tenant_id AND loc.id = i.location_id
       WHERE i.tenant_id = $1
         AND ($2::uuid IS NULL OR i.location_id=$2::uuid)
+        AND ($3::uuid[] IS NULL OR i.location_id = ANY($3::uuid[]))
         AND (i.current_stock - i.reserved_stock) <= i.reorder_point
         AND p.active
       ORDER BY available ASC, loc.name, p.name`,
-    [tenantId, locationId || null]
+    [tenantId, locationId || null, allowedLocationIds ?? null]
   );
   return res.rows;
 }

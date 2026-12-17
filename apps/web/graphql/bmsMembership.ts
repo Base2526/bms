@@ -109,8 +109,7 @@ export const bmsMembershipResolvers = {
     async bmsUpdateLoyaltySettings(_p: unknown, args: { input: UpdateLoyaltySettingsInput }, ctx: any) {
       await requirePermission(ctx, "loyalty.settings");
       try {
-        const settings = await updateLoyaltySettings(getTenantId(ctx), args.input);
-        await audit(ctx, "loyalty.settings.update", null, { ...args.input });
+        const settings = await updateLoyaltySettings(getTenantId(ctx), args.input, auditActorFromCtx(ctx));
         return settings;
       } catch (e: any) {
         badInput(e, "บันทึกการตั้งค่าโปรแกรมสะสมแต้มไม่สำเร็จ");
@@ -120,8 +119,7 @@ export const bmsMembershipResolvers = {
     async bmsUpsertMembershipTier(_p: unknown, args: { input: UpsertTierInput }, ctx: any) {
       await requirePermission(ctx, "loyalty.settings");
       try {
-        const tier = await upsertMembershipTier(getTenantId(ctx), args.input);
-        await audit(ctx, "membership.tier.upsert", tier.id, { code: tier.code });
+        const tier = await upsertMembershipTier(getTenantId(ctx), args.input, auditActorFromCtx(ctx));
         return tier;
       } catch (e: any) {
         badInput(e, "บันทึกชั้นสมาชิกไม่สำเร็จ");
@@ -130,8 +128,7 @@ export const bmsMembershipResolvers = {
 
     async bmsDeleteMembershipTier(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "loyalty.settings");
-      const res = await deleteMembershipTier(getTenantId(ctx), args.id);
-      await audit(ctx, "membership.tier.delete", args.id, res);
+      const res = await deleteMembershipTier(getTenantId(ctx), args.id, auditActorFromCtx(ctx));
       return res;
     },
 

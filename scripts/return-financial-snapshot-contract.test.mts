@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "../apps/web/node_modules/typescript/lib/typescript.js";
@@ -147,7 +148,7 @@ test("migration is additive, immutable, rerunnable, no backfill; readiness cover
 // Execute the actual exported processPosReturn body, with strict SQL/dependency doubles.
 // This proves orchestration/rollback requests, not PostgreSQL locking or RLS.
 function harness(orderItemId = "1") {
-  const controls = { fail: "", exact: true, online: false, method: "CARD", noPayments: false, returnBranch: "branch-a", drawer: 1000, sourceLots: [] as any[] };
+  const controls = { fail: "", exact: true, online: false, method: "CARD", noPayments: false, returnBranch: "branch-a", drawer: 1000, sourceLots: [] as any[], approvalRequired: false };
   let state: any = { returns: [], items: [], allocations: [], audits: [], movements: [], stock: 0, lots: [], returnedLots: [], inheritedHolds: [] }, backup: any = null;
   const calls: string[] = []; let releases = 0, credits = 0;
   const result = (rows: any[] = []) => ({ rows, rowCount: rows.length });
@@ -178,7 +179,8 @@ function harness(orderItemId = "1") {
     if (sql.includes("INSERT INTO bms_pos_returns")) {
       if (controls.fail === "snapshot") throw new Error("snapshot write failed");
       const r = { id: `return-${state.returns.length + 1}`, key: p[8], order_id: p[1], pos_device_id: p[2], shift_id: p[3], return_mode: p[6], is_void: p[10], refund_amount: p[7],
-        created_at: "2026-10-15T00:00:00Z", preferred_refund_method: p[14], sale_location_id: p[16], return_location_id: p[17], cross_branch: p[18], financial_snapshot: JSON.parse(p[19]) };
+        created_at: "2026-10-15T00:00:00Z", preferred_refund_method: p[14], sale_location_id: p[16], return_location_id: p[17], cross_branch: p[18], financial_snapshot: JSON.parse(p[19]),
+        request_hash: p[20], note: p[9], returned_by: p[4], approved_by: p[5] };
       assert.ok(backup); assert.ok(parse(r.financial_snapshot, r.refund_amount.toFixed(2))); state.returns.push(r); return result([r]);
     }
     if (sql.includes("INSERT INTO bms_pos_return_items")) {
@@ -220,15 +222,17 @@ function harness(orderItemId = "1") {
     throw new Error(`Unexpected SQL: ${sql}`);
   } };
   const deps: any = {
+    crypto,
     getClient: async () => client, beginTenantTx: async (c: any, tenant: string, options: any) => {
       assert.equal(tenant, "tenant-a"); assert.equal(options.editorId, "user-a"); await c.query("BEGIN");
-    }, COUNTER_RETURN_UNSUPPORTED_CHANNELS: new Set(), cashierHasPermissionInTx: async () => true,
+    }, COUNTER_RETURN_UNSUPPORTED_CHANNELS: new Set(), cashierHasPermissionInTx: async (_client: any, _tenant: string, userId: string, permission: string) =>
+      permission === "pos.return.cross_branch" || userId === "user-a",
     normalizePricingSnapshot: () => ({}), missingGiftReturns: () => [], isSaleTimePricingSnapshot: () => controls.exact,
     priceRemainingLines: (lines: any[], requested = new Map()) => {
       const priced = lines.map(l => ({ id: l.id, remainingPackQty: l.packQty - l.returnedPackQty - (requested.get(l.id) ?? 0),
         amount: 100 * (l.packQty - l.returnedPackQty - (requested.get(l.id) ?? 0)) }));
       return { lines: priced, pricingSubtotal: priced.reduce((n: number, l: any) => n + l.amount, 0) };
-    }, buildReturnFinancialSnapshot: build, approvalRuleForRefundAmount: () => ({ requiredPermission: null }),
+    }, buildReturnFinancialSnapshot: build, approvalRuleForRefundAmount: () => ({ requiredPermission: controls.approvalRequired ? "payment.refund" : null }),
     orderRefundPaymentsForAllocation: (rows: any[]) => rows, mapRefundAllocation: (r: any) => r,
     drawerExpectedInTx: async () => controls.drawer, getVatSettings: async () => ({ blindClose: true }),
     recordMovement: async (_c: any, movement: any) => { assert.ok(backup); state.movements.push(movement); },
@@ -263,6 +267,28 @@ test("real return flow persists snapshot and audit atomically; retries do not wr
   h.controls.fail = "snapshot";
   assert.equal((await h.run()).replayed, true); assert.deepEqual(h.state(), before);
   assert.deepEqual(h.counts(), { releases: 2, credits: 2 });
+});
+
+test("return retry rejects a changed note and never attributes approval to an unqualified user", async () => {
+  const h = harness();
+  h.controls.approvalRequired = true;
+  const input = { approvedByUserId: "user-b", note: "original" };
+  assert.equal((await h.run(input)).status, "PARTIAL_RETURNED");
+  assert.equal(h.state().returns[0].approved_by, "user-a");
+  const before = structuredClone(h.state());
+  assert.equal((await h.run(input)).replayed, true);
+  assert.equal((await h.run({ ...input, note: "changed" })).status, "IDEMPOTENCY_CONFLICT");
+  assert.deepEqual(h.state(), before);
+});
+
+test("legacy return replay cannot substitute a different approver", async () => {
+  const h = harness();
+  h.controls.approvalRequired = true;
+  const input = { note: "legacy approval" };
+  assert.equal((await h.run(input)).status, "PARTIAL_RETURNED");
+  h.state().returns[0].request_hash = null;
+  assert.equal((await h.run(input)).replayed, true);
+  assert.equal((await h.run({ ...input, approvedByUserId: "user-b" })).status, "IDEMPOTENCY_CONFLICT");
 });
 
 test("POS return preserves a BIGSERIAL line id beyond JavaScript's safe integer in commit and replay", async () => {

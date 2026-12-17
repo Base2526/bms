@@ -179,21 +179,19 @@ test("reservation reports only usable remainder, rejects excess/mismatched lots 
   await assert.rejects(reserve(10, lots, 2, true), /movement failed/);
 });
 
-function restockHarness(usable: number) {
+function restockHarness(usable: number, options: { failAudit?: boolean; hiddenProduct?: boolean } = {}) {
   const quality = load("lotQuality", { "./operationQualityDispatch": {} });
   let sent = 0, attempts = 0, demoted = false;
+  let committed = 0, rolledBack = 0;
   const stockReads: string[] = [];
-  const service = load("restockSubscriptions", {
-    "./lotQuality": quality,
-    "./inbox": { channelSupportsPush: () => true, sendStaffMessage: async () => {
-      sent++; return { status: "SENT", delivered: true, messageId: 1 };
-    } },
-    "@/lib/db": { query: async (sql: string, params: any[]) => {
-      assert.equal(params[0], scope.tenantId);
+  const dbQuery = async (sql: string, params: any[] = []) => {
+      if (sql === "COMMIT") { committed++; return rows(); }
+      if (sql === "ROLLBACK") { rolledBack++; return rows(); }
+      if (params.length) assert.equal(params[0], scope.tenantId);
+      if (sql.includes("INSERT INTO bms_audit_log") && options.failAudit) throw new Error("audit failed");
       if (sql.includes("FROM bms_inventory i") || sql.includes("JOIN bms_inventory i")) {
         stockReads.push(sql);
-        // A physical shelf of 10 can have zero usable units. Exercise actual service
-        // branches with the shared SQL policy; database execution remains a separate suite.
+        if (options.hiddenProduct) return rows();
         const available = sql.includes(quality.usableStockSql("i")) ? usable : 10;
         if (sql.startsWith("UPDATE")) return rows(available > 0 ? [{}] : []);
         return rows([{ id: "subscription", name: "Product", product_name: "Product", product_sku: "sku", size: "BASE",
@@ -207,13 +205,21 @@ function restockHarness(usable: number) {
       if (sql.includes("SELECT s.id")) return rows([{ id: "subscription" }]);
       if (sql.includes("status = 'ACTIVE'")) demoted = true;
       return rows();
+    };
+  const service = load("restockSubscriptions", {
+    "./lotQuality": quality,
+    "./tenant": { beginTenantTx: async () => {} },
+    "./tenantQuery": { queryInTenantTx: async (_tenant: string, sql: string, params: any[]) => dbQuery(sql, params) },
+    "./inbox": { channelSupportsPush: () => true, sendStaffMessage: async () => {
+      sent++; return { status: "SENT", delivered: true, messageId: 1 };
     } },
+    "@/lib/db": { query: dbQuery, getClient: async () => ({ query: dbQuery, release: () => {} }) },
   });
-  return { service, stockReads, state: () => ({ sent, attempts, demoted }) };
+  return { service, stockReads, state: () => ({ sent, attempts, demoted }), tx: () => ({ committed, rolledBack }) };
 }
 test("held-only restock accepts a wait request but cannot become ready or send a customer message", async () => {
   const h = restockHarness(0);
-  assert.equal((await h.service.subscribeToRestock({ tenantId: scope.tenantId, channel: "line", customerRef: "customer", sku: "sku", size: "BASE" })).status, "SUBSCRIBED");
+  assert.equal((await h.service.subscribeToRestock({ tenantId: scope.tenantId, channel: "line", customerRef: "customer", sku: "sku", size: "BASE", consentEvidenceHash: "a".repeat(64) })).status, "SUBSCRIBED");
   assert.equal(await h.service.markRestockSubscriptionsReady(scope.tenantId, "sku", "BASE"), 0);
   assert.equal((await h.service.listRestockSubscriptions(scope.tenantId)).items[0].available, 0);
   assert.equal((await h.service.sendRestockNotification(scope.tenantId, "subscription", "Back in stock", scope.actorId)).status, "OUT_OF_STOCK");
@@ -223,11 +229,24 @@ test("held-only restock accepts a wait request but cannot become ready or send a
 });
 test("healthy restock retains subscription/ready/send behavior and reports usable quantity only", async () => {
   const h = restockHarness(3);
-  const result = await h.service.subscribeToRestock({ tenantId: scope.tenantId, channel: "line", customerRef: "customer", sku: "sku", size: "BASE" });
+  const result = await h.service.subscribeToRestock({ tenantId: scope.tenantId, channel: "line", customerRef: "customer", sku: "sku", size: "BASE", consentEvidenceHash: "a".repeat(64) });
   assert.equal(result.status, "IN_STOCK");
   assert.equal(result.available, 3);
   assert.equal(await h.service.markRestockSubscriptionsReady(scope.tenantId, "sku", "BASE"), 1);
   assert.equal((await h.service.listRestockSubscriptions(scope.tenantId)).items[0].available, 3);
   assert.equal((await h.service.sendRestockNotification(scope.tenantId, "subscription", "Back in stock", scope.actorId)).status, "SENT");
   assert.deepEqual(h.state(), { sent: 1, attempts: 1, demoted: false });
+});
+test("restock rejects missing consent and hidden product, and audit failure rolls back the subscription", async () => {
+  const input = { tenantId: scope.tenantId, channel: "line", customerRef: "customer", sku: "sku", size: "BASE" };
+  const missing = restockHarness(0);
+  assert.equal((await missing.service.subscribeToRestock({ ...input })).status, "INVALID_CONSENT");
+  assert.equal(missing.tx().committed, 0);
+  const hidden = restockHarness(0, { hiddenProduct: true });
+  assert.equal((await hidden.service.subscribeToRestock({ ...input, consentEvidenceHash: "a".repeat(64) })).status, "NOT_FOUND");
+  assert.deepEqual(hidden.tx(), { committed: 0, rolledBack: 1 });
+  const failed = restockHarness(0, { failAudit: true });
+  await assert.rejects(failed.service.subscribeToRestock({ ...input, consentEvidenceHash: "a".repeat(64) }), /audit failed/);
+  assert.deepEqual(failed.tx(), { committed: 0, rolledBack: 1 });
+  assert.match(failed.stockReads[0], /SUM\([\s\S]*CUSTOMER_AI[\s\S]*ONLINE_ORDER/);
 });
