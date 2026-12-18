@@ -61,7 +61,7 @@ try {
   $linuxPackageFiles = @(
     "build-debs.sh", "common.sh", "bms-retail-local-setup", "bms-retail-local-start",
     "bms-retail-local-stop", "bms-retail-local-status", "bms-retail-local-doctor",
-    "bms-retail-local-backup", "bms-retail-local.service"
+    "bms-retail-local-backup", "bms-retail-local.service", "lan.sh", "bms-retail-local-lan"
   )
   $utf8NoBom = [Text.UTF8Encoding]::new($false)
   foreach ($name in $linuxPackageFiles) {

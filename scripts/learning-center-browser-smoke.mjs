@@ -411,6 +411,11 @@ try {
     await navigation.locator('footer a[href$="/learn/inventory"]').waitFor();
     if (width >= 940) await navigation.locator('header nav a[href$="/learn"]').waitFor();
     else {
+      // A click that lands before React hydrates the button is dropped and the menu never opens.
+      await navigation.waitForFunction(() => {
+        const button = document.querySelector("header button .anticon-more")?.closest("button");
+        return button && Object.keys(button).some((key) => key.startsWith("__reactProps$"));
+      });
       await navigation.locator('header button:has(.anticon-more)').click();
       await navigation.getByRole("menuitem", { name: /ศูนย์เรียนรู้|Learning center/ }).waitFor();
       await navigation.keyboard.press("Escape");

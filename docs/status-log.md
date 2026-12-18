@@ -1485,3 +1485,27 @@ and live evidence.
 - **Not verified:** no PostgreSQL was available, so no DB contract, tenant RLS, money/stock rollback
   or migration apply ran. There was no Android device or emulator, and no live provider or hardware.
   Every flow stays `IN PROGRESS` except the release gate and native suites.
+
+**Local POS Server over shop LAN, M0–M2 (`10.170`; branch `codex/local-pos-lan`, not merged, not
+applied to production).** See [architecture/local-pos-server-lan.md](architecture/local-pos-server-lan.md).
+- **M0:** `GET /api/pos/server-status` reports server, database, storage, internet (`NOT_CHECKED`)
+  and cloud sync (`NOT_AVAILABLE` on Retail Local) separately, so reaching the server is never read
+  as having internet.
+- **M1 (Linux offline only):** `bms-retail-local-lan` turns on an opt-in HTTPS gateway (Caddy,
+  shop-generated CA, subnet-only `DOCKER-USER` rule) on the server's private LAN address. Web, WS,
+  PostgreSQL and Redis stay on loopback.
+- **M2:** a 10-minute single-use pairing code (hash stored) replaces the device token in the QR.
+  - Issuing does not rotate the token. Redeeming consumes the code, rotates the token and audits in
+    one transaction.
+  - QR v2 may carry the shop-CA SPKI pin.
+  - Desktop enforces the pin per host. A real Electron run showed Chromium caches certificate
+    verdicts per session, so each attempt uses a fresh session and a pin change relaunches the app.
+  - iPad/Android refuse pinned QRs before any request; native pinning is not built.
+- **Recorded results:**
+  - `pos-pairing-db-contract` 6/6 on a throwaway restored DB; `pos-pairing-contract` 8/8.
+  - Desktop 199/199; Mobile pairing Jest suites.
+  - 22-case privileged-container run of the LAN tool.
+  - A real Electron 43 HTTPS/WSS run on a LAN IP with a throwaway CA.
+  - The admin modal at 1280/375 px plus a real redeem (200, then 400 on reuse) on the clone DB.
+- **Not verified:** a real shop network, iPad/Android pairing over LAN, a signed Desktop build, a
+  real `.deb`, and any sale through the LAN. No claim is made that LAN offline selling works.

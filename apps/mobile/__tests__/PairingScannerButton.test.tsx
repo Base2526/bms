@@ -21,6 +21,10 @@ const mockScan = jest.fn();
 jest.mock('react-native-data-scanner', () => ({
   DataScanner: { scanBarcode: (...args: unknown[]) => mockScan(...args) },
 }));
+const mockLoadOfflineSales = jest.fn(async (): Promise<Array<{ serverUrl: string }>> => []);
+jest.mock('../src/lib/offlineSales', () => ({
+  loadOfflineSales: () => mockLoadOfflineSales(),
+}));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -238,3 +242,66 @@ test.each(['invalid', 'cancel', 'unavailable', 'pair failure'])(
     await h.unmount();
   },
 );
+
+describe('one-time pairing code QR (v2)', () => {
+  const code = `pcd_${'c'.repeat(32)}`;
+  const pin = `sha256/${'D'.repeat(43)}=`;
+  const fresh = `pos_${'n'.repeat(43)}`;
+  let fetchSpy: jest.SpyInstance;
+  beforeEach(() => {
+    fetchSpy = jest.spyOn(globalThis, 'fetch' as never).mockImplementation((async () => ({
+      ok: true, status: 200, json: async () => ({ token: fresh, device: { id: 'device-1' } }),
+    })) as never);
+  });
+  afterEach(() => fetchSpy.mockRestore());
+
+  test('a shop-CA (LAN) QR is refused before any request or pairing', async () => {
+    const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
+    mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://192.168.1.10', code, caPin: pin }) });
+    const view = await mount();
+    await view.press();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(view.props.pair).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้', expect.stringContaining('BMS POS+ Desktop'));
+  });
+
+  test('a Cloud QR redeems the code once and pairs with the returned token', async () => {
+    const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
+    mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://shop.example.test', code, caPin: null }) });
+    const view = await mount();
+    await view.press();
+    expect(alert.mock.calls).toEqual([['จับคู่สำเร็จ', expect.any(String)]]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toBe('https://shop.example.test/api/bms/pos-pairing/redeem');
+    expect(view.props.pair).toHaveBeenCalledWith({ serverUrl: 'https://shop.example.test', token: fresh });
+    expect(view.props.onPaired).toHaveBeenCalledTimes(1);
+  });
+
+  test('replacing an existing pairing is confirmed before the code is spent', async () => {
+    const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
+    mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://shop.example.test', code, caPin: null }) });
+    alert.mockImplementation((_title, _message, buttons) => {
+      (buttons as Array<{ onPress?: () => void; style?: string }> | undefined)?.find(b => b.style === 'cancel')?.onPress?.();
+    });
+    const view = await mount(old);
+    await view.press();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(view.props.pair).not.toHaveBeenCalled();
+  });
+
+  test('offline cash from another server blocks the code before it is spent, labelled as a pairing failure', async () => {
+    const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
+    mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://shop.example.test', code, caPin: null }) });
+    mockLoadOfflineSales.mockResolvedValueOnce([{ serverUrl: 'https://old.example.test' }]);
+    const view = await mount();
+    await view.press();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(view.props.pair).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('จับคู่ไม่สำเร็จ', expect.any(String));
+
+    mockLoadOfflineSales.mockRejectedValueOnce(new Error('storage locked'));
+    await view.press();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenLastCalledWith('จับคู่ไม่สำเร็จ', 'storage locked');
+  });
+});

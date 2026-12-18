@@ -3008,3 +3008,17 @@ automated yet, so rollout needs an operator retention policy. Migration presence
 to publish real customer captures.
 The stored manifest's `reviewer` is replaced with the authenticated publisher ID at publication;
 the uploaded file cannot name an arbitrary reviewer as an authority.
+
+## One-time POS pairing codes (`10.170`)
+
+`bms_pos_pairing_codes` holds a SHA-256 hash of each short-lived pairing code (`code_hash`, 64 hex
+characters, unique), never the code itself, with `tenant_id`, `device_id`, `created_by`,
+`expires_at`, `consumed_at` and `revoked_at`. CHECKs keep expiry at most 30 minutes after creation
+and forbid a row that is both consumed and revoked; a partial unique index allows one open code per
+device. RLS is ENABLE + FORCE with the standard `bms.tenant_id` policy; `bms_app` gets SELECT,
+INSERT and UPDATE (no DELETE: expired rows stay as evidence). Redeem looks up the tenant by hash
+before entering the tenant transaction, then consumes the code and rotates
+`bms_pos_devices.token_hash` in that transaction with its audit row. Not in schema-readiness: only
+pairing reads the table, and it fails closed without it. Rollback: `DROP TABLE
+bms_pos_pairing_codes` after reverting the code; device tokens are unaffected. See
+[local-pos-server-lan.md](local-pos-server-lan.md) M2.

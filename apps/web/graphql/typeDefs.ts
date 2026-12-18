@@ -782,6 +782,14 @@ export const typeDefs = /* GraphQL */ `
     token: String!
   }
 
+  " One-time pairing code (10.170): returned once; single use; expires at expiresAt. serverUrl/caPin are the advertised LAN origin and shop CA key pin set in server configuration, or null. "
+  type BmsPosPairingCode {
+    code: String!
+    expiresAt: String!
+    serverUrl: String
+    caPin: String
+  }
+
   type BmsPosOperationalReadiness {
     ready: Boolean!
     blockers: [String!]!
@@ -5692,6 +5700,7 @@ export const typeDefs = /* GraphQL */ `
     # ---- POS (7.87) ----
     bmsUpsertPosDevice(input: BmsPosDeviceInput!): BmsPosDevice!
     bmsIssuePosDeviceToken(deviceId: ID!): BmsPosDeviceToken!
+    bmsIssuePosPairingCode(deviceId: ID!): BmsPosPairingCode!
     bmsIssueFullTaxInvoice(orderId: ID!, buyer: BmsTaxInvoiceBuyerInput!): BmsIssueFullTaxInvoiceResult!
 
     # ---- ขายเชื่อ / ลูกหนี้การค้า (9.30) ----

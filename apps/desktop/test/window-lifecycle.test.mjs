@@ -91,7 +91,7 @@ test('cashier-opened /pos popups close with the cashier and on unpair, and only 
     startupNavigation:null,pendingRefreshRequest:null,posPopupWindows:new Set(),
     verifiedConnection:null,diagnosticFlushTimer:null,
     installApplicationMenu:()=>{},closeCustomerDisplayWindow:()=>{},clearPosReadiness:()=>{},clearTimeout,
-    pairingPersistence:()=>({remove:async()=>{}})});
+    applyPairingPin:()=>{},pairingPersistence:()=>({remove:async()=>{}})});
   vm.runInContext(`${body('trackPosPopupWindow')};${body('closePosPopupWindows')}`,unpairing);
   unpairing.trackPosPopupWindow(unpairPopup);
   const result=await vm.runInContext(`${body('removePairing')};removePairing();`,unpairing);
@@ -318,7 +318,8 @@ for(const fail of [true,false]) test(`a late server probe cannot replace a newer
 test('a pairing verification cannot write after the setup frame changes; simultaneous requests are bounded',async()=>{
   const handlers=new Map();let finish,setup=true,writes=0;
   const context=vm.createContext({posText,ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on:()=>{}},
-    pairingInProgress:false,pairingRevision:0,pairingRestoreRequest:0,isSetupFrame:()=>setup,currentSecureStorageStatus:()=>({ok:true}),
+    pairingInProgress:false,pairingRevision:0,pairingRestoreRequest:0,activePairing:null,isSetupFrame:()=>setup,currentSecureStorageStatus:()=>({ok:true}),
+    parsePairingCodeInput:()=>null,applyPairingPin:()=>{},
     parsePairingInput:()=>({ok:true,serverUrl:'https://shop.example',token:'FAKE'}),
     verifyPairing:()=>new Promise(resolve=>{finish=resolve;}),writePairing:()=>{writes++;},
     installApplicationMenu:()=>{},startPosNavigation:()=>{}});
@@ -336,6 +337,7 @@ test('pairing carries frame validity into the disk commit and never navigates af
   const context=vm.createContext({posText,ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on:()=>{}},
     pairingInProgress:false,pairingRevision:0,pairingRestoreRequest:0,activePairing:null,
     isSetupFrame:()=>setup,currentSecureStorageStatus:()=>({ok:true}),
+    parsePairingCodeInput:()=>null,applyPairingPin:()=>{},
     parsePairingInput:()=>({ok:true,serverUrl:'https://shop.example',token:'FAKE'}),
     verifyPairing:async()=>({ok:true}),writePairing:(_pairing,current)=>{guard=current;entered.resolve();return saving.promise;},
     installApplicationMenu:()=>{},startPosNavigation:()=>{navigations++;}});
@@ -377,7 +379,7 @@ test('reopening during installer verification shares the handoff and restores on
     pairingRevision:0,pairingRestoreRequest:0,pairingRestoreTask:null,
     readPairing:async()=>{reads++;return {pairing:null,error:null};},
     consumePairingHandoff:()=>{consumed++;entered.resolve();return handoff.promise;},
-    installApplicationMenu:()=>{},startPosNavigation:()=>screens.push(context.mainWindow),showSetup:()=>assert.fail('must restore handoff')});
+    applyPairingPin:()=>{},installApplicationMenu:()=>{},startPosNavigation:()=>screens.push(context.mainWindow),showSetup:()=>assert.fail('must restore handoff')});
   vm.runInContext(body('restoreSavedPairing'),context);
   const first=context.restoreSavedPairing();await entered.promise;
   const newWindow={isDestroyed:()=>false};context.mainWindow=newWindow;
@@ -785,4 +787,50 @@ test('links out of the POS open in the browser only over https or local http (re
   for (const url of ['https://docs.example/a','http://localhost:3000/admin','http://127.0.0.1/x']) context.openExternalHttp(url);
   for (const url of ['http://shop.example/pos','http://192.168.1.20/admin','file:///C:/x','javascript:alert(1)','smb://host/share']) context.openExternalHttp(url);
   assert.deepEqual(opened,['https://docs.example/a','http://localhost:3000/admin','http://127.0.0.1/x']);
+});
+
+test('a one-time code pairs with the shop-CA pin it was redeemed under, and a refused code changes nothing',async()=>{
+  const handlers=new Map(),pins=[],written=[];
+  const PIN=`sha256/${'A'.repeat(43)}=`;
+  let redeem;
+  const context=vm.createContext({posText,ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on:()=>{}},
+    pairingInProgress:false,pairingRevision:0,pairingRestoreRequest:0,activePairing:null,
+    isSetupFrame:()=>true,currentSecureStorageStatus:()=>({ok:true}),
+    parsePairingCodeInput:()=>({ok:true,kind:'code',serverUrl:'https://192.168.1.10',code:'pcd_x',caPin:PIN}),
+    parsePairingInput:()=>assert.fail('a code is not parsed as a token'),
+    redeemPairingCodeWithTrust:async()=>redeem(),applyPairingPin:(pairing)=>{pins.push(pairing?.caPin??null);return false;},
+    verifyPairing:async(pairing,fetcher)=>({ok:pairing.token==='pos_new'&&fetcher==='attempt-session'}),
+    writePairing:async(pairing)=>{written.push(pairing);},
+    flushConnectionDiagnostics:async()=>{},installApplicationMenu:()=>{},startPosNavigation:()=>{}});
+  vm.runInContext(`${body('registerIpc')};registerIpc();`,context);
+  const pair=handlers.get('bms-pos:pair');
+
+  redeem=()=>({ok:false,confirmCaPin:PIN,fingerprint:'AAAA AAAA AAAA',error:'compare'});
+  const plain=(value)=>JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(await pair({},{})),{ok:false,confirmCaPin:PIN,fingerprint:'AAAA AAAA AAAA',error:'compare'});
+  assert.deepEqual(written,[]);
+  assert.deepEqual(pins,[],'a refused attempt never touches the paired sessions\' pins');
+
+  redeem=()=>({ok:true,token:'pos_new',fetch:'attempt-session'});
+  assert.equal((await pair({},{})).ok,true,'the token is verified through the session that redeemed it');
+  assert.deepEqual(plain(written),[{serverUrl:'https://192.168.1.10',token:'pos_new',caPin:PIN}]);
+  assert.deepEqual(plain(context.activePairing),{serverUrl:'https://192.168.1.10',token:'pos_new',caPin:PIN,posEntryPath:null});
+  assert.deepEqual(pins,[PIN],'only the committed pairing pins the paired sessions');
+});
+
+
+test('paired sessions relaunch only when this run already verified the host under another pin',async()=>{
+  const { createCertificatePinning } = await import('../src/cert-pin.mjs');
+  const A=`sha256/${'A'.repeat(43)}=`, B=`sha256/${'B'.repeat(43)}=`;
+  const context=vm.createContext({URL,certificatePinning:createCertificatePinning(),persistentPinHistory:new Map()});
+  vm.runInContext(body('applyPairingPin'),context);
+  const apply=(serverUrl,caPin)=>context.applyPairingPin({serverUrl,caPin});
+  assert.equal(apply('https://192.168.1.10',A),false,'first pin of this run');
+  assert.equal(context.certificatePinning.get('192.168.1.10'),A);
+  assert.equal(context.applyPairingPin(null),false,'unpairing clears pins without a relaunch');
+  assert.equal(context.certificatePinning.get('192.168.1.10'),null);
+  assert.equal(apply('https://192.168.1.10',A),false,'same host, same pin');
+  assert.equal(apply('https://192.168.1.10',B),true,'same host, new shop CA');
+  assert.equal(apply('https://192.168.1.10',null),true,'same host, now without a pin');
+  assert.equal(apply('https://shop.example.com',null),false,'another host');
 });

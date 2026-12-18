@@ -203,6 +203,8 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   (`10.157`/`10.158`/`10.160` อยู่ใน readiness — ขายหน้า POS/ปรับแต้ม/อ่านออร์เดอร์ใช้ทุกครั้ง ต้อง apply ก่อน deploy `develop` ·
   `10.159` เปลี่ยนไฟล์ Inbox/สลิปเดิมเป็น private ห้ามย้อนเป็น public) → `10.162` (อีเมลรายงาน; เพิ่มตารางอย่างเดียว)
   → `10.163` (store credit issue retry; อยู่ใน readiness — ออก store credit ใช้ทุกครั้ง ต้อง apply ก่อน deploy)
+  → … → `10.170` (รหัสจับคู่เครื่อง POS ใช้ครั้งเดียว; branch `codex/local-pos-lan` ยังไม่ merge · เพิ่มตารางอย่างเดียว
+  ไม่อยู่ใน readiness — ไม่มีตาราง = ปุ่ม "จับคู่ (QR ใช้ครั้งเดียว)" ล้มแบบ fail closed, token เดิมไม่ถูกแตะ)
 - **`10.107` ผูกกับโค้ด `develop` แล้ว** — `stockTransfers.ts` อ่าน `bms_stock_transfer_item_lots` และ
   readiness ระบุว่าการโอนทุกหน้าล้มถ้าไม่มีตาราง → deploy `develop` = ตัดสินใจ rollout `10.107` ไปด้วย
   ต้องได้การยืนยันก่อน

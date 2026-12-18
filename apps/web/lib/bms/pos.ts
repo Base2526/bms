@@ -151,6 +151,26 @@ function hashToken(token: string): string {
 }
 
 /**
+ * Replace a device's bearer token inside the caller's tenant transaction. The previous token
+ * stops working when the transaction commits. Returns the new token once (only its hash is
+ * stored), or null when the device does not exist in this tenant. The caller audits.
+ */
+export async function rotatePosDeviceTokenInTx(
+  client: PoolClient,
+  tenantId: string,
+  deviceId: string
+): Promise<string | null> {
+  const token = `pos_${crypto.randomBytes(32).toString("base64url")}`;
+  const res = await client.query(
+    `UPDATE bms_pos_devices
+        SET token_hash = $3, token_issued_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, deviceId, hashToken(token)]
+  );
+  return res.rowCount ? token : null;
+}
+
+/**
  * ออก token ให้เครื่อง — เก็บเฉพาะ hash ค่าจริงคืนครั้งเดียวตอนนี้เท่านั้น
  * ออกใหม่ = ตัวเก่าใช้ไม่ได้ทันที (ใช้ตอนเครื่องหาย)
  */
@@ -159,17 +179,11 @@ export async function issuePosDeviceToken(
   deviceId: string,
   writeContext?: { editorId?: string | number | null; auditActor?: string | null }
 ): Promise<{ token: string } | null> {
-  const token = `pos_${crypto.randomBytes(32).toString("base64url")}`;
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: writeContext?.editorId });
-    const res = await client.query(
-      `UPDATE bms_pos_devices
-        SET token_hash = $3, token_issued_at = now(), updated_at = now()
-      WHERE tenant_id = $1 AND id = $2`,
-      [tenantId, deviceId, hashToken(token)]
-    );
-    if (!res.rowCount) {
+    const token = await rotatePosDeviceTokenInTx(client, tenantId, deviceId);
+    if (!token) {
       await client.query("ROLLBACK");
       return null;
     }

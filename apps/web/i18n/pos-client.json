@@ -3829,5 +3829,12 @@
   "รายการคืนหรือ Void เดิมถูกเก็บไว้ กรุณาใส่ PIN ผู้อนุมัติใหม่แล้วตรวจผลด้วยคำขอเดิม": "The previous return or void was saved. Enter the approver PIN again and check it using the original request.",
   "ตรวจรายการเดิมไม่ได้": "Could not check the previous operation",
   "กรุณารออ่านรายการที่ค้างไว้": "Please wait while the pending operation is read.",
-  "กรุณาใส่ PIN ผู้อนุมัติอีกครั้ง": "Enter the approver PIN again."
+  "กรุณาใส่ PIN ผู้อนุมัติอีกครั้ง": "Enter the approver PIN again.",
+  "QR นี้มาจากเซิร์ฟเวอร์ในร้านที่ใช้ใบรับรองของร้านเอง แอปรุ่นนี้บน iPad/Android ยังตรวจใบรับรองแบบนี้ไม่ได้ จึงไม่เชื่อมต่อ ใช้ BMS POS+ Desktop กับเซิร์ฟเวอร์ในร้าน หรือจับคู่กับเซิร์ฟเวอร์ Cloud": "This QR is from an in-store server that uses the shop's own certificate. This iPad/Android app version cannot verify that certificate yet, so it will not connect. Use BMS POS+ Desktop with the in-store server, or pair with a Cloud server",
+  "กรอก Server URL ที่แสดงบนหน้าจอจับคู่ในระบบหลังบ้าน (ต้องเป็น HTTPS)": "Enter the Server URL shown on the back-office pairing screen (it must be HTTPS)",
+  "รหัสจับคู่ใช้ไม่ได้ (ใช้ไปแล้ว หมดอายุ หรือพิมพ์ไม่ครบ) กรุณาสร้าง QR จับคู่ใหม่จากหน้าจัดการเครื่อง POS": "This pairing code cannot be used (already used, expired or incomplete). Create a new pairing QR on the POS devices page",
+  "ส่งคำขอถี่เกินไป รอสักครู่แล้วลองใหม่": "Too many requests. Wait a moment and try again",
+  "เซิร์ฟเวอร์นี้ยังไม่รองรับรหัสจับคู่ กรุณาอัปเดตเซิร์ฟเวอร์ หรือใช้ลิงก์จับคู่แบบเดิม": "This server does not support pairing codes yet. Update the server or use a pairing link",
+  "เซิร์ฟเวอร์ยังไม่พร้อม (HTTP {v0}) กรุณาลองใหม่": "The server is not ready (HTTP {v0}). Try again",
+  "ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้": "Cannot connect to the in-store server yet"
 }

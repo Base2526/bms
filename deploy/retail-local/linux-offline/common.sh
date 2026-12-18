@@ -28,7 +28,13 @@ require_docker() {
 }
 
 compose() {
-  docker compose --env-file "$BMS_ENV_FILE" -f "$BMS_COMPOSE_FILE" "$@"
+  # The LAN gateway belongs to the "lan" profile and is part of the stack only after
+  # `bms-retail-local-lan enable` (stop/ps/backup then include it too).
+  local profile=()
+  if [[ -f $BMS_ENV_FILE ]] && grep -qx 'BMS_LOCAL_LAN_ENABLED=1' "$BMS_ENV_FILE"; then
+    profile=(--profile lan)
+  fi
+  docker compose --env-file "$BMS_ENV_FILE" -f "$BMS_COMPOSE_FILE" ${profile[@]+"${profile[@]}"} "$@"
 }
 
 env_value() {

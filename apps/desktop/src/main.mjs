@@ -21,13 +21,15 @@ import {
   selectCustomerDisplay,
   selectQueueDisplays,
 } from "./display-policy.mjs";
-import { parsePairingHandoff, parsePairingInput } from "./pairing.mjs";
+import { parsePairingCodeInput, parsePairingHandoff, parsePairingInput } from "./pairing.mjs";
+import { createCertificatePinning, issuerPinForConfirmation, pinFingerprint } from "./cert-pin.mjs";
 import { createPairingWriter } from "./pairing-store.mjs";
 import {
   adminUrlForServer,
   cloudAdminUrl,
   fetchPairingSession,
   canRecoverByStartingManagedLocalRuntime,
+  redeemPairingCode,
 } from "./pairing-server.mjs";
 import {
   ensureManagedLocalRuntime,
@@ -53,7 +55,7 @@ import {
   installGlobalZoomPolicy,
 } from "./zoom-policy.mjs";
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, screen, shell } = electronMain;
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, screen, session, shell } = electronMain;
 
 // Keep the original per-user directory when the OS-visible productName changes.
 // It contains the encrypted pairing token, printer settings and launch preference.
@@ -168,6 +170,47 @@ let pairingRevision = 0;
 let pairingRestoreRequest = 0;
 let pairingRestoreTask = null;
 let pendingUnpair = null;
+// Shop-CA pins for a Local POS Server on the LAN (10.170 pairing). Only the paired host is
+// pinned; every other host keeps Chromium's verification.
+//
+// Chromium's network service caches each verdict per session, and Electron offers no way to
+// flush it (re-installing the verifier and closing connections do not). So the persistent
+// sessions only ever see the committed pairing's pin, every pairing attempt runs in its own
+// fresh in-memory session, and a re-pair that changes a host's pin in the same run relaunches.
+const certificatePinning = createCertificatePinning();
+const persistentPinHistory = new Map();
+const ERR_CERT_AUTHORITY_INVALID = -202;
+
+function installCertificatePinning() {
+  for (const target of [session.defaultSession, session.fromPartition("persist:bms-pos")]) {
+    target.setCertificateVerifyProc((request, callback) => certificatePinning.verifyProc(request, callback));
+  }
+}
+
+/**
+ * Pin exactly the committed pairing's host for the persistent sessions. Returns true when this
+ * run already verified that host under a different pin (or none): cached verdicts could then
+ * disagree with the new pin, and only a relaunch clears them.
+ */
+function applyPairingPin(pairing) {
+  certificatePinning.clear();
+  if (!pairing) return false;
+  const hostname = new URL(pairing.serverUrl).hostname;
+  const pin = pairing.caPin ?? null;
+  if (pin) certificatePinning.set(hostname, pin);
+  const previous = persistentPinHistory.get(hostname);
+  persistentPinHistory.set(hostname, pin);
+  return previous !== undefined && previous !== pin;
+}
+
+/** A fresh in-memory session with its own pins: nothing it caches reaches the paired sessions. */
+function createPairingAttempt(hostname, pin) {
+  const pinning = createCertificatePinning();
+  if (pin) pinning.set(hostname, pin);
+  const attemptSession = session.fromPartition(`bms-pairing-${randomUUID()}`);
+  attemptSession.setCertificateVerifyProc((request, callback) => pinning.verifyProc(request, callback));
+  return { pinning, fetch: (...args) => attemptSession.fetch(...args) };
+}
 let customerDisplayWindow = null;
 let customerDisplayWindowDisplayId = null;
 let customerDisplayWindowKind = null;
@@ -371,6 +414,7 @@ async function removePairing() {
   if (typeof closePosPopupWindows === "function") closePosPopupWindows();
   try {
     await pairingPersistence().remove();
+    applyPairingPin(null);
     clearPosReadiness();
     lastReadyPosPath = null;
     return { ok: true };
@@ -1555,8 +1599,8 @@ async function loadPosUrl(url, targetWindow = mainWindow) {
   }
 }
 
-async function probePairingServer(pairing, timeoutMs = 5_000) {
-  return fetchPairingSession(pairing, (...args) => net.fetch(...args), timeoutMs);
+async function probePairingServer(pairing, timeoutMs = 5_000, fetcher = (...args) => net.fetch(...args)) {
+  return fetchPairingSession(pairing, fetcher, timeoutMs);
 }
 
 async function ensurePairingServerAvailable(pairing, targetWindow = mainWindow) {
@@ -1739,6 +1783,7 @@ async function restoreSavedPairing() {
     || targetWindow !== mainWindow || targetWindow.isDestroyed()) return;
   activePairing = result.pairing;
   pairingRestoreError = result.error;
+  applyPairingPin(activePairing);
   if (pairingRestoreError) {
     await showStartup("storage-error", pairingRestoreError.userMessage, targetWindow);
     return;
@@ -1748,10 +1793,49 @@ async function restoreSavedPairing() {
   else await showSetup(targetWindow);
 }
 
-async function verifyPairing(pairing) {
+/**
+ * Redeem a one-time code over TLS. With a pin (from the QR or the operator's confirmation) the
+ * host must present the pinned shop CA. Without one, system trust decides; when that fails
+ * because a private-IPv4 host uses an unknown CA, the code was not sent and the operator is
+ * asked to compare the CA fingerprint with the admin screen before anything is trusted.
+ */
+async function redeemPairingCodeWithTrust(request) {
+  const hostname = new URL(request.serverUrl).hostname;
+  const startedAt = Date.now();
+  const attempt = createPairingAttempt(hostname, request.caPin);
+  let observed = null;
+  const stopObserving = request.caPin ? () => undefined : attempt.pinning.observe(hostname, (o) => { observed = o; });
+  try {
+    const redeemed = await redeemPairingCode(request, attempt.fetch);
+    return { ok: true, token: redeemed.token, fetch: attempt.fetch };
+  } catch (error) {
+    const candidate = observed?.errorCode === ERR_CERT_AUTHORITY_INVALID
+      ? issuerPinForConfirmation({ hostname, pems: observed.pems })
+      : null;
+    if (candidate) {
+      return {
+        ok: false,
+        confirmCaPin: candidate,
+        fingerprint: pinFingerprint(candidate),
+        error: posText("เซิร์ฟเวอร์ในร้านใช้ใบรับรองของร้านเอง เทียบรหัสกุญแจด้านล่างกับหน้าจอจับคู่ในระบบหลังบ้านก่อนเชื่อมต่อ"),
+      };
+    }
+    recordConnectionDiagnostic({ action: "desktop.pairing.failed", code: connectionFailureCode(error),
+      httpStatus: error?.status, durationMs: Date.now() - startedAt,
+      outcome: "read_failed", serverResponded: error?.status > 0 }, { serverUrl: request.serverUrl, token: "" });
+    return {
+      ok: false,
+      error: error?.userMessage ?? posText("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจ URL อินเทอร์เน็ต และใบรับรอง HTTPS"),
+    };
+  } finally {
+    stopObserving();
+  }
+}
+
+async function verifyPairing(pairing, fetcher) {
   const startedAt = Date.now();
   try {
-    const session = await probePairingServer(pairing);
+    const session = await probePairingServer(pairing, 5_000, fetcher);
     verifiedConnection = { targetKey: pairingTargetKey(pairing), deviceId: session.device.id };
     return { ok: true, deviceId: session.device.id };
   } catch (error) {
@@ -1971,21 +2055,38 @@ function registerIpc() {
     if (pairingInProgress) return { ok: false, error: posText("กำลังตรวจการจับคู่ กรุณารอสักครู่") };
     const storage = currentSecureStorageStatus();
     if (!storage.ok) return { ok: false, error: storage.error };
-    const parsed = parsePairingInput({ serverUrl: input?.serverUrl, pairingInput: input?.pairingInput });
-    if (!parsed.ok) return parsed;
+    const codeRequest = parsePairingCodeInput({
+      serverUrl: input?.serverUrl, pairingInput: input?.pairingInput, confirmedCaPin: input?.confirmedCaPin,
+    });
+    if (codeRequest && !codeRequest.ok) return codeRequest;
+    const tokenRequest = codeRequest ? null : parsePairingInput({ serverUrl: input?.serverUrl, pairingInput: input?.pairingInput });
+    if (tokenRequest && !tokenRequest.ok) return tokenRequest;
     pairingInProgress = true;
     const revision = ++pairingRevision;
     const current = () => pairingRevision === revision && isSetupFrame(event);
     pairingRestoreRequest++;
     try {
-      const verified = await verifyPairing(parsed);
+      let parsed = tokenRequest;
+      let verifyFetch;
+      if (codeRequest) {
+        const redeemed = await redeemPairingCodeWithTrust(codeRequest);
+        if (!redeemed.ok) return redeemed;
+        parsed = { serverUrl: codeRequest.serverUrl, token: redeemed.token, caPin: codeRequest.caPin };
+        verifyFetch = redeemed.fetch;
+      }
+      const verified = await verifyPairing(parsed, verifyFetch);
       if (!verified.ok) return verified;
       if (!current()) return { ok: false, error: posText("หน้าจอจับคู่เปลี่ยนแล้ว กรุณาลองใหม่") };
       await writePairing(parsed, current);
       // A rename already in progress may finish after window closure. Its durable credential
       // is valid for the next restore, but the old frame must not navigate a replacement window.
       if (!current()) return { ok: true };
-      activePairing = { serverUrl: parsed.serverUrl, token: parsed.token, posEntryPath: null };
+      activePairing = { serverUrl: parsed.serverUrl, token: parsed.token, caPin: parsed.caPin ?? null, posEntryPath: null };
+      if (applyPairingPin(activePairing)) {
+        // Saved; the next launch restores it with clean verification caches.
+        setTimeout(() => { app.relaunch(); app.quit(); }, 250);
+        return { ok: true, restarting: true };
+      }
       void flushConnectionDiagnostics();
       installApplicationMenu();
       void startPosNavigation();
@@ -2415,6 +2516,7 @@ if (!singleInstance) {
     languageStore = createLanguageStore(app.getPath('userData'));
     applyAppLanguage(await languageStore.read());
     registerIpc();
+    installCertificatePinning();
     mainWindow = createMainWindow();
     customerDisplayConfig = await readCustomerDisplayConfig();
     queueDisplayConfig = await readQueueDisplayConfig();

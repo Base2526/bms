@@ -22,7 +22,7 @@ import { canManageStaffRole } from "@/lib/bms/staffRoles";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import GuideLinks from "@/components/learning/GuideLinks";
 import { LocalExtraDeviceNotice } from "@/components/retail-local/LocalCommercial";
-import { buildPairingQr } from "@pos-core/pairingQr";
+import { buildPairingCodeQr, buildPairingQr, pairingPinFingerprint } from "@pos-core/pairingQr";
 import {
   isPosPinValid,
   normalizePosPinInput,
@@ -55,6 +55,10 @@ const M_UPSERT = gql`
 `;
 const M_TOKEN = gql`
   mutation($deviceId: ID!) { bmsIssuePosDeviceToken(deviceId: $deviceId) { token } }
+`;
+// One-time pairing code (10.170): issuing does not rotate the device token; redeeming does.
+const M_PAIRING_CODE = gql`
+  mutation($deviceId: ID!) { bmsIssuePosPairingCode(deviceId: $deviceId) { code expiresAt serverUrl caPin } }
 `;
 const M_PIN = gql`
   mutation($userId: ID!, $pin: String) { bmsSetCashierPin(userId: $userId, pin: $pin) }
@@ -183,6 +187,19 @@ export default function PosDevicesPage() {
   }, []);
   useEffect(() => { if (!canDevices) setIssued(null); }, [canDevices]);
   const issuedToken = issued?.token ?? null;
+  const [pairingCode, setPairingCode] = useState<{
+    code: string; expiresAt: string; serverUrl: string | null; caPin: string | null; device: Device;
+  } | null>(null);
+  const [pairingCodeExpired, setPairingCodeExpired] = useState(false);
+  useEffect(() => { if (!canDevices) setPairingCode(null); }, [canDevices]);
+  useEffect(() => {
+    setPairingCodeExpired(false);
+    if (!pairingCode) return;
+    const remaining = Date.parse(pairingCode.expiresAt) - Date.now();
+    if (!(remaining > 0)) { setPairingCodeExpired(true); return; }
+    const timer = setTimeout(() => setPairingCodeExpired(true), Math.min(remaining, 2_147_000_000));
+    return () => clearTimeout(timer);
+  }, [pairingCode]);
   const [pinFor, setPinFor] = useState<{ id: string; label: string } | null>(null);
   const [pinValue, setPinValue] = useState("");
 
@@ -273,6 +290,35 @@ export default function PosDevicesPage() {
       if (mounted.current && canIssue.current) setIssued({ token, device });
     } catch {
       if (mounted.current) messageApi.error(uiText("admin_ui.no_valid_token_received_yet_check_the_connection_dc1a2"));
+    } finally {
+      issueInFlight.current = false;
+      if (mounted.current) setIssuing(false);
+    }
+  }
+
+  async function handleIssuePairingCode(device: Device) {
+    if (issueInFlight.current || !canIssue.current) return;
+    issueInFlight.current = true;
+    setIssuing(true);
+    try {
+      // The code is a short-lived secret: keep it out of the Apollo cache like the token.
+      const res = await apollo.mutate({ mutation: M_PAIRING_CODE, fetchPolicy: "no-cache", variables: { deviceId: device.id } });
+      const issuedCode = res.data?.bmsIssuePosPairingCode;
+      if (!issuedCode || typeof issuedCode.code !== "string" || !/^pcd_[A-Za-z0-9_-]{32}$/.test(issuedCode.code)
+        || typeof issuedCode.expiresAt !== "string") {
+        throw new Error(uiText("admin_ui.en_invalid_device_credential_response_a4f70"));
+      }
+      if (mounted.current && canIssue.current) {
+        setPairingCode({
+          code: issuedCode.code,
+          expiresAt: issuedCode.expiresAt,
+          serverUrl: typeof issuedCode.serverUrl === "string" ? issuedCode.serverUrl : null,
+          caPin: typeof issuedCode.caPin === "string" ? issuedCode.caPin : null,
+          device,
+        });
+      }
+    } catch {
+      if (mounted.current) messageApi.error(uiText("admin_ui.one_time_qr_unavailable_m2a07"));
     } finally {
       issueInFlight.current = false;
       if (mounted.current) setIssuing(false);
@@ -416,6 +462,9 @@ export default function PosDevicesPage() {
                       >
                         <Button size="small" loading={issuing}>{uiText("admin_ui.issue_token_40693")}</Button>
                       </Popconfirm>
+                      <Button size="small" type="primary" disabled={!d.active} loading={issuing}
+                        onClick={() => void handleIssuePairingCode(d)}>
+                        {uiText("admin_ui.pair_one_time_qr_m2a01")}</Button>
                     </Space>
                   ),
                 },
@@ -793,6 +842,47 @@ export default function PosDevicesPage() {
             <Switch />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        open={Boolean(pairingCode)}
+        title={uiText("admin_ui.one_time_qr_title_m2a02", { v0: pairingCode?.device.code ?? "" })}
+        onCancel={() => setPairingCode(null)}
+        destroyOnHidden
+        footer={<Button onClick={() => setPairingCode(null)}>{uiText("admin_ui.close_96d79")}</Button>}
+      >
+        {pairingCode && (() => {
+          const serverUrl = pairingCode.serverUrl ?? (typeof window === "undefined" ? "" : window.location.origin);
+          const qr = pairingCodeExpired ? null
+            : buildPairingCodeQr({ serverUrl, code: pairingCode.code, caPin: pairingCode.caPin });
+          return <>
+            <Typography.Paragraph>
+              {uiText("admin_ui.one_time_qr_help_m2a03", { v0: fmtDT(pairingCode.expiresAt) })}</Typography.Paragraph>
+            {pairingCodeExpired ? (
+              <Alert type="warning" showIcon closable style={{ marginBottom: 12 }}
+                message={uiText("admin_ui.one_time_qr_expired_m2a09")} />
+            ) : qr ? (
+              <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}>
+                <QRCode value={qr} size={256} type="svg" bgColor="#ffffff" color="#000000" bordered={false} style={{ padding: 24 }} />
+              </div>
+            ) : (
+              <Alert type="warning" showIcon closable style={{ marginBottom: 12 }}
+                message={uiText("admin_ui.cannot_generate_a_mobile_pairing_qr_yet_e5090")}
+                description={uiText("admin_ui.open_the_back_office_over_https_reachable_from_0feac")} />
+            )}
+            {!pairingCodeExpired && <>
+              <Typography.Paragraph strong style={{ marginBottom: 4 }}>
+                {uiText("admin_ui.one_time_qr_code_label_m2a04")}</Typography.Paragraph>
+              <Input value={pairingCode.code} readOnly />
+              <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+                {uiText("admin_ui.one_time_qr_server_m2a05", { v0: serverUrl })}</Typography.Paragraph>
+            </>}
+            {pairingCode.caPin && (
+              <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                {uiText("admin_ui.one_time_qr_ca_pin_m2a06", { v0: pairingPinFingerprint(pairingCode.caPin) })}</Typography.Paragraph>
+            )}
+          </>;
+        })()}
       </Modal>
 
       <Modal

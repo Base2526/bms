@@ -1,6 +1,7 @@
 [Unit]
 Description=BMS POS+ Retail Local
 Requires=docker.service
+Wants=network-online.target
 After=docker.service network-online.target
 
 [Service]

@@ -95,3 +95,24 @@
 @media (max-width: 767px) {
   .posConnectionPopover { position: fixed; top: auto; right: 12px; bottom: 58px; left: 12px; width: auto; }
 }
+
+.posServerStatus { color: #475467; }
+.posServerStatus + .posServerStatus,
+.posConnectionPopover > span + .posServerStatus { margin-top: 10px; }
+.posServerStatus strong { color: #1d2939; font-size: 12px; }
+.posServerStatus dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 6px 0 0;
+}
+.posServerStatus dt { color: #667085; }
+.posServerStatus dd { margin: 0; color: #1d2939; overflow-wrap: anywhere; }
+.posServerStatus dd[data-state="ok"] { color: #237804; }
+.posServerStatus dd[data-state="fail"] { color: #cf1322; font-weight: 600; }
+.posServerStatus dd[data-state="unknown"] { color: #667085; }
+.posServerStatus > span { display: block; margin-top: 6px; }
+
+@media (min-width: 768px) {
+  .posConnectionPopover[data-align="start"] { right: auto; left: 0; }
+}
