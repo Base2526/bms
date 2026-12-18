@@ -45,8 +45,8 @@
             <label for="server-url">Server URL</label>
             <input id="server-url" name="serverUrl" type="url" autocomplete="url" inputmode="url" placeholder="https://shop.example.com" />
             <div class="field-hint">เว้นว่างได้เมื่อวางลิงก์จับคู่แบบเต็ม</div>
-            <label for="pairing-input">ลิงก์จับคู่ หรือ Device Token</label>
-            <textarea id="pairing-input" name="pairingInput" rows="3" autocomplete="off" spellcheck="false" placeholder="https://shop.example.com/pos?t=pos_..."></textarea>
+            <label for="pairing-input">รหัสจับคู่ ลิงก์จับคู่ หรือ Device Token</label>
+            <textarea id="pairing-input" name="pairingInput" rows="3" autocomplete="off" spellcheck="false" placeholder="pcd_... / https://shop.example.com/pos?t=pos_..."></textarea>
             <p id="admin-link-row" class="admin-link-row" hidden>
               ยังไม่มีลิงก์?
               <button id="admin-link" class="admin-link" type="button">
@@ -58,6 +58,15 @@
             <div id="status" class="status" role="status" aria-live="polite" hidden>
               <span id="status-message"></span>
               <button id="status-close" class="status-close" type="button" aria-label="ปิดการแจ้งเตือน" title="ปิด">×</button>
+            </div>
+            <div id="pin-confirm" class="pin-confirm" role="group" aria-labelledby="pin-confirm-title" hidden>
+              <strong id="pin-confirm-title">เทียบกุญแจใบรับรองของร้าน</strong>
+              <p>ตัวอักษรนี้ต้องตรงกับ “กุญแจใบรับรองของร้าน” บนหน้าจอจับคู่ในระบบหลังบ้านทุกตัว ถ้าไม่ตรง อย่าเชื่อมต่อ</p>
+              <code id="pin-confirm-fingerprint" class="pin-fingerprint"></code>
+              <div class="pin-confirm-actions">
+                <button id="pin-confirm-accept" type="button">ตรงกัน เชื่อมต่อ</button>
+                <button id="pin-confirm-reject" class="secondary-button" type="button">ไม่ตรง ยกเลิก</button>
+              </div>
             </div>
             <div class="setup-actions">
               <button id="pair-button" type="submit">

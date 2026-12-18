@@ -41,8 +41,9 @@ dependency ของ Ubuntu/Docker ครั้งแรกอาจต้อง
 - พื้นที่ว่างอย่างน้อย 1 GB
 - Ubuntu Desktop 22.04/24.04 x64 พร้อม GTK 3 และ system keyring ที่ใช้งานได้
 - POS ปฏิเสธการ pairing เมื่อ Electron ใช้ `basic_text` เพราะ token จะไม่ถูกเข้ารหัส
-- ต้องเข้าถึง Server ที่จับคู่ไว้ได้; ถ้าอยู่คนละเครื่อง ต้องออกแบบ private LAN/reverse proxy/TLS
-  เพิ่มเติม เพราะค่าเริ่มต้นของ Server bind เฉพาะ `127.0.0.1`
+- ต้องเข้าถึง Server ที่จับคู่ไว้ได้; ค่าเริ่มต้นของ Server bind เฉพาะ `127.0.0.1` ถ้าอยู่คนละเครื่อง
+  ดู "เปิดให้อุปกรณ์ใน Wi-Fi/LAN ของร้านเชื่อมต่อ (pilot)" ด้านล่าง ห้ามเปลี่ยน
+  `BMS_LOCAL_BIND_ADDRESS` เป็น IP ของ LAN เพราะพอร์ต `3100`/`3101` เป็น HTTP ธรรมดาที่ส่ง token ของเครื่อง POS
 
 ## ติดตั้ง
 
@@ -92,6 +93,7 @@ sudo bms-retail-local-stop
 sudo bms-retail-local-status
 sudo bms-retail-local-doctor
 sudo bms-retail-local-backup /mnt/encrypted-backup
+sudo bms-retail-local-lan status
 ```
 
 เปิด Admin ที่ `http://127.0.0.1:3100/admin/login`
@@ -99,6 +101,45 @@ sudo bms-retail-local-backup /mnt/encrypted-backup
 Backup ต้องเก็บทั้ง database, uploaded files และ secrets ระบบจะรวมสิ่งเหล่านี้ไว้ให้ แต่ปลายทางต้องเป็น
 สื่อเข้ารหัส/NAS ที่แยกจาก disk ของ Server ทดสอบ restore บนเครื่องทดสอบก่อนใช้จริงเสมอ การถอน package
 จะไม่ลบข้อมูลใน `/var/lib/bms-retail-local`
+
+## เปิดให้อุปกรณ์ใน Wi-Fi/LAN ของร้านเชื่อมต่อ (pilot)
+
+ค่าเริ่มต้นปิดอยู่ เปิดแล้วจะมี HTTPS gateway ฟังเฉพาะ IP ของ Server ใน LAN ร้าน ใบรับรองออกโดย CA
+ของร้านนี้เอง (ไม่ใช้อินเทอร์เน็ต) และ firewall รับเฉพาะเครือข่ายที่กำหนด Web/WS/PostgreSQL/Redis
+ยังไม่เปิดสู่ LAN
+
+ก่อนเปิด:
+
+1. จอง IP ให้ Server ใน router (DHCP reservation) เพราะใบรับรองผูกกับ IP นี้
+2. ปิด AP/client isolation หรือ guest mode ของ Wi-Fi ที่เครื่อง POS ใช้
+3. ตรวจว่ามี Docker chain `DOCKER-USER` (Docker Engine ปกติมีอยู่แล้ว)
+
+```bash
+ip -4 addr                     # ดู IP ของ Server เช่น 192.168.1.10/24
+sudo bms-retail-local-lan enable --address 192.168.1.10 --subnet 192.168.1.0/24
+sudo bms-retail-local-lan status
+sudo bms-retail-local-doctor
+```
+
+**`enable` จะ restart web และ live update ของ Server นี้ การขายบนเครื่องนี้หยุดได้ถึงประมาณ 1 นาที
+ให้ปิดบิลที่ค้างอยู่ก่อน** คำสั่งจะแสดง URL (`https://192.168.1.10`), fingerprint และ key pin ของ CA ร้าน ไฟล์ CA สาธารณะอยู่ที่
+`/var/lib/bms-retail-local/lan/ca/ca.crt` ส่วน private key ของ CA ไม่ออกจาก Server และถูกรวมใน backup
+(`lan.tar.gz`) ถ้าตรวจ HTTPS หรือ live update ไม่ผ่าน คำสั่งจะปิด LAN กลับให้เองและเครื่อง Server ยังใช้
+`127.0.0.1` ได้ตามเดิม
+
+- ใบรับรองอายุ 397 วัน; `doctor` เตือนก่อนหมด 30 วัน ต่ออายุด้วย `sudo bms-retail-local-lan renew-cert`
+  (CA เดิม อุปกรณ์ไม่ต้องจับคู่ใหม่)
+- ถ้า IP ของ Server เปลี่ยน การ start จะแจ้ง error และไม่เปิด LAN จนกว่าจะรัน `enable` ด้วย IP ใหม่
+- ปิดด้วย `sudo bms-retail-local-lan disable` (เก็บ CA ไว้)
+- **จับคู่เครื่องขาย:** หน้า "เครื่องขาย + PIN" กด "จับคู่ (QR ใช้ครั้งเดียว)" จะได้ QR และรหัส `pcd_...`
+  ที่ใช้ได้ครั้งเดียวภายใน 10 นาที พร้อม fingerprint ของ CA ร้าน QR นี้ไม่มี token ของเครื่อง เมื่อจับคู่
+  สำเร็จ เครื่องที่ใช้ token เดิมของเครื่องขายนั้นจะหลุดการเชื่อมต่อ
+  - **BMS POS+ Desktop:** สแกน/วางลิงก์จาก QR (ตรวจ CA ร้านให้อัตโนมัติ) หรือพิมพ์รหัส + `https://<IP>`
+    แล้ว**เทียบ fingerprint ที่แอปแสดงกับหน้า "เครื่องขาย + PIN" ให้ตรงทุกตัวก่อนกดยืนยัน**
+  - **iPad/Android:** ยังจับคู่กับ Server ในร้านไม่ได้ แอปจะแจ้ง "ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้"
+    และไม่ส่งรหัสออกไป (รอการตรวจ CA ร้านในแอป native)
+- **สถานะ pilot:** ทดสอบใน container และ Electron บนเครื่องพัฒนาเท่านั้น ยังไม่ได้ทดสอบกับ iPad/Android/
+  เครื่อง POS จริงในร้าน ห้ามกดยอมรับคำเตือนใบรับรองบนอุปกรณ์ใด ๆ
 
 ## SHA-256
 
@@ -115,3 +156,4 @@ Backup ต้องเก็บทั้ง database, uploaded files และ s
 - Build นี้สร้างใน Linux container บนเครื่อง Windows/WSL2 ยังไม่ใช่ผลรับรองจาก clean native Ubuntu
 - ก่อนเปิดร้านต้องทดสอบ clean install, restart หลังไฟดับ, ขาย/คืน/ปิดกะ, peripheral, backup และ restore
 - อย่าเปิดพอร์ตฐานข้อมูลหรือ Redis และอย่า copy `.env` ไปช่องทางที่ไม่เข้ารหัส
+- การขายผ่าน Wi-Fi/LAN ของร้านยังไม่ได้รับการยืนยันบนอุปกรณ์จริง (ดูหัวข้อ LAN ด้านบน)

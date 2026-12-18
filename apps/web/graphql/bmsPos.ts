@@ -26,6 +26,7 @@ import {
   upsertPosDevice,
 } from "@/lib/bms/pos";
 import { listExpiringLots, listLots, listOrdersForLot, reconcileLotTotals } from "@/lib/bms/lots";
+import { issuePosPairingCode, PosPairingError } from "@/lib/bms/posPairing";
 import { setVatCategoryForUnknown } from "@/lib/bms/products";
 import {
   getVatSettings,
@@ -245,6 +246,28 @@ export const bmsPosResolvers = {
         throw new GraphQLError("ไม่พบเครื่องขายนี้", { extensions: { code: "NOT_FOUND" } });
       }
       // The service commits the token hash and credential-free audit in the same tenant transaction.
+      return issued;
+    },
+
+    /** One-time pairing code (10.170). Does not rotate the token; redeeming it does. */
+    async bmsIssuePosPairingCode(_p: unknown, args: { deviceId: string }, ctx: any) {
+      await requirePermission(ctx, "pos.device.manage");
+      const auth = requireAuth(ctx);
+      let issued;
+      try {
+        issued = await issuePosPairingCode(getTenantId(ctx), args.deviceId, {
+          editorId: auth.author_id,
+          auditActor: String(ctx?.admin?.email ?? ctx?.admin?.id ?? auth.author_id),
+        });
+      } catch (e) {
+        if (e instanceof PosPairingError && e.code === "DEVICE_INACTIVE") {
+          throw new GraphQLError("เครื่องขายนี้ปิดใช้งานอยู่", { extensions: { code: "BAD_USER_INPUT" } });
+        }
+        throw e;
+      }
+      if (!issued) {
+        throw new GraphQLError("ไม่พบเครื่องขายนี้", { extensions: { code: "NOT_FOUND" } });
+      }
       return issued;
     },
 

@@ -1,0 +1,71 @@
+# BMS POS+ Retail Local - shop LAN gateway (M1, docs/architecture/local-pos-server-lan.md)
+#
+# One HTTPS origin on the server's private LAN address. The certificate is issued by this
+# shop's own CA (bms-retail-local-lan); no public CA, DNS or internet is used.
+# Only two upstreams exist: the WebSocket path /graphql (upgrade requests only) goes to ws,
+# everything else goes to web. The WS service's /metrics, /healthz and /readyz are never
+# routed. PostgreSQL and Redis are not reachable through this file.
+{
+	admin localhost:2019
+	auto_https off
+	persist_config off
+	# Clients address the server by IP, so most handshakes carry no SNI. Without this the
+	# certificate lookup would use the container's internal address instead of the LAN IP.
+	default_sni {$BMS_LAN_ADDRESS}
+	servers {
+		protocols h1 h2
+	}
+}
+
+:443 {
+	tls /etc/bms-lan-tls/server.crt /etc/bms-lan-tls/server.key {
+		protocols tls1.2 tls1.3
+	}
+
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		-Server
+		-Via
+	}
+
+	# Same request-size ceilings as the Cloud front door for the routes a POS uses.
+	@gqlUpload {
+		path /api/graphql
+		header Content-Type multipart/form-data*
+	}
+	request_body @gqlUpload {
+		max_size 64MB
+	}
+	@gqlJson {
+		path /api/graphql
+		header Content-Type application/json*
+	}
+	request_body @gqlJson {
+		max_size 1MB
+	}
+	@posEvidence path /api/pos/pharmacy-evidence
+	request_body @posEvidence {
+		max_size 12MB
+	}
+	@other not path /api/graphql /api/pos/pharmacy-evidence
+	request_body @other {
+		max_size 26MB
+	}
+
+	@ws {
+		path /graphql
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	reverse_proxy @ws ws:8080 {
+		# Caddy replaces X-Forwarded-For from untrusted clients; X-Real-IP is passed through
+		# by default, so overwrite it with the real peer to keep rate limits per device.
+		header_up X-Real-IP {remote_host}
+	}
+
+	reverse_proxy web:3000 {
+		header_up X-Real-IP {remote_host}
+	}
+}

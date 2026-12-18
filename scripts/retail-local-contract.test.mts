@@ -13,6 +13,10 @@ test("Retail Local reuses the authoritative stack and keeps data services off ho
   assert.match(compose, /BMS_DEPLOYMENT_MODE: retail-local/);
   assert.match(compose, /127\.0\.0\.1:\$\{BMS_LOCAL_WEB_PORT/);
   assert.match(compose, /127\.0\.0\.1:\$\{BMS_LOCAL_WS_PORT/);
+  assert.match(compose, /BMS_LOCAL_BIND_ADDRESS:-127\.0\.0\.1/);
+  assert.match(compose, /BMS_LOCAL_PUBLIC_BASE_URL/);
+  assert.match(compose, /BMS_LOCAL_GRAPHQL_WS_URL/);
+  assert.match(compose, /BMS_LOCAL_WS_ALLOWED_ORIGINS/);
   const postgres = compose.slice(compose.indexOf("  postgres:"), compose.indexOf("  redis:"));
   const redis = compose.slice(compose.indexOf("  redis:"), compose.indexOf("  migrate:"));
   assert.doesNotMatch(postgres, /\n\s+ports:/);

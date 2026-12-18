@@ -95,6 +95,13 @@ price, stock, permission, payment, tax documents, and audit.
 - first-run tenant/admin/PIN/device provisioning in one database transaction;
 - database + storage + secret backup, guarded restore, start/stop/status, and backup-before-update;
 - loopback-only published ports. PostgreSQL and Redis are never published to the LAN;
+- Linux offline package only, **pilot, opt-in, container-tested**: `bms-retail-local-lan enable`
+  puts an HTTPS gateway (shop-generated CA, TLS 1.2+, subnet-only `DOCKER-USER` rule) on the
+  server's private LAN address. Web/WS stay on loopback. `enable` also advertises the LAN origin and
+  shop-CA pin for one-time pairing QRs (`10.170`) and restarts web/ws for up to a minute. Desktop
+  pins the shop CA; iPad/Android refuse such QRs until native pinning exists. Nothing is verified
+  on real shop devices
+  ([local-pos-server-lan.md § M1–M2](../architecture/local-pos-server-lan.md));
 - no Cloud replication. The database on this host is the sole source of truth.
 
 Internet-dependent capabilities (AI providers, email, chat channels, payment terminals, carriers,

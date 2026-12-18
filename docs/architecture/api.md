@@ -370,6 +370,21 @@ it in `localStorage`, the native app in `react-native-keychain`, and the desktop
 (`apps/desktop`) in the OS keystore, handing it to its renderer over IPC. The desktop shell also uses
 the read-only `GET /api/pos/session` as its pairing probe, so an unknown, revoked or re-issued token
 is rejected before anything is stored.
+`GET /api/pos/server-status` (device token, read-only, `no-store`) reports `database`, `storage`,
+`internet` and `cloudSync` as separate components so a register never reads "reached the server" as
+"the internet works": the server never probes the internet (`NOT_CHECKED`), and Retail Local reports
+cloud sync as `NOT_AVAILABLE` because none exists. Probes are bounded to 3 s and return no error text.
+See [local-pos-server-lan.md](local-pos-server-lan.md) M0.
+
+One-time pairing (`10.170`, M2 in [local-pos-server-lan.md](local-pos-server-lan.md)): the
+GraphQL mutation `bmsIssuePosPairingCode(deviceId)` (`pos.device.manage`) returns a 10-minute
+single-use `pcd_` code and, from server configuration only, the advertised HTTPS origin and shop-CA
+pin. It does not rotate the device token. `POST /api/bms/pos-pairing/redeem` is public by design:
+the code is the credential. It is rate limited per source address before the body is read, accepts
+only `{"code": "pcd_…"}` as JSON of at most 1 KiB, answers `no-store`, and returns
+`{token, device}` once. Every unusable code gets the same 400 `PAIRING_CODE_INVALID`. Redeeming
+consumes the code and rotates the device token in one audited transaction, so the register that
+used the old token is signed out.
 
 Mutating routes verify both layers — `/api/pos/park` is the single deliberate exception:
 

@@ -192,3 +192,24 @@ test("keystore smoke reports failures and interrupts a blocked native call outsi
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
   `], 500), { code: "ETIMEDOUT" });
 });
+
+test("a Local POS Server pairing keeps its shop-CA pin; a damaged pin is a restore error, never system trust", async () => {
+  const pin = `sha256/${"C".repeat(43)}=`;
+  let stored = null;
+  const writer = createPairingWriter("pairing.json", () => "encrypted", {
+    readFile: async () => stored, writeFile: async (_file, payload) => { stored = payload; },
+    rename: async () => {}, rm: async () => {},
+  });
+  await writer.write({ serverUrl: "https://192.168.1.10", token: savedToken, caPin: pin, posEntryPath: "/pos/app" });
+  assert.equal(JSON.parse(stored).caPin, pin);
+  assert.equal(JSON.parse(stored).version, 1, "older versions still read it and then fail closed on the shop certificate");
+  const decrypt = () => savedToken;
+  assert.equal((await readSavedPairing("pairing.json", decrypt, async () => stored)).caPin, pin);
+  assert.equal((await readSavedPairing("pairing.json", decrypt, async () => savedPairing)).caPin, null);
+  for (const damaged of [
+    { version: 1, serverUrl: "https://192.168.1.10", token: "encrypted", caPin: "sha256/short" },
+    { version: 1, serverUrl: "http://localhost:3100", token: "encrypted", caPin: pin },
+  ]) {
+    await assert.rejects(readSavedPairing("pairing.json", decrypt, async () => JSON.stringify(damaged)), PairingRestoreError);
+  }
+});
