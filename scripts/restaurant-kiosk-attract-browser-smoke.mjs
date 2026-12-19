@@ -9,14 +9,24 @@ const out = ".test-output/restaurant-kiosk-attract-browser";
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const token = "A".repeat(43);
+const brokenImageId = "22222222-2222-4222-8222-222222222222";
 const item = { sku: "FAKE-FOOD", name: "ข้าวผัด", category: "อาหารจานเดียว", price: 70,
   imageUrl: null, sellable: true, availability: "AVAILABLE", availableSizes: [] };
+// Synchronisation notes for page.clock:
+// - A route handler call only proves the request left the page. The Kiosk arms its
+//   60-second attract timer after it renders a menu, so the test waits for the
+//   rendered branch name before a long fast-forward.
+// - Playwright's clock also fakes AbortSignal.timeout, so a jump of 8 s or more
+//   aborts a Kiosk menu fetch that is still in flight. Wait for each refresh to
+//   render before jumping again.
 try {
   for (const [width, height] of [[1440, 900], [800, 600], [390, 844]]) {
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, serviceWorkers: "block" });
     let paused = false, closed = false, broken = false, hasImages = false, imageMenus = 0;
     let brokenMenus = 0, brokenRequests = 0;
     const page = await context.newPage();
+    const menuRendered = (branch) => page.getByText(`Fixture restaurant · ${branch}`, { exact: true })
+      .waitFor({ state: "attached", timeout: 30_000 });
     await page.clock.install();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -34,11 +44,13 @@ try {
         if (hasImages) imageMenus += 1;
         if (broken) brokenMenus += 1;
         return route.fulfill({ json: {
-        storeName: "Fixture restaurant", locationName: "Fixture branch", readiness: paused ? "PAUSED" : "READY",
+        storeName: "Fixture restaurant", readiness: paused ? "PAUSED" : "READY",
+        // The branch name shows which fixture menu the page has rendered.
+        locationName: broken ? "Broken-media branch" : hasImages ? "Media branch" : "Fixture branch",
         items: [item], attractImages: hasImages ? [{ id: broken
-          ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111",
+          ? brokenImageId : "11111111-1111-4111-8111-111111111111",
           url: `/api/bms/restaurant-kiosk/${token}/attract/${broken
-            ? "22222222-2222-4222-8222-222222222222" : "11111111-1111-4111-8111-111111111111"}` }] : [],
+            ? brokenImageId : "11111111-1111-4111-8111-111111111111"}` }] : [],
       } }); }
       if (request.postDataJSON()?.action === "detail") return route.fulfill({ json: {
         sku: "FAKE-FOOD", productName: "ข้าวผัด", size: null, packCode: "BASE", unitName: "จาน",
@@ -55,7 +67,7 @@ try {
         "without published media the normal ordering screen remains available");
       hasImages = true;
       await page.clock.fastForward(10_100);
-      for (let n = 0; n < 100 && !imageMenus; n += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      await menuRendered("Media branch");
       assert.ok(imageMenus, "fixture menu must refresh with published image");
       await page.clock.runFor(100);
       await page.clock.fastForward(60_100);
@@ -95,13 +107,17 @@ try {
       await page.getByRole("status", { name: "กำลังเปลี่ยนกะ · พักรับคำขอ" }).waitFor();
       paused = false;
       await page.clock.fastForward(10_100);
+      await page.getByRole("status", { name: "พร้อมสั่ง" }).waitFor();
       broken = true;
       await page.clock.fastForward(10_100);
-      for (let n = 0; n < 100 && !brokenMenus; n += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      await menuRendered("Broken-media branch");
       assert.ok(brokenMenus, "fixture menu must refresh with broken media");
       await page.clock.runFor(100);
-      await page.clock.fastForward(60_100);
-      for (let n = 0; n < 100 && !brokenRequests; n += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      await Promise.all([
+        page.waitForResponse((response) => response.url().endsWith(`/attract/${brokenImageId}`), { timeout: 30_000 })
+          .catch(() => null), // A timeout is reported by the assertion below.
+        page.clock.fastForward(60_100),
+      ]);
       assert.ok(brokenRequests, "the image request must actually fail");
       await overlayTh.waitFor({ state: "hidden" });
       await page.clock.fastForward(60_100);
