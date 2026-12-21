@@ -20,7 +20,7 @@ import { aiUsageRefreshLink, refreshAiUsage } from "./aiUsageClient";
 import { getMessage } from "@/i18n";
 import { getLangCookie } from "./lang";
 import { operatorMessage } from "./operatorMessage";
-import { configuredRealtimeWsUrl } from "./realtimeWsUrl";
+import { resolveRealtimeWsUrl } from "./realtimeWsUrl";
 
 function backendLogout(reason?: string) {
   const time = new Date().toISOString();
@@ -197,7 +197,11 @@ async function loadWsLink(scope: WsScope): Promise<ApolloLink> {
   if (wsLinkLoading[scope]) return wsLinkLoading[scope]!;
 
   wsLinkLoading[scope] = (async () => {
-    const wsUrl = configuredRealtimeWsUrl(process.env.NEXT_PUBLIC_GRAPHQL_WS);
+    const wsUrl = resolveRealtimeWsUrl({
+      configuredUrl: process.env.NEXT_PUBLIC_GRAPHQL_WS,
+      secureSameOriginPath: process.env.NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH,
+      page: { protocol: window.location.protocol, host: window.location.host },
+    });
     if (!wsUrl) {
       emitRealtimeStatus(navigator.onLine ? "degraded" : "offline", scope);
       throw new Error("REALTIME_WS_URL_UNCONFIGURED");

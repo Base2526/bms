@@ -23,6 +23,9 @@ target 'BmsPos' do
     :app_path => "#{Pod::Config.instance.installation_root}/.."
   )
 
+  # Shop CA pinning for a register paired with a LAN shop server (docs/architecture/local-pos-server-lan.md).
+  pod 'BmsShopTrust', :path => './BmsShopTrust'
+
   post_install do |installer|
     react_native_post_install(
       installer,

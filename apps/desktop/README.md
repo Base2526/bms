@@ -45,6 +45,13 @@ earlier preference write fails.
 - pairing verification through the existing device-scoped `/api/pos/session` endpoint;
 - pairing links with an invalid or cleartext remote server are rejected; a bare token may still
   use the server entered separately;
+- one-time pairing (M2, [local-pos-server-lan.md](../../docs/architecture/local-pos-server-lan.md)):
+  a `pcd_` code or a v2 QR link is redeemed at `POST /api/bms/pos-pairing/redeem` for the device
+  token. A QR `fp=` shop-CA pin is enforced by `setCertificateVerifyProc` (`src/cert-pin.mjs`) for
+  that host only. Each attempt uses a fresh in-memory session because Chromium caches certificate
+  verdicts, and the app relaunches once if this run already trusted that host under a different pin.
+  A typed code to a private IPv4 address whose certificate is not publicly trusted shows the issuer
+  fingerprint for the operator to compare with `/admin/pos-devices` before it is accepted;
 - device token encrypted at rest with Electron `safeStorage` (Windows DPAPI, Linux Secret Service
   or KWallet, and macOS Keychain); Linux refuses Electron's insecure `basic_text` fallback;
 - locked-down Electron window with context isolation, renderer sandboxing, origin checks, and a small

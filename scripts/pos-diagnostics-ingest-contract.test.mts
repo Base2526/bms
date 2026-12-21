@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { gzip, gunzipSync } from "node:zlib";
 import { promisify } from "node:util";
 import test from "node:test";
-import { safePosDiagnosticErrorCode, safePosDiagnosticReason } from "../packages/pos-client-core/src/diagnosticOperations.ts";
+import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode, safePosDiagnosticReason } from "../packages/pos-client-core/src/diagnosticOperations.ts";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 
 const tenantId = randomUUID();
@@ -143,6 +143,20 @@ test("new support bundles sanitize legacy activity, audit, incident and system l
   assert.match(content, /support\.unknown_event/);
   assert.match(content, /"activity":1/);
   assert.match(content, /"tier":"A"/);
+});
+
+test("every POS action the Desktop journal records is one the server stores", () => {
+  // Desktop journals POS_UI_NOT_READY under these actions; a server that rejects them leaves
+  // Support blind to the failure a Local POS Server register reports most.
+  const source = readFileSync(new URL("../apps/desktop/src/connection-diagnostics.mjs", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const block = /const POS_ACTIONS = new Set\(\[([\s\S]*?)\]\);/.exec(source);
+  assert.ok(block, "Desktop POS_ACTIONS literal not found");
+  const actions = [...block[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.ok(actions.length >= 10, `expected Desktop's POS actions, found ${actions.length}`);
+  assert.ok(actions.includes("desktop.renderer.not_ready"));
+  const rejected = actions.filter((action) => !isAllowedPosDiagnosticAction(action));
+  assert.deepEqual(rejected, [], "the server would reject these Desktop diagnostics as invalid_action");
 });
 
 test("privacy migration scrubs legacy identifiers and preserves every current POS operation", () => {

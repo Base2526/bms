@@ -28,6 +28,16 @@ import {
   parsePairingInput,
 } from '../../lib/pairing';
 import { loadOfflineSales } from '../../lib/offlineSales';
+import {
+  LAN_TRUST_UNSUPPORTED,
+  parsePairingCodeInput,
+  redeemPairingCode,
+} from '../../lib/pairingCode';
+import {
+  isPairingCode,
+  pairingPinFingerprint,
+} from '../../../../../packages/pos-client-core/src/pairingQr';
+import { shopTrustSupported } from '../../lib/shopTrust';
 import { useServerHealth } from '../../state/ServerHealthContext';
 import { useRealtime } from '../../state/RealtimeContext';
 import { exportPosDiagnostics, getPosDiagnosticSummary, retryPosDiagnosticUpload } from '../../lib/supportDiagnostics';
@@ -103,20 +113,59 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
     );
   }, [route.params?.t, route.params?.h]);
 
-  const parsed = useMemo(
-    () => (input.trim() ? parsePairingInput(input) : null),
-    [input],
+  // One-time pairing code (10.170): a typed `pcd_` code with the server below, or the v2 QR text.
+  const typedCode = isPairingCode(input.trim());
+  const codeParsed = useMemo(
+    () => (input.trim() ? parsePairingCodeInput(input, serverInput) : null),
+    [input, serverInput],
   );
-  const parsedServer = parsed?.ok ? parsed.serverUrl : null;
+  const parsed = useMemo(
+    () => (input.trim() && !codeParsed ? parsePairingInput(input) : null),
+    [input, codeParsed],
+  );
+  const parsedServer = parsed?.ok
+    ? parsed.serverUrl
+    : codeParsed?.ok && !typedCode
+    ? codeParsed.target.serverUrl
+    : null;
   // เซิร์ฟเวอร์ที่จะบันทึกจริง: เอาจากลิงก์ก่อน ถ้าลิงก์ไม่พกมาค่อยใช้ที่พิมพ์เอง
   const effectiveServer = parsedServer ?? normalizeServerUrl(serverInput);
-  const canSave = Boolean(parsed?.ok && effectiveServer);
+  const codeError = !codeParsed
+    ? null
+    : !codeParsed.ok
+    ? typedCode
+      ? null
+      : codeParsed.error
+    : codeParsed.target.caPin && !shopTrustSupported()
+    ? LAN_TRUST_UNSUPPORTED()
+    : null;
+  const canSave = Boolean(
+    (parsed?.ok && effectiveServer) ||
+      (codeParsed?.ok && !(codeParsed.target.caPin && !shopTrustSupported())),
+  );
 
   async function onSave() {
-    if (scanning || saving || !parsed?.ok || !effectiveServer) return;
+    if (scanning || saving || !canSave) return;
     setSaving(true);
     try {
-      await pair({ serverUrl: effectiveServer, token: parsed.token });
+      if (codeParsed?.ok) {
+        // Redeeming spends the code and replaces this register's token on the server, so the
+        // offline-cash rule that pair() enforces is checked first.
+        const pending = await loadOfflineSales();
+        if (pending.some(record => record.serverUrl !== codeParsed.target.serverUrl)) {
+          throw new Error(
+            posText("ยังมีเงินสดออฟไลน์ค้างจากเซิร์ฟเวอร์เดิม ห้ามเปลี่ยนเซิร์ฟเวอร์จนกว่าจะซิงก์หรือตรวจสอบเสร็จ"),
+          );
+        }
+        const redeemed = await redeemPairingCode(codeParsed.target);
+        await pair({
+          serverUrl: codeParsed.target.serverUrl,
+          token: redeemed.token,
+          ...(codeParsed.target.caPin ? { caPin: codeParsed.target.caPin } : {}),
+        });
+      } else if (parsed?.ok && effectiveServer) {
+        await pair({ serverUrl: effectiveServer, token: parsed.token });
+      }
       setInput('');
       setServerInput('');
       // pair() ทดสอบ token ใหม่กับ server ให้เสร็จในตัว — จึงไม่เสี่ยงอ่าน target
@@ -297,6 +346,12 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
               label={posText("เซิร์ฟเวอร์")}
               value={displayHost(target.serverUrl)}
             />
+            {target.caPin ? (
+              <FieldRow
+                label={posText("ใบรับรองของร้าน")}
+                value={pairingPinFingerprint(target.caPin)}
+              />
+            ) : null}
           </View>
         ) : (
           status !== 'LOADING' && (
@@ -525,17 +580,17 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
 
         {/* บอกผลการแกะทันทีที่พิมพ์ — กด "บันทึก" แล้วค่อยรู้ว่าลิงก์ผิดคือการเสียเวลาเปล่า
             และคนจะไม่รู้ว่าผิดตรงไหนของลิงก์ */}
-        {parsed && !parsed.ok && (
+        {((parsed && !parsed.ok) || codeError) && (
           <Text
             style={[
               typography.caption,
               { color: colors.danger, marginTop: spacing.sm },
             ]}
           >
-            {parsed.error}
+            {parsed && !parsed.ok ? parsed.error : codeError}
           </Text>
         )}
-        {parsed?.ok && (
+        {(parsed?.ok || (codeParsed?.ok && !typedCode && !codeError)) && (
           <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
             <FieldRow
               label={posText("เซิร์ฟเวอร์จากลิงก์")}
@@ -550,7 +605,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
 
         {/* ช่องเซิร์ฟเวอร์โผล่เฉพาะตอนลิงก์ไม่พก origin มาให้ — ช่องที่ต้องกรอกทั้งที่ระบบรู้อยู่แล้ว
             คือช่องที่คนกรอกผิด */}
-        {parsed?.ok && !parsedServer && (
+        {((parsed?.ok && !parsedServer) || typedCode) && (
           <View style={{ marginTop: spacing.md }}>
             <Text
               style={[

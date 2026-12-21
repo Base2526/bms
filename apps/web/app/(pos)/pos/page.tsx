@@ -100,6 +100,7 @@ import {
   requestDesktopOperationalAttention,
   writeBrowserPosDeviceToken,
 } from "@/lib/pos/deviceTokenClient";
+import { browserPairingCodeFrom, redeemBrowserPairingCode } from "@/lib/pos/browserPairingCode";
 import { PosWorkspaceContext, type PosIncomingFeedHealth, type PosTab } from "@/components/pos/PosWorkspaceContext";
 import { PosConnectionStatus } from "@/components/realtime/RealtimeProvider";
 import { posDiagnosticFetch as fetch } from "@/lib/pos/diagnosticFetch";
@@ -1576,6 +1577,7 @@ export default function PosPage() {
   const [token, setToken] = useState<string>(initialToken);
   const [deviceStorageNamespace, setDeviceStorageNamespace] = useState<string>("");
   const [tokenInput, setTokenInput] = useState("");
+  const [pairingCodeBusy, setPairingCodeBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const receiptLanguageMode = session?.store?.receiptLanguageMode ?? "th";
   const receiptText = (thai: string, english: string) => receiptLabel(receiptLanguageMode, thai, english);
@@ -6906,19 +6908,52 @@ export default function PosPage() {
             <p style={{ color: "var(--posx-muted, #666)", fontSize: 14 }}>
               {tokenRejected
                 ? posText("ถ้าออก token ใหม่มาแล้ว วางลิงก์หรือ token ตัวใหม่ที่นี่")
-                : posText("ใส่ token ที่ออกจากหน้าแอดมิน (ออกให้ครั้งเดียว ถ้าหายต้องออกใหม่)")}
+                : posText("ใส่รหัสจับคู่ใช้ครั้งเดียว (pcd_...) จากหน้าแอดมิน หรือ token เดิมของเครื่องนี้")}
             </p>
             <input
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder={posText("pos_... หรือวางลิงก์จับคู่ทั้งลิงก์")}
+              placeholder={posText("pcd_... หรือ pos_...")}
+              autoComplete="off"
               style={{ width: "100%", padding: 12, fontSize: 16, marginTop: 12 }}
             />
             <button
-              disabled={!tokenInput.trim()}
-              onClick={() => {
-                // ก๊อปมาทั้งลิงก์ก็รับ — ดึงเฉพาะค่า token ออกมาให้เอง
+              disabled={!tokenInput.trim() || pairingCodeBusy}
+              onClick={async () => {
                 const raw = tokenInput.trim();
+                // A one-time code is redeemed on this page's own server; the token it returns
+                // never appears in the address bar, history or a reusable QR.
+                const pairing = browserPairingCodeFrom(raw, window.location.origin);
+                if (pairing?.kind === "other-server") {
+                  setNotice({ type: "error", text: posText("รหัสนี้เป็นของเซิร์ฟเวอร์ {v0} เปิดหน้าขายจากเซิร์ฟเวอร์นั้นแล้วจับคู่ใหม่", { v0: pairing.serverUrl }) });
+                  return;
+                }
+                if (pairing?.kind === "code") {
+                  setPairingCodeBusy(true);
+                  try {
+                    const redeemed = await redeemBrowserPairingCode(pairing.code);
+                    if (!redeemed.ok) {
+                      setNotice({ type: "error", text: redeemed.reason === "INVALID"
+                        ? posText("รหัสจับคู่ใช้ไม่ได้ (ใช้ไปแล้ว หมดอายุ หรือพิมพ์ไม่ครบ) กรุณาสร้าง QR จับคู่ใหม่จากหน้าจัดการเครื่อง POS")
+                        : redeemed.reason === "RATE_LIMITED"
+                          ? posText("ส่งคำขอถี่เกินไป รอสักครู่แล้วลองใหม่")
+                          : posText("ติดต่อเซิร์ฟเวอร์เพื่อจับคู่ไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่") });
+                      return;
+                    }
+                    if (!writeBrowserPosDeviceToken(redeemed.token)) return;
+                    const namespace = await posDeviceStorageNamespace(redeemed.token);
+                    setTokenInput("");
+                    setToken(redeemed.token);
+                    setDeviceStorageNamespace(namespace);
+                    setTokenRejected(false);
+                    setSessionError("");
+                    setNotice(null);
+                  } finally {
+                    setPairingCodeBusy(false);
+                  }
+                  return;
+                }
+                // ก๊อปมาทั้งลิงก์ก็รับ — ดึงเฉพาะค่า token ออกมาให้เอง
                 let t = raw;
                 const m = raw.match(/[?&](?:t|token)=([^&\s]+)/);
                 if (m) t = decodeURIComponent(m[1]);
