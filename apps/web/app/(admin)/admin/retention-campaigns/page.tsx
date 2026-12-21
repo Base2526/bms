@@ -2,15 +2,18 @@
 
 import { useState } from "react";
 import { gql, useMutation, useQuery } from "@apollo/client";
-import { Alert, Button, Card, Form, Input, InputNumber, Modal, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { RETENTION_MARKETING_CONSENT_POLICY } from "@/lib/bms/retentionConsentPolicy";
 
-const Q = gql`query($max:Int!){bmsRetentionCampaignAudience(maxRecipients:$max){periodKey treatmentCount holdoutCount eligibleCount suppressedCount truncated decisions{caseId customerId segment eligible reason}} bmsRetentionCampaigns{id title messageBody periodKey status version recipientCount queuedCount sentCount suppressedCount uncertainCount}}`;
+const Q = gql`query($max:Int!,$segments:[String!],$tierIds:[ID!]){bmsRetentionCampaignAudience(maxRecipients:$max,targetSegments:$segments,targetMembershipTierIds:$tierIds){periodKey segments selectedSegments invalidTargetSegments selectedMembershipTierIds invalidTargetMembershipTierIds treatmentCount holdoutCount eligibleCount suppressedCount truncated decisions{caseId customerId segment eligible reason}} bmsRetentionCampaigns{id title messageBody periodKey status version maxRecipients plannedBudgetMinor scheduledStartAt scheduledEndAt targetSegments targetMembershipTierIds linkedCouponId linkedPromotionIds plannedChannels recipientCount queuedCount sentCount suppressedCount uncertainCount}}`;
+const Q_COUPONS = gql`query RetentionCampaignCoupons { bmsCoupons { id code active startsAt expiresAt } }`;
+const Q_PROMOTIONS = gql`query RetentionCampaignPromotions { bmsProductPromotions { id productSku productName locationName kind active startsAt endsAt } }`;
+const Q_TIERS = gql`query RetentionCampaignTiers { bmsMembershipTiers(activeOnly:true) { id code name } }`;
 const Q_DETAIL = gql`query($id:ID!){bmsRetentionCampaignRecipients(campaignId:$id){id caseId customerId status suppressionReason providerMessageId attemptedAt sentAt} bmsRetentionCampaignOutcome(campaignId:$id){caveat cohorts{cohort cases conversions gross knownPosRefunds knownCompletedRefunds returnedOrders netAfterKnownPosRefunds netAfterKnownCompletedRefunds}}}`;
-const CREATE = gql`mutation($title:String!,$messageBody:String!,$maxRecipients:Int!,$requestKey:ID!){bmsCreateRetentionCampaignDraft(title:$title,messageBody:$messageBody,maxRecipients:$maxRecipients,requestKey:$requestKey){status campaignId replayed}}`;
+const CREATE = gql`mutation($title:String!,$messageBody:String!,$maxRecipients:Int!,$requestKey:ID!,$plannedBudget:String,$scheduledStartAt:String,$scheduledEndAt:String,$targetSegments:[String!],$targetMembershipTierIds:[ID!],$linkedCouponId:ID,$linkedPromotionIds:[ID!],$plannedChannels:[String!]){bmsCreateRetentionCampaignDraft(title:$title,messageBody:$messageBody,maxRecipients:$maxRecipients,requestKey:$requestKey,plannedBudget:$plannedBudget,scheduledStartAt:$scheduledStartAt,scheduledEndAt:$scheduledEndAt,targetSegments:$targetSegments,targetMembershipTierIds:$targetMembershipTierIds,linkedCouponId:$linkedCouponId,linkedPromotionIds:$linkedPromotionIds,plannedChannels:$plannedChannels){status campaignId replayed}}`;
 const APPROVE = gql`mutation($campaignId:ID!,$expectedVersion:Int!,$confirmed:Boolean!){bmsApproveRetentionCampaign(campaignId:$campaignId,expectedVersion:$expectedVersion,confirmed:$confirmed){status queued}}`;
 const PAUSE = gql`mutation($campaignId:ID!,$confirmed:Boolean!){bmsPauseRetentionCampaign(campaignId:$campaignId,confirmed:$confirmed){status}}`;
 const SEND = gql`mutation($recipientId:ID!,$confirmed:Boolean!){bmsDispatchRetentionCampaignRecipient(recipientId:$recipientId,confirmed:$confirmed){status providerAccepted delivered reason}}`;
@@ -25,12 +28,22 @@ export default function RetentionCampaignsPage() {
   const { can, loading: permissionsLoading } = useBmsPermissions();
   const mayView = can("retention.view");
   const mayManage = can("retention.manage");
+  const mayViewCoupons = can("coupon.view");
+  const mayViewPromotions = can("product.view");
+  const mayViewTiers = can("member.view");
   const [max, setMax] = useState(30);
+  const [targetSegments, setTargetSegments] = useState<string[]>([]);
+  const [targetMembershipTierIds, setTargetMembershipTierIds] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [draftKey, setDraftKey] = useState(() => crypto.randomUUID());
   const [form] = Form.useForm();
   const [consentForm] = Form.useForm();
-  const { data, loading, error, refetch } = useQuery(Q, { variables: { max }, skip: permissionsLoading || !mayView, fetchPolicy: "network-only" });
+  const { data, loading, error, refetch } = useQuery(Q, { variables: { max, segments: targetSegments.length ? targetSegments : null,
+    tierIds: targetMembershipTierIds.length ? targetMembershipTierIds : null }, skip: permissionsLoading || !mayView, fetchPolicy: "network-only" });
+  const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const coupons = useQuery(Q_COUPONS, { skip: permissionsLoading || !mayView || !mayViewCoupons, fetchPolicy: "network-only" });
+  const promotions = useQuery(Q_PROMOTIONS, { skip: permissionsLoading || !mayView || !mayViewPromotions, fetchPolicy: "network-only" });
+  const tiers = useQuery(Q_TIERS, { skip: permissionsLoading || !mayView || !mayViewTiers, fetchPolicy: "network-only" });
   const detail = useQuery(Q_DETAIL, { variables: { id: selected }, skip: !selected, fetchPolicy: "network-only" });
   const [create] = useMutation(CREATE);
   const [approve] = useMutation(APPROVE);
@@ -58,19 +71,50 @@ export default function RetentionCampaignsPage() {
       {audience?.truncated && <Alert closable type="warning" showIcon message={en ? "Audience preview was truncated" : "ตัวอย่างกลุ่มเป้าหมายแสดงไม่ครบ"} />}
       <Table size="small" rowKey="caseId" pagination={{ pageSize: 10 }} dataSource={audience?.decisions ?? []} columns={[
         { title: en ? "Customer ID" : "รหัสลูกค้า", dataIndex: "customerId", ellipsis: true },
-        { title: en ? "Segment" : "กลุ่ม", dataIndex: "segment" },
+        { title: en ? "RFM segment" : "กลุ่ม RFM", dataIndex: "segment" },
         { title: en ? "Decision" : "ผลตรวจ", render: (_: unknown, row: any) => row.eligible ? <Tag color="green">{en ? "Eligible" : "ส่งได้"}</Tag> : <Tag color="red">{row.reason}</Tag> },
       ]} />
     </Card>
     {mayManage && <Card title={en ? "Create draft for review" : "สร้างฉบับรอตรวจ"} style={{ marginBottom: 16 }}>
-      <Form form={form} layout="vertical" initialValues={{ maxRecipients: max }} onFinish={values => run(async () => {
-        const result = await create({ variables: { ...values, requestKey: draftKey } });
+      <Form form={form} layout="vertical" initialValues={{ maxRecipients: max, targetSegments: [] }} onFinish={values => run(async () => {
+        const toUtc = (value: string | undefined) => value ? new Date(value).toISOString() : null;
+        const result = await create({ variables: { ...values, requestKey: draftKey,
+          targetSegments: values.targetSegments?.length ? values.targetSegments : audience?.segments ?? [],
+          targetMembershipTierIds: values.targetMembershipTierIds?.length ? values.targetMembershipTierIds : null,
+          linkedPromotionIds: values.linkedPromotionIds ?? [],
+          scheduledStartAt: toUtc(values.scheduledStartAt), scheduledEndAt: toUtc(values.scheduledEndAt) } });
         if (result.data?.bmsCreateRetentionCampaignDraft?.status === "DRAFT") setDraftKey(crypto.randomUUID());
         return result;
       }, "bmsCreateRetentionCampaignDraft")}>
         <Form.Item name="title" label={en ? "Title" : "ชื่อแคมเปญ"} rules={[{ required: true }]}><Input maxLength={120} /></Form.Item>
         <Form.Item name="messageBody" label={en ? "Exact message body" : "ข้อความที่จะส่งจริง"} rules={[{ required: true }]}><Input.TextArea rows={4} maxLength={900} /></Form.Item>
         <Form.Item name="maxRecipients" label={en ? "Maximum recipients" : "ผู้รับสูงสุด"} rules={[{ required: true }]}><InputNumber min={1} max={100} onChange={value => setMax(value ?? 30)} /></Form.Item>
+        <Form.Item name="targetSegments" label={en ? "Target RFM segments" : "เลือกกลุ่ม RFM เป้าหมาย"}>
+          <Select mode="multiple" allowClear options={(audience?.segments ?? []).map((segment: string) => ({ value: segment, label: segment }))}
+            onChange={(value: string[]) => setTargetSegments(value)} placeholder={en ? "All current segments when blank" : "เว้นว่างเพื่อเลือกทุกกลุ่มที่มีอยู่"} />
+        </Form.Item>
+        {mayViewTiers && <Form.Item name="targetMembershipTierIds" label={en ? "Optional loyalty tiers" : "กรองชั้นสมาชิก (ไม่บังคับ)"}>
+          <Select mode="multiple" allowClear loading={tiers.loading} options={(tiers.data?.bmsMembershipTiers ?? []).map((tier: any) => ({ value: tier.id, label: `${tier.name} (${tier.code})` }))}
+            onChange={(value: string[]) => setTargetMembershipTierIds(value)} placeholder={en ? "Blank includes all customers" : "เว้นว่างเพื่อรวมลูกค้าทุกคน"} />
+        </Form.Item>}
+        {mayViewCoupons && <Form.Item name="linkedCouponId" label={en ? "Existing coupon reference (optional)" : "อ้างอิงคูปองเดิม (ไม่บังคับ)"}>
+          <Select allowClear loading={coupons.loading} options={(coupons.data?.bmsCoupons ?? []).map((coupon: any) => ({ value: coupon.id,
+            label: `${coupon.code}${coupon.active ? "" : en ? " (inactive)" : " (ปิดใช้งาน)"}`, disabled: !coupon.active }))} />
+        </Form.Item>}
+        {mayViewPromotions && <Form.Item name="linkedPromotionIds" label={en ? "Existing product promotions to reference" : "อ้างอิงโปรโมชันสินค้าที่มีอยู่"}>
+          <Select mode="multiple" allowClear loading={promotions.loading} options={(promotions.data?.bmsProductPromotions ?? []).map((promotion: any) => ({ value: promotion.id,
+            label: `${promotion.productSku} · ${promotion.productName ?? promotion.kind}${promotion.locationName ? ` · ${promotion.locationName}` : ""}` }))} />
+        </Form.Item>}
+        <Form.Item name="plannedBudget" label={en ? "Planned budget (shop currency)" : "งบประมาณที่วางแผน (สกุลเงินร้าน)"}><Input inputMode="decimal" placeholder="0.00" /></Form.Item>
+        <Space wrap>
+          <Form.Item name="scheduledStartAt" label={en ? "Planned start (browser time)" : "เวลาเริ่มตามแผน (เวลาอุปกรณ์นี้)"}><Input type="datetime-local" /></Form.Item>
+          <Form.Item name="scheduledEndAt" label={en ? "Planned end (browser time)" : "เวลาสิ้นสุดตามแผน (เวลาอุปกรณ์นี้)"}><Input type="datetime-local" /></Form.Item>
+        </Space>
+        <Typography.Paragraph type="secondary">{en ? `Schedule times are converted from this browser's ${browserTimeZone} timezone to exact instants.` : `ระบบแปลงเวลาตารางจากเขตเวลาอุปกรณ์นี้ (${browserTimeZone}) เป็นเวลา UTC ที่แน่นอน`}</Typography.Paragraph>
+        <Form.Item name="plannedChannels" label={en ? "Planned channels" : "ช่องทางตามแผน"} initialValue={["LINE"]}>
+          <Select mode="multiple" options={[{ value: "LINE", label: "LINE" }, { value: "IN_STORE", label: en ? "In-store" : "หน้าร้าน" }, { value: "PUBLIC_STOREFRONT", label: en ? "Public storefront" : "หน้าร้านออนไลน์" }]} />
+        </Form.Item>
+        <Alert type="info" showIcon style={{ marginBottom: 12 }} message={en ? "Budget, dates, channels and linked coupon/product promotions are planning references only. A linked coupon or promotion is not created, assigned or changed. Existing delivery can send only when LINE is a planned channel, after explicit consent, approval and confirmation; no other channel is called." : "งบ วันเวลา ช่องทาง คูปอง และโปรโมชันที่อ้างอิงเป็นข้อมูลแผนเท่านั้น ระบบไม่สร้าง แจก หรือแก้คูปอง/โปรโมชัน ส่งผ่าน LINE ได้เมื่อเลือก LINE เป็นช่องทางตามแผนและมี consent การอนุมัติ และการยืนยันเท่านั้น ไม่มีการเรียกช่องทางอื่น"} />
         <Typography.Paragraph type="secondary">{en ? "Only verified LINE identities with explicit marketing consent qualify. The opt-out link is appended at send time." : "ส่งได้เฉพาะ LINE ที่ยืนยันตัวตนและมีหลักฐานยินยอมการตลาด ระบบเติมลิงก์ยกเลิกก่อนส่ง"}</Typography.Paragraph>
         <Button htmlType="submit" type="primary">{en ? "Save draft" : "บันทึกฉบับรอตรวจ"}</Button>
       </Form>
@@ -79,6 +123,7 @@ export default function RetentionCampaignsPage() {
       <Table rowKey="id" dataSource={data?.bmsRetentionCampaigns ?? []} columns={[
         { title: en ? "Campaign" : "แคมเปญ", dataIndex: "title" },
         { title: en ? "Status" : "สถานะ", dataIndex: "status" },
+        { title: en ? "Plan metadata" : "ข้อมูลแผน", render: (_: unknown, row: any) => <Typography.Text>{en ? "Budget (minor): " : "งบ (หน่วยย่อย): "}{row.plannedBudgetMinor ?? (en ? "Unknown" : "ไม่ทราบ")}<br />{en ? "Window: " : "ช่วงเวลา: "}{row.scheduledStartAt ?? "—"} → {row.scheduledEndAt ?? "—"}<br />{en ? "RFM segments: " : "กลุ่ม RFM: "}{(row.targetSegments ?? []).join(", ") || "—"}<br />{en ? "Loyalty tier IDs: " : "รหัสชั้นสมาชิก: "}{(row.targetMembershipTierIds ?? []).join(", ") || (en ? "All" : "ทุกคน")}<br />{en ? "Coupon: " : "คูปอง: "}{coupons.data?.bmsCoupons?.find((coupon: any) => coupon.id === row.linkedCouponId)?.code ?? "—"}<br />{en ? "Product promotions: " : "โปรโมชันสินค้า: "}{(row.linkedPromotionIds ?? []).map((id: string) => promotions.data?.bmsProductPromotions?.find((promo: any) => promo.id === id)?.productSku ?? id).join(", ") || "—"}<br />{en ? "Planned channels: " : "ช่องทางตามแผน: "}{(row.plannedChannels ?? []).join(", ")}</Typography.Text> },
         { title: en ? "Queued / Accepted / Uncertain" : "รอส่ง / ผู้ให้บริการรับ / ไม่แน่ชัด", render: (_: unknown, row: any) => `${row.queuedCount} / ${row.sentCount} / ${row.uncertainCount}` },
         { title: en ? "Review" : "ตรวจ", render: (_: unknown, row: any) => <Space><Button onClick={() => setSelected(row.id)}>{en ? "Open" : "เปิด"}</Button>
           {mayManage && row.status === "DRAFT" && <Button onClick={() => Modal.confirm({ title: en ? "Approve exact message and audience?" : "ยืนยันข้อความและกลุ่มผู้รับนี้?", content: <><p>{row.messageBody}</p><p>{row.recipientCount} {en ? "candidates" : "รายที่ตรวจ"}</p></>, onOk: () => run(() => approve({ variables: { campaignId: row.id, expectedVersion: row.version, confirmed: true } }), "bmsApproveRetentionCampaign") })}>{en ? "Approve" : "อนุมัติ"}</Button>}

@@ -1670,7 +1670,7 @@ input BmsCreateExpenseDocumentInput {
 }
 
 input BmsCreateStockCountInput {
-  idempotencyKey: String
+  idempotencyKey: String!
   locationId: ID!
   note: String
 }
@@ -8924,6 +8924,63 @@ type BmsRestaurantKioskAdminState {
   pendingCount: Int!
 }
 
+type BmsRestaurantLaunchPlan {
+  createdAt: String!
+  id: ID!
+  locationId: ID
+  scenarios: [BmsRestaurantLaunchScenario!]!
+  title: String!
+  updatedAt: String!
+}
+
+type BmsRestaurantLaunchPreview {
+  input: JSON
+  projection: JSON
+  status: String!
+}
+
+input BmsRestaurantLaunchSaveInput {
+  confirmed: Boolean!
+  expectedVersion: Int!
+  input: JSON!
+  locationId: ID
+  planId: ID
+  planTitle: String!
+  requestId: ID!
+  scenarioId: ID
+  scenarioTitle: String!
+}
+
+type BmsRestaurantLaunchSaveResult {
+  errorCode: String
+  planId: ID
+  replayed: Boolean!
+  scenarioId: ID
+  status: String!
+  version: Int
+}
+
+type BmsRestaurantLaunchScenario {
+  currency: String!
+  currentVersion: Int!
+  id: ID!
+  input: JSON!
+  projection: JSON!
+  title: String!
+  updatedAt: String!
+}
+
+type BmsRestaurantLaunchScenarioVersion {
+  createdAt: String!
+  createdBy: ID!
+  currency: String!
+  id: ID!
+  input: JSON!
+  projection: JSON!
+  scenarioId: ID!
+  version: Int!
+}
+
 type BmsRestaurantMenuAnalysis {
   bundle: BmsRestaurantBundleAnalysis
   contributionThreshold: Float
@@ -9189,14 +9246,22 @@ type BmsRetentionCampaign {
   channel: String!
   createdAt: String!
   id: ID!
+  linkedCouponId: ID
+  linkedPromotionIds: [ID!]!
   maxRecipients: Int!
   messageBody: String!
   periodKey: String!
+  plannedBudgetMinor: String
+  plannedChannels: [String!]!
   queuedCount: Int!
   recipientCount: Int!
+  scheduledEndAt: String
+  scheduledStartAt: String
   sentCount: Int!
   status: String!
   suppressedCount: Int!
+  targetMembershipTierIds: [ID!]!
+  targetSegments: [String!]!
   title: String!
   uncertainCount: Int!
   version: Int!
@@ -9206,7 +9271,12 @@ type BmsRetentionCampaignAudience {
   decisions: [BmsRetentionAudienceDecision!]!
   eligibleCount: Int!
   holdoutCount: Int!
+  invalidTargetMembershipTierIds: [ID!]!
+  invalidTargetSegments: [String!]!
   periodKey: String!
+  segments: [String!]!
+  selectedMembershipTierIds: [ID!]!
+  selectedSegments: [String!]!
   suppressedCount: Int!
   treatmentCount: Int!
   truncated: Boolean!
@@ -9809,6 +9879,7 @@ type BmsStoreProfile {
   shippingPolicy: String
   shippingWeightTiers: [BmsShippingWeightTier!]!
   shippingZoneRates: [BmsShippingZoneRate!]!
+  storefrontThemeColor: String
   subdistrict: String
   subdistrictCode: String
   taxId: String
@@ -9859,6 +9930,7 @@ input BmsStoreProfileInput {
   shippingPolicy: String
   shippingWeightTiers: [BmsShippingWeightTierInput!]
   shippingZoneRates: [BmsShippingZoneRateInput!]
+  storefrontThemeColor: String
   subdistrictCode: String
   taxId: String
   tenantName: String
@@ -10815,7 +10887,7 @@ type Mutation {
   bmsCreatePurchaseOrder(items: [BmsPurchaseItemInput!]!, note: String, requestId: String, supplierId: ID, supplierName: String): BmsPurchaseResult!
   bmsCreateRestaurantArea(locationId: ID!, name: String!): BmsRestaurantArea!
   bmsCreateRestaurantTable(areaId: ID!, locationId: ID!, name: String!, seats: Int!, shape: String!): BmsRestaurantTableAdmin!
-  bmsCreateRetentionCampaignDraft(maxRecipients: Int!, messageBody: String!, requestKey: ID!, title: String!): BmsRetentionCampaignResult!
+  bmsCreateRetentionCampaignDraft(linkedCouponId: ID, linkedPromotionIds: [ID!], maxRecipients: Int!, messageBody: String!, plannedBudget: String, plannedChannels: [String!], requestKey: ID!, scheduledEndAt: String, scheduledStartAt: String, targetMembershipTierIds: [ID!], targetSegments: [String!], title: String!): BmsRetentionCampaignResult!
   bmsCreateShipment(carrier: BmsCarrier!, note: String, orderId: ID!, trackingNo: String): BmsShipmentResult!
   bmsCreateStockCount(input: BmsCreateStockCountInput!): BmsMobileStockCountActionResult!
   bmsCreateStockTransfer(input: BmsCreateStockTransferInput!): BmsMobileStockTransferActionResult!
@@ -11032,6 +11104,7 @@ type Mutation {
   bmsSaveFactoryMachine(input: BmsFactoryMachineInput!): BmsChecklistCommandResult!
   bmsSavePharmacyGuidanceDraft(body: String!, code: String!, locale: String!): BmsPharmacyGuidanceTemplate!
   bmsSaveRestaurantFloorLayout(locationId: ID!, positions: [BmsRestaurantTablePositionInput!]!): Boolean!
+  bmsSaveRestaurantLaunchScenario(input: BmsRestaurantLaunchSaveInput!): BmsRestaurantLaunchSaveResult!
   bmsSeedPharmacyGuidanceDrafts: Int!
   bmsSeedPharmacyQueueDemo(answers: JSON, protocolKey: String, transcript: JSON): BmsSeedPharmacyQueueDemoResult!
   bmsSendAllReadyRestockNotifications: BmsRestockSendAllResult!
@@ -11712,6 +11785,7 @@ type Query {
   bmsPreviewMenuNetProfit(input: BmsMenuProfitInput!): BmsPricePublicationResult!
   bmsPreviewPlanCatalogChange(input: BmsPlanCatalogInput!): BmsPlanCatalogPreview!
   bmsPreviewPricePublication(input: BmsPublishPriceInput!): BmsPricePublicationResult!
+  bmsPreviewRestaurantLaunchScenario(input: JSON!): BmsRestaurantLaunchPreview!
   bmsProductBundleItems(bundleSku: String!): [BmsBundleItem!]!
   bmsProductBySku(sku: String!): BmsProduct
   bmsProductCategories: [BmsProductCategory!]!
@@ -11748,6 +11822,9 @@ type Query {
   bmsRestaurantFloorAdmin(locationId: ID!): BmsRestaurantFloorAdmin!
   bmsRestaurantFloorLocations: [BmsLocation!]!
   bmsRestaurantKioskAdminState(locationId: ID!): BmsRestaurantKioskAdminState!
+  bmsRestaurantLaunchLocations: [BmsLocation!]!
+  bmsRestaurantLaunchPlans(locationId: ID): [BmsRestaurantLaunchPlan!]!
+  bmsRestaurantLaunchScenarioHistory(scenarioId: ID!): [BmsRestaurantLaunchScenarioVersion!]!
   bmsRestaurantMenuActual(input: BmsMenuActualInput!): BmsMenuActualReport!
   bmsRestaurantMenuPlan(input: BmsRestaurantMenuPlanInput!): BmsRestaurantMenuPlan!
   bmsRestaurantPricePlan(input: BmsRestaurantPricePlanInput!): BmsRestaurantPricePlan!
@@ -11758,7 +11835,7 @@ type Query {
   bmsRestockStatusCounts(search: String): BmsRestockStatusCounts!
   bmsRestockSubscriptions(limit: Int = 50, offset: Int = 0, search: String, status: String): BmsRestockSubscriptionConnection!
   bmsRetentionAnalytics: BmsRetentionAnalytics!
-  bmsRetentionCampaignAudience(maxRecipients: Int = 100): BmsRetentionCampaignAudience!
+  bmsRetentionCampaignAudience(maxRecipients: Int = 100, targetMembershipTierIds: [ID!], targetSegments: [String!]): BmsRetentionCampaignAudience!
   bmsRetentionCampaignOutcome(campaignId: ID!): BmsRetentionCampaignOutcome
   bmsRetentionCampaignRecipients(campaignId: ID!): [BmsRetentionCampaignRecipient!]!
   bmsRetentionCampaigns: [BmsRetentionCampaign!]!

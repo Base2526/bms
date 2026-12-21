@@ -337,21 +337,21 @@
 
 .primaryAction {
   color: #fff;
-  background: linear-gradient(135deg, #1677ff, #295dff);
-  box-shadow: 0 12px 24px rgba(22, 119, 255, 0.2);
+  background: var(--store-accent, #1677ff);
+  box-shadow: 0 12px 24px color-mix(in srgb, var(--store-accent, #1677ff) 20%, transparent);
 }
 
 .secondaryAction {
-  color: #1677ff;
-  border: 1px solid #91caff;
+  color: var(--store-accent, #1677ff);
+  border: 1px solid color-mix(in srgb, var(--store-accent, #1677ff) 35%, white);
   background: #fff;
 }
 
 .linkPill {
   min-height: 34px;
   padding-inline: 12px;
-  color: #1677ff;
-  border: 1px solid #dbeafe;
+  color: var(--store-accent, #1677ff);
+  border: 1px solid color-mix(in srgb, var(--store-accent, #1677ff) 18%, white);
   border-radius: 999px;
   background: #f8fbff;
   font-size: 12px;

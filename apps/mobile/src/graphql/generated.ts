@@ -1808,7 +1808,7 @@ export type SchemaBmsCreateExpenseDocumentInput = {
 };
 
 export type SchemaBmsCreateStockCountInput = {
-  idempotencyKey: InputMaybe<Scalars['String']['input']>;
+  idempotencyKey: Scalars['String']['input'];
   locationId: Scalars['ID']['input'];
   note: InputMaybe<Scalars['String']['input']>;
 };
@@ -9376,6 +9376,68 @@ export type SchemaBmsRestaurantKioskAdminState = {
   pendingCount: Scalars['Int']['output'];
 };
 
+export type SchemaBmsRestaurantLaunchPlan = {
+  __typename?: 'BmsRestaurantLaunchPlan';
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  scenarios: Array<SchemaBmsRestaurantLaunchScenario>;
+  title: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantLaunchPreview = {
+  __typename?: 'BmsRestaurantLaunchPreview';
+  input: Maybe<Scalars['JSON']['output']>;
+  projection: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantLaunchSaveInput = {
+  confirmed: Scalars['Boolean']['input'];
+  expectedVersion: Scalars['Int']['input'];
+  input: Scalars['JSON']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  planId: InputMaybe<Scalars['ID']['input']>;
+  planTitle: Scalars['String']['input'];
+  requestId: Scalars['ID']['input'];
+  scenarioId: InputMaybe<Scalars['ID']['input']>;
+  scenarioTitle: Scalars['String']['input'];
+};
+
+export type SchemaBmsRestaurantLaunchSaveResult = {
+  __typename?: 'BmsRestaurantLaunchSaveResult';
+  errorCode: Maybe<Scalars['String']['output']>;
+  planId: Maybe<Scalars['ID']['output']>;
+  replayed: Scalars['Boolean']['output'];
+  scenarioId: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+  version: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsRestaurantLaunchScenario = {
+  __typename?: 'BmsRestaurantLaunchScenario';
+  currency: Scalars['String']['output'];
+  currentVersion: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  input: Scalars['JSON']['output'];
+  projection: Scalars['JSON']['output'];
+  title: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantLaunchScenarioVersion = {
+  __typename?: 'BmsRestaurantLaunchScenarioVersion';
+  createdAt: Scalars['String']['output'];
+  createdBy: Scalars['ID']['output'];
+  currency: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  input: Scalars['JSON']['output'];
+  projection: Scalars['JSON']['output'];
+  scenarioId: Scalars['ID']['output'];
+  version: Scalars['Int']['output'];
+};
+
 export type SchemaBmsRestaurantMenuAnalysis = {
   __typename?: 'BmsRestaurantMenuAnalysis';
   bundle: Maybe<SchemaBmsRestaurantBundleAnalysis>;
@@ -9661,14 +9723,22 @@ export type SchemaBmsRetentionCampaign = {
   channel: Scalars['String']['output'];
   createdAt: Scalars['String']['output'];
   id: Scalars['ID']['output'];
+  linkedCouponId: Maybe<Scalars['ID']['output']>;
+  linkedPromotionIds: Array<Scalars['ID']['output']>;
   maxRecipients: Scalars['Int']['output'];
   messageBody: Scalars['String']['output'];
   periodKey: Scalars['String']['output'];
+  plannedBudgetMinor: Maybe<Scalars['String']['output']>;
+  plannedChannels: Array<Scalars['String']['output']>;
   queuedCount: Scalars['Int']['output'];
   recipientCount: Scalars['Int']['output'];
+  scheduledEndAt: Maybe<Scalars['String']['output']>;
+  scheduledStartAt: Maybe<Scalars['String']['output']>;
   sentCount: Scalars['Int']['output'];
   status: Scalars['String']['output'];
   suppressedCount: Scalars['Int']['output'];
+  targetMembershipTierIds: Array<Scalars['ID']['output']>;
+  targetSegments: Array<Scalars['String']['output']>;
   title: Scalars['String']['output'];
   uncertainCount: Scalars['Int']['output'];
   version: Scalars['Int']['output'];
@@ -9679,7 +9749,12 @@ export type SchemaBmsRetentionCampaignAudience = {
   decisions: Array<SchemaBmsRetentionAudienceDecision>;
   eligibleCount: Scalars['Int']['output'];
   holdoutCount: Scalars['Int']['output'];
+  invalidTargetMembershipTierIds: Array<Scalars['ID']['output']>;
+  invalidTargetSegments: Array<Scalars['String']['output']>;
   periodKey: Scalars['String']['output'];
+  segments: Array<Scalars['String']['output']>;
+  selectedMembershipTierIds: Array<Scalars['ID']['output']>;
+  selectedSegments: Array<Scalars['String']['output']>;
   suppressedCount: Scalars['Int']['output'];
   treatmentCount: Scalars['Int']['output'];
   truncated: Scalars['Boolean']['output'];
@@ -10323,6 +10398,7 @@ export type SchemaBmsStoreProfile = {
   shippingPolicy: Maybe<Scalars['String']['output']>;
   shippingWeightTiers: Array<SchemaBmsShippingWeightTier>;
   shippingZoneRates: Array<SchemaBmsShippingZoneRate>;
+  storefrontThemeColor: Maybe<Scalars['String']['output']>;
   subdistrict: Maybe<Scalars['String']['output']>;
   subdistrictCode: Maybe<Scalars['String']['output']>;
   taxId: Maybe<Scalars['String']['output']>;
@@ -10373,6 +10449,7 @@ export type SchemaBmsStoreProfileInput = {
   shippingPolicy: InputMaybe<Scalars['String']['input']>;
   shippingWeightTiers: InputMaybe<Array<SchemaBmsShippingWeightTierInput>>;
   shippingZoneRates: InputMaybe<Array<SchemaBmsShippingZoneRateInput>>;
+  storefrontThemeColor: InputMaybe<Scalars['String']['input']>;
   subdistrictCode: InputMaybe<Scalars['String']['input']>;
   taxId: InputMaybe<Scalars['String']['input']>;
   tenantName: InputMaybe<Scalars['String']['input']>;
@@ -11569,6 +11646,7 @@ export type SchemaMutation = {
   bmsSaveFactoryMachine: SchemaBmsChecklistCommandResult;
   bmsSavePharmacyGuidanceDraft: SchemaBmsPharmacyGuidanceTemplate;
   bmsSaveRestaurantFloorLayout: Scalars['Boolean']['output'];
+  bmsSaveRestaurantLaunchScenario: SchemaBmsRestaurantLaunchSaveResult;
   bmsSeedPharmacyGuidanceDrafts: Scalars['Int']['output'];
   bmsSeedPharmacyQueueDemo: SchemaBmsSeedPharmacyQueueDemoResult;
   bmsSendAllReadyRestockNotifications: SchemaBmsRestockSendAllResult;
@@ -12086,9 +12164,17 @@ export type SchemaMutationBmsCreateRestaurantTableArgs = {
 
 
 export type SchemaMutationBmsCreateRetentionCampaignDraftArgs = {
+  linkedCouponId: InputMaybe<Scalars['ID']['input']>;
+  linkedPromotionIds: InputMaybe<Array<Scalars['ID']['input']>>;
   maxRecipients: Scalars['Int']['input'];
   messageBody: Scalars['String']['input'];
+  plannedBudget: InputMaybe<Scalars['String']['input']>;
+  plannedChannels: InputMaybe<Array<Scalars['String']['input']>>;
   requestKey: Scalars['ID']['input'];
+  scheduledEndAt: InputMaybe<Scalars['String']['input']>;
+  scheduledStartAt: InputMaybe<Scalars['String']['input']>;
+  targetMembershipTierIds: InputMaybe<Array<Scalars['ID']['input']>>;
+  targetSegments: InputMaybe<Array<Scalars['String']['input']>>;
   title: Scalars['String']['input'];
 };
 
@@ -13186,6 +13272,11 @@ export type SchemaMutationBmsSavePharmacyGuidanceDraftArgs = {
 export type SchemaMutationBmsSaveRestaurantFloorLayoutArgs = {
   locationId: Scalars['ID']['input'];
   positions: Array<SchemaBmsRestaurantTablePositionInput>;
+};
+
+
+export type SchemaMutationBmsSaveRestaurantLaunchScenarioArgs = {
+  input: SchemaBmsRestaurantLaunchSaveInput;
 };
 
 
@@ -14598,6 +14689,7 @@ export type SchemaQuery = {
   bmsPreviewMenuNetProfit: SchemaBmsPricePublicationResult;
   bmsPreviewPlanCatalogChange: SchemaBmsPlanCatalogPreview;
   bmsPreviewPricePublication: SchemaBmsPricePublicationResult;
+  bmsPreviewRestaurantLaunchScenario: SchemaBmsRestaurantLaunchPreview;
   bmsProductBundleItems: Array<SchemaBmsBundleItem>;
   bmsProductBySku: Maybe<SchemaBmsProduct>;
   bmsProductCategories: Array<SchemaBmsProductCategory>;
@@ -14634,6 +14726,9 @@ export type SchemaQuery = {
   bmsRestaurantFloorAdmin: SchemaBmsRestaurantFloorAdmin;
   bmsRestaurantFloorLocations: Array<SchemaBmsLocation>;
   bmsRestaurantKioskAdminState: SchemaBmsRestaurantKioskAdminState;
+  bmsRestaurantLaunchLocations: Array<SchemaBmsLocation>;
+  bmsRestaurantLaunchPlans: Array<SchemaBmsRestaurantLaunchPlan>;
+  bmsRestaurantLaunchScenarioHistory: Array<SchemaBmsRestaurantLaunchScenarioVersion>;
   bmsRestaurantMenuActual: SchemaBmsMenuActualReport;
   bmsRestaurantMenuPlan: SchemaBmsRestaurantMenuPlan;
   bmsRestaurantPricePlan: SchemaBmsRestaurantPricePlan;
@@ -15778,6 +15873,11 @@ export type SchemaQueryBmsPreviewPricePublicationArgs = {
 };
 
 
+export type SchemaQueryBmsPreviewRestaurantLaunchScenarioArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaQueryBmsProductBundleItemsArgs = {
   bundleSku: Scalars['String']['input'];
 };
@@ -15933,6 +16033,16 @@ export type SchemaQueryBmsRestaurantKioskAdminStateArgs = {
 };
 
 
+export type SchemaQueryBmsRestaurantLaunchPlansArgs = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaQueryBmsRestaurantLaunchScenarioHistoryArgs = {
+  scenarioId: Scalars['ID']['input'];
+};
+
+
 export type SchemaQueryBmsRestaurantMenuActualArgs = {
   input: SchemaBmsMenuActualInput;
 };
@@ -15978,6 +16088,8 @@ export type SchemaQueryBmsRestockSubscriptionsArgs = {
 
 export type SchemaQueryBmsRetentionCampaignAudienceArgs = {
   maxRecipients?: InputMaybe<Scalars['Int']['input']>;
+  targetMembershipTierIds: InputMaybe<Array<Scalars['ID']['input']>>;
+  targetSegments: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 

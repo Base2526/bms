@@ -1,12 +1,14 @@
 "use client";
 import { gql, useApolloClient } from "@apollo/client";
 import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Typography } from "antd";
+import { DownloadOutlined } from "@ant-design/icons";
 import RestaurantPricePublish from "./RestaurantPricePublish";
 import type { PricePlanInput } from "@/lib/bms/restaurantPricePlanning";
 import { useState, useRef, useEffect } from "react";
 import RecipeCostBasis, {costSelection} from "./RecipeCostBasis";
 import { useI18n } from "@/lib/i18nContext";
 import { operatorMessage } from "@/lib/operatorMessage";
+import { bangkokDateKey } from "@/lib/date";
 const QUERY = gql`query RestaurantPricePlan($input: BmsRestaurantPricePlanInput!) {
   bmsRestaurantPricePlan(input: $input) { status errorCode
     estimate { recipeId recipeVersion calculatedAt status totalUnitCost }
@@ -15,12 +17,13 @@ const QUERY = gql`query RestaurantPricePlan($input: BmsRestaurantPricePlanInput!
   }
 }`;
 export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const client = useApolloClient();
   const revision=useRef(0);
   useEffect(()=>()=>{revision.current++;},[]);
   const [result, setResult] = useState<any>(null), [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false);
   const [plan,setPlan] = useState<PricePlanInput|null>(null);
+  const [exporting, setExporting] = useState(false);
   const blank = () => ({ vatMode: "NONE", vatPercent: 0, gpPercent: 0, gpBasis: "NET_REVENUE", extraUnitCost: 0 });
   const states: Record<string, string> = { COMPLETE: t("restaurant_price_plan.complete"), INCOMPLETE_COST: t("restaurant_price_plan.missing_cost"),
     INCOMPLETE_FIXED_COST: t("restaurant_price_plan.missing_fixed"), NON_POSITIVE_CONTRIBUTION: t("restaurant_price_plan.non_positive"),
@@ -49,6 +52,28 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
       if (data.status !== "OK") setError(operatorMessage(data.errorCode,t)); else { setResult(data); setPlan({ recipeId,...costSelection(values.costSelection),assumptionSource:values.assumptionSource,scenarios:values.scenarios,dailyTargetProfit:values.dailyTargetProfit, dailyFixedCost:values.dailyFixedCost??null }); }
     } catch (e) { if(request===revision.current) setError(operatorMessage(e,t)); }
     finally { if(request===revision.current) setLoading(false); }
+  }
+  async function exportWorkbook() {
+    if (!plan) return;
+    setExporting(true);
+    try {
+      const response = await fetch("/api/bms/restaurant-planning/workbook", {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          input: { startMonth: bangkokDateKey().slice(0, 7), horizonMonths: 12, initialInvestment: null,
+            workingCapitalTarget: null, averageTicket: null, transactionsPerDay: null, openDaysPerMonth: null,
+            monthlyGrowthPercent: null, variableCostPercent: null, oneTimeCostsReviewed: false, monthlyCostsReviewed: false,
+            costs: [], otherFlows: [], assumptionSource: "No opening-plan assumptions supplied" },
+          locationId: plan.locationId ?? null, menuPlan: plan, language: lang,
+        }),
+      });
+      if (!response.ok) throw new Error("WORKBOOK_EXPORT_FAILED");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a"); link.href = url; link.download = "restaurant-menu-cost-and-price.xlsx"; link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { setError(operatorMessage(e, t, "read")); }
+    finally { setExporting(false); }
   }
   return <>
     <Alert closable showIcon type="info" message={t("restaurant_price_plan.scope")} description={t("restaurant_price_plan.basis")} style={{ marginBottom: 16 }} />
@@ -82,6 +107,9 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
     </Form>
     {error && <Alert closable type="error" showIcon message={t("restaurant_price_plan.error")} description={error} />}
     {result && <section aria-label={t("restaurant_price_plan.results")}>
+      {plan && <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportWorkbook()} style={{ marginBottom: 12 }}>
+        {t("restaurant_price_plan.export_workbook")}
+      </Button>}
       <Typography.Paragraph type="secondary">{t("restaurant_price_plan.rounding")}</Typography.Paragraph>
       <Typography.Paragraph>{t("restaurant_price_plan.observation")}: v{result.estimate.recipeVersion} · {result.estimate.calculatedAt}<br />
         {t("restaurant_price_plan.cost")}: {show(result.estimate.totalUnitCost, " THB")}</Typography.Paragraph>

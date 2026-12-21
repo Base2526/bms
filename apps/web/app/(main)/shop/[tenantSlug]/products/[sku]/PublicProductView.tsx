@@ -195,7 +195,7 @@ export default function PublicProductView({
   };
 
   return (
-    <article className={styles.page}>
+    <article className={styles.page} style={{ ["--store-accent" as any]: /^#[0-9a-f]{6}$/i.test(shop.storefrontThemeColor ?? "") ? shop.storefrontThemeColor! : "#1677ff" }}>
       <header className={styles.shopHeader}>
         <div className={styles.shopIdentity}>
           {shop.logoUrl

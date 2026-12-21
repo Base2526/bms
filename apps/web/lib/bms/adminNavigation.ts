@@ -178,6 +178,12 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     visible: (ctx) => ctx.archetype === "restaurant" && ctx.can("restaurant.floor.manage"),
   },
   {
+    id: "sales.restaurant-planning", route: "/admin/restaurant-planning", labelKey: "admin_nav.restaurant_planning",
+    section: "sales", workspace: "SHOP",
+    visible: (ctx) => (ctx.archetype === "restaurant" || ctx.archetype === "food_beverage")
+      && ctx.can("product.view") && ctx.can("report.view"),
+  },
+  {
     id: "sales.retail-kiosk", route: "/admin/retail-kiosk", labelKey: "admin_nav.retail_kiosk",
     section: "sales", workspace: "SHOP",
     visible: (ctx) => ctx.archetype === "food_beverage" && ctx.can("retail.kiosk.manage"),

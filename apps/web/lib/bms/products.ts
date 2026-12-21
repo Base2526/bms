@@ -80,6 +80,7 @@ export type PublicProduct = {
     name: string;
     slug: string;
     logoUrl: string | null;
+    storefrontThemeColor: string | null;
     website: string | null;
     phone: string | null;
     currency: string;
@@ -120,6 +121,7 @@ export type PublicShopCard = {
   slug: string;
   name: string;
   logoUrl: string | null;
+  storefrontThemeColor: string | null;
   website: string | null;
   phone: string | null;
   currency: string;
@@ -131,6 +133,7 @@ export type PublicShop = {
   slug: string;
   name: string;
   logoUrl: string | null;
+  storefrontThemeColor: string | null;
   website: string | null;
   phone: string | null;
   currency: string;
@@ -1059,7 +1062,7 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
             p.category, p.brand, p.allergen_codes, p.allergen_information_provided,
             p.dietary_tags, p.food_safety_note, p.updated_at,
             t.name AS tenant_name, t.slug AS tenant_slug,
-            sp.logo_url, sp.website, sp.phone, sp.currency,
+            sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency,
             COALESCE(sp.business_archetype, '') <> 'restaurant'
               AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces order_surface
               WHERE order_surface.tenant_id = p.tenant_id AND order_surface.product_sku = p.sku
@@ -1119,6 +1122,7 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
       name: row.tenant_name,
       slug: row.tenant_slug,
       logoUrl: row.logo_url ?? null,
+      storefrontThemeColor: row.storefront_theme_color ?? null,
       website: row.website ?? null,
       phone: row.phone ?? null,
       currency: /^[A-Z]{3}$/.test(currency) ? currency : "THB",
@@ -1236,6 +1240,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     slug: string;
     name: string;
     logo_url: string | null;
+    storefront_theme_color: string | null;
     website: string | null;
     phone: string | null;
     currency: string | null;
@@ -1245,6 +1250,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     `SELECT t.slug,
             t.name,
             sp.logo_url,
+            sp.storefront_theme_color,
             sp.website,
             sp.phone,
             sp.currency,
@@ -1262,7 +1268,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
        LEFT JOIN bms_store_profile sp
          ON sp.tenant_id = t.id
       WHERE t.active = TRUE
-      GROUP BY t.slug, t.name, sp.logo_url, sp.website, sp.phone, sp.currency
+      GROUP BY t.slug, t.name, sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency
       ORDER BY MAX(p.updated_at) DESC NULLS LAST, t.name
       LIMIT $1`,
     [safeLimit]
@@ -1272,6 +1278,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     slug: row.slug,
     name: row.name,
     logoUrl: row.logo_url ?? null,
+    storefrontThemeColor: row.storefront_theme_color ?? null,
     website: row.website ?? null,
     phone: row.phone ?? null,
     currency: normalizeCurrency(row.currency),
@@ -1288,6 +1295,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     slug: string;
     name: string;
     logo_url: string | null;
+    storefront_theme_color: string | null;
     website: string | null;
     phone: string | null;
     currency: string | null;
@@ -1299,6 +1307,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     `SELECT t.slug,
             t.name,
             sp.logo_url,
+            sp.storefront_theme_color,
             sp.website,
             sp.phone,
             sp.currency,
@@ -1319,7 +1328,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
         )
       WHERE t.slug = $1
         AND t.active = TRUE
-      GROUP BY t.id, t.slug, t.name, sp.logo_url, sp.website, sp.phone, sp.currency, sp.business_archetype
+      GROUP BY t.id, t.slug, t.name, sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency, sp.business_archetype
       LIMIT 1`,
     [slug]
   );
@@ -1330,6 +1339,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     slug: row.slug,
     name: row.name,
     logoUrl: row.logo_url ?? null,
+    storefrontThemeColor: row.storefront_theme_color ?? null,
     website: row.website ?? null,
     phone: row.phone ?? null,
     currency: normalizeCurrency(row.currency),

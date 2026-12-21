@@ -43,7 +43,7 @@
   color: #fff;
   font-size: 18px;
   font-weight: 800;
-  background: linear-gradient(135deg, #1677ff, #0f4fbf);
+  background: var(--store-accent, #1677ff);
 }
 
 .shopName {
@@ -289,7 +289,7 @@
 
 .price {
   margin-top: 8px;
-  color: #1677ff;
+  color: var(--store-accent, #1677ff);
   font-size: clamp(20px, 2vw, 28px);
   font-weight: 900;
   letter-spacing: -0.02em;
@@ -317,8 +317,8 @@
 
 .secondaryAction {
   cursor: pointer;
-  color: #1677ff;
-  border: 1px solid #91caff;
+  color: var(--store-accent, #1677ff);
+  border: 1px solid color-mix(in srgb, var(--store-accent, #1677ff) 35%, white);
   background: #fff;
 }
 

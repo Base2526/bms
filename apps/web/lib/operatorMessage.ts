@@ -13,6 +13,14 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
 
   switch (code) {
     case "UNAUTHENTICATED": return t("operator_message.sign_in");
+    case "RESTAURANT_LAUNCH_BRANCH_FORBIDDEN": return t("operator_message.branch_selection");
+    case "RESTAURANT_LAUNCH_CURRENCY_NOT_CONFIGURED": return t("operator_message.currency");
+    case "RESTAURANT_LAUNCH_VERSION_CONFLICT": case "RESTAURANT_LAUNCH_IDEMPOTENCY_CONFLICT":
+      return t("operator_message.changed");
+    case "RESTAURANT_LAUNCH_BRANCH_NOT_FOUND": case "RESTAURANT_LAUNCH_BRANCH_CONFLICT":
+    case "RESTAURANT_LAUNCH_PLAN_NOT_FOUND": case "RESTAURANT_LAUNCH_SCENARIO_NOT_FOUND":
+      return t("operator_message.refresh");
+    case "RESTAURANT_LAUNCH_INVALID_INPUT": return t("operator_message.check_input");
     case "FORBIDDEN": case "VALUATION_FORBIDDEN": case "COST_ALLOCATION_FORBIDDEN": case "NET_PROFIT_FORBIDDEN":
       return t("operator_message.permission");
     case "MENU_PROFIT_ALL_BRANCH_ACCESS_REQUIRED": case "BUNDLE_PUBLISH_ALL_BRANCH_ACCESS_REQUIRED":
