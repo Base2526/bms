@@ -60,6 +60,26 @@ describe('device secure pairing store', () => {
     );
   });
 
+  test("stores a LAN server's shop CA pin with its token in one item and refuses a malformed one", async () => {
+    const lan = { serverUrl: 'https://192.168.1.10', token: `pos_${'b'.repeat(43)}`, caPin: `sha256/${'D'.repeat(43)}=` };
+    (Keychain.setGenericPassword as jest.Mock).mockResolvedValue(true);
+    await savePairing(lan);
+    expect(Keychain.setGenericPassword).toHaveBeenCalledTimes(1);
+    expect(Keychain.setGenericPassword).toHaveBeenLastCalledWith(lan.serverUrl, `${lan.token} ${lan.caPin}`, {
+      service: 'com.bms.pos.device',
+      accessible: 'AccessibleAfterFirstUnlockThisDeviceOnly',
+    });
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValueOnce({ username: lan.serverUrl, password: `${lan.token} ${lan.caPin}` });
+    await expect(loadPairing()).resolves.toEqual({ status: 'PAIRED', target: lan });
+    for (const password of [`${lan.token} sha256/short=`, `${lan.token} ${lan.caPin} extra`, ` ${lan.caPin}`]) {
+      (Keychain.getGenericPassword as jest.Mock).mockResolvedValueOnce({ username: lan.serverUrl, password });
+      await expect(loadPairing()).resolves.toMatchObject({ status: 'UNAVAILABLE' });
+    }
+    (Keychain.setGenericPassword as jest.Mock).mockClear();
+    await expect(savePairing({ ...lan, caPin: 'sha256/short=' })).rejects.toThrow();
+    expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
+  });
+
   test('does not report unpair success when secure storage declines removal', async () => {
     (Keychain.resetGenericPassword as jest.Mock).mockResolvedValue(false);
 

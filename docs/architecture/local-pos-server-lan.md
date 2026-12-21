@@ -1,11 +1,19 @@
 # Local POS Server over shop Wi-Fi/LAN — assessment, target architecture and plan
 
-Status: **design + milestones M0, M1 and M2 (server + Desktop) in source (2026-12-18, branch
-`codex/local-pos-lan`, not merged).** M1 is the Linux offline package only and was tested in
-containers, not on a shop network or a real iPad/Android. M2 adds migration `10.170` (not applied
-anywhere but a throwaway database). iPad/Android **cannot** pair with a shop-CA server yet: they
-refuse such a QR. This document is not evidence that any device can sell through a shop server
-over the LAN. Nothing here is enabled in production and no feature flag is turned on.
+Status (2026-12-18, branch `codex/local-pos-lan`, not merged, not pushed):
+
+- **In source:** M0, M1 (Linux offline package only), M2 (server, Desktop, Android and iOS shop-CA
+  pinning, browser register code), the M4 health/log items and the M6 status items. M2 adds
+  migration `10.170`, which has been applied to throwaway databases only.
+- **M3 ran on one development machine.** An Android emulator, the Electron Desktop app and a
+  scripted second client sold cash through the real gateway image with a shop CA. A browser
+  register paired on the server itself. Two bugs found on that path are fixed (§ M3).
+- **Not yet run anywhere:** a shop network, a real iPad or Android tablet (iOS pinning has only
+  been compiled), the WAN unplugged, the packaged Linux install, or a printer.
+- **Decided, not built:** M5 is decided as **no cloud sync**.
+
+This document does not claim that LAN selling is supported. Nothing here is enabled in production
+and no feature flag is turned on.
 
 Related: [retail-local.md](../business/retail-local.md) ·
 [cloud-hybrid-pos.md](../business/cloud-hybrid-pos.md) ·
@@ -24,8 +32,8 @@ a run.
 | Where the sale is committed | Later, on the Cloud server, when the phone replays | On the shop host's PostgreSQL | On the shop host's PostgreSQL |
 | Who can sell | The one phone that queued it | Only clients **on the host itself** (`127.0.0.1:3100`) | Several iPad/Android/Desktop clients on the shop LAN |
 | What is recorded during the outage | An encrypted queue item and `OFF-…` reference: not a bill, receipt or tax document | A real bill, stock movement and receipt | A real bill, stock movement and receipt |
-| Code | `apps/mobile/src/lib/offlineSales.ts`, `OfflineSalesContext.tsx`, migration `10.5` | `deploy/retail-local/**`, `lib/bms/localProvisioning.ts`, migration `10.15` | Not built yet (see § 4) |
-| Cloud sync | Replay through `recordPosSale()` using the same idempotency key | **None.** The local DB is the only source of truth | Not built (M5) |
+| Code | `apps/mobile/src/lib/offlineSales.ts`, `OfflineSalesContext.tsx`, migration `10.5` | `deploy/retail-local/**`, `lib/bms/localProvisioning.ts`, migration `10.15` | Retail Local's services, plus the M0–M2/M4/M6 pieces in § 3 |
+| Cloud sync | Replay through `recordPosSale()` using the same idempotency key | **None.** The local DB is the only source of truth | **None, by decision** (M5): the shop server is the only source of truth |
 
 ### 1.2 Feature table
 
@@ -40,21 +48,22 @@ a run.
 | Clients accepting a LAN server | **Blocked unless it uses HTTPS** | Mobile `normalizeServerUrl` allows plain `http` only to loopback in `__DEV__`. Desktop `pairing.mjs` allows plain `http` only to loopback. Pairing QR (`packages/pos-client-core/src/pairingQr.ts`) requires `https` and rejects loopback, but accepts `https://192.168.x.x` |
 | CSP on plain HTTP | **Blocker (inference)** | `lib/webSecurityPolicy.ts` adds `upgrade-insecure-requests` outside development and lists only `https` GraphQL origins. A plain-HTTP LAN page would likely have its requests upgraded. Needs a real-browser check |
 | Device pairing and token storage | **Exists** | `issuePosDeviceToken` (`lib/bms/pos.ts`): `pos_` + 32 random bytes, SHA-256 hash stored, audit in the same transaction, re-issuing rotates. Keychain/Keystore on Mobile, `safeStorage` on Desktop |
-| Pairing token expiry / one-time pairing code | **M2 (source)** | The device token still never expires (deliberate, `apps/mobile/src/lib/deviceStore.ts`). New: a 10-minute single-use `pcd_` code (`lib/bms/posPairing.ts`, `10.170`) that the QR v2 carries instead of the token. The old token link/QR (v1) still exists beside it |
-| Server identity / certificate pinning | **M2: Desktop only** | QR v2 `fp=` carries the shop CA's SPKI pin; Desktop enforces it with `setCertificateVerifyProc` (`apps/desktop/src/cert-pin.mjs`). iPad/Android have no native pinning and refuse a QR with `fp=` |
+| Pairing token expiry / one-time pairing code | **M2 (source)** | The device token still never expires (deliberate, `apps/mobile/src/lib/deviceStore.ts`). New: a 10-minute single-use `pcd_` code (`lib/bms/posPairing.ts`, `10.170`) that the QR v2 carries instead of the token. Desktop, Mobile and the browser register (`lib/pos/browserPairingCode.ts`, own origin only) redeem it. The old token link/QR (v1) still exists beside it (§ M2, retirement) |
+| Server identity / certificate pinning | **M2: Desktop, Android, iOS (source)** | QR v2 `fp=` carries the shop CA's SPKI pin. Desktop: `setCertificateVerifyProc` (`apps/desktop/src/cert-pin.mjs`). Android: `ShopTrustManager` through `OkHttpClientProvider` (fetch and WebSocket). iOS: `BmsShopTrust` (URLSession challenge + SocketRocket policy). Runs: Desktop and Android emulator through the gateway; iOS compiled only |
 | Server discovery (mDNS / QR / manual IP) | **Partial** | Manual URL and HTTPS QR exist. No mDNS/Bonjour. Desktop hard-codes `http://127.0.0.1:3100` for a managed local server and falls back to the Cloud URL otherwise |
 | Cashier PIN + permission on every mutation | **Exists** | `requirePosCashier` (`graphql/posDeviceAuth.ts`); `scripts/pos-route-guard-contract.test.mts` covers REST |
 | PIN brute-force lockout | **Exists** | 5 failures lock the user for 15 minutes (`pos.ts` `PIN_MAX_FAILURES`) |
 | Rate limit on device-token auth | **Missing** | The token has 256 bits of randomness; there is no per-IP limit |
 | Idempotent sale, DB-clock document numbers in Asia/Bangkok | **Exists** | `uq_bms_orders_idempotency`, request-hash replay conflict, `issueAbbreviatedInvoiceInTx` with `SELECT now()` and `taxClockOf()` |
 | Shift open/close, cash sale, returns | **Exists** (connected path) | `openPosShift`, `closePosShift`, `recordPosSale`, `/api/pos/{shift,sale,return,void}` |
-| Separate "shop server reachable" vs "internet" status | **Missing → M0 adds the server side and the Web/Desktop view** | Mobile `ServerHealthContext` and Desktop `posConnectionMode` probe only the BMS server; nothing names the internet separately |
-| Server health beyond "login page answers" | **Missing → M0** | Compose health checks `GET /admin/login`; WS `/readyz` pings Redis only; there is no DB/storage health endpoint |
+| Separate "shop server reachable" vs "internet" status | **M0 + M6 (source)** | `GET /api/pos/server-status` and the Web/Desktop details menu name server, database, storage, disk, internet (not checked) and cloud sync separately. The Mobile banner names the shop server when the register is paired with a private IPv4 address |
+| Server health beyond "login page answers" | **M0 + M4 (source)** | The status endpoint checks the database, storage and (Retail Local) disk free space. `bms-retail-local-doctor` checks disk on the runtime and Docker data roots and whether the clock is synchronised. Compose health checks still use `GET /admin/login` |
 | Receipt printing | **Exists on the client** | Mobile ESC/POS over TCP with DLE EOT (`networkPrinter.ts`); Desktop OS printer + status bitmask/IPP. No server record of print success, and none on certified hardware |
-| Linux offline restore script | **Missing** | Only Managed Runtime has restore and off-host backup. `linux-offline/bms-retail-local-backup` copies secrets unencrypted with a warning |
+| Linux offline restore script | **Missing (not built in this branch)** | Only Managed Runtime has restore and off-host backup. `linux-offline/bms-retail-local-backup` copies secrets unencrypted with a warning. See § M4 for why it was left out |
+| Container log rotation | **M4 (source)** | `deploy/retail-local/compose.yml`: `json-file`, 10 MB × 5 files on every service |
 | Firewall automation | **M1 (Linux offline, source)** | One `DOCKER-USER` rule matching the conntrack original destination (gateway IP:port) drops sources outside the shop subnet. Docker-published ports bypass ufw/INPUT, which is why the rule is not in ufw. No Windows or Managed Runtime rule |
-| Container timezone | **Not set** | Containers run in UTC. Business dates use `Asia/Bangkok` in SQL, which is correct |
-| Cloud ↔ local sync | **Missing** | No replication or sync outbox in the code. Existing outboxes (realtime `9.70`, delivery `10.12`, tax e-mail `10.58`) are good patterns to copy |
+| Container timezone | **Not set (deliberately unchanged)** | Containers run in UTC, so log timestamps are UTC. Business dates, shift dates and document numbers use the DB clock in `Asia/Bangkok`, which is correct |
+| Cloud ↔ local sync | **None, by decision (M5)** | No replication or sync outbox. If it is ever revisited, the existing outboxes (realtime `9.70`, delivery `10.12`, tax e-mail `10.58`) are the patterns to copy |
 
 ### 1.3 Why "set the bind address to the LAN IP" is not enough
 
@@ -92,11 +101,9 @@ Note also that the old loopback regex in `scripts/retail-local-contract.test.mts
  │     /graphql-ws  → ws:8080    (WS; /metrics, /healthz, /readyz NOT routed)
  │  web, ws         ── 127.0.0.1 only (unchanged)
  │  postgres, redis ── no published port (unchanged)
- │  sync-worker (M5)── outbound HTTPS to BMS Cloud only when the internet is up
+ │  (no sync worker: M5 decision; the shop server is the only source of truth)
  └───────────────────────────────────────────────────────────────────────────────────────────────┘
-        │ outbound only, optional
-        ▼
-   BMS Cloud (M5: receives committed local events; never on the sale path)
+   BMS Cloud is not connected to this server and is never on the sale path.
 ```
 
 ### 2.1 Data flow of a LAN cash sale (target)
@@ -104,13 +111,14 @@ Note also that the old loopback regex in `scripts/retail-local-contract.test.mts
 1. Cashier on the iPad enters a PIN. `POST /api/pos/sale` with the device token over TLS reaches
    the shop server.
 2. `recordPosSale()` runs on the shop server in one tenant transaction: order, payment, stock
-   movement, abbreviated tax invoice number from the **DB clock**, audit, realtime outbox row,
-   and (M5) a cloud-sync outbox row. The same idempotency key is used on every retry.
+   movement, abbreviated tax invoice number from the **DB clock**, audit and realtime outbox row.
+   The same idempotency key is used on every retry.
 3. Only the server's `SOLD` response lets the client show "paid" and print. A timeout means
-   **uncertain**: the client recovers by `bmsPosSaleRecovery(idempotencyKey)` before any retry,
-   exactly as Mobile does today. It never shows a sale as done because a request is in memory.
-4. (M5) After commit, the sync worker ships the event to Cloud when the internet is up. Failures
-   leave the row pending; the sale is never re-run.
+   **uncertain**: Mobile recovers by `bmsPosSaleRecovery(idempotencyKey)` before any retry. The
+   Web/Desktop register keeps the sale body and its key in `bms.pos.pendingSale` and resends that
+   same request, which the server answers as a replay. No client shows a sale as done because a
+   request is in memory.
+4. Nothing is sent to Cloud afterwards (M5 decision).
 
 ### 2.2 Decisions (and why)
 
@@ -121,9 +129,9 @@ Note also that the old loopback regex in `scripts/retail-local-contract.test.mts
 | Discovery | **QR (primary) → manual IP (fallback)**. mDNS is optional later | QR carries origin + one-time pairing code + CA pin; it works with no DNS. mDNS is often blocked by AP client isolation and on iOS needs the local-network permission, so it is unreliable as the only method |
 | Pairing credential | **One-time pairing code** (10 minutes, single use, hash stored) exchanged for the long-lived device token **inside TLS**. The QR never contains the reusable device token | The current link/QR embeds the device token itself, which can be photographed and reused |
 | Revocation / rotation | Reuse `issuePosDeviceToken` rotation and `active=false`; add an optional `token_expires_at` later | No new identity model |
-| Who owns the truth | Shop server PostgreSQL owns sales, stock, shifts and documents for its branch. Cloud owns nothing on the sale path | Matches the Retail Local invariant. Bidirectional ownership is M5 and needs its own conflict policy (§ 3, M5) |
-| Payments | Cash only in the first LAN scope. QR/card/wallet providers that confirm online stay **unavailable** while the internet is down, with an honest message | Never report provider payment success without provider confirmation |
-| Server status | Report each component separately: `api`, `database`, `storage`, `internet` (**not checked by the sale path**), `cloudSync` (**not available** until M5) | One green dot must never stand for both LAN and internet |
+| Who owns the truth | Shop server PostgreSQL owns everything for its installation. **Owner decision (2026-12-18): no cloud sync** | Matches the Retail Local invariant. There is no second copy to reconcile, so there is no conflict policy to design (§ 3, M5) |
+| Payments | **Cash only is the first LAN scope** (owner decision, 2026-12-18) | No POS tender calls a payment provider: QR, card and wallet are recorded by the cashier with a reference. So the code does not block them on the LAN, but they are outside the verified scope, and the cashier must see the money arrive before recording one |
+| Server status | Report each component separately: `api`, `database`, `storage`, `disk`, `internet` (**not checked by the sale path**), `cloudSync` (**not available**, by decision) | One green dot must never stand for both LAN and internet |
 
 ### 2.3 Router/AP requirements for installers
 
@@ -153,7 +161,7 @@ Each milestone keeps business logic in `apps/web/lib/bms/*.ts`; routes and resol
 - **Acceptance:** wrong token → 401. A DB failure reports `database: FAIL` instead of a 500. The
   internet is always `NOT_CHECKED`; cloud sync is `NOT_AVAILABLE` in retail-local and
   `NOT_APPLICABLE` in cloud mode.
-- **Not covered:** Mobile UI (M6), a host-level health command (M4).
+- **Later additions:** the `disk` component (M4), the Mobile banner wording (M6).
 
 ### M1 — LAN endpoint: TLS gateway, shop CA, firewall (**Linux offline: done in this branch, not deployed**)
 
@@ -195,15 +203,19 @@ Each milestone keeps business logic in `apps/web/lib/bms/*.ts`; routes and resol
   `caddy validate` clean. The CA/leaf were produced by `lan.sh` itself. The command flow
   (validation, CA, firewall, rollback, idempotency, renew, disable, start/doctor) ran in a
   privileged Linux container with Docker stubbed; see the final report of the branch for that run.
-- **Not verified / not done:** a second machine on a real shop subnet, `nmap` from the LAN and
-  from another subnet, iPad/Android/Desktop trusting the shop CA (native clients still need M2
-  pinning), Managed Runtime (Windows/macOS/Linux) and the Windows `package.ps1` install path have
-  no LAN mode, a real `.deb` build, and IPv6 (`ip6tables` is not touched; the gateway binds one
-  IPv4 address only).
-- **Left for M3:** server-built absolute URLs still use `NEXT_PUBLIC_BASE_URL`
-  (`http://127.0.0.1:3100` in Retail Local): e-mail links, the receipt tax-request QR
-  (`lib/bms/taxRequestToken.ts`), checkout links and SEO metadata. They are not on the cash-sale
-  path, but M3 must confirm that no LAN screen depends on them.
+- **Not verified / not done:**
+  - a second physical machine on a real shop subnet, and `nmap` from the LAN and from another subnet;
+  - the firewall rule on a real host (the M3 runs used the same gateway image on a development Mac,
+    where there is no `DOCKER-USER` chain);
+  - LAN mode for Managed Runtime (Windows/macOS/Linux) and the Windows `package.ps1` install path,
+    which have none;
+  - a real `.deb` build;
+  - IPv6: `ip6tables` is not touched, and the gateway binds one IPv4 address only.
+- **Absolute URLs (checked in M3):** server-built URLs still use `NEXT_PUBLIC_BASE_URL`
+  (`http://127.0.0.1:3100` in Retail Local). That covers e-mail links, checkout links, SEO metadata
+  and the receipt tax-request QR. None is on the cash-sale path. The tax-request QR is switched off
+  unless the public origin is HTTPS (`taxRequestConfiguration()`), so a Retail Local receipt does not
+  print a loopback link.
 - **Risks:** the LAN gateway makes every device share one source IP towards `ws`
   (`WS_TRUST_PROXY=0`, default 100 connections per IP: enough for one shop, but a limit). The
   `secrets.env` and `lan.tar.gz` in a backup are unencrypted (existing warning). `COOKIE_SECURE`
@@ -211,7 +223,7 @@ Each milestone keeps business logic in `apps/web/lib/bms/*.ts`; routes and resol
   LAN origin is therefore not marked `Secure`. Changing the server IP needs `enable` again and
   devices to re-pair to the new address (the CA, and so the pin, stays the same).
 
-### M2 — Secure pairing for LAN clients (**server + Desktop done in this branch, not deployed; iPad/Android not done**)
+### M2 — Secure pairing for LAN clients (**server, Desktop, Android, iOS and browser in source; not deployed**)
 
 - **Goal:** a register pairs by scanning a QR on `/admin/pos-devices` without the reusable token
   ever appearing in a QR, URL or log, and (on the LAN) only with the shop's own CA.
@@ -258,91 +270,228 @@ Each milestone keeps business logic in `apps/web/lib/bms/*.ts`; routes and resol
     shows the operator the issuer fingerprint. Pairing continues only if they confirm it matches
     `/admin/pos-devices`. A QR's `fp` can never be replaced by such a confirmation.
   - The pin is stored with the pairing in `safeStorage`.
-- **iPad/Android (not done):** Mobile redeems codes against publicly trusted HTTPS servers (Cloud)
-  only. It **refuses a QR with `fp=` before any request** (`LAN_TRUST_UNSUPPORTED`) instead of
-  falling back to the OS trust store. Remaining native work:
-  - Android: `OkHttpClientProvider.setOkHttpClientFactory` with an `X509ExtendedTrustManager` that
-    accepts only the pinned CA for the paired host (`WebSocketModule` builds from the same
-    provider).
-  - iOS: an `NSURLSession` challenge handler for `RCTHTTPRequestHandler` plus SocketRocket's
-    security policy.
+- **iPad/Android (`apps/mobile/src/lib/shopTrust.ts` + native modules):**
+  - A pin is accepted only for a **private IPv4** server (10/8, 172.16/12, 192.168/16). A QR with `fp=`
+    for any other host is refused (`LAN_TRUST_INVALID`).
+  - A build without the native module refuses a pinned QR before any request
+    (`LAN_TRUST_UNSUPPORTED`). It never falls back to the OS trust store.
+  - The pin is applied to the native layer before the redeem request, stored with the pairing in
+    Keychain/Keystore, and re-applied at start-up.
+  - **Android** (`android/.../shoptrust/`): `ShopTrustManager` is an `X509ExtendedTrustManager`
+    installed with `OkHttpClientProvider.setOkHttpClientFactory`, so `fetch` and the WebSocket
+    both use it. A pinned host is checked only against its shop CA (`ShopTrustVerifier`: host in the
+    SAN, serverAuth, validity, signature by the pinned issuer). Every other host keeps the
+    platform's verdict.
+  - **iOS** (`ios/BmsShopTrust/`): a server-trust challenge handler is added to
+    `RCTHTTPRequestHandler`'s URL session. SocketRocket gets a policy that validates the chain with
+    the shop CA as the only anchor, because SocketRocket's own pinning only checks that a
+    certificate *appears* in the chain. Unpinned hosts keep default handling.
+- **Browser register (`/pos`):** the pairing field accepts a `pcd_` code or a v2 QR text. A QR for
+  another origin is refused with the server it names, and no request is sent. The redeem call
+  uses `credentials: "omit"`, and the rotated token goes to the same storage as the old token path.
+  Browsers on other devices still cannot trust the shop CA (installing it would make that device
+  trust it for every site, so the runbook forbids that). The browser register is therefore for
+  the server itself.
+- **v1 token QR/link: kept, not retired.**
+  - Registers already in the field run builds that parse only v1, and
+    `scripts/pos-pairing-qr-browser-smoke.mjs` asserts the v1 QR.
+  - Retiring it is a release decision for the owner. Do it only after every register in use runs
+    a build with v2 and pinning.
 - **Verified:**
   - `pos-pairing-db-contract` 6/6 on a throwaway restored database: issue without rotation, single
     use under concurrency, expiry/inactive/malformed, schema limits, RLS.
-  - `pos-pairing-contract` 8/8 pure, with mutations caught.
-  - Desktop `npm test` (199), including `cert-pin.test.mjs` with real OpenSSL-made certificates.
-  - Mobile Jest for the parser, redeem and scanner.
-  - A real Electron 43 run against an HTTPS server on a LAN IP with a throwaway shop CA.
-  - The admin modal and a real redeem (200, then 400 on reuse) on a dev server over the clone
-    database.
-- **Not verified:** a real iPad/Android (cannot pair on LAN by design today), a signed Desktop
-  build, a real shop network, and the old v1 token QR flow being retired (it remains).
+  - `pos-pairing-contract` 9/9 pure (adds the browser register), with mutations caught.
+  - Desktop `npm test` (202), including `cert-pin.test.mjs` with real OpenSSL-made certificates.
+  - Mobile Jest (70 suites / 557 tests), `tsc` and ESLint clean.
+  - Android `ShopTrustVerifierTest` 4/4 (JVM), `assembleDebug`.
+  - iOS `pod install` + `xcodebuild` for the simulator. Compiled only; it never ran.
+  - Runs through the real gateway image with a shop CA:
+    - Android emulator: paired from a v2 QR with `fp`, refused a gateway serving another CA, and
+      kept its pairing across a cold restart.
+    - Electron 43: paired, then refused a substituted certificate.
+    - Browser register: paired from a typed code (code consumed, token rotated, old token 401,
+      nothing in the URL).
+- **Not verified:**
+  - a real iPad (iOS pinning has never executed) or a real Android tablet;
+  - a signed Desktop build;
+  - a real shop network;
+  - the v1 token QR being retired (it remains; see above).
 
-### M3 — LAN POS transaction path (reuse, do not fork)
+### M3 — LAN POS transaction path (**ran on one development machine; not on a shop network**)
 
 - **Goal:** login/PIN, open shift, catalog/price, **cash sale**, stock movement, receipt, close
-  shift, all served by the shop server.
-- **Work is mostly verification:** the routes and `recordPosSale()` already run on the shop host.
-  Confirm that no step on the sale path calls the internet. Today nothing does by design, but
-  audit `lib/bms/pos.ts` imports for provider calls; post-commit e-mail/LINE notifications must be
-  outbox-driven and fail independently.
-- **Client behaviour:** the Desktop and Web POS must treat a timeout as **uncertain** and recover
-  by idempotency key before retrying. Desktop lacks Mobile's Sync Center; a Desktop equivalent is
-  needed before multi-device LAN selling is claimed.
-- **Disable explicitly in LAN-without-internet:** QR/card/wallet tenders that need provider
-  confirmation, e-Tax submission, AI, chat channels and carrier calls. Each shows "needs internet".
-- **Acceptance:** 3 clients sell concurrently against one server with the WAN unplugged. Stock and
-  document numbers are consistent, there are no duplicate bills after forced retries, and shift
-  totals reconcile.
+  shift, all served by the shop server. Nothing was forked: every client uses the existing
+  `/api/pos/*` routes and `recordPosSale()`.
+- **No internet on the sale path (code audit, 2026-12-18):**
+  - `recordPosSale` → `createOrder` → `finalizePosSale` makes no outbound call.
+  - After commit, `createOrder` waits for `notifyOrderActionCommitted`: in-app notifications in
+    PostgreSQL/Redis on the same server, capped at 2 s.
+  - Order status e-mails are sent only from pack/complete/ship/ready transitions, never from a POS
+    sale.
+  - Off the cash-sale path: a return whose credit note fails calls `reportBmsFailure` (Slack,
+    bounded by its own timeout), and a restaurant cancellation's chat message is caught.
+  - No POS tender calls a payment provider.
+- **Uncertain results:** Mobile uses `bmsPosSaleRecovery`. Web/Desktop keep the request and its
+  key in `bms.pos.pendingSale`, resend the same key, and clear the record only after a definite
+  answer (`PAYMENT_FAILED`/`SERVER_ERROR` keep it).
+- **Bugs found on this path and fixed in this branch:**
+  1. **Overlapping same-key retries.** A retry that reached `finalizePosSale` while the first copy
+     was committing found the bill `COMPLETED` and got
+     `PAYMENT_FAILED: บิลอยู่สถานะ COMPLETED ไม่สามารถปิดการขายได้`, although the sale had been
+     made. The order lock now reads `idempotency_key`. A bill completed under the same key and
+     the same request hash returns the committed sale. `pos-shift-ops-db-contract` fires 6
+     concurrent copies: one bill, six identical answers.
+  2. **Mobile drawer amount.** The float field was pre-filled with `0.00`, so typing after it gave
+     `0.00500`. `Number()` read that as 0.005, and the shift opened with ฿0.01. Drawer amounts now
+     go through `parseDrawerCountInput` (digits, at most 2 decimals), and the field selects its
+     text on focus.
+  3. **Desktop support events.** The server rejected `desktop.renderer.not_ready` and
+     `desktop.loading_screen.failed` as `invalid_action`, so the Support timeline missed exactly
+     the LAN loading failures. They are now allowed, and a contract checks that every action the
+     Desktop journal records is accepted.
+  4. **Desktop certificate message.** A pinned server presenting another certificate showed the
+     generic "check the internet" screen, because Chromium reports it as `ERR_FAILED`. Desktop
+     now probes the host itself (`probePinnedHost`: TLS handshake only, sends nothing) and says
+     the certificate does not match the pairing.
+- **Runs (2026-12-18, development Mac, `caddy:2-alpine` gateway with the M1 Caddyfile and a
+  `lan.sh`-made shop CA on `192.168.1.224:8443`, production build of `apps/web`, a restored
+  clone database):**
+  - **Android emulator:** paired, PIN login, opened a shift, cash sale, live update over WSS, shift
+    close.
+    - Stopping the gateway showed "ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้" within 10 s; restarting it
+      cleared that within 10 s.
+  - **Electron 43 Desktop:** PIN login, ฿500 float, cash sale of ฿205 with ฿500 tendered and ฿295
+    change.
+    - The DB shows the order `COMPLETED` with its idempotency key and request hash, a `CASH`
+      payment `CONFIRMED`, stock 26 → 25, and audit rows `pos.shift.open`, `order.create` and
+      `pos.sale`.
+    - Shift close: expected ฿705, counted ฿705, variance 0.
+    - A substituted certificate was refused with the new message; the real one loaded again.
+  - **Status menu (Electron):** with 5 % free disk on the development machine, it showed the disk
+    row as "ใกล้เต็ม" (`CRITICAL`) in red with its help line; the API answered `overall: DEGRADED`. Internet and cloud sync stayed on separate rows.
+  - **Scripted second client:** concurrent sales and a burst of 6 retries with one key returned
+    one bill.
+  - **DB suites on the clone:**
+    - pos-shift-ops 27/27, restaurant-pos 53, deposits 12, pos-serial 12, pos-loyalty 13;
+    - board-game-billing 32, pos-open-item 11, store-credit 13, ar 26.
+- **Test-setup note:** `next dev` behind the gateway never hydrates. Next 16 blocks its dev
+  resources for another origin unless `allowedDevOrigins` is set, so the POS stays on "กำลังโหลด…".
+  Test the LAN with a production build. Retail Local ships production builds, so shops are not
+  affected.
+- **Not verified (acceptance still open):**
+  - 3 physical clients selling at once with the WAN unplugged;
+  - Wi-Fi dropping mid-request on each client type;
+  - a real iPad;
+  - printers and cash drawers;
+  - the packaged Linux install on a real host.
 
-### M4 — Printing, health, backup/restore, update
+### M4 — Printing, health, backup/restore, update (**health and logs in source; backup/restore not done**)
 
-- **Printing:** keep Mobile DLE EOT and Desktop OS status. Optionally add a server-side
-  `bms_pos_print_events` evidence row (client-reported, never "printed" without device evidence).
-- **Health:** `bms-retail-local-doctor` calls an authenticated host health command (DB, storage,
-  disk free on Docker's data root, cert expiry/SAN versus the current IP, gateway up, time source).
-- **Backup/restore:** port Managed Runtime's encrypted backup and guarded restore to Linux offline.
-  The backup includes the shop CA.
-- **Disk-full:** stop accepting new sales before PostgreSQL runs out of space (alarm at 15 %, block
-  new shifts at 5 %), with a clear operator message.
-- **Timezone:** set `TZ=Asia/Bangkok` for logs only. Numbering already uses the DB clock.
-- **Log rotation:** Docker `json-file` `max-size`/`max-file` on every service.
+- **Health (source):**
+  - `GET /api/pos/server-status` has a `disk` component. Retail Local with local storage reads
+    `statfs(STORAGE_DIR)`: `OK`, `LOW` below 15 % free, `CRITICAL` below 5 %. A failed probe gives
+    `NOT_CHECKED`, and Cloud gives `NOT_APPLICABLE`.
+  - `CRITICAL` makes the overall state `DEGRADED`.
+  - `bms-retail-local-doctor` checks free space on the runtime root and on Docker's data root
+    (PASS ≥ 15 %, WARN < 15 %, FAIL < 5 %).
+  - It also checks `timedatectl` NTP sync, as WARN only, since a shop without internet may have no
+    time source.
+  - Certificate expiry/SAN against the current IP and the gateway were already checked by M1.
+- **Disk full: alarm only, no block (changed from the original plan).**
+  - The plan was to block new shifts at 5 %. That would stop a shop that may still have days of
+    room, and it would add a failure mode on its only server.
+  - If PostgreSQL really runs out of space, the sale transaction fails. The register then gets a
+    server error and keeps the pending sale under the same key.
+  - `pos.ts` does not read the disk state; a contract checks this.
+- **Log rotation (source):** `json-file`, `max-size: 10m`, `max-file: 5` on all eight Retail Local
+  services. `docker compose config` resolves it.
+- **Timezone:** containers stay UTC (log timestamps are UTC). Business dates and numbering use
+  the DB clock in `Asia/Bangkok`.
+- **Printing:** unchanged. Mobile uses DLE EOT; Desktop uses OS status. There is no server-side
+  print-evidence record (open decision, § 5).
+- **Backup/restore: not done in this branch.** Linux offline still writes `secrets.env` and
+  `lan.tar.gz` unencrypted and has no restore command. Porting Managed Runtime's encrypted backup
+  and guarded restore is its own change, because restore:
+  - overwrites the live database;
+  - is coupled to the PostgreSQL password in `secrets.env` and to the shop CA (which keeps the
+    pins valid);
+  - needs a drill on a replacement host before anyone relies on it.
 
-### M5 — Durable cloud sync (separate project, design review before code)
+  Until then the runbook tells shops to call support for a restore.
 
-- **Outbound only first:** a `bms_cloud_sync_outbox` row written **inside** the same tenant
-  transaction as the business write. Copy the `9.70` claim/lease pattern: `attempts`,
-  `available_at`, `claim_token`, exponential backoff with jitter, and a `FAILED` state needing
-  human review. Delivery carries `(installation_id, sequence, idempotency_key)`; Cloud stores
-  received keys with a unique constraint, so duplicates are a no-op.
-- **Ownership:** sales/stock/shift/documents for the branch belong to the shop server. Products,
-  prices and staff are edited in **one** place only, chosen per installation. With no ownership
-  rule there is no automatic merge: conflicts go to a review queue and are never overwritten.
-- **Must not:** replay a sale through `recordPosSale()` on Cloud (that would create a second bill
-  and stock movement); Cloud stores a copy of committed documents and never re-numbers them.
-- **Status:** pending count and the last error code in Admin, with no PII.
+### M5 — Cloud sync (**decided: none**)
 
-### M6 — Admin UI, Mobile status, i18n, manuals
+- **Owner decision (2026-12-18):** the shop server is the only source of truth for its
+  installation, and there is no cloud sync. Nothing on the sale path talks to Cloud. The
+  server-status `cloudSync` component stays `NOT_AVAILABLE`, and the POS says so in words.
+- **Consequences to tell the shop:**
+  - Cloud dashboards and reports do not include this server's sales.
+  - The only copy off the server is the backup, which today is manual and unencrypted (M4).
+- **If this is ever revisited (design review before code):**
+  - Use an outbound-only `bms_cloud_sync_outbox` row written inside the same tenant transaction.
+    Copy the `9.70` claim/lease, backoff and `FAILED` review state.
+  - Delivery carries `(installation_id, sequence, idempotency_key)`, and Cloud keeps a unique
+    receipt.
+  - Cloud stores copies and never replays `recordPosSale()` (that would create a second bill and
+    stock movement) or re-numbers documents.
+  - Products, prices and staff must be edited in one place only.
 
-- `/admin/pos-devices`: ~~LAN origin, CA fingerprint, pairing QR v2~~ (M2), online devices
-  (`last_seen_at`), revoke, and retiring the v1 token QR once all clients support v2.
-- Mobile `OfflineStatusBanner`: same split as M0 (server / internet / sync).
-- Thai/English installer guide and troubleshooting runbook (Wi-Fi, IP changed, certificate,
-  client isolation, server down, disk full, restore).
+### M6 — Admin UI, Mobile status, i18n, manuals (**source; manuals partly**)
+
+- `/admin/pos-devices`: pairing QR v2 with code and CA fingerprint (M2). Last seen
+  (`last_seen_at`, updated by device auth) and deactivate already existed. Retiring the v1 token
+  QR is kept for later (§ M2).
+- **Mobile `OfflineStatusBanner`:** for a register paired with a private IPv4 server it says
+  "ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้" / "เชื่อมต่อเซิร์ฟเวอร์ในร้านแล้ว" instead of
+  ออฟไลน์/ออนไลน์. Cloud registers keep the old words. It is a floating pill, so on a phone it can
+  cover the screen title while shown.
+- **Web/Desktop:** the status menu shows the disk row and its help line (th/en).
+- **Runbook:**
+  - Thai: in the package README (`deploy/retail-local/linux-offline/README.template.md`,
+    "แก้ปัญหาการเชื่อมต่อในร้าน").
+  - English: § 6 below.
+  - Not written: a separate installer manual with screenshots of a real shop network.
 
 ## 4. Things only real devices and networks can verify
 
-- iPad/Android trust of a pinned private CA on a LAN IP, including iOS local-network permission.
+- iPad/Android trust of a pinned private CA on a LAN IP on real hardware. This includes the iOS
+  local-network permission, and iOS pinning running at all (it has only been compiled).
 - AP client isolation, band steering and roaming between APs during a sale.
 - Wi-Fi drop mid-request, followed by idempotent recovery on each client type.
-- Server power loss during a sale; reboot without operator input; disk full.
+- Server power loss during a sale; reboot without operator input; a disk that really fills.
 - ESC/POS printers and cash drawers on the LAN (nothing is certified today).
-- Concurrent throughput with 3–10 clients on one low-end server.
+- Concurrent throughput with 3–10 clients on one low-end server, with the WAN unplugged.
+- The firewall rule and `nmap` from inside and outside the shop subnet on the packaged install.
 
-## 5. Open decisions for the owner
+## 5. Decisions
 
-1. Is the first LAN scope **retail cash only** (recommended), or do restaurant/board-game need
-   multi-device LAN from day one?
-2. Who owns products/prices once cloud sync exists: the shop server or Cloud (M5)?
+Taken by the owner on 2026-12-18:
+
+1. The first LAN scope is **retail cash only**.
+2. There is **no cloud sync**; the shop server is the only source of truth (M5).
+
+Still open:
+
 3. Is a server-side print-evidence record wanted (M4)?
-4. Supported server hardware/OS list for the LAN profile (Ubuntu 24.04 x86_64 only, as now?).
+4. Which server hardware/OS is supported for the LAN profile (Ubuntu 24.04 x86_64 only, as now)?
+5. When to retire the v1 token QR/link (after every register in use runs a v2 + pinning build).
+6. When to build Linux encrypted backup and guarded restore (M4). This is recommended before any
+   pilot shop relies on the LAN.
+7. Whether disk `CRITICAL` should ever block new shifts. The current choice is alarm only.
+
+## 6. Troubleshooting (English; the Thai version ships in the package README)
+
+| Symptom | Usual cause | What to do |
+| --- | --- | --- |
+| Every register says it cannot reach the shop server | Server off, its IP changed, or the registers are on another Wi-Fi/subnet | Run `sudo bms-retail-local-doctor` on the server. If `lan-address-on-server` fails, restore the DHCP reservation or run `enable` with the new IP and re-pair the registers (same CA, so the pin is unchanged) |
+| Some registers connect, others do not | AP/client isolation, guest SSID, or a device outside `--subnet` | Move them to the staff SSID, turn client isolation off, and check the device IP is inside the configured subnet |
+| Desktop says the server certificate does not match its pairing | Another device answers on that IP, or the server was reinstalled with a new CA | **Stop selling on that register.** Compare the fingerprint in `sudo bms-retail-local-lan status` with `/admin/pos-devices`. If the CA changed because of a reinstall, restore `lan.tar.gz` from backup or re-pair every register |
+| iPad/Android cannot connect after a server reinstall | The CA changed, and the app refuses it as pinned | As above |
+| `doctor` warns or fails on `disk-runtime` / `disk-docker-data` | Less than 15 % / 5 % free | Move old backups off the server or grow the disk. When the disk is really full, sales fail to save; the register keeps the pending sale |
+| `doctor` warns on `clock-synchronized` | No time source (no internet) | Check the server's date and time before opening shifts: bill numbers, shifts and VAT reports use it |
+| `lan-certificate-valid-30-days` fails | The leaf certificate (397 days) is close to expiry | `sudo bms-retail-local-lan renew-cert` (same CA, no re-pairing) |
+| A restore is needed | — | The Linux offline package has no restore command yet. Do a supervised restore with support, and rehearse it on a test machine first |
+
+Never accept a certificate warning on a register, and never install the shop CA into a device or
+browser trust store: the shop CA is not name-constrained, so a device trusting it would trust any
+site it signs.

@@ -180,3 +180,29 @@ test("address, subnet and origin validation (executed)", { skip: bash.status !==
   assert.equal(lanShell("lan_origin 192.168.1.10 443").stdout, "https://192.168.1.10");
   assert.equal(lanShell("lan_origin 192.168.1.10 8443").stdout, "https://192.168.1.10:8443");
 });
+
+test("every Retail Local container rotates its log, and the doctor alarms on disk and clock", () => {
+  const compose = read("deploy/retail-local/compose.yml");
+  assert.match(compose, /x-logging: &rotated-logs\n  driver: json-file\n  options:\n    max-size: "10m"\n    max-file: "5"/);
+  const services = [...compose.slice(compose.indexOf("\nservices:\n"), compose.indexOf("\nvolumes:\n"))
+    .matchAll(/\n  ([a-z][a-z0-9-]*):\n/g)].map((match) => match[1]);
+  assert.ok(services.length >= 8, `found services ${services.join(",")}`);
+  for (const name of services) assert.match(service(compose, name), /\n    logging: \*rotated-logs\n/, `${name} log rotation`);
+
+  const doctor = shellCode(read(`${LINUX}/bms-retail-local-doctor`));
+  assert.match(doctor, /disk_check disk-runtime "\$BMS_RUNTIME_ROOT"/);
+  assert.match(doctor, /docker info --format '\{\{\.DockerRootDir\}\}'/);
+  assert.match(doctor, /fail\) printf '\[FAIL\][^\n]*failed=1 ;;/, "a nearly full disk fails the doctor");
+  assert.match(doctor, /NTPSynchronized/);
+  assert.doesNotMatch(doctor, /NTPSynchronized[^\n]*\n[^\n]*failed=1/, "an offline shop without NTP is a warning, not a failure");
+});
+
+test("disk levels and free-space reading (executed)", { skip: bash.status !== 0 && "bash is not available" }, () => {
+  const level = (percent: string) => lanShell(`disk_level '${percent}'`).stdout.trim();
+  assert.deepEqual(["0", "4", "5", "14", "15", "100", "", "x", "-1"].map(level),
+    ["fail", "fail", "warn", "warn", "pass", "pass", "unknown", "unknown", "unknown"]);
+  const root = lanShell("free_percent /");
+  assert.equal(root.status, 0);
+  assert.match(root.stdout.trim(), /^\d{1,3}$/);
+  assert.notEqual(lanShell("free_percent /nonexistent-bms-path").status, 0);
+});

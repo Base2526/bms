@@ -373,8 +373,10 @@ is rejected before anything is stored.
 `GET /api/pos/server-status` (device token, read-only, `no-store`) reports `database`, `storage`,
 `internet` and `cloudSync` as separate components so a register never reads "reached the server" as
 "the internet works": the server never probes the internet (`NOT_CHECKED`), and Retail Local reports
-cloud sync as `NOT_AVAILABLE` because none exists. Probes are bounded to 3 s and return no error text.
-See [local-pos-server-lan.md](local-pos-server-lan.md) M0.
+cloud sync as `NOT_AVAILABLE` because none exists. Retail Local with local storage also reports
+`disk`: `OK`, `LOW` (under 15 % free) or `CRITICAL` (under 5 %, which makes `overall` `DEGRADED`).
+This is an alarm only; no sale or shift reads it. Probes are bounded to 3 s and return no error
+text. See [local-pos-server-lan.md](local-pos-server-lan.md) M0 and M4.
 
 One-time pairing (`10.170`, M2 in [local-pos-server-lan.md](local-pos-server-lan.md)): the
 GraphQL mutation `bmsIssuePosPairingCode(deviceId)` (`pos.device.manage`) returns a 10-minute

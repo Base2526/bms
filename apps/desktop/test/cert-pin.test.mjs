@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
@@ -8,7 +9,9 @@ import {
   isPrivateIpv4,
   issuerPinForConfirmation,
   pinFingerprint,
+  probePinnedHost,
   spkiPin,
+  tlsPeerChainPems,
   verifyPinnedChain,
 } from "../src/cert-pin.mjs";
 
@@ -84,4 +87,66 @@ test("the verifier pins only paired hosts and leaves every other host to Chromiu
   verdict("192.168.1.10");
   assert.equal(seen.length, 1);
   assert.deepEqual(seen[0], { pems: [leaf, shopCa], errorCode: -202 });
+});
+
+// node:tls reports a peer chain as linked objects carrying DER; a self-signed root links to itself.
+function tlsPeer(...pems) {
+  const nodes = pems.map((pem) => {
+    const certificate = new X509Certificate(pem);
+    return { raw: certificate.raw, fingerprint256: certificate.fingerprint256 };
+  });
+  nodes.forEach((node, index) => { node.issuerCertificate = nodes[index + 1] ?? node; });
+  return nodes[0];
+}
+
+function fakeConnect(script) {
+  const calls = [];
+  const connect = (options) => {
+    calls.push(options);
+    const socket = new EventEmitter();
+    socket.destroyed = false;
+    socket.destroy = () => { socket.destroyed = true; };
+    socket.setTimeout = (ms, onTimeout) => { socket.timeoutMs = ms; socket.onTimeout = onTimeout; };
+    socket.getPeerCertificate = () => script.peer;
+    queueMicrotask(() => {
+      if (script.event === "timeout") socket.onTimeout();
+      else if (script.event === "error") socket.emit("error", new Error("ECONNREFUSED"));
+      else socket.emit("secureConnect");
+    });
+    calls.socket = socket;
+    return socket;
+  };
+  return { connect, calls };
+}
+
+test("the TLS peer chain converts to the same PEM chain Electron reports", () => {
+  assert.deepEqual(
+    tlsPeerChainPems(tlsPeer(leaf, shopCa)).map((pem) => new X509Certificate(pem).fingerprint256),
+    [leaf, shopCa].map((pem) => new X509Certificate(pem).fingerprint256),
+  );
+  assert.deepEqual(tlsPeerChainPems({}), []);
+});
+
+test("the pin probe tells a changed certificate apart from an unreachable server", async () => {
+  const probe = async (script, extra = {}) => {
+    const fake = fakeConnect(script);
+    const verdict = await probePinnedHost({ hostname: "192.168.1.10", port: "8443", pin: SHOP_PIN,
+      connect: fake.connect, now: () => now, ...extra });
+    return { verdict, fake };
+  };
+  const match = await probe({ peer: tlsPeer(leaf, shopCa) });
+  assert.equal(match.verdict, "match");
+  assert.equal(match.fake.calls[0].rejectUnauthorized, false, "the probe reads the chain itself");
+  assert.equal(match.fake.calls[0].port, 8443);
+  assert.equal(match.fake.calls[0].servername, undefined, "no SNI for an IP address");
+  assert.equal(match.fake.calls.socket.destroyed, true, "nothing is sent over the probe connection");
+
+  assert.equal((await probe({ peer: tlsPeer(otherLeaf, otherCa) })).verdict, "mismatch");
+  assert.equal((await probe({ peer: tlsPeer(leaf) })).verdict, "mismatch", "a leaf without its CA fails the pin");
+  assert.equal((await probe({ event: "error" })).verdict, "unreachable");
+  assert.equal((await probe({ event: "timeout" })).verdict, "unreachable");
+  assert.equal((await probe({ peer: tlsPeer(leaf, shopCa) }, { pin: "sha256/bad" })).verdict, "unreachable");
+  const throwing = await probePinnedHost({ hostname: "192.168.1.10", port: 8443, pin: SHOP_PIN,
+    connect: () => { throw new Error("blocked"); } });
+  assert.equal(throwing, "unreachable");
 });

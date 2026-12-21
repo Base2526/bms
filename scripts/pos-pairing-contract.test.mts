@@ -18,6 +18,7 @@ import {
   parsePairingCodeQr,
   parsePairingQr,
 } from "../packages/pos-client-core/src/pairingQr.ts";
+import { browserPairingCodeFrom, redeemBrowserPairingCode } from "../apps/web/lib/pos/browserPairingCode.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (relative: string) => readFileSync(new URL(relative, root), "utf8");
@@ -155,6 +156,58 @@ test("clients pin only through the QR or an operator-confirmed fingerprint and f
   const pin = code(read("apps/desktop/src/cert-pin.mjs"));
   assert.match(pin, /if \(!isPrivateIpv4\(host\)\) return null;/, "fingerprint confirmation only for shop-network IPs");
   assert.match(pin, /callback\(-3\)/, "unpinned hosts keep Chromium verification");
+  // Mobile pins through its native trust module (Android ShopTrustManager, iOS BmsShopTrust):
+  // only for a private IPv4 origin, and a binary without the module refuses a pinned server.
   const mobile = code(read("apps/mobile/src/lib/pairingCode.ts"));
-  assert.match(mobile, /if \(target\.caPin\) throw new Error\(LAN_TRUST_UNSUPPORTED\(\)\);/);
+  assert.match(mobile, /const restoreTrust = await pinForPairingAttempt\(target\);/);
+  const trust = code(read("apps/mobile/src/lib/shopTrust.ts"));
+  assert.match(trust, /if \(!host \|\| !CA_PIN\.test\(target\.caPin\)\) throw new Error\(LAN_TRUST_INVALID\(\)\);/);
+  assert.match(between(trust, "export async function applyShopTrust", "export async function pinForPairingAttempt"),
+    /if \(!native\) \{\s*if \(entries\.length > 0\) throw new Error\(LAN_TRUST_UNSUPPORTED\(\)\);/);
+  assert.match(between(trust, "export async function pinForPairingAttempt", "\n}\n"),
+    /if \(!native\) throw new Error\(LAN_TRUST_UNSUPPORTED\(\)\);/);
+  assert.match(trust, /return a === 10 \|\| \(a === 172 && b >= 16 && b <= 31\) \|\| \(a === 192 && b === 168\)/);
+});
+
+test("a browser register redeems a one-time code on its own origin only", async () => {
+  const origin = "https://192.168.1.20:8443";
+  assert.deepEqual(browserPairingCodeFrom(`  ${CODE} `, origin), { kind: "code", code: CODE });
+  const qr = buildPairingCodeQr({ serverUrl: origin, code: CODE, caPin: PIN })!;
+  assert.deepEqual(browserPairingCodeFrom(qr, origin), { kind: "code", code: CODE });
+  assert.deepEqual(browserPairingCodeFrom(qr, "https://shop.example.com"), { kind: "other-server", serverUrl: origin },
+    "a code is never sent to a server other than the one that served this page");
+  assert.equal(browserPairingCodeFrom(`pos_${"t".repeat(43)}`, origin), null, "a legacy token keeps its own path");
+  assert.equal(browserPairingCodeFrom(`${origin}/pos?t=pos_${"t".repeat(43)}`, origin), null);
+  assert.equal(browserPairingCodeFrom(`pcd_${"k".repeat(31)}`, origin), null);
+
+  const token = `pos_${"b".repeat(43)}`;
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const respond = (status: number, body: unknown) => async (url: any, init: any) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  };
+  assert.deepEqual(await redeemBrowserPairingCode(CODE, respond(200, { token }) as typeof fetch), { ok: true, token });
+  assert.equal(calls[0].url, "/api/bms/pos-pairing/redeem", "same-origin, and the code is not in the URL");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.credentials, "omit", "an admin cookie never rides along");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { code: CODE });
+  assert.deepEqual(await redeemBrowserPairingCode(CODE, respond(400, { error: "PAIRING_CODE_INVALID" }) as typeof fetch),
+    { ok: false, reason: "INVALID" });
+  assert.deepEqual(await redeemBrowserPairingCode(CODE, respond(429, { error: "RATE_LIMITED" }) as typeof fetch),
+    { ok: false, reason: "RATE_LIMITED" });
+  assert.deepEqual(await redeemBrowserPairingCode(CODE, respond(503, {}) as typeof fetch), { ok: false, reason: "UNAVAILABLE" });
+  assert.deepEqual(await redeemBrowserPairingCode(CODE, respond(200, { token: "pos_short" }) as typeof fetch),
+    { ok: false, reason: "UNAVAILABLE" }, "a malformed token is never stored");
+  assert.deepEqual(await redeemBrowserPairingCode(CODE, (async () => { throw new TypeError("offline"); }) as typeof fetch),
+    { ok: false, reason: "UNAVAILABLE" });
+  const before = calls.length;
+  assert.deepEqual(await redeemBrowserPairingCode("pcd_bad", respond(200, { token }) as typeof fetch), { ok: false, reason: "INVALID" });
+  assert.equal(calls.length, before, "an invalid code is never sent");
+
+  const page = code(read("apps/web/app/(pos)/pos/page.tsx"));
+  const redeem = between(page, "browserPairingCodeFrom(raw, window.location.origin)", "let t = raw;");
+  assert.match(redeem, /redeemBrowserPairingCode\(pairing\.code\)/);
+  assert.match(redeem, /writeBrowserPosDeviceToken\(redeemed\.token\)/);
+  assert.doesNotMatch(redeem, /searchParams|replaceState|pushState|location\.(?:href|assign|replace)/,
+    "the redeemed token never enters the address bar or history");
 });
