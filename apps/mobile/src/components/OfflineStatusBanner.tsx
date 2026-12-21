@@ -8,6 +8,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { privateIpv4Host } from '../lib/shopTrust';
+import { useDevice } from '../state/DeviceContext';
 import { useOfflineSales } from '../state/OfflineSalesContext';
 import { useRealtime } from '../state/RealtimeContext';
 import { useServerHealth } from '../state/ServerHealthContext';
@@ -19,7 +21,7 @@ export function OfflineStatusBanner() {
   const [syncCenterOpen, setSyncCenterOpen] = useState(false);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { visible, offline, checking, degraded, queue } =
+  const { visible, offline, checking, degraded, shopServer, queue } =
     useOfflineStatusBannerState();
   if (!visible) return null;
   const danger = queue.reviewCount > 0 || Boolean(queue.storageError);
@@ -34,13 +36,7 @@ export function OfflineStatusBanner() {
     ? colors.warning
     : colors.text;
   const parts = [
-    offline
-      ? posText("ออฟไลน์")
-      : checking
-      ? posText("กำลังตรวจการเชื่อมต่อ")
-      : degraded
-      ? posText("ข้อมูลสดขัดข้อง")
-      : posText("ออนไลน์"),
+    connectionLabel({ offline, checking, degraded }, shopServer),
     queue.pendingCount > 0 ? posText("รอซิงก์ {v0} รายการ", { v0: queue.pendingCount }) : null,
     queue.reviewCount > 0 ? posText("ต้องตรวจสอบ {v0} รายการ", { v0: queue.reviewCount }) : null,
     queue.storageError ? posText("คิวออฟไลน์ผิดพลาด") : null,
@@ -80,8 +76,33 @@ export function OfflineStatusBanner() {
   );
 }
 
+/** True for a register paired with a Local POS Server on the shop network (M0 split, M6). */
+export function isShopServerTarget(
+  target: { serverUrl: string; caPin?: string | null } | null | undefined,
+): boolean {
+  return Boolean(target && (target.caPin || privateIpv4Host(target.serverUrl)));
+}
+
+/**
+ * The connection part of the banner. A register on a shop server talks to that server, not to
+ * the internet, so it names the server instead of saying "offline"/"online".
+ */
+export function connectionLabel(
+  state: { offline: boolean; checking: boolean; degraded: boolean },
+  shopServer: boolean,
+): string {
+  if (state.offline) {
+    return shopServer ? posText("ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้") : posText("ออฟไลน์");
+  }
+  if (state.checking) return posText("กำลังตรวจการเชื่อมต่อ");
+  if (state.degraded) return posText("ข้อมูลสดขัดข้อง");
+  return shopServer ? posText("เชื่อมต่อเซิร์ฟเวอร์ในร้านแล้ว") : posText("ออนไลน์");
+}
+
 export function useOfflineStatusBannerState() {
   const health = useServerHealth();
+  const { target } = useDevice();
+  const shopServer = isShopServerTarget(target);
   const realtime = useRealtime();
   const queue = useOfflineSales();
   const offline = health.status === 'offline';
@@ -95,7 +116,7 @@ export function useOfflineStatusBannerState() {
     queue.reviewCount > 0 ||
     Boolean(queue.storageError);
 
-  return { visible, offline, checking, degraded, queue };
+  return { visible, offline, checking, degraded, shopServer, queue };
 }
 
 const styles = StyleSheet.create({

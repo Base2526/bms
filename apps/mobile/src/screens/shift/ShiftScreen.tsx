@@ -30,7 +30,7 @@ import { useSession } from '../../state/SessionContext';
 import { useStoreMode } from '../../state/StoreModeContext';
 import { useRestaurantOperations } from '../../state/RestaurantOperationsContext';
 import { PosBootstrapDocument } from '../../graphql/generated';
-import type { CashMovementType } from '../../lib/shiftMath';
+import { parseDrawerCountInput, type CashMovementType } from '../../lib/shiftMath';
 import { createIdempotencyKey } from '../../lib/operation';
 import { useRootNavigationActions } from '../../navigation/RootNavigationActions';
 import type { ShiftStackParamList } from '../../navigation/types';
@@ -133,7 +133,12 @@ export default function ShiftScreen({ onBack }: Props) {
       setError(posText("กรุณากรอกเงินทอนตั้งต้น หรือ 0 หากไม่มีเงินทอน"));
       return;
     }
-    const failure = await shift.reopenShift(Number(openingFloat));
+    const float = parseDrawerCountInput(openingFloat);
+    if (!float.ok) {
+      setError(float.error ?? posText("กรุณากรอกเงินทอนตั้งต้น หรือ 0 หากไม่มีเงินทอน"));
+      return;
+    }
+    const failure = await shift.reopenShift(float.amount);
     if (failure) {
       setError(failure);
       return;
@@ -1034,6 +1039,8 @@ export default function ShiftScreen({ onBack }: Props) {
               accessibilityLabel={posText("เงินทอนตั้งต้น")}
               value={openingFloat}
               onChangeText={setOpeningFloat}
+              // The field carries the last counted cash; typing must replace it, not append to it.
+              selectTextOnFocus
               placeholder={posText("เงินทอนตั้งต้น")}
               placeholderTextColor={colors.textSoft}
               keyboardType="decimal-pad"

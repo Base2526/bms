@@ -141,10 +141,20 @@ test('opening float requires a typed value and preserves explicit zero', async (
   await act(async () => input().props.onChangeText('  '));
   await act(async () => submit());
   expect(mockOpen).not.toHaveBeenCalled();
+  // The field is prefilled with the last count; typing after it must not become ฿0.01.
+  expect(input().props.selectTextOnFocus).toBe(true);
+  await act(async () => input().props.onChangeText('0.00500'));
+  await act(async () => submit());
+  expect(mockOpen).not.toHaveBeenCalled();
+  expect(JSON.stringify(tree.toJSON())).toContain('ทศนิยมไม่เกิน 2 ตำแหน่ง');
   mockOpen.mockResolvedValue(null);
   await act(async () => input().props.onChangeText('0'));
   await act(async () => submit());
   expect(mockOpen).toHaveBeenCalledWith(0);
+  await act(async () => button('เปิดกะใหม่').props.onPress());
+  await act(async () => input().props.onChangeText('500.5'));
+  await act(async () => submit());
+  expect(mockOpen).toHaveBeenLastCalledWith(500.5);
 });
 afterEach(async () => {
   await act(async () => tree.unmount());
