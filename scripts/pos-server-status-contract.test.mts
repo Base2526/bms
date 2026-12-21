@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { getPosServerStatus, type PosServerStatusProbes } from "../apps/web/lib/bms/posServerStatus.ts";
+import { diskStateFor, getPosServerStatus, type PosServerStatusProbes } from "../apps/web/lib/bms/posServerStatus.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (relative: string) => readFileSync(new URL(relative, root), "utf8");
@@ -22,6 +22,7 @@ const code = (source: string) => source
 const healthy: PosServerStatusProbes = {
   database: async () => ({ serverTime: "2026-12-18T03:00:00.000Z", businessDate: "2026-12-18" }),
   storage: async () => "OK",
+  disk: async () => ({ available: 60, total: 100 }),
   mode: () => "retail-local",
 };
 
@@ -32,6 +33,7 @@ test("a healthy Retail Local server never claims internet or cloud sync", async 
     api: "OK",
     database: "OK",
     storage: "OK",
+    disk: "OK",
     internet: "NOT_CHECKED",
     cloudSync: "NOT_AVAILABLE",
   });
@@ -92,6 +94,35 @@ test("the route authenticates the device, is read-only and is never cached", () 
   assert.doesNotMatch(src, /tenantId|locationId|body|searchParams/, "no caller-supplied scope");
 });
 
+test("a shop server reports its disk as an alarm, never as a sale blocker", async () => {
+  assert.equal(diskStateFor({ available: 15, total: 100 }), "OK");
+  assert.equal(diskStateFor({ available: 14.9, total: 100 }), "LOW");
+  assert.equal(diskStateFor({ available: 5, total: 100 }), "LOW");
+  assert.equal(diskStateFor({ available: 4.9, total: 100 }), "CRITICAL");
+  assert.equal(diskStateFor({ available: 0, total: 0 }), "NOT_CHECKED");
+  assert.equal(diskStateFor({ available: Number.NaN, total: 100 }), "NOT_CHECKED");
+
+  const low = await getPosServerStatus({ ...healthy, disk: async () => ({ available: 10, total: 100 }) });
+  assert.equal(low.components.disk, "LOW");
+  assert.equal(low.overall, "OK", "low space is a warning");
+  const critical = await getPosServerStatus({ ...healthy, disk: async () => ({ available: 2, total: 100 }) });
+  assert.equal(critical.components.disk, "CRITICAL");
+  assert.equal(critical.overall, "DEGRADED");
+  const unread = await getPosServerStatus({ ...healthy, disk: async () => { throw new Error("ENOSYS /app/storage"); } });
+  assert.equal(unread.components.disk, "NOT_CHECKED");
+  assert.equal(unread.overall, "OK", "an unreadable disk figure is unknown, not a fault");
+  assert.doesNotMatch(JSON.stringify(unread), /ENOSYS|\/app\/storage/);
+
+  let probed = false;
+  const cloud = await getPosServerStatus({ ...healthy, mode: () => "cloud", disk: async () => { probed = true; return { available: 1, total: 100 }; } });
+  assert.equal(cloud.components.disk, "NOT_APPLICABLE");
+  assert.equal(cloud.overall, "OK");
+  assert.equal(probed, false, "Cloud never reports its own host disk to a register");
+
+  const pos = code(read("apps/web/lib/bms/pos.ts"));
+  assert.doesNotMatch(pos, /posServerStatus|diskStateFor|statfs/, "disk space never gates a sale or a shift");
+});
+
 test("the POS chip shows server reachability and internet as separate rows", () => {
   const src = code(read("apps/web/components/realtime/RealtimeProvider.tsx"));
   assert.match(src, /"\/api\/pos\/server-status"/);
@@ -106,6 +137,7 @@ test("the POS chip shows server reachability and internet as separate rows", () 
       "status_server_connection", "status_server_reached", "status_server_unreachable",
       "status_internet_not_checked", "status_cloud_sync_not_available", "status_cloud_sync_not_applicable",
       "status_unreachable_help", "status_unauthorized_help", "status_server_fault_help",
+      "status_disk", "status_disk_low", "status_disk_critical", "status_disk_help",
     ]) {
       assert.match(block, new RegExp(`\\b${key}:`), `${file} pos_realtime.${key}`);
     }
