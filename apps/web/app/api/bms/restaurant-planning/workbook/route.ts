@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { userCanAccessLocation, getLocation } from "@/lib/bms/locations";
 import { getStoreProfile } from "@/lib/bms/storeProfile";
-import { buildRestaurantLaunchWorkbook } from "@/lib/bms/restaurantLaunchWorkbook";
+import { buildRestaurantLaunchReportDoc, buildRestaurantLaunchWorkbook } from "@/lib/bms/restaurantLaunchWorkbook";
+import { buildPdf } from "@/lib/bms/documentGenerator";
 import { previewRestaurantPricePlan } from "@/lib/bms/restaurantPricePlans";
 import { audit } from "@/lib/bms/audit";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -36,6 +37,23 @@ async function handlePOST(request: NextRequest) {
   const profile = await getStoreProfile(auth.tenantId);
   const currency = String(profile.currency ?? "").toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) return NextResponse.json({ error: "store currency is not configured" }, { status: 409 });
+  if (body.format === "pdf") {
+    let pdf: Buffer;
+    try {
+      pdf = await buildPdf(buildRestaurantLaunchReportDoc({ input: body.input, planTitle: body.planTitle, scenarioTitle: body.scenarioTitle,
+        currency, language: body.language === "en" ? "en" : "th" }));
+    } catch {
+      return NextResponse.json({ error: "invalid planning input" }, { status: 400 });
+    }
+    await audit(auth.ctx, "restaurant.launch_workbook_export", safeName(body.scenarioTitle, "plan"), { locationId, format: "pdf" });
+    return new NextResponse(new Uint8Array(pdf), { status: 200, headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="restaurant-opening-plan.pdf"`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    } });
+  }
+  if (body.format != null && body.format !== "xlsx") return NextResponse.json({ error: "invalid format" }, { status: 400 });
   let menuResult: { input: unknown; result: { estimate: any; scenarios: any[] } } | null = null;
   if (body.menuPlan != null) {
     if (!body.menuPlan || typeof body.menuPlan !== "object" || Array.isArray(body.menuPlan))

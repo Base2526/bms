@@ -24,6 +24,64 @@ The projection is a plan sidecar. It does not write to orders, inventory, paymen
 ledger or actual profit reports. It does not infer an investment amount or sales forecast from past
 orders. A user can compare an estimate with actual reports separately from this page.
 
+## Break-even, payback, seat capacity and the actual-sales baseline
+
+This extends the opening planner only. It does not deliver the Q4 Profit/Growth Simulation, which
+stays a roadmap item ([feature-completion-plan.md](../feature-completion-plan.md) item [07]).
+
+Each saved version now carries an `economics` block, computed from the same assumptions:
+
+- **Break-even.**
+  - Fixed costs = the opening month's recurring costs.
+  - Contribution margin = 100 % − the variable-cost rate.
+  - Output: break-even sales per month, and bills per day at the average ticket.
+- **Operating profit per month** = sales − cost of sales − recurring costs (before one-time costs
+  and other flows).
+- **Payback** = the first month whose cumulative operating cash covers the one-time costs, or the
+  initial investment when no one-time cost is listed. Possible results: `WITHIN_HORIZON`,
+  `NOT_WITHIN_HORIZON`, `NO_INVESTMENT` or `UNKNOWN`.
+- **Seat capacity** (optional inputs: seats, open hours per day, average dining minutes, guests per
+  bill):
+  - capacity = seats × open minutes ÷ dining minutes
+  - utilisation is reported for the opening month, the peak month and at break-even
+  - `OVER_CAPACITY` or `BREAK_EVEN_OVER_CAPACITY` flags a plan the room cannot serve
+
+Unknown inputs give `null` with a reason, never zero. Plans saved before these fields normalise to
+the same input, so request hashes are unchanged; their stored projection has no `economics` until
+saved again.
+
+**Actual-sales baseline** (`bmsRestaurantPlanningBaseline`, `product.view` + `report.view`). This
+is read-only and covers the branches the user may access, for a period of 7–366 days.
+
+- Net revenue and cost of sales come from `getProfitSummary`, so they match `/admin/reports`. Cost
+  stays unknown while any sold line lacks a cost.
+- It also shows paid orders, sales days, paid restaurant checks, guests, average table minutes and
+  active seats.
+- It suggests planner inputs. The owner must press "Use as assumptions" and review every value
+  before saving.
+- Variable cost from actuals is cost of sales only (no labour, rent, delivery or card fees).
+
+The table doubles as a branch comparison. The scenario comparison adds break-even, payback and
+capacity columns. Export: the workbook has a "Break-even & payback" sheet, and the same route
+returns a PDF summary with `format: "pdf"`.
+
+## Restaurant / café templates
+
+`/admin/restaurant-templates` lists 55 templates in eight categories (food & beverage cost 8,
+P&L 8, stock/ordering/FIFO/FEFO 10, standard recipe/SOP 9, cleaning & safety 5, staff/payroll/OT 5,
+sales & marketing 4, planning & expansion 6).
+
+- **22 are live BMS workflows** and link to their page: recipes, waste, stock counts, PO, transfers,
+  requisitions, checklists, reports, expenses, shifts, payroll, campaigns, coupons and this planner.
+- **33 are downloadable forms:**
+  - Excel: a blank sheet with formulas, plus an example sheet.
+  - PDF: the example, then write-in rows.
+  - Both are available in Thai or English, from `GET /api/bms/restaurant-templates/[id]`
+    (`report.view`; static content, no shop data).
+
+Forms are not records of what happened. Thresholds (temperatures, target percentages) and the licence
+list are examples to confirm locally.
+
 ## Menu cost and price
 
 The planner links to Stock models, where the existing versioned recipe/BOM, pinned subrecipes, output

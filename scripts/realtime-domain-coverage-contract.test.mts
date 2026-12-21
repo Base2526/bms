@@ -300,6 +300,13 @@ const RETAIL_GROWTH_REFETCHED_EVIDENCE = [
   "bms_retention_campaign_recipients", "bms_retention_campaign_events",
 ];
 
+// Payroll (10.174) is back-office salary data: /admin/payroll refetches its workspace after every
+// command and on open. Broadcasting it would widen who sees pay; no POS/kitchen audience exists.
+const PAYROLL_BACK_OFFICE = [
+  "bms_payroll_rule_sets", "bms_payroll_employee_rates", "bms_payroll_holidays", "bms_payroll_time_entries",
+  "bms_payroll_runs", "bms_payroll_run_lines", "bms_payroll_events",
+];
+
 // Immutable financial evidence has no live POS audience. The tax page refreshes on open,
 // explicit reload and after a confirmed write; stale confirmations are rejected by the service.
 const ARCHIVED_FINANCIAL_EVIDENCE = ["bms_tax_document_actions", "bms_tax_period_snapshots",
@@ -345,6 +352,7 @@ for (const [reason, tables] of [
   ["configuration read on demand, not a live surface", CONFIGURATION],
   ["authoritative polling plus post-write refresh; no realtime event contract", POLLED_OPERATIONAL_SURFACE],
   ["owning UI refetches after command or on open; no additional realtime audience", RETAIL_GROWTH_REFETCHED_EVIDENCE],
+  ["salary data refetched by its own back-office page; never broadcast", PAYROLL_BACK_OFFICE],
 ] as const) {
   for (const table of tables) CLASSIFIED.set(table, reason);
 }

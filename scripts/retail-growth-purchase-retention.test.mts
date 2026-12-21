@@ -7,6 +7,10 @@ import {
   retentionCampaignOutcome,
 } from "../apps/web/lib/bms/retentionCampaigns.ts";
 
+// 10.175: real sends also need the tenant on the pilot allowlist. The send fixtures below
+// all use this tenant; the "closed flag" case uses another tenant and must stay disabled.
+process.env.BMS_RETENTION_SEND_PILOT_TENANTS = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+
 test("PO confirmation requires a human decision before any database access", async () => {
   assert.deepEqual(await confirmPoSuggestionPreview({ tenantId: "tenant", actorId: "actor", previewId: "preview", confirmed: false }),
     { status: "CONFIRMATION_REQUIRED", poId: null });
@@ -162,12 +166,12 @@ test("a LINE provider acceptance is recorded once without claiming delivery", as
       statements.push(sql);
       if (sql.includes("SELECT r.id,r.campaign_id")) return { rows: [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
-        status: state, message_body: "Hello, may we help with your next purchase?", campaign_status: "APPROVED",
+        status: state, message_body: "Hello, may we help with your next purchase?", campaign_status: "APPROVED", planned_channels: ["LINE"],
         campaign_period: "12/2026", case_period: "12/2026", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
       if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
         deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2", evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
         channel_active: true, channel_status: "connected", access_token: "fixture-token" }], rowCount: 1 };
-      if (sql.includes("SELECT c.status,rc.cohort")) return { rows: [{ status: "APPROVED", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
+      if (sql.includes("SELECT c.status,c.planned_channels")) return { rows: [{ status: "APPROVED", planned_channels: ["LINE"], cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
       if (sql.includes("SET status='SENDING'")) state = "SENDING";
       if (sql.includes("SET status=$3,suppression_reason=$4,provider_message_id")) state = "SENT_TO_PROVIDER";
       return { rows: [], rowCount: 1 };
@@ -189,6 +193,8 @@ test("a LINE provider acceptance is recorded once without claiming delivery", as
     assert.equal(sends, 1);
     assert.ok(statements.some(sql => sql.includes("retention.campaign_send_attempt")));
     assert.ok(statements.some(sql => sql.includes("retention.campaign_send_outcome")));
+    // 10.175: the accepted send is the contact the conversion window counts from.
+    assert.ok(statements.some(sql => sql.includes("UPDATE bms_retention_cases SET status='CONTACTED'")));
   } finally {
     pool.connect = originalConnect;
     if (oldFlag === undefined) delete process.env.BMS_RETENTION_SEND_ENABLED; else process.env.BMS_RETENTION_SEND_ENABLED = oldFlag;
@@ -210,12 +216,12 @@ test("a timed-out provider attempt stays uncertain and is never sent again", asy
     async query(sql: string) {
       if (sql.includes("SELECT r.id,r.campaign_id")) return { rows: [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
-        status: state, message_body: "Come back to our store soon", campaign_status: "APPROVED",
+        status: state, message_body: "Come back to our store soon", campaign_status: "APPROVED", planned_channels: ["LINE"],
         campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
       if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
         deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2", evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
         channel_active: true, channel_status: "connected", access_token: "fixture-token" }], rowCount: 1 };
-      if (sql.includes("SELECT c.status,rc.cohort")) return { rows: [{ status: "APPROVED", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
+      if (sql.includes("SELECT c.status,c.planned_channels")) return { rows: [{ status: "APPROVED", planned_channels: ["LINE"], cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
       if (sql.includes("SET status='SENDING'")) state = "SENDING";
       if (sql.includes("SET status=$3,suppression_reason=$4,provider_message_id")) state = "UNCERTAIN";
       return { rows: [], rowCount: 1 };
@@ -249,7 +255,7 @@ test("a watchdog claim during provider I/O cannot create a false sent outcome", 
     if (sql.includes("SELECT r.id,r.campaign_id")) return { rows: [{
       id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", status: state,
-      message_body: "Come back to our store soon", campaign_status: "APPROVED",
+      message_body: "Come back to our store soon", campaign_status: "APPROVED", planned_channels: ["LINE"],
       campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW",
     }], rowCount: 1 };
     if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
@@ -257,7 +263,7 @@ test("a watchdog claim during provider I/O cannot create a false sent outcome", 
       evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
       channel_active: true, channel_status: "connected", access_token: "fixture-token",
     }], rowCount: 1 };
-    if (sql.includes("SELECT c.status,rc.cohort")) return { rows: [{ status: "APPROVED", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
+    if (sql.includes("SELECT c.status,c.planned_channels")) return { rows: [{ status: "APPROVED", planned_channels: ["LINE"], cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
     if (sql.includes("SET status='SENDING'")) state = "SENDING";
     if (sql.includes("SET status=$3,suppression_reason=$4,provider_message_id")) return { rows: [], rowCount: 0 };
     if (sql.includes("SELECT status FROM bms_retention_campaign_recipients")) return { rows: [{ status: state }], rowCount: 1 };
@@ -295,12 +301,12 @@ test("opt-out after queue claim suppresses the recipient before any provider cal
     async query(sql: string, args: unknown[] = []) {
       if (sql.includes("SELECT r.id,r.campaign_id")) return { rows: [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
-        status: "QUEUED", message_body: "Come back to our store soon", campaign_status: "APPROVED",
+        status: "QUEUED", message_body: "Come back to our store soon", campaign_status: "APPROVED", planned_channels: ["LINE"],
         campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
       if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: ++eligibilityReads > 1,
         deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2", evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
         channel_active: true, channel_status: "connected", access_token: "fixture-token" }], rowCount: 1 };
-      if (sql.includes("SELECT c.status,rc.cohort")) return { rows: [{ status: "APPROVED", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
+      if (sql.includes("SELECT c.status,c.planned_channels")) return { rows: [{ status: "APPROVED", planned_channels: ["LINE"], cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
       if (sql.includes("SET status=$3,suppression_reason=$4,provider_message_id")) finalStatuses.push(String(args[2]));
       return { rows: [], rowCount: 1 };
     },
@@ -329,7 +335,7 @@ test("a legacy staff-asserted consent row cannot authorize a provider call even 
     if (sql.includes("SELECT r.id,r.campaign_id")) return { rows: [{
       id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", status: "QUEUED",
-      message_body: "Return to our shop", campaign_status: "APPROVED",
+      message_body: "Return to our shop", campaign_status: "APPROVED", planned_channels: ["LINE"],
       campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW",
     }], rowCount: 1 };
     if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
@@ -359,7 +365,7 @@ test("campaign cohort net subtracts completed non-POS refunds without counting p
   const sqlReads: string[] = [];
   pool.connect = async () => ({ release() {}, async query(sql: string) {
     sqlReads.push(sql);
-    if (sql.includes("SELECT period_key FROM bms_retention_campaigns")) return { rows: [{ period_key: "2026-12" }], rowCount: 1 };
+    if (sql.includes("SELECT period_key,target_segments FROM bms_retention_campaigns")) return { rows: [{ period_key: "2026-12" }], rowCount: 1 };
     if (sql.includes("FROM bms_retention_cases rc LEFT JOIN bms_orders")) return { rows: [{
       cohort: "TREATMENT", cases: 1, conversions: 1, gross: "100", returned_orders: 0,
       known_pos_refunds: "0", order_ids: [orderId],
