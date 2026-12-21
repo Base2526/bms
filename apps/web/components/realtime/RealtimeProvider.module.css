@@ -110,6 +110,7 @@
 .posServerStatus dd { margin: 0; color: #1d2939; overflow-wrap: anywhere; }
 .posServerStatus dd[data-state="ok"] { color: #237804; }
 .posServerStatus dd[data-state="fail"] { color: #cf1322; font-weight: 600; }
+.posServerStatus dd[data-state="warn"] { color: #ad6800; font-weight: 600; }
 .posServerStatus dd[data-state="unknown"] { color: #667085; }
 .posServerStatus > span { display: block; margin-top: 6px; }
 

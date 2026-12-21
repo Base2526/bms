@@ -502,6 +502,8 @@ type PosServerStatusResponse = {
   components: {
     database: "OK" | "FAIL";
     storage: "OK" | "FAIL" | "NOT_CHECKED";
+    /** Absent from servers older than this client: treat as not applicable. */
+    disk?: "OK" | "LOW" | "CRITICAL" | "NOT_CHECKED" | "NOT_APPLICABLE";
     internet: "NOT_CHECKED";
     cloudSync: "NOT_AVAILABLE" | "NOT_APPLICABLE";
   };
@@ -568,6 +570,7 @@ function PosServerStatusDetails({ mode }: { mode: ReturnType<typeof posConnectio
     value === "OK" ? t("pos_realtime.status_ok")
       : value === "FAIL" ? t("pos_realtime.status_fail")
         : t("pos_realtime.status_not_checked");
+  const disk = status?.components.disk ?? "NOT_APPLICABLE";
   const serverTime = status?.serverTime
     ? new Date(status.serverTime).toLocaleString(undefined, { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })
     : null;
@@ -594,6 +597,17 @@ function PosServerStatusDetails({ mode }: { mode: ReturnType<typeof posConnectio
             <dd data-state={status.components.storage === "FAIL" ? "fail" : status.components.storage === "OK" ? "ok" : "unknown"}>
               {componentLabel(status.components.storage)}
             </dd>
+            {disk !== "NOT_APPLICABLE" ? (
+              <>
+                <dt>{t("pos_realtime.status_disk")}</dt>
+                <dd data-state={disk === "OK" ? "ok" : disk === "CRITICAL" ? "fail" : disk === "LOW" ? "warn" : "unknown"}>
+                  {disk === "OK" ? t("pos_realtime.status_ok")
+                    : disk === "LOW" ? t("pos_realtime.status_disk_low")
+                      : disk === "CRITICAL" ? t("pos_realtime.status_disk_critical")
+                        : t("pos_realtime.status_not_checked")}
+                </dd>
+              </>
+            ) : null}
             <dt>{t("pos_realtime.status_internet")}</dt>
             <dd data-state="unknown">{t("pos_realtime.status_internet_not_checked")}</dd>
             <dt>{t("pos_realtime.status_cloud_sync")}</dt>
@@ -616,6 +630,7 @@ function PosServerStatusDetails({ mode }: { mode: ReturnType<typeof posConnectio
       {load.state === "database_unavailable" || status?.components.database === "FAIL" || status?.components.storage === "FAIL"
         ? <span>{t("pos_realtime.status_server_fault_help")}</span>
         : null}
+      {disk === "LOW" || disk === "CRITICAL" ? <span>{t("pos_realtime.status_disk_help")}</span> : null}
     </div>
   );
 }
