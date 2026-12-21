@@ -102,6 +102,8 @@
       "Retail Local Server found on this computer. Starting services and checking the database. Please wait.",
     "เชื่อมต่อหน้าขายไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตหรือเซิร์ฟเวอร์แล้วลองใหม่":
       "Cannot open the register. Check internet or server and retry.",
+    "ใบรับรองของเซิร์ฟเวอร์ร้านไม่ตรงกับที่เครื่องนี้จับคู่ไว้ เครื่องจึงหยุดเชื่อมต่อเพื่อความปลอดภัย ให้ผู้จัดการตรวจเซิร์ฟเวอร์ของร้าน และจับคู่เครื่องนี้ใหม่เฉพาะเมื่อเซิร์ฟเวอร์เปลี่ยนใบรับรองจริง":
+      "The shop server's certificate does not match the one this register was paired with, so the register stopped connecting for safety. Ask a manager to check the shop server, and pair this register again only if the server's certificate really changed.",
     "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจ URL อินเทอร์เน็ต และใบรับรอง HTTPS":
       "Cannot connect to server. Check URL, internet and HTTPS certificate.",
     ไม่มีสิทธิ์ตั้งค่าเครื่องพิมพ์: "Not authorized to configure printers",

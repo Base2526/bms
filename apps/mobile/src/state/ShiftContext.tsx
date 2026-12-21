@@ -16,7 +16,7 @@ import {
   PosBootstrapDocument,
 } from '../graphql/generated';
 import { createIdempotencyKey } from '../lib/operation';
-import type { CashMovementType } from '../lib/shiftMath';
+import { parseDrawerCountInput, type CashMovementType } from '../lib/shiftMath';
 import { useSession } from './SessionContext';
 import { useDevice } from './DeviceContext';
 import { loadOfflineSales } from '../lib/offlineSales';
@@ -229,14 +229,9 @@ export function ShiftProvider({
         if (unresolved.length > 0) {
           return posText("ยังมีรายการออฟไลน์ {v0} รายการ ต้องซิงก์หรือตรวจสอบก่อนปิดกะ", { v0: unresolved.length });
         }
-        const countedCash = Number(countedCashText);
-        if (
-          !countedCashText.trim() ||
-          !Number.isFinite(countedCash) ||
-          countedCash < 0
-        ) {
-          return posText("ยอดเงินสดที่นับได้ต้องเป็นตัวเลขไม่ติดลบ");
-        }
+        const counted = parseDrawerCountInput(countedCashText);
+        if (!counted.ok) return counted.error ?? posText("ยอดเงินสดที่นับได้ต้องเป็นตัวเลขไม่ติดลบ");
+        const countedCash = counted.amount;
         try {
           const response = await shiftMutation({
             variables: {
