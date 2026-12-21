@@ -107,38 +107,41 @@ export async function updateLoyaltySettings(
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 96))`, [
+      JSON.stringify(["loyalty-settings", tenantId]),
+    ]);
     const current = await getLoyaltySettingsInTx(client, tenantId);
     const next: LoyaltySettings = { ...current, ...input };
 
-  // กันค่าที่ทำให้บิลคิดไม่ได้ — DB มี CHECK อยู่แล้วแต่ error ที่นี่อ่านง่ายกว่า
-  if (next.redeemPointsPerUnit <= 0) throw new Error("จำนวนแต้มต่อหน่วยแลกต้องมากกว่า 0");
-  if (next.redeemBahtPerUnit <= 0) throw new Error("มูลค่าบาทต่อหน่วยแลกต้องมากกว่า 0");
-  if (next.maxDiscountPct <= 0 || next.maxDiscountPct > 100) throw new Error("เพดานส่วนลดต้องอยู่ระหว่าง 1–100%");
-  if (next.pointsExpireMonths < 0) throw new Error("อายุแต้มต้องไม่ติดลบ");
-  if (next.earnPointsPerBaht < 0) throw new Error("อัตราได้แต้มต้องไม่ติดลบ");
+    // กันค่าที่ทำให้บิลคิดไม่ได้ — DB มี CHECK อยู่แล้วแต่ error ที่นี่อ่านง่ายกว่า
+    if (next.redeemPointsPerUnit <= 0) throw new Error("จำนวนแต้มต่อหน่วยแลกต้องมากกว่า 0");
+    if (next.redeemBahtPerUnit <= 0) throw new Error("มูลค่าบาทต่อหน่วยแลกต้องมากกว่า 0");
+    if (next.maxDiscountPct <= 0 || next.maxDiscountPct > 100) throw new Error("เพดานส่วนลดต้องอยู่ระหว่าง 1–100%");
+    if (next.pointsExpireMonths < 0) throw new Error("อายุแต้มต้องไม่ติดลบ");
+    if (next.earnPointsPerBaht < 0) throw new Error("อัตราได้แต้มต้องไม่ติดลบ");
 
     await client.query(
-    `INSERT INTO bms_loyalty_settings
-       (tenant_id, enabled, earn_mode, earn_points_per_baht, visit_points, earn_min_spend,
-        earn_base, redeem_points_per_unit, redeem_baht_per_unit, redeem_min_points,
-        max_discount_pct, points_expire_months, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
-     ON CONFLICT (tenant_id) DO UPDATE SET
-       enabled = EXCLUDED.enabled,
-       earn_mode = EXCLUDED.earn_mode,
-       earn_points_per_baht = EXCLUDED.earn_points_per_baht,
-       visit_points = EXCLUDED.visit_points,
-       earn_min_spend = EXCLUDED.earn_min_spend,
-       earn_base = EXCLUDED.earn_base,
-       redeem_points_per_unit = EXCLUDED.redeem_points_per_unit,
-       redeem_baht_per_unit = EXCLUDED.redeem_baht_per_unit,
-       redeem_min_points = EXCLUDED.redeem_min_points,
-       max_discount_pct = EXCLUDED.max_discount_pct,
-       points_expire_months = EXCLUDED.points_expire_months,
-       updated_at = now()`,
+      `INSERT INTO bms_loyalty_settings
+         (tenant_id, enabled, earn_mode, earn_points_per_baht, visit_points, earn_min_spend,
+          earn_base, redeem_points_per_unit, redeem_baht_per_unit, redeem_min_points,
+          max_discount_pct, points_expire_months, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+       ON CONFLICT (tenant_id) DO UPDATE SET
+         enabled = EXCLUDED.enabled,
+         earn_mode = EXCLUDED.earn_mode,
+         earn_points_per_baht = EXCLUDED.earn_points_per_baht,
+         visit_points = EXCLUDED.visit_points,
+         earn_min_spend = EXCLUDED.earn_min_spend,
+         earn_base = EXCLUDED.earn_base,
+         redeem_points_per_unit = EXCLUDED.redeem_points_per_unit,
+         redeem_baht_per_unit = EXCLUDED.redeem_baht_per_unit,
+         redeem_min_points = EXCLUDED.redeem_min_points,
+         max_discount_pct = EXCLUDED.max_discount_pct,
+         points_expire_months = EXCLUDED.points_expire_months,
+         updated_at = now()`,
       [tenantId, next.enabled, next.earnMode, next.earnPointsPerBaht, next.visitPoints, next.earnMinSpend,
-      next.earnBase, next.redeemPointsPerUnit, next.redeemBahtPerUnit, next.redeemMinPoints,
-      next.maxDiscountPct, next.pointsExpireMonths]
+        next.earnBase, next.redeemPointsPerUnit, next.redeemBahtPerUnit, next.redeemMinPoints,
+        next.maxDiscountPct, next.pointsExpireMonths]
     );
     if (auditActor) await insertAuditInTx(client, {
       tenantId, ...auditActor, action: "loyalty.settings.update", targetKind: "loyalty_settings",
@@ -214,34 +217,34 @@ export async function upsertMembershipTier(
     await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
     let tier: MembershipTier;
     if (input.id) {
-    const res = await client.query(
-      `UPDATE bms_membership_tiers
-          SET code = $3, name = $4, discount_type = $5, discount_value = $6,
-              qualify_spend_12m = $7, qualify_points = $8, sort_order = $9, active = $10,
-              updated_at = now()
-        WHERE tenant_id = $1 AND id = $2
-        RETURNING ${TIER_COLUMNS}`,
-      [tenantId, input.id, code, input.name.trim(), input.discountType, input.discountValue,
-        input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
-    );
-    if (!res.rowCount) throw new Error("ไม่พบชั้นสมาชิกนี้");
-    tier = mapTier(res.rows[0]);
+      const res = await client.query(
+        `UPDATE bms_membership_tiers
+            SET code = $3, name = $4, discount_type = $5, discount_value = $6,
+                qualify_spend_12m = $7, qualify_points = $8, sort_order = $9, active = $10,
+                updated_at = now()
+          WHERE tenant_id = $1 AND id = $2
+          RETURNING ${TIER_COLUMNS}`,
+        [tenantId, input.id, code, input.name.trim(), input.discountType, input.discountValue,
+          input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
+      );
+      if (!res.rowCount) throw new Error("ไม่พบชั้นสมาชิกนี้");
+      tier = mapTier(res.rows[0]);
     } else {
-    const res = await client.query(
-      `INSERT INTO bms_membership_tiers
-         (tenant_id, code, name, discount_type, discount_value, qualify_spend_12m,
-          qualify_points, sort_order, active)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-       ON CONFLICT (tenant_id, code) DO UPDATE SET
-         name = EXCLUDED.name, discount_type = EXCLUDED.discount_type,
-         discount_value = EXCLUDED.discount_value, qualify_spend_12m = EXCLUDED.qualify_spend_12m,
-         qualify_points = EXCLUDED.qualify_points, sort_order = EXCLUDED.sort_order,
-         active = EXCLUDED.active, updated_at = now()
-       RETURNING ${TIER_COLUMNS}`,
-      [tenantId, code, input.name.trim(), input.discountType, input.discountValue,
-        input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
-    );
-    tier = mapTier(res.rows[0]);
+      const res = await client.query(
+        `INSERT INTO bms_membership_tiers
+           (tenant_id, code, name, discount_type, discount_value, qualify_spend_12m,
+            qualify_points, sort_order, active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (tenant_id, code) DO UPDATE SET
+           name = EXCLUDED.name, discount_type = EXCLUDED.discount_type,
+           discount_value = EXCLUDED.discount_value, qualify_spend_12m = EXCLUDED.qualify_spend_12m,
+           qualify_points = EXCLUDED.qualify_points, sort_order = EXCLUDED.sort_order,
+           active = EXCLUDED.active, updated_at = now()
+         RETURNING ${TIER_COLUMNS}`,
+        [tenantId, code, input.name.trim(), input.discountType, input.discountValue,
+          input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
+      );
+      tier = mapTier(res.rows[0]);
     }
     if (auditActor) await insertAuditInTx(client, {
       tenantId, ...auditActor, action: "membership.tier.upsert", target: tier.id,
@@ -268,33 +271,37 @@ export async function deleteMembershipTier(
 ): Promise<{ deleted: boolean; deactivated: boolean }> {
   const client = await getClient();
   try {
-  await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
-  const inUse = await client.query<{ n: string }>(
-    `SELECT COUNT(*) AS n FROM bms_customers WHERE tenant_id = $1 AND tier_id = $2`,
-    [tenantId, id]
-  );
-  if (Number(inUse.rows[0]?.n ?? 0) > 0) {
-    const res = await client.query(
-      `UPDATE bms_membership_tiers SET active = FALSE, updated_at = now()
-        WHERE tenant_id = $1 AND id = $2`,
+    await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+    await client.query(
+      `SELECT id FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, id],
+    );
+    const inUse = await client.query<{ n: string }>(
+      `SELECT COUNT(*) AS n FROM bms_customers WHERE tenant_id = $1 AND tier_id = $2`,
       [tenantId, id]
     );
-    const result = { deleted: false, deactivated: Boolean(res.rowCount) };
+    if (Number(inUse.rows[0]?.n ?? 0) > 0) {
+      const res = await client.query(
+        `UPDATE bms_membership_tiers SET active = FALSE, updated_at = now()
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, id]
+      );
+      const result = { deleted: false, deactivated: Boolean(res.rowCount) };
+      if (auditActor) await insertAuditInTx(client, {
+        tenantId, ...auditActor, action: "membership.tier.delete", target: id,
+        targetKind: "membership_tier", meta: result,
+      });
+      await client.query("COMMIT");
+      return result;
+    }
+    const res = await client.query(`DELETE FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
+    const result = { deleted: Boolean(res.rowCount), deactivated: false };
     if (auditActor) await insertAuditInTx(client, {
       tenantId, ...auditActor, action: "membership.tier.delete", target: id,
       targetKind: "membership_tier", meta: result,
     });
     await client.query("COMMIT");
     return result;
-  }
-  const res = await client.query(`DELETE FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
-  const result = { deleted: Boolean(res.rowCount), deactivated: false };
-  if (auditActor) await insertAuditInTx(client, {
-    tenantId, ...auditActor, action: "membership.tier.delete", target: id,
-    targetKind: "membership_tier", meta: result,
-  });
-  await client.query("COMMIT");
-  return result;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
     throw err;

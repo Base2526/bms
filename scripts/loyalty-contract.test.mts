@@ -31,6 +31,7 @@ test("loyalty settings writes are tenant-scoped and audited in the same transact
   const end = membership.indexOf("// ---------------------------------------------------------------\n// ชั้นสมาชิก", start);
   const service = membership.slice(start, end);
   assert.match(service, /beginTenantTx\(client, tenantId/);
+  assert.ok(service.indexOf("pg_advisory_xact_lock") < service.indexOf("getLoyaltySettingsInTx(client, tenantId)"));
   assert.match(service, /getLoyaltySettingsInTx\(client, tenantId\)/);
   assert.match(service, /insertAuditInTx\(client,[\s\S]*action: "loyalty\.settings\.update"/);
   assert.ok(service.indexOf("insertAuditInTx(client") < service.indexOf('client.query("COMMIT")'));
@@ -40,6 +41,7 @@ test("loyalty settings writes are tenant-scoped and audited in the same transact
   const tierEnd = membership.indexOf("// ---------------------------------------------------------------\n// สมาชิก", tierStart);
   const tierService = membership.slice(tierStart, tierEnd);
   assert.match(tierService, /beginTenantTx\(client, tenantId/);
+  assert.ok(tierService.indexOf("FOR UPDATE") < tierService.indexOf("FROM bms_customers WHERE tenant_id = \$1 AND tier_id = \$2"));
   assert.match(tierService, /action: "membership\.tier\.upsert"/);
   assert.match(tierService, /action: "membership\.tier\.delete"/);
   assert.match(resolver, /upsertMembershipTier\(getTenantId\(ctx\), args\.input, auditActorFromCtx\(ctx\)\)/);

@@ -1,5 +1,27 @@
 # Database
 
+## Restaurant opening and campaign planning (`10.173`)
+
+`bms_restaurant_launch_plans` owns a tenant and optional `location_id`;
+`bms_restaurant_launch_scenarios` belongs to a plan and points to its current version;
+`bms_restaurant_launch_scenario_versions` is append-only normalized input/projection/currency
+evidence; `bms_restaurant_launch_requests` stores the idempotency digest and original save result.
+All four tables use FORCE RLS with `tenant_id = NULLIF(current_setting('bms.tenant_id', true), '')::uuid`.
+Plans/scenarios allow the service's reviewed title/current-version update; versions and request rows
+are insert/read only for `bms_app`. The service uses `beginTenantTx()`, server actor/tenant,
+expected-version checks, branch access and same-transaction audit. Forecast values never enter a
+payment, expense, stock, tax, ledger or actual-profit table.
+
+The same migration adds `bms_store_profile.storefront_theme_color`, constrained to `#RRGGBB`, and
+campaign planning columns on `bms_retention_campaigns`: budget in minor units, scheduled instants,
+RFM segments, optional loyalty tier UUID array, optional existing coupon UUID, existing product
+promotion BIGINT array, and planned channels. References are tenant-validated in the service; they do
+not create or mutate coupon/promotion rows. Actual dispatch still uses the pre-existing consented
+LINE flow and rechecks linked references before a provider call. The extra channel labels do not
+create integrations or provider calls. Apply `10.173` before deploying readers/writers of these
+columns. Roll back the app first; the migration carries a rollback note and drops only these planning
+columns/tables, never ledger evidence.
+
 ## Retail Click & Collect readiness and handover (`10.160`)
 
 `bms_orders` records staff-ready time/actor and physical handover time/actor/proof for

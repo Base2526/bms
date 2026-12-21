@@ -98,6 +98,7 @@ export type StoreProfile = {
   shippingZoneRates: unknown;
   shippingWeightTiers: unknown;
   emailThemeColor: string | null;  // #RRGGBB — validated at the resolver before it reaches here
+  storefrontThemeColor: string | null; // #RRGGBB — customer-visible storefront accent
   emailFooterText: string | null;  // ข้อความท้ายอีเมลแจ้งสถานะออร์เดอร์ (7.19/7.20)
   barcodeMasterContributionEnabled: boolean;
 };
@@ -129,7 +130,7 @@ const EMPTY: StoreProfile = {
   shippingMode: "flat",
   shippingOriginProvince: null, shippingOriginPostcode: null,
   shippingZoneRates: [], shippingWeightTiers: [],
-  emailThemeColor: null, emailFooterText: null,
+  emailThemeColor: null, storefrontThemeColor: null, emailFooterText: null,
   barcodeMasterContributionEnabled: false,
 };
 
@@ -162,7 +163,7 @@ async function fetchStoreProfileWithClient(tenantId: string, client?: PoolClient
             shipping_est_days_min, shipping_est_days_max, enabled_carriers,
             shipping_mode, shipping_origin_province, shipping_origin_postcode,
             shipping_zone_rates, shipping_weight_tiers,
-            email_theme_color, email_footer_text, barcode_master_contribution_enabled,
+            email_theme_color, storefront_theme_color, email_footer_text, barcode_master_contribution_enabled,
             province_code,district_code,subdistrict_code,province,district,subdistrict,postcode
        FROM bms_store_profile WHERE tenant_id = $1`;
   const res = client ? await client.query<any>(sql, [tenantId]) : await query<any>(sql, [tenantId]);
@@ -212,6 +213,7 @@ async function fetchStoreProfileWithClient(tenantId: string, client?: PoolClient
     shippingZoneRates: Array.isArray(r.shipping_zone_rates) ? r.shipping_zone_rates : [],
     shippingWeightTiers: Array.isArray(r.shipping_weight_tiers) ? r.shipping_weight_tiers : [],
     emailThemeColor: r.email_theme_color ?? null,
+    storefrontThemeColor: r.storefront_theme_color ?? null,
     emailFooterText: r.email_footer_text ?? null,
     barcodeMasterContributionEnabled: r.barcode_master_contribution_enabled === true,
   };
@@ -394,6 +396,11 @@ export async function upsertStoreProfile(
       }
       merged.emailThemeColor = color || null;
     }
+    if (merged.storefrontThemeColor != null) {
+      const color = merged.storefrontThemeColor.trim();
+      if (color && !HEX_COLOR_RE.test(color)) throw new Error("สีร้านค้าสาธารณะต้องเป็นรหัสสี hex แบบ #RRGGBB");
+      merged.storefrontThemeColor = color || null;
+    }
     if (merged.emailFooterText != null) {
       merged.emailFooterText = merged.emailFooterText.trim().slice(0, 300) || null;
     }
@@ -474,9 +481,9 @@ export async function upsertStoreProfile(
         shipping_zone_rates, shipping_weight_tiers, restaurant_order_hours, restaurant_orders_paused, restaurant_merchant_absorb_limit,
         province_code,district_code,subdistrict_code,province,district,subdistrict,postcode,
         barcode_master_contribution_enabled, customer_display_background_url,
-        customer_display_promo_slides, customer_display_promo_interval_seconds
+        customer_display_promo_slides, customer_display_promo_interval_seconds, storefront_theme_color
      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23::jsonb,$24,$25,$26,$27,$28,$29,$30,
-               $31,$32,$33,$34::jsonb,$35::jsonb,$36::jsonb,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48::jsonb,$49)
+               $31,$32,$33,$34::jsonb,$35::jsonb,$36::jsonb,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48::jsonb,$49,$50)
      ON CONFLICT (tenant_id) DO UPDATE SET
         business_archetype = EXCLUDED.business_archetype,
         business_type = EXCLUDED.business_type,
@@ -514,6 +521,7 @@ export async function upsertStoreProfile(
         customer_display_background_url = EXCLUDED.customer_display_background_url,
         customer_display_promo_slides = EXCLUDED.customer_display_promo_slides,
         customer_display_promo_interval_seconds = EXCLUDED.customer_display_promo_interval_seconds,
+        storefront_theme_color = EXCLUDED.storefront_theme_color,
         updated_at = now()`,
       [
         tenantId, merged.businessArchetype, merged.businessType, merged.aiLanguage, merged.aiOrderingStyle, merged.aiRequiredFields,
@@ -529,7 +537,7 @@ export async function upsertStoreProfile(
         JSON.stringify(merged.restaurantOrderHours ?? []), merged.restaurantOrdersPaused, merged.restaurantMerchantAbsorbLimit,
         merged.provinceCode,merged.districtCode,merged.subdistrictCode,merged.province,merged.district,merged.subdistrict,merged.postcode,
         merged.barcodeMasterContributionEnabled, merged.customerDisplayBackgroundUrl,
-        JSON.stringify(merged.customerDisplayPromoSlides), merged.customerDisplayPromoIntervalSeconds,
+        JSON.stringify(merged.customerDisplayPromoSlides), merged.customerDisplayPromoIntervalSeconds, merged.storefrontThemeColor,
       ]
     );
     if (tenantName !== undefined && tenantName !== tenant.rows[0].name) {

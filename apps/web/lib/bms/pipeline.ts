@@ -31,6 +31,7 @@ import { runApprovedTool, runToolLoop, type ToolTraceEntry } from "./tools/runti
 import { recordCustomerAiRequest, type AiRequestStatus } from "./aiRequestHistory";
 import { createHash, randomUUID } from "crypto";
 import { customerTools } from "./tools/catalog";
+import { hasExplicitRestockConsent } from "./restockConsent";
 import { answerBmsPresales } from "./platformPresalesAssistant";
 import { boardGameCustomerGuard, boardGameUrgentGuard, BOARD_GAME_CUSTOMER_GUARD_POLICY } from "./boardGameCustomerGuard";
 import { boardGameReservationSummary, boardGameReservationReceipt, boardGameReservationStatusMenu,
@@ -1995,13 +1996,8 @@ async function runPipelineInternal(
   const classifiedIntent = classifyCustomerIntent(aiInputMessage, understanding, profile.businessArchetype);
   let execCtx = customerExecCtx(tenantId, channel, customerRef, convId, aiRequestId);
   const consentText = rawSafetyMessage.trim();
-  const directRestockOptIn = /(?:แจ้งเตือน|แจ้งด้วย|บอกด้วย|ทักเมื่อ|แจ้งเมื่อ|notify me|let me know|alert me)/i.test(consentText)
-    && /(?:ของเข้า|มีของ|มีสินค้า|สินค้าเข้า|stock|available|พร้อมขาย)/i.test(consentText);
   const previousAssistant = history.at(-1)?.role === "assistant" ? history.at(-1)?.latestContent ?? "" : "";
-  const confirmedRestockOffer = /^(?:ได้|ใช่|ตกลง|โอเค|เอา|ครับ|ค่ะ|yes|sure|ok)(?:ครับ|ค่ะ|คะ)?[.!\s]*$/i.test(consentText)
-    && /(?:แจ้งเตือน|แจ้งเมื่อ|บอกเมื่อ|notify|let you know)/i.test(previousAssistant)
-    && /(?:ของเข้า|มีของ|stock|available)/i.test(previousAssistant);
-  if (directRestockOptIn || confirmedRestockOffer) {
+  if (hasExplicitRestockConsent(consentText, previousAssistant)) {
     execCtx.restockConsentHash = createHash("sha256")
       .update(JSON.stringify([previousAssistant, consentText])).digest("hex");
   }

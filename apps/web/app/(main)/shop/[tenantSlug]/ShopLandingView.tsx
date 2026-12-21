@@ -65,7 +65,7 @@ export default function ShopLandingView({
   }, [clearOverride, lang, setOverride, shop.name, shopPath]);
 
   return (
-    <section className={styles.page}>
+    <section className={styles.page} style={{ ["--store-accent" as any]: /^#[0-9a-f]{6}$/i.test(shop.storefrontThemeColor ?? "") ? shop.storefrontThemeColor! : "#1677ff" }}>
       <header className={styles.hero}>
         <div className={styles.shopCardTop}>
           {shop.logoUrl

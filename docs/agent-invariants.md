@@ -17,6 +17,7 @@ whichever is wrong, in the same change.
 - [POS and tax](#pos-and-tax)
 - [Retail Local deployment](#retail-local-deployment)
 - [Restaurant POS (dine-in)](#restaurant-pos-dine-in)
+- [Restaurant opening and campaign planning (`10.173`)](#restaurant-opening-and-campaign-planning-10173)
 - [Board game cafe](#board-game-cafe)
 - [Product catalog: variants, sales surfaces, and stock policies](#product-catalog-variants-sales-surfaces-and-stock-policies)
 - [Restaurant online ordering (chat, delivery, sold-out)](#restaurant-online-ordering-chat-delivery-sold-out)
@@ -3433,6 +3434,38 @@ audit in the same transaction. Until the migration is installed, `branchPrice()`
 branch overrides only; scheduled windows remain unavailable. Apply the migration before publishing
 or cancelling a window. Catalog price ranges, branch product cards, stock checks, POS scans and
 settlement must all show the active window price for the same branch and instant.
+
+## Restaurant opening and campaign planning (`10.173`)
+
+- Opening scenarios are planning evidence. Keep plan, branch, scenario title, normalized input,
+  currency, projection and version history in the `restaurantLaunchPlans` service; never write a
+  projection to orders, stock, payment, expenses, tax, ledger or actual-profit reports.
+- Resolve tenant and actor from authenticated server context. Require `product.view` + `report.view`
+  to read/preview and `product.edit` + `report.view` to save. Validate active branch and the caller's
+  allowed locations in the service. Tenant writes use `beginTenantTx()` with `editorId`; a save needs
+  explicit confirmation, expected version, UUID request id, idempotent replay and same-transaction
+  `restaurant.launch_plan_saved` audit.
+- `bms_restaurant_launch_scenario_versions` is append-only. Store the normalized input and the
+  server-calculated result together. Use exact minor-unit arithmetic, preserve null as unknown, and
+  require the user to affirm reviewed cost categories before an incomplete estimate can be marked
+  complete. Do not infer zero, branch attribution or sales growth.
+- Reuse recipe costing, Price Plan, actual Menu Engineering, promotion, coupon, CRM and loyalty
+  services. Workbook export re-runs recipe Price Plan on the server, scopes weighted-average reads
+  by branch, and emits no PII. Never publish a planned price/coupon/promotion from the workbook or
+  planning page.
+- Retention campaign segments and loyalty-tier filters select existing CRM/loyalty rows. Coupon and
+  product-promotion references are tenant-validated plan metadata, never create/update/assign those
+  records. Recheck target tier and references at approval and immediately before provider calls.
+  Actual sends stay LINE-only, require `LINE` in the planned channels, and require verified marketing
+  consent, existing staff approval and explicit confirmation; planned channels do not imply
+  integration. Campaign outcome statistics are
+  observed evidence, not causal attribution.
+- Storefront brand color must be validated as `#RRGGBB` by the profile service and migration. SOP,
+  acknowledgement, training and evaluation remain distinct; no record certifies food safety or
+  staff competence.
+- Migration `10.173` must be applied before Web code that reads/writes its columns/tables. Source
+  tests are not production migration evidence. Update `docs/business/restaurant-launch-planning.md`,
+  the restaurant readiness page and `docs/feature-inventory.md` in the same change.
 
 # Clinic outpatient pilot (`10.141`–`10.143`)
 

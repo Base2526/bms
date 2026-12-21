@@ -83,7 +83,7 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
   }
 
   input BmsCreateStockCountInput {
-    idempotencyKey: String
+    idempotencyKey: String!
     locationId: ID!
     note: String
   }

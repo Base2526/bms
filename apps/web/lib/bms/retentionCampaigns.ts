@@ -8,6 +8,7 @@ import { deliverToChannelTracked, type ChannelDeliveryResult } from "./inbox";
 import { RETENTION_MARKETING_CONSENT_POLICY } from "./retentionConsentPolicy";
 import { getCompletedMerchandiseRefundsForOrdersInTx } from "./reportRefunds";
 import { parseBigserialId } from "./bigserialId";
+import { normalizeRetentionCampaignPlan, resolveRetentionCampaignSegments, resolveRetentionCampaignTiers } from "./retentionCampaignPlanning";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -114,15 +115,56 @@ export async function optOutRetentionByToken(token: unknown) {
   return revokeRetentionMarketingConsent({ tenantId: String(payload.tenantId), customerId: String(payload.customerId), actor: "customer:opt-out", reason: "signed_link" });
 }
 
-export async function previewRetentionCampaignAudience(tenantId: string, maxRecipients = 100) {
+async function memberMatchesTargetTier(client: PoolClient, tenantId: string, customerId: string, targetTierIds: string[] | null) {
+  if (!targetTierIds?.length) return true;
+  const result = await client.query(`SELECT 1 FROM bms_customers c
+    JOIN bms_membership_tiers t ON t.tenant_id=c.tenant_id AND t.id=c.tier_id AND t.active
+    WHERE c.tenant_id=$1 AND c.id=$2 AND c.member_no IS NOT NULL AND c.tier_id=ANY($3::uuid[])`,
+  [tenantId, customerId, targetTierIds]);
+  return Boolean(result.rowCount);
+}
+
+async function campaignReferencesActive(client: PoolClient, tenantId: string, couponId: string | null, promotionIds: string[], effectiveNow = false) {
+  if (couponId) {
+    const coupon = await client.query(`SELECT 1 FROM bms_coupons WHERE tenant_id=$1 AND id=$2 AND active
+      AND (NOT $3::boolean OR ((starts_at IS NULL OR starts_at<=now()) AND (expires_at IS NULL OR expires_at>now())))`,
+      [tenantId, couponId, effectiveNow]);
+    if (!coupon.rowCount) return false;
+  }
+  if (promotionIds.length) {
+    const promos = await client.query(`SELECT count(*)::int AS count FROM bms_product_promotions
+      WHERE tenant_id=$1 AND id=ANY($2::bigint[]) AND active
+        AND (NOT $3::boolean OR ((starts_at IS NULL OR starts_at<=now()) AND (ends_at IS NULL OR ends_at>now())))`,
+      [tenantId, promotionIds, effectiveNow]);
+    if (Number(promos.rows[0]?.count ?? 0) !== promotionIds.length) return false;
+  }
+  return true;
+}
+
+export async function previewRetentionCampaignAudience(tenantId: string, maxRecipients = 100, targetSegments?: string[] | null,
+  targetMembershipTierIds?: string[] | null) {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
     await requirePackageFeature(tenantId, "RETENTION_ENGINE", client);
     const period = periodKey();
+    const segmentRows = await client.query<{ rfm_segment: string }>(`SELECT DISTINCT rfm_segment FROM bms_retention_cases
+      WHERE tenant_id=$1 AND period_key=$2 ORDER BY rfm_segment`, [tenantId, period]);
+    const availableSegments = segmentRows.rows.map(row => row.rfm_segment);
+    const { selected: selectedSegments, invalid: invalidTargetSegments } = resolveRetentionCampaignSegments(targetSegments ?? null, availableSegments);
+    const selected = targetSegments == null ? null : selectedSegments;
+    const tierRows = await client.query<{ id: string; code: string; name: string }>(`SELECT id,code,name FROM bms_membership_tiers
+      WHERE tenant_id=$1 AND active ORDER BY sort_order,code`, [tenantId]);
+    const availableTiers = tierRows.rows.map(row => row.id);
+    const { selected: selectedTiers, invalid: invalidTargetMembershipTierIds } =
+      resolveRetentionCampaignTiers(targetMembershipTierIds ?? null, availableTiers);
+    const selectedTierIds = targetMembershipTierIds == null ? null : selectedTiers;
     const cases = await client.query<any>(`SELECT id,customer_id,cohort,status,rfm_segment,risk_score
       FROM bms_retention_cases WHERE tenant_id=$1 AND period_key=$2 AND status IN ('NEW','ACCEPTED')
-      ORDER BY risk_score DESC,id LIMIT 500`, [tenantId, period]);
+        AND ($3::text[] IS NULL OR rfm_segment=ANY($3::text[]))
+        AND ($4::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_customers c WHERE c.tenant_id=bms_retention_cases.tenant_id
+          AND c.id=bms_retention_cases.customer_id AND c.member_no IS NOT NULL AND c.tier_id=ANY($4::uuid[])))
+      ORDER BY risk_score DESC,id LIMIT 500`, [tenantId, period, selected, selectedTierIds]);
     const picked = cases.rows.filter(row => row.cohort === "TREATMENT").slice(0, Math.min(Math.max(maxRecipients, 1), 100));
     const already = picked.length ? await client.query<{ customer_id: string }>(`SELECT customer_id
       FROM bms_retention_campaign_recipients WHERE tenant_id=$1 AND period_key=$2 AND customer_id=ANY($3::uuid[])`,
@@ -140,7 +182,9 @@ export async function previewRetentionCampaignAudience(tenantId: string, maxReci
         riskScore: row.risk_score, eligible: eligibility.ok, reason: eligibility.ok ? null : eligibility.reason });
     }
     await client.query("COMMIT");
-    return { periodKey: period, treatmentCount: picked.length, holdoutCount: cases.rows.filter(row => row.cohort === "HOLDOUT").length,
+    return { periodKey: period, segments: availableSegments, selectedSegments: selected ?? availableSegments, invalidTargetSegments,
+      selectedMembershipTierIds: selectedTierIds ?? [], invalidTargetMembershipTierIds,
+      treatmentCount: picked.length, holdoutCount: cases.rows.filter(row => row.cohort === "HOLDOUT").length,
       eligibleCount: decisions.filter(row => row.eligible).length,
       suppressedCount: decisions.filter(row => !row.eligible).length,
       truncated: cases.rows.length >= 500, decisions };
@@ -150,19 +194,29 @@ export async function previewRetentionCampaignAudience(tenantId: string, maxReci
 
 export async function createRetentionCampaignDraft(input: {
   tenantId: string; actorId: string; title: string; messageBody: string; maxRecipients: number; requestKey: string;
+  plannedBudget?: string | null; scheduledStartAt?: string | null; scheduledEndAt?: string | null;
+  targetSegments?: string[] | null; targetMembershipTierIds?: string[] | null; linkedCouponId?: string | null;
+  linkedPromotionIds?: string[] | null; plannedChannels?: string[] | null;
 }) {
   const title = String(input.title ?? "").trim();
   const body = String(input.messageBody ?? "").trim();
   if (title.length < 3 || title.length > 120 || body.length < 10 || body.length > 900 ||
       !Number.isSafeInteger(input.maxRecipients) || input.maxRecipients < 1 || input.maxRecipients > 100 ||
       !UUID.test(input.requestKey) || /\bhttps?:\/\//i.test(body)) return { status: "INVALID_INPUT" };
+  let planning: ReturnType<typeof normalizeRetentionCampaignPlan>;
+  try { planning = normalizeRetentionCampaignPlan(input); }
+  catch { return { status: "INVALID_INPUT" }; }
   // Links/offers are deliberately excluded until the existing coupon/promotion preview is composed.
-  const audience = await previewRetentionCampaignAudience(input.tenantId, input.maxRecipients);
-  const requestHash = digest({ title, body, maxRecipients: input.maxRecipients, period: audience.periodKey });
+  const audience = await previewRetentionCampaignAudience(input.tenantId, input.maxRecipients, planning.targetSegments,
+    planning.targetMembershipTierIds);
+  const requestHash = digest({ title, body, maxRecipients: input.maxRecipients, ...planning });
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorId });
     await requirePackageFeature(input.tenantId, "RETENTION_ENGINE", client);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 961))", [
+      JSON.stringify(["retention-campaign-draft", input.tenantId, input.requestKey]),
+    ]);
     const existing = await client.query<any>(`SELECT id,payload_hash FROM bms_retention_campaigns
       WHERE tenant_id=$1 AND request_key=$2 FOR UPDATE`, [input.tenantId, input.requestKey]);
     if (existing.rows[0]) {
@@ -171,10 +225,23 @@ export async function createRetentionCampaignDraft(input: {
         ? { status: "DRAFT", campaignId: existing.rows[0].id, replayed: true }
         : { status: "IDEMPOTENCY_CONFLICT" };
     }
+    if (audience.invalidTargetSegments.length) {
+      await client.query("ROLLBACK"); return { status: "INVALID_SEGMENTS" };
+    }
+    if (audience.invalidTargetMembershipTierIds.length) {
+      await client.query("ROLLBACK"); return { status: "INVALID_MEMBERSHIP_TIERS" };
+    }
+    if (!(await campaignReferencesActive(client, input.tenantId, planning.linkedCouponId, planning.linkedPromotionIds))) {
+      await client.query("ROLLBACK"); return { status: "PLANNING_REFERENCE_UNAVAILABLE" };
+    }
     const campaign = await client.query<{ id: string }>(`INSERT INTO bms_retention_campaigns
-      (tenant_id,title,message_body,period_key,max_recipients,created_by,request_key,payload_hash)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [input.tenantId, title, body, audience.periodKey, input.maxRecipients, input.actorId, input.requestKey, requestHash]);
+      (tenant_id,title,message_body,period_key,max_recipients,created_by,request_key,payload_hash,
+        planned_budget_minor,scheduled_start_at,scheduled_end_at,target_segments,target_membership_tier_ids,
+        linked_coupon_id,linked_promotion_ids,planned_channels)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text[],$13::uuid[],$14::uuid,$15::bigint[],$16::text[]) RETURNING id`,
+      [input.tenantId, title, body, audience.periodKey, input.maxRecipients, input.actorId, input.requestKey, requestHash,
+        planning.plannedBudgetMinor, planning.scheduledStartAt, planning.scheduledEndAt, audience.selectedSegments,
+        planning.targetMembershipTierIds, planning.linkedCouponId, planning.linkedPromotionIds, planning.plannedChannels]);
     const campaignId = campaign.rows[0].id;
     for (const decision of audience.decisions.filter(row => row.reason !== "ALREADY_CAMPAIGNED")) await client.query(`INSERT INTO bms_retention_campaign_recipients
       (tenant_id,campaign_id,case_id,customer_id,period_key,status,suppression_reason)
@@ -182,7 +249,10 @@ export async function createRetentionCampaignDraft(input: {
       audience.periodKey, decision.eligible ? "ELIGIBLE" : "SUPPRESSED", decision.reason]);
     await client.query(`INSERT INTO bms_retention_campaign_events(tenant_id,campaign_id,event_type,actor,detail)
       VALUES($1,$2,'DRAFT_CREATED',$3,$4::jsonb)`, [input.tenantId, campaignId, input.actorId,
-      JSON.stringify({ eligible: audience.eligibleCount, suppressed: audience.suppressedCount, holdout: audience.holdoutCount })]);
+      JSON.stringify({ eligible: audience.eligibleCount, suppressed: audience.suppressedCount, holdout: audience.holdoutCount,
+        targetSegments: audience.selectedSegments, plannedChannels: planning.plannedChannels, plannedBudgetMinor: planning.plannedBudgetMinor,
+        targetMembershipTierIds: planning.targetMembershipTierIds, linkedCouponId: planning.linkedCouponId,
+        linkedPromotionIds: planning.linkedPromotionIds, scheduledStartAt: planning.scheduledStartAt, scheduledEndAt: planning.scheduledEndAt })]);
     await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
       VALUES($1,$2,'retention.campaign_draft',$3,$4::jsonb)`, [input.tenantId, input.actorId, campaignId,
       JSON.stringify({ period: audience.periodKey, eligible: audience.eligibleCount, holdout: audience.holdoutCount })]);
@@ -201,12 +271,20 @@ export async function approveRetentionCampaign(input: { tenantId: string; actorI
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorId });
     await requirePackageFeature(input.tenantId, "RETENTION_ENGINE", client);
-    const found = await client.query<any>(`SELECT status,version,period_key FROM bms_retention_campaigns
+    const found = await client.query<any>(`SELECT status,version,period_key,scheduled_start_at,scheduled_end_at,planned_channels,
+        target_membership_tier_ids,linked_coupon_id,linked_promotion_ids FROM bms_retention_campaigns
       WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [input.tenantId, input.campaignId]);
     const row = found.rows[0];
     if (!row) { await client.query("ROLLBACK"); return { status: "NOT_FOUND" }; }
-    if (row.status !== "DRAFT" || Number(row.version) !== input.expectedVersion || row.period_key !== periodKey()) {
+    if (row.status !== "DRAFT" || Number(row.version) !== input.expectedVersion || row.period_key !== periodKey()
+        || (row.scheduled_end_at && new Date(row.scheduled_end_at).getTime() <= Date.now())) {
       await client.query("ROLLBACK"); return { status: "STALE" };
+    }
+    if (!row.planned_channels?.includes("LINE")) {
+      await client.query("ROLLBACK"); return { status: "LINE_NOT_PLANNED" };
+    }
+    if (!(await campaignReferencesActive(client, input.tenantId, row.linked_coupon_id, row.linked_promotion_ids ?? []))) {
+      await client.query("ROLLBACK"); return { status: "PLANNING_REFERENCE_UNAVAILABLE" };
     }
     const recipients = await client.query<any>(`SELECT r.id,r.customer_id,rc.cohort,rc.status case_status,rc.period_key
       FROM bms_retention_campaign_recipients r JOIN bms_retention_cases rc
@@ -218,9 +296,12 @@ export async function approveRetentionCampaign(input: { tenantId: string; actorI
         ["NEW", "ACCEPTED"].includes(recipient.case_status)
         ? await eligibilityInTx(client, input.tenantId, recipient.customer_id)
         : { ok: false as const, reason: "CASE_CHANGED" };
+      const tierMatches = decision.ok && await memberMatchesTargetTier(client, input.tenantId, recipient.customer_id,
+        row.target_membership_tier_ids?.length ? row.target_membership_tier_ids : null);
       await client.query(`UPDATE bms_retention_campaign_recipients SET status=$3,suppression_reason=$4,updated_at=now()
-        WHERE tenant_id=$1 AND id=$2`, [input.tenantId, recipient.id, decision.ok ? "QUEUED" : "SUPPRESSED", decision.ok ? null : decision.reason]);
-      if (decision.ok) queued++;
+        WHERE tenant_id=$1 AND id=$2`, [input.tenantId, recipient.id, decision.ok && tierMatches ? "QUEUED" : "SUPPRESSED",
+        !decision.ok ? decision.reason : tierMatches ? null : "MEMBERSHIP_TIER_CHANGED"]);
+      if (decision.ok && tierMatches) queued++;
     }
     await client.query(`UPDATE bms_retention_campaigns SET status='APPROVED',version=version+1,
       approved_by=$3,approved_at=now(),updated_at=now() WHERE tenant_id=$1 AND id=$2`,
@@ -258,7 +339,9 @@ export async function listRetentionCampaigns(tenantId: string, limit = 50) {
   try {
     await beginTenantTx(client, tenantId);
     const rows = await client.query<any>(`SELECT c.id,c.title,c.message_body,c.period_key,c.channel,c.status,c.version,
-      c.max_recipients,c.created_at,c.approved_at,
+      c.max_recipients,c.planned_budget_minor,c.scheduled_start_at,c.scheduled_end_at,c.target_segments,
+      c.target_membership_tier_ids,c.linked_coupon_id,c.linked_promotion_ids,c.planned_channels,
+      c.created_at,c.approved_at,
       COUNT(r.id)::int recipient_count,
       COUNT(r.id) FILTER(WHERE r.status='QUEUED')::int queued_count,
       COUNT(r.id) FILTER(WHERE r.status='SENT_TO_PROVIDER')::int sent_count,
@@ -294,8 +377,9 @@ export async function dispatchRetentionCampaignRecipient(input: {
   let recipient: any;
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorId });
-    const found = await client.query<any>(`SELECT r.id,r.campaign_id,r.customer_id,r.status,c.message_body,c.status campaign_status,
-      c.period_key campaign_period,rc.period_key case_period,rc.cohort,rc.status case_status
+    const found = await client.query<any>(`SELECT r.id,r.campaign_id,r.customer_id,r.status,c.message_body,c.status campaign_status,c.planned_channels,
+      c.period_key campaign_period,c.scheduled_start_at,c.scheduled_end_at,c.target_membership_tier_ids,
+      c.linked_coupon_id,c.linked_promotion_ids,rc.period_key case_period,rc.cohort,rc.status case_status
       FROM bms_retention_campaign_recipients r JOIN bms_retention_campaigns c
         ON c.tenant_id=r.tenant_id AND c.id=r.campaign_id
       JOIN bms_retention_cases rc ON rc.tenant_id=r.tenant_id AND rc.id=r.case_id
@@ -304,17 +388,30 @@ export async function dispatchRetentionCampaignRecipient(input: {
     if (!recipient || recipient.status !== "QUEUED" || recipient.campaign_status !== "APPROVED") {
       await client.query("ROLLBACK"); return { status: "NOT_QUEUED" };
     }
+    if (!recipient.planned_channels?.includes("LINE")) {
+      await client.query("ROLLBACK"); return { status: "LINE_NOT_PLANNED" };
+    }
+    const now = Date.now();
+    if ((recipient.scheduled_start_at && new Date(recipient.scheduled_start_at).getTime() > now)
+        || (recipient.scheduled_end_at && new Date(recipient.scheduled_end_at).getTime() <= now)) {
+      await client.query("ROLLBACK"); return { status: "OUTSIDE_SCHEDULE" };
+    }
     const eligibility = recipient.cohort === "TREATMENT" && recipient.case_period === recipient.campaign_period &&
       ["NEW", "ACCEPTED"].includes(recipient.case_status)
       ? await eligibilityInTx(client, input.tenantId, recipient.customer_id)
       : { ok: false as const, reason: "CASE_CHANGED" };
-    if (!eligibility.ok) {
+    const tierMatches = eligibility.ok && await memberMatchesTargetTier(client, input.tenantId, recipient.customer_id,
+      recipient.target_membership_tier_ids?.length ? recipient.target_membership_tier_ids : null);
+    const referencesReady = await campaignReferencesActive(client, input.tenantId, recipient.linked_coupon_id,
+      recipient.linked_promotion_ids ?? [], true);
+    if (!eligibility.ok || !tierMatches || !referencesReady) {
+      const reason = !eligibility.ok ? eligibility.reason : !tierMatches ? "MEMBERSHIP_TIER_CHANGED" : "PLANNING_REFERENCE_UNAVAILABLE";
       await client.query(`UPDATE bms_retention_campaign_recipients SET status='SUPPRESSED',suppression_reason=$3,updated_at=now()
-        WHERE tenant_id=$1 AND id=$2`, [input.tenantId, recipient.id, eligibility.reason]);
+        WHERE tenant_id=$1 AND id=$2`, [input.tenantId, recipient.id, reason]);
       await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
         VALUES($1,$2,'retention.campaign_send_suppressed',$3,$4::jsonb)`,
-        [input.tenantId, input.actorId, recipient.id, JSON.stringify({ reason: eligibility.reason })]);
-      await client.query("COMMIT"); return { status: "SUPPRESSED", reason: eligibility.reason };
+        [input.tenantId, input.actorId, recipient.id, JSON.stringify({ reason })]);
+      await client.query("COMMIT"); return { status: "SUPPRESSED", reason };
     }
     await client.query(`UPDATE bms_retention_campaign_recipients SET status='SENDING',attempted_at=now(),updated_at=now()
       WHERE tenant_id=$1 AND id=$2`, [input.tenantId, recipient.id]);
@@ -333,16 +430,27 @@ export async function dispatchRetentionCampaignRecipient(input: {
     await lock.query(`SELECT pg_advisory_lock(hashtextextended($1, 932))`, [JSON.stringify([input.tenantId, recipient.customer_id])]);
     await beginTenantTx(lock, input.tenantId);
     const eligibility = await eligibilityInTx(lock, input.tenantId, recipient.customer_id);
-    const current = await lock.query<any>(`SELECT c.status,rc.cohort,rc.status case_status,rc.period_key case_period
+    const current = await lock.query<any>(`SELECT c.status,c.planned_channels,c.scheduled_start_at,c.scheduled_end_at,c.target_membership_tier_ids,
+        c.linked_coupon_id,c.linked_promotion_ids,rc.cohort,rc.status case_status,rc.period_key case_period
       FROM bms_retention_campaigns c JOIN bms_retention_campaign_recipients r
         ON r.tenant_id=c.tenant_id AND r.campaign_id=c.id
       JOIN bms_retention_cases rc ON rc.tenant_id=r.tenant_id AND rc.id=r.case_id
       WHERE c.tenant_id=$1 AND c.id=$2 AND r.id=$3 AND rc.period_key=c.period_key`,
       [input.tenantId, recipient.campaign_id, recipient.id]);
+    const currentRow = current.rows[0];
+    const tierMatches = currentRow ? await memberMatchesTargetTier(lock, input.tenantId, recipient.customer_id,
+      currentRow.target_membership_tier_ids?.length ? currentRow.target_membership_tier_ids : null) : false;
+    const referencesReady = currentRow ? await campaignReferencesActive(lock, input.tenantId, currentRow.linked_coupon_id ?? null,
+      currentRow.linked_promotion_ids ?? [], true) : false;
     await lock.query("COMMIT");
     if (!eligibility.ok) suppression = eligibility.reason;
-    else if (current.rows[0]?.status !== "APPROVED") suppression = "CAMPAIGN_PAUSED";
-    else if (current.rows[0]?.cohort !== "TREATMENT" || !["NEW", "ACCEPTED"].includes(current.rows[0]?.case_status)) suppression = "CASE_CHANGED";
+    else if (!currentRow?.planned_channels?.includes("LINE")) suppression = "LINE_NOT_PLANNED";
+    else if (!tierMatches) suppression = "MEMBERSHIP_TIER_CHANGED";
+    else if (!referencesReady) suppression = "PLANNING_REFERENCE_UNAVAILABLE";
+    else if (currentRow?.status !== "APPROVED") suppression = "CAMPAIGN_PAUSED";
+    else if ((currentRow?.scheduled_start_at && new Date(currentRow.scheduled_start_at).getTime() > Date.now())
+        || (currentRow?.scheduled_end_at && new Date(currentRow.scheduled_end_at).getTime() <= Date.now())) suppression = "OUTSIDE_SCHEDULE";
+    else if (currentRow?.cohort !== "TREATMENT" || !["NEW", "ACCEPTED"].includes(currentRow?.case_status)) suppression = "CASE_CHANGED";
     else {
       const base = String(process.env.NEXT_PUBLIC_BASE_URL ?? "").replace(/\/$/, "");
       if (!/^https:\/\//.test(base)) suppression = "PUBLIC_URL_UNAVAILABLE";
@@ -414,6 +522,9 @@ export async function dispatchRetentionCampaignBatch(input: {
     const rows = await client.query<{ id: string }>(`SELECT r.id FROM bms_retention_campaign_recipients r
       JOIN bms_retention_campaigns c ON c.tenant_id=r.tenant_id AND c.id=r.campaign_id
       WHERE r.tenant_id=$1 AND r.campaign_id=$2 AND r.status='QUEUED' AND c.status='APPROVED'
+        AND c.planned_channels @> ARRAY['LINE']::text[]
+        AND (c.scheduled_start_at IS NULL OR c.scheduled_start_at<=now())
+        AND (c.scheduled_end_at IS NULL OR c.scheduled_end_at>now())
       ORDER BY r.id LIMIT $3 FOR UPDATE OF r SKIP LOCKED`,
       [input.tenantId, input.campaignId, input.limit]);
     ids = rows.rows.map(row => row.id);
@@ -452,7 +563,7 @@ export async function retentionCampaignOutcome(tenantId: string, campaignId: str
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
-    const campaign = await client.query<any>(`SELECT period_key FROM bms_retention_campaigns WHERE tenant_id=$1 AND id=$2`, [tenantId, campaignId]);
+    const campaign = await client.query<any>(`SELECT period_key,target_segments FROM bms_retention_campaigns WHERE tenant_id=$1 AND id=$2`, [tenantId, campaignId]);
     if (!campaign.rows[0]) { await client.query("COMMIT"); return null; }
     const result = await client.query<any>(`SELECT rc.cohort,COUNT(*)::int cases,
       COUNT(*) FILTER(WHERE rc.converted_order_id IS NOT NULL AND o.status IN ('PAID','PACKING','SHIPPED','COMPLETED'))::int conversions,
@@ -460,7 +571,9 @@ export async function retentionCampaignOutcome(tenantId: string, campaignId: str
       COUNT(*) FILTER(WHERE rc.converted_order_id IS NOT NULL AND o.status='RETURNED')::int returned_orders,
       ARRAY_AGG(DISTINCT o.id) FILTER(WHERE o.id IS NOT NULL) AS order_ids
       FROM bms_retention_cases rc LEFT JOIN bms_orders o ON o.tenant_id=rc.tenant_id AND o.id=rc.converted_order_id
-      WHERE rc.tenant_id=$1 AND rc.period_key=$2 GROUP BY rc.cohort`, [tenantId, campaign.rows[0].period_key]);
+      WHERE rc.tenant_id=$1 AND rc.period_key=$2
+        AND (cardinality($3::text[])=0 OR rc.rfm_segment=ANY($3::text[]))
+      GROUP BY rc.cohort`, [tenantId, campaign.rows[0].period_key, campaign.rows[0].target_segments ?? []]);
     const orderIds = [...new Set(result.rows.flatMap(row => row.order_ids ?? []))] as string[];
     const refunds = await getCompletedMerchandiseRefundsForOrdersInTx(client, tenantId, orderIds);
     await client.query("COMMIT");
@@ -475,7 +588,7 @@ export async function retentionCampaignOutcome(tenantId: string, campaignId: str
         knownPosRefunds: amounts.pos, knownCompletedRefunds: amounts.total,
         netAfterKnownPosRefunds: gross - amounts.pos,
         netAfterKnownCompletedRefunds: gross - amounts.total };
-    }), caveat: "Observed cohorts only. Refunds include completed POS allocations and refunded payments; pending or external refunds are excluded. No causal claim." };
+    }), caveat: "Observed cohorts only, limited to the selected RFM segments. Refunds include completed POS allocations and refunded payments; pending or external refunds are excluded. No causal claim." };
   } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
   finally { client.release(); }
 }

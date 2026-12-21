@@ -75,6 +75,7 @@ import { bmsRestaurantCostingResolvers } from "@/graphql/bmsRestaurantCosting";
 import { bmsNetProfitResolvers } from "@/graphql/bmsNetProfit";
 import { bmsRestaurantPricePlanResolvers } from "@/graphql/bmsRestaurantPricePlans";
 import { bmsRestaurantMenuPlanResolvers } from "@/graphql/bmsRestaurantMenuPlans";
+import { bmsRestaurantLaunchPlanResolvers } from "@/graphql/bmsRestaurantLaunchPlans";
 import { bmsReportEngineResolvers } from "@/graphql/bmsReportEngine";
 import { bmsCustomer360Resolvers } from "@/graphql/bmsCustomer360";
 import { bmsAssistantResolvers } from "@/graphql/bmsAssistant";
@@ -2979,6 +2980,7 @@ const rawResolvers = {
     ...bmsRestaurantCostingResolvers.Query,
     ...bmsRestaurantPricePlanResolvers.Query,
     ...bmsRestaurantMenuPlanResolvers.Query,
+    ...bmsRestaurantLaunchPlanResolvers.Query,
     ...bmsReportEngineResolvers.Query,
     ...bmsBoardGameAnalyticsResolvers.Query,
     ...bmsCustomer360Resolvers.Query,
@@ -2986,6 +2988,7 @@ const rawResolvers = {
     ...bmsMasterDataResolvers.Query,
   },
   Mutation: {
+    ...bmsRestaurantLaunchPlanResolvers.Mutation,
     ...bmsRestaurantCostingResolvers.Mutation,
     ...bmsExpenseDocumentsResolvers.Mutation,
     ...bmsBankReconciliationResolvers.Mutation,

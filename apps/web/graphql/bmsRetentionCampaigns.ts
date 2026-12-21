@@ -14,9 +14,10 @@ const camel = (row: any) => Object.fromEntries(Object.entries(row).map(([key, va
 
 export const bmsRetentionCampaignResolvers = {
   Query: {
-    async bmsRetentionCampaignAudience(_p: unknown, args: { maxRecipients?: number }, ctx: any) {
+    async bmsRetentionCampaignAudience(_p: unknown, args: { maxRecipients?: number; targetSegments?: string[] | null; targetMembershipTierIds?: string[] | null }, ctx: any) {
       await requirePermission(ctx, "retention.view");
-      return previewRetentionCampaignAudience(getTenantId(ctx), args.maxRecipients ?? 100);
+      if (args.targetMembershipTierIds?.length) await requirePermission(ctx, "member.view");
+      return previewRetentionCampaignAudience(getTenantId(ctx), args.maxRecipients ?? 100, args.targetSegments, args.targetMembershipTierIds);
     },
     async bmsRetentionCampaigns(_p: unknown, _args: unknown, ctx: any) {
       await requirePermission(ctx, "retention.view");
@@ -44,6 +45,9 @@ export const bmsRetentionCampaignResolvers = {
     },
     async bmsCreateRetentionCampaignDraft(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "retention.manage");
+      if (args.targetMembershipTierIds?.length) await requirePermission(ctx, "member.view");
+      if (args.linkedCouponId) await requirePermission(ctx, "coupon.view");
+      if (args.linkedPromotionIds?.length) await requirePermission(ctx, "product.view");
       return createRetentionCampaignDraft({ tenantId: getTenantId(ctx), actorId: actor(ctx), ...args });
     },
     async bmsApproveRetentionCampaign(_p: unknown, args: any, ctx: any) {

@@ -6,6 +6,11 @@
 > [ดู ledger และหลักฐานทดสอบ](architecture/retail-growth-implementation-2026-12-14.md)
 > ยังไม่ใช่ production-ready; การส่งแคมเปญปิดเป็นค่าเริ่มต้นและยังไม่มี provider/pilot proof.
 
+> แผนเปิดร้านอาหาร/คาเฟ่และการอ้างอิง campaign เพิ่มใน source migration `10.173`:
+> `/admin/restaurant-planning`, workbook จาก server-calculated Price Plan, campaign RFM/loyalty-tier,
+> coupon/promotion references และสี public storefront. ยังต้อง apply migration `10.173` ก่อน Web code;
+> ไม่มีหลักฐาน production deployment หรือการส่ง marketing channel อื่น.
+
 > 🧪 คลินิกผู้ป่วยนอก (`10.141`–`10.143`, งานตรวจระยะ 1 บน `codex/clinic-outpatient-phase1`): technical pilot แบบปิดค่าเริ่มต้น
 > มี patient/HN แยก CRM, นัดหมาย, encounter, signed note/addendum, ไฟล์เฉพาะ, charge sheet สำหรับ
 > บริการ NON_STOCK/VAT N และส่งต่อ order เดิม เฉพาะข้อมูลสังเคราะห์ ยังไม่ผ่านตรวจรับทางคลินิก,
@@ -243,6 +248,9 @@ BMS **ไม่ใช่แชทบอท** — AI ไม่เคยเขี�
 | **รายละเอียดโซน/ขนาดโต๊ะให้แชทตอบ (opt-in รายสาขา)** — ผู้ดูแลผังโต๊ะเปิดเองได้ต่อสาขา · ตอบเฉพาะชื่อโซน/ชั้นและจำนวนโต๊ะที่จัดกลุ่มตามจำนวนที่นั่ง (ทั้งหมด/ว่างตอนนี้) · ไม่เปิดเลขโต๊ะ รหัส บิล หรือลูกค้า · สาขาเดิมปิดไว้ · โต๊ะว่างตอนนี้ไม่ใช่การกันโต๊ะ | ⚙️ | `10.51` · `/admin/restaurant-floor` |
 | **"หมดวันนี้"** — ปิดเมนูรายสาขาแบบแตะครั้งเดียว · รีเซ็ตเอง 04:00 ตามเวลาของร้าน | ✅ | `9.55` |
 | **เมนูไม่ต้องคุมสต็อก** (`NON_STOCK`) — ขายได้ทันทีโดยไม่ต้องผูกสูตร ใช้ `cost_price` คิดกำไร | ✅ | `9.52` |
+| **แผนเปิดร้านและกระแสเงินสด** — เก็บ scenario/version ต่อ tenant/สาขา, ค่าใช้จ่าย, sales assumptions, working capital, projection และประวัติ; ไม่ลง ledger จริง | 🧪 | `10.173` · `/admin/restaurant-planning` · ต้อง apply migration ก่อน Web code; ยังไม่มี deployment evidence |
+| **เมนูและราคาใน workbook** — ใช้ recipe/BOM/subrecipe/yield/wastage และ server Price Plan เดิม; export ผลจาก recipe version/cost basis ที่ server คำนวณ พร้อม blank Excel form | 🧪 | `10.173` · `/admin/stock-models` · ต้อง apply migration ก่อน Web code; ช่อง template ที่ว่างยังต้องกรอกเอง |
+| **SOP และการควบคุมงาน** — recipe SOP versioning + checklist/corrective action/training/acknowledgement ใน Operations; หลักฐานแยกชนิด | ✅ | `10.62`, `10.91`–`10.96` · `/admin/stock-models`, `/admin/operations` · ไม่ใช่การรับรองความปลอดภัยอาหารหรือความสามารถพนักงาน |
 
 > **คิดเงินด้วย `recordPosSale()` ตัวเดียวกับร้านค้าปลีก** → เงิน · สต็อก · FEFO · ลิ้นชัก · ใบกำกับ
 > มีสูตรเดียวทั้งระบบ
@@ -354,6 +362,8 @@ BMS **ไม่ใช่แชทบอท** — AI ไม่เคยเขี�
 | รวมลูกค้าซ้ำ — AI เสนอได้ แต่การรวมต้องมีคนกดยืนยัน · **ตั้งแต่ 13 ต.ค. 2026 ต้องผ่านกล่องตรวจผลกระทบ** (พรีวิวที่เซ็นไว้ 10 นาที + เหตุผล + วิธียืนยันตัวตน + เลขอ้างอิงหลักฐาน) · เป็นการรับรองของพนักงาน ไม่ใช่ OTP · ไม่มีการย้อนอัตโนมัติ | ✅ | ไม่มี migration · `/admin/customers` · ผู้ช่วย AI |
 | ที่อยู่หลายชุด · ประวัติซื้อรวมทุกช่องทาง | ✅ | `3.6` |
 | สมาชิก + ระดับชั้น + แต้มสะสม | ✅ | `7.96` · `/admin/loyalty` |
+| แผน campaign เชื่อม CRM RFM, optional loyalty tier, existing coupon และ product-promotion references พร้อม budget/window/channel plan และ outcome report | 🧪 | `10.173` · `/admin/retention-campaigns` · reference ไม่สร้าง/แก้สิทธิ์ขายจริง; LINE ต้อง consent + staff approve/confirm; channel อื่นยังไม่ส่ง |
+| สีแบรนด์บน public storefront | 🧪 | `10.173` · `/admin/settings` · ต้อง apply migration ก่อน Web code |
 
 ---
 

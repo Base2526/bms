@@ -2,10 +2,32 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { hasExplicitRestockConsent } from "../apps/web/lib/bms/restockConsent.ts";
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
+
+test("restock consent requires a direct request or an affirmative answer to an actual offer", () => {
+  assert.equal(hasExplicitRestockConsent("แจ้งเตือนด้วยถ้าของเข้า"), true);
+  assert.equal(hasExplicitRestockConsent("ช่วยแจ้งเตือนเมื่อมีสินค้าเข้าให้หน่อย"), true);
+  assert.equal(hasExplicitRestockConsent("Please notify me when this is back in stock"), true);
+  assert.equal(hasExplicitRestockConsent("Notify me when this is back in stock"), true);
+  assert.equal(hasExplicitRestockConsent("ช่วยแจ้งเตือนของเข้าได้ไหม"), true);
+  assert.equal(hasExplicitRestockConsent("ช่วยแจ้งเพื่อนถ้าของเข้า"), false);
+  assert.equal(hasExplicitRestockConsent("แจ้งเตือนลูกค้าทุกคนเมื่อของเข้า"), false);
+  assert.equal(hasExplicitRestockConsent("Notify everyone when the item is back in stock"), false);
+  assert.equal(hasExplicitRestockConsent("สมมติว่าแจ้งเตือนของเข้าได้ไหม"), false);
+  assert.equal(hasExplicitRestockConsent("I would like you to notify me when it is back in stock"), true);
+  assert.equal(hasExplicitRestockConsent("มีระบบแจ้งเตือนของเข้าไหม"), false);
+  assert.equal(hasExplicitRestockConsent("Do you notify me when it is back in stock?"), false);
+  assert.equal(hasExplicitRestockConsent("ไม่ต้องแจ้งเตือนถ้าของเข้า"), false);
+  assert.equal(hasExplicitRestockConsent("Don't notify me when stock is available"), false);
+  assert.equal(hasExplicitRestockConsent("ใช่", "ต้องการฝากคำขอแจ้งเมื่อของเข้าหรือไม่คะ"), true);
+  assert.equal(hasExplicitRestockConsent("yes", "Request a restock notification?"), true);
+  assert.equal(hasExplicitRestockConsent("yes", "If you'd like, I can notify you when it is back in stock."), true);
+  assert.equal(hasExplicitRestockConsent("ใช่", "ระบบจะแจ้งเตือนเมื่อมีของเข้า"), false);
+});
 
 test("inventory and restock policies fail closed without a tenant GUC", async () => {
   const migration = await read("db/migrations/10.170__bms_inventory_restock_rls_fail_closed.sql");
@@ -45,6 +67,14 @@ test("POS REST initiating cashier permissions and return replay identity are enf
   assert.match(pos, /if \(!approverCanApprove && actorCanApprove\) approvedBy = input\.actorUserId/);
   assert.match(migration, /ALTER TABLE bms_pos_returns ADD COLUMN IF NOT EXISTS request_hash/);
   assert.match(migration, /ALTER TABLE bms_pos_blind_returns ADD COLUMN IF NOT EXISTS request_hash/);
+});
+
+test("named stock-count creation requires the idempotency key in the GraphQL contract", async () => {
+  const [resolverTypeDefs, exportedSchema] = await Promise.all([
+    read("apps/web/graphql/bmsMobileOperations.ts"), read("schema.graphql"),
+  ]);
+  assert.match(resolverTypeDefs, /input BmsCreateStockCountInput\s*\{\s*idempotencyKey: String!/);
+  assert.match(exportedSchema, /input BmsCreateStockCountInput\s*\{\s*idempotencyKey: String!/);
 });
 
 test("AI delivery update audits before commit and restock stores consent evidence", async () => {

@@ -22,7 +22,7 @@ const SUCCESS_RESEND_COOLDOWN_MS = 5 * 60 * 1000;
 const restockAvailableSql = `(SELECT COALESCE(SUM(${usableStockSql("i")}), 0)::int
   FROM bms_inventory i
   JOIN bms_locations l ON l.tenant_id = i.tenant_id AND l.id = i.location_id AND l.active
-  WHERE i.tenant_id = s.tenant_id AND i.product_sku = s.product_sku AND i.size = s.size)`;
+  WHERE i.tenant_id = s.tenant_id AND i.product_sku = s.product_sku AND upper(i.size) = upper(s.size))`;
 
 function iso(value: Date | string | null): string | null {
   if (value == null) return null;
@@ -71,9 +71,9 @@ export async function subscribeToRestock(input: {
     return { status: "UNSUPPORTED_CHANNEL" as const };
   }
   const sku = input.sku.trim();
-  const size = input.size.trim().toUpperCase();
+  const requestedSize = input.size.trim().toUpperCase();
   const requestedQty = input.requestedQty ?? 1;
-  if (!Number.isSafeInteger(requestedQty) || requestedQty < 1 || requestedQty > 999 || !sku || !size || !input.customerRef.trim()) {
+  if (!Number.isSafeInteger(requestedQty) || requestedQty < 1 || requestedQty > 999 || !sku || !requestedSize || !input.customerRef.trim()) {
     return { status: "INVALID_INPUT" as const };
   }
   if (!/^[0-9a-f]{64}$/.test(input.consentEvidenceHash)) {
@@ -81,75 +81,92 @@ export async function subscribeToRestock(input: {
   }
 
   const client = await getClient();
+  let clientReleased = false;
   try {
     await beginTenantTx(client, input.tenantId);
 
-  const product = await client.query<{ name: string; available: number }>(
-    `SELECT p.name, COALESCE(SUM(${usableStockSql("i")}), 0)::int AS available
-       FROM bms_products p
-       JOIN bms_inventory i ON i.tenant_id = p.tenant_id AND i.product_sku = p.sku
-       JOIN bms_locations l ON l.tenant_id = i.tenant_id AND l.id = i.location_id AND l.active
-      WHERE p.tenant_id = $1 AND p.sku = $2 AND i.size = $3 AND p.active
-        AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces s
-          WHERE s.tenant_id = p.tenant_id AND s.product_sku = p.sku
-            AND s.surface = 'CUSTOMER_AI' AND s.enabled)
-        AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces s
-          WHERE s.tenant_id = p.tenant_id AND s.product_sku = p.sku
-            AND s.surface = 'ONLINE_ORDER' AND s.enabled)
-      GROUP BY p.name`,
-    [input.tenantId, sku, size]
-  );
-  if (!product.rowCount) { await client.query("ROLLBACK"); return { status: "NOT_FOUND" as const }; }
-  if (product.rows[0].available > 0) {
-    await client.query("ROLLBACK");
-    return { status: "IN_STOCK" as const, available: product.rows[0].available, productName: product.rows[0].name };
-  }
+    const product = await client.query<{ name: string; size: string; available: number }>(
+      `SELECT p.name, upper(v.code) AS size, COALESCE(SUM(${usableStockSql("i")}), 0)::int AS available
+         FROM bms_products p
+         JOIN bms_product_variants v ON v.tenant_id = p.tenant_id AND v.product_sku = p.sku
+                                      AND upper(v.code) = upper($3) AND v.active
+         LEFT JOIN bms_product_stock_policies policy
+           ON policy.tenant_id = p.tenant_id AND policy.product_sku = p.sku
+         LEFT JOIN bms_inventory i ON i.tenant_id = p.tenant_id AND i.product_sku = p.sku
+                                    AND upper(i.size) = upper(v.code)
+                                    AND EXISTS (SELECT 1 FROM bms_locations l
+                                                 WHERE l.tenant_id = i.tenant_id AND l.id = i.location_id AND l.active)
+        WHERE p.tenant_id = $1 AND p.sku = $2 AND p.active AND NOT p.is_bundle
+          AND COALESCE(policy.stock_policy, 'DIRECT') NOT IN ('BUNDLE', 'RECIPE', 'NON_STOCK')
+          AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces s
+            WHERE s.tenant_id = p.tenant_id AND s.product_sku = p.sku
+              AND s.surface = 'CUSTOMER_AI' AND s.enabled)
+          AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces s
+            WHERE s.tenant_id = p.tenant_id AND s.product_sku = p.sku
+              AND s.surface = 'ONLINE_ORDER' AND s.enabled)
+        GROUP BY p.name, v.code`,
+      [input.tenantId, sku, requestedSize]
+    );
+    if (!product.rowCount) { await client.query("ROLLBACK"); return { status: "NOT_FOUND" as const }; }
+    const size = product.rows[0].size;
+    if (product.rows[0].available > 0) {
+      await client.query("ROLLBACK");
+      return { status: "IN_STOCK" as const, available: product.rows[0].available, productName: product.rows[0].name };
+    }
 
-  const conversation = await client.query<{ id: string; customer_id: string | null }>(
-    `INSERT INTO bms_conversations
-       (tenant_id, channel, customer_ref, customer_id, status, unread, last_message, last_message_at)
-     SELECT $1, $2, $3, ci.customer_id, 'OPEN', 0, NULL, NULL
-       FROM (SELECT 1) seed
-       LEFT JOIN bms_customer_identities ci
-         ON ci.tenant_id = $1 AND ci.channel = $2 AND ci.external_ref = $3
-     ON CONFLICT (tenant_id, channel, customer_ref)
-     DO UPDATE SET customer_id = COALESCE(bms_conversations.customer_id, EXCLUDED.customer_id), updated_at = now()
-     RETURNING id, customer_id`,
-    [input.tenantId, channel, input.customerRef]
-  );
+    const conversation = await client.query<{ id: string; customer_id: string | null }>(
+      `INSERT INTO bms_conversations
+         (tenant_id, channel, customer_ref, customer_id, status, unread, last_message, last_message_at)
+       SELECT $1, $2, $3, ci.customer_id, 'OPEN', 0, NULL, NULL
+         FROM (SELECT 1) seed
+         LEFT JOIN bms_customer_identities ci
+           ON ci.tenant_id = $1 AND ci.channel = $2 AND ci.external_ref = $3
+       ON CONFLICT (tenant_id, channel, customer_ref)
+       DO UPDATE SET customer_id = COALESCE(bms_conversations.customer_id, EXCLUDED.customer_id), updated_at = now()
+       RETURNING id, customer_id`,
+      [input.tenantId, channel, input.customerRef]
+    );
 
-  const saved = await client.query<{ id: string }>(
-    `INSERT INTO bms_restock_subscriptions
-       (tenant_id, conversation_id, customer_id, channel, customer_ref, product_sku, size,
-        requested_qty, status, source, consented_at, created_by, consent_message_hash)
-     VALUES ($1, $8, $9, $2, $3, $4, $5, $6, 'ACTIVE', 'AI_CHAT', now(), $7, $10)
-      ON CONFLICT (tenant_id, channel, customer_ref, product_sku, size)
-      DO UPDATE SET conversation_id = EXCLUDED.conversation_id,
-                    customer_id = COALESCE(EXCLUDED.customer_id, bms_restock_subscriptions.customer_id),
-                    requested_qty = EXCLUDED.requested_qty,
-                    status = 'ACTIVE', source = 'AI_CHAT', consented_at = now(), ready_at = NULL,
-                    resolved_at = NULL, created_by = EXCLUDED.created_by,
-                    consent_message_hash = EXCLUDED.consent_message_hash, updated_at = now()
-      RETURNING id`,
-    [
-      input.tenantId, channel, input.customerRef, sku, size, requestedQty,
-      input.actor ?? "ai:customer", conversation.rows[0].id, conversation.rows[0].customer_id,
-      input.consentEvidenceHash,
-    ]
-  );
+    const saved = await client.query<{ id: string }>(
+      `INSERT INTO bms_restock_subscriptions
+         (tenant_id, conversation_id, customer_id, channel, customer_ref, product_sku, size,
+          requested_qty, status, source, consented_at, created_by, consent_message_hash)
+       VALUES ($1, $8, $9, $2, $3, $4, $5, $6, 'ACTIVE', 'AI_CHAT', now(), $7, $10)
+        ON CONFLICT (tenant_id, channel, customer_ref, product_sku, size)
+        DO UPDATE SET conversation_id = EXCLUDED.conversation_id,
+                      customer_id = COALESCE(EXCLUDED.customer_id, bms_restock_subscriptions.customer_id),
+                      requested_qty = EXCLUDED.requested_qty,
+                      status = 'ACTIVE', source = 'AI_CHAT', consented_at = now(), ready_at = NULL,
+                      resolved_at = NULL, created_by = EXCLUDED.created_by,
+                      consent_message_hash = EXCLUDED.consent_message_hash, updated_at = now()
+        RETURNING id`,
+      [
+        input.tenantId, channel, input.customerRef, sku, size, requestedQty,
+        input.actor ?? "ai:customer", conversation.rows[0].id, conversation.rows[0].customer_id,
+        input.consentEvidenceHash,
+      ]
+    );
 
-  await client.query(
-    `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
-     VALUES ($1, $2, 'restock.subscribe', $3, $4::jsonb)`,
-    [input.tenantId, input.actor ?? "ai:customer", saved.rows[0].id, JSON.stringify({ sku, size, requestedQty, channel })]
-  );
-  await client.query("COMMIT");
-  return { status: "SUBSCRIBED" as const, id: saved.rows[0].id, productName: product.rows[0].name, sku, size };
+    await client.query(
+      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+       VALUES ($1, $2, 'restock.subscribe', $3, $4::jsonb)`,
+      [input.tenantId, input.actor ?? "ai:customer", saved.rows[0].id, JSON.stringify({ sku, size, requestedQty, channel })]
+    );
+    await client.query("COMMIT");
+    client.release();
+    clientReleased = true;
+    try {
+      // Close the race where stock arrived after the initial check but before the subscription commit.
+      await markRestockSubscriptionsReady(input.tenantId, sku, size);
+    } catch {
+      console.error("[BMS] restock readiness recheck failed after subscription");
+    }
+    return { status: "SUBSCRIBED" as const, id: saved.rows[0].id, productName: product.rows[0].name, sku, size };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
-    client.release();
+    if (!clientReleased) client.release();
   }
 }
 
@@ -157,11 +174,11 @@ export async function markRestockSubscriptionsReady(tenantId: string, sku: strin
   const result = await tenantQuery(tenantId,
     `UPDATE bms_restock_subscriptions s
         SET status = 'READY_TO_NOTIFY', ready_at = COALESCE(s.ready_at, now()), updated_at = now()
-      WHERE s.tenant_id = $1 AND s.product_sku = $2 AND s.size = $3 AND s.status = 'ACTIVE'
+      WHERE s.tenant_id = $1 AND s.product_sku = $2 AND upper(s.size) = upper($3) AND s.status = 'ACTIVE'
         AND EXISTS (
           SELECT 1 FROM bms_inventory i
            JOIN bms_locations l ON l.tenant_id = i.tenant_id AND l.id = i.location_id AND l.active
-           WHERE i.tenant_id = s.tenant_id AND i.product_sku = s.product_sku AND i.size = s.size
+           WHERE i.tenant_id = s.tenant_id AND i.product_sku = s.product_sku AND upper(i.size) = upper(s.size)
              AND ${usableStockSql("i")} > 0
         )`,
     [tenantId, sku, size.trim().toUpperCase()]
@@ -201,7 +218,7 @@ export async function markRestockSubscriptionsOrdered(input: {
           SET status = 'ORDERED', ordered_at = now(), resolved_at = NULL,
               resolved_order_id = $7, recovered_revenue = NULL,
               updated_at = now()
-        WHERE tenant_id = $1 AND product_sku = $2 AND size = $3
+        WHERE tenant_id = $1 AND product_sku = $2 AND upper(size) = upper($3)
           AND status IN ('ACTIVE','READY_TO_NOTIFY','NOTIFIED')
           AND (($4::uuid IS NOT NULL AND customer_id = $4)
                OR (channel = $5 AND customer_ref = $6))`,
@@ -230,7 +247,7 @@ export async function markRestockSubscriptionsPurchasedForOrder(input: {
               SELECT COALESCE(SUM(oi.line_amount), 0)
                 FROM bms_order_items oi
                WHERE oi.tenant_id = s.tenant_id AND oi.order_id = s.resolved_order_id
-                 AND oi.product_sku = s.product_sku AND oi.size = s.size
+                 AND oi.product_sku = s.product_sku AND upper(oi.size) = upper(s.size)
             ) * CASE
               WHEN (SELECT SUM(all_oi.line_amount) FROM bms_order_items all_oi
                      WHERE all_oi.tenant_id = s.tenant_id AND all_oi.order_id = s.resolved_order_id) > 0

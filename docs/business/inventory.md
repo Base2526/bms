@@ -1850,6 +1850,20 @@ production rollout.
   fractional base-unit BOMs, stale review or failed audit publish nothing. Replays create no duplicates.
   Requires product.edit + product.delete (activation permission) + report.view and all-branch access.
 
+### Restaurant opening-plan and menu workbook extension (`10.173`)
+
+`/admin/restaurant-planning` saves versioned opening scenarios and cash projections separately from
+actual financial records. For menu economics, continue to use the existing recipe cost and
+`calculatePricePlan()` services; the workbook export from the Recipe Price Plan re-reads the selected
+recipe/cost basis and writes the BMS calculation result with recipe version and observation time.
+The blank workbook calculator is an input form, not a price publication route. Publishing a real
+price or promotion still requires the existing preview/confirmation service and its permissions.
+
+Unknown recipe ingredients, assumptions, actual costs or sales evidence remain unknown. Recipe cost
+estimates are not historical sale COGS, and scenario margins are not full menu or shop profit.
+Migration `10.173` must be applied before the planner, new workbook endpoint or campaign planning
+fields are deployed; the source branch is not evidence of rollout.
+
 ## Native stock lookup review
 
 Stock lookup reads active catalog variants even before a branch inventory row exists (zero balance).
