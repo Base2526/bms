@@ -354,6 +354,8 @@ CLASSIFIED.set("bms_kiosk_desktop_releases",
   "platform installer catalog; Admin reads on open and refetches after publish/hide, with no customer or POS realtime audience");
 CLASSIFIED.set("bms_kiosk_desktop_release_branches",
   "branch installer grant; Admin reads on branch selection and refetches after publish, with no customer or POS realtime audience");
+CLASSIFIED.set("bms_pos_pairing_codes",
+  "one-time device pairing secret (hash only); the issuing admin gets the code in the mutation result and the register in the redeem response, so no other device needs an event");
 CLASSIFIED.set("bms_ui_journey_reviews",
   "platform-only review bundle; Admin reads on open and refreshes after publish/revoke, with no tenant or POS realtime audience");
 CLASSIFIED.set("bms_ui_journey_assets",

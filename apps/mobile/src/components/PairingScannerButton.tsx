@@ -10,6 +10,13 @@ import {
   type PairingTarget,
 } from '../lib/pairing';
 import { parsePairingQr } from '../../../../packages/pos-client-core/src/pairingQr';
+import {
+  LAN_TRUST_UNSUPPORTED,
+  parsePairingCodeInput,
+  redeemPairingCode,
+} from '../lib/pairingCode';
+import { loadOfflineSales } from '../lib/offlineSales';
+import { shopTrustSupported } from '../lib/shopTrust';
 
 interface Props {
   target: PairingTarget | null;
@@ -81,6 +88,33 @@ export function PairingScannerButton(props: Props) {
       !latest.current.disabled &&
       sameTarget(previous, latest.current.target);
     let candidate: PairingTarget | null = null;
+    let redeeming = false;
+    const confirmReplacement = (nextServerUrl: string) =>
+      new Promise<boolean>(resolve => {
+        const cancel = () => finish(false);
+        const finish = (accepted: boolean) => {
+          // A late callback from an older native alert must not clear a newer confirmation.
+          if (cancelConfirmation.current === cancel)
+            cancelConfirmation.current = null;
+          resolve(accepted);
+        };
+        cancelConfirmation.current = cancel;
+        Alert.alert(
+          posText("เปลี่ยนการจับคู่เครื่อง?"),
+          posText("เดิม: {v0}\nใหม่: {v1}\nจะตรวจและใช้ token จาก QR แทนตัวเดิม", { v0: displayHost(previous!.serverUrl), v1: displayHost(
+            nextServerUrl,
+          ) }),
+          [
+            {
+              text: posText("ยกเลิก"),
+              style: 'cancel',
+              onPress: cancel,
+            },
+            { text: posText("เปลี่ยนการจับคู่"), onPress: () => finish(true) },
+          ],
+          { cancelable: true, onDismiss: cancel },
+        );
+      });
     try {
       // Lazy loading also leaves manual pairing usable on binaries without the native scanner.
       const { DataScanner } =
@@ -92,41 +126,49 @@ export function PairingScannerButton(props: Props) {
         enableAutoZoom: true,
       });
       if (!result?.value || !unchanged()) return;
-      candidate = parsePairingQr(result.value);
-      if (!candidate) {
-        Alert.alert(
-          posText("QR จับคู่ไม่ถูกต้อง"),
-          posText("ใช้ QR จากหน้าเครื่องขายในระบบหลังบ้านที่เปิดผ่าน HTTPS ต้องมีทั้งเซิร์ฟเวอร์และ token ครบถ้วน"),
-        );
-        return;
-      }
-      if (previous && !sameTarget(previous, candidate)) {
-        const confirmed = await new Promise<boolean>(resolve => {
-          const cancel = () => finish(false);
-          const finish = (accepted: boolean) => {
-            // A late callback from an older native alert must not clear a newer confirmation.
-            if (cancelConfirmation.current === cancel)
-              cancelConfirmation.current = null;
-            resolve(accepted);
-          };
-          cancelConfirmation.current = cancel;
+      const code = parsePairingCodeInput(result.value, '');
+      if (code) {
+        // One-time code (v2 QR): everything that can refuse runs before the code is spent,
+        // because redeeming it replaces that register's token on the server.
+        if (!code.ok) {
+          Alert.alert(posText("QR จับคู่ไม่ถูกต้อง"), code.error);
+          return;
+        }
+        if (code.target.caPin && !shopTrustSupported()) {
+          Alert.alert(posText("ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้"), LAN_TRUST_UNSUPPORTED());
+          return;
+        }
+        if (previous && !(await confirmReplacement(code.target.serverUrl))) return;
+        if (!unchanged()) return;
+        // From here a failure is a pairing failure, not a camera failure.
+        redeeming = true;
+        const pending = await loadOfflineSales();
+        if (pending.some(record => record.serverUrl !== code.target.serverUrl)) {
           Alert.alert(
-            posText("เปลี่ยนการจับคู่เครื่อง?"),
-            posText("เดิม: {v0}\nใหม่: {v1}\nจะตรวจและใช้ token จาก QR แทนตัวเดิม", { v0: displayHost(previous.serverUrl), v1: displayHost(
-              candidate!.serverUrl,
-            ) }),
-            [
-              {
-                text: posText("ยกเลิก"),
-                style: 'cancel',
-                onPress: cancel,
-              },
-              { text: posText("เปลี่ยนการจับคู่"), onPress: () => finish(true) },
-            ],
-            { cancelable: true, onDismiss: cancel },
+            posText("จับคู่ไม่สำเร็จ"),
+            posText("ยังมีเงินสดออฟไลน์ค้างจากเซิร์ฟเวอร์เดิม ห้ามเปลี่ยนเซิร์ฟเวอร์จนกว่าจะซิงก์หรือตรวจสอบเสร็จ"),
           );
-        });
-        if (!confirmed || !unchanged()) return;
+          return;
+        }
+        const redeemed = await redeemPairingCode(code.target);
+        candidate = {
+          serverUrl: code.target.serverUrl,
+          token: redeemed.token,
+          ...(code.target.caPin ? { caPin: code.target.caPin } : {}),
+        };
+      } else {
+        candidate = parsePairingQr(result.value);
+        if (!candidate) {
+          Alert.alert(
+            posText("QR จับคู่ไม่ถูกต้อง"),
+            posText("ใช้ QR จากหน้าเครื่องขายในระบบหลังบ้านที่เปิดผ่าน HTTPS ต้องมีทั้งเซิร์ฟเวอร์และ token ครบถ้วน"),
+          );
+          return;
+        }
+        if (previous && !sameTarget(previous, candidate)) {
+          const confirmed = await confirmReplacement(candidate.serverUrl);
+          if (!confirmed || !unchanged()) return;
+        }
       }
       // Existing provider verifies with the server, checks pending cash, then writes the keystore.
       await latest.current.pair(candidate);
@@ -139,11 +181,11 @@ export function PairingScannerButton(props: Props) {
     } catch (error) {
       if (!active()) return;
       const message = error instanceof Error ? error.message : '';
-      if (!candidate && /cancell?ed/i.test(message)) return;
+      if (!candidate && !redeeming && /cancell?ed/i.test(message)) return;
       Alert.alert(
-        candidate ? posText("จับคู่ไม่สำเร็จ") : posText("เปิดกล้องสแกนไม่ได้"),
-        candidate
-          ? redactDeviceToken(message, candidate.token) ||
+        candidate || redeeming ? posText("จับคู่ไม่สำเร็จ") : posText("เปิดกล้องสแกนไม่ได้"),
+        candidate || redeeming
+          ? redactDeviceToken(message, candidate?.token) ||
               posText("ตรวจ token หรือบันทึกไม่สำเร็จ กรุณาลองใหม่")
           : posText("ตรวจสิทธิ์กล้องและความพร้อมของเครื่อง หากยังสแกนไม่ได้ให้คัดลอกลิงก์จับคู่จากหลังบ้านมาวาง"),
       );

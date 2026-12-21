@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld("bmsDesktop", {
   pair: (input) => ipcRenderer.invoke("bms-pos:pair", {
     serverUrl: typeof input?.serverUrl === "string" ? input.serverUrl : "",
     pairingInput: typeof input?.pairingInput === "string" ? input.pairingInput : "",
+    confirmedCaPin: typeof input?.confirmedCaPin === "string" ? input.confirmedCaPin : "",
   }),
   getSetupAdminTarget: () => ipcRenderer.invoke("bms-pos:setup-admin-target"),
   openSetupAdmin: () => ipcRenderer.invoke("bms-pos:open-setup-admin"),

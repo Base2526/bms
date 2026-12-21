@@ -211,7 +211,8 @@ export function safePosDiagnosticReason(value: unknown): string | null {
 }
 
 const POS_DIAGNOSTIC_ACTIONS = new Set([
-  'desktop.renderer.crash', 'desktop.navigation.failed', 'desktop.connection.recovered',
+  'desktop.renderer.crash', 'desktop.renderer.not_ready', 'desktop.loading_screen.failed',
+  'desktop.navigation.failed', 'desktop.connection.recovered',
   'desktop.startup.failed', 'desktop.pairing.failed', 'desktop.api.request',
   'pos.device.verify', 'pos.cashier.verify', 'pos.diagnostic_gap', 'pos.unknown_operation',
   'health.failed', 'health.recovered', 'health.online', 'realtime.ticket_failed',

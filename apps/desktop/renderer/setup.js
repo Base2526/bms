@@ -18,6 +18,21 @@ const clientLabel = document.querySelector("#client-label");
 const securityNote = document.querySelector("#security-note");
 const diagnosticExportButton = document.querySelector("#export-diagnostics-button");
 const diagnosticExportStatus = document.querySelector("#diagnostic-export-status");
+const pinConfirm = document.querySelector("#pin-confirm");
+const pinFingerprint = document.querySelector("#pin-confirm-fingerprint");
+const pinAccept = document.querySelector("#pin-confirm-accept");
+const pinReject = document.querySelector("#pin-confirm-reject");
+// The shop-CA pin the main process offered for this exact server and code; only an explicit
+// "matches" click sends it back. Editing either field discards it.
+let pendingPin = null;
+
+function clearPinConfirmation() {
+  pendingPin = null;
+  pinConfirm.hidden = true;
+  pinFingerprint.textContent = "";
+}
+serverInput.addEventListener("input", clearPinConfirmation);
+pairingInput.addEventListener("input", clearPinConfirmation);
 
 diagnosticExportButton.addEventListener("click", async () => {
   diagnosticExportButton.disabled = true;
@@ -34,6 +49,8 @@ let storageBlocked = false;
 let adminKind;
 
 function setBusy(busy, action = "pair") {
+  pinAccept.disabled = busy;
+  pinReject.disabled = busy;
   button.disabled = busy || storageBlocked;
   adminLink.disabled = busy;
   serverInput.disabled = busy;
@@ -54,21 +71,48 @@ statusClose.addEventListener("click", () => {
   status.hidden = true;
 });
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+async function submitPairing(confirmedCaPin = "") {
   status.hidden = true;
   setBusy(true, "pair");
   try {
     const result = await window.bmsDesktop.pair({
       serverUrl: serverInput.value,
       pairingInput: pairingInput.value,
+      confirmedCaPin,
     });
-    if (!result?.ok) showError(result?.error || posText("เชื่อมต่อไม่สำเร็จ"));
+    clearPinConfirmation();
+    if (result?.ok) return;
+    if (typeof result?.confirmCaPin === "string" && typeof result.fingerprint === "string") {
+      pendingPin = { pin: result.confirmCaPin, server: serverInput.value, input: pairingInput.value };
+      pinFingerprint.textContent = result.fingerprint;
+      pinConfirm.hidden = false;
+    }
+    showError(result?.error || posText("เชื่อมต่อไม่สำเร็จ"));
   } catch {
+    clearPinConfirmation();
     showError(posText("แอปไม่สามารถตรวจสอบการจับคู่ได้ กรุณาปิดแล้วเปิดใหม่"));
   } finally {
     setBusy(false);
   }
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitPairing();
+});
+
+pinAccept.addEventListener("click", () => {
+  const confirmed = pendingPin;
+  if (!confirmed || confirmed.server !== serverInput.value || confirmed.input !== pairingInput.value) {
+    clearPinConfirmation();
+    return;
+  }
+  void submitPairing(confirmed.pin);
+});
+
+pinReject.addEventListener("click", () => {
+  clearPinConfirmation();
+  showError(posText("ยกเลิกแล้ว ไม่ได้เชื่อมต่อกับเซิร์ฟเวอร์นี้ ตรวจว่าเครื่องนี้อยู่ใน Wi-Fi ของร้านและที่อยู่เซิร์ฟเวอร์ถูกต้อง"));
 });
 
 const ADMIN_LINK_LABELS = {

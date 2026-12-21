@@ -151,6 +151,26 @@ function hashToken(token: string): string {
 }
 
 /**
+ * Replace a device's bearer token inside the caller's tenant transaction. The previous token
+ * stops working when the transaction commits. Returns the new token once (only its hash is
+ * stored), or null when the device does not exist in this tenant. The caller audits.
+ */
+export async function rotatePosDeviceTokenInTx(
+  client: PoolClient,
+  tenantId: string,
+  deviceId: string
+): Promise<string | null> {
+  const token = `pos_${crypto.randomBytes(32).toString("base64url")}`;
+  const res = await client.query(
+    `UPDATE bms_pos_devices
+        SET token_hash = $3, token_issued_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, deviceId, hashToken(token)]
+  );
+  return res.rowCount ? token : null;
+}
+
+/**
  * ออก token ให้เครื่อง — เก็บเฉพาะ hash ค่าจริงคืนครั้งเดียวตอนนี้เท่านั้น
  * ออกใหม่ = ตัวเก่าใช้ไม่ได้ทันที (ใช้ตอนเครื่องหาย)
  */
@@ -159,17 +179,11 @@ export async function issuePosDeviceToken(
   deviceId: string,
   writeContext?: { editorId?: string | number | null; auditActor?: string | null }
 ): Promise<{ token: string } | null> {
-  const token = `pos_${crypto.randomBytes(32).toString("base64url")}`;
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: writeContext?.editorId });
-    const res = await client.query(
-      `UPDATE bms_pos_devices
-        SET token_hash = $3, token_issued_at = now(), updated_at = now()
-      WHERE tenant_id = $1 AND id = $2`,
-      [tenantId, deviceId, hashToken(token)]
-    );
-    if (!res.rowCount) {
+    const token = await rotatePosDeviceTokenInTx(client, tenantId, deviceId);
+    if (!token) {
       await client.query("ROLLBACK");
       return null;
     }
@@ -4448,8 +4462,11 @@ async function finalizePosSale(args: {
       shipping_fee: string | null;
       rounding_amount: string | null;
       board_game_billing_group_id: string | null;
+      idempotency_key: string | null;
     }>(
-      `SELECT status, total_amount, shipping_fee, rounding_amount, board_game_billing_group_id FROM bms_orders
+      `SELECT status, total_amount, shipping_fee, rounding_amount, board_game_billing_group_id,
+              idempotency_key
+         FROM bms_orders
         WHERE tenant_id = $1 AND id = $2 AND pos_shift_id = $3
           AND pos_device_id = $4 AND cashier_user_id = $5
         FOR UPDATE`,
@@ -4457,6 +4474,13 @@ async function finalizePosSale(args: {
     );
     if (!orderLock.rowCount) throw new Error("บิลไม่ตรงกับเครื่อง กะ หรือพนักงานผู้ขาย");
     const current = orderLock.rows[0];
+    // A register on shop Wi-Fi can resend a sale while the first copy is still settling. The copy
+    // that waited on this row lock then finds its own bill COMPLETED. It answers with that bill
+    // (the catch below checks the request digest), exactly as the replay check at the top of
+    // recordPosSale() would a moment later. A bill owned by another key keeps the refusal below.
+    if (current.status === "COMPLETED" && current.idempotency_key === input.idempotencyKey.trim()) {
+      throw new PosSaleSettledByOverlapError();
+    }
     if (input.offlineTenderedAt) {
       const offlineStamp = await client.query(
         `UPDATE bms_orders
@@ -4907,9 +4931,25 @@ async function finalizePosSale(args: {
     if (err instanceof PosSerialAlreadySoldError) {
       return { status: "SERIAL_ALREADY_SOLD", sku: err.sku, serial: err.serial };
     }
+    if (err instanceof PosSaleSettledByOverlapError) {
+      const settled = await findSaleByIdempotencyKey(
+        input.tenantId, input.deviceId, shift.id, input.idempotencyKey.trim()
+      );
+      if (settled?.result.orderId === orderId
+        && storedPosSaleHashMatches(settled.requestHash, hashPosSaleRequest(input))) {
+        return settled.result;
+      }
+    }
     return { status: "PAYMENT_FAILED", reason: String(err?.message ?? err) };
   } finally {
     client.release();
+  }
+}
+
+/** The order was settled by an overlapping request with the same key; see finalizePosSale(). */
+class PosSaleSettledByOverlapError extends Error {
+  constructor() {
+    super("บิลอยู่สถานะ COMPLETED ไม่สามารถปิดการขายได้");
   }
 }
 

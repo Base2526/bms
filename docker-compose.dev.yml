@@ -63,6 +63,11 @@ services:
       # Optional public-page analytics; empty means no Google tag or collection.
       PUBLIC_GA4_MEASUREMENT_ID: ${PUBLIC_GA4_MEASUREMENT_ID:-}
       BMS_RETENTION_SEND_ENABLED: ${BMS_RETENTION_SEND_ENABLED:-false}
+      NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH: ${NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH:-}
+      # One-time POS pairing QR (10.170): advertised HTTPS origin and optional shop-CA key pin.
+      # Empty means the admin's own page origin and system trust (Cloud).
+      BMS_POS_PAIRING_ORIGIN: ${BMS_POS_PAIRING_ORIGIN:-}
+      BMS_POS_PAIRING_CA_PIN: ${BMS_POS_PAIRING_CA_PIN:-}
       NODE_ENV: development
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${NEXT_PUBLIC_GOOGLE_CLIENT_ID}}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-${NEXT_PUBLIC_FACEBOOK_APP_ID}}

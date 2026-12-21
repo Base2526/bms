@@ -6192,6 +6192,15 @@ type BmsPosPackOption {
   unitName: String!
 }
 
+""" One-time pairing code (10.170): returned once; single use; expires at expiresAt. serverUrl/caPin are the advertised LAN origin and shop CA key pin set in server configuration, or null. 
+"""
+type BmsPosPairingCode {
+  caPin: String
+  code: String!
+  expiresAt: String!
+  serverUrl: String
+}
+
 type BmsPosParkActionResult {
   cart: BmsPosParkedCart
   caseCode: String
@@ -10927,6 +10936,7 @@ type Mutation {
   bmsIssueCustomerReturnToken(conversationId: ID!, evidenceMessageId: ID!, orderId: ID!): JSON!
   bmsIssueFullTaxInvoice(buyer: BmsTaxInvoiceBuyerInput!, orderId: ID!): BmsIssueFullTaxInvoiceResult!
   bmsIssuePosDeviceToken(deviceId: ID!): BmsPosDeviceToken!
+  bmsIssuePosPairingCode(deviceId: ID!): BmsPosPairingCode!
   bmsIssueRestaurantTableQr(rotate: Boolean, tableId: ID!): BmsRestaurantTableQr!
   bmsIssueStoreCredit(input: BmsIssueStoreCreditInput!): BmsMobileStoreCreditActionResult!
   bmsManualFillAssessmentFields(assessmentId: ID!, fields: JSON!): BmsPharmacyAssessment!

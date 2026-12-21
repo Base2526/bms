@@ -145,6 +145,12 @@ services:
       NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
       NEXT_PUBLIC_GRAPHQL_HTTP: ${NEXT_PUBLIC_GRAPHQL_HTTP}
       NEXT_PUBLIC_GRAPHQL_WS: ${NEXT_PUBLIC_GRAPHQL_WS}
+      # Same-origin WS path for HTTPS pages (Retail Local LAN gateway); empty keeps the absolute URL.
+      NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH: ${NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH:-}
+      # One-time POS pairing QR (10.170): advertised HTTPS origin and optional shop-CA key pin.
+      # Empty means the admin's own page origin and system trust (Cloud).
+      BMS_POS_PAIRING_ORIGIN: ${BMS_POS_PAIRING_ORIGIN:-}
+      BMS_POS_PAIRING_CA_PIN: ${BMS_POS_PAIRING_CA_PIN:-}
       NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED: ${NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED:-false}
       BMS_BANK_RECONCILIATION_ENABLED: ${BMS_BANK_RECONCILIATION_ENABLED:-false}
       BMS_RETENTION_SEND_ENABLED: ${BMS_RETENTION_SEND_ENABLED:-false}

@@ -12,6 +12,11 @@ export interface PairingTarget {
   serverUrl: string;
   /** device token ตัวจริง — ค่านี้คือความลับ อย่าเอาไปโชว์ทั้งตัวบนจอ/ล็อก */
   token: string;
+  /**
+   * Shop CA pin (`sha256/<base64 SPKI digest>`) of a Local POS Server on the shop LAN, from the
+   * one-time pairing QR. Absent/null = a Cloud server checked against the system trust store.
+   */
+  caPin?: string | null;
 }
 
 export type ParsedPairing =
