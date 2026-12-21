@@ -2,6 +2,8 @@ import { requireAuth } from "@/lib/auth";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
 import { listLocationsForUser } from "@/lib/bms/locations";
+import { restaurantPlanningBaseline } from "@/lib/bms/restaurantPlanningBaseline";
+import { GraphQLError } from "graphql/error";
 import { listRestaurantLaunchPlans, listRestaurantLaunchScenarioHistory, previewRestaurantLaunchScenario, saveRestaurantLaunchScenario } from "@/lib/bms/restaurantLaunchPlans";
 
 const actor = (ctx: any) => String(requireAuth(ctx).author_id);
@@ -22,6 +24,16 @@ export const bmsRestaurantLaunchPlanResolvers = {
       await requirePermission(ctx, "product.view");
       await requirePermission(ctx, "report.view");
       return listRestaurantLaunchScenarioHistory(getTenantId(ctx), actor(ctx), args.scenarioId);
+    },
+    async bmsRestaurantPlanningBaseline(_parent: unknown, args: { fromDate: string; toDate: string }, ctx: any) {
+      await requirePermission(ctx, "product.view");
+      await requirePermission(ctx, "report.view");
+      try { return await restaurantPlanningBaseline(getTenantId(ctx), actor(ctx), args); }
+      catch (error) {
+        if (error instanceof Error && error.message === "RESTAURANT_BASELINE_INVALID_RANGE")
+          throw new GraphQLError("Pick a period of 7 to 366 days", { extensions: { code: "BAD_USER_INPUT" } });
+        throw error;
+      }
     },
     async bmsPreviewRestaurantLaunchScenario(_parent: unknown, args: { input: unknown }, ctx: any) {
       await requirePermission(ctx, "product.view");

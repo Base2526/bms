@@ -186,6 +186,35 @@ events in the transaction, and the client uses them only to refetch matching act
 rollout. See the [realtime production audit](realtime-production-audit.md) and
 [ADR 001](decisions/001-transactional-realtime-invalidation.md).
 
+## Payroll, campaign attribution, planning baseline and templates (`10.174`, `10.175`)
+
+**Payroll — GraphQL:**
+- `bmsPayrollWorkspace(periodMonth, locationId)` needs `payroll.view`.
+- `bmsPayroll*` mutations take `input: JSON!` and return `BmsPayrollResult { status data }`.
+- Writes need `payroll.view` plus `payroll.manage`. Approving a rule set, approving a run and voiding
+  a run need `payroll.approve`.
+- The tenant and actor come from the session; branch scope comes from the user's allowed locations.
+
+**Payroll — REST:**
+- `GET /api/bms/payroll/runs/[id]/export?format=xlsx|pdf&lang=th|en` needs `payroll.view`.
+- A run outside the caller's branches returns 404.
+- Each export records an `ADMIN_PAYROLL_EXPORT` security event and is sent `no-store`.
+
+**Campaigns:**
+- `bmsRetentionCampaignAudience` accepts `audienceFilter: JSON`.
+- The create-draft mutation accepts `audienceFilter` and `issueLinkedCoupon`.
+- `bmsRetentionCampaignAttribution(campaignId)` needs `retention.view`.
+- An invalid filter returns `BAD_USER_INPUT`.
+
+**Planner:**
+- `bmsRestaurantPlanningBaseline(fromDate, toDate)` needs `product.view` + `report.view`, is
+  read-only, and refuses periods outside 7–366 days.
+- `POST /api/bms/restaurant-planning/workbook` also accepts `format: "pdf"`.
+
+**Templates:**
+- `GET /api/bms/restaurant-templates/[id]?format=xlsx|pdf&lang=th|en` needs `report.view`.
+- It serves a static FORM from the catalogue; live-workflow entries return 404.
+
 ## REST exceptions and compatibility
 
 REST remains the permanent transport for file upload/download, generated exports, external

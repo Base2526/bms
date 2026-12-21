@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
-import { calculateRestaurantLaunchProjection, normalizeRestaurantLaunchInput } from "./restaurantLaunchPlanning";
+import { calculateRestaurantLaunchProjection, normalizeRestaurantLaunchInput, type RestaurantLaunchProjection } from "./restaurantLaunchPlanning";
+import type { ReportDoc } from "./documentGenerator";
 
 const safeCell = (value: unknown) => {
   const text = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 1000);
@@ -73,6 +74,15 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
   const cashSheet = XLSX.utils.aoa_to_sheet(cashRows);
   cashSheet["!cols"] = [{ wch: 14 }, ...Array.from({ length: 10 }, () => ({ wch: 22 }))];
   XLSX.utils.book_append_sheet(wb, cashSheet, en ? "Server cash flow" : "กระแสเงินสดจาก BMS");
+
+  const economicsSheet = XLSX.utils.aoa_to_sheet([
+    [label("จุดคุ้มทุน คืนทุน และความจุที่นั่ง (ประมาณการ)", "Break-even, payback and seat capacity (estimate)")],
+    [label("คำนวณจากสมมติฐานในแผนนี้เท่านั้น ไม่ใช่ผลจริงหรือคำแนะนำทางการเงิน", "Calculated from this plan's assumptions only; not actual results or financial advice")],
+    [],
+    ...launchEconomicsRows(projection, args.language).map(([name, value]) => [name, safeCell(value)]),
+  ]);
+  economicsSheet["!cols"] = [{ wch: 46 }, { wch: 28 }];
+  XLSX.utils.book_append_sheet(wb, economicsSheet, en ? "Break-even & payback" : "จุดคุ้มทุนและคืนทุน");
 
   const calculatorRows: unknown[][] = [
     [label("แบบคำนวณเมนูและราคา", "Menu cost and price calculator")],
@@ -164,4 +174,68 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
   }
   (wb as any).Workbook = { ...(wb as any).Workbook, CalcPr: { calcId: "191029", fullCalcOnLoad: true, forceFullCalc: true } };
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx", compression: true }) as Buffer;
+}
+
+/** Labelled economics figures, shared by the workbook sheet and the PDF summary. */
+export function launchEconomicsRows(projection: RestaurantLaunchProjection, language?: string): Array<[string, string]> {
+  const en = language === "en";
+  const label = (th: string, english: string) => en ? english : th;
+  const unknown = label("ยังไม่ทราบ", "Unknown");
+  const v = (value: string | number | null | undefined, suffix = "") => value == null ? unknown : `${value}${suffix}`;
+  const e = projection.economics;
+  if (!e) return [[label("สถานะ", "Status"), label("บันทึกแผนใหม่เพื่อคำนวณ", "Save the plan again to calculate")]];
+  return [
+    [label("สถานะ", "Status"), e.status],
+    [label("อัตรากำไรส่วนเกิน (%)", "Contribution margin (%)"), v(e.contributionMarginPercent)],
+    [label("ค่าใช้จ่ายคงที่เดือนแรก", "Opening-month fixed costs"), v(e.openingMonthFixedCosts)],
+    [label("ยอดขายคุ้มทุนต่อเดือน", "Break-even sales per month"), v(e.breakEvenSalesPerMonth)],
+    [label("จำนวนบิลคุ้มทุนต่อวัน", "Break-even transactions per day"), v(e.breakEvenTransactionsPerDay)],
+    [label("กำไรจากการดำเนินงานเดือนแรก", "First-month operating profit"), v(e.firstMonthOperatingProfit)],
+    [label("กำไรจากการดำเนินงานเดือนสุดท้าย", "Last-month operating profit"), v(e.lastMonthOperatingProfit)],
+    [label("ฐานคืนทุน", "Payback basis"), e.paybackBasis ?? unknown],
+    [label("จำนวนเงินที่ต้องคืนทุน", "Amount to recover"), v(e.paybackAmount)],
+    [label("สถานะคืนทุน", "Payback status"), e.paybackStatus],
+    [label("คืนทุนในเดือนที่", "Payback month"), v(e.paybackMonth)],
+    [label("รอบที่นั่งต่อวัน", "Seat turns per day"), v(e.seatTurnsPerDay)],
+    [label("รับลูกค้าได้สูงสุดต่อวัน", "Guest capacity per day"), v(e.guestCapacityPerDay)],
+    [label("การใช้ที่นั่งเดือนแรก (%)", "Opening seat utilisation (%)"), v(e.openingUtilisationPercent)],
+    [label("การใช้ที่นั่งสูงสุด (%)", "Peak seat utilisation (%)"), v(e.peakUtilisationPercent)],
+    [label("การใช้ที่นั่ง ณ จุดคุ้มทุน (%)", "Break-even seat utilisation (%)"), v(e.breakEvenUtilisationPercent)],
+    [label("สถานะความจุ", "Capacity status"), e.capacityStatus],
+    [label("ข้อมูลที่ยังขาด", "Missing evidence"), e.reasons.length ? e.reasons.join(", ") : "—"],
+  ];
+}
+
+/** PDF/XLSX summary of one scenario through the shared document generator. */
+export function buildRestaurantLaunchReportDoc(args: { input: unknown; planTitle?: string; scenarioTitle?: string; currency: string; language?: string }): ReportDoc {
+  const input = normalizeRestaurantLaunchInput(args.input);
+  const projection = calculateRestaurantLaunchProjection(input);
+  const en = args.language === "en";
+  const label = (th: string, english: string) => en ? english : th;
+  const unknown = label("ยังไม่ทราบ", "Unknown");
+  return {
+    title: label("แผนเปิดร้าน/ขยายสาขา (ประมาณการ)", "Opening / expansion plan (estimate)"),
+    subtitle: `${String(args.planTitle ?? "").slice(0, 120)} · ${String(args.scenarioTitle ?? "").slice(0, 80)}`,
+    meta: [
+      { label: label("สกุลเงิน", "Currency"), value: args.currency },
+      { label: label("เดือนเริ่ม", "Start month"), value: input.startMonth },
+      { label: label("สถานะกระแสเงินสด", "Cash-flow status"), value: projection.status },
+      { label: label("เงินทุนหมุนเวียน", "Runway"), value: projection.runwayStatus },
+      { label: label("ที่มาสมมติฐาน", "Assumption source"), value: input.assumptionSource },
+      { label: label("ข้อจำกัด", "Limits"), value: label("ประมาณการจากสมมติฐานที่เจ้าของกรอก ไม่ใช่ผลจริงหรือคำแนะนำทางการเงิน",
+        "Estimate from the owner's assumptions; not actual results or financial advice") },
+    ],
+    sheets: [
+      { name: label("จุดคุ้มทุน", "Economics"), columns: [{ key: "k", label: label("รายการ", "Item") }, { key: "v", label: label("ค่า", "Value") }],
+        rows: launchEconomicsRows(projection, args.language).map(([k, v]) => ({ k, v })) },
+      { name: label("รายเดือน", "Monthly"), columns: [
+        { key: "month", label: label("เดือน", "Month") }, { key: "sales", label: label("ยอดขาย", "Sales") },
+        { key: "cogs", label: label("ต้นทุนขาย", "Cost of sales") }, { key: "recurring", label: label("ค่าใช้จ่ายประจำ", "Recurring") },
+        { key: "operating", label: label("กำไรดำเนินงาน", "Operating profit") }, { key: "oneTime", label: label("ครั้งเดียว", "One-time") },
+        { key: "net", label: label("เงินสดสุทธิ", "Net cash") }, { key: "closing", label: label("เงินสดปลายเดือน", "Closing cash") },
+      ], rows: projection.months.map(m => ({ month: m.month, sales: m.estimatedSales ?? unknown, cogs: m.estimatedCostOfSales ?? unknown,
+        recurring: m.monthlyCosts ?? unknown, operating: m.operatingProfit ?? unknown, oneTime: m.oneTimeCosts ?? unknown,
+        net: m.netCashFlow ?? unknown, closing: m.closingCash ?? unknown })) },
+    ],
+  };
 }

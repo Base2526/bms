@@ -1634,7 +1634,9 @@ export const typeDefs = /* GraphQL */ `
     bmsActionMetrics(days: Int = 30): BmsActionMetrics!
     bmsRetentionCases(limit: Int = 100): [BmsRetentionCase!]!
     bmsRetentionAnalytics: BmsRetentionAnalytics!
-    bmsRetentionCampaignAudience(maxRecipients: Int = 100, targetSegments: [String!], targetMembershipTierIds: [ID!]): BmsRetentionCampaignAudience!
+    bmsRetentionCampaignAudience(maxRecipients: Int = 100, targetSegments: [String!], targetMembershipTierIds: [ID!], audienceFilter: JSON): BmsRetentionCampaignAudience!
+    "Per-campaign result for recipients the provider accepted (30-day window). Observational, not causal."
+    bmsRetentionCampaignAttribution(campaignId: ID!): JSON
     bmsRetentionCampaigns: [BmsRetentionCampaign!]!
     bmsRetentionCampaignRecipients(campaignId: ID!): [BmsRetentionCampaignRecipient!]!
     bmsRetentionCampaignOutcome(campaignId: ID!): BmsRetentionCampaignOutcome
@@ -1721,7 +1723,11 @@ export const typeDefs = /* GraphQL */ `
     bmsRestaurantLaunchPlans(locationId: ID): [BmsRestaurantLaunchPlan!]!
     bmsRestaurantLaunchLocations: [BmsLocation!]!
     bmsRestaurantLaunchScenarioHistory(scenarioId: ID!): [BmsRestaurantLaunchScenarioVersion!]!
+    "Read-only past sales per allowed branch plus suggested planner inputs (owner reviews before saving)."
+    bmsRestaurantPlanningBaseline(fromDate: String!, toDate: String!): JSON
     bmsPreviewRestaurantLaunchScenario(input: JSON!): BmsRestaurantLaunchPreview!
+    "Payroll & OT workspace for one calendar month (payroll.view). Amounts are minor-unit strings."
+    bmsPayrollWorkspace(periodMonth: String!, locationId: ID): BmsPayrollResult!
     bmsSalesEvidence(input: BmsSalesEvidenceInput!): BmsSalesEvidence!
     bmsProductModifiers(productSku: String!, size: String): [BmsProductModifier!]!
     bmsProductBundleItems(bundleSku: String!): [BmsBundleItem!]!
@@ -3468,9 +3474,9 @@ export const typeDefs = /* GraphQL */ `
   type BmsRetentionCase { id: ID! customerId: ID! customerName: String! cohort: String! status: BmsRetentionStatus! rfmSegment: String! recencyDays: Int! frequency: Int! monetary: Float! expectedReturnAt: String riskScore: Int! recommendedChannel: String recommendedMessageTh: String! recommendedMessageEn: String! recommendedOffer: String! recommendedProductSku: String reasonTh: String! reasonEn: String! contactedAt: String convertedAt: String convertedRevenue: Float }
   type BmsRetentionAnalytics { treatmentTotal: Int! holdoutTotal: Int! treatmentConverted: Int! holdoutConverted: Int! treatmentRate: Float! holdoutRate: Float! incrementalLift: Float! retentionRevenue: Float! }
   type BmsRetentionAudienceDecision { caseId: ID! customerId: ID! segment: String! riskScore: Int! eligible: Boolean! reason: String }
-  type BmsRetentionCampaignAudience { periodKey: String! segments: [String!]! selectedSegments: [String!]! invalidTargetSegments: [String!]! selectedMembershipTierIds: [ID!]! invalidTargetMembershipTierIds: [ID!]! treatmentCount: Int! holdoutCount: Int! eligibleCount: Int! suppressedCount: Int! truncated: Boolean! decisions: [BmsRetentionAudienceDecision!]! }
-  type BmsRetentionCampaign { id: ID! title: String! messageBody: String! periodKey: String! channel: String! status: String! version: Int! maxRecipients: Int! plannedBudgetMinor: String scheduledStartAt: String scheduledEndAt: String targetSegments: [String!]! targetMembershipTierIds: [ID!]! linkedCouponId: ID linkedPromotionIds: [ID!]! plannedChannels: [String!]! createdAt: String! approvedAt: String recipientCount: Int! queuedCount: Int! sentCount: Int! suppressedCount: Int! uncertainCount: Int! }
-  type BmsRetentionCampaignRecipient { id: ID! caseId: ID! customerId: ID! status: String! suppressionReason: String providerMessageId: String attemptedAt: String sentAt: String }
+  type BmsRetentionCampaignAudience { periodKey: String! segments: [String!]! selectedSegments: [String!]! invalidTargetSegments: [String!]! selectedMembershipTierIds: [ID!]! invalidTargetMembershipTierIds: [ID!]! audienceFilter: JSON treatmentCount: Int! holdoutCount: Int! eligibleCount: Int! suppressedCount: Int! truncated: Boolean! decisions: [BmsRetentionAudienceDecision!]! }
+  type BmsRetentionCampaign { id: ID! title: String! messageBody: String! periodKey: String! channel: String! status: String! version: Int! maxRecipients: Int! plannedBudgetMinor: String scheduledStartAt: String scheduledEndAt: String targetSegments: [String!]! targetMembershipTierIds: [ID!]! linkedCouponId: ID linkedPromotionIds: [ID!]! plannedChannels: [String!]! audienceFilter: JSON issueLinkedCoupon: Boolean createdBy: ID createdAt: String! approvedAt: String recipientCount: Int! queuedCount: Int! sentCount: Int! suppressedCount: Int! uncertainCount: Int! }
+  type BmsRetentionCampaignRecipient { id: ID! caseId: ID! customerId: ID! status: String! suppressionReason: String providerMessageId: String attemptedAt: String sentAt: String couponIssueStatus: String }
   type BmsRetentionCampaignResult { status: String! campaignId: ID replayed: Boolean queued: Int providerAccepted: Boolean delivered: Boolean reason: String }
   type BmsRetentionBatchRecipientResult { recipientId: ID! status: String! providerAccepted: Boolean delivered: Boolean reason: String }
   type BmsRetentionBatchResult { status: String! results: [BmsRetentionBatchRecipientResult!]! }
@@ -5109,6 +5115,11 @@ export const typeDefs = /* GraphQL */ `
   type BmsRestaurantPricePlan {
     status: String!, errorCode: String, estimate: BmsRecipeCostEstimate, scenarios: [BmsRestaurantPriceScenario!]!
   }
+  "Payroll & OT result. status is OK or a business rejection code; data is set only on OK."
+  type BmsPayrollResult {
+    status: String!
+    data: JSON
+  }
   type BmsRestaurantLaunchPlan {
     id: ID!, locationId: ID, title: String!, createdAt: String!, updatedAt: String!
     scenarios: [BmsRestaurantLaunchScenario!]!
@@ -5699,7 +5710,7 @@ export const typeDefs = /* GraphQL */ `
     bmsTransitionRetentionCase(id: ID!, status: BmsRetentionStatus!, reason: String): BmsRetentionCase!
     bmsRecordRetentionMarketingConsent(customerId: ID!, conversationId: ID!, evidenceMessageId: ID!, consentVersion: String!, confirmed: Boolean!): BmsRetentionCampaignResult!
     bmsRevokeRetentionMarketingConsent(customerId: ID!, reason: String!, confirmed: Boolean!): BmsRetentionCampaignResult!
-    bmsCreateRetentionCampaignDraft(title: String!, messageBody: String!, maxRecipients: Int!, requestKey: ID!, plannedBudget: String, scheduledStartAt: String, scheduledEndAt: String, targetSegments: [String!], targetMembershipTierIds: [ID!], linkedCouponId: ID, linkedPromotionIds: [ID!], plannedChannels: [String!]): BmsRetentionCampaignResult!
+    bmsCreateRetentionCampaignDraft(title: String!, messageBody: String!, maxRecipients: Int!, requestKey: ID!, plannedBudget: String, scheduledStartAt: String, scheduledEndAt: String, targetSegments: [String!], targetMembershipTierIds: [ID!], linkedCouponId: ID, linkedPromotionIds: [ID!], plannedChannels: [String!], audienceFilter: JSON, issueLinkedCoupon: Boolean): BmsRetentionCampaignResult!
     bmsApproveRetentionCampaign(campaignId: ID!, expectedVersion: Int!, confirmed: Boolean!): BmsRetentionCampaignResult!
     bmsPauseRetentionCampaign(campaignId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
     bmsDispatchRetentionCampaignRecipient(recipientId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
@@ -5986,6 +5997,18 @@ export const typeDefs = /* GraphQL */ `
     bmsUpsertProductRecipe(input: BmsProductRecipeInput!): BmsProductRecipe!
     bmsReviewOperatingCost(input: BmsOperatingCostReviewInput!): BmsOperatingCostReviewResult!
     bmsSaveRestaurantLaunchScenario(input: BmsRestaurantLaunchSaveInput!): BmsRestaurantLaunchSaveResult!
+    bmsCreatePayrollRuleSet(input: JSON!): BmsPayrollResult!
+    bmsApprovePayrollRuleSet(input: JSON!): BmsPayrollResult!
+    bmsAddPayrollRate(input: JSON!): BmsPayrollResult!
+    bmsAddPayrollHoliday(input: JSON!): BmsPayrollResult!
+    bmsRemovePayrollHoliday(input: JSON!): BmsPayrollResult!
+    bmsRecordPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+    bmsImportRosterTimeEntries(input: JSON!): BmsPayrollResult!
+    bmsConfirmPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+    bmsVoidPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+    bmsComputePayrollRun(input: JSON!): BmsPayrollResult!
+    bmsApprovePayrollRun(input: JSON!): BmsPayrollResult!
+    bmsVoidPayrollRun(input: JSON!): BmsPayrollResult!
     bmsSaveCostAllocation(input: BmsCostAllocationSaveInput!): BmsCostAllocationSaveResult!
     bmsUpsertProductModifier(input: BmsProductModifierInput!): BmsProductModifier!
     # ส่งรายการว่าง = เลิกเป็นสินค้าชุด (is_bundle ถูก derive จากรายการนี้เสมอ)

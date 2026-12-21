@@ -1531,3 +1531,42 @@ migration; not merged, not applied to production).**
   show the disk row, and there is a Thai/English troubleshooting runbook.
 - **Not verified:** a real iPad (iOS pinning only compiled), a real Android tablet, a shop network,
   WAN unplugged, printers, and the packaged Linux install.
+
+**Restaurant/café management gaps — payroll, campaigns, planning economics, 55 templates
+(`10.174`–`10.175`, branch `codex/restaurant-management-gaps-20261221`, 2026-12-21; not committed,
+not applied to production).** Gap review, tests and rollout limits:
+[restaurant-management-gaps-2026-12-21-th.md](business/restaurant-management-gaps-2026-12-21-th.md).
+- **Payroll & OT (`10.174`, [payroll.md](business/payroll.md)):**
+  - versioned wage rules that need approval
+  - daily and monthly rates, and a shop holiday calendar
+  - time confirmed by someone else, imported from accepted and ended roster shifts
+  - gross pay runs per branch or for the whole shop, with fingerprinted approval and a period lock
+  - Excel/PDF export
+  
+  No deductions; no role is seeded.
+- **Campaigns (`10.175`):**
+  - a purchase-history audience filter
+  - `contacted_at` is now set when the provider accepts a send (bug fix)
+  - opt-in issuance of the linked coupon that never resets a redeemed coupon
+  - 30-day per-campaign attribution
+  - a per-tenant pilot allowlist for real sends
+  
+  Also fixed: untiered drafts inserted NULL into a NOT NULL tier column.
+- **Planner (no migration):**
+  - break-even, operating profit, payback and seat utilisation
+  - an actual-sales baseline per allowed branch that the owner reviews before saving
+  - a branch comparison
+  - an economics sheet and a PDF summary
+- **Templates:** 55 in 8 categories — 22 link to live BMS workflows, 33 are Excel (formulas) and PDF
+  forms in Thai or English.
+- **Recorded results:**
+  - typecheck
+  - pure: payroll 11, audience 7, economics 7, templates 6, existing retention/launch suites green
+  - throwaway-DB payroll and campaign attribution contracts green (each found and fixed one real bug)
+  - Thai PDF rendered
+- **Not verified:**
+  - browser walkthrough of the new pages
+  - LINE provider sends
+  - the planning baseline on a database with real restaurant orders
+  - the other DB suites
+  - production

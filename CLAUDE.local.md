@@ -27,7 +27,7 @@
   `node_modules` ค้าง Next 14 ทำ gate ล้มที่ typecheck) · ฐาน `bms_recheck_1123` (:5433, readiness ครบ) ใช้ clone เป็นฐานทดสอบได้ ·
   DB suite หลายไฟล์บังคับชื่อฐาน (`bms_realtime_test`, `bms_requisition_test`, `bms_operations_test`, `bms_freemium_test`,
   `bms_restaurant_readiness_test` :5547) และ flag `BMS_{AUDIT,INBOX,TEAM}_DISPOSABLE_DB=1` · dev server ต้อง `next dev --webpack`
-- **migration ล่าสุด `10.163`** (เลขว่างถัดไป `10.164` — ตรวจด้วยคำสั่งในกับดักข้อ 4 ก่อนตั้งเสมอ) ·
+- **migration ล่าสุดบน branch `codex/restaurant-management-gaps-20261221` = `10.175`** (`10.174` payroll, `10.175` campaign audience/attribution · เลขว่างถัดไป `10.176` · `develop` มี `10.170` ซ้ำสองไฟล์อยู่แล้ว) · บน `develop`: **`10.163`** (เลขว่างถัดไป `10.164` — ตรวจด้วยคำสั่งในกับดักข้อ 4 ก่อนตั้งเสมอ) ·
   `10.122`/`10.123` โรงงานคงเดิม; audit ที่ชนเลขย้ายเป็น `10.131`/`10.132` และมีวิธีจัดการ
   ledger เก่าใน [audit traceability](docs/architecture/audit-traceability.md#verification-and-rollout) ·
   คิวรับของคือ `10.112`–`10.113` (ไม่ใช่ `10.111` = ใบอนุญาตเภสัชกร)
@@ -205,6 +205,8 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   → `10.163` (store credit issue retry; อยู่ใน readiness — ออก store credit ใช้ทุกครั้ง ต้อง apply ก่อน deploy)
   → … → `10.170` (รหัสจับคู่เครื่อง POS ใช้ครั้งเดียว; branch `codex/local-pos-lan` ยังไม่ merge · เพิ่มตารางอย่างเดียว
   ไม่อยู่ใน readiness — ไม่มีตาราง = ปุ่ม "จับคู่ (QR ใช้ครั้งเดียว)" ล้มแบบ fail closed, token เดิมไม่ถูกแตะ)
+  → `10.174` (เงินเดือน/OT; เพิ่มตารางอย่างเดียว, ไม่ seed สิทธิ์ `payroll.*`) → `10.175` (คอลัมน์แคมเปญ; โค้ดแคมเปญใหม่อ่านทุกครั้ง
+  ต้อง apply ก่อน deploy · ส่งจริงต้องใส่ tenant ใน `BMS_RETENTION_SEND_PILOT_TENANTS` ด้วย ไม่งั้นหยุดส่ง)
 - **`10.107` ผูกกับโค้ด `develop` แล้ว** — `stockTransfers.ts` อ่าน `bms_stock_transfer_item_lots` และ
   readiness ระบุว่าการโอนทุกหน้าล้มถ้าไม่มีตาราง → deploy `develop` = ตัดสินใจ rollout `10.107` ไปด้วย
   ต้องได้การยืนยันก่อน

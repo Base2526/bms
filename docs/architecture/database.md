@@ -1,5 +1,39 @@
 # Database
 
+## Payroll & OT (`10.174`)
+
+Seven tenant tables with FORCE RLS (fail-closed `bms.tenant_id`):
+- `bms_payroll_rule_sets`: versioned DRAFT/APPROVED/RETIRED, one APPROVED per tenant.
+- `bms_payroll_employee_rates`: append-only, unique per user and effective date.
+- `bms_payroll_holidays`: per branch or shop-wide; soft removal.
+- `bms_payroll_time_entries`: RECORDED/CONFIRMED/VOID. A CHECK enforces `confirmed_by <> user_id`.
+  One live entry per roster shift.
+- `bms_payroll_runs`: DRAFT/APPROVED/VOID. One live run per tenant, month and scope; a CHECK refuses
+  approval while blocking issues remain. Stores the input fingerprint and the result snapshot.
+- `bms_payroll_run_lines`.
+- `bms_payroll_events`: append-only.
+
+Privileges for `bms_app`:
+- `SELECT, INSERT` on every table, `DELETE` only on run lines (recompute).
+- Column-level `UPDATE` on the status fields only.
+- `UPDATE/DELETE` revoked on events and rates.
+
+Nothing references POS, cash, expense, stock, tax or realtime objects. No role is seeded with
+`payroll.*`. Rollback (migration footer): hide the page and revoke the permissions, export approved
+runs, then drop the tables.
+
+## Campaign audience and attribution (`10.175`)
+
+- `bms_retention_campaigns.audience_filter JSONB NOT NULL DEFAULT '{}'`, with a CHECK that it is an
+  object.
+- `bms_retention_campaigns.issue_linked_coupon BOOLEAN NOT NULL DEFAULT FALSE`, with a CHECK that a
+  linked coupon exists when it is true.
+- `bms_retention_campaign_recipients.coupon_issue_status`: `ISSUED`, `ALREADY_IN_WALLET`,
+  `COUPON_UNAVAILABLE` or `FAILED`.
+
+The campaign list and dispatch read these columns, so apply `10.175` before deploying that code.
+Additive only; the rollback is to drop the three columns after reverting the code.
+
 ## Restaurant opening and campaign planning (`10.173`)
 
 `bms_restaurant_launch_plans` owns a tenant and optional `location_id`;

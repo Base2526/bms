@@ -113,6 +113,12 @@ export const BMS_PERMISSIONS = [
   "followup.manage",
   "retention.view",
   "retention.manage",
+  // Payroll & OT (10.174) — salary data; no role is seeded (Administrator is super).
+  // view = workspace/runs/export, manage = rates/holidays/time entries/draft runs,
+  // approve = approve rule sets and runs (a second person unless the rule set allows self-approval).
+  "payroll.view",
+  "payroll.manage",
+  "payroll.approve",
   "pharmacy.assessment.read",
   "pharmacy.assessment.assign",
   "pharmacy.assessment.request_more_information",
