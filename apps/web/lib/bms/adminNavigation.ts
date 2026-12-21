@@ -184,6 +184,13 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
       && ctx.can("product.view") && ctx.can("report.view"),
   },
   {
+    // Blank operating forms (no shop data) plus links to the live BMS screens that already cover a form.
+    id: "sales.restaurant-templates", route: "/admin/restaurant-templates", labelKey: "admin_nav.restaurant_templates",
+    section: "sales", workspace: "SHOP",
+    // Same reach for every archetype (house rule: archetype changes order, not reach).
+    visible: (ctx) => ctx.can("report.view"),
+  },
+  {
     id: "sales.retail-kiosk", route: "/admin/retail-kiosk", labelKey: "admin_nav.retail_kiosk",
     section: "sales", workspace: "SHOP",
     visible: (ctx) => ctx.archetype === "food_beverage" && ctx.can("retail.kiosk.manage"),
@@ -342,6 +349,11 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     id: "finance.commission", route: "/admin/commission", labelKey: "admin_nav.commission",
     section: "finance", workspace: "SHOP", visible: (ctx) => ctx.can("commission.view"),
+  },
+  {
+    // Salary data: payroll.view is seeded to no role; Administrator sees it as super role.
+    id: "finance.payroll", route: "/admin/payroll", labelKey: "admin_nav.payroll",
+    section: "finance", workspace: "SHOP", visible: (ctx) => ctx.can("payroll.view"),
   },
   {
     id: "finance.reports", route: "/admin/reports", labelKey: "admin_nav.reports",

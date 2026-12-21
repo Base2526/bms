@@ -1,3 +1,4 @@
+import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
@@ -5,8 +6,14 @@ import {
   approveRetentionCampaign, createRetentionCampaignDraft, dispatchRetentionCampaignBatch, dispatchRetentionCampaignRecipient,
   listRetentionCampaignRecipients, listRetentionCampaigns,
   pauseRetentionCampaign, previewRetentionCampaignAudience, recordRetentionMarketingConsent,
-  reconcileUncertainRetentionSends, retentionCampaignOutcome, revokeRetentionMarketingConsent,
+  reconcileUncertainRetentionSends, retentionCampaignAttribution, retentionCampaignOutcome, revokeRetentionMarketingConsent,
 } from "@/lib/bms/retentionCampaigns";
+import { normalizeRetentionAudienceFilter } from "@/lib/bms/retentionAudienceFilter";
+
+const audienceFilter = (value: unknown) => {
+  try { return normalizeRetentionAudienceFilter(value ?? null); }
+  catch { throw new GraphQLError("Invalid audience filter", { extensions: { code: "BAD_USER_INPUT" } }); }
+};
 
 const actor = (ctx: any) => String(requireAuth(ctx).author_id);
 const camel = (row: any) => Object.fromEntries(Object.entries(row).map(([key, value]) =>
@@ -14,10 +21,15 @@ const camel = (row: any) => Object.fromEntries(Object.entries(row).map(([key, va
 
 export const bmsRetentionCampaignResolvers = {
   Query: {
-    async bmsRetentionCampaignAudience(_p: unknown, args: { maxRecipients?: number; targetSegments?: string[] | null; targetMembershipTierIds?: string[] | null }, ctx: any) {
+    async bmsRetentionCampaignAudience(_p: unknown, args: { maxRecipients?: number; targetSegments?: string[] | null; targetMembershipTierIds?: string[] | null; audienceFilter?: unknown }, ctx: any) {
       await requirePermission(ctx, "retention.view");
       if (args.targetMembershipTierIds?.length) await requirePermission(ctx, "member.view");
-      return previewRetentionCampaignAudience(getTenantId(ctx), args.maxRecipients ?? 100, args.targetSegments, args.targetMembershipTierIds);
+      return previewRetentionCampaignAudience(getTenantId(ctx), args.maxRecipients ?? 100, args.targetSegments, args.targetMembershipTierIds,
+        audienceFilter(args.audienceFilter));
+    },
+    async bmsRetentionCampaignAttribution(_p: unknown, args: { campaignId: string }, ctx: any) {
+      await requirePermission(ctx, "retention.view");
+      return retentionCampaignAttribution(getTenantId(ctx), args.campaignId);
     },
     async bmsRetentionCampaigns(_p: unknown, _args: unknown, ctx: any) {
       await requirePermission(ctx, "retention.view");

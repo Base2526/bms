@@ -11,6 +11,11 @@
 > coupon/promotion references และสี public storefront. ยังต้อง apply migration `10.173` ก่อน Web code;
 > ไม่มีหลักฐาน production deployment หรือการส่ง marketing channel อื่น.
 
+> งานช่องว่างการบริหารร้านอาหาร/คาเฟ่ (`10.174`–`10.175`, branch `codex/restaurant-management-gaps-20261221`,
+> 21 ธ.ค. 2026): เงินเดือน/OT, ตัวกรองแคมเปญ + คูปอง + ผลรายแคมเปญ, จุดคุ้มทุน/คืนทุน/ฐานยอดขายจริงใน
+> planner และแบบฟอร์ม 55 รายการ — ทดสอบบนฐาน throwaway เท่านั้น ยังไม่ apply production
+> [ดูผลสำรวจ ผลทดสอบ และข้อจำกัด](business/restaurant-management-gaps-2026-12-21-th.md)
+
 > 🧪 คลินิกผู้ป่วยนอก (`10.141`–`10.143`, งานตรวจระยะ 1 บน `codex/clinic-outpatient-phase1`): technical pilot แบบปิดค่าเริ่มต้น
 > มี patient/HN แยก CRM, นัดหมาย, encounter, signed note/addendum, ไฟล์เฉพาะ, charge sheet สำหรับ
 > บริการ NON_STOCK/VAT N และส่งต่อ order เดิม เฉพาะข้อมูลสังเคราะห์ ยังไม่ผ่านตรวจรับทางคลินิก,
@@ -249,6 +254,9 @@ BMS **ไม่ใช่แชทบอท** — AI ไม่เคยเขี�
 | **"หมดวันนี้"** — ปิดเมนูรายสาขาแบบแตะครั้งเดียว · รีเซ็ตเอง 04:00 ตามเวลาของร้าน | ✅ | `9.55` |
 | **เมนูไม่ต้องคุมสต็อก** (`NON_STOCK`) — ขายได้ทันทีโดยไม่ต้องผูกสูตร ใช้ `cost_price` คิดกำไร | ✅ | `9.52` |
 | **แผนเปิดร้านและกระแสเงินสด** — เก็บ scenario/version ต่อ tenant/สาขา, ค่าใช้จ่าย, sales assumptions, working capital, projection และประวัติ; ไม่ลง ledger จริง | 🧪 | `10.173` · `/admin/restaurant-planning` · ต้อง apply migration ก่อน Web code; ยังไม่มี deployment evidence |
+| **จุดคุ้มทุน คืนทุน และความจุที่นั่งของแผน** — คุ้มทุน/เดือนและบิล/วัน, กำไรดำเนินงาน, เดือนคืนทุน, % การใช้ที่นั่ง; ฐานจากยอดขายจริงรายสาขา (ผู้ใช้ตรวจก่อนบันทึก) และ PDF | 🧪 | ไม่มี migration · `/admin/restaurant-planning` · ฐานข้อมูลจริงยังไม่ได้รันกับฐานที่มีออเดอร์ร้านอาหารจริง |
+| **แบบฟอร์มร้านอาหาร/คาเฟ่ 55 รายการ** — 22 ลิงก์ไปหน้าระบบที่มีอยู่, 33 แบบฟอร์ม Excel (มีสูตร)/PDF ไทย/อังกฤษ | ✅ | ไม่มี migration · `/admin/restaurant-templates` · แบบฟอร์มเปล่า ไม่ใช่หลักฐาน; เกณฑ์เป็นตัวอย่าง |
+| **เงินเดือนและ OT** — กฎค่าแรงแบบมีเวอร์ชันและอนุมัติ, อัตรารายวัน/รายเดือน, วันหยุดร้าน, เวลาทำงานที่ยืนยันโดยผู้อื่น (นำเข้าจากกะได้), run รายเดือนต่อสาขา/ทั้งร้าน, อนุมัติ/ล็อกงวด, Excel/PDF | 🧪 | `10.174` · `/admin/payroll` · ค่าจ้างก่อนหักเท่านั้น; ไม่ seed สิทธิ์; กฎต้องให้ผู้รับผิดชอบตรวจก่อนใช้ |
 | **เมนูและราคาใน workbook** — ใช้ recipe/BOM/subrecipe/yield/wastage และ server Price Plan เดิม; export ผลจาก recipe version/cost basis ที่ server คำนวณ พร้อม blank Excel form | 🧪 | `10.173` · `/admin/stock-models` · ต้อง apply migration ก่อน Web code; ช่อง template ที่ว่างยังต้องกรอกเอง |
 | **SOP และการควบคุมงาน** — recipe SOP versioning + checklist/corrective action/training/acknowledgement ใน Operations; หลักฐานแยกชนิด | ✅ | `10.62`, `10.91`–`10.96` · `/admin/stock-models`, `/admin/operations` · ไม่ใช่การรับรองความปลอดภัยอาหารหรือความสามารถพนักงาน |
 
@@ -364,6 +372,7 @@ BMS **ไม่ใช่แชทบอท** — AI ไม่เคยเขี�
 | สมาชิก + ระดับชั้น + แต้มสะสม | ✅ | `7.96` · `/admin/loyalty` |
 | แผน campaign เชื่อม CRM RFM, optional loyalty tier, existing coupon และ product-promotion references พร้อม budget/window/channel plan และ outcome report | 🧪 | `10.173` · `/admin/retention-campaigns` · reference ไม่สร้าง/แก้สิทธิ์ขายจริง; LINE ต้อง consent + staff approve/confirm; channel อื่นยังไม่ส่ง |
 | สีแบรนด์บน public storefront | 🧪 | `10.173` · `/admin/settings` · ต้อง apply migration ก่อน Web code |
+| ตัวกรองกลุ่มแคมเปญตามประวัติซื้อ (ความถี่/ยอด/วันล่าสุด/SKU), แจกคูปองที่ผูกหลังส่งสำเร็จ, ผลรายแคมเปญ 30 วัน (conversion/ยอดสุทธิ/คูปอง/แต้ม/holdout), pilot allowlist ราย tenant | 🧪 | `10.175` · `/admin/retention-campaigns` · ต้อง apply migration ก่อน Web code; ส่งจริงต้อง flag + `BMS_RETENTION_SEND_PILOT_TENANTS`; ยังไม่ทดสอบกับ LINE จริง |
 
 ---
 
