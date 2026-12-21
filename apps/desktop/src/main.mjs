@@ -22,7 +22,7 @@ import {
   selectQueueDisplays,
 } from "./display-policy.mjs";
 import { parsePairingCodeInput, parsePairingHandoff, parsePairingInput } from "./pairing.mjs";
-import { createCertificatePinning, issuerPinForConfirmation, pinFingerprint } from "./cert-pin.mjs";
+import { createCertificatePinning, issuerPinForConfirmation, pinFingerprint, probePinnedHost } from "./cert-pin.mjs";
 import { createPairingWriter } from "./pairing-store.mjs";
 import {
   adminUrlForServer,
@@ -192,6 +192,24 @@ function installCertificatePinning() {
  * run already verified that host under a different pin (or none): cached verdicts could then
  * disagree with the new pin, and only a relaunch clears them.
  */
+/**
+ * The message for a pinned server that now presents a certificate the pin rejects, or null
+ * (no pin, unreachable, or the certificate still matches) so the caller keeps its own message.
+ */
+async function certificateMismatchMessage() {
+  const pairing = activePairing;
+  if (!pairing?.caPin) return null;
+  try {
+    const target = new URL(pairing.serverUrl);
+    const verdict = await probePinnedHost({ hostname: target.hostname, port: target.port || 443, pin: pairing.caPin });
+    return verdict === "mismatch"
+      ? posText("ใบรับรองของเซิร์ฟเวอร์ร้านไม่ตรงกับที่เครื่องนี้จับคู่ไว้ เครื่องจึงหยุดเชื่อมต่อเพื่อความปลอดภัย ให้ผู้จัดการตรวจเซิร์ฟเวอร์ของร้าน และจับคู่เครื่องนี้ใหม่เฉพาะเมื่อเซิร์ฟเวอร์เปลี่ยนใบรับรองจริง")
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function applyPairingPin(pairing) {
   certificatePinning.clear();
   if (!pairing) return false;
@@ -1555,11 +1573,13 @@ function handleMainPosLoadFailure(targetWindow, errorCode, failedUrl, isMainFram
     outcome: "read_failed", serverResponded: false });
   mainPosNavigationStartedAt = 0;
 
-  const recovery = showStartup(
+  const recovery = (async () => showStartup(
     "error",
-    options.message ?? posText("เชื่อมต่อหน้าขายไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตหรือเซิร์ฟเวอร์แล้วลองใหม่"),
+    options.message
+      ?? (options.httpStatus ? null : await certificateMismatchMessage())
+      ?? posText("เชื่อมต่อหน้าขายไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตหรือเซิร์ฟเวอร์แล้วลองใหม่"),
     targetWindow,
-  ).catch((error) => console.error("Unable to show desktop POS recovery", error));
+  ))().catch((error) => console.error("Unable to show desktop POS recovery", error));
   mainLoadRecovery = recovery;
   void recovery.finally(() => {
     if (mainLoadRecovery === recovery) mainLoadRecovery = null;
@@ -1729,6 +1749,7 @@ function startPosNavigation() {
         await showStartup(
           "error",
           error?.userMessage
+            ?? (error?.serverResponded === true ? null : await certificateMismatchMessage())
             ?? posText("เชื่อมต่อหน้าขายไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตหรือเซิร์ฟเวอร์แล้วลองใหม่"),
           targetWindow,
         );

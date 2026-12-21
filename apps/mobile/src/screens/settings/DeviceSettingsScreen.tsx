@@ -33,7 +33,11 @@ import {
   parsePairingCodeInput,
   redeemPairingCode,
 } from '../../lib/pairingCode';
-import { isPairingCode } from '../../../../../packages/pos-client-core/src/pairingQr';
+import {
+  isPairingCode,
+  pairingPinFingerprint,
+} from '../../../../../packages/pos-client-core/src/pairingQr';
+import { shopTrustSupported } from '../../lib/shopTrust';
 import { useServerHealth } from '../../state/ServerHealthContext';
 import { useRealtime } from '../../state/RealtimeContext';
 import { exportPosDiagnostics, getPosDiagnosticSummary, retryPosDiagnosticUpload } from '../../lib/supportDiagnostics';
@@ -132,12 +136,12 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
     ? typedCode
       ? null
       : codeParsed.error
-    : codeParsed.target.caPin
+    : codeParsed.target.caPin && !shopTrustSupported()
     ? LAN_TRUST_UNSUPPORTED()
     : null;
   const canSave = Boolean(
     (parsed?.ok && effectiveServer) ||
-      (codeParsed?.ok && !codeParsed.target.caPin),
+      (codeParsed?.ok && !(codeParsed.target.caPin && !shopTrustSupported())),
   );
 
   async function onSave() {
@@ -154,7 +158,11 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
           );
         }
         const redeemed = await redeemPairingCode(codeParsed.target);
-        await pair({ serverUrl: codeParsed.target.serverUrl, token: redeemed.token });
+        await pair({
+          serverUrl: codeParsed.target.serverUrl,
+          token: redeemed.token,
+          ...(codeParsed.target.caPin ? { caPin: codeParsed.target.caPin } : {}),
+        });
       } else if (parsed?.ok && effectiveServer) {
         await pair({ serverUrl: effectiveServer, token: parsed.token });
       }
@@ -338,6 +346,12 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
               label={posText("เซิร์ฟเวอร์")}
               value={displayHost(target.serverUrl)}
             />
+            {target.caPin ? (
+              <FieldRow
+                label={posText("ใบรับรองของร้าน")}
+                value={pairingPinFingerprint(target.caPin)}
+              />
+            ) : null}
           </View>
         ) : (
           status !== 'LOADING' && (

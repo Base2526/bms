@@ -1500,7 +1500,7 @@ applied to production).** See [architecture/local-pos-server-lan.md](architectur
   - QR v2 may carry the shop-CA SPKI pin.
   - Desktop enforces the pin per host. A real Electron run showed Chromium caches certificate
     verdicts per session, so each attempt uses a fresh session and a pin change relaunches the app.
-  - iPad/Android refuse pinned QRs before any request; native pinning is not built.
+  - iPad/Android first refused pinned QRs; the M2/M3 follow-up below adds native pinning.
 - **Recorded results:**
   - `pos-pairing-db-contract` 6/6 on a throwaway restored DB; `pos-pairing-contract` 8/8.
   - Desktop 199/199; Mobile pairing Jest suites.
@@ -1509,3 +1509,25 @@ applied to production).** See [architecture/local-pos-server-lan.md](architectur
   - The admin modal at 1280/375 px plus a real redeem (200, then 400 on reuse) on the clone DB.
 - **Not verified:** a real shop network, iPad/Android pairing over LAN, a signed Desktop build, a
   real `.deb`, and any sale through the LAN. No claim is made that LAN offline selling works.
+
+**Local POS Server over shop LAN, M2 native pinning, M3 runs, M4/M5/M6 (same branch, no new
+migration; not merged, not applied to production).**
+- **M2:** Android (`ShopTrustManager` through `OkHttpClientProvider`, fetch + WebSocket) and iOS
+  (`BmsShopTrust`: URLSession challenge + SocketRocket policy) pin the shop CA, for private IPv4
+  hosts only. The browser register redeems a one-time code on its own origin. The v1 token QR is
+  kept until every register runs a v2 build.
+- **M3, one development machine, real gateway image + shop CA + production build + clone DB:**
+  - Runs: Android emulator and Electron Desktop paired, sold cash and closed shifts; a scripted
+    client ran concurrent sales and same-key retries.
+  - Fixed: an overlapping same-key retry returned `PAYMENT_FAILED` although the sale had
+    committed; it now returns the committed sale.
+  - Fixed: the Mobile drawer field turned "0.00" + "500" into ฿0.01.
+  - Fixed: Desktop loading-failure support events were rejected as `invalid_action`.
+  - Fixed: Desktop now names a substituted certificate instead of blaming the internet.
+  - A code audit found no internet call on the retail cash-sale path.
+- **M4:** server-status `disk` (alarm at 15 %/5 %, never blocks a sale); `doctor` checks disk and
+  clock; Docker log rotation (10 MB × 5). Linux encrypted backup/restore is **not** built.
+- **M5:** owner decision, no cloud sync. **M6:** the Mobile banner names the shop server, Web/Desktop
+  show the disk row, and there is a Thai/English troubleshooting runbook.
+- **Not verified:** a real iPad (iOS pinning only compiled), a real Android tablet, a shop network,
+  WAN unplugged, printers, and the packaged Linux install.

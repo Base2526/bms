@@ -59,3 +59,18 @@ wait_healthy() {
   compose ps >&2 || true
   die "System health check timed out after 240 seconds. Run sudo bms-retail-local-doctor"
 }
+
+# Free space on the filesystem holding a path, as a whole percentage of its size.
+free_percent() {
+  df -P "$1" 2>/dev/null | awk 'NR == 2 { used = $5; sub(/%$/, "", used); if (used ~ /^[0-9]+$/) print 100 - used; else exit 1 }'
+}
+
+# pass at 15 % free or more, warn below 15 %, fail below 5 % (the database shares this disk).
+disk_level() {
+  local percent=$1
+  [[ $percent =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return; }
+  if (( percent < 5 )); then printf 'fail\n'
+  elif (( percent < 15 )); then printf 'warn\n'
+  else printf 'pass\n'
+  fi
+}

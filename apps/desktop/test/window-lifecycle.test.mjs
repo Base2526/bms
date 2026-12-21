@@ -127,6 +127,7 @@ test('a failed cashier reload shows local recovery without clearing pairing',asy
     startupNavigation:null,mainLoadRecovery:null,mainPosNavigationStartedAt:Date.now()-50,
     isPosPath:pathname=>pathname.startsWith('/pos/'),
     recordConnectionDiagnostic:fields=>diagnostics.push(fields),
+    certificateMismatchMessage:async()=>null,
     showStartup:async(state,message,target)=>screens.push({state,message,target}),
     console:{error:()=>assert.fail('recovery should load')}});
   vm.runInContext(`${body('handleMainPosLoadFailure')};handleMainPosLoadFailure(mainWindow,-106,'https://shop.example/pos/app',true);`,context);
@@ -238,6 +239,28 @@ test('renderer crash replaces only the active cashier with local recovery and ke
   assert.equal(screens[1].state,'error');
   assert.equal(screens[1].target,window);
   assert.equal(context.activePairing,pairing);
+});
+test('a pinned server presenting another certificate says so instead of blaming the internet',async()=>{
+  const screens=[];const probes=[];const window={isDestroyed:()=>false};
+  const context=vm.createContext({URL,posText,mainWindow:window,activePairing:{serverUrl:'https://192.168.1.20:8443'},
+    startupNavigation:null,mainLoadRecovery:null,mainPosNavigationStartedAt:Date.now(),
+    isPosPath:pathname=>pathname.startsWith('/pos/'),recordConnectionDiagnostic:()=>{},
+    certificateMismatchMessage:async()=>{probes.push('probe');return 'CERTIFICATE CHANGED';},
+    showStartup:async(state,message)=>screens.push({state,message}),
+    console:{error:()=>assert.fail('recovery should load')}});
+  vm.runInContext(body('handleMainPosLoadFailure'),context);
+  context.handleMainPosLoadFailure(window,-2,'https://192.168.1.20:8443/pos/app',true);
+  await context.mainLoadRecovery;
+  assert.deepEqual(screens,[{state:'error',message:'CERTIFICATE CHANGED'}]);
+  context.mainLoadRecovery=null;
+  context.handleMainPosLoadFailure(window,-2,'https://192.168.1.20:8443/pos/app',true,{httpStatus:503,message:'HTTP 503'});
+  await context.mainLoadRecovery;
+  assert.equal(screens[1].message,'HTTP 503','a server that answered is never reported as a certificate change');
+  assert.equal(probes.length,1);
+  const source=readFileSync(new URL('../src/main.mjs',import.meta.url),'utf8');
+  assert.match(source,/error\?\.serverResponded === true \? null : await certificateMismatchMessage\(\)/,
+    'startup failures probe only when the server never answered');
+  assert.match(source,/verdict === "mismatch"\s*\? posText\("ใบรับรองของเซิร์ฟเวอร์ร้านไม่ตรงกับที่เครื่องนี้จับคู่ไว้/);
 });
 test('failed subresources, cancelled or stale navigations never replace the cashier',()=>{
   const screens=[];const window={isDestroyed:()=>false};

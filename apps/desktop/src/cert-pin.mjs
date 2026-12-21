@@ -8,6 +8,7 @@
 // Chromium's normal verification (callback -3), so the Cloud and the internet never trust the
 // shop CA.
 import { createHash, X509Certificate } from "node:crypto";
+import tls from "node:tls";
 
 export const CA_PIN = /^sha256\/[A-Za-z0-9+/]{43}=$/;
 const SERVER_AUTH = "1.3.6.1.5.5.7.3.1";
@@ -105,6 +106,62 @@ export function electronChainPems(certificate) {
     current = current.issuerCert;
   }
   return pems;
+}
+
+function derToPem(raw) {
+  return `-----BEGIN CERTIFICATE-----\n${raw.toString("base64").match(/.{1,64}/g).join("\n")}\n-----END CERTIFICATE-----\n`;
+}
+
+/** Leaf first, then each issuer the server sent, as node:tls reports a peer chain. */
+export function tlsPeerChainPems(certificate) {
+  const pems = [];
+  const seen = new Set();
+  let current = certificate;
+  while (current?.raw && pems.length < MAX_CHAIN && !seen.has(current.fingerprint256)) {
+    pems.push(derToPem(current.raw));
+    seen.add(current.fingerprint256);
+    current = current.issuerCertificate;
+  }
+  return pems;
+}
+
+/**
+ * After a pinned host failed to load: does that host now present a chain that fails the pin?
+ * Chromium reports a pin rejection as a bare ERR_FAILED and caches the verdict, so the register
+ * asks the server again with one TLS handshake of its own. "mismatch" lets the screen say the
+ * certificate changed instead of "check the internet". The probe sends nothing over the
+ * connection and never changes what the register trusts.
+ */
+export function probePinnedHost({ hostname, port, pin, timeoutMs = 4000, connect = tls.connect, now = () => Date.now() }) {
+  return new Promise((resolve) => {
+    const host = String(hostname ?? "").toLowerCase();
+    if (!isCaPin(pin) || !host) {
+      resolve("unreachable");
+      return;
+    }
+    let socket = null;
+    let settled = false;
+    const finish = (verdict) => {
+      if (settled) return;
+      settled = true;
+      try { socket?.destroy(); } catch {}
+      resolve(verdict);
+    };
+    try {
+      socket = connect({ host, port: Number(port) || 443, rejectUnauthorized: false,
+        ...(IPV4.test(host) ? {} : { servername: host }) });
+    } catch {
+      finish("unreachable");
+      return;
+    }
+    socket.setTimeout(timeoutMs, () => finish("unreachable"));
+    socket.once("error", () => finish("unreachable"));
+    socket.once("secureConnect", () => {
+      let pems = [];
+      try { pems = tlsPeerChainPems(socket.getPeerCertificate(true)); } catch {}
+      finish(verifyPinnedChain({ hostname: host, pems, pin, now: now() }) ? "match" : "mismatch");
+    });
+  });
 }
 
 /**

@@ -19,6 +19,7 @@ import {
 import { redactDeviceToken, type PairingTarget } from '../lib/pairing';
 import { graphqlHttpUrl } from '../lib/realtime';
 import { recordPosDiagnosticEvent } from '../lib/supportDiagnostics';
+import { applyShopTrust } from '../lib/shopTrust';
 import { runWithOperationTimeout } from '../lib/operation';
 import { describePosConnectionFailure, isPosBusinessError, newPosAttemptId } from '../../../../packages/pos-client-core/src/connectionFailure';
 
@@ -132,6 +133,17 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
       if (!alive || revision !== pairingRevision.current) return;
       unavailable = res.status === 'UNAVAILABLE';
       if (res.status === 'PAIRED') {
+        // A Local POS Server is trusted only through its shop CA: pin it before the first request.
+        try {
+          await applyShopTrust([res.target]);
+        } catch (e: any) {
+          if (!alive || revision !== pairingRevision.current) return;
+          unavailable = true;
+          setStoreError(String(e?.message ?? e));
+          setStatus('UNAVAILABLE');
+          return;
+        }
+        if (!alive || revision !== pairingRevision.current) return;
         setStoreError(null);
         setTarget(res.target);
         setStatus('PAIRED');
@@ -168,6 +180,7 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
         }
         await clearPairing();
         pairingRevision.current += 1;
+        await applyShopTrust([]).catch(() => undefined);
         // ถ้ามีคำขอ verify ค้างอยู่ ผลของมันต้องหมดสิทธิ์ทันทีที่เลิกจับคู่
         verifySeq.current += 1;
         setTarget(null);
@@ -469,47 +482,57 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           }
         };
         assertCompatibleQueue(await loadOfflineSales());
-        const checked = await verifyTarget(next, { publish: target == null });
-        if (checked.kind !== 'OK') {
-          const reason =
-            checked.kind === 'IDLE'
-              ? posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่")
-              : checked.kind === 'CHECKING'
-              ? posText("ยังตรวจ token ไม่เสร็จ")
-              : checked.message;
-          throw new Error(reason);
-        }
-        // Verification can take seconds; accepted cash may have appeared while it was in flight.
-        const checkedSequence = verifySeq.current;
-        assertCompatibleQueue(await loadOfflineSales(), checked.info.deviceId);
-        if (checkedSequence !== verifySeq.current) {
-          throw new Error(posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่"));
-        }
-        await savePairing(next);
-        pairingRevision.current += 1;
-        // Set this before React can flush the PAIRED render; otherwise the startup effect can race
-        // pair() and send the same bootstrap verification twice.
-        verifiedOnce.current = true;
-        setTarget(next);
-        setStatus('PAIRED');
-        setStoreError(null);
-        if (checkedSequence === verifySeq.current) {
-          setVerify(checked);
-          setLastCheckedAt(Date.now());
-        } else {
-          // Storage is asynchronous too. Keep the saved credential but do not overwrite
-          // a newer rejection with the pre-write success; check the persisted target again.
-          const latest = await verifyTarget(next);
-          if (latest.kind !== 'OK') {
-            throw new Error(
-              latest.kind === 'REJECTED' ||
-              latest.kind === 'SERVER_ERROR' ||
-              latest.kind === 'OFFLINE'
-                ? latest.message
-                : posText("บันทึกข้อมูลจับคู่แล้ว แต่ยังตรวจ token ไม่สำเร็จ กรุณาลองใหม่"),
-            );
+        // Pin a LAN server's shop CA for this attempt while the current pairing keeps its own.
+        await applyShopTrust([next, target]);
+        let saved = false;
+        try {
+          const checked = await verifyTarget(next, { publish: target == null });
+          if (checked.kind !== 'OK') {
+            const reason =
+              checked.kind === 'IDLE'
+                ? posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่")
+                : checked.kind === 'CHECKING'
+                ? posText("ยังตรวจ token ไม่เสร็จ")
+                : checked.message;
+            throw new Error(reason);
           }
+          // Verification can take seconds; accepted cash may have appeared while it was in flight.
+          const checkedSequence = verifySeq.current;
+          assertCompatibleQueue(await loadOfflineSales(), checked.info.deviceId);
+          if (checkedSequence !== verifySeq.current) {
+            throw new Error(posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่"));
+          }
+          await savePairing(next);
+          saved = true;
+          pairingRevision.current += 1;
+          // Set this before React can flush the PAIRED render; otherwise the startup effect can race
+          // pair() and send the same bootstrap verification twice.
+          verifiedOnce.current = true;
+          setTarget(next);
+          setStatus('PAIRED');
+          setStoreError(null);
+          if (checkedSequence === verifySeq.current) {
+            setVerify(checked);
+            setLastCheckedAt(Date.now());
+          } else {
+            // Storage is asynchronous too. Keep the saved credential but do not overwrite
+            // a newer rejection with the pre-write success; check the persisted target again.
+            const latest = await verifyTarget(next);
+            if (latest.kind !== 'OK') {
+              throw new Error(
+                latest.kind === 'REJECTED' ||
+                latest.kind === 'SERVER_ERROR' ||
+                latest.kind === 'OFFLINE'
+                  ? latest.message
+                  : posText("บันทึกข้อมูลจับคู่แล้ว แต่ยังตรวจ token ไม่สำเร็จ กรุณาลองใหม่"),
+              );
+            }
+          }
+        } catch (error) {
+          await applyShopTrust([saved ? next : target]).catch(() => undefined);
+          throw error;
         }
+        await applyShopTrust([next]).catch(() => undefined);
       }),
     [changePairing, target, verifyTarget],
   );

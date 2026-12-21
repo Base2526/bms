@@ -16,6 +16,7 @@ import {
   redeemPairingCode,
 } from '../lib/pairingCode';
 import { loadOfflineSales } from '../lib/offlineSales';
+import { shopTrustSupported } from '../lib/shopTrust';
 
 interface Props {
   target: PairingTarget | null;
@@ -133,7 +134,7 @@ export function PairingScannerButton(props: Props) {
           Alert.alert(posText("QR จับคู่ไม่ถูกต้อง"), code.error);
           return;
         }
-        if (code.target.caPin) {
+        if (code.target.caPin && !shopTrustSupported()) {
           Alert.alert(posText("ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้"), LAN_TRUST_UNSUPPORTED());
           return;
         }
@@ -150,7 +151,11 @@ export function PairingScannerButton(props: Props) {
           return;
         }
         const redeemed = await redeemPairingCode(code.target);
-        candidate = { serverUrl: code.target.serverUrl, token: redeemed.token };
+        candidate = {
+          serverUrl: code.target.serverUrl,
+          token: redeemed.token,
+          ...(code.target.caPin ? { caPin: code.target.caPin } : {}),
+        };
       } else {
         candidate = parsePairingQr(result.value);
         if (!candidate) {

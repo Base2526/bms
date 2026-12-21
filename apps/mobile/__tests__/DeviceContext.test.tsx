@@ -723,3 +723,112 @@ describe('DeviceProvider', () => {
     });
   });
 });
+
+describe('DeviceProvider shop CA pinning (Local POS Server on the shop LAN)', () => {
+  const { NativeModules } = require('react-native');
+  const LAN = {
+    serverUrl: 'https://192.168.1.10',
+    token: `pos_${'c'.repeat(43)}`,
+    caPin: `sha256/${'D'.repeat(43)}=`,
+  };
+  const bootstrap = { data: { bmsPosSession: { device: { id: 'device-1' }, cashiers: [] } } };
+  let events: string[];
+  let pinned: Array<{ host: string; pin: string }>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    events = [];
+    pinned = [];
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue(false);
+    (Keychain.setGenericPassword as jest.Mock).mockResolvedValue(true);
+    (Keychain.resetGenericPassword as jest.Mock).mockResolvedValue(true);
+    (loadOfflineSales as jest.Mock).mockResolvedValue([]);
+    NativeModules.BmsShopTrust = {
+      getPinnedHosts: jest.fn(async () => pinned),
+      setPinnedHosts: jest.fn(async (entries: typeof pinned) => {
+        events.push(`pin:${entries.map(entry => entry.host).join(',')}`);
+        pinned = entries;
+      }),
+    };
+  });
+
+  afterEach(() => {
+    delete NativeModules.BmsShopTrust;
+    jest.restoreAllMocks();
+  });
+
+  function respond(statusFor: (token: string) => number = () => 200) {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const token = (init?.headers as Record<string, string>)?.['x-pos-device-token'] ?? '';
+      if (String(url).endsWith('/api/graphql')) events.push(`fetch:${new URL(String(url)).host}`);
+      const status = statusFor(token);
+      return { ok: status === 200, status, headers: { get: () => null }, json: async () => bootstrap } as unknown as Response;
+    });
+  }
+
+  async function mount() {
+    let device!: ReturnType<typeof useDevice>;
+    function Probe() { device = useDevice(); return null; }
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => { tree = ReactTestRenderer.create(<DeviceProvider><Probe /></DeviceProvider>); });
+    return { get device() { return device; }, unmount: () => act(async () => tree.unmount()) };
+  }
+
+  test('a restored LAN pairing is pinned before its first request', async () => {
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue({ username: LAN.serverUrl, password: `${LAN.token} ${LAN.caPin}` });
+    respond();
+    const view = await mount();
+    expect(view.device.status).toBe('PAIRED');
+    expect(view.device.target).toEqual(LAN);
+    expect(view.device.verify.kind).toBe('OK');
+    expect(events).toEqual(['pin:192.168.1.10', 'fetch:192.168.1.10']);
+    await view.unmount();
+  });
+
+  test('without the native module a pinned pairing is unavailable and nothing is sent', async () => {
+    delete NativeModules.BmsShopTrust;
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue({ username: LAN.serverUrl, password: `${LAN.token} ${LAN.caPin}` });
+    respond();
+    const view = await mount();
+    expect(view.device.status).toBe('UNAVAILABLE');
+    expect(view.device.storeError).toContain('อัปเดตแอป BMS POS+');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    await view.unmount();
+  });
+
+  test('pairing a LAN server keeps the current pins during the attempt and only its own after success', async () => {
+    const current = { serverUrl: 'https://192.168.1.20', token: `pos_${'d'.repeat(43)}`, caPin: `sha256/${'E'.repeat(43)}=` };
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue({ username: current.serverUrl, password: `${current.token} ${current.caPin}` });
+    respond();
+    const view = await mount();
+    events.length = 0;
+    await act(async () => { await view.device.pair(LAN); });
+    expect(events).toEqual(['pin:192.168.1.10,192.168.1.20', 'fetch:192.168.1.10', 'pin:192.168.1.10']);
+    expect(Keychain.setGenericPassword).toHaveBeenCalledWith(LAN.serverUrl, `${LAN.token} ${LAN.caPin}`, expect.objectContaining({ service: 'com.bms.pos.device' }));
+    expect(view.device.target).toEqual(LAN);
+    await view.unmount();
+  });
+
+  test('a failed LAN pairing restores the previous pins and keeps the previous pairing', async () => {
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue({ username: TARGET.serverUrl, password: TARGET.token });
+    respond(token => (token === LAN.token ? 401 : 200));
+    const view = await mount();
+    events.length = 0;
+    await act(async () => { await expect(view.device.pair(LAN)).rejects.toThrow(); });
+    expect(events).toEqual(['pin:192.168.1.10', 'fetch:192.168.1.10', 'pin:']);
+    expect(pinned).toEqual([]);
+    expect(view.device.target).toEqual(TARGET);
+    expect(pairingWriteCount()).toBe(0);
+    await view.unmount();
+  });
+
+  test('unpairing removes the shop CA pin', async () => {
+    (Keychain.getGenericPassword as jest.Mock).mockResolvedValue({ username: LAN.serverUrl, password: `${LAN.token} ${LAN.caPin}` });
+    respond();
+    const view = await mount();
+    await act(async () => { await view.device.unpair(); });
+    expect(pinned).toEqual([]);
+    expect(view.device.status).toBe('UNPAIRED');
+    await view.unmount();
+  });
+});

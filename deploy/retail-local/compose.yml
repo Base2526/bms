@@ -36,8 +36,17 @@ x-web-runtime: &web-runtime
   PHARMACY_AI_ENABLED: "0"
   PHARMACY_PROTOCOLS_ENABLED: "0"
 
+# Every container's log is rotated. A shop server runs for months on one disk that also holds the
+# database, and Docker's default json-file log never shrinks: 5 x 10 MB per service at most.
+x-logging: &rotated-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
+    logging: *rotated-logs
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -59,6 +68,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
 
   redis:
+    logging: *rotated-logs
     image: redis:7-alpine
     restart: unless-stopped
     command:
@@ -76,6 +86,7 @@ services:
       - redis_data:/data
 
   migrate:
+    logging: *rotated-logs
     image: bms-retail-local-web:${BMS_LOCAL_IMAGE_TAG:-dev}
     build:
       context: ../..
@@ -99,6 +110,7 @@ services:
     restart: "no"
 
   provision:
+    logging: *rotated-logs
     profiles: ["setup"]
     image: bms-retail-local-web:${BMS_LOCAL_IMAGE_TAG:-dev}
     environment:
@@ -118,6 +130,7 @@ services:
     restart: "no"
 
   sample-data:
+    logging: *rotated-logs
     profiles: ["setup"]
     image: bms-retail-local-web:${BMS_LOCAL_IMAGE_TAG:-dev}
     environment:
@@ -129,6 +142,7 @@ services:
     restart: "no"
 
   ws:
+    logging: *rotated-logs
     image: bms-retail-local-ws:${BMS_LOCAL_IMAGE_TAG:-dev}
     build:
       context: ../..
@@ -159,6 +173,7 @@ services:
       retries: 12
 
   web:
+    logging: *rotated-logs
     image: bms-retail-local-web:${BMS_LOCAL_IMAGE_TAG:-dev}
     restart: unless-stopped
     environment:
@@ -190,6 +205,7 @@ services:
   # unpublished. Source-subnet filtering is applied in the DOCKER-USER chain by the host
   # tool before this container starts. See docs/architecture/local-pos-server-lan.md (M1).
   lan-gateway:
+    logging: *rotated-logs
     profiles: ["lan"]
     image: caddy:2-alpine
     # Never auto-started by Docker: after a reboot the subnet firewall rule is gone until

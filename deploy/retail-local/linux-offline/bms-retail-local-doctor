@@ -15,12 +15,37 @@ check() {
   fi
 }
 
+warn() {
+  printf '[WARN] %s\n' "$1" >&2
+}
+
+disk_check() {
+  local label=$1 path=$2 percent level
+  percent=$(free_percent "$path" || true)
+  level=$(disk_level "$percent")
+  case $level in
+    pass) printf '[PASS] %s (%s%% free)\n' "$label" "$percent" ;;
+    warn) warn "$label (${percent}% free): plan a clean-up or a bigger disk before it fills" ;;
+    fail) printf '[FAIL] %s (%s%% free): sales stop saving when the database disk is full\n' "$label" "$percent" >&2; failed=1 ;;
+    *) printf '[FAIL] %s (free space unreadable)\n' "$label" >&2; failed=1 ;;
+  esac
+}
+
 check architecture test "$(uname -m)" = x86_64
 check docker-engine docker info
 check docker-compose docker compose version
 check installation test -f "$BMS_RUNTIME_ROOT/installation.json"
 check secrets test -f "$BMS_ENV_FILE"
 check compose-file test -f "$BMS_COMPOSE_FILE"
+disk_check disk-runtime "$BMS_RUNTIME_ROOT"
+docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+[[ -z $docker_root ]] || disk_check disk-docker-data "$docker_root"
+# Bills, shifts and VAT reports take their date from this server's clock.
+if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null || true) == yes ]]; then
+  printf '[PASS] clock-synchronized\n'
+else
+  warn "clock-synchronized: no time source; check this server's date and time before opening a shift"
+fi
 
 if [[ -f $BMS_ENV_FILE && -f $BMS_COMPOSE_FILE ]]; then
   check compose-config compose config --quiet

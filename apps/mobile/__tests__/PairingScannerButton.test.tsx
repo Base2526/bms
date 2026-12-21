@@ -255,14 +255,72 @@ describe('one-time pairing code QR (v2)', () => {
   });
   afterEach(() => fetchSpy.mockRestore());
 
-  test('a shop-CA (LAN) QR is refused before any request or pairing', async () => {
+  test('without the native shop-trust module a LAN QR is refused before any request or pairing', async () => {
     const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
     mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://192.168.1.10', code, caPin: pin }) });
     const view = await mount();
     await view.press();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(view.props.pair).not.toHaveBeenCalled();
-    expect(alert).toHaveBeenCalledWith('ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้', expect.stringContaining('BMS POS+ Desktop'));
+    expect(alert).toHaveBeenCalledWith('ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้', expect.stringContaining('อัปเดตแอป BMS POS+'));
+  });
+
+  describe('with the native shop-trust module', () => {
+    const { NativeModules } = require('react-native');
+    const otherPin = `sha256/${'E'.repeat(43)}=`;
+    let pinned: Array<{ host: string; pin: string }>;
+    let order: string[];
+    beforeEach(() => {
+      pinned = [{ host: '10.0.0.9', pin: otherPin }];
+      order = [];
+      NativeModules.BmsShopTrust = {
+        getPinnedHosts: jest.fn(async () => pinned),
+        setPinnedHosts: jest.fn(async (entries: typeof pinned) => {
+          order.push(`pin:${entries.map(entry => entry.host).join(',')}`);
+          pinned = entries;
+        }),
+      };
+      fetchSpy.mockImplementation((async (url: string) => {
+        order.push(`fetch:${url}`);
+        return { ok: true, status: 200, json: async () => ({ token: fresh, device: { id: 'device-1' } }) };
+      }) as never);
+    });
+    afterEach(() => {
+      delete NativeModules.BmsShopTrust;
+    });
+
+    test('a LAN QR pins its shop CA before redeeming and pairs with the pin', async () => {
+      const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
+      mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://192.168.1.10', code, caPin: pin }) });
+      const view = await mount();
+      await view.press();
+      // The candidate is pinned on top of what was pinned, before the code leaves the device.
+      expect(order).toEqual(['pin:192.168.1.10,10.0.0.9', 'fetch:https://192.168.1.10/api/bms/pos-pairing/redeem']);
+      expect(view.props.pair).toHaveBeenCalledWith({ serverUrl: 'https://192.168.1.10', token: fresh, caPin: pin });
+      expect(alert.mock.calls).toEqual([['จับคู่สำเร็จ', expect.any(String)]]);
+    });
+
+    test('a refused code restores the pins that were in place', async () => {
+      const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
+      mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://192.168.1.10', code, caPin: pin }) });
+      fetchSpy.mockImplementation((async () => ({ ok: false, status: 400, json: async () => ({}) })) as never);
+      const view = await mount();
+      await view.press();
+      expect(view.props.pair).not.toHaveBeenCalled();
+      expect(pinned).toEqual([{ host: '10.0.0.9', pin: otherPin }]);
+      expect(alert).toHaveBeenCalledWith('จับคู่ไม่สำเร็จ', expect.stringContaining('รหัสจับคู่ใช้ไม่ได้'));
+    });
+
+    test('a pin for an address outside the shop network is refused before any request', async () => {
+      const { buildPairingCodeQr } = require('../../../packages/pos-client-core/src/pairingQr');
+      mockScan.mockResolvedValue({ value: buildPairingCodeQr({ serverUrl: 'https://shop.example.test', code, caPin: pin }) });
+      const view = await mount();
+      await view.press();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(NativeModules.BmsShopTrust.setPinnedHosts).not.toHaveBeenCalled();
+      expect(view.props.pair).not.toHaveBeenCalled();
+      expect(alert).toHaveBeenCalledWith('จับคู่ไม่สำเร็จ', expect.stringContaining('ไม่ใช่เครือข่ายในร้าน'));
+    });
   });
 
   test('a Cloud QR redeems the code once and pairs with the returned token', async () => {

@@ -90,6 +90,26 @@ validation passed Mobile TypeScript, **390 tests / 48 suites**, targeted scanner
 production-mode Android/iOS Metro bundles. The native/device/PostgreSQL limitations above remain;
 Web gate, Desktop tests and Android native build results refer to the preceding recheck.
 
+### One-time code QR (v2) and the shop server on the LAN
+
+Admin **POS Devices** also offers **one-time pairing** (`10.170`): a QR
+`bmspos://pair?v=2&c=pcd_...&h=<https origin>[&fp=sha256/...]` and the same `pcd_` code for typing.
+It holds no token, works once, and expires after 10 minutes. The app redeems it over HTTPS and
+stores the rotated token like a scanned v1 QR.
+
+When the QR carries `fp=` (a Local POS Server on the shop network,
+[local-pos-server-lan.md § M2](../../docs/architecture/local-pos-server-lan.md)), the app checks
+that host's certificate against the shop CA only:
+
+- Implementation: `src/lib/shopTrust.ts`, Android `com.bms.pos.shoptrust`, iOS `ios/BmsShopTrust`.
+- The pin is accepted only for a private IPv4 host.
+- A build without the native module refuses the QR before sending anything.
+- The pin is stored with the pairing and re-applied at launch. Other hosts keep normal system trust.
+- While paired with such a server, the status pill says "ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้" /
+  "เชื่อมต่อเซิร์ฟเวอร์ในร้านแล้ว" instead of offline/online.
+- Evidence: Android was verified on an emulator through the gateway; iOS was compiled only.
+  Neither has been verified on a real device.
+
 ## Feature recheck 2026-11-12
 
 Reviewed the implemented native feature inventory against the screens/providers, generated GraphQL
