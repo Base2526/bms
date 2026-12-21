@@ -9,11 +9,23 @@ import { RETENTION_MARKETING_CONSENT_POLICY } from "./retentionConsentPolicy";
 import { getCompletedMerchandiseRefundsForOrdersInTx } from "./reportRefunds";
 import { parseBigserialId } from "./bigserialId";
 import { normalizeRetentionCampaignPlan, resolveRetentionCampaignSegments, resolveRetentionCampaignTiers } from "./retentionCampaignPlanning";
+import { audienceFilterParams, audienceFilterSql, normalizeRetentionAudienceFilter, type RetentionAudienceFilter } from "./retentionAudienceFilter";
+import { assignCouponToCustomerInTx } from "./coupons";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const periodKey = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit" }).format(new Date());
-const sendEnabled = () => process.env.BMS_RETENTION_SEND_ENABLED === "true";
+/**
+ * Real LINE sends need BOTH the global switch and this tenant on the pilot allowlist
+ * (BMS_RETENTION_SEND_PILOT_TENANTS, comma-separated tenant UUIDs). An empty list sends
+ * nothing: enable one shop at a time after its provider test and pilot sign-off.
+ */
+export function retentionSendEnabled(tenantId: string, env: Record<string, string | undefined> = process.env) {
+  if (env.BMS_RETENTION_SEND_ENABLED !== "true") return false;
+  const pilots = String(env.BMS_RETENTION_SEND_PILOT_TENANTS ?? "").split(",").map(v => v.trim().toLowerCase()).filter(Boolean);
+  return pilots.includes(tenantId.toLowerCase());
+}
+const sendEnabled = (tenantId: string) => retentionSendEnabled(tenantId);
 
 async function eligibilityInTx(client: PoolClient, tenantId: string, customerId: string): Promise<{ ok: true; customerRef: string } | { ok: false; reason: string }> {
   const found = await client.query<any>(`SELECT c.followup_opt_out,c.deleted_at,consent.status consent_status,
@@ -142,7 +154,8 @@ async function campaignReferencesActive(client: PoolClient, tenantId: string, co
 }
 
 export async function previewRetentionCampaignAudience(tenantId: string, maxRecipients = 100, targetSegments?: string[] | null,
-  targetMembershipTierIds?: string[] | null) {
+  targetMembershipTierIds?: string[] | null, audienceFilter?: RetentionAudienceFilter | null) {
+  const filter = normalizeRetentionAudienceFilter(audienceFilter ?? null);
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
@@ -159,12 +172,13 @@ export async function previewRetentionCampaignAudience(tenantId: string, maxReci
     const { selected: selectedTiers, invalid: invalidTargetMembershipTierIds } =
       resolveRetentionCampaignTiers(targetMembershipTierIds ?? null, availableTiers);
     const selectedTierIds = targetMembershipTierIds == null ? null : selectedTiers;
-    const cases = await client.query<any>(`SELECT id,customer_id,cohort,status,rfm_segment,risk_score
-      FROM bms_retention_cases WHERE tenant_id=$1 AND period_key=$2 AND status IN ('NEW','ACCEPTED')
-        AND ($3::text[] IS NULL OR rfm_segment=ANY($3::text[]))
-        AND ($4::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_customers c WHERE c.tenant_id=bms_retention_cases.tenant_id
-          AND c.id=bms_retention_cases.customer_id AND c.member_no IS NOT NULL AND c.tier_id=ANY($4::uuid[])))
-      ORDER BY risk_score DESC,id LIMIT 500`, [tenantId, period, selected, selectedTierIds]);
+    const cases = await client.query<any>(`SELECT rc.id,rc.customer_id,rc.cohort,rc.status,rc.rfm_segment,rc.risk_score
+      FROM bms_retention_cases rc WHERE rc.tenant_id=$1 AND rc.period_key=$2 AND rc.status IN ('NEW','ACCEPTED')
+        AND ($3::text[] IS NULL OR rc.rfm_segment=ANY($3::text[]))
+        AND ($4::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_customers c WHERE c.tenant_id=rc.tenant_id
+          AND c.id=rc.customer_id AND c.member_no IS NOT NULL AND c.tier_id=ANY($4::uuid[])))
+        AND ${audienceFilterSql(5)}
+      ORDER BY rc.risk_score DESC,rc.id LIMIT 500`, [tenantId, period, selected, selectedTierIds, ...audienceFilterParams(filter)]);
     const picked = cases.rows.filter(row => row.cohort === "TREATMENT").slice(0, Math.min(Math.max(maxRecipients, 1), 100));
     const already = picked.length ? await client.query<{ customer_id: string }>(`SELECT customer_id
       FROM bms_retention_campaign_recipients WHERE tenant_id=$1 AND period_key=$2 AND customer_id=ANY($3::uuid[])`,
@@ -183,7 +197,7 @@ export async function previewRetentionCampaignAudience(tenantId: string, maxReci
     }
     await client.query("COMMIT");
     return { periodKey: period, segments: availableSegments, selectedSegments: selected ?? availableSegments, invalidTargetSegments,
-      selectedMembershipTierIds: selectedTierIds ?? [], invalidTargetMembershipTierIds,
+      selectedMembershipTierIds: selectedTierIds ?? [], invalidTargetMembershipTierIds, audienceFilter: filter,
       treatmentCount: picked.length, holdoutCount: cases.rows.filter(row => row.cohort === "HOLDOUT").length,
       eligibleCount: decisions.filter(row => row.eligible).length,
       suppressedCount: decisions.filter(row => !row.eligible).length,
@@ -197,6 +211,7 @@ export async function createRetentionCampaignDraft(input: {
   plannedBudget?: string | null; scheduledStartAt?: string | null; scheduledEndAt?: string | null;
   targetSegments?: string[] | null; targetMembershipTierIds?: string[] | null; linkedCouponId?: string | null;
   linkedPromotionIds?: string[] | null; plannedChannels?: string[] | null;
+  audienceFilter?: unknown; issueLinkedCoupon?: boolean | null;
 }) {
   const title = String(input.title ?? "").trim();
   const body = String(input.messageBody ?? "").trim();
@@ -206,10 +221,18 @@ export async function createRetentionCampaignDraft(input: {
   let planning: ReturnType<typeof normalizeRetentionCampaignPlan>;
   try { planning = normalizeRetentionCampaignPlan(input); }
   catch { return { status: "INVALID_INPUT" }; }
-  // Links/offers are deliberately excluded until the existing coupon/promotion preview is composed.
+  let audienceFilter: RetentionAudienceFilter;
+  try { audienceFilter = normalizeRetentionAudienceFilter(input.audienceFilter ?? null); }
+  catch { return { status: "INVALID_AUDIENCE_FILTER" }; }
+  const issueLinkedCoupon = input.issueLinkedCoupon === true;
+  if (issueLinkedCoupon && !planning.linkedCouponId) return { status: "INVALID_INPUT" };
+  // Links stay excluded from the body; a linked coupon reaches the customer through the wallet.
   const audience = await previewRetentionCampaignAudience(input.tenantId, input.maxRecipients, planning.targetSegments,
-    planning.targetMembershipTierIds);
-  const requestHash = digest({ title, body, maxRecipients: input.maxRecipients, ...planning });
+    planning.targetMembershipTierIds, audienceFilter);
+  // Older drafts hashed without the two new fields; keep their replay identity unchanged.
+  const requestHash = digest({ title, body, maxRecipients: input.maxRecipients, ...planning,
+    ...(issueLinkedCoupon || JSON.stringify(audienceFilter) !== JSON.stringify(normalizeRetentionAudienceFilter(null))
+      ? { audienceFilter, issueLinkedCoupon } : {}) });
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorId });
@@ -237,11 +260,13 @@ export async function createRetentionCampaignDraft(input: {
     const campaign = await client.query<{ id: string }>(`INSERT INTO bms_retention_campaigns
       (tenant_id,title,message_body,period_key,max_recipients,created_by,request_key,payload_hash,
         planned_budget_minor,scheduled_start_at,scheduled_end_at,target_segments,target_membership_tier_ids,
-        linked_coupon_id,linked_promotion_ids,planned_channels)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text[],$13::uuid[],$14::uuid,$15::bigint[],$16::text[]) RETURNING id`,
+        linked_coupon_id,linked_promotion_ids,planned_channels,audience_filter,issue_linked_coupon)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text[],$13::uuid[],$14::uuid,$15::bigint[],$16::text[],$17::jsonb,$18) RETURNING id`,
       [input.tenantId, title, body, audience.periodKey, input.maxRecipients, input.actorId, input.requestKey, requestHash,
         planning.plannedBudgetMinor, planning.scheduledStartAt, planning.scheduledEndAt, audience.selectedSegments,
-        planning.targetMembershipTierIds, planning.linkedCouponId, planning.linkedPromotionIds, planning.plannedChannels]);
+        // No tier filter is stored as '{}' (column is NOT NULL); null here used to fail every untiered draft.
+        planning.targetMembershipTierIds ?? [], planning.linkedCouponId, planning.linkedPromotionIds, planning.plannedChannels,
+        JSON.stringify(audienceFilter), issueLinkedCoupon]);
     const campaignId = campaign.rows[0].id;
     for (const decision of audience.decisions.filter(row => row.reason !== "ALREADY_CAMPAIGNED")) await client.query(`INSERT INTO bms_retention_campaign_recipients
       (tenant_id,campaign_id,case_id,customer_id,period_key,status,suppression_reason)
@@ -252,7 +277,8 @@ export async function createRetentionCampaignDraft(input: {
       JSON.stringify({ eligible: audience.eligibleCount, suppressed: audience.suppressedCount, holdout: audience.holdoutCount,
         targetSegments: audience.selectedSegments, plannedChannels: planning.plannedChannels, plannedBudgetMinor: planning.plannedBudgetMinor,
         targetMembershipTierIds: planning.targetMembershipTierIds, linkedCouponId: planning.linkedCouponId,
-        linkedPromotionIds: planning.linkedPromotionIds, scheduledStartAt: planning.scheduledStartAt, scheduledEndAt: planning.scheduledEndAt })]);
+        linkedPromotionIds: planning.linkedPromotionIds, scheduledStartAt: planning.scheduledStartAt, scheduledEndAt: planning.scheduledEndAt,
+        audienceFilter, issueLinkedCoupon })]);
     await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
       VALUES($1,$2,'retention.campaign_draft',$3,$4::jsonb)`, [input.tenantId, input.actorId, campaignId,
       JSON.stringify({ period: audience.periodKey, eligible: audience.eligibleCount, holdout: audience.holdoutCount })]);
@@ -341,6 +367,7 @@ export async function listRetentionCampaigns(tenantId: string, limit = 50) {
     const rows = await client.query<any>(`SELECT c.id,c.title,c.message_body,c.period_key,c.channel,c.status,c.version,
       c.max_recipients,c.planned_budget_minor,c.scheduled_start_at,c.scheduled_end_at,c.target_segments,
       c.target_membership_tier_ids,c.linked_coupon_id,c.linked_promotion_ids,c.planned_channels,
+      c.audience_filter,c.issue_linked_coupon,c.created_by,
       c.created_at,c.approved_at,
       COUNT(r.id)::int recipient_count,
       COUNT(r.id) FILTER(WHERE r.status='QUEUED')::int queued_count,
@@ -361,7 +388,7 @@ export async function listRetentionCampaignRecipients(tenantId: string, campaign
   try {
     await beginTenantTx(client, tenantId);
     const rows = await client.query<any>(`SELECT id,case_id,customer_id,status,suppression_reason,
-      provider_message_id,attempted_at,sent_at FROM bms_retention_campaign_recipients
+      provider_message_id,attempted_at,sent_at,coupon_issue_status FROM bms_retention_campaign_recipients
       WHERE tenant_id=$1 AND campaign_id=$2 ORDER BY id LIMIT $3`, [tenantId, campaignId, Math.min(Math.max(limit,1),100)]);
     await client.query("COMMIT"); return rows.rows;
   } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
@@ -372,12 +399,13 @@ export async function dispatchRetentionCampaignRecipient(input: {
   tenantId: string; actorId: string; recipientId: string; confirmed: boolean;
 }, transport: typeof deliverToChannelTracked = deliverToChannelTracked) {
   if (!input.confirmed || !UUID.test(input.recipientId)) return { status: "INVALID_INPUT" };
-  if (!sendEnabled()) return { status: "SEND_DISABLED" };
+  if (!sendEnabled(input.tenantId)) return { status: "SEND_DISABLED" };
   const client = await getClient();
   let recipient: any;
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorId });
-    const found = await client.query<any>(`SELECT r.id,r.campaign_id,r.customer_id,r.status,c.message_body,c.status campaign_status,c.planned_channels,
+    const found = await client.query<any>(`SELECT r.id,r.campaign_id,r.case_id,r.customer_id,r.status,c.message_body,c.status campaign_status,c.planned_channels,
+      c.issue_linked_coupon,
       c.period_key campaign_period,c.scheduled_start_at,c.scheduled_end_at,c.target_membership_tier_ids,
       c.linked_coupon_id,c.linked_promotion_ids,rc.period_key case_period,rc.cohort,rc.status case_status
       FROM bms_retention_campaign_recipients r JOIN bms_retention_campaigns c
@@ -495,10 +523,22 @@ export async function dispatchRetentionCampaignRecipient(input: {
       await finalize.query("COMMIT");
       return { status: "UNCERTAIN", providerAccepted: outcome?.delivered === true, delivered: false };
     }
+    let couponIssue: string | null = null;
+    if (finalStatus === "SENT_TO_PROVIDER") {
+      // The provider accepted the message: this is the contact that the 30-day conversion
+      // window counts from. Without it treatment conversions were never attributed.
+      await finalize.query(`UPDATE bms_retention_cases SET status='CONTACTED',contacted_at=COALESCE(contacted_at,now()),updated_at=now()
+        WHERE tenant_id=$1 AND id=$2 AND status IN ('NEW','ACCEPTED')`, [input.tenantId, recipient.case_id]);
+      if (recipient.issue_linked_coupon && recipient.linked_coupon_id) {
+        couponIssue = await issueCampaignCouponInTx(finalize, input.tenantId, recipient.customer_id, recipient.linked_coupon_id, input.actorId, recipient.campaign_id);
+        await finalize.query(`UPDATE bms_retention_campaign_recipients SET coupon_issue_status=$3 WHERE tenant_id=$1 AND id=$2`,
+          [input.tenantId, recipient.id, couponIssue]);
+      }
+    }
     await finalize.query(`INSERT INTO bms_retention_campaign_events(tenant_id,campaign_id,recipient_id,event_type,actor,detail)
       VALUES($1,$2,$3,$4,$5,$6::jsonb)`, [input.tenantId, recipient.campaign_id, recipient.id,
       finalStatus, input.actorId, JSON.stringify({ providerAccepted: outcome?.delivered === true, providerMessageId: outcome?.providerMessageIds?.[0] ?? null,
-        deliveryReceipt: false, suppression })]);
+        deliveryReceipt: false, suppression, couponIssue })]);
     await finalize.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
       VALUES($1,$2,'retention.campaign_send_outcome',$3,$4::jsonb)`,
       [input.tenantId, input.actorId, recipient.id, JSON.stringify({ status: finalStatus, providerAccepted: outcome?.delivered === true })]);
@@ -514,7 +554,7 @@ export async function dispatchRetentionCampaignBatch(input: {
 }, transport: typeof deliverToChannelTracked = deliverToChannelTracked) {
   if (!input.confirmed || !UUID.test(input.campaignId) || !Number.isSafeInteger(input.limit) ||
       input.limit < 1 || input.limit > 10) return { status: "INVALID_INPUT", results: [] };
-  if (!sendEnabled()) return { status: "SEND_DISABLED", results: [] };
+  if (!sendEnabled(input.tenantId)) return { status: "SEND_DISABLED", results: [] };
   const client = await getClient();
   let ids: string[];
   try {
@@ -589,6 +629,93 @@ export async function retentionCampaignOutcome(tenantId: string, campaignId: str
         netAfterKnownPosRefunds: gross - amounts.pos,
         netAfterKnownCompletedRefunds: gross - amounts.total };
     }), caveat: "Observed cohorts only, limited to the selected RFM segments. Refunds include completed POS allocations and refunded payments; pending or external refunds are excluded. No causal claim." };
+  } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
+  finally { client.release(); }
+}
+
+/**
+ * Assigns the campaign's linked coupon to a recipient after the provider accepted the send.
+ * Runs in a savepoint so a coupon problem never undoes the recorded send outcome. A customer
+ * who ever held the coupon (any wallet state, including REDEEMED) is not re-issued it.
+ */
+async function issueCampaignCouponInTx(client: PoolClient, tenantId: string, customerId: string, couponId: string, actorId: string, campaignId: string) {
+  await client.query("SAVEPOINT campaign_coupon");
+  try {
+    const coupon = await client.query<{ code: string }>(`SELECT code FROM bms_coupons WHERE tenant_id=$1 AND id=$2 AND active
+      AND (starts_at IS NULL OR starts_at<=now()) AND (expires_at IS NULL OR expires_at>now())`, [tenantId, couponId]);
+    if (!coupon.rows[0]) { await client.query("RELEASE SAVEPOINT campaign_coupon"); return "COUPON_UNAVAILABLE"; }
+    const held = await client.query(`SELECT 1 FROM bms_customer_coupon_wallet WHERE tenant_id=$1 AND customer_id=$2 AND coupon_id=$3`,
+      [tenantId, customerId, couponId]);
+    if (held.rowCount) { await client.query("RELEASE SAVEPOINT campaign_coupon"); return "ALREADY_IN_WALLET"; }
+    const assigned = await assignCouponToCustomerInTx(client, tenantId, customerId, coupon.rows[0].code,
+      { actor: actorId, source: "RETENTION_CAMPAIGN", note: `campaign:${campaignId}` });
+    await client.query("RELEASE SAVEPOINT campaign_coupon");
+    return assigned ? "ISSUED" : "COUPON_UNAVAILABLE";
+  } catch {
+    await client.query("ROLLBACK TO SAVEPOINT campaign_coupon");
+    await client.query("RELEASE SAVEPOINT campaign_coupon");
+    return "FAILED";
+  }
+}
+
+export const CAMPAIGN_ATTRIBUTION_DAYS = 30;
+
+/**
+ * Per-campaign result, read-only. Counts only recipients whose message the provider accepted,
+ * and their first 30 days after `sent_at`: paid orders, revenue (gross and after known refunds),
+ * redemptions of the linked coupon and loyalty points earned/redeemed. The holdout row is the
+ * same-period, same-segment control from the retention engine. Observational, not causal.
+ */
+export async function retentionCampaignAttribution(tenantId: string, campaignId: string) {
+  if (!UUID.test(campaignId)) return null;
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    const campaign = (await client.query<any>(`SELECT id,period_key,target_segments,linked_coupon_id,planned_budget_minor
+      FROM bms_retention_campaigns WHERE tenant_id=$1 AND id=$2`, [tenantId, campaignId])).rows[0];
+    if (!campaign) { await client.query("COMMIT"); return null; }
+    const funnel = (await client.query<any>(`SELECT status,COUNT(*)::int n FROM bms_retention_campaign_recipients
+      WHERE tenant_id=$1 AND campaign_id=$2 GROUP BY status`, [tenantId, campaignId])).rows;
+    const coupons = (await client.query<any>(`SELECT coupon_issue_status,COUNT(*)::int n FROM bms_retention_campaign_recipients
+      WHERE tenant_id=$1 AND campaign_id=$2 AND coupon_issue_status IS NOT NULL GROUP BY coupon_issue_status`, [tenantId, campaignId])).rows;
+    const orders = (await client.query<any>(`SELECT r.customer_id,o.id order_id,o.total_amount,o.status,o.coupon_id
+      FROM bms_retention_campaign_recipients r
+      JOIN bms_orders o ON o.tenant_id=r.tenant_id AND o.customer_id=r.customer_id
+        AND o.created_at>r.sent_at AND o.created_at<=r.sent_at+($3::int*interval '1 day')
+        AND o.status IN ('PAID','PACKING','SHIPPED','COMPLETED','RETURNED')
+      WHERE r.tenant_id=$1 AND r.campaign_id=$2 AND r.status='SENT_TO_PROVIDER' AND r.sent_at IS NOT NULL
+      ORDER BY o.created_at LIMIT 5000`, [tenantId, campaignId, CAMPAIGN_ATTRIBUTION_DAYS])).rows;
+    const points = (await client.query<any>(`SELECT
+        COALESCE(SUM(l.points) FILTER(WHERE l.kind='EARN'),0)::bigint earned,
+        COALESCE(-SUM(l.points) FILTER(WHERE l.kind='REDEEM'),0)::bigint redeemed
+      FROM bms_retention_campaign_recipients r JOIN bms_loyalty_ledger l ON l.tenant_id=r.tenant_id AND l.customer_id=r.customer_id
+        AND l.created_at>r.sent_at AND l.created_at<=r.sent_at+($3::int*interval '1 day')
+      WHERE r.tenant_id=$1 AND r.campaign_id=$2 AND r.status='SENT_TO_PROVIDER' AND r.sent_at IS NOT NULL`,
+      [tenantId, campaignId, CAMPAIGN_ATTRIBUTION_DAYS])).rows[0];
+    const holdout = (await client.query<any>(`SELECT COUNT(*)::int cases,COUNT(*) FILTER(WHERE status='CONVERTED')::int converted
+      FROM bms_retention_cases WHERE tenant_id=$1 AND period_key=$2 AND cohort='HOLDOUT'
+        AND (cardinality($3::text[])=0 OR rfm_segment=ANY($3::text[]))`, [tenantId, campaign.period_key, campaign.target_segments ?? []])).rows[0];
+    const refunds = await getCompletedMerchandiseRefundsForOrdersInTx(client, tenantId, orders.map(o => o.order_id));
+    await client.query("COMMIT");
+    const sent = funnel.find(row => row.status === "SENT_TO_PROVIDER")?.n ?? 0;
+    const paid = orders.filter(o => o.status !== "RETURNED");
+    const buyers = new Set(paid.map(o => o.customer_id)).size;
+    const gross = orders.reduce((total, o) => total + Number(o.total_amount), 0);
+    const knownRefunds = orders.reduce((total, o) => total + (refunds.get(o.order_id)?.total ?? 0), 0);
+    return {
+      campaignId, windowDays: CAMPAIGN_ATTRIBUTION_DAYS,
+      funnel: funnel.map(row => ({ status: row.status, count: row.n })),
+      sent, buyers, conversionRate: sent ? buyers / sent : null, orders: paid.length, returnedOrders: orders.length - paid.length,
+      gross, knownRefunds, netAfterKnownRefunds: gross - knownRefunds,
+      plannedBudgetMinor: campaign.planned_budget_minor == null ? null : String(campaign.planned_budget_minor),
+      linkedCouponRedemptions: campaign.linked_coupon_id ? orders.filter(o => o.coupon_id === campaign.linked_coupon_id && o.status !== "RETURNED").length : null,
+      couponIssues: coupons.map(row => ({ status: row.coupon_issue_status, count: row.n })),
+      pointsEarned: Number(points?.earned ?? 0), pointsRedeemed: Number(points?.redeemed ?? 0),
+      holdout: { cases: holdout?.cases ?? 0, converted: holdout?.converted ?? 0,
+        conversionRate: holdout?.cases ? holdout.converted / holdout.cases : null },
+      truncated: orders.length >= 5000,
+      caveat: "Recipients the provider accepted, first 30 days after send. Provider acceptance is not proof of delivery or reading. Holdout is the same-period control; differences are observational, not causal.",
+    };
   } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
   finally { client.release(); }
 }
