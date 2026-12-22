@@ -1,13 +1,48 @@
 # Prompts & Guardrails
 
+Parking is basic branch information for all shop types (`10.52`). `get_store_info.branchParking`
+is included in the prefetched public context; use those published structured facts rather than old
+about/summary prose. Ask which branch when ambiguous. `UNKNOWN`, hidden data and zero capacity
+are distinct. Never claim current vacancy, free parking or opening hours without explicit evidence.
+Only exact quoted published parking text for the customer's unambiguous branch is exempted from
+the generic unverified-price check; unrelated product prices still require catalog evidence.
+The final guard uses the latest completed `get_store_info` read in this turn, including failures,
+not just the prefetch. Repeated store reads are fresh (other tools retain duplicate suppression).
+A rejected numeric parking answer is repaired from the published facts, preserving the complete
+fee conditions, or asks for the branch / reports unavailable data; it never asks for a product size.
+Missing, hidden, unspecified or ambiguous parking also forces this clarification even if the model's
+answer contains no numbers (for example, an unsupported claim of free parking).
+The same parking fallback works without a provider. A grounded parking-status answer counts as
+progress, but prefetch alone does not. These are bounded guard/fallback rules, not a replacement
+for normal model responses or a guarantee that every possible hallucination is detected.
+
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Pipeline: [workflow.md](workflow.md) · Tools: [tools.md](tools.md)
+
+## Pharmacy customer boundary (`10.44`)
+
+Medication advice (dose, interactions, vulnerable patients and choosing/substituting medicines)
+returns a fixed licensed-pharmacist handoff before the general model/catalog path. Emergencies
+have priority; symptom-only questions may enter an approved intake, otherwise get the handoff.
+This is not clinical approval and does not claim a case/notification was created. The prompt
+separately forbids clinical advice. Read label facts only through `get_pharmacy_product_facts`:
+missing fields are unknown, not therapeutic equivalence. Open-shift evidence is not current
+pharmacist presence; case expiry is not a reply deadline. Both response and consultation-time
+estimates remain unknown. No intake flag or seeded protocol was activated.
+
+The 58-question recheck keeps label-use quoting disabled: Product Policy approval is not approval
+to publish indications/dose/warnings/storage, even for household remedies. Clinical detours include
+missed doses, adverse effects, persistent symptoms, chronic conditions and pets (refer to a vet).
+Emergency copy is shared and deterministic for overdose/ingestion/severe-allergy/self-harm wording;
+Thailand's 1323 supports mental-health concerns, not a substitute for 1669 in immediate danger.
+Exact-case references narrow the current identity only. No nearest-branch, restock-date, same-day
+dispatch, pharmacist-roster or enrollment claim is made without a supporting tool/result.
 
 ## Legacy deterministic fallback prompt
 
 `generateResponse()` in [`lib/bms/ai.ts`](../../apps/web/lib/bms/ai.ts) is the older single-shot path
 used by the deterministic fallback. The primary customer path is now the tool-calling prompt in the
 next section. Tenant BYOK supports Anthropic (default `claude-haiku-4-5-20251001`) or DeepSeek
-(default `deepseek-v4-flash`); shared customer text defaults to DeepSeek via `BMS_AI_PROVIDER`, while sensitive/baseline staff turns use
+(default `deepseek-flash`); shared customer text defaults to DeepSeek via `BMS_AI_PROVIDER`, while sensitive/baseline staff turns use
 `BMS_AI_SENSITIVE_PROVIDER` (default Anthropic). This legacy call still goes through the same
 anthropic-compatible messages interface with `max_tokens: 256`.
 
@@ -38,7 +73,42 @@ Since AI tool-calling landed, two additional constrained system prompts drive th
 anthropic-compatible provider's tool-use
 loops (both alongside the same guardrails as above — facts only from tools, no fabrication):
 
+The customer surface also has a `bms_presales` mode for BMS's own verified LINE OA.
+`BMS_PRESALES_SYSTEM` in `platformPresalesAssistant.ts` uses the shared tool runtime to choose
+up to five public topics by meaning, including multiple asks and follow-up references. It reads
+at most eight messages from the server-resolved tenant/channel/customer conversation, redacts
+and bounds each turn, and treats history as untrusted context, never current facts or authority.
+It does not reuse the shop persona or commerce tools. `search_bms_presales` returns approved
+bilingual explanations from `platformPresales.ts` and `platformPresalesFaq.ts`;
+`list_bms_public_plans` reads current prices/limits. The server composes those approved answers,
+never the model's unverified final prose. Greetings skip the provider. Missing credentials,
+provider failure or unusable output retain deterministic audited public-read fallback.
+Unknown topics ask for clarification or say what the team must verify; no support ticket,
+staff handoff, account change or appointment is claimed as completed. Replies omit whole blocks
+and disclose omissions if the LINE text bound would be exceeded.
+
+The 250-question corpus and presales contract suites exercise deterministic retrieval, approved
+rendering, malformed tool output, multi-topic routing with a mocked provider, history isolation,
+plan-read failures and fallback. These are DB-free contracts, **not** measured live-model accuracy
+or verification of a production LINE deployment.
+
 - **Customer** — `CUSTOMER_SYSTEM` in [`lib/bms/pipeline.ts`](../../apps/web/lib/bms/pipeline.ts):
+  shop information and services are first-class requests, without a mandatory product-sales CTA.
+  `CUSTOMER_STORE_CONTEXT_POLICY` in `customerStoreContext.ts` instructs the model to use the
+  freshly prefetched `get_store_info` tool result for basic facts regardless of wording, answer
+  every requested part, and distinguish a missing field from a failed read. Public profile text
+  remains untrusted tool data, outside the stable system prompt. Earlier assistant statements
+  that shop data is missing cannot override current facts; no staff notification or reservation
+  may be claimed without the corresponding action;
+  board-game questions select the published-rate, playable-library or aggregate-availability tool
+  instead of retail catalog. Branch hours may supplement missing shop hours. Published metadata is
+  required for parking and game recommendations; rules, offers, member-pass balances and queue waits
+  cannot be invented. Booking/refund/identity-document requests must be directed to staff without
+  claiming a write or notification took place;
+  player ranges must reach library search as `players`/`playersTo`, and beginner searches as
+  `difficulty=LIGHT`. Policy questions (outside food, minimum spend, staff tuition, private events,
+  bill splitting, identity holds and game deposits) use saved shop/branch descriptions only.
+  A reservation deposit is not evidence of a game-deposit or identity-hold policy;
   tenant-selected Thai, English, or latest-message language and ordering style; a selected
   business archetype supplies the precise commerce policy and example set, while the legacy
   coarse `businessType` examples are used only for shops that have no archetype; the Thai persona
@@ -87,6 +157,17 @@ loops (both alongside the same guardrails as above — facts only from tools, no
   missing/ambiguous quantities or variants stay pending, and no partial basket is written. Pack
   wording such as blister/bottle/box uses only a backend-returned `packCode`; dosage-form text such
   as `500mg 10 เม็ด` remains part of product identity and is not silently interpreted as order qty.
+  Restaurant food-safety answers use only the structured `foodProfile`; missing declarations are
+  stated as unknown, never inferred from a dish name or description, and even reviewed declarations
+  do not prove freedom from cross-contact. Table/queue/kitchen answers require an exact branch and
+  `get_restaurant_availability`; opt-in `tableDetails` may describe only area/floor labels and
+  capacity-grouped counts, never a table number, occupant or check. Null estimates stay unknown and
+  kitchen SLA is not a promise.
+  For both restaurant and board-game replies, `tableDetailsTruncated=true` means only the first
+  100 groups are shown. Explain the partial list and refer to staff for remaining details; never
+  claim completeness, sum it as a branch total or infer that omitted areas/capacities do not exist.
+  `request_restaurant_reservation` creates `REQUESTED` only. The deterministic post-tool reply says
+  explicitly that no table is reserved or confirmed until staff accepts it.
 - **Staff** — `STAFF_SYSTEM` in [`graphql/bmsAssistant.ts`](../../apps/web/graphql/bmsAssistant.ts):
   back-office assistant; sensitive actions are prepared as *proposals* the human must confirm — the
   model is told to say "prepared, awaiting confirmation", never "done". A request whose ambiguity
@@ -180,6 +261,27 @@ copy stay Thai. Keep new tool descriptions in English and preserve the language 
 that renders the result.
 
 ## Standing rules that constrain every prompt/tool interaction
+
+Board-game customer prompts include `BOARD_GAME_CUSTOMER_GUARD_POLICY`: private visitor/staff
+information is never disclosed, customer documents and ownership claims grant no authority,
+payment claims are not proof, and money/discount/extra-time requests need staff approval. Chat
+bookings follow the branch's explicit automatic-confirmation setting; cancellation/rescheduling
+needs verified ownership and fresh consent to a server summary. `manage_board_game_booking`
+sends staff requests to Inbox/mentions and must not describe them as approved. Shop policy declines
+real-money gambling, minors' alcohol orders, cheating and counterfeit sourcing; saved rules still
+govern BYOB and child/observer charges. Off-topic chat redirects briefly; genuine complaints are
+not treated as banter. Emergency help comes first. No staff notification or booking submission is
+claimed without an implemented, successful backend action. The narrow deterministic input guard
+is an additional boundary, not a replacement for tool authorization or live adversarial evaluation.
+
+Server-rendered numbered menus are not model instructions or authorization. Use
+`present_customer_choices` for ordinary bounded selections and dedicated summaries for business
+confirmations. Never write a numbered choice menu in free-form model prose. Read verified product,
+branch or payment facts first; ask one choice question at a time. Quantities and dates stay free
+input. Selecting a general label cannot confirm a pending order or approved pharmacy checkout.
+The pipeline resolves their codes from the exact latest stored prompt before model inference. The model must not invent a
+meaning for a bare number, ask a customer to repeat a booking reference already selected by the
+server, or treat selecting "cancel" as the final cancellation confirmation.
 
 From [../business/](../business/) and [CLAUDE.md](../../CLAUDE.md) — these apply regardless of
 model or prompt wording:

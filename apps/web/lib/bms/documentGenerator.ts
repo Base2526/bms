@@ -5,21 +5,35 @@
 // by all three format builders so XLSX/CSV/PDF of the same report can
 // never disagree on columns/rows — build the mapping once, not three times.
 //
-// ⚠️ Known gap, called out on purpose (not a silent bug): `pdfkit`'s
-// built-in standard fonts (Helvetica etc.) only cover Latin/WinAnsi
-// glyphs — Thai text renders as blank boxes. This module keeps PDF
-// labels in English for that reason. Thai data VALUES (product names,
-// channel names, etc. as typed by the shop) will still not render
-// correctly in the PDF until a Thai-capable TTF (e.g. Noto Sans Thai) is
-// embedded via `.font()` — deferred, not attempted here. XLSX and CSV are
-// plain UTF-8 text and render Thai correctly today.
+// Use the same bundled OFL Sarabun font as taxInvoicePdf so shop-entered
+// Thai values and mixed-language summaries render in the general PDF exports.
+// Statutory tax reports remain XLSX/CSV-only until their preamble, grouped
+// headers and totals have a complete PDF layout.
 // =============================================================
 
 import * as XLSX from "xlsx";
 import PDFDocument from "pdfkit";
+import path from "node:path";
 
-export type ReportColumn = { key: string; label: string };
-export type ReportSheet = { name: string; columns: ReportColumn[]; rows: Record<string, any>[] };
+export type ReportColumn = { key: string; label: string; numberFormat?: string };
+type ReportCell = string | number | boolean | null | undefined;
+export type ReportSheet = {
+  name: string;
+  columns: ReportColumn[];
+  rows: Record<string, any>[];
+  /** Rows printed above the column header, for statutory identity/period fields. */
+  preamble?: ReportCell[][];
+  /** Rows printed below the data, for statutory totals. */
+  footer?: ReportCell[][];
+  /** Optional multi-row column heading (for grouped statutory headings). */
+  headerRows?: ReportCell[][];
+  /** Zero-based merge ranges relative to headerRows. */
+  headerMerges?: Array<{ startRow: number; startColumn: number; endRow: number; endColumn: number }>;
+  /** A zero-activity statutory report still needs its identity, header and zero total. */
+  includeWhenEmpty?: boolean;
+  /** Only statutory sheets carry print identity; reconciliation sheets are not tax forms. */
+  taxPrintIdentity?: { title: string; period: string; name: string; taxId: string; address: string; branchCode: string; isHeadOffice: boolean };
+};
 export type ReportDoc = {
   title: string;
   subtitle: string;
@@ -158,6 +172,86 @@ export function buildProfitReportDoc(data: {
           { key: "missingCostLineCount", label: "Lines missing cost" },
         ],
         rows: summary.byDay,
+      },
+    ],
+  };
+}
+
+export function buildBoardGameAnalyticsReportDoc(
+  report: Awaited<ReturnType<typeof import("./boardGameAnalytics").getBoardGameAnalytics>>,
+): ReportDoc {
+  const totals = report.totals;
+  return {
+    title: "Board-game Profit & Table Utilization",
+    subtitle: `${report.range.from} – ${report.range.to} (${report.timezone})`,
+    meta: [
+      { label: "Complete", value: report.complete ? "Yes" : "No" },
+      { label: "Table utilization", value: totals.utilizationPct == null ? "Unavailable" : `${totals.utilizationPct.toFixed(2)}%` },
+      { label: "Revenue per available table-hour", value: totals.revPATH ?? "Unavailable" },
+      { label: "Net play revenue", value: totals.netPlay },
+      { label: "Product revenue", value: totals.tabRevenue },
+      { label: "Product gross profit", value: totals.tabGrossProfit ?? "Unavailable" },
+      { label: "Basis", value: "Current floor capacity; effective hours; open intervals stop at observation. Money allocated over full visit paths before area filtering. Queue/pass/library are branch-wide. Global passes only in all-branch reports. Not net profit." },
+      { label: "Data issues", value: report.issues.map((issue) => `${issue.code} (${issue.count})`).join(", ") || "None" },
+    ],
+    sheets: [
+      {
+        name: "Summary",
+        columns: [{ key: "metric", label: "Metric" }, { key: "value", label: "Value" }],
+        rows: [
+          ["availableTableHours", totals.availableTableHours], ["occupiedTableHours", totals.occupiedTableHours],
+          ["utilizationPct", totals.utilizationPct], ["seatUtilizationPct", totals.seatUtilizationPct],
+          ["sessions", totals.sessions], ["paidSessions", totals.paidSessions], ["cancelledSessions", totals.cancelledSessions],
+          ["guests", totals.guests], ["avgPlayMinutes", totals.avgPlayMinutes], ["turnoverPerTablePerDay", totals.turnoverPerTablePerDay],
+          ["grossPlay", totals.grossPlay], ["offerDiscount", totals.offerDiscount], ["passCoverage", totals.passCoverage],
+          ["netPlay", totals.netPlay], ["tabRevenue", totals.tabRevenue], ["tabCost", totals.tabCost],
+          ["tabRevenueExVat", totals.tabRevenueExVat],
+          ["playReturns", totals.playReturns], ["libraryPurchaseCost", report.library.purchaseCostTotal],
+          ["tabGrossProfit", totals.tabGrossProfit], ["passSalesRevenue", totals.passSalesRevenue],
+          ["passMinutesUsed", totals.passMinutesUsed], ["revPATH", totals.revPATH],
+          ["waitlistEntries", totals.waitlist.entries], ["avgWaitMinutes", totals.waitlist.avgWaitMinutes],
+          ["noShowRatePct", totals.waitlist.noShowRatePct], ["depositsForfeited", totals.depositsForfeited],
+        ].map(([metric, value]) => ({ metric, value })),
+      },
+      {
+        name: "By table",
+        columns: [
+          { key: "locationName", label: "Branch" }, { key: "areaName", label: "Area" },
+          { key: "code", label: "Table code" }, { key: "name", label: "Table" }, { key: "seats", label: "Seats" },
+          { key: "availableTableHours", label: "Available hours", numberFormat: "0.00" },
+          { key: "occupiedTableHours", label: "Occupied hours", numberFormat: "0.00" },
+          { key: "utilizationPct", label: "Utilization %", numberFormat: "0.00" },
+          { key: "revenue", label: "Revenue", numberFormat: "#,##0.00" }, { key: "revPATH", label: "RevPATH", numberFormat: "#,##0.00" },
+          { key: "netPlay", label: "Net play", numberFormat: "#,##0.00" }, { key: "tabRevenue", label: "Product revenue", numberFormat: "#,##0.00" },
+          { key: "tabCost", label: "Product cost", numberFormat: "#,##0.00" }, { key: "tabGrossProfit", label: "Product gross profit", numberFormat: "#,##0.00" },
+        ],
+        rows: report.byTable,
+      },
+      {
+        name: "By area",
+        columns: [
+          { key: "name", label: "Area" }, { key: "availableTableHours", label: "Available hours" },
+          { key: "occupiedTableHours", label: "Occupied hours" }, { key: "utilizationPct", label: "Utilization %" },
+          { key: "revenue", label: "Revenue" }, { key: "revPATH", label: "RevPATH" },
+        ], rows: report.byArea,
+      },
+      {
+        name: "Weekday-hour heatmap",
+        columns: [
+          { key: "weekday", label: "Weekday (0=Sun)" }, { key: "hour", label: "Hour" },
+          { key: "availableTableHours", label: "Available hours" }, { key: "occupiedTableHours", label: "Occupied hours" },
+          { key: "utilizationPct", label: "Utilization %" }, { key: "revenue", label: "Revenue" },
+        ], rows: report.heatmap,
+      },
+      {
+        name: "Offers",
+        columns: [{ key: "name", label: "Offer" }, { key: "uses", label: "Uses" }, { key: "discount", label: "Discount" }],
+        rows: report.topOffers,
+      },
+      {
+        name: "Games played",
+        columns: [{ key: "name", label: "Title" }, { key: "plays", label: "Plays" }, { key: "minutes", label: "Minutes" }],
+        rows: report.library.titlesPlayed,
       },
     ],
   };
@@ -531,12 +625,14 @@ export function buildSpecializedReportDoc(data: ManagementReport): ReportDoc {
 // ---- รายงานภาษีขาย (ประกอบ ภ.พ.30) ----
 //
 // หัวคอลัมน์เป็นภาษาไทยโดยตั้งใจ — เป็นเอกสารที่ส่งให้นักบัญชีไทย และออกได้เฉพาะ XLSX/CSV
-// (reportEngine ปฏิเสธ PDF ของรายงานนี้ เพราะ pdfkit แสดงภาษาไทยไม่ได้ ดูหัวไฟล์)
+// (reportEngine ปฏิเสธ PDF ของรายงานนี้จนกว่าจะจัด preamble, grouped headers และ totals ครบ)
 
 const SALES_TAX_KIND_LABEL: Record<string, string> = {
   FULL: "ใบกำกับภาษีเต็มรูป",
   ABBREVIATED_DAY: "ใบกำกับภาษีอย่างย่อ (รวมรายวัน)",
   CREDIT_NOTE: "ใบลดหนี้",
+  DEBIT_NOTE: "ใบเพิ่มหนี้",
+  DOCUMENT_EVENT: "หมายเหตุเอกสาร",
 };
 
 const SALES_TAX_EXCEPTION_LABEL: Record<string, string> = {
@@ -549,16 +645,116 @@ function establishmentLabel(e: { isHeadOffice: boolean; branchCode: string; name
   return e.isHeadOffice ? `สำนักงานใหญ่ (${e.branchCode}) — ${e.name}` : `สาขาที่ ${e.branchCode} — ${e.name}`;
 }
 
+const THAI_MONTHS = [
+  "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+  "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+];
+
+function taxPeriodLabel(period: { from: string }, calendarEra: "BE" | "CE"): string {
+  const year = Number(period.from.slice(0, 4));
+  const month = Number(period.from.slice(5, 7));
+  const displayYear = calendarEra === "BE" ? year + 543 : year;
+  return `เดือนภาษี ${THAI_MONTHS[month - 1] ?? period.from.slice(5, 7)} ปี ${displayYear}`;
+}
+
+function salesTaxNote(row: import("./taxReports").SalesTaxRow): string {
+  if (row.note) return row.note;
+  if (row.kind === "DEBIT_NOTE") return `ใบเพิ่มหนี้ อ้างอิง ${row.referenceDocNo ?? ""}`;
+  if (row.kind === "ABBREVIATED_DAY") {
+    return ["ใบกำกับภาษีอย่างย่อรวมรายวัน", row.deviceCode ? `เครื่อง ${row.deviceCode}` : ""]
+      .filter(Boolean).join(" · ");
+  }
+  if (row.kind === "CREDIT_NOTE") {
+    return row.referenceDocNo ? `ใบลดหนี้ อ้างอิง ${row.referenceDocNo}` : "ใบลดหนี้";
+  }
+  return row.referenceDocNo
+    ? `ใบกำกับภาษีเต็มรูปออกแทน ${row.referenceDocNo}`
+    : "ใบกำกับภาษีเต็มรูป";
+}
+
 export function buildSalesTaxReportDoc(
   report: import("./taxReports").SalesTaxReport,
-  formatDate: (iso: string) => string
+  formatDate: (iso: string) => string,
+  options: { includeSellerEstablishment?: boolean } = {}
 ): ReportDoc {
+  // Selection, not number of returned branches: an all-branch user may only be allowed one.
+  const includeSeller = options.includeSellerEstablishment === true;
   const byId = new Map(report.establishments.map((e) => [e.locationId, e]));
   const place = (id: string | null) => {
     const e = id ? byId.get(id) : null;
     return e ? establishmentLabel(e) : "";
   };
   const exceptionTotal = Object.values(report.exceptionCounts).reduce((a, b) => a + b, 0);
+
+  const statutoryColumns: ReportColumn[] = [
+    { key: "seq", label: "ลำดับที่" },
+    { key: "date", label: "วัน เดือน ปี" },
+    { key: "docNo", label: "เลขที่" },
+    { key: "buyerName", label: "ชื่อผู้ซื้อสินค้า/ผู้รับบริการ" },
+    { key: "buyerTaxId", label: "เลขประจำตัวผู้เสียภาษี" },
+    { key: "buyerEstablishment", label: includeSeller ? "สถานประกอบการผู้ซื้อ" : "สถานประกอบการ" },
+    ...(includeSeller ? [
+      { key: "sellerHeadOffice", label: "สำนักงานใหญ่ผู้ขาย (ร้านเรา)" },
+      { key: "sellerBranch", label: "สาขาผู้ขาย (ร้านเรา)" },
+    ] : []),
+    { key: "base", label: "มูลค่าสินค้าหรือบริการ", numberFormat: "#,##0.00" },
+    { key: "vat", label: "จำนวนเงินภาษีมูลค่าเพิ่ม", numberFormat: "#,##0.00" },
+    { key: "note", label: "หมายเหตุ" },
+  ];
+  const statutorySheets: ReportSheet[] = report.establishments.map((establishment, index) => {
+    const rows = report.rows.filter((row) => row.locationId === establishment.locationId);
+    const total = report.totals.find((item) => item.locationId === establishment.locationId);
+    return {
+      name: `ภาษีขาย-${establishment.branchCode}-${index + 1}`,
+      taxPrintIdentity: { title: "รายงานภาษีขาย", period: taxPeriodLabel(report.period, report.seller.calendarEra), name: report.seller.name, taxId: report.seller.taxId ?? "", address: establishment.address ?? "", branchCode: establishment.branchCode, isHeadOffice: establishment.isHeadOffice },
+      includeWhenEmpty: true,
+      preamble: [
+        ["รายงานภาษีขาย"],
+        [taxPeriodLabel(report.period, report.seller.calendarEra)],
+        ["ชื่อผู้ประกอบการ :", report.seller.name, "", "", "", "เลขประจำตัวผู้เสียภาษีอากร", report.seller.taxId ?? ""],
+        [
+          "ที่อยู่สถานประกอบการ :", establishment.address ?? "", "", "", "", "สถานประกอบการ",
+          establishment.isHeadOffice ? "[X] สำนักงานใหญ่" : "[ ] สำนักงานใหญ่",
+          establishment.isHeadOffice ? "[ ] สาขา" : "[X] สาขา",
+          establishment.isHeadOffice ? "" : establishment.branchCode,
+        ],
+      ],
+      headerRows: [
+        ["ลำดับที่", "ใบกำกับภาษี", "", "ชื่อผู้ซื้อสินค้า/ผู้รับบริการ", "เลขประจำตัวผู้เสียภาษี", includeSeller ? "สถานประกอบการผู้ซื้อ" : "สถานประกอบการ", ...(includeSeller ? ["สถานประกอบการผู้ขาย (ร้านเรา)", ""] : []), "มูลค่าสินค้าหรือบริการ", "จำนวนเงินภาษีมูลค่าเพิ่ม", "หมายเหตุ"],
+        ["", "วัน เดือน ปี", "เลขที่", "", "", "", ...(includeSeller ? ["สำนักงานใหญ่", "สาขา"] : []), "", "", ""],
+      ],
+      headerMerges: [
+        { startRow: 0, startColumn: 0, endRow: 1, endColumn: 0 },
+        { startRow: 0, startColumn: 1, endRow: 0, endColumn: 2 },
+        ...statutoryColumns.flatMap((column, columnIndex) => columnIndex < 3 || column.key === "sellerHeadOffice" || column.key === "sellerBranch" ? [] : [{
+          startRow: 0, startColumn: columnIndex, endRow: 1, endColumn: columnIndex,
+        }]),
+        ...(includeSeller ? [{
+          startRow: 0, startColumn: 6, endRow: 0, endColumn: 7,
+        }] : []),
+      ],
+      columns: statutoryColumns,
+      rows: rows.map((row, rowIndex) => ({
+        seq: rowIndex + 1,
+        date: formatDate(row.issueDate),
+        docNo: row.docNoFrom === row.docNoTo ? row.docNoFrom : `${row.docNoFrom} – ${row.docNoTo}`,
+        buyerName: row.kind === "ABBREVIATED_DAY" ? "ขายปลีก (ใบกำกับภาษีอย่างย่อ)" : row.buyerName ?? "",
+        buyerTaxId: row.buyerTaxId ?? "",
+        buyerEstablishment: row.buyerBranchCode ?? "",
+        ...(includeSeller ? {
+          sellerHeadOffice: establishment.isHeadOffice ? establishment.branchCode : "",
+          sellerBranch: establishment.isHeadOffice ? "" : establishment.branchCode,
+        } : {}),
+        base: row.base,
+        vat: row.vat,
+        note: salesTaxNote(row),
+      })),
+      footer: [
+        [...Array(includeSeller ? 7 : 5).fill(""), "รวม", total?.base ?? 0, total?.vat ?? 0, ""],
+        [...Array(includeSeller ? 7 : 5).fill(""), "รวมทั้งสิ้น", total?.base ?? 0, total?.vat ?? 0, ""],
+      ],
+    };
+  });
 
   return {
     title: "รายงานภาษีขาย",
@@ -591,8 +787,9 @@ export function buildSalesTaxReportDoc(
         ],
         rows: report.totals.map((t) => ({ ...t, place: place(t.locationId) })),
       },
+      ...statutorySheets,
       {
-        name: "รายงานภาษีขาย",
+        name: "กระทบยอดภายใน",
         columns: [
           { key: "seq", label: "ลำดับ" },
           { key: "date", label: "วันที่" },
@@ -678,13 +875,85 @@ export function buildSalesTaxReportDoc(
 
 export function buildInputVatReportDoc(
   report: import("./expenseDocuments").InputVatReport,
-  formatDate: (iso: string) => string
+  formatDate: (iso: string) => string,
+  options: { includeBuyerEstablishment?: boolean } = {}
 ): ReportDoc {
+  const includeBuyer = options.includeBuyerEstablishment === true;
   const byId = new Map(report.establishments.map((establishment) => [establishment.locationId, establishment]));
   const place = (locationId: string) => {
     const establishment = byId.get(locationId);
     return establishment ? establishmentLabel(establishment) : "";
   };
+  const statutoryColumns: ReportColumn[] = [
+    { key: "seq", label: "ลำดับที่" },
+    { key: "documentDate", label: "วัน เดือน ปี" },
+    { key: "documentNo", label: "เลขที่" },
+    { key: "payeeName", label: "ชื่อผู้ขายสินค้า/ผู้ให้บริการ" },
+    { key: "payeeTaxId", label: "เลขประจำตัวผู้เสียภาษี" },
+    { key: "payeeEstablishment", label: includeBuyer ? "สถานประกอบการผู้ขาย" : "สถานประกอบการ" },
+    ...(includeBuyer ? [
+      { key: "buyerHeadOffice", label: "สำนักงานใหญ่ผู้ซื้อ (ร้านเรา)" },
+      { key: "buyerBranch", label: "สาขาผู้ซื้อ (ร้านเรา)" },
+    ] : []),
+    { key: "amountBeforeVat", label: "มูลค่าสินค้าหรือบริการ", numberFormat: "#,##0.00" },
+    { key: "vatAmount", label: "จำนวนเงินภาษีมูลค่าเพิ่ม", numberFormat: "#,##0.00" },
+    { key: "note", label: "หมายเหตุ" },
+  ];
+  const statutorySheets: ReportSheet[] = report.establishments.map((establishment, index) => {
+    const rows = report.rows.filter((row) => row.locationId === establishment.locationId);
+    const amountBeforeVat = Math.round(rows.reduce((sum, row) => sum + row.amountBeforeVat, 0) * 100) / 100;
+    const vatAmount = Math.round(rows.reduce((sum, row) => sum + row.vatAmount, 0) * 100) / 100;
+    return {
+      name: `ภาษีซื้อ-${establishment.branchCode}-${index + 1}`,
+      taxPrintIdentity: { title: "รายงานภาษีซื้อ", period: taxPeriodLabel(report.period, "BE"), name: report.buyer.name, taxId: report.buyer.taxId ?? "", address: establishment.address ?? "", branchCode: establishment.branchCode, isHeadOffice: establishment.isHeadOffice },
+      includeWhenEmpty: true,
+      preamble: [
+        ["รายงานภาษีซื้อ"],
+        [taxPeriodLabel(report.period, "BE")],
+        ["ชื่อผู้ประกอบการ :", report.buyer.name, "", "", "", "เลขประจำตัวผู้เสียภาษีอากร", report.buyer.taxId ?? ""],
+        [
+          "ที่อยู่สถานประกอบการ :", establishment.address ?? "", "", "", "", "สถานประกอบการ",
+          establishment.isHeadOffice ? "[X] สำนักงานใหญ่" : "[ ] สำนักงานใหญ่",
+          establishment.isHeadOffice ? "[ ] สาขา" : "[X] สาขา",
+          establishment.isHeadOffice ? "" : establishment.branchCode,
+        ],
+      ],
+      headerRows: [
+        ["ลำดับที่", "ใบกำกับภาษี", "", "ชื่อผู้ขายสินค้า/ผู้ให้บริการ", "เลขประจำตัวผู้เสียภาษี", includeBuyer ? "สถานประกอบการผู้ขาย" : "สถานประกอบการ", ...(includeBuyer ? ["สถานประกอบการผู้ซื้อ (ร้านเรา)", ""] : []), "มูลค่าสินค้าหรือบริการ", "จำนวนเงินภาษีมูลค่าเพิ่ม", "หมายเหตุ"],
+        ["", "วัน เดือน ปี", "เลขที่", "", "", "", ...(includeBuyer ? ["สำนักงานใหญ่", "สาขา"] : []), "", "", ""],
+      ],
+      headerMerges: [
+        { startRow: 0, startColumn: 0, endRow: 1, endColumn: 0 },
+        { startRow: 0, startColumn: 1, endRow: 0, endColumn: 2 },
+        ...statutoryColumns.flatMap((column, columnIndex) => columnIndex < 3 || column.key === "buyerHeadOffice" || column.key === "buyerBranch" ? [] : [{
+          startRow: 0, startColumn: columnIndex, endRow: 1, endColumn: columnIndex,
+        }]),
+        ...(includeBuyer ? [{
+          startRow: 0, startColumn: 6, endRow: 0, endColumn: 7,
+        }] : []),
+      ],
+      columns: statutoryColumns,
+      rows: rows.map((row, rowIndex) => ({
+        seq: rowIndex + 1,
+        documentDate: formatDate(row.documentDate),
+        documentNo: row.documentNo,
+        payeeName: row.payeeName,
+        payeeTaxId: row.payeeTaxId,
+        payeeEstablishment: row.payeeBranchCode,
+        ...(includeBuyer ? {
+          buyerHeadOffice: establishment.isHeadOffice ? establishment.branchCode : "",
+          buyerBranch: establishment.isHeadOffice ? "" : establishment.branchCode,
+        } : {}),
+        amountBeforeVat: row.amountBeforeVat,
+        vatAmount: row.vatAmount,
+        note: row.note ?? "",
+      })),
+      footer: [
+        [...Array(includeBuyer ? 7 : 5).fill(""), "รวม", amountBeforeVat, vatAmount, ""],
+        [...Array(includeBuyer ? 7 : 5).fill(""), "รวมทั้งสิ้น", amountBeforeVat, vatAmount, ""],
+      ],
+    };
+  });
   return {
     title: "รายงานภาษีซื้อ",
     subtitle: `${formatDate(report.period.from)} – ${formatDate(report.period.to)}`,
@@ -697,33 +966,38 @@ export function buildInputVatReportDoc(
       { label: "ยอดรวม", value: report.totals.totalAmount.toFixed(2) },
       { label: "หมายเหตุ", value: "ใช้งวดตามเดือนที่บันทึกใช้สิทธิ์ภาษีซื้อ · รายงานนี้ไม่ใช่แบบ ภ.พ.30 และต้องให้นักบัญชีตรวจสอบ" },
     ],
-    sheets: [{
-      name: "รายงานภาษีซื้อ",
-      columns: [
-        { key: "seq", label: "ลำดับ" },
-        { key: "documentDate", label: "วันที่" },
-        { key: "documentNo", label: "เลขที่ใบกำกับภาษี" },
-        { key: "payeeName", label: "ชื่อผู้ขายสินค้าหรือผู้ให้บริการ" },
-        { key: "payeeTaxId", label: "เลขประจำตัวผู้เสียภาษีผู้ขาย" },
-        { key: "payeeBranch", label: "สถานประกอบการผู้ขาย" },
-        { key: "buyerPlace", label: "สถานประกอบการผู้ซื้อ" },
-        { key: "amountBeforeVat", label: "มูลค่าสินค้าหรือบริการ" },
-        { key: "vatAmount", label: "ภาษีมูลค่าเพิ่ม" },
-        { key: "totalAmount", label: "รวม" },
-      ],
-      rows: report.rows.map((row, index) => ({
-        seq: index + 1,
-        documentDate: formatDate(row.documentDate),
-        documentNo: row.documentNo,
-        payeeName: row.payeeName,
-        payeeTaxId: row.payeeTaxId,
-        payeeBranch: row.payeeBranchCode === "00000" ? "สำนักงานใหญ่" : `สาขาที่ ${row.payeeBranchCode}`,
-        buyerPlace: place(row.locationId),
-        amountBeforeVat: row.amountBeforeVat,
-        vatAmount: row.vatAmount,
-        totalAmount: row.totalAmount,
-      })),
-    }],
+    sheets: [
+      ...statutorySheets,
+      {
+        name: "กระทบยอดภายใน",
+        columns: [
+          { key: "seq", label: "ลำดับ" },
+          { key: "documentDate", label: "วันที่" },
+          { key: "documentNo", label: "เลขที่ใบกำกับภาษี" },
+          { key: "payeeName", label: "ชื่อผู้ขายสินค้าหรือผู้ให้บริการ" },
+          { key: "payeeTaxId", label: "เลขประจำตัวผู้เสียภาษีผู้ขาย" },
+          { key: "payeeBranch", label: "สถานประกอบการผู้ขาย" },
+          { key: "buyerPlace", label: "สถานประกอบการผู้ซื้อ" },
+          { key: "amountBeforeVat", label: "มูลค่าสินค้าหรือบริการ" },
+          { key: "vatAmount", label: "ภาษีมูลค่าเพิ่ม" },
+          { key: "totalAmount", label: "รวม" },
+          { key: "note", label: "หมายเหตุ" },
+        ],
+        rows: report.rows.map((row, index) => ({
+          seq: index + 1,
+          documentDate: formatDate(row.documentDate),
+          documentNo: row.documentNo,
+          payeeName: row.payeeName,
+          payeeTaxId: row.payeeTaxId,
+          payeeBranch: row.payeeBranchCode === "00000" ? "สำนักงานใหญ่" : `สาขาที่ ${row.payeeBranchCode}`,
+          buyerPlace: place(row.locationId),
+          amountBeforeVat: row.amountBeforeVat,
+          vatAmount: row.vatAmount,
+          totalAmount: row.totalAmount,
+          note: row.note ?? "",
+        })),
+      },
+    ],
   };
 }
 
@@ -749,6 +1023,8 @@ export function buildStockLedgerReportDoc(
     STOCK_OUT: "ปรับลด",
     TRANSFER_OUT: "โอนออก",
     WASTAGE: "ของเสีย",
+    PRODUCTION_IN: "รับผลผลิต",
+    PRODUCTION_OUT: "ใช้วัตถุดิบผลิต",
   };
   return {
     title: "รายงานสินค้าและวัตถุดิบ",
@@ -815,11 +1091,13 @@ export function buildStockLedgerReportDoc(
           { key: "purchased", label: "รับ: ซื้อ" },
           { key: "returned", label: "รับ: ลูกค้าคืน" },
           { key: "transferredIn", label: "รับ: โอนเข้า" },
+          { key: "producedIn", label: "รับ: ผลผลิต" },
           { key: "countedUp", label: "รับ: นับเพิ่ม" },
           { key: "adjustedIn", label: "รับ: ปรับเพิ่ม" },
           { key: "totalIn", label: "รวมรับ" },
           { key: "sold", label: "จ่าย: ขาย" },
           { key: "transferredOut", label: "จ่าย: โอนออก" },
+          { key: "productionUsed", label: "จ่าย: ใช้ผลิต" },
           { key: "wasted", label: "จ่าย: ของเสีย" },
           { key: "countedDown", label: "จ่าย: นับลด" },
           { key: "adjustedOut", label: "จ่าย: ปรับลด" },
@@ -855,12 +1133,40 @@ export function buildXlsx(doc: ReportDoc): Buffer {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryAoa), "Summary");
 
   for (const sheet of doc.sheets) {
-    if (sheet.rows.length === 0) continue;
-    const header = sheet.columns.map((c) => c.label);
+    if (sheet.rows.length === 0 && !sheet.includeWhenEmpty) continue;
+    const headerRows = sheet.headerRows ?? [sheet.columns.map((c) => c.label)];
     const body = sheet.rows.map((row) => sheet.columns.map((c) => row[c.key] ?? ""));
-    const ws = XLSX.utils.aoa_to_sheet([header, ...body]);
+    const preamble = sheet.preamble ?? [];
+    const spacer = preamble.length ? [[]] : [];
+    const ws = XLSX.utils.aoa_to_sheet([...preamble, ...spacer, ...headerRows, ...body, ...(sheet.footer ?? [])]);
     // best-effort auto width — spec asks for it, this is the cheap version
     ws["!cols"] = sheet.columns.map((c) => ({ wch: Math.max(c.label.length + 2, 12) }));
+    if (preamble.length && sheet.columns.length > 1) {
+      ws["!merges"] = preamble.flatMap((row, rowIndex) =>
+        row.filter((cell) => cell !== "" && cell != null).length === 1
+          ? [{ s: { r: rowIndex, c: 0 }, e: { r: rowIndex, c: sheet.columns.length - 1 } }]
+          : []
+      );
+    }
+    const headerStartRow = preamble.length + spacer.length;
+    if (sheet.headerMerges?.length) {
+      ws["!merges"] = [
+        ...(ws["!merges"] ?? []),
+        ...sheet.headerMerges.map((merge) => ({
+          s: { r: headerStartRow + merge.startRow, c: merge.startColumn },
+          e: { r: headerStartRow + merge.endRow, c: merge.endColumn },
+        })),
+      ];
+    }
+    const firstBodyRow = headerStartRow + headerRows.length;
+    const lastDataOrFooterRow = firstBodyRow + body.length + (sheet.footer?.length ?? 0) - 1;
+    sheet.columns.forEach((column, columnIndex) => {
+      if (!column.numberFormat) return;
+      for (let rowIndex = firstBodyRow; rowIndex <= lastDataOrFooterRow; rowIndex += 1) {
+        const cell = ws[XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })];
+        if (cell?.t === "n") cell.z = column.numberFormat;
+      }
+    });
     XLSX.utils.book_append_sheet(wb, ws, safeSheetName(sheet.name));
   }
 
@@ -891,13 +1197,17 @@ export function buildCsv(doc: ReportDoc): Buffer {
     ...doc.meta.map((m) => [m.label, m.value].map(csvEscape).join(",")),
   ];
   for (const sheet of doc.sheets) {
-    if (sheet.rows.length === 0) continue;
+    if (sheet.rows.length === 0 && !sheet.includeWhenEmpty) continue;
     lines.push("");
     lines.push(`# ${sheet.name}`);
-    lines.push(sheet.columns.map((c) => csvEscape(c.label)).join(","));
+    for (const row of sheet.preamble ?? []) lines.push(row.map(csvEscape).join(","));
+    if (sheet.preamble?.length) lines.push("");
+    const headerRows = sheet.headerRows ?? [sheet.columns.map((c) => c.label)];
+    for (const row of headerRows) lines.push(row.map(csvEscape).join(","));
     for (const row of sheet.rows) {
       lines.push(sheet.columns.map((c) => csvEscape(row[c.key])).join(","));
     }
+    for (const row of sheet.footer ?? []) lines.push(row.map(csvEscape).join(","));
   }
   // UTF-8 BOM กัน Excel เปิดภาษาไทยเพี้ยน
   return Buffer.from("﻿" + lines.join("\n"), "utf8");
@@ -905,34 +1215,45 @@ export function buildCsv(doc: ReportDoc): Buffer {
 
 export function buildPdf(doc: ReportDoc, summary?: string | null): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ margin: 40 });
+    const rowCount = doc.sheets.reduce((count, sheet) => count + sheet.rows.length, 0);
+    if (rowCount > 10_000) {
+      throw new Error("PDF รองรับสูงสุด 10,000 แถว กรุณาเลือกช่วงที่สั้นลงหรือใช้ XLSX/CSV");
+    }
+    // Set the initial font in the constructor: PDFKit may resolve its default
+    // Helvetica before a later .font() call, and Helvetica has no Thai glyphs.
+    const font = path.join(process.cwd(), "public/fonts/sarabun/Sarabun-Regular.ttf");
+    const pdf = new PDFDocument({ margin: 40, font });
+    // PDFKit/fontkit splits Thai Sara Am for shaping. Passing U+0E33 directly
+    // duplicates the trailing vowel in ToUnicode (copying "กำไร" yields
+    // "กำาไร"). The compatibility decomposition preserves the visual glyph and
+    // gives text extractors the NFKD-equivalent original instead.
+    const pdfText = (value: unknown) => String(value ?? "").replace(/\u0E33/g, "\u0E4D\u0E32");
     const chunks: Buffer[] = [];
     pdf.on("data", (c) => chunks.push(c));
     pdf.on("end", () => resolve(Buffer.concat(chunks)));
     pdf.on("error", reject);
 
-    pdf.fontSize(18).text(doc.title);
-    pdf.fontSize(10).fillColor("#555").text(doc.subtitle);
+    pdf.fontSize(18).text(pdfText(doc.title));
+    pdf.fontSize(10).fillColor("#555").text(pdfText(doc.subtitle));
     pdf.moveDown();
 
     pdf.fillColor("#000").fontSize(11);
-    for (const m of doc.meta) pdf.text(`${m.label}: ${m.value}`);
+    for (const m of doc.meta) pdf.text(pdfText(`${m.label}: ${m.value}`));
     pdf.moveDown();
 
     if (summary) {
       pdf.fontSize(12).text("Summary", { underline: true });
-      pdf.fontSize(10).text(summary);
+      pdf.fontSize(10).text(pdfText(summary));
       pdf.moveDown();
     }
 
     for (const sheet of doc.sheets) {
       if (sheet.rows.length === 0) continue;
-      pdf.fontSize(13).text(sheet.name, { underline: true });
+      pdf.fontSize(13).text(pdfText(sheet.name), { underline: true });
       pdf.fontSize(9);
-      pdf.text(sheet.columns.map((c) => c.label).join("  |  "));
-      for (const row of sheet.rows.slice(0, 200)) {
-        // 200-row cap keeps the PDF from growing unbounded for large ranges
-        pdf.text(sheet.columns.map((c) => String(row[c.key] ?? "")).join("  |  "));
+      pdf.text(pdfText(sheet.columns.map((c) => c.label).join("  |  ")));
+      for (const row of sheet.rows) {
+        pdf.text(pdfText(sheet.columns.map((c) => String(row[c.key] ?? "")).join("  |  ")));
       }
       pdf.moveDown();
     }

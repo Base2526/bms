@@ -13,14 +13,17 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as XLSX from "../apps/web/node_modules/xlsx/xlsx.mjs";
+import { createRequire } from "node:module";
+
+const XLSX: typeof import("../apps/web/node_modules/xlsx") =
+  createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
 
 import { getClient, query } from "../apps/web/lib/db.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { recordMovement } from "../apps/web/lib/bms/movements.ts";
 import { applyStockCount, createStockCount, recordCountItem } from "../apps/web/lib/bms/stockCounts.ts";
 import { getStockLedger } from "../apps/web/lib/bms/stockLedger.ts";
-import { buildStockLedgerReportDoc, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
+import { buildStockLedgerReportDoc, buildCsv, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
 import { taxClockOf } from "../apps/web/lib/bms/taxDocumentNumber.ts";
 
 const TAG = "stockledger-test";
@@ -90,7 +93,7 @@ test("setup: two establishments with a mixed movement history", async () => {
   await move(branchId, SKU_A, "TRANSFER_IN", 3);
 
   // การนับจริงผ่านเส้นทางของระบบ — ต้องบันทึกทิศทาง
-  const count = await createStockCount({ tenantId, locationId: mainId, createdBy: userId });
+  const count = await createStockCount({ tenantId, locationId: mainId, createdBy: userId, idempotencyKey: `${tenantId}-ledger-count` });
   assert.equal(count.status, "CREATED", JSON.stringify(count));
   if (count.status !== "CREATED") return;
   const item = await recordCountItem({ tenantId, countId: count.countId, sku: SKU_A, size: SIZE, countedQty: 22, actorUserId: userId });
@@ -192,15 +195,26 @@ test("the XLSX export is numeric and Thai-labelled", async () => {
   const r = await getStockLedger(tenantId, { from: daysAgo(10), to: today });
   const wb = XLSX.read(buildXlsx(buildStockLedgerReportDoc(r, (d) => d)), { type: "buffer" });
   assert.deepEqual(wb.SheetNames, ["Summary", "บัญชีเคลื่อนไหว", "สรุปยอดสินค้า"]);
-  const summary = XLSX.utils.sheet_to_json<any>(wb.Sheets.Summary);
-  assert.ok(summary.some((row) => row.Field === "ชื่อผู้ประกอบการ" && row.Value === `FAKE ${TAG}`));
-  assert.ok(summary.some((row) => row.Field === "เลขประจำตัวผู้เสียภาษี"));
+  const summary = XLSX.utils.sheet_to_json<any[]>(wb.Sheets.Summary, { header: 1 });
+  assert.ok(summary.some((row) => row[0] === "ชื่อผู้ประกอบการ" && row[1] === `FAKE ${TAG}`));
+  assert.ok(summary.some((row) => row[0] === "เลขประจำตัวผู้เสียภาษี"));
   const ledger = XLSX.utils.sheet_to_json<any>(wb.Sheets["บัญชีเคลื่อนไหว"]);
   assert.ok(ledger.some((x) => x["เลขที่ใบสำคัญ"] === "PO:new00000" && x["รับ"] === 20));
   const rows = XLSX.utils.sheet_to_json<any>(wb.Sheets["สรุปยอดสินค้า"]);
   const a = rows.find((x) => x["รหัสสินค้า"] === SKU_A && x["สถานประกอบการ"].startsWith("สำนักงานใหญ่"));
   assert.equal(a["คงเหลือ"], 22);
   assert.equal(a["ในยอดยกมา: ไม่มีหลักฐาน"], 5);
+});
+
+test("goods and materials CSV retains the movement ledger and reconciliation sheet", async () => {
+  const report = await getStockLedger(tenantId, { from: daysAgo(10), to: today });
+  const csv = buildCsv(buildStockLedgerReportDoc(report, (date) => date));
+  assert.equal(csv.subarray(0, 3).toString("hex"), "efbbbf");
+  const text = csv.toString("utf8");
+  assert.match(text, /# บัญชีเคลื่อนไหว/);
+  assert.match(text, /# สรุปยอดสินค้า/);
+  assert.match(text, /PO:new00000/);
+  assert.match(text, /ในยอดยกมา: ไม่มีหลักฐาน/);
 });
 
 test("teardown", async () => {

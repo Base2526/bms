@@ -13,17 +13,116 @@ strength/dosage candidates, but *only* as a pharmacist-only draft the pharmacist
 review, edit, and explicitly choose to use — this never reaches the customer on its own
 and never bypasses the approve gate below.
 
+This clinical boundary does not prohibit factual catalog reads. Customer label facts are distinct
+from clinical advice and from the **not-yet-implemented** pharmacist-approved publication workflow
+for quoting indications, usage, warnings or storage instructions (including household remedies).
+
 ## Status
+
+Clinical evidence uploads through the POS and pharmacist queue are bounded to 11 MiB per multipart
+request before parsing; the POS text-only JSON path is bounded to 64 KiB. This limits memory use
+even for chunked requests with absent or forged `Content-Length`, while the existing 10 MiB file
+limit and private-file authorization remain in force.
 
 Code + `tsc`/lint pass. **Not yet verified against a live Postgres or a live AI provider**
 on this machine (no docker/DB running while this module was built) — see "Before relying on
 this in production" below before treating any of it as verified end-to-end.
 
+## Non-clinical customer assistance (`10.44`)
+
+Apply `10.44__bms_pharmacy_customer_label_facts.sql` before this app version. Products may carry
+bounded `medicine_label` JSON (active ingredients, labelled strength, dosage form), edited in the
+pharmacy product form. Omitted input preserves the label; missing fields mean unknown. This never
+changes product sale policy, creates an approval, or establishes suitability/equivalence.
+
+Customer tools are pharmacy-only: `get_pharmacy_product_facts` requires an exact visible SKU and,
+for an optional unallocated expiry snapshot, both branch and variant. Pack counts come from the
+catalog; expiry does not promise the lot eventually dispensed. `get_pharmacy_service_status`
+exposes branch names/IDs and a boolean shift stamp, never staff identities. A pharmacist recorded
+on an open shift may have authorised an earlier sale: current presence, consultation hours and
+reply ETA are **unknown**, even when the stamp exists. `get_pharmacy_case_status` reads only the
+server-established channel identity's recent short references/status/expiry, with no complaint,
+patient fields or clinical decision text. Expiry is not a response SLA; pharmacist re-evaluation
+remains required rather than extending an approval automatically.
+
+Explicit medication-advice questions return a fixed pharmacist handoff before catalog/order or
+model paths (also during an active intake). Emergencies retain priority; symptom-only questions
+may enter an approved intake, but otherwise get the same non-clinical handoff. A refusal does not
+claim that a case or staff notification was created. These guards do not activate any feature flag
+or approve any seeded protocol; the wording matcher is conservative, not proof of understanding
+every possible clinical phrasing. The model prompt separately prohibits clinical advice.
+
+Routing recheck (2026-10-07): every clinical example in the guidance corpus must reach an entry
+guard, not merely classify correctly after entry. Follow-ups about adverse effects, missed pills,
+non-improvement, prescribed-drug comparisons and pet suitability also bypass commerce. Safety
+matching removes invisible formatting, normalizes Thai digits and tolerates Thai word spacing;
+the original message, SKU input and evidence remain unchanged. Clinical/emergency wording wins
+over a case/status/presence question in the same message. Bare pregnancy/chronic-condition
+disclosures may still answer an active approved intake; without intake they get a handoff.
+Restricted-product names, pregnancy tests, child products and blood-pressure devices do not by
+themselves authorize clinical advice or bypass the existing SKU sale policy. Tests invoke the
+actual pipeline, active-intake handler and Lab with fake dependencies, not a live provider/DB.
+
+The follow-up recheck also guards short suitability/safety questions, stopping/restarting medicine,
+dose confirmations and alcohol co-use, including mixed case-status messages. Reports of taking the
+wrong medicine or struggling to breathe use the existing fixed emergency copy. These are routing
+matches, not diagnoses or a claim of complete triage. Shop profile loads independently of optional
+history/identity/protocol discovery: failure of those reads cannot erase the pharmacy archetype.
+If the profile itself cannot be read, the pipeline returns a fixed unavailable reply before any
+model/catalog/order path; the earlier emergency fast path remains independent of the profile.
+
+Recheck of the [58 customer questions](../../../../../scripts/ai-eval/README.md#รายการร้านยา-58-ข้อ--ผล-recheck-2026-10-07)
+distinguishes implemented reads from partial answers, missing data and human-only tasks. Product
+facts now expose `approvedPolicy` only for `APPROVED` rows; `approvedUsageQuotationAvailable:false`
+explicitly prevents confusing sale-policy review with approval to publish clinical label text.
+Neither emergency contraception nor sleeping/weight-loss medicines are classified from a common
+name: exact SKU + pharmacist-approved policy remain authoritative. The case-status tool accepts an
+optional short reference/UUID **within** the existing tenant/channel/customer identity filter;
+unknown references return no case and ambiguous short references require staff clarification.
+
+`emergency.ts` shares fixed Thai/English routing copy for overdose, accidental ingestion, severe
+allergy terms and self-harm wording across pipeline, active intake and Lab. It names Thailand's
+1669 for immediate danger and 1323 for mental-health support without substituting it for emergency
+care; outside Thailand it points to local services. Lab checks emergency wording before protocol
+database discovery. No model, protocol approval, sale or invented staff-notification claim is used
+to compose the reply. Raw-message matching is conservative, not diagnosis or complete triage; have
+a licensed clinician review the wording/test matrix before production. Contact sources are in the
+eval README and `emergency.ts`. Existing active-case persistence remains best-effort.
+
 ## Config (env)
+
+### Emergency contacts and nearby shop facilities (`10.46`)
+
+All store types inspect raw emergency text before context/profile/identity reads. `emergency.ts`
+separates MEDICAL / POISONING / SELF_HARM and composes static Thai/English copy without imports.
+1669/immediate emergency care is always the first line. Poisoning adds Ramathibodi Poison Center
+1367; self-harm retains supportive language and 1323; English adds Tourist Police 1155 last.
+Official contact sources were checked on 2026-10-07:
+[Ramathibodi](https://www.rama.mahidol.ac.th/poisoncenter/sites/default/files/public/pdf/books/Antidote_book4.pdf)
+and [Tourist Police](https://www.touristpolice.go.th/contact-us). Since `10.80`, the reply can read
+the four values from `bms_master_emergency_numbers`; the same values remain fixed in dependency-free
+`emergency.ts` as the mandatory database-failure fallback. This is never a runtime web request.
+Wording is still **not clinically reviewed**, and matching is not complete triage.
+
+Settings → store tab maintains public emergency departments near the **shop**, not the customer.
+Only the shop Administrator (or a verified platform admin) can add, edit or deactivate them
+(since 2026-11-24; before that any admin-scope login could).
+Only active 24h entries supplement the reply (max 3, sort order then distance). An unknown chat
+branch uses all-branch rows only; no customer location is requested or stored. SQL work runs with
+tenant RLS, a 400 ms statement timeout and a 500 ms wall-clock response budget including pool wait.
+Missing table/error/timeout returns `pharmacyEmergencyReply(message)` exactly. This canonical copy
+changes from pre-10.46 to meet the new first-line/contact requirements; “unchanged fallback” means
+the same new standard copy with or without optional directory availability, not the old wording.
+Late read completion is discarded and the client released; existing-case persistence runs
+best-effort without blocking urgent instructions. A process exit can still lose that evidence.
+
+`10.46` is optional for customer replies but required to manage the directory. No feature flag,
+protocol approval or sale policy changes. Pure tests: `emergency-facilities-contract`; DB tests:
+`emergency-facilities-db-contract` (not yet run). The Lab retains the standard directory-free copy.
 
 | Var | Default | Meaning |
 | --- | --- | --- |
-| `PHARMACY_INTAKE_ENABLED` | `false` | Master switch. Every entry point (pipeline branch, GraphQL resolvers, cron route) checks this first. |
+| `PHARMACY_INTAKE_ENABLED` | `false` | Intake switch (pipeline intake branch, clinical GraphQL resolvers, cron). Emergency/clinical refusal guards, product sale policy and non-clinical customer reads remain active independently. |
 | `PHARMACY_AI_ENABLED` | `false` | Whether the AI (extraction/next-question/summary) may run at all. `false` forces every turn straight to manual pharmacist review — no guessing. |
 | `PHARMACY_PROTOCOLS_ENABLED` | *(empty)* | Comma list of `protocol_key`s allowed to run, e.g. `headache,cough,diarrhea`. A protocol also needs its own DB `enabled=true` — **both** gates must agree. |
 | `PHARMACY_AI_PROVIDER` | *(unset → shared routing)* | Force `anthropic` or `deepseek` for pharmacy calls specifically. |
@@ -36,6 +135,12 @@ branch that `lib/bms/ai.ts`'s `resolveAiCredentials()` tries first for every oth
 This is a deliberate deviation, decided with the user: platform ops controls model/prompt
 quality for this feature end-to-end, not each shop's own key. It still consumes the
 tenant's monthly AI quota like any other shared-key call.
+Shared AI uses monthly plan points (`10.56`, `10.73`), resetting at 00:00 Asia/Bangkok on the first:
+Free 100, Pro 1,000, Growth 2,500, Business 5,000 after the scheduled transition. Business retains its old
+allowance until the first Bangkok month boundary after `10.73`; the shared plan service resolves
+that date for accounting. There is no per-shop USD cap. Each retry still records
+its attempt before I/O without charging a second point; accounting failure uses the existing
+pharmacist handoff. This never relaxes clinical validation or grants a sale approval.
 
 ## Migrations (apply in order)
 
@@ -64,6 +169,12 @@ tenant's monthly AI quota like any other shared-key call.
 - `7.83__bms_pharmacy_seed_protocol_safety_fields.sql` — repairs untouched MVP Drafts by declaring
   every safety/red-flag question referenced by their rules. This lets stores converted to the
   Pharmacy archetype submit the samples for review without weakening field-reference validation.
+- `10.82__bms_master_drugs.sql` — optional global drug-policy suggestions plus tenant snapshots.
+  The only seed is an inactive shape example; no real drug content ships without a named licensed
+  pharmacist owning and reviewing the dataset.
+- `10.111__bms_pharmacist_license_admin_write.sql` — narrow tenant-bound Administrator helper
+  for recording/revoking a pharmacist licence fact. Apply before using the new licence form;
+  it grants `bms_app` EXECUTE, never general UPDATE access to licence columns.
 
 ## Permissions
 
@@ -133,12 +244,22 @@ includes `status` in a `SET` clause.
    `bms_product_packs` again inside the order transaction; tablet/capsule counts used as strength or
    package descriptors are not assumed to be the requested quantity.
    If one named line matches several live catalog SKUs, production chat persists server-owned,
-   line-scoped choice codes (`A1/B2`, not repeated bare `1/2/3/4`) and requires exactly one choice
-   for every ambiguous line. The selected SKU, size, stock, and configured selling unit are checked
+   line-scoped choice codes internally, while displaying one ambiguous line at a time with numbered
+   options. A customer replies `1/2/3/4` to the latest menu; all remaining lines/quantities are kept.
+   Legacy explicit `A1 B2` answers remain supported. The selected SKU, size, stock, and configured selling unit are checked
    again before the backend composes a fresh whole-basket confirmation. A word such as `ยืนยัน`
    attached to the choice reply confirms only the selection step; it cannot skip the subsequent
    itemised basket confirmation or create a partial order.
 2. Disclaimer ("AI ≠ pharmacist") + consent prompt, both fixed backend copy.
+   Consent, final summary, supported fixed-answer questions and approved-checkout replies have
+   contextual numbered menus. Menu state stores a prompt hash, expiry and non-clinical option
+   labels; intake selections also bind to the assessment/stage/question key. The backend checks
+   that context again before accepting the answer. An expired menu cannot consent, submit a
+   summary or purchase. Numeric age/severity/duration fields retain their ordinary meaning.
+   Typed checkout confirmation must also match the current approved-case menu; a negative phrase
+   containing the word "confirm" is not consent. The Lab binds menus to its session stage/question,
+   pages long variant lists, and preserves the requested quantity across product/size selection.
+   Lab menus remain presentation only, never clinical or purchase authorization.
 3. Consent granted → AI (or a deterministic fallback if AI is off) asks one question at a
    time, chosen from the protocol's own field list — it can never invent a new question.
    For the same canonical customer and `SELF` relationship only, the intake can reuse the newest
@@ -180,6 +301,41 @@ includes `status` in a `SET` clause.
    point `recordPharmacyEvent()`/`minimizeForAudit()` in `events.ts` — raw health data
    (`raw_messages`/`structured_answers`/`medical_info`/`complaint`/`ai_summary`) is never
    written into either log.
+
+### Customer-facing intake and final-confirmation example
+
+This example is explanatory copy, not a new protocol or prompt. The actual question set and final
+fields come only from the active, clinically approved protocol. The assistant asks one question per
+turn, discloses reuse without echoing health values early, and shows every reused and newly collected
+value in the final confirmation.
+
+> **Customer:** ปวดหัวเหมือนครั้งก่อนค่ะ<br>
+> **AI:** ระบบพบข้อมูลสุขภาพที่คุณเคยยืนยันและอนุญาตให้จดจำไว้ จะนำมาใช้เพื่อลดการถามซ้ำนะคะ
+> ผู้ที่จะใช้ยาคือคุณเองใช่ไหมคะ?<br>
+> **Customer:** ใช่ค่ะ<br>
+> **AI:** อาการครั้งนี้เริ่มมานานเท่าไรแล้วคะ?<br>
+> **Customer:** ประมาณ 2 ชั่วโมง<br>
+> **AI:** ระดับความปวดจาก 0-10 อยู่ที่ประมาณเท่าไรคะ?<br>
+> **Customer:** ประมาณ 5<br>
+> **AI:** ขณะนี้กำลังใช้ยาหรือเพิ่งรับประทานยาอะไรอยู่หรือไม่คะ?<br>
+> **Customer:** ไม่มีค่ะ
+
+An illustrative final confirmation may then show:
+
+> **กรุณาตรวจสอบข้อมูลก่อนส่งให้เภสัชกร**<br>
+> ผู้ใช้ยา: ลูกค้าเอง · อายุ: 35 ปี · เพศกำเนิด: หญิง<br>
+> อาการหลัก: ปวดศีรษะ · เริ่มมีอาการ: ประมาณ 2 ชั่วโมง · ความรุนแรง: 5/10<br>
+> อาการร่วม: ไม่มี · สัญญาณอันตรายที่รายงาน: ไม่พบ<br>
+> ประวัติแพ้ยา: เพนิซิลลิน · โรคประจำตัว: ความดันโลหิตสูง<br>
+> ยาที่กำลังใช้: ไม่มี · การตั้งครรภ์/ให้นมบุตร: ไม่ได้ตั้งครรภ์และไม่ได้ให้นมบุตร<br>
+> ตอบ `ยืนยันข้อมูล`, `แก้ไขข้อมูล` หรือ `ยกเลิก`
+
+All values above are fictional. Confirmation sends the case to the pharmacist queue; it never
+approves or recommends medication. A customer correction replaces the reused value for this case.
+If a red flag appears at any point, the deterministic emergency path interrupts this normal summary
+flow immediately. Current channels deliver this as plain text; the example does not claim a custom
+button widget. A client may render suggested actions, but the backend confirmation must still belong
+to the current case.
 
 ## AI abstraction
 
@@ -249,8 +405,8 @@ call sites listed below are what currently enforces the boundary):
 - **Catalog matching is factual but non-clinical.** Each AI draft is searched against the
   tenant's current active, in-stock catalog through `listSellableProducts()`. Bounded matches
   show SKU, price, and availability to the pharmacist, but are labelled as name matches only:
-  the product schema does not yet model active ingredient/dosage form/strength well enough to
-  claim therapeutic equivalence.
+  the shop-transcribed ingredient/form/strength fields added in `10.44` are label facts only,
+  not validated therapeutic-equivalence data.
 - **Not available to Manager/Administrator via a role shortcut** — same
   `is_licensed_pharmacist` boundary as approve/reject/refer still applies at the point the
   *case* is actually approved; generating a suggestion doesn't itself authorize anything.
@@ -274,6 +430,12 @@ directly. Every fallback is logged via `recordPharmacyEvent(action:"ai.fallback"
 alerting pipe).
 
 ## Testing
+
+Customer safety/read regressions: `node scripts/run-contract-tests.mjs pure pharmacy` from the
+repo root. `scripts/ai-eval/pharmacy-customer-corpus.mjs` shares synthetic clinical refusal,
+symptom, emergency, service and own-case questions between pure contracts and the live runner.
+Pure tests use a fake database pool for service scoping/redaction: they do not prove SQL validity,
+RLS or provider behavior. Run the live eval only against a disposable, migrated sandbox.
 
 ```bash
 cd apps/web && npx tsx ../../scripts/ai-eval/pharmacy-intake-contract.test.mts
@@ -370,6 +532,24 @@ Three further boundaries of the same approval, all found in a later recheck of t
   counter case into an "online" one and make its items unapprovable). Judged as "online", an
   `ONLINE_SALE_PROHIBITED` product raised from a register was unapprovable: the pharmacist standing
   next to the customer still could not say yes.
+
+## Global drug-policy suggestions (`10.82`)
+
+`bms_master_drugs` reduces repeated data entry; it does not create a shared clinical decision.
+Platform admins maintain effective-dated versions of generic name/form/strength, regulatory class and suggested sale
+conditions with source provenance. A row that has not been reviewed by a named pharmacist is visibly
+labelled **ยังไม่ได้ตรวจโดยเภสัชกร**. The repository deliberately seeds no real drug: the one
+`SAMPLE-DO-NOT-USE` row is inactive and exists only to document the shape.
+The runtime role keeps SELECT-only table access; platform-admin mutations and reviewed barcode linking
+go through narrow security-definer functions after server-side RBAC and remain in the caller's audited transaction.
+
+The Product Policy page can find a suggestion through an `APPROVED` Phase 6 product/pack barcode or
+let authorized staff choose one manually. **ใช้ค่าแนะนำ** requires `pharmacy.policy.review` and
+copies a version/source/reviewer snapshot into that shop's policy as `DRAFT`; it clears any previous
+shop approval and records the audit row in the same tenant transaction. A later master edit cannot
+change the copied regulatory class, sale policy or quantity limit. The shop still submits the Draft
+and its own licensed pharmacist still approves it through the existing workflow. Neither
+`evaluatePharmacySale()` nor any customer-facing clinical reply reads `bms_master_drugs`.
 
 ## Prescription items
 
@@ -588,6 +768,66 @@ reference number, which are health data.
 
 Covered by `scripts/pharmacy-clinical-evidence-db-contract.test.mts`.
 
+## Pharmacist-approved guidance for clinical customer questions (10.45)
+
+Before 10.45 every clinical question (which medicine, interactions, allergies, missed doses,
+pregnancy, ...) got one fixed handoff. That stays the default. A shop can now replace it, per
+question type and language, with a text **its own licensed pharmacist approved**.
+
+- **11 question types** (`PHARMACY_GUIDANCE_CODES` in `guidanceTemplates.ts`) chosen by a
+  deterministic classifier, ordered most specific/risky first. The model never chooses the type
+  and never writes or rephrases the text.
+  The 2026-10-07 guard recheck shares `normalizePharmacySafetyText()` from the existing
+  dependency-free `emergency.ts` leaf (the classifier's only import). Formatting/zero-width
+  characters cannot select a different template. Empty-stomach wording is not pregnancy,
+  environmental/food allergy is not drug substitution, and medicine names are not cough/fever
+  symptoms. Animal medication uses one shared predicate that excludes human bite/scratch reports.
+- **Emergency routing runs first**, unchanged. A message that is both an emergency and a clinical
+  question gets the emergency reply.
+  The 2026-10-07 recheck expands deterministic crisis/ingestion/medical matching and, by explicit
+  user decision, routes dog/cat bite/scratch reports to the existing MEDICAL copy, never the
+  veterinarian copy. Medication-use guards cover implicit dosing, alternating medicines and
+  tablet manipulation while keeping pack-content questions in commerce. No reply text, flag,
+  protocol or approval is changed. See [guard report](../../../../../docs/ai/pharmacy-guards-recheck.md)
+  for literal before/after goldens, verification counts and read-only follow-ups.
+- **Only `APPROVED` rows reach a customer.** No row, a draft, a retired row, a slow database
+  (> 500 ms) or any read error all mean the existing handoff, byte for byte.
+- **Approval is a fact about the person**: `bms_is_licensed_pharmacist`, no Administrator
+  shortcut, and it pins the version that was read. The licence number is snapshotted on the row.
+  Apply `10.47__bms_guidance_approval_license_lock.sql` before new approvals: its narrow
+  `bms_lock_guidance_pharmacist_license` helper checks the transaction tenant, locks that user's
+  licence row through commit and calls the existing licence check. The check, snapshot, template
+  update and audit now share one tenant transaction; no general user-column grants are added.
+- **Product Policy writes** (draft, submit, review) also set tenant RLS and commit their audit
+  in the same transaction. Review uses the `10.47` licence-row lock before changing policy;
+  apply that migration before reviewing a Product Policy. A failed audit or revoked licence
+  rolls back the policy change.
+- **Editing approved text returns it to `DRAFT`** in the service and in a DB trigger, so an
+  approved text cannot change under a pharmacist's name.
+- **Rendering** fills `{{shop_phone}}`, `{{business_hours}}`, `{{shop_address}}` from the store
+  profile via a narrow database read inside the 500 ms budget, so a Redis outage does not spend
+  that budget before shop facts are read. A line whose value is unset (or whose placeholder is unknown) is dropped; the
+  "not a medication approval" footer is always appended by the server.
+  Malformed/non-ASCII/nested/multiline placeholders and placeholder syntax inside shop values
+  also omit the affected line. Multiline shop facts are flattened, not inserted as new sentences.
+- **Starting drafts live in code**, never seeded as rows. They contain only red-flag screening
+  (→ 1669), what to prepare for the pharmacist, when to see a doctor, and how to reach the shop;
+  no medicine names, doses or safety claims (pinned by tests). Content warnings are shown to the
+  pharmacist but do not block approval: the pharmacist is the authority on the text.
+  The 2026-10-07 recheck removes medicine-use/stop/compensation instructions from the built-in
+  drafts. Existing shop drafts and approved rows are never overwritten; shops must review their
+  own copies. Medicine-name warnings use a bounded example list, not an exhaustive safety check.
+- **Approval remains per shop**, explicitly reconfirmed by the user; there is no shared approved
+  platform fallback. Pharmacist attendance/hours and a successful-case reference are not invented:
+  only recorded shop phone, business hours and address can be filled today.
+- **Preview uses actual shop facts**, via the permission-gated editor context query, not sample
+  phone/hours. A server-derived licence hint hides approval controls from unlicensed users; the
+  mutation rechecks it under lock and never trusts that hint as authority.
+- Page: `/admin/pharmacy-guidance` · read `pharmacy.assessment.read` · write
+  `pharmacy.protocol.manage` (approve additionally needs the licence). No new permission.
+- Tests: `scripts/pharmacy-guidance-contract.test.mts` (pure) and
+  `scripts/pharmacy-guidance-db-contract.test.mts` (**not yet run against a database**).
+
 ## Known limitations (MVP scope, decided with the user)
 
 - The queue detail's manual medication picker reads through the pharmacy-scoped
@@ -622,6 +862,14 @@ Covered by `scripts/pharmacy-clinical-evidence-db-contract.test.mts`.
   a draft can move to `PENDING_REVIEW`. Only a licensed pharmacist can move it to
   `APPROVED`, and approval does not enable it automatically. Runtime additionally
   requires `APPROVED + clinically_approved + enabled + PHARMACY_PROTOCOLS_ENABLED`.
+  Draft, submit, review and enable writes now commit their audit in one tenant transaction.
+  Review uses the `10.47` licence-row lock, so a concurrent revocation cannot pass between
+  the check and commit. Concurrent enables of two versions of one protocol are serialized.
+- **Pharmacist licences** are edited at `/admin/pharmacy-protocols/licenses`: change the
+  switch/number, press Save, then confirm the exact person and new state. The backend also
+  requires the confirmation argument and `10.111` checks the tenant and Administrator actor
+  inside the database before the change and audit commit together. The flag and number are
+  shop-recorded evidence; the software does not check an external licence registry.
 - Protocol discovery is data-driven through `display_label` and `trigger_terms`.
   LINE/customer intake and Pharmacy Intake Lab load the same active definitions;
   adding a protocol does not require another hardcoded starter or trigger regex.
@@ -635,7 +883,8 @@ Covered by `scripts/pharmacy-clinical-evidence-db-contract.test.mts`.
 - End-to-end rollout workflow and the migration/protocol/LINE/Lab/compound-rule QA matrix
   are documented in `docs/testing/pharmacy-protocol-workflow-and-test-cases.md`.
 - **`PHARMACY_INTAKE_ENABLED`/`PHARMACY_AI_ENABLED`/`PHARMACY_PROTOCOLS_ENABLED` default to
-  off/empty** — nothing in this module runs until a shop/ops explicitly turns it on, and
+  off/empty** — clinical intake does not run until a shop/ops explicitly turns it on (emergency,
+  refusal guards, non-clinical reads and Product Policy checks remain active independently), and
   even then the 3 seeded protocols ship `enabled=false`/`clinically_approved=false` — a
   pharmacist must review and flip a protocol's `enabled` flag (via
   `bmsSetPharmacyProtocolEnabled`) before any live intake can start.
@@ -681,7 +930,8 @@ Covered by `scripts/pharmacy-clinical-evidence-db-contract.test.mts`.
 
 ## Before relying on this in production
 
-1. Apply migrations `7.57`–`7.73` plus `7.83` and confirm they're idempotent (re-run once).
+1. Apply migrations `7.57`–`7.73` plus `7.83`, `10.47`, and `10.111`; confirm they're
+   idempotent (re-run once) on a throwaway database before rollout.
 2. Set `PHARMACY_INTAKE_ENABLED=true` and `PHARMACY_AI_ENABLED=true` for a dev/sandbox
    tenant only.
 3. As an Administrator, flip at least one real user's pharmacist license switch at

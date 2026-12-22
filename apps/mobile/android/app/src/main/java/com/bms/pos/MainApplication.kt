@@ -6,6 +6,8 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
+import com.bms.pos.shoptrust.ShopTrustNetwork
+import com.bms.pos.shoptrust.ShopTrustPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -14,14 +16,16 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
-          // Packages that cannot be autolinked yet can be added manually here, for example:
-          // add(MyReactNativePackage())
+          // Pins the shop CA for a register paired with a LAN shop server (local-pos-server-lan.md M2).
+          add(ShopTrustPackage())
         },
     )
   }
 
   override fun onCreate() {
     super.onCreate()
+    // Before React Native builds its first OkHttp client for fetch or WebSocket.
+    ShopTrustNetwork.install(this)
     loadReactNative(this)
   }
 }

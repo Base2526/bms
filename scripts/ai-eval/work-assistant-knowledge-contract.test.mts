@@ -8,6 +8,7 @@ import { BMS_PERMISSIONS } from "../../apps/web/lib/bms/permissions.ts";
 import {
   SYSTEM_CAPABILITIES,
   SYSTEM_GUIDES,
+  SYSTEM_LIMITS,
   guideCoversCurrentPath,
   isComprehensiveCurrentPageHelpRequest,
   isCurrentPageHelpRequest,
@@ -17,6 +18,67 @@ import {
 
 const WEB = path.resolve(import.meta.dirname, "../../apps/web");
 const validPermissions = new Set<string>(BMS_PERMISSIONS);
+
+test("kitchen printer guidance states the exact Desktop pilot boundary", () => {
+  const restaurant = SYSTEM_CAPABILITIES.find(entry => entry.id === "restaurant.dine-in");
+  const stations = SYSTEM_LIMITS.find(entry => entry.id === "limits.kitchen-stations");
+  assert.ok(restaurant && stations);
+  for (const language of ["th", "en"] as const) {
+    assert.match(restaurant.limitations[language], /Desktop/);
+    assert.match(restaurant.limitations[language], /pilot/);
+    assert.match(stations.items[language].at(-1) ?? "", /Desktop/);
+    assert.match(stations.items[language].at(-1) ?? "", /pilot/);
+  }
+});
+
+test("promotion questions retrieve verified product and recurring-time rules", () => {
+  for (const [query, id] of [
+    ["ซื้อ A แถม B คนละสินค้า", "products.cross-sku-gift"],
+    ["buy A get B different SKU", "products.cross-sku-gift"],
+    ["เล่น 2 ชั่วโมง แถม 1 ชั่วโมง", "board-game.time-offer-limits"],
+  ]) {
+    const results = searchAssistantKnowledge(query, { locale: "th", permissions: validPermissions, kind: "guide", limit: 5 });
+    assert.ok(results.some((entry) => entry.id === id), `${query} misses ${id}`);
+  }
+});
+
+test("cross-SKU gift guide describes the supported retail POS contract in both languages", () => {
+  const guide = SYSTEM_GUIDES.find((entry) => entry.id === "products.cross-sku-gift");
+  assert.ok(guide);
+  assert.match(guide.summary.th, /รองรับ.*ซื้อ A แถม B/);
+  assert.match(guide.summary.en, /supports.*buy A.*gift B/i);
+  for (const locale of ["th", "en"] as const) {
+    const content = [guide.summary[locale], ...guide.steps[locale], ...guide.warnings[locale]].join(" ");
+    assert.match(content, /RETAIL_POS/);
+    assert.match(content, /10\.41/);
+    assert.doesNotMatch(content, /ยังไม่รองรับโปรแถมข้าม SKU|cross-SKU gifts are not supported/i);
+  }
+  assert.match(guide.steps.th.join(" "), /ใส่.*ของแถม.*ตะกร้า/);
+  assert.match(guide.steps.en.join(" "), /add.*gift.*basket/i);
+});
+
+test("receipt QR tax request guide states review, expiry and PDF copy limits", () => {
+  const guide = SYSTEM_GUIDES.find((entry) => entry.id === "tax.receipt-qr-request");
+  assert.ok(guide);
+  assert.equal(guide.route, "/admin/tax-documents");
+  assert.ok(guide.requiredPermissions.includes("tax.document.view"));
+  for (const locale of ["th", "en"] as const) {
+    const content = [guide.summary[locale], ...guide.prerequisites[locale],
+      ...guide.steps[locale], ...guide.warnings[locale]].join(" ");
+    assert.match(content, /168/);
+    assert.match(content, /3/);
+    assert.match(content, /PDF/);
+    assert.match(content, /e-Tax/);
+  }
+  for (const [query, locale] of [
+    ["ลูกค้าสแกน QR ใบเสร็จขอใบกำกับเต็มรูป", "th"],
+    ["receipt QR full tax invoice request", "en"],
+  ] as const) {
+    const results = searchAssistantKnowledge(query, { locale, permissions: validPermissions,
+      kind: "guide", limit: 5 });
+    assert.equal(results[0]?.id, guide.id, `${locale} must rank the request guide first`);
+  }
+});
 
 test("current-page help is explicit and does not swallow named workflows", () => {
   for (const message of [

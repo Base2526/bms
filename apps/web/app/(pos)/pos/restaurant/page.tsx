@@ -3,20 +3,27 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { AppstoreOutlined, ArrowLeftOutlined, ArrowRightOutlined, AudioMutedOutlined, BellOutlined, ClockCircleOutlined, CloseCircleOutlined, CoffeeOutlined, CustomerServiceOutlined, DownloadOutlined, FileTextOutlined, MergeCellsOutlined, MoreOutlined, PrinterOutlined, QrcodeOutlined, ReloadOutlined, ScissorOutlined, SettingOutlined, ShopOutlined, SoundOutlined, SwapOutlined, TeamOutlined, UserAddOutlined, WalletOutlined } from "@ant-design/icons";
-import { Alert, Button, Checkbox, Input, Modal, Segmented, Spin, Tag, message } from "antd";
+import { AppstoreOutlined, ArrowLeftOutlined, ArrowRightOutlined, AudioMutedOutlined, BellOutlined, CheckCircleFilled, ClockCircleOutlined, CloseCircleOutlined, CoffeeOutlined, CustomerServiceOutlined, DownloadOutlined, FileTextOutlined, FullscreenExitOutlined, FullscreenOutlined, MergeCellsOutlined, MoreOutlined, PrinterOutlined, QrcodeOutlined, ReloadOutlined, ScissorOutlined, SettingOutlined, ShopOutlined, ShoppingOutlined, SoundOutlined, SwapOutlined, TeamOutlined, UserAddOutlined, WalletOutlined } from "@ant-design/icons";
+import { Alert, Button, Checkbox, Input, Modal, Segmented, Spin, Tag, message as antdMessage } from "antd";
 import { cashRoundingForPayments, type CashRounding } from "@/lib/pos/cashRounding";
+import { usePosText } from "@/lib/pos/usePosText";
 import { appendSplitPaymentRow, checkoutBlockReason, rebalanceSplitPayments, type PosPaymentDraft } from "@/lib/pos/paymentDraft";
 import { describePosFailure, describeTransportFailure } from "@/lib/pos/failureMessage";
+import { readPosJson } from "@/lib/pos/response";
+import { safePosDiagnosticRoute } from "@pos-core/diagnosticOperations";
 import {
   CUSTOMER_DISPLAY_CHANNEL,
+  EMPTY_CUSTOMER_DISPLAY,
+  displayBrand, displayMemberName,
   type CustomerDisplayPayload,
 } from "@/lib/pos/customerDisplay";
 import { describeUnmetModifierGroups, unmetModifierGroups } from "@/lib/pos/modifierSelection";
 import { isEnrollablePhone, normalizeEnrollPhone } from "@/lib/pos/memberEnroll";
 import { buildDrawerKick, buildReceipt, type ReceiptLine, type ReceiptPayload } from "@/lib/pos/escpos";
 import { findRememberedPrinter, isWebUsbSupported, requestPrinter, sendToPrinter } from "@/lib/pos/printerClient";
-import { posDeviceStorageNamespace, readPosDeviceToken, requestDesktopOperationalAttention } from "@/lib/pos/deviceTokenClient";
+import { clearPosDeviceToken, posDeviceStorageNamespace, readPosDeviceToken, requestDesktopOperationalAttention } from "@/lib/pos/deviceTokenClient";
+import type { DesktopKitchenPrintJob } from "@/lib/pos/deviceTokenClient";
+import { hasDesktopKitchenPrinterBridge, printDesktopKitchenTicket } from "@/lib/pos/kitchenPrinterClient";
 import { incomingOrderAttentionKeys, incomingOrderNeedsAttention, incomingOrderOperationalState } from "@/lib/pos/incomingOrderAttention";
 import { summarizeDeliveryIntakeControls } from "@/lib/pos/deliveryIntakePresentation";
 import {
@@ -31,17 +38,24 @@ import {
 } from "@pos-core/posPin";
 import { usePosOperatorSession } from "@/components/pos/PosOperatorSession";
 import { usePosStartupPreparation } from "@/components/pos/PosStartupPreparation";
-import { PosWorkspaceContext, type PosIncomingOrderNotice, type PosTab } from "@/components/pos/PosWorkspaceContext";
+import { PosWorkspaceContext, type PosIncomingFeedHealth, type PosIncomingOrderNotice, type PosTab } from "@/components/pos/PosWorkspaceContext";
 import ReceiptPaper from "@/components/pos/ReceiptPaper";
+import { PickupQueueStrip, readPickupQueueEnabled } from "@/components/pos/PickupQueuePanel";
+import { PickupQueueRetryButton } from "@/components/pos/PickupQueueManager";
+import { printDesktopReceipt } from "@/lib/pos/desktopPrinterClient";
+import ReceiptPrinterStatus from "@/components/pos-desktop/ReceiptPrinterStatus";
+import { useReceiptPrinter } from "@/components/pos-desktop/useReceiptPrinter";
 import { posPaymentMethodLabel, receiptDocumentTitle,
   receiptLabel,
   receiptLocale,
   restaurantServiceLabel,
   type ReceiptLanguageMode } from "@/lib/pos/receiptI18n";
 import { useI18n } from "@/lib/i18nContext";
-import { flushSupportActivity, localSupportEventCount, recordSupportActivity } from "@/lib/supportActivity";
+import { flushSupportActivity, localSupportEventCount, localSupportEvidenceSummary, recordSupportActivity } from "@/lib/supportActivity";
 import PosGuideAssistant from "@/components/work-assistant/PosGuideAssistant";
 import RestaurantTableChairs from "@/components/RestaurantTableChairs";
+import RestaurantKioskPanel, { type KioskSubmission } from "@/components/pos/RestaurantKioskPanel";
+import { readKioskHandoff } from "@/lib/pos/kioskHandoff";
 import {
   formatKitchenElapsed,
   groupKitchenTickets,
@@ -51,6 +65,7 @@ import {
   countKitchenDishes,
   kitchenUrgency,
   slaForStationRef,
+  summarizeKitchenPickupQueues,
   ticketMatchesStation,
   PREVIOUS_KITCHEN_STATUS,
   type KitchenBoardGroup,
@@ -62,6 +77,7 @@ import { useLiveRefresh, usePageVisible } from "@/app/hooks/useLiveRefresh";
 import { useWakeLock } from "@/app/hooks/useWakeLock";
 import OrderAlertSettingsModal from "@/components/pos/OrderAlertSettingsModal";
 import { PosConnectionStatus, useRealtimeInvalidation } from "@/components/realtime/RealtimeProvider";
+import DesktopUpdateMenu from "@/components/pos-desktop/DesktopUpdateMenu";
 import {
   alertPollIntervalMs,
   describeAgo,
@@ -83,7 +99,7 @@ const RetailPosWorkspace = dynamic(() => import("@/app/(pos)/pos/page"), {
 });
 
 /** เหตุการณ์ที่จอนี้เห็นจริง — หน้าตั้งค่าแสดงเฉพาะชุดนี้ ไม่ยื่นตัวเลือกที่ตั้งแล้วไม่มีผล */
-const RESTAURANT_ALERT_KINDS: readonly AlertKind[] = ["ORDER_ACTION", "ORDER_NEW", "QR_PENDING", "FOOD_READY", "SLA_LATE"] as const;
+const RESTAURANT_ALERT_KINDS: readonly AlertKind[] = ["ORDER_ACTION", "ORDER_NEW", "QR_PENDING", "FOOD_READY", "PICKUP_READY", "SLA_LATE"] as const;
 const INCOMING_ORDER_REALTIME_EVENTS = [
   "order.created", "order.paid", "order.status_changed", "order.cancelled", "order.fulfillment_changed",
 ] as const;
@@ -104,10 +120,10 @@ const LOCAL_CHECK_KEY_PREFIX = "bms.pos.restaurantCheck.";
 // กันแท็บเล็ตที่ถูกหยิบมาเช้าวันถัดไปแล้วเปิดบิลค้างของเมื่อวานขึ้นมาเงียบ ๆ
 // ค่าเท่ากับ LOCAL_CART_DRAFT_MAX_AGE_MS ของหน้าค้าปลีก (ครอบหนึ่งกะเต็ม)
 const LOCAL_CHECK_MAX_AGE_MS = 8 * 60 * 60 * 1000;
-type RestaurantScreen = "ORDER" | "FLOOR" | "INCOMING" | "QUEUE" | "QR" | "CALLS" | "KITCHEN" | "BILLS" | "SHIFT" | "OTHER";
+type RestaurantScreen = "ORDER" | "FLOOR" | "INCOMING" | "QUEUE" | "QR" | "KIOSK" | "CALLS" | "KITCHEN" | "BILLS" | "SHIFT" | "SETTINGS" | "OTHER";
 type OtherWorkTab = Extract<PosTab, "sell" | "returns" | "stock" | "deposits">;
 const OTHER_WORK_TABS: readonly OtherWorkTab[] = ["sell", "returns", "stock", "deposits"];
-const RESTAURANT_SCREENS: RestaurantScreen[] = ["ORDER", "FLOOR", "INCOMING", "QUEUE", "QR", "CALLS", "KITCHEN", "BILLS", "SHIFT", "OTHER"];
+const RESTAURANT_SCREENS: RestaurantScreen[] = ["ORDER", "FLOOR", "INCOMING", "QUEUE", "QR", "KIOSK", "CALLS", "KITCHEN", "BILLS", "SHIFT", "SETTINGS", "OTHER"];
 // จอครัวที่ติดผนังต้องปักหมุดลิงก์ได้ — ?screen=kitchen ชนะค่าที่จำไว้เสมอ จึงตรงแม้
 // เครื่องนั้นล้าง site data หรือเปิดในโหมดส่วนตัว (ล้อรูปแบบ ?surface=retail ที่มีอยู่แล้ว)
 //
@@ -115,17 +131,26 @@ const RESTAURANT_SCREENS: RestaurantScreen[] = ["ORDER", "FLOOR", "INCOMING", "Q
 // ทุกครั้งที่สลับจอ การโหลดครั้งถัดไป *ทุกครั้ง* จะดูเหมือนลิงก์ที่คนตั้งใจปักหมุด แล้ว
 // การคืนค่าอื่น (บิลที่ทำอยู่) ถูกข้ามไปเงียบ ๆ · พารามิเตอร์นี้ต้องมีเมื่อ "คนตั้งใจใส่" เท่านั้น
 const SCREEN_FROM_URL: Record<string, RestaurantScreen> = {
-  order: "ORDER", sell: "ORDER", floor: "FLOOR", table: "FLOOR", tables: "FLOOR", incoming: "INCOMING", delivery: "INCOMING", queue: "QUEUE", waitlist: "QUEUE", booking: "QUEUE", qr: "QR", qrorders: "QR", calls: "CALLS", service: "CALLS", kitchen: "KITCHEN", kds: "KITCHEN", bills: "BILLS", receipts: "BILLS", shift: "SHIFT", other: "OTHER",
+  order: "ORDER", sell: "ORDER", floor: "FLOOR", table: "FLOOR", tables: "FLOOR", incoming: "INCOMING", delivery: "INCOMING", queue: "QUEUE", waitlist: "QUEUE", booking: "QUEUE", qr: "QR", qrorders: "QR", kiosk: "KIOSK", calls: "CALLS", service: "CALLS", kitchen: "KITCHEN", kds: "KITCHEN", bills: "BILLS", receipts: "BILLS", shift: "SHIFT", settings: "SETTINGS", setup: "SETTINGS", other: "OTHER",
 };
 const OPEN_CHECK_STATUSES = ["OPEN", "CLOSING"];
+
+class RestaurantApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "RestaurantApiError";
+  }
+}
+
 const isOpenCheckStatus = (status: string | null | undefined) => OPEN_CHECK_STATUSES.includes(status ?? "");
 const queueStatusLabels = (t: Translate): Record<string, string> => ({
+  REQUESTED: t("pos_restaurant.queue_requested"),
   WAITING: t("pos_restaurant.queue_waiting"), CALLED: t("pos_restaurant.queue_called"),
   SEATED: t("pos_restaurant.queue_seated"), CANCELLED: t("pos_restaurant.queue_cancelled"),
   NO_SHOW: t("pos_restaurant.queue_no_show"),
 });
 type Staff = { id: string; name: string | null; email: string | null; hasPin: boolean };
-type Session = { device: { id: string; code: string; name: string | null; registeredPosNo?: string | null }; location: { id: string; name: string; branchCode: string } | null; shift: { id: string; openedAt: string; openingFloat: number } | null; cashiers: Staff[]; approvers: Array<Staff & { approvals: string[] }>; kitchenOperators: Staff[]; businessArchetype?: string | null; store?: { taxId: string | null; receiptLanguageMode: ReceiptLanguageMode; address?: string | null; phone?: string | null; logoUrl?: string | null; paymentQr?: { payload: string; accountName: string | null; promptpayId: string | null } | null }; vat: { registered?: boolean; priceIncludesVat?: boolean; rate?: number; cashRounding?: CashRounding } };
+type Session = { device: { id: string; code: string; name: string | null; registeredPosNo?: string | null }; location: { id: string; name: string; branchCode: string; pickupQueue?: { enabled: boolean; autoHideMinutes: number; showPreparing: boolean; boardMessage: string | null } } | null; shift: { id: string; openedAt: string; openingFloat: number } | null; cashiers: Staff[]; approvers: Array<Staff & { approvals: string[] }>; kitchenOperators: Staff[]; businessArchetype?: string | null; store?: { name?: string | null; businessHours?: string | null; website?: string | null; taxId: string | null; receiptLanguageMode: ReceiptLanguageMode; address?: string | null; phone?: string | null; logoUrl?: string | null; customerDisplayBackgroundUrl?: string | null; customerDisplayPromoSlides?: string[]; customerDisplayPromoIntervalSeconds?: number; paymentQr?: { payload: string; accountName: string | null; promptpayId: string | null } | null }; vat: { registered?: boolean; priceIncludesVat?: boolean; rate?: number; cashRounding?: CashRounding } };
 type RestaurantServiceMode = "DINE_IN" | "TAKEAWAY";
 type FloorCheck = { id: string; status: string; guestCount: number; amountDue: number; openedAt: string; itemCount: number; unsentCount: number; version: number; reservedVersion: number | null; splitGroupNo: number;
   serviceMode?: RestaurantServiceMode;
@@ -136,17 +161,17 @@ type TakeawayCheck = FloorCheck & { label: string; serviceMode: "TAKEAWAY" };
 type Floor = { areas: Array<{ id: string; name: string; sortOrder: number }>; tables: DiningTable[];
   takeawayChecks?: TakeawayCheck[];
 };
-type WaitlistEntry = { id: string; kind: "WALK_IN" | "RESERVATION"; status: string; serviceDate: string; queueNo: number | null; reservedFor: string | null; partySize: number; guestName: string | null; guestPhone: string | null; note: string | null; preferredTableId: string | null; preferredTableCode: string | null; seatedTableId: string | null; seatedTableCode: string | null; checkId: string | null; calledAt: string | null; seatedAt: string | null; closedAt: string | null; createdAt: string };
-type WaitlistBoard = { entries: WaitlistEntry[]; waitingCount: number; calledCount: number; waitingGuests: number };
+type WaitlistEntry = { id: string; kind: "WALK_IN" | "RESERVATION"; status: string; source: "STAFF" | "CUSTOMER_AI"; serviceDate: string; queueNo: number | null; reservedFor: string | null; partySize: number; guestName: string | null; guestPhone: string | null; note: string | null; preferredTableId: string | null; preferredTableCode: string | null; seatedTableId: string | null; seatedTableCode: string | null; checkId: string | null; calledAt: string | null; seatedAt: string | null; closedAt: string | null; createdAt: string };
+type WaitlistBoard = { entries: WaitlistEntry[]; requestedCount: number; waitingCount: number; calledCount: number; waitingGuests: number };
 const FLOOR_TABLE_SIZE = {
   round: { width: 96, height: 96 },
   rect: { width: 128, height: 76 },
 } as const;
-type CheckItem = { id: string; sku: string; productName: string; size: string; packQty: number; packCode: string | null; unitName: string | null; packPrice: number | null; lineAmount: number | null; modifierCodes: string[]; modifierNames: string[]; kitchenNote: string | null; status: "NEW" | "SENT" | "CANCELLED"; roundNo: number | null; sentAt: string | null; kitchenStatus: string | null };
+type CheckItem = { id: string; sku: string; productName: string; size: string; packQty: number; packCode: string | null; unitName: string | null; packPrice: number | null; lineAmount: number | null; modifierCodes: string[]; modifierNames: string[]; kitchenNote: string | null; status: "NEW" | "SENT" | "CANCELLED"; roundNo: number | null; sentAt: string | null; kitchenStatus: string | null; sourceKind?: "KIOSK" | "POS_STAFF" | "ONLINE_QR" | "UNKNOWN"; kioskRequestCode?: string | null };
 type RestaurantCheck = { id: string;
   serviceMode: RestaurantServiceMode;
   tableId: string | null;
-  tableCode: string; tableName: string; areaName: string; status: string; guestCount: number; amountDue: number; version: number; reservedVersion: number | null; hasCurrentOrder: boolean; reservationStatus: string | null; reservationLost: boolean; openedAt: string; splitGroupNo: number; splitFromCheckId: string | null; items: CheckItem[] };
+  tableCode: string; tableName: string; areaName: string; status: string; guestCount: number; amountDue: number; unsentAmount?: number | null; estimatedTotal?: number | null; version: number; reservedVersion: number | null; hasCurrentOrder: boolean; reservationStatus: string | null; reservationLost: boolean; openedAt: string; splitGroupNo: number; splitFromCheckId: string | null; items: CheckItem[] };
 type SearchItem = { sku: string; name: string; price: number; availableTotal: number; availableSizes: Array<{ size: string; available: number; price?: number }> };
 type MenuItem = SearchItem & {
   kitchenStation: string | null;
@@ -220,13 +245,18 @@ type RestaurantPricingPreview = {
   manualDiscount: number;
   totalDiscount: number;
   pointsWillEarn: number | null;
+  pointsEarnBlock: PosLoyaltyStatus["block"];
+  loyaltyEnabled: boolean;
 };
 type SettlementResult = {
   status: "SOLD"; orderId: string; total: number; cashTendered: number | null; cashChange: number | null;
-  docNo: string | null; receiptNo: string | null; billNo: string | null;
+  docNo: string | null; receiptNo: string | null; billNo: string | null; taxRequestUrl: string | null;
   vat: { rate: number; vatAmount: number; netBeforeVat: number; exemptAmount?: number; roundingAmount?: number } | null;
   roundingAmount: number; discountLines: Array<{ source?: string; label: string; amount: number; pointsUsed?: number }>;
   pointsEarned: number | null; pointsBalance: number | null; kitchenTickets: number; replayed: boolean;
+  /** เลขคิวรับของ (10.111) — เฉพาะบิลกลับบ้านของเครื่องที่เปิดโหมดคิว */
+  pickupQueue?: { id: string; queueNo: number; label: string } | null;
+  pickupQueueError?: string | null;
 };
 type SettlementReceipt = {
   result: SettlementResult; check: RestaurantCheck; member: PosMember | null; at: string;
@@ -238,7 +268,7 @@ type SettlementReceipt = {
   payments: Array<{ method: string; amount: number; ref: string | null; cashTendered: number | null; cashChange: number | null }>;
 };
 type RecentReceipt = {
-  orderId: string; docNo: string | null; receiptNo: string | null; billNo: string | null;
+  orderId: string; docNo: string | null; receiptNo: string | null; billNo: string | null; taxRequestUrl: string | null;
   total: number; cashTendered: number | null; cashChange: number | null; soldAt: string;
   cashierName: string | null; locationName: string | null; branchCode: string | null; posLabel: string | null;
   posDeviceId: string | null; shiftId: string | null; orderStatus: string; voidedAt: string | null;
@@ -247,6 +277,8 @@ type RecentReceipt = {
   vat: SettlementResult["vat"]; roundingAmount: number;
   memberName: string | null; memberNo: string | null; pointsEarned?: number | null; pointsBalance?: number | null;
   discountLines: SettlementResult["discountLines"];
+  /** เลขคิวรับของ (10.111) — server ส่งมากับบิลที่เคยออกเลข */
+  pickupQueueLabel?: string | null;
   payments: Array<{ method: string; amount: number; ref: string | null; cashTendered: number | null; cashChange: number | null }>;
   lines: Array<{ receiptName: string; size: string; packQty: number; lineTotal: number; unitName: string }>;
 };
@@ -324,7 +356,7 @@ const MENU_CARD_TINTS = [
 // ภาพอาหารบนการ์ด — วาดด้วย SVG ในโค้ด ไม่โหลดจาก CDN ตามเหตุผลเดียวกับที่หน้านี้
 // ไม่โหลดฟอนต์ภายนอก (จอนี้ต้องทำงานตอนเน็ตร้านหลุด) · ใช้เมื่อสินค้ายังไม่มีรูปจริง
 // ถ้าร้านอัปโหลดรูปเมนูไว้ที่ /admin/products รูปจริงชนะเสมอ
-const DISH_ART: Record<string, (a: string) => JSX.Element> = {
+const DISH_ART: Record<string, (a: string) => React.JSX.Element> = {
   RICE: (a) => <svg viewBox="0 0 100 100" width="100%" height="100%" aria-hidden="true">
     <ellipse cx="50" cy="64" rx="34" ry="15" fill={a} opacity=".28" />
     <path d="M20 62c0-13 13-22 30-22s30 9 30 22z" fill={a} />
@@ -445,7 +477,7 @@ function MenuModifierGroups({ modifiers, selected, onChange }: {
     </fieldset>;
   })}</div>;
 }
-type KitchenTicket = { id: string; orderId: string | null; checkId: string | null; tableCode: string | null; tableName: string | null; roundNo: number | null; kitchenNote: string | null; stationId: string | null; station: string | null; status: string; modifierCodes: string[]; productName: string; size: string; packQty: number | null; qty: number; createdAt: string };
+type KitchenTicket = { id: string; orderId: string | null; checkId: string | null; tableCode: string | null; tableName: string | null; roundNo: number | null; kitchenNote: string | null; stationId: string | null; station: string | null; status: string; modifierCodes: string[]; productName: string; size: string; packQty: number | null; qty: number; createdAt: string; pickupQueueLabel?: string | null };
 
 // สีเลนอ้างตัวแปรของหน้า ไม่ใช่ค่าคงที่ — ค่าคงที่จะค้างสว่างในโหมดมืด และตัวเลขจำนวน
 // บนตั๋ว (.ticketQty) ใช้สีนี้เป็น "ตัวหนังสือ" ซึ่งต้องอ่านออกจากอีกฝั่งครัว
@@ -512,6 +544,9 @@ const lineKitchenStates = (t: Translate): Record<string, { label: string; color:
 });
 
 export default function RestaurantPosPage() {
+  const [message, messageContextHolder] = antdMessage.useMessage();
+  const posText = usePosText();
+  const receiptPrinter = useReceiptPrinter();
   const router = useRouter();
   const { operator: rememberedOperator, rememberOperator, clearOperator } = usePosOperatorSession();
   const { takeRestaurantStartupResponse } = usePosStartupPreparation();
@@ -524,10 +559,19 @@ export default function RestaurantPosPage() {
   const MENU_SOLD_OUT_REASONS = useMemo(() => menuSoldOutReasons(t), [t]);
   const KITCHEN_NOTE_SHORTCUTS = useMemo(() => kitchenNoteShortcuts(t), [t]);
   const [token, setToken] = useState("");
+  const [tokenRejected, setTokenRejected] = useState(false);
   const [deviceStorageNamespace, setDeviceStorageNamespace] = useState("");
+  // เลขคิวรับของ (10.111) — สวิตช์เดียวกับหน้าขาย /pos (เก็บตามเครื่อง) ใช้กับบิลกลับบ้านเท่านั้น
+  const [pickupQueueEnabled, setPickupQueueEnabled] = useState(false);
+  const [pickupQueueRefresh, setPickupQueueRefresh] = useState(0);
+  useEffect(() => {
+    if (deviceStorageNamespace) setPickupQueueEnabled(readPickupQueueEnabled(deviceStorageNamespace));
+  }, [deviceStorageNamespace]);
   const [ready, setReady] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const pickupQueueActive = pickupQueueEnabled || session?.location?.pickupQueue?.enabled === true;
   const [floor, setFloor] = useState<Floor>({ areas: [], tables: [] });
+  const [floorLoaded, setFloorLoaded] = useState(false);
   const [tickets, setTickets] = useState<KitchenTicket[]>([]);
   // ตัวนับเวลาบนใบต้องเดินเอง ไม่ใช่ขยับตอน poll — ครัวมองจออยู่ตลอดและ 5 วินาทีของ
   // poll ทำให้ตัวเลขกระตุก · เก็บเป็น "เวลาที่จอเชื่อ" ก้อนเดียวเพื่อให้ทุกใบนับตรงกัน
@@ -548,6 +592,7 @@ export default function RestaurantPosPage() {
   const knownTicketIds = useRef<Set<string> | null>(null);
   const knownReadyTicketIds = useRef<Set<string> | null>(null);
   const knownQrSubmissionIds = useRef<Set<string> | null>(null);
+  const knownKioskSubmissionIds = useRef<Set<string> | null>(null);
   const knownServiceCallIds = useRef<Set<string> | null>(null);
   const knownIncomingActionKeys = useRef<Set<string> | null>(null);
   const incomingRequestSequenceRef = useRef(0);
@@ -588,8 +633,15 @@ export default function RestaurantPosPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [qrSubmissions, setQrSubmissions] = useState<QrSubmission[]>([]);
+  const [kioskSubmissions, setKioskSubmissions] = useState<KioskSubmission[]>([]);
+  const [kioskActive, setKioskActive] = useState(false);
+  const [kioskHandoff, setKioskHandoff] = useState<{ pendingCount: number; openShiftCount: number } | null>(null);
   const [serviceCalls, setServiceCalls] = useState<ServiceCall[]>([]);
   const [incomingOrders, setIncomingOrders] = useState<IncomingOrderNotice[]>([]);
+  const [incomingFeedHealth, setIncomingFeedHealth] = useState<PosIncomingFeedHealth>({
+    status: "CHECKING",
+    error: null,
+  });
   const [restaurantOrdersPaused, setRestaurantOrdersPaused] = useState(false);
   const [deliveryIntakeState, setDeliveryIntakeState] = useState<"ACCEPTING" | "PARTIAL" | "PAUSED">("ACCEPTING");
   const [deliveryPauseControlledElsewhere, setDeliveryPauseControlledElsewhere] = useState(false);
@@ -612,7 +664,7 @@ export default function RestaurantPosPage() {
   const [openTable, setOpenTable] = useState<DiningTable | null>(null);
   // โต๊ะที่แยกบิลแล้วมีบิลเปิดอยู่หลายใบ — แตะโต๊ะต้องถามก่อนว่าจะเปิดใบไหน
   const [billPickerTable, setBillPickerTable] = useState<DiningTable | null>(null);
-  const [waitlist, setWaitlist] = useState<WaitlistBoard>({ entries: [], waitingCount: 0, calledCount: 0, waitingGuests: 0 });
+  const [waitlist, setWaitlist] = useState<WaitlistBoard>({ entries: [], requestedCount: 0, waitingCount: 0, calledCount: 0, waitingGuests: 0 });
   const [queueFormOpen, setQueueFormOpen] = useState<"WALK_IN" | "RESERVATION" | null>(null);
   const [queueParty, setQueueParty] = useState(2);
   const [queueName, setQueueName] = useState("");
@@ -641,6 +693,7 @@ export default function RestaurantPosPage() {
   const [discountApproverId, setDiscountApproverId] = useState("");
   const [discountApproverPin, setDiscountApproverPin] = useState("");
   const [pricingPreview, setPricingPreview] = useState<RestaurantPricingPreview | null>(null);
+  const [pricingDisplayKey, setPricingDisplayKey] = useState<string | null>(null);
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [pricingLoading, setPricingLoading] = useState(false);
   // ⚠️ "ค้นแล้วไม่พบ" ต้องแยกจาก "ยังไม่ได้ค้น" ให้ออก — `memberResults.length === 0` เป็นจริง
@@ -653,6 +706,7 @@ export default function RestaurantPosPage() {
   const [enrollPhone, setEnrollPhone] = useState("");
   const [enrollName, setEnrollName] = useState("");
   const [settlementReceipt, setSettlementReceipt] = useState<SettlementReceipt | null>(null);
+  const [settlementReceiptExpanded, setSettlementReceiptExpanded] = useState(false);
   const [recentReceipts, setRecentReceipts] = useState<RecentReceipt[]>([]);
   const [recentQuery, setRecentQuery] = useState("");
   const [selectedReceipt, setSelectedReceipt] = useState<ReceiptSelection | null>(null);
@@ -697,6 +751,22 @@ export default function RestaurantPosPage() {
   // of a newly selected table from inheriting the previous table's customer before the cleanup
   // effect below runs.
   const checkMember = memberCheckIdRef.current === (check?.id ?? null) ? selectedMember : null;
+  const pricingDisplayRequestKey = JSON.stringify([check?.id, check?.version, check?.amountDue,
+    checkMember?.customerId, couponCode.trim(), pointsToRedeem, manualDiscount]);
+  const currentPricingPreview = pricingDisplayKey === pricingDisplayRequestKey && !pricingLoading && !pricingError
+    && pricingPreview?.status === "READY" ? pricingPreview : null;
+  const checkoutLoyalty = checkMember ? (currentPricingPreview ? {
+    enabled: currentPricingPreview.loyaltyEnabled,
+    pointsForAmount: currentPricingPreview.pointsWillEarn,
+    block: currentPricingPreview.pointsEarnBlock,
+  } : null) : memberLoyalty?.block === "PROGRAM_DISABLED" ? memberLoyalty : null;
+  // Reuse the checkout's existing rounding result on both screens.
+  const checkoutBaseDue = pricingPreview?.amountDue ?? check?.amountDue ?? 0;
+  const checkoutDue = check == null ? 0 : Math.round((checkoutBaseDue + cashRoundingForPayments(
+    checkoutBaseDue,
+    session?.vat.cashRounding ?? "NONE",
+    payments
+  )) * 100) / 100;
   // จอฝั่งลูกค้าต้องมีเจ้าของเพียงคนเดียว: เมื่อเปิดงานขายทั่วไป workspace ที่ฝังจะส่ง
   // ตะกร้าของมันเอง ส่วน shell ร้านอาหารหยุดตอบ hello/ส่งบิลโต๊ะชั่วคราว ไม่อย่างนั้นสอง
   // BroadcastChannel จะผลัดกันเขียนคนละยอดบนจอลูกค้า
@@ -757,36 +827,69 @@ export default function RestaurantPosPage() {
   }, [embeddedOtherWorkActive]);
   useEffect(() => {
     if (embeddedOtherWorkActive) return;
-    if (!check) {
-      if (settlementReceipt) return;
-      const empty: CustomerDisplayPayload = {
-        lines: [], itemCount: 0, total: 0, discountTotal: 0, amountDue: 0,
-        memberName: null, pointsEarned: null, paymentQr: null, finished: null,
-      };
-      displayPayloadRef.current = empty;
-      displayChannel.current?.postMessage(empty);
+    const publish = (payload: CustomerDisplayPayload) => {
+      displayPayloadRef.current = payload;
+      displayChannel.current?.postMessage(payload);
+    };
+    const idle = { ...EMPTY_CUSTOMER_DISPLAY, brand: displayBrand(session) };
+    if (!token || tokenRejected || !session?.shift || !actorUserId || !actorPin) {
+      publish(idle);
       return;
     }
+    if (!check && settlementReceipt) {
+      publish({
+        ...idle,
+        total: settlementReceipt.result.total,
+        amountDue: settlementReceipt.result.total,
+        memberAttached: Boolean(settlementReceipt.member),
+        memberName: displayMemberName(settlementReceipt.member?.name),
+        pointsBalance: settlementReceipt.result.pointsBalance,
+        pointsEarned: settlementReceipt.result.pointsEarned,
+        finished: {
+          id: settlementReceipt.result.orderId,
+          completedAt: Date.parse(settlementReceipt.at),
+          taxRequestUrl: settlementReceipt.result.taxRequestUrl,
+          total: settlementReceipt.result.total,
+          tendered: settlementReceipt.result.cashTendered,
+          change: settlementReceipt.result.cashChange,
+          pickupQueueLabel: settlementReceipt.result.pickupQueue?.label ?? null,
+        },
+      });
+      return;
+    }
+    if (!check || (screen !== "ORDER" && !checkoutOpen)) {
+      publish(idle);
+      return;
+    }
+    const pendingPricing = checkoutOpen && (pricingLoading || Boolean(pricingError)
+      || pricingDisplayKey !== pricingDisplayRequestKey || pricingPreview?.status !== "READY");
     const sentItems = check.items.filter((item) => item.status === "SENT" && item.lineAmount != null);
     let itemCount = 0;
     for (const item of sentItems) itemCount += item.packQty;
     const payload: CustomerDisplayPayload = {
+      brand: displayBrand(session),
+      checkout: checkoutOpen,
+      pendingApproval: checkoutOpen && Number(manualDiscount) > 0,
+      pendingPricing,
       lines: sentItems.map((item) => ({
         name: item.productName, size: item.size && item.size !== "-" ? item.size : null,
         qty: item.packQty, unitName: item.unitName ?? "", amount: item.lineAmount!,
       })),
       itemCount,
-      total: pricingPreview?.subtotal ?? check.amountDue,
-      discountTotal: pricingPreview?.totalDiscount ?? 0,
-      amountDue: pricingPreview?.amountDue ?? check.amountDue,
-      memberName: checkMember?.name ?? null,
+      total: checkoutOpen ? pricingPreview?.subtotal ?? check.amountDue : check.amountDue,
+      discountTotal: checkoutOpen ? pricingPreview?.totalDiscount ?? 0 : 0,
+      amountDue: checkoutOpen ? checkoutDue : check.amountDue,
+      memberAttached: Boolean(checkMember),
+      memberName: displayMemberName(checkMember?.name),
+      pointsBalance: checkMember?.pointsBalance ?? null,
+      pointsWillEarn: checkoutOpen ? pricingPreview?.pointsWillEarn ?? null : null,
       pointsEarned: null,
       paymentQr: (() => {
         const configuredQr = session?.store?.paymentQr;
         const qrAmount = Math.round(payments
           .filter((payment) => payment.method === "QR")
           .reduce((sum, payment) => sum + Math.max(0, Number(payment.amount) || 0), 0) * 100) / 100;
-        return checkoutOpen && configuredQr && qrAmount > 0
+        return checkoutOpen && !pendingPricing && !(Number(manualDiscount) > 0) && configuredQr && qrAmount > 0
           ? { ...configuredQr, amount: qrAmount }
           : null;
       })(),
@@ -794,27 +897,7 @@ export default function RestaurantPosPage() {
     };
     displayPayloadRef.current = payload;
     displayChannel.current?.postMessage(payload);
-  }, [check, checkMember, pricingPreview, settlementReceipt, checkoutOpen, payments, session?.store?.paymentQr, embeddedOtherWorkActive]);
-  useEffect(() => {
-    if (embeddedOtherWorkActive) return;
-    if (!settlementReceipt) return;
-    const payload: CustomerDisplayPayload = {
-      lines: [], itemCount: 0,
-      total: settlementReceipt.result.total + settlementReceipt.result.discountLines.reduce((sum, line) => sum + line.amount, 0),
-      discountTotal: settlementReceipt.result.discountLines.reduce((sum, line) => sum + line.amount, 0),
-      amountDue: settlementReceipt.result.total,
-      memberName: settlementReceipt.member?.name ?? null,
-      pointsEarned: settlementReceipt.result.pointsEarned,
-      paymentQr: null,
-      finished: {
-        total: settlementReceipt.result.total,
-        tendered: settlementReceipt.result.cashTendered,
-        change: settlementReceipt.result.cashChange,
-      },
-    };
-    displayPayloadRef.current = payload;
-    displayChannel.current?.postMessage(payload);
-  }, [settlementReceipt, embeddedOtherWorkActive]);
+  }, [check, checkMember, pricingPreview, pricingLoading, pricingError, pricingDisplayKey, pricingDisplayRequestKey, settlementReceipt, checkoutOpen, checkoutDue, payments, manualDiscount, session, embeddedOtherWorkActive, token, tokenRejected, actorUserId, actorPin, screen]);
   useEffect(() => {
     const checkId = check?.id ?? null;
     if (memberCheckIdRef.current === checkId) return;
@@ -848,7 +931,7 @@ export default function RestaurantPosPage() {
       void loadPricingPreview().catch(() => undefined);
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [checkoutOpen, check?.id, check?.amountDue, checkMember?.customerId, couponCode, pointsToRedeem, manualDiscount]);
+  }, [checkoutOpen, check?.id, check?.version, check?.amountDue, checkMember?.customerId, couponCode, pointsToRedeem, manualDiscount]);
   const staff = useMemo(() => { const map = new Map<string, Staff>(); for (const person of [...(session?.cashiers ?? []), ...(session?.approvers ?? []), ...(session?.kitchenOperators ?? [])]) map.set(person.id, person); return [...map.values()]; }, [session]);
   const visibleTables = activeArea ? floor.tables.filter((table) => table.areaId === activeArea) : floor.tables;
   // พิกัดเป็นข้อมูลผังจริงจากหลังบ้าน จึงต้องรักษาหน่วย px เดียวกับ editor และให้ viewport
@@ -948,6 +1031,7 @@ export default function RestaurantPosPage() {
     ]);
   const unsentInCheck = check?.items.filter((item) => item.status === "NEW").length ?? 0;
   const pendingQrSubmissions = qrSubmissions.filter((submission) => submission.status === "PENDING");
+  const pendingKioskSubmissions = kioskSubmissions.filter((submission) => submission.status === "PENDING");
   const pendingServiceCalls = serviceCalls.filter((call) => call.status === "PENDING");
   const selectedQrSubmission = qrSubmissions.find((submission) => submission.id === qrSelectedId)
     ?? pendingQrSubmissions[0] ?? qrSubmissions[0] ?? null;
@@ -1020,23 +1104,15 @@ export default function RestaurantPosPage() {
   // แล้วเจอ error ต่อหน้าลูกค้า (เกณฑ์มาจาก server ที่เดียว ไม่ให้จอเดาเอง)
   const reservationLost = Boolean(check?.reservationLost);
   const paymentTotal = Math.round(payments.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0) * 100) / 100;
-  // ⚠️ เดิมปัดเศษเฉพาะตอนมีช่องทางเดียว ขณะที่ server ปัดเมื่อ **ทุกช่องทาง** เป็นเงินสด
-  // → บิลที่แบ่งจ่ายเงินสดสองช่องทางจอไม่ปัดแต่ server ปัด แล้วบิลถูกทิ้งทั้งใบ
-  const checkoutBaseDue = pricingPreview?.amountDue ?? check?.amountDue ?? 0;
-  const checkoutDue = check == null ? 0 : Math.round((checkoutBaseDue + cashRoundingForPayments(
-    checkoutBaseDue,
-    session?.vat.cashRounding ?? "NONE",
-    payments
-  )) * 100) / 100;
   // เหตุผลเดียวที่ทั้งปุ่มยืนยัน แถบสรุป และ settle() ใช้ร่วมกัน — สามที่ตัดสินเองจะ drift
   // แล้ววันหนึ่งปุ่มกดได้แต่ settle ปฏิเสธ (หรือแย่กว่า: กดได้แล้ว server ปฏิเสธกลางบิล)
-  const paymentBlock = check == null ? null : checkoutBlockReason(payments, checkoutDue);
+  const paymentBlock = check == null ? null : checkoutBlockReason(payments, checkoutDue, posText);
   const manualApprovalBlock = Number(manualDiscount) > 0 && !discountReason.trim()
     ? t("pos_restaurant.discount_reason_required")
     : Number(manualDiscount) > 0 && (!discountApproverId || !discountApproverPin)
       ? t("pos_restaurant.discount_approver_required")
       : null;
-  const checkoutBlock = checkoutOpen && !pricingPreview
+  const checkoutBlock = checkoutOpen && (!pricingPreview || pricingDisplayKey !== pricingDisplayRequestKey)
     ? t("pos_restaurant.discount_preview_loading")
     : pricingLoading
       ? t("pos_restaurant.discount_preview_loading")
@@ -1059,32 +1135,54 @@ export default function RestaurantPosPage() {
     person.hasPin && person.id !== actorUserId && person.approvals.includes("pos.discount.approve")
   );
 
-  async function json(url: string, init?: RequestInit) {
+  async function json(url: string, init?: RequestInit): Promise<any> {
     const startedAt = Date.now();
     const method = String(init?.method ?? "GET").toUpperCase();
     if (method === "GET" && !init?.body) {
       const prepared = takeRestaurantStartupResponse(token, url);
       if (prepared !== undefined) return prepared;
     }
-    const response = await fetch(url, { ...init, headers: { "x-pos-device-token": token, ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers ?? {}) }, cache: "no-store" });
-    const body = await response.json().catch(() => ({}));
-    if (method !== "GET" || !response.ok) {
-      let requestedAction = method;
-      try {
-        const requestBody = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-        if (typeof requestBody?.action === "string") requestedAction = requestBody.action.slice(0, 80);
-      } catch {}
+    let response: Response;
+    let body: Record<string, any>;
+    let attemptId: string | undefined;
+    let serverResponded = false;
+    try {
+      ({ response, body, attemptId, serverResponded } = await readPosJson(url, { ...init, headers: { "x-pos-device-token": token, ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers ?? {}) }, cache: "no-store" }));
+    } catch (cause) {
+      // fetch rejection has no response/status (network, DNS, TLS or timeout abort). Do not leak
+      // browser-specific "Failed to fetch"/AbortError strings onto an operator screen.
+      const failure = cause as { code?: unknown; httpStatus?: unknown; attemptId?: unknown; serverResponded?: unknown };
       recordSupportActivity(supportScope, {
-        category: "pos.restaurant",
-        action: `restaurant.api.${requestedAction.toLowerCase()}`,
+        category: "pos", action: "restaurant.api.failed", status: "error",
+        locationId: session?.location?.id ?? null, deviceId: session?.device?.id ?? null,
+        correlationId: typeof failure.attemptId === "string" ? failure.attemptId : null,
+        context: { route: safePosDiagnosticRoute(url.split("?")[0]) ?? "/api/pos",
+          errorCode: typeof failure.code === "string" ? failure.code : "POS_NETWORK",
+          httpStatus: typeof failure.httpStatus === "number" ? failure.httpStatus : null,
+          durationMs: Date.now() - startedAt, online: navigator.onLine,
+          serverResponded: failure.serverResponded === true, source: "restaurant-pos",
+          outcome: method === "GET" ? "read_failed" : "unknown" },
+      });
+      const transportMessage = cause instanceof Error ? cause.message : describeTransportFailure(0, navigator.onLine, method);
+      throw new RestaurantApiError(transportMessage, 0);
+    }
+    if (method !== "GET" || !response.ok) {
+      recordSupportActivity(supportScope, {
+        category: "pos",
+        action: "restaurant.api.result",
         status: response.ok ? "success" : "error",
         locationId: session?.location?.id ?? null,
         deviceId: session?.device?.id ?? null,
+        correlationId: attemptId ?? null,
         context: {
-          route: url.split("?")[0],
+          route: safePosDiagnosticRoute(url.split("?")[0]) ?? "/api/pos",
           httpStatus: response.status,
           durationMs: Date.now() - startedAt,
           online: navigator.onLine,
+          serverResponded,
+          source: "restaurant-pos",
+          ...(!response.ok ? { outcome: method === "GET" ? "read_failed"
+            : response.status === 408 || response.status >= 500 ? "unknown" : "rejected" } : {}),
         },
       });
     }
@@ -1093,12 +1191,13 @@ export default function RestaurantPosPage() {
     // เดียวกับหน้าค้าปลีก เพราะสองหน้านี้เรียก service เดียวกัน
     // ไม่มีทั้ง status และ error = ตอบมาไม่ใช่ JSON ของ service (proxy ตอบ HTML ตอน 502
     // หรือเน็ตหลุด) → ต้องแปลเป็นคำที่บอกได้ว่าให้ทำอะไรต่อ ไม่ใช่โชว์ "HTTP 502" ดิบ ๆ
-    if (!response.ok && typeof body?.status !== "string" && !body?.error && !body?.reason) {
-      throw new Error(describeTransportFailure(response.status, navigator.onLine));
+    if (response.status >= 500 || response.status === 408
+      || (!response.ok && typeof body?.status !== "string" && !body?.error && !body?.reason)) {
+      throw new RestaurantApiError(describeTransportFailure(response.status, navigator.onLine, method), response.status);
     }
-    if (!response.ok) throw new Error(typeof body?.status === "string"
+    if (!response.ok) throw new RestaurantApiError(typeof body?.status === "string"
       ? describePosFailure(body)
-      : String(body?.error ?? body?.reason ?? `HTTP ${response.status}`));
+      : String(body?.error ?? body?.reason ?? `HTTP ${response.status}`), response.status);
     return body;
   }
   function auth(extra: Record<string, unknown> = {}) { if (!actorUserId || !actorPin) throw new Error(t("pos_restaurant.need_operator_pin")); return { ...extra, cashierUserId: actorUserId, cashierPin: actorPin }; }
@@ -1111,11 +1210,21 @@ export default function RestaurantPosPage() {
     finally { workingRef.current = false; setWorking(false); }
   }
   async function loadSession() {
-    const data: Session = await json("/api/pos/session");
+    let data: Session;
+    try {
+      data = await json("/api/pos/session");
+    } catch (cause) {
+      // A single 401 can be a short-lived proxy/session edge. Match the retail register: only
+      // send the operator back to pairing after the authoritative session check fails twice.
+      if (!(cause instanceof RestaurantApiError) || cause.status !== 401) throw cause;
+      await new Promise((resolve) => window.setTimeout(resolve, 400));
+      data = await json("/api/pos/session");
+    }
     if (data.businessArchetype !== "restaurant") {
       router.replace(window.bmsDesktop ? "/pos/app" : "/pos?surface=retail");
       return null;
     }
+    setTokenRejected(false);
     setSession(data);
     setOperatorDraftId((current) => current
       || rememberedOperator?.cashier.id
@@ -1177,7 +1286,39 @@ export default function RestaurantPosPage() {
       setScreen("SHIFT");
     }
   }, []);
-  async function loadFloor(signal?: AbortSignal) { const data: Floor = await json("/api/pos/restaurant/floor", { signal }); setFloor(data); setActiveArea((current) => current && data.areas.some((area) => area.id === current) ? current : data.areas[0]?.id ?? ""); return data; }
+  // The settings panel is the retail workspace's own "settings" tab, embedded so customer display,
+  // printer, manual and unpair have one implementation. Its "open drawer → shift" shortcut lands
+  // on this shell's shift screen; any other tab request stays here instead of leaving the shell.
+  const followSettingsTab = useCallback((tab: PosTab) => {
+    if (tab === "shift") setScreen("SHIFT");
+  }, []);
+  async function unpairFromSettings() {
+    try {
+      await clearPosDeviceToken(() => {
+        if (deviceStorageNamespace) {
+          try {
+            window.localStorage.removeItem(LOCAL_SCREEN_KEY_PREFIX + deviceStorageNamespace);
+            window.localStorage.removeItem(LOCAL_CHECK_KEY_PREFIX + deviceStorageNamespace);
+          } catch { /* โหมดส่วนตัว */ }
+        }
+        // Stop polling and discard operator state only after credential removal is confirmed.
+        setToken("");
+        setDeviceStorageNamespace("");
+        setTokenRejected(false);
+        setSession(null);
+        setError("");
+        clearOperator();
+        setActorUserId("");
+        setActorPin("");
+      });
+    } catch (error: any) {
+      setError(error?.message || t("pos_restaurant.unpair_failed"));
+      return;
+    }
+    // Desktop shows its own setup window after unpair; a browser register returns to pairing.
+    if (!window.bmsDesktop) router.replace("/pos");
+  }
+  async function loadFloor(signal?: AbortSignal) { const data: Floor = await json("/api/pos/restaurant/floor", { signal }); setFloor(data); setFloorLoaded(true); setActiveArea((current) => current && data.areas.some((area) => area.id === current) ? current : data.areas[0]?.id ?? ""); return data; }
   async function loadWaitlist(signal?: AbortSignal) { setWaitlist(await json("/api/pos/restaurant/waitlist", { signal })); }
   /** ทุก action ของคิวคืนกระดานใหม่ให้เสมอ เพื่อไม่ให้จอถือสถานะที่ server ปฏิเสธไปแล้ว */
   async function waitlistAction(action: string, extra: Record<string, unknown> = {}) {
@@ -1255,7 +1396,82 @@ export default function RestaurantPosPage() {
     ),
     [tickets, stationFilter, selectedStation]
   );
+  // หนึ่งเลขคิวอาจแยกเป็นหลายใบตามสถานี แถบด่วนจึงรวมจากทุกสถานีเสมอ แม้ผู้ใช้กำลัง
+  // กรองดูสถานีเดียว และถือสถานะที่ช้าที่สุดเพื่อไม่บอก “พร้อมรับ” ขณะที่ครัวอื่นยังทำอยู่
+  const kitchenPickupQueues = useMemo(
+    () => summarizeKitchenPickupQueues(groupKitchenTickets(tickets)),
+    [tickets]
+  );
   const unassignedOpen = tickets.filter((row) => !row.stationId && !row.station);
+  const kitchenAutoPrintBusy = useRef(false);
+  // หนึ่ง print job ต่อหนึ่ง server ticket เท่านั้น: ถ้ามีอาหารเพิ่มเข้ากลุ่มเดิมภายหลัง
+  // job ใหม่จะพิมพ์เฉพาะ ticket ใหม่ ไม่พิมพ์รายการเก่าซ้ำทั้งกลุ่ม
+  const kitchenPrintJob = (ticket: KitchenTicket): DesktopKitchenPrintJob => ({
+    jobId: `${session?.device.id ?? "unpaired"}:${ticket.id}`,
+    stationId: ticket.stationId,
+    stationName: ticket.station,
+    label: ticket.pickupQueueLabel
+      ? t("pos_restaurant.kitchen_print_queue_label", { number: ticket.pickupQueueLabel })
+      : ticket.tableName ?? ticket.tableCode ?? (ticket.orderId
+        ? t("pos_restaurant.kitchen_print_bill_label", { id: ticket.orderId.slice(0, 8) })
+        : t("pos_restaurant.no_table")),
+    roundNo: ticket.roundNo,
+    createdAt: ticket.createdAt,
+    items: [{
+      name: ticket.productName,
+      size: ticket.size,
+      qty: ticket.qty,
+      modifiers: ticket.modifierCodes,
+      note: ticket.kitchenNote,
+    }],
+  });
+  const printKitchenGroup = async (group: KitchenBoardGroup, retryTicketId?: string) => {
+    try {
+      const groupTickets = tickets.filter((ticket) => group.ticketIds.includes(ticket.id));
+      let printed = 0;
+      let duplicate = 0;
+      for (const ticket of groupTickets) {
+        const result = await printDesktopKitchenTicket(kitchenPrintJob(ticket), { retry: ticket.id === retryTicketId });
+        if (result.ok) {
+          if (result.duplicate) duplicate += 1;
+          else printed += 1;
+          continue;
+        }
+        if (result.uncertain && ticket.id !== retryTicketId) {
+          Modal.confirm({
+            title: t("pos_restaurant.kitchen_print_retry_title"),
+            content: result.error,
+            okText: t("pos_restaurant.kitchen_print_retry_ok"),
+            cancelText: t("pos_restaurant.kitchen_print_retry_cancel"),
+            onOk: () => printKitchenGroup(group, ticket.id),
+          });
+          return;
+        }
+        message.error(result.error || t("pos_restaurant.kitchen_print_failed"));
+        return;
+      }
+      message.success(printed > 0
+        ? t("pos_restaurant.kitchen_print_sent_count", { count: printed })
+        : duplicate > 0 ? t("pos_restaurant.kitchen_print_already_printed") : t("pos_restaurant.kitchen_print_nothing"));
+    } catch (cause) {
+      message.error(cause instanceof Error ? cause.message : t("pos_restaurant.kitchen_print_failed"));
+    }
+  };
+  useEffect(() => {
+    if (screen !== "KITCHEN" || !hasDesktopKitchenPrinterBridge()) return;
+    const runAutoPrint = async () => {
+      if (kitchenAutoPrintBusy.current) return;
+      kitchenAutoPrintBusy.current = true;
+      try {
+        for (const ticket of tickets.filter((entry) => entry.status === "NEW" && (entry.stationId || entry.station))) {
+          await printDesktopKitchenTicket(kitchenPrintJob(ticket), { auto: true, retry: false });
+        }
+      } finally { kitchenAutoPrintBusy.current = false; }
+    };
+    void runAutoPrint();
+    const timer = window.setInterval(() => void runAutoPrint(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [tickets, screen, session?.device.id]);
   useEffect(() => {
     if (screen !== "KITCHEN") return;
     const timer = window.setInterval(() => setBoardNow(Date.now()), 1000);
@@ -1321,6 +1537,16 @@ export default function RestaurantPosPage() {
       : rows.find((row) => row.status === "PENDING")?.id ?? rows[0]?.id ?? "");
     return rows;
   }
+  async function loadKioskSubmissions(signal?: AbortSignal) {
+    const data = await json("/api/pos/restaurant/kiosk", { signal });
+    const rows: KioskSubmission[] = Array.isArray(data.submissions) ? data.submissions : [];
+    const pendingIds = rows.filter((row) => row.status === "PENDING").map((row) => row.id);
+    if (newAlertIds(knownKioskSubmissionIds.current, pendingIds).length > 0) alerts.notify("QR_PENDING");
+    knownKioskSubmissionIds.current = new Set(pendingIds);
+    setKioskActive(data.kiosk?.active === true);
+    setKioskHandoff(readKioskHandoff(data.kiosk));
+    setKioskSubmissions(rows);
+  }
   async function loadServiceCalls(signal?: AbortSignal) {
     const data = await json("/api/pos/restaurant/service-calls", { signal });
     const rows: ServiceCall[] = Array.isArray(data.calls) ? data.calls : [];
@@ -1332,36 +1558,51 @@ export default function RestaurantPosPage() {
   }
   async function loadIncomingOrders(signal?: AbortSignal) {
     const requestSequence = ++incomingRequestSequenceRef.current;
-    const data = await json("/api/pos/restaurant/incoming", { signal });
-    const rows: IncomingOrderNotice[] = Array.isArray(data.orders) ? data.orders : [];
-    // Realtime hints and polling can finish out of order. Apply only the newest successful
-    // response so a late packet cannot resurrect an already accepted/cancelled order in the bell.
-    if (requestSequence < incomingAppliedSequenceRef.current) return rows;
-    incomingAppliedSequenceRef.current = requestSequence;
-    const actionKeys = incomingOrderAttentionKeys(rows);
-    const newlyActionable = newAlertIds(knownIncomingActionKeys.current, actionKeys);
-    if (newlyActionable.length > 0 && screenRef.current !== "INCOMING") {
-      alerts.notify("ORDER_ACTION");
-      void requestDesktopOperationalAttention();
+    try {
+      const data = await json("/api/pos/restaurant/incoming", { signal });
+      const rows: IncomingOrderNotice[] = Array.isArray(data.orders) ? data.orders : [];
+      // Realtime hints and polling can finish out of order. Apply only the newest successful
+      // response so a late packet cannot resurrect an already accepted/cancelled order in the bell.
+      if (requestSequence < incomingAppliedSequenceRef.current) return rows;
+      incomingAppliedSequenceRef.current = requestSequence;
+      const actionKeys = incomingOrderAttentionKeys(rows);
+      const newlyActionable = newAlertIds(knownIncomingActionKeys.current, actionKeys);
+      if (newlyActionable.length > 0 && screenRef.current !== "INCOMING") {
+        alerts.notify("ORDER_ACTION");
+        void requestDesktopOperationalAttention();
+      }
+      knownIncomingActionKeys.current = new Set(actionKeys);
+      const repeat = evaluateAlertRepeat(incomingOrderRepeatRef.current, {
+        pending: actionKeys.length > 0,
+        now: Date.now(),
+        repeatSeconds: alerts.settings.repeatSeconds,
+        maxRepeats: alerts.settings.maxRepeats,
+      });
+      incomingOrderRepeatRef.current = repeat.state;
+      if (repeat.play && screenRef.current !== "INCOMING") alerts.notify("ORDER_ACTION");
+      setIncomingOrders(rows);
+      setRestaurantOrdersPaused(data?.config?.paused === true);
+      const controls = Array.isArray(data?.config?.deliveryIntakeControls)
+        ? data.config.deliveryIntakeControls : [];
+      const deliveryIntake = summarizeDeliveryIntakeControls(controls);
+      setDeliveryIntakeState(deliveryIntake.state);
+      setDeliveryPauseControlledElsewhere(deliveryIntake.controlledElsewhere);
+      setDeliveryPauseNeedsManualAction(deliveryIntake.needsManualAction);
+      if (requestSequence === incomingRequestSequenceRef.current) {
+        setIncomingFeedHealth({ status: "LIVE", error: null });
+      }
+      return rows;
+    } catch (cause) {
+      // Only the newest request may downgrade health. An older request can fail after a newer
+      // successful refresh and must not turn a current green feed stale again.
+      if (requestSequence === incomingRequestSequenceRef.current) {
+        setIncomingFeedHealth({
+          status: "STALE",
+          error: cause instanceof Error ? cause.message : String(cause),
+        });
+      }
+      throw cause;
     }
-    knownIncomingActionKeys.current = new Set(actionKeys);
-    const repeat = evaluateAlertRepeat(incomingOrderRepeatRef.current, {
-      pending: actionKeys.length > 0,
-      now: Date.now(),
-      repeatSeconds: alerts.settings.repeatSeconds,
-      maxRepeats: alerts.settings.maxRepeats,
-    });
-    incomingOrderRepeatRef.current = repeat.state;
-    if (repeat.play && screenRef.current !== "INCOMING") alerts.notify("ORDER_ACTION");
-    setIncomingOrders(rows);
-    setRestaurantOrdersPaused(data?.config?.paused === true);
-    const controls = Array.isArray(data?.config?.deliveryIntakeControls)
-      ? data.config.deliveryIntakeControls : [];
-    const deliveryIntake = summarizeDeliveryIntakeControls(controls);
-    setDeliveryIntakeState(deliveryIntake.state);
-    setDeliveryPauseControlledElsewhere(deliveryIntake.controlledElsewhere);
-    setDeliveryPauseNeedsManualAction(deliveryIntake.needsManualAction);
-    return rows;
   }
   async function setMenuAvailability(item: MenuItem, unavailable: boolean, reason?: string | null) {
     await run(async () => {
@@ -1393,11 +1634,23 @@ export default function RestaurantPosPage() {
     else setLoading(true);
     try {
       if (!(await loadSession())) return;
-      await Promise.all([loadFloor(), loadTickets(), loadMenu(), loadQrSubmissions(), loadServiceCalls(), loadWaitlist(), loadIncomingOrders()]);
+      // Incoming orders have an independent health state and recovery button. A gateway failure on
+      // that one feed must not turn the whole floor/kitchen refresh into a generic page error or
+      // hide otherwise valid data; loadIncomingOrders() already marks the feed STALE visibly.
+      await Promise.all([
+        loadFloor(), loadTickets(), loadMenu(), loadQrSubmissions(), loadServiceCalls(), loadWaitlist(),
+        loadIncomingOrders().catch(() => []),
+      ]);
       if (check?.id) await loadCheck(check.id).then((row) => { if (!isOpenCheckStatus(row?.status)) setCheck(null); }).catch(() => setCheck(null));
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (cause instanceof RestaurantApiError && cause.status === 401) {
+        setTokenRejected(true);
+        setSession(null);
+        setError("");
+      } else {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
       refreshingRef.current = false;
       setRefreshing(false);
@@ -1530,7 +1783,7 @@ export default function RestaurantPosPage() {
   // ตอนเปิดแท็บคิวอยู่ = ป้ายไม่มีวันขึ้นตอนพนักงานยืนหน้าผังโต๊ะ แล้วคนที่รออยู่หน้าร้าน
   // ต้องรอจนกว่าจะมีคนเผลอกดเข้าแท็บนั้น
   useLiveRefresh({
-    enabled: Boolean(token),
+    enabled: Boolean(token) && !tokenRejected,
     intervalMs: alertPollIntervalMs({ focused: screen === "QUEUE", visible: pageVisible }),
     onRefresh: (signal) => loadWaitlist(signal),
   });
@@ -1542,7 +1795,7 @@ export default function RestaurantPosPage() {
   // เป็นกับดักเดียวกับที่โค้ดนี้เขียนคอมเมนต์เตือนไว้เองแล้วสำหรับป้าย QR และป้ายคิว
   const ticketPollMs = alertPollIntervalMs({ focused: screen === "KITCHEN", visible: pageVisible });
   const ticketFeed = useLiveRefresh({
-    enabled: Boolean(token),
+    enabled: Boolean(token) && !tokenRejected,
     intervalMs: ticketPollMs,
     // hook เก็บ callback ไว้ใน ref จึงส่ง arrow ตรง ๆ ได้ — ไม่ต้อง memo และไม่ทำให้
     // interval ถูกสร้างใหม่ทุก render (ซึ่งจะทำให้ไม่มีรอบไหนเดินครบเวลาเลย)
@@ -1552,21 +1805,26 @@ export default function RestaurantPosPage() {
   // ซึ่งชนเพดาน 6 connection ต่อโดเมนของเบราว์เซอร์เร็วเป็นสองเท่าเมื่อฝั่ง server ช้า
   // จอครัวไม่ต้องการผังโต๊ะใหม่ทุก 5 วินาที (ใช้แค่ป้ายจำนวนบนแถบซ้ายกับแถบสรุป)
   useLiveRefresh({
-    enabled: Boolean(token),
-    intervalMs: alertPollIntervalMs({ focused: screen === "FLOOR", visible: pageVisible }),
+    enabled: Boolean(token) && !tokenRejected,
+    intervalMs: alertPollIntervalMs({ focused: screen === "FLOOR" || screen === "KIOSK", visible: pageVisible }),
     onRefresh: (signal) => loadFloor(signal),
   });
   // ป้ายจำนวน "ออร์เดอร์ QR รอรับ" อยู่บนแถบซ้ายเพื่อให้เห็นจากทุกจอ — ถ้าดึงข้อมูล
   // เฉพาะตอนเปิดแท็บ QR อยู่ ป้ายจะไม่มีวันขึ้นเลยตอนพนักงานยืนอยู่หน้าผังโต๊ะ (ที่ยืนจริง)
   // แล้วลูกค้าที่สั่งผ่าน QR ต้องรอจนกว่าจะมีคนเผลอกดเข้าแท็บนั้น = ป้ายไม่มีความหมาย
   useLiveRefresh({
-    enabled: Boolean(token),
+    enabled: Boolean(token) && !tokenRejected,
     intervalMs: alertPollIntervalMs({ focused: screen === "QR", visible: pageVisible }),
     onRefresh: (signal) => loadQrSubmissions(signal),
   });
+  useLiveRefresh({
+    enabled: Boolean(token) && !tokenRejected,
+    intervalMs: alertPollIntervalMs({ focused: screen === "KIOSK", visible: pageVisible }),
+    onRefresh: (signal) => loadKioskSubmissions(signal),
+  });
   // คำเรียกพนักงานมี badge บนแถบซ้ายและต้องเด้งขณะยืนอยู่ทุกจอ เช่นเดียวกับออร์เดอร์ QR
   useLiveRefresh({
-    enabled: Boolean(token),
+    enabled: Boolean(token) && !tokenRejected,
     intervalMs: alertPollIntervalMs({ focused: screen === "CALLS", visible: pageVisible }),
     onRefresh: (signal) => loadServiceCalls(signal),
   });
@@ -1574,13 +1832,15 @@ export default function RestaurantPosPage() {
   // หรือจอครัว จึงต้องอัปเดตทุกหน้าจอเหมือนคำเรียกโต๊ะ ไม่ใช่รอจนเปิดเมนูออร์เดอร์เข้า
   // Realtime เป็นเพียง hint; polling นี้คงอยู่เป็น reconciliation path ตามสัญญาระบบเดิม
   useLiveRefresh({
-    enabled: Boolean(token) && screen !== "INCOMING",
+    enabled: Boolean(token) && !tokenRejected && screen !== "INCOMING",
     intervalMs: alertPollIntervalMs({ focused: screen === "INCOMING", visible: pageVisible }),
     onRefresh: (signal) => loadIncomingOrders(signal),
   });
   useRealtimeInvalidation({
     eventTypes: INCOMING_ORDER_REALTIME_EVENTS,
-    onInvalidate: () => { if (screenRef.current !== "INCOMING") void loadIncomingOrders(); },
+    onInvalidate: async () => {
+      if (screenRef.current !== "INCOMING" && !tokenRejected) await loadIncomingOrders();
+    },
     // WebSocket เป็นทางลัดให้เห็นงานทันที ส่วน polling ด้านบนยังเป็น reconciliation path
     // เมื่อ event หลุด/มาซ้ำ/ต่อ WebSocket ไม่ได้ตามสัญญา realtime ของระบบ
     debounceMs: 0,
@@ -1875,7 +2135,7 @@ export default function RestaurantPosPage() {
       });
       const member = body.member as PosMember | undefined;
       if (!member) throw new Error(t("pos_restaurant.member_enroll_failed"));
-      setSelectedMember(member);
+      chooseCheckoutMember(member);
       setEnrollOpen(false);
       setEnrollPhone("");
       setEnrollName("");
@@ -1917,6 +2177,10 @@ export default function RestaurantPosPage() {
       default: return "";
     }
   }
+  function chooseCheckoutMember(member: PosMember | null) {
+    setSelectedMember(member);
+    setPointsToRedeem("");
+  }
   async function loadRecentReceipts() {
     await run(async () => {
       const suffix = recentQuery.trim() ? `&q=${encodeURIComponent(recentQuery.trim())}` : "";
@@ -1955,8 +2219,9 @@ export default function RestaurantPosPage() {
     let itemCount = 0;
     for (const line of lines) itemCount += line.qty;
     return {
+      taxRequestUrl: result.taxRequestUrl ?? null,
       languageMode: mode,
-      storeName: session?.location?.name ?? "BMS Restaurant",
+      storeName: session?.location?.name ?? "BMS POS+ Restaurant",
       storeAddress: session?.store?.address ?? null,
       storePhone: session?.store?.phone ?? null,
       storeLogoUrl: session?.store?.logoUrl ?? null,
@@ -1970,6 +2235,7 @@ export default function RestaurantPosPage() {
       docTitle: receiptDocumentTitle(mode, "sale", Boolean(session?.vat.registered)),
       docNo: result.docNo,
       orderId: result.orderId,
+      pickupQueueLabel: current ? receipt.result.pickupQueue?.label ?? null : receipt.pickupQueueLabel ?? null,
       serviceModeLabel: current
         ? serviceModeLabel({ serviceMode: receipt.check.serviceMode }, mode)
         : serviceModeLabel(
@@ -2063,9 +2329,21 @@ export default function RestaurantPosPage() {
     return buildReceipt(payload);
   }
   async function printReceipt(receipt: ReceiptSelection, openDrawer = false) {
+    if (receiptPrinter.disabled) return;
+    let sent = false;
     await run(async () => {
       if (!receiptPayload(receipt)) {
         throw new Error(t("pos_restaurant.receipt_missing_prices"));
+      }
+      if (await printDesktopReceipt()) {
+        sent = true;
+        if (openDrawer && isWebUsbSupported()) {
+          try {
+            const drawerPrinter = await findRememberedPrinter();
+            if (drawerPrinter) await sendToPrinter(buildDrawerKick(), drawerPrinter);
+          } catch { message.warning(t("pos_restaurant.printed_but_drawer_failed")); }
+        }
+        return;
       }
       const fallback = (reason: string) => {
         message.info(t("pos_restaurant.print_browser_fallback", { reason, drawer: openDrawer ? t("pos_restaurant.print_drawer_hint") : "" }));
@@ -2086,13 +2364,23 @@ export default function RestaurantPosPage() {
       }
       try {
         await sendToPrinter(receiptBytes(receipt), printer);
-        if (openDrawer) await sendToPrinter(buildDrawerKick(), printer);
       } catch (cause) {
         fallback(t("pos_restaurant.print_failed", { reason: cause instanceof Error ? cause.message : String(cause) }));
         return;
       }
+      if (openDrawer) {
+        try { await sendToPrinter(buildDrawerKick(), printer); }
+        catch { message.warning(t("pos_restaurant.printed_but_drawer_failed")); }
+      }
       message.success(t("pos_restaurant.toast_receipt_printed"));
+      sent = true;
     });
+    if (sent && receipt === settlementReceipt) closeSettlementReceipt();
+  }
+  function closeSettlementReceipt() {
+    setSettlementReceipt(null);
+    setSettlementReceiptExpanded(false);
+    setScreen("FLOOR");
   }
   async function loadPricingPreview(): Promise<RestaurantPricingPreview> {
     if (!check) throw new Error(t("pos_restaurant.discount_preview_failed"));
@@ -2118,6 +2406,7 @@ export default function RestaurantPosPage() {
       }
       if (requestId === pricingRequestRef.current) {
         setPricingPreview(preview);
+        setPricingDisplayKey(pricingDisplayRequestKey);
         setPricingError(previewError);
       }
       if (requestId === pricingRequestRef.current && !previewError && preview.amountDue != null && payments.length === 1) {
@@ -2171,6 +2460,7 @@ export default function RestaurantPosPage() {
         method: "POST",
         body: JSON.stringify(auth({
           action: "settle",
+          pickupQueue: pickupQueueActive && settledCheck.serviceMode === "TAKEAWAY",
           customerId: checkMember?.customerId ?? null,
           couponCode: couponCode.trim() || null,
           pointsToRedeem: latestPricing.pointsUsed,
@@ -2188,6 +2478,9 @@ export default function RestaurantPosPage() {
           })),
         })),
       });
+      setSettlementReceiptExpanded(false);
+      if (result.pickupQueue || result.pickupQueueError) setPickupQueueRefresh((n) => n + 1);
+      if (result.pickupQueueError) message.warning(t("pos_restaurant.pickup_queue_not_issued", { reason: result.pickupQueueError }));
       setSettlementReceipt({
         result,
         payments: settledPayments,
@@ -2206,6 +2499,20 @@ export default function RestaurantPosPage() {
       setSelectedTableId("");
       setScreen("FLOOR");
       await Promise.all([loadFloor(), loadTickets(), loadSession()]);
+    });
+  }
+  async function confirmKioskPaymentTotal() {
+    if (!check) return;
+    const sent = check.items.filter((item) => item.status === "SENT");
+    const code = sent[0]?.kioskRequestCode;
+    if (!code || sent.length !== check.items.length
+      || sent.some((item) => item.sourceKind !== "KIOSK" || item.kioskRequestCode !== code)) return;
+    await run(async () => {
+      const result = await json(`/api/pos/restaurant/checks/${check.id}`, {
+        method: "POST",
+        body: JSON.stringify(auth({ action: "confirm_kiosk_payment_total", submissionId: code })),
+      }) as { amountDue: number };
+      message.success(t("pos_restaurant.kiosk_total_confirmed", { amount: money(result.amountDue) }));
     });
   }
   function openCancel() {
@@ -2301,15 +2608,25 @@ export default function RestaurantPosPage() {
       if (check?.id) await loadCheck(check.id).catch(() => {});
     });
   }
+  async function prepareCloseShift() {
+    try {
+      const data = await json("/api/pos/restaurant/kiosk");
+      setKioskHandoff(readKioskHandoff(data.kiosk));
+    } catch { setKioskHandoff(null); }
+    setShiftModal("CLOSE");
+  }
+
   async function changeShift() {
     if (!shiftModal || !operatorReady) return;
     await run(async () => {
       const actionName = shiftModal;
       await json("/api/pos/shift", { method: "POST", body: JSON.stringify({ action: actionName.toLowerCase(), userId: actorUserId, pin: actorPin, ...(actionName === "OPEN" ? { openingFloat: cashAmount } : { countedCash: cashAmount }) }) });
+      if (actionName === "CLOSE") lockOperator();
       setShiftModal(null);
       setCashAmount(0);
       setShiftReport(null);
       await loadSession();
+      await loadKioskSubmissions();
       message.success(actionName === "OPEN" ? t("pos_restaurant.toast_shift_opened") : t("pos_restaurant.toast_shift_closed"));
     });
   }
@@ -2361,8 +2678,8 @@ export default function RestaurantPosPage() {
   async function loadShiftReport() {
     if (!actorUserId || !actorPin) { message.error(t("pos_restaurant.need_operator_pin")); return; }
     await run(async () => {
-      const query = new URLSearchParams({ cashierUserId: actorUserId, pin: actorPin });
-      const body = await json(`/api/pos/shift-report?${query}`);
+      const query = new URLSearchParams({ cashierUserId: actorUserId });
+      const body = await json(`/api/pos/shift-report?${query}`, { headers: { "x-pos-cashier-pin": actorPin } });
       setShiftReport(body.report ?? null);
     });
   }
@@ -2422,13 +2739,25 @@ export default function RestaurantPosPage() {
   // สองสถานะนี้ไม่มีแถบซ้าย (ยังไม่มีอะไรให้สลับ) จึงใช้ .pagePlain ที่ไม่ใช่ grid สองคอลัมน์
   // ไม่งั้นเนื้อหาไปกองอยู่คอลัมน์ที่สองโดยเว้นช่องว่าง 64px ทางซ้ายไว้เฉย ๆ
   if (!ready || loading) return <main className={`${styles.page} ${styles.pagePlain}`}>
+    {messageContextHolder}
     <div className={styles.appLoading} role="status" aria-live="polite">
       <Spin size="large" />
       <h1>{t("pos_restaurant.app_loading_title")}</h1>
       <p>{t("pos_restaurant.app_loading_description")}</p>
     </div>
   </main>;
-  if (!token) return <main className={`${styles.page} ${styles.pagePlain}`}><Alert closable type="warning" showIcon message={t("pos_restaurant.no_token_title")} description={t("pos_restaurant.no_token_desc")} /></main>;
+  if (tokenRejected) return <main className={`${styles.page} ${styles.pagePlain}`}>
+    {messageContextHolder}
+    <Alert
+      closable
+      type="error"
+      showIcon
+      message={t("pos_restaurant.token_rejected_title")}
+      description={t("pos_restaurant.token_rejected_desc")}
+      action={<Button onClick={() => void unpairFromSettings()}>{t("pos_restaurant.token_rejected_reset")}</Button>}
+    />
+  </main>;
+  if (!token) return <main className={`${styles.page} ${styles.pagePlain}`}>{messageContextHolder}<Alert closable type="warning" showIcon message={t("pos_restaurant.no_token_title")} description={t("pos_restaurant.no_token_desc")} /></main>;
 
   const waitingIncomingOrders = incomingOrders.filter((order) => order.status === "PAID");
   const incomingProblemOrders = incomingOrders.filter((order) => incomingOrderOperationalState(order) === "PROBLEM");
@@ -2441,11 +2770,21 @@ export default function RestaurantPosPage() {
     .map((order) => order.acceptanceDeadlineAt)
     .filter((value): value is string => Boolean(value))
     .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0] ?? null;
-  const incomingIntakeLabel = restaurantOrdersPaused && deliveryIntakeState === "PAUSED"
-    ? t("pos_restaurant.incoming_intake_paused")
-    : restaurantOrdersPaused || deliveryIntakeState !== "ACCEPTING"
-      ? t("pos_restaurant.incoming_intake_partial")
-      : t("pos_restaurant.incoming_intake_accepting");
+  const incomingIntakeLabel = incomingFeedHealth.status === "STALE"
+    ? t("pos_restaurant.incoming_intake_unknown")
+    : incomingFeedHealth.status === "CHECKING"
+      ? t("pos_restaurant.incoming_intake_checking")
+      : restaurantOrdersPaused && deliveryIntakeState === "PAUSED"
+        ? t("pos_restaurant.incoming_intake_paused")
+        : restaurantOrdersPaused || deliveryIntakeState !== "ACCEPTING"
+          ? t("pos_restaurant.incoming_intake_partial")
+          : t("pos_restaurant.incoming_intake_accepting");
+  const incomingApiStatus = incomingFeedHealth.status === "LIVE"
+    ? "online" as const
+    : incomingFeedHealth.status === "STALE" ? "offline" as const : "checking" as const;
+  const incomingBellLabel = incomingFeedHealth.status === "STALE"
+    ? t("pos_restaurant.incoming_bell_unavailable")
+    : t("pos_restaurant.incoming_bell_label", { count: incomingActionOrders.length });
   const incomingAttentionDescription = [
     expiredAcceptanceCount > 0
       ? t("pos_restaurant.incoming_attention_expired", { count: expiredAcceptanceCount })
@@ -2457,6 +2796,10 @@ export default function RestaurantPosPage() {
       : "",
     incomingIntakeLabel,
   ].filter(Boolean).join(" · ");
+  const settledReceiptPayload = settlementReceipt ? receiptPayload(settlementReceipt) : null;
+  const settledReceiptLineCount = settledReceiptPayload?.lines.length
+    ?? settlementReceipt?.check.items.filter((item) => item.status === "SENT").length
+    ?? 0;
 
   // ป้ายในแถบกว้าง 64px ต้องสั้นพอไม่ตัดคำ ("สั่งอาหาร" เหลือ "สั่ง" แล้วอ่านเป็นคำอื่น)
   // ชื่อเต็มอยู่ที่ title/aria-label เพื่อให้ screen reader และ tooltip ยังได้ความหมายครบ
@@ -2464,8 +2807,9 @@ export default function RestaurantPosPage() {
     { key: "ORDER" as const, short: t("pos_restaurant.rail_order_short"), full: t("pos_restaurant.rail_order"), icon: <WalletOutlined />, badge: 0 },
     { key: "FLOOR" as const, short: t("pos_restaurant.rail_floor_short"), full: t("pos_restaurant.rail_floor"), icon: <AppstoreOutlined />, badge: unsentTableCount },
     { key: "INCOMING" as const, short: t("pos_restaurant.rail_incoming_short"), full: t("pos_restaurant.rail_incoming"), icon: <BellOutlined />, badge: incomingActionOrders.length },
-    { key: "QUEUE" as const, short: t("pos_restaurant.rail_queue_short"), full: t("pos_restaurant.rail_queue"), icon: <TeamOutlined />, badge: waitlist.waitingCount + waitlist.calledCount },
+    { key: "QUEUE" as const, short: t("pos_restaurant.rail_queue_short"), full: t("pos_restaurant.rail_queue"), icon: <TeamOutlined />, badge: waitlist.requestedCount + waitlist.waitingCount + waitlist.calledCount },
     { key: "QR" as const, short: "QR", full: t("pos_restaurant.rail_qr"), icon: <QrcodeOutlined />, badge: pendingQrSubmissions.length },
+    { key: "KIOSK" as const, short: t("pos_restaurant.rail_kiosk_short"), full: t("pos_restaurant.rail_kiosk"), icon: <QrcodeOutlined />, badge: pendingKioskSubmissions.length },
     { key: "CALLS" as const, short: t("pos_restaurant.rail_calls_short"), full: t("pos_restaurant.rail_calls"), icon: <span aria-hidden="true">🔔</span>, badge: pendingServiceCalls.length },
     { key: "KITCHEN" as const, short: t("pos_restaurant.rail_kitchen_short"), full: t("pos_restaurant.rail_kitchen"), icon: <CoffeeOutlined />, badge: kitchenCooking + kitchenReady },
     { key: "BILLS" as const, short: t("pos_restaurant.rail_bills_short"), full: t("pos_restaurant.rail_bills"), icon: <FileTextOutlined />, badge: 0 },
@@ -2473,6 +2817,7 @@ export default function RestaurantPosPage() {
   ];
 
   return <main className={styles.page} data-pos-theme="restaurant-classic" ref={rootRef}>
+    {messageContextHolder}
     {/* เมนูนำทางฝั่งซ้าย — ป้ายตัวเลขบอกงานค้างของจอนั้น (โต๊ะที่ยังไม่ส่งครัว / ตั๋วในครัว)
         เพื่อให้เห็นว่าต้องไปจอไหนต่อโดยไม่ต้องเข้าไปดูทีละจอ */}
     <nav className={styles.rail} aria-label={t("pos_restaurant.rail_aria")}>
@@ -2496,33 +2841,48 @@ export default function RestaurantPosPage() {
           <span className={styles.railIcon} aria-hidden="true"><ShopOutlined /></span>
           <span className={styles.railLabel} aria-hidden="true">{t("pos_restaurant.retail_mode")}</span>
         </button>
+        <button type="button"
+          className={`${styles.railBtn} ${screen === "SETTINGS" ? styles.railBtnActive : ""}`}
+          onClick={() => setScreen("SETTINGS")}
+          aria-pressed={screen === "SETTINGS"}
+          title={t("pos_restaurant.rail_settings")}
+          aria-label={t("pos_restaurant.rail_settings")}>
+          <span className={styles.railIcon} aria-hidden="true"><SettingOutlined /></span>
+          <span className={styles.railLabel} aria-hidden="true">{t("pos_restaurant.rail_settings_short")}</span>
+        </button>
         <PosGuideAssistant variant="rail" className={styles.railBtn} />
       </div>
     </nav>
     <div className={styles.shell}>
       <header className={styles.topbar}>
-        <div className={styles.brand}><div><h1 className={styles.title}>BMS Restaurant</h1><p className={styles.subtitle}>{session?.location?.name ?? "-"} · {session?.device.code} · {operatorReady ? (operatorName || t("pos_restaurant.operator")) : t("pos_restaurant.operator_none")}</p></div></div>
+        <div className={styles.brand}><div><h1 className={styles.title}>BMS POS+ Restaurant</h1><p className={styles.subtitle}>{session?.location?.name ?? "-"} · {session?.device.code}</p></div></div>
         <div className={styles.topActions}>
+          <div className={styles.topStatusGroup}>
+            <div className={styles.connectionStatus}><PosConnectionStatus apiStatus={incomingApiStatus} /></div>
+            <span className={`${styles.shiftStatus} ${session?.shift ? styles.shiftStatusOpen : ""}`}>
+              <i aria-hidden="true" />
+              {session?.shift ? t("pos_restaurant.shift_open_status") : t("pos_restaurant.shift_closed_status")}
+            </span>
+          </div>
           <button type="button"
-            className={`${styles.btn} ${styles.incomingBell} ${incomingActionOrders.length > 0 ? styles.incomingBellUrgent : ""}`}
-            aria-label={t("pos_restaurant.incoming_bell_label", { count: incomingActionOrders.length })}
-            title={t("pos_restaurant.incoming_bell_label", { count: incomingActionOrders.length })}
+            className={`${styles.btn} ${styles.incomingBell} ${incomingFeedHealth.status === "STALE" ? styles.incomingBellUnknown : incomingActionOrders.length > 0 ? styles.incomingBellUrgent : ""}`}
+            aria-label={incomingBellLabel}
+            title={incomingBellLabel}
             onClick={() => setScreen("INCOMING")}>
             <BellOutlined aria-hidden="true" />
-            <span>{t("pos_restaurant.rail_incoming")}</span>
-            {incomingActionOrders.length > 0 && <b className={styles.incomingBellBadge}>{incomingActionOrders.length}</b>}
+            <span>{t("pos_restaurant.incoming_header_compact")}</span>
+            {incomingFeedHealth.status === "STALE"
+              ? <b className={`${styles.incomingBellBadge} ${styles.incomingBellHealthBadge}`}>!</b>
+              : incomingActionOrders.length > 0 && <b className={styles.incomingBellBadge}>{incomingActionOrders.length}</b>}
           </button>
-          <PosConnectionStatus />
-          <span className={`${styles.shiftStatus} ${session?.shift ? styles.shiftStatusOpen : ""}`}>
-            <i aria-hidden="true" />
-            {session?.shift ? t("pos_restaurant.shift_open_status") : t("pos_restaurant.shift_closed_status")}
-          </span>
+          <DesktopUpdateMenu className={styles.desktopUpdate} />
           <button type="button" className={`${styles.btn} ${styles.btnIcon}`} disabled={refreshing || working} onClick={() => void refresh()} title={t("pos_restaurant.refresh")} aria-label={t("pos_restaurant.refresh")}><ReloadOutlined /></button>
           <button type="button" className={`${styles.btn} ${styles.btnIcon}`} onClick={() => setSupportOpen(true)} title={`Support Log (${localSupportEventCount(supportScope)})`} aria-label={`Support Log (${localSupportEventCount(supportScope)})`}><CustomerServiceOutlined /></button>
           {!session?.shift && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.open_shift") : t("pos_restaurant.need_operator_pin")} onClick={() => setShiftModal("OPEN")}>{t("pos_restaurant.open_shift")}</button>}
           {operatorReady ? (
             <details ref={accountMenuRef} className={styles.accountMenu}>
-              <summary aria-label={t("pos_restaurant.operator_menu", { name: operatorName || t("pos_restaurant.operator") })}>
+              <summary aria-label={t("pos_restaurant.operator_menu", { name: operatorName || t("pos_restaurant.operator") })}
+                title={operatorName || t("pos_restaurant.operator")}>
                 <span className={styles.accountAvatar} aria-hidden="true">{(operatorName || t("pos_restaurant.operator")).slice(0, 1)}</span>
                 <span className={styles.accountCopy}>
                   <strong>{operatorName || t("pos_restaurant.operator")}</strong>
@@ -2578,7 +2938,11 @@ export default function RestaurantPosPage() {
             <h2>{t("pos_restaurant.incoming_workspace_title")}</h2>
             <p>{t("pos_restaurant.incoming_workspace_desc")}</p>
           </div>
-          <span className={`${styles.incomingIntakeStatus} ${restaurantOrdersPaused || deliveryIntakeState !== "ACCEPTING" ? styles.incomingIntakePaused : ""}`}>
+          <span className={`${styles.incomingIntakeStatus} ${incomingFeedHealth.status === "STALE"
+            ? styles.incomingIntakeUnknown
+            : incomingFeedHealth.status === "CHECKING"
+              ? styles.incomingIntakeChecking
+              : restaurantOrdersPaused || deliveryIntakeState !== "ACCEPTING" ? styles.incomingIntakePaused : ""}`}>
             {incomingIntakeLabel}
           </span>
         </div>
@@ -2616,6 +2980,31 @@ export default function RestaurantPosPage() {
               setDeliveryPauseControlledElsewhere(snapshot.deliveryPauseControlledElsewhere);
               setDeliveryPauseNeedsManualAction(snapshot.deliveryPauseNeedsManualAction);
             },
+            onIncomingFeedHealthChange: setIncomingFeedHealth,
+          }}>
+            <RetailPosWorkspace />
+          </PosWorkspaceContext.Provider>
+        </div>
+      </section>}
+
+      {screen === "SETTINGS" && <section className={styles.otherWorkWorkspace}>
+        <div className={styles.otherWorkToolbar}>
+          <div>
+            <h2>{t("pos_restaurant.settings_title")}</h2>
+            <p>{t("pos_restaurant.settings_desc")}</p>
+          </div>
+        </div>
+        <div className={styles.otherWorkHost}>
+          <PosWorkspaceContext.Provider value={{
+            embedded: true,
+            initialTab: "settings",
+            initialToken: token,
+            initialCashierId: actorUserId,
+            initialPin: actorPin,
+            onTabChange: followSettingsTab,
+            onUnpair: unpairFromSettings,
+            // This shell keeps broadcasting the open check; the settings panel must not overwrite it.
+            suppressCustomerDisplay: true,
           }}>
             <RetailPosWorkspace />
           </PosWorkspaceContext.Provider>
@@ -2692,7 +3081,7 @@ export default function RestaurantPosPage() {
           {waitlist.entries.length === 0 && <div className={styles.empty}><p>{t("pos_restaurant.queue_empty")}</p></div>}
           <div className={styles.queueList}>
             {waitlist.entries.map((entry) => {
-              const open = entry.status === "WAITING" || entry.status === "CALLED";
+              const open = entry.status === "REQUESTED" || entry.status === "WAITING" || entry.status === "CALLED";
               // ⚠️ "รอมากี่นาที" ใช้ได้กับคิวเดินเข้าเท่านั้น — การจองที่รับไว้เมื่อวานจะกลายเป็น
               // "รอมา 1,400 นาที" ซึ่งไม่ใช่ความจริงของใครเลย · สิ่งที่คนถามถึงการจองคือเวลานัด
               // และถ้าเลยเวลานัดแล้ว เลยไปนานแค่ไหน (นั่นคือจังหวะที่ต้องตัดสินว่าจะรออีกไหม)
@@ -2720,12 +3109,14 @@ export default function RestaurantPosPage() {
                   {entry.note && <small className={styles.queueNote}>{entry.note}</small>}
                 </div>
                 {open && <div className={styles.queueActions}>
+                  {entry.status === "REQUESTED" && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`}
+                    onClick={() => void waitlistAction("accept_request", { entryId: entry.id })}>{t("pos_restaurant.queue_accept_request")}</button>}
                   {entry.status === "WAITING" && <button type="button" className={styles.btn}
                     onClick={() => void waitlistAction("call", { entryId: entry.id })}>{t("pos_restaurant.queue_call")}</button>}
-                  <button type="button" className={`${styles.btn} ${styles.btnPrimary}`}
+                  {entry.status !== "REQUESTED" && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`}
                     disabled={!session?.shift || availableTables.length === 0}
                     title={availableTables.length === 0 ? t("pos_restaurant.queue_no_free_table") : t("pos_restaurant.queue_seat_hint")}
-                    onClick={() => { setSeatEntry(entry); setSeatTableId(availableTables[0]?.id ?? ""); }}>{t("pos_restaurant.queue_seat")}</button>
+                    onClick={() => { setSeatEntry(entry); setSeatTableId(availableTables[0]?.id ?? ""); }}>{t("pos_restaurant.queue_seat")}</button>}
                   <button type="button" className={styles.btn}
                     onClick={() => void waitlistAction(entry.status === "CALLED" ? "no_show" : "cancel", { entryId: entry.id })}>
                     {entry.status === "CALLED" ? t("pos_restaurant.queue_mark_no_show") : t("pos_restaurant.cancel")}
@@ -2805,6 +3196,17 @@ export default function RestaurantPosPage() {
         </div>
       </section></Spin>}
 
+      {screen === "KIOSK" && <RestaurantKioskPanel
+        active={kioskActive} submissions={kioskSubmissions} tables={floor.tables} areas={floor.areas}
+        operatorReady={operatorReady} shiftOpen={Boolean(session?.shift)}
+        request={json} auth={auth} reload={async () => { await Promise.all([loadKioskSubmissions(), loadFloor()]); }}
+        onAccepted={async () => { await Promise.all([loadFloor(), loadTickets()]); }}
+        onOpenCheck={async (checkId) => {
+          const table = floor.tables.find((row) => row.checks.some((entry) => entry.id === checkId)) ?? null;
+          await openCheckById(table, checkId);
+        }}
+      />}
+
       {screen === "BILLS" && <Spin spinning={working}><section className={styles.counterScreen}>
         <div className={styles.panelHeader}>
           <div><h2>{t("pos_restaurant.bills_title")}</h2><small>{t("pos_restaurant.bills_subtitle")}</small></div>
@@ -2821,7 +3223,7 @@ export default function RestaurantPosPage() {
       </section></Spin>}
 
       {screen === "SHIFT" && <Spin spinning={working}><section className={styles.counterScreen}>
-        <div className={styles.panelHeader}><div><h2>{t("pos_restaurant.shift_title")}</h2><small>{session?.shift ? t("pos_restaurant.opened_at", { time: new Date(session.shift.openedAt).toLocaleString(uiLocale) }) : t("pos_restaurant.shift_not_open")}</small></div><div className={styles.searchRow}><button type="button" className={styles.btn} disabled={!session?.shift || !operatorReady} title={operatorReady ? t("pos_restaurant.shift_view_open_report") : t("pos_restaurant.need_operator_pin")} onClick={() => void loadShiftReport()}>{t("pos_restaurant.view_x_report")}</button>{session?.shift && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.shift_close_with_count") : t("pos_restaurant.need_operator_pin")} onClick={() => setShiftModal("CLOSE")}>{t("pos_restaurant.shift_close")}</button>}</div></div>
+        <div className={styles.panelHeader}><div><h2>{t("pos_restaurant.shift_title")}</h2><small>{session?.shift ? t("pos_restaurant.opened_at", { time: new Date(session.shift.openedAt).toLocaleString(uiLocale) }) : t("pos_restaurant.shift_not_open")}</small></div><div className={styles.searchRow}><button type="button" className={styles.btn} disabled={!session?.shift || !operatorReady} title={operatorReady ? t("pos_restaurant.shift_view_open_report") : t("pos_restaurant.need_operator_pin")} onClick={() => void loadShiftReport()}>{t("pos_restaurant.view_x_report")}</button>{session?.shift && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.shift_close_with_count") : t("pos_restaurant.need_operator_pin")} onClick={() => void prepareCloseShift()}>{t("pos_restaurant.shift_close")}</button>}</div></div>
         <div className={styles.counterGrid}>
           <article className={styles.counterCard}><h3>{t("pos_restaurant.cash_move_title")}</h3><Segmented value={cashMoveDirection} onChange={(value) => { setCashMoveDirection(value as "IN" | "OUT"); setCashMoveExternalConfirmed(false); }} options={[{ label: t("pos_restaurant.cash_in"), value: "IN" }, { label: t("pos_restaurant.cash_out"), value: "OUT" }]} /><label>{t("pos_restaurant.amount")}<input type="number" min="0.01" step="0.01" value={cashMoveAmount} onChange={(event) => setCashMoveAmount(event.target.value)} /></label><label>{t("pos_restaurant.reason")}<input value={cashMoveReason} onChange={(event) => setCashMoveReason(event.target.value)} /></label>{cashMoveDirection === "IN" && <Checkbox className={styles.cashConfirm} checked={cashMoveExternalConfirmed} onChange={(event) => setCashMoveExternalConfirmed(event.target.checked)}>{t("pos_restaurant.cash_external_confirm")}</Checkbox>}{cashMoveDirection === "OUT" && <><label>{t("pos_restaurant.approver")}<select value={cashMoveApproverId} onChange={(event) => setCashMoveApproverId(event.target.value)}><option value="">{t("pos_restaurant.approver_select")}</option>{(session?.approvers ?? []).filter((person) => person.id !== actorUserId && person.hasPin && person.approvals.includes("pos.cash.movement")).map((person) => <option key={person.id} value={person.id}>{person.name ?? person.email ?? person.id}</option>)}</select></label><label>{t("pos_restaurant.approver_pin")}<input type="password" inputMode="numeric" autoComplete="off" value={cashMoveApproverPin} onChange={(event) => setCashMoveApproverPin(event.target.value)} /></label></>}<button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift || !operatorReady || !(Number(cashMoveAmount) > 0) || !cashMoveReason.trim() || (cashMoveDirection === "IN" ? !cashMoveExternalConfirmed : !cashMoveApproverId || !cashMoveApproverPin)} title={!operatorReady ? t("pos_restaurant.need_operator_pin") : t("pos_restaurant.cash_move_submit_title")} onClick={() => void recordCashMove()}>{t("pos_restaurant.save_entry")}</button></article>
           <article className={styles.counterCard}><h3>{t("pos_restaurant.no_sale_title")}</h3><p>{t("pos_restaurant.no_sale_desc")}</p><label>{t("pos_restaurant.reason")}<input value={noSaleReason} onChange={(event) => setNoSaleReason(event.target.value)} placeholder={t("pos_restaurant.no_sale_reason_placeholder")} /></label><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift || !operatorReady || !noSaleReason.trim()} title={!operatorReady ? t("pos_restaurant.need_operator_pin") : t("pos_restaurant.no_sale_submit")} onClick={() => void recordNoSale()}>{t("pos_restaurant.no_sale_submit")}</button></article>
@@ -2830,7 +3232,23 @@ export default function RestaurantPosPage() {
       </section></Spin>}
 
       {screen === "ORDER" || screen === "FLOOR" ? <Spin spinning={working}><div className={styles.floorWrap}>
-        {screen === "FLOOR" && floor.tables.length > 0 && <section className={styles.strip} aria-label={t("pos_restaurant.floor_summary")}>
+        {screen === "FLOOR" && pickupQueueActive && token && <section className={styles.floorStatusDashboard}
+          aria-label={t("pos_restaurant.pickup_queue_strip")}>
+          <PickupQueueStrip token={token} cashierUserId={actorUserId} cashierPin={actorPin}
+            refreshKey={pickupQueueRefresh} variant="compact" />
+          {floor.tables.length > 0 && <div className={`${styles.strip} ${styles.floorStatusStrip}`} aria-label={t("pos_restaurant.floor_summary")}>
+            <span>{t("pos_restaurant.tables_in_use")} <b>{occupiedTables.length}</b> / {floor.tables.length}</span>
+            <span className={styles.stripSep} aria-hidden="true">│</span>
+            <span>{t("pos_restaurant.open_amount")} <b><span className={styles.baht}>฿</span>{money(openAmountTotal)}</b></span>
+            <span className={styles.stripSep} aria-hidden="true">│</span>
+            <span><span className={styles.stripDot} style={{ background: "var(--red)" }} aria-hidden="true" />{t("pos_restaurant.floor_unsent_summary", { items: unsentItemTotal, tables: unsentTableCount })}</span>
+            <span className={styles.stripSep} aria-hidden="true">│</span>
+            <span>{t("pos_restaurant.longest_seated")} {longestSeated ? <><b>{longestSeated.minutes}</b> {t("pos_restaurant.minutes_at_table", { table: longestSeated.code })}</> : <b>—</b>}</span>
+            <span className={styles.stripSep} aria-hidden="true">│</span>
+            <span><span className={styles.stripDot} style={{ background: "var(--amber)" }} aria-hidden="true" />{t("pos_restaurant.kitchen_queue_summary", { cooking: kitchenCooking, ready: kitchenReady })}</span>
+          </div>}
+        </section>}
+        {screen === "FLOOR" && !pickupQueueActive && floor.tables.length > 0 && <section className={styles.strip} aria-label={t("pos_restaurant.floor_summary")}>
           <span>{t("pos_restaurant.tables_in_use")} <b>{occupiedTables.length}</b> / {floor.tables.length}</span>
           <span className={styles.stripSep} aria-hidden="true">│</span>
           <span>{t("pos_restaurant.open_amount")} <b><span className={styles.baht}>฿</span>{money(openAmountTotal)}</b></span>
@@ -2847,7 +3265,7 @@ export default function RestaurantPosPage() {
               กริดอยู่ฝั่งกว้างโดยตั้งใจ ของเดิมอยู่ในแผงขวา 300px ซึ่งการ์ดเล็กจนต้องเพ่ง */}
           <div className={styles.panelHeader}>
             <div><h2>{t("pos_restaurant.rail_order")}</h2><small>{check ? `${check.tableName} · ${t("pos_restaurant.people_count", { count: check.guestCount })}` : t("pos_restaurant.pick_table_first")}</small></div>
-            <div className={styles.searchRow}>
+            {check && <div className={styles.searchRow}>
               {/* ปุ่มล้างคำค้น: คนหน้าร้านพิมพ์ด้วยนิ้วบนแท็บเล็ต การลบทีละตัวอักษรช้ากว่าการ
                   แตะครั้งเดียวมาก และคำค้นที่ค้างอยู่ทำให้กริดเมนูดู "ของหาย" ทั้งที่แค่ยังกรองอยู่
                   · ขึ้นเฉพาะตอนมีข้อความ ไม่งั้นเป็นปุ่มที่กดแล้วไม่เกิดอะไรลอยอยู่ตลอดเวลา */}
@@ -2860,7 +3278,7 @@ export default function RestaurantPosPage() {
                   title={t("pos_restaurant.clear_search")}
                   onClick={() => { setSearch(""); searchRef.current?.focus(); }}>✕</button>}
               </div>
-            </div>
+            </div>}
           </div>
 
           {openChecks.length > 0 && <div className={styles.billStrip} role="group" aria-label={t("pos_restaurant.open_checks")}>
@@ -2878,9 +3296,35 @@ export default function RestaurantPosPage() {
           </div>}
 
           {!check
-            ? <div className={styles.empty}><div><AppstoreOutlined style={{ fontSize: 36 }} /><h3>{t("pos_restaurant.no_table_selected")}</h3>
-                <p>{openChecks.length > 0 ? t("pos_restaurant.no_table_hint") : t("pos_restaurant.no_table_hint_empty")}</p>
-                <button type="button" className={styles.btn} onClick={() => setScreen("FLOOR")}><AppstoreOutlined /> {t("pos_restaurant.go_to_floor")}</button></div></div>
+            ? <section className={styles.serviceModeEmpty} aria-labelledby="restaurant-service-mode-title">
+                <div className={styles.serviceModeIntro}>
+                  <h3 id="restaurant-service-mode-title">{t("pos_restaurant.service_mode_title")}</h3>
+                  <p>{t("pos_restaurant.service_mode_subtitle")}</p>
+                </div>
+                <div className={styles.serviceModeGrid}>
+                  <button type="button" className={styles.serviceModeCard} onClick={() => setScreen("FLOOR")}>
+                    <span className={styles.serviceModeIcon}><ShopOutlined /></span>
+                    <strong>{t("pos_restaurant.service_mode_dine_in")}</strong>
+                    <span>{t("pos_restaurant.service_mode_dine_in_desc")}</span>
+                    <small>{t("pos_restaurant.service_mode_dine_in_next")}</small>
+                  </button>
+                  <button type="button" className={styles.serviceModeCard}
+                    disabled={!session?.shift || !operatorReady}
+                    onClick={() => void openTakeawayCheck()}>
+                    <span className={styles.serviceModeIcon}><ShoppingOutlined /></span>
+                    <strong>{t("pos_restaurant.service_mode_takeaway")}</strong>
+                    <span>{t("pos_restaurant.service_mode_takeaway_desc")}</span>
+                    <small>{pickupQueueActive
+                      ? t("pos_restaurant.service_mode_takeaway_queue_on")
+                      : t("pos_restaurant.service_mode_takeaway_queue_off")}</small>
+                  </button>
+                </div>
+                <p className={styles.serviceModeHelp}>{!session?.shift
+                  ? t("pos_restaurant.service_mode_shift_required")
+                  : !operatorReady
+                    ? t("pos_restaurant.need_operator_pin")
+                    : t("pos_restaurant.service_mode_ready_hint")}</p>
+              </section>
             : <>
               {menuStations.length > 0 && <div className={styles.catRow}>
                 <button type="button" className={`${styles.catCard} ${menuCategory === "" ? styles.catCardActive : ""}`} onClick={() => setMenuCategory("")}>
@@ -2963,7 +3407,8 @@ export default function RestaurantPosPage() {
                     </div>;
                   })}</div>}</div>
             </>}
-        </> : floor.areas.length === 0 ? <div className={styles.setup}><div><div className={styles.setupIcon}><ShopOutlined /></div><h2>{t("pos_restaurant.floor_empty")}</h2><p>{t("pos_restaurant.floor_seed_hint")}</p><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift} onClick={() => void run(async () => { const data = await json("/api/pos/restaurant/floor", { method: "POST", body: JSON.stringify(auth({ tableCount: 12 })) }); setFloor(data); setActiveArea(data.areas[0]?.id ?? ""); })}>{t("pos_restaurant.floor_seed")}</button></div></div> : <>
+        </> : !floorLoaded ? <div className={styles.setup}><div><h2>{t("pos_restaurant.floor_unavailable")}</h2><p>{t("pos_restaurant.floor_unavailable_hint")}</p></div></div>
+        : floor.areas.length === 0 ? <div className={styles.setup}><div><div className={styles.setupIcon}><ShopOutlined /></div><h2>{t("pos_restaurant.floor_empty")}</h2><p>{t("pos_restaurant.floor_seed_hint")}</p><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift} onClick={() => void run(async () => { const data = await json("/api/pos/restaurant/floor", { method: "POST", body: JSON.stringify(auth({ tableCount: 12 })) }); setFloor(data); setFloorLoaded(true); setActiveArea(data.areas[0]?.id ?? ""); })}>{t("pos_restaurant.floor_seed")}</button></div></div> : <>
           <div className={styles.panelHeader}><div><h2>{t("pos_restaurant.rail_floor")}</h2><small>{t("pos_restaurant.floor_table_counts", { free: floor.tables.filter((row) => row.status === "AVAILABLE").length, occupied: floor.tables.filter((row) => row.status === "OCCUPIED").length })}</small></div>
                         <div className={styles.searchRow}><button
                             type="button"
@@ -3050,6 +3495,10 @@ export default function RestaurantPosPage() {
                 const kitchenState = !dropped && !stillCharged && item.status === "SENT" && item.kitchenStatus
                   ? LINE_KITCHEN_STATE[item.kitchenStatus] ?? null
                   : null;
+                const sourceLabel = item.sourceKind === "KIOSK" ? t("pos_restaurant.source_kiosk")
+                  : item.sourceKind === "POS_STAFF" ? t("pos_restaurant.source_staff")
+                  : item.sourceKind === "ONLINE_QR" ? t("pos_restaurant.source_online_qr")
+                  : t("pos_restaurant.source_unknown");
                 return <article className={`${styles.item} ${item.status === "NEW" ? styles.itemUnsent : ""} ${dropped ? styles.itemDropped : ""} ${stillCharged ? styles.itemKitchenCancelled : ""}`} key={item.id}>
                   <span className={styles.itemQty}>{item.packQty}</span>
                   <span>
@@ -3067,6 +3516,8 @@ export default function RestaurantPosPage() {
                       ].filter(Boolean).join(" · ")}
                       {dropped && <b className={styles.itemDropMark}> {t("pos_restaurant.line_kitchen_dropped")}</b>}
                     </span>
+                    <span className={styles.itemSource}>{sourceLabel}{item.sourceKind === "KIOSK" && item.kioskRequestCode
+                      ? ` · ${item.kioskRequestCode.slice(0, 8).toUpperCase()}` : ""}</span>
                     {item.kitchenNote && <span className={styles.itemNote}>{t("pos_restaurant.kitchen_note_prefix")} {item.kitchenNote}</span>}
                     {stillCharged && <span className={styles.itemCancelTag}>{t("pos_restaurant.line_kitchen_still_charged")}</span>}
                     {kitchenState && <span className={`${styles.itemKitchenTag} ${kitchenState.loud ? styles.itemKitchenTagLoud : ""}`} style={{ color: kitchenState.color }}>{kitchenState.label}</span>}
@@ -3105,15 +3556,28 @@ export default function RestaurantPosPage() {
             {/* ปกติครัวยกเลิกแล้วบรรทัดจะหลุดจากบิลทันที เหลือค้างได้เฉพาะกรณีบิลไม่ได้เปิดอยู่
                 ตอนที่ครัวกด (กำลังคิดเงิน/ปิดแล้ว) ซึ่งแตะยอดที่ออกใบเสร็จไปแล้วไม่ได้ */}
             {kitchenCancelled.length > 0 && <div className={styles.warn}><span aria-hidden="true">⚠</span><span><b>{t("pos_restaurant.kitchen_cancelled_count", { count: kitchenCancelled.length })}</b> — {t("pos_restaurant.kitchen_cancelled_action")}</span></div>}
-            <div className={styles.total}><span className={styles.totalLabel}>{hasUnsent ? t("pos_restaurant.amount_sent") : t("pos_restaurant.amount_current")}</span><strong><span className={styles.baht}>฿</span>{money(check.amountDue)}</strong></div>
+            {/* ยอดที่ส่งครัวแล้วอย่างเดียวขึ้น ฿0.00 ทั้งที่บิลมีอาหารรออยู่ — ตอนมีรายการยังไม่ส่ง
+                ให้ยอดหลักเป็นยอดประมาณของทั้งบิลที่ server คิดให้ (ห้ามรวมเองที่จอ) แล้วแยกสองก้อนไว้ข้างใต้
+                ยอดที่คิดเงินจริงยังเป็น check.amountDue หลังส่งครัวแล้วเสมอ */}
+            {hasUnsent && check.estimatedTotal != null ? (
+              <div className={styles.total}>
+                <span className={styles.totalLabel}>
+                  {t("pos_restaurant.amount_estimated")}
+                  <small className={styles.totalBreakdown}>{t("pos_restaurant.amount_breakdown", { sent: money(check.amountDue), unsent: money(check.unsentAmount ?? 0) })}</small>
+                </span>
+                <strong><span className={styles.baht}>฿</span>{money(check.estimatedTotal)}</strong>
+              </div>
+            ) : (
+              <div className={styles.total}><span className={styles.totalLabel}>{hasUnsent ? t("pos_restaurant.amount_sent") : t("pos_restaurant.amount_current")}</span><strong><span className={styles.baht}>฿</span>{money(check.amountDue)}</strong></div>
+            )}
             <div className={styles.footerButtons}>
               <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!hasUnsent && !reservationLost} onClick={() => void action("send_kitchen")}><CoffeeOutlined /> {t("pos_restaurant.send_kitchen")}{unsentInCheck > 0 ? ` (${unsentInCheck})` : ""}</button>
               <button type="button" className={styles.btn} disabled={!check.items.length || hasUnsent || reservationLost || check.amountDue <= 0} onClick={() => { const cashDue = Math.round((check.amountDue + cashRoundingForPayments(check.amountDue, session?.vat.cashRounding ?? "NONE", [{ method: "CASH", amount: check.amountDue }])) * 100) / 100; setDiscountApproverId(discountApprovers[0]?.id ?? ""); setPayments([{ id: `pay-${Date.now()}`, method: "CASH", amount: String(cashDue), tendered: String(cashDue), ref: "" }]); setCheckoutOpen(true); }}><WalletOutlined /> {t("pos_restaurant.checkout")}</button>
             </div>
           </div>
         </> : <>
-          <div className={styles.checkHead}><h2>{t("pos_restaurant.open_checks_count", { count: openChecks.length })}</h2></div>
-          {openChecks.length === 0
+          <div className={styles.checkHead}><h2>{floorLoaded ? t("pos_restaurant.open_checks_count", { count: openChecks.length }) : t("pos_restaurant.floor_unavailable")}</h2></div>
+          {!floorLoaded ? <div className={styles.empty}>{t("pos_restaurant.floor_unavailable_hint")}</div> : openChecks.length === 0
             ? <div className={styles.empty}><div><AppstoreOutlined style={{ fontSize: 36 }} /><h3>{t("pos_restaurant.no_open_check")}</h3><p>{t("pos_restaurant.no_open_check_hint")}</p></div></div>
             : <ul className={styles.openList}>{openChecks.map(({ table, check: row, state, label }) => <li key={row.id}>
                 <button type="button" className={styles.openRow} onClick={() => void openCheckById(table, row.id)}>
@@ -3191,6 +3655,21 @@ export default function RestaurantPosPage() {
               <button type="button" className={`${styles.btn} ${styles.btnIcon}`} onClick={() => void loadTickets()} title={t("pos_restaurant.queue_refresh")} aria-label={t("pos_restaurant.queue_refresh")}><ReloadOutlined /></button>
             </div>
           </div>
+          {kitchenPickupQueues.length > 0 && <section className={styles.kitchenPickupBar}
+            aria-label={t("pos_restaurant.kitchen_pickup_queue")}>
+            <strong className={styles.kitchenPickupTitle}>{t("pos_restaurant.kitchen_pickup_queue")}</strong>
+            <div className={styles.kitchenPickupList} role="list">
+              {kitchenPickupQueues.map((queue) => {
+                const lane = LANES.find((item) => item.status === queue.status);
+                const elapsed = formatKitchenElapsed(kitchenElapsedSeconds(queue.referenceAt, boardNow));
+                return <div className={`${styles.kitchenPickupItem} ${queue.status === "READY" ? styles.kitchenPickupReady : ""}`}
+                  role="listitem" key={queue.label}>
+                  <b>{queue.label}</b>
+                  <span>{lane?.label ?? queue.status} · {elapsed}</span>
+                </div>;
+              })}
+            </div>
+          </section>}
           <div className={styles.lanes}>{LANES.map((lane) => {
             const groups = kitchenGroups.filter((group) => group.status === lane.status);
             return <section className={styles.lane} style={{ "--lane-color": lane.color } as CSSProperties} key={lane.status}>
@@ -3202,7 +3681,12 @@ export default function RestaurantPosPage() {
                   const urgency = kitchenUrgency(elapsed, slaForStationRef(group, stationSlas));
                   return <article className={styles.ticket} key={group.key}>
                     <div className={styles.ticketHead}>
-                      <span className={styles.ticketTable}>{group.tableLabel ?? t("pos_restaurant.no_table")}{group.roundNo == null ? "" : t("pos_restaurant.round_suffix", { round: group.roundNo })}</span>
+                      <span className={styles.ticketTable}>{group.pickupQueueLabel
+                        ? t("pos_restaurant.takeaway_short")
+                        : group.tableLabel ?? t("pos_restaurant.no_table")}{group.roundNo == null ? "" : t("pos_restaurant.round_suffix", { round: group.roundNo })}</span>
+                      {group.pickupQueueLabel && <span className={styles.ticketQueueBadge}>
+                        {t("pos_restaurant.kitchen_pickup_queue_badge", { number: group.pickupQueueLabel })}
+                      </span>}
                       {group.station && <span className={styles.tag}>{group.station}</span>}
                       {/* ตัวนับเวลาที่รอ — ของเดิมบอกแค่เวลาที่สั่ง (21:42) แล้วให้ครัวคิดเลขเอง */}
                       <span className={`${styles.ticketAge} ${urgency === "late" ? styles.ticketAgeLate : urgency === "warn" ? styles.ticketAgeWarn : ""}`}>
@@ -3224,6 +3708,8 @@ export default function RestaurantPosPage() {
                         onClick={() => void ticketGroupStatus(group, lane.next!)}>
                         {group.ticketIds.length > 1 ? t("pos_restaurant.whole_ticket_action", { action: lane.nextLabel ?? "" }) : lane.nextLabel} <ArrowRightOutlined />
                       </button>}
+                      {hasDesktopKitchenPrinterBridge() && (group.stationId || group.station) && <button type="button" className={`${styles.btn} ${styles.btnIcon}`}
+                        onClick={() => void printKitchenGroup(group)} title={t("pos_restaurant.kitchen_print_action")} aria-label={t("pos_restaurant.kitchen_print_action")}><PrinterOutlined /></button>}
                       <button type="button" className={`${styles.btn} ${styles.btnIcon}`} onClick={() => setGroupMenu(group)}
                         title={t("pos_restaurant.manage_this")} aria-label={t("pos_restaurant.manage_this")}><MoreOutlined /></button>
                     </div>
@@ -3387,7 +3873,7 @@ export default function RestaurantPosPage() {
         {/* ยอดรวมอยู่บนปุ่มด้วย (okText) — บรรทัดนี้บอก "มาจากไหน" ให้ตรวจก่อนกด */}
         <div className={styles.menuTotalRow}>
           <span>{unmetModifiers.length > 0
-            ? describeUnmetModifierGroups(unmetModifiers)
+            ? describeUnmetModifierGroups(unmetModifiers, posText)
             : `฿${money(menuHitUnitPrice)} × ${menuQty}${menuHitUnitPrice !== menuHit.packPrice ? t("pos_restaurant.with_options") : ` / ${menuHit.unitName}`}`}</span>
           <b><span className={styles.baht}>฿</span>{money(menuHitTotal)}</b>
         </div>
@@ -3403,21 +3889,64 @@ export default function RestaurantPosPage() {
           onChange={(event) => setQrRejectReason(event.target.value)} placeholder={t("pos_restaurant.reject_reason_example")} /></label>
       </div>
     </Modal>
-    <Modal title={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.shift_close")} open={Boolean(shiftModal)} onCancel={() => setShiftModal(null)} onOk={() => void changeShift()} confirmLoading={working} okButtonProps={{ disabled: !operatorReady }} okText={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.confirm_close_shift")} getContainer={modalContainer}><div className={styles.modalGrid}><Alert closable type={shiftModal === "OPEN" ? "info" : "warning"} message={shiftModal === "OPEN" ? t("pos_restaurant.opening_float") : t("pos_restaurant.counted_cash")} /><label>{t("pos_restaurant.amount")}<input type="number" min={0} step="0.01" value={cashAmount} onChange={(event) => setCashAmount(Number(event.target.value))} /></label></div></Modal>
+    <Modal title={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.shift_close")} open={Boolean(shiftModal)} onCancel={() => setShiftModal(null)} onOk={() => void changeShift()} confirmLoading={working} okButtonProps={{ disabled: !operatorReady }} okText={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.confirm_close_shift")} getContainer={modalContainer}><div className={styles.modalGrid}>{shiftModal === "CLOSE" && <Alert closable type="warning" showIcon message={kioskHandoff ? t("pos_restaurant.kiosk_handoff_pending", { count: kioskHandoff.pendingCount }) : t("pos_restaurant.kiosk_handoff_unavailable")} description={kioskHandoff ? (kioskHandoff.openShiftCount <= 1 ? t("pos_restaurant.kiosk_handoff_last_shift") : t("pos_restaurant.kiosk_handoff_other_shift")) : t("pos_restaurant.kiosk_handoff_check_inbox")} />}<Alert closable type={shiftModal === "OPEN" ? "info" : "warning"} message={shiftModal === "OPEN" ? t("pos_restaurant.opening_float") : t("pos_restaurant.counted_cash")} /><label>{t("pos_restaurant.amount")}<input type="number" min={0} step="0.01" value={cashAmount} onChange={(event) => setCashAmount(Number(event.target.value))} /></label></div></Modal>
     {/* กล่องนี้มีสองงานคนละชั้น: แถบสรุปคือ "งานของแคชเชียร์" (ทอนเท่าไร ครัวได้กี่ใบ
         คิดซ้ำหรือเปล่า) ส่วนกระดาษคือ "สิ่งที่ลูกค้าจะได้" — ยอด/ส่วนลด/VAT/แต้ม อยู่บน
         กระดาษที่เดียว ไม่ซ้ำกับแถบสรุป เพราะเลขเดียวกันสองที่คือจุดที่เริ่ม drift
         destroyOnClose เพราะกฎพิมพ์เล็งที่ `#pos-receipt` — ปล่อยให้ค้างสองใบใน DOM
         แล้ว print dialog จะไม่รู้ว่าต้องพิมพ์ใบไหน */}
-    <Modal title={t("pos_restaurant.settled_title")} open={Boolean(settlementReceipt)} onCancel={() => setSettlementReceipt(null)} footer={null} width={620} getContainer={modalContainer} destroyOnClose>
-      {settlementReceipt && <div className={styles.modalGrid}>
-        <div className={styles.receiptHero}><span>{settlementReceipt.result.docNo ?? settlementReceipt.result.receiptNo ?? t("pos_restaurant.receipt")}<small>{settlementReceipt.check.tableName} · {settlementReceipt.member?.name ?? t("pos_restaurant.walk_in_customer")}</small></span><strong>฿{money(settlementReceipt.result.total)}</strong></div>
-        <div className={styles.summaryGrid}><span>{t("pos_restaurant.change_due")}<b>{settlementReceipt.result.cashChange == null ? "—" : `฿${money(settlementReceipt.result.cashChange)}`}</b></span><span>{t("pos_restaurant.kitchen_tickets")}<b>{settlementReceipt.result.kitchenTickets}</b></span><span>{t("pos_restaurant.status")}<b>{settlementReceipt.result.replayed ? t("pos_restaurant.replayed") : t("pos_restaurant.amount_received")}</b></span></div>
-        {receiptPayload(settlementReceipt)
-          ? <ReceiptPaper payload={receiptPayload(settlementReceipt)!} />
-          : <Alert closable type="warning" showIcon message={t("pos_restaurant.receipt_unavailable")} description={t("pos_restaurant.receipt_retry_from_bills")} />}
-        <div className={styles.receiptActions}><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void printReceipt(settlementReceipt, settlementReceipt.result.cashTendered != null)}><PrinterOutlined /> {t("pos_restaurant.print_receipt")}</button></div>
-        <button type="button" className={styles.btn} onClick={() => setSettlementReceipt(null)}>{t("pos_restaurant.back_to_floor")}</button>
+    <Modal
+      title={<span className={styles.settlementModalTitle}><CheckCircleFilled /><span>{t("pos_restaurant.settled_title")}<small>{t(settlementReceipt?.result.replayed ? "pos_restaurant.replayed" : "pos_restaurant.settled_subtitle")}</small></span></span>}
+      open={Boolean(settlementReceipt)}
+      onCancel={() => { if (!working) closeSettlementReceipt(); }}
+      afterClose={() => setSettlementReceiptExpanded(false)}
+      footer={null}
+      centered
+      closable={!working}
+      width={settlementReceiptExpanded ? 1040 : 1000}
+      className={styles.settlementModal}
+      getContainer={modalContainer}
+      destroyOnClose>
+      {settlementReceipt && <div className={`${styles.settlementLayout} ${settlementReceiptExpanded ? styles.settlementLayoutExpanded : ""}`}>
+        <div className={styles.settlementOverview}>
+          <div className={styles.receiptHero}><span><b>{settlementReceipt.check.serviceMode === "TAKEAWAY" ? restaurantServiceLabel(lang, "TAKEAWAY") : settlementReceipt.check.tableName}</b><span> · Order #{settlementReceipt.result.orderId.slice(0, 8)} · {settlementReceipt.member?.name ?? t("pos_restaurant.walk_in_customer")}</span></span><strong>฿{money(settlementReceipt.result.total)}</strong></div>
+          <div className={`${styles.summaryGrid} ${styles.settlementSummary}`}><span>{t("pos_restaurant.change_due")}<b>{settlementReceipt.result.cashChange == null ? "—" : `฿${money(settlementReceipt.result.cashChange)}`}</b></span>{settlementReceipt.result.pickupQueue?.label && <span>{t("pos_restaurant.pickup_queue_number")}<b style={{ fontSize: "2em" }}>{settlementReceipt.result.pickupQueue.label}</b></span>}{!settlementReceipt.result.pickupQueue?.label && settlementReceipt.result.pickupQueueError && token && <span>{t("pos_restaurant.pickup_queue_not_issued", { reason: settlementReceipt.result.pickupQueueError })}<PickupQueueRetryButton token={token} cashierUserId={actorUserId} cashierPin={actorPin} orderId={settlementReceipt.result.orderId} onIssued={(label) => { setSettlementReceipt((prev) => prev ? { ...prev, result: { ...prev.result, pickupQueue: { id: "", queueNo: Number(label), label }, pickupQueueError: null } } : prev); setPickupQueueRefresh((n) => n + 1); }} /></span>}<span>{t("pos_restaurant.kitchen_tickets")}<b>{settlementReceipt.result.kitchenTickets}</b></span><span>{t("pos_restaurant.receipt_paid_by")}<b>{settlementReceipt.payments.map((payment) => posPaymentMethodLabel(payment.method, lang)).join(" + ")}</b></span></div>
+        </div>
+
+        <section className={styles.receiptPreviewPane} aria-label={t("pos_restaurant.receipt_preview")}>
+          <div className={styles.receiptPreviewHead}>
+            <span><FileTextOutlined />{t("pos_restaurant.receipt_preview")}<small>{t("pos_restaurant.receipt_item_count", { count: settledReceiptLineCount })}</small></span>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnIcon} ${styles.receiptExpandButton}`}
+              onClick={() => setSettlementReceiptExpanded((current) => !current)}
+              aria-pressed={settlementReceiptExpanded}
+              aria-label={t(settlementReceiptExpanded ? "pos_restaurant.collapse_receipt" : "pos_restaurant.expand_receipt")}
+              title={t(settlementReceiptExpanded ? "pos_restaurant.collapse_receipt" : "pos_restaurant.expand_receipt")}>
+              {settlementReceiptExpanded ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+            </button>
+          </div>
+          <div className={styles.receiptPreviewScroll} tabIndex={0} role="region" aria-label={t("pos_restaurant.receipt_preview")}>
+            {settledReceiptPayload
+              ? <ReceiptPaper payload={settledReceiptPayload} />
+              : <Alert closable type="warning" showIcon message={t("pos_restaurant.receipt_unavailable")} description={t("pos_restaurant.receipt_retry_from_bills")} />}
+          </div>
+        </section>
+
+        <aside className={styles.receiptNextActions}>
+          <div className={styles.receiptPrinterDetails}>
+            <h3>{t("pos_restaurant.next_steps")}</h3>
+            {receiptPrinter.native ? <ReceiptPrinterStatus compactReady /> : <p className={styles.receiptBrowserStatus}><PrinterOutlined />{t("pos_restaurant.receipt_browser_print")}</p>}
+          </div>
+          <div className={styles.receiptCommands}>
+          <button disabled={working || receiptPrinter.disabled || !settledReceiptPayload} type="button" className={`${styles.btn} ${styles.btnPrimary} ${styles.receiptActionButton}`} onClick={() => void printReceipt(settlementReceipt, settlementReceipt.result.cashTendered != null)}><PrinterOutlined /> {t("pos_restaurant.print_receipt")}</button>
+          <button disabled={working} type="button" className={`${styles.btn} ${styles.receiptActionButton}`} onClick={closeSettlementReceipt}>{t("pos_restaurant.skip_print")}</button>
+          <div className={styles.receiptReturn}>
+            {receiptPrinter.native && <p>{t("pos_restaurant.receipt_return_hint")}</p>}
+            <button disabled={working} type="button" className={`${styles.btn} ${styles.receiptActionButton} ${styles.receiptReturnButton}`} onClick={closeSettlementReceipt}>{t("pos_restaurant.back_to_floor")}</button>
+          </div>
+          </div>
+        </aside>
       </div>}
     </Modal>
     {/* กล่องนี้เคยโชว์รายการสินค้าอย่างเดียว ไม่โชว์ส่วนลด/VAT ทั้งที่ response มีให้แล้ว
@@ -3429,7 +3958,8 @@ export default function RestaurantPosPage() {
         {receiptPayload(selectedReceipt)
           ? <ReceiptPaper payload={receiptPayload(selectedReceipt)!} />
           : <Alert closable type="warning" showIcon message={t("pos_restaurant.receipt_unavailable")} description={t("pos_restaurant.receipt_incomplete_prices")} />}
-        <div className={styles.receiptActions}><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void printReceipt(selectedReceipt)}><PrinterOutlined /> {billHistoryNote(selectedReceipt, t) ? t("pos_restaurant.print_original_sale") : t("pos_restaurant.reprint")}</button></div>
+        <ReceiptPrinterStatus />
+        <div className={styles.receiptActions}><button disabled={receiptPrinter.disabled} type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void printReceipt(selectedReceipt)}><PrinterOutlined /> {billHistoryNote(selectedReceipt, t) ? t("pos_restaurant.print_original_sale") : t("pos_restaurant.reprint")}</button></div>
       </div>}
     </Modal>
     <Modal
@@ -3444,11 +3974,28 @@ export default function RestaurantPosPage() {
       ]}
     >
       <Alert closable type="info" showIcon message={t("pos_restaurant.support_scope")} />
+      {(() => { const evidence = localSupportEvidenceSummary(supportScope); return evidence.dropped || evidence.rejected
+        ? <Alert style={{ marginTop: 12 }} type="warning" showIcon closable message={t("pos_restaurant.support_local_evidence_gaps", {
+          dropped: evidence.dropped, rejected: evidence.rejected })} />
+        : null; })()}
+      {localSupportEvidenceSummary(supportScope).storageError && <Alert style={{ marginTop: 12 }} type="error" showIcon closable
+        message={t("pos_restaurant.support_local_evidence_storage_error")} />}
       <Input.TextArea style={{ marginTop: 16 }} rows={4} maxLength={2000} showCount value={supportDescription} onChange={(event) => setSupportDescription(event.target.value)} placeholder={t("pos_restaurant.support_description_placeholder")} />
       <Checkbox style={{ marginTop: 12 }} checked={supportConfirmed} onChange={(event) => setSupportConfirmed(event.target.checked)}>{t("pos_restaurant.support_consent")}</Checkbox>
     </Modal>
     <Modal title={t("pos_restaurant.take_payment_title", { table: check?.tableName ?? "" })} open={checkoutOpen} onCancel={() => setCheckoutOpen(false)} onOk={() => void settle()} confirmLoading={working} okText={t("pos_restaurant.confirm_payment")} okButtonProps={{ disabled: Boolean(checkoutBlock) }} width={680} getContainer={modalContainer}>{check && <div className={styles.modalGrid}>
-      <div className={styles.memberBox}><b>{t("pos_restaurant.member_optional")}</b>{memberLoyalty && memberLoyalty.pointsForAmount != null && memberLoyalty.pointsForAmount > 0 ? <small className={styles.memberEarnHint}>{t("pos_restaurant.points_will_earn", { points: memberLoyalty.pointsForAmount })}</small> : memberLoyalty?.block ? <small className={styles.memberEarnWarn}>{earnBlockText(memberLoyalty.block)}</small> : null}{checkMember ? <div className={styles.memberSelected}><span>{checkMember.name} · {checkMember.memberNo ?? checkMember.phone ?? t("pos_restaurant.member")}<small>{t("pos_restaurant.points_available", { points: checkMember.pointsUsable })}</small></span><button type="button" className={styles.btn} onClick={() => setSelectedMember(null)}>{t("pos_restaurant.remove")}</button></div> : <><div className={styles.searchRow}><input value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchMembers(); } }} placeholder={t("pos_restaurant.member_search_placeholder")} /><button type="button" className={styles.btn} onClick={() => void searchMembers()}>{t("pos_restaurant.search")}</button></div>{memberResults.map((member) => <button type="button" className={styles.memberResult} key={member.customerId} onClick={() => setSelectedMember(member)}><span>{member.name}<small>{member.memberNo ?? member.phone ?? ""}</small></span><b>{t("pos_restaurant.points_count", { points: member.pointsUsable })}</b></button>)}
+      {check.items.length > 0 && check.items.every((item) => item.status === "SENT"
+        && item.sourceKind === "KIOSK" && !!item.kioskRequestCode
+        && item.kioskRequestCode === check.items[0].kioskRequestCode) && <div>
+        <button type="button" className={styles.btn} disabled={working || Boolean(pricingError)
+          || Boolean(checkMember) || Boolean(couponCode.trim()) || Number(pointsToRedeem) > 0
+          || Number(manualDiscount) > 0}
+          onClick={() => void confirmKioskPaymentTotal()}>
+          {t("pos_restaurant.kiosk_confirm_total")}
+        </button>
+        <small>{t("pos_restaurant.kiosk_confirm_total_hint")}</small>
+      </div>}
+      <div className={styles.memberBox}><b>{t("pos_restaurant.member_optional")}</b>{checkoutLoyalty && checkoutLoyalty.pointsForAmount != null && checkoutLoyalty.pointsForAmount > 0 ? <small className={styles.memberEarnHint}>{t("pos_restaurant.points_will_earn", { points: checkoutLoyalty.pointsForAmount })}</small> : checkoutLoyalty?.block ? <small className={styles.memberEarnWarn}>{earnBlockText(checkoutLoyalty.block)}</small> : null}{checkMember ? <div className={styles.memberSelected}><span>{checkMember.name} · {checkMember.memberNo ?? checkMember.phone ?? t("pos_restaurant.member")}<small>{t("pos_restaurant.points_available", { points: checkMember.pointsUsable })}</small></span><button type="button" className={styles.btn} onClick={() => chooseCheckoutMember(null)}>{t("pos_restaurant.remove")}</button></div> : <><div className={styles.searchRow}><input value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchMembers(); } }} placeholder={t("pos_restaurant.member_search_placeholder")} /><button type="button" className={styles.btn} onClick={() => void searchMembers()}>{t("pos_restaurant.search")}</button></div>{memberResults.map((member) => <button type="button" className={styles.memberResult} key={member.customerId} onClick={() => chooseCheckoutMember(member)}><span>{member.name}<small>{member.memberNo ?? member.phone ?? ""}</small></span><b>{t("pos_restaurant.points_count", { points: member.pointsUsable })}</b></button>)}
         {/* ทางไปต่อของ "ค้นแล้วไม่พบ" — เดิมกล่องนี้ตัน พนักงานได้แค่ปล่อยขายแบบไม่ผูกสมาชิก
             แล้วจดชื่อไว้เอง · ปุ่มขึ้นเฉพาะตอน server ยืนยันแล้วว่าไม่มีเบอร์นี้ (memberNotFound)
             ไม่ใช่ตอนที่ผลค้นว่างเพราะยังไม่ได้ค้นหรือค้นล้ม */}
@@ -3473,7 +4020,7 @@ export default function RestaurantPosPage() {
         <b>{t("pos_restaurant.discount_benefits")}</b>
         <div className={styles.modalGrid}>
           <label>{t("pos_restaurant.coupon_code")}<input value={couponCode} onChange={(event) => setCouponCode(event.target.value.toUpperCase())} /></label>
-          <label>{t("pos_restaurant.points_redeem")}<input type="number" min={0} step={1} disabled={!checkMember} value={pointsToRedeem} onChange={(event) => setPointsToRedeem(event.target.value)} /></label>
+          <label>{t("pos_restaurant.points_redeem")}<input type="number" min={0} step={1} disabled={!checkMember || currentPricingPreview?.loyaltyEnabled === false} value={pointsToRedeem} onChange={(event) => setPointsToRedeem(event.target.value)} /></label>
           <label>{t("pos_restaurant.manual_discount")}<input type="number" min={0} step="0.01" value={manualDiscount} onChange={(event) => setManualDiscount(event.target.value)} /></label>
           {Number(manualDiscount) > 0 && <>
             <label>{t("pos_restaurant.discount_reason")}<input maxLength={200} value={discountReason} onChange={(event) => setDiscountReason(event.target.value)} /></label>
@@ -3488,7 +4035,7 @@ export default function RestaurantPosPage() {
         {/* เงินทอนต้องเห็น "ตอนถือเงินลูกค้าอยู่ในมือ" ไม่ใช่หลังกดยืนยันไปแล้ว — หน้าค้าปลีก
             แสดงมาตลอด (`เงินทอนรายการนี้`) หน้านี้เคยให้แคชเชียร์คิดเองหรือรอดูในใบเสร็จ
             · ขึ้นเฉพาะตอนกรอกครบและไม่ติดกฎ ไม่งั้นจะโชว์เลขทอนของยอดที่ยังผิดอยู่ */}
-        {cashChangeOf(payment) != null && <span className={styles.cashChange}>{t("pos_restaurant.payment_change")} <b>฿{money(cashChangeOf(payment)!)}</b></span>}</label> : <label>{t("pos_restaurant.reference_no")}<input value={payment.ref} onChange={(event) => setPayments((current) => current.map((row) => row.id === payment.id ? { ...row, ref: event.target.value } : row))} /></label>}{payments.length > 1 && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setPayments((current) => current.filter((row) => row.id !== payment.id))}>{t("pos_restaurant.remove_payment_channel", { number: index + 1 })}</button>}</div>)}<button type="button" className={styles.btn} onClick={() => setPayments((current) => appendSplitPaymentRow(current, checkoutDue, `pay-${Date.now()}`))}>{t("pos_restaurant.add_payment_channel")}</button><Alert closable type={checkoutBlock ? "warning" : "success"} showIcon message={checkoutBlock ? t("pos_restaurant.payment_total_blocked", { amount: money(paymentTotal), reason: checkoutBlock }) : t("pos_restaurant.payment_total_complete", { amount: money(paymentTotal) })} /></div>}</Modal>
+        {cashChangeOf(payment) != null && <span className={styles.cashChange}>{t("pos_restaurant.payment_change")} <b>฿{money(cashChangeOf(payment)!)}</b></span>}</label> : <label>{payment.method === "QR" ? t("pos_restaurant.reference_no_optional") : t("pos_restaurant.reference_no")}<input value={payment.ref} onChange={(event) => setPayments((current) => current.map((row) => row.id === payment.id ? { ...row, ref: event.target.value } : row))} />{payment.method === "QR" && <small>{t("pos_restaurant.qr_verify_received")}</small>}</label>}{payments.length > 1 && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => setPayments((current) => current.filter((row) => row.id !== payment.id))}>{t("pos_restaurant.remove_payment_channel", { number: index + 1 })}</button>}</div>)}<button type="button" className={styles.btn} onClick={() => setPayments((current) => appendSplitPaymentRow(current, checkoutDue, `pay-${Date.now()}`))}>{t("pos_restaurant.add_payment_channel")}</button><Alert closable type={checkoutBlock ? "warning" : "success"} showIcon message={checkoutBlock ? t("pos_restaurant.payment_total_blocked", { amount: money(paymentTotal), reason: checkoutBlock }) : t("pos_restaurant.payment_total_complete", { amount: money(paymentTotal) })} /></div>}</Modal>
     <Modal title={t("pos_restaurant.manage_check_title", { table: check?.tableName ?? "" })} open={moreOpen} onCancel={() => setMoreOpen(false)} footer={null} getContainer={modalContainer}>
       <div className={styles.sheetActions}>
         <button type="button" className={styles.btn}

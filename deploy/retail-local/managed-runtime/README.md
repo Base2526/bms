@@ -1,4 +1,4 @@
-# BMS Retail Local Managed Runtime
+# BMS POS+ Retail Local Managed Runtime
 
 This directory contains the managed-runtime implementation for signed, one-click commercial
 self-install releases. It does not replace the existing Docker Desktop technical-pilot installer
@@ -62,18 +62,75 @@ in a signed agent release before manifests start using that id.
 - signed transactional update with replay protection, pre-migration encrypted backup, health-gated
   commit, schema-aware data restore, and interrupted-update recovery;
 - an Inno Setup definition for the small Windows bootstrap `.exe`;
-- full macOS Apple Silicon/Intel `.pkg` builders that bundle all server/runtime bytes and need no Docker
-  Desktop on the target Mac;
+- small macOS Apple Silicon/Intel `.pkg` builders plus signed architecture-specific release
+  preparation; no server/runtime/POS payload is embedded in the normal bootstrap;
 - release signing tooling that derives hashes from the actual artifact bytes.
 
-The Windows/Ubuntu bootstrap remains small: application images, the private runtime, and Desktop are downloaded
-after publisher verification. The target needs internet access during install; a separately signed
-offline bundle is future work. The macOS technical-pilot `.pkg` is the explicit exception: it is a
-large offline payload, currently unsigned and not notarized.
+The Windows/Ubuntu/macOS bootstrap remains small: application images, the private runtime, and Desktop
+are downloaded after publisher verification. The target needs internet access during first install.
+The old large macOS package is retained only as an explicit offline recovery path. All current macOS
+technical-pilot packages are still unsigned and not notarized.
+
+Uninstall on all three hosts removes every BMS startup/timer source before it stops the private runtime,
+shows numbered progress, and bounds licensing evidence plus runtime-stop commands so an unavailable
+runtime cannot leave the uninstaller apparently frozen. Windows runs cleanup PowerShell hidden; Linux
+also stops any active evidence or off-host-backup job; macOS unloads the KeepAlive LaunchAgent before
+calling Lima. A normal uninstall keeps shop data, secrets, and the private runtime for recovery.
+Permanent deletion still requires the explicit `-EraseData`/`--erase-data` confirmation flow and refuses
+to delete host data when container/VM cleanup fails.
+
+The repository-level release command now uses this online bootstrap path by default for Windows,
+Ubuntu and macOS. It requires an externally supplied public-key-only keyring and platform-specific HTTPS
+signed-manifest URLs:
+
+```powershell
+pwsh .\deploy\retail-local\build-release.ps1 `
+  -Version 0.5.0 `
+  -Keyring C:\secure\bms\trusted-release-keys.json `
+  -WindowsManifestUri https://releases.example.com/retail-local/windows-11-x64/release.jws.json `
+  -WindowsX86ManifestUri https://releases.example.com/retail-local/windows-10-x86-pos/release.jws.json `
+  -LinuxManifestUri https://releases.example.com/retail-local/ubuntu-24.04-lts-x64/release.jws.json
+```
+
+Use `-Distribution Offline -AllowOfflineRecovery` only for the explicit legacy recovery/pilot
+payload. Managed Runtime
+supports Windows x64, Ubuntu x64, macOS Apple Silicon and macOS Intel. Windows x86 remains a
+POS-only online-bootstrap legacy target; Linux
+32-bit is unsupported by the current Electron/runtime/image stack and is never emitted as a server
+installer.
 
 Production rootfs builds must call `runtime-rootfs/build-rootfs.sh` with an Ubuntu image reference
 pinned by digest. A mutable `ubuntu:24.04` tag is used only by the CI Dockerfile smoke build and is
 never acceptable as a signed release input.
+
+## Local Windows end-to-end release test
+
+Before connecting production object storage and the isolated signing service, a Windows developer
+machine can exercise the same signed-manifest, resumable-download, WSL import, image-digest, and POS
+installation path against loopback:
+
+```powershell
+pwsh .\deploy\retail-local\managed-runtime\windows\prepare-local-test-release.ps1 `
+  -Version 0.2.13-localtest.1 `
+  -SourceImageVersion 0.2.13
+```
+
+The command creates a fresh **test-only** Ed25519 keypair, embeds only its public keyring in an x64
+bootstrap, serves release bytes from `https://localhost:8443`, and trusts a seven-day localhost TLS
+certificate in the current user's root store. Private keys remain under the ignored artifact
+directory and are never served. The generated installer is deliberately named `SMOKE-ONLY`; neither
+the key nor this release is a production trust root.
+
+Keep the local server running while exercising the installer. Afterwards, stop only that recorded
+Node process and remove only its recorded TLS certificate with:
+
+```powershell
+pwsh .\deploy\retail-local\managed-runtime\windows\stop-local-test-release.ps1 `
+  -ReleaseDirectory .\artifacts\retail-local\local-test-release\0.2.13-localtest.1
+```
+
+The stop command preserves release files for diagnosis. Use a new local-test version for each run;
+the preparation command refuses to overwrite an existing key or signed release.
 
 ## Not yet a GA claim
 
@@ -125,15 +182,36 @@ Run the Windows candidate check from PowerShell 7 with:
 pwsh .\deploy\retail-local\managed-runtime\preflight-windows.ps1 -Json
 ```
 
-Build both full macOS architecture-specific technical-pilot packages with:
+Prepare a signed macOS release and build the small architecture-specific online bootstrap with:
 
 ```bash
-deploy/retail-local/managed-runtime/macos/build-pkg.sh --version 0.4.0-internal.1 --architecture arm64
-deploy/retail-local/managed-runtime/macos/build-pkg.sh --version 0.4.0-internal.1 --architecture x64
+deploy/retail-local/managed-runtime/macos/prepare-release.sh \
+  --version 0.4.0-internal.1 --architecture arm64 \
+  --base-url https://releases.example.com/retail-local/0.4.0/macos-15-arm64 \
+  --desktop-app 'apps/desktop/dist/mac-arm64/BMS POS.app' \
+  --private-key /secure/bms-release/release-private.pem --key-id production-2026-09
+
+deploy/retail-local/managed-runtime/macos/build-bootstrap-pkg.sh \
+  --version 0.4.0-internal.1 --architecture arm64 \
+  --manifest-url https://releases.example.com/retail-local/0.4.0/macos-15-arm64/release.jws.json \
+  --keyring /secure/bms-release/trusted-release-keys.json
+
+# Dedicated host: omit the POS Desktop component.
+deploy/retail-local/managed-runtime/macos/build-bootstrap-pkg.sh \
+  --version 0.4.0-internal.1 --architecture arm64 --package-type server \
+  --manifest-url https://releases.example.com/retail-local/0.4.0/macos-15-arm64/release.jws.json \
+  --keyring /secure/bms-release/trusted-release-keys.json
+
+deploy/retail-local/managed-runtime/macos/build-pos-bootstrap-dmg.sh \
+  --version 0.4.0-internal.1 --architecture arm64 \
+  --manifest-url https://releases.example.com/retail-local/0.4.0/macos-15-arm64/release.jws.json \
+  --keyring /secure/bms-release/trusted-release-keys.json
 ```
 
-That command builds `Server only`. For the recommended single-Mac installation, build the combined
-package instead; it embeds BMS POS and performs the one-time local pairing automatically:
+The POS-only DMG is also an online bootstrap: it contains no Electron payload and stages only the
+signed `desktop` component. Repeat both builders with `x64` and the Intel Desktop app for Intel Macs.
+For an approved no-internet recovery
+installation only, build the old full payload explicitly:
 
 ```bash
 deploy/retail-local/managed-runtime/macos/build-pkg.sh \
@@ -141,11 +219,13 @@ deploy/retail-local/managed-runtime/macos/build-pkg.sh \
 ```
 
 Docker is needed only on the release workstation to build the matching OCI images. The target package
-uses the bundled Lima/VZ private runtime and never calls Docker Desktop. After package installation,
-open `/Applications/BMS Retail Local.app`; do not upload the earlier payload-free `.pkg`
-fixture as a server release.
+uses the downloaded Lima/VZ private runtime and never calls Docker Desktop. After package
+installation, keep the Mac online and open `/Applications/BMS Retail Local.app`.
 
 Developer verification:
+
+The agent's `go.mod` requests Go 1.27.5 for release builds. Prepare that
+toolchain on offline build hosts before running the commands below.
 
 ```bash
 (cd apps/retail-local-agent && go test ./... && go vet ./...)
@@ -161,8 +241,13 @@ deploy/retail-local/managed-runtime/linux/build-deb.sh \
   --keyring /secure/release/trusted-release-keys.json \
   --manifest-url https://releases.example.com/retail-local/ubuntu-24.04/release.jws.json \
   --activation-url https://control.example.com/api/bms/retail-local/activate \
+  --package-type server-pos \
   --version 0.5.0
 ```
+
+Use `--package-type server` for the Server-only bootstrap. It downloads and updates only the signed
+server components, does not require a graphical desktop session, and never installs or launches the
+POS Desktop component. The default remains `server-pos` for backward compatibility.
 
 The result is a roughly 3 MB `.deb`. Installing it adds `bms-retail-local-setup`; it does not start
 the runtime or mutate shop data during `dpkg` installation. The setup command performs preflight and
@@ -173,9 +258,10 @@ After installation, use `sudo bms-retail-local-update --check` for a signed prev
 option is only for an operator-facing launcher that already showed the verified preview and captured
 consent. Rerunning the raw Linux setup script still refuses an existing shop.
 
-The setup command securely prompts for the one-use Activation Code. A missing, expired, or
-temporarily unreachable activation service is reported but does not fail installation or restrict
-the store. Activate later with `sudo bms-retail-local-activate`; after restoring a backup to a
+Setup never prompts for an Activation Code; users can install and try the store immediately.
+Registration is optional after installation and does not start automatically as a 30-day trial.
+Activate later with `sudo bms-retail-local-activate`; an expired code or unreachable service is
+reported without restricting the store. After restoring a backup to a
 replacement host, use `sudo bms-retail-local-activate --transfer`. The encrypted backup keeps only
 the non-secret license reference, not the evidence signing key or bearer token. A restored license
 reference also makes the activation helper choose the transfer event automatically.
@@ -192,7 +278,7 @@ sudo systemctl start bms-retail-local-offhost-backup.service
 sudo bms-retail-local-backup-status
 ```
 
-On Windows, open **BMS Retail Local > Configure Off-host Backup** and enter the same kind of public
+On Windows, open **BMS POS+ Retail Local > Configure Off-host Backup** and enter the same kind of public
 recipient, a UNC/network/removable/separate-physical-disk directory, and retention days. The task
 runs daily at 02:00 and retries after a missed schedule. **Off-host Backup Status** returns an error
 when the last run failed or the last success is older than 48 hours. The private age identity must be

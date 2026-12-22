@@ -2,9 +2,20 @@ import {
   calculateCashChange,
   quickCashAmounts,
   validateMockPayments,
+  editCheckoutPayment,
+  syncSingleCheckoutPayment,
 } from '../src/lib/paymentMath';
 
 describe('paymentMath', () => {
+  it('เงินสดอัตโนมัติตามยอดใหม่ แต่ไม่ทับเงินรับจริง และรับพอดีกลับเป็นอัตโนมัติ', () => {
+    const automatic = { id: 'cash', method: 'cash' as const, amount: 11017, tendered: 11017 };
+    expect(syncSingleCheckoutPayment([automatic], 9559, false)[0].tendered).toBe(9559);
+    const manual = editCheckoutPayment(automatic, { tendered: 12354 });
+    expect(syncSingleCheckoutPayment([manual], 9559, false)[0].tendered).toBe(12354);
+    const exact = editCheckoutPayment(manual, { tendered: 9559 }, true);
+    expect(syncSingleCheckoutPayment([exact], 9000, false)[0].tendered).toBe(9000);
+  });
+
   it('ยอดรวมทุกช่องทางต้องเท่ายอดสุทธิเป๊ะจึงยืนยันได้', () => {
     const exact = validateMockPayments(250, [
       { id: 'p1', method: 'cash', amount: 250, tendered: 300 },
@@ -36,16 +47,22 @@ describe('paymentMath', () => {
     expect(result.errors.join(' ')).toMatch(/เงินสดที่รับ/);
   });
 
-  it('QR/บัตรต้องมีเลขอ้างอิง แต่เงินสดไม่ต้อง', () => {
-    const missingRef = validateMockPayments(100, [
+  it('QR ไม่บังคับเลขอ้างอิง แต่บัตรยังต้องมี', () => {
+    const qrWithoutRef = validateMockPayments(100, [
       { id: 'p1', method: 'qr', amount: 100 },
     ]);
-    expect(missingRef.canConfirm).toBe(false);
+    expect(qrWithoutRef.canConfirm).toBe(true);
 
-    const withRef = validateMockPayments(100, [
-      { id: 'p1', method: 'qr', amount: 100, reference: 'TEST-1' },
+    const cardWithoutRef = validateMockPayments(100, [
+      { id: 'p1', method: 'card', amount: 100 },
     ]);
-    expect(withRef.canConfirm).toBe(true);
+    expect(cardWithoutRef.canConfirm).toBe(false);
+    expect(cardWithoutRef.errors).toContain('บัตรเครดิต ต้องมีเลขอ้างอิงทดสอบ');
+
+    const cardWithRef = validateMockPayments(100, [
+      { id: 'p1', method: 'card', amount: 100, reference: 'TEST-1' },
+    ]);
+    expect(cardWithRef.canConfirm).toBe(true);
   });
 
   it('split payment ที่บวกกันพอดีผ่าน แม้มีสตางค์', () => {

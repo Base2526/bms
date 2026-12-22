@@ -48,7 +48,7 @@ export default function PosGuideAssistant({ variant = "floating", className }: {
     // otherwise be answered confidently with whichever guide sorts first.
     && (!query.trim() || result.matchedQuery)), [locale, query]);
 
-  if (pathname === "/pos/display") return null;
+  if (pathname === "/pos/display" || pathname === "/pos/queue-board") return null;
   // จอลูกค้าไม่มีผู้ช่วย · และหน้าร้านอาหารวางปุ่มเองในแถบซ้าย ตัวลอยจาก layout จึงต้องถอย
   // (เงื่อนไขเดียวกับ /pos/display — layout เป็น server component จึงเช็ค route ที่นี่)
   if (variant === "floating" && pathname === "/pos/restaurant") return null;

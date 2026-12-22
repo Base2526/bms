@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 . /usr/lib/bms-retail-local/common.sh
+. /usr/lib/bms-retail-local/lan.sh
 
 failed=0
 check() {
@@ -14,12 +15,37 @@ check() {
   fi
 }
 
+warn() {
+  printf '[WARN] %s\n' "$1" >&2
+}
+
+disk_check() {
+  local label=$1 path=$2 percent level
+  percent=$(free_percent "$path" || true)
+  level=$(disk_level "$percent")
+  case $level in
+    pass) printf '[PASS] %s (%s%% free)\n' "$label" "$percent" ;;
+    warn) warn "$label (${percent}% free): plan a clean-up or a bigger disk before it fills" ;;
+    fail) printf '[FAIL] %s (%s%% free): sales stop saving when the database disk is full\n' "$label" "$percent" >&2; failed=1 ;;
+    *) printf '[FAIL] %s (free space unreadable)\n' "$label" >&2; failed=1 ;;
+  esac
+}
+
 check architecture test "$(uname -m)" = x86_64
 check docker-engine docker info
 check docker-compose docker compose version
 check installation test -f "$BMS_RUNTIME_ROOT/installation.json"
 check secrets test -f "$BMS_ENV_FILE"
 check compose-file test -f "$BMS_COMPOSE_FILE"
+disk_check disk-runtime "$BMS_RUNTIME_ROOT"
+docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+[[ -z $docker_root ]] || disk_check disk-docker-data "$docker_root"
+# Bills, shifts and VAT reports take their date from this server's clock.
+if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null || true) == yes ]]; then
+  printf '[PASS] clock-synchronized\n'
+else
+  warn "clock-synchronized: no time source; check this server's date and time before opening a shift"
+fi
 
 if [[ -f $BMS_ENV_FILE && -f $BMS_COMPOSE_FILE ]]; then
   check compose-config compose config --quiet
@@ -27,6 +53,25 @@ if [[ -f $BMS_ENV_FILE && -f $BMS_COMPOSE_FILE ]]; then
   ws_port=$(env_value BMS_LOCAL_WS_PORT)
   check web curl --fail --silent --max-time 5 "http://127.0.0.1:${web_port}/admin/login"
   check websocket curl --fail --silent --max-time 5 "http://127.0.0.1:${ws_port}/readyz"
+  bind_address=$(env_value BMS_LOCAL_BIND_ADDRESS)
+  check loopback-only-services test "${bind_address:-127.0.0.1}" = 127.0.0.1
+  if lan_enabled; then
+    lan_address=$(env_value BMS_LOCAL_LAN_ADDRESS)
+    lan_port=$(env_value BMS_LOCAL_LAN_HTTPS_PORT)
+    lan_subnet=$(env_value BMS_LOCAL_LAN_SUBNET)
+    lan_url=$(lan_origin "$lan_address" "$lan_port")
+    check lan-address-on-server lan_address_assigned "$lan_address"
+    check lan-firewall-rule lan_firewall_present "$lan_address" "$lan_port" "$lan_subnet"
+    check lan-ca-key-private test "$(stat -c %a "$BMS_LAN_CA_DIR/ca.key" 2>/dev/null)" = 600
+    check lan-certificate-valid-30-days lan_cert_matches "$lan_address"
+    check lan-https-gateway lan_https_ready "$lan_url"
+    check lan-websocket lan_websocket_ready "$lan_url"
+    # The one-time pairing QR must advertise this origin and this CA; rerun `enable` to fix.
+    check lan-pairing-origin test "$(env_value BMS_LOCAL_LAN_ORIGIN)" = "$lan_url"
+    check lan-pairing-ca-pin test "$(env_value BMS_LOCAL_LAN_CA_PIN)" = "$(lan_pairing_pin || true)"
+  else
+    printf '[INFO] lan-access disabled (only this computer)\n'
+  fi
   compose ps
 fi
 

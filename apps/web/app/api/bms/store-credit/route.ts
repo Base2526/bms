@@ -34,6 +34,9 @@ async function handlePOST(req: NextRequest) {
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
 
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (body.confirmed !== true) {
+    return NextResponse.json({ status: "CONFIRMATION_REQUIRED" }, { status: 400 });
+  }
   const result = await issueStoreCredit({
     tenantId: auth.tenantId,
     amount: Number(body.amount ?? 0),
@@ -42,6 +45,7 @@ async function handlePOST(req: NextRequest) {
     expiresAt: typeof body.expiresAt === "string" ? body.expiresAt : null,
     note: typeof body.note === "string" ? body.note : null,
     issuedBy: String(auth.adminId),
+    idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : null,
   });
   return NextResponse.json(result, { status: result.status === "ISSUED" ? 200 : 400 });
 }

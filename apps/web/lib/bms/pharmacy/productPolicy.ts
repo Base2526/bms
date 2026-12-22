@@ -1,5 +1,7 @@
 import type { PoolClient } from "pg";
-import { query } from "@/lib/db";
+import { getClient, query } from "@/lib/db";
+import { applyMasterDrugSuggestionToPolicy as applyMasterDrugSuggestionInTx } from "../masterDrugs";
+import { beginTenantTx } from "../tenant";
 import {
   PHARMACY_PRODUCT_TYPES,
   PHARMACY_SALE_POLICIES,
@@ -41,6 +43,25 @@ export type PharmacyProductPolicy = {
   reviewedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  masterDrugCode: string | null;
+  masterDrugId: string | null;
+  masterDrugVersion: number | null;
+  masterDrugSuggestionSnapshot: Record<string, unknown> | null;
+  masterDrugSuggestionAppliedAt: string | null;
+  masterDrugSuggestionAppliedBy: string | null;
+  suggestedMasterDrug: {
+    code: string;
+    genericName: string;
+    dosageForm: string;
+    strength: string;
+    regulatoryClass: string;
+    suggestedSalePolicy: PharmacySalePolicy;
+    suggestedQuantityLimit: number | null;
+    reviewedByPharmacist: boolean;
+    reviewedByPharmacistName: string | null;
+    reviewedAt: string | null;
+    version: number;
+  } | null;
 };
 
 export type ListPharmacyProductPoliciesPageOptions = {
@@ -60,7 +81,7 @@ export const PHARMACY_REGULATORY_FRAMEWORKS = ["UNKNOWN", "NOT_REGULATED", "DRUG
 export type PharmacyRegulatoryFramework = (typeof PHARMACY_REGULATORY_FRAMEWORKS)[number];
 export const PHARMACY_REGULATORY_EVIDENCE_SOURCES = [
   "UNKNOWN", "PRODUCT_LABEL", "FDA_REGISTRATION", "FDA_ANNOUNCEMENT",
-  "SUPPLIER_DOCUMENT", "PHARMACIST_REVIEW",
+  "SUPPLIER_DOCUMENT", "PHARMACIST_REVIEW", "MASTER_DRUG_REFERENCE",
 ] as const;
 export type PharmacyRegulatoryEvidenceSource = (typeof PHARMACY_REGULATORY_EVIDENCE_SOURCES)[number];
 
@@ -118,6 +139,19 @@ function iso(value: Date | string | null): string | null {
 }
 
 function mapRow(row: any): PharmacyProductPolicy {
+  const suggestedMasterDrug = row.suggested_master_drug_code ? {
+    code: row.suggested_master_drug_code,
+    genericName: row.suggested_generic_name,
+    dosageForm: row.suggested_dosage_form,
+    strength: row.suggested_strength,
+    regulatoryClass: row.suggested_regulatory_class,
+    suggestedSalePolicy: row.suggested_sale_policy,
+    suggestedQuantityLimit: row.suggested_quantity_limit == null ? null : Number(row.suggested_quantity_limit),
+    reviewedByPharmacist: row.suggested_reviewed_by_pharmacist === true,
+    reviewedByPharmacistName: row.suggested_reviewed_by_pharmacist_name ?? null,
+    reviewedAt: iso(row.suggested_reviewed_at),
+    version: Number(row.suggested_version),
+  } : null;
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -137,8 +171,31 @@ function mapRow(row: any): PharmacyProductPolicy {
     reviewedAt: iso(row.reviewed_at),
     createdAt: iso(row.created_at)!,
     updatedAt: iso(row.updated_at)!,
+    masterDrugCode: row.master_drug_code ?? null,
+    masterDrugId: row.master_drug_id ?? null,
+    masterDrugVersion: row.master_drug_version == null ? null : Number(row.master_drug_version),
+    masterDrugSuggestionSnapshot: row.master_drug_suggestion_snapshot ?? null,
+    masterDrugSuggestionAppliedAt: iso(row.master_drug_suggestion_applied_at),
+    masterDrugSuggestionAppliedBy: row.master_drug_suggestion_applied_by ?? null,
+    suggestedMasterDrug,
   };
 }
+
+const MASTER_DRUG_SELECT = `
+  policy.master_drug_id, policy.master_drug_code, policy.master_drug_version,
+  policy.master_drug_suggestion_snapshot,
+  policy.master_drug_suggestion_applied_at, policy.master_drug_suggestion_applied_by,
+  master_drug.code AS suggested_master_drug_code,
+  master_drug.generic_name AS suggested_generic_name,
+  master_drug.dosage_form AS suggested_dosage_form,
+  master_drug.strength AS suggested_strength,
+  master_drug.regulatory_class AS suggested_regulatory_class,
+  master_drug.suggested_sale_policy,
+  master_drug.suggested_quantity_limit,
+  master_drug.reviewed_by_pharmacist AS suggested_reviewed_by_pharmacist,
+  master_drug.reviewed_by_pharmacist_name AS suggested_reviewed_by_pharmacist_name,
+  master_drug.reviewed_at AS suggested_reviewed_at,
+  master_drug.version AS suggested_version`;
 
 export async function listPharmacyProductPolicies(tenantId: string): Promise<PharmacyProductPolicy[]> {
   const res = await query(
@@ -155,11 +212,29 @@ export async function listPharmacyProductPolicies(tenantId: string): Promise<Pha
             policy.registration_no, policy.max_quantity, policy.safety_rule_key,
             COALESCE(policy.status, 'MISSING') AS status,
             policy.reviewed_by, policy.reviewed_at,
+            ${MASTER_DRUG_SELECT},
             COALESCE(policy.created_at, product.created_at) AS created_at,
             COALESCE(policy.updated_at, product.updated_at) AS updated_at
        FROM bms_products product
        LEFT JOIN bms_pharmacy_product_policies policy
          ON policy.tenant_id = product.tenant_id AND policy.product_sku = product.sku
+       LEFT JOIN LATERAL (
+         SELECT barcode_ref.master_drug_id
+           FROM bms_master_barcodes barcode_ref
+          WHERE barcode_ref.status = 'APPROVED'
+            AND barcode_ref.master_drug_id IS NOT NULL
+            AND (
+              barcode_ref.barcode = product.barcode OR EXISTS (
+                SELECT 1 FROM bms_product_packs pack
+                 WHERE pack.tenant_id=product.tenant_id AND pack.product_sku=product.sku
+                   AND pack.active AND pack.barcode=barcode_ref.barcode
+              )
+            )
+          ORDER BY barcode_ref.barcode
+          LIMIT 1
+       ) master_barcode ON TRUE
+       LEFT JOIN bms_master_drugs master_drug
+         ON master_drug.id = COALESCE(policy.master_drug_id, master_barcode.master_drug_id)
       WHERE product.tenant_id = $1
       ORDER BY product.name, product.sku`,
     [tenantId]
@@ -192,12 +267,30 @@ export async function listPharmacyProductPoliciesPage(
                 policy.registration_no, policy.max_quantity, policy.safety_rule_key,
                 COALESCE(policy.status, 'MISSING') AS status,
                 policy.reviewed_by, policy.reviewed_at,
+                ${MASTER_DRUG_SELECT},
                 COALESCE(policy.created_at, product.created_at) AS created_at,
                 COALESCE(policy.updated_at, product.updated_at) AS updated_at,
                 COUNT(*) OVER()::int AS total_count
            FROM bms_products product
            LEFT JOIN bms_pharmacy_product_policies policy
              ON policy.tenant_id = product.tenant_id AND policy.product_sku = product.sku
+           LEFT JOIN LATERAL (
+             SELECT barcode_ref.master_drug_id
+               FROM bms_master_barcodes barcode_ref
+              WHERE barcode_ref.status = 'APPROVED'
+                AND barcode_ref.master_drug_id IS NOT NULL
+                AND (
+                  barcode_ref.barcode = product.barcode OR EXISTS (
+                    SELECT 1 FROM bms_product_packs pack
+                     WHERE pack.tenant_id=product.tenant_id AND pack.product_sku=product.sku
+                       AND pack.active AND pack.barcode=barcode_ref.barcode
+                  )
+                )
+              ORDER BY barcode_ref.barcode
+              LIMIT 1
+           ) master_barcode ON TRUE
+           LEFT JOIN bms_master_drugs master_drug
+             ON master_drug.id = COALESCE(policy.master_drug_id, master_barcode.master_drug_id)
           WHERE product.tenant_id = $1
             AND (
               $2::boolean = false
@@ -215,6 +308,17 @@ export async function listPharmacyProductPoliciesPage(
     limit,
     offset,
   };
+}
+
+export async function applyMasterDrugSuggestionToPolicy(input: {
+  tenantId: string;
+  productSku: string;
+  masterDrugCode: string;
+  actorId: string;
+  actorLabel: string;
+}): Promise<PharmacyProductPolicy> {
+  const row = await applyMasterDrugSuggestionInTx(input);
+  return mapRow(row);
 }
 
 export type UpsertPharmacyProductPolicyInput = {
@@ -242,6 +346,9 @@ export function validatePharmacyProductPolicyInput(input: UpsertPharmacyProductP
   }
   if (!PHARMACY_REGULATORY_EVIDENCE_SOURCES.includes(input.regulatoryEvidenceSource)) {
     throw new Error("regulatoryEvidenceSource ไม่ถูกต้อง");
+  }
+  if (input.regulatoryEvidenceSource === "MASTER_DRUG_REFERENCE") {
+    throw new Error("MASTER_DRUG_REFERENCE ใช้ได้เฉพาะปุ่มใช้ค่าแนะนำที่บันทึก snapshot เท่านั้น");
   }
   if (input.productType === "DRUG" && input.regulatoryFramework !== "DRUG") {
     throw new Error("สินค้าประเภท DRUG ต้องใช้ regulatoryFramework = DRUG");
@@ -285,70 +392,119 @@ export function validatePharmacyProductPolicyInput(input: UpsertPharmacyProductP
   };
 }
 
-export async function upsertPharmacyProductPolicyDraft(
+async function writePolicyInTx<T>(
   tenantId: string,
-  input: UpsertPharmacyProductPolicyInput
-): Promise<PharmacyProductPolicy> {
-  const value = validatePharmacyProductPolicyInput(input);
-  const res = await query(
-    `INSERT INTO bms_pharmacy_product_policies
-       (tenant_id, product_sku, product_type, regulatory_framework, regulatory_class,
-        regulatory_evidence_source, regulatory_evidence_ref, sale_policy,
-        registration_no, max_quantity, safety_rule_key, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'DRAFT')
-     ON CONFLICT (tenant_id, product_sku) DO UPDATE
-       SET product_type = EXCLUDED.product_type,
-           regulatory_class = EXCLUDED.regulatory_class,
-           regulatory_framework = EXCLUDED.regulatory_framework,
-           regulatory_evidence_source = EXCLUDED.regulatory_evidence_source,
-           regulatory_evidence_ref = EXCLUDED.regulatory_evidence_ref,
-           sale_policy = EXCLUDED.sale_policy,
-           registration_no = EXCLUDED.registration_no,
-           max_quantity = EXCLUDED.max_quantity,
-           safety_rule_key = EXCLUDED.safety_rule_key,
-           status = 'DRAFT', reviewed_by = NULL, reviewed_at = NULL, updated_at = now()
-     WHERE bms_pharmacy_product_policies.status IN ('DRAFT','APPROVED','RETIRED')
-     RETURNING *`,
-    [tenantId, value.productSku, value.productType, value.regulatoryFramework, value.regulatoryClass,
-      value.regulatoryEvidenceSource, value.regulatoryEvidenceRef, value.salePolicy,
-      value.registrationNo, value.maxQuantity, value.safetyRuleKey]
-  );
-  if (!res.rowCount) throw new Error("Product Policy ที่รอตรวจอยู่ยังแก้ไขไม่ได้");
-  return mapRow(res.rows[0]);
+  actorId: string,
+  write: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actorId });
+    const result = await write(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export async function submitPharmacyProductPolicyForReview(tenantId: string, productSku: string) {
-  const current = await query(
-    `SELECT * FROM bms_pharmacy_product_policies
-      WHERE tenant_id = $1 AND product_sku = $2 AND status = 'DRAFT'`,
-    [tenantId, productSku]
+async function auditPolicyInTx(
+  client: PoolClient,
+  tenantId: string,
+  actorId: string,
+  action: string,
+  productSku: string,
+  meta: Record<string, unknown> = {}
+): Promise<void> {
+  await client.query(
+    `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+     VALUES ($1,$2,$3,$4,$5)`,
+    [tenantId, actorId, action, productSku, JSON.stringify(meta)]
   );
-  if (!current.rowCount) throw new Error("ส่งตรวจได้เฉพาะ Product Policy สถานะ DRAFT");
-  const policy = mapRow(current.rows[0]);
-  if (policy.regulatoryFramework === "UNKNOWN" || policy.regulatoryClass === "UNKNOWN") {
-    throw new Error("ต้องยืนยันประเภทตามข้อกำกับก่อนส่งให้เภสัชกรตรวจ");
-  }
-  if (policy.regulatoryEvidenceSource === "UNKNOWN") {
-    throw new Error("ต้องระบุแหล่งอ้างอิงของประเภทตามข้อกำกับก่อนส่งตรวจ");
-  }
-  if (policy.regulatoryEvidenceSource === "FDA_REGISTRATION" && !policy.registrationNo) {
-    throw new Error("แหล่งอ้างอิง FDA_REGISTRATION ต้องระบุเลขทะเบียน/เลขใบรับแจ้ง");
-  }
-  if (
-    ["FDA_ANNOUNCEMENT", "SUPPLIER_DOCUMENT", "PHARMACIST_REVIEW"].includes(policy.regulatoryEvidenceSource) &&
-    !policy.regulatoryEvidenceRef
-  ) {
-    throw new Error("แหล่งอ้างอิงที่เลือกต้องระบุรายละเอียด/เลขอ้างอิง");
-  }
-  const res = await query(
-    `UPDATE bms_pharmacy_product_policies
-        SET status = 'PENDING_REVIEW', updated_at = now()
-      WHERE tenant_id = $1 AND product_sku = $2 AND status = 'DRAFT'
-      RETURNING *`,
-    [tenantId, productSku]
-  );
-  if (!res.rowCount) throw new Error("ส่งตรวจได้เฉพาะ Product Policy สถานะ DRAFT");
-  return mapRow(res.rows[0]);
+}
+
+export async function upsertPharmacyProductPolicyDraft(
+  tenantId: string,
+  input: UpsertPharmacyProductPolicyInput,
+  actorId: string
+): Promise<PharmacyProductPolicy> {
+  const value = validatePharmacyProductPolicyInput(input);
+  return writePolicyInTx(tenantId, actorId, async (client) => {
+    const res = await client.query(
+      `INSERT INTO bms_pharmacy_product_policies
+         (tenant_id, product_sku, product_type, regulatory_framework, regulatory_class,
+          regulatory_evidence_source, regulatory_evidence_ref, sale_policy,
+          registration_no, max_quantity, safety_rule_key, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'DRAFT')
+       ON CONFLICT (tenant_id, product_sku) DO UPDATE
+         SET product_type = EXCLUDED.product_type,
+             regulatory_class = EXCLUDED.regulatory_class,
+             regulatory_framework = EXCLUDED.regulatory_framework,
+             regulatory_evidence_source = EXCLUDED.regulatory_evidence_source,
+             regulatory_evidence_ref = EXCLUDED.regulatory_evidence_ref,
+             sale_policy = EXCLUDED.sale_policy,
+             registration_no = EXCLUDED.registration_no,
+             max_quantity = EXCLUDED.max_quantity,
+             safety_rule_key = EXCLUDED.safety_rule_key,
+             status = 'DRAFT', reviewed_by = NULL, reviewed_at = NULL, updated_at = now()
+       WHERE bms_pharmacy_product_policies.status IN ('DRAFT','APPROVED','RETIRED')
+       RETURNING *`,
+      [tenantId, value.productSku, value.productType, value.regulatoryFramework, value.regulatoryClass,
+        value.regulatoryEvidenceSource, value.regulatoryEvidenceRef, value.salePolicy,
+        value.registrationNo, value.maxQuantity, value.safetyRuleKey]
+    );
+    if (!res.rowCount) throw new Error("Product Policy ที่รอตรวจอยู่ยังแก้ไขไม่ได้");
+    const policy = mapRow(res.rows[0]);
+    await auditPolicyInTx(client, tenantId, actorId, "pharmacy.product_policy.draft_saved", policy.productSku, {
+      productType: policy.productType,
+      regulatoryFramework: policy.regulatoryFramework,
+      regulatoryClass: policy.regulatoryClass,
+      regulatoryEvidenceSource: policy.regulatoryEvidenceSource,
+      salePolicy: policy.salePolicy,
+    });
+    return policy;
+  });
+}
+
+export async function submitPharmacyProductPolicyForReview(tenantId: string, productSku: string, actorId: string) {
+  return writePolicyInTx(tenantId, actorId, async (client) => {
+    const current = await client.query(
+      `SELECT * FROM bms_pharmacy_product_policies
+        WHERE tenant_id = $1 AND product_sku = $2 AND status = 'DRAFT' FOR UPDATE`,
+      [tenantId, productSku]
+    );
+    if (!current.rowCount) throw new Error("ส่งตรวจได้เฉพาะ Product Policy สถานะ DRAFT");
+    const policy = mapRow(current.rows[0]);
+    if (policy.regulatoryFramework === "UNKNOWN" || policy.regulatoryClass === "UNKNOWN") {
+      throw new Error("ต้องยืนยันประเภทตามข้อกำกับก่อนส่งให้เภสัชกรตรวจ");
+    }
+    if (policy.regulatoryEvidenceSource === "UNKNOWN") {
+      throw new Error("ต้องระบุแหล่งอ้างอิงของประเภทตามข้อกำกับก่อนส่งตรวจ");
+    }
+    if (policy.regulatoryEvidenceSource === "FDA_REGISTRATION" && !policy.registrationNo) {
+      throw new Error("แหล่งอ้างอิง FDA_REGISTRATION ต้องระบุเลขทะเบียน/เลขใบรับแจ้ง");
+    }
+    if (
+      ["FDA_ANNOUNCEMENT", "SUPPLIER_DOCUMENT", "PHARMACIST_REVIEW"].includes(policy.regulatoryEvidenceSource) &&
+      !policy.regulatoryEvidenceRef
+    ) {
+      throw new Error("แหล่งอ้างอิงที่เลือกต้องระบุรายละเอียด/เลขอ้างอิง");
+    }
+    const res = await client.query(
+      `UPDATE bms_pharmacy_product_policies
+          SET status = 'PENDING_REVIEW', updated_at = now()
+        WHERE tenant_id = $1 AND product_sku = $2 AND status = 'DRAFT'
+        RETURNING *`,
+      [tenantId, productSku]
+    );
+    if (!res.rowCount) throw new Error("ส่งตรวจได้เฉพาะ Product Policy สถานะ DRAFT");
+    const submitted = mapRow(res.rows[0]);
+    await auditPolicyInTx(client, tenantId, actorId, "pharmacy.product_policy.submitted", submitted.productSku);
+    return submitted;
+  });
 }
 
 export async function reviewPharmacyProductPolicy(
@@ -357,33 +513,38 @@ export async function reviewPharmacyProductPolicy(
   reviewerId: string,
   decision: "APPROVE" | "REJECT"
 ) {
-  const licensed = await query<{ ok: boolean }>(
-    `SELECT public.bms_is_licensed_pharmacist($1, $2) AS ok`,
-    [tenantId, reviewerId]
-  );
-  if (licensed.rows[0]?.ok !== true) throw new Error("ผู้อนุมัติต้องเป็นเภสัชกรที่มีใบประกอบวิชาชีพ");
-  const approved = decision === "APPROVE";
-  const res = await query(
-    `UPDATE bms_pharmacy_product_policies
-        SET status = $4, reviewed_by = $3, reviewed_at = now(), updated_at = now()
-      WHERE tenant_id = $1 AND product_sku = $2 AND status = 'PENDING_REVIEW'
-        AND (
-          $4 <> 'APPROVED' OR (
-            regulatory_framework <> 'UNKNOWN'
-            AND regulatory_class <> 'UNKNOWN'
-            AND regulatory_evidence_source <> 'UNKNOWN'
-            AND (regulatory_evidence_source <> 'FDA_REGISTRATION' OR registration_no IS NOT NULL)
-            AND (
-              regulatory_evidence_source NOT IN ('FDA_ANNOUNCEMENT','SUPPLIER_DOCUMENT','PHARMACIST_REVIEW')
-              OR regulatory_evidence_ref IS NOT NULL
+  return writePolicyInTx(tenantId, reviewerId, async (client) => {
+    // 10.47 holds the licence row through the policy update and audit commit.
+    const licensed = await client.query<{ ok: boolean }>(
+      `SELECT ok FROM public.bms_lock_guidance_pharmacist_license($1, $2)`,
+      [tenantId, reviewerId]
+    );
+    if (licensed.rows[0]?.ok !== true) throw new Error("ผู้อนุมัติต้องเป็นเภสัชกรที่มีใบประกอบวิชาชีพ");
+    const approved = decision === "APPROVE";
+    const res = await client.query(
+      `UPDATE bms_pharmacy_product_policies
+          SET status = $4, reviewed_by = $3, reviewed_at = now(), updated_at = now()
+        WHERE tenant_id = $1 AND product_sku = $2 AND status = 'PENDING_REVIEW'
+          AND (
+            $4 <> 'APPROVED' OR (
+              regulatory_framework <> 'UNKNOWN'
+              AND regulatory_class <> 'UNKNOWN'
+              AND regulatory_evidence_source <> 'UNKNOWN'
+              AND (regulatory_evidence_source <> 'FDA_REGISTRATION' OR registration_no IS NOT NULL)
+              AND (
+                regulatory_evidence_source NOT IN ('FDA_ANNOUNCEMENT','SUPPLIER_DOCUMENT','PHARMACIST_REVIEW')
+                OR regulatory_evidence_ref IS NOT NULL
+              )
             )
           )
-        )
-      RETURNING *`,
-    [tenantId, productSku, reviewerId, approved ? "APPROVED" : "DRAFT"]
-  );
-  if (!res.rowCount) throw new Error("อนุมัติได้เฉพาะ Policy ที่รอตรวจและมีข้อมูลข้อกำกับพร้อมหลักฐานครบ");
-  return mapRow(res.rows[0]);
+        RETURNING *`,
+      [tenantId, productSku, reviewerId, approved ? "APPROVED" : "DRAFT"]
+    );
+    if (!res.rowCount) throw new Error("อนุมัติได้เฉพาะ Policy ที่รอตรวจและมีข้อมูลข้อกำกับพร้อมหลักฐานครบ");
+    const policy = mapRow(res.rows[0]);
+    await auditPolicyInTx(client, tenantId, reviewerId, "pharmacy.product_policy.reviewed", policy.productSku, { decision });
+    return policy;
+  });
 }
 
 export async function checkPharmacySaleInTx(

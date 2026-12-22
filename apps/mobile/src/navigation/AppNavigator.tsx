@@ -16,6 +16,7 @@ import { OfflineSalesProvider } from '../state/OfflineSalesContext';
 import { View } from 'react-native';
 import CheckoutScreen from '../screens/sell/CheckoutScreen';
 import ReceiptScreen from '../screens/sell/ReceiptScreen';
+import PrinterSettingsScreen from '../screens/settings/PrinterSettingsScreen';
 import SaleDetailScreen from '../screens/sell/SaleDetailScreen';
 import SalesHistoryScreen from '../screens/sell/SalesHistoryScreen';
 import CheckDetailScreen from '../screens/floor/CheckDetailScreen';
@@ -60,11 +61,14 @@ export function AppNavigator({ navigation: rootNavigation }: Props) {
                       <BoardGameServiceProvider>
                         <OrderAlertWatcher />
                         <View style={{ flex: 1 }}>
-                          <OfflineStatusBanner />
                           <Stack.Navigator
                             screenOptions={{ headerShown: false }}
                           >
                             <Stack.Screen name="Tabs" component={MainTabs} />
+                            <Stack.Screen
+                              name="PrinterSettings"
+                              component={PrinterSettingsScreen}
+                            />
                             <Stack.Screen
                               name="Checkout"
                               component={CheckoutScreen}
@@ -72,6 +76,11 @@ export function AppNavigator({ navigation: rootNavigation }: Props) {
                             <Stack.Screen
                               name="Receipt"
                               component={ReceiptScreen}
+                              options={{
+                                presentation: 'transparentModal',
+                                animation: 'fade',
+                                contentStyle: { backgroundColor: 'transparent' },
+                              }}
                             />
                             <Stack.Screen
                               name="SalesHistory"
@@ -113,6 +122,7 @@ export function AppNavigator({ navigation: rootNavigation }: Props) {
                               component={BoardGameDetailScreen}
                             />
                           </Stack.Navigator>
+                          <OfflineStatusBanner />
                         </View>
                       </BoardGameServiceProvider>
                     </RestaurantOperationsProvider>

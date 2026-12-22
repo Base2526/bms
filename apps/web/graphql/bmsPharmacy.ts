@@ -20,6 +20,7 @@ import { query } from "@/lib/db";
 import { audit } from "@/lib/bms/audit";
 import { isPharmacyAiEnabled, isPharmacyIntakeEnabled } from "@/lib/bms/pharmacy/config";
 import { listPharmacistCounterAuthorizations } from "@/lib/bms/pharmacy/counterAuthorizations";
+import { setPharmacistLicense } from "@/lib/bms/pharmacy/pharmacistLicense";
 import { AnthropicCompatiblePharmacyIntakeAI, filterMedicationSuggestionsAgainstAllergies } from "@/lib/bms/pharmacy/ai";
 import {
   approveAssessment,
@@ -53,11 +54,34 @@ import { listSellableProducts } from "@/lib/bms/products";
 import {
   listPharmacyProductPolicies,
   listPharmacyProductPoliciesPage,
+  applyMasterDrugSuggestionToPolicy,
   reviewPharmacyProductPolicy,
   submitPharmacyProductPolicyForReview,
   upsertPharmacyProductPolicyDraft,
   type UpsertPharmacyProductPolicyInput,
 } from "@/lib/bms/pharmacy/productPolicy";
+import {
+  PharmacyGuidanceError,
+  approvePharmacyGuidance,
+  listPharmacyGuidanceTemplates,
+  retirePharmacyGuidance,
+  savePharmacyGuidanceDraft,
+  seedPharmacyGuidanceDrafts,
+  pharmacyGuidanceEditorContext,
+} from "@/lib/bms/pharmacy/guidanceTemplateStore";
+import { PHARMACY_GUIDANCE_DEFAULT_DRAFTS, pharmacyGuidanceWarnings } from "@/lib/bms/pharmacy/guidanceTemplates";
+
+/** Rule rejections read as input errors; anything else stays a server error with its log. */
+async function guidanceMutation<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof PharmacyGuidanceError) {
+      throw new GraphQLError(err.message, { extensions: { code: "BAD_USER_INPUT" } });
+    }
+    throw err;
+  }
+}
 
 const PHARMACY_SEARCH_ALIAS_GROUPS: Array<{ match: RegExp; aliases: string[] }> = [
   {
@@ -125,6 +149,7 @@ function actorId(ctx: any): string {
  * resolver at all — this is fully additive.
  */
 function requireAdministrator(ctx: any) {
+  requireAuth(ctx);
   if (ctx?.admin?.role !== "Administrator") {
     throw new GraphQLError("เฉพาะ Administrator เท่านั้นที่กำหนดสถานะเภสัชกรได้", {
       extensions: { code: "FORBIDDEN" },
@@ -199,12 +224,14 @@ export const bmsPharmacyResolvers = {
     },
     async bmsPharmacyAssessment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "pharmacy.assessment.read");
+      if (!assessmentIdPattern.test(args.id)) return null;
       return getAssessment(getTenantId(ctx), args.id);
     },
     // สิทธิ์แคบกว่าตัวเคส (pharmacy.evidence.read seed ให้ Pharmacist เท่านั้น
     // + Administrator ที่เป็น super) — Manager อ่านเคสได้แต่ดูใบสั่งยาไม่ได้
     async bmsPharmacyClinicalEvidence(_p: unknown, args: { assessmentId: string }, ctx: any) {
       await requirePermission(ctx, "pharmacy.evidence.read");
+      if (!assessmentIdPattern.test(args.assessmentId)) return [];
       return listClinicalEvidence(getTenantId(ctx), args.assessmentId);
     },
     async bmsPharmacyAssessmentConversationHistory(
@@ -213,6 +240,7 @@ export const bmsPharmacyResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pharmacy.assessment.read");
+      if (!assessmentIdPattern.test(args.assessmentId)) return null;
       const limit = Math.min(Math.max(args.limit ?? 100, 1), 300);
       return getAssessmentConversationHistory(getTenantId(ctx), args.assessmentId, limit);
     },
@@ -238,6 +266,7 @@ export const bmsPharmacyResolvers = {
     },
     async bmsPharmacyAssessmentEvents(_p: unknown, args: { assessmentId: string; limit?: number }, ctx: any) {
       await requirePermission(ctx, "pharmacy.audit.read");
+      if (!assessmentIdPattern.test(args.assessmentId)) return [];
       const limit = Math.min(Math.max(args.limit ?? 100, 1), 300);
       const res = await query(
         `SELECT * FROM bms_pharmacy_assessment_events
@@ -285,6 +314,19 @@ export const bmsPharmacyResolvers = {
         policyStatus: policyBySku.get(item.sku)?.status ?? "MISSING",
       }));
     },
+    async bmsPharmacyGuidanceTemplates(_p: unknown, _args: unknown, ctx: any) {
+      await requirePermission(ctx, "pharmacy.assessment.read");
+      return listPharmacyGuidanceTemplates(getTenantId(ctx));
+    },
+    async bmsPharmacyGuidanceDefaults(_p: unknown, _args: unknown, ctx: any) {
+      await requirePermission(ctx, "pharmacy.assessment.read");
+      return Object.entries(PHARMACY_GUIDANCE_DEFAULT_DRAFTS).flatMap(([code, byLocale]) =>
+        Object.entries(byLocale).map(([locale, body]) => ({ code, locale, body, warnings: pharmacyGuidanceWarnings(body) })));
+    },
+    async bmsPharmacyGuidanceEditorContext(_p: unknown, _args: unknown, ctx: any) {
+      await requirePermission(ctx, "pharmacy.assessment.read");
+      return pharmacyGuidanceEditorContext(getTenantId(ctx), actorId(ctx));
+    },
     async bmsPharmacyProtocols(_p: unknown, _args: unknown, ctx: any) {
       await requirePermission(ctx, "pharmacy.assessment.read");
       return listPharmacyProtocols(getTenantId(ctx));
@@ -305,12 +347,20 @@ export const bmsPharmacyResolvers = {
       await requirePermission(ctx, "pharmacy.protocol.manage");
       return getPharmacyProtocol(getTenantId(ctx), args.id);
     },
-    async bmsPharmacyLicenseCandidates(_p: unknown, _a: unknown, ctx: any) {
+    async bmsPharmacyLicenseCandidates(_p: unknown, args: { search?: string | null }, ctx: any) {
       requireAdministrator(ctx);
+      const search = String(args.search ?? "").trim();
+      if (search.length > 100) {
+        throw new GraphQLError("คำค้นยาวเกิน 100 ตัวอักษร", { extensions: { code: "BAD_USER_INPUT" } });
+      }
       const res = await query(
         `SELECT id, name, email, is_licensed_pharmacist, pharmacist_license_no
-           FROM users WHERE tenant_id = $1 ORDER BY name`,
-        [getTenantId(ctx)]
+           FROM users
+          WHERE tenant_id = $1
+            AND ($2 = '' OR strpos(lower(name), lower($2)) > 0
+                 OR strpos(lower(email), lower($2)) > 0)
+          ORDER BY name, id LIMIT 50`,
+        [getTenantId(ctx), search]
       );
       return res.rows.map((r: any) => ({
         id: r.id,
@@ -370,15 +420,7 @@ export const bmsPharmacyResolvers = {
     ) {
       await requirePermission(ctx, "pharmacy.protocol.manage");
       try {
-        const policy = await upsertPharmacyProductPolicyDraft(getTenantId(ctx), args.input);
-        await audit(ctx, "pharmacy.product_policy.draft_saved", policy.productSku, {
-          productType: policy.productType,
-          regulatoryFramework: policy.regulatoryFramework,
-          regulatoryClass: policy.regulatoryClass,
-          regulatoryEvidenceSource: policy.regulatoryEvidenceSource,
-          salePolicy: policy.salePolicy,
-        });
-        return policy;
+        return await upsertPharmacyProductPolicyDraft(getTenantId(ctx), args.input, actorId(ctx));
       } catch (error: any) {
         throw new GraphQLError(error?.message || "บันทึก Product Policy ไม่สำเร็จ", {
           extensions: { code: "BAD_USER_INPUT" },
@@ -392,9 +434,7 @@ export const bmsPharmacyResolvers = {
     ) {
       await requirePermission(ctx, "pharmacy.protocol.manage");
       try {
-        const policy = await submitPharmacyProductPolicyForReview(getTenantId(ctx), args.productSku);
-        await audit(ctx, "pharmacy.product_policy.submitted", policy.productSku);
-        return policy;
+        return await submitPharmacyProductPolicyForReview(getTenantId(ctx), args.productSku, actorId(ctx));
       } catch (error: any) {
         throw new GraphQLError(error?.message || "ส่งตรวจ Product Policy ไม่สำเร็จ", {
           extensions: { code: "BAD_USER_INPUT" },
@@ -414,16 +454,34 @@ export const bmsPharmacyResolvers = {
         });
       }
       try {
-        const policy = await reviewPharmacyProductPolicy(
+        return await reviewPharmacyProductPolicy(
           getTenantId(ctx),
           args.productSku,
           actorId(ctx),
           decision
         );
-        await audit(ctx, "pharmacy.product_policy.reviewed", policy.productSku, { decision });
-        return policy;
       } catch (error: any) {
         throw new GraphQLError(error?.message || "ตรวจ Product Policy ไม่สำเร็จ", {
+          extensions: { code: "BAD_USER_INPUT" },
+        });
+      }
+    },
+    async bmsApplyMasterDrugSuggestion(
+      _p: unknown,
+      args: { productSku: string; masterDrugCode: string },
+      ctx: any
+    ) {
+      await requirePermission(ctx, "pharmacy.policy.review");
+      try {
+        return await applyMasterDrugSuggestionToPolicy({
+          tenantId: getTenantId(ctx),
+          productSku: args.productSku,
+          masterDrugCode: args.masterDrugCode,
+          actorId: actorId(ctx),
+          actorLabel: String(ctx?.admin?.email || ctx?.admin?.id || "admin"),
+        });
+      } catch (error: any) {
+        throw new GraphQLError(error?.message || "ใช้ค่าแนะนำข้อมูลยากลางไม่สำเร็จ", {
           extensions: { code: "BAD_USER_INPUT" },
         });
       }
@@ -728,20 +786,21 @@ export const bmsPharmacyResolvers = {
     },
     async bmsSetPharmacistLicense(
       _p: unknown,
-      args: { userId: string; isLicensedPharmacist: boolean; licenseNo?: string },
+      args: { userId: string; isLicensedPharmacist: boolean; licenseNo?: string; confirmed: boolean },
       ctx: any
     ) {
       requireAdministrator(ctx);
-      const tenantId = getTenantId(ctx);
-      const res = await query(
-        `UPDATE users SET is_licensed_pharmacist = $3, pharmacist_license_no = $4
-          WHERE id = $1 AND tenant_id = $2`,
-        [args.userId, tenantId, args.isLicensedPharmacist, args.licenseNo ?? null]
-      );
-      if ((res.rowCount ?? 0) === 0) {
-        throw new GraphQLError("ไม่พบผู้ใช้นี้ในร้านนี้", { extensions: { code: "BAD_USER_INPUT" } });
+      try {
+        await setPharmacistLicense({
+          tenantId: getTenantId(ctx), actorId: actorId(ctx), userId: args.userId,
+          isLicensedPharmacist: args.isLicensedPharmacist,
+          licenseNo: args.licenseNo ?? null, confirmed: args.confirmed,
+        });
+      } catch (error: any) {
+        throw new GraphQLError(error?.message || "กำหนดสถานะเภสัชกรไม่สำเร็จ", {
+          extensions: { code: "BAD_USER_INPUT" },
+        });
       }
-      await audit(ctx, "pharmacy.pharmacist_license_set", args.userId, { isLicensedPharmacist: args.isLicensedPharmacist });
       return true;
     },
     async bmsSoftDeleteAssessment(_p: unknown, args: { assessmentId: string }, ctx: any) {
@@ -769,10 +828,28 @@ export const bmsPharmacyResolvers = {
       if (!ok) throw new GraphQLError("ไม่พบเคสนี้", { extensions: { code: "BAD_USER_INPUT" } });
       return getAssessment(getTenantId(ctx), args.assessmentId);
     },
+    async bmsSavePharmacyGuidanceDraft(_p: unknown, args: { code: string; locale: string; body: string }, ctx: any) {
+      await requirePermission(ctx, "pharmacy.protocol.manage");
+      return guidanceMutation(() => savePharmacyGuidanceDraft(getTenantId(ctx), actorId(ctx), args));
+    },
+    async bmsSeedPharmacyGuidanceDrafts(_p: unknown, _args: unknown, ctx: any) {
+      await requirePermission(ctx, "pharmacy.protocol.manage");
+      return guidanceMutation(() => seedPharmacyGuidanceDrafts(getTenantId(ctx), actorId(ctx)));
+    },
+    async bmsApprovePharmacyGuidance(_p: unknown, args: { id: string; version: number }, ctx: any) {
+      // The permission opens the page; approval itself also requires a licensed pharmacist,
+      // checked in the service with no Administrator shortcut.
+      await requirePermission(ctx, "pharmacy.protocol.manage");
+      return guidanceMutation(() => approvePharmacyGuidance(getTenantId(ctx), actorId(ctx), args.id, args.version));
+    },
+    async bmsRetirePharmacyGuidance(_p: unknown, args: { id: string }, ctx: any) {
+      await requirePermission(ctx, "pharmacy.protocol.manage");
+      return guidanceMutation(() => retirePharmacyGuidance(getTenantId(ctx), actorId(ctx), args.id));
+    },
     async bmsUpsertPharmacyProtocol(_p: unknown, args: { input: UpsertPharmacyProtocolInput }, ctx: any) {
       await requirePermission(ctx, "pharmacy.protocol.manage");
       try {
-        const protocol = await upsertPharmacyProtocol(getTenantId(ctx), args.input);
+        const protocol = await upsertPharmacyProtocol(getTenantId(ctx), args.input, actorId(ctx));
         return protocol;
       } catch (err: any) {
         throw new GraphQLError(err?.message || "บันทึกไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
@@ -781,7 +858,7 @@ export const bmsPharmacyResolvers = {
     async bmsSetPharmacyProtocolEnabled(_p: unknown, args: { id: string; enabled: boolean }, ctx: any) {
       await requirePermission(ctx, "pharmacy.protocol.manage");
       try {
-        return await setPharmacyProtocolEnabled(getTenantId(ctx), args.id, args.enabled);
+        return await setPharmacyProtocolEnabled(getTenantId(ctx), args.id, args.enabled, actorId(ctx));
       } catch (err: any) {
         throw new GraphQLError(err?.message || "ดำเนินการไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
       }
@@ -789,9 +866,7 @@ export const bmsPharmacyResolvers = {
     async bmsSubmitPharmacyProtocolForReview(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "pharmacy.protocol.manage");
       try {
-        const protocol = await submitPharmacyProtocolForReview(getTenantId(ctx), args.id);
-        await audit(ctx, "pharmacy.protocol.review_requested", `pharmacy_protocol:${args.id}`, {});
-        return protocol;
+        return await submitPharmacyProtocolForReview(getTenantId(ctx), args.id, actorId(ctx));
       } catch (err: any) {
         throw new GraphQLError(err?.message || "ส่งตรวจไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
       }
@@ -803,12 +878,13 @@ export const bmsPharmacyResolvers = {
         throw new GraphQLError("decision ต้องเป็น APPROVE หรือ REJECT", { extensions: { code: "BAD_USER_INPUT" } });
       }
       try {
-        const protocol = await reviewPharmacyProtocol(getTenantId(ctx), args.id, actorId(ctx), decision);
-        await audit(ctx, `pharmacy.protocol.${decision.toLowerCase()}`, `pharmacy_protocol:${args.id}`, {});
-        return protocol;
+        return await reviewPharmacyProtocol(getTenantId(ctx), args.id, actorId(ctx), decision);
       } catch (err: any) {
         throw new GraphQLError(err?.message || "ตรวจ protocol ไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
       }
     },
   },
 };
+
+// Invalid links use the same empty results as an absent case after authorization.
+const assessmentIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

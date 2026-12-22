@@ -5,6 +5,10 @@ often mixed with snacks, drinks, retail accessories, memberships, and a play-lib
 
 ## Domain Boundary
 
+Public reservation deposit slips retain their 8 MiB image and pixel checks. The HTTP multipart
+request is bounded to 9 MiB while streaming, before `formData()` parsing, even without a trustworthy
+`Content-Length` header.
+
 Keep four concepts separate:
 
 | Concept | Source of truth | Why |
@@ -287,14 +291,68 @@ The first operational release includes:
 17. Reservation completion: branch-local request time, bounded request expiry, immediate decision
     email, customer status polling, configurable deposits, private slip review, and deposit credit
     applied through the existing POS payment path.
+18. Profit/utilization analytics: effective-dated branch hours, historical physical-table occupancy,
+    play/tab contribution, RevPATH, queue/pass/library signals, and XLSX export.
 
 The public directory is `/board-game`. A branch stays private until a manager explicitly publishes
 it with valid coordinates. The public API exposes aggregate table availability only; it never returns
 table identifiers, active sessions, participants, or customer data.
 
-Advanced board-game profitability and utilization analytics remain a later phase. Stored-card renewal
-also remains unavailable until the platform has a verified payment-instrument provider contract;
+Stored-card renewal remains unavailable until the platform has a verified payment-instrument provider contract;
 `10.4` supports automatic renewal through customer-bound store credit only.
+
+### Profit and table utilization (`10.89`)
+
+The Analytics tab on `/admin/board-game` is a read-only management view. `report.view` opens it;
+editing effective-dated branch hours additionally requires `board_game.floor.manage`. Date inputs are
+inclusive **calendar dates in the validated store timezone**, limited to 92 days. An overnight opening
+window is split across those calendar dates. Public `opening_hours` prose remains customer-facing copy
+and is never used as a denominator.
+
+Utilization is `occupied table-minutes / available table-minutes`. Availability uses active,
+currently unblocked tables and structured hours in effect for each date. Occupancy is clipped to both
+the selected calendar range and those hours. `RevPATH` is recognized play + tab revenue divided by
+available table-hours. A configured closed day has a known zero denominator; missing structured hours
+stay unknown and add a visible issue. Seat utilization uses guest-minutes divided by available
+seat-minutes. Pass cash receipts and pass minutes consumed are shown separately: selling a pass does
+not become play revenue again when its minutes are used.
+
+Play money comes only from frozen paid billing-group snapshots. Tab revenue and returns reuse the
+shared sales-evidence scan and immutable `line_amount`; the report never reconstructs money from
+current prices. Actual product cost is shown only when the caller has the required cost/source access.
+Missing or unauthorized cost stays `null`/`—` with an issue, never zero, while the rest of the page
+continues to work. All money is accumulated as integer satang before formatting.
+`tabRevenue`/RevPATH use tax-inclusive receipts; `tabRevenueExVat` allocates VAT from frozen sale/return
+tax buckets and `tabGrossProfit` subtracts actual inventory cost from that ex-VAT amount. Missing VAT
+allocation keeps profit null even when cost is known; it never treats collected VAT as profit.
+
+Play charges are recognized by the paid group's close date; product sales/returns by their shared
+evidence event date. Returns of older visits remain included, and frozen returned merchandise and
+play extras are separated (`playReturns`), never both counted as product returns. Unallocated legacy
+returns/adjustments explicitly make the report incomplete. Table/area attribution distributes each
+amount over the full visit path before area filtering; weekday-hour revenue is this same derived
+visit-path allocation, not an hourly cashbook. Open visits and loans stop at database observation
+time; overlapping overnight opening windows are unioned per branch.
+
+Queue statistics are the cohort created in the range. Queue, pass and library observations remain
+branch-wide when an area is selected. Receipts for all-branch passes have no selling-branch evidence
+and appear only in all-branch reports, not once per branch. Library acquisition totals obey the same
+cost disclosure gate as product costs. XLSX uses the selected area as well as branch/date, and a
+changed filter hides the old results until refreshed. Fake-floor generation does not invent branch
+opening hours; configure those explicitly.
+
+`bms_board_game_table_occupancy` is written in the same tenant transaction as open, move, merge,
+detach, cancel, and final close so a later table move cannot rewrite history. Rows backfilled at
+migration time are explicitly approximate because pre-ledger moves cannot be reconstructed. Current
+`bms_board_game_session_table_occupancy` separately tracks which session used which table so merged
+sessions share physical utilization without sharing or duplicating revenue attribution. Current
+`active`/`blocked` table flags are not historical: a table now disabled or blocked is excluded from an
+older denominator. Holiday exceptions are represented by an effective-dated closed weekday row; no
+separate holiday calendar is inferred.
+
+This report intentionally excludes rent, payroll, utilities, depreciation and other fixed costs, and
+does not forecast demand or profit. Library purchase cost is an asset observation, not an expense or
+depreciation calculation. The screen refreshes on request/post-write and does not add a realtime event.
 
 ### Walk-in queue (`9.99`)
 
@@ -410,11 +468,89 @@ making the whole cleanup fail or deleting that history.
 - Products are only for things the shop sells.
 - Time rates are configured in a board-game settings surface, not in the product form.
 - Play-library copies have copy codes and condition/status, not sellable SKU stock.
+- Migration `10.42` adds an optional title-level catalogue image, shared by its copies.
+  Admin library managers upload PNG/JPEG/WebP up to 5MB; the server decodes, strips metadata
+  and resizes to at most 1200px before publishing. These are public catalogue images, never
+  customer documents. Ownership comes from the authenticated tenant; no client file ID is accepted.
+  Older databases still list titles without images, but image writes require this migration.
+- The Admin library prints selectable QR labels containing the existing physical `copyCode`.
+  A 2D scanner is required for QR labels; existing text codes still work with focused HID input.
+  Browser/Desktop returns can search or scan only outstanding loans on the current seating,
+  then explicitly confirm normal return or inspection. Scanning alone never writes a loan/return.
+  Return notes appear with outstanding loans, not in the lending form. The lending picker uses
+  the remaining row width beside its confirmation button; both have 44px touch targets.
+- Desktop product details are read-only and available from the catalogue card's info icon.
+  The scan bar contains only the focused input and its F12 shortcut; Enter adds the typed code.
+  Regular sale scans still add items without opening a modal. Barcode, size,
+  unit price and availability come from the existing branch-scoped scan service; no new sale path.
+  Catalogue info buttons show only a 20px information icon with no button background or border,
+  inside a transparent 44px touch target,
+  independent of the general POS button padding. F12 focuses the visible desktop catalogue scan
+  field without stealing focus from a dialog. A pending scan response cannot clear a newer draft,
+  and clicking a catalogue card preserves any text in the scan field.
+- Admin library search matches game names and copy codes, with an availability filter and 20-title
+  pages. POS and Admin lending share a virtualized searchable copy picker. A keyboard scanner must
+  read the unique `copyCode` registered for that physical box, not a retail product barcode shared
+  by multiple boxes. Scanning is focused-input only and selects a copy; the operator still confirms
+  lending. Unavailable copies remain discoverable but cannot be selected, and the existing backend
+  checkout transaction remains authoritative for branch, session, permissions and availability.
 - Public discovery must be opt-in and read only published/aggregate data.
 - Any action that changes money, such as editing `started_at`, waiving overtime, changing a rate, or discounting a session, needs permission and audit.
 - A bill is always addressed by its billing group id. Handing the register a table id is ambiguous the moment a table is split, and an operation that guesses will one day charge the wrong people.
 
 ## Register surfaces (browser and native)
+
+Printed receipts include the saved time-charge total plus per-player details from the billing
+group's frozen `charge_snapshot`: rate label, hourly rate, billed minutes, actual minutes when
+recorded, net charge and applied pass/offer benefits. These are explanatory notes, not additional
+charge lines; printing never recalculates the fee or reads today's rate catalog. Missing legacy
+evidence stays omitted. Desktop returns to the board-game floor after the native printer reports
+success. Failure leaves the receipt available for retry; browser print dialogs also leave it open
+because `afterprint` cannot distinguish printing from cancellation.
+The browser path keeps its print lock until the dialog ends (or its cleanup fallback runs), so
+double clicks cannot open multiple dialogs and an old cleanup cannot unlock a later print.
+
+Desktop checkout exposes member search, coupon entry and points redemption through
+`bmsPosMemberPreview`. Board-game previews pass the billing-group id so the server includes its
+frozen time, tab, benefits and reservation deposit. Pending or failed previews block a new sale;
+an unknown sale outcome keeps its original idempotent payload for retry. A synchronous submit lock
+also covers price revalidation before the first request, not only the network write. While that
+write is pending or uncertain, changing tender, leaving checkout, switching cashier and unpairing
+are blocked. A proxy HTTP timeout or incomplete success is still uncertain, not a rejection.
+These checkout discounts
+do not replace time offers. Migration `10.40` adds `TIME_BUY_GET`: each player's already-rounded
+billable minutes run through repeating paid/free cycles (default 120 paid + 60 free minutes).
+Partial free intervals are free; time beyond a cycle starts its paid interval again. At a hypothetical
+50/hour, 3 hours costs 100, 4 hours 150, and 6 hours 200. The server uses the frozen hourly rate,
+compares the offer against other eligible offers and passes, and snapshots the winner without
+stacking benefits. Group fixed-price caps allocate cumulative proportional shares in satang,
+so their lines sum to the capped total without negative charges or charging a zero-cost participant.
+Already-frozen bills are not recalculated. Product buy-X-get-Y
+is separate from time offers; `10.41` supports cross-SKU buy-A-get-B for eligible retail stock
+products, not play time or playable library copies.
+For a fixed-duration 2+1 visit, enter the full 180-minute playing duration. The offer discounts
+billable minutes at close; it does not extend the timer from 120 to 180 minutes. The running table
+still shows the frozen hourly rate, while checkout shows the winning discount and net amount.
+Offer edits never reprice groups whose time has already been closed. Both the assistant capability
+search and register guide explain this distinction; capability support is not evidence that a
+particular shop configured an eligible offer.
+Actual-time (`OPEN_ENDED` / participant `ACTUAL`) visits use the same offer evaluation as
+purchased time; no advance 120-minute purchase is required. Eligibility uses the group close
+time in the store timezone, including date, weekday, time window, player counts, minimum
+minutes and required real tab SKU. New charge snapshots preserve the evaluation once on their
+first charge line, with at most 20 failed-offer reasons (and an omitted count), plus paid/free
+minutes per participant for a winning buy/get offer. Checkout displays those frozen reasons when
+no promotion applies and the paid/free breakdown when it does. It never queries current offers
+to explain an old bill; missing historical evidence is shown as unknown, not as proof that no
+offer existed. The reason evaluator is also the pricing eligibility predicate.
+Rounding, minimum time and grace are applied before the paid/free cycles: with 30-minute
+rounding and no grace, 181 actual minutes becomes 210 billable minutes (150 paid minutes
+under 120+60), not a flat two-hour charge. The promotion is evaluated per billable participant,
+not by pooling time from different players.
+The deploy readiness checks require both `10.40` columns before enabling this version's offer readers.
+The desktop refresh button refreshes data in place without clearing the operator, shift or cart.
+Receipt QR requires the Cloud tax-request service and a public HTTPS origin; missing readiness or
+an ineligible receipt is reported to the cashier rather than printing an unusable link.
 
 ### Guest service bell (`9.96`, scope hardened by `9.98`)
 
@@ -509,7 +645,300 @@ The register is also used one-handed on a phone, so two layout rules hold for th
 
 Both rules are pinned by `scripts/board-game-register-contract.test.mts`.
 
-## Reuse Existing BMS
+## Customer chat safety boundaries
+
+### Directory visibility versus shop chat
+
+The branch profile has two separate audiences. `public_visible` is the opt-in for the
+nearby directory (`/board-game`, `/api/board-game/nearby`) only. It is **not** a chat-off
+switch. A saved profile on an active branch of an active board-game tenant lets that
+shop's chat read the profile name, summary, address, phone and opening hours even when
+the branch is hidden from the directory. No profile still means `NOT_PUBLISHED`;
+the service never creates one automatically.
+
+| Existing switch | Public directory | Shop chat |
+| --- | --- | --- |
+| Branch `public_visible` | Required to list the branch | Not required |
+| `publish_rates` | Controls hourly rates on a listed branch | Controls hourly rates; off = `NOT_PUBLISHED`, not free |
+| `publish_availability` | Controls aggregate table counts | Controls table and available-copy counts; off = unknown/null, not zero |
+| `publish_table_details` | Controls customer-safe area/floor and capacity groups | Controls the same grouped details; off by default and never exposes table numbers, ids, occupants or sessions |
+| Title `public_visible` | Controls game highlights | Controls library search results |
+
+Lost/retired copies remain excluded. Since `10.48`, `canSubmitViaChat` is true only when
+booking is enabled and the branch's deposit policy is `NONE`. Multiple matching branches still require clarification.
+The tenant-scoped `listBoardGameChatBranches` and public `listPublicBoardGameCafes`
+share the same SQL projection but have separate WHERE clauses. Chat has no coordinate
+input, returns `distanceKm: null`, and reads at most 100 branches ordered by display name
+and location ID. The public reader keeps its existing filtering, distance calculation,
+ordering and limits. Internal IDs are stripped before a customer tool returns data.
+
+#### Release note — แยกข้อมูลแชทจากรายชื่อร้านใกล้คุณ
+
+ตั้งแต่เวอร์ชันนี้ แชทของร้านตอบค่าเล่น จำนวนโต๊ะว่าง รายละเอียดโซน/ชั้นและขนาดโต๊ะแบบรวม
+และเกมที่ติ๊กแสดงได้ตามสวิตช์ “เผยแพร่ค่าเล่น / เผยแพร่โต๊ะว่าง /
+เผยแพร่โซนและขนาดโต๊ะ” และ “แสดงต่อสาธารณะ” ของแต่ละเกม
+โดยไม่ต้องเปิดร้านในรายชื่อร้านใกล้คุณ ชื่อสาขา คำอธิบาย ที่อยู่ เบอร์โทร และเวลาเปิดปิด
+ในโปรไฟล์สาขาถูกใช้ตอบลูกค้าในแชทด้วย
+
+**สวิตช์เผยแพร่ค่าเล่นและโต๊ะว่างมีค่าปริยายเป็นเปิด (`TRUE` ตั้งแต่ migration `9.83`)**
+ร้านที่มีโปรไฟล์อยู่แล้วแต่ซ่อนจากรายชื่อสาธารณะจึงอาจเริ่มตอบข้อมูลนี้หลัง deploy
+หากไม่ต้องการให้แชทตอบเรื่องใด ให้ปิดสวิตช์นั้นที่ `/admin/board-game`
+สวิตช์รายละเอียดโซนและขนาดโต๊ะเพิ่มใน `10.50` และปิดเป็นค่าปริยาย เพื่อไม่ขยายข้อมูล
+ของโปรไฟล์เดิมโดยไม่ได้รับความยินยอม เมื่อเปิดแล้วจะเผยแพร่เฉพาะชื่อโซน/ชั้น จำนวนที่นั่ง
+และจำนวนโต๊ะแบบจัดกลุ่ม ไม่ส่งเลขโต๊ะ รหัสโต๊ะ session หรือข้อมูลลูกค้า
+หน้าค้นหาสาธารณะยังไม่แสดงร้านที่ปิด “แสดงในรายชื่อร้านใกล้คุณ” เหมือนเดิม
+การแยกตัวอ่านเดิมไม่มี migration หรือสวิตช์ใหม่; `10.50` เพิ่มเฉพาะ opt-in รายละเอียดโต๊ะ
+ส่วนคำขอจองผ่านแชทเพิ่มแยกใน `10.48` ด้านล่าง
+
+ลูกค้าที่มีตัวตนผูกกับช่องทางแชทสามารถถามยอดเวลาและวันหมดอายุของแพ็กที่ซื้อแล้วได้
+เครื่องมืออ่านเฉพาะแพ็กของลูกค้าคนนั้นและตรวจยอดนาทีเทียบ ledger ก่อนตอบ หากยอดไม่ตรง
+ระบบไม่แสดงตัวเลขคงเหลือและให้พนักงานตรวจสอบ ราคาแพ็กใหม่และโปรโมชันยังไม่เผยแพร่ผ่าน
+เครื่องมือนี้
+
+ตั้งแต่ migration `10.117` ผู้จัดการเลือก “แสดงแพ็กหรือโปรนี้ในแชทลูกค้า” เป็นรายรายการได้
+ค่าเริ่มต้นปิด รวมทั้งรายการเดิม AI อ่านเฉพาะแพ็ก/โปรที่เปิดสวิตช์ ยังใช้งานอยู่ และตรงสาขา
+โปรที่หมดช่วงวันที่ไม่แสดง เงื่อนไขวัน เวลา จำนวนคน และการซื้อสินค้าร่วมยังต้องตรวจตอนปิดบิล
+แชทจึงบอกราคาป้ายและเงื่อนไขที่เผยแพร่ได้ แต่รับรองสิทธิ์หรือยอดชำระสุดท้ายไม่ได้
+การแก้โปรรวมถึงสวิตช์เผยแพร่บันทึก audit ใน transaction เดียวกับรายการโปร
+
+Read-only impact count before deployment (distinct shops versus branch profiles; a rate-enabled
+shop may still have no active rates, so this measures eligibility, not promised answers):
+
+```sql
+SELECT COUNT(DISTINCT profile.tenant_id) AS affected_shops,
+       COUNT(*) AS affected_branches,
+       COUNT(DISTINCT profile.tenant_id) FILTER (WHERE profile.publish_rates) AS rate_enabled_shops,
+       COUNT(DISTINCT profile.tenant_id) FILTER (WHERE profile.publish_availability) AS availability_enabled_shops
+FROM bms_board_game_public_locations profile
+JOIN bms_locations location
+  ON location.tenant_id = profile.tenant_id AND location.id = profile.location_id
+JOIN bms_tenants tenant ON tenant.id = profile.tenant_id AND tenant.active
+JOIN bms_store_profile store
+  ON store.tenant_id = profile.tenant_id AND store.business_archetype = 'board_game_cafe'
+WHERE profile.public_visible = FALSE
+  AND (profile.publish_rates OR profile.publish_availability)
+  AND location.active;
+```
+
+Verification: `scripts/ai-eval/board-game-customer-contract.test.mts` pins the independent
+readers, mandatory chat tenant and the pre-split public SQL fingerprint. The rollback-only
+fixture in `scripts/board-game-seating-db-contract.test.mts` exercises four rates, six
+public titles, hidden/lost copies, occupied/blocked tables, both publication flags, tenant
+isolation, inactive branches/tenants and absent profiles against real PostgreSQL when configured.
+It rolls back only its own fixtures and checks their exact IDs/slugs are gone. Pure tests do
+not establish real database, provider, customer-chat or browser-form behavior.
+
+### Chat reservation requests (`10.48`, 2026-10-07)
+
+This section records the original request-only release. `10.49` adds the opt-in confirmation and
+customer actions described below; its active-booking cap includes future CONFIRMED rows too.
+
+Chat reuses `bms_board_game_waitlist`, not a second reservation system. The branch must be active,
+have a saved profile, enable booking and use deposit policy `NONE`. A hidden directory branch can
+qualify. The tool resolves a branch name, converts local time using the same PostgreSQL timezone
+helper as PUBLIC, and applies the same advance-time, duration, party-size and request-TTL rules.
+CRM contact is required. The server previews every detail and waits for a short affirmative after
+that exact latest summary. Changed details, stale summaries and intervening messages never grant
+consent. A CRM row lock serializes the three-pending-request cap; a tenant-unique hashed retry key
+replays identical input and rejects changed input. Request and domain audit commit together.
+
+**Review:** Admin now shows reservation cards, channel, CRM contact snapshot and a link to POS.
+Admin did not previously have a PIN reservation-review form; no second review endpoint was added.
+Browser and RN POS keep their existing review controls/PIN. CHAT cards tell staff to call the
+customer because this phase sends no decision message. The existing table lock/capacity/live-session/
+overlap checks still decide confirmation, and deposit policy is checked again at that time.
+`source` is already GraphQL `String!`, so CHAT requires no SDL change. A codegen check also found
+pre-existing emergency/pharmacy type drift against the unchanged committed SDL; RN types were
+regenerated from that SDL and a repeat generation was byte-identical (no schema change).
+
+#### Source decisions (all source-sensitive paths in `boardGameWaitlist.ts`)
+
+| Path | CHAT decision | Reason |
+| --- | --- | --- |
+| Waitlist row type, SELECT/map, staff list | Include | Same review queue; CRM name/phone snapshot is staff-only. |
+| Public request configuration, insertion, token retry | Exclude | Original PUBLIC behavior/required email and hashes remain unchanged. |
+| Chat preview/write/retry/pending cap | CHAT only | Server identity, customer lock, REQUESTED without a table. |
+| Customer chat status | CHAT only, tenant + customer | Never expose another customer's requests or a table number. |
+| Public token read (`getPublicBoardGameReservation`) | Exclude | CHAT has no public token or email. |
+| Public deposit owner lookup | Exclude | No public manage token. |
+| Deposit submission token lookup and locked active row | Exclude | No deposit or money path from CHAT. |
+| Public cancellation token lookup and locked row | Exclude | Chat cancellation remains staff-only. |
+| Staff reschedule reminder reset (all five CASE fields) | Leave PUBLIC-only | Staff may change a confirmed CHAT row; email state remains NONE. No customer tool. |
+| Staff review selector | PUBLIC + CHAT | Existing POS permission/PIN and same table advisory lock. |
+| Staff rejection notification state | CHAT → NONE | No automatic decision message. |
+| Staff confirmation policy | CHAT requires NONE again | A later branch deposit change must not create unpayable CHAT deposits. |
+| Staff confirmation reminder and decision state | CHAT → NONE | Null email; no retry queue entry. |
+| Single decision sender and retry selector | Leave PUBLIC-only | CHAT is never claimed, no attempts/error increments. |
+| Due reminder tenant scan and locked row claim | Null email excluded twice | CHAT is never claimed, even if its reminder lead would be due. |
+| TTL expiry / unpaid expiry / no-show | Existing source-independent rules | REQUESTED CHAT expires by TTL; no money is created. |
+| Check-in, staff close/cancel, seating | Existing source-independent rules | Same arrival window/queue number/session transaction; no new clock/bill path. |
+
+Revision triggers serialize the row generically; the existing realtime trigger in `9.99` references
+only tenant/location/id/status/updated_at and emits allow-listed status hints. No new column is added
+to its payload. RLS/table grants are inherited; actual trigger execution still requires DB verification.
+The composite customer FK uses CASCADE for hard erasure, so test-shop/customer deletion is not blocked.
+Normal CRM soft deletion does not delete a reservation.
+CRM merge moves CHAT requests to the surviving customer in the existing merge transaction, preserving
+status and retry hashes; moving channel identities must not make their old requests unreadable.
+The merge refuses while the two identities together have more than three pending CHAT requests;
+staff must resolve those requests first, never silently cancel them to fit the limit.
+
+#### Reproducible bilingual flow
+
+Pure dependency-injected tests use FAKE Main, 10 January 2027 18:00 Asia/Bangkok, 120 minutes, 4 people.
+They exercise the real request policy and server formatters, not a live AI provider or chat channel.
+
+| Stage | Thai | English |
+| --- | --- | --- |
+| Request details supplied | จอง FAKE Main วันที่ 10 ม.ค. 2027 เวลา 18:00 น. 2 ชั่วโมง 4 คน | Request FAKE Main on 10 Jan 2027 at 18:00 for 120 minutes, 4 people |
+| Server summary, zero writes | กรุณาตรวจคำขอจองโต๊ะ … ยังไม่ได้ยืนยันโต๊ะ<br>1. ยืนยันส่งคำขอ<br>2. แก้ไขคำขอ | Please confirm this table request … no table is confirmed.<br>1. Submit request<br>2. Edit request |
+| Customer affirmation | 1 (หรือ “ตกลงค่ะ”) | 1 (or “yes please”) |
+| Server receipt, exactly one injected write | ส่งคำขอจองโต๊ะ #12345678 ให้ร้านตรวจแล้วค่ะ ตอนนี้ยังไม่ได้ยืนยันโต๊ะ … | Booking request #12345678 was sent for staff review. No table is confirmed yet. … |
+| Own status | #12345678 … รอร้านตรวจ ยังไม่ได้ยืนยันโต๊ะ | #12345678 … Awaiting staff review; no table is confirmed |
+
+Dates are rendered in branch timezone (Thai locale uses the Buddhist year). Confirmed status comes
+only from a later authoritative staff-reviewed status read, never the submission message.
+
+#### Deployment and rollback (not executed in this task)
+
+1. Back up the target PostgreSQL database and verify that backup can be restored to an isolated test
+   database. Do not rebuild BMS POS+ by blindly replaying historical migrations into an empty database.
+2. Run `psql -v ON_ERROR_STOP=1 -f db/checks/schema-readiness.sql` on that restored test DB. Before
+   migration only the three new `10.48` columns should be missing; resolve other gaps separately.
+3. Apply `psql -1 -v ON_ERROR_STOP=1 -f db/migrations/10.48__bms_board_game_chat_reservations.sql`.
+   Repeat readiness; inspect `pg_constraint` and `information_schema.columns` (DB contract checks both).
+4. Configure the isolated DB for the guarded runner and run
+   `node scripts/run-contract-tests.mjs db board-game-waitlist` and the existing seating DB suite.
+   Confirm fixture cleanup and revision/realtime inserts. These tests write only FAKE fixtures and
+   invoke the real scheduled services; the configured database must be dedicated to testing.
+5. Only after authorization and successful DB proof: back up production, apply `10.48`, recheck
+   readiness, deploy code, verify the real chat summary/consent/status and staff queue with test identities.
+
+Prefer a forward fix or code rollback retaining the additive schema. Full schema rollback is allowed
+only when `SELECT count(*) FROM bms_board_game_waitlist WHERE source='CHAT'` is zero. Stop chat writes,
+deploy previous code, lock the waitlist during rollback, verify zero again, restore the named kind
+CHECK from `10.2` and public shape/text CHECKs from `10.1`, then drop only the new customer FK/chat
+CHECK/indexes/three columns. Never delete customer requests to make rollback pass. If CHAT rows exist,
+retain schema and preserve a staff review path until requests are resolved; do not silently strand them.
+
+For the original `10.48` release, out of scope: automatic decision messages, chat deposits, chat reschedule/cancel, live
+provider/channel verification and authenticated browser appearance. DB apply/tests are not established
+by pure tests or a production build; see the latest `CLAUDE.local.md` result for actual execution.
+
+### Chat actions (`10.49`)
+
+At `/admin/board-game`, branch settings now include **Automatically confirm chat bookings (no
+deposit)**. It defaults off, requires booking enabled and deposit policy NONE, and is saved through
+the existing branch-scoped `board_game.floor.manage` route. Migration
+`10.49__bms_board_game_chat_actions.sql` must precede deployment; apply it to an isolated test
+database first. Disabling this setting affects new bookings, not existing confirmed reservations.
+
+The customer still reviews the exact server summary and confirms it. When enabled, the backend
+allocates a capacity-compatible table under reservation locks and commits CONFIRMED; no table
+available means no booking is created. Only that result permits “จองสำเร็จแล้ว”.
+
+Customers can cancel their own pending/confirmed no-deposit CHAT booking before check-in. They can
+reschedule a CONFIRMED booking on the same table after specifying a new local date/time. The current
+duration and headcount are retained unless the customer explicitly changes them. Status replies
+offer server-bound numbered booking/action choices, so the customer does not retype a reference.
+Selecting cancellation still opens a separate exact confirmation summary; it does not cancel
+immediately. Conflicts leave the original booking intact. Public-token or staff-created bookings
+are not claimed merely by typing a reference in chat. Every change requires a new server summary,
+fresh customer consent, current identity/row-version validation and an idempotent transaction.
+
+Refund, discount, extra-time and staff-help requests are customer-confirmed Inbox notes with a
+durable mention to the assigned staff member (or another eligible shop staff member). Staff review
+the chat and apply an approved change through existing POS/payment screens and permissions.
+The queue receipt does not mean staff have read it or approved it; no automatic money or time
+mutation is performed. Missing staff recipients fail visibly instead of claiming a notification.
+
+Verification on 2026-10-08: TypeScript passed. A schema-only isolated local database passed the
+new chat-action DB suite (7/7) and existing waitlist/reservation DB suite (10/10); migration `10.49`
+was applied twice successfully there. Tests cover concurrent table allocation, opt-out, changed
+policy/consent, identity isolation, reschedule rollback, duplicate cancellations and durable staff
+mentions without money/time writes. Redis push and email delivery were not configured in that
+environment. Full pure suite: 2,437 passed, 6 skipped, 1 unrelated existing Admin alert-dismissal
+failure in unchanged CustomerOrderDetail/DashboardActions components. Live-model/channel and
+authenticated browser verification have not been performed. No migration was applied to the
+running shop database and no existing branch was opted in.
+
+### Deterministic reply boundaries
+
+Customer chat can read published rates, game-library metadata and aggregate availability. It
+can submit or confirm bookings according to branch policy and change its own booking through the
+approved confirmed-action flow. It can queue staff requests, but cannot itself extend play time,
+issue a refund or grant a discount. A successful slip submission is not payment confirmation.
+The response guard must not exempt completion claims because an unrelated tool succeeded;
+verified action receipts are composed by the server, not the model.
+
+`boardGameUrgentGuard()` is a pure, shop-neutral emergency/safety boundary, called on the actual
+message before profile, conversation or history reads. It follows the existing pharmacy emergency
+fast path without changing that path's fixed copy. Other board-game guards remain archetype-scoped.
+A missing profile fails closed; failed optional context must not erase a known store archetype.
+Ordinary questions about prices, booking policy, child/observer charges, game names and merchandise
+must still reach approved read tools, not a blanket refusal.
+
+The new Thai/English safety reply is an **unreviewed draft**. Deterministic phrase matching does not
+cover every possible wording and does not establish live-provider, live-chat or database behavior.
+See [the detailed recheck](../ai/board-game-guards-recheck.md) for literal cases, validation results,
+copy requiring human review and remaining booking-link decisions.
+
+## Reuse Existing BMS POS+
+
+Staff assistant analytics uses the same report service as the Analytics tab. With `report.view`,
+staff can ask “เกมไหนถูกเล่นมากสุด” (`get_board_game_top_games`) and “ยอดขายแยกตามโต๊ะ”
+(`get_board_game_table_revenue`). Supply dates (1–92 days) and branch; the assistant first discovers
+allowed branches/current report-local date with `list_board_game_report_branches`. Scoped staff
+cannot broaden to all branches. These read-only tools return no costs or customer identities and
+do not change POS, stock, payments, generic sales summaries or product rankings.
+
+Additional owner reads use `get_board_game_report` (SUMMARY / HEATMAP / OFFERS / PROFIT).
+They cover historical sessions/participant entries, utilization, revenue, created-in-period queue
+cohorts and no-shows, pass receipts/minutes and paged applied offers (rank by uses or discount;
+uses means discounted snapshot lines, not distinct visitors/bills). Existing UI/XLSX still shows
+the top 20 discounts. PROFIT is **product gross
+profit ex VAT**, gated by `report.view` + `product.view` + `tax.document.view`; it is not shop net
+profit. A date range is 1–92 days; missing data stays unknown and area filters do not narrow
+branch-wide queue/pass totals. Two periods can be compared descriptively, without claiming causes.
+Participant entries require actual participant/table overlap in the chosen area and stop at the
+database observation time. A player who left before a table move is not a visitor to the new area.
+Average queue wait measures walk-in creation/check-in-to-seating, using **checked_in_at** for
+reservations. Direct-seated reservations without recorded check-in have unknown wait, not zero
+or the time since booking; invalid/missing intervals are excluded and explicitly flagged.
+Heatmap money includes hours outside the configured opening schedule. Percentages without a
+capacity denominator remain null. Capacity still uses current table/seat configuration, not a
+historical table-state ledger; `CURRENT_CAPACITY_BASIS` exposes that limitation in every report.
+
+`get_board_game_live_operations` and `get_board_game_pass_balances` require the existing
+`board_game.session.manage` operational permission. They expose current floor/queue/reservations
+and pass balances/next-30-day expiry without guest identities, notes, bill amounts or writes.
+Reservations retain future dates; a request is not a confirmation and a historic average is not
+a promised wait. Shared passes repeat in branch reads: never sum them. Expiring balance is
+measured in **minutes**, separately from the paged expiring-contract list; unlimited minutes stay null.
+`expiringPassesIn30Days` counts the entire next-30-day contract cohort (including unlimited),
+independently of the current page. ACTIVE contracts may start later; this report is not a current
+redemption-eligibility decision. These are additive AI read fields; legacy pass operations are unchanged.
+
+`get_board_game_library_report` requires `board_game.library.view`: COPIES, ATTENTION, UNPLAYED
+(no recorded branch loan in retained history, not proof never physically played), and USAGE
+(paged loan rankings, including beyond 100 titles). Tables and operational/library lists support
+bounded paging; disclose partial pages and concurrent-change limitations. XLSX generation and
+email proposals accept branch/area filters; email still requires explicit confirmation.
+
+Still unsupported: net profit including overhead, individual-box ROI/payback/depreciation, causal
+promotion uplift, price elasticity, future visitors/staffing, recommended copy purchase quantities,
+session-based churn, and annual board-game reports. The assistant states these limitations rather
+than substituting generic product forecasts/profit/retention or inventing figures. Recognized
+unsupported board-game requests have a deterministic pre-model response; all other replies must
+still follow the approved-tool and evidence rules.
+The guard must not misclassify “ต้องเพิ่มเกมในคลังยังไง” (library setup) as a purchase recommendation.
+Explicit future-attendance and annual-report questions are covered, without blocking annual-package
+questions or report questions in unrelated shop contexts.
+
+“Most played” counts recorded loans overlapping the period, not distinct players or completed
+games. Table revenue is tax-inclusive attributed play/merchandise net of recorded returns, not
+cash received at that table or net profit. Opening-hour/backfill/truncation warnings remain visible;
+limited lists must not be described as exhaustive. Customer chat has no access to these reports.
 
 Reuse existing services for:
 

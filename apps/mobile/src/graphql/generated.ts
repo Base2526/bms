@@ -79,6 +79,13 @@ export type SchemaBmsAction = {
   ownerId: Maybe<Scalars['ID']['output']>;
   ownerName: Maybe<Scalars['String']['output']>;
   priority: Scalars['String']['output'];
+  resolutionState: Maybe<Scalars['String']['output']>;
+  sourceFirstSeenAt: Maybe<Scalars['String']['output']>;
+  sourceId: Maybe<Scalars['ID']['output']>;
+  sourceLocationId: Maybe<Scalars['ID']['output']>;
+  sourceState: Maybe<Scalars['String']['output']>;
+  sourceType: Maybe<Scalars['String']['output']>;
+  sourceVerifiedAt: Maybe<Scalars['String']['output']>;
   status: SchemaBmsActionStatus;
   statusReason: Maybe<Scalars['String']['output']>;
   title: Scalars['String']['output'];
@@ -97,12 +104,32 @@ export type SchemaBmsActionMetrics = {
   total: Scalars['Int']['output'];
 };
 
+export type SchemaBmsActionSourceOwner = {
+  __typename?: 'BmsActionSourceOwner';
+  id: Scalars['ID']['output'];
+  name: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsActionSourceWorkQueue = {
+  __typename?: 'BmsActionSourceWorkQueue';
+  items: Array<SchemaBmsAction>;
+  locations: Array<SchemaBmsLocation>;
+  owners: Array<SchemaBmsActionSourceOwner>;
+  pendingCount: Scalars['Int']['output'];
+  totalCount: Scalars['Int']['output'];
+};
+
 export type SchemaBmsActionStatus =
   | 'ACCEPTED'
   | 'COMPLETED'
   | 'DISMISSED'
   | 'EXPIRED'
   | 'NEW';
+
+export type SchemaBmsAiBillingMode =
+  | 'LOCAL_OWN_KEY'
+  | 'LOCAL_UNCONFIGURED'
+  | 'PLAN_POINTS';
 
 export type SchemaBmsAiConfig = {
   __typename?: 'BmsAiConfig';
@@ -133,6 +160,30 @@ export type SchemaBmsAiFailureSummary = {
   topFailingTools: Array<SchemaBmsAiToolFailureRow>;
   totalToolCalls: Scalars['Int']['output'];
 };
+
+export type SchemaBmsAiLimitInbox = {
+  __typename?: 'BmsAiLimitInbox';
+  items: Array<SchemaBmsAiLimitNotification>;
+  unreadCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsAiLimitNotification = {
+  __typename?: 'BmsAiLimitNotification';
+  createdAt: Scalars['String']['output'];
+  dimension: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  isRead: Scalars['Boolean']['output'];
+  level: Scalars['String']['output'];
+  yearMonth: Scalars['String']['output'];
+};
+
+export type SchemaBmsAiLimitStatus =
+  | 'NORMAL'
+  | 'PAUSED_BUDGET'
+  | 'PAUSED_CREDITS'
+  | 'PAUSED_UNPRICED'
+  | 'WARNING_80'
+  | 'WARNING_90';
 
 export type SchemaBmsAiProviderHealth = {
   __typename?: 'BmsAiProviderHealth';
@@ -227,6 +278,67 @@ export type SchemaBmsAiQualityMetrics = {
   unresolvedRate: Scalars['Float']['output'];
 };
 
+export type SchemaBmsAiRateCard = {
+  __typename?: 'BmsAiRateCard';
+  active: Scalars['Boolean']['output'];
+  cacheCreationMultiplier: Scalars['Float']['output'];
+  cacheReadMultiplier: Scalars['Float']['output'];
+  effectiveFrom: Scalars['String']['output'];
+  effectiveTo: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  inputUsdPerMillion: Scalars['Float']['output'];
+  model: Scalars['String']['output'];
+  outputUsdPerMillion: Scalars['Float']['output'];
+  provider: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+};
+
+export type SchemaBmsAiRateCardInput = {
+  cacheCreationMultiplier: InputMaybe<Scalars['Float']['input']>;
+  cacheReadMultiplier: InputMaybe<Scalars['Float']['input']>;
+  effectiveFrom: Scalars['String']['input'];
+  inputUsdPerMillion: Scalars['Float']['input'];
+  model: Scalars['String']['input'];
+  outputUsdPerMillion: Scalars['Float']['input'];
+  provider: Scalars['String']['input'];
+  source: Scalars['String']['input'];
+  sourceVersion: Scalars['String']['input'];
+};
+
+export type SchemaBmsAiRequestHistory = {
+  __typename?: 'BmsAiRequestHistory';
+  actor: Maybe<Scalars['String']['output']>;
+  actorUserId: Maybe<Scalars['ID']['output']>;
+  channel: Maybe<Scalars['String']['output']>;
+  completedAt: Maybe<Scalars['String']['output']>;
+  completeness: Scalars['String']['output'];
+  costUsd: Maybe<Scalars['Float']['output']>;
+  createdAt: Scalars['String']['output'];
+  creditLedger: Maybe<Scalars['JSON']['output']>;
+  feature: Scalars['String']['output'];
+  generatedFileId: Maybe<Scalars['Int']['output']>;
+  id: Scalars['ID']['output'];
+  inputTokens: Maybe<Scalars['Float']['output']>;
+  outputTokens: Maybe<Scalars['Float']['output']>;
+  points: Scalars['Int']['output'];
+  proposalState: Maybe<Scalars['String']['output']>;
+  providerCalls: Scalars['Int']['output'];
+  replyCapture: Scalars['String']['output'];
+  replyText: Maybe<Scalars['String']['output']>;
+  requestCapture: Scalars['String']['output'];
+  requestText: Scalars['String']['output'];
+  sourceConversationId: Maybe<Scalars['String']['output']>;
+  sourceMessageId: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  surface: Scalars['String']['output'];
+  tenantId: Scalars['ID']['output'];
+  toolAndBusinessAudits: Maybe<Scalars['JSON']['output']>;
+  tools: Scalars['JSON']['output'];
+  unpricedCalls: Scalars['Int']['output'];
+  usageEvents: Scalars['JSON']['output'];
+};
+
 export type SchemaBmsAiSynonymCandidate = {
   __typename?: 'BmsAiSynonymCandidate';
   firstSeenAt: Scalars['String']['output'];
@@ -251,10 +363,14 @@ export type SchemaBmsAiUsage = {
   actualCostUsd: Scalars['Float']['output'];
   adjustedCredits: Scalars['Int']['output'];
   billableCredits: Scalars['Int']['output'];
+  billingMode: SchemaBmsAiBillingMode;
   blockedRequests: Scalars['Int']['output'];
   bonusCredits: Scalars['Int']['output'];
   byokRequests: Scalars['Int']['output'];
+  connectionModel: Maybe<Scalars['String']['output']>;
+  connectionProvider: Maybe<Scalars['String']['output']>;
   count: Scalars['Int']['output'];
+  creditStatus: SchemaBmsAiLimitStatus;
   estimatedCost: Scalars['Float']['output'];
   grantedCredits: Scalars['Int']['output'];
   inputTokens: Scalars['Float']['output'];
@@ -265,9 +381,20 @@ export type SchemaBmsAiUsage = {
   providerCalls: Scalars['Int']['output'];
   remaining: Scalars['Int']['output'];
   requestCount: Scalars['Int']['output'];
+  resetsAt: Scalars['String']['output'];
+  sharedBudgetBlocked: Scalars['Boolean']['output'];
+  sharedBudgetLimitUsd: Scalars['Float']['output'];
+  sharedBudgetRemainingUsd: Scalars['Float']['output'];
+  sharedBudgetRequiredUsd: Scalars['Float']['output'];
+  sharedBudgetReservedUsd: Scalars['Float']['output'];
+  sharedBudgetSpentUsd: Scalars['Float']['output'];
+  sharedBudgetStatus: SchemaBmsAiLimitStatus;
+  sharedBudgetUnaccountedCalls: Scalars['Int']['output'];
   sharedRequests: Scalars['Int']['output'];
+  tenantId: Scalars['ID']['output'];
   unlimited: Scalars['Boolean']['output'];
   unpricedProviderCalls: Scalars['Int']['output'];
+  yearMonth: Scalars['String']['output'];
 };
 
 export type SchemaBmsAiUsageBreakdown = {
@@ -404,6 +531,48 @@ export type SchemaBmsArReceiptResult = {
   status: Scalars['String']['output'];
 };
 
+export type SchemaBmsArStatement = {
+  __typename?: 'BmsArStatement';
+  accountId: Scalars['ID']['output'];
+  asOf: Scalars['String']['output'];
+  balanceMismatch: Scalars['Boolean']['output'];
+  cachedBalance: Scalars['Float']['output'];
+  creditBalance: Scalars['Float']['output'];
+  customerName: Maybe<Scalars['String']['output']>;
+  entries: Array<SchemaBmsArStatementEntry>;
+  grossOutstanding: Scalars['Float']['output'];
+  hasMoreEntries: Scalars['Boolean']['output'];
+  hasMoreInvoices: Scalars['Boolean']['output'];
+  invoices: Array<SchemaBmsArStatementInvoice>;
+  ledgerBalance: Scalars['Float']['output'];
+  overdueAmount: Scalars['Float']['output'];
+};
+
+export type SchemaBmsArStatementEntry = {
+  __typename?: 'BmsArStatementEntry';
+  amount: Scalars['Float']['output'];
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  invoiceId: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  orderId: Maybe<Scalars['ID']['output']>;
+  receiptId: Maybe<Scalars['ID']['output']>;
+};
+
+export type SchemaBmsArStatementInvoice = {
+  __typename?: 'BmsArStatementInvoice';
+  balance: Scalars['Float']['output'];
+  credits: Scalars['Float']['output'];
+  docNo: Maybe<Scalars['String']['output']>;
+  dueAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  issuedAt: Scalars['String']['output'];
+  orderId: Scalars['ID']['output'];
+  originalAmount: Scalars['Float']['output'];
+  overdue: Scalars['Boolean']['output'];
+  payments: Scalars['Float']['output'];
+};
+
 export type SchemaBmsArWriteOffResult = {
   __typename?: 'BmsArWriteOffResult';
   amount: Scalars['Float']['output'];
@@ -452,6 +621,7 @@ export type SchemaBmsAssistantResult = {
   __typename?: 'BmsAssistantResult';
   proposals: Array<SchemaBmsAssistantProposal>;
   reply: Scalars['String']['output'];
+  requestId: Maybe<Scalars['ID']['output']>;
   trace: Array<SchemaBmsAssistantTrace>;
 };
 
@@ -483,11 +653,315 @@ export type SchemaBmsAuditEntry = {
   target: Maybe<Scalars['String']['output']>;
 };
 
+export type SchemaBmsAuditTimelineEvent = {
+  __typename?: 'BmsAuditTimelineEvent';
+  action: Scalars['String']['output'];
+  actor: Maybe<Scalars['String']['output']>;
+  actorUserId: Maybe<Scalars['ID']['output']>;
+  created_at: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  meta: Maybe<Scalars['JSON']['output']>;
+  outcome: Maybe<Scalars['String']['output']>;
+  source: Scalars['String']['output'];
+  target: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsAuditTimelineFilter = {
+  actorUserId: InputMaybe<Scalars['ID']['input']>;
+  cursor: InputMaybe<Scalars['String']['input']>;
+  from: InputMaybe<Scalars['String']['input']>;
+  limit: InputMaybe<Scalars['Int']['input']>;
+  q: InputMaybe<Scalars['String']['input']>;
+  to: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsAuditTimelinePage = {
+  __typename?: 'BmsAuditTimelinePage';
+  nextCursor: Maybe<Scalars['String']['output']>;
+  nodes: Array<SchemaBmsAuditTimelineEvent>;
+};
+
+export type SchemaBmsBankAccount = {
+  __typename?: 'BmsBankAccount';
+  accountLast4: Scalars['String']['output'];
+  bankCode: Scalars['String']['output'];
+  createdAt: Maybe<Scalars['String']['output']>;
+  currency: Scalars['String']['output'];
+  defaultLocationId: Maybe<Scalars['ID']['output']>;
+  displayName: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsBankEntryListInput = {
+  accountId: InputMaybe<Scalars['ID']['input']>;
+  limit: InputMaybe<Scalars['Int']['input']>;
+  month: InputMaybe<Scalars['String']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsBankMatchCandidate = {
+  __typename?: 'BmsBankMatchCandidate';
+  amount: Scalars['String']['output'];
+  confidence: Scalars['Int']['output'];
+  label: Scalars['String']['output'];
+  reference: Maybe<Scalars['String']['output']>;
+  ruleCode: Scalars['String']['output'];
+  sourceDate: Scalars['String']['output'];
+  sourceFingerprint: Scalars['String']['output'];
+  sourceKey: Scalars['String']['output'];
+  sourceType: Scalars['String']['output'];
+};
+
+export type SchemaBmsBankMutationResult = {
+  __typename?: 'BmsBankMutationResult';
+  id: Scalars['ID']['output'];
+  replayed: Maybe<Scalars['Boolean']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsBankPeriodMutationResult = {
+  __typename?: 'BmsBankPeriodMutationResult';
+  bankAccountId: Scalars['ID']['output'];
+  periodMonth: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsBankReconciliationLink = {
+  __typename?: 'BmsBankReconciliationLink';
+  confidence: Scalars['Int']['output'];
+  confirmedAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  matchedAmount: Scalars['String']['output'];
+  ruleCode: Scalars['String']['output'];
+  sourceKey: Scalars['String']['output'];
+  stale: Scalars['Boolean']['output'];
+  status: Scalars['String']['output'];
+  voidReason: Maybe<Scalars['String']['output']>;
+  voidedAt: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsBankReconciliationPeriod = {
+  __typename?: 'BmsBankReconciliationPeriod';
+  bankAccountId: Scalars['ID']['output'];
+  closedAt: Maybe<Scalars['String']['output']>;
+  closingBalance: Maybe<Scalars['String']['output']>;
+  openingBalance: Maybe<Scalars['String']['output']>;
+  periodMonth: Scalars['String']['output'];
+  reopenReason: Maybe<Scalars['String']['output']>;
+  reopenedAt: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsBankReconciliationReadiness = {
+  __typename?: 'BmsBankReconciliationReadiness';
+  deterministicMatching: Scalars['Boolean']['output'];
+  enabled: Scalars['Boolean']['output'];
+  fileImport: Scalars['Boolean']['output'];
+  humanConfirmationRequired: Scalars['Boolean']['output'];
+  openBanking: Scalars['String']['output'];
+  sourceMutation: Scalars['Boolean']['output'];
+  supportedFormats: Array<Scalars['String']['output']>;
+};
+
+export type SchemaBmsBankReconciliationSummary = {
+  __typename?: 'BmsBankReconciliationSummary';
+  matchedAmount: Scalars['String']['output'];
+  matchedCount: Scalars['Int']['output'];
+  netMovement: Scalars['String']['output'];
+  totalCount: Scalars['Int']['output'];
+  unresolvedCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsBankStatementEntry = {
+  __typename?: 'BmsBankStatementEntry';
+  amount: Scalars['String']['output'];
+  balanceAfter: Maybe<Scalars['String']['output']>;
+  bankAccountId: Scalars['ID']['output'];
+  counterpartyMasked: Maybe<Scalars['String']['output']>;
+  description: Scalars['String']['output'];
+  direction: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  importId: Scalars['ID']['output'];
+  matchedAmount: Scalars['String']['output'];
+  postedOn: Scalars['String']['output'];
+  reference: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsBankStatementImport = {
+  __typename?: 'BmsBankStatementImport';
+  accountLast4: Scalars['String']['output'];
+  accountName: Scalars['String']['output'];
+  bankAccountId: Scalars['ID']['output'];
+  committedAt: Maybe<Scalars['String']['output']>;
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  originalFilename: Scalars['String']['output'];
+  periodEnd: Scalars['String']['output'];
+  periodStart: Scalars['String']['output'];
+  rowCount: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+  voidReason: Maybe<Scalars['String']['output']>;
+};
+
 export type SchemaBmsBilling = {
   __typename?: 'BmsBilling';
   plan: SchemaBmsPlan;
   plans: Array<SchemaBmsPlan>;
   usage: SchemaBmsUsage;
+};
+
+export type SchemaBmsBoardGameAnalytics = {
+  __typename?: 'BmsBoardGameAnalytics';
+  byArea: Array<SchemaBmsBoardGameAreaAnalytics>;
+  byTable: Array<SchemaBmsBoardGameTableAnalytics>;
+  complete: Scalars['Boolean']['output'];
+  dataQuality: SchemaBmsBoardGameAnalyticsDataQuality;
+  heatmap: Array<SchemaBmsBoardGameHeatmapCell>;
+  issues: Array<SchemaBmsBoardGameAnalyticsIssue>;
+  library: SchemaBmsBoardGameLibraryAnalytics;
+  locationScope: Maybe<Array<Scalars['ID']['output']>>;
+  range: SchemaBmsBoardGameAnalyticsRange;
+  timezone: Scalars['String']['output'];
+  topOffers: Array<SchemaBmsBoardGameOfferAnalytics>;
+  totals: SchemaBmsBoardGameAnalyticsTotals;
+  truncated: Scalars['Boolean']['output'];
+};
+
+export type SchemaBmsBoardGameAnalyticsDataQuality = {
+  __typename?: 'BmsBoardGameAnalyticsDataQuality';
+  backfilledBefore: Maybe<Scalars['String']['output']>;
+  hoursConfigured: Scalars['Boolean']['output'];
+  tablesWithoutHours: Scalars['Int']['output'];
+};
+
+export type SchemaBmsBoardGameAnalyticsGranularity =
+  | 'AREA'
+  | 'DAY'
+  | 'TABLE'
+  | 'WEEKDAY_HOUR';
+
+export type SchemaBmsBoardGameAnalyticsInput = {
+  areaId: InputMaybe<Scalars['ID']['input']>;
+  from: Scalars['String']['input'];
+  granularity: InputMaybe<SchemaBmsBoardGameAnalyticsGranularity>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  to: Scalars['String']['input'];
+};
+
+export type SchemaBmsBoardGameAnalyticsIssue = {
+  __typename?: 'BmsBoardGameAnalyticsIssue';
+  code: Scalars['String']['output'];
+  count: Scalars['Int']['output'];
+  message: Scalars['String']['output'];
+};
+
+export type SchemaBmsBoardGameAnalyticsRange = {
+  __typename?: 'BmsBoardGameAnalyticsRange';
+  from: Scalars['String']['output'];
+  granularity: SchemaBmsBoardGameAnalyticsGranularity;
+  to: Scalars['String']['output'];
+};
+
+export type SchemaBmsBoardGameAnalyticsResult = {
+  __typename?: 'BmsBoardGameAnalyticsResult';
+  code: Maybe<Scalars['String']['output']>;
+  report: Maybe<SchemaBmsBoardGameAnalytics>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsBoardGameAnalyticsTotals = {
+  __typename?: 'BmsBoardGameAnalyticsTotals';
+  availableTableHours: Scalars['Float']['output'];
+  avgPlayMinutes: Maybe<Scalars['Float']['output']>;
+  cancelledSessions: Scalars['Int']['output'];
+  depositsForfeited: Scalars['String']['output'];
+  grossPlay: Scalars['String']['output'];
+  guests: Scalars['Int']['output'];
+  netPlay: Scalars['String']['output'];
+  occupiedTableHours: Scalars['Float']['output'];
+  offerDiscount: Scalars['String']['output'];
+  paidSessions: Scalars['Int']['output'];
+  passCoverage: Scalars['String']['output'];
+  passMinutesUsed: Scalars['Int']['output'];
+  passSalesRevenue: Scalars['String']['output'];
+  playReturns: Scalars['String']['output'];
+  revPATH: Maybe<Scalars['String']['output']>;
+  seatUtilizationPct: Maybe<Scalars['Float']['output']>;
+  sessions: Scalars['Int']['output'];
+  tabCost: Maybe<Scalars['String']['output']>;
+  tabGrossProfit: Maybe<Scalars['String']['output']>;
+  tabRevenue: Scalars['String']['output'];
+  tabRevenueExVat: Maybe<Scalars['String']['output']>;
+  turnoverPerTablePerDay: Maybe<Scalars['Float']['output']>;
+  utilizationPct: Maybe<Scalars['Float']['output']>;
+  waitlist: SchemaBmsBoardGameWaitlistAnalytics;
+};
+
+export type SchemaBmsBoardGameAreaAnalytics = {
+  __typename?: 'BmsBoardGameAreaAnalytics';
+  areaId: Scalars['ID']['output'];
+  availableTableHours: Scalars['Float']['output'];
+  locationId: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  occupiedTableHours: Scalars['Float']['output'];
+  revPATH: Maybe<Scalars['String']['output']>;
+  revenue: Scalars['String']['output'];
+  utilizationPct: Maybe<Scalars['Float']['output']>;
+};
+
+export type SchemaBmsBoardGameBranchHour = {
+  __typename?: 'BmsBoardGameBranchHour';
+  closed: Scalars['Boolean']['output'];
+  closesAt: Maybe<Scalars['String']['output']>;
+  effectiveFrom: Scalars['String']['output'];
+  opensAt: Maybe<Scalars['String']['output']>;
+  weekday: Scalars['Int']['output'];
+};
+
+export type SchemaBmsBoardGameBranchHourInput = {
+  closed: Scalars['Boolean']['input'];
+  closesAt: InputMaybe<Scalars['String']['input']>;
+  opensAt: InputMaybe<Scalars['String']['input']>;
+  weekday: Scalars['Int']['input'];
+};
+
+export type SchemaBmsBoardGameBranchHoursResult = {
+  __typename?: 'BmsBoardGameBranchHoursResult';
+  code: Maybe<Scalars['String']['output']>;
+  effectiveFrom: Maybe<Scalars['String']['output']>;
+  hours: Array<SchemaBmsBoardGameBranchHour>;
+  locationId: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsBoardGameHeatmapCell = {
+  __typename?: 'BmsBoardGameHeatmapCell';
+  availableTableHours: Scalars['Float']['output'];
+  hour: Scalars['Int']['output'];
+  occupiedTableHours: Scalars['Float']['output'];
+  revenue: Scalars['String']['output'];
+  utilizationPct: Maybe<Scalars['Float']['output']>;
+  weekday: Scalars['Int']['output'];
+};
+
+export type SchemaBmsBoardGameLibraryAnalytics = {
+  __typename?: 'BmsBoardGameLibraryAnalytics';
+  copiesNeedingAttention: Scalars['Int']['output'];
+  purchaseCostTotal: Maybe<Scalars['String']['output']>;
+  titlesPlayed: Array<SchemaBmsBoardGameTitleAnalytics>;
+};
+
+export type SchemaBmsBoardGameOfferAnalytics = {
+  __typename?: 'BmsBoardGameOfferAnalytics';
+  discount: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  offerId: Scalars['ID']['output'];
+  uses: Scalars['Int']['output'];
 };
 
 export type SchemaBmsBoardGameOperationsReport = {
@@ -508,6 +982,47 @@ export type SchemaBmsBoardGameOperationsReport = {
   sessionCount: Scalars['Int']['output'];
   settledAmount: Scalars['Float']['output'];
   titleCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsBoardGameTableAnalytics = {
+  __typename?: 'BmsBoardGameTableAnalytics';
+  areaName: Scalars['String']['output'];
+  availableTableHours: Scalars['Float']['output'];
+  code: Scalars['String']['output'];
+  grossPlay: Scalars['String']['output'];
+  locationName: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  netPlay: Scalars['String']['output'];
+  occupiedTableHours: Scalars['Float']['output'];
+  offerDiscount: Scalars['String']['output'];
+  passCoverage: Scalars['String']['output'];
+  revPATH: Maybe<Scalars['String']['output']>;
+  revenue: Scalars['String']['output'];
+  seats: Scalars['Int']['output'];
+  tabCost: Maybe<Scalars['String']['output']>;
+  tabGrossProfit: Maybe<Scalars['String']['output']>;
+  tabRevenue: Scalars['String']['output'];
+  tabRevenueExVat: Maybe<Scalars['String']['output']>;
+  tableId: Scalars['ID']['output'];
+  utilizationPct: Maybe<Scalars['Float']['output']>;
+};
+
+export type SchemaBmsBoardGameTitleAnalytics = {
+  __typename?: 'BmsBoardGameTitleAnalytics';
+  minutes: Scalars['Int']['output'];
+  name: Scalars['String']['output'];
+  plays: Scalars['Int']['output'];
+  titleId: Scalars['ID']['output'];
+};
+
+export type SchemaBmsBoardGameWaitlistAnalytics = {
+  __typename?: 'BmsBoardGameWaitlistAnalytics';
+  avgWaitMinutes: Maybe<Scalars['Float']['output']>;
+  cancelled: Scalars['Int']['output'];
+  entries: Scalars['Int']['output'];
+  noShow: Scalars['Int']['output'];
+  noShowRatePct: Maybe<Scalars['Float']['output']>;
+  seated: Scalars['Int']['output'];
 };
 
 export type SchemaBmsBundleItem = {
@@ -538,8 +1053,17 @@ export type SchemaBmsBusinessDoc = {
   shippingFee: Maybe<Scalars['Float']['output']>;
   store: SchemaBmsStoreSummary;
   subtotal: Scalars['Float']['output'];
-  total: Scalars['Float']['output'];
+  total: Maybe<Scalars['Float']['output']>;
   type: Scalars['String']['output'];
+};
+
+export type SchemaBmsCapacity = {
+  __typename?: 'BmsCapacity';
+  canAdd: Scalars['Boolean']['output'];
+  limit: Scalars['Int']['output'];
+  resource: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  used: Scalars['Int']['output'];
 };
 
 export type SchemaBmsCarrier =
@@ -588,8 +1112,11 @@ export type SchemaBmsChannelConfig = {
   active: Scalars['Boolean']['output'];
   channel: Scalars['String']['output'];
   channel_secret_masked: Maybe<Scalars['String']['output']>;
+  external_account_id: Maybe<Scalars['String']['output']>;
   has_secret: Scalars['Boolean']['output'];
   has_token: Scalars['Boolean']['output'];
+  has_verify_token: Scalars['Boolean']['output'];
+  webhook_verify_token_masked: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaBmsChannelHealth = {
@@ -611,6 +1138,365 @@ export type SchemaBmsChannelSales = {
   revenue: Scalars['Float']['output'];
 };
 
+export type SchemaBmsChecklistAction = {
+  __typename?: 'BmsChecklistAction';
+  assignedTo: Maybe<Scalars['ID']['output']>;
+  dueAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  instruction: Scalars['String']['output'];
+  itemKey: Scalars['String']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  name: Maybe<Scalars['String']['output']>;
+  resolution: Maybe<Scalars['String']['output']>;
+  resolvedBy: Maybe<Scalars['ID']['output']>;
+  runId: Scalars['ID']['output'];
+  status: Scalars['String']['output'];
+  verifiedBy: Maybe<Scalars['ID']['output']>;
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistAssignmentMode =
+  | 'DUTY'
+  | 'FIXED';
+
+export type SchemaBmsChecklistBranchReport = {
+  __typename?: 'BmsChecklistBranchReport';
+  approved: Scalars['Int']['output'];
+  failedRuns: Scalars['Int']['output'];
+  locationId: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  onTime: Scalars['Int']['output'];
+  openActions: Scalars['Int']['output'];
+  overdue: Scalars['Int']['output'];
+  review: Scalars['Int']['output'];
+  total: Scalars['Int']['output'];
+  voided: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistCommandAction =
+  | 'ACTION_ASSIGN'
+  | 'ACTION_REOPEN'
+  | 'ACTION_RESOLVE'
+  | 'ACTION_START'
+  | 'ACTION_VERIFY'
+  | 'APPROVE'
+  | 'ASSIGN'
+  | 'CREATE_RUN'
+  | 'PAUSE_SCHEDULE'
+  | 'PUBLISH'
+  | 'RECORD'
+  | 'REJECT'
+  | 'RETIRE'
+  | 'SAVE_SCHEDULE'
+  | 'SAVE_TEMPLATE'
+  | 'START'
+  | 'SUBMIT'
+  | 'VOID';
+
+export type SchemaBmsChecklistCommandInput = {
+  action: SchemaBmsChecklistCommandAction;
+  assignedTo: InputMaybe<Scalars['ID']['input']>;
+  assignmentMode: InputMaybe<SchemaBmsChecklistAssignmentMode>;
+  category: InputMaybe<Scalars['String']['input']>;
+  confirmed: InputMaybe<Scalars['Boolean']['input']>;
+  dueAt: InputMaybe<Scalars['String']['input']>;
+  dueMinutes: InputMaybe<Scalars['Int']['input']>;
+  dutyKey: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  itemKey: InputMaybe<Scalars['String']['input']>;
+  items: InputMaybe<Array<SchemaBmsChecklistItemInput>>;
+  localTime: InputMaybe<Scalars['String']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  name: InputMaybe<Scalars['String']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  photoIds: InputMaybe<Array<Scalars['Int']['input']>>;
+  separateReviewer: InputMaybe<Scalars['Boolean']['input']>;
+  stationId: InputMaybe<Scalars['ID']['input']>;
+  templateId: InputMaybe<Scalars['ID']['input']>;
+  timezone: InputMaybe<Scalars['String']['input']>;
+  value: InputMaybe<Scalars['JSON']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+  weekdays: InputMaybe<Array<Scalars['Int']['input']>>;
+};
+
+export type SchemaBmsChecklistCommandResult = {
+  __typename?: 'BmsChecklistCommandResult';
+  id: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+  version: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsChecklistEscalation = {
+  __typename?: 'BmsChecklistEscalation';
+  acknowledgedAt: Maybe<Scalars['String']['output']>;
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  locationId: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  reason: Scalars['String']['output'];
+  recipient: Scalars['ID']['output'];
+  runId: Scalars['ID']['output'];
+  source: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistEvent = {
+  __typename?: 'BmsChecklistEvent';
+  action: Scalars['String']['output'];
+  actor: Scalars['String']['output'];
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  note: Scalars['String']['output'];
+};
+
+export type SchemaBmsChecklistEvidence = {
+  __typename?: 'BmsChecklistEvidence';
+  fileId: Scalars['Int']['output'];
+  itemKey: Scalars['String']['output'];
+};
+
+export type SchemaBmsChecklistFilter = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsChecklistFollowupAction =
+  | 'ACKNOWLEDGE'
+  | 'ESCALATE'
+  | 'READ_NOTICE'
+  | 'REROUTE'
+  | 'SAVE_POLICY';
+
+export type SchemaBmsChecklistFollowupFilter = {
+  bucket: InputMaybe<SchemaBmsChecklistWorkBucket>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  unreadOnly: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+export type SchemaBmsChecklistFollowupInput = {
+  action: SchemaBmsChecklistFollowupAction;
+  confirmed: InputMaybe<Scalars['Boolean']['input']>;
+  enabled: InputMaybe<Scalars['Boolean']['input']>;
+  escalationMinutes: InputMaybe<Scalars['Int']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  reminderMinutes: InputMaybe<Scalars['Int']['input']>;
+  supervisorId: InputMaybe<Scalars['ID']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsChecklistInbox = {
+  __typename?: 'BmsChecklistInbox';
+  items: Array<SchemaBmsChecklistNotice>;
+  total: Scalars['Int']['output'];
+  unread: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistInspectionReport = {
+  __typename?: 'BmsChecklistInspectionReport';
+  branches: Array<SchemaBmsChecklistBranchReport>;
+  from: Scalars['String']['output'];
+  generatedAt: Scalars['String']['output'];
+  problems: Array<SchemaBmsChecklistRecurringProblem>;
+  problemsTruncated: Scalars['Boolean']['output'];
+  timezone: Scalars['String']['output'];
+  to: Scalars['String']['output'];
+};
+
+export type SchemaBmsChecklistItemInput = {
+  allowNa: Scalars['Boolean']['input'];
+  choices: InputMaybe<Array<Scalars['String']['input']>>;
+  instruction: InputMaybe<Scalars['String']['input']>;
+  key: Scalars['String']['input'];
+  label: Scalars['String']['input'];
+  max: InputMaybe<Scalars['Float']['input']>;
+  min: InputMaybe<Scalars['Float']['input']>;
+  photoRequired: Scalars['Boolean']['input'];
+  required: Scalars['Boolean']['input'];
+  type: Scalars['String']['input'];
+  unit: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsChecklistMetrics = {
+  __typename?: 'BmsChecklistMetrics';
+  actions: Scalars['Int']['output'];
+  open: Scalars['Int']['output'];
+  overdue: Scalars['Int']['output'];
+  review: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistMyWork = {
+  __typename?: 'BmsChecklistMyWork';
+  items: Array<SchemaBmsChecklistWorkItem>;
+  overdue: Scalars['Int']['output'];
+  total: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistNotice = {
+  __typename?: 'BmsChecklistNotice';
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  readAt: Maybe<Scalars['String']['output']>;
+  runId: Scalars['ID']['output'];
+  runStatus: Scalars['String']['output'];
+};
+
+export type SchemaBmsChecklistOption = {
+  __typename?: 'BmsChecklistOption';
+  active: Maybe<Scalars['Boolean']['output']>;
+  id: Scalars['ID']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  name: Scalars['String']['output'];
+};
+
+export type SchemaBmsChecklistPolicy = {
+  __typename?: 'BmsChecklistPolicy';
+  enabled: Scalars['Boolean']['output'];
+  escalationMinutes: Scalars['Int']['output'];
+  locationId: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  reminderMinutes: Scalars['Int']['output'];
+  supervisorId: Scalars['ID']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistRecurringProblem = {
+  __typename?: 'BmsChecklistRecurringProblem';
+  branch: Scalars['String']['output'];
+  familyId: Scalars['ID']['output'];
+  itemKey: Scalars['String']['output'];
+  lastDue: Scalars['String']['output'];
+  locationId: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  runs: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistReportFilter = {
+  from: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  to: Scalars['String']['input'];
+};
+
+export type SchemaBmsChecklistResult = {
+  __typename?: 'BmsChecklistResult';
+  id: Scalars['ID']['output'];
+  itemKey: Scalars['String']['output'];
+  note: Scalars['String']['output'];
+  outcome: Scalars['String']['output'];
+  photoIds: Array<Scalars['Int']['output']>;
+  recordedAt: Scalars['String']['output'];
+  recordedBy: Scalars['ID']['output'];
+  revision: Scalars['Int']['output'];
+  value: Scalars['JSON']['output'];
+};
+
+export type SchemaBmsChecklistRun = {
+  __typename?: 'BmsChecklistRun';
+  actions: Maybe<Array<SchemaBmsChecklistAction>>;
+  assignedTo: Maybe<Scalars['ID']['output']>;
+  assignmentEvidence: Scalars['JSON']['output'];
+  createdAt: Scalars['String']['output'];
+  createdBy: Scalars['String']['output'];
+  dueAt: Scalars['String']['output'];
+  events: Maybe<Array<SchemaBmsChecklistEvent>>;
+  evidence: Maybe<Array<SchemaBmsChecklistEvidence>>;
+  history: Maybe<Array<SchemaBmsChecklistResult>>;
+  id: Scalars['ID']['output'];
+  locationId: Scalars['ID']['output'];
+  results: Maybe<Array<SchemaBmsChecklistResult>>;
+  reviewedAt: Maybe<Scalars['String']['output']>;
+  reviewedBy: Maybe<Scalars['ID']['output']>;
+  snapshot: Scalars['JSON']['output'];
+  startedAt: Maybe<Scalars['String']['output']>;
+  stationId: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+  submittedAt: Maybe<Scalars['String']['output']>;
+  templateId: Scalars['ID']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistSchedule = {
+  __typename?: 'BmsChecklistSchedule';
+  active: Scalars['Boolean']['output'];
+  assignedTo: Maybe<Scalars['ID']['output']>;
+  assignmentMode: SchemaBmsChecklistAssignmentMode;
+  dueMinutes: Scalars['Int']['output'];
+  dutyKey: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  localTime: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  nextAt: Scalars['String']['output'];
+  templateId: Scalars['ID']['output'];
+  timezone: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+  weekdays: Array<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsChecklistSupervision = {
+  __typename?: 'BmsChecklistSupervision';
+  escalations: Array<SchemaBmsChecklistEscalation>;
+  policies: Array<SchemaBmsChecklistPolicy>;
+  supervisors: Array<SchemaBmsChecklistOption>;
+  total: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistTemplate = {
+  __typename?: 'BmsChecklistTemplate';
+  category: Scalars['String']['output'];
+  createdAt: Scalars['String']['output'];
+  familyId: Scalars['ID']['output'];
+  id: Scalars['ID']['output'];
+  items: Scalars['JSON']['output'];
+  locationId: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  separateReviewer: Scalars['Boolean']['output'];
+  stationId: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistWorkBucket =
+  | 'MINE'
+  | 'REVIEW'
+  | 'UNASSIGNED';
+
+export type SchemaBmsChecklistWorkItem = {
+  __typename?: 'BmsChecklistWorkItem';
+  assignedTo: Maybe<Scalars['ID']['output']>;
+  dueAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  locationId: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  overdue: Scalars['Boolean']['output'];
+  runId: Scalars['ID']['output'];
+  status: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsChecklistWorkspace = {
+  __typename?: 'BmsChecklistWorkspace';
+  actions: Array<SchemaBmsChecklistAction>;
+  actorId: Scalars['ID']['output'];
+  locations: Array<SchemaBmsChecklistOption>;
+  metrics: SchemaBmsChecklistMetrics;
+  runs: Array<SchemaBmsChecklistRun>;
+  schedules: Array<SchemaBmsChecklistSchedule>;
+  staff: Array<SchemaBmsChecklistOption>;
+  stations: Array<SchemaBmsChecklistOption>;
+  templates: Array<SchemaBmsChecklistTemplate>;
+  total: Scalars['Int']['output'];
+};
+
 export type SchemaBmsCloseShiftResult = {
   __typename?: 'BmsCloseShiftResult';
   amount: Maybe<Scalars['Float']['output']>;
@@ -627,6 +1513,13 @@ export type SchemaBmsCommissionRuleInput = {
   percent: InputMaybe<Scalars['Float']['input']>;
   ref: InputMaybe<Scalars['String']['input']>;
   scope: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsConfirmBankMatchInput = {
+  entryId: Scalars['ID']['input'];
+  matchedAmount: Scalars['String']['input'];
+  sourceFingerprint: Scalars['String']['input'];
+  sourceKey: Scalars['String']['input'];
 };
 
 export type SchemaBmsControlReport = {
@@ -667,6 +1560,7 @@ export type SchemaBmsConversation = {
   sourceDisplayName: Maybe<Scalars['String']['output']>;
   sourceHandle: Maybe<Scalars['String']['output']>;
   status: SchemaBmsConvStatus;
+  supportsOutboundPush: Scalars['Boolean']['output'];
   systemEvents: Array<SchemaBmsSystemEvent>;
   tags: Array<Scalars['String']['output']>;
   unread: Scalars['Int']['output'];
@@ -695,6 +1589,133 @@ export type SchemaBmsConversationNote = {
   createdAt: Scalars['String']['output'];
   id: Scalars['ID']['output'];
   mentionedUserIds: Array<Scalars['ID']['output']>;
+};
+
+export type SchemaBmsCostAllocationGroup = {
+  __typename?: 'BmsCostAllocationGroup';
+  amount: Scalars['String']['output'];
+  channel: Maybe<Scalars['String']['output']>;
+  locationId: Scalars['ID']['output'];
+};
+
+export type SchemaBmsCostAllocationLocation = {
+  __typename?: 'BmsCostAllocationLocation';
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type SchemaBmsCostAllocationPart = {
+  __typename?: 'BmsCostAllocationPart';
+  amount: Scalars['String']['output'];
+  basisWeight: Scalars['String']['output'];
+  channel: Maybe<Scalars['String']['output']>;
+  locationId: Scalars['ID']['output'];
+};
+
+export type SchemaBmsCostAllocationPreview = {
+  __typename?: 'BmsCostAllocationPreview';
+  errorCode: Maybe<Scalars['String']['output']>;
+  expectedVersion: Maybe<Scalars['Int']['output']>;
+  snapshot: Maybe<SchemaBmsCostAllocationSnapshot>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsCostAllocationPreviewInput = {
+  month: Scalars['String']['input'];
+  rule: SchemaBmsCostAllocationRuleInput;
+  sourceKey: Scalars['String']['input'];
+};
+
+export type SchemaBmsCostAllocationReport = {
+  __typename?: 'BmsCostAllocationReport';
+  allocatedTotal: Maybe<Scalars['String']['output']>;
+  complete: Maybe<Scalars['Boolean']['output']>;
+  currency: Maybe<Scalars['String']['output']>;
+  errorCode: Maybe<Scalars['String']['output']>;
+  groups: Maybe<Array<SchemaBmsCostAllocationGroup>>;
+  knownAllocated: Maybe<Scalars['String']['output']>;
+  locations: Maybe<Array<SchemaBmsCostAllocationLocation>>;
+  month: Maybe<Scalars['String']['output']>;
+  reviewedTotal: Maybe<Scalars['String']['output']>;
+  rows: Maybe<Array<SchemaBmsCostAllocationRow>>;
+  salesBasis: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  truncated: Maybe<Scalars['Boolean']['output']>;
+  unresolvedCount: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsCostAllocationRow = {
+  __typename?: 'BmsCostAllocationRow';
+  amount: Maybe<Scalars['String']['output']>;
+  classification: Scalars['String']['output'];
+  issue: Maybe<Scalars['String']['output']>;
+  reference: Scalars['String']['output'];
+  snapshot: Maybe<SchemaBmsCostAllocationSnapshot>;
+  sourceKey: Scalars['String']['output'];
+  state: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsCostAllocationRule = {
+  __typename?: 'BmsCostAllocationRule';
+  method: Scalars['String']['output'];
+  reason: Scalars['String']['output'];
+  targets: Array<SchemaBmsCostAllocationTarget>;
+};
+
+export type SchemaBmsCostAllocationRuleInput = {
+  method: Scalars['String']['input'];
+  reason: Scalars['String']['input'];
+  targets: Array<SchemaBmsCostAllocationTargetInput>;
+};
+
+export type SchemaBmsCostAllocationSaveInput = {
+  confirmed: Scalars['Boolean']['input'];
+  expectedVersion: Scalars['Int']['input'];
+  month: Scalars['String']['input'];
+  previewFingerprint: Scalars['String']['input'];
+  rule: SchemaBmsCostAllocationRuleInput;
+  sourceKey: Scalars['String']['input'];
+};
+
+export type SchemaBmsCostAllocationSaveResult = {
+  __typename?: 'BmsCostAllocationSaveResult';
+  errorCode: Maybe<Scalars['String']['output']>;
+  replayed: Maybe<Scalars['Boolean']['output']>;
+  status: Scalars['String']['output'];
+  version: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsCostAllocationSnapshot = {
+  __typename?: 'BmsCostAllocationSnapshot';
+  allocations: Array<SchemaBmsCostAllocationPart>;
+  amount: Scalars['String']['output'];
+  currency: Scalars['String']['output'];
+  fingerprint: Scalars['String']['output'];
+  month: Scalars['String']['output'];
+  rule: SchemaBmsCostAllocationRule;
+  salesBasis: Scalars['String']['output'];
+  sourceKey: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsCostAllocationTarget = {
+  __typename?: 'BmsCostAllocationTarget';
+  channel: Maybe<Scalars['String']['output']>;
+  locationId: Scalars['ID']['output'];
+  weight: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsCostAllocationTargetInput = {
+  channel: InputMaybe<Scalars['String']['input']>;
+  locationId: Scalars['ID']['input'];
+  weight: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsCostingActionResult = {
+  __typename?: 'BmsCostingActionResult';
+  errorCode: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
 };
 
 export type SchemaBmsCoupon = {
@@ -750,7 +1771,16 @@ export type SchemaBmsCouponSummary = {
   topCoupons: Array<SchemaBmsTopCoupon>;
 };
 
+export type SchemaBmsCreateBankAccountInput = {
+  accountNumber: Scalars['String']['input'];
+  bankCode: Scalars['String']['input'];
+  currency: InputMaybe<Scalars['String']['input']>;
+  defaultLocationId: InputMaybe<Scalars['ID']['input']>;
+  displayName: Scalars['String']['input'];
+};
+
 export type SchemaBmsCreateExpenseDocumentInput = {
+  adjustmentReason: InputMaybe<Scalars['String']['input']>;
   amountBeforeVat: Scalars['Float']['input'];
   category: Scalars['String']['input'];
   documentDate: Scalars['String']['input'];
@@ -767,6 +1797,8 @@ export type SchemaBmsCreateExpenseDocumentInput = {
   payeeTaxId: InputMaybe<Scalars['String']['input']>;
   payeeType: InputMaybe<Scalars['String']['input']>;
   purchaseOrderId: InputMaybe<Scalars['ID']['input']>;
+  receivedDate: InputMaybe<Scalars['String']['input']>;
+  referenceDocumentNo: InputMaybe<Scalars['String']['input']>;
   supplierId: InputMaybe<Scalars['ID']['input']>;
   vatAmount: InputMaybe<Scalars['Float']['input']>;
   vatClaimMonth: InputMaybe<Scalars['String']['input']>;
@@ -776,15 +1808,74 @@ export type SchemaBmsCreateExpenseDocumentInput = {
 };
 
 export type SchemaBmsCreateStockCountInput = {
+  idempotencyKey: Scalars['String']['input'];
   locationId: Scalars['ID']['input'];
   note: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SchemaBmsCreateStockTransferInput = {
   fromLocationId: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   items: Array<SchemaBmsStockTransferLineInput>;
   note: InputMaybe<Scalars['String']['input']>;
   toLocationId: Scalars['ID']['input'];
+};
+
+export type SchemaBmsCreditNoteBuyer = {
+  __typename?: 'BmsCreditNoteBuyer';
+  address: Maybe<Scalars['String']['output']>;
+  branchCode: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  phone: Maybe<Scalars['String']['output']>;
+  taxId: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsCreditNoteLine = {
+  __typename?: 'BmsCreditNoteLine';
+  amount: Scalars['Float']['output'];
+  name: Scalars['String']['output'];
+  qty: Scalars['Float']['output'];
+  size: Scalars['String']['output'];
+  unit: Scalars['String']['output'];
+};
+
+export type SchemaBmsCreditNoteOriginal = {
+  __typename?: 'BmsCreditNoteOriginal';
+  docNo: Scalars['String']['output'];
+  docType: Scalars['String']['output'];
+  issueDate: Scalars['String']['output'];
+};
+
+/**
+ * ใบลดหนี้เต็มรูป (มาตรา 86/10) — ยอดทั้งหมดมาจาก snapshot ของเอกสารที่ออกไปแล้ว
+ * buyer เป็น null เมื่อใบกำกับเดิมเป็นใบอย่างย่อที่ไม่มีข้อมูลผู้ซื้อ
+ */
+export type SchemaBmsCreditNoteView = {
+  __typename?: 'BmsCreditNoteView';
+  amountText: Scalars['String']['output'];
+  buyer: Maybe<SchemaBmsCreditNoteBuyer>;
+  calendarEra: Scalars['String']['output'];
+  cancelledAt: Maybe<Scalars['String']['output']>;
+  cancelledReason: Maybe<Scalars['String']['output']>;
+  correctValue: Scalars['Float']['output'];
+  difference: Scalars['Float']['output'];
+  differenceBeforeVat: Scalars['Float']['output'];
+  docNo: Scalars['String']['output'];
+  exemptAmount: Scalars['Float']['output'];
+  id: Scalars['ID']['output'];
+  issueDate: Scalars['String']['output'];
+  /** ยอดคืนลบผลรวมรายการ (ราคาส่ง/โปรของที่เหลือถูกประเมินใหม่) — 0 เมื่อไม่มีรายการ */
+  lineAdjustment: Scalars['Float']['output'];
+  lines: Array<SchemaBmsCreditNoteLine>;
+  orderId: Scalars['ID']['output'];
+  original: SchemaBmsCreditNoteOriginal;
+  originalValue: Scalars['Float']['output'];
+  previouslyCredited: Scalars['Float']['output'];
+  reason: Scalars['String']['output'];
+  replacesDocNo: Maybe<Scalars['String']['output']>;
+  seller: SchemaBmsFullTaxInvoiceParty;
+  vatAmount: Scalars['Float']['output'];
+  vatRate: Scalars['Float']['output'];
 };
 
 export type SchemaBmsCustomer = {
@@ -821,9 +1912,16 @@ export type SchemaBmsCustomer360 = {
 export type SchemaBmsCustomerAddress = {
   __typename?: 'BmsCustomerAddress';
   address: Scalars['String']['output'];
+  district: Maybe<Scalars['String']['output']>;
+  districtCode: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   is_default: Scalars['Boolean']['output'];
   label: Maybe<Scalars['String']['output']>;
+  postcode: Maybe<Scalars['String']['output']>;
+  province: Maybe<Scalars['String']['output']>;
+  provinceCode: Maybe<Scalars['String']['output']>;
+  subdistrict: Maybe<Scalars['String']['output']>;
+  subdistrictCode: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaBmsCustomerAddress360 = {
@@ -911,6 +2009,53 @@ export type SchemaBmsCustomerInsights = {
   summary: Scalars['String']['output'];
 };
 
+export type SchemaBmsCustomerMergePreview = {
+  __typename?: 'BmsCustomerMergePreview';
+  expiresAt: Scalars['String']['output'];
+  keep: SchemaBmsCustomerMergeSummary;
+  previewToken: Scalars['String']['output'];
+  source: SchemaBmsCustomerMergeSummary;
+};
+
+export type SchemaBmsCustomerMergeReason =
+  | 'DUPLICATE_CHANNELS'
+  | 'DUPLICATE_ENTRY';
+
+export type SchemaBmsCustomerMergeReviewInput = {
+  confirmed: Scalars['Boolean']['input'];
+  evidenceReference: Scalars['String']['input'];
+  previewToken: Scalars['String']['input'];
+  reason: SchemaBmsCustomerMergeReason;
+  verificationMethod: SchemaBmsCustomerMergeVerification;
+};
+
+export type SchemaBmsCustomerMergeSummary = {
+  __typename?: 'BmsCustomerMergeSummary';
+  addresses: Scalars['Int']['output'];
+  channels: Array<Scalars['String']['output']>;
+  conversations: Scalars['Int']['output'];
+  coupons: Scalars['Int']['output'];
+  depositPaid: Scalars['String']['output'];
+  gameRequests: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  memberNo: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  openDeposits: Scalars['Int']['output'];
+  orders: Scalars['Int']['output'];
+  passes: Scalars['Int']['output'];
+  pharmacyCases: Scalars['Int']['output'];
+  phoneHint: Maybe<Scalars['String']['output']>;
+  points: Scalars['String']['output'];
+  renewals: Scalars['Int']['output'];
+  restaurantRequests: Scalars['Int']['output'];
+  storeCredit: Scalars['String']['output'];
+};
+
+export type SchemaBmsCustomerMergeVerification =
+  | 'BOTH_CHANNELS'
+  | 'IN_PERSON'
+  | 'SUPPORT_CASE';
+
 export type SchemaBmsCustomerNote360 = {
   __typename?: 'BmsCustomerNote360';
   author: Maybe<Scalars['String']['output']>;
@@ -920,12 +2065,31 @@ export type SchemaBmsCustomerNote360 = {
   id: Scalars['ID']['output'];
 };
 
+export type SchemaBmsCustomerOrderDetail = {
+  __typename?: 'BmsCustomerOrderDetail';
+  discountAmount: Scalars['Float']['output'];
+  id: Scalars['ID']['output'];
+  lines: Array<SchemaBmsCustomerPurchaseLine>;
+  orderAmount: Scalars['Float']['output'];
+  points: Array<SchemaBmsCustomerOrderPoints>;
+  roundingAmount: Scalars['Float']['output'];
+  shippingAmount: Scalars['Float']['output'];
+  totalAmount: Scalars['Float']['output'];
+  vatAmount: Scalars['Float']['output'];
+};
+
 export type SchemaBmsCustomerOrderItem360 = {
   __typename?: 'BmsCustomerOrderItem360';
   qty: Scalars['Int']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
   unitPrice: Scalars['Float']['output'];
+};
+
+export type SchemaBmsCustomerOrderPoints = {
+  __typename?: 'BmsCustomerOrderPoints';
+  kind: Scalars['String']['output'];
+  points: Scalars['Int']['output'];
 };
 
 export type SchemaBmsCustomerProductStat = {
@@ -962,6 +2126,19 @@ export type SchemaBmsCustomerProfile360 = {
   tags: Array<Scalars['String']['output']>;
   timezone: Maybe<Scalars['String']['output']>;
   totalSpent: Scalars['Float']['output'];
+};
+
+export type SchemaBmsCustomerPurchaseLine = {
+  __typename?: 'BmsCustomerPurchaseLine';
+  kind: Scalars['String']['output'];
+  label: Scalars['String']['output'];
+  lineAmount: Scalars['Float']['output'];
+  qty: Scalars['Float']['output'];
+  saleQty: Scalars['Float']['output'];
+  size: Maybe<Scalars['String']['output']>;
+  sku: Maybe<Scalars['String']['output']>;
+  unitAmount: Scalars['Float']['output'];
+  unitName: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaBmsCustomerRecentOrder = {
@@ -1017,6 +2194,7 @@ export type SchemaBmsCustomerTimelineEntry = {
 export type SchemaBmsDailySales = {
   __typename?: 'BmsDailySales';
   day: Scalars['String']['output'];
+  netRevenue: Maybe<Scalars['Float']['output']>;
   orders: Scalars['Int']['output'];
   revenue: Scalars['Float']['output'];
 };
@@ -1028,6 +2206,7 @@ export type SchemaBmsDashboard = {
   lowStockCount: Scalars['Int']['output'];
   orderCount: Scalars['Int']['output'];
   ordersByStatus: Array<SchemaBmsStatusCount>;
+  restrictedToBranches: Scalars['Boolean']['output'];
   revenueToday: Scalars['Float']['output'];
   revenueTotal: Scalars['Float']['output'];
   salesDaily: Array<SchemaBmsDailySales>;
@@ -1064,11 +2243,44 @@ export type SchemaBmsEmailReportResult = {
   to: Scalars['String']['output'];
 };
 
+export type SchemaBmsEmergencyFacility = {
+  __typename?: 'BmsEmergencyFacility';
+  active: Scalars['Boolean']['output'];
+  address: Maybe<Scalars['String']['output']>;
+  distanceKm: Maybe<Scalars['Float']['output']>;
+  emergencyPhone: Scalars['String']['output'];
+  has24hEmergency: Scalars['Boolean']['output'];
+  id: Scalars['ID']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  mapUrl: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  sortOrder: Scalars['Int']['output'];
+};
+
+export type SchemaBmsEmergencyFacilityInput = {
+  address: InputMaybe<Scalars['String']['input']>;
+  distanceKm: InputMaybe<Scalars['Float']['input']>;
+  emergencyPhone: Scalars['String']['input'];
+  has24hEmergency: Scalars['Boolean']['input'];
+  id: InputMaybe<Scalars['ID']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  mapUrl: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  sortOrder: Scalars['Int']['input'];
+};
+
 export type SchemaBmsEnrollMemberResult = {
   __typename?: 'BmsEnrollMemberResult';
   member: Maybe<SchemaBmsMember>;
   reason: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
+};
+
+export type SchemaBmsEntitlements = {
+  __typename?: 'BmsEntitlements';
+  capacities: Array<SchemaBmsCapacity>;
+  features: Array<SchemaBmsFeatureAccess>;
+  plan: SchemaBmsPlan;
 };
 
 export type SchemaBmsEtaxRunResult = {
@@ -1108,6 +2320,7 @@ export type SchemaBmsEtaxSummary = {
 
 export type SchemaBmsExpenseDocument = {
   __typename?: 'BmsExpenseDocument';
+  adjustmentReason: Maybe<Scalars['String']['output']>;
   amountBeforeVat: Scalars['Float']['output'];
   branchCode: Scalars['String']['output'];
   category: Scalars['String']['output'];
@@ -1128,6 +2341,8 @@ export type SchemaBmsExpenseDocument = {
   payeeTaxId: Maybe<Scalars['String']['output']>;
   payeeType: Maybe<Scalars['String']['output']>;
   purchaseOrderId: Maybe<Scalars['ID']['output']>;
+  receivedDate: Maybe<Scalars['String']['output']>;
+  referenceDocumentNo: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
   supplierId: Maybe<Scalars['ID']['output']>;
   vatAmount: Scalars['Float']['output'];
@@ -1184,6 +2399,8 @@ export type SchemaBmsExpiringLotItem = {
   __typename?: 'BmsExpiringLotItem';
   daysToExpiry: Scalars['Int']['output'];
   expiryDate: Scalars['String']['output'];
+  locationId: Scalars['ID']['output'];
+  locationName: Scalars['String']['output'];
   lotNo: Scalars['String']['output'];
   name: Scalars['String']['output'];
   qty: Scalars['Int']['output'];
@@ -1200,6 +2417,63 @@ export type SchemaBmsExpiringPointsRow = {
   memberNo: Maybe<Scalars['String']['output']>;
   name: Scalars['String']['output'];
   phone: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsFactoryBomInput = {
+  confirmed: Scalars['Boolean']['input'];
+  expectedActiveVersion: Scalars['Int']['input'];
+  idempotencyKey: Scalars['String']['input'];
+  ingredients: Array<SchemaBmsProductionIngredient>;
+  outputQty: Scalars['Int']['input'];
+  outputSize: Scalars['String']['input'];
+  outputSku: Scalars['String']['input'];
+  sopSteps: Array<Scalars['String']['input']>;
+};
+
+export type SchemaBmsFactoryDemandInput = {
+  action: Scalars['String']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  customerId: InputMaybe<Scalars['ID']['input']>;
+  dueAt: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  outputSize: InputMaybe<Scalars['String']['input']>;
+  outputSku: InputMaybe<Scalars['String']['input']>;
+  qty: InputMaybe<Scalars['Int']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsFactoryMachineInput = {
+  active: Scalars['Boolean']['input'];
+  code: Scalars['String']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  locationId: Scalars['ID']['input'];
+  name: Scalars['String']['input'];
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsFactoryQcPolicyInput = {
+  confirmed: Scalars['Boolean']['input'];
+  dueMinutes: Scalars['Int']['input'];
+  idempotencyKey: Scalars['String']['input'];
+  locationId: Scalars['ID']['input'];
+  required: Scalars['Boolean']['input'];
+  reviewerId: InputMaybe<Scalars['ID']['input']>;
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+  version: Scalars['Int']['input'];
+};
+
+export type SchemaBmsFeatureAccess = {
+  __typename?: 'BmsFeatureAccess';
+  allowed: Scalars['Boolean']['output'];
+  feature: Scalars['String']['output'];
+  minimumPlan: Scalars['String']['output'];
+  source: Scalars['String']['output'];
 };
 
 export type SchemaBmsFollowupAnalytics = {
@@ -1332,7 +2606,63 @@ export type SchemaBmsFulfillmentReport = {
   shipmentCount: Scalars['Int']['output'];
 };
 
+/** ผู้ซื้อบนใบกำกับ — taxId/branchCode เป็น null เมื่อผู้ซื้อไม่ได้เป็นผู้ประกอบการจด VAT */
+export type SchemaBmsFullTaxInvoiceBuyer = {
+  __typename?: 'BmsFullTaxInvoiceBuyer';
+  address: Scalars['String']['output'];
+  branchCode: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  phone: Maybe<Scalars['String']['output']>;
+  taxId: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsFullTaxInvoiceLine = {
+  __typename?: 'BmsFullTaxInvoiceLine';
+  amount: Scalars['Float']['output'];
+  name: Scalars['String']['output'];
+  qty: Scalars['Float']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+  unit: Scalars['String']['output'];
+  unitPrice: Scalars['Float']['output'];
+};
+
+export type SchemaBmsFullTaxInvoiceParty = {
+  __typename?: 'BmsFullTaxInvoiceParty';
+  address: Scalars['String']['output'];
+  branchCode: Scalars['String']['output'];
+  locationName: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  phone: Maybe<Scalars['String']['output']>;
+  taxId: Scalars['String']['output'];
+};
+
+export type SchemaBmsFullTaxInvoiceView = {
+  __typename?: 'BmsFullTaxInvoiceView';
+  amountText: Scalars['String']['output'];
+  buyer: SchemaBmsFullTaxInvoiceBuyer;
+  /** BE | CE — ปีบนเอกสารตามที่ร้านตั้ง */
+  calendarEra: Scalars['String']['output'];
+  discount: Scalars['Float']['output'];
+  docNo: Scalars['String']['output'];
+  exemptAmount: Scalars['Float']['output'];
+  grandTotal: Scalars['Float']['output'];
+  id: Scalars['ID']['output'];
+  issueDate: Scalars['String']['output'];
+  lines: Array<SchemaBmsFullTaxInvoiceLine>;
+  netBeforeVat: Scalars['Float']['output'];
+  orderId: Scalars['ID']['output'];
+  replacesDocNo: Maybe<Scalars['String']['output']>;
+  roundingAmount: Scalars['Float']['output'];
+  seller: SchemaBmsFullTaxInvoiceParty;
+  shipping: Scalars['Float']['output'];
+  subtotal: Scalars['Float']['output'];
+  vatAmount: Scalars['Float']['output'];
+  vatRate: Scalars['Float']['output'];
+};
+
 export type SchemaBmsGenerateReportInput = {
+  areaId: InputMaybe<Scalars['ID']['input']>;
   dateFrom: InputMaybe<Scalars['String']['input']>;
   dateTo: InputMaybe<Scalars['String']['input']>;
   format: Scalars['String']['input'];
@@ -1361,6 +2691,69 @@ export type SchemaBmsGeneratedReport = {
   params: Scalars['JSON']['output'];
   reportType: Scalars['String']['output'];
   summary: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsGoLiveReadinessCheck = {
+  __typename?: 'BmsGoLiveReadinessCheck';
+  checkedAt: Scalars['String']['output'];
+  code: Scalars['String']['output'];
+  detail: Scalars['String']['output'];
+  href: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsImprovementAction =
+  | 'ACK_STANDARD'
+  | 'ASSESS_STANDARD'
+  | 'CLOSE_ISSUE'
+  | 'CONFIRM_WEEK'
+  | 'CREATE_FOLLOWUP'
+  | 'CREATE_ISSUE'
+  | 'LINK_FAILURE'
+  | 'PUBLISH_STANDARD'
+  | 'RECORD_TRAINING'
+  | 'REOPEN_ISSUE'
+  | 'UPDATE_ISSUE';
+
+export type SchemaBmsImprovementFilter = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsImprovementInput = {
+  action: SchemaBmsImprovementAction;
+  actionId: InputMaybe<Scalars['ID']['input']>;
+  assignedTo: InputMaybe<Scalars['ID']['input']>;
+  body: InputMaybe<Scalars['String']['input']>;
+  carryAcknowledgement: InputMaybe<Scalars['Boolean']['input']>;
+  carryTraining: InputMaybe<Scalars['Boolean']['input']>;
+  category: InputMaybe<Scalars['String']['input']>;
+  cause: InputMaybe<Scalars['String']['input']>;
+  confirmed: Scalars['Boolean']['input'];
+  dueAt: InputMaybe<Scalars['String']['input']>;
+  dutyKey: InputMaybe<Scalars['String']['input']>;
+  familyId: InputMaybe<Scalars['ID']['input']>;
+  fingerprint: InputMaybe<Scalars['String']['input']>;
+  from: InputMaybe<Scalars['String']['input']>;
+  hypothesis: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  outcome: InputMaybe<Scalars['String']['input']>;
+  ownerId: InputMaybe<Scalars['ID']['input']>;
+  severity: InputMaybe<Scalars['String']['input']>;
+  sourceId: InputMaybe<Scalars['ID']['input']>;
+  sourceType: InputMaybe<Scalars['String']['input']>;
+  staffId: InputMaybe<Scalars['ID']['input']>;
+  target: InputMaybe<Scalars['String']['input']>;
+  templateId: InputMaybe<Scalars['ID']['input']>;
+  title: InputMaybe<Scalars['String']['input']>;
+  trainingRequired: InputMaybe<Scalars['Boolean']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+  weeklyReviewId: InputMaybe<Scalars['ID']['input']>;
 };
 
 export type SchemaBmsInboxChangedPayload = {
@@ -1403,17 +2796,29 @@ export type SchemaBmsInboxDiagnosticMessageResult = {
 
 export type SchemaBmsInventoryActionCenter = {
   __typename?: 'BmsInventoryActionCenter';
+  dataQuality: Scalars['JSON']['output'];
   expiringLots: Array<SchemaBmsExpiringLotItem>;
+  generatedAt: Scalars['String']['output'];
   lowStock: Array<SchemaBmsInventoryActionLowStockItem>;
+  method: Scalars['String']['output'];
+  methodVersion: Scalars['String']['output'];
+  nextOffset: Maybe<Scalars['Int']['output']>;
   purchaseSuggestions: Array<SchemaBmsPurchaseSuggestionItem>;
   slowMoving: Array<SchemaBmsSlowMovingItem>;
   stockoutRisk: Array<SchemaBmsStockoutRiskItem>;
   summary: SchemaBmsInventoryActionSummary;
+  totalCount: Scalars['Int']['output'];
+  truncated: Scalars['Boolean']['output'];
+  unallocatedDemand: Array<SchemaBmsInventoryUnallocatedSignal>;
+  unallocatedIncoming: Array<SchemaBmsInventoryUnallocatedSignal>;
+  verifiedAt: Scalars['String']['output'];
 };
 
 export type SchemaBmsInventoryActionLowStockItem = {
   __typename?: 'BmsInventoryActionLowStockItem';
   available: Scalars['Int']['output'];
+  locationId: Scalars['ID']['output'];
+  locationName: Scalars['String']['output'];
   name: Scalars['String']['output'];
   reorderPoint: Scalars['Int']['output'];
   size: Scalars['String']['output'];
@@ -1433,6 +2838,8 @@ export type SchemaBmsInventoryActionSummary = {
   slowMovingCount: Scalars['Int']['output'];
   stockoutWithin7DaysCount: Scalars['Int']['output'];
   totalSuggestedQty: Scalars['Int']['output'];
+  unallocatedDemandUnits: Scalars['Int']['output'];
+  unallocatedIncomingUnits: Scalars['Int']['output'];
   windowDays: Scalars['Int']['output'];
 };
 
@@ -1452,8 +2859,34 @@ export type SchemaBmsInventoryAgingReport = {
   stockedVariantCount: Scalars['Int']['output'];
 };
 
+export type SchemaBmsInventoryAnomaly = {
+  __typename?: 'BmsInventoryAnomaly';
+  code: Scalars['String']['output'];
+  deepLink: Scalars['String']['output'];
+  detectedAt: Scalars['String']['output'];
+  evidence: Scalars['JSON']['output'];
+  expectedValue: Maybe<Scalars['Float']['output']>;
+  locationId: Maybe<Scalars['ID']['output']>;
+  locationName: Maybe<Scalars['String']['output']>;
+  observedValue: Maybe<Scalars['Float']['output']>;
+  recommendedReview: Scalars['String']['output'];
+  severity: Scalars['String']['output'];
+  size: Maybe<Scalars['String']['output']>;
+  sku: Maybe<Scalars['String']['output']>;
+  threshold: Scalars['String']['output'];
+};
+
+export type SchemaBmsInventoryAnomalyResult = {
+  __typename?: 'BmsInventoryAnomalyResult';
+  items: Array<SchemaBmsInventoryAnomaly>;
+  totalCount: Scalars['Int']['output'];
+  truncated: Scalars['Boolean']['output'];
+  verifiedAt: Scalars['String']['output'];
+};
+
 export type SchemaBmsInventoryDemandInput = {
   kind: SchemaBmsInventoryDemandKind;
+  locationId: InputMaybe<Scalars['ID']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
   qty: Scalars['Int']['input'];
   size: Scalars['String']['input'];
@@ -1463,6 +2896,20 @@ export type SchemaBmsInventoryDemandInput = {
 export type SchemaBmsInventoryDemandKind =
   | 'LOST_SALE'
   | 'RESTOCK_REQUEST';
+
+export type SchemaBmsInventoryForecastAccuracy = {
+  __typename?: 'BmsInventoryForecastAccuracy';
+  bias: Scalars['Float']['output'];
+  disclaimer: Scalars['String']['output'];
+  firstGeneratedAt: Maybe<Scalars['String']['output']>;
+  lastEvaluatedAt: Maybe<Scalars['String']['output']>;
+  mae: Scalars['Float']['output'];
+  method: Scalars['String']['output'];
+  methodVersion: Scalars['String']['output'];
+  sampleCount: Scalars['Int']['output'];
+  wape: Maybe<Scalars['Float']['output']>;
+  windowDays: Scalars['Int']['output'];
+};
 
 export type SchemaBmsInventoryLot = {
   __typename?: 'BmsInventoryLot';
@@ -1479,8 +2926,21 @@ export type SchemaBmsInventoryLot = {
   unitCost: Maybe<Scalars['Float']['output']>;
 };
 
+export type SchemaBmsInventoryOpeningInput = {
+  confirmed: Scalars['Boolean']['input'];
+  evidence: Scalars['String']['input'];
+  locationId: Scalars['ID']['input'];
+  qty: Scalars['String']['input'];
+  requestId: Scalars['ID']['input'];
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+  value: Scalars['String']['input'];
+  version: Scalars['String']['input'];
+};
+
 export type SchemaBmsInventoryPolicyInput = {
   leadTimeDays: Scalars['Int']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
   safetyStockDays: Scalars['Int']['input'];
   size: Scalars['String']['input'];
   sku: Scalars['String']['input'];
@@ -1500,6 +2960,34 @@ export type SchemaBmsInventorySummary = {
   stockValue: Scalars['Float']['output'];
   totalUnits: Scalars['Int']['output'];
   variantCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsInventoryUnallocatedSignal = {
+  __typename?: 'BmsInventoryUnallocatedSignal';
+  qty: Scalars['Int']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+};
+
+export type SchemaBmsInventoryValuationReport = {
+  __typename?: 'BmsInventoryValuationReport';
+  errorCode: Maybe<Scalars['String']['output']>;
+  limit: Maybe<Scalars['Int']['output']>;
+  offset: Maybe<Scalars['Int']['output']>;
+  rows: Maybe<Array<SchemaBmsInventoryValue>>;
+  status: Scalars['String']['output'];
+  total: Maybe<Scalars['Int']['output']>;
+  truncated: Maybe<Scalars['Boolean']['output']>;
+};
+
+export type SchemaBmsInventoryValue = {
+  __typename?: 'BmsInventoryValue';
+  qty: Scalars['String']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+  unitCost: Maybe<Scalars['String']['output']>;
+  value: Maybe<Scalars['String']['output']>;
+  version: Scalars['String']['output'];
 };
 
 export type SchemaBmsInventoryWastage = {
@@ -1536,6 +3024,8 @@ export type SchemaBmsIssueFullTaxInvoiceResult = {
   cancelledAbbreviated: Maybe<SchemaBmsTaxDocument>;
   document: Maybe<SchemaBmsTaxDocument>;
   reason: Maybe<Scalars['String']['output']>;
+  /** ใบลดหนี้ที่ออกใหม่ให้อ้างใบเต็ม เมื่อบิลมีการคืนสินค้าบางส่วนไปแล้ว */
+  reissuedCreditNotes: Maybe<Array<SchemaBmsTaxDocument>>;
   skus: Maybe<Array<Scalars['String']['output']>>;
   status: Scalars['String']['output'];
 };
@@ -1543,8 +3033,11 @@ export type SchemaBmsIssueFullTaxInvoiceResult = {
 export type SchemaBmsIssueStoreCreditInput = {
   amount: Scalars['Float']['input'];
   code: InputMaybe<Scalars['String']['input']>;
+  confirmed: Scalars['Boolean']['input'];
   customerId: InputMaybe<Scalars['ID']['input']>;
   expiresAt: InputMaybe<Scalars['String']['input']>;
+  /** Required retry key. The same exact request returns the same card, including a chosen code. */
+  idempotencyKey: Scalars['String']['input'];
   note: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -1616,6 +3109,8 @@ export type SchemaBmsKitchenTicket = {
   orderId: Maybe<Scalars['ID']['output']>;
   orderItemId: Scalars['ID']['output'];
   packQty: Maybe<Scalars['Int']['output']>;
+  /** Pickup queue number of a counter/take-away sale (10.111), e.g. 042; null when none was issued. */
+  pickupQueueLabel: Maybe<Scalars['String']['output']>;
   productName: Scalars['String']['output'];
   productSku: Scalars['String']['output'];
   qty: Scalars['Int']['output'];
@@ -1663,13 +3158,22 @@ export type SchemaBmsLocation = {
   address: Maybe<Scalars['String']['output']>;
   branchCode: Scalars['String']['output'];
   code: Scalars['String']['output'];
+  district: Maybe<Scalars['String']['output']>;
+  districtCode: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   isHeadOffice: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
+  parking: Maybe<SchemaBmsLocationParking>;
   pharmacistLicenseNo: Maybe<Scalars['String']['output']>;
   pharmacistName: Maybe<Scalars['String']['output']>;
   pharmacyLicenseNo: Maybe<Scalars['String']['output']>;
   phone: Maybe<Scalars['String']['output']>;
+  pickupQueue: SchemaBmsLocationPickupQueueSettings;
+  postcode: Maybe<Scalars['String']['output']>;
+  province: Maybe<Scalars['String']['output']>;
+  provinceCode: Maybe<Scalars['String']['output']>;
+  subdistrict: Maybe<Scalars['String']['output']>;
+  subdistrictCode: Maybe<Scalars['String']['output']>;
   vatCode: Maybe<Scalars['String']['output']>;
 };
 
@@ -1678,9 +3182,63 @@ export type SchemaBmsLocationInput = {
   address: InputMaybe<Scalars['String']['input']>;
   branchCode: Scalars['String']['input'];
   code: Scalars['String']['input'];
+  districtCode: InputMaybe<Scalars['String']['input']>;
   id: InputMaybe<Scalars['ID']['input']>;
   name: Scalars['String']['input'];
+  parking: InputMaybe<SchemaBmsLocationParkingInput>;
   phone: InputMaybe<Scalars['String']['input']>;
+  pickupQueue: InputMaybe<SchemaBmsLocationPickupQueueSettingsInput>;
+  postcode: InputMaybe<Scalars['String']['input']>;
+  provinceCode: InputMaybe<Scalars['String']['input']>;
+  subdistrictCode: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsLocationParking = {
+  __typename?: 'BmsLocationParking';
+  carSpaces: Maybe<Scalars['Int']['output']>;
+  details: Maybe<Scalars['String']['output']>;
+  mapUrl: Maybe<Scalars['String']['output']>;
+  motorcycleSpaces: Maybe<Scalars['Int']['output']>;
+  published: Scalars['Boolean']['output'];
+  status: SchemaBmsParkingStatus;
+};
+
+export type SchemaBmsLocationParkingInput = {
+  carSpaces: InputMaybe<Scalars['Int']['input']>;
+  details: InputMaybe<Scalars['String']['input']>;
+  mapUrl: InputMaybe<Scalars['String']['input']>;
+  motorcycleSpaces: InputMaybe<Scalars['Int']['input']>;
+  published: Scalars['Boolean']['input'];
+  status: SchemaBmsParkingStatus;
+};
+
+export type SchemaBmsLocationPickupQueueSettings = {
+  __typename?: 'BmsLocationPickupQueueSettings';
+  autoHideMinutes: Scalars['Int']['output'];
+  boardMessage: Maybe<Scalars['String']['output']>;
+  enabled: Scalars['Boolean']['output'];
+  prefix: Scalars['String']['output'];
+  showPreparing: Scalars['Boolean']['output'];
+  spotlightSeconds: Scalars['Int']['output'];
+  startNo: Scalars['Int']['output'];
+  voiceLanguage: Scalars['String']['output'];
+  voiceMode: Scalars['String']['output'];
+  voiceRepeat: Scalars['Int']['output'];
+  voiceVolume: Scalars['Int']['output'];
+};
+
+export type SchemaBmsLocationPickupQueueSettingsInput = {
+  autoHideMinutes: Scalars['Int']['input'];
+  boardMessage: InputMaybe<Scalars['String']['input']>;
+  enabled: Scalars['Boolean']['input'];
+  prefix: Scalars['String']['input'];
+  showPreparing: Scalars['Boolean']['input'];
+  spotlightSeconds: Scalars['Int']['input'];
+  startNo: Scalars['Int']['input'];
+  voiceLanguage: Scalars['String']['input'];
+  voiceMode: Scalars['String']['input'];
+  voiceRepeat: Scalars['Int']['input'];
+  voiceVolume: Scalars['Int']['input'];
 };
 
 export type SchemaBmsLotMismatch = {
@@ -1844,6 +3402,309 @@ export type SchemaBmsManagementReport = {
   to: Scalars['String']['output'];
 };
 
+export type SchemaBmsMasterBank = {
+  __typename?: 'BmsMasterBank';
+  active: Scalars['Boolean']['output'];
+  code: Scalars['String']['output'];
+  countryCode: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  sortOrder: Scalars['Int']['output'];
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+  swift: Maybe<Scalars['String']['output']>;
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsMasterBankInput = {
+  active: InputMaybe<Scalars['Boolean']['input']>;
+  code: Scalars['String']['input'];
+  countryCode: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  nameEn: Scalars['String']['input'];
+  nameTh: Scalars['String']['input'];
+  sortOrder: InputMaybe<Scalars['Int']['input']>;
+  source: InputMaybe<Scalars['String']['input']>;
+  sourceVersion: InputMaybe<Scalars['String']['input']>;
+  swift: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsMasterBarcode = {
+  __typename?: 'BmsMasterBarcode';
+  barcode: Scalars['String']['output'];
+  brand: Maybe<Scalars['String']['output']>;
+  categoryHint: Maybe<Scalars['String']['output']>;
+  confirmations: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  imageFileId: Maybe<Scalars['ID']['output']>;
+  name: Scalars['String']['output'];
+  sizeText: Maybe<Scalars['String']['output']>;
+  source: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  unitCode: Maybe<Scalars['String']['output']>;
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsMasterBarcodeReviewInput = {
+  brand: InputMaybe<Scalars['String']['input']>;
+  categoryHint: InputMaybe<Scalars['String']['input']>;
+  id: Scalars['ID']['input'];
+  name: Scalars['String']['input'];
+  sizeText: InputMaybe<Scalars['String']['input']>;
+  status: Scalars['String']['input'];
+  unitCode: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsMasterCarrier = {
+  __typename?: 'BmsMasterCarrier';
+  active: Scalars['Boolean']['output'];
+  code: SchemaBmsCarrier;
+  countryCode: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  integrationStatus: Scalars['String']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+  trackingNoPattern: Maybe<Scalars['String']['output']>;
+  trackingUrlTemplate: Maybe<Scalars['String']['output']>;
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsMasterCarrierInput = {
+  active: InputMaybe<Scalars['Boolean']['input']>;
+  code: SchemaBmsCarrier;
+  countryCode: Scalars['String']['input'];
+  id: InputMaybe<Scalars['ID']['input']>;
+  integrationStatus: Scalars['String']['input'];
+  nameEn: Scalars['String']['input'];
+  nameTh: Scalars['String']['input'];
+  source: InputMaybe<Scalars['String']['input']>;
+  sourceVersion: InputMaybe<Scalars['String']['input']>;
+  trackingNoPattern: InputMaybe<Scalars['String']['input']>;
+  trackingUrlTemplate: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsMasterDrug = {
+  __typename?: 'BmsMasterDrug';
+  active: Scalars['Boolean']['output'];
+  barcodes: Array<Scalars['String']['output']>;
+  code: Scalars['String']['output'];
+  countryCode: Scalars['String']['output'];
+  dosageForm: Scalars['String']['output'];
+  effectiveFrom: Scalars['String']['output'];
+  effectiveTo: Maybe<Scalars['String']['output']>;
+  genericName: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  regulatoryClass: Scalars['String']['output'];
+  reviewedAt: Maybe<Scalars['String']['output']>;
+  reviewedByPharmacist: Scalars['Boolean']['output'];
+  reviewedByPharmacistLicenseNo: Maybe<Scalars['String']['output']>;
+  reviewedByPharmacistName: Maybe<Scalars['String']['output']>;
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+  strength: Scalars['String']['output'];
+  suggestedQuantityLimit: Maybe<Scalars['Int']['output']>;
+  suggestedSalePolicy: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsMasterDrugInput = {
+  active: InputMaybe<Scalars['Boolean']['input']>;
+  barcodes: InputMaybe<Array<Scalars['String']['input']>>;
+  code: Scalars['String']['input'];
+  countryCode: InputMaybe<Scalars['String']['input']>;
+  dosageForm: Scalars['String']['input'];
+  genericName: Scalars['String']['input'];
+  id: InputMaybe<Scalars['ID']['input']>;
+  regulatoryClass: Scalars['String']['input'];
+  reviewedByPharmacist: InputMaybe<Scalars['Boolean']['input']>;
+  reviewedByPharmacistLicenseNo: InputMaybe<Scalars['String']['input']>;
+  reviewedByPharmacistName: InputMaybe<Scalars['String']['input']>;
+  source: Scalars['String']['input'];
+  sourceVersion: Scalars['String']['input'];
+  strength: Scalars['String']['input'];
+  suggestedQuantityLimit: InputMaybe<Scalars['Int']['input']>;
+  suggestedSalePolicy: Scalars['String']['input'];
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsMasterTaxBuyerType = {
+  __typename?: 'BmsMasterTaxBuyerType';
+  active: Scalars['Boolean']['output'];
+  branchPolicy: Scalars['String']['output'];
+  code: Scalars['String']['output'];
+  effectiveFrom: Scalars['String']['output'];
+  effectiveTo: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+  taxIdPolicy: Scalars['String']['output'];
+};
+
+export type SchemaBmsMasterTaxDocumentType = {
+  __typename?: 'BmsMasterTaxDocumentType';
+  active: Scalars['Boolean']['output'];
+  bmsDocumentType: Maybe<Scalars['String']['output']>;
+  code: Scalars['String']['output'];
+  effectiveFrom: Scalars['String']['output'];
+  effectiveTo: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+};
+
+export type SchemaBmsMasterTaxReferences = {
+  __typename?: 'BmsMasterTaxReferences';
+  buyerTypes: Array<SchemaBmsMasterTaxBuyerType>;
+  documentTypes: Array<SchemaBmsMasterTaxDocumentType>;
+  vatRates: Array<SchemaBmsMasterVatRate>;
+};
+
+export type SchemaBmsMasterThaiAddress = {
+  __typename?: 'BmsMasterThaiAddress';
+  active: Scalars['Boolean']['output'];
+  code: Scalars['String']['output'];
+  countryCode: Scalars['String']['output'];
+  districtCode: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  level: Scalars['String']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  postcode: Maybe<Scalars['String']['output']>;
+  provinceCode: Maybe<Scalars['String']['output']>;
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsMasterThaiAddressInput = {
+  active: InputMaybe<Scalars['Boolean']['input']>;
+  code: Scalars['String']['input'];
+  districtCode: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  level: Scalars['String']['input'];
+  nameEn: Scalars['String']['input'];
+  nameTh: Scalars['String']['input'];
+  postcode: InputMaybe<Scalars['String']['input']>;
+  provinceCode: InputMaybe<Scalars['String']['input']>;
+  source: InputMaybe<Scalars['String']['input']>;
+  sourceVersion: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsMasterUnit = {
+  __typename?: 'BmsMasterUnit';
+  active: Scalars['Boolean']['output'];
+  aliases: Array<Scalars['String']['output']>;
+  baseFactor: Scalars['Float']['output'];
+  code: Scalars['String']['output'];
+  countryCode: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsMasterUnitInput = {
+  active: InputMaybe<Scalars['Boolean']['input']>;
+  aliases: InputMaybe<Array<Scalars['String']['input']>>;
+  baseFactor: InputMaybe<Scalars['Float']['input']>;
+  code: Scalars['String']['input'];
+  countryCode: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  kind: Scalars['String']['input'];
+  nameEn: Scalars['String']['input'];
+  nameTh: Scalars['String']['input'];
+  source: InputMaybe<Scalars['String']['input']>;
+  sourceVersion: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsMasterVatRate = {
+  __typename?: 'BmsMasterVatRate';
+  active: Scalars['Boolean']['output'];
+  countryCode: Scalars['String']['output'];
+  effectiveFrom: Scalars['String']['output'];
+  effectiveTo: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  rate: Scalars['Float']['output'];
+  source: Scalars['String']['output'];
+  sourceVersion: Scalars['String']['output'];
+};
+
+export type SchemaBmsMaterialAction =
+  | 'CANCEL'
+  | 'CANCEL_INSPECTION'
+  | 'CLOSE'
+  | 'CONFIRM'
+  | 'CREATE'
+  | 'CREATE_PO'
+  | 'INSPECT'
+  | 'LINK_PO'
+  | 'LINK_REQUISITION'
+  | 'RECEIVE'
+  | 'REFRESH';
+
+export type SchemaBmsMaterialFilter = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsMaterialInput = {
+  acceptedQty: InputMaybe<Scalars['Int']['input']>;
+  action: SchemaBmsMaterialAction;
+  assignedTo: InputMaybe<Scalars['ID']['input']>;
+  confirmed: Scalars['Boolean']['input'];
+  dueAt: InputMaybe<Scalars['String']['input']>;
+  expectedReceived: InputMaybe<Scalars['Int']['input']>;
+  expiryDate: InputMaybe<Scalars['String']['input']>;
+  fingerprint: InputMaybe<Scalars['String']['input']>;
+  from: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  inspectionId: InputMaybe<Scalars['ID']['input']>;
+  inspectionVersion: InputMaybe<Scalars['Int']['input']>;
+  linkId: InputMaybe<Scalars['ID']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  lotNo: InputMaybe<Scalars['String']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  poItemId: InputMaybe<Scalars['ID']['input']>;
+  qty: InputMaybe<Scalars['Int']['input']>;
+  rejectedQty: InputMaybe<Scalars['Int']['input']>;
+  requisitionItemId: InputMaybe<Scalars['ID']['input']>;
+  runVersion: InputMaybe<Scalars['Int']['input']>;
+  size: InputMaybe<Scalars['String']['input']>;
+  sku: InputMaybe<Scalars['String']['input']>;
+  sources: InputMaybe<Array<SchemaBmsMaterialSource>>;
+  supplierId: InputMaybe<Scalars['ID']['input']>;
+  templateId: InputMaybe<Scalars['ID']['input']>;
+  title: InputMaybe<Scalars['String']['input']>;
+  to: InputMaybe<Scalars['String']['input']>;
+  unitCost: InputMaybe<Scalars['Float']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsMaterialPreview = {
+  from: Scalars['String']['input'];
+  locationId: Scalars['ID']['input'];
+  sources: Array<SchemaBmsMaterialSource>;
+  to: Scalars['String']['input'];
+};
+
+export type SchemaBmsMaterialSource = {
+  id: Scalars['ID']['input'];
+  priority: Scalars['Int']['input'];
+};
+
 export type SchemaBmsMe = {
   __typename?: 'BmsMe';
   avatar: Maybe<Scalars['String']['output']>;
@@ -1952,6 +3813,64 @@ export type SchemaBmsMention = {
   readAt: Maybe<Scalars['String']['output']>;
 };
 
+export type SchemaBmsMenuActualInput = {
+  channel: InputMaybe<Scalars['String']['input']>;
+  from: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  menuSkus: InputMaybe<Array<Scalars['String']['input']>>;
+  to: Scalars['String']['input'];
+};
+
+export type SchemaBmsMenuActualReport = {
+  __typename?: 'BmsMenuActualReport';
+  basis: Maybe<Scalars['String']['output']>;
+  complete: Maybe<Scalars['Boolean']['output']>;
+  costBasis: Maybe<Scalars['String']['output']>;
+  errorCode: Maybe<Scalars['String']['output']>;
+  issues: Maybe<Array<Scalars['String']['output']>>;
+  observedAt: Maybe<Scalars['String']['output']>;
+  rows: Maybe<Array<SchemaBmsMenuActualRow>>;
+  status: Scalars['String']['output'];
+  totalContribution: Maybe<Scalars['String']['output']>;
+  totalUnits: Maybe<Scalars['String']['output']>;
+  truncated: Maybe<Scalars['Boolean']['output']>;
+};
+
+export type SchemaBmsMenuActualRow = {
+  __typename?: 'BmsMenuActualRow';
+  classification: Scalars['String']['output'];
+  contribution: Maybe<Scalars['String']['output']>;
+  cost: Maybe<Scalars['String']['output']>;
+  popularityPercent: Maybe<Scalars['Float']['output']>;
+  revenue: Maybe<Scalars['String']['output']>;
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+  units: Scalars['String']['output'];
+};
+
+export type SchemaBmsMenuBundlePublicationInput = {
+  kitchenStation: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  plan: SchemaBmsRestaurantMenuPlanInput;
+  sku: Scalars['String']['input'];
+  surfaces: Array<Scalars['String']['input']>;
+  vatCategory: Scalars['String']['input'];
+};
+
+export type SchemaBmsMenuProfitInput = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  method: Scalars['String']['input'];
+  month: Scalars['String']['input'];
+  reason: Scalars['String']['input'];
+  weights: InputMaybe<Array<SchemaBmsMenuProfitWeight>>;
+};
+
+export type SchemaBmsMenuProfitWeight = {
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+  weight: Scalars['Int']['input'];
+};
+
 export type SchemaBmsMessage = {
   __typename?: 'BmsMessage';
   attachment: Maybe<SchemaBmsMessageAttachment>;
@@ -1970,6 +3889,20 @@ export type SchemaBmsMessageAttachment = {
   mimeType: Maybe<Scalars['String']['output']>;
   name: Maybe<Scalars['String']['output']>;
   url: Scalars['String']['output'];
+};
+
+export type SchemaBmsMessengerProfile = {
+  __typename?: 'BmsMessengerProfile';
+  greeting: Scalars['String']['output'];
+  lastError: Maybe<Scalars['String']['output']>;
+  publishedAt: Maybe<Scalars['String']['output']>;
+  starterPayloads: Array<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsMessengerProfileInput = {
+  greeting: Scalars['String']['input'];
+  starterPayloads: Array<Scalars['String']['input']>;
 };
 
 export type SchemaBmsMobileCommissionReport = {
@@ -2213,6 +4146,90 @@ export type SchemaBmsModifierComponentInput = {
   sku: Scalars['String']['input'];
 };
 
+export type SchemaBmsNetProfitAmounts = {
+  __typename?: 'BmsNetProfitAmounts';
+  complete: Scalars['Boolean']['output'];
+  costComplete: Scalars['Boolean']['output'];
+  creditReductionCompleted: Scalars['String']['output'];
+  expenseTotal: Maybe<Scalars['String']['output']>;
+  expensesComplete: Scalars['Boolean']['output'];
+  grossProfit: Maybe<Scalars['String']['output']>;
+  knownDepreciationExpense: Scalars['String']['output'];
+  knownExpenseTotal: Scalars['String']['output'];
+  knownGpExpense: Scalars['String']['output'];
+  knownOperatingExpense: Scalars['String']['output'];
+  knownReturnRevenue: Scalars['String']['output'];
+  knownSalesCost: Scalars['String']['output'];
+  knownSalesRevenue: Scalars['String']['output'];
+  netCost: Maybe<Scalars['String']['output']>;
+  netProfit: Maybe<Scalars['String']['output']>;
+  netRevenue: Maybe<Scalars['String']['output']>;
+  refundCompleted: Scalars['String']['output'];
+  returnQuantityCostBasis: Scalars['String']['output'];
+  revenueComplete: Scalars['Boolean']['output'];
+};
+
+export type SchemaBmsNetProfitGroup = {
+  __typename?: 'BmsNetProfitGroup';
+  bucketOnly: Scalars['Boolean']['output'];
+  channel: Maybe<Scalars['String']['output']>;
+  complete: Scalars['Boolean']['output'];
+  costComplete: Scalars['Boolean']['output'];
+  creditReductionCompleted: Scalars['String']['output'];
+  expenseTotal: Maybe<Scalars['String']['output']>;
+  expensesComplete: Scalars['Boolean']['output'];
+  grossProfit: Maybe<Scalars['String']['output']>;
+  knownDepreciationExpense: Scalars['String']['output'];
+  knownExpenseTotal: Scalars['String']['output'];
+  knownGpExpense: Scalars['String']['output'];
+  knownOperatingExpense: Scalars['String']['output'];
+  knownReturnRevenue: Scalars['String']['output'];
+  knownSalesCost: Scalars['String']['output'];
+  knownSalesRevenue: Scalars['String']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  locationName: Maybe<Scalars['String']['output']>;
+  netCost: Maybe<Scalars['String']['output']>;
+  netProfit: Maybe<Scalars['String']['output']>;
+  netRevenue: Maybe<Scalars['String']['output']>;
+  refundCompleted: Scalars['String']['output'];
+  returnQuantityCostBasis: Scalars['String']['output'];
+  revenueComplete: Scalars['Boolean']['output'];
+  sharedBranchCost: Scalars['Boolean']['output'];
+};
+
+export type SchemaBmsNetProfitIssue = {
+  __typename?: 'BmsNetProfitIssue';
+  code: Scalars['String']['output'];
+  count: Scalars['Int']['output'];
+};
+
+export type SchemaBmsNetProfitReport = {
+  __typename?: 'BmsNetProfitReport';
+  basis: Maybe<Scalars['String']['output']>;
+  branches: Maybe<Array<SchemaBmsNetProfitGroup>>;
+  channels: Maybe<Array<SchemaBmsNetProfitGroup>>;
+  complete: Maybe<Scalars['Boolean']['output']>;
+  costBasis: Maybe<Scalars['String']['output']>;
+  currency: Maybe<Scalars['String']['output']>;
+  errorCode: Maybe<Scalars['String']['output']>;
+  eventCount: Maybe<Scalars['Int']['output']>;
+  expenseBasis: Maybe<Scalars['String']['output']>;
+  issues: Maybe<Array<SchemaBmsNetProfitIssue>>;
+  month: Maybe<Scalars['String']['output']>;
+  observedAt: Maybe<Scalars['String']['output']>;
+  returnBasis: Maybe<Scalars['String']['output']>;
+  samples: Maybe<Array<SchemaBmsNetProfitSample>>;
+  status: Scalars['String']['output'];
+  totals: Maybe<SchemaBmsNetProfitAmounts>;
+  truncated: Maybe<Scalars['Boolean']['output']>;
+};
+
+export type SchemaBmsNetProfitSample = {
+  __typename?: 'BmsNetProfitSample';
+  code: Scalars['String']['output'];
+  key: Scalars['String']['output'];
+};
+
 export type SchemaBmsOnboardingProgress = {
   __typename?: 'BmsOnboardingProgress';
   completed: Array<Scalars['String']['output']>;
@@ -2226,6 +4243,70 @@ export type SchemaBmsOpenShiftResult = {
   reason: Maybe<Scalars['String']['output']>;
   shift: Maybe<SchemaBmsPosShift>;
   status: Scalars['String']['output'];
+};
+
+export type SchemaBmsOperatingCostReport = {
+  __typename?: 'BmsOperatingCostReport';
+  complete: Scalars['Boolean']['output'];
+  currency: Scalars['String']['output'];
+  depreciationAmount: Scalars['Float']['output'];
+  duplicateCount: Scalars['Int']['output'];
+  gpAmount: Scalars['Float']['output'];
+  knownTotal: Scalars['Float']['output'];
+  month: Scalars['String']['output'];
+  operatingAmount: Scalars['Float']['output'];
+  reviewedTotal: Maybe<Scalars['Float']['output']>;
+  rows: Array<SchemaBmsOperatingCostSource>;
+  scope: Scalars['String']['output'];
+  truncated: Scalars['Boolean']['output'];
+  unresolvedCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsOperatingCostReview = {
+  __typename?: 'BmsOperatingCostReview';
+  disposition: Scalars['String']['output'];
+  duplicateKey: Maybe<Scalars['String']['output']>;
+  lifeMonths: Maybe<Scalars['Int']['output']>;
+  reason: Scalars['String']['output'];
+  residual: Maybe<Scalars['Float']['output']>;
+  sourceFingerprint: Scalars['String']['output'];
+  startMonth: Maybe<Scalars['String']['output']>;
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsOperatingCostReviewInput = {
+  confirmed: Scalars['Boolean']['input'];
+  disposition: Scalars['String']['input'];
+  duplicateKey: InputMaybe<Scalars['String']['input']>;
+  expectedVersion: Scalars['Int']['input'];
+  lifeMonths: InputMaybe<Scalars['Int']['input']>;
+  reason: Scalars['String']['input'];
+  residual: InputMaybe<Scalars['Float']['input']>;
+  sourceFingerprint: Scalars['String']['input'];
+  sourceKey: Scalars['String']['input'];
+  startMonth: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsOperatingCostReviewResult = {
+  __typename?: 'BmsOperatingCostReviewResult';
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsOperatingCostSource = {
+  __typename?: 'BmsOperatingCostSource';
+  amount: Maybe<Scalars['String']['output']>;
+  category: Scalars['String']['output'];
+  currency: Scalars['String']['output'];
+  eligible: Scalars['Boolean']['output'];
+  fingerprint: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  key: Scalars['String']['output'];
+  kind: Scalars['String']['output'];
+  month: Scalars['String']['output'];
+  recognizedAmount: Maybe<Scalars['Float']['output']>;
+  reference: Scalars['String']['output'];
+  review: Maybe<SchemaBmsOperatingCostReview>;
+  state: Scalars['String']['output'];
 };
 
 export type SchemaBmsOperationalAlerts = {
@@ -2253,8 +4334,10 @@ export type SchemaBmsOrder = {
   hasShippingAddress: Scalars['Boolean']['output'];
   id: Scalars['ID']['output'];
   items: Array<SchemaBmsOrderItem>;
+  kioskRequestCodes: Array<Scalars['ID']['output']>;
   locationId: Maybe<Scalars['ID']['output']>;
   locationName: Maybe<Scalars['String']['output']>;
+  originKind: SchemaBmsOrderOriginKind;
   pendingRefundAmount: Scalars['Float']['output'];
   pendingRefundCount: Scalars['Int']['output'];
   pendingRefundSince: Maybe<Scalars['String']['output']>;
@@ -2262,7 +4345,11 @@ export type SchemaBmsOrder = {
   posShiftId: Maybe<Scalars['ID']['output']>;
   preferred_carrier: Maybe<SchemaBmsCarrier>;
   promisedAt: Maybe<Scalars['String']['output']>;
+  quoteSiteAddress: Maybe<Scalars['String']['output']>;
   registeredPosNo: Maybe<Scalars['String']['output']>;
+  retailFulfillmentType: Maybe<Scalars['String']['output']>;
+  retailPickupHandoverAt: Maybe<Scalars['String']['output']>;
+  retailPickupReadyAt: Maybe<Scalars['String']['output']>;
   shipping_fee: Scalars['Float']['output'];
   status: SchemaBmsOrderStatus;
   total_amount: Scalars['Float']['output'];
@@ -2321,6 +4408,16 @@ export type SchemaBmsOrderJourney = {
   steps: Array<SchemaBmsOrderStep>;
 };
 
+export type SchemaBmsOrderOriginKind =
+  | 'KIOSK_ONLY'
+  | 'MIXED'
+  | 'MIXED_PARTIAL'
+  | 'ONLINE_ONLY'
+  | 'PARTIAL'
+  | 'POS_STAFF_ONLY'
+  | 'STAFF_BACKOFFICE_ONLY'
+  | 'UNKNOWN';
+
 export type SchemaBmsOrderStatus =
   | 'CANCELLED'
   | 'COMPLETED'
@@ -2347,6 +4444,38 @@ export type SchemaBmsPackAudit = {
   sizesWithoutBarcode: Array<Scalars['String']['output']>;
   sku: Scalars['String']['output'];
 };
+
+export type SchemaBmsPackageCohort = {
+  __typename?: 'BmsPackageCohort';
+  conversionRate: Maybe<Scalars['Float']['output']>;
+  converted: Scalars['Int']['output'];
+  kind: Scalars['String']['output'];
+  shops: Scalars['Int']['output'];
+};
+
+export type SchemaBmsPackageCost = {
+  __typename?: 'BmsPackageCost';
+  knownCostUsd: Maybe<Scalars['Float']['output']>;
+  providerCalls: Scalars['Int']['output'];
+  source: Scalars['String']['output'];
+  tenantId: Scalars['ID']['output'];
+  unpricedProviderCalls: Scalars['Int']['output'];
+};
+
+export type SchemaBmsPackageMetrics = {
+  __typename?: 'BmsPackageMetrics';
+  available: Scalars['Boolean']['output'];
+  cohorts: Array<SchemaBmsPackageCohort>;
+  costs: Array<SchemaBmsPackageCost>;
+  from: Scalars['String']['output'];
+  to: Scalars['String']['output'];
+  untrackedTenants: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsParkingStatus =
+  | 'AVAILABLE'
+  | 'NONE'
+  | 'UNKNOWN';
 
 export type SchemaBmsPayment = {
   __typename?: 'BmsPayment';
@@ -2379,6 +4508,7 @@ export type SchemaBmsPaymentAccount = {
   __typename?: 'BmsPaymentAccount';
   accountName: Maybe<Scalars['String']['output']>;
   accountNo: Maybe<Scalars['String']['output']>;
+  bankCode: Maybe<Scalars['String']['output']>;
   bankName: Maybe<Scalars['String']['output']>;
   note: Maybe<Scalars['String']['output']>;
   promptpayId: Maybe<Scalars['String']['output']>;
@@ -2389,6 +4519,7 @@ export type SchemaBmsPaymentAccount = {
 export type SchemaBmsPaymentAccountInput = {
   accountName: InputMaybe<Scalars['String']['input']>;
   accountNo: InputMaybe<Scalars['String']['input']>;
+  bankCode: InputMaybe<Scalars['String']['input']>;
   bankName: InputMaybe<Scalars['String']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
   promptpayId: InputMaybe<Scalars['String']['input']>;
@@ -2619,6 +4750,38 @@ export type SchemaBmsPharmacyConversationHistoryMessage = {
   status: Maybe<Scalars['String']['output']>;
 };
 
+export type SchemaBmsPharmacyGuidanceDefault = {
+  __typename?: 'BmsPharmacyGuidanceDefault';
+  body: Scalars['String']['output'];
+  code: Scalars['String']['output'];
+  locale: Scalars['String']['output'];
+  warnings: Array<Scalars['String']['output']>;
+};
+
+export type SchemaBmsPharmacyGuidanceEditorContext = {
+  __typename?: 'BmsPharmacyGuidanceEditorContext';
+  businessHours: Maybe<Scalars['String']['output']>;
+  licensedPharmacist: Scalars['Boolean']['output'];
+  shopAddress: Maybe<Scalars['String']['output']>;
+  shopPhone: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsPharmacyGuidanceTemplate = {
+  __typename?: 'BmsPharmacyGuidanceTemplate';
+  approvedAt: Maybe<Scalars['String']['output']>;
+  approvedBy: Maybe<Scalars['ID']['output']>;
+  approvedByName: Maybe<Scalars['String']['output']>;
+  approvedLicenseNo: Maybe<Scalars['String']['output']>;
+  body: Scalars['String']['output'];
+  code: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  locale: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+  warnings: Array<Scalars['String']['output']>;
+};
+
 export type SchemaBmsPharmacyLabCartItemInput = {
   qty: Scalars['Int']['input'];
   size: InputMaybe<Scalars['String']['input']>;
@@ -2632,6 +4795,21 @@ export type SchemaBmsPharmacyLicenseUser = {
   isLicensedPharmacist: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
   pharmacistLicenseNo: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsPharmacyMasterDrugSuggestion = {
+  __typename?: 'BmsPharmacyMasterDrugSuggestion';
+  code: Scalars['String']['output'];
+  dosageForm: Scalars['String']['output'];
+  genericName: Scalars['String']['output'];
+  regulatoryClass: Scalars['String']['output'];
+  reviewedAt: Maybe<Scalars['String']['output']>;
+  reviewedByPharmacist: Scalars['Boolean']['output'];
+  reviewedByPharmacistName: Maybe<Scalars['String']['output']>;
+  strength: Scalars['String']['output'];
+  suggestedQuantityLimit: Maybe<Scalars['Int']['output']>;
+  suggestedSalePolicy: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
 };
 
 export type SchemaBmsPharmacyOperationsReport = {
@@ -2663,6 +4841,12 @@ export type SchemaBmsPharmacyProductPolicy = {
   __typename?: 'BmsPharmacyProductPolicy';
   createdAt: Scalars['String']['output'];
   id: Scalars['ID']['output'];
+  masterDrugCode: Maybe<Scalars['String']['output']>;
+  masterDrugId: Maybe<Scalars['ID']['output']>;
+  masterDrugSuggestionAppliedAt: Maybe<Scalars['String']['output']>;
+  masterDrugSuggestionAppliedBy: Maybe<Scalars['ID']['output']>;
+  masterDrugSuggestionSnapshot: Maybe<Scalars['JSON']['output']>;
+  masterDrugVersion: Maybe<Scalars['Int']['output']>;
   maxQuantity: Maybe<Scalars['Int']['output']>;
   productName: Scalars['String']['output'];
   productSku: Scalars['String']['output'];
@@ -2677,6 +4861,7 @@ export type SchemaBmsPharmacyProductPolicy = {
   safetyRuleKey: Maybe<Scalars['String']['output']>;
   salePolicy: Scalars['String']['output'];
   status: Scalars['String']['output'];
+  suggestedMasterDrug: Maybe<SchemaBmsPharmacyMasterDrugSuggestion>;
   tenantId: Scalars['ID']['output'];
   updatedAt: Scalars['String']['output'];
 };
@@ -2744,15 +4929,121 @@ export type SchemaBmsPharmacyProtocolInput = {
 
 export type SchemaBmsPlan = {
   __typename?: 'BmsPlan';
+  ai_credits_change_at: Maybe<Scalars['String']['output']>;
   ai_credits_monthly: Scalars['Int']['output'];
+  ai_credits_next_monthly: Maybe<Scalars['Int']['output']>;
   code: Scalars['String']['output'];
+  feature_keys: Array<Scalars['String']['output']>;
   max_ai_messages_month: Scalars['Int']['output'];
+  max_branches: Scalars['Int']['output'];
   max_channels: Scalars['Int']['output'];
+  max_devices: Scalars['Int']['output'];
   max_orders_month: Scalars['Int']['output'];
   max_products: Scalars['Int']['output'];
   max_users: Scalars['Int']['output'];
   name: Scalars['String']['output'];
   price_monthly: Scalars['Float']['output'];
+  price_yearly: Scalars['Float']['output'];
+};
+
+export type SchemaBmsPlanCatalog = {
+  __typename?: 'BmsPlanCatalog';
+  aiCreditsMonthly: Scalars['Int']['output'];
+  code: Scalars['String']['output'];
+  featureKeys: Array<Scalars['String']['output']>;
+  maxAiMessagesMonth: Scalars['Int']['output'];
+  maxBranches: Scalars['Int']['output'];
+  maxChannels: Scalars['Int']['output'];
+  maxDevices: Scalars['Int']['output'];
+  maxOrdersMonth: Scalars['Int']['output'];
+  maxProducts: Scalars['Int']['output'];
+  maxUsers: Scalars['Int']['output'];
+  name: Scalars['String']['output'];
+  priceMonthly: Scalars['Float']['output'];
+  priceYearly: Scalars['Float']['output'];
+  updatedAt: Maybe<Scalars['String']['output']>;
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsPlanCatalogInput = {
+  aiCreditsMonthly: Scalars['Int']['input'];
+  code: Scalars['String']['input'];
+  expectedVersion: Scalars['Int']['input'];
+  featureKeys: Array<Scalars['String']['input']>;
+  maxAiMessagesMonth: Scalars['Int']['input'];
+  maxBranches: Scalars['Int']['input'];
+  maxChannels: Scalars['Int']['input'];
+  maxDevices: Scalars['Int']['input'];
+  maxOrdersMonth: Scalars['Int']['input'];
+  maxProducts: Scalars['Int']['input'];
+  maxUsers: Scalars['Int']['input'];
+  name: Scalars['String']['input'];
+  priceMonthly: Scalars['Float']['input'];
+  priceYearly: Scalars['Float']['input'];
+};
+
+export type SchemaBmsPlanCatalogPreview = {
+  __typename?: 'BmsPlanCatalogPreview';
+  affectedTenants: Scalars['Int']['output'];
+  code: Scalars['String']['output'];
+  featureGrantedTenants: Scalars['Int']['output'];
+  featureRevokedTenants: Scalars['Int']['output'];
+  grantedFeatures: Array<Scalars['String']['output']>;
+  previewToken: Scalars['String']['output'];
+  revokedFeatures: Array<Scalars['String']['output']>;
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsPlatformCountry = {
+  __typename?: 'BmsPlatformCountry';
+  active: Scalars['Boolean']['output'];
+  addressDatasetStatus: Scalars['String']['output'];
+  code: Scalars['String']['output'];
+  defaultCurrencyCode: Scalars['String']['output'];
+  defaultTimezoneCode: Scalars['String']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+};
+
+export type SchemaBmsPlatformCurrency = {
+  __typename?: 'BmsPlatformCurrency';
+  active: Scalars['Boolean']['output'];
+  code: Scalars['String']['output'];
+  minorUnits: Scalars['Int']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  symbol: Scalars['String']['output'];
+};
+
+export type SchemaBmsPlatformReferenceIssue = {
+  __typename?: 'BmsPlatformReferenceIssue';
+  field: Scalars['String']['output'];
+  rawValue: Scalars['String']['output'];
+  shops: Scalars['Int']['output'];
+};
+
+export type SchemaBmsPlatformReferences = {
+  __typename?: 'BmsPlatformReferences';
+  countries: Array<SchemaBmsPlatformCountry>;
+  currencies: Array<SchemaBmsPlatformCurrency>;
+  source: Scalars['String']['output'];
+  timezones: Array<SchemaBmsPlatformTimezone>;
+  unresolved: Array<SchemaBmsPlatformReferenceIssue>;
+};
+
+export type SchemaBmsPlatformTimezone = {
+  __typename?: 'BmsPlatformTimezone';
+  active: Scalars['Boolean']['output'];
+  code: Scalars['String']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+};
+
+export type SchemaBmsPoSuggestionItemInput = {
+  qty: Scalars['Int']['input'];
+  reason: InputMaybe<Scalars['String']['input']>;
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
 };
 
 export type SchemaBmsPosApprover = {
@@ -2931,6 +5222,8 @@ export type SchemaBmsPosBoardGameChargeLine = {
   hourlyRate: Scalars['Float']['output'];
   joinedAt: Maybe<Scalars['String']['output']>;
   offerDiscountAmount: Maybe<Scalars['Float']['output']>;
+  offerFreeMinutes: Maybe<Scalars['Int']['output']>;
+  offerPaidMinutes: Maybe<Scalars['Int']['output']>;
   participantId: Scalars['ID']['output'];
   participantType: Scalars['String']['output'];
   rateCode: Maybe<Scalars['String']['output']>;
@@ -2951,6 +5244,8 @@ export type SchemaBmsPosBoardGameCheckout = {
   offerCode: Maybe<Scalars['String']['output']>;
   /** ยอดค่าเล่นที่โปรโมชันช่วยลดแล้ว · 0 = ไม่มีโปรโมชัน */
   offerDiscountAmount: Scalars['Float']['output'];
+  /** Close-time eligibility evidence; null on older frozen bills. */
+  offerEvaluation: Maybe<SchemaBmsPosBoardGameOfferEvaluation>;
   offerName: Maybe<Scalars['String']['output']>;
   /**
    * ยอดที่แพ็กเกจสมาชิกจ่ายแทนไปแล้ว (9.92) · 0 = ไม่มีแพ็กเกจช่วยจ่าย
@@ -3093,6 +5388,21 @@ export type SchemaBmsPosBoardGameMergeBillingGroupsInput = {
   pin: Scalars['String']['input'];
   sourceBillingGroupId: Scalars['ID']['input'];
   targetBillingGroupId: Scalars['ID']['input'];
+};
+
+export type SchemaBmsPosBoardGameOfferCheck = {
+  __typename?: 'BmsPosBoardGameOfferCheck';
+  offerCode: Scalars['String']['output'];
+  offerName: Scalars['String']['output'];
+  reason: Scalars['String']['output'];
+};
+
+export type SchemaBmsPosBoardGameOfferEvaluation = {
+  __typename?: 'BmsPosBoardGameOfferEvaluation';
+  checks: Array<SchemaBmsPosBoardGameOfferCheck>;
+  evaluatedAt: Scalars['String']['output'];
+  omittedCount: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
 };
 
 export type SchemaBmsPosBoardGameOpenInput = {
@@ -3421,6 +5731,7 @@ export type SchemaBmsPosBoardGameTitle = {
   copies: Array<SchemaBmsPosBoardGameCopy>;
   difficulty: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
+  imageUrl: Maybe<Scalars['String']['output']>;
   language: Maybe<Scalars['String']['output']>;
   maxPlayers: Maybe<Scalars['Int']['output']>;
   minPlayers: Maybe<Scalars['Int']['output']>;
@@ -3556,6 +5867,38 @@ export type SchemaBmsPosBranchLowStockItem = {
   reorderPoint: Scalars['Int']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
+};
+
+export type SchemaBmsPosBranchStockSearchItem = {
+  __typename?: 'BmsPosBranchStockSearchItem';
+  available: Scalars['Int']['output'];
+  baseUnit: Scalars['String']['output'];
+  bundle: Scalars['Boolean']['output'];
+  countSupported: Scalars['Boolean']['output'];
+  currentStock: Scalars['Int']['output'];
+  displayPrecision: Scalars['Int']['output'];
+  displayUnit: Maybe<Scalars['String']['output']>;
+  expiryTracked: Scalars['Boolean']['output'];
+  incomingStock: Scalars['Int']['output'];
+  locationId: Scalars['ID']['output'];
+  locationName: Scalars['String']['output'];
+  lotTracked: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  operationBlockReason: Maybe<Scalars['String']['output']>;
+  quarantineStock: Scalars['Int']['output'];
+  reorderPoint: Scalars['Int']['output'];
+  reservedStock: Scalars['Int']['output'];
+  serialTracked: Scalars['Boolean']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+  stockPolicy: Scalars['String']['output'];
+  transferSupported: Scalars['Boolean']['output'];
+};
+
+export type SchemaBmsPosBranchStockSearchResult = {
+  __typename?: 'BmsPosBranchStockSearchResult';
+  items: Array<SchemaBmsPosBranchStockSearchItem>;
+  nextOffset: Maybe<Scalars['Int']['output']>;
 };
 
 export type SchemaBmsPosBranchStockSummary = {
@@ -3793,8 +6136,12 @@ export type SchemaBmsPosDeviceDiagnosticEvent = {
   __typename?: 'BmsPosDeviceDiagnosticEvent';
   action: Scalars['String']['output'];
   actorId: Maybe<Scalars['String']['output']>;
+  actorKind: Scalars['String']['output'];
+  actorLabel: Maybe<Scalars['String']['output']>;
+  actorRole: Maybe<Scalars['String']['output']>;
   category: Scalars['String']['output'];
   context: Scalars['JSON']['output'];
+  correlationId: Maybe<Scalars['String']['output']>;
   deviceId: Maybe<Scalars['ID']['output']>;
   id: Scalars['ID']['output'];
   locationId: Maybe<Scalars['ID']['output']>;
@@ -3802,6 +6149,23 @@ export type SchemaBmsPosDeviceDiagnosticEvent = {
   occurredAt: Scalars['String']['output'];
   receivedAt: Scalars['String']['output'];
   status: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsPosDeviceDiagnosticFilter = {
+  correlationId: InputMaybe<Scalars['String']['input']>;
+  cursor: InputMaybe<Scalars['String']['input']>;
+  deviceId: InputMaybe<Scalars['ID']['input']>;
+  errorCode: InputMaybe<Scalars['String']['input']>;
+  from: InputMaybe<Scalars['String']['input']>;
+  limit: InputMaybe<Scalars['Int']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+  to: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsPosDeviceDiagnosticPage = {
+  __typename?: 'BmsPosDeviceDiagnosticPage';
+  events: Array<SchemaBmsPosDeviceDiagnosticEvent>;
+  nextCursor: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaBmsPosDeviceInput = {
@@ -3953,7 +6317,7 @@ export type SchemaBmsPosIncomingOrderItem = {
   __typename?: 'BmsPosIncomingOrderItem';
   modifierCodes: Maybe<Array<Scalars['String']['output']>>;
   name: Maybe<Scalars['String']['output']>;
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   qty: Scalars['Float']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
@@ -4018,6 +6382,7 @@ export type SchemaBmsPosLocationSummary = {
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
   pharmacistName: Maybe<Scalars['String']['output']>;
+  pickupQueue: SchemaBmsLocationPickupQueueSettings;
   vatCode: Maybe<Scalars['String']['output']>;
 };
 
@@ -4137,6 +6502,13 @@ export type SchemaBmsPosNoSalesResult = {
   noSales: Array<SchemaBmsPosNoSale>;
 };
 
+export type SchemaBmsPosOpenItemInput = {
+  label: Scalars['String']['input'];
+  qty: Scalars['Int']['input'];
+  unitAmount: Scalars['Float']['input'];
+  vatCategory: Scalars['String']['input'];
+};
+
 export type SchemaBmsPosOperationalReadiness = {
   __typename?: 'BmsPosOperationalReadiness';
   activeDevices: Scalars['Int']['output'];
@@ -4191,6 +6563,7 @@ export type SchemaBmsPosParkedCart = {
   extraLines: Maybe<Array<SchemaBmsPosParkedExtraLine>>;
   lines: Array<SchemaBmsPosParkedCartLine>;
   member: Maybe<SchemaBmsPosParkedCartMember>;
+  openItems: Maybe<Array<SchemaBmsPosParkedOpenItem>>;
   pharmacyReview: Maybe<SchemaBmsPosParkedCartPharmacyReview>;
   pointsToRedeem: Maybe<Scalars['String']['output']>;
   version: Scalars['Int']['output'];
@@ -4204,7 +6577,7 @@ export type SchemaBmsPosParkedCartLine = {
   imageUrl: Maybe<Scalars['String']['output']>;
   key: Maybe<Scalars['String']['output']>;
   modifierCodes: Maybe<Array<Scalars['String']['output']>>;
-  orderItemId: Maybe<Scalars['Int']['output']>;
+  orderItemId: Maybe<Scalars['ID']['output']>;
   packCode: Maybe<Scalars['String']['output']>;
   packPrice: Maybe<Scalars['Float']['output']>;
   packQty: Maybe<Scalars['Int']['output']>;
@@ -4243,6 +6616,14 @@ export type SchemaBmsPosParkedExtraLine = {
   __typename?: 'BmsPosParkedExtraLine';
   label: Scalars['String']['output'];
   unitAmount: Scalars['String']['output'];
+};
+
+export type SchemaBmsPosParkedOpenItem = {
+  __typename?: 'BmsPosParkedOpenItem';
+  label: Scalars['String']['output'];
+  qty: Scalars['Int']['output'];
+  unitAmount: Scalars['Float']['output'];
+  vatCategory: Scalars['String']['output'];
 };
 
 export type SchemaBmsPosParkedPharmacyReview = {
@@ -4336,6 +6717,37 @@ export type SchemaBmsPosPharmacyReviewResult = {
   status: Scalars['String']['output'];
 };
 
+export type SchemaBmsPosPickupQueueActionInput = {
+  /** call | unready | collect | cancel — or issue (with orderId) to retry a number a committed sale did not get */
+  action: Scalars['String']['input'];
+  cashierUserId: Scalars['ID']['input'];
+  /** Required for call/unready/collect/cancel. */
+  entryId: InputMaybe<Scalars['ID']['input']>;
+  /** Required for issue: the committed sale of this till that should get a pickup number. */
+  orderId: InputMaybe<Scalars['ID']['input']>;
+  pin: Scalars['String']['input'];
+};
+
+/** One open pickup number at this till's branch. Carries no customer identity. */
+export type SchemaBmsPosPickupQueueEntry = {
+  __typename?: 'BmsPosPickupQueueEntry';
+  calledAt: Maybe<Scalars['String']['output']>;
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  label: Scalars['String']['output'];
+  readyAt: Maybe<Scalars['String']['output']>;
+  readySource: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+};
+
+/** Pickup queue number issued after a committed sale (10.111). */
+export type SchemaBmsPosPickupQueueNumber = {
+  __typename?: 'BmsPosPickupQueueNumber';
+  id: Scalars['ID']['output'];
+  label: Scalars['String']['output'];
+  queueNo: Scalars['Int']['output'];
+};
+
 export type SchemaBmsPosPriceTier = {
   __typename?: 'BmsPosPriceTier';
   discountPct: Maybe<Scalars['Float']['output']>;
@@ -4349,7 +6761,12 @@ export type SchemaBmsPosPromotion = {
   __typename?: 'BmsPosPromotion';
   bundlePrice: Maybe<Scalars['Float']['output']>;
   buyQty: Scalars['Int']['output'];
+  buySize: Maybe<Scalars['String']['output']>;
+  buySku: Maybe<Scalars['String']['output']>;
   getQty: Maybe<Scalars['Int']['output']>;
+  giftSize: Maybe<Scalars['String']['output']>;
+  giftSku: Maybe<Scalars['String']['output']>;
+  id: Maybe<Scalars['ID']['output']>;
   kind: Scalars['String']['output'];
 };
 
@@ -4361,12 +6778,14 @@ export type SchemaBmsPosPurchaseOrdersResult = {
 export type SchemaBmsPosReceipt = {
   __typename?: 'BmsPosReceipt';
   billNo: Maybe<Scalars['String']['output']>;
+  boardGameTimeNotes: Maybe<Array<Scalars['String']['output']>>;
   branchCode: Maybe<Scalars['String']['output']>;
   cashChange: Maybe<Scalars['Float']['output']>;
   cashTendered: Maybe<Scalars['Float']['output']>;
   cashierName: Maybe<Scalars['String']['output']>;
   discountLines: Array<SchemaBmsPosDiscountLine>;
   docNo: Maybe<Scalars['String']['output']>;
+  extraLines: Maybe<Array<SchemaBmsPosReceiptExtraLine>>;
   lines: Array<SchemaBmsPosReceiptLine>;
   locationName: Maybe<Scalars['String']['output']>;
   memberName: Maybe<Scalars['String']['output']>;
@@ -4379,8 +6798,15 @@ export type SchemaBmsPosReceipt = {
   paymentMethod: Maybe<Scalars['String']['output']>;
   paymentRef: Maybe<Scalars['String']['output']>;
   payments: Array<SchemaBmsPosReceiptPayment>;
+  /** Pickup queue number printed on the original receipt (10.111). */
+  pickupQueueLabel: Maybe<Scalars['String']['output']>;
+  pointsBalance: Maybe<Scalars['Float']['output']>;
+  pointsEarned: Maybe<Scalars['Float']['output']>;
+  pointsExpireAt: Maybe<Scalars['String']['output']>;
+  pointsExpiring: Maybe<Scalars['Float']['output']>;
   posDeviceId: Maybe<Scalars['ID']['output']>;
   posLabel: Maybe<Scalars['String']['output']>;
+  promotionNotes: Maybe<Array<Scalars['String']['output']>>;
   receiptNo: Maybe<Scalars['String']['output']>;
   refunds: Array<SchemaBmsPosRefundAllocation>;
   restaurantServiceMode: Maybe<Scalars['String']['output']>;
@@ -4392,6 +6818,8 @@ export type SchemaBmsPosReceipt = {
   shiftId: Maybe<Scalars['ID']['output']>;
   soldAt: Scalars['String']['output'];
   sourceChannel: Scalars['String']['output'];
+  taxRequestUnavailableReason: Maybe<Scalars['String']['output']>;
+  taxRequestUrl: Maybe<Scalars['String']['output']>;
   total: Scalars['Float']['output'];
   vat: Maybe<SchemaBmsPosReceiptVat>;
   voidedAt: Maybe<Scalars['String']['output']>;
@@ -4405,12 +6833,20 @@ export type SchemaBmsPosReceiptDeliveryResult = {
   to: Maybe<Scalars['String']['output']>;
 };
 
+export type SchemaBmsPosReceiptExtraLine = {
+  __typename?: 'BmsPosReceiptExtraLine';
+  amount: Scalars['Float']['output'];
+  label: Scalars['String']['output'];
+  qty: Scalars['Float']['output'];
+  unitAmount: Scalars['Float']['output'];
+};
+
 export type SchemaBmsPosReceiptLine = {
   __typename?: 'BmsPosReceiptLine';
   basePrice: Scalars['Float']['output'];
   baseQty: Scalars['Float']['output'];
   lineTotal: Scalars['Float']['output'];
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   packCode: Scalars['String']['output'];
   packPrice: Scalars['Float']['output'];
   packQty: Scalars['Float']['output'];
@@ -4452,7 +6888,7 @@ export type SchemaBmsPosReceiptReturnEvent = {
 
 export type SchemaBmsPosReceiptReturnItem = {
   __typename?: 'BmsPosReceiptReturnItem';
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   packQty: Scalars['Float']['output'];
   receiptName: Scalars['String']['output'];
   refundAmount: Scalars['Float']['output'];
@@ -4484,6 +6920,7 @@ export type SchemaBmsPosReceivePurchaseLineInput = {
   qty: Scalars['Int']['input'];
   size: Scalars['String']['input'];
   sku: Scalars['String']['input'];
+  supplierQty: InputMaybe<Scalars['Int']['input']>;
 };
 
 export type SchemaBmsPosRecentReturnSummary = {
@@ -4579,7 +7016,7 @@ export type SchemaBmsPosRestaurantCancelCheckInput = {
 
 export type SchemaBmsPosRestaurantCancelLineInput = {
   cause: Scalars['String']['input'];
-  orderItemId: Scalars['Int']['input'];
+  orderItemId: Scalars['ID']['input'];
   packQty: Scalars['Int']['input'];
 };
 
@@ -4637,6 +7074,8 @@ export type SchemaBmsPosRestaurantCheckActionInput = {
   packCode: InputMaybe<Scalars['String']['input']>;
   packQty: InputMaybe<Scalars['Int']['input']>;
   payments: InputMaybe<Array<SchemaBmsPosPaymentInput>>;
+  /** Settle only: ask for a pickup number for a take-away check (10.111); branch policy may also enable it. */
+  pickupQueue: InputMaybe<Scalars['Boolean']['input']>;
   pin: Scalars['String']['input'];
   pointsToRedeem: InputMaybe<Scalars['Float']['input']>;
   reason: InputMaybe<Scalars['String']['input']>;
@@ -4659,6 +7098,8 @@ export type SchemaBmsPosRestaurantCheckActionResult = {
   kitchenTickets: Maybe<Scalars['Int']['output']>;
   movedItems: Maybe<Scalars['Int']['output']>;
   orderId: Maybe<Scalars['ID']['output']>;
+  pickupQueue: Maybe<SchemaBmsPosPickupQueueNumber>;
+  pickupQueueError: Maybe<Scalars['String']['output']>;
   pointsBalance: Maybe<Scalars['Float']['output']>;
   pointsEarned: Maybe<Scalars['Float']['output']>;
   reason: Maybe<Scalars['String']['output']>;
@@ -4686,6 +7127,7 @@ export type SchemaBmsPosRestaurantCheckItem = {
   baseQty: Maybe<Scalars['Float']['output']>;
   createdAt: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
+  kioskRequestCode: Maybe<Scalars['String']['output']>;
   kitchenNote: Maybe<Scalars['String']['output']>;
   kitchenStatus: Maybe<Scalars['String']['output']>;
   lineAmount: Maybe<Scalars['Float']['output']>;
@@ -4699,6 +7141,7 @@ export type SchemaBmsPosRestaurantCheckItem = {
   sentAt: Maybe<Scalars['String']['output']>;
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
+  sourceKind: Scalars['String']['output'];
   status: Scalars['String']['output'];
   unitName: Maybe<Scalars['String']['output']>;
 };
@@ -4786,6 +7229,131 @@ export type SchemaBmsPosRestaurantIncomingResult = {
   config: SchemaBmsPosRestaurantOrderingConfig;
   orders: Array<SchemaBmsPosIncomingOrder>;
   refunds: Array<SchemaBmsPosPendingRestaurantRefund>;
+};
+
+export type SchemaBmsPosRestaurantKioskAcceptInput = {
+  cashierUserId: Scalars['ID']['input'];
+  checkId: InputMaybe<Scalars['ID']['input']>;
+  confirmedPriceChange: InputMaybe<Scalars['Boolean']['input']>;
+  confirmedTable: InputMaybe<Scalars['Boolean']['input']>;
+  expectedCheckOpenedAt: InputMaybe<Scalars['String']['input']>;
+  expectedCheckVersion: InputMaybe<Scalars['Int']['input']>;
+  expectedTableId: InputMaybe<Scalars['ID']['input']>;
+  pin: Scalars['String']['input'];
+  quoteFingerprint: InputMaybe<Scalars['String']['input']>;
+  submissionId: Scalars['ID']['input'];
+};
+
+export type SchemaBmsPosRestaurantKioskDecisionResult = {
+  __typename?: 'BmsPosRestaurantKioskDecisionResult';
+  check: Maybe<SchemaBmsPosRestaurantCheck>;
+  kitchenTickets: Maybe<Scalars['Int']['output']>;
+  reason: Maybe<Scalars['String']['output']>;
+  replayed: Maybe<Scalars['Boolean']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsPosRestaurantKioskOrdersResult = {
+  __typename?: 'BmsPosRestaurantKioskOrdersResult';
+  active: Scalars['Boolean']['output'];
+  openShiftCount: Scalars['Int']['output'];
+  pendingCount: Scalars['Int']['output'];
+  submissions: Array<SchemaBmsPosRestaurantKioskSubmission>;
+};
+
+export type SchemaBmsPosRestaurantKioskPreview = {
+  __typename?: 'BmsPosRestaurantKioskPreview';
+  check: Maybe<SchemaBmsPosRestaurantKioskSelectedCheck>;
+  priceChanged: Scalars['Boolean']['output'];
+  quote: SchemaBmsPosRestaurantKioskQuote;
+  serviceMode: Scalars['String']['output'];
+  submissionId: Scalars['ID']['output'];
+  submittedLines: Maybe<Array<Maybe<SchemaBmsPosRestaurantKioskSubmittedLine>>>;
+};
+
+export type SchemaBmsPosRestaurantKioskPreviewInput = {
+  cashierUserId: Scalars['ID']['input'];
+  checkId: InputMaybe<Scalars['ID']['input']>;
+  pin: Scalars['String']['input'];
+  submissionId: Scalars['ID']['input'];
+};
+
+export type SchemaBmsPosRestaurantKioskQuote = {
+  __typename?: 'BmsPosRestaurantKioskQuote';
+  fingerprint: Scalars['String']['output'];
+  lines: Array<SchemaBmsPosRestaurantKioskQuoteLine>;
+  total: Scalars['Float']['output'];
+};
+
+export type SchemaBmsPosRestaurantKioskQuoteLine = {
+  __typename?: 'BmsPosRestaurantKioskQuoteLine';
+  lineAmount: Scalars['Float']['output'];
+  modifiers: Array<SchemaBmsPosRestaurantKioskQuoteModifier>;
+  packQty: Scalars['Int']['output'];
+  productName: Scalars['String']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+  unitPrice: Scalars['Float']['output'];
+};
+
+export type SchemaBmsPosRestaurantKioskQuoteModifier = {
+  __typename?: 'BmsPosRestaurantKioskQuoteModifier';
+  code: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  priceDelta: Scalars['Float']['output'];
+};
+
+export type SchemaBmsPosRestaurantKioskRejectInput = {
+  cashierUserId: Scalars['ID']['input'];
+  pin: Scalars['String']['input'];
+  reason: Scalars['String']['input'];
+  submissionId: Scalars['ID']['input'];
+};
+
+export type SchemaBmsPosRestaurantKioskSelectedCheck = {
+  __typename?: 'BmsPosRestaurantKioskSelectedCheck';
+  areaName: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  openedAt: Scalars['String']['output'];
+  splitGroupNo: Scalars['Int']['output'];
+  tableCode: Scalars['String']['output'];
+  tableId: Scalars['ID']['output'];
+  tableName: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsPosRestaurantKioskSubmission = {
+  __typename?: 'BmsPosRestaurantKioskSubmission';
+  areaName: Maybe<Scalars['String']['output']>;
+  checkId: Maybe<Scalars['ID']['output']>;
+  checkStatus: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  items: Array<SchemaBmsPosRestaurantKioskSubmissionItem>;
+  orderId: Maybe<Scalars['ID']['output']>;
+  rejectionReason: Maybe<Scalars['String']['output']>;
+  reviewedAt: Maybe<Scalars['String']['output']>;
+  serviceMode: Scalars['String']['output'];
+  splitGroupNo: Maybe<Scalars['Int']['output']>;
+  status: Scalars['String']['output'];
+  submittedAt: Scalars['String']['output'];
+  tableCode: Maybe<Scalars['String']['output']>;
+  tableName: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsPosRestaurantKioskSubmissionItem = {
+  __typename?: 'BmsPosRestaurantKioskSubmissionItem';
+  kitchenNote: Maybe<Scalars['String']['output']>;
+  modifierCodes: Array<Scalars['String']['output']>;
+  packQty: Scalars['Int']['output'];
+  productName: Scalars['String']['output'];
+  size: Maybe<Scalars['String']['output']>;
+  sku: Scalars['String']['output'];
+};
+
+export type SchemaBmsPosRestaurantKioskSubmittedLine = {
+  __typename?: 'BmsPosRestaurantKioskSubmittedLine';
+  lineAmount: Maybe<Scalars['Float']['output']>;
+  unitPrice: Maybe<Scalars['Float']['output']>;
 };
 
 export type SchemaBmsPosRestaurantMenuAvailabilityInput = {
@@ -5069,6 +7637,8 @@ export type SchemaBmsPosRestaurantSettleCheckInput = {
   discountReason: InputMaybe<Scalars['String']['input']>;
   manualDiscount: InputMaybe<Scalars['Float']['input']>;
   payments: Array<SchemaBmsPosPaymentInput>;
+  /** Ask for a pickup number for a take-away check (10.111); branch policy may also enable it and dine-in checks never get one. */
+  pickupQueue: InputMaybe<Scalars['Boolean']['input']>;
   pin: Scalars['String']['input'];
   pointsToRedeem: InputMaybe<Scalars['Float']['input']>;
 };
@@ -5153,7 +7723,7 @@ export type SchemaBmsPosReturnActionResult = {
   maxUnitRefund: Maybe<Scalars['Float']['output']>;
   method: Maybe<Scalars['String']['output']>;
   orderId: Maybe<Scalars['ID']['output']>;
-  orderItemId: Maybe<Scalars['Int']['output']>;
+  orderItemId: Maybe<Scalars['ID']['output']>;
   pointsReturned: Maybe<Scalars['Float']['output']>;
   pointsReversed: Maybe<Scalars['Float']['output']>;
   posReturnId: Maybe<Scalars['ID']['output']>;
@@ -5209,7 +7779,7 @@ export type SchemaBmsPosReturnInput = {
 };
 
 export type SchemaBmsPosReturnLineInput = {
-  orderItemId: Scalars['Int']['input'];
+  orderItemId: Scalars['ID']['input'];
   packQty: Scalars['Int']['input'];
 };
 
@@ -5235,7 +7805,7 @@ export type SchemaBmsPosReturnSummaryResult = {
 
 export type SchemaBmsPosReturnedItem = {
   __typename?: 'BmsPosReturnedItem';
-  orderItemId: Scalars['Int']['output'];
+  orderItemId: Scalars['ID']['output'];
   packQty: Scalars['Float']['output'];
   refundAmount: Scalars['Float']['output'];
 };
@@ -5258,12 +7828,15 @@ export type SchemaBmsPosSaleInput = {
   manualDiscount: InputMaybe<Scalars['Float']['input']>;
   mode: InputMaybe<Scalars['String']['input']>;
   offlineTenderedAt: InputMaybe<Scalars['String']['input']>;
+  openItems: InputMaybe<Array<SchemaBmsPosOpenItemInput>>;
   payments: Array<SchemaBmsPosPaymentInput>;
   pharmacistAuthorizationNote: InputMaybe<Scalars['String']['input']>;
   pharmacistAuthorizerPin: InputMaybe<Scalars['String']['input']>;
   pharmacistAuthorizerUserId: InputMaybe<Scalars['ID']['input']>;
   pharmacyApprovedAssessmentId: InputMaybe<Scalars['ID']['input']>;
   pharmacyReviewAssessmentId: InputMaybe<Scalars['ID']['input']>;
+  /** Ask for a pickup queue number (10.111) after the sale commits. Branch policy may also enable it. */
+  pickupQueue: InputMaybe<Scalars['Boolean']['input']>;
   pin: Scalars['String']['input'];
   pointsToRedeem: InputMaybe<Scalars['Float']['input']>;
 };
@@ -5312,6 +7885,10 @@ export type SchemaBmsPosSaleResult = {
   maxQuantity: Maybe<Scalars['Int']['output']>;
   orderId: Maybe<Scalars['ID']['output']>;
   packCode: Maybe<Scalars['String']['output']>;
+  /** Present only when the sale asked for a pickup number and it was issued. */
+  pickupQueue: Maybe<SchemaBmsPosPickupQueueNumber>;
+  /** The sale succeeded but the number could not be issued; staff can retry with bmsPosPickupQueueAction issue. */
+  pickupQueueError: Maybe<Scalars['String']['output']>;
   pointsBalance: Maybe<Scalars['Float']['output']>;
   pointsEarned: Maybe<Scalars['Float']['output']>;
   pointsUsed: Maybe<Scalars['Float']['output']>;
@@ -5341,10 +7918,13 @@ export type SchemaBmsPosSaleResult = {
 export type SchemaBmsPosScanResult = {
   __typename?: 'BmsPosScanResult';
   available: Scalars['Float']['output'];
+  barcode: Maybe<Scalars['String']['output']>;
   basePrice: Scalars['Float']['output'];
   baseQty: Scalars['Float']['output'];
   imageUrl: Maybe<Scalars['String']['output']>;
   modifiers: Array<SchemaBmsPosModifier>;
+  /** Server-derived: this product may be queued as a plain cash sale on native POS. */
+  offlineRetailEligible: Scalars['Boolean']['output'];
   packCode: Scalars['String']['output'];
   packPrice: Scalars['Float']['output'];
   packs: Array<SchemaBmsPosPackOption>;
@@ -5603,11 +8183,17 @@ export type SchemaBmsPosStoreCreditSummary = {
 export type SchemaBmsPosStoreReceiptSettings = {
   __typename?: 'BmsPosStoreReceiptSettings';
   address: Maybe<Scalars['String']['output']>;
+  businessHours: Maybe<Scalars['String']['output']>;
+  customerDisplayBackgroundUrl: Maybe<Scalars['String']['output']>;
+  customerDisplayPromoIntervalSeconds: Scalars['Int']['output'];
+  customerDisplayPromoSlides: Array<Scalars['String']['output']>;
   logoUrl: Maybe<Scalars['String']['output']>;
+  name: Maybe<Scalars['String']['output']>;
   paymentQr: Maybe<SchemaBmsPosPaymentQr>;
   phone: Maybe<Scalars['String']['output']>;
   receiptLanguageMode: Scalars['String']['output'];
   taxId: Maybe<Scalars['String']['output']>;
+  website: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaBmsPosVatSettings = {
@@ -5627,6 +8213,20 @@ export type SchemaBmsPosVoidInput = {
   orderId: Scalars['ID']['input'];
   pin: Scalars['String']['input'];
   reason: Scalars['String']['input'];
+};
+
+export type SchemaBmsPricePublicationResult = {
+  __typename?: 'BmsPricePublicationResult';
+  errorCode: Maybe<Scalars['String']['output']>;
+  fingerprint: Maybe<Scalars['String']['output']>;
+  snapshot: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsPricePublicationReview = {
+  confirmed: Scalars['Boolean']['input'];
+  fingerprint: Scalars['String']['input'];
+  requestId: Scalars['ID']['input'];
 };
 
 export type SchemaBmsPriceTier = {
@@ -5658,15 +8258,20 @@ export type SchemaBmsPriceTierRowInput = {
 export type SchemaBmsProduct = {
   __typename?: 'BmsProduct';
   active: Scalars['Boolean']['output'];
+  allergenCodes: Array<Scalars['String']['output']>;
+  allergenInformationProvided: Scalars['Boolean']['output'];
   barcode: Maybe<Scalars['String']['output']>;
   brand: Maybe<Scalars['String']['output']>;
   catalogVariants: Array<SchemaBmsProductCatalogVariant>;
   category: Maybe<Scalars['String']['output']>;
   costPrice: Maybe<Scalars['Float']['output']>;
   description: Maybe<Scalars['String']['output']>;
+  dietaryTags: Array<Scalars['String']['output']>;
+  foodSafetyNote: Maybe<Scalars['String']['output']>;
   imageUrl: Maybe<Scalars['String']['output']>;
   images: Array<SchemaImage>;
   keywords: Array<Scalars['String']['output']>;
+  medicineLabel: Scalars['JSON']['output'];
   name: Scalars['String']['output'];
   price: Scalars['Float']['output'];
   priceTiers: Array<SchemaBmsPriceTier>;
@@ -5740,6 +8345,7 @@ export type SchemaBmsProductImportRowInput = {
   sku: Scalars['String']['input'];
   stock_policy: InputMaybe<Scalars['String']['input']>;
   variant_codes: InputMaybe<Array<Scalars['String']['input']>>;
+  vat_category: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SchemaBmsProductImportRowResult = {
@@ -5752,19 +8358,25 @@ export type SchemaBmsProductImportRowResult = {
 
 export type SchemaBmsProductInput = {
   active: InputMaybe<Scalars['Boolean']['input']>;
+  allergen_codes: InputMaybe<Array<Scalars['String']['input']>>;
+  allergen_information_provided: InputMaybe<Scalars['Boolean']['input']>;
   barcode: InputMaybe<Scalars['String']['input']>;
   base_unit: InputMaybe<Scalars['String']['input']>;
   brand: InputMaybe<Scalars['String']['input']>;
   category: InputMaybe<Scalars['String']['input']>;
+  confirm_barcode_master: InputMaybe<Scalars['Boolean']['input']>;
   cost_price: InputMaybe<Scalars['Float']['input']>;
   creation_template: InputMaybe<Scalars['String']['input']>;
   description: InputMaybe<Scalars['String']['input']>;
+  dietary_tags: InputMaybe<Array<Scalars['String']['input']>>;
+  food_safety_note: InputMaybe<Scalars['String']['input']>;
   image_url: InputMaybe<Scalars['String']['input']>;
   image_urls: InputMaybe<Array<Scalars['String']['input']>>;
   keywords: InputMaybe<Array<Scalars['String']['input']>>;
   kitchen_station: InputMaybe<Scalars['String']['input']>;
   /** 9.54 — id ของสถานีจาก bmsKitchenStations · ชนะ kitchen_station เมื่อส่งมาทั้งคู่ */
   kitchen_station_id: InputMaybe<Scalars['ID']['input']>;
+  medicine_label: InputMaybe<Scalars['JSON']['input']>;
   name: Scalars['String']['input'];
   price: Scalars['Float']['input'];
   price_tiers: InputMaybe<Array<SchemaBmsPriceTierInput>>;
@@ -5827,6 +8439,7 @@ export type SchemaBmsProductPack = {
   price: Maybe<Scalars['Float']['output']>;
   productSku: Scalars['String']['output'];
   size: Maybe<Scalars['String']['output']>;
+  unitCode: Maybe<Scalars['String']['output']>;
   unitName: Scalars['String']['output'];
 };
 
@@ -5840,6 +8453,7 @@ export type SchemaBmsProductPackInput = {
   price: InputMaybe<Scalars['Float']['input']>;
   productSku: Scalars['String']['input'];
   size: InputMaybe<Scalars['String']['input']>;
+  unitCode: InputMaybe<Scalars['String']['input']>;
   unitName: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -5870,8 +8484,11 @@ export type SchemaBmsProductPromotion = {
   active: Scalars['Boolean']['output'];
   bundlePrice: Maybe<Scalars['Float']['output']>;
   buyQty: Scalars['Int']['output'];
+  buySize: Maybe<Scalars['String']['output']>;
   endsAt: Maybe<Scalars['String']['output']>;
   getQty: Maybe<Scalars['Int']['output']>;
+  giftSize: Maybe<Scalars['String']['output']>;
+  giftSku: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   kind: Scalars['String']['output'];
   /** null = โปรทั้งร้าน · มีค่า = โปรของสาขานั้น และทับโปรทั้งร้านของ SKU เดียวกัน */
@@ -5880,6 +8497,7 @@ export type SchemaBmsProductPromotion = {
   note: Maybe<Scalars['String']['output']>;
   productName: Maybe<Scalars['String']['output']>;
   productSku: Scalars['String']['output'];
+  salesSurface: Maybe<Scalars['String']['output']>;
   startsAt: Maybe<Scalars['String']['output']>;
   updatedAt: Scalars['String']['output'];
 };
@@ -5887,12 +8505,16 @@ export type SchemaBmsProductPromotion = {
 export type SchemaBmsProductPromotionInput = {
   bundlePrice: InputMaybe<Scalars['Float']['input']>;
   buyQty: Scalars['Int']['input'];
+  buySize: InputMaybe<Scalars['String']['input']>;
   endsAt: InputMaybe<Scalars['String']['input']>;
   getQty: InputMaybe<Scalars['Int']['input']>;
+  giftSize: InputMaybe<Scalars['String']['input']>;
+  giftSku: InputMaybe<Scalars['String']['input']>;
   kind: Scalars['String']['input'];
   locationId: InputMaybe<Scalars['ID']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
   productSku: Scalars['String']['input'];
+  salesSurface: InputMaybe<Scalars['String']['input']>;
   startsAt: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -5917,21 +8539,29 @@ export type SchemaBmsProductReadinessIssue = {
 export type SchemaBmsProductRecipe = {
   __typename?: 'BmsProductRecipe';
   active: Scalars['Boolean']['output'];
+  costAssumptions: SchemaBmsRecipeCostAssumptions;
+  directItems: Array<SchemaBmsRecipeComponent>;
   id: Scalars['ID']['output'];
   items: Array<SchemaBmsRecipeComponent>;
   outputQty: Scalars['Int']['output'];
   productSku: Scalars['String']['output'];
   size: Scalars['String']['output'];
+  sopSteps: Array<Scalars['String']['output']>;
+  subrecipes: Array<SchemaBmsRecipeReference>;
   version: Scalars['Int']['output'];
 };
 
 export type SchemaBmsProductRecipeInput = {
   active: InputMaybe<Scalars['Boolean']['input']>;
+  costAssumptions: InputMaybe<SchemaBmsRecipeCostAssumptionsInput>;
+  directItems: InputMaybe<Array<SchemaBmsRecipeComponentInput>>;
   id: InputMaybe<Scalars['ID']['input']>;
-  items: Array<SchemaBmsRecipeComponentInput>;
+  items: InputMaybe<Array<SchemaBmsRecipeComponentInput>>;
   outputQty: InputMaybe<Scalars['Int']['input']>;
   productSku: Scalars['String']['input'];
   size: Scalars['String']['input'];
+  sopSteps: InputMaybe<Array<Scalars['String']['input']>>;
+  subrecipes: InputMaybe<Array<SchemaBmsRecipeReferenceInput>>;
 };
 
 export type SchemaBmsProductStockPolicy = {
@@ -5969,6 +8599,72 @@ export type SchemaBmsProductStockPolicyInput = {
   stockPolicy: InputMaybe<Scalars['String']['input']>;
 };
 
+export type SchemaBmsProductionAction =
+  | 'CANCEL'
+  | 'CREATE'
+  | 'POST'
+  | 'READY'
+  | 'WASTE';
+
+export type SchemaBmsProductionFilter = {
+  from: InputMaybe<Scalars['String']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  mine: InputMaybe<Scalars['Boolean']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  outputSearch: InputMaybe<Scalars['String']['input']>;
+  recipeSearch: InputMaybe<Scalars['String']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+  to: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsProductionIngredient = {
+  qty: Scalars['Int']['input'];
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+};
+
+export type SchemaBmsProductionInput = {
+  action: SchemaBmsProductionAction;
+  actionId: InputMaybe<Scalars['ID']['input']>;
+  actualQty: InputMaybe<Scalars['Int']['input']>;
+  assignedTo: InputMaybe<Scalars['ID']['input']>;
+  confirmed: Scalars['Boolean']['input'];
+  dueAt: InputMaybe<Scalars['String']['input']>;
+  dutyKey: InputMaybe<Scalars['String']['input']>;
+  endedAt: InputMaybe<Scalars['String']['input']>;
+  energyKwh: InputMaybe<Scalars['Float']['input']>;
+  expiryDate: InputMaybe<Scalars['String']['input']>;
+  factoryBomId: InputMaybe<Scalars['ID']['input']>;
+  factoryDemandId: InputMaybe<Scalars['ID']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  ingredients: InputMaybe<Array<SchemaBmsProductionIngredient>>;
+  laborMinutes: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  machineId: InputMaybe<Scalars['ID']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  outputSize: InputMaybe<Scalars['String']['input']>;
+  outputSku: InputMaybe<Scalars['String']['input']>;
+  plannedQty: InputMaybe<Scalars['Int']['input']>;
+  producedOn: InputMaybe<Scalars['String']['input']>;
+  qty: InputMaybe<Scalars['Int']['input']>;
+  recipeId: InputMaybe<Scalars['ID']['input']>;
+  rejectedQty: InputMaybe<Scalars['Int']['input']>;
+  startedAt: InputMaybe<Scalars['String']['input']>;
+  templateId: InputMaybe<Scalars['ID']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsProductionPreviewInput = {
+  factoryBomId: InputMaybe<Scalars['ID']['input']>;
+  locationId: Scalars['ID']['input'];
+  outputSize: Scalars['String']['input'];
+  outputSku: Scalars['String']['input'];
+  plannedQty: Scalars['Int']['input'];
+  recipeId: InputMaybe<Scalars['ID']['input']>;
+};
+
 export type SchemaBmsProfitDay = {
   __typename?: 'BmsProfitDay';
   cost: Maybe<Scalars['Float']['output']>;
@@ -5999,18 +8695,41 @@ export type SchemaBmsProfitSummary = {
   to: Scalars['String']['output'];
 };
 
+export type SchemaBmsPublishPriceInput = {
+  endsAt: InputMaybe<Scalars['String']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  mode: Scalars['String']['input'];
+  packCode: InputMaybe<Scalars['String']['input']>;
+  plan: SchemaBmsRestaurantPricePlanInput;
+  quantity: Scalars['Int']['input'];
+  salesSurface: InputMaybe<Scalars['String']['input']>;
+  scenarioIndex: Scalars['Int']['input'];
+  startsAt: InputMaybe<Scalars['String']['input']>;
+};
+
 export type SchemaBmsPurchaseItem = {
   __typename?: 'BmsPurchaseItem';
+  additionalCostNote: Maybe<Scalars['String']['output']>;
+  additionalUnitCost: Scalars['Float']['output'];
+  baseQtyPerSupplierUnit: Maybe<Scalars['Int']['output']>;
+  conversionEvidence: Maybe<Scalars['String']['output']>;
+  landedUnitCost: Scalars['Float']['output'];
   qtyOrdered: Scalars['Int']['output'];
   qtyReceived: Scalars['Int']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
   supplierProductName: Maybe<Scalars['String']['output']>;
   supplierSku: Maybe<Scalars['String']['output']>;
+  supplierUnitName: Maybe<Scalars['String']['output']>;
+  supplierUnitQty: Maybe<Scalars['Int']['output']>;
   unitCost: Scalars['Float']['output'];
 };
 
 export type SchemaBmsPurchaseItemInput = {
+  additionalCostNote: InputMaybe<Scalars['String']['input']>;
+  additionalUnitCost: InputMaybe<Scalars['Float']['input']>;
+  baseQtyPerSupplierUnit: InputMaybe<Scalars['Int']['input']>;
+  conversionEvidence: InputMaybe<Scalars['String']['input']>;
   leadTimeDays: InputMaybe<Scalars['Int']['input']>;
   minOrderQty: InputMaybe<Scalars['Int']['input']>;
   packQty: InputMaybe<Scalars['Int']['input']>;
@@ -6020,6 +8739,8 @@ export type SchemaBmsPurchaseItemInput = {
   supplierBarcode: InputMaybe<Scalars['String']['input']>;
   supplierProductName: InputMaybe<Scalars['String']['input']>;
   supplierSku: InputMaybe<Scalars['String']['input']>;
+  supplierUnitName: InputMaybe<Scalars['String']['input']>;
+  supplierUnitQty: InputMaybe<Scalars['Int']['input']>;
   unitCost: InputMaybe<Scalars['Float']['input']>;
 };
 
@@ -6028,6 +8749,7 @@ export type SchemaBmsPurchaseOrder = {
   createdAt: Scalars['String']['output'];
   id: Scalars['ID']['output'];
   items: Array<SchemaBmsPurchaseItem>;
+  landedTotal: Scalars['Float']['output'];
   note: Maybe<Scalars['String']['output']>;
   qtyOrdered: Scalars['Int']['output'];
   qtyReceived: Scalars['Int']['output'];
@@ -6051,6 +8773,10 @@ export type SchemaBmsPurchaseResult = {
   __typename?: 'BmsPurchaseResult';
   message: Maybe<Scalars['String']['output']>;
   poId: Maybe<Scalars['ID']['output']>;
+  reasonCode: Maybe<Scalars['String']['output']>;
+  replayed: Maybe<Scalars['Boolean']['output']>;
+  size: Maybe<Scalars['String']['output']>;
+  sku: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
 };
 
@@ -6068,6 +8794,8 @@ export type SchemaBmsPurchaseSuggestionItem = {
   demandFeedback: Scalars['Int']['output'];
   incomingQty: Scalars['Int']['output'];
   leadTimeDays: Scalars['Int']['output'];
+  locationId: Scalars['ID']['output'];
+  locationName: Scalars['String']['output'];
   name: Scalars['String']['output'];
   recommendedAction: Scalars['String']['output'];
   safetyStock: Scalars['Int']['output'];
@@ -6078,13 +8806,61 @@ export type SchemaBmsPurchaseSuggestionItem = {
   trendPct: Scalars['Float']['output'];
 };
 
+export type SchemaBmsQualityAction =
+  | 'APPROVE'
+  | 'ASSIGN_RUN'
+  | 'CLOSE'
+  | 'CREATE'
+  | 'HOLD'
+  | 'PROPOSE_DISPOSE'
+  | 'PROPOSE_RELEASE'
+  | 'REJECT'
+  | 'REOPEN'
+  | 'SAVE_TRACE'
+  | 'SUBMIT'
+  | 'UPDATE';
+
+export type SchemaBmsQualityInput = {
+  action: SchemaBmsQualityAction;
+  assignedTo: InputMaybe<Scalars['ID']['input']>;
+  category: InputMaybe<Scalars['String']['input']>;
+  confirmed: Scalars['Boolean']['input'];
+  decisionId: InputMaybe<Scalars['ID']['input']>;
+  dueAt: InputMaybe<Scalars['String']['input']>;
+  expectedQty: InputMaybe<Scalars['Int']['input']>;
+  facts: InputMaybe<Scalars['String']['input']>;
+  fingerprint: InputMaybe<Scalars['String']['input']>;
+  holdId: InputMaybe<Scalars['ID']['input']>;
+  holdVersion: InputMaybe<Scalars['Int']['input']>;
+  hypothesis: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  lotId: InputMaybe<Scalars['ID']['input']>;
+  note: Scalars['String']['input'];
+  observedCause: InputMaybe<Scalars['String']['input']>;
+  qty: InputMaybe<Scalars['Int']['input']>;
+  runVersion: InputMaybe<Scalars['Int']['input']>;
+  severity: InputMaybe<Scalars['String']['input']>;
+  sourceInspectionId: InputMaybe<Scalars['ID']['input']>;
+  sourceProductionId: InputMaybe<Scalars['ID']['input']>;
+  sourceRunId: InputMaybe<Scalars['ID']['input']>;
+  templateId: InputMaybe<Scalars['ID']['input']>;
+  title: InputMaybe<Scalars['String']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
 export type SchemaBmsReceiveItemInput = {
+  expiryDate: InputMaybe<Scalars['String']['input']>;
+  lotNo: InputMaybe<Scalars['String']['input']>;
   qty: Scalars['Int']['input'];
   size: Scalars['String']['input'];
   sku: Scalars['String']['input'];
+  supplierQty: InputMaybe<Scalars['Int']['input']>;
 };
 
 export type SchemaBmsReceiveStockTransferInput = {
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   received: InputMaybe<Array<SchemaBmsStockTransferReceiptLineInput>>;
   receivingNote: InputMaybe<Scalars['String']['input']>;
   transferId: Scalars['ID']['input'];
@@ -6101,6 +8877,86 @@ export type SchemaBmsRecipeComponentInput = {
   qty: Scalars['Int']['input'];
   size: Scalars['String']['input'];
   sku: Scalars['String']['input'];
+};
+
+export type SchemaBmsRecipeCostAssumptions = {
+  __typename?: 'BmsRecipeCostAssumptions';
+  electricity: Maybe<SchemaBmsRecipeCostRate>;
+  gas: Maybe<SchemaBmsRecipeCostRate>;
+  labor: Maybe<SchemaBmsRecipeCostRate>;
+};
+
+export type SchemaBmsRecipeCostAssumptionsInput = {
+  electricity: InputMaybe<SchemaBmsRecipeCostRateInput>;
+  gas: InputMaybe<SchemaBmsRecipeCostRateInput>;
+  labor: InputMaybe<SchemaBmsRecipeCostRateInput>;
+};
+
+export type SchemaBmsRecipeCostEstimate = {
+  __typename?: 'BmsRecipeCostEstimate';
+  calculatedAt: Scalars['String']['output'];
+  costBasis: Maybe<Scalars['String']['output']>;
+  currency: Scalars['String']['output'];
+  ingredientBatchCost: Maybe<Scalars['Float']['output']>;
+  ingredients: Array<SchemaBmsRecipeIngredientCost>;
+  knownBatchCost: Scalars['Float']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  missingIngredientCount: Scalars['Int']['output'];
+  outputQty: Scalars['Int']['output'];
+  overhead: Array<SchemaBmsRecipeOverheadCost>;
+  recipeId: Scalars['ID']['output'];
+  recipeVersion: Scalars['Int']['output'];
+  scope: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  totalBatchCost: Maybe<Scalars['Float']['output']>;
+  totalUnitCost: Maybe<Scalars['Float']['output']>;
+};
+
+export type SchemaBmsRecipeCostRate = {
+  __typename?: 'BmsRecipeCostRate';
+  quantity: Scalars['Float']['output'];
+  rate: Scalars['Float']['output'];
+  source: Scalars['String']['output'];
+};
+
+export type SchemaBmsRecipeCostRateInput = {
+  quantity: Scalars['Float']['input'];
+  rate: Scalars['Float']['input'];
+  source: Scalars['String']['input'];
+};
+
+export type SchemaBmsRecipeIngredientCost = {
+  __typename?: 'BmsRecipeIngredientCost';
+  batchCost: Maybe<Scalars['Float']['output']>;
+  qty: Scalars['Int']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+  source: Scalars['String']['output'];
+  unitCost: Maybe<Scalars['Float']['output']>;
+};
+
+export type SchemaBmsRecipeOverheadCost = {
+  __typename?: 'BmsRecipeOverheadCost';
+  batchCost: Maybe<Scalars['Float']['output']>;
+  category: Scalars['String']['output'];
+  quantity: Maybe<Scalars['Float']['output']>;
+  rate: Maybe<Scalars['Float']['output']>;
+  source: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsRecipeReference = {
+  __typename?: 'BmsRecipeReference';
+  outputQty: Scalars['Int']['output'];
+  productSku: Scalars['String']['output'];
+  qty: Scalars['Int']['output'];
+  recipeId: Scalars['ID']['output'];
+  size: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRecipeReferenceInput = {
+  qty: Scalars['Int']['input'];
+  recipeId: Scalars['ID']['input'];
 };
 
 export type SchemaBmsReconciliationReport = {
@@ -6124,6 +8980,7 @@ export type SchemaBmsReconciliationReport = {
 export type SchemaBmsRecordStockCountItemInput = {
   countId: Scalars['ID']['input'];
   countedQty: Scalars['Int']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
   size: Scalars['String']['input'];
   sku: Scalars['String']['input'];
@@ -6250,12 +9107,252 @@ export type SchemaBmsReportSubscriptionOverview = {
   tenantSlug: Scalars['String']['output'];
 };
 
+export type SchemaBmsRequisition = {
+  __typename?: 'BmsRequisition';
+  createdAt: Scalars['String']['output'];
+  creator: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  items: Array<SchemaBmsRequisitionItem>;
+  latestActor: Scalars['String']['output'];
+  locationId: Scalars['ID']['output'];
+  locationName: Scalars['String']['output'];
+  neededOn: Maybe<Scalars['String']['output']>;
+  note: Scalars['String']['output'];
+  priority: Scalars['String']['output'];
+  requestNo: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRequisitionAction =
+  | 'CANCEL'
+  | 'CLOSE'
+  | 'CREATE_PO'
+  | 'LINK_PO'
+  | 'REVIEW'
+  | 'SAVE'
+  | 'SUBMIT'
+  | 'TRANSFER';
+
+export type SchemaBmsRequisitionAvailability = {
+  __typename?: 'BmsRequisitionAvailability';
+  available: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  quarantine: Scalars['Int']['output'];
+  reserved: Scalars['Int']['output'];
+  stock: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRequisitionCommandInput = {
+  action: SchemaBmsRequisitionAction;
+  confirmed: InputMaybe<Scalars['Boolean']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  items: InputMaybe<Array<SchemaBmsRequisitionLineInput>>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  neededOn: InputMaybe<Scalars['String']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  poId: InputMaybe<Scalars['ID']['input']>;
+  priority: InputMaybe<Scalars['String']['input']>;
+  sourceId: InputMaybe<Scalars['ID']['input']>;
+  supplierId: InputMaybe<Scalars['ID']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsRequisitionDemand = {
+  __typename?: 'BmsRequisitionDemand';
+  name: Scalars['String']['output'];
+  remaining: Scalars['Float']['output'];
+  requests: Scalars['Int']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+};
+
+export type SchemaBmsRequisitionDemandList = {
+  __typename?: 'BmsRequisitionDemandList';
+  rows: Array<SchemaBmsRequisitionDemand>;
+  total: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRequisitionDemandRequest = {
+  __typename?: 'BmsRequisitionDemandRequest';
+  branch: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  neededOn: Maybe<Scalars['String']['output']>;
+  priority: Scalars['String']['output'];
+  remaining: Scalars['Int']['output'];
+  requestNo: Scalars['String']['output'];
+};
+
+export type SchemaBmsRequisitionDemandRequestList = {
+  __typename?: 'BmsRequisitionDemandRequestList';
+  rows: Array<SchemaBmsRequisitionDemandRequest>;
+  total: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRequisitionEvent = {
+  __typename?: 'BmsRequisitionEvent';
+  action: Scalars['String']['output'];
+  actor: Scalars['String']['output'];
+  at: Scalars['String']['output'];
+  note: Scalars['String']['output'];
+};
+
+export type SchemaBmsRequisitionFilter = {
+  id: InputMaybe<Scalars['ID']['input']>;
+  limit: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  neededFrom: InputMaybe<Scalars['String']['input']>;
+  neededTo: InputMaybe<Scalars['String']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  priority: InputMaybe<Scalars['String']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsRequisitionItem = {
+  __typename?: 'BmsRequisitionItem';
+  approved: Maybe<Scalars['Int']['output']>;
+  discrepancy: Scalars['Int']['output'];
+  drafts: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  purchases: Array<SchemaBmsRequisitionPurchase>;
+  received: Scalars['Int']['output'];
+  remaining: Scalars['Int']['output'];
+  requested: Scalars['Int']['output'];
+  reviewNote: Scalars['String']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  transfers: Array<SchemaBmsRequisitionTransfer>;
+  transit: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRequisitionLineInput = {
+  note: InputMaybe<Scalars['String']['input']>;
+  qty: Scalars['Int']['input'];
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+  unitCost: InputMaybe<Scalars['Float']['input']>;
+};
+
+export type SchemaBmsRequisitionList = {
+  __typename?: 'BmsRequisitionList';
+  locations: Array<SchemaBmsRequisitionLocation>;
+  rows: Array<SchemaBmsRequisition>;
+  total: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRequisitionLocation = {
+  __typename?: 'BmsRequisitionLocation';
+  active: Scalars['Boolean']['output'];
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type SchemaBmsRequisitionMetrics = {
+  __typename?: 'BmsRequisitionMetrics';
+  approvedRequests: Scalars['Float']['output'];
+  approvedUnits: Scalars['Float']['output'];
+  discrepancyUnits: Scalars['Float']['output'];
+  medianFulfilmentHours: Maybe<Scalars['Float']['output']>;
+  medianReviewHours: Maybe<Scalars['Float']['output']>;
+  overdueRequests: Scalars['Float']['output'];
+  partialRequests: Scalars['Float']['output'];
+  pendingReview: Scalars['Float']['output'];
+  receivedUnits: Scalars['Float']['output'];
+  requestedUnits: Scalars['Float']['output'];
+  reviewedRequests: Scalars['Float']['output'];
+  submittedRequests: Scalars['Float']['output'];
+  unallocatedUnits: Scalars['Float']['output'];
+};
+
+export type SchemaBmsRequisitionNotice = {
+  __typename?: 'BmsRequisitionNotice';
+  at: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  requestId: Scalars['ID']['output'];
+  requestNo: Scalars['String']['output'];
+};
+
+export type SchemaBmsRequisitionProduct = {
+  __typename?: 'BmsRequisitionProduct';
+  name: Scalars['String']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
+};
+
+export type SchemaBmsRequisitionPurchase = {
+  __typename?: 'BmsRequisitionPurchase';
+  id: Scalars['ID']['output'];
+  ordered: Scalars['Int']['output'];
+  qty: Scalars['Int']['output'];
+  received: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRequisitionResult = {
+  __typename?: 'BmsRequisitionResult';
+  id: Maybe<Scalars['ID']['output']>;
+  poId: Maybe<Scalars['ID']['output']>;
+  status: SchemaBmsRequisitionResultStatus;
+  transferId: Maybe<Scalars['ID']['output']>;
+};
+
+export type SchemaBmsRequisitionResultStatus =
+  | 'CONFIRMATION_REQUIRED'
+  | 'IDEMPOTENCY_CONFLICT'
+  | 'INSUFFICIENT_STOCK'
+  | 'INVALID_INPUT'
+  | 'INVALID_STATE'
+  | 'LINKED_WORK_OPEN'
+  | 'NOT_FOUND'
+  | 'OK'
+  | 'OVER_ALLOCATED'
+  | 'PRODUCT_NOT_FOUND'
+  | 'REASON_REQUIRED'
+  | 'STALE_VERSION'
+  | 'UNSUPPORTED_TRANSFER';
+
+export type SchemaBmsRequisitionTransfer = {
+  __typename?: 'BmsRequisitionTransfer';
+  damaged: Maybe<Scalars['Int']['output']>;
+  id: Scalars['ID']['output'];
+  number: Scalars['String']['output'];
+  qty: Scalars['Int']['output'];
+  received: Maybe<Scalars['Int']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type SchemaBmsRestaurantArea = {
   __typename?: 'BmsRestaurantArea';
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
   sortOrder: Scalars['Int']['output'];
   tableCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRestaurantBundleAnalysis = {
+  __typename?: 'BmsRestaurantBundleAnalysis';
+  baselineContribution: Maybe<Scalars['Float']['output']>;
+  baselineCustomerTotal: Scalars['Float']['output'];
+  contributionDelta: Maybe<Scalars['Float']['output']>;
+  customerSavings: Scalars['Float']['output'];
+  price: SchemaBmsRestaurantPriceScenario;
+  recipeCost: Maybe<Scalars['Float']['output']>;
+};
+
+export type SchemaBmsRestaurantBundlePartInput = {
+  qty: Scalars['Int']['input'];
+  recipeId: Scalars['ID']['input'];
+};
+
+export type SchemaBmsRestaurantBundlePlanInput = {
+  parts: Array<SchemaBmsRestaurantBundlePartInput>;
+  scenario: SchemaBmsRestaurantPriceScenarioInput;
 };
 
 export type SchemaBmsRestaurantCancellationLoss = {
@@ -6269,7 +9366,121 @@ export type SchemaBmsRestaurantCancellationLoss = {
 export type SchemaBmsRestaurantFloorAdmin = {
   __typename?: 'BmsRestaurantFloorAdmin';
   areas: Array<SchemaBmsRestaurantArea>;
+  publishTableDetails: Scalars['Boolean']['output'];
   tables: Array<SchemaBmsRestaurantTableAdmin>;
+};
+
+export type SchemaBmsRestaurantKioskAdminState = {
+  __typename?: 'BmsRestaurantKioskAdminState';
+  active: Scalars['Boolean']['output'];
+  pendingCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRestaurantLaunchPlan = {
+  __typename?: 'BmsRestaurantLaunchPlan';
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  scenarios: Array<SchemaBmsRestaurantLaunchScenario>;
+  title: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantLaunchPreview = {
+  __typename?: 'BmsRestaurantLaunchPreview';
+  input: Maybe<Scalars['JSON']['output']>;
+  projection: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantLaunchSaveInput = {
+  confirmed: Scalars['Boolean']['input'];
+  expectedVersion: Scalars['Int']['input'];
+  input: Scalars['JSON']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  planId: InputMaybe<Scalars['ID']['input']>;
+  planTitle: Scalars['String']['input'];
+  requestId: Scalars['ID']['input'];
+  scenarioId: InputMaybe<Scalars['ID']['input']>;
+  scenarioTitle: Scalars['String']['input'];
+};
+
+export type SchemaBmsRestaurantLaunchSaveResult = {
+  __typename?: 'BmsRestaurantLaunchSaveResult';
+  errorCode: Maybe<Scalars['String']['output']>;
+  planId: Maybe<Scalars['ID']['output']>;
+  replayed: Scalars['Boolean']['output'];
+  scenarioId: Maybe<Scalars['ID']['output']>;
+  status: Scalars['String']['output'];
+  version: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsRestaurantLaunchScenario = {
+  __typename?: 'BmsRestaurantLaunchScenario';
+  currency: Scalars['String']['output'];
+  currentVersion: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  input: Scalars['JSON']['output'];
+  projection: Scalars['JSON']['output'];
+  title: Scalars['String']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantLaunchScenarioVersion = {
+  __typename?: 'BmsRestaurantLaunchScenarioVersion';
+  createdAt: Scalars['String']['output'];
+  createdBy: Scalars['ID']['output'];
+  currency: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  input: Scalars['JSON']['output'];
+  projection: Scalars['JSON']['output'];
+  scenarioId: Scalars['ID']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRestaurantMenuAnalysis = {
+  __typename?: 'BmsRestaurantMenuAnalysis';
+  bundle: Maybe<SchemaBmsRestaurantBundleAnalysis>;
+  contributionThreshold: Maybe<Scalars['Float']['output']>;
+  popularityThresholdPercent: Scalars['Float']['output'];
+  projectedProfit: Maybe<Scalars['Float']['output']>;
+  rows: Array<SchemaBmsRestaurantMenuAnalysisRow>;
+  status: Scalars['String']['output'];
+  totalContribution: Maybe<Scalars['Float']['output']>;
+  totalUnits: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsRestaurantMenuAnalysisRow = {
+  __typename?: 'BmsRestaurantMenuAnalysisRow';
+  classification: Scalars['String']['output'];
+  label: Scalars['String']['output'];
+  popularityPercent: Maybe<Scalars['Float']['output']>;
+  price: SchemaBmsRestaurantPriceScenario;
+  recipeId: Scalars['ID']['output'];
+  units: Maybe<Scalars['Int']['output']>;
+};
+
+export type SchemaBmsRestaurantMenuItemInput = {
+  recipeId: Scalars['ID']['input'];
+  scenario: SchemaBmsRestaurantPriceScenarioInput;
+};
+
+export type SchemaBmsRestaurantMenuPlan = {
+  __typename?: 'BmsRestaurantMenuPlan';
+  analysis: Maybe<SchemaBmsRestaurantMenuAnalysis>;
+  errorCode: Maybe<Scalars['String']['output']>;
+  estimates: Array<SchemaBmsRecipeCostEstimate>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantMenuPlanInput = {
+  assumptionSource: Scalars['String']['input'];
+  bundle: InputMaybe<SchemaBmsRestaurantBundlePlanInput>;
+  costBasis: InputMaybe<Scalars['String']['input']>;
+  dailyFixedCost: InputMaybe<Scalars['Float']['input']>;
+  dailyTargetProfit: Scalars['Float']['input'];
+  items: Array<SchemaBmsRestaurantMenuItemInput>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
 };
 
 export type SchemaBmsRestaurantOperationsReport = {
@@ -6286,6 +9497,55 @@ export type SchemaBmsRestaurantOperationsReport = {
   qrRejectedCount: Scalars['Int']['output'];
   qrSubmissionCount: Scalars['Int']['output'];
   servedTicketCount: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRestaurantPricePlan = {
+  __typename?: 'BmsRestaurantPricePlan';
+  errorCode: Maybe<Scalars['String']['output']>;
+  estimate: Maybe<SchemaBmsRecipeCostEstimate>;
+  scenarios: Array<SchemaBmsRestaurantPriceScenario>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRestaurantPricePlanInput = {
+  assumptionSource: Scalars['String']['input'];
+  costBasis: InputMaybe<Scalars['String']['input']>;
+  dailyFixedCost: InputMaybe<Scalars['Float']['input']>;
+  dailyTargetProfit: Scalars['Float']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  recipeId: Scalars['ID']['input'];
+  scenarios: Array<SchemaBmsRestaurantPriceScenarioInput>;
+};
+
+export type SchemaBmsRestaurantPriceScenario = {
+  __typename?: 'BmsRestaurantPriceScenario';
+  breakEvenCustomerSales: Maybe<Scalars['Float']['output']>;
+  breakEvenUnits: Maybe<Scalars['Float']['output']>;
+  contribution: Maybe<Scalars['Float']['output']>;
+  contributionMarginPercent: Maybe<Scalars['Float']['output']>;
+  customerTotal: Scalars['Float']['output'];
+  gpAmount: Scalars['Float']['output'];
+  label: Scalars['String']['output'];
+  netRevenue: Scalars['Float']['output'];
+  outputVat: Scalars['Float']['output'];
+  projectedDailyProfit: Maybe<Scalars['Float']['output']>;
+  status: Scalars['String']['output'];
+  targetDailyUnits: Maybe<Scalars['Float']['output']>;
+  targetPrice: Maybe<Scalars['Float']['output']>;
+  targetPriceStatus: Scalars['String']['output'];
+  variableUnitCost: Maybe<Scalars['Float']['output']>;
+};
+
+export type SchemaBmsRestaurantPriceScenarioInput = {
+  expectedDailyUnits: InputMaybe<Scalars['Int']['input']>;
+  extraUnitCost: Scalars['Float']['input'];
+  gpBasis: Scalars['String']['input'];
+  gpPercent: Scalars['Float']['input'];
+  label: Scalars['String']['input'];
+  price: Scalars['Float']['input'];
+  targetMarginPercent: InputMaybe<Scalars['Float']['input']>;
+  vatMode: Scalars['String']['input'];
+  vatPercent: Scalars['Float']['input'];
 };
 
 export type SchemaBmsRestaurantTableAdmin = {
@@ -6432,6 +9692,116 @@ export type SchemaBmsRetentionAnalytics = {
   treatmentTotal: Scalars['Int']['output'];
 };
 
+export type SchemaBmsRetentionAudienceDecision = {
+  __typename?: 'BmsRetentionAudienceDecision';
+  caseId: Scalars['ID']['output'];
+  customerId: Scalars['ID']['output'];
+  eligible: Scalars['Boolean']['output'];
+  reason: Maybe<Scalars['String']['output']>;
+  riskScore: Scalars['Int']['output'];
+  segment: Scalars['String']['output'];
+};
+
+export type SchemaBmsRetentionBatchRecipientResult = {
+  __typename?: 'BmsRetentionBatchRecipientResult';
+  delivered: Maybe<Scalars['Boolean']['output']>;
+  providerAccepted: Maybe<Scalars['Boolean']['output']>;
+  reason: Maybe<Scalars['String']['output']>;
+  recipientId: Scalars['ID']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRetentionBatchResult = {
+  __typename?: 'BmsRetentionBatchResult';
+  results: Array<SchemaBmsRetentionBatchRecipientResult>;
+  status: Scalars['String']['output'];
+};
+
+export type SchemaBmsRetentionCampaign = {
+  __typename?: 'BmsRetentionCampaign';
+  approvedAt: Maybe<Scalars['String']['output']>;
+  channel: Scalars['String']['output'];
+  createdAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  linkedCouponId: Maybe<Scalars['ID']['output']>;
+  linkedPromotionIds: Array<Scalars['ID']['output']>;
+  maxRecipients: Scalars['Int']['output'];
+  messageBody: Scalars['String']['output'];
+  periodKey: Scalars['String']['output'];
+  plannedBudgetMinor: Maybe<Scalars['String']['output']>;
+  plannedChannels: Array<Scalars['String']['output']>;
+  queuedCount: Scalars['Int']['output'];
+  recipientCount: Scalars['Int']['output'];
+  scheduledEndAt: Maybe<Scalars['String']['output']>;
+  scheduledStartAt: Maybe<Scalars['String']['output']>;
+  sentCount: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
+  suppressedCount: Scalars['Int']['output'];
+  targetMembershipTierIds: Array<Scalars['ID']['output']>;
+  targetSegments: Array<Scalars['String']['output']>;
+  title: Scalars['String']['output'];
+  uncertainCount: Scalars['Int']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRetentionCampaignAudience = {
+  __typename?: 'BmsRetentionCampaignAudience';
+  decisions: Array<SchemaBmsRetentionAudienceDecision>;
+  eligibleCount: Scalars['Int']['output'];
+  holdoutCount: Scalars['Int']['output'];
+  invalidTargetMembershipTierIds: Array<Scalars['ID']['output']>;
+  invalidTargetSegments: Array<Scalars['String']['output']>;
+  periodKey: Scalars['String']['output'];
+  segments: Array<Scalars['String']['output']>;
+  selectedMembershipTierIds: Array<Scalars['ID']['output']>;
+  selectedSegments: Array<Scalars['String']['output']>;
+  suppressedCount: Scalars['Int']['output'];
+  treatmentCount: Scalars['Int']['output'];
+  truncated: Scalars['Boolean']['output'];
+};
+
+export type SchemaBmsRetentionCampaignCohort = {
+  __typename?: 'BmsRetentionCampaignCohort';
+  cases: Scalars['Int']['output'];
+  cohort: Scalars['String']['output'];
+  conversions: Scalars['Int']['output'];
+  gross: Scalars['Float']['output'];
+  knownCompletedRefunds: Scalars['Float']['output'];
+  knownPosRefunds: Scalars['Float']['output'];
+  netAfterKnownCompletedRefunds: Scalars['Float']['output'];
+  netAfterKnownPosRefunds: Scalars['Float']['output'];
+  returnedOrders: Scalars['Int']['output'];
+};
+
+export type SchemaBmsRetentionCampaignOutcome = {
+  __typename?: 'BmsRetentionCampaignOutcome';
+  caveat: Scalars['String']['output'];
+  cohorts: Array<SchemaBmsRetentionCampaignCohort>;
+};
+
+export type SchemaBmsRetentionCampaignRecipient = {
+  __typename?: 'BmsRetentionCampaignRecipient';
+  attemptedAt: Maybe<Scalars['String']['output']>;
+  caseId: Scalars['ID']['output'];
+  customerId: Scalars['ID']['output'];
+  id: Scalars['ID']['output'];
+  providerMessageId: Maybe<Scalars['String']['output']>;
+  sentAt: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  suppressionReason: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsRetentionCampaignResult = {
+  __typename?: 'BmsRetentionCampaignResult';
+  campaignId: Maybe<Scalars['ID']['output']>;
+  delivered: Maybe<Scalars['Boolean']['output']>;
+  providerAccepted: Maybe<Scalars['Boolean']['output']>;
+  queued: Maybe<Scalars['Int']['output']>;
+  reason: Maybe<Scalars['String']['output']>;
+  replayed: Maybe<Scalars['Boolean']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type SchemaBmsRetentionCase = {
   __typename?: 'BmsRetentionCase';
   cohort: Scalars['String']['output'];
@@ -6455,6 +9825,12 @@ export type SchemaBmsRetentionCase = {
   rfmSegment: Scalars['String']['output'];
   riskScore: Scalars['Int']['output'];
   status: SchemaBmsRetentionStatus;
+};
+
+export type SchemaBmsRetentionRecoveryResult = {
+  __typename?: 'BmsRetentionRecoveryResult';
+  count: Scalars['Int']['output'];
+  status: Scalars['String']['output'];
 };
 
 export type SchemaBmsRetentionStatus =
@@ -6533,6 +9909,91 @@ export type SchemaBmsSalesByTierRow = {
   revenue: Scalars['Float']['output'];
   tierCode: Scalars['String']['output'];
   tierName: Scalars['String']['output'];
+};
+
+export type SchemaBmsSalesEvidence = {
+  __typename?: 'BmsSalesEvidence';
+  allocationBasis: Maybe<Scalars['String']['output']>;
+  basis: Maybe<Scalars['String']['output']>;
+  channel: Maybe<Scalars['String']['output']>;
+  costBasis: Maybe<Scalars['String']['output']>;
+  currency: Maybe<Scalars['String']['output']>;
+  currencyBasis: Maybe<Scalars['String']['output']>;
+  diagnosticSampleLimit: Maybe<Scalars['Int']['output']>;
+  errorCode: Maybe<Scalars['String']['output']>;
+  eventCount: Maybe<Scalars['Int']['output']>;
+  from: Maybe<Scalars['String']['output']>;
+  groups: Array<SchemaBmsSalesEvidenceGroup>;
+  issues: Array<SchemaBmsSalesEvidenceIssue>;
+  legacyCostLines: Maybe<Scalars['Int']['output']>;
+  locationId: Maybe<Scalars['ID']['output']>;
+  missingCostLines: Maybe<Scalars['Int']['output']>;
+  netCost: Maybe<Scalars['String']['output']>;
+  netProfit: Maybe<Scalars['String']['output']>;
+  netRevenue: Maybe<Scalars['String']['output']>;
+  observedAt: Maybe<Scalars['String']['output']>;
+  refundBasis: Maybe<Scalars['String']['output']>;
+  returnVatBasis: Maybe<Scalars['String']['output']>;
+  samples: Array<SchemaBmsSalesEvidenceSample>;
+  status: Scalars['String']['output'];
+  to: Maybe<Scalars['String']['output']>;
+  totals: Maybe<SchemaBmsSalesEvidenceAmounts>;
+  truncated: Maybe<Scalars['Boolean']['output']>;
+};
+
+export type SchemaBmsSalesEvidenceAmounts = {
+  __typename?: 'BmsSalesEvidenceAmounts';
+  backofficeReturnValue: Scalars['String']['output'];
+  creditReductionCompleted: Scalars['String']['output'];
+  extras: Scalars['String']['output'];
+  orderDiscount: Scalars['String']['output'];
+  paymentRefundUnallocated: Scalars['String']['output'];
+  refundCompleted: Scalars['String']['output'];
+  returnAllocatedExVat: Scalars['String']['output'];
+  returnAllocatedVat: Scalars['String']['output'];
+  returnClaim: Scalars['String']['output'];
+  returnKnownCostBasis: Scalars['String']['output'];
+  returnKnownExtrasGross: Scalars['String']['output'];
+  returnKnownMerchandiseGross: Scalars['String']['output'];
+  returnKnownRounding: Scalars['String']['output'];
+  returnKnownShippingGross: Scalars['String']['output'];
+  rounding: Scalars['String']['output'];
+  saleGross: Scalars['String']['output'];
+  saleKnownCost: Scalars['String']['output'];
+  saleKnownExVat: Scalars['String']['output'];
+  saleKnownVat: Scalars['String']['output'];
+  saleNet: Scalars['String']['output'];
+  shipping: Scalars['String']['output'];
+  taxAdjustmentGross: Scalars['String']['output'];
+};
+
+export type SchemaBmsSalesEvidenceGroup = {
+  __typename?: 'BmsSalesEvidenceGroup';
+  channel: Scalars['String']['output'];
+  day: Scalars['String']['output'];
+  eventCount: Scalars['Int']['output'];
+  locationId: Maybe<Scalars['ID']['output']>;
+  totals: SchemaBmsSalesEvidenceAmounts;
+};
+
+export type SchemaBmsSalesEvidenceInput = {
+  channel: InputMaybe<Scalars['String']['input']>;
+  from: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  to: Scalars['String']['input'];
+};
+
+export type SchemaBmsSalesEvidenceIssue = {
+  __typename?: 'BmsSalesEvidenceIssue';
+  code: Scalars['String']['output'];
+  count: Scalars['Int']['output'];
+};
+
+export type SchemaBmsSalesEvidenceSample = {
+  __typename?: 'BmsSalesEvidenceSample';
+  codes: Array<Scalars['String']['output']>;
+  eventKey: Scalars['String']['output'];
+  orderId: Scalars['ID']['output'];
 };
 
 export type SchemaBmsSalesSummary = {
@@ -6625,6 +10086,7 @@ export type SchemaBmsSendResult = {
   __typename?: 'BmsSendResult';
   delivered: Scalars['Boolean']['output'];
   message: Maybe<Scalars['String']['output']>;
+  needsReview: Scalars['Boolean']['output'];
   status: Scalars['String']['output'];
 };
 
@@ -6635,6 +10097,7 @@ export type SchemaBmsShipment = {
   carrierBookingError: Maybe<Scalars['String']['output']>;
   carrierBookingStatus: Scalars['String']['output'];
   carrierLastSyncedAt: Maybe<Scalars['String']['output']>;
+  carrierName: Scalars['String']['output'];
   carrierTrackingSource: Maybe<Scalars['String']['output']>;
   createdAt: Scalars['String']['output'];
   externalShipmentId: Maybe<Scalars['String']['output']>;
@@ -6645,12 +10108,15 @@ export type SchemaBmsShipment = {
   orderId: Scalars['ID']['output'];
   status: SchemaBmsShipmentStatus;
   trackingNo: Maybe<Scalars['String']['output']>;
+  trackingNoWarning: Maybe<Scalars['String']['output']>;
+  trackingUrl: Maybe<Scalars['String']['output']>;
   updatedAt: Scalars['String']['output'];
 };
 
 export type SchemaBmsShipmentLabel = {
   __typename?: 'BmsShipmentLabel';
   carrier: Scalars['String']['output'];
+  carrierName: Scalars['String']['output'];
   createdAt: Scalars['String']['output'];
   items: Array<SchemaBmsLabelItem>;
   labelUrl: Maybe<Scalars['String']['output']>;
@@ -6658,6 +10124,8 @@ export type SchemaBmsShipmentLabel = {
   shipTo: SchemaBmsLabelShipTo;
   shipmentId: Scalars['ID']['output'];
   trackingNo: Maybe<Scalars['String']['output']>;
+  trackingNoWarning: Maybe<Scalars['String']['output']>;
+  trackingUrl: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaBmsShipmentResult = {
@@ -6697,6 +10165,16 @@ export type SchemaBmsShippingWeightTierInput = {
   surcharge: Scalars['Float']['input'];
 };
 
+export type SchemaBmsShippingZone = {
+  __typename?: 'BmsShippingZone';
+  defaultZone: Scalars['String']['output'];
+  effectiveZone: Scalars['String']['output'];
+  nameEn: Scalars['String']['output'];
+  nameTh: Scalars['String']['output'];
+  overrideZone: Maybe<Scalars['String']['output']>;
+  provinceCode: Scalars['String']['output'];
+};
+
 export type SchemaBmsShippingZoneRate = {
   __typename?: 'BmsShippingZoneRate';
   fee: Scalars['Float']['output'];
@@ -6713,6 +10191,8 @@ export type SchemaBmsSignupResult = {
   slug: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
   tenantId: Maybe<Scalars['ID']['output']>;
+  token: Maybe<Scalars['String']['output']>;
+  user: Maybe<SchemaUser>;
 };
 
 export type SchemaBmsSlipVerification = {
@@ -6730,12 +10210,34 @@ export type SchemaBmsSlowMovingItem = {
   __typename?: 'BmsSlowMovingItem';
   available: Scalars['Int']['output'];
   classification: Scalars['String']['output'];
+  locationId: Scalars['ID']['output'];
+  locationName: Scalars['String']['output'];
   name: Scalars['String']['output'];
   recommendedAction: Scalars['String']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
   soldInWindow: Scalars['Int']['output'];
   trendPct: Scalars['Float']['output'];
+};
+
+export type SchemaBmsSocialAuthSetting = {
+  __typename?: 'BmsSocialAuthSetting';
+  adminLoginAvailable: Scalars['Boolean']['output'];
+  adminLoginEnabled: Scalars['Boolean']['output'];
+  configIssues: Array<Scalars['String']['output']>;
+  configReady: Scalars['Boolean']['output'];
+  provider: Scalars['String']['output'];
+  publicLoginAvailable: Scalars['Boolean']['output'];
+  publicLoginEnabled: Scalars['Boolean']['output'];
+  shopSignupAvailable: Scalars['Boolean']['output'];
+  shopSignupEnabled: Scalars['Boolean']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SchemaBmsSocialAuthSettingInput = {
+  enabled: Scalars['Boolean']['input'];
+  provider: Scalars['String']['input'];
+  surface: SchemaSocialAuthSurface;
 };
 
 export type SchemaBmsSqlResult = {
@@ -6759,6 +10261,14 @@ export type SchemaBmsStaffRef = {
   role: Maybe<Scalars['String']['output']>;
 };
 
+export type SchemaBmsStarterCategoryApplyResult = {
+  __typename?: 'BmsStarterCategoryApplyResult';
+  appliedCount: Scalars['Int']['output'];
+  archetype: Scalars['String']['output'];
+  categories: Array<SchemaBmsProductCategory>;
+  createdCount: Scalars['Int']['output'];
+};
+
 export type SchemaBmsStatusCount = {
   __typename?: 'BmsStatusCount';
   count: Scalars['Int']['output'];
@@ -6769,6 +10279,7 @@ export type SchemaBmsStockCountInput = {
   action: Scalars['String']['input'];
   countId: InputMaybe<Scalars['ID']['input']>;
   countedQty: InputMaybe<Scalars['Int']['input']>;
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   locationId: InputMaybe<Scalars['ID']['input']>;
   note: InputMaybe<Scalars['String']['input']>;
   size: InputMaybe<Scalars['String']['input']>;
@@ -6794,6 +10305,7 @@ export type SchemaBmsStockMovement = {
 export type SchemaBmsStockTransferInput = {
   action: Scalars['String']['input'];
   fromLocationId: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   items: InputMaybe<Array<SchemaBmsStockTransferLineInput>>;
   note: InputMaybe<Scalars['String']['input']>;
   received: InputMaybe<Array<SchemaBmsStockTransferReceiptLineInput>>;
@@ -6821,6 +10333,8 @@ export type SchemaBmsStockoutRiskItem = {
   available: Scalars['Int']['output'];
   avgPerDay: Scalars['Float']['output'];
   daysToStockout: Maybe<Scalars['Float']['output']>;
+  locationId: Scalars['ID']['output'];
+  locationName: Scalars['String']['output'];
   name: Scalars['String']['output'];
   projectedStockoutDate: Maybe<Scalars['String']['output']>;
   size: Scalars['String']['output'];
@@ -6847,6 +10361,7 @@ export type SchemaBmsStoreProfile = {
   aiLanguage: Scalars['String']['output'];
   aiOrderingStyle: Scalars['String']['output'];
   aiRequiredFields: Array<Scalars['String']['output']>;
+  barcodeMasterContributionEnabled: Scalars['Boolean']['output'];
   businessArchetype: Maybe<Scalars['String']['output']>;
   businessArchetypeLocked: Scalars['Boolean']['output'];
   businessHours: Maybe<Scalars['String']['output']>;
@@ -6854,12 +10369,20 @@ export type SchemaBmsStoreProfile = {
   contactEmail: Maybe<Scalars['String']['output']>;
   country: Maybe<Scalars['String']['output']>;
   currency: Maybe<Scalars['String']['output']>;
+  customerDisplayBackgroundUrl: Maybe<Scalars['String']['output']>;
+  customerDisplayPromoIntervalSeconds: Scalars['Int']['output'];
+  customerDisplayPromoSlides: Array<Scalars['String']['output']>;
+  district: Maybe<Scalars['String']['output']>;
+  districtCode: Maybe<Scalars['String']['output']>;
   emailFooterText: Maybe<Scalars['String']['output']>;
   emailThemeColor: Maybe<Scalars['String']['output']>;
   enabledCarriers: Array<SchemaBmsCarrier>;
   logoUrl: Maybe<Scalars['String']['output']>;
   paymentAccounts: Array<SchemaBmsPaymentAccount>;
   phone: Maybe<Scalars['String']['output']>;
+  postcode: Maybe<Scalars['String']['output']>;
+  province: Maybe<Scalars['String']['output']>;
+  provinceCode: Maybe<Scalars['String']['output']>;
   receiptLanguageMode: Scalars['String']['output'];
   restaurantMerchantAbsorbLimit: Scalars['Float']['output'];
   restaurantOrderHours: Scalars['JSON']['output'];
@@ -6875,6 +10398,9 @@ export type SchemaBmsStoreProfile = {
   shippingPolicy: Maybe<Scalars['String']['output']>;
   shippingWeightTiers: Array<SchemaBmsShippingWeightTier>;
   shippingZoneRates: Array<SchemaBmsShippingZoneRate>;
+  storefrontThemeColor: Maybe<Scalars['String']['output']>;
+  subdistrict: Maybe<Scalars['String']['output']>;
+  subdistrictCode: Maybe<Scalars['String']['output']>;
   taxId: Maybe<Scalars['String']['output']>;
   timezone: Maybe<Scalars['String']['output']>;
   vatRegistered: Scalars['Boolean']['output'];
@@ -6889,18 +10415,25 @@ export type SchemaBmsStoreProfileInput = {
   aiLanguage: InputMaybe<Scalars['String']['input']>;
   aiOrderingStyle: InputMaybe<Scalars['String']['input']>;
   aiRequiredFields: InputMaybe<Array<Scalars['String']['input']>>;
+  barcodeMasterContributionEnabled: InputMaybe<Scalars['Boolean']['input']>;
   businessArchetype: InputMaybe<Scalars['String']['input']>;
   businessHours: InputMaybe<Scalars['String']['input']>;
   businessType: InputMaybe<Scalars['String']['input']>;
   contactEmail: InputMaybe<Scalars['String']['input']>;
   country: InputMaybe<Scalars['String']['input']>;
   currency: InputMaybe<Scalars['String']['input']>;
+  customerDisplayBackgroundUrl: InputMaybe<Scalars['String']['input']>;
+  customerDisplayPromoIntervalSeconds: InputMaybe<Scalars['Int']['input']>;
+  customerDisplayPromoSlides: InputMaybe<Array<Scalars['String']['input']>>;
+  districtCode: InputMaybe<Scalars['String']['input']>;
   emailFooterText: InputMaybe<Scalars['String']['input']>;
   emailThemeColor: InputMaybe<Scalars['String']['input']>;
   enabledCarriers: InputMaybe<Array<SchemaBmsCarrier>>;
   logoUrl: InputMaybe<Scalars['String']['input']>;
   paymentAccounts: InputMaybe<Array<SchemaBmsPaymentAccountInput>>;
   phone: InputMaybe<Scalars['String']['input']>;
+  postcode: InputMaybe<Scalars['String']['input']>;
+  provinceCode: InputMaybe<Scalars['String']['input']>;
   receiptLanguageMode: InputMaybe<Scalars['String']['input']>;
   restaurantMerchantAbsorbLimit: InputMaybe<Scalars['Float']['input']>;
   restaurantOrderHours: InputMaybe<Scalars['JSON']['input']>;
@@ -6916,7 +10449,10 @@ export type SchemaBmsStoreProfileInput = {
   shippingPolicy: InputMaybe<Scalars['String']['input']>;
   shippingWeightTiers: InputMaybe<Array<SchemaBmsShippingWeightTierInput>>;
   shippingZoneRates: InputMaybe<Array<SchemaBmsShippingZoneRateInput>>;
+  storefrontThemeColor: InputMaybe<Scalars['String']['input']>;
+  subdistrictCode: InputMaybe<Scalars['String']['input']>;
   taxId: InputMaybe<Scalars['String']['input']>;
+  tenantName: InputMaybe<Scalars['String']['input']>;
   timezone: InputMaybe<Scalars['String']['input']>;
   website: InputMaybe<Scalars['String']['input']>;
 };
@@ -6940,6 +10476,18 @@ export type SchemaBmsSupplier = {
   note: Maybe<Scalars['String']['output']>;
   phone: Maybe<Scalars['String']['output']>;
   taxId: Maybe<Scalars['String']['output']>;
+};
+
+export type SchemaBmsSupplierInput = {
+  address: InputMaybe<Scalars['String']['input']>;
+  branchCode: InputMaybe<Scalars['String']['input']>;
+  email: InputMaybe<Scalars['String']['input']>;
+  entityType: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  name: InputMaybe<Scalars['String']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  phone: InputMaybe<Scalars['String']['input']>;
+  taxId: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SchemaBmsSupplierPerformance = {
@@ -7056,6 +10604,11 @@ export type SchemaBmsTaxDocument = {
   orderId: Scalars['ID']['output'];
   replacesDocumentId: Maybe<Scalars['ID']['output']>;
   roundingAmount: Scalars['Float']['output'];
+  sellerAddress: Maybe<Scalars['String']['output']>;
+  sellerBranchCode: Maybe<Scalars['String']['output']>;
+  sellerName: Maybe<Scalars['String']['output']>;
+  sellerPhone: Maybe<Scalars['String']['output']>;
+  sellerTaxId: Maybe<Scalars['String']['output']>;
   taxableAmount: Scalars['Float']['output'];
   vatAmount: Scalars['Float']['output'];
   vatRate: Scalars['Float']['output'];
@@ -7115,9 +10668,17 @@ export type SchemaBmsTaxEstablishment = {
 export type SchemaBmsTaxInvoiceBuyerInput = {
   address: InputMaybe<Scalars['String']['input']>;
   branchCode: InputMaybe<Scalars['String']['input']>;
+  /** INDIVIDUAL | COMPANY | FOREIGNER — ไม่ระบุ = COMPANY (พฤติกรรมเดิม) */
+  buyerType: InputMaybe<Scalars['String']['input']>;
+  districtCode: InputMaybe<Scalars['String']['input']>;
   name: Scalars['String']['input'];
   phone: InputMaybe<Scalars['String']['input']>;
-  taxId: Scalars['String']['input'];
+  postcode: InputMaybe<Scalars['String']['input']>;
+  provinceCode: InputMaybe<Scalars['String']['input']>;
+  subdistrictCode: InputMaybe<Scalars['String']['input']>;
+  /** บังคับเฉพาะผู้ซื้อที่เป็นนิติบุคคล/ผู้ประกอบการจด VAT (buyerType COMPANY หรือไม่ระบุ) */
+  taxId: InputMaybe<Scalars['String']['input']>;
+  vatRegistered: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 /** ค่าตั้งภาษีของร้าน — มีผลกับบิลใหม่เท่านั้น เอกสารเก่าเก็บอัตราของตัวเองไว้แล้ว */
@@ -7145,6 +10706,187 @@ export type SchemaBmsTaxSettingsInput = {
   vatRounding: Scalars['String']['input'];
 };
 
+export type SchemaBmsTeamAction =
+  | 'ACCEPT_DUTY'
+  | 'APPEND_NOTE'
+  | 'CANCEL_HANDOVER'
+  | 'CANCEL_ROSTER'
+  | 'CONFIRM_DAY'
+  | 'CREATE_HANDOVER'
+  | 'END_DUTY'
+  | 'PUBLISH_ROSTER'
+  | 'READ_NOTICE'
+  | 'RECEIVE_HANDOVER'
+  | 'REFRESH_HANDOVER'
+  | 'REROUTE_HANDOVER'
+  | 'SAVE_ROSTER'
+  | 'SAVE_SUPERVISOR_DUTY'
+  | 'SUBMIT_HANDOVER'
+  | 'TRANSFER_ITEM';
+
+export type SchemaBmsTeamCommandInput = {
+  action: SchemaBmsTeamAction;
+  assignedTo: InputMaybe<Scalars['ID']['input']>;
+  confirmed: InputMaybe<Scalars['Boolean']['input']>;
+  date: InputMaybe<Scalars['String']['input']>;
+  dueAt: InputMaybe<Scalars['String']['input']>;
+  dutyKey: InputMaybe<Scalars['String']['input']>;
+  dutyName: InputMaybe<Scalars['String']['input']>;
+  enabled: InputMaybe<Scalars['Boolean']['input']>;
+  endsAt: InputMaybe<Scalars['String']['input']>;
+  fingerprint: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+  idempotencyKey: Scalars['String']['input'];
+  itemId: InputMaybe<Scalars['ID']['input']>;
+  itemKind: InputMaybe<SchemaBmsTeamItemKind>;
+  itemVersion: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  note: InputMaybe<Scalars['String']['input']>;
+  recipient: InputMaybe<Scalars['ID']['input']>;
+  rosterId: InputMaybe<Scalars['ID']['input']>;
+  source: InputMaybe<SchemaBmsTeamNoticeSource>;
+  startsAt: InputMaybe<Scalars['String']['input']>;
+  version: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type SchemaBmsTeamDailyReview = {
+  __typename?: 'BmsTeamDailyReview';
+  createdAt: Scalars['String']['output'];
+  fingerprint: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  note: Scalars['String']['output'];
+  reviewedBy: Scalars['ID']['output'];
+  snapshot: Scalars['JSON']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsTeamDayCounts = {
+  __typename?: 'BmsTeamDayCounts';
+  actions: Scalars['Int']['output'];
+  approved: Scalars['Int']['output'];
+  duties: Scalars['Int']['output'];
+  escalations: Scalars['Int']['output'];
+  handoverDraft: Scalars['Int']['output'];
+  handoverReceived: Scalars['Int']['output'];
+  handoverWaiting: Scalars['Int']['output'];
+  overdue: Scalars['Int']['output'];
+  review: Scalars['Int']['output'];
+  runs: Scalars['Int']['output'];
+  unaccepted: Scalars['Int']['output'];
+  unassigned: Scalars['Int']['output'];
+  vacancies: Scalars['Int']['output'];
+};
+
+export type SchemaBmsTeamEvent = {
+  __typename?: 'BmsTeamEvent';
+  action: Scalars['String']['output'];
+  actor: Scalars['String']['output'];
+  createdAt: Scalars['String']['output'];
+  details: Scalars['JSON']['output'];
+  id: Scalars['ID']['output'];
+  note: Scalars['String']['output'];
+};
+
+export type SchemaBmsTeamFilter = {
+  from: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  to: Scalars['String']['input'];
+};
+
+export type SchemaBmsTeamHandover = {
+  __typename?: 'BmsTeamHandover';
+  dueAt: Scalars['String']['output'];
+  dutyName: Maybe<Scalars['String']['output']>;
+  events: Maybe<Array<SchemaBmsTeamEvent>>;
+  id: Scalars['ID']['output'];
+  items: Scalars['JSON']['output'];
+  liveItems: Maybe<Scalars['JSON']['output']>;
+  locationId: Scalars['ID']['output'];
+  note: Scalars['String']['output'];
+  receivedAt: Maybe<Scalars['String']['output']>;
+  recipient: Maybe<Scalars['ID']['output']>;
+  rosterId: Scalars['ID']['output'];
+  sender: Scalars['ID']['output'];
+  status: Scalars['String']['output'];
+  submittedAt: Maybe<Scalars['String']['output']>;
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsTeamInbox = {
+  __typename?: 'BmsTeamInbox';
+  items: Array<SchemaBmsTeamNotice>;
+  total: Scalars['Int']['output'];
+  unread: Scalars['Int']['output'];
+};
+
+export type SchemaBmsTeamItemKind =
+  | 'ACTION'
+  | 'RUN';
+
+export type SchemaBmsTeamNotice = {
+  __typename?: 'BmsTeamNotice';
+  createdAt: Scalars['String']['output'];
+  entityId: Scalars['ID']['output'];
+  entityKind: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  readAt: Maybe<Scalars['String']['output']>;
+  source: SchemaBmsTeamNoticeSource;
+};
+
+export type SchemaBmsTeamNoticeSource =
+  | 'CHECKLIST'
+  | 'TEAM';
+
+export type SchemaBmsTeamPolicy = {
+  __typename?: 'BmsTeamPolicy';
+  locationId: Scalars['ID']['output'];
+  supervisorDutyKey: Maybe<Scalars['String']['output']>;
+  useDutySupervisor: Scalars['Boolean']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsTeamRoster = {
+  __typename?: 'BmsTeamRoster';
+  acceptedAt: Maybe<Scalars['String']['output']>;
+  assignedTo: Maybe<Scalars['ID']['output']>;
+  dutyKey: Scalars['String']['output'];
+  dutyName: Scalars['String']['output'];
+  endedAt: Maybe<Scalars['String']['output']>;
+  endsAt: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  locationId: Scalars['ID']['output'];
+  startsAt: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type SchemaBmsTeamSummary = {
+  __typename?: 'BmsTeamSummary';
+  asOf: Scalars['String']['output'];
+  changed: Scalars['Boolean']['output'];
+  counts: SchemaBmsTeamDayCounts;
+  date: Scalars['String']['output'];
+  fingerprint: Scalars['String']['output'];
+  locationId: Scalars['ID']['output'];
+  previous: Maybe<SchemaBmsTeamDailyReview>;
+  timezone: Scalars['String']['output'];
+};
+
+export type SchemaBmsTeamWorkspace = {
+  __typename?: 'BmsTeamWorkspace';
+  actorId: Scalars['ID']['output'];
+  handoverTotal: Scalars['Int']['output'];
+  handovers: Array<SchemaBmsTeamHandover>;
+  missing: Array<SchemaBmsChecklistRun>;
+  missingTotal: Scalars['Int']['output'];
+  policies: Array<SchemaBmsTeamPolicy>;
+  rosterTotal: Scalars['Int']['output'];
+  rosters: Array<SchemaBmsTeamRoster>;
+  staff: Array<SchemaBmsChecklistOption>;
+};
+
 export type SchemaBmsTenantInfo = {
   __typename?: 'BmsTenantInfo';
   id: Scalars['ID']['output'];
@@ -7155,6 +10897,7 @@ export type SchemaBmsTenantInfo = {
 export type SchemaBmsTenantRow = {
   __typename?: 'BmsTenantRow';
   active: Scalars['Boolean']['output'];
+  businessArchetype: Maybe<Scalars['String']['output']>;
   created_at: Scalars['String']['output'];
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
@@ -7246,6 +10989,12 @@ export type SchemaBmsUpdateSupportTicketInput = {
   comment: InputMaybe<Scalars['String']['input']>;
   id: Scalars['ID']['input'];
   status: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsUpsertBoardGameBranchHoursInput = {
+  effectiveFrom: Scalars['String']['input'];
+  hours: Array<SchemaBmsBoardGameBranchHourInput>;
+  locationId: Scalars['ID']['input'];
 };
 
 export type SchemaBmsUpsertReportSubscriptionInput = {
@@ -7348,6 +11097,8 @@ export type SchemaBmsVoidExpenseDocumentResult = {
 export type SchemaBmsWorkAssistantInput = {
   currentPath: InputMaybe<Scalars['String']['input']>;
   history: InputMaybe<Array<SchemaBmsAssistantTurn>>;
+  image: InputMaybe<Scalars['Upload']['input']>;
+  imageBmsConfirmed: InputMaybe<Scalars['Boolean']['input']>;
   locale: InputMaybe<Scalars['String']['input']>;
   message: Scalars['String']['input'];
   pageId: InputMaybe<Scalars['String']['input']>;
@@ -7360,6 +11111,7 @@ export type SchemaBmsWorkAssistantResult = {
   links: Array<SchemaBmsAssistantLink>;
   proposals: Array<SchemaBmsAssistantProposal>;
   reply: Scalars['String']['output'];
+  requestId: Maybe<Scalars['ID']['output']>;
   trace: Array<SchemaBmsAssistantTrace>;
 };
 
@@ -7622,14 +11374,21 @@ export type SchemaMutation = {
   addMember: Scalars['Boolean']['output'];
   blockNumber: SchemaPhoneCenterActionPayload;
   blockPhone: SchemaBlockPhonePayload;
+  bmsAddAiRateCard: SchemaBmsAiRateCard;
   bmsAddConversationHelper: Scalars['Boolean']['output'];
   bmsAddConversationNote: Maybe<SchemaBmsConversationNote>;
   bmsAddCustomerAddress: SchemaBmsCustomerAddress;
   bmsAdjustAiCredits: Scalars['Boolean']['output'];
   bmsAdjustLoyaltyPoints: SchemaBmsLoyaltyBalance;
   bmsAdjustStock: SchemaBmsVariant;
+  bmsApplyMasterDrugSuggestion: SchemaBmsPharmacyProductPolicy;
+  bmsApplyStarterCategories: SchemaBmsStarterCategoryApplyResult;
   bmsApplyStockCount: SchemaBmsMobileStockCountActionResult;
   bmsApproveAssessment: SchemaBmsPharmacyAssessment;
+  /** Licensed pharmacist only (users.is_licensed_pharmacist); version pins the text that was read */
+  bmsApprovePharmacyGuidance: SchemaBmsPharmacyGuidanceTemplate;
+  bmsApproveRetentionCampaign: SchemaBmsRetentionCampaignResult;
+  bmsArchiveBankAccount: SchemaBmsBankMutationResult;
   /** ปิดใช้งาน ไม่ใช่ลบ — force = ปิดทั้งที่ยังมีสินค้าเปิดขายผูกอยู่ */
   bmsArchiveKitchenStation: SchemaBmsKitchenStation;
   bmsAssignConversation: Scalars['Boolean']['output'];
@@ -7638,6 +11397,8 @@ export type SchemaMutation = {
   bmsAssistant: SchemaBmsAssistantResult;
   bmsBackfillEtaxQueue: Scalars['Int']['output'];
   bmsBookShipmentLive: SchemaBmsCarrierBookingResult;
+  bmsBranchRequisitionCommand: SchemaBmsRequisitionResult;
+  bmsCancelBranchPriceWindow: SchemaBmsCostingActionResult;
   bmsCancelOrder: Scalars['Boolean']['output'];
   bmsCancelPurchaseOrder: Scalars['Boolean']['output'];
   bmsCancelRestockSubscription: Scalars['Boolean']['output'];
@@ -7646,11 +11407,20 @@ export type SchemaMutation = {
   bmsCancelStockTransfer: SchemaBmsMobileStockTransferActionResult;
   bmsChangePlan: Scalars['Boolean']['output'];
   bmsCheckAllAiProviderHealth: Array<SchemaBmsAiProviderHealth>;
+  bmsChecklistCommand: SchemaBmsChecklistCommandResult;
+  bmsChecklistFollowup: SchemaBmsChecklistCommandResult;
   bmsClearKitchenStationSla: Scalars['Boolean']['output'];
+  bmsCloseBankReconciliationPeriod: SchemaBmsBankPeriodMutationResult;
   bmsClosePosShift: SchemaBmsCloseShiftResult;
   bmsCommissionRule: SchemaBmsMobileCommissionRuleActionResult;
+  bmsCommitBankStatementImport: SchemaBmsBankMutationResult;
   bmsCompleteOrder: Scalars['Boolean']['output'];
+  bmsConfirmBankMatch: SchemaBmsBankMutationResult;
+  bmsConfirmInventoryValue: SchemaBmsCostingActionResult;
+  bmsConfirmMenuNetProfit: SchemaBmsCostingActionResult;
   bmsConfirmPayment: SchemaBmsPaymentResult;
+  bmsConfirmPoSuggestion: Scalars['JSON']['output'];
+  bmsCreateBankAccount: SchemaBmsBankAccount;
   bmsCreateExpenseDocument: SchemaBmsExpenseDocument;
   bmsCreateInboxDiagnosticMessage: SchemaBmsInboxDiagnosticMessageResult;
   bmsCreateKitchenStation: SchemaBmsKitchenStation;
@@ -7660,9 +11430,11 @@ export type SchemaMutation = {
   bmsCreatePurchaseOrder: SchemaBmsPurchaseResult;
   bmsCreateRestaurantArea: SchemaBmsRestaurantArea;
   bmsCreateRestaurantTable: SchemaBmsRestaurantTableAdmin;
+  bmsCreateRetentionCampaignDraft: SchemaBmsRetentionCampaignResult;
   bmsCreateShipment: SchemaBmsShipmentResult;
   bmsCreateStockCount: SchemaBmsMobileStockCountActionResult;
   bmsCreateStockTransfer: SchemaBmsMobileStockTransferActionResult;
+  bmsDeactivateEmergencyFacility: Scalars['Boolean']['output'];
   bmsDeactivateProductPromotion: Scalars['Boolean']['output'];
   bmsDeleteCoupon: Scalars['Boolean']['output'];
   bmsDeleteCustomer: Scalars['Boolean']['output'];
@@ -7675,6 +11447,8 @@ export type SchemaMutation = {
   bmsDeleteRestaurantTable: Scalars['Boolean']['output'];
   bmsDeleteTenant: Scalars['Boolean']['output'];
   bmsDismissAiQualityCase: SchemaBmsAiQualityCaseDetail;
+  bmsDispatchRetentionCampaignBatch: SchemaBmsRetentionBatchResult;
+  bmsDispatchRetentionCampaignRecipient: SchemaBmsRetentionCampaignResult;
   bmsDuplicateProduct: SchemaBmsProductDuplicateResult;
   bmsEditAssessmentSummary: SchemaBmsPharmacyAssessment;
   bmsEditPharmacistDecisionNotes: SchemaBmsPharmacyAssessment;
@@ -7685,10 +11459,15 @@ export type SchemaMutation = {
   bmsEscalateAssessmentToEmergency: SchemaBmsPharmacyAssessment;
   bmsExitTenant: Scalars['Boolean']['output'];
   bmsExpireLoyaltyPoints: SchemaBmsLoyaltyExpireResult;
+  bmsFactoryDemandCommand: SchemaBmsChecklistCommandResult;
   bmsGenerateInStoreBarcode: Scalars['String']['output'];
   bmsGenerateMedicationSuggestions: SchemaBmsPharmacyAssessment;
   bmsGenerateReport: SchemaBmsGenerateReportResult;
+  bmsHandoverRetailPickup: Scalars['Boolean']['output'];
+  bmsIgnoreBankStatementEntry: SchemaBmsBankMutationResult;
   bmsImportProducts: SchemaBmsProductImportResult;
+  bmsImprovementCommand: SchemaBmsChecklistCommandResult;
+  bmsIssueCustomerReturnToken: Scalars['JSON']['output'];
   bmsIssueFullTaxInvoice: SchemaBmsIssueFullTaxInvoiceResult;
   bmsIssuePosDeviceToken: SchemaBmsPosDeviceToken;
   bmsIssueRestaurantTableQr: SchemaBmsRestaurantTableQr;
@@ -7697,9 +11476,13 @@ export type SchemaMutation = {
   bmsMarkAllMentionsRead: Scalars['Boolean']['output'];
   bmsMarkConversationRead: Scalars['Boolean']['output'];
   bmsMarkMentionRead: Scalars['Boolean']['output'];
+  bmsMarkRetailPickupReady: Scalars['Boolean']['output'];
+  bmsMaterialCommand: SchemaBmsChecklistCommandResult;
   bmsMergeCustomers: Scalars['Boolean']['output'];
   bmsOpenPosShift: SchemaBmsOpenShiftResult;
+  bmsOperationTeamCommand: SchemaBmsChecklistCommandResult;
   bmsPackOrder: Scalars['Boolean']['output'];
+  bmsPauseRetentionCampaign: SchemaBmsRetentionCampaignResult;
   bmsPayOrder: Scalars['Boolean']['output'];
   /** แนบหลักฐานทางคลินิกจากหน้าคิว (เภสัชกร) — รูปอัปโหลดผ่าน REST ไม่ผ่าน GraphQL */
   bmsPharmacyAddClinicalEvidence: SchemaBmsPharmacyClinicalEvidence;
@@ -7743,6 +11526,7 @@ export type SchemaMutation = {
   bmsPosNoSale: SchemaBmsPosSimpleActionResult;
   bmsPosOpenBoardGameSession: SchemaBmsPosBoardGameSessionSummary;
   bmsPosPark: SchemaBmsPosParkActionResult;
+  bmsPosPickupQueueAction: SchemaBmsPosPickupQueueEntry;
   bmsPosReceivePurchase: SchemaBmsPurchaseResult;
   bmsPosReceiveStockTransfer: SchemaBmsMobileStockTransferActionResult;
   bmsPosRecordStockCountItem: SchemaBmsMobileStockCountActionResult;
@@ -7767,6 +11551,9 @@ export type SchemaMutation = {
   bmsPosRestaurantFloorSetup: SchemaBmsPosRestaurantFloorResult;
   /** @deprecated Use the named incoming-order mutations */
   bmsPosRestaurantIncomingAction: SchemaBmsPosRestaurantIncomingActionResult;
+  bmsPosRestaurantKioskAccept: SchemaBmsPosRestaurantKioskDecisionResult;
+  bmsPosRestaurantKioskPreview: SchemaBmsPosRestaurantKioskPreview;
+  bmsPosRestaurantKioskReject: SchemaBmsPosRestaurantKioskDecisionResult;
   bmsPosRestaurantMenuAvailability: SchemaBmsPosMenuAvailabilityResult;
   bmsPosRestaurantMergeChecks: SchemaBmsPosRestaurantCheckActionResult;
   bmsPosRestaurantMoveCheck: SchemaBmsPosRestaurantCheckActionResult;
@@ -7800,14 +11587,24 @@ export type SchemaMutation = {
   bmsPosUpdateBoardGameReservation: SchemaBmsPosBoardGameWaitlistEntry;
   bmsPosVerifyCashier: SchemaBmsPosCashier;
   bmsPosVoid: SchemaBmsPosReturnActionResult;
+  bmsPreviewPoSuggestion: Scalars['JSON']['output'];
+  bmsProductionCommand: SchemaBmsChecklistCommandResult;
+  bmsPublishMenuBundle: SchemaBmsPricePublicationResult;
+  bmsPublishMessengerProfile: SchemaBmsMessengerProfile;
+  bmsPublishPricePlan: SchemaBmsCostingActionResult;
   bmsPublishProduct: SchemaBmsProductReadiness;
+  bmsQualityCommand: SchemaBmsChecklistCommandResult;
+  bmsReadAiLimitNotification: Scalars['Boolean']['output'];
   bmsReceivePurchaseOrder: SchemaBmsPurchaseResult;
   bmsReceiveStockTransfer: SchemaBmsMobileStockTransferActionResult;
+  bmsReconcileCustomerReturnRequest: Scalars['JSON']['output'];
+  bmsReconcileUncertainRetentionSends: SchemaBmsRetentionRecoveryResult;
   /** รับชำระที่ไม่ใช่เงินสด · เงินสดต้องทำที่เครื่องขายเพื่อให้เข้าลิ้นชักของกะ */
   bmsRecordArReceipt: SchemaBmsArReceiptResult;
   bmsRecordInventoryDemand: Scalars['ID']['output'];
   bmsRecordInventoryWastage: SchemaBmsInventoryWastageResult;
   bmsRecordPharmacyConsent: SchemaBmsPharmacyAssessment;
+  bmsRecordRetentionMarketingConsent: SchemaBmsRetentionCampaignResult;
   bmsRecordStockCountItem: SchemaBmsMobileStockCountActionResult;
   bmsReferAssessmentToDoctor: SchemaBmsPharmacyAssessment;
   bmsRefreshActions: Scalars['Int']['output'];
@@ -7819,25 +11616,38 @@ export type SchemaMutation = {
   bmsRemoveConversationHelper: Scalars['Boolean']['output'];
   bmsRenameProductCategory: SchemaBmsProductCategory;
   bmsRenameRestaurantArea: SchemaBmsRestaurantArea;
+  bmsReopenBankReconciliationPeriod: SchemaBmsBankPeriodMutationResult;
   bmsReorderFromOrder: SchemaBmsReorderResult;
   bmsReorderRestaurantAreas: Array<SchemaBmsRestaurantArea>;
   bmsReplaceProductPriceTiers: Array<SchemaBmsProductPriceTier>;
   bmsRequestMoreInformation: SchemaBmsPharmacyAssessment;
   bmsResetStoreCapability: SchemaBmsStoreCapability;
+  bmsRetirePharmacyGuidance: SchemaBmsPharmacyGuidanceTemplate;
   bmsRetryMessage: SchemaBmsSendResult;
   bmsReturnOrder: Scalars['Boolean']['output'];
   bmsReviewAiQualityCase: SchemaBmsAiQualityCaseDetail;
   bmsReviewAiSynonymCandidate: SchemaBmsAiSynonymCandidate;
+  bmsReviewCustomerReturnRequest: Scalars['JSON']['output'];
+  bmsReviewMasterBarcode: SchemaBmsMasterBarcode;
   bmsReviewMemberTier: SchemaBmsTierReviewResult;
+  bmsReviewOperatingCost: SchemaBmsOperatingCostReviewResult;
   bmsReviewPharmacyProductPolicy: SchemaBmsPharmacyProductPolicy;
   bmsReviewPharmacyProtocol: SchemaBmsPharmacyProtocol;
   bmsReviewRestaurantRequest: SchemaBmsMobileRestaurantRequestActionResult;
+  bmsRevokeCustomerReturnTokens: Scalars['JSON']['output'];
+  bmsRevokeRetentionMarketingConsent: SchemaBmsRetentionCampaignResult;
   bmsRunEtaxQueue: SchemaBmsEtaxRunResult;
   bmsRunFollowupsNow: SchemaBmsFollowupRunResult;
   bmsRunReadOnlySql: SchemaBmsSqlResult;
   bmsRunSandboxedJs: SchemaBmsJsConsoleResult;
   bmsRunSql: SchemaBmsSqlResult;
+  bmsSaveCostAllocation: SchemaBmsCostAllocationSaveResult;
+  bmsSaveFactoryBom: SchemaBmsChecklistCommandResult;
+  bmsSaveFactoryMachine: SchemaBmsChecklistCommandResult;
+  bmsSavePharmacyGuidanceDraft: SchemaBmsPharmacyGuidanceTemplate;
   bmsSaveRestaurantFloorLayout: Scalars['Boolean']['output'];
+  bmsSaveRestaurantLaunchScenario: SchemaBmsRestaurantLaunchSaveResult;
+  bmsSeedPharmacyGuidanceDrafts: Scalars['Int']['output'];
   bmsSeedPharmacyQueueDemo: SchemaBmsSeedPharmacyQueueDemoResult;
   bmsSendAllReadyRestockNotifications: SchemaBmsRestockSendAllResult;
   bmsSendMessage: SchemaBmsSendResult;
@@ -7853,6 +11663,7 @@ export type SchemaMutation = {
   bmsSetConversationTags: Scalars['Boolean']['output'];
   bmsSetCustomerTags: Scalars['Boolean']['output'];
   bmsSetDefaultCustomerAddress: SchemaBmsCustomerAddress;
+  bmsSetFactoryQcPolicy: SchemaBmsChecklistCommandResult;
   bmsSetMyAvailability: Scalars['Boolean']['output'];
   bmsSetPharmacistLicense: Scalars['Boolean']['output'];
   /** ตั้งค่าการอนุมัติของเภสัชกรที่เคาน์เตอร์ (9.29) — ไม่ส่งฟิลด์ไหน = ไม่แตะฟิลด์นั้น */
@@ -7862,13 +11673,16 @@ export type SchemaMutation = {
   bmsSetProductBundleItems: Array<SchemaBmsBundleItem>;
   bmsSetProductSalesSurfaces: Array<Scalars['String']['output']>;
   bmsSetReorderPoint: SchemaBmsVariant;
+  bmsSetRestaurantCustomerTableDetails: Scalars['Boolean']['output'];
   bmsSetRolePermissions: Scalars['Boolean']['output'];
   bmsSetShipmentStatus: Scalars['Boolean']['output'];
+  bmsSetShippingZoneOverride: Scalars['Boolean']['output'];
   bmsSetTenantActive: Scalars['Boolean']['output'];
   bmsSetTenantPlan: Scalars['Boolean']['output'];
   bmsSetVatCategoryForUnknown: Scalars['Int']['output'];
   bmsShipOrder: Scalars['Boolean']['output'];
   bmsSignup: SchemaBmsSignupResult;
+  bmsSignupWithSocial: SchemaBmsSignupResult;
   bmsSoftDeleteAssessment: Scalars['Boolean']['output'];
   bmsStartPharmacistReview: SchemaBmsPharmacyAssessment;
   /** @deprecated Use the named stock-count mutations */
@@ -7883,6 +11697,7 @@ export type SchemaMutation = {
   bmsTestChannel: SchemaBmsTestChannelResult;
   bmsTestPlatformAiKey: SchemaBmsTestAiKeyResult;
   bmsTransitionAction: SchemaBmsAction;
+  bmsTransitionActionSource: SchemaBmsAction;
   bmsTransitionRetentionCase: SchemaBmsRetentionCase;
   bmsUpdateCustomerAddress: SchemaBmsCustomerAddress;
   bmsUpdateKitchenStation: SchemaBmsKitchenStation;
@@ -7891,18 +11706,27 @@ export type SchemaMutation = {
   bmsUpdateLoyaltySettings: SchemaBmsLoyaltySettings;
   bmsUpdateMyTenant: SchemaBmsTenantInfo;
   bmsUpdateOnboardingProgress: SchemaBmsOnboardingProgress;
+  bmsUpdatePlanCatalog: SchemaBmsPlanCatalog;
   bmsUpdateRestaurantTable: SchemaBmsRestaurantTableAdmin;
+  bmsUpdateSocialAuthSetting: SchemaBmsSocialAuthSetting;
   bmsUpdateSupportTicket: SchemaBmsSupportTicket;
   bmsUpdateTaxSettings: SchemaBmsTaxSettings;
   bmsUpdateTracking: Scalars['Boolean']['output'];
   bmsUpsertArAccount: SchemaBmsArAccount;
+  bmsUpsertBoardGameBranchHours: SchemaBmsBoardGameBranchHoursResult;
   bmsUpsertChannel: Scalars['Boolean']['output'];
   bmsUpsertCoupon: SchemaBmsCoupon;
   bmsUpsertCustomer: SchemaBmsCustomer;
+  bmsUpsertEmergencyFacility: SchemaBmsEmergencyFacility;
   bmsUpsertFollowupRule: SchemaBmsFollowupRule;
   bmsUpsertInventoryPolicy: Scalars['Boolean']['output'];
   bmsUpsertKitchenStationSla: SchemaBmsKitchenStationSla;
   bmsUpsertLocation: SchemaBmsLocation;
+  bmsUpsertMasterBank: SchemaBmsMasterBank;
+  bmsUpsertMasterCarrier: SchemaBmsMasterCarrier;
+  bmsUpsertMasterDrug: SchemaBmsMasterDrug;
+  bmsUpsertMasterThaiAddress: SchemaBmsMasterThaiAddress;
+  bmsUpsertMasterUnit: SchemaBmsMasterUnit;
   bmsUpsertMembershipTier: SchemaBmsMembershipTier;
   bmsUpsertPharmacyProductPolicy: SchemaBmsPharmacyProductPolicy;
   bmsUpsertPharmacyProtocol: SchemaBmsPharmacyProtocol;
@@ -7918,8 +11742,11 @@ export type SchemaMutation = {
   bmsUpsertReportSubscription: SchemaBmsReportSubscription;
   bmsUpsertStoreCapability: SchemaBmsStoreCapability;
   bmsUpsertStoreProfile: SchemaBmsStoreProfile;
+  bmsUpsertSupplier: SchemaBmsSupplier;
   bmsVerifyPaymentSlip: Maybe<SchemaBmsSlipVerification>;
   bmsVerifyShopSignup: SchemaBmsVerifyShopSignupResult;
+  bmsVoidBankMatch: SchemaBmsBankMutationResult;
+  bmsVoidBankStatementImport: SchemaBmsBankMutationResult;
   bmsVoidExpenseDocument: SchemaBmsVoidExpenseDocumentResult;
   bmsWorkAssistant: SchemaBmsWorkAssistantResult;
   bmsWriteOffArInvoice: SchemaBmsArWriteOffResult;
@@ -7933,6 +11760,7 @@ export type SchemaMutation = {
   deleteFile: Scalars['Boolean']['output'];
   deleteFiles: Scalars['Boolean']['output'];
   deleteMessage: Scalars['Boolean']['output'];
+  deleteNotification: Scalars['Boolean']['output'];
   deletePost: Scalars['Boolean']['output'];
   deletePosts: Scalars['Boolean']['output'];
   deleteRole: Scalars['Boolean']['output'];
@@ -7941,6 +11769,7 @@ export type SchemaMutation = {
   ingestCallLogs: Scalars['Boolean']['output'];
   login: SchemaLoginResult;
   loginAdmin: SchemaLoginResult;
+  loginAdminWithSocial: SchemaLoginResult;
   loginMobile: SchemaLoginResult;
   loginUser: SchemaLoginResult;
   loginWithSocial: SchemaLoginResult;
@@ -7964,6 +11793,7 @@ export type SchemaMutation = {
   resetPassword: Maybe<Scalars['Boolean']['output']>;
   send: Scalars['Boolean']['output'];
   sendMessage: SchemaMessage;
+  setNotificationRead: Scalars['Boolean']['output'];
   setRoleActive: SchemaRole;
   toggleBookmark: SchemaToggleBookmarkResult;
   unblockNumber: SchemaPhoneCenterActionPayload;
@@ -8009,6 +11839,11 @@ export type SchemaMutationBlockPhoneArgs = {
 };
 
 
+export type SchemaMutationBmsAddAiRateCardArgs = {
+  input: SchemaBmsAiRateCardInput;
+};
+
+
 export type SchemaMutationBmsAddConversationHelperArgs = {
   id: Scalars['ID']['input'];
   userId: Scalars['ID']['input'];
@@ -8024,9 +11859,13 @@ export type SchemaMutationBmsAddConversationNoteArgs = {
 
 export type SchemaMutationBmsAddCustomerAddressArgs = {
   address: Scalars['String']['input'];
+  districtCode: InputMaybe<Scalars['String']['input']>;
   id: Scalars['ID']['input'];
   isDefault: InputMaybe<Scalars['Boolean']['input']>;
   label: InputMaybe<Scalars['String']['input']>;
+  postcode: InputMaybe<Scalars['String']['input']>;
+  provinceCode: InputMaybe<Scalars['String']['input']>;
+  subdistrictCode: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -8038,6 +11877,7 @@ export type SchemaMutationBmsAdjustAiCreditsArgs = {
 
 export type SchemaMutationBmsAdjustLoyaltyPointsArgs = {
   customerId: Scalars['ID']['input'];
+  idempotencyKey: Scalars['String']['input'];
   note: Scalars['String']['input'];
   points: Scalars['Int']['input'];
 };
@@ -8045,6 +11885,7 @@ export type SchemaMutationBmsAdjustLoyaltyPointsArgs = {
 
 export type SchemaMutationBmsAdjustStockArgs = {
   delta: Scalars['Int']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   locationId: Scalars['ID']['input'];
   note: InputMaybe<Scalars['String']['input']>;
   size: Scalars['String']['input'];
@@ -8052,8 +11893,15 @@ export type SchemaMutationBmsAdjustStockArgs = {
 };
 
 
+export type SchemaMutationBmsApplyMasterDrugSuggestionArgs = {
+  masterDrugCode: Scalars['String']['input'];
+  productSku: Scalars['String']['input'];
+};
+
+
 export type SchemaMutationBmsApplyStockCountArgs = {
   countId: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -8062,6 +11910,24 @@ export type SchemaMutationBmsApproveAssessmentArgs = {
   expectedVersion: Scalars['Int']['input'];
   orderDraft: InputMaybe<Scalars['JSON']['input']>;
   pharmacistResponse: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsApprovePharmacyGuidanceArgs = {
+  id: Scalars['ID']['input'];
+  version: Scalars['Int']['input'];
+};
+
+
+export type SchemaMutationBmsApproveRetentionCampaignArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  expectedVersion: Scalars['Int']['input'];
+};
+
+
+export type SchemaMutationBmsArchiveBankAccountArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -8109,7 +11975,19 @@ export type SchemaMutationBmsBookShipmentLiveArgs = {
 };
 
 
+export type SchemaMutationBmsBranchRequisitionCommandArgs = {
+  input: SchemaBmsRequisitionCommandInput;
+};
+
+
+export type SchemaMutationBmsCancelBranchPriceWindowArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsCancelOrderArgs = {
+  confirmed: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
 };
 
@@ -8131,10 +12009,12 @@ export type SchemaMutationBmsCancelShipmentArgs = {
 
 export type SchemaMutationBmsCancelStockCountArgs = {
   countId: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
 };
 
 
 export type SchemaMutationBmsCancelStockTransferArgs = {
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   transferId: Scalars['ID']['input'];
 };
 
@@ -8144,8 +12024,25 @@ export type SchemaMutationBmsChangePlanArgs = {
 };
 
 
+export type SchemaMutationBmsChecklistCommandArgs = {
+  input: SchemaBmsChecklistCommandInput;
+};
+
+
+export type SchemaMutationBmsChecklistFollowupArgs = {
+  input: SchemaBmsChecklistFollowupInput;
+};
+
+
 export type SchemaMutationBmsClearKitchenStationSlaArgs = {
   station: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsCloseBankReconciliationPeriodArgs = {
+  accountId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  month: Scalars['String']['input'];
 };
 
 
@@ -8161,13 +12058,48 @@ export type SchemaMutationBmsCommissionRuleArgs = {
 };
 
 
+export type SchemaMutationBmsCommitBankStatementImportArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsCompleteOrderArgs = {
   id: Scalars['ID']['input'];
 };
 
 
+export type SchemaMutationBmsConfirmBankMatchArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  input: SchemaBmsConfirmBankMatchInput;
+};
+
+
+export type SchemaMutationBmsConfirmInventoryValueArgs = {
+  input: SchemaBmsInventoryOpeningInput;
+};
+
+
+export type SchemaMutationBmsConfirmMenuNetProfitArgs = {
+  input: SchemaBmsMenuProfitInput;
+  review: SchemaBmsPricePublicationReview;
+};
+
+
 export type SchemaMutationBmsConfirmPaymentArgs = {
+  confirmed: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsConfirmPoSuggestionArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  previewId: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsCreateBankAccountArgs = {
+  input: SchemaBmsCreateBankAccountInput;
 };
 
 
@@ -8210,6 +12142,7 @@ export type SchemaMutationBmsCreateProductCategoryArgs = {
 export type SchemaMutationBmsCreatePurchaseOrderArgs = {
   items: Array<SchemaBmsPurchaseItemInput>;
   note: InputMaybe<Scalars['String']['input']>;
+  requestId: InputMaybe<Scalars['String']['input']>;
   supplierId: InputMaybe<Scalars['ID']['input']>;
   supplierName: InputMaybe<Scalars['String']['input']>;
 };
@@ -8230,6 +12163,22 @@ export type SchemaMutationBmsCreateRestaurantTableArgs = {
 };
 
 
+export type SchemaMutationBmsCreateRetentionCampaignDraftArgs = {
+  linkedCouponId: InputMaybe<Scalars['ID']['input']>;
+  linkedPromotionIds: InputMaybe<Array<Scalars['ID']['input']>>;
+  maxRecipients: Scalars['Int']['input'];
+  messageBody: Scalars['String']['input'];
+  plannedBudget: InputMaybe<Scalars['String']['input']>;
+  plannedChannels: InputMaybe<Array<Scalars['String']['input']>>;
+  requestKey: Scalars['ID']['input'];
+  scheduledEndAt: InputMaybe<Scalars['String']['input']>;
+  scheduledStartAt: InputMaybe<Scalars['String']['input']>;
+  targetMembershipTierIds: InputMaybe<Array<Scalars['ID']['input']>>;
+  targetSegments: InputMaybe<Array<Scalars['String']['input']>>;
+  title: Scalars['String']['input'];
+};
+
+
 export type SchemaMutationBmsCreateShipmentArgs = {
   carrier: SchemaBmsCarrier;
   note: InputMaybe<Scalars['String']['input']>;
@@ -8245,6 +12194,12 @@ export type SchemaMutationBmsCreateStockCountArgs = {
 
 export type SchemaMutationBmsCreateStockTransferArgs = {
   input: SchemaBmsCreateStockTransferInput;
+};
+
+
+export type SchemaMutationBmsDeactivateEmergencyFacilityArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
 };
 
 
@@ -8308,6 +12263,19 @@ export type SchemaMutationBmsDismissAiQualityCaseArgs = {
 };
 
 
+export type SchemaMutationBmsDispatchRetentionCampaignBatchArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  limit: Scalars['Int']['input'];
+};
+
+
+export type SchemaMutationBmsDispatchRetentionCampaignRecipientArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  recipientId: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsDuplicateProductArgs = {
   sourceSku: Scalars['String']['input'];
   targetName: Scalars['String']['input'];
@@ -8330,6 +12298,7 @@ export type SchemaMutationBmsEditPharmacistDecisionNotesArgs = {
 
 export type SchemaMutationBmsEmailReportArgs = {
   fileId: Scalars['Int']['input'];
+  historyRequestId: InputMaybe<Scalars['ID']['input']>;
   subject: InputMaybe<Scalars['String']['input']>;
   to: Scalars['String']['input'];
 };
@@ -8358,6 +12327,11 @@ export type SchemaMutationBmsEscalateAssessmentToEmergencyArgs = {
 };
 
 
+export type SchemaMutationBmsFactoryDemandCommandArgs = {
+  input: SchemaBmsFactoryDemandInput;
+};
+
+
 export type SchemaMutationBmsGenerateMedicationSuggestionsArgs = {
   assessmentId: Scalars['ID']['input'];
 };
@@ -8368,9 +12342,35 @@ export type SchemaMutationBmsGenerateReportArgs = {
 };
 
 
+export type SchemaMutationBmsHandoverRetailPickupArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  proofMethod: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsIgnoreBankStatementEntryArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
+};
+
+
 export type SchemaMutationBmsImportProductsArgs = {
   commit?: InputMaybe<Scalars['Boolean']['input']>;
   items: Array<SchemaBmsProductImportRowInput>;
+};
+
+
+export type SchemaMutationBmsImprovementCommandArgs = {
+  input: SchemaBmsImprovementInput;
+};
+
+
+export type SchemaMutationBmsIssueCustomerReturnTokenArgs = {
+  conversationId: Scalars['ID']['input'];
+  evidenceMessageId: Scalars['ID']['input'];
+  orderId: Scalars['ID']['input'];
 };
 
 
@@ -8404,6 +12404,7 @@ export type SchemaMutationBmsManualFillAssessmentFieldsArgs = {
 
 export type SchemaMutationBmsMarkConversationReadArgs = {
   id: Scalars['ID']['input'];
+  observedLatestMessageId: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -8412,9 +12413,21 @@ export type SchemaMutationBmsMarkMentionReadArgs = {
 };
 
 
+export type SchemaMutationBmsMarkRetailPickupReadyArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsMaterialCommandArgs = {
+  input: SchemaBmsMaterialInput;
+};
+
+
 export type SchemaMutationBmsMergeCustomersArgs = {
   keepId: Scalars['ID']['input'];
   mergeId: Scalars['ID']['input'];
+  review: InputMaybe<SchemaBmsCustomerMergeReviewInput>;
 };
 
 
@@ -8425,8 +12438,19 @@ export type SchemaMutationBmsOpenPosShiftArgs = {
 };
 
 
+export type SchemaMutationBmsOperationTeamCommandArgs = {
+  input: SchemaBmsTeamCommandInput;
+};
+
+
 export type SchemaMutationBmsPackOrderArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsPauseRetentionCampaignArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
 };
 
 
@@ -8638,6 +12662,11 @@ export type SchemaMutationBmsPosParkArgs = {
 };
 
 
+export type SchemaMutationBmsPosPickupQueueActionArgs = {
+  input: SchemaBmsPosPickupQueueActionInput;
+};
+
+
 export type SchemaMutationBmsPosReceivePurchaseArgs = {
   input: SchemaBmsPosReceivePurchaseInput;
 };
@@ -8748,6 +12777,21 @@ export type SchemaMutationBmsPosRestaurantFloorSetupArgs = {
 
 export type SchemaMutationBmsPosRestaurantIncomingActionArgs = {
   input: SchemaBmsPosRestaurantIncomingActionInput;
+};
+
+
+export type SchemaMutationBmsPosRestaurantKioskAcceptArgs = {
+  input: SchemaBmsPosRestaurantKioskAcceptInput;
+};
+
+
+export type SchemaMutationBmsPosRestaurantKioskPreviewArgs = {
+  input: SchemaBmsPosRestaurantKioskPreviewInput;
+};
+
+
+export type SchemaMutationBmsPosRestaurantKioskRejectArgs = {
+  input: SchemaBmsPosRestaurantKioskRejectInput;
 };
 
 
@@ -8904,19 +12948,71 @@ export type SchemaMutationBmsPosVoidArgs = {
 };
 
 
+export type SchemaMutationBmsPreviewPoSuggestionArgs = {
+  items: Array<SchemaBmsPoSuggestionItemInput>;
+  locationId: Scalars['ID']['input'];
+  supplierId: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsProductionCommandArgs = {
+  input: SchemaBmsProductionInput;
+};
+
+
+export type SchemaMutationBmsPublishMenuBundleArgs = {
+  input: SchemaBmsMenuBundlePublicationInput;
+  review: SchemaBmsPricePublicationReview;
+};
+
+
+export type SchemaMutationBmsPublishMessengerProfileArgs = {
+  input: SchemaBmsMessengerProfileInput;
+};
+
+
+export type SchemaMutationBmsPublishPricePlanArgs = {
+  input: SchemaBmsPublishPriceInput;
+  review: SchemaBmsPricePublicationReview;
+};
+
+
 export type SchemaMutationBmsPublishProductArgs = {
   sku: Scalars['String']['input'];
 };
 
 
+export type SchemaMutationBmsQualityCommandArgs = {
+  input: SchemaBmsQualityInput;
+};
+
+
+export type SchemaMutationBmsReadAiLimitNotificationArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsReceivePurchaseOrderArgs = {
   id: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   items: Array<SchemaBmsReceiveItemInput>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
 };
 
 
 export type SchemaMutationBmsReceiveStockTransferArgs = {
   input: SchemaBmsReceiveStockTransferInput;
+};
+
+
+export type SchemaMutationBmsReconcileCustomerReturnRequestArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsReconcileUncertainRetentionSendsArgs = {
+  confirmed: Scalars['Boolean']['input'];
 };
 
 
@@ -8947,6 +13043,15 @@ export type SchemaMutationBmsRecordPharmacyConsentArgs = {
 };
 
 
+export type SchemaMutationBmsRecordRetentionMarketingConsentArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  consentVersion: Scalars['String']['input'];
+  conversationId: Scalars['ID']['input'];
+  customerId: Scalars['ID']['input'];
+  evidenceMessageId: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsRecordStockCountItemArgs = {
   input: SchemaBmsRecordStockCountItemInput;
 };
@@ -8956,6 +13061,11 @@ export type SchemaMutationBmsReferAssessmentToDoctorArgs = {
   assessmentId: Scalars['ID']['input'];
   expectedVersion: Scalars['Int']['input'];
   reason: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsRefreshRetentionArgs = {
+  existingOnly?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -8995,6 +13105,14 @@ export type SchemaMutationBmsRenameRestaurantAreaArgs = {
 };
 
 
+export type SchemaMutationBmsReopenBankReconciliationPeriodArgs = {
+  accountId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
+  month: Scalars['String']['input'];
+  reason: Scalars['String']['input'];
+};
+
+
 export type SchemaMutationBmsReorderFromOrderArgs = {
   id: Scalars['ID']['input'];
 };
@@ -9024,12 +13142,18 @@ export type SchemaMutationBmsResetStoreCapabilityArgs = {
 };
 
 
+export type SchemaMutationBmsRetirePharmacyGuidanceArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsRetryMessageArgs = {
   id: Scalars['ID']['input'];
 };
 
 
 export type SchemaMutationBmsReturnOrderArgs = {
+  confirmed: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
 };
 
@@ -9049,8 +13173,27 @@ export type SchemaMutationBmsReviewAiSynonymCandidateArgs = {
 };
 
 
+export type SchemaMutationBmsReviewCustomerReturnRequestArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  expectedVersion: Scalars['Int']['input'];
+  id: Scalars['ID']['input'];
+  note: Scalars['String']['input'];
+  status: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsReviewMasterBarcodeArgs = {
+  input: SchemaBmsMasterBarcodeReviewInput;
+};
+
+
 export type SchemaMutationBmsReviewMemberTierArgs = {
   customerId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaMutationBmsReviewOperatingCostArgs = {
+  input: SchemaBmsOperatingCostReviewInput;
 };
 
 
@@ -9068,6 +13211,19 @@ export type SchemaMutationBmsReviewPharmacyProtocolArgs = {
 
 export type SchemaMutationBmsReviewRestaurantRequestArgs = {
   input: SchemaBmsReviewRestaurantRequestInput;
+};
+
+
+export type SchemaMutationBmsRevokeCustomerReturnTokensArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  orderId: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsRevokeRetentionMarketingConsentArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  customerId: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
 };
 
 
@@ -9091,9 +13247,36 @@ export type SchemaMutationBmsRunSqlArgs = {
 };
 
 
+export type SchemaMutationBmsSaveCostAllocationArgs = {
+  input: SchemaBmsCostAllocationSaveInput;
+};
+
+
+export type SchemaMutationBmsSaveFactoryBomArgs = {
+  input: SchemaBmsFactoryBomInput;
+};
+
+
+export type SchemaMutationBmsSaveFactoryMachineArgs = {
+  input: SchemaBmsFactoryMachineInput;
+};
+
+
+export type SchemaMutationBmsSavePharmacyGuidanceDraftArgs = {
+  body: Scalars['String']['input'];
+  code: Scalars['String']['input'];
+  locale: Scalars['String']['input'];
+};
+
+
 export type SchemaMutationBmsSaveRestaurantFloorLayoutArgs = {
   locationId: Scalars['ID']['input'];
   positions: Array<SchemaBmsRestaurantTablePositionInput>;
+};
+
+
+export type SchemaMutationBmsSaveRestaurantLaunchScenarioArgs = {
+  input: SchemaBmsRestaurantLaunchSaveInput;
 };
 
 
@@ -9118,6 +13301,7 @@ export type SchemaMutationBmsSendRestockNotificationArgs = {
 
 
 export type SchemaMutationBmsSendStockTransferArgs = {
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
   transferId: Scalars['ID']['input'];
 };
 
@@ -9170,12 +13354,18 @@ export type SchemaMutationBmsSetDefaultCustomerAddressArgs = {
 };
 
 
+export type SchemaMutationBmsSetFactoryQcPolicyArgs = {
+  input: SchemaBmsFactoryQcPolicyInput;
+};
+
+
 export type SchemaMutationBmsSetMyAvailabilityArgs = {
   available: Scalars['Boolean']['input'];
 };
 
 
 export type SchemaMutationBmsSetPharmacistLicenseArgs = {
+  confirmed: Scalars['Boolean']['input'];
   isLicensedPharmacist: Scalars['Boolean']['input'];
   licenseNo: InputMaybe<Scalars['String']['input']>;
   userId: Scalars['ID']['input'];
@@ -9220,7 +13410,14 @@ export type SchemaMutationBmsSetReorderPointArgs = {
 };
 
 
+export type SchemaMutationBmsSetRestaurantCustomerTableDetailsArgs = {
+  locationId: Scalars['ID']['input'];
+  publish: Scalars['Boolean']['input'];
+};
+
+
 export type SchemaMutationBmsSetRolePermissionsArgs = {
+  confirmed: Scalars['Boolean']['input'];
   permissions: Array<Scalars['String']['input']>;
   roleId: Scalars['ID']['input'];
 };
@@ -9232,13 +13429,21 @@ export type SchemaMutationBmsSetShipmentStatusArgs = {
 };
 
 
+export type SchemaMutationBmsSetShippingZoneOverrideArgs = {
+  provinceCode: Scalars['String']['input'];
+  zone: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type SchemaMutationBmsSetTenantActiveArgs = {
   active: Scalars['Boolean']['input'];
+  confirm: Scalars['Boolean']['input'];
   tenantId: Scalars['ID']['input'];
 };
 
 
 export type SchemaMutationBmsSetTenantPlanArgs = {
+  confirm: Scalars['Boolean']['input'];
   planCode: Scalars['String']['input'];
   tenantId: Scalars['ID']['input'];
 };
@@ -9260,6 +13465,14 @@ export type SchemaMutationBmsSignupArgs = {
   email: Scalars['String']['input'];
   name: InputMaybe<Scalars['String']['input']>;
   password: Scalars['String']['input'];
+  shopName: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsSignupWithSocialArgs = {
+  accessToken: Scalars['String']['input'];
+  businessArchetype: InputMaybe<Scalars['String']['input']>;
+  provider: Scalars['String']['input'];
   shopName: Scalars['String']['input'];
 };
 
@@ -9328,6 +13541,12 @@ export type SchemaMutationBmsTransitionActionArgs = {
 };
 
 
+export type SchemaMutationBmsTransitionActionSourceArgs = {
+  id: Scalars['ID']['input'];
+  status: SchemaBmsActionStatus;
+};
+
+
 export type SchemaMutationBmsTransitionRetentionCaseArgs = {
   id: Scalars['ID']['input'];
   reason: InputMaybe<Scalars['String']['input']>;
@@ -9338,7 +13557,11 @@ export type SchemaMutationBmsTransitionRetentionCaseArgs = {
 export type SchemaMutationBmsUpdateCustomerAddressArgs = {
   address: Scalars['String']['input'];
   addressId: Scalars['ID']['input'];
+  districtCode: InputMaybe<Scalars['String']['input']>;
   label: InputMaybe<Scalars['String']['input']>;
+  postcode: InputMaybe<Scalars['String']['input']>;
+  provinceCode: InputMaybe<Scalars['String']['input']>;
+  subdistrictCode: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -9378,9 +13601,22 @@ export type SchemaMutationBmsUpdateOnboardingProgressArgs = {
 };
 
 
+export type SchemaMutationBmsUpdatePlanCatalogArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  input: SchemaBmsPlanCatalogInput;
+  previewToken: Scalars['String']['input'];
+};
+
+
 export type SchemaMutationBmsUpdateRestaurantTableArgs = {
   patch: SchemaBmsRestaurantTablePatchInput;
   tableId: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsUpdateSocialAuthSettingArgs = {
+  confirm: Scalars['Boolean']['input'];
+  input: SchemaBmsSocialAuthSettingInput;
 };
 
 
@@ -9410,11 +13646,18 @@ export type SchemaMutationBmsUpsertArAccountArgs = {
 };
 
 
+export type SchemaMutationBmsUpsertBoardGameBranchHoursArgs = {
+  input: SchemaBmsUpsertBoardGameBranchHoursInput;
+};
+
+
 export type SchemaMutationBmsUpsertChannelArgs = {
   accessToken: InputMaybe<Scalars['String']['input']>;
   active: InputMaybe<Scalars['Boolean']['input']>;
   channel: Scalars['String']['input'];
   channelSecret: InputMaybe<Scalars['String']['input']>;
+  externalAccountId: InputMaybe<Scalars['String']['input']>;
+  webhookVerifyToken: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -9425,6 +13668,11 @@ export type SchemaMutationBmsUpsertCouponArgs = {
 
 export type SchemaMutationBmsUpsertCustomerArgs = {
   input: SchemaBmsCustomerInput;
+};
+
+
+export type SchemaMutationBmsUpsertEmergencyFacilityArgs = {
+  input: SchemaBmsEmergencyFacilityInput;
 };
 
 
@@ -9447,6 +13695,31 @@ export type SchemaMutationBmsUpsertKitchenStationSlaArgs = {
 
 export type SchemaMutationBmsUpsertLocationArgs = {
   input: SchemaBmsLocationInput;
+};
+
+
+export type SchemaMutationBmsUpsertMasterBankArgs = {
+  input: SchemaBmsMasterBankInput;
+};
+
+
+export type SchemaMutationBmsUpsertMasterCarrierArgs = {
+  input: SchemaBmsMasterCarrierInput;
+};
+
+
+export type SchemaMutationBmsUpsertMasterDrugArgs = {
+  input: SchemaBmsMasterDrugInput;
+};
+
+
+export type SchemaMutationBmsUpsertMasterThaiAddressArgs = {
+  input: SchemaBmsMasterThaiAddressInput;
+};
+
+
+export type SchemaMutationBmsUpsertMasterUnitArgs = {
+  input: SchemaBmsMasterUnitInput;
 };
 
 
@@ -9522,6 +13795,11 @@ export type SchemaMutationBmsUpsertStoreProfileArgs = {
 };
 
 
+export type SchemaMutationBmsUpsertSupplierArgs = {
+  input: SchemaBmsSupplierInput;
+};
+
+
 export type SchemaMutationBmsVerifyPaymentSlipArgs = {
   id: Scalars['ID']['input'];
 };
@@ -9529,6 +13807,20 @@ export type SchemaMutationBmsVerifyPaymentSlipArgs = {
 
 export type SchemaMutationBmsVerifyShopSignupArgs = {
   token: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsVoidBankMatchArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsVoidBankStatementImportArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
 };
 
 
@@ -9601,6 +13893,11 @@ export type SchemaMutationDeleteMessageArgs = {
 };
 
 
+export type SchemaMutationDeleteNotificationArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationDeletePostArgs = {
   id: Scalars['ID']['input'];
 };
@@ -9638,6 +13935,11 @@ export type SchemaMutationLoginArgs = {
 
 export type SchemaMutationLoginAdminArgs = {
   input: SchemaLoginInput;
+};
+
+
+export type SchemaMutationLoginAdminWithSocialArgs = {
+  input: SchemaSocialLoginInput;
 };
 
 
@@ -9768,6 +14070,12 @@ export type SchemaMutationSendMessageArgs = {
   reply_to_id: InputMaybe<Scalars['ID']['input']>;
   text: Scalars['String']['input'];
   to_user_ids: Array<Scalars['ID']['input']>;
+};
+
+
+export type SchemaMutationSetNotificationReadArgs = {
+  id: Scalars['ID']['input'];
+  isRead: Scalars['Boolean']['input'];
 };
 
 
@@ -10126,15 +14434,23 @@ export type SchemaQuery = {
   bankDetail: SchemaBankEntityDetail;
   bmsActingTenant: Maybe<SchemaBmsActingTenant>;
   bmsActionMetrics: SchemaBmsActionMetrics;
+  bmsActionSourceWorkQueue: SchemaBmsActionSourceWorkQueue;
   bmsActions: Array<SchemaBmsAction>;
+  bmsAiAnswerEvidence: Maybe<Scalars['JSON']['output']>;
+  bmsAiAnswerEvidenceCoverage: Scalars['JSON']['output'];
   bmsAiConfig: SchemaBmsAiConfig;
   bmsAiCreditLedger: Array<SchemaBmsAiCreditLedgerEntry>;
   bmsAiFailureSummary: SchemaBmsAiFailureSummary;
+  bmsAiLegacyUsageEvents: Scalars['JSON']['output'];
+  bmsAiLimitNotifications: SchemaBmsAiLimitInbox;
   bmsAiProviderHealth: Array<SchemaBmsAiProviderHealth>;
   bmsAiProviderHealthCount: Scalars['Int']['output'];
   bmsAiQualityCase: Maybe<SchemaBmsAiQualityCaseDetail>;
   bmsAiQualityCases: Array<SchemaBmsAiQualityCase>;
   bmsAiQualityMetrics: SchemaBmsAiQualityMetrics;
+  bmsAiRateCards: Array<SchemaBmsAiRateCard>;
+  bmsAiRequestHistory: Array<SchemaBmsAiRequestHistory>;
+  bmsAiRequestHistoryItem: Maybe<SchemaBmsAiRequestHistory>;
   bmsAiSynonymCandidates: Array<SchemaBmsAiSynonymCandidate>;
   bmsAiUsage: SchemaBmsAiUsage;
   bmsAiUsageBreakdown: Array<SchemaBmsAiUsageBreakdown>;
@@ -10144,27 +14460,61 @@ export type SchemaQuery = {
   bmsArInvoices: Array<SchemaBmsArInvoice>;
   bmsArLedger: Array<SchemaBmsArLedgerEntry>;
   bmsArOutstanding: SchemaBmsArOutstanding;
+  bmsArStatement: Maybe<SchemaBmsArStatement>;
   bmsAssignableStaff: Array<SchemaBmsStaffRef>;
   bmsAuditLog: Array<SchemaBmsAuditEntry>;
+  bmsAuditTimeline: SchemaBmsAuditTimelinePage;
+  bmsBankAccounts: Array<SchemaBmsBankAccount>;
+  bmsBankMatchCandidates: Array<SchemaBmsBankMatchCandidate>;
+  bmsBankReconciliationLinks: Array<SchemaBmsBankReconciliationLink>;
+  bmsBankReconciliationPeriods: Array<SchemaBmsBankReconciliationPeriod>;
+  bmsBankReconciliationReadiness: SchemaBmsBankReconciliationReadiness;
+  bmsBankReconciliationSummary: SchemaBmsBankReconciliationSummary;
+  bmsBankStatementEntries: Array<SchemaBmsBankStatementEntry>;
+  bmsBankStatementImports: Array<SchemaBmsBankStatementImport>;
   bmsBilling: SchemaBmsBilling;
+  bmsBoardGameAnalytics: SchemaBmsBoardGameAnalyticsResult;
+  bmsBoardGameBranchHours: SchemaBmsBoardGameBranchHoursResult;
+  bmsBranchRequisitionAvailability: Array<SchemaBmsRequisitionAvailability>;
+  bmsBranchRequisitionCatalog: Array<SchemaBmsRequisitionProduct>;
+  bmsBranchRequisitionDemand: SchemaBmsRequisitionDemandList;
+  bmsBranchRequisitionDemandRequests: SchemaBmsRequisitionDemandRequestList;
+  bmsBranchRequisitionEvents: Array<SchemaBmsRequisitionEvent>;
+  bmsBranchRequisitionMetrics: SchemaBmsRequisitionMetrics;
+  bmsBranchRequisitionNotices: Array<SchemaBmsRequisitionNotice>;
+  bmsBranchRequisitions: SchemaBmsRequisitionList;
   bmsChannelHealth: Array<SchemaBmsChannelHealth>;
   bmsChannelHealthCount: Scalars['Int']['output'];
   bmsChannels: Array<SchemaBmsChannelConfig>;
+  bmsChecklistInbox: SchemaBmsChecklistInbox;
+  bmsChecklistInspectionReport: SchemaBmsChecklistInspectionReport;
+  bmsChecklistMyWork: SchemaBmsChecklistMyWork;
+  bmsChecklistRun: Maybe<SchemaBmsChecklistRun>;
+  bmsChecklistSupervision: SchemaBmsChecklistSupervision;
+  bmsChecklistWorkspace: SchemaBmsChecklistWorkspace;
   bmsCommissionReport: SchemaBmsMobileCommissionReportResult;
   bmsCommissionRules: SchemaBmsMobileCommissionRulesResult;
   bmsConversation: Maybe<SchemaBmsConversation>;
   bmsConversationTimeline: Array<SchemaBmsTimelineEntry>;
   bmsConversations: Array<SchemaBmsConversation>;
+  bmsCostAllocations: SchemaBmsCostAllocationReport;
   bmsCouponLocations: Array<SchemaBmsLocation>;
   bmsCouponRedemptions: Array<SchemaBmsCouponRedemption>;
   bmsCoupons: Array<SchemaBmsCoupon>;
+  bmsCreditNoteView: Maybe<SchemaBmsCreditNoteView>;
   bmsCustomer: Maybe<SchemaBmsCustomer>;
   bmsCustomer360: Maybe<SchemaBmsCustomer360>;
   bmsCustomerInsights: Maybe<SchemaBmsCustomerInsights>;
   bmsCustomerLocations: Array<SchemaBmsLocation>;
+  bmsCustomerMergePreview: SchemaBmsCustomerMergePreview;
+  bmsCustomerOrderDetail: Maybe<SchemaBmsCustomerOrderDetail>;
+  bmsCustomerReturnRequests: Scalars['JSON']['output'];
   bmsCustomerTimeline: Array<SchemaBmsCustomerTimelineEntry>;
   bmsCustomers: Array<SchemaBmsCustomer>;
   bmsDashboard: SchemaBmsDashboard;
+  bmsEmergencyFacilities: Array<SchemaBmsEmergencyFacility>;
+  bmsEmergencyFacilityLocations: Array<SchemaBmsLocation>;
+  bmsEntitlements: SchemaBmsEntitlements;
   bmsEtaxSubmissions: Array<SchemaBmsEtaxSubmission>;
   bmsEtaxSummary: SchemaBmsEtaxSummary;
   bmsExpenseDocuments: SchemaBmsExpenseDocumentList;
@@ -10172,17 +14522,34 @@ export type SchemaQuery = {
   bmsExpenseSuppliers: Array<SchemaBmsSupplier>;
   bmsExpenseTaxSummary: SchemaBmsExpenseTaxSummary;
   bmsExpiringLots: Array<SchemaBmsInventoryLot>;
+  bmsFactoryBomDetail: Scalars['JSON']['output'];
+  bmsFactoryDemandCustomers: Scalars['JSON']['output'];
+  bmsFactoryDemandWorkspace: Scalars['JSON']['output'];
+  bmsFactoryMachines: Scalars['JSON']['output'];
+  bmsFactoryQcPolicy: Scalars['JSON']['output'];
+  bmsFeatureAccess: Array<SchemaBmsFeatureAccess>;
   bmsFollowupAnalytics: SchemaBmsFollowupAnalytics;
   bmsFollowupHistory: Array<SchemaBmsFollowupHistoryEntry>;
   bmsFollowupQueue: Array<SchemaBmsFollowupJob>;
   bmsFollowupRules: Array<SchemaBmsFollowupRule>;
+  bmsFullTaxInvoiceView: Maybe<SchemaBmsFullTaxInvoiceView>;
   bmsGenerateInvoice: Maybe<SchemaBmsBusinessDoc>;
   bmsGeneratedReports: Array<SchemaBmsGeneratedReport>;
+  bmsGoLiveReadiness: Array<SchemaBmsGoLiveReadinessCheck>;
+  bmsImprovementCatalog: Scalars['JSON']['output'];
+  bmsImprovementDetail: Scalars['JSON']['output'];
+  bmsImprovementForRun: Maybe<Scalars['JSON']['output']>;
+  bmsImprovementSources: Scalars['JSON']['output'];
+  bmsImprovementWorkspace: Scalars['JSON']['output'];
   bmsInboxDiagnosticLatest: Array<SchemaBmsInboxDiagnosticLatest>;
   bmsInboxUnreadCount: Scalars['Int']['output'];
   bmsInventoryActionCenter: SchemaBmsInventoryActionCenter;
+  bmsInventoryAnomalies: SchemaBmsInventoryAnomalyResult;
+  bmsInventoryForecastAccuracy: SchemaBmsInventoryForecastAccuracy;
+  bmsInventoryIntelligenceLocations: Array<SchemaBmsLocation>;
   bmsInventoryLots: Array<SchemaBmsInventoryLot>;
   bmsInventorySummary: SchemaBmsInventorySummary;
+  bmsInventoryValuation: SchemaBmsInventoryValuationReport;
   bmsInventoryWastage: Array<SchemaBmsInventoryWastage>;
   bmsIsPlatformAdmin: Scalars['Boolean']['output'];
   bmsJsConsoleEnabled: Scalars['Boolean']['output'];
@@ -10202,24 +14569,49 @@ export type SchemaQuery = {
   bmsMailLog: SchemaBmsMailLogPage;
   bmsMailLogEntry: Maybe<SchemaBmsMailLogEntry>;
   bmsMailLogStats: SchemaBmsMailLogStats;
+  bmsManageableLocations: Array<SchemaBmsLocation>;
   bmsManagementReport: SchemaBmsManagementReport;
+  bmsMasterBanks: Array<SchemaBmsMasterBank>;
+  bmsMasterBarcodes: Array<SchemaBmsMasterBarcode>;
+  bmsMasterCarriers: Array<SchemaBmsMasterCarrier>;
+  bmsMasterDrugs: Array<SchemaBmsMasterDrug>;
+  bmsMasterTaxReferences: SchemaBmsMasterTaxReferences;
+  bmsMasterThaiAddresses: Array<SchemaBmsMasterThaiAddress>;
+  bmsMasterUnits: Array<SchemaBmsMasterUnit>;
+  bmsMaterialCatalog: Scalars['JSON']['output'];
+  bmsMaterialDetail: Scalars['JSON']['output'];
+  bmsMaterialForRun: Maybe<Scalars['JSON']['output']>;
+  bmsMaterialPreview: Scalars['JSON']['output'];
+  bmsMaterialWorkspace: Scalars['JSON']['output'];
   bmsMe: SchemaBmsMe;
   bmsMember: Maybe<SchemaBmsMember>;
   bmsMemberDiscountPreview: SchemaBmsMemberDiscountPreview;
   bmsMembers: SchemaBmsMemberPage;
   bmsMembersExpiringPoints: Array<SchemaBmsExpiringPointsRow>;
   bmsMembershipTiers: Array<SchemaBmsMembershipTier>;
+  bmsMenuNetProfit: SchemaBmsPricePublicationResult;
+  bmsMessengerProfile: SchemaBmsMessengerProfile;
   bmsMobileRestaurantRequests: SchemaBmsMobileRestaurantRequestsResult;
   bmsMyMentions: Array<SchemaBmsMention>;
   bmsMyMentionsUnreadCount: Scalars['Int']['output'];
   bmsMyTenant: SchemaBmsTenantInfo;
+  bmsNetProfit: SchemaBmsNetProfitReport;
   bmsOnboardingProgress: SchemaBmsOnboardingProgress;
+  bmsOperatingCosts: SchemaBmsOperatingCostReport;
+  bmsOperationHandover: Maybe<SchemaBmsTeamHandover>;
+  bmsOperationInbox: SchemaBmsTeamInbox;
+  bmsOperationReadiness: Scalars['JSON']['output'];
+  bmsOperationRoster: Maybe<SchemaBmsTeamRoster>;
+  bmsOperationSummary: SchemaBmsTeamSummary;
+  bmsOperationTeam: SchemaBmsTeamWorkspace;
+  bmsOperationWeeklyReport: Scalars['JSON']['output'];
   bmsOperationalAlerts: SchemaBmsOperationalAlerts;
   bmsOrder: Maybe<SchemaBmsOrder>;
   bmsOrderJourney: Maybe<SchemaBmsOrderJourney>;
   bmsOrderLocations: Array<SchemaBmsLocation>;
   bmsOrders: Array<SchemaBmsOrder>;
   bmsPackToolsConfigured: Scalars['Boolean']['output'];
+  bmsPackageMetrics: SchemaBmsPackageMetrics;
   bmsPayment: Maybe<SchemaBmsPayment>;
   bmsPayments: Array<SchemaBmsPayment>;
   bmsPermissionCatalog: Array<Scalars['String']['output']>;
@@ -10231,11 +14623,20 @@ export type SchemaQuery = {
   bmsPharmacyAssessments: Array<SchemaBmsPharmacyAssessment>;
   bmsPharmacyCatalog: Array<SchemaBmsPharmacyCatalogItem>;
   bmsPharmacyClinicalEvidence: Array<SchemaBmsPharmacyClinicalEvidence>;
+  /** Built-in starting drafts; never shown to a customer until a licensed pharmacist approves a copy */
+  bmsPharmacyGuidanceDefaults: Array<SchemaBmsPharmacyGuidanceDefault>;
+  bmsPharmacyGuidanceEditorContext: SchemaBmsPharmacyGuidanceEditorContext;
+  /** Pharmacist-approved guidance for clinical customer questions (10.45) — pharmacy.assessment.read */
+  bmsPharmacyGuidanceTemplates: Array<SchemaBmsPharmacyGuidanceTemplate>;
   bmsPharmacyLicenseCandidates: Array<SchemaBmsPharmacyLicenseUser>;
   bmsPharmacyPolicyReadiness: SchemaBmsPharmacyPolicyReadiness;
   bmsPharmacyProductPolicies: SchemaBmsPharmacyProductPolicyPage;
   bmsPharmacyProtocol: Maybe<SchemaBmsPharmacyProtocol>;
   bmsPharmacyProtocols: Array<SchemaBmsPharmacyProtocol>;
+  bmsPlanCatalog: Array<SchemaBmsPlanCatalog>;
+  bmsPlatformReferences: SchemaBmsPlatformReferences;
+  bmsPoSuggestionCandidates: Scalars['JSON']['output'];
+  bmsPoSuggestionLocations: Array<SchemaBmsLocation>;
   bmsPosArAccount: SchemaBmsPosArAccountResult;
   bmsPosBoardGameCheckout: Maybe<SchemaBmsPosBoardGameCheckout>;
   bmsPosBoardGameServiceCalls: SchemaBmsPosBoardGameServiceCallsResult;
@@ -10246,6 +14647,7 @@ export type SchemaQuery = {
   bmsPosCatalogSearch: SchemaBmsPosCatalogSearchResult;
   bmsPosDeposits: SchemaBmsPosDepositsResult;
   bmsPosDeviceDiagnostics: Array<SchemaBmsPosDeviceDiagnosticEvent>;
+  bmsPosDeviceDiagnosticsPage: SchemaBmsPosDeviceDiagnosticPage;
   bmsPosDevices: Array<SchemaBmsPosDevice>;
   bmsPosExpenses: SchemaBmsPosExpensesResult;
   bmsPosKitchenTickets: SchemaBmsPosKitchenTicketsResult;
@@ -10256,12 +14658,15 @@ export type SchemaQuery = {
   bmsPosOpenShift: Maybe<SchemaBmsPosShift>;
   bmsPosOperationalReadiness: SchemaBmsPosOperationalReadiness;
   bmsPosParkedSales: SchemaBmsPosParkedSalesResult;
+  /** Open pickup numbers of today's service day at this till's branch (10.111). */
+  bmsPosPickupQueue: Array<SchemaBmsPosPickupQueueEntry>;
   bmsPosPurchaseOrder: Maybe<SchemaBmsPurchaseOrder>;
   bmsPosPurchaseOrders: SchemaBmsPosPurchaseOrdersResult;
   bmsPosRecentSales: SchemaBmsPosRecentSalesResult;
   bmsPosRestaurantCheck: Maybe<SchemaBmsPosRestaurantCheck>;
   bmsPosRestaurantFloor: SchemaBmsPosRestaurantFloorResult;
   bmsPosRestaurantIncoming: SchemaBmsPosRestaurantIncomingResult;
+  bmsPosRestaurantKioskOrders: SchemaBmsPosRestaurantKioskOrdersResult;
   bmsPosRestaurantMenu: SchemaBmsPosRestaurantMenuResult;
   bmsPosRestaurantQrOrders: SchemaBmsPosRestaurantQrOrdersResult;
   bmsPosRestaurantRequests: SchemaBmsPosRestaurantRequestsResult;
@@ -10276,8 +14681,15 @@ export type SchemaQuery = {
   bmsPosShiftReport: SchemaBmsPosShiftReportResult;
   bmsPosStaff: Array<SchemaBmsPosCashier>;
   bmsPosStockCounts: SchemaBmsPosStockCountsResult;
+  bmsPosStockSearch: SchemaBmsPosBranchStockSearchResult;
   bmsPosStockTransfers: SchemaBmsPosStockTransfersResult;
   bmsPosStoreCredit: SchemaBmsPosStoreCreditResult;
+  bmsPreviewCostAllocation: SchemaBmsCostAllocationPreview;
+  bmsPreviewMenuBundle: SchemaBmsPricePublicationResult;
+  bmsPreviewMenuNetProfit: SchemaBmsPricePublicationResult;
+  bmsPreviewPlanCatalogChange: SchemaBmsPlanCatalogPreview;
+  bmsPreviewPricePublication: SchemaBmsPricePublicationResult;
+  bmsPreviewRestaurantLaunchScenario: SchemaBmsRestaurantLaunchPreview;
   bmsProductBundleItems: Array<SchemaBmsBundleItem>;
   bmsProductBySku: Maybe<SchemaBmsProduct>;
   bmsProductCategories: Array<SchemaBmsProductCategory>;
@@ -10288,6 +14700,10 @@ export type SchemaQuery = {
   bmsProductReadiness: SchemaBmsProductReadiness;
   bmsProductRecipes: Array<SchemaBmsProductRecipe>;
   bmsProductStockPolicy: Maybe<SchemaBmsProductStockPolicy>;
+  bmsProductionDetail: Scalars['JSON']['output'];
+  bmsProductionForRun: Maybe<Scalars['ID']['output']>;
+  bmsProductionPreview: Scalars['JSON']['output'];
+  bmsProductionWorkspace: Scalars['JSON']['output'];
   bmsProducts: SchemaBmsProductConnection;
   bmsProductsNeedingBarcodes: Array<SchemaBmsPackAudit>;
   bmsProductsNeedingPolicyReview: Array<SchemaBmsUnreviewedProduct>;
@@ -10295,6 +14711,13 @@ export type SchemaQuery = {
   bmsPublicPlans: Array<SchemaBmsPlan>;
   bmsPurchaseOrder: Maybe<SchemaBmsPurchaseOrder>;
   bmsPurchaseOrders: Array<SchemaBmsPurchaseOrder>;
+  bmsPurchaseReceivingLocations: Array<SchemaBmsLocation>;
+  bmsQualityDetail: Scalars['JSON']['output'];
+  bmsQualityForRun: Maybe<Scalars['JSON']['output']>;
+  bmsQualityLots: Scalars['JSON']['output'];
+  bmsQualityTrace: Scalars['JSON']['output'];
+  bmsQualityWorkspace: Scalars['JSON']['output'];
+  bmsRecipeCostEstimate: Maybe<SchemaBmsRecipeCostEstimate>;
   bmsReportDeliveries: Array<SchemaBmsReportDelivery>;
   bmsReportDeliveriesForTenant: Array<SchemaBmsReportDelivery>;
   bmsReportSubscription: SchemaBmsReportSubscription;
@@ -10302,6 +14725,13 @@ export type SchemaQuery = {
   bmsRestaurantCancellationLossReport: Array<SchemaBmsRestaurantCancellationLoss>;
   bmsRestaurantFloorAdmin: SchemaBmsRestaurantFloorAdmin;
   bmsRestaurantFloorLocations: Array<SchemaBmsLocation>;
+  bmsRestaurantKioskAdminState: SchemaBmsRestaurantKioskAdminState;
+  bmsRestaurantLaunchLocations: Array<SchemaBmsLocation>;
+  bmsRestaurantLaunchPlans: Array<SchemaBmsRestaurantLaunchPlan>;
+  bmsRestaurantLaunchScenarioHistory: Array<SchemaBmsRestaurantLaunchScenarioVersion>;
+  bmsRestaurantMenuActual: SchemaBmsMenuActualReport;
+  bmsRestaurantMenuPlan: SchemaBmsRestaurantMenuPlan;
+  bmsRestaurantPricePlan: SchemaBmsRestaurantPricePlan;
   bmsRestaurantTableQr: Maybe<SchemaBmsRestaurantTableQr>;
   bmsRestockDeliveries: Array<SchemaBmsRestockDelivery>;
   bmsRestockMetrics: SchemaBmsRestockMetrics;
@@ -10309,18 +14739,25 @@ export type SchemaQuery = {
   bmsRestockStatusCounts: SchemaBmsRestockStatusCounts;
   bmsRestockSubscriptions: SchemaBmsRestockSubscriptionConnection;
   bmsRetentionAnalytics: SchemaBmsRetentionAnalytics;
+  bmsRetentionCampaignAudience: SchemaBmsRetentionCampaignAudience;
+  bmsRetentionCampaignOutcome: Maybe<SchemaBmsRetentionCampaignOutcome>;
+  bmsRetentionCampaignRecipients: Array<SchemaBmsRetentionCampaignRecipient>;
+  bmsRetentionCampaigns: Array<SchemaBmsRetentionCampaign>;
   bmsRetentionCases: Array<SchemaBmsRetentionCase>;
   bmsRevisionCompare: Maybe<SchemaBmsRevisionComparison>;
   bmsRevisionDetail: Maybe<SchemaBmsRevisionEntry>;
   bmsRevisionHistory: Array<SchemaBmsRevisionEntry>;
   bmsRolePermissions: Array<SchemaBmsRolePermissions>;
   bmsSalesByTier: Array<SchemaBmsSalesByTierRow>;
+  bmsSalesEvidence: SchemaBmsSalesEvidence;
   bmsSalesSummary: SchemaBmsSalesSummary;
   bmsSalesTaxReport: SchemaBmsSalesTaxReportSummary;
   bmsShipment: Maybe<SchemaBmsShipment>;
   bmsShipmentLabel: Maybe<SchemaBmsShipmentLabel>;
   bmsShipmentTrackingEvents: Array<SchemaBmsShipmentTrackingEvent>;
   bmsShipments: Array<SchemaBmsShipment>;
+  bmsShippingZones: Array<SchemaBmsShippingZone>;
+  bmsSocialAuthSettings: Array<SchemaBmsSocialAuthSetting>;
   bmsSqlConsoleWriteEnabled: Scalars['Boolean']['output'];
   bmsStockCounts: SchemaBmsMobileStockCountsResult;
   bmsStockMovements: Array<SchemaBmsStockMovement>;
@@ -10390,6 +14827,7 @@ export type SchemaQuery = {
   searchBankAccounts: Array<SchemaSearchBankAccountResult>;
   searchScamBankAccounts: Array<SchemaSearchBankAccountResult>;
   searchScamPhones: Array<SchemaScamPhone>;
+  socialAuthAvailability: SchemaSocialAuthAvailability;
   stats: SchemaStatsSummary;
   unreadCount: Scalars['Int']['output'];
   user: Maybe<SchemaUser>;
@@ -10409,8 +14847,30 @@ export type SchemaQueryBmsActionMetricsArgs = {
 };
 
 
-export type SchemaQueryBmsActionsArgs = {
+export type SchemaQueryBmsActionSourceWorkQueueArgs = {
+  dueBefore: InputMaybe<Scalars['String']['input']>;
+  group?: InputMaybe<Scalars['String']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  ownerId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaQueryBmsActionsArgs = {
+  group?: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsAiAnswerEvidenceArgs = {
+  messageId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsAiAnswerEvidenceCoverageArgs = {
+  days?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -10421,6 +14881,11 @@ export type SchemaQueryBmsAiCreditLedgerArgs = {
 
 export type SchemaQueryBmsAiFailureSummaryArgs = {
   days?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsAiLegacyUsageEventsArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -10441,6 +14906,22 @@ export type SchemaQueryBmsAiQualityCasesArgs = {
 
 export type SchemaQueryBmsAiQualityMetricsArgs = {
   days?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsAiRequestHistoryArgs = {
+  actorSearch: InputMaybe<Scalars['String']['input']>;
+  actorUserId: InputMaybe<Scalars['ID']['input']>;
+  feature: InputMaybe<Scalars['String']['input']>;
+  from: InputMaybe<Scalars['String']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+  to: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsAiRequestHistoryItemArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -10491,8 +14972,130 @@ export type SchemaQueryBmsArLedgerArgs = {
 };
 
 
+export type SchemaQueryBmsArStatementArgs = {
+  accountId: Scalars['ID']['input'];
+};
+
+
 export type SchemaQueryBmsAuditLogArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsAuditTimelineArgs = {
+  filter: InputMaybe<SchemaBmsAuditTimelineFilter>;
+  platformGlobal?: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+
+export type SchemaQueryBmsBankAccountsArgs = {
+  includeArchived: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+
+export type SchemaQueryBmsBankMatchCandidatesArgs = {
+  entryId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsBankReconciliationLinksArgs = {
+  entryId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsBankReconciliationPeriodsArgs = {
+  accountId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaQueryBmsBankReconciliationSummaryArgs = {
+  accountId: InputMaybe<Scalars['ID']['input']>;
+  month: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsBankStatementEntriesArgs = {
+  input: SchemaBmsBankEntryListInput;
+};
+
+
+export type SchemaQueryBmsBankStatementImportsArgs = {
+  accountId: InputMaybe<Scalars['ID']['input']>;
+  limit: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsBoardGameAnalyticsArgs = {
+  input: SchemaBmsBoardGameAnalyticsInput;
+};
+
+
+export type SchemaQueryBmsBoardGameBranchHoursArgs = {
+  locationId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsBranchRequisitionAvailabilityArgs = {
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+};
+
+
+export type SchemaQueryBmsBranchRequisitionCatalogArgs = {
+  search: Scalars['String']['input'];
+};
+
+
+export type SchemaQueryBmsBranchRequisitionDemandArgs = {
+  offset: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsBranchRequisitionDemandRequestsArgs = {
+  offset: InputMaybe<Scalars['Int']['input']>;
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+};
+
+
+export type SchemaQueryBmsBranchRequisitionEventsArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsBranchRequisitionsArgs = {
+  filter: InputMaybe<SchemaBmsRequisitionFilter>;
+};
+
+
+export type SchemaQueryBmsChecklistInboxArgs = {
+  filter: InputMaybe<SchemaBmsChecklistFollowupFilter>;
+};
+
+
+export type SchemaQueryBmsChecklistInspectionReportArgs = {
+  filter: SchemaBmsChecklistReportFilter;
+};
+
+
+export type SchemaQueryBmsChecklistMyWorkArgs = {
+  filter: InputMaybe<SchemaBmsChecklistFollowupFilter>;
+};
+
+
+export type SchemaQueryBmsChecklistRunArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsChecklistSupervisionArgs = {
+  filter: InputMaybe<SchemaBmsChecklistFollowupFilter>;
+};
+
+
+export type SchemaQueryBmsChecklistWorkspaceArgs = {
+  filter: InputMaybe<SchemaBmsChecklistFilter>;
 };
 
 
@@ -10523,8 +15126,18 @@ export type SchemaQueryBmsConversationsArgs = {
 };
 
 
+export type SchemaQueryBmsCostAllocationsArgs = {
+  month: Scalars['String']['input'];
+};
+
+
 export type SchemaQueryBmsCouponRedemptionsArgs = {
   couponId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsCreditNoteViewArgs = {
+  documentId: Scalars['ID']['input'];
 };
 
 
@@ -10546,6 +15159,25 @@ export type SchemaQueryBmsCustomerInsightsArgs = {
 };
 
 
+export type SchemaQueryBmsCustomerMergePreviewArgs = {
+  keepId: Scalars['ID']['input'];
+  mergeId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsCustomerOrderDetailArgs = {
+  customerId: Scalars['ID']['input'];
+  orderId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsCustomerReturnRequestsArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type SchemaQueryBmsCustomerTimelineArgs = {
   customerId: Scalars['ID']['input'];
 };
@@ -10556,6 +15188,11 @@ export type SchemaQueryBmsCustomersArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   offset?: InputMaybe<Scalars['Int']['input']>;
   search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsEmergencyFacilitiesArgs = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -10582,6 +15219,36 @@ export type SchemaQueryBmsExpiringLotsArgs = {
 };
 
 
+export type SchemaQueryBmsFactoryBomDetailArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsFactoryDemandCustomersArgs = {
+  search: Scalars['String']['input'];
+};
+
+
+export type SchemaQueryBmsFactoryDemandWorkspaceArgs = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsFactoryMachinesArgs = {
+  locationId: Scalars['ID']['input'];
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsFactoryQcPolicyArgs = {
+  locationId: Scalars['ID']['input'];
+  size: Scalars['String']['input'];
+  sku: Scalars['String']['input'];
+};
+
+
 export type SchemaQueryBmsFollowupAnalyticsArgs = {
   windowDays: InputMaybe<Scalars['Int']['input']>;
 };
@@ -10598,6 +15265,11 @@ export type SchemaQueryBmsFollowupQueueArgs = {
 };
 
 
+export type SchemaQueryBmsFullTaxInvoiceViewArgs = {
+  documentId: Scalars['ID']['input'];
+};
+
+
 export type SchemaQueryBmsGenerateInvoiceArgs = {
   orderId: Scalars['ID']['input'];
 };
@@ -10608,10 +15280,54 @@ export type SchemaQueryBmsGeneratedReportsArgs = {
 };
 
 
+export type SchemaQueryBmsImprovementCatalogArgs = {
+  kind: Scalars['String']['input'];
+  locationId: Scalars['ID']['input'];
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsImprovementDetailArgs = {
+  id: Scalars['ID']['input'];
+  kind: Scalars['String']['input'];
+};
+
+
+export type SchemaQueryBmsImprovementForRunArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsImprovementSourcesArgs = {
+  filter: InputMaybe<SchemaBmsImprovementFilter>;
+};
+
+
+export type SchemaQueryBmsImprovementWorkspaceArgs = {
+  filter: InputMaybe<SchemaBmsImprovementFilter>;
+};
+
+
 export type SchemaQueryBmsInventoryActionCenterArgs = {
   coverageDays?: InputMaybe<Scalars['Int']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  size: InputMaybe<Scalars['String']['input']>;
+  sku: InputMaybe<Scalars['String']['input']>;
   windowDays?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsInventoryAnomaliesArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaQueryBmsInventoryForecastAccuracyArgs = {
+  days?: InputMaybe<Scalars['Int']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -10624,6 +15340,14 @@ export type SchemaQueryBmsInventoryLotsArgs = {
 
 export type SchemaQueryBmsInventorySummaryArgs = {
   locationId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaQueryBmsInventoryValuationArgs = {
+  limit: InputMaybe<Scalars['Int']['input']>;
+  locationId: Scalars['ID']['input'];
+  offset: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -10683,6 +15407,74 @@ export type SchemaQueryBmsManagementReportArgs = {
 };
 
 
+export type SchemaQueryBmsMasterBanksArgs = {
+  includeInactive: InputMaybe<Scalars['Boolean']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsMasterBarcodesArgs = {
+  limit: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+  status: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsMasterCarriersArgs = {
+  includeInactive: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+
+export type SchemaQueryBmsMasterDrugsArgs = {
+  includeInactive: InputMaybe<Scalars['Boolean']['input']>;
+  limit: InputMaybe<Scalars['Int']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsMasterThaiAddressesArgs = {
+  districtCode: InputMaybe<Scalars['String']['input']>;
+  includeInactive: InputMaybe<Scalars['Boolean']['input']>;
+  level: InputMaybe<Scalars['String']['input']>;
+  limit: InputMaybe<Scalars['Int']['input']>;
+  provinceCode: InputMaybe<Scalars['String']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsMasterUnitsArgs = {
+  includeInactive: InputMaybe<Scalars['Boolean']['input']>;
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsMaterialCatalogArgs = {
+  kind: Scalars['String']['input'];
+  locationId: Scalars['ID']['input'];
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsMaterialDetailArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsMaterialForRunArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsMaterialPreviewArgs = {
+  input: SchemaBmsMaterialPreview;
+};
+
+
+export type SchemaQueryBmsMaterialWorkspaceArgs = {
+  filter: InputMaybe<SchemaBmsMaterialFilter>;
+};
+
+
 export type SchemaQueryBmsMemberArgs = {
   customerId: Scalars['ID']['input'];
 };
@@ -10714,9 +15506,64 @@ export type SchemaQueryBmsMembershipTiersArgs = {
 };
 
 
+export type SchemaQueryBmsMenuNetProfitArgs = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  month: Scalars['String']['input'];
+};
+
+
 export type SchemaQueryBmsMyMentionsArgs = {
   limit: InputMaybe<Scalars['Int']['input']>;
   unreadOnly: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+
+export type SchemaQueryBmsNetProfitArgs = {
+  month: Scalars['String']['input'];
+};
+
+
+export type SchemaQueryBmsOperatingCostsArgs = {
+  month: Scalars['String']['input'];
+};
+
+
+export type SchemaQueryBmsOperationHandoverArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsOperationInboxArgs = {
+  offset: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsOperationReadinessArgs = {
+  dutyKey: InputMaybe<Scalars['String']['input']>;
+  locationId: Scalars['ID']['input'];
+  staffId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsOperationRosterArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsOperationSummaryArgs = {
+  date: Scalars['String']['input'];
+  locationId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsOperationTeamArgs = {
+  filter: SchemaBmsTeamFilter;
+};
+
+
+export type SchemaQueryBmsOperationWeeklyReportArgs = {
+  from: Scalars['String']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -10734,8 +15581,15 @@ export type SchemaQueryBmsOrdersArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   locationId: InputMaybe<Scalars['ID']['input']>;
   offset?: InputMaybe<Scalars['Int']['input']>;
+  originKind: InputMaybe<SchemaBmsOrderOriginKind>;
   search: InputMaybe<Scalars['String']['input']>;
   status: InputMaybe<SchemaBmsOrderStatus>;
+};
+
+
+export type SchemaQueryBmsPackageMetricsArgs = {
+  from: Scalars['String']['input'];
+  to: Scalars['String']['input'];
 };
 
 
@@ -10801,6 +15655,11 @@ export type SchemaQueryBmsPharmacyClinicalEvidenceArgs = {
 };
 
 
+export type SchemaQueryBmsPharmacyLicenseCandidatesArgs = {
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type SchemaQueryBmsPharmacyProductPoliciesArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   offset?: InputMaybe<Scalars['Int']['input']>;
@@ -10810,6 +15669,12 @@ export type SchemaQueryBmsPharmacyProductPoliciesArgs = {
 
 export type SchemaQueryBmsPharmacyProtocolArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsPoSuggestionCandidatesArgs = {
+  locationId: Scalars['ID']['input'];
+  supplierId: Scalars['ID']['input'];
 };
 
 
@@ -10854,6 +15719,11 @@ export type SchemaQueryBmsPosDepositsArgs = {
 export type SchemaQueryBmsPosDeviceDiagnosticsArgs = {
   deviceId: InputMaybe<Scalars['ID']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsPosDeviceDiagnosticsPageArgs = {
+  filter: InputMaybe<SchemaBmsPosDeviceDiagnosticFilter>;
 };
 
 
@@ -10907,6 +15777,11 @@ export type SchemaQueryBmsPosRestaurantCheckArgs = {
 };
 
 
+export type SchemaQueryBmsPosRestaurantKioskOrdersArgs = {
+  requestCode: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type SchemaQueryBmsPosRestaurantRequestsArgs = {
   credentials: SchemaBmsPosCredentialsInput;
 };
@@ -10954,6 +15829,14 @@ export type SchemaQueryBmsPosStockCountsArgs = {
 };
 
 
+export type SchemaQueryBmsPosStockSearchArgs = {
+  credentials: SchemaBmsPosCredentialsInput;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  q?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type SchemaQueryBmsPosStockTransfersArgs = {
   credentials: SchemaBmsPosCredentialsInput;
 };
@@ -10962,6 +15845,36 @@ export type SchemaQueryBmsPosStockTransfersArgs = {
 export type SchemaQueryBmsPosStoreCreditArgs = {
   code: Scalars['String']['input'];
   credentials: SchemaBmsPosCredentialsInput;
+};
+
+
+export type SchemaQueryBmsPreviewCostAllocationArgs = {
+  input: SchemaBmsCostAllocationPreviewInput;
+};
+
+
+export type SchemaQueryBmsPreviewMenuBundleArgs = {
+  input: SchemaBmsMenuBundlePublicationInput;
+};
+
+
+export type SchemaQueryBmsPreviewMenuNetProfitArgs = {
+  input: SchemaBmsMenuProfitInput;
+};
+
+
+export type SchemaQueryBmsPreviewPlanCatalogChangeArgs = {
+  input: SchemaBmsPlanCatalogInput;
+};
+
+
+export type SchemaQueryBmsPreviewPricePublicationArgs = {
+  input: SchemaBmsPublishPriceInput;
+};
+
+
+export type SchemaQueryBmsPreviewRestaurantLaunchScenarioArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -11015,6 +15928,26 @@ export type SchemaQueryBmsProductStockPolicyArgs = {
 };
 
 
+export type SchemaQueryBmsProductionDetailArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsProductionForRunArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsProductionPreviewArgs = {
+  input: SchemaBmsProductionPreviewInput;
+};
+
+
+export type SchemaQueryBmsProductionWorkspaceArgs = {
+  filter: InputMaybe<SchemaBmsProductionFilter>;
+};
+
+
 export type SchemaQueryBmsProductsArgs = {
   category: InputMaybe<Scalars['String']['input']>;
   limit: InputMaybe<Scalars['Int']['input']>;
@@ -11046,6 +15979,39 @@ export type SchemaQueryBmsPurchaseOrdersArgs = {
 };
 
 
+export type SchemaQueryBmsQualityDetailArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsQualityForRunArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsQualityLotsArgs = {
+  locationId: Scalars['ID']['input'];
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsQualityTraceArgs = {
+  lotId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsQualityWorkspaceArgs = {
+  filter: InputMaybe<SchemaBmsMaterialFilter>;
+};
+
+
+export type SchemaQueryBmsRecipeCostEstimateArgs = {
+  costBasis: InputMaybe<Scalars['String']['input']>;
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  recipeId: Scalars['ID']['input'];
+};
+
+
 export type SchemaQueryBmsReportDeliveriesArgs = {
   limit: InputMaybe<Scalars['Int']['input']>;
 };
@@ -11059,6 +16025,36 @@ export type SchemaQueryBmsReportDeliveriesForTenantArgs = {
 
 export type SchemaQueryBmsRestaurantFloorAdminArgs = {
   locationId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsRestaurantKioskAdminStateArgs = {
+  locationId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsRestaurantLaunchPlansArgs = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaQueryBmsRestaurantLaunchScenarioHistoryArgs = {
+  scenarioId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsRestaurantMenuActualArgs = {
+  input: SchemaBmsMenuActualInput;
+};
+
+
+export type SchemaQueryBmsRestaurantMenuPlanArgs = {
+  input: SchemaBmsRestaurantMenuPlanInput;
+};
+
+
+export type SchemaQueryBmsRestaurantPricePlanArgs = {
+  input: SchemaBmsRestaurantPricePlanInput;
 };
 
 
@@ -11090,6 +16086,23 @@ export type SchemaQueryBmsRestockSubscriptionsArgs = {
 };
 
 
+export type SchemaQueryBmsRetentionCampaignAudienceArgs = {
+  maxRecipients?: InputMaybe<Scalars['Int']['input']>;
+  targetMembershipTierIds: InputMaybe<Array<Scalars['ID']['input']>>;
+  targetSegments: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
+
+export type SchemaQueryBmsRetentionCampaignOutcomeArgs = {
+  campaignId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsRetentionCampaignRecipientsArgs = {
+  campaignId: Scalars['ID']['input'];
+};
+
+
 export type SchemaQueryBmsRetentionCasesArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
 };
@@ -11112,6 +16125,11 @@ export type SchemaQueryBmsRevisionHistoryArgs = {
   entityId: Scalars['ID']['input'];
   kind: SchemaBmsRevisionKind;
   limit?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsSalesEvidenceArgs = {
+  input: SchemaBmsSalesEvidenceInput;
 };
 
 
@@ -11414,6 +16432,11 @@ export type SchemaQuerySearchScamPhonesArgs = {
 };
 
 
+export type SchemaQuerySocialAuthAvailabilityArgs = {
+  surface: SchemaSocialAuthSurface;
+};
+
+
 export type SchemaQueryUnreadCountArgs = {
   chatId: Scalars['ID']['input'];
 };
@@ -11632,6 +16655,17 @@ export type SchemaSellerAccountInput = {
   seller_account: InputMaybe<Scalars['String']['input']>;
 };
 
+export type SchemaSocialAuthAvailability = {
+  __typename?: 'SocialAuthAvailability';
+  facebook: Scalars['Boolean']['output'];
+  google: Scalars['Boolean']['output'];
+};
+
+export type SchemaSocialAuthSurface =
+  | 'ADMIN_LOGIN'
+  | 'PUBLIC_LOGIN'
+  | 'SHOP_SIGNUP';
+
 export type SchemaSocialLoginInput = {
   accessToken: Scalars['String']['input'];
   provider: Scalars['String']['input'];
@@ -11828,7 +16862,7 @@ export type SchemaUser = {
   role_id: Maybe<Scalars['ID']['output']>;
   tenantName: Maybe<Scalars['String']['output']>;
   themePreference: Maybe<Scalars['String']['output']>;
-  username: Scalars['String']['output'];
+  username: Maybe<Scalars['String']['output']>;
 };
 
 export type SchemaUserConnection = {
@@ -12255,6 +17289,13 @@ export type BmsPosNoSaleInput = {
   reason: string;
 };
 
+export type BmsPosOpenItemInput = {
+  label: string;
+  qty: number;
+  unitAmount: number;
+  vatCategory: string;
+};
+
 export type BmsPosParkInput = {
   action: string | null | undefined;
   cart: unknown;
@@ -12272,6 +17313,17 @@ export type BmsPosPaymentInput = {
   ref: string | null | undefined;
 };
 
+export type BmsPosPickupQueueActionInput = {
+  /** call | unready | collect | cancel — or issue (with orderId) to retry a number a committed sale did not get */
+  action: string;
+  cashierUserId: string | number;
+  /** Required for call/unready/collect/cancel. */
+  entryId: string | number | null | undefined;
+  /** Required for issue: the committed sale of this till that should get a pickup number. */
+  orderId: string | number | null | undefined;
+  pin: string;
+};
+
 export type BmsPosReceivePurchaseInput = {
   cashierUserId: string | number;
   idempotencyKey: string;
@@ -12286,6 +17338,7 @@ export type BmsPosReceivePurchaseLineInput = {
   qty: number;
   size: string;
   sku: string;
+  supplierQty: number | null | undefined;
 };
 
 export type BmsPosRequestPharmacyReviewInput = {
@@ -12339,7 +17392,7 @@ export type BmsPosRestaurantCancelCheckInput = {
 
 export type BmsPosRestaurantCancelLineInput = {
   cause: string;
-  orderItemId: number;
+  orderItemId: string | number;
   packQty: number;
 };
 
@@ -12370,6 +17423,33 @@ export type BmsPosRestaurantFloorSetupInput = {
   cashierUserId: string | number;
   pin: string;
   tableCount: number | null | undefined;
+};
+
+export type BmsPosRestaurantKioskAcceptInput = {
+  cashierUserId: string | number;
+  checkId: string | number | null | undefined;
+  confirmedPriceChange: boolean | null | undefined;
+  confirmedTable: boolean | null | undefined;
+  expectedCheckOpenedAt: string | null | undefined;
+  expectedCheckVersion: number | null | undefined;
+  expectedTableId: string | number | null | undefined;
+  pin: string;
+  quoteFingerprint: string | null | undefined;
+  submissionId: string | number;
+};
+
+export type BmsPosRestaurantKioskPreviewInput = {
+  cashierUserId: string | number;
+  checkId: string | number | null | undefined;
+  pin: string;
+  submissionId: string | number;
+};
+
+export type BmsPosRestaurantKioskRejectInput = {
+  cashierUserId: string | number;
+  pin: string;
+  reason: string;
+  submissionId: string | number;
 };
 
 export type BmsPosRestaurantMenuAvailabilityInput = {
@@ -12459,6 +17539,8 @@ export type BmsPosRestaurantSettleCheckInput = {
   discountReason: string | null | undefined;
   manualDiscount: number | null | undefined;
   payments: Array<BmsPosPaymentInput>;
+  /** Ask for a pickup number for a take-away check (10.111); branch policy may also enable it and dine-in checks never get one. */
+  pickupQueue: boolean | null | undefined;
   pin: string;
   pointsToRedeem: number | null | undefined;
 };
@@ -12490,7 +17572,7 @@ export type BmsPosReturnInput = {
 };
 
 export type BmsPosReturnLineInput = {
-  orderItemId: number;
+  orderItemId: string | number;
   packQty: number;
 };
 
@@ -12512,12 +17594,15 @@ export type BmsPosSaleInput = {
   manualDiscount: number | null | undefined;
   mode: string | null | undefined;
   offlineTenderedAt: string | null | undefined;
+  openItems: Array<BmsPosOpenItemInput> | null | undefined;
   payments: Array<BmsPosPaymentInput>;
   pharmacistAuthorizationNote: string | null | undefined;
   pharmacistAuthorizerPin: string | null | undefined;
   pharmacistAuthorizerUserId: string | number | null | undefined;
   pharmacyApprovedAssessmentId: string | number | null | undefined;
   pharmacyReviewAssessmentId: string | number | null | undefined;
+  /** Ask for a pickup queue number (10.111) after the sale commits. Branch policy may also enable it. */
+  pickupQueue: boolean | null | undefined;
   pin: string;
   pointsToRedeem: number | null | undefined;
 };
@@ -12644,7 +17729,7 @@ export type MobileRealtimeEventFieldsFragment = { eventId: string, eventType: st
 export type PosBootstrapQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type PosBootstrapQuery = { bmsPosSession: { surface: string, businessArchetype: string | null, device: { id: string, code: string, name: string | null, registeredPosNo: string | null, scanner: { mode: string, prefixKey: string, suffixKey: string, maxGapMs: number } }, location: { id: string, name: string, branchCode: string, vatCode: string | null, pharmacistName: string | null } | null, shift: { id: string, locationId: string, deviceId: string, status: string, openedBy: string, openedAt: string, openingFloat: number, countedCash: number | null, expectedCash: number | null, cashVariance: number | null, closedAt: string | null, pharmacistUserId: string | null } | null, shiftReturnSummary: { returnCount: number, returnTotal: number, settledTotal: number, pendingTotal: number, pendingCount: number }, cashiers: Array<{ id: string, name: string | null, email: string | null, role: string | null, isPharmacist: boolean, hasPin: boolean, posOnly: boolean }>, purchaseReceivers: Array<{ id: string, name: string | null, role: string | null, hasPin: boolean }>, approvers: Array<{ id: string, name: string | null, role: string | null, isPharmacist: boolean, hasPin: boolean, approvals: Array<string> }>, kitchenOperators: Array<{ id: string, name: string | null, role: string | null, hasPin: boolean }>, store: { taxId: string | null, receiptLanguageMode: string, address: string | null, phone: string | null, logoUrl: string | null }, vat: { registered: boolean, priceIncludesVat: boolean, rate: number, calendarEra: string, cashRounding: string } } };
+export type PosBootstrapQuery = { bmsPosSession: { surface: string, businessArchetype: string | null, device: { id: string, code: string, name: string | null, registeredPosNo: string | null, scanner: { mode: string, prefixKey: string, suffixKey: string, maxGapMs: number } }, location: { id: string, name: string, branchCode: string, vatCode: string | null, pharmacistName: string | null, pickupQueue: { enabled: boolean, autoHideMinutes: number, showPreparing: boolean, boardMessage: string | null } } | null, shift: { id: string, locationId: string, deviceId: string, status: string, openedBy: string, openedAt: string, openingFloat: number, countedCash: number | null, expectedCash: number | null, cashVariance: number | null, closedAt: string | null, pharmacistUserId: string | null } | null, shiftReturnSummary: { returnCount: number, returnTotal: number, settledTotal: number, pendingTotal: number, pendingCount: number }, cashiers: Array<{ id: string, name: string | null, email: string | null, role: string | null, isPharmacist: boolean, hasPin: boolean, posOnly: boolean }>, purchaseReceivers: Array<{ id: string, name: string | null, role: string | null, hasPin: boolean }>, approvers: Array<{ id: string, name: string | null, role: string | null, isPharmacist: boolean, hasPin: boolean, approvals: Array<string> }>, kitchenOperators: Array<{ id: string, name: string | null, role: string | null, hasPin: boolean }>, store: { taxId: string | null, receiptLanguageMode: string, address: string | null, phone: string | null, logoUrl: string | null }, vat: { registered: boolean, priceIncludesVat: boolean, rate: number, calendarEra: string, cashRounding: string } } };
 
 export type VerifyPosCashierMutationVariables = Exact<{
   input: BmsPosCredentialsInput;
@@ -12653,11 +17738,11 @@ export type VerifyPosCashierMutationVariables = Exact<{
 
 export type VerifyPosCashierMutation = { bmsPosVerifyCashier: { id: string, name: string | null, email: string | null, role: string | null, isPharmacist: boolean, hasPin: boolean, posOnly: boolean } };
 
-export type MobilePosReceiptFieldsFragment = { orderId: string, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, lines: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null };
+export type MobilePosReceiptFieldsFragment = { orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null };
 
 export type MobileRestaurantCheckFieldsFragment = { id: string, serviceMode: string, tableId: string | null, tableCode: string, tableName: string, areaName: string, status: string, version: number, guestCount: number, amountDue: number, openedAt: string | null, reservationStatus: string | null, reservationLost: boolean, hasCurrentOrder: boolean, splitGroupNo: number, items: Array<{ id: string, sku: string, size: string, productName: string, packCode: string | null, unitName: string | null, packQty: number, packPrice: number | null, baseQty: number | null, lineAmount: number | null, status: string, kitchenStatus: string | null, kitchenNote: string | null, modifierCodes: Array<string>, modifierNames: Array<string>, roundNo: number | null, sentAt: string | null }> };
 
-export type MobileKitchenTicketFieldsFragment = { id: string, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string };
+export type MobileKitchenTicketFieldsFragment = { id: string, pickupQueueLabel: string | null, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string };
 
 export type MobilePosCatalogQueryVariables = Exact<{
   q?: string | null | undefined;
@@ -12674,7 +17759,7 @@ export type MobilePosScanQueryVariables = Exact<{
 }>;
 
 
-export type MobilePosScanQuery = { bmsPosScan: { sku: string, size: string, productName: string, receiptName: string, baseQty: number, packCode: string, unitName: string, packPrice: number, basePrice: number, available: number, stockTracked: boolean, serialTracked: boolean, scaleBarcode: string | null, imageUrl: string | null, priceTiers: Array<{ minQty: number, scope: string | null, size: string | null, unitPrice: number | null, discountPct: number | null }>, promotion: { kind: string, buyQty: number, getQty: number | null, bundlePrice: number | null } | null, modifiers: Array<{ code: string, name: string, priceDelta: number, groupCode: string, groupName: string, selectionType: string, minSelect: number, maxSelect: number | null, defaultSelected: boolean }>, packs: Array<{ code: string, unitName: string, baseQty: number, price: number }> } };
+export type MobilePosScanQuery = { bmsPosScan: { sku: string, size: string, productName: string, receiptName: string, baseQty: number, packCode: string, unitName: string, packPrice: number, basePrice: number, available: number, stockTracked: boolean, serialTracked: boolean, offlineRetailEligible: boolean, scaleBarcode: string | null, imageUrl: string | null, priceTiers: Array<{ minQty: number, scope: string | null, size: string | null, unitPrice: number | null, discountPct: number | null }>, promotion: { id: string | null, buySku: string | null, buySize: string | null, giftSku: string | null, giftSize: string | null, kind: string, buyQty: number, getQty: number | null, bundlePrice: number | null } | null, modifiers: Array<{ code: string, name: string, priceDelta: number, groupCode: string, groupName: string, selectionType: string, minSelect: number, maxSelect: number | null, defaultSelected: boolean }>, packs: Array<{ code: string, unitName: string, baseQty: number, price: number }> } };
 
 export type MobilePosSalesQueryVariables = Exact<{
   q: string | null | undefined;
@@ -12682,17 +17767,24 @@ export type MobilePosSalesQueryVariables = Exact<{
 }>;
 
 
-export type MobilePosSalesQuery = { bmsPosRecentSales: { sales: Array<{ orderId: string, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, lines: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null }> } };
+export type MobilePosSalesQuery = { bmsPosRecentSales: { sales: Array<{ orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null }> } };
 
 export type MobilePosLastSaleQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MobilePosLastSaleQuery = { bmsPosLastSale: { orderId: string, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, lines: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: number, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null } | null };
+export type MobilePosLastSaleQuery = { bmsPosLastSale: { orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null } | null };
+
+export type MobilePosReceiptPreviewQueryVariables = Exact<{
+  orderId: string;
+}>;
+
+
+export type MobilePosReceiptPreviewQuery = { bmsPosRecentSales: { sales: Array<{ orderId: string, pickupQueueLabel: string | null, taxRequestUrl: string | null, receiptNo: string | null, billNo: string | null, soldAt: string, offlineTenderedAt: string | null, offlineSyncedAt: string | null, total: number, orderStatus: string, locationName: string | null, branchCode: string | null, posLabel: string | null, cashierName: string | null, memberName: string | null, memberNo: string | null, sourceChannel: string, restaurantServiceMode: string | null, paymentMethod: string | null, paymentRef: string | null, cashTendered: number | null, cashChange: number | null, returnEligible: boolean, returnBlockedReason: string | null, voidedAt: string | null, roundingAmount: number, promotionNotes: Array<string> | null, boardGameTimeNotes: Array<string> | null, lines: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packCode: string, unitName: string, packQty: number, packPrice: number, baseQty: number, lineTotal: number, refundablePackQty: number, returnedPackQty: number }>, payments: Array<{ id: string, method: string, amount: number, ref: string | null, cashTendered: number | null, cashChange: number | null }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null }>, returnEvents: Array<{ id: string, isVoid: boolean, note: string | null, refundAmount: number, returnedAt: string, returnedByName: string | null, approvedByName: string | null, settlementStatus: string, items: Array<{ orderItemId: string, sku: string, size: string, receiptName: string, packQty: number, refundAmount: number }>, refunds: Array<{ id: string, method: string, amount: number, completedAt: string | null, externalRef: string | null, paymentId: string }> }>, discountLines: Array<{ label: string, amount: number }>, extraLines: Array<{ label: string, qty: number, unitAmount: number, amount: number }> | null, vat: { rate: number, taxableAmount: number, exemptAmount: number, netBeforeVat: number, vatAmount: number, roundingAmount: number } | null }> } };
 
 export type MobilePosParkedSalesQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MobilePosParkedSalesQuery = { bmsPosParkedSales: { parked: Array<{ id: string, label: string, createdAt: string, itemCount: number, subtotalHint: number, parkedByName: string | null, pharmacyReview: { assessmentId: string, caseCode: string, status: string | null, canResume: boolean, requiresSafetyCheck: boolean } | null, cart: { version: number, couponCode: string | null, pointsToRedeem: string | null, extraLines: Array<{ label: string, unitAmount: string }> | null, pharmacyReview: { assessmentId: string, caseCode: string, requiresSafetyCheck: boolean } | null, member: { customerId: string | null, memberNo: string | null, name: string | null, phone: string | null, pointsBalance: number | null, pointsUsable: number | null } | null, lines: Array<{ key: string | null, sku: string | null, size: string | null, productName: string | null, receiptName: string | null, packCode: string | null, unitName: string | null, packQty: number | null, packPrice: number | null, basePrice: number | null, baseQty: number | null, available: number | null, imageUrl: string | null, modifierCodes: Array<string> | null, serialTracked: boolean | null, scaleBarcode: string | null, serials: Array<string> | null }> } | null }> } };
+export type MobilePosParkedSalesQuery = { bmsPosParkedSales: { parked: Array<{ id: string, label: string, createdAt: string, itemCount: number, subtotalHint: number, parkedByName: string | null, pharmacyReview: { assessmentId: string, caseCode: string, status: string | null, canResume: boolean, requiresSafetyCheck: boolean } | null, cart: { version: number, couponCode: string | null, pointsToRedeem: string | null, extraLines: Array<{ label: string, unitAmount: string }> | null, openItems: Array<{ label: string, qty: number, unitAmount: number, vatCategory: string }> | null, pharmacyReview: { assessmentId: string, caseCode: string, requiresSafetyCheck: boolean } | null, member: { customerId: string | null, memberNo: string | null, name: string | null, phone: string | null, pointsBalance: number | null, pointsUsable: number | null } | null, lines: Array<{ key: string | null, sku: string | null, size: string | null, productName: string | null, receiptName: string | null, packCode: string | null, unitName: string | null, packQty: number | null, packPrice: number | null, basePrice: number | null, baseQty: number | null, available: number | null, imageUrl: string | null, modifierCodes: Array<string> | null, serialTracked: boolean | null, scaleBarcode: string | null, serials: Array<string> | null }> } | null }> } };
 
 export type MobilePosMembersQueryVariables = Exact<{
   q: string | null | undefined;
@@ -12751,19 +17843,19 @@ export type MobileKitchenTicketsQueryVariables = Exact<{
 }>;
 
 
-export type MobileKitchenTicketsQuery = { bmsPosKitchenTickets: { generatedAt: string, stations: Array<{ id: string, name: string, sortOrder: number }>, stationSlas: Array<{ stationRef: string, warnMinutes: number, lateMinutes: number }>, tickets: Array<{ id: string, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string }> } };
+export type MobileKitchenTicketsQuery = { bmsPosKitchenTickets: { generatedAt: string, stations: Array<{ id: string, name: string, sortOrder: number }>, stationSlas: Array<{ stationRef: string, warnMinutes: number, lateMinutes: number }>, tickets: Array<{ id: string, pickupQueueLabel: string | null, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string }> } };
 
 export type MobileRestaurantIncomingQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MobileRestaurantIncomingQuery = { bmsPosRestaurantIncoming: { config: { accepting: boolean, paused: boolean, reason: string | null, hours: Array<{ day: number, open: string, close: string }> }, orders: Array<{ id: string, channel: string, customerRef: string | null, status: string, fulfillmentType: string, createdAt: string, promisedAt: string | null, amountDue: number, items: Array<{ orderItemId: number, sku: string, size: string, name: string | null, unitName: string | null, qty: number, modifierCodes: Array<string> | null }> }>, refunds: Array<{ id: string, orderId: string, method: string, amount: number, channel: string, customerRef: string | null, createdAt: string, cancelledBy: string | null }> } };
+export type MobileRestaurantIncomingQuery = { bmsPosRestaurantIncoming: { config: { accepting: boolean, paused: boolean, reason: string | null, hours: Array<{ day: number, open: string, close: string }> }, orders: Array<{ id: string, channel: string, customerRef: string | null, status: string, fulfillmentType: string, createdAt: string, promisedAt: string | null, amountDue: number, items: Array<{ orderItemId: string, sku: string, size: string, name: string | null, unitName: string | null, qty: number, modifierCodes: Array<string> | null }> }>, refunds: Array<{ id: string, orderId: string, method: string, amount: number, channel: string, customerRef: string | null, createdAt: string, cancelledBy: string | null }> } };
 
 export type MobilePosSaleMutationVariables = Exact<{
   input: BmsPosSaleInput;
 }>;
 
 
-export type MobilePosSaleMutation = { bmsPosSale: { status: string, reason: string | null, orderId: string | null, receiptNo: string | null, billNo: string | null, subtotal: number | null, discount: number | null, total: number | null, cashTendered: number | null, cashChange: number | null, pointsUsed: number | null, pointsEarned: number | null, pointsBalance: number | null, code: string | null, available: number | null, requested: number | null, serial: string | null, roundingAmount: number | null, replayed: boolean | null, blockers: Array<{ sku: string, status: string, salePolicy: string, requested: number | null, maxQuantity: number | null }> | null } };
+export type MobilePosSaleMutation = { bmsPosSale: { status: string, reason: string | null, orderId: string | null, receiptNo: string | null, billNo: string | null, subtotal: number | null, discount: number | null, total: number | null, cashTendered: number | null, cashChange: number | null, pointsUsed: number | null, pointsEarned: number | null, pointsBalance: number | null, code: string | null, available: number | null, requested: number | null, serial: string | null, roundingAmount: number | null, replayed: boolean | null, pickupQueueError: string | null, blockers: Array<{ sku: string, status: string, salePolicy: string, requested: number | null, maxQuantity: number | null }> | null, pickupQueue: { id: string, queueNo: number, label: string } | null } };
 
 export type MobilePosSaleRecoveryQueryVariables = Exact<{
   input: BmsPosSaleRecoveryInput;
@@ -12777,7 +17869,7 @@ export type MobilePosReturnMutationVariables = Exact<{
 }>;
 
 
-export type MobilePosReturnMutation = { bmsPosReturn: { status: string, reason: string | null, orderId: string | null, posReturnId: string | null, refundAmount: number | null, settlementStatus: string | null, creditNoteNo: string | null, returnedAt: string | null, replayed: boolean | null, returnedItems: Array<{ orderItemId: number, packQty: number, refundAmount: number }> | null, refunds: Array<{ id: string, paymentId: string, method: string, amount: number, status: string, externalRef: string | null, completedAt: string | null }> | null } };
+export type MobilePosReturnMutation = { bmsPosReturn: { status: string, reason: string | null, orderId: string | null, posReturnId: string | null, refundAmount: number | null, settlementStatus: string | null, creditNoteNo: string | null, returnedAt: string | null, replayed: boolean | null, returnedItems: Array<{ orderItemId: string, packQty: number, refundAmount: number }> | null, refunds: Array<{ id: string, paymentId: string, method: string, amount: number, status: string, externalRef: string | null, completedAt: string | null }> | null } };
 
 export type MobilePosVoidMutationVariables = Exact<{
   input: BmsPosVoidInput;
@@ -12845,14 +17937,14 @@ export type MobileRestaurantSettleCheckMutationVariables = Exact<{
 }>;
 
 
-export type MobileRestaurantSettleCheckMutation = { bmsPosRestaurantSettleCheck: { status: string | null, reason: string | null, orderId: string | null, receiptNo: string | null, billNo: string | null, total: number | null, cashTendered: number | null, cashChange: number | null, replayed: boolean | null, check: { id: string, serviceMode: string, tableId: string | null, tableCode: string, tableName: string, areaName: string, status: string, version: number, guestCount: number, amountDue: number, openedAt: string | null, reservationStatus: string | null, reservationLost: boolean, hasCurrentOrder: boolean, splitGroupNo: number, items: Array<{ id: string, sku: string, size: string, productName: string, packCode: string | null, unitName: string | null, packQty: number, packPrice: number | null, baseQty: number | null, lineAmount: number | null, status: string, kitchenStatus: string | null, kitchenNote: string | null, modifierCodes: Array<string>, modifierNames: Array<string>, roundNo: number | null, sentAt: string | null }> } | null } };
+export type MobileRestaurantSettleCheckMutation = { bmsPosRestaurantSettleCheck: { pickupQueueError: string | null, status: string | null, reason: string | null, orderId: string | null, receiptNo: string | null, billNo: string | null, total: number | null, cashTendered: number | null, cashChange: number | null, replayed: boolean | null, pickupQueue: { id: string, queueNo: number, label: string } | null, check: { id: string, serviceMode: string, tableId: string | null, tableCode: string, tableName: string, areaName: string, status: string, version: number, guestCount: number, amountDue: number, openedAt: string | null, reservationStatus: string | null, reservationLost: boolean, hasCurrentOrder: boolean, splitGroupNo: number, items: Array<{ id: string, sku: string, size: string, productName: string, packCode: string | null, unitName: string | null, packQty: number, packPrice: number | null, baseQty: number | null, lineAmount: number | null, status: string, kitchenStatus: string | null, kitchenNote: string | null, modifierCodes: Array<string>, modifierNames: Array<string>, roundNo: number | null, sentAt: string | null }> } | null } };
 
 export type MobileKitchenTicketStatusMutationVariables = Exact<{
   input: BmsPosKitchenTicketStatusInput;
 }>;
 
 
-export type MobileKitchenTicketStatusMutation = { bmsPosKitchenTicketStatus: { status: string | null, reason: string | null, ticket: { id: string, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string } | null } };
+export type MobileKitchenTicketStatusMutation = { bmsPosKitchenTicketStatus: { status: string | null, reason: string | null, ticket: { id: string, pickupQueueLabel: string | null, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string } | null } };
 
 export type MobileRestaurantAcceptIncomingMutationVariables = Exact<{
   input: BmsPosRestaurantAcceptIncomingOrderInput;
@@ -12901,7 +17993,7 @@ export type MobilePosPurchaseOrdersQueryVariables = Exact<{
 }>;
 
 
-export type MobilePosPurchaseOrdersQuery = { bmsPosPurchaseOrders: { orders: Array<{ id: string, status: BmsPurchaseStatus, qtyOrdered: number, qtyReceived: number, total: number, note: string | null, createdAt: string, updatedAt: string, supplier: { id: string, name: string } | null, items: Array<{ sku: string, size: string, qtyOrdered: number, qtyReceived: number, unitCost: number, supplierSku: string | null, supplierProductName: string | null }> }> } };
+export type MobilePosPurchaseOrdersQuery = { bmsPosPurchaseOrders: { orders: Array<{ id: string, status: BmsPurchaseStatus, qtyOrdered: number, qtyReceived: number, total: number, note: string | null, createdAt: string, updatedAt: string, supplier: { id: string, name: string } | null, items: Array<{ sku: string, size: string, qtyOrdered: number, qtyReceived: number, unitCost: number, supplierSku: string | null, supplierProductName: string | null, supplierUnitName: string | null, baseQtyPerSupplierUnit: number | null }> }> } };
 
 export type MobilePosPurchaseOrderQueryVariables = Exact<{
   credentials: BmsPosCredentialsInput;
@@ -12909,12 +18001,40 @@ export type MobilePosPurchaseOrderQueryVariables = Exact<{
 }>;
 
 
-export type MobilePosPurchaseOrderQuery = { bmsPosPurchaseOrder: { id: string, status: BmsPurchaseStatus, qtyOrdered: number, qtyReceived: number, total: number, note: string | null, createdAt: string, updatedAt: string, supplier: { id: string, name: string } | null, items: Array<{ sku: string, size: string, qtyOrdered: number, qtyReceived: number, unitCost: number, supplierSku: string | null, supplierProductName: string | null }> } | null };
+export type MobilePosPurchaseOrderQuery = { bmsPosPurchaseOrder: { id: string, status: BmsPurchaseStatus, qtyOrdered: number, qtyReceived: number, total: number, note: string | null, createdAt: string, updatedAt: string, supplier: { id: string, name: string } | null, items: Array<{ sku: string, size: string, qtyOrdered: number, qtyReceived: number, unitCost: number, supplierSku: string | null, supplierProductName: string | null, supplierUnitName: string | null, baseQtyPerSupplierUnit: number | null }> } | null };
 
 export type MobileRestaurantQrOrdersQueryVariables = Exact<{ [key: string]: never; }>;
 
 
 export type MobileRestaurantQrOrdersQuery = { bmsPosRestaurantQrOrders: { submissions: Array<{ id: string, checkId: string, tableId: string, tableCode: string, tableName: string, status: string, estimatedTotal: number, submittedAt: string, reviewedAt: string | null, rejectionReason: string | null, items: Array<{ id: string, sku: string, size: string, productName: string, packCode: string | null, packQty: number, estimatedUnitPrice: number, modifierCodes: Array<string>, modifierNames: Array<string>, kitchenNote: string | null, acceptedCheckItemId: string | null }> }> } };
+
+export type MobileRestaurantKioskOrdersQueryVariables = Exact<{
+  requestCode: string | null | undefined;
+}>;
+
+
+export type MobileRestaurantKioskOrdersQuery = { bmsPosRestaurantKioskOrders: { active: boolean, pendingCount: number, openShiftCount: number, submissions: Array<{ id: string, serviceMode: string, status: string, checkId: string | null, checkStatus: string | null, orderId: string | null, tableCode: string | null, tableName: string | null, areaName: string | null, splitGroupNo: number | null, submittedAt: string, reviewedAt: string | null, rejectionReason: string | null, items: Array<{ sku: string, productName: string, size: string | null, packQty: number, modifierCodes: Array<string>, kitchenNote: string | null }> }> } };
+
+export type MobileRestaurantKioskPreviewMutationVariables = Exact<{
+  input: BmsPosRestaurantKioskPreviewInput;
+}>;
+
+
+export type MobileRestaurantKioskPreviewMutation = { bmsPosRestaurantKioskPreview: { submissionId: string, serviceMode: string, priceChanged: boolean, submittedLines: Array<{ unitPrice: number | null, lineAmount: number | null } | null> | null, quote: { fingerprint: string, total: number, lines: Array<{ sku: string, productName: string, size: string, packQty: number, unitPrice: number, lineAmount: number, modifiers: Array<{ code: string, name: string, priceDelta: number }> }> }, check: { id: string, version: number, tableId: string, tableCode: string, tableName: string, areaName: string, splitGroupNo: number, openedAt: string } | null } };
+
+export type MobileRestaurantKioskAcceptMutationVariables = Exact<{
+  input: BmsPosRestaurantKioskAcceptInput;
+}>;
+
+
+export type MobileRestaurantKioskAcceptMutation = { bmsPosRestaurantKioskAccept: { status: string, reason: string | null, replayed: boolean | null, kitchenTickets: number | null, check: { id: string } | null } };
+
+export type MobileRestaurantKioskRejectMutationVariables = Exact<{
+  input: BmsPosRestaurantKioskRejectInput;
+}>;
+
+
+export type MobileRestaurantKioskRejectMutation = { bmsPosRestaurantKioskReject: { status: string, reason: string | null, replayed: boolean | null } };
 
 export type MobileRestaurantServiceCallsQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -13008,7 +18128,7 @@ export type MobileKitchenTicketsStatusMutationVariables = Exact<{
 }>;
 
 
-export type MobileKitchenTicketsStatusMutation = { bmsPosKitchenTicketsStatus: { status: string | null, reason: string | null, tickets: Array<{ id: string, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string }> | null } };
+export type MobileKitchenTicketsStatusMutation = { bmsPosKitchenTicketsStatus: { status: string | null, reason: string | null, tickets: Array<{ id: string, pickupQueueLabel: string | null, checkId: string | null, orderId: string | null, orderItemId: string, source: string, tableCode: string | null, tableName: string | null, roundNo: number | null, station: string | null, stationId: string | null, status: string, productSku: string, productName: string, size: string, qty: number, packQty: number | null, modifierCodes: Array<string>, kitchenNote: string | null, createdAt: string, updatedAt: string }> | null } };
 
 export type MobileRestaurantFloorSetupMutationVariables = Exact<{
   input: BmsPosRestaurantFloorSetupInput;
@@ -13207,6 +18327,16 @@ export type MobilePosStockCountsQueryVariables = Exact<{
 
 
 export type MobilePosStockCountsQuery = { bmsPosStockCounts: { deviceLocationId: string, counts: Array<{ id: string, countNo: string, locationId: string, locationName: string | null, status: string, note: string | null, createdByName: string | null, appliedAt: string | null, createdAt: string, varianceUnits: number, items: Array<{ id: number, sku: string, productName: string | null, size: string, snapshotQty: number, countedQty: number, variance: number, note: string | null }> }> } };
+
+export type MobilePosStockSearchQueryVariables = Exact<{
+  credentials: BmsPosCredentialsInput;
+  q?: string | null | undefined;
+  limit?: number | null | undefined;
+  offset?: number | null | undefined;
+}>;
+
+
+export type MobilePosStockSearchQuery = { bmsPosStockSearch: { nextOffset: number | null, items: Array<{ sku: string, name: string, size: string, locationId: string, locationName: string, currentStock: number, reservedStock: number, quarantineStock: number, available: number, incomingStock: number, reorderPoint: number, stockPolicy: string, baseUnit: string, displayUnit: string | null, displayPrecision: number, lotTracked: boolean, expiryTracked: boolean, serialTracked: boolean, bundle: boolean, transferSupported: boolean, countSupported: boolean, operationBlockReason: string | null }> } };
 
 export type MobilePosCreateStockCountMutationVariables = Exact<{
   input: BmsPosStockCountCreateInput;
@@ -13546,21 +18676,37 @@ export type MobileOrderChangedSubscriptionVariables = Exact<{ [key: string]: nev
 
 export type MobileOrderChangedSubscription = { bmsOrderChanged: { eventId: string, eventType: string, schemaVersion: number, tenantId: string, locationId: string | null, userId: string | null, actorType: string, actorId: string | null, deviceId: string | null, entityType: string, entityId: string, aggregateVersion: number | null, updatedAt: string | null, occurredAt: string, payload: unknown } };
 
+export type MobilePickupQueueEntryFieldsFragment = { id: string, label: string, status: string, readySource: string | null, createdAt: string, readyAt: string | null, calledAt: string | null };
+
+export type MobilePosPickupQueueQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type MobilePosPickupQueueQuery = { bmsPosPickupQueue: Array<{ id: string, label: string, status: string, readySource: string | null, createdAt: string, readyAt: string | null, calledAt: string | null }> };
+
+export type MobilePosPickupQueueActionMutationVariables = Exact<{
+  input: BmsPosPickupQueueActionInput;
+}>;
+
+
+export type MobilePosPickupQueueActionMutation = { bmsPosPickupQueueAction: { id: string, label: string, status: string, readySource: string | null, createdAt: string, readyAt: string | null, calledAt: string | null } };
+
 export const MobileRealtimeEventFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRealtimeEventFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"RealtimeEvent"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"eventId"}},{"kind":"Field","name":{"kind":"Name","value":"eventType"}},{"kind":"Field","name":{"kind":"Name","value":"schemaVersion"}},{"kind":"Field","name":{"kind":"Name","value":"tenantId"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"userId"}},{"kind":"Field","name":{"kind":"Name","value":"actorType"}},{"kind":"Field","name":{"kind":"Name","value":"actorId"}},{"kind":"Field","name":{"kind":"Name","value":"deviceId"}},{"kind":"Field","name":{"kind":"Name","value":"entityType"}},{"kind":"Field","name":{"kind":"Name","value":"entityId"}},{"kind":"Field","name":{"kind":"Name","value":"aggregateVersion"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"occurredAt"}},{"kind":"Field","name":{"kind":"Name","value":"payload"}}]}}]} as unknown as DocumentNode<MobileRealtimeEventFieldsFragment, unknown>;
-export const MobilePosReceiptFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosReceiptFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceipt"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"soldAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineTenderedAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineSyncedAt"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"orderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"cashierName"}},{"kind":"Field","name":{"kind":"Name","value":"memberName"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"sourceChannel"}},{"kind":"Field","name":{"kind":"Name","value":"restaurantServiceMode"}},{"kind":"Field","name":{"kind":"Name","value":"paymentMethod"}},{"kind":"Field","name":{"kind":"Name","value":"paymentRef"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"returnEligible"}},{"kind":"Field","name":{"kind":"Name","value":"returnBlockedReason"}},{"kind":"Field","name":{"kind":"Name","value":"voidedAt"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineTotal"}},{"kind":"Field","name":{"kind":"Name","value":"refundablePackQty"}},{"kind":"Field","name":{"kind":"Name","value":"returnedPackQty"}}]}},{"kind":"Field","name":{"kind":"Name","value":"payments"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"ref"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}}]}},{"kind":"Field","name":{"kind":"Name","value":"returnEvents"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"isVoid"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedByName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"discountLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"taxableAmount"}},{"kind":"Field","name":{"kind":"Name","value":"exemptAmount"}},{"kind":"Field","name":{"kind":"Name","value":"netBeforeVat"}},{"kind":"Field","name":{"kind":"Name","value":"vatAmount"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}}]}}]}}]} as unknown as DocumentNode<MobilePosReceiptFieldsFragment, unknown>;
+export const MobilePosReceiptFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosReceiptFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceipt"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"taxRequestUrl"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"soldAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineTenderedAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineSyncedAt"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"orderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"posLabel"}},{"kind":"Field","name":{"kind":"Name","value":"cashierName"}},{"kind":"Field","name":{"kind":"Name","value":"memberName"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"sourceChannel"}},{"kind":"Field","name":{"kind":"Name","value":"restaurantServiceMode"}},{"kind":"Field","name":{"kind":"Name","value":"paymentMethod"}},{"kind":"Field","name":{"kind":"Name","value":"paymentRef"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"returnEligible"}},{"kind":"Field","name":{"kind":"Name","value":"returnBlockedReason"}},{"kind":"Field","name":{"kind":"Name","value":"voidedAt"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineTotal"}},{"kind":"Field","name":{"kind":"Name","value":"refundablePackQty"}},{"kind":"Field","name":{"kind":"Name","value":"returnedPackQty"}}]}},{"kind":"Field","name":{"kind":"Name","value":"payments"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"ref"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}}]}},{"kind":"Field","name":{"kind":"Name","value":"returnEvents"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"isVoid"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedByName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"discountLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"extraLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"unitAmount"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"promotionNotes"}},{"kind":"Field","name":{"kind":"Name","value":"boardGameTimeNotes"}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"taxableAmount"}},{"kind":"Field","name":{"kind":"Name","value":"exemptAmount"}},{"kind":"Field","name":{"kind":"Name","value":"netBeforeVat"}},{"kind":"Field","name":{"kind":"Name","value":"vatAmount"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}}]}}]}}]} as unknown as DocumentNode<MobilePosReceiptFieldsFragment, unknown>;
 export const MobileRestaurantCheckFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantCheckFieldsFragment, unknown>;
-export const MobileKitchenTicketFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketFieldsFragment, unknown>;
+export const MobileKitchenTicketFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketFieldsFragment, unknown>;
 export const MobilePosStockTransferFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosStockTransferFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsMobileStockTransfer"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"transferNo"}},{"kind":"Field","name":{"kind":"Name","value":"fromLocationId"}},{"kind":"Field","name":{"kind":"Name","value":"fromLocationName"}},{"kind":"Field","name":{"kind":"Name","value":"toLocationId"}},{"kind":"Field","name":{"kind":"Name","value":"toLocationName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"receivingNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdByName"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}},{"kind":"Field","name":{"kind":"Name","value":"receivedAt"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"receivedQty"}},{"kind":"Field","name":{"kind":"Name","value":"damagedQty"}},{"kind":"Field","name":{"kind":"Name","value":"missingQty"}},{"kind":"Field","name":{"kind":"Name","value":"discrepancyReason"}},{"kind":"Field","name":{"kind":"Name","value":"discrepancyNote"}}]}}]}}]} as unknown as DocumentNode<MobilePosStockTransferFieldsFragment, unknown>;
 export const MobilePosStockCountFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosStockCountFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsMobileStockCount"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"countNo"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"createdByName"}},{"kind":"Field","name":{"kind":"Name","value":"appliedAt"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"varianceUnits"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"snapshotQty"}},{"kind":"Field","name":{"kind":"Name","value":"countedQty"}},{"kind":"Field","name":{"kind":"Name","value":"variance"}},{"kind":"Field","name":{"kind":"Name","value":"note"}}]}}]}}]} as unknown as DocumentNode<MobilePosStockCountFieldsFragment, unknown>;
 export const MobilePosBoardGameSessionSummaryFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosBoardGameSessionSummaryFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosBoardGameSessionSummary"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sessionId"}},{"kind":"Field","name":{"kind":"Name","value":"seatingId"}},{"kind":"Field","name":{"kind":"Name","value":"sessionIds"}},{"kind":"Field","name":{"kind":"Name","value":"sessionCount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"billingMode"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"startedAt"}},{"kind":"Field","name":{"kind":"Name","value":"expectedEndAt"}},{"kind":"Field","name":{"kind":"Name","value":"nextAlertAt"}},{"kind":"Field","name":{"kind":"Name","value":"endedAt"}},{"kind":"Field","name":{"kind":"Name","value":"alertBeforeMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"alertStatus"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"billingGroupCount"}},{"kind":"Field","name":{"kind":"Name","value":"awaitingPaymentCount"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}}]}}]} as unknown as DocumentNode<MobilePosBoardGameSessionSummaryFieldsFragment, unknown>;
 export const MobilePosBoardGameWaitlistEntryFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosBoardGameWaitlistEntryFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosBoardGameWaitlistEntry"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"serviceDate"}},{"kind":"Field","name":{"kind":"Name","value":"queueNo"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"partySize"}},{"kind":"Field","name":{"kind":"Name","value":"guestName"}},{"kind":"Field","name":{"kind":"Name","value":"guestPhone"}},{"kind":"Field","name":{"kind":"Name","value":"guestEmail"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"preferredAreaId"}},{"kind":"Field","name":{"kind":"Name","value":"preferredAreaName"}},{"kind":"Field","name":{"kind":"Name","value":"reservedFor"}},{"kind":"Field","name":{"kind":"Name","value":"reservedDurationMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"reservedTableId"}},{"kind":"Field","name":{"kind":"Name","value":"reservedTableCode"}},{"kind":"Field","name":{"kind":"Name","value":"confirmedAt"}},{"kind":"Field","name":{"kind":"Name","value":"checkedInAt"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"reviewedAt"}},{"kind":"Field","name":{"kind":"Name","value":"rejectionReason"}},{"kind":"Field","name":{"kind":"Name","value":"reminderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reminderSentAt"}},{"kind":"Field","name":{"kind":"Name","value":"decisionNotificationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"depositPolicy"}},{"kind":"Field","name":{"kind":"Name","value":"depositAmount"}},{"kind":"Field","name":{"kind":"Name","value":"depositStatus"}},{"kind":"Field","name":{"kind":"Name","value":"depositDueAt"}},{"kind":"Field","name":{"kind":"Name","value":"depositRefundEligibleUntil"}},{"kind":"Field","name":{"kind":"Name","value":"seatedTableId"}},{"kind":"Field","name":{"kind":"Name","value":"seatedTableCode"}},{"kind":"Field","name":{"kind":"Name","value":"seatedSessionId"}},{"kind":"Field","name":{"kind":"Name","value":"calledAt"}},{"kind":"Field","name":{"kind":"Name","value":"seatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"closedAt"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]} as unknown as DocumentNode<MobilePosBoardGameWaitlistEntryFieldsFragment, unknown>;
-export const PosBootstrapDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"PosBootstrap"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosSession"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"device"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"registeredPosNo"}},{"kind":"Field","name":{"kind":"Name","value":"scanner"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"mode"}},{"kind":"Field","name":{"kind":"Name","value":"prefixKey"}},{"kind":"Field","name":{"kind":"Name","value":"suffixKey"}},{"kind":"Field","name":{"kind":"Name","value":"maxGapMs"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"location"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"vatCode"}},{"kind":"Field","name":{"kind":"Name","value":"pharmacistName"}}]}},{"kind":"Field","name":{"kind":"Name","value":"shift"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"deviceId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"openedBy"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"openingFloat"}},{"kind":"Field","name":{"kind":"Name","value":"countedCash"}},{"kind":"Field","name":{"kind":"Name","value":"expectedCash"}},{"kind":"Field","name":{"kind":"Name","value":"cashVariance"}},{"kind":"Field","name":{"kind":"Name","value":"closedAt"}},{"kind":"Field","name":{"kind":"Name","value":"pharmacistUserId"}}]}},{"kind":"Field","name":{"kind":"Name","value":"shiftReturnSummary"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"returnCount"}},{"kind":"Field","name":{"kind":"Name","value":"returnTotal"}},{"kind":"Field","name":{"kind":"Name","value":"settledTotal"}},{"kind":"Field","name":{"kind":"Name","value":"pendingTotal"}},{"kind":"Field","name":{"kind":"Name","value":"pendingCount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"cashiers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"email"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"isPharmacist"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}},{"kind":"Field","name":{"kind":"Name","value":"posOnly"}}]}},{"kind":"Field","name":{"kind":"Name","value":"purchaseReceivers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}}]}},{"kind":"Field","name":{"kind":"Name","value":"approvers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"isPharmacist"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}},{"kind":"Field","name":{"kind":"Name","value":"approvals"}}]}},{"kind":"Field","name":{"kind":"Name","value":"kitchenOperators"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}}]}},{"kind":"Field","name":{"kind":"Name","value":"store"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"taxId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptLanguageMode"}},{"kind":"Field","name":{"kind":"Name","value":"address"}},{"kind":"Field","name":{"kind":"Name","value":"phone"}},{"kind":"Field","name":{"kind":"Name","value":"logoUrl"}}]}},{"kind":"Field","name":{"kind":"Name","value":"surface"}},{"kind":"Field","name":{"kind":"Name","value":"businessArchetype"}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"registered"}},{"kind":"Field","name":{"kind":"Name","value":"priceIncludesVat"}},{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"calendarEra"}},{"kind":"Field","name":{"kind":"Name","value":"cashRounding"}}]}}]}}]}}]} as unknown as DocumentNode<PosBootstrapQuery, PosBootstrapQueryVariables>;
+export const MobilePickupQueueEntryFieldsFragmentDoc = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePickupQueueEntryFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosPickupQueueEntry"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"readySource"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"readyAt"}},{"kind":"Field","name":{"kind":"Name","value":"calledAt"}}]}}]} as unknown as DocumentNode<MobilePickupQueueEntryFieldsFragment, unknown>;
+export const PosBootstrapDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"PosBootstrap"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosSession"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"device"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"registeredPosNo"}},{"kind":"Field","name":{"kind":"Name","value":"scanner"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"mode"}},{"kind":"Field","name":{"kind":"Name","value":"prefixKey"}},{"kind":"Field","name":{"kind":"Name","value":"suffixKey"}},{"kind":"Field","name":{"kind":"Name","value":"maxGapMs"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"location"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"vatCode"}},{"kind":"Field","name":{"kind":"Name","value":"pharmacistName"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueue"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"enabled"}},{"kind":"Field","name":{"kind":"Name","value":"autoHideMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"showPreparing"}},{"kind":"Field","name":{"kind":"Name","value":"boardMessage"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"shift"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"deviceId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"openedBy"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"openingFloat"}},{"kind":"Field","name":{"kind":"Name","value":"countedCash"}},{"kind":"Field","name":{"kind":"Name","value":"expectedCash"}},{"kind":"Field","name":{"kind":"Name","value":"cashVariance"}},{"kind":"Field","name":{"kind":"Name","value":"closedAt"}},{"kind":"Field","name":{"kind":"Name","value":"pharmacistUserId"}}]}},{"kind":"Field","name":{"kind":"Name","value":"shiftReturnSummary"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"returnCount"}},{"kind":"Field","name":{"kind":"Name","value":"returnTotal"}},{"kind":"Field","name":{"kind":"Name","value":"settledTotal"}},{"kind":"Field","name":{"kind":"Name","value":"pendingTotal"}},{"kind":"Field","name":{"kind":"Name","value":"pendingCount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"cashiers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"email"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"isPharmacist"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}},{"kind":"Field","name":{"kind":"Name","value":"posOnly"}}]}},{"kind":"Field","name":{"kind":"Name","value":"purchaseReceivers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}}]}},{"kind":"Field","name":{"kind":"Name","value":"approvers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"isPharmacist"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}},{"kind":"Field","name":{"kind":"Name","value":"approvals"}}]}},{"kind":"Field","name":{"kind":"Name","value":"kitchenOperators"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}}]}},{"kind":"Field","name":{"kind":"Name","value":"store"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"taxId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptLanguageMode"}},{"kind":"Field","name":{"kind":"Name","value":"address"}},{"kind":"Field","name":{"kind":"Name","value":"phone"}},{"kind":"Field","name":{"kind":"Name","value":"logoUrl"}}]}},{"kind":"Field","name":{"kind":"Name","value":"surface"}},{"kind":"Field","name":{"kind":"Name","value":"businessArchetype"}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"registered"}},{"kind":"Field","name":{"kind":"Name","value":"priceIncludesVat"}},{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"calendarEra"}},{"kind":"Field","name":{"kind":"Name","value":"cashRounding"}}]}}]}}]}}]} as unknown as DocumentNode<PosBootstrapQuery, PosBootstrapQueryVariables>;
 export const VerifyPosCashierDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"VerifyPosCashier"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosVerifyCashier"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"email"}},{"kind":"Field","name":{"kind":"Name","value":"role"}},{"kind":"Field","name":{"kind":"Name","value":"isPharmacist"}},{"kind":"Field","name":{"kind":"Name","value":"hasPin"}},{"kind":"Field","name":{"kind":"Name","value":"posOnly"}}]}}]}}]} as unknown as DocumentNode<VerifyPosCashierMutation, VerifyPosCashierMutationVariables>;
 export const MobilePosCatalogDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosCatalog"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"q"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}},"defaultValue":{"kind":"StringValue","value":"","block":false}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosCatalogSearch"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"q"},"value":{"kind":"Variable","name":{"kind":"Name","value":"q"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"price"}},{"kind":"Field","name":{"kind":"Name","value":"availability"}},{"kind":"Field","name":{"kind":"Name","value":"availableTotal"}},{"kind":"Field","name":{"kind":"Name","value":"imageUrl"}},{"kind":"Field","name":{"kind":"Name","value":"availableSizes"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"price"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosCatalogQuery, MobilePosCatalogQueryVariables>;
-export const MobilePosScanDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosScan"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"code"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"size"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"packCode"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"surface"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}},"defaultValue":{"kind":"StringValue","value":"RETAIL_POS","block":false}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosScan"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"code"},"value":{"kind":"Variable","name":{"kind":"Name","value":"code"}}},{"kind":"Argument","name":{"kind":"Name","value":"size"},"value":{"kind":"Variable","name":{"kind":"Name","value":"size"}}},{"kind":"Argument","name":{"kind":"Name","value":"packCode"},"value":{"kind":"Variable","name":{"kind":"Name","value":"packCode"}}},{"kind":"Argument","name":{"kind":"Name","value":"surface"},"value":{"kind":"Variable","name":{"kind":"Name","value":"surface"}}},{"kind":"Argument","name":{"kind":"Name","value":"withImage"},"value":{"kind":"BooleanValue","value":true}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"basePrice"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"stockTracked"}},{"kind":"Field","name":{"kind":"Name","value":"serialTracked"}},{"kind":"Field","name":{"kind":"Name","value":"scaleBarcode"}},{"kind":"Field","name":{"kind":"Name","value":"imageUrl"}},{"kind":"Field","name":{"kind":"Name","value":"priceTiers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"minQty"}},{"kind":"Field","name":{"kind":"Name","value":"scope"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"unitPrice"}},{"kind":"Field","name":{"kind":"Name","value":"discountPct"}}]}},{"kind":"Field","name":{"kind":"Name","value":"promotion"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"buyQty"}},{"kind":"Field","name":{"kind":"Name","value":"getQty"}},{"kind":"Field","name":{"kind":"Name","value":"bundlePrice"}}]}},{"kind":"Field","name":{"kind":"Name","value":"modifiers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"priceDelta"}},{"kind":"Field","name":{"kind":"Name","value":"groupCode"}},{"kind":"Field","name":{"kind":"Name","value":"groupName"}},{"kind":"Field","name":{"kind":"Name","value":"selectionType"}},{"kind":"Field","name":{"kind":"Name","value":"minSelect"}},{"kind":"Field","name":{"kind":"Name","value":"maxSelect"}},{"kind":"Field","name":{"kind":"Name","value":"defaultSelected"}}]}},{"kind":"Field","name":{"kind":"Name","value":"packs"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"price"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosScanQuery, MobilePosScanQueryVariables>;
-export const MobilePosSalesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosSales"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"q"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"limit"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}},"defaultValue":{"kind":"IntValue","value":"50"}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRecentSales"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"q"},"value":{"kind":"Variable","name":{"kind":"Name","value":"q"}}},{"kind":"Argument","name":{"kind":"Name","value":"limit"},"value":{"kind":"Variable","name":{"kind":"Name","value":"limit"}}},{"kind":"Argument","name":{"kind":"Name","value":"deviceOnly"},"value":{"kind":"BooleanValue","value":false}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePosReceiptFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosReceiptFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceipt"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"soldAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineTenderedAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineSyncedAt"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"orderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"cashierName"}},{"kind":"Field","name":{"kind":"Name","value":"memberName"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"sourceChannel"}},{"kind":"Field","name":{"kind":"Name","value":"restaurantServiceMode"}},{"kind":"Field","name":{"kind":"Name","value":"paymentMethod"}},{"kind":"Field","name":{"kind":"Name","value":"paymentRef"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"returnEligible"}},{"kind":"Field","name":{"kind":"Name","value":"returnBlockedReason"}},{"kind":"Field","name":{"kind":"Name","value":"voidedAt"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineTotal"}},{"kind":"Field","name":{"kind":"Name","value":"refundablePackQty"}},{"kind":"Field","name":{"kind":"Name","value":"returnedPackQty"}}]}},{"kind":"Field","name":{"kind":"Name","value":"payments"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"ref"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}}]}},{"kind":"Field","name":{"kind":"Name","value":"returnEvents"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"isVoid"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedByName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"discountLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"taxableAmount"}},{"kind":"Field","name":{"kind":"Name","value":"exemptAmount"}},{"kind":"Field","name":{"kind":"Name","value":"netBeforeVat"}},{"kind":"Field","name":{"kind":"Name","value":"vatAmount"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}}]}}]}}]} as unknown as DocumentNode<MobilePosSalesQuery, MobilePosSalesQueryVariables>;
-export const MobilePosLastSaleDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosLastSale"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosLastSale"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePosReceiptFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosReceiptFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceipt"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"soldAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineTenderedAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineSyncedAt"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"orderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"cashierName"}},{"kind":"Field","name":{"kind":"Name","value":"memberName"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"sourceChannel"}},{"kind":"Field","name":{"kind":"Name","value":"restaurantServiceMode"}},{"kind":"Field","name":{"kind":"Name","value":"paymentMethod"}},{"kind":"Field","name":{"kind":"Name","value":"paymentRef"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"returnEligible"}},{"kind":"Field","name":{"kind":"Name","value":"returnBlockedReason"}},{"kind":"Field","name":{"kind":"Name","value":"voidedAt"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineTotal"}},{"kind":"Field","name":{"kind":"Name","value":"refundablePackQty"}},{"kind":"Field","name":{"kind":"Name","value":"returnedPackQty"}}]}},{"kind":"Field","name":{"kind":"Name","value":"payments"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"ref"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}}]}},{"kind":"Field","name":{"kind":"Name","value":"returnEvents"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"isVoid"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedByName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"discountLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"taxableAmount"}},{"kind":"Field","name":{"kind":"Name","value":"exemptAmount"}},{"kind":"Field","name":{"kind":"Name","value":"netBeforeVat"}},{"kind":"Field","name":{"kind":"Name","value":"vatAmount"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}}]}}]}}]} as unknown as DocumentNode<MobilePosLastSaleQuery, MobilePosLastSaleQueryVariables>;
-export const MobilePosParkedSalesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosParkedSales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosParkedSales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"parked"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"subtotalHint"}},{"kind":"Field","name":{"kind":"Name","value":"parkedByName"}},{"kind":"Field","name":{"kind":"Name","value":"pharmacyReview"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"assessmentId"}},{"kind":"Field","name":{"kind":"Name","value":"caseCode"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"canResume"}},{"kind":"Field","name":{"kind":"Name","value":"requiresSafetyCheck"}}]}},{"kind":"Field","name":{"kind":"Name","value":"cart"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"couponCode"}},{"kind":"Field","name":{"kind":"Name","value":"pointsToRedeem"}},{"kind":"Field","name":{"kind":"Name","value":"extraLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"unitAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"pharmacyReview"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"assessmentId"}},{"kind":"Field","name":{"kind":"Name","value":"caseCode"}},{"kind":"Field","name":{"kind":"Name","value":"requiresSafetyCheck"}}]}},{"kind":"Field","name":{"kind":"Name","value":"member"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"customerId"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"phone"}},{"kind":"Field","name":{"kind":"Name","value":"pointsBalance"}},{"kind":"Field","name":{"kind":"Name","value":"pointsUsable"}}]}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"basePrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"imageUrl"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"serialTracked"}},{"kind":"Field","name":{"kind":"Name","value":"scaleBarcode"}},{"kind":"Field","name":{"kind":"Name","value":"serials"}}]}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosParkedSalesQuery, MobilePosParkedSalesQueryVariables>;
+export const MobilePosScanDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosScan"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"code"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"size"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"packCode"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"surface"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}},"defaultValue":{"kind":"StringValue","value":"RETAIL_POS","block":false}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosScan"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"code"},"value":{"kind":"Variable","name":{"kind":"Name","value":"code"}}},{"kind":"Argument","name":{"kind":"Name","value":"size"},"value":{"kind":"Variable","name":{"kind":"Name","value":"size"}}},{"kind":"Argument","name":{"kind":"Name","value":"packCode"},"value":{"kind":"Variable","name":{"kind":"Name","value":"packCode"}}},{"kind":"Argument","name":{"kind":"Name","value":"surface"},"value":{"kind":"Variable","name":{"kind":"Name","value":"surface"}}},{"kind":"Argument","name":{"kind":"Name","value":"withImage"},"value":{"kind":"BooleanValue","value":true}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"basePrice"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"stockTracked"}},{"kind":"Field","name":{"kind":"Name","value":"serialTracked"}},{"kind":"Field","name":{"kind":"Name","value":"offlineRetailEligible"}},{"kind":"Field","name":{"kind":"Name","value":"scaleBarcode"}},{"kind":"Field","name":{"kind":"Name","value":"imageUrl"}},{"kind":"Field","name":{"kind":"Name","value":"priceTiers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"minQty"}},{"kind":"Field","name":{"kind":"Name","value":"scope"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"unitPrice"}},{"kind":"Field","name":{"kind":"Name","value":"discountPct"}}]}},{"kind":"Field","name":{"kind":"Name","value":"promotion"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"buySku"}},{"kind":"Field","name":{"kind":"Name","value":"buySize"}},{"kind":"Field","name":{"kind":"Name","value":"giftSku"}},{"kind":"Field","name":{"kind":"Name","value":"giftSize"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"buyQty"}},{"kind":"Field","name":{"kind":"Name","value":"getQty"}},{"kind":"Field","name":{"kind":"Name","value":"bundlePrice"}}]}},{"kind":"Field","name":{"kind":"Name","value":"modifiers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"priceDelta"}},{"kind":"Field","name":{"kind":"Name","value":"groupCode"}},{"kind":"Field","name":{"kind":"Name","value":"groupName"}},{"kind":"Field","name":{"kind":"Name","value":"selectionType"}},{"kind":"Field","name":{"kind":"Name","value":"minSelect"}},{"kind":"Field","name":{"kind":"Name","value":"maxSelect"}},{"kind":"Field","name":{"kind":"Name","value":"defaultSelected"}}]}},{"kind":"Field","name":{"kind":"Name","value":"packs"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"price"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosScanQuery, MobilePosScanQueryVariables>;
+export const MobilePosSalesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosSales"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"q"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"limit"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}},"defaultValue":{"kind":"IntValue","value":"50"}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRecentSales"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"q"},"value":{"kind":"Variable","name":{"kind":"Name","value":"q"}}},{"kind":"Argument","name":{"kind":"Name","value":"limit"},"value":{"kind":"Variable","name":{"kind":"Name","value":"limit"}}},{"kind":"Argument","name":{"kind":"Name","value":"deviceOnly"},"value":{"kind":"BooleanValue","value":false}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePosReceiptFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosReceiptFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceipt"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"taxRequestUrl"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"soldAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineTenderedAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineSyncedAt"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"orderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"posLabel"}},{"kind":"Field","name":{"kind":"Name","value":"cashierName"}},{"kind":"Field","name":{"kind":"Name","value":"memberName"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"sourceChannel"}},{"kind":"Field","name":{"kind":"Name","value":"restaurantServiceMode"}},{"kind":"Field","name":{"kind":"Name","value":"paymentMethod"}},{"kind":"Field","name":{"kind":"Name","value":"paymentRef"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"returnEligible"}},{"kind":"Field","name":{"kind":"Name","value":"returnBlockedReason"}},{"kind":"Field","name":{"kind":"Name","value":"voidedAt"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineTotal"}},{"kind":"Field","name":{"kind":"Name","value":"refundablePackQty"}},{"kind":"Field","name":{"kind":"Name","value":"returnedPackQty"}}]}},{"kind":"Field","name":{"kind":"Name","value":"payments"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"ref"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}}]}},{"kind":"Field","name":{"kind":"Name","value":"returnEvents"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"isVoid"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedByName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"discountLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"extraLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"unitAmount"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"promotionNotes"}},{"kind":"Field","name":{"kind":"Name","value":"boardGameTimeNotes"}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"taxableAmount"}},{"kind":"Field","name":{"kind":"Name","value":"exemptAmount"}},{"kind":"Field","name":{"kind":"Name","value":"netBeforeVat"}},{"kind":"Field","name":{"kind":"Name","value":"vatAmount"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}}]}}]}}]} as unknown as DocumentNode<MobilePosSalesQuery, MobilePosSalesQueryVariables>;
+export const MobilePosLastSaleDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosLastSale"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosLastSale"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePosReceiptFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosReceiptFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceipt"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"taxRequestUrl"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"soldAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineTenderedAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineSyncedAt"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"orderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"posLabel"}},{"kind":"Field","name":{"kind":"Name","value":"cashierName"}},{"kind":"Field","name":{"kind":"Name","value":"memberName"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"sourceChannel"}},{"kind":"Field","name":{"kind":"Name","value":"restaurantServiceMode"}},{"kind":"Field","name":{"kind":"Name","value":"paymentMethod"}},{"kind":"Field","name":{"kind":"Name","value":"paymentRef"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"returnEligible"}},{"kind":"Field","name":{"kind":"Name","value":"returnBlockedReason"}},{"kind":"Field","name":{"kind":"Name","value":"voidedAt"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineTotal"}},{"kind":"Field","name":{"kind":"Name","value":"refundablePackQty"}},{"kind":"Field","name":{"kind":"Name","value":"returnedPackQty"}}]}},{"kind":"Field","name":{"kind":"Name","value":"payments"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"ref"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}}]}},{"kind":"Field","name":{"kind":"Name","value":"returnEvents"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"isVoid"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedByName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"discountLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"extraLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"unitAmount"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"promotionNotes"}},{"kind":"Field","name":{"kind":"Name","value":"boardGameTimeNotes"}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"taxableAmount"}},{"kind":"Field","name":{"kind":"Name","value":"exemptAmount"}},{"kind":"Field","name":{"kind":"Name","value":"netBeforeVat"}},{"kind":"Field","name":{"kind":"Name","value":"vatAmount"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}}]}}]}}]} as unknown as DocumentNode<MobilePosLastSaleQuery, MobilePosLastSaleQueryVariables>;
+export const MobilePosReceiptPreviewDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosReceiptPreview"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"orderId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRecentSales"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"q"},"value":{"kind":"Variable","name":{"kind":"Name","value":"orderId"}}},{"kind":"Argument","name":{"kind":"Name","value":"limit"},"value":{"kind":"IntValue","value":"50"}},{"kind":"Argument","name":{"kind":"Name","value":"deviceOnly"},"value":{"kind":"BooleanValue","value":false}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePosReceiptFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosReceiptFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceipt"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"taxRequestUrl"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"soldAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineTenderedAt"}},{"kind":"Field","name":{"kind":"Name","value":"offlineSyncedAt"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"orderStatus"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"branchCode"}},{"kind":"Field","name":{"kind":"Name","value":"posLabel"}},{"kind":"Field","name":{"kind":"Name","value":"cashierName"}},{"kind":"Field","name":{"kind":"Name","value":"memberName"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"sourceChannel"}},{"kind":"Field","name":{"kind":"Name","value":"restaurantServiceMode"}},{"kind":"Field","name":{"kind":"Name","value":"paymentMethod"}},{"kind":"Field","name":{"kind":"Name","value":"paymentRef"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"returnEligible"}},{"kind":"Field","name":{"kind":"Name","value":"returnBlockedReason"}},{"kind":"Field","name":{"kind":"Name","value":"voidedAt"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineTotal"}},{"kind":"Field","name":{"kind":"Name","value":"refundablePackQty"}},{"kind":"Field","name":{"kind":"Name","value":"returnedPackQty"}}]}},{"kind":"Field","name":{"kind":"Name","value":"payments"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"ref"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}}]}},{"kind":"Field","name":{"kind":"Name","value":"returnEvents"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"isVoid"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedByName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"discountLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"extraLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"unitAmount"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"promotionNotes"}},{"kind":"Field","name":{"kind":"Name","value":"boardGameTimeNotes"}},{"kind":"Field","name":{"kind":"Name","value":"vat"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"rate"}},{"kind":"Field","name":{"kind":"Name","value":"taxableAmount"}},{"kind":"Field","name":{"kind":"Name","value":"exemptAmount"}},{"kind":"Field","name":{"kind":"Name","value":"netBeforeVat"}},{"kind":"Field","name":{"kind":"Name","value":"vatAmount"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}}]}}]}}]} as unknown as DocumentNode<MobilePosReceiptPreviewQuery, MobilePosReceiptPreviewQueryVariables>;
+export const MobilePosParkedSalesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosParkedSales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosParkedSales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"parked"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"subtotalHint"}},{"kind":"Field","name":{"kind":"Name","value":"parkedByName"}},{"kind":"Field","name":{"kind":"Name","value":"pharmacyReview"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"assessmentId"}},{"kind":"Field","name":{"kind":"Name","value":"caseCode"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"canResume"}},{"kind":"Field","name":{"kind":"Name","value":"requiresSafetyCheck"}}]}},{"kind":"Field","name":{"kind":"Name","value":"cart"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"couponCode"}},{"kind":"Field","name":{"kind":"Name","value":"pointsToRedeem"}},{"kind":"Field","name":{"kind":"Name","value":"extraLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"unitAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"openItems"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"unitAmount"}},{"kind":"Field","name":{"kind":"Name","value":"vatCategory"}}]}},{"kind":"Field","name":{"kind":"Name","value":"pharmacyReview"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"assessmentId"}},{"kind":"Field","name":{"kind":"Name","value":"caseCode"}},{"kind":"Field","name":{"kind":"Name","value":"requiresSafetyCheck"}}]}},{"kind":"Field","name":{"kind":"Name","value":"member"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"customerId"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"phone"}},{"kind":"Field","name":{"kind":"Name","value":"pointsBalance"}},{"kind":"Field","name":{"kind":"Name","value":"pointsUsable"}}]}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"key"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"receiptName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"basePrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"imageUrl"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"serialTracked"}},{"kind":"Field","name":{"kind":"Name","value":"scaleBarcode"}},{"kind":"Field","name":{"kind":"Name","value":"serials"}}]}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosParkedSalesQuery, MobilePosParkedSalesQueryVariables>;
 export const MobilePosMembersDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosMembers"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"q"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"amount"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Float"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosMemberSearch"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"q"},"value":{"kind":"Variable","name":{"kind":"Name","value":"q"}}},{"kind":"Argument","name":{"kind":"Name","value":"amount"},"value":{"kind":"Variable","name":{"kind":"Name","value":"amount"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"members"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"customerId"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"phone"}},{"kind":"Field","name":{"kind":"Name","value":"pointsBalance"}},{"kind":"Field","name":{"kind":"Name","value":"pointsUsable"}},{"kind":"Field","name":{"kind":"Name","value":"memberSince"}},{"kind":"Field","name":{"kind":"Name","value":"tier"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"discountType"}},{"kind":"Field","name":{"kind":"Name","value":"discountValue"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"loyalty"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"enabled"}},{"kind":"Field","name":{"kind":"Name","value":"block"}},{"kind":"Field","name":{"kind":"Name","value":"pointsForAmount"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosMembersQuery, MobilePosMembersQueryVariables>;
 export const MobilePosMemberPreviewDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosMemberPreview"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosMemberPreviewInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosMemberPreview"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"subtotal"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"grossAmountDue"}},{"kind":"Field","name":{"kind":"Name","value":"reservationDepositApplied"}},{"kind":"Field","name":{"kind":"Name","value":"netTotal"}},{"kind":"Field","name":{"kind":"Name","value":"totalDiscount"}},{"kind":"Field","name":{"kind":"Name","value":"tierDiscount"}},{"kind":"Field","name":{"kind":"Name","value":"tierLabel"}},{"kind":"Field","name":{"kind":"Name","value":"couponDiscount"}},{"kind":"Field","name":{"kind":"Name","value":"couponError"}},{"kind":"Field","name":{"kind":"Name","value":"manualDiscount"}},{"kind":"Field","name":{"kind":"Name","value":"pointsDiscount"}},{"kind":"Field","name":{"kind":"Name","value":"pointsUsed"}},{"kind":"Field","name":{"kind":"Name","value":"pointsWillEarn"}},{"kind":"Field","name":{"kind":"Name","value":"redeemPointsPerUnit"}},{"kind":"Field","name":{"kind":"Name","value":"redeemMinPoints"}},{"kind":"Field","name":{"kind":"Name","value":"redeemBahtPerUnit"}},{"kind":"Field","alias":{"kind":"Name","value":"pointsBalance"},"name":{"kind":"Name","value":"cappedAt"}},{"kind":"Field","name":{"kind":"Name","value":"member"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"customerId"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"phone"}},{"kind":"Field","name":{"kind":"Name","value":"pointsBalance"}},{"kind":"Field","name":{"kind":"Name","value":"pointsUsable"}},{"kind":"Field","name":{"kind":"Name","value":"tier"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"discountType"}},{"kind":"Field","name":{"kind":"Name","value":"discountValue"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosMemberPreviewQuery, MobilePosMemberPreviewQueryVariables>;
 export const MobilePosCashMovementsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosCashMovements"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosCashMovements"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"movements"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"direction"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"actorName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosCashMovementsQuery, MobilePosCashMovementsQueryVariables>;
@@ -13569,9 +18715,9 @@ export const MobilePosShiftHistoryDocument = {"kind":"Document","definitions":[{
 export const MobileRestaurantFloorDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantFloor"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantFloor"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"areas"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}}]}},{"kind":"Field","name":{"kind":"Name","value":"tables"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"areaId"}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"seats"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"active"}},{"kind":"Field","name":{"kind":"Name","value":"blocked"}},{"kind":"Field","name":{"kind":"Name","value":"shape"}},{"kind":"Field","name":{"kind":"Name","value":"positionX"}},{"kind":"Field","name":{"kind":"Name","value":"positionY"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"unsentCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"checks"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"unsentCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"takeawayChecks"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"unsentCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantFloorQuery, MobileRestaurantFloorQueryVariables>;
 export const MobileRestaurantMenuDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantMenu"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantMenu"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"price"}},{"kind":"Field","name":{"kind":"Name","value":"sellable"}},{"kind":"Field","name":{"kind":"Name","value":"availability"}},{"kind":"Field","name":{"kind":"Name","value":"availableTotal"}},{"kind":"Field","name":{"kind":"Name","value":"imageUrl"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStation"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStationId"}},{"kind":"Field","name":{"kind":"Name","value":"hasModifiers"}},{"kind":"Field","name":{"kind":"Name","value":"unavailableReason"}},{"kind":"Field","name":{"kind":"Name","value":"unavailableResetsAt"}},{"kind":"Field","name":{"kind":"Name","value":"availableSizes"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"available"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantMenuQuery, MobileRestaurantMenuQueryVariables>;
 export const MobileRestaurantCheckDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantCheck"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"id"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantCheck"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"id"},"value":{"kind":"Variable","name":{"kind":"Name","value":"id"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRestaurantCheckFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantCheckQuery, MobileRestaurantCheckQueryVariables>;
-export const MobileKitchenTicketsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileKitchenTickets"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"status"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosKitchenTickets"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"status"},"value":{"kind":"Variable","name":{"kind":"Name","value":"status"}}},{"kind":"Argument","name":{"kind":"Name","value":"limit"},"value":{"kind":"IntValue","value":"100"}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"generatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"stations"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"sortOrder"}}]}},{"kind":"Field","name":{"kind":"Name","value":"stationSlas"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"stationRef"}},{"kind":"Field","name":{"kind":"Name","value":"warnMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"lateMinutes"}}]}},{"kind":"Field","name":{"kind":"Name","value":"tickets"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileKitchenTicketFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketsQuery, MobileKitchenTicketsQueryVariables>;
+export const MobileKitchenTicketsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileKitchenTickets"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"status"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosKitchenTickets"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"status"},"value":{"kind":"Variable","name":{"kind":"Name","value":"status"}}},{"kind":"Argument","name":{"kind":"Name","value":"limit"},"value":{"kind":"IntValue","value":"100"}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"generatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"stations"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"sortOrder"}}]}},{"kind":"Field","name":{"kind":"Name","value":"stationSlas"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"stationRef"}},{"kind":"Field","name":{"kind":"Name","value":"warnMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"lateMinutes"}}]}},{"kind":"Field","name":{"kind":"Name","value":"tickets"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileKitchenTicketFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketsQuery, MobileKitchenTicketsQueryVariables>;
 export const MobileRestaurantIncomingDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantIncoming"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantIncoming"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"config"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"accepting"}},{"kind":"Field","name":{"kind":"Name","value":"paused"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"hours"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"day"}},{"kind":"Field","name":{"kind":"Name","value":"open"}},{"kind":"Field","name":{"kind":"Name","value":"close"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"orders"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"channel"}},{"kind":"Field","name":{"kind":"Name","value":"customerRef"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"fulfillmentType"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"promisedAt"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"channel"}},{"kind":"Field","name":{"kind":"Name","value":"customerRef"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"cancelledBy"}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantIncomingQuery, MobileRestaurantIncomingQueryVariables>;
-export const MobilePosSaleDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosSale"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosSaleInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosSale"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"subtotal"}},{"kind":"Field","name":{"kind":"Name","value":"discount"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"pointsUsed"}},{"kind":"Field","name":{"kind":"Name","value":"pointsEarned"}},{"kind":"Field","name":{"kind":"Name","value":"pointsBalance"}},{"kind":"Field","name":{"kind":"Name","value":"blockers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"salePolicy"}},{"kind":"Field","name":{"kind":"Name","value":"requested"}},{"kind":"Field","name":{"kind":"Name","value":"maxQuantity"}}]}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"requested"}},{"kind":"Field","name":{"kind":"Name","value":"serial"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}}]}}]}}]} as unknown as DocumentNode<MobilePosSaleMutation, MobilePosSaleMutationVariables>;
+export const MobilePosSaleDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosSale"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosSaleInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosSale"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"subtotal"}},{"kind":"Field","name":{"kind":"Name","value":"discount"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"pointsUsed"}},{"kind":"Field","name":{"kind":"Name","value":"pointsEarned"}},{"kind":"Field","name":{"kind":"Name","value":"pointsBalance"}},{"kind":"Field","name":{"kind":"Name","value":"blockers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"salePolicy"}},{"kind":"Field","name":{"kind":"Name","value":"requested"}},{"kind":"Field","name":{"kind":"Name","value":"maxQuantity"}}]}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"requested"}},{"kind":"Field","name":{"kind":"Name","value":"serial"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueue"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"queueNo"}},{"kind":"Field","name":{"kind":"Name","value":"label"}}]}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueError"}}]}}]}}]} as unknown as DocumentNode<MobilePosSaleMutation, MobilePosSaleMutationVariables>;
 export const MobilePosSaleRecoveryDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosSaleRecovery"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosSaleRecoveryInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosSaleRecovery"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"roundingAmount"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}}]}}]}}]} as unknown as DocumentNode<MobilePosSaleRecoveryQuery, MobilePosSaleRecoveryQueryVariables>;
 export const MobilePosReturnDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosReturn"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReturnInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosReturn"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"posReturnId"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"creditNoteNo"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAt"}},{"kind":"Field","name":{"kind":"Name","value":"returnedItems"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"refunds"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"paymentId"}},{"kind":"Field","name":{"kind":"Name","value":"method"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"externalRef"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}}]}}]}}]} as unknown as DocumentNode<MobilePosReturnMutation, MobilePosReturnMutationVariables>;
 export const MobilePosVoidDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosVoid"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosVoidInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosVoid"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"posReturnId"}},{"kind":"Field","name":{"kind":"Name","value":"refundAmount"}},{"kind":"Field","name":{"kind":"Name","value":"settlementStatus"}},{"kind":"Field","name":{"kind":"Name","value":"creditNoteNo"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}}]}}]}}]} as unknown as DocumentNode<MobilePosVoidMutation, MobilePosVoidMutationVariables>;
@@ -13582,17 +18728,21 @@ export const MobileRestaurantOpenCheckDocument = {"kind":"Document","definitions
 export const MobileRestaurantAddCheckItemDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantAddCheckItem"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantAddCheckItemInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantAddCheckItem"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"checkId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}}},{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"expected"}},{"kind":"Field","name":{"kind":"Name","value":"requested"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRestaurantCheckFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantAddCheckItemMutation, MobileRestaurantAddCheckItemMutationVariables>;
 export const MobileRestaurantRemoveCheckItemDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantRemoveCheckItem"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"itemId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheckCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantRemoveCheckItem"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"checkId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}}},{"kind":"Argument","name":{"kind":"Name","value":"itemId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"itemId"}}},{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRestaurantCheckFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantRemoveCheckItemMutation, MobileRestaurantRemoveCheckItemMutationVariables>;
 export const MobileRestaurantSendCheckDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantSendCheck"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheckCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantSendCheckToKitchen"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"checkId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}}},{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenTickets"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRestaurantCheckFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantSendCheckMutation, MobileRestaurantSendCheckMutationVariables>;
-export const MobileRestaurantSettleCheckDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantSettleCheck"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantSettleCheckInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantSettleCheck"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"checkId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}}},{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRestaurantCheckFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantSettleCheckMutation, MobileRestaurantSettleCheckMutationVariables>;
-export const MobileKitchenTicketStatusDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileKitchenTicketStatus"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosKitchenTicketStatusInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosKitchenTicketStatus"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"ticket"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileKitchenTicketFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketStatusMutation, MobileKitchenTicketStatusMutationVariables>;
+export const MobileRestaurantSettleCheckDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantSettleCheck"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantSettleCheckInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantSettleCheck"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"checkId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}}},{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"pickupQueue"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"queueNo"}},{"kind":"Field","name":{"kind":"Name","value":"label"}}]}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueError"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"receiptNo"}},{"kind":"Field","name":{"kind":"Name","value":"billNo"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"cashTendered"}},{"kind":"Field","name":{"kind":"Name","value":"cashChange"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRestaurantCheckFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantSettleCheckMutation, MobileRestaurantSettleCheckMutationVariables>;
+export const MobileKitchenTicketStatusDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileKitchenTicketStatus"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosKitchenTicketStatusInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosKitchenTicketStatus"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"ticket"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileKitchenTicketFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketStatusMutation, MobileKitchenTicketStatusMutationVariables>;
 export const MobileRestaurantAcceptIncomingDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantAcceptIncoming"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantAcceptIncomingOrderInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantAcceptIncomingOrder"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"ticketsCreated"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantAcceptIncomingMutation, MobileRestaurantAcceptIncomingMutationVariables>;
 export const MobilePosNoSalesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosNoSales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosNoSales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"noSales"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"actorName"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosNoSalesQuery, MobilePosNoSalesQueryVariables>;
 export const MobilePosDepositsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosDeposits"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"q"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosDeposits"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"q"},"value":{"kind":"Variable","name":{"kind":"Name","value":"q"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"searchQuery"}},{"kind":"Field","name":{"kind":"Name","value":"deposits"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"customerId"}},{"kind":"Field","name":{"kind":"Name","value":"customerName"}},{"kind":"Field","name":{"kind":"Name","value":"customerPhone"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"customerNote"}},{"kind":"Field","name":{"kind":"Name","value":"totalAmount"}},{"kind":"Field","name":{"kind":"Name","value":"depositPaid"}},{"kind":"Field","name":{"kind":"Name","value":"balanceDue"}},{"kind":"Field","name":{"kind":"Name","value":"dueAt"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"overdue"}},{"kind":"Field","name":{"kind":"Name","value":"isOtherLocation"}},{"kind":"Field","name":{"kind":"Name","value":"itemQty"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"searchResults"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"customerId"}},{"kind":"Field","name":{"kind":"Name","value":"customerName"}},{"kind":"Field","name":{"kind":"Name","value":"customerPhone"}},{"kind":"Field","name":{"kind":"Name","value":"memberNo"}},{"kind":"Field","name":{"kind":"Name","value":"customerNote"}},{"kind":"Field","name":{"kind":"Name","value":"totalAmount"}},{"kind":"Field","name":{"kind":"Name","value":"depositPaid"}},{"kind":"Field","name":{"kind":"Name","value":"balanceDue"}},{"kind":"Field","name":{"kind":"Name","value":"dueAt"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"overdue"}},{"kind":"Field","name":{"kind":"Name","value":"isOtherLocation"}},{"kind":"Field","name":{"kind":"Name","value":"itemQty"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"candidateOrders"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"channel"}},{"kind":"Field","name":{"kind":"Name","value":"totalAmount"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosDepositsQuery, MobilePosDepositsQueryVariables>;
 export const MobilePosExpensesDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosExpenses"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosExpenses"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"canManagePettyCash"}},{"kind":"Field","name":{"kind":"Name","value":"canUsePersonalFunds"}},{"kind":"Field","name":{"kind":"Name","value":"categories"}},{"kind":"Field","name":{"kind":"Name","value":"pettyCashWallet"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"balance"}},{"kind":"Field","name":{"kind":"Name","value":"entries"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"direction"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"evidenceRef"}},{"kind":"Field","name":{"kind":"Name","value":"balanceAfter"}},{"kind":"Field","name":{"kind":"Name","value":"actorName"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"expenses"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"category"}},{"kind":"Field","name":{"kind":"Name","value":"description"}},{"kind":"Field","name":{"kind":"Name","value":"payee"}},{"kind":"Field","name":{"kind":"Name","value":"receiptRef"}},{"kind":"Field","name":{"kind":"Name","value":"fundingSource"}},{"kind":"Field","name":{"kind":"Name","value":"advancedAmount"}},{"kind":"Field","name":{"kind":"Name","value":"actualAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAmount"}},{"kind":"Field","name":{"kind":"Name","value":"extraCashOut"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"actorName"}},{"kind":"Field","name":{"kind":"Name","value":"approvedByName"}},{"kind":"Field","name":{"kind":"Name","value":"settledByName"}},{"kind":"Field","name":{"kind":"Name","value":"settlementApprovedByName"}},{"kind":"Field","name":{"kind":"Name","value":"pettyCashBalanceAfter"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"settledAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosExpensesQuery, MobilePosExpensesQueryVariables>;
 export const MobilePosArAccountDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosArAccount"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"customerId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosArAccount"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}},{"kind":"Argument","name":{"kind":"Name","value":"customerId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"customerId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"account"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"customerId"}},{"kind":"Field","name":{"kind":"Name","value":"creditLimit"}},{"kind":"Field","name":{"kind":"Name","value":"balance"}},{"kind":"Field","name":{"kind":"Name","value":"availableCredit"}},{"kind":"Field","name":{"kind":"Name","value":"status"}}]}},{"kind":"Field","name":{"kind":"Name","value":"invoices"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"outstanding"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"issuedAt"}},{"kind":"Field","name":{"kind":"Name","value":"dueAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosArAccountQuery, MobilePosArAccountQueryVariables>;
 export const MobilePosStoreCreditDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosStoreCredit"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"code"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosStoreCredit"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}},{"kind":"Argument","name":{"kind":"Name","value":"code"},"value":{"kind":"Variable","name":{"kind":"Name","value":"code"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"credit"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"customerName"}},{"kind":"Field","name":{"kind":"Name","value":"balance"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"expiresAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosStoreCreditQuery, MobilePosStoreCreditQueryVariables>;
-export const MobilePosPurchaseOrdersDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosPurchaseOrders"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosPurchaseOrders"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orders"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"supplier"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}}]}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"unitCost"}},{"kind":"Field","name":{"kind":"Name","value":"supplierSku"}},{"kind":"Field","name":{"kind":"Name","value":"supplierProductName"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosPurchaseOrdersQuery, MobilePosPurchaseOrdersQueryVariables>;
-export const MobilePosPurchaseOrderDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosPurchaseOrder"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"poId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosPurchaseOrder"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}},{"kind":"Argument","name":{"kind":"Name","value":"poId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"poId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"supplier"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}}]}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"unitCost"}},{"kind":"Field","name":{"kind":"Name","value":"supplierSku"}},{"kind":"Field","name":{"kind":"Name","value":"supplierProductName"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosPurchaseOrderQuery, MobilePosPurchaseOrderQueryVariables>;
+export const MobilePosPurchaseOrdersDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosPurchaseOrders"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosPurchaseOrders"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"orders"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"supplier"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}}]}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"unitCost"}},{"kind":"Field","name":{"kind":"Name","value":"supplierSku"}},{"kind":"Field","name":{"kind":"Name","value":"supplierProductName"}},{"kind":"Field","name":{"kind":"Name","value":"supplierUnitName"}},{"kind":"Field","name":{"kind":"Name","value":"baseQtyPerSupplierUnit"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosPurchaseOrdersQuery, MobilePosPurchaseOrdersQueryVariables>;
+export const MobilePosPurchaseOrderDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosPurchaseOrder"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"poId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosPurchaseOrder"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}},{"kind":"Argument","name":{"kind":"Name","value":"poId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"poId"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"supplier"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}}]}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qtyOrdered"}},{"kind":"Field","name":{"kind":"Name","value":"qtyReceived"}},{"kind":"Field","name":{"kind":"Name","value":"unitCost"}},{"kind":"Field","name":{"kind":"Name","value":"supplierSku"}},{"kind":"Field","name":{"kind":"Name","value":"supplierProductName"}},{"kind":"Field","name":{"kind":"Name","value":"supplierUnitName"}},{"kind":"Field","name":{"kind":"Name","value":"baseQtyPerSupplierUnit"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosPurchaseOrderQuery, MobilePosPurchaseOrderQueryVariables>;
 export const MobileRestaurantQrOrdersDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantQrOrders"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantQrOrders"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"submissions"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"estimatedTotal"}},{"kind":"Field","name":{"kind":"Name","value":"submittedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reviewedAt"}},{"kind":"Field","name":{"kind":"Name","value":"rejectionReason"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"estimatedUnitPrice"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"acceptedCheckItemId"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantQrOrdersQuery, MobileRestaurantQrOrdersQueryVariables>;
+export const MobileRestaurantKioskOrdersDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantKioskOrders"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"requestCode"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantKioskOrders"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"requestCode"},"value":{"kind":"Variable","name":{"kind":"Name","value":"requestCode"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"active"}},{"kind":"Field","name":{"kind":"Name","value":"pendingCount"}},{"kind":"Field","name":{"kind":"Name","value":"openShiftCount"}},{"kind":"Field","name":{"kind":"Name","value":"submissions"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"checkStatus"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"submittedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reviewedAt"}},{"kind":"Field","name":{"kind":"Name","value":"rejectionReason"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantKioskOrdersQuery, MobileRestaurantKioskOrdersQueryVariables>;
+export const MobileRestaurantKioskPreviewDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantKioskPreview"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantKioskPreviewInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantKioskPreview"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"submissionId"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"priceChanged"}},{"kind":"Field","name":{"kind":"Name","value":"submittedLines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"unitPrice"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}}]}},{"kind":"Field","name":{"kind":"Name","value":"quote"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"fingerprint"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"lines"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"unitPrice"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"modifiers"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"priceDelta"}}]}}]}}]}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantKioskPreviewMutation, MobileRestaurantKioskPreviewMutationVariables>;
+export const MobileRestaurantKioskAcceptDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantKioskAccept"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantKioskAcceptInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantKioskAccept"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenTickets"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantKioskAcceptMutation, MobileRestaurantKioskAcceptMutationVariables>;
+export const MobileRestaurantKioskRejectDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantKioskReject"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantKioskRejectInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantKioskReject"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantKioskRejectMutation, MobileRestaurantKioskRejectMutationVariables>;
 export const MobileRestaurantServiceCallsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantServiceCalls"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantServiceCalls"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"calls"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"requestCode"}},{"kind":"Field","name":{"kind":"Name","value":"requestNote"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"acknowledgedAt"}},{"kind":"Field","name":{"kind":"Name","value":"completedAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantServiceCallsQuery, MobileRestaurantServiceCallsQueryVariables>;
 export const MobileRestaurantWaitlistDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantWaitlist"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantWaitlist"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"waitingCount"}},{"kind":"Field","name":{"kind":"Name","value":"waitingGuests"}},{"kind":"Field","name":{"kind":"Name","value":"calledCount"}},{"kind":"Field","name":{"kind":"Name","value":"entries"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"partySize"}},{"kind":"Field","name":{"kind":"Name","value":"guestName"}},{"kind":"Field","name":{"kind":"Name","value":"guestPhone"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"preferredTableId"}},{"kind":"Field","name":{"kind":"Name","value":"preferredTableCode"}},{"kind":"Field","name":{"kind":"Name","value":"reservedFor"}},{"kind":"Field","name":{"kind":"Name","value":"serviceDate"}},{"kind":"Field","name":{"kind":"Name","value":"queueNo"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"calledAt"}},{"kind":"Field","name":{"kind":"Name","value":"seatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"seatedTableId"}},{"kind":"Field","name":{"kind":"Name","value":"seatedTableCode"}},{"kind":"Field","name":{"kind":"Name","value":"closedAt"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantWaitlistQuery, MobileRestaurantWaitlistQueryVariables>;
 export const MobileRestaurantRequestsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobileRestaurantRequests"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantRequests"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"requests"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"customerName"}},{"kind":"Field","name":{"kind":"Name","value":"phone"}},{"kind":"Field","name":{"kind":"Name","value":"fulfillmentType"}},{"kind":"Field","name":{"kind":"Name","value":"requestedAt"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"reviewNote"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"checkoutUrl"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}}]}},{"kind":"Field","name":{"kind":"Name","value":"agreedItems"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}}]}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantRequestsQuery, MobileRestaurantRequestsQueryVariables>;
@@ -13606,7 +18756,7 @@ export const MobilePosSendReceiptDocument = {"kind":"Document","definitions":[{"
 export const MobilePosDepositDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosDeposit"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosDepositInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosDeposit"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"refundable"}},{"kind":"Field","name":{"kind":"Name","value":"forfeited"}},{"kind":"Field","name":{"kind":"Name","value":"expected"}},{"kind":"Field","name":{"kind":"Name","value":"received"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"saleLocationId"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"docNo"}},{"kind":"Field","name":{"kind":"Name","value":"deposit"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"totalAmount"}},{"kind":"Field","name":{"kind":"Name","value":"depositPaid"}},{"kind":"Field","name":{"kind":"Name","value":"balanceDue"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"dueAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosDepositMutation, MobilePosDepositMutationVariables>;
 export const MobilePosExpenseDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosExpense"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosExpenseInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosExpense"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"drawerAfter"}},{"kind":"Field","name":{"kind":"Name","value":"pettyCashAfter"}},{"kind":"Field","name":{"kind":"Name","value":"balanceAfter"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"expense"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"category"}},{"kind":"Field","name":{"kind":"Name","value":"description"}},{"kind":"Field","name":{"kind":"Name","value":"fundingSource"}},{"kind":"Field","name":{"kind":"Name","value":"advancedAmount"}},{"kind":"Field","name":{"kind":"Name","value":"actualAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAmount"}},{"kind":"Field","name":{"kind":"Name","value":"extraCashOut"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"settledAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"entry"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"direction"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"evidenceRef"}},{"kind":"Field","name":{"kind":"Name","value":"balanceAfter"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosExpenseMutation, MobilePosExpenseMutationVariables>;
 export const MobilePosRequestPharmacyReviewDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosRequestPharmacyReview"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRequestPharmacyReviewInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRequestPharmacyReview"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"assessmentId"}},{"kind":"Field","name":{"kind":"Name","value":"caseCode"}},{"kind":"Field","name":{"kind":"Name","value":"reviewStatus"}},{"kind":"Field","name":{"kind":"Name","value":"requiresSafetyCheck"}},{"kind":"Field","name":{"kind":"Name","value":"parked"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"subtotalHint"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosRequestPharmacyReviewMutation, MobilePosRequestPharmacyReviewMutationVariables>;
-export const MobileKitchenTicketsStatusDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileKitchenTicketsStatus"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosKitchenTicketsStatusInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosKitchenTicketsStatus"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"tickets"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileKitchenTicketFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketsStatusMutation, MobileKitchenTicketsStatusMutationVariables>;
+export const MobileKitchenTicketsStatusDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileKitchenTicketsStatus"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosKitchenTicketsStatusInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosKitchenTicketsStatus"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"tickets"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileKitchenTicketFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketsStatusMutation, MobileKitchenTicketsStatusMutationVariables>;
 export const MobileRestaurantFloorSetupDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantFloorSetup"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantFloorSetupInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantFloorSetup"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"areas"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"name"}}]}},{"kind":"Field","name":{"kind":"Name","value":"tables"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"areaId"}},{"kind":"Field","name":{"kind":"Name","value":"code"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"seats"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"active"}},{"kind":"Field","name":{"kind":"Name","value":"blocked"}},{"kind":"Field","name":{"kind":"Name","value":"shape"}},{"kind":"Field","name":{"kind":"Name","value":"positionX"}},{"kind":"Field","name":{"kind":"Name","value":"positionY"}}]}},{"kind":"Field","name":{"kind":"Name","value":"takeawayChecks"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"unsentCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"version"}}]}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantFloorSetupMutation, MobileRestaurantFloorSetupMutationVariables>;
 export const MobileRestaurantMenuAvailabilityDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantMenuAvailability"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantMenuAvailabilityInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantMenuAvailability"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"unavailable"}},{"kind":"Field","name":{"kind":"Name","value":"resetsAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantMenuAvailabilityMutation, MobileRestaurantMenuAvailabilityMutationVariables>;
 export const MobileRestaurantSetGuestCountDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileRestaurantSetGuestCount"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"ID"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantSetGuestCountInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRestaurantSetCheckGuestCount"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"checkId"},"value":{"kind":"Variable","name":{"kind":"Name","value":"checkId"}}},{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"check"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRestaurantCheckFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRestaurantCheckFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRestaurantCheck"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"serviceMode"}},{"kind":"Field","name":{"kind":"Name","value":"tableId"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"areaName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"version"}},{"kind":"Field","name":{"kind":"Name","value":"guestCount"}},{"kind":"Field","name":{"kind":"Name","value":"amountDue"}},{"kind":"Field","name":{"kind":"Name","value":"openedAt"}},{"kind":"Field","name":{"kind":"Name","value":"reservationStatus"}},{"kind":"Field","name":{"kind":"Name","value":"reservationLost"}},{"kind":"Field","name":{"kind":"Name","value":"hasCurrentOrder"}},{"kind":"Field","name":{"kind":"Name","value":"splitGroupNo"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"packCode"}},{"kind":"Field","name":{"kind":"Name","value":"unitName"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"packPrice"}},{"kind":"Field","name":{"kind":"Name","value":"baseQty"}},{"kind":"Field","name":{"kind":"Name","value":"lineAmount"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenStatus"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"modifierNames"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"sentAt"}}]}}]}}]} as unknown as DocumentNode<MobileRestaurantSetGuestCountMutation, MobileRestaurantSetGuestCountMutationVariables>;
@@ -13634,6 +18784,7 @@ export const MobilePosSendStockTransferDocument = {"kind":"Document","definition
 export const MobilePosReceiveStockTransferDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosReceiveStockTransfer"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosStockTransferReceiveInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosReceiveStockTransfer"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"current"}}]}}]}}]} as unknown as DocumentNode<MobilePosReceiveStockTransferMutation, MobilePosReceiveStockTransferMutationVariables>;
 export const MobilePosCancelStockTransferDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosCancelStockTransfer"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosStockTransferActionInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosCancelStockTransfer"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"current"}}]}}]}}]} as unknown as DocumentNode<MobilePosCancelStockTransferMutation, MobilePosCancelStockTransferMutationVariables>;
 export const MobilePosStockCountsDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosStockCounts"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosStockCounts"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"deviceLocationId"}},{"kind":"Field","name":{"kind":"Name","value":"counts"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePosStockCountFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePosStockCountFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsMobileStockCount"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"countNo"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"note"}},{"kind":"Field","name":{"kind":"Name","value":"createdByName"}},{"kind":"Field","name":{"kind":"Name","value":"appliedAt"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"varianceUnits"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"snapshotQty"}},{"kind":"Field","name":{"kind":"Name","value":"countedQty"}},{"kind":"Field","name":{"kind":"Name","value":"variance"}},{"kind":"Field","name":{"kind":"Name","value":"note"}}]}}]}}]} as unknown as DocumentNode<MobilePosStockCountsQuery, MobilePosStockCountsQueryVariables>;
+export const MobilePosStockSearchDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosStockSearch"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCredentialsInput"}}}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"q"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}},"defaultValue":{"kind":"StringValue","value":"","block":false}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"limit"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}},"defaultValue":{"kind":"IntValue","value":"30"}},{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"offset"}},"type":{"kind":"NamedType","name":{"kind":"Name","value":"Int"}},"defaultValue":{"kind":"IntValue","value":"0"}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosStockSearch"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"credentials"},"value":{"kind":"Variable","name":{"kind":"Name","value":"credentials"}}},{"kind":"Argument","name":{"kind":"Name","value":"q"},"value":{"kind":"Variable","name":{"kind":"Name","value":"q"}}},{"kind":"Argument","name":{"kind":"Name","value":"limit"},"value":{"kind":"Variable","name":{"kind":"Name","value":"limit"}}},{"kind":"Argument","name":{"kind":"Name","value":"offset"},"value":{"kind":"Variable","name":{"kind":"Name","value":"offset"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"nextOffset"}},{"kind":"Field","name":{"kind":"Name","value":"items"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"name"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"locationName"}},{"kind":"Field","name":{"kind":"Name","value":"currentStock"}},{"kind":"Field","name":{"kind":"Name","value":"reservedStock"}},{"kind":"Field","name":{"kind":"Name","value":"quarantineStock"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"incomingStock"}},{"kind":"Field","name":{"kind":"Name","value":"reorderPoint"}},{"kind":"Field","name":{"kind":"Name","value":"stockPolicy"}},{"kind":"Field","name":{"kind":"Name","value":"baseUnit"}},{"kind":"Field","name":{"kind":"Name","value":"displayUnit"}},{"kind":"Field","name":{"kind":"Name","value":"displayPrecision"}},{"kind":"Field","name":{"kind":"Name","value":"lotTracked"}},{"kind":"Field","name":{"kind":"Name","value":"expiryTracked"}},{"kind":"Field","name":{"kind":"Name","value":"serialTracked"}},{"kind":"Field","name":{"kind":"Name","value":"bundle"}},{"kind":"Field","name":{"kind":"Name","value":"transferSupported"}},{"kind":"Field","name":{"kind":"Name","value":"countSupported"}},{"kind":"Field","name":{"kind":"Name","value":"operationBlockReason"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosStockSearchQuery, MobilePosStockSearchQueryVariables>;
 export const MobilePosCreateStockCountDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosCreateStockCount"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosStockCountCreateInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosCreateStockCount"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"countId"}},{"kind":"Field","name":{"kind":"Name","value":"countNo"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}}]}}]}}]} as unknown as DocumentNode<MobilePosCreateStockCountMutation, MobilePosCreateStockCountMutationVariables>;
 export const MobilePosRecordStockCountItemDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosRecordStockCountItem"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosStockCountItemInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRecordStockCountItem"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"current"}},{"kind":"Field","name":{"kind":"Name","value":"snapshotQty"}},{"kind":"Field","name":{"kind":"Name","value":"variance"}}]}}]}}]} as unknown as DocumentNode<MobilePosRecordStockCountItemMutation, MobilePosRecordStockCountItemMutationVariables>;
 export const MobilePosApplyStockCountDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosApplyStockCount"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosStockCountActionInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosApplyStockCount"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"current"}},{"kind":"Field","name":{"kind":"Name","value":"adjustedItems"}},{"kind":"Field","name":{"kind":"Name","value":"varianceUnits"}},{"kind":"Field","name":{"kind":"Name","value":"sku"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"reserved"}},{"kind":"Field","name":{"kind":"Name","value":"wouldBe"}}]}}]}}]} as unknown as DocumentNode<MobilePosApplyStockCountMutation, MobilePosApplyStockCountMutationVariables>;
@@ -13686,3 +18837,5 @@ export const MobileStockTransferChangedDocument = {"kind":"Document","definition
 export const MobileStockCountChangedDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"subscription","name":{"kind":"Name","value":"MobileStockCountChanged"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsStockCountChanged"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRealtimeEventFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRealtimeEventFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"RealtimeEvent"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"eventId"}},{"kind":"Field","name":{"kind":"Name","value":"eventType"}},{"kind":"Field","name":{"kind":"Name","value":"schemaVersion"}},{"kind":"Field","name":{"kind":"Name","value":"tenantId"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"userId"}},{"kind":"Field","name":{"kind":"Name","value":"actorType"}},{"kind":"Field","name":{"kind":"Name","value":"actorId"}},{"kind":"Field","name":{"kind":"Name","value":"deviceId"}},{"kind":"Field","name":{"kind":"Name","value":"entityType"}},{"kind":"Field","name":{"kind":"Name","value":"entityId"}},{"kind":"Field","name":{"kind":"Name","value":"aggregateVersion"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"occurredAt"}},{"kind":"Field","name":{"kind":"Name","value":"payload"}}]}}]} as unknown as DocumentNode<MobileStockCountChangedSubscription, MobileStockCountChangedSubscriptionVariables>;
 export const MobilePaymentChangedDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"subscription","name":{"kind":"Name","value":"MobilePaymentChanged"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPaymentChanged"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRealtimeEventFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRealtimeEventFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"RealtimeEvent"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"eventId"}},{"kind":"Field","name":{"kind":"Name","value":"eventType"}},{"kind":"Field","name":{"kind":"Name","value":"schemaVersion"}},{"kind":"Field","name":{"kind":"Name","value":"tenantId"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"userId"}},{"kind":"Field","name":{"kind":"Name","value":"actorType"}},{"kind":"Field","name":{"kind":"Name","value":"actorId"}},{"kind":"Field","name":{"kind":"Name","value":"deviceId"}},{"kind":"Field","name":{"kind":"Name","value":"entityType"}},{"kind":"Field","name":{"kind":"Name","value":"entityId"}},{"kind":"Field","name":{"kind":"Name","value":"aggregateVersion"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"occurredAt"}},{"kind":"Field","name":{"kind":"Name","value":"payload"}}]}}]} as unknown as DocumentNode<MobilePaymentChangedSubscription, MobilePaymentChangedSubscriptionVariables>;
 export const MobileOrderChangedDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"subscription","name":{"kind":"Name","value":"MobileOrderChanged"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsOrderChanged"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileRealtimeEventFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileRealtimeEventFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"RealtimeEvent"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"eventId"}},{"kind":"Field","name":{"kind":"Name","value":"eventType"}},{"kind":"Field","name":{"kind":"Name","value":"schemaVersion"}},{"kind":"Field","name":{"kind":"Name","value":"tenantId"}},{"kind":"Field","name":{"kind":"Name","value":"locationId"}},{"kind":"Field","name":{"kind":"Name","value":"userId"}},{"kind":"Field","name":{"kind":"Name","value":"actorType"}},{"kind":"Field","name":{"kind":"Name","value":"actorId"}},{"kind":"Field","name":{"kind":"Name","value":"deviceId"}},{"kind":"Field","name":{"kind":"Name","value":"entityType"}},{"kind":"Field","name":{"kind":"Name","value":"entityId"}},{"kind":"Field","name":{"kind":"Name","value":"aggregateVersion"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}},{"kind":"Field","name":{"kind":"Name","value":"occurredAt"}},{"kind":"Field","name":{"kind":"Name","value":"payload"}}]}}]} as unknown as DocumentNode<MobileOrderChangedSubscription, MobileOrderChangedSubscriptionVariables>;
+export const MobilePosPickupQueueDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MobilePosPickupQueue"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosPickupQueue"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePickupQueueEntryFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePickupQueueEntryFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosPickupQueueEntry"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"readySource"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"readyAt"}},{"kind":"Field","name":{"kind":"Name","value":"calledAt"}}]}}]} as unknown as DocumentNode<MobilePosPickupQueueQuery, MobilePosPickupQueueQueryVariables>;
+export const MobilePosPickupQueueActionDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosPickupQueueAction"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosPickupQueueActionInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosPickupQueueAction"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobilePickupQueueEntryFields"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobilePickupQueueEntryFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosPickupQueueEntry"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"readySource"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"readyAt"}},{"kind":"Field","name":{"kind":"Name","value":"calledAt"}}]}}]} as unknown as DocumentNode<MobilePosPickupQueueActionMutation, MobilePosPickupQueueActionMutationVariables>;

@@ -58,6 +58,11 @@ react {
  * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
  */
 def enableProguardInReleaseBuilds = false
+def uploadKeystorePropertiesFile = rootProject.file("../../../secure/bms-pos-upload-key.properties")
+def uploadKeystoreProperties = new Properties()
+if (uploadKeystorePropertiesFile.exists()) {
+    uploadKeystoreProperties.load(new FileInputStream(uploadKeystorePropertiesFile))
+}
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -82,8 +87,8 @@ android {
         applicationId "com.bms.pos"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 7
+        versionName "1.0.1"
     }
     signingConfigs {
         debug {
@@ -92,18 +97,33 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        releaseUpload {
+            if (uploadKeystorePropertiesFile.exists()) {
+                storeFile file(uploadKeystoreProperties['storeFile'])
+                storePassword uploadKeystoreProperties['storePassword']
+                keyAlias uploadKeystoreProperties['keyAlias']
+                keyPassword uploadKeystoreProperties['keyPassword']
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Missing upload credentials produce an unsigned artifact, never a debug-signed release.
+            if (uploadKeystorePropertiesFile.exists()) {
+                signingConfig signingConfigs.releaseUpload
+            }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
+    }
+}
+
+android.applicationVariants.all { variant ->
+    variant.outputs.all {
+        outputFileName = "bms-pos_${variant.name}_${variant.versionName}.apk"
     }
 }
 
@@ -116,4 +136,6 @@ dependencies {
     } else {
         implementation jscFlavor
     }
+
+    testImplementation("junit:junit:4.13.2")
 }

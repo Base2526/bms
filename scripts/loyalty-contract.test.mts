@@ -24,6 +24,30 @@ import {
 } from "../apps/web/lib/bms/loyaltyMath.ts";
 import { priceLinesByQty, type PriceTier } from "../apps/web/lib/bms/pricing.ts";
 
+test("loyalty settings writes are tenant-scoped and audited in the same transaction", () => {
+  const membership = readFileSync(new URL("../apps/web/lib/bms/membership.ts", import.meta.url), "utf8");
+  const resolver = readFileSync(new URL("../apps/web/graphql/bmsMembership.ts", import.meta.url), "utf8");
+  const start = membership.indexOf("export async function updateLoyaltySettings(");
+  const end = membership.indexOf("// ---------------------------------------------------------------\n// ชั้นสมาชิก", start);
+  const service = membership.slice(start, end);
+  assert.match(service, /beginTenantTx\(client, tenantId/);
+  assert.ok(service.indexOf("pg_advisory_xact_lock") < service.indexOf("getLoyaltySettingsInTx(client, tenantId)"));
+  assert.match(service, /getLoyaltySettingsInTx\(client, tenantId\)/);
+  assert.match(service, /insertAuditInTx\(client,[\s\S]*action: "loyalty\.settings\.update"/);
+  assert.ok(service.indexOf("insertAuditInTx(client") < service.indexOf('client.query("COMMIT")'));
+  assert.match(resolver, /updateLoyaltySettings\(getTenantId\(ctx\), args\.input, auditActorFromCtx\(ctx\)\)/);
+
+  const tierStart = membership.indexOf("export async function upsertMembershipTier(");
+  const tierEnd = membership.indexOf("// ---------------------------------------------------------------\n// สมาชิก", tierStart);
+  const tierService = membership.slice(tierStart, tierEnd);
+  assert.match(tierService, /beginTenantTx\(client, tenantId/);
+  assert.ok(tierService.indexOf("FOR UPDATE") < tierService.indexOf("FROM bms_customers WHERE tenant_id = \$1 AND tier_id = \$2"));
+  assert.match(tierService, /action: "membership\.tier\.upsert"/);
+  assert.match(tierService, /action: "membership\.tier\.delete"/);
+  assert.match(resolver, /upsertMembershipTier\(getTenantId\(ctx\), args\.input, auditActorFromCtx\(ctx\)\)/);
+  assert.match(resolver, /deleteMembershipTier\(getTenantId\(ctx\), args\.id, auditActorFromCtx\(ctx\)\)/);
+});
+
 const settings = (over: Partial<LoyaltySettings> = {}): LoyaltySettings => ({
   ...DEFAULT_LOYALTY_SETTINGS,
   enabled: true,
@@ -517,7 +541,7 @@ test("พรีวิวคิดแต้มจากยอดหลังส�
   const body = src.slice(start, start + end);
   // ต้องใช้ netTotal/totalDiscount ของ breakdown ไม่ใช่ args.subtotal ดิบ —
   // earnPointsForOrderInTx อ่าน total_amount กับ discount_amount ของบิล
-  assert.match(body, /evaluatePointsEarn\(settings, \{\s*netTotal: breakdown\.netTotal,\s*discountAmount: breakdown\.totalDiscount,/);
+  assert.match(body, /evaluatePointsEarn\(settings, \{\s*netTotal: Math.round\(\(breakdown.netTotal \+ Math.max\(0, args.earnExtraAmount \?\? 0\)\) \* 100\) \/ 100,\s*discountAmount: breakdown\.totalDiscount,/);
   assert.doesNotMatch(body, /evaluatePointsEarn\(settings, \{\s*netTotal: args\.subtotal/);
   // ลูกค้าที่ไม่ได้สมัครสมาชิกต้องได้ null ไม่ใช่ 0 (0 อ่านว่า "สมัครแล้วแต่ไม่ได้แต้ม")
   assert.match(body, /const isMember = Boolean\(member\?\.memberNo\)/);
@@ -555,6 +579,20 @@ test("ทั้งสองจอเตือนเรื่องแต้ม�
   // ฐานคิดแต้มคือ total_amount ซึ่งไม่รวมยอดปัดเศษ — ส่ง checkoutDue คือสัญญาผิดตัวเลข
   assert.match(rest, /const earnBasisAmount = check\?\.amountDue \?\? null/);
   assert.doesNotMatch(rest, /amount=\$\{encodeURIComponent\(String\(checkoutDue\)\)\}/);
+});
+
+test("all desktop workspaces show only current member quotes and clear another member's redemption", () => {
+  const restaurant = readFileSync(new URL("../apps/web/app/(pos)/pos/restaurant/page.tsx", import.meta.url), "utf8");
+  assert.match(restaurant, /const currentPricingPreview = pricingDisplayKey === pricingDisplayRequestKey && !pricingLoading && !pricingError/);
+  assert.match(restaurant, /pointsForAmount: currentPricingPreview.pointsWillEarn/);
+  assert.match(restaurant, /block: currentPricingPreview.pointsEarnBlock/);
+  assert.match(restaurant, /memberLoyalty\?\.block === "PROGRAM_DISABLED" \? memberLoyalty : null/);
+  assert.match(restaurant, /function chooseCheckoutMember\(member: PosMember \| null\) \{\s*setSelectedMember\(member\);\s*setPointsToRedeem\(""\);/);
+  const fullWorkspace = readFileSync(new URL("../apps/web/app/(pos)/pos/page.tsx", import.meta.url), "utf8");
+  assert.match(fullWorkspace, /memberPreview\?\.pointsWillEarn != null && memberPreview.status === "READY"\s*&& memberPreviewAppliedKey === memberPreviewRequestKey/);
+  const pos = readFileSync(new URL("../apps/web/lib/bms/pos.ts", import.meta.url), "utf8");
+  const restaurantPreview = pos.slice(pos.indexOf("export async function previewRestaurantPosPricing"), pos.indexOf("async function applyRestaurant", pos.indexOf("export async function previewRestaurantPosPricing")));
+  assert.match(restaurantPreview, /earnExtraAmount: extraTotal/);
 });
 
 test("ทุกด่านมีข้อความครบทั้งไทยและอังกฤษ", () => {

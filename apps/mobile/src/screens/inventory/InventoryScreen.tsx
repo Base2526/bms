@@ -1,3 +1,4 @@
+import { posText, usePosLanguage } from '../../i18n/language';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -9,10 +10,14 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useMutation, useQuery } from '@apollo/client';
+import { useLazyQuery, useMutation, useQuery } from '@apollo/client';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Button } from '../../components/Button';
+import {
+  BarcodeScannerModal,
+  type ScannerResolvedItem,
+} from '../../components/BarcodeScannerModal';
 import { Card } from '../../components/Card';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { ScreenHeader } from '../../components/ScreenHeader';
@@ -30,8 +35,10 @@ import {
   MobilePosRecordStockCountItemDocument,
   MobilePosSendStockTransferDocument,
   MobilePosStockCountsDocument,
+  MobilePosStockSearchDocument,
   MobilePosStockTransfersDocument,
   type MobilePosStockCountsQuery,
+  type MobilePosStockSearchQuery,
   type MobilePosStockTransfersQuery,
 } from '../../graphql/generated';
 import {
@@ -40,18 +47,22 @@ import {
   isStaleOperationConflict,
 } from '../../lib/operation';
 import type { AppStackParamList } from '../../navigation/types';
+import { isPermissionDeniedError } from '../../lib/permissionError';
 import { useSession } from '../../state/SessionContext';
 import { useStoreMode } from '../../state/StoreModeContext';
 import { useTheme } from '../../theme/ThemeProvider';
 import { supportsTabletLayout } from '../../theme/useResponsive';
 
-type ViewMode = 'OVERVIEW' | 'TRANSFER' | 'COUNT';
+type ViewMode = 'LOOKUP' | 'OVERVIEW' | 'TRANSFER' | 'COUNT';
 type DraftLine = { sku: string; size: string; qty: string };
 type Transfer =
   MobilePosStockTransfersQuery['bmsPosStockTransfers']['transfers'][number];
 type TransferData = MobilePosStockTransfersQuery['bmsPosStockTransfers'];
 type CountData = MobilePosStockCountsQuery['bmsPosStockCounts'];
 type StockCount = CountData['counts'][number];
+type StockSearchItem =
+  MobilePosStockSearchQuery['bmsPosStockSearch']['items'][number];
+type StockScanResult = ScannerResolvedItem & { code: string };
 type ReceiptDraft = {
   itemId: number;
   sku: string;
@@ -74,11 +85,11 @@ type Props = {
 };
 
 const discrepancyReasons = [
-  { code: 'LOST_IN_TRANSIT', label: 'สูญหายระหว่างทาง' },
-  { code: 'SOURCE_SHORT_SHIP', label: 'ต้นทางส่งขาด' },
-  { code: 'COUNT_ERROR', label: 'นับผิด' },
-  { code: 'DAMAGED', label: 'เสียหาย' },
-  { code: 'OTHER', label: 'อื่นๆ' },
+  { code: 'LOST_IN_TRANSIT', get label() { return posText("สูญหายระหว่างทาง"); } },
+  { code: 'SOURCE_SHORT_SHIP', get label() { return posText("ต้นทางส่งขาด"); } },
+  { code: 'COUNT_ERROR', get label() { return posText("นับผิด"); } },
+  { code: 'DAMAGED', get label() { return posText("เสียหาย"); } },
+  { code: 'OTHER', get label() { return posText("อื่นๆ"); } },
 ] as const;
 
 function hasDiscrepancy(row: ReceiptDraft): boolean {
@@ -107,23 +118,22 @@ function resultError(
     | null
     | undefined,
 ): string | null {
-  if (!result) return 'ไม่ได้รับผลยืนยันจากเซิร์ฟเวอร์';
+  if (!result || typeof result.status !== 'string' || !result.status.trim()) {
+    // Missing status is an unknown outcome, not a decided business rejection.
+    throw new Error(posText("ไม่ได้รับผลยืนยันจากเซิร์ฟเวอร์"));
+  }
   if (result.reason) return result.reason;
   if (['OK', 'CREATED', 'APPLIED'].includes(result.status ?? '')) return null;
   if (result.status === 'INSUFFICIENT') {
-    return `${result.sku}/${result.size} มีพร้อมโอน ${
-      result.available ?? 0
-    } แต่ขอ ${result.requested ?? 0}`;
+    return posText("{v0}/{v1} มีพร้อมโอน {v2} แต่ขอ {v3}", { v0: result.sku, v1: result.size, v2: result.available ?? 0, v3: result.requested ?? 0 });
   }
   if (result.status === 'WOULD_BREAK_RESERVED') {
-    return `${result.sku}/${result.size} จะเหลือ ${
-      result.wouldBe ?? 0
-    } ต่ำกว่ายอดจอง ${result.reserved ?? 0}`;
+    return posText("{v0}/{v1} จะเหลือ {v2} ต่ำกว่ายอดจอง {v3}", { v0: result.sku, v1: result.size, v2: result.wouldBe ?? 0, v3: result.reserved ?? 0 });
   }
   if (result.status === 'WRONG_STATE') {
-    return `สถานะปัจจุบัน ${result.current ?? '-'}`;
+    return posText("สถานะปัจจุบัน {v0}", { v0: result.current ?? '-' });
   }
-  return result.status ?? 'ทำรายการไม่สำเร็จ';
+  return result.status ?? posText("ทำรายการไม่สำเร็จ");
 }
 
 function branchDisplayLabel(branchName: string) {
@@ -131,8 +141,8 @@ function branchDisplayLabel(branchName: string) {
 }
 
 function transferStatusLabel(status: string) {
-  if (status === 'IN_TRANSIT') return 'รอรับ';
-  if (status === 'DRAFT') return 'ฉบับร่าง';
+  if (status === 'IN_TRANSIT') return posText("รอรับสินค้า");
+  if (status === 'DRAFT') return posText("ฉบับร่าง");
   return status;
 }
 
@@ -151,6 +161,7 @@ function InventorySummary({
   incomingCount,
   draftCountCount,
 }: InventorySummaryProps) {
+  usePosLanguage();
   const { colors, scheme, spacing, typography } = useTheme();
   const primaryTint =
     scheme === 'dark' ? 'rgba(22, 119, 255, 0.18)' : '#eff6ff';
@@ -158,7 +169,7 @@ function InventorySummary({
     {
       key: 'sellable',
       glyph: '◇',
-      label: 'พร้อมขาย',
+      label: posText("พร้อมขาย"),
       value: `${sellableSkuCount} SKU`,
       color: colors.success,
       backgroundColor: colors.successBg,
@@ -166,7 +177,7 @@ function InventorySummary({
     {
       key: 'low',
       glyph: '!',
-      label: 'ใกล้หมด',
+      label: posText("ใกล้หมด"),
       value: String(lowStockCount),
       color: colors.warning,
       backgroundColor: colors.warningBg,
@@ -174,7 +185,7 @@ function InventorySummary({
     {
       key: 'incoming',
       glyph: '⇥',
-      label: 'รอรับเข้า',
+      label: posText("รอรับเข้า"),
       value: String(incomingCount),
       color: colors.primary,
       backgroundColor: primaryTint,
@@ -182,7 +193,7 @@ function InventorySummary({
     {
       key: 'counts',
       glyph: '▣',
-      label: 'รอบนับค้าง',
+      label: posText("รอบนับค้าง"),
       value: String(draftCountCount),
       color: colors.danger,
       backgroundColor: colors.dangerBg,
@@ -256,6 +267,7 @@ function InventoryOverview({
   onOpenTransfers,
   onOpenCount,
 }: InventoryOverviewProps) {
+  usePosLanguage();
   const { colors, spacing, typography } = useTheme();
   const deviceLocationId = transferData?.deviceLocationId;
   const incoming = (transferData?.transfers ?? []).filter(
@@ -284,31 +296,31 @@ function InventoryOverview({
     ...incoming.map(transfer => ({
       key: `receive-${transfer.id}`,
       glyph: '⇥',
-      title: `รับสินค้าจาก${transfer.fromLocationName ?? 'อีกสาขา'}`,
-      detail: `${transfer.transferNo} · ${transfer.items.length} รายการ`,
-      status: 'รอรับ',
+      title: posText("รับสินค้าจาก{v0}", { v0: transfer.fromLocationName ?? posText("อีกสาขา") }),
+      detail: posText("{v0} · {v1} รายการ", { v0: transfer.transferNo, v1: transfer.items.length }),
+      status: posText("รอรับสินค้า"),
       statusColor: colors.warning,
-      action: 'ตรวจรับ',
+      action: posText("ตรวจรับ"),
       onPress: () => onReceive(transfer),
     })),
     ...draftCounts.map(count => ({
       key: `count-${count.id}`,
       glyph: '▣',
-      title: count.note?.trim() || 'นับสต็อกสาขา',
-      detail: `${count.countNo} · บันทึกแล้ว ${count.items.length} รายการ`,
-      status: 'ฉบับร่าง',
+      title: count.note?.trim() || posText("นับสต็อกสาขา"),
+      detail: posText("{v0} · บันทึกแล้ว {v1} รายการ", { v0: count.countNo, v1: count.items.length }),
+      status: posText("ฉบับร่าง"),
       statusColor: colors.textMuted,
-      action: 'ทำต่อ',
+      action: posText("ทำต่อ"),
       onPress: () => onOpenCount(count),
     })),
     ...outgoingDrafts.map(transfer => ({
       key: `send-${transfer.id}`,
       glyph: '⇄',
-      title: `โอนสินค้าไป${transfer.toLocationName ?? 'อีกสาขา'}`,
-      detail: `${transfer.transferNo} · ${transfer.items.length} รายการ`,
+      title: posText("โอนสินค้าไป{v0}", { v0: transfer.toLocationName ?? posText("อีกสาขา") }),
+      detail: posText("{v0} · {v1} รายการ", { v0: transfer.transferNo, v1: transfer.items.length }),
       status: transferStatusLabel(transfer.status),
       statusColor: colors.success,
-      action: 'ดูรายละเอียด',
+      action: posText("ดูรายละเอียด"),
       onPress: onOpenTransfers,
     })),
   ].slice(0, 4);
@@ -322,22 +334,19 @@ function InventoryOverview({
     >
       <View style={styles.between}>
         <Text style={[typography.subtitle, { color: colors.text }]}>
-          งานที่ต้องทำ
-        </Text>
+          {posText("งานที่ต้องทำ") + " "}</Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="ดูงานสต็อกทั้งหมด"
+          accessibilityLabel={posText("ดูงานสต็อกทั้งหมด")}
           onPress={onOpenTransfers}
         >
           <Text style={[typography.captionStrong, { color: colors.primary }]}>
-            ดูทั้งหมด ›
-          </Text>
+            {posText("ดูทั้งหมด ›") + " "}</Text>
         </Pressable>
       </View>
       {tasks.length === 0 ? (
         <Text style={[typography.body, { color: colors.textMuted }]}>
-          ไม่มีงานโอนหรือใบนับที่ค้างอยู่
-        </Text>
+          {posText("ไม่มีงานโอนหรือใบนับที่ค้างอยู่") + " "}</Text>
       ) : (
         tasks.map(task => (
           <View
@@ -394,7 +403,7 @@ function InventoryOverview({
             ) : null}
             <Button
               label={task.action}
-              variant={task.action === 'ตรวจรับ' ? 'primary' : 'secondary'}
+              variant={task.action === posText("ตรวจรับ") ? 'primary' : 'secondary'}
               onPress={task.onPress}
               style={styles.taskAction}
             />
@@ -413,16 +422,13 @@ function InventoryOverview({
     >
       <View style={styles.between}>
         <Text style={[typography.subtitle, { color: colors.text }]}>
-          สินค้าใกล้หมด
-        </Text>
+          {posText("สินค้าใกล้หมด") + " "}</Text>
         <Text style={[typography.captionStrong, { color: colors.primary }]}>
-          {transferData?.summary.lowStockCount ?? 0} รายการ
-        </Text>
+          {transferData?.summary.lowStockCount ?? 0} {" " + posText("รายการ") + " "}</Text>
       </View>
       {(transferData?.lowStock ?? []).length === 0 ? (
         <Text style={[typography.body, { color: colors.textMuted }]}>
-          ยังไม่มีสินค้าต่ำกว่าจุดสั่งซื้อ
-        </Text>
+          {posText("ยังไม่มีสินค้าต่ำกว่าจุดสั่งซื้อ") + " "}</Text>
       ) : (
         (transferData?.lowStock ?? []).slice(0, isTablet ? 6 : 4).map(item => (
           <View
@@ -451,10 +457,10 @@ function InventoryOverview({
               </Text>
             </View>
             <Text style={[typography.bodyStrong, { color: colors.danger }]}>
-              เหลือ {item.available}
+              {posText("เหลือ") + " "}{item.available}
             </Text>
             <Text style={[typography.caption, { color: colors.textMuted }]}>
-              ขั้นต่ำ {item.reorderPoint}
+              {posText("ขั้นต่ำ") + " "}{item.reorderPoint}
             </Text>
           </View>
         ))
@@ -470,11 +476,9 @@ function InventoryOverview({
       ]}
     >
       <Text style={[typography.bodyStrong, { color: colors.text }]}>
-        สต็อกขาย ≠ คลังเกมเล่น
-      </Text>
+        {posText("สต็อกขาย ≠ คลังเกมเล่น") + " "}</Text>
       <Text style={[typography.caption, { color: colors.textMuted }]}>
-        เกมที่ให้ลูกค้ายืมจัดการในเมนูคลังเกม ไม่ตัดสต็อกขาย
-      </Text>
+        {posText("เกมที่ให้ลูกค้ายืมจัดการในเมนูคลังเกม ไม่ตัดสต็อกขาย") + " "}</Text>
     </View>
   );
 
@@ -497,8 +501,7 @@ function InventoryOverview({
     <View style={{ gap: spacing.md }}>
       <View style={[styles.infoStrip, { backgroundColor: colors.surface2 }]}>
         <Text style={[typography.captionStrong, { color: colors.primary }]}>
-          ⓘ สินค้าเพื่อขายเท่านั้น · เกมสำหรับเล่นอยู่ในคลังเกม
-        </Text>
+          {posText("ⓘ สินค้าเพื่อขายเท่านั้น · เกมสำหรับเล่นอยู่ในคลังเกม") + " "}</Text>
       </View>
       {summary}
       {phoneNavigation}
@@ -508,7 +511,186 @@ function InventoryOverview({
   );
 }
 
+function StockLookup({
+  items,
+  loading,
+  failed,
+  draft,
+  offset,
+  nextOffset,
+  onDraftChange,
+  onSearch,
+  onScan,
+  onPrevious,
+  onNext,
+  onUseForTransfer,
+  onUseForCount,
+}: {
+  items: StockSearchItem[];
+  loading: boolean;
+  failed: boolean;
+  draft: string;
+  offset: number;
+  nextOffset: number | null | undefined;
+  onDraftChange: (value: string) => void;
+  onSearch: () => void;
+  onScan: () => void;
+  onPrevious: () => void;
+  onNext: () => void;
+  onUseForTransfer: (item: StockSearchItem) => void;
+  onUseForCount: (item: StockSearchItem) => void;
+}) {
+  usePosLanguage();
+  const { colors, spacing, typography } = useTheme();
+  return (
+    <View style={{ gap: spacing.md }}>
+      <Card style={{ gap: spacing.md }}>
+        <Text style={[typography.subtitle, { color: colors.text }]}>
+          {posText("ค้นหาสต็อก") + " "}</Text>
+        <Text style={[typography.caption, { color: colors.textMuted }]}>
+          {posText("ค้นด้วยชื่อ SKU หรือบาร์โค้ด · แสดงยอดของสาขาเครื่องนี้จากเซิร์ฟเวอร์") + " "}</Text>
+        <View style={styles.row}>
+          <TextInput
+            value={draft}
+            onChangeText={onDraftChange}
+            onSubmitEditing={onSearch}
+            placeholder={posText("ชื่อสินค้า, SKU หรือบาร์โค้ด")}
+            placeholderTextColor={colors.textSoft}
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={200}
+            returnKeyType="search"
+            style={[
+              styles.input,
+              styles.flex,
+              {
+                borderColor: colors.border,
+                color: colors.text,
+                backgroundColor: colors.surface,
+              },
+            ]}
+          />
+          <Button label={posText("ค้นหา")} loading={loading} onPress={onSearch} />
+          <Button label={posText("สแกน")} variant="secondary" onPress={onScan} />
+        </View>
+      </Card>
+
+      {!loading && !failed && items.length === 0 ? (
+        <Card>
+          <Text style={[typography.body, { color: colors.textMuted }]}>
+            {posText("ไม่พบสินค้าที่ตรงกับคำค้นหา") + " "}</Text>
+        </Card>
+      ) : null}
+
+      {items.map(item => {
+        // Quantities are stored in base units; a display-unit label alone is not conversion.
+        const unit = item.baseUnit;
+        return (
+          <Card
+            key={`${item.locationId}-${item.sku}-${item.size}`}
+            style={{ gap: spacing.sm }}
+          >
+            <View style={styles.between}>
+              <View style={styles.flex}>
+                <Text style={[typography.bodyStrong, { color: colors.text }]}>
+                  {item.name}
+                </Text>
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {item.sku} · {item.size} · {item.stockPolicy}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text
+                  style={[
+                    typography.subtitle,
+                    {
+                      color:
+                        item.available > 0 ? colors.success : colors.danger,
+                    },
+                  ]}
+                >
+                  {posText("พร้อมใช้") + " "}{item.available}
+                </Text>
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {unit}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.wrap}>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {posText("คงเหลือ") + " "}{item.currentStock}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {posText("จอง") + " "}{item.reservedStock}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {posText("กักกัน") + " "}{item.quarantineStock}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {posText("กำลังเข้า") + " "}{item.incomingStock}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {posText("จุดสั่งซื้อ") + " "}{item.reorderPoint}
+              </Text>
+            </View>
+            {item.operationBlockReason ? (
+              <View
+                style={[
+                  styles.infoStrip,
+                  { backgroundColor: colors.warningBg },
+                ]}
+              >
+                <Text
+                  style={[typography.captionStrong, { color: colors.warning }]}
+                >
+                  {item.operationBlockReason}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.wrap}>
+                <Button
+                  label={posText("เพิ่มลงใบโอน")}
+                  variant="secondary"
+                  disabled={loading || failed || !item.transferSupported}
+                  onPress={() => onUseForTransfer(item)}
+                />
+                <Button
+                  label={posText("เพิ่มลงใบนับ")}
+                  variant="secondary"
+                  disabled={loading || failed || !item.countSupported}
+                  onPress={() => onUseForCount(item)}
+                />
+              </View>
+            )}
+          </Card>
+        );
+      })}
+
+      {offset > 0 || nextOffset != null ? (
+        <View style={styles.between}>
+          <Button
+            label={posText("ก่อนหน้า")}
+            variant="secondary"
+            disabled={offset === 0 || loading}
+            onPress={onPrevious}
+          />
+          <Text style={[typography.caption, { color: colors.textMuted }]}>
+            {posText("หน้า") + " "}{Math.floor(offset / 30) + 1}
+          </Text>
+          <Button
+            label={posText("ถัดไป")}
+            variant="secondary"
+            disabled={nextOffset == null || loading}
+            onPress={onNext}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export default function InventoryScreen({ asTabRoot }: Props) {
+  usePosLanguage();
   const navigation =
     useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const { colors, spacing, typography } = useTheme();
@@ -518,7 +700,11 @@ export default function InventoryScreen({ asTabRoot }: Props) {
   const isTablet =
     supportsTabletLayout(width, height, 760) && Boolean(asTabRoot);
   const credentials = session?.credentials;
-  const [mode, setMode] = useState<ViewMode>('OVERVIEW');
+  const [mode, setMode] = useState<ViewMode>('LOOKUP');
+  const [lookupDraft, setLookupDraft] = useState('');
+  const [lookupSearch, setLookupSearch] = useState('');
+  const [lookupOffset, setLookupOffset] = useState(0);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [working, setWorking] = useState('');
   const [destinationId, setDestinationId] = useState('');
   const [transferNote, setTransferNote] = useState('');
@@ -534,15 +720,30 @@ export default function InventoryScreen({ asTabRoot }: Props) {
   const [countedQty, setCountedQty] = useState('');
   const [countItemNote, setCountItemNote] = useState('');
   const operationKeys = useRef<Record<string, string>>({});
+  const operationInFlight = useRef(false);
 
   const inputCredentials = credentials ?? { cashierUserId: '', pin: '' };
   const transfers = useQuery(MobilePosStockTransfersDocument, {
     variables: { credentials: inputCredentials },
-    skip: !credentials || mode === 'COUNT',
+    skip: !credentials || mode === 'COUNT' || mode === 'LOOKUP',
   });
   const counts = useQuery(MobilePosStockCountsDocument, {
     variables: { credentials: inputCredentials },
-    skip: !credentials || mode === 'TRANSFER',
+    skip: !credentials || mode === 'TRANSFER' || mode === 'LOOKUP',
+  });
+  const stockSearch = useQuery(MobilePosStockSearchDocument, {
+    variables: {
+      credentials: inputCredentials,
+      q: lookupSearch,
+      limit: 30,
+      offset: lookupOffset,
+    },
+    skip: !credentials || mode !== 'LOOKUP',
+    fetchPolicy: 'network-only',
+    notifyOnNetworkStatusChange: true,
+  });
+  const [scanStock] = useLazyQuery(MobilePosStockSearchDocument, {
+    fetchPolicy: 'network-only',
   });
   const [createTransfer] = useMutation(MobilePosCreateStockTransferDocument);
   const [sendTransfer] = useMutation(MobilePosSendStockTransferDocument);
@@ -554,10 +755,15 @@ export default function InventoryScreen({ asTabRoot }: Props) {
   const [cancelCount] = useMutation(MobilePosCancelStockCountDocument);
   const refetchTransfers = transfers.refetch;
   const refetchCounts = counts.refetch;
+  const refetchStockSearch = stockSearch.refetch;
 
   useFocusEffect(
     useCallback(() => {
       if (!credentials) return;
+      if (mode === 'LOOKUP') {
+        refetchStockSearch().catch(() => undefined);
+        return;
+      }
       if (mode === 'OVERVIEW') {
         Promise.all([refetchTransfers(), refetchCounts()]).catch(
           () => undefined,
@@ -566,7 +772,13 @@ export default function InventoryScreen({ asTabRoot }: Props) {
       }
       const refetch = mode === 'TRANSFER' ? refetchTransfers : refetchCounts;
       refetch().catch(() => undefined);
-    }, [credentials, mode, refetchCounts, refetchTransfers]),
+    }, [
+      credentials,
+      mode,
+      refetchCounts,
+      refetchStockSearch,
+      refetchTransfers,
+    ]),
   );
 
   const transferData = transfers.data?.bmsPosStockTransfers;
@@ -582,8 +794,35 @@ export default function InventoryScreen({ asTabRoot }: Props) {
     [transferData?.transfers],
   );
 
+  const submitLookup = () => {
+    if (lookupOffset === 0 && lookupSearch === lookupDraft.trim()) {
+      refetchStockSearch().catch(() => undefined);
+      return;
+    }
+    setLookupOffset(0);
+    setLookupSearch(lookupDraft.trim());
+  };
+  const resolveStockCode = async (code: string): Promise<StockScanResult> => {
+    if (!credentials) throw new Error(posText("กรุณาเลือกพนักงานและใส่ PIN"));
+    const response = await scanStock({
+      variables: { credentials, q: code.trim(), limit: 30, offset: 0 },
+    });
+    const items = response.data?.bmsPosStockSearch.items ?? [];
+    if (items.length === 0) throw new Error(posText("ไม่พบสินค้า {v0}", { v0: code }));
+    const first = items[0];
+    return {
+      name:
+        items.length === 1
+          ? `${first.name} · ${first.size}`
+          : posText("{v0} · {v1} ตัวเลือก", { v0: first.name, v1: items.length }),
+      sellable: true,
+      code: code.trim(),
+    };
+  };
+
   const run = async (key: string, action: () => Promise<string | null>) => {
-    if (!credentials || working) return false;
+    if (!credentials || operationInFlight.current) return false;
+    operationInFlight.current = true;
     setWorking(key);
     try {
       const error = await action();
@@ -605,11 +844,12 @@ export default function InventoryScreen({ asTabRoot }: Props) {
         await refetch().catch(() => undefined);
       }
       Alert.alert(
-        stale ? 'ข้อมูลเปลี่ยนไปแล้ว' : 'ทำรายการไม่สำเร็จ',
-        cause instanceof Error ? cause.message : 'กรุณาลองใหม่',
+        stale ? posText("ข้อมูลเปลี่ยนไปแล้ว") : posText("ทำรายการไม่สำเร็จ"),
+        cause instanceof Error ? cause.message : posText("กรุณาลองใหม่"),
       );
       return false;
     } finally {
+      operationInFlight.current = false;
       setWorking('');
     }
   };
@@ -624,7 +864,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
       !Number.isInteger(qty) ||
       qty <= 0
     ) {
-      Alert.alert('รายการไม่ครบ', 'ระบุ SKU, ขนาด และจำนวนเต็มที่มากกว่า 0');
+      Alert.alert(posText("รายการไม่ครบ"), posText("ระบุ SKU, ขนาด และจำนวนเต็มที่มากกว่า 0"));
       return;
     }
     setDraftLines(previous => [
@@ -666,13 +906,19 @@ export default function InventoryScreen({ asTabRoot }: Props) {
 
   const branchName = session?.branch.name ?? '-';
   const activeError =
-    mode === 'OVERVIEW'
+    mode === 'LOOKUP'
+      ? stockSearch.error
+      : mode === 'OVERVIEW'
       ? transfers.error ?? counts.error
       : mode === 'TRANSFER'
       ? transfers.error
       : counts.error;
-  const permissionDenied = activeError?.message.includes('ไม่มีสิทธิ์');
+  const permissionDenied = isPermissionDeniedError(activeError);
   const retryActiveView = () => {
+    if (mode === 'LOOKUP') {
+      refetchStockSearch().catch(() => undefined);
+      return;
+    }
     if (mode === 'OVERVIEW') {
       Promise.all([refetchTransfers(), refetchCounts()]).catch(() => undefined);
       return;
@@ -684,9 +930,10 @@ export default function InventoryScreen({ asTabRoot }: Props) {
     <View style={[styles.segment, { gap: spacing.xs }]}>
       {(
         [
-          ['OVERVIEW', 'ภาพรวม'],
-          ['TRANSFER', 'โอนสินค้า'],
-          ['COUNT', 'นับสต็อก'],
+          ['LOOKUP', posText("ค้นหา")],
+          ['OVERVIEW', posText("ภาพรวม")],
+          ['TRANSFER', posText("โอนสินค้า")],
+          ['COUNT', posText("นับสต็อก")],
         ] as const
       ).map(([value, label]) => (
         <Button
@@ -709,17 +956,19 @@ export default function InventoryScreen({ asTabRoot }: Props) {
       <View style={styles.flex}>
         <Text style={[typography.bodyStrong, { color: colors.danger }]}>
           {permissionDenied
-            ? 'บัญชีนี้ไม่มีสิทธิ์ใช้งานสต็อก'
-            : 'โหลดข้อมูลงานสต็อกไม่สำเร็จ'}
+            ? posText("บัญชีนี้ไม่มีสิทธิ์ใช้งานสต็อก")
+            : posText("โหลดข้อมูลงานสต็อกไม่สำเร็จ")}
         </Text>
         <Text style={[typography.caption, { color: colors.textMuted }]}>
           {permissionDenied
-            ? 'ให้ Manager, Warehouse หรือผู้ดูแลระบบเข้าใช้งาน'
-            : 'ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง'}
+            ? mode === 'LOOKUP'
+              ? posText("ให้ผู้ดูแลกำหนดสิทธิ์ดูสินค้า (product.view) ให้บัญชีนี้")
+              : posText("ให้ Manager, Warehouse หรือผู้ดูแลระบบเข้าใช้งาน")
+            : posText("ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง")}
         </Text>
       </View>
       {permissionDenied ? null : (
-        <Button label="ลองใหม่" variant="secondary" onPress={retryActiveView} />
+        <Button label={posText("ลองใหม่")} variant="secondary" onPress={retryActiveView} />
       )}
     </View>
   ) : null;
@@ -727,7 +976,34 @@ export default function InventoryScreen({ asTabRoot }: Props) {
   const workContent = (
     <>
       {errorPanel}
-      {mode === 'OVERVIEW' ? (
+      {mode === 'LOOKUP' ? (
+        <StockLookup
+          items={stockSearch.data?.bmsPosStockSearch.items ?? []}
+          loading={stockSearch.loading}
+          failed={Boolean(stockSearch.error)}
+          draft={lookupDraft}
+          offset={lookupOffset}
+          nextOffset={stockSearch.data?.bmsPosStockSearch.nextOffset}
+          onDraftChange={setLookupDraft}
+          onSearch={submitLookup}
+          onScan={() => setScannerOpen(true)}
+          onPrevious={() => setLookupOffset(Math.max(0, lookupOffset - 30))}
+          onNext={() => {
+            const next = stockSearch.data?.bmsPosStockSearch.nextOffset;
+            if (next != null) setLookupOffset(next);
+          }}
+          onUseForTransfer={item => {
+            setLine({ sku: item.sku, size: item.size, qty: '1' });
+            setMode('TRANSFER');
+          }}
+          onUseForCount={item => {
+            setCountSku(item.sku);
+            setCountSize(item.size);
+            setCountedQty('');
+            setMode('COUNT');
+          }}
+        />
+      ) : mode === 'OVERVIEW' ? (
         <InventoryOverview
           isTablet={isTablet}
           transferData={transferData}
@@ -747,11 +1023,9 @@ export default function InventoryScreen({ asTabRoot }: Props) {
         <>
           <Card style={{ gap: spacing.md }}>
             <Text style={[typography.subtitle, { color: colors.text }]}>
-              สร้างใบโอน
-            </Text>
+              {posText("สร้างใบโอน") + " "}</Text>
             <Text style={[typography.caption, { color: colors.textMuted }]}>
-              ต้นทางถูกกำหนดจากสาขาของเครื่อง เลือกเฉพาะปลายทาง
-            </Text>
+              {posText("ต้นทางถูกกำหนดจากสาขาของเครื่อง เลือกเฉพาะปลายทาง") + " "}</Text>
             <View style={styles.wrap}>
               {(transferData?.destinations ?? []).map(location => (
                 <Button
@@ -780,7 +1054,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                 onChangeText={size =>
                   setLine(previous => ({ ...previous, size }))
                 }
-                placeholder="ขนาด"
+                placeholder={posText("ขนาด")}
                 placeholderTextColor={colors.textSoft}
                 autoCapitalize="characters"
                 style={[inputStyle, styles.smallInput]}
@@ -790,14 +1064,14 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                 onChangeText={qty =>
                   setLine(previous => ({ ...previous, qty }))
                 }
-                placeholder="จำนวน"
+                placeholder={posText("จำนวน")}
                 placeholderTextColor={colors.textSoft}
                 keyboardType="number-pad"
                 style={[inputStyle, styles.smallInput]}
               />
             </View>
             <Button
-              label="เพิ่มรายการ"
+              label={posText("เพิ่มรายการ")}
               variant="secondary"
               onPress={addDraftLine}
             />
@@ -812,7 +1086,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                   {item.sku} / {item.size} × {item.qty}
                 </Text>
                 <Button
-                  label="ลบ"
+                  label={posText("ลบ")}
                   variant="ghost"
                   onPress={() =>
                     setDraftLines(rows =>
@@ -825,12 +1099,12 @@ export default function InventoryScreen({ asTabRoot }: Props) {
             <TextInput
               value={transferNote}
               onChangeText={setTransferNote}
-              placeholder="หมายเหตุใบโอน"
+              placeholder={posText("หมายเหตุใบโอน")}
               placeholderTextColor={colors.textSoft}
               style={inputStyle}
             />
             <Button
-              label="บันทึกใบโอน"
+              label={posText("บันทึกใบโอน")}
               fullWidth
               loading={working === 'create-transfer'}
               disabled={!destinationId || draftLines.length === 0}
@@ -868,25 +1142,23 @@ export default function InventoryScreen({ asTabRoot }: Props) {
             <Card style={{ gap: spacing.md }}>
               <View style={styles.between}>
                 <Text style={[typography.subtitle, { color: colors.text }]}>
-                  รับ {receiving.transferNo}
+                  {posText("รับ") + " "}{receiving.transferNo}
                 </Text>
                 <Button
-                  label="ปิด"
+                  label={posText("ปิด")}
                   variant="ghost"
                   onPress={() => setReceiving(null)}
                 />
               </View>
               <Text style={[typography.caption, { color: colors.textMuted }]}>
-                จำนวนรับดี + เสียหาย ต้องไม่เกินจำนวนที่ส่ง
-                หากขาดหรือเสียหายต้องระบุเหตุผลและหมายเหตุ
-              </Text>
+                {posText("จำนวนรับดี + เสียหาย ต้องไม่เกินจำนวนที่ส่ง หากขาดหรือเสียหายต้องระบุเหตุผลและหมายเหตุ") + " "}</Text>
               {receiptRows.map((row, index) => (
                 <View
                   key={row.itemId}
                   style={[styles.receiptLine, { borderColor: colors.border }]}
                 >
                   <Text style={[typography.bodyStrong, { color: colors.text }]}>
-                    {row.sku} / {row.size} · ส่ง {row.sent}
+                    {row.sku} / {row.size} {" " + posText("· ส่ง") + " "}{row.sent}
                   </Text>
                   <View style={styles.row}>
                     <TextInput
@@ -898,7 +1170,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                           ),
                         )
                       }
-                      placeholder="รับดี"
+                      placeholder={posText("รับดี")}
                       placeholderTextColor={colors.textSoft}
                       keyboardType="number-pad"
                       style={[inputStyle, styles.flex]}
@@ -914,7 +1186,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                           ),
                         )
                       }
-                      placeholder="เสียหาย"
+                      placeholder={posText("เสียหาย")}
                       placeholderTextColor={colors.textSoft}
                       keyboardType="number-pad"
                       style={[inputStyle, styles.flex]}
@@ -953,7 +1225,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                             ),
                           )
                         }
-                        placeholder="อธิบายส่วนต่าง (จำเป็น)"
+                        placeholder={posText("อธิบายส่วนต่าง (จำเป็น)")}
                         placeholderTextColor={colors.textSoft}
                         style={inputStyle}
                       />
@@ -962,20 +1234,19 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                     <Text
                       style={[typography.caption, { color: colors.success }]}
                     >
-                      รับครบตามจำนวนส่ง
-                    </Text>
+                      {posText("รับครบตามจำนวนส่ง") + " "}</Text>
                   )}
                 </View>
               ))}
               <TextInput
                 value={receivingNote}
                 onChangeText={setReceivingNote}
-                placeholder="หมายเหตุการรับ"
+                placeholder={posText("หมายเหตุการรับ")}
                 placeholderTextColor={colors.textSoft}
                 style={inputStyle}
               />
               <Button
-                label="ยืนยันรับสินค้า"
+                label={posText("ยืนยันรับสินค้า")}
                 fullWidth
                 loading={working === `receive-${receiving.id}`}
                 onPress={() =>
@@ -1046,16 +1317,16 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                 <View style={styles.wrap}>
                   {transfer.status === 'DRAFT' && isSource ? (
                     <Button
-                      label="ส่งสินค้า"
+                      label={posText("ส่งสินค้า")}
                       loading={working === `send-${transfer.id}`}
                       onPress={() =>
                         Alert.alert(
-                          'ยืนยันส่งสินค้า',
-                          'สต็อกจะถูกตัดจากสาขาต้นทางทันที',
+                          posText("ยืนยันส่งสินค้า"),
+                          posText("สต็อกจะถูกตัดจากสาขาต้นทางทันที"),
                           [
-                            { text: 'กลับ' },
+                            { text: posText("กลับ") },
                             {
-                              text: 'ยืนยัน',
+                              text: posText("ยืนยัน"),
                               onPress: () => {
                                 run(`send-${transfer.id}`, async () => {
                                   const response = await sendTransfer({
@@ -1082,7 +1353,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                   ) : null}
                   {transfer.status === 'DRAFT' && isSource ? (
                     <Button
-                      label="ยกเลิก"
+                      label={posText("ยกเลิก")}
                       variant="danger"
                       onPress={() =>
                         run(`cancel-${transfer.id}`, async () => {
@@ -1106,7 +1377,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                   ) : null}
                   {transfer.status === 'IN_TRANSIT' && !isSource ? (
                     <Button
-                      label="รับสินค้า"
+                      label={posText("รับสินค้า")}
                       onPress={() => beginReceive(transfer)}
                     />
                   ) : null}
@@ -1119,17 +1390,16 @@ export default function InventoryScreen({ asTabRoot }: Props) {
         <>
           <Card style={{ gap: spacing.md }}>
             <Text style={[typography.subtitle, { color: colors.text }]}>
-              เริ่มใบนับใหม่
-            </Text>
+              {posText("เริ่มใบนับใหม่") + " "}</Text>
             <TextInput
               value={countNote}
               onChangeText={setCountNote}
-              placeholder="ขอบเขตหรือหมายเหตุการนับ"
+              placeholder={posText("ขอบเขตหรือหมายเหตุการนับ")}
               placeholderTextColor={colors.textSoft}
               style={inputStyle}
             />
             <Button
-              label="สร้างใบนับ"
+              label={posText("สร้างใบนับ")}
               loading={working === 'create-count'}
               onPress={() =>
                 run('create-count', async () => {
@@ -1168,14 +1438,14 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                       { color: colors.primary },
                     ]}
                   >
-                    {count.items.length} รายการ · ต่าง {count.varianceUnits}
+                    {count.items.length} {" " + posText("รายการ · ต่าง") + " "}{count.varianceUnits}
                   </Text>
                 </View>
                 <Button
                   label={
                     selectedCountId === count.id
-                      ? 'กำลังกรอกใบนี้'
-                      : 'เปิดใบนับ'
+                      ? posText("กำลังกรอกใบนี้")
+                      : posText("เปิดใบนับ")
                   }
                   variant={
                     selectedCountId === count.id ? 'primary' : 'secondary'
@@ -1188,7 +1458,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
           {selectedCount ? (
             <Card style={{ gap: spacing.md }}>
               <Text style={[typography.subtitle, { color: colors.text }]}>
-                กรอก {selectedCount.countNo}
+                {posText("กรอก") + " "}{selectedCount.countNo}
               </Text>
               <View style={styles.row}>
                 <TextInput
@@ -1202,7 +1472,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                 <TextInput
                   value={countSize}
                   onChangeText={setCountSize}
-                  placeholder="ขนาด"
+                  placeholder={posText("ขนาด")}
                   placeholderTextColor={colors.textSoft}
                   autoCapitalize="characters"
                   style={[inputStyle, styles.smallInput]}
@@ -1210,7 +1480,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                 <TextInput
                   value={countedQty}
                   onChangeText={setCountedQty}
-                  placeholder="นับได้"
+                  placeholder={posText("นับได้")}
                   placeholderTextColor={colors.textSoft}
                   keyboardType="number-pad"
                   style={[inputStyle, styles.smallInput]}
@@ -1219,18 +1489,19 @@ export default function InventoryScreen({ asTabRoot }: Props) {
               <TextInput
                 value={countItemNote}
                 onChangeText={setCountItemNote}
-                placeholder="หมายเหตุรายการ"
+                placeholder={posText("หมายเหตุรายการ")}
                 placeholderTextColor={colors.textSoft}
                 style={inputStyle}
               />
               <Button
-                label="บันทึกรายการ"
+                label={posText("บันทึกรายการ")}
                 loading={working === `count-item-${selectedCount.id}`}
                 disabled={
-                  !countSku.trim() || !countSize.trim() || countedQty === ''
+                  !countSku.trim() || !countSize.trim() || !countedQty.trim()
                 }
                 onPress={() =>
                   run(`count-item-${selectedCount.id}`, async () => {
+                    if (!countedQty.trim()) return posText("กรุณากรอกจำนวนที่นับได้ หรือ 0 หากไม่มีสินค้า");
                     const response = await recordCountItem({
                       variables: {
                         input: {
@@ -1275,24 +1546,24 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                       },
                     ]}
                   >
-                    ระบบ {item.snapshotQty} · นับ {item.countedQty} · ต่าง{' '}
+                    {posText("ระบบ") + " "}{item.snapshotQty} {" " + posText("· นับ") + " "}{item.countedQty} {" " + posText("· ต่าง")}{' '}
                     {item.variance}
                   </Text>
                 </View>
               ))}
               <View style={styles.wrap}>
                 <Button
-                  label="ยืนยันปรับสต็อก"
+                  label={posText("ยืนยันปรับสต็อก")}
                   loading={working === `apply-count-${selectedCount.id}`}
                   disabled={selectedCount.items.length === 0}
                   onPress={() =>
                     Alert.alert(
-                      'ยืนยันผลนับ',
-                      'ระบบจะปรับสต็อกด้วยผลต่างจาก snapshot แรก',
+                      posText("ยืนยันผลนับ"),
+                      posText("ระบบจะปรับสต็อกด้วยผลต่างจาก snapshot แรก"),
                       [
-                        { text: 'กลับ' },
+                        { text: posText("กลับ") },
                         {
-                          text: 'ยืนยัน',
+                          text: posText("ยืนยัน"),
                           onPress: () => {
                             run(`apply-count-${selectedCount.id}`, async () => {
                               const response = await applyCount({
@@ -1319,7 +1590,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                   }
                 />
                 <Button
-                  label="ยกเลิกใบนับ"
+                  label={posText("ยกเลิกใบนับ")}
                   variant="danger"
                   onPress={() =>
                     run(`cancel-count-${selectedCount.id}`, async () => {
@@ -1349,12 +1620,27 @@ export default function InventoryScreen({ asTabRoot }: Props) {
       )}
     </>
   );
+  const scannerModal = (
+    <BarcodeScannerModal<StockScanResult>
+      purpose="lookup"
+      visible={scannerOpen}
+      resolveCode={resolveStockCode}
+      onCancel={() => setScannerOpen(false)}
+      onScanned={item => {
+        setLookupDraft(item.code);
+        setLookupSearch(item.code);
+        setLookupOffset(0);
+        setScannerOpen(false);
+      }}
+      completedHardwareScan={null}
+    />
+  );
 
   if (!isTablet) {
     return (
       <ScreenContainer>
         <ScreenHeader
-          title="สต็อกสาขา"
+          title={posText("สต็อกสาขา")}
           subtitle={branchDisplayLabel(branchName)}
           onBack={asTabRoot ? undefined : () => navigation.goBack()}
         />
@@ -1368,6 +1654,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
         >
           {workContent}
         </ScrollView>
+        {scannerModal}
       </ScreenContainer>
     );
   }
@@ -1385,23 +1672,28 @@ export default function InventoryScreen({ asTabRoot }: Props) {
     glyph: string;
     label: string;
   }> = [
-    { key: 'OVERVIEW', glyph: '▦', label: 'ภาพรวม' },
-    { key: 'TRANSFER', glyph: '⇄', label: 'โอนสินค้า' },
-    { key: 'RECEIVE', glyph: '⇥', label: 'รับสินค้า' },
-    { key: 'COUNT', glyph: '▣', label: 'นับสต็อก' },
+    { key: 'LOOKUP', glyph: '⌕', label: posText("ค้นหาสต็อก") },
+    { key: 'OVERVIEW', glyph: '▦', label: posText("ภาพรวม") },
+    { key: 'TRANSFER', glyph: '⇄', label: posText("โอนสินค้า") },
+    { key: 'RECEIVE', glyph: '⇥', label: posText("รับสินค้า") },
+    { key: 'COUNT', glyph: '▣', label: posText("นับสต็อก") },
   ];
   const tabletTitle =
-    mode === 'OVERVIEW'
-      ? 'ภาพรวมสต็อกสาขา'
+    mode === 'LOOKUP'
+      ? posText("ค้นหาสต็อกสาขา")
+      : mode === 'OVERVIEW'
+      ? posText("ภาพรวมสต็อกสาขา")
       : mode === 'TRANSFER'
-      ? 'โอนและรับสินค้า'
-      : 'นับสต็อก';
+      ? posText("โอนและรับสินค้า")
+      : posText("นับสต็อก");
   const tabletSubtitle =
-    mode === 'OVERVIEW'
-      ? `${branchDisplayLabel(branchName)} · ข้อมูลล่าสุดจากเซิร์ฟเวอร์`
+    mode === 'LOOKUP'
+      ? posText("{v0} · ค้นด้วยชื่อ SKU หรือบาร์โค้ด", { v0: branchDisplayLabel(branchName) })
+      : mode === 'OVERVIEW'
+      ? posText("{v0} · ข้อมูลล่าสุดจากเซิร์ฟเวอร์", { v0: branchDisplayLabel(branchName) })
       : mode === 'TRANSFER'
-      ? 'ต้นทางกำหนดจากสาขาของเครื่อง · สินค้าระหว่างทางยังไม่เป็นของสาขาใด'
-      : 'ปรับด้วยผลต่างจาก snapshot แรก เพื่อไม่ทับยอดขายระหว่างนับ';
+      ? posText("ต้นทางกำหนดจากสาขาของเครื่อง · สินค้าระหว่างทางยังไม่เป็นของสาขาใด")
+      : posText("ปรับด้วยผลต่างจาก snapshot แรก เพื่อไม่ทับยอดขายระหว่างนับ");
 
   return (
     <ScreenContainer padded={false}>
@@ -1414,8 +1706,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
         >
           <View style={{ padding: spacing.lg, gap: spacing.xs }}>
             <Text style={[typography.title, { color: colors.text }]}>
-              สต็อกสาขา
-            </Text>
+              {posText("สต็อกสาขา") + " "}</Text>
             <Text style={[typography.caption, { color: colors.textMuted }]}>
               {branchDisplayLabel(branchName)}
             </Text>
@@ -1477,20 +1768,19 @@ export default function InventoryScreen({ asTabRoot }: Props) {
             <Text
               style={[typography.captionStrong, { color: colors.textSoft }]}
             >
-              สถานะสาขา
-            </Text>
+              {posText("สถานะสาขา") + " "}</Text>
             {[
               {
-                label: 'สินค้าใกล้หมด',
+                label: posText("สินค้าใกล้หมด"),
                 value: transferData?.summary.lowStockCount ?? 0,
                 color: colors.warning,
               },
               {
-                label: 'รอรับเข้า',
+                label: posText("รอรับเข้า"),
                 value: incomingCount,
                 color: colors.primary,
               },
-              { label: 'รอบนับค้าง', value: draftCount, color: colors.danger },
+              { label: posText("รอบนับค้าง"), value: draftCount, color: colors.danger },
             ].map(item => (
               <View key={item.label} style={styles.between}>
                 <View style={styles.sidebarStatusLabel}>
@@ -1524,7 +1814,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
             right={
               mode === 'OVERVIEW' ? (
                 <Button
-                  label="＋ สร้างใบโอน"
+                  label={posText("＋ สร้างใบโอน")}
                   onPress={() => setMode('TRANSFER')}
                 />
               ) : undefined
@@ -1540,6 +1830,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
             {workContent}
           </ScrollView>
         </View>
+        {scannerModal}
       </View>
     </ScreenContainer>
   );

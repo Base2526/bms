@@ -255,7 +255,7 @@ SELECT tgname FROM pg_trigger WHERE tgrelid = 'users'::regclass;
 3. Check query plan: `EXPLAIN ANALYZE SELECT ...`
 
 ### Need Help?
-- Read the [troubleshooting section](./ROLE_NORMALIZATION_PLAN.md#troubleshooting) in the plan
+- Read the [troubleshooting section](./QUICK_START.md#troubleshooting) in the quick-start guide
 - Check the [common queries](./QUICK_START.md#common-tasks) guide
 - Review [schema diagram](./SCHEMA_DIAGRAM.md) for understanding
 

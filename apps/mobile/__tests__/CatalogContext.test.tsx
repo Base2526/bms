@@ -40,6 +40,7 @@ const scanResult = {
   unitName: 'piece',
   baseQty: 1,
   serialTracked: false,
+  offlineRetailEligible: true,
   scaleBarcode: null,
   modifiers: [],
   packs: [{ code: 'PIECE', unitName: 'piece', baseQty: 1, price: 100 }],
@@ -74,6 +75,28 @@ describe('CatalogProvider offline snapshots', () => {
             refetch: jest.fn(),
           };
     });
+  });
+
+  test.each([
+    [0, 1, true, false],
+    [3, 5, true, false],
+    [3, 1, true, true],
+    [0, 1, false, true],
+  ])('scan respects usable quantity %s and pack quantity %s (tracked %s)', async (available, baseQty, stockTracked, sellable) => {
+    const scan = jest.fn().mockResolvedValue({
+      data: { bmsPosScan: { ...scanResult, available, baseQty, stockTracked } },
+    });
+    (useLazyQuery as jest.Mock).mockReturnValue([scan]);
+    let catalog: ReturnType<typeof useCatalog> | undefined;
+    function Probe() { catalog = useCatalog(); return null; }
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => { tree = ReactTestRenderer.create(<CatalogProvider><Probe /></CatalogProvider>); });
+    await act(async () => {
+      const resolved = await catalog!.resolveVariant('SKU-1', 'STD', null);
+      expect(resolved.sellable).toBe(sellable);
+      expect(resolved.stockTracked).toBe(stockTracked);
+    });
+    await act(async () => tree.unmount());
   });
 
   test('reuses a resolved price snapshot for repeated sales after connectivity drops', async () => {
@@ -121,4 +144,38 @@ describe('CatalogProvider offline snapshots', () => {
 
     await act(async () => tree!.unmount());
   });
+  test.each([false, undefined])('hides a scanned product without confirmed offline eligibility (%s)', async offlineRetailEligible => {
+    const scan = jest.fn().mockResolvedValue({
+      data: { bmsPosScan: { ...scanResult, offlineRetailEligible } },
+    });
+    (useLazyQuery as jest.Mock).mockReturnValue([scan]);
+    let catalog: ReturnType<typeof useCatalog> | undefined;
+    function Probe() { catalog = useCatalog(); return null; }
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => { tree = ReactTestRenderer.create(<CatalogProvider><Probe /></CatalogProvider>); });
+    await act(async () => { await catalog!.resolveVariant('SKU-1', 'STD', null); });
+    mockHealthStatus = 'offline';
+    await act(async () => { tree.update(<CatalogProvider><Probe /></CatalogProvider>); });
+    expect(catalog!.catalog.items).toEqual([]);
+    await expect(catalog!.resolveVariant('SKU-1', 'STD', null)).rejects.toThrow(/ต้องเชื่อมต่อเซิร์ฟเวอร์/);
+    await act(async () => tree.unmount());
+  });
+  test.each([
+    ['AVAILABLE', true],
+    ['OUT_OF_STOCK', false],
+    ['SOLD_OUT_TODAY', false],
+  ])('zero own stock respects server availability %s', async (availability, sellable) => {
+    (useQuery as jest.Mock).mockReturnValue({ data: { bmsPosRestaurantMenu: { items: [] }, bmsPosCatalogSearch: { items: [{
+      sku: 'RECIPE', name: 'Recipe set', price: 150, availableTotal: 0,
+      availability, availableSizes: [{ size: 'STD', available: 0, price: 150 }], imageUrl: null,
+    }] } }, loading: false, refetch: jest.fn() });
+    (useLazyQuery as jest.Mock).mockReturnValue([jest.fn()]);
+    let catalog: ReturnType<typeof useCatalog> | undefined;
+    function Probe() { catalog = useCatalog(); return null; }
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => { tree = ReactTestRenderer.create(<CatalogProvider><Probe /></CatalogProvider>); });
+    expect(catalog!.catalog.items[0].sellable).toBe(sellable);
+    await act(async () => tree.unmount());
+  });
+
 });

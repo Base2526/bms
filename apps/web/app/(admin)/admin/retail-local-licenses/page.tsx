@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiText } from "@/lib/useUiText";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
@@ -17,6 +19,7 @@ import {
   Space,
   Statistic,
   Table,
+  Tabs,
   Tag,
   Timeline,
   Typography,
@@ -30,6 +33,7 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 import { useI18n } from "@/lib/i18nContext";
+import RetailLocalLeadsPanel from "@/components/retail-local/RetailLocalLeadsPanel";
 
 type EffectiveStatus =
   | "TRIAL_ACTIVE" | "TRIAL_EXPIRING" | "TRIAL_EXPIRED"
@@ -84,6 +88,7 @@ async function jsonRequest<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export default function RetailLocalLicensesPage() {
+  const uiText = useUiText();
   const { lang } = useI18n();
   const th = lang === "th";
   const [rows, setRows] = useState<LicenseRow[]>([]);
@@ -102,12 +107,15 @@ export default function RetailLocalLicensesPage() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<any>(null);
   const [detailBusy, setDetailBusy] = useState(false);
+  const [transferTarget, setTransferTarget] = useState<string | null>(null);
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferForm] = Form.useForm();
   const [createForm] = Form.useForm();
   const [actionForm] = Form.useForm();
   const [followUpForm] = Form.useForm();
 
   const copy = th ? {
-    title: "License BMS Retail Local",
+    title: "License BMS POS+ Retail Local",
     subtitle: "ออก Trial 30 วันและจัดการสถานะเชิงพาณิชย์ โดยไม่ปิดกั้นการทำงานของร้าน",
     create: "ออก License",
     refresh: "รีเฟรช",
@@ -123,11 +131,11 @@ export default function RetailLocalLicensesPage() {
     noExpiry: "ไม่มีวันหมดอายุ",
     issueTitle: "ออก License ใหม่",
     tokenTitle: "เก็บ Activation Code นี้ทันที",
-    tokenWarning: "Activation Code แสดงครั้งเดียวและหมดอายุภายใน 7 วัน ให้ลูกค้ากรอกในตัวติดตั้งเท่านั้น ห้ามส่งใน log หรืออีเมล",
+    tokenWarning: "Activation Code แสดงครั้งเดียวและหมดอายุภายใน 7 วัน ลูกค้าติดตั้งได้โดยไม่ต้องใช้ Code แล้วลงทะเบียนภายหลังผ่าน Activate or Transfer (Windows), sudo bms-retail-local-activate (Ubuntu) หรือ bms-retail-local activate (macOS) ห้ามส่งใน log หรืออีเมล",
     failOpen: "Trial หมดอายุหรืออยู่ระหว่างตรวจสอบจะไม่หยุด POS, การชำระเงิน, สต็อก, รายงาน, backup, restore หรือการเข้าถึงข้อมูลของร้าน",
     saved: "บันทึกเรียบร้อย",
   } : {
-    title: "BMS Retail Local licenses",
+    title: "BMS POS+ Retail Local licenses",
     subtitle: "Issue 30-day trials and manage commercial state without blocking store operations",
     create: "Issue license",
     refresh: "Refresh",
@@ -143,7 +151,7 @@ export default function RetailLocalLicensesPage() {
     noExpiry: "No expiry",
     issueTitle: "Issue a license",
     tokenTitle: "Save this activation code now",
-    tokenWarning: "The one-time activation code expires in seven days. Enter it only in the installer; never put it in logs or email.",
+    tokenWarning: "This one-time code expires in seven days. Setup needs no code. Register afterwards using Activate or Transfer (Windows), sudo bms-retail-local-activate (Ubuntu), or bms-retail-local activate (macOS). Never put the code in logs or email.",
     failOpen: "Trial expiry or review never interrupts POS, payments, stock, reports, backup, restore, or access to the shop's data.",
     saved: "Saved",
   };
@@ -267,6 +275,28 @@ export default function RetailLocalLicensesPage() {
     }
   };
 
+  const transferInstallation = async () => {
+    if (!detail?.license?.id || !transferTarget) return;
+    const values = await transferForm.validateFields();
+    setTransferBusy(true);
+    try {
+      await jsonRequest(`/api/admin/retail-local/licenses/${detail.license.id}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({ action: "TRANSFER", installationId: transferTarget,
+          fromInstallationId: values.fromInstallationId, confirmation: "TRANSFER-LICENSE-INSTALLATION" }),
+      });
+      setTransferTarget(null);
+      transferForm.resetFields();
+      message.success(copy.saved);
+      await openDetails(detail.license);
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
   const formatDate = (value: string | null) => value
     ? new Intl.DateTimeFormat(th ? "th-TH" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
     : "—";
@@ -275,11 +305,25 @@ export default function RetailLocalLicensesPage() {
     {
       title: copy.customer,
       key: "customer",
+      width: 280,
       render: (_: unknown, row: LicenseRow) => (
-        <Space direction="vertical" size={0}>
-          <Typography.Text strong>{row.customer_reference || "—"}</Typography.Text>
-          <Typography.Text code copyable>{row.license_code}</Typography.Text>
-        </Space>
+        <div style={{ minWidth: 0, width: 256 }}>
+          <Typography.Text
+            strong
+            ellipsis={{ tooltip: row.customer_reference || "—" }}
+            style={{ display: "block" }}
+          >
+            {row.customer_reference || "—"}
+          </Typography.Text>
+          <Typography.Text
+            code
+            copyable={{ text: row.license_code }}
+            ellipsis={{ tooltip: row.license_code }}
+            style={{ display: "block", whiteSpace: "nowrap" }}
+          >
+            {row.license_code}
+          </Typography.Text>
+        </div>
       ),
     },
     { title: copy.type, dataIndex: "license_type", width: 90, render: (value: string) => <Tag>{value}</Tag> },
@@ -292,7 +336,7 @@ export default function RetailLocalLicensesPage() {
     {
       title: copy.expiry,
       key: "expiry",
-      width: 280,
+      width: 210,
       render: (_: unknown, row: LicenseRow) => row.license_type === "TRIAL" ? (
         <Space direction="vertical" size={0}>
           <span>{formatDate(row.trial_expires_at)}</span>
@@ -309,9 +353,9 @@ export default function RetailLocalLicensesPage() {
       title: "",
       key: "actions",
       fixed: "right" as const,
-      width: 190,
+      width: 250,
       render: (_: unknown, row: LicenseRow) => (
-        <Space>
+        <Space size={4}>
           <Button size="small" onClick={() => void openDetails(row)}>{copy.details}</Button>
           <Button size="small" loading={activationBusyId === row.id} disabled={row.commercial_status === "CANCELLED"}
             onClick={() => Modal.confirm({
@@ -321,7 +365,7 @@ export default function RetailLocalLicensesPage() {
                 : "Any older unused activation code will stop working immediately.",
               okText: th ? "ออก Code ใหม่" : "Issue new code",
               onOk: () => issueActivation(row),
-            })}>Activation</Button>
+            })}>{uiText("admin_ui.en_activation_b9d36")}</Button>
           <Button size="small" icon={<SettingOutlined />} onClick={() => {
             setActionTarget(row);
             setAction(["CANCELLED", "PAYMENT_REVIEW"].includes(row.commercial_status)
@@ -334,8 +378,8 @@ export default function RetailLocalLicensesPage() {
     },
   ];
 
-  return (
-    <div>
+  const licensesPanel = (
+    <div style={{ minWidth: 0 }}>
       <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 16 }} wrap>
         <div>
           <Typography.Title level={3} style={{ margin: 0 }}><SafetyCertificateOutlined /> {copy.title}</Typography.Title>
@@ -358,7 +402,16 @@ export default function RetailLocalLicensesPage() {
         <Col xs={12} md={4}><Card size="small"><Statistic title={th ? "รอตรวจสอบ" : "Open reviews"} value={stats.review} /></Card></Col>
       </Row>
 
-      <Table rowKey="id" loading={loading} dataSource={rows} columns={columns} scroll={{ x: 1150 }} pagination={{ pageSize: 20 }} />
+      <Table
+        rowKey="id"
+        loading={loading}
+        dataSource={rows}
+        columns={columns}
+        size="middle"
+        tableLayout="fixed"
+        scroll={{ x: 1390 }}
+        pagination={{ pageSize: 20, showSizeChanger: false }}
+      />
 
       <Modal title={copy.issueTitle} open={createOpen} onCancel={() => setCreateOpen(false)}
         onOk={() => void issueLicense()} confirmLoading={createBusy} destroyOnClose>
@@ -368,7 +421,7 @@ export default function RetailLocalLicensesPage() {
             <Input placeholder="customer-001" />
           </Form.Item>
           <Form.Item name="licenseType" label={copy.type} rules={[{ required: true }]}>
-            <Select options={[{ value: "TRIAL", label: "TRIAL · 30 days" }, { value: "PAID", label: "PAID" }]} />
+            <Select options={[{ value: "TRIAL", label: uiText("admin_ui.en_trial_30_days_8eb4f") }, { value: uiText("admin_ui.en_paid_f3534"), label: uiText("admin_ui.en_paid_f3534") }]} />
           </Form.Item>
           <Form.Item name="maxActiveInstallations" label={th ? "จำนวนเครื่องสูงสุด" : "Maximum active installations"}
             rules={[{ required: true }]}>
@@ -381,8 +434,8 @@ export default function RetailLocalLicensesPage() {
         footer={<Button type="primary" onClick={() => setIssued(null)}>OK</Button>}>
         <Alert type="warning" showIcon closable message={copy.tokenWarning} style={{ marginBottom: 12 }} />
         <Descriptions column={1} size="small" bordered>
-          <Descriptions.Item label="License"><Typography.Text copyable>{issued?.licenseCode}</Typography.Text></Descriptions.Item>
-          <Descriptions.Item label="Activation Code">
+          <Descriptions.Item label={uiText("admin_ui.en_license_32296")}><Typography.Text copyable>{issued?.licenseCode}</Typography.Text></Descriptions.Item>
+          <Descriptions.Item label={uiText("admin_ui.en_activation_code_cd994")}>
             <Typography.Paragraph code copyable={{ icon: <CopyOutlined /> }} style={{ wordBreak: "break-all", margin: 0 }}>
               {issued?.activationCode}
             </Typography.Paragraph>
@@ -423,7 +476,7 @@ export default function RetailLocalLicensesPage() {
             rules={[{ required: true, min: 3, max: 500 }]}>
             <Input.TextArea rows={3} maxLength={500} showCount />
           </Form.Item>
-          <Typography.Text type="secondary">Confirmation: <Typography.Text code>{CONFIRMATIONS[action]}</Typography.Text></Typography.Text>
+          <Typography.Text type="secondary">{uiText("admin_ui.en_confirmation_91f95")} <Typography.Text code>{CONFIRMATIONS[action]}</Typography.Text></Typography.Text>
         </Form>
       </Modal>
 
@@ -431,7 +484,7 @@ export default function RetailLocalLicensesPage() {
         {detail && (
           <Space direction="vertical" size="large" style={{ width: "100%" }}>
             <Descriptions column={1} bordered size="small">
-              <Descriptions.Item label="License"><Typography.Text copyable>{detail.license.license_code}</Typography.Text></Descriptions.Item>
+              <Descriptions.Item label={uiText("admin_ui.en_license_32296")}><Typography.Text copyable>{detail.license.license_code}</Typography.Text></Descriptions.Item>
               <Descriptions.Item label={copy.customer}>{detail.license.customer_reference || "—"}</Descriptions.Item>
               <Descriptions.Item label={copy.status}><Tag color={STATUS_COLOR[detail.license.effective_commercial_status as EffectiveStatus]}>{detail.license.effective_commercial_status}</Tag></Descriptions.Item>
               <Descriptions.Item label={copy.expiry}>{formatDate(detail.license.trial_expires_at)}</Descriptions.Item>
@@ -439,11 +492,25 @@ export default function RetailLocalLicensesPage() {
             </Descriptions>
             <div>
               <Typography.Title level={5}>{th ? "เครื่องที่ผูกกับ License" : "Linked installations"}</Typography.Title>
-              <Table rowKey="installation_id" size="small" pagination={false} dataSource={detail.installations || []} columns={[
+              <Table rowKey="installation_id" size="small" pagination={false} scroll={{ x: 760 }} dataSource={detail.installations || []} columns={[
+                { title: uiText("admin_ui.en_installation_id_51a22"), dataIndex: "installation_id", width: 180, render: (value: string) => <Typography.Text style={{ overflowWrap: "anywhere" }}>{value}</Typography.Text> },
                 { title: th ? "ร้าน/tenant จากเครื่อง" : "Tenant reference", dataIndex: "tenant_reference", render: (value: string | null) => value || "—" },
                 { title: th ? "POS device" : "POS device", dataIndex: "pos_device_reference", render: (value: string | null) => value || "—" },
                 { title: th ? "สถานะ" : "Status", dataIndex: "status", render: (value: string) => <Tag>{value}</Tag> },
                 { title: th ? "พบล่าสุด" : "Last seen", dataIndex: "last_seen_at", render: formatDate },
+                { title: copy.actions, render: (_: unknown, row: any) => row.status === "REVIEW_REQUIRED"
+                  ? <Button size="small" onClick={() => { transferForm.resetFields(); setTransferTarget(row.installation_id); }}>{th ? "ย้ายมายังเครื่องนี้" : "Transfer to this installation"}</Button>
+                  : null },
+              ]} />
+            </div>
+            <div>
+              <Typography.Title level={5}>{th ? "ประวัติการตรวจสอบเครื่อง" : "Installation reviews"}</Typography.Title>
+              <Table rowKey="id" size="small" pagination={false} scroll={{ x: 680 }} dataSource={detail.reviews || []} columns={[
+                { title: uiText("admin_ui.en_installation_id_51a22"), dataIndex: "installation_id" },
+                { title: th ? "สาเหตุ" : "Reason", dataIndex: "reason" },
+                { title: copy.status, dataIndex: "status" },
+                { title: th ? "ผลการตรวจสอบ" : "Resolution", dataIndex: "resolution" },
+                { title: th ? "ผู้ยืนยัน" : "Confirmed by", dataIndex: "resolved_by" },
               ]} />
             </div>
             <div>
@@ -467,6 +534,24 @@ export default function RetailLocalLicensesPage() {
         )}
       </Drawer>
 
+      <Modal title={th ? "ยืนยันย้ายเครื่อง" : "Confirm installation transfer"}
+        open={Boolean(transferTarget)} confirmLoading={transferBusy}
+        onCancel={() => { if (!transferBusy) setTransferTarget(null); }}
+        onOk={() => void transferInstallation()} destroyOnClose>
+        <Alert type="info" showIcon closable message={th
+          ? "เครื่องต้นทางจะเป็น TRANSFERRED และเครื่องปลายทางจะเป็น ACTIVE ภายใต้ License เดิม ขั้นตอนนี้ไม่ย้ายข้อมูลร้าน ต้องตรวจ restore แยกต่างหาก"
+          : "The source becomes TRANSFERRED and the destination becomes ACTIVE under the same license. This does not move shop data; verify the restore separately."} />
+        <Typography.Paragraph style={{ marginTop: 16, overflowWrap: "anywhere" }}>
+          {th ? "เครื่องปลายทาง" : "Destination"}: {transferTarget}
+        </Typography.Paragraph>
+        <Form form={transferForm} layout="vertical">
+          <Form.Item name="fromInstallationId" label={th ? "เครื่องต้นทางที่ใช้งานอยู่" : "Active source installation"} rules={[{ required: true }]}>
+            <Select options={(detail?.installations || []).filter((row: any) => row.status === "ACTIVE" && row.installation_id !== transferTarget)
+              .map((row: any) => ({ value: row.installation_id, label: row.installation_id }))} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
       <Modal title={th ? "บันทึกการติดตาม Trial" : "Acknowledge trial follow-up"}
         open={Boolean(followUpTarget)} onCancel={() => { setFollowUpTarget(null); followUpForm.resetFields(); }}
         onOk={() => void acknowledgeFollowUp()} confirmLoading={followUpBusy} destroyOnClose>
@@ -478,5 +563,15 @@ export default function RetailLocalLicensesPage() {
         </Form>
       </Modal>
     </div>
+  );
+
+  return (
+    <Tabs
+      destroyInactiveTabPane={false}
+      items={[
+        { key: "licenses", label: th ? "License" : "Licenses", children: licensesPanel },
+        { key: "leads", label: th ? "Lead" : "Leads", children: <RetailLocalLeadsPanel /> },
+      ]}
+    />
   );
 }

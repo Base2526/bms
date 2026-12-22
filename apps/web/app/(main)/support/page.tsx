@@ -103,7 +103,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         phone: "+66...",
         subject: "Short summary, e.g. LINE webhook is not receiving messages",
         ref: "e.g. shop slug, order id, conversation id, log id",
-        message: "Explain the BMS workflow, what you expected, and what happened.",
+        message: "Explain the BMS POS+ workflow, what you expected, and what happened.",
       },
       validation: {
         nameRequired: "Please enter your name",
@@ -114,6 +114,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         messageRequired: "Please describe your issue",
       },
       topics: [
+        { value: "account_privacy", label: "Account / privacy / data deletion" },
         { value: "channel_setup", label: "Channel setup / Webhook" },
         { value: "ai_inbox", label: "AI assistant / Inbox" },
         { value: "orders_inventory", label: "Orders / Inventory / Restock" },
@@ -187,7 +188,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         phone: "+66...",
         subject: "สรุปสั้น ๆ เช่น LINE webhook ไม่รับข้อความ",
         ref: "เช่น slug ร้าน, เลขออเดอร์, conversation id, log id",
-        message: "อธิบาย workflow ใน BMS, สิ่งที่คาดหวัง, และสิ่งที่เกิดขึ้นจริง",
+        message: "อธิบาย workflow ใน BMS POS+, สิ่งที่คาดหวัง, และสิ่งที่เกิดขึ้นจริง",
       },
       validation: {
         nameRequired: "กรุณากรอกชื่อ",
@@ -198,6 +199,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         messageRequired: "กรุณาอธิบายปัญหาที่พบ",
       },
       topics: [
+        { value: "account_privacy", label: "บัญชี / ความเป็นส่วนตัว / การลบข้อมูล" },
         { value: "channel_setup", label: "ตั้งค่าช่องทาง / Webhook" },
         { value: "ai_inbox", label: "ผู้ช่วย AI / Inbox" },
         { value: "orders_inventory", label: "ออเดอร์ / สต๊อก / Restock" },
@@ -321,7 +323,7 @@ export default function SupportPage() {
       <Row gutter={[16, 16]}>
         <Col xs={24} md={16}>
           <Card style={{ borderRadius: 14 }}>
-            <Title level={3} style={{ marginTop: 0 }}>
+            <Title level={1} style={{ marginTop: 0, fontSize: 24 }}>
               {content.title}
             </Title>
             <Text type="secondary">

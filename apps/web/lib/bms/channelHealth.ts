@@ -23,7 +23,7 @@ import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { getChannel } from "./channels";
 
-const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || "v21.0";
+const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || "v26.0";
 
 export type ChannelHealthStatus =
   | "connected"
@@ -251,7 +251,8 @@ export type TestConnectionResult = { ok: boolean; message: string };
  * ปุ่ม "ทดสอบ" ในหน้า Settings (ช่องทางที่ active และมี token รวมถึงสถานะ error ที่กำลังกู้คืน) — เรียก endpoint
  * แบบ "verify token" ของแพลตฟอร์มที่ไม่ต้องมีผู้รับ (ไม่ต้องส่งข้อความหาลูกค้าจริง):
  *   LINE       → GET /v2/bot/info            (คืนชื่อบอทถ้า token ยังใช้ได้)
- *   FB/IG      → GET /me?access_token=...    (คืนชื่อเพจถ้า token ยังใช้ได้)
+ *   FB/IG      → GET /me?access_token=...    (requires Page read permission;
+ *                a messaging-only token can still receive/send successfully)
  * TikTok/Shopee/Lazada ไม่มี endpoint แบบนี้ (ไม่มี send API จริงด้วย — ดู docs/integrations/lazada.md)
  * และ Web ไม่มี token ให้ทดสอบ — คืน ok:false พร้อมข้อความอธิบายแทนที่จะเดา
  *
@@ -286,13 +287,31 @@ export async function testChannelConnection(tenantId: string, channel: string): 
   if (channel === "facebook" || channel === "instagram") {
     try {
       const resp = await fetch(
-        `https://graph.facebook.com/${META_GRAPH_VERSION}/me?access_token=${encodeURIComponent(cfg.access_token)}`
+        `https://graph.facebook.com/${META_GRAPH_VERSION}/me?fields=${channel === "instagram" ? "id,name,instagram_business_account" : "id,name"}&access_token=${encodeURIComponent(cfg.access_token)}`
       );
       const bodyText = await resp.text().catch(() => "");
       if (resp.ok) {
-        await recordOutboundSuccess(tenantId, channel);
         const info = (() => { try { return JSON.parse(bodyText); } catch { return {}; } })();
+        const accountId = channel === "instagram" ? info.instagram_business_account?.id : info.id;
+        if (!cfg.external_account_id || String(accountId ?? "") !== cfg.external_account_id) {
+          const detail = "Page token does not belong to the configured Meta account ID";
+          await recordOutboundError(tenantId, channel, 403, detail);
+          return { ok: false, message: detail };
+        }
+        await recordOutboundSuccess(tenantId, channel);
         return { ok: true, message: `เชื่อมต่อสำเร็จ — เพจ "${info.name || "ไม่ทราบชื่อ"}"` };
+      }
+      // The /me Page read probe needs pages_read_engagement, while a valid
+      // pages_messaging-only Page token can send and receive Messenger traffic.
+      // This probe must not overwrite health established by real delivery.
+      const readPermissionMissing = (() => {
+        try {
+          const error = JSON.parse(bodyText)?.error;
+          return error?.code === 100 && /pages_read_engagement/i.test(String(error?.message ?? ""));
+        } catch { return false; }
+      })();
+      if (readPermissionMissing) {
+        return { ok: false, message: "ปุ่มทดสอบอ่านข้อมูลเพจไม่ได้เพราะ Page Token ไม่มี pages_read_engagement; ตรวจการรับและส่งข้อความจริงใน Inbox เพื่อยืนยันการเชื่อมต่อ" };
       }
       const detail = formatOutboundErrorDetail(resp, bodyText);
       await recordOutboundError(tenantId, channel, resp.status, detail);

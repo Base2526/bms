@@ -34,8 +34,10 @@ import {
   issuePosDeviceToken,
   listCashMovements,
   listParkedSales,
+  listPosShiftOverview,
   listRecentPosSales,
   openPosShift,
+  posShiftLocationId,
   parkSale,
   listNoSales,
   recordCashMovement,
@@ -205,10 +207,15 @@ test("drawer movements land in the drawer and refuse to overdraw it", async () =
   });
   assert.equal(putReplay.status, "RECORDED");
   assert.equal(putReplay.status === "RECORDED" ? putReplay.replayed : false, true);
+  const changedReplay = await recordCashMovement({
+    tenantId, deviceId, shiftId, direction: "IN", amount: 501,
+    reason: "แลกเหรียญมาเพิ่ม", actorUserId: cashierId, idempotencyKey: key("cash-in"),
+  });
+  assert.equal(changedReplay.status, "INVALID", "key เดิมกับยอดใหม่ต้องไม่ตอบว่าสำเร็จ");
 
   const take = await recordCashMovement({
     tenantId, deviceId, shiftId, direction: "OUT", amount: 300,
-    reason: "นำส่งธนาคาร", actorUserId: cashierId, approvedByUserId: cashierId,
+    reason: "นำส่งธนาคาร", actorUserId: cashierId, approvedByUserId: approverId,
     idempotencyKey: key("cash-out"),
   });
   assert.equal(take.status, "RECORDED");
@@ -217,7 +224,7 @@ test("drawer movements land in the drawer and refuse to overdraw it", async () =
   // พิมพ์ 99999 แทน 999 — รายการที่ทำให้ยอดที่ควรมีติดลบคือรายการที่กรอกผิดแน่นอน
   const tooMuch = await recordCashMovement({
     tenantId, deviceId, shiftId, direction: "OUT", amount: 99999,
-    reason: "พิมพ์ผิด", actorUserId: cashierId, approvedByUserId: cashierId,
+    reason: "พิมพ์ผิด", actorUserId: cashierId, approvedByUserId: approverId,
     idempotencyKey: key("cash-overdraw"),
   });
   assert.equal(tooMuch.status, "WOULD_OVERDRAW");
@@ -232,6 +239,17 @@ test("a movement with no reason is refused", async () => {
     reason: "  ", actorUserId: cashierId, idempotencyKey: key("cash-no-reason"),
   });
   assert.equal(res.status, "INVALID");
+});
+
+test("drawer cash-out service refuses a missing or identical second person before DB access", async () => {
+  for (const approvedByUserId of [undefined, cashierId, ` ${cashierId.toUpperCase()} `]) {
+    const result = await recordCashMovement({
+      tenantId, deviceId, shiftId, direction: "OUT", amount: 1,
+      reason: "ต้องมีผู้อนุมัติคนละคน", actorUserId: cashierId, approvedByUserId,
+      idempotencyKey: key("cash-self-approval"),
+    });
+    assert.equal(result.status, "INVALID");
+  }
 });
 
 // ---- ค่าใช้จ่ายเงินสดย่อย --------------------------------------------
@@ -489,7 +507,7 @@ test("void puts the stock back, cancels the tax document, and leaves the sales f
 
   const res = await voidPosSale({
     tenantId, deviceId, shiftId, orderId: soldOrderId,
-    actorUserId: cashierId, approvedByUserId: cashierId,
+    actorUserId: cashierId, approvedByUserId: approverId,
     reason: "สแกนซ้ำ", idempotencyKey: key("void"),
   });
   assert.equal(res.status, "VOIDED", JSON.stringify(res));
@@ -541,14 +559,14 @@ test("a voided bill is flagged as a void, not as a customer return", async () =>
 test("voiding twice is safe, and a void with no reason is refused", async () => {
   const again = await voidPosSale({
     tenantId, deviceId, shiftId, orderId: soldOrderId,
-    actorUserId: cashierId, approvedByUserId: cashierId,
+    actorUserId: cashierId, approvedByUserId: approverId,
     reason: "กดซ้ำเพราะเน็ตหลุด", idempotencyKey: key("void-2"),
   });
   assert.equal(again.status, "VOIDED", "ยิงซ้ำต้องตอบว่าสำเร็จ ไม่ใช่ error");
 
   const noReason = await voidPosSale({
     tenantId, deviceId, shiftId, orderId: soldOrderId,
-    actorUserId: cashierId, approvedByUserId: cashierId,
+    actorUserId: cashierId, approvedByUserId: approverId,
     reason: "   ", idempotencyKey: key("void-3"),
   });
   assert.equal(noReason.status, "NOT_VOIDABLE");
@@ -708,13 +726,25 @@ test("blind close hides expected cash while the shift is open, everywhere it cou
   // ถอนเกินยังต้องถูกปฏิเสธ แต่ห้ามบอกว่าเหลือเท่าไร
   const over = await recordCashMovement({
     tenantId, deviceId, shiftId, direction: "OUT", amount: 99999,
-    reason: "ทดสอบ", actorUserId: cashierId, approvedByUserId: cashierId,
+    reason: "ทดสอบ", actorUserId: cashierId, approvedByUserId: approverId,
     idempotencyKey: key("cash-blind-overdraw"),
   });
   assert.equal(over.status, "WOULD_OVERDRAW");
   assert.equal(over.status === "WOULD_OVERDRAW" ? over.available : 0, null);
 
-  await updateVatSettings(tenantId, { ...before, blindClose: false });
+  // K2a (recheck 2026-12-07): a staff change writes its before/after audit in the same transaction.
+  await updateVatSettings(tenantId, { ...before, blindClose: false }, { actor: "recheck@example.test", actorUserId: null });
+  const settingAudit = await query<{ before_blind: boolean; after_blind: boolean }>(
+    `SELECT (meta->'before'->>'blindClose')::boolean AS before_blind,
+            (meta->'after'->>'blindClose')::boolean AS after_blind
+       FROM bms_audit_log
+      WHERE tenant_id = $1 AND action = 'tax.setting.update' AND actor = 'recheck@example.test'
+      ORDER BY created_at DESC LIMIT 1`,
+    [tenantId]
+  );
+  assert.equal(settingAudit.rowCount, 1, "การแก้ค่าภาษีต้องมี audit ในทรานแซกชันเดียวกัน");
+  assert.equal(settingAudit.rows[0].before_blind, true);
+  assert.equal(settingAudit.rows[0].after_blind, false);
   const open = await getPosShiftReport(tenantId, shiftId);
   assert.notEqual(open!.expectedCash, null, "ปิดโหมดแล้วต้องกลับมาเห็น");
 });
@@ -768,9 +798,25 @@ test("a pending POS sale recovers after UNKNOWN product VAT is classified", asyn
       [tenantId, SKU]
     );
 
+    const stockSnapshot = async () => (await query<{ current_stock: number; reserved_stock: number }>(
+      `SELECT current_stock, reserved_stock FROM bms_inventory
+        WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4`,
+      [tenantId, locationId, SKU, SIZE]
+    )).rows[0];
+    const stockBefore = await stockSnapshot();
     const first = await recordPosSale(input);
     assert.equal(first.status, "PAYMENT_FAILED", JSON.stringify(first));
     assert.match(String((first as any).reason ?? ""), /ยังไม่ได้ระบุประเภท VAT/);
+
+    // Both clients preserve this exact key/payload while the operator corrects VAT.
+    const stockPending = await stockSnapshot();
+    assert.equal(Number(stockPending.current_stock), Number(stockBefore.current_stock));
+    assert.equal(Number(stockPending.reserved_stock), Number(stockBefore.reserved_stock) + 1);
+    for (let retry = 0; retry < 2; retry++) {
+      const refused = await recordPosSale(input);
+      assert.equal(refused.status, "PAYMENT_FAILED");
+      assert.deepEqual(await stockSnapshot(), stockPending, "repeated refusal must not reserve more stock");
+    }
 
     const pending = await query<{ id: string; status: string; vat_category: string }>(
       `SELECT o.id, o.status, oi.vat_category
@@ -780,6 +826,7 @@ test("a pending POS sale recovers after UNKNOWN product VAT is classified", asyn
       [tenantId, input.idempotencyKey]
     );
     assert.equal(pending.rows[0]?.status, "PENDING", "invoice failure must leave the reserved order retryable");
+    assert.equal(pending.rows.length, 1, "repeated VAT refusal still owns exactly one order/item");
     assert.equal(pending.rows[0]?.vat_category, "UNKNOWN", "the original order captured the unresolved VAT value");
 
     await query(
@@ -790,6 +837,20 @@ test("a pending POS sale recovers after UNKNOWN product VAT is classified", asyn
     assert.equal(retried.status, "SOLD", JSON.stringify(retried));
     assert.equal(retried.status === "SOLD" ? retried.replayed : false, true,
       "the retry must finish the original order rather than create another bill");
+    const replayed = await recordPosSale(input);
+    assert.equal(replayed.status, "SOLD");
+    if (replayed.status === "SOLD" && retried.status === "SOLD") {
+      assert.equal(replayed.orderId, pending.rows[0].id);
+      assert.equal(replayed.orderId, retried.orderId);
+    }
+    const stockSold = await stockSnapshot();
+    assert.equal(Number(stockSold.current_stock), Number(stockBefore.current_stock) - 1);
+    assert.equal(Number(stockSold.reserved_stock), Number(stockBefore.reserved_stock));
+    const paymentCount = await query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM bms_payments WHERE tenant_id=$1 AND order_id=$2`,
+      [tenantId, pending.rows[0].id]
+    );
+    assert.equal(Number(paymentCount.rows[0].n), 1, "successful retries must not collect payment twice");
 
     const repaired = await query<{
       orders: string;
@@ -822,6 +883,70 @@ test("a pending POS sale recovers after UNKNOWN product VAT is classified", asyn
         closedBy: cashierId,
         countedCash: Number(report.expectedCash ?? 0),
         note: `${TAG} VAT recovery close`,
+      });
+    }
+  }
+});
+
+// A register on shop Wi-Fi can resend a sale while the first request is still being settled
+// (client timeout shorter than the server's work). Every copy must come back as the one bill:
+// the losers used to wait on the order row lock, then find it COMPLETED and answer
+// PAYMENT_FAILED, which told the cashier the sale had failed when it had not.
+test("overlapping retries with one key settle one bill and every copy returns it", async () => {
+  const opened = await openPosShift({
+    tenantId, deviceId, openedBy: cashierId, openingFloat: 0,
+  });
+  assert.ok(opened.status === "OPENED" || opened.status === "ALREADY_OPEN", JSON.stringify(opened));
+  if (opened.status !== "OPENED" && opened.status !== "ALREADY_OPEN") return;
+  const overlapShiftId = opened.shift.id;
+  const input = {
+    tenantId, deviceId, shiftId: overlapShiftId, cashierUserId: cashierId,
+    idempotencyKey: key("overlap"),
+    lines: [{ sku: SKU, size: SIZE, packQty: 1 }],
+    payments: [{ method: "CASH", amount: 100, cashTendered: 100 }],
+  } as any;
+  const stock = async () => Number((await query<{ current_stock: number }>(
+    `SELECT current_stock FROM bms_inventory
+      WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4`,
+    [tenantId, locationId, SKU, SIZE]
+  )).rows[0]?.current_stock);
+
+  try {
+    const stockBefore = await stock();
+    const results = await Promise.all(Array.from({ length: 6 }, () => recordPosSale(input)));
+    for (const result of results) assert.equal(result.status, "SOLD", JSON.stringify(result));
+    const orderIds = new Set(results.map((result) => result.status === "SOLD" ? result.orderId : ""));
+    assert.equal(orderIds.size, 1, "every overlapping copy must name the same bill");
+    assert.equal(results.filter((result) => result.status === "SOLD" && !result.replayed).length <= 1, true,
+      "at most one copy may report that it created the bill");
+
+    const owned = await query<{ orders: string; payments: string }>(
+      `SELECT COUNT(DISTINCT o.id)::text AS orders, COUNT(p.id)::text AS payments
+         FROM bms_orders o
+         LEFT JOIN bms_payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+        WHERE o.tenant_id = $1 AND o.idempotency_key = $2`,
+      [tenantId, input.idempotencyKey]
+    );
+    assert.equal(Number(owned.rows[0]?.orders), 1, "one key owns one order");
+    assert.equal(Number(owned.rows[0]?.payments), 1, "cash is collected once");
+    assert.equal(await stock(), stockBefore - 1, "stock moves once");
+
+    const changed = await recordPosSale({
+      ...input,
+      lines: [{ sku: SKU, size: SIZE, packQty: 2 }],
+      payments: [{ method: "CASH", amount: 200, cashTendered: 200 }],
+    });
+    assert.notEqual(changed.status, "SOLD", "the same key with another basket is still refused");
+    assert.equal(await stock(), stockBefore - 1, "a refused conflicting replay moves no stock");
+  } finally {
+    const report = await getPosShiftReport(tenantId, overlapShiftId);
+    if (report) {
+      await closePosShift({
+        tenantId,
+        shiftId: overlapShiftId,
+        closedBy: cashierId,
+        countedCash: Number(report.expectedCash ?? 0),
+        note: `${TAG} overlap close`,
       });
     }
   }
@@ -868,6 +993,24 @@ test("parallel wrong PIN attempts still reach the lock threshold", async () => {
   if (!correctWhileLocked.ok) assert.equal(correctWhileLocked.reason, "LOCKED");
   // ไม่ทิ้ง Administrator ของ dev tenant ไว้ในสถานะล็อกหลังชุดทดสอบ
   await setCashierPin(tenantId, cashierId, PIN);
+});
+
+test("shift overview honours the caller's branch scope (recheck 2026-12-07, K9a)", async () => {
+  const branch = await posShiftLocationId(tenantId, shiftId);
+  assert.ok(branch, "the suite's shift has a branch");
+  const mine = await listPosShiftOverview(tenantId, { allowedLocationIds: [branch!], limit: 100 });
+  assert.ok(mine.rows.some((row) => row.id === shiftId), "own branch keeps its shift");
+  const other = await listPosShiftOverview(tenantId, {
+    allowedLocationIds: ["00000000-0000-4000-8000-00000000abcd"],
+    limit: 100,
+  });
+  assert.equal(other.rows.length, 0, "another branch's shifts never appear");
+  assert.equal(other.summary.totalShifts, 0, "totals follow the same scope");
+  assert.equal(other.filters.locations.length, 0, "branch options follow the scope");
+  assert.equal(other.filters.devices.length, 0, "device options follow the scope");
+  assert.equal(other.filters.people.length, 0, "people options follow the scope");
+  const whole = await listPosShiftOverview(tenantId, { limit: 100 });
+  assert.ok(whole.rows.some((row) => row.id === shiftId), "unrestricted callers still see every branch");
 });
 
 test("teardown: remove every row this suite created", async () => {

@@ -1,0 +1,21 @@
+.overview{margin:18px 0 22px}
+.diagram{gap:17px}
+.lane{align-items:start}
+.laneContent{min-width:0;width:100%}
+.laneLabel{display:block;margin:0 0 8px;color:var(--app-text-secondary);font-size:12px;font-weight:750}
+.laneContent ol{display:grid;grid-template-columns:repeat(var(--flow-columns),minmax(0,1fr));gap:14px;min-width:0;margin:0;padding:0;list-style:none}
+.lane li{min-height:86px;padding:0}
+.node{display:flex;align-items:flex-start;gap:8px;width:100%;min-height:86px;padding:13px 9px;border:0;border-radius:inherit;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.node:focus-visible{outline:3px solid #1677ff;outline-offset:2px}
+.node>span:last-child{min-width:0}
+.tabs{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
+.tabs a{display:inline-flex;align-items:center;min-height:38px;padding:8px 12px;border:1px solid var(--app-border);border-radius:8px;background:var(--app-surface);color:var(--app-text);font-size:12px;font-weight:700;text-decoration:none}
+.tabs a:first-child{border-color:#1677ff;background:#1677ff;color:#fff}
+.tabs a:focus-visible{outline:3px solid #1677ff;outline-offset:2px}
+.lessonLink{display:inline-block;margin-top:8px;color:var(--learn-accent);font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.roleCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:15px}
+.roleCards section{padding:14px;border:1px solid var(--app-border);border-radius:10px;background:var(--learn-soft);scroll-margin-top:20px}
+.roleCards h3{margin:0 0 6px;font-size:15px}
+.roleCards p{margin:0;color:var(--app-text-secondary);font-size:12px;line-height:1.7}
+@media(max-width:760px){.laneContent ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.laneContent ol,.roleCards{grid-template-columns:minmax(0,1fr)}.lane li,.node{min-height:70px}.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.tabs a{justify-content:center;padding:7px 5px;font-size:11px;text-align:center}}

@@ -44,6 +44,9 @@ async function handlePOST(req: NextRequest) {
 
   const actor = await verifyCashierPin(device.tenantId, cashierUserId, pin);
   if (!actor.ok) return NextResponse.json({ error: "PIN ไม่ถูกต้อง", reason: actor.reason }, { status: 403 });
+  if (!(await cashierHasPermission(device.tenantId, actor.userId, "order.return"))) {
+    return NextResponse.json({ error: await posPermissionDeniedMessage(device.tenantId, "order.return") }, { status: 403 });
+  }
 
   if (!isDistinctPosApprover(actor.userId, approverId)) {
     return NextResponse.json({ error: "ผู้อนุมัติต้องเป็นคนละคนกับพนักงานที่รับคืน" }, { status: 400 });

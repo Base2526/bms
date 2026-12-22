@@ -14,18 +14,20 @@ import {
 import { cashierHasPermission, verifyCashierPin } from "@/lib/bms/pos";
 import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import { isDistinctPosApprover, parsePosPayments } from "@/lib/bms/posRouteHelpers";
+import { issuePickupQueueAfterSale } from "@/lib/bms/pickupQueue";
+import { confirmRestaurantKioskPaymentTotal } from "@/lib/bms/restaurantKioskPayment";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { authenticateRestaurantMutation, authenticateRestaurantRead } from "../../routeAuth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type RouteContext = { params: { id: string } };
+type RouteContext = { params: Promise<{ id: string }> };
 
 async function handleGET(req: NextRequest, { params }: RouteContext) {
   const auth = await authenticateRestaurantRead(req);
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
-  const check = await getRestaurantCheck(auth.device.tenantId, params.id, auth.device.locationId);
+  const check = await getRestaurantCheck(auth.device.tenantId, (await params).id, auth.device.locationId);
   if (!check) return NextResponse.json({ error: "ไม่พบบิลโต๊ะ" }, { status: 404 });
   return NextResponse.json({ check });
 }
@@ -41,9 +43,17 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
   const common = {
     tenantId: auth.device.tenantId,
     locationId: auth.device.locationId,
-    checkId: params.id,
+    checkId: (await params).id,
     actorUserId: auth.actor.userId,
   };
+
+  if (action === "confirm_kiosk_payment_total") {
+    const result = await confirmRestaurantKioskPaymentTotal({
+      ...common,
+      submissionId: typeof body.submissionId === "string" ? body.submissionId : "",
+    });
+    return NextResponse.json(result);
+  }
 
   if (action === "add_item") {
     const check = await addRestaurantCheckItem({
@@ -113,7 +123,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       deviceId: auth.device.id,
       shiftId: auth.shift.id,
       actorUserId: auth.actor.userId,
-      sourceCheckId: params.id,
+      sourceCheckId: (await params).id,
       targetCheckId,
     });
     return NextResponse.json(result);
@@ -121,7 +131,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
   if (action === "cancel") {
     const reason = String(body.reason ?? "").trim();
     if (!reason) return NextResponse.json({ error: "ต้องระบุ Note ว่ายกเลิกบิลเพราะอะไร" }, { status: 400 });
-    const check = await getRestaurantCheck(auth.device.tenantId, params.id, auth.device.locationId);
+    const check = await getRestaurantCheck(auth.device.tenantId, (await params).id, auth.device.locationId);
     if (!check) return NextResponse.json({ error: "ไม่พบบิลโต๊ะ" }, { status: 404 });
 
     // โต๊ะที่ยังว่างหรือมีเฉพาะรายการ NEW ปิดได้โดยผู้ปฏิบัติงานคนเดิม แต่เมื่อส่งครัว
@@ -202,6 +212,22 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       discountReason: manualApproval?.reason ?? null,
       payments: parsed.payments,
     });
+    // เลขคิวรับของ (10.111) — เฉพาะบิลกลับบ้าน และออกหลังรับเงิน commit แล้วเท่านั้น
+    // (service ปฏิเสธบิลทานที่ร้านเอง) · ออกเลขไม่ได้ยังตอบ SOLD เพราะเงินเข้าแล้ว
+    if (result.status === "SOLD") {
+      const queue = await issuePickupQueueAfterSale({
+        tenantId: auth.device.tenantId,
+        locationId: auth.device.locationId,
+        deviceId: auth.device.id,
+        orderId: String(result.orderId),
+        actorUserId: auth.actor.userId,
+        requested: body.pickupQueue === true,
+        allowBranchDefault: true,
+      });
+      if (queue.pickupQueue || queue.pickupQueueError) {
+        return NextResponse.json({ ...result, ...queue }, { status: 200 });
+      }
+    }
     return NextResponse.json(result, { status: result.status === "SOLD" ? 200 : 409 });
   }
   return NextResponse.json({ error: "action ไม่ถูกต้อง" }, { status: 400 });

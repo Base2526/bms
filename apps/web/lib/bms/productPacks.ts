@@ -1,3 +1,4 @@
+import { branchPrice } from "./branchPrices";
 // =============================================================
 // BMS Product Packs — หน่วยขาย (7.86 + 7.93)
 // -------------------------------------------------------------
@@ -9,8 +10,10 @@
 // ขายเป็นกล่อง = ตัดสต็อก base_qty หน่วย ไม่ใช่แยกกองสต็อก
 // =============================================================
 
-import { query } from "@/lib/db";
-import type { QueryResult, QueryResultRow } from "pg";
+import { beginTenantTx } from "./tenant";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
+import { getClient, query } from "@/lib/db";
+import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 
 type VariantPriceClient = {
   query<T extends QueryResultRow = QueryResultRow>(text: string, params?: any[]): Promise<QueryResult<T>>;
@@ -22,6 +25,7 @@ export type ProductPack = {
   size: string | null;
   packCode: string;
   unitName: string;
+  unitCode: string | null;
   baseQty: number;
   barcode: string | null;
   /** null = คิดจากราคาสินค้า × baseQty (ไม่มีส่วนลดยกกล่อง) */
@@ -37,6 +41,7 @@ function mapPack(r: any): ProductPack {
     size: r.size ?? null,
     packCode: r.pack_code,
     unitName: r.unit_name,
+    unitCode: r.unit_code ?? null,
     baseQty: Number(r.base_qty),
     barcode: r.barcode ?? null,
     price: r.price == null ? null : Number(r.price),
@@ -50,8 +55,11 @@ export async function getVariantBasePriceInTx(
   client: VariantPriceClient,
   tenantId: string,
   productSku: string,
-  size: string
+  size: string,
+  locationId?: string | null
 ): Promise<number | null> {
+  const override = await branchPrice(client, tenantId, locationId, productSku, size);
+  if (override != null) return override;
   const res = await client.query<{ price: string }>(
     `SELECT COALESCE(sized.price, shared.price, p.price)::text AS price
        FROM bms_products p
@@ -75,9 +83,10 @@ export async function getVariantBasePriceInTx(
 export async function getVariantBasePrice(
   tenantId: string,
   productSku: string,
-  size: string
+  size: string,
+  locationId?: string | null
 ): Promise<number | null> {
-  return getVariantBasePriceInTx({ query }, tenantId, productSku, size);
+  return getVariantBasePriceInTx({ query }, tenantId, productSku, size, locationId);
 }
 
 export async function listProductPacks(tenantId: string, productSku: string): Promise<ProductPack[]> {
@@ -131,7 +140,8 @@ export async function resolveSellablePack(
 export async function listSellablePacksForSize(
   tenantId: string,
   productSku: string,
-  size: string | null
+  size: string | null,
+  locationId?: string | null
 ): Promise<ProductPack[]> {
   const res = await query(
     `SELECT * FROM bms_product_packs
@@ -143,7 +153,9 @@ export async function listSellablePacksForSize(
       ORDER BY base_qty, pack_code`,
     [tenantId, productSku, size]
   );
-  return res.rows.map(mapPack);
+  const packs=res.rows.map(mapPack);
+  if(locationId&&size) for(const pack of packs) pack.price=await branchPrice({query},tenantId,locationId,productSku,size,pack.packCode)??pack.price;
+  return packs;
 }
 
 /** ไซซ์ที่มีแถวสต็อกจริง — หน่วยขายควรผูกกับไซซ์ที่ขายได้เท่านั้น */
@@ -169,6 +181,8 @@ export type UpsertPackInput = {
    * "ข้าวกะเพรา 1 ชิ้น" และของชั่งกิโลกลายเป็น "ชิ้น" หลังแก้ราคาครั้งแรก)
    */
   unitName?: string | null;
+  /** Optional UN/ECE Recommendation 20 code used by e-Tax; display name remains a snapshot. */
+  unitCode?: string | null;
   baseQty: number;
   barcode?: string | null;
   price?: number | null;
@@ -176,19 +190,57 @@ export type UpsertPackInput = {
   active?: boolean;
 };
 
-export async function upsertProductPack(tenantId: string, input: UpsertPackInput): Promise<ProductPack> {
+export async function upsertProductPack(
+  tenantId: string,
+  input: UpsertPackInput,
+  actor?: AuditActorInput,
+): Promise<ProductPack> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actor?.actorUserId ?? null });
+    // A pack carries a selling price: its audit (with the price before and after) must commit with it.
+    const before = input.id
+      ? (await client.query<{ price: string | null; active: boolean }>(
+          `SELECT price, active FROM bms_product_packs WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+          [tenantId, input.id],
+        )).rows[0] ?? null
+      : null;
+    const result = await upsertProductPackInTx(client, tenantId, input);
+    if (actor) {
+      await insertAuditInTx(client, {
+        tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
+        action: "product.pack.upsert", target: result.id, targetKind: "product_pack",
+        meta: {
+          sku: result.productSku, size: result.size, packCode: result.packCode,
+          priceBefore: before?.price == null ? null : Number(before.price),
+          priceAfter: result.price ?? null,
+          activeBefore: before?.active ?? null, activeAfter: result.active,
+        },
+      });
+    }
+    await client.query("COMMIT"); return result;
+  } catch(error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+}
+
+export async function upsertProductPackInTx(client: PoolClient, tenantId: string, input: UpsertPackInput): Promise<ProductPack> {
   const packCode = String(input.packCode ?? "").trim().toUpperCase();
   const requestedUnitName = String(input.unitName ?? "").trim();
   const baseQty = Math.floor(Number(input.baseQty));
   const size = input.size?.trim() || null;
   const barcode = input.barcode?.trim() || null;
+  const unitCode = input.unitCode?.trim().toUpperCase() || null;
 
   if (!packCode) throw new Error("ต้องระบุรหัสหน่วยขาย (เช่น BASE, BOX)");
   if (!Number.isInteger(baseQty) || baseQty < 1) throw new Error("จำนวนต่อหน่วยต้องเป็นจำนวนเต็มตั้งแต่ 1");
   if (input.isBase && baseQty !== 1) throw new Error("หน่วยฐานต้องมีจำนวนต่อหน่วย = 1");
   if (input.price != null && Number(input.price) < 0) throw new Error("ราคาติดลบไม่ได้");
+  if (unitCode && !/^[A-Z0-9]{1,3}$/.test(unitCode)) throw new Error("รหัสหน่วยมาตรฐานไม่ถูกต้อง");
 
-  const prod = await query(
+  if (input.id) {
+    const owned = await client.query("SELECT 1 FROM bms_product_packs WHERE tenant_id=$1 AND id=$2 AND product_sku=$3 FOR UPDATE",[tenantId,input.id,input.productSku]);
+    if (!owned.rowCount) throw new Error("PACK_NOT_FOUND");
+  }
+  const prod = await client.query(
     `SELECT 1 FROM bms_products WHERE tenant_id = $1 AND sku = $2`,
     [tenantId, input.productSku]
   );
@@ -198,7 +250,7 @@ export async function upsertProductPack(tenantId: string, input: UpsertPackInput
   // (display_unit ของ stock policy — ร้านอาหารตั้งเป็น "จาน"/"แก้ว") → "ชิ้น"
   let unitName = requestedUnitName;
   if (!unitName) {
-    const fallback = await query<{ unit_name: string | null; display_unit: string | null }>(
+    const fallback = await client.query<{ unit_name: string | null; display_unit: string | null }>(
       `SELECT pack.unit_name, policy.display_unit
          FROM bms_products p
          LEFT JOIN bms_product_packs pack
@@ -220,7 +272,7 @@ export async function upsertProductPack(tenantId: string, input: UpsertPackInput
   // บาร์โค้ดซ้ำในร้าน = ยิงแล้วไม่รู้ว่าหมายถึงอันไหน — กันไว้ก่อนถึง DB
   // เพื่อให้ข้อความอ่านรู้เรื่องกว่า unique violation
   if (barcode) {
-    const dup = await query<{ product_sku: string; size: string | null }>(
+    const dup = await client.query<{ product_sku: string; size: string | null }>(
       `SELECT product_sku, size FROM bms_product_packs
         WHERE tenant_id = $1 AND barcode = $2 AND ($3::uuid IS NULL OR id <> $3)`,
       [tenantId, barcode, input.id ?? null]
@@ -233,7 +285,7 @@ export async function upsertProductPack(tenantId: string, input: UpsertPackInput
 
   // หน่วยฐานมีได้ตัวเดียวต่อไซซ์ — ปิดตัวเดิมก่อน ไม่งั้นชน unique index
   if (input.isBase) {
-    await query(
+    await client.query(
       `UPDATE bms_product_packs SET is_base = FALSE, updated_at = now()
         WHERE tenant_id = $1 AND product_sku = $2 AND is_base
           AND size IS NOT DISTINCT FROM $3::text
@@ -242,24 +294,50 @@ export async function upsertProductPack(tenantId: string, input: UpsertPackInput
     );
   }
 
-  const res = await query(
+  const res = await client.query(
     `INSERT INTO bms_product_packs
-       (id, tenant_id, product_sku, size, pack_code, unit_name, base_qty, barcode, price, is_base, active)
-     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, FALSE), COALESCE($11, TRUE))
+       (id, tenant_id, product_sku, size, pack_code, unit_name, unit_code, base_qty, barcode, price, is_base, active)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, FALSE), COALESCE($12, TRUE))
      ON CONFLICT (id) DO UPDATE
        SET size = EXCLUDED.size, pack_code = EXCLUDED.pack_code, unit_name = EXCLUDED.unit_name,
+           unit_code = EXCLUDED.unit_code,
            base_qty = EXCLUDED.base_qty, barcode = EXCLUDED.barcode, price = EXCLUDED.price,
            is_base = EXCLUDED.is_base, active = EXCLUDED.active, updated_at = now()
      RETURNING *`,
-    [input.id ?? null, tenantId, input.productSku, size, packCode, unitName, baseQty,
+    [input.id ?? null, tenantId, input.productSku, size, packCode, unitName, unitCode, baseQty,
       barcode, input.price ?? null, input.isBase ?? null, input.active ?? null]
   );
   return mapPack(res.rows[0]);
 }
 
-export async function deleteProductPack(tenantId: string, id: string): Promise<boolean> {
-  const res = await query(`DELETE FROM bms_product_packs WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
-  return (res.rowCount ?? 0) > 0;
+export async function deleteProductPack(tenantId: string, id: string, actor?: AuditActorInput): Promise<boolean> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actor?.actorUserId ?? null });
+    const res = await client.query<{ product_sku: string; size: string; pack_code: string; price: string | null }>(
+      `DELETE FROM bms_product_packs WHERE tenant_id = $1 AND id = $2
+       RETURNING product_sku, size, pack_code, price`,
+      [tenantId, id],
+    );
+    const removed = res.rows[0];
+    if (removed && actor) {
+      await insertAuditInTx(client, {
+        tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
+        action: "product.pack.delete", target: id, targetKind: "product_pack",
+        meta: {
+          sku: removed.product_sku, size: removed.size, packCode: removed.pack_code,
+          priceBefore: removed.price == null ? null : Number(removed.price),
+        },
+      });
+    }
+    await client.query("COMMIT");
+    return Boolean(removed);
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export type PackAudit = {

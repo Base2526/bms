@@ -100,9 +100,10 @@ test("every Admin page keeps an entry point for someone who is allowed to open i
   }).filter((route) => !route.includes("["));
 
   // Reached without a menu entry by design: the shell itself, the login screen, the profile card
-  // in the sidebar footer, an unreleased mockup, and detail pages under a listed parent.
+  // in the sidebar footer, the knowledge search mounted in the shared header, an unreleased
+  // mockup, and detail pages under a listed parent.
   const reachedWithoutMenu = new Set([
-    "/admin", "/admin/login", "/admin/profile", "/admin/pharmacy-review-mockup",
+    "/admin", "/admin/login", "/admin/profile", "/admin/search", "/admin/pharmacy-review-mockup",
   ]);
   const owned = new Set([
     ...ADMIN_NAV_ITEMS.flatMap((item) => [item.route, ...(item.ownsRoutePrefixes ?? [])]),
@@ -118,6 +119,36 @@ test("every Admin page keeps an entry point for someone who is allowed to open i
 });
 
 test("menu guards match the read gate of the page they open", () => {
+  const kioskRoute = "/admin/retail-kiosk";
+  assert.ok(routesOf(buildAdminNavigation(withPermissions(["retail.kiosk.manage"],
+    { archetype: "food_beverage" }), "SHOP")).includes(kioskRoute));
+  assert.ok(!routesOf(buildAdminNavigation(withPermissions([],
+    { archetype: "food_beverage" }), "SHOP")).includes(kioskRoute));
+  for (const archetype of ["restaurant", "mini_mart", "pharmacy", null])
+    assert.ok(!routesOf(buildAdminNavigation(withPermissions(["retail.kiosk.manage"],
+      { archetype }), "SHOP")).includes(kioskRoute), `${archetype} must not enter counter kiosk`);
+  const sidebar = source("apps/web/components/AdminSidebar.tsx");
+  assert.match(sidebar, /bmsStoreProfile\s*\{\s*businessArchetype/);
+  assert.match(sidebar, /archetype: bootstrapData\?\.bmsStoreProfile\?\.businessArchetype/);
+
+  assert.ok(routesOf(buildAdminNavigation(withPermissions(["delivery.settlement.view"], { archetype: "restaurant" }), "SHOP"))
+    .includes("/admin/delivery-platforms"), "finance-only staff must reach Delivery Analytics and Finance");
+  assert.ok(!routesOf(buildAdminNavigation(withPermissions(["delivery.settlement.view"], { archetype: "mini_mart" }), "SHOP"))
+    .includes("/admin/delivery-platforms"), "delivery platform operations remain restaurant-scoped");
+
+  const posSetupPage = source("apps/web/app/(admin)/admin/pos-devices/page.tsx");
+  const posResolver = source("apps/web/graphql/bmsPos.ts");
+  assert.match(posSetupPage, /skip: !canDevices && !canPins && !canStaff && !canDiagnostics/);
+  assert.match(posSetupPage, /includeStaff: canStaff \|\| canPins/);
+  assert.match(posSetupPage, /\{\(canPins \|\| canStaff\) && \(/);
+  assert.match(posSetupPage, /onConfirm=\{\(\) => savePin\(\{ id: c\.id, label: c\.name \|\| c\.email \}, null\)\}/);
+  assert.match(posSetupPage, /onConfirm=\{\(\) => toggleMode\(c\.id, !v\)\}/);
+  assert.match(posResolver, /if \(!\(await loadPermissions\(ctx\)\)\.has\("pos\.pin\.manage"\)\) \{\s*await requirePermission\(ctx, "pos\.staff\.manage"\)/);
+  for (const permission of ["pos.device.manage", "pos.pin.manage", "pos.staff.manage", "support.logs.view"]) {
+    assert.ok(routesOf(buildAdminNavigation(withPermissions([permission]), "SHOP")).includes("/admin/pos-devices"),
+      `${permission} cannot reach the POS setup view it can read`);
+  }
+
   // POS Readiness reads with all four permissions; three of them must not show the entry.
   const posPermissions = ["pos.device.manage", "pharmacy.policy.read", "product.view", "stock.adjust"];
   const readinessPage = source("apps/web/app/(admin)/admin/pos-readiness/page.tsx");
@@ -159,6 +190,12 @@ test("a catalog manager with product.view alone reaches every product tool", () 
   assert.ok(!routes.includes("/admin/payment"));
   assert.ok(!routes.includes("/admin/users"), "product.view must not expose the team list");
   assert.ok(!routes.includes("/admin/wastage"), "wastage needs a real capability signal, not product.view alone");
+});
+
+test("clinic cashier can reach the signed-encounter billing worklist without chart permission", () => {
+  const routes = routesOf(buildAdminNavigation(withPermissions(["clinic.billing.manage"]), "SHOP"));
+  assert.ok(routes.includes("/admin/clinic"));
+  assert.ok(!routes.includes("/admin/pharmacy-queue"));
 });
 
 test("empty sections never render, and a shop with no permissions still has a way to start", () => {
@@ -279,6 +316,10 @@ test("platform tools are separated from shop work and hidden from shop staff", (
   // The shop area stays complete for the same person: switching areas is not switching tenants.
   const shopRoutes = routesOf(buildAdminNavigation(platformAdmin, "SHOP"));
   assert.ok(shopRoutes.includes("/admin/orders"));
+  assert.ok(!shopRoutes.includes("/admin/ai-history"), "platform admin needs an acting tenant for private AI history");
+  assert.ok(routesOf(buildAdminNavigation(administrator({ isPlatformAdmin: true, hasActingTenant: true }), "SHOP"))
+    .includes("/admin/ai-history"));
+  assert.ok(routesOf(buildAdminNavigation(shopAdmin, "SHOP")).includes("/admin/ai-history"));
   assert.ok(!shopRoutes.some((route) => platformRoutes.includes(route)), "an entry belongs to one workspace");
 
   // AI Quality and Playground are tenant permissions, so they stay in the shop area.
@@ -343,7 +384,7 @@ test("the sidebar renders one menu definition and no placeholder badges", () => 
   // labelKey. Reading its own key gave that one menu item two names, so renaming it did nothing.
   // Both the key and the label come from the entry, so the custom renderer can never drift from
   // selectedKeys or carry a second name for the same destination.
-  assert.match(sidebar, /pharmacyQueueLink\(\s*item\.route,\s*t\(item\.labelKey\)/);
+  assert.match(sidebar, /pharmacyQueueLink\(\s*item\.route,\s*labelForNavItem\(item\)/);
   assert.doesNotMatch(sidebar, /key: '\/admin\/pharmacy-queue'/);
   assert.doesNotMatch(sidebar, /admin\.menu_pharmacy_intake_queue/);
   assert.match(sidebar, /buildAdminNavigation\(navContext, effectiveWorkspace\)/);
@@ -607,8 +648,10 @@ test("assistantKnowledge is never statically imported by the sidebar or the sear
   assert.doesNotMatch(hookSource, /^import .*from ["']@\/lib\/bms\/assistantKnowledge["']/m);
   // Targets the runtime call site specifically — `typeof import(...)` (type-only, erased at
   // compile time) would satisfy a looser regex here without proving anything about the bundle.
-  assert.match(hookSource, /catalogPromise = import\("@\/lib\/bms\/assistantKnowledge"\);/,
+  assert.match(hookSource, /catalogPromise = import\("@\/lib\/bms\/assistantKnowledge"\)/,
     "the catalog must be loaded with a dynamic import, fetched only when the palette actually opens");
+  assert.match(hookSource, /catalogPromise = null;/,
+    "a failed catalog load must be retryable on the next palette open");
   assert.doesNotMatch(sidebarSourceForImportCheck(), /from ["']@\/lib\/bms\/assistantKnowledge["']/);
 });
 

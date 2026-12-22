@@ -1,8 +1,10 @@
-import React, { useMemo, useRef, useState } from 'react';
+import { posText, usePosLanguage, posLocale } from '../../i18n/language';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,21 +19,28 @@ import { ScreenHeader } from '../../components/ScreenHeader';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { QtyStepper } from '../../components/QtyStepper';
+import { ReceiptDelivery } from '../../components/ReceiptDelivery';
 import {
   MobilePosCompleteRefundDocument,
   MobilePosMembersDocument,
   MobilePosReturnDocument,
-  MobilePosSendReceiptDocument,
   MobilePosVoidDocument,
   PosBootstrapDocument,
 } from '../../graphql/generated';
-import { createIdempotencyKey } from '../../lib/operation';
+import type {
+  MobilePosReturnMutationVariables,
+  MobilePosVoidMutationVariables,
+} from '../../graphql/generated';
+import { createIdempotencyKey, isDecidedRejection } from '../../lib/operation';
+import { clearPendingSaleAction, loadPendingSaleAction, pendingSaleActionScope,
+  savePendingSaleAction, type PendingSaleAction } from '../../lib/pendingSaleAction';
 import { paymentMethodLabel } from '../../lib/paymentMath';
 import { exchangeSeedLines, refundPaymentOptions } from '../../lib/returnMath';
 import { useCart } from '../../state/CartContext';
 import { useCatalog } from '../../state/CatalogContext';
 import { useSales } from '../../state/SalesContext';
 import { useSession } from '../../state/SessionContext';
+import { useDevice } from '../../state/DeviceContext';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AppStackParamList } from '../../navigation/types';
 import type { PosCartLine, PosMember } from '../../types/pos';
@@ -47,12 +56,12 @@ type ReturnReason =
   | 'OTHER';
 
 const RETURN_REASONS: Array<{ code: ReturnReason; label: string }> = [
-  { code: 'DAMAGED', label: 'สินค้าเสียหาย' },
-  { code: 'WRONG_ITEM', label: 'สินค้าผิด' },
-  { code: 'CUSTOMER_CHANGE', label: 'ลูกค้าเปลี่ยนใจ' },
-  { code: 'PRICE_ERROR', label: 'ราคาผิด' },
-  { code: 'QUALITY_ISSUE', label: 'ปัญหาคุณภาพ' },
-  { code: 'OTHER', label: 'อื่น ๆ' },
+  { code: 'DAMAGED', get label() { return posText("สินค้าเสียหาย"); } },
+  { code: 'WRONG_ITEM', get label() { return posText("สินค้าผิด"); } },
+  { code: 'CUSTOMER_CHANGE', get label() { return posText("ลูกค้าเปลี่ยนใจ"); } },
+  { code: 'PRICE_ERROR', get label() { return posText("ราคาผิด"); } },
+  { code: 'QUALITY_ISSUE', get label() { return posText("ปัญหาคุณภาพ"); } },
+  { code: 'OTHER', get label() { return posText("อื่น ๆ"); } },
 ];
 
 function confirmAction(title: string, message: string): Promise<boolean> {
@@ -61,8 +70,8 @@ function confirmAction(title: string, message: string): Promise<boolean> {
       title,
       message,
       [
-        { text: 'ยกเลิก', style: 'cancel', onPress: () => resolve(false) },
-        { text: 'ยืนยัน', onPress: () => resolve(true) },
+        { text: posText("ยกเลิก"), style: 'cancel', onPress: () => resolve(false) },
+        { text: posText("ยืนยัน"), onPress: () => resolve(true) },
       ],
       { cancelable: false },
     );
@@ -70,8 +79,10 @@ function confirmAction(title: string, message: string): Promise<boolean> {
 }
 
 export default function SaleDetailScreen({ route, navigation }: Props) {
+  usePosLanguage();
   const { colors, spacing, typography } = useTheme();
   const { session } = useSession();
+  const { target } = useDevice();
   const cart = useCart();
   const { resolveVariant } = useCatalog();
   const { findSale, refresh, loading } = useSales();
@@ -86,7 +97,6 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
   });
   const [voidMutation] = useMutation(MobilePosVoidDocument);
   const [completeRefund] = useMutation(MobilePosCompleteRefundDocument);
-  const [sendReceipt] = useMutation(MobilePosSendReceiptDocument);
   const [action, setAction] = useState<Action | null>(null);
   const approvers = allApprovers.filter(approver =>
     action === 'VOID'
@@ -95,18 +105,59 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
           ['payment.refund', 'pos.return.cross_branch'].includes(permission),
         ),
   );
-  const [quantities, setQuantities] = useState<Record<number, number>>({});
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [returnReason, setReturnReason] = useState<ReturnReason>('OTHER');
   const [preferredRefundMethod, setPreferredRefundMethod] = useState('');
   const [reason, setReason] = useState('');
   const [approverId, setApproverId] = useState('');
   const [approverPin, setApproverPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [deliveryTo, setDeliveryTo] = useState('');
+  const submissionInFlight = useRef(false);
   const [refundRefs, setRefundRefs] = useState<Record<string, string>>({});
   const [secondaryAction, setSecondaryAction] = useState('');
   const returnKey = useRef<string | null>(null);
   const voidKey = useRef<string | null>(null);
+  const returnAttempt = useRef<{ action: Action; input: MobilePosReturnMutationVariables['input'] } | null>(null);
+  const voidAttempt = useRef<MobilePosVoidMutationVariables['input'] | null>(null);
+  const deliveryScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const journalScope = target && session
+    ? pendingSaleActionScope(target.serverUrl, session.deviceId) : null;
+  const cashierId = session?.cashier.id;
+  const branchId = session?.branch.id;
+  const pendingJournal = useRef<PendingSaleAction | null>(null);
+  const [journalReady, setJournalReady] = useState(false);
+  const [journalError, setJournalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    pendingJournal.current = null;
+    setJournalReady(false);
+    setJournalError(null);
+    if (!journalScope) { setJournalError(posText('ยังไม่มีข้อมูลเครื่องขายสำหรับตรวจรายการเดิม')); return; }
+    loadPendingSaleAction(journalScope).then(saved => {
+      if (!active) return;
+      pendingJournal.current = saved;
+      setJournalReady(true);
+      if (!saved || saved.orderId !== route.params.saleId || !cashierId || !branchId
+        || saved.cashierUserId !== cashierId || saved.branchId !== branchId) return;
+      setAction(saved.action);
+      setReason(saved.action === 'VOID' ? saved.request.reason ?? ''
+        : (saved.request.note ?? '').replace(/^\[[^\]]+\]\s*/, ''));
+      setApproverId(saved.request.approvalUserId ?? saved.request.approverUserId ?? '');
+      setPreferredRefundMethod(saved.request.preferredRefundMethod ?? '');
+      setQuantities(Object.fromEntries((saved.request.lines ?? []).map(line =>
+        [line.orderItemId, line.packQty])));
+      if (saved.action !== 'VOID') {
+        const code = /^\[([^\]]+)\]/.exec(saved.request.note ?? '')?.[1];
+        if (RETURN_REASONS.some(item => item.code === code)) setReturnReason(code as ReturnReason);
+      }
+      Alert.alert(posText('ผลรายการเดิมยังไม่ชัดเจน'),
+        posText('รายการคืนหรือ Void เดิมถูกเก็บไว้ กรุณาใส่ PIN ผู้อนุมัติใหม่แล้วตรวจผลด้วยคำขอเดิม'));
+    }).catch(error => {
+      if (active) setJournalError(error instanceof Error ? error.message : posText('อ่านรายการที่ค้างไว้ไม่ได้'));
+    });
+    return () => { active = false; };
+  }, [journalScope, route.params.saleId, cashierId, branchId]);
 
   const selectedLines = useMemo(
     () =>
@@ -140,8 +191,8 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
       await actionFn();
     } catch (error) {
       Alert.alert(
-        'ทำรายการไม่สำเร็จ',
-        error instanceof Error ? error.message : 'กรุณาลองใหม่',
+        posText("ทำรายการไม่สำเร็จ"),
+        error instanceof Error ? error.message : posText("กรุณาลองใหม่"),
       );
     } finally {
       setSecondaryAction('');
@@ -152,7 +203,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
     return (
       <ScreenContainer>
         <ScreenHeader
-          title={loading ? 'กำลังโหลดใบเสร็จ…' : 'ไม่พบใบเสร็จ'}
+          title={loading ? posText("กำลังโหลดใบเสร็จ…") : posText("ไม่พบใบเสร็จ")}
           onBack={() => navigation.goBack()}
         />
       </ScreenContainer>
@@ -169,16 +220,37 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
     setApproverPin('');
   };
 
-  const submit = async () => {
+  const performSubmit = async () => {
     if (!session || !action || submitting) return;
+    if (!journalReady || journalError || !journalScope) {
+      Alert.alert(posText('ตรวจรายการเดิมไม่ได้'), journalError ?? posText('กรุณารออ่านรายการที่ค้างไว้'));
+      return;
+    }
+    const saved = pendingJournal.current;
+    if (saved && (saved.orderId !== sale.id || saved.action !== action
+      || saved.branchId !== session.branch.id || saved.cashierUserId !== session.cashier.id)) {
+      Alert.alert(posText('ผลรายการเดิมยังไม่ชัดเจน'),
+        posText('กรุณากลับไปทำรายการเดิมด้วยคีย์เดิมก่อนเริ่มการคืนหรือ Void แบบอื่น'));
+      return;
+    }
     const isReturnAction = action !== 'VOID';
+    if (
+      (returnAttempt.current && returnAttempt.current.action !== action) ||
+      (voidAttempt.current && action !== 'VOID')
+    ) {
+      Alert.alert(
+        posText("ผลรายการเดิมยังไม่ชัดเจน"),
+        posText("กรุณากลับไปทำรายการเดิมด้วยคีย์เดิมก่อนเริ่มการคืนหรือ Void แบบอื่น"),
+      );
+      return;
+    }
     const isPartialReturn = action === 'RETURN' || action === 'EXCHANGE';
     if (!reason.trim()) {
-      Alert.alert('ต้องระบุเหตุผล', 'การคืนสินค้าและ Void ต้องมีเหตุผล');
+      Alert.alert(posText("ต้องระบุเหตุผล"), posText("การคืนสินค้าและ Void ต้องมีเหตุผล"));
       return;
     }
     if (isPartialReturn && selectedLines.length === 0) {
-      Alert.alert('ยังไม่ได้เลือกรายการ', 'เลือกจำนวนสินค้าที่ต้องการคืน');
+      Alert.alert(posText("ยังไม่ได้เลือกรายการ"), posText("เลือกจำนวนสินค้าที่ต้องการคืน"));
       return;
     }
     const selectedRefundMethod =
@@ -189,29 +261,40 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
         : null;
     if (isReturnAction && refundOptions.length > 1 && !selectedRefundMethod) {
       Alert.alert(
-        'ต้องเลือกช่องทางคืนเงิน',
-        'บิลนี้จ่ายหลายช่องทาง กรุณาเลือกช่องทางคืนเงินก่อน',
+        posText("ต้องเลือกช่องทางคืนเงิน"),
+        posText("บิลนี้จ่ายหลายช่องทาง กรุณาเลือกช่องทางคืนเงินก่อน"),
       );
       return;
     }
     if (action === 'VOID' && (!approverId || !approverPin)) {
-      Alert.alert('ต้องมีผู้อนุมัติ', 'Void ต้องใช้ PIN ของผู้อนุมัติคนที่สอง');
+      Alert.alert(posText("ต้องมีผู้อนุมัติ"), posText("Void ต้องใช้ PIN ของผู้อนุมัติคนที่สอง"));
+      return;
+    }
+    if (saved?.request.approvalUserId && !approverPin) {
+      Alert.alert(posText('ต้องมีผู้อนุมัติ'), posText('กรุณาใส่ PIN ผู้อนุมัติอีกครั้ง'));
       return;
     }
     if (action === 'EXCHANGE') {
+      if (selectedLines.some(selected => selected.line.orderItemId.startsWith('-'))) {
+        Alert.alert(
+          posText("เปลี่ยนสินค้าไม่ได้"),
+          posText("สินค้าชั่วคราวทำบิลเปลี่ยนต่ออัตโนมัติไม่ได้ — คืนรายการก่อน แล้วเปิดบิลขายใหม่"),
+        );
+        return;
+      }
       if (
-        cart.lines.length > 0 &&
+        (cart.lines.length > 0 || cart.openItems.length > 0 || cart.extraLines.length > 0) &&
         !(await confirmAction(
-          'แทนที่ตะกร้าปัจจุบัน',
-          `ตะกร้ามี ${cart.lines.length} รายการและจะถูกแทนที่ด้วยบิลเปลี่ยนสินค้า`,
+          posText("แทนที่ตะกร้าปัจจุบัน"),
+          posText("ตะกร้ามี {v0} รายการและจะถูกแทนที่ด้วยบิลเปลี่ยนสินค้า", { v0: cart.lines.length + cart.openItems.length + cart.extraLines.length }),
         ))
       ) {
         return;
       }
       if (
         !(await confirmAction(
-          'ยืนยันรับคืนก่อนเปลี่ยนสินค้า',
-          'ระบบจะรับคืนสินค้าที่เลือกก่อน แล้วเปิดบิลขายใหม่ เงินสดถือว่าคืนแล้ว ส่วนช่องทางอื่นอาจต้องยืนยันคืนเงินจริงภายหลัง',
+          posText("ยืนยันรับคืนก่อนเปลี่ยนสินค้า"),
+          posText("ระบบจะรับคืนสินค้าที่เลือกก่อน แล้วเปิดบิลขายใหม่ เงินสดถือว่าคืนแล้ว ส่วนช่องทางอื่นอาจต้องยืนยันคืนเงินจริงภายหลัง"),
         ))
       ) {
         return;
@@ -220,43 +303,82 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
     setSubmitting(true);
     try {
       if (isReturnAction) {
-        returnKey.current ??= createIdempotencyKey(
+        returnKey.current ??= saved?.idempotencyKey ?? createIdempotencyKey(
           action === 'EXCHANGE'
             ? 'exchange-return'
             : action === 'RETURN_FULL'
             ? 'full-return'
             : 'return',
         );
-        const response = await returnMutation({
-          variables: {
-            input: {
-              cashierUserId: session.credentials.cashierUserId,
-              pin: session.credentials.pin,
-              orderId: sale.id,
-              mode: action === 'RETURN_FULL' ? 'FULL' : 'PARTIAL',
-              note: `[${returnReason}] ${reason.trim()}`,
-              idempotencyKey: returnKey.current,
-              preferredRefundMethod:
-                selectedRefundMethod?.toUpperCase() ?? null,
-              approvalUserId: approverId || null,
-              approvalPin: approverPin || null,
-              lines:
-                action === 'RETURN_FULL'
-                  ? []
-                  : selectedLines.map(selected => ({
-                      orderItemId: selected.line.orderItemId,
-                      packQty: selected.qty,
-                    })),
-            },
-          },
-        });
+        const candidate: MobilePosReturnMutationVariables['input'] = saved ? {
+          cashierUserId: session.credentials.cashierUserId,
+          pin: session.credentials.pin,
+          orderId: saved.orderId,
+          mode: saved.request.mode!,
+          note: saved.request.note!,
+          idempotencyKey: saved.idempotencyKey,
+          preferredRefundMethod: saved.request.preferredRefundMethod ?? null,
+          approvalUserId: saved.request.approvalUserId ?? null,
+          approvalPin: saved.request.approvalUserId ? approverPin : null,
+          lines: saved.request.lines ?? [],
+        } : {
+          cashierUserId: session.credentials.cashierUserId,
+          pin: session.credentials.pin,
+          orderId: sale.id,
+          mode: action === 'RETURN_FULL' ? 'FULL' : 'PARTIAL',
+          note: `[${returnReason}] ${reason.trim()}`,
+          idempotencyKey: returnKey.current,
+          preferredRefundMethod: selectedRefundMethod?.toUpperCase() ?? null,
+          approvalUserId: approverId || null,
+          approvalPin: approverPin || null,
+          lines: action === 'RETURN_FULL'
+            ? []
+            : selectedLines.map(selected => ({
+                orderItemId: selected.line.orderItemId,
+                packQty: selected.qty,
+              })),
+        };
+        if (returnAttempt.current && (JSON.stringify(returnAttempt.current.input.lines) !== JSON.stringify(
+          action === 'RETURN_FULL' ? [] : selectedLines.map(selected => ({
+            orderItemId: selected.line.orderItemId, packQty: selected.qty,
+          }))) || returnAttempt.current.input.note !== `[${returnReason}] ${reason.trim()}`)) {
+          if (!(await confirmAction(
+            posText("ตรวจผลรายการคืนเดิม"),
+            posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งรายการเดิมและคีย์เดิมเพื่อตรวจผล ไม่ใช้จำนวนหรือเหตุผลที่เพิ่งแก้"),
+          ))) return;
+        }
+        returnAttempt.current ??= { action, input: candidate };
+        const journal: PendingSaleAction = saved ?? {
+          orderId: sale.id, branchId: session.branch.id, cashierUserId: session.cashier.id,
+          action, idempotencyKey: returnKey.current,
+          request: { mode: candidate.mode === 'FULL' ? 'FULL' : 'PARTIAL', note: candidate.note,
+            preferredRefundMethod: candidate.preferredRefundMethod,
+            approvalUserId: candidate.approvalUserId == null ? null : String(candidate.approvalUserId),
+            lines: candidate.lines?.map(line => ({ orderItemId: String(line.orderItemId), packQty: line.packQty })) },
+        };
+        await savePendingSaleAction(journalScope, journal);
+        pendingJournal.current = journal;
+        const response = await returnMutation({ variables: { input: returnAttempt.current.input } });
         const result = response.data?.bmsPosReturn;
-        if (result?.status !== 'RETURNED') {
+        if (!result?.status) {
+          throw new Error(posText("ยังไม่ได้รับผลยืนยันการคืนสินค้า กรุณาลองอีกครั้งด้วยรายการเดิม"));
+        }
+        const successStatus =
+          action === 'RETURN_FULL' ? 'RETURNED' : 'PARTIAL_RETURNED';
+        if (result?.status !== successStatus) {
+          await clearPendingSaleAction(journalScope, returnKey.current);
+          pendingJournal.current = null;
           returnKey.current = null;
+          returnAttempt.current = null;
           throw new Error(
-            result?.reason ?? result?.status ?? 'คืนสินค้าไม่สำเร็จ',
+            result?.reason ?? result?.status ?? posText("คืนสินค้าไม่สำเร็จ"),
           );
         }
+        // The refund has committed; later exchange preparation must not leave it retryable.
+        returnKey.current = null;
+        returnAttempt.current = null;
+        await clearPendingSaleAction(journalScope, journal.idempotencyKey).catch(() => undefined);
+        pendingJournal.current = null;
         if (action === 'EXCHANGE') {
           const seeds = exchangeSeedLines(
             sale.id,
@@ -264,9 +386,13 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
             result.returnedItems ?? [],
           );
           if (seeds.length === 0) {
-            throw new Error(
-              'รับคืนสำเร็จแล้ว แต่ผลจากเซิร์ฟเวอร์ไม่มีรายการสำหรับเปิดบิลเปลี่ยน กรุณาเริ่มบิลขายใหม่จากหน้าเมนู',
+            await refresh().catch(() => undefined);
+            close();
+            Alert.alert(
+              posText("คืนสินค้าสำเร็จ"),
+              posText("รับคืนสำเร็จแล้ว แต่ผลจากเซิร์ฟเวอร์ไม่มีรายการสำหรับเปิดบิลเปลี่ยน กรุณาเริ่มบิลขายใหม่จากหน้าเมนู"),
             );
+            return;
           }
           const replacementLines = await Promise.all(
             seeds.map(async seed => {
@@ -295,6 +421,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                   baseQty: latest.baseQty,
                   modifierCodes: latest.selectedModifierCodes ?? [],
                   serialTracked: latest.serialTracked,
+                  offlineRetailEligible: latest.offlineRetailEligible,
                   scaleBarcode: latest.scaleBarcode,
                   serials: [],
                   imageUrl: latest.imageUrl,
@@ -326,7 +453,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                 variables: { q: sale.member.memberNo, amount: 0 },
               });
               const hit = memberResult.data?.bmsPosMemberSearch.members.find(
-                candidate => candidate.memberNo === sale.member?.memberNo,
+                member => member.memberNo === sale.member?.memberNo,
               );
               if (hit) {
                 replacementMember = {
@@ -348,273 +475,302 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
             }
           }
           cart.replaceForExchange(replacementLines, replacementMember);
-          returnKey.current = null;
           await refresh().catch(() => undefined);
           close();
           navigation.popToTop();
           Alert.alert(
-            'เปิดบิลเปลี่ยนสินค้าแล้ว',
-            `รับคืน ฿${(result.refundAmount ?? 0).toFixed(2)} และนำ ${
-              replacementLines.length
-            } รายการมาเริ่มบิลใหม่`,
+            posText("เปิดบิลเปลี่ยนสินค้าแล้ว"),
+            posText("รับคืน ฿{v0} และนำ {v1} รายการมาเริ่มบิลใหม่", { v0: (result.refundAmount ?? 0).toFixed(2), v1: replacementLines.length }),
           );
           return;
         }
-        returnKey.current = null;
         Alert.alert(
-          'คืนสินค้าสำเร็จ',
-          `ยอดคืนตามเซิร์ฟเวอร์ ฿${(result.refundAmount ?? 0).toFixed(2)}`,
+          posText("คืนสินค้าสำเร็จ"),
+          posText("ยอดคืนตามเซิร์ฟเวอร์ ฿{v0}", { v0: (result.refundAmount ?? 0).toFixed(2) }),
         );
       } else {
-        voidKey.current ??= createIdempotencyKey('void');
-        const response = await voidMutation({
-          variables: {
-            input: {
-              cashierUserId: session.credentials.cashierUserId,
-              pin: session.credentials.pin,
-              orderId: sale.id,
-              reason: reason.trim(),
-              idempotencyKey: voidKey.current,
-              approverUserId: approverId,
-              approverPin,
-            },
-          },
-        });
+        voidKey.current ??= saved?.idempotencyKey ?? createIdempotencyKey('void');
+        const candidate: MobilePosVoidMutationVariables['input'] = saved ? {
+          cashierUserId: session.credentials.cashierUserId,
+          pin: session.credentials.pin,
+          orderId: saved.orderId,
+          reason: saved.request.reason!,
+          idempotencyKey: saved.idempotencyKey,
+          approverUserId: saved.request.approverUserId!,
+          approverPin,
+        } : {
+          cashierUserId: session.credentials.cashierUserId,
+          pin: session.credentials.pin,
+          orderId: sale.id,
+          reason: reason.trim(),
+          idempotencyKey: voidKey.current,
+          approverUserId: approverId,
+          approverPin,
+        };
+        if (voidAttempt.current && voidAttempt.current.reason !== reason.trim()) {
+          if (!(await confirmAction(
+            posText("ตรวจผล Void เดิม"),
+            posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งเหตุผลและคีย์เดิมเพื่อตรวจผล ไม่ใช้ข้อมูลที่เพิ่งแก้"),
+          ))) return;
+        }
+        voidAttempt.current ??= candidate;
+        const journal: PendingSaleAction = saved ?? {
+          orderId: sale.id, branchId: session.branch.id, cashierUserId: session.cashier.id,
+          action, idempotencyKey: voidKey.current,
+          request: { reason: candidate.reason, approverUserId: String(candidate.approverUserId) },
+        };
+        await savePendingSaleAction(journalScope, journal);
+        pendingJournal.current = journal;
+        const response = await voidMutation({ variables: { input: voidAttempt.current } });
         const result = response.data?.bmsPosVoid;
-        if (result?.status !== 'RETURNED') {
+        if (!result?.status) {
+          throw new Error(posText("ยังไม่ได้รับผลยืนยัน Void กรุณาลองอีกครั้งด้วยรายการเดิม"));
+        }
+        if (result?.status !== 'VOIDED') {
+          await clearPendingSaleAction(journalScope, voidKey.current);
+          pendingJournal.current = null;
           voidKey.current = null;
-          throw new Error(result?.reason ?? result?.status ?? 'Void ไม่สำเร็จ');
+          voidAttempt.current = null;
+          throw new Error(result?.reason ?? result?.status ?? posText("Void ไม่สำเร็จ"));
         }
         voidKey.current = null;
+        voidAttempt.current = null;
+        await clearPendingSaleAction(journalScope, journal.idempotencyKey).catch(() => undefined);
+        pendingJournal.current = null;
         Alert.alert(
-          'Void สำเร็จ',
-          `ยอดคืน ฿${(result.refundAmount ?? 0).toFixed(2)}`,
+          posText("Void สำเร็จ"),
+          posText("ยอดคืน ฿{v0}", { v0: (result.refundAmount ?? 0).toFixed(2) }),
         );
       }
-      await refresh();
+      await refresh().catch(() => undefined);
       close();
     } catch (error) {
+      if (isDecidedRejection(error)) {
+        if (journalScope) {
+          const key = isReturnAction ? returnKey.current : voidKey.current;
+          if (key) await clearPendingSaleAction(journalScope, key).catch(() => undefined);
+        }
+        pendingJournal.current = null;
+        if (isReturnAction) {
+          returnKey.current = null;
+          returnAttempt.current = null;
+        } else {
+          voidKey.current = null;
+          voidAttempt.current = null;
+        }
+      }
       Alert.alert(
         action === 'VOID'
-          ? 'Void ไม่สำเร็จ'
+          ? posText("Void ไม่สำเร็จ")
           : action === 'EXCHANGE'
-          ? 'เปลี่ยนสินค้าไม่สำเร็จ'
-          : 'คืนสินค้าไม่สำเร็จ',
-        error instanceof Error ? error.message : 'กรุณาลองใหม่',
+          ? posText("เปลี่ยนสินค้าไม่สำเร็จ")
+          : posText("คืนสินค้าไม่สำเร็จ"),
+        error instanceof Error ? error.message : posText("กรุณาลองใหม่"),
       );
     } finally {
       setSubmitting(false);
     }
   };
 
+  const submit = async () => {
+    // Lock before any confirmation await: React state alone cannot stop same-frame taps.
+    if (submissionInFlight.current) return;
+    submissionInFlight.current = true;
+    try {
+      await performSubmit();
+    } finally {
+      submissionInFlight.current = false;
+    }
+  };
+
   return (
-    <ScreenContainer>
+    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
       <ScreenHeader
         title={sale.receiptNo}
-        subtitle={`${new Date(sale.createdAt).toLocaleString('th-TH')}${
+        subtitle={`${new Date(sale.createdAt).toLocaleString(posLocale())}${
           sale.restaurantServiceMode === 'TAKEAWAY'
-            ? ' · กลับบ้าน'
+            ? posText(" · กลับบ้าน")
             : sale.restaurantServiceMode === 'DINE_IN'
-            ? ' · กินในร้าน'
+            ? posText(" · กินในร้าน")
             : ''
         }`}
         onBack={() => navigation.goBack()}
       />
-      <Card>
-        <FlatList
-          data={sale.lines}
-          keyExtractor={line => String(line.orderItemId)}
-          renderItem={({ item }) => (
-            <View style={[styles.row, { marginBottom: spacing.sm }]}>
-              <Text style={[typography.body, { color: colors.text, flex: 1 }]}>
-                {item.name} × {item.qty}
-              </Text>
-              <Text style={[typography.bodyStrong, { color: colors.text }]}>
-                ฿{(item.qty * item.unitPrice).toFixed(2)}
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <ScrollView
+          ref={deliveryScroll}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: spacing.lg }}
+        >
+          <Button
+            label={posText("ดูตัวอย่างใบเสร็จ")}
+            variant="secondary"
+            fullWidth
+            style={{ marginBottom: spacing.md }}
+            onPress={() =>
+              navigation.navigate('Receipt', {
+                saleId: sale.id,
+                source: sale.source,
+                mode: 'preview',
+              })
+            }
+          />
+          <Card>
+            {sale.lines.map(item => (
+              <View
+                key={item.orderItemId}
+                style={[styles.row, { marginBottom: spacing.sm }]}
+              >
+                <Text
+                  style={[typography.body, { color: colors.text, flex: 1 }]}
+                >
+                  {item.name} × {item.qty}
+                </Text>
+                <Text style={[typography.bodyStrong, { color: colors.text }]}>
+                  {posText("฿")}{(item.qty * item.unitPrice).toFixed(2)}
+                </Text>
+              </View>
+            ))}
+            <View style={[styles.row, { marginTop: spacing.md }]}>
+              <Text style={[typography.subtitle, { color: colors.text }]}>
+                {posText("รวม") + " "}</Text>
+              <Text style={[typography.subtitle, { color: colors.text }]}>
+                {posText("฿")}{sale.total.toFixed(2)}
               </Text>
             </View>
-          )}
-        />
-        <View style={[styles.row, { marginTop: spacing.md }]}>
-          <Text style={[typography.subtitle, { color: colors.text }]}>รวม</Text>
-          <Text style={[typography.subtitle, { color: colors.text }]}>
-            ฿{sale.total.toFixed(2)}
-          </Text>
-        </View>
-        {sale.payments.map(payment => (
-          <Text
-            key={payment.id}
-            style={[typography.caption, { color: colors.textMuted }]}
-          >
-            {paymentMethodLabel(payment.method)} ฿{payment.amount.toFixed(2)}
-          </Text>
-        ))}
-      </Card>
-      {sale.returns.map(record => (
-        <Card key={record.id} style={{ marginTop: spacing.md }}>
-          <Text style={[typography.bodyStrong, { color: colors.warning }]}>
-            {record.type} · ฿{record.total.toFixed(2)}
-          </Text>
-          <Text style={[typography.caption, { color: colors.textMuted }]}>
-            {record.reason} · {record.settlementStatus}
-          </Text>
-        </Card>
-      ))}
-      {pendingRefunds.length > 0 ? (
-        <Card style={{ marginTop: spacing.md }}>
-          <Text style={[typography.bodyStrong, { color: colors.warning }]}>
-            คืนเงินที่ยังไม่เสร็จ
-          </Text>
-          {pendingRefunds.map((allocation, index) => {
-            const allocationId = allocation.id ?? '';
-            return (
-              <View
-                key={allocationId || `${allocation.method}-${index}`}
-                style={{ gap: spacing.sm, marginTop: spacing.md }}
+            {sale.payments.map(payment => (
+              <Text
+                key={payment.id}
+                style={[typography.caption, { color: colors.textMuted }]}
               >
-                <Text style={[typography.body, { color: colors.text }]}>
-                  {paymentMethodLabel(allocation.method)} · ฿
-                  {allocation.amount.toFixed(2)}
-                </Text>
-                <TextInput
-                  value={refundRefs[allocationId] ?? ''}
-                  onChangeText={value =>
-                    setRefundRefs(previous => ({
-                      ...previous,
-                      [allocationId]: value,
-                    }))
-                  }
-                  placeholder="เลขอ้างอิงการคืนเงิน"
-                  placeholderTextColor={colors.textSoft}
-                  style={[
-                    styles.input,
-                    { borderColor: colors.border, color: colors.text },
-                  ]}
-                />
-                <Button
-                  label="ยืนยันคืนเงินสำเร็จ"
-                  disabled={!allocationId || !refundRefs[allocationId]?.trim()}
-                  loading={secondaryAction === `refund-${allocationId}`}
-                  onPress={() =>
-                    runSecondary(`refund-${allocationId}`, async () => {
-                      if (!session) return;
-                      const response = await completeRefund({
-                        variables: {
-                          input: {
-                            cashierUserId: session.credentials.cashierUserId,
-                            pin: session.credentials.pin,
-                            userId: null,
-                            allocationId,
-                            externalRef:
-                              refundRefs[allocationId]?.trim() || null,
-                          },
-                        },
-                      });
-                      const result = response.data?.bmsPosCompleteRefund;
-                      if (result?.status !== 'COMPLETED')
-                        throw new Error(
-                          result?.reason ??
-                            result?.status ??
-                            'ยืนยันคืนเงินไม่สำเร็จ',
-                        );
-                      await refresh();
-                    })
-                  }
-                />
-              </View>
-            );
-          })}
-        </Card>
-      ) : null}
-      <Card style={{ marginTop: spacing.md }}>
-        <Text style={[typography.bodyStrong, { color: colors.text }]}>
-          ส่งสำเนาใบเสร็จ
-        </Text>
-        <TextInput
-          value={deliveryTo}
-          onChangeText={setDeliveryTo}
-          placeholder="อีเมล หรือเว้นว่างเพื่อใช้ข้อมูลสมาชิก"
-          autoCapitalize="none"
-          keyboardType="email-address"
-          placeholderTextColor={colors.textSoft}
-          style={[
-            styles.input,
-            { borderColor: colors.border, color: colors.text },
-          ]}
-        />
-        <View style={styles.reasonGrid}>
-          {(['email', 'line'] as const).map(channel => (
-            <Button
-              key={channel}
-              label={channel === 'email' ? 'ส่งอีเมล' : 'ส่ง LINE'}
-              variant="secondary"
-              loading={secondaryAction === `receipt-${channel}`}
-              onPress={() =>
-                runSecondary(`receipt-${channel}`, async () => {
-                  if (!session) return;
-                  const response = await sendReceipt({
-                    variables: {
-                      input: {
-                        cashierUserId: session.credentials.cashierUserId,
-                        pin: session.credentials.pin,
-                        orderId: sale.id,
-                        channel,
-                        to: deliveryTo.trim() || null,
-                      },
-                    },
-                  });
-                  const result = response.data?.bmsPosSendReceipt;
-                  if (result?.status !== 'SENT')
-                    throw new Error(
-                      result?.reason ?? result?.status ?? 'ส่งใบเสร็จไม่สำเร็จ',
-                    );
-                  Alert.alert(
-                    'ส่งแล้ว',
-                    `ส่งใบเสร็จทาง ${
-                      channel === 'email' ? 'อีเมล' : 'LINE'
-                    } สำเร็จ`,
-                  );
-                })
-              }
-            />
+                {paymentMethodLabel(payment.method)} {" " + posText("฿") + " "}{payment.amount.toFixed(2)}
+              </Text>
+            ))}
+          </Card>
+          {sale.returns.map(record => (
+            <Card key={record.id} style={{ marginTop: spacing.md }}>
+              <Text style={[typography.bodyStrong, { color: colors.warning }]}>
+                {record.type} {" " + posText("· ฿")}{record.total.toFixed(2)}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {record.reason} · {record.settlementStatus}
+              </Text>
+            </Card>
           ))}
-        </View>
-      </Card>
-      <View style={{ gap: spacing.sm, marginTop: spacing.lg }}>
-        <Button
-          label="คืนบางรายการ"
-          fullWidth
-          disabled={!sale.returnEligible || sale.voided}
-          onPress={() => setAction('RETURN')}
-        />
-        <Button
-          label="คืนทั้งบิล"
-          variant="secondary"
-          fullWidth
-          disabled={!sale.returnEligible || sale.voided}
-          onPress={() => setAction('RETURN_FULL')}
-        />
-        <Button
-          label="เปลี่ยนสินค้า"
-          variant="secondary"
-          fullWidth
-          disabled={!sale.returnEligible || sale.voided}
-          onPress={() => setAction('EXCHANGE')}
-        />
-        <Button
-          label="Void ทั้งบิล"
-          variant="danger"
-          fullWidth
-          disabled={!sale.returnEligible || sale.voided}
-          onPress={() => setAction('VOID')}
-        />
-        {!sale.returnEligible && sale.returnBlockedReason ? (
-          <Text style={[typography.caption, { color: colors.danger }]}>
-            {sale.returnBlockedReason}
-          </Text>
-        ) : null}
-      </View>
-
+          {pendingRefunds.length > 0 ? (
+            <Card style={{ marginTop: spacing.md }}>
+              <Text style={[typography.bodyStrong, { color: colors.warning }]}>
+                {posText("คืนเงินที่ยังไม่เสร็จ") + " "}</Text>
+              {pendingRefunds.map((allocation, index) => {
+                const allocationId = allocation.id ?? '';
+                return (
+                  <View
+                    key={allocationId || `${allocation.method}-${index}`}
+                    style={{ gap: spacing.sm, marginTop: spacing.md }}
+                  >
+                    <Text style={[typography.body, { color: colors.text }]}>
+                      {paymentMethodLabel(allocation.method)} {" " + posText("· ฿") + " "}{allocation.amount.toFixed(2)}
+                    </Text>
+                    <TextInput
+                      value={refundRefs[allocationId] ?? ''}
+                      onChangeText={value =>
+                        setRefundRefs(previous => ({
+                          ...previous,
+                          [allocationId]: value,
+                        }))
+                      }
+                      placeholder={posText("เลขอ้างอิงการคืนเงิน")}
+                      placeholderTextColor={colors.textSoft}
+                      style={[
+                        styles.input,
+                        { borderColor: colors.border, color: colors.text },
+                      ]}
+                    />
+                    <Button
+                      label={posText("ยืนยันคืนเงินสำเร็จ")}
+                      disabled={
+                        !allocationId || !refundRefs[allocationId]?.trim()
+                      }
+                      loading={secondaryAction === `refund-${allocationId}`}
+                      onPress={() =>
+                        runSecondary(`refund-${allocationId}`, async () => {
+                          if (!session) return;
+                          const response = await completeRefund({
+                            variables: {
+                              input: {
+                                cashierUserId:
+                                  session.credentials.cashierUserId,
+                                pin: session.credentials.pin,
+                                userId: null,
+                                allocationId,
+                                externalRef:
+                                  refundRefs[allocationId]?.trim() || null,
+                              },
+                            },
+                          });
+                          const result = response.data?.bmsPosCompleteRefund;
+                          if (result?.status !== 'COMPLETED')
+                            throw new Error(
+                              result?.reason ??
+                                result?.status ??
+                                posText("ยืนยันคืนเงินไม่สำเร็จ"),
+                            );
+                          await refresh();
+                        })
+                      }
+                    />
+                  </View>
+                );
+              })}
+            </Card>
+          ) : null}
+          <Card style={{ marginTop: spacing.md }}>
+            <ReceiptDelivery
+              key={sale.id}
+              orderId={sale.id}
+              scrollRef={deliveryScroll}
+              disabled={sale.voided || sale.returns.length > 0}
+            />
+          </Card>
+          <View style={{ gap: spacing.sm, marginTop: spacing.lg }}>
+            <Button
+              label={posText("คืนบางรายการ")}
+              fullWidth
+              disabled={!sale.returnEligible || sale.voided}
+              onPress={() => setAction('RETURN')}
+            />
+            <Button
+              label={posText("คืนทั้งบิล")}
+              variant="secondary"
+              fullWidth
+              disabled={!sale.returnEligible || sale.voided}
+              onPress={() => setAction('RETURN_FULL')}
+            />
+            <Button
+              label={posText("เปลี่ยนสินค้า")}
+              variant="secondary"
+              fullWidth
+              disabled={!sale.returnEligible || sale.voided}
+              onPress={() => setAction('EXCHANGE')}
+            />
+            <Button
+              label={posText("Void ทั้งบิล")}
+              variant="danger"
+              fullWidth
+              disabled={!sale.returnEligible || sale.voided}
+              onPress={() => setAction('VOID')}
+            />
+            {!sale.returnEligible && sale.returnBlockedReason ? (
+              <Text style={[typography.caption, { color: colors.danger }]}>
+                {sale.returnBlockedReason}
+              </Text>
+            ) : null}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
       <Modal
         transparent
         visible={action !== null}
@@ -632,12 +788,12 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={[typography.title, { color: colors.text }]}>
                 {action === 'VOID'
-                  ? 'Void ทั้งบิล'
+                  ? posText("Void ทั้งบิล")
                   : action === 'EXCHANGE'
-                  ? 'เปลี่ยนสินค้า'
+                  ? posText("เปลี่ยนสินค้า")
                   : action === 'RETURN_FULL'
-                  ? 'คืนทั้งบิล'
-                  : 'คืนสินค้า'}
+                  ? posText("คืนทั้งบิล")
+                  : posText("คืนสินค้า")}
               </Text>
               {action === 'RETURN' || action === 'EXCHANGE'
                 ? sale.lines.map(line => (
@@ -683,8 +839,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                       { color: colors.textMuted, marginTop: spacing.sm },
                     ]}
                   >
-                    ประมาณการ ฿
-                    {(action === 'RETURN_FULL'
+                    {posText("ประมาณการ ฿") + " "}{(action === 'RETURN_FULL'
                       ? sale.lines.reduce(
                           (sum, line) =>
                             sum + line.refundablePackQty * line.unitPrice,
@@ -692,16 +847,14 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                         )
                       : estimatedRefund
                     ).toFixed(2)}{' '}
-                    · ยอดจริงคำนวณจาก snapshot และนโยบายคืนสินค้าที่เซิร์ฟเวอร์
-                  </Text>
+                    {posText("· ยอดจริงคำนวณจาก snapshot และนโยบายคืนสินค้าที่เซิร์ฟเวอร์") + " "}</Text>
                   <Text
                     style={[
                       typography.captionStrong,
                       { color: colors.textMuted },
                     ]}
                   >
-                    ประเภทเหตุผล
-                  </Text>
+                    {posText("ประเภทเหตุผล") + " "}</Text>
                   <View style={styles.reasonGrid}>
                     {RETURN_REASONS.map(option => (
                       <Button
@@ -722,15 +875,14 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                           { color: colors.textMuted, marginTop: spacing.md },
                         ]}
                       >
-                        ช่องทางคืนเงิน
-                      </Text>
+                        {posText("ช่องทางคืนเงิน") + " "}</Text>
                       <View style={styles.reasonGrid}>
                         {refundOptions.map(option => (
                           <Button
                             key={option.method}
-                            label={`${paymentMethodLabel(
+                            label={posText("{v0} · ฿{v1}", { v0: paymentMethodLabel(
                               option.method,
-                            )} · ฿${option.available.toFixed(2)}`}
+                            ), v1: option.available.toFixed(2) })}
                             variant={
                               preferredRefundMethod === option.method
                                 ? 'primary'
@@ -749,7 +901,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
               <TextInput
                 value={reason}
                 onChangeText={setReason}
-                placeholder="เหตุผล"
+                placeholder={posText("เหตุผล")}
                 placeholderTextColor={colors.textSoft}
                 style={[
                   styles.input,
@@ -759,14 +911,14 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
               <Text
                 style={[typography.captionStrong, { color: colors.textMuted }]}
               >
-                ผู้อนุมัติ {action === 'VOID' ? '(บังคับ)' : '(เมื่อกฎกำหนด)'}
+                {posText("ผู้อนุมัติ") + " "}{action === 'VOID' ? posText("(บังคับ)") : posText("(เมื่อกฎกำหนด)")}
               </Text>
               <View style={{ gap: spacing.sm }}>
                 {approvers.map(approver => (
                   <Button
                     key={approver.id}
                     label={`${approver.name ?? approver.id}${
-                      approver.hasPin ? '' : ' · ยังไม่ได้ตั้ง PIN'
+                      approver.hasPin ? '' : posText(" · ยังไม่ได้ตั้ง PIN")
                     }`}
                     variant={
                       approverId === approver.id ? 'primary' : 'secondary'
@@ -780,7 +932,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
               <TextInput
                 value={approverPin}
                 onChangeText={setApproverPin}
-                placeholder="PIN ผู้อนุมัติ"
+                placeholder={posText("PIN ผู้อนุมัติ")}
                 placeholderTextColor={colors.textSoft}
                 keyboardType="number-pad"
                 secureTextEntry
@@ -792,10 +944,10 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
               <Button
                 label={
                   submitting
-                    ? 'กำลังบันทึก…'
+                    ? posText("กำลังบันทึก…")
                     : action === 'EXCHANGE'
-                    ? 'รับคืนและเปิดบิลใหม่'
-                    : 'ยืนยัน'
+                    ? posText("รับคืนและเปิดบิลใหม่")
+                    : posText("ยืนยัน")
                 }
                 variant={action === 'VOID' ? 'danger' : 'primary'}
                 fullWidth
@@ -803,7 +955,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                 onPress={submit}
               />
               <Button
-                label="ยกเลิก"
+                label={posText("ยกเลิก")}
                 variant="secondary"
                 fullWidth
                 onPress={close}
@@ -817,6 +969,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

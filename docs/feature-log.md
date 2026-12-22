@@ -1,5 +1,439 @@
 # BMS feature log
 
+## Full-system recheck hardening (no migration, 2026-11-24)
+
+- Secrets and comparisons: marketplace HMACs and the Meta verify token use the constant-time helpers
+  in `lib/bms/crypto.ts`, because a plain string compare leaks how many leading bytes matched. The
+  cashier PIN for `/api/pos/{ar,shift-report,store-credit}` moved from the GET query string to the
+  `x-pos-cashier-pin` header, so it no longer lands in proxy and access logs.
+- Tenant boundaries: slip OCR loads the slip file by `id` and `tenant_id`, so a slip URL cannot read
+  another shop's file. Stock adjustment and reorder points require access to the target branch
+  (stock counts are not yet scoped this way). The emergency directory is Administrator-only like
+  other shop settings, and the Pharmacy Lab needs `pharmacy.assessment.read`.
+- Things that silently did nothing: four GraphQL type resolvers were defined but not listed in
+  `rawResolvers`, so the Sales coupon mask never ran. antd static toasts and confirm dialogs render
+  nothing on React 19 without the `unstableSetRender` hook. Redaction rewrote the default-tenant UUID,
+  so those log rows were dropped. Each now has a contract that fails when the wiring disappears.
+- Public error text goes through `publicErrorMessage`, which hides Postgres, syscall and runtime
+  detail; the SQL console refuses server-access function families and discards a pooled session after
+  use. Mail-log HTML previews are sandboxed, and Inbox share cards are built only from the shop's own
+  messages, so a customer cannot plant a link that looks like a shop card.
+- Remaining risks (stock-count branch scope, idempotency keys on some stock/points mutations,
+  post-commit audits, legacy public Inbox files, hardware and providers) are listed in the
+  [recheck ledger](architecture/system-recheck-2026-11-24.md) and are not verified in production.
+
+## Release recheck and Thai report PDF (no migration, 2026-11-17)
+
+- The release registry still covers 88 known code capabilities rather than every BMS workflow.
+  Direct workflow test-link debt fell from 6 to 2; marketplace settings and carrier integrations
+  remain unlinked until provider contracts can be verified. The local evidence and remaining gates
+  are recorded in [the full-feature recheck](architecture/full-feature-recheck-2026-11-17.md).
+- General generated-report PDFs now embed the existing OFL Sarabun font, preserve Thai text through
+  PDFKit's Sara Am shaping with NFKD-equivalent extraction, and include rows beyond the old silent
+  200-row cutoff. Reports over 10,000 rows fail explicitly with an XLSX/CSV alternative. VAT and
+  stock-ledger PDFs remain unavailable until their statutory table layout is complete.
+
+## Operational boundaries and log triage (no migration, 2026-11-16)
+
+- GraphQL client/auth rejection codes are recorded as warnings in both resolver and Apollo log
+  paths. Empty or malformed JSON at `/api/graphql` returns `400 BAD_REQUEST`; a nullable database
+  username and a post without an author no longer turn a read into a server error. The daily log
+  collector selects `level=error` rather than treating every `status=error` row as a server fault.
+  See the [log runbook](architecture/logging-and-triage.md) for audit scope and limits.
+- Bare order-pay adapters refuse to move an order to `PAID` without a confirmed payment. Staff use
+  the Payment review flow; cancellation and whole-order return require confirmation and branch
+  access, with actor audit inside the stock transaction. Order list reads batch selected child
+  fields. See [order](business/order.md), [payment](business/payment.md), and
+  [API](architecture/api.md).
+- Signed inbound routes now bound streamed bodies and reject malformed UTF-8/JSON before an event
+  claim; LINE media downloads are size bounded. Browser/OS notifications show generic text on lock
+  screens while authenticated in-app views retain operational context. See
+  [integration notes](integrations/line.md) and [Inbox](manual/inbox.md).
+- Fish intake and owner views distinguish reviewed receipt cost, inventory valuation and the
+  separate two-decimal per-gram selling price; arbitrary per-kg rates are not yet sale-ready across
+  channels. See [inventory](business/inventory.md).
+- Verification on 2026-11-16: web `npm run gate` passed (3,795 pass, 10 skip), mobile typecheck and
+  Jest passed (473/473). The DB runner on `bms_realtime_test` passed 911, skipped 20 and reported
+  eight name/port guards; those eight passed separately on their required disposable databases.
+  These are local tests, not production deployment or authenticated admin-browser verification.
+
+## Verified shop owner role (`10.121`, 2026-11-14)
+
+Both email-verified and social `/shop-signup` now create the first shop user as its
+Administrator. This matches tenant settings and RBAC ownership. Migration `10.121`
+repairs only proven email-signup owners still on Manager when their shop has no
+Administrator and no later user-update audit; other Managers remain unchanged.
+Repair and audit are atomic, sessions are invalidated, and rerunning the migration
+does not promote anyone twice. Earlier social signups have no equivalent verified
+pending-email record and require individual review before any role change.
+The ordered `10.121` file now applies a two-minute statement timeout only inside its
+transaction, so sequential migration runs can complete on a database with a shorter
+session limit. Retail Local accepts the exact old checksum where `10.121` was already
+applied. `10.128` (2026-11-16) repeats the same repair idempotently after `10.121`.
+
+## Inbox AI reply delivery status and media handoff (no migration, 2026-11-09)
+
+- LINE/Meta AI replies are now saved `PENDING` and become `SENT` or `FAILED` only after the channel
+  call, so the Inbox never shows a delivery outcome before one exists. A later `DELIVERED`/`READ`
+  status is not downgraded when the send result is recorded.
+- "ส่งใหม่" (`bmsRetryMessage`, `inbox.reply`) is server-gated to `FAILED` push messages and holds the
+  row lock through the provider call; a second click or a stale screen gets `NOT_RETRYABLE` instead
+  of a duplicate resend.
+- Channel-health telemetry runs best-effort after the provider accepted the message. A health-table
+  failure can no longer relabel an accepted reply `FAILED` and invite staff to send it twice.
+- Meta messages carrying an attachment — even with a text caption — go to Inbox for staff without the
+  text-only AI pipeline, because the model cannot see the image/file and must not answer as if it had.
+- Evidence: `inbox-ai-reply-delivery-contract` plus updated webhook/worker contracts (pure). No live
+  channel run is recorded for this change.
+
+## Pharmacy protocol and licence hardening (`10.111`, 2026-11-09)
+
+- The Administrator licence form (`/admin/pharmacy-protocols/licenses`) previously issued a plain
+  `UPDATE users` and audited separately. It now calls the narrow `10.111` SECURITY DEFINER helper,
+  which re-checks the transaction tenant and a same-tenant Administrator actor in the database and
+  commits with the audit; `bms_app` still gets no general UPDATE on licence columns.
+- `bmsSetPharmacistLicense` requires `confirmed: true` and the page asks the operator to confirm the
+  exact person and new state, because granting a licence flag unlocks clinical approvals.
+- `bmsPharmacyLicenseCandidates(search)` is bounded (≤ 100-character search, ≤ 50 rows) instead of
+  returning every user of the shop.
+- Protocol draft/submit/review/enable writes audit in the same tenant transaction; review holds the
+  `10.47` licence-row lock through commit so a concurrent revocation cannot slip between check and
+  commit, and concurrent enables of two versions of one protocol are serialized.
+- The licence flag is shop-recorded evidence, not an external registry check. Evidence:
+  `pharmacy-protocol-write-contract` (pure); no DB contract for `10.111` yet.
+
+## Super Admin tag on admin users (no migration, 2026-11-08)
+
+- The role column showed only the shop role, so a platform administrator looked like an ordinary
+  Administrator. `/admin/users` now shows a purple "Super Admin" tag before the shop role when
+  `users.is_platform_admin` is true (desktop table and mobile cards). Display only; RBAC unchanged.
+
+## Bank reconciliation phases 1–6 (`10.110`, 2026-11-07)
+
+- Built as an evidence sidecar, not a ledger: five new tenant tables and no trigger or constraint on
+  existing payment/AR/expense/refund/delivery/tax/stock tables, so a reconciliation bug cannot move
+  money or rewrite a source document.
+- Imported dates, amounts, fingerprints, account identity and the source file are immutable to the
+  app role (UPDATE granted on workflow columns only). Bank tables and their revision tables deny
+  access when the tenant GUC is unset, stricter than the shared revision helper's default.
+- Candidates are deterministic (exact amount/date ranked highest) and only a reviewer with
+  `bank_reconciliation.review` creates a link, bound to the source fingerprint; a changed source
+  becomes stale instead of silently staying matched. No AI and no automatic confirmation.
+- Import, review and month close are separate permissions because each is a different
+  financial-control boundary; `10.110` seeds all four only to Manager.
+- Statement files are private and served only by the dedicated route; `/api/files/[id]` refuses
+  them so the generic sequential-id route cannot bypass `bank_reconciliation.view`.
+- Full account numbers are never stored (last four + HMAC fingerprint). Open Banking reports
+  `NOT_CONFIGURED` rather than simulating a provider. Defaults off behind server and public flags;
+  evidence is a pure contract only — no DB contract or pilot is recorded.
+
+## File, chat and GraphQL request hardening; Retail Local installer purge (`10.109`, 2026-11-07)
+
+- Tenant equality alone does not authorize one user to list or change another user's personal file,
+  so `10.109` adds `files.owner_user_id`; the settings panel lists only the caller's unreferenced
+  files and the global inventory (REST and GraphQL) is platform-admin only.
+- Chat image/audio is backfilled private and streaming checks current membership, so a former member
+  loses access even if they own the file. Chat send/list/manage resolvers check membership, reply
+  ownership and recipients; DM creation is serialized with an advisory lock.
+- Files that have dedicated routes (clinical/operation evidence, support bundles, release assets,
+  bank statements) and identifiable legacy key/config/script/installer artifacts always 404 on the
+  generic route, so it can never be an alternate path around narrower checks.
+- `/api/graphql` enables CSRF prevention, refuses cross-origin browser POSTs, bounds request bodies
+  and uploads, and rejects over-deep/over-wide/alias-heavy operations before resolvers run.
+  `authorizeAdminRoute()` now re-reads identity and revocation like the GraphQL context and honours
+  drill-down only for a database-verified platform admin.
+- Platform admins can purge the stored installer of a `hidden`, non-`latest` Retail Local release
+  (typed confirmation, same-origin, audited, tombstone kept). Purge is a separate action so that
+  generic file deletion never becomes a release-purge path. Evidence: pure contracts plus
+  `retail-local-release-purge-db-contract`; no DB contract for the `10.109` backfill.
+
+## Admin knowledge search and synced profile identity (no migration, 2026-11-06)
+
+- The header search now sends an admin session to `/admin/search`, a deterministic page over the
+  capability/guide catalog that never calls the AI assistant; other visitors go to `/learn`.
+  Browser search history is kept per admin account and bounded to ten terms.
+- Display name, username and avatar are re-read from Postgres on each admin request instead of being
+  trusted from the JWT, so a profile change reaches the sidebar/header without signing in again.
+- Evidence: `header-search-contract`, `user-admin-contract`, two browser smokes.
+
+## Pet-supply setup and Product Policy recheck (no migration, 2026-11-06)
+
+- Product price and cost now reject sub-satang values. `bms_products.price` is `NUMERIC(12,2)`, so
+  Postgres would otherwise round silently; for gram-priced weighed goods this means per-kilogram
+  prices move in 10-baht steps, which the guides now state.
+- Starter catalog pet food/litter ship as one size each, because the starter price is shared across
+  variants; FEFO comes from a real product policy, not the shop preset.
+- Product Policy draft/submit/review writes audit in the same tenant transaction and review uses the
+  `10.47` licence lock; a failed audit or revoked licence rolls the policy change back.
+
+## Public feature search (no migration, 2026-11-06)
+
+- `/features` lets a prospect describe a need and returns one reviewed presales answer with its
+  limits. No match says "no verified answer yet" rather than "not supported", and partially matched
+  multi-topic questions are not summarized as fully supported.
+- Pricing questions point to the current Cloud packages, and Retail Local pricing to the team,
+  instead of quoting stale knowledge-base prices. It searches product knowledge only, never shop
+  data, and the LINE button opens a conversation without creating a callback task.
+
+## Lot identity through branch transfers — rollout status (`10.107`, 2026-11-02 – 2026-11-05)
+
+- **WIP for rollout; committed and clone-DB verified, production deployment unverified.** Do not
+  describe lot transfers as available on a target database before confirming `10.107` there.
+- Transfers previously moved totals only, so a central kitchen's output lots or PO lots with expiry
+  lost their identity at the destination. SEND now allocates usable FEFO lots and RECEIVE recreates
+  the same lot number/expiry, keeping a recall path from source to destination lot.
+- Because the current transfer code reads `bms_stock_transfer_item_lots`, `10.107` is declared in
+  schema readiness: deploying the code without it breaks transfers.
+
+## Stock integrity for purchase receiving, counts and lots (no migration, 2026-11-05)
+
+- Staff PO receipts accept an `idempotencyKey` in the existing `9.88` ledger so an unknown network
+  result can be retried without receiving stock twice; a committed receipt replays before branch
+  availability is re-checked, so disabling a branch cannot misreport a receipt that already moved stock.
+- Tracked products require lot/expiry even on the first receipt into an empty branch, and quantities
+  must be JSON integers — booleans, arrays and numeric strings are refused rather than converted into
+  physical units.
+- Counts require an explicit non-negative integer: a missing quantity is not zero and fractions are
+  not truncated. Back-office full returns that cannot reconcile lot evidence roll back with
+  `STOCK_REVIEW_REQUIRED`.
+- Native Mobile gained PO receiving with one immutable pending receipt in secure storage; desktop
+  gained unpair and window-lifecycle handling. Evidence: `stock-integrity-contract`,
+  `stock-integrity-db-contract` and eight DB suites on a restored disposable database
+  ([inventory.md](business/inventory.md)); the desktop README records 116 Node tests and a Windows
+  Electron smoke for the 2026-11-05 recheck. No mobile device run is recorded.
+
+## Retail Local pilot rounds 6–7 (no migration, 2026-11-02 – 2026-11-05)
+
+- `0.2.14-pilot.6` / `pilot.7` release preparation. The Linux Managed Runtime release script now
+  derives `schemaVersion` from the newest migration file instead of a hard-coded `10.36`, so a
+  release cannot advertise a stale schema.
+- Platform admins can delete one published Managed Runtime version/target to reclaim disk; it takes
+  the publish lock, refuses non-directory/symlinked paths and keeps sibling targets. Installers
+  pinned to that URL may fail, so a set that current installers or downloads still need must not be
+  deleted. The commit records that the
+  admin page was not browser-checked. Retail Local remains a technical pilot, not GA.
+
+## Mobile QR pairing (no migration, 2026-11-03)
+
+- `/admin/pos-devices` shows the newly issued credential plus an HTTPS origin as a locally generated
+  QR; Device Settings scans, verifies and saves it. HTTP/loopback origins are not advertised to phones.
+- Token issuance now commits the hash and its credential-free audit in one transaction, so a failed
+  audit rolls the rotation back. Closing the QR does not revoke the token; reissuing does.
+- Sale/stock scanners refuse pairing QRs and device tokens before SKU lookup, and replacing an
+  existing credential needs confirmation while pending offline cash still blocks it.
+
+## Mobile iOS/Android audit and desktop pairing store (no migration, 2026-11-03)
+
+- A code and automated-test audit, not device certification: iOS link forwarding, Metro on port
+  8082, sequence/staleness fixes in pairing, health and realtime state, retry-key handling and
+  server-backed sale-history search. Android release builds stay unsigned without the external upload
+  key instead of silently using the debug key. No iOS native build was run (Windows host).
+- Desktop pairing persistence moved to a serialized pairing store; an unreadable record opens a
+  recovery screen instead of first-run setup.
+
+## Retail Local consented leads and PDPA erasure (`10.105`–`10.106`, 2026-10-30)
+
+- The `/retail-local` contact form is optional, consent-gated (unchecked by default) and rate-limited;
+  the public role can only call `bms_submit_retail_local_lead()`, which returns no id or PII.
+- Lead capture is Cloud-only: on a shop's own install the endpoint answers 404, because a lead stored
+  in the shop's database never reaches BMS while telling the visitor it was received.
+- Erasure needed its own migration because the trigger froze contact fields and every edit copied them
+  into revision snapshots. `10.106` clears contact fields and all snapshots, records actor/time and
+  freezes the row; re-running `10.105` alone would restore the old trigger, so re-apply `10.106`.
+- The linked privacy policy does not yet describe these leads; legal review is required before
+  collecting them in production.
+
+## Meta inbox enrichment and channel profile sync (`10.108`, 2026-10-30 – 2026-11-02)
+
+- Builds on the `10.104` durable Facebook/Instagram inbound queue (2026-10-29). `10.108` adds a
+  bounded `event_meta` for reply targets, quick replies and ad referrals; the raw signed payload is
+  never stored. It was renumbered from a duplicate `10.106` (the lead-erasure file kept that number);
+  the change is `ADD COLUMN IF NOT EXISTS`, so applying `10.108` where the old file already ran is
+  harmless.
+- Business Suite echoes become outbound timeline rows that never enter AI; delivery/read webhooks
+  advance outbound status to `DELIVERED`/`READ`.
+- Facebook and LINE display profiles are cached on the identity after the message is persisted and
+  refreshed by the `channel-profile-sync` cron (20 per channel per run). A profile failure never
+  rejects the webhook, hides the message or fails the reply, and Inbox never calls the provider.
+
+## Customer-display branding and shop-owned payment QR (2026-10-25)
+
+- Store branding now includes an optional uploaded customer-display welcome background. The image
+  is decoded and normalized to a bounded WebP, remains tenant-owned, and is rendered with a dark
+  overlay only while the customer display is idle; all cart/payment/QR/completion states retain the
+  solid background for legibility.
+- Store Settings now lets the owner choose a PNG, JPEG or WebP image of a reusable, amount-free
+  merchant QR issued by the bank/payment provider. The browser decodes the image locally and saves
+  only the existing bounded QR payload; the source image is neither uploaded nor retained.
+- Amount-free bank QR payloads using initiation method 12 are accepted as reusable bases alongside
+  method 11. This covers bank-generated account QRs such as Krungthai while continuing to reject
+  any QR that already embeds a transaction amount.
+- PromptPay rows no longer show the unrelated bank-account-number field, label the accepted
+  PromptPay identifiers explicitly, and render the decoded QR preview before the profile is saved.
+  The raw payload is kept in a hidden form field because it embeds the receiving identifier; owners
+  instead see decoded/missing status and explicit replace/remove controls.
+- Each receiving account is now a separate labelled card with a readable delete action, responsive
+  fields, and a searchable bank picker whose menu shows the full localized bank name and code.
+  PromptPay and QR guidance is placed next to the field or action it explains.
+- The POS continues to use the configured payment payload as authority: choosing QR displays it on
+  `/pos/display` as a new Dynamic PromptPay QR with the QR tender amount embedded, including only
+  the QR portion of a split payment. BMS validates the provider base and recipient, changes only the
+  initiation method and amount, and recomputes CRC; a PromptPay ID alone is still never converted
+  into receiving authority.
+- The in-app cashier manual now documents where to configure the QR and what the second customer
+  screen shows in Thai and English.
+- Desktop POS can open the live customer display as a temporary framed window on the cashier monitor
+  for one-screen testing. It does not persist or replace the existing off/automatic/selected
+  second-monitor configuration; a real customer display still requires a non-cashier monitor.
+- QR checkout no longer requires a cashier or customer to type a transaction reference. The field
+  remains available as optional evidence and the cashier must still verify the actual incoming
+  payment before confirming. Card, bank-transfer, wallet and non-cash refund references remain
+  required.
+
+## Freemium handoff: paused before live E2E / pilot (2026-10-16)
+
+- User is switching to other features. Implementation and local restored-dump rehearsal are done
+  within the verified scope below; this is **not** a completed pilot or production release.
+- Seven-step status: 1 Free/order-limit changes, 2 finite Business AI, 3 central entitlements,
+  and 4 capacity limits are implemented. Step 5 pilot has not started. Step 6 conversion/AI-cost
+  instrumentation is implemented but real pilot evidence has not been collected. Step 7 recurring
+  billing remains intentionally deferred until after pilot evaluation.
+- Remaining: live browser/device E2E against the isolated backend; sandbox integration checks for
+  the pilot's enabled channels/providers; pilot cohort, success/stop criteria and rollback plan;
+  then explicitly authorized pilot execution and measurement. No production action is authorized.
+- Resume from [Freemium remaining work and resume checkpoint](architecture/freemium-rehearsal.md#remaining-work-and-resume-checkpoint).
+  Start with environment/code-drift checks and isolated live E2E, not a blind migration replay.
+  Existing rehearsal containers are stopped; original dump and local test volumes are retained.
+- This entry records status only: no application, database, container or deployment was changed.
+
+## Freemium restored-dump rehearsal (2026-10-16)
+
+- Restored the user-provided PostgreSQL 16.11 archive into a new local isolated instance, keeping
+  ownership/ACLs and the original dump immutable. Role membership's original `GRANTED BY app`
+  failed; the local bootstrap admin restored the same effective membership/options. This changes
+  only the test-cluster grantor, not application permissions. Both tested PG patch versions showed
+  the same restore issue. See [evidence and limitations](architecture/freemium-rehearsal.md).
+- Before/after/rerun comparison: all 348 checked existing public-table fingerprints match; all
+  29 existing shops retain legacy feature and capacity access. Only intended package metadata and
+  baseline evidence were added. Existing schema ownership, RLS/grants, functions and triggers are
+  unchanged. Business's effective transition is 2026-11-01 00:00 Bangkok; reruns keep that deadline.
+- Original-data comparisons stay on the pristine restored DB; write tests use separate restored
+  copies and fake shops. Workflow tests: 7 passed / 2 intentionally skipped before 10.75; 9 passed
+  after. AI platform authority/concurrency tests: 5 passed before and 5 after. A further migration
+  rerun with newer version-2 fixture shops preserves their policy versions.
+- Added an opt-in restored-schema suite and expanded the read-only fingerprint script from selected
+  core tables to all public tables except plans/events. Fixed a fixture to supply the branch required
+  by the real order schema. No application or migration SQL fix was necessary for these checks.
+- Web typecheck, DB-verification typecheck and full pure suite passed (2,873 passed / 2 skipped).
+  No production access/deployment, real-shop pilot, outbound customer delivery or AI inference.
+  These targeted service tests do not replace live browser/device and external-integration smokes.
+
+## Freemium offline hardening (2026-10-16)
+
+- Zero-provider-call events no longer turn unknown AI cost into a misleading zero; groups with no
+  attempts still report zero. Added a DB-free regression and extended the future PostgreSQL fixture.
+- Best-effort package telemetry bounds statement/lock waits (1 s / 250 ms, preserving stricter
+  caller settings); restores settings on success or savepoint rollback. Plan audit remains atomic.
+- Added the [restored-dump rehearsal runbook](architecture/freemium-rehearsal.md) and read-only
+  fingerprint/ACL/trigger snapshot script. The script refuses other database names and restricted
+  snapshot roles; repeatable read covers every tenant consistently. No existing migration rewritten.
+- Offline verification: `npm run gate` passed: Web typecheck, 2,873 pure tests (2 skipped), and
+  production build. Build still prints unavailable localhost:5432 warnings while collecting the
+  operations-schedule page, then exits 0. The SQL-source guard test does not execute PostgreSQL.
+  No DB test, migration, browser smoke, real-shop pilot or production
+  deployment was run in this follow-up; restored-dump verification remains a deployment prerequisite.
+
+## Central entitlements, capacity and package pilot metrics (`10.75`, 2026-10-16)
+
+- `entitlements.ts` now owns the package catalogue/effective AI allowance, product/staff admission,
+  feature access and branch/POS-device/channel registration limits. Existing plans/featureAccess
+  imports remain compatible re-exports; RBAC and AI usage accounting remain independent.
+- New-shop matrix: Free 1/1/1, Pro 1/3/3, Business 5/10/unlimited. Count registered rows, including
+  disabled ones. Admission uses the tenant lock and the same resource transaction; simultaneous
+  requests cannot overrun capacity. Editing/re-enabling existing identities and normal operations
+  remain available after downgrade. Existing shops and Retail Local retain unlimited capacity in
+  these three categories, independently of 10.74's feature grandfathering. Reruns preserve cutoffs.
+- Channel credential saves now use tenant transactions and atomic audit. No quota gate is added to
+  sales, pairing, credential refresh, webhooks, cron deliveries or existing Retention work.
+- Append-only `bms_package_events` captures rollout baselines, verified signup cohorts and plan
+  transitions. Telemetry failures preserve business outcomes; authoritative plan audits retain
+  from/to evidence for conversion fallback. Repeated upgrades count a shop once. Missing signup
+  cohorts are exposed as untracked. No historic payments or conversions are invented.
+- Billing/public plans show capacities. Platform Tenants shows 30-day cohort conversion and nullable
+  AI attribution by shop/shared/BYOK, with unpriced calls explicit; never payment revenue, total
+  operating cost or a falsely precise provider split across multi-provider attempts.
+- Verified: 2,866 pure tests passed (2 skipped), 28 dedicated PostgreSQL tests, Web and Mobile
+  typechecks, production build, and both
+  mocked-API browser scripts in Thai/English at 1440px/390px (Billing, public plans, manual, Tenants,
+  report access and Retention continuity). Screenshots inspected. Build emits existing unavailable
+  default-DB warnings while collecting operations-schedule data, but completes successfully.
+- No production, real-shop pilot, provider calls or recurring billing. DB suites use isolated
+  synthetic schemas: a restored-dump rehearsal is still required before production deployment.
+
+## Freemium phase 1–2 review hardening (2026-10-16)
+
+- AI grant reads now occur under a tenant lock inside the accounting transaction, preventing a
+  concurrent downgrade from being overwritten by stale allowances in all six grant-writing paths.
+- Starter Catalog can no longer add editable products beyond the Cloud quota; reject the complete
+  batch before creating rows. Preserve existing products/runs and update-only imports. Retail Local
+  product admission and import previews explicitly bypass Cloud caps, like staff admission.
+- Plan changes and their actor audit now commit/roll back together through `beginTenantTx`.
+  Platform-admin authority, legacy feature version and existing-work policy remain unchanged.
+- Digest reads now require report.view; changing schedules/recipients and test sends require
+  report.email, matching the existing report-export policy. Grandfathered feature access does not
+  override staff permissions. Administrator and previously granted Manager permissions stay intact;
+  custom roles without report.email are read-only. Existing cron deliveries continue unchanged.
+- No additional migration, provider call or deployment introduced.
+- Verified on final code: 2,864 pure tests passed (2 skipped), 20 dedicated PostgreSQL freemium
+  tests passed, Web typecheck and production build passed, and both mocked-API browser smokes
+  passed in Thai/English at 1440px/390px, including digest read-only/no-permission states.
+  Screenshots inspected. Build still reports unavailable default-DB page-data warnings; no full
+  restored-schema accounting suite, real channel delivery or production rollout is claimed.
+
+## Cloud freemium phase two (`10.74`, 2026-10-16)
+
+- New shops need Pro+ for scheduled reports and Business for new Retention analyses. Core POS,
+  CRM, stock, payment, tax, ordinary reports and export remain unchanged. Existing RBAC still applies.
+- Existing shops permanently retain both features using tenant `feature_policy_version=1`;
+  migration atomically changes the insertion default to 2 and is safe to rerun without granting
+  new shops legacy access. No usage-history inference and no expiry. Future features are not
+  implicitly included. This does not waive phase-one capacity/AI quotas; Retail Local is separate.
+- Service-side checks serialize admission with plan changes. Even disabled schedule creation
+  needs entitlement. Existing schedules can still be edited, enabled, tested and delivered after
+  downgrade; existing Retention cases remain readable/actionable. An explicit existing-only
+  refresh reconciles conversions/expiry without new recommendations or case generation.
+- Settings, Retention, Billing, public packages and the manual explain rights in Thai/English.
+  Public package features and private effective access are separate GraphQL fields; the latter
+  takes no caller tenant or plan. Configuration/generation audit writes now share tenant transactions.
+- Deploy all compatible app instances before migration; before migration access remains legacy.
+  Do not drop/recreate the version column on rollback. No production migration/deployment,
+  provider delivery or full restored-database replay has been performed.
+- Verified: production build (page-data collection warns about the unavailable default local DB),
+  Web/Mobile TypeScript, full pure suite 2,860 passed / 2 skipped / 0 failed, and 11 isolated
+  PostgreSQL checks across phases 1–2. Mocked-API browser smokes pass in Thai/English at
+  1440px/390px for Settings/Retention (locked, legacy, existing-work, paid), Billing, Landing,
+  Manual and Assistant. Screenshots inspected; no real delivery or subscription payment tested.
+
+## Cloud freemium phase one (`10.73`, 2026-10-16)
+
+- Free/Pro/Business: 100/unlimited/unlimited SKUs, 2/5/20 users including owner,
+  unlimited orders, unchanged THB 0/599/1,990 prices. Existing over-limit rows remain usable.
+- Business moves to 5,000 AI points at the first Bangkok month boundary after migration;
+  schedule-aware plan reads keep the old allowance until then and expose the pending change.
+  Rerunning the migration does not postpone the effective date or reset usage.
+- Landing/Billing show the scheduled date in Thai/English. Unsupported channel quota claims are
+  removed; channel usage remains visible. Retail Local bypasses the new cloud user cap.
+- No new branch/device/channel gates, paid modules, report limits, trial or subscription checkout.
+  Deploy the schedule-aware application before migration. Application rollback needs the raw
+  Business AI columns restored first; see migration notes.
+- Accounting resolves the allowance and Bangkok ledger month at the same captured instant,
+  including a plan query that crosses the month boundary.
+- Verified: Web/Mobile TypeScript, production build, 2,853 pure tests (2 skipped, 0 failed),
+  4 temporary-table PostgreSQL migration/service checks, and mocked-API browser smoke in
+  Thai/English at 1440px/390px (Landing, Billing, Manual and Assistant).
+  Build completed with missing-default-DB warnings during page-data collection; no live provider,
+  payment, full accounting DB suite or production deployment is claimed for this change.
+
 Detailed implementation notes for features already built, moved out of `CLAUDE.md` so that file
 stays small enough to load into every session. Nothing here is a rule — for rules see
 [../AGENTS.md](../AGENTS.md); for the current build status see
@@ -7,6 +441,260 @@ stays small enough to load into every session. Nothing here is a rule — for ru
 
 Entries are historical: each records what a change did and why at the time it landed. Counts, file
 lists, and "not yet applied" notes are snapshots — verify against the code before relying on them.
+
+---
+
+## Reviewed customer merges and signed web-chat sessions (no migration, 2026-10-13)
+
+- Customers, the assistant page and the global Drawer share one review dialog.
+  `bmsMergeCustomers` now requires a ten-minute signed preview bound to tenant, actor, direction and
+  snapshot, a reason, a verification method, a short internal evidence reference and explicit
+  confirmation. It is a staff attestation, not OTP verification. The merge re-reads the snapshot in a
+  serializable transaction and writes `customer.merge` before commit; there is no automatic unmerge.
+- The public web-chat `sessionId` is now an opaque signed bearer token (30 days, bound to the URL's
+  tenant). Unsigned legacy ids start a fresh visitor with `sessionReset: true`; history is retained
+  but cannot be claimed with an unsigned id.
+
+## SMTP relay mail provider (`10.59`, 2026-10-13)
+
+- `lib/mailer.ts` gains `MAIL_PROVIDER=smtp`, a generic SMTP relay (Resend, Amazon SES, Postmark,
+  Brevo, Mailgun) configured by `SMTP_HOST/PORT/USER/PASS` and `MAIL_FROM`. Ports 465/2465 use SSL;
+  every other port requires STARTTLS. SendGrid reads `SENDGRID_API_KEY` first and falls back to the
+  old `NEXT_PUBLIC_SENDGRID_*` names, so production does not have to rename anything yet.
+- A shop reply-to address (`bms_store_profile.contact_email`) passes through `normalizeReplyTo()`
+  (one address only; an invalid value is dropped rather than failing the send) and is wired into
+  receipts and order-status mail. Tax-request and digest mail are not wired yet.
+- `10.59` widens the `bms_mail_log.provider` CHECK to accept `smtp`. Without it mail still sends but
+  `recordMailLog()` swallows the CHECK violation, so `/admin/mail-log` silently shows no SMTP mail.
+  It is deliberately absent from schema readiness because missing it does not break code paths.
+- Not yet verified: the migration has not been applied or run against any database, no real send
+  through Resend has been made, and there is no bounce/complaint webhook.
+
+## Tax invoice PDF email outbox (`10.58`, 2026-10-12 – 2026-10-13)
+
+- Cloud tax-invoice requests now require a buyer contact email. When staff issue the full invoice
+  from a request they can confirm sending a PDF copy; the invoice and the first
+  `bms_tax_request_emails` row commit in one transaction, and delivery runs after commit through the
+  existing mail provider. Issued requests also offer a reviewed resend guarded by a stable action key
+  and the latest-email id, so duplicate clicks do not enqueue another message.
+- The guarded `tax-invoice-requests/send-pending` cron recovers queued jobs; cancellation is
+  checked at enqueue, claim and again after rendering. A failed email never undoes issuance, and
+  uncertain or interrupted attempts need an explicit manual retry with a duplicate warning.
+- Follow-up fix (2026-10-13): the bundled server renderer looked for PDFKit's default Helvetica AFM
+  file, which the bundle does not contain, so every send failed as `PDF_FAILED`. The embedded Sarabun
+  font is now passed to the PDFKit constructor, and `tax-invoice-pdf-bundle-contract` bundles the
+  renderer with Next's webpack and asserts the Thai font is embedded. The admin list shows a safe,
+  localized failure reason instead of raw provider errors.
+- The PDF is a copy, not an e-Tax submission; provider acceptance is not proof of inbox delivery.
+  Verified with contracts and a mocked-API browser smoke (`tax-request-email-browser-smoke.mjs`);
+  no send through a real mail provider is recorded.
+
+## Homepage app download links (`10.57`, 2026-10-12)
+
+- A platform-owned singleton (`bms_app_download_settings`) holds Android and App Store URLs shown on
+  the public homepage. Only platform administrators edit them at `/admin/app-downloads`; the write
+  service rechecks that authority, validates both URLs before writing either (explicit `https://`, no
+  credentials/control characters/backslashes, ≤ 2,048 characters) and records an audit action.
+- An empty link keeps visitors on the homepage; the public read is rate-limited to 120/min/IP and
+  returns only the two URLs. No APK build, store publication or mobile app change is included.
+
+## Monthly AI points (`10.54`–`10.56`, 2026-10-09 – 2026-10-12)
+
+- `10.54`/`10.55` first introduced a shared monthly USD budget (lowered from $2,000 to $100 the same
+  day) with reserved-cost holds and owner limit notices. `10.56` replaced that entitlement with
+  monthly AI points: Free 100, Pro 1,000 (THB 599), Business unlimited (THB 1,990), resetting at
+  00:00 Asia/Bangkok on the first with no rollover. One logical request costs one point; retries,
+  tool rounds and provider fallback share it. Known cost is reporting only — no per-shop USD cap
+  remains — and unknown cost stays NULL.
+- Owner notices cover points at 80%, 90%, exhaustion and recovery. A recheck found that
+  `bmsChangePlan` and `bmsAdjustAiCredits` only checked an admin scope, letting shop staff grant
+  themselves points or plans; both now require database-verified platform-admin authority.
+- Retail Local is separate: a saved or environment key reports `LOCAL_OWN_KEY`, usage is metered
+  without point charges or plan notices.
+- Verified on isolated PostgreSQL (43 accounting tests, including concurrent last-point admission and
+  Bangkok-midnight rollover) and a mocked-API browser smoke. No real provider calls, subscription
+  charging or deployment; the plan catalogue does not collect THB automatically.
+
+## Central Docker scheduler (no migration, 2026-10-09)
+
+- An opt-in `scheduler` Compose service dispatches the existing authenticated cron APIs listed in
+  `apps/web/scheduler/jobs.json`. It owns timing only — no database, AI or GitHub credentials, no host
+  ports — and uses a Redis claim so replicas and restarts do not double-fire.
+- `.github/workflows/bms-cron.yml` now runs on schedule only when the repository variable
+  `BMS_CRON_RUNNER=github`; `docker` also blocks manual dispatch, and enabled jobs fail instead of
+  skipping silently when credentials are missing. Choose one runner. Verified by pure contracts and a
+  local container smoke (`scripts/testing/scheduler-smoke.mjs`); a configured schedule is not proof a
+  job ran — check `/admin/operations-schedule`.
+
+## Customer AI answer evidence (`10.53`, 2026-10-08)
+
+- `bms_ai_turn_evidence` / tool evidence link the exact customer input message and AI reply with
+  bounded, allowlisted tool-result snapshots under forced tenant RLS. It is QA provenance, separate
+  from the security audit and from human verdicts: `PARTIAL`, `FAILED` and `NOT_CAPTURED` describe
+  capture, never factual correctness.
+- A savepoint keeps the message pair when evidence persistence fails and never retries a business
+  action. Snapshots expire after 90 days, headers after 180; retention runs from the scheduler.
+  `/admin/ai-quality` shows the timeline.
+- Verified with pure contracts, a disposable minimal-schema PostgreSQL run and a mocked-API browser
+  smoke. Production-like full-schema and live-model sandbox verification are still open rollout gates.
+
+## Branch parking and customer-safe table details (`10.50`–`10.52`, 2026-10-08)
+
+- `10.52` adds `bms_locations.parking_info`, shared by every shop type: provided / none / not
+  specified, optional capacity, entrance, fees, hours, alternatives and an HTTPS map link. Only an
+  explicitly published entry reaches `get_store_info`; unknown is never "no parking" and capacity is
+  never current vacancy. Reply guards use the latest store read, not stale prefetched parking.
+- `10.50` (board-game) and `10.51` (restaurant) let a branch opt in to publishing area/floor labels
+  and capacity-grouped table counts to customer chat. Both default off and never expose table
+  numbers, ids, open checks, sessions or occupants; a live free count is not a hold.
+
+## Board-game chat bookings (`10.48`–`10.49`, 2026-10-07 – 2026-10-08)
+
+- `10.48` lets customer chat submit a booking into the existing `bms_board_game_waitlist` as
+  `REQUESTED` with no table, only for active, booking-enabled, no-deposit branches. The server
+  previews the details, and only a short affirmative to that exact latest summary (15-minute consent,
+  consumed by any intervening message) writes the request. A CRM row lock caps three pending
+  requests per customer; staff still confirm at POS with their PIN and no decision message is sent.
+- `10.49` adds opt-in `chat_auto_confirm` (default off): with it, the server allocates a compatible
+  table under the reservation locks and commits `CONFIRMED`, or creates nothing. Customers can cancel
+  or reschedule their own no-deposit chat booking through a fresh server summary and consent.
+  Refund/discount/extra-time requests become Inbox notes mentioning staff — no automatic money or
+  time change.
+- `10.49` was verified on a schema-only isolated database (chat-action 7/7, waitlist 10/10, migration
+  applied twice). Live channel/model and authenticated browser verification have not been done.
+
+## Pharmacist-approved guidance and emergency directory (`10.45`–`10.47`, 2026-10-07)
+
+- `10.45`: clinical customer questions are classified deterministically into 11 types; a shop's own
+  licensed pharmacist can approve per-type, per-locale text that replaces the fixed handoff. Only
+  `APPROVED` rows reach a customer; editing approved text returns it to `DRAFT` in the service and a
+  DB trigger; reads are bounded to 500 ms and fail safe to the existing handoff byte for byte.
+  Starting drafts live in code, are never seeded, and contain no medicine names or doses.
+- `10.47` adds a narrow helper that checks the transaction tenant and locks the pharmacist's licence
+  row until approval and audit commit; no Administrator shortcut and no new user-column grants.
+- `10.46`: every shop type checks raw emergency wording before context reads. 1669 is always the
+  first line, with 1367 (poisoning), 1323 (self-harm) and 1155 (English) added by case. A shop can
+  list nearby 24-hour emergency departments (near the shop, not the customer; at most three shown).
+- The DB suites for `10.45` and `10.46` have not been run, and none of the wording has been
+  clinically reviewed. No flag, protocol or approval was enabled.
+
+## Pharmacy customer assistance (`10.44`, 2026-10-07)
+
+- Second recheck maps all 58 customer questions to a single counted capability status in
+  `scripts/ai-eval/pharmacy-question-matrix.mjs` and a checked generated table in the eval README.
+  It corrects unsupported nearest-branch/restock ETA/dispatch/membership-enrollment claims and
+  leaves approved label-use quoting unimplemented, not implicitly enabled by Product Policy.
+- Shared fixed emergency copy adds overdose, ingestion, severe-allergy and self-harm routes;
+  mental-health support is distinct from emergency response. Clinical detours add missed doses,
+  adverse effects, chronic conditions, persistent symptoms, storage/label questions and pets.
+  Safety text and explicit case selectors are preserved before short-reply/context expansion, so
+  a clarification such as "ข้อแรก" cannot erase an overdose or self-harm report in the same message.
+- Product facts expose only APPROVED regulatory/sale policy; explicit case references remain
+  tenant/channel/identity-scoped and a colliding short reference is not arbitrarily resolved.
+
+- Deterministic medication-advice refusal now precedes the general customer AI/order path and
+  remains active when intake is disabled. Emergency routing retains priority (Thai/English);
+  symptom-only questions fall back to a pharmacist when no approved intake can handle them.
+- Pharmacy-only customer reads expose shop-transcribed label facts, configured packs, optional
+  branch/variant expiry snapshots, open-shift evidence and the chat identity's own case status.
+  Missing data remains unknown; no clinical decision text or staff/patient identity is exposed.
+- An open-shift pharmacist stamp is historical evidence, not a live presence guarantee. No reply
+  ETA is invented and case expiry still requires pharmacist re-evaluation.
+- Product form + GraphQL + migration `10.44` add bounded ingredient/strength/form label data;
+  these never authorize a sale or establish clinical equivalence. Existing product policy remains
+  authoritative. Clinical feature flags and protocol approvals are unchanged.
+- Shared synthetic customer corpus runs as pure contracts and live-eval cases. Pure tests do not
+  constitute DB/RLS/provider verification; no clinical activation is implied by their passing.
+
+## Restaurant customer assistance (`10.43`, 2026-10-07)
+
+- Restaurant product forms now store bounded, structured positive allergen declarations and dietary
+  menu labels. Customer product tools expose an explicit unknown/reviewed state and always mark
+  kitchen cross-contact as unknown, so a missing description can no longer become a safety claim.
+- Customer AI can read one branch's current aggregate free-table, queue and kitchen load without
+  receiving operational ids or personal data. The service deliberately returns null wait/preparation
+  estimates: ticket count and SLA thresholds do not encode table fit, station capacity or dish mix.
+- A chat booking enters the existing restaurant waitlist as `REQUESTED`, linked to the canonical
+  channel customer. The POS queue shows it separately; a PIN-authenticated operator must accept it
+  before call/seat actions are enabled. The pipeline replaces model prose with a server-built receipt
+  that says the table is not reserved or confirmed yet.
+- AI evaluation inventory and contract coverage pin the new tools, food-safety unknown state,
+  request-only wording and aggregate-data boundary.
+- Recheck: reservation input rejects fractional party sizes, missing timezones and impossible dates;
+  changed retry payloads cannot claim an unpersisted change. Branch SLA excludes other branches.
+  CRM merges preserve request ownership and refuse conflicting live appointments; customer deletion
+  can clear the ownership FK without violating the historical-row constraint.
+  Expected reservation refusals retain actionable messages through the AI tool boundary instead of
+  becoming generic tool-failure incidents.
+
+## Board-game library images (`10.42`, 2026-10-06)
+
+- Board-game titles gain an optional catalogue image shared by every playable copy. Library managers
+  upload PNG/JPEG/WebP up to 5 MB; the server decodes, strips metadata and resizes to at most 1200 px.
+  Ownership comes from the authenticated tenant and no client file id is accepted. Older databases
+  still list titles without images; image writes require the migration.
+
+## Cross-SKU gift promotions (`10.41`, 2026-10-05)
+
+- `BUY_A_GET_B` gives a different SKU/variant per qualifying set. The gift must be a real basket line
+  (the counter offers an explicit add-gift action), excess gifts are charged at shelf price, and gift
+  stock moves through the normal sale/FEFO/tax transaction. Scope is `RETAIL_POS` direct-stock goods;
+  pharmacy-policy, bundle, recipe, serial and weighted products are excluded.
+- Both variants freeze the rule and awarded quantity in `pricing_snapshot.crossSkuGifts`, so returns
+  use sale-time evidence: returning the purchase requires returning a gift that loses eligibility
+  (`GIFT_RETURN_REQUIRED`). Overlapping promotions involving either SKU are rejected.
+
+## Board-game buy/get time offers (`10.40`, 2026-10-04)
+
+- `TIME_BUY_GET` runs each player's already-rounded billable minutes through repeating paid/free
+  cycles (default 120 paid + 60 free). It is compared with other eligible offers and passes, and the
+  winner is frozen without stacking. It discounts billable minutes at close; it does not extend the
+  timer, and closed bills are never repriced.
+
+## Cloud receipt-QR tax invoice requests (`10.38`–`10.39`, 2026-10-04)
+
+- Cloud-only and opt-in through server environment variables (`BMS_TAX_REQUESTS_ENABLED`, a public
+  HTTPS origin and a signing secret); Retail Local always disables it. Eligible completed POS sales
+  with an abbreviated invoice carry a signed QR/link; the customer submits buyer details without
+  signing in and staff with `tax.document.issue` review and issue the full invoice in the same
+  transaction that completes the request.
+- `10.39` freezes a 168-hour submission deadline from the abbreviated receipt's issue and allows three
+  successful submissions (initial + two corrections); accepted buyer snapshots are append-only. The
+  private tracking link has its own 180-day expiry. These are technical access windows, not legal
+  limits, and the feature is not an e-Tax delivery.
+
+## Supplier credit and debit notes (`10.37`, 2026-10-03)
+
+- `/admin/expenses` records received supplier credit/debit notes as positive difference amounts with
+  the original invoice reference, reason and received date. Credit notes subtract base/VAT and debit
+  notes add them, in the month received. They are evidence only: no stock, cash, payment or WHT
+  change. Active note identity is unique per supplier tax id/branch, kind and normalized number.
+
+---
+
+## Native Mobile POS camera + focused HID scanner (2026-09-29)
+
+- The sale screen now has two real scan inputs behind the same server-side `bmsPosScan` resolver:
+  one-shot `react-native-data-scanner` camera capture and an explicitly selected Bluetooth/USB HID
+  mode whose focused `TextInput` receives keyboard-wedge output. The latter stays open for a run of
+  items; it is not global native key capture and does not inherit the browser Scan Manager's PREFIX
+  semantics.
+- The selected camera/hardware mode is remembered on the installation in a dedicated
+  `react-native-keychain` service. Reads wait for an in-flight write so reopening immediately cannot
+  restore the old mode. Missing, unreadable, or unexpected preference data falls back to camera;
+  convenience state must never prevent a sale.
+- Hardware submissions use synchronous refs as well as React state. This closes the CR+LF race in
+  which the line-feed arrives before the state clear and resolves the same item twice. A successful
+  scan clears the JS/native buffers, restores focus, and names the added product; a failed lookup
+  stays selected for replacement. Thai keyboard output is rejected with an English (US) keyboard
+  instruction rather than being guessed back into digits.
+- Scanning still cannot skip product policy. Items with modifiers or multiple packs pass through the
+  existing `ProductOptionsModal` before the success acknowledgement, so server-derived variant,
+  pack, modifier, price, and availability rules remain authoritative.
+- Unit coverage includes Thai-character detection, option routing, Keychain fallback/read-write
+  ordering, and the source contract guards the lazy native import, cancellation, mode switching,
+  focus/clear behavior, duplicate-submit guard, and product-options handoff. Physical iOS/Android
+  camera/HID models and real scanner terminators remain rollout verification.
 
 ---
 
@@ -1230,6 +1918,6 @@ decision-driving scoring model, and deeper analytics/dashboarding beyond the cur
 layout/loading guards and English-only legacy platform pages — see [AGENTS.md](../AGENTS.md) § i18n
 coverage before assuming any of them is a leak) · restarting Postgres to make the already-preloaded
 `pg_stat_statements` take effect (plus `CREATE EXTENSION` per database) so `/admin/system-health` can
-add a slow-query card · instrumenting REST route latency (`rest:` prefix, no recorder change needed)
+add a slow-query card · instrumenting remaining REST routes not yet covered by `withRouteErrorLog()`
 · deciding whether container CPU/memory belongs on `/admin/system-health` given the Docker-socket
 access it would require.

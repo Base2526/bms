@@ -14,21 +14,23 @@
 //
 // ปลายทางเป็น free text ที่มาจากข้อความแชท/ผู้ใช้พิมพ์เอง — ไม่ผ่านการยืนยันตัวตนใดๆ
 // จึงต้องเป็น A3 เสมอ (ดู § AI rules ใน CLAUDE.md: sensitive action ต้อง human confirm + RBAC)
-// permission แยกจาก report.view เดิม เพราะ "ส่งออกนอกระบบ" เสี่ยงกว่า "ดู/ดาวน์โหลด" มาก
+// report.email เพิ่มจาก report.view เพราะ "ส่งออกนอกระบบ" เสี่ยงกว่า "ดู/ดาวน์โหลด" มาก
 // =============================================================
 
 import { query } from "@/lib/db";
-import { audit } from "./audit";
 import { sendEmail } from "@/lib/mailer";
 import { readStoredFile } from "@/lib/storage";
 import { getStoreProfile } from "./storeProfile";
 import { getTenantName } from "./platform";
 import { findGeneratedReportByFileId, type ReportType, type ReportFormat } from "./reportEngine";
+import { requirePermission } from "./permissions";
+import { claimReportEmailAttempt, resolveReportEmailAttempt } from "./reportEmailAttempt";
 
 export type EmailReportInput = {
   fileId: number;
   to: string;
   subject?: string | null;
+  historyRequestId?: string | null;
 };
 
 export type EmailReportResult = {
@@ -51,6 +53,7 @@ const REPORT_LABEL_TH: Record<ReportType, string> = {
   VAT_SALES: "รายงานภาษีขาย",
   VAT_PURCHASE: "รายงานภาษีซื้อ",
   STOCK_LEDGER: "รายงานสินค้าและวัตถุดิบ",
+  BOARD_GAME_ANALYTICS: "กำไรและการใช้โต๊ะบอร์ดเกม",
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -78,6 +81,8 @@ export async function emailGeneratedReport(
   ctx: any,
   input: EmailReportInput
 ): Promise<EmailReportResult> {
+  await requirePermission(ctx, "report.email");
+  await requirePermission(ctx, "report.view");
   const to = String(input.to || "").trim();
   if (!isValidEmail(to)) throw new Error("อีเมลปลายทางไม่ถูกต้อง");
 
@@ -96,7 +101,7 @@ export async function emailGeneratedReport(
     deleted_at: string | null;
   }>(
     `SELECT gr.report_type, gr.format, f.filename, f.original_name, f.mimetype, f.relpath, f.deleted_at
-       FROM bms_generated_reports gr JOIN files f ON f.id = gr.file_id
+         FROM bms_generated_reports gr JOIN files f ON f.id = gr.file_id AND f.tenant_id = gr.tenant_id
       WHERE gr.tenant_id = $1 AND gr.file_id = $2 LIMIT 1`,
     [tenantId, input.fileId]
   );
@@ -121,17 +126,29 @@ export async function emailGeneratedReport(
     <p style="color:#8a90a0;font-size:12px;">อีเมลนี้ถูกส่งโดยผู้ช่วย AI ของร้านตามคำสั่งของพนักงาน หลังได้รับการยืนยันแล้ว</p>
   `;
 
-  await sendEmail(
-    {
-      to,
-      subject,
-      html,
-      attachments: [{ filename: downloadName, content: buf, mimeType: row.mimetype || "application/octet-stream" }],
-    },
-    { tenantId, category: "other", triggeredBy: "ai:email_report" }
-  );
+  const result = { fileId: input.fileId, to, reportType: row.report_type, format: row.format };
+  const claim = await claimReportEmailAttempt(tenantId, input.fileId, to, ctx, input.historyRequestId ?? null);
+  if (claim === "SENT") return result;
+  if (claim !== "NEW") {
+    throw new Error("มีการส่งไฟล์นี้ไปยังผู้รับรายนี้แล้วหรือผลการส่งยังไม่แน่ชัด กรุณาตรวจประวัติอีเมลและผู้รับก่อนสร้างไฟล์ใหม่");
+  }
 
-  await audit(ctx, "report.email", String(input.fileId), { to, reportType: row.report_type, format: row.format });
-
-  return { fileId: input.fileId, to, reportType: row.report_type, format: row.format };
+  try {
+    await sendEmail(
+      {
+        to,
+        subject,
+        html,
+        attachments: [{ filename: downloadName, content: buf, mimeType: row.mimetype || "application/octet-stream" }],
+      },
+      { tenantId, category: "other", triggeredBy: "ai:email_report" }
+    );
+  } catch (error) {
+    await resolveReportEmailAttempt({ tenantId, fileId: input.fileId, to, status: "UNKNOWN",
+      reportType: row.report_type, format: row.format, ctx, historyRequestId: input.historyRequestId ?? null });
+    throw error;
+  }
+  await resolveReportEmailAttempt({ tenantId, fileId: input.fileId, to, status: "SENT",
+    reportType: row.report_type, format: row.format, ctx, historyRequestId: input.historyRequestId ?? null });
+  return result;
 }

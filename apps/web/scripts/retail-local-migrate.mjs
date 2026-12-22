@@ -1,9 +1,14 @@
-import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
 import pg from "pg";
+
+import {
+  compatibleMigrationChecksums,
+  migrationChecksum,
+  previouslyAppliedMigrationChecksums,
+} from "./retail-local-migration-checksum.mjs";
 
 const { Client } = pg;
 const VERSIONED = /^(\d+)\.(\d+)__.*\.sql$/;
@@ -16,6 +21,36 @@ const EXCLUDED = new Map([
 ]);
 // Preserve checksum-ledger continuity for migrations renumbered after parallel branches merged.
 const RENAMED_MIGRATIONS = new Map([
+  [
+    "10.168__bms_action_source_items.sql",
+    {
+      name: "10.164__bms_action_source_items.sql",
+      checksums: new Set([
+        "d5a1b6c36b9bd33463ea2de31395b313ad34f2fdb685690eb83ed887ee0f8f1a",
+        "a9bec36e43f2e59788884191458ec13640bb7c4e0e0fc05d8ace11ec1f5eff93",
+      ]),
+    },
+  ],
+  [
+    "10.131__bms_audit_attribution_security_events.sql",
+    {
+      name: "10.122__bms_audit_attribution_security_events.sql",
+      checksums: new Set([
+        "1fab3476ace8a61cfcd1dbad3d9872e0616576bca9edb5ed80bb8458e153c2f9",
+        "32b7c1b0cc10c5aa34702ee8bde3a45e2ef7f4012ea14ba68dbef9e46acc149d",
+      ]),
+    },
+  ],
+  [
+    "10.132__bms_audit_legacy_actor_lookup.sql",
+    {
+      name: "10.123__bms_audit_legacy_actor_lookup.sql",
+      checksums: new Set([
+        "a5e3d8a92360b5d5ab0b611626831e2d995a0490f35c403134b016993d9fbe19",
+        "5f1768024e981dad5ab7e1e8460a74428cec4d68e67f26727fc765e2215b01b4",
+      ]),
+    },
+  ],
   [
     "10.29__bms_retail_local_macos_x64_release_assets.sql",
     {
@@ -54,10 +89,6 @@ function dbConfig() {
   };
 }
 
-function checksum(sql) {
-  return crypto.createHash("sha256").update(sql, "utf8").digest("hex");
-}
-
 function withoutTransactionWrappers(sql) {
   return sql
     .split(/\r?\n/)
@@ -91,14 +122,28 @@ async function migrationFiles(dir) {
 }
 
 async function applyOne(client, name, sql) {
-  const digest = checksum(sql);
+  const digest = migrationChecksum(sql);
   const existing = await client.query(
     `SELECT checksum FROM bms_local_schema_migrations WHERE name = $1`,
     [name],
   );
   if (existing.rows[0]) {
-    if (existing.rows[0].checksum !== digest) {
+    const existingChecksum = existing.rows[0].checksum;
+    const previousChecksum = previouslyAppliedMigrationChecksums(name).has(existingChecksum);
+    if (!compatibleMigrationChecksums(sql).has(existingChecksum) && !previousChecksum) {
       throw new Error(`Migration ${name} changed after it was applied; refusing to continue`);
+    }
+    if (previousChecksum) {
+      // Keep the ledger's evidence of the exact SQL that this database ran.
+      console.log(`skip  ${name} (pre-timeout checksum)`);
+      return;
+    }
+    if (existingChecksum !== digest) {
+      await client.query(
+        `UPDATE bms_local_schema_migrations SET checksum = $1 WHERE name = $2 AND checksum = $3`,
+        [digest, name, existingChecksum],
+      );
+      console.log(`normalize checksum ${name}`);
     }
     console.log(`skip  ${name}`);
     return;

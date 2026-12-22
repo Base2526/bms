@@ -21,6 +21,30 @@ Today's overview in one call: revenue, low-stock alerts, order counts by status,
 products/customers, and a 7-day sales trend. This is the landing page after login
 (`/admin` redirects here).
 
+`revenueTotal`, `revenueToday` and the seven daily points are merchandise sales **after completed
+refunds**. Original paid receipts include `RETURNED` bills; completed refund allocations or payment
+refunds are subtracted on their own event date, capped at each bill's merchandise amount. Shipping
+is outside this figure. A refund today for a sale last month can make today's net sales negative.
+This is neither cash received nor profit. The dated sales report keeps `revenue` as original
+receipts, `refundTotal` as completed refunds and `netRevenue` as their difference; each `byDay`
+row has both gross `revenue` and `netRevenue`. The all-time staff tool now follows those definitions.
+The Live Dashboard's KPI and trend compare daily net sales; its channel split explicitly shows
+gross receipts before refunds because refund attribution by original channel is not available.
+
+The GraphQL resolver and staff `get_dashboard` tool now derive the caller's permitted branch IDs
+on the server and pass the same scope to every overview read: orders, sales trend, stock, customers
+with orders in those branches, top lists and coupon use. A branch-restricted user's customer count
+means distinct CRM customers with an order in an assigned branch; unallocated orders are excluded.
+The tool also omits coupon details unless the actor has `coupon.view`; even with that permission,
+it excludes individual coupon uses and gives anonymous top-customer ranks. `list_low_stock` uses
+the same server-checked branch rule and asks staff with several permitted branches to choose one.
+`restrictedToBranches` in
+`BmsDashboard` tells the UI which view it received. Tenant-wide channel status, operational alerts,
+persisted Action Center actions/metrics and AI health have no reliable branch attribution today,
+so the Dashboard hides those cards for a restricted actor and their direct GraphQL queries reject
+the actor. Inventory intelligence retains its own permitted-branch filter. This is a scoped
+overview, not a shop-wide total for a restricted account.
+
 The dashboard also includes an **AI health** card for the last 7 days, backed by
 `bmsAiFailureSummary`: total tool calls, error/denied calls, force-handoff count, and the tools
 that fail most often. This reuses `bms_audit_log` (`ai.tool_call`) and `bms_conversation_notes`
@@ -31,8 +55,16 @@ As of 2026-08-22, `/admin/dashboard` carries the complete **Q1 + Q2 Phase 1** op
 - **Q1 / action center** materializes daily POS, stock, margin, retention, sales and operational
   signals with priority, evidence, expected impact, confidence, owner, due date and deep link.
   Staff can accept, complete or dismiss with a reason; transitions and audit evidence persist in
-  `bms_actions`/`bms_action_events`. The dashboard reports acceptance, completion, time-to-action and
-  measured-outcome coverage. Users with `action.manage` automatically refresh today's signals when
+  `bms_actions`/`bms_action_events`. Overview KPIs now precede the compact channel strip and task
+  preview. The preview shows up to three NEW or ACCEPTED tasks, ordered by priority and due time;
+  an overdue open task remains actionable, never becomes history solely because of its date.
+  View all/History opens a responsive drawer with server-side group filtering and 20-row pages
+  (one extra row determines whether Next is available). Terminal actions are ordered newest first.
+  Evidence, expected impact and recorded outcomes live in task details rather than dashboard rows.
+  The drawer's collapsible 30-day summary reports acceptance, completion, time-to-action and
+  measured-outcome coverage; its metrics load only on opening the drawer. Counts are not inferred
+  from a capped preview. Reads still require `report.view`, mutations `action.manage`.
+  Users with `action.manage` automatically refresh today's signals when
   the dashboard opens; manual refresh remains available. Signal-cleared actions expire with both an
   append-only event and an `action.expired` audit row. Migration `9.13` keeps Thai and English action
   copy together so the per-user language preference does not leak the other language.
@@ -66,7 +98,7 @@ through the admin shell. It lives at `apps/web/app/(main)/live-dashboard/page.ts
 instead of `AdminSidebar`/`AdminLayoutClient`. The intended use case is putting it on a TV or second
 monitor in the shop while a live stream runs.
 
-**Current status after the phase-1 pass:** this page now reads real business data for the parts BMS
+**Current status after the phase-1 pass:** this page now reads real business data for the parts BMS POS+
 already owns, and keeps the truly missing pieces clearly pending instead of faking them. The route
 still reuses the public shell, but it now queries the same tenant-scoped GraphQL reads that power
 the admin dashboard/reports instead of rendering a full mock screen.
@@ -110,10 +142,10 @@ the Bangkok calendar day changes, so a TV does not remain pinned to yesterday un
   | Block | Why it is still pending |
   | --- | --- |
   | Intraday/hourly live sales curve | `salesDaily[]` is only daily; a true during-stream chart needs a new finer-grained query |
-  | Viewers / comments / conversion | BMS has no owned source for these; requires per-platform Live API integration |
+  | Viewers / comments / conversion | BMS POS+ has no owned source for these; requires per-platform Live API integration |
 
 - **Live-stream metrics are a different category.** ผู้ชมสด / Conversion / คอมเมนต์ are not
-  "unwired" — BMS has no data for them at all, and getting it requires per-platform Live API
+  "unwired" — BMS POS+ has no data for them at all, and getting it requires per-platform Live API
   integration (Facebook Live, TikTok Live, Shopee/Lazada Live) that does not exist. They are
   deliberately placed last, on a dashed-border card, and must keep their "ตัวอย่าง" tag until a real
   integration lands. Conversion in particular cannot be computed before viewer counts are real.
@@ -201,14 +233,20 @@ also listed in the corresponding sheet's `columns`/`rows` in `documentGenerator.
 separate steps, and forgetting the second one is exactly how the by-status/reorder-point fields above
 went missing for a while.
 
-Known output limitation:
+Known output limits:
 
-- **PDF Thai text**: current PDF generation uses `pdfkit`'s built-in fonts, which do not render Thai
-  glyphs correctly. The generator therefore keeps its own headings/labels in English for now. Thai
-  data values in PDF remain a known limitation until a Thai-capable TTF is embedded. XLSX/CSV use
-  UTF-8 and handle Thai correctly today.
+- General PDFs embed the bundled OFL Sarabun font, so Thai shop-entered values render. Report
+  headings and labels remain English because the shared document model has no language parameter.
+  The PDF builder rejects more than 10,000 rows instead of silently truncating at 200. Statutory
+  VAT and stock-ledger sheets still require XLSX/CSV until their full table layout is implemented.
 
 ## Sales digest subscriptions (email/Slack/LINE)
+
+Cloud feature policy (`10.74`): new shops require Pro/Business to create a subscription, even a
+disabled one. Legacy shops retain permanent access; existing subscriptions remain editable and
+deliverable after downgrades. Reads/history/export and the cron sender are not paywalled.
+`upsertReportSubscription()` checks the server-derived entitlement and writes/audits in one
+tenant transaction. Settings/Billing show the server-provided access reason, not a client plan test.
 
 A shop can subscribe to have the same numbers pushed to them automatically instead of only viewing
 the dashboard on demand. Implemented in [`lib/bms/reportDigest.ts`](../../apps/web/lib/bms/reportDigest.ts),
@@ -217,9 +255,8 @@ card `ReportSubscriptionCard.tsx` on `/admin/settings`, and a platform-admin-onl
 at `/admin/report-schedule`.
 
 - **Frequency**: `DAILY`/`WEEKLY`/`MONTHLY`, plus a send hour (and a weekday for weekly / a
-  day-of-month for monthly). All period math is Asia/Bangkok, computed as direct UTC+7 arithmetic
-  (no DST, no timezone library) — consistent with the rest of the codebase's
-  `Intl.DateTimeFormat`-based date handling.
+  day-of-month for monthly). The service resolves each shop's configured timezone and uses its
+  local hour and calendar period.
 - **Content**: revenue, order count, discount total, top products, and a breakdown by channel —
   the same shape as `computeSalesSummary()` reads directly from `bms_orders`/`bms_order_items`
   (`PAID` or later, same convention as [Sales Summary](#sales-summary-getsalessummaryfrom-to)
@@ -234,6 +271,10 @@ at `/admin/report-schedule`.
   (hour/weekday/day-of-month match), and skips any tenant whose `last_period_key` already matches
   the current period. This means the cron can be invoked at any frequency (hourly, or more often)
   without ever double-sending; it does not need to run exactly once per period.
+- **Dispatch**: the selected Docker or GitHub scheduler now calls the endpoint at the top of
+  every UTC hour. The service evaluates each shop's local send hour; a daily 03:00 Bangkok-only
+  dispatch would miss every shop configured for another hour. Inspect job and delivery history
+  to confirm a configured schedule actually ran.
 - **Testing**: `bmsSendTestReportNow` (`sendTestDigest()`) sends immediately using the last 24
   hours as an ad-hoc period, logs to `bms_report_deliveries` like a real send, but never touches
   the subscription's `last_sent_at`/`last_period_key` — so testing the configuration can't cause a
@@ -241,10 +282,11 @@ at `/admin/report-schedule`.
 - **Delivery history**: every send attempt — one row per channel, success or failure with the
   error message — is logged to append-only `bms_report_deliveries`, visible per-tenant on the
   settings card and cross-tenant (with a per-tenant drawer) on `/admin/report-schedule`.
-- **Access**: the shop-facing config (`bmsReportSubscription`/`bmsUpsertReportSubscription`) uses
-  the same `requireTenantAdmin()` config-domain gate as `bmsChannels`/`bmsStoreProfile` — no new
-  `report.view`/`report.manage` permission was added. The cross-tenant view gates with
-  `requirePlatformAdmin()`.
+- **Access**: the shop-facing endpoints require an admin session plus existing `report.view` for
+  subscription/history reads, or `report.email` for configuration changes and test delivery. This
+  prevents staff without export permission from redirecting business reports. Legacy package access
+  never bypasses RBAC; read-only staff see a disabled form. No new permission or permission backfill
+  is introduced. Existing cron delivery is unchanged; cross-tenant views use `requirePlatformAdmin()`.
 - **Not yet done**: the cron endpoint is not on an actual schedule (same state as
   `channels/check-health` and `ai/check-health` — see [../architecture/api.md](../architecture/api.md)).
 
@@ -252,4 +294,4 @@ at `/admin/report-schedule`.
 
 New report queries should follow the same shape (a `lib/bms/reports.ts` function, a `report.view`
 gated GraphQL query, no writes). See [../architecture/api.md](../architecture/api.md) for the
-resolver pattern shared across every BMS module.
+resolver pattern shared across every BMS POS+ module.

@@ -36,6 +36,7 @@ query PosBootstrap {
       branchCode
       vatCode
       pharmacistName
+      pickupQueue { enabled autoHideMinutes showPreparing boardMessage }
     }
     shift {
       id
@@ -120,6 +121,8 @@ mutation VerifyPosCashier($input: BmsPosCredentialsInput!) {
 
 fragment MobilePosReceiptFields on BmsPosReceipt {
   orderId
+  pickupQueueLabel
+  taxRequestUrl
   receiptNo
   billNo
   soldAt
@@ -129,6 +132,7 @@ fragment MobilePosReceiptFields on BmsPosReceipt {
   orderStatus
   locationName
   branchCode
+  posLabel
   cashierName
   memberName
   memberNo
@@ -201,6 +205,14 @@ fragment MobilePosReceiptFields on BmsPosReceipt {
     label
     amount
   }
+  extraLines {
+    label
+    qty
+    unitAmount
+    amount
+  }
+  promotionNotes
+  boardGameTimeNotes
   vat {
     rate
     taxableAmount
@@ -250,6 +262,7 @@ fragment MobileRestaurantCheckFields on BmsPosRestaurantCheck {
 
 fragment MobileKitchenTicketFields on BmsKitchenTicket {
   id
+  pickupQueueLabel
   checkId
   orderId
   orderItemId
@@ -314,6 +327,7 @@ query MobilePosScan(
     available
     stockTracked
     serialTracked
+    offlineRetailEligible
     scaleBarcode
     imageUrl
     # ราคาส่ง (8.1) และโปร (8.7) — เครื่องขายต้องพรีวิวยอดด้วยกฎเดียวกับ createOrder
@@ -326,6 +340,11 @@ query MobilePosScan(
       discountPct
     }
     promotion {
+      id
+      buySku
+      buySize
+      giftSku
+      giftSize
       kind
       buyQty
       getQty
@@ -365,6 +384,14 @@ query MobilePosLastSale {
   }
 }
 
+query MobilePosReceiptPreview($orderId: String!) {
+  bmsPosRecentSales(q: $orderId, limit: 50, deviceOnly: false) {
+    sales {
+      ...MobilePosReceiptFields
+    }
+  }
+}
+
 query MobilePosParkedSales {
   bmsPosParkedSales {
     parked {
@@ -388,6 +415,12 @@ query MobilePosParkedSales {
         extraLines {
           label
           unitAmount
+        }
+        openItems {
+          label
+          qty
+          unitAmount
+          vatCategory
         }
         pharmacyReview {
           assessmentId
@@ -743,6 +776,12 @@ mutation MobilePosSale($input: BmsPosSaleInput!) {
     serial
     roundingAmount
     replayed
+    pickupQueue {
+      id
+      queueNo
+      label
+    }
+    pickupQueueError
   }
 }
 
@@ -921,6 +960,12 @@ mutation MobileRestaurantSettleCheck(
   $input: BmsPosRestaurantSettleCheckInput!
 ) {
   bmsPosRestaurantSettleCheck(checkId: $checkId, input: $input) {
+    pickupQueue {
+      id
+      queueNo
+      label
+    }
+    pickupQueueError
     status
     reason
     orderId
@@ -1139,6 +1184,8 @@ query MobilePosPurchaseOrders($credentials: BmsPosCredentialsInput!) {
         unitCost
         supplierSku
         supplierProductName
+        supplierUnitName
+        baseQtyPerSupplierUnit
       }
     }
   }
@@ -1169,6 +1216,8 @@ query MobilePosPurchaseOrder(
       unitCost
       supplierSku
       supplierProductName
+      supplierUnitName
+      baseQtyPerSupplierUnit
     }
   }
 }
@@ -1201,6 +1250,46 @@ query MobileRestaurantQrOrders {
       }
     }
   }
+}
+
+query MobileRestaurantKioskOrders($requestCode: String) {
+  bmsPosRestaurantKioskOrders(requestCode: $requestCode) {
+    active
+      pendingCount
+      openShiftCount
+    submissions {
+      id serviceMode status checkId checkStatus orderId
+      tableCode tableName areaName splitGroupNo
+      submittedAt reviewedAt rejectionReason
+      items { sku productName size packQty modifierCodes kitchenNote }
+    }
+  }
+}
+
+mutation MobileRestaurantKioskPreview($input: BmsPosRestaurantKioskPreviewInput!) {
+  bmsPosRestaurantKioskPreview(input: $input) {
+    submissionId serviceMode priceChanged
+    submittedLines { unitPrice lineAmount }
+    quote {
+      fingerprint total
+      lines {
+        sku productName size packQty unitPrice lineAmount
+        modifiers { code name priceDelta }
+      }
+    }
+    check { id version tableId tableCode tableName areaName splitGroupNo openedAt }
+  }
+}
+
+mutation MobileRestaurantKioskAccept($input: BmsPosRestaurantKioskAcceptInput!) {
+  bmsPosRestaurantKioskAccept(input: $input) {
+    status reason replayed kitchenTickets
+    check { id }
+  }
+}
+
+mutation MobileRestaurantKioskReject($input: BmsPosRestaurantKioskRejectInput!) {
+  bmsPosRestaurantKioskReject(input: $input) { status reason replayed }
 }
 
 query MobileRestaurantServiceCalls {
@@ -1920,6 +2009,46 @@ query MobilePosStockCounts($credentials: BmsPosCredentialsInput!) {
     deviceLocationId
     counts {
       ...MobilePosStockCountFields
+    }
+  }
+}
+
+query MobilePosStockSearch(
+  $credentials: BmsPosCredentialsInput!
+  $q: String = ""
+  $limit: Int = 30
+  $offset: Int = 0
+) {
+  bmsPosStockSearch(
+    credentials: $credentials
+    q: $q
+    limit: $limit
+    offset: $offset
+  ) {
+    nextOffset
+    items {
+      sku
+      name
+      size
+      locationId
+      locationName
+      currentStock
+      reservedStock
+      quarantineStock
+      available
+      incomingStock
+      reorderPoint
+      stockPolicy
+      baseUnit
+      displayUnit
+      displayPrecision
+      lotTracked
+      expiryTracked
+      serialTracked
+      bundle
+      transferSupported
+      countSupported
+      operationBlockReason
     }
   }
 }
@@ -2689,5 +2818,27 @@ subscription MobilePaymentChanged {
 subscription MobileOrderChanged {
   bmsOrderChanged {
     ...MobileRealtimeEventFields
+  }
+}
+
+fragment MobilePickupQueueEntryFields on BmsPosPickupQueueEntry {
+  id
+  label
+  status
+  readySource
+  createdAt
+  readyAt
+  calledAt
+}
+
+query MobilePosPickupQueue {
+  bmsPosPickupQueue {
+    ...MobilePickupQueueEntryFields
+  }
+}
+
+mutation MobilePosPickupQueueAction($input: BmsPosPickupQueueActionInput!) {
+  bmsPosPickupQueueAction(input: $input) {
+    ...MobilePickupQueueEntryFields
   }
 }

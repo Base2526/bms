@@ -1,0 +1,3 @@
+<resources>
+    <string name="kiosk_pos_review_acknowledgement">ฉันตรวจรายการใน POS แล้ว (เป็นการยืนยันของพนักงาน ไม่ใช่ผลตรวจจาก server)</string>
+</resources>

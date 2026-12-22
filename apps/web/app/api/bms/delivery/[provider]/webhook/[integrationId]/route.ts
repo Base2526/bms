@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { rateLimit } from "@/lib/bms/rateLimit";
+import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
 import { intakeDeliveryWebhook } from "@/lib/bms/deliveryPlatforms/webhooks";
 import type { DeliveryProvider } from "@/lib/bms/deliveryPlatforms";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readBoundedWebhookText } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,15 +19,15 @@ const PROVIDERS: Readonly<Record<string, DeliveryProvider>> = {
 
 async function handlePOST(
   req: NextRequest,
-  { params }: { params: { provider: string; integrationId: string } },
+  { params }: { params: Promise<{ provider: string; integrationId: string }> },
 ) {
-  const provider = PROVIDERS[params.provider?.toLowerCase()];
-  const integrationId = params.integrationId?.trim();
+  const provider = PROVIDERS[(await params).provider?.toLowerCase()];
+  const integrationId = (await params).integrationId?.trim();
   if (!provider || !UUID.test(integrationId)) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
 
-  const limited = await rateLimit(`delivery-webhook:${provider}:${integrationId}`, 240, 60_000);
+  const limited = await limitUnverifiedWebhook(req, `delivery-webhook:${provider}:${integrationId}`);
   if (!limited.ok) {
     return NextResponse.json(
       { error: "rate limit exceeded" },
@@ -34,20 +35,9 @@ async function handlePOST(
     );
   }
 
-  const declaredLength = Number(req.headers.get("content-length") ?? 0);
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "payload too large" }, { status: 413 });
-  }
-  const bytes = await req.arrayBuffer();
-  if (bytes.byteLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "payload too large" }, { status: 413 });
-  }
-  let rawBody: string;
-  try {
-    rawBody = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return NextResponse.json({ error: "invalid utf-8 payload" }, { status: 400 });
-  }
+  const payload = await readBoundedWebhookText(req, MAX_BODY_BYTES);
+  if (!payload.ok) return NextResponse.json({ error: payload.error }, { status: payload.status });
+  const rawBody = payload.text;
 
   const result = await intakeDeliveryWebhook({ provider, integrationId, rawBody, headers: req.headers });
   switch (result.status) {

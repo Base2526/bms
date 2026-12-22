@@ -1,15 +1,23 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
 import { Card, Statistic, Row, Col, Table, Tag, Button, Alert, DatePicker, Typography, Select, Space, message, Switch } from "antd";
 import { DollarOutlined, ShoppingCartOutlined, ReloadOutlined, InboxOutlined, WarningOutlined, FileExcelOutlined, DownloadOutlined } from "@ant-design/icons";
 import { useState } from "react";
 import { useEffect } from "react";
 import dayjs, { type Dayjs } from "dayjs";
+import { useSearchParams } from "next/navigation";
 import { useIsMobile } from "@/app/hooks/useMediaQuery";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useI18n } from "@/lib/i18nContext";
 import { localizedShopArchetypeLabel } from "@/lib/bms/shopArchetypes";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
+import OperatingCostReport from "./OperatingCostReport";
+import CostAllocationReport from "./CostAllocationReport";
+import RestaurantActualCosts from "./RestaurantActualCosts";
+import NetProfitReport from "./NetProfitReport";
+import KioskAttributionCard from "./KioskAttributionCard";
 
 const { RangePicker } = DatePicker;
 
@@ -28,6 +36,7 @@ const M_GENERATE_REPORT = gql`
 `;
 
 function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string; to: string; locationId?: string; archetype?: string | null }) {
+  const uiText = useUiText();
   const { t } = useI18n();
   const { can } = useBmsPermissions();
   const REPORT_TYPE_OPTIONS = [
@@ -54,6 +63,7 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
   ];
   const [reportType, setReportType] = useState("SALES");
   const [format, setFormat] = useState("XLSX");
+  const statutoryReport = reportType === "VAT_SALES" || reportType === "VAT_PURCHASE" || reportType === "STOCK_LEDGER";
   const [includeSummary, setIncludeSummary] = useState(true);
   const { data, loading, refetch } = useQuery(Q_GENERATED_REPORTS, { fetchPolicy: "cache-and-network" });
   const [generate, { loading: generating }] = useMutation(M_GENERATE_REPORT, {
@@ -74,8 +84,8 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
         <a href="/admin/assistant">/admin/assistant</a> {t("admin_reports.generator_desc_end")}
       </Typography.Paragraph>
       <Space wrap>
-        <Select value={reportType} onChange={setReportType} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
-        <Select value={format} onChange={setFormat} options={FORMAT_OPTIONS} style={{ width: 160 }} />
+        <Select value={reportType} onChange={(value) => { setReportType(value); if ((value === "VAT_SALES" || value === "VAT_PURCHASE" || value === "STOCK_LEDGER") && format === "PDF") setFormat("XLSX"); }} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
+        <Select value={format} onChange={setFormat} options={FORMAT_OPTIONS.filter((option) => !statutoryReport || option.value !== "PDF")} style={{ width: 160 }} />
         <Space size={6}><Switch checked={includeSummary} onChange={setIncludeSummary} size="small" /> {t("admin_reports.ai_summary_label")}</Space>
         <Button
           type="primary"
@@ -109,7 +119,7 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
             render: (v: string | null) => v ? <Typography.Text style={{ maxWidth: 320 }} ellipsis={{ tooltip: v }}>{v}</Typography.Text> : "—",
           },
           { title: t("admin_reports.col_generated_by"), dataIndex: "generatedBy" },
-          { title: t("admin_reports.col_generated_at"), dataIndex: "createdAt", render: (v: string) => new Date(v).toLocaleString() },
+          { title: t("admin_reports.col_generated_at"), dataIndex: "createdAt", render: (v: string) => new Date(v).toLocaleString(uiText.locale) },
           {
             title: "", key: "download",
             render: (_: any, r: any) => r.fileUrl
@@ -123,6 +133,11 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
 }
 
 // ---- GraphQL ------------------------------------------------
+// The branch performance rows are scoped to the active filter. The picker must
+// remain available even when a multi-branch user has not selected a branch yet.
+const Q_REPORT_BRANCHES = gql`
+  query ReportBranches { bmsInventoryIntelligenceLocations { id code name active } }
+`;
 const Q_REPORTS = gql`
   query ($from: String, $to: String, $locationId: ID) {
     bmsSalesSummary(from: $from, to: $to, locationId: $locationId) {
@@ -226,23 +241,53 @@ const baht = (v: number) => `${Number(v).toLocaleString()} ฿`;
 const changeColor = (value: number | null | undefined) => value == null ? undefined : value >= 0 ? "#389e0d" : "#cf1322";
 const changePrefix = (value: number | null | undefined) => value == null ? "—" : value >= 0 ? "+" : "";
 
+function rangeFromUrl(params: { get(name: string): string | null } | null): [Dayjs, Dayjs] | null {
+  const parseDay = (value: string | null) => {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const parsed = dayjs(value);
+    return parsed.isValid() && parsed.format("YYYY-MM-DD") === value ? parsed : null;
+  };
+  const from = parseDay(params?.get("from") ?? null);
+  const to = parseDay(params?.get("to") ?? null);
+  return from && to && !from.isAfter(to) && to.diff(from, "day") <= 366 ? [from, to] : null;
+}
+
 export default function Page() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const isMobile = useIsMobile();
-  const [range, setRange] = useState<[Dayjs, Dayjs]>([dayjs().subtract(29, "day"), dayjs()]);
+  const searchParams = useSearchParams();
+  const searchKey = searchParams?.toString() ?? "";
+  const [range, setRange] = useState<[Dayjs, Dayjs]>(() => rangeFromUrl(searchParams) ?? [dayjs().subtract(29, "day"), dayjs()]);
+  const fromDashboard = searchParams?.get("source") === "dashboard-kpi";
   const [locationId, setLocationId] = useState<string | undefined>();
+  const [kioskRefresh, setKioskRefresh] = useState(0);
+  useEffect(() => {
+    const next = rangeFromUrl(searchParams);
+    if (next) setRange(next);
+  }, [searchKey]);
   const from = range[0].format("YYYY-MM-DD");
   const to = range[1].format("YYYY-MM-DD");
+  const showDashboardNote = fromDashboard && searchParams?.get("from") === from && searchParams?.get("to") === to;
 
   const { data, loading, error, refetch } = useQuery(Q_REPORTS, {
     variables: { from, to, locationId }, fetchPolicy: "cache-and-network",
   });
+  const needsBranch = error?.graphQLErrors?.some((item) =>
+    item.extensions?.reason === "PICK_BRANCH" || item.extensions?.reason === "OUT_OF_SCOPE");
+  const { data: locations, loading: loadingLocations, error: locationsError } = useQuery(Q_REPORT_BRANCHES, {
+    skip: !needsBranch && !locationId, fetchPolicy: "network-only",
+  });
+  const canReadReturns = !!data?.bmsManagementReport && !error && !loading;
   const [posReturns, setPosReturns] = useState<any | null>(null);
-  const [posReturnsLoading, setPosReturnsLoading] = useState(false);
+  const [posReturnsLoading, setPosReturnsLoading] = useState(true);
   const [posReturnAudit, setPosReturnAudit] = useState<any | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setPosReturns(null);
+    setPosReturnAudit(null);
+    if (!canReadReturns) return;
     setPosReturnsLoading(true);
     void (async () => {
       try {
@@ -251,12 +296,14 @@ export default function Page() {
           cache: "no-store",
         });
         const body = await res.json().catch(() => null);
-        if (!cancelled) setPosReturns(body);
+        if (!res.ok || !body || cancelled) return;
         const auditRes = await fetch(`/api/bms/reports/pos-return-audit?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${branchParam}`, {
           cache: "no-store",
         });
         const auditBody = await auditRes.json().catch(() => null);
-        if (!cancelled) setPosReturnAudit(auditBody);
+        if (!auditRes.ok || !auditBody || cancelled) return;
+        setPosReturns(body);
+        setPosReturnAudit(auditBody);
       } catch {
         if (!cancelled) setPosReturns(null);
         if (!cancelled) setPosReturnAudit(null);
@@ -267,14 +314,37 @@ export default function Page() {
     return () => {
       cancelled = true;
     };
-  }, [from, to, locationId]);
-
-  if (error) return <Alert closable type="error" message={t("admin_reports.load_error")} description={error.message} showIcon />;
+  }, [from, to, locationId, canReadReturns]);
 
   const s = data?.bmsSalesSummary;
   const inv = data?.bmsInventorySummary;
   const top = data?.bmsTopSellingProducts || [];
   const management = data?.bmsManagementReport;
+  const branchPicker = (
+    <Select
+      aria-label={t("admin_reports.col_branch")}
+      allowClear={!!locationId}
+      value={locationId || management?.locationId || undefined}
+      loading={loadingLocations}
+      placeholder={t(needsBranch ? "admin_reports.choose_branch" : "admin_reports.all_branches")}
+      style={{ width: isMobile ? "100%" : 220 }}
+      onChange={(value) => setLocationId(value || undefined)}
+      options={locations?.bmsInventoryIntelligenceLocations?.filter((row: any) => row.active)
+        .map((row: any) => ({ value: row.id, label: `${row.code} · ${row.name}` }))
+        ?? (management?.branches || []).map((branch: any) => ({
+          value: branch.locationId, label: `${branch.code} · ${branch.name}`,
+        }))}
+    />
+  );
+  if (needsBranch && !locationsError) return (
+    <div>
+      <AdminPageHeader title={t("admin_reports.page_title")}>{branchPicker}</AdminPageHeader>
+      <Alert key="choose-branch" closable type="info" message={t("admin_reports.choose_branch")} showIcon />
+    </div>
+  );
+  if (error || locationsError) return <Alert closable type="error" message={t("admin_reports.load_error")}
+    description={(locationsError || error)?.message} showIcon />;
+
   const archetypeReport = management?.archetype;
   const reportProfile = archetypeReport?.profile;
   const reportModules = new Set<string>(reportProfile?.moduleKeys || []);
@@ -292,17 +362,8 @@ export default function Page() {
   return (
     <div>
       <AdminPageHeader title={t("admin_reports.page_title")}>
-        <Select
-          allowClear
-          value={locationId}
-          placeholder={t("admin_reports.all_branches")}
-          style={{ width: isMobile ? "100%" : 220 }}
-          onChange={(value) => setLocationId(value || undefined)}
-          options={(management?.branches || []).map((branch: any) => ({
-            value: branch.locationId,
-            label: `${branch.code} · ${branch.name}`,
-          }))}
-        />
+        <Button href="/learn/tax-accounting" target="_blank" rel="noopener noreferrer">{t("admin_reports.tax_accounting_guide")}</Button>
+        {branchPicker}
         <RangePicker value={range} allowClear={false}
           style={{ width: isMobile ? "100%" : undefined }}
           onChange={(v) => v && v[0] && v[1] && setRange([v[0], v[1]])}
@@ -312,7 +373,7 @@ export default function Page() {
             { label: t("admin_reports.preset_this_month"), value: [dayjs().startOf("month"), dayjs()] },
           ]}
         />
-        <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_reports.refresh")}</Button>
+        <Button icon={<ReloadOutlined />} onClick={() => { void refetch(); setKioskRefresh((value) => value + 1); }} loading={loading}>{t("admin_reports.refresh")}</Button>
       </AdminPageHeader>
 
       <Alert
@@ -320,14 +381,20 @@ export default function Page() {
         type="info"
         showIcon
         message={t("admin_reports.archetype_report_title", { archetype: archetypeLabel })}
-        description={t("admin_reports.archetype_report_desc", {
-          group: t(`admin_reports.report_group_${String(reportProfile?.group || "RETAIL").toLowerCase()}`),
-        })}
-        action={<Space wrap>{(reportProfile?.moduleKeys || []).map((key: string) => <Tag key={key}>{key}</Tag>)}</Space>}
+        description={
+          <Space direction="vertical">
+            {t("admin_reports.archetype_report_desc", {
+              group: t(`admin_reports.report_group_${String(reportProfile?.group || "RETAIL").toLowerCase()}`),
+            })}
+            <Space wrap>{(reportProfile?.moduleKeys || []).map((key: string) => <Tag key={key}>{key}</Tag>)}</Space>
+          </Space>
+        }
       />
 
       {/* ---- Sales KPIs ---- */}
-      <Row gutter={[16, 16]}>
+      {showDashboardNote && <Alert closable type="info" showIcon style={{ marginBottom: 12 }}
+        message={t("admin_reports.dashboard_drilldown_note")} />}
+      <Row id="sales-summary" gutter={[16, 16]} style={{ scrollMarginTop: 90 }}>
         <Col xs={24} sm={12} md={8}>
           <Card><Statistic title={t("admin_reports.kpi_sales_range", { from, to })} value={s?.netRevenue ?? 0} precision={0} suffix="฿" prefix={<DollarOutlined />} valueStyle={{ color: "#389e0d" }} /></Card>
         </Col>
@@ -416,10 +483,14 @@ export default function Page() {
           </Card>
         </Col>
       </Row>
+      {reportProfile?.archetype === "restaurant" && <KioskAttributionCard from={from} to={to} locationId={locationId} refreshToken={kioskRefresh} />}
 
+      {canReadReturns && !posReturnsLoading && (!posReturns || !posReturnAudit) ? (
+        <Alert closable type="error" showIcon message={t("admin_reports.load_error")} />
+      ) : <>
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} md={10}>
-          <Card title={t("admin_reports.pos_returns_title")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.pos_returns_title")} loading={!canReadReturns || posReturnsLoading}>
             <Row gutter={[16, 16]}>
               <Col span={8}>
                 <Statistic title={t("admin_reports.return_count")} value={posReturns?.returnCount ?? 0} />
@@ -453,7 +524,7 @@ export default function Page() {
           </Card>
         </Col>
         <Col xs={24} md={14}>
-          <Card title={t("admin_reports.return_log_title")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.return_log_title")} loading={!canReadReturns || posReturnsLoading}>
             <Table
               rowKey="id"
               size="small"
@@ -461,7 +532,7 @@ export default function Page() {
               dataSource={posReturns?.recent || []}
               scroll={{ x: "max-content" }}
               columns={[
-                { title: t("admin_reports.col_when"), dataIndex: "createdAt", render: (v: string) => new Date(v).toLocaleString() },
+                { title: t("admin_reports.col_when"), dataIndex: "createdAt", render: (v: string) => new Date(v).toLocaleString(uiText.locale) },
                 { title: t("admin_reports.col_order"), dataIndex: "orderId" },
                 { title: t("admin_reports.col_channel"), dataIndex: "sourceChannel" },
                 {
@@ -486,7 +557,7 @@ export default function Page() {
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} md={8}>
-          <Card title={t("admin_reports.return_controls_title")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.return_controls_title")} loading={!canReadReturns || posReturnsLoading}>
             <Row gutter={[16, 16]}>
               <Col span={12}>
                 <Statistic title={t("admin_reports.approval_candidates")} value={posReturnAudit?.approvalCandidateCount ?? 0} />
@@ -516,7 +587,7 @@ export default function Page() {
           </Card>
         </Col>
         <Col xs={24} md={16}>
-          <Card title={t("admin_reports.returns_by_cashier")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.returns_by_cashier")} loading={!canReadReturns || posReturnsLoading}>
             <Table
               rowKey="cashier"
               size="small"
@@ -531,6 +602,8 @@ export default function Page() {
           </Card>
         </Col>
       </Row>
+
+      </>}
 
       {/* ---- Top selling ---- */}
       <Card title={t("admin_reports.top_products")} style={{ marginTop: 16 }}>
@@ -585,6 +658,11 @@ export default function Page() {
           />
         )}
       </Card>
+
+      <OperatingCostReport />
+      <CostAllocationReport />
+      <NetProfitReport />
+      <RestaurantActualCosts />
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} lg={12}>

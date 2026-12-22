@@ -32,6 +32,8 @@ import {
   type RestaurantSeedSet,
 } from "./restaurantCatalogSeed";
 import { allocateFakeStaffIdentities } from "./fakeStaffIdentity";
+import { enforceProductQuota, enforceUserQuota } from "./entitlements";
+import { missingFakeRecipeIngredients } from "./devSeedPackage";
 
 const R = (n: number) => Math.floor(Math.random() * n);
 const pick = <T,>(a: T[]): T => a[R(a.length)];
@@ -737,7 +739,10 @@ async function seedRestaurantCatalog(
 ) {
   const client = await getClient();
   try {
-    await client.query("BEGIN");
+    await beginTenantTx(client, tenantId);
+    await client.query(`SELECT id FROM bms_tenants WHERE id = $1 FOR UPDATE`, [tenantId]);
+    const ingredients = seedSet === "recipe" ? await missingFakeRecipeIngredients(tenantId, client) : 0;
+    await enforceProductQuota(tenantId, client, count + ingredients);
     const locationResult = await client.query<{ id: string }>(
       `SELECT id FROM bms_locations WHERE tenant_id = $1 AND active
         ORDER BY (code = 'MAIN') DESC, is_head_office DESC, created_at LIMIT 1`,
@@ -965,6 +970,8 @@ export async function seedFakeProducts(
   archetype?: ShopArchetype | null,
   restaurantSeedSet: RestaurantSeedSet = DEFAULT_RESTAURANT_SEED_SET
 ) {
+  if (!Number.isInteger(count) || count < 0) throw new Error("Invalid product count");
+  if (count === 0) return [];
   // ร้านอาหารมีแคตตาล็อกของตัวเอง (เมนู + วัตถุดิบ + สูตร + สถานีครัว + ตัวเลือก)
   // เพราะชุด food_beverage เป็นอาหารกล่องพร้อมขาย ซึ่งทดสอบครัวไม่ได้เลย
   if (archetype === "restaurant") return seedRestaurantCatalog(tenantId, count, restaurantSeedSet);
@@ -973,7 +980,9 @@ export async function seedFakeProducts(
   if (curated?.length) {
     const client = await getClient();
     try {
-      await client.query("BEGIN");
+      await beginTenantTx(client, tenantId);
+      await client.query(`SELECT id FROM bms_tenants WHERE id = $1 FOR UPDATE`, [tenantId]);
+      await enforceProductQuota(tenantId, client, count);
       const inserted: Array<{ sku: string; name: string; price: string }> = [];
       // SKU ของเส้นทางนี้ deterministic จาก (tenant, archetype, ชื่อสินค้า, ลำดับ)
       // ถ้า index เริ่มที่ 0 ทุกครั้ง การกด seed รอบที่สองจะได้ SKU เดิมแล้วชน
@@ -1130,8 +1139,18 @@ export async function seedFakeProducts(
       RETURNING 1
     )
     SELECT sku, name, price FROM np ORDER BY sku`;
-  const { rows } = await query(sql, [tenantId, count, preset.categories, preset.brands, preset.prefix, salesSurfaces]);
-  return rows;
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    await client.query(`SELECT id FROM bms_tenants WHERE id = $1 FOR UPDATE`, [tenantId]);
+    await enforceProductQuota(tenantId, client, count);
+    const { rows } = await client.query(sql, [tenantId, count, preset.categories, preset.brands, preset.prefix, salesSurfaces]);
+    await client.query("COMMIT");
+    return rows;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally { client.release(); }
 }
 
 export async function seedFakeCustomers(tenantId: string, count: number) {
@@ -1747,6 +1766,12 @@ export async function seedFakeRestockSubscriptions(tenantId: string, count: numb
   const createdConversations: Array<{ id: string; customerId: string; customerName: string; customerRef: string; channel: string }> = [];
   const inStockKeys = new Set<string>();
   const outOfStockKeys = new Set<string>();
+  // `bms_restock_subscriptions_identity_key` permits only one subscription for the same
+  // channel/customer/product/size. Every fifth fixture intentionally reuses a conversation, but
+  // its randomly selected variant can be the same as an earlier row in that conversation. Keep
+  // that useful multi-subscription scenario while falling back to a fresh conversation whenever
+  // the generated identity would collide inside this batch.
+  const subscriptionIdentityKeys = new Set<string>();
 
   for (let i = 0; i < count; i++) {
     const scenario = pick([...RESTOCK_SCENARIOS]);
@@ -1757,6 +1782,11 @@ export async function seedFakeRestockSubscriptions(tenantId: string, count: numb
     else outOfStockKeys.add(variantKey);
 
     let conversation = createdConversations.length && i % 5 === 4 ? pick(createdConversations) : null;
+    if (conversation && subscriptionIdentityKeys.has(
+      `${conversation.channel}::${conversation.customerRef}::${variant.sku}::${variant.size}`
+    )) {
+      conversation = null;
+    }
     if (!conversation) {
       const customer = pick(customers);
       const channel = pick([...RESTOCK_CHANNELS]);
@@ -1816,6 +1846,10 @@ export async function seedFakeRestockSubscriptions(tenantId: string, count: numb
         minutesAgo(29 + R(60 * 24 * 4)),
       ]);
     }
+
+    subscriptionIdentityKeys.add(
+      `${conversation.channel}::${conversation.customerRef}::${variant.sku}::${variant.size}`
+    );
 
     const subscriptionId = uuid();
     const requestedQty = 1 + R(3);
@@ -2019,6 +2053,8 @@ export async function seedFakeStaff(
   generatedBy?: string | number,
   archetype?: ShopArchetype | null
 ) {
+  if (!Number.isInteger(count) || count < 0) throw new Error("Invalid user count");
+  if (count === 0) return [];
   const passwordHash = await bcrypt.hash("password123", 10);
   const roleSequence = staffRolesForArchetype(archetype);
   const client = await getClient();
@@ -2026,6 +2062,8 @@ export async function seedFakeStaff(
     // `users` is intentionally not granted to bms_app; user administration uses
     // the privileged app connection and explicit tenant predicates instead.
     await client.query("BEGIN");
+    await client.query(`SELECT set_config('bms.tenant_id', $1, true)`, [tenantId]);
+    await enforceUserQuota(tenantId, client, count);
     if (generatedBy != null) {
       await client.query(`SELECT set_config('app.editor_id', $1, true)`, [String(generatedBy)]);
     }
@@ -2265,6 +2303,9 @@ export async function seedFakeBoardGameCafe(tenantId: string, requestedTables: n
       row.id, tenantId, locationId, row.areaId, row.code, row.name, row.seats, index + 1, row.blocked,
     ]));
 
+    // Do not invent authoritative branch hours for a sample floor. Operators
+    // configure the real denominator; fake cleanup must not touch their schedule.
+
     const rateRows = [
       { id: uuid(), code: `FAKE_GENERAL_${token}`, name: "FAKE ทั่วไป 50 บาท/ชม.", type: "GENERAL", price: 50, minimum: 60, rounding: 30, grace: 10 },
       { id: uuid(), code: `FAKE_STUDENT_${token}`, name: "FAKE นักเรียน 40 บาท/ชม.", type: "STUDENT", price: 40, minimum: 60, rounding: 30, grace: 10 },
@@ -2338,6 +2379,12 @@ export async function seedFakeBoardGameCafe(tenantId: string, requestedTables: n
         ]
       );
       await client.query(
+        `INSERT INTO bms_board_game_table_occupancy
+           (tenant_id, location_id, table_id, seating_id, started_at)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [tenantId, locationId, tableRows[index].id, seatingId, startedAt],
+      );
+      await client.query(
         `INSERT INTO bms_board_game_sessions
            (id, tenant_id, location_id, table_id, seating_id, status, billing_mode, guest_count,
             expected_duration_minutes, started_at, expected_end_at, ended_at, alert_before_minutes,
@@ -2352,6 +2399,12 @@ export async function seedFakeBoardGameCafe(tenantId: string, requestedTables: n
           isClosing ? `fake-settle-${token}-${index}` : null,
           isClosing ? `fake-settle-hash-${token}-${index}` : null,
         ]
+      );
+      await client.query(
+        `INSERT INTO bms_board_game_session_table_occupancy
+           (tenant_id,location_id,session_id,table_id,started_at)
+         VALUES($1,$2,$3,$4,$5)`,
+        [tenantId, locationId, id, tableRows[index].id, startedAt],
       );
       sessions.push({ id, status: isClosing ? "CLOSING" : "OPEN", tableId: tableRows[index].id, startedAt, endedAt });
 
@@ -2390,13 +2443,14 @@ export async function seedFakeBoardGameCafe(tenantId: string, requestedTables: n
           `INSERT INTO bms_board_game_session_participants
              (id, tenant_id, session_id, billing_group_id, rate_id, customer_id, display_name,
               participant_type, billable, hourly_rate_snapshot, minimum_minutes_snapshot,
-              rounding_minutes_snapshot, grace_minutes_snapshot, billing_group_no, joined_at, left_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,$12,$13,$14,$15)`,
+              rounding_minutes_snapshot, grace_minutes_snapshot, rate_code_snapshot,
+              rate_name_snapshot, billing_group_no, joined_at, left_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
           [
             participantId, tenantId, id, billingGroupId, rate.id, memberId,
             memberId ? `FAKE Member ${personIndex + 1}` : `FAKE Guest ${personIndex + 1}`,
             rate.type, rate.price, rate.minimum, rate.rounding, rate.grace,
-            billingGroupNo, startedAt, endedAt,
+            rate.code, rate.name, billingGroupNo, startedAt, endedAt,
           ]
         );
         participants.push({ id: participantId, sessionId: id, rateId: rate.id });
@@ -2435,6 +2489,12 @@ export async function seedFakeBoardGameCafe(tenantId: string, requestedTables: n
       ]
     );
     await client.query(
+      `INSERT INTO bms_board_game_table_occupancy
+         (tenant_id, location_id, table_id, seating_id, started_at, ended_at, end_reason)
+       VALUES ($1,$2,$3,$4,$5,$6,'CANCELLED')`,
+      [tenantId, locationId, tableRows[0].id, cancelledSeatingId, cancelledStart, cancelledEnd],
+    );
+    await client.query(
       `INSERT INTO bms_board_game_sessions
          (id, tenant_id, location_id, table_id, seating_id, status, billing_mode, guest_count,
           started_at, ended_at, note, open_idempotency_key, open_request_hash,
@@ -2446,6 +2506,12 @@ export async function seedFakeBoardGameCafe(tenantId: string, requestedTables: n
         `FAKE cancelled session ${token}`, `fake-open-${token}-cancelled`, `fake-open-hash-${token}-cancelled`,
         `fake-cancel-${token}`, `fake-cancel-hash-${token}`,
       ]
+    );
+    await client.query(
+      `INSERT INTO bms_board_game_session_table_occupancy
+         (tenant_id,location_id,session_id,table_id,started_at,ended_at,end_reason)
+       VALUES($1,$2,$3,$4,$5,$6,'CANCELLED')`,
+      [tenantId, locationId, cancelledSessionId, tableRows[0].id, cancelledStart, cancelledEnd],
     );
     await client.query(
       `INSERT INTO bms_board_game_billing_groups

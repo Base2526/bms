@@ -13,16 +13,11 @@
 // createContext(), which is the choke point nearly every admin action goes
 // through (GraphQL is where BMS business logic lives, per CLAUDE.md).
 //
-// Fail-open on purpose: if Redis is unreachable, we trust the JWT alone
-// (same behavior as before this feature existed) rather than locking every
-// admin out because of an infra blip. This mirrors the existing
-// fail-open convention in lib/cache.ts and lib/bms/failureAlert.ts.
+// A missing registry entry or unavailable Redis denies admin access. A valid
+// JWT alone cannot prove that the session has not been revoked.
 //
-// Known gap: server-rendered admin pages that call verifyAdminSession()
-// directly (layout.tsx gates) still trust the JWT alone — only requests
-// through the GraphQL API re-check Redis. In this app that covers every
-// mutation and almost every read, since page shells fetch their real data
-// over GraphQL immediately after render.
+// The shared cookie verifier checks this registry before server-rendered
+// admin pages or API adapters may trust an admin session.
 // =============================================================
 
 import Redis from "ioredis";
@@ -36,7 +31,7 @@ const client = new Redis(url, {
 });
 
 client.on("error", (err) => {
-  console.error("[redisSession] redis error (ignored, trusting JWT alone)", err?.message ?? err);
+  console.error("[redisSession] redis error", err?.name || "RedisError");
 });
 
 const sessionKey = (jti: string) => `session:admin:${jti}`;
@@ -45,22 +40,20 @@ export async function createAdminSession(jti: string, userId: string | number, t
   try {
     await client.set(sessionKey(jti), String(userId), "EX", ttlSeconds);
   } catch (err: any) {
-    console.error("[redisSession] create failed (login still succeeds, revocation just won't apply)", err?.message ?? err);
+    console.error("[redisSession] create failed closed", err?.name || "RedisError");
+    throw new Error("Admin session store unavailable");
   }
 }
 
-/**
- * Fail-open: Redis error or no `jti` on the token (tokens minted before this
- * feature shipped) → treat as active, i.e. trust the JWT's own `exp`.
- */
+/** Tokens without a registry id and Redis outages cannot prove active state. */
 export async function isAdminSessionActive(jti: string | undefined | null): Promise<boolean> {
-  if (!jti) return true;
+  if (!jti) return false;
   try {
     const exists = await client.exists(sessionKey(jti));
     return exists === 1;
   } catch (err: any) {
-    console.error("[redisSession] check failed (ignored, trusting JWT)", err?.message ?? err);
-    return true;
+    console.error("[redisSession] check failed closed", err?.name || "RedisError");
+    return false;
   }
 }
 
@@ -88,6 +81,7 @@ export async function revokeAdminSession(jti: string | undefined | null): Promis
   try {
     await client.del(sessionKey(jti));
   } catch (err: any) {
-    console.error("[redisSession] revoke failed (ignored)", err?.message ?? err);
+    console.error("[redisSession] revoke failed closed", err?.name || "RedisError");
+    throw new Error("Admin session store unavailable");
   }
 }

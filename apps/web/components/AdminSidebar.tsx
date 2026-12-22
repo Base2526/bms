@@ -1,5 +1,8 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 import Link from 'next/link';
+import { aiCreditCapacity } from '@/lib/aiUsageClient';
 import { Layout, Menu, Avatar, Button, Dropdown, message, Tooltip, Drawer, Badge, Skeleton, Segmented } from 'antd';
 import type { MenuProps } from 'antd';
 import {
@@ -70,9 +73,13 @@ import {
   ProfileOutlined,
   ControlOutlined,
   MoreOutlined,
+  GlobalOutlined,
   DownloadOutlined,
+  CloudUploadOutlined,
 } from '@ant-design/icons';
 import { usePathname, useRouter } from 'next/navigation';
+import { setLangCookie } from '@/lib/lang';
+import type { Lang } from '@/i18n';
 import { gql, useQuery } from '@apollo/client';
 import { useBmsPermissions } from '@/app/hooks/useBmsPermissions';
 import { useIsMobile } from '@/app/hooks/useMediaQuery';
@@ -97,6 +104,7 @@ import AdminCommandPalette from '@/components/work-assistant/AdminCommandPalette
 const Q_SIDEBAR_BOOTSTRAP = gql`
   query {
     bmsIsPlatformAdmin
+    bmsActingTenant { id }
     bmsStoreProfile {
       businessArchetype
     }
@@ -119,7 +127,7 @@ const Q_AI_PROVIDER_HEALTH_COUNT = gql`query { bmsAiProviderHealthCount }`;
 const Q_AI_USAGE = gql`
   query {
     bmsAiConfig { has_key }
-    bmsAiUsage { count limit remaining unlimited }
+    bmsAiUsage { billingMode count limit remaining unlimited grantedCredits bonusCredits adjustedCredits }
   }
 `;
 const COLLAPSE_STORAGE_KEY = 'bms_admin_sidebar_collapsed';
@@ -235,20 +243,33 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'overview.dashboard': <DashboardOutlined />,
   'overview.getting-started': <ThunderboltOutlined />,
   'sales.orders': <OrderedListOutlined />,
+  'sales.return-requests': <AuditOutlined />,
+  'sales.quotations': <FileTextOutlined />,
   'sales.shipment': <CarOutlined />,
   'sales.pos-shifts': <ProfileOutlined />,
+  'sales.operations': <ProfileOutlined />,
+  'sales.clinic': <FileSearchOutlined />,
   'sales.kitchen': <CoffeeOutlined />,
   'sales.restaurant-floor': <ShopOutlined />,
+  'sales.restaurant-planning': <BarChartOutlined />,
+  'sales.restaurant-templates': <FileTextOutlined />,
+  'sales.retail-kiosk': <ShopOutlined />,
   'sales.delivery-platforms': <CloudOutlined />,
   'platform.delivery-provider-settings': <ApiOutlined />,
+  'platform.master-data': <DatabaseOutlined />,
   'sales.board-game': <AppstoreOutlined />,
   'sales.pos-manual': <ReadOutlined />,
   'inventory.products': <ShoppingCartOutlined />,
+  'inventory.product-specs': <ProfileOutlined />,
+  'inventory.weighted-prices': <ProfileOutlined />,
   'inventory.stock-models': <BuildOutlined />,
   'inventory.product-packs': <ScanOutlined />,
   'inventory.product-labels': <PrinterOutlined />,
   'inventory.purchase': <ImportOutlined />,
+  'inventory.fish-intake': <ImportOutlined />,
+  'inventory.fish-owner': <ProfileOutlined />,
   'inventory.stock-transfers': <SwapOutlined />,
+  'inventory.branch-requisitions': <SwapOutlined />,
   'inventory.stock-counts': <ContainerOutlined />,
   'inventory.wastage': <DeleteOutlined />,
   'customers.inbox': <MessageOutlined />,
@@ -260,15 +281,19 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'customers.promotions': <GiftOutlined />,
   'customers.followup-rules': <BranchesOutlined />,
   'customers.followup-queue': <ClockCircleOutlined />,
+  'customers.retention-campaigns': <MessageOutlined />,
   'finance.payment': <DollarOutlined />,
   'finance.receivables': <AuditOutlined />,
   'finance.tax-documents': <FileTextOutlined />,
   'finance.expenses': <AuditOutlined />,
+  'finance.payroll': <DollarOutlined />,
+  'finance.bank-reconciliation': <BankOutlined />,
   'finance.commission': <PercentageOutlined />,
   'finance.reports': <BarChartOutlined />,
   'shopfloor.pharmacy-queue': <AlertOutlined />,
   'shopfloor.pharmacy-intake-lab': <FileSearchOutlined />,
   'shopfloor.pharmacy-protocols': <FileProtectOutlined />,
+  'shopfloor.pharmacy-guidance': <MedicineBoxOutlined />,
   'shopfloor.pharmacist-licenses': <IdcardOutlined />,
   'shopfloor.pharmacist-manual': <ReadOutlined />,
   'settings.store': <ApiOutlined />,
@@ -280,6 +305,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'settings.revisions': <HistoryOutlined />,
   'settings.audit': <ProfileOutlined />,
   'settings.billing': <CreditCardOutlined />,
+  'settings.ai-history': <FileTextOutlined />,
   'settings.ai-quality': <FundViewOutlined />,
   'settings.playground': <ExperimentOutlined />,
   'settings.support-diagnostics': <CustomerServiceOutlined />,
@@ -287,7 +313,10 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'settings.manual': <BookOutlined />,
   'platform.tenants': <BankOutlined />,
   'platform.retail-local-licenses': <SafetyCertificateOutlined />,
+  'settings.local-license': <SafetyCertificateOutlined />,
   'platform.retail-local-releases': <DownloadOutlined />,
+  'platform.retail-local-runtime-releases': <CloudUploadOutlined />,
+  'platform.installer-reports': <BugOutlined />,
   'platform.roles': <SnippetsOutlined />,
   'platform.report-schedule': <ScheduleOutlined />,
   'platform.support-tickets': <CustomerServiceOutlined />,
@@ -298,7 +327,9 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'platform.mail-log': <MailOutlined />,
   'platform.operations-schedule': <ControlOutlined />,
   'platform.auth-settings': <KeyOutlined />,
+  'platform.app-downloads': <DownloadOutlined />,
   'platform.system-health': <HeartOutlined />,
+  'platform.ui-journeys': <PartitionOutlined />,
   'platform.env': <EnvironmentOutlined />,
   'platform.sql-console': <CodeOutlined />,
   'platform.fake-data': <ThunderboltOutlined />,
@@ -306,8 +337,9 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
 
 const WORKSPACE_STORAGE_KEY = 'bms_admin_workspace';
 
-export default function AdminSidebar() {
-  const { t, lang } = useI18n();
+export default function AdminSidebar({ retailLocal = false }: { retailLocal?: boolean }) {
+  const uiText = useUiText();
+  const { t, lang, setLang } = useI18n();
   const pathname = usePathname()!;
   const router = useRouter();
   // จอมือถือไม่มีที่ให้ rail 64px (เหลือเนื้อหา ~272px บนจอ 360px) → ซ่อน Sider ทั้งตัว
@@ -395,32 +427,43 @@ export default function AdminSidebar() {
   });
   const aiProviderHealthCount: number = aiProviderHealthData?.bmsAiProviderHealthCount ?? 0;
 
-  // โควตา AI (shared key ฟรี) — poll ห่างกว่า inbox/channel เพราะเปลี่ยนไม่บ่อย (นับเป็นเดือน ไม่ใช่วินาที)
-  const { data: aiData } = useQuery(Q_AI_USAGE, {
-    fetchPolicy: 'cache-first', pollInterval: 300000,
+  // Local mutations refresh immediately via Apollo; polling covers webhook/worker use.
+  const { data: aiData, refetch: refetchAiUsage } = useQuery(Q_AI_USAGE, {
+    fetchPolicy: 'cache-and-network', pollInterval: 30000,
   });
-  const aiHasKey: boolean = aiData?.bmsAiConfig?.has_key ?? false;
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void refetchAiUsage().catch(() => undefined); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [refetchAiUsage]);
   const aiUsage = aiData?.bmsAiUsage;
-  const aiOverLimit = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.remaining === 0;
-  const aiNearLimit = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.limit > 0 && aiUsage.remaining > 0 && aiUsage.remaining <= aiUsage.limit * 0.2;
-  const aiShouldShow = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.limit > 0;
+  const localAi = retailLocal || aiUsage?.billingMode?.startsWith('LOCAL_');
+  const localAiUnconfigured = aiUsage?.billingMode === 'LOCAL_UNCONFIGURED';
+  const localAiLabel = aiUsage ? t(localAiUnconfigured ? 'retail_local_ai.unconfigured' : 'retail_local_ai.own_key') : t('retail_local_ai.title');
+  const aiCapacity = localAi ? 0 : aiCreditCapacity(aiUsage);
+  const aiOverLimit = !localAi && aiUsage && (!aiUsage.unlimited && aiUsage.remaining === 0);
+  const aiNearLimit = !localAi && aiUsage && !aiUsage.unlimited && aiCapacity > 0 && aiUsage.remaining > 0 && aiUsage.remaining <= aiCapacity * 0.2;
+  const aiShouldShow = !localAi && aiUsage && !aiUsage.unlimited && aiCapacity > 0;
   const aiNeedsManualAttention = aiOverLimit && inboxUnread > 0;
   const aiTone = aiOverLimit ? '#e5484d' : aiNearLimit ? '#d48806' : '#1677ff';
   const aiBg = aiOverLimit ? 'rgba(229,72,77,0.1)' : aiNearLimit ? 'rgba(212,136,6,0.1)' : 'rgba(22,119,255,0.1)';
-  const aiTooltip = aiOverLimit
+  const aiTooltip = localAi ? localAiLabel : aiOverLimit
     ? aiNeedsManualAttention
       ? t('admin.ai_tooltip_exhausted_pending', { n: inboxUnread })
       : t('admin.ai_tooltip_exhausted')
     : aiNearLimit
-      ? t('admin.ai_tooltip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiUsage?.limit ?? 0 })
-      : t('admin.ai_tooltip_normal', { count: aiUsage?.count ?? 0, limit: aiUsage?.limit ?? 0 });
+      ? t('admin.ai_tooltip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiCapacity })
+      : aiUsage?.unlimited
+        ? t('admin.ai_unlimited')
+        : t('admin.ai_tooltip_normal', { count: aiUsage?.count ?? 0, limit: aiCapacity });
   const aiStripText = aiOverLimit
     ? aiNeedsManualAttention
       ? t('admin.ai_strip_exhausted_pending', { n: inboxUnread })
       : t('admin.ai_strip_exhausted')
     : aiNearLimit
-      ? t('admin.ai_strip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiUsage?.limit ?? 0 })
-      : t('admin.ai_strip_normal', { count: aiUsage?.count ?? 0, limit: aiUsage?.limit ?? 0 });
+      ? t('admin.ai_strip_near_limit', { remaining: aiUsage?.remaining ?? 0, limit: aiCapacity })
+      : t('admin.ai_strip_normal', { count: aiUsage?.count ?? 0, limit: aiCapacity });
 
   // จำสถานะ ย่อ/ขยาย ข้ามหน้า (localStorage) — ผสมกับจอแคบ (breakpoint="lg" ของ Sider ด้านล่าง)
   // ต้องคำนวณทั้งสองเงื่อนไขในเอฟเฟกต์เดียวกัน ไม่งั้นเอฟเฟกต์ breakpoint ของ Sider (child)
@@ -455,10 +498,10 @@ export default function AdminSidebar() {
     const res = await fetch('/api/auth/logout-admin', { method: 'POST' });
     refreshSession();
     if (res.ok) {
-      message.success('Logged out');
+      message.success(uiText("admin_ui.en_logged_out_25edf"));
       window.location.href = '/admin/login';
     } else {
-      message.error('Logout failed');
+      message.error(uiText("admin_ui.en_logout_failed_d2313"));
     }
   }
 
@@ -466,9 +509,11 @@ export default function AdminSidebar() {
   // ไฟล์นี้เหลือหน้าที่ 3 อย่าง: ผูกไอคอน, ผูก badge จากตัวนับที่ poll อยู่แล้ว, และเรนเดอร์
   // ⚠️ การซ่อนเมนูไม่ใช่การกันสิทธิ์ — ทุกหน้ายังตรวจสิทธิ์ของตัวเองฝั่ง server เหมือนเดิม
   const navContext: AdminNavContext = {
+    retailLocal,
     can,
     isPlatformAdmin,
     isAdministrator,
+    hasActingTenant: Boolean(bootstrapData?.bmsActingTenant?.id),
     archetype: bootstrapData?.bmsStoreProfile?.businessArchetype ?? null,
     kitchenBoardEnabled,
     wastageEnabled: bootstrapData?.bmsWastageEnabled === true,
@@ -501,7 +546,7 @@ export default function AdminSidebar() {
   // เพราะประโยชน์หลักคือกระโดดข้ามพื้นที่ได้โดยไม่ต้องสลับสวิตช์ก่อน (ดู searchableAdminNavItems)
   const [paletteOpen, setPaletteOpen] = useState(false);
   const searchableItems = searchableAdminNavItems(navContext);
-  const labelForNavItem = (item: AdminNavItem) => t(item.labelKey);
+  const labelForNavItem = (item: AdminNavItem) => t(localAi && item.id === 'settings.billing' ? 'retail_local_ai.title' : item.labelKey);
   const sectionLabelForNavItem = (item: AdminNavItem) => t(ADMIN_NAV_SECTION_LABELS[item.section]);
   const iconForNavItem = (item: AdminNavItem) => NAV_ICONS[item.id] ?? <AppstoreOutlined />;
   useEffect(() => {
@@ -531,7 +576,7 @@ export default function AdminSidebar() {
     item.id === 'shopfloor.pharmacy-queue'
       ? pharmacyQueueLink(
           item.route,
-          t(item.labelKey),
+          labelForNavItem(item),
           effectiveCollapsed,
           pharmacyEmergencyCount,
           pharmacyPendingConfirmationCount,
@@ -540,7 +585,7 @@ export default function AdminSidebar() {
         )
       : link(
           item.route,
-          t(item.labelKey),
+          labelForNavItem(item),
           NAV_ICONS[item.id] ?? <AppstoreOutlined />,
           item.badge ? badgeCounts[item.badge] : 0,
           effectiveCollapsed,
@@ -580,8 +625,8 @@ export default function AdminSidebar() {
   // สัดส่วนโควตาที่ใช้ไป — วาดเป็นวงแหวนรอบไอคอนบนแถวผู้ช่วย (RING_CIRCUMFERENCE) แทนตัวเลขที่
   // ต้องอ่านแล้วคำนวณเอง หรือ tooltip ที่ hover ไม่ได้บนจอสัมผัส (เจอจากภาพหน้าจอจริง) ·
   // `quotaMeter` (แถบเต็มความกว้าง) เหลือไว้แค่กรณีเดียว: รางย่อตอนไม่มีแถว/ไอคอนให้วงล้อม
-  const aiQuotaPct = aiShouldShow && aiUsage?.limit
-    ? Math.min(100, Math.max(0, ((aiUsage.count ?? 0) / aiUsage.limit) * 100))
+  const aiQuotaPct = aiShouldShow && aiCapacity
+    ? Math.min(100, Math.max(0, ((aiUsage.count ?? 0) / aiCapacity) * 100))
     : 0;
   // r = 15.9155 ทำให้เส้นรอบวง ≈ 100 พอดี — dasharray รับเปอร์เซ็นต์ตรง ๆ ได้โดยไม่ต้องคูณ 2πr เอง
   const RING_R = 15.9155;
@@ -597,6 +642,13 @@ export default function AdminSidebar() {
   // ⚠️ เมนูนี้ถือเฉพาะสิ่งที่แถบ *ในโหมดนั้น* ไม่มีเป้าของตัวเองให้ — ตอนขยายทั้งผู้ช่วยและโปรไฟล์
   // มีแถวของตัวเองอยู่แล้ว การใส่ซ้ำคือสองทางไปที่เดียวกันที่ห่างกัน 40px (เหตุผลเดียวกับที่ไม่ใส่
   // "สลับธีม") · ตอนย่อรางกว้าง 64px ไม่มีที่ให้แถวไหนเลย เมนูจึงต้องรับทั้งสองไว้แทน
+  const changeLanguage = (nextLanguage: Lang) => {
+    if (nextLanguage === lang) return;
+    setLangCookie(nextLanguage);
+    setLang?.(nextLanguage);
+    // Refresh server copy in place, retaining client forms and pending commands.
+    router.refresh();
+  };
   const accountMenuItems = (compact: boolean): MenuProps['items'] => [
     ...(compact
       ? [{
@@ -613,6 +665,17 @@ export default function AdminSidebar() {
           label: <Link href="/admin/profile">{t('admin.profile')}</Link>,
         }]
       : []),
+    {
+      key: 'language',
+      icon: <GlobalOutlined />,
+      label: t('settingsPage.language'),
+      children: (['th', 'en'] as const).map(language => ({
+        key: `language-${language}`,
+        disabled: language === lang,
+        label: <span data-admin-language={language}>{language === 'th' ? t('settingsPage.language_th') : t('settingsPage.language_en')}</span>,
+        onClick: () => changeLanguage(language),
+      })),
+    },
     { type: 'divider' },
     { key: 'logout', icon: <LogoutOutlined />, danger: true, label: t('admin.logout'), onClick: onLogout },
   ];
@@ -632,7 +695,7 @@ export default function AdminSidebar() {
         {!mini && (
           <Link href="/admin" style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--app-text)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden' }}>
             <ShopOutlined />
-            <span>BMS</span>
+            <span>BMS POS+</span>
           </Link>
         )}
         {!inDrawer && (
@@ -754,10 +817,11 @@ export default function AdminSidebar() {
             จึงยอมให้ดังและกินที่เพิ่มเฉพาะตอนนั้น */}
         {(!mini || aiOverLimit) && (
           <div style={{ padding: mini ? '10px 10px 0' : '8px 10px 0' }}>
-            <Tooltip title={aiShouldShow ? aiTooltip : mini ? t('admin_nav.assistant') : ''} placement="right">
+            <Tooltip title={aiUsage ? aiTooltip : mini ? t('admin_nav.assistant') : ''} placement="right">
               <Link
                 className="bms-sider-quiet"
-                href={aiOverLimit ? '/admin/settings' : '/admin/assistant'}
+                aria-label={aiUsage ? aiTooltip : t('admin_nav.assistant')}
+                href={localAiUnconfigured ? '/admin/settings?focus=ai' : aiOverLimit ? '/admin/settings' : '/admin/assistant'}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 8, height: 32,
                   justifyContent: mini ? 'center' : 'flex-start',
@@ -766,8 +830,7 @@ export default function AdminSidebar() {
                   color: aiOverLimit || aiNearLimit ? aiTone : 'var(--app-text)',
                 }}
               >
-                {/* วงแหวน 24px รอบไอคอน — สัดส่วนอ่านออกโดยไม่ต้องมองตัวเลข · ไม่วาดวงเลย
-                    ตอนร้านมี AI Key เอง (aiShouldShow=false) เพราะไม่มีโควตาให้บอกสัดส่วน */}
+                {/* Finite shared credits get a ring, including shops that also have BYOK. */}
                 <span style={{ position: 'relative', width: 24, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   {aiShouldShow && (
                     <svg viewBox="0 0 36 36" style={{ position: 'absolute', inset: 0, transform: 'rotate(-90deg)' }}>
@@ -793,17 +856,16 @@ export default function AdminSidebar() {
                       flex: 1, minWidth: 0, fontSize: 13, fontWeight: aiOverLimit ? 600 : 400,
                       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     }}>
-                      {aiOverLimit ? aiStripText : t('admin_nav.assistant')}
+                      {localAi ? localAiLabel : aiOverLimit ? aiStripText : t('admin_nav.assistant')}
                     </span>
-                    {aiShouldShow && !aiOverLimit && (
+                    {!localAi && (aiShouldShow || aiUsage?.unlimited) && !aiOverLimit && (
                       <span style={{
                         flexShrink: 0, fontSize: 11, fontVariantNumeric: 'tabular-nums',
                         color: aiNearLimit ? aiTone : 'var(--text-secondary)',
                         fontWeight: aiNearLimit ? 600 : 400,
                       }}>
-                        {aiNearLimit
-                          ? t('admin.ai_quota_remaining', { remaining: aiUsage?.remaining ?? 0 })
-                          : t('admin.ai_quota_count', { count: aiUsage?.count ?? 0, limit: aiUsage?.limit ?? 0 })}
+                        {aiUsage?.unlimited ? t('admin.ai_unlimited')
+                          : t('admin.ai_quota_remaining', { remaining: aiUsage?.remaining ?? 0, limit: aiCapacity })}
                       </span>
                     )}
                   </>
@@ -834,7 +896,7 @@ export default function AdminSidebar() {
                     color: 'var(--app-text)', font: 'inherit',
                   }}
                 >
-                  <Avatar size={26} src={admin.avatar || undefined} icon={<UserOutlined />} />
+                  <Avatar data-admin-sidebar-avatar size={26} src={admin.avatar || undefined} icon={<UserOutlined />} />
                 </button>
               </Dropdown>
             ) : (
@@ -850,7 +912,7 @@ export default function AdminSidebar() {
                     height: 34, padding: 4, borderRadius: 8, color: 'var(--app-text)',
                   }}
                 >
-                  <Avatar size={26} src={admin.avatar || undefined} icon={<UserOutlined />} />
+                  <Avatar data-admin-sidebar-avatar size={26} src={admin.avatar || undefined} icon={<UserOutlined />} />
                   <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
                     <span style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {admin.name || admin.username || admin.email}
@@ -911,7 +973,7 @@ export default function AdminSidebar() {
             style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--app-text)', fontWeight: 600 }}
           >
             <ShopOutlined />
-            <span>BMS</span>
+            <span>BMS POS+</span>
           </Link>
           {canViewInbox && alerts > 0 && (
             <Link href="/admin/inbox" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
@@ -922,7 +984,7 @@ export default function AdminSidebar() {
           )}
           {admin && (
             <Link href="/admin/profile" style={{ marginLeft: canViewInbox && alerts > 0 ? 0 : 'auto', display: 'flex' }}>
-              <Avatar size={28} src={admin.avatar || undefined} icon={<UserOutlined />} />
+              <Avatar data-admin-sidebar-avatar size={28} src={admin.avatar || undefined} icon={<UserOutlined />} />
             </Link>
           )}
         </div>

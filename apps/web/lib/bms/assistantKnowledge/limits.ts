@@ -87,7 +87,7 @@ export const SYSTEM_LIMITS: readonly SystemLimitGroup[] = [
         "เปลี่ยนชื่อสถานีได้ ประวัติไม่เปลี่ยนตาม: ตั๋วเก็บชื่อสถานี ณ เวลาที่ครัวเห็น ส่วนเกณฑ์เวลาย้ายไปกับชื่อใหม่ให้เอง",
         "ปิดสถานีคือปิดใช้งาน ไม่ใช่ลบ — ตั๋วเก่าและประวัติยังอยู่ครบ และสถานีที่ปิดแล้วแต่ยังมีของค้างในครัวยังมีปุ่มบนกระดาน",
         "ปิดสถานีที่ยังมีเมนูเปิดขายผูกอยู่ต้องยืนยันก่อน เพราะตั๋วของเมนูเหล่านั้นจะไปช่อง ไม่ระบุสถานี",
-        "จัดการสถานีที่ Stock models (สิทธิ์ product.edit) — ยังไม่มีการต่อเครื่องพิมพ์แยกตามสถานี",
+        "จัดการสถานีที่ Stock models (สิทธิ์ product.edit) — Desktop มี pilot จับคู่สถานีกับเครื่องพิมพ์ของแต่ละเครื่อง ยังไม่มีเส้นทางพิมพ์ส่วนกลางหรือการพิมพ์จากมือถือ/เบราว์เซอร์",
       ],
       [
         "One branch can run several stations (hot line, cold line, bar) — a station is not a branch and never splits stock; stock still moves by the order's branch.",
@@ -96,7 +96,7 @@ export const SYSTEM_LIMITS: readonly SystemLimitGroup[] = [
         "Renaming a station does not rewrite history: each ticket keeps the station name the kitchen actually saw, while the SLA thresholds follow the new name.",
         "Deactivating a station is not a delete — old tickets and history stay, and a deactivated station with food still in the kitchen keeps its button on the board.",
         "Deactivating a station that selling menu items still point at needs a confirmation, because their tickets will show as unassigned.",
-        "Stations are managed on Stock models (product.edit permission) — per-station printer routing is not built.",
+        "Stations are managed on Stock models (product.edit permission). Desktop has a per-workstation station-printer pilot; central routing and mobile/browser printing are not available.",
       ]
     ),
     aliases: lists(
@@ -324,14 +324,14 @@ export const SYSTEM_LIMITS: readonly SystemLimitGroup[] = [
     items: lists(
       [
         "ไม่มีการรวมลูกค้าข้ามช่องทางอัตโนมัติ — ลูกค้าคนเดียวจากสองช่องทางเห็นเป็นสองรายการ ยอดซื้อสะสมผิดจนกว่าจะผสานด้วยมือ",
-        "การผสานลูกค้าย้อนกลับไม่ได้ — รายการที่ถูกผสานถูกลบแบบซ่อนถาวร ตรวจให้แน่ใจก่อนกด",
+        "การผสานลูกค้าย้อนกลับอัตโนมัติไม่ได้ ต้องตรวจผลกระทบจากระบบ ระบุเหตุผล วิธีตรวจสอบ และรหัสหลักฐานก่อนยืนยัน ทั้งจาก Customers และผู้ช่วย พนักงานเป็นผู้ตรวจตัวตนจริง หากข้อมูลเปลี่ยนหรือหมดเวลาต้องตรวจใหม่",
         "แท็บ “ลูกค้า” ว่างเปล่าอาจแปลว่าไม่มีสิทธิ์ ไม่ใช่ลูกค้าใหม่ที่ยังไม่มีข้อมูล",
         "ข้อมูลทดสอบ (fake data) ไม่มีตัวตนช่องทางให้ผสาน",
         "ออเดอร์ Lazada/Shopee ยังไม่โผล่ใน Customer 360 — การอ่าน webhook ยังเป็นโครงร่างที่ยังไม่ได้ตรวจสอบ",
       ],
       [
         "Customers are never auto-merged across channels — the same person on two channels shows as two records, with lifetime spend wrong on both until merged by hand.",
-        "Merging customers cannot be undone — the merged-away record is soft-deleted permanently. Double-check before confirming.",
+        "Customer merging has no automatic undo. Both Customers and the assistant require a server impact preview, reason, verification method and evidence reference before confirmation. Staff verify ownership; changed or expired previews need a fresh review.",
         "An empty \\\"Customers\\\" tab can mean you lack the permission, not that there's genuinely no data yet.",
         "Fake seed data has no channel identity to merge — there's nothing for the merge tool to find.",
         "Lazada/Shopee orders don't show in Customer 360 yet — that webhook ingestion is still an unverified skeleton.",

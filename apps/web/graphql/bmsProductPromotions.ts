@@ -9,7 +9,6 @@ import {
 } from "@/lib/bms/productPromotions";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
-import { audit } from "@/lib/bms/audit";
 import { requireAuth } from "@/lib/auth";
 import { GraphQLError } from "graphql/error";
 import { listLocationsForUser, userCanAccessLocation, userHasLocationScope } from "@/lib/bms/locations";
@@ -21,6 +20,10 @@ type PromotionInput = {
   buyQty: number;
   getQty?: number | null;
   bundlePrice?: number | null;
+  salesSurface?: string | null;
+  buySize?: string | null;
+  giftSku?: string | null;
+  giftSize?: string | null;
   startsAt?: string | null;
   endsAt?: string | null;
   note?: string | null;
@@ -89,12 +92,13 @@ export const bmsProductPromotionsResolvers = {
           buyQty: args.input.buyQty,
           getQty: args.input.getQty ?? null,
           bundlePrice: args.input.bundlePrice ?? null,
+          salesSurface: args.input.salesSurface ?? null,
+          buySize: args.input.buySize ?? null,
+          giftSku: args.input.giftSku ?? null,
+          giftSize: args.input.giftSize ?? null,
           startsAt: args.input.startsAt ?? null,
           endsAt: args.input.endsAt ?? null,
           note: args.input.note ?? null,
-        });
-        await audit(ctx, "product.promotion_saved", promotion.id, {
-          sku: promotion.productSku, locationId: promotion.locationId, kind: promotion.kind,
         });
         return promotion;
       } catch (e: any) {
@@ -115,7 +119,6 @@ export const bmsProductPromotionsResolvers = {
         }
       }
       const ok = await deactivateProductPromotion({ tenantId, id: String(args.id), actorUserId: userId });
-      if (ok) await audit(ctx, "product.promotion_deactivated", String(args.id));
       return ok;
     },
   },

@@ -1,17 +1,153 @@
 # Point of Sale (POS)
 
+> Android restaurant Kiosk QR self-checkout remains a [No-Go design](android-kiosk-self-checkout-design-th.md).
+> The Android printer setting prints a synthetic test page only. Cashier PIN and human
+> confirmation still govern restaurant Kiosk POS settlement; no automatic sale or receipt
+> printing has been enabled.
+> Android cart review reads the server catalog quote and sends its fingerprint
+> back on submission. A changed quote requires another review; the quote is not
+> the final POS total, stock reservation or payment evidence.
+> New native Android proposals can carry a separately verified physical device
+> ID in the manager trace after `10.155`; this gives no cashier or print authority.
+
+The current operator sequence from Android device/PIN/printer setup through
+restaurant POS settlement, receipt, pickup queue and reporting is in the
+[Thai Android Kiosk operator guide](android-kiosk-operator-guide-th.md).
+
+Order origin labels are separate from the payment surface: a restaurant check may include BMS
+Kiosk, table QR and POS-staff lines even though its order channel is `pos`. The POS check shows
+source evidence per line when available; settlement still uses the ordinary `recordPosSale()` and
+tax snapshot path. See [order-origin.md](order-origin.md) for the decision table, legacy unknowns,
+and money attribution limits. Migration `10.152` is a source-tree change, not a deployment claim.
+
+## Food and beverage counter pickup Kiosk (`10.154`, assisted source pilot)
+
+This is a separate TAKEAWAY request workflow for `business_archetype=food_beverage`.
+It does not create a restaurant check, table, kitchen round, KDS ticket, order,
+stock movement, drawer movement, payment or receipt when the guest submits.
+The restaurant `/kiosk/[token]` contract and its `restaurant` guard stay intact.
+
+The manager needs `retail.kiosk.manage` and branch access to issue/rotate/disable
+`/retail-kiosk/[token]`, register/revoke a branch device, set its maintenance PIN,
+and explicitly opt a SKU in per branch. A product also needs active `RETAIL_POS`
+visibility and a supported active variant. `RETAIL_POS` alone never publishes a
+product to the guest. The public URL and device credential are separate random
+secrets stored as hashes; the native shell stores the credential in its secure
+store. Rotation closes the old URL and expires pending proposals. For either
+workflow, Android and Desktop pairing/cold start/crash/reload and discarded
+guest sessions keep guests out until staff
+declare checking branch POS requests and pass a fresh server-verified device
+maintenance PIN; this is a human recovery gate, not proof that POS was checked.
+The first catalog accepts base-pack variants, including configured recipes,
+without serial or modifier selection. Weighted products, free-price rules and BUY_A_GET_B are
+excluded; staff sell those cases directly in POS. This deliberately limits
+some configurable drink menus in the pilot. The estimate/review resolves the
+same stock-consumption lines as POS and checks their combined usable branch
+stock; final POS settlement rechecks and reserves it. The pilot caps the
+branch mapping at 100 SKUs and the visible menu at 100 active SKU/variant
+choices. It pauses the entire screen if variant changes exceed the menu cap,
+rather than silently hiding selected items.
+
+The guest page obtains a server quote and submits a bounded, idempotent proposal.
+The guest sees a request code and the actual PENDING/ACCEPTED/REJECTED/EXPIRED/SOLD
+status; it keeps checking after ACCEPTED until POS records a terminal outcome.
+Guest JSON and status shapes are validated before display. If a send has an uncertain result,
+the page keeps the exact body/key for retry but masks the previous guest's cart after 120 seconds;
+staff must check POS before restarting the screen. A late response cannot clear this privacy hold.
+The displayed amount is only a base-price estimate. POS remains the
+authority for tax, promotions, cash rounding, stock reservation, and final amount.
+Staff open the branch inbox in retail `/pos`, search the code, and use a server
+verified cashier PIN plus `pos.sell` to accept/reject. An item or estimate change
+requires explicit confirmation with the guest. A rejected or expired request is
+never counted as a sale. The confirmation is tied to the exact server quote
+shown to staff; if the quote changes again before accept or sale, POS asks for
+review again rather than applying an earlier acknowledgement to a new price.
+A confirmation made at the sale step is saved (with audit) before the bill is
+built, so correcting a cash tender does not ask again. If the guest leaves after
+acceptance, staff use **Cancel request (no sale)** with a reason; it is refused
+while a live POS bill exists for that request and ends as REJECTED. Each screen
+holds at most 100 pending requests per 30 minutes.
+
+Selling uses `recordPosSale()` with a stable `retail-kiosk:<submission-id>` key,
+normal POS device/shift checks and cash tender. The finalization transaction
+verifies every order item against the proposal, then stores the exact `order_id`
+and audit before commit. The POS prints/reprints the receipt for that order; the
+guest screen never does. A concurrent retry is serialized on the proposal, and
+the globally unique POS idempotency key prevents another order across devices.
+A pending order on another register/shift requires staff POS recovery.
+If final POS amount differs from the estimate, that same key keeps the reserved
+`PENDING` order for a corrected tender; no stock or payment has settled yet.
+This correction keeps the same proposal, lines, cashier, device, shift and payment reference.
+After payment, a changed tender cannot replay the completed bill. A dine-in kitchen order
+similarly acquires its sale digest only when the cashier settles under the active check claim.
+If catalog pricing changes after that pending order was made, the route refuses
+to settle its old frozen price. Staff must inspect the pending bill, use the
+authorized order cancellation workflow, and escalate the request to the pilot
+lead; the proposal cannot
+silently create a second bill under a new key.
+
+This is **No-Go for live customers** until the restored-DB isolation and money
+tests, real POS/receipt test, chosen Android screen/WebView/MDM test, and signed
+field checklist in [retail-kiosk-pilot-checklist.md](retail-kiosk-pilot-checklist.md)
+pass. No signed release or production deployment is implied by source/build tests.
+
+## สินค้าชั่วคราวที่ยังไม่มีในแค็ตตาล็อก (`10.129`)
+
+POS ขายปลีกบนเว็บ, Desktop และมือถือรับ **สินค้าจริงที่ยังไม่มี SKU** ได้จากปุ่ม
+“ขายสินค้าชั่วคราว” พนักงานกรอกชื่อบนใบเสร็จ จำนวน ราคาต่อหน่วย และประเภท VAT
+(`V` คิด VAT หรือ `N` ยกเว้น VAT) ได้สูงสุด 10 บรรทัดต่อบิล
+บิลหนึ่งใบมีทั้งสินค้าในแค็ตตาล็อกและสินค้าชั่วคราวได้ หรือมีแต่สินค้าชั่วคราวก็ได้
+ชื่อและจำนวนที่รับชำระจะเก็บกับบิลถาวร ไม่สร้างสินค้า/ล็อต ไม่จองหรือตัดสต็อก
+และไม่เป็นค่าบริการใน `bms_order_extra_lines`.
+
+ต้องใช้กะที่เปิด, PIN ของผู้ขาย, `pos.sell` และ `pos.open_item.sell` (ให้ Manager
+ผ่าน migration) รับเงินสดเต็มจำนวนเท่านั้น ไม่มีมัดจำ ขายเชื่อ บิลร้านอาหาร/บอร์ดเกม/
+ร้านยา คูปอง แต้มแลก หรือส่วนลดมือ ยอดสินค้าปกติยังได้ส่วนลดสมาชิกตามกฎเดิม
+ส่วนสินค้าชั่วคราวไม่ลดราคา โหมด Emergency Offline ไม่รับรายการชนิดนี้
+เมื่อมีสินค้าชั่วคราว จอไม่แสดงแต้มคาดการณ์ก่อนขาย; แต้มที่ได้รับจริงดูจากใบเสร็จหลังขาย
+บิลพักเก็บรายละเอียดไว้ แต่ยังไม่ถือว่าได้รับเงินและไม่มี stock reservation.
+
+ใบเสร็จ ใบกำกับ และหลักฐานยอดขายแสดงบรรทัดนี้จากราคาตอนขาย
+การคืนบางส่วน/ทั้งบิลและ void ใช้ POS return เดิม คืนเงินตามจำนวนที่ขาย
+โดยไม่เพิ่มสต็อก ต้นทุนยัง **ไม่ทราบ** และไม่ควรถูกสมมติเป็นศูนย์ในรายงานกำไร
+ถ้าจะเปลี่ยนสินค้าชั่วคราว ให้คืนรายการก่อนแล้วเปิดบิลขายใหม่; ระบบไม่สร้าง
+บิลเปลี่ยนสินค้าอัตโนมัติจากรายการที่ไม่มี SKU.
+migration `10.130` ล็อกหลักฐานรายการขายและคืนไม่ให้ role ของแอปแก้หรือลบย้อนหลัง
+อันดับสินค้าขายดีที่อิง SKU ไม่นับบรรทัดนี้ เจ้าของร้านควรลงสินค้าในแค็ตตาล็อกก่อนขายครั้งถัดไป
+การ deploy ต้องใช้ migration `10.129` และ `10.130` ก่อนเริ่ม Web/POS รุ่นนี้ เพราะ receipt/history
+อ่านตารางใหม่แม้บิลธรรมดา.
+
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Payments: [payment.md](payment.md) · Inventory: [inventory.md](inventory.md)
 
-The BMS POS at `/pos` is an online, general-retail checkout surface. A device token identifies the
+The BMS POS+ at `/pos` is an online, general-retail checkout surface. A device token identifies the
 tenant, branch, and register; a cashier user plus PIN identifies every sale, shift action, return,
 and refund settlement. The browser never supplies authoritative tenant, price, pack conversion, or
 stock values.
 
-Product packaging does not split this into “Cloud” and “Hybrid” editions. BMS is one product: Cloud
+Product packaging does not split this into “Cloud” and “Hybrid” editions. BMS POS+ is one product: Cloud
 is the authoritative operating mode, while **Emergency Offline Mode** is a bounded resilience
 capability currently available only in the native mobile POS for plain retail cash sales. Desktop,
 browser and every richer workflow still require the Cloud. See
 [Cloud + Hybrid POS product contract](cloud-hybrid-pos.md).
+
+### Selling screen by shop archetype
+
+`business_archetype` chooses onboarding defaults and the initial screen; it is not a universal
+permission or an inventory rule. The actual sellability of a product still comes from its active
+variant, sales surface, stock policy, branch stock and the sale service's permission checks.
+
+| Archetype | Counter workflow today |
+| --- | --- |
+| `restaurant` | Dedicated `/pos/restaurant` table, rounds, kitchen and settlement flow; native restaurant floor/menu. |
+| `board_game_cafe` | General counter plus board-game sessions, loans and billing group; native board-game tab. |
+| `pharmacy` | General counter with pharmacy approval and product-policy gates; a licensed pharmacist retains every clinical decision. |
+| `mini_mart`, `fashion`, `home_kitchen`, `beauty_personal_care`, `food_beverage`, `gadgets_accessories`, `b2b_wholesale`, `gifts_seasonal`, `pet_supply`, `building_materials`, `other` | General retail counter; product capabilities and configuration determine packs, weighed sale, serials and other behavior. |
+
+Online customer orders, channel messages and AI order creation use their own authenticated order
+pipeline, not the counter UI. A configured archetype does not by itself enable a channel, a
+provider integration, a product capability, a payment method or emergency offline sales. Restaurant,
+pharmacy and board-game archetypes are excluded from native emergency offline cash; the remaining
+archetypes still require each scanned product to pass the ordinary DIRECT/PACK eligibility check.
 
 ### GraphQL mobile contract and REST compatibility
 
@@ -21,6 +157,12 @@ Normal counter workflows have device-scoped GraphQL queries and mutations in
 tenant, branch and device. Mutations still verify a cashier PIN and the action permission, and
 discounts, voids and money leaving the drawer still require a distinct second person's PIN. A
 device principal is never promoted into a user principal.
+
+Partial-return adapters reject the whole request when any selected line is malformed; they never
+refund only the valid subset. A retry with the same return idempotency key must select the same
+item IDs and quantities, including negative IDs for uncatalogued open items. A replay returns all
+committed lines, while a changed selection reports `IDEMPOTENCY_CONFLICT` without another refund.
+The key also cannot be reused across return and void actions.
 
 The existing `/api/pos/*` routes remain compatibility adapters for the browser POS while its callers
 migrate. Both transports call the same `lib/bms/*.ts` services; neither transport owns business
@@ -49,6 +191,18 @@ recoverable only by hand. The `pos.return` entry additionally carries an `isVoid
 void travels through the return machinery and reports counting genuine returns must not also count
 bills rung up by mistake.
 
+### Desktop refresh status
+
+The desktop `/pos/app` refresh status stays in the header beside the refresh controls, with a
+3px indeterminate track along its bottom edge. It does not cover or dim the selling workspace.
+The status slot remains reserved when idle (a separate header row on narrow screens), so starting
+or finishing a refresh does not move the scanner or bill. Reduced-motion settings stop the progress
+animation. Refresh failures still use the existing dismissible error; cashier, shift, navigation,
+and pending-sale protections are unchanged.
+During refresh, show `กำลังอัปเดตข้อมูล…` only in that status slot. Keep the last observed
+connection state (including an existing offline warning) until a response or transport failure
+updates it; starting a refresh alone must not show `กำลังเชื่อมต่อ` or force the status online.
+
 ## Native POS client
 
 `apps/mobile/` is the bare React Native 0.87 client for staff-operated iOS and Android registers.
@@ -58,9 +212,54 @@ incoming orders, kitchen tickets, board-game timed sessions and game loans, and 
 transfers/counts. Runtime screens and state providers import no mock data.
 GraphQL WS carries named invalidations only; Apollo refetches the authoritative snapshot.
 
+Native HTTP GraphQL operations share the existing 15-second deadline. Expiry aborts the request and
+reports an unknown outcome, without automatically retrying a mutation. The shared timeout helper
+rejects independently when a transport or response parser ignores abort, and ignores late completion.
+Stock/count and incoming-line
+cancellation retain their idempotency key when the result has no usable status. In-flight guards
+prevent overlapping taps in stock, shift, restaurant, kitchen and board-game actions. A confirmed
+mutation remains successful if its follow-up read fails; a newly opened restaurant bill retains its
+ID before those reads. Cash movement forms cannot discard their draft/key while saving. Kitchen
+cards retain server-provided size, modifier codes and kitchen notes, and exclude cancelled/unknown
+ticket statuses from actionable work. Opening float, counted shift cash and stock-count quantities
+require an explicit value: blank/whitespace is not zero, while an entered `0` is valid.
+
+Connection errors share the presentation contract in `packages/pos-client-core/src/connectionFailure.ts`
+between native Apollo and Desktop compact GraphQL: connection/timeout, authentication, permission,
+rate limit, server, incompatible API and malformed response each have recovery guidance and a safe
+`POS_*` category code. Failed reads warn that visible data may be stale; uncertain writes require
+checking the original result before accepting money again or creating a replacement transaction.
+Domain rejection messages/codes and variant-selection metadata remain server-owned. No connection
+error retries a business mutation automatically. Mixed decided/unknown GraphQL errors retain uncertainty.
+Native pairing verification, realtime-ticket minting and diagnostic sends have deadlines independent
+of abort support. The restaurant REST adapter also bounds JSON reads and rejects proxy HTML with
+HTTP 200. Diagnostics retain the category and operation, never request PINs or raw proxy bodies.
+
 The app accepts a full POS link, a bare `pos_...` token plus server, or a
 `bmspos://pair?t=...&h=...` deep link. The long-lived device token lives in
 `react-native-keychain`, is masked on screen, and authenticates both GraphQL and ticket minting.
+Admin POS Devices also displays a locally generated pairing QR immediately after token issuance.
+The QR uses the shared `packages/pos-client-core/src/pairingQr.ts` contract and contains both the
+device credential and a complete HTTPS origin; HTTP/loopback origins are not advertised to phones.
+Device Settings' dedicated QR scan verifies and saves automatically through the existing provider.
+Replacing an existing credential requires confirmation, and pending offline cash still blocks an
+incompatible replacement. Product lookup never receives the scanned credential. External deep links
+remain prefill-only. QR display is not a one-use ticket: closing it does not revoke the token, the
+backend cannot redisplay the raw credential, and reissuing invalidates the old token immediately.
+Issuance updates the hash and appends `pos.device.token.issue` in the same `beginTenantTx`
+transaction; audit failure rolls back rotation. The actor comes from the authenticated Admin
+context. The Admin page blocks overlapping issuance requests and fetches only fields allowed by
+the operator's permissions; it retains the credential only in the one-time modal, not Apollo cache.
+Mobile rejects malformed bootstrap identities before secure-storage writes, redacts credentials in
+error/status/diagnostic text (including restored diagnostic queues), and preserves Settings after a
+rejected first-pair candidate. If a saved token is rejected, the app clears the cashier session and
+removes the register from navigation; an open Settings screen stays visible so the operator can read
+the result and pair again. Its Back button leads to Login. A connection or server failure does not
+invalidate the token. Sale/stock scanners reject pairing QRs and issued-format device tokens
+before SKU resolution, clear their input and direct the operator to Settings.
+Confirmed unpairing clears the local token and cashier, then leaves Device Settings open for the
+next pairing QR; Back leads to Login, never to the previous register. Unresolved offline cash or a
+failed queue read still blocks unpairing before any navigation change.
 Tenant, branch, device, shift and store archetype are always server-derived. Cashier and
 second-person PINs live only in React memory and are rechecked with action-specific RBAC on every
 sensitive mutation. Manual discount, void and cash-out selectors filter the server approver list by
@@ -76,11 +275,21 @@ server's structured reason code, and parked-bill actions use the resolver's exac
 remain hints: the client deduplicates, batches refetches, reconciles on foreground/reconnect, and
 keeps degraded polling.
 
-Native printing, real camera/HID capture, customer display, background push, pharmacy
-review/evidence, and richer variant/modifier selection remain separate platform/specialist work.
-The barcode overlay resolves against the server but is an input harness, not a camera or verified
-scanner adapter. Unsupported approval-gated sales fail closed on the server. Do not port money,
-stock, refund, pharmacy or tax rules into the client.
+The sale screen has one-shot native camera scanning and a deliberately focused Bluetooth/USB HID
+mode inside `BarcodeScannerModal`. The input choice is remembered on that installation in a
+dedicated Keychain service; unreadable/unknown preference data falls back to camera instead of
+blocking the counter. Hardware mode keeps the modal open for repeated scans, clears both the React
+and native input buffers before refocusing, and suppresses duplicate CR+LF submission while a scan
+is resolving. A failed code remains selected for replacement. Thai keyboard output is rejected with
+an English (US) hardware-keyboard instruction rather than guessed back into digits. Products with
+modifiers or multiple packs still enter `ProductOptionsModal`, so scanning never bypasses catalog
+pricing or required choices.
+
+This is explicit focused input, not global native key capture and not a certified scanner adapter.
+Native `pressesBegan`/`UIKeyCommand` or Android key-event capture outside the open modal, physical
+camera/HID model verification, printer-model certification, customer-display hardware, background push, and pharmacy
+review/evidence remain separate platform/specialist work. Unsupported approval-gated sales fail
+closed on the server. Do not port money, stock, refund, pharmacy or tax rules into the client.
 
 Verification for the client is `npm run lint`, `npm test -- --runInBand`, and
 `npm run typecheck` from `apps/mobile/`, plus `xcodebuild` for an iOS Simulator target and
@@ -90,10 +299,11 @@ local setup and current exclusions live in [the mobile README](../../apps/mobile
 
 ## Desktop POS client (Windows, Linux and macOS)
 
-`apps/desktop/` is an Electron shell around the POS surface the browser register already uses —
-`/pos`, `/pos/restaurant`, `/pos/display` and `/pos/manual`, served by the paired backend. It ships
-as a Windows NSIS installer, a Linux AppImage/DEB (x64), and a macOS disk image built for both Apple
-Silicon and Intel. The shell holds no database, no price list and no settlement path. A sale rung up in it is the same `recordPosSale()` transaction as one rung up in
+`apps/desktop/` is an internal-pilot Electron shell around the POS surface the browser register already uses —
+`/pos/app` (with legacy `/pos` fallback), `/pos/restaurant`, `/pos/display`, `/pos/queue-board`
+and `/pos/manual`, served by the paired backend. Build targets are a Windows NSIS installer,
+a Linux AppImage/DEB (x64), and a macOS disk image for Apple Silicon and Intel; these are
+unsigned pilot artifacts, not certified distribution. The shell holds no database, no price list and no settlement path. A sale rung up in it is the same `recordPosSale()` transaction as one rung up in
 Chrome, and the app grants a cashier nothing extra.
 
 What it changes is where the device token lives. A browser register keeps it in `localStorage`; the
@@ -106,20 +316,31 @@ Secret Service or KWallet on Linux, Keychain on macOS. The encrypted file is wri
 paired on one platform cannot be read on another — the register has to pair again, which is
 expected, not a fault.
 
+Pairing persistence rechecks that the initiating setup frame/revision is current before committing
+the encrypted temporary file. Closing/replacing setup before that check preserves the previous
+credential. If the atomic rename was already submitted when setup closed, the saved verified
+credential can be restored later, but the old request cannot navigate a replacement window.
+
 The renderer never sees the file. `apps/web/lib/pos/deviceTokenClient.ts` reads the token through
 `window.bmsDesktop` when the bridge is present and falls back to `localStorage` otherwise, so the
-same POS page runs in both shells. Every IPC handler re-checks which frame is calling: `pair` and
-`app-info` answer only the local setup page, while `get-device-token`, `get-storage-namespace` and
-`unpair` answer only a `/pos*` frame on the paired origin. The window runs with context isolation, a
+same POS page runs in both shells. Every IPC handler re-checks which frame is calling: `pair` answers
+only the local setup page; `app-info` also supports paired POS pages. `get-device-token` and
+`get-storage-namespace` answer only a `/pos*` frame on the paired origin. Unpairing, native attention
+and display controls require the cashier's main frame; utility windows and subframes cannot invoke
+them. The window runs with context isolation, a
 sandboxed renderer and no Node integration; navigation away from the paired origin is handed to the
-system browser and the cashier manual is the only renderer-created child window. The main process
+system browser. Renderer-created children are limited to the cashier manual and pickup queue board;
+their navigation and redirects stay on their original utility route and they cannot open more windows.
+The main process
 owns at most one `/pos/display` window, places it on an automatically chosen or explicitly selected
 non-cashier display, remembers that choice, and reconciles display hot-plug changes. Its partition is
 shared so the existing same-origin `BroadcastChannel` works, but it deliberately has no preload or
 IPC bridge. The `/pos/app` renderer publishes its active cart and the server-confirmed final/change
 figures into that channel; embedded legacy settings are not a second publisher. Camera permission is
 granted only for video on the paired origin. "Unpair" closes the customer window, clears the stored
-pairing and returns the cashier window to setup.
+pairing and returns the cashier window to setup. Managed customer and queue windows retry failed
+main-document loads, including HTTP 5xx, every five seconds while the pairing and window remain
+current; a failed subresource does not reload the display.
 
 Native order attention stays deliberately narrower than the web workflow. The restaurant surface
 polls its existing device-scoped incoming-order read on every operational screen, even before a
@@ -154,9 +375,15 @@ and DEB on Linux, `.github/workflows/desktop-macos.yml` builds the two DMGs on m
 tests, lint and the Electron setup smoke test, and both upload a 14-day workflow artifact without
 signing, notarizing or publishing anything.
 
-Direct ESC/POS USB/LAN printing, cash-drawer control and offline tender are not part of the shell:
-it registers no USB or serial device handler, so the register's WebUSB path is unavailable inside it
-and receipts print through the same browser print dialog the web register falls back to. Linux
+Direct ESC/POS USB/LAN printing, cash-drawer control and offline tender are not part of the shell.
+Current Desktop builds support OS-driver receipt printing to an explicitly saved printer, and
+station-routed kitchen tickets with a local duplicate/uncertain-job journal. Receipt printing
+captures the existing server-backed receipt; kitchen printing formats the existing server ticket.
+Neither creates business records. Kitchen preparation and driver submission have a bounded wait;
+late work cannot submit after timeout, navigation or unpairing. Pre-submission failures can be retried,
+while an uncertain driver outcome requires an explicit retry after inspecting the tray. Missing
+printers never cause selection of another printer. The browser print-dialog fallback remains for
+older shells without the native bridge. Linux
 release acceptance still needs a distro matrix (GNOME/KDE, Wayland/X11), CUPS receipt printing,
 keyboard-wedge scanners, a second customer display, suspend/reconnect, and the keyring-locked
 states; a macOS rollout additionally needs an Apple Developer ID, notarization, and a decision about
@@ -173,16 +400,37 @@ Verification for the shell is `npm run lint` and `npm test` (pairing and keystor
    one-time token, and pairs the browser.
 2. Staff PINs and RBAC are configured. Selling, opening/closing a shift, returning goods, and
    confirming a non-cash refund each have independent server-side permission checks.
+   In `/admin/pos-devices`, `pos.pin.manage` can read the staff list needed to set or clear PINs;
+   setting/clearing another person's PIN also follows the Users role-rank rule and cannot target a
+   platform-admin account; an authorized staff member can change their own PIN.
+   changing a staff account's POS-only mode requires `pos.staff.manage` and is available to roles
+   that hold only that permission. Both clearing a PIN and changing POS-only mode require a visible
+   confirmation. A role with only
+   `support.logs.view` can read POS device events there without device-management permission.
 3. The cashier opens a shift with the drawer float, scans a barcode/SKU or searches the live catalog,
    and can sell base units or configured packs.
+   In the compact desktop register, a product-level code with multiple variants opens one product
+   image and an explicit size selector, not an arbitrary size or a text-only error. Catalog-card
+   clicks also require a choice for multi-size products. GraphQL's correctable scan conflict carries
+   the same branch-stock/catalog choices and primary image as the full REST register; the client
+   validates this metadata and re-resolves the original scanned code with the selected size before
+   adding anything. Exact variant/pack barcodes still add directly and show that product alone.
+   Out-of-stock tracked variants stay disabled; non-stock menu variants may be chosen at zero own
+   stock. No price or promotion is taken from the selector: the resolved scan and normal settlement
+   remain authoritative, including size-specific gifts and named packs.
+   Checkout waits for an in-flight scan or unresolved size choice; quantity edits also wait for
+   the scan result. The stock hint counts base units across every pack of the same SKU/size,
+   including the first pack, while settlement still performs the authoritative stock check.
 4. If the basket contains a pharmacy-controlled SKU that requires a pharmacist check, the cashier can
    send the case straight from POS into the pharmacy queue. That creates or reuses a product-review
    assessment, links it to a parked-bill snapshot, and clears the counter so the next customer is
    not blocked. The parked bill can be resumed only after the assessment becomes `APPROVED`.
 5. One bill can be split across cash, QR, card, bank transfer, or wallet. The method is picked from
-   a row of buttons under the amount; cash opens the quick-tender pad, the other methods take a
-   reference number and keep their amount locked to the bill total. "Split payment" switches to the
-   multi-row form. The payment rows must add up to the server-computed order amount; cash
+   a row of buttons under the amount; cash opens the quick-tender pad. QR may carry an optional
+   reference but does not require the cashier or customer to type one; the cashier must still verify
+   the recipient, amount and actual incoming payment before explicitly confirming the sale. Card,
+   bank transfer and wallet keep their external reference requirement. "Split payment" switches to
+   the multi-row form. The payment rows must add up to the server-computed order amount; cash
    tender/change is recorded per cash row.
 6. Successful settlement changes the order to `COMPLETED`, consumes reserved/current stock, assigns
    lots FEFO where lots are tracked, records movements, and issues an abbreviated tax document when
@@ -197,6 +445,10 @@ Verification for the shell is `npm run lint` and `npm test` (pairing and keystor
    quantities selected by `orderItemId`, then seeds those returned variants into a fresh cart; the
    replacement is a new sale, not a mutation of the old receipt. The new cart never inherits a
    previous cart's coupon, points, manual discount, pharmacy approval, service lines, or credit account.
+   Sold line IDs are PostgreSQL `BIGSERIAL` values transported as decimal strings through receipt,
+   Web/Mobile selection, REST/GraphQL return input and replay. Open-item receipt IDs use a negative
+   decimal string. A JavaScript number is accepted only while it is a safe integer; clients must
+   keep larger IDs as strings to avoid selecting or refunding a different line.
 8. Returns may be full or partial. A reason code plus detail is mandatory, returned quantities are
    cumulative and cannot exceed the sold quantity, net refund uses the original order-level discount,
    and stock/lot provenance is restored atomically.
@@ -253,6 +505,24 @@ own base price so two sizes with different prices never collapse to one unit pri
 per SKU + size.
 
 ## Membership, tier discounts, and loyalty points
+
+The customer administration page refreshes its existing read every 15 seconds while visible,
+and on focus/reconnection. Expanding a purchase loads saved product and service lines (including
+board-game time) and that order's EARN/REDEEM/REVERSE ledger entries, scoped to both tenant and
+customer. It does not reconstruct old points from current loyalty settings or award points while
+reading. Desktop checkout shows the server's reason when a selected member earns zero points.
+The purchase-history "View bill" action opens the same lazy, read-only detail as the row expander.
+It shows saved sale units/prices, exact product `line_amount` (including gift/promotion allocation),
+service-line amounts and stored order discount/VAT/rounding/shipping/totals. It never recomputes an
+old bill from current catalog prices, and displayed VAT is a component of the bill, not an added
+charge. Detail reads establish tenant RLS and match both the customer and order. Error states
+distinguish permission, schema-version and connection failures without exposing raw server errors;
+unknown backend errors remain failures, never an empty or zero-valued bill.
+Restaurant checkout uses the current reserved-order quote, including discounts and saved
+non-discountable service charges, for its points message. A changed member clears requested
+redemption; a stale quote cannot enable settlement. The full retail/pharmacy workspace hides
+an old points message while its current cart/member quote is pending. Pharmacy approval gates
+are unchanged.
 
 Added by migration `7.96`. Before it, POS sales were always anonymous — `createOrder` received
 `channel='pos'` with no `customerRef`, so `bms_orders.customer_id` was `NULL` on every counter bill.
@@ -369,7 +639,7 @@ the accountant this figure at period end; it is not an optional dashboard number
 
 ### Where points are earned
 
-Earning is hooked to every path that moves an order to `PAID` — `payOrder()`, `confirmPayment()`, the
+Earning is hooked to payment-confirmed paths that move an order to `PAID` — `confirmPayment()`, the
 split-payment confirm, and `finalizePosSale()` — not just the counter, so a customer who orders over
 LINE and transfers the money earns the same as one who walks in. Redemption and tier discount already
 worked everywhere because they live in `createOrder()`.
@@ -435,7 +705,10 @@ that already has payment rows — a sensible defence against collecting twice �
 them by design. It now takes an expected already-paid amount, turning "there must be none" into "there
 must be exactly this much", which still catches an unplanned payment. And it compares the bill total
 against the amount being settled, so settlement passes the **full** total (the deposit is already a
-payment row) rather than the balance.
+payment row) rather than the balance. The final payment-total guard includes the locked earlier
+instalments plus the new balance payment (and any applicable reservation credit); it must not compare
+the new payment alone with the full bill. The DB contract checks a 5,000 bill with 1,000 + 1,500 already
+paid and a final 2,500 collection, including a retry that adds no payment or stock deduction.
 
 **Closing a deposit does not move money by itself.** Whether an unclaimed deposit is refunded or
 forfeited is an agreement between shop and customer — some forfeit after a deadline, some refund in
@@ -502,6 +775,17 @@ indexes: redemption keyed by order, cancel-reversal keyed by order, return-rever
 Card codes come from `crypto.getRandomValues`, not a sequence. A gift card is money that whoever holds
 it can spend, so sequential codes (`GC-0001`, `GC-0002`) mean anyone who buys one can guess the rest.
 Visually ambiguous characters (`I`, `O`, `0`, `1`) are excluded so a code can be read over the phone.
+
+Issuing a card now records the issue ledger and `storecredit.issue` audit in the same tenant
+transaction. Migration `10.163` stores hashes of the retry key and complete issuance request
+(amount, customer, chosen code, expiry, note and actor). Retrying the same key and request returns
+the original card, including when staff chose its code; changing any field returns a conflict.
+Cards issued before `10.163` can claim a matching legacy server-derived-code retry once. Apply
+`10.163` before deploying this service because every issuance reads its new columns. Issuance
+requires a stable retry key plus explicit human confirmation at REST/GraphQL boundaries; a caller
+that omits either is rejected.
+A customer-linked issue checks that the customer is active in the issuing tenant before inserting
+the card; the foreign key alone is not a tenant check.
 
 Outstanding credit is a **liability** (deferred revenue) exactly like outstanding points. Give the
 accountant `getStoreCreditOutstanding()` at period end.
@@ -854,16 +1138,88 @@ matters for one specific failure: if the shop's internet drops, a WebSocket-driv
 showing a stale total — the worst possible moment for the customer-facing number to be wrong. If no
 display window is open, the broadcast simply has no listener.
 
-When a QR tender is selected, the same payload can include the amount assigned to that tender and a
-shop-configured payment QR. The QR bytes must be the exact static payload issued by the bank/payment
-provider and stored on a configured PromptPay/QR receiving account. The renderer only turns those
-bytes into an image; it never derives EMV/PromptPay data from the visible PromptPay ID. That keeps a
-display field from silently becoming payment authority and also makes split tender show the QR
-portion rather than the whole bill. Because a POS tender currently chooses a method, not an account,
-the first configured PromptPay/QR account with a payload is the deterministic display account.
+The Desktop shell also offers a one-screen test preview. It opens the same `/pos/display` listener
+in a framed, resizable window centered inside the cashier display, so a developer or operator can
+exercise the full item/payment/Dynamic-QR flow without connecting another monitor. Preview state is
+process-local only: it does not change or persist the `off`/`auto`/`selected` display configuration,
+never reopens at startup, and yields to the configured non-cashier display when one becomes
+available. The customer and queue previews are independent and may remain open together for a
+one-screen comparison; the queue preview is cascaded so both native title bars remain reachable.
+The real managed customer display remains restricted to a display other than the cashier.
 
-Only the last eight lines are shown. A customer is watching what was just scanned, and auto-scrolling
-a screen nobody can touch reads worse than truncating.
+When a QR tender is selected, the customer display creates a new Dynamic PromptPay QR containing the
+amount assigned to that tender. Its receiving authority still comes only from the exact static QR
+issued by the bank/payment provider and stored on a configured PromptPay/QR account; a visible
+PromptPay ID is never enough to synthesize the recipient. The parser verifies the base's PromptPay
+merchant AID, Thai baht/country fields and CRC, requires it to be amount-free, and accepts either
+initiation method 11 or 12 because some banks issue reusable account QRs marked as 12. It also
+requires the embedded recipient to match the configured PromptPay ID. The renderer then changes
+only the initiation method, adds Tag 54 with the two-decimal tender amount and recomputes
+CRC-16/CCITT-FALSE. A failure shows no payment QR rather than falling back to a static one. Split
+tender therefore encodes only the QR portion, not the whole bill. Because a POS tender currently
+chooses a method, not an account, the first configured PromptPay/QR account with a valid base is the
+deterministic display account.
+The owner may choose a PNG, JPEG or WebP QR image in **Settings > Receiving accounts**. The browser
+decodes it locally and stores only the bounded QR payload in the existing profile field; it does not
+upload or retain the source image. The operator must use a reusable amount-free merchant QR issued
+by the bank/provider; both provider initiation methods 11 and 12 are accepted. Settings derives and
+verifies the recipient against the PromptPay ID;
+the POS later turns that verified base into the per-bill Dynamic QR.
+While an image is being decoded, the settings form is temporarily disabled so removing or editing
+accounts cannot redirect a decode result to another row. A background refresh that replaces the row
+also discards its pending decode result.
+The checkout reference remains optional for QR sales. It is manual evidence only, not part of the
+Dynamic QR or proof that funds arrived; the cashier explicitly confirms after checking the real bank
+notification or account activity. This does not relax the external-reference requirement for card,
+bank-transfer or wallet sales, or for pending non-cash refund settlement.
+
+The display has four states: welcome, recent items, payment, and completed sale. The header uses the
+tenant name, branch and uploaded shop logo from the authenticated POS session (REST and GraphQL).
+Logo uploads decode the actual PNG/JPEG/WebP bytes before publishing, reject empty/corrupt/animated
+images and inputs above 20 million pixels, and produce an orientation-correct PNG bounded to
+1024 pixels per side with transparency retained. The upload remains admin-authenticated,
+tenant-owned and public; existing URL logos are not rewritten.
+The owner may also upload an optional welcome background. The server decodes it under the same
+5 MB / 20-million-pixel bounds, rotates it, scales it within 2560×1440, and publishes a tenant-owned
+WebP. It renders with a dark readability overlay only in the idle welcome phase; cart, payment, QR
+and completion phases keep the solid background. A missing or failed image falls back to the existing
+solid welcome screen and never blocks the register or customer display.
+Welcome can show the configured business hours and website/social URL as a QR. These are shop profile
+fields, not invented branch hours, a membership enrolment link or a LINE OA integration.
+
+The latest three to eight lines are shown according to monitor height, with the newest highlighted
+and a count of earlier lines. Restaurant publishing still includes only SENT items. Names are masked
+before broadcasting; phone/email are not member labels. Existing server previews supply expected
+points, while earned/balance points and change come from the completed sale. The completed view
+groups the paid total, cash received, change, member status and tax-request QR into one summary band.
+Membership is separate from the masked display name: a member whose name is hidden still gets a
+generic member label and the server-reported points. Desktop freezes that presentation state with
+the sale attempt, including retries, so loading receipt details does not briefly label a member as a
+guest. Only an explicitly unlinked sale gets the general-customer/no-points message; a legacy
+snapshot with no membership evidence does not infer guest status. On medium-width screens the
+member/tax section moves below the payment/change row so the summary is not clipped.
+Desktop also hides the payment QR while the latest benefits preview is pending or failed, or the
+tender allocation no longer matches the displayed total. Expected points use the preview field;
+earned points appear only after settlement.
+A pending manual
+discount or a price preview that does not match the current bill hides the payable total and payment
+QR. Restaurant checkout reuses the cashier's rounded amount, not the unrounded preview. Locking the
+cashier or moving to non-selling work clears the customer view. A new service-only bill takes
+precedence over the previous receipt even when its retail cart is empty. A receipt
+tax-request QR appears only when the current completed sale supplies its real purpose-bound URL;
+it is labelled as a tax-invoice request, not an online receipt download.
+
+The completed state clears ten seconds after the cashier received settlement success. This local
+presentation timestamp is not a financial issue date. Repeated snapshots, workspace switching and
+reopening the display cannot restart that timer; a different sale ID or new bill takes precedence
+immediately. The display sends a local hello every two seconds
+to recover late-opened cashier windows. After eight seconds without a valid snapshot, it hides the
+cart, money, member and payment QR, keeping only public branding and a neutral waiting message.
+This detects a lost cashier window, not internet connectivity or payment status.
+
+Promotional carousels, wholesale nudges, enrolment/review QR codes and pharmacy-name preferences from
+the design reference are not connected in this version. No mock offer, savings calculation, QR
+expiry, VAT or points rule is substituted for missing authoritative data.
 
 ### Sending a receipt
 
@@ -1045,6 +1401,9 @@ where a reason and a PIN are required and the drawer opens as part of recording 
 sales, bill count, discounts, voids, returns, a breakdown by payment method and by cashier, drawer
 movements, expected cash, counted cash, and variance. Reading it mid-shift is an X report; reading it
 after close is a Z report — same code, and the only difference is whether the shift is closed.
+The cashier PIN for this and the other person-gated `GET` routes (`/api/pos/ar`,
+`/api/pos/store-credit`) travels in the `x-pos-cashier-pin` header; `?pin=` is ignored because query
+strings reach proxy logs and browser history (2026-11-24).
 
 It is reachable from the counter itself (`pos.shift.report`, seeded to Manager/Sales/Cashier) rather
 than only from the back office, for the same reason opening a shift moved to the counter: needing a
@@ -1156,7 +1515,16 @@ on different cart keys, while scanning the exact same label twice increments tha
 
 Prefix `21` labels embed a price rather than a weight and are refused. Deriving grams by dividing a
 rounded label price by the current unit price would corrupt stock when price or rounding changes.
-Configure the physical scale to print prefix `22` labels for BMS.
+Configure the physical scale to print prefix `22` labels for BMS POS+.
+
+For a gram-counted retail product with a published `10.136` rate, a Manager sets a VAT-inclusive
+price per kilogram in **Weighed prices**. Publication requires the product's web/storefront/customer
+AI sales surfaces to be off. The backend re-parses each label and computes satang with integer
+arithmetic, rounding half up per physical label; the scanned `packPrice` is only a cashier preview.
+The sale freezes rate revision, 1,000-gram basis, label quantities and rounding rule in the order
+line. Receipt totals use frozen `line_amount`; a rounded per-gram display price is not money
+authority. A rate change after a sale cannot reprice its return. The current pilot has no
+per-meter cut workflow or hardware certification.
 
 ### Receiving a purchase order at the register (`9.6`)
 
@@ -1191,19 +1559,193 @@ exports the sales-tax report and the goods/materials ledger; both include the op
 tax ID. The goods/materials workbook includes the actual voucher-by-voucher receipt, issue and
 running-balance ledger plus a reconciliation summary, and remains explicit that closing value uses
 current cost rather than FIFO or average cost. `/admin/expenses` exports one input-VAT month at a
-time from active tax invoices with positive VAT, using the recorded `vat_claim_month` as the filing
+time from active tax invoices and supplier credit/debit notes, using the recorded `vat_claim_month` as the filing
 period rather than the invoice or payment date. Export requires `report.view` plus the source-data permission (`tax.document.view` for sales
 tax, `expense.view` for input VAT), and generated-file history/download/email repeat both permission
 and branch-scope checks.
 
+The sales-tax export also accepts only one tax month and expands the selection to that complete
+month. Its workbook has one statutory sheet per establishment, including a zero-activity sheet,
+with tax period, seller identity, establishment address/head-office or branch code, the buyer's
+five-digit establishment code, and taxable-base/VAT totals. A separate internal-reconciliation
+sheet retains document kind, exempt sales, references, counts and rounding without crowding the
+statutory layout.
+
+Selecting **all establishments** adds a grouped **seller establishment (our shop)** heading with
+separate head-office and branch columns on every sales-tax row in XLSX/CSV and browser print.
+The seller's code is text (`00000` for head office); only its matching column is filled. These
+columns come from the row's seller location, never the buyer's branch code, which remains separate
+and explicitly labelled buyer establishment. Per-establishment sheets/pages and totals remain
+separate. Selecting one establishment keeps the compact original form; an all-establishment
+selection still shows the new columns even when permissions allow only one branch.
+
+The input-VAT workbook follows the same one-sheet-per-establishment form, including the buyer's
+identity/address and head-office or branch marker, the supplier's five-digit establishment code,
+grouped invoice headings, and pre-VAT/input-VAT totals. Its separate reconciliation sheet retains
+the internal buyer location and gross amount.
+
+As with sales tax, selecting **all establishments** adds our shop's head-office/branch columns
+to every input-VAT row in XLSX/CSV and browser print, here grouped as **buyer establishment
+(our shop)**. Supplier establishment remains a separate, explicitly labelled column. The shop's
+codes come from the scoped buyer location, not the supplier; per-establishment pages/sheets and
+totals remain separate, and choosing one establishment keeps the compact original form.
+
+Migration `10.37` adds supplier credit/debit notes to `/admin/expenses`. Enter positive **difference**
+amounts, original invoice reference(s), adjustment reason and received date. These are records of
+received supplier documents, not an issuer for new notes or a refund/stock/WHT operation. Credit notes
+subtract base/VAT; debit notes add them. Their tax period is the month received (not the ordinary
+invoice's six-month deferred-claim window), per [Revenue Department P.80/2542 clause 5](https://www.rd.go.th/3574.html).
+The same tax-ID, branch and VAT-registration checks apply. Active note identity is unique per tenant,
+supplier tax ID/branch, kind and normalized document number; retries return the same evidence and
+corrections still require `VOID` with a reason. Retain the original supplier document for accountant review.
+
+Both tax pages offer **Print tax report**: `/api/bms/reports/tax-print` repeats source/report permissions
+and branch scope, serves no-store HTML, and uses the same statutory rows as XLSX. The A4 landscape form
+has seller tax-ID boxes, head-office/branch marker, repeated headings, page numbers per establishment,
+per-page totals and a final establishment grand total. Browser fonts must support Thai; use 100% scale
+and disable browser headers/footers. Oversized single rows fail visibly rather than clipping evidence.
+Large monetary values use compact 7pt text only when needed, including page/grand totals; if a value
+still cannot fit its own cell, printing is blocked with an XLSX fallback message instead of overlapping
+the adjacent amount. This layout check does not change any amount or round away digits.
+This does not enable the existing server-generated tax PDF option, which remains unavailable.
+
 An authorised user can select an active abbreviated invoice on `/admin/tax-documents`, enter the
 buyer identity and issue a full invoice with `tax.document.issue`. The service still owns the
-decision: it accepts only an intact non-void completed sale, cancels the abbreviated invoice and
-creates the full invoice atomically, requires checksum-valid seller/buyer tax IDs and both addresses,
-and never rewrites an issued document. Seller identity is snapshotted on issue so a later profile edit
+decision: it accepts only a non-void COMPLETED order with no non-void POS return,
+including a zero-value return or a return already backed by a credit note. It cancels the abbreviated
+invoice (if any) and issues the full invoice atomically. The seller needs a checksum-valid tax ID
+and address; the buyer needs a name and address, and a checksum-valid tax ID and branch for
+VAT-registered buyers, independently of legal personality. An explicit `vatRegistered=false`
+permits an optional tax ID and omits the branch. Unspecified registration preserves COMPANY/legacy
+behaviour; an individual registered for VAT must supply the tax ID and branch. Issuance enforces the staff member's branch scope.
+
+An active abbreviated or full invoice blocks back-office cancellation, return and payment refund,
+even when credit notes cover its whole value. Use the POS return flow for its cashier, approval,
+stock, refund and credit-note controls. No automatic back-office credit-note path is provided.
+The guard locks the order before reading documents, serializing with concurrent full issuance.
+Paid orders that are not yet completed cannot issue a full invoice. The issue action in the
+exceptions list still calls the same eligibility-checked service.
+
+Existing re-issued credit notes remain readable in reports without double-counting or moving
+periods, but new partial-return-to-full conversions are refused. Cancelled full invoices cannot
+be retrieved as printable originals or customer copies.
+
+Printing: full invoices and credit notes (section 86/10: original invoice number/date, original
+value, previously credited, correct value, difference, VAT of the difference, reason, returned lines
+plus an adjustment line when the refund was re-priced) print from `/admin/tax-documents` with an
+original/copy label chosen at print time (print counts are not tracked) and dates in the shop's
+calendar era. The customer copy and the emailed PDF use the same identity and date rules. Seller identity is snapshotted on issue so a later profile edit
 cannot rewrite history. In the sales-tax report the original abbreviated value stays in its daily
 total and the replacing full invoice is a zero-value reference row. An unsent e-Tax queue row for a
 superseded or voided document is marked `CANCELLED` inside the same transaction.
+
+## Cloud receipt QR → full tax invoice request (10.38)
+
+This is **Cloud-only and opt-in**, not an e-Tax delivery implementation. Apply migration
+`10.38__bms_cloud_tax_invoice_requests.sql` and `10.39__bms_tax_request_submission_limits.sql`
+before enabling these server environment variables:
+
+```dotenv
+BMS_DEPLOYMENT_MODE=cloud
+BMS_TAX_REQUESTS_ENABLED=true
+BMS_PUBLIC_ORIGIN=https://your-public-bms-origin.example
+BMS_TAX_REQUEST_SECRET=<a-long-random-server-secret-shared-by-all-web-instances>
+```
+
+The origin must be public HTTPS (origin only, at most 150 characters). A dedicated secret is preferred;
+if absent, the existing `BMS_CHECKOUT_SECRET`, `AUTH_SECRET`, or `JWT_SECRET` is used in that order.
+With no secret/origin, the feature stays off without breaking a completed sale. `retail-local` always
+disables generation **and** public/staff service execution, even if the flag is true. Keep the origin
+and signing key stable: rotation invalidates previously printed request QR codes. Configure the reverse
+proxy to replace client-supplied forwarding headers, and keep the existing shared Redis rate limiter
+healthy. Never log request bodies or URL fragments for this page.
+
+Eligible completed POS sales with an abbreviated tax document carry a signed request link. It appears
+as QR on browser/desktop print previews, ESC/POS byte output, and native mobile receipt screens. Email
+receipts include a PNG QR attachment and link; text-only LINE receipts include the same tappable link.
+Deposits, unconfirmed Emergency Offline references, non-VAT receipts, voids and returned bills are not
+invoice-claimable. Reprints use the same link; the server always rechecks eligibility when scanned.
+Native manual Wi-Fi/LAN ESC/POS printing sends the server-backed receipt raster only after the
+printer's online/cover/paper checks. Physical printers still need per-model QR scan verification before
+rollout; USB, Bluetooth, AirPrint and IPP printer transports are not implemented.
+
+The customer scans without signing in and selects Individual, Company or Foreigner. The form collects
+buyer name, a checksum-valid Thai 13-digit tax ID (required for Company, optional for Individual and
+Foreigner), address line 1 (required), line 2 (optional), province (required), required contact email,
+and optional five-digit postcode and phone. Since `10.77`, a customer may also select the platform
+province/district/subdistrict hierarchy; the server validates the hierarchy and freezes its Thai names
+and postcode into the request and issued invoice. The legacy province field remains accepted during
+rollout, and printing reads only the frozen buyer-address snapshot, never the current master rows.
+Companies also enter a five-digit branch (`00000` for head
+office); other types have no branch. Foreigners still need a Thai address online; the form directs
+buyers with a foreign address to the shop. A passport number is never accepted as a tax ID. The server validates and composes the invoice address, retaining the separate fields and
+email in the request/submission JSON snapshots for tracking, corrections and staff review. Legacy
+single-address requests remain supported. New submissions and corrections require a valid contact
+email on both the form and server, including single-address clients. Existing requests without email
+remain readable and committed retries remain valid. Email is contact information only, not automatic delivery.
+The customer explicitly submits. Staff review
+the queue at `/admin/tax-documents` (`tax.document.view`, scoped to their allowed branches). The review
+dialog shows the receipt/amount and exact buyer details; `tax.document.issue` plus explicit confirmation
+can issue, ask for corrected information, or reject with a reason. Polling refreshes status every 15
+seconds. Approval rechecks the sale and uses the existing full-invoice issuer in the **same** transaction
+as request completion, including cancellation of the abbreviated document and its unsent e-Tax queue
+row. Replacement preserves the original receipt's VAT amounts/rate, not current settings. Normal sales-tax
+report replacement rules continue to apply; this creates neither another sale nor another payment.
+
+One receipt has one request. Retries with the same independently generated browser secret recover the
+same request; a different bearer cannot overwrite it. After submission, the customer must save the
+**private tracking link** (copy button). The printed receipt QR is request-only and cannot reveal an
+existing buyer or invoice. Tracking uses a separate 256-bit secret whose hash alone is stored; tokens
+travel in fragments and POST bodies, not URL queries. The original browser tab can recover a lost
+response from session storage. Closing that tab without saving the private link requires contacting
+the shop. Treat the tracking link as confidential: anyone possessing it can read the buyer details.
+There is no email/OTP identity verification, public reset, or automatic issuance.
+With migration `10.58`, staff can confirm an email of the issued PDF copy in the review dialog.
+The checkbox defaults on for a valid buyer email; the exact recipient is displayed and checked again
+server-side against the reviewed request. `tax.document.issue` and the request's allowed branch are
+required for both issuance and sending. An issued request also offers reviewed send/resend, with a
+stable action key and latest-email guard so duplicate clicks do not enqueue another message.
+The invoice and initial email job commit together. Delivery uses the existing mail provider only after
+commit and includes an embedded Thai font, selected in the PDFKit constructor so bundled server code
+does not try to load a missing default Helvetica AFM file. The admin list shows a safe failure reason
+(PDF generation, pre-send verification, provider rejection, uncertain delivery or cancellation),
+never raw provider errors or credentials. The tenant-scoped outbox stores the issued invoice view,
+recipient and attempt status; it never sends a tracking bearer link. Provider acceptance is not proof
+of inbox delivery. A failed email does not undo issuance. Uncertain or interrupted attempts require
+explicit manual retry, with a duplicate-delivery warning. Cancellation is checked at enqueue, claim,
+and again after PDF rendering, before the provider call. An expired/recovered claim cannot start a
+send, and a late provider result never overwrites or misreports its recovered status. Cancellation
+after the provider call starts cannot recall an email already in flight.
+The normal response attempts delivery immediately; the guarded `tax-invoice-requests/send-pending`
+endpoint recovers queued jobs through the existing 15-minute scheduler (enable one scheduler only).
+The PDF is a copy, not an e-Tax submission. Apply migration `10.58` before deploying these readers.
+Staff must verify the purchase and buyer before confirming, especially for disputed/lost receipts.
+
+Self-service submission and corrections close exactly **168 hours (7 days) after the abbreviated
+receipt was issued in the successful sale transaction**, not after scanning or reprinting. The deadline
+is frozen on the request and checked against the database clock after locking; equality is expired.
+Each receipt permits **3 successful submissions total: initial + 2 corrections**. Staff actions, invalid
+input, viewing/tracking and printing copies do not count. An identical retry with the same reviewed
+version replays its committed submission even after exhaustion, expiry or issuance; a different payload
+with that version is a conflict. Independent tabs cannot race past the per-receipt limit. All accepted
+buyer snapshots are append-only in `bms_tax_request_submissions`; the `version` is not the usage counter.
+Migration 10.39 derives existing usage from the recorded revision audits (capped at 3) and marks the
+only known current buyer snapshot as legacy rather than fabricating earlier buyer details.
+Staff can still approve a request submitted in time after the deadline or after all three submissions
+are used; requesting more information does not reset either limit. Customers needing further changes
+contact the shop. Private tracking retains its independent 180-day expiry from request creation,
+so the seven-day submission cutoff does not remove issued copies. These are technical access windows,
+**not legal claim or retention limits**. An expired/rejected request is not silently deleted or reopened.
+Pending/needs-info buyer edits also use a version check so staff approval cannot be overwritten.
+Issued buyer details are immutable; corrections follow the existing staff document workflow. Tracking
+stops exposing a cancelled invoice. Customer printouts are clearly marked **copies, not e-Tax Invoice**;
+the shop supplies the original through its established process. Enabling this flag does not enable the
+separately gated e-Tax provider/signing queue. Have the accountant approve that original-delivery process
+and the shop's privacy/retention policy before enabling customer access.
+
+Verification: `npm run test:pure -- cloud-tax-request`, and the guarded DB runner's
+`db cloud-tax-request` filter against a disposable local schema with migrations 10.38 and 10.39. Never run DB
+contracts against customer/production data.
 
 ## Product VAT category
 
@@ -1234,11 +1776,30 @@ Three rules the write path enforces:
   settlement fills only its still-`UNKNOWN` item snapshots from the current product `V`/`N` values
   inside the payment/stock/tax transaction. Existing `V`/`N` snapshots and issued documents are
   never rewritten.
+- **Desktop and native checkout retain a pending sale's entire request.** `PAYMENT_FAILED` and
+  `SERVER_ERROR`, a missing result, or an incomplete success do not create a fresh idempotency key.
+  Retrying skips new-basket pricing/benefit previews and reuses the original products, coupon,
+  points and tender. A subsequent permission denial cannot erase an earlier pending attempt.
+  Fresh definitive rejections (for example invalid coupon or payment mismatch) still allow correction.
+  The native screen holds the operator on a read-only retry view; eligible cash recovery keeps its
+  durable staged row. Explicit business failures require manual retry rather than automatic tender.
+  Successful settlement clears the attempt even if refreshing the sales list fails afterward.
+- **Connection health and sale outcome are separate.** Business rejections and GraphQL error
+  responses show their own messages. Only transport failure, timeout or HTTP service unavailability
+  changes API health to offline; local validation/storage errors do not change it. An incomplete
+  response can leave payment uncertain while the server remains reachable.
 
 The bulk mutation requires `tax.setting.manage`, not `product.edit`: classifying the whole shop's
 goods for tax is not the same decision as editing a product's name or price.
 
 ## e-Tax submission queue
+
+Migration `10.79` moves document-code, VAT-rate, and buyer-type references into effective-dated
+global master tables. Queue XML resolves its compatibility code using the document's `issue_date`,
+never the worker's current date. This preserves historical output when a future code version is
+added. The VAT row is a readiness advisory only and never feeds `vat.ts` or changes bill amounts.
+The initial XML mapping intentionally preserves the existing BETA byte contract; it is not proof of
+XSD conformance or readiness for real submission.
 
 Issuing a tax document at the counter never talks to the Revenue Department by itself — it only
 writes the local document row described above. Submitting that document as e-Tax XML is a separate
@@ -1246,9 +1807,9 @@ background queue (`bms_etax_submissions`, migration `7.94`), gated off by defaul
 `ETAX_ENABLED`/`bms_store_profile.etax_enabled`. When enabled, `processEtaxQueue()` drives each
 submission through `PENDING → BUILT → SIGNED → SENT → ACCEPTED/REJECTED/FAILED` with bounded
 retry/backoff; `POST /api/bms/jobs/etax` runs one pass. That route authenticates with
-`x-job-token`/`BMS_JOB_TOKEN` (not the `x-cron-secret` the other cron routes use — see
-[api.md](../architecture/api.md)) and does not yet record into `bms_job_runs`, so it has no run
-history on `/admin/operations-schedule` today. Until a real signing/submission provider is wired up
+`x-cron-secret`/`BMS_CRON_SECRET` like the other cron routes (see
+[api.md](../architecture/api.md)) and records into `bms_job_runs` for
+`/admin/operations-schedule`. Until a real signing/submission provider is wired up
 and verified, leave `ETAX_ENABLED` off and rely on locally generated documents plus the accountant's
 own filing process.
 
@@ -1271,10 +1832,36 @@ without the `TAX#` line, which is not a valid abbreviated tax invoice.
 
 ### Line prices on a reprint (9.22)
 
+Desktop checkout previews each retail line's shelf amount, wholesale/promotion saving, and
+post-promotion amount using the shared cart pricing preview. Cross-SKU gifts are labelled with
+the awarded base-unit quantity (partially free lines retain their paid remainder). These line
+amounts reconcile to the product subtotal; member/coupon/points discounts and cash rounding
+remain separate bill-level rows. Settlement still rechecks prices on the server.
+The cash field follows the current payable automatically until the cashier enters a received
+amount or selects a banknote amount. That explicit amount is preserved on repricing, even if it
+becomes insufficient; **พอดี** opts back into automatic exact cash. Split allocations and pending
+or unknown settlement attempts are never automatically rewritten.
+Changing a split row's method to cash starts a new automatic tender; changing its allocation
+then follows that amount until the cashier explicitly enters cash. Removing the other row restores
+the single-payment automatic total. After an explicitly refused settlement, reconcile any payable
+change received while locked; an unknown result keeps the original retry payload and tender frozen.
+Native checkout uses the same per-row cash-default helper: editing a QR reference does not mark
+cash as manually received, and collapsing a split rechecks the remaining single allocation.
+A restaurant/board-game preview refresh is not a new bill and must not reset cash or split rows.
+Only switching bill identity resets those rows. A changed-price preflight keeps explicit cash for
+review; insufficient cash still blocks confirmation. Deposit allocations remain separate from the
+full-sale automatic total.
+
 A line prints at its **shelf price**, and any wholesale step or promotion appears as its own
 `ส่วนลดราคาส่ง/โปรโมชั่น` line, so the printed lines always add up to the net total the customer
 paid. That price is snapshotted onto the order line at sale time (`bms_order_items.receipt_unit_price`),
 separately from `unit_price`, which is the effective price the order arithmetic uses.
+Cross-SKU gift notes use the saved product name and exact size and explicitly say that the gift
+value is already deducted below. They never add another free-item line or deduct the gift twice.
+For example, shelf lines totalling 11,017 with a 1,458 gift discount produce a 9,559 receipt.
+A recorded cash tender of 12,354 produces change of 2,795; reprinting preserves that payment
+evidence even after a client-side tender-default bug is fixed. Never replace a historical tender
+with today's basket/default amount or infer what cash was physically handed over.
 
 Migration `10.13` adds `line_amount` as the exact monetary result of that arithmetic. A promotion
 such as 3 for 100 cannot be represented by `qty × NUMERIC(12,2) unit_price` without losing a satang,
@@ -1335,6 +1922,43 @@ Rows created before `9.23` do not contain a provable sale-time rule set. They de
 old proportional-refund behavior: a migration-time reconstruction is useful evidence for support,
 but is never trusted to alter a legacy customer's real refund. New rows carry `source: "SALE"` in
 their pricing snapshot and are the only rows eligible for retained-basket repricing.
+
+### Cross-SKU gifts (10.41)
+
+`/admin/promotions` supports `BUY_A_GET_B`: choose one purchase SKU/active catalog variant,
+one different gift SKU/variant, purchase quantity, gift quantity, branch scope and dates.
+It repeats for every qualifying set. The gift must be present as a real basket line; the
+Desktop/browser counter offers an explicit add-gift action, never silently hands out stock.
+Excess gifts are charged at shelf price. The server computes and persists exact `line_amount`
+and moves gift stock through the ordinary sale/FEFO/tax transaction.
+
+Initial scope is RETAIL_POS with direct stocked goods. Pharmacy-policy products, bundles,
+recipes, serials and weighted goods are excluded. Named packs and modifier lines do not qualify
+and retain their normal prices even alongside qualifying loose units. Restaurant/online ordering does not apply this promotion. The selected
+variants use shelf prices, not wholesale tiers; other variants retain normal pricing.
+Overlapping active product promotions involving either SKU in an overlapping branch scope
+are rejected, including store-wide/branch overrides and chained gifts. Order-level benefits
+still use their existing rules. Stop an overlapping promotion before replacing its scope.
+
+Both participating variants save the rule and awarded quantity in `pricing_snapshot.crossSkuGifts`.
+Returns use that frozen evidence even if the promotion changes or stops. A purchase return must
+include any gift quantity that loses eligibility (`GIFT_RETURN_REQUIRED`); returning a free gift
+alone refunds zero. Paid extra units of the gift SKU remain refundable. Refund allocation never
+uses the average paid/free B price as credit-note weight: it uses value no longer retained.
+A paid B already refunded on an earlier return cannot substitute for a free gift on a later
+purchase return; return the remaining gift if losing eligibility would increase its retained price.
+Cross-branch returns use the same rule
+and require the existing second-person approval; returned stock belongs to the receiving branch.
+This requires branches in the same tenant/database, not separate Retail Local installations.
+Return requests lock their tenant-scoped idempotency key before checking for a replay, so
+concurrent retries return the original result instead of reaching the unique constraint.
+
+Apply migration `10.41` and update native clients before enabling the promotion. During a staged
+rollout, legacy promotion reads/writes and sales continue without the new columns; creating a
+cross-SKU promotion refuses with an explicit migration-required error. Older native clients do not understand the new preview metadata; server payment
+validation still refuses a mismatched total. Electron loads the Web POS and owns no pricing logic.
+Regression coverage: `cross-sku-promotion.test.mts`, `cross-sku-promotion-db-contract.test.mts`
+(disposable `bms_gift_test_*` database only), and `cross-sku-promotion-browser-smoke.mjs`.
 
 ### Cross-branch and cross-channel returns (9.34)
 
@@ -1528,6 +2152,10 @@ a single due date per invoice, and no credit-limit approval workflow — a manag
 
 ## Failure and retry behavior
 
+- A read-only refresh (`GET`/`HEAD`) that receives a proxy/network failure reports that current data
+  could not be loaded and asks the operator to refresh. It must not claim that a bill may have been
+  written. A mutating request that loses a `502`/`503`/`504` response remains an unknown outcome:
+  refresh authoritative state first and never invite an immediate retry with a fresh key.
 - Every sale has a UUID idempotency key. A lost response or network interruption leaves a recovery
   record in browser storage; pressing Pay again reuses the same key and cannot create a second bill.
 - A `PENDING` or `PAID` sale can resume its settlement transaction. A completed key replays the
@@ -1535,7 +2163,12 @@ a single due date per invoice, and no credit-limit approval workflow — a manag
 - Returns also require an idempotency key based on the receipt and cumulative returned quantities.
 - This is not a general offline POS. Native POS may queue only a plain retail sale paid entirely in
   cash, with no member, points, coupon, manual discount, serial/weighted/modifier item, pharmacy
-  approval, credit, deposit, restaurant check, or board-game billing group. The encrypted device
+  approval, credit, deposit, restaurant check, or board-game billing group. The signed-in scan
+  supplies a server-derived offline eligibility flag; a missing flag fails closed. At sync the
+  server rechecks the product's current stock policy and bundle/serial status: only ordinary
+  DIRECT and PACK products are accepted. RECIPE, WEIGHTED, BUNDLE, SERIALIZED and NON_STOCK
+  products require an online sale even when entered by SKU rather than a special barcode.
+  The encrypted device
   queue stores no PIN, recovers by the original idempotency key before retrying, flushes serially
   under the original cashier while that device shift remains open,
   and blocks shift close while unresolved. A rejected sync remains visible for review and can be
@@ -1556,7 +2189,7 @@ a single due date per invoice, and no credit-limit approval workflow — a manag
   pairing replacement is refused while its encrypted queue contains incompatible accepted cash. Once committed, recent-sale views
   on both native and web POS identify the bill as an offline tender that has synced;
   payment, stock, audit and tax still commit only in the normal server transaction. Every other
-  search, sale, return, settlement, and shift action requires BMS and PostgreSQL to be reachable.
+  search, sale, return, settlement, and shift action requires BMS POS+ and PostgreSQL to be reachable.
 
 ## Go-live checklist
 
@@ -1585,11 +2218,16 @@ Treat every line below as a blocker unless explicitly marked as a warning:
 - If the shop runs more than one branch, work through the branch-inventory checklist in
   [inventory.md](inventory.md#go-live-checklist-multi-branch-798) as well — `7.98` seeds
   `inventory.transfer`/`inventory.count` to Manager and Warehouse and `inventory.count.apply`
-  to Manager only, and its two admin screens 403 silently without them.
+  to Manager only. Staff with `inventory.count.apply` may review draft counts but need
+  `inventory.count` to open, edit, or cancel one. Opening a count requires a stable
+  idempotency key; retries with the same key return the same count.
 - Decide who may approve a manual discount (`pos.discount.approve`), a void (`pos.void`), and
   cash out of the drawer (`pos.cash.movement`). All three are "money leaves the count" actions and
   all three demand a second person's PIN at the counter regardless of who is logged in. Petty-cash
   expenses also use `pos.cash.movement` for their second-person approval.
+  The initiating cashier needs `order.return` for void and no-receipt return, and `pos.sell`
+  for a drawer movement. A retry of either return type must reuse the original request body
+  with its key; changing the reason, lines, or approval identity is rejected.
 - If the loyalty program will be used: enable it at `/admin/loyalty`, set the earn/redeem rates, point
   lifetime, and per-bill discount cap, and review the three seeded tiers (Silver/Gold/Platinum are
   defaults, not a recommendation). Then schedule `POST /api/bms/loyalty/maintenance` daily —
@@ -1603,15 +2241,18 @@ Treat every line below as a blocker unless explicitly marked as a warning:
 - Confirm every active product has a SKU, sale price, inventory row at the device location, barcode
   where scanning is used, and correct pack conversion/pack price where packs are sold.
 - If inventory lots are used, reconcile lot totals to inventory before opening; expired lots are
-  skipped and a tracked SKU cannot sell more than its unexpired lots.
+  skipped and a tracked SKU cannot sell more than its unexpired lots. The readiness page marks a lot
+  expired against the Bangkok calendar day (before 2026-11-24 it used the UTC date, so between 00:00
+  and 06:59 a lot that expired yesterday still looked valid).
 - For VAT-registered tenants, set the tax settings at `/admin/pos-readiness`, fill in the shop tax id
   at `/admin/settings`, and set the tax category on every sellable product. Verify numbering and receipt content with the business's accountant/tax adviser.
-  BMS generates documents locally by default; e-Tax submission to the Revenue Department is a
+  BMS POS+ generates documents locally by default; e-Tax submission to the Revenue Department is a
   separate background queue (`bms_etax_submissions`, migration `7.94`), gated off unless
   `ETAX_ENABLED`/`bms_store_profile.etax_enabled` is turned on — see "e-Tax submission queue" below.
 - A `pos_only` cashier account (migration `7.92`) is hard-blocked from `/admin` login by `loginAdmin`
-  itself, not just a hidden menu item; it also cannot toggle its own `pos_only` flag or an
-  Administrator's.
+  itself. Changing the flag increments the admin session version, and admin identity refresh rejects
+  an already-open session while `pos_only` is true; it also cannot toggle its own `pos_only` flag or
+  any Administrator/platform-admin account's.
 - Pair the actual scanner (keyboard-wedge input), receipt printer, paper size, cash drawer process,
   and payment terminals. Printing falls back to the browser print dialog; the ESC/POS path over
   WebUSB (receipt, barcode, drawer kick) is written but has never been run against real hardware, so
@@ -1643,7 +2284,7 @@ reprints and history do not infer it later from mutable floor state. Takeaway ch
 fake table or table QR session; they appear in the open-check rail and kitchen board with a takeaway
 label, and table-only actions such as move, split and merge stay dine-in only.
 
-### Walk-in queue and table reservations (`9.64`)
+### Walk-in queue and table reservations (`9.64`, customer requests `10.43`)
 
 A restaurant with full tables always has people waiting, and a restaurant that takes bookings gets
 phone calls all day. Before `9.64` the system had nowhere to put **a party without a table**, so
@@ -1675,8 +2316,183 @@ At the counter:
   that question unanswerable forever.
 - **Seating a table that already has an open check fails and leaves the queue entry waiting** —
   including a double tap on an unresponsive screen, which cannot open a second bill for one party.
-- Customers cannot take a number themselves and there is no SMS/LINE notification when a party is
-  called; both are staff screen actions.
+- A restaurant customer may now submit an advance reservation **request** through chat. It enters
+  the same list as `REQUESTED`, with canonical customer identity resolved server-side. It does not
+  hold a table, receive a queue number, or become callable/seatable until a PIN-authenticated
+  `pos.sell` operator presses **Accept request**, which moves it to `WAITING`.
+- Since `10.51`, a floor manager may opt in per branch to let customer chat describe the public
+  floor/area labels and table capacities. The read groups tables by area and seat count and reports
+  only total/currently available counts. It never publishes a table id, code, display name, open
+  check, occupant or guest detail, and existing branches remain opted out. A live free count is an
+  observation, not a hold or reservation guarantee.
+- Customers still cannot take a walk-in queue number themselves and there is no SMS/LINE
+  notification when a party is called; both remain staff screen actions.
+
+<a id="pickup-queue-numbers-and-the-call-screen-10111"></a>
+
+### Pickup queue numbers and the call screen (`10.112`–`10.113`)
+
+A cafe or food stall hands the customer a number at the counter and calls it on a screen when the
+order is ready. `9.64` numbers people waiting for a **table**; this is the separate number for people
+waiting for an **order**.
+
+- **Per branch, with a per-till override.** Locations → เลขคิวรับของ enables numbering for every
+  eligible online sale in that branch. The same branch form controls whether PREPARING numbers are
+  public, the board message and how many minutes a READY number remains on the customer board
+  (`0` keeps it until staff closes it). POS → ตั้งค่า → เลขคิวรับของ remains a device-local opt-in
+  for a cafe counter in a branch that is otherwise off (web/desktop uses `localStorage`, native uses
+  the Keychain). Dine-in checks keep their table number; **take-away checks** settled at the
+  restaurant register (web or mobile) get a pickup number at payment. Offline cash replay never
+  creates a number even when the branch policy is on: the customer has already left.
+- **Issued after the sale commits, never inside it.** Every adapter (`/api/pos/sale`, the
+  restaurant settle route, GraphQL `bmsPosSale` and `bmsPosRestaurantSettleCheck` with
+  `pickupQueue: true`) calls `issuePickupQueueAfterSale()` only after the sale returned `SOLD`, in
+  its own transaction. It never throws: a queue failure answers `SOLD` with `pickupQueueError`,
+  because the money is already in. One number per order (`UNIQUE (tenant_id, order_id)`), so a
+  replayed sale gets the same number. Mobile offline cash sales synced later never ask for one:
+  the customer already left with the goods.
+- **Numbers run per branch per service day**, using the same shop-timezone boundary as the table
+  queue. A branch can set a short prefix and the first number for a new empty service day; issued rows
+  snapshot that prefix and a later setting change never renames old receipts. Numbers keep at least
+  three digits (`A042`) at the top of the receipt in double size. Receipt history and reprints (web,
+  restaurant, mobile `BmsPosReceipt.pickupQueueLabel`) read the same stored label.
+- **Ready comes from the kitchen or the cashier.** When every live kitchen ticket of the order (or
+  of the take-away check) is `READY`/`SERVED`, the number moves to ready inside the kitchen ticket
+  transaction; a number issued after the kitchen already finished starts as ready. A kitchen undo
+  withdraws only readiness the kitchen set (`ready_source = 'KITCHEN'`); a number a cashier called by
+  hand stays called. Shops without a kitchen board call numbers from the strip on the sell tab, the
+  restaurant floor or the mobile menu screen (เรียกคิว / เรียกซ้ำ / รับแล้ว / ย้อน; GraphQL
+  `bmsPosPickupQueue` / `bmsPosPickupQueueAction`), which needs the cashier PIN and `pos.sell`.
+- **Staff queue manager.** The strip stays visible while the till numbers orders and opens
+  **จัดการคิว**: a number keypad ("42" finds `042` or `A042`) to call or collect by number, filters for
+  open / preparing / ready / closed today, and per-row เรียกคิว / เรียกซ้ำ / รับแล้ว / ย้อน /
+  ยกเลิก. Cancel takes two taps (the first only arms a red confirmation), because it removes the
+  number from the customer screen for good. The staff-only `?view=day` list shows up to 500 numbers,
+  prioritizing open numbers and recent activity before closed history, with the bill reference;
+  keypad input looks up an exact service-day number on the server when it is outside the list.
+  The till strip takes the 200 most recently active open numbers. The customer board applies branch
+  visibility and READY auto-hide before selecting its 200 most recently active visible numbers, so
+  recalling an older number can bring it back on screen. The mobile
+  strip has the same actions per tapped number, with a confirmation dialog for cancel.
+  The Desktop compact sell screen reads the same per-device queue switch as its Settings workspace,
+  requests a number with the committed sale, and shows the strip above the catalog. After a successful
+  retry it reloads the saved receipt before printing, so the new number appears on the paper too.
+- **Retry a number that failed to issue.** Where a committed sale reported `pickupQueueError`
+  (web sell screen, restaurant settlement, mobile receipt screen) a **ออกเลขคิวใหม่** button asks
+  again for the same bill (REST `action: "issue"` with `orderId`; GraphQL `bmsPosPickupQueueAction`
+  with `action: "issue"`), and the server returns the existing number if one was issued meanwhile.
+  The service verifies that the device's bill is still `COMPLETED` and not voided before issuing or
+  returning a number; a pending or cancelled bill cannot appear on the call screen.
+- **The kitchen sees the number.** Kitchen tickets carry `pickupQueueLabel` (counter orders by
+  order, take-away checks through the order that settled the check), and the card header on
+  `/admin/kitchen`, the restaurant register's kitchen screen and the mobile kitchen board reads
+  `คิว 042` instead of the bill or "Take away #…" label, so the food on the pass matches the number
+  being called.
+- **Voiding a bill takes its number off the screen** in the void transaction.
+- The customer-facing queue board omits the operator guide assistant and the floating WebSocket
+  fallback indicator. It reports its own queue API connectivity in the header; a disconnected
+  realtime socket alone does not mean the polled queue is offline. The header has a 44 px icon
+  control with bilingual expand/exit labels. A managed Desktop queue window uses a window-identity
+  and paired-origin checked Electron fullscreen command (simple fullscreen on macOS, where the
+  fixed managed window did not enter Spaces fullscreen);
+  preview and older shells use browser fullscreen. The icon or Escape exits fullscreen. A rejected
+  request shows a short retry message; repeated taps during a transition are ignored. Reload keeps
+  the native managed window's fullscreen state. After an external screen disconnects and reconnects,
+  the Desktop shell reopens the saved screen in windowed mode; the operator taps the expand icon
+  again. The fullscreen bridge has no POS action, device token or display configuration authority.
+- The board header shows a compact, read-only audio status icon. Tapping its information disclosure
+  shows the full source or mute reason. Green indicates ready, amber a system-voice/chime fallback or
+  preparation, and gray a mute or another audio owner. The separate speaker button appears only when
+  the device
+  needs a user gesture to enable audio. Opening audio details does not change sound or audio ownership.
+- **The call screen** is `/pos/queue-board`. A current Desktop shell configures it together with the
+  customer display under POS Settings → External displays. The Desktop shell can open **one queue
+  window per selected external monitor**. Auto mode offers the count of free external monitors and
+  retains a saved count while screens are disconnected. Selected mode keeps the selected screens, with
+  missing screens shown as waiting until they reconnect. A cashier screen is never eligible. The
+  customer display keeps its own role; explicitly assigning one of its screens to the queue releases
+  that customer role. Each queue screen can use its own locally saved layout, or select Follow default
+  to remove its override and track later changes to the workstation layout. All queue screens show the same branch queue and media; they are not separate
+  queue groups. Exactly one active managed queue window owns announcements, chosen automatically or
+  by the operator. This selects among the queue TVs. A sound-ready queue window publishes a
+  short-lived workstation-local presence signal; the cashier's local announcement is suppressed
+  only while that signal is live. A muted, disconnected, blocked or offline screen returns audio
+  to the cashier. Desktop display state is the fallback if local storage is unavailable. If the
+  selected screen disconnects, the first remaining active queue window takes audio.
+  Temporary previews may stay open together on the cashier display and are muted; they never change
+  the saved roles. Legacy single-screen settings migrate to one screen without enabling more screens.
+  Older shells show an update prompt instead of sending the operator to a manual URL. The screen uses the till's device token
+  (never a public link) and polls
+  `/api/pos/pickup-queue?view=board`, which returns numbers, status and public presentation
+  references only: no order ids, names, phones, items or amounts. The branch chooses the spotlight duration. A newly called number is
+  highlighted inside the ready panel, so the preparing and ready lists remain visible instead of
+  being pushed below a full-width overlay. Pressing **เรียกคิว** or **เรียกซ้ำ** at the till unlocks
+  Web Audio in that cashier click and announces the successful call from the configured Thai/English
+  release-time voice pack generated by Google AI Studio; the browser makes no Gemini/provider request.
+  Until that pack is installed, or if a segment cannot be decoded, the active audio owner speaks the same
+  full sentence with the OS Thai/English voice; only a missing speech engine falls back to the local
+  chime. Missing release manifests are checked with a bounded wait and cached briefly so repeated
+  calls use the OS voice promptly instead of repeatedly requesting absent audio files. Call-screen
+  sound defaults on for a new till. POS Settings → External displays has a
+  per-device sound switch shared by the queue windows; an explicit off is
+  persisted locally and wins over that default. Desktop permits this trusted managed screen to arm
+  Web Audio at startup. A browser that still blocks autoplay shows a tap-to-enable recovery button
+  without silently changing the saved preference. Only calls from the last 30 s on the server clock are announced, so a
+  screen that reconnects never chimes for numbers called minutes ago.
+  A successful staff queue action sends a same-origin refresh hint without queue data; the board
+  still polls every three seconds when that hint is unavailable. A slow successful poll is applied
+  until a newer response has actually been applied, so a steady delay longer than three seconds
+  cannot leave the board stuck on its previous snapshot. The same card lets the owner choose a
+  workstation-local layout: เรียกเด่น, สามโซน, แถบเตรียม, มินิมอลทีวี, ป้ายรายการ or
+  แบ่งครึ่ง. This is the default layout for the workstation and temporary preview; an individual
+  managed screen may override it and updates while open. The layout
+  it is presentation only and cannot change queue status. Dense layouts page numbers every eight
+  seconds instead of making them unreadably small, so a busy service never needs scrolling. The
+  workstation can also choose four distinct AI Studio voices (Kore polite female, Aoede bright
+  female, Puck friendly male and Charon male announcer), Kore speech plus a counter bell, counter bell, double beep or
+  soft ping and preview queue `001`. The release generator builds one immutable pack per profile;
+  until a profile pack is installed, the deterministic OS fallback varies voice selection, rate and
+  pitch to preserve a useful distinction between profiles. This local choice never overrides a
+  branch-wide `OFF`; missing speech support still falls back to the local chime. `npm run test:queue-board` in
+  `apps/desktop` renders it in Electron with the real desktop preload and saves screenshots. The desktop app opens it inside its own POS partition (so it can read the
+  paired token) but never treats it as a cashier frame: it cannot print or change display settings.
+  Opening the URL directly in Chrome is unsupported; a missing, expired or revoked device token is
+  replaced by instructions to reopen it from POS Settings and is never shown as a raw token error.
+- **Branch media on the call screen (`10.115`).** Locations → สื่อจอคิว publishes up to eight
+  public PNG/JPG/WebP images per branch. Staff can order them, enable them individually, set start/end
+  times in the shop timezone, choose a 4–30 second rotation and fade/slide/cut transition, and set
+  one default image. The default appears when no promotion is eligible; without it the queue keeps
+  its normal background. The call screen filters unavailable images and keeps numbers visible in all
+  six layouts. Publishing needs `location.manage` and branch access, validates tenant-owned files,
+  and records an audit row with the settings in one transaction. The board read falls back to an
+  empty media configuration if this presentation migration is absent, preserving the queue itself.
+  Video upload is not enabled. Deployment of this optional media feature requires migration `10.115`
+  and verification on the target display.
+- **The till and customer display share the hand-off.** A kitchen-sourced transition to READY plays
+  the device's configured `PICKUP_READY` sound and shows a short banner at the selling screen; the
+  first load is silent so old work does not chime again. After payment, the read-only customer
+  display shows the issued number prominently alongside the verified settlement result.
+- **Idle customer-display promotions never cover a sale.** Store Profile can hold up to eight
+  tenant-owned public image URLs plus a 4–30 second interval. The read-only display preloads and rotates them only
+  in its idle state; cart, payment, settlement and queue hand-off screens take precedence, and a
+  failed image falls back to the configured welcome background.
+- **Queue-board media (`10.115`) belongs to the branch.** Locations → สื่อจอคิว manages up to
+  eight ordered, individually enabled images with optional start/end instants, one default image,
+  a 4–30 second interval and fade/short-slide/cut transitions. Images are validated, resized and
+  stored as tenant-owned public files immediately on upload, so operators must use non-confidential
+  artwork; only `location.manage` staff with access to that branch
+  can publish. The board API still requires its paired device token and returns only queue numbers,
+  status and public media references. An unavailable or expired image falls back to the next image,
+  then the branch default, then the normal board background. Calls pause rotation and dim the media;
+  the queue and its announcement always remain visible. The branch setting starts disabled on
+  migration, preserving existing call screens. Media publication is audited in the same tenant
+  transaction as the settings/playlist change. An image uploaded and then discarded before
+  publication remains a public file; this release does not yet purge such unused uploads.
+  Video is not enabled in `10.115`: the current image
+  upload and generic file response do not establish a verified, cross-platform inline-video path.
+- **Polling, not realtime push, by design.** The strip polls every 5 s and the screen every 3 s
+  through the device-token API. "Your order is ready" tolerates a few seconds, and a screen that lost
+  the shop's internet recovers on the next poll without a socket to re-authenticate.
 
 ### Splitting and merging bills (`9.63`)
 
@@ -1771,7 +2587,12 @@ What matters at the counter:
 - **Deactivating is not deleting.** Old tickets and history stay, a deactivated station that still
   has food in the kitchen keeps its button on the board, and deactivating one that selling menu items
   still point at asks for confirmation first.
-- **Per-station printer routing is not built.** The schema reserves a column for it; nothing reads it.
+- **Desktop has a local station-printer pilot.** Each workstation explicitly maps a server station
+  id to an installed OS printer, 58/80 mm width and optional auto-print. The main process receives
+  bounded structured ticket data (never HTML/URL), prints one journalled job per server ticket and
+  suppresses successful duplicates. An unknown/timeout result requires the operator to inspect the
+  tray before confirming retry. Routes are not stored in `printer_profile_id`, not shared between
+  workstations and do not add browser-only/mobile printing.
 
 A dine-in check is settled by the same `recordPosSale()` engine as a retail bill, so the line
 re-validation inside that engine takes the **bill's own** sales surface: `RESTAURANT_POS` when a
@@ -2049,6 +2870,285 @@ even if a realtime event is missed. Admin staff additionally receive persistent 
 order-action notifications (toast, browser notification and sound); the kitchen board's own polling
 and sound remain independent, so a Redis/WebSocket outage cannot make a live kitchen queue disappear.
 
+### Counter self-order screen (`10.144`)
+
+The branch's rotatable `/kiosk/[token]` URL lets a customer choose `TAKEAWAY` or `DINE_IN`, select
+catalog variants/modifiers and submit an idempotent proposal. The public screen cannot open a
+check, send food to the kitchen, settle a bill or select tenant/branch authority. It displays an
+estimate and a request code, not a pickup queue number. A PIN-authenticated `pos.sell` operator
+reviews the request on `/pos/restaurant` → Kiosk. For takeaway, acceptance opens a tableless check;
+for dine-in, the operator selects a real OPEN table check. Acceptance revalidates the menu and
+stock and commits the normal reservation and kitchen round with the review and audit. The cashier
+then settles the check through the existing POS flow. The customer screen resets after 120 seconds
+of ordinary inactivity; an uncertain send retains its exact retry and masks the prior cart until
+staff review. Pending proposals expire after 30 minutes; rotating or disabling the URL expires
+them immediately. Kiosk payment and
+unseated dine-in orders are outside this phase.
+
+An unexpected kiosk API failure leaves the send uncertain, so the customer screen keeps the same
+frozen submission body and idempotency key for a retry. Only an explicit quote change or pause
+clears the attempt; a generic 409 or unverified 410 does not prove rejection or URL rotation.
+Malformed JSON/status also cannot be displayed as a successful proposal. After a proposal commits, an
+informational server log records its eight-character request-code prefix, status, replay flag,
+tenant, branch and kiosk record ID. It does not record the URL token, idempotency key, item JSON,
+customer note or an unverified physical device identity. POS accept/reject audit rows and the
+branch-scoped manager trace link the request to its check, kitchen items and later payment.
+
+On the customer review step, wide screens place the selected items on the left and a sticky request summary on the right; narrow and portrait screens stack them. The summary shows service mode, line count and estimated total beside the staff-review submit action. Removing an item updates the estimate immediately; an empty cart cannot submit. Add items returns to the catalog with the cart and service mode intact. A paused branch keeps the cart but disables submission until ordering resumes.
+
+**Shift handoff.** Pair each Desktop Kiosk once. A branch accepts new requests while at least
+one POS shift in that branch is open. Closing one of several shifts leaves ordering available;
+closing the last pauses new proposals without changing the branch URL, device credentials,
+maintenance PINs or existing PENDING proposals. The customer screen shows a bilingual pause and
+polls for readiness, preserving an in-progress cart until its normal idle reset. The next cashier
+opens a POS shift with their own PIN, checks pending request codes, and continues review through
+the existing POS permission and PIN flow. Closing a shift clears the POS operator session and
+prompts the next employee to verify their own PIN. An open shift is not evidence that someone is watching
+the inbox; assign an operator during the pilot. The server serializes final shift close and
+proposal submission under a branch transaction lock. An existing request keeps its original
+30-minute expiry. Only an intentional branch URL rotation/disable expires pending proposals.
+The Mobile shift-close dialog refreshes the branch count and open-shift count from device GraphQL;
+an unavailable count tells staff to check the Kiosk inbox instead of displaying zero.
+
+**One-branch assisted pilot procedure.** Assign one cashier to watch the Kiosk badge and one
+floor worker to help guests; they may be the same person only while the badge remains visible.
+Desktop hosts this same `/pos/restaurant` screen, including its paired-device token, shift/PIN
+checks and the exact-check link; its local diagnostic journal records the kiosk API route without
+URL tokens, PINs or guest notes. On mobile, Restaurant Ops → จอสั่งอาหาร uses device GraphQL to
+show pending requests, search the server by the customer's code, preview the server quote and the
+selected split check, confirm any changed price and the guest's table, then accept/reject using
+`pos.sell`, PIN, branch scope and an open shift. The linked check opens the existing mobile check
+detail and checkout; mobile does not issue/rotate the kiosk URL. Mobile polls the branch inbox
+every ten seconds and alerts on new pending requests; the app still needs a real device test.
+The admin restaurant-floor page shows the branch's active state and valid pending count to a
+branch-scoped `restaurant.floor.manage` user, with a link to the paired POS. URL issue/rotation/
+disable remain POS actions that require the open shift and PIN; the admin summary never exposes
+the token. If migration `10.144` is missing, the admin card reports unavailable status instead
+of claiming the kiosk is off.
+For dine-in, the floor worker opens a table check before accepting. Ask the guest for the request
+code, search it in the Kiosk panel, choose the exact check (including split-bill number), review
+the server's latest catalog quote against the amount recorded at submission, and confirm the
+guest's table/bill with the guest. If price changed, explain it and check the explicit confirmation.
+The quote uses VAT-inclusive catalog selling prices before promotions and discounts. The final
+amount and VAT breakdown are calculated by the normal POS settlement. Accept **only when the guest
+is ready to proceed**, because acceptance reserves
+stock and sends the kitchen round before payment. The service compares the preview fingerprint and
+the selected check's version/table/opening time again before committing. A closed, moved or changed
+check requires a new preview. An operator must not infer the table from the kiosk: the browser
+never supplies one. If another person's order has opened at that table, select only the new check
+after verifying the guest; never reuse the prior request or old check.
+
+After acceptance, the panel displays the request code → exact check → current order reference and
+an **Open this bill in POS** button. For takeaway, process each guest from that exact bill and
+collect payment through the existing POS tender flow, including discount approval, VAT and receipt.
+When pickup numbering is enabled for the branch/device, the existing queue service may issue a
+pickup number **after the sale commits**. A failed queue issue leaves the sale sold; use the
+existing issue-again action on that completed bill. Without numbering, staff call and hand over
+by the bill/receipt. KDS READY, call, collect and receipt printing remain the ordinary POS flow.
+The kiosk request code is never a pickup number or proof of payment.
+From `10.153`, the cashier may confirm a **display-only** amount in the restaurant
+checkout panel for a single accepted Kiosk request whose entire current check has
+immutable linked lines, no member/discount, no cash rounding and no unsent items.
+The guest sees the server's current order lines and amount for at most five minutes
+while the check version, order, amount and OPEN/PENDING states remain unchanged.
+This does not take money. Cash is handed to staff; only the existing POS settlement
+records payment, receipt and tax. QR on the Kiosk remains disabled without a
+bill-bound provider confirmation path; card availability is not asserted from a
+store-wide account. Mixed, split, changed or unverified bills stay counter-only.
+The guest's private status read requires the in-memory submission idempotency key
+in a POST body; idle reset discards it. A completed sale is shown as paid only when
+all linked lines and a confirmed payment still support that state. A pickup number
+is shown only when the existing POS queue service issued one.
+POS and the
+manager trace label the proposal **BMS Kiosk** using its branch-scoped submission and
+immutable check-item links. The kiosk record belongs to the shared public branch URL;
+it does not identify which physical Desktop sent a request. The sales report counts
+submitted/accepted requests by submission date and paid restaurant bills by POS payment
+date. A bill with mapped Kiosk and other lines is mixed; a bill without mapped lines is
+unattributed, not proven staff-entered. Kiosk net revenue remains unavailable because
+mixed discounts and completed refunds are not allocated to source lines; estimated
+customer totals are never sales.
+
+At `/admin/restaurant-floor`, a branch manager with `restaurant.floor.manage` can search the
+customer's request code in **Track kiosk requests**. The server rechecks branch scope and returns
+only a bounded branch history without basket notes or device credentials. `PENDING`, `REJECTED`
+and `EXPIRED` are proposals, never sales. An accepted request links to its check; the displayed
+order is the **current check order**, because later kitchen rounds can replace an earlier pending
+reservation. From `10.148`, the trace also preserves the **order created at acceptance** as
+immutable provenance; older accepted requests may have no recorded acceptance order. `10.149`
+records each accepted proposal line's check-item ID in the same transaction as stock reservation
+and kitchen send. The manager trace follows each line to its current check and current order after
+later rounds or split/merge, and shows kitchen and return evidence without customer notes. `PAID`
+requires every mapped line to have an order item on a PAID check with a COMPLETED order and a
+payment time. Partial return, cancellation, missing mapping or inconsistent evidence requires POS
+review; older accepted requests have no line mapping and remain review-only. `RETURNED` requires
+return quantity covering every line. Top-level payment IDs and receipt belong to the check at
+acceptance; after a split, use each line's current order ID in POS to inspect its payment and
+receipt. The existing pickup number appears only for a paid takeaway when issued after sale.
+This trace is a lookup, not a
+new sales ledger; existing POS reports and settlement remain authoritative. If a status read fails,
+check the request code and exact bill at POS before re-entering anything.
+
+The Kiosk attribution card under reports uses the signed-in reader's allowed branches even when
+no branch is selected. It counts proposals by submission time, ever-paid restaurant bills by POS
+payment time, and return/void events that contain linked Kiosk lines by return creation time.
+Ever-paid includes a bill later returned or voided; the full-return and void cards describe
+current status for bills with a proven Kiosk line separately using `voided_at`.
+Only a check-item link proves Kiosk provenance. A paid bill without linked lines is unattributed,
+not proven staff-entered. Return event count may include mixed returns; linked returned pieces
+exclude old return rows without `pack_qty`. Payment, refunds, discounts and VAT cannot yet be
+allocated to Kiosk lines, so Kiosk net sales, refund amount and source-specific tax remain unknown.
+The public estimated menu price must not be described as before VAT: POS prices are configured
+inclusive, and the POS alone finalizes the bill and tax breakdown.
+New assisted Kiosk proposals after migration `10.156` reject reuse of the same
+idempotency key for a different normalized basket, service mode, branch or
+submitted catalog quote. Existing proposal rows compare their frozen basket.
+New Android submissions include quote version `1` in the replay identity;
+older saved submit bodies retain the prior hash format for exact retry.
+This does not make a quote a POS payable total or reserve stock; the separate
+QR branch preference remains default-off with no settlement path.
+The manager request trace now requires an active confirmed POS payment and a
+non-voided completed order before labelling linked lines PAID. A voided or
+payment-evidence-missing line needs POS review, and its pickup status is hidden.
+
+Before closing a shift, check the server pending count and resolve or hand over pending request
+codes. Closing the last POS shift temporarily pauses new kiosk requests; it does not disable the
+branch URL or expire pending requests. The next cashier opens a shift with their own POS PIN and
+checks the same branch inbox. If the pending count cannot be loaded, treat it as unknown and check
+the inbox before closing. On a network/POS/KDS/printer failure, use
+the request-code search and exact check link to determine whether acceptance already committed
+before typing an order again. A lost response can replay acceptance without creating a new check;
+do not automatically retry an uncertain kitchen print job. Check the physical tray and Desktop
+print journal, then use its manual retry flow. If a guest leaves without paying, a manager handles
+the open check via the normal cancellation/void path; a paid refund/return stays on the POS path.
+The public screen clears state after two idle minutes and shows a status-poll error instead of
+continuing to claim it is waiting. After a browser restart or refresh, it does not restore another
+guest's basket or note; ask staff to search before starting a second order. An old/revoked URL
+returns HTTP 410 and replaces the pending screen with a terminal staff-help message; a temporary
+poll/network error remains retryable. The starting price on a menu card uses only active,
+sellable sizes at that branch; unavailable sizes cannot be chosen. Recipe sizes do not require
+their own direct stock. The displayed amount remains an estimate.
+
+The red-and-white customer screen shows the shop's own menu, never demo dishes or promotions.
+`listRestaurantMenu()` selects active `RESTAURANT_POS` products for the token's branch. Its exact
+`bms_products.category` text supplies category filters only when a visible menu item has that value;
+the editable `bms_product_categories` list feeds the product form but is not inferred from a kitchen
+station. An uncategorized item remains under All. The dining choice stays ahead of the menu; customers
+can see real catalog cards before choosing but cannot add an item until choosing dine-in or takeaway.
+On wide screens a compact introduction and catalog sit side by side, while narrow screens put the
+catalog immediately after a short introduction. The introduction uses the first sellable menu image and
+the cards use `listPrimaryProductImages()` from the shop's catalog; missing/failed images fall back
+to a neutral food-and-drink graphic. Card starting prices use the same branch stock-policy/active-size
+calculation as Restaurant POS. Opening a card fetches the selected size, base price and modifier
+groups from the public detail API; the cart and modal are estimates, with no authoritative client
+pricing. The header instructs customers to
+ask staff for help; it does not pretend to send a service call. A sticky cart and item dialog provide
+large touch controls, keyboard focus/close handling and Thai/English UI. The current kiosk route
+does not take payment, select a table, print a ticket or estimate wait time. Reset invalidates
+in-flight detail/submit/status responses so a late reply cannot restore the previous guest's data.
+
+**Pilot gate:** a local disposable restored-DB fixture passed the recorded Kiosk and restaurant POS
+suites in the [2026-12-07 connection/printer ledger](../architecture/kiosk-backend-printer-recheck-2026-12-07.md).
+Target database/migration sign-off and live touch/POS/KDS/receipt/queue tests remain open.
+Fixture, typecheck, build and source-level contracts do not authorize customer traffic. The public
+route bounds JSON to 32 KiB while streaming, and the Caddy ingress caps that route at 32 KiB.
+Kiosk rate limits use Redis counters shared across instances and return 503 when Redis is
+unavailable, rather than a process-local fallback. A global and token-digest counter are used;
+client-supplied `x-forwarded-for` is ignored for kiosk throttling. The global ceiling needs a
+multi-branch load test before broad rollout. Retention/cleanup and fleet monitoring remain
+multi-branch work.
+
+**Standalone Desktop Kiosk shell (`apps/kiosk-desktop`, `10.146`; assisted pilot).** The customer
+window loads only the exact approved `/kiosk/[token]` or `/retail-kiosk/[token]` URL in a sandboxed Electron
+renderer with no preload, POS pairing, cashier PIN, IPC bridge or payment access.
+The local red-and-white setup/PIN/recovery screens are a separate renderer. A
+branch-scoped `restaurant.floor.manage` administrator registers each kiosk
+device at `/admin/restaurant-floor`, receives its dedicated one-time
+device credential, and sets its own 6–8 digit maintenance PIN. Multiple active
+screens in one branch share the same public ordering URL; adding a device does
+not rotate that URL or expire pending proposals. Staff install each credential
+on its named touch machine only. Revocation, credential rotation and PIN changes
+affect only the selected device. Rotating or disabling the branch URL affects
+every screen in that branch and expires pending requests under the existing rule.
+The backend binds the credential and URL
+to the same active branch, displays server-derived shop/branch names for staff
+confirmation, and rechecks the binding before saving/opening the customer page.
+The credential is stored with the OS secure-storage facility; the public URL
+alone cannot verify the PIN. On Linux, only an identified Secret Service/KWallet
+backend may store the credential; `basic_text` or an unknown backend opens
+recovery without replacing the saved record. A late setup/PIN or recovery
+response cannot restore a cancelled staff action or open an old guest.
+The maintenance PIN unlocks local settings only, for two minutes; it cannot
+review proposals, issue URLs, open checks or take payment. Cashier PINs
+remain at `/admin/pos-devices` and retain the POS authorities.
+After pairing, cold start or discarding a guest window (including reload,
+crash and minimize), both workflows require an operator declaration that
+recent/pending POS requests were checked and a fresh server-verified
+maintenance PIN before a new guest session. This declaration is not server
+proof of POS review and the PIN grants no POS sale authority. Press
+`Ctrl+Alt+K` on the kiosk hardware to enter the local PIN screen; the recovery
+screen also offers staff settings behind the same PIN. A revoked device, rotated
+URL or missing PIN closes the guest window. A transient heartbeat network
+failure leaves the current Web guest and cart alone; its own API errors remain
+visible. A rotated device
+credential requires OS administrator recovery and reprovisioning. Staff search
+the request code in POS before any manual re-entry. Restored-DB, physical
+USB-touch, KDS and payment acceptance remain pilot gates.
+The local shell names the reason and next action separately for a wrong-branch
+URL, rotated/closed URL, changed or missing maintenance PIN, locked PIN,
+HTTP 429, Redis admission 503, network timeout, server 5xx, secure-storage
+failure and renderer crash. HTTP 429 does not mean the PIN is locked. A late
+customer-page load cannot take focus from a PIN or recovery screen; leaving
+settings creates a fresh guest session.
+Catalog images may use external URLs; the customer route and native guest
+strip the kiosk URL from external `Referer` headers while keeping the Web image
+fallback for a failed image.
+
+**Installer distribution (`10.147`).** A branch manager with
+`restaurant.floor.manage` and branch scope selects the branch at
+`/admin/restaurant-floor` → Kiosk devices → Install BMS Kiosk. Only a platform
+administrator uploads a Windows x64 NSIS draft and publishes a verified release
+for that branch. The release is separate from public Android/iOS links and
+Retail Local POS packages. The private download API checks the admin session,
+permission and branch again; the kiosk URL, device credential and maintenance
+PIN grant no download authority. The manager sees version, minimum OS, size,
+SHA-256 and release notes. IT compares the downloaded hash and verifies the
+Authenticode signature and approved signer before installing, upgrading or
+rolling back under the same OS account so encrypted configuration persists.
+The platform sets `BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS` to the verified
+40-character SHA-1 Authenticode certificate thumbprint (comma-separated for a
+planned certificate rotation). Publish re-verifies the actual stored binary
+and signer; download fails closed if the recorded signer is no longer approved.
+An unset or malformed allowlist blocks publication and downloads. Linux
+`osslsigncode` verification currently does not extract a signer thumbprint, so
+publication needs a Windows verifier until that path is implemented and tested.
+Unsigned, hidden, draft and corrupt artifacts are not distributed. The
+previous locally built installer was `NotSigned`; signing, restored-DB tests
+and installation on pilot hardware are still required before any live use.
+
+Before the first live pilot, apply and verify `10.144` through `10.156` in order on the target
+restored database; the local fixture checks in the 2026-12-07 ledger do not sign off that target. Exercise the
+following with a paired POS, an open shift and a separate touch screen. Use test products and
+reverse test bills through the normal POS flow; do not run these checks against live customer data.
+
+| Test | Expected result |
+| --- | --- |
+| Open and rotate the kiosk URL | Only the new URL opens; pending requests on the old screen expire; the token is shown once. |
+| Browse both modes, sizes and required modifiers | Only RESTAURANT_POS menu items appear; unavailable menus are disabled and required choices are enforced. |
+| Add multiple items, remove one, try a 21st line, leave screen idle | The estimate changes; the 21st line is refused; ordinary idle resets after 2 minutes. An uncertain send masks the old cart but retains the exact retry for staff recovery. |
+| Submit the same request twice or lose the first response | One proposal exists; the same request code is returned. |
+| Accept takeaway with an open shift and `pos.sell` PIN | One tableless check and kitchen round are created; payment is still due at the POS. |
+| Accept dine-in without an open table check | Acceptance fails without a reservation, kitchen ticket or partial bill. |
+| Open a table, select its check and accept dine-in | The items join that check; the existing reservation and kitchen round are replaced atomically. |
+| Change price, mark sold out, or exhaust stock between submit and accept | Staff see the changed server quote and must reconfirm price with the guest; sold-out/stock failure rolls the whole acceptance back. |
+| Use a wrong PIN, a user without permission, a different branch device, or a closed shift | Review and management are denied; the proposal remains unchanged. |
+| Reject with a reason, then retry accept; rotate with a pending request | Rejected/expired proposals cannot create a bill; customer and staff status reflect the decision. |
+| Settle both accepted check types, then return or void through the POS | Existing tax, stock, payment and refund rules hold; the kiosk itself never takes payment. |
+
+Record the actual touch size, resolution, OS/browser, USB touch calibration, network path, receipt
+printer/KDS connection, test operator, date and any failed case. Start with one branch and one screen;
+enable for customers only after the database and hardware cases pass.
+
 ### Table QR self-ordering (`9.60`)
 
 The floor editor issues one permanent QR URL per table and can download, print or rotate it. The QR
@@ -2096,8 +3196,8 @@ does not.
 
 Known boundaries remain: delivery aggregators such as GrabFood require their official API/webhook
 contracts and credentials; no mock adapter is presented as live. Reservations/queue numbers,
-split/merge **checks** (payment split is supported), station-printer
-routing and offline-first sync are separate modules. Receipt and kitchen hardware remain browser/OS
+split/merge **checks** (payment split is supported), centrally managed station-printer profiles
+and offline-first sync are separate modules. Receipt and kitchen hardware remain browser/OS
 driven. If re-reserving fails while
 a later round is being sent, the replacement now rolls back as one transaction: the previous PENDING
 order, its idempotency key, the ingredient reservation and the already-sent kitchen lines remain
@@ -2148,6 +3248,11 @@ crosses the route and will not catch it.
 
 # Restaurant chat and online orders
 
+Customer chat first creates a request for staff review (`REQUEST_RECEIVED`), without reserving
+stock or requesting payment. Staff review/contact the customer and confirm the agreed quantities
+through `restaurantRequests.ts`; only that confirmation creates the order and signed checkout.
+The paid-order acceptance below is a later step that creates kitchen work.
+
 Restaurant chat orders carry an explicit active branch, `DELIVERY`/`PICKUP`, and an optional promised
 time. Paid orders appear in the **ออร์เดอร์เข้า** tab at `/pos`; staff must accept an order before its
 kitchen tickets are created. The tab is scoped to the POS device's branch. Managers see the same
@@ -2158,6 +3263,14 @@ These branch, fulfilment, acceptance and kitchen-queue rules apply only to
 `business_archetype = 'restaurant'`. A cafe configured as `food_beverage` still supports AI chat and
 ordinary online ordering—including catalog-backed modifier codes—but keeps the retail order flow and
 does not silently inherit restaurant hours, branch selection, or kitchen acceptance.
+
+Signed checkout derives pickup eligibility from the persisted order's `fulfillment_type`.
+PICKUP requires the recipient name and phone, but neither an address nor a shipping fee;
+customer-profile shipping recalculation excludes PICKUP and POS orders. The checkout displays
+the verified branch and hides saved delivery addresses. Staff explicitly confirm **handover at
+the shop** after checking the recipient; the existing locked PACKING -> SHIPPED stock transaction
+is reused without creating a carrier shipment. Payment alone never means food is ready.
+See [restaurant/cafe readiness](restaurant-cafe-readiness.md) for the tested scope and launch limits.
 
 Staff can cancel individual incoming-order lines from the same POS tab. The server infers
 merchant-caused cancellation when that branch has marked the menu sold out, otherwise the operator
@@ -2174,3 +3287,74 @@ lifecycle. COD is not part of this rollout. For an in-house rider, select carrie
 the rider name in tracking; live parcel-carrier adapters are not inferred. Sample restaurant data
 offers a quick menu with no ingredient recipes by default and an opt-in recipe set for operators who
 want ingredient-level depletion.
+
+
+## Paper document controls and period archives (10.60)
+
+On **Sales tax**, the document-controls card operates on the current server-backed document list.
+Use the existing month/search/page controls to locate older sources. Staff first reviews a server
+preview, then explicitly confirms; changed data requires a fresh review. Retries keep the same key.
+
+- **Substitute**: `tax.document.issue`, active FULL/CREDIT_NOTE/DEBIT_NOTE, customer request/evidence
+  and reason. Records consecutive substitute number, processing date, issuing staff and snapshot;
+  print includes a signature line. The operator signs and retains the evidence and annotates the
+  retained copy. Sales reports receive a zero-value note in the processing month. This does not issue
+  a new invoice or move money.
+- **Buyer correction**: `tax.document.adjust`, completed/non-void/non-returned bill without earlier
+  adjustment notes, recovered/cancelled original confirmation and evidence. Issues a new FULL number
+  with original document date, seller and monetary values, links and cancels the original in one
+  transaction. The action retains the original view and the corrected view. Report value stays on
+  the original document; the replacement is zero-value and the processing month gets an annotation.
+  This date rule is only for correction, not a changed first-invoice tax point.
+- **Price debit/credit note**: `tax.document.adjust`, intact completed FULL source, stated affected
+  goods/services, evidence and event date. Enter positive taxable base/exempt differences; server
+  derives VAT at the original rate and checks cumulative credit limits per tax bucket. Event must be
+  current month, or previous month with a necessary-delay reason. These are **tax-document-only**
+  records, not refunds, inventory receipts or AR entries. Accounting must reconcile corresponding
+  cash/receivable actions separately. POS refuses subsequent automatic returns on price-adjusted
+  bills to prevent refunding the unadjusted basket; such cases require accounting reconciliation.
+- **Electronic documents**: paper substitutes/adjustments/corrections refuse e-Tax-enabled shops or outstanding/
+  sent provider submissions. They do not pretend to send provider corrections. These paper records
+  are excluded from electronic enqueue/backfill. Existing PDF email remains a copy, not e-Tax.
+- **Period archive**: `tax.period.close` plus `expense.view`; select one establishment and a completed
+  past month. Resolve sales-report exceptions, review both VAT reports, then save an immutable version.
+  The archive has print and JSON download. Viewing detects drift from current source data; a new
+  reviewed version with reason preserves all previous versions. This does not submit PP.30, lock
+  every operational ledger, or claim a filing has been accepted. Archive reads need both source
+  permissions and current branch access. Lists show at most 200 entries for a selected month.
+
+New full/credit/debit documents preserve print snapshots so changing store identity, catalog labels
+or calendar era does not rewrite them. Historical documents without this snapshot retain the prior
+fallback behaviour; the system cannot reconstruct facts that were never recorded.
+
+Tax-point changes remain pending in [tax-accounting-review.md](tax-accounting-review.md). In this
+round the user requested no database use: migration 10.60 has not been applied and transactional SQL,
+RLS, grants and concurrent calls have not been proven against PostgreSQL.
+
+
+10.67 actual costing adds append-only valuation evidence to the existing stock movement transaction.
+It does not change authoritative line_amount, payment totals, reservation semantics or refund timing.
+A receipt uses PO unit cost; shipment uses branch moving weighted average; a physical POS return
+restores original consumed value. Cost recovery needs structured order-item/return references and
+never uses today's catalog cost. Net-profit reporting deduplicates only a uniquely matched credit
+note whose amount/VAT agrees with the saved return snapshot. Unverified legacy evidence remains a gap.
+
+New non-VAT POS settlements also freeze an exempt revenue bucket with the shared VAT calculator,
+without issuing a tax document. Later store registration changes do not rewrite this evidence.
+
+10.70 extends N-for-price to an optional variant and sales surface. Scope is enforced by scan,
+order settlement and shared web/native cart pricing. Other variants retain normal tier pricing;
+publication can select branch and schedule, and preserves exact tax-inclusive customer amounts.
+With 10.71, active schedules for a SKU/branch may be adjacent but cannot overlap. A future
+publication ends its predecessor at the new start time; expired/future rules do not apply now. Catalog checkout remains VAT-inclusive; exclusive planning input is converted before review.
+
+
+Mobile/Desktop pricing verification (10.71–10.72): both clients use branch-resolved scan prices
+and the shared variant-scoped promotion calculator. Rescanning an existing cart line replaces its
+price snapshot; Desktop rechecks every line before requesting review of a changed cart. Native cart,
+checkout and confirmation show product-level discounts explicitly, including free lines; member,
+coupon and points discounts remain at bill level. The server still revalidates at settlement.
+Administrative cost opening, Menu Engineering and menu-profit review remain admin-web workflows,
+not new native POS screens. A disconnected client cannot know a newly published price or schedule;
+its existing emergency cash queue/review rules still apply. These changes do not supply missing
+opening valuation evidence or certify Windows/Linux hardware, native mobile devices, or printers.

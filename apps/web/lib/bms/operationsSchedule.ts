@@ -2,6 +2,7 @@ import "server-only";
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import schedulerJobs from "../../scheduler/jobs.json";
 
 export type OperationKind = "GitHub Action" | "Cron Endpoint";
 export type OperationStatus = "Scheduled" | "Ready but unscheduled";
@@ -39,6 +40,26 @@ type OperationDefinition = {
 };
 
 const DEFINITIONS: OperationDefinition[] = [
+  {
+    key: "operation-checklists", name: "Operations Checklist Scheduling", kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/operations/run/route.ts", docsPath: "docs/business/operation-checklists.md",
+    triggerHint: "POST /api/bms/operations/run", purposeFallback: "Create versioned branch checklists with bounded, duplicate-safe catch-up.",
+    whenFallback: "Every 15 minutes", statusFallback: "Scheduled", triggerFallback: "Selected Docker or GitHub scheduler",
+    evidenceFallback: "Both scheduler manifests include operation-checklists; inspect job history to verify execution.",
+  },
+  {
+    key: "ai-answer-evidence-retention",
+    name: "AI Answer Evidence Retention",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/ai/evidence/purge-expired/route.ts",
+    docsPath: "docs/ai/quality.md",
+    triggerHint: "POST /api/bms/ai/evidence/purge-expired",
+    purposeFallback: "Expire safe tool snapshots after 90 days and delete evidence headers after 180 days.",
+    whenFallback: "Cloud daily; Retail Local every six hours after startup",
+    statusFallback: "Scheduled",
+    triggerFallback: "Authenticated paginated retention worker",
+    evidenceFallback: "bms-cron.yml daily retention matrix entry; Retail Local server.mjs startup timer.",
+  },
   {
     key: "realtime-outbox-dispatch",
     name: "Realtime Outbox Dispatch",
@@ -116,6 +137,32 @@ const DEFINITIONS: OperationDefinition[] = [
     statusFallback: "Scheduled",
     triggerFallback: "Continuous worker + GitHub Actions recovery schedule",
     evidenceFallback: "Called by the frequent matrix; the durable inbox remains safe across overlapping workers.",
+  },
+  {
+    key: "meta-inbound-process",
+    name: "Meta Messenger Inbound Recovery",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/meta/inbound/process/route.ts",
+    docsPath: "docs/integrations/facebook-messenger.md",
+    triggerHint: "POST /api/bms/meta/inbound/process",
+    purposeFallback: "Recover verified Facebook/Instagram messages that were durably queued but not completed in the webhook request.",
+    whenFallback: "Immediate processing in the webhook; 15-minute recovery schedule configured",
+    statusFallback: "Scheduled",
+    triggerFallback: "Webhook worker + GitHub Actions recovery schedule",
+    evidenceFallback: "Called by the frequent matrix; retries claim tenant-scoped rows with a crash-recoverable lease and profile writes remain tenant-scoped.",
+  },
+  {
+    key: "channel-profile-sync",
+    name: "Channel Profile Cache Refresh",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/channels/sync-profiles/route.ts",
+    docsPath: "docs/integrations/line.md",
+    triggerHint: "POST /api/bms/channels/sync-profiles",
+    purposeFallback: "Refresh bounded batches of cached LINE customer/OA and Facebook customer/Page display profiles.",
+    whenFallback: "Every 15 minutes",
+    statusFallback: "Scheduled",
+    triggerFallback: "GitHub Actions frequent schedule",
+    evidenceFallback: "Called by the frequent matrix; cache writes remain tenant-scoped and provider failures are retried with backoff.",
   },
   {
     key: "delivery-commands-process",
@@ -245,10 +292,49 @@ const DEFINITIONS: OperationDefinition[] = [
     triggerHint: "POST /api/bms/reports/send-digest",
     purposeFallback:
       "Send daily, weekly, and monthly digest reports when each shop schedule matches the current hour.",
-    whenFallback: "Recommended hourly",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Hourly",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/reports/send-digest",
-    evidenceFallback: "Cron endpoint is available, but no repository-level scheduler is configured.",
+    evidenceFallback: "Docker and GitHub scheduler manifests dispatch this job hourly; inspect run history for actual sends.",
+  },
+  {
+    key: "etax",
+    name: "e-Tax Submission Queue",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/jobs/etax/route.ts",
+    docsPath: "docs/architecture/system.md",
+    triggerHint: "POST /api/bms/jobs/etax",
+    purposeFallback: "Process opt-in e-Tax submissions when a verified signing and submission provider is configured.",
+    whenFallback: "Manual until provider certification",
+    statusFallback: "Ready but unscheduled",
+    triggerFallback: "POST /api/bms/jobs/etax",
+    evidenceFallback: "ETAX_ENABLED is off by default; no verified live submission provider is configured.",
+  },
+  {
+    key: "inventory-intelligence-maintenance",
+    name: "Inventory Forecast Evaluation",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/inventory-intelligence/maintain/route.ts",
+    docsPath: "docs/business/inventory.md",
+    triggerHint: "POST /api/bms/inventory-intelligence/maintain",
+    purposeFallback: "Evaluate matured branch forecasts against verified demand and record the next bounded snapshot.",
+    whenFallback: "Daily",
+    statusFallback: "Scheduled",
+    triggerFallback: "POST /api/bms/inventory-intelligence/maintain",
+    evidenceFallback: "Forecast evidence is advisory and never moves stock or creates a purchase order.",
+  },
+  {
+    key: "tax-request-email",
+    name: "Tax Invoice Email Delivery",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/tax-invoice-requests/send-pending/route.ts",
+    docsPath: "docs/business/pos.md",
+    triggerHint: "POST /api/bms/tax-invoice-requests/send-pending",
+    purposeFallback: "Deliver confirmed tax invoice copies from the durable email queue.",
+    whenFallback: "After confirmation, with recovery every 15 minutes",
+    statusFallback: "Scheduled",
+    triggerFallback: "POST /api/bms/tax-invoice-requests/send-pending",
+    evidenceFallback: "Interrupted provider attempts require reviewed manual retry.",
   },
   {
     key: "followups",
@@ -390,17 +476,18 @@ async function buildRouteRow(def: OperationDefinition): Promise<OperationSchedul
     source.match(/POST\s+(\/api\/[^\s—]+)/)?.[1] ||
     def.sourcePath;
   const routePath = trigger.replace(/^POST\s+/, "");
-  const scheduled = Boolean(workflow?.includes(`path: ${routePath}`));
+  const localJob = schedulerJobs.find((job) => job.path.split("?")[0] === routePath.split("?")[0]);
+  const scheduled = Boolean(localJob || workflow?.includes(`path: ${routePath}`));
 
   return {
     key: def.key,
     name: def.name,
     kind: def.kind,
     status: scheduled ? "Scheduled" : "Ready but unscheduled",
-    when,
+    when: localJob ? schedulerWhen(localJob.group) : when,
     trigger,
     purpose: inferPurposeFromComments(lines, def.purposeFallback),
-    evidence: scheduled
+    evidence: localJob ? SCHEDULER_EVIDENCE : scheduled
       ? `${def.sourcePath} exposes the cron entrypoint and .github/workflows/bms-cron.yml calls it${unauthorizedGuard ? " with x-cron-secret" : ""}.`
       : `${def.sourcePath} exposes the cron entrypoint${unauthorizedGuard ? " and checks x-cron-secret" : ""}; no repo-level scheduler was found for it.`,
     sourcePath: def.sourcePath,
@@ -408,16 +495,23 @@ async function buildRouteRow(def: OperationDefinition): Promise<OperationSchedul
   };
 }
 
+const SCHEDULER_EVIDENCE = "Configured in apps/web/scheduler/jobs.json. Enable the Docker scheduler profile OR set GitHub BMS_CRON_RUNNER=github. Configuration is not proof of execution; check run history.";
+function schedulerWhen(group: string): string {
+  return group === "daily" ? "Daily at 20:00 UTC (03:00 Asia/Bangkok)" : "Every 15 minutes (UTC)";
+}
+
 function buildFallbackRow(def: OperationDefinition): OperationScheduleRow {
+  const routePath = def.triggerHint?.replace(/^POST\s+/, "").split("?")[0];
+  const localJob = schedulerJobs.find((job) => job.path.split("?")[0] === routePath);
   return {
     key: def.key,
     name: def.name,
     kind: def.kind,
-    status: def.statusFallback,
-    when: def.whenFallback,
+    status: localJob ? "Scheduled" : def.statusFallback,
+    when: localJob ? schedulerWhen(localJob.group) : def.whenFallback,
     trigger: def.triggerFallback,
     purpose: def.purposeFallback,
-    evidence: `${def.evidenceFallback} Source inspection is unavailable in this deployment; showing the verified operations registry.`,
+    evidence: localJob ? SCHEDULER_EVIDENCE : `${def.evidenceFallback} Source inspection is unavailable in this deployment; showing the verified operations registry.`,
     sourcePath: def.sourcePath,
     docsPath: def.docsPath,
     aiView: def.key === "daily-log-triage" ? buildDailyLogTriageAiFallback() : undefined,

@@ -1,32 +1,44 @@
 "use client";
 
+// Must run before any antd static message/Modal/notification call (React 19 render hook).
+import "@/lib/antdReact19Render";
 import React from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { ApolloProvider } from "@apollo/client";
 import { client } from "@/lib/apollo";
 
-import { I18nProvider } from "@/lib/i18nContext";
+import { I18nProvider, useI18n } from "@/lib/i18nContext";
 import type { Lang } from "@/i18n";
 import AntdThemeProvider from "@/app/AntdThemeProvider";
 import { PosRealtimeProvider } from "@/components/realtime/RealtimeProvider";
+import { SessionProvider } from "@/lib/session-context";
+import { isLocalizedPublicPath, stripPublicLocale } from "@/lib/publicSeo";
 
-// ssr:false = server ส่ง placeholder เปล่าให้เสมอสำหรับทุกอย่างใต้ SessionLayer (รวม
+// ssr:false = server ส่ง loading placeholder ให้เสมอสำหรับทุกอย่างใต้ SessionLayer (รวม
 // AdminSidebar) เพราะ session มาจาก cookie ที่รู้ได้แค่ฝั่ง client (SWR ไป /api/auth/me)
-// Loading placeholder must stay visually empty. Rendering Ant Skeleton here can
-// briefly expose its raw <ul>/<li> markers before CSS is ready during refresh.
+// Keep the fallback in plain HTML/CSS so an admin waiting for the client bundle
+// sees a loading state even before Ant styles or SessionLayer are available.
+// It renders inside I18nProvider, so it follows the language the user chose.
+function SessionLoading() {
+  const { t } = useI18n();
+  return (
+    <div
+      role="status"
+      aria-label={t("common.loading_app_label")}
+      style={{ minHeight: "100vh", width: "100%", display: "grid", placeItems: "center", color: "#4b5563", fontFamily: "sans-serif" }}
+    >{t("common.loading_app")}</div>
+  );
+}
+
 const SessionLayer = dynamic(() => import("@/app/SessionLayer"), {
   ssr: false,
-  loading: () => (
-    <div
-      aria-hidden="true"
-      style={{ minHeight: "100vh", width: "100%" }}
-    />
-  ),
+  loading: () => <SessionLoading />,
 });
 
 function isAuthPath(pathname: string) {
   return (
+    pathname === "/login" ||
     pathname === "/register" ||
     pathname === "/forgot" ||
     pathname === "/reset" ||
@@ -37,8 +49,14 @@ function isAuthPath(pathname: string) {
 }
 
 function skipsSessionLayer(pathname: string) {
-  return isAuthPath(pathname) || pathname === "/checkout" || pathname === "/pos"
-    || pathname.startsWith("/pos/restaurant") || pathname.startsWith("/q/");
+  pathname = stripPublicLocale(pathname);
+  return isAuthPath(pathname) || pathname === "/learn" || pathname.startsWith("/learn/")
+    || pathname === "/installer-report" || pathname === "/checkout" || pathname === "/pos"
+    || pathname.startsWith("/returns/")
+    || pathname === "/retention/opt-out"
+    || pathname.startsWith("/pos/restaurant") || pathname.startsWith("/q/")
+    || pathname.startsWith("/kiosk/") || pathname.startsWith("/retail-kiosk/")
+    || pathname === "/tax-invoice/request";
 }
 
 export default function ClientProviders({
@@ -49,7 +67,9 @@ export default function ClientProviders({
   children: React.ReactNode;
 }) {
   const pathname = usePathname() || "";
+  const publicPathname = stripPublicLocale(pathname);
   const onPublicStandaloneRoute = skipsSessionLayer(pathname);
+  const onPublicSeoRoute = isLocalizedPublicPath(publicPathname);
   const onPosRoute = pathname === "/pos" || pathname.startsWith("/pos/");
 
   return (
@@ -61,7 +81,13 @@ export default function ClientProviders({
         <AntdThemeProvider>
           {onPosRoute
             ? <PosRealtimeProvider>{children}</PosRealtimeProvider>
-            : onPublicStandaloneRoute ? children : <SessionLayer>{children}</SessionLayer>}
+            : onPublicStandaloneRoute
+              ? children
+              : onPublicSeoRoute
+                // Public marketing copy must remain in the server HTML. SessionProvider
+                // starts in a loading state and hydrates the CTA without blanking children.
+                ? <SessionProvider>{children}</SessionProvider>
+                : <SessionLayer>{children}</SessionLayer>}
         </AntdThemeProvider>
       </I18nProvider>
     </ApolloProvider>

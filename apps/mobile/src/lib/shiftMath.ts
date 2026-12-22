@@ -1,3 +1,4 @@
+import { posText } from '../i18n/catalog';
 // คณิตศาสตร์ของลิ้นชัก — โมดูลนี้ตั้งใจไม่ import อะไรเลย (เทสได้โดยไม่ต้องมี React/Native)
 //
 // ⚠️ กฎข้อเดียวของไฟล์นี้: "เงินที่ควรมีในลิ้นชัก" ต้องมีสูตรเดียวคือ `drawerExpectedFrom()`
@@ -129,15 +130,32 @@ export interface ParsedAmount {
 /** แปลงตัวเลขที่คนพิมพ์เป็นยอดเงิน — ปฏิเสธค่าที่อ่านไม่ออกแทนที่จะปัดเป็น 0 เงียบ ๆ */
 export function parseAmountInput(text: string): ParsedAmount {
   const trimmed = text.trim();
-  if (!trimmed) return { ok: false, amount: 0, error: 'กรอกจำนวนเงิน' };
+  if (!trimmed) return { ok: false, amount: 0, error: posText("กรอกจำนวนเงิน") };
   const value = Number(trimmed);
   if (!Number.isFinite(value)) {
-    return { ok: false, amount: 0, error: 'จำนวนเงินต้องเป็นตัวเลข' };
+    return { ok: false, amount: 0, error: posText("จำนวนเงินต้องเป็นตัวเลข") };
   }
   if (value <= 0) {
-    return { ok: false, amount: 0, error: 'จำนวนเงินต้องมากกว่า 0' };
+    return { ok: false, amount: 0, error: posText("จำนวนเงินต้องมากกว่า 0") };
   }
   return { ok: true, amount: roundMoney(value) };
+}
+
+/**
+ * ยอดเงินในลิ้นชักที่นับแล้วพิมพ์ (เงินทอนตั้งต้น, เงินที่นับได้ตอนปิดกะ) — ศูนย์ได้ ติดลบไม่ได้
+ * และทศนิยมไม่เกิน 2 ตำแหน่ง · ช่องเงินทอนเติมยอดกะก่อนไว้ให้ ("0.00") ถ้าพิมพ์ต่อท้ายจะได้
+ * "0.00500" ซึ่ง Number() อ่านเป็น 0.005 แล้วเซิร์ฟเวอร์ปัดเป็น ฿0.01 โดยไม่มีใครเห็น
+ */
+export function parseDrawerCountInput(text: string): ParsedAmount {
+  const trimmed = text.trim();
+  if (!/^\d+(\.\d{0,2})?$/.test(trimmed)) {
+    return {
+      ok: false,
+      amount: 0,
+      error: posText("ยอดเงินต้องเป็นตัวเลขไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง"),
+    };
+  }
+  return { ok: true, amount: roundMoney(Number(trimmed)) };
 }
 
 /**
@@ -149,7 +167,7 @@ export function validateCashOut(
   expectedCash: number,
 ): string | null {
   if (amount > expectedCash) {
-    return `เบิกได้ไม่เกินเงินที่มีในลิ้นชัก ฿${expectedCash.toFixed(2)}`;
+    return posText("เบิกได้ไม่เกินเงินที่มีในลิ้นชัก ฿{v0}", { v0: expectedCash.toFixed(2) });
   }
   return null;
 }

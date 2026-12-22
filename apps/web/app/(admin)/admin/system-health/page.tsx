@@ -20,17 +20,19 @@ import { listLatestJobRunPerJob } from "@/lib/bms/jobRuns";
 import { listOperationSchedules } from "@/lib/bms/operationsSchedule";
 import { getRequestMetrics } from "@/lib/bms/requestMetrics";
 import SystemHealthClient from "./SystemHealthClient";
+import GuideLinks from "@/components/learning/GuideLinks";
 
 // อ่านสดทุกครั้ง — หน้านี้คือสถานะ ณ ตอนนี้ ห้ามให้ Next cache ค้าง
 export const dynamic = "force-dynamic";
 
 const ALLOWED_WINDOWS = [15, 60, 180];
 
-export default async function SystemHealthPage({
-  searchParams,
-}: {
-  searchParams?: { window?: string };
-}) {
+export default async function SystemHealthPage(
+  props: {
+    searchParams?: Promise<{ window?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const requested = Number(searchParams?.window);
   const windowMinutes = ALLOWED_WINDOWS.includes(requested) ? requested : 60;
 
@@ -50,6 +52,8 @@ export default async function SystemHealthPage({
   const jobNameByKey = new Map(jobDefs.map((d) => [d.key, d.name]));
 
   return (
+    <>
+    <GuideLinks slugs={["logs-diagnostics-guide"]} />
     <SystemHealthClient
       generatedAt={new Date().toISOString()}
       db={db}
@@ -66,5 +70,6 @@ export default async function SystemHealthPage({
       windowMinutes={windowMinutes}
       windowOptions={ALLOWED_WINDOWS}
     />
+    </>
   );
 }

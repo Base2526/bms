@@ -14,8 +14,8 @@ x-web-runtime: &web-runtime
   NEXT_PUBLIC_BASE_URL: http://127.0.0.1:${BMS_LOCAL_WEB_PORT:-3100}
   NEXT_PUBLIC_GRAPHQL_HTTP: http://127.0.0.1:${BMS_LOCAL_WEB_PORT:-3100}/api/graphql
   NEXT_PUBLIC_GRAPHQL_WS: ws://127.0.0.1:${BMS_LOCAL_WS_PORT:-3101}/graphql
-  WEB_NAME: BMS Retail Local
-  NEXT_PUBLIC_WEB_NAME: BMS Retail Local
+  WEB_NAME: BMS POS+ Retail Local
+  NEXT_PUBLIC_WEB_NAME: BMS POS+ Retail Local
   COOKIE_SECURE: "0"
   REDIS_URL: redis://:${REDIS_PASSWORD:?missing REDIS_PASSWORD}@redis:6379
   STORAGE_DRIVER: local
@@ -92,7 +92,7 @@ services:
       BMS_LOCAL_ADMIN_PIN: ${BMS_LOCAL_ADMIN_PIN:-}
       BMS_LOCAL_BUSINESS_ARCHETYPE: ${BMS_LOCAL_BUSINESS_ARCHETYPE:-}
       BMS_LOCAL_SAMPLE_MODE: ${BMS_LOCAL_SAMPLE_MODE:-NONE}
-    command: ["./node_modules/.bin/tsx", "scripts/retail-local-provision.mts"]
+    command: ["node", "--conditions=react-server", "--import", "tsx", "scripts/retail-local-provision.mts"]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -103,7 +103,7 @@ services:
     image: ${BMS_WEB_IMAGE_REF:?missing BMS_WEB_IMAGE_REF}
     environment:
       <<: *web-runtime
-    command: ["./node_modules/.bin/tsx", "scripts/retail-local-sample-data.mts"]
+    command: ["node", "--conditions=react-server", "--import", "tsx", "scripts/retail-local-sample-data.mts"]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -141,10 +141,13 @@ services:
     restart: unless-stopped
     environment:
       <<: *web-runtime
+      BMS_LOCAL_LICENSE_UI_DIR: /run/bms-license-ui
     ports:
       - "127.0.0.1:${BMS_LOCAL_WEB_PORT:-3100}:3000"
     volumes:
       - storage_data:/app/storage
+      - ./license-ui/status:/run/bms-license-ui/status:ro
+      - ./license-ui/requests:/run/bms-license-ui/requests
     depends_on:
       migrate:
         condition: service_completed_successfully

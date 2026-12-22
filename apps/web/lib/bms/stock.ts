@@ -12,6 +12,7 @@
 
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { qualityStock, usableStockSql } from "./lotQuality";
 import {
   resolveDefaultLocationId,
   resolveDefaultLocationIdInTx,
@@ -126,6 +127,241 @@ export type BranchStockOverview = {
   }>;
 };
 
+export type BranchStockSearchItem = {
+  sku: string;
+  name: string;
+  size: string;
+  locationId: string;
+  locationName: string;
+  currentStock: number;
+  reservedStock: number;
+  quarantineStock: number;
+  available: number;
+  incomingStock: number;
+  reorderPoint: number;
+  stockPolicy: string;
+  baseUnit: string;
+  displayUnit: string | null;
+  displayPrecision: number;
+  lotTracked: boolean;
+  expiryTracked: boolean;
+  serialTracked: boolean;
+  bundle: boolean;
+  transferSupported: boolean;
+  countSupported: boolean;
+  operationBlockReason: string | null;
+};
+
+export type BranchStockSearchResult = {
+  items: BranchStockSearchItem[];
+  nextOffset: number | null;
+};
+
+function stockOperationSupport(row: {
+  stock_policy: string;
+  lot_tracked: boolean;
+  expiry_tracked: boolean;
+  serial_tracked: boolean;
+  is_bundle: boolean;
+}): { supported: boolean; transferSupported?: boolean; reason: string | null } {
+  if (row.serial_tracked || row.stock_policy === "SERIALIZED") {
+    return {
+      supported: false,
+      reason: "สินค้านี้ติดตาม Serial และต้องใช้ workflow เฉพาะ",
+    };
+  }
+  if ((row.lot_tracked || row.expiry_tracked) && !row.is_bundle &&
+      !["BUNDLE", "RECIPE", "NON_STOCK"].includes(row.stock_policy)) {
+    // 10.107: transfers carry lots (FEFO out, same lot in). Counts still adjust totals
+    // only, so counting a lot product would break SUM(lots) = current_stock.
+    return {
+      supported: false,
+      transferSupported: true,
+      reason:
+        "สินค้านี้ติดตามล็อต/วันหมดอายุ โอนได้แต่ยังนับแบบยอดรวมไม่ได้",
+    };
+  }
+  if (row.is_bundle || row.stock_policy === "BUNDLE") {
+    return {
+      supported: false,
+      reason: "สินค้าชุดตัดสต็อกจากส่วนประกอบ ไม่ได้ถือสต็อกที่ตัวชุด",
+    };
+  }
+  if (["RECIPE", "NON_STOCK"].includes(row.stock_policy)) {
+    return { supported: false, reason: "สินค้านี้ไม่ได้ถือสต็อกโดยตรง" };
+  }
+  return { supported: true, reason: null };
+}
+
+/**
+ * Bounded, device-branch stock lookup for the native stock workspace.
+ *
+ * This is an operational inventory read, not the sales catalog: ingredients and unpublished
+ * direct-stock products may still need counting. Tenant/location authority is supplied by the
+ * authenticated POS adapter, while this service repeats both predicates on every source table.
+ */
+export async function searchBranchStock(input: {
+  tenantId: string;
+  locationId: string;
+  search?: string | null;
+  limit?: number;
+  offset?: number;
+}): Promise<BranchStockSearchResult> {
+  const rawSearch = String(input.search ?? "")
+    .trim()
+    .slice(0, 200);
+  const likeSearch = rawSearch.replace(/[\\%_]/g, (value) => `\\${value}`);
+  const limit = Math.min(
+    Math.max(Math.trunc(Number(input.limit ?? 30)), 1),
+    50,
+  );
+  const offset = Math.min(
+    Math.max(Math.trunc(Number(input.offset ?? 0)), 0),
+    100_000,
+  );
+  const result = await query<{
+    sku: string;
+    name: string;
+    size: string;
+    location_id: string;
+    location_name: string;
+    current_stock: number;
+    reserved_stock: number;
+    quarantine_stock: number;
+    available: number;
+    incoming_stock: number;
+    reorder_point: number;
+    stock_policy: string;
+    base_unit: string;
+    display_unit: string | null;
+    display_precision: number;
+    lot_tracked: boolean;
+    expiry_tracked: boolean;
+    serial_tracked: boolean;
+    is_bundle: boolean;
+  }>(
+    `SELECT i.product_sku AS sku,
+            p.name,
+            i.size,
+            i.location_id,
+            location.name AS location_name,
+            i.current_stock::int,
+            i.reserved_stock::int,
+            COALESCE(i.quarantine_stock, 0)::int AS quarantine_stock,
+            ${usableStockSql("i")} AS available,
+            COALESCE((
+              SELECT sum(item.qty)::int
+                FROM bms_stock_transfers transfer
+                JOIN bms_stock_transfer_items item
+                  ON item.tenant_id = transfer.tenant_id AND item.transfer_id = transfer.id
+               WHERE transfer.tenant_id = i.tenant_id
+                 AND transfer.to_location = i.location_id
+                 AND transfer.status = 'IN_TRANSIT'
+                 AND item.product_sku = i.product_sku
+                 AND item.size = i.size
+            ), 0)::int AS incoming_stock,
+            i.reorder_point::int,
+            COALESCE(policy.stock_policy,
+              CASE WHEN p.is_bundle THEN 'BUNDLE' ELSE 'DIRECT' END) AS stock_policy,
+            COALESCE(policy.base_unit, 'PIECE') AS base_unit,
+            policy.display_unit,
+            COALESCE(policy.display_precision, 0)::int AS display_precision,
+            COALESCE(policy.lot_tracking, false) AS lot_tracked,
+            COALESCE(policy.expiry_tracking, false) AS expiry_tracked,
+            p.serial_tracked,
+            p.is_bundle
+       FROM (
+         SELECT variant.tenant_id, variant.product_sku, variant.code AS size,
+                $2::uuid AS location_id,
+                COALESCE(balance.current_stock, 0) AS current_stock,
+                COALESCE(balance.reserved_stock, 0) AS reserved_stock,
+                COALESCE(balance.quarantine_stock, 0) AS quarantine_stock,
+                COALESCE(balance.reorder_point, 0) AS reorder_point
+           FROM bms_product_variants variant
+           LEFT JOIN bms_inventory balance
+             ON balance.tenant_id = variant.tenant_id
+            AND balance.product_sku = variant.product_sku
+            AND balance.size = variant.code AND balance.location_id = $2
+          WHERE variant.tenant_id = $1 AND variant.active
+       ) i
+       JOIN bms_products p
+         ON p.tenant_id = i.tenant_id AND p.sku = i.product_sku
+       JOIN bms_locations location
+         ON location.tenant_id = i.tenant_id AND location.id = i.location_id
+       LEFT JOIN bms_product_stock_policies policy
+         ON policy.tenant_id = i.tenant_id AND policy.product_sku = i.product_sku
+      WHERE i.tenant_id = $1
+        AND i.location_id = $2
+        AND p.active
+        AND (
+          $3 = ''
+          OR upper(p.sku) = upper($3)
+          OR p.barcode = $3
+          OR p.name ILIKE '%' || $4 || '%' ESCAPE '\\'
+          OR p.sku ILIKE '%' || $4 || '%' ESCAPE '\\'
+          OR EXISTS (
+            SELECT 1 FROM bms_product_packs pack
+             WHERE pack.tenant_id = p.tenant_id
+               AND pack.product_sku = p.sku
+               AND pack.active
+               AND (pack.size IS NULL OR pack.size = i.size)
+               AND (pack.barcode = $3 OR pack.pack_code ILIKE '%' || $4 || '%' ESCAPE '\\')
+          )
+        )
+      ORDER BY CASE
+                 WHEN upper(p.sku) = upper($3) OR p.barcode = $3 OR EXISTS (
+                   SELECT 1 FROM bms_product_packs exact_pack
+                    WHERE exact_pack.tenant_id = p.tenant_id
+                      AND exact_pack.product_sku = p.sku
+                      AND exact_pack.active AND exact_pack.barcode = $3
+                      AND (exact_pack.size IS NULL OR exact_pack.size = i.size)
+                 ) THEN 0 ELSE 1
+               END,
+               p.name, p.sku, i.size
+      LIMIT $5 OFFSET $6`,
+    [
+      input.tenantId,
+      input.locationId,
+      rawSearch,
+      likeSearch,
+      limit + 1,
+      offset,
+    ],
+  );
+  const hasMore = result.rows.length > limit;
+  const rows = result.rows.slice(0, limit);
+  return {
+    items: rows.map((row) => {
+      const support = stockOperationSupport(row);
+      return {
+        sku: row.sku,
+        name: row.name,
+        size: row.size,
+        locationId: row.location_id,
+        locationName: row.location_name,
+        currentStock: Number(row.current_stock),
+        reservedStock: Number(row.reserved_stock),
+        quarantineStock: Number(row.quarantine_stock),
+        available: Number(row.available),
+        incomingStock: Number(row.incoming_stock),
+        reorderPoint: Number(row.reorder_point),
+        stockPolicy: row.stock_policy,
+        baseUnit: row.base_unit,
+        displayUnit: row.display_unit,
+        displayPrecision: Number(row.display_precision),
+        lotTracked: Boolean(row.lot_tracked),
+        expiryTracked: Boolean(row.expiry_tracked),
+        serialTracked: Boolean(row.serial_tracked),
+        bundle: Boolean(row.is_bundle),
+        transferSupported: support.transferSupported ?? support.supported,
+        countSupported: support.supported,
+        operationBlockReason: support.reason,
+      };
+    }),
+    nextOffset: hasMore ? offset + limit : null,
+  };
+}
+
 /**
  * ภาพรวมสต็อกที่ขายได้ของสาขาเครื่อง POS เท่านั้น
  *
@@ -161,10 +397,10 @@ export async function getBranchStockOverview(
     query<{ sellable_sku_count: number; low_stock_count: number }>(
       `SELECT
          COUNT(DISTINCT i.product_sku)
-           FILTER (WHERE (i.current_stock - i.reserved_stock) > 0)::int
+           FILTER (WHERE ${usableStockSql('i')} > 0)::int
            AS sellable_sku_count,
          COUNT(*)
-           FILTER (WHERE (i.current_stock - i.reserved_stock) <= i.reorder_point)::int
+           FILTER (WHERE ${usableStockSql('i')} <= i.reorder_point)::int
            AS low_stock_count
        ${inventoryCte}`,
       [tenantId, locationId],
@@ -179,11 +415,11 @@ export async function getBranchStockOverview(
       `SELECT i.product_sku AS sku,
               p.name,
               i.size,
-              (i.current_stock - i.reserved_stock)::int AS available,
+              ${usableStockSql('i')} AS available,
               i.reorder_point::int AS reorder_point
        ${inventoryCte}
-        AND (i.current_stock - i.reserved_stock) <= i.reorder_point
-      ORDER BY (i.current_stock - i.reserved_stock) ASC, p.name, i.size
+        AND ${usableStockSql('i')} <= i.reorder_point
+      ORDER BY ${usableStockSql('i')} ASC, p.name, i.size
       LIMIT $3`,
       [tenantId, locationId, boundedLimit],
     ),
@@ -295,19 +531,20 @@ export async function checkStock(
           ORDER BY variant.sort_order, variant.code`,
         [tenantId, product.sku],
       );
+      const sizes = await Promise.all(variants.rows.map(async row => ({
+        size: row.size,
+        price: (await getVariantBasePrice(tenantId, product.sku, row.size, locationId)) ?? Number(row.price),
+      })));
       return {
         status: "MENU_SIZE_REQUIRED",
         sku: product.sku,
         name: product.name,
-        price: Number(product.price),
-        sizes: variants.rows.map((row) => ({
-          size: row.size,
-          price: Number(row.price),
-        })),
+        price: sizes.length ? Math.min(...sizes.map(row => row.price)) : Number(product.price),
+        sizes,
       };
     }
     const price =
-      (await getVariantBasePrice(tenantId, product.sku, size)) ??
+      (await getVariantBasePrice(tenantId, product.sku, size, locationId)) ??
       Number(product.price);
     return {
       status: "AVAILABLE_TO_ORDER",
@@ -321,7 +558,7 @@ export async function checkStock(
 
   if (!size) {
     const res = await query<{ size: string; available: number; price: string }>(
-      `SELECT i.size, (i.current_stock - i.reserved_stock) AS available,
+      `SELECT i.size, ${usableStockSql('i')} AS available,
               COALESCE(sized.price, shared.price, p.price)::text AS price
          FROM bms_inventory i
          JOIN bms_products p ON p.tenant_id = i.tenant_id AND p.sku = i.product_sku
@@ -335,27 +572,28 @@ export async function checkStock(
         ORDER BY array_position(ARRAY['S','M','L','XL','XXL'], size)`,
       [product.sku, tenantId, locationId],
     );
-    const prices = res.rows.map((row) => Number(row.price));
+    const sizes = await Promise.all(res.rows.map(async row => ({
+      size: row.size,
+      available: Number(row.available),
+      price: (await getVariantBasePrice(tenantId, product.sku, row.size, locationId)) ?? Number(row.price),
+    })));
+    const prices = sizes.map(row => row.price);
     return {
       status: "SIZE_UNKNOWN",
       sku: product.sku,
       name: product.name,
       price: prices.length ? Math.min(...prices) : Number(product.price),
-      sizes: res.rows.map((r) => ({
-        size: r.size,
-        available: Number(r.available),
-        price: Number(r.price),
-      })),
+      sizes,
     };
   }
 
   const price =
-    (await getVariantBasePrice(tenantId, product.sku, size)) ??
+    (await getVariantBasePrice(tenantId, product.sku, size, locationId)) ??
     Number(product.price);
 
   const res = await query<{ available: number }>(
-    `SELECT (current_stock - reserved_stock) AS available
-       FROM bms_inventory
+    `SELECT ${usableStockSql('i')} AS available
+       FROM bms_inventory i
       WHERE tenant_id = $3 AND location_id = $4 AND product_sku = $1 AND size = $2`,
     [product.sku, size, tenantId, locationId],
   );
@@ -363,8 +601,8 @@ export async function checkStock(
   if (available <= 0) {
     const [variants, alternativeResult] = await Promise.all([
       query<{ size: string; available: number }>(
-        `SELECT size, GREATEST(current_stock - reserved_stock, 0) AS available
-           FROM bms_inventory
+        `SELECT size, ${usableStockSql('i')} AS available
+           FROM bms_inventory i
           WHERE tenant_id = $2 AND location_id = $3 AND product_sku = $1
           ORDER BY array_position(ARRAY['S','M','L','XL','XXL'], size), size`,
         [product.sku, tenantId, locationId],
@@ -394,7 +632,7 @@ export async function checkStock(
 
   // หน่วยขายอื่นนอกจากหน่วยฐาน — ถ้าไม่บอกตรงนี้ โมเดลไม่มีทางรู้รหัสหน่วยขายเลย
   // แล้ว packCode ของ create_order จะใช้ไม่ได้ (schema สั่งห้ามเดารหัสเอง)
-  const packs = await listSellablePacksForSize(tenantId, product.sku, size);
+  const packs = await listSellablePacksForSize(tenantId, product.sku, size, locationId);
   return {
     status: "IN_STOCK",
     sku: product.sku,
@@ -476,6 +714,15 @@ export async function reserveStock(input: {
       input.locationId ??
       (await resolveDefaultLocationIdInTx(client, tenantId));
 
+    const quality = await qualityStock(client,tenantId,locationId,sku,size);
+    if (!quality.exists) {
+      await client.query("ROLLBACK");
+      return { status: "NOT_FOUND", sku, size };
+    }
+    if(!quality.reconciled || quality.available<qty) {
+      await client.query('ROLLBACK');
+      return {status:'INSUFFICIENT',sku,size,available:quality.reconciled?quality.available:0,requested:qty};
+    }
     // atomic reserve: สำเร็จเฉพาะเมื่อ available ของ "สาขานั้นของร้านนั้น" ยังพอ
     const upd = await client.query<{ available_after: number }>(
       `UPDATE bms_inventory
@@ -508,7 +755,7 @@ export async function reserveStock(input: {
         sku,
         size,
         qty,
-        availableAfter: Number(upd.rows[0].available_after),
+        availableAfter: quality.available - qty,
       };
     }
 
@@ -617,13 +864,15 @@ export async function listVariantReservations(
    * ที่คนกดก่อนเสมอ ถ้าตอบได้แค่รายไซซ์ คนที่กดตัวรวมจะไม่ได้คำตอบ
    */
   size: string | null,
+  allowedLocationIds?: string[] | null,
 ): Promise<VariantReservations> {
   const inv = await query<{ reserved_total: number }>(
     `SELECT COALESCE(SUM(reserved_stock), 0)::int AS reserved_total
        FROM bms_inventory
       WHERE tenant_id = $1 AND product_sku = $2
-        AND ($3::text IS NULL OR size = $3)`,
-    [tenantId, sku, size],
+        AND ($3::text IS NULL OR size = $3)
+        AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))`,
+    [tenantId, sku, size, allowedLocationIds ?? null],
   );
   const reservedTotal = Number(inv.rows[0]?.reserved_total ?? 0);
 
@@ -674,6 +923,7 @@ export async function listVariantReservations(
       WHERE v.tenant_id = $1
         AND v.product_sku = $2
         AND ($3::text IS NULL OR v.size = $3)
+        AND ($6::uuid[] IS NULL OR v.location_id = ANY($6::uuid[]))
         AND o.status = ANY($4::text[])
       GROUP BY o.id, v.size, o.status, o.channel, o.customer_ref, c.name, c.phone,
                l.name, l.branch_code, d.status
@@ -685,6 +935,7 @@ export async function listVariantReservations(
       size,
       [...RESERVATION_HOLDING_STATUSES],
       RESERVATION_LIST_LIMIT,
+      allowedLocationIds ?? null,
     ],
   );
 
@@ -728,10 +979,11 @@ export async function listVariantReservations(
           WHERE v.tenant_id = $1
             AND v.product_sku = $2
             AND ($3::text IS NULL OR v.size = $3)
+            AND ($5::uuid[] IS NULL OR v.location_id = ANY($5::uuid[]))
             AND o.status = ANY($4::text[])
           GROUP BY v.order_id, v.size
        ) g`,
-    [tenantId, sku, size, [...RESERVATION_HOLDING_STATUSES]],
+    [tenantId, sku, size, [...RESERVATION_HOLDING_STATUSES], allowedLocationIds ?? null],
   );
   const attributedTotal = Number(agg.rows[0]?.attributed_total ?? 0);
 

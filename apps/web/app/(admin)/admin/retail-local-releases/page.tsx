@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useUiText } from "@/lib/useUiText";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -16,12 +18,15 @@ import {
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
   Upload,
   message,
 } from "antd";
 import type { UploadFile } from "antd/es/upload/interface";
 import {
+  CloudUploadOutlined,
+  DeleteOutlined,
   DownloadOutlined,
   EditOutlined,
   InboxOutlined,
@@ -29,8 +34,10 @@ import {
   UploadOutlined,
 } from "@ant-design/icons";
 import { useI18n } from "@/lib/i18nContext";
+import { inferRetailLocalInstallerIdentity } from "@/lib/bms/retailLocalReleaseFilename";
+import { hashRetailLocalInstallerFile } from "@/lib/bms/retailLocalReleaseClientHash";
 
-type Platform = "windows-x64" | "ubuntu-x64" | "macos-arm64" | "macos-x64";
+type Platform = "windows-x64" | "windows-x86-legacy" | "ubuntu-x64" | "macos-arm64" | "macos-x64";
 type PackageType = "server-pos" | "server" | "pos";
 type Status = "latest" | "supported" | "legacy" | "deprecated" | "hidden";
 type Channel = "pilot" | "stable" | "internal";
@@ -52,6 +59,9 @@ type ReleaseAsset = {
   release_notes: string;
   created_at: string;
   updated_at: string;
+  purged_at: string | null;
+  identity_consistent: boolean;
+  storage_present: boolean | null;
 };
 
 type InferredFileMeta = {
@@ -97,37 +107,20 @@ const PACKAGE_LABELS: Record<PackageType, string> = {
 
 const ACCESS_LABELS: Record<AccessLevel, string> = {
   public: "Public",
-  trial: "Trial locked",
+  trial: "Onboarding only",
 };
 
 const PLATFORM_LABELS: Record<Platform, string> = {
   "windows-x64": "Windows x64",
+  "windows-x86-legacy": "Windows x86 Legacy (POS only)",
   "ubuntu-x64": "Ubuntu x64",
   "macos-arm64": "macOS Apple Silicon",
   "macos-x64": "macOS Intel",
 };
 
-function platformFromFilename(filename: string): Platform | null {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith(".exe")) return "windows-x64";
-  if (lower.endsWith(".deb")) return "ubuntu-x64";
-  if (lower.endsWith(".pkg") || lower.endsWith(".dmg")) {
-    if (/(^|[-_])(x64|x86_64|intel)([-_.]|$)/.test(lower)) return "macos-x64";
-    return "macos-arm64";
-  }
-  return null;
-}
-
-function packageTypeFromFilename(filename: string): PackageType | null {
-  const lower = filename.toLowerCase();
-  if (/(server[-_]?pos|pos[-_]?server|full)/.test(lower)) return "server-pos";
-  if (/(^|[-_])pos([-_.]|$)/.test(lower)) return "pos";
-  if (/(retail[-_]?local|server|bootstrap)/.test(lower)) return "server";
-  return null;
-}
-
 function defaultMinOs(platform: Platform | null, packageType: PackageType | null): string {
   if (packageType === "pos") {
+    if (platform === "windows-x86-legacy") return "Windows 10 x86 LTSC/ESU · legacy POS only";
     if (platform === "windows-x64") return "Windows x64";
     if (platform === "ubuntu-x64") return "Ubuntu x64 with Secret Service or KWallet";
     if (platform === "macos-arm64") return "macOS 12 Monterey / Apple Silicon";
@@ -140,28 +133,29 @@ function defaultMinOs(platform: Platform | null, packageType: PackageType | null
   return "";
 }
 
-function inferVersionFromFilename(filename: string): string | null {
-  const clean = filename.replace(/\.(exe|deb|pkg|dmg)$/i, "");
-  const deb = clean.match(/(?:^|[_-])(\d+\.\d+\.\d+(?:[-+._][a-z0-9]+(?:[._-]\d+)?)?)(?:[_-]amd64|[_-]x64|$)/i);
-  if (deb?.[1]) return deb[1].replace(/_/g, "-");
-  const generic = clean.match(/(\d+\.\d+\.\d+(?:[-+._][a-z0-9]+(?:[._-]\d+)?)?)/i);
-  return generic?.[1]?.replace(/_/g, "-") ?? null;
-}
-
 export default function RetailLocalReleasesPage() {
+  const uiText = useUiText();
   const { lang } = useI18n();
   const th = lang === "th";
   const [rows, setRows] = useState<ReleaseAsset[]>([]);
+  const [showHidden, setShowHidden] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [hashing, setHashing] = useState(false);
   const [editing, setEditing] = useState<ReleaseAsset | null>(null);
   const [saving, setSaving] = useState(false);
+  const [purging, setPurging] = useState<ReleaseAsset | null>(null);
+  const [purgeLoading, setPurgeLoading] = useState(false);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [inferredFile, setInferredFile] = useState<InferredFileMeta | null>(null);
   const [uploadForm] = Form.useForm();
   const [editForm] = Form.useForm();
+  const hashGeneration = useRef(0);
+  const hashAbort = useRef<AbortController | null>(null);
+  const uploadPlatform = Form.useWatch("platform", uploadForm);
   const uploadPackageType = Form.useWatch("packageType", uploadForm);
+  const macUploadExtension = uploadPackageType === "pos" ? ".dmg" : ".pkg";
 
   const copy = th ? {
     title: "Retail Local Releases",
@@ -183,16 +177,28 @@ export default function RetailLocalReleasesPage() {
     created: "สร้างเมื่อ",
     actions: "จัดการ",
     latest: "Latest",
-    trialLock: "ล็อกด้วย Trial",
+    showHidden: "แสดงรายการ hidden",
+    trialLock: "แจกผ่าน Onboarding",
     save: "บันทึก",
     download: "ทดสอบดาวน์โหลด",
-    uploadHint: "Server/แพ็กเกจรวมใช้ .exe, .deb หรือ .pkg ส่วน POS Desktop บน macOS ใช้ .dmg",
-    publicRule: "Latest แยกตามระบบและประเภทติดตั้ง แต่ Server + POS ถูก lock เป็น Trial และไม่แสดงเป็น public download",
+    uploadHint: "Server/แพ็กเกจรวมใช้ .exe, .deb หรือ .pkg ส่วน Windows x86 Legacy รับเฉพาะ POS Desktop .exe และ POS Desktop บน macOS ใช้ .dmg",
+    filePackageMismatch: "ชื่อไฟล์ installer ไม่ตรงกับประเภทติดตั้งที่เลือก กรุณาเลือกไฟล์หรือประเภทติดตั้งใหม่",
+    publicRule: "Latest แยกตามระบบและประเภทติดตั้ง แพ็กเกจทุกประเภทเลือก Public เพื่อแสดงในหน้าดาวน์โหลด หรือ Onboarding only เพื่อส่งให้ผู้รับที่ระบุได้",
     inferred: "อ่านจากไฟล์",
-    inferredHint: "ระบบเดา platform กับ version จากชื่อไฟล์และอ่านขนาดไฟล์ ส่วน SHA-256 คำนวณบนเซิร์ฟเวอร์ระหว่างอัปโหลดแบบ streaming",
-    checksumPending: "คำนวณระหว่างอัปโหลด",
+    inferredHint: "ระบบตรวจชื่อมาตรฐานและคำนวณ SHA-256 แบบ streaming ก่อนอัปโหลด โดยไม่โหลดไฟล์ทั้งก้อนเข้า memory",
+    checksumPending: "กำลังคำนวณ...",
+    checksumFailed: "คำนวณ SHA-256 ไม่สำเร็จ กรุณาเลือกไฟล์ใหม่",
     saved: "บันทึกแล้ว",
     uploaded: "อัปโหลดแล้ว",
+    deleteFile: "ลบไฟล์",
+    filePurged: "ลบไฟล์แล้ว",
+    deleteTitle: "ลบไฟล์ตัวติดตั้งถาวร?",
+    deleteWarning: "การลบนี้ย้อนกลับไม่ได้ ลิงก์ดาวน์โหลดที่อ้าง release นี้จะใช้ไม่ได้ แต่ระบบจะเก็บ metadata และ audit ไว้ตรวจย้อนหลัง",
+    deleteSpace: "พื้นที่ที่คาดว่าจะคืน",
+    deleteConfirm: "ลบไฟล์และคืนพื้นที่",
+    deleted: "ลบไฟล์แล้ว คืนพื้นที่ประมาณ {size}",
+    hideBeforeDelete: "เปลี่ยนสถานะเป็น hidden และบันทึกก่อน จึงจะลบไฟล์ได้",
+    identityIssue: "ข้อมูลไฟล์ไม่ตรงกัน—ห้าม publish; เก็บ hidden และอัปโหลดไฟล์ที่ถูกต้องใหม่",
   } : {
     title: "Retail Local releases",
     subtitle: "Upload installers and manage the versions used by the public download page.",
@@ -213,16 +219,28 @@ export default function RetailLocalReleasesPage() {
     created: "Created",
     actions: "Actions",
     latest: "Latest",
-    trialLock: "Trial locked",
+    showHidden: "Show hidden releases",
+    trialLock: "Onboarding only",
     save: "Save",
     download: "Test download",
-    uploadHint: "Server and combined packages use .exe, .deb or .pkg. macOS POS Desktop uses .dmg.",
-    publicRule: "Latest is tracked per platform and package type. Server + POS is trial locked and is not listed as a public download.",
+    uploadHint: "Server and combined packages use .exe, .deb or .pkg. Windows x86 Legacy accepts POS Desktop .exe only; macOS POS Desktop uses .dmg.",
+    filePackageMismatch: "The installer filename does not match the selected package type. Select the correct file or package type.",
+    publicRule: "Latest is tracked per platform and package type. Any package may be Public or Onboarding only; first-install activation remains separate from download access.",
     inferred: "Read from file",
-    inferredHint: "The form infers platform, version, and size. SHA-256 is calculated by the server while streaming the upload.",
-    checksumPending: "calculated during upload",
+    inferredHint: "The form validates the canonical filename and streams the file through SHA-256 before upload without loading it all into memory.",
+    checksumPending: "calculating...",
+    checksumFailed: "SHA-256 calculation failed. Select the file again.",
     saved: "Saved",
     uploaded: "Uploaded",
+    deleteFile: "Delete file",
+    filePurged: "File deleted",
+    deleteTitle: "Permanently delete this installer file?",
+    deleteWarning: "This cannot be undone. Downloads pinned to this release will fail, while its metadata and audit history remain available.",
+    deleteSpace: "Estimated space reclaimed",
+    deleteConfirm: "Delete file and reclaim space",
+    deleted: "File deleted; approximately {size} reclaimed",
+    hideBeforeDelete: "Set the release to hidden and save it before deleting the file.",
+    identityIssue: "File identity is inconsistent—do not publish it; keep it hidden and upload the correct file again.",
   };
 
   const load = useCallback(async () => {
@@ -238,14 +256,35 @@ export default function RetailLocalReleasesPage() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => () => {
+    hashAbort.current?.abort();
+    hashAbort.current = null;
+    hashGeneration.current += 1;
+  }, []);
+
+  const visibleRows = useMemo(
+    () => showHidden ? rows : rows.filter((row) => row.status !== "hidden"),
+    [rows, showHidden],
+  );
 
   const latestByPlatform = useMemo(() => {
     const result = new Map<string, ReleaseAsset>();
-    rows.filter((row) => row.is_latest).forEach((row) => result.set(`${row.platform}:${row.package_type}`, row));
+    rows.filter((row) => {
+      const identity = inferRetailLocalInstallerIdentity(row.original_name);
+      return row.is_latest && row.status === "latest" && !row.purged_at
+        && row.identity_consistent
+        && identity?.platform === row.platform
+        && identity.packageType === row.package_type
+        && identity.version === row.version;
+    }).forEach((row) => result.set(`${row.platform}:${row.package_type}`, row));
     return result;
   }, [rows]);
 
   const openUpload = () => {
+    hashAbort.current?.abort();
+    hashAbort.current = null;
+    hashGeneration.current += 1;
+    setHashing(false);
     uploadForm.resetFields();
     setFileList([]);
     setInferredFile(null);
@@ -253,6 +292,10 @@ export default function RetailLocalReleasesPage() {
   };
 
   const closeUpload = () => {
+    hashAbort.current?.abort();
+    hashAbort.current = null;
+    hashGeneration.current += 1;
+    setHashing(false);
     setUploadOpen(false);
     uploadForm.resetFields();
     setFileList([]);
@@ -266,6 +309,13 @@ export default function RetailLocalReleasesPage() {
       message.error(copy.file);
       return;
     }
+    const identity = inferRetailLocalInstallerIdentity(file.name);
+    if (!identity || identity.packageType !== values.packageType
+      || identity.platform !== values.platform || identity.version !== values.version
+      || !inferredFile?.sha256 || hashing) {
+      message.error(copy.filePackageMismatch);
+      return;
+    }
 
     const body = new FormData();
     body.set("platform", values.platform);
@@ -277,6 +327,7 @@ export default function RetailLocalReleasesPage() {
     body.set("isLatest", values.isLatest ? "true" : "false");
     body.set("minOs", values.minOs);
     body.set("releaseNotes", values.releaseNotes || "");
+    body.set("sha256", inferredFile.sha256);
     // Keep the small metadata first so the streaming parser can validate it
     // while the installer is sent directly to storage.
     body.set("file", file);
@@ -294,23 +345,31 @@ export default function RetailLocalReleasesPage() {
     }
   };
 
-  const handleUploadChange = (nextList: UploadFile[]) => {
+  const handleUploadChange = async (nextList: UploadFile[]) => {
+    hashAbort.current?.abort();
+    hashAbort.current = null;
+    const generation = ++hashGeneration.current;
     const next = nextList.slice(-1);
     setFileList(next);
     const file = next[0]?.originFileObj;
     if (!file) {
+      setHashing(false);
       setInferredFile(null);
+      uploadForm.setFieldsValue({ platform: undefined, packageType: undefined, version: undefined, minOs: undefined });
       return;
     }
 
-    const platform = platformFromFilename(file.name);
-    const packageType = packageTypeFromFilename(file.name);
-    const version = inferVersionFromFilename(file.name);
+    const identity = inferRetailLocalInstallerIdentity(file.name);
+    const platform = identity?.platform ?? null;
+    const packageType = identity?.packageType ?? null;
+    const version = identity?.version ?? null;
+    // Clear identity from the previous file before inferring the new one.
     uploadForm.setFieldsValue({
-      ...(platform ? { platform, minOs: defaultMinOs(platform, packageType) } : {}),
-      ...(packageType ? { packageType } : {}),
-      ...(packageType ? { accessLevel: packageType === "server-pos" ? "trial" : "public" } : {}),
-      ...(version ? { version } : {}),
+      platform: platform ?? undefined,
+      packageType: packageType ?? undefined,
+      version: version ?? undefined,
+      minOs: platform && packageType ? defaultMinOs(platform, packageType) : undefined,
+      accessLevel: packageType ? "public" : undefined,
     });
     setInferredFile({
       filename: file.name,
@@ -320,6 +379,28 @@ export default function RetailLocalReleasesPage() {
       size: file.size,
       sha256: null,
     });
+    if (!identity) {
+      setHashing(false);
+      return;
+    }
+    const controller = new AbortController();
+    hashAbort.current = controller;
+    setHashing(true);
+    try {
+      const checksum = await hashRetailLocalInstallerFile(file, controller.signal);
+      if (hashGeneration.current !== generation) return;
+      setInferredFile((current) => current?.filename === file.name ? { ...current, sha256: checksum } : current);
+    } catch (error) {
+      if (hashGeneration.current === generation) {
+        setInferredFile((current) => current?.filename === file.name ? { ...current, sha256: null } : current);
+        if (!(error instanceof DOMException && error.name === "AbortError")) message.error(copy.checksumFailed);
+      }
+    } finally {
+      if (hashGeneration.current === generation) {
+        hashAbort.current = null;
+        setHashing(false);
+      }
+    }
   };
 
   const openEdit = (row: ReleaseAsset) => {
@@ -352,6 +433,27 @@ export default function RetailLocalReleasesPage() {
     }
   };
 
+  const purgeFile = async () => {
+    if (!purging) return;
+    setPurgeLoading(true);
+    try {
+      const result = await jsonRequest<{ freedBytes: number }>(`/api/admin/retail-local/releases/${purging.id}`, {
+        method: "DELETE",
+        body: JSON.stringify({
+          confirmation: "PURGE-RETAIL-LOCAL-RELEASE-FILE",
+          releaseId: purging.id,
+        }),
+      });
+      message.success(copy.deleted.replace("{size}", formatBytes(result.freedBytes)));
+      setPurging(null);
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPurgeLoading(false);
+    }
+  };
+
   return (
     <main style={{ padding: "clamp(12px, 3vw, 24px)", minWidth: 0 }}>
       <Space direction="vertical" size={20} style={{ width: "100%" }}>
@@ -362,6 +464,8 @@ export default function RetailLocalReleasesPage() {
           </Col>
           <Col>
             <Space wrap>
+              <Button href="/admin/retail-local-runtime-releases" icon={<CloudUploadOutlined />}>
+                {uiText("admin_ui.en_managed_runtime_files_96b15")}</Button>
               <Button icon={<ReloadOutlined />} onClick={() => load()} loading={loading}>{copy.refresh}</Button>
               <Button type="primary" icon={<UploadOutlined />} onClick={openUpload}>{copy.upload}</Button>
             </Space>
@@ -375,13 +479,16 @@ export default function RetailLocalReleasesPage() {
             <Col xs={24} lg={8} key={platform}>
               <Card size="small" title={PLATFORM_LABELS[platform]}>
                 <Space direction="vertical" size={10} style={{ width: "100%" }}>
-                  {(Object.keys(PACKAGE_LABELS) as PackageType[]).map((packageType) => {
+                  {(platform === "windows-x86-legacy"
+                    ? (["pos"] as PackageType[])
+                    : (Object.keys(PACKAGE_LABELS) as PackageType[])
+                  ).map((packageType) => {
                     const release = latestByPlatform.get(`${platform}:${packageType}`);
                     return (
                       <div key={packageType} style={{ display: "grid", gap: 2, minWidth: 0 }}>
                         <Typography.Text strong>{PACKAGE_LABELS[packageType]}</Typography.Text>
                         <Typography.Text type="secondary" ellipsis title={release?.original_name}>
-                          {release ? `${release.version} · ${release.original_name}` : "Not published"}
+                          {release ? `${release.version} · ${release.original_name}` : uiText("admin_ui.en_not_published_40081")}
                         </Typography.Text>
                       </div>
                     );
@@ -392,10 +499,12 @@ export default function RetailLocalReleasesPage() {
           ))}
         </Row>
 
+        <Space align="center"><Switch checked={showHidden} onChange={setShowHidden} /><Typography.Text>{copy.showHidden}</Typography.Text></Space>
+
         <Table
           rowKey="id"
           loading={loading}
-          dataSource={rows}
+          dataSource={visibleRows}
           scroll={{ x: 1240 }}
           columns={[
             {
@@ -406,30 +515,62 @@ export default function RetailLocalReleasesPage() {
                 <Space direction="vertical" size={0}>
                   <Typography.Text strong>{value}</Typography.Text>
                   {row.is_latest && <Tag color="green">{copy.latest}</Tag>}
+                  {!row.identity_consistent && <Tag color="red">{copy.identityIssue}</Tag>}
                 </Space>
               ),
             },
-            { title: copy.platform, dataIndex: "platform", width: 140 },
+            { title: copy.platform, dataIndex: "platform", width: 190, render: (value: Platform) => PLATFORM_LABELS[value] },
             { title: copy.packageType, dataIndex: "package_type", width: 150, render: (value: PackageType) => PACKAGE_LABELS[value] },
             { title: copy.status, dataIndex: "status", width: 120, render: (value: Status) => <Tag color={STATUS_COLORS[value]}>{value}</Tag> },
             { title: copy.access, dataIndex: "access_level", width: 130, render: (value: AccessLevel) => <Tag color={value === "trial" ? "purple" : "blue"}>{ACCESS_LABELS[value]}</Tag> },
             { title: copy.channel, dataIndex: "channel", width: 100 },
             { title: copy.file, dataIndex: "original_name", width: 260, ellipsis: true },
-            { title: copy.size, dataIndex: "size_bytes", width: 100, render: formatBytes },
+            {
+              title: copy.size,
+              dataIndex: "size_bytes",
+              width: 120,
+              render: (value: number, row: ReleaseAsset) => row.purged_at
+                ? <Typography.Text type="secondary" delete>{formatBytes(value)}</Typography.Text>
+                : formatBytes(value),
+            },
             { title: copy.checksum, dataIndex: "sha256", width: 220, render: (value: string) => <Typography.Text code copyable={{ text: value }}>{value.slice(0, 16)}...</Typography.Text> },
             { title: copy.minOs, dataIndex: "min_os", width: 220, ellipsis: true },
-            { title: copy.created, dataIndex: "created_at", width: 170, render: (value: string) => new Date(value).toLocaleString() },
+            { title: copy.created, dataIndex: "created_at", width: 170, render: (value: string) => new Date(value).toLocaleString(uiText.locale) },
             {
               title: copy.actions,
-              width: 220,
+              width: 330,
               fixed: "right",
               render: (_, row) => (
                 <Space>
-                  <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(row)}>{copy.save}</Button>
+                  <Button
+                    size="small"
+                    icon={<EditOutlined />}
+                    disabled={Boolean(row.purged_at)}
+                    onClick={() => openEdit(row)}
+                  >
+                    {copy.save}
+                  </Button>
                   {row.status !== "hidden" && (
                     <Button size="small" icon={<DownloadOutlined />} href={`/api/retail-local/download/${row.id}`}>
                       {copy.download}
                     </Button>
+                  )}
+                  {row.purged_at ? (
+                    <Tag icon={<DeleteOutlined />}>{copy.filePurged}</Tag>
+                  ) : (
+                    <Tooltip title={row.status === "hidden" && !row.is_latest ? undefined : copy.hideBeforeDelete}>
+                      <span>
+                        <Button
+                          danger
+                          size="small"
+                          icon={<DeleteOutlined />}
+                          disabled={row.status !== "hidden" || row.is_latest}
+                          onClick={() => setPurging(row)}
+                        >
+                          {copy.deleteFile}
+                        </Button>
+                      </span>
+                    </Tooltip>
                   )}
                 </Space>
               ),
@@ -439,40 +580,83 @@ export default function RetailLocalReleasesPage() {
       </Space>
 
       <Modal
+        title={copy.deleteTitle}
+        open={Boolean(purging)}
+        onCancel={() => { if (!purgeLoading) setPurging(null); }}
+        onOk={purgeFile}
+        okText={copy.deleteConfirm}
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ disabled: purgeLoading }}
+        confirmLoading={purgeLoading}
+        destroyOnClose
+      >
+        {purging && (
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            <Alert closable showIcon type="error" message={copy.deleteWarning} />
+            <Typography.Text strong>{purging.original_name}</Typography.Text>
+            <Typography.Text>
+              {purging.version} · {PLATFORM_LABELS[purging.platform]} · {PACKAGE_LABELS[purging.package_type]}
+            </Typography.Text>
+            <Typography.Text>
+              {copy.deleteSpace}: <Typography.Text strong>{formatBytes(purging.size_bytes)}</Typography.Text>
+            </Typography.Text>
+          </Space>
+        )}
+      </Modal>
+
+      <Modal
         title={copy.upload}
         open={uploadOpen}
         onCancel={closeUpload}
         onOk={submitUpload}
         confirmLoading={uploading}
+        okButtonProps={{ disabled: hashing || !inferredFile?.sha256 }}
         okText={copy.upload}
         width={720}
       >
-        <Alert showIcon type="warning" message={copy.uploadHint} style={{ marginBottom: 16 }} />
-        <Form form={uploadForm} layout="vertical" initialValues={{ platform: "windows-x64", packageType: "server-pos", accessLevel: "trial", channel: "pilot", status: "supported", isLatest: false }}>
+        <Alert closable showIcon type="warning" message={copy.uploadHint} style={{ marginBottom: 16 }} />
+        <Form form={uploadForm} layout="vertical" initialValues={{ platform: "windows-x64", packageType: "server-pos", accessLevel: "public", channel: "pilot", status: "supported", isLatest: false }}>
           <Row gutter={12}>
             <Col xs={24} sm={8}>
               <Form.Item name="platform" label={copy.platform} rules={[{ required: true }]}>
-                <Select options={[
+                <Select
+                  disabled={Boolean(inferredFile)}
+                  options={[
                   { value: "windows-x64", label: "Windows x64 (.exe)" },
+                  { value: "windows-x86-legacy", label: uiText("admin_ui.en_windows_x86_legacy_pos_only_exe_b60d3") },
                   { value: "ubuntu-x64", label: "Ubuntu x64 (.deb)" },
-                  { value: "macos-arm64", label: "macOS Apple Silicon (.pkg)" },
-                  { value: "macos-x64", label: "macOS Intel (.pkg)" },
-                ]} />
+                  { value: "macos-arm64", label: `macOS Apple Silicon (${macUploadExtension})` },
+                  { value: "macos-x64", label: `macOS Intel (${macUploadExtension})` },
+                  ]}
+                  onChange={(value: Platform) => {
+                    if (value === "windows-x86-legacy") {
+                      uploadForm.setFieldsValue({
+                        packageType: "pos",
+                        accessLevel: "public",
+                        minOs: defaultMinOs(value, "pos"),
+                      });
+                    }
+                  }}
+                />
               </Form.Item>
             </Col>
             <Col xs={24} sm={8}>
               <Form.Item name="packageType" label={copy.packageType} rules={[{ required: true }]}>
                 <Select
-                  options={(Object.keys(PACKAGE_LABELS) as PackageType[]).map((value) => ({ value, label: PACKAGE_LABELS[value] }))}
-                  onChange={(value: PackageType) => {
-                    uploadForm.setFieldValue("accessLevel", value === "server-pos" ? "trial" : "public");
+                  disabled={Boolean(inferredFile)}
+                  options={(uploadPlatform === "windows-x86-legacy"
+                    ? (["pos"] as PackageType[])
+                    : (Object.keys(PACKAGE_LABELS) as PackageType[])
+                  ).map((value) => ({ value, label: PACKAGE_LABELS[value] }))}
+                  onChange={() => {
+                    uploadForm.setFieldValue("accessLevel", "public");
                   }}
                 />
               </Form.Item>
             </Col>
             <Col xs={24} sm={8}>
               <Form.Item name="version" label={copy.version} rules={[{ required: true }]}>
-                <Input placeholder="0.3.0-internal.1" />
+                <Input disabled={Boolean(inferredFile)} placeholder="0.3.0-internal.1" />
               </Form.Item>
             </Col>
           </Row>
@@ -490,7 +674,6 @@ export default function RetailLocalReleasesPage() {
             <Col xs={24} sm={8}>
               <Form.Item name="accessLevel" label={copy.access} rules={[{ required: true }]}>
                 <Select
-                  disabled={uploadPackageType === "server-pos"}
                   options={(Object.keys(ACCESS_LABELS) as AccessLevel[]).map((value) => ({ value, label: ACCESS_LABELS[value] }))}
                 />
               </Form.Item>
@@ -556,7 +739,6 @@ export default function RetailLocalReleasesPage() {
           </Form.Item>
           <Form.Item name="accessLevel" label={copy.access} rules={[{ required: true }]}>
             <Select
-              disabled={editing?.package_type === "server-pos"}
               options={(Object.keys(ACCESS_LABELS) as AccessLevel[]).map((value) => ({ value, label: ACCESS_LABELS[value] }))}
             />
           </Form.Item>

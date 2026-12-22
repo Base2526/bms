@@ -18,8 +18,10 @@ import {
   taxMonthOf,
 } from "../apps/web/lib/bms/taxReportMath.ts";
 import * as XLSX from "../apps/web/node_modules/xlsx/xlsx.mjs";
-import { buildCsv, buildInputVatReportDoc, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
+import { buildCsv, buildInputVatReportDoc, buildSalesTaxReportDoc, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
 import { isValidThaiTaxId } from "../apps/web/lib/bms/thaiTaxId.ts";
+import { creditNoteFigures, parseCreditReason } from "../apps/web/lib/bms/creditNoteMath.ts";
+import { formatTaxDate as formatDocDate, taxIdentityLine, taxPrintCopyLabel } from "../apps/web/lib/bms/taxDocumentText.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, root), "utf8");
@@ -72,7 +74,7 @@ test("full tax invoices share the same Thai tax-ID checksum guard as input VAT",
   assert.equal(isValidThaiTaxId("0105555555554"), true);
   assert.equal(isValidThaiTaxId("0105555555555"), false);
   const service = read("apps/web/lib/bms/taxDocuments.ts");
-  assert.match(service, /isValidThaiTaxId\(buyer\.taxId\.trim\(\)\)/);
+  assert.match(read("apps/web/lib/bms/taxBuyer.ts"), /isValidThaiTaxId\(taxId\)/);
   assert.match(service, /buyer\.address\?\.trim\(\)/);
 });
 
@@ -99,12 +101,12 @@ test("every report type in code is allowed by the latest DB CHECK (the 9.95 fail
   for (const t of types) assert.ok(allowed.includes(t), `${t} is generated but the DB CHECK rejects it`);
 });
 
-test("the sales tax report cannot be exported as a PDF that renders Thai as blank boxes", () => {
+test("statutory reports stay XLSX/CSV-only until their PDF table layout is complete", () => {
   const engine = read("apps/web/lib/bms/reportEngine.ts");
-  assert.ok(/THAI_ONLY_REPORT_TYPES[\s\S]{0,80}"VAT_SALES"/.test(engine));
-  assert.ok(/format === "PDF" && THAI_ONLY_REPORT_TYPES\.has\(reportType\)/.test(engine));
+  assert.ok(/STATUTORY_XLSX_CSV_REPORT_TYPES[\s\S]{0,80}"VAT_SALES"/.test(engine));
+  assert.ok(/format === "PDF" && STATUTORY_XLSX_CSV_REPORT_TYPES\.has\(reportType\)/.test(engine));
   // และไม่ส่งตัวเลขภาษีไปให้ AI สรุป
-  assert.ok(/THAI_ONLY_REPORT_TYPES\.has\(reportType\) \? false/.test(engine));
+  assert.ok(/STATUTORY_XLSX_CSV_REPORT_TYPES\.has\(reportType\) \? false/.test(engine));
 });
 
 test("a full invoice replacing an abbreviated invoice is a zero-value reference row", () => {
@@ -121,25 +123,108 @@ test("the input VAT report uses claim-month evidence and exports accountant-read
   assert.match(expense, /d\.vat_claim_month BETWEEN date_trunc\('month', \$2::date\)::date/);
   assert.match(expense, /รายงานภาษีซื้อต้องออกครั้งละหนึ่งเดือนภาษี/);
   assert.match(expense, /d\.status = 'ACTIVE'/);
-  assert.match(expense, /d\.document_kind = 'TAX_INVOICE'/);
+  assert.match(expense, /d\.document_kind IN \('TAX_INVOICE', 'SUPPLIER_CREDIT_NOTE', 'SUPPLIER_DEBIT_NOTE'\)/);
   assert.match(expense, /d\.location_id = ANY\(\$5::uuid\[\]\)/);
 
   const report = buildInputVatReportDoc({
     buyer: { name: "FAKE buyer", taxId: "0105555555554" },
     period: { from: "2026-09-01", to: "2026-09-30" },
-    establishments: [{ locationId: "loc", code: "MAIN", name: "HQ", branchCode: "00000", isHeadOffice: true }],
+    establishments: [{ locationId: "loc", code: "MAIN", name: "HQ", branchCode: "00000", isHeadOffice: true, address: "FAKE buyer address" }],
     rows: [{
       locationId: "loc", branchCode: "00000", documentDate: "2026-08-31", documentNo: "INV-1",
       payeeName: "FAKE vendor", payeeTaxId: "0105555555554", payeeBranchCode: "00000",
-      amountBeforeVat: 100, vatAmount: 7, totalAmount: 107,
+      amountBeforeVat: 100, vatAmount: 7, totalAmount: 107, note: "FAKE note",
     }],
     totals: { documentCount: 1, amountBeforeVat: 100, vatAmount: 7, totalAmount: 107 },
-  }, (date) => date);
-  const workbook = XLSX.read(buildXlsx(report), { type: "buffer" });
-  assert.deepEqual(workbook.SheetNames, ["Summary", "รายงานภาษีซื้อ"]);
-  const rows = XLSX.utils.sheet_to_json<any>(workbook.Sheets["รายงานภาษีซื้อ"]);
-  assert.equal(rows[0]["เลขที่ใบกำกับภาษี"], "INV-1");
-  assert.equal(rows[0]["ภาษีมูลค่าเพิ่ม"], 7);
+  }, (date) => formatTaxDate(date, "BE"));
+  const workbook = XLSX.read(buildXlsx(report), { type: "buffer", cellNF: true });
+  assert.deepEqual(workbook.SheetNames, ["Summary", "ภาษีซื้อ-00000-1", "กระทบยอดภายใน"]);
+  const rows = XLSX.utils.sheet_to_json<any[]>(workbook.Sheets["ภาษีซื้อ-00000-1"], { header: 1, defval: "" });
+  assert.equal(rows[0][0], "รายงานภาษีซื้อ");
+  assert.equal(rows[1][0], "เดือนภาษี กันยายน ปี 2569");
+  assert.deepEqual(rows[2].slice(0, 7), ["ชื่อผู้ประกอบการ :", "FAKE buyer", "", "", "", "เลขประจำตัวผู้เสียภาษีอากร", "0105555555554"]);
+  assert.deepEqual(rows[3].slice(0, 9), ["ที่อยู่สถานประกอบการ :", "FAKE buyer address", "", "", "", "สถานประกอบการ", "[X] สำนักงานใหญ่", "[ ] สาขา", ""]);
+  const headerIndex = rows.findIndex((row) => row[0] === "ลำดับที่");
+  assert.deepEqual(rows[headerIndex].slice(0, 9), [
+    "ลำดับที่", "ใบกำกับภาษี", "", "ชื่อผู้ขายสินค้า/ผู้ให้บริการ", "เลขประจำตัวผู้เสียภาษี",
+    "สถานประกอบการ", "มูลค่าสินค้าหรือบริการ", "จำนวนเงินภาษีมูลค่าเพิ่ม", "หมายเหตุ",
+  ]);
+  assert.deepEqual(rows[headerIndex + 1].slice(0, 3), ["", "วัน เดือน ปี", "เลขที่"]);
+  assert.deepEqual(rows[headerIndex + 2].slice(0, 8), [
+    1, "31/08/2569", "INV-1", "FAKE vendor", "0105555555554", "00000", 100, 7,
+  ]);
+  assert.equal(rows[headerIndex + 2][8], "FAKE note");
+  assert.deepEqual(rows.at(-2)?.slice(5, 8), ["รวม", 100, 7]);
+  assert.deepEqual(rows.at(-1)?.slice(5, 8), ["รวมทั้งสิ้น", 100, 7]);
+  const baseCell = workbook.Sheets["ภาษีซื้อ-00000-1"][XLSX.utils.encode_cell({ r: headerIndex + 2, c: 6 })];
+  assert.equal(baseCell.t, "n");
+  assert.equal(baseCell.z, "#,##0.00");
+  const reconciliation = XLSX.utils.sheet_to_json<any>(workbook.Sheets["กระทบยอดภายใน"]);
+  assert.equal(reconciliation[0]["เลขที่ใบกำกับภาษี"], "INV-1");
+  assert.equal(reconciliation[0]["ภาษีมูลค่าเพิ่ม"], 7);
+  assert.equal(reconciliation[0]["หมายเหตุ"], "FAKE note");
+});
+
+test("the sales-tax workbook mirrors the statutory form per establishment", () => {
+  const report = buildSalesTaxReportDoc({
+    seller: { name: "FAKE seller", taxId: "0105555555554", vatRegistered: true, calendarEra: "BE" },
+    period: { from: "2026-06-01", to: "2026-06-30" },
+    establishments: [
+      { locationId: "hq", code: "MAIN", name: "สำนักงานใหญ่", branchCode: "00000", isHeadOffice: true, address: "FAKE HQ address" },
+      { locationId: "br", code: "BR01", name: "สาขาทดสอบ", branchCode: "00002", isHeadOffice: false, address: "FAKE branch address" },
+    ],
+    rows: [{
+      kind: "FULL", issueDate: "2026-06-14", locationId: "hq", branchCode: "00000", deviceCode: null,
+      docNoFrom: "TAX-1", docNoTo: "TAX-1", docCount: 1, cancelledCount: 0,
+      buyerName: "FAKE buyer", buyerTaxId: "0105555555554", buyerBranchCode: "00000",
+      referenceDocNo: null, base: 100, exempt: 0, vat: 7, total: 107, rounding: 0,
+    }],
+    totals: [
+      { locationId: "hq", branchCode: "00000", documentCount: 1, base: 100, exempt: 0, vat: 7, total: 107, rounding: 0 },
+      { locationId: "br", branchCode: "00002", documentCount: 0, base: 0, exempt: 0, vat: 0, total: 0, rounding: 0 },
+    ],
+    grandTotal: { documentCount: 1, base: 100, exempt: 0, vat: 7, total: 107, rounding: 0 },
+    exceptions: [],
+    exceptionCounts: { PAID_WITHOUT_TAX_DOCUMENT: 0, RETURN_WITHOUT_CREDIT_NOTE: 0, FULL_REPLACES_OTHER_MONTH: 0 },
+    cancelled: [],
+  }, (date) => formatTaxDate(date, "BE"));
+  const workbook = XLSX.read(buildXlsx(report), { type: "buffer", cellNF: true });
+  assert.deepEqual(workbook.SheetNames, [
+    "Summary", "สรุปรายสถานประกอบการ", "ภาษีขาย-00000-1", "ภาษีขาย-00002-2", "กระทบยอดภายใน",
+  ]);
+
+  const rows = XLSX.utils.sheet_to_json<any[]>(workbook.Sheets["ภาษีขาย-00000-1"], { header: 1, defval: "" });
+  assert.equal(rows[0][0], "รายงานภาษีขาย");
+  assert.equal(rows[1][0], "เดือนภาษี มิถุนายน ปี 2569");
+  assert.deepEqual(rows[2].slice(0, 7), ["ชื่อผู้ประกอบการ :", "FAKE seller", "", "", "", "เลขประจำตัวผู้เสียภาษีอากร", "0105555555554"]);
+  assert.deepEqual(rows[3].slice(0, 9), ["ที่อยู่สถานประกอบการ :", "FAKE HQ address", "", "", "", "สถานประกอบการ", "[X] สำนักงานใหญ่", "[ ] สาขา", ""]);
+
+  const headerIndex = rows.findIndex((row) => row[0] === "ลำดับที่");
+  assert.deepEqual(rows[headerIndex].slice(0, 9), [
+    "ลำดับที่", "ใบกำกับภาษี", "", "ชื่อผู้ซื้อสินค้า/ผู้รับบริการ", "เลขประจำตัวผู้เสียภาษี",
+    "สถานประกอบการ", "มูลค่าสินค้าหรือบริการ", "จำนวนเงินภาษีมูลค่าเพิ่ม", "หมายเหตุ",
+  ]);
+  assert.deepEqual(rows[headerIndex + 1].slice(0, 3), ["", "วัน เดือน ปี", "เลขที่"]);
+  assert.deepEqual(rows[headerIndex + 2].slice(0, 8), [
+    1, "14/06/2569", "TAX-1", "FAKE buyer", "0105555555554", "00000", 100, 7,
+  ]);
+  assert.deepEqual(rows.at(-2)?.slice(5, 8), ["รวม", 100, 7]);
+  assert.deepEqual(rows.at(-1)?.slice(5, 8), ["รวมทั้งสิ้น", 100, 7]);
+  const baseCell = workbook.Sheets["ภาษีขาย-00000-1"][XLSX.utils.encode_cell({ r: headerIndex + 2, c: 6 })];
+  const vatCell = workbook.Sheets["ภาษีขาย-00000-1"][XLSX.utils.encode_cell({ r: headerIndex + 2, c: 7 })];
+  assert.equal(baseCell.t, "n");
+  assert.equal(baseCell.z, "#,##0.00");
+  assert.equal(vatCell.z, "#,##0.00");
+
+  const emptyBranchRows = XLSX.utils.sheet_to_json<any[]>(workbook.Sheets["ภาษีขาย-00002-2"], { header: 1, defval: "" });
+  assert.deepEqual(emptyBranchRows.at(-1)?.slice(5, 8), ["รวมทั้งสิ้น", 0, 0], "a zero-activity branch still gets a statutory sheet");
+});
+
+test("the sales-tax service normalizes a requested day range to one complete tax month", () => {
+  const tax = read("apps/web/lib/bms/taxReports.ts");
+  assert.match(tax, /รายงานภาษีขายต้องออกครั้งละหนึ่งเดือนภาษี/);
+  assert.match(tax, /const from = `\$\{month\}-01`/);
+  assert.match(tax, /new Date\(Date\.UTC\(year, monthNumber, 0\)\)/);
 });
 
 test("tax periods are cut by the Thai issue_date, never by the UTC issued_at", () => {
@@ -152,7 +237,7 @@ test("tax periods are cut by the Thai issue_date, never by the UTC issued_at", (
 
 test("the tax document page is behind tax.document.view", () => {
   const gql = read("apps/web/graphql/bmsTaxReports.ts");
-  assert.equal((gql.match(/requirePermission\(ctx, "tax\.document\.view"\)/g) ?? []).length, 4);
+  assert.equal((gql.match(/requirePermission\(ctx, "tax\.document\.view"\)/g) ?? []).length, 5);
 });
 
 test("tax reads, exports and generated files honour the actor's branch scope", () => {
@@ -193,7 +278,7 @@ test("full tax invoice issuance is reachable from the tax document page and vali
   assert.match(page, /can\("tax\.document\.issue"\)/);
   assert.match(page, /row\.docType === "ABBREVIATED" && !row\.cancelledAt/);
   assert.match(service, /isValidThaiTaxId/);
-  assert.match(service, /\^\\d\{5\}\$/);
+  assert.match(read("apps/web/lib/bms/taxBuyer.ts"), /\^\\d\{5\}\$/);
   assert.match(page, /bmsFullTaxInvoiceView/);
   assert.match(page, /data-print-root/);
   assert.match(page, /@media print/);
@@ -210,6 +295,127 @@ test("full tax invoice issuance is reachable from the tax document page and vali
   assert.match(queue, /status = 'CANCELLED'/);
   const pos = read("apps/web/lib/bms/pos.ts");
   assert.match(pos, /cancelledTaxDocuments[\s\S]*cancelQueuedTaxDocumentInTx/);
+});
+
+test("a credit note states original, correct value and difference — net of earlier credit notes", () => {
+  // บิล 107 คืน 53.50 สองครั้ง: ใบที่สองต้องบอกว่ามูลค่าที่ถูกต้องเหลือ 0 ไม่ใช่ 53.50
+  const first = creditNoteFigures({
+    originalTotal: 107, previouslyCredited: 0, amount: 53.5, taxableAmount: 53.5, exemptAmount: 0, vatAmount: 3.5,
+  });
+  assert.deepEqual(first, {
+    originalValue: 107, previouslyCredited: 0, correctValue: 53.5,
+    difference: 53.5, differenceBeforeVat: 50, differenceVat: 3.5,
+  });
+  const second = creditNoteFigures({
+    originalTotal: 107, previouslyCredited: 53.5, amount: 53.5, taxableAmount: 53.5, exemptAmount: 0, vatAmount: 3.5,
+  });
+  assert.equal(second.correctValue, 0);
+  // ส่วนยกเว้น VAT อยู่ในผลต่างก่อน VAT แต่ไม่มี VAT
+  const mixed = creditNoteFigures({
+    originalTotal: 200, previouslyCredited: 0, amount: 60, taxableAmount: 21.4, exemptAmount: 38.6, vatAmount: 1.4,
+  });
+  assert.equal(mixed.differenceBeforeVat, 58.6);
+  assert.equal(mixed.differenceBeforeVat + mixed.differenceVat, mixed.difference);
+  // 0.1 + 0.2 ต้องไม่หลุดเป็น 0.30000000000000004 บนเอกสาร
+  assert.equal(creditNoteFigures({
+    originalTotal: 0.3, previouslyCredited: 0.1, amount: 0.2, taxableAmount: 0.2, exemptAmount: 0, vatAmount: 0,
+  }).correctValue, 0);
+});
+
+test("the internal return reference never reaches the printed credit-note reason", () => {
+  const ref = "3f2b8c1e-9a4d-4e7b-8c2a-1d2e3f4a5b6c";
+  assert.deepEqual(parseCreditReason(`รับคืนสินค้าบางรายการ [${ref}]`), { reason: "รับคืนสินค้าบางรายการ", returnRef: ref });
+  assert.deepEqual(parseCreditReason("ลดราคาเพราะสินค้าชำรุด"), { reason: "ลดราคาเพราะสินค้าชำรุด", returnRef: null });
+  // วงเล็บที่ไม่ใช่ uuid เป็นส่วนหนึ่งของเหตุผลที่คนเขียน ต้องไม่ถูกตัด
+  assert.deepEqual(parseCreditReason("คืนของ [ล็อต A]"), { reason: "คืนของ [ล็อต A]", returnRef: null });
+  assert.deepEqual(parseCreditReason(null), { reason: "", returnRef: null });
+});
+
+test("a full-format credit note is printable from the tax document page, branch-scoped and read-only", () => {
+  const page = read("apps/web/app/(admin)/admin/tax-documents/page.tsx");
+  const service = read("apps/web/lib/bms/taxDocuments.ts");
+  const gql = read("apps/web/graphql/bmsTaxReports.ts");
+  assert.match(page, /row\.docType === "CREDIT_NOTE" && <Button/);
+  assert.match(page, /bmsCreditNoteView/);
+  assert.match(gql, /async bmsCreditNoteView[\s\S]*?tax\.document\.view[\s\S]*?taxLocationScope/);
+  const view = service.slice(service.indexOf("export async function getCreditNoteView"));
+  assert.ok(view.length > 0);
+  // ขอบเขตสาขาต้องอยู่ใน SQL ไม่ใช่กรองทีหลัง
+  assert.match(view, /\$3::uuid\[\] IS NULL OR d\.location_id = ANY\(\$3::uuid\[\]\)/);
+  assert.match(view, /d\.doc_type = 'CREDIT_NOTE'/);
+  // ใบลดหนี้ก่อนหน้าที่นับต้องเป็นของใบกำกับเดิมใบเดียวกัน และไม่นับใบที่ยกเลิก
+  assert.match(view, /p\.references_document_id = d\.references_document_id/);
+  assert.match(view, /p\.cancelled_at IS NULL/);
+  // การคืนต้องเป็นของบิลเดียวกับใบลดหนี้ — รหัสในเหตุผลเป็นข้อความ ไม่ใช่ FK
+  assert.match(view, /pr\.order_id = \$3/);
+  // อ่านอย่างเดียว
+  assert.doesNotMatch(view, /\b(INSERT|UPDATE|DELETE)\b/);
+  // ใบที่ยกเลิกต้องพิมพ์ไม่ได้
+  assert.match(page, /Boolean\(creditNote\.data\?\.bmsCreditNoteView\?\.cancelledAt\)/);
+  // มาตรา 86/10: อ้างใบกำกับเดิม มูลค่าเดิม มูลค่าที่ถูกต้อง ผลต่าง VAT ของผลต่าง และเหตุผล
+  for (const key of ["credit_original_doc", "credit_original_value", "credit_correct_value",
+    "credit_difference", "credit_vat", "credit_reason"]) {
+    assert.match(page, new RegExp(`admin_tax_documents\\.${key}"`), key);
+  }
+});
+
+test("tax document identity lines print a branch only for businesses and dates in the shop's era", () => {
+  assert.equal(taxIdentityLine("0105555555554", "00000"), "เลขประจำตัวผู้เสียภาษี 0105555555554 · สำนักงานใหญ่");
+  assert.equal(taxIdentityLine("0105555555554", "00002"), "เลขประจำตัวผู้เสียภาษี 0105555555554 · สาขา 00002");
+  // บุคคลธรรมดา: มีเลขได้ แต่ไม่มีสาขา
+  assert.equal(taxIdentityLine("1103700000001", null), "เลขประจำตัวผู้เสียภาษี 1103700000001");
+  // ไม่มีเลข = ไม่พิมพ์บรรทัด ไม่ใช่ "เลขผู้เสียภาษี " ว่าง ๆ
+  assert.equal(taxIdentityLine(null, null), null);
+  assert.equal(taxIdentityLine("  ", "00000"), null);
+  assert.equal(taxPrintCopyLabel("ORIGINAL"), "ต้นฉบับ");
+  assert.equal(taxPrintCopyLabel("COPY"), "สำเนา");
+  assert.equal(formatDocDate("2026-10-14", "BE"), "14/10/2569");
+});
+
+test("printed tax documents carry the original/copy label, era dates and the shared identity line", () => {
+  const page = read("apps/web/app/(admin)/admin/tax-documents/page.tsx");
+  const copy = read("apps/web/components/pos/TaxInvoiceCopy.tsx");
+  const pdf = read("apps/web/lib/bms/taxInvoicePdf.ts");
+  // เอกสารที่พิมพ์ห้ามใช้ปี ค.ศ. ตายตัว
+  assert.doesNotMatch(page, /dayjs\((invoice|note)\.(issueDate|original\.issueDate)\)/);
+  assert.equal((page.match(/formatTaxDate\(/g) ?? []).length >= 3, true);
+  assert.equal((page.match(/taxPrintCopyLabel\(printCopy\)/g) ?? []).length, 2, "both printable documents show ต้นฉบับ/สำเนา");
+  assert.match(page, /<Segmented key="copy"/);
+  for (const src of [page, copy, pdf]) {
+    assert.match(src, /taxIdentityLine\(/);
+    // ห้ามเดา "00000" ให้ผู้ซื้อที่ไม่มีสาขา
+    assert.doesNotMatch(src, /buyer\.branchCode \?\? "00000"/);
+  }
+  assert.match(copy, /formatTaxDate\(i\.issueDate, i\.calendarEra\)/);
+  assert.match(pdf, /formatTaxDate\(invoice\.issueDate, invoice\.calendarEra\)/);
+  // modal ที่ปิดแล้วต้องไม่ทิ้ง data-print-root ค้างใน DOM
+  assert.equal((page.match(/destroyOnClose/g) ?? []).length >= 3, true);
+});
+
+test("buyer VAT registration is separate from legal personality in the service, schema and UI", () => {
+  const service = read("apps/web/lib/bms/taxDocuments.ts");
+  const page = read("apps/web/app/(admin)/admin/tax-documents/page.tsx");
+  const gql = read("apps/web/graphql/typeDefs.ts");
+  assert.match(service, /normalizeTaxBuyer\(buyer/);
+  assert.match(gql, /vatRegistered: Boolean/);
+  assert.match(page, /required: buyerVat/);
+  assert.match(page, /values.vatRegistered/);
+});
+
+test("legacy re-issued credit notes remain readable without moving tax periods", () => {
+  const report = read("apps/web/lib/bms/taxReports.ts");
+  assert.match(report, /full_doc\.doc_type = CASE WHEN d\.doc_type = 'CREDIT_NOTE' THEN 'CREDIT_NOTE' ELSE 'FULL' END/);
+  assert.match(report, /const replacesAbbreviated = Boolean\(r\.replaces_document_id\);/);
+});
+
+test("full invoice issuance honours the issuer's branch scope", () => {
+  const gql = read("apps/web/graphql/bmsPos.ts");
+  const service = read("apps/web/lib/bms/taxDocuments.ts");
+  assert.match(gql, /async bmsIssueFullTaxInvoice[\s\S]*?listLocationsForUser[\s\S]*?allowedLocationIds: locations\.map/);
+  assert.match(service, /args\.allowedLocationIds && !args\.allowedLocationIds\.includes\(ord\.rows\[0\]\.location_id\)/);
+  const page = read("apps/web/app/(admin)/admin/tax-documents/page.tsx");
+  // The exception action is an entry point only; the service enforces COMPLETED.
+  assert.match(page, /row\.kind === "PAID_WITHOUT_TAX_DOCUMENT"[\s\S]{0,120}setFullInvoiceSource\(\{ orderId: row\.orderId, docNo: null \}\)/);
 });
 
 test("tax document pagination keeps the real total when an offset returns no rows", () => {
@@ -263,7 +469,7 @@ test("the goods report never counts reservations, quarantine or lost transfers a
 test("only stock counts write the direction column — every sale must keep working without 10.10", () => {
   const src = read("apps/web/lib/bms/movements.ts");
   const fn = src.slice(src.indexOf("export async function recordMovement"), src.indexOf("export async function recordOrderMovements"));
-  assert.ok(/if \(m\.direction\) \{[\s\S]*?direction\)[\s\S]*?return;\s*\}/.test(fn), "direction is inserted only when set");
+  assert.ok(/if \(m\.direction\) \{[\s\S]*?direction\)[\s\S]*?return inserted\.rows\[0\]\.id;\s*\}/.test(fn), "direction is inserted only when set; movement id is returned for production provenance");
   const bulk = src.slice(src.indexOf("export async function recordOrderMovements"));
   assert.ok(!/direction/.test(bulk.slice(0, bulk.indexOf("export async function listMovements"))));
   const counts = read("apps/web/lib/bms/stockCounts.ts");

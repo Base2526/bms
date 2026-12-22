@@ -15,6 +15,9 @@ import {
 import {
   applyBestBoardGameOffer,
   eligibleBoardGameOffersInTx,
+  evaluateBoardGameOfferResult,
+  readBoardGameOfferEvaluation,
+  type BoardGameOfferEvaluation,
 } from "./boardGameOffers";
 import {
   refreshBoardGameSeatingInTx,
@@ -23,6 +26,14 @@ import {
 import { cancelOrderInTx, createOrderInTx } from "./orders";
 import { resolvePosScan } from "./pos";
 import { beginTenantTx } from "./tenant";
+import {
+  closeTableOccupancyInTx,
+  cloneSessionTableHistoryForDetachInTx,
+  moveTableOccupancyInTx,
+  moveSessionsTableOccupancyInTx,
+  openTableOccupancyInTx,
+  openSessionTableOccupancyInTx,
+} from "./boardGameOccupancy";
 
 export type BoardGameBillingMode = "OPEN_ENDED" | "FIXED_DURATION";
 export type BoardGameParticipantTimeMode = "ACTUAL" | "SESSION_END" | "DURATION";
@@ -86,6 +97,10 @@ export type BoardGameChargeLine = {
   offerCode?: string | null;
   offerName?: string | null;
   offerDiscountAmount?: number;
+  offerPaidMinutes?: number | null;
+  offerFreeMinutes?: number | null;
+  /** Group-level close-time evidence, stored once on the first charge line. */
+  offerEvaluation?: BoardGameOfferEvaluation;
 };
 
 /**
@@ -122,7 +137,9 @@ export type BoardGamePublicLocationProfile = {
   longitude: number | null;
   publishRates: boolean;
   publishAvailability: boolean;
+  publishTableDetails: boolean;
   bookingEnabled: boolean;
+  chatAutoConfirm: boolean;
   reservationReminderMinutes: number;
   timezone: string;
   reservationMinAdvanceMinutes: number;
@@ -141,7 +158,14 @@ export type PublicBoardGameCafe = BoardGamePublicLocationProfile & {
   distanceKm: number | null;
   totalTables: number | null;
   availableTables: number | null;
-  rates: Array<{ name: string; customerType: string; pricePerHour: number }>;
+  tableDetails: Array<{
+    area: string;
+    seats: number;
+    totalTables: number;
+    availableTables: number | null;
+  }> | null;
+  tableDetailsTruncated: boolean | null;
+  rates: Array<{ name: string; customerType: string; pricePerHour: number; minimumMinutes: number; roundingMinutes: number; graceMinutes: number }>;
   games: Array<{ title: string; minPlayers: number | null; maxPlayers: number | null; typicalMinutes: number | null }>;
 };
 
@@ -483,7 +507,47 @@ type BillingGroupRow = {
   cancel_request_hash: string | null;
 };
 
-function mapBillingGroupRow(row: BillingGroupRow): BoardGameBillingGroup {
+type ChargeLineEvidence = {
+  participant_type?: BoardGameParticipantType | string | null;
+  rate_code_snapshot?: string | null;
+  rate_name_snapshot?: string | null;
+  joined_at?: Date | string | null;
+  left_at?: Date | string | null;
+};
+
+function normalizeChargeLine(
+  raw: any,
+  evidence?: ChargeLineEvidence | null,
+): BoardGameChargeLine {
+  const rawParticipantType = raw?.participantType ?? raw?.participant_type
+    ?? evidence?.participant_type ?? null;
+  return {
+    ...raw,
+    participantId: String(raw?.participantId ?? raw?.participant_id),
+    displayName: raw?.displayName ?? raw?.display_name ?? null,
+    participantType: participantType(rawParticipantType, "GENERAL"),
+    billingGroupNo: Number(raw?.billingGroupNo ?? raw?.billing_group_no),
+    rateCode: raw?.rateCode ?? raw?.rate_code ?? evidence?.rate_code_snapshot ?? null,
+    rateName: raw?.rateName ?? raw?.rate_name ?? evidence?.rate_name_snapshot ?? null,
+    joinedAt: raw?.joinedAt ?? raw?.joined_at ?? iso(evidence?.joined_at) ?? null,
+    actualEndedAt: raw?.actualEndedAt ?? raw?.actual_ended_at ?? iso(evidence?.left_at) ?? null,
+    chargedUntil: raw?.chargedUntil ?? raw?.charged_until ?? null,
+    actualMinutes: raw?.actualMinutes == null ? undefined : Number(raw.actualMinutes),
+    billableMinutes: Number(raw?.billableMinutes ?? raw?.billable_minutes),
+    hourlyRate: Number(raw?.hourlyRate ?? raw?.hourly_rate),
+    amount: Number(raw?.amount),
+    grossAmount: raw?.grossAmount == null ? undefined : Number(raw.grossAmount),
+    coveredMinutes: raw?.coveredMinutes == null ? undefined : Number(raw.coveredMinutes),
+    coveredAmount: raw?.coveredAmount == null ? undefined : Number(raw.coveredAmount),
+    offerDiscountAmount: raw?.offerDiscountAmount == null
+      ? undefined : Number(raw.offerDiscountAmount),
+  };
+}
+
+function mapBillingGroupRow(
+  row: BillingGroupRow,
+  evidenceByParticipant?: Map<string, ChargeLineEvidence>,
+): BoardGameBillingGroup {
   return {
     id: row.id,
     groupNo: Number(row.group_no),
@@ -493,7 +557,10 @@ function mapBillingGroupRow(row: BillingGroupRow): BoardGameBillingGroup {
     endedAt: iso(row.ended_at),
     currentOrderId: row.current_order_id,
     chargeSnapshot: Array.isArray(row.charge_snapshot)
-      ? (row.charge_snapshot as BoardGameChargeLine[])
+      ? row.charge_snapshot.map((line: any) => normalizeChargeLine(
+        line,
+        evidenceByParticipant?.get(line?.participantId ?? line?.participant_id),
+      ))
       : [],
   };
 }
@@ -1051,6 +1118,8 @@ export async function listBoardGameFloor(tenantId: string, locationId: string) {
       seats: Number(row.seats),
       sortOrder: Number(row.sort_order),
       blocked: Boolean(row.blocked),
+      // Seating owns the table even if no OPEN/CLOSING session is returned by the aggregate.
+      occupied: Boolean(row.seating_id),
       openSession: row.session_id ? {
         id: row.session_id,
         seatingId: row.seating_id,
@@ -1192,6 +1261,9 @@ export async function openBoardGameSession(
       [tenantId, locationId, tableId, startedAt]
     );
     const seatingId = seating.rows[0].id;
+    await openTableOccupancyInTx(client, tenantId, {
+      locationId, tableId, seatingId, startedAt,
+    });
     const result = await client.query(
       `INSERT INTO bms_board_game_sessions
           (tenant_id, location_id, table_id, seating_id, pos_device_id, pos_shift_id, billing_mode,
@@ -1222,6 +1294,9 @@ export async function openBoardGameSession(
     // หนึ่งกลุ่มบิลต่อหนึ่งหมายเลขกลุ่มที่พนักงานตั้งไว้ · โต๊ะปกติที่ไม่ได้แยกกลุ่มจึงได้
     // กลุ่มเดียวและออกบิลใบเดียวเหมือนก่อน `9.89` ทุกประการ
     const newSessionId = result.rows[0].id as string;
+    await openSessionTableOccupancyInTx(client, tenantId, {
+      locationId, tableId, sessionId: newSessionId, startedAt,
+    });
     await client.query(
       `UPDATE bms_board_game_seatings
           SET origin_session_id = $3, updated_at = now()
@@ -1723,16 +1798,20 @@ async function relocateBoardGameSeating(
       // ที่นั่งนี้ถูกรวมไว้หลายชุด — ย้ายเฉพาะชุดที่เลือกออกไปนั่งเอง ไม่งั้นการกดย้ายจากการ์ด
       // ของชุดหนึ่งจะลากอีกชุดไปโต๊ะใหม่ด้วยโดยไม่มีอะไรบนจอบอก · นี่คือทางกลับของการรวมโต๊ะ
       // ซึ่งถ้าไม่มี การรวมจะเป็นประตูทางเดียว
+      const movedAt = new Date();
       const detached = await client.query<{ id: string }>(
         `INSERT INTO bms_board_game_seatings
             (tenant_id, location_id, table_id, opened_at)
-         VALUES ($1,$2,$3, now())
+         VALUES ($1,$2,$3,$4)
          RETURNING id`,
         // origin_session_id ปล่อยว่างโดยตั้งใจ: session นี้เป็นต้นทางของที่นั่งเดิมไปแล้ว
         // และคอลัมน์นั้น unique ต่อร้าน · ที่นั่งปัจจุบันของทุก session อ่านจาก sessions.seating_id
-        [tenantId, locationId, targetTableId]
+        [tenantId, locationId, targetTableId, movedAt]
       );
       movedSeatingId = detached.rows[0].id;
+      await openTableOccupancyInTx(client, tenantId, {
+        locationId, tableId: targetTableId, seatingId: movedSeatingId, startedAt: movedAt,
+      });
       movedSessionIds = [sessionId];
       await client.query(
         `UPDATE bms_board_game_sessions
@@ -1740,17 +1819,28 @@ async function relocateBoardGameSeating(
           WHERE tenant_id = $1 AND id = $2`,
         [tenantId, sessionId, movedSeatingId]
       );
+      await moveSessionsTableOccupancyInTx(client, tenantId, {
+        locationId, tableId: targetTableId, sessionIds: [sessionId], movedAt, reason: "MOVED",
+      });
       // ที่นั่งเดิมยังมีชุดอื่นอยู่ จึงยัง ACTIVE — เรียกสูตรกลางแทนการเดา
       await refreshBoardGameSeatingInTx(client, tenantId, sourceSeatingId);
     } else if (action === "move") {
       movedSeatingId = sourceSeatingId;
+      const movedAt = new Date();
       await client.query(
         `UPDATE bms_board_game_seatings
             SET table_id = $3, version = version + 1, updated_at = now()
           WHERE tenant_id = $1 AND id = $2`,
         [tenantId, sourceSeatingId, targetTableId]
       );
+      await moveTableOccupancyInTx(client, tenantId, {
+        locationId, tableId: targetTableId, seatingId: sourceSeatingId, movedAt,
+      });
+      await moveSessionsTableOccupancyInTx(client, tenantId, {
+        locationId, tableId: targetTableId, sessionIds: sourceSessionIds, movedAt, reason: "MOVED",
+      });
     } else {
+      const mergedAt = new Date();
       await client.query(
         `UPDATE bms_board_game_sessions
             SET seating_id = $3, version = version + 1, updated_at = now()
@@ -1759,11 +1849,17 @@ async function relocateBoardGameSeating(
       );
       await client.query(
         `UPDATE bms_board_game_seatings
-            SET status = 'MERGED', closed_at = now(), merged_into_seating_id = $3,
+            SET status = 'MERGED', closed_at = $4, merged_into_seating_id = $3,
                 version = version + 1, updated_at = now()
           WHERE tenant_id = $1 AND id = $2`,
-        [tenantId, sourceSeatingId, destinationSeatingId]
+        [tenantId, sourceSeatingId, destinationSeatingId, mergedAt]
       );
+      await closeTableOccupancyInTx(
+        client, tenantId, sourceSeatingId, mergedAt, "MERGED_INTO",
+      );
+      await moveSessionsTableOccupancyInTx(client, tenantId, {
+        locationId, tableId: targetTableId, sessionIds: sourceSessionIds, movedAt: mergedAt, reason: "MERGED",
+      });
       await refreshBoardGameSeatingInTx(client, tenantId, destinationSeatingId);
     }
 
@@ -1938,11 +2034,18 @@ export async function detachBoardGameBillingGroupToTable(
       (hold) => hold.loan_id && !loanIds.includes(hold.loan_id)
     );
     if (separatedHold) throw new Error("บัตรที่ผูกกับเกมต้องย้ายพร้อมเกมกล่องนั้น");
+    const detachedAt = new Date();
     const seating = await client.query<{ id: string }>(
       `INSERT INTO bms_board_game_seatings (tenant_id, location_id, table_id, opened_at)
-       VALUES ($1,$2,$3, now()) RETURNING id`,
-      [tenantId, groupRow.location_id, targetTableId]
+       VALUES ($1,$2,$3,$4) RETURNING id`,
+      [tenantId, groupRow.location_id, targetTableId, detachedAt]
     );
+    await openTableOccupancyInTx(client, tenantId, {
+      locationId: groupRow.location_id,
+      tableId: targetTableId,
+      seatingId: seating.rows[0].id,
+      startedAt: detachedAt,
+    });
     const sourceRow = source.rows[0];
     const sessionKey = createHash("sha256").update(`${key}:detached-session`).digest("hex");
     const created = await client.query<{ id: string }>(
@@ -1961,6 +2064,13 @@ export async function detachBoardGameBillingGroupToTable(
         actorUserId ?? null, sessionKey, hash]
     );
     const newSessionId = created.rows[0].id;
+    await cloneSessionTableHistoryForDetachInTx(client, tenantId, {
+      sourceSessionId: groupRow.session_id,
+      sessionId: newSessionId,
+      locationId: groupRow.location_id,
+      targetTableId,
+      detachedAt,
+    });
     await client.query(
       `UPDATE bms_board_game_billing_groups SET session_id = $3, updated_at = now()
         WHERE tenant_id = $1 AND id = $2`,
@@ -2096,7 +2206,10 @@ export async function getBoardGameSession(tenantId: string, sessionIdInput: stri
   ]);
   if (!session.rowCount) throw new Error("ไม่พบ session");
   const row = session.rows[0];
-  const groups = billingGroups.rows.map(mapBillingGroupRow);
+  const evidenceByParticipant = new Map(participants.rows.map((participant: any) => (
+    [participant.id, participant] as const
+  )));
+  const groups = billingGroups.rows.map((group) => mapBillingGroupRow(group, evidenceByParticipant));
   const itemsByGroup = new Map<string, BoardGameTabItem[]>();
   for (const row of tabItems.rows as any[]) {
     const list = itemsByGroup.get(row.billing_group_id) ?? [];
@@ -2626,7 +2739,7 @@ export async function getBoardGameCheckoutForPos(
   // ยังเป็นหลักฐานเดิมอยู่ จึงเติมเฉพาะ field ที่ขาดเพื่อให้บิลเก่าเปิดดูได้ โดยไม่คำนวณยอดใหม่
   // และไม่แตะ amount/billableMinutes ที่แช่ไว้แล้วเด็ดขาด
   const participantEvidence = await query<any>(
-    `SELECT id, rate_code_snapshot, rate_name_snapshot, joined_at, left_at
+    `SELECT id, participant_type, rate_code_snapshot, rate_name_snapshot, joined_at, left_at
        FROM bms_board_game_session_participants
       WHERE tenant_id = $1 AND billing_group_id = $2`,
     [tenantId, billingGroupId]
@@ -2636,11 +2749,12 @@ export async function getBoardGameCheckoutForPos(
   )));
   const chargeLines: BoardGameChargeLine[] = (Array.isArray(row.charge_snapshot)
     ? row.charge_snapshot : []).map((raw: any) => {
-    const evidence = evidenceByParticipant.get(raw.participantId);
-    const joinedAt = raw.joinedAt ?? iso(evidence?.joined_at) ?? null;
-    const actualEndedAt = raw.actualEndedAt ?? iso(evidence?.left_at ?? row.ended_at) ?? null;
+    const evidence = evidenceByParticipant.get(raw.participantId ?? raw.participant_id);
+    const normalized = normalizeChargeLine(raw, evidence);
+    const joinedAt = normalized.joinedAt ?? iso(evidence?.joined_at) ?? null;
+    const actualEndedAt = normalized.actualEndedAt ?? iso(evidence?.left_at ?? row.ended_at) ?? null;
     const expectedEndAt = iso(row.expected_end_at);
-    const chargedUntil = raw.chargedUntil ?? (
+    const chargedUntil = normalized.chargedUntil ?? (
       row.billing_mode === "FIXED_DURATION"
       && expectedEndAt
       && actualEndedAt
@@ -2649,27 +2763,13 @@ export async function getBoardGameCheckoutForPos(
         : actualEndedAt
     );
     return {
-      ...raw,
-      participantId: String(raw.participantId),
-      displayName: raw.displayName ?? null,
-      participantType: raw.participantType as BoardGameParticipantType,
-      billingGroupNo: Number(raw.billingGroupNo),
-      rateCode: raw.rateCode ?? evidence?.rate_code_snapshot ?? null,
-      rateName: raw.rateName ?? evidence?.rate_name_snapshot ?? null,
+      ...normalized,
       joinedAt,
       actualEndedAt,
       chargedUntil,
-      actualMinutes: raw.actualMinutes == null && joinedAt && actualEndedAt
+      actualMinutes: normalized.actualMinutes == null && joinedAt && actualEndedAt
         ? boardGameActualMinutes(joinedAt, actualEndedAt)
-        : Number(raw.actualMinutes ?? 0),
-      billableMinutes: Number(raw.billableMinutes),
-      hourlyRate: Number(raw.hourlyRate),
-      amount: Number(raw.amount),
-      grossAmount: raw.grossAmount == null ? undefined : Number(raw.grossAmount),
-      coveredMinutes: raw.coveredMinutes == null ? undefined : Number(raw.coveredMinutes),
-      coveredAmount: raw.coveredAmount == null ? undefined : Number(raw.coveredAmount),
-      offerDiscountAmount: raw.offerDiscountAmount == null
-        ? undefined : Number(raw.offerDiscountAmount),
+        : Number(normalized.actualMinutes ?? 0),
     };
   });
 
@@ -2728,6 +2828,7 @@ export async function getBoardGameCheckoutForPos(
     offerCode: row.offer_code ?? null,
     offerName: row.offer_name ?? null,
     offerDiscountAmount: money(Number(row.offer_discount_amount ?? 0)),
+    offerEvaluation: readBoardGameOfferEvaluation(chargeLines[0]?.offerEvaluation),
   };
 }
 
@@ -2744,7 +2845,9 @@ function mapPublicLocationProfile(row: any): BoardGamePublicLocationProfile {
     longitude: row.longitude == null ? null : Number(row.longitude),
     publishRates: row.publish_rates == null ? true : Boolean(row.publish_rates),
     publishAvailability: row.publish_availability == null ? true : Boolean(row.publish_availability),
+    publishTableDetails: row.publish_table_details === true,
     bookingEnabled: Boolean(row.booking_enabled),
+    chatAutoConfirm: row.chat_auto_confirm === true,
     reservationReminderMinutes: Number(row.reservation_reminder_minutes ?? 180),
     timezone: row.timezone || "Asia/Bangkok",
     reservationMinAdvanceMinutes: Number(row.reservation_min_advance_minutes ?? 120),
@@ -2772,7 +2875,8 @@ export async function getBoardGamePublicLocationProfile(
             l.phone AS location_phone, profile.public_visible, profile.display_name,
             profile.summary, profile.public_address, profile.public_phone,
             profile.opening_hours, profile.latitude, profile.longitude,
-            profile.publish_rates, profile.publish_availability, profile.booking_enabled,
+            profile.publish_rates, profile.publish_availability, profile.publish_table_details,
+            profile.booking_enabled, profile.chat_auto_confirm,
             profile.reservation_reminder_minutes,
             profile.reservation_min_advance_minutes, profile.reservation_request_ttl_minutes,
             profile.reservation_deposit_policy, profile.reservation_deposit_amount,
@@ -2804,7 +2908,9 @@ export async function upsertBoardGamePublicLocationProfile(
     longitude?: number | string | null;
     publishRates?: boolean | null;
     publishAvailability?: boolean | null;
+    publishTableDetails?: boolean | null;
     bookingEnabled?: boolean | null;
+    chatAutoConfirm?: boolean | null;
     reservationReminderMinutes?: number | string | null;
     reservationMinAdvanceMinutes?: number | string | null;
     reservationRequestTtlMinutes?: number | string | null;
@@ -2837,7 +2943,9 @@ export async function upsertBoardGamePublicLocationProfile(
   }
   const publishRates = booleanOrDefault(input.publishRates, true, "สถานะแสดงเรทราคา");
   const publishAvailability = booleanOrDefault(input.publishAvailability, true, "สถานะแสดงโต๊ะว่าง");
+  const publishTableDetails = booleanOrDefault(input.publishTableDetails, false, "สถานะแสดงโซนและขนาดโต๊ะ");
   const bookingEnabled = booleanOrDefault(input.bookingEnabled, false, "สถานะรับจองออนไลน์");
+  const chatAutoConfirm = booleanOrDefault(input.chatAutoConfirm, false, "ยืนยันจองจากแชทอัตโนมัติ");
   const reservationReminderMinutes = Number(input.reservationReminderMinutes ?? 180);
   if (!Number.isInteger(reservationReminderMinutes)
     || reservationReminderMinutes < 30 || reservationReminderMinutes > 10080) {
@@ -2864,6 +2972,9 @@ export async function upsertBoardGamePublicLocationProfile(
   }
   if (!["NONE", "FIXED", "PERCENT"].includes(reservationDepositPolicy)) {
     throw new Error("นโยบายมัดจำไม่ถูกต้อง");
+  }
+  if (chatAutoConfirm && (!bookingEnabled || reservationDepositPolicy !== "NONE")) {
+    throw new Error("ยืนยันจองจากแชทอัตโนมัติต้องเปิดรับจองและไม่เรียกเก็บมัดจำ");
   }
   if (!Number.isFinite(reservationDepositAmount) || reservationDepositAmount < 0
     || reservationDepositAmount > 1_000_000) throw new Error("ยอดมัดจำคงที่ไม่ถูกต้อง");
@@ -2898,11 +3009,11 @@ export async function upsertBoardGamePublicLocationProfile(
       `INSERT INTO bms_board_game_public_locations
           (tenant_id, location_id, public_visible, display_name, summary,
            public_address, public_phone, opening_hours, latitude, longitude,
-           publish_rates, publish_availability, booking_enabled, reservation_reminder_minutes,
+           publish_rates, publish_availability, publish_table_details, booking_enabled, reservation_reminder_minutes,
            reservation_min_advance_minutes, reservation_request_ttl_minutes,
            reservation_deposit_policy, reservation_deposit_amount, reservation_deposit_percent,
-           reservation_deposit_payment_window_minutes, reservation_deposit_refund_cutoff_hours)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+           reservation_deposit_payment_window_minutes, reservation_deposit_refund_cutoff_hours, chat_auto_confirm)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
        ON CONFLICT (tenant_id, location_id) DO UPDATE SET
           public_visible = EXCLUDED.public_visible,
           display_name = EXCLUDED.display_name,
@@ -2914,7 +3025,9 @@ export async function upsertBoardGamePublicLocationProfile(
           longitude = EXCLUDED.longitude,
           publish_rates = EXCLUDED.publish_rates,
           publish_availability = EXCLUDED.publish_availability,
+          publish_table_details = EXCLUDED.publish_table_details,
           booking_enabled = EXCLUDED.booking_enabled,
+          chat_auto_confirm = EXCLUDED.chat_auto_confirm,
           reservation_reminder_minutes = EXCLUDED.reservation_reminder_minutes,
           reservation_min_advance_minutes = EXCLUDED.reservation_min_advance_minutes,
           reservation_request_ttl_minutes = EXCLUDED.reservation_request_ttl_minutes,
@@ -2927,17 +3040,19 @@ export async function upsertBoardGamePublicLocationProfile(
       [
         tenantId, locationId, publicVisible, displayName, summary, publicAddress,
         publicPhone, openingHours, latitude, longitude, publishRates, publishAvailability,
-        bookingEnabled, reservationReminderMinutes, reservationMinAdvanceMinutes,
+        publishTableDetails, bookingEnabled, reservationReminderMinutes, reservationMinAdvanceMinutes,
         reservationRequestTtlMinutes, reservationDepositPolicy, reservationDepositAmount,
         reservationDepositPercent, reservationDepositPaymentWindowMinutes,
-        reservationDepositRefundCutoffHours,
+        reservationDepositRefundCutoffHours, chatAutoConfirm,
       ]
     );
     await auditInTx(client, tenantId, actorUserId, "board_game.public_profile_upsert", locationId, {
       publicVisible,
       publishRates,
       publishAvailability,
+      publishTableDetails,
       bookingEnabled,
+      chatAutoConfirm,
       reservationReminderMinutes,
       reservationMinAdvanceMinutes,
       reservationRequestTtlMinutes,
@@ -2966,30 +3081,12 @@ function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: num
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export async function listPublicBoardGameCafes(input: {
-  latitude?: number | null;
-  longitude?: number | null;
-  radiusKm?: number | null;
-  limit?: number | null;
-} = {}): Promise<PublicBoardGameCafe[]> {
-  const hasOrigin = input.latitude != null && input.longitude != null;
-  const latitude = hasOrigin ? Number(input.latitude) : null;
-  const longitude = hasOrigin ? Number(input.longitude) : null;
-  if (hasOrigin && (!Number.isFinite(latitude) || !Number.isFinite(longitude)
-    || latitude! < -90 || latitude! > 90 || longitude! < -180 || longitude! > 180)) {
-    throw new Error("พิกัดค้นหาไม่ถูกต้อง");
-  }
-  const requestedRadiusKm = Number(input.radiusKm ?? 50);
-  const requestedLimit = Number(input.limit ?? 60);
-  if (!Number.isFinite(requestedRadiusKm)) throw new Error("รัศมีค้นหาไม่ถูกต้อง");
-  if (!Number.isFinite(requestedLimit)) throw new Error("จำนวนผลลัพธ์ไม่ถูกต้อง");
-  const radiusKm = Math.min(Math.max(requestedRadiusKm, 1), 500);
-  const limit = Math.min(Math.max(Math.trunc(requestedLimit), 1), 100);
-  const result = await query(
-    `SELECT profile.location_id, profile.public_visible, profile.display_name,
+// One projection for both readers; channel-specific WHERE clauses stay at their entry points.
+const BOARD_GAME_CAFE_SELECT = `SELECT profile.location_id, profile.public_visible, profile.display_name,
             profile.summary, profile.public_address, profile.public_phone,
             profile.opening_hours, profile.latitude, profile.longitude,
-            profile.publish_rates, profile.publish_availability, profile.booking_enabled,
+            profile.publish_rates, profile.publish_availability, profile.publish_table_details,
+            profile.booking_enabled, profile.chat_auto_confirm,
             profile.reservation_reminder_minutes,
             profile.reservation_min_advance_minutes, profile.reservation_request_ttl_minutes,
             profile.reservation_deposit_policy, profile.reservation_deposit_amount,
@@ -3016,11 +3113,44 @@ export async function listPublicBoardGameCafes(input: {
                       AND seating.status = 'ACTIVE'
                  )
             ) ELSE NULL END AS available_tables,
+            CASE WHEN profile.publish_table_details THEN COALESCE((
+              SELECT jsonb_agg(jsonb_build_object(
+                'area', grouped.area_name,
+                'seats', grouped.seats,
+                'totalTables', grouped.total_tables,
+                'availableTables', CASE WHEN profile.publish_availability
+                  THEN grouped.available_tables ELSE NULL END
+              ) ORDER BY grouped.area_sort_order, grouped.area_name, grouped.seats)
+                FROM (
+                  SELECT area.name AS area_name, area.sort_order AS area_sort_order,
+                         table_row.seats, COUNT(*)::int AS total_tables,
+                         COUNT(*) FILTER (WHERE NOT EXISTS (
+                           SELECT 1 FROM bms_board_game_seatings seating
+                            WHERE seating.tenant_id = table_row.tenant_id
+                              AND seating.table_id = table_row.id
+                              AND seating.status = 'ACTIVE'
+                         ))::int AS available_tables
+                    FROM bms_board_game_tables table_row
+                    JOIN bms_board_game_areas area
+                      ON area.tenant_id = table_row.tenant_id
+                     AND area.location_id = table_row.location_id
+                     AND area.id = table_row.area_id
+                   WHERE table_row.tenant_id = profile.tenant_id
+                     AND table_row.location_id = profile.location_id
+                     AND table_row.active AND NOT table_row.blocked AND area.active
+                   GROUP BY area.id, area.name, area.sort_order, table_row.seats
+                   ORDER BY area.sort_order, area.name, table_row.seats
+                   LIMIT 101
+                ) grouped
+            ), '[]'::jsonb) ELSE NULL END AS table_details,
             CASE WHEN profile.publish_rates THEN COALESCE((
               SELECT jsonb_agg(jsonb_build_object(
                 'name', rate.name,
                 'customerType', rate.customer_type,
-                'pricePerHour', rate.price_per_hour
+                'pricePerHour', rate.price_per_hour,
+                'minimumMinutes', rate.minimum_minutes,
+                'roundingMinutes', rate.rounding_minutes,
+                'graceMinutes', rate.grace_minutes
               ) ORDER BY rate.sort_order, rate.name)
                 FROM bms_board_game_time_rates rate
                WHERE rate.tenant_id = profile.tenant_id AND rate.active
@@ -3052,36 +3182,91 @@ export async function listPublicBoardGameCafes(input: {
        JOIN bms_tenants tenant
          ON tenant.id = profile.tenant_id AND tenant.active
        JOIN bms_store_profile store
-         ON store.tenant_id = profile.tenant_id AND store.business_archetype = 'board_game_cafe'
+         ON store.tenant_id = profile.tenant_id AND store.business_archetype = 'board_game_cafe'`;
+
+function mapBoardGameCafe(row: any, distanceKm: number | null = null): PublicBoardGameCafe {
+  const profile = mapPublicLocationProfile(row);
+  return {
+    ...profile,
+    tenantSlug: row.tenant_slug,
+    shopName: row.shop_name,
+    logoUrl: row.logo_url ?? null,
+    distanceKm: distanceKm == null ? null : money(distanceKm),
+    totalTables: row.total_tables == null ? null : Number(row.total_tables),
+    availableTables: row.available_tables == null ? null : Number(row.available_tables),
+    tableDetails: row.table_details == null ? null : (row.table_details as any[]).slice(0, 100).map((detail) => ({
+      area: String(detail.area),
+      seats: Number(detail.seats),
+      totalTables: Number(detail.totalTables),
+      availableTables: detail.availableTables == null ? null : Number(detail.availableTables),
+    })),
+    tableDetailsTruncated: row.table_details == null ? null : row.table_details.length > 100,
+    rates: (row.rates ?? []).map((rate: any) => ({
+      name: String(rate.name),
+      customerType: String(rate.customerType),
+      pricePerHour: Number(rate.pricePerHour),
+      minimumMinutes: Number(rate.minimumMinutes),
+      roundingMinutes: Number(rate.roundingMinutes),
+      graceMinutes: Number(rate.graceMinutes),
+    })),
+    games: (row.games ?? []).map((game: any) => ({
+      title: String(game.title),
+      minPlayers: game.minPlayers == null ? null : Number(game.minPlayers),
+      maxPlayers: game.maxPlayers == null ? null : Number(game.maxPlayers),
+      typicalMinutes: game.typicalMinutes == null ? null : Number(game.typicalMinutes),
+    })),
+  };
+}
+
+/** Shop chat is tenant-scoped, independently of the nearby-directory opt-in. */
+export async function listBoardGameChatBranches(
+  scope: { tenantId: string; client: QueryClient }
+): Promise<PublicBoardGameCafe[]> {
+  const tenantId = uuid(scope.tenantId, "tenantId");
+  const result = await scope.client.query(
+    `${BOARD_GAME_CAFE_SELECT}
+      WHERE profile.tenant_id = $1::uuid AND location.active
+      ORDER BY COALESCE(profile.display_name, location.name), profile.location_id
+      LIMIT 100`,
+    [tenantId]
+  );
+  return result.rows.map((row) => mapBoardGameCafe(row));
+}
+
+export async function listPublicBoardGameCafes(input: {
+  latitude?: number | null;
+  longitude?: number | null;
+  radiusKm?: number | null;
+  limit?: number | null;
+} = {}, scope?: { tenantId: string; client: QueryClient }): Promise<PublicBoardGameCafe[]> {
+  const hasOrigin = input.latitude != null && input.longitude != null;
+  const latitude = hasOrigin ? Number(input.latitude) : null;
+  const longitude = hasOrigin ? Number(input.longitude) : null;
+  if (hasOrigin && (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+    || latitude! < -90 || latitude! > 90 || longitude! < -180 || longitude! > 180)) {
+    throw new Error("พิกัดค้นหาไม่ถูกต้อง");
+  }
+  const requestedRadiusKm = Number(input.radiusKm ?? 50);
+  const requestedLimit = Number(input.limit ?? 60);
+  if (!Number.isFinite(requestedRadiusKm)) throw new Error("รัศมีค้นหาไม่ถูกต้อง");
+  if (!Number.isFinite(requestedLimit)) throw new Error("จำนวนผลลัพธ์ไม่ถูกต้อง");
+  const radiusKm = Math.min(Math.max(requestedRadiusKm, 1), 500);
+  const limit = Math.min(Math.max(Math.trunc(requestedLimit), 1), 100);
+  const read = scope ? scope.client.query.bind(scope.client) : query;
+  const result = await read(
+    `${BOARD_GAME_CAFE_SELECT}
       WHERE profile.public_visible AND location.active
+        AND ($1::uuid IS NULL OR profile.tenant_id = $1::uuid)
       ORDER BY profile.updated_at DESC
-      LIMIT 200`
+      LIMIT 200`,
+    [scope?.tenantId ?? null]
   );
   const cafes = result.rows.map((row: any): PublicBoardGameCafe => {
     const profile = mapPublicLocationProfile(row);
     const distanceKm = hasOrigin
       ? haversineDistanceKm(latitude!, longitude!, profile.latitude!, profile.longitude!)
       : null;
-    return {
-      ...profile,
-      tenantSlug: row.tenant_slug,
-      shopName: row.shop_name,
-      logoUrl: row.logo_url ?? null,
-      distanceKm: distanceKm == null ? null : money(distanceKm),
-      totalTables: row.total_tables == null ? null : Number(row.total_tables),
-      availableTables: row.available_tables == null ? null : Number(row.available_tables),
-      rates: (row.rates ?? []).map((rate: any) => ({
-        name: String(rate.name),
-        customerType: String(rate.customerType),
-        pricePerHour: Number(rate.pricePerHour),
-      })),
-      games: (row.games ?? []).map((game: any) => ({
-        title: String(game.title),
-        minPlayers: game.minPlayers == null ? null : Number(game.minPlayers),
-        maxPlayers: game.maxPlayers == null ? null : Number(game.maxPlayers),
-        typicalMinutes: game.typicalMinutes == null ? null : Number(game.typicalMinutes),
-      })),
-    };
+    return mapBoardGameCafe(row, distanceKm);
   });
   return cafes
     .filter((cafe) => cafe.distanceKm == null || cafe.distanceKm <= radiusKm)
@@ -3118,6 +3303,7 @@ export type BoardGamePassPlan = {
   durationDays: number;
   includedMinutes: number | null;
   active: boolean;
+  publishToChat: boolean;
   sortOrder: number;
   note: string | null;
 };
@@ -3161,6 +3347,7 @@ function mapPassPlan(row: any): BoardGamePassPlan {
     durationDays: Number(row.duration_days),
     includedMinutes: row.included_minutes == null ? null : Number(row.included_minutes),
     active: Boolean(row.active),
+    publishToChat: Boolean(row.publish_to_chat),
     sortOrder: Number(row.sort_order),
     note: row.note ?? null,
   };
@@ -3212,7 +3399,7 @@ export async function listBoardGamePassPlans(
     : null;
   const result = await query(
     `SELECT id, location_id, code, name, kind, price, duration_days, included_minutes,
-            active, sort_order, note
+            active, publish_to_chat, sort_order, note
        FROM bms_board_game_pass_plans
       WHERE tenant_id = $1
         AND ($2::uuid[] IS NULL OR location_id IS NULL OR location_id = ANY($2::uuid[]))
@@ -3234,6 +3421,7 @@ export async function upsertBoardGamePassPlan(
     durationDays: number;
     includedMinutes?: number | null;
     active?: boolean | null;
+    publishToChat?: boolean | null;
     sortOrder?: number | null;
     note?: string | null;
   },
@@ -3254,6 +3442,7 @@ export async function upsertBoardGamePassPlan(
     : null;
   const sortOrder = integerInRange(input.sortOrder ?? 0, "ลำดับ", -100000, 100000);
   const active = booleanOrDefault(input.active, true, "สถานะแพ็กเกจ");
+  const publishToChat = input.publishToChat == null ? null : booleanOrDefault(input.publishToChat, false, "เผยแพร่ในแชท");
   const note = optionalText(input.note, "หมายเหตุ", 500);
   const client = await getClient();
   try {
@@ -3264,25 +3453,27 @@ export async function upsertBoardGamePassPlan(
         ? `UPDATE bms_board_game_pass_plans
               SET location_id = $3, code = $4, name = $5, kind = $6, price = $7,
                   duration_days = $8, included_minutes = $9, active = $10, sort_order = $11,
-                  note = $12, version = version + 1, updated_at = now()
+                  note = $12, publish_to_chat = COALESCE($13::boolean, publish_to_chat),
+                  version = version + 1, updated_at = now()
             WHERE tenant_id = $1 AND id = $2
             RETURNING id, location_id, code, name, kind, price, duration_days,
-                      included_minutes, active, sort_order, note`
+                      included_minutes, active, publish_to_chat, sort_order, note`
         : `INSERT INTO bms_board_game_pass_plans
               (tenant_id, location_id, code, name, kind, price, duration_days,
-               included_minutes, active, sort_order, note)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+               included_minutes, active, sort_order, note, publish_to_chat)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
            RETURNING id, location_id, code, name, kind, price, duration_days,
-                     included_minutes, active, sort_order, note`,
+                     included_minutes, active, publish_to_chat, sort_order, note`,
       id
         ? [tenantId, id, locationId, code, name, kind, price, durationDays,
-           includedMinutes, active, sortOrder, note]
+           includedMinutes, active, sortOrder, note, publishToChat]
         : [tenantId, locationId, code, name, kind, price, durationDays,
-           includedMinutes, active, sortOrder, note]
+           includedMinutes, active, sortOrder, note, publishToChat ?? false]
     );
     if (!result.rowCount) throw new Error("ไม่พบแพ็กเกจที่ต้องการแก้ไข");
     await auditInTx(client, tenantId, actorUserId, "board_game.pass_plan_upsert", result.rows[0].id, {
       code, kind, price, durationDays, includedMinutes, active,
+      publishToChat: Boolean(result.rows[0].publish_to_chat),
     });
     await client.query("COMMIT");
     return mapPassPlan(result.rows[0]);
@@ -3763,13 +3954,16 @@ export async function calculateBoardGameGroupCharges(
   // โปรโมชันและ pass เป็นสิทธิ์ค่าเวลาสองชนิดที่ไม่ซ้อนกัน: เลือกยอดที่ต่ำกว่าให้ลูกค้า
   // อัตโนมัติ และเมื่อเสมอกันเลือกโปรโมชันเพื่อไม่เผาโควตา pass โดยไม่เกิดประโยชน์เพิ่ม
   const offerContext = await eligibleBoardGameOffersInTx(client, tenantId, billingGroupId);
-  const offer = applyBestBoardGameOffer(
-    passLines.map((line) => ({
-      billableMinutes: line.billableMinutes,
-      grossAmount: Number(line.grossAmount ?? line.amount),
-    })),
-    offerContext.offers,
-    { at: new Date(endedAt), timezone: offerContext.timezone, productSkus: offerContext.productSkus },
+  const offerInput = passLines.map((line) => ({
+    billableMinutes: line.billableMinutes,
+    hourlyRate: line.hourlyRate,
+    grossAmount: Number(line.grossAmount ?? line.amount),
+  }));
+  const context = { at: new Date(endedAt), timezone: offerContext.timezone, productSkus: offerContext.productSkus };
+  const offer = applyBestBoardGameOffer(offerInput, offerContext.offers, context);
+  // Freeze the decision with the charge, including unsuccessful eligibility checks.
+  if (passLines[0]) passLines[0].offerEvaluation = evaluateBoardGameOfferResult(
+    offerInput, offerContext.offers, context, offer, passTotal,
   );
   if (!offer || offer.total > passTotal) return { lines: passLines, total: passTotal };
 
@@ -3783,6 +3977,8 @@ export async function calculateBoardGameGroupCharges(
     offerCode: offer.lines[index].offerCode,
     offerName: offer.lines[index].offerName,
     offerDiscountAmount: offer.lines[index].offerDiscountAmount,
+    offerPaidMinutes: offer.lines[index].offerPaidMinutes,
+    offerFreeMinutes: offer.lines[index].offerFreeMinutes,
   }));
   return { lines: offerLines, total: offer.total };
 }
@@ -4004,7 +4200,7 @@ export async function closeBoardGameSessionForBilling(
       await client.query("COMMIT");
       return {
         sessionId: scopedSessionId,
-        groups: mine.map(mapBillingGroupRow),
+        groups: mine.map((group) => mapBillingGroupRow(group)),
         amountDue: money(mine.reduce((sum, group) => sum + Number(group.amount_due), 0)),
         lines: mine.flatMap((group) => mapBillingGroupRow(group).chargeSnapshot),
         endedAt: iso(mine.reduce<Date | null>(
@@ -4207,7 +4403,7 @@ export async function listBoardGameLibrary(tenantId: string, locationId?: string
   await requireBoardGameCafeTenant({ query }, tenantId);
   const scopedLocationId = locationId ? uuid(locationId, "locationId") : null;
   const result = await query(
-    `SELECT t.id, t.title, t.min_players, t.max_players, t.typical_minutes,
+    `SELECT t.id, t.title, to_jsonb(t)->>'image_file_id' AS image_file_id, t.min_players, t.max_players, t.typical_minutes,
             t.difficulty, t.language, t.tags, t.public_visible, t.linked_product_sku,
             COALESCE(
               jsonb_agg(
@@ -4235,6 +4431,7 @@ export async function listBoardGameLibrary(tenantId: string, locationId?: string
   return result.rows.map((row: any) => ({
     id: row.id,
     title: row.title,
+    imageUrl: row.image_file_id ? `/api/files/${Number(row.image_file_id)}` : null,
     minPlayers: row.min_players == null ? null : Number(row.min_players),
     maxPlayers: row.max_players == null ? null : Number(row.max_players),
     typicalMinutes: row.typical_minutes == null ? null : Number(row.typical_minutes),

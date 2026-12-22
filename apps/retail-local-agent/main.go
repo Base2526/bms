@@ -10,9 +10,10 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
-const agentVersion = "0.5.1"
+const agentVersion = "0.5.6"
 
 var errPreflightFailed = errors.New("preflight failed")
 
@@ -27,10 +28,57 @@ func main() {
 }
 
 func run(args []string) error {
+	restoreConsole := preventConsoleSelectionPause()
+	defer restoreConsole()
 	if len(args) == 0 {
-		return errors.New("usage: bms-runtime-agent <preflight|verify-release|check-update|verify-update|stage-release|engine-load|runtime-write|runtime-install-control|runtime-read|license-record|license-pulse|license-flush|version>")
+		return errors.New("usage: bms-runtime-agent <preflight|verify-release|check-update|verify-update|stage-release|stage-server|stage-desktop|engine-load|runtime-write|runtime-install-control|runtime-read|installation-report|license-record|license-pulse|license-flush|license-ui|version>")
 	}
 	switch args[0] {
+	case "installation-report":
+		flags := flag.NewFlagSet("installation-report", flag.ContinueOnError)
+		root := flags.String("root", "", "private installation state root")
+		controlURI := flags.String("control-uri", "", "trusted BMS HTTPS origin")
+		event := flags.String("event", "SEEN", "INSTALLED, SEEN, UPDATED, or UNINSTALLED")
+		packageType := flags.String("package-type", "", "pos, server, or server-pos")
+		target := flags.String("target", "", "platform target")
+		releaseVersion := flags.String("release-version", "", "installed release version")
+		tenant := flags.String("tenant-reference", "", "optional local tenant reference")
+		license := flags.String("license-reference", "", "optional commercial license reference")
+		force := flags.Bool("force", false, "report even inside the heartbeat interval")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *root == "" || *controlURI == "" || *packageType == "" || *target == "" || *releaseVersion == "" {
+			return errors.New("installation-report requires -root, -control-uri, -package-type, -target and -release-version")
+		}
+		absolute, err := safeInstallRoot(*root)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		return reportInstallationTelemetry(ctx, installationTelemetryInput{Root: absolute, ControlURI: *controlURI,
+			Event: *event, PackageType: *packageType, PlatformTarget: *target, ReleaseVersion: *releaseVersion,
+			TenantReference: *tenant, LicenseReference: *license, Force: *force})
+	case "license-ui":
+		flags := flag.NewFlagSet("license-ui", flag.ContinueOnError)
+		root := flags.String("root", "", "Managed Runtime data root")
+		engine := flags.String("engine", "", "host engine")
+		distro := flags.String("distro", "", "private VM name")
+		activation := flags.String("activation-uri", "", "trusted activation endpoint")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *root == "" {
+			return errors.New("license-ui requires -root")
+		}
+		absolute, err := safeInstallRoot(*root)
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runLicenseUI(ctx, absolute, *engine, *distro, *activation)
 	case "version":
 		fmt.Println(agentVersion)
 		return nil
@@ -61,7 +109,7 @@ func run(args []string) error {
 			return err
 		}
 		if *manifest == "" || *keyring == "" || *target == "" {
-			return errors.New("verify-release ต้องมี -manifest, -keyring และ -target")
+			return errors.New("verify-release requires -manifest, -keyring, and -target")
 		}
 		verified, err := verifyReleaseFiles(*manifest, *keyring, *target)
 		if err != nil {
@@ -89,7 +137,7 @@ func run(args []string) error {
 			return err
 		}
 		if *manifest == "" || *keyring == "" || *target == "" || *currentVersion == "" {
-			return errors.New("check-update ต้องมี -manifest, -keyring, -target และ -current-version")
+			return errors.New("check-update requires -manifest, -keyring, -target, and -current-version")
 		}
 		verified, err := verifyReleaseFiles(*manifest, *keyring, *target)
 		if err != nil {
@@ -100,7 +148,7 @@ func run(args []string) error {
 			return err
 		}
 		if comparison < 0 {
-			return fmt.Errorf("ปฏิเสธ release downgrade: ติดตั้ง %s แต่ได้รับ %s", *currentVersion, verified.Payload.ReleaseVersion)
+			return fmt.Errorf("Release downgrade refused: installed %s, received %s", *currentVersion, verified.Payload.ReleaseVersion)
 		}
 		return writeJSON(map[string]any{
 			"ok": true, "updateAvailable": comparison > 0, "releaseVersion": verified.Payload.ReleaseVersion,
@@ -119,7 +167,7 @@ func run(args []string) error {
 			return err
 		}
 		if *manifest == "" || *keyring == "" || *target == "" || *currentVersion == "" {
-			return errors.New("verify-update ต้องมี -manifest, -keyring, -target และ -current-version")
+			return errors.New("verify-update requires -manifest, -keyring, -target, and -current-version")
 		}
 		verified, err := verifyReleaseFiles(*manifest, *keyring, *target)
 		if err != nil {
@@ -130,7 +178,7 @@ func run(args []string) error {
 			return err
 		}
 		if comparison <= 0 {
-			return fmt.Errorf("ปฏิเสธ release replay/downgrade: ติดตั้ง %s แต่ได้รับ %s", *currentVersion, verified.Payload.ReleaseVersion)
+			return fmt.Errorf("Release replay or downgrade refused: installed %s, received %s", *currentVersion, verified.Payload.ReleaseVersion)
 		}
 		return writeJSON(map[string]any{
 			"ok": true, "releaseVersion": verified.Payload.ReleaseVersion,
@@ -145,11 +193,13 @@ func run(args []string) error {
 		keyring := flags.String("keyring", "", "trusted Ed25519 public-key ring")
 		target := flags.String("target", "", "expected platform target")
 		root := flags.String("root", "", "Managed Runtime data root")
+		testCA := flags.String("test-ca", "", "explicit loopback-only test release CA")
+		progress := flags.Bool("progress", false, "emit machine-readable progress events")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if *manifest == "" || *keyring == "" || *target == "" || *root == "" {
-			return errors.New("stage-release ต้องมี -manifest, -keyring, -target และ -root")
+			return errors.New("stage-release requires -manifest, -keyring, -target, and -root")
 		}
 		absoluteRoot, err := safeInstallRoot(*root)
 		if err != nil {
@@ -157,7 +207,69 @@ func run(args []string) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		result, err := stageRelease(ctx, *manifest, *keyring, *target, absoluteRoot)
+		var reporter progressReporter
+		if *progress {
+			reporter = writeProgressEvent
+		}
+		result, err := stageReleaseWithTestCA(ctx, *manifest, *keyring, *target, absoluteRoot, *testCA, reporter)
+		if err != nil {
+			return err
+		}
+		return writeJSON(result)
+	case "stage-server":
+		flags := flag.NewFlagSet("stage-server", flag.ContinueOnError)
+		manifest := flags.String("manifest", "", "signed release envelope")
+		keyring := flags.String("keyring", "", "trusted Ed25519 public-key ring")
+		target := flags.String("target", "", "expected platform target")
+		root := flags.String("root", "", "Managed Runtime data root")
+		testCA := flags.String("test-ca", "", "explicit loopback-only test release CA")
+		progress := flags.Bool("progress", false, "emit machine-readable progress events")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *manifest == "" || *keyring == "" || *target == "" || *root == "" {
+			return errors.New("stage-server requires -manifest, -keyring, -target, and -root")
+		}
+		absoluteRoot, err := safeInstallRoot(*root)
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var reporter progressReporter
+		if *progress {
+			reporter = writeProgressEvent
+		}
+		result, err := stageServerWithTestCA(ctx, *manifest, *keyring, *target, absoluteRoot, *testCA, reporter)
+		if err != nil {
+			return err
+		}
+		return writeJSON(result)
+	case "stage-desktop":
+		flags := flag.NewFlagSet("stage-desktop", flag.ContinueOnError)
+		manifest := flags.String("manifest", "", "signed release envelope")
+		keyring := flags.String("keyring", "", "trusted Ed25519 public-key ring")
+		target := flags.String("target", "", "expected platform target")
+		root := flags.String("root", "", "POS bootstrap data root")
+		testCA := flags.String("test-ca", "", "explicit loopback-only test release CA")
+		progress := flags.Bool("progress", false, "emit machine-readable progress events")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *manifest == "" || *keyring == "" || *target == "" || *root == "" {
+			return errors.New("stage-desktop requires -manifest, -keyring, -target, and -root")
+		}
+		absoluteRoot, err := safeInstallRoot(*root)
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		var reporter progressReporter
+		if *progress {
+			reporter = writeProgressEvent
+		}
+		result, err := stageDesktopWithTestCA(ctx, *manifest, *keyring, *target, absoluteRoot, *testCA, reporter)
 		if err != nil {
 			return err
 		}
@@ -169,13 +281,18 @@ func run(args []string) error {
 		artifact := flags.String("artifact", "", "verified OCI archive")
 		imageRef := flags.String("image-ref", "", "image reference contained in archive")
 		digest := flags.String("digest", "", "expected immutable image id")
+		progress := flags.Bool("progress", false, "emit machine-readable progress events")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if *engine == "" || *artifact == "" || *imageRef == "" || *digest == "" {
-			return errors.New("engine-load ต้องมี -engine, -artifact, -image-ref และ -digest")
+			return errors.New("engine-load requires -engine, -artifact, -image-ref, and -digest")
 		}
-		return loadAndVerifyImage(*engine, *distro, *artifact, *imageRef, *digest)
+		var reporter progressReporter
+		if *progress {
+			reporter = writeProgressEvent
+		}
+		return loadAndVerifyImage(*engine, *distro, *artifact, *imageRef, *digest, reporter)
 	case "runtime-write":
 		flags := flag.NewFlagSet("runtime-write", flag.ContinueOnError)
 		engine := flags.String("engine", "", "windows-wsl, linux-native, or macos-lima")
@@ -187,7 +304,7 @@ func run(args []string) error {
 			return err
 		}
 		if *engine == "" || *source == "" || *destination == "" {
-			return errors.New("runtime-write ต้องมี -engine, -source และ -destination")
+			return errors.New("runtime-write requires -engine, -source, and -destination")
 		}
 		return writeRuntimeFile(*engine, *distro, *source, *destination, *mode)
 	case "runtime-read":
@@ -200,7 +317,7 @@ func run(args []string) error {
 			return err
 		}
 		if *engine == "" || *source == "" || *destination == "" {
-			return errors.New("runtime-read ต้องมี -engine, -source และ -destination")
+			return errors.New("runtime-read requires -engine, -source, and -destination")
 		}
 		return readRuntimeFile(*engine, *distro, *source, *destination)
 	case "runtime-install-control":
@@ -213,7 +330,7 @@ func run(args []string) error {
 			return err
 		}
 		if *engine == "" || *source == "" || *name == "" {
-			return errors.New("runtime-install-control ต้องมี -engine, -source และ -name")
+			return errors.New("runtime-install-control requires -engine, -source, and -name")
 		}
 		return installRuntimeControl(*engine, *distro, *source, *name)
 	case "license-record":
@@ -230,7 +347,7 @@ func run(args []string) error {
 			return err
 		}
 		if *root == "" || *eventType == "" || *licenseID == "" || *target == "" || *releaseVersion == "" {
-			return errors.New("license-record ต้องมี -root, -event, -license-id, -target และ -release-version")
+			return errors.New("license-record requires -root, -event, -license-id, -target, and -release-version")
 		}
 		absoluteRoot, err := safeInstallRoot(*root)
 		if err != nil {
@@ -253,7 +370,7 @@ func run(args []string) error {
 			return err
 		}
 		if *root == "" || *endpoint == "" {
-			return errors.New("license-flush ต้องมี -root และ -endpoint")
+			return errors.New("license-flush requires -root and -endpoint")
 		}
 		absoluteRoot, err := safeInstallRoot(*root)
 		if err != nil {
@@ -273,7 +390,7 @@ func run(args []string) error {
 			return err
 		}
 		if *root == "" {
-			return errors.New("license-pulse ต้องมี -root")
+			return errors.New("license-pulse requires -root")
 		}
 		absoluteRoot, err := safeInstallRoot(*root)
 		if err != nil {
@@ -285,7 +402,7 @@ func run(args []string) error {
 		}
 		return writeJSON(result)
 	default:
-		return fmt.Errorf("ไม่รู้จักคำสั่ง %q", args[0])
+		return fmt.Errorf("Unknown command %q", args[0])
 	}
 }
 
@@ -298,12 +415,12 @@ func writeJSON(value any) error {
 func safeInstallRoot(input string) (string, error) {
 	root, err := filepath.Abs(input)
 	if err != nil {
-		return "", fmt.Errorf("อ่าน install root ไม่ได้: %w", err)
+		return "", fmt.Errorf("Could not read install root: %w", err)
 	}
 	clean := filepath.Clean(root)
 	volume := filepath.VolumeName(clean)
 	if clean == string(filepath.Separator) || (volume != "" && clean == volume+string(filepath.Separator)) {
-		return "", errors.New("ปฏิเสธ install root ที่เป็น filesystem root")
+		return "", errors.New("Install root must not be a filesystem root")
 	}
 	return clean, nil
 }

@@ -1,3 +1,4 @@
+import { posText } from '../i18n/catalog';
 import type { MockPaymentInput, MockPaymentMethod } from './paymentMath';
 
 interface ReturnableCartLine {
@@ -24,12 +25,12 @@ export interface MockRefundAllocation {
 }
 
 interface ExchangeSourceLine {
-  orderItemId: number;
+  orderItemId: string | number;
   refundablePackQty: number;
 }
 
 interface ReturnedItem {
-  orderItemId: number;
+  orderItemId: string | number;
   packQty: number;
 }
 
@@ -53,9 +54,9 @@ export function calculateMockReturnTotal(lines: MockReturnLineInput[]): {
   const errors: string[] = [];
   let total = 0;
   for (const line of lines) {
-    if (line.returnQty < 0) errors.push(`${line.sku} จำนวนคืนต้องไม่ติดลบ`);
+    if (line.returnQty < 0) errors.push(posText("{v0} จำนวนคืนต้องไม่ติดลบ", { v0: line.sku }));
     if (line.returnQty > line.soldQty) {
-      errors.push(`${line.sku} จำนวนคืนมากกว่าที่ขาย`);
+      errors.push(posText("{v0} จำนวนคืนมากกว่าที่ขาย", { v0: line.sku }));
     }
     total += Math.max(0, line.returnQty) * line.unitRefundPrice;
   }
@@ -120,15 +121,15 @@ export function exchangeSeedLines<T extends ExchangeSourceLine>(
     returnedItems
       .filter(
         item =>
-          Number.isInteger(item.orderItemId) &&
+          typeof item.orderItemId !== 'undefined' &&
           Number.isFinite(item.packQty) &&
           item.packQty > 0,
       )
-      .map(item => [item.orderItemId, item.packQty]),
+      .map(item => [String(item.orderItemId), item.packQty]),
   );
 
   return lines.flatMap((line, index) => {
-    const returnedQty = returnedById.get(line.orderItemId) ?? 0;
+    const returnedQty = returnedById.get(String(line.orderItemId)) ?? 0;
     const refundableQty = Number.isFinite(line.refundablePackQty)
       ? Math.max(0, line.refundablePackQty)
       : 0;
