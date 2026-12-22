@@ -36,13 +36,45 @@ const IN_USE_SQL = `
   UNION ALL SELECT 'PRODUCTION' WHERE EXISTS (SELECT 1 FROM bms_operation_production WHERE tenant_id = $1)
      OR EXISTS (SELECT 1 FROM bms_operation_templates WHERE tenant_id = $1)`;
 
+/**
+ * Work with its own data behind a menu that opens with any of `modules`. It keeps that menu by
+ * marking the first module as in use, but only when none of them is on already: a shop with
+ * payroll and a register is not told that it uses production.
+ */
+const OWN_DATA: readonly { tables: readonly string[]; modules: readonly BusinessModule[] }[] = [
+  { tables: ["bms_suppliers"], modules: ["PROCUREMENT"] },
+  { tables: ["bms_inventory_policies", "bms_inventory_location_policies"], modules: ["INSIGHTS"] },
+  { tables: ["bms_restaurant_tables", "bms_restaurant_launch_plans", "bms_board_game_titles", "bms_clinic_patients"], modules: ["POS"] },
+  { tables: ["bms_delivery_integrations"], modules: ["ORDERS"] },
+  { tables: ["bms_coupons", "bms_followup_rules", "bms_retention_campaigns"], modules: ["CRM"] },
+  { tables: ["bms_payroll_employee_rates", "bms_payroll_runs", "bms_payroll_time_entries"], modules: ["PRODUCTION", "POS"] },
+  { tables: ["bms_product_promotions", "bms_commission_rules", "bms_ar_accounts", "bms_bank_accounts"], modules: ["ORDERS", "POS"] },
+  { tables: ["bms_expense_documents"], modules: ["PROCUREMENT", "POS", "ORDERS"] },
+];
+
+async function tablesWithRowsInTx(client: PoolClient, tenantId: string): Promise<Set<string>> {
+  // Flag-off features (clinic, bank reconciliation) may not have their migration yet.
+  const present = await client.query<{ name: string }>(
+    `SELECT name FROM unnest($1::text[]) AS name WHERE to_regclass(name) IS NOT NULL`, [OWN_DATA.flatMap((entry) => entry.tables)]);
+  if (!present.rowCount) return new Set();
+  const found = await client.query<{ name: string }>(
+    present.rows.map(({ name }) => `SELECT '${name}' AS name WHERE EXISTS (SELECT 1 FROM ${name} WHERE tenant_id = $1)`).join(" UNION ALL "),
+    [tenantId]);
+  return new Set(found.rows.map((row) => row.name));
+}
+
 async function readStateInTx(client: PoolClient, tenantId: string): Promise<BusinessModuleState> {
   const saved = await client.query<{ modules: string[] }>(
     `SELECT modules FROM bms_business_module_settings WHERE tenant_id = $1`, [tenantId]);
   const used = new Set((await client.query<{ module: string }>(IN_USE_SQL, [tenantId])).rows.map((row) => row.module));
+  const selected = (saved.rows[0]?.modules ?? []).filter(isBusinessModule);
+  const withRows = await tablesWithRowsInTx(client, tenantId);
+  for (const { tables, modules } of OWN_DATA) {
+    if (tables.some((table) => withRows.has(table))
+      && !modules.some((module) => used.has(module) || selected.includes(module))) used.add(modules[0]);
+  }
   const inUse = BUSINESS_MODULES.filter((module) => used.has(module));
   if (!saved.rows[0]) return { configured: false, selected: [], inUse, effective: null };
-  const selected = saved.rows[0].modules.filter(isBusinessModule);
   return {
     configured: true, selected, inUse,
     effective: BUSINESS_MODULES.filter((module) => selected.includes(module) || used.has(module)),

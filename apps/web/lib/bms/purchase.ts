@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
 import { recordMovement } from "./movements";
+import { resolveStoredVariantCodeInTx } from "./productConfiguration";
 import { resolveDefaultLocationIdInTx } from "./locations";
 import { receiveLotInTx, validateTransferLotReceiptInTx } from "./lots";
 import { beginTenantTx } from "./tenant";
@@ -197,6 +198,19 @@ async function resolveSupplierMappingInTx(
       ? { supplierSku: existing.rows[0].supplier_sku, supplierProductName: existing.rows[0].supplier_product_name }
       : { supplierSku: null, supplierProductName: null };
   }
+
+  // A mapping saved under another spelling of this same variant follows it, or the supplier's own
+  // code would be refused as belonging to a different product.
+  await client.query(
+    `UPDATE bms_supplier_products mapping SET size = $4, updated_at = now()
+      WHERE mapping.tenant_id = $1 AND mapping.supplier_id = $2 AND mapping.product_sku = $3
+        AND mapping.size <> $4 AND lower(mapping.size) = lower($4) AND lower(mapping.supplier_sku) = lower($5)
+        AND NOT EXISTS (SELECT 1 FROM bms_product_variants v WHERE v.tenant_id = $1
+                          AND v.product_sku = $3 AND v.code = mapping.size)
+        AND NOT EXISTS (SELECT 1 FROM bms_supplier_products same WHERE same.tenant_id = $1
+                          AND same.supplier_id = $2 AND same.product_sku = $3 AND same.size = $4)`,
+    [tenantId, supplierId, item.sku, item.size, supplierSku]
+  );
 
   const conflict = await client.query<{ product_sku: string; size: string }>(
     `SELECT product_sku, size
@@ -422,6 +436,13 @@ export async function createPurchaseOrderInTx(
     if (prod.rowCount === 0) {
       return { status: "NOT_FOUND", sku: it.sku };
     }
+    // Receiving adds stock under the size written here, so "60 ML" typed for a catalog "60 ml" would
+    // become a second balance. A code the catalog has never seen is kept as typed, as before.
+    it.size = await resolveStoredVariantCodeInTx({ query: client.query.bind(client) }, tenantId, it.sku, it.size);
+  }
+  // Two spellings of one variant are two lines nobody could tell apart when receiving.
+  if (new Set(items.map((it) => `${it.sku}\u0000${it.size}`)).size !== items.length) {
+    return { status: "INVALID_INPUT" };
   }
 
   const supplierId = await resolveSupplier(

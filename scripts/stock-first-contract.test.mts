@@ -7,6 +7,7 @@ import test from "node:test";
 import { ADMIN_NAV_ITEMS, buildAdminNavigation, type AdminNavContext } from "../apps/web/lib/bms/adminNavigation.ts";
 import {
   BUSINESS_MODULES, MODULE_NAV_ITEM_IDS, normalizeBusinessModules, readinessCheckInModules, setupStepInModules,
+  showsStockInsights,
 } from "../apps/web/lib/bms/businessModuleCatalog.ts";
 import {
   isIsoDate, OPENING_STOCK_HEADERS, OPENING_STOCK_MAX_LINES, OpeningStockFileError, parseOpeningStockWorksheet,
@@ -17,6 +18,7 @@ import { SHOP_ARCHETYPE_OPTIONS } from "../apps/web/lib/bms/shopArchetypes.ts";
 import {
   decodeStockReason, encodeStockReason, reasonsForDelta, STOCK_IN_REASONS, STOCK_OUT_REASONS,
 } from "../apps/web/lib/bms/stockAdjustReasons.ts";
+import { newRequestKey } from "../apps/web/lib/clientRequestKey.ts";
 import en from "../apps/web/i18n/en.ts";
 import th from "../apps/web/i18n/th.ts";
 
@@ -54,6 +56,30 @@ test("stock only shows stock work, and a module never widens a permission", () =
   const none = ids(admin({ can: () => false, isAdministrator: false, businessModules: BUSINESS_MODULES }));
   assert.ok(!none.includes("inventory.opening-stock"));
   assert.deepEqual(none, ids(admin({ can: () => false, isAdministrator: false })));
+});
+
+test("every module changes something a shop can see", () => {
+  const stockOnly = ids(admin({ businessModules: [] })).length;
+  for (const module of BUSINESS_MODULES) {
+    const more = ids(admin({ businessModules: [module] })).length > stockOnly;
+    assert.ok(more || (showsStockInsights([module]) && !showsStockInsights([])), `${module} is a choice with no effect`);
+  }
+  assert.equal(showsStockInsights(null), true, "a shop that never chose keeps every card");
+  assert.ok(ids(admin({ businessModules: ["ORDERS"] })).includes("sales.kitchen"), "packed online orders reach the kitchen board");
+});
+
+test("a retry key can be made on a LAN address, where randomUUID does not exist", () => {
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+  assert.match(newRequestKey(), uuid);
+  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto")!;
+  const { webcrypto } = createRequire(import.meta.url)("node:crypto");
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value: { getRandomValues: (bytes: Uint8Array) => webcrypto.getRandomValues(bytes) } });
+  try {
+    assert.match(newRequestKey(), uuid);
+    assert.notEqual(newRequestKey(), newRequestKey());
+  } finally {
+    Object.defineProperty(globalThis, "crypto", original);
+  }
 });
 
 test("setup steps and go-live checks follow the choice and default to all", () => {

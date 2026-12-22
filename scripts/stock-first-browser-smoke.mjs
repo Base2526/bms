@@ -12,17 +12,17 @@ const COPY = {
   th: { choose: 'เลือกงานที่ใช้', save: 'บันทึก', menu: 'ยอดตั้งต้น', inbox: /กล่องข้อความ|แชท/, showAll: 'แสดงเมนูครบ', change: 'เปลี่ยนงานที่ใช้', crm: /ลูกค้าและแชท/, inUse: 'ใช้อยู่',
     noAccess: /ต้องมีสิทธิ์ปิดใบนับสต็อก/, evidence: 'หลักฐาน', cutoff: 'วันที่ตัดยอด', fill: 'เติมรายการจากสินค้าในร้าน', qty: 'จำนวน (หน่วยฐาน)', lot: 'เลขล็อต', check: 'ตรวจรายการ', post: 'บันทึกเข้าสต็อก',
     needLot: 'ต้องระบุเลขล็อต', problems: /มี 1 รายการที่ต้องแก้/, ready: /ตรวจผ่าน 2 รายการ/, unknown: /ยังไม่รู้ผลการบันทึก/, posted: /บันทึก OPN-FAKE แล้ว/, down: /ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้/,
-    noPrice: 'ยังไม่มีราคาขาย', manual: 'ระบุเอง', confirm: 'ยืนยัน', reason: 'เหตุผล (ไม่บังคับ)', sold: 'ขายนอกระบบ BMS', adjusted: /ปรับสต็อก/ },
+    bulk: 'ปรับสต็อกหลายรายการ', bulkConfirm: 'ยืนยันการปรับ', noPrice: 'ยังไม่มีราคาขาย', manual: 'ระบุเอง', confirm: 'ยืนยัน', reason: 'เหตุผล (ไม่บังคับ)', sold: 'ขายนอกระบบ BMS', adjusted: /ปรับสต็อก/ },
   en: { choose: 'Choose what we use', save: 'Save', menu: 'Opening stock', inbox: /Inbox/, showAll: 'Show every menu', change: 'Change what we use', crm: /Customers and chat/, inUse: 'In use',
     noAccess: /You need permission to post stock counts/, evidence: 'Evidence', cutoff: 'Cut-off date', fill: "Fill from the shop's products", qty: 'Quantity (base unit)', lot: 'Lot number', check: 'Check the rows', post: 'Add to stock',
     needLot: 'Enter a lot number', problems: /1 rows need fixing/, ready: /2 rows passed/, unknown: /We do not know whether this was recorded/, posted: /Recorded OPN-FAKE/, down: /server cannot be reached/,
-    noPrice: 'No selling price', manual: 'Custom', confirm: 'Confirm', reason: 'Reason (optional)', sold: 'Sold outside BMS', adjusted: /[Ss]tock adjusted/ },
+    bulk: 'Adjust several sizes', bulkConfirm: 'Confirm adjustment', noPrice: 'No selling price', manual: 'Custom', confirm: 'Confirm', reason: 'Reason (optional)', sold: 'Sold outside BMS', adjusted: /[Ss]tock adjusted/ },
 };
 const MAIN = '10000000-0000-4000-8000-000000000001';
 const ALL = ['product.view', 'product.edit', 'stock.adjust', 'inventory.count', 'inventory.count.apply', 'inventory.transfer', 'inbox.view', 'customer.view', 'order.view'];
 
 function backend() {
-  const state = { configured: false, selected: [], inUse: [], moduleSaves: [], moduleRead: 'ok', posts: [], previews: 0, answer: 'ok', adjusts: [], adjustFails: false };
+  const state = { configured: false, selected: [], inUse: [], moduleSaves: [], moduleRead: 'ok', posts: [], previews: 0, answer: 'ok', adjusts: [], adjustFails: false, failSize: null, sizes: ['STD'], stock: 10 };
   const modules = () => ({ __typename: 'BmsBusinessModules', configured: state.configured, selected: state.selected, inUse: state.inUse,
     effective: state.configured ? [...new Set([...state.selected, ...state.inUse])] : null });
   const variant = { __typename: 'BmsVariant', locationId: MAIN, locationName: 'FAKE สาขาหลัก', branchCode: '00000', size: 'STD', current_stock: 10, reserved_stock: 2, quarantine_stock: 1,
@@ -47,8 +47,10 @@ function backend() {
         bmsRestockStatusCounts: { __typename: 'C', total: 0 }, bmsOnboardingProgress: { __typename: 'O', completed: [], skipped: [], dismissedAt: null, lastSeenAt: null },
         bmsGoLiveReadiness: ['SHOP_BRANCH', 'PAYMENT_METHOD', 'CATALOG', 'POS_CASHIER', 'CHAT_CHANNEL'].map(code => ({ __typename: 'G', code, status: 'FAIL', source: 'FAKE', checkedAt: '2026-12-22T00:00:00Z', detail: `FAKE-${code}`, href: '/admin/settings' })) } };
     }
+    product.variants = state.sizes.map(size => ({ ...variant, size, current_stock: state.stock }));
     if (query.includes('bmsAdjustStock(')) {
       state.adjusts.push(variables);
+      if (state.failSize === variables.size) return graphqlFailure();
       return state.adjustFails ? graphqlFailure() : { data: { bmsAdjustStock: { __typename: 'BmsVariant', size: 'STD', available: 5 } } };
     }
     if (query.includes('bmsProductBySku')) return { data: { bmsProductBySku: product } };
@@ -214,6 +216,29 @@ try {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 1, `products overflow ${overflow}`);
       await session.context.close();
+      if (width <= 768) return;
+
+      // A row that is refused stops the batch: the rows before it are shown with their new balance and never sent again.
+      const batch = await open('/admin/products', ALL, state => { state.configured = true; state.sizes = ['STD', 'XL']; state.failSize = 'XL'; });
+      await batch.page.getByText('FAKE สินค้าไม่มีราคา').first().waitFor();
+      await batch.page.locator('.ant-table-row-expand-icon').first().click();
+      await batch.page.getByRole('button', { name: T.bulk, exact: true }).click();
+      const bulk = batch.page.getByRole('dialog').filter({ hasText: T.bulk });
+      await bulk.getByRole('spinbutton').nth(0).fill('5');
+      await bulk.getByRole('spinbutton').nth(1).fill('7');
+      await bulk.getByRole('spinbutton').nth(1).blur();
+      batch.state.stock = 15;
+      const refreshed = batch.page.waitForRequest(request => (request.postData() || '').includes('query BmsProducts('));
+      await bulk.getByRole('button', { name: T.bulkConfirm }).click();
+      await batch.page.locator('.ant-message-error').first().waitFor();
+      await refreshed;
+      assert.equal(await batch.page.locator('.ant-message-success').count(), 0, 'a stopped batch must not report success');
+      batch.state.failSize = null;
+      await bulk.getByRole('button', { name: T.bulkConfirm }).click();
+      await batch.page.locator('.ant-message-success').first().waitFor();
+      assert.deepEqual(batch.state.adjusts.map(({ size, delta }) => [size, delta]), [['STD', 5], ['XL', 7], ['XL', 7]]);
+      assert.equal(batch.state.adjusts[2].idempotencyKey, batch.state.adjusts[1].idempotencyKey, 'the refused row keeps its key');
+      await batch.context.close();
     }, { output, browser });
   }
 } finally { await browser.close(); }

@@ -1624,3 +1624,9 @@ Rules and limits: [stock-first-onboarding-th.md](business/stock-first-onboarding
   upper-cased the variant, so `60 ml` could get a second balance row `60 ML`. They now use the catalog's spelling, and a
   branch requisition can transfer such a variant. Rows already split stay as they are
   ([how to find them](business/inventory.md#variant-spelling-in-stock-work)). No migration.
+- Second review of the two commits above found and fixed: purchase orders could still create the `60 ML` twin; filtering
+  stock advice by variant missed lots, incoming orders and unallocated demand; approving an AI synonym turned "no price"
+  into 0; the AI product read and shelf labels showed 0 baht for a product with no price; a stopped bulk adjustment left old
+  balances on screen; a new adjustment equal to one whose answer was lost could be ignored; the stock-insights choice had no
+  effect; menus with their own records (payroll, coupons, suppliers and others) could be hidden; and adjustments needed
+  HTTPS or localhost for their retry key. No migration.

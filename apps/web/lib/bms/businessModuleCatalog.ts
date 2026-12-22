@@ -43,7 +43,8 @@ const NAV_ITEM_MODULES: Record<string, readonly BusinessModule[]> = {
   "sales.quotations": ["ORDERS"],
   "sales.shipment": ["ORDERS"],
   "sales.pos-shifts": ["POS"],
-  "sales.kitchen": ["POS"],
+  // Packed online orders reach the kitchen board too.
+  "sales.kitchen": ["POS", "ORDERS"],
   "sales.restaurant-floor": ["POS"],
   "sales.restaurant-planning": ["POS"],
   "sales.restaurant-templates": ["POS"],
@@ -94,6 +95,11 @@ const shown = (required: readonly BusinessModule[] | undefined, active: readonly
 /** `active == null` = the shop never chose, so nothing is filtered. */
 export function navItemInModules(itemId: string, active: readonly BusinessModule[] | null | undefined): boolean {
   return shown(NAV_ITEM_MODULES[itemId], active);
+}
+
+/** The dashboard's stock-out, purchase and slow-stock advice, which needs sales recorded in BMS. */
+export function showsStockInsights(active: readonly BusinessModule[] | null | undefined): boolean {
+  return shown(["INSIGHTS"], active);
 }
 
 /** Go-live checks and setup steps that only matter once a module is on. */

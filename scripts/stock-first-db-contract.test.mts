@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
 import { getClient, query } from "../apps/web/lib/db.ts";
+import { reviewSynonymCandidate } from "../apps/web/lib/bms/aiSynonyms.ts";
 import { getBusinessModules, setBusinessModules } from "../apps/web/lib/bms/businessModules.ts";
 import { upsertCustomer } from "../apps/web/lib/bms/customers.ts";
 import {
@@ -14,6 +15,7 @@ import { resolvePosScan } from "../apps/web/lib/bms/pos.ts";
 import { publishProduct } from "../apps/web/lib/bms/productConfiguration.ts";
 import { adjustStock, getProductBySku, listLowStock, listProducts, setReorderPoint, upsertProduct } from "../apps/web/lib/bms/products.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
+import { ALL_TOOLS } from "../apps/web/lib/bms/tools/catalog.ts";
 
 const STAMP = `${Date.now()}-${process.pid}`;
 const CUTOFF = "2026-01-31";
@@ -101,6 +103,25 @@ test("price 0, a real price and 'no price' stay three different things", async (
   const later = (await listProducts(shop.id, { search: "FAKE-LATER" } as any)).items[0];
   assert.equal(Number(later.price), 12);
   assert.equal(later.selling_price_unset, false);
+});
+
+test("other screens that save or read a product keep 'no price' apart from 0 baht", async () => {
+  await product(shop, "FAKE-WORD");
+  const candidate = (await query<{ id: string }>(
+    `INSERT INTO bms_ai_synonym_candidates (tenant_id, normalized_term, display_term) VALUES ($1, 'fake word', 'FAKE word') RETURNING id`,
+    [shop.id])).rows[0].id;
+  await reviewSynonymCandidate(shop.id, candidate, "APPROVED", "FAKE-WORD", shop.actor);
+  const saved = await getProductBySku(shop.id, "FAKE-WORD");
+  assert.ok(saved?.keywords.includes("fake word"));
+  assert.equal(saved?.selling_price_unset, true);
+
+  const read = async (sku: string) => (await ALL_TOOLS.find((tool: any) => tool.name === "get_product")!
+    .execute({ sku }, { tenantId: shop.id, surface: "staff" } as any) as any).data;
+  const unpriced = await read("FAKE-WORD");
+  assert.deepEqual([unpriced.price, unpriced.maxPrice, unpriced.priceStatus], [null, null, "NOT_SET"]);
+  const priced = await read("FAKE-PRICED");
+  assert.deepEqual([priced.price, priced.priceStatus], [25, undefined]);
+  assert.equal((await read("FAKE-ZERO")).price, 0, "a price of 0 the shop chose is still a price");
 });
 
 test("opening stock posts balance, movement, evidence and audit together", async () => {
@@ -271,4 +292,26 @@ test("work already in use stays visible, and an untouched register does not coun
   assert.deepEqual(state.selected, []);
   assert.deepEqual(state.effective, ["POS", "CRM"]);
   assert.equal(await count(`SELECT COUNT(*) AS n FROM bms_inventory WHERE tenant_id = $1`, [other.id]), stockBefore, "a customer never creates stock");
+});
+
+test("work with its own records keeps its menu even with no sale, order or customer", async () => {
+  const fresh = await createShop("c", 1);
+  const actor = { actor: fresh.actor, actorUserId: fresh.actor } as any;
+  const effective = async () => (await getBusinessModules(fresh.id)).effective;
+  await setBusinessModules(fresh.id, [], actor);
+  assert.deepEqual(await effective(), []);
+
+  await query(`INSERT INTO bms_payroll_employee_rates (tenant_id, user_id, location_id, pay_basis, rate_minor, effective_from, created_by)
+               VALUES ($1, $2, $3, 'DAILY', 40000, '2026-01-01', $2)`, [fresh.id, fresh.actor, fresh.branches[0]]);
+  assert.deepEqual(await effective(), ["PRODUCTION"], "payroll");
+  await setBusinessModules(fresh.id, ["POS"], actor);
+  assert.deepEqual(await effective(), ["POS"], "payroll is already reachable, so no other module is claimed");
+  await setBusinessModules(fresh.id, [], actor);
+
+  await query(`INSERT INTO bms_coupons (tenant_id, code, type, value) VALUES ($1, 'FAKE', 'FIXED', 10)`, [fresh.id]);
+  await query(`INSERT INTO bms_suppliers (tenant_id, name) VALUES ($1, 'FAKE supplier')`, [fresh.id]);
+  await product(fresh, "FAKE");
+  await query(`INSERT INTO bms_inventory_policies (tenant_id, product_sku, size, safety_stock_days, lead_time_days) VALUES ($1, 'FAKE', 'STD', 5, 5)`, [fresh.id]);
+  await query(`INSERT INTO bms_restaurant_launch_plans (tenant_id, title, created_by) VALUES ($1, 'FAKE plan', $2)`, [fresh.id, fresh.actor]);
+  assert.deepEqual(await effective(), ["PROCUREMENT", "INSIGHTS", "POS", "CRM"]);
 });
