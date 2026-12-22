@@ -12,10 +12,11 @@ import {
 import { taxRequestConfiguration } from "@/lib/bms/taxRequestToken";
 import { processTaxRequestEmail, TaxRequestEmailError } from "@/lib/bms/taxRequestEmail";
 import { getTenantId } from "@/lib/bms/tenant";
+import { withRouteErrorLog, reportRouteFailure } from "@/lib/log/routeError";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
-function failure(error: unknown) {
+function failure(routeName: string, error: unknown, req: NextRequest) {
   const status =
     error instanceof TaxRequestError ||
     error instanceof TaxRequestEmailError ||
@@ -24,6 +25,7 @@ function failure(error: unknown) {
       : (error as any)?.extensions?.code === "FORBIDDEN"
       ? 403
       : 500;
+  if (status === 500) reportRouteFailure(routeName, error, req);
   return NextResponse.json(
     {
       error:
@@ -36,7 +38,7 @@ function failure(error: unknown) {
     { status, headers }
   );
 }
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = await authorizeAdminRoute("tax.document.view");
   if (!auth.ok)
     return NextResponse.json(
@@ -53,10 +55,10 @@ export async function GET(req: NextRequest) {
       { headers }
     );
   } catch (error) {
-    return failure(error);
+    return failure("GET /api/bms/tax-invoice-requests", error, req);
   }
 }
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const auth = await authorizeAdminRoute("tax.document.issue");
   if (!auth.ok)
     return NextResponse.json(
@@ -82,6 +84,9 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(result, { headers });
   } catch (error) {
-    return failure(error);
+    return failure("POST /api/bms/tax-invoice-requests", error, req);
   }
 }
+
+export const GET = withRouteErrorLog("GET /api/bms/tax-invoice-requests", handleGET);
+export const POST = withRouteErrorLog("POST /api/bms/tax-invoice-requests", handlePOST);

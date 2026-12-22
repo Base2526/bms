@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { lookupProductBarcode } from "@/lib/bms/productBarcodeLookup";
+import { withRouteErrorLog, reportRouteFailure } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = await authorizeAdminRoute("product.edit");
   if (!auth.ok) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: auth.status });
   const code = req.nextUrl.searchParams.get("code") ?? "";
@@ -19,7 +20,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(await lookupProductBarcode(auth.tenantId, code), {
       headers: { "Cache-Control": "private, no-store" },
     });
-  } catch {
+  } catch (error) {
+    reportRouteFailure("GET /api/bms/products/barcode-lookup", error, req);
     return NextResponse.json({ error: "LOOKUP_UNAVAILABLE" }, { status: 503 });
   }
 }
+
+export const GET = withRouteErrorLog("GET /api/bms/products/barcode-lookup", handleGET);

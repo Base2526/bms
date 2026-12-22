@@ -215,6 +215,7 @@ test("REST refuses unauthenticated, unauthorized, cross-origin and malformed com
     if (id.endsWith("adminRouteAuth")) return { authorizeAdminRoute: async () => auth };
     if (id.endsWith("taxDocumentControls")) return { executeTaxControl: async () => { calls++; return { status: "PREVIEW" }; }, TaxControlError: BodyError };
     if (id.endsWith("retailLocalRequestBody")) return { readRetailLocalJSON: async () => { if (malformed) throw new BodyError("Invalid body"); return {}; }, RetailLocalRequestBodyError: BodyError };
+    if (id.endsWith("log/routeError")) return { withRouteErrorLog: (_name: string, handler: unknown) => handler, reportRouteFailure: () => assert.fail("a refusal is not a system failure") };
     if (["documentGenerator", "taxReportPrint", "taxReportMath"].some(name => id.endsWith(name))) return {};
     throw new Error(id);
   }, exports);
