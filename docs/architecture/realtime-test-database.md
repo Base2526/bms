@@ -30,14 +30,19 @@ business-table coverage gaps ที่เหลือ; และ `9.86` เพ�
 instance ของตัวเองทำให้ `down -v` ครั้งเดียวคืนสภาพได้หมดจริง ซึ่งเป็นสิ่งที่ต้องการเวลาลอง
 ของที่ยังไม่เคยรัน
 
-## ⚠️ สร้างฐานเปล่าจาก `db/migrations` ไม่ได้
+## ⚠️ รัน `db/migrations` เรียงเลขด้วย `psql` เองไม่ได้
 
 `1.24__roles.sql` กับ `001_normalize_roles_phase1.sql` นิยามตาราง `roles` คนละแบบที่อยู่ร่วมกัน
 ไม่ได้ (`key`/`is_system` กับ `is_active`/`updated_at`) · แอปใช้ของ `001` แต่ `1.24` เลขน้อยกว่า
 จึงรันก่อน แล้ว `001` เป็น `IF NOT EXISTS` จึงข้ามตัวเองเงียบ ๆ → **ฐานสร้างเสร็จโดยไม่มี error
 แต่หน้า users/roles พังทั้งหมด** (ตรึงไว้ใน `scripts/migration-order-contract.test.mts`)
 
-**ต้อง restore จาก dump ของฐานที่ใช้งานอยู่เสมอ** ไม่มีทางลัด
+ตัวรันของ Retail Local (`apps/web/scripts/retail-local-migrate.mjs`) สร้างฐานเปล่าได้ เพราะข้าม `1.24` และแทรก `001` ให้
+ตรงตำแหน่ง · ตรวจแล้ว 2026-12-22: `roles` มีคอลัมน์ที่หน้า users/roles ใช้ และ schema-readiness ครบ ·
+`cd apps/web && npm run test:db:suite` ใช้วิธีนี้ใน container ชั่วคราว จึงรันเทส DB ได้โดยไม่ต้องมี dump และ CI รันทุก PR
+
+**แต่ฐานนั้นมีแต่ร้านสมมุติ** ไม่พิสูจน์ว่า migration ผ่านกับข้อมูลเก่าของ production · การซ้อม rollout ตาม runbook นี้
+**ยังต้อง restore จาก dump ของฐานที่ใช้งานอยู่เสมอ**
 
 ## ขั้นตอน
 

@@ -469,7 +469,7 @@ obtained. Do not "finish" an adapter by guessing endpoints, payload fields, or s
   never from an argument.
 - `POST /api/bms/shipping/sync-carriers` is the cron-secret-gated cross-tenant poller (bounded batch
   and concurrency, skips unconfigured/`not_implemented` adapters) and records into `bms_job_runs` as
-  `carrier-tracking-sync`. It is ready but unscheduled; recommended cadence is every 15 minutes.
+  `carrier-tracking-sync`. Both scheduler manifests run it every 15 minutes.
 
 ## POS and tax
 

@@ -1601,3 +1601,12 @@ deployed).** Evidence per item, and what stays BLOCKED:
   only read and append to. Found by its DB contract, fixed, and guarded by the pure contract.
 - 141 of 142 DB contract files pass on a throwaway database built from zero to `10.176`.
   `freemium-restored` still needs a restored copy of a real database.
+- Follow-up on the same branch: `npm run test:db:suite` builds a throwaway database from the migrations and runs
+  every DB contract; CI has a separate `database` job for it.
+- Schema readiness also checks policies and functions, so a database without `10.176` is no longer reported ready.
+- Every route that answers 5xx itself now leaves a trace, checked by a scan of all routes. Slack alerts per failing route.
+- Two old bugs with the same cause, a timestamp that lost its microseconds in a JavaScript `Date`: the support-bundle
+  purge deleted the file but never closed the bundle, and a failed Slack delivery was never retried.
+- `BMS_SUPPORT_RETENTION_HOLD=true` keeps expired support evidence without stopping the scheduler.
+- A test shop that used payroll, quotations, counts, store credit, Kiosks, factory, fish dock or delivery can be deleted.
+- `/admin/operations-schedule` explains each job in Thai and English.

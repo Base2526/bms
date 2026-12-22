@@ -1074,7 +1074,9 @@ events/status/source without status regression. `bmsShipmentTrackingEvents` requ
 `POST /api/bms/shipping/sync-carriers` is the cross-tenant polling entrypoint, protected by
 `x-cron-secret` and wrapped in `recordJobRun("carrier-tracking-sync", ...)`. Missing credentials and
 unverified live adapters are typed/skipped rather than throwing or pretending the carrier accepted
-the request. The endpoint is ready but unscheduled; recommended cadence is every 15 minutes.
+the request. Both scheduler manifests (`apps/web/scheduler/jobs.json` and `bms-cron.yml`) call it every
+15 minutes. A failed scheduled job answers `{ ok: false, error: "JOB_FAILED" }`; the reason is only in the
+job history and `system_logs`.
 
 ### Membership & loyalty (`7.96`)
 
