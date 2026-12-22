@@ -57,18 +57,63 @@ test("the scan recognises every way a route can be exported unwrapped", () => {
   assert.deepEqual(unwrappedMethods('// export async function GET() {}\nexport const PUT = withRouteErrorLog("PUT /x", h);'), []);
 });
 
-test("routes that answer their own 5xx leave a trace", () => {
-  const selfHandled = [
-    "admin/installer-reports", "admin/installer-reports/[id]", "admin/retail-local/backup-status",
-    "admin/retail-local/installations", "admin/retail-local/local-license", "admin/ui-journeys",
-    "admin/ui-journeys/[id]", "admin/ui-journeys/[id]/asset", "bms/products/barcode-lookup", "bms/retail-cart",
-    "bms/retail-local/installations", "bms/retail-local/license-status", "bms/tax-controls",
-    "bms/tax-invoice-request", "bms/tax-invoice-requests",
-  ];
-  for (const name of selfHandled) {
-    const source = routes.find((item) => item.route === `/api/${name}`)!.source;
-    assert.match(source, /reportRouteFailure\(/, name);
+/** Handlers that swallow an error on purpose. The reason is the review; an unused entry fails. */
+const SILENT_5XX: Record<string, string> = {
+  "/api/pos/server-status": "The 503 is the finding: the token check needs the database, and so would the log row. Tills poll it.",
+};
+
+/**
+ * Error-handling blocks (every `catch`, and helpers that take the error) that can answer 5xx
+ * without reporting it. Kept textual on purpose: the rule is about what a reader sees in the block.
+ */
+function silentFailures(source: string): string[] {
+  const code = source.replace(/\r\n/g, "\n").replace(/^[ \t]*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const block = (from: number) => {
+    let depth = 1; let end = from;
+    while (depth && end < code.length) { if (code[end] === "{") depth += 1; if (code[end] === "}") depth -= 1; end += 1; }
+    return code.slice(from, end);
+  };
+  const starts = [...code.matchAll(/catch\s*(?:\([^)]*\))?\s*\{|function \w+\((?:e|err|error)\b[^)]*\)[^{]*\{/g)];
+  return starts.flatMap((match) => {
+    const body = block(match.index + match[0].length);
+    const answers = /\breturn\b/.test(body) && /\b5\d\d\b/.test(body);
+    // recordOutboundError() is the channel health record an operator already watches.
+    if (!answers || /reportRouteFailure\(|recordOutboundError\(|\bthrow\b/.test(body)) return [];
+    // recordJobRun() stores and logs what its callback threw, so a job route only has to
+    // stay quiet about the reason. Anything awaited before it would still vanish.
+    const before = code.slice(0, match.index);
+    const attempt = before.slice(before.lastIndexOf("try {"));
+    if (/recordJobRun\(/.test(attempt) && !/\bawait\b/.test(attempt.slice(0, attempt.indexOf("recordJobRun(")).replace(/await\s*$/, ""))) {
+      return /\.message|String\(/.test(body) ? ["job route returns the raw error"] : [];
+    }
+    return [body.trim().slice(0, 120)];
+  });
+}
+
+test("every handler that turns an error into 5xx reports it, or is listed with a reason", () => {
+  const silent = routes
+    .filter(({ route }) => !route.startsWith("/api/dev/")) // refused in production, and the seeder shows its error
+    .flatMap(({ route, source }) => silentFailures(source).map((detail) => ({ route, detail })));
+  assert.deepEqual(silent.filter(({ route }) => !(route in SILENT_5XX)), []);
+  for (const [route, reason] of Object.entries(SILENT_5XX)) {
+    assert.ok(silent.some((item) => item.route === route), `${route} no longer needs its exemption`);
+    assert.ok(reason.length >= 40, `${route} needs a real reason`);
   }
+});
+
+test("the 5xx scan sees each way an error can disappear", () => {
+  const catches = (body: string) => silentFailures(`async function h() { try { await work(); } ${body} }`);
+  assert.equal(catches('catch { return json({}, { status: 503 }); }').length, 1);
+  assert.equal(catches('catch (error) { console.error(error); return reply("X", 500); }').length, 1);
+  assert.equal(catches('catch (error) { const status = error instanceof Known ? error.status : 503; return json({}, { status }); }').length, 1);
+  assert.equal(silentFailures('function fail(error: unknown) { return json({}, { status: known(error) ? 409 : 500 }); }').length, 1);
+  assert.deepEqual(catches('catch (error) { reportRouteFailure("GET /x", error); return json({}, { status: 500 }); }'), []);
+  assert.deepEqual(catches('catch (error) { if (error instanceof Known) return json({}, { status: 503 }); throw error; }'), []);
+  assert.deepEqual(catches('catch { return json({}, { status: 400 }); }'), []);
+  const job = (attempt: string, answer: string) => silentFailures(`try { ${attempt} } catch (error) { return json(${answer}, { status: 500 }); }`);
+  assert.deepEqual(job('return json(await recordJobRun("a", "cron", work));', '{ error: "JOB_FAILED" }'), []);
+  assert.equal(job('return json(await recordJobRun("a", "cron", work));', '{ error: error.message }').length, 1);
+  assert.equal(job('const x = await load(); await recordJobRun("a", "cron", work);', '{ error: "JOB_FAILED" }').length, 1);
 });
 
 function loadRouteError(overrides: Record<string, unknown> = {}) {

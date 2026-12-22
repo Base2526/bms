@@ -29,7 +29,7 @@ import {
 } from "@/lib/bms/channelHealth";
 import { claimInboundEvent, releaseUnprocessedInboundEvent } from "@/lib/bms/inboundEvents";
 import { reportBmsFailure } from "@/lib/bms/failureAlert";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { readBoundedBodyBytes, readBoundedWebhookText } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
@@ -383,7 +383,8 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
       } else {
         return NextResponse.json({ error: "LINE bot identity unavailable" }, { status: 503 });
       }
-    } catch {
+    } catch (error) {
+      reportRouteFailure("POST /api/bms/line/webhook/[tenantId]", error, req);
       return NextResponse.json({ error: "LINE bot identity unavailable" }, { status: 503 });
     }
   }

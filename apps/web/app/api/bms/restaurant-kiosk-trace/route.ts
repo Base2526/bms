@@ -3,7 +3,7 @@ import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { userCanAccessLocation } from "@/lib/bms/locations";
 import { listRestaurantKioskTrace } from "@/lib/bms/restaurantKioskTrace";
 import { normalizeKioskRequestCode } from "@/lib/bms/restaurantKioskReview";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +24,8 @@ async function handleGET(req: NextRequest) {
   try {
     return NextResponse.json({ submissions: await listRestaurantKioskTrace(auth.tenantId, locationId, requestCode) },
       { headers: { "cache-control": "no-store" } });
-  } catch {
+  } catch (error) {
+    reportRouteFailure("GET /api/bms/restaurant-kiosk-trace", error, req);
     return NextResponse.json({ code: "TRACE_UNAVAILABLE" }, { status: 503 });
   }
 }
