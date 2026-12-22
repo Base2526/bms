@@ -799,10 +799,10 @@ test("generic adjustment, transfer and direct wastage cannot bypass an active qu
       fromLocationId: f.location,
       toLocationId: f.locations[1],
       createdBy: f.actor,
-      idempotencyKey: `${f.tenant}-quality-count`,
+      idempotencyKey: `${f.tenant}-quality-transfer`,
       items: [{ sku: "FAKE-H", size: "BASE", qty: 1 }],
     });
-    assert.equal(transfer.status, "CREATED");
+    assert.equal(transfer.status, "CREATED", JSON.stringify(transfer));
     assert.equal(
       (await sendStockTransfer({
           tenantId: f.tenant,
@@ -817,8 +817,9 @@ test("generic adjustment, transfer and direct wastage cannot bypass an active qu
       tenantId: f.tenant,
       locationId: f.location,
       createdBy: f.actor,
+      idempotencyKey: `${f.tenant}-quality-count`,
     });
-    assert.equal(count.status, "CREATED");
+    assert.equal(count.status, "CREATED", JSON.stringify(count));
     const countId = (count as any).countId;
     await recordCountItem({
       tenantId: f.tenant,
