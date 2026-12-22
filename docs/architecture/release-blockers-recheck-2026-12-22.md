@@ -166,3 +166,35 @@ payroll มีตัวกันกดซ้ำสองชั้น เอา�
 ทุกขั้นผ่านบน commit เดียวกัน แต่ไม่มีคำสั่ง `npm run gate` ครั้งเดียวที่จบ exit 0
 
 **ไม่ได้ทดสอบ:** ฐานที่ restore จาก production, เครื่องพิมพ์/ลิ้นชัก/iPad/แท็บเล็ต, installer ที่ signed และ provider จริง
+
+## รอบติดตาม
+
+ผลของ [prompt เก็บงานที่ยังหลุด](../business/release-blockers-followup-prompt-th.md) บน branch เดิม ·
+ไม่มีการ push, deploy หรือแตะฐานจริง · ทุก test ใหม่เคยแดงเมื่อใส่บั๊กกลับ
+
+| ข้อ | หลักฐานก่อนแก้ | สิ่งที่แก้ | test ที่พิสูจน์ | สถานะ |
+| --- | --- | --- | --- | --- |
+| 1.1–1.3 งานลบข้อมูลที่เริ่มเองหลัง deploy | ไม่อยู่ในแผน rollout และไม่มีทางเลื่อน | เพิ่มในตาราง "ย้อนกลับไม่ได้", SQL นับก่อน deploy, `BMS_SUPPORT_RETENTION_HOLD` (ค่าเริ่มต้นคงพฤติกรรมเดิม) | `support-retention-db-contract` | VERIFIED |
+| 1.4 ลบครั้งเดียว ไม่ลบซ้ำ | **บั๊กเดิม:** ลบไฟล์แล้วแต่ bundle ไม่เคยถูกปิดเป็น `PURGED` เพราะเวลา claim เสียไมโครวินาทีตอนผ่าน JavaScript `Date` · 100 รายการแรกจะขวางคิวทุกวัน | ส่งเวลา claim เป็นข้อความ | `support-retention-db-contract` (12 bundle, สอง worker) · installer report: `installer-reports-db-contract` | VERIFIED |
+| 2 readiness มองไม่เห็น policy/function | ฐานที่ข้าม `10.176` ยังได้ผลครบ | ตรวจเนื้อ policy, signature และสิทธิ์ EXECUTE ของ `10.47`, `10.86`, `10.111`, `10.118`, `10.145`, `10.176` · `10.84`, `10.85`, `10.139` ยกเว้นพร้อมเหตุผล | `schema-readiness-db-contract`, `schema-readiness-coverage-contract` | VERIFIED |
+| 3 CI ไม่รัน DB | เขียนไว้ว่าสร้างฐานไม่ได้ | `npm run test:db:suite` และ job `database` ใน `gate.yml` | ใส่ `FOR UPDATE` เดิมกลับแล้วคำสั่งเดียวกันได้ exit 1 · `db-suite-ci-contract` | VERIFIED ในเครื่อง · เวลาบน runner จริง BLOCKED จนกว่าจะ push |
+| 4 route ตอบ 5xx เองโดยไม่ทิ้งร่องรอย | 32 จุด และอีก 4 จุดที่ซ่อนอยู่ใน helper (คลินิก, Kiosk อาหาร/เครื่องดื่ม, ข้อมูลตัวอย่าง) รวมถึงจ่ายเงินหน้า checkout, คำขอคืนสินค้า และเลิกรับข่าวสาร | เรียก `reportRouteFailure()` · อัปโหลดและงานตั้งเวลาไม่ส่งข้อความ error ดิบกลับ | `route-error-log-coverage-contract` สแกนทุก route · ยกเว้น `/api/pos/server-status` พร้อมเหตุผล | VERIFIED |
+| 5 Slack ไม่เตือนเมื่อ API พัง | `isCritical()` ไม่รับ `api.route.*` | เตือนแยกตาม route หลังซ้ำ 3 ครั้ง ไม่ส่งข้อความ error ออกไป · แก้บั๊กเดิมที่ส่งไม่สำเร็จแล้วไม่ลองใหม่ (ไมโครวินาทีเหมือนข้อ 1.4) | `logger-contract`, `slack-alert-claim-db-contract` (webhook ปลอม) | VERIFIED |
+| 6 ลบร้านทดสอบไม่ได้ | FK ขวาง 73 ตารางที่ลำดับลบไม่รู้จัก | เพิ่มลำดับลบใน transaction เดิม FK ไม่เปลี่ยน · ยังลบไม่ได้โดยตั้งใจ: โน้ตคลินิกที่ลงนามแล้ว, ร้านที่ผูกเครื่อง Retail Local, ผู้เผยแพร่ installer | `tenant-purge-order-db-contract` เทียบคำสั่งลบจริงกับ FK ทั้งฐาน | VERIFIED |
+| 7 เอกสารและหน้างานตั้งเวลา | ข้อความเก่าและหน้าอังกฤษล้วน | แก้เอกสาร, `/admin/operations-schedule` ใช้คำแปลไทย/อังกฤษ | `scheduled-jobs-coverage-contract` | VERIFIED (render ไทย/อังกฤษ ไม่ได้เปิดในเบราว์เซอร์จริง) |
+
+**ข้อสังเกตที่ไม่ได้แก้:** RLS policy 241 จาก 429 ตัวบนฐานที่สร้างจากศูนย์ยังเป็นแบบเดิมที่เปิดทุกร้านเมื่อไม่ได้ตั้ง
+tenant context (`COALESCE(..., tenant_id)` ตั้งแต่ `4.2`) · `beginTenantTx()` ตั้ง context ให้ก่อนเข้า role `bms_app`
+จึงไม่พบจุดที่รั่วในรอบนี้ แต่ตารางเหล่านี้ไม่มีด่านชั้นที่สองแบบที่ `10.176` เพิ่มให้โอน/นับ/เติมสต็อก
+
+**ผลรันรอบติดตาม**
+
+- DB (`npm run test:db:suite` ฐานสร้างจากศูนย์ถึง `10.176`, ร้านสมมุติ): **145 ไฟล์ · 1,332 ผ่าน · 0 แดง · 3 ข้าม · 309 วินาที · exit 0**
+  - ข้าม: `cross-sku-promotion` กรณี schema ก่อน migration, `retail-transaction-trace` กรณีอัปเกรดจากแอปรุ่นเก่า และนัดคลินิก
+    501 รายการซึ่งถูกข้ามเฉพาะตอนถูกหยิบซ้ำด้วยตัวกรองของ `ar-db-contract` (ผ่านในไฟล์ของตัวเอง)
+  - ไม่ได้รัน: `freemium-restored` ต้องใช้สำเนา restore ของฐานจริง
+- พิสูจน์ข้อ 4: เปลี่ยน `reportRouteFailure` ของ `/api/bms/checkout/payment` ออก แล้ว contract แดงและชี้ route นั้น คืนไฟล์แล้วเขียว
+- เทสของ LINE webhook เจอช่องเพิ่มหนึ่งจุดที่การสแกน `catch` มองไม่เห็น: LINE ปฏิเสธตัวตนบอท (เช่น token ถูกเพิกถอน) แล้ว
+  ตอบ 503 โดยไม่มี log ทั้งที่ข้อความลูกค้าไม่ถูกประมวลผล · แก้แล้ว รหัส `LINE_BOT_IDENTITY_UNAVAILABLE` (`line-webhook-ack-contract`)
+- Gate: `npm run gate` จบในคำสั่งเดียวที่ commit `00b36732b` ด้วย **exit 0**: pure 4,401 ผ่าน · 0 แดง · 6 ข้าม, build ผ่าน,
+  browser smoke 90/90 (รอบแรกแดง 4 เทสเพราะตัวจำลองไม่รู้จัก `reportRouteFailure`)
