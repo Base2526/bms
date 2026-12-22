@@ -180,8 +180,9 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     id: "sales.restaurant-planning", route: "/admin/restaurant-planning", labelKey: "admin_nav.restaurant_planning",
     section: "sales", workspace: "SHOP",
-    visible: (ctx) => (ctx.archetype === "restaurant" || ctx.archetype === "food_beverage")
-      && ctx.can("product.view") && ctx.can("report.view"),
+    // Archetype changes order, not reach: a shop planning its first café is still another archetype.
+    // Same permissions as every resolver and export route behind the page.
+    visible: (ctx) => ctx.can("product.view") && ctx.can("report.view"),
   },
   {
     // Blank operating forms (no shop data) plus links to the live BMS screens that already cover a form.
