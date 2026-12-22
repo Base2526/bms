@@ -54,7 +54,7 @@ async function claimSlackAlert(dedupeKey: string): Promise<string | null> {
      ON CONFLICT (dedupe_key)
      DO UPDATE SET last_sent_at = EXCLUDED.last_sent_at
        WHERE slack_alert_dedupe.last_sent_at < now() - interval '10 minutes'
-     RETURNING last_sent_at`,
+     RETURNING last_sent_at::text AS last_sent_at`,
     [dedupeKey]
   );
   return rows[0]?.last_sent_at ?? null;
