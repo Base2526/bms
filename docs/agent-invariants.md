@@ -2275,7 +2275,7 @@ fall back to published details with full conditions or an explicit unknown/branc
 `lib/bms/{stockTransfers,stockCounts,dailyDocNo}.ts`, the REST admin routes under
 `/api/bms/inventory/*`, and migration `7.98` own inter-branch transfers and shelf counts. Full state,
 audit, and rollout detail: [business/inventory.md](business/inventory.md#multiple-branches-transfers-and-counts-798).
-Migration `10.170` closes the missing-GUC RLS fallback on transfer, count, transfer-lot and restock
+Migration `10.176` (first merged as `10.170`) closes the missing-GUC RLS fallback on transfer, count, transfer-lot and restock
 tables. Their reads run under tenant context. Low-stock, movement and reservation reads use the
 authenticated operator's branch allowlist, including the staff assistant. Count creation needs a
 stable key; `inventory.count.apply` can read draft counts without gaining count/edit/cancel rights.

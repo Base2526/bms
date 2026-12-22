@@ -65,3 +65,16 @@ test("audit migration renames accept only the original 10.122 and 10.123 SQL", (
     }
   }
 });
+
+test("the restock RLS rename accepts only the exact SQL first merged as 10.170", () => {
+  const newName = "10.176__bms_inventory_restock_rls_fail_closed.sql";
+  const runner = readFileSync(new URL("../apps/web/scripts/retail-local-migrate.mjs", import.meta.url), "utf8");
+  const start = runner.indexOf(`"${newName}"`);
+  assert.ok(start > 0);
+  const mapping = runner.slice(start, runner.indexOf("],", runner.indexOf("checksums", start)));
+  assert.ok(mapping.includes('name: "10.170__bms_inventory_restock_rls_fail_closed.sql"'));
+  const sql = readFileSync(new URL(`../db/migrations/${newName}`, import.meta.url), "utf8");
+  const accepted = [...mapping.matchAll(/"([0-9a-f]{64})"/g)].map((match) => match[1]).sort();
+  // Exactly the LF and CRLF forms of the unchanged SQL: anything else must refuse to rename.
+  assert.deepEqual(accepted, [...compatibleMigrationChecksums(sql)].sort());
+});
