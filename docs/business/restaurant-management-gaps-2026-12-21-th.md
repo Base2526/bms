@@ -1,7 +1,7 @@
 # ช่องว่างการบริหารร้านอาหาร/คาเฟ่ — สำรวจ ทำจริง ทดสอบ และข้อจำกัดก่อน rollout (2026-12-21)
 
 branch `codex/restaurant-management-gaps-20261221` (แตกจาก `develop` @ `77236b9db`) · migration ใหม่ `10.174`, `10.175`
-· **ยังไม่ commit/merge และไม่ได้ apply กับ production** · ฐานที่ใช้ทดสอบ = ฐาน throwaway ที่ restore จาก dump
+· **merge เข้า `develop` แล้ว (#498) แต่ยังไม่ได้ apply/deploy กับ production** · ฐานที่ใช้ทดสอบ = ฐาน throwaway ที่ restore จาก dump
 (`bms_restmgmt_test_20261221`) เท่านั้น
 
 ## 1. ผลสำรวจก่อนลงมือ (มีอยู่แล้ว / มีบางส่วน / ยังไม่มี)
@@ -119,7 +119,7 @@ Q4 Profit/Growth Simulation ยังเป็น roadmap ([roadmap](../../apps/
 6. **ฐานข้อมูลจริงของ planner ยังไม่ได้รันกับข้อมูลร้านอาหารจริง**
    - `restaurant-planning-baseline-db-contract` ทดสอบ SQL กับ schema จริงด้วย fixture แล้ว
    - ยังไม่ได้เทียบตัวเลขกับร้านที่เปิดขายจริง — ตรวจกับ `/admin/reports` ของสาขานั้นก่อนใช้
-7. **ยังไม่ได้เปิดหน้าใหม่ในเบราว์เซอร์** — `/admin/payroll`, `/admin/restaurant-templates` และส่วนใหม่ใน `/admin/restaurant-planning` ยังไม่ได้ตรวจ layout หรือกดจริง
+7. **เปิดในเบราว์เซอร์กับข้อมูลจำลองแล้ว 2026-12-22** — `/admin/payroll`, `/admin/restaurant-templates` และ `/admin/restaurant-planning` มี browser smoke (ไทย/อังกฤษ, 1280/390 px) ที่ mock API · ยังไม่ได้กดกับฐานข้อมูลจริงหรือร้านจริง
 8. **Templates เป็นแบบฟอร์มเปล่า**
    - ไม่ใช่หลักฐานว่าเกิดขึ้นจริง
    - ตัวเลขเกณฑ์ (อุณหภูมิ, % เป้า) และรายการใบอนุญาตเป็นตัวอย่าง ต้องตรวจกับหน่วยงานในพื้นที่

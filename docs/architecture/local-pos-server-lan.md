@@ -1,6 +1,6 @@
 # Local POS Server over shop Wi-Fi/LAN — assessment, target architecture and plan
 
-Status (2026-12-18, branch `codex/local-pos-lan`, not merged, not pushed):
+Status (work of 2026-12-18 to 2026-12-21, merged into `develop` in #497; not deployed):
 
 - **In source:** M0, M1 (Linux offline package only), M2 (server, Desktop, Android and iOS shop-CA
   pinning, browser register code), the M4 health/log items and the M6 status items. M2 adds
