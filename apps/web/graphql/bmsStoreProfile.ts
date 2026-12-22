@@ -14,6 +14,9 @@ import { getVatSettings } from "@/lib/bms/taxDocuments";
 import { updateTenantIdentity } from "@/lib/bms/platform";
 import { getOnboardingProgress, updateOnboardingProgress } from "@/lib/bms/onboarding";
 import { getGoLiveReadiness } from "@/lib/bms/goLiveReadiness";
+import { getBusinessModules, setBusinessModules } from "@/lib/bms/businessModules";
+import { isBusinessModule } from "@/lib/bms/businessModuleCatalog";
+import { auditActorFromCtx } from "@/lib/bms/audit";
 import { loadPermissions } from "@/lib/bms/permissions";
 import { listLocationsForUser } from "@/lib/bms/locations";
 import { listEmergencyFacilities, upsertEmergencyFacility, deactivateEmergencyFacility,
@@ -73,6 +76,18 @@ export const bmsStoreProfileResolvers = {
       requireTenantAdmin(ctx);
       return getGoLiveReadiness(getTenantId(ctx), await loadPermissions(ctx));
     },
+    async bmsBusinessModules(_p: unknown, _a: unknown, ctx: any) {
+      requireTenantAdmin(ctx);
+      try {
+        return await getBusinessModules(getTenantId(ctx));
+      } catch (error: any) {
+        // Unknown must mean "show everything": a failed read may never hide a shop's work.
+        console.error("[bmsBusinessModules] read failed", {
+          sqlstate: typeof error?.code === "string" && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : null,
+        });
+        return null;
+      }
+    },
   },
   Mutation: {
     // Store configuration that customer emergency replies quote: shop Administrator (or verified
@@ -120,6 +135,15 @@ export const bmsStoreProfileResolvers = {
         editorId: ctx?.admin?.id ?? null,
       });
       return result;
+    },
+    /** modules: null = forget the choice and show the full menu again. */
+    async bmsSetBusinessModules(_p: unknown, args: { modules?: string[] | null }, ctx: any) {
+      await requireTenantSettingsAdministrator(ctx);
+      const modules = args.modules ?? null;
+      if (modules && modules.some((module) => !isBusinessModule(module))) {
+        throw new GraphQLError("ไม่รู้จักโมดูลที่เลือก", { extensions: { code: "BAD_USER_INPUT" } });
+      }
+      return setBusinessModules(getTenantId(ctx), modules, auditActorFromCtx(ctx));
     },
     // แก้ชื่อร้าน (tenant name) + slug — Administrator ของร้านแก้เองได้
     async bmsUpdateMyTenant(_p: unknown, args: { name?: string; slug?: string }, ctx: any) {

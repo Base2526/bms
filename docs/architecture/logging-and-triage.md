@@ -38,7 +38,15 @@ calls that printed customer input or returned rows have been removed; fallback e
 sanitized before reaching stdout.
 The Redis request metric records every GraphQL error response, including expected ones; its error
 rate is a request-outcome metric, not a count of server faults. Wrapped REST routes use a static
-`rest:METHOD:/api/...` metric label, but routes without `withRouteErrorLog()` are not covered.
+`rest:METHOD:/api/...` metric label. Every route is wrapped by
+`withRouteErrorLog()` or exempt with a reason (`scripts/route-error-log-coverage-contract.test.mts`).
+Routes that answer a 5xx from their own `catch` or shared error helper call `reportRouteFailure()`; it writes
+`action = 'api.route.failed'` with the error class, SQLSTATE and stack frames, never the exception message.
+The same contract scans every such block, so a new silent 5xx fails the gate. Three kinds are left out on
+purpose: scheduled jobs (`recordJobRun()` stores the reason and writes `scheduler.job.failed`),
+`/api/pos/server-status` (its 503 already says the database is down), and the development seeder.
+With `SLACK_WEBHOOK_URL` set, `api.route.unhandled` and `api.route.failed` alert after three repeats of the
+same route within ten minutes. The alert names the route and points to `/admin/logs`; it never carries the error text.
 
 The daily collector in `scripts/bms-log-triage/collect-error-logs.mjs` selects `level=error`, groups
 and redacts every exported field, labels client/server origin and bounds the report. The report is

@@ -516,6 +516,32 @@ test("damaged/short delivery leaves unmet demand and replacement fulfils only go
   assert.equal((await get(id)).items[0].remaining, 0);
 });
 
+test("a lower-case variant transfers from its own balance", async () => {
+  const size = "60 ml";
+  await query(
+    `INSERT INTO bms_inventory(tenant_id,location_id,product_sku,size,current_stock,reserved_stock) VALUES($1,$2,$3,$4,20,0)`,
+    [tenant, source, sku, size],
+  );
+  const items = [{ sku, size, qty: 6 }];
+  const saved = await cmd({ action: "SAVE", locationId: destination, items });
+  assert.equal(saved.status, "OK");
+  assert.equal((await cmd({ action: "SUBMIT", id: saved.id, version: 1 })).status, "OK");
+  assert.equal((await cmd({ action: "REVIEW", id: saved.id, version: 2, items })).status, "OK");
+  const moved = await cmd({ action: "TRANSFER", id: saved.id, version: 3, sourceId: source, items });
+  assert.equal(moved.status, "OK");
+  await sendStockTransfer({ tenantId: tenant, transferId: moved.transferId!, actorUserId: actor });
+  await receiveStockTransfer({ tenantId: tenant, transferId: moved.transferId!, actorUserId: actor });
+  assert.equal((await get(saved.id!)).items[0].received, 6);
+  const rows = await query(
+    `SELECT location_id, size, current_stock FROM bms_inventory WHERE tenant_id=$1 AND product_sku=$2 AND upper(size)='60 ML'`,
+    [tenant, sku],
+  );
+  assert.deepEqual(
+    Object.fromEntries(rows.rows.map((r: any) => [r.location_id, [r.size, r.current_stock]])),
+    { [source]: [size, 14], [destination]: [size, 6] },
+  );
+});
+
 test("lot/serial transfer policies fail without allocating stock", async () => {
   const id = await approved(1);
   await query(

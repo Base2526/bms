@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { readRetailLocalJSON, RetailLocalRequestBodyError } from "@/lib/bms/retailLocalRequestBody";
 import { getCustomerReturnView, submitCustomerReturnRequest } from "@/lib/bms/customerReturnRequests";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +26,10 @@ async function handleGET(req: NextRequest) {
   try {
     const view = await getCustomerReturnView(token);
     return view ? reply(view) : reply({ status: "NOT_FOUND" }, 404);
-  } catch { return reply({ status: "UNAVAILABLE" }, 503); }
+  } catch (error) {
+    reportRouteFailure("GET /api/bms/return-requests", error, req);
+    return reply({ status: "UNAVAILABLE" }, 503);
+  }
 }
 
 async function handlePOST(req: NextRequest) {
@@ -50,6 +53,7 @@ async function handlePOST(req: NextRequest) {
   } catch (error) {
     if (error instanceof RetailLocalRequestBodyError) return reply({ status: "INVALID_INPUT" }, error.status);
     if (error instanceof Error && error.message === "INVALID_IMAGE") return reply({ status: "INVALID_IMAGE" }, 400);
+    reportRouteFailure("POST /api/bms/return-requests", error, req);
     return reply({ status: "UNAVAILABLE" }, 503);
   }
 }

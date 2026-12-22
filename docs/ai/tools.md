@@ -1521,7 +1521,8 @@ Unallocated result lists expose their own truncation flags; a partial list never
 - `search_products(keyword?, category?, maxPrice?)` — ค้น active catalog จากชื่อ/SKU/barcode/alias/
   หมวด/แบรนด์ คืนราคา สต็อกรวม ไซซ์ที่มี วันที่เพิ่ม และ public product path/URL
 - `get_product(sku)` — อ่านรายละเอียด/ราคา/สต็อกทุกไซซ์ของ SKU พร้อม public path/URL ที่ส่งให้
-  ลูกค้า; `technicalFactsStatus` แยกข้อเท็จจริงที่เผยแพร่แล้วออกจากข้อมูลที่ยังไม่พร้อม
+  ลูกค้า; สินค้าที่ร้านยังไม่ตั้งราคาคืน `price: null` กับ `priceStatus: "NOT_SET"` ไม่ใช่ 0 บาท;
+  `technicalFactsStatus` แยกข้อเท็จจริงที่เผยแพร่แล้วออกจากข้อมูลที่ยังไม่พร้อม
 - `search_product_specs(keyword)` — ค้นเฉพาะสเปกตามรุ่นที่พนักงานอีกคนอนุมัติพร้อมแหล่งอ้างอิง
   ห้ามตีความว่าเป็นการรับรองความปลอดภัยโครงสร้าง/ไฟฟ้าหรือความเข้ากันได้ของวัสดุ
   ลูกค้าได้; ห้ามประกอบ URL หรือส่ง `/admin/*` เอง

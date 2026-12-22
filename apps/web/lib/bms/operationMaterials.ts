@@ -307,7 +307,7 @@ async function execute(
             (
               await c.query(
                 `SELECT id FROM bms_purchase_order_items WHERE tenant_id=$1 AND po_id=$2 AND product_sku=$3 AND size=$4`,
-                [s.tenantId, poId, x.sku, x.size],
+                [s.tenantId, poId, x.sku, po.items[0].size],
               )
             ).rows[0].id,
           );

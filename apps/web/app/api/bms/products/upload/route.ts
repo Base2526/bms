@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { persistWebFile, buildFileUrlById } from "@/lib/storage";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { readBoundedFormData } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
@@ -34,8 +34,10 @@ async function handlePOST(req: NextRequest) {
       name: row.original_name ?? file.name ?? null,
       mimeType: row.mimetype ?? file.type ?? null,
     });
-  } catch (e: any) {
-    return NextResponse.json({ error: e?.message || "upload failed" }, { status: 500 });
+  } catch (error) {
+    reportRouteFailure("POST /api/bms/products/upload", error, req);
+    // No `error` text: the page shows its own translated upload message.
+    return NextResponse.json({ status: "UPLOAD_FAILED" }, { status: 500 });
   }
 }
 

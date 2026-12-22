@@ -3,10 +3,11 @@ import crypto from "node:crypto";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { getRetailLocalHostLicenseStatus, RetailLocalLicenseError } from "@/lib/bms/retailLocalLicensing";
 import { readRetailLocalJSON, RetailLocalRequestBodyError } from "@/lib/bms/retailLocalRequestBody";
+import { withRouteErrorLog, reportRouteFailure } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function POST(request: NextRequest) {
+async function handlePOST(request: NextRequest) {
   const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
   // Limit source attempts before token lookup, so rotating random invalid tokens
   // cannot obtain a fresh rate-limit bucket for every database query.
@@ -23,6 +24,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof RetailLocalRequestBodyError) return reply({ error: error.message }, error.status);
     if (error instanceof RetailLocalLicenseError) return reply({ error: error.message }, error.status);
+    reportRouteFailure("POST /api/bms/retail-local/license-status", error, request);
     return reply({ error: "status_unavailable" }, 503);
   }
 }
+
+export const POST = withRouteErrorLog("POST /api/bms/retail-local/license-status", handlePOST);

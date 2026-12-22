@@ -367,7 +367,8 @@ cd apps/web && npm run gate   # release features → regression inventory → ty
 - `npm run test:pure` (no DB) · `npm run test:db` (`-db-contract`, local host only, writes data —
   never production). The runner walks `scripts/`, `scripts/ai-eval/`, and `scripts/infra/`
   (`*.test.mts`, plus the Retail Local migration-checksum `.test.mjs`);
-  `gate.yml` runs the same steps as `npm run gate`, never DB mode, so "pure green" ≠ DB path exercised.
+  `gate.yml` runs the same steps as `npm run gate`, plus every DB contract in its own job. Locally the gate has no
+  DB mode, so "pure green" ≠ DB path exercised: run `npm run test:db:suite` (Docker, builds its own database).
   Install the pinned Chromium/Firefox binaries with `npm run browser:install` before a local gate.
 - One file from `apps/web`: `node ../../scripts/run-contract-tests.mjs <pure|db> <name-filter>`
   (a filter matching nothing exits 2). From the repository root, omit the leading `../../`.

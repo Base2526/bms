@@ -36,6 +36,7 @@ import {
   productTemplateDefaults,
   assertReadinessAllowsSaveOfActiveProduct,
   getProductReadinessInTx,
+  resolveStockVariantCodeInTx,
   resolveStoredVariantCodeInTx,
   type ProductSalesSurface,
 } from "./productConfiguration";
@@ -66,6 +67,8 @@ export type ProductRowFull = {
   medicine_label: MedicineLabel | Record<string, never>;
   /** 7.88 · เขียนได้ตั้งแต่มีช่องในฟอร์มสินค้า */
   vat_category?: VatCategory;
+  /** 10.177 · TRUE only while the stored price is still 0: "not priced yet", not "free". */
+  selling_price_unset?: boolean;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -234,6 +237,7 @@ export async function listProducts(
   const itemsRes = await query<ProductRowFull>(
     `SELECT tenant_id, sku, name, active, price, keywords, barcode,
             image_url, description, cost_price, weight_grams, category, brand, vat_category,
+            (selling_price_unset AND price = 0) AS selling_price_unset,
             allergen_codes, allergen_information_provided, dietary_tags, food_safety_note, medicine_label,
             created_at, updated_at,
             ${rankSql}
@@ -263,7 +267,8 @@ export async function getProductBySku(
   const result = await query<ProductRowFull>(
     `SELECT tenant_id, sku, name, active, price, keywords, barcode,
             image_url, description, cost_price, weight_grams, category, brand,
-            vat_category, allergen_codes, allergen_information_provided, dietary_tags,
+            vat_category, (selling_price_unset AND price = 0) AS selling_price_unset,
+            allergen_codes, allergen_information_provided, dietary_tags,
             food_safety_note, medicine_label, created_at, updated_at
        FROM bms_products
       WHERE tenant_id = $1 AND sku = $2
@@ -848,6 +853,12 @@ export type UpsertProductInput = {
   sku: string;
   name: string;
   price: number;
+  /**
+   * 10.177 — the shop explicitly says it has no selling price yet. `price` must then be 0.
+   * A new SKU is stored unpriced with no sales surface unless one was asked for; an existing SKU
+   * keeps the price it already has. Omitted or false = price is the real figure, as always.
+   */
+  selling_price_unset?: boolean | null;
   keywords?: string[];
   active?: boolean;
   barcode?: string | null;
@@ -1481,6 +1492,7 @@ export type NormalizedProductFields = {
   sku: string;
   name: string;
   price: number;
+  sellingPriceUnset: boolean;
   keywords: string[];
   active: boolean | null;
   barcode: string | null;
@@ -1513,6 +1525,10 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
   // bms_products.price is NUMERIC(12,2). Reject sub-satang values before Postgres rounds them.
   if (Math.abs(price * 100 - Math.round(price * 100)) > 1e-8) {
     throw new Error("คอลัมน์ ราคาขาย รองรับทศนิยมไม่เกิน 2 ตำแหน่ง (สตางค์)");
+  }
+  const sellingPriceUnset = input.selling_price_unset === true;
+  if (sellingPriceUnset && price !== 0) {
+    throw new Error("ระบุว่ายังไม่มีราคาขาย แต่ส่งราคามาด้วย — เลือกอย่างใดอย่างหนึ่ง");
   }
 
   const keywords = (input.keywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean);
@@ -1557,7 +1573,7 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
     rawVat === "V" || rawVat === "N" || rawVat === "UNKNOWN" ? (rawVat as VatCategory) : null;
 
   return {
-    sku, name, price, keywords, active, barcode, description, category, brand,
+    sku, name, price, sellingPriceUnset, keywords, active, barcode, description, category, brand,
     costPrice, weightGrams, vatCategory, allergenCodes, allergenInformationProvided,
     dietaryTags, foodSafetyNote, medicineLabel,
   };
@@ -1627,7 +1643,7 @@ export async function upsertProduct(
   options: { importMode?: boolean } = {}
 ): Promise<ProductRowFull> {
   const {
-    sku, name, price, keywords, barcode, description, category, brand, costPrice, weightGrams,
+    sku, name, price, sellingPriceUnset, keywords, barcode, description, category, brand, costPrice, weightGrams,
     vatCategory, allergenCodes, allergenInformationProvided, dietaryTags, foodSafetyNote, medicineLabel,
   } = validateProductFields(input);
   const normalizedPriceTiers = Array.isArray(input.price_tiers)
@@ -1687,12 +1703,15 @@ export async function upsertProduct(
       `INSERT INTO bms_products
          (tenant_id, sku, name, price, keywords, active, barcode, image_url, description, cost_price,
           category, brand, weight_grams, vat_category, allergen_codes,
-          allergen_information_provided, dietary_tags, food_safety_note, medicine_label)
+          allergen_information_provided, dietary_tags, food_safety_note, medicine_label, selling_price_unset)
        VALUES ($1, $2, $3, $4, $5, COALESCE($6,FALSE), $7, $8, $9, $10, $11, $12, $13,
                COALESCE($14, 'UNKNOWN'), COALESCE($15::text[], '{}'), COALESCE($16, FALSE),
-               COALESCE($17::text[], '{}'), NULLIF($18, ''), COALESCE($19::jsonb, '{}'::jsonb))
+               COALESCE($17::text[], '{}'), NULLIF($18, ''), COALESCE($19::jsonb, '{}'::jsonb), $21::boolean)
        ON CONFLICT (tenant_id, sku) DO UPDATE
-         SET name = EXCLUDED.name, price = EXCLUDED.price,
+         SET name = EXCLUDED.name,
+             -- "No selling price" never erases a price the shop already set.
+             price = CASE WHEN $21::boolean THEN bms_products.price ELSE EXCLUDED.price END,
+             selling_price_unset = $21::boolean AND bms_products.price = 0,
              keywords = CASE WHEN 'keywords' = ANY($20::text[]) THEN EXCLUDED.keywords ELSE bms_products.keywords END,
              active = COALESCE($6, bms_products.active),
              barcode = CASE WHEN 'barcode' = ANY($20::text[]) THEN EXCLUDED.barcode ELSE bms_products.barcode END,
@@ -1716,12 +1735,13 @@ export async function upsertProduct(
              medicine_label = COALESCE($19::jsonb, bms_products.medicine_label),
              updated_at = now()
        RETURNING tenant_id, sku, name, active, price, keywords, barcode, image_url, description,
-                 cost_price, category, brand, weight_grams, vat_category, allergen_codes,
+                 cost_price, category, brand, weight_grams, vat_category,
+                 (selling_price_unset AND price = 0) AS selling_price_unset, allergen_codes,
                  allergen_information_provided, dietary_tags, food_safety_note, medicine_label`,
       [tenantId, sku, name, price, keywords, effectiveActive, barcode, imageUrl, description,
         costPrice, category, brand, weightGrams, vatCategory, allergenCodes,
         allergenInformationProvided, dietaryTags, foodSafetyNote,
-        medicineLabel === null ? null : JSON.stringify(medicineLabel), providedFields]
+        medicineLabel === null ? null : JSON.stringify(medicineLabel), providedFields, sellingPriceUnset]
     );
 
     if (isNew) {
@@ -1766,7 +1786,10 @@ export async function upsertProduct(
       );
     }
 
-    const surfaces = requestedSurfaces ?? (isNew ? templateDefaults.surfaces : null);
+    // An unpriced product has nothing to sell yet, so a template must not open a channel for it:
+    // that would only leave a draft nobody can publish for stock work.
+    const surfaces = requestedSurfaces
+      ?? (isNew ? (sellingPriceUnset ? [] : templateDefaults.surfaces) : null);
     if (surfaces) {
       await assertWeightedKgSalesSurfacesSupportedInTx(client, tenantId, sku, surfaces);
       await client.query(
@@ -1956,6 +1979,7 @@ export async function setReorderPoint(
       [tenantId, locationId]
     );
     if (!location.rowCount) throw new Error("ไม่พบสาขานี้ในร้าน หรือสาขาถูกปิดใช้งาน");
+    const variant = await resolveStockVariantCodeInTx({ query: client.query.bind(client) }, tenantId, sku, size);
     const res = await client.query<VariantRow>(
       `INSERT INTO bms_inventory
          (tenant_id, location_id, product_sku, size, current_stock, reserved_stock, reorder_point)
@@ -1964,13 +1988,13 @@ export async function setReorderPoint(
          SET reorder_point = EXCLUDED.reorder_point, updated_at = now()
        RETURNING location_id, size, current_stock, reserved_stock, quarantine_stock,
                  0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
-      [tenantId, sku, size.trim().toUpperCase(), rp, locationId]
+      [tenantId, sku, variant, rp, locationId]
     );
     await insertAuditInTx(client, {
       tenantId, actor: editorId == null ? "system" : String(editorId),
       actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
       action: "inventory.reorder_point.set", target: sku, targetKind: "INVENTORY",
-      source: "PRODUCT_SERVICE", meta: { locationId, size: size.trim().toUpperCase(), reorderPoint: rp },
+      source: "PRODUCT_SERVICE", meta: { locationId, size: variant, reorderPoint: rp },
     });
     await client.query("COMMIT");
     return res.rows[0];
@@ -2050,9 +2074,9 @@ export async function adjustStock(
   idempotencyKey?: string | null
 ): Promise<VariantRow> {
   if (!Number.isInteger(delta) || delta === 0) throw new Error("delta ต้องเป็นจำนวนเต็มที่ไม่ใช่ 0");
-  const sizeUp = size.trim().toUpperCase();
+  // The retry fingerprint keeps its original upper-case form, so a retry started before an upgrade still replays.
   const idempotency = inventoryIdempotency("stock.adjust", idempotencyKey, {
-    sku, size: sizeUp, delta, locationId: locationIdArg ?? null, note: note ?? null,
+    sku, size: size.trim().toUpperCase(), delta, locationId: locationIdArg ?? null, note: note ?? null,
   });
 
   const client = await getClient();
@@ -2097,20 +2121,21 @@ export async function adjustStock(
     } else {
       locationId = await resolveDefaultLocationIdInTx(client, tenantId);
     }
+    const variant = await resolveStockVariantCodeInTx({ query: client.query.bind(client) }, tenantId, sku, size);
 
     const cur = await client.query<VariantRow>(
       `SELECT location_id, size, current_stock, reserved_stock, quarantine_stock,
               0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point
          FROM bms_inventory
         WHERE tenant_id = $1 AND location_id = $4 AND product_sku = $2 AND size = $3 FOR UPDATE`,
-      [tenantId, sku, sizeUp, locationId]
+      [tenantId, sku, variant, locationId]
     );
 
-    await assertNoQualityHold(client,tenantId,locationId,sku,sizeUp);
+    await assertNoQualityHold(client,tenantId,locationId,sku,variant);
     const trackedLots = await client.query(
       `SELECT 1 FROM bms_inventory_lots
         WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4 LIMIT 1`,
-      [tenantId, locationId, sku, sizeUp],
+      [tenantId, locationId, sku, variant],
     );
     if (trackedLots.rowCount) {
       throw new Error("สินค้านี้มีล็อตอยู่แล้ว ปรับยอดรวมไม่ได้ กรุณาใช้การรับสินค้าระบุล็อตหรือตัดของเสียตามล็อต");
@@ -2126,7 +2151,7 @@ export async function adjustStock(
          VALUES ($1, $5, $2, $3, $4, 0)
          RETURNING location_id, size, current_stock, reserved_stock, quarantine_stock,
                    0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
-        [tenantId, sku, sizeUp, delta, locationId]
+        [tenantId, sku, variant, delta, locationId]
       );
       row = ins.rows[0];
     } else {
@@ -2140,13 +2165,13 @@ export async function adjustStock(
           WHERE tenant_id = $1 AND location_id = $5 AND product_sku = $2 AND size = $3
           RETURNING location_id, size, current_stock, reserved_stock, quarantine_stock,
                     0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
-        [tenantId, sku, sizeUp, delta, locationId]
+        [tenantId, sku, variant, delta, locationId]
       );
       row = upd.rows[0];
     }
 
     await recordMovement(client, {
-      tenantId, locationId, sku, size: sizeUp,
+      tenantId, locationId, sku, size: variant,
       type: delta > 0 ? "STOCK_IN" : "STOCK_OUT",
       qty: Math.abs(delta), note: note ?? null, actor: actor ?? "admin",
     });
@@ -2155,14 +2180,14 @@ export async function adjustStock(
       tenantId, actor: actor ?? (editorId == null ? "system" : String(editorId)),
       actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
       action: "stock.adjust", target: sku, targetKind: "INVENTORY", source: "PRODUCT_SERVICE",
-      meta: { locationId, size: sizeUp, delta },
+      meta: { locationId, size: variant, delta },
     });
     await storeInventoryResult(client, tenantId, idempotency, row);
 
     await client.query("COMMIT");
     if (delta > 0) {
       try {
-        await markRestockSubscriptionsReady(tenantId, sku, sizeUp);
+        await markRestockSubscriptionsReady(tenantId, sku, variant);
       } catch (error) {
         console.error("[BMS] restock ready hook failed after stock adjustment:", error);
       }

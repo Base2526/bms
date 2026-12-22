@@ -18,9 +18,9 @@ export default function UiJourneyImportPage() {
   const [publishedId, setPublishedId] = useState("");
   const [reviews, setReviews] = useState<Review[]>([]);
   const refresh = () => fetch("/api/admin/ui-journeys", { cache: "no-store" })
-    .then(response => response.ok ? response.json() : { reviews: [] })
+    .then(response => { if (!response.ok) throw new Error(); return response.json(); })
     .then(data => setReviews(Array.isArray(data.reviews) ? data.reviews : []))
-    .catch(() => setReviews([]));
+    .catch(() => setError(t("ui_journey.unavailable"))); // Never shown as "no reviews".
   useEffect(() => { void refresh(); }, []);
 
   async function choose(file: File | null) {

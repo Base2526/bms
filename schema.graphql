@@ -973,6 +973,20 @@ type BmsBusinessDoc {
   type: String!
 }
 
+type BmsBusinessModules {
+  """false = the shop never chose, so nothing is hidden."""
+  configured: Boolean!
+
+  """null while not configured."""
+  effective: [String!]
+
+  """
+  Modules that already hold data. They stay visible whatever is selected.
+  """
+  inUse: [String!]!
+  selected: [String!]!
+}
+
 type BmsCapacity {
   canAdd: Boolean!
   limit: Int!
@@ -7881,6 +7895,11 @@ type BmsProduct {
   priceTiers: [BmsPriceTier!]!
   readiness: BmsProductReadiness!
   salesSurfaces: [String!]!
+
+  """
+  10.177 — true = the shop has not set a selling price (price is 0 but it is not free).
+  """
+  sellingPriceUnset: Boolean!
   sku: String!
   stockPolicy: BmsProductStockPolicy
   variants: [BmsVariant!]!
@@ -7941,6 +7960,11 @@ input BmsProductImportRowInput {
   price: Float!
   rowNumber: Int!
   sales_surfaces: [String!]
+
+  """
+  true = no selling price yet; price must be 0. An existing price is kept.
+  """
+  selling_price_unset: Boolean
   sku: String!
   stock_policy: String
   variant_codes: [String!]
@@ -7982,6 +8006,11 @@ input BmsProductInput {
   price: Float!
   price_tiers: [BmsPriceTierInput!]
   sales_surfaces: [String!]
+
+  """
+  true = no selling price yet; price must be 0. An existing price is kept.
+  """
+  selling_price_unset: Boolean
   sku: String!
   stock_policy: String
   variant_codes: [String!]
@@ -11149,6 +11178,11 @@ type Mutation {
   bmsSetAiKey(apiKey: String, model: String, provider: String): Boolean!
 
   """
+  Display only: never changes permissions, stock or data. null = show the full menu again.
+  """
+  bmsSetBusinessModules(modules: [String!]): BmsBusinessModules!
+
+  """
   posOnly=true → บัญชีนี้ login เข้าหลังบ้านไม่ได้อีก ใช้ได้เฉพาะ PIN ที่เครื่องขาย
   """
   bmsSetCashierAccountMode(posOnly: Boolean!, userId: ID!): Boolean!
@@ -11599,6 +11633,11 @@ type Query {
   bmsBranchRequisitionMetrics: BmsRequisitionMetrics!
   bmsBranchRequisitionNotices: [BmsRequisitionNotice!]!
   bmsBranchRequisitions(filter: BmsRequisitionFilter): BmsRequisitionList!
+
+  """
+  Which modules the shop chose to see. Display only; null when it could not be read.
+  """
+  bmsBusinessModules: BmsBusinessModules
   bmsChannelHealth: [BmsChannelHealth!]!
   bmsChannelHealthCount: Int!
   bmsChannels: [BmsChannelConfig!]!

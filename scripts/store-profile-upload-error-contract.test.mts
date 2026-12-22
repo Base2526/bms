@@ -17,6 +17,7 @@ for (const [routePath, imageDependency, prepareName] of [
     const file = new File([Buffer.from("FAKE")], "FAKE.png", { type: "image/png" });
     let deniedStatus: 401 | 403 | null = null;
     let storageCalls = 0;
+    const reported: unknown[] = [];
     const route = loadWithStubs(routePath, {
       "next/server": { NextResponse: FakeResponse },
       "@/lib/bms/adminRouteAuth": {
@@ -24,7 +25,8 @@ for (const [routePath, imageDependency, prepareName] of [
           ? { ok: false, status: deniedStatus }
           : { ok: true, tenantId: "tenant-a" },
       },
-      "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
+      "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler,
+        reportRouteFailure: (_name: string, error: Error) => { reported.push(error.message); } },
       "@/lib/storage": {
         persistWebFile: async (_file: File, _name: unknown, _visibility: unknown, tenantId: string) => {
           storageCalls++;
@@ -38,7 +40,9 @@ for (const [routePath, imageDependency, prepareName] of [
     });
     const failed = await route.POST({});
     assert.equal(failed.status, 500);
-    assert.deepEqual(failed.body, { error: "upload failed" });
+    // No `error` text: the settings page shows its own Thai or English message instead.
+    assert.deepEqual(failed.body, { status: "UPLOAD_FAILED" });
+    assert.deepEqual(reported, ["FAKE secret database connection string"], "the reason goes to the log only");
     assert.equal(storageCalls, 1);
 
     for (const status of [401, 403] as const) {

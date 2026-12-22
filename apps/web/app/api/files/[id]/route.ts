@@ -12,7 +12,7 @@ import { findGeneratedReportByFileId } from "@/lib/bms/reportEngine";
 import { requirePermission } from "@/lib/bms/permissions";
 import { canAccessInboxConversation } from "@/lib/bms/inbox";
 import { isInboxStoredFilename, isPaymentSlipStoredFilename } from "@/lib/bms/storedFileKinds";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const dynamic = "force-dynamic";
 
@@ -506,7 +506,7 @@ async function handleGET(
       },
     });
   } catch (error) {
-    console.error("GET /api/files/[id] error:", error);
+    reportRouteFailure("GET /api/files/[id]", error, req);
     return NextResponse.json(
       { error: "internal server error" },
       { status: 500 }

@@ -702,11 +702,7 @@ export async function commandBranchRequisition(
               AND COALESCE(sp.stock_policy,'DIRECT') IN ('DIRECT','PACK','WEIGHTED')`,
               [scope.tenantId, line.sku],
             );
-            if (
-              !policy.rowCount ||
-              line.size !== line.size.trim().toUpperCase()
-            )
-              reject("UNSUPPORTED_TRANSFER");
+            if (!policy.rowCount) reject("UNSUPPORTED_TRANSFER");
             // Lot-managed stock: expired or quality-held lots are not shippable (same rule SEND applies).
             const inv = await c.query(
               `SELECT ${usableStockSql("i")} AS available FROM bms_inventory i

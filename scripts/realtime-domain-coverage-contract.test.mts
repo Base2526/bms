@@ -233,6 +233,7 @@ const CONFIGURATION = [
   "bms_delivery_provider_settings", "bms_social_auth_settings",
   "bms_app_download_settings", // Public homepage reads on load; admin form uses the saved response.
   "bms_local_installation", "bms_retail_local_release_assets", "bms_sample_runs", "bms_sample_records",
+  "bms_business_module_settings", // Menu display choice; the setup card refetches after its own save.
   "bms_category_template_applications", // Opt-in configuration ledger; Getting Started refreshes after the mutation.
 ];
 
@@ -247,6 +248,9 @@ const POLLED_OPERATIONAL_SURFACE = [
   // Fish intake page refreshes its bounded recent list after confirmed writes;
   // live/opening stock itself uses the canonical inventory movement path.
   "bms_fish_intakes", "bms_fish_intake_lines",
+  // Opening stock documents are evidence; the balance itself changes through stock movements,
+  // which emit inventory.changed. The page reloads its list after each post.
+  "bms_opening_stock_documents", "bms_opening_stock_lines",
   // Value-only fish cost evidence refreshes with the receipt detail after confirmation;
   // no physical stock event is emitted because quantity and lots do not change.
   "bms_fish_late_cost_adjustments",

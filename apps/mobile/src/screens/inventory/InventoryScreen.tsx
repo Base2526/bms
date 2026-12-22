@@ -871,7 +871,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
       ...previous,
       {
         sku: line.sku.trim(),
-        size: line.size.trim().toUpperCase(),
+        size: line.size.trim(),
         qty: String(qty),
       },
     ]);

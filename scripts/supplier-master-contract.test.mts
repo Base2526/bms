@@ -34,7 +34,7 @@ function serviceHarness(auditFails = false, existing: typeof valid | null = null
   const service = loadWithStubs("apps/web/lib/bms/purchase.ts", {
     "node:crypto": {},
     "@/lib/db": { getClient: async () => client, query: async () => { throw new Error("unexpected pool query"); } },
-    "./movements": {}, "./locations": {}, "./lots": {},
+    "./movements": {}, "./productConfiguration": {}, "./locations": {}, "./lots": {},
     "./tenant": { beginTenantTx: async (_client: unknown, tenant: string, options: any) => {
       assert.equal(tenant, "tenant-from-session");
       assert.equal(options.editorId, "actor-from-session");

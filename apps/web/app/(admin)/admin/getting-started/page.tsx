@@ -24,6 +24,9 @@ import {
 } from "@/lib/bms/shopArchetypes";
 import { useI18n } from "@/lib/i18nContext";
 import GuideLinks from "@/components/learning/GuideLinks";
+import BusinessModulesCard from "@/components/admin/BusinessModulesCard";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
+import { readinessCheckInModules, setupStepInModules } from "@/lib/bms/businessModuleCatalog";
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -88,6 +91,7 @@ export default function Page() {
   const uiText = useUiText();
   const { t } = useI18n();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
+  const { effective: businessModules } = useBusinessModules();
   const [saveProgress] = useMutation(M_PROGRESS);
   const progressFailed = () => { message.error(t("admin_getting_started.progress_failed")); };
   const [applyStarterCategories, { loading: applyingCategories }] = useMutation(M_APPLY_STARTER_CATEGORIES);
@@ -107,7 +111,8 @@ export default function Page() {
   const canOfferSampleData = sampleStatusLoaded && !sampleStatus && productTotal === 0 &&
     shopArchetypeHasStarterCatalog(archetype);
   const activeSample = sampleStatus?.status === "ACTIVE" ? sampleStatus : null;
-  const readiness: Array<{ code: string; status: string; source: string; checkedAt: string; detail: string; href: string }> = data?.bmsGoLiveReadiness || [];
+  const readiness: Array<{ code: string; status: string; source: string; checkedAt: string; detail: string; href: string }> =
+    (data?.bmsGoLiveReadiness || []).filter((check: { code: string }) => readinessCheckInModules(check.code, businessModules));
 
   const loadSampleStatus = useCallback(async () => {
     setSampleStatusLoaded(false);
@@ -208,8 +213,10 @@ export default function Page() {
     return <Alert closable type="error" showIcon message={t("admin_getting_started.load_error")} description={error.message} />;
   }
 
-  const completed = steps.filter((s) => s.done).length;
-  const percent = Math.round((completed / steps.length) * 100);
+  // Saved progress above still covers every step, so turning a module on later loses nothing.
+  const visibleSteps = steps.filter((step) => setupStepInModules(step.key, businessModules));
+  const completed = visibleSteps.filter((s) => s.done).length;
+  const percent = Math.round((completed / visibleSteps.length) * 100);
 
   async function createSampleData() {
     setCreatingSample(true);
@@ -305,26 +312,28 @@ export default function Page() {
         <Divider />
         <Row gutter={[24, 24]}>
           <Col xs={24} md={10}>
-            <Progress type="circle" percent={percent} format={() => `${completed}/${steps.length}`} />
+            <Progress type="circle" percent={percent} format={() => `${completed}/${visibleSteps.length}`} />
           </Col>
           <Col xs={24} md={14}>
             <Paragraph style={{ marginBottom: 8 }}>
-              {t("admin_getting_started.progress_text")} <b>{completed}</b> {t("admin_getting_started.progress_of")} <b>{steps.length}</b> {t("admin_getting_started.progress_steps")}
+              {t("admin_getting_started.progress_text")} <b>{completed}</b> {t("admin_getting_started.progress_of")} <b>{visibleSteps.length}</b> {t("admin_getting_started.progress_steps")}
             </Paragraph>
             <Paragraph type="secondary" style={{ marginBottom: 12 }}>
               {t("admin_getting_started.progress_hint")}
             </Paragraph>
             <Space wrap>
               <Button onClick={dismissOnboarding}>{t("admin_getting_started.btn_skip_to_dashboard")}</Button>
-              <Link href={steps.find((s) => !s.done)?.href || "/admin/dashboard"}>
+              <Link href={visibleSteps.find((s) => !s.done)?.href || "/admin/dashboard"}>
                 <Button type="primary" icon={<ArrowRightOutlined />}>
-                  {steps.find((s) => !s.done)?.buttonLabel || t("admin_getting_started.btn_go_dashboard")}
+                  {visibleSteps.find((s) => !s.done)?.buttonLabel || t("admin_getting_started.btn_go_dashboard")}
                 </Button>
               </Link>
             </Space>
           </Col>
         </Row>
       </Card>
+
+      <BusinessModulesCard />
 
       <Card title={t("admin_getting_started.readiness_title")} style={{ marginBottom: 16 }}>
         <Paragraph type="secondary">{t("admin_getting_started.readiness_hint")}</Paragraph>
@@ -455,7 +464,7 @@ export default function Page() {
       )}
 
       <Row gutter={[16, 16]}>
-        {steps.map((step) => (
+        {visibleSteps.map((step) => (
           <Col xs={24} md={12} key={step.key}>
             <Card
               title={

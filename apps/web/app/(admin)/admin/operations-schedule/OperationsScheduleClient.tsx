@@ -68,7 +68,7 @@ function buildColumns(latestRunByKey: Record<string, JobRunRow | undefined>, uiT
         </Space>
       ),
     },
-    { title: uiText("admin_ui.en_when_769bb"), dataIndex: "when", key: "when", width: 180, render: (value: string) => <Text>{value}</Text> },
+    { title: uiText("admin_ui.en_when_769bb"), dataIndex: "whenKey", key: "when", width: 180, render: (value: string) => <Text>{uiText(value)}</Text> },
     {
       title: uiText("admin_ui.en_last_run_333c6"), key: "lastRun", width: 190,
       render: (_: unknown, row: OperationScheduleRow) => {
@@ -81,8 +81,8 @@ function buildColumns(latestRunByKey: Record<string, JobRunRow | undefined>, uiT
         );
       },
     },
-    { title: uiText("admin_ui.en_trigger_d3f06"), dataIndex: "trigger", key: "trigger", width: 260, render: (value: string) => <Text code>{value}</Text> },
-    { title: uiText("admin_ui.en_purpose_a0fb8"), dataIndex: "purpose", key: "purpose", render: (value: string) => <Text>{value}</Text> },
+    { title: uiText("admin_ui.en_trigger_d3f06"), dataIndex: "triggerHint", key: "trigger", width: 260, render: (value?: string) => value ? <Text code>{value}</Text> : <Text>{uiText("admin_operations_schedule.trigger_workflow")}</Text> },
+    { title: uiText("admin_ui.en_purpose_a0fb8"), dataIndex: "purposeKey", key: "purpose", render: (value: string) => <Text>{uiText(value)}</Text> },
   ];
 }
 
@@ -185,7 +185,7 @@ export default function OperationsScheduleClient({
       <Card><Table rowKey="key" columns={columns} dataSource={rows} pagination={false} scroll={{ x: 1100 }}
         expandable={{ expandedRowRender: (row: OperationScheduleRow) => (
           <Space direction="vertical" size={10} style={{ width: "100%" }}>
-            <div><Text strong>{uiText("admin_ui.en_evidence_7ea01")}</Text><Paragraph style={{ margin: "4px 0 0" }}>{row.evidence}</Paragraph></div>
+            <div><Text strong>{uiText("admin_ui.en_evidence_7ea01")}</Text><Paragraph style={{ margin: "4px 0 0" }}>{uiText(row.evidenceKey)}</Paragraph></div>
             <div><Text strong>{uiText("admin_ui.en_source_6da13")}</Text><Paragraph style={{ margin: "4px 0 0" }}>
               <Text code>{row.sourcePath}</Text>{row.docsPath ? <>{" · "}<Text code>{row.docsPath}</Text></> : null}
             </Paragraph></div>
@@ -217,20 +217,20 @@ export default function OperationsScheduleClient({
                   {uiText("admin_ui.en_no_recorded_runs_yet_the_job_may_not_483d8")}</Paragraph>
               )}
             </div>
-            {row.aiView ? (
+            {row.hasAiView ? (
               <div>
                 <Text strong>{uiText("admin_ui.en_what_ai_receives_8bcd1")}</Text>
                 <Paragraph type="secondary" style={{ margin: "4px 0 12px" }}>
                   {uiText("admin_ui.en_this_job_does_not_send_raw_logs_blindly_afe7f")}</Paragraph>
                 <Row gutter={[12, 12]}>
                   <Col xs={24} xl={8}>
-                    <AiViewCard title={uiText("admin_ui.en_ai_sees_a155a")} items={row.aiView.input} color="#1677ff" />
+                    <AiViewCard title={uiText("admin_ui.en_ai_sees_a155a")} items={[1, 2, 3].map((n) => uiText(`admin_operations_schedule.ai_input_${n}`))} color="#1677ff" />
                   </Col>
                   <Col xs={24} xl={8}>
-                    <AiViewCard title={uiText("admin_ui.en_safeguards_a51ac")} items={row.aiView.safeguards} color="#fa8c16" />
+                    <AiViewCard title={uiText("admin_ui.en_safeguards_a51ac")} items={[1, 2, 3].map((n) => uiText(`admin_operations_schedule.ai_safeguards_${n}`))} color="#fa8c16" />
                   </Col>
                   <Col xs={24} xl={8}>
-                    <AiViewCard title={uiText("admin_ui.en_expected_outcome_03e42")} items={row.aiView.outcome} color="#389e0d" />
+                    <AiViewCard title={uiText("admin_ui.en_expected_outcome_03e42")} items={[1, 2, 3].map((n) => uiText(`admin_operations_schedule.ai_outcome_${n}`))} color="#389e0d" />
                   </Col>
                 </Row>
               </div>
@@ -246,22 +246,8 @@ export default function OperationsScheduleClient({
 
       <Divider />
       <Row gutter={[16, 16]}>
-        <Col xs={24} xl={14}><Card title={uiText("admin_ui.en_design_notes_5966d")}><List
-          dataSource={[
-            "Separate 'Scheduled' from 'Ready but unscheduled' so ops never has to guess.",
-            "Show evidence, not assumptions: workflow cron, route comment, and supporting docs note.",
-            "Keep the purpose line short so non-dev admins can understand why the job exists.",
-            "For AI-driven jobs, show the bounded input and safety rails so admins know what actually leaves the system.",
-            "'Last run' and 'Recent runs' (expand a row) now come from real bms_job_runs rows — see the note below for what's still required to see any data there.",
-          ]}
-          renderItem={(item) => <List.Item><Space align="start"><InfoCircleOutlined style={{ color: "#1677ff", marginTop: 4 }} /><Text>{item}</Text></Space></List.Item>}
-        /></Card></Col>
-        <Col xs={24} xl={10}><Card title={uiText("admin_ui.en_still_open_5de28")}><List
-          dataSource={[
-            "Scheduled endpoint jobs run only when BMS_APP_BASE_URL + BMS_CRON_SECRET are configured as GitHub Actions secrets; verify this against Recent runs.",
-            "A route shown as Ready but unscheduled still needs an external scheduler before operators can rely on it.",
-            "A 'running' row that crashed before finishing is flagged 'Stuck' after 30 minutes, but is never auto-corrected — that's a real signal something needs manual attention.",
-          ]}
+        <Col xs={24}><Card title={uiText("admin_ui.en_still_open_5de28")}><List
+          dataSource={[1, 2, 3].map((n) => uiText(`admin_operations_schedule.open_${n}`))}
           renderItem={(item) => <List.Item><Space align="start"><DatabaseOutlined style={{ color: "#722ed1", marginTop: 4 }} /><Text>{item}</Text></Space></List.Item>}
         /></Card></Col>
       </Row>

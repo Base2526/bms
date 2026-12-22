@@ -1,9 +1,10 @@
 import { authorizePlatformAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { getPublishedUiJourneyAsset } from "@/lib/bms/uiJourneyReviews";
+import { withRouteErrorLog, reportRouteFailure } from "@/lib/log/routeError";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+async function handleGET(request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await authorizePlatformAdminRoute();
   if (!auth.ok) return Response.json({ error: "Unauthorized" }, { status: auth.status });
   try {
@@ -20,7 +21,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
-  } catch {
+  } catch (error) {
+    reportRouteFailure("GET /api/admin/ui-journeys/[id]/asset", error, request);
     return Response.json({ error: "Not found" }, { status: 404 });
   }
 }
+
+export const GET = withRouteErrorLog("GET /api/admin/ui-journeys/[id]/asset", handleGET);

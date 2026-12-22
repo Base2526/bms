@@ -1,11 +1,11 @@
 import * as XLSX from "xlsx";
 import {
   PRODUCT_IMPORT_TEMPLATE_HEADERS, ProductImportTemplateError,
-  parseProductImportWorksheet, selectProductImportSheetName,
+  parseProductImportWorksheet, selectProductImportSheetName, type ProductImportParseOptions,
 } from "./productImportTemplate";
 
 /** Read raw numeric values; callers read with cellDates/cellNF/raw enabled. */
-export function parseProductImportWorkbook(workbook: XLSX.WorkBook) {
+export function parseProductImportWorkbook(workbook: XLSX.WorkBook, options: ProductImportParseOptions = {}) {
   const name = selectProductImportSheetName(workbook.SheetNames);
   if (!name) throw new ProductImportTemplateError("EMPTY_FILE");
   const sheet = workbook.Sheets[name];
@@ -33,7 +33,7 @@ export function parseProductImportWorkbook(workbook: XLSX.WorkBook) {
       }
     }
   }
-  return parseProductImportWorksheet(aoa);
+  return parseProductImportWorksheet(aoa, options);
 }
 
 /** Build the exact workbook downloaded by the Products import modal. */

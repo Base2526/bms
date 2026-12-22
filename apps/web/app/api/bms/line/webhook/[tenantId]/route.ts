@@ -29,7 +29,7 @@ import {
 } from "@/lib/bms/channelHealth";
 import { claimInboundEvent, releaseUnprocessedInboundEvent } from "@/lib/bms/inboundEvents";
 import { reportBmsFailure } from "@/lib/bms/failureAlert";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { readBoundedBodyBytes, readBoundedWebhookText } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
@@ -381,9 +381,13 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
       if (botInfoSync.ok && hasVerifiedLineBotIdentity(botInfoSync.extra, cfg.access_token)) {
         processingCfg = { ...cfg, extra: botInfoSync.extra };
       } else {
+        // A revoked token ends here on every message: the shop goes silent, so leave a trace.
+        reportRouteFailure("POST /api/bms/line/webhook/[tenantId]",
+          Object.assign(new Error("LINE bot identity unavailable"), { code: "LINE_BOT_IDENTITY_UNAVAILABLE" }), req);
         return NextResponse.json({ error: "LINE bot identity unavailable" }, { status: 503 });
       }
-    } catch {
+    } catch (error) {
+      reportRouteFailure("POST /api/bms/line/webhook/[tenantId]", error, req);
       return NextResponse.json({ error: "LINE bot identity unavailable" }, { status: 503 });
     }
   }
