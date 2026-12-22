@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { posText, usePosLanguage } from '../../i18n/language';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -10,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useMutation, useQuery } from '@apollo/client';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { Card } from '../../components/Card';
@@ -50,10 +52,10 @@ function tableTone(table: FloorTable) {
 }
 
 function tableStatusLabel(table: FloorTable): string {
-  if (table.blocked) return 'ปิดใช้';
-  if (table.status === 'AVAILABLE') return 'ว่าง';
-  if (hasClosingCheck(table)) return 'กำลังคิดเงิน';
-  return 'มีลูกค้า';
+  if (table.blocked) return posText("ปิดใช้");
+  if (table.status === 'AVAILABLE') return posText("ว่าง");
+  if (hasClosingCheck(table)) return posText("กำลังคิดเงิน");
+  return posText("มีลูกค้า");
 }
 
 function tableSize(table: FloorTable) {
@@ -65,12 +67,15 @@ function clamp(value: number, min: number, max: number) {
 }
 
 export default function FloorScreen({ navigation }: Props) {
+  usePosLanguage();
   const { colors, spacing, typography, radius } = useTheme();
   const { width, isTablet } = useResponsive();
+  const bottomTabBarHeight = useBottomTabBarHeight();
   const { session } = useSession();
   const [areaId, setAreaId] = useState<string | null>(null);
   const [floorAreaHeight, setFloorAreaHeight] = useState(0);
   const [openingTakeaway, setOpeningTakeaway] = useState(false);
+  const takeawayInFlight = useRef(false);
   const [billPickerTable, setBillPickerTable] = useState<FloorTable | null>(
     null,
   );
@@ -153,8 +158,7 @@ export default function FloorScreen({ navigation }: Props) {
     const widthScale = naturalWidth > 0 ? viewportWidth / naturalWidth : 1;
     const heightScale = naturalHeight > 0 ? viewportHeight / naturalHeight : 1;
     return clamp(Math.min(widthScale, heightScale, 1.08), 0.72, 1.08);
-  }, [
-    contentBounds.height,
+  }, [contentBounds.height,
     contentBounds.width,
     useFloorPlan,
     viewportHeight,
@@ -195,12 +199,13 @@ export default function FloorScreen({ navigation }: Props) {
   }, [canvas.height, canvas.width, scale]);
 
   const openTakeawayCheck = async () => {
-    if (openingTakeaway) return;
+    if (takeawayInFlight.current) return;
     const credentials = session?.credentials;
     if (!credentials) {
-      Alert.alert('เปิดบิลไม่ได้', 'กรุณาเข้าใช้งานใหม่');
+      Alert.alert(posText("เปิดบิลไม่ได้"), posText("กรุณาเข้าใช้งานใหม่"));
       return;
     }
+    takeawayInFlight.current = true;
     setOpeningTakeaway(true);
     try {
       const response = await openCheck({
@@ -216,18 +221,19 @@ export default function FloorScreen({ navigation }: Props) {
         },
       });
       const opened = response.data?.bmsPosRestaurantOpenCheck.check;
-      if (!opened) throw new Error('เปิดบิลกลับบ้านไม่สำเร็จ');
-      await query.refetch();
+      if (!opened) throw new Error(posText("เปิดบิลกลับบ้านไม่สำเร็จ"));
+      await query.refetch().catch(() => undefined);
       getAppNavigation(navigation).navigate('CheckDetail', {
         checkId: opened.id,
         serviceMode: 'TAKEAWAY',
       });
     } catch (error) {
       Alert.alert(
-        'เปิดบิลกลับบ้านไม่สำเร็จ',
-        error instanceof Error ? error.message : 'กรุณาลองใหม่',
+        posText("เปิดบิลกลับบ้านไม่สำเร็จ"),
+        error instanceof Error ? error.message : posText("กรุณาลองใหม่"),
       );
     } finally {
+      takeawayInFlight.current = false;
       setOpeningTakeaway(false);
     }
   };
@@ -266,26 +272,23 @@ export default function FloorScreen({ navigation }: Props) {
           />
         </View>
         <Text style={[typography.caption, { color: colors.textMuted }]}>
-          {item.name} · {item.seats} ที่นั่ง
-        </Text>
+          {item.name} · {item.seats} {" " + posText("ที่นั่ง") + " "}</Text>
         {item.check ? (
           <View style={{ marginTop: spacing.md }}>
             <Text style={[typography.bodyStrong, { color: colors.text }]}>
-              {item.check.itemCount} รายการ · ฿{item.check.amountDue.toFixed(2)}
+              {item.check.itemCount} {" " + posText("รายการ · ฿")}{item.check.amountDue.toFixed(2)}
             </Text>
             {item.check.unsentCount > 0 ? (
               <Text
                 style={[typography.captionStrong, { color: colors.warning }]}
               >
-                ยังไม่ส่งครัว {item.check.unsentCount} รายการ
-              </Text>
+                {posText("ยังไม่ส่งครัว") + " "}{item.check.unsentCount} {" " + posText("รายการ") + " "}</Text>
             ) : null}
           </View>
         ) : null}
         {item.checks.length > 1 ? (
           <Text style={[typography.captionStrong, { color: colors.primary }]}>
-            {item.checks.length} บิล แยกชำระ
-          </Text>
+            {item.checks.length} {" " + posText("บิล แยกชำระ") + " "}</Text>
         ) : null}
       </Card>
     </Pressable>
@@ -444,8 +447,7 @@ export default function FloorScreen({ navigation }: Props) {
               ]}
               numberOfLines={1}
             >
-              {table.check.itemCount} รายการ
-            </Text>
+              {table.check.itemCount} {" " + posText("รายการ") + " "}</Text>
           ) : null}
         </View>
       </Pressable>
@@ -455,28 +457,27 @@ export default function FloorScreen({ navigation }: Props) {
   return (
     <ScreenContainer padded={false}>
       <View style={{ flex: 1, padding: spacing.lg }}>
-        <View style={styles.header}>
-          <View>
+        <View style={styles.screenHeader}>
+          <View style={styles.screenHeaderText}>
             <Text style={[typography.title, { color: colors.text }]}>
-              ผังโต๊ะ
-            </Text>
+              {posText("ผังโต๊ะ") + " "}</Text>
             <Text style={[typography.caption, { color: colors.textMuted }]}>
               {query.loading
-                ? 'กำลังโหลด…'
-                : `${visibleTables.length} โต๊ะในสาขานี้`}
+                ? posText("กำลังโหลด…")
+                : posText("{v0} โต๊ะในสาขานี้", { v0: visibleTables.length })}
             </Text>
           </View>
           {query.error ? (
             <Pressable onPress={() => query.refetch()}>
               <Text style={[typography.caption, { color: colors.danger }]}>
-                {query.error.message} · แตะเพื่อลองใหม่
-              </Text>
+                {query.error.message} {" " + posText("· แตะเพื่อลองใหม่") + " "}</Text>
             </Pressable>
           ) : null}
           <Button
-            label="เปิดบิลกลับบ้าน"
+            label={posText("เปิดบิลกลับบ้าน")}
             loading={openingTakeaway}
             disabled={!session || openingTakeaway}
+            style={isTablet ? undefined : styles.takeawayButtonPhone}
             onPress={() => {
               openTakeawayCheck().catch(() => undefined);
             }}
@@ -497,13 +498,14 @@ export default function FloorScreen({ navigation }: Props) {
               gap: spacing.sm,
               paddingTop: spacing.md,
               paddingBottom: spacing.xs,
+              alignItems: 'center',
             }}
           >
             {takeawayChecks.map(check => (
               <Pressable
                 key={check.id}
                 accessibilityRole="button"
-                accessibilityLabel={`บิลกลับบ้าน ${check.id.slice(0, 8)}`}
+                accessibilityLabel={posText("บิลกลับบ้าน {v0}", { v0: check.id.slice(0, 8) })}
                 onPress={() =>
                   getAppNavigation(navigation).navigate('CheckDetail', {
                     checkId: check.id,
@@ -521,10 +523,10 @@ export default function FloorScreen({ navigation }: Props) {
                 }}
               >
                 <Text style={[typography.bodyStrong, { color: colors.text }]}>
-                  กลับบ้าน #{check.id.slice(0, 8)}
+                  {posText("กลับบ้าน #")}{check.id.slice(0, 8)}
                 </Text>
                 <Text style={[typography.caption, { color: colors.textMuted }]}>
-                  {check.itemCount} รายการ · ฿{check.amountDue.toFixed(2)}
+                  {check.itemCount} {" " + posText("รายการ · ฿")}{check.amountDue.toFixed(2)}
                 </Text>
                 {check.unsentCount > 0 ? (
                   <Text
@@ -533,8 +535,7 @@ export default function FloorScreen({ navigation }: Props) {
                       { color: colors.warning },
                     ]}
                   >
-                    ยังไม่ส่งครัว {check.unsentCount} รายการ
-                  </Text>
+                    {posText("ยังไม่ส่งครัว") + " "}{check.unsentCount} {" " + posText("รายการ") + " "}</Text>
                 ) : null}
               </Pressable>
             ))}
@@ -551,6 +552,7 @@ export default function FloorScreen({ navigation }: Props) {
               gap: spacing.sm,
               paddingTop: spacing.md,
               paddingBottom: spacing.xs,
+              alignItems: 'center',
             }}
           >
             {areas.map(area => {
@@ -561,20 +563,26 @@ export default function FloorScreen({ navigation }: Props) {
                   onPress={() => setAreaId(area.id)}
                   style={{
                     paddingHorizontal: spacing.md,
-                    paddingVertical: spacing.sm,
+                    minHeight: 44,
+                    paddingVertical: spacing.xs,
                     borderRadius: radius.pill,
                     backgroundColor: selected ? colors.primary : colors.surface,
                     borderWidth: StyleSheet.hairlineWidth,
                     borderColor: selected ? colors.primary : colors.border,
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                 >
                   <Text
                     style={[
                       typography.bodyStrong,
+                      styles.areaChipText,
                       {
                         color: selected ? colors.primaryText : colors.text,
                       },
                     ]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
                   >
                     {area.name}
                   </Text>
@@ -633,7 +641,12 @@ export default function FloorScreen({ navigation }: Props) {
             data={data}
             numColumns={columns}
             keyExtractor={(table, index) => table?.id ?? `filler-${index}`}
-            contentContainerStyle={{ gap: spacing.md, paddingTop: spacing.md }}
+            style={styles.gridList}
+            contentContainerStyle={{
+              gap: spacing.md,
+              paddingTop: spacing.md,
+              paddingBottom: bottomTabBarHeight + spacing.lg,
+            }}
             columnWrapperStyle={{ gap: spacing.md }}
             renderItem={({ item }) =>
               item ? renderGridCard(item) : <View style={{ flex: 1 }} />
@@ -664,7 +677,7 @@ export default function FloorScreen({ navigation }: Props) {
             ]}
           >
             <Text style={[typography.title, { color: colors.text }]}>
-              เลือกบิล {billPickerTable?.code}
+              {posText("เลือกบิล") + " "}{billPickerTable?.code}
             </Text>
             <ScrollView contentContainerStyle={{ gap: spacing.sm }}>
               {(billPickerTable?.checks ?? []).map(check => (
@@ -672,9 +685,7 @@ export default function FloorScreen({ navigation }: Props) {
                   key={check.id}
                   fullWidth
                   variant="secondary"
-                  label={`บิล ${check.splitGroupNo} · ${
-                    check.itemCount
-                  } รายการ · ฿${check.amountDue.toFixed(2)}`}
+                  label={posText("บิล {v0} · {v1} รายการ · ฿{v2}", { v0: check.splitGroupNo, v1: check.itemCount, v2: check.amountDue.toFixed(2) })}
                   onPress={() => {
                     const tableId = billPickerTable?.id;
                     setBillPickerTable(null);
@@ -689,7 +700,7 @@ export default function FloorScreen({ navigation }: Props) {
               ))}
             </ScrollView>
             <Button
-              label="ปิด"
+              label={posText("ปิด")}
               variant="secondary"
               fullWidth
               onPress={() => setBillPickerTable(null)}
@@ -702,11 +713,33 @@ export default function FloorScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
+  screenHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  screenHeaderText: {
+    flex: 1,
+    minWidth: 0,
+    paddingTop: 2,
+  },
+  takeawayButtonPhone: {
+    paddingHorizontal: 18,
+    alignSelf: 'flex-start',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  areaChipText: {
+    lineHeight: 22,
+    includeFontPadding: false,
+  },
+  gridList: {
+    flex: 1,
   },
   floorCanvas: {
     borderWidth: StyleSheet.hairlineWidth,

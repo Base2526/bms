@@ -258,6 +258,22 @@ export const SYSTEM_FAQ: readonly SystemFaq[] = [
     ),
   },
   {
+    id: "faq.board-game-single-checkin-split-payment",
+    guideId: "pos.board-game-table",
+    question: both(
+      "ร้านบอร์ดเกมเช็คอินกลุ่มเดียว แต่แยกจ่ายรายคนได้ไหม",
+      "Can a board-game group check in once but pay separately per person?"
+    ),
+    answer: both(
+      "ได้ — เปิดโต๊ะครั้งเดียว แล้วตอนเพิ่มผู้เล่นให้กำหนดเลขกลุ่มบิลของแต่ละคน เช่น บิล 1, บิล 2, บิล 3 คนที่ใช้เลขเดียวกันจะจ่ายรวมกัน ระหว่างเล่นให้เพิ่มสินค้าเข้ากลุ่มบิลที่ถูกต้อง และตอนเก็บเงินให้กดปิดบิล/เก็บเงินเฉพาะกลุ่มนั้น กลุ่มอื่นยังเล่นต่อได้ โต๊ะจะว่างเมื่อทุกกลุ่มชำระครบ",
+      "Yes. Open the table once, then assign each participant a bill group such as Bill 1, Bill 2, or Bill 3. People sharing the same number pay together. During play, add tab items to the correct bill group. At payment time, close and collect only that group; the other groups keep playing. The table becomes free only after every group has settled."
+    ),
+    aliases: lists(
+      ["เช็คอินครั้งเดียวแยกจ่าย", "ลงโต๊ะครั้งเดียวแยกบิล", "แยกจ่ายรายคนบอร์ดเกม", "มากลุ่มเดียวจ่ายแยก", "โต๊ะเดียวแยกจ่าย", "จ่ายแยกเป็นรายคน"],
+      ["check in once pay separately", "single check-in split payment", "split payment per person board game", "one group paying separately", "one table separate payments"]
+    ),
+  },
+  {
     id: "faq.missing-button",
     guideId: "permissions.action-unavailable",
     question: both(
@@ -276,10 +292,10 @@ export const SYSTEM_FAQ: readonly SystemFaq[] = [
   {
     id: "faq.ai-credit-usage",
     guideId: "billing.read-usage",
-    question: both("อยากรู้ว่าเครดิต AI หายไปกับงานไหน", "How do I see where AI credits were spent?"),
+    question: both("อยากรู้ว่า AI point หายไปกับงานไหน", "How do I see where AI points were spent?"),
     answer: both(
-      "เปิด Billing เพื่อดู usage breakdown และ ledger ของรอบบิล ระบบแยก charged credits, provider calls และ estimated cost ออกจากกัน ถ้าสงสัยว่าคำตอบ AI แปลกหรือใช้ tool ผิด ให้เปิด AI Quality ควบคู่กันเพื่อดูตัวอย่างงานและ failure cases",
-      "Open Billing to review the usage breakdown and billing ledger. The system separates charged credits, provider calls, and estimated cost. If the concern is about strange AI behavior or failed tools, open AI Quality alongside it to inspect samples and failure cases."
+      "เปิด Billing เพื่อดู usage breakdown และ ledger ของรอบบิล ระบบแยก charged points, provider calls และ estimated cost ออกจากกัน ถ้าสงสัยว่าคำตอบ AI แปลกหรือใช้ tool ผิด ให้เปิด AI Quality ควบคู่กันเพื่อดูตัวอย่างงานและ failure cases",
+      "Open Billing to review the usage breakdown and billing ledger. The system separates charged points, provider calls, and estimated cost. If the concern is about strange AI behavior or failed tools, open AI Quality alongside it to inspect samples and failure cases."
     ),
     aliases: lists(
       ["เครดิตหมด", "ค่าใช้จ่าย AI", "AI ใช้เครดิตเท่าไร", "บิลค่า AI"],

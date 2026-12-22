@@ -1,4 +1,4 @@
-# BMS Retail Local GA readiness
+# BMS POS+ Retail Local GA readiness
 
 Assessment date: 2026-09-25. This file records the evidence boundary; it is not itself evidence.
 
@@ -16,7 +16,11 @@ remain open. Pilot artifacts must not use the `stable` channel or be represented
 | Signed release envelope and immutable component hashes | Implemented | agent + JS verifier tests |
 | Resumable per-release staging | Implemented | agent tests; state is release-version scoped |
 | Ubuntu bootstrap package | Implemented candidate | CI builds and inspects `.deb` |
-| Windows bootstrap definition | Implemented candidate | Windows CI parses scripts and smoke-builds unsigned EXE |
+| Windows bootstrap definition | Implemented candidate | Windows CI builds unsigned EXEs and executes POS/Server child-success, failure, cancellation and Server reboot-required scenarios; offline/signature/download failures are exercised through the POS setup script; DISM 3010 and WSL NUL-name handling have regression tests |
+| macOS online bootstrap | Implemented candidate | Native macOS CI builds payload-free Apple Silicon/Intel `.pkg` and POS-only `.dmg` files capped at 25 MiB; hardware acceptance and signing remain open |
+| Bootstrap failure handling | Automated scenarios | Native macOS progress renderer receives omitted fields, retry and heartbeat events; Go tests exercise interrupted downloads, ignored Range and a complete body without EOF; these fixtures do not qualify a full shop install |
+| Interrupted first-install retry | Automated scenarios | Agent 0.5.3 subprocess-kill/resume, OS lock release, corrupt-state/prefix repair, Range validation and atomic runtime-file checks; Windows receipt/import-directory and Linux/macOS late-setup retry fixtures. Physical power-loss, registered-VM corruption and lost one-time pairing-token recovery still need clean-host acceptance |
+| Data-preserving uninstall | Automated scenarios | Disposable Linux container exercises both uninstall and DEB removal with a stuck service; macOS VM-stop fixture and Windows partial-install cleanup preserve sentinel data/secrets |
 | Private runtime and loopback-only services | Implemented | Compose/installer contract tests |
 | Encrypted logical backup and guarded restore | Implemented candidate | lifecycle contract tests; replacement drill still required |
 | Scheduled encrypted off-host backup | Implemented candidate | Windows/Ubuntu scheduler, separate-destination guard, age recipient encryption, checksums, retention and stale/failure status; restore sampling still required |
@@ -33,10 +37,11 @@ remain open. Pilot artifacts must not use the `stable` channel or be represented
 | Production release key custody | Operations/security | Key generated and used only by an isolated signing service; rotation and recovery runbook tested |
 | Windows package trust | External signing | Authenticode-sign bootstrap, agent, and Desktop; verify timestamp and SmartScreen installation evidence |
 | Linux package trust | External signing | Signed repository/package metadata and clean-host verification |
+| macOS package trust | External signing | Developer ID-sign and notarize both architecture-specific bootstraps and Desktop components; verify Gatekeeper on clean Apple Silicon and Intel Macs |
 | Replacement-machine restore | Hardware evidence | Restore database, storage and encryption keys to a different supported host and reconcile totals |
 | Failure recovery | Hardware evidence | Power loss, disk full, forced restart and suspend/resume runs with retained data and auditable outcomes |
 | Peripheral certification | Hardware evidence | Named printer, scanner, drawer and customer-display matrix for each supported target |
-| Clean-machine acceptance | Release evidence | Exact signed release on Windows 11, Windows 10 IoT LTSC 2021 and Ubuntu 24.04; transition targets remain separate |
+| Clean-machine acceptance | Release evidence | Exact signed release on Windows 11, Windows 10 IoT LTSC 2021, Ubuntu 24.04, macOS 15 Apple Silicon and macOS 15 Intel; transition/pilot targets remain separate |
 | Encrypted off-host backup qualification | Hardware + operations evidence | Run scheduled export to a real supported destination, alert on a forced failure, restore a retained sample to a replacement host and reconcile totals |
 | Remote diagnostics qualification | Privacy + operations evidence | Verify the existing explicit-consent redacted bundle on the exact local release and approve the support transport/retention procedure |
 | Licensing back-office qualification | Deployment + operations evidence | Deploy the activation/token-bound receiver, restrict platform-admin access, exercise one-use redemption, duplicate/key/chain alerts, retry-safe commercial actions, follow-up acknowledgement and replacement-device transfer, and approve the customer-resolution runbook; never a runtime kill switch |

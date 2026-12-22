@@ -13,8 +13,10 @@
 // =============================================================
 
 import type { PoolClient } from "pg";
-import { getClient, query } from "@/lib/db";
+import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
+import { assertNoQualityHold, LotQualityHoldError, type QualityHoldRejection } from "./lotQuality";
 import { recordMovement } from "./movements";
 import { insertWithDailyDocNo } from "./dailyDocNo";
 import {
@@ -77,14 +79,33 @@ export type StockCount = {
 const toISO = (v: unknown): string =>
   v instanceof Date ? v.toISOString() : String(v ?? "");
 
+function locationAllowed(allowed: string[] | null | undefined, locationId: string): boolean {
+  return !allowed || allowed.includes(locationId);
+}
+
+/** A saved retry result must never bypass today's branch restriction. */
+async function countVisibleInTx(
+  client: PoolClient, tenantId: string, countId: string, allowedLocationIds?: string[] | null,
+): Promise<boolean> {
+  if (allowedLocationIds == null) return true;
+  const found = await client.query(
+    `SELECT 1 FROM bms_stock_counts
+      WHERE tenant_id = $1 AND id = $2 AND location_id = ANY($3::uuid[])`,
+    [tenantId, countId, allowedLocationIds],
+  );
+  return Boolean(found.rowCount);
+}
+
 export async function listStockCounts(
   tenantId: string,
   status?: StockCountStatus | null,
   limit = 50,
   id?: string | null,
   locationId?: string | null,
+  /** `null`/omitted = every branch (unrestricted actor or a device already pinned to its branch). */
+  allowedLocationIds?: string[] | null,
 ): Promise<StockCount[]> {
-  const res = await query<any>(
+  const res = await queryInTenantTx<any>(tenantId,
     `SELECT c.*, l.name AS location_name, COALESCE(u.name, u.email) AS created_by_name
        FROM bms_stock_counts c
        LEFT JOIN bms_locations l ON l.id = c.location_id AND l.tenant_id = c.tenant_id
@@ -93,6 +114,7 @@ export async function listStockCounts(
         AND ($2::text IS NULL OR c.status = $2)
         AND ($4::uuid IS NULL OR c.id = $4)
         AND ($5::uuid IS NULL OR c.location_id = $5)
+        AND ($6::uuid[] IS NULL OR c.location_id = ANY($6::uuid[]))
       ORDER BY c.created_at DESC
       LIMIT $3`,
     [
@@ -101,11 +123,12 @@ export async function listStockCounts(
       Math.min(Math.max(limit, 1), 200),
       id ?? null,
       locationId ?? null,
+      allowedLocationIds ?? null,
     ],
   );
   if (!res.rows.length) return [];
 
-  const items = await query<any>(
+  const items = await queryInTenantTx<any>(tenantId,
     `SELECT i.*, p.name AS product_name
        FROM bms_stock_count_items i
        LEFT JOIN bms_products p ON p.sku = i.product_sku AND p.tenant_id = i.tenant_id
@@ -150,8 +173,9 @@ export async function listStockCounts(
 export async function getStockCount(
   tenantId: string,
   id: string,
+  allowedLocationIds?: string[] | null,
 ): Promise<StockCount | null> {
-  const counts = await listStockCounts(tenantId, null, 1, id);
+  const counts = await listStockCounts(tenantId, null, 1, id, null, allowedLocationIds);
   return counts[0] ?? null;
 }
 
@@ -165,7 +189,14 @@ export async function createStockCount(input: {
   note?: string | null;
   createdBy: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<CreateCountResult> {
+  if (!input.idempotencyKey?.trim() || input.idempotencyKey.trim().length < 8 || input.idempotencyKey.trim().length > 200) {
+    return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
+  }
+  if (input.allowedLocationIds && !input.allowedLocationIds.includes(input.locationId)) {
+    return { status: "INVALID", reason: "ไม่มีสิทธิ์นับสต็อกของสาขานี้" };
+  }
   const idempotency = inventoryIdempotency(
     "count.create",
     input.idempotencyKey,
@@ -261,10 +292,11 @@ export async function recordCountItem(input: {
   note?: string | null;
   actorUserId: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<CountItemResult> {
   const size = input.size.trim().toUpperCase();
-  const counted = Math.trunc(Number(input.countedQty));
-  if (!Number.isInteger(counted) || counted < 0)
+  const counted = input.countedQty;
+  if (!Number.isInteger(counted) || counted < 0 || counted > 2_147_483_647)
     return { status: "INVALID", reason: "จำนวนที่นับได้ไม่ถูกต้อง" };
   const idempotency = inventoryIdempotency("count.item", input.idempotencyKey, {
     countId: input.countId,
@@ -279,6 +311,10 @@ export async function recordCountItem(input: {
     await beginTenantTx(client, input.tenantId, {
       editorId: input.actorUserId,
     });
+    if (!(await countVisibleInTx(client, input.tenantId, input.countId, input.allowedLocationIds))) {
+      await client.query("ROLLBACK");
+      return { status: "NOT_FOUND" };
+    }
     const replay = await replayInventoryResult<CountItemResult>(
       client,
       input.tenantId,
@@ -296,7 +332,8 @@ export async function recordCountItem(input: {
       `SELECT status, location_id FROM bms_stock_counts WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [input.tenantId, input.countId],
     );
-    if (!head.rowCount) {
+    // A count in a branch the actor cannot see does not exist for them.
+    if (!head.rowCount || !locationAllowed(input.allowedLocationIds, head.rows[0].location_id)) {
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
     }
@@ -305,13 +342,42 @@ export async function recordCountItem(input: {
       return { status: "WRONG_STATE", current: head.rows[0].status };
     }
 
-    const prod = await client.query(
-      `SELECT 1 FROM bms_products WHERE tenant_id = $1 AND sku = $2`,
+    const prod = await client.query<{
+      serial_tracked: boolean;
+      is_bundle: boolean;
+      stock_policy: string;
+      lot_tracking: boolean;
+      expiry_tracking: boolean;
+    }>(
+      `SELECT p.serial_tracked, p.is_bundle,
+              COALESCE(policy.stock_policy, CASE WHEN p.is_bundle THEN 'BUNDLE' ELSE 'DIRECT' END) AS stock_policy,
+              COALESCE(policy.lot_tracking, false) AS lot_tracking,
+              COALESCE(policy.expiry_tracking, false) AS expiry_tracking
+         FROM bms_products p
+         LEFT JOIN bms_product_stock_policies policy
+           ON policy.tenant_id = p.tenant_id AND policy.product_sku = p.sku
+        WHERE p.tenant_id = $1 AND p.sku = $2`,
       [input.tenantId, input.sku],
     );
     if (!prod.rowCount) {
       await client.query("ROLLBACK");
       return { status: "INVALID", reason: `ไม่พบสินค้า ${input.sku}` };
+    }
+    const product = prod.rows[0];
+    if (
+      product.serial_tracked ||
+      product.is_bundle ||
+      product.lot_tracking ||
+      product.expiry_tracking ||
+      ["SERIALIZED", "BUNDLE", "RECIPE", "NON_STOCK"].includes(
+        product.stock_policy,
+      )
+    ) {
+      await client.query("ROLLBACK");
+      return {
+        status: "INVALID",
+        reason: `${input.sku} ต้องนับด้วย workflow เฉพาะ ไม่รองรับการนับแบบยอดรวม`,
+      };
     }
 
     const inv = await client.query<{ current_stock: number }>(
@@ -357,8 +423,10 @@ export async function recordCountItem(input: {
 }
 
 export type ApplyCountResult =
+  | QualityHoldRejection
   | { status: "APPLIED"; adjustedItems: number; varianceUnits: number }
   | { status: "NOT_FOUND" }
+  | { status: "INVALID"; reason: string }
   | { status: "WRONG_STATE"; current: StockCountStatus }
   | {
       status: "WOULD_BREAK_RESERVED";
@@ -379,6 +447,7 @@ export async function applyStockCount(input: {
   countId: string;
   actorUserId: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<ApplyCountResult> {
   const idempotency = inventoryIdempotency(
     "count.apply",
@@ -392,6 +461,10 @@ export async function applyStockCount(input: {
     await beginTenantTx(client, input.tenantId, {
       editorId: input.actorUserId,
     });
+    if (!(await countVisibleInTx(client, input.tenantId, input.countId, input.allowedLocationIds))) {
+      await client.query("ROLLBACK");
+      return { status: "NOT_FOUND" };
+    }
     const replay = await replayInventoryResult<ApplyCountResult>(
       client,
       input.tenantId,
@@ -411,7 +484,7 @@ export async function applyStockCount(input: {
         WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [input.tenantId, input.countId],
     );
-    if (!head.rowCount) {
+    if (!head.rowCount || !locationAllowed(input.allowedLocationIds, head.rows[0].location_id)) {
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
     }
@@ -426,11 +499,45 @@ export async function applyStockCount(input: {
       size: string;
       snapshot_qty: number;
       counted_qty: number;
+      serial_tracked: boolean;
+      is_bundle: boolean;
+      stock_policy: string;
+      lot_tracking: boolean;
+      expiry_tracking: boolean;
     }>(
-      `SELECT product_sku, size, snapshot_qty, counted_qty FROM bms_stock_count_items
-        WHERE tenant_id = $1 AND count_id = $2 ORDER BY id`,
+      `SELECT item.product_sku, item.size, item.snapshot_qty, item.counted_qty,
+              product.serial_tracked, product.is_bundle,
+              COALESCE(policy.stock_policy,
+                CASE WHEN product.is_bundle THEN 'BUNDLE' ELSE 'DIRECT' END) AS stock_policy,
+              COALESCE(policy.lot_tracking, false) AS lot_tracking,
+              COALESCE(policy.expiry_tracking, false) AS expiry_tracking
+         FROM bms_stock_count_items item
+         JOIN bms_products product
+           ON product.tenant_id = item.tenant_id AND product.sku = item.product_sku
+         LEFT JOIN bms_product_stock_policies policy
+           ON policy.tenant_id = product.tenant_id AND policy.product_sku = product.sku
+        WHERE item.tenant_id = $1 AND item.count_id = $2
+        ORDER BY item.id`,
       [input.tenantId, input.countId],
     );
+
+    const unsupported = items.rows.find(
+      (item) =>
+        item.serial_tracked ||
+        item.is_bundle ||
+        item.lot_tracking ||
+        item.expiry_tracking ||
+        ["SERIALIZED", "BUNDLE", "RECIPE", "NON_STOCK"].includes(
+          item.stock_policy,
+        ),
+    );
+    if (unsupported) {
+      await client.query("ROLLBACK");
+      return {
+        status: "INVALID" as const,
+        reason: `${unsupported.product_sku} ต้องนับด้วย workflow เฉพาะ ไม่รองรับการนับแบบยอดรวม`,
+      };
+    }
 
     let adjusted = 0;
     let varianceUnits = 0;
@@ -438,6 +545,18 @@ export async function applyStockCount(input: {
     for (const item of items.rows) {
       const delta = item.counted_qty - item.snapshot_qty;
       if (delta === 0) continue;
+      await assertNoQualityHold(client,input.tenantId,c.location_id,item.product_sku,item.size);
+      // Actual lot rows are authoritative even when policy flags were never enabled.
+      // assertNoQualityHold has already locked the summary row against lot writers.
+      const trackedLots = await client.query(
+        `SELECT 1 FROM bms_inventory_lots
+          WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4 LIMIT 1`,
+        [input.tenantId, c.location_id, item.product_sku, item.size],
+      );
+      if (trackedLots.rowCount) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: `${item.product_sku} มีล็อตอยู่แล้ว ไม่รองรับการนับแบบยอดรวม` };
+      }
 
       const inv = await client.query<{
         current_stock: number;
@@ -448,27 +567,27 @@ export async function applyStockCount(input: {
         [input.tenantId, c.location_id, item.product_sku, item.size],
       );
 
+      const current = Number(inv.rows[0]?.current_stock ?? 0);
+      const reserved = Number(inv.rows[0]?.reserved_stock ?? 0);
+      const wouldBe = current + delta;
+      // A missing summary is zero, not permission to silently skip a negative variance.
+      if (wouldBe < reserved) {
+        await client.query("ROLLBACK");
+        return {
+          status: "WOULD_BREAK_RESERVED",
+          sku: item.product_sku,
+          size: item.size,
+          reserved,
+          wouldBe,
+        };
+      }
       if (!inv.rowCount) {
-        if (delta < 0) continue; // ไม่มีแถวให้ลด — ข้าม
         await client.query(
           `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
            VALUES ($1,$2,$3,$4,$5,0)`,
           [input.tenantId, c.location_id, item.product_sku, item.size, delta],
         );
       } else {
-        const wouldBe = inv.rows[0].current_stock + delta;
-        // ของที่ลูกค้าจองไว้แล้วต้องไม่ถูกนับหายไป — ถ้าเลขที่นับได้ต่ำกว่าที่จองไว้
-        // แปลว่ามีปัญหาที่ต้องคนตัดสิน ไม่ใช่ให้ระบบเลือกข้างเงียบ ๆ
-        if (wouldBe < inv.rows[0].reserved_stock) {
-          await client.query("ROLLBACK");
-          return {
-            status: "WOULD_BREAK_RESERVED",
-            sku: item.product_sku,
-            size: item.size,
-            reserved: inv.rows[0].reserved_stock,
-            wouldBe,
-          };
-        }
         await client.query(
           `UPDATE bms_inventory SET current_stock = current_stock + $5, updated_at = now()
             WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4`,
@@ -523,6 +642,7 @@ export async function applyStockCount(input: {
     try {
       await client.query("ROLLBACK");
     } catch {}
+    if (err instanceof LotQualityHoldError) return err.result;
     throw err;
   } finally {
     client.release();
@@ -534,6 +654,7 @@ export async function cancelStockCount(input: {
   countId: string;
   actorUserId: string;
   idempotencyKey?: string | null;
+  allowedLocationIds?: string[] | null;
 }): Promise<
   | { status: "OK" }
   | { status: "NOT_FOUND" }
@@ -551,6 +672,10 @@ export async function cancelStockCount(input: {
     await beginTenantTx(client, input.tenantId, {
       editorId: input.actorUserId,
     });
+    if (!(await countVisibleInTx(client, input.tenantId, input.countId, input.allowedLocationIds))) {
+      await client.query("ROLLBACK");
+      return { status: "NOT_FOUND" };
+    }
     const replay = await replayInventoryResult<{ status: "OK" }>(
       client,
       input.tenantId,
@@ -565,14 +690,17 @@ export async function cancelStockCount(input: {
       `UPDATE bms_stock_counts
           SET status = 'CANCELLED', cancelled_by = $3, cancelled_at = now(), updated_at = now()
         WHERE tenant_id = $1 AND id = $2 AND status = 'DRAFT'
+          AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))
         RETURNING count_no`,
-      [input.tenantId, input.countId, input.actorUserId],
+      [input.tenantId, input.countId, input.actorUserId, input.allowedLocationIds ?? null],
     );
 
     if (!res.rowCount) {
       const cur = await client.query<{ status: StockCountStatus }>(
-        `SELECT status FROM bms_stock_counts WHERE tenant_id = $1 AND id = $2`,
-        [input.tenantId, input.countId],
+        `SELECT status FROM bms_stock_counts
+          WHERE tenant_id = $1 AND id = $2
+            AND ($3::uuid[] IS NULL OR location_id = ANY($3::uuid[]))`,
+        [input.tenantId, input.countId, input.allowedLocationIds ?? null],
       );
       await client.query("ROLLBACK");
       if (!cur.rowCount) return { status: "NOT_FOUND" };

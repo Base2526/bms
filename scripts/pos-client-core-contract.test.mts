@@ -18,6 +18,89 @@ import {
   visiblePosPinSlots,
 } from "../packages/pos-client-core/src/posPin.ts";
 import { receiptPayloadFromPosSale } from "../apps/web/lib/pos/posSaleReceipt.ts";
+import { buildReceipt } from "../apps/web/lib/pos/escpos.ts";
+import { runWithOperationTimeout, PosConnectionError } from "../packages/pos-client-core/src/operation.ts";
+import { describePosConnectionFailure, posConnectionMode } from "../packages/pos-client-core/src/connectionFailure.ts";
+import { POS_DIAGNOSTIC_OPERATIONS, isAllowedPosDiagnosticAction,
+  safePosDiagnosticErrorCode, safePosDiagnosticOperation, safePosDiagnosticReason,
+  safePosDiagnosticRoute } from "../packages/pos-client-core/src/diagnosticOperations.ts";
+
+test("POS diagnostic operation allowlist tracks the shipped mobile and desktop queries", () => {
+  const sources = ["../apps/mobile/src/graphql/operations.graphql", "../apps/web/lib/pos/mobileFlowGraphql.ts"];
+  const names = new Set<string>();
+  for (const source of sources) {
+    const document = readFileSync(new URL(source, import.meta.url), "utf8");
+    for (const match of document.matchAll(/\b(?:query|mutation|subscription)\s+([A-Za-z][A-Za-z0-9]*)/g)) names.add(match[1]);
+  }
+  assert.deepEqual([...POS_DIAGNOSTIC_OPERATIONS].sort(), [...names].sort());
+  assert.equal(safePosDiagnosticOperation("customer_0891123456"), "Unknown");
+  assert.equal(isAllowedPosDiagnosticAction("network.MobilePosSale"), true);
+  assert.equal(isAllowedPosDiagnosticAction("network.CustomerPhone0891123456"), false);
+  const desktopOperations = JSON.parse(readFileSync(new URL("../apps/desktop/src/diagnostic-operations.json", import.meta.url), "utf8"));
+  assert.deepEqual(desktopOperations, [...POS_DIAGNOSTIC_OPERATIONS]);
+  assert.equal(safePosDiagnosticRoute("/api/pos/restaurant/checks/12345678-1234-1234-1234-123456789abc"),
+    "/api/pos/restaurant/checks");
+  assert.equal(safePosDiagnosticRoute("/api/pos/restaurant/checks/customer-phone-0891123456"), null);
+  assert.equal(safePosDiagnosticRoute("/api/pos/restaurant/kiosk"), "/api/pos/restaurant/kiosk");
+  assert.equal(safePosDiagnosticRoute("/api/pos/restaurant/kiosk?token=secret"), null);
+  assert.equal(safePosDiagnosticRoute("/api/pos/session?token=secret"), null);
+  for (const route of ["/api/pos/scan", "/api/pos/recent-sales", "/api/pos/shift-report"])
+    assert.equal(safePosDiagnosticRoute(route), route);
+  for (const source of ["../apps/web/app/(pos)/pos/page.tsx",
+    "../apps/web/components/pos-desktop/DesktopPosRenderer.tsx"]) {
+    const document = readFileSync(new URL(source, import.meta.url), "utf8");
+    for (const match of document.matchAll(/\/api\/pos\/[a-z][a-z0-9/-]*/g))
+      assert.ok(safePosDiagnosticRoute(match[0]), `${source}: ${match[0]} needs a safe route family`);
+  }
+  assert.equal(safePosDiagnosticRoute("/api/pos/scan?code=CUSTOMER_0891123456"), null);
+  assert.equal(safePosDiagnosticErrorCode("CUSTOMER_0900000000"), "POS_UNKNOWN_ERROR");
+  assert.equal(safePosDiagnosticErrorCode("POS_TIMEOUT"), "POS_TIMEOUT");
+  assert.equal(safePosDiagnosticReason("event_too_old"), "event_too_old");
+  assert.equal(safePosDiagnosticReason("customer_john"), null);
+});
+
+test("HTTP remains available when only realtime disconnects", () => {
+  assert.equal(posConnectionMode('online', 'offline'), 'fallback');
+  assert.equal(posConnectionMode('online', 'reconnecting'), 'fallback');
+  assert.equal(posConnectionMode('online', 'connected'), 'online');
+  assert.equal(posConnectionMode('offline', 'connected'), 'offline');
+  assert.equal(posConnectionMode('checking', 'offline'), 'checking');
+});
+
+test("a generic native network failure does not invent DNS or TLS as its subcause", () => {
+  const failure = describePosConnectionFailure(new TypeError("Network request failed: private URL"));
+  assert.equal(failure.code, "POS_NETWORK");
+  assert.equal(failure.outcome, "read_failed");
+  assert.ok(!/DNS|TLS|private URL/.test(failure.message));
+});
+
+test("browser session deadline is a timeout, not a cancelled sale or invented DNS failure", () => {
+  const failure = describePosConnectionFailure({ name: "TimeoutError" }, false);
+  assert.equal(failure.code, "POS_TIMEOUT");
+  assert.equal(failure.outcome, "read_failed");
+});
+
+test("shared Desktop/native deadline rejects a non-aborting transport and ignores its late completion", { timeout: 1000 }, async () => {
+  let complete!: (value: string) => void;
+  let signal!: AbortSignal;
+  let calls = 0;
+  const pending = runWithOperationTimeout(requestSignal => {
+    calls++;
+    signal = requestSignal;
+    return new Promise<string>(resolve => { complete = resolve; });
+  }, 10);
+  await assert.rejects(pending, PosConnectionError);
+  assert.equal(signal.aborted, true);
+  complete('late success');
+  await assert.rejects(pending, PosConnectionError);
+  assert.equal(calls, 1);
+});
+
+test("shared deadline preserves success and synchronous validation failures", async () => {
+  assert.equal(await runWithOperationTimeout(async () => 'server result', 10), 'server result');
+  const failure = new Error('invalid local input');
+  await assert.rejects(runWithOperationTimeout(() => { throw failure; }, 10), error => error === failure);
+});
 
 const desktopRenderer = readFileSync(
   new URL("../apps/web/components/pos-desktop/DesktopPosRenderer.tsx", import.meta.url),
@@ -72,11 +155,17 @@ test("an unopened shift blocks checkout even after cashier verification", () => 
 test("shared payment validation balances split tender and computes cash change", () => {
   const result = validatePayments(250, [
     { id: "cash", method: "cash", amount: 100, tendered: 120 },
-    { id: "qr", method: "qr", amount: 150, reference: "TX-1" },
+    { id: "qr", method: "qr", amount: 150 },
   ]);
   assert.equal(result.canConfirm, true);
   assert.equal(result.paidTotal, 250);
   assert.equal(calculateCashChange(100, 120), 20);
+
+  const cardWithoutReference = validatePayments(250, [
+    { id: "card", method: "card", amount: 250 },
+  ]);
+  assert.equal(cardWithoutReference.canConfirm, false);
+  assert.ok(cardWithoutReference.errors.includes("บัตรเครดิต ต้องมีเลขอ้างอิงทดสอบ"));
 });
 
 test("every POS client uses the shared numeric 4-8 digit PIN policy", () => {
@@ -92,7 +181,7 @@ test("every POS client uses the shared numeric 4-8 digit PIN policy", () => {
   assert.equal(visiblePosPinSlots("123456"), 6);
 });
 
-test("catalog cards show stock for the same variant that clicking will sell", () => {
+test("catalog display price and stock describe the same variant; desktop multi-size cards require a choice", () => {
   const item42 = selectPosCatalogCardVariant({
     price: 149,
     availableTotal: 99,
@@ -119,6 +208,7 @@ test("catalog cards show stock for the same variant that clicking will sell", ()
   assert.equal(item453.variant?.size, "L");
   assert.equal(item453.available, 48);
   assert.notEqual(item42.available, 99, "the all-size total must not label the selected L variant");
+  assert.match(desktopRenderer, /addProduct\(item\.sku, item\.availableSizes\.length > 1 \? undefined : selectedVariant\?\.size\)/);
 });
 
 test("desktop POS overlaps the first catalogue read with cashier PIN entry", () => {
@@ -192,7 +282,7 @@ test("desktop startup reuses its compatible route without rendering the app twic
   assert.doesNotMatch(showPos, /method: "GET"/);
   assert.match(
     showPos,
-    /const cachedEntryPath = cachedPosEntryPath\(pairing\.posEntryPath\);\s*const entryPath = cachedEntryPath \?\? await probeEntryPath\(\);\s*await loadPosUrl/,
+    /const cachedEntryPath = cachedPosEntryPath\(pairing\.posEntryPath\);\s*const entryPath = cachedEntryPath \?\? await probeEntryPath\(\);\s*if \(!current\(\)\) return;\s*await loadPosUrl/,
   );
   assert.match(showPos, /void probeEntryPath\(\)\.then/);
   assert.match(
@@ -212,6 +302,19 @@ test("desktop refresh uses one in-place contract across retail, restaurant, and 
   assert.match(boardGameRenderer, /feed\.refreshNow\(\)/);
   assert.match(retailRenderer, /refreshSignal === handledRefreshSignal\.current/);
   assert.match(desktopRenderer, /Command\/Ctrl \+ Shift \+ R[\s\S]*?โหลดแอปใหม่ทั้งหมด ใช้เมื่อหน้าค้าง/);
+});
+
+test("desktop refresh status stays in the header without a workspace overlay", () => {
+  const header = desktopRenderer.slice(desktopRenderer.indexOf("<header className={styles.topbar}>"),
+    desktopRenderer.indexOf("</header>", desktopRenderer.indexOf("<header className={styles.topbar}>")));
+  assert.match(header, /styles\.refreshStatus[\s\S]*?role="status"[\s\S]*?aria-live="polite"/);
+  assert.match(header, /contentRefreshing \? posText\("กำลังอัปเดตข้อมูล…"\) : ""/);
+  assert.match(header, /contentRefreshing \? <div className=\{styles\.refreshProgress\} aria-hidden="true"/);
+  assert.doesNotMatch(desktopRenderer, /contentRefreshOverlay|เมนู ผู้ปฏิบัติงาน และกะจะยังคงอยู่/);
+  const css = readFileSync(new URL("../apps/web/components/pos-desktop/DesktopPosRenderer.module.css", import.meta.url), "utf8");
+  assert.match(css, /\.refreshProgress \{[^}]*position: absolute;[^}]*height: 3px;/);
+  assert.match(css, /prefers-reduced-motion: reduce[\s\S]*?\.refreshProgress::after \{ animation: none;/);
+  assert.doesNotMatch(css, /\.contentRefreshOverlay/);
 });
 
 test("desktop header keeps cashier identity without a permanent legacy-sales escape button", () => {
@@ -275,7 +378,7 @@ test("restaurant other-work modules keep the restaurant identity in the desktop 
 
 test("desktop rail provides professional help and real app-version diagnostics", () => {
   assert.match(desktopRenderer, /ช่วยเหลือ/);
-  assert.match(desktopRenderer, /เกี่ยวกับ BMS POS/);
+  assert.match(desktopRenderer, /เกี่ยวกับ BMS POS\+/);
   assert.match(
     desktopRenderer,
     /className=\{styles\.railFooter\}[\s\S]*?openDesktopInfoDialog\("help"\)[\s\S]*?openDesktopInfoDialog\("about"\)/,
@@ -285,7 +388,7 @@ test("desktop rail provides professional help and real app-version diagnostics",
     desktopRenderer.indexOf('className={styles.accountPopover}'),
     desktopRenderer.indexOf('</details>', desktopRenderer.indexOf('className={styles.accountPopover}')),
   );
-  assert.doesNotMatch(accountPopover, /ช่วยเหลือ|เกี่ยวกับ BMS POS/);
+  assert.doesNotMatch(accountPopover, /ช่วยเหลือ|เกี่ยวกับ BMS POS\+/);
   assert.match(accountPopover, /เปิดระบบหลังบ้าน/);
   assert.match(accountPopover, /openAdminBackoffice/);
   assert.match(desktopRenderer, /window\.open\("\/pos\/manual"/);
@@ -306,7 +409,7 @@ test("desktop checkout does not repeat the payment selector for a single tender"
   );
   assert.match(
     desktopRenderer,
-    /const paymentCount = payments\.length;[\s\S]*?\}, \[paymentCount, total\]\);/,
+    /const paymentCount = payments\.length;[\s\S]*?\}, \[paymentCount, total, busy\]\);/,
     "returning from split to one tender must restore the authoritative total",
   );
 });
@@ -328,7 +431,7 @@ test("desktop POS alerts expose a close control on every operating surface", () 
   assert.match(desktopRenderer, /serviceCalls\.length > 0/);
   assert.match(desktopRenderer, /\/api\/pos\/restaurant\/service-calls/);
   assert.match(desktopRenderer, /action: completing \? "service\.complete" : "service\.acknowledge"/);
-  assert.match(desktopRenderer, /call\.status === "PENDING" \? "รับเรื่อง" : "เสร็จสิ้น"/);
+  assert.match(desktopRenderer, /call\.status === "PENDING" \? posText\("รับเรื่อง"\) : posText\("เสร็จสิ้น"\)/);
   assert.doesNotMatch(
     desktopRenderer,
     /setServiceCalls\(calls\.filter\(\(call\) => call\.status === "PENDING"\)\)/,
@@ -499,6 +602,38 @@ const saleStore = {
   fallbackPosNo: null,
 };
 
+test("A-gives-B receipt deducts 1458 exactly once and preserves saved cash evidence", () => {
+  for (const cash of [{ tendered: 9559, change: 0 }, { tendered: 12354, change: 2795 }]) {
+    const row = { ...saleRow, total: 9559, vat: null, cashTendered: cash.tendered, cashChange: cash.change,
+      lines: [
+        { receiptName: "Item 355", size: "L", packQty: 1, packPrice: 1963 },
+        { receiptName: "Item 100", size: "L", packQty: 1, packPrice: 4000 },
+        { receiptName: "Item 100", size: "S", packQty: 1, packPrice: 3596 },
+        { receiptName: "Item 102", size: "S", packQty: 1, packPrice: 1458 },
+      ],
+      discountLines: [{ label: "Promotion", amount: 1458 }],
+      promotionNotes: ["Gift is included in quantity and deducted below"],
+      payments: [{ method: "CASH", amount: 9559, ref: null, cashTendered: cash.tendered, cashChange: cash.change }],
+    };
+    const payload = receiptPayloadFromPosSale(row, { ...saleStore, languageMode: "en", vatRegistered: false });
+    assert.equal(payload.lines.length, 4);
+    assert.equal(payload.itemCount, 4);
+    assert.equal(payload.lines.reduce((sum, l) => sum + l.amount, 0), 11017);
+    assert.equal(payload.discountLines!.reduce((sum, d) => sum + d.amount, 0), 1458);
+    assert.equal(payload.total, 9559);
+    assert.equal(payload.tendered, cash.tendered);
+    assert.equal(payload.change, cash.change);
+    assert.equal(payload.payments![0].tendered, cash.tendered);
+    assert.equal(payload.payments![0].change, cash.change);
+    for (const columns of [32, 42]) {
+      const text = Buffer.from(buildReceipt(payload, { columns })).toString("latin1");
+      assert.equal(text.match(/-1,458\.00/g)?.length, 1, "never deduct the gift twice");
+      assert.ok(text.includes("9,559.00"));
+      assert.ok(text.includes(cash.change ? "12,354.00 / 2,795.00" : "9,559.00 / 0.00"));
+    }
+  }
+});
+
 test("the desktop receipt is the saved bill: list-price lines, discount lines and the tax split", () => {
   const payload = receiptPayloadFromPosSale(saleRow, saleStore);
   assert.deepEqual(payload.lines, [
@@ -530,6 +665,34 @@ test("a split payment prints every tender, and a store without VAT prints a plai
   assert.equal(plain.vat, null);
   assert.equal(plain.payments?.length, 1, "a legacy row without payment rows still prints its tender");
   assert.equal(plain.notes, null);
+});
+
+test("desktop receipt includes saved play-time charges and member details on reprint", () => {
+  const payload = receiptPayloadFromPosSale({
+    ...saleRow, total: 2505, discountLines: [],
+    lines: [{ receiptName: "Snack", size: "-", packQty: 1, packPrice: 25 },
+      { receiptName: "Drink", size: "-", packQty: 1, packPrice: 50 }],
+    extraLines: [{ label: "Play time", qty: 1, amount: 2430 }],
+    memberNo: "TEST-001", memberName: "Test member",
+    pointsEarned: 25, pointsBalance: 506, pointsExpiring: 31, pointsExpireAt: "2026-12-31T16:59:59Z",
+    promotionNotes: ["Saved promotion"],
+    boardGameTimeNotes: ["Saved rate: 50 THB/h; billed 120 min"],
+  }, saleStore);
+  assert.equal(payload.lines.reduce((sum, line) => sum + line.amount, 0), 2505);
+  assert.equal(payload.lines[2].name, "Play time");
+  assert.equal(payload.member?.pointsEarned, 25);
+  assert.equal(payload.member?.pointsBalance, 506);
+  assert.equal(payload.member?.pointsExpiring, 31);
+  assert.deepEqual(payload.promotionNotes, ["Saved promotion"]);
+  assert.deepEqual(payload.boardGameTimeNotes, ["Saved rate: 50 THB/h; billed 120 min"]);
+});
+
+test("explicit server null points override stale sale response and guests have no member block", () => {
+  const payload = receiptPayloadFromPosSale({ ...saleRow, memberNo: "TEST-001",
+    pointsEarned: null, pointsBalance: null }, saleStore, { pointsEarned: 10, pointsBalance: 20 });
+  assert.equal(payload.member?.pointsEarned, null);
+  assert.equal(payload.member?.pointsBalance, null);
+  assert.equal(receiptPayloadFromPosSale({ ...saleRow, pointsEarned: 10 }, saleStore).member, null);
 });
 
 test("desktop print reveals the receipt paper instead of printing a blank page", () => {
@@ -570,8 +733,8 @@ test("the compact screen sells bundles and recipe menus and still caps tracked s
   );
   retailHas(/incoming\.stockTracked && incoming\.available <= 0/, "only tracked stock can refuse an add");
   retailHas(
-    /delta > 0\s*&& target\.stockTracked\s*&& \(target\.qty \+ delta\) \* target\.baseQty > target\.available/,
-    "the + stepper must stop at tracked stock instead of failing at payment",
+    /delta > 0\s*&& target\.stockTracked\s*&& cartVariantBaseQty\(cart, target\) \+ delta \* target\.baseQty > target\.available/,
+    "the + stepper must cap combined base units across packs of the same variant before payment",
   );
   retailHas(/const sellable = item\.availability === "AVAILABLE";/, "the catalogue card follows the server");
   retailHas(/disabled=\{!sellable \|\| busy\}/, "a zero own-stock row must not disable a sellable card");

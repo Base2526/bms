@@ -23,6 +23,7 @@
 
 import type { ReceiptPayload } from "@/lib/pos/escpos";
 import { code39Bars } from "@/lib/pos/barcode";
+import ReceiptTaxQr from "./ReceiptTaxQr";
 import { receiptLabel, receiptLocale } from "@/lib/pos/receiptI18n";
 
 const money = (value: number, locale: string) =>
@@ -32,13 +33,13 @@ const money = (value: number, locale: string) =>
 export const RECEIPT_PRINT_ID = "pos-receipt";
 
 /** บาร์โค้ดเลขบิล — พนักงานสแกนตอนลูกค้าเอาบิลมาคืนของ แทนการพิมพ์เลขด้วยมือ */
-function ReceiptBarcode({ value }: { value: string }) {
+function ReceiptBarcode({ value, label }: { value: string; label: string }) {
   const code = code39Bars(value);
   if (!code) return null;
   const height = 36;
   return (
     <svg viewBox={`0 0 ${code.width} ${height}`} width="100%" height={height}
-      preserveAspectRatio="none" role="img" aria-label={`บาร์โค้ดเลขบิล ${value}`}
+      preserveAspectRatio="none" role="img" aria-label={`${label} ${value}`}
       style={{ display: "block" }}>
       {code.bars.map((bar, index) => (
         <rect key={index} x={bar.x} y={0} width={bar.width} height={height} fill="#000" />
@@ -74,6 +75,13 @@ export default function ReceiptPaper({ payload }: { payload: ReceiptPayload }) {
         <div>{payload.docTitle}</div>
       </div>
 
+      {payload.pickupQueueLabel && (
+        <div className="pos-receipt-head" style={{ borderTop: "1px dashed currentColor", borderBottom: "1px dashed currentColor", padding: "4px 0", margin: "4px 0" }}>
+          <div>{label("คิวของคุณ", "Your number")}</div>
+          <div style={{ fontSize: "2em", fontWeight: 700, lineHeight: 1.1 }}>{payload.pickupQueueLabel}</div>
+        </div>
+      )}
+
       {payload.billNo && <Row left={label("เลขที่บิล", "Bill No")} right={payload.billNo} />}
       {payload.serviceModeLabel && <Row left={label("ประเภท", "Type")} right={payload.serviceModeLabel} />}
       {(payload.notes ?? []).map((note, index) => (
@@ -87,6 +95,14 @@ export default function ReceiptPaper({ payload }: { payload: ReceiptPayload }) {
       ))}
       <div className="pos-receipt-rule" />
 
+      {Boolean(payload.boardGameTimeNotes?.length) && <strong>{label("รายละเอียดค่าเวลา (รวมในยอดแล้ว)", "Play time details (included)")}</strong>}
+      {(payload.boardGameTimeNotes ?? []).map((note, index) => (
+        <div key={`play-time-${index}`} style={{ overflowWrap: "anywhere" }}>{note}</div>
+      ))}
+      {Boolean(payload.boardGameTimeNotes?.length) && <div className="pos-receipt-rule" />}
+      {(payload.promotionNotes ?? []).map((note, index) => (
+        <div key={`promotion-${index}`} style={{ overflowWrap: "anywhere" }}>{note}</div>
+      ))}
       {(payload.discountLines ?? []).filter((line) => line.amount > 0).map((line, index) => (
         <Row key={`${line.label}-${index}`} left={line.label} right={`-${baht(line.amount)}`} />
       ))}
@@ -143,6 +159,7 @@ export default function ReceiptPaper({ payload }: { payload: ReceiptPayload }) {
         {payload.cashier && <div>{label("แคชเชียร์", "Cashier")} {payload.cashier}</div>}
       </div>
 
+      {payload.taxRequestUrl && <ReceiptTaxQr url={payload.taxRequestUrl} label={label("สแกนขอใบกำกับภาษีเต็มรูป", "Scan to request a tax invoice")}/>}
       {payload.member && <div className="pos-receipt-foot">
         {[payload.member.memberNo, payload.member.name].filter(Boolean).length > 0 && (
           <div>{label("สมาชิก", "Member")} {[payload.member.memberNo, payload.member.name].filter(Boolean).join(" ")}</div>
@@ -151,13 +168,19 @@ export default function ReceiptPaper({ payload }: { payload: ReceiptPayload }) {
           <Row left={label("แต้มที่ได้บิลนี้", "Points earned")} right={`+${payload.member.pointsEarned}`} />
         )}
         {payload.member.pointsBalance != null && (
-          <Row left={label("แต้มคงเหลือ", "Points balance")} right={String(payload.member.pointsBalance)} />
+          <Row left={label("แต้มคงเหลือปัจจุบัน", "Current points balance")} right={String(payload.member.pointsBalance)} />
+        )}
+        {payload.member.pointsExpiring != null && payload.member.pointsExpireAt && (
+          <>
+            <div>{label("แต้มหมดอายุครั้งถัดไป", "Next points expiry")}</div>
+            <Row left={new Date(payload.member.pointsExpireAt).toLocaleDateString(receiptLocale(mode), { timeZone: "Asia/Bangkok" })} right={String(payload.member.pointsExpiring)} />
+          </>
         )}
       </div>}
 
       {/* กฎเดียวกับ `buildReceipt`: barcodeValue ชนะ docNo — สลิปคืนต้องสแกนกลับไปหาบิลขายเดิม */}
       {(payload.barcodeValue ?? payload.docNo) && <div className="pos-receipt-foot">
-        <ReceiptBarcode value={(payload.barcodeValue ?? payload.docNo)!} />
+        <ReceiptBarcode label={receiptLabel(mode, "บาร์โค้ดเลขบิล", "Receipt barcode")} value={(payload.barcodeValue ?? payload.docNo)!} />
         <div>{payload.referenceDocNo ? `${label("บิลเดิม", "Original bill")} ` : ""}{payload.barcodeValue ?? payload.docNo}</div>
       </div>}
     </div>

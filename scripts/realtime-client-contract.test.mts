@@ -50,10 +50,11 @@ test("every operator POS uses one compact connection status instead of a blockin
   assert.match(provider, /pathname === "\/pos"/);
   assert.match(provider, /pathname\.startsWith\("\/pos\/restaurant"\)/);
   assert.match(desktopRenderer, /useRealtimeStatus\(\)/);
-  assert.match(desktopRenderer, /realtimeStatus === "connected"/);
+  assert.match(desktopRenderer, /posConnectionMode\(connection, realtimeStatus\)/);
+  assert.match(provider, /posConnectionMode\(apiStatus, status\)/);
   assert.match(desktopRenderer, /<PosConnectionStatus apiStatus=\{connection\}/);
-  assert.match(restaurantPos, /<PosConnectionStatus\s*\/>/);
-  assert.match(retailPos, /!embedded && <PosConnectionStatus\s*\/>/);
+  assert.match(restaurantPos, /<PosConnectionStatus apiStatus=\{incomingApiStatus\}\s*\/>/);
+  assert.match(retailPos, /!embedded && <PosConnectionStatus apiStatus=\{incomingApiStatus\}\s*\/>/);
   assert.match(provider, /pos_realtime\.fallback/);
   assert.match(provider, /pos_realtime\.fallback_title/);
   assert.match(posRealtimeCss, /\.posConnectionFallback\s*\{[\s\S]*?background:\s*#fffbe6/);
@@ -67,11 +68,22 @@ test("every desktop header popup closes outside, on Escape, and when a sibling o
   assert.match(desktopRenderer, /event\.key !== 'Escape'/);
   assert.match(desktopRenderer, /document\.addEventListener\('toggle',\s*onToggle,\s*true\)/);
   assert.match(desktopRenderer, /closePopups\(popup\)/);
+  const topbar = desktopRenderer.slice(desktopRenderer.indexOf("<header className={styles.topbar}>"));
+  const header = topbar.slice(0, topbar.indexOf("</header>"));
+  assert.ok(header.includes("<details"), "inspect the real desktop header");
   assert.equal(
-    (desktopRenderer.match(/<details[^>]*data-desktop-popup/g) ?? []).length,
-    (desktopRenderer.match(/<details\s/g) ?? []).length,
+    (header.match(/<details[^>]*data-desktop-popup/g) ?? []).length,
+    (header.match(/<details\s/g) ?? []).length,
     "every desktop-shell details popup must opt into the shared dismissal behavior",
   );
+});
+
+test("desktop catalogue refreshes server availability without resetting the active cart", () => {
+  assert.match(desktopRenderer, /const CATALOG_REALTIME_EVENTS = \[[\s\S]*?"inventory.changed"[\s\S]*?"inventory.reservation_changed"/);
+  const callback = desktopRenderer.slice(desktopRenderer.indexOf("eventTypes: CATALOG_REALTIME_EVENTS"), desktopRenderer.indexOf("eventTypes: SERVICE_CALL_REALTIME_EVENTS"));
+  assert.match(callback, /flow.stage === "CATALOG" && shownModule === "mobile_sell"/);
+  assert.match(callback, /await loadCatalog\(query\)/);
+  assert.doesNotMatch(callback, /setCart|sendFlow|setCashier|location\.reload/);
 });
 
 test("desktop service-call bell refreshes from realtime and keeps bounded polling as fallback", () => {
@@ -102,6 +114,8 @@ test("reconnect and focus reconcile through the registered authoritative refetch
   assert.match(apollo, /retryWait/);
   assert.match(apollo, /resetRealtimeConnections/);
   assert.match(provider, /refetchQueries/);
+  assert.match(provider, /\.then\(\(\) => callback\.current\(events\)\)\s*\.catch\(\(\) => undefined\)/,
+    "a failed best-effort refetch must not become an unhandled browser rejection");
 });
 
 test("routine realtime ticket rotation does not flash the admin reconnect banner", () => {
@@ -186,6 +200,9 @@ test("React Native POS uses generated operations through Apollo and graphql-ws",
   assert.match(mobileApp, /<RealtimeProvider>/);
   assert.doesNotMatch(mobileTabs, /<RealtimeProvider>/);
   assert.match(mobileRootNavigator, /verify\.kind === 'REJECTED'/);
-  assert.match(mobileRootNavigator, /if \(authenticationRejected\) signOut\(\)/);
-  assert.match(mobileRootNavigator, /key=\{authenticationRejected/);
+  // A rejected paired credential signs out exactly once and resets the root stack
+  // (Main removed from history; Settings keeps its route key and unsaved input).
+  assert.match(mobileRootNavigator, /if \(!authenticationRejected \|\| rejectionHandled\.current[^\n]*\) return;\s*rejectionHandled\.current = true;\s*signOut\(\);/);
+  assert.match(mobileRootNavigator, /navigationRef\.resetRoot\(/);
+  assert.match(mobileRootNavigator, /else handleAuthenticationRejected\(\)/);
 });

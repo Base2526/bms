@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 // =============================================================
 // BMS Products & Inventory — admin management service (tenant-scoped)
 // =============================================================
@@ -6,15 +7,29 @@ import { getClient, query } from "@/lib/db";
 import { recordMovement } from "./movements";
 import { markRestockSubscriptionsReady } from "./restockSubscriptions";
 import { beginTenantTx } from "./tenant";
+import { assertWeightedKgSalesSurfacesSupportedInTx } from "./weightedKgPricing";
+import { insertAuditInTx } from "./audit";
+import { inventoryIdempotency, replayInventoryResult, storeInventoryResult } from "./inventoryIdempotency";
+import { assertNoQualityHold, usableStockSql } from "./lotQuality";
 import { resolveDefaultLocationIdInTx } from "./locations";
-import { resolveDefaultLocationId } from "./locations";
+import { findDefaultLocationId, resolveDefaultLocationId } from "./locations";
+import { getVariantBasePrice } from "./productPacks";
 import { isMenuSellable, type MenuStockPolicy } from "./menuAvailability";
 import { resolveKitchenStationForProductInTx } from "./kitchenStations";
 import { enforceProductQuota } from "./plans";
 import { buildFileUrlById } from "@/lib/storage";
 import type { VatCategory } from "./vat";
 import { IN_STORE_PREFIX, inStoreBarcode, isInStoreBarcode } from "./barcode";
+import { productBarcodeAliases } from "./productBarcodeLookupContract";
+import { submitMasterBarcodeCandidateInTx } from "./barcodeMaster";
 import type { PriceTier } from "./pricing";
+import { normalizeMedicineLabel, type MedicineLabel } from "./productMedicineLabel";
+import {
+  normalizeDietaryTags,
+  normalizeFoodAllergenCodes,
+  type DietaryTag,
+  type FoodAllergenCode,
+} from "./productFoodSafety";
 import {
   normalizeProductSalesSurfaces,
   normalizeProductVariantCode,
@@ -24,6 +39,11 @@ import {
   resolveStoredVariantCodeInTx,
   type ProductSalesSurface,
 } from "./productConfiguration";
+
+function auditUserId(value: string | number | null | undefined): string | null {
+  const id = value == null ? "" : String(value);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : null;
+}
 
 export type ProductRowFull = {
   tenant_id?: string;
@@ -39,6 +59,11 @@ export type ProductRowFull = {
   weight_grams: number | null;
   category: string | null;
   brand: string | null;
+  allergen_codes: FoodAllergenCode[];
+  allergen_information_provided: boolean;
+  dietary_tags: DietaryTag[];
+  food_safety_note: string | null;
+  medicine_label: MedicineLabel | Record<string, never>;
   /** 7.88 · เขียนได้ตั้งแต่มีช่องในฟอร์มสินค้า */
   vat_category?: VatCategory;
   created_at: Date | string;
@@ -55,6 +80,7 @@ export type PublicProduct = {
     name: string;
     slug: string;
     logoUrl: string | null;
+    storefrontThemeColor: string | null;
     website: string | null;
     phone: string | null;
     currency: string;
@@ -67,8 +93,14 @@ export type PublicProduct = {
     description: string | null;
     category: string | null;
     brand: string | null;
+    allergen_codes: FoodAllergenCode[];
+    allergen_information_provided: boolean;
+    dietary_tags: DietaryTag[];
+    food_safety_note: string | null;
     images: string[];
     variants: Array<{ size: string; available: number; price: number }>;
+    orderable: boolean;
+    packs: Array<{ size: string | null; packCode: string; unitName: string; baseQty: number }>;
     updatedAt: string | null;
   };
 };
@@ -89,6 +121,7 @@ export type PublicShopCard = {
   slug: string;
   name: string;
   logoUrl: string | null;
+  storefrontThemeColor: string | null;
   website: string | null;
   phone: string | null;
   currency: string;
@@ -100,11 +133,13 @@ export type PublicShop = {
   slug: string;
   name: string;
   logoUrl: string | null;
+  storefrontThemeColor: string | null;
   website: string | null;
   phone: string | null;
   currency: string;
   productCount: number;
   updatedAt: string | null;
+  retailCartEnabled: boolean;
 };
 
 export type VariantRow = {
@@ -114,6 +149,7 @@ export type VariantRow = {
   size: string;
   current_stock: number;
   reserved_stock: number;
+  usable_stock?: number;
   quarantine_stock: number;
   in_transit_qty: number;
   transfer_lost_qty: number;
@@ -197,7 +233,9 @@ export async function listProducts(
     : `0 AS search_rank`;
   const itemsRes = await query<ProductRowFull>(
     `SELECT tenant_id, sku, name, active, price, keywords, barcode,
-            image_url, description, cost_price, weight_grams, category, brand, vat_category, created_at, updated_at,
+            image_url, description, cost_price, weight_grams, category, brand, vat_category,
+            allergen_codes, allergen_information_provided, dietary_tags, food_safety_note, medicine_label,
+            created_at, updated_at,
             ${rankSql}
        FROM bms_products WHERE ${where}
       ORDER BY ${
@@ -225,7 +263,8 @@ export async function getProductBySku(
   const result = await query<ProductRowFull>(
     `SELECT tenant_id, sku, name, active, price, keywords, barcode,
             image_url, description, cost_price, weight_grams, category, brand,
-            vat_category, created_at, updated_at
+            vat_category, allergen_codes, allergen_information_provided, dietary_tags,
+            food_safety_note, medicine_label, created_at, updated_at
        FROM bms_products
       WHERE tenant_id = $1 AND sku = $2
       LIMIT 1`,
@@ -242,6 +281,10 @@ export type SellableProduct = {
   description: string | null;
   category: string | null;
   brand: string | null;
+  allergenCodes: FoodAllergenCode[];
+  allergenInformationProvided: boolean;
+  dietaryTags: DietaryTag[];
+  foodSafetyNote: string | null;
   createdAt: string;
   updatedAt: string;
   availableTotal: number;
@@ -324,7 +367,7 @@ export async function listSellableProducts(
           WHERE sellable_i.tenant_id = p.tenant_id
             AND sellable_i.product_sku = p.sku
             AND ($${locationParam}::uuid IS NULL OR sellable_i.location_id = $${locationParam})
-            AND (sellable_i.current_stock - sellable_i.reserved_stock) > 0
+            AND ${usableStockSql('sellable_i')} > 0
             AND ($${sizeParam}::text IS NULL OR sellable_i.size = $${sizeParam})
        ))`;
   }
@@ -334,9 +377,26 @@ export async function listSellableProducts(
   const maxPriceParam = params.length;
   params.push(limit);
   const limitParam = params.length;
+  // Branch price windows may be installed after the web release. Use the same
+  // active-window precedence as settlement without referencing an absent table.
+  const windowsReady = (await query<{ present: boolean }>(
+    "SELECT to_regclass('bms_branch_price_windows') IS NOT NULL AS present"
+  )).rows[0]?.present === true;
+  const branchBasePrice = (sizeExpr: string, locationExpr: string) => `(
+    SELECT bp.price FROM (
+      SELECT tenant_id,location_id,product_sku,size,pack_code,price,1 AS priority
+        FROM bms_branch_prices
+      ${windowsReady ? `UNION ALL
+      SELECT tenant_id,location_id,product_sku,size,pack_code,price,0 AS priority
+        FROM bms_branch_price_windows
+       WHERE cancelled_at IS NULL AND starts_at <= transaction_timestamp()
+         AND (ends_at IS NULL OR ends_at > transaction_timestamp())` : ""}
+    ) bp WHERE bp.tenant_id=p.tenant_id AND bp.product_sku=p.sku
+      AND bp.size=${sizeExpr} AND bp.pack_code='BASE' AND bp.location_id=${locationExpr}
+    ORDER BY bp.priority LIMIT 1)`.trim();
   const variantPriceRangeSql = `
-    SELECT MIN(COALESCE(sized.price, shared.price, p.price)) AS min_price,
-           MAX(COALESCE(sized.price, shared.price, p.price)) AS max_price
+    SELECT MIN(COALESCE(${branchBasePrice("variants.size", `$${locationParam}`)},sized.price, shared.price, p.price)) AS min_price,
+           MAX(COALESCE(${branchBasePrice("variants.size", `$${locationParam}`)},sized.price, shared.price, p.price)) AS max_price
       FROM (
         SELECT DISTINCT price_i.size
           FROM bms_inventory price_i
@@ -344,6 +404,12 @@ export async function listSellableProducts(
            AND price_i.product_sku = p.sku
            AND ($${locationParam}::uuid IS NULL OR price_i.location_id = $${locationParam})
            AND ($${sizeParam}::text IS NULL OR price_i.size = $${sizeParam})
+        UNION
+        SELECT v.code FROM bms_product_variants v
+         JOIN bms_product_stock_policies policy ON policy.tenant_id=v.tenant_id AND policy.product_sku=v.product_sku
+        WHERE v.tenant_id=p.tenant_id AND v.product_sku=p.sku AND v.active
+          AND policy.stock_policy IN ('RECIPE','NON_STOCK')
+          AND ($${sizeParam}::text IS NULL OR v.code=$${sizeParam})
       ) variants
       LEFT JOIN bms_product_packs sized
         ON sized.tenant_id = p.tenant_id AND sized.product_sku = p.sku
@@ -365,6 +431,10 @@ export async function listSellableProducts(
     description: string | null;
     category: string | null;
     brand: string | null;
+    allergen_codes: FoodAllergenCode[];
+    allergen_information_provided: boolean;
+    dietary_tags: DietaryTag[];
+    food_safety_note: string | null;
     created_at: Date | string;
     updated_at: Date | string;
     available_total: string;
@@ -381,6 +451,10 @@ export async function listSellableProducts(
               p.description,
               p.category,
               p.brand,
+              p.allergen_codes,
+              p.allergen_information_provided,
+              p.dietary_tags,
+              p.food_safety_note,
               p.created_at,
               p.updated_at,
               CASE
@@ -433,6 +507,10 @@ export async function listSellableProducts(
             m.description,
             m.category,
             m.brand,
+            m.allergen_codes,
+            m.allergen_information_provided,
+            m.dietary_tags,
+            m.food_safety_note,
             m.created_at,
             m.updated_at,
             COALESCE(sp.stock_policy, 'DIRECT') AS stock_policy,
@@ -443,13 +521,13 @@ export async function listSellableProducts(
                  AND unavailable.product_sku = m.sku
                  AND unavailable.resets_at > now()
             ) AS temporarily_unavailable,
-            COALESCE(SUM(GREATEST(i.current_stock - i.reserved_stock, 0)), 0)::text
+            COALESCE(SUM(${usableStockSql('i')}), 0)::text
               AS available_total,
             COALESCE(
               jsonb_agg(
                 jsonb_build_object(
                   'size', i.size,
-                  'available', GREATEST(i.current_stock - i.reserved_stock, 0)
+                  'available', ${usableStockSql('i')}
                 )
                 ORDER BY array_position(ARRAY['S','M','L','XL','XXL'], i.size), i.size
               ) FILTER (WHERE i.size IS NOT NULL),
@@ -464,6 +542,7 @@ export async function listSellableProducts(
         AND i.product_sku = m.sku
         AND ($${locationParam}::uuid IS NULL OR i.location_id = $${locationParam})
       GROUP BY m.tenant_id, m.sku, m.name, m.price, m.description, m.category, m.brand,
+               m.allergen_codes, m.allergen_information_provided, m.dietary_tags, m.food_safety_note,
                m.created_at, m.updated_at, m.search_rank, sp.stock_policy
       ORDER BY ${orderBy}
       LIMIT $${limitParam}`,
@@ -474,8 +553,14 @@ export async function listSellableProducts(
     ? { rows: [] as Array<{ product_sku: string; size: string; price: string }> }
     : await query<{ product_sku: string; size: string; price: string }>(
         `SELECT i.product_sku, i.size,
-                COALESCE(sized.price, shared.price, p.price)::text AS price
-           FROM bms_inventory i
+                COALESCE(${branchBasePrice("i.size", "$3")},sized.price, shared.price, p.price)::text AS price
+           FROM (
+             SELECT tenant_id,product_sku,size FROM bms_inventory WHERE tenant_id=$1 AND product_sku=ANY($2::text[])
+             UNION
+             SELECT v.tenant_id,v.product_sku,v.code FROM bms_product_variants v
+             JOIN bms_product_stock_policies policy ON policy.tenant_id=v.tenant_id AND policy.product_sku=v.product_sku
+             WHERE v.tenant_id=$1 AND v.product_sku=ANY($2::text[]) AND v.active AND policy.stock_policy IN ('RECIPE','NON_STOCK')
+           ) i
            JOIN bms_products p ON p.tenant_id = i.tenant_id AND p.sku = i.product_sku
            LEFT JOIN bms_product_packs sized
              ON sized.tenant_id = i.tenant_id AND sized.product_sku = i.product_sku
@@ -484,7 +569,7 @@ export async function listSellableProducts(
              ON shared.tenant_id = i.tenant_id AND shared.product_sku = i.product_sku
             AND shared.size IS NULL AND shared.is_base AND shared.active
           WHERE i.tenant_id = $1 AND i.product_sku = ANY($2::text[])`,
-        [tenantId, res.rows.map((row) => row.sku)]
+        [tenantId, res.rows.map((row) => row.sku),effectiveLocationId]
       );
   const pricesByVariant = new Map(
     variantPriceRes.rows.map((row) => [`${row.product_sku}\u0000${row.size}`, Number(row.price)])
@@ -495,6 +580,12 @@ export async function listSellableProducts(
       typeof row.available_sizes === "string"
         ? (JSON.parse(row.available_sizes) as Array<{ size: string; available: number }>)
         : (row.available_sizes ?? []);
+    // Recipe serving variants exist in the catalog even when only ingredients own stock.
+    if (row.stock_policy === 'RECIPE' || row.stock_policy === 'NON_STOCK') {
+      for (const variant of variantPriceRes.rows.filter(v => v.product_sku === row.sku)) {
+        if (!parsedSizes.some(v => v.size === variant.size)) parsedSizes.push({size:variant.size,available:0});
+      }
+    }
     const availableSizes = parsedSizes.map((variant) => ({
       size: String(variant.size),
       available: Math.max(0, Number(variant.available) || 0),
@@ -509,6 +600,10 @@ export async function listSellableProducts(
       description: row.description,
       category: row.category,
       brand: row.brand,
+      allergenCodes: row.allergen_codes ?? [],
+      allergenInformationProvided: row.allergen_information_provided === true,
+      dietaryTags: row.dietary_tags ?? [],
+      foodSafetyNote: row.food_safety_note ?? null,
       createdAt: isoDate(row.created_at),
       updatedAt: isoDate(row.updated_at),
       availableTotal: Math.max(0, Number(row.available_total) || 0),
@@ -691,6 +786,7 @@ export async function listVariants(tenantId: string, sku: string): Promise<Varia
         WHERE ti.tenant_id = $1 AND ti.product_sku = $2 AND tr.status = 'IN_TRANSIT'
      )
      SELECT keys.location_id, loc.name AS location_name, loc.branch_code,
+            ${usableStockSql('i')} AS usable_stock,
             keys.size, COALESCE(i.current_stock, 0)::integer AS current_stock,
             COALESCE(i.reserved_stock, 0)::integer AS reserved_stock,
             COALESCE(i.quarantine_stock, 0)::integer AS quarantine_stock,
@@ -761,6 +857,13 @@ export type UpsertProductInput = {
   weight_grams?: number | null;
   category?: string | null;
   brand?: string | null;
+  /** Positive declarations only; absence is not proof of allergen safety. */
+  allergen_codes?: FoodAllergenCode[] | null;
+  allergen_information_provided?: boolean | null;
+  /** Shop-maintained menu labels, not third-party certifications. */
+  dietary_tags?: DietaryTag[] | null;
+  food_safety_note?: string | null;
+  medicine_label?: MedicineLabel | null;
   image_urls?: string[] | null;
   /**
    * ประเภท VAT (7.88) — 'V' = คิด VAT · 'N' = ยกเว้น VAT · 'UNKNOWN' = ยังไม่ระบุ
@@ -803,6 +906,8 @@ export type UpsertProductInput = {
    * ส่งมาคู่กับ `kitchen_station` ได้ แต่ **id ชนะเสมอ** (ชื่อคือสำเนา ไม่ใช่ความจริง)
    */
   kitchen_station_id?: string | null;
+  /** Explicit per-save confirmation; the shop-level opt-in is checked again in PostgreSQL. */
+  confirm_barcode_master?: boolean | null;
 };
 
 function normalizePriceTiers(input: PriceTier[]): PriceTier[] {
@@ -954,9 +1059,14 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
 
   const res = await query<any>(
     `SELECT p.tenant_id, p.sku, p.name, p.price, p.image_url, p.description,
-            p.category, p.brand, p.updated_at,
+            p.category, p.brand, p.allergen_codes, p.allergen_information_provided,
+            p.dietary_tags, p.food_safety_note, p.updated_at,
             t.name AS tenant_name, t.slug AS tenant_slug,
-            sp.logo_url, sp.website, sp.phone, sp.currency
+            sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency,
+            COALESCE(sp.business_archetype, '') <> 'restaurant'
+              AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces order_surface
+              WHERE order_surface.tenant_id = p.tenant_id AND order_surface.product_sku = p.sku
+                AND order_surface.surface = 'ONLINE_ORDER' AND order_surface.enabled) AS orderable
        FROM bms_products p
        JOIN bms_tenants t ON t.id = p.tenant_id
        LEFT JOIN bms_store_profile sp ON sp.tenant_id = p.tenant_id
@@ -975,10 +1085,29 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
   const row = res.rows[0];
   if (!row) return null;
 
-  const [gallery, variants] = await Promise.all([
+  const requestedOrderable = row.orderable === true;
+  const [gallery, allVariants, packs, orderLocationId] = await Promise.all([
     listProductImages(row.tenant_id, row.sku),
     listVariants(row.tenant_id, row.sku),
+    query<{ size: string | null; pack_code: string; unit_name: string; base_qty: number }>(
+      `SELECT size, pack_code, unit_name, base_qty FROM bms_product_packs
+        WHERE tenant_id=$1 AND product_sku=$2 AND active AND upper(pack_code) <> 'BASE'
+        ORDER BY size NULLS FIRST, base_qty, pack_code LIMIT 40`, [row.tenant_id, row.sku]
+    ),
+    requestedOrderable ? findDefaultLocationId(row.tenant_id) : Promise.resolve(null),
   ]);
+  const orderable = requestedOrderable && Boolean(orderLocationId);
+  // Retail orders reserve the default branch. Show that branch's availability
+  // and current base price for products that can enter this cart.
+  const branchVariants = requestedOrderable
+    ? allVariants.filter((variant) => variant.location_id === orderLocationId)
+    : allVariants;
+  const variants = await Promise.all(branchVariants.map(async (variant) => ({
+    ...variant,
+    price: orderLocationId
+      ? (await getVariantBasePrice(row.tenant_id, row.sku, variant.size, orderLocationId)) ?? Number(variant.price)
+      : Number(variant.price),
+  })));
   const variantPrices = variants.map((variant) => Number(variant.price));
   const minPrice = variantPrices.length ? Math.min(...variantPrices) : Number(row.price);
   const maxPrice = variantPrices.length ? Math.max(...variantPrices) : Number(row.price);
@@ -993,6 +1122,7 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
       name: row.tenant_name,
       slug: row.tenant_slug,
       logoUrl: row.logo_url ?? null,
+      storefrontThemeColor: row.storefront_theme_color ?? null,
       website: row.website ?? null,
       phone: row.phone ?? null,
       currency: /^[A-Z]{3}$/.test(currency) ? currency : "THB",
@@ -1005,12 +1135,19 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
       description: row.description ?? null,
       category: row.category ?? null,
       brand: row.brand ?? null,
+      allergen_codes: row.allergen_codes ?? [],
+      allergen_information_provided: row.allergen_information_provided === true,
+      dietary_tags: row.dietary_tags ?? [],
+      food_safety_note: row.food_safety_note ?? null,
       images,
       variants: variants.map((variant) => ({
         size: variant.size,
-        available: Math.max(0, variant.current_stock - variant.reserved_stock),
+        available: variant.usable_stock ?? 0,
         price: Number(variant.price),
       })),
+      orderable,
+      packs: packs.rows.map((pack) => ({ size: pack.size, packCode: pack.pack_code,
+        unitName: pack.unit_name, baseQty: Number(pack.base_qty) })),
       updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : (row.updated_at ?? null),
     },
   };
@@ -1062,15 +1199,23 @@ export async function listPublicRelatedProducts(
       available: string;
     }>(
       `SELECT p.tenant_id, p.sku, p.name, p.price, p.image_url, p.category, p.brand,
-              COALESCE(SUM(GREATEST(i.current_stock - i.reserved_stock, 0)), 0)::text AS available
+              COALESCE(SUM(${usableStockSql('i')}), 0)::text AS available
          FROM bms_products p
          JOIN bms_tenants t ON t.id = p.tenant_id
+         LEFT JOIN bms_store_profile sp ON sp.tenant_id = p.tenant_id
+         LEFT JOIN LATERAL (
+           SELECT id FROM bms_locations
+            WHERE tenant_id = p.tenant_id AND active
+            ORDER BY (code = 'MAIN') DESC, is_head_office DESC, created_at
+            LIMIT 1
+         ) order_location ON TRUE
          LEFT JOIN bms_inventory i
            ON i.tenant_id = p.tenant_id
           AND i.product_sku = p.sku
+          AND (sp.business_archetype = 'restaurant' OR i.location_id = order_location.id)
         WHERE ${where}
         GROUP BY p.tenant_id, p.sku, p.name, p.price, p.image_url, p.category, p.brand
-        ORDER BY COALESCE(SUM(GREATEST(i.current_stock - i.reserved_stock, 0)), 0) DESC, p.name
+        ORDER BY COALESCE(SUM(${usableStockSql('i')}), 0) DESC, p.name
         LIMIT $${limitPos}`,
       [...params, limit]
     );
@@ -1095,6 +1240,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     slug: string;
     name: string;
     logo_url: string | null;
+    storefront_theme_color: string | null;
     website: string | null;
     phone: string | null;
     currency: string | null;
@@ -1104,6 +1250,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     `SELECT t.slug,
             t.name,
             sp.logo_url,
+            sp.storefront_theme_color,
             sp.website,
             sp.phone,
             sp.currency,
@@ -1121,7 +1268,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
        LEFT JOIN bms_store_profile sp
          ON sp.tenant_id = t.id
       WHERE t.active = TRUE
-      GROUP BY t.slug, t.name, sp.logo_url, sp.website, sp.phone, sp.currency
+      GROUP BY t.slug, t.name, sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency
       ORDER BY MAX(p.updated_at) DESC NULLS LAST, t.name
       LIMIT $1`,
     [safeLimit]
@@ -1131,6 +1278,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     slug: row.slug,
     name: row.name,
     logoUrl: row.logo_url ?? null,
+    storefrontThemeColor: row.storefront_theme_color ?? null,
     website: row.website ?? null,
     phone: row.phone ?? null,
     currency: normalizeCurrency(row.currency),
@@ -1147,18 +1295,24 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     slug: string;
     name: string;
     logo_url: string | null;
+    storefront_theme_color: string | null;
     website: string | null;
     phone: string | null;
     currency: string | null;
     product_count: string;
     updated_at: Date | string | null;
+    business_archetype: string | null;
+    has_active_location: boolean;
   }>(
     `SELECT t.slug,
             t.name,
             sp.logo_url,
+            sp.storefront_theme_color,
             sp.website,
             sp.phone,
             sp.currency,
+            sp.business_archetype,
+            EXISTS (SELECT 1 FROM bms_locations loc WHERE loc.tenant_id=t.id AND loc.active) AS has_active_location,
             COUNT(p.sku)::text AS product_count,
             MAX(p.updated_at) AS updated_at
        FROM bms_tenants t
@@ -1174,7 +1328,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
         )
       WHERE t.slug = $1
         AND t.active = TRUE
-      GROUP BY t.slug, t.name, sp.logo_url, sp.website, sp.phone, sp.currency
+      GROUP BY t.id, t.slug, t.name, sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency, sp.business_archetype
       LIMIT 1`,
     [slug]
   );
@@ -1185,11 +1339,13 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     slug: row.slug,
     name: row.name,
     logoUrl: row.logo_url ?? null,
+    storefrontThemeColor: row.storefront_theme_color ?? null,
     website: row.website ?? null,
     phone: row.phone ?? null,
     currency: normalizeCurrency(row.currency),
     productCount: Math.max(0, Number(row.product_count) || 0),
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : (row.updated_at ?? null),
+    retailCartEnabled: row.business_archetype !== "restaurant" && row.has_active_location,
   };
 }
 
@@ -1218,13 +1374,21 @@ export async function listPublicProducts(
             p.image_url,
             p.category,
             p.brand,
-            COALESCE(SUM(GREATEST(i.current_stock - i.reserved_stock, 0)), 0)::text AS available
+            COALESCE(SUM(${usableStockSql('i')}), 0)::text AS available
        FROM bms_products p
        JOIN bms_tenants t
          ON t.id = p.tenant_id
+       LEFT JOIN bms_store_profile sp ON sp.tenant_id = p.tenant_id
+       LEFT JOIN LATERAL (
+         SELECT id FROM bms_locations
+          WHERE tenant_id = p.tenant_id AND active
+          ORDER BY (code = 'MAIN') DESC, is_head_office DESC, created_at
+          LIMIT 1
+       ) order_location ON TRUE
        LEFT JOIN bms_inventory i
          ON i.tenant_id = p.tenant_id
         AND i.product_sku = p.sku
+        AND (sp.business_archetype = 'restaurant' OR i.location_id = order_location.id)
       WHERE t.slug = $1
         AND t.active = TRUE
         AND p.active = TRUE
@@ -1323,6 +1487,12 @@ export type NormalizedProductFields = {
   description: string | null;
   category: string | null;
   brand: string | null;
+  allergenCodes: FoodAllergenCode[] | null;
+  allergenInformationProvided: boolean | null;
+  dietaryTags: DietaryTag[] | null;
+  /** null = omitted/preserve; empty string = clear. */
+  foodSafetyNote: string | null;
+  medicineLabel: MedicineLabel | null;
   costPrice: number | null;
   weightGrams: number | null;
   /** null = ผู้เรียกไม่ได้ส่งมา → คงค่าเดิมในฐาน (ไม่ใช่ตั้งเป็น UNKNOWN) */
@@ -1337,8 +1507,13 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
   const sku = input.sku.trim();
   const name = input.name.trim();
   const price = Number(input.price);
-  if (!sku || !name) throw new Error("sku และ name ห้ามว่าง");
-  if (!Number.isFinite(price) || price < 0) throw new Error("ราคาไม่ถูกต้อง");
+  if (!sku) throw new Error("คอลัมน์ SKU ห้ามว่าง — กรอกรหัสสินค้าที่ไม่ซ้ำกันในไฟล์");
+  if (!name) throw new Error("คอลัมน์ ชื่อสินค้า ห้ามว่าง");
+  if (!Number.isFinite(price) || price < 0) throw new Error("คอลัมน์ ราคาขาย ต้องเป็นตัวเลข 0 ขึ้นไป และไม่ใส่สัญลักษณ์เงินตรา");
+  // bms_products.price is NUMERIC(12,2). Reject sub-satang values before Postgres rounds them.
+  if (Math.abs(price * 100 - Math.round(price * 100)) > 1e-8) {
+    throw new Error("คอลัมน์ ราคาขาย รองรับทศนิยมไม่เกิน 2 ตำแหน่ง (สตางค์)");
+  }
 
   const keywords = (input.keywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean);
   // Omitted active is resolved inside the upsert: new products are safe drafts,
@@ -1348,19 +1523,30 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
   const description = input.description?.trim() || null;
   const category = input.category?.trim() || null;
   const brand = input.brand?.trim() || null;
-
+  const allergenCodes = normalizeFoodAllergenCodes(input.allergen_codes);
+  const dietaryTags = normalizeDietaryTags(input.dietary_tags);
+  const allergenInformationProvided = input.allergen_information_provided == null
+    ? null
+    : Boolean(input.allergen_information_provided);
+  const foodSafetyNote = input.food_safety_note === undefined
+    ? null
+    : String(input.food_safety_note ?? "").trim().slice(0, 500);
+  const medicineLabel = normalizeMedicineLabel(input.medicine_label);
   let costPrice: number | null = null;
   if (input.cost_price != null && input.cost_price !== ("" as any)) {
     costPrice = Number(input.cost_price);
-    if (!Number.isFinite(costPrice) || costPrice < 0) throw new Error("ต้นทุนไม่ถูกต้อง");
+    if (!Number.isFinite(costPrice) || costPrice < 0) throw new Error("คอลัมน์ ต้นทุน ต้องเป็นตัวเลข 0 ขึ้นไป หรือเว้นว่าง");
+    if (Math.abs(costPrice * 100 - Math.round(costPrice * 100)) > 1e-8) {
+      throw new Error("คอลัมน์ ต้นทุน รองรับทศนิยมไม่เกิน 2 ตำแหน่ง (สตางค์)");
+    }
   }
 
   // น้ำหนัก (กรัม) — ไม่บังคับ; null = ยังไม่ได้กรอก (ต่างจาก 0) → ค่าส่งตามน้ำหนัก
   // จะไม่ถูกคิดและ quoteShipping() จะเตือนแทนการเดาน้ำหนัก
   let weightGrams: number | null = null;
   if (input.weight_grams != null && input.weight_grams !== ("" as any)) {
-    weightGrams = Math.trunc(Number(input.weight_grams));
-    if (!Number.isFinite(weightGrams) || weightGrams < 0) throw new Error("น้ำหนักไม่ถูกต้อง");
+    weightGrams = Number(input.weight_grams);
+    if (!Number.isSafeInteger(weightGrams) || weightGrams < 0) throw new Error("น้ำหนักต้องเป็นจำนวนเต็มกรัมตั้งแต่ 0 ขึ้นไป");
     if (weightGrams > 2_000_000) throw new Error("น้ำหนักเกินความเป็นจริง (สูงสุด 2,000 กก.)");
   }
 
@@ -1370,7 +1556,11 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
   const vatCategory: VatCategory | null =
     rawVat === "V" || rawVat === "N" || rawVat === "UNKNOWN" ? (rawVat as VatCategory) : null;
 
-  return { sku, name, price, keywords, active, barcode, description, category, brand, costPrice, weightGrams, vatCategory };
+  return {
+    sku, name, price, keywords, active, barcode, description, category, brand,
+    costPrice, weightGrams, vatCategory, allergenCodes, allergenInformationProvided,
+    dietaryTags, foodSafetyNote, medicineLabel,
+  };
 }
 
 export type NormalizedProductConfigurationFields = {
@@ -1387,7 +1577,7 @@ export function validateProductConfigurationFields(
 ): NormalizedProductConfigurationFields {
   const rawTemplate = String(input.creation_template ?? "").trim().toUpperCase();
   if (rawTemplate && !["QUICK_MENU", "PREPARED_MENU", "READY_GOOD", "INGREDIENT", "GENERAL"].includes(rawTemplate)) {
-    throw new Error("รูปแบบสินค้าไม่ถูกต้อง");
+    throw new Error(`คอลัมน์ รูปแบบสินค้า ไม่รองรับค่า "${rawTemplate}" — ใช้ GENERAL, QUICK_MENU, PREPARED_MENU, READY_GOOD หรือ INGREDIENT`);
   }
   const templateDefaults = productTemplateDefaults(rawTemplate || null);
   const requestedSurfaces = Array.isArray(input.sales_surfaces)
@@ -1398,11 +1588,11 @@ export function validateProductConfigurationFields(
     : null;
   const requestedPolicy = String(input.stock_policy ?? templateDefaults.stockPolicy).trim().toUpperCase();
   if (!["DIRECT", "PACK", "BUNDLE", "WEIGHTED", "RECIPE", "SERIALIZED", "NON_STOCK"].includes(requestedPolicy)) {
-    throw new Error("นโยบาย Stock ไม่ถูกต้อง");
+    throw new Error(`คอลัมน์ Stock Policy ไม่รองรับค่า "${requestedPolicy}" — ดูค่าที่รองรับในชีต Guide`);
   }
   const requestedBaseUnit = String(input.base_unit ?? templateDefaults.baseUnit).trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9_]{0,31}$/.test(requestedBaseUnit)) {
-    throw new Error("หน่วยฐานต้องเป็นรหัส A-Z, 0-9 หรือ underscore");
+    throw new Error(`คอลัมน์ หน่วยฐาน ค่า "${requestedBaseUnit}" ไม่ถูกต้อง — ใช้เฉพาะ A-Z, 0-9 หรือ underscore เช่น PIECE`);
   }
   return {
     templateDefaults,
@@ -1413,29 +1603,66 @@ export function validateProductConfigurationFields(
   };
 }
 
+/** Import cannot silently ignore a requested change to an existing stock model. */
+export function assertProductImportStockConfiguration(
+  input: UpsertProductInput,
+  current: { stock_policy: string | null; base_unit: string | null }
+): void {
+  const configuration = validateProductConfigurationFields(input);
+  if ((input.stock_policy != null || input.creation_template != null)
+    && configuration.requestedPolicy !== (current.stock_policy ?? "DIRECT")) {
+    throw new Error("คอลัมน์ Stock Policy / รูปแบบสินค้า ไม่ตรงกับ SKU เดิม — เปลี่ยนที่หน้ารูปแบบสต็อกก่อน หรือเว้นสองช่องนี้ว่างเพื่อคงค่าเดิม");
+  }
+  if (input.base_unit != null && configuration.requestedBaseUnit !== (current.base_unit ?? "PIECE")) {
+    throw new Error("คอลัมน์ หน่วยฐาน ไม่ตรงกับ SKU เดิม — เปลี่ยนที่หน้ารูปแบบสต็อกก่อน หรือเว้นช่องนี้ว่างเพื่อคงค่าเดิม");
+  }
+}
+
 export async function upsertProduct(
   tenantId: string,
   input: UpsertProductInput,
   editorId?: string | number | null,
-  revisionId?: string | null
+  revisionId?: string | null,
+  transaction?: PoolClient,
+  options: { importMode?: boolean } = {}
 ): Promise<ProductRowFull> {
-  const { sku, name, price, keywords, barcode, description, category, brand, costPrice, weightGrams, vatCategory } =
-    validateProductFields(input);
+  const {
+    sku, name, price, keywords, barcode, description, category, brand, costPrice, weightGrams,
+    vatCategory, allergenCodes, allergenInformationProvided, dietaryTags, foodSafetyNote, medicineLabel,
+  } = validateProductFields(input);
   const normalizedPriceTiers = Array.isArray(input.price_tiers)
     ? normalizePriceTiers(input.price_tiers)
     : null;
   const imageUrls = normalizeImageUrls(input);
   const imageUrl = imageUrls[0] ?? (input.image_url?.trim() || null);
+  const providedFields = Object.keys(input).filter((key) => input[key as keyof UpsertProductInput] !== undefined);
+  const imagesProvided = input.image_url !== undefined || input.image_urls !== undefined;
+  if (imagesProvided) providedFields.push("images");
   const { templateDefaults, requestedSurfaces, requestedVariants, requestedPolicy, requestedBaseUnit } =
     validateProductConfigurationFields(input);
 
-  const client = await getClient();
+  const client = transaction ?? await getClient();
   try {
-    await beginTenantTx(client, tenantId, { editorId, revisionId });
+    if (!transaction) await beginTenantTx(client, tenantId, { editorId, revisionId });
 
     // ล็อกแถว tenant ก่อนเช็ค quota กันสอง request สร้างสินค้าใหม่พร้อมกันแล้วเกินแพ็กเกจ
     // (เดิมเช็ค quota แยก connection นอก transaction — race ได้ถ้าสร้างพร้อมกันตอนใกล้เต็มโควตา)
     await client.query(`SELECT id FROM bms_tenants WHERE id = $1 FOR UPDATE`, [tenantId]);
+
+    // Scan suggestions are not authority. Recheck other products AND their pack codes at save.
+    if (barcode) {
+      const duplicate = await client.query(
+        `SELECT p.sku FROM bms_products p
+          WHERE p.tenant_id = $1 AND p.sku <> $2
+            AND (p.barcode = ANY($3::text[]) OR EXISTS (
+              SELECT 1 FROM bms_product_packs k
+               WHERE k.tenant_id = p.tenant_id AND k.product_sku = p.sku
+                 AND k.barcode = ANY($3::text[])
+            )) LIMIT 1`,
+        [tenantId, sku, productBarcodeAliases(barcode)],
+      );
+      if (duplicate.rowCount) throw new Error("บาร์โค้ดซ้ำกับสินค้าอื่นในร้าน / Barcode already belongs to another product");
+    }
 
     // quota: เฉพาะสินค้าใหม่ (sku ยังไม่มีในร้าน) ต้องไม่เกินแพ็กเกจ
     const existing = await client.query<{ active: boolean }>(
@@ -1443,6 +1670,14 @@ export async function upsertProduct(
       [tenantId, sku]
     );
     const isNew = existing.rowCount === 0;
+    if (!isNew && options.importMode) {
+      // Recheck after taking the tenant lock, not just against the earlier preview.
+      const policy = await client.query<{ stock_policy: string; base_unit: string }>(
+        `SELECT stock_policy, base_unit FROM bms_product_stock_policies
+          WHERE tenant_id = $1 AND product_sku = $2 FOR SHARE`, [tenantId, sku]
+      );
+      assertProductImportStockConfiguration(input, policy.rows[0] ?? { stock_policy: null, base_unit: null });
+    }
     if (isNew) await enforceProductQuota(tenantId, client);
     // Lifecycle เปลี่ยนได้เฉพาะ permission-gated bmsSetProductActive/publishProduct เท่านั้น
     // ผู้ที่มี product.edit จึงใช้ upsert/import แอบเปิดหรือปิดสินค้าไม่ได้
@@ -1450,21 +1685,43 @@ export async function upsertProduct(
 
     const res = await client.query<ProductRowFull>(
       `INSERT INTO bms_products
-         (tenant_id, sku, name, price, keywords, active, barcode, image_url, description, cost_price, category, brand, weight_grams, vat_category)
-       VALUES ($1, $2, $3, $4, $5, COALESCE($6,FALSE), $7, $8, $9, $10, $11, $12, $13, COALESCE($14, 'UNKNOWN'))
+         (tenant_id, sku, name, price, keywords, active, barcode, image_url, description, cost_price,
+          category, brand, weight_grams, vat_category, allergen_codes,
+          allergen_information_provided, dietary_tags, food_safety_note, medicine_label)
+       VALUES ($1, $2, $3, $4, $5, COALESCE($6,FALSE), $7, $8, $9, $10, $11, $12, $13,
+               COALESCE($14, 'UNKNOWN'), COALESCE($15::text[], '{}'), COALESCE($16, FALSE),
+               COALESCE($17::text[], '{}'), NULLIF($18, ''), COALESCE($19::jsonb, '{}'::jsonb))
        ON CONFLICT (tenant_id, sku) DO UPDATE
-         SET name = EXCLUDED.name, price = EXCLUDED.price, keywords = EXCLUDED.keywords,
-             active = COALESCE($6, bms_products.active), barcode = EXCLUDED.barcode, image_url = EXCLUDED.image_url,
-             description = EXCLUDED.description, cost_price = EXCLUDED.cost_price,
-             category = EXCLUDED.category, brand = EXCLUDED.brand,
-             weight_grams = EXCLUDED.weight_grams,
+         SET name = EXCLUDED.name, price = EXCLUDED.price,
+             keywords = CASE WHEN 'keywords' = ANY($20::text[]) THEN EXCLUDED.keywords ELSE bms_products.keywords END,
+             active = COALESCE($6, bms_products.active),
+             barcode = CASE WHEN 'barcode' = ANY($20::text[]) THEN EXCLUDED.barcode ELSE bms_products.barcode END,
+             image_url = CASE WHEN 'images' = ANY($20::text[]) THEN EXCLUDED.image_url ELSE bms_products.image_url END,
+             description = CASE WHEN 'description' = ANY($20::text[]) THEN EXCLUDED.description ELSE bms_products.description END,
+             cost_price = CASE WHEN 'cost_price' = ANY($20::text[]) THEN EXCLUDED.cost_price ELSE bms_products.cost_price END,
+             category = CASE WHEN 'category' = ANY($20::text[]) THEN EXCLUDED.category ELSE bms_products.category END,
+             brand = CASE WHEN 'brand' = ANY($20::text[]) THEN EXCLUDED.brand ELSE bms_products.brand END,
+             weight_grams = CASE WHEN 'weight_grams' = ANY($20::text[]) THEN EXCLUDED.weight_grams ELSE bms_products.weight_grams END,
              -- $14 IS NULL = ผู้เรียกไม่ได้ส่งมา → คงค่าเดิม · ไม่ใช้ EXCLUDED เพราะ
              -- INSERT ข้างบน COALESCE เป็น 'UNKNOWN' ไปแล้ว การอ้าง EXCLUDED จะทับ
              -- ค่าที่ตั้งไว้ของสินค้าเดิมทุกครั้งที่มีใครกดบันทึกจากฟอร์มที่ไม่มีช่องนี้
              vat_category = COALESCE($14, bms_products.vat_category),
+             allergen_codes = COALESCE($15::text[], bms_products.allergen_codes),
+             allergen_information_provided = COALESCE($16, bms_products.allergen_information_provided),
+             dietary_tags = COALESCE($17::text[], bms_products.dietary_tags),
+             food_safety_note = CASE
+               WHEN $18::text IS NULL THEN bms_products.food_safety_note
+               ELSE NULLIF($18, '')
+             END,
+             medicine_label = COALESCE($19::jsonb, bms_products.medicine_label),
              updated_at = now()
-       RETURNING tenant_id, sku, name, active, price, keywords, barcode, image_url, description, cost_price, category, brand, weight_grams, vat_category`,
-      [tenantId, sku, name, price, keywords, effectiveActive, barcode, imageUrl, description, costPrice, category, brand, weightGrams, vatCategory]
+       RETURNING tenant_id, sku, name, active, price, keywords, barcode, image_url, description,
+                 cost_price, category, brand, weight_grams, vat_category, allergen_codes,
+                 allergen_information_provided, dietary_tags, food_safety_note, medicine_label`,
+      [tenantId, sku, name, price, keywords, effectiveActive, barcode, imageUrl, description,
+        costPrice, category, brand, weightGrams, vatCategory, allergenCodes,
+        allergenInformationProvided, dietaryTags, foodSafetyNote,
+        medicineLabel === null ? null : JSON.stringify(medicineLabel), providedFields]
     );
 
     if (isNew) {
@@ -1511,6 +1768,7 @@ export async function upsertProduct(
 
     const surfaces = requestedSurfaces ?? (isNew ? templateDefaults.surfaces : null);
     if (surfaces) {
+      await assertWeightedKgSalesSurfacesSupportedInTx(client, tenantId, sku, surfaces);
       await client.query(
         `UPDATE bms_product_sales_surfaces
             SET enabled = FALSE, updated_at = now()
@@ -1588,7 +1846,7 @@ export async function upsertProduct(
       }
     }
 
-    await client.query(
+    if (imagesProvided) await client.query(
       `DELETE FROM bms_product_images WHERE tenant_id = $1 AND product_sku = $2`,
       [tenantId, sku]
     );
@@ -1617,15 +1875,37 @@ export async function upsertProduct(
       assertReadinessAllowsSaveOfActiveProduct(readiness);
     }
 
-    await client.query("COMMIT");
+    await submitMasterBarcodeCandidateInTx(client, {
+      actorId: editorId,
+      barcode,
+      name,
+      brand,
+      sizeText: requestedVariants?.length === 1 && requestedVariants[0] !== "STD"
+        ? requestedVariants[0]
+        : null,
+      unitCode: requestedBaseUnit,
+      categoryHint: category,
+      productSku: sku,
+      confirmed: input.confirm_barcode_master === true,
+    });
+
+    if (!transaction && !options.importMode) {
+      await insertAuditInTx(client, {
+        tenantId, actor: editorId == null ? "system" : String(editorId),
+        actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+        action: "product.upsert", target: sku, targetKind: "PRODUCT", source: "PRODUCT_SERVICE",
+        meta: { fields: providedFields },
+      });
+    }
+    if (!transaction) await client.query("COMMIT");
     return res.rows[0];
   } catch (error) {
     try {
-      await client.query("ROLLBACK");
+      if (!transaction) await client.query("ROLLBACK");
     } catch {}
     throw error;
   } finally {
-    client.release();
+    if (!transaction) client.release();
   }
 }
 
@@ -1642,6 +1922,14 @@ export async function setProductActive(
       `UPDATE bms_products SET active = $3, updated_at = now() WHERE tenant_id = $1 AND sku = $2`,
       [tenantId, sku, active]
     );
+    if (res.rowCount) {
+      await insertAuditInTx(client, {
+        tenantId, actor: editorId == null ? "system" : String(editorId),
+        actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+        action: "product.active", target: sku, targetKind: "PRODUCT", source: "PRODUCT_SERVICE",
+        meta: { active },
+      });
+    }
     await client.query("COMMIT");
     return (res.rowCount ?? 0) > 0;
   } catch (err) {
@@ -1678,6 +1966,12 @@ export async function setReorderPoint(
                  0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
       [tenantId, sku, size.trim().toUpperCase(), rp, locationId]
     );
+    await insertAuditInTx(client, {
+      tenantId, actor: editorId == null ? "system" : String(editorId),
+      actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+      action: "inventory.reorder_point.set", target: sku, targetKind: "INVENTORY",
+      source: "PRODUCT_SERVICE", meta: { locationId, size: size.trim().toUpperCase(), reorderPoint: rp },
+    });
     await client.query("COMMIT");
     return res.rows[0];
   } catch (err) {
@@ -1688,7 +1982,7 @@ export async function setReorderPoint(
   }
 }
 
-export async function listLowStock(tenantId: string, locationId?: string | null): Promise<
+export async function listLowStock(tenantId: string, locationId?: string | null, allowedLocationIds?: string[] | null): Promise<
   Array<VariantRow & { sku: string; name: string; available: number }>
 > {
   const res = await query<any>(
@@ -1701,10 +1995,35 @@ export async function listLowStock(tenantId: string, locationId?: string | null)
        JOIN bms_locations loc ON loc.tenant_id = i.tenant_id AND loc.id = i.location_id
       WHERE i.tenant_id = $1
         AND ($2::uuid IS NULL OR i.location_id=$2::uuid)
+        AND ($3::uuid[] IS NULL OR i.location_id = ANY($3::uuid[]))
         AND (i.current_stock - i.reserved_stock) <= i.reorder_point
         AND p.active
       ORDER BY available ASC, loc.name, p.name`,
-    [tenantId, locationId || null]
+    [tenantId, locationId || null, allowedLocationIds ?? null]
+  );
+  return res.rows;
+}
+
+/** At most three current low-stock variants for each SKU in a bounded report ranking. */
+export async function listLowStockForSkus(tenantId: string, skus: readonly string[], locationId?: string | null): Promise<
+  Array<{ sku: string; location_name: string; size: string; available: number; reorder_point: number }>
+> {
+  if (skus.length === 0) return [];
+  if (skus.length > 10) throw new Error("Too many ranked SKUs");
+  const res = await query<any>(
+    `SELECT sku, location_name, size, available, reorder_point FROM (
+       SELECT i.product_sku AS sku, loc.name AS location_name, i.size,
+              (i.current_stock - i.reserved_stock) AS available, i.reorder_point,
+              ROW_NUMBER() OVER (PARTITION BY i.product_sku
+                ORDER BY (i.current_stock - i.reserved_stock), loc.name, i.size) AS rank
+         FROM bms_inventory i
+         JOIN bms_products p ON p.tenant_id=i.tenant_id AND p.sku=i.product_sku
+         JOIN bms_locations loc ON loc.tenant_id=i.tenant_id AND loc.id=i.location_id
+        WHERE i.tenant_id=$1 AND i.product_sku=ANY($2::text[])
+          AND ($3::uuid IS NULL OR i.location_id=$3::uuid)
+          AND (i.current_stock - i.reserved_stock) <= i.reorder_point AND p.active
+     ) ranked WHERE rank <= 3`,
+    [tenantId, skus, locationId || null]
   );
   return res.rows;
 }
@@ -1723,19 +2042,43 @@ export async function adjustStock(
    * ร้านที่มีหลายสาขาปรับสต็อกสาขาอื่นไม่ได้เลย ทั้งที่ 7.84 แยก location_id ไว้แล้ว
    * และ POS แต่ละเครื่องตัดสต็อกตามสาขาตัวเอง — ยอดจึงเพี้ยนโดยไม่มีทางแก้
    */
-  locationIdArg?: string | null
+  locationIdArg?: string | null,
+  /**
+   * Optional retry key (recheck 2026-12-07, K1). The same key with the same request returns the
+   * first result without moving stock again; with a different request it is refused.
+   */
+  idempotencyKey?: string | null
 ): Promise<VariantRow> {
   if (!Number.isInteger(delta) || delta === 0) throw new Error("delta ต้องเป็นจำนวนเต็มที่ไม่ใช่ 0");
   const sizeUp = size.trim().toUpperCase();
+  const idempotency = inventoryIdempotency("stock.adjust", idempotencyKey, {
+    sku, size: sizeUp, delta, locationId: locationIdArg ?? null, note: note ?? null,
+  });
 
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId });
+    const replay = await replayInventoryResult<VariantRow>(client, tenantId, idempotency);
+    if (replay) {
+      await client.query("COMMIT");
+      return replay;
+    }
 
-    const prod = await client.query(`SELECT 1 FROM bms_products WHERE tenant_id = $1 AND sku = $2`, [tenantId, sku]);
+    const prod = await client.query<{ lot_tracking: boolean; expiry_tracking: boolean }>(
+      `SELECT COALESCE(policy.lot_tracking, false) AS lot_tracking,
+              COALESCE(policy.expiry_tracking, false) AS expiry_tracking
+         FROM bms_products p
+         LEFT JOIN bms_product_stock_policies policy
+           ON policy.tenant_id = p.tenant_id AND policy.product_sku = p.sku
+        WHERE p.tenant_id = $1 AND p.sku = $2`,
+      [tenantId, sku],
+    );
     if (prod.rowCount === 0) {
       await client.query("ROLLBACK");
       throw new Error(`ไม่พบสินค้า ${sku}`);
+    }
+    if (prod.rows[0].lot_tracking || prod.rows[0].expiry_tracking) {
+      throw new Error("สินค้านี้ติดตามล็อต/วันหมดอายุ ปรับยอดรวมไม่ได้ กรุณารับสินค้าระบุล็อตหรือตัดของเสียตามล็อต");
     }
 
     // สาขาที่ส่งมาต้องเป็นของร้านนี้จริง — ห้ามเชื่อ id จากผู้เรียกโดยไม่ตรวจ
@@ -1763,6 +2106,15 @@ export async function adjustStock(
       [tenantId, sku, sizeUp, locationId]
     );
 
+    await assertNoQualityHold(client,tenantId,locationId,sku,sizeUp);
+    const trackedLots = await client.query(
+      `SELECT 1 FROM bms_inventory_lots
+        WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4 LIMIT 1`,
+      [tenantId, locationId, sku, sizeUp],
+    );
+    if (trackedLots.rowCount) {
+      throw new Error("สินค้านี้มีล็อตอยู่แล้ว ปรับยอดรวมไม่ได้ กรุณาใช้การรับสินค้าระบุล็อตหรือตัดของเสียตามล็อต");
+    }
     let row: VariantRow;
     if (cur.rowCount === 0) {
       if (delta < 0) {
@@ -1798,6 +2150,14 @@ export async function adjustStock(
       type: delta > 0 ? "STOCK_IN" : "STOCK_OUT",
       qty: Math.abs(delta), note: note ?? null, actor: actor ?? "admin",
     });
+
+    await insertAuditInTx(client, {
+      tenantId, actor: actor ?? (editorId == null ? "system" : String(editorId)),
+      actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+      action: "stock.adjust", target: sku, targetKind: "INVENTORY", source: "PRODUCT_SERVICE",
+      meta: { locationId, size: sizeUp, delta },
+    });
+    await storeInventoryResult(client, tenantId, idempotency, row);
 
     await client.query("COMMIT");
     if (delta > 0) {
@@ -1871,8 +2231,11 @@ export async function setVatCategoryForUnknown(
  */
 export async function generateInStoreBarcode(tenantId: string): Promise<string> {
   const used = await query<{ barcode: string }>(
-    `SELECT barcode FROM bms_products
-      WHERE tenant_id = $1 AND barcode ~ '^2[0-9]{12}$'`,
+    `SELECT right(barcode, 13) AS barcode FROM bms_products
+      WHERE tenant_id = $1 AND barcode ~ '^0?2[0-9]{12}$'
+     UNION
+     SELECT right(barcode, 13) AS barcode FROM bms_product_packs
+      WHERE tenant_id = $1 AND barcode ~ '^0?2[0-9]{12}$'`,
     [tenantId]
   );
   const taken = new Set(used.rows.map((r) => r.barcode));

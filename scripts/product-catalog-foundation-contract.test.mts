@@ -86,6 +86,15 @@ test("upsert cannot mutate lifecycle and publishing cannot bypass readiness", ()
   assert.match(resolvers, /if \(args\.active\) \{[\s\S]*publishProduct/);
 });
 
+// The INSERT expression COALESCE($n, '{}') resolves to text before the target array column
+// supplies a type. Cast here even for updates: PostgreSQL parses the INSERT before ON CONFLICT.
+// Once inferred here, the parameter already has the right type in the conflict clause.
+test("food metadata INSERT defaults have an explicit array type", () => {
+  const products = withoutComments(source("apps/web/lib/bms/products.ts"));
+  assert.match(products, /COALESCE\(\$15::text\[\], '\{\}'\)/);
+  assert.match(products, /COALESCE\(\$17::text\[\], '\{\}'\)/);
+});
+
 test("every selling path uses an explicit sales surface", () => {
   const products = source("apps/web/lib/bms/products.ts");
   const pos = source("apps/web/lib/bms/pos.ts");
@@ -116,12 +125,15 @@ test("P2 workflows keep copied and imported products as drafts", () => {
   const products = source("apps/web/lib/bms/products.ts");
   const importService = source("apps/web/lib/bms/productImport.ts");
   const importer = source("apps/web/app/(admin)/admin/products/ImportModal.tsx");
+  const importTemplate = source("apps/web/lib/bms/productImportTemplate.ts");
   assert.match(configuration, /targetSku[\s\S]*FALSE, price/);
   assert.match(configuration, /Inventory, reservations, serials,[\s\S]*barcodes are deliberately not copied/);
   assert.match(products, /requestedVariants \?\? \(isNew \? \["STD"\] : null\)/);
   assert.match(importService, /validateProductConfigurationFields\(row\)/);
-  assert.match(importer, /"รูปแบบสินค้า"/);
-  assert.match(importer, /"ช่องทางขาย"/);
+  assert.match(importer, /parseProductImportWorkbook/);
+  assert.match(source("apps/web/lib/bms/productImportWorkbook.ts"), /parseProductImportWorksheet\(aoa\)/);
+  assert.match(importTemplate, /"รูปแบบสินค้า"/);
+  assert.match(importTemplate, /"ช่องทางขาย"/);
 });
 
 // เก็บเงินบิลโต๊ะและบิลเคาน์เตอร์ร้านอาหารเดินผ่าน recordPosSale ตัวเดียวกับบิลค้าปลีก ถ้า

@@ -1,3 +1,4 @@
+import { posText } from '../i18n/catalog';
 // การแกะ "ลิงก์จับคู่เครื่อง" — โมดูลบริสุทธิ์ ไม่ import อะไรเลย (ทดสอบได้โดยไม่ต้องมี RN)
 //
 // ⚠️ ต่างจากเว็บตรงจุดสำคัญหนึ่งข้อ: เบราว์เซอร์รู้ origin ของเซิร์ฟเวอร์ฟรี ๆ เพราะหน้า /pos
@@ -11,6 +12,11 @@ export interface PairingTarget {
   serverUrl: string;
   /** device token ตัวจริง — ค่านี้คือความลับ อย่าเอาไปโชว์ทั้งตัวบนจอ/ล็อก */
   token: string;
+  /**
+   * Shop CA pin (`sha256/<base64 SPKI digest>`) of a Local POS Server on the shop LAN, from the
+   * one-time pairing QR. Absent/null = a Cloud server checked against the system trust store.
+   */
+  caPin?: string | null;
 }
 
 export type ParsedPairing =
@@ -25,7 +31,16 @@ const TOKEN_SHAPE = /^pos_[A-Za-z0-9_-]{16,}$/;
  * (`https://a.com/pos?t=x` → `https://a.com`) — เก็บ path ไว้ไม่มีประโยชน์และทำให้ประกอบ
  * URL ของ API ผิดทีหลัง
  */
-export function normalizeServerUrl(raw: string): string | null {
+/** Release builds never send the bearer token over cleartext, not even to loopback. */
+function devBuild(): boolean {
+  return typeof __DEV__ !== 'undefined' && __DEV__ === true;
+}
+
+export function normalizeServerUrl(
+  raw: string,
+  options: { allowLoopbackHttp?: boolean } = {},
+): string | null {
+  const allowLoopbackHttp = options.allowLoopbackHttp ?? devBuild();
   const s = raw.trim();
   if (!s) return null;
   // ยอมให้พิมพ์แค่โดเมนได้ (คนหน้าร้านไม่พิมพ์ https:// เอง) — เติม https ให้ ไม่ใช่ http
@@ -48,8 +63,8 @@ export function normalizeServerUrl(raw: string): string | null {
   if (!local && !ipv4 && !dns) {
     return null;
   }
-  // bearer token ห้ามวิ่งผ่าน cleartext; ยอม http เฉพาะ loopback สำหรับ dev/simulator
-  if (scheme !== 'https' && !local) return null;
+  // bearer token ห้ามวิ่งผ่าน cleartext; ยอม http เฉพาะ loopback ใน dev build (simulator)
+  if (scheme !== 'https' && !(local && allowLoopbackHttp)) return null;
   return `${scheme}://${authority}`;
 }
 
@@ -79,7 +94,7 @@ function queryParam(input: string, names: string[]): string | null {
  */
 export function parsePairingInput(raw: string): ParsedPairing {
   const input = raw.trim();
-  if (!input) return { ok: false, error: 'ยังไม่ได้ใส่ลิงก์หรือ token' };
+  if (!input) return { ok: false, error: posText("ยังไม่ได้ใส่ลิงก์หรือ token") };
 
   // 1) ลิงก์ของแอปเอง
   if (/^bmspos:\/\//i.test(input)) {
@@ -87,18 +102,21 @@ export function parsePairingInput(raw: string): ParsedPairing {
     if (!token)
       return {
         ok: false,
-        error: 'ลิงก์ bmspos:// นี้ไม่มีค่า t= (token) อยู่ในนั้น',
+        error: posText("ลิงก์ bmspos:// นี้ไม่มีค่า t= (token) อยู่ในนั้น"),
       };
     if (!TOKEN_SHAPE.test(token))
       return {
         ok: false,
-        error: `ค่า t= ในลิงก์ไม่ใช่ token ของเครื่องขาย (ต้องขึ้นต้นด้วย pos_)`,
+        error: posText("ค่า t= ในลิงก์ไม่ใช่ token ของเครื่องขาย (ต้องขึ้นต้นด้วย pos_)"),
       };
     const host = queryParam(input, ['h', 'host', 'server']);
+    const serverUrl = host ? normalizeServerUrl(host) : null;
+    if (host && !serverUrl)
+      return { ok: false, error: posText("Server URL ไม่ถูกต้อง ระบบจริงต้องใช้ HTTPS") };
     return {
       ok: true,
       token,
-      serverUrl: host ? normalizeServerUrl(host) : null,
+      serverUrl,
     };
   }
 
@@ -109,16 +127,19 @@ export function parsePairingInput(raw: string): ParsedPairing {
       return {
         ok: false,
         error:
-          'ลิงก์นี้ไม่มีค่า t= (token) — คัดลอก “ลิงก์จับคู่” จากหน้าเครื่องขายในระบบหลังบ้าน',
+          posText("ลิงก์นี้ไม่มีค่า t= (token) — คัดลอก “ลิงก์จับคู่” จากหน้าเครื่องขายในระบบหลังบ้าน"),
       };
     }
     if (!TOKEN_SHAPE.test(token))
       return {
         ok: false,
         error:
-          'ค่า t= ในลิงก์ไม่ใช่ token ของเครื่องขาย (ต้องขึ้นต้นด้วย pos_)',
+          posText("ค่า t= ในลิงก์ไม่ใช่ token ของเครื่องขาย (ต้องขึ้นต้นด้วย pos_)"),
       };
-    return { ok: true, token, serverUrl: normalizeServerUrl(input) };
+    const serverUrl = normalizeServerUrl(input);
+    if (!serverUrl)
+      return { ok: false, error: posText("Server URL ไม่ถูกต้อง ระบบจริงต้องใช้ HTTPS") };
+    return { ok: true, token, serverUrl };
   }
 
   // 3) token เปล่า
@@ -128,13 +149,13 @@ export function parsePairingInput(raw: string): ParsedPairing {
   if (input.startsWith('pos_')) {
     return {
       ok: false,
-      error: 'token สั้นเกินไปหรือมีอักขระแปลกปน — คัดลอกมาไม่ครบหรือเปล่า',
+      error: posText("token สั้นเกินไปหรือมีอักขระแปลกปน — คัดลอกมาไม่ครบหรือเปล่า"),
     };
   }
   return {
     ok: false,
     error:
-      'อ่านค่านี้ไม่ออก — วางลิงก์จับคู่ทั้งลิงก์ หรือ token ที่ขึ้นต้นด้วย pos_',
+      posText("อ่านค่านี้ไม่ออก — วางลิงก์จับคู่ทั้งลิงก์ หรือ token ที่ขึ้นต้นด้วย pos_"),
   };
 }
 
@@ -151,4 +172,10 @@ export function maskToken(token: string): string {
 /** ตัด scheme ออกให้อ่านง่ายบนจอแคบ (`https://a.com` → `a.com`) */
 export function displayHost(serverUrl: string): string {
   return serverUrl.replace(/^https?:\/\//i, '');
+}
+
+/** Errors and diagnostics may echo request headers. Redact before truncating or displaying them. */
+export function redactDeviceToken(value: string, token?: string): string {
+  const withoutKnownToken = token ? value.split(token).join('[token]') : value;
+  return withoutKnownToken.replace(/pos_[A-Za-z0-9_-]+/g, '[token]');
 }

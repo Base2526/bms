@@ -14,6 +14,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { describeTransportFailure } from "../apps/web/lib/pos/failureMessage.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, root), "utf8");
@@ -92,6 +93,37 @@ test("takeaway uses the restaurant check pipeline without inventing a table", as
   assert.match(manual, /One \/pos\/restaurant device handles both DINE_IN and TAKEAWAY/);
   assert.match(manual, /A take-away check owns no table or QR/);
   assert.match(manual, /TAKEAWAY has no table\/QR and currently cannot be moved, split, or merged/);
+});
+
+test("the empty order screen chooses a service mode through the existing dine-in and take-away flows", async () => {
+  const page = code(await read("apps/web/app/(pos)/pos/restaurant/page.tsx"));
+  const start = page.indexOf("styles.serviceModeEmpty");
+  assert.ok(start >= 0, "service-mode empty state must exist");
+  const emptyState = page.slice(start, start + 3500);
+  assert.match(emptyState, /styles\.serviceModeGrid/);
+  assert.match(emptyState, /onClick=\{\(\) => setScreen\("FLOOR"\)\}/);
+  assert.match(emptyState, /disabled=\{!session\?\.shift \|\| !operatorReady\}/);
+  assert.match(emptyState, /onClick=\{\(\) => void openTakeawayCheck\(\)\}/);
+  assert.match(emptyState, /pickupQueueActive/);
+});
+
+test("the restaurant header keeps status and operator controls compact without dropping their actions", async () => {
+  const page = code(await read("apps/web/app/(pos)/pos/restaurant/page.tsx"));
+  const start = page.indexOf("<header className={styles.topbar}>");
+  assert.ok(start >= 0, "restaurant topbar must exist");
+  const header = page.slice(start, start + 7000);
+  assert.match(header, /styles\.topStatusGroup[\s\S]*?<PosConnectionStatus apiStatus=\{incomingApiStatus\} \/>[\s\S]*?styles\.shiftStatus/);
+  assert.match(header, /pos_restaurant\.incoming_header_compact/);
+  assert.match(header, /onClick=\{\(\) => setScreen\("INCOMING"\)\}/);
+  assert.match(header, /onClick=\{\(\) => void refresh\(\)\}/);
+  assert.match(header, /onClick=\{\(\) => setSupportOpen\(true\)\}/);
+  assert.match(header, /className=\{styles\.accountCopy\}/);
+  assert.match(header, /title=\{operatorName \|\| t\("pos_restaurant\.operator"\)\}/);
+  assert.doesNotMatch(
+    header.slice(0, header.indexOf("<div className={styles.topActions}>")),
+    /operatorReady|operatorName|operator_none/,
+    "operator name must not be repeated in the store subtitle",
+  );
 });
 
 test("web and mobile classify savory menu art before generic drink words", async () => {
@@ -758,7 +790,7 @@ test("restaurant register keeps settlement receipts and counter screens on the s
   );
   assert.match(
     page,
-    /if \(openDrawer\) await sendToPrinter\(buildDrawerKick\(\), printer\)/,
+    /if \(openDrawer\) \{\s*try \{ await sendToPrinter\(buildDrawerKick\(\), printer\); \}\s*catch \{ message\.warning\(t\("pos_restaurant\.printed_but_drawer_failed"\)\); \}/,
   );
   assert.match(
     page,
@@ -791,8 +823,13 @@ test("restaurant register keeps settlement receipts and counter screens on the s
   assert.match(page, /return buildReceipt\(payload\)/);
   assert.match(
     page,
-    /<ReceiptPaper payload=\{receiptPayload\(settlementReceipt\)!\} \/>/,
+    /const settledReceiptPayload = settlementReceipt \? receiptPayload\(settlementReceipt\) : null/,
   );
+  assert.match(
+    page,
+    /<ReceiptPaper payload=\{settledReceiptPayload\} \/>/,
+  );
+  assert.match(page, /const settledReceiptLineCount = settledReceiptPayload\?\.lines\.length/);
   assert.match(
     page,
     /<ReceiptPaper payload=\{receiptPayload\(selectedReceipt\)!\} \/>/,
@@ -816,7 +853,7 @@ test("restaurant register keeps settlement receipts and counter screens on the s
   // ต้องผูกกับ "กล่องใบเสร็จสองใบนี้" ไม่ใช่แค่นับจำนวนคำในไฟล์ — modal อื่นก็มีคำนี้
   assert.match(
     page,
-    /open=\{Boolean\(settlementReceipt\)\}[\s\S]{0,240}?destroyOnClose>/,
+    /open=\{Boolean\(settlementReceipt\)\}[\s\S]{0,520}?destroyOnClose>/,
   );
   assert.match(
     page,
@@ -847,8 +884,8 @@ test("restaurant register keeps settlement receipts and counter screens on the s
   );
   assert.match(
     pos,
-    /SUM\(COALESCE\(oi\.pack_qty, oi\.qty\) \* oi\.receipt_unit_price\)/,
-    "ฝั่ง receipt_gross ต้องยังคูณ receipt_unit_price ด้วยจำนวนหน่วยขายเหมือนกัน",
+    /SUM\(CASE WHEN oi\.pricing_snapshot \? 'weightedKg' THEN oi\.line_amount[\s\S]*?ELSE COALESCE\(oi\.pack_qty, oi\.qty\) \* oi\.receipt_unit_price END\)/,
+    "receipt_gross ต้องใช้ยอดตรึงของฉลากชั่ง และคูณราคากับจำนวนเฉพาะรายการปกติ",
   );
   assert.match(
     service,
@@ -1083,6 +1120,54 @@ test("a rejected kitchen round tells staff what to do, not an HTTP code", async 
       `ไม่มีคำแปลของ ${status}`,
     );
   }
+});
+
+test("transport failures distinguish read refreshes from mutations with unknown outcomes", async () => {
+  const restaurant = code(await read("apps/web/app/(pos)/pos/restaurant/page.tsx"));
+  assert.match(restaurant, /describeTransportFailure\(response\.status, navigator\.onLine, method\)/);
+  assert.match(restaurant, /describeTransportFailure\(0, navigator\.onLine, method\)/);
+
+  const failedRead = describeTransportFailure(502, true, "GET");
+  assert.match(failedRead, /โหลดข้อมูลล่าสุดไม่ได้/);
+  assert.doesNotMatch(failedRead, /บันทึก|อย่ากดซ้ำ/);
+
+  const failedWrite = describeTransportFailure(502, true, "POST");
+  assert.match(failedWrite, /ยังไม่รู้ว่ารายการถูกบันทึกหรือไม่/);
+  assert.match(failedWrite, /อย่ากดซ้ำทันที/);
+
+  assert.match(describeTransportFailure(0, false, "GET"), /โหลดข้อมูลล่าสุดไม่ได้/);
+  assert.match(describeTransportFailure(0, false, "POST"), /ยังไม่รู้ว่ารายการถูกบันทึกหรือไม่/);
+  assert.match(describeTransportFailure(0, true, "GET"), /เชื่อมต่อเซิร์ฟเวอร์ไม่ได้/);
+  assert.match(describeTransportFailure(0, true, "POST"), /อย่ากดซ้ำทันที/);
+});
+
+test("incoming-order feed failures never masquerade as an empty online queue", async () => {
+  const context = code(await read("apps/web/components/pos/PosWorkspaceContext.tsx"));
+  const retail = code(await read("apps/web/app/(pos)/pos/page.tsx"));
+  const restaurant = code(await read("apps/web/app/(pos)/pos/restaurant/page.tsx"));
+
+  assert.match(context, /status: "CHECKING" \| "LIVE" \| "STALE"/);
+  assert.match(context, /onIncomingFeedHealthChange\?:/);
+
+  const refreshStart = retail.indexOf("async function refreshIncomingOrders");
+  assert.ok(refreshStart >= 0, "incoming refresh function must exist");
+  const refresh = retail.slice(refreshStart, refreshStart + 6500);
+  assert.match(refresh, /incomingHttpFailure\(res, data, "GET"\)/);
+  assert.match(refresh, /status: "STALE"/);
+  assert.match(refresh, /status: "LIVE"/);
+  assert.doesNotMatch(refresh, /`HTTP \$\{res\.status\}`/);
+
+  assert.match(retail, /onIncomingFeedHealthChange\?\.\(health\)/);
+  assert.match(retail, /incomingActionsDisabled = incomingLoading \|\| incomingFeedHealth\.status !== "LIVE"/);
+  assert.match(retail, /ตรวจสอบไม่ได้ — ข้อมูลเดิมอาจไม่ล่าสุด/);
+  assert.match(retail, /PosConnectionStatus apiStatus=\{incomingApiStatus\}/);
+
+  assert.match(restaurant, /incoming_intake_unknown/);
+  assert.match(restaurant, /incoming_bell_unavailable/);
+  assert.match(restaurant, /incomingBellHealthBadge/);
+  assert.match(restaurant, /PosConnectionStatus apiStatus=\{incomingApiStatus\}/);
+  assert.match(restaurant, /onIncomingFeedHealthChange: setIncomingFeedHealth/);
+  assert.match(restaurant, /loadIncomingOrders\(\)\.catch\(\(\) => \[\]\)/);
 });
 
 test("a kitchen cancellation drops the line from the bill instead of charging for it", async () => {
@@ -1457,7 +1542,7 @@ test("ทุกกฎที่ทาสีปุ่มต้องเจาะ�
   );
 
   // ปุ่มที่ทาพื้นทึบแล้วใช้ตัวหนังสือสีอ่อน **ต้องประกาศ :hover ของตัวเองเสมอ** —
-  // pos.css เปลี่ยนพื้นเป็น --pos-sunken ตอน hover แล้วตัวหนังสือสีขาวจะหายไปกับพื้น
+  // pos.css เปลี่ยนทั้งพื้นและสีข้อความตอน hover ต้องรักษาคู่สีที่ตัดกันไว้ครบ
   // และบนจอสัมผัส :hover ค้างอยู่กับปุ่มที่แตะล่าสุด = เห็นปุ่มว่างเปล่าเป็นปกติ
   const rules = [...css.matchAll(/(^|\n)\s*([^\n{@}]+?)\s*\{([^}]*)\}/g)].map(
     ([, , sel, body]) => ({
@@ -1466,8 +1551,9 @@ test("ทุกกฎที่ทาสีปุ่มต้องเจาะ�
     }),
   );
   const LIGHT_INK =
-    /(?<![-\w])color\s*:\s*(?:white|#fff(?:fff)?|var\(--panel\))\s*(?:;|$)/i;
+    /(?<![-\w])color\s*:\s*(?:white|#fff(?:fff)?|var\(--(?:panel|on-solid)\))\s*(?:;|$)/i;
   const missingHover: string[] = [];
+  let paintedCount = 0;
   // ตัด :not(...) ออกก่อนถามว่า "กฎนี้เป็นของปุ่มตัวไหน" — `.railBtn:hover:not(.railBtnActive)`
   // เอ่ยถึง railBtnActive เพื่อ *ยกเว้น* มัน ไม่ใช่เพื่อทาสีให้มัน (รอบแรกเทสเขียวเพราะข้อนี้)
   const withoutNot = (sel: string) => sel.replace(/:not\([^)]*\)/g, "");
@@ -1482,18 +1568,21 @@ test("ทุกกฎที่ทาสีปุ่มต้องเจาะ�
         LIGHT_INK.test(rule.body),
     );
     if (!painted) continue;
+    paintedCount += 1;
     const hovered = rules.some(
       (rule) =>
         owns(rule.sel) &&
         rule.sel.includes(":hover") &&
-        /(?:^|;|\{)\s*background\s*:/.test(rule.body),
+        /(?:^|;|\{)\s*background\s*:/.test(rule.body) &&
+        LIGHT_INK.test(rule.body),
     );
     if (!hovered) missingHover.push(name);
   }
+  assert.ok(paintedCount >= 7, "ต้องตรวจพบปุ่มพื้นทึบ รวมถึงปุ่มที่ใช้ --on-solid");
   assert.deepEqual(
     missingHover,
     [],
-    `ปุ่มพื้นทึบตัวหนังสือสีอ่อนที่ไม่มีกฎ :hover ของตัวเอง (ตัวหนังสือจะหายตอน hover): ${missingHover.join(" · ")}`,
+    `ปุ่มพื้นทึบต้องคงทั้งสีพื้นและสีข้อความที่ตัดกันตอน hover: ${missingHover.join(" · ")}`,
   );
 
   // พื้นอย่างเดียวไม่พอ: pos.css เปลี่ยนทั้ง background และ color ตอน hover เคยทำให้
@@ -1690,7 +1779,7 @@ test("cron ปล่อยบิลหมดอายุต้องไม่ก
     src.indexOf("export async function releaseExpiredOrders"),
   );
   const candidates = statement.slice(
-    statement.indexOf("SELECT id FROM bms_orders"),
+    statement.indexOf("SELECT id, tenant_id FROM bms_orders"),
     statement.indexOf("const released"),
   );
   assert.match(
@@ -2023,9 +2112,10 @@ test("กลุ่มตัวเลือกแบบเลือกได้�
   // `bms_product_variants` (upsertProduct ไม่เคยสร้างแถวสต็อก) ถ้าไม่มีกิ่งนี้ การขอไซซ์
   // ที่ไม่ใช่ min(code) จะได้ไซซ์อื่นกลับมาเงียบ ๆ (พิสูจน์กับ dev DB แล้ว: ขอ 'L' ได้ 'S')
   const pos = code(await read("apps/web/lib/bms/pos.ts"));
-  const sizeCoalesce = pos.slice(
-    pos.indexOf("            COALESCE("),
-    pos.indexOf("AS size"),
+  const resolvePosScan = pos.slice(pos.indexOf("export async function resolvePosScan"));
+  const sizeCoalesce = resolvePosScan.slice(
+    resolvePosScan.indexOf("            COALESCE("),
+    resolvePosScan.indexOf("AS size"),
   );
   assert.match(
     sizeCoalesce,
@@ -2368,7 +2458,8 @@ test("สมัครสมาชิกจากบิลโต๊ะส่ง P
     /!actorUserId \|\| !actorPin[\s\S]{0,120}need_operator_pin/,
   );
   // สมัครแล้วผูกเข้าบิลที่กำลังคิดเงินทันที พนักงานไม่ต้องกลับไปค้นซ้ำ
-  assert.match(enroll, /setSelectedMember\(member\)/);
+  assert.match(enroll, /chooseCheckoutMember\(member\)/);
+  assert.match(page, /function chooseCheckoutMember\(member: PosMember \| null\) \{\s*setSelectedMember\(member\);\s*setPointsToRedeem\(""\);/);
   // เลขสมาชิกมาจาก server เท่านั้น — จอห้ามคิดเอง
   assert.ok(
     !/memberNo\s*[:=]\s*[`"']/.test(enroll),
@@ -2458,4 +2549,37 @@ test("บิลโต๊ะใช้คูปอง แต้ม และส่
     assert.match(screen, /couponCode/);
     assert.match(screen, /manualDiscount/);
   }
+});
+
+test("the restaurant register has a settings screen that reuses the retail settings panel", async () => {
+  // Desktop retail has customer display / printer / manual / unpair under "ตั้งค่า"; the restaurant
+  // shell had none, so a restaurant register could not reach them at all. One implementation only:
+  // the panel is the retail workspace's own settings tab, embedded — never a second copy.
+  const page = code(await read("apps/web/app/(pos)/pos/restaurant/page.tsx"));
+  assert.match(page, /type RestaurantScreen = [^;]*"SETTINGS"/);
+  assert.match(page, /RESTAURANT_SCREENS: RestaurantScreen\[\] = \[[^\]]*"SETTINGS"/);
+  assert.match(page, /onClick=\{\(\) => setScreen\("SETTINGS"\)\}/, "the rail must open the settings screen");
+  const start = page.indexOf('{screen === "SETTINGS" &&');
+  assert.ok(start > 0, "settings screen must render");
+  const section = page.slice(start, page.indexOf("</section>}", start));
+  assert.match(section, /initialTab: "settings"/);
+  assert.match(section, /<RetailPosWorkspace \/>/);
+  assert.match(section, /onUnpair: unpairFromSettings/, "unpair must also clear this shell's remembered screen/check");
+  assert.match(section, /suppressCustomerDisplay: true/, "the panel must not overwrite the open check on the customer display");
+  assert.doesNotMatch(page, /<CustomerDisplaySettings/, "no second copy of the customer-display settings");
+});
+
+test("the restaurant register recovers from a revoked device token without a runtime overlay", async () => {
+  const page = code(await read("apps/web/app/(pos)/pos/restaurant/page.tsx"));
+  assert.match(page, /class RestaurantApiError extends Error/);
+  assert.match(page, /cause instanceof RestaurantApiError && cause\.status === 401/);
+  assert.match(page, /if \(tokenRejected\) return/);
+  assert.match(page, /enabled: Boolean\(token\) && !tokenRejected/);
+
+  const start = page.indexOf("async function unpairFromSettings()");
+  const section = page.slice(start, page.indexOf("async function loadFloor", start));
+  assert.ok(section.indexOf("await clearPosDeviceToken(() => {") < section.indexOf('setToken("")'),
+    "local credential removal does not revoke the server token; preserve the session until removal succeeds");
+  assert.match(section, /catch \(error: any\) \{[\s\S]*?setError\([\s\S]*?return;/,
+    "failed removal must report an error without clearing the operator or draft");
 });

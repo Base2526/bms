@@ -25,6 +25,13 @@ function getKey(): Buffer {
   return crypto.createHash("sha256").update("bms-dev-secret-key").digest();
 }
 
+/** Stable for an exact activation retry. Domain-separated from encryption keys;
+ * rotation deliberately ends replay recovery, but never revokes issued host tokens. */
+export function deriveRetailLocalActivationToken(code: string, requestId: string): string {
+  const key = crypto.hkdfSync("sha256", getKey(), Buffer.alloc(0), "bms/retail-local/activation-retry/v1", 32);
+  return `bmslt_${crypto.createHmac("sha256", Buffer.from(key)).update(JSON.stringify([code, requestId])).digest("base64url")}`;
+}
+
 export function encryptSecret(plain: string | null | undefined): string | null {
   if (!plain) return null;
   const iv = crypto.randomBytes(12);
@@ -67,6 +74,23 @@ export function verifyLineSignature(channelSecret: string, rawBody: string, sign
   } catch {
     return false;
   }
+}
+
+/** Constant-time equality for secrets/tokens; a length mismatch is simply false. */
+export function constantTimeTextEqual(left: string, right: string): boolean {
+  const a = Buffer.from(left, "utf8");
+  const b = Buffer.from(right, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * verify hex HMAC-SHA256(secret, rawBody) sent as-is in a header (TikTok, and the unverified
+ * Lazada/Shopee scaffolds). Constant time: a plain `!==` leaks how many leading characters matched.
+ */
+export function verifyHexHmacSignature(secret: string, rawBody: string, signature: string | null): boolean {
+  if (!signature) return false;
+  const mac = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+  return constantTimeTextEqual(mac, signature);
 }
 
 /**

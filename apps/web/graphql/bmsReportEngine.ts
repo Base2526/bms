@@ -30,9 +30,10 @@ export const bmsReportEngineResolvers = {
     },
 
     // ปุ่ม "ยืนยันส่ง" ของ proposal card (A3, tool email_report) ยิงมาที่นี่ — permission แยกจาก
-    // report.view เพราะส่งข้อมูลออกนอกระบบไปยังปลายทางที่พิมพ์มาเอง เสี่ยงกว่าการดู/ดาวน์โหลดภายใน
+    // report.view เพิ่ม report.email เพราะส่งข้อมูลออกนอกระบบไปยังปลายทางที่พิมพ์มาเอง
     async bmsEmailReport(_p: unknown, args: EmailReportInput, ctx: any) {
       await requirePermission(ctx, "report.email");
+      await requirePermission(ctx, "report.view");
       try {
         return await emailGeneratedReport(getTenantId(ctx), ctx, args);
       } catch (err: any) {

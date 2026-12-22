@@ -14,19 +14,25 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as XLSX from "../apps/web/node_modules/xlsx/xlsx.mjs";
+import { createRequire } from "node:module";
+
+const XLSX: typeof import("../apps/web/node_modules/xlsx") =
+  createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
 
 import { getClient, query } from "../apps/web/lib/db.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { upsertPosDevice } from "../apps/web/lib/bms/pos.ts";
 import {
+  getCreditNoteView,
+  getFullTaxInvoiceView,
   getVatSettings,
   issueAbbreviatedInvoiceInTx,
   issueCreditNote,
   issueFullTaxInvoice,
 } from "../apps/web/lib/bms/taxDocuments.ts";
 import { getSalesTaxReport, listTaxDocuments } from "../apps/web/lib/bms/taxReports.ts";
-import { buildSalesTaxReportDoc, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
+import { cancelOrder } from "../apps/web/lib/bms/orders.ts";
+import { buildSalesTaxReportDoc, buildCsv, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
 import { formatTaxDate } from "../apps/web/lib/bms/taxReportMath.ts";
 import { taxClockOf } from "../apps/web/lib/bms/taxDocumentNumber.ts";
 
@@ -88,7 +94,7 @@ async function posReturn(orderId: string, amount: number, key: string): Promise<
 
 test("setup: a VAT-registered shop with documents at two establishments", async () => {
   tenantId = (await query<{ id: string }>(
-    `INSERT INTO bms_tenants (name, slug) VALUES ($1,$2) RETURNING id`,
+    `INSERT INTO bms_tenants (name, slug, plan) VALUES ($1,$2,'business') RETURNING id`,
     [`FAKE ${TAG}`, `fake-${TAG}-${process.pid}`]
   )).rows[0].id;
   await query(
@@ -182,6 +188,7 @@ test("normal full-invoice issuance cancels the abbreviated document and audits a
 
 test("a partially returned order cannot receive a full tax invoice", async () => {
   const orderId = await newOrder(hqId);
+  orders.partiallyReturned = orderId;
   await posReturn(orderId, 20, "before-full");
   const result = await issueFullTaxInvoice({
     tenantId,
@@ -253,17 +260,41 @@ test("totals are per establishment and add up to the grand total", async () => {
 test("the report lists what would make it incomplete", async () => {
   const r = await getSalesTaxReport(tenantId, period);
   const noDoc = r.exceptions.filter((x) => x.kind === "PAID_WITHOUT_TAX_DOCUMENT");
-  assert.deepEqual(noDoc.map((x) => x.orderId), [orders.noDoc]);
+  assert.deepEqual(noDoc.map((x) => x.orderId).sort(), [orders.noDoc, orders.partiallyReturned].sort());
   const noNote = r.exceptions.filter((x) => x.kind === "RETURN_WITHOUT_CREDIT_NOTE");
   assert.deepEqual(
     noNote.map((x) => x.orderId).sort(),
     [orders.a1, orders.inconsistent].sort(),
     "returns and historical cancelled/invoiced rows are flagged, but a return with a credit note is not"
   );
-  assert.equal(r.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 1);
+  assert.equal(r.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 2);
   assert.equal(r.exceptionCounts.RETURN_WITHOUT_CREDIT_NOTE, 2);
   assert.equal(r.exceptionCounts.FULL_REPLACES_OTHER_MONTH, 0);
   assert.equal(r.cancelled.length, 1);
+});
+
+test("exception totals remain exact beyond the 500 displayed rows and obey month and branch scope", async () => {
+  const marker = `FAKE-${TAG}-bulk-${process.pid}-`;
+  await query(
+    `INSERT INTO bms_orders (tenant_id, channel, customer_ref, status, total_amount, location_id, paid_at)
+     SELECT $1, 'pos', $3 || n::text, 'PAID', 107, $2, now()
+       FROM generate_series(1, 501) AS n`, [tenantId, hqId, marker],
+  );
+  try {
+    const all = await getSalesTaxReport(tenantId, period);
+    assert.equal(all.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 503);
+    assert.equal(all.exceptions.filter((row) => row.kind === "PAID_WITHOUT_TAX_DOCUMENT").length, 500);
+    const branch = await getSalesTaxReport(tenantId, { ...period, allowedLocationIds: [branchId] });
+    assert.equal(branch.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 0);
+    assert.ok(branch.exceptions.every((row) => row.locationId === branchId));
+    const previous = new Date(`${period.from}T00:00:00Z`);
+    previous.setUTCMonth(previous.getUTCMonth() - 1);
+    const previousMonth = previous.toISOString().slice(0, 7);
+    const prior = await getSalesTaxReport(tenantId, { from: `${previousMonth}-01`, to: `${previousMonth}-28` });
+    assert.equal(prior.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 0);
+  } finally {
+    await query("DELETE FROM bms_orders WHERE tenant_id=$1 AND customer_ref LIKE $2", [tenantId, `${marker}%`]);
+  }
 });
 
 test("a full invoice replacing last month's abbreviated invoice never moves or duplicates tax value", async () => {
@@ -314,12 +345,162 @@ test("the XLSX export has every sheet and Thai-dated rows", async () => {
   const r = await getSalesTaxReport(tenantId, period);
   const buf = buildXlsx(buildSalesTaxReportDoc(r, (d) => formatTaxDate(d, "BE")));
   const wb = XLSX.read(buf, { type: "buffer" });
-  assert.deepEqual(wb.SheetNames, ["Summary", "สรุปรายสถานประกอบการ", "รายงานภาษีขาย", "ต้องตรวจสอบ", "เอกสารที่ยกเลิก"]);
-  const rows = XLSX.utils.sheet_to_json<any>(wb.Sheets["รายงานภาษีขาย"]);
+  assert.deepEqual(wb.SheetNames, [
+    "Summary", "สรุปรายสถานประกอบการ", "ภาษีขาย-00000-1", "ภาษีขาย-00001-2",
+    "กระทบยอดภายใน", "ต้องตรวจสอบ", "เอกสารที่ยกเลิก",
+  ]);
+  const rows = XLSX.utils.sheet_to_json<any>(wb.Sheets["กระทบยอดภายใน"]);
   const year = Number(today.slice(0, 4)) + 543;
   assert.ok(rows.some((row) => String(row["วันที่"]).endsWith(`/${year}`)));
   const vatSum = rows.reduce((n, row) => n + Number(row["ภาษีมูลค่าเพิ่ม"]), 0);
   assert.equal(Math.round(vatSum * 100) / 100, 24.5, "numbers stay numeric so the accountant can sum them");
+
+  const hqRows = XLSX.utils.sheet_to_json<any[]>(wb.Sheets["ภาษีขาย-00000-1"], { header: 1, defval: "" });
+  assert.equal(hqRows[0][0], "รายงานภาษีขาย");
+  assert.match(String(hqRows[1][0]), /^เดือนภาษี /);
+  const headerIndex = hqRows.findIndex((row) => row[0] === "ลำดับที่");
+  assert.ok(headerIndex > 0);
+  assert.equal(hqRows[headerIndex][1], "ใบกำกับภาษี");
+  assert.equal(hqRows[headerIndex][5], "สถานประกอบการ");
+  const total = hqRows.at(-1)!;
+  assert.equal(total[5], "รวมทั้งสิ้น");
+  assert.equal(total[6], 300);
+  assert.equal(total[7], 21);
+});
+
+test("sales-tax CSV opens as UTF-8 and retains both establishments, totals and exceptions", async () => {
+  const report = await getSalesTaxReport(tenantId, period);
+  const csv = buildCsv(buildSalesTaxReportDoc(report, (date) => formatTaxDate(date, "BE")));
+  assert.equal(csv.subarray(0, 3).toString("hex"), "efbbbf");
+  const text = csv.toString("utf8");
+  for (const section of ["# ภาษีขาย-00000-1", "# ภาษีขาย-00001-2", "# ต้องตรวจสอบ", "# เอกสารที่ยกเลิก"]) {
+    assert.ok(text.includes(section), section);
+  }
+  assert.match(text, /0105555555554/);
+  assert.match(text, /24\.5/);
+});
+
+test("a credit note prints its returned lines, the original invoice and value net of earlier notes", async () => {
+  const { orderId, docNo } = await abbreviated(branchId, devC);
+  const item = (await query<{ id: string }>(
+    `SELECT id FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2`, [tenantId, orderId]
+  )).rows[0].id;
+  const notes: string[] = [];
+  for (const key of ["cn-1", "cn-2"]) {
+    const ret = await posReturn(orderId, 53.5, key);
+    await query(
+      `INSERT INTO bms_pos_return_items (tenant_id, pos_return_id, order_item_id, qty, refund_amount)
+       VALUES ($1,$2,$3,1,53.5)`, [tenantId, ret, item]
+    );
+    const note = await issueCreditNote({
+      tenantId, orderId, amount: 53.5, reason: "รับคืนสินค้าบางรายการ", returnRef: ret,
+    });
+    assert.equal(note.status, "ISSUED", JSON.stringify(note));
+    if (note.status === "ISSUED") notes.push(note.document.id);
+  }
+
+  const first = await getCreditNoteView(tenantId, notes[0]);
+  assert.ok(first);
+  assert.equal(first.original.docNo, docNo);
+  assert.equal(first.original.docType, "ABBREVIATED");
+  assert.equal(first.buyer, null, "an abbreviated original has no buyer to print");
+  assert.equal(first.reason, "รับคืนสินค้าบางรายการ", "the return uuid stays off the document");
+  assert.equal(first.lines.length, 1);
+  assert.equal(first.lines[0].amount, 53.5);
+  assert.equal(first.originalValue, 107);
+  assert.equal(first.previouslyCredited, 0);
+  assert.equal(first.correctValue, 53.5);
+  assert.equal(first.differenceBeforeVat, 50);
+  assert.equal(first.vatAmount, 3.5);
+
+  const second = await getCreditNoteView(tenantId, notes[1]);
+  assert.equal(second?.previouslyCredited, 53.5);
+  assert.equal(second?.correctValue, 0);
+
+  // ขอบเขตสาขา: คนที่ดูได้แค่สำนักงานใหญ่ต้องไม่เห็นใบลดหนี้ของสาขา
+  assert.equal(await getCreditNoteView(tenantId, notes[0], [hqId]), null);
+  // ใบกำกับไม่ใช่ใบลดหนี้
+  const invoice = (await query<{ id: string }>(
+    `SELECT id FROM bms_tax_documents WHERE tenant_id = $1 AND order_id = $2 AND doc_type = 'ABBREVIATED'`,
+    [tenantId, orderId]
+  )).rows[0].id;
+  assert.equal(await getCreditNoteView(tenantId, invoice), null);
+
+  // Issued print snapshots remain frozen even when an earlier note is later cancelled (10.60).
+  await query(
+    `UPDATE bms_tax_documents SET cancelled_at = now(), cancelled_reason = 'FAKE test'
+      WHERE tenant_id = $1 AND id = $2`, [tenantId, notes[0]]
+  );
+  assert.equal((await getCreditNoteView(tenantId, notes[1]))?.previouslyCredited, 53.5);
+  assert.ok((await getCreditNoteView(tenantId, notes[0]))?.cancelledAt);
+});
+
+test("a partially returned bill stays non-invoiceable even with a credit note", async () => {
+  const { orderId } = await abbreviated(branchId, devC);
+  const ret = await posReturn(orderId, 53.5, "pre-full");
+  const before = await issueCreditNote({ tenantId, orderId, amount: 53.5, reason: "FAKE return", returnRef: ret });
+  assert.equal(before.status, "ISSUED");
+  const reportBefore = await getSalesTaxReport(tenantId, period);
+  const result = await issueFullTaxInvoice({ tenantId, orderId, issuedBy: userId,
+    buyer: { name: "FAKE Buyer", taxId: "0105555555554", branchCode: "00000", address: "FAKE address" } });
+  assert.equal(result.status, "ORDER_NOT_INVOICEABLE");
+  assert.equal((await query(
+    "SELECT 1 FROM bms_tax_documents WHERE tenant_id=$1 AND order_id=$2 AND (doc_type='FULL' OR cancelled_at IS NOT NULL)",
+    [tenantId, orderId])).rowCount, 0);
+  assert.deepEqual((await getSalesTaxReport(tenantId, period)).grandTotal, reportBefore.grandTotal);
+});
+
+test("a return without a credit note still blocks the full invoice", async () => {
+  const { orderId } = await abbreviated(branchId, devC);
+  await posReturn(orderId, 10, "no-note");
+  const res = await issueFullTaxInvoice({
+    tenantId, orderId, issuedBy: userId,
+    buyer: { name: "FAKE Co., Ltd.", taxId: "0105555555554", branchCode: "00000", address: "FAKE address" },
+  });
+  assert.equal(res.status, "ORDER_NOT_INVOICEABLE");
+});
+
+test("an individual buyer needs no tax ID and gets no branch; a company does", async () => {
+  const { orderId } = await abbreviated(hqId, devA);
+  const company = await issueFullTaxInvoice({
+    tenantId, orderId, issuedBy: userId,
+    buyer: { name: "FAKE Co., Ltd.", taxId: null, buyerType: "COMPANY", address: "FAKE address" },
+  });
+  assert.equal(company.status, "BUYER_INCOMPLETE");
+  const person = await issueFullTaxInvoice({
+    tenantId, orderId, issuedBy: userId,
+    buyer: { name: "FAKE บุคคล", taxId: null, branchCode: "00000", buyerType: "INDIVIDUAL", address: "FAKE address" },
+  });
+  assert.equal(person.status, "ISSUED", JSON.stringify(person));
+  if (person.status !== "ISSUED") return;
+  assert.equal(person.document.buyerTaxId, null);
+  assert.equal(person.document.buyerBranchCode, null, "an individual is never printed as head office");
+  const view = await getFullTaxInvoiceView(tenantId, person.document.id);
+  assert.equal(view?.buyer.branchCode, null);
+  assert.equal(view?.calendarEra, "BE");
+});
+
+test("paid, packing and shipped orders cannot issue a full invoice", async () => {
+  for (const status of ["PAID", "PACKING", "SHIPPED"]) {
+    const orderId = await newOrder(hqId, status);
+    const result = await issueFullTaxInvoice({ tenantId, orderId, issuedBy: userId,
+      buyer: { name: "FAKE Buyer", taxId: "0105555555554", branchCode: "00000", address: "FAKE address" } });
+    assert.equal(result.status, "ORDER_NOT_INVOICEABLE", status);
+    assert.equal((await query("SELECT 1 FROM bms_tax_documents WHERE tenant_id=$1 AND order_id=$2", [tenantId, orderId])).rowCount, 0);
+  }
+});
+
+test("full invoice issuance hides orders outside the issuer's branch", async () => {
+  const result = await issueFullTaxInvoice({ tenantId, orderId: await newOrder(hqId), issuedBy: userId,
+    allowedLocationIds: [branchId],
+    buyer: { name: "FAKE Buyer", taxId: "0105555555554", branchCode: "00000", address: "FAKE address" } });
+  assert.equal(result.status, "ORDER_NOT_FOUND");
+});
+
+test("a back-office cancel still refuses a counter bill with an abbreviated invoice", async () => {
+  const { orderId } = await abbreviated(hqId, devA);
+  await query(`UPDATE bms_orders SET status = 'PAID' WHERE tenant_id = $1 AND id = $2`, [tenantId, orderId]);
+  await assert.rejects(cancelOrder(tenantId, orderId), /คืนผ่านหน้า POS/);
 });
 
 test("teardown", async () => {

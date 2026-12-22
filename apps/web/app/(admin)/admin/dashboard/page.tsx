@@ -1,7 +1,9 @@
-'use client';
-import { useEffect, useRef } from "react";
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
+import { useState } from "react";
 import { gql, useMutation, useQuery } from "@apollo/client";
-import { Alert, Button, Card, Col, Row, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Col, Row, Select, Space, Table, Tag, Typography } from "antd";
 import {
   ApiOutlined,
   CheckCircleOutlined,
@@ -19,15 +21,19 @@ import {
   WarningOutlined,
 } from "@ant-design/icons";
 import Link from "next/link";
+import GuideLinks from "@/components/learning/GuideLinks";
 import { useI18n } from "@/lib/i18nContext";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import styles from "./dashboard.module.css";
+import DashboardActions from "@/components/dashboard/DashboardActions";
+import SourceActionQueue from "@/components/dashboard/SourceActionQueue";
 
 const { Text, Title } = Typography;
 
 const Q_DASH = gql`
   query {
     bmsDashboard {
+      restrictedToBranches
       revenueTotal revenueToday orderCount lowStockCount customerCount
       ordersByStatus { status count }
       topProducts { sku name qty revenue }
@@ -61,30 +67,42 @@ const Q_ALERTS = gql`
   query { bmsOperationalAlerts { packingOverdueCount slipPendingCount reservationExpiringCount chatWaitingCount } }
 `;
 const Q_INVENTORY_ACTION = gql`
-  query {
-    bmsInventoryActionCenter {
+  query($locationId: ID) {
+    bmsInventoryActionCenter(locationId: $locationId) {
+      method methodVersion generatedAt verifiedAt dataQuality totalCount truncated nextOffset
       summary {
         lowStockCount
         outOfStockCount
         stockoutWithin7DaysCount
         purchaseSuggestionCount
         totalSuggestedQty
-        slowMovingCount deadStockCount expiringLotCount expiringUnits
+        slowMovingCount deadStockCount expiringLotCount expiringUnits unallocatedDemandUnits unallocatedIncomingUnits
         windowDays
         coverageDays
         disclaimer
       }
-      lowStock { sku name size available reorderPoint }
-      stockoutRisk { sku name size available avgPerDay daysToStockout projectedStockoutDate }
-      purchaseSuggestions { sku name size available avgPerDay suggestedQty soldInWindow demandFeedback incomingQty trendPct safetyStock leadTimeDays classification recommendedAction }
-      slowMoving { sku name size available soldInWindow trendPct classification recommendedAction }
-      expiringLots { sku name size lotNo expiryDate qty daysToExpiry recommendedAction }
+      lowStock { locationId locationName sku name size available reorderPoint }
+      stockoutRisk { locationId locationName sku name size available avgPerDay daysToStockout projectedStockoutDate }
+      purchaseSuggestions { locationId locationName sku name size available avgPerDay suggestedQty soldInWindow demandFeedback incomingQty trendPct safetyStock leadTimeDays classification recommendedAction }
+      slowMoving { locationId locationName sku name size available soldInWindow trendPct classification recommendedAction }
+      expiringLots { locationId locationName sku name size lotNo expiryDate qty daysToExpiry recommendedAction }
+      unallocatedDemand { sku size qty }
+      unallocatedIncoming { sku size qty }
     }
   }
 `;
-const Q_ACTIONS = gql`query { bmsActions { id category priority title titleEn evidence expectedImpact expectedImpactEn confidence ownerName dueAt deepLink status statusReason measuredOutcome } bmsActionMetrics { days total accepted completed acceptanceRate completionRate avgTimeToActionMinutes measuredOutcomeCount } }`;
-const M_REFRESH_ACTIONS = gql`mutation { bmsRefreshActions }`;
-const M_TRANSITION_ACTION = gql`mutation($id: ID!, $status: String!, $reason: String, $measuredOutcome: JSON) { bmsTransitionAction(id:$id,status:$status,reason:$reason,measuredOutcome:$measuredOutcome) { id status } }`;
+const Q_INVENTORY_LOCATIONS = gql`query { bmsInventoryIntelligenceLocations { id name active } }`;
+const Q_INVENTORY_ANOMALIES = gql`
+  query($locationId: ID) {
+    bmsInventoryAnomalies(locationId: $locationId, limit: 20) {
+      totalCount truncated verifiedAt
+      items { code severity locationId locationName sku size observedValue expectedValue threshold recommendedReview deepLink }
+    }
+    bmsInventoryForecastAccuracy(locationId: $locationId, days: 90) {
+      sampleCount mae wape bias lastEvaluatedAt disclaimer
+    }
+  }
+`;
 const M_RECORD_DEMAND = gql`mutation($input: BmsInventoryDemandInput!) { bmsRecordInventoryDemand(input:$input) }`;
 const M_POLICY = gql`mutation($input: BmsInventoryPolicyInput!) { bmsUpsertInventoryPolicy(input:$input) }`;
 const Q_AI_FAILURES = gql`
@@ -142,9 +160,12 @@ function channelState(cfg: any, health: any, t: (key: string) => string): { tone
   return { tone: "bad", text: healthKey[status] ? t(healthKey[status]) : status };
 }
 
-function KpiCard({ title, value, hint, icon }: { title: string; value: string | number; hint: string; icon: React.ReactNode }) {
-  return (
-    <Card style={{ height: "100%", borderRadius: 10 }} styles={{ body: { padding: "10px 12px" } }}>
+function KpiCard({ title, value, hint, icon, href, detailLabel }: {
+  title: string; value: string | number; hint: string; icon: React.ReactNode;
+  href?: string; detailLabel?: string;
+}) {
+  const card = (
+    <Card style={{ height: "100%", borderRadius: 8 }} styles={{ body: { padding: "10px 12px" } }}>
       <Space direction="vertical" size={2} style={{ width: "100%" }}>
         <div className={styles.kpiHead}>
           <Text type="secondary" className={styles.kpiLabel}>{title}</Text>
@@ -152,9 +173,11 @@ function KpiCard({ title, value, hint, icon }: { title: string; value: string | 
         </div>
         <div className={styles.kpiValue}>{value}</div>
         <Text type="secondary" className={styles.kpiHint}>{hint}</Text>
+        {href && detailLabel && <span className={styles.kpiMore}>{detailLabel} →</span>}
       </Space>
     </Card>
   );
+  return href ? <Link href={href} className={styles.kpiLink} aria-label={`${title}: ${value}. ${detailLabel ?? ""}`}>{card}</Link> : card;
 }
 
 type Tier = "crit" | "warn" | "info";
@@ -199,27 +222,31 @@ function TriageRow({
 }
 
 export default function Page() {
+  const uiText = useUiText();
   const { t, lang } = useI18n();
   const { can, loading: permsLoading } = useBmsPermissions();
   const canViewReports = can("report.view");
   const canManageActions = can("action.manage");
   const shouldSkipReportQueries = permsLoading || !canViewReports;
+  const [inventoryLocationId, setInventoryLocationId] = useState<string | null>(null);
   const { data, loading, error, refetch } = useQuery(Q_DASH, {
     fetchPolicy: "cache-first",
     skip: shouldSkipReportQueries,
   });
   const d = data?.bmsDashboard;
+  const isBranchRestricted = d?.restrictedToBranches === true;
+  const showWholeShop = Boolean(d) && !isBranchRestricted;
   const { data: channelsData } = useQuery(Q_CHANNELS, {
     fetchPolicy: "cache-first",
     pollInterval: 60000,
-    skip: shouldSkipReportQueries,
+    skip: shouldSkipReportQueries || !showWholeShop,
   });
   const cfgByChannel: Record<string, any> = Object.fromEntries((channelsData?.bmsChannels || []).map((c: any) => [c.channel, c]));
   const healthByChannel: Record<string, any> = Object.fromEntries((channelsData?.bmsChannelHealth || []).map((h: any) => [h.channel, h]));
   const channelStates = CHANNEL_ORDER.map((key) => ({ key, ...channelState(cfgByChannel[key], healthByChannel[key], t) }));
   const brokenChannels = channelStates.filter((c) => c.tone === "bad");
 
-  const { data: aiData } = useQuery(Q_AI, { fetchPolicy: "cache-first", skip: shouldSkipReportQueries });
+  const { data: aiData } = useQuery(Q_AI, { fetchPolicy: "cache-first", skip: shouldSkipReportQueries || !showWholeShop });
   const aiUsage = aiData?.bmsAiUsage;
   const aiHasKey = aiData?.bmsAiConfig?.has_key;
   const aiOverLimit = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.remaining === 0;
@@ -227,40 +254,37 @@ export default function Page() {
   const { data: alertsData } = useQuery(Q_ALERTS, {
     fetchPolicy: "cache-first",
     pollInterval: 120000,
-    skip: shouldSkipReportQueries,
+    skip: shouldSkipReportQueries || !showWholeShop,
   });
   const alerts = alertsData?.bmsOperationalAlerts;
-  const { data: inventoryActionData, refetch: refetchInventoryAction } = useQuery(Q_INVENTORY_ACTION, {
+  const { data: inventoryLocationsData, error: inventoryLocationsError, loading: inventoryLocationsLoading, refetch: refetchInventoryLocations } = useQuery(Q_INVENTORY_LOCATIONS, { skip:shouldSkipReportQueries, notifyOnNetworkStatusChange:true });
+  const { data: inventoryActionData, error: inventoryActionError, loading: inventoryActionLoading, refetch: refetchInventoryAction } = useQuery(Q_INVENTORY_ACTION, {
+    variables:{locationId:inventoryLocationId},
     fetchPolicy: "cache-first",
     pollInterval: 120000,
     skip: shouldSkipReportQueries,
+    notifyOnNetworkStatusChange: true,
   });
   const inventoryAction = inventoryActionData?.bmsInventoryActionCenter;
-  const { data: actionData, loading: actionsLoading, refetch: refetchActions } = useQuery(Q_ACTIONS, { skip: shouldSkipReportQueries });
-  const [refreshActions, { loading: refreshingActions }] = useMutation(M_REFRESH_ACTIONS, { onCompleted: () => refetchActions() });
-  const [transitionAction, { loading: transitioningAction }] = useMutation(M_TRANSITION_ACTION, { onCompleted: () => refetchActions() });
+  const { data: inventoryAnomalyData, error: inventoryAnomalyError, loading: inventoryAnomalyLoading, refetch: refetchInventoryAnomalies } = useQuery(Q_INVENTORY_ANOMALIES, {
+    variables:{locationId:inventoryLocationId},
+    fetchPolicy:"cache-first",
+    pollInterval:120000,
+    skip:shouldSkipReportQueries,
+    notifyOnNetworkStatusChange:true,
+  });
+  const inventoryAnomalies = inventoryAnomalyData?.bmsInventoryAnomalies;
+  const inventoryForecastAccuracy = inventoryAnomalyData?.bmsInventoryForecastAccuracy;
+  const inventoryEvidenceLoading = inventoryActionLoading || inventoryAnomalyLoading || inventoryLocationsLoading;
+  const inventoryEvidenceUnavailable = inventoryActionError || inventoryAnomalyError || inventoryLocationsError
+    || !inventoryAction || !inventoryAnomalies || !inventoryForecastAccuracy || !inventoryLocationsData?.bmsInventoryIntelligenceLocations;
   const [recordDemand, { loading: recordingDemand }] = useMutation(M_RECORD_DEMAND, { onCompleted: () => refetchInventoryAction() });
   const [savePolicy, { loading: savingPolicy }] = useMutation(M_POLICY, { onCompleted: () => refetchInventoryAction() });
-  const actions = actionData?.bmsActions || [];
-  const actionMetrics = actionData?.bmsActionMetrics;
   const recommendationText = (code: string) => t(`admin_dashboard.recommendation_${String(code || "monitor").toLowerCase()}`);
-  const initialActionRefresh = useRef(false);
-  useEffect(() => {
-    if (permsLoading || !canManageActions || initialActionRefresh.current) return;
-    initialActionRefresh.current = true;
-    void refreshActions();
-  }, [canManageActions, permsLoading, refreshActions]);
-  const changeAction = async (id: string, status: string) => {
-    const needsReason = status === "DISMISSED";
-    const reason = needsReason ? window.prompt(t("admin_dashboard.action_reason_prompt")) : null;
-    if (needsReason && !reason?.trim()) return;
-    const outcomeText = status === "COMPLETED" ? window.prompt(t("admin_dashboard.action_outcome_prompt")) : null;
-    await transitionAction({ variables: { id, status, reason, measuredOutcome: outcomeText?.trim() ? { note: outcomeText.trim() } : null } });
-  };
   const { data: aiFailureData } = useQuery(Q_AI_FAILURES, {
     fetchPolicy: "cache-first",
     pollInterval: 120000,
-    skip: shouldSkipReportQueries,
+    skip: shouldSkipReportQueries || !showWholeShop,
   });
   const aiFailure = aiFailureData?.bmsAiFailureSummary;
   const aiFailureRate = aiFailure?.totalToolCalls
@@ -286,6 +310,7 @@ export default function Page() {
   const packing = countOf(ordersByStatus, "PACKING");
   const shipped = countOf(ordersByStatus, "SHIPPED");
   const completed = countOf(ordersByStatus, "COMPLETED");
+  const today = d?.salesDaily?.at(-1)?.day;
   const maxRev = Math.max(1, ...(d?.salesDaily || []).map((x: any) => x.revenue));
 
   // ===== "ต้องทำตอนนี้" — รวม alert/action ที่เคยกระจายกัน 8 กล่องเป็นลิสต์เดียว เรียงตามความรุนแรงจริง
@@ -381,13 +406,14 @@ export default function Page() {
 
   return (
     <div>
+      <GuideLinks slugs={["dashboard-first-read"]} />
       <div className={styles.pageHead}>
         <div className={styles.pageHeadMain}>
-          <Title level={2} className={styles.pageTitle}>Dashboard</Title>
+          <Title level={2} className={styles.pageTitle}>{t("admin_dashboard.page_heading")}</Title>
           <Text type="secondary">{t("admin_dashboard.subtitle")}</Text>
         </div>
         <div className={styles.pageHeadActions}>
-          <span
+          {showWholeShop && <span
             title={systemOk ? "" : t("admin_dashboard.broken_channels_tooltip", { list: brokenChannels.map((c) => CHANNEL_LABEL[c.key]).join(", ") })}
             style={{
               display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 500,
@@ -399,15 +425,37 @@ export default function Page() {
           >
             {systemOk ? <CheckCircleOutlined /> : <WarningOutlined />}
             {systemOk ? t("admin_dashboard.system_ok") : t("admin_dashboard.system_bad")}
-          </span>
+          </span>}
           <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_dashboard.refresh")}</Button>
         </div>
       </div>
 
-      <Text strong style={{ display: "block", marginBottom: 4 }}>{t("admin_dashboard.channel_status_heading")}</Text>
-      <Text type="secondary" style={{ fontSize: 12.5, display: "block", marginBottom: 10 }}>
-        {t("admin_dashboard.channel_status_subtitle")}
-      </Text>
+      {isBranchRestricted && <Alert type="info" showIcon closable style={{ marginBottom: 8 }}
+        message={lang === "en" ? "Figures cover your assigned branches" : "ตัวเลขแสดงเฉพาะสาขาที่คุณมีสิทธิ์"}
+        description={lang === "en"
+          ? "Shop-wide channel, operational, action and AI health summaries are hidden because they cannot be attributed to branches."
+          : "ซ่อนสรุปช่องทาง งานค้าง Action Center และสุขภาพ AI ที่ยังแยกตามสาขาไม่ได้"} />}
+
+      <Row gutter={[8, 8]} style={{ marginBottom: 8 }}>
+        <Col xs={12} xl={6}>
+          <KpiCard title={t("admin_dashboard.kpi_revenue_today")} value={baht(d?.revenueToday)} hint={t("admin_dashboard.kpi_revenue_total_hint", { value: baht(d?.revenueTotal) })} icon={<DollarOutlined />}
+            href={today ? `/admin/reports?from=${today}&to=${today}&source=dashboard-kpi#sales-summary` : undefined} detailLabel={t("admin_dashboard.view_details")} />
+        </Col>
+        <Col xs={12} xl={6}>
+          <KpiCard title={t("admin_dashboard.kpi_order_count")} value={d?.orderCount ?? 0} hint={t("admin_dashboard.kpi_order_hint", { completed, shipped })} icon={<ShoppingCartOutlined />}
+            href={can("order.view") ? "/admin/orders" : undefined} detailLabel={t("admin_dashboard.view_details")} />
+        </Col>
+        <Col xs={12} xl={6}>
+          <KpiCard title={t("admin_dashboard.kpi_customer_count")} value={d?.customerCount ?? 0} hint={t("admin_dashboard.kpi_people_unit")} icon={<TeamOutlined />}
+            href={can("customer.view") ? "/admin/customers" : undefined} detailLabel={t("admin_dashboard.view_details")} />
+        </Col>
+        <Col xs={12} xl={6}>
+          <KpiCard title={t("admin_dashboard.kpi_low_stock")} value={t("admin_dashboard.kpi_items_unit", { n: d?.lowStockCount ?? 0 })} hint={t("admin_dashboard.kpi_low_stock_hint")} icon={<InboxOutlined />}
+            href={can("product.view") ? "/admin/products#low-stock" : undefined} detailLabel={t("admin_dashboard.view_details")} />
+        </Col>
+      </Row>
+
+      {showWholeShop && <><Text strong style={{ display: "block", marginBottom: 8 }}>{t("admin_dashboard.channel_status_heading")}</Text>
       <div className={styles.channelGrid}>
         {channelStates.map((c) => {
           const clickable = c.tone !== "ok";
@@ -420,67 +468,90 @@ export default function Page() {
                 <div className={styles.channelName}>{CHANNEL_LABEL[c.key]}</div>
                 <div className={styles.channelText} style={{ color: textColor }}>{c.text}</div>
               </span>
-              {clickable && <span style={{ marginLeft: "auto", flex: "none", fontSize: 12, color: "var(--app-muted)" }}>{t("admin_dashboard.go_to_settings")}</span>}
             </>
           );
           const style: React.CSSProperties = { borderStyle: clickable ? "dashed" : "solid" };
           return clickable
-            ? <Link key={c.key} href={`/admin/settings?focus=channel&channel=${c.key}`} className={styles.channelCard} style={style}>{content}</Link>
+            ? <Link key={c.key} href={`/admin/settings?focus=channel&channel=${c.key}`} title={t("admin_dashboard.go_to_settings")} className={styles.channelCard} style={style}>{content}</Link>
             : <div key={c.key} className={styles.channelCard} style={style}>{content}</div>;
         })}
-      </div>
+      </div></>}
 
-      <Card
-        title={t("admin_dashboard.action_feed_title")}
-        extra={canManageActions ? <Button size="small" icon={<ReloadOutlined />} loading={refreshingActions} onClick={() => refreshActions()}>{t("admin_dashboard.action_refresh")}</Button> : null}
-        className={styles.sectionCard}
-        style={{ marginBottom: 12, borderRadius: 12 }}
-      >
-        <Row gutter={[8,8]} style={{ marginBottom: 12 }}>
-          <Col xs={12} lg={6}><KpiCard title={t("admin_dashboard.metric_acceptance")} value={`${Math.round((actionMetrics?.acceptanceRate || 0)*100)}%`} hint={t("admin_dashboard.metric_acceptance_hint")} icon={<CheckCircleOutlined />} /></Col>
-          <Col xs={12} lg={6}><KpiCard title={t("admin_dashboard.metric_completion")} value={`${Math.round((actionMetrics?.completionRate || 0)*100)}%`} hint={t("admin_dashboard.metric_completion_hint")} icon={<CheckCircleOutlined />} /></Col>
-          <Col xs={12} lg={6}><KpiCard title={t("admin_dashboard.metric_time")} value={`${Math.round(actionMetrics?.avgTimeToActionMinutes || 0)} min`} hint={t("admin_dashboard.metric_time_hint")} icon={<ClockCircleOutlined />} /></Col>
-          <Col xs={12} lg={6}><KpiCard title={t("admin_dashboard.metric_outcomes")} value={actionMetrics?.measuredOutcomeCount || 0} hint={t("admin_dashboard.metric_outcomes_hint")} icon={<DollarOutlined />} /></Col>
-        </Row>
-        <Table
-          rowKey="id" size="small" pagination={{ pageSize: 10 }} loading={actionsLoading}
-          scroll={{ x: 830 }}
-          dataSource={actions}
-          locale={{ emptyText: t("admin_dashboard.action_empty") }}
-          columns={[
-            { title: t("admin_dashboard.col_priority"), dataIndex:"priority", width:100, render:(v:string)=><Tag color={v === "CRITICAL" ? "red" : v === "HIGH" ? "orange" : v === "MEDIUM" ? "blue" : "default"}>{v}</Tag> },
-            { title: t("admin_dashboard.col_action"), key:"action", render:(_:any,a:any)=><Space direction="vertical" size={0}><Link href={a.deepLink}><Text strong>{lang === "en" ? a.titleEn : a.title}</Text></Link><Text type="secondary" style={{fontSize:12}}>{lang === "en" ? a.expectedImpactEn : a.expectedImpact} · {Math.round(a.confidence*100)}%</Text><Text type="secondary" style={{fontSize:11}}>{t("admin_dashboard.action_evidence")}: {JSON.stringify(a.evidence)}</Text></Space> },
-            { title: t("admin_dashboard.col_owner_due"), key:"owner", width:180, render:(_:any,a:any)=><Space direction="vertical" size={0}><Text>{a.ownerName || t("admin_dashboard.action_unassigned")}</Text><Text type="secondary" style={{fontSize:12}}>{a.dueAt ? new Date(a.dueAt).toLocaleString() : "—"}</Text></Space> },
-            { title: t("admin_dashboard.col_status"), dataIndex:"status", width:110, render:(v:string)=><Tag>{v}</Tag> },
-            { title: t("admin_dashboard.col_manage"), key:"manage", width:220, render:(_:any,a:any)=>canManageActions ? <Space wrap>
-              {a.status === "NEW" && <Button size="small" type="primary" loading={transitioningAction} onClick={()=>changeAction(a.id,"ACCEPTED")}>{t("admin_dashboard.action_accept")}</Button>}
-              {a.status === "ACCEPTED" && <Button size="small" type="primary" loading={transitioningAction} onClick={()=>changeAction(a.id,"COMPLETED")}>{t("admin_dashboard.action_complete")}</Button>}
-              {["NEW","ACCEPTED"].includes(a.status) && <Button size="small" danger loading={transitioningAction} onClick={()=>changeAction(a.id,"DISMISSED")}>{t("admin_dashboard.action_dismiss")}</Button>}
-            </Space> : null },
-          ]}
-        />
-      </Card>
+      <DashboardActions enabled={!shouldSkipReportQueries && showWholeShop && !d.restrictedToBranches} canManage={canManageActions} />
+      <SourceActionQueue enabled={!shouldSkipReportQueries && (can("payment.view") || can("order.view"))}
+        canManage={canManageActions} />
 
-      <Row gutter={[8, 8]} style={{ marginBottom: 8 }}>
-        <Col xs={12} xl={6}>
-          <KpiCard title={t("admin_dashboard.kpi_revenue_today")} value={baht(d?.revenueToday)} hint={t("admin_dashboard.kpi_revenue_total_hint", { value: baht(d?.revenueTotal) })} icon={<DollarOutlined />} />
-        </Col>
-        <Col xs={12} xl={6}>
-          <KpiCard title={t("admin_dashboard.kpi_order_count")} value={d?.orderCount ?? 0} hint={t("admin_dashboard.kpi_order_hint", { completed, shipped })} icon={<ShoppingCartOutlined />} />
-        </Col>
-        <Col xs={12} xl={6}>
-          <KpiCard title={t("admin_dashboard.kpi_customer_count")} value={d?.customerCount ?? 0} hint={t("admin_dashboard.kpi_people_unit")} icon={<TeamOutlined />} />
-        </Col>
-        <Col xs={12} xl={6}>
-          <KpiCard title={t("admin_dashboard.kpi_low_stock")} value={t("admin_dashboard.kpi_items_unit", { n: d?.lowStockCount ?? 0 })} hint={t("admin_dashboard.kpi_low_stock_hint")} icon={<InboxOutlined />} />
-        </Col>
-      </Row>
-
-      <div style={{ background: "var(--app-surface)", border: "1px solid var(--app-border)", borderRadius: 12, padding: 12, marginTop: 12 }}>
-        <Text strong style={{ display: "block", marginBottom: 4, fontSize: 12.5 }}>{t("admin_dashboard.phase1_heading")}</Text>
-        <Text type="secondary" style={{ fontSize: 12.5, display: "block", marginBottom: 12 }}>
-          {t("admin_dashboard.phase1_subtitle")}
-        </Text>
+      <div className={styles.inventorySection} role="region" aria-label={lang === "en" ? "Inventory intelligence" : "วิเคราะห์สต็อก"}>
+        <h2>{t("admin_dashboard.phase1_heading")}</h2>
+        <Space wrap style={{ marginBottom: 8 }}>
+          <Text>{lang === "en" ? "Inventory branch" : "สาขาสำหรับวิเคราะห์สต็อก"}</Text>
+          <Select
+            style={{ minWidth: 220 }}
+            value={inventoryLocationId ?? "ALL"}
+            onChange={(value)=>setInventoryLocationId(value === "ALL" ? null : value)}
+            options={[{value:"ALL",label:lang === "en" ? "All permitted branches" : "ทุกสาขาที่มีสิทธิ์"},
+              ...(inventoryLocationsData?.bmsInventoryIntelligenceLocations || []).filter((row:any)=>row.active).map((row:any)=>({value:row.id,label:row.name}))]}
+          />
+          {!inventoryEvidenceLoading && !inventoryEvidenceUnavailable && <Text type="secondary">
+            {inventoryForecastAccuracy?.sampleCount > 0
+              ? (lang === "en"
+                ? `90-day forecast evidence: ${inventoryForecastAccuracy.sampleCount} samples · MAE ${inventoryForecastAccuracy.mae} units · WAPE ${inventoryForecastAccuracy.wape == null ? "—" : `${Math.round(inventoryForecastAccuracy.wape * 100)}%`}`
+                : `หลักฐาน forecast 90 วัน: ${inventoryForecastAccuracy.sampleCount} ตัวอย่าง · คลาดเคลื่อนเฉลี่ย ${inventoryForecastAccuracy.mae} หน่วย · WAPE ${inventoryForecastAccuracy.wape == null ? "—" : `${Math.round(inventoryForecastAccuracy.wape * 100)}%`}`)
+              : (lang === "en" ? "Forecast accuracy will appear after the first forecast matures." : "ความแม่นยำจะแสดงเมื่อ forecast รอบแรกครบกำหนด")}
+          </Text>}
+        </Space>
+        {inventoryEvidenceLoading || inventoryEvidenceUnavailable ? (
+          <Alert showIcon closable type={inventoryEvidenceLoading ? "info" : "error"}
+            message={inventoryEvidenceLoading
+              ? (lang === "en" ? "Loading inventory evidence" : "กำลังอ่านข้อมูลวิเคราะห์สต็อก")
+              : (lang === "en" ? "Inventory evidence could not be loaded" : "อ่านข้อมูลวิเคราะห์สต็อกไม่สำเร็จ")}
+            description={lang === "en" ? "Stock figures and recommendations will appear after the reads succeed." : "ยอดสต็อกและคำแนะนำจะแสดงเมื่ออ่านข้อมูลสำเร็จ"}
+            action={!inventoryEvidenceLoading && <Button onClick={() => { void Promise.allSettled([
+              refetchInventoryAction(), refetchInventoryAnomalies(), refetchInventoryLocations(),
+            ]); }}>{lang === "en" ? "Retry inventory reads" : "ลองอ่านข้อมูลสต็อกใหม่"}</Button>}
+          />
+        ) : <>
+        {((inventoryAction?.summary?.unallocatedDemandUnits ?? 0) > 0 || (inventoryAction?.summary?.unallocatedIncomingUnits ?? 0) > 0) && (
+          <Alert type="warning" showIcon style={{ marginBottom: 8 }}
+            closable
+            message={lang === "en" ? "Some demand or incoming supply has no branch allocation" : "มีความต้องการหรือของกำลังเข้าที่ยังไม่ระบุสาขา"}
+            description={lang === "en"
+              ? `${inventoryAction.summary.unallocatedDemandUnits} demand units and ${inventoryAction.summary.unallocatedIncomingUnits} incoming units are shown separately and are not duplicated into branch recommendations.`
+              : `ความต้องการ ${inventoryAction.summary.unallocatedDemandUnits} หน่วย และของกำลังเข้า ${inventoryAction.summary.unallocatedIncomingUnits} หน่วย ถูกแยกไว้และไม่กระจายซ้ำเข้าแต่ละสาขา`} />
+        )}
+        {(inventoryAnomalies?.totalCount ?? 0) > 0 && (
+          <Card
+            id="inventory-anomalies"
+            title={lang === "en" ? "Inventory integrity and anomaly review" : "ตรวจความถูกต้องและความผิดปกติของสต็อก"}
+            style={{ borderRadius:10, marginBottom:8 }}
+            className={styles.compactCard}
+            extra={<Text type="secondary">{inventoryAnomalies.totalCount} {lang === "en" ? "signals" : "รายการ"}</Text>}
+          >
+            <Alert
+              type="warning"
+              showIcon
+              closable
+              style={{ marginBottom:8 }}
+              message={lang === "en" ? "Review evidence before changing stock" : "ตรวจหลักฐานก่อนแก้ยอดสต็อก"}
+              description={lang === "en" ? "These are deterministic signals, not proof of fraud. Stock changes still require the normal count, transfer, or receiving workflow." : "รายการเหล่านี้เป็นสัญญาณจากกฎที่ตรวจสอบได้ ไม่ใช่ข้อสรุปเรื่องทุจริต การแก้ยอดยังต้องผ่านขั้นตอนตรวจนับ โอน หรือรับสินค้าตามปกติ"}
+            />
+            <Table
+              rowKey="key"
+              size="small"
+              pagination={false}
+              scroll={{ x:760 }}
+              dataSource={(inventoryAnomalies.items || []).map((row: any, index: number) => ({ ...row, key: `${row.code}-${row.locationId || "all"}-${row.sku || "none"}-${row.size || "none"}-${index}` }))}
+              columns={[
+                { title:lang === "en" ? "Severity" : "ระดับ",dataIndex:"severity",width:90,render:(value:string)=><Tag color={value === "CRITICAL" ? "red" : value === "HIGH" ? "orange" : "gold"}>{value}</Tag> },
+                { title:lang === "en" ? "Signal" : "สัญญาณ",dataIndex:"code",width:190 },
+                { title:lang === "en" ? "Branch / item" : "สาขา / สินค้า",width:190,render:(_:unknown,row:any)=><Space direction="vertical" size={0}><Text>{row.locationName || (lang === "en" ? "Not branch-specific" : "ไม่ระบุสาขา")}</Text><Text type="secondary">{row.sku ? `${row.sku} · ${row.size}` : "—"}</Text></Space> },
+                { title:lang === "en" ? "Evidence" : "หลักฐาน",width:130,render:(_:unknown,row:any)=>`${row.observedValue ?? "—"} / ${row.expectedValue ?? "—"}` },
+                { title:lang === "en" ? "Recommended review" : "สิ่งที่ควรตรวจ",dataIndex:"recommendedReview",width:300,render:(value:string,row:any)=><Link href={row.deepLink}>{value}</Link> },
+              ]}
+            />
+            {inventoryAnomalies.truncated && <Text type="secondary">{lang === "en" ? "Showing the first 20 signals." : "แสดง 20 รายการแรก"}</Text>}
+          </Card>
+        )}
 
         <Row gutter={[8, 8]} style={{ marginBottom: 8 }}>
           <Col xs={12} xl={6}>
@@ -529,7 +600,7 @@ export default function Page() {
               extra={<Link href="/admin/products">{t("admin_dashboard.triage_cta_view_products")}</Link>}
             >
               <Table
-                rowKey={(row: any) => `${row.sku}-${row.size}`}
+                rowKey={(row: any) => `${row.locationId}-${row.sku}-${row.size}`}
                 size="small"
                 pagination={false}
                 scroll={{ x: 560 }}
@@ -543,7 +614,7 @@ export default function Page() {
                     render: (_: any, row: any) => (
                       <Space direction="vertical" size={0}>
                         <Text>{row.name}</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>{row.size}</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>{row.locationName} · {row.size}</Text>
                       </Space>
                     ),
                   },
@@ -568,7 +639,7 @@ export default function Page() {
               extra={<Link href="/admin/purchase">{t("admin_dashboard.triage_cta_open_purchase")}</Link>}
             >
               <Table
-                rowKey={(row: any) => `${row.sku}-${row.size}`}
+                rowKey={(row: any) => `${row.locationId}-${row.sku}-${row.size}`}
                 size="small"
                 pagination={false}
                 scroll={{ x: 740 }}
@@ -582,7 +653,7 @@ export default function Page() {
                     render: (_: any, row: any) => (
                       <Space direction="vertical" size={0}>
                         <Text>{row.name}</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>{row.size}</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>{row.locationName} · {row.size}</Text>
                       </Space>
                     ),
                   },
@@ -593,7 +664,7 @@ export default function Page() {
                   { title: t("admin_dashboard.col_policy"), key:"policy", width:150, render:(_:any,row:any)=><Button size="small" loading={savingPolicy} onClick={async()=>{
                     const safety=Number(window.prompt(t("admin_dashboard.safety_days_prompt"),String(Math.round(row.safetyStock/(row.avgPerDay || 1))))); if(!Number.isInteger(safety)||safety<0||safety>90)return;
                     const lead=Number(window.prompt(t("admin_dashboard.lead_days_prompt"),String(row.leadTimeDays))); if(!Number.isInteger(lead)||lead<0||lead>180)return;
-                    await savePolicy({variables:{input:{sku:row.sku,size:row.size,safetyStockDays:safety,leadTimeDays:lead}}});
+                     await savePolicy({variables:{input:{locationId:row.locationId,sku:row.sku,size:row.size,safetyStockDays:safety,leadTimeDays:lead}}});
                   }}>{t("admin_dashboard.set_policy")}</Button> },
                 ]}
               />
@@ -612,7 +683,7 @@ export default function Page() {
                   description={inventoryAction?.summary?.disclaimer || t("admin_dashboard.phase1_note_fallback")}
                 />
                 <Table
-                  rowKey={(row: any) => `${row.sku}-${row.size}`}
+                  rowKey={(row: any) => `${row.locationId}-${row.sku}-${row.size}`}
                   size="small"
                   pagination={false}
                   scroll={{ x: 600 }}
@@ -626,7 +697,7 @@ export default function Page() {
                       render: (_: any, row: any) => (
                         <Space direction="vertical" size={0}>
                           <Text>{row.name}</Text>
-                          <Text type="secondary" style={{ fontSize: 12 }}>{row.size}</Text>
+                          <Text type="secondary" style={{ fontSize: 12 }}>{row.locationName} · {row.size}</Text>
                         </Space>
                       ),
                     },
@@ -634,7 +705,7 @@ export default function Page() {
                     { title: t("admin_dashboard.col_reorder_point"), dataIndex: "reorderPoint", key: "reorderPoint", width: 100, align: "right" },
                     { title: t("admin_dashboard.col_feedback"), key: "feedback", width: 130, render: (_:any,row:any) => <Button size="small" loading={recordingDemand} onClick={async()=>{
                       const raw=window.prompt(t("admin_dashboard.demand_qty_prompt"),"1"); const qty=Number(raw); if(!Number.isInteger(qty)||qty<1)return;
-                      await recordDemand({variables:{input:{sku:row.sku,size:row.size,kind:"LOST_SALE",qty}}});
+                      await recordDemand({variables:{input:{locationId:row.locationId,sku:row.sku,size:row.size,kind:"LOST_SALE",qty}}});
                     }}>{t("admin_dashboard.record_lost_sale")}</Button> },
                   ]}
                 />
@@ -642,20 +713,21 @@ export default function Page() {
             </Card>
         </div>
         <Row gutter={[8,8]} style={{ marginTop: 8 }}>
-          <Col xs={24} lg={12}><Card title={t("admin_dashboard.slow_stock_title")} className={styles.compactCard}><Table rowKey={(r:any)=>`${r.sku}-${r.size}`} size="small" pagination={false} scroll={{ x: 560 }} dataSource={inventoryAction?.slowMoving || []} columns={[
-            { title:t("admin_dashboard.col_product"), render:(_:any,r:any)=>`${r.name} · ${r.size}` },
+          <Col xs={24} lg={12}><Card title={t("admin_dashboard.slow_stock_title")} className={styles.compactCard}><Table rowKey={(r:any)=>`${r.locationId}-${r.sku}-${r.size}`} size="small" pagination={false} scroll={{ x: 560 }} dataSource={inventoryAction?.slowMoving || []} columns={[
+            { title:t("admin_dashboard.col_product"), render:(_:any,r:any)=>`${r.name} · ${r.locationName} · ${r.size}` },
             { title:t("admin_dashboard.col_available"), dataIndex:"available", align:"right" },
             { title:t("admin_dashboard.col_classification"), dataIndex:"classification", render:(v:string)=><Tag color={v === "DEAD" ? "red" : "orange"}>{v}</Tag> },
             { title:t("admin_dashboard.col_recommended_action"), dataIndex:"recommendedAction", render:(v:string)=>recommendationText(v) },
           ]} /></Card></Col>
-          <Col xs={24} lg={12}><Card title={t("admin_dashboard.expiring_lots_title")} className={styles.compactCard}><Table rowKey={(r:any)=>`${r.sku}-${r.size}-${r.lotNo}`} size="small" pagination={false} scroll={{ x: 640 }} dataSource={inventoryAction?.expiringLots || []} columns={[
-            { title:t("admin_dashboard.col_product"), render:(_:any,r:any)=>`${r.name} · ${r.size}` },
+          <Col xs={24} lg={12}><Card title={t("admin_dashboard.expiring_lots_title")} className={styles.compactCard}><Table rowKey={(r:any)=>`${r.locationId}-${r.sku}-${r.size}-${r.lotNo}`} size="small" pagination={false} scroll={{ x: 640 }} dataSource={inventoryAction?.expiringLots || []} columns={[
+            { title:t("admin_dashboard.col_product"), render:(_:any,r:any)=>`${r.name} · ${r.locationName} · ${r.size}` },
             { title:t("admin_dashboard.col_lot"), dataIndex:"lotNo" },
             { title:t("admin_dashboard.col_expiry"), dataIndex:"expiryDate" },
             { title:t("admin_dashboard.col_qty"), dataIndex:"qty", align:"right" },
             { title:t("admin_dashboard.col_recommended_action"), dataIndex:"recommendedAction", render:(v:string)=>recommendationText(v) },
           ]} /></Card></Col>
         </Row>
+        </>}
       </div>
 
       {/* ===== ภาพรวมธุรกิจ — ดูเมื่อมีเวลา ไม่ใช่งานเร่งด่วน จึงลดน้ำหนักภาพลงด้วยพื้นหลังทึบกว่า ===== */}
@@ -703,9 +775,9 @@ export default function Page() {
                   <Text strong>{Number(d?.lowStockCount ?? 0).toLocaleString()}</Text>
                 </div>
                 <Space wrap size={6} style={{ marginTop: 2 }}>
-                  <Link href="/admin/reports"><Button size="small">Reports</Button></Link>
-                  <Link href="/admin/products"><Button size="small">Products</Button></Link>
-                  <Link href="/admin/customers"><Button size="small">Customers</Button></Link>
+                  <Link href="/admin/reports"><Button size="small">{uiText("admin_ui.en_reports_88bc3")}</Button></Link>
+                  <Link href="/admin/products"><Button size="small">{uiText("admin_ui.en_products_fe0a0")}</Button></Link>
+                  <Link href="/admin/customers"><Button size="small">{uiText("admin_ui.en_customers_035ea")}</Button></Link>
                 </Space>
               </Space>
             </Card>
@@ -756,7 +828,7 @@ export default function Page() {
           </Col>
         </Row>
 
-        <Row gutter={[8, 8]} style={{ marginTop: 8 }}>
+        {showWholeShop && <Row gutter={[8, 8]} style={{ marginTop: 8 }}>
           <Col xs={24} lg={10}>
             <Card
               title={t("admin_dashboard.ai_health_7d")}
@@ -803,14 +875,14 @@ export default function Page() {
                 dataSource={aiFailure?.topFailingTools || []}
                 locale={{ emptyText: t("admin_dashboard.empty_no_ai_failures") }}
                 columns={[
-                  { title: "Tool", dataIndex: "tool", key: "tool" },
-                  { title: "Outcome", dataIndex: "outcome", key: "outcome", width: 120, render: (v: string) => <Tag color={v === "denied" ? "gold" : "red"}>{v}</Tag> },
+                  { title: uiText("admin_ui.en_tool_9a830"), dataIndex: "tool", key: "tool" },
+                  { title: uiText("admin_ui.en_outcome_d3f06"), dataIndex: "outcome", key: "outcome", width: 120, render: (v: string) => <Tag color={v === "denied" ? "gold" : "red"}>{v}</Tag> },
                   { title: t("admin_dashboard.col_times"), dataIndex: "count", key: "count", width: 100, align: "right" },
                 ]}
               />
             </Card>
           </Col>
-        </Row>
+        </Row>}
 
         {d?.couponSummary && (
           <Row gutter={[8, 8]} style={{ marginTop: 8 }}>
@@ -855,7 +927,7 @@ export default function Page() {
                             dataIndex: "createdAt",
                             key: "createdAt",
                             width: 150,
-                            render: (v: string) => new Date(v).toLocaleString("th-TH", {
+                            render: (v: string) => new Date(v).toLocaleString(uiText.locale, {
                               timeZone: "Asia/Bangkok",
                               day: "numeric",
                               month: "short",

@@ -1,4 +1,6 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 // หน้าจัดการสมาชิก + แต้มสะสม (migration 7.96)
 // ⚠️ ทุกอย่างในหน้านี้อิงร้านที่ยืนอยู่ (getTenantId) — ต้อง drill-down เข้าร้าน
 //    เป้าหมายก่อนแก้ ไม่งั้นจะไปแก้ร้าน default โดยไม่มี error เตือน
@@ -9,11 +11,13 @@ import {
 } from "antd";
 import { PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined, ReadOutlined, UserAddOutlined, ClockCircleOutlined } from "@ant-design/icons";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useIsMobile, panelWidth } from "@/app/hooks/useMediaQuery";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useI18n } from "@/lib/i18nContext";
+import { useSessionCtx } from "@/lib/session-context";
+import { finishLoyaltyAdjustment, hasPendingLoyaltyAdjustment, prepareLoyaltyAdjustment } from "@/lib/loyaltyAdjustJournal";
 
 const { Text, Title } = Typography;
 
@@ -75,8 +79,8 @@ const M_ENROLL = gql`
   }
 `;
 const M_ADJUST = gql`
-  mutation ($customerId: ID!, $points: Int!, $note: String!) {
-    bmsAdjustLoyaltyPoints(customerId: $customerId, points: $points, note: $note) { balance }
+  mutation ($customerId: ID!, $points: Int!, $note: String!, $idempotencyKey: String!) {
+    bmsAdjustLoyaltyPoints(customerId: $customerId, points: $points, note: $note, idempotencyKey: $idempotencyKey) { balance }
   }
 `;
 const M_EXPIRE = gql`mutation { bmsExpireLoyaltyPoints { customers points } }`;
@@ -97,18 +101,26 @@ function tierDiscountLabel(tier: any, t: (k: string) => string) {
 function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
   member: any | null; onClose: () => void; canAdjust: boolean; onAdjusted: () => void;
 }) {
+  const uiText = useUiText();
   const { t } = useI18n();
+  const { admin } = useSessionCtx();
   const isMobile = useIsMobile();
   const [form] = Form.useForm();
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustAttempt = useRef<{ customerId: string; points: number; note: string; idempotencyKey: string; storageKey: string } | null>(null);
+  const preparingAdjustment = useRef(false);
   const { data, loading, refetch } = useQuery(Q_LEDGER, {
     variables: { customerId: member?.customerId },
     skip: !member,
     fetchPolicy: "network-only",
   });
   const [adjust, { loading: adjusting }] = useMutation(M_ADJUST, {
-    onCompleted: () => {
+    onCompleted: async () => {
+      const pending = adjustAttempt.current;
+      const cleared = pending && await finishLoyaltyAdjustment(pending.storageKey, pending.idempotencyKey);
+      if (cleared) adjustAttempt.current = null;
       message.success(t("admin_loyalty.adjust_success"));
+      if (pending && !cleared) message.warning(t("admin_loyalty.adjust_journal_cleanup_failed"));
       setAdjustOpen(false);
       form.resetFields();
       refetch();
@@ -123,7 +135,12 @@ function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
       onClose={onClose}
       width={panelWidth(isMobile, 640)}
       title={member ? `${member.name} · ${member.memberNo ?? "—"}` : ""}
-      extra={canAdjust && <Button size="small" onClick={() => setAdjustOpen(true)}>{t("admin_loyalty.btn_adjust")}</Button>}
+      extra={canAdjust && <Button size="small" onClick={async () => {
+        if (admin?.id && member?.customerId && await hasPendingLoyaltyAdjustment({
+          actorId: String(admin.id), customerId: member.customerId, points: 0, note: "",
+        })) message.info(t("admin_loyalty.adjust_retry_original"));
+        setAdjustOpen(true);
+      }}>{t("admin_loyalty.btn_adjust")}</Button>}
     >
       {member && (
         <>
@@ -160,11 +177,11 @@ function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
               { title: t("admin_loyalty.col_note"), dataIndex: "note", render: (v: string | null) => v || "—" },
               {
                 title: t("admin_loyalty.col_expires"), dataIndex: "expiresAt", width: 120,
-                render: (v: string | null) => (v ? new Date(v).toLocaleDateString() : "—"),
+                render: (v: string | null) => (v ? new Date(v).toLocaleDateString(uiText.locale) : "—"),
               },
               {
                 title: t("admin_loyalty.col_when"), dataIndex: "createdAt", width: 150,
-                render: (v: string) => new Date(v).toLocaleString(),
+                render: (v: string) => new Date(v).toLocaleString(uiText.locale),
               },
             ]}
           />
@@ -183,7 +200,32 @@ function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
         <Form
           form={form}
           layout="vertical"
-          onFinish={(v) => adjust({ variables: { customerId: member.customerId, points: v.points, note: v.note } })}
+          onFinish={async (v) => {
+            if (preparingAdjustment.current) return;
+            preparingAdjustment.current = true;
+            try {
+              const body = { customerId: member.customerId, points: v.points, note: String(v.note).trim() };
+              const pending = adjustAttempt.current;
+              if (pending && (pending.customerId !== body.customerId || pending.points !== body.points || pending.note !== body.note)) {
+                form.setFieldsValue({ points: pending.points, note: pending.note });
+                message.warning(t("admin_loyalty.adjust_retry_original"));
+                return;
+              }
+              if (!adjustAttempt.current) {
+                const prepared = await prepareLoyaltyAdjustment({
+                  ...body, actorId: admin?.id == null ? "" : String(admin.id),
+                });
+                if (prepared.status !== "READY") {
+                  message.warning(t(prepared.status === "CONFLICT"
+                    ? "admin_loyalty.adjust_retry_original" : "admin_loyalty.adjust_journal_unavailable"));
+                  return;
+                }
+                adjustAttempt.current = { ...body, idempotencyKey: prepared.key, storageKey: prepared.storageKey };
+              }
+              const { customerId, points, note, idempotencyKey } = adjustAttempt.current;
+              void adjust({ variables: { customerId, points, note, idempotencyKey } });
+            } finally { preparingAdjustment.current = false; }
+          }}
         >
           <Form.Item name="points" label={t("admin_loyalty.form_adjust_points")} rules={[{ required: true }]}>
             <InputNumber style={{ width: "100%" }} placeholder="+100 / -50" />
@@ -202,6 +244,7 @@ function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
 }
 
 export default function LoyaltyPage() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const { can, loading: permsLoading } = useBmsPermissions();
   const isMobile = useIsMobile();
@@ -306,7 +349,7 @@ export default function LoyaltyPage() {
     <div>
       <AdminPageHeader title={<Title level={4} style={{ margin: 0 }}>{t("admin_loyalty.title")}</Title>}>
         <Space wrap>
-          <Link href="/admin/pos-manual"><Button icon={<ReadOutlined />}>คู่มือแคชเชียร์</Button></Link>
+          <Link href="/admin/pos-manual"><Button icon={<ReadOutlined />}>{uiText("admin_ui.cashier_manual_3e8eb")}</Button></Link>
           {canManage && (
             <Button icon={<UserAddOutlined />} onClick={() => setEnrollOpen(true)}>
               {t("admin_loyalty.btn_enroll")}
@@ -507,7 +550,7 @@ export default function LoyaltyPage() {
                 },
                 {
                   title: "", dataIndex: "active", width: 60,
-                  render: (v: boolean) => <Tag color={v ? "green" : "default"}>{v ? "on" : "off"}</Tag>,
+                  render: (v: boolean) => <Tag color={v ? "green" : "default"}>{v ? uiText("admin_ui.en_on_db3d4") : uiText("admin_ui.en_off_da7a6")}</Tag>,
                 },
                 ...(canSettings ? [{
                   title: "", key: "actions", width: 80,
@@ -544,7 +587,7 @@ export default function LoyaltyPage() {
               columns={[
                 {
                   title: t("admin_loyalty.col_month"), dataIndex: "month",
-                  render: (v: string) => new Date(v).toLocaleDateString(undefined, { year: "numeric", month: "short" }),
+                  render: (v: string) => new Date(v).toLocaleDateString(uiText.locale, { year: "numeric", month: "short" }),
                 },
                 {
                   title: t("admin_loyalty.col_earned"), dataIndex: "earned", align: "right" as const,
@@ -622,7 +665,7 @@ export default function LoyaltyPage() {
               },
               {
                 title: t("admin_loyalty.col_expires"), dataIndex: "firstExpiresAt",
-                render: (v: string) => new Date(v).toLocaleDateString(),
+                render: (v: string) => new Date(v).toLocaleDateString(uiText.locale),
               },
             ]}
           />
@@ -678,7 +721,7 @@ export default function LoyaltyPage() {
             },
             {
               title: t("admin_loyalty.col_since"), dataIndex: "memberSince",
-              render: (v: string | null) => (v ? new Date(v).toLocaleDateString() : "—"),
+              render: (v: string | null) => (v ? new Date(v).toLocaleDateString(uiText.locale) : "—"),
             },
             {
               title: t("admin_loyalty.col_balance"), dataIndex: "pointsBalance", align: "right" as const,

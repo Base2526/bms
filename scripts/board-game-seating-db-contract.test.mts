@@ -23,8 +23,10 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { readBoardGameCustomerInfoInTx } from "../apps/web/lib/bms/boardGameCustomerInfo.ts";
 
-import { query } from "../apps/web/lib/db.ts";
+import { query, getClient } from "../apps/web/lib/db.ts";
 import { isIdempotencyConflictError } from "../apps/web/lib/bms/idempotencyErrors.ts";
 import {
   addBoardGameParticipant,
@@ -37,6 +39,8 @@ import {
   createBoardGameTitle,
   getBoardGameSession,
   listBoardGameFloor,
+  listBoardGameChatBranches,
+  listPublicBoardGameCafes,
   mergeBoardGameSeating,
   moveBoardGameSeating,
   openBoardGameSession,
@@ -45,6 +49,160 @@ import {
 import { recordPosSale } from "../apps/web/lib/bms/pos.ts";
 
 const TAG = "bg-seat-test";
+
+
+test("chat publication is independent of directory visibility against real PostgreSQL", async () => {
+  // One rollback-only fixture transaction: never change or clean up a pre-existing shop.
+  const client = await getClient();
+  const fixtureIds: string[] = [];
+  const fixtureSlugs: string[] = [];
+  try {
+    await client.query("BEGIN");
+    for (let i = 0; i < 2; i++) {
+      const slug = `fake-bg-chat-${randomUUID()}`;
+      fixtureSlugs.push(slug);
+      fixtureIds.push((await client.query(
+        "INSERT INTO bms_tenants (name, slug) VALUES ($1, $2) RETURNING id",
+        [`FAKE chat visibility ${i}`, slug]
+      )).rows[0].id);
+    }
+    const [shop, otherShop] = fixtureIds;
+    await client.query("SELECT set_config('bms.tenant_id', $1, true)", [shop]);
+    await client.query("INSERT INTO bms_store_profile (tenant_id, business_archetype) VALUES ($1, 'board_game_cafe')", [shop]);
+    const branch = (await client.query(
+      "INSERT INTO bms_locations (tenant_id, code, name, branch_code) VALUES ($1, 'MAIN', 'FAKE Chat branch', '00000') RETURNING id",
+      [shop]
+    )).rows[0].id;
+    await client.query(
+      `INSERT INTO bms_board_game_public_locations
+        (tenant_id, location_id, public_visible, publish_rates, publish_availability,
+         publish_table_details, booking_enabled, latitude, longitude)
+       VALUES ($1, $2, FALSE, TRUE, TRUE, TRUE, FALSE, 13.75, 100.5)`, [shop, branch]
+    );
+    for (let i = 0; i < 4; i++) {
+      await client.query(
+        `INSERT INTO bms_board_game_time_rates (tenant_id, code, name, price_per_hour)
+         VALUES ($1, $2, $3, $4)`, [shop, `FAKE_RATE_${i}`, `FAKE rate ${i}`, 40 + i]
+      );
+    }
+    const area = (await client.query(
+      "INSERT INTO bms_board_game_areas (tenant_id, location_id, name) VALUES ($1, $2, 'FAKE chat area') RETURNING id",
+      [shop, branch]
+    )).rows[0].id;
+    for (let i = 0; i < 4; i++) {
+      const table = (await client.query(
+        `INSERT INTO bms_board_game_tables (tenant_id, location_id, area_id, code, name, blocked)
+         VALUES ($1, $2, $3, $4, $4, $5) RETURNING id`,
+        [shop, branch, area, `FAKE_CHAT_${i}`, i === 3]
+      )).rows[0].id;
+      if (i === 0) await client.query(
+        "INSERT INTO bms_board_game_seatings (tenant_id, location_id, table_id) VALUES ($1, $2, $3)",
+        [shop, branch, table]
+      );
+    }
+    for (let i = 0; i < 7; i++) {
+      const title = (await client.query(
+        `INSERT INTO bms_board_game_titles (tenant_id, title, public_visible, min_players, max_players)
+         VALUES ($1, $2, $3, 2, 6) RETURNING id`, [shop, `FAKE chat title ${i}`, i < 6]
+      )).rows[0].id;
+      await client.query(
+        `INSERT INTO bms_board_game_copies (tenant_id, title_id, location_id, copy_code)
+         VALUES ($1, $2, $3, $4)`, [shop, title, branch, `FAKE_CHAT_COPY_${i}`]
+      );
+      if (i === 0) await client.query(
+        `INSERT INTO bms_board_game_copies (tenant_id, title_id, location_id, copy_code, status)
+         VALUES ($1, $2, $3, 'FAKE_CHAT_LOST', 'LOST')`, [shop, title, branch]
+      );
+    }
+
+    // Exercise the same RLS role as the production wrapper, inside this fixture transaction.
+    await client.query("SET LOCAL ROLE bms_app");
+    const read = (kind: "rates" | "availability" | "library") =>
+      readBoardGameCustomerInfoInTx(client, shop, kind, { limit: 20 });
+    const rates = await read("rates");
+    assert.equal(rates.status, "OK");
+    assert.ok("rates" in rates);
+    assert.equal(rates.rates.length, 4);
+    const floor = await read("availability");
+    assert.equal(floor.status, "OK");
+    assert.ok("booking" in floor);
+    assert.equal(floor.totalTables, 3, "blocked table is excluded");
+    assert.equal(floor.availableTables, 2, "active seating occupies one table");
+    assert.deepEqual(floor.tableDetails, [{
+      area: "FAKE chat area", seats: 4, totalTables: 3, availableTables: 2,
+    }]);
+    assert.equal(floor.booking.canSubmitViaChat, false, "published availability does not enable booking");
+    await client.query("UPDATE bms_board_game_public_locations SET booking_enabled = TRUE WHERE tenant_id = $1", [shop]);
+    const bookable = await read("availability");
+    assert.ok("booking" in bookable);
+    assert.equal(bookable.booking.canSubmitViaChat, true,
+      "a booking-enabled branch accepts chat requests independently of directory visibility");
+    const library = await read("library");
+    assert.equal(library.status, "OK");
+    assert.ok("games" in library);
+    assert.equal(library.games.length, 6);
+    assert.ok(library.games.every((game) => game.totalCopies === 1 && game.availableCopies === 1));
+    assert.ok(!library.games.some((game) => game.title === "FAKE chat title 6"));
+    assert.doesNotMatch(JSON.stringify([rates, floor, library]), /locationId|tableId|copyId|FAKE_CHAT_LOST/);
+    for (const input of [{}, { latitude: 13.75, longitude: 100.5 }]) {
+      assert.deepEqual(await listPublicBoardGameCafes(input, { tenantId: shop, client }), []);
+    }
+
+    await client.query("RESET ROLE");
+    await client.query("SELECT set_config('bms.tenant_id', $1, true)", [otherShop]);
+    await client.query("INSERT INTO bms_store_profile (tenant_id, business_archetype) VALUES ($1, 'board_game_cafe')", [otherShop]);
+    const otherBranch = (await client.query(
+      "INSERT INTO bms_locations (tenant_id, code, name, branch_code) VALUES ($1, 'MAIN', 'FAKE Other chat branch', '00000') RETURNING id",
+      [otherShop]
+    )).rows[0].id;
+    await client.query("SET LOCAL ROLE bms_app");
+    assert.deepEqual(await listBoardGameChatBranches({ tenantId: otherShop, client }), []);
+    assert.equal((await readBoardGameCustomerInfoInTx(client, otherShop, "rates")).status, "NOT_PUBLISHED");
+    await client.query("RESET ROLE");
+    await client.query(
+      "INSERT INTO bms_board_game_public_locations (tenant_id, location_id) VALUES ($1, $2)", [otherShop, otherBranch]
+    );
+    await client.query("SET LOCAL ROLE bms_app");
+    assert.deepEqual((await listBoardGameChatBranches({ tenantId: otherShop, client })).map((c) => c.locationId), [otherBranch]);
+    // Also test the mandatory SQL tenant predicate without RLS masking a missing WHERE.
+    await client.query("RESET ROLE");
+    await client.query("SELECT set_config('bms.tenant_id', '', true)");
+    assert.deepEqual((await listBoardGameChatBranches({ tenantId: otherShop, client })).map((c) => c.locationId), [otherBranch]);
+    await client.query("SELECT set_config('bms.tenant_id', $1, true)", [shop]);
+
+    await client.query("UPDATE bms_board_game_public_locations SET publish_rates = FALSE, publish_availability = FALSE, publish_table_details = FALSE WHERE tenant_id = $1", [shop]);
+    assert.equal((await read("rates")).status, "NOT_PUBLISHED");
+    const unpublished = await read("availability");
+    assert.equal(unpublished.status, "NOT_PUBLISHED");
+    assert.ok("tableDetails" in unpublished);
+    assert.equal(unpublished.totalTables, null);
+    assert.equal(unpublished.availableTables, null);
+    assert.equal(unpublished.tableDetails, null);
+    const unpublishedLibrary = await read("library");
+    assert.ok("games" in unpublishedLibrary);
+    assert.ok(unpublishedLibrary.games.every((game) => game.availableCopies === null));
+    await client.query("UPDATE bms_locations SET active = FALSE WHERE tenant_id = $1 AND id = $2", [shop, branch]);
+    assert.deepEqual(await listBoardGameChatBranches({ tenantId: shop, client }), []);
+    assert.equal((await read("rates")).status, "NOT_PUBLISHED");
+    await client.query("UPDATE bms_locations SET active = TRUE WHERE tenant_id = $1 AND id = $2", [shop, branch]);
+    await client.query("UPDATE bms_tenants SET active = FALSE WHERE id = $1", [shop]);
+    assert.deepEqual(await listBoardGameChatBranches({ tenantId: shop, client }), []);
+    await client.query("UPDATE bms_tenants SET active = TRUE WHERE id = $1", [shop]);
+    await client.query("UPDATE bms_store_profile SET business_archetype = 'restaurant' WHERE tenant_id = $1", [shop]);
+    assert.deepEqual(await listBoardGameChatBranches({ tenantId: shop, client }), []);
+  } finally {
+    try {
+      await client.query("ROLLBACK");
+      assert.deepEqual((await client.query(
+        "SELECT id FROM bms_tenants WHERE id = ANY($1::uuid[]) OR slug = ANY($2::text[])",
+        [fixtureIds, fixtureSlugs]
+      )).rows, [], "all of this test's fake tenants must disappear; never delete unrelated fake-% rows");
+    } finally {
+      client.release();
+    }
+  }
+});
+
 const SIZE = "BASE";
 const SNACK = `FAKE-${TAG}-SNACK`;
 
@@ -256,6 +414,7 @@ test("opening a table claims a seating, and the vacated table is reopenable righ
   const moved = await moveBoardGameSeating(
     tenantId, session.id, tables.T2, { idempotencyKey: key("move") }, staffId
   );
+  assert.ok("action" in moved);
   assert.equal(moved.action, "move");
   assert.equal(moved.fromTableId, tables.T1);
   assert.equal(moved.toTableId, tables.T2);
@@ -362,6 +521,7 @@ test("merging two occupied tables keeps two separate bills, and one payment does
   const merged = await mergeBoardGameSeating(
     tenantId, guest.id, tables.T1, { idempotencyKey: key("merge") }, staffId
   );
+  assert.ok("action" in merged);
   assert.equal(merged.action, "merge");
   assert.equal(merged.seatingId, hostSeating.id);
   assert.equal(merged.sourceSeatingId, guestSeating.id);
@@ -420,6 +580,7 @@ test("adding a player after a seating merge counts every party sharing the table
     },
     staffId,
   );
+  assert.ok("displayName" in added);
   assert.equal(added.displayName, "FAKE seventh player");
 
   await settleWholeTable(host.id);
@@ -440,6 +601,8 @@ test("moving two parties together keeps both game loans on their original sessio
     staffId,
   );
 
+  assert.ok("id" in firstLoan);
+  assert.ok("id" in secondLoan);
   // จำลองหน้าร้าน: ย้ายชุดแรกไปโต๊ะว่าง แล้วรวมชุดที่สองเข้าที่โต๊ะปลายทาง
   await moveBoardGameSeating(
     tenantId, first.id, tables.T3, { idempotencyKey: key("move-first") }, staffId
@@ -504,6 +667,7 @@ test("a merged table is not a one-way door: moving one party out detaches only t
   const split = await moveBoardGameSeating(
     tenantId, guest.id, tables.T3, { idempotencyKey: key("split") }, staffId
   );
+  assert.ok("sessionIds" in split);
   assert.deepEqual(split.sessionIds, [guest.id], "ต้องย้ายเฉพาะชุดที่เลือก ไม่ลากอีกชุดไปด้วย");
   assert.notEqual(split.seatingId, hostSeating.id, "ชุดที่แยกออกไปต้องได้ที่นั่งของตัวเอง");
 
@@ -551,6 +715,8 @@ test("replaying a relocate returns the stored result, and the same key with anot
     tenantId, session.id, tables.T2, { idempotencyKey: moveKey }, staffId
   );
   assert.equal(replay.replayed, true);
+  assert.ok("seatingId" in first);
+  assert.ok("seatingId" in replay);
   assert.equal(replay.seatingId, first.seatingId);
   assert.equal(replay.toTableId, tables.T2);
   assert.equal((await seatingOf(session.id)).table_id, tables.T2, "ยิงซ้ำต้องไม่ย้ายอีกรอบ");

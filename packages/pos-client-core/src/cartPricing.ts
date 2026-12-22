@@ -11,8 +11,10 @@
  * ก่อนไฟล์นี้ แอปคิด `qty × unitPrice` ล้วน ๆ → ร้านที่ตั้งราคาส่ง (8.1) โปรโมชัน (8.7)
  * หรือเปิดปัดเศษเงินสด (7.95) **ขายจากมือถือไม่ได้เลยสักบิล**
  *
- * ไฟล์นี้ตั้งใจไม่ import อะไรเลย (แบบ cartLine.ts / shiftMath.ts) — เทสได้โดยไม่ต้องมี React
+ * ใช้เฉพาะโมดูลคำนวณภายในแพ็กเกจ จึงทดสอบได้โดยไม่ต้องมี React
  */
+
+import { crossSkuGiftPricing, normalizeCrossSkuPromotion, type CrossSkuPromotion } from './crossSkuPromotion.js';
 
 export type PriceTier = {
   /** ซื้อครบกี่หน่วยฐานถึงได้ราคานี้ */
@@ -26,8 +28,9 @@ export type PriceTier = {
 };
 
 export type Promotion =
+  | CrossSkuPromotion
   | { kind: 'BUY_X_GET_Y'; buyQty: number; getQty: number }
-  | { kind: 'N_FOR_PRICE'; buyQty: number; bundlePrice: number };
+  | { kind: 'N_FOR_PRICE'; buyQty: number; bundlePrice: number; buySize?: string | null };
 
 export type CashRounding = 'NONE' | '0.25' | '0.50' | '1.00';
 
@@ -87,6 +90,7 @@ export function normalizePriceTiers(raw: unknown): PriceTier[] {
 export function normalizePromotion(raw: unknown): Promotion | null {
   if (!raw || typeof raw !== 'object') return null;
   const promo = raw as Record<string, unknown>;
+  if (promo.kind === 'BUY_A_GET_B') return normalizeCrossSkuPromotion(promo);
   const buyQty = Number(promo.buyQty);
   if (!Number.isInteger(buyQty) || buyQty < 1) return null;
   if (promo.kind === 'BUY_X_GET_Y') {
@@ -97,7 +101,7 @@ export function normalizePromotion(raw: unknown): Promotion | null {
   if (promo.kind === 'N_FOR_PRICE') {
     const bundlePrice = Number(promo.bundlePrice);
     if (!Number.isFinite(bundlePrice) || bundlePrice < 0) return null;
-    return { kind: 'N_FOR_PRICE', buyQty, bundlePrice };
+    return { kind: 'N_FOR_PRICE', buyQty, bundlePrice, ...(promo.buySize ? {buySize:String(promo.buySize)} : {}) };
   }
   return null;
 }
@@ -175,7 +179,7 @@ export function applyPromotion(
   promo: Promotion | null,
 ): PromotionOutcome {
   const full = round2(Math.max(0, basePrice) * Math.max(0, qty));
-  if (!promo || qty <= 0 || basePrice < 0) {
+  if (!promo || promo.kind === 'BUY_A_GET_B' || qty <= 0 || basePrice < 0) {
     return { amount: full, freeQty: 0, saved: 0 };
   }
 
@@ -249,7 +253,7 @@ function resolveLine(line: PricedCartLine): ResolvedLine {
   const baseUnits = packQty * perPack;
   const rawPackPrice = Number(line.packBasePrice ?? line.unitPrice ?? 0);
   const packBasePrice = Number.isFinite(rawPackPrice) ? rawPackPrice : 0;
-  const rawBasePrice = Number(line.basePrice);
+  const rawBasePrice = line.basePrice == null ? Number.NaN : Number(line.basePrice);
   // ⚠️ ไม่มีราคาป้ายต่อหน่วยฐานติดมา (บรรทัดยุคก่อน snapshot) ต้องหารกลับจากราคาหน่วยขาย
   // ห้ามใช้ราคาหน่วยขายตรง ๆ — บรรทัดชั่งขายมี baseQty = จำนวนกรัม ถ้าใช้ตรง ๆ จะกลายเป็น
   // (ราคาทั้งถุง × จำนวนกรัม) ซึ่งเกินความจริงหลายร้อยเท่า
@@ -267,7 +271,11 @@ function resolveLine(line: PricedCartLine): ResolvedLine {
     baseUnits,
     // บรรทัดชั่งขายถูก canonicalize เป็น packCode BASE ที่ packQty = จำนวนหน่วยฐาน
     soldUnits: scale ? baseUnits : packQty,
-    fixedPack: !scale && isFixedPricePack(line.packCode),
+    // A verified scale label with no tier/promotion is priced per physical label.
+    // Repeated labels round separately; multiplying a fractional per-gram rate
+    // by their combined grams can differ by one satang from the server.
+    fixedPack: (!scale && isFixedPricePack(line.packCode))
+      || (scale && !(line.priceTiers?.length) && !line.promotion),
     tiers: normalizePriceTiers(line.priceTiers),
     promotion: line.promotion ?? null,
   };
@@ -282,8 +290,15 @@ function resolveLine(line: PricedCartLine): ResolvedLine {
  *    แต่จำนวนยังนับเข้าขั้นราคาส่งของ SKU+ไซซ์เดียวกัน
  * 4. ตัวเลือกบวกท้ายสุดตามจำนวนหน่วยขายที่คิดเงิน
  */
-export function cartProductSubtotal(lines: readonly PricedCartLine[]): number {
+export function cartProductPricing(lines: readonly PricedCartLine[]): {
+  subtotal: number;
+  listSubtotal: number;
+  lines: { listAmount: number; amount: number; discountAmount: number; freeQty: number }[];
+} {
   const resolved = lines.map(resolveLine);
+  const giftRules = resolved.flatMap((l) => l.promotion?.kind === 'BUY_A_GET_B' ? [l.promotion] : []);
+  const giftParticipant = (l: ResolvedLine) => !l.fixedPack && giftRules.some((p) =>
+    (l.sku === p.buySku && l.size === p.buySize) || (l.sku === p.giftSku && l.size === p.giftSize));
 
   const qtyByVariant = new Map<string, number>();
   const qtyBySku = new Map<string, number>();
@@ -302,12 +317,18 @@ export function cartProductSubtotal(lines: readonly PricedCartLine[]): number {
       );
     }
     if (line.tiers.length) tiersBySku.set(line.sku, line.tiers);
-    if (line.promotion) promoBySku.set(line.sku, line.promotion);
+    if (line.promotion && line.promotion.kind !== 'BUY_A_GET_B') promoBySku.set(line.sku, line.promotion);
   }
 
   const promoCharged = new Set<string>();
+  const amounts = resolved.map(() => 0);
   let total = 0;
-  for (const line of resolved) {
+  for (const [index, line] of resolved.entries()) {
+    if (giftParticipant(line)) {
+      amounts[index] = line.listPrice * line.baseUnits + line.modifierUnitPrice * line.soldUnits;
+      total += amounts[index];
+      continue;
+    }
     const baseUnitPrice = line.fixedPack
       ? line.listPrice
       : unitPriceForQty(
@@ -317,22 +338,60 @@ export function cartProductSubtotal(lines: readonly PricedCartLine[]): number {
           qtyBySku.get(line.sku) ?? line.baseUnits,
           line.size,
         );
-    const promo = line.fixedPack ? null : promoBySku.get(line.sku) ?? null;
+    const candidate = line.fixedPack ? null : promoBySku.get(line.sku) ?? null;
+    const promo = candidate?.kind === 'N_FOR_PRICE' && candidate.buySize && candidate.buySize !== line.size ? null : candidate;
     if (promo && !promoCharged.has(line.key)) {
       promoCharged.add(line.key);
-      total += applyPromotion(
+      const promoted = applyPromotion(
         line.listPrice,
         promoQtyByVariant.get(line.key) ?? line.baseUnits,
         promo,
       ).amount;
+      total += promoted;
+      // Display the same per-variant promotion allocation as order line_amount:
+      // whole satang, with the last loose line receiving the rounding remainder.
+      const indexes = resolved.flatMap((other, i) =>
+        !other.fixedPack && !giftParticipant(other) && other.key === line.key ? [i] : []);
+      const qty = promoQtyByVariant.get(line.key) ?? line.baseUnits;
+      let allocated = 0;
+      indexes.forEach((i, position) => {
+        const cents = position === indexes.length - 1
+          ? Math.round(promoted * 100) - allocated
+          : qty > 0 ? Math.round(promoted * 100 * resolved[i].baseUnits / qty) : 0;
+        allocated += cents;
+        amounts[i] += cents / 100;
+      });
     } else if (!promo) {
-      total += line.fixedPack
+      const amount = line.fixedPack
         ? line.packBasePrice * line.packQty
         : baseUnitPrice * line.baseUnits;
+      amounts[index] += amount;
+      total += amount;
     }
+    amounts[index] += line.modifierUnitPrice * line.soldUnits;
     total += line.modifierUnitPrice * line.soldUnits;
   }
-  return round2(total);
+  const gifts = crossSkuGiftPricing(resolved.map((l) => ({ sku: l.sku, size: l.size, qty: l.baseUnits,
+    unitPrice: l.listPrice, eligible: !l.fixedPack && l.modifierUnitPrice === 0 })), giftRules);
+  const subtotal = round2(total - gifts.totalDiscount);
+  let runningAmount = 0;
+  let displayedAmount = 0;
+  const pricedLines = resolved.map((line, index) => {
+    const listAmount = round2((line.fixedPack ? line.packBasePrice * line.packQty
+      : line.listPrice * line.baseUnits) + line.modifierUnitPrice * line.soldUnits);
+    // Fractional weighted quantities must not create a penny difference between
+    // the displayed lines and the existing basket preview's rounded total.
+    runningAmount += amounts[index] - gifts.discounts[index];
+    const nextDisplayedAmount = round2(runningAmount);
+    const amount = round2(nextDisplayedAmount - displayedAmount);
+    displayedAmount = nextDisplayedAmount;
+    return { listAmount, amount, discountAmount: round2(listAmount - amount), freeQty: gifts.freeQuantities[index] };
+  });
+  return { subtotal, listSubtotal: round2(pricedLines.reduce((sum, line) => sum + line.listAmount, 0)), lines: pricedLines };
+}
+
+export function cartProductSubtotal(lines: readonly PricedCartLine[]): number {
+  return cartProductPricing(lines).subtotal;
 }
 
 /**

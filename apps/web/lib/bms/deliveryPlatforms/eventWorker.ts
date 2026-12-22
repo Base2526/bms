@@ -554,6 +554,7 @@ async function persistProviderOrderInTx(
     const created = await createOrderInTx(client, {
       tenantId: context.tenantId,
       channel: orderChannel(context.provider),
+      entryOrigin: "ONLINE_PROVIDER",
       customerRef: null,
       locationId: resolved.locationId,
       fulfillmentType: order.orderType,

@@ -1,3 +1,8 @@
+import { branchPrice } from "./branchPrices";
+import { qualityStock } from "./lotQuality";
+import { restoreOrderLotsInTx } from "./orderLots";
+import { consumeReservedOrderStockInTx } from "./orderShippingStock";
+import { promotionForVariant } from "./pricing";
 // =============================================================
 // BMS Orders — สร้าง order + reserve สต็อกแบบ atomic
 // -------------------------------------------------------------
@@ -15,24 +20,24 @@ import { recordOrderMovements } from "./movements";
 import { resolveOrCreateCustomer } from "./customers";
 import { cancelKitchenTicketsForOrderInTx, enqueueKitchenTicketsInTx } from "./kitchen";
 import { beginTenantTx } from "./tenant";
+import { insertAuditInTx } from "./audit";
 import { DEFAULT_LOCATION_CODE, resolveDefaultLocationIdInTx } from "./locations";
 import { listConversationHelpers, listSystemEvents } from "./inbox";
 import { listShipments, MARKETPLACE_CHANNELS } from "./shipping";
 import { isCarrier, type Carrier } from "./carriers/constants";
 import { quoteShipping, type ShippingFeeSource } from "./shippingRates";
 import type { PoolClient } from "pg";
+import { restaurantOrderItemsInTx, readRestaurantItemSnapshot, type RestaurantItemSnapshot } from "./restaurantItemSnapshots";
 import { notifyOrderStatusEmail } from "./orderNotify";
 import { notifyOrderActionCommitted } from "./orderActionNotify";
-import { applyCouponInTx, releaseCouponForOrdersInTx, redeemCustomerCouponForOrderInTx, releaseCustomerCouponReservationsInTx, reserveCustomerCouponInTx } from "./coupons";
+import { applyCouponInTx, releaseCouponForOrdersInTx, releaseCustomerCouponReservationsInTx, reserveCustomerCouponInTx } from "./coupons";
 import {
   composeDiscounts,
-  earnPointsForOrderInTx,
   getLoyaltySettings,
   getMemberForOrderInTx,
   recordOrderDiscountsInTx,
   redeemPointsInTx,
   releasePointsForOrdersInTx,
-  reviewMemberTierForOrder,
   type OrderDiscountLine,
 } from "./membership";
 import {
@@ -49,11 +54,13 @@ import {
   type ScopedPromotion,
 } from "./pricing";
 import { getVariantBasePriceInTx } from "./productPacks";
+import { currentWeightedKgRate, weightedKgLineCents, weightedKgMoney } from "./weightedKgPricing";
+import { parseScaleBarcode } from "./barcode";
 import type { VatCategory } from "./vat";
+import { parsePosOpenItems, type PosOpenItem } from "./posOpenItems";
 import { reverseCreditForOrderInTx } from "./storeCredit";
 import {
   markRestockSubscriptionsOrdered,
-  markRestockSubscriptionsPurchasedForOrder,
   reopenRestockSubscriptionsForOrders,
   markRestockSubscriptionsReadyForOrders,
 } from "./restockSubscriptions";
@@ -74,6 +81,7 @@ import {
 } from "./customerIdentity";
 import { validateOrderItems } from "./orderValidation";
 import { restaurantOrderingStateInTx } from "./restaurantOrdering";
+import { getVatSettings } from "./taxDocuments";
 import { RestaurantCheckError } from "./restaurantPosErrors";
 import { assertNoActiveSalesTaxDocumentInTx } from "./taxDocumentGuards";
 import {
@@ -82,6 +90,8 @@ import {
   type ResolvedStockConsumption,
 } from "./stockConsumption";
 export { validateOrderItems } from "./orderValidation";
+import { crossSkuGiftPricing, type CrossSkuPromotion, type GiftSaleEvidence } from "@pos-core/crossSkuPromotion";
+import { promotionFromRow, validateCrossSkuProducts } from "./crossSkuPromotions";
 
 /**
  * qty คือ "หน่วยฐาน" เสมอ (สต็อกนับเป็นหน่วยฐาน) — ถ้าลูกค้าซื้อเป็นกล่อง
@@ -94,15 +104,23 @@ export type OrderItemInput = {
   qty: number;
   packCode?: string | null;
   packUnitName?: string | null;
+  packUnitCode?: string | null;
   packQty?: number | null;
   packUnitPrice?: number | null;
+  /** Internal POS evidence, re-parsed in the order transaction. Public adapters never set this. */
+  verifiedScaleLabels?: Array<{ barcode: string; copies: number }>;
   /** Server-validated menu modifier codes. They affect stock, never price authority. */
   modifierCodes?: string[] | null;
+  /** Internal only: discarded by mergeItems; populated from locked check rows, never adapters. */
+  restaurantCheckItemId?: string;
+  restaurantStockSnapshot?: RestaurantItemSnapshot;
 };
 
 export type CreateOrderInput = {
   tenantId: string;
   channel: Channel;
+  /** Trusted server entry path for a non-restaurant order; never derived from channel or request data. */
+  entryOrigin?: "POS_STAFF" | "ONLINE_CUSTOMER" | "ONLINE_PROVIDER" | "ONLINE_REQUEST" | "STAFF_BACKOFFICE";
   customerRef?: string | null;
   /**
    * ผูกบิลกับลูกค้าที่รู้ตัวตนแล้วโดยตรง (POS ค้นสมาชิกที่เคาน์เตอร์ — 7.96)
@@ -114,6 +132,10 @@ export type CreateOrderInput = {
   pointsToRedeem?: number | null;
   items: OrderItemInput[];
   editorId?: string | number | null;
+  /** Server-derived provenance for a reorder, never accepted from a public request. */
+  auditSourceOrderId?: string | null;
+  /** Internal inbox conversation provenance supplied by the server-side AI runtime. */
+  auditConversationId?: string | null;
   couponCode?: string | null;
   /**
    * Carrier the customer asked for. A *preference* only — the carrier actually used is
@@ -143,6 +165,8 @@ export type CreateOrderInput = {
   pharmacySupersededAssessmentId?: string | null;
   /** สาขาที่ตัดสต็อก — ไม่ระบุ = สาขาเริ่มต้นของร้าน (7.84) */
   locationId?: string | null;
+  /** Reviewed public retail cart pickup, distinct from restaurant fulfillment. */
+  retailPickup?: boolean;
   /** Online restaurant handoff; NULL preserves ordinary commerce orders. */
   fulfillmentType?: "DELIVERY" | "PICKUP" | null;
   /** ISO timestamp promised to the customer; never hide this scheduling fact in notes. */
@@ -152,10 +176,16 @@ export type CreateOrderInput = {
   posShiftId?: string | null;
   cashierUserId?: string | null;
   idempotencyKey?: string | null;
+  /** Server-computed digest for exact POS sale retries; never supplied by a customer. */
+  posSaleRequestHash?: string | null;
+  /** Server workflow only. Accepted, locked quote rows are the sole price authority. */
+  approvedQuoteId?: string | null;
   /** POS catalog surface chosen by the server-side POS caller. */
   posSalesSurface?: "RETAIL_POS" | "RESTAURANT_POS" | null;
   /** Server-validated restaurant check settled by this order. */
   restaurantCheckId?: string | null;
+  /** Server workflow only: persist NEW line stock/cost evidence on successful kitchen send. */
+  freezeRestaurantItems?: boolean;
   /**
    * Server-validated board-game billing group settled by this POS order (`9.89`).
    * The session it belongs to is derived here, never supplied by the caller: one
@@ -190,6 +220,8 @@ export type CreateOrderInput = {
    * อยู่ในฐาน VAT เหมือนบรรทัดสินค้า ไม่ใช่ยอดบวกท้ายบิล
    */
   extraLines?: Array<{ label: string; qty?: number; unitAmount: number; vatCategory?: VatCategory | null }> | null;
+  /** Retail POS only; an open item is not a catalog product or stock movement. */
+  openItems?: PosOpenItem[] | null;
   manualDiscount?: number | null;
   /** ส่วนลดหน้าร้านต้องมีหัวหน้าอนุมัติ */
   discountApprovedBy?: string | null;
@@ -212,11 +244,16 @@ export type CreatedLine = {
     priceTiers: PriceTier[];
     promotion: Promotion | null;
     modifierUnitPrice: number;
+    crossSkuGifts?: GiftSaleEvidence[];
+    quotation?: { quoteId: string; agreedUnitPrice: number; packQty: number };
+    weightedKg?: { rateCents: string; basisGrams: 1000; revisionNo: number;
+      labels: Array<{ barcode: string; copies: number; grams: number }>; rounding: string };
   };
   /** null means this menu intentionally does not expose a counted stock number. */
   availableAfter: number | null;
   packCode?: string | null;
   packUnitName?: string | null;
+  packUnitCode?: string | null;
   packQty?: number | null;
   packUnitPrice?: number | null;
   modifierCodes?: string[] | null;
@@ -224,7 +261,7 @@ export type CreatedLine = {
   vatCategory?: string | null;
   /** ต้นทุนรวมของบรรทัด ณ ตอนขาย; null = มีส่วนประกอบอย่างน้อยหนึ่งตัวไม่มีต้นทุน */
   costAmountSnapshot: number | null;
-  costSnapshotSource: "CATALOG_AT_SALE" | "MISSING";
+  costSnapshotSource: "CATALOG_AT_SALE" | "LEGACY_CURRENT" | "MISSING";
 };
 
 export type CreateOrderResult =
@@ -293,6 +330,7 @@ function mergeItems(items: OrderItemInput[]): OrderItemInput[] {
       if (cur.packQty != null && it.packQty != null) {
         cur.packQty += it.packQty;
       }
+      cur.verifiedScaleLabels = [...(cur.verifiedScaleLabels ?? []), ...(it.verifiedScaleLabels ?? [])];
     } else {
       map.set(key, {
         sku: it.sku,
@@ -302,6 +340,7 @@ function mergeItems(items: OrderItemInput[]): OrderItemInput[] {
         packUnitName: it.packUnitName ?? null,
         packQty: it.packQty ?? null,
         packUnitPrice: it.packUnitPrice ?? null,
+        verifiedScaleLabels: it.verifiedScaleLabels ?? [],
         modifierCodes,
       });
     }
@@ -316,7 +355,8 @@ async function revalidateOrderPacksInTx(
   client: PoolClient,
   tenantId: string,
   items: OrderItemInput[],
-  salesSurface: "RETAIL_POS" | "RESTAURANT_POS" | "ONLINE_ORDER"
+  salesSurface: "RETAIL_POS" | "RESTAURANT_POS" | "ONLINE_ORDER",
+  locationId: string
 ): Promise<{ ok: true; items: OrderItemInput[] } | { ok: false; sku: string; size: string; packCode: string }> {
   const canonical: OrderItemInput[] = [];
   for (const item of items) {
@@ -365,9 +405,9 @@ async function revalidateOrderPacksInTx(
       packCode: pack.pack_code,
       packUnitName: pack.unit_name,
       packQty: Number(packQty),
-      packUnitPrice: pack.price == null
-        ? (await getVariantBasePriceInTx(client, tenantId, item.sku, item.size) ?? Number(pack.base_price)) * baseQty
-        : Number(pack.price),
+      packUnitPrice: (await branchPrice(client,tenantId,locationId,item.sku,item.size,pack.pack_code)) ?? (pack.price == null
+        ? (await getVariantBasePriceInTx(client, tenantId, item.sku, item.size, locationId) ?? Number(pack.base_price)) * baseQty
+        : Number(pack.price)),
       modifierCodes: item.modifierCodes ?? [],
     });
   }
@@ -391,10 +431,11 @@ async function computeOrderShippingFeeInTx(
 ): Promise<{ fee: number; source: ShippingFeeSource }> {
   try {
     let province: string | null = null;
+    let provinceCode: string | null = null;
     let addressText: string | null = null;
     if (args.customerId) {
-      const addr = await client.query<{ province: string | null; address: string }>(
-        `SELECT province, address
+      const addr = await client.query<{ province: string | null; province_code: string | null; address: string }>(
+        `SELECT province, province_code, address
            FROM bms_customer_addresses
           WHERE tenant_id = $1 AND customer_id = $2 AND address_type = 'shipping'
           ORDER BY is_default DESC, id
@@ -402,6 +443,7 @@ async function computeOrderShippingFeeInTx(
         [args.tenantId, args.customerId]
       );
       province = addr.rows[0]?.province ?? null;
+      provinceCode = addr.rows[0]?.province_code ?? null;
       addressText = addr.rows[0]?.address ?? null;
     }
 
@@ -409,6 +451,7 @@ async function computeOrderShippingFeeInTx(
       tenantId: args.tenantId,
       subtotal: args.subtotal,
       province,
+      provinceCode,
       addressText,
       items: args.items.map((it) => ({ sku: it.sku, qty: it.qty })),
       carrier: args.carrier,
@@ -433,6 +476,7 @@ export async function recalculateOrderShipping(
     `SELECT o.id, o.total_amount, o.preferred_carrier
        FROM bms_orders o
       WHERE o.tenant_id = $1 AND o.customer_id = $2 AND o.status = 'PENDING'
+        AND o.fulfillment_type IS DISTINCT FROM 'PICKUP' AND o.channel <> 'pos'
         AND NOT EXISTS (
           SELECT 1 FROM bms_payments p
            WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
@@ -444,33 +488,74 @@ export async function recalculateOrderShipping(
 
   let updated = 0;
   for (const row of open.rows) {
-    const itemsRes = await query<{ product_sku: string; qty: number }>(
-      `SELECT product_sku, qty FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2`,
-      [tenantId, row.id]
+    const itemSql = `SELECT product_sku, qty FROM bms_order_items
+      WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`;
+    const addressSql = `SELECT province, province_code, address FROM bms_customer_addresses
+      WHERE tenant_id = $1 AND customer_id = $2 AND address_type = 'shipping'
+      ORDER BY is_default DESC, id LIMIT 1`;
+    const itemsRes = await query<{ product_sku: string; qty: number }>(itemSql, [tenantId, row.id]);
+    const addr = await query<{ province: string | null; province_code: string | null; address: string }>(
+      addressSql, [tenantId, customerId]
     );
-    const addr = await query<{ province: string | null; address: string }>(
-      `SELECT province, address FROM bms_customer_addresses
-        WHERE tenant_id = $1 AND customer_id = $2 AND address_type = 'shipping'
-        ORDER BY is_default DESC, id LIMIT 1`,
-      [tenantId, customerId]
-    );
-
+    // A carrier quote may do network I/O. Never hold an order lock while waiting for it.
     const quote = await quoteShipping({
       tenantId,
       subtotal: Number(row.total_amount),
       province: addr.rows[0]?.province ?? null,
+      provinceCode: addr.rows[0]?.province_code ?? null,
       addressText: addr.rows[0]?.address ?? null,
       items: itemsRes.rows.map((r) => ({ sku: r.product_sku, qty: Number(r.qty) })),
       carrier: row.preferred_carrier,
     });
-
-    const res = await query(
-      `UPDATE bms_orders SET shipping_fee = $3, shipping_fee_source = $4, updated_at = now()
-        WHERE tenant_id = $1 AND id = $2
-          AND (shipping_fee IS DISTINCT FROM $3::numeric OR shipping_fee_source IS DISTINCT FROM $4)`,
-      [tenantId, row.id, quote.fee ?? 0, quote.source]
-    );
-    updated += res.rowCount ?? 0;
+    const client = await getClient();
+    try {
+      await beginTenantTx(client, tenantId);
+      // Payment submission locks this same row. Recheck payment in a fresh statement AFTER
+      // acquiring it, so a slip submitted while the initial candidate list was read wins.
+      const locked = await client.query<{ total_amount: string; preferred_carrier: string | null }>(
+        `SELECT total_amount, preferred_carrier FROM bms_orders
+          WHERE tenant_id = $1 AND id = $2 AND customer_id = $3 AND status = 'PENDING'
+            AND fulfillment_type IS DISTINCT FROM 'PICKUP' AND channel <> 'pos'
+          FOR UPDATE`,
+        [tenantId, row.id, customerId]
+      );
+      if (!locked.rowCount) { await client.query("ROLLBACK"); continue; }
+      const payment = await client.query(
+        `SELECT 1 FROM bms_payments WHERE tenant_id = $1 AND order_id = $2
+          AND status IN ('PENDING','CONFIRMED') LIMIT 1`,
+        [tenantId, row.id]
+      );
+      if (payment.rowCount) { await client.query("ROLLBACK"); continue; }
+      const currentItems = await client.query(itemSql, [tenantId, row.id]);
+      const currentAddress = await client.query(addressSql, [tenantId, customerId]);
+      if (Number(locked.rows[0].total_amount) !== Number(row.total_amount)
+          || locked.rows[0].preferred_carrier !== row.preferred_carrier
+          || JSON.stringify(currentItems.rows) !== JSON.stringify(itemsRes.rows)
+          || JSON.stringify(currentAddress.rows) !== JSON.stringify(addr.rows)) {
+        await client.query("ROLLBACK");
+        continue;
+      }
+      const res = await client.query(
+        `UPDATE bms_orders SET shipping_fee = $3, shipping_fee_source = $4, updated_at = now()
+          WHERE tenant_id = $1 AND id = $2
+            AND (shipping_fee IS DISTINCT FROM $3::numeric OR shipping_fee_source IS DISTINCT FROM $4)`,
+        [tenantId, row.id, quote.fee ?? 0, quote.source]
+      );
+      if (res.rowCount) {
+        await client.query(
+          `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+           VALUES ($1, 'system:shipping-recalculation', 'order.shipping_recalculated', $2, $3::jsonb)`,
+          [tenantId, row.id, JSON.stringify({ shippingFee: quote.fee ?? 0, source: quote.source })]
+        );
+      }
+      await client.query("COMMIT");
+      updated += res.rowCount ?? 0;
+    } catch (error) {
+      try { await client.query("ROLLBACK"); } catch {}
+      throw error;
+    } finally {
+      client.release();
+    }
   }
   return { updated };
 }
@@ -489,10 +574,18 @@ export async function createOrderInTx(
 ): Promise<CreateOrderResult> {
   const tenantId = input.tenantId;
   const boardGameBillingGroupId = input.boardGameBillingGroupId?.trim() || null;
+  const parsedOpenItems = parsePosOpenItems(input.openItems);
+  if (!parsedOpenItems.ok) return { status: "INVALID_ITEM", index: -1, reason: parsedOpenItems.reason };
+  const openItems = parsedOpenItems.items;
+  if (openItems.length && (input.channel !== "pos" || (input.posSalesSurface ?? "RETAIL_POS") !== "RETAIL_POS"
+    || input.restaurantCheckId || boardGameBillingGroupId || !input.posDeviceId || !input.posShiftId
+    || !input.cashierUserId || input.pharmacyApprovedAssessmentId || input.pharmacistCounterAuthorization)) {
+    return { status: "INVALID_ITEM", index: -1, reason: "ขายสินค้าชั่วคราวได้เฉพาะ POS ขายปลีก" };
+  }
   let boardGameSessionId: string | null = null;
   const validation = validateOrderItems(input.items);
   if (!validation.ok) {
-    if (validation.index === -1 && !boardGameBillingGroupId) return { status: "EMPTY" };
+    if (validation.index === -1 && !boardGameBillingGroupId && !openItems.length) return { status: "EMPTY" };
     if (validation.index === -1) {
       // A frozen board-game session is a billable service and may be the only
       // line on a POS bill. Its amount is loaded below; the caller cannot use
@@ -505,10 +598,15 @@ export async function createOrderInTx(
   const salesSurface: "RETAIL_POS" | "RESTAURANT_POS" | "ONLINE_ORDER" = input.restaurantCheckId
     ? "RESTAURANT_POS"
     : input.channel === "pos" ? input.posSalesSurface ?? "RETAIL_POS" : "ONLINE_ORDER";
-  const ordering = input.channel === "pos"
+  const ordering = input.channel === "pos" || input.channel === "clinic"
     ? null
     : await restaurantOrderingStateInTx(client, tenantId);
   const restaurantOnlineOrder = ordering?.isRestaurant === true;
+  const retailPickup = input.retailPickup === true;
+  if (retailPickup && (restaurantOnlineOrder || input.channel !== "web"
+    || input.entryOrigin !== "ONLINE_CUSTOMER" || !input.locationId || input.approvedQuoteId)) {
+    return { status: "INVALID_ITEM", index: -1, reason: "RETAIL_PICKUP_CONTEXT_INVALID" };
+  }
 
   // Branch choice, ordering hours and fulfillment are restaurant-online policy. Keeping this
   // branch explicit prevents a multi-branch retailer or cafe from inheriting restaurant rules.
@@ -690,7 +788,7 @@ export async function createOrderInTx(
         unitAmount: amountDue,
         vatCategory: "V",
       }];
-    } else if (!items.length) {
+    } else if (!items.length && !openItems.length) {
       // กลุ่มที่ยังเล่นอยู่และไม่มีอะไรบน tab ไม่มีอะไรให้จอง — ใบจองเปล่าคือบิล ฿0 ที่ไม่มีใครตั้งใจ
       return { status: "INVALID_ITEM", index: -1, reason: "บิลบอร์ดเกมนี้ยังไม่มีรายการให้จอง" };
     }
@@ -724,7 +822,7 @@ export async function createOrderInTx(
   }
   const mergedValidation = validateOrderItems(items);
   if (!mergedValidation.ok) {
-    if (mergedValidation.index === -1 && boardGameBillingGroupId) {
+    if (mergedValidation.index === -1 && (boardGameBillingGroupId || openItems.length)) {
       // The server-validated session charge is the order's service line.
     } else {
     return {
@@ -759,7 +857,12 @@ export async function createOrderInTx(
     // Pack metadata may change after catalog lookup. Re-read it inside the
     // order transaction so active/baseQty/unit/price snapshots never come from
     // stale tool or POS payload data.
-    const canonicalPacks = await revalidateOrderPacksInTx(client, tenantId, items, salesSurface);
+    if (input.restaurantCheckId) {
+      if (input.channel !== "pos") return { status: "INVALID_ITEM", index: 0, reason: "Restaurant check requires POS" };
+      items = await restaurantOrderItemsInTx(client, tenantId, input.restaurantCheckId, locationId);
+      if (!items.length) return { status: "EMPTY" };
+    }
+    const canonicalPacks = await revalidateOrderPacksInTx(client, tenantId, items, salesSurface, locationId);
     if (!canonicalPacks.ok) {
       return {
         status: "PACK_NOT_FOUND",
@@ -768,7 +871,80 @@ export async function createOrderInTx(
         packCode: canonicalPacks.packCode,
       };
     }
+    for (const [index, item] of canonicalPacks.items.entries()) {
+      if (item.restaurantCheckItemId && item.qty !== items[index].qty) {
+        return { status: "INVALID_ITEM", index, reason: "RESTAURANT_PACK_CHANGED: หน่วยขายเปลี่ยน กรุณาตรวจสอบรายการอาหารก่อนส่งครัว" };
+      }
+    }
     items = canonicalPacks.items;
+
+    // Only a server-accepted, unexpired quote may replace catalog pricing. Read it
+    // inside the order transaction; the converter holds its header FOR UPDATE.
+    const quotePrices = new Map<string, { agreedUnitPrice: number; packQty: number }>();
+    let quoteShippingFee: number | null = null;
+    let quoteSiteAddress: string | null = null;
+    let retailFulfillmentType: "PICKUP" | "DELIVERY" | null = retailPickup ? "PICKUP" : null;
+    if (input.approvedQuoteId) {
+      if (input.channel !== "web" || !input.customerId || input.couponCode || input.pointsToRedeem
+        || input.manualDiscount || input.extraLines?.length || input.openItems?.length
+        || input.restaurantCheckId || input.boardGameBillingGroupId) {
+        return { status: "INVALID_ITEM", index: -1, reason: "QUOTE_COMBINATION_NOT_ALLOWED" };
+      }
+      const quote = await client.query<{
+        customer_id: string; location_id: string; shipping_fee: string | null;
+        delivery_terms: "PICKUP" | "DELIVERY"; site_address: string | null;
+        vat_snapshot: { settings?: Record<string, unknown> } | null;
+      }>(
+        `SELECT customer_id,location_id,shipping_fee,delivery_terms,site_address,vat_snapshot
+           FROM bms_sales_quotations
+          WHERE tenant_id=$1 AND id=$2 AND status='ACCEPTED' AND expires_at>now()`,
+        [tenantId, input.approvedQuoteId]
+      );
+      const header = quote.rows[0];
+      if (!header || header.customer_id !== input.customerId || header.location_id !== locationId
+        || header.shipping_fee == null || !header.vat_snapshot?.settings) {
+        return { status: "INVALID_ITEM", index: -1, reason: "QUOTE_NOT_ACCEPTED_OR_EXPIRED" };
+      }
+      if (header.delivery_terms === "DELIVERY" && !header.site_address?.trim()) {
+        return { status: "INVALID_ITEM", index: -1, reason: "QUOTE_SITE_ADDRESS_MISSING" };
+      }
+      retailFulfillmentType = header.delivery_terms;
+      quoteSiteAddress = header.delivery_terms === "DELIVERY" ? header.site_address!.trim() : null;
+      const currentVat = await getVatSettings(tenantId, client);
+      const frozenVat = header.vat_snapshot.settings;
+      if (frozenVat.vatRegistered !== currentVat.vatRegistered
+        || frozenVat.priceIncludesVat !== currentVat.priceIncludesVat
+        || frozenVat.vatRate !== currentVat.vatRate
+        || frozenVat.vatRounding !== currentVat.vatRounding) {
+        return { status: "INVALID_ITEM", index: -1, reason: "QUOTE_TAX_SETTINGS_CHANGED" };
+      }
+      const quoted = await client.query<{
+        product_sku: string; size: string; pack_code: string; pack_qty: number;
+        base_qty: number; agreed_unit_price: string;
+      }>(
+        `SELECT product_sku,size,pack_code,pack_qty,base_qty,agreed_unit_price
+           FROM bms_sales_quotation_lines WHERE tenant_id=$1 AND quote_id=$2`,
+        [tenantId, input.approvedQuoteId]
+      );
+      if (quoted.rows.length !== items.length) {
+        return { status: "INVALID_ITEM", index: -1, reason: "QUOTE_LINES_CHANGED" };
+      }
+      for (const line of quoted.rows) {
+        const key = JSON.stringify([line.product_sku, line.size, normalizePackCode(line.pack_code)]);
+        quotePrices.set(key, { agreedUnitPrice: Number(line.agreed_unit_price), packQty: Number(line.pack_qty) });
+      }
+      for (const [index, item] of items.entries()) {
+        const key = JSON.stringify([item.sku, item.size, normalizePackCode(item.packCode)]);
+        const agreed = quotePrices.get(key);
+        if (!agreed || item.qty !== Number(quoted.rows.find((line) =>
+          line.product_sku === item.sku && line.size === item.size
+          && normalizePackCode(line.pack_code) === normalizePackCode(item.packCode))?.base_qty)
+          || (item.packQty ?? item.qty) !== agreed.packQty) {
+          return { status: "INVALID_ITEM", index, reason: "QUOTE_UNIT_OR_QUANTITY_CHANGED" };
+        }
+      }
+      quoteShippingFee = Number(header.shipping_fee);
+    }
 
     // Enforce pharmacy sale policy before reserving any inventory. The model,
     // UI and channel adapters are not regulatory authority.
@@ -857,6 +1033,11 @@ export async function createOrderInTx(
     const resolvedConsumption: ResolvedStockConsumption[] = [];
     for (const item of items) {
       try {
+        if (item.restaurantStockSnapshot) {
+          const snapshot = readRestaurantItemSnapshot(item.restaurantStockSnapshot, item.sku, item.size, item.qty);
+          resolvedConsumption.push(snapshot.consumption);
+          continue;
+        }
         resolvedConsumption.push(await resolveStockConsumptionInTx(client, tenantId, {
           sku: item.sku,
           size: item.size,
@@ -994,9 +1175,9 @@ export async function createOrderInTx(
     // pickPromotionForLocation() ตัดสิน — ต้องเป็นฟังก์ชันตัวเดียวกับที่ resolvePosScan
     // ใช้พรีวิวที่จอ ไม่งั้นจอกับ server คิดคนละยอดแล้วบิลถูกทิ้งทั้งใบหน้าลูกค้า
     const promoRows = await client.query<any>(
-      `SELECT product_sku, location_id, kind, buy_qty, get_qty, bundle_price
-         FROM bms_product_promotions
-        WHERE tenant_id = $1 AND product_sku = ANY($2::text[]) AND active
+      `SELECT promo.*
+         FROM bms_product_promotions promo
+        WHERE tenant_id = $1 AND (product_sku = ANY($2::text[]) OR to_jsonb(promo)->>'gift_sku' = ANY($2::text[])) AND active
           AND (location_id IS NULL OR location_id = $3)
           AND (starts_at IS NULL OR starts_at <= now())
           AND (ends_at   IS NULL OR ends_at   >  now())`,
@@ -1004,12 +1185,13 @@ export async function createOrderInTx(
     );
     const scopedPromosBySku = new Map<string, ScopedPromotion[]>();
     for (const row of promoRows.rows) {
+      if (row.sales_surface && row.sales_surface!==salesSurface) continue;
+      const promotion = promotionFromRow(row);
+      if (!promotion || (promotion.kind === "BUY_A_GET_B" && salesSurface !== "RETAIL_POS")) continue;
       const scoped = scopedPromosBySku.get(row.product_sku) ?? [];
       scoped.push({
         locationId: row.location_id ?? null,
-        promotion: row.kind === "BUY_X_GET_Y"
-          ? { kind: "BUY_X_GET_Y", buyQty: Number(row.buy_qty), getQty: Number(row.get_qty) }
-          : { kind: "N_FOR_PRICE", buyQty: Number(row.buy_qty), bundlePrice: Number(row.bundle_price) },
+        promotion,
       });
       scopedPromosBySku.set(row.product_sku, scoped);
     }
@@ -1032,17 +1214,21 @@ export async function createOrderInTx(
     });
     for (const [key, indexes] of looseIndexesByVariant) {
       const first = items[indexes[0]];
-      const promo = promoBySku.get(first.sku) ?? null;
-      if (!promo) continue;
+      const promo = promotionForVariant(promoBySku.get(first.sku) ?? null, first.size);
+      if (!promo || promo.kind === "BUY_A_GET_B") continue;
       const qty = promoQtyByVariant.get(key) ?? 0;
       const promotedCents = Math.round(applyPromotion(
-        await getVariantBasePriceInTx(client, tenantId, first.sku, first.size) ?? 0,
+        await getVariantBasePriceInTx(client, tenantId, first.sku, first.size, locationId) ?? 0,
         qty,
         promo
       ).amount * 100);
       let allocatedCents = 0;
+      let cumulativeQty = 0;
       indexes.forEach((index, position) => {
-        const cents = position === indexes.length - 1
+        cumulativeQty += items[index].qty;
+        const cents = input.restaurantCheckId
+          ? Math.round(promotedCents * cumulativeQty / qty) - allocatedCents
+          : position === indexes.length - 1
           ? promotedCents - allocatedCents
           : Math.round(promotedCents * (items[index].qty / qty));
         allocatedCents += cents;
@@ -1079,6 +1265,8 @@ export async function createOrderInTx(
       a.sku === b.sku ? a.size.localeCompare(b.size) : a.sku.localeCompare(b.sku)
     );
     for (const need of orderedStockNeeds) {
+      const quality = await qualityStock(client, tenantId, locationId, need.sku, need.size);
+      if (!quality.reconciled || quality.available < need.qty) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
       const reserved = await client.query<{ available_after: number }>(
         `UPDATE bms_inventory
             SET reserved_stock = reserved_stock + $3, updated_at = now()
@@ -1144,7 +1332,7 @@ export async function createOrderInTx(
         return { status: "NOT_FOUND", sku: it.sku, size: it.size };
       }
 
-      const listPrice = await getVariantBasePriceInTx(client, tenantId, it.sku, it.size);
+      const listPrice = await getVariantBasePriceInTx(client, tenantId, it.sku, it.size, locationId);
       if (listPrice == null) {
         return { status: "NOT_FOUND", sku: it.sku, size: it.size };
       }
@@ -1176,12 +1364,51 @@ export async function createOrderInTx(
         ? consumption.lines.map((line) => ({ qty: line.qty, cost: componentCostBySku.get(line.sku) ?? null }))
         : [{ qty: it.qty, cost: prod.rows[0].cost_price == null ? null : Number(prod.rows[0].cost_price) }];
       const hasCompleteCost = costParts.every((part) => part.cost != null);
-      const costAmountSnapshot = hasCompleteCost
+      const costAmountSnapshot = it.restaurantStockSnapshot ? it.restaurantStockSnapshot.costAmount : hasCompleteCost
         ? Math.round(costParts.reduce((sum, part) => sum + part.qty * Number(part.cost), 0) * 100) / 100
         : null;
       // line_amount is the exact monetary authority. unit_price remains a rounded
       // per-unit reference because a 3-for-100 line cannot fit exactly in NUMERIC(12,2).
-      const productLineAmount = promoLineAmountByIndex.get(itemIndex)
+      const agreedQuote = quotePrices.get(JSON.stringify([it.sku, it.size, normalizePackCode(it.packCode)]));
+      const weightedRate = await currentWeightedKgRate(client, tenantId, it.sku, it.size, true);
+      let weightedEvidence: { rateCents: string; basisGrams: 1000; revisionNo: number;
+        labels: Array<{ barcode: string; copies: number; grams: number }>; rounding: string } | null = null;
+      let weightedLineAmount: number | null = null;
+      if (weightedRate) {
+        if (input.channel !== "pos" || input.posSalesSurface === "RESTAURANT_POS"
+          || normalizePackCode(it.packCode) !== "BASE"
+          || agreedQuote != null || (it.modifierCodes ?? []).length || !it.verifiedScaleLabels?.length) {
+          return { status: "INVALID_ITEM", index: itemIndex, reason: "WEIGHTED_SCALE_LABEL_REQUIRED" };
+        }
+        const mapping = await client.query<{scale_item_code:string;scale_size:string}>(
+          `SELECT scale_item_code,scale_size FROM bms_product_stock_policies
+            WHERE tenant_id=$1 AND product_sku=$2 AND stock_policy='WEIGHTED' AND base_unit='GRAM'`,
+          [tenantId,it.sku]);
+        const mapped = mapping.rows[0];
+        let grams = 0;
+        let amountCents = 0n;
+        const labels: Array<{barcode:string;copies:number;grams:number}> = [];
+        for (const label of it.verifiedScaleLabels) {
+          const parsed = parseScaleBarcode(label.barcode);
+          if (!parsed || parsed.kind !== "WEIGHT" || !mapped
+            || parsed.itemCode !== mapped.scale_item_code || it.size !== mapped.scale_size
+            || !Number.isSafeInteger(label.copies) || label.copies < 1) {
+            return {status:"INVALID_ITEM",index:itemIndex,reason:"WEIGHTED_SCALE_LABEL_INVALID"};
+          }
+          grams += parsed.grams * label.copies;
+          amountCents += weightedKgLineCents(weightedRate.rateCents,parsed.grams) * BigInt(label.copies);
+          labels.push({barcode:label.barcode,copies:label.copies,grams:parsed.grams});
+        }
+        if (grams !== it.qty || amountCents < 1n) {
+          return {status:"INVALID_ITEM",index:itemIndex,reason:"WEIGHTED_SCALE_QUANTITY_INVALID"};
+        }
+        weightedLineAmount = weightedKgMoney(amountCents);
+        weightedEvidence = {rateCents:weightedRate.rateCents,basisGrams:1000,
+          revisionNo:weightedRate.revisionNo,labels,rounding:"HALF_UP_PER_LABEL"};
+      }
+      const productLineAmount = weightedLineAmount != null ? weightedLineAmount : agreedQuote != null
+        ? agreedQuote.agreedUnitPrice * agreedQuote.packQty
+        : promoLineAmountByIndex.get(itemIndex)
         ?? (basePackUnitPrice != null && packQty != null
           ? basePackUnitPrice * packQty
           : baseUnitPrice * it.qty);
@@ -1190,13 +1417,24 @@ export async function createOrderInTx(
         (it.qty > 0 ? productLineAmount / it.qty : 0)
         + (it.qty > 0 ? modifierTotal / it.qty : 0)
       ) * 100) / 100;
-      const packUnitPrice = basePackUnitPrice == null
+      const packUnitPrice = agreedQuote != null && isFixedPricePack(it.packCode)
+        ? agreedQuote.agreedUnitPrice
+        : basePackUnitPrice == null
         ? null
         : basePackUnitPrice + modifierUnitPrice;
+      const unitCodeRow = await client.query<{ unit_code: string | null }>(
+        `SELECT unit_code FROM bms_product_packs
+          WHERE tenant_id=$1 AND product_sku=$2
+            AND upper(pack_code)=upper(COALESCE($3,'BASE'))
+            AND (size IS NULL OR size=$4)
+          ORDER BY size NULLS LAST LIMIT 1`,
+        [tenantId,it.sku,it.packCode ?? null,it.size]
+      );
+      const packUnitCode = unitCodeRow.rows[0]?.unit_code ?? null;
 
       // โปรคิดครั้งเดียวต่อ SKU+ไซซ์ เพื่อไม่ให้ราคา/จำนวนของคนละไซซ์ปนกัน
       // บรรทัดที่ขายเป็น pack ไม่เข้าโปร ด้วยเหตุผลเดียวกับขั้นราคาส่ง
-      const promo = packUnitPrice != null ? null : promoBySku.get(it.sku) ?? null;
+      const promo = packUnitPrice != null || weightedRate ? null : promotionForVariant(promoBySku.get(it.sku) ?? null,it.size);
       total += lineAmount;
       lines.push({
         sku: it.sku,
@@ -1205,12 +1443,18 @@ export async function createOrderInTx(
         qty: it.qty,
         unitPrice,
         lineAmount,
-        receiptUnitPrice: (basePackUnitPrice ?? listPrice) + modifierUnitPrice,
+        receiptUnitPrice: weightedRate ? unitPrice
+          : agreedQuote != null
+          ? agreedQuote.agreedUnitPrice
+          : (basePackUnitPrice ?? listPrice) + modifierUnitPrice,
         pricingSnapshot: {
           source: "SALE",
-          priceTiers: canonicalPriceTiers(tiersBySku.get(it.sku) ?? []),
-          promotion: promo,
+          priceTiers: agreedQuote == null && !weightedRate ? canonicalPriceTiers(tiersBySku.get(it.sku) ?? []) : [],
+          promotion: agreedQuote == null && promo?.kind !== "BUY_A_GET_B" ? promo : null,
           modifierUnitPrice,
+          ...(weightedEvidence ? { weightedKg: weightedEvidence } : {}),
+          ...(agreedQuote == null ? {} : { quotation: { quoteId: input.approvedQuoteId!,
+            agreedUnitPrice: agreedQuote.agreedUnitPrice, packQty: agreedQuote.packQty } }),
         },
         availableAfter: resolvedConsumption[itemIndex].derived
           ? resolvedConsumption[itemIndex].lines.length === 0 ? null : Math.min(...resolvedConsumption[itemIndex].lines.map((line) =>
@@ -1219,14 +1463,38 @@ export async function createOrderInTx(
           : availableAfterByStockKey.get(`${it.sku}\u0000${it.size}`) ?? 0,
         packCode: it.packCode ?? null,
         packUnitName: it.packUnitName ?? null,
+        packUnitCode,
         packQty,
         packUnitPrice,
         modifierCodes: it.modifierCodes ?? [],
         vatCategory: prod.rows[0].vat_category ?? "UNKNOWN",
         costAmountSnapshot,
-        costSnapshotSource: costAmountSnapshot == null ? "MISSING" : "CATALOG_AT_SALE",
+        costSnapshotSource: it.restaurantStockSnapshot?.costSource ?? (costAmountSnapshot == null ? "MISSING" : "CATALOG_AT_SALE"),
       });
     }
+
+    const giftRules = (input.approvedQuoteId ? [] : [...promoBySku.values()]).filter((p): p is CrossSkuPromotion => p.kind === "BUY_A_GET_B")
+      .filter((rule) => lines.some((line) => line.packUnitPrice == null && !line.modifierCodes?.length && !line.pricingSnapshot.weightedKg
+        && ((line.sku === rule.buySku && line.size === rule.buySize)
+          || (line.sku === rule.giftSku && line.size === rule.giftSize))));
+    for (const rule of giftRules) {
+      try { await validateCrossSkuProducts(client, tenantId, rule); }
+      catch (error) { return { status: "INVALID_ITEM", index: 0, reason: error instanceof Error ? error.message : "สินค้าไม่ร่วมโปรของแถม" }; }
+    }
+    const gifts = crossSkuGiftPricing(lines.map((l) => ({ sku: l.sku, size: l.size, qty: l.qty,
+      unitPrice: l.receiptUnitPrice, eligible: l.packUnitPrice == null && !l.modifierCodes?.length && !l.pricingSnapshot.weightedKg })), giftRules);
+    const giftEvidence = giftRules.map((rule) => ({ rule, awardedQty: gifts.awarded.get(rule.id) ?? 0 }));
+    lines.forEach((line, index) => {
+      if (line.packUnitPrice != null || line.modifierCodes?.length || line.pricingSnapshot.weightedKg) return;
+      const related = giftEvidence.filter(({ rule }) =>
+        (line.sku === rule.buySku && line.size === rule.buySize) || (line.sku === rule.giftSku && line.size === rule.giftSize));
+      if (!related.length) return;
+      const amount = Math.round((line.receiptUnitPrice * line.qty - gifts.discounts[index]) * 100) / 100;
+      total = Math.round((total - line.lineAmount + amount) * 100) / 100;
+      line.lineAmount = amount;
+      line.unitPrice = Math.round(amount / line.qty * 100) / 100;
+      line.pricingSnapshot = { ...line.pricingSnapshot, priceTiers: [], promotion: null, crossSkuGifts: related };
+    });
 
     // CRM: ลูกค้าที่รู้ตัวตนแล้ว (POS ค้นสมาชิกที่เคาน์เตอร์) มาก่อน
     // ถ้าไม่มีจึงหา/สร้างจาก (tenant, channel, customerRef) ตามเดิม
@@ -1293,7 +1561,10 @@ export async function createOrderInTx(
       (sum, extra) => sum + extra.unitAmount * extra.qty,
       0
     ) * 100) / 100;
-    const grossSubtotal = Math.round((productSubtotal + extraTotal) * 100) / 100;
+    const openTotal = Math.round(openItems.reduce(
+      (sum, item) => sum + item.unitAmount * item.qty, 0
+    ) * 100) / 100;
+    const grossSubtotal = Math.round((productSubtotal + extraTotal + openTotal) * 100) / 100;
 
     // ส่วนลดมือ: ไม่มีหลักฐานว่าใครอนุมัติ = ไม่รับ ห้าม fallback เป็น 0 เงียบ ๆ
     // เพราะจอบอกลูกค้าไปแล้วว่าลดให้ ถ้าเงียบ ๆ ไม่ลด ยอดที่เตรียมจ่ายจะไม่ตรงกับบิล
@@ -1306,7 +1577,7 @@ export async function createOrderInTx(
       settings: loyaltySettings,
       subtotal: productSubtotal,
       // ส่วนลดชั้นสมาชิกให้เฉพาะคนที่สมัครแล้ว ไม่ใช่ทุก record ในระบบ CRM
-      tier: member?.memberNo ? member.tier : null,
+      tier: !input.approvedQuoteId && member?.memberNo ? member.tier : null,
       couponDiscount,
       pointsRequested: requestedPoints,
       pointsAvailable: member?.pointsUsable ?? 0,
@@ -1340,7 +1611,7 @@ export async function createOrderInTx(
 
     const discount = breakdown.totalDiscount;
     const discountedProductTotal = Math.max(0, productSubtotal - discount);
-    const finalTotal = Math.round((discountedProductTotal + extraTotal) * 100) / 100;
+    const finalTotal = Math.round((discountedProductTotal + extraTotal + openTotal) * 100) / 100;
 
     // ขนส่งที่ลูกค้าอยากได้ — เก็บเฉพาะโค้ดที่รู้จัก ที่เหลือทิ้งเป็น null (ไม่ทำให้ออร์เดอร์ล้ม)
     const preferredCarrier: Carrier | null = isCarrier(input.preferredCarrier) ? input.preferredCarrier : null;
@@ -1351,7 +1622,9 @@ export async function createOrderInTx(
     //   recalculateOrderShipping() ใน saveCustomerCheckoutDetails
     // ลูกค้ารับของที่เคาน์เตอร์เอง ช่องทาง POS ต้องไม่มีค่าส่ง แม้ร้านจะตั้ง
     // flat shipping สำหรับออร์เดอร์ออนไลน์ไว้ก็ตาม
-    const shippingFee = input.channel === "pos" || fulfillmentType === "PICKUP"
+    const shippingFee = quoteShippingFee != null
+      ? { fee: quoteShippingFee, source: "quote" as ShippingFeeSource }
+      : input.channel === "pos" || input.channel === "clinic" || fulfillmentType === "PICKUP" || retailPickup
       || MARKETPLACE_CHANNELS.has(input.channel)
       ? { fee: 0, source: "none" as ShippingFeeSource }
       : await computeOrderShippingFeeInTx(client, {
@@ -1371,16 +1644,30 @@ export async function createOrderInTx(
       `INSERT INTO bms_orders (tenant_id, location_id, channel, customer_ref, customer_id, status, total_amount, discount_amount, coupon_code, coupon_id, preferred_carrier, shipping_fee, shipping_fee_source,
                                pos_device_id, pos_shift_id, cashier_user_id, idempotency_key, discount_approved_by, discount_reason, restaurant_check_id,
                                fulfillment_type, promised_at, restaurant_service_mode, board_game_session_id,
-                               board_game_billing_group_id)
-       VALUES ($1, $12, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+                               board_game_billing_group_id, retail_fulfillment_type, quote_site_address, pos_sale_request_hash)
+       VALUES ($1, $12, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
        RETURNING id`,
       [tenantId, input.channel, input.customerRef ?? null, customerId, finalTotal, discount, appliedCouponCode, appliedCouponId, preferredCarrier, shippingFee.fee, shippingFee.source,
         locationId, input.posDeviceId ?? null, input.posShiftId ?? null, input.cashierUserId ?? null,
         input.idempotencyKey ?? null, input.discountApprovedBy ?? null, input.discountReason ?? null,
         input.restaurantCheckId ?? null, fulfillmentType, promisedAtDate, restaurantServiceMode,
-        boardGameSessionId, boardGameBillingGroupId]
+        boardGameSessionId, boardGameBillingGroupId, retailFulfillmentType, quoteSiteAddress,
+        input.posSaleRequestHash ?? null]
     );
     const orderId = ord.rows[0].id;
+    if (input.entryOrigin && !input.restaurantCheckId) {
+      // Optional during rollout. Missing evidence means UNKNOWN, never an inferred source.
+      const evidenceTable = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.bms_order_entry_origins') IS NOT NULL AS present"
+      );
+      if (evidenceTable.rows[0]?.present) {
+        await client.query(
+          `INSERT INTO bms_order_entry_origins (tenant_id, order_id, entry_origin)
+           VALUES ($1, $2, $3)`,
+          [tenantId, orderId, input.entryOrigin]
+        );
+      }
+    }
 
     // Spend the pharmacist's approval in the same transaction that reserves the
     // stock it authorises. checkPharmacySaleInTx() above already took FOR UPDATE
@@ -1506,18 +1793,30 @@ export async function createOrderInTx(
       );
     }
 
+    for (const item of openItems) {
+      await client.query(
+        `INSERT INTO bms_order_open_items
+           (tenant_id, order_id, label, qty, unit_amount, line_amount, vat_category)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [tenantId, orderId, item.label, item.qty, item.unitAmount,
+          Math.round(item.qty * item.unitAmount * 100) / 100, item.vatCategory]
+      );
+    }
+
     for (const [lineIndex, ln] of lines.entries()) {
       const insertedItem = await client.query<{ id: string }>(
         `INSERT INTO bms_order_items (tenant_id, location_id, order_id, product_sku, product_name, size, qty, unit_price, line_amount,
-                                      receipt_unit_price, pricing_snapshot, pack_code, pack_unit_name, pack_qty, pack_unit_price,
+                                      receipt_unit_price, pricing_snapshot, pack_code, pack_unit_name, pack_unit_code, pack_qty, pack_unit_price,
                                       vat_category, stock_modifier_codes, stock_consumption_version,
-                                      cost_amount_snapshot, cost_snapshot_source)
-         VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $19, $14, $15, $9, $10, $11, $12, $13, $16, 1, $17, $18)
+                                      cost_amount_snapshot, cost_snapshot_source, restaurant_check_item_id)
+         VALUES ($1, $8, $2, $3, $4, $5, $6, $7, $19, $14, $15, $9, $10, $22, $11, $12, $13, $16, $21, $17, $18, $20)
          RETURNING id`,
         [tenantId, orderId, ln.sku, ln.name, ln.size, ln.qty, ln.unitPrice,
           locationId, ln.packCode ?? null, ln.packUnitName ?? null, ln.packQty ?? null, ln.packUnitPrice ?? null,
           ln.vatCategory ?? "UNKNOWN", ln.receiptUnitPrice, JSON.stringify(ln.pricingSnapshot),
-          ln.modifierCodes ?? [], ln.costAmountSnapshot, ln.costSnapshotSource, ln.lineAmount]
+          ln.modifierCodes ?? [], ln.costAmountSnapshot, ln.costSnapshotSource, ln.lineAmount,
+          items[lineIndex]?.restaurantCheckItemId ?? null, input.restaurantCheckId ? 2 : 1,
+          ln.packUnitCode ?? null]
       );
       await snapshotOrderItemConsumptionInTx(
         client,
@@ -1525,6 +1824,17 @@ export async function createOrderInTx(
         insertedItem.rows[0].id,
         resolvedConsumption[lineIndex]
       );
+      if (input.restaurantCheckId && input.freezeRestaurantItems && items[lineIndex]?.restaurantCheckItemId) {
+        const snapshot: RestaurantItemSnapshot = {
+          version: 1, provenance: "FIRST_SEND", sourceOrderId: orderId,
+          sourceOrderItemId: String(insertedItem.rows[0].id), qty: ln.qty,
+          consumption: resolvedConsumption[lineIndex], costAmount: ln.costAmountSnapshot, costSource: ln.costSnapshotSource,
+        };
+        readRestaurantItemSnapshot(snapshot, ln.sku, ln.size, ln.qty);
+        await client.query(`UPDATE bms_restaurant_check_items SET stock_snapshot=$4::jsonb
+          WHERE tenant_id=$1 AND check_id=$2 AND id=$3 AND status='NEW' AND stock_snapshot IS NULL`,
+          [tenantId, input.restaurantCheckId, items[lineIndex].restaurantCheckItemId, JSON.stringify(snapshot)]);
+      }
     }
 
     // ledger: RESERVE ทุกรายการ
@@ -1574,6 +1884,22 @@ export async function createOrder(
       if (result.status !== "CREATED") {
         await client.query("ROLLBACK");
       } else {
+        const staffId = typeof input.editorId === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.editorId)
+          ? input.editorId : null;
+        await insertAuditInTx(client, {
+          tenantId: input.tenantId,
+          actor: staffId ?? (input.customerRef ? `customer:${input.channel}` : "system:order"),
+          actorKind: staffId ? "STAFF" : input.customerRef ? "CUSTOMER" : "SYSTEM",
+          actorUserId: staffId,
+          action: input.auditSourceOrderId ? "order.reorder" : "order.create",
+          target: result.orderId, targetKind: "ORDER", source: "ORDER_SERVICE",
+          eventKey: `order.create:${result.orderId}`,
+          meta: { channel: input.channel, itemCount: result.items.length,
+            total: result.total, discount: result.discount,
+            sourceOrderId: input.auditSourceOrderId ?? null,
+            ...(input.auditConversationId ? { conversationId: input.auditConversationId } : {}) },
+        });
         await client.query("COMMIT");
       }
       return result;
@@ -1731,7 +2057,8 @@ export async function reorderFromOrder(
   tenantId: string,
   orderId: string,
   editorId?: string | number | null,
-  currentIdentity?: CustomerChannelIdentity | null
+  currentIdentity?: CustomerChannelIdentity | null,
+  auditConversationId?: string | null
 ): Promise<ReorderResult> {
   const src = await query<{ channel: Channel; customer_ref: string | null; preferred_carrier: string | null }>(
     `SELECT channel, customer_ref, preferred_carrier FROM bms_orders WHERE tenant_id = $1 AND id = $2`,
@@ -1756,59 +2083,46 @@ export async function reorderFromOrder(
     customerRef: targetIdentity.customerRef,
     items: itemsRes.rows.map((r) => ({ sku: r.product_sku, size: r.size, qty: Number(r.qty) })),
     editorId,
+    auditSourceOrderId: orderId,
+    auditConversationId,
     // Same customer reordering — keep the carrier they asked for last time.
     preferredCarrier: src.rows[0].preferred_carrier,
   });
 }
 
-// ---- transition แบบไม่ขยับสต็อก (pay / pack / complete) — tenant-scoped -----
-async function transition(
-  tenantId: string,
-  orderId: string,
-  from: string[],
-  to: string
-): Promise<boolean> {
-  const res = await query(
-    `UPDATE bms_orders SET status = $4, updated_at = now()
-      WHERE tenant_id = $1 AND id = $2 AND status = ANY($3)`,
-    [tenantId, orderId, from, to]
+// Keep REST and GraphQL on the same branch boundary. A missing order is never authorized.
+export async function canAccessOrderBranch(tenantId: string, orderId: string, userId: string): Promise<boolean> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)) return false;
+  const res = await query<{ allowed: boolean }>(
+    `SELECT (NOT EXISTS (
+       SELECT 1 FROM bms_user_allowed_locations al WHERE al.tenant_id = $1 AND al.user_id = $3
+     ) OR EXISTS (
+       SELECT 1 FROM bms_user_allowed_locations al
+        WHERE al.tenant_id = o.tenant_id AND al.user_id = $3 AND al.location_id = o.location_id
+     )) AS allowed
+       FROM bms_orders o WHERE o.tenant_id = $1 AND o.id = $2`,
+    [tenantId, orderId, userId],
   );
-  return (res.rowCount ?? 0) > 0;
+  return res.rows[0]?.allowed === true;
 }
 
-/** จ่ายเงินแล้ว: PENDING → PAID */
-export async function payOrder(tenantId: string, orderId: string): Promise<boolean> {
-  const client = await getClient();
-  try {
-    await beginTenantTx(client, tenantId);
-    const ord = await client.query(
-      `UPDATE bms_orders SET status = 'PAID', paid_at = COALESCE(paid_at, now()), updated_at = now()
-        WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'`,
-      [tenantId, orderId]
-    );
-    if ((ord.rowCount ?? 0) === 0) {
-      await client.query("ROLLBACK");
-      return false;
-    }
-    await redeemCustomerCouponForOrderInTx(client, tenantId, orderId);
-    // แต้มสะสม (7.96) — ให้ทุกช่องทางที่บิลถึงสถานะ PAID ไม่ใช่แค่หน้าร้าน
-    // ลูกค้าสั่งทาง LINE/TikTok แล้วโอนเงิน ต้องได้แต้มเหมือนเดินมาซื้อเอง
-    await earnPointsForOrderInTx(client, { tenantId, orderId });
-    await markRestockSubscriptionsPurchasedForOrder({ tenantId, orderId, client });
-    await client.query("COMMIT");
-  } catch (err) {
-    try { await client.query("ROLLBACK"); } catch {}
-    throw err;
-  } finally {
-    client.release();
-  }
-  void reviewMemberTierForOrder(tenantId, orderId);
-  void notifyOrderStatusEmail(tenantId, orderId, "paid");
-  await notifyOrderActionCommitted({ tenantId, orderId, kind: "ORDER_PAID" });
-  return true;
+async function auditOrderTransitionInTx(client: PoolClient, tenantId: string, actor: string, action: string, orderId: string): Promise<void> {
+  await client.query(
+    `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta, event_key)
+     VALUES ($1, $2, $3, $4, '{}'::jsonb, $5)`,
+    [tenantId, actor, action, orderId,
+      action === "order.retail_pickup_handover" ? `order.retail_pickup_handover:${orderId}` : null],
+  );
+}
+
+/** Legacy order.pay adapter: a bare order ID is not payment evidence or human confirmation. */
+export async function payOrder(_tenantId: string, _orderId: string): Promise<boolean> {
+  // Payment submission + confirmPayment() own the audited PENDING -> PAID transaction.
+  // Keep the old Boolean API fail-closed for older clients instead of silently marking paid.
+  return false;
 }
 /** แพ็คของ: PAID → PACKING */
-export async function packOrder(tenantId: string, orderId: string): Promise<boolean> {
+export async function packOrder(tenantId: string, orderId: string, actor = "system"): Promise<boolean> {
   const client = await getClient();
   let ok = false;
   let createdKitchenTickets = false;
@@ -1831,6 +2145,7 @@ export async function packOrder(tenantId: string, orderId: string): Promise<bool
       await enqueueKitchenTicketsInTx(client, tenantId, orderId);
       createdKitchenTickets = true;
     }
+    await auditOrderTransitionInTx(client, tenantId, actor, "order.pack", orderId);
     await client.query("COMMIT");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -1845,8 +2160,26 @@ export async function packOrder(tenantId: string, orderId: string): Promise<bool
   return true;
 }
 /** ปิดงาน: SHIPPED → COMPLETED */
-export async function completeOrder(tenantId: string, orderId: string): Promise<boolean> {
-  const ok = await transition(tenantId, orderId, ["SHIPPED"], "COMPLETED");
+export async function completeOrder(tenantId: string, orderId: string, actor = "system"): Promise<boolean> {
+  const client = await getClient();
+  let ok = false;
+  try {
+    await beginTenantTx(client, tenantId);
+    const updated = await client.query(
+      `UPDATE bms_orders SET status = 'COMPLETED', updated_at = now()
+        WHERE tenant_id = $1 AND id = $2 AND status = 'SHIPPED'`,
+      [tenantId, orderId],
+    );
+    ok = Boolean(updated.rowCount);
+    if (!ok) { await client.query("ROLLBACK"); return false; }
+    await auditOrderTransitionInTx(client, tenantId, actor, "order.complete", orderId);
+    await client.query("COMMIT");
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally {
+    client.release();
+  }
   if (ok) void notifyOrderStatusEmail(tenantId, orderId, "completed");
   return ok;
 }
@@ -1859,17 +2192,26 @@ export async function shipOrderInTx(
   tenantId: string,
   orderId: string,
   actor = "system",
+  retailPickupHandover = false,
 ): Promise<boolean> {
-  const info = await client.query<{ channel: string; customer_id: string | null }>(
-      `SELECT channel, customer_id FROM bms_orders WHERE tenant_id = $1 AND id = $2 AND status = 'PACKING'`,
+  const info = await client.query<{ channel: string; customer_id: string | null; fulfillment_type: string | null;
+    retail_fulfillment_type: string | null; quote_site_address: string | null; retail_pickup_ready_at: Date | null }>(
+      `SELECT channel, customer_id, fulfillment_type, retail_fulfillment_type, quote_site_address,
+              retail_pickup_ready_at FROM bms_orders
+        WHERE tenant_id = $1 AND id = $2 AND status = 'PACKING' FOR UPDATE`,
       [tenantId, orderId]
     );
   if (info.rowCount === 0) return false;
 
   // ช่องทางที่ร้านต้องเก็บที่อยู่เอง (ไม่ใช่มาร์เก็ตเพลส) ต้องมีที่อยู่จัดส่งของลูกค้าก่อนถึงจัดส่งได้จริง
-  const { channel, customer_id } = info.rows[0];
-  if (!MARKETPLACE_CHANNELS.has(channel)) {
-    const addr = customer_id
+  const { channel, customer_id, fulfillment_type, retail_fulfillment_type, quote_site_address } = info.rows[0];
+  if ((retail_fulfillment_type === "PICKUP") !== retailPickupHandover) return false;
+  if (retailPickupHandover && !info.rows[0].retail_pickup_ready_at) return false;
+  // PICKUP uses the same stock handover transaction, without a delivery address.
+  if (fulfillment_type !== "PICKUP" && retail_fulfillment_type !== "PICKUP" && !MARKETPLACE_CHANNELS.has(channel)) {
+    const addr = quote_site_address?.trim()
+      ? { rowCount: 1 }
+      : retail_fulfillment_type === "DELIVERY" ? null : customer_id
       ? await client.query(
           `SELECT 1 FROM bms_customer_addresses
             WHERE tenant_id = $1 AND customer_id = $2 AND address_type = 'shipping' LIMIT 1`,
@@ -1886,34 +2228,16 @@ export async function shipOrderInTx(
   );
   if (ord.rowCount === 0) return false;
 
-  await client.query(
-    `UPDATE bms_inventory inv
-        SET current_stock  = current_stock  - oi.qty,
-            reserved_stock = reserved_stock - oi.qty,
-            updated_at = now()
-       FROM (
-         -- view ไม่ใช่ตารางตรง ๆ (8.8) — สินค้าชุดถูกแทนด้วยส่วนประกอบแล้ว
-         SELECT tenant_id, location_id, product_sku, size, SUM(qty)::integer AS qty
-           FROM bms_order_stock_lines WHERE tenant_id = $2 AND order_id = $1
-          GROUP BY tenant_id, location_id, product_sku, size
-       ) oi
-      WHERE TRUE
-        AND inv.tenant_id = oi.tenant_id
-        AND inv.location_id = oi.location_id
-        AND inv.product_sku = oi.product_sku
-        AND inv.size = oi.size`,
-    [orderId, tenantId]
-  );
-
-  await recordOrderMovements(client, [orderId], "SHIP", actor);
+  await consumeReservedOrderStockInTx(client, tenantId, orderId, actor);
+  if (!retailPickupHandover) await auditOrderTransitionInTx(client, tenantId, actor, "order.ship", orderId);
   return true;
 }
 
-export async function shipOrder(tenantId: string, orderId: string): Promise<boolean> {
+export async function shipOrder(tenantId: string, orderId: string, actor = "system"): Promise<boolean> {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
-    const shipped = await shipOrderInTx(client, tenantId, orderId);
+    const shipped = await shipOrderInTx(client, tenantId, orderId, actor);
     if (!shipped) {
       await client.query("ROLLBACK");
       return false;
@@ -1929,8 +2253,106 @@ export async function shipOrder(tenantId: string, orderId: string): Promise<bool
   }
 }
 
+/** Staff readiness is separate from payment, physical handover and restaurant kitchen pickup. */
+export async function markRetailPickupReady(tenantId: string, orderId: string, actor: string): Promise<boolean> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actor });
+    const order = await client.query<{ retail_pickup_ready_at: Date | null }>(
+      `SELECT retail_pickup_ready_at FROM bms_orders
+        WHERE tenant_id=$1 AND id=$2 AND retail_fulfillment_type='PICKUP'
+          AND status='PACKING' FOR UPDATE`, [tenantId, orderId]
+    );
+    if (!order.rows[0]) { await client.query("ROLLBACK"); return false; }
+    if (order.rows[0].retail_pickup_ready_at) { await client.query("COMMIT"); return true; }
+    const expected = await client.query<{ location_id: string; product_sku: string; size: string; qty: number }>(
+      `SELECT location_id,product_sku,size,SUM(qty)::integer AS qty
+         FROM bms_order_stock_lines WHERE tenant_id=$1 AND order_id=$2
+        GROUP BY location_id,product_sku,size
+        ORDER BY location_id,product_sku,size`, [tenantId, orderId]
+    );
+    // Lock the physical rows through commit. A concurrent count/adjustment must finish before
+    // readiness checks its committed balance; otherwise a stale MVCC read can email "ready".
+    for (const line of expected.rows) {
+      const stock = await client.query<{ current_stock: number; reserved_stock: number }>(
+        `SELECT current_stock,reserved_stock FROM bms_inventory
+          WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4 FOR UPDATE`,
+        [tenantId, line.location_id, line.product_sku, line.size]
+      );
+      if (!stock.rows[0] || Number(stock.rows[0].current_stock) < line.qty ||
+          Number(stock.rows[0].reserved_stock) < line.qty) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+    }
+    await client.query(
+      `UPDATE bms_orders SET retail_pickup_ready_at=now(), retail_pickup_ready_by=$3,
+              updated_at=now() WHERE tenant_id=$1 AND id=$2`, [tenantId, orderId, actor]
+    );
+    await client.query(
+      `INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta,event_key)
+       VALUES($1,$2,'order.retail_pickup_ready',$3,'{}'::jsonb,$4)`,
+      [tenantId, actor, orderId, `order.retail_pickup_ready:${orderId}`]
+    );
+    await client.query("COMMIT");
+    void notifyOrderStatusEmail(tenantId, orderId, "ready");
+    return true;
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally { client.release(); }
+}
+
+/** Retail pickup consumes reserved goods only after staff readiness and handover proof. */
+export async function handoverRetailPickup(tenantId: string, orderId: string, actor: string,
+  proofMethod: "ORDER_CODE"): Promise<boolean> {
+  if (proofMethod !== "ORDER_CODE") return false;
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actor });
+    const replay = await client.query<{ retail_pickup_handover_proof: string | null }>(
+      `SELECT retail_pickup_handover_proof FROM bms_orders
+        WHERE tenant_id=$1 AND id=$2 AND retail_fulfillment_type='PICKUP'
+          AND retail_pickup_handover_at IS NOT NULL LIMIT 1`,
+      [tenantId, orderId]
+    );
+    if (replay.rowCount) {
+      await client.query("ROLLBACK");
+      return replay.rows[0].retail_pickup_handover_proof === proofMethod;
+    }
+    const handedOver = await shipOrderInTx(client, tenantId, orderId, actor, true);
+    if (!handedOver) {
+      // A concurrent request may have committed while this transaction waited on the order lock.
+      const committed = await client.query<{ retail_pickup_handover_proof: string | null }>(
+        `SELECT retail_pickup_handover_proof FROM bms_orders
+          WHERE tenant_id=$1 AND id=$2 AND retail_fulfillment_type='PICKUP'
+            AND retail_pickup_handover_at IS NOT NULL LIMIT 1`, [tenantId, orderId]
+      );
+      await client.query("ROLLBACK");
+      return committed.rows[0]?.retail_pickup_handover_proof === proofMethod;
+    }
+    await client.query(
+      `UPDATE bms_orders SET retail_pickup_handover_proof = $3,
+              retail_pickup_handover_at = now(), retail_pickup_handover_by = $4,
+              updated_at=now() WHERE tenant_id=$1 AND id=$2`,
+      [tenantId, orderId, proofMethod, actor]
+    );
+    await client.query(
+      `INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta,event_key)
+       VALUES($1,$2,'order.retail_pickup_handover',$3,$4::jsonb,$5)`,
+      [tenantId, actor, orderId, JSON.stringify({ proofMethod }), `order.retail_pickup_handover:${orderId}`]
+    );
+    await client.query("COMMIT");
+    void notifyOrderStatusEmail(tenantId, orderId, "shipped");
+    return true;
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally { client.release(); }
+}
+
 /** คืนสินค้า: (SHIPPED/COMPLETED) → RETURNED → คืนสต็อก (current += qty) */
-export async function returnOrder(tenantId: string, orderId: string): Promise<boolean> {
+export async function returnOrder(tenantId: string, orderId: string, actor = "system"): Promise<boolean> {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
@@ -1951,24 +2373,31 @@ export async function returnOrder(tenantId: string, orderId: string): Promise<bo
       return false;
     }
 
-    await client.query(
-      `UPDATE bms_inventory inv
-          SET current_stock = current_stock + oi.qty, updated_at = now()
-         FROM (
+    const returnedStock = await client.query<{ expected_count: string; updated_count: string }>(
+      `WITH expected AS (
            -- view ไม่ใช่ตารางตรง ๆ (8.8) — สินค้าชุดถูกแทนด้วยส่วนประกอบแล้ว
            SELECT tenant_id, location_id, product_sku, size, SUM(qty)::integer AS qty
-             FROM bms_order_stock_lines WHERE order_id = $1
+             FROM bms_order_stock_lines WHERE tenant_id = $2 AND order_id = $1
             GROUP BY tenant_id, location_id, product_sku, size
-         ) oi
-        WHERE TRUE
-          AND inv.tenant_id = oi.tenant_id
-          AND inv.location_id = oi.location_id
-          AND inv.product_sku = oi.product_sku
-          AND inv.size = oi.size`,
-      [orderId]
+         ), updated AS (
+           UPDATE bms_inventory inv
+              SET current_stock = inv.current_stock + expected.qty, updated_at = now()
+             FROM expected
+            WHERE inv.tenant_id = $2 AND inv.tenant_id = expected.tenant_id
+              AND inv.location_id = expected.location_id
+              AND inv.product_sku = expected.product_sku AND inv.size = expected.size
+           RETURNING inv.product_sku
+         )
+         SELECT (SELECT count(*)::text FROM expected) AS expected_count,
+                (SELECT count(*)::text FROM updated) AS updated_count`,
+      [orderId, tenantId]
     );
+    if (!returnedStock.rows[0] || Number(returnedStock.rows[0].expected_count) !== Number(returnedStock.rows[0].updated_count)) {
+      throw new Error("STOCK_REVIEW_REQUIRED: order return inventory is incomplete");
+    }
 
-    await recordOrderMovements(client, [orderId], "RETURN", "system");
+    await restoreOrderLotsInTx(client, tenantId, orderId);
+    await recordOrderMovements(client, [orderId], "RETURN", actor);
     // คืนทั้งบิล = แต้มต้องกลับไปเป็นเหมือนก่อนบิลนี้ (7.96) — ดึงแต้มที่ได้คืน
     // และคืนแต้มที่ลูกค้าแลกไป · ไม่ทำ = ซื้อ→ได้แต้ม→คืนของ ได้แต้มฟรี และ
     // แต้มที่แลกไปหายไปเลยทั้งที่ของถูกคืนแล้ว
@@ -1978,6 +2407,7 @@ export async function returnOrder(tenantId: string, orderId: string): Promise<bo
     // ที่จ่ายด้วยบัตรไปเปล่า ๆ ทั้งที่ของกลับมาแล้ว
     await reverseCreditForOrderInTx(client, tenantId, orderId);
     await reopenRestockSubscriptionsForOrders({ orderIds: [orderId], client });
+    await auditOrderTransitionInTx(client, tenantId, actor, "order.return", orderId);
 
     await client.query("COMMIT");
     await markRestockSubscriptionsReadyForOrders([orderId]);
@@ -1998,7 +2428,8 @@ export async function returnOrder(tenantId: string, orderId: string): Promise<bo
 export async function cancelOrderInTx(
   client: PoolClient,
   tenantId: string,
-  orderId: string
+  orderId: string,
+  actor = "system",
 ): Promise<boolean> {
     await assertNoActiveSalesTaxDocumentInTx(client, tenantId, orderId);
     const ord = await client.query(
@@ -2009,24 +2440,31 @@ export async function cancelOrderInTx(
     if (ord.rowCount === 0) return false;
 
     // คืน reserved ตามรายการใน order
-    await client.query(
-      `UPDATE bms_inventory inv
-          SET reserved_stock = reserved_stock - oi.qty, updated_at = now()
-         FROM (
+    const releasedStock = await client.query<{ expected_count: string; updated_count: string }>(
+      `WITH expected AS (
            -- view ไม่ใช่ตารางตรง ๆ (8.8) — สินค้าชุดถูกแทนด้วยส่วนประกอบแล้ว
            SELECT tenant_id, location_id, product_sku, size, SUM(qty)::integer AS qty
-             FROM bms_order_stock_lines WHERE order_id = $1
+             FROM bms_order_stock_lines WHERE tenant_id = $2 AND order_id = $1
             GROUP BY tenant_id, location_id, product_sku, size
-         ) oi
-        WHERE TRUE
-          AND inv.tenant_id = oi.tenant_id
-          AND inv.location_id = oi.location_id
-          AND inv.product_sku = oi.product_sku
-          AND inv.size = oi.size`,
-      [orderId]
+         ), updated AS (
+           UPDATE bms_inventory inv
+              SET reserved_stock = inv.reserved_stock - expected.qty, updated_at = now()
+             FROM expected
+            WHERE inv.tenant_id = $2 AND inv.tenant_id = expected.tenant_id
+              AND inv.location_id = expected.location_id
+              AND inv.product_sku = expected.product_sku AND inv.size = expected.size
+              AND inv.reserved_stock >= expected.qty
+           RETURNING inv.product_sku
+         )
+         SELECT (SELECT count(*)::text FROM expected) AS expected_count,
+                (SELECT count(*)::text FROM updated) AS updated_count`,
+      [orderId, tenantId]
     );
+    if (!releasedStock.rows[0] || Number(releasedStock.rows[0].expected_count) !== Number(releasedStock.rows[0].updated_count)) {
+      throw new Error("STOCK_REVIEW_REQUIRED: order cancellation reservation is incomplete");
+    }
 
-    await recordOrderMovements(client, [orderId], "RELEASE", "system");
+    await recordOrderMovements(client, [orderId], "RELEASE", actor);
     // บิลที่ยกเลิกแล้วต้องไม่ค้างเป็นงานบนกระดานครัว (9.40) — ตั๋วที่เปิดอยู่หลังยกเลิก
     // คืออาหารที่ยังถูกทำและถูกทิ้ง โดยไม่มีบิลไหนอธิบายได้ว่าทำเพื่อใคร
     await cancelKitchenTicketsForOrderInTx(client, tenantId, orderId);
@@ -2037,6 +2475,7 @@ export async function cancelOrderInTx(
     // เครดิตร้าน (8.9) — บิลที่ถูกยกเลิกต้องไม่กินยอดบัตรของลูกค้าไป
     await reverseCreditForOrderInTx(client, tenantId, orderId);
     await reopenRestockSubscriptionsForOrders({ orderIds: [orderId], client });
+    await auditOrderTransitionInTx(client, tenantId, actor, "order.cancel", orderId);
 
     return true;
 }
@@ -2055,7 +2494,7 @@ export async function afterOrderCancellationCommitted(tenantId: string, orderId:
  * ทางที่ถูกคือยกเลิกบิลที่เครื่องขาย (`cancelRestaurantCheck`) ซึ่งปิดตั๋วครัว คืนโต๊ะ
  * และเขียนเหตุผล + audit ให้ครบในทรานแซกชันเดียว
  */
-export async function cancelOrder(tenantId: string, orderId: string): Promise<boolean> {
+export async function cancelOrder(tenantId: string, orderId: string, actor = "system"): Promise<boolean> {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
@@ -2077,7 +2516,7 @@ export async function cancelOrder(tenantId: string, orderId: string): Promise<bo
       );
     }
 
-    const cancelled = await cancelOrderInTx(client, tenantId, orderId);
+    const cancelled = await cancelOrderInTx(client, tenantId, orderId, actor);
     if (!cancelled) {
       await client.query("ROLLBACK");
       return false;
@@ -2127,16 +2566,22 @@ export async function releaseExpiredOrders(
   tenantId?: string | null
 ): Promise<{ released: number; orderIds: string[]; failed: Array<{ orderId: string; reason: string }> }> {
   const mins = Number.isFinite(minutes) && minutes > 0 ? Math.floor(minutes) : 30;
-  const candidates = await query<{ id: string }>(
+  const candidates = await query<{ id: string; tenant_id: string }>(
     // ⚠️ `restaurant_check_id IS NULL` ไม่ใช่การปรับจูน — ใบจองของบิลโต๊ะ **ไม่หมดอายุตามเวลา**
     // มันจบเมื่อคิดเงินหรือยกเลิกบิลเท่านั้น · ใบจองถูกสร้างเป็น PENDING ตอนส่งครัวรอบแรก
     // แล้วค้างไว้จนลูกค้ากินเสร็จ ซึ่งเกินกี่นาทีก็ได้ · ก่อนมีเงื่อนไขนี้ cron ยกเลิกใบจอง
     // ของโต๊ะที่ยังนั่งอยู่ + คืน reserved stock ของอาหารที่ออกไปแล้ว แล้วโต๊ะนั้นทั้ง
     // ส่งครัวและคิดเงินไม่ได้อีกเลย (ทางตันที่ต้องแก้ที่ฐาน) · การไปเพิ่ม `minutes` แทน
     // คือการผิดช้าลง ไม่ใช่ถูกขึ้น
-    `SELECT id FROM bms_orders
+    `SELECT id, tenant_id FROM bms_orders
       WHERE status = 'PENDING'
         AND restaurant_check_id IS NULL
+        AND board_game_session_id IS NULL
+        AND board_game_billing_group_id IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM bms_pos_deposits d
+           WHERE d.tenant_id = bms_orders.tenant_id AND d.order_id = bms_orders.id
+        )
         AND created_at < now() - make_interval(mins => $1)
         AND ($2::uuid IS NULL OR tenant_id = $2)`,
     [mins, tenantId ?? null]
@@ -2147,36 +2592,58 @@ export async function releaseExpiredOrders(
   for (const row of candidates.rows) {
     const client = await getClient();
     try {
-      await client.query("BEGIN");
+      await beginTenantTx(client, row.tenant_id);
       // ล็อกใบนี้ใบเดียว · SKIP LOCKED = อีก worker กำลังจัดการอยู่ ไม่ใช่ความผิดพลาด
       // และตรวจสถานะซ้ำในล็อก เพราะบิลอาจถูกจ่ายเงินไประหว่างที่รอคิว
       const locked = await client.query<{ id: string }>(
         `SELECT id FROM bms_orders
-          WHERE id = $1 AND status = 'PENDING'
+          WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING'
+            AND restaurant_check_id IS NULL
+            AND board_game_session_id IS NULL
+            AND board_game_billing_group_id IS NULL
+            AND created_at < now() - make_interval(mins => $3)
           FOR UPDATE SKIP LOCKED`,
-        [row.id]
+        [row.id, row.tenant_id, mins]
       );
       if (!locked.rowCount) {
         await client.query("ROLLBACK");
         continue;
       }
+      // Deposit creation locks the same order. Re-read after acquiring that lock so a
+      // deposit committed since candidate selection cannot lose its reservation.
+      const deposit = await client.query(
+        `SELECT 1 FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`,
+        [row.tenant_id, row.id],
+      );
+      if (deposit.rowCount) {
+        await client.query("ROLLBACK");
+        continue;
+      }
       const ids = [row.id];
 
-      await client.query(
-        `UPDATE bms_inventory inv
-            SET reserved_stock = reserved_stock - oi.qty, updated_at = now()
-           FROM (
+      const releasedStock = await client.query<{ expected_count: string; updated_count: string }>(
+        `WITH expected AS (
              -- view ไม่ใช่ตารางตรง ๆ (8.8 / 9.40) — เซ็ตและเมนูจองที่ส่วนประกอบ
              SELECT tenant_id, location_id, product_sku, size, SUM(qty)::integer AS qty
-               FROM bms_order_stock_lines WHERE order_id = ANY($1::uuid[])
+               FROM bms_order_stock_lines WHERE tenant_id = $2 AND order_id = ANY($1::uuid[])
               GROUP BY tenant_id, location_id, product_sku, size
-           ) oi
-          WHERE inv.tenant_id = oi.tenant_id
-            AND inv.location_id = oi.location_id
-            AND inv.product_sku = oi.product_sku
-            AND inv.size = oi.size`,
-        [ids]
+           ), updated AS (
+             UPDATE bms_inventory inv
+                SET reserved_stock = inv.reserved_stock - expected.qty, updated_at = now()
+               FROM expected
+              WHERE inv.tenant_id = $2 AND inv.tenant_id = expected.tenant_id
+                AND inv.location_id = expected.location_id
+                AND inv.product_sku = expected.product_sku AND inv.size = expected.size
+                AND inv.reserved_stock >= expected.qty
+             RETURNING inv.product_sku
+           )
+           SELECT (SELECT count(*)::text FROM expected) AS expected_count,
+                  (SELECT count(*)::text FROM updated) AS updated_count`,
+        [ids, row.tenant_id]
       );
+      if (!releasedStock.rows[0] || Number(releasedStock.rows[0].expected_count) !== Number(releasedStock.rows[0].updated_count)) {
+        throw new Error("STOCK_REVIEW_REQUIRED: expired order reservation is incomplete");
+      }
 
       await recordOrderMovements(client, ids, "RELEASE", "system:auto-release");
       await releaseCouponForOrdersInTx(client, ids);
@@ -2185,9 +2652,10 @@ export async function releaseExpiredOrders(
 
       await client.query(
         `UPDATE bms_orders SET status = 'CANCELLED', cancelled_at = COALESCE(cancelled_at, now()), updated_at = now()
-          WHERE id = ANY($1::uuid[])`,
-        [ids]
+          WHERE tenant_id = $2 AND id = ANY($1::uuid[])`,
+        [ids, row.tenant_id]
       );
+      await auditOrderTransitionInTx(client, row.tenant_id, "system:auto-release", "order.cancel", row.id);
 
       await client.query("COMMIT");
       released.push(row.id);

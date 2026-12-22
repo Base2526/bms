@@ -1,4 +1,6 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 import { gql, useLazyQuery, useQuery, useMutation } from "@apollo/client";
 import {
   Table,
@@ -23,7 +25,7 @@ import {
   Popconfirm,
   Card,
 } from "antd";
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
   PlusOutlined,
   EditOutlined,
@@ -47,6 +49,9 @@ import { additionalProductTemplates, productFormFieldVisibility, shopExperienceF
 import { productStockPolicyOptions } from "@/lib/bms/productStockPolicyOptions";
 import debounce from "lodash/debounce";
 import ImportModal from "./ImportModal";
+import BarcodeLookupField from "./BarcodeLookupField";
+import { barcodeAutofillPatch, barcodeAutofillRestore, sameProductBarcode, type BarcodeAutofillField } from "@/lib/bms/productBarcodeLookupContract";
+import { DIETARY_TAGS, FOOD_ALLERGEN_CODES } from "@/lib/bms/productFoodSafety";
 
 // ---- Types --------------------------------------------------
 type Variant = {
@@ -88,6 +93,11 @@ type Product = {
   weightGrams: number | null;
   category: string | null;
   brand: string | null;
+  allergenCodes: string[];
+  allergenInformationProvided: boolean;
+  dietaryTags: string[];
+  foodSafetyNote: string | null;
+  medicineLabel: { activeIngredients?: string[]; strength?: string | null; dosageForm?: string | null };
   vatCategory: string | null;
   priceTiers: Array<{
     minQty: number;
@@ -139,7 +149,7 @@ type Movement = {
 // ---- GraphQL ------------------------------------------------
 const Q_PRODUCTS = gql`
   query BmsProducts($search: String, $category: String, $limit: Int, $offset: Int) {
-    bmsStoreProfile { businessArchetype vatRegistered }
+    bmsStoreProfile { businessArchetype vatRegistered barcodeMasterContributionEnabled }
     bmsLocations { id code name branchCode active }
     bmsProducts(search: $search, category: $category, limit: $limit, offset: $offset) {
       total
@@ -157,6 +167,11 @@ const Q_PRODUCTS = gql`
         weightGrams
         category
         brand
+        allergenCodes
+        allergenInformationProvided
+        dietaryTags
+        foodSafetyNote
+        medicineLabel
         vatCategory
         priceTiers { minQty scope size unitPrice discountPct }
         variants {
@@ -184,6 +199,15 @@ const Q_PRODUCT_CONFIGURATION = gql`
   query BmsProductConfiguration($sku: String!) {
     bmsProductBySku(sku: $sku) {
       sku
+      name active price keywords barcode imageUrl description costPrice weightGrams category brand vatCategory
+      allergenCodes allergenInformationProvided dietaryTags foodSafetyNote
+      medicineLabel
+      images { id url }
+      priceTiers { minQty scope size unitPrice discountPct }
+      variants {
+        locationId locationName branchCode size current_stock reserved_stock quarantine_stock
+        inTransitQty transferLostQty available reorder_point low price priceOverride basePackId
+      }
       catalogVariants { code displayName active sortOrder }
       salesSurfaces
       readiness {
@@ -261,8 +285,8 @@ const M_GENERATE_BARCODE = gql`
 const M_UPSERT = gql`mutation ($input: BmsProductInput!) { bmsUpsertProduct(input: $input) { sku } }`;
 const M_SET_ACTIVE = gql`mutation ($sku: String!, $active: Boolean!) { bmsSetProductActive(sku: $sku, active: $active) }`;
 const M_ADJUST = gql`
-  mutation ($sku: String!, $size: String!, $locationId: ID!, $delta: Int!) {
-    bmsAdjustStock(sku: $sku, size: $size, locationId: $locationId, delta: $delta) { size available }
+  mutation ($sku: String!, $size: String!, $locationId: ID!, $delta: Int!, $idempotencyKey: String) {
+    bmsAdjustStock(sku: $sku, size: $size, locationId: $locationId, delta: $delta, idempotencyKey: $idempotencyKey) { size available }
   }
 `;
 const M_REORDER = gql`
@@ -335,6 +359,7 @@ function useMediaQuery(query: string) {
 }
 
 function ProductsManagement() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const [form] = Form.useForm();
@@ -342,6 +367,9 @@ function ProductsManagement() {
   const creationTemplate = Form.useWatch("creationTemplate", form);
   const stockPolicyDraft = Form.useWatch("stockPolicy", form);
   const [modalOpen, setModalOpen] = useState(false);
+  const draftRevision = useRef(0);
+  const editRequest = useRef(0);
+  const barcodeAutofill = useRef<{ code: string; fields: BarcodeAutofillField[]; imageUrl: string | null } | null>(null);
   const [editing, setEditing] = useState<Product | null>(null);
   const [variantPriceDrafts, setVariantPriceDrafts] = useState<Record<string, number | null>>({});
   const [savingVariantPrices, setSavingVariantPrices] = useState(false);
@@ -436,6 +464,11 @@ function ProductsManagement() {
   const lowCount: number = lowItems.length;
   const outOfStockItems = lowItems.filter((x) => x.available <= 0);
   const lowStockItems = lowItems.filter((x) => x.available > 0).sort((a, b) => a.available - b.available);
+  useEffect(() => {
+    if (window.location.hash !== "#low-stock" || lowCount === 0) return;
+    setLowExpanded(true);
+    document.getElementById("low-stock")?.scrollIntoView({ block: "start" });
+  }, [lowCount]);
   // ยิงเฉพาะตอนเปิดโมดัล และกลืน error เอง — ฐานที่ยังไม่ apply 9.40 ต้องไม่ทำให้
   // ฟอร์มสินค้าเปิดไม่ได้ · ล้มเหลว = แสดงทุกรูปแบบเหมือนเดิม (server ยังเป็นด่านจริง)
   const { data: capabilityData } = useQuery(Q_STOCK_CAPABILITIES, {
@@ -465,6 +498,7 @@ function ProductsManagement() {
     .map((row: { name: string }) => ({ value: row.name }));
   const shopExperience = shopExperienceForArchetype(data?.bmsStoreProfile?.businessArchetype);
   const isRestaurantShop = shopExperience.specialMode === "RESTAURANT";
+  const isPharmacyShop = shopExperience.specialMode === "PHARMACY";
   // ร้านที่ไม่จด VAT ไม่ต้องตอบคำถามเรื่องประเภทภาษี — และ readiness ก็ไม่บล็อกด้วย
   // (blocker VAT_CATEGORY_REQUIRED ยิงเฉพาะร้านที่ vat_registered)
   const vatRegistered = data?.bmsStoreProfile?.vatRegistered === true;
@@ -545,6 +579,16 @@ function ProductsManagement() {
   // เก็บค่าที่พิมพ์แยกไว้ใน state เพื่อคำนวณคำเตือนสด ๆ · อ่านจาก form ตรง ๆ ไม่ได้
   // เพราะ Form.Item ไม่ re-render ตัว label/help ให้เมื่อค่าเปลี่ยน
   const [barcodeDraft, setBarcodeDraft] = useState("");
+  const changeBarcodeDraft = useCallback((code: string) => {
+    draftRevision.current += 1;
+    const previous = barcodeAutofill.current;
+    if (previous && !sameProductBarcode(previous.code, code)) {
+      form.setFields(barcodeAutofillRestore(previous.fields, form.getFieldsValue()));
+      if (previous.imageUrl) setImageUrls((images) => images.filter((url) => url !== previous.imageUrl));
+      barcodeAutofill.current = null;
+    }
+    setBarcodeDraft(code);
+  }, [form]);
   // ขั้นราคาส่ง (8.1) — เก็บนอก Form เพราะเป็นรายการที่เพิ่ม/ลบแถวได้
   const [priceTiers, setPriceTiers] = useState<Array<{
     minQty: string;
@@ -561,14 +605,17 @@ function ProductsManagement() {
   const [genBarcode, { loading: generatingBarcode }] = useMutation(M_GENERATE_BARCODE);
 
   const generateBarcode = async () => {
+    const revision = draftRevision.current;
     try {
       const res = await genBarcode();
+      if (draftRevision.current !== revision) return;
       const code = res.data?.bmsGenerateInStoreBarcode;
       if (!code) throw new Error(t("admin_products.barcode_generate_failed"));
       form.setFieldsValue({ barcode: code });
-      setBarcodeDraft(code);
+      changeBarcodeDraft(code);
       message.success(t("admin_products.barcode_generated").replace("{code}", code));
     } catch (e: any) {
+      if (draftRevision.current !== revision) return;
       message.error(e?.message || t("admin_products.barcode_generate_failed"));
     }
   };
@@ -597,6 +644,9 @@ function ProductsManagement() {
   }, [barcodeDraft, t]);
 
   const openCreate = () => {
+    draftRevision.current += 1;
+    editRequest.current += 1;
+    barcodeAutofill.current = null;
     setEditing(null);
     setVariantPriceDrafts({});
     setImageUrls([]);
@@ -616,21 +666,34 @@ function ProductsManagement() {
       variantCodes: ["STD"],
       salesSurfaces: [...shopExperience.primarySalesSurfaces],
       kitchenStation: "",
+      allergenCodes: [],
+      allergenInformationProvided: false,
+      dietaryTags: [],
+      foodSafetyNote: "",
+      medicineIngredients: [], medicineStrength: "", medicineForm: "",
+      confirmBarcodeMaster: false,
     });
+    // setFieldsValue marks defaults as touched; the initial STD is still an unedited suggestion.
+    form.setFields([{ name: "variantCodes", touched: false }]);
     setBarcodeDraft("");
     setPriceTiers([]);
     setModalOpen(true);
   };
-  const openEdit = async (p: Product) => {
-    let configuredProduct = p;
+  const openEdit = async (p: Pick<Product, "sku">) => {
+    const request = ++editRequest.current;
+    const revision = ++draftRevision.current;
+    let configuredProduct: Product;
     try {
       const result = await loadProductConfiguration({ variables: { sku: p.sku } });
+      if (editRequest.current !== request || draftRevision.current !== revision) return;
       if (!result.data?.bmsProductBySku) throw new Error(t("admin_products.product_not_found"));
-      configuredProduct = { ...p, ...result.data.bmsProductBySku };
+      configuredProduct = result.data.bmsProductBySku;
     } catch (error: any) {
+      if (editRequest.current !== request || draftRevision.current !== revision) return;
       message.error(error?.message || t("admin_products.action_failed"));
       return;
     }
+    barcodeAutofill.current = null;
     setEditing(configuredProduct);
     setShowRestaurantAdditionalFields(Boolean(
       configuredProduct.barcode
@@ -654,6 +717,13 @@ function ProductsManagement() {
       description: configuredProduct.description || "", costPrice: configuredProduct.costPrice ?? undefined,
       weightGrams: configuredProduct.weightGrams ?? undefined,
       category: configuredProduct.category || "", brand: configuredProduct.brand || "",
+      allergenCodes: configuredProduct.allergenCodes ?? [],
+      allergenInformationProvided: configuredProduct.allergenInformationProvided === true,
+      dietaryTags: configuredProduct.dietaryTags ?? [],
+      foodSafetyNote: configuredProduct.foodSafetyNote || "",
+      medicineIngredients: configuredProduct.medicineLabel?.activeIngredients ?? [],
+      medicineStrength: configuredProduct.medicineLabel?.strength ?? "",
+      medicineForm: configuredProduct.medicineLabel?.dosageForm ?? "",
       vatCategory: configuredProduct.vatCategory || "UNKNOWN",
       creationTemplate: inferProductCreationTemplate(
         configuredProduct.stockPolicy?.stockPolicy,
@@ -663,6 +733,7 @@ function ProductsManagement() {
       variantCodes: configuredProduct.catalogVariants.filter((variant) => variant.active).map((variant) => variant.code),
       salesSurfaces: configuredProduct.salesSurfaces,
       kitchenStation: configuredProduct.stockPolicy?.kitchenStation || "",
+      confirmBarcodeMaster: false,
     });
     setBarcodeDraft(configuredProduct.barcode || "");
     setPriceTiers((configuredProduct.priceTiers ?? []).map((t) => ({
@@ -732,6 +803,17 @@ function ProductsManagement() {
             weight_grams: v.weightGrams != null && v.weightGrams !== "" ? Number(v.weightGrams) : null,
             category: v.category?.trim() || null,
             brand: v.brand?.trim() || null,
+            ...(isPharmacyShop ? { medicine_label: {
+              activeIngredients: v.medicineIngredients ?? [],
+              strength: v.medicineStrength?.trim() || null,
+              dosageForm: v.medicineForm?.trim() || null,
+            } } : {}),
+            ...(isRestaurantShop ? {
+              allergen_codes: v.allergenCodes || [],
+              allergen_information_provided: Boolean(v.allergenInformationProvided),
+              dietary_tags: v.dietaryTags || [],
+              food_safety_note: v.foodSafetyNote?.trim() || null,
+            } : {}),
             // ส่งเสมอเมื่อเปิดจากฟอร์มนี้ — ลบขั้นสุดท้ายทิ้งแล้วกดบันทึกต้องลบจริง
             price_tiers: normalizedPriceTiers,
             creation_template: editing ? null : v.creationTemplate,
@@ -744,6 +826,7 @@ function ProductsManagement() {
             ...(showKitchenStationField ? { kitchen_station: v.kitchenStation?.trim() || "" } : {}),
             // ร้านที่ไม่จด VAT ไม่มีช่องนี้บนจอ — ไม่ส่ง = คงค่าเดิม ไม่ใช่ล้างเป็น UNKNOWN
             ...(vatRegistered ? { vat_category: v.vatCategory || null } : {}),
+            confirm_barcode_master: v.confirmBarcodeMaster === true,
           },
         },
       });
@@ -776,6 +859,9 @@ function ProductsManagement() {
       }
 
       message.success(t("admin_products.product_saved"));
+      draftRevision.current += 1;
+      editRequest.current += 1;
+      barcodeAutofill.current = null;
       setModalOpen(false);
       setEditing(null);
       setVariantPriceDrafts({});
@@ -822,10 +908,10 @@ function ProductsManagement() {
       },
       { title: "SKU", dataIndex: "sku", key: "sku", width: 120,
         render: (s: string) => <Typography.Text code>{s}</Typography.Text> },
-      { title: "Barcode", dataIndex: "barcode", key: "barcode", width: 130,
+      { title: uiText("admin_ui.en_barcode_8e54d"), dataIndex: "barcode", key: "barcode", width: 130,
         render: (b: string | null) => b || <span style={{ color: "#999" }}>—</span> },
       {
-        title: "Name", dataIndex: "name", key: "name",
+        title: uiText("admin_ui.en_name_709a2"), dataIndex: "name", key: "name",
         render: (name: string, p: Product) => (
           <Space direction="vertical" size={0}>
             <span>{name}</span>
@@ -839,7 +925,7 @@ function ProductsManagement() {
         ),
       },
       {
-        title: "Price", dataIndex: "price", key: "price", width: 110, align: "right" as const,
+        title: uiText("admin_ui.en_price_3e824"), dataIndex: "price", key: "price", width: 110, align: "right" as const,
         render: (v: number, p: Product) => (
           <Space direction="vertical" size={0} align="end">
             <span>{Number(v).toLocaleString()} ฿</span>
@@ -852,7 +938,7 @@ function ProductsManagement() {
         ),
       },
       {
-        title: "Stock", key: "stock", width: 170,
+        title: uiText("admin_ui.en_stock_bcecf"), key: "stock", width: 170,
         render: (_: any, p: Product) => {
           const avail = p.variants.reduce((n, v) => n + v.available, 0);
           const lows = p.variants.filter((v) => v.low).length;
@@ -867,7 +953,7 @@ function ProductsManagement() {
         },
       },
       {
-        title: "Active", dataIndex: "active", key: "active", width: 80,
+        title: uiText("admin_ui.en_active_a733b"), dataIndex: "active", key: "active", width: 80,
         render: (active: boolean, p: Product) => (
           <Switch size="small" checked={active} disabled={!can("product.delete")}
             onChange={(c) => setActive({ variables: { sku: p.sku, active: c } })} />
@@ -884,7 +970,7 @@ function ProductsManagement() {
             : <span style={{ color: "#ccc" }}>—</span>,
       },
     ],
-    [can, t]
+    [uiText, can, t]
   );
 
   if (error) {
@@ -895,9 +981,9 @@ function ProductsManagement() {
     <div>
       <div style={{ marginBottom: 16 }}>
         <Space style={{ width: "100%", justifyContent: "space-between" }} wrap>
-          <h2 style={{ margin: 0 }}>Products & Inventory</h2>
+          <h2 style={{ margin: 0 }}>{uiText("admin_ui.en_products_inventory_aa645")}</h2>
           <Space>
-            <Button icon={<ReloadOutlined />} onClick={refreshAll} loading={loading}>Refresh</Button>
+            <Button icon={<ReloadOutlined />} onClick={refreshAll} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
             {can("product.edit") && <Button icon={<ImportOutlined />} disabled={loading} onClick={() => setImportModalOpen(true)}>{t("admin_products.btn_import")}</Button>}
             {can("product.edit") && <Button type="primary" icon={<PlusOutlined />} disabled={loading} onClick={openCreate}>{t("admin_products.btn_add_product")}</Button>}
           </Space>
@@ -927,7 +1013,7 @@ function ProductsManagement() {
       </div>
 
       {lowCount > 0 && (
-        <div style={{ marginBottom: 16, border: "1px solid #ffe58f", background: "#fffbe6", borderRadius: 8, overflow: "hidden" }}>
+        <div id="low-stock" style={{ marginBottom: 16, scrollMarginTop: 90, border: "1px solid #ffe58f", background: "#fffbe6", borderRadius: 8, overflow: "hidden" }}>
           <button
             type="button"
             onClick={toggleLowExpanded}
@@ -1029,7 +1115,7 @@ function ProductsManagement() {
       <Modal
         title={editing ? t("admin_products.modal_edit_title", { sku: editing.sku }) : t("admin_products.btn_add_product")}
         open={modalOpen}
-        onCancel={() => { setModalOpen(false); setEditing(null); setVariantPriceDrafts({}); setImageUrls([]); form.resetFields(); }}
+        onCancel={() => { draftRevision.current += 1; editRequest.current += 1; barcodeAutofill.current = null; setModalOpen(false); setEditing(null); setVariantPriceDrafts({}); setImageUrls([]); form.resetFields(); }}
         onOk={submit} confirmLoading={saving || savingVariantPrices}
         okText={editing ? t("admin_products.btn_save") : t("admin_products.btn_create")} width={680}
       >
@@ -1199,6 +1285,44 @@ function ProductsManagement() {
             />
           )}
 
+          {modalOpen && productFieldVisibility.barcode && <BarcodeLookupField
+            key={editing?.sku ?? "new-product"}
+            form={form} editingSku={editing?.sku} generating={generatingBarcode}
+            onGenerate={() => void generateBarcode()} onChange={changeBarcodeDraft} notice={barcodeNotice}
+            onApply={(suggestion) => {
+              const current = form.getFieldsValue();
+              const patch = barcodeAutofillPatch(suggestion, current,
+                Boolean(editing) || form.isFieldTouched("variantCodes"));
+              const imageUrl = suggestion.imageUrl && imageUrls.length === 0 && !uploadingImage ? suggestion.imageUrl : null;
+              const previous = barcodeAutofill.current;
+              barcodeAutofill.current = {
+                code: String(current.barcode ?? ""),
+                fields: [...(previous?.fields ?? []).filter((field) => !(field.name in patch)),
+                  ...Object.entries(patch).map(([name, filled]) => ({ name, before: current[name], filled, touched: form.isFieldTouched(name) }))],
+                imageUrl: imageUrl ?? previous?.imageUrl ?? null,
+              };
+              form.setFieldsValue(patch);
+              if (imageUrl) setImageUrls([imageUrl]);
+            }}
+            onOpen={(sku) => Modal.confirm({
+              title: t("admin_products.lookup_open"),
+              content: t("admin_products.lookup_discard"),
+              okText: t("admin_products.lookup_open"),
+              cancelText: t("common.cancel"),
+              onOk: () => openEdit({ sku }),
+            })}
+          />}
+
+          {modalOpen && productFieldVisibility.barcode && data?.bmsStoreProfile?.barcodeMasterContributionEnabled && (
+            <Form.Item
+              name="confirmBarcodeMaster"
+              valuePropName="checked"
+              extra={t("admin_products.barcode_master_confirm_extra")}
+            >
+              <Switch checkedChildren={t("admin_products.barcode_master_confirm_on")} unCheckedChildren={t("admin_products.barcode_master_confirm_off")} />
+            </Form.Item>
+          )}
+
           <Form.Item label={t("admin_products.label_images")} extra={t("admin_products.images_extra")}>
             <Space align="start" wrap>
               {imageUrls.length > 0 ? (
@@ -1214,8 +1338,7 @@ function ProductsManagement() {
                       />
                       {index === 0 && (
                         <Tag color="blue" style={{ position: "absolute", left: 4, top: 4, margin: 0 }}>
-                          Cover
-                        </Tag>
+                          {uiText("admin_ui.en_cover_8b656")}</Tag>
                       )}
                       <Button
                         type="text"
@@ -1253,30 +1376,6 @@ function ProductsManagement() {
           <Form.Item label="SKU" name="sku" rules={[{ required: true, message: t("admin_products.rule_sku") }]}>
             <Input placeholder={t("admin_products.placeholder_sku")} disabled={!!editing} />
           </Form.Item>
-          {/* Barcode — เจตนาของช่องนี้คือ "ยิงเข้า" ไม่ใช่ "พิมพ์เอง"
-              ของที่โรงงานติดบาร์โค้ดมาแล้ว เลขนั้นเป็นของ GS1 สร้างใหม่ทับไม่ได้
-              ปุ่มสร้างเลขมีไว้สำหรับของแบ่งขาย/ของทำเองที่ไม่มีบาร์โค้ดเท่านั้น */}
-          {productFieldVisibility.barcode && <Form.Item label="Barcode" tooltip={t("admin_products.barcode_scan_hint")}>
-            <Space.Compact style={{ width: "100%" }}>
-              <Form.Item name="barcode" noStyle>
-                <Input
-                  placeholder={t("admin_products.placeholder_barcode")}
-                  onChange={(e) => setBarcodeDraft(e.target.value)}
-                />
-              </Form.Item>
-              <Button loading={generatingBarcode} onClick={() => void generateBarcode()}>
-                {t("admin_products.barcode_generate")}
-              </Button>
-            </Space.Compact>
-            {barcodeNotice && (
-              <Typography.Text
-                type={barcodeNotice.tone}
-                style={{ fontSize: 12, display: "block", marginTop: 4 }}
-              >
-                {barcodeNotice.text}
-              </Typography.Text>
-            )}
-          </Form.Item>}
           <Form.Item label={t("admin_products.label_name")} name="name" rules={[{ required: true, message: t("admin_products.rule_name") }]}>
             <Input placeholder={t("admin_products.placeholder_name")} />
           </Form.Item>
@@ -1284,11 +1383,66 @@ function ProductsManagement() {
             <Input.TextArea rows={3} placeholder={t("admin_products.placeholder_description")} />
           </Form.Item>
 
+          {isRestaurantShop && (
+            <Card size="small" title={t("admin_products.food_safety_title")} style={{ marginBottom: 16 }}>
+              <Form.Item
+                label={t("admin_products.label_allergens")}
+                name="allergenCodes"
+                extra={t("admin_products.allergens_hint")}
+              >
+                <Select
+                  mode="multiple"
+                  options={FOOD_ALLERGEN_CODES.map((code) => ({
+                    value: code,
+                    label: t(`admin_products.allergen_${code.toLowerCase()}`),
+                  }))}
+                  placeholder={t("admin_products.allergens_placeholder")}
+                />
+              </Form.Item>
+              <Form.Item
+                label={t("admin_products.label_allergen_reviewed")}
+                name="allergenInformationProvided"
+                valuePropName="checked"
+                extra={t("admin_products.allergen_reviewed_hint")}
+              >
+                <Switch />
+              </Form.Item>
+              <Form.Item label={t("admin_products.label_dietary_tags")} name="dietaryTags">
+                <Select
+                  mode="multiple"
+                  options={DIETARY_TAGS.map((tag) => ({
+                    value: tag,
+                    label: t(`admin_products.dietary_${tag.toLowerCase()}`),
+                  }))}
+                  placeholder={t("admin_products.dietary_tags_placeholder")}
+                />
+              </Form.Item>
+              <Form.Item
+                label={t("admin_products.label_food_safety_note")}
+                name="foodSafetyNote"
+                extra={t("admin_products.food_safety_note_hint")}
+              >
+                <Input.TextArea rows={2} maxLength={500} />
+              </Form.Item>
+            </Card>
+          )}
+
+          {isPharmacyShop && (
+            <Card size="small" title={t("admin_products.medicine_label_title")} style={{ marginBottom: 16 }}>
+              <Alert type="info" closable message={t("admin_products.medicine_label_hint")} style={{ marginBottom: 12 }} />
+              <Form.Item name="medicineIngredients" label={t("admin_products.medicine_ingredients")}>
+                <Select mode="tags" maxCount={20} />
+              </Form.Item>
+              <Form.Item name="medicineStrength" label={t("admin_products.medicine_strength")}><Input maxLength={120} /></Form.Item>
+              <Form.Item name="medicineForm" label={t("admin_products.medicine_form")}><Input maxLength={120} /></Form.Item>
+            </Card>
+          )}
+
           <Space.Compact block>
-            <Form.Item label={editing?.variants.length ? t("admin_products.label_base_price") : t("admin_products.label_price")} name="price" rules={[{ required: true, message: t("admin_products.rule_price") }]} style={{ flex: 1, marginInlineEnd: 8 }}>
+            <Form.Item label={editing?.variants.length ? t("admin_products.label_base_price") : t("admin_products.label_price")} name="price" rules={[{ required: true, message: t("admin_products.rule_price") }]} style={{ flex: 1, marginInlineEnd: 8 }} extra={stockPolicyDraft === "WEIGHTED" ? t("admin_products.weighted_price_per_gram_hint") : undefined}>
               <InputNumber min={0} style={{ width: "100%" }} />
             </Form.Item>
-            <Form.Item label={t("admin_products.label_cost")} name="costPrice" style={{ flex: 1, marginInlineEnd: 8 }}>
+            <Form.Item label={t("admin_products.label_cost")} name="costPrice" style={{ flex: 1, marginInlineEnd: 8 }} extra={stockPolicyDraft === "WEIGHTED" ? t("admin_products.weighted_cost_per_gram_hint") : undefined}>
               <InputNumber min={0} style={{ width: "100%" }} placeholder={t("admin_products.placeholder_cost")} />
             </Form.Item>
             {productFieldVisibility.shippingWeight && <Form.Item
@@ -1533,6 +1687,7 @@ function ProductsManagement() {
 }
 
 function SynonymReviewCard({ canEdit }: { canEdit: boolean }) {
+  const uiText = useUiText();
   const { t } = useI18n();
   const [skuById, setSkuById] = useState<Record<string, string>>({});
   const { data, loading, refetch } = useQuery(Q_SYNONYMS, { fetchPolicy: "cache-and-network" });
@@ -1550,7 +1705,7 @@ function SynonymReviewCard({ canEdit }: { canEdit: boolean }) {
     <Card
       size="small"
       loading={loading}
-      title="AI synonym discovery"
+      title={uiText("admin_ui.en_ai_synonym_discovery_87a39")}
       extra={<Tag color="gold">{t("admin_products.synonym_pending", { n: candidates.length })}</Tag>}
       style={{ marginBottom: 16 }}
     >
@@ -1705,6 +1860,7 @@ function ProductDetail({
   onEdit: () => void;
   onToggleActive: (next: boolean) => void;
 }) {
+  const uiText = useUiText();
   const { t } = useI18n();
   const onErr = (e: any) => message.error(e?.message || t("admin_products.action_failed"));
   const { data: configurationData, refetch: refetchConfiguration } = useQuery(Q_PRODUCT_CONFIGURATION, {
@@ -1746,6 +1902,9 @@ function ProductDetail({
   const [manualVariant, setManualVariant] = useState<Variant | null>(null);
   const [manualDelta, setManualDelta] = useState<number>(1);
   const [bulkOpen, setBulkOpen] = useState(false);
+  // One retry key per bulk row until the dialog closes: if a row in the middle fails, pressing
+  // confirm again replays the rows that already moved stock instead of moving it twice.
+  const bulkKeys = useRef(new Map<string, string>());
   const [bulkApplying, setBulkApplying] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   // undefined = ปิด · null = เปิดแบบรวมทุกไซซ์ · string = เปิดไซซ์นั้น
@@ -1803,6 +1962,7 @@ function ProductDetail({
   }, [adjustStockMut, movesCalled, onChanged, product.sku, refetchMoves, t]);
 
   const openBulkAdjust = () => {
+    bulkKeys.current = new Map();
     setBulkDraft(
       Object.fromEntries(product.variants.map((variant) => [`${variant.locationId}\u0000${variant.size}`, 0]))
     );
@@ -1822,7 +1982,7 @@ function ProductDetail({
       ),
     },
     {
-      title: "Size",
+      title: uiText("admin_ui.en_size_b7152"),
       dataIndex: "size",
       key: "size",
       width: 100,
@@ -2020,14 +2180,14 @@ function ProductDetail({
 
   const moveCols = [
     { title: t("admin_products.col_time"), dataIndex: "created_at", key: "t", width: 165,
-      render: (d: string) => new Date(d).toLocaleString() },
+      render: (d: string) => new Date(d).toLocaleString(uiText.locale) },
     { title: t("admin_products.col_type"), dataIndex: "type", key: "type", width: 110,
       render: (moveType: string) => <Tag color={MOVE_COLOR[moveType] || "default"}>{moveType}</Tag> },
     { title: t("admin_products.col_branch"), key: "branch", width: 170,
       render: (_: unknown, move: Movement) => move.location_name || move.branch_code || "—" },
-    { title: "Size", dataIndex: "size", key: "size", width: 60 },
-    { title: "Qty", dataIndex: "qty", key: "qty", width: 60, align: "right" as const },
-    { title: "Order", dataIndex: "ref_order_id", key: "ref", width: 100,
+    { title: uiText("admin_ui.en_size_b7152"), dataIndex: "size", key: "size", width: 60 },
+    { title: uiText("admin_ui.en_qty_1e5ff"), dataIndex: "qty", key: "qty", width: 60, align: "right" as const },
+    { title: uiText("admin_ui.en_order_1d757"), dataIndex: "ref_order_id", key: "ref", width: 100,
       render: (o: string | null) => o ? <Typography.Text code>{o.slice(0, 8)}</Typography.Text> : "—" },
     { title: t("admin_products.col_actor"), dataIndex: "actor", key: "actor", render: (a: string | null) => a || "—" },
   ];
@@ -2394,8 +2554,11 @@ function ProductDetail({
           try {
             for (const [key, delta] of entries) {
               const [locationId, size] = key.split("\u0000");
+              const rowKey = `${key}\u0000${Number(delta)}`;
+              if (!bulkKeys.current.has(rowKey)) bulkKeys.current.set(rowKey, crypto.randomUUID());
               await adjustStockMut({ variables: {
                 sku: product.sku, locationId, size, delta: Number(delta),
+                idempotencyKey: bulkKeys.current.get(rowKey),
               } });
             }
             message.success(t("admin_products.bulk_success", { n: entries.length }));
@@ -2493,6 +2656,7 @@ function ReservedOrdersModal({
   error: string | null;
   onClose: () => void;
 }) {
+  const uiText = useUiText();
   const { t } = useI18n();
   const orders = data?.orders ?? [];
   const truncated = (data?.lineCount ?? 0) > orders.length;
@@ -2500,7 +2664,7 @@ function ReservedOrdersModal({
   const cols = [
     // ถามรวมทุกไซซ์แล้วไม่บอกไซซ์ = พนักงานไม่รู้ว่าของที่ถูกจองคือไซซ์ไหน
     ...(size ? [] : [{
-      title: "Size",
+      title: uiText("admin_ui.en_size_b7152"),
       dataIndex: "size",
       key: "size",
       width: 80,
@@ -2515,7 +2679,7 @@ function ReservedOrdersModal({
             {r.orderId.slice(0, 8)}
           </Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            {new Date(r.createdAt).toLocaleString()}
+            {new Date(r.createdAt).toLocaleString(uiText.locale)}
           </Typography.Text>
         </Space>
       ),

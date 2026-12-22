@@ -18,6 +18,8 @@
 // =============================================================
 
 import { query } from "@/lib/db";
+import QRCode from "qrcode";
+import { taxRequestUrl } from "./taxRequestToken";
 import { sendEmail } from "@/lib/mailer";
 import { deliverToChannel } from "./inbox";
 import {
@@ -38,10 +40,12 @@ export type ReceiptDeliveryResult =
 
 type ReceiptData = {
   orderId: string;
+  taxRequestUrl: string | null;
   docNo: string | null;
   soldAt: string;
   total: number;
   storeName: string | null;
+  storeContactEmail: string | null;
   taxId: string | null;
   vat: { rate: number; taxable: number; exempt: number; vat: number; rounding: number } | null;
   lines: Array<{ name: string; size: string | null; qty: number; amount: number }>;
@@ -55,11 +59,14 @@ type ReceiptData = {
 async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptData | null> {
   const head = await query<any>(
     `SELECT o.id, o.total_amount, o.shipping_fee, o.discount_amount, o.created_at,
+            o.status, o.voided_at,
+            EXISTS(SELECT 1 FROM bms_pos_returns pr WHERE pr.tenant_id=o.tenant_id AND pr.order_id=o.id AND pr.is_void=FALSE) AS has_return,
             COALESCE((SELECT SUM(extra.qty * extra.unit_amount)
                         FROM bms_order_extra_lines extra
                        WHERE extra.tenant_id = o.tenant_id AND extra.order_id = o.id), 0) AS extra_total,
             d.doc_no, d.vat_rate, d.taxable_amount, d.exempt_amount, d.vat_amount, d.rounding_amount,
             COALESCE(t.name, sp.store_name) AS store_name, sp.tax_id, sp.receipt_language_mode,
+            sp.contact_email AS store_contact_email,
             c.email AS customer_email, c.name AS customer_name,
             -- LINE id อยู่ที่ bms_customer_identities ไม่ใช่คอลัมน์บน bms_customers
             -- (7.74 แยก identity ต่อช่องทางออกมา — ลูกค้าคนเดียวมีได้หลายช่องทาง)
@@ -87,22 +94,29 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
        FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
     [tenantId, orderId]
   );
+  const openItems = await query<any>(
+    `SELECT label,qty,line_amount FROM bms_order_open_items
+      WHERE tenant_id=$1 AND order_id=$2 ORDER BY id`, [tenantId, orderId]
+  );
 
   const receiptGross = items.rows.reduce((sum: number, item: any) =>
     sum + Number(item.receipt_unit_price) * Number(item.pack_qty ?? item.qty), 0);
   const productTotalBeforeOrderDiscount = Number(r.total_amount)
     + Number(r.discount_amount ?? 0)
-    - Number(r.extra_total ?? 0);
+    - Number(r.extra_total ?? 0)
+    - openItems.rows.reduce((sum: number, item: any) => sum + Number(item.line_amount), 0);
   const pricingDiscount = Math.round(
     Math.max(0, receiptGross - productTotalBeforeOrderDiscount) * 100
   ) / 100;
 
   return {
     orderId: r.id,
+    taxRequestUrl: r.doc_no && r.status === "COMPLETED" && !r.voided_at && !r.has_return ? taxRequestUrl(tenantId, orderId) : null,
     docNo: r.doc_no ?? null,
     soldAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
     total: Number(r.total_amount) + Number(r.shipping_fee ?? 0),
     storeName: r.store_name ?? null,
+    storeContactEmail: r.store_contact_email ?? null,
     taxId: r.tax_id ?? null,
     // ตัวเลขภาษีมาจากเอกสารที่ออกไปแล้วเท่านั้น — ไม่มีเอกสาร = ไม่พิมพ์บล็อก VAT
     vat: r.doc_no
@@ -115,12 +129,14 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
         }
       : null,
     discountTotal: Math.round((Number(r.discount_amount ?? 0) + pricingDiscount) * 100) / 100,
-    lines: items.rows.map((i: any) => ({
+    lines: [...items.rows.map((i: any) => ({
       name: i.product_name,
       size: i.size && i.size !== "-" ? i.size : null,
       qty: Number(i.pack_qty ?? i.qty),
       amount: Number(i.receipt_unit_price) * Number(i.pack_qty ?? i.qty),
-    })),
+    })), ...openItems.rows.map((i: any) => ({
+      name: i.label, size: null, qty: Number(i.qty), amount: Number(i.line_amount),
+    }))],
     customerEmail: r.customer_email ?? null,
     customerLineId: r.customer_line_id ?? null,
     customerName: r.customer_name ?? null,
@@ -156,6 +172,7 @@ function receiptText(data: ReceiptData): string {
     lines.push(`  VAT ${data.vat.rate}% ฿${money(data.vat.vat, data.languageMode)}`);
     if (data.vat.rounding !== 0) lines.push(`  ${label("ปัดเศษเงินสด", "Cash rounding")} ฿${money(data.vat.rounding, data.languageMode)}`);
   }
+  if (data.taxRequestUrl) lines.push("", label("ขอใบกำกับภาษีเต็มรูป", "Request full tax invoice"), data.taxRequestUrl);
   return lines.join("\n");
 }
 
@@ -187,6 +204,7 @@ function receiptHtml(data: ReceiptData): string {
       <tr><td><strong>${label("รวม", "Total")}</strong></td><td align="right"><strong>฿${money(data.total, data.languageMode)}</strong></td></tr>
       ${vatBlock}
     </table>
+    ${data.taxRequestUrl ? `<p><a href="${escapeHtml(data.taxRequestUrl)}">${label("ขอใบกำกับภาษีเต็มรูป (หรือสแกน QR ในไฟล์แนบ)", "Request full tax invoice (or scan the attached QR)")}</a></p>` : ""}
   </div>`;
 }
 
@@ -229,6 +247,10 @@ export async function sendReceipt(input: {
             : `${receiptLabel(data.languageMode, "ใบเสร็จการซื้อ", "Purchase receipt")}${data.storeName ? ` - ${data.storeName}` : ""}`,
           html: receiptHtml(data),
           text: receiptText(data),
+          attachments: data.taxRequestUrl ? [{ filename: "tax-invoice-request-qr.png", mimeType: "image/png",
+            content: await QRCode.toBuffer(data.taxRequestUrl, { errorCorrectionLevel: "M", margin: 4, width: 400 }) }] : undefined,
+          // ลูกค้ากดตอบใบเสร็จแล้วต้องถึงร้าน ไม่ใช่ถึงอีเมลส่งของแพลตฟอร์ม
+          replyTo: data.storeContactEmail,
         },
         { tenantId: input.tenantId, category: "order" }
       );

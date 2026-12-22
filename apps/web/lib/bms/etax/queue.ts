@@ -19,6 +19,7 @@ import { beginTenantTx } from "../tenant";
 import { etaxEnabledGlobally, resolveProvider, resolveSigner } from "./providers";
 import type { EtaxDocumentData } from "./types";
 import { buildEtaxXml, validateEtaxDocument } from "./xml";
+import { resolveEtaxDocumentCodes } from "../taxMaster";
 
 const MAX_ATTEMPTS = 6;
 
@@ -81,7 +82,7 @@ export async function enqueueTaxDocument(
 ): Promise<void> {
   if (!(await etaxEnabledForTenant(tenantId))) return;
   const sql = `INSERT INTO bms_etax_submissions (tenant_id, document_id, status)
-               VALUES ($1, $2, 'PENDING')
+               SELECT tenant_id,id,'PENDING' FROM bms_tax_documents WHERE tenant_id=$1 AND id=$2 AND cancelled_at IS NULL AND adjustment_kind IS NULL AND doc_type <> 'DEBIT_NOTE'
                ON CONFLICT (document_id) DO NOTHING`;
   // ต้องเข้าคิวใน "ทรานแซกชันเดียวกับที่สร้างเอกสาร" เมื่อผู้เรียกอยู่ในทรานแซกชัน
   // ไม่งั้น FK ชี้ไปหาแถวที่ยังไม่ commit → ล้มทุกครั้งอย่างเงียบ ๆ
@@ -131,16 +132,17 @@ async function loadDocumentData(tenantId: string, documentId: string): Promise<E
        JOIN bms_tenants t ON t.id = d.tenant_id
        LEFT JOIN bms_store_profile s ON s.tenant_id = d.tenant_id
        LEFT JOIN bms_tax_documents prev ON prev.id = d.replaces_document_id
-      WHERE d.tenant_id = $1 AND d.id = $2`,
+      WHERE d.tenant_id = $1 AND d.id = $2 AND d.adjustment_kind IS NULL AND d.doc_type <> 'DEBIT_NOTE'`,
     [tenantId, documentId]
   );
   const d = res.rows[0];
   if (!d) return null;
 
   const items = await query<any>(
-    `SELECT product_sku, product_name, size, qty, unit_price, line_amount, vat_category,
-            pack_unit_name, pack_qty, pack_unit_price
-       FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
+    `SELECT oi.product_sku, oi.product_name, oi.size, oi.qty, oi.unit_price, oi.line_amount, oi.vat_category,
+            oi.pack_unit_name, oi.pack_unit_code, oi.pack_qty, oi.pack_unit_price
+       FROM bms_order_items oi
+      WHERE oi.tenant_id = $1 AND oi.order_id = $2 ORDER BY oi.id`,
     [tenantId, d.order_id]
   );
 
@@ -169,6 +171,7 @@ async function loadDocumentData(tenantId: string, documentId: string): Promise<E
       name: r.product_name + (r.size && r.size !== "-" ? ` (${r.size})` : ""),
       qty: r.pack_qty ?? Number(r.qty),
       unitName: r.pack_unit_name ?? null,
+      unitCode: r.pack_unit_code ?? null,
       unitPrice: Number(r.line_amount) / Number(r.pack_qty ?? r.qty),
       amount: Number(r.line_amount),
       vatCategory: (r.vat_category ?? "UNKNOWN") as "V" | "N" | "UNKNOWN",
@@ -230,8 +233,8 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
         `UPDATE bms_etax_submissions
             SET attempts = attempts + 1, next_attempt_at = now() + ($2 || ' minutes')::interval,
                 updated_at = now()
-          WHERE id = $1`,
-        [claimedId, String(backoffMinutes(claim.rows[0].attempts + 1))]
+          WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, String(backoffMinutes(claim.rows[0].attempts + 1)), tenantId]
       );
       await client.query("COMMIT");
     } catch (err) {
@@ -245,8 +248,8 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
     out.processed++;
 
     const row = await query<{ document_id: string }>(
-      `SELECT document_id FROM bms_etax_submissions WHERE id = $1`,
-      [claimedId]
+      `SELECT document_id FROM bms_etax_submissions WHERE id = $1 AND tenant_id = $2`,
+      [claimedId, tenantId]
     );
     const documentId = row.rows[0]?.document_id;
 
@@ -261,31 +264,33 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
           `UPDATE bms_etax_submissions
               SET status = 'REJECTED', last_error = $2, settled_at = now(),
                   next_attempt_at = NULL, updated_at = now()
-            WHERE id = $1`,
-          [claimedId, problems.join(" · ")]
+            WHERE id = $1 AND tenant_id = $3`,
+          [claimedId, problems.join(" · "), tenantId]
         );
         out.rejected++;
         continue;
       }
 
-      const xml = buildEtaxXml(doc);
+      // Resolve by the immutable document issue date, never by today's code list.
+      const documentCodes = await resolveEtaxDocumentCodes(doc.issueDate);
+      const xml = buildEtaxXml(doc, documentCodes);
       await query(
-        `UPDATE bms_etax_submissions SET xml = $2, status = 'BUILT', built_at = now(), updated_at = now() WHERE id = $1`,
-        [claimedId, xml]
+        `UPDATE bms_etax_submissions SET xml = $2, status = 'BUILT', built_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, xml, tenantId]
       );
 
       const signed = await signer.sign(xml, tenantId);
       await query(
         `UPDATE bms_etax_submissions
             SET signed_xml = $2, status = 'SIGNED', signed_at = now(), updated_at = now()
-          WHERE id = $1`,
-        [claimedId, signed.signedXml]
+          WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, signed.signedXml, tenantId]
       );
 
       const provider = resolveProvider(null);
       await query(
-        `UPDATE bms_etax_submissions SET provider = $2, status = 'SENT', sent_at = now(), updated_at = now() WHERE id = $1`,
-        [claimedId, provider.name]
+        `UPDATE bms_etax_submissions SET provider = $2, status = 'SENT', sent_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, provider.name, tenantId]
       );
 
       const result = await provider.submit(signed.signedXml, doc, tenantId);
@@ -294,8 +299,8 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
           `UPDATE bms_etax_submissions
               SET status = 'ACCEPTED', provider_ref = $2, settled_at = now(),
                   next_attempt_at = NULL, last_error = NULL, updated_at = now()
-            WHERE id = $1`,
-          [claimedId, result.providerRef]
+            WHERE id = $1 AND tenant_id = $3`,
+          [claimedId, result.providerRef, tenantId]
         );
         out.accepted++;
       } else if (result.status === "REJECTED") {
@@ -303,22 +308,22 @@ export async function processEtaxQueue(tenantId: string, limit = 20): Promise<Pr
           `UPDATE bms_etax_submissions
               SET status = 'REJECTED', provider_ref = $2, last_error = $3,
                   settled_at = now(), next_attempt_at = NULL, updated_at = now()
-            WHERE id = $1`,
-          [claimedId, result.providerRef, result.reason]
+            WHERE id = $1 AND tenant_id = $4`,
+          [claimedId, result.providerRef, result.reason, tenantId]
         );
         out.rejected++;
       } else {
         // ส่งแล้วแต่ยังไม่รู้ผล — ปล่อยไว้ที่ SENT แล้วให้ poll ตามทีหลัง
         await query(
-          `UPDATE bms_etax_submissions SET provider_ref = $2, updated_at = now() WHERE id = $1`,
-          [claimedId, result.providerRef]
+          `UPDATE bms_etax_submissions SET provider_ref = $2, updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+          [claimedId, result.providerRef, tenantId]
         );
       }
     } catch (e: any) {
       const message = String(e?.message ?? e);
       await query(
-        `UPDATE bms_etax_submissions SET status = 'FAILED', last_error = $2, updated_at = now() WHERE id = $1`,
-        [claimedId, message]
+        `UPDATE bms_etax_submissions SET status = 'FAILED', last_error = $2, updated_at = now() WHERE id = $1 AND tenant_id = $3`,
+        [claimedId, message, tenantId]
       );
       out.failed++;
     }
@@ -364,7 +369,7 @@ export async function getEtaxSummary(tenantId: string): Promise<EtaxSummary> {
        count(*) FILTER (WHERE s.status = 'REJECTED') AS rejected,
        count(*) FILTER (WHERE s.status = 'FAILED')   AS failed,
        (SELECT count(*) FROM bms_tax_documents d
-         WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL
+         WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL AND d.adjustment_kind IS NULL AND d.doc_type <> 'DEBIT_NOTE'
            AND NOT EXISTS (SELECT 1 FROM bms_etax_submissions x WHERE x.document_id = d.id)
        ) AS not_queued
      FROM bms_etax_submissions s WHERE s.tenant_id = $1`,
@@ -389,7 +394,7 @@ export async function backfillEtaxQueue(tenantId: string, limit = 500): Promise<
     `INSERT INTO bms_etax_submissions (tenant_id, document_id, status)
      SELECT d.tenant_id, d.id, 'PENDING'
        FROM bms_tax_documents d
-      WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL
+      WHERE d.tenant_id = $1 AND d.cancelled_at IS NULL AND d.adjustment_kind IS NULL AND d.doc_type <> 'DEBIT_NOTE'
         AND NOT EXISTS (SELECT 1 FROM bms_etax_submissions x WHERE x.document_id = d.id)
       ORDER BY d.issued_at
       LIMIT $2

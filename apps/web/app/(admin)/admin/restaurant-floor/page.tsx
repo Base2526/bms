@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiText } from "@/lib/useUiText";
+
 import { gql, useMutation, useQuery } from "@apollo/client";
 import {
   Alert, Button, Card, Empty, Form, Input, InputNumber, Modal, Popconfirm,
@@ -13,6 +15,9 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import QRCode from "qrcode";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import RestaurantTableChairs from "@/components/RestaurantTableChairs";
+import RestaurantKioskDevices from "@/components/admin/RestaurantKioskDevices";
+import RestaurantKioskTrace from "@/components/admin/RestaurantKioskTrace";
+import RestaurantKioskAttract from "@/components/admin/RestaurantKioskAttract";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
 import styles from "./page.module.css";
@@ -30,9 +35,16 @@ const Q_BOOTSTRAP = gql`
 const Q_FLOOR = gql`
   query RestaurantFloorAdmin($locationId: ID!) {
     bmsRestaurantFloorAdmin(locationId: $locationId) {
+      publishTableDetails
       areas { id name sortOrder tableCount }
       tables { id areaId code name seats shape positionX positionY blocked active status }
     }
+  }
+`;
+
+const Q_KIOSK_STATE = gql`
+  query RestaurantKioskAdminState($locationId: ID!) {
+    bmsRestaurantKioskAdminState(locationId: $locationId) { active pendingCount }
   }
 `;
 
@@ -72,6 +84,11 @@ const M_SAVE_LAYOUT = gql`
     bmsSaveRestaurantFloorLayout(locationId: $locationId, positions: $positions)
   }
 `;
+const M_SET_CUSTOMER_TABLE_DETAILS = gql`
+  mutation SetRestaurantCustomerTableDetails($locationId: ID!, $publish: Boolean!) {
+    bmsSetRestaurantCustomerTableDetails(locationId: $locationId, publish: $publish)
+  }
+`;
 const M_ISSUE_TABLE_QR = gql`
   mutation IssueRestaurantTableQr($tableId: ID!, $rotate: Boolean) {
     bmsIssueRestaurantTableQr(tableId: $tableId, rotate: $rotate) {
@@ -103,7 +120,8 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 export default function RestaurantFloorPage() {
-  const { t } = useI18n();
+  const uiText = useUiText();
+  const { t, lang } = useI18n();
   const { can, loading: permissionsLoading } = useBmsPermissions();
   const canManage = can("restaurant.floor.manage");
   const bootstrap = useQuery(Q_BOOTSTRAP, { skip: !canManage, fetchPolicy: "cache-and-network" });
@@ -114,8 +132,18 @@ export default function RestaurantFloorPage() {
     skip: !canManage || !locationId,
     fetchPolicy: "cache-and-network",
   });
+  const kioskState = useQuery(Q_KIOSK_STATE, {
+    variables: { locationId: locationId ?? "" },
+    skip: !canManage || !locationId,
+    fetchPolicy: "network-only",
+    pollInterval: 10_000,
+  });
   const areas: Area[] = floor.data?.bmsRestaurantFloorAdmin?.areas ?? [];
-  const tables: DiningTable[] = floor.data?.bmsRestaurantFloorAdmin?.tables ?? [];
+  // Apollo can recreate the table array after a scalar-only floor update. Keep the
+  // table snapshot stable so publishing details does not reset layout/form drafts.
+  const tablesSnapshot = JSON.stringify(floor.data?.bmsRestaurantFloorAdmin?.tables ?? []);
+  const tables: DiningTable[] = useMemo(() => JSON.parse(tablesSnapshot), [tablesSnapshot]);
+  const publishTableDetails = Boolean(floor.data?.bmsRestaurantFloorAdmin?.publishTableDetails);
   const [areaId, setAreaId] = useState<string | null>(null);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [positions, setPositions] = useState<Record<string, Position>>({});
@@ -140,10 +168,26 @@ export default function RestaurantFloorPage() {
   const [updateTable, updateTableState] = useMutation(M_UPDATE_TABLE);
   const [deleteTable] = useMutation(M_DELETE_TABLE);
   const [saveLayout, saveLayoutState] = useMutation(M_SAVE_LAYOUT);
+  const [setCustomerTableDetails, customerTableDetailsState] = useMutation(M_SET_CUSTOMER_TABLE_DETAILS, {
+    update(cache, { data }, { variables }) {
+      const publish = data?.bmsSetRestaurantCustomerTableDetails;
+      if (!variables?.locationId || typeof publish !== "boolean") return;
+      // Update the branch that was submitted, even if the operator has since switched branches.
+      cache.updateQuery({ query: Q_FLOOR, variables: { locationId: variables.locationId } }, (current) => (
+        current ? {
+          ...current,
+          bmsRestaurantFloorAdmin: { ...current.bmsRestaurantFloorAdmin, publishTableDetails: publish },
+        } : current
+      ));
+    },
+  });
   const [issueTableQr, issueTableQrState] = useMutation(M_ISSUE_TABLE_QR);
 
   useEffect(() => {
-    if (!locationId && locations.length) setLocationId(locations[0].id);
+    if (!locationId && locations.length) {
+      const requested = new URLSearchParams(window.location.search).get("locationId");
+      setLocationId(locations.find((location) => location.id === requested)?.id ?? locations[0].id);
+    }
     if (locationId && !locations.some((location) => location.id === locationId)) {
       setLocationId(locations[0]?.id ?? null);
     }
@@ -158,7 +202,7 @@ export default function RestaurantFloorPage() {
     for (const table of tables) next[table.id] = { x: table.positionX, y: table.positionY };
     setPositions(next);
     setDirtyIds(new Set());
-  }, [floor.data]);
+  }, [tables, locationId]);
 
   const selectedTable = useMemo(
     () => tables.find((table) => table.id === selectedTableId) ?? null,
@@ -166,10 +210,7 @@ export default function RestaurantFloorPage() {
   );
 
   useEffect(() => {
-    if (!selectedTable) {
-      tableEditForm.resetFields();
-      return;
-    }
+    if (!selectedTable) return;
     tableEditForm.setFieldsValue({
       name: selectedTable.name,
       seats: selectedTable.seats,
@@ -181,6 +222,16 @@ export default function RestaurantFloorPage() {
 
   async function refreshFloor() {
     await floor.refetch();
+  }
+
+  async function changeCustomerTableDetails(publish: boolean) {
+    if (!locationId) return;
+    try {
+      await setCustomerTableDetails({ variables: { locationId, publish } });
+      message.success(t("admin_restaurant_floor.customer_table_details_saved"));
+    } catch (error) {
+      message.error(errorMessage(error, t("admin_restaurant_floor.action_failed")));
+    }
   }
 
   async function submitArea() {
@@ -363,7 +414,7 @@ export default function RestaurantFloorPage() {
     image.addEventListener("load", () => popup.print(), { once: true });
     image.src = qrImage;
     main.appendChild(image);
-    appendText("h2", "สแกนเพื่อสั่งอาหาร");
+    appendText("h2", uiText("admin_ui.scan_to_order_food_1ff09"));
     appendText("p", "Scan to order");
     doc.body.replaceChildren(main);
   }
@@ -388,24 +439,49 @@ export default function RestaurantFloorPage() {
     <Space direction="vertical" size="large" className={styles.page}>
       <AdminPageHeader title={t("admin_restaurant_floor.title")} />
 
+      {locations.length > 1 && <Card>
+        <label className={styles.branchPicker}>
+          <span>{t("admin_restaurant_floor.branch")}</span>
+          <Select value={locationId} placeholder={t("admin_restaurant_floor.branch_placeholder")}
+            options={locations.map((location) => ({ value: location.id, label: location.name }))}
+            onChange={(value) => {
+              setLocationId(value);
+              setAreaId(null);
+              setSelectedTableId(null);
+            }} />
+        </label>
+      </Card>}
+
+      <Card title={lang === "en" ? "Customer ordering screen" : "จอสั่งอาหารหน้าร้าน"}>
+        {kioskState.error ? <Alert closable type="warning" showIcon message={lang === "en" ? "Screen status is unavailable. Check the POS before changing the URL." : "อ่านสถานะจอไม่ได้ กรุณาตรวจที่ POS ก่อนเปลี่ยน URL"} /> :
+          <Typography.Text>{kioskState.loading && !kioskState.data ? (lang === "en" ? "Loading…" : "กำลังโหลด…") :
+            `${kioskState.data?.bmsRestaurantKioskAdminState?.active ? (lang === "en" ? "Active" : "เปิดใช้งาน") : (lang === "en" ? "Disabled" : "ปิดอยู่")} · ${kioskState.data?.bmsRestaurantKioskAdminState?.pendingCount ?? 0} ${lang === "en" ? "pending requests" : "คำขอรอตรวจ"}`}</Typography.Text>}
+        <p>{lang === "en" ? "Issue, rotate or disable the URL at the paired restaurant POS with an open shift, staff PIN and floor permission. The new URL is shown once. Check pending request codes before closing the shift. The last shift temporarily pauses new requests; the URL stays active." : "ออก หมุน หรือปิด URL ที่ POS ร้านอาหารซึ่งจับคู่เครื่อง เปิดกะ และยืนยัน PIN กับสิทธิ์จัดการผังร้านแล้ว URL ใหม่แสดงครั้งเดียว ตรวจรหัสคำขอค้างก่อนปิดกะ เมื่อปิดกะสุดท้ายจอพักรับคำขอใหม่ชั่วคราวโดย URL ยังใช้ได้"}</p>
+        <Button href="/pos/restaurant?screen=kiosk" type="primary">{lang === "en" ? "Open kiosk work in POS" : "เปิดงานจอสั่งอาหารใน POS"}</Button>
+      </Card>
+
+      <div id="kiosk-trace"><RestaurantKioskTrace key={locationId ?? "none"} locationId={locationId} lang={lang} /></div>
+
+      <RestaurantKioskAttract key={locationId ?? "none"} locationId={locationId} lang={lang} />
+
+      <RestaurantKioskDevices key={locationId ?? "none"} locationId={locationId}
+        locationName={locations.find((location) => location.id === locationId)?.name ?? null} lang={lang} />
+
       <Card className={styles.toolbarCard}>
         <div className={styles.toolbar}>
-          {locations.length > 1 && (
-            <label className={styles.branchPicker}>
-              <span>{t("admin_restaurant_floor.branch")}</span>
-              <Select
-                value={locationId}
-                placeholder={t("admin_restaurant_floor.branch_placeholder")}
-                options={locations.map((location) => ({ value: location.id, label: location.name }))}
-                onChange={(value) => {
-                  setLocationId(value);
-                  setAreaId(null);
-                  setSelectedTableId(null);
-                }}
-              />
-            </label>
-          )}
           <Space wrap>
+            <Space>
+              <Switch
+                checked={publishTableDetails}
+                loading={customerTableDetailsState.loading}
+                disabled={!locationId || floor.loading || !floor.data?.bmsRestaurantFloorAdmin}
+                aria-label={t("admin_restaurant_floor.customer_table_details")}
+                onChange={(checked) => void changeCustomerTableDetails(checked)}
+              />
+              <Tooltip title={t("admin_restaurant_floor.customer_table_details_hint")}>
+                <Typography.Text>{t("admin_restaurant_floor.customer_table_details")}</Typography.Text>
+              </Tooltip>
+            </Space>
             <Typography.Text type={dirtyIds.size ? "warning" : "secondary"}>
               {dirtyIds.size ? t("admin_restaurant_floor.layout_dirty") : t("admin_restaurant_floor.drag_table_hint")}
             </Typography.Text>
@@ -596,6 +672,7 @@ export default function RestaurantFloorPage() {
       </Spin>
 
       <Modal
+        forceRender
         open={Boolean(areaModal)}
         title={areaModal?.mode === "rename" ? t("admin_restaurant_floor.rename_area") : t("admin_restaurant_floor.add_area")}
         okText={t("admin_restaurant_floor.save")}
@@ -636,6 +713,7 @@ export default function RestaurantFloorPage() {
       </Modal>
 
       <Modal
+        forceRender
         open={tableModalOpen}
         title={t("admin_restaurant_floor.add_table")}
         okText={t("admin_restaurant_floor.save")}

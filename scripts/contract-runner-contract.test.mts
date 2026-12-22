@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { summarizeTapFailures } from './testing/tapFailures.mjs';
 
@@ -74,7 +75,7 @@ test('the DB suite is refused on a host that is not this machine, filtered or no
   assert.match(noEnv.stderr, /POSTGRES_HOST \+ POSTGRES_DB/);
 });
 
-test('every test file lands in exactly one mode, and ai-eval is inside one of them', () => {
+test('every contract test lands in exactly one mode, including ai-eval and infra', () => {
   // ชื่อไฟล์คือสัญญา: -db-contract = ต้องมี Postgres · ที่เหลือรันที่ไหนก็ได้
   // ไฟล์ที่ตกทั้งสองโหมดคือไฟล์ที่ไม่มีใครรัน ซึ่งเคยเกิดจริงกับทั้งโฟลเดอร์ ai-eval
   //
@@ -86,21 +87,27 @@ test('every test file lands in exactly one mode, and ai-eval is inside one of th
     assert.equal(out.status, 2, mode);
     const count = /\((\d+) ไฟล์\)/.exec(out.stderr);
     assert.ok(count, `ตัวรันโหมด ${mode} ไม่ได้บอกจำนวนไฟล์: ${out.stderr}`);
-    return { count: Number(count![1]), examples: out.stderr };
+    return { count: Number(count![1]) };
   };
   const pure = seen('pure');
   const db = seen('db');
   const all = seen('all');
   assert.equal(pure.count + db.count, all.count);
   assert.ok(pure.count > 50 && db.count > 20, `${pure.count} + ${db.count}`);
-  // ชุด ai-eval ต้องอยู่ในโหมด pure จริง ไม่ใช่แค่มีไฟล์อยู่บนดิสก์
-  assert.match(pure.examples, /ai-eval\//);
+  // --list คือรายชื่อทั้งหมดที่ตัวรันจะส่งให้ Node จริง; ตัวอย่างชื่อใน error มีเพียงสี่ชื่อแรก
+  // และจะเปลี่ยนเมื่อเพิ่มชุดเทสใหม่ตามลำดับอักษร
+  const listed = run(['pure', '--list']);
+  assert.equal(listed.status, 0, listed.stderr);
+  const listedFiles = JSON.parse(listed.stdout) as string[];
+  assert.ok(listedFiles.some((f) => f.startsWith('scripts/ai-eval/')));
+  assert.ok(listedFiles.includes('scripts/infra/multi-instance-contract.test.mts'));
+  assert.ok(listedFiles.includes('scripts/retail-local-migration-checksum.test.mjs'));
   // และจำนวนที่ตัวรันเห็นต้องตรงกับไฟล์ที่มีอยู่จริง
   const collect = (dir: string, prefix = ''): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
       entry.isDirectory()
-        ? entry.name === 'ai-eval' ? collect(path.join(dir, entry.name), `${entry.name}/`) : []
-        : entry.name.endsWith('.test.mts') ? [`${prefix}${entry.name}`] : []
+        ? ['ai-eval', 'infra'].includes(entry.name) ? collect(path.join(dir, entry.name), `${entry.name}/`) : []
+        : entry.name.endsWith('.test.mts') || (prefix === '' && entry.name === 'retail-local-migration-checksum.test.mjs') ? [`${prefix}${entry.name}`] : []
     );
   assert.equal(all.count, collect(SCRIPTS).length);
 });
@@ -169,6 +176,48 @@ test('the Windows runner bypasses cmd.exe so the full suite is not capped at 8,1
   assert.match(source, /shell: false/);
   assert.doesNotMatch(source, /spawnSync\("npx"/);
   assert.doesNotMatch(source, /7_500/);
+});
+
+// =============================================================
+// --test-force-exit + stdout แบบ pipe = ผลเทสหายเงียบ ๆ แล้วรายงานว่าผ่าน
+// -------------------------------------------------------------
+// เจอจริง 2026-10-30: pharmacy-customer-assistance-contract นับได้ 173 / 198 / 181 / 211
+// เทสในสี่รอบติดกัน fail 0 ทุกรอบ · ลูกเรียก process.exit() ขณะที่ผลเทส 4–59 KB ยังค้างคิว
+// อยู่บน stdout pipe (async บน macOS/Windows) · ดูหัวไฟล์ testing/blocking-stdio.mjs
+// =============================================================
+
+const BLOCKING_STDIO = path.join(SCRIPTS, 'testing', 'blocking-stdio.mjs');
+const runChild = (code: string, preload = true) => spawnSync(process.execPath, [
+  ...(preload ? ['--import', pathToFileURL(BLOCKING_STDIO).href] : []),
+  '--input-type=module', '-e', code,
+], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS: '' } });
+
+test('force-exit never runs without the blocking-stdio preload, and the preload loads before --test', () => {
+  const source = readFileSync(RUNNER, 'utf8');
+  const args = source.slice(source.indexOf('const args = ['), source.indexOf('];', source.indexOf('const args = [')));
+  const preload = args.indexOf('"blocking-stdio.mjs"');
+  assert.ok(preload > 0, 'ตัวรันต้อง --import testing/blocking-stdio.mjs');
+  assert.match(args.slice(0, preload), /"--import",\s*(?:\/\/[^\n]*\n\s*)*pathToFileURL\(path\.join\(SCRIPTS, "testing", $/);
+  assert.ok(preload < args.indexOf('"--test"'), 'preload ต้องมาก่อน --test ไม่งั้นลูกของแต่ละไฟล์ไม่ได้รับ');
+});
+
+test('a process that exits right after a large stdout write still delivers every byte', () => {
+  // 8 MB ในครั้งเดียว: pipe รับได้ราว 64 KB ที่เหลือค้างคิว — ถ้าไม่ blocking ข้อมูลหายทันที
+  const size = 8 * 1024 * 1024;
+  const child = runChild(`process.stdout.write("x".repeat(${size})); process.exit();`);
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout.length, size, 'ผลที่ลูกเขียนก่อน process.exit() ต้องถึงพ่อครบ');
+});
+
+test('if output is still queued at exit anyway, the run fails loudly instead of passing short', () => {
+  // cork = บังคับให้ข้อมูลค้างใน buffer ทุกแพลตฟอร์ม · จำลองวันที่ setBlocking ใช้ไม่ได้
+  const child = runChild('process.stdout.cork(); process.stdout.write("lost"); process.exit();');
+  assert.equal(child.status, 1, 'ข้อมูลหายแต่ exit 0 = เทสหายแล้วอ่านว่าผ่าน');
+  assert.match(child.stderr, /\[blocking-stdio\].*unflushed stdout 4 bytes/);
+  // exit code ที่ไม่ใช่ 0 อยู่แล้วต้องไม่ถูกกลบ
+  assert.equal(runChild('process.stdout.cork(); process.stdout.write("x"); process.exit(3);').status, 3);
+  // และรอบปกติต้องไม่โดนด่านนี้
+  assert.equal(runChild('process.stdout.write("ok"); process.exit();').status, 0);
 });
 
 // =============================================================

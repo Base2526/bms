@@ -1,4 +1,6 @@
-'use client';
+"use client";
+
+import { useUiText, thaiUiText, type UiTranslator } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
 import { Card, Descriptions, Avatar, Tag, Space, Alert, Button, Row, Col, Empty, Upload, Form, Input, Select, message } from "antd";
 import { UserOutlined, ReloadOutlined, CrownOutlined, ShopOutlined, SafetyOutlined, UploadOutlined, SaveOutlined } from "@ant-design/icons";
@@ -8,6 +10,20 @@ import { useTheme } from "@/lib/useTheme";
 import type { ThemeMode } from "@/lib/theme";
 import { getLangCookie, setLangCookie, isLang } from "@/lib/lang";
 import { useI18n } from "@/lib/i18nContext";
+import { useSessionCtx } from "@/lib/session-context";
+import styles from "./profile.module.css";
+
+const permissionGroups = [
+  { key: "care", prefixes: ["clinic", "pharmacy"] },
+  { key: "operations", prefixes: ["operations", "retail_local", "location"] },
+  { key: "catalog", prefixes: ["product", "stock", "inventory", "purchase"] },
+  { key: "sales", prefixes: ["order", "quotation", "shipping", "coupon"] },
+  { key: "pos", prefixes: ["pos", "restaurant", "board_game", "retail"] },
+  { key: "channels", prefixes: ["inbox", "delivery"] },
+  { key: "customers", prefixes: ["customer", "member", "loyalty", "followup", "retention"] },
+  { key: "finance", prefixes: ["payment", "storecredit", "ar", "commission", "tax", "etax", "expense", "bank_reconciliation"] },
+  { key: "admin", prefixes: ["report", "action", "user", "ai_quality", "support"] },
+] as const;
 
 const Q = gql`
   query {
@@ -41,20 +57,47 @@ const M_UPDATE_ME = gql`
   }
 `;
 
-const fmtDate = (v?: string | null) =>
-  v ? new Date(v).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "-";
+const fmtDate = (v?: string | null, uiText: UiTranslator = thaiUiText) =>
+  v ? new Date(v).toLocaleString(uiText.locale, { dateStyle: "medium", timeStyle: "short" }) : "-";
 
 export default function Page() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const [form] = Form.useForm();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
   const [uploadAvatar, { loading: uploadingAvatar }] = useMutation(M_UPLOAD_AVATAR);
   const [updateMe, { loading: saving }] = useMutation(M_UPDATE_ME);
   const [avatarUrl, setAvatarUrl] = useState<string>("");
+  const [permissionSearch, setPermissionSearch] = useState("");
   const { setTheme } = useTheme();
+  const { refreshSession } = useSessionCtx();
   const router = useRouter();
 
   const me = data?.bmsMe;
+  const permissions: string[] = me?.permissions || [];
+  const search = permissionSearch.trim().toLocaleLowerCase();
+  const visiblePermissions = search
+    ? permissions.filter((permission) => permission.toLocaleLowerCase().includes(search))
+    : permissions;
+  const groupedPermissions: { key: string; permissions: string[] }[] = permissionGroups.map((group) => ({
+    key: group.key,
+    permissions: visiblePermissions.filter((permission) => group.prefixes.some((prefix) => permission.startsWith(`${prefix}.`))),
+  }));
+  const otherPermissions = visiblePermissions.filter((permission) =>
+    !permissionGroups.some((group) => group.prefixes.some((prefix) => permission.startsWith(`${prefix}.`))));
+  if (otherPermissions.length) groupedPermissions.push({ key: "other", permissions: otherPermissions });
+  const permissionGroupLabels: Record<string, string> = {
+    care: t("admin_profile.permissions_group_care"),
+    operations: t("admin_profile.permissions_group_operations"),
+    catalog: t("admin_profile.permissions_group_catalog"),
+    sales: t("admin_profile.permissions_group_sales"),
+    pos: t("admin_profile.permissions_group_pos"),
+    channels: t("admin_profile.permissions_group_channels"),
+    customers: t("admin_profile.permissions_group_customers"),
+    finance: t("admin_profile.permissions_group_finance"),
+    admin: t("admin_profile.permissions_group_admin"),
+    other: t("admin_profile.permissions_group_other"),
+  };
 
   useEffect(() => {
     if (!me) return;
@@ -79,8 +122,9 @@ export default function Page() {
       const url = data?.uploadAvatar;
       if (url) {
         setAvatarUrl(url);
+        await refetch();
+        await refreshSession();
         message.success(t("admin_profile.avatar_upload_success"));
-        refetch();
       } else {
         message.error(t("admin_profile.avatar_upload_error"));
       }
@@ -116,7 +160,8 @@ export default function Page() {
           router.refresh();
         }
         message.success(t("admin_profile.save_success"));
-        refetch();
+        await refetch();
+        await refreshSession();
       } else {
         message.error(t("admin_profile.save_error"));
       }
@@ -140,7 +185,13 @@ export default function Page() {
           <Col xs={24} md={8}>
             <Card>
               <Space direction="vertical" align="center" style={{ width: "100%" }} size={12}>
-                <Avatar size={88} src={avatarUrl || undefined} icon={<UserOutlined />} />
+                <Avatar
+                  key={avatarUrl || "no-avatar"}
+                  data-admin-profile-avatar
+                  size={88}
+                  src={avatarUrl || undefined}
+                  icon={<UserOutlined />}
+                />
                 <Upload accept="image/*" showUploadList={false} beforeUpload={handleUpload}>
                   <Button icon={<UploadOutlined />} loading={uploadingAvatar}>
                     {t("admin_profile.change_avatar")}
@@ -228,8 +279,8 @@ export default function Page() {
                 </Row>
 
                 <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small" style={{ marginBottom: 16 }}>
-                  <Descriptions.Item label={t("admin_profile.member_since")} span={2}>{fmtDate(me.created_at)}</Descriptions.Item>
-                  <Descriptions.Item label="User ID" span={2}>
+                  <Descriptions.Item label={t("admin_profile.member_since")} span={2}>{fmtDate(me.created_at, uiText)}</Descriptions.Item>
+                  <Descriptions.Item label={uiText("admin_ui.en_user_id_23bf4")} span={2}>
                     <span style={{ fontFamily: "monospace", fontSize: 12 }}>{me.id}</span>
                   </Descriptions.Item>
                 </Descriptions>
@@ -249,9 +300,9 @@ export default function Page() {
               {me.tenant ? (
                 <Descriptions column={{ xs: 1, sm: 2 }} bordered size="small">
                   <Descriptions.Item label={t("admin_profile.tenant_name")}>{me.tenant.name}</Descriptions.Item>
-                  <Descriptions.Item label="Slug">/{me.tenant.slug}</Descriptions.Item>
+                  <Descriptions.Item label={uiText("admin_ui.en_slug_094da")}>/{me.tenant.slug}</Descriptions.Item>
                   <Descriptions.Item label={t("admin_profile.tenant_plan")}><Tag color="green">{me.tenant.plan}</Tag></Descriptions.Item>
-                  <Descriptions.Item label="Tenant ID">
+                  <Descriptions.Item label={uiText("admin_ui.en_tenant_id_3422c")}>
                     <span style={{ fontFamily: "monospace", fontSize: 12 }}>{me.tenant.id}</span>
                   </Descriptions.Item>
                 </Descriptions>
@@ -260,14 +311,36 @@ export default function Page() {
               )}
             </Card>
 
-            <Card title={<><SafetyOutlined /> {t("admin_profile.permissions_card_title", { count: me.permissions?.length || 0 })}</>}>
-              {me.permissions?.length ? (
-                <Space wrap size={[8, 8]}>
-                  {me.permissions.map((p: string) => <Tag key={p}>{p}</Tag>)}
-                </Space>
-              ) : (
-                <Empty description={t("admin_profile.no_permissions")} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-              )}
+          </Col>
+          <Col span={24}>
+            <Card title={<><SafetyOutlined /> {t("admin_profile.permissions_card_title", { count: permissions.length })}</>}>
+              {permissions.length ? (
+                <>
+                  <Input.Search
+                    className={styles.permissionSearch}
+                    allowClear
+                    value={permissionSearch}
+                    onChange={(event) => setPermissionSearch(event.target.value)}
+                    placeholder={t("admin_profile.permissions_search")}
+                    aria-label={t("admin_profile.permissions_search")}
+                  />
+                  {visiblePermissions.length ? (
+                    <div className={styles.permissionGrid}>
+                      {groupedPermissions.filter((group) => group.permissions.length).map((group) => (
+                        <section className={styles.permissionGroup} key={group.key}>
+                          <div className={styles.permissionGroupHeader}>
+                            <strong>{permissionGroupLabels[group.key]}</strong>
+                            <Tag className={styles.permissionCount}>{group.permissions.length}</Tag>
+                          </div>
+                          <div className={styles.permissionTags}>
+                            {group.permissions.map((permission) => <Tag key={permission}>{permission}</Tag>)}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  ) : <Empty description={t("admin_profile.permissions_no_match")} image={Empty.PRESENTED_IMAGE_SIMPLE} />}
+                </>
+              ) : <Empty description={t("admin_profile.no_permissions")} image={Empty.PRESENTED_IMAGE_SIMPLE} />}
             </Card>
           </Col>
         </Row>

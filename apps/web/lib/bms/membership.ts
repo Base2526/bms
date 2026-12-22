@@ -13,9 +13,13 @@
 // พร้อมกัน ห้ามยิงหลัง commit
 // =============================================================
 
+import crypto from "crypto";
 import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { IdempotencyConflictError, IDEMPOTENCY_CONFLICT_MESSAGE } from "./idempotencyErrors";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
+import { maskPhoneForDevice } from "./phoneMask";
 import {
   composeDiscounts,
   consumedToCoverDeficit,
@@ -97,42 +101,60 @@ export type UpdateLoyaltySettingsInput = Partial<LoyaltySettings>;
 
 export async function updateLoyaltySettings(
   tenantId: string,
-  input: UpdateLoyaltySettingsInput
+  input: UpdateLoyaltySettingsInput,
+  auditActor?: AuditActorInput
 ): Promise<LoyaltySettings> {
-  const cur = await getLoyaltySettings(tenantId);
-  const next: LoyaltySettings = { ...cur, ...input };
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 96))`, [
+      JSON.stringify(["loyalty-settings", tenantId]),
+    ]);
+    const current = await getLoyaltySettingsInTx(client, tenantId);
+    const next: LoyaltySettings = { ...current, ...input };
 
-  // กันค่าที่ทำให้บิลคิดไม่ได้ — DB มี CHECK อยู่แล้วแต่ error ที่นี่อ่านง่ายกว่า
-  if (next.redeemPointsPerUnit <= 0) throw new Error("จำนวนแต้มต่อหน่วยแลกต้องมากกว่า 0");
-  if (next.redeemBahtPerUnit <= 0) throw new Error("มูลค่าบาทต่อหน่วยแลกต้องมากกว่า 0");
-  if (next.maxDiscountPct <= 0 || next.maxDiscountPct > 100) throw new Error("เพดานส่วนลดต้องอยู่ระหว่าง 1–100%");
-  if (next.pointsExpireMonths < 0) throw new Error("อายุแต้มต้องไม่ติดลบ");
-  if (next.earnPointsPerBaht < 0) throw new Error("อัตราได้แต้มต้องไม่ติดลบ");
+    // กันค่าที่ทำให้บิลคิดไม่ได้ — DB มี CHECK อยู่แล้วแต่ error ที่นี่อ่านง่ายกว่า
+    if (next.redeemPointsPerUnit <= 0) throw new Error("จำนวนแต้มต่อหน่วยแลกต้องมากกว่า 0");
+    if (next.redeemBahtPerUnit <= 0) throw new Error("มูลค่าบาทต่อหน่วยแลกต้องมากกว่า 0");
+    if (next.maxDiscountPct <= 0 || next.maxDiscountPct > 100) throw new Error("เพดานส่วนลดต้องอยู่ระหว่าง 1–100%");
+    if (next.pointsExpireMonths < 0) throw new Error("อายุแต้มต้องไม่ติดลบ");
+    if (next.earnPointsPerBaht < 0) throw new Error("อัตราได้แต้มต้องไม่ติดลบ");
 
-  await query(
-    `INSERT INTO bms_loyalty_settings
-       (tenant_id, enabled, earn_mode, earn_points_per_baht, visit_points, earn_min_spend,
-        earn_base, redeem_points_per_unit, redeem_baht_per_unit, redeem_min_points,
-        max_discount_pct, points_expire_months, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
-     ON CONFLICT (tenant_id) DO UPDATE SET
-       enabled = EXCLUDED.enabled,
-       earn_mode = EXCLUDED.earn_mode,
-       earn_points_per_baht = EXCLUDED.earn_points_per_baht,
-       visit_points = EXCLUDED.visit_points,
-       earn_min_spend = EXCLUDED.earn_min_spend,
-       earn_base = EXCLUDED.earn_base,
-       redeem_points_per_unit = EXCLUDED.redeem_points_per_unit,
-       redeem_baht_per_unit = EXCLUDED.redeem_baht_per_unit,
-       redeem_min_points = EXCLUDED.redeem_min_points,
-       max_discount_pct = EXCLUDED.max_discount_pct,
-       points_expire_months = EXCLUDED.points_expire_months,
-       updated_at = now()`,
-    [tenantId, next.enabled, next.earnMode, next.earnPointsPerBaht, next.visitPoints, next.earnMinSpend,
-      next.earnBase, next.redeemPointsPerUnit, next.redeemBahtPerUnit, next.redeemMinPoints,
-      next.maxDiscountPct, next.pointsExpireMonths]
-  );
-  return next;
+    await client.query(
+      `INSERT INTO bms_loyalty_settings
+         (tenant_id, enabled, earn_mode, earn_points_per_baht, visit_points, earn_min_spend,
+          earn_base, redeem_points_per_unit, redeem_baht_per_unit, redeem_min_points,
+          max_discount_pct, points_expire_months, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+       ON CONFLICT (tenant_id) DO UPDATE SET
+         enabled = EXCLUDED.enabled,
+         earn_mode = EXCLUDED.earn_mode,
+         earn_points_per_baht = EXCLUDED.earn_points_per_baht,
+         visit_points = EXCLUDED.visit_points,
+         earn_min_spend = EXCLUDED.earn_min_spend,
+         earn_base = EXCLUDED.earn_base,
+         redeem_points_per_unit = EXCLUDED.redeem_points_per_unit,
+         redeem_baht_per_unit = EXCLUDED.redeem_baht_per_unit,
+         redeem_min_points = EXCLUDED.redeem_min_points,
+         max_discount_pct = EXCLUDED.max_discount_pct,
+         points_expire_months = EXCLUDED.points_expire_months,
+         updated_at = now()`,
+      [tenantId, next.enabled, next.earnMode, next.earnPointsPerBaht, next.visitPoints, next.earnMinSpend,
+        next.earnBase, next.redeemPointsPerUnit, next.redeemBahtPerUnit, next.redeemMinPoints,
+        next.maxDiscountPct, next.pointsExpireMonths]
+    );
+    if (auditActor) await insertAuditInTx(client, {
+      tenantId, ...auditActor, action: "loyalty.settings.update", targetKind: "loyalty_settings",
+      meta: { ...next },
+    });
+    await client.query("COMMIT");
+    return next;
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // ---------------------------------------------------------------
@@ -178,7 +200,11 @@ export type UpsertTierInput = {
   active: boolean;
 };
 
-export async function upsertMembershipTier(tenantId: string, input: UpsertTierInput): Promise<MembershipTier> {
+export async function upsertMembershipTier(
+  tenantId: string,
+  input: UpsertTierInput,
+  auditActor?: AuditActorInput
+): Promise<MembershipTier> {
   const code = input.code.trim().toUpperCase();
   if (!code) throw new Error("ต้องระบุรหัสชั้นสมาชิก");
   if (input.discountType === "PERCENT" && input.discountValue > 100) {
@@ -186,57 +212,102 @@ export async function upsertMembershipTier(tenantId: string, input: UpsertTierIn
   }
   if (input.discountValue < 0) throw new Error("ส่วนลดต้องไม่ติดลบ");
 
-  if (input.id) {
-    const res = await query(
-      `UPDATE bms_membership_tiers
-          SET code = $3, name = $4, discount_type = $5, discount_value = $6,
-              qualify_spend_12m = $7, qualify_points = $8, sort_order = $9, active = $10,
-              updated_at = now()
-        WHERE tenant_id = $1 AND id = $2
-        RETURNING ${TIER_COLUMNS}`,
-      [tenantId, input.id, code, input.name.trim(), input.discountType, input.discountValue,
-        input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
-    );
-    if (!res.rowCount) throw new Error("ไม่พบชั้นสมาชิกนี้");
-    return mapTier(res.rows[0]);
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+    let tier: MembershipTier;
+    if (input.id) {
+      const res = await client.query(
+        `UPDATE bms_membership_tiers
+            SET code = $3, name = $4, discount_type = $5, discount_value = $6,
+                qualify_spend_12m = $7, qualify_points = $8, sort_order = $9, active = $10,
+                updated_at = now()
+          WHERE tenant_id = $1 AND id = $2
+          RETURNING ${TIER_COLUMNS}`,
+        [tenantId, input.id, code, input.name.trim(), input.discountType, input.discountValue,
+          input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
+      );
+      if (!res.rowCount) throw new Error("ไม่พบชั้นสมาชิกนี้");
+      tier = mapTier(res.rows[0]);
+    } else {
+      const res = await client.query(
+        `INSERT INTO bms_membership_tiers
+           (tenant_id, code, name, discount_type, discount_value, qualify_spend_12m,
+            qualify_points, sort_order, active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (tenant_id, code) DO UPDATE SET
+           name = EXCLUDED.name, discount_type = EXCLUDED.discount_type,
+           discount_value = EXCLUDED.discount_value, qualify_spend_12m = EXCLUDED.qualify_spend_12m,
+           qualify_points = EXCLUDED.qualify_points, sort_order = EXCLUDED.sort_order,
+           active = EXCLUDED.active, updated_at = now()
+         RETURNING ${TIER_COLUMNS}`,
+        [tenantId, code, input.name.trim(), input.discountType, input.discountValue,
+          input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
+      );
+      tier = mapTier(res.rows[0]);
+    }
+    if (auditActor) await insertAuditInTx(client, {
+      tenantId, ...auditActor, action: "membership.tier.upsert", target: tier.id,
+      targetKind: "membership_tier", meta: { code: tier.code },
+    });
+    await client.query("COMMIT");
+    return tier;
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
   }
-
-  const res = await query(
-    `INSERT INTO bms_membership_tiers
-       (tenant_id, code, name, discount_type, discount_value, qualify_spend_12m,
-        qualify_points, sort_order, active)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-     ON CONFLICT (tenant_id, code) DO UPDATE SET
-       name = EXCLUDED.name, discount_type = EXCLUDED.discount_type,
-       discount_value = EXCLUDED.discount_value, qualify_spend_12m = EXCLUDED.qualify_spend_12m,
-       qualify_points = EXCLUDED.qualify_points, sort_order = EXCLUDED.sort_order,
-       active = EXCLUDED.active, updated_at = now()
-     RETURNING ${TIER_COLUMNS}`,
-    [tenantId, code, input.name.trim(), input.discountType, input.discountValue,
-      input.qualifySpend12m, input.qualifyPoints, input.sortOrder, input.active]
-  );
-  return mapTier(res.rows[0]);
 }
 
 /**
  * ปิดใช้งานแทนการลบเมื่อยังมีสมาชิกอยู่ในชั้นนั้น — ลบทิ้งจะทำให้ tier_id ของ
  * ลูกค้ากลายเป็น NULL เงียบ ๆ (ON DELETE SET NULL) แล้วส่วนลดหายโดยไม่มีใครรู้
  */
-export async function deleteMembershipTier(tenantId: string, id: string): Promise<{ deleted: boolean; deactivated: boolean }> {
-  const inUse = await query<{ n: string }>(
-    `SELECT COUNT(*) AS n FROM bms_customers WHERE tenant_id = $1 AND tier_id = $2`,
-    [tenantId, id]
-  );
-  if (Number(inUse.rows[0]?.n ?? 0) > 0) {
-    const res = await query(
-      `UPDATE bms_membership_tiers SET active = FALSE, updated_at = now()
-        WHERE tenant_id = $1 AND id = $2`,
+export async function deleteMembershipTier(
+  tenantId: string,
+  id: string,
+  auditActor?: AuditActorInput
+): Promise<{ deleted: boolean; deactivated: boolean }> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: auditActor?.actorUserId });
+    await client.query(
+      `SELECT id FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, id],
+    );
+    const inUse = await client.query<{ n: string }>(
+      `SELECT COUNT(*) AS n FROM bms_customers WHERE tenant_id = $1 AND tier_id = $2`,
       [tenantId, id]
     );
-    return { deleted: false, deactivated: Boolean(res.rowCount) };
+    if (Number(inUse.rows[0]?.n ?? 0) > 0) {
+      const res = await client.query(
+        `UPDATE bms_membership_tiers SET active = FALSE, updated_at = now()
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, id]
+      );
+      const result = { deleted: false, deactivated: Boolean(res.rowCount) };
+      if (auditActor) await insertAuditInTx(client, {
+        tenantId, ...auditActor, action: "membership.tier.delete", target: id,
+        targetKind: "membership_tier", meta: result,
+      });
+      await client.query("COMMIT");
+      return result;
+    }
+    const res = await client.query(`DELETE FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
+    const result = { deleted: Boolean(res.rowCount), deactivated: false };
+    if (auditActor) await insertAuditInTx(client, {
+      tenantId, ...auditActor, action: "membership.tier.delete", target: id,
+      targetKind: "membership_tier", meta: result,
+    });
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
   }
-  const res = await query(`DELETE FROM bms_membership_tiers WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
-  return { deleted: Boolean(res.rowCount), deactivated: false };
 }
 
 // ---------------------------------------------------------------
@@ -276,7 +347,8 @@ export function toPosMemberSummary(member: MemberSummary): PosMemberSummary {
   return {
     customerId: member.customerId,
     name: member.name,
-    phone: member.phone,
+    // POS member search answers a device token; three characters match any phone containing them.
+    phone: maskPhoneForDevice(member.phone),
     memberNo: member.memberNo,
     memberSince: member.memberSince,
     tier: member.tier,
@@ -617,6 +689,8 @@ export async function previewMemberDiscount(args: {
   couponDiscount?: number;
   /** ส่วนลดมือที่หัวหน้าอนุมัติ — พรีวิวต้องรวมด้วย ไม่งั้นยอดที่จอโชว์ไม่ตรงกับที่ createOrder คิด */
   manualDiscount?: number;
+  /** Saved non-discountable service charges still belong to the order's earn basis. */
+  earnExtraAmount?: number;
 }): Promise<MemberDiscountBreakdown & { member: MemberSummary | null } & MemberPreviewLoyalty> {
   const settings = await getLoyaltySettings(args.tenantId);
   const member = args.customerId ? await getMember(args.tenantId, args.customerId) : null;
@@ -632,7 +706,7 @@ export async function previewMemberDiscount(args: {
   // ต้องใช้ฐานเดียวกับ earnPointsForOrderInTx ตอน commit: total_amount (= netTotal)
   // กับ discount_amount (= totalDiscount) ไม่ใช่ subtotal ดิบ
   const earn = evaluatePointsEarn(settings, {
-    netTotal: breakdown.netTotal,
+    netTotal: Math.round((breakdown.netTotal + Math.max(0, args.earnExtraAmount ?? 0)) * 100) / 100,
     discountAmount: breakdown.totalDiscount,
   });
   // ลูกค้าที่มีแถวใน CRM แต่ยังไม่สมัครสมาชิกไม่ได้แต้ม (earnPointsForOrderInTx
@@ -1063,6 +1137,23 @@ export async function listOrderDiscounts(tenantId: string, orderId: string): Pro
   }));
 }
 
+/** Order list reads discounts for up to 200 bills with one tenant-scoped query. */
+export async function listOrderDiscountsBatch(tenantId: string, orderIds: readonly string[]): Promise<Map<string, OrderDiscountLine[]>> {
+  const grouped = new Map<string, OrderDiscountLine[]>();
+  if (!orderIds.length) return grouped;
+  for (const id of orderIds) grouped.set(String(id), []);
+  const res = await query(
+    `SELECT order_id, source, label, amount, points_used FROM bms_order_discounts
+      WHERE tenant_id = $1 AND order_id = ANY($2::uuid[]) ORDER BY order_id, id`,
+    [tenantId, orderIds]
+  );
+  for (const row of res.rows) grouped.get(String(row.order_id))?.push({
+    source: row.source, label: row.label, amount: Number(row.amount),
+    pointsUsed: Number(row.points_used ?? 0),
+  });
+  return grouped;
+}
+
 // ---------------------------------------------------------------
 // ปรับแต้มด้วยมือ / ประวัติ / รายงาน
 // ---------------------------------------------------------------
@@ -1111,15 +1202,35 @@ export async function adjustPoints(args: {
   points: number;
   note: string;
   actorUserId?: string | null;
+  /** Required by the staff mutation; optional only for internal synthetic seed callers. */
+  idempotencyKey?: string;
 }): Promise<{ balance: number }> {
   const points = Math.trunc(args.points);
   if (points === 0) throw new Error("จำนวนแต้มต้องไม่เป็น 0");
   const note = args.note.trim();
   if (!note) throw new Error("ต้องระบุเหตุผลของการปรับแต้ม");
+  const key = args.idempotencyKey?.trim() ?? null;
+  if (args.idempotencyKey !== undefined && (!key || key.length < 8 || key.length > 200))
+    throw new Error("idempotencyKey ไม่ถูกต้อง");
+  const requestHash = key ? crypto.createHash("sha256").update(JSON.stringify({
+    customerId: args.customerId, points, note, actorUserId: args.actorUserId ?? null,
+  })).digest("hex") : null;
 
   const client = await getClient();
   try {
     await beginTenantTx(client, args.tenantId, { editorId: args.actorUserId });
+    if (key) {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [args.tenantId, key]);
+      const prior = await client.query<{ request_hash: string; balance_after: number }>(
+        `SELECT request_hash, balance_after FROM bms_loyalty_adjust_idempotency
+          WHERE tenant_id=$1 AND idempotency_key=$2`, [args.tenantId, key]);
+      if (prior.rowCount) {
+        if (prior.rows[0].request_hash !== requestHash)
+          throw new IdempotencyConflictError(IDEMPOTENCY_CONFLICT_MESSAGE, "loyalty.adjust");
+        await client.query("COMMIT");
+        return { balance: Number(prior.rows[0].balance_after) };
+      }
+    }
     const { balance } = await lockMemberPointsInTx(client, args.tenantId, args.customerId);
     const settings = await getLoyaltySettingsInTx(client, args.tenantId);
 
@@ -1142,6 +1253,12 @@ export async function adjustPoints(args: {
       [args.tenantId, args.actorUserId ?? "system", args.customerId,
         JSON.stringify({ points, note, balanceAfter: next })]
     );
+    if (key) await client.query(
+      `INSERT INTO bms_loyalty_adjust_idempotency
+         (tenant_id, idempotency_key, request_hash, customer_id, balance_after)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [args.tenantId, key, requestHash, args.customerId, next]
+    );
     await client.query("COMMIT");
     return { balance: next };
   } catch (err) {
@@ -1156,7 +1273,10 @@ export async function adjustPoints(args: {
  * ตัดแต้มหมดอายุ — idempotent รันซ้ำได้ (ก้อนที่ consume ครบแล้วไม่ถูกนับอีก)
  * ยังไม่มี cron จริงในระบบนี้ ต้องยิงมือหรือผูก scheduler เพิ่ม
  */
-export async function expireLoyaltyPoints(tenantId: string): Promise<{ customers: number; points: number }> {
+export async function expireLoyaltyPoints(
+  tenantId: string,
+  actor?: AuditActorInput
+): Promise<{ customers: number; points: number }> {
   const settings = await getLoyaltySettings(tenantId);
   if (settings.pointsExpireMonths === 0) return { customers: 0, points: 0 };
 
@@ -1187,6 +1307,17 @@ export async function expireLoyaltyPoints(tenantId: string): Promise<{ customers
           note: `แต้มหมดอายุ ${taken.consumed} แต้ม`,
         });
         await syncPointsBalanceInTx(client, tenantId, row.customer_id);
+        // Points are value: the audit row commits with this customer's EXPIRE ledger row.
+        await insertAuditInTx(client, {
+          tenantId,
+          actor: actor?.actor ?? "system:loyalty-expiry",
+          actorUserId: actor?.actorUserId ?? null,
+          actorKind: actor ? "STAFF" : "SYSTEM",
+          action: "loyalty.expire",
+          target: row.customer_id,
+          targetKind: "customer",
+          meta: { points: taken.consumed },
+        });
         customers += 1;
         totalPoints += taken.consumed;
       }

@@ -52,6 +52,27 @@ const retrieve = (item: CorpusCase) => {
 const describe = (item: CorpusCase) =>
   `${item.locale}${item.context?.pageId ? `/${item.context.pageId}` : ""} "${item.q}"`;
 
+test("the actual capability tool reports 2+1 as conditional, without granting access or claiming shop setup", async () => {
+  for (const locale of ["th", "en"] as const) {
+    for (const allowed of [false, true]) {
+      const permissions = new Set(allowed ? ["board_game.session.manage"] : []);
+      const tool = staffTools(permissions).find(entry => entry.name === "search_system_capabilities")!;
+      const result = await tool.execute({
+        query: locale === "th" ? "เล่น 2 ชั่วโมง แถม 1 ชั่วโมง" : "buy two hours get one free", locale,
+      }, { tenantId: "fake-tenant", surface: "staff", actor: "ai:test", permissions });
+      assert.equal(result.ok, true);
+      if (!result.ok) throw new Error("capability tool failed");
+      const capability = (result.data as any).capabilities[0];
+      assert.equal(capability.id, "board-game.time-promotions");
+      assert.equal(capability.status, "CONDITIONAL");
+      assert.equal(capability.configurationRequired, true);
+      assert.equal(capability.accessible, allowed);
+      assert.deepEqual(capability.missingPermissions, allowed ? [] : ["board_game.session.manage"]);
+      assert.match(capability.limitations, locale === "th" ? /ไม่ได้ยืนยันว่าร้านตั้งโปรแล้ว/ : /does not confirm a shop has configured/);
+    }
+  }
+});
+
 test("the pinned corpus still covers the questions it was written for", () => {
   // 82 questions people actually ask (chips + hand-verified), plus coverage questions for the
   // rest of the catalog, plus 2 guards that must stay unanswerable.
@@ -60,12 +81,14 @@ test("the pinned corpus still covers the questions it was written for", () => {
   //  `/admin/board-game` ที่บัญชี `pos_only` เปิดไม่ได้ — ทุกชุดเป็นคำที่คนหน้าร้านพูดจริง)
   //  +3 จาก `9.89` โต๊ะบอร์ดเกมออกได้หลายบิล: "แยกบิล" เป็นคำที่พนักงานพูดเอง และ
   //  "โต๊ะยังไม่ว่างทั้งที่จ่ายแล้ว" คืออาการที่อ่านเหมือนระบบพัง ทั้งที่เป็นกติกาที่ตั้งใจ
-  assert.equal(CORPUS_REAL_QUESTIONS.length, 99, "a pinned question disappeared or was added without review");
+  //  +2 จากคำถามหน้าร้านจริง: เช็คอินกลุ่มเดียว/ลงโต๊ะครั้งเดียว แต่แยกจ่ายรายคน
+  // +2 bilingual CHAT reservation review questions (10.48), +1 Phase 7 master-drug Draft workflow.
+  assert.equal(CORPUS_REAL_QUESTIONS.length, 104, "a pinned question disappeared or was added without review");
   assert.equal(WORK_ASSISTANT_QUESTION_CORPUS.filter((item) => item.expect === "no-match").length, 2, "empty-answer guards changed");
 
   const seen = new Set<string>();
   for (const item of WORK_ASSISTANT_QUESTION_CORPUS) {
-    const key = `${item.locale}|${item.context?.pageId ?? ""}|${item.context?.currentPath ?? ""}|${item.q}`;
+    const key = `${item.locale}|${item.context?.kind ?? "all"}|${item.context?.pageId ?? ""}|${item.context?.currentPath ?? ""}|${item.q}`;
     assert.ok(!seen.has(key), `duplicate corpus case: ${describe(item)}`);
     seen.add(key);
     if (item.expect === "no-match") {

@@ -11,6 +11,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { query } from '../apps/web/lib/db';
 import {
+  AiUsageAdmissionError,
+  recordByokAiUsage,
   currentYearMonth,
   finalizeAiUsageEvent,
   getAiUsage,
@@ -38,7 +40,9 @@ test('AI usage accounting: fractional cost, one-shot finalize, refunds and quota
     'local test DB required'
   );
   const tenantIds: string[] = [];
+  const rateIds: string[] = [];
   t.after(async () => {
+    if (rateIds.length) await query('DELETE FROM bms_master_ai_rates WHERE id = ANY($1::uuid[])', [rateIds]);
     if (!tenantIds.length) return;
     // notifications ถูกสร้างให้ platform admin *ตัวจริง* เมื่อมี incident — ต้องล้างด้วย
     // ไม่งั้นเทสไปขึ้นกระดิ่งแจ้งเตือนของผู้ใช้จริงบนฐาน dev
@@ -136,6 +140,56 @@ test('AI usage accounting: fractional cost, one-shot finalize, refunds and quota
     assert.equal((await incidents('ai.usage_finalize_failed')).length, 0);
   });
 
+  await t.test('effective-dated rates price each provider response instead of the caller estimate', async () => {
+    const model = `fake-ai-rate-${crypto.randomUUID()}`;
+    for (const [provider, inputRate, outputRate, version] of [
+      ['fake-test-provider', 2, 10, 'fake-v1'],
+      ['fake-second-provider', 4, 20, 'fake-v2'],
+    ] as const) {
+      const inserted = await query(
+        `INSERT INTO bms_master_ai_rates
+          (provider,model,input_usd_per_million,output_usd_per_million,effective_from,source,source_version)
+         VALUES ($1,$2,$3,$4,now()-interval '1 second','FAKE contract rate',$5)
+         RETURNING id`, [provider, model, inputRate, outputRate, version]
+      );
+      rateIds.push(inserted.rows[0].id);
+    }
+    const before = Number((await monthly()).estimated_cost);
+    const id = await reserve('fake_rate_override', model);
+    await recordAiProviderAttempt(id);
+    await recordAiProviderAttempt(id);
+    await finalizeAiUsageEvent(id, {
+      status: 'completed', inputTokens: 1500, outputTokens: 150,
+      estimatedCost: 0.000001, unpricedProviderCalls: 2,
+      providerUsages: [
+        { provider: 'fake-test-provider', model, inputTokens: 1000, outputTokens: 100 },
+        { provider: 'fake-second-provider', model, inputTokens: 500, outputTokens: 50 },
+      ],
+    });
+    const row = await event(id);
+    assert.equal(Number(row.actual_cost_usd), 0.006);
+    assert.equal(Number(row.unpriced_provider_calls), 0);
+    assert.equal(row.meta.rate_card_source, 'DATABASE');
+    assert.equal(row.meta.rate_card_version, 'fake-v1,fake-v2');
+    assert.ok(Math.abs(Number((await monthly()).estimated_cost) - before - 0.006) < 1e-10);
+
+    const partial = await reserve('fake_rate_partial', model);
+    await recordAiProviderAttempt(partial);
+    await recordAiProviderAttempt(partial);
+    await finalizeAiUsageEvent(partial, {
+      status: 'failed', inputTokens: 1000, outputTokens: 100,
+      estimatedCost: 999,
+      providerUsages: [
+        { provider: 'fake-test-provider', model, inputTokens: 1000, outputTokens: 100 },
+        { provider: 'fake-unknown-provider', model, inputTokens: null, outputTokens: null },
+      ],
+    });
+    const partialRow = await event(partial);
+    assert.equal(Number(partialRow.actual_cost_usd), 0.003);
+    assert.equal(Number(partialRow.unpriced_provider_calls), 1);
+    assert.equal(partialRow.meta.cost_status, 'partial_or_unavailable');
+  });
+
   await t.test('finalize is one-shot: a second call cannot double-count cost', async () => {
     const id = await reserve('fake_replay', PRICED_MODEL);
     await recordAiProviderAttempt(id);
@@ -163,7 +217,7 @@ test('AI usage accounting: fractional cost, one-shot finalize, refunds and quota
 
   await t.test('an unknown rate card keeps the tokens and reports unpriced calls instead of a fake $0', async () => {
     const before = await monthly();
-    const id = await reserve('fake_unpriced', UNPRICED_MODEL);
+    const id = await recordByokAiUsage(tenantId, { provider: PROVIDER, model: UNPRICED_MODEL, feature: 'fake_unpriced' });
     await recordAiProviderAttempt(id);
     await recordAiProviderAttempt(id);
     await finalizeAiUsageEvent(id, { status: 'completed', inputTokens: 4_000, outputTokens: 200, providerCalls: 2 });
@@ -195,6 +249,8 @@ test('AI usage accounting: fractional cost, one-shot finalize, refunds and quota
       `UPDATE bms_ai_usage_events SET created_at = now() - interval '30 minutes' WHERE id = ANY($1::uuid[])`,
       [[aborted, unrecorded, finalizeFailed]]
     );
+    // Historical unrecorded attempt is held conservatively; no cost is invented.
+    await query('UPDATE bms_ai_usage_events SET budget_reserved_usd=1 WHERE id=$1', [unrecorded]);
     const before = await monthly();
 
     await getAiUsage(tenantId); // ตัวกวาดถูกเรียกจากที่นี่ (ยังไม่ได้ย้ายไป cron)
@@ -221,23 +277,16 @@ test('AI usage accounting: fractional cost, one-shot finalize, refunds and quota
     );
   });
 
-  await t.test('a provider attempt that cannot be recorded never throws and leaves a trace', async () => {
-    // ⚠️ subtest นี้ใช้เวลา ~5 วินาทีบนเครื่องที่ Redis เข้าไม่ถึง (docker ไม่ได้ publish 6379)
-    // เพราะ reportBmsFailure แจ้ง platform admin จริงแล้วชน NOTIFY_TIMEOUT_MS — **ไม่ใช่การค้าง
-    // และห้าม "แก้" ด้วยการถอด assert ทิ้ง**: การที่ทั้งเส้นยังจบได้ทั้งที่ช่องทางแจ้งเตือนพัง
-    // คือการันตีที่ subtest นี้มีไว้ตรึง (accounting ล้มต้องไม่ทำให้คำตอบลูกค้าล้ม)
-    // id ที่ไม่มีในตาราง: หา tenant ไม่ได้ จึงไม่มี incident ให้เขียน — ต้องไม่ throw เท่านั้น
-    await recordAiProviderAttempt(crypto.randomUUID());
+  await t.test('a provider attempt that cannot be recorded is rejected before network I/O', async () => {
+    // Invalid/closed events must stop admission before spending, without inventing
+    // an incident claiming that a provider was called. Post-I/O failures differ.
+    await assert.rejects(recordAiProviderAttempt(crypto.randomUUID()), AiUsageAdmissionError);
 
     // แถวที่ปิดไปแล้ว: UPDATE ได้ 0 แถวแบบไม่มี error ซึ่งคือรูปของการล้มเงียบ ๆ ที่ต้องมีร่องรอย
     const id = await reserve('fake_closed_row', PRICED_MODEL);
     await recordAiProviderAttempt(id);
     await finalizeAiUsageEvent(id, { status: 'completed', inputTokens: 10, outputTokens: 10, providerCalls: 1 });
-    await recordAiProviderAttempt(id);
-    assert.deepEqual(
-      (await incidents('ai.provider_attempt_unrecorded')).map(r => r.event_id).filter(e => e === id),
-      [id]
-    );
+    await assert.rejects(recordAiProviderAttempt(id), AiUsageAdmissionError);
     assert.equal(Number((await event(id)).provider_calls), 1, 'a closed row must not gain another attempt');
   });
   await t.test('the monthly credit counter equals the sum the events actually hold', async () => {
@@ -272,7 +321,7 @@ test('AI usage accounting: fractional cost, one-shot finalize, refunds and quota
     assert.equal(usage.outputTokens, Number(expected.output));
     // โทเคนต้องไม่ไปโผล่ในหน่วยของโควตา — `count` คือเครดิต ไม่ใช่โทเคน
     assert.equal(usage.count, Number((await monthly()).credits_consumed));
-    assert.equal(usage.limit, 1000, 'free plan quota is 1000 requests, not 1000 tokens');
+    assert.equal(usage.limit, 100, 'free plan quota is 100 points, not tokens');
 
     // ยอดรวมตอบว่าใช้ไปเท่าไร แต่ "ฟีเจอร์ไหนกิน" คือคำถามถัดไปเสมอ
     const breakdown = await listAiUsageBreakdown(tenantId);

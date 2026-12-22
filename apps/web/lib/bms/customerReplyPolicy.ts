@@ -1,5 +1,67 @@
 import type { PaymentAccount } from "./storeProfile";
 import { customerPaymentAccountLines } from "./paymentConfiguration";
+import { isStoreHoursQuestion } from "./customerMessageRouting";
+import { normalizePharmacySafetyText } from "./pharmacy/emergency";
+
+// Scope denials to a sentence/contrast clause, not a fixed-size prefix. A later "but ... done"
+// must still be checked. Preserve sentence separators before taking the shared safety view.
+const BOARD_GAME_CLAIM_DENIAL = /ยังไม่ได้|ไม่ได้|ยังไม่|ไม่สามารถ|\b(?:cannot|can['’]t|could not|couldn['’]t|have not|has not|had not|haven['’]t|hasn['’]t|is not|are not|was not|were not|not yet|never)\b|\bno\s+(?:booking|reservation|action|payment|refund)\b/i;
+const BOARD_GAME_THAI_ACTION = /(?:จอง(?:โต๊ะ)?|รับจอง|บันทึกการจอง|(?:เก็บ|กัน|ล็อก)โต๊ะ|(?:เพิ่ม|ต่อ)เวลา|ต่อให้(?:อีก)?|เลื่อน(?:การจอง|วันจอง)|ยกเลิกการจอง|คืน(?:เงิน|มัดจำ)|(?:แจ้ง|ประสาน).{0,18}(?:พนักงาน|แอดมิน|ทีมงาน)|ส่งต่อ.{0,18}(?:ทีมงาน|พนักงาน)|ส่ง(?:เรื่อง|คำขอ)(?:ให้|ถึง)?(?:พนักงาน|แอดมิน)?|ได้รับเงิน|ยืนยัน(?:การชำระเงิน|การจอง)|ลดให้).{0,45}(?:แล้ว|เรียบร้อย|สำเร็จ|ไว้ให้)/i;
+const BOARD_GAME_FUTURE_ACTION = /(?:เดี๋ยว|จะ).{0,15}(?:จอง|เก็บโต๊ะ|กันโต๊ะ|ล็อกโต๊ะ|ต่อเวลา|เพิ่มเวลา|คืนเงิน|แจ้งพนักงาน|ลดราคา).{0,40}ให้/i;
+const BOARD_GAME_ENGLISH_ACTION = /\b(?:table|booking|reservation|refund|extension|payment|discount|staff|admin)\b.{0,60}\b(?:booked|reserved|confirmed|completed|cancelled|processed|received|notified|applied|extended)\b|\b(?:i|we)(?:['’](?:ve|ll)| have| will)?\s+(?:book(?:ed)?|reserv(?:e|ed)|notif(?:y|ied)|extend(?:ed)?|appl(?:y|ied)|process(?:ed)?|confirm(?:ed)?).{0,45}\b(?:table|booking|reservation|refund|time|payment|discount|staff|admin)\b/i;
+
+export function hasUnsupportedBoardGameActionClaim(reply: string): boolean {
+  // Keep hard line boundaries before the shared normalizer collapses whitespace.
+  const normalized = String(reply ?? "").split(/[\r\n]+/).map(normalizePharmacySafetyText).join("\n");
+  for (const clause of normalized.split(/[\r\n.!?。;]+|แต่|ทว่า|\b(?:but|however)\b/i)) {
+    // Remove only a narrowly worded request receipt, never a following confirmation claim.
+    const text = clause.replace(/(?:ส่ง|รับ|บันทึก)คำขอจอง(?:โต๊ะ)?\s*(?:#[a-f0-9]{8}\s*)?(?:ให้ร้านตรวจ)?(?:เรียบร้อยแล้ว|แล้ว|สำเร็จ)/gi, "")
+      .replace(/\bnot a confirmed table\b|\bno table is confirmed(?: yet)?\b/gi, "");
+    if (BOARD_GAME_CLAIM_DENIAL.test(text)) continue;
+    if (/โต๊ะ(?:ของคุณ)?พร้อมแล้ว|\byour table is ready\b/i.test(text)) return true;
+    if (BOARD_GAME_THAI_ACTION.test(text) || BOARD_GAME_FUTURE_ACTION.test(text) || BOARD_GAME_ENGLISH_ACTION.test(text)) return true;
+  }
+  return false;
+}
+
+/** Called only after the server has created a real retail-goods order. Never proves a table booking. */
+export function boardGameCheckoutFallback(reply: string, english = false): string {
+  return reply && !hasUnsupportedBoardGameActionClaim(reply)
+    ? reply : english ? "Your order has been received." : "รับออร์เดอร์แล้วค่ะ";
+}
+
+export function storeInfoReply(
+  info: {
+    storeName?: string | null;
+    about?: string | null;
+    phone?: string | null;
+    address?: string | null;
+    businessHours?: string | null;
+    shippingPolicy?: string | null;
+    returnPolicy?: string | null;
+  },
+  message: string,
+  english = false,
+  boardGameVisit = false
+): string {
+  const lines: string[] = [];
+  if (info.storeName) lines.push(english ? `Shop name: ${info.storeName}` : `ชื่อร้าน: ${info.storeName}`);
+  if (info.about && (boardGameVisit || /ร้าน(?:อะไร|ชื่ออะไร)|ชื่อร้าน/i.test(message))) lines.push(info.about);
+  if (isStoreHoursQuestion(message) || boardGameVisit) {
+    lines.push(info.businessHours?.trim()
+      ? (english ? `Opening hours: ${info.businessHours}` : `เวลาทำการ: ${info.businessHours}`)
+      : (english ? "The shop has not added its opening hours yet, so I cannot confirm them."
+        : "ร้านยังไม่ได้ระบุเวลาเปิด–ปิดไว้ค่ะ จึงยังยืนยันเวลาทำการไม่ได้ค่ะ"));
+  }
+  if (info.phone && /ติดต่อ|เบอร์|phone|contact/i.test(message)) lines.push(english ? `Phone: ${info.phone}` : `เบอร์ติดต่อ: ${info.phone}`);
+  if (info.address && (boardGameVisit || /ที่อยู่|address|ร้านอยู่/i.test(message))) lines.push(english ? `Address: ${info.address}` : `ที่อยู่ร้าน: ${info.address}`);
+  if (info.shippingPolicy && /ส่ง|shipping/i.test(message)) lines.push(english ? `Shipping policy: ${info.shippingPolicy}` : `นโยบายการจัดส่ง: ${info.shippingPolicy}`);
+  if (info.returnPolicy && /คืน|เปลี่ยน|return/i.test(message)) lines.push(english ? `Return policy: ${info.returnPolicy}` : `นโยบายคืน/เปลี่ยนสินค้า: ${info.returnPolicy}`);
+  if (boardGameVisit) lines.push(english ? "How many people would like to visit, and on which day?" : "สนใจมาเล่นวันไหน และมากี่ท่านคะ");
+  return lines.length ? lines.join("\n") : english
+    ? "The shop has not added those details yet. Please contact the shop to confirm them."
+    : "ร้านยังไม่ได้ระบุรายละเอียดส่วนนี้ไว้ค่ะ กรุณาติดต่อร้านเพื่อยืนยันข้อมูลนะคะ";
+}
 
 const ALTERNATIVE_CATALOG_PATTERN =
   /(?:ขอ)?(?:ดู|ชม|หา)?\s*(?:สินค้า|รุ่น|แบบ|ตัว|อัน|อย่าง)?\s*อื่น(?:ๆ|เพิ่ม|อีก|เพิ่มเติม)?|(?:มี|เอา|ขอ)\s*(?:สินค้า|รุ่น|แบบ|ตัว|อัน|อย่าง)?\s*อื่น/i;
@@ -46,6 +108,18 @@ export type CheckoutReplyStatus = {
   defaultAddressLabel: string | null;
   missingFields: Array<"recipientName" | "phone" | "shippingAddress">;
 };
+
+export function bookingContactNextStepReply(status: CheckoutReplyStatus, english = false): string {
+  if (!status.hasRecipientName) {
+    return english ? "Please provide the booking contact name." : "รบกวนแจ้งชื่อผู้จองค่ะ";
+  }
+  if (!status.hasPhone) {
+    return english ? "Please provide a contact phone number for the booking." : "รบกวนแจ้งเบอร์โทรสำหรับติดต่อเรื่องการจองค่ะ";
+  }
+  return english
+    ? "Contact details are complete. You can continue with the booking; no delivery address is needed."
+    : "ข้อมูลติดต่อครบแล้วค่ะ ดำเนินการจองต่อได้เลย โดยไม่ต้องแจ้งที่อยู่จัดส่งค่ะ";
+}
 
 /**
  * Deterministic post-order guidance. Missing payment configuration intentionally produces no

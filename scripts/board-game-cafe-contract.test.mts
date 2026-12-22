@@ -36,11 +36,12 @@ test("admin manual documents the complete board-game operating boundary in both 
   assert.match(manual, /เกมที่ขายขาดยังเป็นสินค้าและสต็อกปกติ/);
   assert.match(manual, /หยุดเวลาและคิดราคา/);
   assert.match(manual, /ไปเก็บเงินที่ POS/);
-  assert.match(manual, /ยังไม่มีสัญญาสมาชิกรายเดือน\/รายปีหรือที่เก็บเลขบัตรประชาชนแบบเข้ารหัส/);
+  assert.match(manual, /ที่แท็บ วิเคราะห์ เลือกช่วงไม่เกิน 92 วัน/);
+  assert.match(manual, /ข้อมูลก่อน migration 10\.89 อาจประมาณการย้ายโต๊ะ/);
   assert.match(manual, /Board-game cafe: from opening a session to POS settlement/);
   assert.match(manual, /checking one out changes asset status without reducing retail stock/);
-  assert.match(manual, /does not yet provide monthly\/yearly subscription contracts or encrypted national-ID storage/);
-  assert.match(manual, /they do not automatically issue separate receipts/);
+  assert.match(manual, /On Analytics, choose at most 92 days/);
+  assert.match(manual, /Pre-10\.89 table moves may be approximate/);
 });
 
 test("board-game tenant tables have RLS, bms_app grants, revisions and permissions", () => {
@@ -128,8 +129,8 @@ test("board-game payment reuses POS and atomically links the paid bill", () => {
   assert.match(orders, /FROM bms_board_game_group_items[\s\S]{0,200}status = 'ACTIVE'/);
   assert.match(orders, /Board game time \/ ค่าเล่นบอร์ดเกม/);
   // order เก็บทั้งกลุ่มที่ถูกเก็บเงิน และโต๊ะที่บิลนั้นมาจาก — โต๊ะเป็นประวัติ กลุ่มคือสิ่งที่จ่าย
-  assert.match(orders, /boardGameSessionId, boardGameBillingGroupId\]\s*\)/);
-  assert.match(orders, /board_game_session_id,\s*\n\s*board_game_billing_group_id\)/);
+  assert.match(orders, /boardGameSessionId, boardGameBillingGroupId(?:,[^\]]+)?\]\s*\)/);
+  assert.match(orders, /board_game_session_id,\s*\n\s*board_game_billing_group_id\b/);
   assert.match(pos, /UPDATE bms_board_game_billing_groups\s*\n\s*SET status = 'PAID', current_order_id = \$3/);
   assert.match(pos, /board_game\.billing_group_paid/);
   assert.match(pos, /บิลบอร์ดเกมไม่พร้อมรับชำระหรือถูกบิลอื่นชำระแล้ว/);
@@ -264,37 +265,50 @@ test("board-game API routes are admin guarded and scoped by board-game permissio
   }
 });
 
-test("public board-game discovery is explicit, aggregate-only and rate limited", () => {
+test("public board-game discovery is explicit, customer-safe and rate limited", () => {
   const sql = read("db/migrations/9.83__bms_board_game_public_discovery.sql");
-  const service = read("apps/web/lib/bms/boardGameCafe.ts");
+  const detailsSql = read("db/migrations/10.50__bms_board_game_public_table_details.sql");
+  const service = read("apps/web/lib/bms/boardGameCafe.ts")
+    .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const publicRoute = read("apps/web/app/api/board-game/nearby/route.ts");
   const adminRoute = read("apps/web/app/api/bms/board-game/discovery/route.ts");
 
   assert.match(sql, /CREATE TABLE IF NOT EXISTS bms_board_game_public_locations/);
   assert.match(sql, /public_visible\s+BOOLEAN NOT NULL DEFAULT FALSE/);
+  assert.match(detailsSql, /publish_table_details\s+BOOLEAN NOT NULL DEFAULT FALSE/);
   assert.match(sql, /NOT public_visible OR \(latitude IS NOT NULL AND longitude IS NOT NULL\)/);
   assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
   assert.match(sql, /FORCE ROW LEVEL SECURITY/);
   assert.match(sql, /TO bms_app/);
-  assert.match(service, /profile\.public_visible AND location\.active/);
-  assert.match(service, /store\.business_archetype = 'board_game_cafe'/);
-  assert.match(service, /title\.public_visible/);
   // ตัดเฉพาะตัวฟังก์ชัน ไม่ใช่ตั้งแต่ตรงนั้นจนจบไฟล์ — ของที่เขียนทีหลังในไฟล์เดียวกัน
   // (เช่นแพ็กเกจสมาชิกที่อ่าน customer_id) จะทำให้ด่านนี้แดงด้วยเหตุผลที่ไม่ใช่ของมัน
   const publicFn = functionBody(service, /export async function listPublicBoardGameCafes\(/);
+  const chatFn = functionBody(service, /export async function listBoardGameChatBranches\(/);
+  const projection = service.match(/const BOARD_GAME_CAFE_SELECT = `([\s\S]*?)`;/)?.[1];
+  assert.ok(projection, "both channels share exactly one bounded projection");
+  assert.match(publicFn, /profile\.public_visible AND location\.active/);
+  assert.match(projection, /store\.business_archetype = 'board_game_cafe'/);
+  assert.match(projection, /title\.public_visible/);
+  assert.match(projection, /CASE WHEN profile\.publish_table_details/);
+  assert.match(projection, /'area', grouped\.area_name/);
+  assert.match(projection, /'seats', grouped\.seats/);
+  assert.doesNotMatch(projection, /'tableId'|'tableCode'|'tableName'/);
+  assert.match(publicFn, /\$\{BOARD_GAME_CAFE_SELECT\}/);
+  assert.match(chatFn, /\$\{BOARD_GAME_CAFE_SELECT\}/);
   // `9.91`: โต๊ะว่างตัดสินจาก "ที่นั่ง" ไม่ใช่จาก session — หลังรวมโต๊ะ session หลายก้อนนั่งที่เดียวกัน
   // การนับจาก session จึงบอกคนนอกร้านว่าโต๊ะว่างทั้งที่มีคนนั่งอยู่
   assert.match(
-    publicFn,
+    projection,
     /NOT EXISTS \(\s*SELECT 1 FROM bms_board_game_seatings[\s\S]{0,400}?seating\.status = 'ACTIVE'/,
     "public availability must exclude tables held by an active seating"
   );
   assert.doesNotMatch(
-    publicFn,
+    projection,
     /session\.status IN/,
     "occupancy is the seating's, not the session's"
   );
   assert.doesNotMatch(publicFn, /customer_id|display_name AS customer/i);
+  assert.doesNotMatch(projection, /customer_id|display_name AS customer/i);
   assert.match(publicRoute, /rateLimit\(`/);
   assert.doesNotMatch(publicRoute, /authorizeAdminRoute/);
   assert.match(adminRoute, /authorizeAdminRoute\("board_game\.floor\.manage"\)/);

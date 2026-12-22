@@ -56,6 +56,9 @@ async function handlePOST(req: NextRequest) {
   if (!actor.ok) {
     return NextResponse.json({ error: "PIN ไม่ถูกต้อง", reason: actor.reason }, { status: 403 });
   }
+  if (!(await cashierHasPermission(device.tenantId, actor.userId, "pos.sell"))) {
+    return NextResponse.json({ error: await posPermissionDeniedMessage(device.tenantId, "pos.sell") }, { status: 403 });
+  }
 
   // ---- เงินออก: ต้องมีผู้อนุมัติที่กด PIN ของตัวเอง ------------------
   let approvedBy: string | null = null;

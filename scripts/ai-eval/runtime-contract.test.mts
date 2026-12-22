@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { customerStoreFacts, customerStoreMessages, CUSTOMER_STORE_CONTEXT_POLICY } from "../../apps/web/lib/bms/customerStoreContext.ts";
 
 import { understand } from "../../apps/web/lib/bms/nlu.ts";
-import { estimateAiCostUsd } from "../../apps/web/lib/bms/aiUsage.ts";
+import { AiUsageAdmissionError, estimateAiCostUsd } from "../../apps/web/lib/bms/aiUsage.ts";
 import { __toolLoopTest, type ToolLoopOptions, type ToolLoopTestDeps } from "../../apps/web/lib/bms/tools/runtime.ts";
 import {
   assertValidToolRegistry,
@@ -187,6 +188,78 @@ test("plain provider response is returned and usage is finalized", async () => {
   assert.equal(usage[0].payload.inputTokens, 3);
 });
 
+test("successful report file stays in structured tool evidence even if model reply is wrong", async () => {
+  let round = 0;
+  const tool = makeTool({ name: "generate_report", surfaces: ["staff"],
+    execute: async () => ({ ok: true, data: { fileId: 42, fileUrl: "/api/bms/reports/download/42" } }) });
+  const options = baseOptions([tool]);
+  options.execCtx.surface = "staff";
+  const result = await __toolLoopTest.run(options, depsFor(async () =>
+    round++ === 0 ? toolResponse("generate_report", {}) : textResponse("No file was created")));
+  assert.deepEqual(result.generatedReportUrls,["/api/bms/reports/download/42"]);
+  assert.equal(result.trace[0].ok,true);
+});
+
+test("budget denial prevents network I/O and finalizes a zero-attempt refundable reservation", async () => {
+  let networkCalls = 0;
+  const usage: Array<{id: string; payload: any}> = [];
+  const result = await __toolLoopTest.run(baseOptions(), {
+    ...depsFor(async () => { networkCalls++; return textResponse('unexpected'); }, {usage}),
+    recordProviderAttempt: async () => { throw new AiUsageAdmissionError('AI_BUDGET_EXHAUSTED'); },
+  });
+  assert.equal(networkCalls, 0);
+  assert.equal(usage[0].payload.providerCalls, 0);
+  assert.equal(result.trace.length, 0);
+  assert.match(result.reply, /เจ้าหน้าที่/);
+  assert.doesNotMatch(result.reply, /Billing|งบ/);
+});
+
+test("budget denial after a verified write neither replays the write nor loses its result", async () => {
+  let writes = 0, calls = 0, admissions = 0;
+  const usage: Array<{id: string; payload: any}> = [];
+  const tool = makeTool({ name: 'create_order', execute: async () => { writes++; return {ok: true, data: {id: 'FAKE-order'}}; }, fallbackReply: () => 'ยืนยันบันทึกคำสั่งซื้อ FAKE-order แล้ว' });
+  const result = await __toolLoopTest.run(baseOptions([tool]), {
+    ...depsFor(async () => { calls++; return toolResponse('create_order', {}); }, {usage}),
+    recordProviderAttempt: async () => { if (++admissions > 1) throw new AiUsageAdmissionError('AI_BUDGET_EXHAUSTED'); },
+  });
+  assert.equal(writes, 1);
+  assert.equal(calls, 1);
+  assert.equal(result.usedAi, true);
+  assert.equal(result.trace.length, 1);
+  assert.match(result.reply, /FAKE-order/);
+  assert.equal(usage[0].payload.providerCalls, 1);
+});
+
+test("prefetched shop context reaches the first provider request after stale history with one usage event", async () => {
+  const usage: Array<{ id: string; payload: any }> = [];
+  const facts = customerStoreFacts({ ok: true, data: { storeName: "FAKE Cafe", website: "https://example.test" } });
+  let calls = 0;
+  const options = baseOptions([makeTool({ name: "get_store_info" })]);
+  const result = await __toolLoopTest.run({
+    ...options,
+    system: CUSTOMER_STORE_CONTEXT_POLICY,
+    messages: [
+      { role: "user", content: "ร้านอะไรครับ" },
+      { role: "assistant", content: "ไม่มีข้อมูลร้านค่ะ" },
+      { role: "user", content: "มีเว็บให้เข้าไปดูไหม" },
+      ...customerStoreMessages(facts),
+    ],
+  }, depsFor(async (_creds, system, messages) => {
+    calls++;
+    assert.match(JSON.stringify(system), /Current tool facts override earlier assistant/);
+    assert.doesNotMatch(JSON.stringify(system), /https:\/\/example.test/);
+    const last = messages.at(-1);
+    assert.equal(last.role, "user");
+    assert.equal(last.content[0].type, "tool_result");
+    assert.equal(JSON.parse(last.content[0].content).fields.website, "https://example.test");
+    return textResponse("เว็บไซต์ https://example.test ค่ะ");
+  }, { usage }));
+  assert.match(result.reply, /https:\/\/example.test/);
+  assert.equal(calls, 1);
+  assert.equal(usage.length, 1);
+  assert.equal(result.trace.length, 0, "prefetch is not a model-selected tool or write");
+});
+
 test("bounded usage diagnostics are attached when credentials are reserved", async () => {
   let receivedMeta: Record<string, unknown> | undefined;
   await __toolLoopTest.run(
@@ -347,6 +420,7 @@ test("shared DeepSeek timeout falls back once before tools under the same usage 
   assert.equal(usage[0]?.payload.unpricedProviderCalls, 1);
   assert.equal(usage[0]?.payload.meta.runtime_fallback_used, true);
   assert.equal(usage[0]?.payload.meta.providers_attempted, "deepseek,anthropic");
+  assert.deepEqual(usage[0]?.payload.providerUsages.map((item: any) => item.provider), ["anthropic"]);
   assert.deepEqual(
     usage[0]?.payload.providerOutcomes.map((item: any) => [item.provider, item.status]),
     [["deepseek", "failed"], ["anthropic", "completed"]]
@@ -442,6 +516,11 @@ test("cached usage stores total input tokens and cache-adjusted estimated cost",
   // input_tokens เป็นผลรวม จึงบอกไม่ได้ว่า prompt cache hit จริงไหมถ้าไม่มีสองค่านี้
   assert.equal(usage[0]?.payload.cacheReadInputTokens, 300);
   assert.equal(usage[0]?.payload.cacheCreationInputTokens, 200);
+  assert.deepEqual(usage[0]?.payload.providerUsages[0], {
+    provider: "anthropic", model: CREDS.model,
+    inputTokens: 100, outputTokens: 10,
+    cacheCreationInputTokens: 200, cacheReadInputTokens: 300,
+  });
 });
 
 test("usage breakdown is reported as zero, not omitted, when a cache breakpoint is sent but never hits", async () => {
@@ -527,6 +606,7 @@ test("partial provider usage keeps known cost while flagging the call as unprice
   assert.equal(usage[0]?.payload.unpricedProviderCalls, 1);
   assert.equal(usage[0]?.payload.costMeasured, true);
   assert.equal(usage[0]?.payload.estimatedCost, 0.0003);
+  assert.equal(usage[0]?.payload.providerUsages[0].outputTokens, null);
 });
 
 test("unknown tool is rejected, audited, and returned to the model as an error", async () => {

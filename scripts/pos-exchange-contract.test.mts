@@ -42,8 +42,10 @@ test("exchange selection stays scoped to the exact sold variant and caps at refu
   ];
 
   assert.deepEqual(selectedReturnLines(lines, { 101: 9, 102: 0 }), [
-    { orderItemId: 101, packQty: 2 },
+    { orderItemId: "101", packQty: 2 },
   ]);
+  assert.deepEqual(selectedReturnLines([{ orderItemId: "9007199254740993", refundablePackQty: 2 }],
+    { "9007199254740993": 1 }), [{ orderItemId: "9007199254740993", packQty: 1 }]);
 });
 
 test("exchange commits the receipt return before replacing the sale cart", () => {
@@ -108,10 +110,10 @@ test("all three return actions report missing operator credentials instead of si
     source,
     /function ensureReturnOperatorReady\(actionLabel: string\)/
   );
-  assert.match(source, /เลือกพนักงานและใส่ PIN ก่อน\$\{actionLabel\}/);
-  assert.match(full, /ensureReturnOperatorReady\("คืนทั้งบิล"\)/);
-  assert.match(partial, /ensureReturnOperatorReady\("คืนบางรายการ"\)/);
-  assert.match(exchange, /ensureReturnOperatorReady\("ทำบิลเปลี่ยนสินค้า"\)/);
+  assert.match(source, /posText\("เลือกพนักงานและใส่ PIN ก่อน\{v0\}", \{ v0: actionLabel \}\)/);
+  assert.match(full, /ensureReturnOperatorReady\(posText\("คืนทั้งบิล"\)\)/);
+  assert.match(partial, /ensureReturnOperatorReady\(posText\("คืนบางรายการ"\)\)/);
+  assert.match(exchange, /ensureReturnOperatorReady\(posText\("ทำบิลเปลี่ยนสินค้า"\)\)/);
 });
 
 test("partial and full return buttons send the correct modes and show the committed return receipt", () => {
@@ -167,7 +169,7 @@ test("exchange action cannot overwrite a pending sale or start without a selecte
   );
   assert.match(
     source,
-    /ตะกร้าขายปัจจุบันมี \$\{cart\.length\} รายการและจะถูกแทนที่/
+    /posText\("ตะกร้าขายปัจจุบันมี \{v0\} รายการและจะถูกแทนที่[^"\n]+", \{ v0: cart\.length \+ openItems\.length \+ extraLines\.length \}\)/
   );
 });
 
@@ -176,7 +178,9 @@ test("mobile exchange commits the return before replacing the cart and navigates
   const operations = readFileSync(mobileOperationsPath, "utf8");
   const cartSource = readFileSync(mobileCartPath, "utf8");
   const returnCall = source.indexOf("await returnMutation({");
-  const successGuard = source.indexOf("result?.status !== 'RETURNED'");
+  const successGuard = source.indexOf("result?.status !== successStatus");
+  assert.match(source, /action === 'RETURN_FULL' \? 'RETURNED' : 'PARTIAL_RETURNED'/);
+  assert.match(source, /if \(!result\?\.status\)/, "missing server decisions retain the original operation for retry");
   const serverSeed = source.indexOf("result.returnedItems ?? []");
   const cartWrite = source.indexOf(
     "cart.replaceForExchange(replacementLines, replacementMember)"

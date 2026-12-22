@@ -1,11 +1,12 @@
 /**
- * BMS POS — mobile client
+ * BMS POS+ — mobile client
  * GraphQL HTTP เป็นทางอ่าน/สั่งงาน และ GraphQL WS เป็น invalidation hint ระดับแอป
  *
  * @format
  */
 
-import React from 'react';
+import React, { useEffect } from 'react';
+import { loadPosLanguage } from './src/i18n/language';
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/theme/ThemeProvider';
@@ -16,6 +17,7 @@ import { RealtimeProvider } from './src/state/RealtimeContext';
 import { ServerHealthProvider } from './src/state/ServerHealthContext';
 import { BmsGraphqlProvider } from './src/graphql/BmsGraphqlProvider';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import { PrinterProvider } from './src/state/PrinterContext';
 
 function ThemedStatusBar() {
   const { scheme } = useTheme();
@@ -28,6 +30,7 @@ function ThemedStatusBar() {
 }
 
 export default function App() {
+  useEffect(() => { loadPosLanguage(); }, []);
   return (
     <SafeAreaProvider>
       <ThemeProvider>
@@ -41,7 +44,9 @@ export default function App() {
                 <SessionProvider>
                   <RealtimeProvider>
                     <ThemedStatusBar />
-                    <RootNavigator />
+                    <PrinterProvider>
+                      <RootNavigator />
+                    </PrinterProvider>
                   </RealtimeProvider>
                 </SessionProvider>
               </StoreModeProvider>

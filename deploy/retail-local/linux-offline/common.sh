@@ -13,22 +13,28 @@ die() {
 }
 
 require_root() {
-  [[ ${EUID:-$(id -u)} -eq 0 ]] || die "กรุณารันด้วย sudo"
+  [[ ${EUID:-$(id -u)} -eq 0 ]] || die "Run this command with sudo"
 }
 
 require_installed() {
   [[ -f $BMS_ENV_FILE && -f $BMS_COMPOSE_FILE ]] || \
-    die "ยังไม่ได้ตั้งค่าระบบ กรุณารัน sudo bms-retail-local-setup"
+    die "Setup is not complete. Run sudo bms-retail-local-setup"
 }
 
 require_docker() {
-  command -v docker >/dev/null 2>&1 || die "ไม่พบ Docker Engine"
-  docker info >/dev/null 2>&1 || die "Docker Engine ยังไม่พร้อม"
-  docker compose version >/dev/null 2>&1 || die "ไม่พบ Docker Compose v2"
+  command -v docker >/dev/null 2>&1 || die "Docker Engine was not found"
+  docker info >/dev/null 2>&1 || die "Docker Engine is not ready"
+  docker compose version >/dev/null 2>&1 || die "Docker Compose v2 was not found"
 }
 
 compose() {
-  docker compose --env-file "$BMS_ENV_FILE" -f "$BMS_COMPOSE_FILE" "$@"
+  # The LAN gateway belongs to the "lan" profile and is part of the stack only after
+  # `bms-retail-local-lan enable` (stop/ps/backup then include it too).
+  local profile=()
+  if [[ -f $BMS_ENV_FILE ]] && grep -qx 'BMS_LOCAL_LAN_ENABLED=1' "$BMS_ENV_FILE"; then
+    profile=(--profile lan)
+  fi
+  docker compose --env-file "$BMS_ENV_FILE" -f "$BMS_COMPOSE_FILE" ${profile[@]+"${profile[@]}"} "$@"
 }
 
 env_value() {
@@ -51,5 +57,20 @@ wait_healthy() {
     sleep 3
   done
   compose ps >&2 || true
-  die "ระบบไม่ healthy ภายใน 240 วินาที กรุณารัน sudo bms-retail-local-doctor"
+  die "System health check timed out after 240 seconds. Run sudo bms-retail-local-doctor"
+}
+
+# Free space on the filesystem holding a path, as a whole percentage of its size.
+free_percent() {
+  df -P "$1" 2>/dev/null | awk 'NR == 2 { used = $5; sub(/%$/, "", used); if (used ~ /^[0-9]+$/) print 100 - used; else exit 1 }'
+}
+
+# pass at 15 % free or more, warn below 15 %, fail below 5 % (the database shares this disk).
+disk_level() {
+  local percent=$1
+  [[ $percent =~ ^[0-9]+$ ]] || { printf 'unknown\n'; return; }
+  if (( percent < 5 )); then printf 'fail\n'
+  elif (( percent < 15 )); then printf 'warn\n'
+  else printf 'pass\n'
+  fi
 }

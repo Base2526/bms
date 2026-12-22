@@ -3,7 +3,7 @@ export const runtime = "nodejs";
 
 import { ApolloServer } from "@apollo/server";
 import { startServerAndCreateNextHandler } from "@as-integrations/next";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 import { buildBmsGraphqlSchema } from "@/graphql/schema";
 
@@ -25,13 +25,17 @@ import { uploadProcess } from "graphql-upload-nextjs";
 import { metricsPlugin } from "@/graphql/metricsPlugin";
 import { ensureBmsGraphqlErrorCode } from "@/graphql/mobileErrorContract";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { graphqlRequestLimitsRule } from "@/graphql/requestLimits";
+import { validGraphqlUploadMap } from "@/graphql/uploadMap";
+import { readBoundedBodyBytes, readBoundedFormData } from "@/lib/bms/webhookBody";
 
 const schema = buildBmsGraphqlSchema();
 
 const server = new ApolloServer({
   schema,
   introspection: process.env.NODE_ENV !== "production",
-  csrfPrevention: false,
+  csrfPrevention: true,
+  validationRules: [graphqlRequestLimitsRule],
   formatError: ensureBmsGraphqlErrorCode,
   // latency/error rate ต่อ operation → /admin/system-health (fail-open, ไม่ throw)
   plugins: [metricsPlugin()],
@@ -67,7 +71,7 @@ async function createContext(request: NextRequest) {
     admin = null;
   } else if (scope === "admin") {
     // ✅ admin panel ใช้ cookie
-    admin = verifyAdminSession();
+    admin = await verifyAdminSession();
 
     // (optional) ถ้าอนาคต admin app ใช้ Bearer ก็เปิดบรรทัดนี้:
     // if (!admin) admin = verifyAdminFromRequest(request);
@@ -75,7 +79,7 @@ async function createContext(request: NextRequest) {
     // Redis session revocation (lib/redisSession.ts) — the JWT can still be
     // cryptographically valid (not yet `exp`) but the admin logged out, so this
     // is the actual enforcement point for "logout means logged out now".
-    // Fail-open: Redis error or a pre-existing token with no `jti` → still trusted.
+    // Redis failure or a token without a registry id denies admin access.
     if (admin && !(await isAdminSessionActive(admin.jti))) {
       admin = null;
     }
@@ -91,7 +95,7 @@ async function createContext(request: NextRequest) {
     // (เช่นหน้า fake-data ลบร้าน scenario ที่กำลัง drill-down อยู่) และสิทธิ์ platform
     // admin อาจถูกถอดภายหลัง จึงต้องยืนยันทั้งสองอย่างสดก่อนใช้เป็น authority.
     if (admin) {
-      const cookieStore = cookies();
+      const cookieStore = await cookies();
       const actingCookie = cookieStore.get(ACT_TENANT_COOKIE)?.value;
       const act = verifyActTenant(actingCookie);
       const boundToCurrentPlatformAdmin =
@@ -117,8 +121,8 @@ async function createContext(request: NextRequest) {
     user = null;
   } else {
     // ✅ web ใช้ cookie
-    user = verifyUserSession();
-    admin = verifyAdminSession();
+    user = await verifyUserSession();
+    admin = await verifyAdminSession();
 
     // Some shared/public GraphQL calls intentionally accept an admin cookie
     // under web scope. They must receive the same fresh/revocable identity as
@@ -141,12 +145,76 @@ const handler = startServerAndCreateNextHandler<NextRequest>(server, {
   context: createContext,
 });
 
+const MAX_GRAPHQL_JSON_BYTES = 1024 * 1024;
+const MAX_GRAPHQL_MULTIPART_BYTES = 64 * 1024 * 1024;
+const MAX_GRAPHQL_FILE_BYTES = 25 * 1024 * 1024;
+
+const SAFE_GRAPHQL_UPLOAD_TYPES = [
+  "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif",
+  "image/bmp", "image/tiff", "image/heic", "image/heif",
+  "audio/webm", "audio/ogg", "audio/mpeg", "audio/wav", "audio/mp4", "audio/aac",
+  // MediaRecorder commonly labels audio containers as video before the
+  // resolver normalizes them to their audio MIME.
+  "video/webm", "video/mp4",
+];
+
+function isSameOriginBrowserRequest(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return true; // native/server clients do not send Origin
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",", 1)[0]?.trim();
+    const requestHost = (forwardedHost || request.headers.get("host") || request.nextUrl.host)
+      .toLowerCase();
+    return originHost === requestHost;
+  } catch {
+    return false;
+  }
+}
+
 const requestHandler = async (request: NextRequest) => {
   const contentType = request.headers.get("content-type") || "";
 
-  if (contentType.includes("multipart/form-data")) {
+  if (request.method === "POST" && !isSameOriginBrowserRequest(request)) {
+    return NextResponse.json({ errors: [{ message: "Cross-origin request denied" }] }, { status: 403 });
+  }
+
+  if (request.method === "POST" && contentType.toLowerCase().includes("multipart/form-data")) {
+    const body = await readBoundedFormData(request, MAX_GRAPHQL_MULTIPART_BYTES);
+    if (!body.ok) return NextResponse.json({ errors: [{ message: body.error }] }, { status: body.status });
+    if (!validGraphqlUploadMap(body.form)) {
+      return NextResponse.json({ errors: [{ message: "Invalid GraphQL upload map" }] }, { status: 400 });
+    }
     const context = await createContext(request);
-    return uploadProcess(request, context, server as any);
+    // The bounded body has already been parsed once; the uploader receives that FormData.
+    return uploadProcess({ formData: async () => body.form, headers: request.headers }, context, server as any, {
+      allowedTypes: SAFE_GRAPHQL_UPLOAD_TYPES,
+      maxFileSize: MAX_GRAPHQL_FILE_BYTES,
+    });
+  }
+
+  if (request.method === "POST") {
+    const body = await readBoundedBodyBytes(request, MAX_GRAPHQL_JSON_BYTES);
+    if (!body.ok) return NextResponse.json({ errors: [{ message: "GraphQL request is too large" }] }, { status: 413 });
+    // The Next Apollo integration parses JSON before Apollo can format an error.
+    if (contentType.toLowerCase().includes("application/json")) {
+      try {
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body.bytes));
+      } catch {
+        return NextResponse.json(
+          { errors: [{ message: "Invalid JSON request body", extensions: { code: "BAD_REQUEST" } }] },
+          { status: 400 }
+        );
+      }
+    }
+    const headers = new Headers(request.headers);
+    headers.delete("content-length");
+    headers.delete("transfer-encoding");
+    request = new NextRequest(request.url, {
+      method: "POST",
+      headers,
+      body: Buffer.from(body.bytes),
+    });
   }
 
   return handler(request);

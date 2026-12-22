@@ -4,6 +4,7 @@ import {
   cashVariance,
   drawerExpectedFrom,
   parseAmountInput,
+  parseDrawerCountInput,
   summarizeMovements,
   validateCashOut,
 } from '../src/lib/shiftMath';
@@ -115,6 +116,16 @@ describe('shiftMath', () => {
     expect(parseAmountInput('0').ok).toBe(false);
     expect(parseAmountInput('-5').ok).toBe(false);
     expect(parseAmountInput('120.505')).toEqual({ ok: true, amount: 120.51 });
+  });
+
+  it('ยอดที่นับในลิ้นชักรับศูนย์ได้ แต่ไม่รับค่าติดลบหรือทศนิยมเกิน 2 ตำแหน่ง', () => {
+    expect(parseDrawerCountInput('0')).toEqual({ ok: true, amount: 0 });
+    expect(parseDrawerCountInput(' 500 ')).toEqual({ ok: true, amount: 500 });
+    expect(parseDrawerCountInput('705.25')).toEqual({ ok: true, amount: 705.25 });
+    expect(parseDrawerCountInput('500.')).toEqual({ ok: true, amount: 500 });
+    for (const text of ['', '  ', '0.00500', '120.505', '-5', '1,000', 'abc', '.5', '1e3', 'Infinity']) {
+      expect(parseDrawerCountInput(text).ok).toBe(false);
+    }
   });
 
   it('เบิกเงินเกินที่มีในลิ้นชักไม่ได้', () => {

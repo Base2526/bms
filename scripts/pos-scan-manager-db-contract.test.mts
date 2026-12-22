@@ -59,8 +59,9 @@ test("purchase receipt keeps location, movement, audit and retry result in one t
   assert.doesNotMatch(service, /unitCost: ln\.unitCost/);
   assert.match(service, /const auditActor = String\(options\.audit\?\.actor \?\? actor/);
   const auditAt = service.indexOf("INSERT INTO bms_audit_log");
-  const commitAt = service.indexOf('client.query("COMMIT")', auditAt);
-  assert.ok(auditAt >= 0 && commitAt > auditAt, "purchase.receive audit must be written before COMMIT");
+  assert.ok(auditAt >= 0);
+  const wrapper=service.slice(service.indexOf('export async function receivePurchaseOrder('),service.indexOf('export async function notifyPurchaseRestock'));
+  assert.match(wrapper,/await receivePurchaseOrderInTx[\s\S]*client.query\(success \? "COMMIT" : "ROLLBACK"\)/);
 });
 
 test("admin receive also opts into the in-transaction purchase audit", async () => {
@@ -69,11 +70,8 @@ test("admin receive also opts into the in-transaction purchase audit", async () 
   assert.doesNotMatch(resolver, /await audit\(ctx, "purchase\.receive"/);
 });
 
-test("AI purchase receive relies on the service transaction instead of a duplicate post-commit audit", async () => {
+test("AI catalog does not expose the retired direct purchase receive tool", async () => {
   const catalog = await read("apps/web/lib/bms/tools/catalog.ts");
-  const start = catalog.indexOf("const receivePurchaseOrderTool");
-  const end = catalog.indexOf("const upsertCustomerTool", start);
-  const block = catalog.slice(start, end);
-  assert.match(block, /receivePurchaseOrder\([\s\S]*ec\.ctx\?\.admin\?\.id \?\? null,[\s\S]*surface: `ai:\$\{ec\.surface\}`/);
-  assert.doesNotMatch(block, /auditWrite\(/);
+  assert.doesNotMatch(catalog, /name:\s*["']receive_purchase_order["']|receivePurchaseOrder\(/);
+  assert.match(catalog, /name:\s*["']get_purchase_order["']/);
 });

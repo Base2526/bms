@@ -1,8 +1,10 @@
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { getInventoryActionCenter, getOperationalAlerts } from "./dashboard";
+import { getInventoryAnomalies } from "./inventoryAnomalies";
 import { listChannelHealth } from "./channelHealth";
 import { listChannelsMasked } from "./channels";
+import { refreshActionSourceItemsInTx, verifyActionSourceResolvedInTx } from "./actionSourceItems";
 
 export const ACTION_STATUSES = ["NEW", "ACCEPTED", "COMPLETED", "DISMISSED", "EXPIRED"] as const;
 export type ActionStatus = (typeof ACTION_STATUSES)[number];
@@ -106,12 +108,20 @@ const row = (r: any) => ({
   measuredOutcome: r.measured_outcome,
   firstSeenAt: r.first_seen_at?.toISOString?.() ?? r.first_seen_at,
   lastSeenAt: r.last_seen_at?.toISOString?.() ?? r.last_seen_at,
+  sourceType: r.source_type ?? null,
+  sourceId: r.source_id ?? null,
+  sourceLocationId: r.source_location_id ?? null,
+  sourceState: r.source_state ?? null,
+  resolutionState: r.resolution_state ?? null,
+  sourceFirstSeenAt: r.source_first_seen_at?.toISOString?.() ?? r.source_first_seen_at ?? null,
+  sourceVerifiedAt: r.source_verified_at?.toISOString?.() ?? r.source_verified_at ?? null,
 });
 
 async function collectSignals(tenantId: string): Promise<Signal[]> {
-  const [ops, inventory, margin, retention, sales, pos, customerQuality, duplicateCustomers, paymentConflicts, orderOutliers, channelHealth, channelConfig, deliverySignals] = await Promise.all([
+  const [ops, inventory, inventoryAnomalies, margin, retention, sales, pos, customerQuality, duplicateCustomers, paymentConflicts, orderOutliers, channelHealth, channelConfig, deliverySignals] = await Promise.all([
     getOperationalAlerts(tenantId),
     getInventoryActionCenter(tenantId, 30, 30, 20),
+    getInventoryAnomalies({ tenantId, limit: 100 }),
     query<any>(`SELECT
       COUNT(*) FILTER (WHERE cost_price IS NOT NULL AND price <= cost_price)::int AS non_positive_count,
       COUNT(*) FILTER (WHERE cost_price IS NULL)::int AS missing_cost_count,
@@ -182,11 +192,14 @@ async function collectSignals(tenantId: string): Promise<Signal[]> {
   const signals: Signal[] = [...deliverySignals];
   const add = (condition: boolean, signal: Signal) => { if (condition) signals.push(signal); };
   add(ops.chatWaitingCount > 0, { key:"ops:chat-waiting",category:"SALES",priority:"CRITICAL",title:"ตอบลูกค้าที่กำลังรอ",titleEn:"Reply to waiting customers",evidence:{count:ops.chatWaitingCount},expectedImpact:"ลดโอกาสเสียลูกค้าจากการตอบช้า",expectedImpactEn:"Reduce lost customers caused by slow replies",confidence:.95,dueHours:1,deepLink:"/admin/inbox" });
-  add(ops.slipPendingCount > 0, { key:"ops:slip-pending",category:"OPERATIONS",priority:"HIGH",title:"ตรวจสลิปรออนุมัติ",titleEn:"Review pending payment slips",evidence:{count:ops.slipPendingCount},expectedImpact:"ปลดออเดอร์ให้เดินหน้าต่อและลดเวลารอชำระ",expectedImpactEn:"Release orders for processing and reduce payment wait time",confidence:1,dueHours:4,deepLink:"/admin/payment?status=PENDING" });
-  add(ops.packingOverdueCount > 0, { key:"ops:packing-overdue",category:"OPERATIONS",priority:"HIGH",title:"เร่งออเดอร์แพ็กเกินกำหนด",titleEn:"Resolve overdue packing orders",evidence:{count:ops.packingOverdueCount},expectedImpact:"ลดการส่งล่าช้าและข้อร้องเรียน",expectedImpactEn:"Reduce late shipments and complaints",confidence:1,dueHours:4,deepLink:"/admin/orders?status=PACKING" });
+  // Payment slips and packing orders are persisted as exact source-linked actions below.
   add(inventory.summary.stockoutWithin7DaysCount > 0, { key:"stock:stockout-7d",category:"STOCK",priority:"HIGH",title:"ทบทวนสินค้าที่เสี่ยงหมดใน 7 วัน",titleEn:"Review variants at risk of stocking out within 7 days",evidence:{count:inventory.summary.stockoutWithin7DaysCount,suggestedUnits:inventory.summary.totalSuggestedQty},expectedImpact:"ลด Lost sales จากของหมด",expectedImpactEn:"Reduce lost sales caused by stock-outs",confidence:.75,dueHours:24,deepLink:"/admin/purchase" });
   add(inventory.summary.slowMovingCount > 0, { key:"stock:slow-moving",category:"STOCK",priority:"MEDIUM",title:"จัดการสินค้าขายช้าและเงินจม",titleEn:"Act on slow-moving and dead stock",evidence:{count:inventory.summary.slowMovingCount},expectedImpact:"คืนเงินสดจากสต็อกที่หมุนช้า",expectedImpactEn:"Release cash trapped in slow inventory",confidence:.7,dueHours:72,deepLink:"/admin/products" });
   add(inventory.summary.expiringLotCount > 0, { key:"stock:expiring",category:"STOCK",priority:"HIGH",title:"จัดการล็อตใกล้หมดอายุ",titleEn:"Act on expiring inventory lots",evidence:{count:inventory.summary.expiringLotCount,units:inventory.summary.expiringUnits},expectedImpact:"ลดของเสียจากหมดอายุด้วย FEFO, ลดราคา หรือโอนสาขา",expectedImpactEn:"Reduce expiry waste with FEFO, markdowns, or transfers",confidence:.95,dueHours:24,deepLink:"/admin/products" });
+  const criticalInventoryAnomalies = inventoryAnomalies.items.filter((item) => item.severity === "CRITICAL");
+  const highInventoryAnomalies = inventoryAnomalies.items.filter((item) => item.severity === "HIGH");
+  add(criticalInventoryAnomalies.length > 0, { key:"stock:integrity-critical",category:"STOCK",priority:"CRITICAL",title:"ตรวจความไม่สอดคล้องของสต็อกที่กระทบยอดพร้อมใช้",titleEn:"Review critical inventory integrity mismatches",evidence:{count:criticalInventoryAnomalies.length,totalDetected:inventoryAnomalies.totalCount,codes:[...new Set(criticalInventoryAnomalies.map((item) => item.code))]},expectedImpact:"หยุดการตัดสินใจจากยอดจองหรือล็อตที่ไม่ตรงกับแหล่งอ้างอิง",expectedImpactEn:"Prevent decisions based on reservations or lot totals that disagree with source records",confidence:1,dueHours:1,deepLink:"/admin/dashboard?focus=inventory-anomalies" });
+  add(highInventoryAnomalies.length > 0, { key:"stock:anomaly-review",category:"STOCK",priority:"HIGH",title:"ตรวจเหตุการณ์สต็อกผิดปกติ",titleEn:"Review unusual inventory activity",evidence:{count:highInventoryAnomalies.length,totalDetected:inventoryAnomalies.totalCount,codes:[...new Set(highInventoryAnomalies.map((item) => item.code))]},expectedImpact:"ลดความเสียหายจากรายการปรับยอด ของเสีย การโอน หรือ PO ที่ค้างผิดปกติ",expectedImpactEn:"Reduce losses from unusual adjustments, wastage, transfers, or stale purchase orders",confidence:.9,dueHours:24,deepLink:"/admin/dashboard?focus=inventory-anomalies" });
   add(Number(margin.rows[0]?.non_positive_count)>0, { key:"margin:non-positive",category:"MARGIN",priority:"HIGH",title:"ตรวจสินค้าที่ราคาขายไม่สูงกว่าทุน",titleEn:"Review products priced at or below cost",evidence:{count:Number(margin.rows[0]?.non_positive_count)},expectedImpact:"หยุดการขายที่ไม่สร้างกำไรขั้นต้น",expectedImpactEn:"Stop sales that produce no gross margin",confidence:.9,dueHours:24,deepLink:"/admin/products" });
   add(Number(margin.rows[0]?.missing_cost_count)>0, { key:"margin:missing-cost",category:"MARGIN",priority:"HIGH",title:"เติมต้นทุนสินค้าที่หาย",titleEn:"Complete missing product costs",evidence:{count:Number(margin.rows[0]?.missing_cost_count)},expectedImpact:"ทำให้รายงานกำไรไม่ตีต้นทุนที่หายเป็นศูนย์",expectedImpactEn:"Prevent profit reports from treating missing costs as zero",confidence:1,dueHours:24,deepLink:"/admin/products" });
   add(Number(margin.rows[0]?.zero_price_count)>0, { key:"margin:zero-price",category:"MARGIN",priority:"HIGH",title:"ตรวจสินค้าที่ราคาขายเป็นศูนย์",titleEn:"Review zero-priced products",evidence:{count:Number(margin.rows[0]?.zero_price_count)},expectedImpact:"ยืนยันว่าราคาศูนย์เป็นของแจกโดยตั้งใจ ไม่ใช่ข้อมูลผิด",expectedImpactEn:"Confirm zero prices are intentional giveaways rather than bad data",confidence:1,dueHours:24,deepLink:"/admin/products" });
@@ -223,11 +236,13 @@ export async function refreshActions(tenantId: string): Promise<number> {
         [tenantId, `${businessDate}:${s.key}`, s.category, s.priority, s.title, s.titleEn, JSON.stringify(s.evidence), s.expectedImpact, s.expectedImpactEn, s.confidence, s.dueHours, s.deepLink]
       );
     }
+    const sourceCount = await refreshActionSourceItemsInTx(client, tenantId);
     const keys = signals.map((s) => `${businessDate}:${s.key}`);
     const expired = await client.query<{ action_id: string; from_status: string }>(
       `WITH candidates AS (
          SELECT id,status FROM bms_actions
-         WHERE tenant_id=$1 AND status IN ('NEW','ACCEPTED') AND NOT (action_key = ANY($2::text[]))
+         WHERE tenant_id=$1 AND status IN ('NEW','ACCEPTED')
+           AND action_key NOT LIKE 'source:%' AND NOT (action_key = ANY($2::text[]))
          FOR UPDATE
        ), updated AS (
          UPDATE bms_actions a SET status='EXPIRED', expired_at=now(), updated_at=now(), status_reason='signal_cleared'
@@ -246,21 +261,119 @@ export async function refreshActions(tenantId: string): Promise<number> {
       );
     }
     await client.query("COMMIT");
-    return signals.length;
+    return signals.length + sourceCount;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   } finally { client.release(); }
 }
 
-export async function listActions(tenantId: string, limit = 50) {
-  const res = await query<any>(
-    `SELECT a.*, u.name AS owner_name FROM bms_actions a LEFT JOIN users u ON u.id=a.owner_id
-     WHERE a.tenant_id=$1 ORDER BY CASE a.status WHEN 'NEW' THEN 0 WHEN 'ACCEPTED' THEN 1 ELSE 2 END,
-       CASE a.priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, a.due_at NULLS LAST LIMIT $2`,
-    [tenantId, Math.min(Math.max(limit, 1), 100)]
+export async function listActions(tenantId: string, limit = 50, group = "ALL", offset = 0,
+  allowedSourceTypes: readonly string[] = ["PAYMENT_SLIP", "PACKING_ORDER"]) {
+  if (!["ALL", "NEW", "ACCEPTED", "HISTORY"].includes(group)) throw new Error("invalid action group");
+  if (!Number.isInteger(offset) || offset < 0) throw new Error("invalid action offset");
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    const res = await client.query<any>(
+    `SELECT a.*, u.name AS owner_name,
+            s.source_type,s.source_id,s.location_id AS source_location_id,s.source_state,
+            s.resolution_state,s.first_seen_at AS source_first_seen_at,
+            s.verified_at AS source_verified_at
+       FROM bms_actions a LEFT JOIN users u ON u.id=a.owner_id AND u.tenant_id=a.tenant_id
+       LEFT JOIN bms_action_source_items s ON s.tenant_id=a.tenant_id AND s.action_id=a.id
+     WHERE a.tenant_id=$1 AND (s.source_type IS NULL OR s.source_type=ANY($5::text[]))
+       AND ($3='ALL' OR a.status=$3
+       OR ($3='HISTORY' AND a.status IN ('COMPLETED','DISMISSED','EXPIRED')))
+     ORDER BY CASE a.status WHEN 'NEW' THEN 0 WHEN 'ACCEPTED' THEN 1 ELSE 2 END,
+       CASE WHEN a.status IN ('COMPLETED','DISMISSED','EXPIRED') THEN a.updated_at END DESC,
+       CASE a.priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END,
+       a.due_at NULLS LAST, a.id LIMIT $2 OFFSET $4`,
+    [tenantId, Math.min(Math.max(limit, 1), 100), group, offset, allowedSourceTypes]
   );
-  return res.rows.map(row);
+    await client.query("COMMIT");
+    return res.rows.map(row);
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally { client.release(); }
+}
+
+/** Branch-attributed source work only; aggregate actions have no safe branch scope. */
+export async function listActionSourceWorkQueue(input: {
+  tenantId: string; allowedLocationIds: readonly string[] | null; allowedSourceTypes: readonly string[];
+  group?: string; locationId?: string | null; ownerId?: string | null;
+  dueBefore?: string | null; limit?: number; offset?: number;
+}) {
+  const group = input.group ?? "ALL";
+  const limit = input.limit ?? 20;
+  const offset = input.offset ?? 0;
+  const due = input.dueBefore;
+  const parsedDue = due == null ? null : new Date(`${due}T00:00:00Z`);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!["ALL", "NEW", "ACCEPTED", "HISTORY"].includes(group) || !Number.isInteger(limit) ||
+      limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0 ||
+      (input.locationId != null && !uuid.test(input.locationId)) ||
+      (input.ownerId != null && !uuid.test(input.ownerId)) ||
+      (due != null && (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !Number.isFinite(parsedDue?.getTime()) ||
+        parsedDue?.toISOString().slice(0, 10) !== due)))
+    throw new Error("INVALID_ACTION_FILTER");
+  if (input.locationId && input.allowedLocationIds !== null && !input.allowedLocationIds.includes(input.locationId))
+    throw new Error("BRANCH_FORBIDDEN");
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, input.tenantId);
+    const base = `FROM bms_action_source_items s
+      JOIN bms_actions a ON a.tenant_id=s.tenant_id AND a.id=s.action_id
+      LEFT JOIN users u ON u.tenant_id=a.tenant_id AND u.id=a.owner_id
+      WHERE a.tenant_id=$1 AND ($2::uuid[] IS NULL OR s.location_id=ANY($2::uuid[]))
+        AND s.source_type=ANY($3::text[]) AND ($4::uuid IS NULL OR s.location_id=$4)
+        AND ($5::uuid IS NULL OR a.owner_id=$5)
+        AND ($6::date IS NULL OR a.due_at < (($6::date + 1)::timestamp AT TIME ZONE 'Asia/Bangkok'))`;
+    const args = [input.tenantId, input.allowedLocationIds, input.allowedSourceTypes,
+      input.locationId ?? null, input.ownerId ?? null, input.dueBefore ?? null, group, limit, offset];
+    const counts = await client.query<{ total_count: number; pending_count: number }>(
+      `SELECT COUNT(*) FILTER (WHERE $7='ALL' OR a.status=$7 OR
+        ($7='HISTORY' AND a.status IN ('COMPLETED','DISMISSED','EXPIRED')))::int AS total_count,
+        COUNT(*) FILTER (WHERE a.status IN ('NEW','ACCEPTED'))::int AS pending_count ${base}`,
+      args.slice(0, 7));
+    const items = await client.query<any>(`SELECT a.*,u.name AS owner_name,
+        s.source_type,s.source_id,s.location_id AS source_location_id,s.source_state,
+        s.resolution_state,s.first_seen_at AS source_first_seen_at,s.verified_at AS source_verified_at
+      ${base} AND ($7='ALL' OR a.status=$7 OR
+        ($7='HISTORY' AND a.status IN ('COMPLETED','DISMISSED','EXPIRED')))
+      ORDER BY CASE a.status WHEN 'NEW' THEN 0 WHEN 'ACCEPTED' THEN 1 ELSE 2 END,
+        a.due_at NULLS LAST,a.id LIMIT $8 OFFSET $9`, args);
+    const owners = await client.query<{ id: string; name: string | null }>(
+      `SELECT DISTINCT a.owner_id AS id,u.name FROM bms_action_source_items s
+        JOIN bms_actions a ON a.tenant_id=s.tenant_id AND a.id=s.action_id
+        LEFT JOIN users u ON u.tenant_id=a.tenant_id AND u.id=a.owner_id
+        WHERE a.tenant_id=$1 AND ($2::uuid[] IS NULL OR s.location_id=ANY($2::uuid[]))
+          AND s.source_type=ANY($3::text[]) AND a.owner_id IS NOT NULL
+        ORDER BY a.owner_id,u.name LIMIT 100`, args.slice(0, 3));
+    await client.query("COMMIT");
+    return { items: items.rows.map(row), totalCount: Number(counts.rows[0]?.total_count ?? 0),
+      pendingCount: Number(counts.rows[0]?.pending_count ?? 0), owners: owners.rows };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally { client.release(); }
+}
+
+export async function getActionSourceType(tenantId: string, actionId: string): Promise<string | null> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    const res = await client.query<{ source_type: string }>(
+      `SELECT source_type FROM bms_action_source_items WHERE tenant_id=$1 AND action_id=$2`,
+      [tenantId, actionId],
+    );
+    await client.query("COMMIT");
+    return res.rows[0]?.source_type ?? null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally { client.release(); }
 }
 
 export async function getActionMetrics(tenantId: string, days = 30) {
@@ -277,7 +390,8 @@ export async function getActionMetrics(tenantId: string, days = 30) {
     avgTimeToActionMinutes: Number(r.avg_minutes), measuredOutcomeCount: r.measured };
 }
 
-export async function transitionAction(tenantId: string, actionId: string, actorId: string, status: ActionStatus, reason?: string | null, ownerId?: string | null, measuredOutcome?: unknown) {
+export async function transitionAction(tenantId: string, actionId: string, actorId: string, status: ActionStatus, reason?: string | null, ownerId?: string | null, measuredOutcome?: unknown,
+  sourceScope?: { allowedLocationIds: readonly string[] | null }) {
   if (!ACTION_STATUSES.includes(status)) throw new Error("invalid action status");
   if (["DISMISSED", "EXPIRED"].includes(status) && !reason?.trim()) throw new Error("reason is required");
   const client = await getClient();
@@ -285,16 +399,41 @@ export async function transitionAction(tenantId: string, actionId: string, actor
     await beginTenantTx(client, tenantId, { editorId: actorId });
     const before = await client.query<any>("SELECT * FROM bms_actions WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [tenantId, actionId]);
     if (!before.rowCount) throw new Error("action not found");
+    if (sourceScope) {
+      const source = await client.query<{ location_id: string }>(
+        `SELECT location_id FROM bms_action_source_items WHERE tenant_id=$1 AND action_id=$2 FOR UPDATE`,
+        [tenantId, actionId]);
+      if (!source.rows[0] || (sourceScope.allowedLocationIds !== null &&
+          !sourceScope.allowedLocationIds.includes(source.rows[0].location_id))) throw new Error("BRANCH_FORBIDDEN");
+      const currentScope = await client.query<{ restricted: boolean; allowed: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM bms_user_allowed_locations
+            WHERE tenant_id=$1 AND user_id=$2) AS restricted,
+          EXISTS(SELECT 1 FROM bms_user_allowed_locations
+            WHERE tenant_id=$1 AND user_id=$2 AND location_id=$3) AS allowed`,
+        [tenantId, actorId, source.rows[0].location_id]);
+      if (!currentScope.rows[0] || (currentScope.rows[0].restricted && !currentScope.rows[0].allowed))
+        throw new Error("BRANCH_FORBIDDEN");
+    }
     const from = before.rows[0].status;
     const allowed: Record<string, ActionStatus[]> = { NEW: ["ACCEPTED","DISMISSED","EXPIRED"], ACCEPTED: ["COMPLETED","DISMISSED","EXPIRED"], COMPLETED: [], DISMISSED: [], EXPIRED: [] };
     if (!allowed[from]?.includes(status)) throw new Error(`cannot transition ${from} to ${status}`);
+    if (ownerId) {
+      const owner = await client.query(`SELECT 1 FROM users WHERE tenant_id=$1 AND id=$2`, [tenantId, ownerId]);
+      if (!owner.rowCount) throw new Error("INVALID_ACTION_OWNER");
+    }
+    const sourceResolution = ["COMPLETED", "DISMISSED", "EXPIRED"].includes(status)
+      ? await verifyActionSourceResolvedInTx(client, tenantId, actionId)
+      : null;
     const updated = await client.query<any>(
       `UPDATE bms_actions SET status=$3, status_reason=$4, owner_id=COALESCE($5,owner_id), measured_outcome=COALESCE($6,measured_outcome),
        accepted_at=CASE WHEN $3='ACCEPTED' THEN now() ELSE accepted_at END,
        completed_at=CASE WHEN $3='COMPLETED' THEN now() ELSE completed_at END,
        dismissed_at=CASE WHEN $3='DISMISSED' THEN now() ELSE dismissed_at END,
        expired_at=CASE WHEN $3='EXPIRED' THEN now() ELSE expired_at END, updated_at=now()
-       WHERE tenant_id=$1 AND id=$2 RETURNING *`, [tenantId, actionId, status, reason?.trim() || null, ownerId || (status === "ACCEPTED" ? actorId : null), measuredOutcome ? JSON.stringify(measuredOutcome) : null]);
+       WHERE tenant_id=$1 AND id=$2 RETURNING *`, [tenantId, actionId, status,
+        reason?.trim() || (sourceResolution ? "verified_source_resolved" : null),
+        ownerId || (status === "ACCEPTED" ? actorId : null),
+        measuredOutcome ? JSON.stringify(measuredOutcome) : sourceResolution ? JSON.stringify(sourceResolution) : null]);
     await client.query(`INSERT INTO bms_action_events (tenant_id,action_id,from_status,to_status,reason,actor_id,meta) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [tenantId, actionId, from, status, reason?.trim() || null, actorId, JSON.stringify({ measuredOutcome: measuredOutcome ?? null })]);
     await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,$3,$4,$5)`, [tenantId, actorId, `action.${status.toLowerCase()}`, actionId, JSON.stringify({ from, to: status, reason: reason?.trim() || null })]);
     await client.query("COMMIT");
@@ -302,27 +441,32 @@ export async function transitionAction(tenantId: string, actionId: string, actor
   } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
 }
 
-export async function recordDemandEvent(tenantId: string, actorId: string, input: { sku: string; size: string; kind: "LOST_SALE" | "RESTOCK_REQUEST"; qty: number; note?: string | null }) {
+export async function recordDemandEvent(tenantId: string, actorId: string, input: { locationId?: string | null; sku: string; size: string; kind: "LOST_SALE" | "RESTOCK_REQUEST"; qty: number; note?: string | null }) {
   if (!(["LOST_SALE", "RESTOCK_REQUEST"] as const).includes(input.kind)) throw new Error("invalid demand kind");
   if (!Number.isInteger(input.qty) || input.qty < 1 || input.qty > 10000) throw new Error("qty must be 1-10000");
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actorId });
-    const result = await client.query<any>(`INSERT INTO bms_inventory_demand_events (tenant_id,product_sku,size,kind,qty,note,actor_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [tenantId, input.sku.trim(), input.size.trim().toUpperCase(), input.kind, input.qty, input.note?.trim() || null, actorId]);
-    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.demand.record',$3,$4)`, [tenantId, actorId, result.rows[0].id, JSON.stringify({ sku: input.sku, size: input.size, kind: input.kind, qty: input.qty })]);
+    const result = await client.query<any>(`INSERT INTO bms_inventory_demand_events (tenant_id,location_id,product_sku,size,kind,qty,note,actor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [tenantId, input.locationId ?? null, input.sku.trim(), input.size.trim().toUpperCase(), input.kind, input.qty, input.note?.trim() || null, actorId]);
+    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.demand.record',$3,$4)`, [tenantId, actorId, result.rows[0].id, JSON.stringify({ locationId:input.locationId ?? null,sku: input.sku, size: input.size, kind: input.kind, qty: input.qty })]);
     await client.query("COMMIT"); return result.rows[0].id;
   } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
 }
 
-export async function upsertInventoryPolicy(tenantId: string, actorId: string, input: { sku: string; size: string; safetyStockDays: number; leadTimeDays: number }) {
+export async function upsertInventoryPolicy(tenantId: string, actorId: string, input: { locationId?: string | null; sku: string; size: string; safetyStockDays: number; leadTimeDays: number }) {
   if (!Number.isInteger(input.safetyStockDays) || input.safetyStockDays < 0 || input.safetyStockDays > 90) throw new Error("safetyStockDays must be 0-90");
   if (!Number.isInteger(input.leadTimeDays) || input.leadTimeDays < 0 || input.leadTimeDays > 180) throw new Error("leadTimeDays must be 0-180");
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actorId });
-    await client.query(`INSERT INTO bms_inventory_policies (tenant_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6)
-      ON CONFLICT (tenant_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
-    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.policy.update',$3,$4)`, [tenantId,actorId,`${input.sku}:${input.size}`,JSON.stringify({ safetyStockDays:input.safetyStockDays,leadTimeDays:input.leadTimeDays })]);
+    if (input.locationId) {
+      await client.query(`INSERT INTO bms_inventory_location_policies (tenant_id,location_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (tenant_id,location_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.locationId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
+    } else {
+      await client.query(`INSERT INTO bms_inventory_policies (tenant_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6)
+        ON CONFLICT (tenant_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
+    }
+    await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.policy.update',$3,$4)`, [tenantId,actorId,`${input.locationId ?? "tenant"}:${input.sku}:${input.size}`,JSON.stringify({ locationId:input.locationId ?? null,safetyStockDays:input.safetyStockDays,leadTimeDays:input.leadTimeDays })]);
     await client.query("COMMIT"); return true;
   } catch (error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; } finally { client.release(); }
 }

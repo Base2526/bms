@@ -5,13 +5,19 @@ import { query } from "@/lib/db";
 import { getTenantId } from "@/lib/bms/tenant";
 import { myPermissions } from "@/lib/bms/permissions";
 import { listPlans, getTenantPlan, getUsage, changePlan } from "@/lib/bms/plans";
+import { getTenantFeatureAccess } from "@/lib/bms/featureAccess";
+import { getTenantEntitlements } from "@/lib/bms/entitlements";
+import { getPackageMetrics } from "@/lib/bms/packageMetrics";
 import { signupShop, signupShopWithSocial, verifyPendingShopSignup } from "@/lib/bms/signup";
 import { audit } from "@/lib/bms/audit";
+import { recordSecurityEvent, recordSecurityEventBestEffort } from "@/lib/bms/securityEvents";
 import { isPlatformAdmin, requirePlatformAdmin, listTenants, setTenantActive, deleteTenant } from "@/lib/bms/platform";
 import { cookies } from "next/headers";
 import { signActTenant, ACT_TENANT_COOKIE } from "@/lib/auth/token";
 import { issueAdminSession } from "@/lib/auth/adminSession";
+import { secureSessionCookie } from "@/lib/auth/sessionCookie";
 import { enforceAuthRateLimit } from "@/lib/auth/rateLimit";
+import { normalizeEmail } from "@/lib/auth/identity";
 import {
   getSocialAuthAvailability,
   listSocialAuthSettings,
@@ -27,6 +33,22 @@ function requireTenantAdmin(ctx: any) {
 
 export const bmsSaasResolvers = {
   Query: {
+    async bmsEntitlements(_p: unknown, _a: unknown, ctx: any) {
+      requireTenantAdmin(ctx);
+      return getTenantEntitlements(getTenantId(ctx));
+    },
+    async bmsPackageMetrics(_p: unknown, args: { from: string; to: string }, ctx: any) {
+      await requirePlatformAdmin(ctx);
+      try { return await getPackageMetrics(args.from, args.to); }
+      catch (error) {
+        if (error instanceof RangeError) throw new GraphQLError(error.message, { extensions: { code: "BAD_USER_INPUT" } });
+        throw error;
+      }
+    },
+    async bmsFeatureAccess(_p: unknown, _a: unknown, ctx: any) {
+      requireTenantAdmin(ctx);
+      return getTenantFeatureAccess(getTenantId(ctx));
+    },
     // public — ไม่ต้อง auth (โชว์ราคาแพ็กเกจที่หน้าแรก/landing page)
     async bmsPublicPlans() {
       return listPlans();
@@ -114,7 +136,7 @@ export const bmsSaasResolvers = {
       ctx: any,
     ) {
       await enforceAuthRateLimit(
-        ctx, "shop-signup", String(args.email ?? "").trim().toLowerCase(), 3, 20, 60 * 60_000,
+        ctx, "shop-signup", normalizeEmail(args.email), 3, 20, 60 * 60_000,
       );
       return signupShop({
         shopName: args.shopName,
@@ -145,36 +167,37 @@ export const bmsSaasResolvers = {
       });
       if (result.status !== "VERIFIED") return result;
 
-      const token = await issueAdminSession(result.user);
+      const token = await issueAdminSession(result.user, "SHOP_SIGNUP");
       return { ...result, token };
     },
     async bmsVerifyShopSignup(_p: unknown, args: { token: string }) {
       return verifyPendingShopSignup(args.token);
     },
     async bmsChangePlan(_p: unknown, args: { planCode: string }, ctx: any) {
-      requireTenantAdmin(ctx);
+      // Plan grants spend platform money; shop access is not payment evidence.
+      await requirePlatformAdmin(ctx);
       try {
-        const ok = await changePlan(getTenantId(ctx), args.planCode);
-        if (ok) await audit(ctx, "plan.change", args.planCode);
-        return ok;
+        return await changePlan(getTenantId(ctx), args.planCode, String(requireAuth(ctx).author_id));
       } catch (err: any) {
         throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } });
       }
     },
 
     // ===== Platform admin — จัดการร้านข้ามร้าน =====
-    async bmsSetTenantActive(_p: unknown, args: { tenantId: string; active: boolean }, ctx: any) {
+    async bmsSetTenantActive(_p: unknown, args: { tenantId: string; active: boolean; confirm: boolean }, ctx: any) {
       await requirePlatformAdmin(ctx);
-      const ok = await setTenantActive(args.tenantId, args.active);
-      if (ok) await audit(ctx, args.active ? "tenant.activate" : "tenant.suspend", args.tenantId);
-      return ok;
+      if (args.confirm !== true) throw new GraphQLError("Confirmation required", {
+        extensions: { code: "CONFIRMATION_REQUIRED", http: { status: 400 } },
+      });
+      return setTenantActive(args.tenantId, args.active, String(requireAuth(ctx).author_id));
     },
-    async bmsSetTenantPlan(_p: unknown, args: { tenantId: string; planCode: string }, ctx: any) {
+    async bmsSetTenantPlan(_p: unknown, args: { tenantId: string; planCode: string; confirm: boolean }, ctx: any) {
       await requirePlatformAdmin(ctx);
+      if (args.confirm !== true) throw new GraphQLError("Confirmation required", {
+        extensions: { code: "CONFIRMATION_REQUIRED", http: { status: 400 } },
+      });
       try {
-        const ok = await changePlan(args.tenantId, args.planCode);
-        if (ok) await audit(ctx, "tenant.plan.change", args.tenantId, { planCode: args.planCode });
-        return ok;
+        return await changePlan(args.tenantId, args.planCode, String(requireAuth(ctx).author_id), "tenant.plan.change");
       } catch (err: any) {
         throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } });
       }
@@ -202,16 +225,11 @@ export const bmsSaasResolvers = {
       return saved;
     },
     // ลบร้านถาวร (ใช้กับร้านทดสอบเท่านั้น — deleteTenant() ปฏิเสธ slug ที่ไม่ขึ้นต้นด้วย "test-")
-    // audit ก่อนลบเสมอ (เขียนลง audit log ของร้านผู้กระทำเอง ไม่ใช่ร้านเป้าหมายที่กำลังจะหายไป)
+    // The platform-global event commits in deleteTenant's own transaction.
     async bmsDeleteTenant(_p: unknown, args: { tenantId: string }, ctx: any) {
       await requirePlatformAdmin(ctx);
       try {
-        const before = await query<{ slug: string; name: string }>(
-          `SELECT slug, name FROM bms_tenants WHERE id = $1`,
-          [args.tenantId]
-        );
-        await audit(ctx, "tenant.delete", args.tenantId, { slug: before.rows[0]?.slug, name: before.rows[0]?.name });
-        await deleteTenant(args.tenantId);
+        await deleteTenant(args.tenantId, String(requireAuth(ctx).author_id));
         return true;
       } catch (err: any) {
         throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } });
@@ -223,17 +241,27 @@ export const bmsSaasResolvers = {
       await requirePlatformAdmin(ctx);
       const r = await query<any>(`SELECT id FROM bms_tenants WHERE id = $1`, [args.tenantId]);
       if (!r.rowCount) throw new GraphQLError("ไม่พบร้าน", { extensions: { code: "BAD_USER_INPUT" } });
-      const adminId = ctx?.admin?.id;
-      cookies().set(ACT_TENANT_COOKIE, signActTenant(args.tenantId, adminId), {
-        httpOnly: true, sameSite: "lax", path: "/", secure: process.env.NODE_ENV === "production",
+      const adminId = requireAuth(ctx).author_id;
+      if (!adminId) throw new GraphQLError("Admin identity required", { extensions: { code: "FORBIDDEN" } });
+      const actingToken = signActTenant(args.tenantId, adminId);
+      await recordSecurityEvent({
+        tenantId: null, actorUserId: String(adminId),
+        event: "tenant.impersonate.enter", outcome: "SUCCESS", source: "PLATFORM_ADMIN",
+        meta: { targetTenantId: args.tenantId },
       });
-      await audit(ctx, "tenant.impersonate.enter", args.tenantId);
+      (await cookies()).set(ACT_TENANT_COOKIE, actingToken, {
+        httpOnly: true, sameSite: "lax", path: "/", secure: secureSessionCookie(),
+      });
       return true;
     },
     async bmsExitTenant(_p: unknown, _a: unknown, ctx: any) {
       const actId = ctx?.admin?.__actingTenantId;
-      cookies().delete(ACT_TENANT_COOKIE);
-      if (actId) await audit(ctx, "tenant.impersonate.exit", actId);
+      (await cookies()).delete(ACT_TENANT_COOKIE);
+      if (actId) await recordSecurityEventBestEffort({
+        tenantId: null, actorUserId: String(ctx?.admin?.id ?? ""),
+        event: "tenant.impersonate.exit", outcome: "SUCCESS", source: "PLATFORM_ADMIN",
+        meta: { targetTenantId: String(actId) },
+      });
       return true;
     },
   },

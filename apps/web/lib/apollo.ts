@@ -16,6 +16,11 @@ import { createUploadLink } from 'apollo-upload-client';
 
 import { addLog } from './log/log';
 import { readPosDeviceToken } from "./pos/deviceTokenClient";
+import { aiUsageRefreshLink, refreshAiUsage } from "./aiUsageClient";
+import { getMessage } from "@/i18n";
+import { getLangCookie } from "./lang";
+import { operatorMessage } from "./operatorMessage";
+import { resolveRealtimeWsUrl } from "./realtimeWsUrl";
 
 function backendLogout(reason?: string) {
   const time = new Date().toISOString();
@@ -48,8 +53,12 @@ function frontendLogout(reason?: string) {
 // });
 
 const httpLink = createUploadLink({
-  uri: process.env.NEXT_PUBLIC_GRAPHQL_HTTP, // e.g. http://localhost:3000/api/graphql
+  // Keep a host build usable without a baked-in deployment URL. The upload link
+  // otherwise defaults to /graphql, but BMS serves this API at /api/graphql.
+  uri: process.env.NEXT_PUBLIC_GRAPHQL_HTTP || "/api/graphql",
   credentials: "include", // ให้ส่ง cookie ไปด้วยถ้ามี
+  // Required by the upload parser's CSRF preflight gate for multipart mutations.
+  headers: { "Apollo-Require-Preflight": "true" },
   fetch,
 });
 
@@ -59,11 +68,14 @@ const httpLink = createUploadLink({
 const authLink = setContext((_, { headers }) => {
   if (typeof window === "undefined") return { headers }; // SSR ไม่มี localStorage
 
-  // const token = localStorage.getItem("token");
+  // Admin documents deliberately send no Referer. Tell the GraphQL route which
+  // session to verify instead of relying on its Referer fallback (which becomes web).
+  const pathname = window.location.pathname;
+  const adminScope = pathname === "/admin" || pathname.startsWith("/admin/");
   return {
     headers: {
       ...headers,
-      // Authorization: token ? `Bearer ${token}` : "",
+      ...(adminScope ? { "x-scope": "admin" } : {}),
     },
   };
 });
@@ -88,7 +100,7 @@ function serverErrorMessage(networkError: any): string | null {
 }
 
 // -------- Error link (จับหมดอายุ/ไม่มีสิทธิ์)
-const errorLink = onError(({ graphQLErrors, networkError }) => {
+const errorLink = onError(({ graphQLErrors, networkError, operation }) => {
   // GraphQL error พร้อม code
   if (graphQLErrors?.length) {
     for (const err of graphQLErrors) {
@@ -117,8 +129,20 @@ const errorLink = onError(({ graphQLErrors, networkError }) => {
   const serverMsg = serverErrorMessage(networkError);
   if (serverMsg) {
     addLog("error", "graphql", serverMsg, { status: status ?? null });
+  }
+  // Proxy 502/503/504 often returns HTML, so Apollo's default text is a protocol
+  // error. Read and write operations need different recovery instructions.
+  const definition = getMainDefinition(operation.query);
+  const action = definition.kind === "OperationDefinition" && definition.operation === "mutation" ? "write" : "read";
+  const lang = getLangCookie() ?? "th";
+  const displayMessage = serverMsg
+    ? operatorMessage(serverMsg, (key, vars) => getMessage(lang, key, vars), action)
+    : networkError && (status == null || status >= 500)
+      ? operatorMessage(networkError, (key, vars) => getMessage(lang, key, vars), action)
+      : null;
+  if (displayMessage) {
     try {
-      (networkError as any).message = serverMsg;
+      (networkError as any).message = displayMessage;
     } catch {
       // message เป็น read-only ในบาง environment → ปล่อยข้อความเดิม
     }
@@ -173,6 +197,15 @@ async function loadWsLink(scope: WsScope): Promise<ApolloLink> {
   if (wsLinkLoading[scope]) return wsLinkLoading[scope]!;
 
   wsLinkLoading[scope] = (async () => {
+    const wsUrl = resolveRealtimeWsUrl({
+      configuredUrl: process.env.NEXT_PUBLIC_GRAPHQL_WS,
+      secureSameOriginPath: process.env.NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH,
+      page: { protocol: window.location.protocol, host: window.location.host },
+    });
+    if (!wsUrl) {
+      emitRealtimeStatus(navigator.onLine ? "degraded" : "offline", scope);
+      throw new Error("REALTIME_WS_URL_UNCONFIGURED");
+    }
     emitRealtimeStatus(navigator.onLine ? "connecting" : "offline", scope);
     const [{ GraphQLWsLink }, { createClient }] = await Promise.all([
       import("@apollo/client/link/subscriptions"),
@@ -180,7 +213,7 @@ async function loadWsLink(scope: WsScope): Promise<ApolloLink> {
     ]);
 
     const wsClient = createClient({
-        url: process.env.NEXT_PUBLIC_GRAPHQL_WS as string,
+        url: wsUrl,
         lazy: true,
         retryAttempts: Infinity,
         // ⚠️ ค่าปริยายของ graphql-ws คือ "รอ ack ตลอดกาล" · gateway ตอบ ack หลังตรวจ ticket
@@ -291,7 +324,7 @@ const link = split(
     return def.kind === "OperationDefinition" && def.operation === "subscription";
   },
   lazyWsLink,
-  from([errorLink, authLink, httpLink]) // ⬅️ ใส่ errorLink หน้า auth/http
+  from([aiUsageRefreshLink(() => { void refreshAiUsage(client); }), errorLink, authLink, httpLink])
 );
 
 // ----------------------------

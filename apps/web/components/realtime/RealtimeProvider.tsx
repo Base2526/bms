@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { posConnectionMode } from "@pos-core/connectionFailure";
 import { gql, useApolloClient, useSubscription, type DocumentNode } from "@apollo/client";
 import { usePathname } from "next/navigation";
 
@@ -435,13 +436,7 @@ export function PosConnectionStatus({
   const { t } = useI18n();
   const menuRef = React.useRef<HTMLDetailsElement>(null);
   const { status } = useRealtimeStatus();
-  const mode = apiStatus === "offline" || status === "offline"
-    ? "offline"
-    : apiStatus === "checking"
-      ? "checking"
-      : status === "connected"
-        ? "online"
-        : "fallback";
+  const mode = posConnectionMode(apiStatus, status);
 
   React.useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
@@ -466,27 +461,177 @@ export function PosConnectionStatus({
           : ""
   }`.trim();
 
-  if (mode !== "fallback") {
-    return (
-      <span className={chipClass} role="status" aria-live="polite" data-pos-connection={mode}>
-        <i className={styles.posConnectionDot} aria-hidden="true" />
-        <span>{label}</span>
-      </span>
-    );
-  }
+  const [detailsOpen, setDetailsOpen] = React.useState(false);
+  const [popoverAlign, setPopoverAlign] = React.useState<"start" | "end">("end");
 
   return (
-    <details ref={menuRef} className={styles.posConnectionMenu} data-pos-connection={mode}>
+    <details
+      ref={menuRef}
+      className={styles.posConnectionMenu}
+      data-pos-connection={mode}
+      onToggle={(event) => {
+        const menu = event.currentTarget as HTMLDetailsElement;
+        // Open toward the side with room: the chip sits at the left of /pos and at the
+        // right of the Desktop header, and the popover must stay on screen in both.
+        const rect = menu.getBoundingClientRect();
+        setPopoverAlign(rect.right < 300 || rect.left < window.innerWidth - rect.right ? "start" : "end");
+        setDetailsOpen(menu.open);
+      }}
+    >
       <summary className={chipClass} aria-label={`${label} ${t("pos_realtime.open_details")}`}>
         <i className={styles.posConnectionDot} aria-hidden="true" />
-        <span>{label}</span>
+        <span role="status" aria-live="polite">{label}</span>
         <span className={styles.posConnectionInfo} aria-hidden="true">i</span>
       </summary>
-      <div className={styles.posConnectionPopover} role="status">
-        <strong>{t("pos_realtime.fallback_title")}</strong>
-        <span>{t("pos_realtime.fallback_description")}</span>
+      <div className={styles.posConnectionPopover} data-align={popoverAlign}>
+        {mode === "fallback" ? (
+          <>
+            <strong>{t("pos_realtime.fallback_title")}</strong>
+            <span>{t("pos_realtime.fallback_description")}</span>
+          </>
+        ) : null}
+        {detailsOpen ? <PosServerStatusDetails mode={mode} /> : null}
       </div>
     </details>
+  );
+}
+
+type PosServerStatusResponse = {
+  deploymentMode: "cloud" | "retail-local";
+  serverTime: string | null;
+  components: {
+    database: "OK" | "FAIL";
+    storage: "OK" | "FAIL" | "NOT_CHECKED";
+    /** Absent from servers older than this client: treat as not applicable. */
+    disk?: "OK" | "LOW" | "CRITICAL" | "NOT_CHECKED" | "NOT_APPLICABLE";
+    internet: "NOT_CHECKED";
+    cloudSync: "NOT_AVAILABLE" | "NOT_APPLICABLE";
+  };
+};
+
+type PosServerStatusLoad =
+  | { state: "loading" }
+  | { state: "loaded"; status: PosServerStatusResponse }
+  | { state: "unauthorized" }
+  | { state: "database_unavailable" }
+  | { state: "unreachable" };
+
+/**
+ * Reads the server's own component report when the operator opens the chip. "Reached the
+ * shop server" and "the internet works" are shown as separate rows; the server never
+ * claims the latter. Nothing here changes what the POS may sell.
+ */
+function PosServerStatusDetails({ mode }: { mode: ReturnType<typeof posConnectionMode> }) {
+  const { t } = useI18n();
+  const [load, setLoad] = React.useState<PosServerStatusLoad>({ state: "loading" });
+
+  React.useEffect(() => {
+    let disposed = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 6_000);
+    const settle = (next: PosServerStatusLoad) => {
+      if (!disposed) setLoad(next);
+    };
+    void (async () => {
+      try {
+        const token = await readPosDeviceToken();
+        const res = await fetch("/api/pos/server-status", {
+          headers: { "x-pos-device-token": token },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (res.status === 401) return settle({ state: "unauthorized" });
+        if (res.status === 503) return settle({ state: "database_unavailable" });
+        if (!res.ok) return settle({ state: "unreachable" });
+        settle({ state: "loaded", status: (await res.json()) as PosServerStatusResponse });
+      } catch {
+        // Network failure or the 6 s timeout: the shop server did not answer.
+        settle({ state: "unreachable" });
+      } finally {
+        window.clearTimeout(timer);
+      }
+    })();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+
+  const host = typeof window === "undefined" ? "" : window.location.host;
+  const reached = load.state === "loaded" || load.state === "unauthorized" || load.state === "database_unavailable";
+  const serverRow = load.state === "loading"
+    ? t("pos_realtime.status_checking")
+    : reached
+      ? t("pos_realtime.status_server_reached")
+      : t("pos_realtime.status_server_unreachable");
+  const status = load.state === "loaded" ? load.status : null;
+  const componentLabel = (value: "OK" | "FAIL" | "NOT_CHECKED") =>
+    value === "OK" ? t("pos_realtime.status_ok")
+      : value === "FAIL" ? t("pos_realtime.status_fail")
+        : t("pos_realtime.status_not_checked");
+  const disk = status?.components.disk ?? "NOT_APPLICABLE";
+  const serverTime = status?.serverTime
+    ? new Date(status.serverTime).toLocaleString(undefined, { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })
+    : null;
+
+  return (
+    <div className={styles.posServerStatus} data-pos-server-status={load.state} data-pos-connection-mode={mode}>
+      <strong>{t("pos_realtime.status_title")}</strong>
+      <dl>
+        <dt>{t("pos_realtime.status_server")}</dt>
+        <dd>{host || "-"}</dd>
+        <dt>{t("pos_realtime.status_server_connection")}</dt>
+        <dd data-state={reached ? "ok" : load.state === "loading" ? "checking" : "fail"}>{serverRow}</dd>
+        {load.state === "database_unavailable" ? (
+          <>
+            <dt>{t("pos_realtime.status_database")}</dt>
+            <dd data-state="fail">{t("pos_realtime.status_fail")}</dd>
+          </>
+        ) : null}
+        {status ? (
+          <>
+            <dt>{t("pos_realtime.status_database")}</dt>
+            <dd data-state={status.components.database === "OK" ? "ok" : "fail"}>{componentLabel(status.components.database)}</dd>
+            <dt>{t("pos_realtime.status_storage")}</dt>
+            <dd data-state={status.components.storage === "FAIL" ? "fail" : status.components.storage === "OK" ? "ok" : "unknown"}>
+              {componentLabel(status.components.storage)}
+            </dd>
+            {disk !== "NOT_APPLICABLE" ? (
+              <>
+                <dt>{t("pos_realtime.status_disk")}</dt>
+                <dd data-state={disk === "OK" ? "ok" : disk === "CRITICAL" ? "fail" : disk === "LOW" ? "warn" : "unknown"}>
+                  {disk === "OK" ? t("pos_realtime.status_ok")
+                    : disk === "LOW" ? t("pos_realtime.status_disk_low")
+                      : disk === "CRITICAL" ? t("pos_realtime.status_disk_critical")
+                        : t("pos_realtime.status_not_checked")}
+                </dd>
+              </>
+            ) : null}
+            <dt>{t("pos_realtime.status_internet")}</dt>
+            <dd data-state="unknown">{t("pos_realtime.status_internet_not_checked")}</dd>
+            <dt>{t("pos_realtime.status_cloud_sync")}</dt>
+            <dd data-state="unknown">
+              {status.components.cloudSync === "NOT_AVAILABLE"
+                ? t("pos_realtime.status_cloud_sync_not_available")
+                : t("pos_realtime.status_cloud_sync_not_applicable")}
+            </dd>
+            {serverTime ? (
+              <>
+                <dt>{t("pos_realtime.status_server_time")}</dt>
+                <dd>{serverTime}</dd>
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </dl>
+      {load.state === "unreachable" ? <span>{t("pos_realtime.status_unreachable_help")}</span> : null}
+      {load.state === "unauthorized" ? <span>{t("pos_realtime.status_unauthorized_help")}</span> : null}
+      {load.state === "database_unavailable" || status?.components.database === "FAIL" || status?.components.storage === "FAIL"
+        ? <span>{t("pos_realtime.status_server_fault_help")}</span>
+        : null}
+      {disk === "LOW" || disk === "CRITICAL" ? <span>{t("pos_realtime.status_disk_help")}</span> : null}
+    </div>
   );
 }
 
@@ -501,7 +646,10 @@ function PosRealtimeIndicator() {
     || pathname.startsWith("/pos/restaurant")
     || pathname.startsWith("/pos/display")
     || pathname.startsWith("/pos/manual");
-  if (status === "connected" || ownsStatusControl) return null;
+  // The customer-facing queue board polls its own API and shows its own connection state.
+  // A WebSocket fallback chip here obscures the POS guide button and can falsely imply
+  // that the queue API is offline.
+  if (status === "connected" || ownsStatusControl || pathname === "/pos/queue-board") return null;
   return (
     <div className={styles.posConnectionFloating}>
       <PosConnectionStatus />
@@ -525,6 +673,14 @@ export function useRealtimeInvalidation(input: {
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   callback.current = input.onInvalidate;
   const eventTypes = input.eventTypes.join("|");
+  const invoke = (events: RealtimeEvent[]) => {
+    // Realtime is an invalidation hint and every caller retains an authoritative polling path.
+    // A rejected refetch (offline, revoked token, navigation teardown) must not become an
+    // unhandled promise that opens Next.js' runtime overlay over the register.
+    void Promise.resolve()
+      .then(() => callback.current(events))
+      .catch(() => undefined);
+  };
 
   React.useEffect(() => {
     if (!event || !input.eventTypes.includes(event.eventType)) return;
@@ -533,7 +689,7 @@ export function useRealtimeInvalidation(input: {
     timer.current = setTimeout(() => {
       const batch = pending.current.splice(0);
       timer.current = null;
-      void callback.current(batch);
+      invoke(batch);
     }, input.debounceMs ?? 150);
     return () => {
       if (timer.current) clearTimeout(timer.current);
@@ -543,13 +699,13 @@ export function useRealtimeInvalidation(input: {
 
   React.useEffect(() => {
     if (status !== "connected") return;
-    if (connectedOnce.current) void callback.current([]);
+    if (connectedOnce.current) invoke([]);
     connectedOnce.current = true;
   }, [status]);
 
   React.useEffect(() => {
     const reconcile = () => {
-      if (document.visibilityState === "visible") void callback.current([]);
+      if (document.visibilityState === "visible") invoke([]);
     };
     window.addEventListener("focus", reconcile);
     document.addEventListener("visibilitychange", reconcile);

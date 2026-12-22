@@ -1,3 +1,4 @@
+import { posText, usePosLanguage } from '../i18n/language';
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -26,7 +27,10 @@ import ShiftScreen from '../screens/shift/ShiftScreen';
 import OperationsScreen from '../screens/operations/OperationsScreen';
 import BoardGameScreen from '../screens/boardGame/BoardGameScreen';
 import InventoryScreen from '../screens/inventory/InventoryScreen';
-import { bottomTabBarLayout } from './tabBarLayout';
+import {
+  BOTTOM_TAB_CONTENT_HEIGHT,
+  bottomTabBarLayout,
+} from './tabBarLayout';
 
 import type {
   MainTabParamList,
@@ -136,6 +140,7 @@ export function MainTabs() {
 }
 
 function TabsShell() {
+  usePosLanguage();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { isTablet } = useResponsive();
@@ -145,7 +150,7 @@ function TabsShell() {
     useRestaurantOperations();
   const { pendingCount: boardGameServiceCallCount } = useBoardGameService();
   const sellTitle =
-    mode === 'restaurant' ? 'เมนู' : mode === 'pharmacy' ? 'ขายยา' : 'ขาย';
+    mode === 'restaurant' ? posText("เมนู") : mode === 'pharmacy' ? posText("ขายยา") : posText("ขาย");
   // badge เดียวต้องเป็นผลรวมจริงของทุกถังที่กดเข้าไปถึงได้จากแท็บนี้ —
   // นับไม่ครบคือบอกว่าไม่มีงานทั้งที่มี · นับเกินคือส่งคนไปหาของที่ไม่มีอยู่
   const inboxCount = pendingCount + restaurantPendingCount;
@@ -169,10 +174,12 @@ function TabsShell() {
           fontWeight: '600',
         },
         tabBarItemStyle: {
-          minHeight: 56,
-          paddingTop: 4,
+          height: BOTTOM_TAB_CONTENT_HEIGHT,
+          minHeight: BOTTOM_TAB_CONTENT_HEIGHT,
+          paddingTop: 2,
+          paddingBottom: 4,
         },
-        tabBarIconStyle: { marginTop: 2 },
+        tabBarIconStyle: { marginTop: 0 },
         tabBarBadgeStyle: { fontSize: 11, lineHeight: 16 },
         tabBarStyle: {
           backgroundColor: colors.surface,
@@ -181,6 +188,7 @@ function TabsShell() {
           // ถ้าปล่อยความสูงเดิม label จะล้นลงไปใน Android navigation bar แบบ 3 ปุ่ม
           // จึงรักษาพื้นที่เนื้อหา 62dp แล้วบวก safe-area ของเครื่องจริงแยกต่างหาก
           ...bottomTabBarLayout(insets.bottom),
+          paddingTop: 0,
           // ผัง Board Game, สต็อก, งาน และกะบน iPad มี sidebar ที่พาไปทุกส่วนหลักอยู่แล้ว
           // จึงใช้พื้นที่เต็มสูงเหมือน mockup; เมื่อออกไปแท็บอื่น bottom bar จะกลับมาเอง
           display:
@@ -199,7 +207,7 @@ function TabsShell() {
           name="FloorTab"
           component={FloorNavigator}
           options={{
-            title: 'ผังโต๊ะ',
+            title: posText("ผังโต๊ะ"),
             tabBarIcon: ({ color, size }) => (
               <FloorIcon color={color} size={size} />
             ),
@@ -221,7 +229,7 @@ function TabsShell() {
           name="OrdersTab"
           component={OrdersNavigator}
           options={{
-            title: 'งานเข้า',
+            title: posText("งานเข้า"),
             tabBarBadge: inboxCount > 0 ? inboxCount : undefined,
             tabBarIcon: ({ color, size }) => (
               <OrdersIcon color={color} size={size} />
@@ -234,7 +242,7 @@ function TabsShell() {
           name="KitchenTab"
           component={KitchenNavigator}
           options={{
-            title: 'ครัว',
+            title: posText("ครัว"),
             tabBarIcon: ({ color, size }) => (
               <KitchenIcon color={color} size={size} />
             ),
@@ -246,7 +254,7 @@ function TabsShell() {
           name="BoardGameTab"
           component={BoardGameNavigator}
           options={{
-            title: 'โต๊ะ/เวลา',
+            title: posText("โต๊ะ/เวลา"),
             tabBarBadge:
               boardGameServiceCallCount > 0
                 ? boardGameServiceCallCount
@@ -264,7 +272,7 @@ function TabsShell() {
           name="InventoryTab"
           component={InventoryTabNavigator}
           options={{
-            title: 'สต็อก',
+            title: posText("สต็อก"),
             tabBarIcon: ({ color, size }) => (
               <InventoryIcon color={color} size={size} />
             ),
@@ -275,7 +283,7 @@ function TabsShell() {
         name="OperationsTab"
         component={OperationsNavigator}
         options={{
-          title: mode === 'restaurant' ? 'เพิ่มเติม' : 'งาน',
+          title: mode === 'restaurant' ? posText("เพิ่มเติม") : posText("งาน"),
           tabBarIcon: ({ color, size }) => (
             <MoreIcon color={color} size={size} />
           ),
@@ -288,7 +296,7 @@ function TabsShell() {
           name="ShiftTab"
           component={ShiftNavigator}
           options={{
-            title: 'กะ',
+            title: posText("กะ"),
             tabBarIcon: ({ color, size }) => (
               <ShiftIcon color={color} size={size} />
             ),

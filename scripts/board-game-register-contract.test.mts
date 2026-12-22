@@ -259,7 +259,7 @@ test("an open table is a scannable workspace instead of one long form", () => {
   );
   assert.match(
     panel,
-    /role="tablist" aria-label="งานของโต๊ะนี้"/,
+    /role="tablist" aria-label=\{posText\("งานของโต๊ะนี้"\)\}/,
     "the detail pane must split overview, tab items, and games instead of stacking every form",
   );
   for (const value of ["overview", "tab", "games"]) {
@@ -302,8 +302,8 @@ test("an open table is a scannable workspace instead of one long form", () => {
   }
   assert.match(
     page,
-    /session\s*&&\s*!canSell\s*&&\s*tab\s*!==\s*["']boardgame["']/,
-    "the sales-only readiness card must not consume the board-game workspace",
+    /session\s*&&\s*!canSell\s*&&\s*tab\s*===\s*["']sell["']/,
+    "the sales-only readiness card belongs to selling, excluding board-game and receiving workspaces",
   );
 });
 
@@ -323,10 +323,11 @@ test("merged tables keep every party's games visible without letting a stale ses
     /Promise\.all\(ids\.map[\s\S]{0,1200}setSharedSessionDetails/,
     "a merged seating must load every underlying session instead of showing only the selected party",
   );
-  assert.match(panel, /seatingLoans\.map\(/, "the games tab must render the merged seating's loans");
-  assert.match(panel, /`เดิม \$\{detail\.originTableCode\}`/,
+  assert.match(panel, /seatingLoans\.filter\(\(\{ loan \}\) => !returnLoanId \|\| loan\.id === returnLoanId\)\.map\(/,
+    "the games tab renders all merged seating loans unless the operator selected a return loan");
+  assert.match(panel, /posText\("เดิม \{v0\}", \{ v0: detail\.originTableCode \}\)/,
     "party selectors must identify the original table");
-  assert.match(panel, /` · \$\{people\} คน · \$\{games\} เกม`/,
+  assert.match(panel, /posText\(" · \{v0\} คน · \{v1\} เกม", \{ v0: people, v1: games \}\)/,
     "party selectors must expose each party's game count");
   assert.match(
     cafe,
@@ -381,9 +382,10 @@ test("the desktop floor follows the compact board-game operations mockup", () =>
     "sticky",
     "the action bar must remain reachable while the selected table scrolls",
   );
+  // Light value stays #f4f8ff; the wrapper lets the dark restaurant theme recolour it.
   assert.equal(
     declaration(".pos-bg-session-hero", "background"),
-    "#f4f8ff",
+    "var(--posx-info-bg, #f4f8ff)",
     "the selected table summary must be visually separated from editable work",
   );
 });
@@ -423,7 +425,7 @@ test("desktop collects a frozen board-game group in its native checkout instead 
     "product promotions must stay visible instead of making item rows disagree with the payable total");
   assert.match(
     desktopRenderer,
-    /function BoardGameBillBreakdown[\s\S]{0,4000}เล่นจริง[\s\S]{0,1000}คิดเงิน[\s\S]{0,2500}อาหารและเครื่องดื่ม[\s\S]{0,2500}ส่วนลดสินค้า/,
+    /function BoardGameBillBreakdown[\s\S]{0,4000}เล่นจริง[\s\S]{0,1000}เวลาก่อนสิทธิ์[\s\S]{0,5000}อาหารและเครื่องดื่ม[\s\S]{0,2500}ส่วนลดสินค้า/,
     "the confirmation and receipt breakdown must explain actual time, billed time and tab products",
   );
   assert.match(
@@ -612,7 +614,7 @@ test("the tab field the placeholder promises you can scan into actually submits"
   );
   // ⚠️ ต้องเล็งที่ **ช่องที่ placeholder สัญญาว่ายิงบาร์โค้ดได้** ไม่ใช่ "มี onKeyDown สักที่
   // ในไฟล์" — ช่องจำนวนก็มี handler เหมือนกัน เทสที่นับรวมจึงเขียวทั้งที่ช่องบาร์โค้ดเงียบไปแล้ว
-  const scanAt = panel.indexOf('placeholder="ยิงบาร์โค้ดหรือพิมพ์รหัส"');
+  const scanAt = panel.indexOf('placeholder={posText("ยิงบาร์โค้ดหรือพิมพ์รหัส")}');
   assert.ok(scanAt > 0, "the tab must still invite the operator to scan into it");
   const scanTag = jsxTagAt(panel, panel.lastIndexOf("<input", scanAt));
   assert.ok(
@@ -682,7 +684,7 @@ test("clipboard helper falls back after writeText rejects instead of leaking the
 test("guest and desktop explain the complete service-call lifecycle", () => {
   assert.match(
     desktopRenderer,
-    /call\.status === "PENDING" \? "รับเรื่อง" : "เสร็จสิ้น"/,
+    /call\.status === "PENDING" \? posText\("รับเรื่อง"\) : posText\("เสร็จสิ้น"\)/,
     "acknowledged calls need an explicit staff completion step",
   );
   assert.match(desktopRenderer, /กำลังดำเนินการ/);

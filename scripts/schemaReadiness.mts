@@ -11,7 +11,8 @@
 
 export type Need =
   | { kind: "table"; name: string }
-  | { kind: "column"; table: string; name: string };
+  | { kind: "column"; table: string; name: string }
+  | { kind: "constraint"; table: string; name: string; contains: string };
 
 export type Migration = {
   file: string;
@@ -22,7 +23,231 @@ export type Migration = {
 
 // ครอบเฉพาะไฟล์ที่ "โค้ดปัจจุบันอ้างถึงแบบไม่มีเงื่อนไข" — ของเก่ากว่านี้ถ้าขาด ระบบจะพัง
 // ตั้งแต่หน้าแรกจนเห็นเองอยู่แล้ว
+// ไม่ใส่ `10.110` (bank reconciliation — ปิดด้วย BMS_BANK_RECONCILIATION_ENABLED เป็นค่าเริ่มต้น ทุก
+// เส้นทางเรียก requireBankReconciliationEnabled() ก่อนแตะตาราง) และ `10.111` (สร้างแค่ฟังก์ชัน
+// bms_set_pharmacist_license — เรียกเฉพาะตอน Administrator บันทึกใบอนุญาต และ fail closed) เพราะไม่ใช่
+// สิ่งที่โค้ดอ้างแบบไม่มีเงื่อนไข · ถ้าเปิด flag ของ 10.110 ต้องตรวจตารางของไฟล์นั้นบนฐานเป้าหมายเอง
 export const MIGRATIONS: Migration[] = [
+  {file:'10.167__bms_retention_campaigns.sql',impact:'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records',needs:[
+    {kind:'table',name:'bms_retention_marketing_consents'},
+    {kind:'table',name:'bms_retention_campaigns'},
+    {kind:'table',name:'bms_retention_campaign_recipients'},
+    {kind:'table',name:'bms_retention_campaign_events'},
+  ]},
+  {file:'10.166__bms_customer_return_requests.sql',impact:'After-sale customer request and evidence pages require private tokens, requests, events and evidence',needs:[
+    {kind:'table',name:'bms_customer_return_tokens'},
+    {kind:'table',name:'bms_customer_return_requests'},
+    {kind:'table',name:'bms_customer_return_events'},
+    {kind:'table',name:'bms_customer_return_evidence'},
+  ]},
+  {file:'10.165__bms_purchase_suggestion_previews.sql',impact:'Purchase suggestion review needs a short-lived tenant-bound preview before PO confirmation',needs:[
+    {kind:'table',name:'bms_purchase_suggestion_previews'},
+  ]},
+  {file:'10.168__bms_action_source_items.sql',impact:'Action Center needs exact source evidence to display and close payment or packing tasks',needs:[
+    {kind:'table',name:'bms_action_source_items'},
+  ]},
+  {file:'10.163__bms_store_credit_issue_retry_identity.sql',impact:'Issuing store credit requires an exact retry identity and same-transaction audit',needs:[
+    {kind:'column',table:'bms_store_credits',name:'issue_request_key_hash'},
+    {kind:'column',table:'bms_store_credits',name:'issue_request_hash'},
+    {kind:'constraint',table:'bms_store_credits',name:'bms_store_credit_issue_request_identity_check',contains:'issue_request_key_hash'},
+  ]},
+  {file:'10.160__bms_retail_pickup_ready_handover.sql',impact:'Retail Click & Collect order list, signed checkout and ready/handover transitions require recorded pickup evidence',needs:[
+    {kind:'column',table:'bms_orders',name:'retail_pickup_ready_at'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_ready_by'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_handover_at'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_handover_by'},
+    {kind:'column',table:'bms_orders',name:'retail_pickup_handover_proof'},
+  ]},
+  {file:'10.158__bms_loyalty_adjust_idempotency.sql',impact:'Staff point adjustments fail until the exact-replay result table exists',needs:[{kind:'table',name:'bms_loyalty_adjust_idempotency'}]},
+  {file:'10.157__bms_pos_sale_request_hash.sql',impact:'Every order insert and POS replay reads the request digest; sales fail until this column exists',needs:[{kind:'column',table:'bms_orders',name:'pos_sale_request_hash'}]},
+  {file:'10.136__bms_weighted_kg_prices.sql',impact:'Every POS scan and order price check reads current weighted-kilogram rates; sales fail before this table exists',needs:[{kind:'table',name:'bms_weighted_kg_prices'}]},
+  {file:'10.134__bms_quote_order_fulfillment.sql',impact:'Every order insert and order status read now needs quote site and retail pickup snapshots, including ordinary sales',needs:[
+    {kind:'column',table:'bms_orders',name:'quote_site_address'},
+    {kind:'column',table:'bms_orders',name:'retail_fulfillment_type'},
+  ]},
+  {file:'10.129__bms_pos_open_items.sql',impact:'POS receipt, return, tax and sales evidence reads require open-item tables even for ordinary bills',needs:[{kind:'table',name:'bms_order_open_items'},{kind:'table',name:'bms_pos_return_open_items'}]},
+  {file:'10.116__bms_branch_price_windows.sql',impact:'Every branch price read checks scheduled price windows; catalog, scans and checkout fail until this table exists',needs:[{kind:'table',name:'bms_branch_price_windows'}]},
+  {file:'10.113__bms_pickup_queue_experience.sql',impact:'Branch queue numbering/voice settings and idle customer-display promo slides require the experience columns before the settings, POS session and queue board can load',needs:[
+    {kind:'column',table:'bms_locations',name:'pickup_queue_prefix'},
+    {kind:'column',table:'bms_locations',name:'pickup_queue_start_no'},
+    {kind:'column',table:'bms_locations',name:'pickup_queue_spotlight_seconds'},
+    {kind:'column',table:'bms_locations',name:'pickup_queue_voice_mode'},
+    {kind:'column',table:'bms_locations',name:'pickup_queue_voice_language'},
+    {kind:'column',table:'bms_locations',name:'pickup_queue_voice_repeat'},
+    {kind:'column',table:'bms_locations',name:'pickup_queue_voice_volume'},
+    {kind:'column',table:'bms_pickup_queue',name:'queue_prefix'},
+    {kind:'column',table:'bms_store_profile',name:'customer_display_promo_slides'},
+    {kind:'column',table:'bms_store_profile',name:'customer_display_promo_interval_seconds'},
+  ]},
+  {file:'10.112__bms_pickup_queue.sql',impact:'Every kitchen ticket status change, every POS bill void and every receipt history/reprint reads or writes pickup queue numbers: the kitchen board, voids and receipt lists fail without the table',needs:[{kind:'table',name:'bms_pickup_queue'}]},
+  {file:'10.109__files_user_ownership_and_private_chat.sql',impact:'Every upload inserts files.owner_user_id and every /api/files read selects it: uploads, product/post images and avatars fail without the column',needs:[{kind:'column',table:'files',name:'owner_user_id'}]},
+  {file:'10.108__bms_meta_inbox_enrichment.sql',impact:'Every Facebook/Instagram inbound message is queued with event_meta: Meta webhook messages are not queued or answered without the column',needs:[{kind:'column',table:'bms_channel_inbound_jobs',name:'event_meta'}]},
+  {file:'10.104__bms_meta_messenger_hardening.sql',impact:'getChannel() selects webhook_verify_token/external_account_id for every channel: LINE, TikTok and Meta webhooks and staff replies fail; Meta inbound queue and reply window read bms_channel_inbound_jobs',needs:[{kind:'column',table:'bms_tenant_channels',name:'webhook_verify_token'},{kind:'column',table:'bms_tenant_channels',name:'external_account_id'},{kind:'table',name:'bms_channel_inbound_jobs'}]},
+  // `10.100` เปลี่ยนแค่ FK, `10.101` แก้ข้อมูลแพ็กเกจ, `10.102` price_yearly ถูกอ่านผ่าน SELECT * พร้อม `?? 0`
+  // (ไม่มีอะไรพังถ้าขาด) — สามไฟล์นี้จึงไม่อยู่ในลิสต์
+  {file:'10.103__bms_purchase_landed_unit_cost.sql',impact:'Every purchase order create inserts and every receipt selects additional_unit_cost: creating or receiving a PO fails without the columns',needs:[{kind:'column',table:'bms_purchase_order_items',name:'additional_unit_cost'},{kind:'column',table:'bms_purchase_order_items',name:'additional_cost_note'}]},
+  {file:'10.137__bms_purchase_supplier_unit_snapshot.sql',impact:'Every purchase order create/receipt reads and writes the frozen supplier-unit conversion; deploy the columns before the service',needs:[...['supplier_unit_name','supplier_unit_qty_ordered','base_qty_per_supplier_unit','supplier_unit_evidence'].map(name=>({kind:'column' as const,table:'bms_purchase_order_items',name})),{kind:'constraint',table:'bms_purchase_order_items',name:'bms_po_supplier_unit_snapshot_check',contains:'supplier_unit_qty_ordered'}]},
+  {file:'10.99__bms_branch_inventory_intelligence.sql',impact:'Action Center and purchasing intelligence read branch demand and branch policies on every load; retried PO creates use the idempotency table',needs:[{kind:'column',table:'bms_inventory_demand_events',name:'location_id'},...['bms_inventory_location_policies','bms_inventory_forecast_runs','bms_inventory_forecast_items','bms_purchase_order_idempotency'].map(name=>({kind:'table' as const,name}))]},
+  {file:'10.107__bms_stock_transfer_lots.sql',impact:'Every stock transfer list and receipt reads lot rows: transfers (admin, mobile, branch requests) fail without the table',needs:[{kind:'table',name:'bms_stock_transfer_item_lots'}]},
+  {file:'10.106__bms_retail_local_lead_erasure.sql',impact:'The Retail Local leads tab and lead updates read erased_at; PDPA erasure needs the function and frozen-lead trigger',needs:[{kind:'column',table:'bms_retail_local_leads',name:'erased_at'},{kind:'column',table:'bms_retail_local_leads',name:'erased_by'}]},
+  {file:'10.105__bms_retail_local_leads.sql',impact:'The public Retail Local contact form and the leads tab fail without the consented lead tables',needs:[...['bms_retail_local_leads','bms_retail_local_leads_revisions','bms_retail_local_lead_events'].map(name=>({kind:'table' as const,name}))]},
+  {file:'10.98__bms_operation_quality.sql',impact:'Quality cases and mandatory lot restrictions require H before any stock writer deploys',needs:[...['bms_operation_quality_cases','bms_operation_lot_holds','bms_operation_quality_decisions','bms_operation_quality_events'].map(name=>({kind:'table' as const,name})),{kind:'constraint',table:'bms_operation_team_notices',name:'bms_operation_team_notices_entity_kind_check',contains:'QUALITY'}]},
+  {file:'10.97__bms_operation_materials.sql',impact:'Material planning, replenishment allocation, inspected receipt evidence and weekly reports require Release G schema',needs:[...['bms_operation_material_plans','bms_operation_material_sources','bms_operation_material_links','bms_operation_material_inspections','bms_purchase_receipt_evidence','bms_operation_material_events'].map(name=>({kind:'table' as const,name}))]},
+  {file:'10.96__bms_operation_training_evidence.sql',impact:'Recording practical training fails unless the learning check constraint accepts TRAINED separately from assessment',needs:[{kind:'constraint',table:'bms_operation_learning',name:'bms_operation_learning_kind_check',contains:'TRAINED'}]},
+  {file:"10.95__bms_operation_improvement.sql",impact:"SOP learning, recurring issues, weekly snapshots and exact waste value references require Release F schema",needs:[
+    ...["bms_operation_standards","bms_operation_learning","bms_operation_issues","bms_operation_issue_sources","bms_operation_weekly_reviews","bms_operation_improvements","bms_operation_improvement_events"].map(name=>({kind:"table" as const,name})),
+    {kind:"column",table:"bms_operation_production_waste",name:"movement_id"},
+  ]},
+  {file:"10.94__bms_operation_production.sql",impact:"Preparation plans, physical production, source lots and value transfer require Release E schema",needs:[
+    ...["bms_operation_production","bms_operation_production_inputs","bms_operation_production_events","bms_operation_production_waste"].map(name=>({kind:"table" as const,name})),
+  ]},
+  {file:"10.93__bms_operation_team.sql",impact:"Team roster, duty assignment, handovers, manager confirmation and operations bell require Release D schema",needs:[
+    ...["bms_operation_rosters","bms_operation_handovers","bms_operation_team_events","bms_operation_team_notices","bms_operation_daily_reviews"].map(name=>({kind:"table" as const,name})),
+    {kind:"column",table:"bms_operation_schedules",name:"assignment_mode"},{kind:"column",table:"bms_operation_schedules",name:"duty_key"},{kind:"column",table:"bms_operation_runs",name:"assignment_evidence"},{kind:"column",table:"bms_operation_policies",name:"use_duty_supervisor"},{kind:"column",table:"bms_operation_policies",name:"supervisor_duty_key"}
+  ]},
+  {
+    file: "10.92__bms_operation_followup.sql",
+    impact: "Checklist personal queues, notifications, escalation and inspection reports require follow-up schema",
+    needs: [
+      { kind: "table", name: "bms_operation_policies" },
+      { kind: "table", name: "bms_operation_notices" },
+      { kind: "table", name: "bms_operation_escalations" },
+      { kind: "column", table: "bms_operation_runs", name: "followup_at" },
+    ],
+  },
+  {
+    file: "10.91__bms_operation_checklists.sql",
+    impact: "Operations checklists, safety evidence and scheduled runs require all nine tenant-scoped tables",
+    needs: [
+      { kind: "table", name: "bms_operation_templates" },
+      { kind: "table", name: "bms_operation_runs" },
+      { kind: "table", name: "bms_operation_results" },
+      { kind: "table", name: "bms_operation_actions" },
+      { kind: "table", name: "bms_operation_evidence" },
+      { kind: "table", name: "bms_operation_events" },
+      { kind: "table", name: "bms_operation_commands" },
+      { kind: "table", name: "bms_operation_schedules" },
+      { kind: "table", name: "bms_operation_occurrences" },
+    ],
+  },
+  {
+    file: "10.87__bms_branch_requisitions.sql",
+    impact: "Branch requisition planning requires request, item, document-link and decision-history tables",
+    needs: [
+      { kind: "table", name: "bms_branch_requisitions" },
+      { kind: "table", name: "bms_branch_requisition_items" },
+      { kind: "table", name: "bms_branch_requisition_transfers" },
+      { kind: "table", name: "bms_branch_requisition_purchases" },
+      { kind: "table", name: "bms_branch_requisition_events" },
+    ],
+  },
+  {
+    file: "10.82__bms_master_drugs.sql",
+    impact: "Pharmacy Product Policy reads and optional master-drug Draft snapshots require the Phase 7 reference table and links",
+    needs: [
+      { kind: "table", name: "bms_master_drugs" },
+      { kind: "column", table: "bms_master_barcodes", name: "master_drug_id" },
+      { kind: "column", table: "bms_pharmacy_product_policies", name: "master_drug_suggestion_snapshot" },
+    ],
+  },
+  {
+    file: "10.77__bms_structured_thai_addresses.sql",
+    impact: "Structured checkout, branch/store saves and full tax invoice snapshots require Thai address code columns",
+    needs: [
+      { kind: "column", table: "bms_store_profile", name: "province_code" },
+      { kind: "column", table: "bms_locations", name: "subdistrict_code" },
+      { kind: "column", table: "bms_customer_addresses", name: "district" },
+      { kind: "column", table: "bms_tax_documents", name: "buyer_province_code" },
+    ],
+  },
+  {
+    file: "10.76__bms_master_data_foundation.sql",
+    impact: "New orders snapshot standard unit codes for e-Tax and master-data readers require the platform reference tables",
+    needs: [
+      { kind: "table", name: "bms_master_units" },
+      { kind: "table", name: "bms_master_banks" },
+      { kind: "column", table: "bms_order_items", name: "pack_unit_code" },
+    ],
+  },
+  {
+    file: "10.66__bms_cost_allocations.sql",
+    impact: "Monthly expense allocation requires versioned allocation evidence; selling and refund paths are unchanged",
+    needs: [{ kind: "table", name: "bms_cost_allocations" }],
+  },
+  {
+    file: "10.65__bms_pos_return_financial_snapshots.sql",
+    impact: "Returns, voids, restaurant line cancellation and sales evidence require the immutable return financial snapshot column",
+    needs: [{ kind: "column", table: "bms_pos_returns", name: "financial_snapshot" }],
+  },
+  {
+    file: "10.64__bms_operating_cost_reviews.sql",
+    impact: "Monthly operating-cost reconciliation needs reviewed classifications; original sales, cash and tax reports are unchanged",
+    needs: [{ kind: "table", name: "bms_operating_cost_reviews" }],
+  },
+  {
+    file: "10.63__bms_recipe_cost_assumptions.sql",
+    impact: "Recipe configuration and planning estimates require versioned whole-batch cost assumptions; sales and profit snapshots are unchanged",
+    needs: [{ kind: "column", table: "bms_product_recipes", name: "cost_assumptions" }],
+  },
+  {
+    file: "10.62__bms_recipe_composition_sop.sql",
+    impact: "Recipe configuration requires pinned subrecipe references and versioned SOP; stock readers keep the compiled leaf BOM",
+    needs: [
+      { kind: "column", table: "bms_product_recipes", name: "direct_items" },
+      { kind: "column", table: "bms_product_recipes", name: "sop_steps" },
+      { kind: "table", name: "bms_product_recipe_subrecipes" },
+    ],
+  },
+  {
+    file: "10.61__bms_restaurant_item_snapshots.sql",
+    impact: "Order writes and restaurant checks require per-item stock/cost snapshots and line identity",
+    needs: [
+      { kind: "column", table: "bms_restaurant_check_items", name: "stock_snapshot" },
+      { kind: "column", table: "bms_order_items", name: "restaurant_check_item_id" },
+    ],
+  },
+  {
+    file: "10.55__bms_ai_limit_notices.sql",
+    impact: "AI admission and owner limit status need the refused-call requirement and durable notices",
+    needs: [
+      { kind: "table", name: "bms_ai_limit_notices" },
+      { kind: "column", table: "bms_ai_usage_monthly", name: "budget_denied_required_usd" },
+      { kind: "column", table: "bms_ai_usage_monthly", name: "budget_denied_model" },
+      { kind: "column", table: "bms_ai_usage_monthly", name: "budget_denied_provider" },
+    ],
+  },
+  {
+    file: "10.54__bms_ai_cost_budget.sql",
+    impact: "Platform-funded AI refuses to run until durable cost reservations are available",
+    needs: [{ kind: "column", table: "bms_ai_usage_events", name: "budget_reserved_usd" }],
+  },
+  {
+    file: "10.53__bms_customer_answer_evidence.sql",
+    impact: "AI replies remain available but their tool evidence cannot be persisted or inspected",
+    needs: [{ kind: "table", name: "bms_ai_turn_evidence" }, { kind: "table", name: "bms_ai_tool_evidence" }],
+  },
+  {
+    file: "10.52__bms_location_parking.sql",
+    impact: "Branch management cannot save basic parking information until this column is available",
+    needs: [{ kind: "column", table: "bms_locations", name: "parking_info" }],
+  },
+  {
+    file: "10.44__bms_pharmacy_customer_label_facts.sql",
+    impact: "อ่านหรือบันทึกข้อมูลฉลากยาในหน้าสินค้าไม่ได้",
+    needs: [{ kind: "column", table: "bms_products", name: "medicine_label" }],
+  },
+  {
+    file: "10.43__bms_restaurant_customer_assistance.sql",
+    impact: "ตอบคำถามอาหารจากข้อมูลโครงสร้างไม่ได้ และรับ/ตรวจคำขอจองโต๊ะจากแชทไม่ได้",
+    needs: [
+      { kind: "column", table: "bms_products", name: "allergen_codes" },
+      { kind: "column", table: "bms_products", name: "allergen_information_provided" },
+      { kind: "column", table: "bms_products", name: "dietary_tags" },
+      { kind: "column", table: "bms_products", name: "food_safety_note" },
+      { kind: "column", table: "bms_restaurant_waitlist", name: "source" },
+      { kind: "column", table: "bms_restaurant_waitlist", name: "customer_id" },
+    ],
+  },
   {
     file: "10.14__bms_delivery_platform_hardening.sql",
     impact: "รับออเดอร์ delivery platform ไม่ได้อย่างปลอดภัย — แยกชนิดขนส่งและตรวจ config หลังเรียก provider ไม่ได้",
@@ -290,6 +515,17 @@ export const MIGRATIONS: Migration[] = [
     needs: [{ kind: "table", name: "bms_board_game_identity_holds" }],
   },
   {
+    // ตั้งแต่ 10.89 ทุกการเปิด/ย้าย/ปิด seating เขียน occupancy ledger ใน transaction เดียวกัน
+    // จึงไม่ใช่ตารางเสริมของหน้ารายงาน: ถ้าขาด migration นี้ workflow โต๊ะหลักจะ rollback
+    file: "10.89__bms_board_game_profit_utilization.sql",
+    impact: "ร้านบอร์ดเกมเปิด/ย้าย/ปิดโต๊ะไม่ได้ — occupancy ledger เป็นส่วนหนึ่งของ transaction หลัก",
+    needs: [
+      { kind: "table", name: "bms_board_game_table_occupancy" },
+      { kind: "table", name: "bms_board_game_session_table_occupancy" },
+      { kind: "table", name: "bms_board_game_branch_hours" },
+    ],
+  },
+  {
     // close-for-billing อ่าน location_id ของสิทธิ์ทุกใบเพื่อบังคับว่าใช้ได้ในสาขาของกลุ่มนั้น
     // และหน้าแพ็กเกจอ่านคอลัมน์นี้เพื่อกรองข้อมูลตามสาขาที่ผู้ใช้ดูแล
     file: "9.94__bms_board_game_branch_scope_and_identity_hardening.sql",
@@ -354,6 +590,38 @@ export const MIGRATIONS: Migration[] = [
     needs: [{ kind: "table", name: "bms_board_game_offers" }],
   },
   {
+    file: "10.49__bms_board_game_chat_actions.sql",
+    impact: "Board-game chat booking policy requires the automatic confirmation setting",
+    needs: [{ kind: "column", table: "bms_board_game_public_locations", name: "chat_auto_confirm" }],
+  },
+  {
+    file: "10.50__bms_board_game_public_table_details.sql",
+    impact: "Board-game customer availability reads require the opt-in table-detail publication setting",
+    needs: [{ kind: "column", table: "bms_board_game_public_locations", name: "publish_table_details" }],
+  },
+  {
+    file: "10.51__bms_restaurant_public_table_details.sql",
+    impact: "Restaurant floor settings and customer availability require the opt-in table-detail publication setting",
+    needs: [{ kind: "column", table: "bms_locations", name: "publish_restaurant_table_details" }],
+  },
+  {
+    file: "10.48__bms_board_game_chat_reservations.sql",
+    impact: "คำขอจองจากแชทต้องมี customer scope และ idempotency ก่อนเปิดใช้โค้ด",
+    needs: [
+      { kind: "column", table: "bms_board_game_waitlist", name: "customer_id" },
+      { kind: "column", table: "bms_board_game_waitlist", name: "chat_request_key_hash" },
+      { kind: "column", table: "bms_board_game_waitlist", name: "chat_request_hash" },
+    ],
+  },
+  {
+    file: "10.40__bms_board_game_time_buy_get.sql",
+    impact: "ร้านบอร์ดเกมอ่านโปรโมชันและปิดบิลไม่ได้ — ต้องมีคอลัมน์นาทีซื้อและนาทีแถม",
+    needs: [
+      { kind: "column", table: "bms_board_game_offers", name: "buy_minutes" },
+      { kind: "column", table: "bms_board_game_offers", name: "free_minutes" },
+    ],
+  },
+  {
     // The pass screen loads renewal agreements together with the pass catalogue.
     file: "10.4__bms_board_game_pass_renewals.sql",
     impact: "หน้าจัดการแพ็กเกจสมาชิกและงานต่ออายุอัตโนมัติใช้ไม่ได้",
@@ -413,17 +681,21 @@ export function renderReadinessSql(): string {
     for (const need of migration.needs) {
       rows.push(`    (${lit(migration.file)}, ${lit(need.kind)}, `
         + `${lit(need.kind === "table" ? need.name : need.table)}, `
-        + `${lit(need.kind === "column" ? need.name : null)}, ${lit(migration.impact)})`);
+        + `${lit(need.kind !== "table" ? need.name : null)}, ${lit(migration.impact)}, ${lit(need.kind === "constraint" ? need.contains : null)})`);
     }
   }
   return `-- สร้างจาก scripts/check-schema-readiness.mts --sql — อย่าแก้ไฟล์นี้ด้วยมือ
 -- บนเซิร์ฟเวอร์:  docker compose ... exec -T postgres psql -U <user> -d <db> < readiness.sql
 CREATE TEMP TABLE bms_schema_readiness AS
-WITH required(migration, kind, tbl, col, impact) AS (VALUES
+WITH required(migration, kind, tbl, col, impact, expected) AS (VALUES
 ${rows.join(",\n")}
 )
 SELECT r.*,
        CASE WHEN r.kind = 'table' THEN to_regclass('public.' || r.tbl) IS NOT NULL
+            WHEN r.kind = 'constraint' THEN to_regclass('public.' || r.tbl) IS NULL
+                 OR EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid=to_regclass('public.' || r.tbl)
+                            AND c.conname=r.col AND c.contype='c' AND c.convalidated
+                            AND position(r.expected in pg_get_constraintdef(c.oid))>0)
             -- คอลัมน์ของตารางที่ยังไม่มี ไม่ต้องรายงานซ้ำ — แถวของตารางรายงานไปแล้ว
             ELSE to_regclass('public.' || r.tbl) IS NULL
                  OR EXISTS (SELECT 1 FROM information_schema.columns c
@@ -434,6 +706,7 @@ SELECT r.*,
 
 SELECT migration AS "ไฟล์ที่ยังไม่ได้รัน",
        CASE WHEN kind = 'table' THEN 'ไม่มีตาราง ' || tbl
+            WHEN kind = 'constraint' THEN 'Constraint missing or incompatible: ' || tbl || '.' || col
             ELSE 'ไม่มีคอลัมน์ ' || tbl || '.' || col END AS "ของที่ขาด",
        impact AS "ผลถ้าไม่รัน"
   FROM bms_schema_readiness WHERE NOT ok ORDER BY migration, tbl, col;

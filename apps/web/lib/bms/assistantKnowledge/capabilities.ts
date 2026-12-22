@@ -35,6 +35,42 @@ function featureCapability(input: {
  */
 export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
   {
+    id: "board-game.time-promotions", module: "board-game",
+    title: both("โปรโมชันเวลาเล่นบอร์ดเกม", "Board-game play-time promotions"),
+    description: both("รองรับเล่น 2 ชั่วโมง แถม 1 ชั่วโมง โดยตั้งเวลาคิดเงิน 120 นาทีและเวลาแถม 60 นาที วนรอบแยกต่อผู้เล่น ระบบเลือกสิทธิ์ที่ประหยัดที่สุดตอนปิดเวลาและส่งยอดสุทธิให้ POS", "Supports buy two play hours and get one free: configure 120 paid minutes and 60 free minutes, repeating per player. The server selects the cheapest eligible benefit at time close and sends the net charge to POS."),
+    aliases: aliases(["เล่น 2 ชั่วโมง แถม 1 ชั่วโมง", "2 ชั่วโมงแถม 1 ชั่วโมง", "2 แถม 1", "โปรเวลาเล่น", "โปรชั่วโมงเล่น", "โปรโมชั่นบอร์ดเกม"], ["buy two hours get one free", "2 hours get 1 free", "play time promotion", "board game promotion"]),
+    status: "CONDITIONAL", route: "/admin/board-game", requiredPermissions: ["board_game.session.manage"],
+    configurationDependencies: ["Board-game cafe setup, migration 10.40, and an active eligible TIME_BUY_GET offer with buyMinutes=120 and freeMinutes=60 for the 2+1 promotion."],
+    limitations: both("ต้องตั้งที่แพ็กเกจ/โปรโมชันในหน้าโต๊ะบอร์ดเกม การมีฟีเจอร์ไม่ได้ยืนยันว่าร้านตั้งโปรแล้ว 2 ชั่วโมงจ่าย 2 ชั่วโมง; 3 ชั่วโมงจ่าย 2 ชั่วโมง ใช้เวลาหลังปัดตามกติการ้าน ไม่ซ้อนแพ็กเกจสมาชิก และไม่เปลี่ยนบิลที่ปิดเวลาแล้ว", "Configure it under Board Game packages/promotions. Product support does not confirm a shop has configured it. Two hours pays for two; three hours pays for two, using rounded billable time. It does not stack with a member pass or change already-closed bills."),
+  },
+  {
+    id: "board-game.profit-utilization", module: "board-game",
+    title: both("รายงานกำไรและอัตราการใช้โต๊ะบอร์ดเกม", "Board-game profit and table utilization"),
+    description: both("คำนวณ utilization, RevPATH, รายได้ค่าเล่น/สินค้า กำไรขั้นต้นสินค้า heatmap คิว โปร และเกมที่เล่นจากหลักฐาน backend; ผู้ช่วยอ่านสรุป/ช่วงใช้โต๊ะ/โปร/แพ็กเกจและส่งออก XLSX ตามสาขาได้ กำไรขั้นต้นสินค้าต้องมีสิทธิ์สินค้าและภาษีเพิ่ม", "Calculates utilization, RevPATH, play/product revenue, product gross profit, heatmaps, queue, offers, and played titles from backend evidence. The assistant reads summaries, hourly utilization, offers/passes and branch-filtered XLSX; product gross profit additionally requires product and tax access."),
+    aliases: aliases(["กำไรร้านบอร์ดเกม", "อัตราการใช้โต๊ะ", "โต๊ะไหนขายดี", "รายได้ต่อโต๊ะ"], ["board game profit", "table utilization", "RevPATH", "revenue per table hour"]),
+    status: "BETA", route: "/admin/board-game", requiredPermissions: ["report.view"],
+    configurationDependencies: ["Migration 10.89 and effective-dated structured opening hours for every reported branch."],
+    limitations: both("ก่อนพิสูจน์ DB contract และ rollout migration ให้ถือเป็น Beta; ข้อมูลก่อน ledger เป็น backfill, ต้นทุนที่ขาดไม่แทนด้วยศูนย์, ไม่ปันค่าใช้จ่ายคงที่หรือค่าเสื่อมกล่องเกม", "Treat as Beta until the DB contract and migration rollout are verified. Pre-ledger occupancy is backfilled, missing cost is never zero, and fixed overhead/game depreciation are not allocated."),
+  },
+  {
+    id: "board-game.live-owner-reads", module: "board-game",
+    title: both("ผู้ช่วยอ่านสถานะโต๊ะ คิว และแพ็กเกจ", "Assistant live floor, queue and pass reads"),
+    description: both("อ่านข้อมูลปัจจุบันตามสาขาที่มีสิทธิ์ ไม่เปิดเผยชื่อลูกค้าและไม่เปลี่ยนข้อมูล", "Reads permitted branch operational data without customer identities or mutations."),
+    aliases: aliases(["คิวบอร์ดเกมตอนนี้", "แพ็กเกจบอร์ดเกมใกล้หมดอายุ"], ["board game current queue", "board game pass balances"]),
+    status: "BETA", route: "/admin/board-game", requiredPermissions: ["board_game.session.manage"],
+    configurationDependencies: ["Board-game cafe setup and branch access."],
+    limitations: both("ไม่รับประกันเวลารอ แพ็กเกจทุกสาขาห้ามบวกซ้ำ ยอดใกล้หมดอายุเป็นนาที ไม่ใช่จำนวนใบ", "No promised wait; shared passes cannot be summed across branches. Expiring balance is minutes, not contract count."),
+  },
+  {
+    id: "board-game.library-owner-reads", module: "board-game",
+    title: both("ผู้ช่วยอ่านสถานะและประวัติคลังเกม", "Assistant library status and loan history"),
+    description: both("อ่านสถานะกล่อง รายการต้องตรวจ เกมที่ไม่พบประวัติยืม และอันดับยืมแบบแบ่งหน้า", "Reads copy status, attention lists, titles with no recorded loans and paged loan rankings."),
+    aliases: aliases(["กล่องเกมไหนชำรุด", "เกมไหนไม่มีประวัติยืม"], ["damaged board game copies", "board games with no recorded loans"]),
+    status: "BETA", route: "/admin/board-game", requiredPermissions: ["board_game.library.view"],
+    configurationDependencies: ["Board-game library and recorded branch loan history."],
+    limitations: both("ไม่พบประวัติไม่ได้ยืนยันว่าไม่เคยเล่น; ไม่คำนวณคืนทุนหรือแนะนำจำนวนซื้อ; อันดับยืมครั้งละไม่เกิน 92 วัน", "No recorded loan does not prove never played. No box ROI or purchase quantities; loan rankings cover at most 92 days per request."),
+  },
+  {
     id: "dashboard.overview", module: "dashboard",
     title: both("ภาพรวมร้าน", "Store overview"),
     description: both("ดูยอดขาย งานค้าง และตัวชี้วัดการดำเนินงาน", "View sales, pending work, and operating indicators."),
@@ -63,7 +99,7 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
     id: "inventory.branch", module: "inventory",
     title: both("สต็อกตามสาขา", "Branch inventory"),
     description: both("ดู นับ และโอนสต็อกระหว่างสาขา", "View, count, and transfer stock between branches."),
-    aliases: aliases(["สต็อก", "คลัง", "โอนสาขา", "นับสต็อก"], ["stock", "warehouse", "branch transfer", "stock count"]),
+    aliases: aliases(["สต็อก", "คลัง", "โอนสาขา", "นับสต็อก", "รองรับร้านค้าหลายสาขาไหม", "เช็กสต็อกคงเหลือที่ไหน"], ["stock", "warehouse", "branch transfer", "stock count", "does it support multiple branches", "where to check remaining stock"]),
     status: "CONDITIONAL", route: "/admin/locations", requiredPermissions: ["inventory.count"],
     configurationDependencies: ["Locations must be configured."],
     limitations: both("การโอนและการยืนยันผลนับใช้สิทธิ์แยกกัน", "Transfer and count approval use separate permissions."),
@@ -131,7 +167,7 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
   {
     id: "shipping.carrier-integrations", module: "shipping",
     title: both("เชื่อมต่อผู้ให้บริการขนส่ง (Flash/Kerry)", "Carrier integrations (Flash/Kerry)"),
-    description: both("ตัวเชื่อมสำหรับจองพัสดุกับ Flash/Kerry โดยตรงจากระบบ", "Adapters for booking parcels with Flash/Kerry directly from BMS."),
+    description: both("ตัวเชื่อมสำหรับจองพัสดุกับ Flash/Kerry โดยตรงจากระบบ", "Adapters for booking parcels with Flash/Kerry directly from BMS POS+."),
     aliases: aliases(["Flash", "Kerry", "จองขนส่ง", "เรียกรถเข้ารับ"], ["Flash", "Kerry", "carrier booking", "pickup request"]),
     status: "MOCK", route: "/admin/shipment", requiredPermissions: ["shipping.view"],
     configurationDependencies: ["A signed merchant contract and verified carrier credentials are required."],
@@ -240,11 +276,35 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
     ),
   },
   {
+    id: "restaurant.kiosk-self-order", module: "pos",
+    title: both("จอ Kiosk ให้ลูกค้าสั่งอาหารเองหน้าร้าน", "Restaurant self-order Kiosk screen"),
+    description: both("จอลูกค้าแยกจาก POS ส่งคำขอสั่งอาหาร พนักงานตรวจราคาและโต๊ะใน POS แล้วกดรับก่อนถึงจะเข้าครัวและเข้าบิล มีแอป Desktop Kiosk สำหรับเครื่องที่ลงทะเบียน", "A customer screen separate from POS sends order requests; staff review price and table in POS and accept before anything reaches the kitchen or the bill. A Desktop Kiosk app runs on registered devices."),
+    aliases: aliases([
+      "จอสั่งอาหารเอง", "kiosk ร้านอาหาร", "ตู้สั่งอาหาร", "จอสั่งอาหารหน้าร้าน", "ระบบมี kiosk ไหม",
+      "kiosk สั่งอาหารเอง", "ระบบมี kiosk สั่งอาหารไหม", "kiosk ให้ลูกค้าสั่งอาหารเอง", "จอให้ลูกค้าสั่งอาหารเอง",
+      "ติดตั้งแอป kiosk", "ดาวน์โหลดตัวติดตั้ง kiosk",
+    ], [
+      "restaurant kiosk", "self-order kiosk", "ordering screen", "does it support a kiosk",
+      "install the kiosk app", "download the kiosk installer",
+    ]),
+    status: "BETA", route: "/admin/restaurant-floor",
+    requiredPermissions: ["restaurant.floor.manage"],
+    configurationDependencies: [
+      "Migrations 10.144-10.152 and 10.155 on the target database.",
+      "A branch kiosk URL, a registered device with a maintenance PIN, and an open POS shift to accept requests.",
+      "The Windows installer appears only after a signed release is published to that branch.",
+    ],
+    limitations: both(
+      "assisted pilot เท่านั้น ยังไม่อนุมัติให้ลูกค้าจริงใช้เอง (ยังรอฐานข้อมูลที่ restore, ตัวติดตั้งที่ลงนาม และการทดสอบเครื่องจริง) · คำขอยังไม่ใช่ออร์เดอร์ จอไม่รับเงิน ปิดบิลที่ POS · QR self-checkout ปิดอยู่",
+      "Assisted pilot only; not approved for unattended live customers (restored DB, signed installer and physical acceptance pending). A request is not an order; the screen takes no payment and the bill closes at POS. QR self-checkout stays off."
+    ),
+  },
+  {
     id: "restaurant.waitlist", module: "pos",
     title: both("บัตรคิวหน้าร้านและการจองโต๊ะ", "Walk-in queue and table reservations"),
-    description: both("รายการเดียวสำหรับคนที่ยังไม่มีโต๊ะ — ออกบัตรคิว รับจองล่วงหน้า เรียกคิว และพาไปนั่งซึ่งเปิดบิลโต๊ะให้ในทรานแซกชันเดียวกัน", "One list of parties without a table yet: issue queue numbers, take advance bookings, call a party, and seat them — which opens the dine-in check in the same transaction."),
+    description: both("รายการเดียวสำหรับคนที่ยังไม่มีโต๊ะ — ออกบัตรคิว รับจองล่วงหน้าหรือคำขอจองจากแชท เรียกคิว และพาไปนั่งซึ่งเปิดบิลโต๊ะให้ในทรานแซกชันเดียวกัน", "One list of parties without a table yet: issue queue numbers, take advance bookings or chat booking requests, call a party, and seat them — which opens the dine-in check in the same transaction."),
     aliases: aliases([
-      "บัตรคิว", "คิวหน้าร้าน", "รับคิว", "เรียกคิว", "จองโต๊ะ", "จองล่วงหน้า", "รอโต๊ะ",
+      "บัตรคิว", "คิวหน้าร้าน", "รับคิว", "เรียกคิว", "จองโต๊ะ", "จองล่วงหน้า", "คำขอจองจากแชท", "รอโต๊ะ",
       "ระบบมีบัตรคิวไหม", "ระบบรับจองโต๊ะได้ไหม",
     ], [
       "queue ticket", "waitlist", "walk-in queue", "call a party", "table reservation",
@@ -257,8 +317,8 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
       "The branch needs a floor plan, a paired POS device and an open shift — seating opens a real check.",
     ],
     limitations: both(
-      "เลขคิวเริ่มใหม่ตามวันบริการของร้าน ไม่ใช่เที่ยงคืน · โต๊ะที่ลูกค้าขอเป็นคำขอ ไม่ได้กันโต๊ะไว้ให้ · ลูกค้ากดรับคิวเองไม่ได้ พนักงานเป็นคนออกให้ทุกใบ · ไม่มีการแจ้ง SMS/LINE ตอนเรียกคิว",
-      "Queue numbers restart with the shop's service day, not at midnight. A requested table is a preference, not a hold. Customers cannot take a number themselves — staff issue every one. Calling a party is a screen action; there is no SMS/LINE notification."
+      "เลขคิวเริ่มใหม่ตามวันบริการของร้าน ไม่ใช่เที่ยงคืน · โต๊ะที่ลูกค้าขอไม่ได้กันโต๊ะไว้ให้ · ลูกค้ากดรับคิวเดินเข้าเองไม่ได้ ส่วนคำขอจองจากแชทจะค้าง REQUESTED จนพนักงานยืนยัน PIN และกดรับ · ไม่มีการแจ้ง SMS/LINE ตอนเรียกคิว",
+      "Queue numbers restart with the shop's service day, not at midnight. A requested table is a preference, not a hold. Customers cannot take a walk-in number themselves; a chat booking stays REQUESTED until PIN-verified staff accept it. Calling a party is a screen action; there is no SMS/LINE notification."
     ),
   },
   {
@@ -267,7 +327,7 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
     description: both("ผังโต๊ะ บิลเปิดข้ามหลายรอบครัว ย้ายโต๊ะ แยกบิล/รวมบิล และเก็บเงินผ่านเครื่องคิดเงินเดิม", "Floor plan, checks that stay open across kitchen rounds, table moves, bill splitting and merging, and checkout through the normal register."),
     aliases: aliases([
       "ร้านอาหาร", "โต๊ะ", "บิลโต๊ะ", "เปิดโต๊ะ", "ผังโต๊ะ", "ส่งครัว", "ย้ายโต๊ะ",
-      "ระบบรองรับร้านอาหารไหม", "แยกบิล", "รวมบิล",
+      "ระบบรองรับร้านอาหารไหม", "ใช้กับร้านอาหารได้ไหม", "แยกบิล", "รวมบิล",
     ], [
       "restaurant", "dine-in", "table", "open check", "floor plan", "send to kitchen", "move table",
       "does it support restaurants", "restaurant dine-in", "split bill", "merge bill",
@@ -279,8 +339,8 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
       "Kitchen tickets require the KITCHEN_WORKFLOW store capability.",
     ],
     limitations: both(
-      "ยังไม่รองรับแยกบิล/รวมบิล ลูกค้าสั่งเองผ่าน QR การจองโต๊ะ/บัตรคิว และการส่งงานเข้าเครื่องพิมพ์ครัวแยกสถานี",
-      "Split/merge checks, customer QR self-ordering, reservations/queue numbers and per-station printer routing are not supported."
+      "Desktop มี pilot ให้แต่ละเครื่องจับคู่สถานีกับเครื่องพิมพ์ครัวของเครื่องนั้นได้ ยังไม่มีการจัดการเส้นทางพิมพ์ส่วนกลางหรือการพิมพ์จากมือถือ/เบราว์เซอร์ จอครัวยังเป็นแหล่งงานจริง",
+      "Desktop has a local pilot that maps each kitchen station to that workstation's printer. Central routing and mobile/browser printing are not available; the kitchen display remains the work source of truth."
     ),
   },
   {
@@ -315,7 +375,7 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
     aliases: aliases(["ร้านขายยา", "เภสัชกร", "เคสยา", "ใบสั่งยา"], ["pharmacy", "pharmacist", "medicine case", "prescription"]),
     status: "CONDITIONAL", route: "/admin/pharmacy-manual", requiredPermissions: ["pharmacy.assessment.read"],
     configurationDependencies: ["Pharmacy intake is feature-gated and requires licensed-pharmacist setup."],
-    limitations: both("AI ไม่ตัดสินใจทางคลินิกและหลักฐานมีสิทธิ์แยก", "AI makes no clinical decisions and evidence has narrower access."),
+    limitations: both("AI ไม่ตัดสินใจทางคลินิกและหลักฐานมีสิทธิ์แยก อ่านฉลากที่ร้านกรอกและสถานะเคสตัวเองได้ แต่ข้อมูลกะไม่ยืนยันว่าเภสัชกรอยู่ร้าน และไม่มีเวลารอตอบที่ยืนยันได้", "AI makes no clinical decisions and evidence has narrower access. Customer reads cover shop-transcribed labels and own-case status; shift records do not confirm current pharmacist presence and no reply ETA is available."),
   },
   {
     id: "audit.revisions", module: "audit",
@@ -415,10 +475,10 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
   {
     id: "billing.plan", module: "billing",
     title: both("แพ็กเกจและการใช้งาน AI", "Plan and AI usage"),
-    description: both("ดูแผน โควตาเครดิต AI provider calls และต้นทุนที่ระบุราคาได้", "View plan, AI credit quota, provider calls, and priced attributed cost."),
+    description: both("ดูแผน โควตาAI point provider calls และต้นทุนที่ระบุราคาได้", "View plan, AI point quota, provider calls, and priced attributed cost."),
     aliases: aliases(["โควตาการใช้ AI", "ใช้ AI ได้เท่าไร", "แพ็กเกจ", "โควตา AI", "เครดิต", "billing"], ["usage allowance", "plan", "AI quota", "credits", "billing"]),
     status: "AVAILABLE", route: "/admin/billing", requiredPermissions: [],
-    configurationDependencies: [], limitations: both("เครดิต provider calls และต้นทุน USD เป็นคนละมิติ", "Credits, provider calls, and attributed USD cost are separate dimensions."),
+    configurationDependencies: [], limitations: both("point, provider calls และต้นทุน USD เป็นคนละมิติ; Retail Local ใช้คีย์เจ้าของและไม่มีแพ็กเกจ AI", "Points, provider calls, and attributed USD cost are separate dimensions. Retail Local uses owner keys without AI subscriptions."),
   },
   {
     id: "reports.schedule", module: "report-schedule",

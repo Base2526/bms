@@ -146,6 +146,10 @@ export type ReceiptLine = {
 };
 
 export type ReceiptPayload = {
+  /** Server-issued Cloud request capability; omitted on return/exchange/offline slips. */
+  taxRequestUrl?: string | null;
+  /** Cashier status only; never printed as if it were a customer tax document. */
+  taxRequestUnavailableReason?: string | null;
   languageMode?: ReceiptLanguageMode;
   storeName: string;
   storeAddress?: string | null;
@@ -168,6 +172,8 @@ export type ReceiptPayload = {
   referenceDocNo?: string | null;
   /** ค่าที่เข้ารหัสเป็น barcode; แยกจาก docNo เพื่อให้สลิปคืนสแกนกลับไปหาบิลเดิม */
   barcodeValue?: string | null;
+  /** เลขคิวรับของ (10.111) — พิมพ์ตัวใหญ่หัวบิล เพราะลูกค้าต้องจำเลขนี้ ไม่ใช่เลขบิล */
+  pickupQueueLabel?: string | null;
   /** เลขที่บิลที่คนอ่าน (ต่างจาก docNo ซึ่งเป็นเลขใบกำกับ) */
   billNo?: string | null;
   /** Restaurant service label printed on both preview and ESC/POS receipts. */
@@ -218,12 +224,16 @@ export type ReceiptPayload = {
   } | null;
   /** ส่วนลดแยกที่มา (7.96) — พิมพ์ก่อนยอดสุทธิ ลูกค้าตรวจได้ว่าลดจากอะไร */
   discountLines?: Array<{ label: string; amount: number }> | null;
+  promotionNotes?: string[] | null;
+  boardGameTimeNotes?: string[] | null;
   /** สมาชิก + แต้ม (7.96) — ไม่ส่งมา = บิลนี้ไม่ผูกสมาชิก ไม่พิมพ์ท้ายบิล */
   member?: {
     name: string | null;
     memberNo: string | null;
     pointsEarned: number | null;
     pointsBalance: number | null;
+    pointsExpiring?: number | null;
+    pointsExpireAt?: string | null;
   } | null;
 };
 
@@ -261,6 +271,13 @@ export function buildReceipt(payload: ReceiptPayload, opts: EscPosOptions = {}):
   if (payload.referenceDocNo) b.line(`${label("อ้างอิงบิลเดิม", "Original bill")} ${payload.referenceDocNo}`);
   if (payload.relatedDocNo) b.line(`${label("ใบลดหนี้", "Credit note")} ${payload.relatedDocNo}`);
 
+  if (payload.pickupQueueLabel) {
+    b.divider();
+    b.line(label("คิวของคุณ", "Your number"));
+    b.bold(true).size(2, 2).line(payload.pickupQueueLabel).size(1, 1).bold(false);
+    b.divider();
+  }
+
   b.align(0);
   if (payload.billNo) b.columnsLine(label("เลขที่บิล", "Bill No"), payload.billNo);
   if (payload.serviceModeLabel) b.columnsLine(label("ประเภท", "Type"), payload.serviceModeLabel);
@@ -271,7 +288,17 @@ export function buildReceipt(payload: ReceiptPayload, opts: EscPosOptions = {}):
   }
   b.divider();
 
+  if (payload.boardGameTimeNotes?.length) {
+    for (const line of wrappedLines(label("รายละเอียดค่าเวลา (รวมในยอดแล้ว)", "Play time details (included)"), opts.columns ?? 42)) b.line(line);
+    for (const note of payload.boardGameTimeNotes) {
+      for (const line of wrappedLines(note, opts.columns ?? 42)) b.line(line);
+    }
+    b.divider();
+  }
   // ส่วนลดแยกบรรทัดก่อนยอด VAT — ยอดพวกนี้รวมอยู่ใน total แล้ว
+  for (const note of payload.promotionNotes ?? []) {
+    for (const line of wrappedLines(note, opts.columns ?? 42)) b.line(line);
+  }
   for (const d of payload.discountLines ?? []) {
     if (d.amount > 0) b.columnsLine(d.label, `-${money(d.amount, mode)}`);
   }
@@ -329,13 +356,28 @@ export function buildReceipt(payload: ReceiptPayload, opts: EscPosOptions = {}):
       b.columnsLine(label("แต้มที่ได้บิลนี้", "Points earned"), `+${payload.member.pointsEarned}`);
     }
     if (payload.member.pointsBalance != null) {
-      b.columnsLine(label("แต้มคงเหลือ", "Points balance"), String(payload.member.pointsBalance));
+      b.columnsLine(label("แต้มคงเหลือปัจจุบัน", "Current points balance"), String(payload.member.pointsBalance));
+    }
+    if (payload.member.pointsExpiring != null && payload.member.pointsExpireAt) {
+      b.line(label("แต้มหมดอายุครั้งถัดไป", "Next points expiry"));
+      b.columnsLine(new Date(payload.member.pointsExpireAt).toLocaleDateString(receiptLocale(mode), { timeZone: "Asia/Bangkok" }), String(payload.member.pointsExpiring));
     }
   }
 
   // บาร์โค้ดเลขบิลไว้สแกนตอนรับคืนของ — สลิปคืนต้องใช้บิลขายต้นทาง ไม่ใช่เลข CN
   const barcodeValue = payload.barcodeValue ?? payload.docNo;
   if (barcodeValue) b.feed(1).align(1).barcode39(barcodeValue).align(0);
+
+  if (payload.taxRequestUrl && /^https:\/\/[\x21-\x7e]{1,300}$/.test(payload.taxRequestUrl)) {
+    // Epson GS ( k QR model 2, module size 4, ECC M, store then print.
+    const data=Array.from(payload.taxRequestUrl,c=>c.charCodeAt(0)),length=data.length+3;
+    b.feed(1).align(1).line(label("สแกนขอใบกำกับภาษีเต็มรูป", "Scan to request a tax invoice"))
+      .raw(GS,0x28,0x6b,4,0,49,65,50,0)
+      .raw(GS,0x28,0x6b,3,0,49,67,4)
+      .raw(GS,0x28,0x6b,3,0,49,69,49)
+      .raw(GS,0x28,0x6b,length&255,length>>8,49,80,48,...data)
+      .raw(GS,0x28,0x6b,3,0,49,81,48).feed(1).align(0);
+  }
 
   b.cut();
   return b.build();

@@ -11,7 +11,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
-import { listLocations } from "@/lib/bms/locations";
+import { allowedLocationIdsForUser, listLocationsForUser } from "@/lib/bms/locations";
 import {
   applyStockCount,
   cancelStockCount,
@@ -28,16 +28,19 @@ export const dynamic = "force-dynamic";
 const STATUSES: StockCountStatus[] = ["DRAFT", "APPLIED", "CANCELLED"];
 
 async function handleGET(req: NextRequest) {
-  const auth = await authorizeAdminRoute("inventory.count");
+  let auth = await authorizeAdminRoute("inventory.count");
+  if (!auth.ok && auth.status === 403) auth = await authorizeAdminRoute("inventory.count.apply");
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
 
   const raw = req.nextUrl.searchParams.get("status");
   const status = STATUSES.includes(raw as StockCountStatus) ? (raw as StockCountStatus) : null;
 
-  // สาขามาพร้อมใบนับด้วยเหตุผลเดียวกับฝั่งใบโอน (ดู transfers/route.ts)
+  // สาขามาพร้อมใบนับด้วยเหตุผลเดียวกับฝั่งใบโอน (ดู transfers/route.ts) — เฉพาะสาขาที่ผู้ใช้มีสิทธิ์
+  const actorUserId = String(auth.adminId);
+  const allowedLocationIds = await allowedLocationIdsForUser(auth.tenantId, actorUserId);
   const [counts, locations] = await Promise.all([
-    listStockCounts(auth.tenantId, status),
-    listLocations(auth.tenantId),
+    listStockCounts(auth.tenantId, status, 50, null, null, allowedLocationIds),
+    listLocationsForUser(auth.tenantId, actorUserId),
   ]);
   return NextResponse.json({ counts, locations });
 }
@@ -50,6 +53,8 @@ async function handlePOST(req: NextRequest) {
   const auth = await authorizeAdminRoute(action === "apply" ? "inventory.count.apply" : "inventory.count");
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
   const actorUserId = String(auth.adminId);
+  const allowedLocationIds = await allowedLocationIdsForUser(auth.tenantId, actorUserId);
+  const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey : null;
 
   if (action === "create") {
     const result = await createStockCount({
@@ -57,6 +62,8 @@ async function handlePOST(req: NextRequest) {
       locationId: String(body.locationId ?? ""),
       note: typeof body.note === "string" ? body.note : null,
       createdBy: actorUserId,
+      idempotencyKey,
+      allowedLocationIds,
     });
     return NextResponse.json(result, { status: result.status === "CREATED" ? 200 : 400 });
   }
@@ -68,9 +75,11 @@ async function handlePOST(req: NextRequest) {
     const result = await recordCountItem({
       tenantId: auth.tenantId, countId,
       sku: String(body.sku ?? ""), size: String(body.size ?? ""),
-      countedQty: Number(body.countedQty ?? 0),
+      countedQty: typeof body.countedQty === "number" ? body.countedQty : Number.NaN,
       note: typeof body.note === "string" ? body.note : null,
       actorUserId,
+      idempotencyKey,
+      allowedLocationIds,
     });
     const status = result.status === "OK" ? 200 : result.status === "NOT_FOUND" ? 404
       : result.status === "WRONG_STATE" ? 409 : 400;
@@ -78,13 +87,13 @@ async function handlePOST(req: NextRequest) {
   }
 
   if (action === "apply") {
-    const result = await applyStockCount({ tenantId: auth.tenantId, countId, actorUserId });
+    const result = await applyStockCount({ tenantId: auth.tenantId, countId, actorUserId, idempotencyKey, allowedLocationIds });
     const status = result.status === "APPLIED" ? 200 : result.status === "NOT_FOUND" ? 404 : 409;
     return NextResponse.json(result, { status });
   }
 
   if (action === "cancel") {
-    const result = await cancelStockCount({ tenantId: auth.tenantId, countId, actorUserId });
+    const result = await cancelStockCount({ tenantId: auth.tenantId, countId, actorUserId, idempotencyKey, allowedLocationIds });
     const status = result.status === "OK" ? 200 : result.status === "NOT_FOUND" ? 404 : 409;
     return NextResponse.json(result, { status });
   }

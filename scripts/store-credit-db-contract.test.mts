@@ -99,7 +99,7 @@ test("setup: a ฿100 product, a register, and a ฿500 gift card", async () => 
   const opened = await openPosShift({ tenantId, deviceId, openedBy: cashierId, openingFloat: 2000 });
   if (opened.status === "OPENED" || opened.status === "ALREADY_OPEN") shiftId = opened.shift.id;
 
-  const issued = await issueStoreCredit({ tenantId, amount: 500, issuedBy: cashierId, note: TAG });
+  const issued = await issueStoreCredit({ tenantId, amount: 500, issuedBy: cashierId, note: TAG, idempotencyKey: key("initial") });
   assert.equal(issued.status, "ISSUED", JSON.stringify(issued));
   if (issued.status !== "ISSUED") return;
   cardCode = issued.credit.code;
@@ -114,6 +114,84 @@ test("generated codes are not guessable from one another", () => {
   for (const c of codes) {
     assert.match(c, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.equal(/[IO01]/.test(c), false, "ตัดตัวที่สับสนทางสายตาออก (I/O/0/1)");
+  }
+});
+
+test("a retried issue with the same key returns the same card instead of issuing twice", async () => {
+  const idempotencyKey = `${TAG}-issue-retry-${process.pid}`;
+  const first = await issueStoreCredit({ tenantId, amount: 250, issuedBy: cashierId, note: TAG, idempotencyKey });
+  assert.equal(first.status, "ISSUED", JSON.stringify(first));
+  if (first.status !== "ISSUED") return;
+  assert.match(first.credit.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+  const retry = await issueStoreCredit({ tenantId, amount: 250, issuedBy: cashierId, note: TAG, idempotencyKey });
+  assert.equal(retry.status, "ISSUED", JSON.stringify(retry));
+  if (retry.status === "ISSUED") {
+    assert.equal(retry.credit.code, first.credit.code, "a lost response must not mint a second card");
+    assert.equal(retry.replayed, true);
+  }
+  const changed = await issueStoreCredit({ tenantId, amount: 300, issuedBy: cashierId, note: TAG, idempotencyKey });
+  assert.equal(changed.status, "INVALID", "the same key with another amount is a conflict, not a replay");
+  const changedNote = await issueStoreCredit({ tenantId, amount: 250, issuedBy: cashierId, note: `${TAG}-changed`, idempotencyKey });
+  assert.equal(changedNote.status, "INVALID", "the same key with another note cannot replay");
+  const changedExpiry = await issueStoreCredit({
+    tenantId, amount: 250, issuedBy: cashierId, note: TAG, expiresAt: "2030-01-01T00:00:00.000Z", idempotencyKey,
+  });
+  assert.equal(changedExpiry.status, "INVALID", "the same key with another expiry cannot replay");
+
+  const explicitKey = key("explicit-code-retry");
+  const explicitFirst = await issueStoreCredit({
+    tenantId, amount: 90, issuedBy: cashierId, code: generateCreditCode(), idempotencyKey: explicitKey,
+  });
+  assert.equal(explicitFirst.status, "ISSUED");
+  if (explicitFirst.status === "ISSUED") {
+    const anotherCode = await issueStoreCredit({
+      tenantId, amount: 90, issuedBy: cashierId, code: generateCreditCode(), idempotencyKey: explicitKey,
+    });
+    assert.equal(anotherCode.status, "INVALID", "one key must not issue a second explicit code");
+    const explicitReplay = await issueStoreCredit({
+      tenantId, amount: 90, issuedBy: cashierId, code: explicitFirst.credit.code, idempotencyKey: explicitKey,
+    });
+    assert.equal(explicitReplay.status, "ISSUED");
+    if (explicitReplay.status === "ISSUED") assert.equal(explicitReplay.replayed, true);
+  }
+
+  const count = await query<{ n: string; total: string }>(
+    `SELECT COUNT(*)::text AS n, COALESCE(SUM(l.amount), 0)::text AS total
+       FROM bms_store_credits c
+       JOIN bms_store_credit_ledger l ON l.tenant_id = c.tenant_id AND l.credit_id = c.id AND l.kind = 'ISSUE'
+      WHERE c.tenant_id = $1 AND c.code = $2`,
+    [tenantId, first.credit.code]
+  );
+  assert.equal(Number(count.rows[0].n), 1);
+  assert.equal(Number(count.rows[0].total), 250);
+  const audit = await query<{ n: string }>(
+    `SELECT COUNT(*)::text AS n FROM bms_audit_log
+      WHERE tenant_id = $1 AND action = 'storecredit.issue' AND target = $2`,
+    [tenantId, first.credit.id],
+  );
+  assert.equal(Number(audit.rows[0].n), 1, "the issued card and its audit must commit together once");
+});
+
+test("issuing a customer-linked card refuses a customer from another tenant", async () => {
+  const other = (await query<{ id: string }>(
+    `INSERT INTO bms_tenants (name, slug) VALUES ('FAKE store-credit scope', $1) RETURNING id`,
+    [`fake-store-credit-scope-${crypto.randomUUID()}`],
+  )).rows[0].id;
+  let customer: string | undefined;
+  try {
+    customer = (await query<{ id: string }>(
+      `INSERT INTO bms_customers (tenant_id, name) VALUES ($1, 'FAKE other-tenant customer') RETURNING id`,
+      [other],
+    )).rows[0].id;
+    const issued = await issueStoreCredit({
+      tenantId, customerId: customer, amount: 75, issuedBy: cashierId,
+      idempotencyKey: key("other-tenant-customer"),
+    });
+    assert.equal(issued.status, "INVALID", "a UUID foreign key does not grant cross-tenant ownership");
+  } finally {
+    if (customer) await query(`DELETE FROM bms_customers WHERE tenant_id = $1 AND id = $2`, [other, customer]);
+    await query(`DELETE FROM bms_tenants WHERE id = $1`, [other]);
   }
 });
 
@@ -197,6 +275,7 @@ test("an expired card cannot be spent", async () => {
   const expired = await issueStoreCredit({
     tenantId, amount: 100, issuedBy: cashierId, note: `${TAG}-expired`,
     expiresAt: new Date(Date.now() - 86_400_000).toISOString(),
+    idempotencyKey: key("expired-card"),
   });
   assert.equal(expired.status, "ISSUED");
   if (expired.status !== "ISSUED") return;
@@ -218,7 +297,7 @@ test("returning the whole bill puts the credit back on the card", async () => {
     payments: [{ method: "STORE_CREDIT", amount: 200, ref: cardCode }],
   } as any);
   assert.equal(sale.status, "SOLD", JSON.stringify(sale));
-  if (sale.status !== "SOLD") return;
+  assert.ok(sale.status === "SOLD" && typeof sale.orderId === "string");
   assert.equal((await findStoreCredit(tenantId, cardCode))!.balance, 0);
 
   const ret = await returnPosSale({

@@ -11,6 +11,7 @@ export type RootStackParamList = {
    * ดิบที่ยังไม่ผ่านการตรวจ — ต้องส่งเข้า `parsePairingInput()` ก่อนเชื่อเสมอ)
    */
   Settings: { t?: string; h?: string } | undefined;
+  PrinterSettings: undefined;
 };
 
 export type SellStackParamList = {
@@ -27,8 +28,12 @@ export type AppStackParamList = {
   Receipt: {
     saleId: string;
     source: 'retail' | 'restaurant' | 'board_game';
+    mode?: 'preview';
+    /** เลขคิวรับของออกไม่สำเร็จหลังขาย (10.111) — หน้าใบเสร็จแสดงปุ่มออกเลขใหม่ */
+    pickupQueueError?: string;
   };
   SalesHistory: undefined;
+  PrinterSettings: undefined;
   SaleDetail: { saleId: string };
   CheckDetail: {
     tableId?: string;
@@ -36,7 +41,7 @@ export type AppStackParamList = {
     serviceMode?: 'DINE_IN' | 'TAKEAWAY';
   };
   RestaurantOps:
-    | { initialView?: 'OVERVIEW' | 'QUEUE' | 'QR' | 'CALLS' | 'REQUESTS' }
+    | { initialView?: 'OVERVIEW' | 'QUEUE' | 'QR' | 'KIOSK' | 'CALLS' | 'REQUESTS' }
     | undefined;
   InventoryDetail: undefined;
   ShiftDetail: undefined;

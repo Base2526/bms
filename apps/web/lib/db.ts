@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import crypto from "crypto";
+import { databaseEnv, requireProductionDatabaseConfig } from "./dbConfig";
 
 type DatabaseGlobal = typeof globalThis & {
   __bmsPostgresPool?: Pool;
@@ -26,11 +27,11 @@ function poolInt(name: string, fallback: number): number {
 
 function createPool(): Pool {
   const created = new Pool({
-    host: process.env.POSTGRES_HOST || "localhost",
+    host: databaseEnv("POSTGRES_HOST", "localhost"),
     port: Number(process.env.POSTGRES_PORT || 5432),
-    database: process.env.POSTGRES_DB || "appdb",
-    user: process.env.POSTGRES_USER || "app",
-    password: process.env.POSTGRES_PASSWORD || "app",
+    database: databaseEnv("POSTGRES_DB", "appdb"),
+    user: databaseEnv("POSTGRES_USER", "app"),
+    password: databaseEnv("POSTGRES_PASSWORD", "app"),
     max: poolInt("POSTGRES_POOL_MAX", 10),
     // Hand idle connections back so a scaled-out fleet doesn't pin its peak
     // connection count forever after one traffic spike.
@@ -62,22 +63,43 @@ const pool = process.env.NODE_ENV === "production"
   ? createPool()
   : (databaseGlobal.__bmsPostgresPool ??= createPool());
 
-function formatParams(params?: any[]): string {
+function formatParamMetadata(params?: any[]): string {
   if (!params) return "";
-  return params.map((p, i) => `$${i + 1}=${JSON.stringify(p)}`).join(", ");
+  return params.map((value, index) => {
+    let shape: string;
+    if (value === null || value === undefined) shape = String(value);
+    else if (Buffer.isBuffer(value)) shape = `buffer(${value.byteLength}B)`;
+    else if (Array.isArray(value)) shape = `array(${value.length})`;
+    else if (typeof value === "string") shape = `string(${Buffer.byteLength(value, "utf8")}B)`;
+    else if (value instanceof Date) shape = "date";
+    else shape = typeof value;
+    return `$${index + 1}=<${shape}>`;
+  }).join(", ");
+}
+
+function formatDatabaseError(err: any): string {
+  const fields = [
+    err?.name,
+    err?.code ? `code=${err.code}` : null,
+    err?.constraint ? `constraint=${err.constraint}` : null,
+    err?.table ? `table=${err.table}` : null,
+    err?.column ? `column=${err.column}` : null,
+  ].filter(Boolean);
+  return fields.join(" ") || "DatabaseError";
 }
 
 export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: any[]
 ): Promise<QueryResult<T>> {
+  requireProductionDatabaseConfig();
   const start = Date.now();
   try {
     const res = await pool.query<T>(text, params);
     return res;
   } catch (err: any) {
     console.error(
-      `[SQL ERROR] ${err.message}\n${text.trim()}\nParams: ${formatParams(params)}`
+      `[SQL ERROR] ${formatDatabaseError(err)}\n${text.trim()}\nParams: ${formatParamMetadata(params)}`
     );
     throw err;
   }
@@ -90,6 +112,7 @@ export async function runInTransaction<T>(
   userId: string,
   work: (client: PoolClient, ctx: TxContext) => Promise<T>
 ): Promise<TxWorkResult<T>> {
+  requireProductionDatabaseConfig();
   const client = await pool.connect();
   const revisionId = crypto.randomUUID();
 
@@ -115,6 +138,7 @@ export async function runInTransaction<T>(
 }
 
 export async function getClient(): Promise<PoolClient> {
+  requireProductionDatabaseConfig();
   return pool.connect();
 }
 

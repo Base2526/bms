@@ -9,7 +9,7 @@
 // is a copy of the existing tree into a bucket, not a data migration.
 // -------------------------------------------------------------
 import crypto from "crypto";
-import type { Readable } from "stream";
+import { Readable } from "stream";
 import { query } from "@/lib/db";
 import { getStorageDriver, toStorageKey } from "@/lib/storageDrivers";
 import type { ByteRange, StoredStat } from "@/lib/storageDrivers";
@@ -52,7 +52,14 @@ export function makeSafeName(name: string) {
 }
 
 function buildKey(rawName: string): { key: string; storedName: string } {
-  const storedName = `${Date.now()}-${makeSafeName(rawName || "file.bin")}`;
+  const safeName = makeSafeName(rawName || "file.bin");
+  const extensionAt = safeName.lastIndexOf(".");
+  const hasExtension = extensionAt > 0;
+  const stem = hasExtension ? safeName.slice(0, extensionAt) : safeName;
+  const extension = hasExtension ? safeName.slice(extensionAt) : "";
+  // Keep the established `<timestamp>-<kind>-...` prefix used by the private-file
+  // authorization classifiers, while making every physical object key collision-proof.
+  const storedName = `${Date.now()}-${stem}-${crypto.randomUUID()}${extension}`;
   return { key: `${dateKeyPrefix()}/${storedName}`, storedName };
 }
 
@@ -76,23 +83,33 @@ async function insertFileRow(params: {
   visibility: FileVisibility;
   /** ร้านเจ้าของไฟล์ (9.27) — null = ไม่ผูกร้าน (ไฟล์ของฟีเจอร์ชุมชนเดิม) */
   tenantId?: string | null;
+  /** ผู้ใช้อัปโหลด/เจ้าของ (10.109) — derive จาก session เท่านั้น */
+  ownerUserId?: string | null;
 }): Promise<StoredFileRow> {
-  const { rows } = await query(
-    `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath, visibility, tenant_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-     RETURNING id, filename, original_name, mimetype, size, checksum, relpath, created_at, updated_at`,
-    [
-      params.storedName,
-      params.originalName,
-      params.mimetype,
-      params.size,
-      params.checksum,
-      params.key,
-      params.visibility,
-      params.tenantId ?? null,
-    ]
-  );
-  return rows[0] as StoredFileRow;
+  try {
+    const { rows } = await query(
+      `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath, visibility, tenant_id, owner_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING id, filename, original_name, mimetype, size, checksum, relpath, created_at, updated_at`,
+      [
+        params.storedName,
+        params.originalName,
+        params.mimetype,
+        params.size,
+        params.checksum,
+        params.key,
+        params.visibility,
+        params.tenantId ?? null,
+        params.ownerUserId ?? null,
+      ]
+    );
+    return rows[0] as StoredFileRow;
+  } catch (error) {
+    // Every caller wrote bytes before registering them. A failed INSERT must not leave an orphan.
+    try { await deleteStoredFile(params.key); }
+    catch (cleanupError) { console.error("[storage] upload cleanup failed:", cleanupError); }
+    throw error;
+  }
 }
 
 /** รับ Web File → เซฟผ่าน storage driver → คืนข้อมูล row ในตาราง files */
@@ -100,7 +117,8 @@ export async function persistWebFile(
   file: File,
   renameTo?: string,
   visibility: FileVisibility = "private",
-  tenantId?: string | null
+  tenantId?: string | null,
+  ownerUserId?: string | null
 ): Promise<StoredFileRow> {
   const buf = Buffer.from(await file.arrayBuffer());
   const checksum = crypto.createHash("sha256").update(buf).digest("hex");
@@ -117,7 +135,45 @@ export async function persistWebFile(
     key,
     visibility,
     tenantId,
+    ownerUserId,
   });
+}
+
+export type GraphQLUploadInput = {
+  /** graphql-upload and graphql-upload-nextjs use different field names. */
+  filename?: string | null;
+  fileName?: string | null;
+  mimetype?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  encoding?: string | null;
+  createReadStream: () => NodeJS.ReadableStream;
+};
+
+export type PersistUploadOptions = {
+  visibility?: FileVisibility;
+  tenantId?: string | null;
+  ownerUserId?: string | null;
+  maxBytes?: number;
+  allowedMimeTypes?: readonly string[];
+};
+
+function uploadLimitError(maxBytes: number): Error {
+  const error = new Error(`File is too large (maximum ${Math.floor(maxBytes / 1024 / 1024)} MB)`);
+  error.name = "FileUploadLimitError";
+  return error;
+}
+
+function limitUploadStream(stream: NodeJS.ReadableStream, maxBytes: number): Readable {
+  return Readable.from((async function* () {
+    let total = 0;
+    for await (const chunk of stream as AsyncIterable<Buffer | Uint8Array | string>) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) throw uploadLimitError(maxBytes);
+      yield buf;
+    }
+  })());
 }
 
 /**
@@ -125,22 +181,30 @@ export async function persistWebFile(
  * → เซฟผ่าน storage driver
  */
 export async function persistUploadStream(
-  upload: {
-    filename: string;
-    mimetype?: string | null;
-    encoding?: string | null;
-    createReadStream: () => NodeJS.ReadableStream;
-  },
+  upload: GraphQLUploadInput,
   renameTo?: string,
-  // เส้นทางนี้คือ GraphQL upload ของฟีเจอร์เดิม (avatar, รูปโพสต์, ไฟล์แชทชุมชน)
-  // ซึ่งหน้าเว็บโหลดตรงจาก /api/files โดยไม่มี session — คงเป็น public ไว้
-  // ผู้เรียกที่รับไฟล์อ่อนไหวต้องส่ง "private" มาเอง
-  visibility: FileVisibility = "public"
+  options: PersistUploadOptions = {}
 ): Promise<StoredFileRow> {
+  const filename = String(upload.filename || upload.fileName || "file.bin");
+  const mimetype = String(upload.mimetype || upload.mimeType || "")
+    .split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+  const maxBytes = options.maxBytes ?? 25 * 1024 * 1024;
+  const declaredSize = Number(upload.fileSize ?? 0);
+
+  if (declaredSize > maxBytes) throw uploadLimitError(maxBytes);
+  if (
+    options.allowedMimeTypes?.length &&
+    !options.allowedMimeTypes.includes(mimetype)
+  ) {
+    throw new Error("File type is not allowed");
+  }
+
   const stored = await writeWebFileStream(
-    upload.createReadStream(),
-    upload.filename,
-    upload.mimetype,
+    limitUploadStream(upload.createReadStream(), maxBytes),
+    filename,
+    mimetype || null,
     renameTo
   );
 
@@ -151,7 +215,9 @@ export async function persistUploadStream(
     size: stored.size,
     checksum: stored.checksum,
     key: stored.relpath,
-    visibility,
+    visibility: options.visibility ?? "private",
+    tenantId: options.tenantId,
+    ownerUserId: options.ownerUserId,
   });
 }
 
@@ -192,10 +258,13 @@ export async function persistBuffer(
   // ผู้ใช้จริงของฟังก์ชันนี้คือไฟล์รายงานที่ generate เอง ซึ่งมี route ดาวน์โหลด
   // ที่ตรวจ tenant อยู่แล้ว — private เป็นค่าปริยายที่ถูกต้อง
   visibility: FileVisibility = "private",
-  tenantId?: string | null
+  tenantId?: string | null,
+  // Stored/key name when it must differ from the display name (e.g. Inbox media is recognized by
+  // its stored name — lib/bms/storedFileKinds.ts). original_name stays `filename`.
+  storageName?: string
 ): Promise<StoredFileRow> {
   const checksum = crypto.createHash("sha256").update(buf).digest("hex");
-  const { key, storedName } = buildKey(filename);
+  const { key, storedName } = buildKey(storageName || filename);
 
   await getStorageDriver().write(key, buf);
 
@@ -232,6 +301,19 @@ export async function openStoredFileStream(
   range?: ByteRange
 ): Promise<Readable> {
   return getStorageDriver().openStream(toStorageKey(relpath), range);
+}
+
+/** Hash stored bytes through a bounded stream; no installer is buffered in memory. */
+export async function inspectStoredFile(relpath: string): Promise<{ size: number; checksum: string }> {
+  const stream = await getStorageDriver().openStream(toStorageKey(relpath));
+  const hash = crypto.createHash("sha256");
+  let size = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer | Uint8Array | string>) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    hash.update(buffer);
+  }
+  return { size, checksum: hash.digest("hex") };
 }
 
 /** สร้าง URL เสิร์ฟไฟล์ (แบบ REST ผ่าน id) */

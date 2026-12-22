@@ -1,4 +1,7 @@
-'use client';
+"use client";
+
+import { usePosText, thaiPosText, type PosTranslator } from "@/lib/pos/usePosText";
+import { PosLanguageSetting } from "@/components/pos/PosLanguageProvider";
 // จอขายหน้าร้าน
 // -------------------------------------------------------------
 // กฎที่ยึดตลอดทั้งไฟล์: เครื่องหน้าร้านห้ามคิดเลขเอง
@@ -9,15 +12,27 @@
 //
 // idempotencyKey สร้างที่เครื่อง {device}-{shift}-{seq} — ยิงซ้ำเพราะ response
 // หายกลางทางต้องได้บิลเดิม จำเป็นแม้จะไม่ทำโหมดออฟไลน์
-import { Fragment, forwardRef, memo, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, forwardRef, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { InfoCircleOutlined } from "@ant-design/icons";
+import { crossSkuGiftPricing } from "@pos-core/crossSkuPromotion";
 import RestaurantRequestQueue from '@/components/RestaurantRequestQueue';
+import RetailKioskPanel from "@/components/pos/RetailKioskPanel";
 import { useLiveRefresh, usePageVisible } from "@/app/hooks/useLiveRefresh";
 import { useOrderAlerts } from "@/app/hooks/useOrderAlerts";
 import OrderAlertSettingsModal from "@/components/pos/OrderAlertSettingsModal";
 import BoardGamePanel from "@/components/pos/BoardGamePanel";
+import GiftPromotionSummary from "@/components/pos/GiftPromotionSummary";
 import PosDismissibleAlert from "@/components/pos/PosDismissibleAlert";
 import CustomerDisplaySettings from "@/components/pos-desktop/CustomerDisplaySettings";
+import ManagedDisplaySettings from "@/components/pos-desktop/ManagedDisplaySettings";
+import QueueBoardPreferenceSettings from "@/components/pos-desktop/QueueBoardPreferenceSettings";
+import KitchenPrinterSettings from "@/components/pos-desktop/KitchenPrinterSettings";
+import { hasDesktopKitchenPrinterBridge } from "@/lib/pos/kitchenPrinterClient";
+import ReceiptPrinterSettings from "@/components/pos-desktop/ReceiptPrinterSettings";
+import ReceiptPrinterStatus from "@/components/pos-desktop/ReceiptPrinterStatus";
+import DesktopUpdateMenu from "@/components/pos-desktop/DesktopUpdateMenu";
+import { useReceiptPrinter } from "@/components/pos-desktop/useReceiptPrinter";
+import { hasDesktopPrinterBridge, printDesktopReceipt } from "@/lib/pos/desktopPrinterClient";
 import { alertPollIntervalMs, evaluateAlertRepeat, newAlertIds, IDLE_ALERT_REPEAT, type AlertKind, type AlertRepeatState } from "@/lib/pos/orderAlertSound";
 import { incomingOrderAttentionKeys, incomingOrderOperationalState, incomingOrderProblemReason } from "@/lib/pos/incomingOrderAttention";
 import { summarizeDeliveryIntakeControls } from "@/lib/pos/deliveryIntakePresentation";
@@ -27,10 +42,12 @@ import {
   isFixedPricePack,
   priceLinesByQty,
   syncSkuPricingSnapshot,
+  promotionForVariant,
 } from "@/lib/bms/pricing";
 import { isCameraScanSupported, needsDecoderDownload, startCameraScan } from "@/lib/pos/cameraScan";
 import { cashRoundingForPayments, type CashRounding } from "@/lib/pos/cashRounding";
 import { cartLineCharge } from "@/lib/pos/cartCharge";
+import { parsePosOpenItems } from "@/lib/bms/posOpenItems";
 // เกณฑ์ "เคสนี้เภสัชกรตัดสินได้ไหม" ต้องเป็นชุดเดียวกับ server (ไฟล์นี้ pure ไม่มี import อื่น)
 import { isPharmacistReviewableBlock } from "@/lib/bms/pharmacy/productPolicyDecision";
 import { RESTAURANT_CANCELLATION_CAUSES } from "@/lib/bms/restaurantCancellationPolicy";
@@ -46,6 +63,8 @@ import {
 } from "@/lib/pos/scanManager";
 import { buildDrawerKick, buildReceipt, type ReceiptLine, type ReceiptPayload } from "@/lib/pos/escpos";
 import ReceiptPaper from "@/components/pos/ReceiptPaper";
+import { PickupQueueSettings, PickupQueueStrip, readPickupQueueEnabled, writePickupQueueEnabled } from "@/components/pos/PickupQueuePanel";
+import { PickupQueueRetryButton } from "@/components/pos/PickupQueueManager";
 import PosGuideAssistant from "@/components/work-assistant/PosGuideAssistant";
 import {
   posPaymentMethodLabel,
@@ -57,9 +76,12 @@ import {
 import { selectedReturnLines, type ReturnDraft } from "@/lib/pos/returnDraft";
 import { appendSplitPaymentRow, rebalanceSplitPayments, type PosPaymentDraft } from "@/lib/pos/paymentDraft";
 import { isEnrollablePhone } from "@/lib/pos/memberEnroll";
-import { describePosFailure as describeFailure } from "@/lib/pos/failureMessage";
+import { describePosFailure as describeFailure, describeTransportFailure } from "@/lib/pos/failureMessage";
+import { describePosConnectionFailure } from "@pos-core/connectionFailure";
 import {
   CUSTOMER_DISPLAY_CHANNEL,
+  EMPTY_CUSTOMER_DISPLAY,
+  displayBrand, displayMemberName,
   type CustomerDisplayPayload,
 } from "@/lib/pos/customerDisplay";
 import {
@@ -71,14 +93,17 @@ import {
 import {
   clearPosDeviceToken,
   hasDesktopCustomerDisplayBridge,
+  hasDesktopManagedDisplayBridge,
   hasDesktopPosBridge,
   posDeviceStorageNamespace,
   readPosDeviceToken,
   requestDesktopOperationalAttention,
   writeBrowserPosDeviceToken,
 } from "@/lib/pos/deviceTokenClient";
-import { PosWorkspaceContext, type PosTab } from "@/components/pos/PosWorkspaceContext";
+import { browserPairingCodeFrom, redeemBrowserPairingCode } from "@/lib/pos/browserPairingCode";
+import { PosWorkspaceContext, type PosIncomingFeedHealth, type PosTab } from "@/components/pos/PosWorkspaceContext";
 import { PosConnectionStatus } from "@/components/realtime/RealtimeProvider";
+import { posDiagnosticFetch as fetch } from "@/lib/pos/diagnosticFetch";
 
 /**
  * แถบงานด้านซ้าย — จอ POS สูง 768px เป็นมาตรฐาน แกนตั้งจึงเป็นของหายาก
@@ -89,17 +114,17 @@ import { PosConnectionStatus } from "@/components/realtime/RealtimeProvider";
  * ซ้อนกันได้: คนแรกยังจ่ายไม่จบ คนถัดไปยื่นบิลมาขอคืนของ
  */
 /** จอค้าปลีกเห็นเฉพาะออร์เดอร์ออนไลน์/แชทที่รอคนกดรับ — ไม่มีตั๋วครัวและไม่มีคิว QR ที่นี่ */
-const POS_ALERT_KINDS: readonly AlertKind[] = ["CHAT_REQUEST"] as const;
-const POS_TABS = [
-  { key: "sell", label: "ขาย" },
-  { key: "boardgame", label: "โต๊ะ" },
-  { key: "incoming", label: "ออร์เดอร์เข้า" },
-  { key: "returns", label: "คืน" },
-  { key: "stock", label: "รับของ" },
-  { key: "deposits", label: "มัดจำ" },
-  { key: "shift", label: "กะ" },
-  { key: "settings", label: "ตั้งค่า" },
-] as const;
+const POS_ALERT_KINDS: readonly AlertKind[] = ["CHAT_REQUEST", "PICKUP_READY"] as const;
+const POS_TABS = (posText: PosTranslator = thaiPosText) => ([
+  { key: "sell", label: posText("ขาย") },
+  { key: "boardgame", label: posText("โต๊ะ") },
+  { key: "incoming", label: posText("ออร์เดอร์เข้า") },
+  { key: "returns", label: posText("คืน") },
+  { key: "stock", label: posText("รับของ") },
+  { key: "deposits", label: posText("มัดจำ") },
+  { key: "shift", label: posText("กะ") },
+  { key: "settings", label: posText("ตั้งค่า") },
+] as const);
 
 /**
  * ไอคอนต้องเป็น SVG ห้ามใช้ตัวอักษร
@@ -110,6 +135,7 @@ const POS_TABS = [
  * SVG คุมขนาด เส้น และสีได้เอง และได้หน้าตาเดียวกันทุกเครื่อง
  */
 function PosTabIcon({ tab }: { tab: PosTab }) {
+
   if (tab === "sell") {
     // รถเข็น = งานขาย; ไอคอนบาร์โค้ดยังอยู่ที่ช่องยิงซึ่งบอก input mode โดยตรงกว่า
     return (
@@ -193,6 +219,7 @@ function PosTabIcon({ tab }: { tab: PosTab }) {
 
 /** ไอคอนบาร์โค้ดหน้าช่องยิง — เหตุผลเดียวกับ PosTabIcon: ห้ามใช้อักขระ ▮▍▮▏▮ */
 function ScanBarcodeIcon() {
+
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
          style={{ width: 22, height: 22, flex: "none", color: "var(--pos-accent)" }}>
@@ -207,7 +234,8 @@ function ScanBarcodeIcon() {
 }
 
 /** Payment icons stay inline SVG so the register has the same shape on every OS/font. */
-function PaymentMethodIcon({ method }: { method: (typeof METHODS)[number]["key"] }) {
+function PaymentMethodIcon({ method }: { method: (ReturnType<typeof METHODS>)[number]["key"] }) {
+
   if (method === "CASH") {
     return (
       <svg className="pos-sale-method-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -240,6 +268,17 @@ function PaymentMethodIcon({ method }: { method: (typeof METHODS)[number]["key"]
   );
 }
 
+/** ขอบซ้าย/ขวาที่กล่องลอยถูกตัดจริง = กล่องบรรพบุรุษตัวแรกที่ overflow-x ไม่ visible หรือหน้าจอ */
+function clippingBoundsOf(element: HTMLElement): { left: number; right: number } {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowX !== "visible") {
+      const rect = node.getBoundingClientRect();
+      return { left: rect.left, right: rect.right };
+    }
+  }
+  return { left: 0, right: window.innerWidth };
+}
+
 /**
  * คำอธิบายเฉพาะจุดสำหรับกฎที่มีผลต่อเงิน สต็อก หรือสถานะบิล
  *
@@ -251,8 +290,31 @@ function PosHelp({ title, children, align = "left" }: {
   children: ReactNode;
   align?: "left" | "right";
 }) {
+  const posText = usePosText();
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
+  // ด้านที่กล่องคำอธิบายกางออก · `align` เป็นแค่ค่าตั้งต้น — ปุ่ม (i) ที่อยู่ชิดขอบขวาของ
+  // แผงงานจะกางกล่องกว้าง 310px ออกไปพ้นขอบแล้วถูก overflow ของแผงตัดทิ้ง (เจอที่ช่อง
+  // "วันรับของ" ในแท็บมัดจำบนจอ 1024px) จึงวัดตอนเปิดแล้วสลับไปอีกฝั่งเมื่อฝั่งนั้นพอดีกว่า
+  const [placement, setPlacement] = useState(align);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlacement(align);
+      return;
+    }
+    const details = detailsRef.current;
+    const popover = details?.querySelector<HTMLElement>(".pos-help-popover");
+    if (!details || !popover) return;
+    const bounds = clippingBoundsOf(details);
+    const summary = details.getBoundingClientRect();
+    const width = popover.getBoundingClientRect().width;
+    const fitsLeft = summary.left + width <= bounds.right;
+    const fitsRight = summary.right - width >= bounds.left;
+    if (align === "left" && !fitsLeft && fitsRight) setPlacement("right");
+    else if (align === "right" && !fitsRight && fitsLeft) setPlacement("left");
+    else setPlacement(align);
+  }, [open, align]);
 
   useEffect(() => {
     if (!open) return;
@@ -283,10 +345,10 @@ function PosHelp({ title, children, align = "left" }: {
   return (
     <details
       ref={detailsRef}
-      className={`pos-help pos-help--${align}`}
+      className={`pos-help pos-help--${placement}`}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary aria-label={`ดูคำอธิบาย: ${title}`} title={title}>
+      <summary aria-label={posText("ดูคำอธิบาย: {v0}", { v0: title })} title={title}>
         <InfoCircleOutlined aria-hidden="true" />
       </summary>
       <div className="pos-help-popover" role="note">
@@ -334,10 +396,7 @@ type ScanHit = {
   /** true = สินค้านี้ต้องระบุเลขเครื่องครบทุกชิ้นก่อนขาย (8.3) */
   serialTracked?: boolean;
   /** โปรที่ใช้งานอยู่ (8.7) — จอคิดด้วย applyPromotion ตัวเดียวกับ createOrder */
-  promotion?:
-    | { kind: "BUY_X_GET_Y"; buyQty: number; getQty: number }
-    | { kind: "N_FOR_PRICE"; buyQty: number; bundlePrice: number }
-    | null;
+  promotion?: import("@/lib/bms/pricing").Promotion | null;
   /**
    * ตัวเลือกที่ server อนุญาตสำหรับ SKU+size นี้
    *
@@ -360,7 +419,7 @@ type CartLine = ScanHit & {
   modifierCodes?: string[];
   /** เลขเครื่องที่พนักงานยิง/พิมพ์ไว้สำหรับบรรทัดนี้ (8.3) */
   serials?: string[];
-  orderItemId?: number;
+  orderItemId?: string;
   returnedPackQty?: number;
   refundablePackQty?: number;
 };
@@ -429,15 +488,16 @@ function ApproverOptions({ session, permission, excludeUserId, placeholder }: {
   excludeUserId?: string | null;
   placeholder: string;
 }) {
+  const posText = usePosText();
   const list = approverOptions(session, permission, excludeUserId);
   // คนที่มีสิทธิ์แต่ยังไม่ตั้ง PIN ยังขึ้นในรายการแบบเลือกไม่ได้ พร้อมบอกเหตุผล — หายไปเฉย ๆ
   // แล้วให้แคชเชียร์เดาว่าทำไมคนที่ควรอนุมัติได้ไม่อยู่ในลิสต์ คือกฎเดียวกับ dropdown คนขาย
   return <>
-    <option value="">{list.length ? placeholder : "— ไม่มีใครในร้านนี้อนุมัติงานนี้ได้ —"}</option>
+    <option value="">{list.length ? placeholder : posText("— ไม่มีใครในร้านนี้อนุมัติงานนี้ได้ —")}</option>
     {list.map((person) => (
       <option key={person.id} value={person.id} disabled={!person.hasPin}>
         {person.name ?? person.email ?? person.id}{person.role ? ` · ${person.role}` : ""}
-        {person.hasPin ? "" : " — ยังไม่ตั้ง PIN"}
+        {person.hasPin ? "" : posText(" — ยังไม่ตั้ง PIN")}
       </option>
     ))}
   </>;
@@ -526,6 +586,7 @@ type ParkedCartSnapshot = {
   pointsToRedeem?: string;
   couponCode?: string;
   extraLines?: Array<{ label: string; unitAmount: string }>;
+  openItems?: Array<{ label: string; qty: string; unitAmount: string; vatCategory: "V" | "N" | "" }>;
   pharmacyReview?: {
     assessmentId: string;
     caseCode: string;
@@ -553,6 +614,14 @@ function parseParkedCartSnapshot(raw: unknown): ParkedCartSnapshot {
           unitAmount: typeof line?.unitAmount === "string" ? line.unitAmount : "",
         }))
       : [],
+    openItems: Array.isArray(value.openItems)
+      ? (value.openItems as Array<any>).slice(0, 10).map((line) => ({
+          label: typeof line?.label === "string" ? line.label : "",
+          qty: typeof line?.qty === "string" ? line.qty : "",
+          unitAmount: typeof line?.unitAmount === "string" ? line.unitAmount : "",
+          vatCategory: line?.vatCategory === "V" || line?.vatCategory === "N" ? line.vatCategory : "",
+        }))
+      : [],
     pharmacyReview:
       value.pharmacyReview && typeof value.pharmacyReview === "object"
         ? {
@@ -564,51 +633,51 @@ function parseParkedCartSnapshot(raw: unknown): ParkedCartSnapshot {
   };
 }
 
-function pharmacyReviewStatusLabel(status: string | null | undefined): string {
+function pharmacyReviewStatusLabel(status: string | null | undefined, posText: PosTranslator = thaiPosText): string {
   switch (status) {
     case "APPROVED":
-      return "อนุมัติแล้ว";
+      return posText("อนุมัติแล้ว");
     case "WAITING_FOR_PHARMACIST":
-      return "รอเภสัชกรรับเคส";
+      return posText("รอเภสัชกรรับเคส");
     case "PHARMACIST_REVIEWING":
     case "IN_REVIEW":
-      return "กำลังตรวจ";
+      return posText("กำลังตรวจ");
     case "NEED_MORE_INFORMATION":
-      return "รอข้อมูลเพิ่ม";
+      return posText("รอข้อมูลเพิ่ม");
     case "REJECTED":
-      return "ไม่อนุมัติ";
+      return posText("ไม่อนุมัติ");
     case "REFER_TO_DOCTOR":
-      return "ส่งต่อพบแพทย์";
+      return posText("ส่งต่อพบแพทย์");
     case "EMERGENCY_REFERRAL":
-      return "ส่งฉุกเฉิน";
+      return posText("ส่งฉุกเฉิน");
     case "EXPIRED":
-      return "หมดอายุ";
+      return posText("หมดอายุ");
     case "PENDING":
     default:
-      return "รอเภสัช";
+      return posText("รอเภสัช");
   }
 }
 
-function pharmacyReviewBlockedResumeMessage(caseCode: string, status: string | null | undefined): string {
-  const label = caseCode.trim() ? `เคส ${caseCode.trim()}` : "บิลนี้";
+function pharmacyReviewBlockedResumeMessage(caseCode: string, status: string | null | undefined, posText: PosTranslator = thaiPosText): string {
+  const label = caseCode.trim() ? posText("เคส {v0}", { v0: caseCode.trim() }) : posText("บิลนี้");
   switch (status) {
     case "REJECTED":
-      return `${label} ไม่อนุมัติ — ตรวจคำแนะนำเภสัชกรหรือส่งเคสใหม่ก่อนขายต่อ`;
+      return posText("{v0} ไม่อนุมัติ — ตรวจคำแนะนำเภสัชกรหรือส่งเคสใหม่ก่อนขายต่อ", { v0: label });
     case "EXPIRED":
-      return `${label} หมดอายุ — ต้องส่งเคสใหม่ก่อนขายต่อ`;
+      return posText("{v0} หมดอายุ — ต้องส่งเคสใหม่ก่อนขายต่อ", { v0: label });
     case "REFER_TO_DOCTOR":
-      return `${label} ถูกส่งต่อพบแพทย์ — ขายต่อจากบิลนี้ไม่ได้`;
+      return posText("{v0} ถูกส่งต่อพบแพทย์ — ขายต่อจากบิลนี้ไม่ได้", { v0: label });
     case "EMERGENCY_REFERRAL":
-      return `${label} ถูกส่งต่อฉุกเฉิน — ขายต่อจากบิลนี้ไม่ได้`;
+      return posText("{v0} ถูกส่งต่อฉุกเฉิน — ขายต่อจากบิลนี้ไม่ได้", { v0: label });
     case "NEED_MORE_INFORMATION":
-      return `${label} ยังรอข้อมูลเพิ่มจากเภสัชกร — เรียกกลับมาขายต่อไม่ได้`;
+      return posText("{v0} ยังรอข้อมูลเพิ่มจากเภสัชกร — เรียกกลับมาขายต่อไม่ได้", { v0: label });
     case "PHARMACIST_REVIEWING":
-      return `${label} กำลังอยู่ระหว่างเภสัชกรตรวจ — เรียกกลับมาขายต่อไม่ได้`;
+      return posText("{v0} กำลังอยู่ระหว่างเภสัชกรตรวจ — เรียกกลับมาขายต่อไม่ได้", { v0: label });
     case "WAITING_FOR_PHARMACIST":
     case "IN_REVIEW":
     case "PENDING":
     default:
-      return `${label} ยังรอเภสัชกรอนุมัติ — เรียกกลับมาขายต่อไม่ได้`;
+      return posText("{v0} ยังรอเภสัชกรอนุมัติ — เรียกกลับมาขายต่อไม่ได้", { v0: label });
   }
 }
 
@@ -660,16 +729,16 @@ type PosPettyCashLedgerEntry = {
   createdAt: string;
 };
 
-const POS_EXPENSE_CATEGORY_LABELS: Record<PosExpenseCategory, string> = {
-  INGREDIENTS: "วัตถุดิบ/ของใช้ในการขาย",
-  PACKAGING: "ถุง/บรรจุภัณฑ์",
-  DELIVERY: "ค่าส่ง/ค่าขนส่งสินค้า",
-  TRANSPORT: "ค่าเดินทาง",
-  CLEANING: "ทำความสะอาด",
-  REPAIRS: "ซ่อมแซม",
-  UTILITIES: "ค่าน้ำ/ไฟ/สาธารณูปโภค",
-  OTHER: "อื่น ๆ",
-};
+const POS_EXPENSE_CATEGORY_LABELS = (posText: PosTranslator = thaiPosText): Record<PosExpenseCategory, string> => ({
+  INGREDIENTS: posText("วัตถุดิบ/ของใช้ในการขาย"),
+  PACKAGING: posText("ถุง/บรรจุภัณฑ์"),
+  DELIVERY: posText("ค่าส่ง/ค่าขนส่งสินค้า"),
+  TRANSPORT: posText("ค่าเดินทาง"),
+  CLEANING: posText("ทำความสะอาด"),
+  REPAIRS: posText("ซ่อมแซม"),
+  UTILITIES: posText("ค่าน้ำ/ไฟ/สาธารณูปโภค"),
+  OTHER: posText("อื่น ๆ"),
+});
 
 type PosDeposit = {
   id: string;
@@ -785,16 +854,16 @@ type MemberPreview = {
  * ไม่ชี้ไป /admin เพราะบัญชี pos_only เปิดไม่ได้ — ทางที่ถูกของคนหน้าเคาน์เตอร์
  * คือแจ้งผู้จัดการ
  */
-function earnBlockText(block: MemberPreview["pointsEarnBlock"]): string {
+function earnBlockText(block: MemberPreview["pointsEarnBlock"], posText: PosTranslator = thaiPosText): string {
   switch (block) {
     case "PROGRAM_DISABLED":
-      return "โปรแกรมสะสมแต้มของร้านปิดอยู่ · บิลนี้จะไม่ได้แต้ม — แจ้งผู้จัดการ";
+      return posText("โปรแกรมสะสมแต้มของร้านปิดอยู่ · บิลนี้จะไม่ได้แต้ม — แจ้งผู้จัดการ");
     case "BELOW_MIN_SPEND":
-      return "ยอดบิลยังไม่ถึงขั้นต่ำที่ร้านตั้งไว้ · บิลนี้จะไม่ได้แต้ม";
+      return posText("ยอดบิลยังไม่ถึงขั้นต่ำที่ร้านตั้งไว้ · บิลนี้จะไม่ได้แต้ม");
     case "RATE_TOO_LOW":
-      return "อัตราสะสมของร้านยังไม่ถึง 1 แต้มที่ยอดนี้ · บิลนี้จะไม่ได้แต้ม — แจ้งผู้จัดการ";
+      return posText("อัตราสะสมของร้านยังไม่ถึง 1 แต้มที่ยอดนี้ · บิลนี้จะไม่ได้แต้ม — แจ้งผู้จัดการ");
     case "NO_VISIT_POINTS":
-      return "ร้านตั้งแต้มต่อการซื้อไว้ 0 · บิลนี้จะไม่ได้แต้ม — แจ้งผู้จัดการ";
+      return posText("ร้านตั้งแต้มต่อการซื้อไว้ 0 · บิลนี้จะไม่ได้แต้ม — แจ้งผู้จัดการ");
     default:
       return "";
   }
@@ -810,6 +879,7 @@ type ReceiptVat = {
 };
 
 type Receipt = {
+  taxRequestUrl?: string | null;
   orderId?: string | null;
   receiptNo?: string | null;
   billNo?: string | null;
@@ -849,12 +919,18 @@ type Receipt = {
   vat: ReceiptVat | null;
   /** ปัดเศษเงินสดที่บวกอยู่ใน total แล้ว — ร้านที่ไม่ได้จด VAT ก็ปัดได้ */
   roundingAmount?: number | null;
+  /** เลขคิวรับของ (10.111) — มีเฉพาะบิลขายของเครื่องที่เปิดโหมดคิว */
+  pickupQueueLabel?: string | null;
   /** สมาชิก + แต้ม (7.96) — null ทั้งชุดเมื่อบิลนี้ไม่ผูกสมาชิก */
   memberName?: string | null;
   memberNo?: string | null;
   memberPhone?: string | null;
   pointsEarned?: number | null;
   pointsBalance?: number | null;
+  pointsExpiring?: number | null;
+  pointsExpireAt?: string | null;
+  promotionNotes?: string[];
+  boardGameTimeNotes?: string[];
   /** ส่วนลดแยกบรรทัดตามที่มา (tier / คูปอง / แต้ม) — ยอดรวมมาจาก server */
   discountLines?: Array<{ source: string; label: string; amount: number; pointsUsed: number }>;
   /** ค่าบริการที่ server บันทึกไว้ รวมค่าเวลาเล่นบอร์ดเกม */
@@ -896,7 +972,7 @@ type Receipt = {
     approvedByName: string | null;
     creditNoteNo: string | null;
     items: Array<{
-      orderItemId: number;
+      orderItemId: string;
       sku: string;
       receiptName: string;
       size: string;
@@ -929,6 +1005,18 @@ type SearchItem = {
   imageUrl?: string | null;
 };
 
+type VariantSelectionPrompt = {
+  sku: string;
+  productName: string;
+  imageUrl?: string | null;
+  variants: Array<{
+    size: string;
+    available: number;
+    price: number;
+    stockTracked: boolean;
+  }>;
+};
+
 /**
  * Keep raw keystrokes outside the register-wide component. Barcode wedges still submit
  * immediately on Enter, while human searches update the parent only after a short pause.
@@ -943,6 +1031,7 @@ const PosProductSearchInput = memo(forwardRef<PosProductSearchInputHandle, {
   onQueryChange: (value: string) => void;
   onSubmit: (value: string) => void;
 }>(function PosProductSearchInput({ lookupMode, onQueryChange, onSubmit }, ref) {
+  const posText = usePosText();
   const queryTimer = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -986,8 +1075,8 @@ const PosProductSearchInput = memo(forwardRef<PosProductSearchInputHandle, {
       }}
       placeholder={
         lookupMode
-          ? "เช็คของ — ยิงบาร์โค้ด หรือพิมพ์ชื่อ/รหัสสินค้า"
-          : "ยิงบาร์โค้ด หรือพิมพ์ชื่อ/รหัสสินค้า แล้วกด Enter"
+          ? posText("เช็คของ — ยิงบาร์โค้ด หรือพิมพ์ชื่อ/รหัสสินค้า")
+          : posText("ยิงบาร์โค้ด หรือพิมพ์ชื่อ/รหัสสินค้า แล้วกด Enter")
       }
     />
   );
@@ -1024,7 +1113,8 @@ type Session = {
     registeredPosNo: string | null;
     scanner: { mode: "FOCUS" | "PREFIX"; prefixKey: string; suffixKey: string; maxGapMs: number };
   };
-  location: { id: string; name: string; branchCode: string; pharmacistName: string | null } | null;
+  location: { id: string; name: string; branchCode: string; pharmacistName: string | null;
+    pickupQueue?: { enabled: boolean; autoHideMinutes: number; showPreparing: boolean; boardMessage: string | null } } | null;
   shift: { id: string; openedAt: string; openingFloat: number } | null;
   shiftReturnSummary: { returnCount: number; returnTotal: number; settledTotal: number; pendingTotal: number; pendingCount: number };
   cashiers: Array<{ id: string; name: string | null; email: string | null; isPharmacist: boolean; hasPin: boolean }>;
@@ -1038,11 +1128,17 @@ type Session = {
   }>;
   purchaseReceivers: Array<{ id: string; name: string | null; email: string | null; role: string | null; hasPin: boolean }>;
   store?: {
+    name?: string | null;
+    businessHours?: string | null;
+    website?: string | null;
     taxId: string | null;
     receiptLanguageMode: ReceiptLanguageMode;
     address?: string | null;
     phone?: string | null;
     logoUrl?: string | null;
+    customerDisplayBackgroundUrl?: string | null;
+    customerDisplayPromoSlides?: string[];
+    customerDisplayPromoIntervalSeconds?: number;
     paymentQr?: { payload: string; accountName: string | null; promptpayId: string | null } | null;
   };
   surface?: "retail" | "restaurant";
@@ -1080,21 +1176,21 @@ type BoardGameCheckout = {
   chargeLineCount: number;
 };
 
-const METHODS = [
-  { key: "CASH", label: "เงินสด" },
+const METHODS = (posText: PosTranslator = thaiPosText) => ([
+  { key: "CASH", label: posText("เงินสด") },
   { key: "QR", label: "QR" },
-  { key: "CARD", label: "บัตร" },
-  { key: "WALLET", label: "วอลเล็ท" },
-] as const;
+  { key: "CARD", label: posText("บัตร") },
+  { key: "WALLET", label: posText("วอลเล็ท") },
+] as const);
 
-const RETURN_REASON_OPTIONS = [
-  { key: "DAMAGED", label: "สินค้าเสียหาย" },
-  { key: "WRONG_ITEM", label: "หยิบ/ขายผิดรายการ" },
-  { key: "CUSTOMER_CHANGE", label: "ลูกค้าเปลี่ยนใจ" },
-  { key: "PRICE_ERROR", label: "ราคาผิด" },
-  { key: "QUALITY_ISSUE", label: "คุณภาพสินค้า" },
-  { key: "OTHER", label: "อื่น ๆ" },
-] as const;
+const RETURN_REASON_OPTIONS = (posText: PosTranslator = thaiPosText) => ([
+  { key: "DAMAGED", label: posText("สินค้าเสียหาย") },
+  { key: "WRONG_ITEM", label: posText("หยิบ/ขายผิดรายการ") },
+  { key: "CUSTOMER_CHANGE", label: posText("ลูกค้าเปลี่ยนใจ") },
+  { key: "PRICE_ERROR", label: posText("ราคาผิด") },
+  { key: "QUALITY_ISSUE", label: posText("คุณภาพสินค้า") },
+  { key: "OTHER", label: posText("อื่น ๆ") },
+] as const);
 
 function baht(n: number) {
   return n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1121,6 +1217,7 @@ function ProductThumb({
   /** ให้มาแล้วรูปจะกดดูเต็มจอได้ — กรอบเปล่าไม่มีอะไรให้ดู จึงไม่กลายเป็นปุ่ม */
   onPreview?: (url: string) => void;
 }) {
+  const posText = usePosText();
   const [failed, setFailed] = useState(false);
   const show = typeof url === "string" && url.trim().length > 0 && !failed;
   const clickable = show && typeof onPreview === "function";
@@ -1138,8 +1235,8 @@ function ProductThumb({
       aria-hidden={show ? undefined : true}
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
-      aria-label={clickable ? `ดูรูป ${alt} เต็มจอ` : undefined}
-      title={clickable ? "กดเพื่อดูรูปเต็มจอ" : undefined}
+      aria-label={clickable ? posText("ดูรูป {v0} เต็มจอ", { v0: alt }) : undefined}
+      title={clickable ? posText("กดเพื่อดูรูปเต็มจอ") : undefined}
       onClick={clickable ? open : undefined}
       onKeyDown={
         clickable
@@ -1153,8 +1250,8 @@ function ProductThumb({
         height: size,
         flex: `0 0 ${size}px`,
         borderRadius: 6,
-        border: "1px solid #eee",
-        background: "#fff",
+        border: "1px solid var(--posx-line, #eee)",
+        background: "var(--posx-surface, #fff)",
         overflow: "hidden",
         display: "flex",
         alignItems: "center",
@@ -1175,7 +1272,7 @@ function ProductThumb({
           width={size * 0.5}
           height={size * 0.5}
           fill="none"
-          stroke="#d9d9d9"
+          stroke="var(--posx-muted, #d9d9d9)"
           strokeWidth="1.8"
         >
           <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -1283,6 +1380,7 @@ function BillHistoryPanel({
   receipt: Receipt;
   onOpenReturnReceipt: (event: ReceiptReturnEvent) => void;
 }) {
+  const posText = usePosText();
   const returnEvents = [...(receipt.returnEvents ?? [])].sort(
     (a, b) => new Date(a.returnedAt).getTime() - new Date(b.returnedAt).getTime()
   );
@@ -1294,14 +1392,14 @@ function BillHistoryPanel({
       <div className="pos-ret-hist-head">
         <div>
           <div className="pos-ret-hist-title">
-            ประวัติบิล {receipt.docNo ?? receipt.orderId ?? "POS"}
+            {posText("ประวัติบิล") + " "}{receipt.docNo ?? receipt.orderId ?? "POS"}
           </div>
-          <div className="pos-ret-hist-sub">เรียงตามเวลาที่เกิดขึ้นจริง เอกสารขายเดิมจะไม่ถูกแก้ย้อนหลัง</div>
+          <div className="pos-ret-hist-sub">{posText("เรียงตามเวลาที่เกิดขึ้นจริง เอกสารขายเดิมจะไม่ถูกแก้ย้อนหลัง")}</div>
         </div>
         <div className="pos-ret-hist-money">
-          <div>ขายเดิม <b>฿{baht(receipt.total)}</b></div>
+          <div>{posText("ขายเดิม") + " "}<b>฿{baht(receipt.total)}</b></div>
           <div className={`pos-ret-hist-money-net${summary.pendingRefundTotal > 0 ? " pos-ret-hist-money-net--pending" : ""}`}>
-            คืนสะสม ฿{baht(summary.refundedTotal)} · คงเหลือ ฿{baht(summary.remainingAfterRefund)}
+            {posText("คืนสะสม ฿")}{baht(summary.refundedTotal)} {" " + posText("· คงเหลือ ฿")}{baht(summary.remainingAfterRefund)}
           </div>
         </div>
       </div>
@@ -1311,11 +1409,11 @@ function BillHistoryPanel({
           <span className="pos-ret-dot" aria-hidden="true" />
           <div className="pos-ret-event-body">
             <div className="pos-ret-event-row">
-              <strong>ขายสินค้า · ฿{baht(receipt.total)}</strong>
-              <span className="pos-ret-event-time">{receipt.at}</span>
+              <strong>{posText("ขายสินค้า · ฿")}{baht(receipt.total)}</strong>
+              <span className="pos-ret-event-time">{receipt.atIso ? new Date(receipt.atIso).toLocaleString(posText.locale) : receipt.at}</span>
             </div>
             <div className="pos-ret-event-detail">
-              แคชเชียร์ {receipt.cashier || "ไม่พบข้อมูล"}
+              {posText("แคชเชียร์") + " "}{receipt.cashier || posText("ไม่พบข้อมูล")}
               {receipt.posLabel ? ` · POS#${receipt.posLabel}` : ""}
             </div>
             <div className="pos-ret-event-detail">
@@ -1324,7 +1422,7 @@ function BillHistoryPanel({
                 ref: receipt.paymentRef, tendered: receipt.tendered, change: receipt.change,
               }]).map((payment) => (
                 <span key={`${payment.method}-${payment.amount}-${payment.ref ?? ""}`} style={{ marginRight: 10 }}>
-                  {payment.label} ฿{baht(payment.amount)}{payment.ref ? ` (${payment.ref})` : ""}
+                  {payment.method === "UNKNOWN" ? payment.label : posPaymentMethodLabel(payment.method, posText.language)} ฿{baht(payment.amount)}{payment.ref ? ` (${payment.ref})` : ""}
                 </span>
               ))}
             </div>
@@ -1332,7 +1430,7 @@ function BillHistoryPanel({
         </li>
 
         {returnEvents.length === 0 && (
-          <li className="pos-ret-hist-none">ยังไม่มีรายการคืนหรือยกเลิกบิล</li>
+          <li className="pos-ret-hist-none">{posText("ยังไม่มีรายการคืนหรือยกเลิกบิล")}</li>
         )}
 
         {returnEvents.map((event) => {
@@ -1341,27 +1439,27 @@ function BillHistoryPanel({
             ? Math.max(0, Math.round((receipt.total - cumulativeRefund) * 100) / 100)
             : Number(event.remainingAmount);
           const eventTitle = event.isVoid
-            ? "ยกเลิกบิล"
-            : event.returnMode === "FULL" ? "คืนสินค้าทั้งบิล" : "คืนสินค้าบางรายการ";
+            ? posText("ยกเลิกบิล")
+            : event.returnMode === "FULL" ? posText("คืนสินค้าทั้งบิล") : posText("คืนสินค้าบางรายการ");
           return (
             <li key={event.id} className={`pos-ret-event ${event.isVoid ? "pos-ret-event--void" : "pos-ret-event--return"}`}>
               <span className="pos-ret-dot" aria-hidden="true" />
               <div className="pos-ret-event-body">
                 <div className="pos-ret-event-row">
                   <strong>{eventTitle} · ฿{baht(event.refundAmount)}</strong>
-                  <span className="pos-ret-event-time">{new Date(event.returnedAt).toLocaleString("th-TH")}</span>
+                  <span className="pos-ret-event-time">{new Date(event.returnedAt).toLocaleString(posText.locale)}</span>
                 </div>
                 <div className="pos-ret-event-detail">
-                  ผู้ทำรายการ {event.returnedByName ?? "ไม่พบข้อมูล"}
-                  {event.approvedByName ? ` · ผู้อนุมัติ ${event.approvedByName}` : " · ผู้อนุมัติ —"}
+                  {posText("ผู้ทำรายการ") + " "}{event.returnedByName ?? posText("ไม่พบข้อมูล")}
+                  {event.approvedByName ? posText(" · ผู้อนุมัติ {v0}", { v0: event.approvedByName }) : posText(" · ผู้อนุมัติ —")}
                 </div>
                 {event.creditNoteNo && (
-                  <div className="pos-ret-event-detail">ใบลดหนี้ {event.creditNoteNo}</div>
+                  <div className="pos-ret-event-detail">{posText("ใบลดหนี้") + " "}{event.creditNoteNo}</div>
                 )}
-                {event.note && <div className="pos-ret-event-detail">เหตุผล: {event.note}</div>}
+                {event.note && <div className="pos-ret-event-detail">{posText("เหตุผล:") + " "}{event.note}</div>}
                 {event.pricingAdjustmentAmount > 0 && (
                   <div className="pos-ret-event-detail pos-ret-event-detail--warn">
-                    ปรับสิทธิ์ราคาตามจำนวน ฿{baht(event.pricingAdjustmentAmount)} · ยอดคงเหลือหลังประเมินราคาใหม่ ฿{baht(remaining)}
+                    {posText("ปรับสิทธิ์ราคาตามจำนวน ฿")}{baht(event.pricingAdjustmentAmount)} {" " + posText("· ยอดคงเหลือหลังประเมินราคาใหม่ ฿")}{baht(remaining)}
                   </div>
                 )}
                 {event.items.length > 0 && (
@@ -1381,8 +1479,7 @@ function BillHistoryPanel({
                     onClick={() => onOpenReturnReceipt(event)}
                     style={{ marginTop: 8 }}
                   >
-                    ดูใบรับคืนรายการนี้
-                  </button>
+                    {posText("ดูใบรับคืนรายการนี้") + " "}</button>
                 )}
                 {event.refunds.map((refund) => (
                   <div
@@ -1390,16 +1487,16 @@ function BillHistoryPanel({
                     className={`pos-ret-event-refund${refund.status === "COMPLETED" ? " pos-ret-event-refund--ok" : ""}`}
                   >
                     <span>
-                      คืนเงิน {posPaymentMethodLabel(refund.method)} ฿{baht(refund.amount)} · {refund.status === "COMPLETED" ? "สำเร็จ" : "รอยืนยัน"}
+                      {posText("คืนเงิน") + " "}{posPaymentMethodLabel(refund.method, posText.language)} ฿{baht(refund.amount)} · {refund.status === "COMPLETED" ? posText("สำเร็จ") : posText("รอยืนยัน")}
                     </span>
                     <span className="pos-ret-event-refund-by">
-                      {refund.completedByName ? `ยืนยันโดย ${refund.completedByName}` : ""}
-                      {refund.externalRef ? `${refund.completedByName ? " · " : ""}อ้างอิง ${refund.externalRef}` : ""}
-                      {refund.completedAt ? `${refund.completedByName || refund.externalRef ? " · " : ""}${new Date(refund.completedAt).toLocaleString("th-TH")}` : ""}
+                      {refund.completedByName ? posText("ยืนยันโดย {v0}", { v0: refund.completedByName }) : ""}
+                      {refund.externalRef ? posText("{v0}อ้างอิง {v1}", { v0: refund.completedByName ? " · " : "", v1: refund.externalRef }) : ""}
+                      {refund.completedAt ? `${refund.completedByName || refund.externalRef ? " · " : ""}${new Date(refund.completedAt).toLocaleString(posText.locale)}` : ""}
                     </span>
                   </div>
                 ))}
-                <div className="pos-ret-event-remaining">ยอดคงเหลือหลังรายการนี้ ฿{baht(remaining)}</div>
+                <div className="pos-ret-event-remaining">{posText("ยอดคงเหลือหลังรายการนี้ ฿")}{baht(remaining)}</div>
               </div>
             </li>
           );
@@ -1429,11 +1526,38 @@ type IncomingRestaurantOrder = {
   providerCommandStatus: string | null;
   providerCommandError: string | null;
   // qty is the quantity still live on the order, in the same unit cancel_lines expects.
-  items: Array<{ orderItemId: number; sku: string; name: string; size: string; qty: number; unitName: string | null; modifierCodes: string[] }>;
+  items: Array<{ orderItemId: string; sku: string; name: string; size: string; qty: number; unitName: string | null; modifierCodes: string[] }>;
 };
 type IncomingRefund = { id: string; orderId: string; amount: number; method: string; channel: string; customerRef: string | null; cancelledBy: string | null; createdAt: string };
 
+function incomingHttpFailure(response: Response, body: any, method: "GET" | "POST") {
+  if ([401, 403, 404, 408, 429].includes(response.status) || response.status >= 500)
+    return describeTransportFailure(response.status, typeof navigator === "undefined" ? true : navigator.onLine, method);
+  if (typeof body?.status === "string") return describeFailure(body);
+  if (body?.error || body?.reason) return String(body.error ?? body.reason);
+  return describeTransportFailure(
+    response.status,
+    typeof navigator === "undefined" ? true : navigator.onLine,
+    method,
+  );
+}
+
+function incomingRequestFailure(error: unknown, method: "GET" | "POST") {
+  // Errors thrown after receiving a response have already been translated above. Browser network
+  // and abort errors have no trustworthy status/body, so do not leak "Failed to fetch"/AbortError.
+  if (error instanceof Error && error.name !== "TypeError" && error.name !== "AbortError" && error.message) {
+    return error.message;
+  }
+  return describeTransportFailure(
+    0,
+    typeof navigator === "undefined" ? true : navigator.onLine,
+    method,
+  );
+}
+
 export default function PosPage() {
+  const posText = usePosText();
+  const receiptPrinter = useReceiptPrinter();
   const {
     embedded,
     initialTab,
@@ -1448,10 +1572,12 @@ export default function PosPage() {
     onBoardGameCheckout,
     onServiceCallsChange,
     onIncomingOrdersChange,
+    onIncomingFeedHealthChange,
   } = useContext(PosWorkspaceContext);
   const [token, setToken] = useState<string>(initialToken);
   const [deviceStorageNamespace, setDeviceStorageNamespace] = useState<string>("");
   const [tokenInput, setTokenInput] = useState("");
+  const [pairingCodeBusy, setPairingCodeBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const receiptLanguageMode = session?.store?.receiptLanguageMode ?? "th";
   const receiptText = (thai: string, english: string) => receiptLabel(receiptLanguageMode, thai, english);
@@ -1462,6 +1588,7 @@ export default function PosPage() {
   // token ที่เก็บไว้ใช้ไม่ได้แล้ว (เครื่องถูกปิด/ออก token ใหม่/ใส่ผิด)
   const [tokenRejected, setTokenRejected] = useState(false);
   const [loadingSession, setLoadingSession] = useState(true);
+  const [desktopClient, setDesktopClient] = useState(false);
   const [cashierId, setCashierId] = useState<string>(initialCashierId);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [hidCapturing, setHidCapturing] = useState(false);
@@ -1503,6 +1630,10 @@ export default function PosPage() {
   const [incomingOrders, setIncomingOrders] = useState<IncomingRestaurantOrder[]>([]);
   const [incomingRefunds, setIncomingRefunds] = useState<IncomingRefund[]>([]);
   const [incomingLoading, setIncomingLoading] = useState(false);
+  const [incomingFeedHealth, setIncomingFeedHealth] = useState<PosIncomingFeedHealth>({
+    status: "CHECKING",
+    error: null,
+  });
   const [restaurantOrdersPaused, setRestaurantOrdersPaused] = useState(false);
   const [deliveryPlatformsPaused, setDeliveryPlatformsPaused] = useState(false);
   const [deliveryIntakeState, setDeliveryIntakeState] = useState<"ACCEPTING" | "PARTIAL" | "PAUSED">("ACCEPTING");
@@ -1519,16 +1650,22 @@ export default function PosPage() {
   const incomingAppliedSequenceRef = useRef(0);
   const posPageVisible = usePageVisible();
   const incomingWaitingCount = incomingOrders.filter((row) => row.status === "PAID").length;
+  const incomingActionsDisabled = incomingLoading || incomingFeedHealth.status !== "LIVE";
   // แท็บที่เป็นของประเภทร้าน — ออเดอร์เข้ามีเฉพาะร้านอาหาร · โต๊ะ/เวลามีเฉพาะร้านบอร์ดเกม
   // แท็บที่กดแล้วไม่มีอะไรให้ทำคือแท็บที่สอนให้คนเลิกเชื่อแท็บที่เหลือ
   const visiblePosTabs = useMemo(() => {
     const archetype = session?.businessArchetype ?? null;
-    return POS_TABS.filter((item) => {
+    return POS_TABS(posText).filter((item) => {
       if (item.key === "incoming") return archetype === "restaurant";
       if (item.key === "boardgame") return archetype === "board_game_cafe";
       return true;
     });
-  }, [session?.businessArchetype]);
+  }, [posText, session?.businessArchetype]);
+  const incomingApiStatus: "checking" | "online" | "offline" | undefined = session?.businessArchetype !== "restaurant"
+    ? undefined
+    : incomingFeedHealth.status === "LIVE"
+      ? "online"
+      : incomingFeedHealth.status === "STALE" ? "offline" : "checking";
 
   // Desktop renderer owns the persistent shell and authentication step. Keep this established
   // workspace in sync with that shell instead of making the operator select themselves twice.
@@ -1582,8 +1719,16 @@ export default function PosPage() {
   // บิลที่เพิ่งขายจบ — แสดงผลในคอลัมน์ขวาแทนแผงจ่ายเงิน (จุดที่เพิ่งกดปุ่ม)
   // ไม่ใช้ modal เพราะต้องกดปิดทุกบิล = เพิ่ม 1 แตะต่อลูกค้า 1 คน
   const [justSold, setJustSold] = useState<
-    { docNo: string | null; change: number | null; total: number; kitchenTickets: number } | null
+    { docNo: string | null; change: number | null; total: number; kitchenTickets: number;
+      id: string; completedAt: number; tendered: number | null; memberAttached: boolean; memberName: string | null;
+      pointsEarned: number | null; pointsBalance: number | null; taxRequestUrl: string | null;
+      pickupQueueLabel: string | null; pickupQueueError: string | null } | null
   >(null);
+  // เลขคิวรับของ (10.111) — สวิตช์ของเครื่องนี้ ไม่ใช่ของทั้งร้าน (เครื่องเคาน์เตอร์กาแฟออกเลข
+  // เครื่องขายของหน้าร้านข้าง ๆ ไม่ต้องออก) · refresh บังคับให้แผงคิวดึงเลขใหม่ทันทีหลังขาย
+  const [pickupQueueEnabled, setPickupQueueEnabled] = useState(false);
+  const pickupQueueActive = pickupQueueEnabled || session?.location?.pickupQueue?.enabled === true;
+  const [pickupQueueRefresh, setPickupQueueRefresh] = useState(0);
   // true = บิลนี้จ่ายเงินสดล้วนวิธีเดียว → ใช้ฟอร์มย่อ (ช่องเดียว + ปุ่มเงินด่วน)
   // ---- สมาชิก + แต้ม (7.96) ----
   const [member, setMember] = useState<PosMember | null>(null);
@@ -1727,6 +1872,7 @@ export default function PosPage() {
   const [depositSearched, setDepositSearched] = useState(false);
   /** บิลที่ค้นในแท็บคืนแล้วปรากฏว่าเป็นมัดจำ — ของยังไม่ได้ส่งมอบ จึงคืนไม่ได้ */
   const [recentDepositMatches, setRecentDepositMatches] = useState<PosDeposit[]>([]);
+  const [cartDepositMethod, setCartDepositMethod] = useState("CASH");
   const [depositMethod, setDepositMethod] = useState("CASH");
   const [depositReason, setDepositReason] = useState("");
   const [depositOutcome, setDepositOutcome] = useState<"CANCELLED" | "FORFEITED">("CANCELLED");
@@ -1784,6 +1930,9 @@ export default function PosPage() {
   // ---- ค่าบริการ/ค่าถุง (8.6) ----
   // ไม่ใช่สินค้าในคลัง จึงไม่อยู่ในตะกร้า แต่ต้องรวมในยอดที่ลูกค้าจ่าย
   const [extraLines, setExtraLines] = useState<Array<{ label: string; unitAmount: string }>>([]);
+  const [openItems, setOpenItems] = useState<Array<{
+    label: string; qty: string; unitAmount: string; vatCategory: "V" | "N" | "";
+  }>>([]);
   const [boardGameCheckoutId, setBoardGameCheckoutId] = useState("");
   const [boardGameCheckout, setBoardGameCheckout] = useState<BoardGameCheckout | null>(null);
   const [boardGameCheckoutLoading, setBoardGameCheckoutLoading] = useState(false);
@@ -1805,6 +1954,7 @@ export default function PosPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResults, setSearchResults] = useState<SearchItem[]>([]);
   const [searching, setSearching] = useState(false);
+  const [variantSelection, setVariantSelection] = useState<VariantSelectionPrompt | null>(null);
   // ---- รับสินค้าเข้าโดย Scanner (9.6) ----
   const [receivableOrders, setReceivableOrders] = useState<PosPurchaseHeader[]>([]);
   const [stockOrder, setStockOrder] = useState<PosPurchaseDetail | null>(null);
@@ -1812,10 +1962,16 @@ export default function PosPage() {
   const stockDraftRef = useRef<StockReceiveDraft>({});
   const [stockScanCode, setStockScanCode] = useState("");
   const [stockLoading, setStockLoading] = useState(false);
+  const [stockReadFailed, setStockReadFailed] = useState(false);
   const [stockReceiving, setStockReceiving] = useState(false);
+  const [stockReceiveUncertain, setStockReceiveUncertain] = useState(false);
+  const stockReceiveInFlight = useRef(false);
+  const stockReadVersion = useRef(0);
   const [stockReceiverId, setStockReceiverId] = useState("");
   const [stockReceiverPin, setStockReceiverPin] = useState("");
   const stockReceiveRequestRef = useRef<{ signature: string; key: string } | null>(null);
+  const stockPendingStorageKey = deviceStorageNamespace ? `bms.pos.pendingPurchase:${deviceStorageNamespace}` : "";
+  const stockPendingRestored = useRef("");
   const [recentSalesQuery, setRecentSalesQuery] = useState("");
   const [recentReceipts, setRecentReceipts] = useState<Receipt[]>([]);
   const [returnReceiptFilter, setReturnReceiptFilter] = useState<ReturnReceiptFilter>("all");
@@ -1838,6 +1994,10 @@ export default function PosPage() {
   }>({ count: 0, total: 0, pendingCount: 0, pendingTotal: 0 });
   const scanRef = useRef<PosProductSearchInputHandle>(null);
   const stockScanRef = useRef<HTMLInputElement>(null);
+  const stockDraftUnits = stockOrder?.items.reduce(
+    (sum, line) => sum + (stockDraft[stockLineKey(line.sku, line.size)]?.qty ?? 0),
+    0
+  ) ?? 0;
   const hasPendingOrderWrite = hasPendingSale || hasPendingDepositSale;
   const pendingRefundTasks = useMemo(() => recentReceipts.flatMap((row) => {
     const refundSummary = getReceiptRefundSummary(row);
@@ -1884,6 +2044,7 @@ export default function PosPage() {
     // เป็นสิ่งที่เกิดขึ้นจริง (เจอมาแล้ว) — วางลิงก์ในช่อง URL แล้วต้องทำงานเลย
     let disposed = false;
     const initialize = async () => {
+      setDesktopClient(hasDesktopPosBridge());
       const url = new URL(window.location.href);
       setBoardGameCheckoutId((url.searchParams.get("boardGameBillingGroupId") ?? "").trim());
       const fromUrl = (url.searchParams.get("t") ?? url.searchParams.get("token") ?? "").trim();
@@ -1925,6 +2086,7 @@ export default function PosPage() {
       setCouponCode(snapshot.couponCode ?? "");
       setCouponOpen(Boolean(snapshot.couponCode?.trim()));
       setExtraLines(snapshot.extraLines ?? []);
+      setOpenItems(snapshot.openItems ?? []);
       if (typeof saved.body.boardGameBillingGroupId === "string") {
         setBoardGameCheckoutId(saved.body.boardGameBillingGroupId);
       }
@@ -1941,7 +2103,7 @@ export default function PosPage() {
       setMemberPreview(null);
       setMemberPreviewAppliedKey(null);
       setHasPendingSale(true);
-      setNotice({ type: "error", text: "พบบิลที่ผลลัพธ์ยังไม่แน่ชัดจากครั้งก่อน — กดชำระเงินอีกครั้งเพื่อเช็ค/ทำรายการต่อด้วยคีย์เดิม" });
+      setNotice({ type: "error", text: posText("พบบิลที่ผลลัพธ์ยังไม่แน่ชัดจากครั้งก่อน — กดชำระเงินอีกครั้งเพื่อเช็ค/ทำรายการต่อด้วยคีย์เดิม") });
     } catch {}
   }, [session?.shift?.id]);
 
@@ -1957,6 +2119,7 @@ export default function PosPage() {
       setCouponCode(snapshot.couponCode ?? "");
       setCouponOpen(Boolean(snapshot.couponCode?.trim()));
       setExtraLines(snapshot.extraLines ?? []);
+      setOpenItems(snapshot.openItems ?? []);
       setPharmacyReviewLink(saved.pharmacyReviewLink ?? (
         snapshot.pharmacyReview?.assessmentId && snapshot.pharmacyReview.caseCode
           ? {
@@ -1975,7 +2138,7 @@ export default function PosPage() {
       setTab("deposits");
       setNotice({
         type: "error",
-        text: "พบรายการสร้างบิลมัดจำที่ผลลัพธ์ยังไม่แน่ชัด — กด “สร้างบิล + รับมัดจำ” ซ้ำ ระบบจะใช้คีย์เดิมและไม่รับเงินซ้ำ",
+        text: posText("ยังยืนยันผลบิลมัดจำครั้งก่อนไม่ได้ — ตรวจบิลล่าสุดก่อน หากไม่พบจึงกด “สร้างบิล + รับมัดจำ” อีกครั้ง ระบบจะใช้คำขอเดิม"),
       });
     } catch {}
   }, [session?.shift?.id]);
@@ -2004,7 +2167,7 @@ export default function PosPage() {
       .catch((error) => {
         if (!cancelled) {
           setBoardGameCheckout(null);
-          setNotice({ type: "error", text: `เปิดบิลเวลาเล่นไม่สำเร็จ: ${String(error?.message ?? error)}` });
+          setNotice({ type: "error", text: posText("เปิดบิลเวลาเล่นไม่สำเร็จ: {v0}", { v0: String(error?.message ?? error) }) });
         }
       })
       .finally(() => {
@@ -2027,20 +2190,51 @@ export default function PosPage() {
       headers: { ...authHeaders, "content-type": "application/json" },
       cache: "no-store",
       body: JSON.stringify({ ...payload, cashierUserId: stockReceiverId, pin: stockReceiverPin }),
+      signal: AbortSignal.timeout(20_000),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error ?? data?.status ?? `HTTP ${res.status}`);
+    if (!res.ok) {
+      const statusMessages: Record<string, string> = {
+        INVALID_INPUT: posText("ข้อมูลรับสินค้าไม่ถูกต้อง ตรวจจำนวน เลขล็อต และวันหมดอายุ"),
+        EMPTY: posText("ยังไม่ได้ระบุสินค้าที่จะรับ"),
+        PO_NOT_FOUND: posText("ไม่พบใบสั่งซื้อนี้ กรุณาโหลดรายการใหม่"),
+        LOCATION_NOT_FOUND: posText("ไม่พบสาขาของเครื่องนี้ กรุณาตรวจสอบการตั้งค่าเครื่อง"),
+        INVALID_STATE: posText("ใบสั่งซื้อนี้รับสินค้าเพิ่มไม่ได้แล้ว กรุณาโหลดรายการใหม่"),
+        LINE_NOT_FOUND: posText("ไม่พบสินค้ารายการนี้ในใบสั่งซื้อ กรุณาโหลดรายการใหม่"),
+        OVER_RECEIVE: posText("จำนวนรับมากกว่าที่ค้างในใบสั่งซื้อ กรุณาตรวจจำนวนอีกครั้ง"),
+        IDEMPOTENCY_CONFLICT: posText("คำขอเดิมมีข้อมูลเปลี่ยนไป กรุณาตรวจรายการรับล่าสุดก่อนทำใหม่"),
+      };
+      const lotMessages: Record<string, string> = {
+        LOT_REQUIRED: posText("ต้องกรอกเลขล็อตก่อนรับสินค้า"),
+        EXPIRY_REQUIRED: posText("ต้องกรอกวันหมดอายุก่อนรับสินค้า"),
+        LOT_REVIEW_REQUIRED: posText("ยอดล็อตหรือวันหมดอายุขัดกับสต็อกสาขานี้ กรุณาตรวจล็อตก่อนรับ"),
+      };
+      const lotMessage = lotMessages[data?.reasonCode];
+      const item = data?.sku && data?.size ? `${data.sku}/${data.size}: ` : "";
+      throw Object.assign(new Error(lotMessage ? `${item}${lotMessage}` : data?.error ?? statusMessages[data?.status] ?? posText("เซิร์ฟเวอร์ตอบกลับ HTTP {v0}", { v0: res.status })), {
+        decided: [400, 401, 403, 404, 409].includes(res.status) && !!(data?.status || data?.error),
+        business: !!statusMessages[data?.status],
+      });
+    }
+    if (payload.action === "receive" && data?.status !== "RECEIVED" && data?.status !== "PARTIAL") {
+      throw new Error(posText("เซิร์ฟเวอร์ตอบสถานะรับสินค้าไม่ถูกต้อง กรุณาตรวจรายการล่าสุดก่อนทำใหม่"));
+    }
     return data;
   }
 
   async function loadReceivableOrders(preferPoId?: string | null) {
+    if (stockReceiveRequestRef.current) return false;
     if (!token || !stockReceiverId || !stockReceiverPin) {
-      setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อนโหลดใบสั่งซื้อ" });
-      return;
+      setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อนโหลดใบสั่งซื้อ") });
+      return false;
     }
+    const version = ++stockReadVersion.current;
     setStockLoading(true);
     try {
       const data = await postPosPurchase({ action: "list" });
+      if (version !== stockReadVersion.current) return false;
+      if (!Array.isArray(data?.orders)) throw new Error(posText("เซิร์ฟเวอร์ส่งรายการใบสั่งซื้อไม่ครบ กรุณาลองใหม่"));
+      setStockReadFailed(false);
       const rows = Array.isArray(data?.orders) ? data.orders as PosPurchaseHeader[] : [];
       setReceivableOrders(rows);
       const target = preferPoId && rows.some((row) => row.id === preferPoId)
@@ -2048,37 +2242,51 @@ export default function PosPage() {
         : stockOrder && rows.some((row) => row.id === stockOrder.id)
           ? stockOrder.id
           : null;
-      if (target) await loadStockOrder(target, false);
+      if (target) return await loadStockOrder(target, false);
       else if (stockOrder && !rows.some((row) => row.id === stockOrder.id)) {
         setStockOrder(null);
         replaceStockDraft({});
       }
+      return true;
     } catch (e: any) {
-      setNotice({ type: "error", text: `โหลดใบสั่งซื้อไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      if (version !== stockReadVersion.current) return false;
+      setNotice({ type: "error", text: posText("โหลดใบสั่งซื้อไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
+      setStockReadFailed(true);
+      return false;
     } finally {
-      setStockLoading(false);
+      if (version === stockReadVersion.current) setStockLoading(false);
     }
   }
 
   async function loadStockOrder(poId: string, clearDraft = true) {
+    if (stockReceiveRequestRef.current) return false;
+    const version = ++stockReadVersion.current;
     if (!poId) {
       setStockOrder(null);
       replaceStockDraft({});
-      return;
+      setStockLoading(false);
+      return true;
     }
     setStockLoading(true);
     try {
       const data = await postPosPurchase({ action: "detail", poId });
+      if (version !== stockReadVersion.current) return false;
+      if (!data?.order || data.order.id !== poId || !Array.isArray(data.order.items)) throw new Error(posText("เซิร์ฟเวอร์ส่งรายละเอียดใบสั่งซื้อไม่ครบ"));
+      setStockReadFailed(false);
       setStockOrder(data.order as PosPurchaseDetail);
       if (clearDraft) {
         replaceStockDraft({});
         stockReceiveRequestRef.current = null;
       }
-      setNotice(null);
+      if (clearDraft) setNotice(null);
+      return true;
     } catch (e: any) {
-      setNotice({ type: "error", text: `เปิดใบสั่งซื้อไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      if (version !== stockReadVersion.current) return false;
+      setNotice({ type: "error", text: posText("เปิดใบสั่งซื้อไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
+      setStockReadFailed(true);
+      return false;
     } finally {
-      setStockLoading(false);
+      if (version === stockReadVersion.current) setStockLoading(false);
     }
   }
 
@@ -2089,21 +2297,28 @@ export default function PosPage() {
     }
     setLoadingSession(true);
     try {
-      let res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store" });
+      let res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store",
+        signal: AbortSignal.timeout(8_000) });
       // 401 ครั้งเดียวยังไม่ตัดสินว่า token ตาย — ลองซ้ำก่อน เพราะการไล่คนหน้าร้าน
       // ไปจับคู่ใหม่ทั้งที่ token ยังดีอยู่ แพงกว่าการยิงซ้ำหนึ่งครั้งมาก
       if (res.status === 401) {
         await new Promise((r) => setTimeout(r, 400));
-        res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store" });
+        res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store",
+          signal: AbortSignal.timeout(8_000) });
       }
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setSessionError(body?.error ?? `HTTP ${res.status}`);
+        setSessionError(describePosConnectionFailure({ httpStatus: res.status }, false, posText).message);
         setTokenRejected(res.status === 401);
         setSession(null);
         return;
       }
-      const data: Session = await res.json();
+      const data = await res.json().catch(() => null) as Session | null;
+      if (!data?.device?.id || !Array.isArray(data.cashiers) || !Array.isArray(data.approvers)
+        || !data.vat || typeof data.vat !== "object") {
+        setSessionError(describePosConnectionFailure({ code: "INVALID_RESPONSE", httpStatus: 200 }, false, posText).message);
+        setSession(null);
+        return;
+      }
       // ร้านอาหารเริ่มที่ shell /pos/restaurant ซึ่งฝัง workspace นี้ไว้ใน “งานอื่น” แล้ว
       // `?surface=retail` คงไว้เป็น deep-link รุ่นเก่า/ทางกู้ฉุกเฉินเท่านั้น ไม่ใช่ navigation
       // ปกติ เพราะการสลับ shell ทำให้ identity ของร้านและบริบทผู้ปฏิบัติงานขาดตอน
@@ -2124,31 +2339,40 @@ export default function PosPage() {
       setCashierId((cur) => cur || data.cashiers.find((c) => c.hasPin)?.id || "");
     } catch (e: any) {
       // เน็ตหลุด ≠ token ผิด — อย่าไล่ให้ไปจับคู่ใหม่ทั้งที่แค่เน็ตสะดุด
-      setSessionError(String(e?.message ?? e));
+      setSessionError(describePosConnectionFailure(e, false, posText).message);
       setSession(null);
     } finally {
       setLoadingSession(false);
     }
-  }, [token, authHeaders, embedded]);
+  }, [token, authHeaders, embedded, posText]);
 
   async function unpair() {
     if (embedded && onUnpair) {
       await onUnpair();
       return;
     }
-    // เครื่องนี้เลิกจับคู่แล้ว — ดราฟต์ที่ผูกไว้กับ token เดิมไม่มีความหมายอีกต่อไป
-    if (token) {
-      const namespace = await posDeviceStorageNamespace(token);
-      window.localStorage.removeItem(LOCAL_TAB_KEY_PREFIX + namespace);
-      window.localStorage.removeItem(LOCAL_CART_DRAFT_KEY_PREFIX + namespace);
+    // Preserve the cashier and draft unless the browser/native store confirms removal.
+    let namespace = deviceStorageNamespace;
+    try {
+      if (!namespace && token) namespace = await posDeviceStorageNamespace(token);
+      await clearPosDeviceToken(() => {
+        if (namespace) {
+          try {
+            window.localStorage.removeItem(LOCAL_TAB_KEY_PREFIX + namespace);
+            window.localStorage.removeItem(LOCAL_CART_DRAFT_KEY_PREFIX + namespace);
+          } catch { /* Credential removal succeeded even if optional draft cleanup is unavailable. */ }
+        }
+        setToken("");
+        setDeviceStorageNamespace("");
+        setTokenInput("");
+        setSession(null);
+        setTokenRejected(false);
+        setSessionError("");
+      });
+    } catch (error: any) {
+      setNotice({ type: "error", text: error?.message || posText("เลิกจับคู่เครื่องไม่สำเร็จ กรุณาลองใหม่") });
+      return;
     }
-    setToken("");
-    setDeviceStorageNamespace("");
-    setTokenInput("");
-    setSession(null);
-    setTokenRejected(false);
-    setSessionError("");
-    await clearPosDeviceToken();
   }
 
   useEffect(() => {
@@ -2174,7 +2398,7 @@ export default function PosPage() {
   useEffect(() => {
     if (!deviceStorageNamespace || !localDraftRestoredRef.current) return;
     const key = LOCAL_CART_DRAFT_KEY_PREFIX + deviceStorageNamespace;
-    if (cart.length === 0) {
+    if (cart.length === 0 && openItems.length === 0) {
       window.localStorage.removeItem(key);
       return;
     }
@@ -2189,7 +2413,12 @@ export default function PosPage() {
     };
     window.localStorage.setItem(key, JSON.stringify(snapshot));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, member, pointsToRedeem, couponCode, extraLines, deviceStorageNamespace, session?.shift?.id]);
+  }, [cart, member, pointsToRedeem, couponCode, extraLines, openItems, deviceStorageNamespace, session?.shift?.id]);
+
+  useEffect(() => {
+    if (!deviceStorageNamespace) return;
+    setPickupQueueEnabled(readPickupQueueEnabled(deviceStorageNamespace));
+  }, [deviceStorageNamespace]);
 
   // คืนตะกร้า+แท็บที่ค้างไว้ — ครั้งเดียวหลัง session โหลดเสร็จ ไม่ใช่ทุกครั้งที่ตะกร้าว่าง
   // (ไม่งั้นเคลียร์ตะกร้าเองก็จะโดนดึงดราฟต์เก่ากลับมาซ้ำ)
@@ -2203,9 +2432,9 @@ export default function PosPage() {
       ? initialTab
       : new URLSearchParams(window.location.search).get("tab");
     const savedTab = window.localStorage.getItem(LOCAL_TAB_KEY_PREFIX + deviceStorageNamespace);
-    if (requestedTab && POS_TABS.some((item) => item.key === requestedTab)) {
+    if (requestedTab && POS_TABS(posText).some((item) => item.key === requestedTab)) {
       setTab(requestedTab as PosTab);
-    } else if (savedTab && POS_TABS.some((item) => item.key === savedTab)) {
+    } else if (savedTab && POS_TABS(posText).some((item) => item.key === savedTab)) {
       setTab(savedTab as PosTab);
     }
 
@@ -2224,14 +2453,37 @@ export default function PosPage() {
         return;
       }
       const snapshot = parseParkedCartSnapshot(parsed);
-      if (snapshot.lines.length === 0) return;
+      if (snapshot.lines.length === 0 && !snapshot.openItems?.length) return;
       restoreBillFromSnapshot({ ...snapshot, pharmacyReview: null });
-      setNotice({ type: "ok", text: "กู้ตะกร้าที่ค้างไว้ก่อนหน้าคืนแล้ว — ตรวจรายการก่อนกดจ่ายอีกครั้ง" });
+      setNotice({ type: "ok", text: posText("กู้ตะกร้าที่ค้างไว้ก่อนหน้าคืนแล้ว — ตรวจรายการก่อนกดจ่ายอีกครั้ง") });
     } catch {
       window.localStorage.removeItem(LOCAL_CART_DRAFT_KEY_PREFIX + deviceStorageNamespace);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceStorageNamespace, embedded, initialTab, session]);
+
+  useEffect(() => {
+    if (!session || !stockPendingStorageKey || stockPendingRestored.current === stockPendingStorageKey) return;
+    stockPendingRestored.current = stockPendingStorageKey;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(stockPendingStorageKey) ?? "null");
+      if (!saved) return;
+      if (!saved.order?.id || !Array.isArray(saved.order.items) || !saved.draft ||
+          typeof saved.receiverId !== "string" || typeof saved.request?.key !== "string" ||
+          typeof saved.request?.signature !== "string") throw new Error("invalid pending receipt");
+      stockReadVersion.current++;
+      stockReceiveRequestRef.current = saved.request;
+      setStockOrder(saved.order);
+      replaceStockDraft(saved.draft);
+      setStockReceiverId(saved.receiverId);
+      setStockReceiveUncertain(true);
+      setTab("stock");
+      setNotice({ type: "error", text: posText("มีรายการรับสินค้าที่ยังไม่ทราบผล ใส่ PIN ผู้รับสินค้าแล้วกดตรวจรายการเดิมอีกครั้ง") });
+    } catch {
+      setStockReadFailed(true);
+      setNotice({ type: "error", text: posText("อ่านรายการรับสินค้าที่ค้างไว้ไม่ได้ กรุณาตรวจประวัติรับสินค้าก่อนเริ่มใหม่") });
+    }
+  }, [session, stockPendingStorageKey]);
 
   useEffect(() => {
     if (!token) return;
@@ -2289,6 +2541,11 @@ export default function PosPage() {
     }, 0),
     [extraLines]
   );
+  const openItemTotal = useMemo(() => Math.round(openItems.reduce((sum, item) => {
+    const qty = Number(item.qty), price = Number(item.unitAmount);
+    return sum + (item.label.trim() && Number.isInteger(qty) && qty > 0
+      && Number.isFinite(price) && price > 0 ? qty * price : 0);
+  }, 0) * 100) / 100, [openItems]);
 
   /**
    * โปรโมชัน (8.7) — คิดต่อ SKU+ไซซ์จากจำนวนรวมทั้งตะกร้า
@@ -2299,7 +2556,7 @@ export default function PosPage() {
     const promoOf = new Map<string, NonNullable<CartLine["promotion"]>>();
     const priceOf = new Map<string, number>();
     for (const line of cart) {
-      if (isFixedPricePack(line.packCode) || !line.promotion) continue;
+      if (isFixedPricePack(line.packCode) || !line.promotion || line.promotion.kind === "BUY_A_GET_B" || !promotionForVariant(line.promotion,line.size)) continue;
       const key = variantPricingKey(line.sku, line.size);
       const baseQuantity = line.packQty * line.baseQty;
       qtyByVariant.set(key, (qtyByVariant.get(key) ?? 0) + baseQuantity);
@@ -2309,6 +2566,20 @@ export default function PosPage() {
     const out = new Map<string, { amount: number; freeQty: number; saved: number }>();
     for (const [key, promo] of promoOf) {
       out.set(key, applyPromotion(priceOf.get(key) ?? 0, qtyByVariant.get(key) ?? 0, promo));
+    }
+    const rules = cart.flatMap((l) => l.promotion?.kind === "BUY_A_GET_B" ? [l.promotion] : []);
+    const giftLines = cart.map((l) => ({ sku: l.sku, size: l.size, qty: l.packQty * l.baseQty,
+      unitPrice: l.basePrice, eligible: !isFixedPricePack(l.packCode) && !l.modifierCodes?.length }));
+    const gifts = crossSkuGiftPricing(giftLines, rules);
+    const giftKeys = new Set(rules.flatMap((r) => [variantPricingKey(r.buySku, r.buySize), variantPricingKey(r.giftSku, r.giftSize)]));
+    for (const key of giftKeys) {
+      let full = 0; let saved = 0; let freeQty = 0;
+      giftLines.forEach((l, i) => {
+        if (!l.eligible || variantPricingKey(l.sku, l.size) !== key) return;
+        full += l.qty * l.unitPrice; saved += gifts.discounts[i];
+        freeQty += gifts.freeQuantities[i];
+      });
+      out.set(key, { amount: Math.round((full - saved) * 100) / 100, freeQty, saved });
     }
     return out;
   }, [cart]);
@@ -2331,7 +2602,8 @@ export default function PosPage() {
     }
     return Math.round(sum * 100) / 100;
   }, [cart, tierPriceByKey, promoBySku]);
-  const itemCount = useMemo(() => cart.reduce((sum, l) => sum + l.packQty, 0), [cart]);
+  const itemCount = useMemo(() => cart.reduce((sum, l) => sum + l.packQty, 0)
+    + openItems.reduce((sum, item) => sum + (Number.isInteger(Number(item.qty)) ? Number(item.qty) : 0), 0), [cart, openItems]);
 
   // ---- สมาชิก + แต้ม (7.96) ----------------------------------------
   // ส่วนลดทุกชั้นคิดที่ server เท่านั้น (/api/pos/member/preview) จอแค่แสดงผล
@@ -2345,7 +2617,7 @@ export default function PosPage() {
   /** ส่วนลดทุกชนิดใช้ฐานสินค้าเท่านั้น ค่าถุง/ค่าบริการบวกหลังหักส่วนลด */
   const netTotal = Math.round(Math.max(0, total - discountTotal) * 100) / 100;
   const fallbackPayableBeforeRounding = Math.round(
-    (netTotal + extraTotal + (boardGameCheckout?.totalDue ?? 0)) * 100
+    (netTotal + extraTotal + openItemTotal + (boardGameCheckout?.totalDue ?? 0)) * 100
   ) / 100;
   const payableBeforeRounding = boardGameCheckout && memberPreview?.status === "READY"
     && memberPreview.amountDue != null
@@ -2399,7 +2671,7 @@ export default function PosPage() {
   async function enrollMemberFromPos() {
     const phone = enrollPhone.trim();
     if (!phone || !cashierId || !pin) {
-      setNotice({ type: "error", text: "ต้องเลือกพนักงาน + ใส่ PIN ก่อนสมัครสมาชิก" });
+      setNotice({ type: "error", text: posText("ต้องเลือกพนักงาน + ใส่ PIN ก่อนสมัครสมาชิก") });
       if (phone) focusCashierOrPin();
       return;
     }
@@ -2411,7 +2683,7 @@ export default function PosPage() {
       });
       const data = await res.json();
       if (!res.ok || data.status === "INVALID") {
-        setNotice({ type: "error", text: data.reason || data.error || "สมัครสมาชิกไม่สำเร็จ" });
+        setNotice({ type: "error", text: data.reason || data.error || posText("สมัครสมาชิกไม่สำเร็จ") });
         return;
       }
       // สมัครแล้วผูกเข้าบิลที่กำลังขายทันที — พนักงานไม่ต้องกลับไปค้นซ้ำ
@@ -2424,8 +2696,8 @@ export default function PosPage() {
       setNotice({
         type: "ok",
         text: data.status === "ALREADY_MEMBER"
-          ? `เบอร์นี้เป็นสมาชิกอยู่แล้ว · ${data.member?.memberNo ?? ""}`
-          : `สมัครสมาชิกแล้ว · ${data.member?.memberNo ?? ""}`,
+          ? posText("เบอร์นี้เป็นสมาชิกอยู่แล้ว · {v0}", { v0: data.member?.memberNo ?? "" })
+          : posText("สมัครสมาชิกแล้ว · {v0}", { v0: data.member?.memberNo ?? "" }),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -2451,8 +2723,8 @@ export default function PosPage() {
   async function loadArAccount(customerId: string) {
     if (!cashierId || !pin) return;
     try {
-      const params = new URLSearchParams({ customerId, cashierUserId: cashierId, pin });
-      const res = await fetch(`/api/pos/ar?${params.toString()}`, { headers: authHeaders });
+      const params = new URLSearchParams({ customerId, cashierUserId: cashierId });
+      const res = await fetch(`/api/pos/ar?${params.toString()}`, { headers: { ...authHeaders, "x-pos-cashier-pin": pin } });
       if (!res.ok) { setArAccount(null); return; }
       const data = await res.json();
       setArAccount(data?.account ?? null);
@@ -2466,7 +2738,7 @@ export default function PosPage() {
     if (!arAccount || !cashierId || !pin || busy) return;
     const amount = Number(collectAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      setNotice({ type: "error", text: "ระบุยอดรับชำระก่อน" });
+      setNotice({ type: "error", text: posText("ระบุยอดรับชำระก่อน") });
       return;
     }
     setBusy(true);
@@ -2489,7 +2761,7 @@ export default function PosPage() {
       if (res.ok && data.status === "RECEIVED") {
         setNotice({
           type: "ok",
-          text: `รับชำระหนี้ ฿${baht(amount)} · ตัด ${data.allocations?.length ?? 0} ใบ · เหลือค้าง ฿${baht(Number(data.balanceAfter ?? 0))}`,
+          text: posText("รับชำระหนี้ ฿{v0} · ตัด {v1} ใบ · เหลือค้าง ฿{v2}", { v0: baht(amount), v1: data.allocations?.length ?? 0, v2: baht(Number(data.balanceAfter ?? 0)) }),
         });
         setCollectOpen(false);
         setCollectAmount("");
@@ -2500,8 +2772,8 @@ export default function PosPage() {
       setNotice({
         type: "error",
         text: data?.status === "OVER_PAYMENT"
-          ? `รับเกินยอดค้าง — ค้างอยู่ ฿${baht(Number(data.outstanding ?? 0))}`
-          : data?.reason || data?.error || "รับชำระไม่สำเร็จ",
+          ? posText("รับเกินยอดค้าง — ค้างอยู่ ฿{v0}", { v0: baht(Number(data.outstanding ?? 0)) })
+          : data?.reason || data?.error || posText("รับชำระไม่สำเร็จ"),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -2556,6 +2828,7 @@ export default function PosPage() {
     clearPharmacyReviewState();
     // ค่าบริการผูกกับบิลใบนี้ ไม่ใช่ค่าตั้งของเครื่อง — ขายจบต้องล้าง
     setExtraLines([]);
+    setOpenItems([]);
     // บัญชีเครดิตผูกกับลูกค้าของบิลนี้ (9.30) — ค้างไว้ = บิลถัดไปเห็นวงเงินของคนก่อน
     clearArState();
   }
@@ -2595,12 +2868,12 @@ export default function PosPage() {
       if (options.nextTab) setTab(options.nextTab);
       return true;
     }
-    if (!window.confirm(`จะล้างรายการคืนไม่มีใบเสร็จ ${cart.length} รายการเพื่อ${nextStep} ใช่หรือไม่?`)) {
+    if (!window.confirm(posText("จะล้างรายการคืนไม่มีใบเสร็จ {v0} รายการเพื่อ{v1} ใช่หรือไม่?", { v0: cart.length, v1: nextStep }))) {
       return false;
     }
     discardBlindReturnDraft({
       nextTab: options.nextTab,
-      announce: `ล้างรายการคืนไม่มีใบเสร็จแล้ว — ${nextStep}ต่อได้`,
+      announce: posText("ล้างรายการคืนไม่มีใบเสร็จแล้ว — {v0}ต่อได้", { v0: nextStep }),
     });
     return true;
   }
@@ -2608,8 +2881,8 @@ export default function PosPage() {
   function openBlindReturn() {
     if (blindOpen) return;
     if (
-      cart.length > 0
-      && !window.confirm("การเปิดโหมดคืนไม่มีใบเสร็จจะล้างตะกร้าปัจจุบันและข้อมูลลูกค้าของบิลนี้ ต้องการเริ่มใหม่หรือไม่?")
+      (cart.length > 0 || openItems.length > 0 || extraLines.length > 0)
+      && !window.confirm(posText("การเปิดโหมดคืนไม่มีใบเสร็จจะล้างตะกร้าปัจจุบันและข้อมูลลูกค้าของบิลนี้ ต้องการเริ่มใหม่หรือไม่?"))
     ) {
       return;
     }
@@ -2620,23 +2893,27 @@ export default function PosPage() {
     resetBlindReturnState({ keepOpen: true });
     setBlindOpen(true);
     setReturnPanelOrderId(null);
-    setNotice({ type: "ok", text: "เปิดโหมดคืนไม่มีใบเสร็จแล้ว — ยิงสินค้าที่ลูกค้านำมาคืนได้เลย" });
+    setNotice({ type: "ok", text: posText("เปิดโหมดคืนไม่มีใบเสร็จแล้ว — ยิงสินค้าที่ลูกค้านำมาคืนได้เลย") });
   }
 
   function closeBlindReturn() {
     if (cart.length > 0) {
-      if (!window.confirm(`จะยกเลิกรายการคืนไม่มีใบเสร็จ ${cart.length} รายการและล้างตะกร้านี้ ใช่หรือไม่?`)) return;
-      discardBlindReturnDraft({ announce: "ยกเลิกรายการคืนไม่มีใบเสร็จแล้ว" });
+      if (!window.confirm(posText("จะยกเลิกรายการคืนไม่มีใบเสร็จ {v0} รายการและล้างตะกร้านี้ ใช่หรือไม่?", { v0: cart.length }))) return;
+      discardBlindReturnDraft({ announce: posText("ยกเลิกรายการคืนไม่มีใบเสร็จแล้ว") });
       return;
     }
     resetBlindReturnState();
   }
 
   function switchTab(nextTab: PosTab) {
+    if (stockReceiveRequestRef.current) {
+      setNotice({ type: "error", text: posText("กรุณาตรวจผลรายการรับสินค้าเดิมก่อนเปลี่ยนงาน") });
+      return;
+    }
     if (nextTab === tab) return;
     if (blindOpen && nextTab !== "returns") {
-      const tabLabel = POS_TABS.find((item) => item.key === nextTab)?.label ?? nextTab;
-      confirmDiscardBlindReturnDraft(`ไปแท็บ${tabLabel}`, { nextTab });
+      const tabLabel = POS_TABS(posText).find((item) => item.key === nextTab)?.label ?? nextTab;
+      confirmDiscardBlindReturnDraft(posText("ไปแท็บ{v0}", { v0: tabLabel }), { nextTab });
       return;
     }
     if (nextTab === "boardgame" && notice?.type === "ok") setNotice(null);
@@ -2682,6 +2959,7 @@ export default function PosPage() {
       pointsToRedeem,
       couponCode,
       extraLines,
+      openItems,
       pharmacyReview: pharmacyReviewLink
         ? {
             assessmentId: pharmacyReviewLink.assessmentId,
@@ -2702,6 +2980,7 @@ export default function PosPage() {
     setCouponCode(snapshot.couponCode ?? "");
     setCouponOpen(Boolean(snapshot.couponCode?.trim()));
     setExtraLines(snapshot.extraLines ?? []);
+    setOpenItems(snapshot.openItems ?? []);
     setPharmacyReviewLink(
       snapshot.pharmacyReview?.assessmentId && snapshot.pharmacyReview.caseCode
         ? {
@@ -2721,8 +3000,8 @@ export default function PosPage() {
   function suggestedPharmacyParkLabel() {
     const memberName = member?.name?.trim();
     if (memberName) return memberName;
-    const hhmm = new Date().toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
-    return `เคสเภสัช ${hhmm}`;
+    const hhmm = new Date().toLocaleTimeString(posText.locale, { hour: "2-digit", minute: "2-digit" });
+    return posText("เคสเภสัช {v0}", { v0: hhmm });
   }
 
   /** ส่วนลดมืออนุมัติเป็นราย "บิล" ไม่ใช่รายกะ — ขายจบต้องล้างทุกครั้ง ไม่งั้นบิล
@@ -2744,18 +3023,32 @@ export default function PosPage() {
    * `silent` = รอบอัตโนมัติเบื้องหลัง — ไม่หมุน spinner และไม่เขียนทับข้อความที่คนกำลังอ่าน
    * รอบเบื้องหลังที่ล้มแล้วขึ้น error ทุก 15 วินาทีคือเสียงรบกวนที่สอนให้คนเลิกอ่าน notice
    */
-  async function refreshIncomingOrders(silent = false, signal?: AbortSignal) {
-    if (!token) return;
+  function publishIncomingFeedHealth(health: PosIncomingFeedHealth) {
+    setIncomingFeedHealth(health);
+    onIncomingFeedHealthChange?.(health);
+  }
+
+  async function refreshIncomingOrders(
+    silent = false,
+    signal?: AbortSignal,
+    reportFailure = true,
+  ): Promise<boolean> {
+    if (!token) return false;
     const requestSequence = ++incomingRequestSequenceRef.current;
-    if (!silent) setIncomingLoading(true);
+    if (!silent) {
+      setIncomingLoading(true);
+      if (incomingFeedHealth.status !== "LIVE") {
+        publishIncomingFeedHealth({ status: "CHECKING", error: null });
+      }
+    }
     try {
       const res = await fetch("/api/pos/restaurant/incoming", { headers: authHeaders, cache: "no-store", signal });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(incomingHttpFailure(res, data, "GET"));
       const orders: IncomingRestaurantOrder[] = Array.isArray(data.orders) ? data.orders : [];
       // Realtime, the manual reload button and the reconciliation poll can overlap. Never let an
       // older response that arrived late put a removed order/badge back on screen.
-      if (requestSequence < incomingAppliedSequenceRef.current) return;
+      if (requestSequence < incomingAppliedSequenceRef.current) return true;
       incomingAppliedSequenceRef.current = requestSequence;
       // ผูกเสียงกับ transition ที่ต้องมีคนทำ ไม่ใช่จำนวนออร์เดอร์ทั้งหมด: รอรับ, พร้อมส่งมอบ,
       // เลย deadline, provider ยกเลิก หรือคำสั่ง provider ล้มเหลวจะได้คีย์คนละตัว
@@ -2792,15 +3085,24 @@ export default function PosPage() {
         deliveryPauseControlledElsewhere: deliveryIntake.controlledElsewhere,
         deliveryPauseNeedsManualAction: deliveryIntake.needsManualAction,
       });
-    } catch (error: any) {
+      if (requestSequence === incomingRequestSequenceRef.current) {
+        publishIncomingFeedHealth({ status: "LIVE", error: null });
+      }
+      return true;
+    } catch (error: unknown) {
+      const failure = incomingRequestFailure(error, "GET");
+      // A late failure from an older overlapping request must not overwrite a newer success.
+      if (requestSequence === incomingRequestSequenceRef.current) {
+        publishIncomingFeedHealth({ status: "STALE", error: failure });
+      }
       if (!silent) {
-        setNotice({ type: "error", text: `โหลดออร์เดอร์เข้าไม่สำเร็จ: ${String(error?.message ?? error)}` });
-        return;
+        if (reportFailure) setNotice({ type: "error", text: failure });
+        return false;
       }
       // โยนต่อเฉพาะรอบอัตโนมัติ — hook ต้องรู้ว่ารอบนั้นล้มเพื่อขึ้นป้าย "ขาดการเชื่อมต่อ"
       // ⚠️ ห้ามโยนในรอบที่คนกด: `mutateIncomingOrder` เรียกตัวนี้ต่อท้ายในบล็อก try ของมัน
       // รอบรีเฟรชที่ล้มจะไปเขียนทับ "รับออร์เดอร์แล้ว" เป็น "ทำรายการไม่สำเร็จ" ทั้งที่สำเร็จไปแล้ว
-      throw error;
+      throw new Error(failure);
     } finally {
       if (!silent) setIncomingLoading(false);
     }
@@ -2808,7 +3110,7 @@ export default function PosPage() {
 
   async function mutateIncomingOrder(body: Record<string, unknown>): Promise<Record<string, any> | null> {
     if (!cashierId || !pin) {
-      setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อนทำรายการ" });
+      setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อนทำรายการ") });
       return null;
     }
     setIncomingLoading(true);
@@ -2824,33 +3126,38 @@ export default function PosPage() {
         const managers = (session?.approvers ?? []).filter((candidate) =>
           candidate.id !== cashierId && candidate.approvals.includes("restaurant.floor.manage")
         );
-        if (managers.length === 0) throw new Error("ส่วนต่างเกินเพดาน แต่ไม่มีผู้จัดการคนอื่นที่มีสิทธิ์ยืนยัน");
+        if (managers.length === 0) throw new Error(posText("ส่วนต่างเกินเพดาน แต่ไม่มีผู้จัดการคนอื่นที่มีสิทธิ์ยืนยัน"));
         const choices = managers.map((manager, index) =>
           `${index + 1}. ${manager.name || manager.email || manager.id.slice(0, 8)}`
         ).join("\n");
         const selected = Number(window.prompt(
-          `ส่วนต่างที่ร้านรับเกินเพดาน เลือกผู้จัดการคนอื่นเพื่อยืนยัน\n${choices}`,
+          posText("ส่วนต่างที่ร้านรับเกินเพดาน เลือกผู้จัดการคนอื่นเพื่อยืนยัน\n{v0}", { v0: choices }),
           "1"
         ));
         const manager = Number.isInteger(selected) ? managers[selected - 1] : null;
-        if (!manager) throw new Error("ยังไม่ได้เลือกผู้จัดการที่ยืนยัน");
-        const managerPin = window.prompt(`PIN ของ ${manager.name || manager.email || "ผู้จัดการ"}`, "") ?? "";
-        if (!managerPin) throw new Error("ต้องใส่ PIN ผู้จัดการเพื่อยืนยันส่วนต่าง");
+        if (!manager) throw new Error(posText("ยังไม่ได้เลือกผู้จัดการที่ยืนยัน"));
+        const managerPin = window.prompt(posText("PIN ของ {v0}", { v0: manager.name || manager.email || posText("ผู้จัดการ") }), "") ?? "";
+        if (!managerPin) throw new Error(posText("ต้องใส่ PIN ผู้จัดการเพื่อยืนยันส่วนต่าง"));
         return await mutateIncomingOrder({ ...body, managerUserId: manager.id, managerPin });
       }
-      if (!res.ok) throw new Error(data?.error ?? data?.reason ?? data?.status ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(incomingHttpFailure(res, data, "POST"));
       const successText = body.action === "accept"
-        ? `รับออร์เดอร์แล้ว · ส่งเข้าครัว ${Number(data.ticketsCreated ?? 0)} ใบ`
+        ? posText("รับออร์เดอร์แล้ว · ส่งเข้าครัว {v0} ใบ", { v0: Number(data.ticketsCreated ?? 0) })
         : body.action === "cancel_lines"
-          ? `ตัดรายการแล้ว · คืนลูกค้า ฿${baht(Number(data.refundAmount ?? 0))}${Number(data.pricingAdjustmentAmount ?? 0) > 0 ? ` · ส่วนต่างราคา ฿${baht(Number(data.pricingAdjustmentAmount))}` : ""}`
-          : body.action === "delivery_ready" ? "บันทึกว่าอาหารพร้อมแล้ว"
-            : body.action === "delivery_handoff" ? "บันทึกการส่งมอบให้ไรเดอร์และตัดสต็อกแล้ว"
-              : body.paused ? "หยุดรับออร์เดอร์ออนไลน์ชั่วคราวแล้ว" : "เปิดรับออร์เดอร์ออนไลน์แล้ว";
-      setNotice({ type: "ok", text: successText });
-      await refreshIncomingOrders();
+          ? posText("ตัดรายการแล้ว · คืนลูกค้า ฿{v0}{v1}", { v0: baht(Number(data.refundAmount ?? 0)), v1: Number(data.pricingAdjustmentAmount ?? 0) > 0 ? posText(" · ส่วนต่างราคา ฿{v0}", { v0: baht(Number(data.pricingAdjustmentAmount)) }) : "" })
+          : body.action === "delivery_ready" ? posText("บันทึกว่าอาหารพร้อมแล้ว")
+            : body.action === "delivery_handoff" ? posText("บันทึกการส่งมอบให้ไรเดอร์และตัดสต็อกแล้ว")
+              : body.paused ? posText("หยุดรับออร์เดอร์ออนไลน์ชั่วคราวแล้ว") : posText("เปิดรับออร์เดอร์ออนไลน์แล้ว");
+      const refreshed = await refreshIncomingOrders(false, undefined, false);
+      setNotice({
+        type: "ok",
+        text: refreshed
+          ? successText
+          : posText("{v0} · แต่ยังโหลดสถานะล่าสุดไม่ได้ กด “โหลดใหม่” ก่อนทำรายการต่อ", { v0: successText }),
+      });
       return data;
-    } catch (error: any) {
-      setNotice({ type: "error", text: `ทำรายการออร์เดอร์เข้าไม่สำเร็จ: ${String(error?.message ?? error)}` });
+    } catch (error: unknown) {
+      setNotice({ type: "error", text: incomingRequestFailure(error, "POST") });
       return null;
     } finally {
       setIncomingLoading(false);
@@ -2858,8 +3165,8 @@ export default function PosPage() {
   }
 
   async function cancelIncomingLine(order: IncomingRestaurantOrder, item: IncomingRestaurantOrder["items"][number]) {
-    const merchantCause = window.confirm("เมนูนี้หมด/ร้านส่งไม่ได้ใช่หรือไม่?\nตกลง = ร้านเป็นเหตุ · ยกเลิก = ลูกค้าเปลี่ยนใจ");
-    const detail = window.prompt("บันทึกรายละเอียดสั้น ๆ (ข้อความนี้ใช้ใน audit และแจ้งลูกค้า)", "")?.trim();
+    const merchantCause = window.confirm(posText("เมนูนี้หมด/ร้านส่งไม่ได้ใช่หรือไม่?\nตกลง = ร้านเป็นเหตุ · ยกเลิก = ลูกค้าเปลี่ยนใจ"));
+    const detail = window.prompt(posText("บันทึกรายละเอียดสั้น ๆ (ข้อความนี้ใช้ใน audit และแจ้งลูกค้า)"), "")?.trim();
     if (!detail) return;
     const result = await mutateIncomingOrder({
       action: "cancel_lines",
@@ -2872,7 +3179,7 @@ export default function PosPage() {
         cause: merchantCause ? "MERCHANT_OUT_OF_STOCK" : "CUSTOMER_CHANGED",
       }],
     });
-    if (result && merchantCause && window.confirm(`ปิดเมนู “${item.name}” เป็นหมดวันนี้ที่สาขานี้ด้วยหรือไม่?`)) {
+    if (result && merchantCause && window.confirm(posText("ปิดเมนู “{v0}” เป็นหมดวันนี้ที่สาขานี้ด้วยหรือไม่?", { v0: item.name }))) {
       setIncomingLoading(true);
       try {
         const res = await fetch("/api/pos/restaurant/menu", {
@@ -2888,9 +3195,9 @@ export default function PosPage() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-        setNotice({ type: "ok", text: `ตัดรายการและปิดเมนู “${item.name}” เป็นหมดวันนี้แล้ว` });
+        setNotice({ type: "ok", text: posText("ตัดรายการและปิดเมนู “{v0}” เป็นหมดวันนี้แล้ว", { v0: item.name }) });
       } catch (error: any) {
-        setNotice({ type: "error", text: `ตัดรายการสำเร็จ แต่ปิดเมนูไม่สำเร็จ: ${String(error?.message ?? error)}` });
+        setNotice({ type: "error", text: posText("ตัดรายการสำเร็จ แต่ปิดเมนูไม่สำเร็จ: {v0}", { v0: String(error?.message ?? error) }) });
       } finally {
         setIncomingLoading(false);
       }
@@ -2899,7 +3206,7 @@ export default function PosPage() {
 
   async function rejectIncomingOrder(order: IncomingRestaurantOrder) {
     if (order.items.length === 0) {
-      setNotice({ type: "error", text: "ออร์เดอร์นี้ไม่มีรายการคงเหลือให้ปฏิเสธ" });
+      setNotice({ type: "error", text: posText("ออร์เดอร์นี้ไม่มีรายการคงเหลือให้ปฏิเสธ") });
       return;
     }
     const deadlineExpired = order.acceptanceDeadlineAt
@@ -2910,20 +3217,20 @@ export default function PosPage() {
         : ["FAILED", "MANUAL_ACTION_REQUIRED"].includes(order.providerCommandStatus ?? "")
           ? "INTEGRATION_FAILURE" : "STORE_CLOSED";
     const cause = window.prompt(
-      "เหตุผลที่ยกเลิกยอดคงเหลือทั้งออร์เดอร์\n"
-      + "MERCHANT_OUT_OF_STOCK = วัตถุดิบหมด\nCUSTOMER_CHANGED = ลูกค้าเปลี่ยนใจ\n"
-      + "PLATFORM_CANCELLED = provider ยกเลิก\nRIDER_UNAVAILABLE = ไม่มีไรเดอร์\n"
-      + "ACCEPTANCE_TIMEOUT = เลยเวลารับ\nSTORE_CLOSED = ร้านปิด/รับไม่ไหว\n"
-      + "INTEGRATION_FAILURE = ระบบเชื่อมต่อล้มเหลว\nDUPLICATE_FRAUDULENT_EVENT = รายการซ้ำ/น่าสงสัย",
+      posText("เหตุผลที่ยกเลิกยอดคงเหลือทั้งออร์เดอร์\n")
+      + posText("MERCHANT_OUT_OF_STOCK = วัตถุดิบหมด\nCUSTOMER_CHANGED = ลูกค้าเปลี่ยนใจ\n")
+      + posText("PLATFORM_CANCELLED = provider ยกเลิก\nRIDER_UNAVAILABLE = ไม่มีไรเดอร์\n")
+      + posText("ACCEPTANCE_TIMEOUT = เลยเวลารับ\nSTORE_CLOSED = ร้านปิด/รับไม่ไหว\n")
+      + posText("INTEGRATION_FAILURE = ระบบเชื่อมต่อล้มเหลว\nDUPLICATE_FRAUDULENT_EVENT = รายการซ้ำ/น่าสงสัย"),
       defaultCause,
     )?.trim().toUpperCase();
     if (!cause || !(RESTAURANT_CANCELLATION_CAUSES as readonly string[]).includes(cause)) {
-      if (cause) setNotice({ type: "error", text: "เหตุผลยกเลิกไม่อยู่ในรายการที่ระบบรองรับ" });
+      if (cause) setNotice({ type: "error", text: posText("เหตุผลยกเลิกไม่อยู่ในรายการที่ระบบรองรับ") });
       return;
     }
-    const detail = window.prompt("บันทึกรายละเอียดสำหรับ audit และการประสาน provider", "")?.trim();
+    const detail = window.prompt(posText("บันทึกรายละเอียดสำหรับ audit และการประสาน provider"), "")?.trim();
     if (!detail) return;
-    if (!window.confirm("ยืนยันยกเลิกยอดคงเหลือทั้งออร์เดอร์? ระบบจะคืนสต็อกและเปิดงานคืนเงินตามช่องทางเดิม")) return;
+    if (!window.confirm(posText("ยืนยันยกเลิกยอดคงเหลือทั้งออร์เดอร์? ระบบจะคืนสต็อกและเปิดงานคืนเงินตามช่องทางเดิม"))) return;
     const result = await mutateIncomingOrder({
       action: "cancel_lines",
       orderId: order.id,
@@ -2938,13 +3245,13 @@ export default function PosPage() {
     if (result && order.provider) {
       setNotice({
         type: "ok",
-        text: "ปฏิเสธใน BMS แล้ว · ตรวจและยืนยันการปฏิเสธบน provider tablet ด้วยจนกว่า Reject API จะผ่าน live gate",
+        text: posText("ปฏิเสธใน BMS POS+ แล้ว · ตรวจและยืนยันการปฏิเสธบน provider tablet ด้วยจนกว่า Reject API จะผ่าน live gate"),
       });
     }
   }
 
   async function markIncomingDeliveryReady(order: IncomingRestaurantOrder) {
-    const confirmed = window.confirm("ยืนยันว่าอาหารและเครื่องดื่มทุกชิ้นพร้อมส่งมอบแล้ว?");
+    const confirmed = window.confirm(posText("ยืนยันว่าอาหารและเครื่องดื่มทุกชิ้นพร้อมส่งมอบแล้ว?"));
     if (!confirmed) return;
     await mutateIncomingOrder({
       action: "delivery_ready",
@@ -2954,16 +3261,16 @@ export default function PosPage() {
   }
 
   async function handoffIncomingDelivery(order: IncomingRestaurantOrder) {
-    const bagText = window.prompt("จำนวนถุงที่ส่งมอบ", "1")?.trim();
+    const bagText = window.prompt(posText("จำนวนถุงที่ส่งมอบ"), "1")?.trim();
     if (!bagText) return;
     const bagCount = Number(bagText);
     if (!Number.isInteger(bagCount) || bagCount < 1) {
-      setNotice({ type: "error", text: "จำนวนถุงต้องเป็นจำนวนเต็มอย่างน้อย 1" });
+      setNotice({ type: "error", text: posText("จำนวนถุงต้องเป็นจำนวนเต็มอย่างน้อย 1") });
       return;
     }
-    const pickupCode = window.prompt("Pickup code (ถ้ามี)", "")?.trim() || null;
-    const riderReference = window.prompt("Rider reference (ถ้ามี)", "")?.trim() || null;
-    if (!window.confirm("ตรวจครบแล้ว: อาหาร · เครื่องดื่ม · เครื่องปรุง · จำนวนถุง · ซีลถุง · เลขออร์เดอร์")) return;
+    const pickupCode = window.prompt(posText("Pickup code (ถ้ามี)"), "")?.trim() || null;
+    const riderReference = window.prompt(posText("Rider reference (ถ้ามี)"), "")?.trim() || null;
+    if (!window.confirm(posText("ตรวจครบแล้ว: อาหาร · เครื่องดื่ม · เครื่องปรุง · จำนวนถุง · ซีลถุง · เลขออร์เดอร์"))) return;
     await mutateIncomingOrder({
       action: "delivery_handoff",
       orderId: order.id,
@@ -2983,7 +3290,7 @@ export default function PosPage() {
   }
 
   async function settleIncomingRefund(refund: IncomingRefund) {
-    const externalRef = window.prompt("เลขอ้างอิงการโอนคืน", "")?.trim();
+    const externalRef = window.prompt(posText("เลขอ้างอิงการโอนคืน"), "")?.trim();
     if (!externalRef) return;
     setIncomingLoading(true);
     try {
@@ -2993,10 +3300,10 @@ export default function PosPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error ?? data?.status ?? `HTTP ${res.status}`);
-      setNotice({ type: "ok", text: `ปิดคิวคืนเงิน ฿${baht(refund.amount)} แล้ว · ${externalRef}` });
+      setNotice({ type: "ok", text: posText("ปิดคิวคืนเงิน ฿{v0} แล้ว · {v1}", { v0: baht(refund.amount), v1: externalRef }) });
       await refreshIncomingOrders();
     } catch (error: any) {
-      setNotice({ type: "error", text: `ปิดคิวคืนเงินไม่สำเร็จ: ${String(error?.message ?? error)}` });
+      setNotice({ type: "error", text: posText("ปิดคิวคืนเงินไม่สำเร็จ: {v0}", { v0: String(error?.message ?? error) }) });
     } finally { setIncomingLoading(false); }
   }
 
@@ -3009,26 +3316,26 @@ export default function PosPage() {
   }
 
   async function doParkSale() {
-    if (cart.length === 0) { setNotice({ type: "error", text: "ตะกร้าว่าง" }); return; }
+    if (cart.length === 0 && openItems.length === 0) { setNotice({ type: "error", text: posText("ตะกร้าว่าง") }); return; }
     if (!parkLabel.trim()) {
-      setNotice({ type: "error", text: "ตั้งชื่อบิลก่อน เช่น ชื่อลูกค้า" });
+      setNotice({ type: "error", text: posText("ตั้งชื่อบิลก่อน เช่น ชื่อลูกค้า") });
       return;
     }
-    if (!cashierId) { setNotice({ type: "error", text: "เลือกผู้ขายก่อน" }); focusLater(cashierSelectRef); return; }
+    if (!cashierId) { setNotice({ type: "error", text: posText("เลือกผู้ขายก่อน") }); focusLater(cashierSelectRef); return; }
     try {
       const res = await fetch("/api/pos/park", {
         method: "POST",
         headers: { ...authHeaders, "content-type": "application/json" },
         body: JSON.stringify({
           action: "park", cashierUserId: cashierId, label: parkLabel.trim(),
-          cart: buildParkedCartSnapshot(), itemCount: itemCount, subtotalHint: total,
+          cart: buildParkedCartSnapshot(), itemCount: itemCount, subtotalHint: total + openItemTotal,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
         setNotice({ type: "error", text: data.status === "TOO_MANY"
-          ? `พักได้สูงสุด ${data.limit} บิลต่อกะ — เคลียร์บิลเก่าก่อน`
-          : data.error ?? "พักบิลไม่สำเร็จ" });
+          ? posText("พักได้สูงสุด {v0} บิลต่อกะ — เคลียร์บิลเก่าก่อน", { v0: data.limit })
+          : data.error ?? posText("พักบิลไม่สำเร็จ") });
         return;
       }
       // ล้างตะกร้าและบริบทลูกค้าทั้งหมด — บิลถัดไปต้องเริ่มจากศูนย์จริง ๆ
@@ -3039,15 +3346,15 @@ export default function PosPage() {
       setParkLabel("");
       setParkOpen(false);
       void refreshParked();
-      setNotice({ type: "ok", text: "พักบิลแล้ว" });
+      setNotice({ type: "ok", text: posText("พักบิลแล้ว") });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     }
   }
 
   async function doResumeParked(parkedId: string) {
-    if (cart.length > 0) {
-      setNotice({ type: "error", text: "ตะกร้ายังมีของ — ปิดบิลหรือพักบิลปัจจุบันก่อน" });
+    if (cart.length > 0 || openItems.length > 0 || extraLines.length > 0) {
+      setNotice({ type: "error", text: posText("ตะกร้ายังมีของ — ปิดบิลหรือพักบิลปัจจุบันก่อน") });
       return;
     }
     const row = parked.find((candidate) => candidate.id === parkedId) ?? null;
@@ -3063,11 +3370,11 @@ export default function PosPage() {
           const caseCode = String(data.caseCode ?? row?.pharmacyReview?.caseCode ?? "").trim();
           setNotice({
             type: "error",
-            text: pharmacyReviewBlockedResumeMessage(caseCode, data?.reviewStatus ?? row?.pharmacyReview?.status ?? null),
+            text: pharmacyReviewBlockedResumeMessage(caseCode, data?.reviewStatus ?? row?.pharmacyReview?.status ?? null, posText),
           });
           return;
         }
-        setNotice({ type: "error", text: "ไม่พบบิลพักใบนี้ (อาจถูกเรียกไปแล้วจากอีกเครื่อง)" });
+        setNotice({ type: "error", text: posText("ไม่พบบิลพักใบนี้ (อาจถูกเรียกไปแล้วจากอีกเครื่อง)") });
         return;
       }
       const snapshot = parseParkedCartSnapshot(data.cart);
@@ -3075,7 +3382,7 @@ export default function PosPage() {
       setPayments([{ id: "pay-1", method: "CASH", amount: "", tendered: "", ref: "" }]);
       resetToSimpleCash();
       void refreshParked();
-      setNotice({ type: "ok", text: `เรียกบิล "${data.label}" กลับมาแล้ว — ราคาคิดใหม่ตอนกดรับเงิน` });
+      setNotice({ type: "ok", text: posText("เรียกบิล \"{v0}\" กลับมาแล้ว — ราคาคิดใหม่ตอนกดรับเงิน", { v0: data.label }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     }
@@ -3105,7 +3412,7 @@ export default function PosPage() {
       if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`);
       setEvidenceAdded((n) => n + 1);
       setEvidenceNote("");
-      setNotice({ type: "ok", text: "แนบหลักฐานเข้าเคสเภสัชแล้ว" });
+      setNotice({ type: "ok", text: posText("แนบหลักฐานเข้าเคสเภสัชแล้ว") });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     } finally {
@@ -3114,9 +3421,10 @@ export default function PosPage() {
   }
 
   async function requestPharmacyReviewFromPos() {
-    if (!session?.shift) { setNotice({ type: "error", text: "ยังไม่ได้เปิดกะ" }); return; }
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกผู้ขายและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
-    if (cart.length === 0) { setNotice({ type: "error", text: "ตะกร้าว่าง" }); return; }
+    if (!session?.shift) { setNotice({ type: "error", text: posText("ยังไม่ได้เปิดกะ") }); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกผู้ขายและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
+    if (openItems.length > 0) { setNotice({ type: "error", text: posText("บิลส่งเภสัชกรไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน") }); return; }
+    if (cart.length === 0) { setNotice({ type: "error", text: posText("ตะกร้าว่าง") }); return; }
     setPharmacyReviewBusy(true);
     setNotice(null);
     try {
@@ -3182,9 +3490,7 @@ export default function PosPage() {
           }
           setNotice({
             type: "error",
-            text: `สร้างเคส ${data.caseCode ?? ""} ได้แล้ว แต่พักบิลไม่สำเร็จ${
-              Number.isFinite(Number(data.limit)) ? ` (เต็ม ${Number(data.limit)} บิล)` : ""
-            } — โปรดตั้งชื่อแล้วพักบิลเองหรือเคลียร์บิลพักเก่า`,
+            text: posText("สร้างเคส {v0} ได้แล้ว แต่พักบิลไม่สำเร็จ{v1} — โปรดตั้งชื่อแล้วพักบิลเองหรือเคลียร์บิลพักเก่า", { v0: data.caseCode ?? "", v1: Number.isFinite(Number(data.limit)) ? posText(" (เต็ม {v0} บิล)", { v0: Number(data.limit) }) : "" }),
           });
           setParkLabel(label);
           setParkOpen(true);
@@ -3206,7 +3512,7 @@ export default function PosPage() {
       void refreshParked();
       setNotice({
         type: "ok",
-        text: `ส่งเคส ${data.caseCode ?? ""} ให้เภสัชกรแล้ว และพักบิลไว้เรียบร้อย`,
+        text: posText("ส่งเคส {v0} ให้เภสัชกรแล้ว และพักบิลไว้เรียบร้อย", { v0: data.caseCode ?? "" }),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -3237,18 +3543,18 @@ export default function PosPage() {
   }
 
   async function doCashMovement() {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกผู้ทำรายการและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
-    if (!cashMoveAmount) { setNotice({ type: "error", text: "ใส่จำนวนเงิน" }); focusLater(cashMoveAmountRef); return; }
-    if (!cashMoveReason.trim()) { setNotice({ type: "error", text: "ใส่เหตุผล" }); focusLater(cashMoveReasonRef); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกผู้ทำรายการและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
+    if (!cashMoveAmount) { setNotice({ type: "error", text: posText("ใส่จำนวนเงิน") }); focusLater(cashMoveAmountRef); return; }
+    if (!cashMoveReason.trim()) { setNotice({ type: "error", text: posText("ใส่เหตุผล") }); focusLater(cashMoveReasonRef); return; }
     if (cashMoveDir === "IN" && !cashMoveExternalConfirmed) {
       setNotice({
         type: "error",
-        text: "ยอดขายเงินสดถูกนับเข้าลิ้นชักอัตโนมัติแล้ว · ยืนยันก่อนว่าเงินก้อนนี้มาจากนอกยอดขาย",
+        text: posText("ยอดขายเงินสดถูกนับเข้าลิ้นชักอัตโนมัติแล้ว · ยืนยันก่อนว่าเงินก้อนนี้มาจากนอกยอดขาย"),
       });
       return;
     }
     if (cashMoveDir === "OUT" && (!cashApproverId || !cashApproverPin)) {
-      setNotice({ type: "error", text: "เงินออกจากลิ้นชักต้องมีหัวหน้าอนุมัติ" });
+      setNotice({ type: "error", text: posText("เงินออกจากลิ้นชักต้องมีหัวหน้าอนุมัติ") });
       if (!cashApproverId) focusLater(cashApproverSelectRef);
       else focusLater(cashApproverPinRef);
       return;
@@ -3280,9 +3586,9 @@ export default function PosPage() {
       if (!res.ok) {
         setNotice({ type: "error", text: data.status === "WOULD_OVERDRAW"
           ? (data.available == null
-              ? "จำนวนเงินมากกว่าที่ควรมีในลิ้นชัก — ตรวจตัวเลขอีกครั้ง"
-              : `เงินในลิ้นชักที่ควรมีอยู่ ฿${baht(data.available)} — ถอนมากกว่านี้ไม่ได้`)
-          : data.error ?? data.reason ?? "บันทึกไม่สำเร็จ" });
+              ? posText("จำนวนเงินมากกว่าที่ควรมีในลิ้นชัก — ตรวจตัวเลขอีกครั้ง")
+              : posText("เงินในลิ้นชักที่ควรมีอยู่ ฿{v0} — ถอนมากกว่านี้ไม่ได้", { v0: baht(data.available) }))
+          : data.error ?? data.reason ?? posText("บันทึกไม่สำเร็จ") });
         return;
       }
       cashMovementRequestRef.current = null;
@@ -3291,8 +3597,8 @@ export default function PosPage() {
       setNotice({
         type: "ok",
         text: data.drawerAfter == null
-          ? "บันทึกแล้ว (ร้านนี้เปิดโหมดนับปิดตา — ไม่แสดงยอดที่ควรมีจนกว่าจะปิดกะ)"
-          : `บันทึกแล้ว · เงินในลิ้นชักที่ควรมีตอนนี้ ฿${baht(data.drawerAfter)}`,
+          ? posText("บันทึกแล้ว (ร้านนี้เปิดโหมดนับปิดตา — ไม่แสดงยอดที่ควรมีจนกว่าจะปิดกะ)")
+          : posText("บันทึกแล้ว · เงินในลิ้นชักที่ควรมีตอนนี้ ฿{v0}", { v0: baht(data.drawerAfter) }),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -3323,7 +3629,7 @@ export default function PosPage() {
         setPettyCashEntries(data.pettyCashWallet?.entries ?? []);
       } else {
         const data = await res.json().catch(() => ({}));
-        setExpenseAccessError(data?.error ?? "โหลดสิทธิ์และยอดเงินสดย่อยไม่สำเร็จ");
+        setExpenseAccessError(data?.error ?? posText("โหลดสิทธิ์และยอดเงินสดย่อยไม่สำเร็จ"));
         setExpenses([]);
         setCanUsePersonalFunds(false);
         setCanManagePettyCash(false);
@@ -3332,41 +3638,41 @@ export default function PosPage() {
       }
     } catch {
       if (requestSeq !== expenseRefreshSeqRef.current) return;
-      setExpenseAccessError("เชื่อมต่อเพื่อโหลดสิทธิ์และยอดเงินสดย่อยไม่ได้");
+      setExpenseAccessError(posText("เชื่อมต่อเพื่อโหลดสิทธิ์และยอดเงินสดย่อยไม่ได้"));
     }
   }
 
   function expenseRequestError(data: any): string {
     if (data?.status === "WOULD_OVERDRAW") {
       return data.available == null
-        ? "จำนวนเงินมากกว่าที่ควรมีในลิ้นชัก — ตรวจตัวเลขอีกครั้ง"
-        : `เงินในลิ้นชักที่ควรมีอยู่ ฿${baht(Number(data.available))} — จ่ายมากกว่านี้ไม่ได้`;
+        ? posText("จำนวนเงินมากกว่าที่ควรมีในลิ้นชัก — ตรวจตัวเลขอีกครั้ง")
+        : posText("เงินในลิ้นชักที่ควรมีอยู่ ฿{v0} — จ่ายมากกว่านี้ไม่ได้", { v0: baht(Number(data.available)) });
     }
-    if (data?.status === "IDEMPOTENCY_CONFLICT") return "คำขอซ้ำแต่รายละเอียดเปลี่ยน — กรุณากดใหม่อีกครั้ง";
+    if (data?.status === "IDEMPOTENCY_CONFLICT") return posText("คำขอซ้ำแต่รายละเอียดเปลี่ยน — กรุณากดใหม่อีกครั้ง");
     if (data?.status === "PETTY_CASH_INSUFFICIENT") {
-      return `เงินสดย่อยคงเหลือ ฿${baht(Number(data.available ?? 0))} — จ่ายมากกว่านี้ไม่ได้`;
+      return posText("เงินสดย่อยคงเหลือ ฿{v0} — จ่ายมากกว่านี้ไม่ได้", { v0: baht(Number(data.available ?? 0)) });
     }
-    return data?.error ?? data?.reason ?? "บันทึกค่าใช้จ่ายไม่สำเร็จ";
+    return data?.error ?? data?.reason ?? posText("บันทึกค่าใช้จ่ายไม่สำเร็จ");
   }
 
   async function createExpense() {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกผู้ทำรายการและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกผู้ทำรายการและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
     if (!expenseDescription.trim()) {
-      setNotice({ type: "error", text: "ใส่รายละเอียด" }); focusLater(expenseDescriptionRef); return;
+      setNotice({ type: "error", text: posText("ใส่รายละเอียด") }); focusLater(expenseDescriptionRef); return;
     }
     if (!expenseAmount) {
-      setNotice({ type: "error", text: "ใส่จำนวนเงิน" }); focusLater(expenseAmountRef); return;
+      setNotice({ type: "error", text: posText("ใส่จำนวนเงิน") }); focusLater(expenseAmountRef); return;
     }
     const personalFunds = expenseMode === "PERSONAL";
     const pettyCash = expenseMode === "PETTY_CASH";
     const outsideDrawer = personalFunds || pettyCash;
     if (outsideDrawer && !expenseReceiptRef.trim()) {
-      setNotice({ type: "error", text: "รายการนอกลิ้นชักต้องระบุเลขที่ใบเสร็จหรือหลักฐาน" });
+      setNotice({ type: "error", text: posText("รายการนอกลิ้นชักต้องระบุเลขที่ใบเสร็จหรือหลักฐาน") });
       focusLater(expenseReceiptRefRef);
       return;
     }
     if (!outsideDrawer && (!expenseApproverId || !expenseApproverPin)) {
-      setNotice({ type: "error", text: "ค่าใช้จ่ายต้องมีหัวหน้าอนุมัติ" });
+      setNotice({ type: "error", text: posText("ค่าใช้จ่ายต้องมีหัวหน้าอนุมัติ") });
       if (!expenseApproverId) focusLater(expenseApproverSelectRef);
       else focusLater(expenseApproverPinRef);
       return;
@@ -3417,12 +3723,12 @@ export default function PosPage() {
       setNotice({
         type: "ok",
         text: personalFunds
-          ? `บันทึกเงินส่วนตัวแล้ว ฿${baht(data.expense.actualAmount)} — ยอดลิ้นชักไม่เปลี่ยน`
+          ? posText("บันทึกเงินส่วนตัวแล้ว ฿{v0} — ยอดลิ้นชักไม่เปลี่ยน", { v0: baht(data.expense.actualAmount) })
           : pettyCash
-            ? `จ่ายจากเงินสดย่อยแล้ว ฿${baht(data.expense.actualAmount)} · คงเหลือ ฿${baht(data.pettyCashAfter)} — ยอดลิ้นชักไม่เปลี่ยน`
+            ? posText("จ่ายจากเงินสดย่อยแล้ว ฿{v0} · คงเหลือ ฿{v1} — ยอดลิ้นชักไม่เปลี่ยน", { v0: baht(data.expense.actualAmount), v1: baht(data.pettyCashAfter) })
           : expenseMode === "DIRECT"
-            ? `บันทึกค่าใช้จ่ายแล้ว ฿${baht(data.expense.actualAmount)}`
-            : `เบิกเงินแล้ว ฿${baht(data.expense.advancedAmount)} — ต้องกลับมาปิดยอดก่อนปิดกะ`,
+            ? posText("บันทึกค่าใช้จ่ายแล้ว ฿{v0}", { v0: baht(data.expense.actualAmount) })
+            : posText("เบิกเงินแล้ว ฿{v0} — ต้องกลับมาปิดยอดก่อนปิดกะ", { v0: baht(data.expense.advancedAmount) }),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -3432,10 +3738,10 @@ export default function PosPage() {
   }
 
   async function fundPettyCash() {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกเจ้าของร้านและใส่ PIN ก่อน" }); return; }
-    if (!pettyFundAmount) { setNotice({ type: "error", text: "เติมจำนวนเงิน" }); focusLater(pettyFundAmountRef); return; }
-    if (!pettyFundReason.trim()) { setNotice({ type: "error", text: "ระบุเหตุผล" }); focusLater(pettyFundReasonRef); return; }
-    if (!pettyFundEvidence.trim()) { setNotice({ type: "error", text: "ระบุหลักฐาน" }); focusLater(pettyFundEvidenceRef); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกเจ้าของร้านและใส่ PIN ก่อน") }); return; }
+    if (!pettyFundAmount) { setNotice({ type: "error", text: posText("เติมจำนวนเงิน") }); focusLater(pettyFundAmountRef); return; }
+    if (!pettyFundReason.trim()) { setNotice({ type: "error", text: posText("ระบุเหตุผล") }); focusLater(pettyFundReasonRef); return; }
+    if (!pettyFundEvidence.trim()) { setNotice({ type: "error", text: posText("ระบุหลักฐาน") }); focusLater(pettyFundEvidenceRef); return; }
     const signature = JSON.stringify({
       shiftId: session?.shift?.id ?? null,
       source: pettyFundSource,
@@ -3470,7 +3776,7 @@ export default function PosPage() {
       await refreshExpenses();
       setNotice({
         type: "ok",
-        text: `เติมเงินสดย่อยแล้ว ฿${baht(data.entry.amount)} · คงเหลือ ฿${baht(data.balanceAfter)} — ยอดลิ้นชักไม่เปลี่ยน`,
+        text: posText("เติมเงินสดย่อยแล้ว ฿{v0} · คงเหลือ ฿{v1} — ยอดลิ้นชักไม่เปลี่ยน", { v0: baht(data.entry.amount), v1: baht(data.balanceAfter) }),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -3489,9 +3795,9 @@ export default function PosPage() {
 
   async function settleExpense() {
     if (!settleExpenseId || !cashierId || !pin) return;
-    if (settleActualAmount === "") { setNotice({ type: "error", text: "ใส่ยอดซื้อจริง" }); focusLater(settleActualAmountRef); return; }
+    if (settleActualAmount === "") { setNotice({ type: "error", text: posText("ใส่ยอดซื้อจริง") }); focusLater(settleActualAmountRef); return; }
     if (!settleApproverId || !settleApproverPin) {
-      setNotice({ type: "error", text: "การปิดยอดต้องมีหัวหน้าอนุมัติ" });
+      setNotice({ type: "error", text: posText("การปิดยอดต้องมีหัวหน้าอนุมัติ") });
       if (!settleApproverId) focusLater(settleApproverSelectRef);
       else focusLater(settleApproverPinRef);
       return;
@@ -3534,10 +3840,10 @@ export default function PosPage() {
       setNotice({
         type: "ok",
         text: expense.returnedAmount > 0
-          ? `ปิดยอดแล้ว · ค่าใช้จ่าย ฿${baht(expense.actualAmount ?? 0)} · คืนลิ้นชัก ฿${baht(expense.returnedAmount)}`
+          ? posText("ปิดยอดแล้ว · ค่าใช้จ่าย ฿{v0} · คืนลิ้นชัก ฿{v1}", { v0: baht(expense.actualAmount ?? 0), v1: baht(expense.returnedAmount) })
           : expense.extraCashOut > 0
-            ? `ปิดยอดแล้ว · ค่าใช้จ่าย ฿${baht(expense.actualAmount ?? 0)} · จ่ายเพิ่ม ฿${baht(expense.extraCashOut)}`
-            : `ปิดยอดแล้ว · ค่าใช้จ่าย ฿${baht(expense.actualAmount ?? 0)}`,
+            ? posText("ปิดยอดแล้ว · ค่าใช้จ่าย ฿{v0} · จ่ายเพิ่ม ฿{v1}", { v0: baht(expense.actualAmount ?? 0), v1: baht(expense.extraCashOut) })
+            : posText("ปิดยอดแล้ว · ค่าใช้จ่าย ฿{v0}", { v0: baht(expense.actualAmount ?? 0) }),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -3574,7 +3880,7 @@ export default function PosPage() {
     const orderRef = `#${deposit.orderId.slice(0, 8).toUpperCase()}`;
     const named = deposit.customerNote?.trim() || deposit.customerName?.trim() || "";
     const title = named || orderRef;
-    const contact = [deposit.customerPhone, deposit.memberNo ? `สมาชิก ${deposit.memberNo}` : null]
+    const contact = [deposit.customerPhone, deposit.memberNo ? posText("สมาชิก {v0}", { v0: deposit.memberNo }) : null]
       .filter(Boolean).join(" · ");
     const items = deposit.items ?? [];
     const itemText = items.slice(0, 3)
@@ -3584,35 +3890,35 @@ export default function PosPage() {
     // ปิดปุ่มไว้ก่อนดีกว่าให้กดแล้วเจอ error ตอนลูกค้ายืนรอ
     const elsewhere = deposit.isOtherLocation === true;
     return (
-      <button key={deposit.id} type="button" className="pos-move-row"
+      <button key={deposit.id} type="button" className="pos-move-row pos-deposit-row"
+              aria-pressed={depositOrderId === deposit.orderId}
               disabled={elsewhere}
-              title={elsewhere ? "มัดจำใบนี้จองของไว้ที่สาขาอื่น ต้องไปทำรายการที่สาขานั้น" : undefined}
+              title={elsewhere ? posText("มัดจำใบนี้จองของไว้ที่สาขาอื่น ต้องไปทำรายการที่สาขานั้น") : undefined}
               onClick={() => {
                 if (elsewhere) return;
                 setDepositOrderId(deposit.orderId);
                 setDepositAmount(String(deposit.balanceDue));
               }}
               style={{
-                width: "100%", textAlign: "left", background: "transparent", border: 0,
+                width: "100%", textAlign: "left",
                 alignItems: "flex-start", opacity: elsewhere ? 0.65 : undefined,
                 cursor: elsewhere ? "not-allowed" : undefined,
               }}>
         <span style={{ minWidth: 0 }}>
           <b>{title}</b>
           <span style={{ color: deposit.overdue ? "var(--pos-danger)" : "var(--pos-muted)", marginLeft: 8 }}>
-            {deposit.overdue ? "เลยกำหนด" : deposit.dueAt ? `รับภายใน ${new Date(deposit.dueAt).toLocaleDateString("th-TH")}` : "ไม่กำหนดวันรับ"}
+            {deposit.overdue ? posText("เลยกำหนด") : deposit.dueAt ? posText("รับภายใน {v0}", { v0: new Date(deposit.dueAt).toLocaleDateString(posText.locale) }) : posText("ไม่กำหนดวันรับ")}
           </span>
           {elsewhere && (
             <span style={{ color: "var(--pos-danger)", marginLeft: 8, fontSize: 12 }}>
-              อยู่สาขา {deposit.locationName || "อื่น"} — ทำรายการที่เครื่องนี้ไม่ได้
-            </span>
+              {posText("อยู่สาขา") + " "}{deposit.locationName || posText("อื่น")} {" " + posText("— ทำรายการที่เครื่องนี้ไม่ได้") + " "}</span>
           )}
           {/* บรรทัดของ "ของ" — คำถามที่เคาน์เตอร์คือใบไหนคือของสองกล่องนั้น
               ตัดที่ 3 รายการแล้วบอกจำนวนที่เหลือ ไม่ใช่ตัดเงียบ ๆ */}
           {items.length > 0 && (
             <span style={{ display: "block", fontSize: 12, color: "var(--pos-muted)", marginTop: 2 }}>
               {itemText}
-              {items.length > 3 ? ` · อีก ${items.length - 3} รายการ` : ""}
+              {items.length > 3 ? posText(" · อีก {v0} รายการ", { v0: items.length - 3 }) : ""}
             </span>
           )}
           {/* เลขบิลซ้ำกับหัวเรื่องเมื่อไม่มีชื่อ — ไม่ต้องพิมพ์สองรอบ */}
@@ -3621,15 +3927,15 @@ export default function PosPage() {
               named ? orderRef : null,
               contact || null,
               deposit.createdAt
-                ? `วางมัดจำ ${new Date(deposit.createdAt).toLocaleString("th-TH", {
+                ? posText("วางมัดจำ {v0}", { v0: new Date(deposit.createdAt).toLocaleString(posText.locale, {
                     day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
-                  })}`
+                  }) })
                 : null,
             ].filter(Boolean).join(" · ")}
           </span>
         </span>
         <span className="pos-num" style={{ whiteSpace: "nowrap" }}>
-          จ่ายแล้ว ฿{baht(deposit.depositPaid)} · ค้าง ฿{baht(deposit.balanceDue)}
+          {posText("จ่ายแล้ว ฿")}{baht(deposit.depositPaid)} {" " + posText("· ค้าง ฿")}{baht(deposit.balanceDue)}
         </span>
       </button>
     );
@@ -3637,18 +3943,22 @@ export default function PosPage() {
 
   async function createDepositFromCart() {
     if (!session?.shift || cart.length === 0 || !cashierId || !pin || busy || hasPendingSale) return;
+    if (openItems.length > 0) {
+      setNotice({ type: "error", text: posText("บิลมัดจำไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน") });
+      return;
+    }
     // เหมือนหน้าขาย: เภสัชกรอนุมัติที่เครื่องแล้วไม่ต้องรอคิว (9.29)
     if (pharmacyReviewLink && pharmacyReviewLink.status !== "APPROVED" && !pharmacistAuth) {
-      setNotice({ type: "error", text: `รอเภสัชกรอนุมัติเคส ${pharmacyReviewLink.caseCode} ก่อนสร้างบิลมัดจำ` });
+      setNotice({ type: "error", text: posText("รอเภสัชกรอนุมัติเคส {v0} ก่อนสร้างบิลมัดจำ", { v0: pharmacyReviewLink.caseCode }) });
       return;
     }
     const amount = Math.round(Number(cartDepositAmount) * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0) {
-      setNotice({ type: "error", text: "ระบุยอดมัดจำให้ถูกต้อง" });
+      setNotice({ type: "error", text: posText("ระบุยอดมัดจำให้ถูกต้อง") });
       return;
     }
     if (!hasPendingDepositSale && amount >= amountDue) {
-      setNotice({ type: "error", text: "ยอดมัดจำต้องน้อยกว่ายอดบิล ถ้ารับเต็มยอดให้ใช้ปุ่มชำระเงินในหน้าขาย" });
+      setNotice({ type: "error", text: posText("ยอดมัดจำต้องน้อยกว่ายอดบิล ถ้ารับเต็มยอดให้ใช้ปุ่มชำระเงินในหน้าขาย") });
       return;
     }
     setBusy(true);
@@ -3665,11 +3975,11 @@ export default function PosPage() {
         || memberPreviewAppliedKey !== memberPreviewRequestKey
         || Math.abs(Number(memberPreview.subtotal) - total) > 0.001
       )) {
-        setNotice({ type: "error", text: "รอระบบตรวจราคาสมาชิก คูปอง และแต้มล่าสุดก่อนรับมัดจำ" });
+        setNotice({ type: "error", text: posText("รอระบบตรวจราคาสมาชิก คูปอง และแต้มล่าสุดก่อนรับมัดจำ") });
         return;
       }
       if (savedAttempt?.body?.manualDiscount > 0 && !approvedDiscount) {
-        setNotice({ type: "error", text: "รายการมัดจำค้างมีส่วนลดหน้าร้าน — ให้หัวหน้ากดอนุมัติใหม่ก่อน" });
+        setNotice({ type: "error", text: posText("รายการมัดจำค้างมีส่วนลดหน้าร้าน — ให้หัวหน้ากดอนุมัติใหม่ก่อน") });
         setDiscountOpen(true);
         return;
       }
@@ -3677,7 +3987,7 @@ export default function PosPage() {
       // ถ้าปล่อยให้ยิงต่อ จะได้ 400 "ต้องกด PIN" แล้วโค้ดด้านล่างลบคีย์กันบิลซ้ำทิ้ง
       // → กดครั้งถัดไปใช้คีย์ใหม่ = รับมัดจำซ้ำได้ถ้ารอบแรก commit ไปแล้ว
       if (savedAttempt?.body?.pharmacistAuthorizerUserId && !pharmacistAuth) {
-        setNotice({ type: "error", text: "รายการมัดจำค้างใบนี้มีการอนุมัติของเภสัชกร — ให้เภสัชกรกด PIN อนุมัติใหม่ก่อนรับมัดจำ" });
+        setNotice({ type: "error", text: posText("รายการมัดจำค้างใบนี้มีการอนุมัติของเภสัชกร — ให้เภสัชกรกด PIN อนุมัติใหม่ก่อนรับมัดจำ") });
         setPharmacistAuthOffer({ status: "PHARMACY_REVIEW_REQUIRED", sku: null });
         return;
       }
@@ -3732,9 +4042,9 @@ export default function PosPage() {
               .map((line) => ({ label: line.label.trim(), unitAmount: Number(line.unitAmount) }))
               .filter((line) => line.label && Number.isFinite(line.unitAmount) && line.unitAmount > 0),
             payments: [{
-              method: depositMethod,
+              method: cartDepositMethod,
               amount,
-              cashTendered: depositMethod === "CASH" ? amount : null,
+              cashTendered: cartDepositMethod === "CASH" ? amount : null,
             }],
           };
 
@@ -3756,7 +4066,7 @@ export default function PosPage() {
       const rawBody = await res.text();
       let data: any = null;
       try { data = rawBody ? JSON.parse(rawBody) : null; } catch {}
-      if (data == null) throw new Error(`เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP ${res.status})`);
+      if (data == null) throw new Error(posText("เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP {v0})", { v0: res.status }));
 
       if (res.ok && data.status === "DEPOSIT_TAKEN") {
         const orderRef = String(data.orderId ?? "").slice(0, 8).toUpperCase();
@@ -3774,9 +4084,7 @@ export default function PosPage() {
         setHasPendingDepositSale(false);
         setNotice({
           type: "ok",
-          text: `สร้างบิล #${orderRef} และรับมัดจำ ฿${baht(Number(data.deposit?.depositPaid ?? amount))} แล้ว${
-            data.replayed ? " (รายการเดิม ไม่ได้รับเงินซ้ำ)" : ""
-          }`,
+          text: posText("สร้างบิล #{v0} และรับมัดจำ ฿{v1} แล้ว{v2}", { v0: orderRef, v1: baht(Number(data.deposit?.depositPaid ?? amount)), v2: data.replayed ? posText(" (รายการเดิม ไม่ได้รับเงินซ้ำ)") : "" }),
         });
         void refreshDeposits();
         return;
@@ -3788,10 +4096,10 @@ export default function PosPage() {
       }
       notePharmacyBlock(data);
       setNotice({ type: "error", text: data?.reason ?? describeFailure(data) });
-    } catch (error: any) {
+    } catch {
       setNotice({
         type: "error",
-        text: `ส่งไม่สำเร็จ (${String(error?.message ?? error)}) — กด “สร้างบิล + รับมัดจำ” ซ้ำ ระบบจะใช้คีย์เดิมและไม่รับเงินซ้ำ`,
+        text: posText("ยังยืนยันผลบิลมัดจำไม่ได้ — ตรวจบิลล่าสุดก่อน หากไม่พบจึงกด “สร้างบิล + รับมัดจำ” อีกครั้ง ระบบจะใช้คำขอเดิม"),
       });
     } finally {
       setBusy(false);
@@ -3799,14 +4107,18 @@ export default function PosPage() {
   }
 
   async function doDepositAction(action: "take" | "add" | "settle" | "close") {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
-    if (!depositOrderId.trim()) { setNotice({ type: "error", text: "เลือกบิลที่ต้องการทำรายการมัดจำ" }); return; }
+    if (action === "settle" && openItems.length > 0) {
+      setNotice({ type: "error", text: posText("บิลมัดจำไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน") });
+      return;
+    }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
+    if (!depositOrderId.trim()) { setNotice({ type: "error", text: posText("เลือกบิลที่ต้องการทำรายการมัดจำ") }); return; }
     const amount = Number(depositAmount);
     if (action !== "close" && (!Number.isFinite(amount) || amount <= 0)) {
-      setNotice({ type: "error", text: "ระบุจำนวนเงินให้ถูกต้อง" }); return;
+      setNotice({ type: "error", text: posText("ระบุจำนวนเงินให้ถูกต้อง") }); return;
     }
     if (action === "close" && !depositReason.trim()) {
-      setNotice({ type: "error", text: "ระบุเหตุผลที่ปิดมัดจำ" }); return;
+      setNotice({ type: "error", text: posText("ระบุเหตุผลที่ปิดมัดจำ") }); return;
     }
     setBusy(true);
     try {
@@ -3847,14 +4159,14 @@ export default function PosPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setNotice({ type: "error", text: data.error ?? data.reason ?? `ทำรายการมัดจำไม่สำเร็จ (${data.status ?? res.status})` });
+        setNotice({ type: "error", text: data.error ?? data.reason ?? posText("ทำรายการมัดจำไม่สำเร็จ ({v0})", { v0: data.status ?? res.status }) });
         return;
       }
       setNotice({
         type: "ok",
-        text: action === "settle" ? "รับยอดคงเหลือและปิดการขายแล้ว"
-          : action === "close" ? `ปิดมัดจำเป็น ${depositOutcome === "FORFEITED" ? "ยึดมัดจำ" : "คืนมัดจำ"} แล้ว`
-          : action === "take" ? "รับมัดจำแล้ว" : "รับเงินมัดจำเพิ่มแล้ว",
+        text: action === "settle" ? posText("รับยอดคงเหลือและปิดการขายแล้ว")
+          : action === "close" ? posText("ปิดมัดจำเป็น {v0} แล้ว", { v0: depositOutcome === "FORFEITED" ? posText("ยึดมัดจำ") : posText("คืนมัดจำ") })
+          : action === "take" ? posText("รับมัดจำแล้ว") : posText("รับเงินมัดจำเพิ่มแล้ว"),
       });
       setDepositAmount("");
       setDepositReason("");
@@ -3876,11 +4188,11 @@ export default function PosPage() {
   // ---- ยกเลิกบิล (7.97) ----------------------------------------------
 
   async function doVoidSale(orderId: string) {
-    if (!confirmDiscardBlindReturnDraft("ยกเลิกบิลนี้")) return;
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกผู้ขายและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
-    if (!voidReason.trim()) { setNotice({ type: "error", text: "ต้องระบุเหตุผลที่ยกเลิก" }); focusLater(voidReasonRef); return; }
+    if (!confirmDiscardBlindReturnDraft(posText("ยกเลิกบิลนี้"))) return;
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกผู้ขายและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
+    if (!voidReason.trim()) { setNotice({ type: "error", text: posText("ต้องระบุเหตุผลที่ยกเลิก") }); focusLater(voidReasonRef); return; }
     if (!voidApproverId || !voidApproverPin) {
-      setNotice({ type: "error", text: "ยกเลิกบิลต้องมีหัวหน้าอนุมัติ" });
+      setNotice({ type: "error", text: posText("ยกเลิกบิลต้องมีหัวหน้าอนุมัติ") });
       if (!voidApproverId) focusLater(voidApproverSelectRef); else focusLater(voidApproverPinRef);
       return;
     }
@@ -3898,14 +4210,14 @@ export default function PosPage() {
       const data = await res.json();
       if (!res.ok) {
         setNotice({ type: "error", text:
-          data.status === "SHIFT_CLOSED" ? "บิลนี้อยู่ในกะที่ปิดไปแล้ว — ต้องทำเป็นการคืนสินค้าแทน"
-          : data.status === "ALREADY_RETURNED" ? "บิลนี้เคยคืนสินค้าไปแล้ว — เดินทางการคืนให้จบแทน"
-          : data.error ?? data.reason ?? "ยกเลิกไม่สำเร็จ" });
+          data.status === "SHIFT_CLOSED" ? posText("บิลนี้อยู่ในกะที่ปิดไปแล้ว — ต้องทำเป็นการคืนสินค้าแทน")
+          : data.status === "ALREADY_RETURNED" ? posText("บิลนี้เคยคืนสินค้าไปแล้ว — เดินทางการคืนให้จบแทน")
+          : data.error ?? data.reason ?? posText("ยกเลิกไม่สำเร็จ") });
         return;
       }
       setVoidTarget(null); setVoidReason(""); setVoidApproverPin("");
-      void loadRecentReceipts(recentSalesQuery);
-      setNotice({ type: "ok", text: `ยกเลิกบิลแล้ว · คืนเงิน ฿${baht(data.refundAmount)}` });
+      void refreshReturnState();
+      setNotice({ type: "ok", text: posText("ยกเลิกบิลแล้ว · คืนเงิน ฿{v0}", { v0: baht(data.refundAmount) }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     }
@@ -3915,7 +4227,7 @@ export default function PosPage() {
   // ไม่สร้างเอกสารภาษีใบใหม่ — อ่านตัวเลขจากใบกำกับที่ออกไปแล้ว
   // ส่งไม่สำเร็จไม่กระทบการขายที่จบไปแล้ว จอแค่บอกว่าส่งไม่ได้
   async function doSendReceipt(orderId: string, channel: "email" | "line") {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
     setSendingReceipt(true);
     try {
       const res = await fetch("/api/pos/send-receipt", {
@@ -3928,11 +4240,11 @@ export default function PosPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setNotice({ type: "error", text: data.reason ?? data.error ?? "ส่งไม่สำเร็จ" });
+        setNotice({ type: "error", text: data.reason ?? data.error ?? posText("ส่งไม่สำเร็จ") });
         return;
       }
       setReceiptTo("");
-      setNotice({ type: "ok", text: `ส่งใบเสร็จไปที่ ${data.to} แล้ว` });
+      setNotice({ type: "ok", text: posText("ส่งใบเสร็จไปที่ {v0} แล้ว", { v0: data.to }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     } finally {
@@ -3944,11 +4256,11 @@ export default function PosPage() {
   // ใช้ตะกร้าปัจจุบันเป็นรายการของที่ลูกค้าเอามาคืน — พนักงานยิงของที่ถืออยู่ตามปกติ
   // ไม่ต้องมีจอกรอกแยก · ราคาที่คืนใช้ราคาป้ายวันนี้ ซึ่ง server บังคับเป็นเพดานอีกชั้น
   async function doBlindReturn() {
-    if (cart.length === 0) { setNotice({ type: "error", text: "ยิงของที่ลูกค้าเอามาคืนใส่ตะกร้าก่อน" }); return; }
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
-    if (!blindReason.trim()) { setNotice({ type: "error", text: "ต้องระบุเหตุผล" }); focusLater(blindReasonRef); return; }
+    if (cart.length === 0) { setNotice({ type: "error", text: posText("ยิงของที่ลูกค้าเอามาคืนใส่ตะกร้าก่อน") }); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
+    if (!blindReason.trim()) { setNotice({ type: "error", text: posText("ต้องระบุเหตุผล") }); focusLater(blindReasonRef); return; }
     if (!blindApproverId || !blindApproverPin) {
-      setNotice({ type: "error", text: "ต้องมีหัวหน้าอนุมัติ" });
+      setNotice({ type: "error", text: posText("ต้องมีหัวหน้าอนุมัติ") });
       if (!blindApproverId) focusLater(blindApproverSelectRef); else focusLater(blindApproverPinRef);
       return;
     }
@@ -3989,11 +4301,11 @@ export default function PosPage() {
       const data = await res.json();
       if (!res.ok) {
         setNotice({ type: "error", text:
-          data.status === "PRICE_TOO_HIGH" ? `${data.sku}: คืนได้ไม่เกินชิ้นละ ฿${baht(data.maxUnitRefund)}`
+          data.status === "PRICE_TOO_HIGH" ? posText("{v0}: คืนได้ไม่เกินชิ้นละ ฿{v1}", { v0: data.sku, v1: baht(data.maxUnitRefund) })
           : data.status === "NOT_ENOUGH_CASH" ? (data.available == null
-              ? "เงินในลิ้นชักไม่พอจ่ายคืน"
-              : `เงินในลิ้นชักมี ฿${baht(data.available)} จ่ายคืนไม่พอ`)
-          : data.error ?? data.reason ?? "คืนไม่สำเร็จ" });
+              ? posText("เงินในลิ้นชักไม่พอจ่ายคืน")
+              : posText("เงินในลิ้นชักมี ฿{v0} จ่ายคืนไม่พอ", { v0: baht(data.available) }))
+          : data.error ?? data.reason ?? posText("คืนไม่สำเร็จ") });
         return;
       }
       blindReturnRequestRef.current = null;
@@ -4003,8 +4315,8 @@ export default function PosPage() {
       setNotice({
         type: "ok",
         text: data.replayed
-          ? "รายการนี้บันทึกไว้แล้ว (ไม่ได้จ่ายเงินซ้ำ)"
-          : `คืนแล้ว · จ่ายเงินสด ฿${baht(data.refundAmount)}`,
+          ? posText("รายการนี้บันทึกไว้แล้ว (ไม่ได้จ่ายเงินซ้ำ)")
+          : posText("คืนแล้ว · จ่ายเงินสด ฿{v0}", { v0: baht(data.refundAmount) }),
       });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -4016,9 +4328,9 @@ export default function PosPage() {
   // ESC/POS ถ้าต่อเครื่องพิมพ์ไว้ · ต่อให้สั่งไม่ได้ บันทึกก็ต้องเกิด เพราะพนักงาน
   // จะเปิดด้วยคันโยกใต้ลิ้นชักอยู่ดี และเราต้องการร่องรอยมากกว่าต้องการการควบคุม
   async function doNoSale() {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
     if (!noSaleReason.trim()) {
-      setNotice({ type: "error", text: "ต้องระบุเหตุผลที่เปิดลิ้นชัก" });
+      setNotice({ type: "error", text: posText("ต้องระบุเหตุผลที่เปิดลิ้นชัก") });
       focusLater(noSaleReasonRef);
       return;
     }
@@ -4029,11 +4341,11 @@ export default function PosPage() {
         body: JSON.stringify({ cashierUserId: cashierId, pin, reason: noSaleReason.trim() }),
       });
       const data = await res.json();
-      if (!res.ok) { setNotice({ type: "error", text: data.error ?? data.reason ?? "บันทึกไม่สำเร็จ" }); return; }
+      if (!res.ok) { setNotice({ type: "error", text: data.error ?? data.reason ?? posText("บันทึกไม่สำเร็จ") }); return; }
       setNoSaleReason("");
       // สั่งเปิดลิ้นชักจริงถ้าต่อเครื่องพิมพ์ไว้ · ล้มได้ไม่กระทบบันทึกที่ลงไปแล้ว
       try { await openCashDrawer(); } catch { /* ไม่มีเครื่องพิมพ์ = เปิดมือเอา */ }
-      setNotice({ type: "ok", text: "บันทึกการเปิดลิ้นชักแล้ว" });
+      setNotice({ type: "ok", text: posText("บันทึกการเปิดลิ้นชักแล้ว") });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     }
@@ -4042,13 +4354,13 @@ export default function PosPage() {
   // ---- สรุปกะ X/Z (7.97) ---------------------------------------------
 
   async function loadShiftReport(shiftId?: string) {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
     try {
-      const qs = new URLSearchParams({ cashierUserId: cashierId, pin });
+      const qs = new URLSearchParams({ cashierUserId: cashierId });
       if (shiftId) qs.set("shiftId", shiftId);
-      const res = await fetch(`/api/pos/shift-report?${qs}`, { headers: authHeaders });
+      const res = await fetch(`/api/pos/shift-report?${qs}`, { headers: { ...authHeaders, "x-pos-cashier-pin": pin } });
       const data = await res.json();
-      if (!res.ok) { setNotice({ type: "error", text: data.error ?? "ดูสรุปกะไม่ได้" }); return; }
+      if (!res.ok) { setNotice({ type: "error", text: data.error ?? posText("ดูสรุปกะไม่ได้") }); return; }
       setShiftReport(data.report);
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -4056,7 +4368,7 @@ export default function PosPage() {
   }
 
   async function loadShiftHistory() {
-    if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อน" }); focusCashierOrPin(); return; }
+    if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
     try {
       const res = await fetch("/api/pos/shifts", {
         method: "POST",
@@ -4065,7 +4377,7 @@ export default function PosPage() {
         body: JSON.stringify({ cashierUserId: cashierId, pin }),
       });
       const data = await res.json();
-      if (!res.ok) { setNotice({ type: "error", text: data.error ?? "ดูประวัติกะไม่ได้" }); return; }
+      if (!res.ok) { setNotice({ type: "error", text: data.error ?? posText("ดูประวัติกะไม่ได้") }); return; }
       setShiftHistory(Array.isArray(data.shifts) ? data.shifts : []);
       setShiftHistoryLoaded(true);
     } catch (e: any) {
@@ -4075,7 +4387,7 @@ export default function PosPage() {
 
   async function downloadShiftReport(shiftId?: string) {
     if (!cashierId || !pin || shiftExportBusy) {
-      if (!cashierId || !pin) { setNotice({ type: "error", text: "เลือกพนักงานและใส่ PIN ก่อน" }); focusCashierOrPin(); }
+      if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); }
       return;
     }
     setShiftExportBusy(true);
@@ -4088,7 +4400,7 @@ export default function PosPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        setNotice({ type: "error", text: data.error ?? "ดาวน์โหลดรายละเอียดกะไม่ได้" });
+        setNotice({ type: "error", text: data.error ?? posText("ดาวน์โหลดรายละเอียดกะไม่ได้") });
         return;
       }
       const blob = await res.blob();
@@ -4102,7 +4414,7 @@ export default function PosPage() {
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
-      setNotice({ type: "ok", text: "ดาวน์โหลดรายละเอียดกะแล้ว" });
+      setNotice({ type: "ok", text: posText("ดาวน์โหลดรายละเอียดกะแล้ว") });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     } finally {
@@ -4117,11 +4429,11 @@ export default function PosPage() {
    */
   function applyManualDiscount() {
     const amount = Math.round(Number(discountDraft) * 100) / 100;
-    if (!Number.isFinite(amount) || amount <= 0) { setDiscountError("จำนวนเงินไม่ถูกต้อง"); focusLater(discountAmountRef); return; }
-    if (amount > total) { setDiscountError("ส่วนลดเกินยอดสินค้า"); focusLater(discountAmountRef); return; }
-    if (!discountReasonDraft.trim()) { setDiscountError("ต้องระบุเหตุผล"); focusLater(discountReasonRef); return; }
-    if (!discountApproverId) { setDiscountError("เลือกผู้อนุมัติก่อน"); focusLater(discountApproverSelectRef); return; }
-    if (!discountApproverPin) { setDiscountError("ใส่ PIN ผู้อนุมัติ"); focusLater(discountApproverPinRef); return; }
+    if (!Number.isFinite(amount) || amount <= 0) { setDiscountError(posText("จำนวนเงินไม่ถูกต้อง")); focusLater(discountAmountRef); return; }
+    if (amount > total) { setDiscountError(posText("ส่วนลดเกินยอดสินค้า")); focusLater(discountAmountRef); return; }
+    if (!discountReasonDraft.trim()) { setDiscountError(posText("ต้องระบุเหตุผล")); focusLater(discountReasonRef); return; }
+    if (!discountApproverId) { setDiscountError(posText("เลือกผู้อนุมัติก่อน")); focusLater(discountApproverSelectRef); return; }
+    if (!discountApproverPin) { setDiscountError(posText("ใส่ PIN ผู้อนุมัติ")); focusLater(discountApproverPinRef); return; }
     const approver = (session?.cashiers ?? []).find((c) => c.id === discountApproverId);
     setApprovedDiscount({
       amount,
@@ -4142,23 +4454,23 @@ export default function PosPage() {
    * สิทธิ์/ใบอนุญาต/PIN ตรวจจริงที่ server ตอนกดรับเงิน
    */
   function applyPharmacistAuthorization() {
-    if (!pharmacistAuthId) { setPharmacistAuthError("เลือกเภสัชกรก่อน"); focusLater(pharmacistAuthSelectRef); return; }
+    if (!pharmacistAuthId) { setPharmacistAuthError(posText("เลือกเภสัชกรก่อน")); focusLater(pharmacistAuthSelectRef); return; }
     const isSelf = pharmacistAuthId === cashierId;
     const usedPin = isSelf ? pin : pharmacistAuthPin;
     if (!usedPin) {
-      setPharmacistAuthError(isSelf ? "ใส่ PIN ของตัวเองที่ช่องด้านบน" : "ใส่ PIN ของเภสัชกร");
+      setPharmacistAuthError(isSelf ? posText("ใส่ PIN ของตัวเองที่ช่องด้านบน") : posText("ใส่ PIN ของเภสัชกร"));
       focusLater(isSelf ? pinRef : pharmacistAuthPinRef);
       return;
     }
     const who = (session?.cashiers ?? []).find((c) => c.id === pharmacistAuthId);
     if (who && !who.isPharmacist) {
-      setPharmacistAuthError("คนนี้ไม่ได้บันทึกว่าเป็นเภสัชกรผู้มีใบอนุญาต");
+      setPharmacistAuthError(posText("คนนี้ไม่ได้บันทึกว่าเป็นเภสัชกรผู้มีใบอนุญาต"));
       return;
     }
     setPharmacistAuth({
       userId: pharmacistAuthId,
       pin: usedPin,
-      name: who?.name ?? who?.email ?? "เภสัชกร",
+      name: who?.name ?? who?.email ?? posText("เภสัชกร"),
       note: pharmacistAuthNote.trim(),
     });
     setPharmacistAuthPin("");
@@ -4365,7 +4677,20 @@ export default function PosPage() {
     if (suppressCustomerDisplay) return;
     const ch = displayChannel.current;
     if (!ch) return;
+    if (!token || tokenRejected || !session?.shift || !cashierId || !pin || tab !== "sell") {
+      const idle = { ...EMPTY_CUSTOMER_DISPLAY, brand: displayBrand(session) };
+      displayPayload.current = idle;
+      ch.postMessage(idle);
+      return;
+    }
+    const completed = cart.length === 0 && openItems.length === 0 && extraTotal === 0 && !boardGameCheckout ? justSold : null;
+    const needsPreview = Boolean(boardGameCheckout || member || pointsToRedeem || couponCode.trim() || approvedDiscount);
+    const pendingPricing = (needsPreview || Boolean(memberPreview)) && (!memberPreview || memberPreview.status !== "READY"
+      || memberPreviewAppliedKey !== memberPreviewRequestKey);
     const payload = {
+      brand: displayBrand(session),
+      pendingApproval: Boolean(approvedDiscount?.amount),
+      pendingPricing,
       lines: [
         ...cart.map((l) => ({
           name: l.receiptName,
@@ -4375,6 +4700,12 @@ export default function PosPage() {
           unitName: l.unitName,
           amount: cartLineCharge(l, tierPriceByKey.get(l.key)).amount,
         })),
+        ...openItems
+          .filter((item) => item.label.trim() && Number(item.qty) > 0 && Number(item.unitAmount) > 0)
+          .map((item) => ({
+            name: item.label.trim(), size: null, qty: Number(item.qty), unitName: "",
+            amount: Math.round(Number(item.qty) * Number(item.unitAmount) * 100) / 100,
+          })),
         ...extraLines
           .filter((x) => x.label.trim() && Number(x.unitAmount) > 0)
           .map((x) => ({
@@ -4382,8 +4713,8 @@ export default function PosPage() {
           })),
         ...(boardGameCheckout ? [{
           name: boardGameCheckout.sessionGroupCount > 1
-            ? `ค่าเล่นบอร์ดเกม · ${boardGameCheckout.tableName} กลุ่ม ${boardGameCheckout.groupNo}`
-            : `ค่าเล่นบอร์ดเกม · ${boardGameCheckout.tableName}`,
+            ? posText("ค่าเล่นบอร์ดเกม · {v0} กลุ่ม {v1}", { v0: boardGameCheckout.tableName, v1: boardGameCheckout.groupNo })
+            : posText("ค่าเล่นบอร์ดเกม · {v0}", { v0: boardGameCheckout.tableName }),
           size: null,
           qty: 1,
           unitName: "",
@@ -4391,28 +4722,32 @@ export default function PosPage() {
         }] : []),
       ],
       itemCount,
-      total,
+      total: Math.round((total + openItemTotal) * 100) / 100,
       discountTotal,
       amountDue,
-      memberName: member?.name ?? null,
-      pointsEarned: null,
+      memberAttached: completed ? completed.memberAttached : Boolean(member),
+      memberName: displayMemberName(completed ? completed.memberName : member?.name),
+      pointsEarned: completed ? completed.pointsEarned : null,
+      pointsBalance: completed ? completed.pointsBalance : member?.pointsBalance ?? null,
+      pointsWillEarn: openItems.length ? null : memberPreview?.pointsWillEarn ?? null,
       paymentQr: (() => {
         const configuredQr = session?.store?.paymentQr;
         const qrAmount = Math.round(payments
           .filter((payment) => payment.method === "QR")
           .reduce((sum, payment) => sum + Math.max(0, Number(payment.amount) || 0), 0) * 100) / 100;
-        return configuredQr && qrAmount > 0
+        return !openItems.length && !pendingPricing && !approvedDiscount?.amount && configuredQr && qrAmount > 0
           ? { ...configuredQr, amount: qrAmount }
           : null;
       })(),
-      // บิลที่ปิดแล้วค้างบนจอให้ลูกค้านับเงินทอนตาม จนกว่าจะเริ่มยิงบิลถัดไป
-      finished: cart.length === 0 && justSold
-        ? { total: justSold.total, tendered: null, change: justSold.change }
+      // A stable sale ID keeps display heartbeats from restarting the thank-you timer.
+      finished: completed
+        ? { id: completed.id, completedAt: completed.completedAt, total: completed.total, tendered: completed.tendered,
+            change: completed.change, taxRequestUrl: completed.taxRequestUrl, pickupQueueLabel: completed.pickupQueueLabel }
         : null,
     };
     displayPayload.current = payload;
     ch.postMessage(payload);
-  }, [suppressCustomerDisplay, cart, extraLines, boardGameCheckout, itemCount, total, discountTotal, amountDue, member, justSold, tierPriceByKey, payments, session?.store?.paymentQr]);
+  }, [suppressCustomerDisplay, token, tokenRejected, cashierId, pin, tab, cart, openItems, openItemTotal, extraLines, extraTotal, boardGameCheckout, itemCount, total, discountTotal, amountDue, member, memberPreview, memberPreviewAppliedKey, memberPreviewRequestKey, pointsToRedeem, couponCode, approvedDiscount, justSold, tierPriceByKey, payments, session]);
 
   const pharmacyReviewOfferCartKey = useMemo(
     () => JSON.stringify(cart.map((line) => [line.key, line.packQty, line.size, line.packCode])),
@@ -4437,7 +4772,7 @@ export default function PosPage() {
       setPharmacistAuth(null);
       setNotice({
         type: "error",
-        text: "ตะกร้าเปลี่ยนหลังเภสัชกรอนุมัติ — ให้เภสัชกรตรวจและกด PIN อนุมัติใหม่",
+        text: posText("ตะกร้าเปลี่ยนหลังเภสัชกรอนุมัติ — ให้เภสัชกรตรวจและกด PIN อนุมัติใหม่"),
       });
     }
   }, [pharmacyReviewOfferCartKey]);
@@ -4478,30 +4813,39 @@ export default function PosPage() {
    * null = กดได้
    */
   const payBlockedReason: string | null = (() => {
-    if (hasPendingDepositSale) return "มีรายการมัดจำรอตรวจสอบ — ไปแท็บมัดจำและกดตรวจรายการเดิม";
-    if (blindOpen) return "กำลังอยู่ในโหมดคืนไม่มีใบเสร็จ — ยืนยันคืนหรือยกเลิกรายการนี้ก่อน";
-    if (boardGameCheckoutLoading) return "กำลังโหลดบิลเวลาเล่น";
-    if (cart.length === 0 && !boardGameCheckout) return "ยังไม่มีสินค้าในบิล";
-    if (!session?.shift) return "ยังไม่ได้เปิดกะ";
-    if (!cashierId) return "เลือกผู้ขายก่อน";
-    if (!pin) return "ใส่ PIN ของผู้ขาย";
+    if (hasPendingDepositSale) return posText("มีรายการมัดจำรอตรวจสอบ — ไปแท็บมัดจำและกดตรวจรายการเดิม");
+    if (blindOpen) return posText("กำลังอยู่ในโหมดคืนไม่มีใบเสร็จ — ยืนยันคืนหรือยกเลิกรายการนี้ก่อน");
+    if (boardGameCheckoutLoading) return posText("กำลังโหลดบิลเวลาเล่น");
+    if (cart.length === 0 && openItems.length === 0 && !boardGameCheckout) return posText("ยังไม่มีสินค้าในบิล");
+    if (openItems.length && (boardGameCheckout || couponCode.trim() || Number(pointsToRedeem) > 0 || approvedDiscount))
+      return posText("สินค้าชั่วคราวใช้กับบิลเงินสดที่ไม่มีคูปอง แต้ม หรือส่วนลดมือ");
+    if (openItems.length && (payments.length !== 1 || payments[0].method !== "CASH"))
+      return posText("สินค้าชั่วคราวรับชำระด้วยเงินสดเท่านั้น");
+    if (!parsePosOpenItems(openItems.map((item) => ({
+      label: item.label, qty: Number(item.qty), unitAmount: Number(item.unitAmount),
+      vatCategory: item.vatCategory,
+    }))).ok)
+      return posText("กรอกชื่อ จำนวน ราคา และ VAT ของสินค้าชั่วคราวให้ครบ");
+    if (!session?.shift) return posText("ยังไม่ได้เปิดกะ");
+    if (!cashierId) return posText("เลือกผู้ขายก่อน");
+    if (!pin) return posText("ใส่ PIN ของผู้ขาย");
     // เคสในคิวยังไม่อนุมัติ = รอ · **แต่** ถ้าเภสัชกรเดินมาอนุมัติที่เครื่องแล้ว (9.29)
     // ไม่ต้องรอคิวอีก ไม่งั้นบิลที่ส่งเข้าคิวไปแล้วจะติดค้างแม้เภสัชกรยืนอยู่ตรงนั้น
     if (pharmacyReviewLink && pharmacyReviewLink.status !== "APPROVED" && !pharmacistAuth) {
-      return `รอเภสัชกรอนุมัติเคส ${pharmacyReviewLink.caseCode}`;
+      return posText("รอเภสัชกรอนุมัติเคส {v0}", { v0: pharmacyReviewLink.caseCode });
     }
     const needsDiscountPreview = Boolean(boardGameCheckout || member || pointsToRedeem || couponCode.trim() || approvedDiscount);
     if (needsDiscountPreview && (
       !memberPreview
       || memberPreviewAppliedKey !== memberPreviewRequestKey
       || (!boardGameCheckout && Math.abs(Number(memberPreview.subtotal) - total) > 0.001)
-    )) return "กำลังตรวจราคาสมาชิก คูปอง และแต้มล่าสุด";
+    )) return posText("กำลังตรวจราคาสมาชิก คูปอง และแต้มล่าสุด");
     if (needsDiscountPreview && memberPreview?.status !== "READY") {
-      return memberPreview?.reason || memberPreview?.couponError || "ตรวจราคาบิลล่าสุดไม่สำเร็จ";
+      return memberPreview?.reason || memberPreview?.couponError || posText("ตรวจราคาบิลล่าสุดไม่สำเร็จ");
     }
-    if (paymentSummary.remaining > 0.01) return `ยังรับเงินไม่ครบ — ขาด ฿${baht(paymentSummary.remaining)}`;
-    if (paymentSummary.remaining < -0.01) return `ยอดรับเกินไป ฿${baht(Math.abs(paymentSummary.remaining))}`;
-    if (!canSell) return "ยังขายไม่ได้";
+    if (paymentSummary.remaining > 0.01) return posText("ยังรับเงินไม่ครบ — ขาด ฿{v0}", { v0: baht(paymentSummary.remaining) });
+    if (paymentSummary.remaining < -0.01) return posText("ยอดรับเกินไป ฿{v0}", { v0: baht(Math.abs(paymentSummary.remaining)) });
+    if (!canSell) return posText("ยังขายไม่ได้");
     return null;
   })();
 
@@ -4514,15 +4858,16 @@ export default function PosPage() {
    */
   const cartDepositBlockedReason: string | null = (() => {
     if (hasPendingDepositSale) return null; // ปุ่มเปลี่ยนหน้าที่เป็น "ตรวจรายการมัดจำเดิม"
-    if (hasPendingSale) return "มีบิลขายรอตรวจสอบ — ปิดให้จบก่อน";
-    if (cart.length === 0) return "ยังไม่มีสินค้าในบิล";
-    if (!session?.shift) return "ยังไม่ได้เปิดกะ";
-    if (!cashierId) return "เลือกผู้ขายก่อน";
-    if (!pin) return "ใส่ PIN ของผู้ขาย";
+    if (hasPendingSale) return posText("มีบิลขายรอตรวจสอบ — ปิดให้จบก่อน");
+    if (openItems.length > 0) return posText("บิลมัดจำไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน");
+    if (cart.length === 0) return posText("ยังไม่มีสินค้าในบิล");
+    if (!session?.shift) return posText("ยังไม่ได้เปิดกะ");
+    if (!cashierId) return posText("เลือกผู้ขายก่อน");
+    if (!pin) return posText("ใส่ PIN ของผู้ขาย");
     const amount = Number(cartDepositAmount);
-    if (!cartDepositAmount.trim() || !Number.isFinite(amount) || amount <= 0) return "ใส่ยอดมัดจำก่อน";
+    if (!cartDepositAmount.trim() || !Number.isFinite(amount) || amount <= 0) return posText("ใส่ยอดมัดจำก่อน");
     // ตรงกับด่านใน createDepositFromCart — รับเต็มยอดคือการขายปกติ ไม่ใช่มัดจำ
-    if (amount >= amountDue) return `ยอดมัดจำต้องน้อยกว่า ฿${baht(amountDue)}`;
+    if (amount >= amountDue) return posText("ยอดมัดจำต้องน้อยกว่า ฿{v0}", { v0: baht(amountDue) });
     return null;
   })();
 
@@ -4533,12 +4878,13 @@ export default function PosPage() {
     restoreFocus = true
   ) {
     if (hasPendingOrderWrite) {
-      setNotice({ type: "error", text: "มีบิลรอตรวจสอบอยู่ กรุณากดชำระเงินซ้ำให้จบก่อนแก้รายการ" });
+      setNotice({ type: "error", text: posText("มีบิลรอตรวจสอบอยู่ กรุณากดชำระเงินซ้ำให้จบก่อนแก้รายการ") });
       return;
     }
     const trimmed = code.trim();
     if (!trimmed || !token) return;
     scanRef.current?.clear();
+    setVariantSelection(null);
     try {
       const params = new URLSearchParams({ code: trimmed });
       if (size?.trim()) params.set("size", size.trim().toUpperCase());
@@ -4550,7 +4896,17 @@ export default function PosPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setNotice({ type: "error", text: data?.error ?? "ยิงไม่สำเร็จ" });
+        if (
+          res.status === 409
+          && data?.reason === "VARIANT_SELECTION_REQUIRED"
+          && data?.selection
+          && Array.isArray(data.selection.variants)
+        ) {
+          setVariantSelection(data.selection as VariantSelectionPrompt);
+          setNotice({ type: "error", text: data?.error ?? posText("สินค้านี้มีหลายไซซ์ กรุณาเลือกไซซ์") });
+          return;
+        }
+        setNotice({ type: "error", text: data?.error ?? posText("ยิงไม่สำเร็จ") });
         return;
       }
       const hit: ScanHit = data;
@@ -4578,9 +4934,11 @@ export default function PosPage() {
   }
 
   async function handleStockScan(code: string) {
+    if (stockReceiveRequestRef.current || stockLoading || stockReadFailed) return;
+    const version = stockReadVersion.current;
     const order = stockOrder;
     if (!order) {
-      setNotice({ type: "error", text: "เลือกใบสั่งซื้อก่อนยิงสินค้าเข้าสต็อก" });
+      setNotice({ type: "error", text: posText("เลือกใบสั่งซื้อก่อนยิงสินค้าเข้าสต็อก") });
       return;
     }
     const trimmed = code.trim();
@@ -4591,8 +4949,9 @@ export default function PosPage() {
         cache: "no-store",
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? "ไม่พบสินค้าจากรหัสนี้");
+      if (!res.ok) throw new Error(data?.error ?? posText("ไม่พบสินค้าจากรหัสนี้"));
       const hit = data as ScanHit;
+      if (stockReceiveRequestRef.current || version !== stockReadVersion.current) return;
       const pending = order.items.filter((line) => line.qtyReceived < line.qtyOrdered);
       const exact = pending.find((line) =>
         line.sku === hit.sku && line.size.localeCompare(hit.size, undefined, { sensitivity: "accent" }) === 0
@@ -4603,8 +4962,8 @@ export default function PosPage() {
         setNotice({
           type: "error",
           text: sameSku.length > 1
-            ? `${hit.sku} มีหลายขนาดใน PO — เลือกเพิ่มจำนวนที่บรรทัดให้ตรงก่อน`
-            : `${hit.sku} · ${hit.size} ไม่อยู่ในรายการค้างรับของ PO นี้`,
+            ? posText("{v0} มีหลายขนาดใน PO — เลือกเพิ่มจำนวนที่บรรทัดให้ตรงก่อน", { v0: hit.sku })
+            : posText("{v0} · {v1} ไม่อยู่ในรายการค้างรับของ PO นี้", { v0: hit.sku, v1: hit.size }),
         });
         return;
       }
@@ -4614,7 +4973,7 @@ export default function PosPage() {
       const currentDraft = stockDraftRef.current;
       const current = currentDraft[key]?.qty ?? 0;
       if (current + increment > remaining) {
-        setNotice({ type: "error", text: `${line.sku} · ${line.size} รับเกิน PO — เหลือรับได้ ${remaining - current}` });
+        setNotice({ type: "error", text: posText("{v0} · {v1} รับเกิน PO — เหลือรับได้ {v2}", { v0: line.sku, v1: line.size, v2: remaining - current }) });
         return;
       }
       replaceStockDraft({
@@ -4626,9 +4985,9 @@ export default function PosPage() {
         },
       });
       stockReceiveRequestRef.current = null;
-      setNotice({ type: "ok", text: `สแกน ${line.sku} · ${line.size} +${increment} หน่วย` });
+      setNotice({ type: "ok", text: posText("สแกน {v0} · {v1} +{v2} หน่วย", { v0: line.sku, v1: line.size, v2: increment }) });
     } catch (e: any) {
-      setNotice({ type: "error", text: `ยิงรับสินค้าไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      setNotice({ type: "error", text: posText("ยิงรับสินค้าไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
     }
   }
 
@@ -4636,6 +4995,7 @@ export default function PosPage() {
     line: PosPurchaseDetail["items"][number],
     patch: Partial<{ qty: number; lotNo: string; expiryDate: string }>
   ) {
+    if (stockReceiveRequestRef.current || stockLoading || stockReadFailed) return;
     const key = stockLineKey(line.sku, line.size);
     const remaining = Math.max(0, line.qtyOrdered - line.qtyReceived);
     const currentDraft = stockDraftRef.current;
@@ -4649,7 +5009,7 @@ export default function PosPage() {
   }
 
   async function submitStockReceive() {
-    if (!stockOrder) return;
+    if (!stockOrder || stockReceiveInFlight.current || stockLoading || stockReadFailed) return;
     const items = stockOrder.items.flatMap((line) => {
       const draft = stockDraft[stockLineKey(line.sku, line.size)];
       return draft?.qty > 0 ? [{
@@ -4661,7 +5021,7 @@ export default function PosPage() {
       }] : [];
     });
     if (!items.length) {
-      setNotice({ type: "error", text: "ยังไม่มีสินค้าที่สแกนหรือระบุจำนวนรับ" });
+      setNotice({ type: "error", text: posText("ยังไม่มีสินค้าที่สแกนหรือระบุจำนวนรับ") });
       return;
     }
     const signature = JSON.stringify({ poId: stockOrder.id, items });
@@ -4672,7 +5032,14 @@ export default function PosPage() {
       };
     }
     setStockReceiving(true);
+    stockReceiveInFlight.current = true;
     try {
+      if (!stockPendingStorageKey) throw Object.assign(new Error(posText("ยังโหลดข้อมูลเครื่องไม่ครบ กรุณาลองใหม่")), { decided: true });
+      try {
+        window.localStorage.setItem(stockPendingStorageKey, JSON.stringify({
+          order: stockOrder, draft: stockDraft, receiverId: stockReceiverId, request: stockReceiveRequestRef.current,
+        }));
+      } catch { throw Object.assign(new Error(posText("เก็บรายการเพื่อป้องกันรับซ้ำไม่ได้ กรุณาตรวจพื้นที่จัดเก็บของเครื่อง")), { decided: true }); }
       const data = await postPosPurchase({
         action: "receive",
         poId: stockOrder.id,
@@ -4680,17 +5047,27 @@ export default function PosPage() {
         idempotencyKey: stockReceiveRequestRef.current.key,
       });
       const receivedUnits = items.reduce((sum, line) => sum + line.qty, 0);
-      setNotice({
-        type: "ok",
-        text: `${data.replayed ? "ตรวจพบรายการเดิม — " : ""}รับสินค้า ${receivedUnits} หน่วยแล้ว (${data.status})`,
-      });
+      const receiptNotice = data.replayed ? posText("รายการรับเดิมบันทึกไว้แล้ว ไม่เพิ่มสต็อกซ้ำ") : posText("รับสินค้า {v0} หน่วยแล้ว · {v1}", { v0: receivedUnits, v1: data.status === "RECEIVED" ? posText("ครบตามใบสั่งซื้อ") : posText("ยังมีสินค้าค้างรับ") });
+      setNotice({ type: "ok", text: receiptNotice });
       replaceStockDraft({});
       stockReceiveRequestRef.current = null;
-      await loadReceivableOrders(data.status === "PARTIAL" ? stockOrder.id : null);
+      try { window.localStorage.removeItem(stockPendingStorageKey); } catch {}
+      setStockReceiveUncertain(false);
+      const refreshed = await loadReceivableOrders(data.status === "PARTIAL" ? stockOrder.id : null);
+      if (!refreshed) setNotice({ type: "ok", text: posText("{v0} · แต่โหลดข้อมูลล่าสุดไม่ได้ กรุณากดโหลด PO ค้างรับก่อนรับครั้งถัดไป", { v0: receiptNotice }) });
       if (data.status === "RECEIVED") setStockOrder(null);
     } catch (e: any) {
-      setNotice({ type: "error", text: `รับสินค้าไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      if (e?.decided && (!stockReceiveUncertain || e?.business)) {
+        stockReceiveRequestRef.current = null;
+        try { window.localStorage.removeItem(stockPendingStorageKey); } catch {}
+        setStockReceiveUncertain(false);
+        setNotice({ type: "error", text: posText("รับสินค้าไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
+      } else {
+        setStockReceiveUncertain(true);
+        setNotice({ type: "error", text: posText("{v0}ยังยืนยันผลรับสินค้าไม่ได้ กดตรวจรายการเดิมอีกครั้ง ระบบจะใช้คำขอเดิมโดยไม่เพิ่มสต็อกซ้ำ", { v0: e?.decided ? `${e.message} · ` : "" }) });
+      }
     } finally {
+      stockReceiveInFlight.current = false;
       setStockReceiving(false);
     }
   }
@@ -4701,15 +5078,16 @@ export default function PosPage() {
       const res = await fetch("/api/pos/last-sale", { headers: authHeaders, cache: "no-store" });
       const data = await res.json().catch(() => ({ sale: null }));
       if (!res.ok) {
-        setNotice({ type: "error", text: data?.error ?? `โหลดบิลล่าสุดไม่สำเร็จ (HTTP ${res.status})` });
+        setNotice({ type: "error", text: data?.error ?? posText("โหลดบิลล่าสุดไม่สำเร็จ (HTTP {v0})", { v0: res.status }) });
         return;
       }
       if (!data?.sale) {
-        setNotice({ type: "error", text: "ยังไม่มีบิลล่าสุดของเครื่องนี้ให้พิมพ์ซ้ำ" });
+        setNotice({ type: "error", text: posText("ยังไม่มีบิลล่าสุดของเครื่องนี้ให้พิมพ์ซ้ำ") });
         return;
       }
       const serverReceipt: Receipt = {
         orderId: data.sale.orderId ?? null,
+        taxRequestUrl: data.sale.taxRequestUrl ?? null,
         docNo: data.sale.docNo ?? null,
         receiptNo: data.sale.receiptNo ?? data.sale.docNo ?? null,
         billNo: data.sale.billNo ?? data.sale.docNo ?? null,
@@ -4720,13 +5098,13 @@ export default function PosPage() {
         posDeviceId: data.sale.posDeviceId ?? null,
         shiftId: data.sale.shiftId ?? null,
         lines: (data.sale.lines ?? []).map((line: any, idx: number) => ({
-          orderItemId: Number(line.orderItemId ?? 0) || undefined,
+          orderItemId: line.orderItemId == null ? undefined : String(line.orderItemId),
           sku: String(line.sku ?? ""),
           productName: String(line.receiptName ?? ""),
           receiptName: String(line.receiptName ?? ""),
           size: String(line.size ?? ""),
           packCode: String(line.packCode ?? "BASE"),
-          unitName: String(line.unitName ?? "ชิ้น"),
+          unitName: String(line.unitName ?? posText("ชิ้น")),
           baseQty: Number(line.baseQty ?? 1),
           packPrice: Number(line.packPrice ?? 0),
           basePrice: Number(line.basePrice ?? 0),
@@ -4753,13 +5131,14 @@ export default function PosPage() {
         vat: parseReceiptVat(data.sale.vat),
         roundingAmount: Number(data.sale.roundingAmount ?? 0),
         paymentLabel: Array.isArray(data.sale.payments) && data.sale.payments.length > 1
-          ? "จ่ายหลายวิธี"
-          : data.sale.paymentMethod ?? "ไม่ระบุ",
+          ? posText("จ่ายหลายวิธี")
+          : data.sale.paymentMethod ?? posText("ไม่ระบุ"),
         paymentRef: data.sale.paymentRef ?? null,
         payments: Array.isArray(data.sale.payments)
           ? data.sale.payments.map((payment: any) => {
               const method = String(payment.method ?? "");
               return {
+                id: payment.id == null ? undefined : String(payment.id),
                 method,
                 label: posPaymentMethodLabel(method),
                 amount: Number(payment.amount ?? 0),
@@ -4773,13 +5152,28 @@ export default function PosPage() {
         returnEvents: Array.isArray(data.sale.returnEvents) ? data.sale.returnEvents : [],
         discountLines: Array.isArray(data.sale.discountLines) ? data.sale.discountLines : [],
         extraLines: Array.isArray(data.sale.extraLines) ? data.sale.extraLines : [],
+        memberNo: data.sale.memberNo ?? null,
+        memberName: data.sale.memberName ?? null,
+        pickupQueueLabel: typeof data.sale.pickupQueueLabel === "string" ? data.sale.pickupQueueLabel : null,
+        pointsEarned: data.sale.pointsEarned ?? null,
+        pointsBalance: data.sale.pointsBalance ?? null,
+        pointsExpiring: data.sale.pointsExpiring ?? null,
+        pointsExpireAt: data.sale.pointsExpireAt ?? null,
+        promotionNotes: data.sale.promotionNotes ?? [],
+        boardGameTimeNotes: data.sale.boardGameTimeNotes ?? [],
       };
       setReceipt(serverReceipt);
       window.localStorage.setItem(LAST_RECEIPT_KEY, JSON.stringify(serverReceipt));
-      setNotice({ type: "ok", text: "โหลดบิลล่าสุดแล้ว พร้อมพิมพ์ซ้ำ" });
+      setNotice({ type: "ok", text: posText("โหลดบิลล่าสุดแล้ว พร้อมพิมพ์ซ้ำ") });
     } catch (e: any) {
-      setNotice({ type: "error", text: `โหลดบิลล่าสุดไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      setNotice({ type: "error", text: posText("โหลดบิลล่าสุดไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
     }
+  }
+
+  // The recent-sales list is filtered and paginated. Only the device session
+  // knows the totals and pending settlements for the entire current shift.
+  async function refreshReturnState() {
+    await Promise.all([loadSession(), loadRecentReceipts(recentSalesQuery)]);
   }
 
   async function loadRecentReceipts(query = recentSalesQuery) {
@@ -4797,6 +5191,7 @@ export default function PosPage() {
         sales.map((sale: any, saleIndex: number) => ({
           orderId: sale.orderId ?? null,
           docNo: sale.docNo ?? null,
+          taxRequestUrl: sale.taxRequestUrl ?? null,
           receiptNo: sale.receiptNo ?? sale.docNo ?? null,
           billNo: sale.billNo ?? sale.docNo ?? null,
           sourceChannel: sale.sourceChannel ?? "pos",
@@ -4810,13 +5205,13 @@ export default function PosPage() {
           voidedAt: sale.voidedAt ?? null,
           shiftId: sale.shiftId ?? null,
           lines: (sale.lines ?? []).map((line: any, idx: number) => ({
-            orderItemId: Number(line.orderItemId ?? 0) || undefined,
+            orderItemId: line.orderItemId == null ? undefined : String(line.orderItemId),
             sku: String(line.sku ?? ""),
             productName: String(line.receiptName ?? ""),
             receiptName: String(line.receiptName ?? ""),
             size: String(line.size ?? ""),
             packCode: String(line.packCode ?? "BASE"),
-            unitName: String(line.unitName ?? "ชิ้น"),
+            unitName: String(line.unitName ?? posText("ชิ้น")),
             baseQty: Number(line.baseQty ?? 1),
             packPrice: Number(line.packPrice ?? 0),
             basePrice: Number(line.basePrice ?? 0),
@@ -4842,13 +5237,15 @@ export default function PosPage() {
           memberName: sale.memberName ?? null,
           memberNo: sale.memberNo ?? null,
           memberPhone: sale.memberPhone ?? null,
+          pickupQueueLabel: typeof sale.pickupQueueLabel === "string" ? sale.pickupQueueLabel : null,
           paymentLabel:
-            Array.isArray(sale.payments) && sale.payments.length > 1 ? "จ่ายหลายวิธี" : sale.paymentMethod ?? "ไม่ระบุ",
+            Array.isArray(sale.payments) && sale.payments.length > 1 ? posText("จ่ายหลายวิธี") : sale.paymentMethod ?? posText("ไม่ระบุ"),
           paymentRef: sale.paymentRef ?? null,
           payments: Array.isArray(sale.payments)
             ? sale.payments.map((payment: any) => {
                 const method = String(payment.method ?? "");
                 return {
+                  id: payment.id == null ? undefined : String(payment.id),
                   method,
                   label: posPaymentMethodLabel(method),
                   amount: Number(payment.amount ?? 0),
@@ -4862,6 +5259,12 @@ export default function PosPage() {
           returnEvents: Array.isArray(sale.returnEvents) ? sale.returnEvents : [],
           discountLines: Array.isArray(sale.discountLines) ? sale.discountLines : [],
           extraLines: Array.isArray(sale.extraLines) ? sale.extraLines : [],
+          pointsEarned: sale.pointsEarned ?? null,
+          pointsBalance: sale.pointsBalance ?? null,
+          pointsExpiring: sale.pointsExpiring ?? null,
+          pointsExpireAt: sale.pointsExpireAt ?? null,
+          promotionNotes: sale.promotionNotes ?? [],
+          boardGameTimeNotes: sale.boardGameTimeNotes ?? [],
         }))
       );
     } catch {}
@@ -4879,7 +5282,7 @@ export default function PosPage() {
     const trimmed = code.trim();
     if (!trimmed) return;
     if (context === "DISABLED") {
-      setNotice({ type: "error", text: "พักการสแกนระหว่างทำรายการสำคัญ/เปิดหน้าต่างซ้อน กรุณาปิดให้เรียบร้อยก่อน" });
+      setNotice({ type: "error", text: posText("พักการสแกนระหว่างทำรายการสำคัญ/เปิดหน้าต่างซ้อน กรุณาปิดให้เรียบร้อยก่อน") });
       return;
     }
     if (context === "RETURN_RECEIPT") {
@@ -5082,7 +5485,7 @@ export default function PosPage() {
     });
   }
 
-  function updateReturnDraft(orderId: string, orderItemId: number, qty: number, maxQty: number) {
+  function updateReturnDraft(orderId: string, orderItemId: string, qty: number, maxQty: number) {
     setReturnDrafts((cur) => ({
       ...cur,
       [orderId]: {
@@ -5125,7 +5528,7 @@ export default function PosPage() {
     if (!cashierId || !pin) {
       setNotice({
         type: "error",
-        text: `เลือกพนักงานและใส่ PIN ก่อน${actionLabel}`,
+        text: posText("เลือกพนักงานและใส่ PIN ก่อน{v0}", { v0: actionLabel }),
       });
       focusCashierOrPin();
       return false;
@@ -5147,7 +5550,7 @@ export default function PosPage() {
   function returnIdempotencyKey(
     row: Receipt,
     mode: "FULL" | "PARTIAL",
-    lines: Array<{ orderItemId: number; packQty: number }> = [],
+    lines: Array<{ orderItemId: string; packQty: number }> = [],
     preferredRefundMethod: string | null = null
   ) {
     const baseline = row.lines.map((line) => `${line.orderItemId ?? 0}:${line.returnedPackQty ?? 0}`).join(",");
@@ -5162,11 +5565,11 @@ export default function PosPage() {
 
   function buildReturnReceiptLines(
     row: Receipt,
-    returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }>
+    returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }>
   ): CartLine[] {
-    const returnedById = new Map(returnedItems.map((item) => [Number(item.orderItemId), item]));
+    const returnedById = new Map(returnedItems.map((item) => [String(item.orderItemId), item]));
     return row.lines.flatMap((line) => {
-      const returned = line.orderItemId ? returnedById.get(Number(line.orderItemId)) : null;
+      const returned = line.orderItemId ? returnedById.get(line.orderItemId) : null;
       const packQty = Number(returned?.packQty ?? 0);
       if (!returned || packQty <= 0) return [];
       // ใบรับคืนแสดงมูลค่าที่คืนจริงของบรรทัด ไม่ใช่ราคาป้ายบนใบขายเดิม
@@ -5246,6 +5649,7 @@ export default function PosPage() {
       change: r.change,
     }];
     return ({
+      taxRequestUrl: nonSaleReceipt ? null : r.taxRequestUrl ?? null,
       languageMode: receiptLanguageMode,
       storeName: r.storeName ?? session?.location?.name ?? "",
       storeAddress: session?.store?.address ?? null,
@@ -5311,6 +5715,7 @@ export default function PosPage() {
         change: payment.change,
       })),
       lines: [...lines, ...receiptExtraLines],
+      pickupQueueLabel: (!r.receiptType || r.receiptType === "sale") ? r.pickupQueueLabel ?? null : null,
       itemCount: r.lines.reduce((n, l) => n + l.packQty, 0)
         + receiptExtraLines.reduce((n, line) => n + line.qty, 0),
       total: r.refundTotal ?? r.total,
@@ -5333,6 +5738,8 @@ export default function PosPage() {
             : null,
       // ส่วนลด/แต้มพิมพ์เฉพาะใบขาย — ใบรับคืนมีใบลดหนี้ของตัวเองอยู่แล้ว
       discountLines: r.receiptType && r.receiptType !== "sale" ? null : (r.discountLines ?? null),
+      promotionNotes: nonSaleReceipt ? null : r.promotionNotes ?? null,
+      boardGameTimeNotes: nonSaleReceipt ? null : r.boardGameTimeNotes ?? null,
       member:
         (r.receiptType && r.receiptType !== "sale") || !r.memberNo
           ? null
@@ -5341,6 +5748,8 @@ export default function PosPage() {
               memberNo: r.memberNo ?? null,
               pointsEarned: r.pointsEarned ?? null,
               pointsBalance: r.pointsBalance ?? null,
+              pointsExpiring: r.pointsExpiring ?? null,
+              pointsExpireAt: r.pointsExpireAt ?? null,
             },
     });
   }
@@ -5360,7 +5769,7 @@ export default function PosPage() {
     if (target === "shift") {
       const root = shiftRootId ? document.getElementById(shiftRootId) : null;
       if (!root) {
-        setNotice({ type: "error", text: "ไม่พบสรุปกะสำหรับพิมพ์ กรุณากดดูสรุปกะอีกครั้ง" });
+        setNotice({ type: "error", text: posText("ไม่พบสรุปกะสำหรับพิมพ์ กรุณากดดูสรุปกะอีกครั้ง") });
         return;
       }
       root.setAttribute("data-pos-shift-print-root", "");
@@ -5392,8 +5801,21 @@ export default function PosPage() {
     fallbackTimer = window.setTimeout(cleanup, 30_000);
   }
 
-  /** พิมพ์จริง: ลอง ESC/POS ก่อน ถ้าไม่ได้ค่อยตกไป print dialog */
+  /** Desktop uses its saved OS printer; browser keeps the existing USB/dialog path. */
   async function printReceipt(openDrawer = true) {
+    if (receiptPrinter.disabled) return;
+    try {
+      if (await printDesktopReceipt()) {
+        if (openDrawer && printerReady && isWebUsbSupported()) {
+          try { await sendToPrinter(buildDrawerKick()); }
+          catch { setNotice({ type: "error", text: posText("ส่งใบเสร็จเข้าคิวแล้ว แต่เปิดลิ้นชัก USB ไม่สำเร็จ") }); }
+        }
+        return;
+      }
+    } catch (cause) {
+      setNotice({ type: "error", text: cause instanceof Error ? cause.message : posText("พิมพ์ใบเสร็จไม่สำเร็จ") });
+      return;
+    }
     if (!receipt || !isWebUsbSupported() || !printerReady) {
       printBrowserTarget("receipt");
       return;
@@ -5403,7 +5825,7 @@ export default function PosPage() {
       if (openDrawer) await sendToPrinter(buildDrawerKick());
     } catch (e: any) {
       // เครื่องพิมพ์มีปัญหาไม่ควรทำให้ขายไม่ได้ — บอกแล้วเปิด dialog ให้แทน
-      setNotice({ type: "error", text: `พิมพ์ผ่านเครื่องไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      setNotice({ type: "error", text: posText("พิมพ์ผ่านเครื่องไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
       printBrowserTarget("receipt");
     }
   }
@@ -5424,7 +5846,7 @@ export default function PosPage() {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key === "F2") {
-        if (tab === "boardgame" || cart.length === 0 || hasPendingOrderWrite) return;
+        if (tab === "boardgame" || (cart.length === 0 && openItems.length === 0) || hasPendingOrderWrite) return;
         event.preventDefault();
         setParkOpen(true);
         return;
@@ -5456,7 +5878,7 @@ export default function PosPage() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [receiptModalOpen, receipt, printerReady]);
+  }, [receiptModalOpen, receipt, printerReady, receiptPrinter.disabled]);
 
   // Esc ปิดกล่องสมัครสมาชิก — ทางเดียวคู่กับปุ่ม ✕ (แตะฉากหลังปิดไม่ได้โดยตั้งใจ:
   // จอทัชโดนขอบง่ายมาก และการปิดจะทิ้งเบอร์ที่พิมพ์ค้างไว้ทั้งหมด)
@@ -5524,7 +5946,7 @@ export default function PosPage() {
     try {
       await sendToPrinter(buildDrawerKick());
     } catch (e: any) {
-      setNotice({ type: "error", text: `เปิดลิ้นชักไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      setNotice({ type: "error", text: posText("เปิดลิ้นชักไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
     }
   }
 
@@ -5532,7 +5954,7 @@ export default function PosPage() {
     try {
       const d = await requestPrinter();
       setPrinterReady(Boolean(d));
-      if (d) setNotice({ type: "ok", text: `เชื่อมเครื่องพิมพ์แล้ว: ${d.productName ?? "USB printer"}` });
+      if (d) setNotice({ type: "ok", text: posText("เชื่อมเครื่องพิมพ์แล้ว: {v0}", { v0: d.productName ?? "USB printer" }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     }
@@ -5541,12 +5963,12 @@ export default function PosPage() {
   async function shiftAction(action: "open" | "close") {
     if (!cashierId || !pin || busy) return;
     if (action === "open" && !openingFloat.trim()) {
-      setNotice({ type: "error", text: "ใส่เงินตั้งต้นในลิ้นชัก" });
+      setNotice({ type: "error", text: posText("ใส่เงินตั้งต้นในลิ้นชัก") });
       focusLater(openingFloatRef);
       return;
     }
     if (action === "close" && !countedCash.trim()) {
-      setNotice({ type: "error", text: "ใส่จำนวนเงินที่นับได้" });
+      setNotice({ type: "error", text: posText("ใส่จำนวนเงินที่นับได้") });
       focusLater(countedCashRef);
       return;
     }
@@ -5568,24 +5990,22 @@ export default function PosPage() {
         setNotice({
           type: "error",
           text: data?.status === "PENDING_REFUNDS"
-            ? `ยังปิดกะไม่ได้: มีรายการคืนเงินจริงค้าง ${data.count} รายการ รวม ฿${baht(Number(data.amount ?? 0))}`
+            ? posText("ยังปิดกะไม่ได้: มีรายการคืนเงินจริงค้าง {v0} รายการ รวม ฿{v1}", { v0: data.count, v1: baht(Number(data.amount ?? 0)) })
             : data?.status === "PENDING_EXPENSES"
-              ? `ยังปิดกะไม่ได้: มีเงินเบิกซื้อที่ยังไม่ปิดยอด ${data.count} รายการ รวม ฿${baht(Number(data.amount ?? 0))}`
+              ? posText("ยังปิดกะไม่ได้: มีเงินเบิกซื้อที่ยังไม่ปิดยอด {v0} รายการ รวม ฿{v1}", { v0: data.count, v1: baht(Number(data.amount ?? 0)) })
             : data?.error ?? data?.reason ?? `HTTP ${res.status}`,
         });
       } else if (action === "close" && data.status === "CLOSED") {
         const v = data.shift?.cashVariance ?? 0;
         setNotice({
           type: v === 0 ? "ok" : "error",
-          text: `ปิดกะแล้ว · ควรมี ฿${baht(data.shift.expectedCash)} นับได้ ฿${baht(data.shift.countedCash)} · ${
-            v === 0 ? "ตรงพอดี" : v > 0 ? `เกิน ฿${baht(v)}` : `ขาด ฿${baht(Math.abs(v))}`
-          }`,
+          text: posText("ปิดกะแล้ว · ควรมี ฿{v0} นับได้ ฿{v1} · {v2}", { v0: baht(data.shift.expectedCash), v1: baht(data.shift.countedCash), v2: v === 0 ? posText("ตรงพอดี") : v > 0 ? posText("เกิน ฿{v0}", { v0: baht(v) }) : posText("ขาด ฿{v0}", { v0: baht(Math.abs(v)) }) }),
         });
         setCountedCash("");
         await loadShiftReport(data.shift.id);
         void loadShiftHistory();
       } else {
-        setNotice({ type: "ok", text: action === "open" ? "เปิดกะแล้ว" : "ปิดกะแล้ว" });
+        setNotice({ type: "ok", text: action === "open" ? posText("เปิดกะแล้ว") : posText("ปิดกะแล้ว") });
         setOpeningFloat("");
       }
       await loadSession();
@@ -5609,13 +6029,13 @@ export default function PosPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.error ?? `ตรวจราคาล่าสุดของ ${line.receiptName} ไม่สำเร็จ`);
+        throw new Error(data?.error ?? posText("ตรวจราคาล่าสุดของ {v0} ไม่สำเร็จ", { v0: line.receiptName }));
       }
       const latest = data as ScanHit;
       const allowedModifiers = new Set((latest.modifiers ?? []).map((modifier) => modifier.code));
       const unavailableModifier = (line.modifierCodes ?? []).find((code) => !allowedModifiers.has(code));
       if (unavailableModifier) {
-        throw new Error(`ตัวเลือก ${unavailableModifier} ของ ${line.receiptName} ถูกปิดแล้ว กรุณาลบรายการและเพิ่มใหม่`);
+        throw new Error(posText("ตัวเลือก {v0} ของ {v1} ถูกปิดแล้ว กรุณาลบรายการและเพิ่มใหม่", { v0: unavailableModifier, v1: line.receiptName }));
       }
       return {
         ...line,
@@ -5639,16 +6059,16 @@ export default function PosPage() {
     if (options.announce !== false) {
       setNotice({
         type: "error",
-        text: "ราคา ขั้นราคาส่ง หรือโปรโมชันมีการเปลี่ยนแปลง · อัปเดตยอดล่าสุดแล้ว กรุณาตรวจและรับเงินใหม่",
+        text: posText("ราคา ขั้นราคาส่ง หรือโปรโมชันมีการเปลี่ยนแปลง · อัปเดตยอดล่าสุดแล้ว กรุณาตรวจและรับเงินใหม่"),
       });
     }
     return true;
   }
 
   async function pay() {
-    if (!session?.shift || (cart.length === 0 && !boardGameCheckout) || !cashierId || !pin || busy) return;
+    if (!session?.shift || (cart.length === 0 && openItems.length === 0 && !boardGameCheckout) || !cashierId || !pin || busy) return;
     if (blindOpen) {
-      setNotice({ type: "error", text: "กำลังอยู่ในโหมดคืนไม่มีใบเสร็จ — ต้องยืนยันคืนหรือยกเลิกรายการนี้ก่อนขาย" });
+      setNotice({ type: "error", text: posText("กำลังอยู่ในโหมดคืนไม่มีใบเสร็จ — ต้องยืนยันคืนหรือยกเลิกรายการนี้ก่อนขาย") });
       return;
     }
     setBusy(true);
@@ -5674,7 +6094,7 @@ export default function PosPage() {
         if (!previewResponse.ok || !latestPreview || latestPreview.status !== "READY" || latestPreview.amountDue == null) {
           setNotice({
             type: "error",
-            text: latestPreview?.reason || latestPreview?.couponError || "ตรวจยอดบิลบอร์ดเกมล่าสุดไม่สำเร็จ",
+            text: latestPreview?.reason || latestPreview?.couponError || posText("ตรวจยอดบิลบอร์ดเกมล่าสุดไม่สำเร็จ"),
           });
           return;
         }
@@ -5693,7 +6113,7 @@ export default function PosPage() {
           resetToSimpleCash();
           setNotice({
             type: "error",
-            text: "ยอดสินค้า ส่วนลด หรือเวลาเล่นมีการเปลี่ยนแปลง · อัปเดตยอดล่าสุดแล้ว กรุณาตรวจและรับเงินใหม่",
+            text: posText("ยอดสินค้า ส่วนลด หรือเวลาเล่นมีการเปลี่ยนแปลง · อัปเดตยอดล่าสุดแล้ว กรุณาตรวจและรับเงินใหม่"),
           });
           return;
         }
@@ -5701,13 +6121,13 @@ export default function PosPage() {
       // บิลค้างที่มีส่วนลดมือ: PIN ผู้อนุมัติไม่ได้ถูกเก็บไว้ (โดยตั้งใจ) ถ้ารีโหลดจอไป
       // แล้วต้องให้หัวหน้ากดอนุมัติใหม่ ไม่ใช่ปล่อยให้ยิงไปโดน 400 ที่อ่านไม่รู้เรื่อง
       if (savedAttempt?.body?.manualDiscount > 0 && !approvedDiscount) {
-        setNotice({ type: "error", text: "บิลค้างใบนี้มีส่วนลดหน้าร้าน — ให้หัวหน้ากดอนุมัติใหม่ก่อนกดรับเงิน" });
+        setNotice({ type: "error", text: posText("บิลค้างใบนี้มีส่วนลดหน้าร้าน — ให้หัวหน้ากดอนุมัติใหม่ก่อนกดรับเงิน") });
         setDiscountOpen(true);
         return;
       }
       // บิลค้างที่เคยมีเภสัชกรอนุมัติ: PIN ไม่ได้ถูกเก็บไว้เหมือนกัน ต้องให้กดใหม่
       if (savedAttempt?.body?.pharmacistAuthorizerUserId && !pharmacistAuth) {
-        setNotice({ type: "error", text: "บิลค้างใบนี้มีการอนุมัติของเภสัชกร — ให้เภสัชกรกด PIN อนุมัติใหม่ก่อนกดรับเงิน" });
+        setNotice({ type: "error", text: posText("บิลค้างใบนี้มีการอนุมัติของเภสัชกร — ให้เภสัชกรกด PIN อนุมัติใหม่ก่อนกดรับเงิน") });
         setPharmacistAuthOffer({ status: "PHARMACY_REVIEW_REQUIRED", sku: null });
         return;
       }
@@ -5759,6 +6179,8 @@ export default function PosPage() {
           ? pharmacyReviewLink?.assessmentId ?? null
           : null,
         boardGameBillingGroupId: boardGameCheckout?.id ?? null,
+        // เลขคิวรับของ (10.111) — server ออกเลขหลังบิล commit แล้วเท่านั้น
+        pickupQueue: pickupQueueActive,
         lines: cart.map((line) => ({
           sku: line.sku,
           size: line.size,
@@ -5768,6 +6190,10 @@ export default function PosPage() {
           modifierCodes: line.modifierCodes ?? [],
           // เลขเครื่อง (8.3) — ส่งเฉพาะที่กรอกไว้ server บังคับความครบเอง
           serials: line.serials?.length ? line.serials : undefined,
+        })),
+        openItems: openItems.map((item) => ({
+          label: item.label.trim(), qty: Number(item.qty),
+          unitAmount: Number(item.unitAmount), vatCategory: item.vatCategory,
         })),
         // ค่าบริการ/ค่าถุง (8.6) — ส่งเฉพาะแถวที่กรอกครบ
         extraLines: extraLines
@@ -5811,7 +6237,7 @@ export default function PosPage() {
       }
       if (data == null) {
         // โยนต่อให้ catch ข้างล่างจัดการ: ไม่รู้ว่าบิลถูกสร้างหรือยัง → ต้องคงคีย์เดิมไว้
-        throw new Error(`เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP ${res.status})`);
+        throw new Error(posText("เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP {v0})", { v0: res.status }));
       }
       if (res.ok && data.status === "SOLD") {
         const receiptPayments = paymentSummary.normalized
@@ -5831,6 +6257,7 @@ export default function PosPage() {
           receiptNo: data.receiptNo ?? data.docNo ?? null,
           billNo: data.billNo ?? data.docNo ?? null,
           docNo: data.docNo ?? null,
+          taxRequestUrl: data.taxRequestUrl ?? null,
           saleLocationId: data.saleLocationId ?? session.location?.id ?? null,
           posDeviceId: data.posDeviceId ?? session.device.id ?? null,
           shiftId: data.shiftId ?? session.shift.id ?? null,
@@ -5851,7 +6278,7 @@ export default function PosPage() {
           taxId: session.store?.taxId ?? null,
           vat: parseReceiptVat(data.vat),
           roundingAmount: Number(data.roundingAmount ?? roundingDelta),
-          paymentLabel: receiptPayments.length > 1 ? "จ่ายหลายวิธี" : receiptPayments[0]?.label ?? "ไม่ระบุ",
+          paymentLabel: receiptPayments.length > 1 ? posText("จ่ายหลายวิธี") : receiptPayments[0]?.label ?? posText("ไม่ระบุ"),
           paymentRef: receiptPayments.length === 1 ? receiptPayments[0]?.ref ?? null : null,
           payments: receiptPayments,
           refunds: [],
@@ -5861,26 +6288,39 @@ export default function PosPage() {
           pointsBalance: data.pointsBalance ?? null,
           discountLines: Array.isArray(data.discountLines) ? data.discountLines : [],
           extraLines: Array.isArray(data.extraLines) ? data.extraLines : [],
+          promotionNotes: data.promotionNotes ?? [],
+          boardGameTimeNotes: data.boardGameTimeNotes ?? [],
+          pickupQueueLabel: typeof data.pickupQueue?.label === "string" ? data.pickupQueue.label : null,
         };
         setReceipt(nextReceipt);
         setJustSold({
+          id: data.orderId,
+          completedAt: Date.now(),
+          tendered: data.cashTendered ?? null,
+          memberAttached: Boolean(member),
+          memberName: member?.name ?? null,
+          pointsEarned: data.pointsEarned ?? null,
+          pointsBalance: data.pointsBalance ?? null,
+          taxRequestUrl: data.taxRequestUrl ?? null,
           docNo: data.docNo ?? null,
           change: data.cashChange ?? null,
           total: soldTotal,
           // บิลที่ยิงซ้ำ (replayed) ไม่ส่งค่านี้กลับมา — ครัวรับไปตั้งแต่รอบแรกแล้ว
           kitchenTickets: Number(data.kitchenTickets ?? 0) || 0,
+          pickupQueueLabel: typeof data.pickupQueue?.label === "string" ? data.pickupQueue.label : null,
+          pickupQueueError: typeof data.pickupQueueError === "string" ? data.pickupQueueError : null,
         });
+        if (data.pickupQueue || data.pickupQueueError) setPickupQueueRefresh((n) => n + 1);
         window.localStorage.setItem(LAST_RECEIPT_KEY, JSON.stringify(nextReceipt));
         setNotice({
           type: "ok",
           // จ่ายพอดีไม่ต้องประกาศว่าทอน 0 — บอกยอดที่รับไปแทน
-          text: `ขายสำเร็จ${data.docNo ? ` · ใบเสร็จ ${data.docNo}` : ""}${
-            data.cashChange != null && Number(data.cashChange) > 0
-              ? ` · เงินทอน ฿${baht(Number(data.cashChange))}`
-              : ` · รับ ฿${baht(soldTotal)}`
-          }${Number(data.kitchenTickets ?? 0) > 0 ? ` · เข้าครัว ${Number(data.kitchenTickets)} รายการ` : ""}${data.replayed ? " (บิลเดิม ไม่ได้ขายซ้ำ)" : ""}`,
+          text: posText("ขายสำเร็จ{v0}{v1}{v2}{v3}{v4}", { v0: data.docNo ? posText(" · ใบเสร็จ {v0}", { v0: data.docNo }) : "", v1: data.cashChange != null && Number(data.cashChange) > 0
+              ? posText(" · เงินทอน ฿{v0}", { v0: baht(Number(data.cashChange)) })
+              : posText(" · รับ ฿{v0}", { v0: baht(soldTotal) }), v2: Number(data.kitchenTickets ?? 0) > 0 ? posText(" · เข้าครัว {v0} รายการ", { v0: Number(data.kitchenTickets) }) : "", v3: data.pickupQueue?.label ? posText(" · คิว {v0}", { v0: data.pickupQueue.label }) : "", v4: data.replayed ? posText(" (บิลเดิม ไม่ได้ขายซ้ำ)") : "" }),
         });
         setCart([]);
+        setOpenItems([]);
         clearBoardGameCheckout();
         // สมาชิก/คูปองผูกกับบิล ไม่ใช่กับเครื่อง — ต้องล้างทุกบิล ไม่งั้นลูกค้า
         // คนถัดไปได้ส่วนลด/แต้มของคนก่อน
@@ -5907,7 +6347,7 @@ export default function PosPage() {
         // ปลายทางที่บอกไม่ได้ว่าต้องทำอะไรต่อ · ยื่นแผงผู้อนุมัติให้เลย
         if (data?.code === "AR_APPROVAL_REQUIRED") {
           setCreditApproverOpen(true);
-          failureText = data.error ?? "ให้ผู้มีสิทธิ์ขายเชื่อกด PIN อนุมัติ";
+          failureText = data.error ?? posText("ให้ผู้มีสิทธิ์ขายเชื่อกด PIN อนุมัติ");
         }
         if (data?.status === "AR_NOT_ALLOWED" && member?.customerId) {
           // วงเงินอาจเพิ่งถูกใช้ไปโดยอีกเครื่อง — ดึงยอดล่าสุดมาให้เห็นทันที
@@ -5926,20 +6366,20 @@ export default function PosPage() {
           try {
             const pricingUpdated = await refreshCartPricingBeforePay({ announce: false });
             if (pricingUpdated) {
-              failureText += " · อัปเดตราคาในตะกร้าเป็นยอดล่าสุดแล้ว กรุณาตรวจและรับเงินใหม่";
+              failureText += posText(" · อัปเดตราคาในตะกร้าเป็นยอดล่าสุดแล้ว กรุณาตรวจและรับเงินใหม่");
             }
           } catch (refreshError: any) {
-            failureText += ` · ตรวจราคาล่าสุดอัตโนมัติไม่สำเร็จ (${String(refreshError?.message ?? refreshError)})`;
+            failureText += posText(" · ตรวจราคาล่าสุดอัตโนมัติไม่สำเร็จ ({v0})", { v0: String(refreshError?.message ?? refreshError) });
           }
         }
         notePharmacyBlock(data);
         setNotice({ type: "error", text: failureText });
       }
-    } catch (e: any) {
+    } catch {
       // เน็ตหลุดกลางคำขอ: บิลอาจสร้างไปแล้ว → ห้ามให้พนักงานกดขายใหม่ทันที
       setNotice({
         type: "error",
-        text: `ส่งไม่สำเร็จ (${String(e?.message ?? e)}) — กดชำระเงินอีกครั้ง ระบบจะใช้คีย์เดิมและไม่สร้างบิลซ้ำ`,
+        text: posText("ยังยืนยันผลการขายไม่ได้ — ตรวจบิลล่าสุดก่อน หากไม่พบบิลจึงกดชำระเงินอีกครั้ง ระบบจะใช้คำขอเดิมและไม่สร้างบิลซ้ำ"),
       });
     } finally {
       setBusy(false);
@@ -5948,16 +6388,16 @@ export default function PosPage() {
   }
 
   async function returnReceipt(row: Receipt) {
-    if (!ensureReturnOperatorReady("คืนทั้งบิล")) return;
+    if (!ensureReturnOperatorReady(posText("คืนทั้งบิล"))) return;
     if (!row.orderId) {
-      setNotice({ type: "error", text: "คืนทั้งบิลไม่ได้: ไม่พบรหัสบิลต้นทาง" });
+      setNotice({ type: "error", text: posText("คืนทั้งบิลไม่ได้: ไม่พบรหัสบิลต้นทาง") });
       return;
     }
     const orderId = row.orderId;
-    if (!confirmDiscardBlindReturnDraft("คืนจากใบเสร็จใบนี้")) return;
+    if (!confirmDiscardBlindReturnDraft(posText("คืนจากใบเสร็จใบนี้"))) return;
     const note = buildReturnNote(orderId);
     if (!note) {
-      setNotice({ type: "error", text: "กรุณาเลือกประเภทเหตุผลและระบุรายละเอียดก่อนคืนบิล" });
+      setNotice({ type: "error", text: posText("กรุณาเลือกประเภทเหตุผลและระบุรายละเอียดก่อนคืนบิล") });
       focusMissingReturnReason(orderId);
       return;
     }
@@ -5969,12 +6409,12 @@ export default function PosPage() {
         ? selectedRefundMethod
         : null;
     if (refundPaymentOptions.length > 1 && !preferredRefundMethod) {
-      setNotice({ type: "error", text: "บิลนี้จ่ายหลายช่องทาง — เลือกช่องทางคืนเงินก่อน" });
+      setNotice({ type: "error", text: posText("บิลนี้จ่ายหลายช่องทาง — เลือกช่องทางคืนเงินก่อน") });
       focusLater(refundMethodSelectRef);
       return;
     }
     const isCrossBranch = Boolean(row.saleLocationId && session?.location?.id && row.saleLocationId !== session.location.id);
-    if (!window.confirm(`${isCrossBranch ? "รายการนี้เป็นการคืนข้ามสาขา สินค้าจะเข้าสต็อกสาขานี้และต้องใช้ผู้อนุมัติคนที่สอง\n\n" : ""}ยืนยันคืนสินค้าที่เหลือทั้งบิล? เงินสดจะถือว่าคืนแล้ว ส่วนบัตร/QR/วอลเล็ทต้องยืนยัน settlement อีกครั้ง`)) return;
+    if (!window.confirm(posText("{v0}ยืนยันคืนสินค้าที่เหลือทั้งบิล? เงินสดจะถือว่าคืนแล้ว ส่วนบัตร/QR/วอลเล็ทต้องยืนยัน settlement อีกครั้ง", { v0: isCrossBranch ? posText("รายการนี้เป็นการคืนข้ามสาขา สินค้าจะเข้าสต็อกสาขานี้และต้องใช้ผู้อนุมัติคนที่สอง\n\n") : "" }))) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -5998,8 +6438,8 @@ export default function PosPage() {
         setNotice({
           type: "ok",
           text: data.settlementStatus === "COMPLETED"
-            ? `รับคืนและคืนเงินจริงครบแล้ว · ยอด ฿${baht(Number(data.refundAmount ?? 0))}`
-            : `รับคืนสินค้าแล้ว · ยอด ฿${baht(Number(data.refundAmount ?? 0))} · ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง`,
+            ? posText("รับคืนและคืนเงินจริงครบแล้ว · ยอด ฿{v0}", { v0: baht(Number(data.refundAmount ?? 0)) })
+            : posText("รับคืนสินค้าแล้ว · ยอด ฿{v0} · ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง", { v0: baht(Number(data.refundAmount ?? 0)) }),
         });
         {
           const returnReceipt: Receipt = {
@@ -6032,26 +6472,26 @@ export default function PosPage() {
         setReturnDrafts((cur) => ({ ...cur, [orderId]: {} }));
         setPreferredRefundMethods((cur) => ({ ...cur, [orderId]: "" }));
         setReturnPanelOrderId(null);
-        void loadRecentReceipts(recentSalesQuery);
+        void refreshReturnState();
         return;
       }
       const message =
-        data?.status === "APPROVAL_REQUIRED" ? `${data.reason} — ระบุผู้อนุมัติและ PIN ผู้อนุมัติด้านบน`
-        : data?.status === "CROSS_BRANCH_APPROVAL_REQUIRED" ? "คืนข้ามสาขาต้องใช้ PIN ของผู้อนุมัติคนที่สองที่มีสิทธิ์รับคืนข้ามสาขา"
-        : data?.status === "CHANNEL_RETURN_MANAGED_EXTERNALLY" ? `บิล ${data.channel} ต้องคืนผ่าน marketplace ต้นทาง`
-        : data?.status === "CROSS_BRANCH_SERIAL_PARTIAL_UNSUPPORTED" ? "สินค้ามี serial คืนข้ามสาขาแบบบางส่วนยังไม่ได้ ต้องคืนครบรายการ/ทั้งบิล"
+        data?.status === "APPROVAL_REQUIRED" ? posText("{v0} — ระบุผู้อนุมัติและ PIN ผู้อนุมัติด้านบน", { v0: data.reason })
+        : data?.status === "CROSS_BRANCH_APPROVAL_REQUIRED" ? posText("คืนข้ามสาขาต้องใช้ PIN ของผู้อนุมัติคนที่สองที่มีสิทธิ์รับคืนข้ามสาขา")
+        : data?.status === "CHANNEL_RETURN_MANAGED_EXTERNALLY" ? posText("บิล {v0} ต้องคืนผ่าน marketplace ต้นทาง", { v0: data.channel })
+        : data?.status === "CROSS_BRANCH_SERIAL_PARTIAL_UNSUPPORTED" ? posText("สินค้ามี serial คืนข้ามสาขาแบบบางส่วนยังไม่ได้ ต้องคืนครบรายการ/ทั้งบิล")
         :
-        data?.status === "INVALID_ORDER_STATUS" ? `คืนบิลไม่ได้: สถานะปัจจุบันคือ ${data.current}`
-        : data?.status === "NO_CONFIRMED_PAYMENTS" ? "คืนบิลไม่ได้: ไม่พบ payment ที่ยืนยันแล้ว"
-        : data?.status === "SHIFT_NOT_OPEN" ? "ต้องเปิดกะของเครื่องนี้ก่อนรับคืนสินค้า"
-        : data?.status === "WOULD_OVERDRAW" ? `เงินสดในลิ้นชักไม่พอคืนลูกค้า${data.available == null ? "" : ` · มีตามระบบ ฿${baht(Number(data.available))}`}`
-        : data?.status === "REFUND_METHOD_UNAVAILABLE" ? `คืนผ่าน ${posPaymentMethodLabel(data.method)} ไม่ได้: ยอดช่องทางนี้ถูกคืนครบแล้ว กรุณาโหลดบิลใหม่`
-        : data?.error ?? `คืนบิลไม่สำเร็จ (${data?.status ?? `HTTP ${res.status}`})`;
+        data?.status === "INVALID_ORDER_STATUS" ? posText("คืนบิลไม่ได้: สถานะปัจจุบันคือ {v0}", { v0: data.current })
+        : data?.status === "NO_CONFIRMED_PAYMENTS" ? posText("คืนบิลไม่ได้: ไม่พบ payment ที่ยืนยันแล้ว")
+        : data?.status === "SHIFT_NOT_OPEN" ? posText("ต้องเปิดกะของเครื่องนี้ก่อนรับคืนสินค้า")
+        : data?.status === "WOULD_OVERDRAW" ? posText("เงินสดในลิ้นชักไม่พอคืนลูกค้า{v0}", { v0: data.available == null ? "" : posText(" · มีตามระบบ ฿{v0}", { v0: baht(Number(data.available)) }) })
+        : data?.status === "REFUND_METHOD_UNAVAILABLE" ? posText("คืนผ่าน {v0} ไม่ได้: ยอดช่องทางนี้ถูกคืนครบแล้ว กรุณาโหลดบิลใหม่", { v0: posPaymentMethodLabel(data.method, posText.language) })
+        : data?.reason ?? data?.error ?? posText("คืนบิลไม่สำเร็จ ({v0})", { v0: data?.status ?? `HTTP ${res.status}` });
       setNotice({ type: "error", text: message });
     } catch (e: any) {
       setNotice({
         type: "error",
-        text: `คืนบิลไม่สำเร็จ: ${String(e?.message ?? e)} — กดซ้ำได้ ระบบใช้คีย์เดิมและไม่คืนซ้ำ`,
+        text: posText("คืนบิลไม่สำเร็จ: {v0} — กดซ้ำได้ ระบบใช้คีย์เดิมและไม่คืนซ้ำ", { v0: String(e?.message ?? e) }),
       });
     } finally {
       setBusy(false);
@@ -6059,21 +6499,21 @@ export default function PosPage() {
   }
 
   async function partialReturnReceipt(row: Receipt) {
-    if (!ensureReturnOperatorReady("คืนบางรายการ")) return;
+    if (!ensureReturnOperatorReady(posText("คืนบางรายการ"))) return;
     if (!row.orderId) {
-      setNotice({ type: "error", text: "คืนบางรายการไม่ได้: ไม่พบรหัสบิลต้นทาง" });
+      setNotice({ type: "error", text: posText("คืนบางรายการไม่ได้: ไม่พบรหัสบิลต้นทาง") });
       return;
     }
-    if (!confirmDiscardBlindReturnDraft("คืนรายการจากใบเสร็จใบนี้")) return;
+    if (!confirmDiscardBlindReturnDraft(posText("คืนรายการจากใบเสร็จใบนี้"))) return;
     const note = buildReturnNote(row.orderId);
     if (!note) {
-      setNotice({ type: "error", text: "กรุณาเลือกประเภทเหตุผลและระบุรายละเอียดก่อนคืนรายการ" });
+      setNotice({ type: "error", text: posText("กรุณาเลือกประเภทเหตุผลและระบุรายละเอียดก่อนคืนรายการ") });
       focusMissingReturnReason(row.orderId);
       return;
     }
     const lines = selectedReturnLines(row.lines, returnDrafts[row.orderId] ?? {});
     if (lines.length === 0) {
-      setNotice({ type: "error", text: "ยังไม่ได้เลือกรายการที่จะคืน" });
+      setNotice({ type: "error", text: posText("ยังไม่ได้เลือกรายการที่จะคืน") });
       return;
     }
     const refundPaymentOptions = getRefundPaymentOptions(row);
@@ -6084,11 +6524,11 @@ export default function PosPage() {
         ? selectedRefundMethod
         : null;
     if (refundPaymentOptions.length > 1 && !preferredRefundMethod) {
-      setNotice({ type: "error", text: "บิลนี้จ่ายหลายช่องทาง — เลือกช่องทางคืนเงินก่อน" });
+      setNotice({ type: "error", text: posText("บิลนี้จ่ายหลายช่องทาง — เลือกช่องทางคืนเงินก่อน") });
       focusLater(refundMethodSelectRef);
       return;
     }
-    if (!window.confirm(`ยืนยันคืนบางรายการ? ระบบจะตรวจราคาส่ง/โปรจากจำนวนที่เหลือใหม่ แล้วคืนเฉพาะส่วนต่างจากยอดที่จ่ายเดิม`)) return;
+    if (!window.confirm(posText("ยืนยันคืนบางรายการ? ระบบจะตรวจราคาส่ง/โปรจากจำนวนที่เหลือใหม่ แล้วคืนเฉพาะส่วนต่างจากยอดที่จ่ายเดิม"))) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -6111,13 +6551,13 @@ export default function PosPage() {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.status === "PARTIAL_RETURNED") {
         const pricingNote = Number(data.pricingAdjustmentAmount ?? 0) > 0
-          ? ` · ปรับสิทธิ์ราคาตามจำนวน ฿${baht(Number(data.pricingAdjustmentAmount))}`
+          ? posText(" · ปรับสิทธิ์ราคาตามจำนวน ฿{v0}", { v0: baht(Number(data.pricingAdjustmentAmount)) })
           : "";
         setNotice({
           type: "ok",
           text: data.settlementStatus === "COMPLETED"
-            ? `คืนบางรายการและคืนเงินจริงครบแล้ว · ฿${baht(Number(data.refundAmount ?? 0))}${pricingNote} · คงเหลือสุทธิ ฿${baht(Number(data.remainingAmount ?? 0))}`
-            : `รับคืนบางรายการแล้ว · ฿${baht(Number(data.refundAmount ?? 0))}${pricingNote} · ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง`,
+            ? posText("คืนบางรายการและคืนเงินจริงครบแล้ว · ฿{v0}{v1} · คงเหลือสุทธิ ฿{v2}", { v0: baht(Number(data.refundAmount ?? 0)), v1: pricingNote, v2: baht(Number(data.remainingAmount ?? 0)) })
+            : posText("รับคืนบางรายการแล้ว · ฿{v0}{v1} · ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง", { v0: baht(Number(data.refundAmount ?? 0)), v1: pricingNote }),
         });
         const returnReceipt: Receipt = {
           ...row,
@@ -6148,29 +6588,30 @@ export default function PosPage() {
         setReturnReasonCodes((cur) => ({ ...cur, [row.orderId!]: "" }));
         setPreferredRefundMethods((cur) => ({ ...cur, [row.orderId!]: "" }));
         setReturnPanelOrderId(null);
-        void loadRecentReceipts(recentSalesQuery);
+        void refreshReturnState();
         return;
       }
       const message =
-        data?.status === "APPROVAL_REQUIRED" ? `${data.reason} — ระบุผู้อนุมัติและ PIN ผู้อนุมัติด้านบน`
-        : data?.status === "CROSS_BRANCH_APPROVAL_REQUIRED" ? "คืนข้ามสาขาต้องใช้ PIN ของผู้อนุมัติคนที่สองที่มีสิทธิ์รับคืนข้ามสาขา"
-        : data?.status === "CHANNEL_RETURN_MANAGED_EXTERNALLY" ? `บิล ${data.channel} ต้องคืนผ่าน marketplace ต้นทาง`
-        : data?.status === "CROSS_BRANCH_SERIAL_PARTIAL_UNSUPPORTED" ? "สินค้ามี serial คืนข้ามสาขาแบบบางส่วนยังไม่ได้ ต้องคืนครบรายการ/ทั้งบิล"
+        data?.status === "APPROVAL_REQUIRED" ? posText("{v0} — ระบุผู้อนุมัติและ PIN ผู้อนุมัติด้านบน", { v0: data.reason })
+        : data?.status === "CROSS_BRANCH_APPROVAL_REQUIRED" ? posText("คืนข้ามสาขาต้องใช้ PIN ของผู้อนุมัติคนที่สองที่มีสิทธิ์รับคืนข้ามสาขา")
+        : data?.status === "CHANNEL_RETURN_MANAGED_EXTERNALLY" ? posText("บิล {v0} ต้องคืนผ่าน marketplace ต้นทาง", { v0: data.channel })
+        : data?.status === "CROSS_BRANCH_SERIAL_PARTIAL_UNSUPPORTED" ? posText("สินค้ามี serial คืนข้ามสาขาแบบบางส่วนยังไม่ได้ ต้องคืนครบรายการ/ทั้งบิล")
         :
-        data?.status === "RETURN_QTY_EXCEEDED" ? "จำนวนที่คืนเกินกว่าที่ยังคืนได้"
+        data?.status === "GIFT_RETURN_REQUIRED" ? data.reason
+        : data?.status === "RETURN_QTY_EXCEEDED" ? posText("จำนวนที่คืนเกินกว่าที่ยังคืนได้")
         : data?.status === "REPRICE_PAYMENT_REQUIRED"
-          ? `คืนรายการนี้ไม่ได้ในขั้นตอนคืนเงิน: เมื่อประเมินราคาตามจำนวนใหม่ ยอดสินค้าที่เหลือสูงกว่ายอดหลังคืน ฿${baht(Number(data.additionalAmount ?? 0))}`
-        : data?.status === "ITEM_NOT_FOUND" ? "ไม่พบรายการสินค้าที่ต้องการคืน"
-        : data?.status === "INVALID_ORDER_STATUS" ? `คืนบางรายการไม่ได้: สถานะปัจจุบันคือ ${data.current}`
-        : data?.status === "SHIFT_NOT_OPEN" ? "ต้องเปิดกะของเครื่องนี้ก่อนรับคืนสินค้า"
-        : data?.status === "WOULD_OVERDRAW" ? `เงินสดในลิ้นชักไม่พอคืนลูกค้า${data.available == null ? "" : ` · มีตามระบบ ฿${baht(Number(data.available))}`}`
-        : data?.status === "REFUND_METHOD_UNAVAILABLE" ? `คืนผ่าน ${posPaymentMethodLabel(data.method)} ไม่ได้: ยอดช่องทางนี้ถูกคืนครบแล้ว กรุณาโหลดบิลใหม่`
-        : data?.error ?? `คืนบางรายการไม่สำเร็จ (${data?.status ?? `HTTP ${res.status}`})`;
+          ? posText("คืนรายการนี้ไม่ได้ในขั้นตอนคืนเงิน: เมื่อประเมินราคาตามจำนวนใหม่ ยอดสินค้าที่เหลือสูงกว่ายอดหลังคืน ฿{v0}", { v0: baht(Number(data.additionalAmount ?? 0)) })
+        : data?.status === "ITEM_NOT_FOUND" ? posText("ไม่พบรายการสินค้าที่ต้องการคืน")
+        : data?.status === "INVALID_ORDER_STATUS" ? posText("คืนบางรายการไม่ได้: สถานะปัจจุบันคือ {v0}", { v0: data.current })
+        : data?.status === "SHIFT_NOT_OPEN" ? posText("ต้องเปิดกะของเครื่องนี้ก่อนรับคืนสินค้า")
+        : data?.status === "WOULD_OVERDRAW" ? posText("เงินสดในลิ้นชักไม่พอคืนลูกค้า{v0}", { v0: data.available == null ? "" : posText(" · มีตามระบบ ฿{v0}", { v0: baht(Number(data.available)) }) })
+        : data?.status === "REFUND_METHOD_UNAVAILABLE" ? posText("คืนผ่าน {v0} ไม่ได้: ยอดช่องทางนี้ถูกคืนครบแล้ว กรุณาโหลดบิลใหม่", { v0: posPaymentMethodLabel(data.method, posText.language) })
+        : data?.reason ?? data?.error ?? posText("คืนบางรายการไม่สำเร็จ ({v0})", { v0: data?.status ?? `HTTP ${res.status}` });
       setNotice({ type: "error", text: message });
     } catch (e: any) {
       setNotice({
         type: "error",
-        text: `คืนบางรายการไม่สำเร็จ: ${String(e?.message ?? e)} — กดซ้ำได้ ระบบใช้คีย์เดิมและไม่คืนซ้ำ`,
+        text: posText("คืนบางรายการไม่สำเร็จ: {v0} — กดซ้ำได้ ระบบใช้คีย์เดิมและไม่คืนซ้ำ", { v0: String(e?.message ?? e) }),
       });
     } finally {
       setBusy(false);
@@ -6182,7 +6623,7 @@ export default function PosPage() {
     const approverId = approvalUserId || cashierId;
     const approverPin = approvalUserId ? approvalPin : pin;
     if (!approverId || !approverPin) {
-      setNotice({ type: "error", text: "กรุณาระบุผู้มีสิทธิ์คืนเงินและ PIN" });
+      setNotice({ type: "error", text: posText("กรุณาระบุผู้มีสิทธิ์คืนเงินและ PIN") });
       if (!approverId) focusLater(approvalUserSelectRef);
       else if (approvalUserId) focusLater(approvalPinRef);
       else focusLater(pinRef);
@@ -6190,10 +6631,10 @@ export default function PosPage() {
     }
     const externalRef = (settlementRefs[allocation.id] ?? "").trim();
     if (allocation.method !== "CASH" && !externalRef) {
-      setNotice({ type: "error", text: "กรุณากรอกเลขอ้างอิงจากธนาคาร/เครื่องบัตร/วอลเล็ทก่อนยืนยัน" });
+      setNotice({ type: "error", text: posText("กรุณากรอกเลขอ้างอิงจากธนาคาร/เครื่องบัตร/วอลเล็ทก่อนยืนยัน") });
       return;
     }
-    if (!window.confirm(`ยืนยันว่าคืนเงินจริง ฿${baht(allocation.amount)} ผ่าน ${allocation.method} สำเร็จแล้ว?`)) return;
+    if (!window.confirm(posText("ยืนยันว่าคืนเงินจริง ฿{v0} ผ่าน {v1} สำเร็จแล้ว?", { v0: baht(allocation.amount), v1: allocation.method }))) return;
     setBusy(true);
     try {
       const res = await fetch("/api/pos/refund-settlement", {
@@ -6209,48 +6650,52 @@ export default function PosPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const message = data?.status === "APPROVAL_REQUIRED"
-          ? "ผู้ยืนยันไม่มีสิทธิ์ payment.refund"
+          ? posText("ผู้ยืนยันไม่มีสิทธิ์ payment.refund")
           : data?.status === "SHIFT_NOT_OPEN"
-            ? "ต้องเปิดกะของเครื่องนี้ก่อนยืนยันคืนเงินจริง"
+            ? posText("ต้องเปิดกะของเครื่องนี้ก่อนยืนยันคืนเงินจริง")
           : data?.status === "REFERENCE_REQUIRED"
-            ? "ต้องมีเลขอ้างอิงการคืนเงินจริง"
-            : data?.error ?? `ยืนยันคืนเงินไม่สำเร็จ (HTTP ${res.status})`;
+            ? posText("ต้องมีเลขอ้างอิงการคืนเงินจริง")
+            : data?.error ?? posText("ยืนยันคืนเงินไม่สำเร็จ (HTTP {v0})", { v0: res.status });
         setNotice({ type: "error", text: message });
         return;
       }
-      setNotice({ type: "ok", text: `ยืนยันคืนเงินจริง ฿${baht(allocation.amount)} สำเร็จแล้ว` });
+      setNotice({ type: "ok", text: posText("ยืนยันคืนเงินจริง ฿{v0} สำเร็จแล้ว", { v0: baht(allocation.amount) }) });
       setSettlementRefs((cur) => ({ ...cur, [allocation.id]: "" }));
-      await loadRecentReceipts(recentSalesQuery);
+      await refreshReturnState();
       if (receipt?.orderId === row.orderId) await loadLastReceiptFromServer();
     } catch (e: any) {
-      setNotice({ type: "error", text: `ยืนยันคืนเงินไม่สำเร็จ: ${String(e?.message ?? e)}` });
+      setNotice({ type: "error", text: posText("ยืนยันคืนเงินไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
     } finally {
       setBusy(false);
     }
   }
 
   async function startExchangeFromReceipt(row: Receipt) {
-    if (!ensureReturnOperatorReady("ทำบิลเปลี่ยนสินค้า")) return;
+    if (!ensureReturnOperatorReady(posText("ทำบิลเปลี่ยนสินค้า"))) return;
     if (!row.orderId) {
-      setNotice({ type: "error", text: "ทำบิลเปลี่ยนสินค้าไม่ได้: ไม่พบรหัสบิลต้นทาง" });
+      setNotice({ type: "error", text: posText("ทำบิลเปลี่ยนสินค้าไม่ได้: ไม่พบรหัสบิลต้นทาง") });
       return;
     }
     if (hasPendingOrderWrite) {
-      setNotice({ type: "error", text: "มีบิลที่ผลลัพธ์ยังไม่แน่ชัด — กู้บิลนั้นให้เสร็จก่อนทำรายการเปลี่ยนสินค้า" });
+      setNotice({ type: "error", text: posText("มีบิลที่ผลลัพธ์ยังไม่แน่ชัด — กู้บิลนั้นให้เสร็จก่อนทำรายการเปลี่ยนสินค้า") });
       return;
     }
-    const replacingSaleCart = !blindOpen && cart.length > 0;
-    if (!confirmDiscardBlindReturnDraft("ทำบิลเปลี่ยนสินค้าจากใบเสร็จใบนี้")) return;
+    const replacingSaleCart = !blindOpen && (cart.length > 0 || openItems.length > 0 || extraLines.length > 0);
+    if (!confirmDiscardBlindReturnDraft(posText("ทำบิลเปลี่ยนสินค้าจากใบเสร็จใบนี้"))) return;
 
     const note = buildReturnNote(row.orderId);
     if (!note) {
-      setNotice({ type: "error", text: "กรุณาเลือกประเภทเหตุผลและระบุรายละเอียดก่อนเปลี่ยนสินค้า" });
+      setNotice({ type: "error", text: posText("กรุณาเลือกประเภทเหตุผลและระบุรายละเอียดก่อนเปลี่ยนสินค้า") });
       focusMissingReturnReason(row.orderId);
       return;
     }
     const lines = selectedReturnLines(row.lines, returnDrafts[row.orderId] ?? {});
     if (lines.length === 0) {
-      setNotice({ type: "error", text: "เลือกจำนวนสินค้าที่ต้องการเปลี่ยนอย่างน้อย 1 รายการ" });
+      setNotice({ type: "error", text: posText("เลือกจำนวนสินค้าที่ต้องการเปลี่ยนอย่างน้อย 1 รายการ") });
+      return;
+    }
+    if (lines.some((line) => line.orderItemId.startsWith("-"))) {
+      setNotice({ type: "error", text: posText("สินค้าชั่วคราวทำบิลเปลี่ยนต่ออัตโนมัติไม่ได้ — คืนรายการก่อน แล้วเปิดบิลขายใหม่") });
       return;
     }
     const refundPaymentOptions = getRefundPaymentOptions(row);
@@ -6261,15 +6706,15 @@ export default function PosPage() {
         ? selectedRefundMethod
         : null;
     if (refundPaymentOptions.length > 1 && !preferredRefundMethod) {
-      setNotice({ type: "error", text: "บิลนี้จ่ายหลายช่องทาง — เลือกช่องทางคืนเงินก่อน" });
+      setNotice({ type: "error", text: posText("บิลนี้จ่ายหลายช่องทาง — เลือกช่องทางคืนเงินก่อน") });
       focusLater(refundMethodSelectRef);
       return;
     }
     if (replacingSaleCart && !window.confirm(
-      `ตะกร้าขายปัจจุบันมี ${cart.length} รายการและจะถูกแทนที่ด้วยบิลเปลี่ยนสินค้า ต้องการทำต่อหรือไม่?`
+      posText("ตะกร้าขายปัจจุบันมี {v0} รายการและจะถูกแทนที่ด้วยบิลเปลี่ยนสินค้า ต้องการทำต่อหรือไม่?", { v0: cart.length + openItems.length + extraLines.length })
     )) return;
     if (!window.confirm(
-      "ยืนยันรับคืนสินค้าที่เลือกก่อนเปิดบิลเปลี่ยน? เงินสดจะถือว่าคืนแล้ว ส่วนบัตร/QR/วอลเล็ทต้องยืนยันคืนเงินจริงอีกครั้ง"
+      posText("ยืนยันรับคืนสินค้าที่เลือกก่อนเปิดบิลเปลี่ยน? เงินสดจะถือว่าคืนแล้ว ส่วนบัตร/QR/วอลเล็ทต้องยืนยันคืนเงินจริงอีกครั้ง")
     )) return;
 
     setBusy(true);
@@ -6294,27 +6739,28 @@ export default function PosPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.status !== "PARTIAL_RETURNED") {
         const message =
-          data?.status === "APPROVAL_REQUIRED" ? `${data.reason} — ระบุผู้อนุมัติและ PIN ผู้อนุมัติด้านบน`
-          : data?.status === "CROSS_BRANCH_APPROVAL_REQUIRED" ? "คืนข้ามสาขาต้องใช้ PIN ของผู้อนุมัติคนที่สองที่มีสิทธิ์รับคืนข้ามสาขา"
-          : data?.status === "CHANNEL_RETURN_MANAGED_EXTERNALLY" ? `บิล ${data.channel} ต้องคืนผ่าน marketplace ต้นทาง`
-          : data?.status === "CROSS_BRANCH_SERIAL_PARTIAL_UNSUPPORTED" ? "สินค้ามี serial คืนข้ามสาขาแบบบางส่วนยังไม่ได้ ต้องคืนครบรายการ/ทั้งบิล"
-          : data?.status === "RETURN_QTY_EXCEEDED" ? "จำนวนที่เปลี่ยนเกินกว่าที่ยังคืนได้"
+          data?.status === "APPROVAL_REQUIRED" ? posText("{v0} — ระบุผู้อนุมัติและ PIN ผู้อนุมัติด้านบน", { v0: data.reason })
+          : data?.status === "CROSS_BRANCH_APPROVAL_REQUIRED" ? posText("คืนข้ามสาขาต้องใช้ PIN ของผู้อนุมัติคนที่สองที่มีสิทธิ์รับคืนข้ามสาขา")
+          : data?.status === "CHANNEL_RETURN_MANAGED_EXTERNALLY" ? posText("บิล {v0} ต้องคืนผ่าน marketplace ต้นทาง", { v0: data.channel })
+          : data?.status === "CROSS_BRANCH_SERIAL_PARTIAL_UNSUPPORTED" ? posText("สินค้ามี serial คืนข้ามสาขาแบบบางส่วนยังไม่ได้ ต้องคืนครบรายการ/ทั้งบิล")
+          : data?.status === "RETURN_QTY_EXCEEDED" ? posText("จำนวนที่เปลี่ยนเกินกว่าที่ยังคืนได้")
+          : data?.status === "GIFT_RETURN_REQUIRED" ? data.reason
           : data?.status === "REPRICE_PAYMENT_REQUIRED"
-            ? `เปลี่ยนรายการนี้ไม่ได้: เมื่อประเมินราคาตามจำนวนใหม่ ต้องรับเงินเพิ่มก่อน ฿${baht(Number(data.additionalAmount ?? 0))}`
-          : data?.status === "ITEM_NOT_FOUND" ? "ไม่พบรายการสินค้าที่ต้องการเปลี่ยน"
-          : data?.status === "INVALID_ORDER_STATUS" ? `เปลี่ยนสินค้าไม่ได้: สถานะบิลปัจจุบันคือ ${data.current}`
-          : data?.status === "SHIFT_NOT_OPEN" ? "ต้องเปิดกะของเครื่องนี้ก่อนรับคืนเพื่อเริ่มบิลเปลี่ยนสินค้า"
-          : data?.status === "WOULD_OVERDRAW" ? `เงินสดในลิ้นชักไม่พอคืนก่อนเริ่มบิลเปลี่ยน${data.available == null ? "" : ` · มีตามระบบ ฿${baht(Number(data.available))}`}`
-          : data?.status === "REFUND_METHOD_UNAVAILABLE" ? `คืนผ่าน ${posPaymentMethodLabel(data.method)} ไม่ได้: ยอดช่องทางนี้ถูกคืนครบแล้ว กรุณาโหลดบิลใหม่`
-          : data?.error ?? `เริ่มบิลเปลี่ยนสินค้าไม่สำเร็จ (${data?.status ?? `HTTP ${res.status}`})`;
+            ? posText("เปลี่ยนรายการนี้ไม่ได้: เมื่อประเมินราคาตามจำนวนใหม่ ต้องรับเงินเพิ่มก่อน ฿{v0}", { v0: baht(Number(data.additionalAmount ?? 0)) })
+          : data?.status === "ITEM_NOT_FOUND" ? posText("ไม่พบรายการสินค้าที่ต้องการเปลี่ยน")
+          : data?.status === "INVALID_ORDER_STATUS" ? posText("เปลี่ยนสินค้าไม่ได้: สถานะบิลปัจจุบันคือ {v0}", { v0: data.current })
+          : data?.status === "SHIFT_NOT_OPEN" ? posText("ต้องเปิดกะของเครื่องนี้ก่อนรับคืนเพื่อเริ่มบิลเปลี่ยนสินค้า")
+          : data?.status === "WOULD_OVERDRAW" ? posText("เงินสดในลิ้นชักไม่พอคืนก่อนเริ่มบิลเปลี่ยน{v0}", { v0: data.available == null ? "" : posText(" · มีตามระบบ ฿{v0}", { v0: baht(Number(data.available)) }) })
+          : data?.status === "REFUND_METHOD_UNAVAILABLE" ? posText("คืนผ่าน {v0} ไม่ได้: ยอดช่องทางนี้ถูกคืนครบแล้ว กรุณาโหลดบิลใหม่", { v0: posPaymentMethodLabel(data.method, posText.language) })
+          : data?.reason ?? data?.error ?? posText("เริ่มบิลเปลี่ยนสินค้าไม่สำเร็จ ({v0})", { v0: data?.status ?? `HTTP ${res.status}` });
         setNotice({ type: "error", text: message });
         return;
       }
 
       const returnedItems = Array.isArray(data.returnedItems)
-        ? data.returnedItems as Array<{ orderItemId: number; packQty: number; refundAmount: number }>
+        ? data.returnedItems as Array<{ orderItemId: string; packQty: number; refundAmount: number }>
         : [];
-      const returnedById = new Map(returnedItems.map((item) => [Number(item.orderItemId), Number(item.packQty)]));
+      const returnedById = new Map(returnedItems.map((item) => [String(item.orderItemId), Number(item.packQty)]));
       const exchangeSeed = row.lines.flatMap((line, idx): CartLine[] => {
         const packQty = line.orderItemId ? Number(returnedById.get(line.orderItemId) ?? 0) : 0;
         if (packQty <= 0) return [];
@@ -6395,18 +6841,18 @@ export default function PosPage() {
       setPreferredRefundMethods((cur) => ({ ...cur, [row.orderId!]: "" }));
       setReturnPanelOrderId(null);
       setTab("sell");
-      void loadRecentReceipts(recentSalesQuery);
+      void refreshReturnState();
       const settlementNote = data.settlementStatus === "COMPLETED"
-        ? "คืนเงินจริงของเดิมครบแล้ว"
-        : "รับคืนของเดิมแล้ว แต่ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง";
+        ? posText("คืนเงินจริงของเดิมครบแล้ว")
+        : posText("รับคืนของเดิมแล้ว แต่ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง");
       setNotice({
         type: "ok",
-        text: `${settlementNote} · เปิดบิลใหม่จาก ${refreshedCart.length} รายการแล้ว — ปรับสินค้าและรับเงินใหม่ต่อได้เลย`,
+        text: posText("{v0} · เปิดบิลใหม่จาก {v1} รายการแล้ว — ปรับสินค้าและรับเงินใหม่ต่อได้เลย", { v0: settlementNote, v1: refreshedCart.length }),
       });
     } catch (e: any) {
       setNotice({
         type: "error",
-        text: `เริ่มบิลเปลี่ยนสินค้าไม่สำเร็จ: ${String(e?.message ?? e)} — กดซ้ำได้ ระบบใช้คีย์เดิมและไม่คืนซ้ำ`,
+        text: posText("เริ่มบิลเปลี่ยนสินค้าไม่สำเร็จ: {v0} — กดซ้ำได้ ระบบใช้คีย์เดิมและไม่คืนซ้ำ", { v0: String(e?.message ?? e) }),
       });
     } finally {
       setBusy(false);
@@ -6418,67 +6864,96 @@ export default function PosPage() {
   if (!token || tokenRejected) {
     return (
       <div style={{ maxWidth: 460, margin: "0 auto", padding: 32 }}>
-        <h1 style={{ fontSize: 20, fontWeight: 500 }}>ตั้งค่าเครื่องขาย</h1>
-        <div style={{ background: "#e6f4ff", color: "#003a8c", padding: 12, borderRadius: 8, margin: "12px 0", fontSize: 14 }}>
-          <b>ผู้จัดการทำครั้งเดียวตอนตั้งเครื่อง</b> — เหมือนต่อ Wi-Fi ให้แท็บเล็ต
-          <br />
-          พนักงานขาย <b>ไม่ต้องใช้ลิงก์หรือ token นี้เลย</b> เปิดเครื่องมาก็เลือกชื่อตัวเองแล้วใส่ PIN ได้ทันที
-        </div>
+        <h1 style={{ fontSize: 20, fontWeight: 500 }}>{posText("ตั้งค่าเครื่องขาย")}</h1>
+        <PosLanguageSetting />
+        {notice && (
+          <PosDismissibleAlert key={`${notice.type}:${notice.text}`} role="alert" onClose={() => setNotice(null)}
+            style={{ background: "var(--posx-danger-bg, #fdecea)", color: "var(--posx-danger-text, #611a15)", padding: 12, borderRadius: 8, margin: "12px 0" }}>
+            {notice.text}
+          </PosDismissibleAlert>
+        )}
+        <div style={{ background: "var(--posx-info-bg, #e6f4ff)", color: "var(--posx-info-text, #003a8c)", padding: 12, borderRadius: 8, margin: "12px 0", fontSize: 14 }}>
+          <b>{posText("ผู้จัดการทำครั้งเดียวตอนตั้งเครื่อง")}</b> {" " + posText("— เหมือนต่อ Wi-Fi ให้แท็บเล็ต") + " "}<br />
+          {posText("พนักงานขาย") + " "}<b>{posText("ไม่ต้องใช้ลิงก์หรือ token นี้เลย")}</b> {" " + posText("เปิดเครื่องมาก็เลือกชื่อตัวเองแล้วใส่ PIN ได้ทันที") + " "}</div>
         {tokenRejected && (
-          <PosDismissibleAlert style={{ background: "#fdecea", color: "#611a15", padding: 12, borderRadius: 8, margin: "12px 0" }}>
-            <div style={{ fontWeight: 500 }}>ระบบไม่รับ token ของเครื่องนี้</div>
+          <PosDismissibleAlert style={{ background: "var(--posx-danger-bg, #fdecea)", color: "var(--posx-danger-text, #611a15)", padding: 12, borderRadius: 8, margin: "12px 0" }}>
+            <div style={{ fontWeight: 500 }}>{posText("ระบบไม่รับ token ของเครื่องนี้")}</div>
             <div style={{ marginTop: 4 }}>
-              สาเหตุที่พบบ่อยที่สุดคือมีการกด &quot;ออก token&quot; ใหม่ให้เครื่องนี้ระหว่างที่จอขายเปิดอยู่ —
-              ตัวเก่าจะใช้ไม่ได้ทันที
-            </div>
-            {token && (
-              <div style={{ marginTop: 8, fontSize: 12 }}>
-                เครื่องยังจำ token เดิมไว้ (ลงท้าย …{token.slice(-6)})
-              </div>
-            )}
+              {posText("สาเหตุที่พบบ่อยที่สุดคือมีการกด \"ออก token\" ใหม่ให้เครื่องนี้ระหว่างที่จอขายเปิดอยู่ — ตัวเก่าจะใช้ไม่ได้ทันที") + " "}</div>
+            <div style={{ marginTop: 8, fontSize: 12 }}>POS_AUTHENTICATION</div>
             <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
               {token && (
                 <button
                   onClick={() => { setTokenRejected(false); void loadSession(); }}
                   style={{ padding: "8px 16px" }}
                 >
-                  ลองใหม่ด้วย token เดิม
-                </button>
+                  {posText("ลองใหม่ด้วย token เดิม") + " "}</button>
               )}
-              <a href="/admin/pos-devices" style={{ padding: "8px 16px" }}>ไปออก token ใหม่</a>
+              <a href="/admin/pos-devices" style={{ padding: "8px 16px" }}>{posText("ไปออก token ใหม่")}</a>
             </div>
           </PosDismissibleAlert>
         )}
-        {hasDesktopPosBridge() ? (
+        {desktopClient ? (
           <>
-            <p style={{ color: "#666", fontSize: 14 }}>
-              กลับไปหน้าตั้งค่า BMS POS Desktop เพื่อเปลี่ยน Server URL หรือจับคู่ด้วย token ใหม่
-            </p>
+            <p style={{ color: "var(--posx-muted, #666)", fontSize: 14 }}>
+              {posText("กลับไปหน้าตั้งค่า BMS POS+ Desktop เพื่อเปลี่ยน Server URL หรือจับคู่ด้วย token ใหม่") + " "}</p>
             <button
               onClick={() => { void unpair(); }}
               style={{ width: "100%", padding: 14, fontSize: 16, marginTop: 12 }}
             >
-              ตั้งค่าแอปใหม่
-            </button>
+              {posText("ตั้งค่าแอปใหม่") + " "}</button>
           </>
         ) : (
           <>
-            <p style={{ color: "#666", fontSize: 14 }}>
+            <p style={{ color: "var(--posx-muted, #666)", fontSize: 14 }}>
               {tokenRejected
-                ? "ถ้าออก token ใหม่มาแล้ว วางลิงก์หรือ token ตัวใหม่ที่นี่"
-                : "ใส่ token ที่ออกจากหน้าแอดมิน (ออกให้ครั้งเดียว ถ้าหายต้องออกใหม่)"}
+                ? posText("ถ้าออก token ใหม่มาแล้ว วางลิงก์หรือ token ตัวใหม่ที่นี่")
+                : posText("ใส่รหัสจับคู่ใช้ครั้งเดียว (pcd_...) จากหน้าแอดมิน หรือ token เดิมของเครื่องนี้")}
             </p>
             <input
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="pos_... หรือวางลิงก์จับคู่ทั้งลิงก์"
+              placeholder={posText("pcd_... หรือ pos_...")}
+              autoComplete="off"
               style={{ width: "100%", padding: 12, fontSize: 16, marginTop: 12 }}
             />
             <button
-              disabled={!tokenInput.trim()}
-              onClick={() => {
-                // ก๊อปมาทั้งลิงก์ก็รับ — ดึงเฉพาะค่า token ออกมาให้เอง
+              disabled={!tokenInput.trim() || pairingCodeBusy}
+              onClick={async () => {
                 const raw = tokenInput.trim();
+                // A one-time code is redeemed on this page's own server; the token it returns
+                // never appears in the address bar, history or a reusable QR.
+                const pairing = browserPairingCodeFrom(raw, window.location.origin);
+                if (pairing?.kind === "other-server") {
+                  setNotice({ type: "error", text: posText("รหัสนี้เป็นของเซิร์ฟเวอร์ {v0} เปิดหน้าขายจากเซิร์ฟเวอร์นั้นแล้วจับคู่ใหม่", { v0: pairing.serverUrl }) });
+                  return;
+                }
+                if (pairing?.kind === "code") {
+                  setPairingCodeBusy(true);
+                  try {
+                    const redeemed = await redeemBrowserPairingCode(pairing.code);
+                    if (!redeemed.ok) {
+                      setNotice({ type: "error", text: redeemed.reason === "INVALID"
+                        ? posText("รหัสจับคู่ใช้ไม่ได้ (ใช้ไปแล้ว หมดอายุ หรือพิมพ์ไม่ครบ) กรุณาสร้าง QR จับคู่ใหม่จากหน้าจัดการเครื่อง POS")
+                        : redeemed.reason === "RATE_LIMITED"
+                          ? posText("ส่งคำขอถี่เกินไป รอสักครู่แล้วลองใหม่")
+                          : posText("ติดต่อเซิร์ฟเวอร์เพื่อจับคู่ไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่") });
+                      return;
+                    }
+                    if (!writeBrowserPosDeviceToken(redeemed.token)) return;
+                    const namespace = await posDeviceStorageNamespace(redeemed.token);
+                    setTokenInput("");
+                    setToken(redeemed.token);
+                    setDeviceStorageNamespace(namespace);
+                    setTokenRejected(false);
+                    setSessionError("");
+                    setNotice(null);
+                  } finally {
+                    setPairingCodeBusy(false);
+                  }
+                  return;
+                }
+                // ก๊อปมาทั้งลิงก์ก็รับ — ดึงเฉพาะค่า token ออกมาให้เอง
                 let t = raw;
                 const m = raw.match(/[?&](?:t|token)=([^&\s]+)/);
                 if (m) t = decodeURIComponent(m[1]);
@@ -6491,13 +6966,11 @@ export default function PosPage() {
               }}
               style={{ width: "100%", padding: 14, fontSize: 16, marginTop: 12 }}
             >
-              จับคู่
-            </button>
+              {posText("จับคู่") + " "}</button>
           </>
         )}
-        <p style={{ color: "#888", fontSize: 12, marginTop: 16 }}>
-          เครื่องนี้จะจำ token ไว้จนกว่าจะกดเลิกจับคู่ — ไม่ต้องใส่ใหม่ทุกวัน
-        </p>
+        <p style={{ color: "var(--posx-muted, #888)", fontSize: 12, marginTop: 16 }}>
+          {posText("เครื่องนี้จะจำ token ไว้จนกว่าจะกดเลิกจับคู่ — ไม่ต้องใส่ใหม่ทุกวัน") + " "}</p>
       </div>
     );
   }
@@ -6517,9 +6990,9 @@ export default function PosPage() {
            (แถบงานด้านล่าง) ถูกดันต่ำกว่าพื้นที่ที่มองเห็นจนตัวหนังสือโดนตัด
            dvh หดตามจริง จึงเป็นค่าที่ถูกสำหรับ app-shell ที่มีแถบติดขอบล่าง */
         .pos-page { height: 100vh; height: 100dvh; overflow: hidden; }
-        .pos-page--restaurant-context {
-          /* ค่า fallback ใช้เฉพาะเมื่อเปิด /pos ตรง ๆ; เมื่อฝังใน /pos/restaurant
-             selector ของ shell จะส่ง semantic tokens ของ preset ปัจจุบันลงมาแทน */
+        .pos-page--restaurant-context:not(.pos-page--embedded) {
+          /* ค่า fallback ใช้เฉพาะเมื่อเปิด /pos ตรง ๆ · ตอนฝังใน /pos/restaurant ต้องไม่ประกาศซ้ำ
+             เพราะกฎบน element นี้ชนะค่าที่สืบทอดจาก shell เสมอ — เคยทำให้โหมดมืดได้ปุ่มสีเขียวอ่อน */
           --pos-accent: #1f604c; --pos-accent-hover: #2d745f;
           --pos-accent-active: #174a3b; --pos-accent-bg: #e8f3ee;
         }
@@ -6531,10 +7004,10 @@ export default function PosPage() {
            จึงอยู่ที่เดิมเสมอแม้ตะกร้าจะยาว */
         .pos-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: hidden; }
         .pos-rail { width: 64px; flex: none; display: flex; flex-direction: column; gap: 5px; padding: 12px 7px;
-                    background: #fff; border-right: 1px solid var(--pos-line, #e5e7eb); box-shadow: 1px 0 0 rgba(15,23,42,.02); }
+                    background: var(--posx-surface, #fff); border-right: 1px solid var(--pos-line, var(--posx-line, #e5e7eb)); box-shadow: 1px 0 0 rgba(15,23,42,.02); }
         .pos-rail button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
                            height: 58px; width: 100%; border-radius: 8px; font-size: 11px; white-space: nowrap;
-                           border: 1px solid transparent; background: transparent; color: #475467; cursor: pointer; box-shadow: none; }
+                           border: 1px solid transparent; background: transparent; color: var(--posx-ink2, #475467); cursor: pointer; box-shadow: none; }
         .pos-rail button[aria-current="true"] { background: var(--pos-accent-bg); color: var(--pos-accent); border-color: var(--pos-accent-hover); font-weight: 600; box-shadow: inset 3px 0 0 var(--pos-accent); }
         /* ไอคอนเป็น SVG แล้ว — font-size คุมขนาดไม่ได้ ต้องกำหนดที่ตัว svg เอง
            display:block กัน baseline gap ที่ทำให้ไอคอนกับ label ห่างไม่เท่ากันทุกแท็บ */
@@ -6554,7 +7027,7 @@ export default function PosPage() {
           flex-wrap: wrap;
         }
         .pos-ret-card--highlight {
-          border-color: #faad14 !important;
+          border-color: var(--posx-warn-line, #faad14) !important;
           box-shadow: 0 0 0 3px rgba(250, 173, 20, 0.18);
         }
         .pos-help { position: relative; display: inline-flex; margin-inline-start: 5px; vertical-align: middle; }
@@ -6565,12 +7038,12 @@ export default function PosPage() {
         .pos-help > summary:focus-visible { outline: 2px solid var(--pos-accent); outline-offset: 2px; }
         .pos-help[open] > summary { color: #fff; background: var(--pos-accent); }
         .pos-help-popover { position: absolute; z-index: 80; top: calc(100% + 7px); left: 0;
-          width: min(310px, calc(100vw - 32px)); padding: 11px 12px; border: 1px solid #b5d4f4;
-          border-radius: 8px; background: #fff; color: #263238; box-shadow: 0 8px 24px rgba(0,0,0,.16);
+          width: min(310px, calc(100vw - 32px)); padding: 11px 12px; border: 1px solid var(--posx-info-line, #b5d4f4);
+          border-radius: 8px; background: var(--posx-surface, #fff); color: var(--posx-ink, #263238); box-shadow: 0 8px 24px rgba(0,0,0,.16);
           font-size: 12px; line-height: 1.55; font-weight: 400; text-align: left; }
         .pos-help--right .pos-help-popover { left: auto; right: 0; }
         .pos-help-popover strong, .pos-help-popover span { display: block; }
-        .pos-help-popover strong { margin-bottom: 3px; font-size: 13px; color: #163b66; }
+        .pos-help-popover strong { margin-bottom: 3px; font-size: 13px; color: var(--posx-info-text, #163b66); }
         .pos-rail-count {
           font-size: 10px;
           line-height: 1;
@@ -6581,15 +7054,141 @@ export default function PosPage() {
           text-align: center;
         }
         .pos-rail-count--pending {
-          background: #fff1b8;
-          color: #8a6100;
-          border: 1px solid #ffd666;
+          background: var(--posx-warn-bg, #fff1b8);
+          color: var(--posx-warn-text, #8a6100);
+          border: 1px solid var(--posx-warn-line, #ffd666);
         }
         .pos-rail-count--normal {
-          background: #f0f0f0;
-          color: #595959;
-          border: 1px solid #d9d9d9;
+          background: var(--posx-soft, #f0f0f0);
+          color: var(--posx-ink2, #595959);
+          border: 1px solid var(--posx-line, #d9d9d9);
         }
+        .pos-device-settings {
+          width: 100%; max-width: 1280px; margin: 0 auto; padding: 2px 0 24px;
+          display: flex; flex-direction: column; gap: 28px;
+        }
+        .pos-settings-section { display: flex; flex-direction: column; gap: 12px; }
+        .pos-settings-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+        .pos-settings-section-head h2 { margin: 0; color: var(--posx-ink, #1d2939); font-size: 20px; line-height: 1.25; }
+        .pos-settings-section-head p { margin: 4px 0 0; color: var(--posx-muted, #667085); font-size: 13px; }
+        .pos-settings-card,
+        .pos-display-overview,
+        .pos-display-role-card {
+          border: 1px solid var(--posx-line, #d9e2ef); border-radius: 12px;
+          background: var(--posx-surface, #fff); box-shadow: 0 1px 2px rgba(16, 24, 40, .035);
+        }
+        .pos-settings-card { padding: 16px; }
+        .pos-display-overview {
+          min-height: 70px; padding: 12px 16px; display: grid; align-items: center;
+          grid-template-columns: minmax(150px, 1.2fr) repeat(3, minmax(130px, 1fr)) auto; gap: 0;
+        }
+        .pos-display-overview-title,
+        .pos-display-metric { min-width: 0; display: flex; align-items: center; gap: 9px; padding: 4px 18px; }
+        .pos-display-overview-title { padding-left: 0; color: var(--posx-ink, #1d2939); font-size: 15px; }
+        .pos-display-overview-title svg { color: var(--pos-accent, #1677ff); font-size: 20px; }
+        .pos-display-metric { justify-content: space-between; border-left: 1px solid var(--posx-line, #e4e7ec); }
+        .pos-display-metric span { color: var(--posx-ink2, #475467); font-size: 13px; }
+        .pos-display-metric strong { color: var(--posx-ink, #1d2939); white-space: nowrap; font-size: 14px; }
+        .pos-display-identify { min-height: 42px; margin-left: 12px; }
+        .pos-settings-inline-warning {
+          padding: 9px 12px; border: 1px solid var(--posx-warn-line, #ffe58f); border-radius: 9px;
+          color: var(--posx-warn-text, #ad6800); background: var(--posx-warn-bg, #fffbe6); font-size: 12px;
+        }
+        .pos-display-role-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 16px; }
+        .pos-display-role-card { min-width: 0; padding: 22px; display: flex; flex-direction: column; }
+        .pos-display-role-head { min-height: 64px; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+        .pos-display-role-head h3 { margin: 0; color: var(--posx-ink, #1d2939); font-size: 16px; }
+        .pos-display-role-head p { margin: 4px 0 0; color: var(--posx-muted, #667085); font-size: 12px; }
+        .pos-settings-status {
+          display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 4px 10px;
+          border-radius: 999px; font-size: 12px; font-weight: 650; white-space: nowrap;
+          color: var(--posx-muted, #667085); background: var(--posx-soft, #f2f4f7);
+        }
+        .pos-settings-status[data-tone="ready"] { color: var(--posx-ok-text, #237804); background: var(--posx-ok-bg, #f6ffed); }
+        .pos-settings-status[data-tone="warning"] { color: var(--posx-warn-text, #ad6800); background: var(--posx-warn-bg, #fffbe6); }
+        .pos-display-role-controls {
+          display: grid; grid-template-columns: minmax(0, 1fr);
+          align-items: end; row-gap: 16px; margin-top: 24px;
+        }
+        .pos-display-toggle-field,
+        .pos-display-select-field { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+        .pos-settings-field-label { color: var(--posx-ink2, #475467); font-size: 12px; font-weight: 650; }
+        .pos-display-toggle-control { min-height: 44px; display: flex; align-items: center; gap: 9px; }
+        .pos-display-toggle-copy { color: var(--posx-ink2, #475467); font-size: 13px; }
+        .pos-display-select { width: 100%; }
+        .pos-display-select .ant-select-selector { min-height: 44px !important; align-items: center; }
+        .pos-display-multi-queue {
+          display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 14px; margin-top: 18px; padding-top: 18px;
+          border-top: 1px solid var(--posx-line, #e4e7ec);
+        }
+        .pos-display-multi-queue-list, .pos-display-multi-queue > .pos-settings-inline-warning { grid-column: 1 / -1; }
+        .pos-display-multi-queue-list { display: flex; flex-direction: column; gap: 8px; }
+        .pos-display-multi-queue-row {
+          min-width: 0; display: flex; align-items: center; justify-content: space-between;
+          gap: 12px; padding: 10px 12px; border: 1px solid var(--posx-line, #e4e7ec);
+          border-radius: 9px; background: var(--posx-soft, #f8fafc);
+        }
+        .pos-display-multi-queue-row > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .pos-display-multi-queue-row strong { overflow-wrap: anywhere; font-size: 13px; }
+        .pos-display-multi-queue-row small { color: var(--posx-muted, #667085); font-size: 12px; }
+        .pos-display-preview-button { width: 100%; min-height: 44px; margin-top: 4px; }
+        .pos-display-role-foot {
+          min-height: 46px; margin-top: 14px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+          color: var(--posx-muted, #667085); font-size: 12px;
+        }
+        .pos-display-advanced { margin-top: auto; border: 1px solid var(--posx-line, #e4e7ec); border-radius: 9px; overflow: hidden; }
+        .pos-display-advanced > summary {
+          min-height: 52px; padding: 10px 14px; list-style: none; cursor: pointer;
+          display: flex; align-items: center; gap: 18px; background: var(--posx-soft, #f8fafc);
+        }
+        .pos-display-advanced > summary::-webkit-details-marker { display: none; }
+        .pos-display-advanced > summary::after { content: "⌄"; margin-left: auto; color: var(--posx-muted, #667085); font-size: 18px; }
+        .pos-display-advanced[open] > summary::after { transform: rotate(180deg); }
+        .pos-display-advanced > summary span { color: var(--posx-ink, #1d2939); font-size: 13px; font-weight: 700; }
+        .pos-display-advanced > summary small { color: var(--posx-muted, #667085); font-size: 12px; }
+        .pos-display-advanced-body { padding: 4px 14px 14px; border-top: 1px solid var(--posx-line, #e4e7ec); }
+        .pos-queue-preference-settings { padding: 10px 0 0; }
+        .pos-settings-info-note {
+          min-height: 42px; padding: 9px 12px; border: 1px solid var(--posx-info-line, #b5d4f4); border-radius: 9px;
+          display: flex; align-items: center; gap: 10px; color: var(--posx-info-text, #163b66);
+          background: var(--posx-info-bg, #e6f4ff); font-size: 12px;
+        }
+        .pos-settings-info-note svg { flex: none; color: var(--pos-accent, #1677ff); font-size: 17px; }
+        .pos-display-diagnostics { color: var(--posx-muted, #667085); font-size: 12px; }
+        .pos-display-diagnostics > summary { cursor: pointer; width: fit-content; }
+        .pos-display-chip-list { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+        .pos-display-chip-list > span { padding: 5px 8px; border: 1px solid var(--posx-line, #d9e2ef); border-radius: 8px; background: var(--posx-surface, #fff); }
+        .pos-settings-row-card { padding: 0 16px; }
+        .pos-settings-row {
+          min-height: 88px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; padding: 14px 0;
+        }
+        .pos-settings-row + .pos-settings-row { border-top: 1px solid var(--posx-line, #e4e7ec); }
+        .pos-settings-row-copy { min-width: 0; }
+        .pos-settings-row-title { color: var(--posx-ink, #1d2939); font-size: 14px; font-weight: 700; }
+        .pos-settings-row-description { margin-top: 3px; color: var(--posx-ink2, #475467); font-size: 13px; }
+        .pos-settings-row-note,
+        .pos-settings-row-action-note { margin-top: 4px; color: var(--posx-muted, #667085); font-size: 11px; }
+        .pos-settings-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+        .pos-settings-row-action-note { max-width: 240px; margin-top: 0; text-align: right; }
+        .pos-settings-switch { padding: 0; border: 0; background: transparent; box-shadow: none; display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+        .pos-settings-switch-track { position: relative; width: 44px; height: 24px; border-radius: 999px; background: #bfbfbf; transition: background .18s ease; }
+        .pos-settings-switch-track i { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--posx-surface, var(--app-surface)); box-shadow: 0 1px 3px rgba(0,0,0,.2); transition: transform .18s ease; }
+        .pos-settings-switch[aria-checked="true"] .pos-settings-switch-track { background: var(--pos-accent, #1677ff); }
+        .pos-settings-switch[aria-checked="true"] .pos-settings-switch-track i { transform: translateX(20px); }
+        .pos-settings-printer-card { display: flex; flex-direction: column; gap: 16px; }
+        .pos-settings-printer-card > section { margin-bottom: 0 !important; }
+        .pos-settings-tools { padding-top: 14px; border-top: 1px solid var(--posx-line, #e4e7ec); }
+        .pos-settings-tool-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+        .pos-settings-device-card { padding-bottom: 12px; }
+        .pos-settings-device-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
+        .pos-settings-device-grid > div { min-width: 0; padding: 4px 20px 10px 0; }
+        .pos-settings-device-grid > div + div { padding-left: 20px; border-left: 1px solid var(--posx-line, #e4e7ec); }
+        .pos-settings-device-value { margin-top: 7px; color: var(--posx-ink2, #475467); font-size: 13px; line-height: 1.7; }
+        .pos-settings-device-foot { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--posx-line, #e4e7ec); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .pos-settings-device-foot .pos-settings-info-note { flex: 1; border: 0; background: transparent; padding-left: 0; }
+        .pos-settings-unpair { padding: 8px 10px; border: 0; background: transparent; box-shadow: none; color: var(--posx-danger-text, #cf1322); font-size: 13px; cursor: pointer; }
+        .pos-settings-unpair:hover { background: var(--posx-danger-bg, #fff1f0); }
         @media (max-width: 767px) {
           /* คงโครง app-shell เหมือนจอใหญ่ (height/overflow ตั้งไว้แล้วด้านบน) —
              สลับแค่ทิศ: แถบงานลงไปอยู่ล่างให้นิ้วโป้งถึง */
@@ -6602,7 +7201,7 @@ export default function PosPage() {
           /* จอเล็ก = แท็บเล็ต/มือถือ ย้ายแถบไปล่างให้นิ้วโป้งถึง
              ต้องเผื่อ safe-area: บนมือถือจริงแถบระบบ/ปุ่มย้อนกลับทับพื้นที่ล่างของ
              viewport อยู่ ถ้าชิด bottom:0 เฉย ๆ ตัวหนังสือใต้ไอคอนจะโดนกินหายไปครึ่ง */
-          .pos-rail { width: 100%; flex-direction: row; border-right: none; border-top: 1px solid var(--pos-line, #eee);
+          .pos-rail { width: 100%; flex-direction: row; border-right: none; border-top: 1px solid var(--pos-line, var(--posx-line, #eee));
                       position: sticky; bottom: 0; z-index: 20;
                       padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
           /* ปล่อยให้สูงตามเนื้อหา — ความสูงตายตัว 56px เหลือที่ให้บรรทัดล่างแค่ 2px
@@ -6624,10 +7223,34 @@ export default function PosPage() {
           .pos-rail-count { margin-top: 2px; }
           .pos-help-popover { position: fixed; top: 88px; left: 16px !important; right: 16px !important;
             width: auto; max-height: calc(100dvh - 176px); overflow: auto; }
+          .pos-device-settings { gap: 22px; padding-bottom: 18px; }
+          .pos-display-overview { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+          .pos-display-overview-title { grid-column: 1 / -1; padding: 0; }
+          .pos-display-metric { padding: 8px; border: 1px solid var(--posx-line, #e4e7ec); border-radius: 8px; flex-direction: column; align-items: flex-start; gap: 2px; }
+          .pos-display-identify { grid-column: 1 / -1; width: 100%; margin-left: 0; }
+          .pos-display-role-list { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+          .pos-display-role-card { padding: 18px; }
+          .pos-display-role-head { min-height: 0; }
+          .pos-display-role-controls { grid-template-columns: minmax(0, 1fr); row-gap: 12px; margin-top: 18px; }
+          .pos-display-preview-button { width: 100%; }
+          .pos-display-multi-queue { grid-template-columns: minmax(0, 1fr); }
+          .pos-display-multi-queue-row { align-items: stretch; flex-direction: column; }
+          .pos-display-role-foot { align-items: flex-start; flex-direction: column; }
+          .pos-display-advanced > summary { position: relative; align-items: flex-start; flex-direction: column; gap: 3px; padding-right: 42px; }
+          .pos-display-advanced > summary::after { position: absolute; right: 16px; }
+          .pos-settings-row { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+          .pos-settings-row-actions { justify-content: flex-start; }
+          .pos-settings-row-action-note { max-width: none; width: 100%; text-align: left; }
+          .pos-settings-tool-actions > button { flex: 1 1 180px; }
+          .pos-settings-device-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+          .pos-settings-device-grid > div { padding: 0; }
+          .pos-settings-device-grid > div + div { padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--posx-line, #e4e7ec); }
+          .pos-settings-device-foot { align-items: stretch; flex-direction: column; }
+          .pos-settings-unpair { min-height: 44px; width: 100%; }
         }
       `}</style>
 
-      <nav className="pos-rail" aria-label="งานในจอขาย">
+      <nav className="pos-rail" aria-label={posText("งานในจอขาย")}>
         {visiblePosTabs.map((item) => (
           <button
             key={item.key}
@@ -6637,14 +7260,19 @@ export default function PosPage() {
           >
             <span className="pos-rail-icon" aria-hidden="true"><PosTabIcon tab={item.key} /></span>
             <span>{item.label}</span>
-            {item.key === "incoming" && incomingWaitingCount > 0 && (
+            {item.key === "incoming" && incomingFeedHealth.status === "STALE" && (
+              <span className="pos-rail-count pos-rail-count--pending" title={posText("ตรวจสอบออร์เดอร์เข้าไม่ได้")}>
+                !
+              </span>
+            )}
+            {item.key === "incoming" && incomingFeedHealth.status !== "STALE" && incomingWaitingCount > 0 && (
               <span className="pos-rail-count pos-rail-count--pending">
                 {incomingWaitingCount}
               </span>
             )}
             {item.key === "returns" && shiftReturnSummary.pendingCount > 0 && (
               <span className="pos-rail-count pos-rail-count--pending">
-                ค้าง {shiftReturnSummary.pendingCount}
+                {posText("ค้าง") + " "}{shiftReturnSummary.pendingCount}
               </span>
             )}
             {item.key === "returns" && shiftReturnSummary.pendingCount === 0 && shiftReturnSummary.count > 0 && (
@@ -6665,24 +7293,24 @@ export default function PosPage() {
           </div>
           <div style={{ minWidth: 0 }}>
             <div className="pos-shop-name">
-              {loadingSession && !session ? "กำลังเชื่อมต่อ…" : session?.location?.name ?? "ยังไม่ทราบสาขา"}
+              {loadingSession && !session ? posText("กำลังเชื่อมต่อ…") : session?.location?.name ?? posText("ยังไม่ทราบสาขา")}
             </div>
             <div className="pos-chips">
-              {session?.location && <span className="pos-chip">สาขา {session.location.branchCode}</span>}
+              {session?.location && <span className="pos-chip">{posText("สาขา") + " "}{session.location.branchCode}</span>}
               {session && <span className="pos-chip">{session.device.code}</span>}
               {session && (
                 <span className={`pos-chip${currentScanContext === "DISABLED" ? "" : " pos-chip--ok"}`}>
-                  Scanner: {hidCapturing ? "กำลังรับข้อมูล…" : SCAN_CONTEXT_LABEL_TH[currentScanContext]}
-                  {session.device.scanner.mode === "PREFIX" ? ` · ${session.device.scanner.prefixKey}` : " · ตาม Focus"}
+                  Scanner: {hidCapturing ? posText("กำลังรับข้อมูล…") : posText(SCAN_CONTEXT_LABEL_TH[currentScanContext])}
+                  {session.device.scanner.mode === "PREFIX" ? ` · ${session.device.scanner.prefixKey}` : posText(" · ตาม Focus")}
                 </span>
               )}
               {session?.device.registeredPosNo && (
                 <span className="pos-chip">POS#{session.device.registeredPosNo}</span>
               )}
               {session?.shift ? (
-                <span className="pos-chip pos-chip--ok">กะเปิดอยู่</span>
+                <span className="pos-chip pos-chip--ok">{posText("กะเปิดอยู่")}</span>
               ) : (
-                <span className="pos-chip pos-chip--warn">ยังไม่เปิดกะ</span>
+                <span className="pos-chip pos-chip--warn">{posText("ยังไม่เปิดกะ")}</span>
               )}
             </div>
           </div>
@@ -6693,22 +7321,21 @@ export default function PosPage() {
             แบบนั้น มันจะหายไปตั้งแต่พิมพ์ตัวแรก โฟกัสหลุด แล้ว PIN ที่ส่งไปเหลือ
             ตัวเดียว → server ตอบ "PIN ไม่ถูกต้อง" ทั้งที่พนักงานพิมพ์ถูก */}
         <div className="pos-header-actions" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          {!embedded && <PosConnectionStatus />}
+          {!embedded && <PosConnectionStatus apiStatus={incomingApiStatus} />}
+          {!embedded && <DesktopUpdateMenu />}
           {!embedded && session?.businessArchetype === "restaurant" && (
             <button
               onClick={() => window.location.assign("/pos/restaurant")}
               style={{ flex: "none", height: 44, padding: "0 12px", color: "var(--pos-accent)" }}
             >
-              ← กลับโต๊ะร้านอาหาร
-            </button>
+              {posText("← กลับโต๊ะร้านอาหาร") + " "}</button>
           )}
-          {hasDesktopPosBridge() && (
+          {desktopClient && (
             <button
               onClick={() => window.location.assign("/pos/app")}
-              style={{ flex: "none", height: 44, padding: "0 12px", color: "#1677ff" }}
+              style={{ flex: "none", height: 44, padding: "0 12px", color: "var(--posx-info-text, #1677ff)" }}
             >
-              ← หน้า POS ใหม่
-            </button>
+              {posText("← หน้า POS ใหม่") + " "}</button>
           )}
           <select
             ref={cashierSelectRef}
@@ -6718,14 +7345,14 @@ export default function PosPage() {
                16px แล้วเลย์เอาต์เพี้ยนทั้งหน้า · ลดขนาดที่ความสูงแทน (44px = เป้ากดขั้นต่ำ)
                flex:1 + minWidth:0 ให้ชื่อยาวตัดด้วย … แทนที่จะดันช่อง PIN ตกบรรทัด */
             style={{ flex: 1, minWidth: 0, height: 44, fontSize: 16, padding: "0 10px" }}
-            aria-label="ผู้ขาย"
+            aria-label={posText("ผู้ขาย")}
           >
-            <option value="">เลือกผู้ขาย</option>
+            <option value="">{posText("เลือกผู้ขาย")}</option>
             {(session?.cashiers ?? []).map((c) => (
               <option key={c.id} value={c.id} disabled={!c.hasPin}>
                 {c.name || c.email}
-                {c.isPharmacist ? " (ภก.)" : ""}
-                {c.hasPin ? "" : " — ยังไม่ตั้ง PIN"}
+                {c.isPharmacist ? posText(" (ภก.)") : ""}
+                {c.hasPin ? "" : posText(" — ยังไม่ตั้ง PIN")}
               </option>
             ))}
           </select>
@@ -6738,46 +7365,45 @@ export default function PosPage() {
             onBlur={() => { if (tab === "shift") void refreshExpenses(); }}
             maxLength={8}
             placeholder="PIN"
-            aria-label="PIN ของผู้ขาย"
+            aria-label={posText("PIN ของผู้ขาย")}
             /* 78px พอสำหรับ 4 หลัก · fontSize 16 บังคับด้วยเหตุผลเดียวกับ select ด้านบน */
             style={{ width: 78, flex: "none", height: 44, fontSize: 16, padding: "0 10px", textAlign: "center" }}
           />
-          <PosHelp title="PIN ผู้ขาย" align="right">
-            ใช้ยืนยันตัวผู้ทำรายการและตรวจสิทธิ์ทุกครั้ง ไม่ใช่ PIN ของเครื่อง และจะไม่ถูกเก็บไว้หลังรีเฟรชหน้า
-          </PosHelp>
+          <PosHelp title={posText("PIN ผู้ขาย")} align="right">
+            {posText("ใช้ยืนยันตัวผู้ทำรายการและตรวจสิทธิ์ทุกครั้ง ไม่ใช่ PIN ของเครื่อง และจะไม่ถูกเก็บไว้หลังรีเฟรชหน้า") + " "}</PosHelp>
           {receipt && (
-            <button onClick={() => void printReceipt(false)} style={{ padding: "8px 12px", fontSize: 12 }}>
-              พิมพ์บิลล่าสุด
-            </button>
+            <button disabled={receiptPrinter.disabled} title={receiptPrinter.state?.message} onClick={() => void printReceipt(false)} style={{ padding: "8px 12px", fontSize: 12 }}>
+              {posText("พิมพ์บิลล่าสุด") + " "}</button>
           )}
         </div>
       </header>
 
+      {receipt && receiptPrinter.disabled && !receiptModalOpen && !justSold && <ReceiptPrinterStatus />}
       {sessionError && !tokenRejected && (
-        <PosDismissibleAlert key={sessionError} style={{ background: "#fdecea", color: "#611a15", padding: 12, borderRadius: 8 }} onClose={() => setSessionError("")}>
-          เชื่อมต่อไม่ได้: {sessionError} — ตรวจอินเทอร์เน็ตแล้วลอง{" "}
-          <button onClick={() => void loadSession()} style={{ padding: "2px 10px" }}>เชื่อมต่อใหม่</button>
+        <PosDismissibleAlert key={sessionError} style={{ background: "var(--posx-danger-bg, #fdecea)", color: "var(--posx-danger-text, #611a15)", padding: 12, borderRadius: 8 }} onClose={() => setSessionError("")}>
+          {posText("เชื่อมต่อไม่ได้:") + " "}{sessionError}{" "}
+          <button onClick={() => void loadSession()} style={{ padding: "2px 10px" }}>{posText("เชื่อมต่อใหม่")}</button>
         </PosDismissibleAlert>
       )}
 
       {/* บอกให้ชัดว่าขาดอะไรถึงยังขายไม่ได้ — เดิมจอเงียบ คนหน้าร้านเดาเองไม่ถูก
           ช่องเลือกผู้ขาย/PIN อยู่ในนี้เลย เพราะรีเฟรชหน้าทีไร PIN หายจากหน่วยความจำ
           ถ้าให้ไปหาในแท็บตั้งค่าคือเพิ่มคลิกให้กับสิ่งที่ต้องทำบ่อยที่สุดหลังรีเฟรช */}
-      {session && !canSell && tab !== "boardgame" && (
-        <PosDismissibleAlert style={{ background: "#fff", padding: 12, borderRadius: 8 }}>
-          <div style={{ fontWeight: 500, marginBottom: 6 }}>ยังขายไม่ได้ — เหลืออีก:</div>
+      {session && !canSell && tab === "sell" && (
+        <PosDismissibleAlert style={{ background: "var(--posx-surface, #fff)", padding: 12, borderRadius: 8 }}>
+          <div style={{ fontWeight: 500, marginBottom: 6 }}>{posText("ยังขายไม่ได้ — เหลืออีก:")}</div>
           <ol style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.9 }}>
             {!anyCashierHasPin && (
               <li>
-                ยังไม่มีพนักงานคนไหนตั้ง PIN — ตั้งที่{" "}
-                <a href="/admin/pos-devices">แอดมิน → เครื่องขาย + PIN</a>
+                {posText("ยังไม่มีพนักงานคนไหนตั้ง PIN — ตั้งที่")}{" "}
+                <a href="/admin/pos-devices">{posText("แอดมิน → เครื่องขาย + PIN")}</a>
               </li>
             )}
-            {anyCashierHasPin && (!cashierId || !pin) && <li>เลือกผู้ขายและใส่ PIN ที่แถบด้านบน</li>}
+            {anyCashierHasPin && (!cashierId || !pin) && <li>{posText("เลือกผู้ขายและใส่ PIN ที่แถบด้านบน")}</li>}
             {!session.shift && (
               <li>
-                เปิดกะ พร้อมระบุเงินตั้งต้นในลิ้นชัก —{" "}
-                <button onClick={() => switchTab("shift")} style={{ padding: "2px 10px", fontSize: 13 }}>ไปที่แท็บกะ</button>
+                {posText("เปิดกะ พร้อมระบุเงินตั้งต้นในลิ้นชัก —")}{" "}
+                <button onClick={() => switchTab("shift")} style={{ padding: "2px 10px", fontSize: 13 }}>{posText("ไปที่แท็บกะ")}</button>
               </li>
             )}
           </ol>
@@ -6790,16 +7416,13 @@ export default function PosPage() {
       )}
       {/* เสียงที่ถูกเบราว์เซอร์บล็อกต้องเห็นได้ — ไม่งั้นแคชเชียร์อ่านว่า "ไม่มีออร์เดอร์เข้า"
           ทั้งที่จริงคือ "มีแต่ไม่มีเสียง" · เกิดทุกครั้งที่รีเฟรชหน้าหรือแท็บเล็ตรีบูต */}
-      {alerts.blocked && session?.businessArchetype === "restaurant" && (
+      {alerts.blocked && (session?.businessArchetype === "restaurant" || pickupQueueActive) && (
         <PosDismissibleAlert className="pos-note pos-note--err" role="status">
-          เสียงเตือนออร์เดอร์เข้าถูกบล็อกอยู่ · แตะที่หน้าจอหนึ่งครั้งเพื่อเปิดเสียง
-        </PosDismissibleAlert>
+          {posText("เสียงเตือนออร์เดอร์เข้าถูกบล็อกอยู่ · แตะที่หน้าจอหนึ่งครั้งเพื่อเปิดเสียง") + " "}</PosDismissibleAlert>
       )}
       {hasPendingOrderWrite && (
-        <PosDismissibleAlert style={{ background: "#fff7e6", color: "#874d00", padding: 12, borderRadius: 8, border: "1px solid #ffd591" }}>
-          ล็อกรายการไว้เพื่อกู้รายการเดิม กรุณากด {hasPendingDepositSale ? "“สร้างบิล + รับมัดจำ”" : "“ชำระเงิน”"} ซ้ำ
-          ระบบจะตรวจคีย์เดิมก่อนและไม่สร้างบิลหรือรับเงินซ้ำ
-        </PosDismissibleAlert>
+        <PosDismissibleAlert style={{ background: "var(--posx-warn-bg, #fff7e6)", color: "var(--posx-warn-text, #874d00)", padding: 12, borderRadius: 8, border: "1px solid var(--posx-warn-line, #ffd591)" }}>
+          {posText("ล็อกรายการไว้เพื่อกู้รายการเดิม กรุณากด") + " "}{hasPendingDepositSale ? posText("“สร้างบิล + รับมัดจำ”") : posText("“ชำระเงิน”")} {" " + posText("ซ้ำ ระบบจะตรวจคีย์เดิมก่อนและไม่สร้างบิลหรือรับเงินซ้ำ") + " "}</PosDismissibleAlert>
       )}
       <div
         className={`pos-main-grid${tab === "boardgame" ? " pos-main-grid--boardgame" : ""}${tab === "sell" ? " pos-main-grid--sell" : ""}`}
@@ -6811,1987 +7434,56 @@ export default function PosPage() {
           minHeight: 0,
         }}
       >
-      <section className={`pos-card pos-pane pos-work-panel${tab === "sell" ? " pos-sale-basket" : ""}`}>
-      {tab === "returns" && (<>
-      <div style={{ fontSize: 13 }}>
-        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-          <span style={{ fontWeight: 500, display: "inline-flex", alignItems: "center" }}>
-            คืนสินค้า
-            <PosHelp title="คืนสินค้าและคืนเงินจริง">
-              คืนสินค้าจะบันทึกของกลับก่อน เงินสดถือว่าคืนทันที ส่วน QR บัตร โอน และวอลเล็ทต้องกรอกเลขอ้างอิงเพื่อยืนยันคืนเงินจริงอีกครั้ง
-            </PosHelp>
-          </span>
-          {session?.shift && (
-            <span style={{ color: "#666" }}>
-              กะนี้คืนแล้ว {shiftReturnSummary.count} บิล · ฿{baht(shiftReturnSummary.total)}
-            </span>
-          )}
-          {shiftReturnSummary.pendingCount > 0 && (
-            <button
-              type="button"
-              className="pos-btn-ghost"
-              style={{ fontSize: 12 }}
-              onClick={openPendingRefundQueue}
-            >
-              รอยืนยันคืนเงินจริง {shiftReturnSummary.pendingCount} รายการ
-            </button>
-          )}
-          <button
-            onClick={() => setReturnPanelOpen((v) => !v)}
-            style={{ padding: "4px 12px", fontSize: 13, marginLeft: "auto" }}
-          >
-            {returnPanelOpen ? "▾" : "▸"} ผู้อนุมัติ
-          </button>
-          {approvalUserId && approvalPin && !returnPanelOpen && (
-            <span style={{ color: "#237804" }}>ตั้งผู้อนุมัติไว้แล้ว</span>
-          )}
-        </div>
-
-        {/* คืนไม่มีใบเสร็จ (8.2) — ยุบไว้เสมอ เพราะทางปกติคือค้นบิลเดิมให้เจอ
-            ทางนี้คือทางออกสุดท้ายเมื่อใบเสร็จหายจริง และเป็นช่องจ่ายเงินออกที่
-            เสี่ยงที่สุด จึงไม่ควรอยู่ในระยะที่กดพลาดได้ */}
-        <div style={{ marginTop: 10, borderTop: "1px solid var(--pos-line)", paddingTop: 10 }}>
-          {!blindOpen ? (
-            <button
-              type="button"
-              className="pos-btn-ghost"
-              style={{ fontSize: 12 }}
-              onClick={openBlindReturn}
-            >
-              + คืนโดยไม่มีใบเสร็จ (ต้องมีหัวหน้าอนุมัติ)
-            </button>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div style={{ fontSize: 12, color: "#8a6100" }}>
-                โหมดนี้ใช้เมื่อหาใบเสร็จไม่เจอจริง ๆ เท่านั้น · ยิงบาร์โค้ดสินค้าได้จากหน้านี้เลย
-                ระบบจะใส่ของลงตะกร้าและพยายามค้นบิลที่เคยขายสินค้านี้ให้ด้านล่างพร้อมกัน ·
-                ถ้ายังหาใบเสร็จไม่ได้จึงค่อยให้หัวหน้าอนุมัติคืนตามราคาป้ายวันนี้ ({cart.length} รายการในตะกร้า) ·
-                จ่ายเป็นเงินสดจากลิ้นชัก · ไม่มีใบกำกับต้นทางให้อ้าง จึงออกใบลดหนี้ไม่ได้
-              </div>
-              <PosDismissibleAlert style={{ background: "#fff7e6", border: "1px solid #ffd591", color: "#874d00", borderRadius: 10, padding: "10px 12px", fontSize: 13 }}>
-                <div style={{ fontWeight: 700, marginBottom: 4 }}>ขั้นที่ 2 — ถ้ายังหาใบเสร็จไม่เจอจริง ค่อยกรอกส่วนนี้เพื่อคืนไม่มีใบเสร็จ</div>
-                <div>ส่วนนี้ไม่ใช่ช่องค้นบิล ใช้กรอกเหตุผลและผู้อนุมัติก่อนกด “ยืนยันคืน + จ่ายเงินสด” เท่านั้น</div>
-              </PosDismissibleAlert>
-              <div style={{ fontSize: 12, color: "#555", background: "#fafafa", border: "1px dashed #d9d9d9", borderRadius: 8, padding: "8px 10px" }}>
-                Scanner ตอนนี้ = รับของคืน · ถ้าต้องการหาใบเสร็จเดิม ให้ใช้ช่องค้นบิลด้านล่างได้ทั้งเลขใบเสร็จ,
-                order id, barcode สินค้า, SKU, รหัสสมาชิก หรือเบอร์โทร
-              </div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#8a6100" }}>เหตุผลคืนไม่มีใบเสร็จ</div>
-              <input
-                ref={blindReasonRef}
-                value={blindReason}
-                onChange={(e) => setBlindReason(e.target.value)}
-                maxLength={300}
-                placeholder="เหตุผล เช่น ใบเสร็จหาย ของอยู่ในสภาพเดิม ซื้อเมื่อวาน"
-                style={{ padding: 9, fontSize: 13 }}
-              />
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#8a6100" }}>ผู้อนุมัติคืนไม่มีใบเสร็จ</div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <select
-                  ref={blindApproverSelectRef}
-                  value={blindApproverId}
-                  onChange={(e) => setBlindApproverId(e.target.value)}
-                  style={{ padding: 9, fontSize: 13, minWidth: 170 }}
-                >
-                  <ApproverOptions session={session} permission="pos.return.noreceipt" excludeUserId={cashierId} placeholder="— ผู้อนุมัติ —" />
-                </select>
-                <input
-                  ref={blindApproverPinRef}
-                  type="password"
-                  inputMode="numeric"
-                  value={blindApproverPin}
-                  onChange={(e) => setBlindApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
-                  placeholder="PIN หัวหน้า"
-                  style={{ padding: 9, fontSize: 13, width: 120 }}
-                />
-                <button onClick={() => void doBlindReturn()} disabled={busy || cart.length === 0}
-                        style={{ padding: "9px 16px", fontSize: 13 }}>
-                  ยืนยันคืน + จ่ายเงินสด
-                </button>
-                <button type="button" className="pos-btn-ghost" onClick={closeBlindReturn}>
-                  ยกเลิก
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {returnPanelOpen && (
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
-            <span style={{ color: "#666" }}>ผู้อนุมัติ (ใช้เมื่อระบบร้องขอ):</span>
-            <select
-              ref={approvalUserSelectRef}
-              value={approvalUserId}
-              onChange={(e) => setApprovalUserId(e.target.value)}
-              style={{ padding: 8, fontSize: 13, minWidth: 160 }}
-            >
-              {/* คืนตั้งแต่ ฿500 ต้องให้ผู้มีสิทธิ์ `payment.refund` อนุมัติ (approvalRuleForRefundAmount)
-                  ไม่ใช่คนที่ "รับคืน" ได้เฉย ๆ — เดิม dropdown นี้ยื่นพนักงานขายทุกคนให้เลือก */}
-              <ApproverOptions session={session} permission="payment.refund" placeholder="เลือกผู้อนุมัติ" />
-            </select>
-            <input
-              ref={approvalPinRef}
-              type="password"
-              inputMode="numeric"
-              value={approvalPin}
-              onChange={(e) => setApprovalPin(e.target.value)}
-              placeholder="PIN ผู้อนุมัติ"
-              style={{ padding: 8, fontSize: 13, width: 130 }}
-            />
-            <span style={{ fontSize: 12, color: "#888" }}>
-              คืนตั้งแต่ ฿500 ขึ้นไปเริ่มมี approval flow · ตั้งแต่ ฿2,000 ถือเป็น high-value return
-            </span>
-          </div>
-        )}
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}>
-        <div style={{
-          border: shiftReturnSummary.pendingCount > 0 ? "1px solid #ffd591" : "1px solid var(--pos-line)",
-          background: shiftReturnSummary.pendingCount > 0 ? "#fff7e6" : "#f8fafc",
-          borderRadius: 12,
-          padding: 12,
-        }}>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: "#262626" }}>งานที่ต้องทำตอนนี้</div>
-              <div style={{ fontSize: 12, color: shiftReturnSummary.pendingCount > 0 ? "#8a6100" : "var(--pos-muted)" }}>
-                {shiftReturnSummary.pendingCount > 0
-                  ? `รอยืนยันคืนเงินจริง ${shiftReturnSummary.pendingCount} รายการ · ฿${baht(shiftReturnSummary.pendingTotal)}`
-                  : "ไม่มีรายการคืนเงินจริงค้างยืนยัน"}
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className={returnReceiptFilter === "pending" ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
-                onClick={() => {
-                  setReturnReceiptFilter("pending");
-                  setRecentOpen(true);
-                }}
-                disabled={shiftReturnSummary.pendingCount === 0}
-              >
-                ดูเฉพาะงานค้าง
-              </button>
-              <button
-                type="button"
-                className={returnReceiptFilter === "all" ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
-                onClick={() => setReturnReceiptFilter("all")}
-              >
-                ดูทุกบิล
-              </button>
-            </div>
-          </div>
-          {pendingRefundTasks.length > 0 ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-              {pendingRefundTasks.map(({ row, refund, refundSummary }) => (
-                <div key={refund.id} className="pos-ret-pending-row" style={{
-                  padding: 10,
-                  borderRadius: 10,
-                  background: "#fff",
-                  border: "1px solid #ffe7ba",
-                }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13 }}>
-                      {row.docNo ?? row.orderId ?? "บิล POS"} · {posPaymentMethodLabel(refund.method)}
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                      คืนเมื่อ {row.at} · ค้างยืนยัน ฿{baht(refund.amount)}
-                      {refundSummary.remainingAfterRefund >= 0 ? ` · คงเหลือหลังคืน ฿${baht(refundSummary.remainingAfterRefund)}` : ""}
-                    </div>
-                  </div>
-                  <div style={{ fontSize: 12, color: "#8a6100", fontWeight: 700 }}>
-                    รอยืนยันคืนเงินจริง
-                  </div>
-                  <input
-                    value={settlementRefs[refund.id] ?? ""}
-                    onChange={(event) => setSettlementRefs((cur) => ({ ...cur, [refund.id]: event.target.value }))}
-                    placeholder="เลขอ้างอิงจากธนาคาร/เครื่องบัตร (บังคับ)"
-                    style={{ minWidth: 0 }}
-                  />
-                  <div className="pos-ret-pending-actions">
-                    <button
-                      type="button"
-                      className="pos-ret-btn"
-                      onClick={() => revealReceiptInReturnList(row)}
-                    >
-                      เปิดบิลนี้
-                    </button>
-                    <button
-                      type="button"
-                      className="pos-ret-btn pos-ret-btn--solid"
-                      onClick={() => void completeRefundSettlement(row, refund)}
-                      disabled={busy}
-                    >
-                      ยืนยันคืนแล้ว
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : shiftReturnSummary.pendingCount > 0 ? (
-            <div style={{ marginTop: 10, fontSize: 12, color: "#8a6100" }}>
-              ยังไม่พบรายละเอียดครบทุกใบในรายการด้านล่าง ลองค้นเลขบิลหรือกดกลับมาที่แท็บนี้ใหม่เพื่อโหลดรายการล่าสุด
-            </div>
-          ) : null}
-          {missingPendingTaskCount > 0 && (
-            <div style={{ marginTop: 10, fontSize: 12, color: "#8a6100" }}>
-              ยังมีรายการค้างอีก {missingPendingTaskCount} รายการที่ยังไม่ได้โหลดขึ้นจอนี้
-            </div>
-          )}
-        </div>
-      </div>
-      </>)}
-
-      {/* โต๊ะ/เวลาเล่น — ร้านบอร์ดเกมคาเฟ่เท่านั้น · ปิดเวลาแล้วบิลมารวมที่แท็บขายใบเดียว */}
-      {tab === "boardgame" && (
-        <BoardGamePanel
-          token={token ?? ""}
-          cashierUserId={cashierId}
-          pin={pin}
-          onCheckout={(billingGroupId) => {
-            if (embedded && onBoardGameCheckout) {
-              void onBoardGameCheckout(billingGroupId);
-              return;
-            }
-            setBoardGameCheckoutId(billingGroupId);
-            switchTab("sell");
-          }}
-          onServiceCallsChange={onServiceCallsChange}
-        />
-      )}
-
-      {tab === "incoming" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <RestaurantRequestQueue pos={{token:token ?? '',cashierUserId:cashierId,cashierPin:pin}} />
-          <div className="pos-card" style={{ padding: 16 }}>
-            <div className="pos-shift-head">
-              <div>
-                <div className="pos-block-title">ออร์เดอร์เดลิเวอรี / รับเอง</div>
-                <div className="pos-block-hint">จ่ายแล้วแต่ยังไม่เข้าครัวจนกด “รับออร์เดอร์” ที่สาขานี้</div>
-              </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button type="button" className="pos-ret-btn" disabled={incomingLoading}
-                  onClick={() => void refreshIncomingOrders()}>โหลดใหม่</button>
-                <button type="button" className={restaurantOrdersPaused ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
-                  disabled={incomingLoading} onClick={() => void mutateIncomingOrder({ action: "pause", paused: !restaurantOrdersPaused })}>
-                  {restaurantOrdersPaused ? "เปิดรับออร์เดอร์" : "หยุดรับชั่วคราว"}
-                </button>
-                <button type="button" className={deliveryPlatformsPaused ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
-                  disabled={incomingLoading || deliveryPauseControlledElsewhere}
-                  title={deliveryPauseControlledElsewhere ? "สถานะนี้ถูกควบคุมจากส่วนกลาง ต้องเปิดจากหน้าจัดการ Delivery platforms" : undefined}
-                  onClick={() => {
-                    const reason = window.prompt("เหตุผลที่เปิด/หยุดรับออเดอร์ delivery platforms", "ภาระงานหน้าร้าน")?.trim();
-                    if (!reason) return;
-                    void mutateIncomingOrder({
-                      action: "delivery_pause",
-                      paused: !deliveryPlatformsPaused,
-                      reason,
-                      idempotencyKey: crypto.randomUUID(),
-                    });
-                  }}>
-                  {deliveryPauseControlledElsewhere
-                    ? "Delivery platforms หยุดจากส่วนกลาง"
-                    : deliveryPlatformsPaused ? "เปิด Delivery platforms" : "หยุด Delivery platforms"}
-                </button>
-              </div>
-            </div>
-            <div className="pos-block-hint" style={{ marginTop: 8 }}>
-              สถานะ Delivery platforms: {deliveryIntakeState === "PAUSED" ? "หยุดรับ"
-                : deliveryIntakeState === "PARTIAL" ? "หยุดรับบาง provider" : "กำลังรับออร์เดอร์"}
-            </div>
-            {deliveryPauseNeedsManualAction ? (
-              <div className="pos-block-hint" style={{ marginTop: 8, color: "#b54708" }}>
-                สถานะบาง provider ยังไม่ยืนยันหรือซิงก์ไม่สำเร็จ — ตรวจและทำรายการบน provider tablet ด้วย
-              </div>
-            ) : null}
-          </div>
-          {incomingOrders.length === 0 ? (
-            <div className="pos-card" style={{ padding: 24, textAlign: "center" }}>
-              {incomingLoading ? "กำลังโหลด…" : "ยังไม่มีออร์เดอร์เข้าของสาขานี้"}
-            </div>
-          ) : incomingOrders.map((order) => {
-            const operationalState = incomingOrderOperationalState(order);
-            const problemReason = incomingOrderProblemReason(order);
-            const problemText = problemReason === "PROVIDER_TERMINAL"
-              ? `provider เปลี่ยนเป็น ${order.providerStatus} — ตรวจการยกเลิกและยอดคืนเงิน`
-              : problemReason === "ACCEPTANCE_EXPIRED"
-                ? "เลยเวลารับออร์เดอร์แล้ว — ห้ามกดรับย้อนหลัง ตรวจการยกเลิกและยอดคืนเงิน"
-                : problemReason === "COMMAND_FAILED"
-                  ? "คำสั่งไป provider ไม่สำเร็จ — ตรวจ provider tablet ก่อนดำเนินการต่อ"
-                  : problemReason === "INCONSISTENT_READY"
-                    ? "สถานะพร้อมส่งมอบไม่ตรงกับสถานะรับออร์เดอร์ — ตรวจสอบก่อนส่งมอบ"
-                    : "สถานะเดลิเวอรีต้องตรวจสอบก่อนดำเนินการต่อ";
-            return <div key={order.id} className="pos-card" style={{ padding: 16 }}>
-              <div className="pos-shift-head">
-                <div>
-                  <div className="pos-block-title">
-                    {order.providerDisplayNumber ? `${order.provider} #${order.providerDisplayNumber}` : `#${order.id.slice(0, 8)}`}
-                    {" · "}{order.fulfillmentType === "PICKUP" ? "ลูกค้ารับเอง" : "จัดส่ง"}
-                  </div>
-                  <div className="pos-block-hint">
-                    {order.channel} · {order.promisedAt ? `สัญญา ${new Date(order.promisedAt).toLocaleString("th-TH")}` : "ยังไม่ระบุเวลาสัญญา"}
-                    {order.providerStatus ? ` · provider ${order.providerStatus}` : ""}
-                    {order.deliveryStatus ? ` · local ${order.deliveryStatus}` : ""}
-                    {order.providerCommandStatus ? ` · command ${order.providerCommandStatus}` : ""}
-                  </div>
-                  {order.acceptanceDeadlineAt ? (
-                    <div className="pos-block-hint" style={{ color: new Date(order.acceptanceDeadlineAt).getTime() <= Date.now() ? "#b42318" : undefined }}>
-                      รับภายใน {new Date(order.acceptanceDeadlineAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-                    </div>
-                  ) : null}
-                  {order.providerCommandError ? <div className="pos-block-hint" style={{ color: "#b42318" }}>{order.providerCommandError}</div> : null}
-                  {order.providerCommandStatus === "MANUAL_ACTION_REQUIRED" ? (
-                    <div className="pos-block-hint" style={{ color: "#b54708" }}>
-                      สถานะฝั่ง provider ยังไม่ยืนยัน — ทำรายการเดียวกันบน provider tablet และตรวจเลขออร์เดอร์ให้ตรงกัน
-                    </div>
-                  ) : null}
-                </div>
-                <strong>฿{baht(order.amountDue)}</strong>
-              </div>
-              <ul style={{ margin: "12px 0", paddingLeft: 22 }}>
-                {order.items.map((item) => <li key={item.orderItemId} style={{ marginBottom: 6 }}>
-                  {item.name || item.sku} · {item.size} × {item.qty}{item.unitName ? ` ${item.unitName}` : ""}
-                  {item.modifierCodes?.length ? ` (${item.modifierCodes.join(", ")})` : ""}
-                  {operationalState !== "PROBLEM" ? (
-                    <button type="button" className="pos-ret-btn" style={{ marginLeft: 8 }} disabled={incomingLoading}
-                      onClick={() => void cancelIncomingLine(order, item)}>ตัดรายการ / คืนส่วนต่าง</button>
-                  ) : null}
-                </li>)}
-              </ul>
-              {operationalState === "PROBLEM" ? (
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <span className="pos-chip pos-chip--warn">ต้องตรวจสอบก่อนดำเนินการต่อ</span>
-                  <span className="pos-block-hint">{problemText}</span>
-                  {order.items.length > 0 ? (
-                    <button type="button" className="pos-ret-btn" disabled={incomingLoading}
-                      onClick={() => void rejectIncomingOrder(order)}>ยกเลิกยอดคงเหลือ / เปิดคืนเงิน</button>
-                  ) : null}
-                </div>
-              ) : operationalState === "ACCEPT" ? (
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" className="pos-ret-btn pos-ret-btn--solid" disabled={incomingLoading}
-                    onClick={() => void mutateIncomingOrder({ action: "accept", orderId: order.id, idempotencyKey: crypto.randomUUID() })}>รับออร์เดอร์และส่งเข้าครัว</button>
-                  <button type="button" className="pos-ret-btn" disabled={incomingLoading}
-                    onClick={() => void rejectIncomingOrder(order)}>ปฏิเสธทั้งออร์เดอร์</button>
-                </div>
-              ) : (
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <span className="pos-chip pos-chip--ok">รับแล้ว · {operationalState === "HANDOFF" ? "พร้อมส่งมอบ" : "กำลังทำ"}</span>
-                  {order.provider && operationalState === "PREPARING" && ["ACCEPTED", "PREPARING"].includes(order.deliveryStatus ?? "") ? (
-                    <button type="button" className="pos-ret-btn" disabled={incomingLoading}
-                      onClick={() => void markIncomingDeliveryReady(order)}>อาหารพร้อมแล้ว</button>
-                  ) : null}
-                  {order.provider && operationalState === "HANDOFF" ? (
-                    <button type="button" className="pos-ret-btn pos-ret-btn--solid" disabled={incomingLoading}
-                      onClick={() => void handoffIncomingDelivery(order)}>ส่งมอบให้ไรเดอร์</button>
-                  ) : null}
-                </div>
-              )}
-            </div>;
-          })}
-          <div className="pos-card" style={{ padding: 16 }}>
-            <div className="pos-block-title">คิวคืนเงินเดลิเวอรี</div>
-            <div className="pos-block-hint">ช่องทางร้านโอนเองต้องมีเลขอ้างอิง · PLATFORM_SETTLEMENT รอหลักฐานจาก provider เท่านั้น</div>
-            {incomingRefunds.length === 0 ? <div style={{ marginTop: 12 }}>ไม่มีรายการค้าง</div> : (
-              <ul style={{ paddingLeft: 22 }}>
-                {incomingRefunds.map((refund) => <li key={refund.id} style={{ marginTop: 10 }}>
-                  ฿{baht(refund.amount)} · {refund.channel}/{refund.customerRef || "ไม่ระบุลูกค้า"}
-                  · โดย {refund.cancelledBy || "ไม่ระบุ"} · ค้าง {Math.max(0, Math.floor((Date.now() - new Date(refund.createdAt).getTime()) / 3600000))} ชม.
-                  {refund.method === "PLATFORM_SETTLEMENT" ? (
-                    <span className="pos-chip" style={{ marginLeft: 8 }}>รอ provider settlement</span>
-                  ) : (
-                    <button type="button" className="pos-ret-btn" style={{ marginLeft: 8 }} disabled={incomingLoading}
-                      onClick={() => void settleIncomingRefund(refund)}>ปิดด้วยเลขโอน</button>
-                  )}
-                </li>)}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
-
-      {tab === "stock" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div className="pos-shift-head">
-            <div>
-              <div className="pos-block-title" style={{ marginBottom: 2, display: "flex", alignItems: "center" }}>
-                รับสินค้าจากใบสั่งซื้อ
-                <PosHelp title="การรับสินค้าเข้า">
-                  รายการที่สแกนยังเป็นร่างจนกดยืนยัน เมื่อยืนยันแล้วสต็อกของสาขานี้จะเพิ่มจริงและย้อนกลับจากหน้า POS ไม่ได้
-                </PosHelp>
-              </div>
-              <div className="pos-block-hint">
-                รับเข้าที่สาขา {session?.location?.name ?? "ของเครื่องนี้"} · สแกนเป็นรายการร่างก่อน ยืนยันครั้งเดียวจึงขยับสต็อก
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => void loadReceivableOrders(stockOrder?.id)}
-              disabled={stockLoading || !stockReceiverId || !stockReceiverPin}
-              style={{ padding: "8px 12px", fontSize: 13 }}
-            >
-              {stockLoading ? "กำลังโหลด…" : "โหลด PO ค้างรับ"}
-            </button>
-          </div>
-
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <select
-              value={stockReceiverId}
-              onChange={(event) => {
-                setStockReceiverId(event.target.value);
-                setStockReceiverPin("");
-                setReceivableOrders([]);
-                setStockOrder(null);
-                replaceStockDraft({});
-                stockReceiveRequestRef.current = null;
-              }}
-              style={{ flex: "1 1 220px", minWidth: 0, padding: 10, fontSize: 13 }}
-            >
-              <option value="">— ผู้รับสินค้า —</option>
-              {(session?.purchaseReceivers ?? []).map((receiver) => (
-                <option key={receiver.id} value={receiver.id} disabled={!receiver.hasPin}>
-                  {receiver.name || receiver.email} · {receiver.role ?? "ไม่ระบุ role"}
-                  {receiver.hasPin ? "" : " — ยังไม่ตั้ง PIN"}
-                </option>
-              ))}
-            </select>
-            <input
-              type="password"
-              inputMode="numeric"
-              value={stockReceiverPin}
-              onChange={(event) => setStockReceiverPin(event.target.value.replace(/[^0-9]/g, ""))}
-              placeholder="PIN ผู้รับสินค้า"
-              style={{ flex: "0 1 170px", minWidth: 130, padding: 10, fontSize: 13 }}
-            />
-          </div>
-          {(!stockReceiverId || !stockReceiverPin) && (
-            <PosDismissibleAlert className="pos-note pos-note--err">เลือกผู้รับสินค้าและใส่ PIN — ระบบตรวจสิทธิ์ purchase.receive ทุกครั้ง</PosDismissibleAlert>
-          )}
-
-          <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12 }}>
-            ใบสั่งซื้อที่รับของ
-            <select
-              value={stockOrder?.id ?? ""}
-              onChange={(event) => void loadStockOrder(event.target.value)}
-              disabled={stockLoading || receivableOrders.length === 0}
-              style={{ padding: 10, fontSize: 14 }}
-            >
-              <option value="">— เลือก PO —</option>
-              {receivableOrders.map((order) => (
-                <option key={order.id} value={order.id}>
-                  {order.id.slice(0, 8)} · {order.supplier?.name ?? "ไม่ระบุ supplier"} · ค้าง {order.qtyOrdered - order.qtyReceived}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!stockLoading && receivableOrders.length === 0 && stockReceiverId && stockReceiverPin && (
-            <div style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-              กด “โหลด PO ค้างรับ” — ถ้าไม่พบ แปลว่าไม่มี PO สถานะ OPEN/PARTIAL ที่รับต่อได้
-            </div>
-          )}
-
-          <div className="pos-scan">
-            <ScanBarcodeIcon />
-            <input
-              ref={stockScanRef}
-              value={stockScanCode}
-              disabled={!stockOrder || stockReceiving}
-              onChange={(event) => setStockScanCode(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  enqueueScan(stockScanCode, "manual");
-                  setStockScanCode("");
-                }
-              }}
-              placeholder={stockOrder ? "ยิงบาร์โค้ดสินค้าใน PO แล้วกด Enter" : "เลือก PO ก่อนยิงสินค้า"}
-            />
-          </div>
-
-          {stockOrder && (() => {
-            const draftUnits = stockOrder.items.reduce(
-              (sum, line) => sum + (stockDraft[stockLineKey(line.sku, line.size)]?.qty ?? 0),
-              0
-            );
-            return (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
-                  <strong>PO {stockOrder.id.slice(0, 8)} · {stockOrder.supplier?.name ?? "ไม่ระบุ supplier"}</strong>
-                  <span style={{ color: "var(--pos-muted)" }}>สถานะ {stockOrder.status}</span>
-                </div>
-                {stockOrder.note && <div style={{ fontSize: 12, color: "var(--pos-muted)" }}>หมายเหตุ: {stockOrder.note}</div>}
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {stockOrder.items.map((line) => {
-                    const key = stockLineKey(line.sku, line.size);
-                    const draft = stockDraft[key] ?? { qty: 0, lotNo: "", expiryDate: "" };
-                    const remaining = Math.max(0, line.qtyOrdered - line.qtyReceived);
-                    return (
-                      <div key={key} style={{ border: "1px solid var(--pos-line)", borderRadius: 8, padding: 10 }}>
-                        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 10, alignItems: "center" }}>
-                          <div style={{ minWidth: 0 }}>
-                            <strong style={{ fontSize: 13 }}>{line.sku} · {line.size}</strong>
-                            <div style={{ fontSize: 11, color: "var(--pos-muted)" }}>
-                              สั่ง {line.qtyOrdered} · รับแล้ว {line.qtyReceived} · เหลือ {remaining}
-                            </div>
-                          </div>
-                          <div className="pos-qty">
-                            <button type="button" onClick={() => updateStockDraft(line, { qty: draft.qty - 1 })} disabled={draft.qty <= 0}>−</button>
-                            <input
-                              type="number"
-                              min={0}
-                              max={remaining}
-                              value={draft.qty}
-                              onChange={(event) => updateStockDraft(line, { qty: Number(event.target.value) || 0 })}
-                              aria-label={`จำนวนรับ ${line.sku} ${line.size}`}
-                              style={{ width: 62, textAlign: "center", padding: 7 }}
-                            />
-                            <button type="button" onClick={() => updateStockDraft(line, { qty: draft.qty + 1 })} disabled={draft.qty >= remaining}>+</button>
-                          </div>
-                        </div>
-                        {draft.qty > 0 && (
-                          <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(140px,1fr)", gap: 8, marginTop: 8 }}>
-                            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11, color: "var(--pos-muted)" }}>
-                              Lot ผู้ผลิต (ถ้ามี)
-                              <input
-                                value={draft.lotNo}
-                                maxLength={100}
-                                onChange={(event) => updateStockDraft(line, { lotNo: event.target.value })}
-                                placeholder="เช่น LOT-240830"
-                                style={{ padding: 8, fontSize: 12 }}
-                              />
-                            </label>
-                            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11, color: "var(--pos-muted)" }}>
-                              <span style={{ display: "inline-flex", alignItems: "center" }}>
-                                วันหมดอายุ
-                                <PosHelp title="วันหมดอายุและ FEFO">
-                                  ระบบใช้วันหมดอายุเลือกล็อตที่ควรขายก่อน หากสินค้ามีวันหมดอายุควรกรอกให้ตรงฉลากทุกครั้ง
-                                </PosHelp>
-                              </span>
-                              <input
-                                type="date"
-                                value={draft.expiryDate}
-                                onChange={(event) => updateStockDraft(line, { expiryDate: event.target.value })}
-                                aria-label={`วันหมดอายุ ${line.sku} ${line.size}`}
-                                style={{ padding: 8, fontSize: 12 }}
-                              />
-                            </label>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  disabled={draftUnits === 0 || stockReceiving || !stockReceiverId || !stockReceiverPin}
-                  onClick={() => {
-                    if (window.confirm(`ยืนยันรับสินค้า ${draftUnits} หน่วยเข้าสต็อกสาขานี้? รายการนี้ขยับสต็อกจริงและย้อนกลับจากหน้านี้ไม่ได้`)) {
-                      void submitStockReceive();
-                    }
-                  }}
-                  style={{ padding: "11px 14px", fontSize: 14, fontWeight: 600 }}
-                >
-                  {stockReceiving ? "กำลังบันทึก…" : `ยืนยันรับเข้า ${draftUnits} หน่วย`}
-                </button>
-              </>
-            );
-          })()}
-        </div>
-      )}
-
-      {tab === "deposits" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div className="pos-shift-head">
-            <div>
-              <div className="pos-block-title" style={{ marginBottom: 2, display: "flex", alignItems: "center" }}>
-                มัดจำ / ยอดค้างรับ
-                <PosHelp title="วงจรบิลมัดจำ">
-                  รับมัดจำแล้วสินค้ายังอยู่กับร้านแต่ถูกจองไว้ เมื่อลูกค้าจ่ายยอดคงเหลือ ระบบจึงตัดสต็อกและส่งมอบสินค้า
-                </PosHelp>
-              </div>
-              <div className="pos-block-hint">แสดงเฉพาะบิลที่จองสินค้าของสาขาเครื่องนี้</div>
-            </div>
-            <button onClick={() => void refreshDeposits()} style={{ padding: "7px 12px" }}>โหลดใหม่</button>
-          </div>
-
-          <div className="pos-block">
-            <div className="pos-block-title">ทำรายการ</div>
-            <div style={{ background: "#f0f7ff", border: "1px solid #91caff", borderRadius: 8, padding: 10, marginBottom: 10 }}>
-              <b>ลูกค้าหน้าร้าน:</b> ใส่สินค้าในตะกร้าตามปกติ ใส่ยอดมัดจำในช่องนี้ แล้วกดสร้างบิล
-              ระบบจะสร้าง Order ID, คำนวณราคาล่าสุด และจองสต็อกให้อัตโนมัติ
-              {/* ช่องยอดอยู่ในกล่องนี้ ไม่ใช่กลุ่ม "บิลที่ต้องการทำรายการ" ข้างล่าง —
-                  ช่องนั้นเป็นของบิลที่มีอยู่แล้ว และการเลือกบิลจะเขียนทับค่าในช่องนั้น
-                  แคชเชียร์ที่พิมพ์ยอดของตะกร้าลงไปจึงเสียยอดทิ้งโดยไม่มีอะไรเตือน */}
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 10 }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>ยอดมัดจำที่รับ</span>
-                  <input
-                    className="pos-num"
-                    inputMode="decimal"
-                    value={cartDepositAmount}
-                    onChange={(e) => setCartDepositAmount(e.target.value.replace(/[^0-9.]/g, ""))}
-                    placeholder="0.00"
-                    style={{ width: 150, textAlign: "right" }}
-                  />
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>วิธีรับเงิน</span>
-                  <select value={depositMethod} onChange={(e) => setDepositMethod(e.target.value)}>
-                    <option value="CASH">เงินสด</option>
-                    <option value="QR">QR</option>
-                    <option value="CARD">บัตร</option>
-                    <option value="BANK_TRANSFER">โอนเงิน</option>
-                    <option value="WALLET">Wallet</option>
-                  </select>
-                </label>
-                {/* ชื่อ/โน้ต คือสิ่งเดียวที่ทำให้แถวในรายการค้างชี้ตัวได้ — ไม่กรอกแล้วแถวนั้น
-                    เหลือแค่ UUID 8 ตัว · ไม่บังคับ เพราะบิลที่ลูกค้ายืนรออยู่ต้องจบได้ */}
-                <label style={{ display: "flex", flexDirection: "column", gap: 5, flex: "1 1 190px", minWidth: 170 }}>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>ชื่อลูกค้า / โน้ต</span>
-                  <input
-                    value={cartDepositNote}
-                    onChange={(e) => setCartDepositNote(e.target.value.slice(0, 200))}
-                    placeholder="เช่น คุณสมชาย 081-234-5678"
-                  />
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
-                    วันรับของ
-                    <PosHelp title="วันรับของ">
-                      ใช้ติดตามรายการที่เลยกำหนดและช่วยตัดสินใจว่าจะติดต่อลูกค้า คืนมัดจำ หรือยึดมัดจำ ไม่ได้ปิดบิลอัตโนมัติ
-                    </PosHelp>
-                  </span>
-                  <input type="date" value={cartDepositDueAt}
-                         onChange={(e) => setCartDepositDueAt(e.target.value)} />
-                </label>
-                <button
-                  className="pos-shift-btn-primary"
-                  disabled={busy || (!hasPendingDepositSale && cartDepositBlockedReason !== null)}
-                  onClick={() => void createDepositFromCart()}
-                >
-                  {busy
-                    ? "กำลังบันทึก…"
-                    : hasPendingDepositSale
-                      ? "ตรวจรายการมัดจำเดิม"
-                      : cartDepositBlockedReason ?? `สร้างบิล + รับมัดจำ (${cart.length} รายการ)`}
-                </button>
-              </div>
-              {cart.length > 0 && (
-                <div className="pos-block-hint" style={{ marginTop: 6 }}>
-                  ยอดบิล ฿{baht(amountDue)} — มัดจำต้องน้อยกว่านี้ ส่วนที่เหลือเก็บตอนลูกค้ามารับของ
-                </div>
-              )}
-            </div>
-            <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
-                หรือทำรายการกับบิลที่มีอยู่แล้ว — เลือกบิล
-                <PosHelp title="บิลที่มีอยู่แล้ว">
-                  ใช้กับออเดอร์ PENDING จาก Inbox หรือ Customer 360; บิลที่ยังไม่เคยรับเงินใช้รับมัดจำครั้งแรก ส่วนบิลมัดจำที่เปิดอยู่ใช้รับเพิ่มหรือรับยอดคงเหลือ
-                </PosHelp>
-              </span>
-              <select value={depositOrderId} onChange={(event) => {
-                const orderId = event.target.value;
-                const openDeposit = deposits.find((deposit) => deposit.orderId === orderId);
-                setDepositOrderId(orderId);
-                setDepositAmount(openDeposit ? String(openDeposit.balanceDue) : "");
-              }}>
-                <option value="">— เลือกบิลในระบบ —</option>
-                {depositCandidateOrders.length > 0 && (
-                  <optgroup label="บิล PENDING ที่รับมัดจำครั้งแรกได้">
-                    {depositCandidateOrders.map((order) => (
-                      <option key={order.orderId} value={order.orderId}>
-                        #{order.orderId.slice(0, 8).toUpperCase()} · {order.channel.toUpperCase()} · {order.itemCount} ชิ้น · ฿{baht(order.totalAmount)}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {deposits.length > 0 && (
-                  <optgroup label="รายการมัดจำที่เปิดอยู่">
-                    {deposits.map((deposit) => (
-                      <option key={deposit.orderId} value={deposit.orderId}>
-                        {deposit.customerNote?.trim()
-                          || deposit.customerName?.trim()
-                          || `#${deposit.orderId.slice(0, 8).toUpperCase()}`}
-                        {deposit.itemQty ? ` · ${deposit.itemQty} ชิ้น` : ""} · ค้าง ฿{baht(deposit.balanceDue)}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-              <span className="pos-block-hint">
-                กรณีมีออเดอร์จาก Inbox / Customer 360 อยู่แล้ว ให้เลือกบิลจากรายการนี้เพื่อรับมัดจำ
-                ไม่ต้องพิมพ์ UUID หรือบาร์โค้ดสินค้าเอง
-              </span>
-            </label>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 8 }}>
-              <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>ยอดที่จะรับครั้งนี้</span>
-                <input className="pos-num" inputMode="decimal" value={depositAmount}
-                       onChange={(e) => setDepositAmount(e.target.value.replace(/[^0-9.]/g, ""))}
-                       placeholder="0.00" style={{ width: 150, textAlign: "right" }} />
-              </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>วิธีรับเงิน</span>
-                <select value={depositMethod} onChange={(e) => setDepositMethod(e.target.value)}>
-                  <option value="CASH">เงินสด</option>
-                  <option value="QR">QR</option>
-                  <option value="CARD">บัตร</option>
-                  <option value="BANK_TRANSFER">โอนเงิน</option>
-                  <option value="WALLET">Wallet</option>
-                </select>
-              </label>
-              <button disabled={busy || !depositCandidateOrders.some((order) => order.orderId === depositOrderId)}
-                      onClick={() => void doDepositAction("take")}>รับมัดจำครั้งแรกจากบิลที่เลือก</button>
-              <button disabled={busy || !deposits.some((deposit) => deposit.orderId === depositOrderId)}
-                      onClick={() => void doDepositAction("add")}>รับมัดจำเพิ่ม</button>
-              <button className="pos-shift-btn-primary"
-                      disabled={busy || !deposits.some((deposit) => deposit.orderId === depositOrderId)}
-                      onClick={() => void doDepositAction("settle")}>รับยอดคงเหลือ + ส่งของ</button>
-            </div>
-            {!depositOrderId && (
-              <div className="pos-block-hint" style={{ marginTop: 6 }}>
-                เลือกบิลก่อน ระบบจะเปิดเฉพาะคำสั่งที่ใช้ได้กับสถานะของบิลนั้น
-              </div>
-            )}
-            <div style={{ borderTop: "1px solid var(--pos-line)", marginTop: 12, paddingTop: 10 }}>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
-                    ผลการปิดมัดจำ
-                    <PosHelp title="ผลการปิดมัดจำ">
-                      ยกเลิกจะคืนของจองกลับสต็อกและบันทึกยอดที่ต้องคืนลูกค้า แต่การคืนเงินจริงต้องทำตามช่องทางเดิม; ยึดมัดจำจะไม่สร้างยอดคืน
-                    </PosHelp>
-                  </span>
-                  <select value={depositOutcome}
-                          onChange={(e) => setDepositOutcome(e.target.value as "CANCELLED" | "FORFEITED")}>
-                    <option value="CANCELLED">ยกเลิกและต้องคืนมัดจำ</option>
-                    <option value="FORFEITED">ยึดมัดจำ</option>
-                  </select>
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: 5, flex: 1, minWidth: 220 }}>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>เหตุผลที่ปิดมัดจำ</span>
-                  <input value={depositReason} onChange={(e) => setDepositReason(e.target.value)}
-                         maxLength={300} placeholder="ข้อความนี้จะแสดงในประวัติออเดอร์" />
-                </label>
-                <button disabled={busy || !deposits.some((deposit) => deposit.orderId === depositOrderId)}
-                        onClick={() => void doDepositAction("close")}>ปิดมัดจำ</button>
-              </div>
-              <div className="pos-block-hint">
-                การปิดจะคืนสินค้าที่จองไว้ทันที ส่วนการจ่ายเงินคืนลูกค้าให้ทำผ่าน refund ตามวิธีเดิม
-              </div>
-            </div>
-          </div>
-
-          {/* ค้นหา — เหตุผลอันดับหนึ่งที่หาใบมัดจำไม่เจอคือมันอยู่คนละสาขา ช่องนี้จึงค้น
-              ทั้งร้าน แล้วบอกว่าใบนั้นอยู่สาขาไหน แทนที่จะตอบว่า "ไม่พบ" */}
-          <div className="pos-block">
-            <div className="pos-block-title">ค้นหามัดจำ</div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input
-                value={depositSearch}
-                onChange={(e) => setDepositSearch(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void refreshDeposits(); }}
-                placeholder="เลขบิล / ชื่อลูกค้า / เบอร์โทร / รหัสสมาชิก"
-                style={{ flex: 1, minWidth: 240 }}
-              />
-              <button onClick={() => void refreshDeposits()}>ค้นหา</button>
-              {depositSearched && (
-                <button onClick={() => { setDepositSearch(""); void refreshDeposits(""); }}>ล้าง</button>
-              )}
-            </div>
-            <div className="pos-block-hint" style={{ marginTop: 6 }}>
-              ค้นทุกสาขาของร้าน — ใบที่จองของไว้สาขาอื่นจะขึ้นให้เห็น แต่ทำรายการที่เครื่องนี้ไม่ได้
-            </div>
-            {depositSearched && (
-              depositSearchResults.length === 0 ? (
-                <div className="pos-block-hint" style={{ marginTop: 8 }}>ไม่พบมัดจำที่เปิดอยู่จากคำค้นนี้</div>
-              ) : (
-                <div style={{ marginTop: 8 }}>
-                  {depositSearchResults.map((deposit) => renderDepositRow(deposit))}
-                </div>
-              )
-            )}
-          </div>
-
-          <div className="pos-block">
-            <div className="pos-block-title">รายการที่ยังเปิดอยู่ ({deposits.length})</div>
-            {deposits.length === 0 ? (
-              <div className="pos-block-hint">ไม่มีมัดจำค้างของสาขานี้</div>
-            ) : deposits.map((deposit) => renderDepositRow(deposit))}
-          </div>
-        </div>
-      )}
-
-      {tab === "shift" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {session?.shift ? (
-            <>
-              <div className="pos-shift-head">
-                <div className="pos-block-title" style={{ marginBottom: 0 }}>กะขายของเครื่องนี้</div>
-                <span className="pos-chip pos-chip--ok">
-                  กะเปิดอยู่{session.device.code ? ` · ${session.device.code}` : ""}
-                </span>
-              </div>
-
-              {/* ข้อมูลหัวกะเป็นการ์ดตัวเลข ไม่ใช่สามบรรทัดเรียงกัน — แคชเชียร์
-                  อ่านจากระยะยืนขาย ไม่ได้ก้มอ่านเหมือนอ่านเอกสาร */}
-              <div className="pos-stats">
-                <div className="pos-stat">
-                  <div className="pos-stat-label">เปิดกะ</div>
-                  <div className="pos-stat-value">
-                    {new Date(session.shift.openedAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}
-                  </div>
-                  <div className="pos-stat-hint">{new Date(session.shift.openedAt).toLocaleDateString("th-TH")}</div>
-                </div>
-                <div className="pos-stat">
-                  <div className="pos-stat-label">เงินตั้งต้นในลิ้นชัก</div>
-                  <div className="pos-stat-value">฿{baht(session.shift.openingFloat)}</div>
-                  <div className="pos-stat-hint">รับจากผู้จัดการตอนเปิดกะ</div>
-                </div>
-                <div className="pos-stat">
-                  <div className="pos-stat-label">คืนสินค้าในกะนี้</div>
-                  <div className="pos-stat-value">
-                    {shiftReturnSummary.count} บิล · ฿{baht(shiftReturnSummary.total)}
-                  </div>
-                  {shiftReturnSummary.pendingCount > 0 ? (
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
-                      <div className="pos-stat-hint pos-stat-hint--warn">
-                        รอยืนยันคืนเงินจริง {shiftReturnSummary.pendingCount} รายการ ฿{baht(shiftReturnSummary.pendingTotal)}
-                      </div>
-                      <button
-                        type="button"
-                        className="pos-btn-ghost"
-                        style={{ fontSize: 12, padding: "5px 10px" }}
-                        onClick={openPendingRefundQueue}
-                      >
-                        ไปจัดการรายการค้าง
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="pos-stat-hint">ไม่มีรายการรอยืนยัน</div>
-                  )}
-                </div>
-              </div>
-
-              {/* ปิดกะขณะมีของค้างในตะกร้าไม่ได้ — บิลที่ยังไม่จบจะหายไปกับกะ */}
-              {cart.length > 0 ? (
-                <PosDismissibleAlert className="pos-note pos-note--warn">
-                  ยังมีสินค้าค้างในตะกร้า — ปิดบิลให้จบหรือล้างบิลก่อนปิดกะ
-                </PosDismissibleAlert>
-              ) : (
-                <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
-                  <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                    <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
-                      เงินที่นับได้ในลิ้นชัก
-                      <PosHelp title="ยอดนับปิดกะ">
-                        ให้นับเงินสดจริงทั้งหมดในลิ้นชัก ระบบจะเทียบกับเงินตั้งต้น ยอดขาย เงินคืน และเงินเข้าออกที่บันทึกไว้ หลังปิดกะจึงแสดงผลต่าง
-                      </PosHelp>
-                    </span>
-                    <input
-                      ref={countedCashRef}
-                      value={countedCash}
-                      onChange={(e) => setCountedCash(e.target.value)}
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      className="pos-num"
-                      style={{ fontSize: 15, width: 170, textAlign: "right" }}
-                    />
-                  </label>
-                  <button
-                    className="pos-shift-btn-primary"
-                    disabled={busy || !cashierId || !pin || !countedCash}
-                    onClick={() => void shiftAction("close")}
-                    style={{ padding: "10px 18px" }}
-                  >
-                    ปิดกะ + นับเงิน
-                  </button>
-                  {shiftReport?.expectedCashHidden && (
-                    <span style={{ fontSize: 12, color: "var(--pos-muted)", paddingBottom: 12 }}>
-                      โหมดนับปิดตา — ยอดที่ควรมีจะแสดงหลังกดปิดกะ
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* ---- ค่าใช้จ่ายเงินสดย่อย (9.7) -----------------------
-                  แยกออกจาก drawer movement เพราะนำฝากธนาคาร/ย้ายเงินทอน
-                  ไม่ใช่ต้นทุน ส่วนเงินที่เข้าออกจริงยังลง movement ให้สูตรปิดกะ */}
-              <div className="pos-block">
-                <div className="pos-shift-head" style={{ marginBottom: 8 }}>
-                  <div className="pos-block-title" style={{ marginBottom: 0, flex: 1, display: "flex", alignItems: "center" }}>
-                    ค่าใช้จ่ายหน้าร้าน
-                    <PosHelp title="ค่าใช้จ่ายหน้าร้าน">
-                      จ่ายทันทีคือยอดซื้อที่จบแล้ว เบิกไปซื้อก่อนต้องกลับมาปิดยอด เงินสดย่อยอยู่นอกลิ้นชัก และสำรองจ่ายส่วนตัวไม่ทำให้เงินในลิ้นชักลด
-                    </PosHelp>
-                  </div>
-                  <button type="button" onClick={() => void refreshExpenses()}
-                          style={{ padding: "6px 12px", fontSize: 12, minHeight: 34 }}>
-                    โหลดรายการ
-                  </button>
-                </div>
-                <div className="pos-block-hint" style={{ marginBottom: 8 }}>
-                  ใช้สำหรับค่าน้ำแข็ง วัตถุดิบ ถุง หรือเบิกเงินไปซื้อของ · นำฝากธนาคารให้ใช้ “เงินเข้า–ออกลิ้นชัก” ด้านล่าง
-                </div>
-                <div className="pos-expense-grid">
-                  <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
-                      วิธีจ่าย
-                      <PosHelp title="เลือกแหล่งเงิน">
-                        เลือกตามเงินที่ออกจริง เพราะแต่ละแบบกระทบลิ้นชัก เงินสดย่อย และขั้นตอนอนุมัติไม่เหมือนกัน
-                      </PosHelp>
-                    </span>
-                    <select value={expenseMode} onChange={(e) => setExpenseMode(e.target.value as PosExpenseEntryMode)}>
-                      <option value="DIRECT">จ่ายให้ผู้ขายทันที</option>
-                      <option value="ADVANCE">เบิกเงินไปซื้อก่อน</option>
-                      <option value="PETTY_CASH" disabled={pettyCashBalance <= 0}>
-                        เงินสดย่อยร้าน · คงเหลือ ฿{baht(pettyCashBalance)}
-                      </option>
-                      {canUsePersonalFunds && (
-                        <option value="PERSONAL">เจ้าของคนเดียว · สำรองจ่ายส่วนตัว</option>
-                      )}
-                    </select>
-                  </label>
-                  <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>หมวด</span>
-                    <select value={expenseCategory}
-                            onChange={(e) => setExpenseCategory(e.target.value as PosExpenseCategory)}>
-                      {(Object.entries(POS_EXPENSE_CATEGORY_LABELS) as Array<[PosExpenseCategory, string]>).map(([value, label]) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                      {expenseMode === "ADVANCE" ? "ยอดที่เบิก"
-                        : expenseMode === "PETTY_CASH" ? "ยอดที่จ่ายจากเงินสดย่อย"
-                        : expenseMode === "PERSONAL" ? "ยอดที่สำรองจ่าย" : "ยอดที่จ่าย"}
-                    </span>
-                    <input ref={expenseAmountRef} className="pos-num" inputMode="decimal" value={expenseAmount}
-                           onChange={(e) => setExpenseAmount(e.target.value.replace(/[^0-9.]/g, ""))}
-                           placeholder="0.00" style={{ textAlign: "right" }} />
-                  </label>
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-                  <input ref={expenseDescriptionRef} value={expenseDescription} onChange={(e) => setExpenseDescription(e.target.value)}
-                         maxLength={200} placeholder="รายละเอียด เช่น ค่าน้ำแข็ง 5 กระสอบ"
-                         style={{ minWidth: 240, flex: 2 }} />
-                  <input value={expensePayee} onChange={(e) => setExpensePayee(e.target.value)}
-                         maxLength={160} placeholder="ผู้รับเงิน/ร้านค้า (ถ้ามี)"
-                         style={{ minWidth: 180, flex: 1 }} />
-                  <input ref={expenseReceiptRefRef} value={expenseReceiptRef} onChange={(e) => setExpenseReceiptRef(e.target.value)}
-                         maxLength={300} placeholder={expenseMode === "PERSONAL" || expenseMode === "PETTY_CASH"
-                           ? "เลขที่ใบเสร็จ/หลักฐาน (จำเป็น)"
-                           : "เลขที่ใบเสร็จ/หลักฐาน (ถ้ามี)"}
-                         style={{ minWidth: 190, flex: 1 }} />
-                </div>
-                {expenseMode === "PERSONAL" ? (
-                  <div className="pos-approve pos-approve--personal">
-                    <div className="pos-approve-why">
-                      โหมดเจ้าของคนเดียว · บันทึกค่าใช้จ่ายจากเงินส่วนตัวโดยไม่หักเงินในลิ้นชัก
-                      และต้องระบุเลขที่ใบเสร็จหรือหลักฐาน
-                    </div>
-                    <button type="button" disabled={busy} onClick={() => void createExpense()}>
-                      บันทึกเงินส่วนตัว
-                    </button>
-                  </div>
-                ) : expenseMode === "PETTY_CASH" ? (
-                  <div className="pos-approve pos-approve--petty">
-                    <div className="pos-approve-why">
-                      จ่ายจากกระเป๋าเงินสดย่อยของสาขา · คงเหลือ ฿{baht(pettyCashBalance)}
-                      · ไม่หักเงินในลิ้นชัก และต้องมีหลักฐาน
-                    </div>
-                    <button type="button" disabled={busy || pettyCashBalance <= 0} onClick={() => void createExpense()}>
-                      จ่ายจากเงินสดย่อย
-                    </button>
-                  </div>
-                ) : (
-                  <div className="pos-approve">
-                    <div className="pos-approve-why">
-                      {expenseMode === "DIRECT"
-                        ? "จ่ายเงินออกต้องมีหัวหน้ากด PIN ทุกครั้ง"
-                        : "เบิกเงินออกต้องมีหัวหน้ากด PIN และต้องกลับมาปิดยอดก่อนปิดกะ"}
-                    </div>
-                    <div className="pos-approve-row">
-                      <select ref={expenseApproverSelectRef} value={expenseApproverId} onChange={(e) => setExpenseApproverId(e.target.value)}>
-                        <ApproverOptions session={session} permission="pos.cash.movement" excludeUserId={cashierId} placeholder="— ผู้อนุมัติ —" />
-                      </select>
-                      <input ref={expenseApproverPinRef} type="password" inputMode="numeric" value={expenseApproverPin}
-                             onChange={(e) => setExpenseApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
-                             placeholder="PIN หัวหน้า" style={{ textAlign: "center" }} />
-                      <button type="button" disabled={busy} onClick={() => void createExpense()}>
-                        {expenseMode === "DIRECT" ? "บันทึกค่าใช้จ่าย" : "เบิกเงิน"}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="pos-petty-wallet">
-                  <div className="pos-petty-wallet-head">
-                    <span>
-                      <b>กระเป๋าเงินสดย่อยสาขา</b>
-                      <small>อยู่นอกลิ้นชัก POS</small>
-                    </span>
-                    <strong>฿{baht(pettyCashBalance)}</strong>
-                  </div>
-                  {canManagePettyCash && (
-                    <div className="pos-petty-fund-grid">
-                      <select value={pettyFundSource}
-                              onChange={(e) => setPettyFundSource(e.target.value as "OWNER_PERSONAL" | "BUSINESS_ACCOUNT")}>
-                        <option value="OWNER_PERSONAL">เติมจากเงินเจ้าของ</option>
-                        <option value="BUSINESS_ACCOUNT">เติมจากบัญชีร้าน</option>
-                      </select>
-                      <input ref={pettyFundAmountRef} className="pos-num" inputMode="decimal" value={pettyFundAmount}
-                             onChange={(e) => setPettyFundAmount(e.target.value.replace(/[^0-9.]/g, ""))}
-                             placeholder="จำนวนเงิน" style={{ textAlign: "right" }} />
-                      <input ref={pettyFundReasonRef} value={pettyFundReason} onChange={(e) => setPettyFundReason(e.target.value)}
-                             maxLength={200} placeholder="เหตุผล เช่น เงินสดย่อยประจำสัปดาห์" />
-                      <input ref={pettyFundEvidenceRef} value={pettyFundEvidence} onChange={(e) => setPettyFundEvidence(e.target.value)}
-                             maxLength={300} placeholder="หลักฐาน/เลขอ้างอิง (จำเป็น)" />
-                      <button type="button" disabled={busy} onClick={() => void fundPettyCash()}>เติมเงินสดย่อย</button>
-                    </div>
-                  )}
-                  {!canManagePettyCash && (
-                    <div className="pos-approve pos-approve--petty" style={{ marginTop: 8 }}>
-                      <div className="pos-approve-why">
-                        {expenseAccessError
-                          ? `ยังใช้งานไม่ได้: ${expenseAccessError}`
-                          : pettyCashBalance <= 0
-                            ? "ยอดเป็น ฿0.00 และบัญชีนี้ไม่มีสิทธิ์เติมเงินสดย่อย"
-                            : "บัญชีนี้ใช้ยอดที่มีจ่ายค่าใช้จ่ายได้ แต่ไม่มีสิทธิ์เติมเงินเพิ่ม"}
-                        <br />
-                        วิธีเติม: เลือกบัญชี Administrator ด้านบน ใส่ PIN แล้วกด “ตรวจสิทธิ์/ยอดใหม่”
-                        จากนั้นระบุแหล่งเงิน จำนวน เหตุผล และหลักฐาน
-                      </div>
-                      <button type="button" disabled={busy || !cashierId || !pin} onClick={() => void refreshExpenses()}>
-                        ตรวจสิทธิ์/ยอดใหม่
-                      </button>
-                    </div>
-                  )}
-                  {pettyCashEntries.length > 0 && (
-                    <div className="pos-petty-history">
-                      {pettyCashEntries.slice(0, 5).map((entry) => (
-                        <div key={entry.id} className="pos-move-row">
-                          <span>
-                            <span className={entry.direction === "IN" ? "pos-move-dir--in" : "pos-move-dir--out"}>
-                              {entry.direction === "IN" ? "เติม" : "จ่าย"}
-                            </span>
-                            {" · "}{entry.reason} · หลักฐาน {entry.evidenceRef}
-                          </span>
-                          <span className="pos-num">{entry.direction === "IN" ? "+" : "−"}฿{baht(entry.amount)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {expenses.length > 0 && (
-                  <div style={{ marginTop: 10, borderTop: "1px solid var(--pos-line)", paddingTop: 6 }}>
-                    {expenses.map((expense) => (
-                      <div key={expense.id} className="pos-move-row" style={{ alignItems: "center" }}>
-                        <span style={{ minWidth: 0 }}>
-                          <span className={expense.status === "OPEN" ? "pos-chip pos-chip--warn" : "pos-chip pos-chip--ok"}>
-                            {expense.status === "OPEN" ? "รอปิดยอด" : "ปิดยอดแล้ว"}
-                          </span>{" "}
-                          {expense.fundingSource === "PERSONAL" && (
-                            <><span className="pos-chip pos-chip--personal">เงินส่วนตัว</span>{" "}</>
-                          )}
-                          {expense.fundingSource === "PETTY_CASH" && (
-                            <><span className="pos-chip pos-chip--petty">เงินสดย่อย</span>{" "}</>
-                          )}
-                          <b>{POS_EXPENSE_CATEGORY_LABELS[expense.category]}</b> · {expense.description}
-                          {expense.payee ? ` · ${expense.payee}` : ""}
-                          <span style={{ display: "block", color: "var(--pos-muted)", fontSize: 12, marginTop: 3 }}>
-                            {expense.kind === "ADVANCE"
-                              ? `เบิก ฿${baht(expense.advancedAmount)}${expense.actualAmount == null ? "" : ` · ใช้จริง ฿${baht(expense.actualAmount)}`}`
-                              : `จ่าย ฿${baht(expense.actualAmount ?? expense.advancedAmount)}`}
-                            {expense.returnedAmount > 0 ? ` · คืน ฿${baht(expense.returnedAmount)}` : ""}
-                            {expense.extraCashOut > 0 ? ` · จ่ายเพิ่ม ฿${baht(expense.extraCashOut)}` : ""}
-                            {expense.receiptRef ? ` · หลักฐาน ${expense.receiptRef}` : ""}
-                            {expense.fundingSource === "PERSONAL" || expense.fundingSource === "PETTY_CASH"
-                              ? " · ไม่กระทบยอดลิ้นชัก" : ""}
-                            {expense.approvedByName ? ` · อนุมัติ ${expense.approvedByName}` : ""}
-                          </span>
-                        </span>
-                        {expense.status === "OPEN" ? (
-                          <button type="button" disabled={busy} onClick={() => openExpenseSettlement(expense)}
-                                  style={{ padding: "6px 12px", fontSize: 12, flex: "none" }}>
-                            ปิดยอด
-                          </button>
-                        ) : (
-                          <span className="pos-num" style={{ flex: "none" }}>฿{baht(expense.actualAmount ?? 0)}</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {settleExpenseId && (() => {
-                  const target = expenses.find((expense) => expense.id === settleExpenseId);
-                  if (!target) return null;
-                  const actual = Number(settleActualAmount || 0);
-                  const difference = Math.round((target.advancedAmount - actual) * 100) / 100;
-                  return (
-                    <div className="pos-approve" style={{ marginTop: 10 }}>
-                      <div className="pos-approve-why">
-                        ปิดยอดเบิก “{target.description}” · เบิกไว้ ฿{baht(target.advancedAmount)}
-                      </div>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-                        <input ref={settleActualAmountRef} className="pos-num" inputMode="decimal" value={settleActualAmount}
-                               onChange={(e) => setSettleActualAmount(e.target.value.replace(/[^0-9.]/g, ""))}
-                               placeholder="ยอดซื้อจริง" style={{ width: 150, textAlign: "right" }} />
-                        <input ref={settleReceiptRefRef} value={settleReceiptRef} onChange={(e) => setSettleReceiptRef(e.target.value)}
-                               maxLength={300} placeholder="เลขที่ใบเสร็จ/หลักฐาน"
-                               style={{ minWidth: 200, flex: 1 }} />
-                        <span style={{ alignSelf: "center", fontSize: 12, color: difference >= 0 ? "var(--pos-money)" : "var(--pos-warn)" }}>
-                          {difference > 0 ? `ต้องคืนลิ้นชัก ฿${baht(difference)}`
-                            : difference < 0 ? `ต้องจ่ายเพิ่ม ฿${baht(Math.abs(difference))}` : "ยอดพอดีกับที่เบิก"}
-                        </span>
-                      </div>
-                      <div className="pos-approve-row">
-                        <select ref={settleApproverSelectRef} value={settleApproverId} onChange={(e) => setSettleApproverId(e.target.value)}>
-                          <ApproverOptions session={session} permission="pos.cash.movement" excludeUserId={cashierId} placeholder="— ผู้อนุมัติปิดยอด —" />
-                        </select>
-                        <input ref={settleApproverPinRef} type="password" inputMode="numeric" value={settleApproverPin}
-                               onChange={(e) => setSettleApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
-                               placeholder="PIN หัวหน้า" style={{ textAlign: "center" }} />
-                        <button type="button" disabled={busy} onClick={() => void settleExpense()}>ยืนยันปิดยอด</button>
-                        <button type="button" disabled={busy} className="pos-btn-ghost"
-                                onClick={() => setSettleExpenseId(null)}>ยกเลิก</button>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* ---- เงินเข้า-ออกลิ้นชัก (7.97) ------------------------
-                  ก่อนมีส่วนนี้ การถอนเงินไปฝากกลางกะทำให้ปิดกะขึ้นเงินขาดทุกครั้ง
-                  โดยไม่มีที่ให้อธิบาย · เงินออกต้องมีหัวหน้ากด PIN เงินเข้าไม่ต้อง */}
-              <div className="pos-block">
-                <div className="pos-block-title" style={{ display: "flex", alignItems: "center" }}>
-                  เงินเข้า–ออกลิ้นชัก
-                  <PosHelp title="เงินเข้าออกที่ไม่ใช่ยอดขาย">
-                    ใช้กับนำส่งธนาคาร ย้ายเงิน หรือเติมเงินทอนจากภายนอกเท่านั้น ยอดขายเงินสดและเงินคืนจะลงลิ้นชักอัตโนมัติ ห้ามบันทึกซ้ำที่นี่
-                  </PosHelp>
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <select value={cashMoveDir} onChange={(e) => {
-                    setCashMoveDir(e.target.value as "IN" | "OUT");
-                    setCashMoveExternalConfirmed(false);
-                  }}
-                          style={{ fontSize: 14, minWidth: 140 }}>
-                    <option value="OUT">นำเงินออก</option>
-                    <option value="IN">เติมเงินจากภายนอก (ไม่ใช่ยอดขาย)</option>
-                  </select>
-                  <input ref={cashMoveAmountRef} value={cashMoveAmount} onChange={(e) => setCashMoveAmount(e.target.value.replace(/[^0-9.]/g, ""))}
-                         inputMode="decimal" placeholder="จำนวนเงิน" className="pos-num"
-                         style={{ fontSize: 14, width: 130, textAlign: "right" }} />
-                  <input ref={cashMoveReasonRef} value={cashMoveReason} onChange={(e) => setCashMoveReason(e.target.value)} maxLength={200}
-                         placeholder={cashMoveDir === "IN" ? "ที่มา เช่น เติมเงินทอนจากเงินเจ้าของ" : "เหตุผล เช่น นำส่งธนาคาร"}
-                         style={{ fontSize: 14, minWidth: 200, flex: 1 }} />
-                </div>
-                {cashMoveDir === "IN" && (
-                  <div className="pos-approve">
-                    <div className="pos-approve-why">
-                      ยอดขายเงินสดเข้ายอดลิ้นชักอัตโนมัติทันทีเมื่อขายสำเร็จ ห้ามนำยอดขายมาบันทึกซ้ำที่นี่
-                    </div>
-                    <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={cashMoveExternalConfirmed}
-                        onChange={(e) => setCashMoveExternalConfirmed(e.target.checked)}
-                        style={{ marginTop: 2 }}
-                      />
-                      <span>ยืนยันว่าเงินนี้มาจากนอกยอดขาย เช่น เงินทอนเพิ่มจากเจ้าของหรือรับโอนจากลิ้นชักอื่น</span>
-                    </label>
-                  </div>
-                )}
-                {cashMoveDir === "OUT" && (
-                  <div className="pos-approve">
-                    <div className="pos-approve-why">เงินออกจากลิ้นชักต้องมีหัวหน้ากด PIN ทุกครั้ง</div>
-                    <div className="pos-approve-row">
-                      <select ref={cashApproverSelectRef} value={cashApproverId} onChange={(e) => setCashApproverId(e.target.value)}
-                              style={{ fontSize: 14 }}>
-                        <ApproverOptions session={session} permission="pos.cash.movement" excludeUserId={cashierId} placeholder="— ผู้อนุมัติ —" />
-                      </select>
-                      <input ref={cashApproverPinRef} type="password" inputMode="numeric" value={cashApproverPin}
-                             onChange={(e) => setCashApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
-                             placeholder="PIN หัวหน้า" style={{ fontSize: 14, textAlign: "center" }} />
-                    </div>
-                  </div>
-                )}
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
-                  <button onClick={() => void doCashMovement()} disabled={busy} style={{ padding: "9px 16px" }}>
-                    บันทึกรายการ
-                  </button>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                    ใช้เฉพาะเงินที่เข้า/ออกนอกการขาย · ทุกรายการเข้าสูตรเงินในลิ้นชักของกะนี้
-                  </span>
-                </div>
-                {cashMoves.length > 0 && (
-                  <div style={{ marginTop: 10, borderTop: "1px solid var(--pos-line)", paddingTop: 6 }}>
-                    {cashMoves.map((m) => (
-                      <div key={m.id} className="pos-move-row">
-                        <span>
-                          <span className={m.direction === "IN" ? "pos-move-dir--in" : "pos-move-dir--out"}>
-                            {m.direction === "IN" ? "เงินนอกยอดขายเข้า" : "ออก"}
-                          </span>{" "}
-                          · {m.reason}
-                          {m.approvedByName ? ` · อนุมัติ ${m.approvedByName}` : ""}
-                        </span>
-                        <span className="pos-num">฿{baht(m.amount)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* ---- เปิดลิ้นชักโดยไม่ขาย (8.0) ------------------------
-                  ห้ามไม่ได้จริง (ทุกลิ้นชักมีคันโยกฉุกเฉินใต้เครื่อง) จึงทำให้ทางที่
-                  ถูกต้องสะดวกกว่าทางลัด: กดปุ่มนี้แล้วลิ้นชักเปิดให้เลยถ้าต่อเครื่องพิมพ์ไว้ */}
-              <div className="pos-block">
-                <div className="pos-shift-head" style={{ marginBottom: 8 }}>
-                  <div className="pos-block-title" style={{ marginBottom: 0 }}>เปิดลิ้นชักโดยไม่ขาย</div>
-                  {shiftReport && (
-                    <span className="pos-chip">กะนี้ {shiftReport.noSaleCount} ครั้ง</span>
-                  )}
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <input
-                    ref={noSaleReasonRef}
-                    value={noSaleReason}
-                    onChange={(e) => setNoSaleReason(e.target.value)}
-                    maxLength={200}
-                    placeholder="เหตุผล เช่น แลกแบงก์ย่อยให้ลูกค้า"
-                    style={{ fontSize: 14, minWidth: 240, flex: 1 }}
-                  />
-                  <button onClick={() => void doNoSale()} disabled={busy} style={{ padding: "9px 16px" }}>
-                    บันทึก + เปิดลิ้นชัก
-                  </button>
-                </div>
-                <div className="pos-block-hint">ทุกครั้งที่เปิดจะถูกบันทึกและนับรวมในสรุปกะ</div>
-              </div>
-
-              {/* ---- สรุปกะ X-report (7.97) ---------------------------
-                  กระดาษที่ผู้จัดการเซ็นรับเงินจากแคชเชียร์ทุกกะ */}
-              <div className="pos-block">
-                <div className="pos-shift-head" style={{ marginBottom: 8 }}>
-                  <div className="pos-block-title" style={{ marginBottom: 0, flex: 1 }}>สรุปกะ</div>
-                  <button onClick={() => void loadShiftReport()} style={{ padding: "6px 14px", fontSize: 13, minHeight: 36 }}>
-                    ดูสรุปกะ
-                  </button>
-                  {shiftReport && (
-                    <>
-                      <button onClick={() => printBrowserTarget("shift", "pos-open-shift-report")} style={{ padding: "6px 14px", fontSize: 13, minHeight: 36 }}>
-                        พิมพ์
-                      </button>
-                      <button
-                        onClick={() => void downloadShiftReport(shiftReport.shiftId)}
-                        disabled={shiftExportBusy}
-                        style={{ padding: "6px 14px", fontSize: 13, minHeight: 36 }}
-                      >
-                        {shiftExportBusy ? "กำลังสร้างไฟล์…" : "ดาวน์โหลดรายละเอียดกะ"}
-                      </button>
-                    </>
-                  )}
-                </div>
-                {shiftReport && (
-                  <div id="pos-open-shift-report" className="pos-report">
-                    <div data-pos-print-only>
-                      <h1 style={{ margin: "0 0 4mm", fontSize: 22 }}>X Report · สรุปกะ</h1>
-                      <div style={{ marginBottom: "5mm", fontSize: 12 }}>
-                        กะ {shiftReport.shiftId} · เปิด {new Date(shiftReport.openedAt).toLocaleString("th-TH")}
-                      </div>
-                    </div>
-                    <div className="pos-report-meta">
-                      เครื่อง {shiftReport.deviceCode}{shiftReport.locationName ? ` · ${shiftReport.locationName}` : ""}
-                    </div>
-                    <div className="pos-report-grid">
-                      <span>ยอดขายสุทธิ · {shiftReport.billCount} บิล</span><span>฿{baht(shiftReport.salesTotal)}</span>
-                      <span>ส่วนลดรวม</span><span>฿{baht(shiftReport.discountTotal)}</span>
-                      {/* ยอดขายไม่รวมยอดปัดเศษ แต่เงินที่รับรวม — ไม่มีบรรทัดนี้ ผลรวมวิธีชำระ
-                          ด้านล่างจะไม่เท่ากับยอดขายด้านบนโดยไม่มีอะไรอธิบาย */}
-                      {shiftReport.roundingTotal !== 0 && (
-                        <>
-                          <span>ปัดเศษเงินสด</span><span>฿{baht(shiftReport.roundingTotal)}</span>
-                        </>
-                      )}
-                      <span>ยกเลิกบิล {shiftReport.voidCount} ใบ</span><span>฿{baht(shiftReport.voidTotal)}</span>
-                      <span>คืนสินค้า {shiftReport.returnCount} บิล</span><span>฿{baht(shiftReport.returnTotal)}</span>
-                    </div>
-                    <div className="pos-report-sep pos-report-grid">
-                      {shiftReport.byMethod.map((m) => (
-                        <Fragment key={m.method}>
-                          <span>{m.method} · {m.count} รายการ</span><span>฿{baht(m.amount)}</span>
-                        </Fragment>
-                      ))}
-                    </div>
-                    <div className="pos-report-sep pos-report-grid">
-                      {shiftReport.byCashier.map((c) => (
-                        <Fragment key={c.cashier}>
-                          <span>{c.cashier} · {c.billCount} บิล</span><span>฿{baht(c.amount)}</span>
-                        </Fragment>
-                      ))}
-                    </div>
-                    <div className="pos-report-sep pos-report-grid">
-                      <span>เงินตั้งต้น</span><span>฿{baht(shiftReport.openingFloat)}</span>
-                      <span>เงินนอกยอดขายเข้าลิ้นชัก</span><span>฿{baht(shiftReport.cashIn)}</span>
-                      <span>เงินออกจากลิ้นชัก</span><span>฿{baht(shiftReport.cashOut)}</span>
-                      <span>คืนเงินสด</span><span>฿{baht(shiftReport.cashRefunds)}</span>
-                      <span>ค่าใช้จ่ายหน้าร้าน · {shiftReport.expenseCount} รายการ</span>
-                      <span>฿{baht(shiftReport.expenseTotal)}</span>
-                      {shiftReport.personalExpenseCount > 0 && (
-                        <>
-                          <span style={{ color: "var(--pos-accent)" }}>
-                            ในจำนวนนี้เจ้าของสำรองจ่าย · {shiftReport.personalExpenseCount} รายการ
-                          </span>
-                          <span style={{ color: "var(--pos-accent)" }}>฿{baht(shiftReport.personalExpenseTotal)}</span>
-                        </>
-                      )}
-                      {shiftReport.pettyCashExpenseCount > 0 && (
-                        <>
-                          <span style={{ color: "var(--pos-money)" }}>
-                            ในจำนวนนี้จ่ายจากเงินสดย่อย · {shiftReport.pettyCashExpenseCount} รายการ
-                          </span>
-                          <span style={{ color: "var(--pos-money)" }}>฿{baht(shiftReport.pettyCashExpenseTotal)}</span>
-                        </>
-                      )}
-                      {shiftReport.openExpenseCount > 0 && (
-                        <>
-                          <span style={{ color: "var(--pos-warn)" }}>เงินเบิกยังไม่ปิดยอด · {shiftReport.openExpenseCount} รายการ</span>
-                          <span style={{ color: "var(--pos-warn)" }}>฿{baht(shiftReport.openExpenseAmount)}</span>
-                        </>
-                      )}
-                      <span>เปิดลิ้นชักโดยไม่ขาย</span><span>{shiftReport.noSaleCount} ครั้ง</span>
-                    </div>
-                    <div className="pos-report-sep">
-                      {shiftReport.expectedCashHidden ? (
-                        <div style={{ color: "var(--pos-muted)" }}>
-                          เงินสดที่ควรมี — ซ่อนไว้จนกว่าจะปิดกะ (โหมดนับปิดตา)
-                        </div>
-                      ) : (
-                        <div className="pos-report-grid pos-report-total">
-                          <span>เงินสดที่ควรมี</span><span>฿{baht(shiftReport.expectedCash ?? 0)}</span>
-                        </div>
-                      )}
-                      {shiftReport.countedCash != null && (
-                        <div className="pos-report-grid" style={{ marginTop: 3 }}>
-                          <span>นับได้</span><span>฿{baht(shiftReport.countedCash)}</span>
-                          <span>ส่วนต่าง</span>
-                          <span style={{ color: (shiftReport.cashVariance ?? 0) < 0 ? "var(--pos-danger)" : "var(--pos-money)" }}>
-                            ฿{baht(shiftReport.cashVariance ?? 0)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="pos-block-title">กะขายของเครื่องนี้</div>
-              <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                  <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
-                    เงินตั้งต้นในลิ้นชัก
-                    <PosHelp title="เงินตั้งต้น">
-                      เงินสดจริงที่ใส่ไว้สำหรับทอนก่อนเริ่มขาย ไม่ใช่ยอดขายและไม่ใช่วงเงินค่าใช้จ่าย
-                    </PosHelp>
-                  </span>
-                  <input
-                    ref={openingFloatRef}
-                    value={openingFloat}
-                    onChange={(e) => setOpeningFloat(e.target.value)}
-                    inputMode="decimal"
-                    placeholder="0.00"
-                    className="pos-num"
-                    style={{ fontSize: 15, width: 200, textAlign: "right" }}
-                  />
-                </label>
-                <button
-                  className="pos-shift-btn-primary"
-                  disabled={busy || !cashierId || !pin}
-                  onClick={() => void shiftAction("open")}
-                  style={{ padding: "10px 18px" }}
-                >
-                  เปิดกะ
-                </button>
-                {(!cashierId || !pin) && (
-                  <span style={{ fontSize: 13, color: "var(--pos-warn)", paddingBottom: 12 }}>
-                    เลือกผู้ขายและใส่ PIN ก่อน
-                  </span>
-                )}
-              </div>
-            </>
-          )}
-
-          <div className="pos-block">
-            <div className="pos-shift-head" style={{ marginBottom: 8 }}>
-              <div style={{ flex: 1 }}>
-                <div className="pos-block-title" style={{ marginBottom: 2 }}>ประวัติกะของเครื่องนี้</div>
-                <div className="pos-block-hint">ย้อนดู Z Report และดาวน์โหลดรายการต้นทางเมื่อต้องตรวจยอด</div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void loadShiftHistory()}
-                style={{ padding: "6px 12px", fontSize: 12, minHeight: 34 }}
-              >
-                {shiftHistoryLoaded ? "โหลดใหม่" : "ดูกะย้อนหลัง"}
-              </button>
-            </div>
-            {shiftHistoryLoaded && shiftHistory.length === 0 && (
-              <div className="pos-block-hint">ยังไม่มีกะของเครื่องนี้</div>
-            )}
-            {shiftHistory.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                {shiftHistory.map((row) => (
-                  <div
-                    key={row.id}
-                    style={{
-                      display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
-                      border: shiftReport?.shiftId === row.id ? "1px solid #91caff" : "1px solid var(--pos-line)",
-                      background: shiftReport?.shiftId === row.id ? "#e6f4ff" : "#fff",
-                      borderRadius: 10, padding: "9px 10px",
-                    }}
-                  >
-                    <div style={{ flex: "1 1 240px", minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>
-                        {new Date(row.openedAt).toLocaleDateString("th-TH")} · {new Date(row.openedAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}
-                        {row.closedAt ? `–${new Date(row.closedAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}` : ""}
-                      </div>
-                      <div className="pos-block-hint">
-                        {row.status === "CLOSED"
-                          ? `ปิดแล้ว${row.cashVariance == null ? "" : ` · ส่วนต่าง ฿${baht(row.cashVariance)}`}`
-                          : "กำลังเปิด"}
-                      </div>
-                    </div>
-                    <button type="button" onClick={() => void loadShiftReport(row.id)} style={{ padding: "6px 10px", fontSize: 12 }}>
-                      ดูสรุป
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void downloadShiftReport(row.id)}
-                      disabled={shiftExportBusy}
-                      style={{ padding: "6px 10px", fontSize: 12 }}
-                    >
-                      Excel รายละเอียด
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {!session?.shift && shiftReport && (
-            <div className="pos-block">
-              <div className="pos-shift-head" style={{ marginBottom: 8 }}>
-                <div style={{ flex: 1 }}>
-                  <div className="pos-block-title" style={{ marginBottom: 2 }}>Z Report ที่เลือก</div>
-                  <div className="pos-block-hint">
-                    เครื่อง {shiftReport.deviceCode}{shiftReport.locationName ? ` · ${shiftReport.locationName}` : ""}
-                  </div>
-                </div>
-                <button type="button" onClick={() => printBrowserTarget("shift", "pos-closed-shift-report")} style={{ padding: "6px 10px", fontSize: 12 }}>พิมพ์</button>
-                <button
-                  type="button"
-                  onClick={() => void downloadShiftReport(shiftReport.shiftId)}
-                  disabled={shiftExportBusy}
-                  style={{ padding: "6px 10px", fontSize: 12 }}
-                >
-                  ดาวน์โหลดรายละเอียดกะ
-                </button>
-              </div>
-              <div id="pos-closed-shift-report" className="pos-report">
-                <div data-pos-print-only>
-                  <h1 style={{ margin: "0 0 4mm", fontSize: 22 }}>Z Report · สรุปปิดกะ</h1>
-                  <div style={{ marginBottom: "5mm", fontSize: 12 }}>
-                    กะ {shiftReport.shiftId} · เปิด {new Date(shiftReport.openedAt).toLocaleString("th-TH")}
-                    {shiftReport.closedAt ? ` · ปิด ${new Date(shiftReport.closedAt).toLocaleString("th-TH")}` : ""}
-                  </div>
-                </div>
-                <div className="pos-report-grid">
-                  <span>ยอดขายสุทธิ · {shiftReport.billCount} บิล</span><span>฿{baht(shiftReport.salesTotal)}</span>
-                  <span>คืนสินค้า · {shiftReport.returnCount} บิล</span><span>฿{baht(shiftReport.returnTotal)}</span>
-                  <span>เงินสดที่ควรมี</span><span>฿{baht(shiftReport.expectedCash ?? 0)}</span>
-                  <span>เงินสดที่นับได้</span><span>฿{baht(shiftReport.countedCash ?? 0)}</span>
-                  <span>ส่วนต่าง</span>
-                  <span style={{ color: (shiftReport.cashVariance ?? 0) < 0 ? "var(--pos-danger)" : "var(--pos-money)" }}>
-                    ฿{baht(shiftReport.cashVariance ?? 0)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === "settings" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {hasDesktopCustomerDisplayBridge() && <CustomerDisplaySettings />}
-          {session?.businessArchetype === "restaurant" && (
-            <div>
-              <div style={{ fontWeight: 500, marginBottom: 8 }}>เสียงเตือนออร์เดอร์เข้า</div>
-              <div style={{ fontSize: 13, color: "#555", marginBottom: 8 }}>
-                ตั้งค่าเฉพาะเครื่องนี้ — เครื่องขายกับจอครัวตั้งคนละแบบได้
-              </div>
-              <button type="button" className="pos-btn" onClick={() => setAlertSettingsOpen(true)}>
-                {alerts.settings.enabled ? "เสียงเตือน: เปิด · ตั้งค่า" : "เสียงเตือน: ปิด · ตั้งค่า"}
-              </button>
-            </div>
-          )}
+      <section className={`pos-card pos-pane pos-work-panel${tab === "sell" ? " pos-sale-basket" : ""}${tab === "returns" ? " pos-returns-workspace" : ""}`}>
+      {tab === "returns" && (
+        <header className="pos-returns-header">
           <div>
-            <div style={{ fontWeight: 500, marginBottom: 8 }}>ผู้ขายที่เครื่องนี้</div>
-            {/* ช่องจริงอยู่แถบบนช่องเดียว — มีสองที่แล้วสับสนว่าต้องกรอกอันไหน */}
-            <div style={{ fontSize: 13, color: "#555" }}>
-              {currentCashierName ? `กำลังขายในชื่อ ${currentCashierName}` : "ยังไม่ได้เลือกผู้ขาย"}
-              {currentCashierName && !pin ? " · ยังไม่ใส่ PIN" : ""}
+            <div className="pos-returns-header-title">
+              <h2>{posText("คืนสินค้า")}</h2>
+              <PosHelp title={posText("คืนสินค้าและคืนเงินจริง")}>
+                {posText("คืนสินค้าจะบันทึกของกลับก่อน เงินสดถือว่าคืนทันที ส่วน QR บัตร โอน และวอลเล็ทต้องกรอกเลขอ้างอิงเพื่อยืนยันคืนเงินจริงอีกครั้ง") + " "}
+              </PosHelp>
             </div>
-            <div style={{ fontSize: 12, color: "#888", marginTop: 6 }}>
-              เปลี่ยนผู้ขาย/ใส่ PIN ได้ที่แถบด้านบน · PIN เก็บในหน่วยความจำเท่านั้น รีเฟรชหน้าแล้วต้องใส่ใหม่
-            </div>
+            <p>{posText("ขั้นที่ 1 — ค้นหาใบเสร็จเดิมก่อน")}</p>
           </div>
-
-          <div>
-            <div style={{ fontWeight: 500, marginBottom: 8 }}>เครื่องพิมพ์และลิ้นชัก</div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              {isWebUsbSupported() ? (
-                <button onClick={() => void setupPrinter()} style={{ padding: "8px 14px", fontSize: 13 }}>
-                  {printerReady ? "เครื่องพิมพ์ ✓ — เปลี่ยนเครื่อง" : "ตั้งค่าเครื่องพิมพ์"}
-                </button>
-              ) : (
-                <span style={{ fontSize: 13, color: "#888" }}>
-                  เบราว์เซอร์นี้ไม่รองรับ WebUSB — จะพิมพ์ผ่านหน้าต่างพิมพ์ของเบราว์เซอร์แทน
-                </span>
-              )}
-              {/* เดิมตรงนี้เป็นปุ่มเปิดลิ้นชักเปล่า ๆ ซึ่งเปิดได้โดยไม่มีบันทึกอะไรเลย —
-                  เป็นรูที่ทำให้การนับปิดตากับบันทึก no-sale ไร้ความหมาย
-                  ย้ายไปแท็บกะ ซึ่งบังคับเหตุผล + PIN ก่อนเปิด (8.0) */}
-              {printerReady && (
-                <button onClick={() => switchTab("shift")} style={{ padding: "8px 14px", fontSize: 13 }}>
-                  เปิดลิ้นชัก → ไปที่แท็บกะ
-                </button>
-              )}
-              {/* จอลูกค้า (8.6) — เปิดเป็นหน้าต่างใหม่แล้วลากไปจอที่สอง
-                  ใช้ BroadcastChannel จึงต้องเป็นเบราว์เซอร์เดียวกัน ไม่ใช่เครื่องอื่น */}
-              {!hasDesktopCustomerDisplayBridge() && (
-                <button
-                  onClick={() => window.open("/pos/display", "bms-pos-display", "width=1024,height=768")}
-                  style={{ padding: "8px 14px", fontSize: 13 }}
-                  title="เปิดหน้าต่างสำหรับจอที่หันไปทางลูกค้า"
-                >
-                  เปิดจอลูกค้า
-                </button>
-              )}
-              <button
-                onClick={() => window.open("/pos/manual", "bms-pos-manual", "width=980,height=900")}
-                style={{ padding: "8px 14px", fontSize: 13 }}
-                title="เปิดคู่มือแคชเชียร์ในแท็บใหม่"
-              >
-                เปิดคู่มือแคชเชียร์
+          <div className="pos-returns-header-status">
+            {session?.shift && <span>{posText("กะนี้คืนแล้ว") + " "}{shiftReturnSummary.count} {" " + posText("บิล · ฿")}{baht(shiftReturnSummary.total)}</span>}
+            {shiftReturnSummary.pendingCount > 0 && (
+              <button type="button" className="pos-ret-btn" onClick={openPendingRefundQueue}>
+                {posText("รอยืนยันคืนเงินจริง") + " "}{shiftReturnSummary.pendingCount} {" " + posText("รายการ")}
               </button>
-              <button onClick={() => void loadLastReceiptFromServer()} style={{ padding: "8px 14px", fontSize: 13 }}>
-                โหลดบิลล่าสุดจากเซิร์ฟเวอร์
-              </button>
-              {receipt && (
-                <button onClick={() => setReceiptModalOpen(true)} style={{ padding: "8px 14px", fontSize: 13 }}>
-                  ดูใบเสร็จล่าสุด
-                </button>
-              )}
-            </div>
+            )}
           </div>
-
-          <div>
-            <div style={{ fontWeight: 500, marginBottom: 8 }}>เครื่องขาย</div>
-            <div style={{ fontSize: 13, color: "#555", lineHeight: 1.9 }}>
-              <div>{session?.location?.name ?? "—"} · สาขา {session?.location?.branchCode ?? "—"}</div>
-              <div>{session?.device.code}{session?.device.registeredPosNo ? ` · POS#${session.device.registeredPosNo}` : ""}</div>
-            </div>
-            <button onClick={unpair} style={{ padding: "8px 14px", fontSize: 13, marginTop: 8 }}>
-              เลิกจับคู่เครื่องนี้
-            </button>
-          </div>
-        </div>
+        </header>
       )}
-
-      {tab === "sell" && (<>
-          {/* บิลที่พักไว้ (7.97) — โผล่เฉพาะตอนมีจริง ไม่กินที่ตอนไม่มี
-              แถวเดียวต่อบิล กดที่ชื่อ = เรียกกลับ ปุ่ม ✕ = ทิ้ง */}
-          {parked.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
-              <div style={{ fontSize: 12, color: "var(--pos-muted)" }}>บิลที่พักไว้ ({parked.length})</div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {parked.map((row) => (
-                  <div key={row.id} style={{
-                    display: "flex", alignItems: "center", gap: 6,
-                    border: "1px solid var(--pos-line)", borderRadius: 8, padding: "4px 6px 4px 10px",
-                    opacity: row.pharmacyReview && !row.pharmacyReview.canResume ? 0.8 : 1,
-                  }}>
-                    <button
-                      type="button"
-                      onClick={() => void doResumeParked(row.id)}
-                      disabled={Boolean(row.pharmacyReview && !row.pharmacyReview.canResume)}
-                      title={
-                        row.pharmacyReview && !row.pharmacyReview.canResume
-                          ? pharmacyReviewBlockedResumeMessage(row.pharmacyReview.caseCode, row.pharmacyReview.status)
-                          : undefined
-                      }
-                      style={{
-                        background: "none",
-                        border: "none",
-                        padding: 0,
-                        fontSize: 13,
-                        cursor: row.pharmacyReview && !row.pharmacyReview.canResume ? "not-allowed" : "pointer",
-                        color: "inherit",
-                      }}
-                    >
-                      {row.label} · {row.itemCount} ชิ้น · ฿{baht(row.subtotalHint)}
-                      {row.pharmacyReview ? ` · เคส ${row.pharmacyReview.caseCode} · ${pharmacyReviewStatusLabel(row.pharmacyReview.status)}` : ""}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`ทิ้งบิลพัก ${row.label}`}
-                      onClick={() => void doDropParked(row.id)}
-                      className="pos-btn-ghost"
-                      style={{ padding: "2px 8px" }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {/* ช่องเดียวจบ: เดิมมี "ยิงบาร์โค้ด" กับ "ค้นชื่อสินค้า" แยกกัน ซึ่งทับกัน
-              ตั้งแต่ช่องยิงรับ SKU ได้ด้วย — พนักงานใหม่ลังเลว่าพิมพ์ช่องไหน
-              ตอนนี้: พิมพ์ไปก็ค้นชื่อให้ไปด้วย · Enter = ตีความเป็นบาร์โค้ด/รหัสตรง ๆ */}
-          <div className="pos-scan">
-          <ScanBarcodeIcon />
-          <PosProductSearchInput
-            ref={scanRef}
-            lookupMode={lookupMode}
-            onQueryChange={setSearchTerm}
-            onSubmit={submitManualScan}
-          />
-          {session?.device.scanner.mode === "PREFIX" && (
-            <span className="pos-scan-shortcut" aria-label={`คีย์เริ่มสแกน ${session.device.scanner.prefixKey}`}>
-              {session.device.scanner.prefixKey}
-            </span>
-          )}
-          {/* โหมดเทส — ไม่มีเครื่องสแกนจริงก็ยังทดสอบขายได้ด้วยกล้องมือถือ
-              โผล่เฉพาะเบราว์เซอร์ที่รองรับจริง (เช็คหลัง mount ใน cameraScan.ts)
-              ไอคอนล้วนทรงกลม: แยกจากกรอบสี่เหลี่ยมของช่องยิงให้อ่านเป็นปุ่มคนละหน้าที่
-              จุดส้มมุมบน = ยังเป็นของทดลอง (ส้ม = ต้องดู ตามสีสื่อความหมายของจอนี้) */}
-          {cameraSupported && (
-            <button
-              type="button"
-              onClick={() => {
-                setCameraError("");
-                setCameraModalOpen(true);
-              }}
-              title="สแกนด้วยกล้องมือถือ (โหมดเทส)"
-              aria-label="สแกนด้วยกล้องมือถือ (โหมดเทส)"
-              className="pos-cam-btn"
-            >
-              <span aria-hidden="true" className="pos-cam-dot" />
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z" />
-                <circle cx="12" cy="13" r="3.2" />
-              </svg>
-            </button>
-          )}
-          </div>
-          {(searching || searchResults.length > 0 || searchTerm.trim().length >= 2) && (
-            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-              {searching && <div style={{ fontSize: 12, color: "#666" }}>กำลังค้นสินค้า…</div>}
-              {!searching && searchResults.length === 0 && searchTerm.trim().length >= 2 && (
-                <div style={{ fontSize: 12, color: "#999" }}>ไม่พบสินค้าที่พร้อมขายจากคำค้นนี้</div>
-              )}
-              {searchResults.map((item) => (
-                <button
-                  key={item.sku}
-                  onClick={() => {
-                    const sizes = item.availableSizes.filter((v) => v.available > 0);
-                    if (sizes.length === 1) {
-                      enqueueScan(item.sku, "manual", sizes[0].size);
-                      scanRef.current?.clear();
-                      setSearchTerm("");
-                      setSearchResults([]);
-                    }
-                  }}
-                  style={{
-                    border: "1px solid #eee",
-                    borderRadius: 8,
-                    background: "#fafafa",
-                    padding: "10px 12px",
-                    textAlign: "left",
-                  }}
-                >
-                  <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                    <ProductThumb
-                      url={item.imageUrl}
-                      alt={item.name}
-                      onPreview={(url) => setImagePreview({ url, label: item.name })}
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 500 }}>{item.name}</div>
-                      <div style={{ fontSize: 12, color: "#666" }}>
-                        {item.sku} · ฿{baht(item.price)} · เหลือ {item.availableTotal}
-                        {item.availableSizes.length > 0
-                          ? ` · ${item.availableSizes.map((v) => `${v.size}:${v.available}`).join(" / ")}`
-                          : ""}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-                    {item.availableSizes.filter((v) => v.available > 0).map((variant) => (
-                      <span
-                        key={`${item.sku}-${variant.size}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          enqueueScan(item.sku, "manual", variant.size);
-                          scanRef.current?.clear();
-                          setSearchTerm("");
-                          setSearchResults([]);
-                        }}
-                        style={{
-                          padding: "4px 8px",
-                          borderRadius: 999,
-                          border: "1px solid #d9d9d9",
-                          fontSize: 12,
-                          background: "#fff",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {variant.size} ({variant.available})
-                      </span>
-                    ))}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="pos-sale-basket-head">
-            <div>
-              <div className="pos-sale-basket-title">รายการขาย</div>
-              <div className="pos-sale-basket-meta">
-                {cart.length === 0
-                  ? (boardGameCheckout ? `บิลเวลาเล่น ${boardGameCheckout.tableName}` : "ยังไม่มีรายการ")
-                  : `${cart.length} รายการ · ${itemCount} ชิ้น`}
-                {session?.device.registeredPosNo ? ` · POS#${session.device.registeredPosNo}` : ""}
-              </div>
-            </div>
-            <div className="pos-sale-basket-actions">
-              <button
-                type="button"
-                disabled={hasPendingOrderWrite || cart.length === 0}
-                onClick={() => setParkOpen(true)}
-              >
-                <svg className="pos-sale-action-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <rect x="6" y="4" width="4" height="16" rx="1" />
-                  <rect x="14" y="4" width="4" height="16" rx="1" />
-                </svg>
-                <span>พักบิล</span>
-                <kbd>F2</kbd>
-              </button>
-              <button
-                type="button"
-                aria-pressed={lookupMode}
-                onClick={() => { setLookupMode((v) => !v); setLookup(null); scanRef.current?.focus(); }}
-              >
-                <svg className="pos-sale-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M4 8l8-4 8 4-8 4z" />
-                  <path d="M4 8v8l8 4 8-4V8M12 12v8" />
-                </svg>
-                <span>{lookupMode ? "ออกจากโหมดเช็คของ" : "เช็คของ"}</span>
-                <kbd>F5</kbd>
-              </button>
-            </div>
-          </div>
-
-          {lookup && (
-            <div style={{ marginTop: 10, border: "1px solid #ffe58f", background: "#fffbe6", borderRadius: 8, padding: 12 }}>
-              <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-                <ProductThumb
-                  url={lookup.imageUrl}
-                  alt={lookup.productName}
-                  size={64}
-                  onPreview={(url) => setImagePreview({ url, label: lookup.productName })}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 15, fontWeight: 500 }}>{lookup.productName}</div>
-                  <div style={{ fontSize: 13, color: "#666", marginTop: 2 }}>
-                    {lookup.sku}
-                    {lookup.size && lookup.size !== "-" ? ` · ไซซ์ ${lookup.size}` : ""} · {lookup.unitName}
-                  </div>
-                  <div style={{ marginTop: 8, display: "flex", gap: 20, alignItems: "baseline" }}>
-                    <span style={{ fontSize: 20, fontWeight: 500 }}>฿{baht(lookup.packPrice)}</span>
-                    <span style={{ fontSize: 15, color: lookup.available > 0 ? "#237804" : "#a8071a" }}>
-                      {lookup.available > 0 ? `เหลือ ${lookup.available}` : "หมด"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                {lookup.available > 0 && (
-                  <button
-                    onClick={() => {
-                      chooseModifiers(lookup);
-                      setLookup(null);
-                      setLookupMode(false);
-                      scanRef.current?.focus();
-                    }}
-                    style={{ padding: "8px 16px" }}
-                  >
-                    เพิ่มลงตะกร้า
-                  </button>
-                )}
-                <button onClick={() => setLookup(null)} style={{ padding: "8px 16px" }}>ปิด</button>
-              </div>
-            </div>
-          )}
-          <div className="pos-sale-lines">
-            {cart.length > 0 && (
-              <div className="pos-sale-line-header" aria-hidden="true">
-                <span>สินค้า</span>
-                <span>ราคา</span>
-                <span>จำนวน</span>
-                <span>รวม</span>
-              </div>
-            )}
-            {cart.map((l) => (
-              <div key={l.key} className="pos-line-item">
-                <div className="pos-line-product">
-                  <ProductThumb
-                    url={l.imageUrl}
-                    alt={l.receiptName}
-                    size={52}
-                    onPreview={(url) => setImagePreview({ url, label: l.receiptName })}
-                  />
-                  <div className="pos-line-product-copy">
-                  <div className="pos-line-name">
-                    <span>{l.receiptName}</span>
-                    {/* ไซซ์ต้องเห็นเสมอ: สินค้าตัวเดียวกันคนละไซซ์ (10 เม็ด / 100 เม็ด)
-                        เคยแสดงเหมือนกันทุกอย่างจนดูเป็นรายการซ้ำ และหยิบผิดขวดได้ */}
-                    {l.size && l.size !== "-" && (
-                      /* ไซซ์สลับสีตาม sku+size ให้สองไซซ์ของยาตัวเดียวกันไม่ซ้ำสี */
-                      <span className={`pos-badge${l.size.length % 2 === 0 ? " pos-badge--alt" : ""}`}>
-                        {l.size}
-                      </span>
-                    )}
-                  </div>
-                  <div className="pos-line-meta">
-                    {promoBySku.has(variantPricingKey(l.sku, l.size)) && l.baseQty <= 1 ? (
-                    <>
-                      โปรโมชัน · {promoBySku.get(variantPricingKey(l.sku, l.size))!.freeQty > 0
-                        ? `ได้ฟรี ${promoBySku.get(variantPricingKey(l.sku, l.size))!.freeQty} ${l.unitName}`
-                        : `ประหยัด ฿${baht(promoBySku.get(variantPricingKey(l.sku, l.size))!.saved)}`}
-                      {promoBySku.get(variantPricingKey(l.sku, l.size))!.saved === 0 && " (ยังไม่ครบเงื่อนไข)"}
-                    </>
-                  ) : tierPriceByKey.has(l.key) ? (
-                      <>
-                        <span style={{ textDecoration: "line-through", opacity: 0.6 }}>฿{baht(cartLineCharge(l, undefined).unitPrice)}</span>{" "}
-                        ฿{baht(cartLineCharge(l, tierPriceByKey.get(l.key)).unitPrice)} × {cartLineCharge(l, undefined).chargedQty} {l.unitName} · ราคาส่ง
-                      </>
-                    ) : (
-                      <>฿{baht(cartLineCharge(l, undefined).unitPrice)} × {cartLineCharge(l, undefined).chargedQty} {l.unitName} · เหลือ {l.available}</>
-                    )}
-                  </div>
-                  {(l.modifierCodes?.length ?? 0) > 0 && (
-                    <div style={{ marginTop: 4, color: "#176b52", fontSize: 12, fontWeight: 600 }}>
-                      ตัวเลือก: {l.modifierCodes!.map((code) =>
-                        l.modifiers?.find((modifier) => modifier.code === code)?.name ?? code
-                      ).join(" · ")}
-                    </div>
-                  )}
-                  {/* เลขเครื่อง (8.3) — กางเฉพาะสินค้าที่เปิดโหมดนี้
-                      หนึ่งช่องต่อหนึ่งชิ้น เพราะพนักงานยิงกล่องทีละใบ ไม่ใช่พิมพ์รวมกัน
-                      ช่องที่ยังว่างเห็นได้ทันทีว่าเหลืออีกกี่กล่องต้องยิง */}
-                  {l.serialTracked && (
-                    <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
-                      <div style={{ fontSize: 11, color: "var(--pos-muted)", display: "flex", alignItems: "center" }}>
-                        เลขเครื่องของสินค้าทุกชิ้น
-                        <PosHelp title="เลขเครื่อง / Serial">
-                          ต้องกรอกให้ครบหนึ่งเลขต่อหนึ่งชิ้น เลขเดิมที่เคยขายแล้วหรือเลขซ้ำในบิลเดียวกันจะถูกปฏิเสธ
-                        </PosHelp>
-                      </div>
-                      {Array.from({ length: l.packQty * l.baseQty }).map((_, i) => (
-                        <input
-                          key={i}
-                          value={l.serials?.[i] ?? ""}
-                          onChange={(e) => {
-                            const value = e.target.value.trim();
-                            setCart((cur) => cur.map((row) => {
-                              if (row.key !== l.key) return row;
-                              const next = [...(row.serials ?? [])];
-                              next[i] = value;
-                              return { ...row, serials: next };
-                            }));
-                          }}
-                          placeholder={`เลขเครื่องชิ้นที่ ${i + 1}`}
-                          style={{ padding: "6px 8px", fontSize: 12 }}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  </div>
-                </div>
-                <div className="pos-line-unit-price">
-                  ฿{baht(cartLineCharge(l, tierPriceByKey.get(l.key)).unitPrice)}
-                </div>
-                <div className="pos-qty">
-                  <button onClick={() => changeQty(l.key, -1)} aria-label="ลดจำนวน">−</button>
-                  <span className="pos-qty-value">{l.packQty}</span>
-                  <button onClick={() => changeQty(l.key, 1)} aria-label="เพิ่มจำนวน">+</button>
-                </div>
-                <div className="pos-line-amount">
-                  {/* โปรแสดงยอดรวมครั้งเดียวต่อ SKU+ไซซ์ */}
-                  {promoBySku.has(variantPricingKey(l.sku, l.size)) && l.baseQty <= 1
-                    ? (cart.findIndex((x) => x.sku === l.sku && x.size === l.size) === cart.indexOf(l)
-                        ? `฿${baht(promoBySku.get(variantPricingKey(l.sku, l.size))!.amount)}`
-                        : "—")
-                    : `฿${baht(cartLineCharge(l, tierPriceByKey.get(l.key)).amount)}`}
-                </div>
-              </div>
-            ))}
-            {cart.length === 0 && !boardGameCheckout && (
-              <div className="pos-sale-empty" role="status">
-                <span className="pos-sale-empty-icon" aria-hidden="true">▣</span>
-                <strong>ยังไม่มีสินค้าในบิล</strong>
-                <span>ยิงบาร์โค้ดหรือค้นหาสินค้าเพื่อเริ่มขาย</span>
-              </div>
-            )}
-          </div>
-      </>)}
-
       {/* บิลเก่าอยู่แท็บ "คืน" — ตะกร้าที่กำลังขายไม่ถูกดันหาย และคอลัมน์ขวา
           (ยอด + ปุ่มชำระ) ยังอยู่ที่เดิม กดจ่ายให้ลูกค้าคนแรกได้ระหว่างค้นบิลคืนของ */}
       {tab === "returns" && (<>
-          <div className="pos-ret" style={{ marginTop: 14, borderTop: "1px solid var(--pos-line)", paddingTop: 12 }}>
+          <div className="pos-ret pos-returns-main">
+            <div className="pos-returns-search-heading">
+              <h3>{posText("ค้นบิลย้อนหลัง")}</h3>
+              <p>{posText("ไม่รู้เลขใบเสร็จก็หาได้: ยิงบาร์โค้ดสินค้า, พิมพ์ SKU, ชื่อสมาชิก, รหัสสมาชิก หรือเบอร์โทร · เมื่อมีคำค้น ระบบจะค้นย้อนหลังทุกช่องทางและทุกสาขาในร้านให้")}</p>
+            </div>
             <div className="pos-ret-hint">
               <span className="pos-ret-hint-icon" aria-hidden="true">🧾</span>
               <div>
-                <div className="pos-ret-hint-title">ขั้นที่ 1 — ค้นหาใบเสร็จเดิมก่อน</div>
-                <div className="pos-ret-hint-body">พิมพ์หรือยิงข้อมูลในช่องค้นด้านล่างนี้ก่อนทุกครั้ง ถ้าเจอบิลแล้ว ให้คืนจากใบเสร็จแทนการคืนไม่มีใบเสร็จ</div>
+                <div className="pos-ret-hint-title">{posText("ขั้นที่ 1 — ค้นหาใบเสร็จเดิมก่อน")}</div>
+                <div className="pos-ret-hint-body">{posText("พิมพ์หรือยิงข้อมูลในช่องค้นด้านล่างนี้ก่อนทุกครั้ง ถ้าเจอบิลแล้ว ให้คืนจากใบเสร็จแทนการคืนไม่มีใบเสร็จ")}</div>
               </div>
             </div>
             <div className="pos-ret-search">
               <button type="button" className="pos-ret-toggle" onClick={() => setRecentOpen((v) => !v)}>
-                {recentOpen ? "▾" : "▸"} {returnReceiptFilter === "pending" ? "บิลที่ยังค้างยืนยัน" : "บิลล่าสุด"} ({visibleRecentReceipts.length})
+                {recentOpen ? "▾" : "▸"} {returnReceiptFilter === "pending" ? posText("บิลที่ยังค้างยืนยัน") : posText("บิลล่าสุด")} ({visibleRecentReceipts.length})
               </button>
               <div className="pos-ret-search-field">
-                <label htmlFor="pos-recent-sales-query">ค้นบิลย้อนหลัง</label>
+                <label htmlFor="pos-recent-sales-query">{posText("ค้นบิลย้อนหลัง")}</label>
                 <input
                   id="pos-recent-sales-query"
                   value={recentSalesQuery}
                   onChange={(e) => setRecentSalesQuery(e.target.value)}
-                  placeholder="ค้นเลขบิล / barcode สินค้า / SKU / สมาชิก / เบอร์โทร"
+                  placeholder={posText("ค้นเลขบิล / barcode สินค้า / SKU / สมาชิก / เบอร์โทร")}
                 />
               </div>
-            </div>
-            <div className="pos-ret-help">
-              ไม่รู้เลขใบเสร็จก็หาได้: ยิงบาร์โค้ดสินค้า, พิมพ์ SKU, ชื่อสมาชิก, รหัสสมาชิก หรือเบอร์โทร
-              · เมื่อมีคำค้น ระบบจะค้นย้อนหลังทุกช่องทางและทุกสาขาในร้านให้
             </div>
             {visibleRecentReceipts.length > 0 && (
               <div className="pos-ret-list" style={{ display: recentOpen ? "flex" : "none" }}>
@@ -8831,7 +7523,7 @@ export default function PosPage() {
                   // แถบสีข้างซ้าย + ป้ายกลม อ่านสถานะได้ก่อนอ่านตัวหนังสือ
                   // ยกเลิก ≠ คืนแล้ว — คนอ่านรายงานต้องแยกออกตั้งแต่ตรงนี้
                   const statusKind = row.voidedAt ? "void" : row.orderStatus === "RETURNED" ? "returned" : "ok";
-                  const statusLabel = row.voidedAt ? "ยกเลิกแล้ว" : row.orderStatus === "RETURNED" ? "คืนแล้ว" : "สำเร็จ";
+                  const statusLabel = row.voidedAt ? posText("ยกเลิกแล้ว") : row.orderStatus === "RETURNED" ? posText("คืนแล้ว") : posText("สำเร็จ");
                   return (
                   <article
                     key={row.orderId ?? `recent-${idx}`}
@@ -8844,58 +7536,58 @@ export default function PosPage() {
                     <div className="pos-ret-head">
                       <div style={{ minWidth: 0 }}>
                         <div className="pos-ret-id">
-                          <span className="pos-ret-docno">{row.docNo ?? row.orderId ?? "บิล POS"}</span>
+                          <span className="pos-ret-docno">{row.docNo ?? row.orderId ?? posText("บิล POS")}</span>
                           {row.orderStatus && (
                             <span className={`pos-ret-pill pos-ret-pill--${statusKind}`}>{statusLabel}</span>
                           )}
                           {row.offlineTenderedAt && (
-                            <span className="pos-ret-pill pos-ret-pill--ok">ออฟไลน์ · ซิงก์แล้ว</span>
+                            <span className="pos-ret-pill pos-ret-pill--ok">{posText("ออฟไลน์ · ซิงก์แล้ว")}</span>
                           )}
                         </div>
                         {/* ย่อเหลือบรรทัดเดียว — รายการบิลมีไว้ให้ "หาบิลเจอ" ไม่ใช่ให้อ่านทั้งใบ
                             เลขอ้างอิงการชำระเงินอ่านได้ในใบเสร็จ ไม่ต้องกินที่ตรงนี้ */}
                         <div className="pos-ret-meta">
-                          {row.at} · {row.paymentLabel} · {row.lines.slice(0, 2).map((line) => `${line.packQty}× ${receiptVariantLabel(line)}`).join(" · ")}
+                          {row.atIso ? new Date(row.atIso).toLocaleString(posText.locale) : row.at} · {row.payments.length > 1 ? posText("จ่ายหลายวิธี") : row.payments[0] ? posPaymentMethodLabel(row.payments[0].method, posText.language) : row.paymentLabel} · {row.lines.slice(0, 2).map((line) => `${line.packQty}× ${receiptVariantLabel(line)}`).join(" · ")}
                           {row.lines.length > 2 ? ` · +${row.lines.length - 2}` : ""}
                         </div>
                         {(row.memberNo || row.memberName || row.memberPhone) && (
                           <div className="pos-ret-store">
-                            สมาชิก {row.memberNo ?? "—"} · {row.memberName ?? "ไม่ระบุชื่อ"}{row.memberPhone ? ` · ${row.memberPhone}` : ""}
+                            {posText("สมาชิก") + " "}{row.memberNo ?? "—"} · {row.memberName ?? posText("ไม่ระบุชื่อ")}{row.memberPhone ? ` · ${row.memberPhone}` : ""}
                           </div>
                         )}
                         <div className={`pos-ret-store${crossBranch ? " pos-ret-store--offsite" : ""}`}>
-                          ช่องทาง {row.sourceChannel ?? "pos"} · ขายที่ {row.storeName ?? "ไม่ทราบสาขา"}{row.branchCode ? ` (${row.branchCode})` : ""}{row.posLabel ? ` · POS#${row.posLabel}` : ""}
+                          {posText("ช่องทาง") + " "}{row.sourceChannel ?? "pos"} {" " + posText("· ขายที่") + " "}{row.storeName ?? posText("ไม่ทราบสาขา")}{row.branchCode ? ` (${row.branchCode})` : ""}{row.posLabel ? ` · POS#${row.posLabel}` : ""}
                           {row.returnBlockedReason === "MARKETPLACE_MANAGED"
-                            ? " · ต้องคืนผ่าน marketplace ต้นทาง"
+                            ? posText(" · ต้องคืนผ่าน marketplace ต้นทาง")
                             : crossBranch
-                              ? " · คืนข้ามสาขาต้องให้ผู้มีสิทธิ์คนที่สองอนุมัติ"
+                              ? posText(" · คืนข้ามสาขาต้องให้ผู้มีสิทธิ์คนที่สองอนุมัติ")
                               : !soldOnThisDevice && row.sourceChannel === "pos"
-                                ? " · เป็นบิลจาก POS เครื่องอื่นในสาขาเดียวกัน"
+                                ? posText(" · เป็นบิลจาก POS เครื่องอื่นในสาขาเดียวกัน")
                                 : ""}
                         </div>
                       </div>
                       <div className="pos-ret-money">
                         <div className="pos-ret-money-label">
-                          {refundSummary.hasReturnActivity ? "ยอดขายเดิม" : "ยอดบิล"}
+                          {refundSummary.hasReturnActivity ? posText("ยอดขายเดิม") : posText("ยอดบิล")}
                         </div>
                         <div className="pos-ret-money-total">฿{baht(row.total)}</div>
                         {refundSummary.hasReturnActivity && (
-                          <div className="pos-ret-money-net">เหลือสุทธิ ฿{baht(refundSummary.remainingAfterRefund)}</div>
+                          <div className="pos-ret-money-net">{posText("เหลือสุทธิ ฿")}{baht(refundSummary.remainingAfterRefund)}</div>
                         )}
                       </div>
                     </div>
 
                     {refundSummary.hasReturnActivity && (
                       <div className="pos-ret-summary">
-                        <span>บิลขายเดิม <b>฿{baht(row.total)}</b></span>
+                        <span>{posText("บิลขายเดิม") + " "}<b>฿{baht(row.total)}</b></span>
                         <span className="pos-ret-summary-sep">·</span>
-                        <span>คืนแล้ว <b>฿{baht(refundSummary.refundedTotal)}</b></span>
+                        <span>{posText("คืนแล้ว") + " "}<b>฿{baht(refundSummary.refundedTotal)}</b></span>
                         <span className="pos-ret-summary-sep">·</span>
-                        <span>คงเหลือหลังคืน <b className="pos-ret-summary-ok">฿{baht(refundSummary.remainingAfterRefund)}</b></span>
+                        <span>{posText("คงเหลือหลังคืน") + " "}<b className="pos-ret-summary-ok">฿{baht(refundSummary.remainingAfterRefund)}</b></span>
                         {refundSummary.pendingRefundTotal > 0 && (
                           <>
                             <span className="pos-ret-summary-sep">·</span>
-                            <span>รอยืนยันคืนเงินจริง <b>฿{baht(refundSummary.pendingRefundTotal)}</b></span>
+                            <span>{posText("รอยืนยันคืนเงินจริง") + " "}<b>฿{baht(refundSummary.pendingRefundTotal)}</b></span>
                           </>
                         )}
                       </div>
@@ -8906,29 +7598,28 @@ export default function PosPage() {
                         {(row.refunds ?? []).map((refund) => (
                           <div className="pos-ret-refund-row" key={refund.id}>
                             <span className="pos-ret-refund-method">
-                              {posPaymentMethodLabel(refund.method)} · ฿{baht(refund.amount)}
+                              {posPaymentMethodLabel(refund.method, posText.language)} · ฿{baht(refund.amount)}
                             </span>
                             <span className={`pos-ret-refund-status${refund.status === "COMPLETED" ? " pos-ret-refund-status--ok" : ""}`}>
-                              {refund.status === "COMPLETED" ? "คืนแล้ว" : "รอยืนยัน"}
+                              {refund.status === "COMPLETED" ? posText("คืนแล้ว") : posText("รอยืนยัน")}
                             </span>
                             {refund.status === "PENDING" ? (
                               <span className="pos-ret-refund-settle">
                                 <input
                                   value={settlementRefs[refund.id] ?? ""}
                                   onChange={(event) => setSettlementRefs((cur) => ({ ...cur, [refund.id]: event.target.value }))}
-                                  placeholder="เลขอ้างอิงจากธนาคาร/เครื่องบัตร (บังคับ)"
+                                  placeholder={posText("เลขอ้างอิงจากธนาคาร/เครื่องบัตร (บังคับ)")}
                                 />
                                 <button
                                   className="pos-ret-btn pos-ret-btn--sm"
                                   onClick={() => void completeRefundSettlement(row, refund)}
                                   disabled={busy}
                                 >
-                                  ยืนยันคืนแล้ว
-                                </button>
+                                  {posText("ยืนยันคืนแล้ว") + " "}</button>
                               </span>
                             ) : (
                               <span className="pos-ret-refund-note">
-                                {refund.externalRef ? `อ้างอิง ${refund.externalRef}` : "บันทึกคืนสำเร็จแล้ว"}
+                                {refund.externalRef ? posText("อ้างอิง {v0}", { v0: refund.externalRef }) : posText("บันทึกคืนสำเร็จแล้ว")}
                               </span>
                             )}
                           </div>
@@ -8946,7 +7637,7 @@ export default function PosPage() {
                           window.localStorage.setItem(LAST_RECEIPT_KEY, JSON.stringify(row));
                         }}
                       >
-                        {refundSummary.hasReturnActivity ? "ดูใบขายเดิม" : "ดู/พิมพ์"}
+                        {refundSummary.hasReturnActivity ? posText("ดูใบขายเดิม") : posText("ดู/พิมพ์")}
                       </button>
                       {latestReturnEvent && (
                         <button
@@ -8954,14 +7645,13 @@ export default function PosPage() {
                           className="pos-ret-btn pos-ret-btn--warn"
                           onClick={() => openReturnEventReceipt(row, latestReturnEvent)}
                         >
-                          ดูใบรับคืนล่าสุด
-                        </button>
+                          {posText("ดูใบรับคืนล่าสุด") + " "}</button>
                       )}
                       <button
                         className={`pos-ret-btn${historyOpen ? " pos-ret-btn--open" : ""}`}
                         onClick={() => setHistoryOrderId((cur) => (cur === row.orderId ? null : row.orderId ?? null))}
                       >
-                        {historyOpen ? "▾ ซ่อนประวัติบิล" : `▸ ดูประวัติบิล (${1 + (row.returnEvents?.length ?? 0)})`}
+                        {historyOpen ? posText("▾ ซ่อนประวัติบิล") : posText("▸ ดูประวัติบิล ({v0})", { v0: 1 + (row.returnEvents?.length ?? 0) })}
                       </button>
                       {canReturn && (
                         <button
@@ -8970,15 +7660,15 @@ export default function PosPage() {
                             setReturnPanelOrderId((cur) => (cur === row.orderId ? null : row.orderId ?? null))
                           }
                         >
-                          {panelOpen ? "▾ คืน/เปลี่ยนสินค้า" : "▸ คืน/เปลี่ยนสินค้า"}
+                          {panelOpen ? posText("▾ คืน/เปลี่ยนสินค้า") : posText("▸ คืน/เปลี่ยนสินค้า")}
                         </button>
                       )}
                       {!canReturn && (
                         <span className="pos-ret-note">
-                          {row.returnBlockedReason === "MARKETPLACE_MANAGED" ? "คืนผ่าน marketplace ต้นทาง"
-                            : row.voidedAt ? "ยกเลิกบิลแล้ว"
-                            : row.orderStatus === "RETURNED" ? "คืนแล้วทั้งบิล"
-                            : "คืนครบทุกรายการแล้ว"}
+                          {row.returnBlockedReason === "MARKETPLACE_MANAGED" ? posText("คืนผ่าน marketplace ต้นทาง")
+                            : row.voidedAt ? posText("ยกเลิกบิลแล้ว")
+                            : row.orderStatus === "RETURNED" ? posText("คืนแล้วทั้งบิล")
+                            : posText("คืนครบทุกรายการแล้ว")}
                         </span>
                       )}
                       {/* ยกเลิกบิล (7.97) — เฉพาะบิลในกะที่ยังเปิดและยังไม่เคยคืน/ยกเลิก
@@ -8988,8 +7678,7 @@ export default function PosPage() {
                           className={`pos-ret-btn pos-ret-btn--danger${voidTarget === row.orderId ? " pos-ret-btn--open" : ""}`}
                           onClick={() => setVoidTarget((cur) => (cur === row.orderId ? null : row.orderId ?? null))}
                         >
-                          ยกเลิกบิล
-                        </button>
+                          {posText("ยกเลิกบิล") + " "}</button>
                       )}
                     </div>
 
@@ -9003,8 +7692,8 @@ export default function PosPage() {
                             value={returnReasonCodes[row.orderId!] ?? ""}
                             onChange={(e) => setReturnReasonCodes((cur) => ({ ...cur, [row.orderId!]: e.target.value }))}
                           >
-                            <option value="">เลือกประเภทเหตุผล</option>
-                            {RETURN_REASON_OPTIONS.map((opt) => (
+                            <option value="">{posText("เลือกประเภทเหตุผล")}</option>
+                            {RETURN_REASON_OPTIONS(posText).map((opt) => (
                               <option key={opt.key} value={opt.key}>{opt.label}</option>
                             ))}
                           </select>
@@ -9012,21 +7701,19 @@ export default function PosPage() {
                             ref={returnNoteInputRef}
                             value={returnNotes[row.orderId!] ?? ""}
                             onChange={(e) => setReturnNotes((cur) => ({ ...cur, [row.orderId!]: e.target.value }))}
-                            placeholder="รายละเอียดเหตุผล (บังคับและแสดงในประวัติ)"
+                            placeholder={posText("รายละเอียดเหตุผล (บังคับและแสดงในประวัติ)")}
                           />
                         </div>
                         {refundPaymentOptions.length > 0 && (
                           <div className="pos-ret-method">
                             <label className="pos-ret-method-label">
                               <span style={{ display: "inline-flex", alignItems: "center" }}>
-                                คืนเงินจากช่องทางใดก่อน
-                                <PosHelp title="ลำดับช่องทางคืนเงิน">
-                                  ใช้เมื่อบิลเดิมจ่ายหลายวิธี เลือกว่าจะคืนจากยอดเงินสด QR บัตร หรือช่องทางใดก่อน ระบบจะไม่คืนเกินยอดที่เคยรับในแต่ละช่องทาง
-                                </PosHelp>
+                                {posText("คืนเงินจากช่องทางใดก่อน") + " "}<PosHelp title={posText("ลำดับช่องทางคืนเงิน")}>
+                                  {posText("ใช้เมื่อบิลเดิมจ่ายหลายวิธี เลือกว่าจะคืนจากยอดเงินสด QR บัตร หรือช่องทางใดก่อน ระบบจะไม่คืนเกินยอดที่เคยรับในแต่ละช่องทาง") + " "}</PosHelp>
                               </span>
                               {refundPaymentOptions.length === 1 ? (
                                 <span className="pos-ret-method-single">
-                                  {posPaymentMethodLabel(refundPaymentOptions[0].method)} · คืนได้อีก ฿{baht(refundPaymentOptions[0].available)}
+                                  {posPaymentMethodLabel(refundPaymentOptions[0].method, posText.language)} {" " + posText("· คืนได้อีก ฿")}{baht(refundPaymentOptions[0].available)}
                                 </span>
                               ) : (
                                 <select
@@ -9037,18 +7724,17 @@ export default function PosPage() {
                                     [row.orderId!]: event.target.value,
                                   }))}
                                 >
-                                  <option value="">เลือกช่องทางคืนเงินก่อน</option>
+                                  <option value="">{posText("เลือกช่องทางคืนเงินก่อน")}</option>
                                   {refundPaymentOptions.map((option) => (
                                     <option key={option.method} value={option.method}>
-                                      {posPaymentMethodLabel(option.method)} · คืนได้อีก ฿{baht(option.available)}
+                                      {posPaymentMethodLabel(option.method, posText.language)} {" " + posText("· คืนได้อีก ฿")}{baht(option.available)}
                                     </option>
                                   ))}
                                 </select>
                               )}
                             </label>
                             <div className="pos-ret-method-hint">
-                              ระบบคืนได้ไม่เกินยอดที่รับผ่านช่องทางนั้น หากยอดคืนมากกว่า ระบบจะแบ่งส่วนที่เหลือไปยังช่องทางเดิมอื่นและแสดงให้ตรวจทุกรายการ
-                            </div>
+                              {posText("ระบบคืนได้ไม่เกินยอดที่รับผ่านช่องทางนั้น หากยอดคืนมากกว่า ระบบจะแบ่งส่วนที่เหลือไปยังช่องทางเดิมอื่นและแสดงให้ตรวจทุกรายการ") + " "}</div>
                           </div>
                         )}
                         {row.lines
@@ -9061,20 +7747,20 @@ export default function PosPage() {
                                 <div className="pos-ret-line-info">
                                   <div className="pos-ret-line-name">{receiptVariantLabel(line)}</div>
                                   <div className="pos-ret-line-sub">
-                                    SKU {line.sku} · ขาย {line.packQty} {line.unitName} · คืนได้อีก {maxQty} / คืนแล้ว {line.returnedPackQty ?? 0}
+                                    SKU {line.sku} {" " + posText("· ขาย") + " "}{line.packQty} {line.unitName} {" " + posText("· คืนได้อีก") + " "}{maxQty} {" " + posText("/ คืนแล้ว") + " "}{line.returnedPackQty ?? 0}
                                   </div>
                                 </div>
                                 <div className="pos-ret-step">
                                   <button
                                     onClick={() => updateReturnDraft(row.orderId!, line.orderItemId!, selected - 1, maxQty)}
-                                    aria-label={`ลดจำนวนคืน ${receiptVariantLabel(line)} SKU ${line.sku}`}
+                                    aria-label={posText("ลดจำนวนคืน {v0} SKU {v1}", { v0: receiptVariantLabel(line), v1: line.sku })}
                                   >
                                     −
                                   </button>
                                   <span className="pos-ret-step-value">{selected}</span>
                                   <button
                                     onClick={() => updateReturnDraft(row.orderId!, line.orderItemId!, selected + 1, maxQty)}
-                                    aria-label={`เพิ่มจำนวนคืน ${receiptVariantLabel(line)} SKU ${line.sku}`}
+                                    aria-label={posText("เพิ่มจำนวนคืน {v0} SKU {v1}", { v0: receiptVariantLabel(line), v1: line.sku })}
                                   >
                                     +
                                   </button>
@@ -9083,8 +7769,7 @@ export default function PosPage() {
                             );
                           })}
                         <div className="pos-ret-form-note">
-                          ยอดคืนจริงจะคำนวณจากจำนวนที่เหลือใหม่ หากไม่ครบขั้นต่ำราคาส่ง/โปร ยอดคืนจะลดลงตามเงื่อนไขเดิมตอนขาย
-                        </div>
+                          {posText("ยอดคืนจริงจะคำนวณจากจำนวนที่เหลือใหม่ หากไม่ครบขั้นต่ำราคาส่ง/โปร ยอดคืนจะลดลงตามเงื่อนไขเดิมตอนขาย") + " "}</div>
                         {/* เหตุผล/หมายเหตุใช้ช่องเดียวกันทั้งคืนบางรายการและคืนทั้งบิล
                             (เป็น state ตัวเดียวกันมาแต่แรก — เดิมวาดซ้ำสองชุดโดยไม่จำเป็น) */}
                         <div className="pos-ret-form-actions">
@@ -9093,22 +7778,19 @@ export default function PosPage() {
                             onClick={() => void partialReturnReceipt(row)}
                             disabled={busy || getPartialRefundPreview(row) <= 0 || needsRefundMethodChoice}
                           >
-                            คืนบางรายการ
-                          </button>
+                            {posText("คืนบางรายการ") + " "}</button>
                           <button
                             className="pos-ret-btn pos-ret-btn--solid"
                             onClick={() => void returnReceipt(row)}
                             disabled={busy || needsRefundMethodChoice}
                           >
-                            คืนทั้งบิล
-                          </button>
+                            {posText("คืนทั้งบิล") + " "}</button>
                           <button
                             className="pos-ret-btn"
                             onClick={() => void startExchangeFromReceipt(row)}
                             disabled={busy || hasPendingOrderWrite || getPartialRefundPreview(row) <= 0 || needsRefundMethodChoice}
                           >
-                            คืนที่เลือก + ทำบิลเปลี่ยน
-                          </button>
+                            {posText("คืนที่เลือก + ทำบิลเปลี่ยน") + " "}</button>
                         </div>
                       </div>
                     )}
@@ -9124,32 +7806,27 @@ export default function PosPage() {
                       <div className="pos-ret-void">
                         <div className="pos-ret-void-why">
                           <span style={{ display: "inline-flex", alignItems: "center" }}>
-                            ยกเลิกบิลนี้
-                            <PosHelp title="ยกเลิกบิลไม่ใช่คืนสินค้า">
-                              ใช้เมื่อบิลผิดและต้องย้อนทั้งรายการ โดยต้องเป็นบิลของกะที่ยังเปิดอยู่ การคืนสินค้าปกติควรใช้ปุ่มคืนบางรายการหรือคืนทั้งบิล
-                            </PosHelp>
-                          </span>: ของกลับเข้าสต็อก เงินคืนลูกค้า แต้มถูกดึงคืน และใบกำกับถูกยกเลิก
-                          (เลขใบยังอยู่ในลำดับ ไม่ได้ถูกลบ)
-                        </div>
+                            {posText("ยกเลิกบิลนี้") + " "}<PosHelp title={posText("ยกเลิกบิลไม่ใช่คืนสินค้า")}>
+                              {posText("ใช้เมื่อบิลผิดและต้องย้อนทั้งรายการ โดยต้องเป็นบิลของกะที่ยังเปิดอยู่ การคืนสินค้าปกติควรใช้ปุ่มคืนบางรายการหรือคืนทั้งบิล") + " "}</PosHelp>
+                          </span>{posText(": ของกลับเข้าสต็อก เงินคืนลูกค้า แต้มถูกดึงคืน และใบกำกับถูกยกเลิก (เลขใบยังอยู่ในลำดับ ไม่ได้ถูกลบ)") + " "}</div>
                         <input
                           ref={voidReasonRef}
                           value={voidReason}
                           onChange={(e) => setVoidReason(e.target.value)}
                           maxLength={200}
-                          placeholder="เหตุผล เช่น สแกนซ้ำ / กดผิดคน"
+                          placeholder={posText("เหตุผล เช่น สแกนซ้ำ / กดผิดคน")}
                         />
                         <div className="pos-ret-void-row">
                           <select ref={voidApproverSelectRef} value={voidApproverId} onChange={(e) => setVoidApproverId(e.target.value)}
                                   style={{ minWidth: 170 }}>
-                            <ApproverOptions session={session} permission="pos.void" excludeUserId={cashierId} placeholder="— ผู้อนุมัติ —" />
+                            <ApproverOptions session={session} permission="pos.void" excludeUserId={cashierId} placeholder={posText("— ผู้อนุมัติ —")} />
                           </select>
                           <input ref={voidApproverPinRef} type="password" inputMode="numeric" value={voidApproverPin}
                                  onChange={(e) => setVoidApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
-                                 placeholder="PIN หัวหน้า" style={{ width: 120 }} />
+                                 placeholder={posText("PIN หัวหน้า")} style={{ width: 120 }} />
                           <button className="pos-ret-btn pos-ret-btn--danger"
                                   onClick={() => void doVoidSale(row.orderId!)} disabled={busy}>
-                            ยืนยันยกเลิก
-                          </button>
+                            {posText("ยืนยันยกเลิก") + " "}</button>
                         </div>
                       </div>
                     )}
@@ -9163,7 +7840,7 @@ export default function PosPage() {
                 คำตอบที่ถูกคือบอกว่ามันอยู่ไหน ไม่ใช่ "ไม่พบ" */}
             {recentReceipts.length === 0 && recentDepositMatches.length > 0 && (
               <div className="pos-ret-empty" style={{ textAlign: "left" }}>
-                <b>บิลนี้เป็นมัดจำ — ของยังไม่ได้ส่งมอบ จึงยังคืนไม่ได้</b>
+                <b>{posText("บิลนี้เป็นมัดจำ — ของยังไม่ได้ส่งมอบ จึงยังคืนไม่ได้")}</b>
                 <div style={{ marginTop: 6 }}>
                   {recentDepositMatches.map((deposit) => (
                     <div key={deposit.id} style={{ fontSize: 13, marginTop: 4 }}>
@@ -9171,8 +7848,8 @@ export default function PosPage() {
                       {deposit.customerNote?.trim() || deposit.customerName?.trim()
                         ? ` · ${deposit.customerNote?.trim() || deposit.customerName?.trim()}`
                         : ""}
-                      {" · "}จ่ายแล้ว ฿{baht(deposit.depositPaid)} · ค้าง ฿{baht(deposit.balanceDue)}
-                      {deposit.isOtherLocation ? ` · อยู่สาขา ${deposit.locationName || "อื่น"}` : ""}
+                      {" · "}{posText("จ่ายแล้ว ฿")}{baht(deposit.depositPaid)} {" " + posText("· ค้าง ฿")}{baht(deposit.balanceDue)}
+                      {deposit.isOtherLocation ? posText(" · อยู่สาขา {v0}", { v0: deposit.locationName || posText("อื่น") }) : ""}
                     </div>
                   ))}
                 </div>
@@ -9183,55 +7860,2094 @@ export default function PosPage() {
                           setDepositSearch(recentSalesQuery);
                           void refreshDeposits(recentSalesQuery);
                         }}>
-                  ไปแท็บมัดจำ
-                </button>
+                  {posText("ไปแท็บมัดจำ") + " "}</button>
               </div>
             )}
             {recentReceipts.length === 0 && recentDepositMatches.length === 0 && recentSalesQuery.trim().length > 0 && (
               <div className="pos-ret-empty">
-                ไม่พบบิลที่ตรงกับคำค้นนี้ — ลองเลขบิล, barcode สินค้า, SKU, ชื่อสมาชิก, รหัสสมาชิก หรือเบอร์โทร
-              </div>
+                {posText("ไม่พบบิลที่ตรงกับคำค้นนี้ — ลองเลขบิล, barcode สินค้า, SKU, ชื่อสมาชิก, รหัสสมาชิก หรือเบอร์โทร") + " "}</div>
             )}
             {recentReceipts.length > 0 && visibleRecentReceipts.length === 0 && returnReceiptFilter === "pending" && recentSalesQuery.trim().length === 0 && (
               <div className="pos-ret-empty">
-                ไม่มีบิลที่ค้างยืนยันอยู่ในรายการล่าสุดของเครื่องนี้
-              </div>
+                {posText("ไม่มีบิลที่ค้างยืนยันอยู่ในรายการล่าสุดของเครื่องนี้") + " "}</div>
             )}
             {recentReceipts.length === 0 && recentSalesQuery.trim().length === 0 && (
               <div className="pos-ret-empty">
-                ยังไม่มีบิลของเครื่องนี้ในกะนี้
+                {posText("ยังไม่มีบิลของเครื่องนี้ในกะนี้") + " "}</div>
+            )}
+          </div>
+      </>)}
+      {tab === "returns" && (<aside className="pos-returns-rail">
+      <div className="pos-returns-pending">
+        <div style={{
+          border: shiftReturnSummary.pendingCount > 0 ? "1px solid var(--posx-warn-line, #ffd591)" : "1px solid var(--pos-line)",
+          background: shiftReturnSummary.pendingCount > 0 ? "var(--posx-warn-bg, #fff7e6)" : "var(--posx-soft, #f8fafc)",
+          borderRadius: 12,
+          padding: 12,
+        }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "var(--posx-ink, #262626)" }}>{posText("งานที่ต้องทำตอนนี้")}</div>
+              <div style={{ fontSize: 12, color: shiftReturnSummary.pendingCount > 0 ? "var(--posx-warn-text, #8a6100)" : "var(--pos-muted)" }}>
+                {shiftReturnSummary.pendingCount > 0
+                  ? posText("รอยืนยันคืนเงินจริง {v0} รายการ · ฿{v1}", { v0: shiftReturnSummary.pendingCount, v1: baht(shiftReturnSummary.pendingTotal) })
+                  : posText("ไม่มีรายการคืนเงินจริงค้างยืนยัน")}
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={returnReceiptFilter === "pending" ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
+                onClick={() => {
+                  setReturnReceiptFilter("pending");
+                  setRecentOpen(true);
+                }}
+                disabled={shiftReturnSummary.pendingCount === 0}
+              >
+                {posText("ดูเฉพาะงานค้าง") + " "}</button>
+              <button
+                type="button"
+                className={returnReceiptFilter === "all" ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
+                onClick={() => setReturnReceiptFilter("all")}
+              >
+                {posText("ดูทุกบิล") + " "}</button>
+            </div>
+          </div>
+          {pendingRefundTasks.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+              {pendingRefundTasks.map(({ row, refund, refundSummary }) => (
+                <div key={refund.id} className="pos-ret-pending-row" style={{
+                  padding: 10,
+                  borderRadius: 10,
+                  background: "var(--posx-surface, #fff)",
+                  border: "1px solid var(--posx-warn-line, #ffe7ba)",
+                }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>
+                      {row.docNo ?? row.orderId ?? posText("บิล POS")} · {posPaymentMethodLabel(refund.method, posText.language)}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--pos-muted)" }}>
+                      {posText("คืนเมื่อ") + " "}{row.atIso ? new Date(row.atIso).toLocaleString(posText.locale) : row.at} {" " + posText("· ค้างยืนยัน ฿")}{baht(refund.amount)}
+                      {refundSummary.remainingAfterRefund >= 0 ? posText(" · คงเหลือหลังคืน ฿{v0}", { v0: baht(refundSummary.remainingAfterRefund) }) : ""}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--posx-warn-text, #8a6100)", fontWeight: 700 }}>
+                    {posText("รอยืนยันคืนเงินจริง") + " "}</div>
+                  <input
+                    value={settlementRefs[refund.id] ?? ""}
+                    onChange={(event) => setSettlementRefs((cur) => ({ ...cur, [refund.id]: event.target.value }))}
+                    placeholder={posText("เลขอ้างอิงจากธนาคาร/เครื่องบัตร (บังคับ)")}
+                    style={{ minWidth: 0 }}
+                  />
+                  <div className="pos-ret-pending-actions">
+                    <button
+                      type="button"
+                      className="pos-ret-btn"
+                      onClick={() => revealReceiptInReturnList(row)}
+                    >
+                      {posText("เปิดบิลนี้") + " "}</button>
+                    <button
+                      type="button"
+                      className="pos-ret-btn pos-ret-btn--solid"
+                      onClick={() => void completeRefundSettlement(row, refund)}
+                      disabled={busy}
+                    >
+                      {posText("ยืนยันคืนแล้ว") + " "}</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : shiftReturnSummary.pendingCount > 0 ? (
+            <div style={{ marginTop: 10, fontSize: 12, color: "var(--posx-warn-text, #8a6100)" }}>
+              {posText("ยังไม่พบรายละเอียดครบทุกใบในรายการด้านล่าง ลองค้นเลขบิลหรือกดกลับมาที่แท็บนี้ใหม่เพื่อโหลดรายการล่าสุด") + " "}</div>
+          ) : null}
+          {missingPendingTaskCount > 0 && (
+            <div style={{ marginTop: 10, fontSize: 12, color: "var(--posx-warn-text, #8a6100)" }}>
+              {posText("ยังมีรายการค้างอีก") + " "}{missingPendingTaskCount} {" " + posText("รายการที่ยังไม่ได้โหลดขึ้นจอนี้") + " "}</div>
+          )}
+        </div>
+      </div>
+      <div className="pos-returns-side-actions">
+
+        {/* คืนไม่มีใบเสร็จ (8.2) — ยุบไว้เสมอ เพราะทางปกติคือค้นบิลเดิมให้เจอ
+            ทางนี้คือทางออกสุดท้ายเมื่อใบเสร็จหายจริง และเป็นช่องจ่ายเงินออกที่
+            เสี่ยงที่สุด จึงไม่ควรอยู่ในระยะที่กดพลาดได้ */}
+        <div className="pos-returns-rail-card">
+          <h3>{posText("กรณีไม่มีใบเสร็จ")}</h3>
+          <p>{posText("ค้นบิลไม่พบ ต้องให้หัวหน้าอนุมัติก่อนรับคืน")}</p>
+          {!blindOpen ? (
+            <button
+              type="button"
+              className="pos-btn-ghost"
+              style={{ fontSize: 12 }}
+              onClick={openBlindReturn}
+            >
+              {posText("เริ่มคืนไม่มีใบเสร็จ")}</button>
+          ) : (
+            <div className="pos-returns-blind-form" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ fontSize: 12, color: "var(--posx-warn-text, #8a6100)" }}>
+                {posText("โหมดนี้ใช้เมื่อหาใบเสร็จไม่เจอจริง ๆ เท่านั้น · ยิงบาร์โค้ดสินค้าได้จากหน้านี้เลย ระบบจะใส่ของลงตะกร้าและพยายามค้นบิลที่เคยขายสินค้านี้ให้ด้านล่างพร้อมกัน · ถ้ายังหาใบเสร็จไม่ได้จึงค่อยให้หัวหน้าอนุมัติคืนตามราคาป้ายวันนี้ (")}{cart.length} {" " + posText("รายการในตะกร้า) · จ่ายเป็นเงินสดจากลิ้นชัก · ไม่มีใบกำกับต้นทางให้อ้าง จึงออกใบลดหนี้ไม่ได้") + " "}</div>
+              <PosDismissibleAlert style={{ background: "var(--posx-warn-bg, #fff7e6)", border: "1px solid var(--posx-warn-line, #ffd591)", color: "var(--posx-warn-text, #874d00)", borderRadius: 10, padding: "10px 12px", fontSize: 13 }}>
+                <div style={{ fontWeight: 700, marginBottom: 4 }}>{posText("ขั้นที่ 2 — ถ้ายังหาใบเสร็จไม่เจอจริง ค่อยกรอกส่วนนี้เพื่อคืนไม่มีใบเสร็จ")}</div>
+                <div>{posText("ส่วนนี้ไม่ใช่ช่องค้นบิล ใช้กรอกเหตุผลและผู้อนุมัติก่อนกด “ยืนยันคืน + จ่ายเงินสด” เท่านั้น")}</div>
+              </PosDismissibleAlert>
+              <div style={{ fontSize: 12, color: "var(--posx-ink2, #555)", background: "var(--posx-soft, #fafafa)", border: "1px dashed var(--posx-line, #d9d9d9)", borderRadius: 8, padding: "8px 10px" }}>
+                {posText("Scanner ตอนนี้ = รับของคืน · ถ้าต้องการหาใบเสร็จเดิม ให้ใช้ช่องค้นบิลด้านล่างได้ทั้งเลขใบเสร็จ, order id, barcode สินค้า, SKU, รหัสสมาชิก หรือเบอร์โทร") + " "}</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--posx-warn-text, #8a6100)" }}>{posText("เหตุผลคืนไม่มีใบเสร็จ")}</div>
+              <input
+                ref={blindReasonRef}
+                value={blindReason}
+                onChange={(e) => setBlindReason(e.target.value)}
+                maxLength={300}
+                placeholder={posText("เหตุผล เช่น ใบเสร็จหาย ของอยู่ในสภาพเดิม ซื้อเมื่อวาน")}
+                style={{ padding: 9, fontSize: 13 }}
+              />
+              <div style={{ fontSize: 12, fontWeight: 700, color: "var(--posx-warn-text, #8a6100)" }}>{posText("ผู้อนุมัติคืนไม่มีใบเสร็จ")}</div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <select
+                  ref={blindApproverSelectRef}
+                  value={blindApproverId}
+                  onChange={(e) => setBlindApproverId(e.target.value)}
+                  style={{ padding: 9, fontSize: 13, minWidth: 170 }}
+                >
+                  <ApproverOptions session={session} permission="pos.return.noreceipt" excludeUserId={cashierId} placeholder={posText("— ผู้อนุมัติ —")} />
+                </select>
+                <input
+                  ref={blindApproverPinRef}
+                  type="password"
+                  inputMode="numeric"
+                  value={blindApproverPin}
+                  onChange={(e) => setBlindApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
+                  placeholder={posText("PIN หัวหน้า")}
+                  style={{ padding: 9, fontSize: 13, width: 120 }}
+                />
+                <button onClick={() => void doBlindReturn()} disabled={busy || cart.length === 0}
+                        style={{ padding: "9px 16px", fontSize: 13 }}>
+                  {posText("ยืนยันคืน + จ่ายเงินสด") + " "}</button>
+                <button type="button" className="pos-btn-ghost" onClick={closeBlindReturn}>
+                  {posText("ยกเลิก") + " "}</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="pos-returns-rail-card">
+          <button type="button" className="pos-returns-approver-toggle" onClick={() => setReturnPanelOpen((v) => !v)}>
+            <span>{posText("ผู้อนุมัติ")}</span><span aria-hidden="true">{returnPanelOpen ? "▾" : "▸"}</span>
+          </button>
+          {approvalUserId && approvalPin && !returnPanelOpen && (
+            <span className="pos-returns-approved">{posText("ตั้งผู้อนุมัติไว้แล้ว")}</span>
+          )}
+        {returnPanelOpen && (
+          <div className="pos-returns-approver-form">
+            <span style={{ color: "var(--posx-muted, #666)" }}>{posText("ผู้อนุมัติ (ใช้เมื่อระบบร้องขอ):")}</span>
+            <select
+              ref={approvalUserSelectRef}
+              value={approvalUserId}
+              onChange={(e) => setApprovalUserId(e.target.value)}
+              style={{ padding: 8, fontSize: 13, minWidth: 160 }}
+            >
+              {/* คืนตั้งแต่ ฿500 ต้องให้ผู้มีสิทธิ์ `payment.refund` อนุมัติ (approvalRuleForRefundAmount)
+                  ไม่ใช่คนที่ "รับคืน" ได้เฉย ๆ — เดิม dropdown นี้ยื่นพนักงานขายทุกคนให้เลือก */}
+              <ApproverOptions session={session} permission="payment.refund" placeholder={posText("เลือกผู้อนุมัติ")} />
+            </select>
+            <input
+              ref={approvalPinRef}
+              type="password"
+              inputMode="numeric"
+              value={approvalPin}
+              onChange={(e) => setApprovalPin(e.target.value)}
+              placeholder={posText("PIN ผู้อนุมัติ")}
+              style={{ padding: 8, fontSize: 13, width: 130 }}
+            />
+            <span style={{ fontSize: 12, color: "var(--posx-muted, #888)" }}>
+              {posText("คืนตั้งแต่ ฿500 ขึ้นไปเริ่มมี approval flow · ตั้งแต่ ฿2,000 ถือเป็น high-value return") + " "}</span>
+          </div>
+        )}
+        </div>
+      </div>
+      </aside>)}
+
+      {/* โต๊ะ/เวลาเล่น — ร้านบอร์ดเกมคาเฟ่เท่านั้น · ปิดเวลาแล้วบิลมารวมที่แท็บขายใบเดียว */}
+      {tab === "boardgame" && (
+        <BoardGamePanel
+          token={token ?? ""}
+          cashierUserId={cashierId}
+          pin={pin}
+          onCheckout={(billingGroupId) => {
+            if (embedded && onBoardGameCheckout) {
+              void onBoardGameCheckout(billingGroupId);
+              return;
+            }
+            setBoardGameCheckoutId(billingGroupId);
+            switchTab("sell");
+          }}
+          onServiceCallsChange={onServiceCallsChange}
+        />
+      )}
+
+      {tab === "incoming" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <RestaurantRequestQueue pos={{token:token ?? '',cashierUserId:cashierId,cashierPin:pin}} />
+          <div className="pos-card" style={{ padding: 16 }}>
+            <div className="pos-shift-head">
+              <div>
+                <div className="pos-block-title">{posText("ออร์เดอร์เดลิเวอรี / รับเอง")}</div>
+                <div className="pos-block-hint">{posText("จ่ายแล้วแต่ยังไม่เข้าครัวจนกด “รับออร์เดอร์” ที่สาขานี้")}</div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" className="pos-ret-btn" disabled={incomingLoading}
+                  onClick={() => void refreshIncomingOrders()}>{posText("โหลดใหม่")}</button>
+                <button type="button" className={restaurantOrdersPaused ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
+                  disabled={incomingActionsDisabled} onClick={() => void mutateIncomingOrder({ action: "pause", paused: !restaurantOrdersPaused })}>
+                  {restaurantOrdersPaused ? posText("เปิดรับออร์เดอร์") : posText("หยุดรับชั่วคราว")}
+                </button>
+                <button type="button" className={deliveryPlatformsPaused ? "pos-ret-btn pos-ret-btn--solid" : "pos-ret-btn"}
+                  disabled={incomingActionsDisabled || deliveryPauseControlledElsewhere}
+                  title={deliveryPauseControlledElsewhere ? posText("สถานะนี้ถูกควบคุมจากส่วนกลาง ต้องเปิดจากหน้าจัดการ Delivery platforms") : undefined}
+                  onClick={() => {
+                    const reason = window.prompt(posText("เหตุผลที่เปิด/หยุดรับออเดอร์ delivery platforms"), posText("ภาระงานหน้าร้าน"))?.trim();
+                    if (!reason) return;
+                    void mutateIncomingOrder({
+                      action: "delivery_pause",
+                      paused: !deliveryPlatformsPaused,
+                      reason,
+                      idempotencyKey: crypto.randomUUID(),
+                    });
+                  }}>
+                  {deliveryPauseControlledElsewhere
+                    ? posText("Delivery platforms หยุดจากส่วนกลาง")
+                    : deliveryPlatformsPaused ? posText("เปิด Delivery platforms") : posText("หยุด Delivery platforms")}
+                </button>
+              </div>
+            </div>
+            <div className="pos-block-hint" style={{ marginTop: 8 }}>
+              {posText("สถานะ Delivery platforms:") + " "}{incomingFeedHealth.status === "STALE" ? posText("ตรวจสอบไม่ได้ — ข้อมูลเดิมอาจไม่ล่าสุด")
+                : incomingFeedHealth.status === "CHECKING" ? posText("กำลังตรวจสอบ…")
+                  : deliveryIntakeState === "PAUSED" ? posText("หยุดรับ")
+                    : deliveryIntakeState === "PARTIAL" ? posText("หยุดรับบาง provider") : posText("กำลังรับออร์เดอร์")}
+            </div>
+            {incomingFeedHealth.status === "STALE" ? (
+              <div className="pos-block-hint" role="status" style={{ marginTop: 8, color: "var(--posx-danger-text, #b42318)" }}>
+                {incomingFeedHealth.error} {" " + posText("· ปิดการเปลี่ยนสถานะชั่วคราวจนกว่าจะโหลดข้อมูลล่าสุดสำเร็จ") + " "}</div>
+            ) : null}
+            {deliveryPauseNeedsManualAction ? (
+              <div className="pos-block-hint" style={{ marginTop: 8, color: "var(--posx-warn-text, #b54708)" }}>
+                {posText("สถานะบาง provider ยังไม่ยืนยันหรือซิงก์ไม่สำเร็จ — ตรวจและทำรายการบน provider tablet ด้วย") + " "}</div>
+            ) : null}
+          </div>
+          {incomingOrders.length === 0 ? (
+            <div className="pos-card" style={{ padding: 24, textAlign: "center" }}>
+              {incomingLoading ? posText("กำลังโหลด…")
+                : incomingFeedHealth.status === "STALE"
+                  ? posText("ยังยืนยันรายการล่าสุดไม่ได้ — กด “โหลดใหม่” เพื่อเชื่อมต่ออีกครั้ง")
+                  : incomingFeedHealth.status === "CHECKING"
+                    ? posText("กำลังตรวจสอบรายการล่าสุด…")
+                    : posText("ยังไม่มีออร์เดอร์เข้าของสาขานี้")}
+            </div>
+          ) : incomingOrders.map((order) => {
+            const operationalState = incomingOrderOperationalState(order);
+            const problemReason = incomingOrderProblemReason(order);
+            const problemText = problemReason === "PROVIDER_TERMINAL"
+              ? posText("provider เปลี่ยนเป็น {v0} — ตรวจการยกเลิกและยอดคืนเงิน", { v0: order.providerStatus })
+              : problemReason === "ACCEPTANCE_EXPIRED"
+                ? posText("เลยเวลารับออร์เดอร์แล้ว — ห้ามกดรับย้อนหลัง ตรวจการยกเลิกและยอดคืนเงิน")
+                : problemReason === "COMMAND_FAILED"
+                  ? posText("คำสั่งไป provider ไม่สำเร็จ — ตรวจ provider tablet ก่อนดำเนินการต่อ")
+                  : problemReason === "INCONSISTENT_READY"
+                    ? posText("สถานะพร้อมส่งมอบไม่ตรงกับสถานะรับออร์เดอร์ — ตรวจสอบก่อนส่งมอบ")
+                    : posText("สถานะเดลิเวอรีต้องตรวจสอบก่อนดำเนินการต่อ");
+            return <div key={order.id} className="pos-card" style={{ padding: 16 }}>
+              <div className="pos-shift-head">
+                <div>
+                  <div className="pos-block-title">
+                    {order.providerDisplayNumber ? `${order.provider} #${order.providerDisplayNumber}` : `#${order.id.slice(0, 8)}`}
+                    {" · "}{order.fulfillmentType === "PICKUP" ? posText("ลูกค้ารับเอง") : posText("จัดส่ง")}
+                  </div>
+                  <div className="pos-block-hint">
+                    {order.channel} · {order.promisedAt ? posText("สัญญา {v0}", { v0: new Date(order.promisedAt).toLocaleString(posText.locale) }) : posText("ยังไม่ระบุเวลาสัญญา")}
+                    {order.providerStatus ? ` · provider ${order.providerStatus}` : ""}
+                    {order.deliveryStatus ? ` · local ${order.deliveryStatus}` : ""}
+                    {order.providerCommandStatus ? ` · command ${order.providerCommandStatus}` : ""}
+                  </div>
+                  {order.acceptanceDeadlineAt ? (
+                    <div className="pos-block-hint" style={{ color: new Date(order.acceptanceDeadlineAt).getTime() <= Date.now() ? "var(--posx-danger-text, #b42318)" : undefined }}>
+                      {posText("รับภายใน") + " "}{new Date(order.acceptanceDeadlineAt).toLocaleTimeString(posText.locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                    </div>
+                  ) : null}
+                  {order.providerCommandError ? <div className="pos-block-hint" style={{ color: "var(--posx-danger-text, #b42318)" }}>{order.providerCommandError}</div> : null}
+                  {order.providerCommandStatus === "MANUAL_ACTION_REQUIRED" ? (
+                    <div className="pos-block-hint" style={{ color: "var(--posx-warn-text, #b54708)" }}>
+                      {posText("สถานะฝั่ง provider ยังไม่ยืนยัน — ทำรายการเดียวกันบน provider tablet และตรวจเลขออร์เดอร์ให้ตรงกัน") + " "}</div>
+                  ) : null}
+                </div>
+                <strong>฿{baht(order.amountDue)}</strong>
+              </div>
+              <ul style={{ margin: "12px 0", paddingLeft: 22 }}>
+                {order.items.map((item) => <li key={item.orderItemId} style={{ marginBottom: 6 }}>
+                  {item.name || item.sku} · {item.size} × {item.qty}{item.unitName ? ` ${item.unitName}` : ""}
+                  {item.modifierCodes?.length ? ` (${item.modifierCodes.join(", ")})` : ""}
+                  {operationalState !== "PROBLEM" ? (
+                    <button type="button" className="pos-ret-btn" style={{ marginLeft: 8 }} disabled={incomingActionsDisabled}
+                      onClick={() => void cancelIncomingLine(order, item)}>{posText("ตัดรายการ / คืนส่วนต่าง")}</button>
+                  ) : null}
+                </li>)}
+              </ul>
+              {operationalState === "PROBLEM" ? (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <span className="pos-chip pos-chip--warn">{posText("ต้องตรวจสอบก่อนดำเนินการต่อ")}</span>
+                  <span className="pos-block-hint">{problemText}</span>
+                  {order.items.length > 0 ? (
+                    <button type="button" className="pos-ret-btn" disabled={incomingActionsDisabled}
+                      onClick={() => void rejectIncomingOrder(order)}>{posText("ยกเลิกยอดคงเหลือ / เปิดคืนเงิน")}</button>
+                  ) : null}
+                </div>
+              ) : operationalState === "ACCEPT" ? (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" className="pos-ret-btn pos-ret-btn--solid" disabled={incomingActionsDisabled}
+                    onClick={() => void mutateIncomingOrder({ action: "accept", orderId: order.id, idempotencyKey: crypto.randomUUID() })}>{posText("รับออร์เดอร์และส่งเข้าครัว")}</button>
+                  <button type="button" className="pos-ret-btn" disabled={incomingActionsDisabled}
+                    onClick={() => void rejectIncomingOrder(order)}>{posText("ปฏิเสธทั้งออร์เดอร์")}</button>
+                </div>
+              ) : (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <span className="pos-chip pos-chip--ok">{posText("รับแล้ว ·") + " "}{operationalState === "HANDOFF" ? posText("พร้อมส่งมอบ") : posText("กำลังทำ")}</span>
+                  {order.provider && operationalState === "PREPARING" && ["ACCEPTED", "PREPARING"].includes(order.deliveryStatus ?? "") ? (
+                    <button type="button" className="pos-ret-btn" disabled={incomingActionsDisabled}
+                      onClick={() => void markIncomingDeliveryReady(order)}>{posText("อาหารพร้อมแล้ว")}</button>
+                  ) : null}
+                  {order.provider && operationalState === "HANDOFF" ? (
+                    <button type="button" className="pos-ret-btn pos-ret-btn--solid" disabled={incomingActionsDisabled}
+                      onClick={() => void handoffIncomingDelivery(order)}>{posText("ส่งมอบให้ไรเดอร์")}</button>
+                  ) : null}
+                </div>
+              )}
+            </div>;
+          })}
+          <div className="pos-card" style={{ padding: 16 }}>
+            <div className="pos-block-title">{posText("คิวคืนเงินเดลิเวอรี")}</div>
+            <div className="pos-block-hint">{posText("ช่องทางร้านโอนเองต้องมีเลขอ้างอิง · PLATFORM_SETTLEMENT รอหลักฐานจาก provider เท่านั้น")}</div>
+            {incomingRefunds.length === 0 ? <div style={{ marginTop: 12 }}>{posText("ไม่มีรายการค้าง")}</div> : (
+              <ul style={{ paddingLeft: 22 }}>
+                {incomingRefunds.map((refund) => <li key={refund.id} style={{ marginTop: 10 }}>
+                  ฿{baht(refund.amount)} · {refund.channel}/{refund.customerRef || posText("ไม่ระบุลูกค้า")}
+                  {posText("· โดย") + " "}{refund.cancelledBy || posText("ไม่ระบุ")} {" " + posText("· ค้าง") + " "}{Math.max(0, Math.floor((Date.now() - new Date(refund.createdAt).getTime()) / 3600000))} {" " + posText("ชม.") + " "}{refund.method === "PLATFORM_SETTLEMENT" ? (
+                    <span className="pos-chip" style={{ marginLeft: 8 }}>{posText("รอ provider settlement")}</span>
+                  ) : (
+                    <button type="button" className="pos-ret-btn" style={{ marginLeft: 8 }} disabled={incomingActionsDisabled}
+                      onClick={() => void settleIncomingRefund(refund)}>{posText("ปิดด้วยเลขโอน")}</button>
+                  )}
+                </li>)}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "stock" && (
+        <div className="pos-stock-page">
+          <div className="pos-shift-head pos-stock-heading">
+            <div>
+              <div className="pos-block-title" style={{ marginBottom: 2, display: "flex", alignItems: "center" }}>
+                {posText("รับสินค้าจากใบสั่งซื้อ") + " "}<PosHelp title={posText("การรับสินค้าเข้า")}>
+                  {posText("รายการที่สแกนยังเป็นร่างจนกดยืนยัน เมื่อยืนยันแล้วสต็อกของสาขานี้จะเพิ่มจริงและย้อนกลับจากหน้า POS ไม่ได้") + " "}</PosHelp>
+              </div>
+              <div className="pos-block-hint">
+                {posText("รับเข้าที่สาขา") + " "}{session?.location?.name ?? posText("ของเครื่องนี้")} {" " + posText("· สแกนเป็นรายการร่างก่อน ยืนยันครั้งเดียวจึงขยับสต็อก") + " "}</div>
+            </div>
+            {stockOrder && (
+              <span className="pos-chip pos-chip--personal">
+                PO {stockOrder.id.slice(0, 8)} · {stockOrder.status === "OPEN" ? posText("รอรับของ") : stockOrder.status === "PARTIAL" ? posText("รับบางส่วน") : stockOrder.status}
+              </span>
+            )}
+          </div>
+
+          <div className="pos-stock-setup">
+            <label className="pos-stock-field">
+              <span className="pos-stock-step">{posText("1 · ผู้รับสินค้า")}</span>
+              <select
+              value={stockReceiverId}
+              disabled={stockReceiving || stockReceiveUncertain}
+              onChange={(event) => {
+                stockReadVersion.current++;
+                setStockLoading(false);
+                setStockReceiverId(event.target.value);
+                setStockReceiverPin("");
+                setReceivableOrders([]);
+                setStockOrder(null);
+                replaceStockDraft({});
+                stockReceiveRequestRef.current = null;
+              }}
+            >
+              <option value="">{posText("— ผู้รับสินค้า —")}</option>
+              {(session?.purchaseReceivers ?? []).map((receiver) => (
+                <option key={receiver.id} value={receiver.id} disabled={!receiver.hasPin}>
+                  {receiver.name || receiver.email} · {receiver.role ?? posText("ไม่ระบุ role")}
+                  {receiver.hasPin ? "" : posText(" — ยังไม่ตั้ง PIN")}
+                </option>
+              ))}
+              </select>
+            </label>
+            <label className="pos-stock-field">
+              <span>{posText("PIN ผู้รับสินค้า")}</span>
+              <input
+              type="password"
+              inputMode="numeric"
+              value={stockReceiverPin}
+              disabled={stockReceiving}
+              onChange={(event) => setStockReceiverPin(event.target.value.replace(/[^0-9]/g, ""))}
+              placeholder={posText("PIN ผู้รับสินค้า")}
+            />
+            </label>
+            <label className="pos-stock-field">
+              <span className="pos-stock-step">{posText("2 · ใบสั่งซื้อที่รับของ")}</span>
+              <select
+                value={stockOrder?.id ?? ""}
+                onChange={(event) => void loadStockOrder(event.target.value)}
+                disabled={stockLoading || stockReceiving || stockReceiveUncertain || receivableOrders.length === 0}
+              >
+                <option value="">{posText("— เลือก PO —")}</option>
+                {receivableOrders.map((order) => (
+                  <option key={order.id} value={order.id}>
+                    {order.id.slice(0, 8)} · {order.supplier?.name ?? posText("ไม่ระบุ supplier")} {" " + posText("· ค้าง") + " "}{order.qtyOrdered - order.qtyReceived}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={async () => {
+                if (await loadReceivableOrders(stockOrder?.id)) setNotice({ type: "ok", text: posText("โหลดใบสั่งซื้อล่าสุดแล้ว") });
+              }}
+              disabled={stockLoading || stockReceiving || stockReceiveUncertain || !stockReceiverId || !stockReceiverPin}
+              className="pos-stock-load"
+            >
+              {stockLoading ? posText("กำลังโหลด…") : posText("โหลด PO ค้างรับ")}
+            </button>
+          </div>
+          {(!stockReceiverId || !stockReceiverPin) && (
+            <PosDismissibleAlert className="pos-note pos-stock-setup-hint">{posText("เลือกผู้รับสินค้าและใส่ PIN — ระบบตรวจสิทธิ์รับสินค้าทุกครั้ง")}</PosDismissibleAlert>
+          )}
+
+          {!stockLoading && receivableOrders.length === 0 && stockReceiverId && stockReceiverPin && (
+            <div className="pos-block-hint">
+              {posText("กด “โหลด PO ค้างรับ” — ถ้าไม่พบ แปลว่าไม่มีใบสั่งซื้อที่รอรับของหรือรับไปบางส่วน") + " "}</div>
+          )}
+
+          <div className="pos-stock-work-grid">
+            <section className="pos-stock-panel pos-stock-list-panel">
+              <div className="pos-stock-panel-head">
+                <div>
+                  <div className="pos-stock-step">{posText("3 · สแกนและตรวจจำนวน")}</div>
+                  <div className="pos-block-title">{posText("สินค้าในใบสั่งซื้อ")}</div>
+                </div>
+                {stockOrder && <span className="pos-chip pos-chip--personal">{stockOrder.items.length} {posText("รายการ")}</span>}
+              </div>
+          <div className="pos-scan">
+            <ScanBarcodeIcon />
+            <input
+              ref={stockScanRef}
+              value={stockScanCode}
+              disabled={!stockOrder || stockReceiving || stockReceiveUncertain || stockLoading || stockReadFailed}
+              onChange={(event) => setStockScanCode(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  enqueueScan(stockScanCode, "manual");
+                  setStockScanCode("");
+                }
+              }}
+              placeholder={stockOrder ? posText("ยิงบาร์โค้ดสินค้าใน PO แล้วกด Enter") : posText("เลือก PO ก่อนยิงสินค้า")}
+            />
+          </div>
+
+          {stockOrder ? (
+              <>
+                <div className="pos-stock-po-meta">
+                  <strong>PO {stockOrder.id.slice(0, 8)} · {stockOrder.supplier?.name ?? posText("ไม่ระบุ supplier")}</strong>
+                  <span style={{ color: "var(--pos-muted)" }}>{posText("สถานะ") + " "}{stockOrder.status === "OPEN" ? posText("รอรับของ") : stockOrder.status === "PARTIAL" ? posText("รับบางส่วน") : stockOrder.status}</span>
+                </div>
+                {stockOrder.note && <div style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("หมายเหตุ:") + " "}{stockOrder.note}</div>}
+                <div className="pos-stock-lines">
+                  {stockOrder.items.map((line) => {
+                    const key = stockLineKey(line.sku, line.size);
+                    const draft = stockDraft[key] ?? { qty: 0, lotNo: "", expiryDate: "" };
+                    const remaining = Math.max(0, line.qtyOrdered - line.qtyReceived);
+                    return (
+                      <div key={key} className="pos-stock-line">
+                        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 10, alignItems: "center" }}>
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ fontSize: 13 }}>{line.sku} · {line.size}</strong>
+                            <div style={{ fontSize: 11, color: "var(--pos-muted)" }}>
+                              {posText("สั่ง") + " "}{line.qtyOrdered} {" " + posText("· รับแล้ว") + " "}{line.qtyReceived} {" " + posText("· เหลือ") + " "}{remaining}
+                            </div>
+                          </div>
+                          <fieldset className="pos-qty" disabled={stockReceiving || stockReceiveUncertain || stockLoading || stockReadFailed} style={{ border: 0, padding: 0, margin: 0 }}>
+                            <button type="button" onClick={() => updateStockDraft(line, { qty: draft.qty - 1 })} disabled={draft.qty <= 0}>−</button>
+                            <input
+                              type="number"
+                              min={0}
+                              max={remaining}
+                              value={draft.qty}
+                              onChange={(event) => updateStockDraft(line, { qty: Number(event.target.value) || 0 })}
+                              aria-label={posText("จำนวนรับ {v0} {v1}", { v0: line.sku, v1: line.size })}
+                              style={{ width: 62, textAlign: "center", padding: 7 }}
+                            />
+                            <button type="button" onClick={() => updateStockDraft(line, { qty: draft.qty + 1 })} disabled={draft.qty >= remaining}>+</button>
+                          </fieldset>
+                        </div>
+                        {draft.qty > 0 && (
+                          <div className="pos-stock-lot-fields">
+                            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11, color: "var(--pos-muted)" }}>
+                              {posText("เลขล็อตตามฉลาก (สินค้าที่ติดตามล็อตต้องกรอก)") + " "}<input
+                                value={draft.lotNo}
+                                disabled={stockReceiving || stockReceiveUncertain || stockLoading || stockReadFailed}
+                                maxLength={100}
+                                onChange={(event) => updateStockDraft(line, { lotNo: event.target.value })}
+                                placeholder={posText("เช่น LOT-240830")}
+                                style={{ padding: 8, fontSize: 12 }}
+                              />
+                            </label>
+                            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11, color: "var(--pos-muted)" }}>
+                              <span style={{ display: "inline-flex", alignItems: "center" }}>
+                                {posText("วันหมดอายุ") + " "}<PosHelp title={posText("วันหมดอายุและ FEFO")}>
+                                  {posText("ระบบใช้วันหมดอายุเลือกล็อตที่ควรขายก่อน หากสินค้ามีวันหมดอายุควรกรอกให้ตรงฉลากทุกครั้ง") + " "}</PosHelp>
+                              </span>
+                              <input
+                                type="date"
+                                value={draft.expiryDate}
+                                disabled={stockReceiving || stockReceiveUncertain || stockLoading || stockReadFailed}
+                                onChange={(event) => updateStockDraft(line, { expiryDate: event.target.value })}
+                                aria-label={posText("วันหมดอายุ {v0} {v1}", { v0: line.sku, v1: line.size })}
+                                style={{ padding: 8, fontSize: 12 }}
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+          ) : (
+            <div className="pos-stock-empty">{posText("เลือก PO ก่อนยิงสินค้า")}</div>
+          )}
+            </section>
+            <aside className="pos-stock-panel pos-stock-summary">
+              <div className="pos-stock-step">{posText("4 · ตรวจและยืนยัน")}</div>
+              <div className="pos-block-title">{posText("สรุปรับเข้าครั้งนี้")}</div>
+              <div className="pos-stock-summary-row">
+                <span>{posText("รับเข้าที่สาขา")}</span>
+                <strong>{session?.location?.name ?? posText("ของเครื่องนี้")}</strong>
+              </div>
+              <div className="pos-stock-summary-row">
+                <span>{posText("ใบสั่งซื้อที่รับของ")}</span>
+                <strong>{stockOrder ? `PO ${stockOrder.id.slice(0, 8)}` : "—"}</strong>
+              </div>
+              <div className="pos-stock-summary-row">
+                <span>{posText("จำนวนรับ")}</span>
+                <strong className="pos-num">{stockDraftUnits} {posText("หน่วย")}</strong>
+              </div>
+              <div className="pos-stock-confirm-note">
+                {posText("รายการที่สแกนยังเป็นร่างจนกดยืนยัน เมื่อยืนยันแล้วสต็อกของสาขานี้จะเพิ่มจริงและย้อนกลับจากหน้า POS ไม่ได้")}
+              </div>
+              <button
+                type="button"
+                className="pos-stock-confirm"
+                disabled={stockDraftUnits === 0 || stockReceiving || stockLoading || stockReadFailed || !stockReceiverId || !stockReceiverPin}
+                onClick={() => {
+                  if (window.confirm(posText("ยืนยันรับสินค้า {v0} หน่วยเข้าสต็อกสาขานี้? รายการนี้ขยับสต็อกจริงและย้อนกลับจากหน้านี้ไม่ได้", { v0: stockDraftUnits }))) {
+                    void submitStockReceive();
+                  }
+                }}
+              >
+                {stockReceiving ? posText("กำลังบันทึก…") : stockReceiveUncertain ? posText("ตรวจรายการเดิมอีกครั้ง") : posText("ยืนยันรับเข้า {v0} หน่วย", { v0: stockDraftUnits })}
+              </button>
+            </aside>
+          </div>
+        </div>
+      )}
+
+      {tab === "deposits" && (
+        <div className="pos-deposit-page">
+          <div className="pos-shift-head pos-deposit-heading">
+            <div>
+              <div className="pos-block-title" style={{ marginBottom: 2, display: "flex", alignItems: "center" }}>
+                {posText("มัดจำ / ยอดค้างรับ") + " "}<PosHelp title={posText("วงจรบิลมัดจำ")}>
+                  {posText("รับมัดจำแล้วสินค้ายังอยู่กับร้านแต่ถูกจองไว้ เมื่อลูกค้าจ่ายยอดคงเหลือ ระบบจึงตัดสต็อกและส่งมอบสินค้า") + " "}</PosHelp>
+              </div>
+              <div className="pos-block-hint">{posText("แสดงเฉพาะบิลที่จองสินค้าของสาขาเครื่องนี้")}</div>
+            </div>
+            <button onClick={() => void refreshDeposits()} style={{ padding: "7px 12px" }}>{posText("โหลดใหม่")}</button>
+          </div>
+
+          <div className="pos-deposit-work-grid">
+            <section className="pos-deposit-panel pos-deposit-cart">
+              <div className="pos-block-title">{posText("ลูกค้าหน้าร้าน:")}</div>
+              <div className="pos-deposit-intro">
+                {posText("ใส่สินค้าในตะกร้าตามปกติ ใส่ยอดมัดจำในช่องนี้ แล้วกดสร้างบิล ระบบจะสร้าง Order ID, คำนวณราคาล่าสุด และจองสต็อกให้อัตโนมัติ") + " "}{/* ช่องยอดอยู่ในกล่องนี้ ไม่ใช่กลุ่ม "บิลที่ต้องการทำรายการ" ข้างล่าง —
+                  ช่องนั้นเป็นของบิลที่มีอยู่แล้ว และการเลือกบิลจะเขียนทับค่าในช่องนั้น
+                  แคชเชียร์ที่พิมพ์ยอดของตะกร้าลงไปจึงเสียยอดทิ้งโดยไม่มีอะไรเตือน */}
+              </div>
+              <div className="pos-deposit-cart-fields">
+                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("ยอดมัดจำที่รับ")}</span>
+                  <input
+                    className="pos-num"
+                    inputMode="decimal"
+                    value={cartDepositAmount}
+                    onChange={(e) => setCartDepositAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                    placeholder="0.00"
+                    style={{ textAlign: "right" }}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("วิธีรับเงิน")}</span>
+                  <select value={cartDepositMethod} onChange={(e) => setCartDepositMethod(e.target.value)}>
+                    <option value="CASH">{posText("เงินสด")}</option>
+                    <option value="QR">QR</option>
+                    <option value="CARD">{posText("บัตร")}</option>
+                    <option value="BANK_TRANSFER">{posText("โอนเงิน")}</option>
+                    <option value="WALLET">Wallet</option>
+                  </select>
+                </label>
+                {/* ชื่อ/โน้ต คือสิ่งเดียวที่ทำให้แถวในรายการค้างชี้ตัวได้ — ไม่กรอกแล้วแถวนั้น
+                    เหลือแค่ UUID 8 ตัว · ไม่บังคับ เพราะบิลที่ลูกค้ายืนรออยู่ต้องจบได้ */}
+                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("ชื่อลูกค้า / โน้ต")}</span>
+                  <input
+                    value={cartDepositNote}
+                    onChange={(e) => setCartDepositNote(e.target.value.slice(0, 200))}
+                    placeholder={posText("เช่น คุณสมชาย 081-234-5678")}
+                  />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
+                    {posText("วันรับของ") + " "}<PosHelp title={posText("วันรับของ")}>
+                      {posText("ใช้ติดตามรายการที่เลยกำหนดและช่วยตัดสินใจว่าจะติดต่อลูกค้า คืนมัดจำ หรือยึดมัดจำ ไม่ได้ปิดบิลอัตโนมัติ") + " "}</PosHelp>
+                  </span>
+                  <input type="date" value={cartDepositDueAt}
+                         onChange={(e) => setCartDepositDueAt(e.target.value)} />
+                </label>
+                <button
+                  className="pos-shift-btn-primary"
+                  disabled={busy || (!hasPendingDepositSale && cartDepositBlockedReason !== null)}
+                  onClick={() => void createDepositFromCart()}
+                >
+                  {busy
+                    ? posText("กำลังบันทึก…")
+                    : hasPendingDepositSale
+                      ? posText("ตรวจรายการมัดจำเดิม")
+                      : cartDepositBlockedReason ?? posText("สร้างบิล + รับมัดจำ ({v0} รายการ)", { v0: cart.length })}
+                </button>
+              </div>
+              {cart.length > 0 && (
+                <div className="pos-block-hint" style={{ marginTop: 6 }}>
+                  {posText("ยอดบิล ฿")}{baht(amountDue)} {" " + posText("— มัดจำต้องน้อยกว่านี้ ส่วนที่เหลือเก็บตอนลูกค้ามารับของ") + " "}</div>
+              )}
+            </section>
+            <section className="pos-deposit-panel pos-deposit-existing">
+            <div className="pos-block-title">{posText("บิลที่มีอยู่แล้ว")}</div>
+            <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
+                {posText("เลือกบิล") + " "}<PosHelp title={posText("บิลที่มีอยู่แล้ว")}>
+                  {posText("ใช้กับออเดอร์ PENDING จาก Inbox หรือ Customer 360; บิลที่ยังไม่เคยรับเงินใช้รับมัดจำครั้งแรก ส่วนบิลมัดจำที่เปิดอยู่ใช้รับเพิ่มหรือรับยอดคงเหลือ") + " "}</PosHelp>
+              </span>
+              <select value={depositOrderId} onChange={(event) => {
+                const orderId = event.target.value;
+                const openDeposit = deposits.find((deposit) => deposit.orderId === orderId);
+                setDepositOrderId(orderId);
+                setDepositAmount(openDeposit ? String(openDeposit.balanceDue) : "");
+              }}>
+                <option value="">{posText("— เลือกบิลในระบบ —")}</option>
+                {depositCandidateOrders.length > 0 && (
+                  <optgroup label={posText("บิล PENDING ที่รับมัดจำครั้งแรกได้")}>
+                    {depositCandidateOrders.map((order) => (
+                      <option key={order.orderId} value={order.orderId}>
+                        #{order.orderId.slice(0, 8).toUpperCase()} · {order.channel.toUpperCase()} · {order.itemCount} {" " + posText("ชิ้น · ฿")}{baht(order.totalAmount)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {deposits.length > 0 && (
+                  <optgroup label={posText("รายการมัดจำที่เปิดอยู่")}>
+                    {deposits.map((deposit) => (
+                      <option key={deposit.orderId} value={deposit.orderId}>
+                        {deposit.customerNote?.trim()
+                          || deposit.customerName?.trim()
+                          || `#${deposit.orderId.slice(0, 8).toUpperCase()}`}
+                        {deposit.itemQty ? posText(" · {v0} ชิ้น", { v0: deposit.itemQty }) : ""} {" " + posText("· ค้าง ฿")}{baht(deposit.balanceDue)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <span className="pos-block-hint">
+                {posText("กรณีมีออเดอร์จาก Inbox / Customer 360 อยู่แล้ว ให้เลือกบิลจากรายการนี้เพื่อรับมัดจำ ไม่ต้องพิมพ์ UUID หรือบาร์โค้ดสินค้าเอง") + " "}</span>
+            </label>
+            <div className="pos-deposit-existing-fields">
+              <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("ยอดที่จะรับครั้งนี้")}</span>
+                <input className="pos-num" inputMode="decimal" value={depositAmount}
+                       onChange={(e) => setDepositAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                       placeholder="0.00" style={{ textAlign: "right" }} />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("วิธีรับเงิน")}</span>
+                <select value={depositMethod} onChange={(e) => setDepositMethod(e.target.value)}>
+                  <option value="CASH">{posText("เงินสด")}</option>
+                  <option value="QR">QR</option>
+                  <option value="CARD">{posText("บัตร")}</option>
+                  <option value="BANK_TRANSFER">{posText("โอนเงิน")}</option>
+                  <option value="WALLET">Wallet</option>
+                </select>
+              </label>
+            </div>
+            <div className="pos-deposit-actions">
+              <button disabled={busy || !depositCandidateOrders.some((order) => order.orderId === depositOrderId)}
+                      onClick={() => void doDepositAction("take")}>{posText("รับมัดจำครั้งแรกจากบิลที่เลือก")}</button>
+              <button disabled={busy || !deposits.some((deposit) => deposit.orderId === depositOrderId)}
+                      onClick={() => void doDepositAction("add")}>{posText("รับมัดจำเพิ่ม")}</button>
+              <button className="pos-shift-btn-primary"
+                      disabled={busy || !deposits.some((deposit) => deposit.orderId === depositOrderId)}
+                      onClick={() => void doDepositAction("settle")}>{posText("รับยอดคงเหลือ + ส่งของ")}</button>
+            </div>
+            {!depositOrderId && (
+              <div className="pos-block-hint" style={{ marginTop: 6 }}>
+                {posText("เลือกบิลก่อน ระบบจะเปิดเฉพาะคำสั่งที่ใช้ได้กับสถานะของบิลนั้น") + " "}</div>
+            )}
+            <div className="pos-deposit-close">
+              <div className="pos-deposit-close-fields">
+                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
+                    {posText("ผลการปิดมัดจำ") + " "}<PosHelp title={posText("ผลการปิดมัดจำ")}>
+                      {posText("ยกเลิกจะคืนของจองกลับสต็อกและบันทึกยอดที่ต้องคืนลูกค้า แต่การคืนเงินจริงต้องทำตามช่องทางเดิม; ยึดมัดจำจะไม่สร้างยอดคืน") + " "}</PosHelp>
+                  </span>
+                  <select value={depositOutcome}
+                          onChange={(e) => setDepositOutcome(e.target.value as "CANCELLED" | "FORFEITED")}>
+                    <option value="CANCELLED">{posText("ยกเลิกและต้องคืนมัดจำ")}</option>
+                    <option value="FORFEITED">{posText("ยึดมัดจำ")}</option>
+                  </select>
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("เหตุผลที่ปิดมัดจำ")}</span>
+                  <input value={depositReason} onChange={(e) => setDepositReason(e.target.value)}
+                         maxLength={300} placeholder={posText("ข้อความนี้จะแสดงในประวัติออเดอร์")} />
+                </label>
+                <button disabled={busy || !deposits.some((deposit) => deposit.orderId === depositOrderId)}
+                        onClick={() => void doDepositAction("close")}>{posText("ปิดมัดจำ")}</button>
+              </div>
+              <div className="pos-block-hint">
+                {posText("การปิดจะคืนสินค้าที่จองไว้ทันที ส่วนการจ่ายเงินคืนลูกค้าให้ทำผ่าน refund ตามวิธีเดิม") + " "}</div>
+            </div>
+            </section>
+          </div>
+
+          {/* ค้นหา — เหตุผลอันดับหนึ่งที่หาใบมัดจำไม่เจอคือมันอยู่คนละสาขา ช่องนี้จึงค้น
+              ทั้งร้าน แล้วบอกว่าใบนั้นอยู่สาขาไหน แทนที่จะตอบว่า "ไม่พบ" */}
+          <section className="pos-deposit-panel pos-deposit-search">
+            <div className="pos-block-title">{posText("ค้นหามัดจำ")}</div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <input
+                value={depositSearch}
+                onChange={(e) => setDepositSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void refreshDeposits(); }}
+                placeholder={posText("เลขบิล / ชื่อลูกค้า / เบอร์โทร / รหัสสมาชิก")}
+                style={{ flex: 1 }}
+              />
+              <button onClick={() => void refreshDeposits()}>{posText("ค้นหา")}</button>
+              {depositSearched && (
+                <button onClick={() => { setDepositSearch(""); void refreshDeposits(""); }}>{posText("ล้าง")}</button>
+              )}
+            </div>
+            <div className="pos-block-hint" style={{ marginTop: 6 }}>
+              {posText("ค้นทุกสาขาของร้าน — ใบที่จองของไว้สาขาอื่นจะขึ้นให้เห็น แต่ทำรายการที่เครื่องนี้ไม่ได้") + " "}</div>
+            {depositSearched && (
+              depositSearchResults.length === 0 ? (
+                <div className="pos-block-hint" style={{ marginTop: 8 }}>{posText("ไม่พบมัดจำที่เปิดอยู่จากคำค้นนี้")}</div>
+              ) : (
+                <div style={{ marginTop: 8 }}>
+                  {depositSearchResults.map((deposit) => renderDepositRow(deposit))}
+                </div>
+              )
+            )}
+          </section>
+
+          <section className="pos-deposit-panel pos-deposit-open-list">
+            <div className="pos-block-title">{posText("รายการที่ยังเปิดอยู่ (")}{deposits.length})</div>
+            {deposits.length === 0 ? (
+              <div className="pos-block-hint">{posText("ไม่มีมัดจำค้างของสาขานี้")}</div>
+            ) : deposits.map((deposit) => renderDepositRow(deposit))}
+          </section>
+        </div>
+      )}
+
+      {tab === "shift" && (
+        <div className="pos-shift-page">
+          {session?.shift ? (
+            <>
+              <div className="pos-shift-head pos-shift-title">
+                <div className="pos-block-title" style={{ marginBottom: 0 }}>{posText("กะขายของเครื่องนี้")}</div>
+                <span className="pos-chip pos-chip--ok">
+                  {posText("กะเปิดอยู่")}{session.device.code ? ` · ${session.device.code}` : ""}
+                </span>
+              </div>
+
+              {/* ข้อมูลหัวกะเป็นการ์ดตัวเลข ไม่ใช่สามบรรทัดเรียงกัน — แคชเชียร์
+                  อ่านจากระยะยืนขาย ไม่ได้ก้มอ่านเหมือนอ่านเอกสาร */}
+              <div className="pos-stats pos-shift-summary">
+                <div className="pos-stat">
+                  <div className="pos-stat-label">{posText("เปิดกะ")}</div>
+                  <div className="pos-stat-value">
+                    {new Date(session.shift.openedAt).toLocaleTimeString(posText.locale, { hour: "2-digit", minute: "2-digit" })}
+                  </div>
+                  <div className="pos-stat-hint">{new Date(session.shift.openedAt).toLocaleDateString(posText.locale)}</div>
+                </div>
+                <div className="pos-stat">
+                  <div className="pos-stat-label">{posText("เงินตั้งต้นในลิ้นชัก")}</div>
+                  <div className="pos-stat-value">฿{baht(session.shift.openingFloat)}</div>
+                  <div className="pos-stat-hint">{posText("รับจากผู้จัดการตอนเปิดกะ")}</div>
+                </div>
+                <div className="pos-stat">
+                  <div className="pos-stat-label">{posText("คืนสินค้าในกะนี้")}</div>
+                  <div className="pos-stat-value">
+                    {shiftReturnSummary.count} {" " + posText("บิล · ฿")}{baht(shiftReturnSummary.total)}
+                  </div>
+                  {shiftReturnSummary.pendingCount > 0 ? (
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
+                      <div className="pos-stat-hint pos-stat-hint--warn">
+                        {posText("รอยืนยันคืนเงินจริง") + " "}{shiftReturnSummary.pendingCount} {" " + posText("รายการ ฿")}{baht(shiftReturnSummary.pendingTotal)}
+                      </div>
+                      <button
+                        type="button"
+                        className="pos-btn-ghost"
+                        style={{ fontSize: 12, padding: "5px 10px" }}
+                        onClick={openPendingRefundQueue}
+                      >
+                        {posText("ไปจัดการรายการค้าง") + " "}</button>
+                    </div>
+                  ) : (
+                    <div className="pos-stat-hint">{posText("ไม่มีรายการรอยืนยัน")}</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="pos-shift-work-grid">
+              {/* ---- ค่าใช้จ่ายเงินสดย่อย (9.7) -----------------------
+                  แยกออกจาก drawer movement เพราะนำฝากธนาคาร/ย้ายเงินทอน
+                  ไม่ใช่ต้นทุน ส่วนเงินที่เข้าออกจริงยังลง movement ให้สูตรปิดกะ */}
+              <div className="pos-block pos-shift-panel pos-shift-expense">
+                <div className="pos-shift-head" style={{ marginBottom: 8 }}>
+                  <div className="pos-block-title" style={{ marginBottom: 0, flex: 1, display: "flex", alignItems: "center" }}>
+                    {posText("ค่าใช้จ่ายหน้าร้าน") + " "}<PosHelp title={posText("ค่าใช้จ่ายหน้าร้าน")}>
+                      {posText("จ่ายทันทีคือยอดซื้อที่จบแล้ว เบิกไปซื้อก่อนต้องกลับมาปิดยอด เงินสดย่อยอยู่นอกลิ้นชัก และสำรองจ่ายส่วนตัวไม่ทำให้เงินในลิ้นชักลด") + " "}</PosHelp>
+                  </div>
+                  <button type="button" onClick={() => void refreshExpenses()}
+                          style={{ padding: "6px 12px", fontSize: 12, minHeight: 34 }}>
+                    {posText("โหลดรายการ") + " "}</button>
+                </div>
+                <div className="pos-block-hint" style={{ marginBottom: 8 }}>
+                  {posText("ใช้สำหรับค่าน้ำแข็ง วัตถุดิบ ถุง หรือเบิกเงินไปซื้อของ · นำฝากธนาคารให้ใช้ “เงินเข้า–ออกลิ้นชัก” ด้านล่าง") + " "}</div>
+                <div className="pos-expense-grid">
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
+                      {posText("วิธีจ่าย") + " "}<PosHelp title={posText("เลือกแหล่งเงิน")}>
+                        {posText("เลือกตามเงินที่ออกจริง เพราะแต่ละแบบกระทบลิ้นชัก เงินสดย่อย และขั้นตอนอนุมัติไม่เหมือนกัน") + " "}</PosHelp>
+                    </span>
+                    <select value={expenseMode} onChange={(e) => setExpenseMode(e.target.value as PosExpenseEntryMode)}>
+                      <option value="DIRECT">{posText("จ่ายให้ผู้ขายทันที")}</option>
+                      <option value="ADVANCE">{posText("เบิกเงินไปซื้อก่อน")}</option>
+                      <option value="PETTY_CASH" disabled={pettyCashBalance <= 0}>
+                        {posText("เงินสดย่อยร้าน · คงเหลือ ฿")}{baht(pettyCashBalance)}
+                      </option>
+                      {canUsePersonalFunds && (
+                        <option value="PERSONAL">{posText("เจ้าของคนเดียว · สำรองจ่ายส่วนตัว")}</option>
+                      )}
+                    </select>
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("หมวด")}</span>
+                    <select value={expenseCategory}
+                            onChange={(e) => setExpenseCategory(e.target.value as PosExpenseCategory)}>
+                      {(Object.entries(POS_EXPENSE_CATEGORY_LABELS(posText)) as Array<[PosExpenseCategory, string]>).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
+                      {expenseMode === "ADVANCE" ? posText("ยอดที่เบิก")
+                        : expenseMode === "PETTY_CASH" ? posText("ยอดที่จ่ายจากเงินสดย่อย")
+                        : expenseMode === "PERSONAL" ? posText("ยอดที่สำรองจ่าย") : posText("ยอดที่จ่าย")}
+                    </span>
+                    <input ref={expenseAmountRef} className="pos-num" inputMode="decimal" value={expenseAmount}
+                           onChange={(e) => setExpenseAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                           placeholder="0.00" style={{ textAlign: "right" }} />
+                  </label>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                  <input ref={expenseDescriptionRef} value={expenseDescription} onChange={(e) => setExpenseDescription(e.target.value)}
+                         maxLength={200} placeholder={posText("รายละเอียด เช่น ค่าน้ำแข็ง 5 กระสอบ")}
+                         style={{ minWidth: 240, flex: 2 }} />
+                  <input value={expensePayee} onChange={(e) => setExpensePayee(e.target.value)}
+                         maxLength={160} placeholder={posText("ผู้รับเงิน/ร้านค้า (ถ้ามี)")}
+                         style={{ minWidth: 180, flex: 1 }} />
+                  <input ref={expenseReceiptRefRef} value={expenseReceiptRef} onChange={(e) => setExpenseReceiptRef(e.target.value)}
+                         maxLength={300} placeholder={expenseMode === "PERSONAL" || expenseMode === "PETTY_CASH"
+                           ? posText("เลขที่ใบเสร็จ/หลักฐาน (จำเป็น)")
+                           : posText("เลขที่ใบเสร็จ/หลักฐาน (ถ้ามี)")}
+                         style={{ minWidth: 190, flex: 1 }} />
+                </div>
+                {expenseMode === "PERSONAL" ? (
+                  <div className="pos-approve pos-approve--personal">
+                    <div className="pos-approve-why">
+                      {posText("โหมดเจ้าของคนเดียว · บันทึกค่าใช้จ่ายจากเงินส่วนตัวโดยไม่หักเงินในลิ้นชัก และต้องระบุเลขที่ใบเสร็จหรือหลักฐาน") + " "}</div>
+                    <button type="button" disabled={busy} onClick={() => void createExpense()}>
+                      {posText("บันทึกเงินส่วนตัว") + " "}</button>
+                  </div>
+                ) : expenseMode === "PETTY_CASH" ? (
+                  <div className="pos-approve pos-approve--petty">
+                    <div className="pos-approve-why">
+                      {posText("จ่ายจากกระเป๋าเงินสดย่อยของสาขา · คงเหลือ ฿")}{baht(pettyCashBalance)}
+                      {posText("· ไม่หักเงินในลิ้นชัก และต้องมีหลักฐาน") + " "}</div>
+                    <button type="button" disabled={busy || pettyCashBalance <= 0} onClick={() => void createExpense()}>
+                      {posText("จ่ายจากเงินสดย่อย") + " "}</button>
+                  </div>
+                ) : (
+                  <div className="pos-approve">
+                    <div className="pos-approve-why">
+                      {expenseMode === "DIRECT"
+                        ? posText("จ่ายเงินออกต้องมีหัวหน้ากด PIN ทุกครั้ง")
+                        : posText("เบิกเงินออกต้องมีหัวหน้ากด PIN และต้องกลับมาปิดยอดก่อนปิดกะ")}
+                    </div>
+                    <div className="pos-approve-row">
+                      <select ref={expenseApproverSelectRef} value={expenseApproverId} onChange={(e) => setExpenseApproverId(e.target.value)}>
+                        <ApproverOptions session={session} permission="pos.cash.movement" excludeUserId={cashierId} placeholder={posText("— ผู้อนุมัติ —")} />
+                      </select>
+                      <input ref={expenseApproverPinRef} type="password" inputMode="numeric" value={expenseApproverPin}
+                             onChange={(e) => setExpenseApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
+                             placeholder={posText("PIN หัวหน้า")} style={{ textAlign: "center" }} />
+                      <button type="button" disabled={busy} onClick={() => void createExpense()}>
+                        {expenseMode === "DIRECT" ? posText("บันทึกค่าใช้จ่าย") : posText("เบิกเงิน")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {expenses.length > 0 && (
+                  <div style={{ marginTop: 10, borderTop: "1px solid var(--pos-line)", paddingTop: 6 }}>
+                    {expenses.map((expense) => (
+                      <div key={expense.id} className="pos-move-row" style={{ alignItems: "center" }}>
+                        <span style={{ minWidth: 0 }}>
+                          <span className={expense.status === "OPEN" ? "pos-chip pos-chip--warn" : "pos-chip pos-chip--ok"}>
+                            {expense.status === "OPEN" ? posText("รอปิดยอด") : posText("ปิดยอดแล้ว")}
+                          </span>{" "}
+                          {expense.fundingSource === "PERSONAL" && (
+                            <><span className="pos-chip pos-chip--personal">{posText("เงินส่วนตัว")}</span>{" "}</>
+                          )}
+                          {expense.fundingSource === "PETTY_CASH" && (
+                            <><span className="pos-chip pos-chip--petty">{posText("เงินสดย่อย")}</span>{" "}</>
+                          )}
+                          <b>{POS_EXPENSE_CATEGORY_LABELS(posText)[expense.category]}</b> · {expense.description}
+                          {expense.payee ? ` · ${expense.payee}` : ""}
+                          <span style={{ display: "block", color: "var(--pos-muted)", fontSize: 12, marginTop: 3 }}>
+                            {expense.kind === "ADVANCE"
+                              ? posText("เบิก ฿{v0}{v1}", { v0: baht(expense.advancedAmount), v1: expense.actualAmount == null ? "" : posText(" · ใช้จริง ฿{v0}", { v0: baht(expense.actualAmount) }) })
+                              : posText("จ่าย ฿{v0}", { v0: baht(expense.actualAmount ?? expense.advancedAmount) })}
+                            {expense.returnedAmount > 0 ? posText(" · คืน ฿{v0}", { v0: baht(expense.returnedAmount) }) : ""}
+                            {expense.extraCashOut > 0 ? posText(" · จ่ายเพิ่ม ฿{v0}", { v0: baht(expense.extraCashOut) }) : ""}
+                            {expense.receiptRef ? posText(" · หลักฐาน {v0}", { v0: expense.receiptRef }) : ""}
+                            {expense.fundingSource === "PERSONAL" || expense.fundingSource === "PETTY_CASH"
+                              ? posText(" · ไม่กระทบยอดลิ้นชัก") : ""}
+                            {expense.approvedByName ? posText(" · อนุมัติ {v0}", { v0: expense.approvedByName }) : ""}
+                          </span>
+                        </span>
+                        {expense.status === "OPEN" ? (
+                          <button type="button" disabled={busy} onClick={() => openExpenseSettlement(expense)}
+                                  style={{ padding: "6px 12px", fontSize: 12, flex: "none" }}>
+                            {posText("ปิดยอด") + " "}</button>
+                        ) : (
+                          <span className="pos-num" style={{ flex: "none" }}>฿{baht(expense.actualAmount ?? 0)}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {settleExpenseId && (() => {
+                  const target = expenses.find((expense) => expense.id === settleExpenseId);
+                  if (!target) return null;
+                  const actual = Number(settleActualAmount || 0);
+                  const difference = Math.round((target.advancedAmount - actual) * 100) / 100;
+                  return (
+                    <div className="pos-approve" style={{ marginTop: 10 }}>
+                      <div className="pos-approve-why">
+                        {posText("ปิดยอดเบิก “")}{target.description}{posText("” · เบิกไว้ ฿")}{baht(target.advancedAmount)}
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                        <input ref={settleActualAmountRef} className="pos-num" inputMode="decimal" value={settleActualAmount}
+                               onChange={(e) => setSettleActualAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                               placeholder={posText("ยอดซื้อจริง")} style={{ width: 150, textAlign: "right" }} />
+                        <input ref={settleReceiptRefRef} value={settleReceiptRef} onChange={(e) => setSettleReceiptRef(e.target.value)}
+                               maxLength={300} placeholder={posText("เลขที่ใบเสร็จ/หลักฐาน")}
+                               style={{ minWidth: 200, flex: 1 }} />
+                        <span style={{ alignSelf: "center", fontSize: 12, color: difference >= 0 ? "var(--pos-money)" : "var(--pos-warn)" }}>
+                          {difference > 0 ? posText("ต้องคืนลิ้นชัก ฿{v0}", { v0: baht(difference) })
+                            : difference < 0 ? posText("ต้องจ่ายเพิ่ม ฿{v0}", { v0: baht(Math.abs(difference)) }) : posText("ยอดพอดีกับที่เบิก")}
+                        </span>
+                      </div>
+                      <div className="pos-approve-row">
+                        <select ref={settleApproverSelectRef} value={settleApproverId} onChange={(e) => setSettleApproverId(e.target.value)}>
+                          <ApproverOptions session={session} permission="pos.cash.movement" excludeUserId={cashierId} placeholder={posText("— ผู้อนุมัติปิดยอด —")} />
+                        </select>
+                        <input ref={settleApproverPinRef} type="password" inputMode="numeric" value={settleApproverPin}
+                               onChange={(e) => setSettleApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
+                               placeholder={posText("PIN หัวหน้า")} style={{ textAlign: "center" }} />
+                        <button type="button" disabled={busy} onClick={() => void settleExpense()}>{posText("ยืนยันปิดยอด")}</button>
+                        <button type="button" disabled={busy} className="pos-btn-ghost"
+                                onClick={() => setSettleExpenseId(null)}>{posText("ยกเลิก")}</button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+                <div className="pos-shift-side">
+                  <div className="pos-shift-close pos-shift-panel">
+                    <div className="pos-block-title">{posText("ปิดกะ")}</div>
+                    {/* ปิดกะขณะมีของค้างในตะกร้าไม่ได้ — บิลที่ยังไม่จบจะหายไปกับกะ */}
+                  {cart.length > 0 || openItems.length > 0 ? (
+                    <PosDismissibleAlert className="pos-note pos-note--warn">
+                      {posText("ยังมีสินค้าค้างในตะกร้า — ปิดบิลให้จบหรือล้างบิลก่อนปิดกะ") + " "}</PosDismissibleAlert>
+                  ) : (
+                    <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+                      <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                        <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
+                          {posText("เงินที่นับได้ในลิ้นชัก") + " "}<PosHelp title={posText("ยอดนับปิดกะ")}>
+                            {posText("ให้นับเงินสดจริงทั้งหมดในลิ้นชัก ระบบจะเทียบกับเงินตั้งต้น ยอดขาย เงินคืน และเงินเข้าออกที่บันทึกไว้ หลังปิดกะจึงแสดงผลต่าง") + " "}</PosHelp>
+                        </span>
+                        <input
+                          ref={countedCashRef}
+                          value={countedCash}
+                          onChange={(e) => setCountedCash(e.target.value)}
+                          inputMode="decimal"
+                          placeholder="0.00"
+                          className="pos-num"
+                          style={{ fontSize: 15, width: 170, textAlign: "right" }}
+                        />
+                      </label>
+                      <button
+                        className="pos-shift-btn-primary"
+                        disabled={busy || !cashierId || !pin || !countedCash}
+                        onClick={() => void shiftAction("close")}
+                        style={{ padding: "10px 18px" }}
+                      >
+                        {posText("ปิดกะ + นับเงิน") + " "}</button>
+                      {shiftReport?.expectedCashHidden && (
+                        <span style={{ fontSize: 12, color: "var(--pos-muted)", paddingBottom: 12 }}>
+                          {posText("โหมดนับปิดตา — ยอดที่ควรมีจะแสดงหลังกดปิดกะ") + " "}</span>
+                      )}
+                    </div>
+                  )}
+
+                  </div>
+                  <div className="pos-petty-wallet pos-shift-panel">
+                    <div className="pos-petty-wallet-head">
+                      <span>
+                        <b>{posText("กระเป๋าเงินสดย่อยสาขา")}</b>
+                        <small>{posText("อยู่นอกลิ้นชัก POS")}</small>
+                      </span>
+                      <strong>฿{baht(pettyCashBalance)}</strong>
+                    </div>
+                    {canManagePettyCash && (
+                      <div className="pos-petty-fund-grid">
+                        <select value={pettyFundSource}
+                                onChange={(e) => setPettyFundSource(e.target.value as "OWNER_PERSONAL" | "BUSINESS_ACCOUNT")}>
+                          <option value="OWNER_PERSONAL">{posText("เติมจากเงินเจ้าของ")}</option>
+                          <option value="BUSINESS_ACCOUNT">{posText("เติมจากบัญชีร้าน")}</option>
+                        </select>
+                        <input ref={pettyFundAmountRef} className="pos-num" inputMode="decimal" value={pettyFundAmount}
+                               onChange={(e) => setPettyFundAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                               placeholder={posText("จำนวนเงิน")} style={{ textAlign: "right" }} />
+                        <input ref={pettyFundReasonRef} value={pettyFundReason} onChange={(e) => setPettyFundReason(e.target.value)}
+                               maxLength={200} placeholder={posText("เหตุผล เช่น เงินสดย่อยประจำสัปดาห์")} />
+                        <input ref={pettyFundEvidenceRef} value={pettyFundEvidence} onChange={(e) => setPettyFundEvidence(e.target.value)}
+                               maxLength={300} placeholder={posText("หลักฐาน/เลขอ้างอิง (จำเป็น)")} />
+                        <button type="button" disabled={busy} onClick={() => void fundPettyCash()}>{posText("เติมเงินสดย่อย")}</button>
+                      </div>
+                    )}
+                    {!canManagePettyCash && (
+                      <div className="pos-approve pos-approve--petty" style={{ marginTop: 8 }}>
+                        <div className="pos-approve-why">
+                          {expenseAccessError
+                            ? posText("ยังใช้งานไม่ได้: {v0}", { v0: expenseAccessError })
+                            : pettyCashBalance <= 0
+                              ? posText("ยอดเป็น ฿0.00 และบัญชีนี้ไม่มีสิทธิ์เติมเงินสดย่อย")
+                              : posText("บัญชีนี้ใช้ยอดที่มีจ่ายค่าใช้จ่ายได้ แต่ไม่มีสิทธิ์เติมเงินเพิ่ม")}
+                          <br />
+                          {posText("วิธีเติม: เลือกบัญชี Administrator ด้านบน ใส่ PIN แล้วกด “ตรวจสิทธิ์/ยอดใหม่” จากนั้นระบุแหล่งเงิน จำนวน เหตุผล และหลักฐาน") + " "}</div>
+                        <button type="button" disabled={busy || !cashierId || !pin} onClick={() => void refreshExpenses()}>
+                          {posText("ตรวจสิทธิ์/ยอดใหม่") + " "}</button>
+                      </div>
+                    )}
+                    {pettyCashEntries.length > 0 && (
+                      <div className="pos-petty-history">
+                        {pettyCashEntries.slice(0, 5).map((entry) => (
+                          <div key={entry.id} className="pos-move-row">
+                            <span>
+                              <span className={entry.direction === "IN" ? "pos-move-dir--in" : "pos-move-dir--out"}>
+                                {entry.direction === "IN" ? posText("เติม") : posText("จ่าย")}
+                              </span>
+                              {" · "}{entry.reason} {" " + posText("· หลักฐาน") + " "}{entry.evidenceRef}
+                            </span>
+                            <span className="pos-num">{entry.direction === "IN" ? "+" : "−"}฿{baht(entry.amount)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="pos-shift-ops-grid">
+              {/* ---- เงินเข้า-ออกลิ้นชัก (7.97) ------------------------
+                  ก่อนมีส่วนนี้ การถอนเงินไปฝากกลางกะทำให้ปิดกะขึ้นเงินขาดทุกครั้ง
+                  โดยไม่มีที่ให้อธิบาย · เงินออกต้องมีหัวหน้ากด PIN เงินเข้าไม่ต้อง */}
+              <div className="pos-block pos-shift-panel pos-shift-cash-movement">
+                <div className="pos-block-title" style={{ display: "flex", alignItems: "center" }}>
+                  {posText("เงินเข้า–ออกลิ้นชัก") + " "}<PosHelp title={posText("เงินเข้าออกที่ไม่ใช่ยอดขาย")}>
+                    {posText("ใช้กับนำส่งธนาคาร ย้ายเงิน หรือเติมเงินทอนจากภายนอกเท่านั้น ยอดขายเงินสดและเงินคืนจะลงลิ้นชักอัตโนมัติ ห้ามบันทึกซ้ำที่นี่") + " "}</PosHelp>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <select value={cashMoveDir} onChange={(e) => {
+                    setCashMoveDir(e.target.value as "IN" | "OUT");
+                    setCashMoveExternalConfirmed(false);
+                  }}
+                          style={{ fontSize: 14, minWidth: 140 }}>
+                    <option value="OUT">{posText("นำเงินออก")}</option>
+                    <option value="IN">{posText("เติมเงินจากภายนอก (ไม่ใช่ยอดขาย)")}</option>
+                  </select>
+                  <input ref={cashMoveAmountRef} value={cashMoveAmount} onChange={(e) => setCashMoveAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                         inputMode="decimal" placeholder={posText("จำนวนเงิน")} className="pos-num"
+                         style={{ fontSize: 14, width: 130, textAlign: "right" }} />
+                  <input ref={cashMoveReasonRef} value={cashMoveReason} onChange={(e) => setCashMoveReason(e.target.value)} maxLength={200}
+                         placeholder={cashMoveDir === "IN" ? posText("ที่มา เช่น เติมเงินทอนจากเงินเจ้าของ") : posText("เหตุผล เช่น นำส่งธนาคาร")}
+                         style={{ fontSize: 14, minWidth: 200, flex: 1 }} />
+                </div>
+                {cashMoveDir === "IN" && (
+                  <div className="pos-approve">
+                    <div className="pos-approve-why">
+                      {posText("ยอดขายเงินสดเข้ายอดลิ้นชักอัตโนมัติทันทีเมื่อขายสำเร็จ ห้ามนำยอดขายมาบันทึกซ้ำที่นี่") + " "}</div>
+                    <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={cashMoveExternalConfirmed}
+                        onChange={(e) => setCashMoveExternalConfirmed(e.target.checked)}
+                        style={{ marginTop: 2 }}
+                      />
+                      <span>{posText("ยืนยันว่าเงินนี้มาจากนอกยอดขาย เช่น เงินทอนเพิ่มจากเจ้าของหรือรับโอนจากลิ้นชักอื่น")}</span>
+                    </label>
+                  </div>
+                )}
+                {cashMoveDir === "OUT" && (
+                  <div className="pos-approve">
+                    <div className="pos-approve-why">{posText("เงินออกจากลิ้นชักต้องมีหัวหน้ากด PIN ทุกครั้ง")}</div>
+                    <div className="pos-approve-row">
+                      <select ref={cashApproverSelectRef} value={cashApproverId} onChange={(e) => setCashApproverId(e.target.value)}
+                              style={{ fontSize: 14 }}>
+                        <ApproverOptions session={session} permission="pos.cash.movement" excludeUserId={cashierId} placeholder={posText("— ผู้อนุมัติ —")} />
+                      </select>
+                      <input ref={cashApproverPinRef} type="password" inputMode="numeric" value={cashApproverPin}
+                             onChange={(e) => setCashApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
+                             placeholder={posText("PIN หัวหน้า")} style={{ fontSize: 14, textAlign: "center" }} />
+                    </div>
+                  </div>
+                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
+                  <button onClick={() => void doCashMovement()} disabled={busy} style={{ padding: "9px 16px" }}>
+                    {posText("บันทึกรายการ") + " "}</button>
+                  <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
+                    {posText("ใช้เฉพาะเงินที่เข้า/ออกนอกการขาย · ทุกรายการเข้าสูตรเงินในลิ้นชักของกะนี้") + " "}</span>
+                </div>
+                {cashMoves.length > 0 && (
+                  <div style={{ marginTop: 10, borderTop: "1px solid var(--pos-line)", paddingTop: 6 }}>
+                    {cashMoves.map((m) => (
+                      <div key={m.id} className="pos-move-row">
+                        <span>
+                          <span className={m.direction === "IN" ? "pos-move-dir--in" : "pos-move-dir--out"}>
+                            {m.direction === "IN" ? posText("เงินนอกยอดขายเข้า") : posText("ออก")}
+                          </span>{" "}
+                          · {m.reason}
+                          {m.approvedByName ? posText(" · อนุมัติ {v0}", { v0: m.approvedByName }) : ""}
+                        </span>
+                        <span className="pos-num">฿{baht(m.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* ---- เปิดลิ้นชักโดยไม่ขาย (8.0) ------------------------
+                  ห้ามไม่ได้จริง (ทุกลิ้นชักมีคันโยกฉุกเฉินใต้เครื่อง) จึงทำให้ทางที่
+                  ถูกต้องสะดวกกว่าทางลัด: กดปุ่มนี้แล้วลิ้นชักเปิดให้เลยถ้าต่อเครื่องพิมพ์ไว้ */}
+              <div className="pos-block pos-shift-panel pos-shift-no-sale">
+                <div className="pos-shift-head" style={{ marginBottom: 8 }}>
+                  <div className="pos-block-title" style={{ marginBottom: 0 }}>{posText("เปิดลิ้นชักโดยไม่ขาย")}</div>
+                  {shiftReport && (
+                    <span className="pos-chip">{posText("กะนี้") + " "}{shiftReport.noSaleCount} {" " + posText("ครั้ง")}</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <input
+                    ref={noSaleReasonRef}
+                    value={noSaleReason}
+                    onChange={(e) => setNoSaleReason(e.target.value)}
+                    maxLength={200}
+                    placeholder={posText("เหตุผล เช่น แลกแบงก์ย่อยให้ลูกค้า")}
+                    style={{ fontSize: 14, minWidth: 240, flex: 1 }}
+                  />
+                  <button onClick={() => void doNoSale()} disabled={busy} style={{ padding: "9px 16px" }}>
+                    {posText("บันทึก + เปิดลิ้นชัก") + " "}</button>
+                </div>
+                <div className="pos-block-hint">{posText("ทุกครั้งที่เปิดจะถูกบันทึกและนับรวมในสรุปกะ")}</div>
+              </div>
+
+              </div>
+
+              {/* ---- สรุปกะ X-report (7.97) ---------------------------
+                  กระดาษที่ผู้จัดการเซ็นรับเงินจากแคชเชียร์ทุกกะ */}
+              <div className="pos-block pos-shift-panel pos-shift-report">
+                <div className="pos-shift-head" style={{ marginBottom: 8 }}>
+                  <div className="pos-block-title" style={{ marginBottom: 0, flex: 1 }}>{posText("สรุปกะ")}</div>
+                  <button onClick={() => void loadShiftReport()} style={{ padding: "6px 14px", fontSize: 13, minHeight: 36 }}>
+                    {posText("ดูสรุปกะ") + " "}</button>
+                  {shiftReport && (
+                    <>
+                      <button onClick={() => printBrowserTarget("shift", "pos-open-shift-report")} style={{ padding: "6px 14px", fontSize: 13, minHeight: 36 }}>
+                        {posText("พิมพ์") + " "}</button>
+                      <button
+                        onClick={() => void downloadShiftReport(shiftReport.shiftId)}
+                        disabled={shiftExportBusy}
+                        style={{ padding: "6px 14px", fontSize: 13, minHeight: 36 }}
+                      >
+                        {shiftExportBusy ? posText("กำลังสร้างไฟล์…") : posText("ดาวน์โหลดรายละเอียดกะ")}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {shiftReport && (
+                  <div id="pos-open-shift-report" className="pos-report">
+                    <div data-pos-print-only>
+                      <h1 style={{ margin: "0 0 4mm", fontSize: 22 }}>{posText("X Report · สรุปกะ")}</h1>
+                      <div style={{ marginBottom: "5mm", fontSize: 12 }}>
+                        {posText("กะ") + " "}{shiftReport.shiftId} {" " + posText("· เปิด") + " "}{new Date(shiftReport.openedAt).toLocaleString(posText.locale)}
+                      </div>
+                    </div>
+                    <div className="pos-report-meta">
+                      {posText("เครื่อง") + " "}{shiftReport.deviceCode}{shiftReport.locationName ? ` · ${shiftReport.locationName}` : ""}
+                    </div>
+                    <div className="pos-report-grid">
+                      <span>{posText("ยอดขายสุทธิ ·") + " "}{shiftReport.billCount} {" " + posText("บิล")}</span><span>฿{baht(shiftReport.salesTotal)}</span>
+                      <span>{posText("ส่วนลดรวม")}</span><span>฿{baht(shiftReport.discountTotal)}</span>
+                      {/* ยอดขายไม่รวมยอดปัดเศษ แต่เงินที่รับรวม — ไม่มีบรรทัดนี้ ผลรวมวิธีชำระ
+                          ด้านล่างจะไม่เท่ากับยอดขายด้านบนโดยไม่มีอะไรอธิบาย */}
+                      {shiftReport.roundingTotal !== 0 && (
+                        <>
+                          <span>{posText("ปัดเศษเงินสด")}</span><span>฿{baht(shiftReport.roundingTotal)}</span>
+                        </>
+                      )}
+                      <span>{posText("ยกเลิกบิล") + " "}{shiftReport.voidCount} {" " + posText("ใบ")}</span><span>฿{baht(shiftReport.voidTotal)}</span>
+                      <span>{posText("คืนสินค้า") + " "}{shiftReport.returnCount} {" " + posText("บิล")}</span><span>฿{baht(shiftReport.returnTotal)}</span>
+                    </div>
+                    <div className="pos-report-sep pos-report-grid">
+                      {shiftReport.byMethod.map((m) => (
+                        <Fragment key={m.method}>
+                          <span>{m.method} · {m.count} {" " + posText("รายการ")}</span><span>฿{baht(m.amount)}</span>
+                        </Fragment>
+                      ))}
+                    </div>
+                    <div className="pos-report-sep pos-report-grid">
+                      {shiftReport.byCashier.map((c) => (
+                        <Fragment key={c.cashier}>
+                          <span>{c.cashier} · {c.billCount} {" " + posText("บิล")}</span><span>฿{baht(c.amount)}</span>
+                        </Fragment>
+                      ))}
+                    </div>
+                    <div className="pos-report-sep pos-report-grid">
+                      <span>{posText("เงินตั้งต้น")}</span><span>฿{baht(shiftReport.openingFloat)}</span>
+                      <span>{posText("เงินนอกยอดขายเข้าลิ้นชัก")}</span><span>฿{baht(shiftReport.cashIn)}</span>
+                      <span>{posText("เงินออกจากลิ้นชัก")}</span><span>฿{baht(shiftReport.cashOut)}</span>
+                      <span>{posText("คืนเงินสด")}</span><span>฿{baht(shiftReport.cashRefunds)}</span>
+                      <span>{posText("ค่าใช้จ่ายหน้าร้าน ·") + " "}{shiftReport.expenseCount} {" " + posText("รายการ")}</span>
+                      <span>฿{baht(shiftReport.expenseTotal)}</span>
+                      {shiftReport.personalExpenseCount > 0 && (
+                        <>
+                          <span style={{ color: "var(--pos-accent)" }}>
+                            {posText("ในจำนวนนี้เจ้าของสำรองจ่าย ·") + " "}{shiftReport.personalExpenseCount} {" " + posText("รายการ") + " "}</span>
+                          <span style={{ color: "var(--pos-accent)" }}>฿{baht(shiftReport.personalExpenseTotal)}</span>
+                        </>
+                      )}
+                      {shiftReport.pettyCashExpenseCount > 0 && (
+                        <>
+                          <span style={{ color: "var(--pos-money)" }}>
+                            {posText("ในจำนวนนี้จ่ายจากเงินสดย่อย ·") + " "}{shiftReport.pettyCashExpenseCount} {" " + posText("รายการ") + " "}</span>
+                          <span style={{ color: "var(--pos-money)" }}>฿{baht(shiftReport.pettyCashExpenseTotal)}</span>
+                        </>
+                      )}
+                      {shiftReport.openExpenseCount > 0 && (
+                        <>
+                          <span style={{ color: "var(--pos-warn)" }}>{posText("เงินเบิกยังไม่ปิดยอด ·") + " "}{shiftReport.openExpenseCount} {" " + posText("รายการ")}</span>
+                          <span style={{ color: "var(--pos-warn)" }}>฿{baht(shiftReport.openExpenseAmount)}</span>
+                        </>
+                      )}
+                      <span>{posText("เปิดลิ้นชักโดยไม่ขาย")}</span><span>{shiftReport.noSaleCount} {" " + posText("ครั้ง")}</span>
+                    </div>
+                    <div className="pos-report-sep">
+                      {shiftReport.expectedCashHidden ? (
+                        <div style={{ color: "var(--pos-muted)" }}>
+                          {posText("เงินสดที่ควรมี — ซ่อนไว้จนกว่าจะปิดกะ (โหมดนับปิดตา)") + " "}</div>
+                      ) : (
+                        <div className="pos-report-grid pos-report-total">
+                          <span>{posText("เงินสดที่ควรมี")}</span><span>฿{baht(shiftReport.expectedCash ?? 0)}</span>
+                        </div>
+                      )}
+                      {shiftReport.countedCash != null && (
+                        <div className="pos-report-grid" style={{ marginTop: 3 }}>
+                          <span>{posText("นับได้")}</span><span>฿{baht(shiftReport.countedCash)}</span>
+                          <span>{posText("ส่วนต่าง")}</span>
+                          <span style={{ color: (shiftReport.cashVariance ?? 0) < 0 ? "var(--pos-danger)" : "var(--pos-money)" }}>
+                            ฿{baht(shiftReport.cashVariance ?? 0)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="pos-shift-opening pos-shift-panel">
+                <div className="pos-block-title">{posText("กะขายของเครื่องนี้")}</div>
+                <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
+                      {posText("เงินตั้งต้นในลิ้นชัก") + " "}<PosHelp title={posText("เงินตั้งต้น")}>
+                        {posText("เงินสดจริงที่ใส่ไว้สำหรับทอนก่อนเริ่มขาย ไม่ใช่ยอดขายและไม่ใช่วงเงินค่าใช้จ่าย") + " "}</PosHelp>
+                    </span>
+                    <input
+                      ref={openingFloatRef}
+                      value={openingFloat}
+                      onChange={(e) => setOpeningFloat(e.target.value)}
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      className="pos-num"
+                      style={{ fontSize: 15, width: 200, textAlign: "right" }}
+                    />
+                  </label>
+                  <button
+                    className="pos-shift-btn-primary"
+                    disabled={busy || !cashierId || !pin}
+                    onClick={() => void shiftAction("open")}
+                    style={{ padding: "10px 18px" }}
+                  >
+                    {posText("เปิดกะ") + " "}</button>
+                  {(!cashierId || !pin) && (
+                    <span style={{ fontSize: 13, color: "var(--pos-warn)", paddingBottom: 12 }}>
+                      {posText("เลือกผู้ขายและใส่ PIN ก่อน") + " "}</span>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="pos-block pos-shift-panel pos-shift-history">
+            <div className="pos-shift-head" style={{ marginBottom: 8 }}>
+              <div style={{ flex: 1 }}>
+                <div className="pos-block-title" style={{ marginBottom: 2 }}>{posText("ประวัติกะของเครื่องนี้")}</div>
+                <div className="pos-block-hint">{posText("ย้อนดู Z Report และดาวน์โหลดรายการต้นทางเมื่อต้องตรวจยอด")}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadShiftHistory()}
+                style={{ padding: "6px 12px", fontSize: 12, minHeight: 34 }}
+              >
+                {shiftHistoryLoaded ? posText("โหลดใหม่") : posText("ดูกะย้อนหลัง")}
+              </button>
+            </div>
+            {shiftHistoryLoaded && shiftHistory.length === 0 && (
+              <div className="pos-block-hint">{posText("ยังไม่มีกะของเครื่องนี้")}</div>
+            )}
+            {shiftHistory.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                {shiftHistory.map((row) => (
+                  <div
+                    key={row.id}
+                    style={{
+                      display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
+                      border: shiftReport?.shiftId === row.id ? "1px solid var(--posx-info-line, #91caff)" : "1px solid var(--pos-line)",
+                      background: shiftReport?.shiftId === row.id ? "var(--posx-info-bg, #e6f4ff)" : "var(--posx-surface, #fff)",
+                      borderRadius: 10, padding: "9px 10px",
+                    }}
+                  >
+                    <div style={{ flex: "1 1 240px", minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>
+                        {new Date(row.openedAt).toLocaleDateString(posText.locale)} · {new Date(row.openedAt).toLocaleTimeString(posText.locale, { hour: "2-digit", minute: "2-digit" })}
+                        {row.closedAt ? `–${new Date(row.closedAt).toLocaleTimeString(posText.locale, { hour: "2-digit", minute: "2-digit" })}` : ""}
+                      </div>
+                      <div className="pos-block-hint">
+                        {row.status === "CLOSED"
+                          ? posText("ปิดแล้ว{v0}", { v0: row.cashVariance == null ? "" : posText(" · ส่วนต่าง ฿{v0}", { v0: baht(row.cashVariance) }) })
+                          : posText("กำลังเปิด")}
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => void loadShiftReport(row.id)} style={{ padding: "6px 10px", fontSize: 12 }}>
+                      {posText("ดูสรุป") + " "}</button>
+                    <button
+                      type="button"
+                      onClick={() => void downloadShiftReport(row.id)}
+                      disabled={shiftExportBusy}
+                      style={{ padding: "6px 10px", fontSize: 12 }}
+                    >
+                      {posText("Excel รายละเอียด") + " "}</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {!session?.shift && shiftReport && (
+            <div className="pos-block pos-shift-panel pos-shift-z-report">
+              <div className="pos-shift-head" style={{ marginBottom: 8 }}>
+                <div style={{ flex: 1 }}>
+                  <div className="pos-block-title" style={{ marginBottom: 2 }}>{posText("Z Report ที่เลือก")}</div>
+                  <div className="pos-block-hint">
+                    {posText("เครื่อง") + " "}{shiftReport.deviceCode}{shiftReport.locationName ? ` · ${shiftReport.locationName}` : ""}
+                  </div>
+                </div>
+                <button type="button" onClick={() => printBrowserTarget("shift", "pos-closed-shift-report")} style={{ padding: "6px 10px", fontSize: 12 }}>{posText("พิมพ์")}</button>
+                <button
+                  type="button"
+                  onClick={() => void downloadShiftReport(shiftReport.shiftId)}
+                  disabled={shiftExportBusy}
+                  style={{ padding: "6px 10px", fontSize: 12 }}
+                >
+                  {posText("ดาวน์โหลดรายละเอียดกะ") + " "}</button>
+              </div>
+              <div id="pos-closed-shift-report" className="pos-report">
+                <div data-pos-print-only>
+                  <h1 style={{ margin: "0 0 4mm", fontSize: 22 }}>{posText("Z Report · สรุปปิดกะ")}</h1>
+                  <div style={{ marginBottom: "5mm", fontSize: 12 }}>
+                    {posText("กะ") + " "}{shiftReport.shiftId} {" " + posText("· เปิด") + " "}{new Date(shiftReport.openedAt).toLocaleString(posText.locale)}
+                    {shiftReport.closedAt ? posText(" · ปิด {v0}", { v0: new Date(shiftReport.closedAt).toLocaleString(posText.locale) }) : ""}
+                  </div>
+                </div>
+                <div className="pos-report-grid">
+                  <span>{posText("ยอดขายสุทธิ ·") + " "}{shiftReport.billCount} {" " + posText("บิล")}</span><span>฿{baht(shiftReport.salesTotal)}</span>
+                  <span>{posText("คืนสินค้า ·") + " "}{shiftReport.returnCount} {" " + posText("บิล")}</span><span>฿{baht(shiftReport.returnTotal)}</span>
+                  <span>{posText("เงินสดที่ควรมี")}</span><span>฿{baht(shiftReport.expectedCash ?? 0)}</span>
+                  <span>{posText("เงินสดที่นับได้")}</span><span>฿{baht(shiftReport.countedCash ?? 0)}</span>
+                  <span>{posText("ส่วนต่าง")}</span>
+                  <span style={{ color: (shiftReport.cashVariance ?? 0) < 0 ? "var(--pos-danger)" : "var(--pos-money)" }}>
+                    ฿{baht(shiftReport.cashVariance ?? 0)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "settings" && (
+        <div className="pos-device-settings">
+          <section className="pos-settings-section">
+            <header className="pos-settings-section-head">
+              <div><h2>{posText("การแสดงผล")}</h2><p>{posText("ภาษาที่ใช้บนหน้าเข้าใช้งานและหน้าขาย")}</p></div>
+            </header>
+            <div className="pos-settings-card pos-settings-row-card"><PosLanguageSetting /></div>
+          </section>
+          {hasDesktopManagedDisplayBridge()
+            ? <ManagedDisplaySettings />
+            : <section className="pos-settings-section">
+              <header className="pos-settings-section-head">
+                <div><h2>{posText("จอภายนอก")}</h2><p>{posText("จัดการจอลูกค้าและเสียงของจอเรียกคิว")}</p></div>
+              </header>
+              <div className="pos-settings-card">
+                {hasDesktopCustomerDisplayBridge() && <CustomerDisplaySettings />}
+                {hasDesktopPosBridge() && <div role="status" className="pos-settings-inline-warning">
+                  {posText("จอเรียกคิวแบบจอที่สองต้องใช้ BMS POS+ Desktop รุ่นล่าสุด กรุณาอัปเดตแอปแล้วเปิดใหม่") + " "}</div>}
+                {!hasDesktopManagedDisplayBridge() && <QueueBoardPreferenceSettings />}
+              </div>
+            </section>}
+
+          <section className="pos-settings-section">
+            <header className="pos-settings-section-head">
+              <div><h2>{posText("คิวและการแจ้งเตือน")}</h2><p>{posText("เลือกสิ่งที่เครื่องนี้ต้องแสดงและส่งเสียง")}</p></div>
+            </header>
+            <div className="pos-settings-card pos-settings-row-card">
+              <PickupQueueSettings
+                enabled={pickupQueueEnabled}
+                branchEnabled={session?.location?.pickupQueue?.enabled === true}
+                managedDisplay={hasDesktopManagedDisplayBridge()}
+                onChange={(next) => {
+                  setPickupQueueEnabled(next);
+                  if (deviceStorageNamespace) writePickupQueueEnabled(deviceStorageNamespace, next);
+                }}
+              />
+              {(session?.businessArchetype === "restaurant" || pickupQueueActive) && (
+                <div className="pos-settings-row">
+                  <div className="pos-settings-row-copy">
+                    <div className="pos-settings-row-title">{posText("เสียงเตือนออร์เดอร์เข้า")}</div>
+                    <div className="pos-settings-row-description">{posText("แจ้งเมื่อมีออร์เดอร์ใหม่หรือคิวพร้อมรับ")}</div>
+                    <div className="pos-settings-row-note">{posText("ตั้งค่าเฉพาะเครื่องนี้ · เครื่องขายกับจอครัวตั้งคนละแบบได้")}</div>
+                  </div>
+                  <div className="pos-settings-row-actions">
+                    <span className="pos-settings-status" data-tone={alerts.settings.enabled ? "ready" : "muted"}>
+                      {alerts.settings.enabled ? posText("เปิดอยู่") : posText("ปิดอยู่")}
+                    </span>
+                    <button type="button" className="pos-btn" onClick={() => setAlertSettingsOpen(true)}>{posText("ตั้งค่าเสียง")}</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="pos-settings-section">
+            <header className="pos-settings-section-head">
+              <div><h2>{posText("เครื่องพิมพ์และเครื่องมือ")}</h2><p>{posText("ตั้งค่าอุปกรณ์ที่ใช้กับเครื่องขายนี้")}</p></div>
+            </header>
+            <div className="pos-settings-card pos-settings-printer-card">
+              {hasDesktopKitchenPrinterBridge() && session?.businessArchetype === "restaurant" && <KitchenPrinterSettings />}
+              {hasDesktopPrinterBridge() && <ReceiptPrinterSettings />}
+              <div className="pos-settings-tools">
+                <div className="pos-settings-row-title">{hasDesktopPrinterBridge() ? posText("อุปกรณ์ USB และเครื่องมือ") : posText("เครื่องพิมพ์และลิ้นชัก")}</div>
+                <div className="pos-settings-tool-actions">
+              {isWebUsbSupported() ? (
+                <button onClick={() => void setupPrinter()} style={{ padding: "8px 14px", fontSize: 13 }}>
+                  {hasDesktopPrinterBridge() ? posText("ตั้งค่าลิ้นชัก USB") : printerReady ? posText("เครื่องพิมพ์ ✓ — เปลี่ยนเครื่อง") : posText("ตั้งค่าเครื่องพิมพ์")}
+                </button>
+              ) : (
+                !hasDesktopPrinterBridge() && <span style={{ fontSize: 13, color: "var(--posx-muted, #888)" }}>
+                  {posText("เบราว์เซอร์นี้ไม่รองรับ WebUSB — จะพิมพ์ผ่านหน้าต่างพิมพ์ของเบราว์เซอร์แทน") + " "}</span>
+              )}
+              {/* เดิมตรงนี้เป็นปุ่มเปิดลิ้นชักเปล่า ๆ ซึ่งเปิดได้โดยไม่มีบันทึกอะไรเลย —
+                  เป็นรูที่ทำให้การนับปิดตากับบันทึก no-sale ไร้ความหมาย
+                  ย้ายไปแท็บกะ ซึ่งบังคับเหตุผล + PIN ก่อนเปิด (8.0) */}
+              {printerReady && (
+                <button onClick={() => switchTab("shift")} style={{ padding: "8px 14px", fontSize: 13 }}>
+                  {posText("เปิดลิ้นชัก → ไปที่แท็บกะ") + " "}</button>
+              )}
+              {/* จอลูกค้า (8.6) — เปิดเป็นหน้าต่างใหม่แล้วลากไปจอที่สอง
+                  ใช้ BroadcastChannel จึงต้องเป็นเบราว์เซอร์เดียวกัน ไม่ใช่เครื่องอื่น */}
+              {!hasDesktopCustomerDisplayBridge() && (
+                <button
+                  onClick={() => window.open("/pos/display", "bms-pos-display", "width=1024,height=768")}
+                  style={{ padding: "8px 14px", fontSize: 13 }}
+                  title={posText("เปิดหน้าต่างสำหรับจอที่หันไปทางลูกค้า")}
+                >
+                  {posText("เปิดจอลูกค้า") + " "}</button>
+              )}
+              <button
+                onClick={() => window.open("/pos/manual", "bms-pos-manual", "width=980,height=900")}
+                style={{ padding: "8px 14px", fontSize: 13 }}
+                title={posText("เปิดคู่มือแคชเชียร์ในแท็บใหม่")}
+              >
+                {posText("เปิดคู่มือแคชเชียร์") + " "}</button>
+              <button onClick={() => void loadLastReceiptFromServer()} style={{ padding: "8px 14px", fontSize: 13 }}>
+                {posText("โหลดบิลล่าสุดจากเซิร์ฟเวอร์") + " "}</button>
+              {receipt && (
+                <button onClick={() => setReceiptModalOpen(true)} style={{ padding: "8px 14px", fontSize: 13 }}>
+                  {posText("ดูใบเสร็จล่าสุด") + " "}</button>
+              )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="pos-settings-section">
+            <header className="pos-settings-section-head">
+              <div><h2>{posText("เครื่องนี้")}</h2><p>{posText("ผู้ขาย สาขา และข้อมูลการจับคู่ของเครื่อง")}</p></div>
+            </header>
+            <div className="pos-settings-card pos-settings-device-card">
+              <div className="pos-settings-device-grid">
+                <div>
+                  <div className="pos-settings-row-title">{posText("ผู้ขายที่เครื่องนี้")}</div>
+                  {/* ช่องจริงอยู่แถบบนช่องเดียว — มีสองที่แล้วสับสนว่าต้องกรอกอันไหน */}
+                  <div className="pos-settings-device-value">
+                    {currentCashierName ? posText("กำลังขายในชื่อ {v0}", { v0: currentCashierName }) : posText("ยังไม่ได้เลือกผู้ขาย")}
+                    {currentCashierName && !pin ? posText(" · ยังไม่ใส่ PIN") : ""}
+                  </div>
+                  <div className="pos-settings-row-note">{posText("เปลี่ยนผู้ขายและใส่ PIN ได้ที่แถบด้านบน")}</div>
+                </div>
+                <div>
+                  <div className="pos-settings-row-title">{posText("ข้อมูลเครื่องขาย")}</div>
+                  <div className="pos-settings-device-value">
+                    <div>{session?.location?.name ?? "—"} {" " + posText("· สาขา") + " "}{session?.location?.branchCode ?? "—"}</div>
+                    <div>{session?.device.code}{session?.device.registeredPosNo ? ` · POS#${session.device.registeredPosNo}` : ""}</div>
+                  </div>
+                </div>
+              </div>
+              <div className="pos-settings-device-foot">
+                <div className="pos-settings-info-note"><InfoCircleOutlined /><span>{posText("PIN เก็บในหน่วยความจำเท่านั้น รีเฟรชหน้าแล้วต้องใส่ใหม่")}</span></div>
+                <button onClick={unpair} className="pos-settings-unpair">{posText("เลิกจับคู่เครื่องนี้")}</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tab === "sell" && (<>
+          {session?.businessArchetype === "food_beverage" && token && <RetailKioskPanel
+            token={token} cashierUserId={cashierId} cashierPin={pin} />}
+          {pickupQueueActive && token && (
+            <PickupQueueStrip token={token} cashierUserId={cashierId} cashierPin={pin} refreshKey={pickupQueueRefresh} />
+          )}
+          {/* บิลที่พักไว้ (7.97) — โผล่เฉพาะตอนมีจริง ไม่กินที่ตอนไม่มี
+              แถวเดียวต่อบิล กดที่ชื่อ = เรียกกลับ ปุ่ม ✕ = ทิ้ง */}
+          {parked.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
+              <div style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("บิลที่พักไว้ (")}{parked.length})</div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {parked.map((row) => (
+                  <div key={row.id} style={{
+                    display: "flex", alignItems: "center", gap: 6,
+                    border: "1px solid var(--pos-line)", borderRadius: 8, padding: "4px 6px 4px 10px",
+                    opacity: row.pharmacyReview && !row.pharmacyReview.canResume ? 0.8 : 1,
+                  }}>
+                    <button
+                      type="button"
+                      onClick={() => void doResumeParked(row.id)}
+                      disabled={Boolean(row.pharmacyReview && !row.pharmacyReview.canResume)}
+                      title={
+                        row.pharmacyReview && !row.pharmacyReview.canResume
+                          ? pharmacyReviewBlockedResumeMessage(row.pharmacyReview.caseCode, row.pharmacyReview.status, posText)
+                          : undefined
+                      }
+                      style={{
+                        background: "none",
+                        border: "none",
+                        padding: 0,
+                        fontSize: 13,
+                        cursor: row.pharmacyReview && !row.pharmacyReview.canResume ? "not-allowed" : "pointer",
+                        color: "inherit",
+                      }}
+                    >
+                      {row.label} · {row.itemCount} {" " + posText("ชิ้น · ฿")}{baht(row.subtotalHint)}
+                      {row.pharmacyReview ? posText(" · เคส {v0} · {v1}", { v0: row.pharmacyReview.caseCode, v1: pharmacyReviewStatusLabel(row.pharmacyReview.status, posText) }) : ""}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={posText("ทิ้งบิลพัก {v0}", { v0: row.label })}
+                      onClick={() => void doDropParked(row.id)}
+                      className="pos-btn-ghost"
+                      style={{ padding: "2px 8px" }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {/* ช่องเดียวจบ: เดิมมี "ยิงบาร์โค้ด" กับ "ค้นชื่อสินค้า" แยกกัน ซึ่งทับกัน
+              ตั้งแต่ช่องยิงรับ SKU ได้ด้วย — พนักงานใหม่ลังเลว่าพิมพ์ช่องไหน
+              ตอนนี้: พิมพ์ไปก็ค้นชื่อให้ไปด้วย · Enter = ตีความเป็นบาร์โค้ด/รหัสตรง ๆ */}
+          <div className="pos-scan">
+          <ScanBarcodeIcon />
+          <PosProductSearchInput
+            ref={scanRef}
+            lookupMode={lookupMode}
+            onQueryChange={setSearchTerm}
+            onSubmit={submitManualScan}
+          />
+          {session?.device.scanner.mode === "PREFIX" && (
+            <span className="pos-scan-shortcut" aria-label={posText("คีย์เริ่มสแกน {v0}", { v0: session.device.scanner.prefixKey })}>
+              {session.device.scanner.prefixKey}
+            </span>
+          )}
+          {/* โหมดเทส — ไม่มีเครื่องสแกนจริงก็ยังทดสอบขายได้ด้วยกล้องมือถือ
+              โผล่เฉพาะเบราว์เซอร์ที่รองรับจริง (เช็คหลัง mount ใน cameraScan.ts)
+              ไอคอนล้วนทรงกลม: แยกจากกรอบสี่เหลี่ยมของช่องยิงให้อ่านเป็นปุ่มคนละหน้าที่
+              จุดส้มมุมบน = ยังเป็นของทดลอง (ส้ม = ต้องดู ตามสีสื่อความหมายของจอนี้) */}
+          {cameraSupported && (
+            <button
+              type="button"
+              onClick={() => {
+                setCameraError("");
+                setCameraModalOpen(true);
+              }}
+              title={posText("สแกนด้วยกล้องมือถือ (โหมดเทส)")}
+              aria-label={posText("สแกนด้วยกล้องมือถือ (โหมดเทส)")}
+              className="pos-cam-btn"
+            >
+              <span aria-hidden="true" className="pos-cam-dot" />
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z" />
+                <circle cx="12" cy="13" r="3.2" />
+              </svg>
+            </button>
+          )}
+          </div>
+          {variantSelection && (
+            <div
+              role="group"
+              aria-label={posText("เลือกไซซ์ {v0}", { v0: variantSelection.productName })}
+              style={{
+                marginTop: 8,
+                border: "1px solid var(--posx-warn-line, #d97706)",
+                borderRadius: 10,
+                background: "var(--posx-soft, #fffaf0)",
+                padding: "10px 12px",
+              }}
+            >
+              <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                <ProductThumb
+                  url={variantSelection.imageUrl}
+                  alt={variantSelection.productName}
+                  onPreview={(url) => setImagePreview({ url, label: variantSelection.productName })}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>{variantSelection.productName}</div>
+                  <div style={{ fontSize: 12, color: "var(--posx-muted, #666)" }}>
+                    {variantSelection.sku} {" " + posText("· รหัสนี้ใช้ร่วมกันหลายไซซ์ กรุณาเลือกไซซ์ที่ลูกค้าถือ") + " "}</div>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                {variantSelection.variants.map((variant) => {
+                  const disabled = variant.stockTracked && variant.available <= 0;
+                  return (
+                    <button
+                      type="button"
+                      key={`${variantSelection.sku}-${variant.size}`}
+                      disabled={disabled}
+                      onClick={() => {
+                        enqueueScan(variantSelection.sku, "manual", variant.size);
+                        setVariantSelection(null);
+                        setNotice(null);
+                      }}
+                      style={{
+                        padding: "6px 10px",
+                        borderRadius: 999,
+                        border: "1px solid var(--posx-line, #d9d9d9)",
+                        background: "var(--posx-surface, #fff)",
+                        cursor: disabled ? "not-allowed" : "pointer",
+                        opacity: disabled ? 0.5 : 1,
+                      }}
+                    >
+                      {variant.size} · ฿{baht(variant.price)}
+                      {variant.stockTracked ? ` · ${disabled ? posText("หมด") : posText("เหลือ {v0}", { v0: variant.available })}` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {(searching || searchResults.length > 0 || searchTerm.trim().length >= 2) && (
+            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+              {searching && <div style={{ fontSize: 12, color: "var(--posx-muted, #666)" }}>{posText("กำลังค้นสินค้า…")}</div>}
+              {!searching && searchResults.length === 0 && searchTerm.trim().length >= 2 && (
+                <div style={{ fontSize: 12, color: "var(--posx-muted, #999)" }}>{posText("ไม่พบสินค้าที่พร้อมขายจากคำค้นนี้")}</div>
+              )}
+              {searchResults.map((item) => (
+                <button
+                  key={item.sku}
+                  onClick={() => {
+                    const sizes = item.availableSizes.filter((v) => v.available > 0);
+                    if (sizes.length === 1) {
+                      enqueueScan(item.sku, "manual", sizes[0].size);
+                      scanRef.current?.clear();
+                      setSearchTerm("");
+                      setSearchResults([]);
+                    }
+                  }}
+                  style={{
+                    border: "1px solid var(--posx-line, #eee)",
+                    borderRadius: 8,
+                    background: "var(--posx-soft, #fafafa)",
+                    padding: "10px 12px",
+                    textAlign: "left",
+                  }}
+                >
+                  <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                    <ProductThumb
+                      url={item.imageUrl}
+                      alt={item.name}
+                      onPreview={(url) => setImagePreview({ url, label: item.name })}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 500 }}>{item.name}</div>
+                      <div style={{ fontSize: 12, color: "var(--posx-muted, #666)" }}>
+                        {item.sku} · ฿{baht(item.price)} {" " + posText("· เหลือ") + " "}{item.availableTotal}
+                        {item.availableSizes.length > 0
+                          ? ` · ${item.availableSizes.map((v) => `${v.size}:${v.available}`).join(" / ")}`
+                          : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                    {item.availableSizes.filter((v) => v.available > 0).map((variant) => (
+                      <span
+                        key={`${item.sku}-${variant.size}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          enqueueScan(item.sku, "manual", variant.size);
+                          scanRef.current?.clear();
+                          setSearchTerm("");
+                          setSearchResults([]);
+                        }}
+                        style={{
+                          padding: "4px 8px",
+                          borderRadius: 999,
+                          border: "1px solid var(--posx-line, #d9d9d9)",
+                          fontSize: 12,
+                          background: "var(--posx-surface, #fff)",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {variant.size} ({variant.available})
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="pos-sale-basket-head">
+            <div>
+              <div className="pos-sale-basket-title">{posText("รายการขาย")}</div>
+              <div className="pos-sale-basket-meta">
+                {cart.length === 0 && openItems.length === 0
+                  ? (boardGameCheckout ? posText("บิลเวลาเล่น {v0}", { v0: boardGameCheckout.tableName }) : posText("ยังไม่มีรายการ"))
+                  : posText("{v0} รายการ · {v1} ชิ้น", { v0: cart.length + openItems.length, v1: itemCount })}
+                {session?.device.registeredPosNo ? ` · POS#${session.device.registeredPosNo}` : ""}
+              </div>
+            </div>
+            <div className="pos-sale-basket-actions">
+              <button
+                type="button"
+                disabled={hasPendingOrderWrite || (cart.length === 0 && openItems.length === 0)}
+                onClick={() => setParkOpen(true)}
+              >
+                <svg className="pos-sale-action-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="4" width="4" height="16" rx="1" />
+                  <rect x="14" y="4" width="4" height="16" rx="1" />
+                </svg>
+                <span>{posText("พักบิล")}</span>
+                <kbd>F2</kbd>
+              </button>
+              <button
+                type="button"
+                aria-pressed={lookupMode}
+                onClick={() => { setLookupMode((v) => !v); setLookup(null); scanRef.current?.focus(); }}
+              >
+                <svg className="pos-sale-action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 8l8-4 8 4-8 4z" />
+                  <path d="M4 8v8l8 4 8-4V8M12 12v8" />
+                </svg>
+                <span>{lookupMode ? posText("ออกจากโหมดเช็คของ") : posText("เช็คของ")}</span>
+                <kbd>F5</kbd>
+              </button>
+            </div>
+          </div>
+
+          {lookup && (
+            <div style={{ marginTop: 10, border: "1px solid var(--posx-warn-line, #ffe58f)", background: "var(--posx-warn-bg, #fffbe6)", borderRadius: 8, padding: 12 }}>
+              <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                <ProductThumb
+                  url={lookup.imageUrl}
+                  alt={lookup.productName}
+                  size={64}
+                  onPreview={(url) => setImagePreview({ url, label: lookup.productName })}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 15, fontWeight: 500 }}>{lookup.productName}</div>
+                  <div style={{ fontSize: 13, color: "var(--posx-muted, #666)", marginTop: 2 }}>
+                    {lookup.sku}
+                    {lookup.size && lookup.size !== "-" ? posText(" · ไซซ์ {v0}", { v0: lookup.size }) : ""} · {lookup.unitName}
+                  </div>
+                  <div style={{ marginTop: 8, display: "flex", gap: 20, alignItems: "baseline" }}>
+                    <span style={{ fontSize: 20, fontWeight: 500 }}>฿{baht(lookup.packPrice)}</span>
+                    <span style={{ fontSize: 15, color: lookup.available > 0 ? "var(--posx-ok-text, #237804)" : "var(--posx-danger-text, #a8071a)" }}>
+                      {lookup.available > 0 ? posText("เหลือ {v0}", { v0: lookup.available }) : posText("หมด")}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                {lookup.available > 0 && (
+                  <button
+                    onClick={() => {
+                      chooseModifiers(lookup);
+                      setLookup(null);
+                      setLookupMode(false);
+                      scanRef.current?.focus();
+                    }}
+                    style={{ padding: "8px 16px" }}
+                  >
+                    {posText("เพิ่มลงตะกร้า") + " "}</button>
+                )}
+                <button onClick={() => setLookup(null)} style={{ padding: "8px 16px" }}>{posText("ปิด")}</button>
+              </div>
+            </div>
+          )}
+          <div className="pos-sale-lines">
+            <GiftPromotionSummary lines={cart.map((line) => ({ ...line, qty: line.packQty }))} onAdd={(sku, size) => enqueueScan(sku, "manual", size)} />
+            {(cart.length > 0 || openItems.length > 0) && (
+              <div className="pos-sale-line-header" aria-hidden="true">
+                <span>{posText("สินค้า")}</span>
+                <span>{posText("ราคา")}</span>
+                <span>{posText("จำนวน")}</span>
+                <span>{posText("รวม")}</span>
+              </div>
+            )}
+            {cart.map((l) => (
+              <div key={l.key} className="pos-line-item">
+                <div className="pos-line-product">
+                  <ProductThumb
+                    url={l.imageUrl}
+                    alt={l.receiptName}
+                    size={52}
+                    onPreview={(url) => setImagePreview({ url, label: l.receiptName })}
+                  />
+                  <div className="pos-line-product-copy">
+                  <div className="pos-line-name">
+                    <span>{l.receiptName}</span>
+                    {/* ไซซ์ต้องเห็นเสมอ: สินค้าตัวเดียวกันคนละไซซ์ (10 เม็ด / 100 เม็ด)
+                        เคยแสดงเหมือนกันทุกอย่างจนดูเป็นรายการซ้ำ และหยิบผิดขวดได้ */}
+                    {l.size && l.size !== "-" && (
+                      /* ไซซ์สลับสีตาม sku+size ให้สองไซซ์ของยาตัวเดียวกันไม่ซ้ำสี */
+                      <span className={`pos-badge${l.size.length % 2 === 0 ? " pos-badge--alt" : ""}`}>
+                        {l.size}
+                      </span>
+                    )}
+                  </div>
+                  <div className="pos-line-meta">
+                    {promoBySku.has(variantPricingKey(l.sku, l.size)) && l.baseQty <= 1 ? (
+                    <>
+                      {posText("โปรโมชัน ·") + " "}{promoBySku.get(variantPricingKey(l.sku, l.size))!.freeQty > 0
+                        ? posText("ได้ฟรี {v0} {v1}", { v0: promoBySku.get(variantPricingKey(l.sku, l.size))!.freeQty, v1: l.unitName })
+                        : posText("ประหยัด ฿{v0}", { v0: baht(promoBySku.get(variantPricingKey(l.sku, l.size))!.saved) })}
+                      {promoBySku.get(variantPricingKey(l.sku, l.size))!.saved === 0 && posText(" (ยังไม่ครบเงื่อนไข)")}
+                    </>
+                  ) : tierPriceByKey.has(l.key) ? (
+                      <>
+                        <span style={{ textDecoration: "line-through", opacity: 0.6 }}>฿{baht(cartLineCharge(l, undefined).unitPrice)}</span>{" "}
+                        ฿{baht(cartLineCharge(l, tierPriceByKey.get(l.key)).unitPrice)} × {cartLineCharge(l, undefined).chargedQty} {l.unitName} {" " + posText("· ราคาส่ง") + " "}</>
+                    ) : (
+                      <>฿{baht(cartLineCharge(l, undefined).unitPrice)} × {cartLineCharge(l, undefined).chargedQty} {l.unitName} {" " + posText("· เหลือ") + " "}{l.available}</>
+                    )}
+                  </div>
+                  {(l.modifierCodes?.length ?? 0) > 0 && (
+                    <div style={{ marginTop: 4, color: "var(--posx-ok-text, #176b52)", fontSize: 12, fontWeight: 600 }}>
+                      {posText("ตัวเลือก:") + " "}{l.modifierCodes!.map((code) =>
+                        l.modifiers?.find((modifier) => modifier.code === code)?.name ?? code
+                      ).join(" · ")}
+                    </div>
+                  )}
+                  {/* เลขเครื่อง (8.3) — กางเฉพาะสินค้าที่เปิดโหมดนี้
+                      หนึ่งช่องต่อหนึ่งชิ้น เพราะพนักงานยิงกล่องทีละใบ ไม่ใช่พิมพ์รวมกัน
+                      ช่องที่ยังว่างเห็นได้ทันทีว่าเหลืออีกกี่กล่องต้องยิง */}
+                  {l.serialTracked && (
+                    <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+                      <div style={{ fontSize: 11, color: "var(--pos-muted)", display: "flex", alignItems: "center" }}>
+                        {posText("เลขเครื่องของสินค้าทุกชิ้น") + " "}<PosHelp title={posText("เลขเครื่อง / Serial")}>
+                          {posText("ต้องกรอกให้ครบหนึ่งเลขต่อหนึ่งชิ้น เลขเดิมที่เคยขายแล้วหรือเลขซ้ำในบิลเดียวกันจะถูกปฏิเสธ") + " "}</PosHelp>
+                      </div>
+                      {Array.from({ length: l.packQty * l.baseQty }).map((_, i) => (
+                        <input
+                          key={i}
+                          value={l.serials?.[i] ?? ""}
+                          onChange={(e) => {
+                            const value = e.target.value.trim();
+                            setCart((cur) => cur.map((row) => {
+                              if (row.key !== l.key) return row;
+                              const next = [...(row.serials ?? [])];
+                              next[i] = value;
+                              return { ...row, serials: next };
+                            }));
+                          }}
+                          placeholder={posText("เลขเครื่องชิ้นที่ {v0}", { v0: i + 1 })}
+                          style={{ padding: "6px 8px", fontSize: 12 }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  </div>
+                </div>
+                <div className="pos-line-unit-price">
+                  ฿{baht(cartLineCharge(l, tierPriceByKey.get(l.key)).unitPrice)}
+                </div>
+                <div className="pos-qty">
+                  <button onClick={() => changeQty(l.key, -1)} aria-label={posText("ลดจำนวน")}>−</button>
+                  <span className="pos-qty-value">{l.packQty}</span>
+                  <button onClick={() => changeQty(l.key, 1)} aria-label={posText("เพิ่มจำนวน")}>+</button>
+                </div>
+                <div className="pos-line-amount">
+                  {/* โปรแสดงยอดรวมครั้งเดียวต่อ SKU+ไซซ์ */}
+                  {promoBySku.has(variantPricingKey(l.sku, l.size)) && l.baseQty <= 1
+                    ? (cart.findIndex((x) => x.sku === l.sku && x.size === l.size) === cart.indexOf(l)
+                        ? `฿${baht(promoBySku.get(variantPricingKey(l.sku, l.size))!.amount)}`
+                        : "—")
+                    : `฿${baht(cartLineCharge(l, tierPriceByKey.get(l.key)).amount)}`}
+                </div>
+              </div>
+            ))}
+            {openItems.map((item, index) => (
+              <div key={`open-${index}`} className="pos-line-item">
+                <div className="pos-line-product">
+                  <div className="pos-line-product-copy">
+                    <div className="pos-line-name">
+                      <span>{item.label.trim() || posText("สินค้าชั่วคราว")}</span>
+                    </div>
+                    <div className="pos-line-meta">{posText("สินค้าชั่วคราว · ไม่ตัดสต็อก")}</div>
+                  </div>
+                </div>
+                <div className="pos-line-unit-price">฿{baht(Number(item.unitAmount) || 0)}</div>
+                <div className="pos-qty"><span className="pos-qty-value">{item.qty || "?"}</span></div>
+                <div className="pos-line-amount">฿{baht((Number(item.qty) || 0) * (Number(item.unitAmount) || 0))}</div>
+              </div>
+            ))}
+            {cart.length === 0 && openItems.length === 0 && !boardGameCheckout && (
+              <div className="pos-sale-empty" role="status">
+                <span className="pos-sale-empty-icon" aria-hidden="true">▣</span>
+                <strong>{openItems.length ? posText("สินค้าชั่วคราวในบิล") : posText("ยังไม่มีสินค้าในบิล")}</strong>
+                <span>{posText("ยิงบาร์โค้ดหรือค้นหาสินค้าเพื่อเริ่มขาย")}</span>
               </div>
             )}
           </div>
       </>)}
+
         </section>
 
         {tab === "sell" && (
         <section className="pos-card pos-pane pos-sale-checkout" style={{ display: "flex", flexDirection: "column" }}>
           <div className="pos-sale-totalbar">
               <div className="pos-total-row">
-                <span className="pos-sale-total-label">ยอดชำระ · {itemCount} ชิ้น</span>
+                <span className="pos-sale-total-label">{posText("ยอดชำระ ·") + " "}{itemCount} {" " + posText("ชิ้น")}</span>
                 <span className="pos-total-value">฿{baht(amountDue)}</span>
               </div>
               <div className="pos-sale-summary">
-                <div><span>ยอดสินค้า</span><strong>฿{baht(total)}</strong></div>
-                {extraTotal > 0 && <div><span>ค่าบริการเพิ่มเติม</span><strong>฿{baht(extraTotal)}</strong></div>}
-                {boardGameCheckout && <div><span>ค่าเล่นบอร์ดเกม</span><strong>฿{baht(boardGameCheckout.totalDue)}</strong></div>}
-                <div><span>ส่วนลด</span><strong>−฿{baht(discountTotal)}</strong></div>
-                <div className="pos-sale-summary-total"><span>ยอดสุทธิ</span><strong>฿{baht(amountDue)}</strong></div>
+                <div><span>{posText("ยอดสินค้า")}</span><strong>฿{baht(total)}</strong></div>
+                {extraTotal > 0 && <div><span>{posText("ค่าบริการเพิ่มเติม")}</span><strong>฿{baht(extraTotal)}</strong></div>}
+                {openItemTotal > 0 && <div><span>{posText("สินค้าชั่วคราว · ไม่ตัดสต็อก")}</span><strong>฿{baht(openItemTotal)}</strong></div>}
+                {boardGameCheckout && <div><span>{posText("ค่าเล่นบอร์ดเกม")}</span><strong>฿{baht(boardGameCheckout.totalDue)}</strong></div>}
+                <div><span>{posText("ส่วนลด")}</span><strong>−฿{baht(discountTotal)}</strong></div>
+                <div className="pos-sale-summary-total"><span>{posText("ยอดสุทธิ")}</span><strong>฿{baht(amountDue)}</strong></div>
               </div>
           </div>
           <div className={tab === "sell" ? "pos-sale-checkout-scroll" : undefined}>
           <div className="pos-total pos-sale-adjustments">
             <div className="pos-total-row">
-              <span style={{ fontSize: 13, color: "var(--pos-muted)" }}>ยอดชำระ · {itemCount} ชิ้น</span>
+              <span style={{ fontSize: 13, color: "var(--pos-muted)" }}>{posText("ยอดชำระ ·") + " "}{itemCount} {" " + posText("ชิ้น")}</span>
               <span className="pos-total-value">฿{baht(amountDue)}</span>
             </div>
             <div className="pos-sale-summary">
-              <div><span>ยอดสินค้า</span><strong>฿{baht(total)}</strong></div>
-              {extraTotal > 0 && <div><span>ค่าบริการเพิ่มเติม</span><strong>฿{baht(extraTotal)}</strong></div>}
-              <div><span>ส่วนลด</span><strong>−฿{baht(discountTotal)}</strong></div>
-              <div className="pos-sale-summary-total"><span>ยอดสุทธิ</span><strong>฿{baht(amountDue)}</strong></div>
+              <div><span>{posText("ยอดสินค้า")}</span><strong>฿{baht(total)}</strong></div>
+              {extraTotal > 0 && <div><span>{posText("ค่าบริการเพิ่มเติม")}</span><strong>฿{baht(extraTotal)}</strong></div>}
+              {openItemTotal > 0 && <div><span>{posText("สินค้าชั่วคราว · ไม่ตัดสต็อก")}</span><strong>฿{baht(openItemTotal)}</strong></div>}
+              <div><span>{posText("ส่วนลด")}</span><strong>−฿{baht(discountTotal)}</strong></div>
+              <div className="pos-sale-summary-total"><span>{posText("ยอดสุทธิ")}</span><strong>฿{baht(amountDue)}</strong></div>
             </div>
             {/* ค่าบริการต้องเห็นแยกบรรทัด ไม่ใช่กลืนไปในยอดรวม — ลูกค้าถามได้ว่าคิดอะไรเพิ่ม */}
             {extraTotal > 0 && (
@@ -9243,31 +9959,38 @@ export default function PosPage() {
                   ))}
               </div>
             )}
+            {openItems.length > 0 && (
+              <div className="pos-total-break" style={{ borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
+                {openItems.map((item, index) => (
+                  <div key={index}>{item.label.trim() || posText("สินค้าชั่วคราว")} × {item.qty || "?"} · ฿{baht(Number(item.unitAmount) || 0)}</div>
+                ))}
+              </div>
+            )}
             {boardGameCheckout && (
               <div className="pos-total-break" style={{ borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                   <span>
-                    ค่าเล่นบอร์ดเกม · {boardGameCheckout.tableName}
-                    {boardGameCheckout.sessionGroupCount > 1 ? ` กลุ่ม ${boardGameCheckout.groupNo}` : ""}
+                    {posText("ค่าเล่นบอร์ดเกม ·") + " "}{boardGameCheckout.tableName}
+                    {boardGameCheckout.sessionGroupCount > 1 ? posText(" กลุ่ม {v0}", { v0: boardGameCheckout.groupNo }) : ""}
                   </span>
                   <b>฿{baht(boardGameCheckout.totalDue)}</b>
                 </div>
                 <span style={{ color: "var(--pos-muted)", fontSize: 12 }}>
-                  {boardGameCheckout.chargeLineCount} คน · ปิดเวลา {new Date(boardGameCheckout.endedAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}
+                  {boardGameCheckout.chargeLineCount} {" " + posText("คน · ปิดเวลา") + " "}{new Date(boardGameCheckout.endedAt).toLocaleTimeString(posText.locale, { hour: "2-digit", minute: "2-digit" })}
                   {boardGameCheckout.tabItemCount > 0
-                    ? ` · ของที่สั่งไว้ ${boardGameCheckout.tabItemCount} รายการ ฿${baht(boardGameCheckout.tabAmount)} (รวมให้ตอนเก็บเงิน)`
+                    ? posText(" · ของที่สั่งไว้ {v0} รายการ ฿{v1} (รวมให้ตอนเก็บเงิน)", { v0: boardGameCheckout.tabItemCount, v1: baht(boardGameCheckout.tabAmount) })
                     : ""}
                 </span>
                 {/* `9.92`: ค่าเล่นที่ถูกกว่าที่ลูกค้าคาดต้องมีบรรทัดอธิบาย ไม่งั้นแคชเชียร์ตอบไม่ได้ว่าหายไปไหน */}
                 {(boardGameCheckout.passCoveredAmount ?? 0) > 0 && (
                   <span style={{ color: "var(--pos-muted)", fontSize: 12, display: "block" }}>
-                    แพ็กเกจสมาชิกจ่ายค่าเล่นให้แล้ว ฿{baht(boardGameCheckout.passCoveredAmount ?? 0)}
+                    {posText("แพ็กเกจสมาชิกจ่ายค่าเล่นให้แล้ว ฿")}{baht(boardGameCheckout.passCoveredAmount ?? 0)}
                   </span>
                 )}
                 {(boardGameCheckout.offerDiscountAmount ?? 0) > 0 && (
                   <span style={{ color: "var(--pos-money)", fontSize: 12, display: "block" }}>
-                    โปรโมชัน {boardGameCheckout.offerName ?? boardGameCheckout.offerCode ?? "ค่าเล่น"}
-                    {` ลดค่าเล่น ฿${baht(boardGameCheckout.offerDiscountAmount ?? 0)}`}
+                    {posText("โปรโมชัน") + " "}{boardGameCheckout.offerName ?? boardGameCheckout.offerCode ?? posText("ค่าเล่น")}
+                    {posText(" ลดค่าเล่น ฿{v0}", { v0: baht(boardGameCheckout.offerDiscountAmount ?? 0) })}
                   </span>
                 )}
               </div>
@@ -9275,37 +9998,37 @@ export default function PosPage() {
             {/* ส่วนลดต้องเห็นแยกบรรทัดที่จอ ลูกค้าถามได้ว่าลดจากอะไร (7.96) */}
             {discountTotal > 0 && (
               <div className="pos-total-break" style={{ borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
-                <span>ยอดสินค้าที่ร่วมส่วนลด ฿{baht(boardGameCheckout ? Number(memberPreview?.subtotal ?? 0) : total)}</span>
+                <span>{posText("ยอดสินค้าที่ร่วมส่วนลด ฿")}{baht(boardGameCheckout ? Number(memberPreview?.subtotal ?? 0) : total)}</span>
                 {memberPreview?.tierDiscount ? (
-                  <div>{memberPreview.tierLabel ?? "ส่วนลดสมาชิก"} −฿{baht(memberPreview.tierDiscount)}</div>
+                  <div>{memberPreview.tierLabel ?? posText("ส่วนลดสมาชิก")} −฿{baht(memberPreview.tierDiscount)}</div>
                 ) : null}
                 {memberPreview?.couponDiscount ? (
-                  <div>คูปอง {couponCode.trim().toUpperCase()} −฿{baht(memberPreview.couponDiscount)}</div>
+                  <div>{posText("คูปอง") + " "}{couponCode.trim().toUpperCase()} −฿{baht(memberPreview.couponDiscount)}</div>
                 ) : null}
                 {memberPreview?.pointsDiscount ? (
-                  <div>แลก {memberPreview.pointsUsed} แต้ม −฿{baht(memberPreview.pointsDiscount)}</div>
+                  <div>{posText("แลก") + " "}{memberPreview.pointsUsed} {" " + posText("แต้ม −฿")}{baht(memberPreview.pointsDiscount)}</div>
                 ) : null}
                 {memberPreview?.manualDiscount ? (
                   <div>
-                    ส่วนลดหน้าร้าน −฿{baht(memberPreview.manualDiscount)}
-                    <span style={{ color: "var(--pos-muted)" }}> · อนุมัติโดย {approvedDiscount?.approverName ?? "—"}</span>
+                    {posText("ส่วนลดหน้าร้าน −฿")}{baht(memberPreview.manualDiscount)}
+                    <span style={{ color: "var(--pos-muted)" }}> {" " + posText("· อนุมัติโดย") + " "}{approvedDiscount?.approverName ?? "—"}</span>
                   </div>
                 ) : null}
                 {(memberPreview?.reservationDepositApplied ?? 0) > 0 && (
-                  <div>ใช้มัดจำการจอง −฿{baht(memberPreview!.reservationDepositApplied!)}</div>
+                  <div>{posText("ใช้มัดจำการจอง −฿")}{baht(memberPreview!.reservationDepositApplied!)}</div>
                 )}
-                {memberPreview?.capped && <div style={{ color: "#c9455a" }}>ส่วนลดถูกตัดเพราะชนเพดานของร้าน</div>}
+                {memberPreview?.capped && <div style={{ color: "var(--posx-danger-text, #c9455a)" }}>{posText("ส่วนลดถูกตัดเพราะชนเพดานของร้าน")}</div>}
               </div>
             )}
             {memberPreview?.status && memberPreview.status !== "READY" && (
-              <div className="pos-total-break" style={{ color: "#c9455a", borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
-                {memberPreview.reason || memberPreview.couponError || "ตรวจราคาบิลล่าสุดไม่สำเร็จ"}
+              <div className="pos-total-break" style={{ color: "var(--posx-danger-text, #c9455a)", borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
+                {memberPreview.reason || memberPreview.couponError || posText("ตรวจราคาบิลล่าสุดไม่สำเร็จ")}
               </div>
             )}
             {/* ปัดเศษต้องเห็นบนจอ ไม่ใช่โผล่มาเฉพาะบนใบเสร็จ — ลูกค้าถามว่าทำไมไม่ตรงป้าย */}
             {roundingDelta !== 0 && (
               <div className="pos-total-break" style={{ borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
-                <span>ยอดก่อนปัดเศษ ฿{baht(payableBeforeRounding)} · ปัดเศษเงินสด {roundingDelta > 0 ? "+" : "−"}฿{baht(Math.abs(roundingDelta))}</span>
+                <span>{posText("ยอดก่อนปัดเศษ ฿")}{baht(payableBeforeRounding)} {" " + posText("· ปัดเศษเงินสด") + " "}{roundingDelta > 0 ? "+" : "−"}฿{baht(Math.abs(roundingDelta))}</span>
               </div>
             )}
             <section className={`pos-sale-customer-discount${customerDiscountOpen ? " is-open" : ""}`}>
@@ -9324,14 +10047,14 @@ export default function PosPage() {
                   </svg>
                 </span>
                 <span className="pos-sale-customer-discount-copy">
-                  <strong>ลูกค้าและส่วนลด</strong>
-                  <span>{member ? `${member.name}${member.memberNo ? ` · ${member.memberNo}` : ""}` : "ยังไม่เลือกลูกค้า"}</span>
+                  <strong>{posText("ลูกค้าและส่วนลด")}</strong>
+                  <span>{member ? `${member.name}${member.memberNo ? ` · ${member.memberNo}` : ""}` : posText("ยังไม่เลือกลูกค้า")}</span>
                 </span>
                 <span className={`pos-sale-discount-chip${discountTotal > 0 ? " has-discount" : ""}`}>
-                  {discountTotal > 0 ? `ลด ฿${baht(discountTotal)}` : "ไม่มีส่วนลด"}
+                  {discountTotal > 0 ? posText("ลด ฿{v0}", { v0: baht(discountTotal) }) : posText("ไม่มีส่วนลด")}
                 </span>
                 <span className="pos-sale-customer-discount-action">
-                  {customerDiscountOpen ? "ย่อ" : "ขยาย"}
+                  {customerDiscountOpen ? posText("ย่อ") : posText("ขยาย")}
                   <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="m6.5 8 3.5 3.5L13.5 8" />
                   </svg>
@@ -9347,19 +10070,18 @@ export default function PosPage() {
               open={couponOpen}
               onToggle={(event) => setCouponOpen(event.currentTarget.open)}
             >
-              <summary>โค้ดส่วนลด</summary>
+              <summary>{posText("โค้ดส่วนลด")}</summary>
               <div className="pos-sale-coupon-body">
                 <div className="pos-sale-coupon-row">
                   <input
-                    placeholder="กรอกโค้ดส่วนลด"
+                    placeholder={posText("กรอกโค้ดส่วนลด")}
                     value={couponCode}
                     onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
                     style={{ textTransform: "uppercase" }}
                   />
                   {couponCode !== "" && (
                     <button type="button" className="pos-btn-ghost" onClick={() => setCouponCode("")}>
-                      ล้าง
-                    </button>
+                      {posText("ล้าง") + " "}</button>
                   )}
                 </div>
                 {couponCode.trim() !== "" && memberPreview?.couponError && (
@@ -9367,7 +10089,7 @@ export default function PosPage() {
                 )}
                 {couponCode.trim() !== "" && !memberPreview?.couponError && (memberPreview?.couponDiscount ?? 0) > 0 && (
                   <span className="pos-sale-coupon-status is-ok">
-                    ใช้โค้ดได้ −฿{baht(memberPreview!.couponDiscount)}
+                    {posText("ใช้โค้ดได้ −฿")}{baht(memberPreview!.couponDiscount)}
                   </span>
                 )}
               </div>
@@ -9376,15 +10098,13 @@ export default function PosPage() {
                 ปุ่มยุบไว้เพราะบิลส่วนใหญ่ไม่มีส่วนลดมือ กางเฉพาะตอนจะใช้ */}
             <div className={`pos-total-break pos-sale-manual-discount${approvedDiscount || discountOpen ? " is-open" : ""}`}>
               {(approvedDiscount || discountOpen) && <div className="pos-sale-manual-label">
-                ส่วนลดหน้าร้าน
-                <PosHelp title="ส่วนลดที่หัวหน้าอนุมัติ">
-                  ส่วนลดนี้หักต่อจากสิทธิ์สมาชิก คูปอง และแต้ม เหตุผลกับผู้อนุมัติจะถูกบันทึกกับบิล และผู้อนุมัติต้องเป็นคนละคนกับผู้ขาย
-                </PosHelp>
+                {posText("ส่วนลดหน้าร้าน") + " "}<PosHelp title={posText("ส่วนลดที่หัวหน้าอนุมัติ")}>
+                  {posText("ส่วนลดนี้หักต่อจากสิทธิ์สมาชิก คูปอง และแต้ม เหตุผลกับผู้อนุมัติจะถูกบันทึกกับบิล และผู้อนุมัติต้องเป็นคนละคนกับผู้ขาย") + " "}</PosHelp>
               </div>}
               {approvedDiscount ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
                   <span style={{ fontSize: 12 }}>
-                    ส่วนลดหน้าร้าน ฿{baht(approvedDiscount.amount)} · {approvedDiscount.reason}
+                    {posText("ส่วนลดหน้าร้าน ฿")}{baht(approvedDiscount.amount)} · {approvedDiscount.reason}
                   </span>
                   <button
                     type="button"
@@ -9392,8 +10112,7 @@ export default function PosPage() {
                     style={{ marginLeft: "auto" }}
                     onClick={clearManualDiscount}
                   >
-                    เอาออก
-                  </button>
+                    {posText("เอาออก") + " "}</button>
                 </div>
               ) : !discountOpen ? (
                 <button
@@ -9402,22 +10121,21 @@ export default function PosPage() {
                   style={{ fontSize: 12 }}
                   onClick={() => { setDiscountOpen(true); setDiscountError(null); }}
                 >
-                  ส่วนลดหน้าร้าน
-                </button>
+                  {posText("ส่วนลดหน้าร้าน") + " "}</button>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%" }}>
                   <div style={{ display: "flex", gap: 8 }}>
                     <input
                       ref={discountAmountRef}
                       inputMode="decimal"
-                      placeholder="จำนวนเงิน"
+                      placeholder={posText("จำนวนเงิน")}
                       value={discountDraft}
                       onChange={(e) => setDiscountDraft(e.target.value.replace(/[^0-9.]/g, ""))}
                       style={{ width: 110 }}
                     />
                     <input
                       ref={discountReasonRef}
-                      placeholder="เหตุผล (บังคับและแสดงในประวัติ)"
+                      placeholder={posText("เหตุผล (บังคับและแสดงในประวัติ)")}
                       value={discountReasonDraft}
                       maxLength={200}
                       onChange={(e) => setDiscountReasonDraft(e.target.value)}
@@ -9432,26 +10150,24 @@ export default function PosPage() {
                       onChange={(e) => setDiscountApproverId(e.target.value)}
                       style={{ flex: 1, minWidth: 0 }}
                     >
-                      <ApproverOptions session={session} permission="pos.discount.approve" excludeUserId={cashierId} placeholder="— ผู้อนุมัติ —" />
+                      <ApproverOptions session={session} permission="pos.discount.approve" excludeUserId={cashierId} placeholder={posText("— ผู้อนุมัติ —")} />
                     </select>
                     <input
                       ref={discountApproverPinRef}
                       type="password"
                       inputMode="numeric"
-                      placeholder="PIN หัวหน้า"
+                      placeholder={posText("PIN หัวหน้า")}
                       value={discountApproverPin}
                       onChange={(e) => setDiscountApproverPin(e.target.value.replace(/[^0-9]/g, ""))}
                       style={{ width: 110 }}
                     />
                   </div>
-                  {discountError && <span style={{ fontSize: 12, color: "#c9455a" }}>{discountError}</span>}
+                  {discountError && <span style={{ fontSize: 12, color: "var(--posx-danger-text, #c9455a)" }}>{discountError}</span>}
                   <div style={{ display: "flex", gap: 8 }}>
                     <button type="button" className="pos-btn-primary" style={{ flex: 1 }} onClick={applyManualDiscount}>
-                      ใช้ส่วนลด
-                    </button>
+                      {posText("ใช้ส่วนลด") + " "}</button>
                     <button type="button" className="pos-btn-ghost" onClick={clearManualDiscount}>
-                      ยกเลิก
-                    </button>
+                      {posText("ยกเลิก") + " "}</button>
                   </div>
                 </div>
               )}
@@ -9460,8 +10176,8 @@ export default function PosPage() {
             {/* แถบสมาชิก — วางบนแผงชำระเงินเพราะพนักงานถามลูกค้าตอนกำลังจะรับเงิน */}
             <div className="pos-total-break pos-sale-member">
               <div className="pos-sale-member-heading">
-                <strong>ลูกค้า / สมาชิก</strong>
-                {!member && <span>ค้นหาด้วยเบอร์โทรหรือเลขสมาชิกก่อนรับชำระ</span>}
+                <strong>{posText("ลูกค้า / สมาชิก")}</strong>
+                {!member && <span>{posText("ค้นหาด้วยเบอร์โทรหรือเลขสมาชิกก่อนรับชำระ")}</span>}
               </div>
               {member ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -9494,22 +10210,22 @@ export default function PosPage() {
                         fontSize: 12, padding: "2px 0", cursor: "pointer",
                       }}
                     >
-                      เอาออก
-                    </button>
+                      {posText("เอาออก") + " "}</button>
                   </div>
 
                   {/* แต้มที่บิลนี้จะได้ ต้องเห็น "ก่อนรับเงิน" ไม่ใช่ไปรู้ตอนใบเสร็จออกจาก
                       เครื่องพิมพ์ · server เป็นคนคิดและเป็นคนบอกเหตุผลเมื่อได้ 0 จอไม่เดาเอง */}
-                  {memberPreview?.pointsWillEarn != null && (
+                  {!openItems.length && memberPreview?.pointsWillEarn != null && memberPreview.status === "READY"
+                    && memberPreviewAppliedKey === memberPreviewRequestKey && (
                     <span
                       style={{
                         fontSize: 12,
-                        color: memberPreview.pointsWillEarn > 0 ? "var(--pos-muted)" : "#c9455a",
+                        color: memberPreview.pointsWillEarn > 0 ? "var(--pos-muted)" : "var(--posx-danger-text, #c9455a)",
                       }}
                     >
                       {memberPreview.pointsWillEarn > 0
-                        ? `บิลนี้จะได้ ${memberPreview.pointsWillEarn} แต้ม`
-                        : earnBlockText(memberPreview.pointsEarnBlock)}
+                        ? posText("บิลนี้จะได้ {v0} แต้ม", { v0: memberPreview.pointsWillEarn })
+                        : earnBlockText(memberPreview.pointsEarnBlock, posText)}
                     </span>
                   )}
 
@@ -9517,24 +10233,20 @@ export default function PosPage() {
                       แผงแลกไว้จึงเป็นปุ่มที่กดแล้ว server ปฏิเสธเงียบ ๆ */}
                   {memberPreview?.loyaltyEnabled === false ? null : member.pointsUsable <= 0 ? (
                     <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                      ยังไม่มีแต้มสะสมให้แลก
-                    </span>
+                      {posText("ยังไม่มีแต้มสะสมให้แลก") + " "}</span>
                   ) : total <= 0 ? (
                     <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                      แต้ม {member.pointsUsable} · เพิ่มสินค้าก่อนจึงแลกได้
-                    </span>
+                      {posText("แต้ม") + " "}{member.pointsUsable} {" " + posText("· เพิ่มสินค้าก่อนจึงแลกได้") + " "}</span>
                   ) : !redeemOpen ? (
                     /* ปุ่มเดียวที่ต้องตัดสินใจ + บอกมูลค่าล่วงหน้า พนักงานถามลูกค้าได้เลย */
                     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                       <span style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-                        แต้ม {member.pointsUsable}
+                        {posText("แต้ม") + " "}{member.pointsUsable}
                         {memberPreview?.loyaltyEnabled && (
                           <span style={{ color: "var(--pos-muted)" }}>
-                            {" = ลดได้ ฿"}
-                            {baht(
-                              Math.floor(member.pointsUsable / memberPreview.redeemPointsPerUnit)
-                              * memberPreview.redeemBahtPerUnit
-                            )}
+                            {posText(" = ลดได้ ฿")}
+                            {baht(Math.floor(member.pointsUsable / memberPreview.redeemPointsPerUnit)
+                              * memberPreview.redeemBahtPerUnit)}
                           </span>
                         )}
                       </span>
@@ -9547,8 +10259,7 @@ export default function PosPage() {
                           setPointsToRedeem(maxRedeemPoints > 0 ? String(maxRedeemPoints) : "");
                         }}
                       >
-                        ใช้แต้ม
-                      </button>
+                        {posText("ใช้แต้ม") + " "}</button>
                     </div>
                   ) : (
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -9556,7 +10267,7 @@ export default function PosPage() {
                           ลูกศร spinner เล็กเกินกดด้วยนิ้วบนจอทัช */}
                       <button
                         type="button"
-                        aria-label="ลดจำนวนแต้ม"
+                        aria-label={posText("ลดจำนวนแต้ม")}
                         onClick={() => stepPoints(-1)}
                         style={{
                           flex: "none", width: 40, height: 40, borderRadius: 8,
@@ -9569,7 +10280,7 @@ export default function PosPage() {
                       <input
                         type="text"
                         inputMode="numeric"
-                        aria-label="จำนวนแต้มที่ต้องการแลก"
+                        aria-label={posText("จำนวนแต้มที่ต้องการแลก")}
                         value={pointsToRedeem}
                         placeholder="0"
                         onFocus={(e) => e.currentTarget.select()}
@@ -9596,7 +10307,7 @@ export default function PosPage() {
                       />
                       <button
                         type="button"
-                        aria-label="เพิ่มจำนวนแต้ม"
+                        aria-label={posText("เพิ่มจำนวนแต้ม")}
                         onClick={() => stepPoints(1)}
                         style={{
                           flex: "none", width: 40, height: 40, borderRadius: 8,
@@ -9607,10 +10318,9 @@ export default function PosPage() {
                         +
                       </button>
                       <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--pos-muted)" }}>
-                        จาก {member.pointsUsable} แต้ม
-                        {memberPreview?.pointsDiscount ? ` · ลด ฿${baht(memberPreview.pointsDiscount)}` : ""}
+                        {posText("จาก") + " "}{member.pointsUsable} {" " + posText("แต้ม") + " "}{memberPreview?.pointsDiscount ? posText(" · ลด ฿{v0}", { v0: baht(memberPreview.pointsDiscount) }) : ""}
                         {(memberPreview?.pointsUsed ?? 0) > 0
-                          ? ` · คงเหลือ ${Math.max(0, member.pointsUsable - memberPreview!.pointsUsed)} แต้ม`
+                          ? posText(" · คงเหลือ {v0} แต้ม", { v0: Math.max(0, member.pointsUsable - memberPreview!.pointsUsed) })
                           : ""}
                       </span>
                       <button
@@ -9619,8 +10329,7 @@ export default function PosPage() {
                         style={{ flex: "none", padding: "9px 13px", fontSize: 13 }}
                         onClick={() => setPointsToRedeem(maxRedeemPoints > 0 ? String(maxRedeemPoints) : "")}
                       >
-                        ทั้งหมด
-                      </button>
+                        {posText("ทั้งหมด") + " "}</button>
                       <button
                         type="button"
                         onClick={() => { setRedeemOpen(false); setPointsToRedeem(""); }}
@@ -9630,15 +10339,13 @@ export default function PosPage() {
                           fontSize: 13, padding: "2px 0", cursor: "pointer",
                         }}
                       >
-                        ยกเลิก
-                      </button>
+                        {posText("ยกเลิก") + " "}</button>
                     </div>
                   )}
 
                   {member.pointsBalance < 0 && (
-                    <span style={{ fontSize: 12, color: "#c9455a" }}>
-                      แต้มติดลบ {member.pointsBalance} (จากการคืนสินค้า) — แต้มที่ได้ครั้งถัดไปจะกลบยอดนี้ก่อน
-                    </span>
+                    <span style={{ fontSize: 12, color: "var(--posx-danger-text, #c9455a)" }}>
+                      {posText("แต้มติดลบ") + " "}{member.pointsBalance} {" " + posText("(จากการคืนสินค้า) — แต้มที่ได้ครั้งถัดไปจะกลบยอดนี้ก่อน") + " "}</span>
                   )}
                 </div>
               ) : (
@@ -9647,7 +10354,7 @@ export default function PosPage() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <input
-                      placeholder="เบอร์โทร / เลขสมาชิก"
+                      placeholder={posText("เบอร์โทร / เลขสมาชิก")}
                       value={memberQuery}
                       onChange={(e) => { setMemberQuery(e.target.value); void searchMember(e.target.value); }}
                       style={{ flex: 1, minWidth: 0 }}
@@ -9657,10 +10364,9 @@ export default function PosPage() {
                       className="pos-btn-ghost"
                       onClick={() => openEnroll(memberQuery)}
                     >
-                      สมัคร
-                    </button>
+                      {posText("สมัคร") + " "}</button>
                   </div>
-                  {memberSearching && <span style={{ color: "var(--pos-muted)" }}>กำลังค้น…</span>}
+                  {memberSearching && <span style={{ color: "var(--pos-muted)" }}>{posText("กำลังค้น…")}</span>}
                   {memberResults.map((hit) => (
                     <button
                       key={hit.customerId}
@@ -9675,12 +10381,11 @@ export default function PosPage() {
                       <strong>{hit.name}</strong>
                       {hit.tier ? ` · ${hit.tier.name}` : ""}
                       <div style={{ color: "var(--pos-muted)" }}>
-                        {hit.memberNo} · {hit.phone ?? "ไม่มีเบอร์"} · {hit.pointsUsable} แต้ม
-                      </div>
+                        {hit.memberNo} · {hit.phone ?? posText("ไม่มีเบอร์")} · {hit.pointsUsable} {" " + posText("แต้ม") + " "}</div>
                     </button>
                   ))}
                   {memberQuery.trim().length >= 3 && memberResults.length === 0 && !memberSearching && (
-                    <span style={{ color: "var(--pos-muted)" }}>ไม่พบสมาชิก — กด “สมัคร” เพื่อเปิดสมาชิกใหม่</span>
+                    <span style={{ color: "var(--pos-muted)" }}>{posText("ไม่พบสมาชิก — กด “สมัคร” เพื่อเปิดสมาชิกใหม่")}</span>
                   )}
                 </div>
               )}
@@ -9690,7 +10395,7 @@ export default function PosPage() {
             </section>
             {session?.vat.registered && (
               <div className="pos-total-break" style={{ borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
-                <span>ราคารวม VAT {session.vat.rate}% แล้ว</span>
+                <span>{posText("ราคารวม VAT") + " "}{session.vat.rate}{posText("% แล้ว")}</span>
               </div>
             )}
           </div>
@@ -9699,13 +10404,38 @@ export default function PosPage() {
             <div className="pos-success" style={{ marginTop: 12 }}>
               <div className="pos-success-head">
                 <span aria-hidden="true">✓</span>
-                <span>ขายสำเร็จ{justSold.docNo ? ` · ${justSold.docNo}` : ""}</span>
+                <span>{posText("ขายสำเร็จ")}{justSold.docNo ? ` · ${justSold.docNo}` : ""}</span>
               </div>
               {/* ครัวรับตั๋วไปแล้วกี่รายการ — แคชเชียร์ไม่มีทางรู้เองว่าเมนูไหนมีสูตร
                   และร้านเปิดคิวครัวไว้ไหม · ไม่มีบรรทัดนี้ = ต้องเดินไปถามครัวทุกบิล */}
               {justSold.kitchenTickets > 0 && (
                 <div className="pos-success-label" style={{ marginTop: 4 }}>
-                  ส่งเข้าครัวแล้ว {justSold.kitchenTickets} รายการ
+                  {posText("ส่งเข้าครัวแล้ว") + " "}{justSold.kitchenTickets} {" " + posText("รายการ") + " "}</div>
+              )}
+              {/* เลขคิวรับของ (10.111) — แคชเชียร์ต้องบอกลูกค้าทันที จึงใหญ่กว่าบรรทัดอื่น */}
+              {justSold.pickupQueueLabel && (
+                <div style={{ marginTop: 6 }}>
+                  <div className="pos-success-label">{posText("เลขคิวรับของ")}</div>
+                  <div className="pos-success-value">{justSold.pickupQueueLabel}</div>
+                </div>
+              )}
+              {justSold.pickupQueueError && (
+                <div className="pos-success-label" style={{ marginTop: 4, color: "var(--pos-danger, #b91c1c)" }}>
+                  {posText("ขายสำเร็จแล้ว แต่ออกเลขคิวไม่ได้:") + " "}{justSold.pickupQueueError}
+                  {token && justSold.id && (
+                    <div style={{ marginTop: 6 }}>
+                      {/* บิล commit แล้ว — ขอเลขใหม่ให้บิลเดิม (server คืนเลขเดิมถ้าเคยออกไปแล้ว) */}
+                      <PickupQueueRetryButton token={token} cashierUserId={cashierId} cashierPin={pin}
+                        orderId={justSold.id}
+                        onIssued={(label) => {
+                          setJustSold((prev) => prev && prev.id === justSold.id
+                            ? { ...prev, pickupQueueLabel: label, pickupQueueError: null } : prev);
+                          setReceipt((prev) => prev && prev.orderId === justSold.id
+                            ? { ...prev, pickupQueueLabel: label } : prev);
+                          setPickupQueueRefresh((n) => n + 1);
+                        }} />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -9714,24 +10444,25 @@ export default function PosPage() {
                   เลขใหญ่ต้องเป็นสิ่งที่แคชเชียร์ต้องทำต่อ: ทอนเท่านี้ หรือรับครบแล้ว */}
               {justSold.change != null && justSold.change > 0 ? (
                 <>
-                  <div className="pos-success-label">ทอนเงินให้ลูกค้า</div>
+                  <div className="pos-success-label">{posText("ทอนเงินให้ลูกค้า")}</div>
                   <div className="pos-success-value">฿{baht(justSold.change)}</div>
-                  <div style={{ fontSize: 13, marginTop: 2 }}>ยอดบิล ฿{baht(justSold.total)}</div>
+                  <div style={{ fontSize: 13, marginTop: 2 }}>{posText("ยอดบิล ฿")}{baht(justSold.total)}</div>
                 </>
               ) : (
                 <>
-                  <div className="pos-success-label">รับเงินครบพอดี ไม่ต้องทอน</div>
+                  <div className="pos-success-label">{posText("รับเงินครบพอดี ไม่ต้องทอน")}</div>
                   <div className="pos-success-value">฿{baht(justSold.total)}</div>
                 </>
               )}
 
-              <div style={{ display: "flex", gap: 6, marginTop: 14 }}>
-                <button onClick={() => void printReceipt(true)} style={{ flex: 1 }}>พิมพ์ใบเสร็จ</button>
-                <button onClick={() => setReceiptModalOpen(true)} style={{ flex: 1 }}>ดูใบเสร็จ</button>
-                <button onClick={() => setJustSold(null)} aria-label="ปิด" style={{ width: 52 }}>✕</button>
+              <div style={{ display: "flex", gap: 6, marginTop: 14, flexWrap: "wrap" }}>
+                <ReceiptPrinterStatus />
+                <button disabled={receiptPrinter.disabled} onClick={() => void printReceipt(true)} style={{ flex: 1 }}>{posText("พิมพ์ใบเสร็จ")}</button>
+                <button onClick={() => setReceiptModalOpen(true)} style={{ flex: 1 }}>{posText("ดูใบเสร็จ")}</button>
+                <button onClick={() => setJustSold(null)} aria-label={posText("ปิด")} style={{ width: 52 }}>✕</button>
               </div>
 
-              <div className="pos-success-hint">ยิงสินค้าชิ้นถัดไปได้เลย — หน้าจอนี้จะหายเอง</div>
+              <div className="pos-success-hint">{posText("ยิงสินค้าชิ้นถัดไปได้เลย — หน้าจอนี้จะหายเอง")}</div>
             </div>
           )}
 
@@ -9741,13 +10472,12 @@ export default function PosPage() {
           {!justSold && payments.length === 1 && (
             <div className="pos-sale-payment-methods">
               <div className="pos-sale-payment-head">
-                <span>วิธีชำระเงิน</span>
-                <PosHelp title="จ่ายหลายวิธี" align="right">
-                  แบ่งยอดบิลเป็นหลายช่องทาง เช่น เงินสดบางส่วนและบัตรส่วนที่เหลือ ยอดของทุกแถวต้องรวมกันเท่ากับยอดชำระ
-                </PosHelp>
+                <span>{posText("วิธีชำระเงิน")}</span>
+                <PosHelp title={posText("จ่ายหลายวิธี")} align="right">
+                  {posText("แบ่งยอดบิลเป็นหลายช่องทาง เช่น เงินสดบางส่วนและบัตรส่วนที่เหลือ ยอดของทุกแถวต้องรวมกันเท่ากับยอดชำระ") + " "}</PosHelp>
               </div>
               <div className="pos-sale-method-grid">
-              {METHODS.map((m) => {
+              {METHODS(posText).map((m) => {
                 const active = payments[0]?.method === m.key;
                 return (
                   <button
@@ -9786,12 +10516,10 @@ export default function PosPage() {
                     });
                   }}
                 >
-                  ขายเชื่อ
-                </button>
+                  {posText("ขายเชื่อ") + " "}</button>
               )}
                 <button className="pos-sale-method" onClick={addPaymentRow}>
-                  <span aria-hidden="true" style={{ fontSize: 17, lineHeight: 1 }}>+</span> จ่ายผสม
-              </button>
+                  <span aria-hidden="true" style={{ fontSize: 17, lineHeight: 1 }}>+</span> {" " + posText("จ่ายผสม") + " "}</button>
               </div>
             </div>
           )}
@@ -9804,81 +10532,77 @@ export default function PosPage() {
             <div
               style={{
                 marginTop: 12, padding: "8px 10px", borderRadius: 8, fontSize: 13,
-                background: arAccount.overdueAmount > 0 ? "#fff1f0" : "#f6f8fa",
-                border: `1px solid ${arAccount.overdueAmount > 0 ? "#ffccc7" : "#e3e8ee"}`,
+                background: arAccount.overdueAmount > 0 ? "var(--posx-danger-bg, #fff1f0)" : "var(--posx-soft, #f6f8fa)",
+                border: `1px solid ${arAccount.overdueAmount > 0 ? "var(--posx-danger-line, #ffccc7)" : "var(--posx-line, #e3e8ee)"}`,
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                 <span>
-                  <strong>เครดิตลูกค้า</strong>
-                  <PosHelp title="ขายเชื่อและเครดิตคืนสินค้า" align="right">
-                    ขายเชื่อจะตัดสต็อกและสร้างหนี้ลูกค้า แต่ไม่เพิ่มเงินสดในลิ้นชัก เครดิตคืนสินค้าใช้หักยอดขายเชื่อก่อน แล้วจึงใช้วงเงินที่เหลือ
-                  </PosHelp>
+                  <strong>{posText("เครดิตลูกค้า")}</strong>
+                  <PosHelp title={posText("ขายเชื่อและเครดิตคืนสินค้า")} align="right">
+                    {posText("ขายเชื่อจะตัดสต็อกและสร้างหนี้ลูกค้า แต่ไม่เพิ่มเงินสดในลิ้นชัก เครดิตคืนสินค้าใช้หักยอดขายเชื่อก่อน แล้วจึงใช้วงเงินที่เหลือ") + " "}</PosHelp>
                   {arAccount.status !== "ACTIVE" && (
-                    <span style={{ color: "#cf1322", marginInlineStart: 6 }}>
-                      {arAccount.status === "ON_HOLD" ? "· ถูกระงับการขายเชื่อ" : "· ปิดบัญชีแล้ว"}
+                    <span style={{ color: "var(--posx-danger-text, #cf1322)", marginInlineStart: 6 }}>
+                      {arAccount.status === "ON_HOLD" ? posText("· ถูกระงับการขายเชื่อ") : posText("· ปิดบัญชีแล้ว")}
                     </span>
                   )}
                 </span>
-                <span>เทอม {arAccount.termsDays} วัน</span>
+                <span>{posText("เทอม") + " "}{arAccount.termsDays} {" " + posText("วัน")}</span>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
                 <span>
-                  {arAccount.balance < 0 ? "ร้านค้าง" : "ค้างอยู่"}{" "}
+                  {arAccount.balance < 0 ? posText("ร้านค้าง") : posText("ค้างอยู่")}{" "}
                   <strong>฿{baht(Math.abs(arAccount.balance))}</strong>
-                  {arAccount.openInvoiceCount > 0 ? ` (${arAccount.openInvoiceCount} ใบ)` : ""}
+                  {arAccount.openInvoiceCount > 0 ? posText(" ({v0} ใบ)", { v0: arAccount.openInvoiceCount }) : ""}
                 </span>
-                <span>วงเงินเหลือ <strong>฿{baht(arAccount.creditLineAvailable)}</strong></span>
+                <span>{posText("วงเงินเหลือ") + " "}<strong>฿{baht(arAccount.creditLineAvailable)}</strong></span>
               </div>
               {arAccount.creditBalance > 0 && (
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 4, flexWrap: "wrap", color: "#237804" }}>
-                  <span>เครดิตคืนสินค้า ฿{baht(arAccount.creditBalance)}</span>
-                  <span>ขายเชื่อได้รวม ฿{baht(arAccount.availableCredit)}</span>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 4, flexWrap: "wrap", color: "var(--posx-ok-text, #237804)" }}>
+                  <span>{posText("เครดิตคืนสินค้า ฿")}{baht(arAccount.creditBalance)}</span>
+                  <span>{posText("ขายเชื่อได้รวม ฿")}{baht(arAccount.availableCredit)}</span>
                 </div>
               )}
               {arAccount.overdueAmount > 0 && (
-                <div style={{ marginTop: 4, color: "#cf1322", fontWeight: 500 }}>
-                  เลยกำหนดชำระ ฿{baht(arAccount.overdueAmount)}
+                <div style={{ marginTop: 4, color: "var(--posx-danger-text, #cf1322)", fontWeight: 500 }}>
+                  {posText("เลยกำหนดชำระ ฿")}{baht(arAccount.overdueAmount)}
                 </div>
               )}
               {arAccount.balance > 0 && (
                 <div style={{ marginTop: 6 }}>
                   {!collectOpen ? (
                     <button onClick={() => { setCollectOpen(true); setCollectAmount(String(arAccount.balance)); }}>
-                      รับชำระหนี้
-                    </button>
+                      {posText("รับชำระหนี้") + " "}</button>
                   ) : (
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                       <span style={{ fontSize: 12, display: "inline-flex", alignItems: "center" }}>
-                        รับชำระหนี้
-                        <PosHelp title="รับชำระหนี้" align="right">
-                          เป็นการเก็บเงินจากหนี้เดิม ไม่ใช่การชำระตะกร้าปัจจุบัน เงินสดจะเข้าในลิ้นชักของกะนี้และระบบตัดใบค้างเก่าก่อน
-                        </PosHelp>
+                        {posText("รับชำระหนี้") + " "}<PosHelp title={posText("รับชำระหนี้")} align="right">
+                          {posText("เป็นการเก็บเงินจากหนี้เดิม ไม่ใช่การชำระตะกร้าปัจจุบัน เงินสดจะเข้าในลิ้นชักของกะนี้และระบบตัดใบค้างเก่าก่อน") + " "}</PosHelp>
                       </span>
                       <input
                         value={collectAmount}
                         onChange={(e) => setCollectAmount(e.target.value)}
                         inputMode="decimal"
-                        placeholder="ยอดรับ"
+                        placeholder={posText("ยอดรับ")}
                         style={{ width: 110 }}
                       />
                       <select value={collectMethod} onChange={(e) => setCollectMethod(e.target.value)}>
-                        <option value="CASH">เงินสด</option>
+                        <option value="CASH">{posText("เงินสด")}</option>
                         <option value="QR">QR</option>
-                        <option value="CARD">บัตร</option>
-                        <option value="BANK_TRANSFER">โอนเงิน</option>
-                        <option value="WALLET">วอลเล็ท</option>
+                        <option value="CARD">{posText("บัตร")}</option>
+                        <option value="BANK_TRANSFER">{posText("โอนเงิน")}</option>
+                        <option value="WALLET">{posText("วอลเล็ท")}</option>
                       </select>
                       {collectMethod !== "CASH" && (
                         <input
                           value={collectRef}
                           onChange={(e) => setCollectRef(e.target.value)}
-                          placeholder="เลขอ้างอิง"
+                          placeholder={posText("เลขอ้างอิง")}
                           style={{ width: 120 }}
                         />
                       )}
-                      <button onClick={() => void collectReceivable()} disabled={busy}>ยืนยันรับเงิน</button>
-                      <button onClick={() => setCollectOpen(false)}>ยกเลิก</button>
+                      <button onClick={() => void collectReceivable()} disabled={busy}>{posText("ยืนยันรับเงิน")}</button>
+                      <button onClick={() => setCollectOpen(false)}>{posText("ยกเลิก")}</button>
                     </div>
                   )}
                 </div>
@@ -9892,24 +10616,23 @@ export default function PosPage() {
             <div
               style={{
                 marginTop: 8, padding: "8px 10px", borderRadius: 8, fontSize: 13,
-                background: "#fffbe6", border: "1px solid #ffe58f",
+                background: "var(--posx-warn-bg, #fffbe6)", border: "1px solid var(--posx-warn-line, #ffe58f)",
               }}
             >
               <div style={{ marginBottom: 6 }}>
-                พนักงานคนนี้ไม่มีสิทธิ์ขายเชื่อ — ให้ผู้มีสิทธิ์กด PIN อนุมัติ
-              </div>
+                {posText("พนักงานคนนี้ไม่มีสิทธิ์ขายเชื่อ — ให้ผู้มีสิทธิ์กด PIN อนุมัติ") + " "}</div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <select value={creditApproverId} onChange={(e) => setCreditApproverId(e.target.value)}>
-                  <ApproverOptions session={session} permission="ar.sell" placeholder="เลือกผู้อนุมัติ" />
+                  <ApproverOptions session={session} permission="ar.sell" placeholder={posText("เลือกผู้อนุมัติ")} />
                 </select>
                 <input
                   type="password"
                   value={creditApproverPin}
                   onChange={(e) => setCreditApproverPin(e.target.value)}
-                  placeholder="PIN ผู้อนุมัติ"
+                  placeholder={posText("PIN ผู้อนุมัติ")}
                   style={{ width: 120 }}
                 />
-                <button onClick={() => setCreditApproverOpen(false)}>ปิด</button>
+                <button onClick={() => setCreditApproverOpen(false)}>{posText("ปิด")}</button>
               </div>
             </div>
           )}
@@ -9919,7 +10642,7 @@ export default function PosPage() {
           {simpleCash && !justSold && (
             <div className="pos-sale-cash">
               <div className="pos-cash-field">
-                <label htmlFor="pos-cash-input">รับเงินมา</label>
+                <label htmlFor="pos-cash-input">{posText("รับเงินมา")}</label>
                 <input
                   id="pos-cash-input"
                   value={payments[0]?.tendered ?? ""}
@@ -9937,8 +10660,7 @@ export default function PosPage() {
                   disabled={amountDue <= 0}
                   className="pos-exact"
                 >
-                  พอดี
-                </button>
+                  {posText("พอดี") + " "}</button>
                 {[20, 50, 100, 500, 1000].map((n) => (
                   <button
                     key={n}
@@ -9955,12 +10677,11 @@ export default function PosPage() {
                   onClick={() => updatePayment(payments[0].id, { tendered: "" })}
                   className="pos-clear"
                 >
-                  ล้าง
-                </button>
+                  {posText("ล้าง") + " "}</button>
               </div>
               {cashChangePreview != null && (
                 <div className="pos-change" style={{ marginTop: 12 }}>
-                  <span style={{ fontSize: 14, color: "var(--pos-muted)" }}>เงินทอน</span>
+                  <span style={{ fontSize: 14, color: "var(--pos-muted)" }}>{posText("เงินทอน")}</span>
                   <span className="pos-change-value">฿{baht(cashChangePreview)}</span>
                 </div>
               )}
@@ -9970,10 +10691,8 @@ export default function PosPage() {
           <div style={{ marginTop: 12, display: simpleCash || justSold ? "none" : "flex", flexDirection: "column", gap: 8 }}>
             {payments.length > 1 && (
               <div style={{ fontSize: 12, color: "var(--pos-muted)", display: "flex", alignItems: "center" }}>
-                แบ่งยอดชำระตามวิธีรับเงิน
-                <PosHelp title="ยอดแบ่งชำระ" align="right">
-                  “ยอดที่แบ่งให้วิธีนี้” คือส่วนของยอดบิล ส่วน “เงินสดที่ลูกค้ายื่นมา” ใช้คำนวณเงินทอน จึงอาจเป็นคนละจำนวนกัน
-                </PosHelp>
+                {posText("แบ่งยอดชำระตามวิธีรับเงิน") + " "}<PosHelp title={posText("ยอดแบ่งชำระ")} align="right">
+                  {posText("“ยอดที่แบ่งให้วิธีนี้” คือส่วนของยอดบิล ส่วน “เงินสดที่ลูกค้ายื่นมา” ใช้คำนวณเงินทอน จึงอาจเป็นคนละจำนวนกัน") + " "}</PosHelp>
               </div>
             )}
             {payments.map((payment, index) => {
@@ -9981,14 +10700,14 @@ export default function PosPage() {
               return (
                 <div
                   key={payment.id}
-                  style={{ border: "1px solid #eee", borderRadius: 8, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}
+                  style={{ border: "1px solid var(--posx-line, #eee)", borderRadius: 8, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}
                 >
                   {/* จ่ายวิธีเดียว: วิธีเลือกจากแถบปุ่มด้านบนแล้ว และยอดต้องเท่ายอดบิล
                       เสมอ (server ปฏิเสธถ้าไม่ตรง) — ไม่ต้องมีช่องให้พิมพ์ผิด */}
                   {payments.length === 1 ? (
                     <div style={{ fontSize: 14 }}>
-                      รับด้วย <strong>{posPaymentMethodLabel(payment.method)}</strong>
-                      {" · "}ยอด <strong>฿{baht(amountDue)}</strong>
+                      {posText("รับด้วย") + " "}<strong>{posPaymentMethodLabel(payment.method, posText.language)}</strong>
+                      {" · "}{posText("ยอด") + " "}<strong>฿{baht(amountDue)}</strong>
                     </div>
                   ) : (
                   <div className="pos-payment-row" style={{ display: "grid", gridTemplateColumns: "120px minmax(0,1fr) auto", gap: 8, alignItems: "center" }}>
@@ -9997,19 +10716,19 @@ export default function PosPage() {
                       onChange={(e) => updatePayment(payment.id, { method: e.target.value, tendered: "", ref: "" })}
                       style={{ padding: 10, fontSize: 14 }}
                     >
-                      {METHODS.map((m) => (
+                      {METHODS(posText).map((m) => (
                         <option key={m.key} value={m.key}>{m.label}</option>
                       ))}
                       {/* จ่ายบางส่วน ค้างบางส่วน (9.30) — เป็นเรื่องปกติของร้านค้าส่ง
                           และเป็นเหตุผลหนึ่งที่ขายเชื่อทำเป็น "วิธีชำระเงิน" ไม่ใช่บิลค้าง */}
-                      {arAccount?.status === "ACTIVE" && <option value="CREDIT">ขายเชื่อ</option>}
+                      {arAccount?.status === "ACTIVE" && <option value="CREDIT">{posText("ขายเชื่อ")}</option>}
                     </select>
                     <input
                       value={payment.amount}
                       onChange={(e) => updatePaymentAmount(payment.id, e.target.value)}
                       inputMode="decimal"
-                      placeholder="ยอดที่แบ่งให้วิธีนี้"
-                      aria-label={`ยอดที่แบ่งให้ ${posPaymentMethodLabel(payment.method)}`}
+                      placeholder={posText("ยอดที่แบ่งให้วิธีนี้")}
+                      aria-label={posText("ยอดที่แบ่งให้ {v0}", { v0: posPaymentMethodLabel(payment.method, posText.language) })}
                       style={{ width: "100%", padding: 10, fontSize: 14 }}
                     />
                     <button
@@ -10017,8 +10736,7 @@ export default function PosPage() {
                       disabled={payments.length <= 1}
                       style={{ padding: "10px 12px", fontSize: 12 }}
                     >
-                      ลบ
-                    </button>
+                      {posText("ลบ") + " "}</button>
                   </div>
                   )}
                   {payment.method === "CASH" ? (
@@ -10027,12 +10745,12 @@ export default function PosPage() {
                         value={payment.tendered}
                         onChange={(e) => updatePayment(payment.id, { tendered: e.target.value })}
                         inputMode="decimal"
-                        placeholder="เงินสดที่ลูกค้ายื่นมา"
+                        placeholder={posText("เงินสดที่ลูกค้ายื่นมา")}
                         style={{ width: "100%", padding: 10, fontSize: 14 }}
                       />
                       {normalized?.numericTendered > 0 && (
-                        <div style={{ marginTop: 6, fontSize: 13, color: "#444" }}>
-                          เงินทอนรายการนี้ <strong>฿{baht(normalized.numericChange)}</strong>
+                        <div style={{ marginTop: 6, fontSize: 13, color: "var(--posx-ink2, #444)" }}>
+                          {posText("เงินทอนรายการนี้") + " "}<strong>฿{baht(normalized.numericChange)}</strong>
                         </div>
                       )}
                     </div>
@@ -10040,7 +10758,7 @@ export default function PosPage() {
                     <input
                       value={payment.ref}
                       onChange={(e) => updatePayment(payment.id, { ref: e.target.value })}
-                      placeholder="เลขอ้างอิง / approval code (ถ้ามี)"
+                      placeholder={posText("เลขอ้างอิง / approval code (ถ้ามี)")}
                       style={{ width: "100%", padding: 10, fontSize: 14 }}
                     />
                   )}
@@ -10051,16 +10769,15 @@ export default function PosPage() {
               {/* ตอนมีวิธีเดียว ปุ่มนี้ซ้ำกับ "+ จ่ายผสม" บนแถบด้านบนแล้ว */}
               {payments.length > 1 && (
                 <button onClick={addPaymentRow} style={{ padding: "8px 12px", fontSize: 13 }}>
-                  + เพิ่มวิธีจ่าย
-                </button>
+                  {posText("+ เพิ่มวิธีจ่าย") + " "}</button>
               )}
-              <div style={{ fontSize: 13, textAlign: "right", color: paymentSummary.remaining === 0 ? "#1e4620" : "#8a6100" }}>
-                รับแล้ว ฿{baht(paymentSummary.paid)} ·
+              <div style={{ fontSize: 13, textAlign: "right", color: paymentSummary.remaining === 0 ? "var(--posx-ok-text, #1e4620)" : "var(--posx-warn-text, #8a6100)" }}>
+                {posText("รับแล้ว ฿")}{baht(paymentSummary.paid)} ·
                 {paymentSummary.remaining > 0
-                  ? ` คงเหลือ ฿${baht(paymentSummary.remaining)}`
+                  ? posText(" คงเหลือ ฿{v0}", { v0: baht(paymentSummary.remaining) })
                   : paymentSummary.remaining < 0
-                    ? ` เกิน ฿${baht(Math.abs(paymentSummary.remaining))}`
-                    : " ครบพอดี"}
+                    ? posText(" เกิน ฿{v0}", { v0: baht(Math.abs(paymentSummary.remaining)) })
+                    : posText(" ครบพอดี")}
               </div>
             </div>
           </div>
@@ -10070,24 +10787,22 @@ export default function PosPage() {
               marginTop: 10,
               padding: "10px 12px",
               borderRadius: 10,
-              border: "1px solid #cfe6ff",
-              background: pharmacyReviewLink.status === "APPROVED" ? "#eef8ee" : "#f5f9ff",
+              border: "1px solid var(--posx-info-line, #cfe6ff)",
+              background: pharmacyReviewLink.status === "APPROVED" ? "var(--posx-ok-bg, #eef8ee)" : "var(--posx-soft, #f5f9ff)",
               fontSize: 13,
-              color: "#234",
+              color: "var(--posx-ink2, #234)",
               lineHeight: 1.5,
             }}>
-              เคสเภสัช {pharmacyReviewLink.caseCode} · {pharmacyReviewStatusLabel(pharmacyReviewLink.status)}
-              {pharmacyReviewLink.requiresSafetyCheck ? " · ต้องซักประวัติก่อนขาย" : ""}
+              {posText("เคสเภสัช") + " "}{pharmacyReviewLink.caseCode} · {pharmacyReviewStatusLabel(pharmacyReviewLink.status, posText)}
+              {pharmacyReviewLink.requiresSafetyCheck ? posText(" · ต้องซักประวัติก่อนขาย") : ""}
 
               {/* แนบหลักฐาน — ไม่บังคับ ตามที่ตกลงว่าให้เภสัชกรเป็นคนตัดสิน
                   แนบแล้วไม่แสดงย้อนหลังที่เครื่องขายโดยตั้งใจ (ไม่มีสิทธิ์อ่าน) */}
-              <div style={{ marginTop: 8, borderTop: "1px dashed #cfe6ff", paddingTop: 8 }}>
-                <div style={{ fontSize: 12, color: "#567", marginBottom: 6, display: "flex", alignItems: "center" }}>
-                  แนบหลักฐานให้เภสัชกร (ไม่บังคับ)
-                  <PosHelp title="หลักฐานสุขภาพ" align="right">
-                    รูปใบสั่งยาและบันทึกคำแนะนำเป็นข้อมูลสุขภาพ จำกัดสิทธิ์การเปิดดูและไม่แสดงไฟล์ย้อนหลังบนเครื่องขายทั่วไป
-                  </PosHelp>
-                  {evidenceAdded > 0 ? ` · แนบแล้ว ${evidenceAdded} รายการ` : ""}
+              <div style={{ marginTop: 8, borderTop: "1px dashed var(--posx-info-line, #cfe6ff)", paddingTop: 8 }}>
+                <div style={{ fontSize: 12, color: "var(--posx-ink2, #567)", marginBottom: 6, display: "flex", alignItems: "center" }}>
+                  {posText("แนบหลักฐานให้เภสัชกร (ไม่บังคับ)") + " "}<PosHelp title={posText("หลักฐานสุขภาพ")} align="right">
+                    {posText("รูปใบสั่งยาและบันทึกคำแนะนำเป็นข้อมูลสุขภาพ จำกัดสิทธิ์การเปิดดูและไม่แสดงไฟล์ย้อนหลังบนเครื่องขายทั่วไป") + " "}</PosHelp>
+                  {evidenceAdded > 0 ? posText(" · แนบแล้ว {v0} รายการ", { v0: evidenceAdded }) : ""}
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                   <input
@@ -10108,12 +10823,12 @@ export default function PosPage() {
                     onClick={() => document.getElementById("pos-rx-evidence-file")?.click()}
                     style={{ padding: "6px 10px", fontSize: 12 }}
                   >
-                    {evidenceBusy ? "กำลังแนบ…" : "ถ่าย/แนบใบสั่งยา"}
+                    {evidenceBusy ? posText("กำลังแนบ…") : posText("ถ่าย/แนบใบสั่งยา")}
                   </button>
                   <input
                     value={evidenceNote}
                     onChange={(e) => setEvidenceNote(e.target.value)}
-                    placeholder="เลขอ้างอิงใบสั่งยา หรือบันทึกคำแนะนำ"
+                    placeholder={posText("เลขอ้างอิงใบสั่งยา หรือบันทึกคำแนะนำ")}
                     style={{ flex: 1, minWidth: 180, padding: "6px 8px", fontSize: 12 }}
                   />
                   <button
@@ -10125,13 +10840,11 @@ export default function PosPage() {
                     )}
                     style={{ padding: "6px 10px", fontSize: 12 }}
                   >
-                    บันทึก
-                  </button>
+                    {posText("บันทึก") + " "}</button>
                 </div>
                 {!pin && (
-                  <div style={{ fontSize: 11, color: "#a15", marginTop: 4 }}>
-                    ใส่ PIN ของคนขายก่อนจึงแนบได้
-                  </div>
+                  <div style={{ fontSize: 11, color: "var(--posx-danger-text, #a15)", marginTop: 4 }}>
+                    {posText("ใส่ PIN ของคนขายก่อนจึงแนบได้") + " "}</div>
                 )}
               </div>
             </PosDismissibleAlert>
@@ -10144,41 +10857,37 @@ export default function PosPage() {
               marginTop: 10,
               padding: 12,
               borderRadius: 10,
-              border: `1px solid ${pharmacistAuth ? "#b7eb8f" : "#91caff"}`,
-              background: pharmacistAuth ? "#f6ffed" : "#f0f7ff",
+              border: `1px solid ${pharmacistAuth ? "var(--posx-ok-line, #b7eb8f)" : "var(--posx-info-line, #91caff)"}`,
+              background: pharmacistAuth ? "var(--posx-ok-bg, #f6ffed)" : "var(--posx-info-bg, #f0f7ff)",
               display: "flex",
               flexDirection: "column",
               gap: 8,
             }}>
               {pharmacistAuth ? (
                 <>
-                  <div style={{ fontSize: 13, color: "#245", lineHeight: 1.5 }}>
-                    เภสัชกร <b>{pharmacistAuth.name}</b> อนุมัติจ่ายยาของบิลนี้แล้ว — กดชำระเงินได้เลย
-                    {pharmacistAuth.note ? <><br />บันทึก: {pharmacistAuth.note}</> : null}
+                  <div style={{ fontSize: 13, color: "var(--posx-ink2, #245)", lineHeight: 1.5 }}>
+                    {posText("เภสัชกร") + " "}<b>{pharmacistAuth.name}</b> {" " + posText("อนุมัติจ่ายยาของบิลนี้แล้ว — กดชำระเงินได้เลย") + " "}{pharmacistAuth.note ? <><br />{posText("บันทึก:") + " "}{pharmacistAuth.note}</> : null}
                   </div>
                   <button
                     type="button"
                     onClick={clearPharmacistAuthorization}
                     style={{ padding: "6px 10px", fontSize: 12, alignSelf: "flex-start" }}
                   >
-                    ยกเลิกการอนุมัติ
-                  </button>
+                    {posText("ยกเลิกการอนุมัติ") + " "}</button>
                 </>
               ) : (
                 <>
-                  <div style={{ fontSize: 13, color: "#234", lineHeight: 1.5 }}>
+                  <div style={{ fontSize: 13, color: "var(--posx-ink2, #234)", lineHeight: 1.5 }}>
                     <span style={{ display: "inline-flex", alignItems: "center" }}>
-                      การอนุมัติของเภสัชกร
-                      <PosHelp title="อนุมัติเฉพาะบิลนี้" align="right">
-                        เภสัชกรต้องตรวจข้อมูลและรับผิดชอบการจ่ายครั้งนี้ การอนุมัติใช้กับบิลและรายการปัจจุบันเท่านั้น เมื่อแก้ตะกร้าหรือจบบิลต้องตรวจใหม่
-                      </PosHelp>
+                      {posText("การอนุมัติของเภสัชกร") + " "}<PosHelp title={posText("อนุมัติเฉพาะบิลนี้")} align="right">
+                        {posText("เภสัชกรต้องตรวจข้อมูลและรับผิดชอบการจ่ายครั้งนี้ การอนุมัติใช้กับบิลและรายการปัจจุบันเท่านั้น เมื่อแก้ตะกร้าหรือจบบิลต้องตรวจใหม่") + " "}</PosHelp>
                     </span><br />
                     {pharmacistAuthOffer?.sku ? `${pharmacistAuthOffer.sku}: ` : ""}
                     {pharmacistAuthOffer?.status === "PHARMACY_PRESCRIPTION_REQUIRED"
-                      ? "ยาต้องมีใบสั่งแพทย์ — เภสัชกรตรวจใบสั่งแล้วกด PIN อนุมัติได้ที่นี่"
+                      ? posText("ยาต้องมีใบสั่งแพทย์ — เภสัชกรตรวจใบสั่งแล้วกด PIN อนุมัติได้ที่นี่")
                       : pharmacistAuthOffer?.status === "PHARMACY_POLICY_UNKNOWN"
-                        ? "สินค้านี้ยังไม่มีนโยบายการขายที่อนุมัติไว้ — เภสัชกรรับผิดชอบการจ่ายครั้งนี้ได้"
-                        : "รายการนี้ต้องให้เภสัชกรอนุมัติก่อนจ่าย"}
+                        ? posText("สินค้านี้ยังไม่มีนโยบายการขายที่อนุมัติไว้ — เภสัชกรรับผิดชอบการจ่ายครั้งนี้ได้")
+                        : posText("รายการนี้ต้องให้เภสัชกรอนุมัติก่อนจ่าย")}
                   </div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                     <select
@@ -10187,12 +10896,12 @@ export default function PosPage() {
                       onChange={(e) => setPharmacistAuthId(e.target.value)}
                       style={{ padding: "6px 8px", fontSize: 12, minWidth: 170 }}
                     >
-                      <option value="">เลือกเภสัชกร…</option>
+                      <option value="">{posText("เลือกเภสัชกร…")}</option>
                       {(session?.cashiers ?? [])
                         .filter((c) => c.isPharmacist)
                         .map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.name ?? c.email}{c.id === cashierId ? " (ตัวเอง)" : ""}
+                            {c.name ?? c.email}{c.id === cashierId ? posText(" (ตัวเอง)") : ""}
                           </option>
                         ))}
                     </select>
@@ -10203,14 +10912,14 @@ export default function PosPage() {
                         inputMode="numeric"
                         value={pharmacistAuthPin}
                         onChange={(e) => setPharmacistAuthPin(e.target.value)}
-                        placeholder="PIN เภสัชกร"
+                        placeholder={posText("PIN เภสัชกร")}
                         style={{ padding: "6px 8px", fontSize: 12, width: 120 }}
                       />
                     )}
                     <input
                       value={pharmacistAuthNote}
                       onChange={(e) => setPharmacistAuthNote(e.target.value)}
-                      placeholder="บันทึก เช่น เลขใบสั่งยา / คำแนะนำที่ให้ (ไม่บังคับ)"
+                      placeholder={posText("บันทึก เช่น เลขใบสั่งยา / คำแนะนำที่ให้ (ไม่บังคับ)")}
                       style={{ flex: 1, minWidth: 180, padding: "6px 8px", fontSize: 12 }}
                     />
                     <button
@@ -10218,16 +10927,14 @@ export default function PosPage() {
                       onClick={applyPharmacistAuthorization}
                       style={{ padding: "8px 12px", fontSize: 13, fontWeight: 600 }}
                     >
-                      เภสัชกรอนุมัติ
-                    </button>
+                      {posText("เภสัชกรอนุมัติ") + " "}</button>
                   </div>
                   {(session?.cashiers ?? []).every((c) => !c.isPharmacist) && (
-                    <div style={{ fontSize: 11, color: "#a15" }}>
-                      ยังไม่มีใครถูกบันทึกว่าเป็นเภสัชกรผู้มีใบอนุญาตในร้านนี้ — ตั้งค่าที่หน้าผู้ใช้ก่อน
-                    </div>
+                    <div style={{ fontSize: 11, color: "var(--posx-danger-text, #a15)" }}>
+                      {posText("ยังไม่มีใครถูกบันทึกว่าเป็นเภสัชกรผู้มีใบอนุญาตในร้านนี้ — ตั้งค่าที่หน้าผู้ใช้ก่อน") + " "}</div>
                   )}
                   {pharmacistAuthError && (
-                    <div style={{ fontSize: 12, color: "#c00" }}>{pharmacistAuthError}</div>
+                    <div style={{ fontSize: 12, color: "var(--posx-danger-text, #c00)" }}>{pharmacistAuthError}</div>
                   )}
                 </>
               )}
@@ -10239,22 +10946,21 @@ export default function PosPage() {
               marginTop: 10,
               padding: 12,
               borderRadius: 10,
-              border: "1px solid #ffd591",
-              background: "#fff7e6",
+              border: "1px solid var(--posx-warn-line, #ffd591)",
+              background: "var(--posx-warn-bg, #fff7e6)",
               display: "flex",
               flexDirection: "column",
               gap: 8,
             }}>
-              <div style={{ fontSize: 13, color: "#7a4b00", lineHeight: 1.5 }}>
-                บิลนี้ต้องส่งให้เภสัชกรตรวจ{pharmacyReviewOffer.requiresSafetyCheck ? "และซักประวัติก่อน" : ""}ก่อนรับเงิน
-              </div>
+              <div style={{ fontSize: 13, color: "var(--posx-warn-text, #7a4b00)", lineHeight: 1.5 }}>
+                {posText("บิลนี้ต้องส่งให้เภสัชกรตรวจ")}{pharmacyReviewOffer.requiresSafetyCheck ? posText("และซักประวัติก่อน") : ""}{posText("ก่อนรับเงิน") + " "}</div>
               <button
                 type="button"
                 onClick={() => void requestPharmacyReviewFromPos()}
                 disabled={pharmacyReviewBusy || busy || hasPendingOrderWrite}
                 style={{ padding: "10px 12px", fontSize: 14, fontWeight: 600 }}
               >
-                {pharmacyReviewBusy ? "กำลังส่งเคส…" : "ส่งเคสให้เภสัชกร + พักบิล"}
+                {pharmacyReviewBusy ? posText("กำลังส่งเคส…") : posText("ส่งเคสให้เภสัชกร + พักบิล")}
               </button>
             </PosDismissibleAlert>
           )}
@@ -10263,7 +10969,7 @@ export default function PosPage() {
           {!justSold && (<div className={tab === "sell" ? "pos-sale-checkout-footer" : undefined}>
             <div className="pos-sale-status" data-state={payBlockedReason ? "blocked" : "ready"} role="status">
               <span aria-hidden="true">{payBlockedReason ? "!" : "✓"}</span>
-              <span>{payBlockedReason ?? "เลือกวิธีชำระและระบุยอดรับเงิน"}</span>
+              <span>{payBlockedReason ?? posText("เลือกวิธีชำระและระบุยอดรับเงิน")}</span>
             </div>
           {/* Alert อยู่ก่อน CTA ตามลำดับสายตาใน mockup; ตัวปุ่มยังบอกเหตุผลซ้ำเพื่อให้
               disabled state อ่านได้ด้วยตัวเองสำหรับ screen reader และจอที่ซ่อน footer alert. */}
@@ -10272,26 +10978,31 @@ export default function PosPage() {
             disabled={payBlockedReason !== null || busy}
             onClick={() => void pay()}
           >
-            {busy ? "กำลังบันทึก…" : payBlockedReason ?? `รับชำระ ฿${baht(amountDue)}`}
+            {busy ? posText("กำลังบันทึก…") : payBlockedReason ?? posText("รับชำระ ฿{v0}", { v0: baht(amountDue) })}
           </button>
             <button
               type="button"
               className="pos-sale-footer-park"
-              disabled={hasPendingOrderWrite || cart.length === 0}
+              disabled={hasPendingOrderWrite || (cart.length === 0 && openItems.length === 0)}
               onClick={() => setParkOpen(true)}
             >
               <span aria-hidden="true">Ⅱ</span>
-              <span>พักบิล</span>
+              <span>{posText("พักบิล")}</span>
               <kbd>F2</kbd>
             </button>
           <details className="pos-sale-bill-options">
-            <summary>{tab === "sell" ? "ตัวเลือกบิล" : "ตัวเลือก"}</summary>
+            <summary>{tab === "sell" ? posText("ตัวเลือกบิล") : posText("ตัวเลือก")}</summary>
             <div className="pos-sale-bill-options-body">
+          <button type="button" className="pos-sale-bill-options-close"
+            onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>
+            {posText("ปิด")}
+          </button>
           <button
             className="pos-sale-clear-bill"
             disabled={hasPendingOrderWrite}
             onClick={() => {
               setCart([]);
+              setOpenItems([]);
               clearBoardGameCheckout();
               setPayments([{ id: "pay-1", method: "CASH", amount: "", tendered: "", ref: "" }]);
               resetToSimpleCash();
@@ -10305,8 +11016,7 @@ export default function PosPage() {
             }}
             style={{ marginTop: 6, padding: "10px 0", fontSize: 14 }}
           >
-            ล้างบิล
-          </button>
+            {posText("ล้างบิล") + " "}</button>
           {/* ค่าบริการ/ค่าถุง (8.6) — ไม่ใช่สินค้าในคลัง จึงไม่อยู่ในตะกร้า
               แต่รวมในยอดที่ลูกค้าจ่ายและอยู่ในฐาน VAT เหมือนบรรทัดสินค้า
               ป้ายที่พิมพ์โผล่บนใบเสร็จ ลูกค้าจึงเห็นทุกบรรทัดที่ถูกคิด */}
@@ -10316,7 +11026,7 @@ export default function PosPage() {
                 value={row.label}
                 onChange={(e) => setExtraLines((cur) =>
                   cur.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))}
-                placeholder="เช่น ค่าถุง"
+                placeholder={posText("เช่น ค่าถุง")}
                 style={{ flex: 1, minWidth: 0, padding: "8px 10px", fontSize: 13 }}
               />
               <input
@@ -10324,12 +11034,12 @@ export default function PosPage() {
                 inputMode="decimal"
                 onChange={(e) => setExtraLines((cur) =>
                   cur.map((x, i) => (i === idx ? { ...x, unitAmount: e.target.value.replace(/[^0-9.]/g, "") } : x)))}
-                placeholder="บาท"
+                placeholder={posText("บาท")}
                 style={{ width: 78, padding: "8px 10px", fontSize: 13 }}
               />
               <button
                 type="button"
-                aria-label="ลบรายการค่าบริการ"
+                aria-label={posText("ลบรายการค่าบริการ")}
                 onClick={() => setExtraLines((cur) => cur.filter((_, i) => i !== idx))}
                 className="pos-btn-ghost"
                 style={{ padding: "0 10px" }}
@@ -10343,13 +11053,50 @@ export default function PosPage() {
             onClick={() => setExtraLines((cur) => [...cur, { label: "", unitAmount: "" }])}
             style={{ marginTop: 6, padding: "10px 0", fontSize: 14 }}
           >
-            + ค่าบริการ / ค่าถุง
-          </button>
+            {posText("+ ค่าบริการ / ค่าถุง") + " "}</button>
           <div className="pos-block-hint" style={{ display: "flex", alignItems: "center", justifyContent: "center", marginTop: 4 }}>
-            ไม่ตัดสต็อก แต่รวมในยอดชำระและแสดงบนใบเสร็จ
-            <PosHelp title="ค่าบริการและค่าถุง" align="right">
-              ใช้กับรายการที่ไม่ใช่สินค้าในคลัง เช่น ค่าถุงหรือค่าบริการ ชื่อและยอดที่กรอกจะแสดงให้ลูกค้าเห็นบนใบเสร็จ
-            </PosHelp>
+            {posText("ไม่ตัดสต็อก แต่รวมในยอดชำระและแสดงบนใบเสร็จ") + " "}<PosHelp title={posText("ค่าบริการและค่าถุง")} align="right">
+              {posText("ใช้กับรายการที่ไม่ใช่สินค้าในคลัง เช่น ค่าถุงหรือค่าบริการ ชื่อและยอดที่กรอกจะแสดงให้ลูกค้าเห็นบนใบเสร็จ") + " "}</PosHelp>
+          </div>
+          <div style={{ borderTop: "1px solid var(--pos-line)", marginTop: 12, paddingTop: 10 }}>
+            <strong>{posText("ขายสินค้าชั่วคราว")}</strong>
+            <p className="pos-block-hint">{posText("สำหรับสินค้าจริงที่ยังไม่มีในระบบ · รับเงินสดเท่านั้น · ไม่ตัดสต็อก · ผู้ขายต้องมีสิทธิ์เฉพาะ")}</p>
+            {openItems.map((row, idx) => (
+              <div key={idx} style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 7 }}>
+                <input aria-label={posText("ชื่อสินค้าชั่วคราว")}
+                  value={row.label} maxLength={120} disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, label: e.target.value } : x))}
+                  placeholder={posText("ชื่อสินค้า")}
+                  style={{ flex: "2 1 160px", minWidth: 0, padding: "8px 10px", fontSize: 13 }} />
+                <input aria-label={posText("จำนวนสินค้าชั่วคราว")}
+                  value={row.qty} inputMode="numeric" disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, qty: e.target.value.replace(/[^0-9]/g, "") } : x))}
+                  placeholder={posText("จำนวน")}
+                  style={{ flex: "0 1 65px", minWidth: 0, padding: "8px 10px", fontSize: 13 }} />
+                <input aria-label={posText("ราคาต่อหน่วย")}
+                  value={row.unitAmount} inputMode="decimal" disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, unitAmount: e.target.value.replace(/[^0-9.]/g, "") } : x))}
+                  placeholder={posText("บาทต่อหน่วย")}
+                  style={{ flex: "0 1 100px", minWidth: 0, padding: "8px 10px", fontSize: 13 }} />
+                <select aria-label={posText("ประเภท VAT ของสินค้าชั่วคราว")}
+                  value={row.vatCategory} disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, vatCategory: e.target.value as "V" | "N" | "" } : x))}
+                  style={{ flex: "0 1 120px", padding: "8px 10px", fontSize: 13 }}>
+                  <option value="">{posText("เลือก VAT")}</option>
+                  <option value="V">{posText("VAT ปกติ")}</option>
+                  <option value="N">{posText("ยกเว้น VAT")}</option>
+                </select>
+                <button type="button" aria-label={posText("ลบสินค้าชั่วคราว")}
+                  disabled={hasPendingOrderWrite}
+                  onClick={() => setOpenItems((cur) => cur.filter((_, i) => i !== idx))}
+                  className="pos-btn-ghost" style={{ padding: "0 10px" }}>✕</button>
+              </div>
+            ))}
+            <button type="button" disabled={hasPendingOrderWrite || openItems.length >= 10}
+              onClick={() => setOpenItems((cur) => [...cur, { label: "", qty: "1", unitAmount: "", vatCategory: "" }])}
+              style={{ marginTop: 7, padding: "10px 0", fontSize: 14 }}>
+              {posText("+ ขายสินค้าชั่วคราว")}
+            </button>
           </div>
             </div>
           </details>
@@ -10363,10 +11110,10 @@ export default function PosPage() {
           position: "fixed", inset: 0, background: "rgba(13,35,29,0.68)",
           display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 65,
         }}>
-          <div role="dialog" aria-modal="true" aria-label={`เลือกตัวเลือก ${modifierHit.productName}`}
+          <div role="dialog" aria-modal="true" aria-label={posText("เลือกตัวเลือก {v0}", { v0: modifierHit.productName })}
             style={{ width: 520, maxWidth: "100%", maxHeight: "80vh", overflow: "auto", background: "var(--pos-surface)", color: "var(--pos-text)", borderRadius: 14, boxShadow: "0 18px 60px rgba(0,0,0,.28)" }}>
             <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--pos-line)" }}>
-              <div style={{ fontSize: 17, fontWeight: 700 }}>เลือกตัวเลือก</div>
+              <div style={{ fontSize: 17, fontWeight: 700 }}>{posText("เลือกตัวเลือก")}</div>
               <div style={{ marginTop: 3, color: "var(--pos-muted)", fontSize: 13 }}>{modifierHit.productName}{modifierHit.size !== "-" ? ` · ${modifierHit.size}` : ""}</div>
             </div>
             <div style={{ padding: 14, display: "grid", gap: 8 }}>
@@ -10374,7 +11121,7 @@ export default function PosPage() {
                 const checked = selectedModifierCodes.includes(modifier.code);
                 return <label key={modifier.code} style={{
                   display: "flex", alignItems: "center", gap: 12, padding: "12px 14px",
-                  border: `1px solid ${checked ? "#2b9b74" : "var(--pos-line)"}`,
+                  border: `1px solid ${checked ? "var(--posx-ok-line, #2b9b74)" : "var(--pos-line)"}`,
                   borderRadius: 10, background: checked ? "rgba(43,155,116,.1)" : "var(--pos-sunken)", cursor: "pointer",
                 }}>
                   <input type="checkbox" checked={checked} onChange={() => setSelectedModifierCodes((current) =>
@@ -10385,14 +11132,14 @@ export default function PosPage() {
               })}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr", gap: 8, padding: "12px 14px", borderTop: "1px solid var(--pos-line)" }}>
-              <button type="button" onClick={() => { setModifierHit(null); setSelectedModifierCodes([]); scanRef.current?.focus(); }} style={{ minHeight: 44 }}>ยกเลิก</button>
+              <button type="button" onClick={() => { setModifierHit(null); setSelectedModifierCodes([]); scanRef.current?.focus(); }} style={{ minHeight: 44 }}>{posText("ยกเลิก")}</button>
               <button type="button" onClick={() => {
                 addHitWithModifiers(modifierHit, selectedModifierCodes);
                 setModifierHit(null);
                 setSelectedModifierCodes([]);
                 scanRef.current?.focus();
-              }} style={{ minHeight: 44, background: "#176b52", color: "#fff", border: 0, borderRadius: 7, fontWeight: 700 }}>
-                เพิ่มลงตะกร้า{selectedModifierCodes.length ? ` · ${selectedModifierCodes.length} ตัวเลือก` : ""}
+              }} style={{ minHeight: 44, background: "var(--posx-ok-bg, #176b52)", color: "#fff", border: 0, borderRadius: 7, fontWeight: 700 }}>
+                {posText("เพิ่มลงตะกร้า")}{selectedModifierCodes.length ? posText(" · {v0} ตัวเลือก", { v0: selectedModifierCodes.length }) : ""}
               </button>
             </div>
           </div>
@@ -10415,7 +11162,7 @@ export default function PosPage() {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="สมัครสมาชิกใหม่"
+            aria-label={posText("สมัครสมาชิกใหม่")}
             style={{ background: "var(--pos-surface)", color: "var(--pos-text)", borderRadius: 12, width: 520, maxWidth: "100%", overflow: "hidden" }}
           >
             <div
@@ -10425,16 +11172,16 @@ export default function PosPage() {
                 display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8,
               }}
             >
-              <span>สมัครสมาชิก · {enrollStep === "phone" ? "1/2 เบอร์โทร" : "2/2 ชื่อลูกค้า"}</span>
+              <span>{posText("สมัครสมาชิก ·") + " "}{enrollStep === "phone" ? posText("1/2 เบอร์โทร") : posText("2/2 ชื่อลูกค้า")}</span>
               <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 {/* บอกสถานะ PIN ตั้งแต่หัวกล่อง ไม่ให้กรอกจนจบแล้วเจอ 403 */}
-                <span style={{ fontSize: 12, color: cashierId && pin ? "#12805c" : "#c9455a" }}>
-                  {cashierId && pin ? "PIN พร้อม" : "ยังไม่ได้ใส่ PIN"}
+                <span style={{ fontSize: 12, color: cashierId && pin ? "var(--posx-ok-text, #12805c)" : "var(--posx-danger-text, #c9455a)" }}>
+                  {cashierId && pin ? posText("PIN พร้อม") : posText("ยังไม่ได้ใส่ PIN")}
                 </span>
                 <button
                   type="button"
                   onClick={() => setEnrollOpen(false)}
-                  aria-label="ปิด"
+                  aria-label={posText("ปิด")}
                   style={{ background: "none", border: "none", color: "var(--pos-text)", fontSize: 16, padding: 4, lineHeight: 1 }}
                 >
                   ✕
@@ -10448,19 +11195,18 @@ export default function PosPage() {
                   <div
                     aria-live="polite"
                     style={{
-                      background: "var(--pos-sunken)", border: "1px solid #5dcaa5", borderRadius: 8,
+                      background: "var(--pos-sunken)", border: "1px solid var(--posx-ok-line, #5dcaa5)", borderRadius: 8,
                       padding: "10px 12px", fontSize: 22, letterSpacing: 1, minHeight: 46,
                       fontVariantNumeric: "tabular-nums", wordBreak: "break-all",
                     }}
                   >
-                    {enrollPhone || <span style={{ color: "var(--pos-muted)", fontSize: 15 }}>เบอร์โทรลูกค้า</span>}
+                    {enrollPhone || <span style={{ color: "var(--pos-muted)", fontSize: 15 }}>{posText("เบอร์โทรลูกค้า")}</span>}
                   </div>
                   <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                    เบอร์นี้ใช้ค้นสมาชิกครั้งต่อไป · ลูกค้าที่เคยคุยผ่าน LINE จะถูกผูกกับข้อมูลเดิม ไม่สร้างซ้ำ
-                  </span>
+                    {posText("เบอร์นี้ใช้ค้นสมาชิกครั้งต่อไป · ลูกค้าที่เคยคุยผ่าน LINE จะถูกผูกกับข้อมูลเดิม ไม่สร้างซ้ำ") + " "}</span>
                   {cart.length > 0 && (
                     <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                      ค้างอยู่ในตะกร้า · {itemCount} ชิ้น ฿{baht(amountDue)}
+                      {posText("ค้างอยู่ในตะกร้า ·") + " "}{itemCount} {" " + posText("ชิ้น ฿")}{baht(amountDue)}
                     </span>
                   )}
                   <button
@@ -10470,8 +11216,7 @@ export default function PosPage() {
                     onClick={() => setEnrollStep("name")}
                     style={{ marginTop: "auto", padding: "10px 0", fontSize: 14 }}
                   >
-                    ถัดไป →
-                  </button>
+                    {posText("ถัดไป →") + " "}</button>
                 </div>
 
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 7, minWidth: 0 }}>
@@ -10493,8 +11238,7 @@ export default function PosPage() {
                     onClick={() => setEnrollPhone("")}
                     style={{ background: "var(--pos-sunken)", border: "1px solid var(--pos-line)", borderRadius: 8, color: "var(--pos-muted)", padding: "13px 0", fontSize: 13, cursor: "pointer" }}
                   >
-                    ล้าง
-                  </button>
+                    {posText("ล้าง") + " "}</button>
                   <button
                     type="button"
                     onClick={() => setEnrollPhone((cur) => (cur.length >= 20 ? cur : cur + "0"))}
@@ -10504,7 +11248,7 @@ export default function PosPage() {
                   </button>
                   <button
                     type="button"
-                    aria-label="ลบตัวท้าย"
+                    aria-label={posText("ลบตัวท้าย")}
                     onClick={() => setEnrollPhone((cur) => cur.slice(0, -1))}
                     style={{ background: "var(--pos-sunken)", border: "1px solid var(--pos-line)", borderRadius: 8, color: "var(--pos-text)", padding: "13px 0", fontSize: 17, cursor: "pointer" }}
                   >
@@ -10514,23 +11258,21 @@ export default function PosPage() {
               </div>
             ) : (
               <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-                <span style={{ fontSize: 13, color: "var(--pos-muted)" }}>เบอร์ {enrollPhone}</span>
+                <span style={{ fontSize: 13, color: "var(--pos-muted)" }}>{posText("เบอร์") + " "}{enrollPhone}</span>
                 <input
                   autoFocus
-                  placeholder="ชื่อลูกค้า"
+                  placeholder={posText("ชื่อลูกค้า")}
                   value={enrollName}
                   onChange={(e) => setEnrollName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && cashierId && pin) void enrollMemberFromPos(); }}
                   style={{ width: "100%" }}
                 />
                 <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
-                  เบอร์ที่มีลูกค้าเดิมอยู่แล้วจะใช้ชื่อเดิม ไม่ทับด้วยชื่อนี้
-                </span>
+                  {posText("เบอร์ที่มีลูกค้าเดิมอยู่แล้วจะใช้ชื่อเดิม ไม่ทับด้วยชื่อนี้") + " "}</span>
                 {/* สมัครสมาชิก = เขียน CRM จริง ต้องมีคนรับผิดชอบ (PIN) เสมอ */}
                 {(!cashierId || !pin) && (
-                  <span style={{ fontSize: 12, color: "#c9455a" }}>
-                    เลือกผู้ขายและใส่ PIN ที่แถบด้านบนก่อน จึงสมัครสมาชิกได้
-                  </span>
+                  <span style={{ fontSize: 12, color: "var(--posx-danger-text, #c9455a)" }}>
+                    {posText("เลือกผู้ขายและใส่ PIN ที่แถบด้านบนก่อน จึงสมัครสมาชิกได้") + " "}</span>
                 )}
                 <div style={{ display: "flex", gap: 8 }}>
                   <button
@@ -10539,8 +11281,7 @@ export default function PosPage() {
                     onClick={() => setEnrollStep("phone")}
                     style={{ padding: "10px 16px", fontSize: 14 }}
                   >
-                    ← ย้อนกลับ
-                  </button>
+                    {posText("← ย้อนกลับ") + " "}</button>
                   <button
                     type="button"
                     className="pos-btn-ghost"
@@ -10548,8 +11289,7 @@ export default function PosPage() {
                     disabled={!cashierId || !pin}
                     style={{ flex: 1, padding: "10px 0", fontSize: 14 }}
                   >
-                    สมัครสมาชิก
-                  </button>
+                    {posText("สมัครสมาชิก") + " "}</button>
                 </div>
               </div>
             )}
@@ -10573,9 +11313,9 @@ export default function PosPage() {
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label={`รูปสินค้า ${imagePreview.label}`}
+            aria-label={posText("รูปสินค้า {v0}", { v0: imagePreview.label })}
             style={{
-              background: "#111", color: "#fff", borderRadius: 12,
+              background: "var(--posx-inkbg, #111)", color: "#fff", borderRadius: 12,
               maxWidth: "min(560px, 100%)", overflow: "hidden",
             }}
           >
@@ -10590,7 +11330,7 @@ export default function PosPage() {
               <button
                 type="button"
                 onClick={() => setImagePreview(null)}
-                aria-label="ปิด"
+                aria-label={posText("ปิด")}
                 style={{ background: "none", border: "none", color: "#fff", fontSize: 16, padding: 4, lineHeight: 1 }}
               >
                 ✕
@@ -10603,7 +11343,7 @@ export default function PosPage() {
               alt={imagePreview.label}
               style={{
                 display: "block", width: "100%", maxHeight: "70vh",
-                objectFit: "contain", background: "#000",
+                objectFit: "contain", background: "var(--posx-inkbg, #000)",
               }}
             />
           </div>
@@ -10622,9 +11362,9 @@ export default function PosPage() {
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="สแกนด้วยกล้องมือถือ"
+            aria-label={posText("สแกนด้วยกล้องมือถือ")}
             style={{
-              background: "#111", color: "#fff", borderRadius: 12, width: 340, maxWidth: "100%",
+              background: "var(--posx-inkbg, #111)", color: "#fff", borderRadius: 12, width: 340, maxWidth: "100%",
               overflow: "hidden",
             }}
           >
@@ -10635,17 +11375,17 @@ export default function PosPage() {
                 display: "flex", justifyContent: "space-between", alignItems: "center",
               }}
             >
-              <span>สแกนด้วยกล้อง (โหมดเทส)</span>
+              <span>{posText("สแกนด้วยกล้อง (โหมดเทส)")}</span>
               <button
                 type="button"
                 onClick={() => setCameraModalOpen(false)}
-                aria-label="ปิด"
+                aria-label={posText("ปิด")}
                 style={{ background: "none", border: "none", color: "#fff", fontSize: 16, padding: 4, lineHeight: 1 }}
               >
                 ✕
               </button>
             </div>
-            <div style={{ position: "relative", background: "#000", lineHeight: 0 }}>
+            <div style={{ position: "relative", background: "var(--posx-inkbg, #000)", lineHeight: 0 }}>
               {/* muted+playsInline บังคับสำหรับ autoplay บนมือถือ — ขาดตัวใดตัวหนึ่งแล้ว
                   Safari/Chrome บนมือถือจะไม่เล่นวิดีโอให้เอง */}
               <video
@@ -10661,13 +11401,13 @@ export default function PosPage() {
                   alignItems: "center", justifyContent: "center", pointerEvents: "none",
                 }}
               >
-                <div style={{ width: 160, height: 160, border: "2px solid #f0a468", borderRadius: 10 }} />
+                <div style={{ width: 160, height: 160, border: "2px solid var(--posx-warn-line, #f0a468)", borderRadius: 10 }} />
               </div>
             </div>
-            <div style={{ padding: "10px 14px", fontSize: 12, color: cameraError ? "#ffb4a3" : "#c7cdc3" }}>
+            <div style={{ padding: "10px 14px", fontSize: 12, color: cameraError ? "var(--posx-danger-text, #ffb4a3)" : "var(--posx-muted, #c7cdc3)" }}>
               {cameraError
-                || (cameraPreparing ? "กำลังเตรียมตัวอ่านบาร์โค้ดสำหรับเบราว์เซอร์นี้…" : null)
-                || "ส่องกล้องให้เห็นบาร์โค้ด/QR ชัด ๆ — เจอแล้วเพิ่มลงตะกร้าให้อัตโนมัติ"}
+                || (cameraPreparing ? posText("กำลังเตรียมตัวอ่านบาร์โค้ดสำหรับเบราว์เซอร์นี้…") : null)
+                || posText("ส่องกล้องให้เห็นบาร์โค้ด/QR ชัด ๆ — เจอแล้วเพิ่มลงตะกร้าให้อัตโนมัติ")}
             </div>
           </div>
         </div>
@@ -10692,9 +11432,9 @@ export default function PosPage() {
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="ใบเสร็จ"
+            aria-label={posText("ใบเสร็จ")}
             style={{
-              background: "#fff", color: "#111", borderRadius: 12, width: 380, maxWidth: "100%",
+              background: "var(--posx-surface, #fff)", color: "var(--posx-ink, #111)", borderRadius: 12, width: 380, maxWidth: "100%",
               maxHeight: "90vh", display: "flex", flexDirection: "column", overflow: "hidden",
             }}
           >
@@ -10703,43 +11443,43 @@ export default function PosPage() {
               (พร้อมคำสั่งเปิดลิ้นชัก) ค่อยทำเมื่อได้เครื่องจริงมาทดสอบ */}
           <div style={{
             display: "flex", alignItems: "center", gap: 10,
-            padding: "12px 14px", borderBottom: "1px solid #e5e5e5",
+            padding: "12px 14px", borderBottom: "1px solid var(--posx-line, #e5e5e5)",
           }}>
             <span style={{
               fontSize: 12, padding: "3px 10px", borderRadius: 8, whiteSpace: "nowrap",
-              background: receipt.receiptType === "return" ? "#fdecec" : "#e7f6ec",
-              color: receipt.receiptType === "return" ? "#a32d2d" : "#1a6b3c",
+              background: receipt.receiptType === "return" ? "var(--posx-danger-bg, #fdecec)" : "var(--posx-ok-bg, #e7f6ec)",
+              color: receipt.receiptType === "return" ? "var(--posx-danger-text, #a32d2d)" : "var(--posx-ok-text, #1a6b3c)",
             }}>
-              {receipt.receiptType === "return" ? "รับคืน" : receipt.receiptType === "exchange" ? "เปลี่ยนสินค้า" : "สำเร็จ"}
+              {receipt.receiptType === "return" ? posText("ใบรับคืนสินค้า") : receipt.receiptType === "exchange" ? posText("เปลี่ยนสินค้า") : posText("สำเร็จ")}
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {receipt.receiptType === "return"
-                  ? receipt.docNo ? `ใบลดหนี้ ${receipt.docNo}` : "ใบรับคืนสินค้า"
-                  : receipt.docNo ?? (receipt.receiptType === "exchange" ? "ใบเตรียมเปลี่ยนสินค้า" : "(ไม่มีเลขใบกำกับ)")}
+                  ? receipt.docNo ? posText("ใบลดหนี้ {v0}", { v0: receipt.docNo }) : posText("ใบรับคืนสินค้า")
+                  : receipt.docNo ?? (receipt.receiptType === "exchange" ? posText("ใบเตรียมเปลี่ยนสินค้า") : posText("(ไม่มีเลขใบกำกับ)"))}
               </div>
-              <div style={{ fontSize: 12, color: "#666", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <div style={{ fontSize: 12, color: "var(--posx-muted, #666)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 ฿{baht(receipt.refundTotal ?? receipt.total)} · {receipt.receiptType === "return"
-                  ? (getReturnPaymentLabel(receipt) ?? "คืนเงินตามบิลเดิม")
+                  ? (getReturnPaymentLabel(receipt) ?? posText("คืนเงินตามบิลเดิม"))
                   : receipt.paymentLabel}
                 {(!receipt.receiptType || receipt.receiptType === "sale") && receipt.change != null
-                  ? ` · เงินทอน ฿${baht(receipt.change)}`
+                  ? posText(" · เงินทอน ฿{v0}", { v0: baht(receipt.change) })
                   : ""}
               </div>
               {receipt.receiptType === "return" && (
-                <div style={{ fontSize: 12, color: "#8a6100", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  เอกสารรับคืนแยกจากบิลขายเดิม{receipt.referenceDocNo ? ` · อ้างอิง ${receipt.referenceDocNo}` : ""}
+                <div style={{ fontSize: 12, color: "var(--posx-warn-text, #8a6100)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {posText("เอกสารรับคืนแยกจากบิลขายเดิม")}{receipt.referenceDocNo ? posText(" · อ้างอิง {v0}", { v0: receipt.referenceDocNo }) : ""}
                 </div>
               )}
               {(!receipt.receiptType || receipt.receiptType === "sale") && activeReceiptRefundSummary?.hasReturnActivity && (
-                <div style={{ fontSize: 12, color: "#8a6100", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  นี่คือใบขายเดิม · คืนแล้ว ฿{baht(activeReceiptRefundSummary.refundedTotal)} · คงเหลือหลังคืน ฿{baht(activeReceiptRefundSummary.remainingAfterRefund)}
+                <div style={{ fontSize: 12, color: "var(--posx-warn-text, #8a6100)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {posText("นี่คือใบขายเดิม · คืนแล้ว ฿")}{baht(activeReceiptRefundSummary.refundedTotal)} {" " + posText("· คงเหลือหลังคืน ฿")}{baht(activeReceiptRefundSummary.remainingAfterRefund)}
                 </div>
               )}
             </div>
             <button
               onClick={() => setReceiptModalOpen(false)}
-              aria-label="ปิด"
+              aria-label={posText("ปิด")}
               style={{ padding: "6px 12px", fontSize: 16, lineHeight: 1 }}
             >
               ✕
@@ -10747,20 +11487,19 @@ export default function PosPage() {
           </div>
 
             <div style={{
-            overflowY: "auto", background: "#f4f4f4",
+            overflowY: "auto", background: "var(--posx-soft, #f4f4f4)",
             padding: 14, display: "flex", justifyContent: "center",
           }}>
           <div style={{ width: 280, maxWidth: "100%" }}>
             {(!receipt.receiptType || receipt.receiptType === "sale") && activeReceiptRefundSummary?.hasReturnActivity && (
               <PosDismissibleAlert style={{
                 marginBottom: 10, padding: "10px 12px", borderRadius: 8,
-                background: "#fff7e6", color: "#8a6100", fontSize: 12, lineHeight: 1.5,
+                background: "var(--posx-warn-bg, #fff7e6)", color: "var(--posx-warn-text, #8a6100)", fontSize: 12, lineHeight: 1.5,
               }}>
-                ใบนี้คือใบขายเดิม ยอดสุทธิบนกระดาษยังเป็นยอดตอนขายจริง
-                <br />
-                คืนแล้ว ฿{baht(activeReceiptRefundSummary.refundedTotal)} · คงเหลือหลังคืน ฿{baht(activeReceiptRefundSummary.remainingAfterRefund)}
+                {posText("ใบนี้คือใบขายเดิม ยอดสุทธิบนกระดาษยังเป็นยอดตอนขายจริง") + " "}<br />
+                {posText("คืนแล้ว ฿")}{baht(activeReceiptRefundSummary.refundedTotal)} {" " + posText("· คงเหลือหลังคืน ฿")}{baht(activeReceiptRefundSummary.remainingAfterRefund)}
                 {activeReceiptRefundSummary.pendingRefundTotal > 0
-                  ? <><br />ยังมีรอยืนยันคืนเงินจริง ฿{baht(activeReceiptRefundSummary.pendingRefundTotal)}</>
+                  ? <><br />{posText("ยังมีรอยืนยันคืนเงินจริง ฿")}{baht(activeReceiptRefundSummary.pendingRefundTotal)}</>
                   : null}
               </PosDismissibleAlert>
             )}
@@ -10773,32 +11512,33 @@ export default function PosPage() {
               ทำให้ปุ่มพิมพ์ถูกบีบจนข้อความตกบรรทัดและปุ่มปิดหลุดขอบ */}
           <div style={{
             display: "flex", flexDirection: "column", gap: 8,
-            padding: "12px 14px", borderTop: "1px solid #e5e5e5",
+            padding: "12px 14px", borderTop: "1px solid var(--posx-line, #e5e5e5)",
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <button
                 onClick={() => void printReceipt(false)}
+                disabled={receiptPrinter.disabled}
                 style={{ flex: "1 1 200px", minWidth: 160, padding: "10px 16px", whiteSpace: "nowrap" }}
               >
                 {receipt.receiptType === "return"
-                  ? "พิมพ์ใบรับคืน"
-                  : receipt.receiptType === "exchange" ? "พิมพ์ใบเตรียมเปลี่ยน" : "พิมพ์ใบเสร็จ"} <span style={{ fontSize: 11, color: "#888" }}>Enter</span>
+                  ? posText("พิมพ์ใบรับคืน")
+                  : receipt.receiptType === "exchange" ? posText("พิมพ์ใบเตรียมเปลี่ยน") : posText("พิมพ์ใบเสร็จ")} <span style={{ fontSize: 11, color: "var(--posx-muted, #888)" }}>Enter</span>
               </button>
+              <ReceiptPrinterStatus />
               {/* ปุ่มลิ้นชักโผล่เฉพาะตอนต่อเครื่องพิมพ์ ESC/POS ได้จริง — print dialog เปิดลิ้นชักไม่ได้ */}
               {printerReady && (
                 <button
                   onClick={() => void openCashDrawer()}
                   style={{ padding: "10px 14px", whiteSpace: "nowrap" }}
-                  title="เปิดลิ้นชักเงินสด"
+                  title={posText("เปิดลิ้นชักเงินสด")}
                 >
-                  ลิ้นชัก
-                </button>
+                  {posText("ลิ้นชัก") + " "}</button>
               )}
               <button
                 onClick={() => setReceiptModalOpen(false)}
                 style={{ padding: "10px 16px", whiteSpace: "nowrap", marginLeft: "auto" }}
               >
-                ปิด <span style={{ fontSize: 11, color: "#888" }}>Esc</span>
+                {posText("ปิด") + " "}<span style={{ fontSize: 11, color: "var(--posx-muted, #888)" }}>Esc</span>
               </button>
             </div>
             {/* ส่งสำเนาให้ลูกค้า (8.6) — ไม่ใช่เอกสารภาษีใบใหม่ อ่านเลขจากใบที่ออกแล้ว
@@ -10809,25 +11549,23 @@ export default function PosPage() {
                 <input
                   value={receiptTo}
                   onChange={(e) => setReceiptTo(e.target.value)}
-                  placeholder="อีเมลลูกค้า (เว้นว่าง = ใช้ของในระบบ)"
+                  placeholder={posText("อีเมลลูกค้า (เว้นว่าง = ใช้ของในระบบ)")}
                   style={{ flex: "1 1 220px", minWidth: 180, padding: "10px 12px", fontSize: 13 }}
                 />
                 <button
                   disabled={sendingReceipt}
                   onClick={() => void doSendReceipt(receipt.orderId!, "email")}
                   style={{ padding: "10px 14px", whiteSpace: "nowrap" }}
-                  title="ส่งใบเสร็จทางอีเมล"
+                  title={posText("ส่งใบเสร็จทางอีเมล")}
                 >
-                  ส่งอีเมล
-                </button>
+                  {posText("ส่งอีเมล") + " "}</button>
                 <button
                   disabled={sendingReceipt}
                   onClick={() => void doSendReceipt(receipt.orderId!, "line")}
                   style={{ padding: "10px 14px", whiteSpace: "nowrap" }}
-                  title="ส่งใบเสร็จทาง LINE (ลูกค้าต้องผูก LINE กับร้านไว้)"
+                  title={posText("ส่งใบเสร็จทาง LINE (ลูกค้าต้องผูก LINE กับร้านไว้)")}
                 >
-                  ส่ง LINE
-                </button>
+                  {posText("ส่ง LINE") + " "}</button>
               </div>
             )}
           </div>

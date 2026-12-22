@@ -1,4 +1,10 @@
 services:
+  scheduler:
+    environment:
+      BMS_SCHEDULER_BASE_URL: ${BMS_SCHEDULER_BASE_URL:-http://web:3000}
+      BMS_CRON_SECRET: ${BMS_CRON_SECRET:-}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+
   ws:
     command: >
       sh -c "test -f node_modules/.package-lock.json || npm ci &&
@@ -7,6 +13,9 @@ services:
              npm run dev"
     environment:
       NODE_ENV: development
+      NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED: ${NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED:-false}
+      BMS_BANK_RECONCILIATION_ENABLED: ${BMS_BANK_RECONCILIATION_ENABLED:-false}
+      BMS_BANK_FINGERPRINT_SECRET: ${BMS_BANK_FINGERPRINT_SECRET:-${JWT_SECRET}}
       JWT_SECRET: ${JWT_SECRET}
       WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       WS_TRUST_PROXY: ${WS_TRUST_PROXY:-1}
@@ -46,13 +55,28 @@ services:
 
   web:
     command: >
-      sh -c "test -f node_modules/.package-lock.json || npm ci &&
+      sh -c "(npm ls --depth=0 --omit=optional >/dev/null 2>&1 || (npm ci && find .next -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +)) &&
+             (test -f ../../packages/realtime/node_modules/.package-lock.json || npm --prefix ../../packages/realtime ci) &&
+             (test -f ../../packages/graphql-core/node_modules/.package-lock.json || npm --prefix ../../packages/graphql-core ci) &&
              npm run dev"
     environment:
+      # Optional public-page analytics; empty means no Google tag or collection.
+      PUBLIC_GA4_MEASUREMENT_ID: ${PUBLIC_GA4_MEASUREMENT_ID:-}
+      BMS_RETENTION_SEND_ENABLED: ${BMS_RETENTION_SEND_ENABLED:-false}
+      # Comma-separated tenant UUIDs allowed to send real campaign messages (pilot). Empty = nobody.
+      BMS_RETENTION_SEND_PILOT_TENANTS: ${BMS_RETENTION_SEND_PILOT_TENANTS:-}
+      NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH: ${NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH:-}
+      # One-time POS pairing QR (10.170): advertised HTTPS origin and optional shop-CA key pin.
+      # Empty means the admin's own page origin and system trust (Cloud).
+      BMS_POS_PAIRING_ORIGIN: ${BMS_POS_PAIRING_ORIGIN:-}
+      BMS_POS_PAIRING_CA_PIN: ${BMS_POS_PAIRING_CA_PIN:-}
       NODE_ENV: development
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${NEXT_PUBLIC_GOOGLE_CLIENT_ID}}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-${NEXT_PUBLIC_FACEBOOK_APP_ID}}
-      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v26.0}
+      BMS_FACEBOOK_PRESALES_TENANT_ID: ${BMS_FACEBOOK_PRESALES_TENANT_ID:-}
+      BMS_FACEBOOK_PRESALES_PAGE_ID: ${BMS_FACEBOOK_PRESALES_PAGE_ID:-}
       COOKIE_SECURE: ${COOKIE_SECURE}
       DEBUG_LOG: ${DEBUG_LOG}
       DB_LOG: ${DB_LOG}
@@ -64,6 +88,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       BMS_AI_MODEL: ${BMS_AI_MODEL}
       RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL: ${RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL:-}
+      BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS: ${BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS:-}
       RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL: ${RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL:-}
       RETAIL_LOCAL_MACOS_DOWNLOAD_URL: ${RETAIL_LOCAL_MACOS_DOWNLOAD_URL:-}
       # ความลับที่โค้ดต้องใช้ตอน runtime — ต้องอยู่ใน environment: ไม่ใช่แค่ใน .env
@@ -93,8 +118,15 @@ services:
       MAIL_PROVIDER: ${MAIL_PROVIDER}
       GMAIL_SMTP_USER: ${GMAIL_SMTP_USER}
       GMAIL_SMTP_APP_PASSWORD: ${GMAIL_SMTP_APP_PASSWORD}
-      GMAIL_SMTP_FROM_NAME: ${GMAIL_SMTP_FROM_NAME}
+      GMAIL_SMTP_FROM_NAME: ${GMAIL_SMTP_FROM_NAME:-}
+      # SMTP relay ทั่วไป (MAIL_PROVIDER=smtp) — Resend/SES/Postmark/Brevo/Mailgun
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       PHARMACY_INTAKE_ENABLED: ${PHARMACY_INTAKE_ENABLED}
+      BMS_CLINIC_PILOT_TENANTS: ${BMS_CLINIC_PILOT_TENANTS:-}
       PHARMACY_AI_ENABLED: ${PHARMACY_AI_ENABLED}
       PHARMACY_PROTOCOLS_ENABLED: ${PHARMACY_PROTOCOLS_ENABLED}
     ports:
@@ -107,7 +139,10 @@ services:
       - web_node_modules:/app/apps/web/node_modules
       - web_next_cache:/app/apps/web/.next
       - ./packages:/app/packages
+      - realtime_node_modules:/app/packages/realtime/node_modules
+      - graphql_core_node_modules:/app/packages/graphql-core/node_modules
       - ./storage:/app/storage
+      - ./releases:/app/releases
 
   caddy:
     ports:

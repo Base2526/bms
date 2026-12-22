@@ -44,6 +44,13 @@ describe('pairing input', () => {
       ok: false,
     });
   });
+
+  test('rejects a linked server that is not an allowed HTTPS origin', () => {
+    expect(parsePairingInput(`http://shop.example.com/pos?t=${TOKEN}`)).toMatchObject({ ok: false });
+    expect(parsePairingInput(
+      `bmspos://pair?t=${TOKEN}&h=${encodeURIComponent('http://shop.example.com')}`,
+    )).toMatchObject({ ok: false });
+  });
 });
 
 describe('pairing display helpers', () => {
@@ -61,6 +68,21 @@ describe('pairing display helpers', () => {
     expect(normalizeServerUrl('http://localhost:3000/pos')).toBe(
       'http://localhost:3000',
     );
+  });
+
+  test('accepts loopback http only in a dev build (recheck 2026-12-07, K9d)', () => {
+    expect(
+      normalizeServerUrl('http://localhost:3000/pos', { allowLoopbackHttp: true }),
+    ).toBe('http://localhost:3000');
+    expect(
+      normalizeServerUrl('http://localhost:3000/pos', { allowLoopbackHttp: false }),
+    ).toBeNull();
+    expect(
+      normalizeServerUrl('http://127.0.0.1:3000', { allowLoopbackHttp: false }),
+    ).toBeNull();
+    expect(
+      normalizeServerUrl('https://localhost:3000', { allowLoopbackHttp: false }),
+    ).toBe('https://localhost:3000');
   });
 
   test('never returns the full token for display', () => {

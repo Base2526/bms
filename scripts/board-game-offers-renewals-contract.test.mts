@@ -5,6 +5,8 @@ import path from "node:path";
 
 import {
   applyBestBoardGameOffer,
+  evaluateBoardGameOfferResult,
+  readBoardGameOfferEvaluation,
   type BoardGameOffer,
 } from "../apps/web/lib/bms/boardGameOffers.ts";
 
@@ -40,6 +42,41 @@ const context = {
   productSkus: new Set<string>(),
 };
 
+test("diagnostic bounds do not truncate pricing eligibility, and malformed evidence stays unknown", () => {
+  const lines = [{ billableMinutes: 180, grossAmount: 150, hourlyRate: 50 }];
+  const rejected = Array.from({ length: 25 }, (_, index) => baseOffer({ code: `FAKE_${index}`, minPlayers: 2 }));
+  const evaluation = evaluateBoardGameOfferResult(lines, rejected, context, null, 150);
+  assert.equal(evaluation.checks.length, 20);
+  assert.equal(evaluation.omittedCount, 5);
+  assert.deepEqual(readBoardGameOfferEvaluation(evaluation), evaluation);
+  assert.equal(readBoardGameOfferEvaluation({ ...evaluation, omittedCount: -1 }), null);
+  assert.equal(readBoardGameOfferEvaluation({ ...evaluation, checks: [...evaluation.checks, evaluation.checks[0]] }), null);
+  assert.equal(readBoardGameOfferEvaluation({ ...evaluation, checks: [{ offerCode: "FAKE", offerName: "FAKE", reason: "unknown" }] }), null);
+  assert.equal(readBoardGameOfferEvaluation({ ...evaluation, evaluatedAt: "bad" }), null);
+  const withEligibleLast = [...rejected, baseOffer({ code: "LAST", percentOff: 50 })];
+  const best = applyBestBoardGameOffer(lines, withEligibleLast, context);
+  assert.equal(best?.total, 75);
+  assert.equal(evaluateBoardGameOfferResult(lines, withEligibleLast, context, best, 150).status, "APPLIED");
+});
+
+test("buy two hours get one repeats per player without turning into a flat cap", () => {
+  const offer = baseOffer({ kind: "TIME_BUY_GET", percentOff: null, buyMinutes: 120, freeMinutes: 60 });
+  for (const [minutes, expected] of [[0, 0], [60, 50], [120, 100], [150, 100], [180, 100], [181, 100.83], [240, 150], [300, 200], [360, 200], [510, 300]]) {
+    const result = applyBestBoardGameOffer([{ billableMinutes: minutes, hourlyRate: 50, grossAmount: Math.round(minutes * 50 / 60 * 100) / 100 }], [offer], context);
+    assert.equal(result?.total ?? 0, expected, `${minutes} minutes`);
+  }
+  const mixed = applyBestBoardGameOffer([
+    { billableMinutes: 180, hourlyRate: 50, grossAmount: 150 },
+    { billableMinutes: 60, hourlyRate: 30, grossAmount: 30 },
+  ], [offer], context);
+  assert.deepEqual(mixed?.lines.map((line) => line.amount), [100, 30]);
+  assert.equal(mixed?.total, 130);
+  assert.equal(applyBestBoardGameOffer([{ billableMinutes: 180, grossAmount: 150 }], [offer], context), null);
+  assert.equal(applyBestBoardGameOffer([{ billableMinutes: 180, hourlyRate: 50, grossAmount: 150 }], [
+    { ...offer, freeMinutes: 0 },
+  ], context), null);
+});
+
 test("percentage and per-person offers calculate from frozen gross time", () => {
   const percent = applyBestBoardGameOffer(
     [{ billableMinutes: 60, grossAmount: 100 }, { billableMinutes: 90, grossAmount: 150 }],
@@ -63,6 +100,38 @@ test("a group price allocates cents without changing the exact frozen total", ()
   assert.equal(applied?.total, 99.99);
   assert.equal(applied?.lines.reduce((sum, line) => sum + line.amount, 0), 99.99);
   assert.equal(Math.round((applied?.lines.reduce((sum, line) => sum + line.offerDiscountAmount, 0) ?? 0) * 100) / 100, 50.01);
+});
+
+test("group-price rounding never creates a negative charge or charges a free player", () => {
+  for (const gross of [[0.01, 0.01, 0.01, 0.01], [0.01, 0.01, 0.01, 0]]) {
+    const applied = applyBestBoardGameOffer(
+      gross.map((grossAmount) => ({ billableMinutes: 180, grossAmount })),
+      [baseOffer({ kind: "GROUP_FIXED", percentOff: null, fixedPrice: 0.02 })], context,
+    )!;
+    assert.equal(applied.total, 0.02);
+    applied.lines.forEach((line, i) => {
+      assert.ok(line.amount >= 0 && line.amount <= gross[i], `line ${i}: ${line.amount} outside 0..${gross[i]}`);
+      assert.ok(line.offerDiscountAmount >= 0);
+    });
+  }
+});
+
+test("group-price satang allocation conserves every cap across uneven and zero-cost lines", () => {
+  for (const cents of [[1, 1, 1, 1], [1, 2, 3, 0], [0, 7, 1, 0, 3], [33, 5, 1, 9]]) {
+    const total = cents.reduce((sum, value) => sum + value, 0);
+    for (let cap = 0; cap <= total + 2; cap++) {
+      const result = applyBestBoardGameOffer(
+        cents.map(value => ({ billableMinutes: 180, grossAmount: value / 100 })),
+        [baseOffer({ kind: "GROUP_FIXED", percentOff: null, fixedPrice: cap / 100 })], context,
+      )!;
+      assert.equal(Math.round(result.total * 100), Math.min(cap, total));
+      assert.equal(result.lines.reduce((sum, line) => sum + Math.round(line.amount * 100), 0), Math.min(cap, total));
+      result.lines.forEach((line, i) => {
+        assert.ok(line.amount >= 0 && Math.round(line.amount * 100) <= cents[i]);
+        assert.equal(Math.round((line.amount + line.offerDiscountAmount) * 100), cents[i]);
+      });
+    }
+  }
 });
 
 test("eligibility requires every participant duration and a real tab SKU", () => {

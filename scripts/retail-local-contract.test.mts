@@ -13,6 +13,10 @@ test("Retail Local reuses the authoritative stack and keeps data services off ho
   assert.match(compose, /BMS_DEPLOYMENT_MODE: retail-local/);
   assert.match(compose, /127\.0\.0\.1:\$\{BMS_LOCAL_WEB_PORT/);
   assert.match(compose, /127\.0\.0\.1:\$\{BMS_LOCAL_WS_PORT/);
+  assert.match(compose, /BMS_LOCAL_BIND_ADDRESS:-127\.0\.0\.1/);
+  assert.match(compose, /BMS_LOCAL_PUBLIC_BASE_URL/);
+  assert.match(compose, /BMS_LOCAL_GRAPHQL_WS_URL/);
+  assert.match(compose, /BMS_LOCAL_WS_ALLOWED_ORIGINS/);
   const postgres = compose.slice(compose.indexOf("  postgres:"), compose.indexOf("  redis:"));
   const redis = compose.slice(compose.indexOf("  redis:"), compose.indexOf("  migrate:"));
   assert.doesNotMatch(postgres, /\n\s+ports:/);
@@ -44,11 +48,20 @@ test("local migration runner is ordered, checksummed, locked, and excludes destr
   assert.match(runner, /tenant\+cough\+diarrhea\.sql/);
   assert.match(runner, /1\.24__roles\.sql/);
   assert.match(runner, /RENAMED_MIGRATIONS/);
+  assert.match(runner, /compatibleMigrationChecksums/);
+  assert.match(runner, /previouslyAppliedMigrationChecksums/);
+  assert.match(runner, /if \(previousChecksum\) \{[\s\S]*?return;/);
+  assert.match(runner, /normalize checksum/);
   assert.match(runner, /10\.26__bms_retail_local_macos_x64_release_assets\.sql/);
   assert.match(runner, /10\.27__bms_onboarding_seed_archetypes\.sql/);
   assert.match(runner, /UPDATE bms_local_schema_migrations SET name = \$1, checksum = \$2 WHERE name = \$3/);
-  assert.match(linuxRelease, /schemaVersion: "10\.30"/);
-  assert.equal(releaseExample.schemaVersion, "10.30");
+  assert.match(linuxRelease, /schema_version=\$\([\s\S]*find "\$repo_root\/db\/migrations"[\s\S]*sort -V[\s\S]*tail -n 1/);
+  assert.match(linuxRelease, /"\$created_at" "\$schema_version"/);
+  assert.match(linuxRelease, /createdAt, schemaVersion,/);
+  assert.match(linuxRelease, /\n  schemaVersion,/);
+  assert.doesNotMatch(linuxRelease, /schemaVersion:\s*"\d+\.\d+"/, "releases derive the current schema instead of silently pinning an old migration");
+  assert.equal(releaseExample.schemaVersion, "10.36");
+  assert.equal(releaseExample.minimumAgentVersion, "0.5.6");
 });
 
 test("first-run provisioning is single-tenant, atomic, and never persists the raw device token", () => {
@@ -86,7 +99,7 @@ test("every Retail Local installer asks for shop type and optional archetype sam
   for (const installer of installers) {
     assert.match(installer, /BMS_LOCAL_BUSINESS_ARCHETYPE/);
     assert.match(installer, /BMS_LOCAL_SAMPLE_MODE/);
-    assert.match(installer, /สร้างข้อมูลตัวอย่างตามประเภทร้าน|Starter Catalog/);
+    assert.match(installer, /Create sample data for this shop type|Starter Catalog/);
   }
   for (const compose of [
     read("deploy/retail-local/compose.yml"),
@@ -105,17 +118,41 @@ test("installers checkpoint or hand off pairing before optional sample generatio
   const macos = read("deploy/retail-local/managed-runtime/macos/bms-retail-local");
   const pilot = read("deploy/retail-local/install.ps1");
 
-  assert.ok(linux.indexOf('>"$provision_checkpoint"') < linux.indexOf("run --rm sample-data"),
+  const linuxCheckpoint = linux.indexOf('write_runtime_text "$provision_checkpoint"');
+  assert.ok(linuxCheckpoint >= 0 && linuxCheckpoint < linux.indexOf("run --rm sample-data"),
     "Linux must persist the token checkpoint before sample data");
-  assert.ok(windows.indexOf("Write-RuntimeText $provisionCheckpoint") < windows.indexOf('"sample-data"'),
+  const windowsCheckpoint = windows.indexOf("Write-RuntimeText $provisionCheckpoint");
+  assert.ok(windowsCheckpoint >= 0 && windowsCheckpoint < windows.indexOf('"sample-data"'),
     "Windows must persist the token checkpoint before sample data");
-  const macCheckpoint = macos.indexOf('>"$root/provision-result.json"');
+  const macCheckpoint = macos.indexOf('mv -f "$root/provision-result.json.pending" "$root/provision-result.json"');
+  const macFlush = macos.indexOf('sync -f "$root/provision-result.json.pending"');
+  assert.ok(macFlush >= 0 && macFlush < macCheckpoint, "macOS must flush the pending checkpoint before publishing it");
   assert.ok(macCheckpoint >= 0 && macCheckpoint < macos.indexOf("\n  run_sample_data", macCheckpoint),
     "macOS must persist the token checkpoint before sample data");
-  assert.match(macos, /if \[\[ \$PROVISION_SAMPLE_STATUS != PENDING \]\]; then\s+return 0/,
-    "macOS must treat skipping optional sample data as a successful setup path under set -e");
-  assert.ok(pilot.indexOf("Write-Host $result.deviceToken") < pilot.indexOf("run --rm sample-data"),
+  assert.match(macos, /case "\$PROVISION_SAMPLE_STATUS" in[\s\S]*COMPLETED\|ALREADY_COMPLETED\) return 0/,
+    "macOS must treat skipping completed optional sample data as a successful setup path under set -e");
+  const pilotHandoff = pilot.indexOf("Write-Host $result.deviceToken");
+  assert.ok(pilotHandoff >= 0 && pilotHandoff < pilot.indexOf("run --rm sample-data"),
     "the technical pilot must display the token before sample data");
+});
+
+test("managed installers retry requested sample data and verify restaurant products plus floor", () => {
+  const linux = read("deploy/retail-local/managed-runtime/linux/install-managed-runtime.sh");
+  const windows = read("deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1");
+  const macos = read("deploy/retail-local/managed-runtime/macos/bms-retail-local");
+
+  assert.doesNotMatch(linux, /read_business_archetype|read_sample_data_choice/,
+    "Linux must not call obsolete setup prompts before the signed archetype catalog is available");
+  assert.match(linux, /sample_mode == STARTER_CATALOG[\s\S]*sample_status != COMPLETED[\s\S]*sample-data/);
+  assert.match(linux, /completedSteps[\s\S]*products[\s\S]*restaurant_layout/);
+  assert.match(linux, /\.sampleData\.status \/\/ "SKIPPED"/);
+
+  assert.match(windows, /sampleMode -eq "STARTER_CATALOG"[\s\S]*sampleStatus -notin[\s\S]*"sample-data"/);
+  assert.match(windows, /Test-CompletedSampleData[\s\S]*"products"[\s\S]*"restaurant_layout"/);
+  assert.match(windows, /sampleMode = \$sampleMode[\s\S]*sampleStatus = \$sampleStatus/);
+
+  assert.match(macos, /completedSteps[\s\S]*"products"[\s\S]*"restaurant_layout"/);
+  assert.match(macos, /SAMPLE_MODE != STARTER_CATALOG[\s\S]*Retrying the selected sample data setup/);
 });
 
 test("sample products have an explicit preset for every supported shop type", () => {
@@ -196,7 +233,7 @@ test("portable pilot package contains pinned images and verifies them before ins
   }
   assert.match(pack, /imageSha256/);
   assert.match(install, /Import-RetailLocalReleaseImages/);
-  assert.match(runtime, /Get-FileHash[\s\S]*checksum ไม่ตรง/);
+  assert.match(runtime, /Get-FileHash[\s\S]*checksum mismatch/);
   assert.match(install, /Wait-RetailLocalHealthy/);
   assert.match(install, /Test-RetailLocalHttp/);
 });
@@ -207,8 +244,8 @@ test("Windows offline pilot produces real EXE variants from a verified server pa
   const readme = read("deploy/retail-local/windows-offline/README.template.md");
   assert.ok(builder.indexOf("Get-FileHash") < builder.indexOf("Expand-Archive"));
   assert.match(builder, /ValidateSet\("server", "server-pos", "all"\)/);
-  assert.match(builder, /BMS-Retail-Local-Server-POS-\$Version-windows-x64/);
-  assert.match(builder, /BMS-Retail-Local-POS-\$Version-windows-x86-legacy/);
+  assert.match(builder, /BMS-POS-Plus-Retail-Local-Server-POS-\$Version-windows-x64/);
+  assert.match(builder, /BMS-POS-Plus-Retail-Local-POS-\$Version-windows-x86-legacy/);
   assert.match(builder, /Set-Content[^\n]+\.sha256/);
   assert.match(inno, /DefaultDirName=\{localappdata\}\\BMS\\Retail Local/);
   assert.match(inno, /Source: "\{#BundleRoot\}\\\*"[^\n]+recursesubdirs/);
@@ -230,12 +267,12 @@ test("Linux offline pilot produces four x64 installers with verified pinned imag
   const setup = read("deploy/retail-local/linux-offline/bms-retail-local-setup");
   const backup = read("deploy/retail-local/linux-offline/bms-retail-local-backup");
   const readme = read("deploy/retail-local/linux-offline/README.template.md");
-  assert.ok(builder.indexOf("Server ZIP checksum ไม่ตรง") < builder.indexOf("docker run --rm"));
+  assert.match(builder, /Server ZIP checksum mismatch[\s\S]*docker run --rm/);
   assert.match(builder, /imageSha256/);
   assert.match(builder, /Replace\("`r`n", "`n"\)\.Replace\("`r", "`n"\)/);
   assert.match(builder, /linuxPackageSourceMount/);
-  assert.match(builder, /BMS-Retail-Local-Server-POS-\$Version-linux-x64\.deb/);
-  assert.match(builder, /BMS-Retail-Local-POS-\$Version-linux-x64\.AppImage/);
+  assert.match(builder, /BMS-POS-Plus-Retail-Local-Server-POS-\$Version-linux-x64\.deb/);
+  assert.match(builder, /BMS-POS-Plus-Retail-Local-POS-\$Version-linux-x64\.AppImage/);
   assert.match(debBuilder, /bms-retail-local-server-pos/);
   assert.match(debBuilder, /bms-retail-local-server/);
   assert.match(setup, /sha256sum --check image\.sha256/);
@@ -261,16 +298,20 @@ test("one release command builds every host-supported installer from a clean ver
   assert.match(builder, /build-offline-exe\.ps1/);
   assert.match(builder, /build-offline-linux\.ps1/);
   assert.match(builder, /managed-runtime\/macos\/build-pkg\.sh/);
+  assert.match(builder, /managed-runtime\/macos\/build-bootstrap-pkg\.sh/);
+  assert.match(builder, /managed-runtime\/macos\/build-pos-bootstrap-dmg\.sh/);
+  assert.match(builder, /MacArm64ManifestUri/);
+  assert.match(builder, /MacX64ManifestUri/);
   assert.match(builder, /npm run pack:mac/);
   assert.match(builder, /foreach \(\$architecture in @\("arm64", "x64"\)\)/);
-  assert.match(builder, /BMS-Retail-Local-Server-POS-\$Version-x64\.pkg/);
-  assert.match(builder, /Target MacOS ต้อง build บน macOS/);
+  assert.match(builder, /BMS-POS-Plus-Retail-Local-Server-POS-\$Version-x64\.pkg/);
+  assert.match(builder, /Target MacOS must be built on macOS/);
   assert.ok(
     builder.indexOf("Build Windows installers") < builder.indexOf("Build Linux installers"),
     "large Windows and Linux packagers must run sequentially"
   );
   assert.match(builder, /release\.sourceCommit -ne \$head/);
-  assert.match(builder, /SHA-256 ไม่ตรง/);
+  assert.match(builder, /SHA-256 mismatch/);
   assert.match(guide, /-UpdateVersion/);
   assert.match(guide, /git commit -m/);
   assert.match(guide, /-Version 0\.2\.13/);

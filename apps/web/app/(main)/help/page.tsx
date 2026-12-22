@@ -33,6 +33,13 @@ import { resolveBilingual, type Bilingual } from '@/lib/static-page-i18n';
 
 const { Title, Paragraph, Text } = Typography;
 
+const wrappedTag: React.CSSProperties = {
+  maxWidth: '100%',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  marginInlineEnd: 0,
+};
+
 const ICONS: Record<string, React.ReactNode> = {
   shop: <ShopOutlined />,
   message: <MessageOutlined />,
@@ -113,9 +120,9 @@ function faqBody(text: React.ReactNode): React.ReactNode {
 const HELP: Bilingual<HelpContent> = {
   en: {
     badge: 'Mockup /help for the new system',
-    heroTitle: 'BMS Help Center',
+    heroTitle: 'BMS POS+ Help Center',
     heroLead:
-      'This page has been reworked for BMS to explain "when a customer messages in, how does the system carry that through to an order, payment, and shipping" instead of the old generic help page.',
+      'This page has been reworked for BMS POS+ to explain "when a customer messages in, how does the system carry that through to an order, payment, and shipping" instead of the old generic help page.',
     heroAlertDesc:
       'Use this as a starting point for anyone who wants to understand the system overview before diving into the admin manual.',
     ctaPrimary: 'Keep reading this mockup',
@@ -237,7 +244,7 @@ const HELP: Bilingual<HelpContent> = {
     ],
     archetypesTitle: 'Conversations by shop archetype',
     archetypesIntro:
-      "This section shows that BMS doesn't reply with one script for every business — it adjusts its tone to the shop's context while still relying on real product and stock data from the backend.",
+      "This section shows that BMS POS+ doesn't reply with one script for every business — it adjusts its tone to the shop's context while still relying on real product and stock data from the backend.",
     customerLabel: 'Customer asks',
     assistantLabel: 'AI should reply along these lines',
     whyLabel: 'What this example illustrates',
@@ -371,9 +378,9 @@ const HELP: Bilingual<HelpContent> = {
   },
   th: {
     badge: 'Mockup /help สำหรับระบบใหม่',
-    heroTitle: 'BMS Help Center',
+    heroTitle: 'BMS POS+ Help Center',
     heroLead:
-      'หน้านี้ถูกปรับใหม่ให้เข้ากับ BMS โดยสรุปว่า "ลูกค้าทักมาแล้วระบบพาไปถึงออเดอร์ การชำระเงิน และการจัดส่งอย่างไร" แทน help page แบบ generic เดิม',
+      'หน้านี้ถูกปรับใหม่ให้เข้ากับ BMS POS+ โดยสรุปว่า "ลูกค้าทักมาแล้วระบบพาไปถึงออเดอร์ การชำระเงิน และการจัดส่งอย่างไร" แทน help page แบบ generic เดิม',
     heroAlertDesc: 'ใช้เป็นหน้าเริ่มต้นสำหรับคนที่อยากเข้าใจภาพรวมระบบก่อนลงลึกในคู่มือฝั่งแอดมิน',
     ctaPrimary: 'ดู mockup นี้ต่อ',
     ctaSecondary: 'ไปที่คู่มือแอดมินจริง',
@@ -493,7 +500,7 @@ const HELP: Bilingual<HelpContent> = {
     ],
     archetypesTitle: 'บทสนทนาตาม archetype ของร้าน',
     archetypesIntro:
-      'ส่วนนี้ใช้สื่อว่า BMS ไม่ได้ตอบแบบสคริปต์เดียวทุกธุรกิจ แต่ปรับน้ำหนักการตอบตามบริบทร้าน โดยยังต้องยึดข้อมูลสินค้าและสต็อกจริงจาก backend เหมือนเดิม',
+      'ส่วนนี้ใช้สื่อว่า BMS POS+ ไม่ได้ตอบแบบสคริปต์เดียวทุกธุรกิจ แต่ปรับน้ำหนักการตอบตามบริบทร้าน โดยยังต้องยึดข้อมูลสินค้าและสต็อกจริงจาก backend เหมือนเดิม',
     customerLabel: 'ลูกค้าถาม',
     assistantLabel: 'AI ควรตอบในแนวนี้',
     whyLabel: 'สิ่งที่ตัวอย่างนี้สื่อ',
@@ -665,7 +672,7 @@ export default function HelpPage() {
                 <Space direction="vertical" size={14} style={{ width: '100%' }}>
                   <Tag
                     color="gold"
-                    style={{ width: 'fit-content', borderRadius: 999, paddingInline: 12, margin: 0 }}
+                    style={{ ...wrappedTag, width: 'fit-content', borderRadius: 999, paddingInline: 12, margin: 0 }}
                   >
                     {c.badge}
                   </Tag>
@@ -779,8 +786,10 @@ export default function HelpPage() {
                       {c.restockExamples.map((item) => (
                         <Col xs={24} md={8} key={item.situation}>
                           <Card size="small" style={{ height: '100%', borderRadius: 16 }}>
-                            <Space direction="vertical" size={8}>
-                              <Tag color="gold">{item.situation}</Tag>
+                            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                              <Tag color="gold" style={wrappedTag}>
+                                {item.situation}
+                              </Tag>
                               <Paragraph style={{ margin: 0 }}>{item.outcome}</Paragraph>
                             </Space>
                           </Card>
@@ -803,7 +812,7 @@ export default function HelpPage() {
                       <Col xs={24} md={12} key={item.title}>
                         <Card style={{ height: '100%', borderRadius: 18 }}>
                           <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                            <Tag color="blue">{item.title}</Tag>
+                            <Tag color="blue" style={wrappedTag}>{item.title}</Tag>
                             <div>
                               <Text strong>{c.customerLabel}</Text>
                               <Paragraph style={{ margin: '4px 0 0' }}>{item.customer}</Paragraph>
@@ -878,7 +887,7 @@ export default function HelpPage() {
                         <Space direction="vertical" size={8}>
                           <Text strong>{c.aiCanTitle}</Text>
                           {c.aiCanTags.map((tag) => (
-                            <Tag color="blue" key={tag}>
+                            <Tag color="blue" key={tag} style={wrappedTag}>
                               {tag}
                             </Tag>
                           ))}
@@ -890,7 +899,7 @@ export default function HelpPage() {
                         <Space direction="vertical" size={8}>
                           <Text strong>{c.aiCannotTitle}</Text>
                           {c.aiCannotTags.map((tag) => (
-                            <Tag color="red" key={tag}>
+                            <Tag color="red" key={tag} style={wrappedTag}>
                               {tag}
                             </Tag>
                           ))}
@@ -904,6 +913,7 @@ export default function HelpPage() {
 
             <section id="faq" style={{ scrollMarginTop: 88 }}>
               <Card
+                styles={{ title: { whiteSpace: 'normal', paddingBlock: 12 } }}
                 title={
                   <Space>
                     <QuestionCircleOutlined />
@@ -948,8 +958,8 @@ export default function HelpPage() {
             </Card>
 
             <Card title={c.sidebarStatusTitle} style={{ borderRadius: 20 }}>
-              <Space direction="vertical" size={10}>
-                <Tag color="processing" icon={<BookOutlined />}>
+              <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                <Tag color="processing" icon={<BookOutlined />} style={wrappedTag}>
                   {c.sidebarStatusTag}
                 </Tag>
                 <Paragraph type="secondary" style={{ margin: 0 }}>

@@ -55,7 +55,7 @@ test("macOS full installer uses its private VZ runtime instead of Docker Desktop
   const packageBuilder = read("deploy/retail-local/managed-runtime/macos/build-pkg.sh");
   const packageSmokeTest = read("deploy/retail-local/managed-runtime/macos/smoke-test-pkg.sh");
   const packagePostinstall = read("deploy/retail-local/managed-runtime/macos/postinstall");
-  const guidedUninstall = read("deploy/retail-local/managed-runtime/macos/BMS Retail Local Uninstall.command");
+  const guidedUninstall = read("deploy/retail-local/managed-runtime/macos/BMS POS+ Retail Local Uninstall.command");
   assert.match(vmTemplate, /vmType: vz/);
   assert.match(vmTemplate, /arch: __LIMA_ARCH__/);
   assert.match(vmTemplate, /guestIP: 127\.0\.0\.1/);
@@ -82,15 +82,103 @@ test("macOS full installer uses its private VZ runtime instead of Docker Desktop
   assert.match(packageBuilder, /pkgutil --expand "\$package_path"/);
   assert.match(packageBuilder, /gzip compressed data/);
   assert.match(packageBuilder, /"sourceCommit":"\$source_commit"/);
-  assert.match(packageSmokeTest, /component Payload ต้องเป็น archive ไม่ใช่ directory/);
+  assert.match(packageSmokeTest, /component Payload must be an archive, not a directory/);
   assert.match(packageSmokeTest, /macos-15-x64/);
   assert.match(packageSmokeTest, /<relocate>/);
   assert.match(packagePostinstall, /missing \/Applications\/BMS POS\.app/);
+  assert.match(packagePostinstall, /Contents\/MacOS\/BMS POS/);
   assert.match(packagePostinstall, /launchctl asuser "\$console_uid"/);
   assert.match(packagePostinstall, /open -a "\$app"/);
-  assert.match(packageBuilder, /BMS Retail Local Uninstall\.command/);
+  assert.match(packageBuilder, /BMS POS\+ Retail Local Uninstall\.command/);
   assert.match(guidedUninstall, /BACKUP-VERIFIED[\s\S]*--erase-data/);
   assert.doesNotMatch(hostControl, /Docker Desktop/i);
+});
+
+test("macOS normal distribution is a small signed-release bootstrap for Apple Silicon and Intel", () => {
+  const hostControl = read("deploy/retail-local/managed-runtime/macos/bms-retail-local");
+  const bootstrapBuilder = read("deploy/retail-local/managed-runtime/macos/build-bootstrap-pkg.sh");
+  const releaseBuilder = read("deploy/retail-local/managed-runtime/macos/prepare-release.sh");
+  const bootstrapSmoke = read("deploy/retail-local/managed-runtime/macos/smoke-test-bootstrap-pkg.sh");
+  const postinstall = read("deploy/retail-local/managed-runtime/macos/postinstall-bootstrap");
+  const posBootstrapBuilder = read("deploy/retail-local/managed-runtime/macos/build-pos-bootstrap-dmg.sh");
+  const posBootstrapLauncher = read("deploy/retail-local/managed-runtime/macos/bms-pos-online-app");
+  const posBootstrapSetup = read("deploy/retail-local/managed-runtime/macos/bms-pos-online-setup.command");
+  const posBootstrapSmoke = read("deploy/retail-local/managed-runtime/macos/smoke-test-pos-bootstrap-dmg.sh");
+
+  assert.match(bootstrapBuilder, /--architecture arm64\|x64/);
+  assert.match(bootstrapBuilder, /--package-type server-pos\|server/);
+  assert.match(bootstrapBuilder, /packageType":"\$package_type"/);
+  assert.match(bootstrapBuilder, /PACKAGE_TYPE/);
+  assert.match(bootstrapBuilder, /trusted-release-keys\.json/);
+  assert.match(bootstrapBuilder, /manifest-url/);
+  assert.match(bootstrapBuilder, /25 \* 1024 \* 1024/);
+  assert.match(bootstrapBuilder, /firstInstallInternetRequired/);
+  assert.match(bootstrapBuilder, /--test-ca[\s\S]*test_build == true[\s\S]*Do not include private keys in the bootstrap/);
+  assert.match(bootstrapBuilder, /chmod 0644 "\$bootstrap_root\/trusted-release-keys\.json"[\s\S]*test-release-ca\.pem/);
+  assert.doesNotMatch(bootstrapBuilder, /ubuntu-24\.04-server-cloudimg\.img|docker image save|BMS POS\.app/);
+  assert.match(bootstrapSmoke, /Online bootstrap embeds a large payload/);
+  assert.match(bootstrapSmoke, /Applications\/BMS POS\.app/);
+  assert.match(bootstrapSmoke, /package_type == server \|\| \$package_type == server-pos/);
+  assert.match(bootstrapSmoke, /stat -f %Lp[\s\S]*== 644[\s\S]*Test release CA permissions/);
+  assert.match(postinstall, /Internet is required for the first setup/);
+  assert.match(postinstall, /chmod 0644 "\$root\/bootstrap\/trusted-release-keys\.json"[\s\S]*PACKAGE_TYPE[\s\S]*test-release-ca\.pem/);
+
+  assert.match(posBootstrapBuilder, /stage-desktop|bms-runtime-agent/);
+  assert.match(posBootstrapBuilder, /electronEmbedded/);
+  assert.match(posBootstrapBuilder, /LSMinimumSystemVersion<\/key><string>12\.0<\/string>/);
+  assert.match(posBootstrapBuilder, /"minimumOs":"macOS 12"/);
+  assert.doesNotMatch(posBootstrapBuilder, /npm run pack:mac|Electron Framework|desktop\.artifact/);
+  assert.match(posBootstrapLauncher, /AppTranslocation/);
+  assert.match(posBootstrapLauncher, /POSBootstrap\/Launchers[\s\S]*ditto --noqtn[\s\S]*open -a Terminal/);
+  assert.match(posBootstrapLauncher, /signed-manifest and[\s\S]*SHA-256 verification/);
+  assert.match(posBootstrapSetup, /signed release manifest/);
+  assert.match(posBootstrapSetup, /SHA-256[\s\S]*stage-desktop/);
+  assert.match(posBootstrapSetup, /desktop\.artifact/);
+  assert.match(posBootstrapSetup, /BMS_PROGRESS [\s\S]*payload=\$\{line#BMS_PROGRESS \}/);
+  assert.match(posBootstrapSetup, /retryAfterSeconds[\s\S]*heartbeat/);
+  assert.doesNotMatch(posBootstrapSetup, /curl_tls\[@\]/);
+  assert.match(posBootstrapSetup, /curl_args=\(--fail[\s\S]*curl "\$\{curl_args\[@\]\}"/);
+  assert.match(posBootstrapSmoke, /POS bootstrap embeds the Electron/);
+  assert.match(posBootstrapSmoke, /LSMinimumSystemVersion[\s\S]*minimum_os == 12\.0/);
+  assert.match(posBootstrapSmoke, /25 \* 1024 \* 1024/);
+
+  assert.match(releaseBuilder, /macos-15-\$architecture/);
+  assert.match(releaseBuilder, /docker image save/);
+  assert.match(releaseBuilder, /BMS_SOURCE_COMMIT[\s\S]*org\.opencontainers\.image\.revision[\s\S]*server-only/);
+  assert.match(releaseBuilder, /desktop\.artifact/);
+  assert.match(releaseBuilder, /shop-archetypes\.artifact/);
+  assert.match(releaseBuilder, /sign-release\.mjs/);
+  assert.match(hostControl, /stage-release[\s\S]*-progress/);
+  assert.match(hostControl, /stage_command=stage-release[\s\S]*stage_command=stage-server/);
+  assert.match(hostControl, /package_type\(\)[\s\S]*server\|server-pos/);
+  assert.match(hostControl, /install_pos_desktop\(\)[\s\S]*package_type[\s\S]*server-pos/);
+  assert.match(hostControl, /verify-release/);
+  assert.match(hostControl, /extract_runtime/);
+  assert.match(hostControl, /install_pos_desktop/);
+  assert.match(hostControl, /First installation requires internet access/);
+  assert.match(hostControl, /test-release-ca\.pem[\s\S]*allowed only for localhost[\s\S]*SSL_CERT_FILE/);
+  assert.match(hostControl, /hw\.optional\.arm64[\s\S]*Installer does not match this CPU/);
+  assert.match(hostControl, /embedded_installation_available[\s\S]*activate_embedded_installation/);
+  assert.match(hostControl, /Existing shop data from an Offline Installer[\s\S]*preserving shop data/);
+  assert.match(hostControl, /runtime release is incomplete[\s\S]*do not delete shop data/);
+  assert.match(hostControl, /SAMPLE_MODE != STARTER_CATALOG[\s\S]*Retrying the selected sample data setup/);
+  assert.match(hostControl, /businessArchetype[\s\S]*sampleMode[\s\S]*sampleStatus/);
+  assert.match(hostControl, /render_stage_output[\s\S]*retryAfterSeconds[\s\S]*heartbeat/);
+  assert.doesNotMatch(hostControl, /curl_tls\[@\]/);
+  assert.match(hostControl, /curl_args=\(--fail[\s\S]*curl "\$\{curl_args\[@\]\}"/);
+});
+
+test("managed runtime CI smoke-builds online bootstraps on Windows, Ubuntu, and macOS", () => {
+  const workflow = read(".github/workflows/retail-local-managed-runtime.yml");
+
+  assert.match(workflow, /linux-contract:[\s\S]*runs-on: ubuntu-24\.04/);
+  assert.match(workflow, /windows-bootstrap:[\s\S]*runs-on: windows-2022/);
+  assert.match(workflow, /macos-bootstrap:[\s\S]*runs-on: macos-latest/);
+  assert.match(workflow, /deploy\/retail-local\/pos-online\/\*\*/);
+  assert.match(workflow, /BMSPOSOnline\.iss/);
+  assert.match(workflow, /pos-online\/linux\/build-deb\.sh/);
+  assert.match(workflow, /build-bootstrap-pkg\.sh[\s\S]*build-pos-bootstrap-dmg\.sh/);
+  assert.match(workflow, /25 \* 1024 \* 1024/);
 });
 
 test("Managed Runtime release contract requires publisher identity and immutable components", () => {
@@ -151,52 +239,107 @@ test("reference release verifier accepts authentic bytes and refuses tampering",
 
   const tampered = JSON.parse(envelope.toString("utf8"));
   tampered.payload = Buffer.from(JSON.stringify({ ...payload, releaseVersion: "9.9.9" })).toString("base64url");
-  assert.throws(() => verifyReleaseEnvelope(Buffer.from(JSON.stringify(tampered)), publicKeyPem), /signature ไม่ถูกต้อง/);
+  assert.throws(() => verifyReleaseEnvelope(Buffer.from(JSON.stringify(tampered)), publicKeyPem), /signature is invalid/);
 });
 
 test("platform preflights are read-only and preserve the Windows 10 support boundary", () => {
   const windows = read("deploy/retail-local/managed-runtime/preflight-windows.ps1");
   const linux = read("deploy/retail-local/managed-runtime/preflight-linux.sh");
+  const windowsAgent = read("apps/retail-local-agent/preflight_windows.go");
 
   assert.match(windows, /19044[\s\S]*Windows 10 IoT Enterprise LTSC 2021/);
   assert.match(windows, /19045[\s\S]*requiresEsuEvidence = \$true/);
   assert.match(windows, /build -ge 22000/);
   assert.doesNotMatch(windows, /Enable-WindowsOptionalFeature|wsl(?:\.exe)?\s+--install|Start-Process/);
+  assert.match(windowsAgent, /Get-WindowsOptionalFeature[\s\S]*catch\{& wsl\.exe --status/);
+  assert.match(windowsAgent, /CIM reports virtualization as disabled, but WSL is available/);
+  assert.match(windowsAgent, /command\.CombinedOutput\(\)/);
 
   assert.match(linux, /ubuntu/);
   assert.match(linux, /24\.04/);
   assert.match(linux, /22\.04/);
-  assert.match(linux, /PID 1 ไม่ใช่ systemd/);
+  assert.match(linux, /PID 1 is not systemd/);
   assert.doesNotMatch(linux, /apt(?:-get)?\s+install|dnf\s+install|systemctl\s+(?:enable|start)/);
 });
 
 test("Managed Runtime setup UX preserves actionable preflight and resumable provisioning", () => {
   const agentMain = read("apps/retail-local-agent/main.go");
+  const agentStage = read("apps/retail-local-agent/stage.go");
   const darwin = read("apps/retail-local-agent/preflight_darwin.go");
   const windows = read("deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1");
   const linux = read("deploy/retail-local/managed-runtime/linux/install-managed-runtime.sh");
   const inno = read("deploy/retail-local/managed-runtime/windows/BMSRetailLocal.iss");
+  const windowsRunner = read("deploy/retail-local/managed-runtime/windows/run-managed-runtime.ps1");
+  const windowsUninstall = read("deploy/retail-local/managed-runtime/windows/uninstall-managed-runtime.ps1");
 
   assert.match(agentMain, /errPreflightFailed/);
   assert.match(agentMain, /preflight \[--human\]/);
   assert.match(darwin, /case "amd64":[\s\S]*macos-15-x64/);
-  assert.match(darwin, /พื้นที่ว่างปัจจุบัน/);
+  assert.match(darwin, /Free disk space:/);
   assert.doesNotMatch(darwin, /รองรับเฉพาะ Mac ที่ใช้ Apple Silicon/);
 
   for (const installer of [windows, linux]) {
     assert.match(installer, /provision-result\.json/);
-    assert.match(installer, /ยืนยันรหัสผ่านอีกครั้ง/);
-    assert.match(installer, /ยืนยัน PIN อีกครั้ง/);
+    assert.match(installer, /Confirm password/);
+    assert.match(installer, /Confirm PIN/);
     assert.match(installer, /\[BMS/);
     assert.match(installer, /BMS_LOCAL_BUSINESS_ARCHETYPE/);
     assert.match(installer, /BMS_LOCAL_SAMPLE_MODE/);
-    assert.match(installer, /สร้างข้อมูลตัวอย่างตามประเภทร้าน|Starter Catalog/);
+    assert.match(installer, /Create sample data for this shop type|Starter Catalog/);
   }
   assert.match(windows, /preflight\.warnings/);
-  assert.match(windows, /กด Enter เพื่อปิดหน้าต่างนี้/);
+  assert.match(windows, /Press Enter to close this window/);
   assert.match(linux, /\.warnings\[\]\?/);
-  assert.match(inno, /ResultCode <> 0[\s\S]*RaiseException/);
-  assert.doesNotMatch(inno, /runhidden waituntilterminated/);
+  assert.match(inno, /ResultCode <> 0[\s\S]*ReportBootstrapFailure[\s\S]*exit;/);
+  assert.match(inno, /function GetCustomSetupExitCode\(\): Integer;[\s\S]*if BootstrapFailed then Result := 1/);
+  assert.match(inno, /CurPageID = wpFinished[\s\S]*BootstrapFailed[\s\S]*FinishedHeadingLabel.Caption := 'BMS POS\+ Retail Local setup did not complete'/);
+  assert.match(inno, /run-managed-runtime\.ps1/);
+  assert.match(inno, /setup-error\.txt/);
+  assert.match(inno, /setup-transcript\.log/);
+  assert.match(inno, /if '\{#ActivationUri\}' <> '' then[\s\S]*-ActivationUri/);
+  assert.match(inno, /WizardForm\.Hide;/);
+  assert.match(inno, /SW_SHOWMAXIMIZED/);
+  assert.match(inno, /finally\s+WizardForm\.Show;/);
+  assert.match(windowsRunner, /Start-Transcript/);
+  assert.match(windowsRunner, /Console\]::OutputEncoding = \$utf8[\s\S]*chcp\.com" 65001/);
+  assert.match(windowsRunner, /Administrators:[\s\S]*SYSTEM:[\s\S]*icacls/);
+  assert.match(windowsRunner, /Get-CimInstance Win32_ComputerSystem[\s\S]*\(OI\)\(CI\)RX/);
+  assert.match(windows, /Get-CimInstance Win32_ComputerSystem[\s\S]*\(OI\)\(CI\)RX/);
+  assert.match(windows, /function Invoke-WslCommand[\s\S]*ExitCode = \$exitCode/);
+  assert.match(windows, /runtime-install-control/);
+  assert.match(inno, /runtime-rootfs\\bms-wsl-keepalive/);
+  assert.equal((windows.match(/Read-RequiredText "Shop name"/g) ?? []).length, 1);
+  assert.match(windows, /New-ScheduledTaskTrigger -AtStartup/);
+  assert.match(windows, /New-ScheduledTaskPrincipal[\s\S]*-LogonType S4U/);
+  assert.match(windows, /ArgumentList "\/S", "\/allusers"/);
+  assert.match(windows, /BMS Retail Local POS Pairing[\s\S]*-LogonType Interactive/);
+  assert.match(windows, /IsNullOrWhiteSpace\(\$desktopArguments\)[\s\S]*New-ScheduledTaskAction -Execute \$desktopExecutable/);
+  assert.match(windows, /ReadAllText\(\$Path, \[Text\.Encoding\]::UTF8\)/);
+  assert.match(windows, /BMS_PROGRESS[\s\S]*Write-Progress[\s\S]*Still working/);
+  assert.match(agentStage, /downloadMaxAttempts\s*=\s*5/);
+  assert.match(agentStage, /downloadIdleTimeout\s*=\s*45 \* time\.Second/);
+  assert.match(agentStage, /Header\.Set\("Range", "bytes="\+strconv\.FormatInt\(offset, 10\)\+"-"\)/);
+  assert.match(agentStage, /Heartbeat:\s+heartbeat/);
+  assert.match(linux, /run_agent_json_progress[\s\S]*-progress/);
+  assert.match(windows, /wslVersion[\s\S]*--version[\s\S]*finishing an upgrade/);
+  assert.match(inno, /SW_SHOWMAXIMIZED/);
+  assert.match(inno, /\[UninstallRun\][\s\S]*-NonInteractive -WindowStyle Hidden[\s\S]*runhidden waituntilterminated/);
+  assert.match(inno, /CurUninstallStepChanged[\s\S]*usually within 15 seconds/);
+  assert.match(windowsUninstall, /Stop-ScheduledTask[\s\S]*Unregister-ScheduledTask/);
+  assert.match(windowsUninstall, /BMS Retail Local POS Pairing/);
+  assert.match(windowsUninstall, /INSTALLATION_DEACTIVATED" 3[\s\S]*--terminate BMSRuntime" 10/);
+  assert.doesNotMatch(windowsUninstall, /bms-localctl stop/);
+  assert.ok(windowsUninstall.indexOf("Stop-AndRemoveScheduledTask $taskName") <
+    windowsUninstall.indexOf('Invoke-BoundedProcess $wsl "--terminate BMSRuntime"'));
+});
+
+test("local Windows smoke release trusts HTTPS for both the user and elevated installer", () => {
+  const prepare = read("deploy/retail-local/managed-runtime/windows/prepare-local-test-release.ps1");
+  const stop = read("deploy/retail-local/managed-runtime/windows/stop-local-test-release.ps1");
+  assert.match(prepare, /StoreLocation\]::CurrentUser/);
+  assert.match(prepare, /-addstore -f Root[\s\S]*certutil\.exe/);
+  assert.match(prepare, /certificateStores = @\("CurrentUser\/Root", "LocalMachine\/Root"\)/);
+  assert.match(stop, /certutil\.exe[\s\S]*-delstore Root/);
 });
 
 test("Windows PowerShell 5.1 scripts keep a UTF-8 BOM", () => {
@@ -211,6 +354,13 @@ test("Windows PowerShell 5.1 scripts keep a UTF-8 BOM", () => {
       `${name} must be UTF-8 with BOM so Windows PowerShell 5.1 does not parse Thai text as ANSI`,
     );
   }
+});
+
+test("Windows installer exposes an all-users uninstall shortcut", () => {
+  const installer = read("deploy/retail-local/managed-runtime/windows/BMSRetailLocal.iss");
+  assert.match(installer, /\{commonprograms\}\\BMS POS\+ Retail Local\\Uninstall BMS POS\+ Retail Local/);
+  assert.match(installer, /Filename: "\{uninstallexe\}"/);
+  assert.match(installer, /RunOnceId: "BMSManagedRuntimeCleanup"/);
 });
 
 test("Managed Runtime keeps authority out of Electron and does not replace the pilot early", () => {
@@ -256,14 +406,26 @@ test("release signing derives hashes from artifact bytes and emits a verifiable 
 
 test("managed compose and installers keep private services off host ports", () => {
   const compose = read("deploy/retail-local/managed-runtime/compose.managed.yml");
+  const daemon = read("deploy/retail-local/managed-runtime/runtime-rootfs/daemon.json");
+  const runtimeDockerfile = read("deploy/retail-local/managed-runtime/runtime-rootfs/Dockerfile");
+  const agentEngine = read("apps/retail-local-agent/engine.go");
   const windows = read("deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1");
   const linux = read("deploy/retail-local/managed-runtime/linux/install-managed-runtime.sh");
+  const webService = compose.slice(compose.indexOf("  web:"), compose.indexOf("\nvolumes:"));
   assert.doesNotMatch(compose, /5432:5432|6379:6379/);
+  assert.doesNotMatch(daemon, /"hosts"/);
+  assert.match(runtimeDockerfile, /apt-get install[\s\S]*wget/);
+  assert.match(runtimeDockerfile, /sed -i 's\/\\r\$\/\/'.*bms-wsl-keepalive.*bms-update-transaction.*bms-localctl/);
+  assert.match(agentEngine, /bytes\.ReplaceAll\(contents, \[\]byte\("\\r\\n"\), \[\]byte\("\\n"\)\)/);
   assert.match(compose, /127\.0\.0\.1:\$\{BMS_LOCAL_WEB_PORT/);
   assert.match(compose, /127\.0\.0\.1:\$\{BMS_LOCAL_WS_PORT/);
-  assert.match(windows, /engine-load -engine windows-wsl/);
+  assert.match(webService, /BMS_LOCAL_LICENSE_UI_DIR: \/run\/bms-license-ui/);
+  assert.match(webService, /\.\/license-ui\/status:\/run\/bms-license-ui\/status:ro/);
+  assert.match(webService, /\.\/license-ui\/requests:\/run\/bms-license-ui\/requests\s*$/m);
+  assert.equal((compose.match(/--conditions=react-server/g) ?? []).length, 2);
+  assert.match(windows, /Invoke-AgentProgress[\s\S]*"engine-load"[\s\S]*"windows-wsl"/);
   assert.match(windows, /pairing-handoff\.json/);
-  assert.match(windows, /test -f "\$runtimeData\/\.env"[\s\S]*if \(-not \$runtimeEnvExists\)/);
+  assert.match(windows, /"test", "-f", "\$runtimeData\/\.env"[\s\S]*if \(-not \$runtimeEnvExists\)/);
   assert.match(linux, /engine-load -engine linux-native/);
   assert.match(linux, /chmod 0600 "\$handoff_path"/);
   assert.match(linux, /if \[\[ ! -f \$RUNTIME_ROOT\/\.env \]\]/);
@@ -273,18 +435,49 @@ test("managed compose and installers keep private services off host ports", () =
 test("managed lifecycle keeps backups encrypted and permanent erase explicit", () => {
   const localctl = read("deploy/retail-local/managed-runtime/runtime-rootfs/bms-localctl");
   const windowsUninstall = read("deploy/retail-local/managed-runtime/windows/uninstall-managed-runtime.ps1");
+  const installManual = read("docs/business/retail-local-install-manual.md");
   const linuxUninstall = read("deploy/retail-local/managed-runtime/linux/uninstall-managed-runtime.sh");
   const macosControl = read("deploy/retail-local/managed-runtime/macos/bms-retail-local");
   assert.match(localctl, /age -p -o/);
   assert.match(localctl, /REPLACE-LOCAL-DATA/);
   assert.match(localctl, /pg_dump[\s\S]*storage\.tar\.gz[\s\S]*\.env/);
   assert.match(windowsUninstall, /-EraseData[\s\S]*ERASE-BMS-RETAIL-LOCAL[\s\S]*--unregister/);
-  assert.match(linuxUninstall, /--erase-data[\s\S]*ERASE-BMS-RETAIL-LOCAL[\s\S]*down --volumes/);
+  assert.match(installManual, /WindowsPowerShell\\v1\.0\\powershell\.exe[\s\S]*-ExecutionPolicy Bypass[\s\S]*-EraseData/);
+  assert.match(linuxUninstall, /--erase-data[\s\S]*ERASE-BMS-RETAIL-LOCAL[\s\S]*down[\s\S]*--volumes/);
   assert.match(macosControl, /uninstall\) shift; uninstall_runtime/);
   assert.match(macosControl, /--erase-data[\s\S]*--confirm[\s\S]*ERASE-BMS-RETAIL-LOCAL/);
-  assert.match(macosControl, /ข้อมูลร้าน, private VM และ secrets ยังอยู่/);
+  assert.match(macosControl, /Shop data, private VM, and secrets are preserved/);
   assert.match(macosControl, /delete -f "\$INSTANCE"[\s\S]*rm -rf -- "\$STATE_ROOT" "\$LIMA_HOME"/);
   assert.match(macosControl, /sudo pkgutil --forget com\.base2526\.bms\.retail-local/);
+});
+
+test("Linux and macOS uninstall disable relaunch sources and bound slow cleanup", () => {
+  const linuxUninstall = read("deploy/retail-local/managed-runtime/linux/uninstall-managed-runtime.sh");
+  const linuxService = read("deploy/retail-local/managed-runtime/linux/bms-retail-local.service");
+  const linuxDeb = read("deploy/retail-local/managed-runtime/linux/build-deb.sh");
+  const macosControl = read("deploy/retail-local/managed-runtime/macos/bms-retail-local");
+  const macosLauncher = read("deploy/retail-local/managed-runtime/macos/BMS POS+ Retail Local Uninstall.command");
+
+  assert.doesNotMatch(linuxUninstall, /disable --now/);
+  assert.ok(linuxUninstall.indexOf('systemctl disable "$unit"') <
+    linuxUninstall.indexOf("INSTALLATION_DEACTIVATED"));
+  assert.match(linuxUninstall, /stop_unit_bounded bms-retail-local-offhost-backup\.service 5/);
+  assert.match(linuxUninstall, /timeout 3s .*license-pulse[\s\S]*stop_unit_bounded bms-retail-local\.service 10/);
+  assert.match(linuxUninstall, /timeout 45s docker compose[\s\S]*down --timeout 5 --volumes/);
+  assert.match(linuxService, /ExecStop=.*stop --timeout 10[\s\S]*TimeoutStopSec=20/);
+  assert.doesNotMatch(linuxDeb, /disable --now bms-retail-local/);
+  assert.match(linuxDeb, /timeout 5s systemctl stop bms-retail-local-offhost-backup\.service/);
+  assert.match(linuxDeb, /timeout 10s systemctl stop bms-retail-local\.service/);
+  assert.match(linuxDeb, /rm -f \/etc\/systemd\/system\/bms-retail-local\.service[\s\S]*systemctl daemon-reload/);
+
+  assert.match(macosControl, /run_with_timeout\(\)/);
+  assert.match(macosControl, /timeout_marker=.*mktemp[\s\S]*: >"\$timeout_marker"[\s\S]*return 124/);
+  assert.ok(macosControl.indexOf('rm -f -- "$LAUNCH_AGENT"') <
+    macosControl.indexOf('run_with_timeout 3 "$AGENT" license-pulse'));
+  assert.match(macosControl, /run_with_timeout 5 launchctl bootout "\$LAUNCH_LABEL"/);
+  assert.match(macosControl, /run_with_timeout 10 "\$LIMACTL" stop "\$INSTANCE"/);
+  assert.match(macosControl, /run_with_timeout 60 "\$LIMACTL" delete -f "\$INSTANCE"[\s\S]*die "Could not delete the private VM/);
+  assert.match(macosLauncher, /trap finish EXIT/);
 });
 
 test("scheduled off-host backups are encrypted, separate, retained, and visibly monitored", () => {
@@ -318,6 +511,8 @@ test("scheduled off-host backups are encrypted, separate, retained, and visibly 
 test("Linux bootstrap package stays small and never packages a release private key", () => {
   const builder = read("deploy/retail-local/managed-runtime/linux/build-deb.sh");
   const setup = read("deploy/retail-local/managed-runtime/linux/bms-retail-local-setup");
+  const installer = read("deploy/retail-local/managed-runtime/linux/install-managed-runtime.sh");
+  const updater = read("deploy/retail-local/managed-runtime/linux/update-managed-runtime.sh");
   const activation = read("deploy/retail-local/managed-runtime/linux/activate-managed-runtime.sh");
   assert.match(builder, /CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build/);
   assert.match(builder, /Architecture: amd64/);
@@ -325,11 +520,119 @@ test("Linux bootstrap package stays small and never packages a release private k
   assert.doesNotMatch(builder, /private[-_]key|PRIVATE KEY|sign-release/);
   assert.match(setup, /release-manifest-url/);
   assert.match(setup, /BMS_ACTIVATION_URI/);
-  assert.match(read("deploy/retail-local/managed-runtime/linux/install-managed-runtime.sh"), /Activation Code/);
+  assert.match(installer, /Activation Code/);
   assert.match(setup, /exec "\$bundle_root\/install-managed-runtime\.sh"/);
+  assert.match(builder, /--package-type\) package_type=/);
+  assert.match(builder, /PACKAGE_TYPE/);
+  assert.match(builder, /packageType":"%s"[\s\S]*"\$package_type"/);
+  assert.match(setup, /bms_diagnostics_init "\$package_type"/);
+  assert.match(installer, /stage_command=stage-release[\s\S]*stage_command=stage-server/);
+  assert.match(installer, /if \[\[ \$package_type == server-pos \]\]; then[\s\S]*desktop_artifact=/);
+  assert.match(installer, /--arg packageType "\$package_type"/);
+  assert.match(updater, /stage_command=stage-release[\s\S]*stage_command=stage-server/);
+  assert.match(updater, /if \[\[ \$package_type == server-pos \]\]; then[\s\S]*desktop_artifact=/);
   assert.match(builder, /bms-retail-local-activate/);
   assert.match(activation, /TRANSFER_REQUESTED/);
   assert.match(activation, /\.licenseCode = \$licenseCode/);
+});
+
+test("repository release build defaults to online x64 bootstraps and keeps offline explicit", () => {
+  const releaseBuilder = read("deploy/retail-local/build-release.ps1");
+  const onlineBuilder = read("deploy/retail-local/build-online-bootstrap.ps1");
+  assert.match(releaseBuilder, /\[ValidateSet\("Online", "Offline"\)\]\[string\]\$Distribution = "Online"/);
+  assert.match(releaseBuilder, /\[switch\]\$AllowOfflineRecovery/);
+  assert.match(releaseBuilder, /\$Distribution -eq "Offline" -and -not \$AllowOfflineRecovery/);
+  assert.match(releaseBuilder, /-Distribution Offline -AllowOfflineRecovery/);
+  assert.match(releaseBuilder, /build-online-bootstrap\.ps1/);
+  assert.match(releaseBuilder, /build-online-pos-bootstrap\.ps1/);
+  assert.match(releaseBuilder, /WindowsX86ManifestUri/);
+  assert.match(releaseBuilder, /\$Distribution -eq "Online"[\s\S]*exit 0/);
+  assert.match(onlineBuilder, /public keyring must not contain private keys/);
+  assert.match(onlineBuilder, /builds support only x64/);
+  assert.match(onlineBuilder, /ValidateSet\("server", "server-pos", "all"\)/);
+  assert.match(onlineBuilder, /BMS-POS-Plus-Retail-Local-\$label-\$Version-windows-x64/);
+  assert.match(onlineBuilder, /DPackageType=\$\(\$spec\.PackageType\)/);
+  assert.match(onlineBuilder, /AllowTestEndpoints/);
+  assert.match(onlineBuilder, /SMOKE-ONLY/);
+  assert.match(onlineBuilder, /windows-x64\$artifactQualifier\.exe/);
+  assert.match(onlineBuilder, /linux-x64\$artifactQualifier\.deb/);
+  assert.match(onlineBuilder, /runtime-rootfs\\bms-wsl-keepalive/);
+  assert.match(onlineBuilder, /Length -gt 25MB/);
+  assert.doesNotMatch(onlineBuilder, /docker image save|package\.ps1/);
+});
+
+test("Windows online server-only excludes Desktop across install, receipt, repair, and update", () => {
+  const installer = read("deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1");
+  const updater = read("deploy/retail-local/managed-runtime/windows/update-managed-runtime.ps1");
+  const runner = read("deploy/retail-local/managed-runtime/windows/run-managed-runtime.ps1");
+  const iss = read("deploy/retail-local/managed-runtime/windows/BMSRetailLocal.iss");
+  const diagnostics = read("deploy/retail-local/managed-runtime/windows/setup-diagnostics.ps1");
+  assert.match(installer, /ValidateSet\('server', 'server-pos'\)/);
+  assert.match(installer, /stageCommand = if \(\$PackageType -eq 'server'\) \{ 'stage-server' \}/);
+  assert.match(installer, /if \(\$PackageType -eq 'server-pos'\) \{[\s\S]*BMS-POS-Setup\.exe/);
+  assert.match(installer, /BMS POS\+\\BMS POS\+\.exe/);
+  assert.match(installer, /BMS POS\\BMS POS\+\.exe/, "an existing Windows install may retain its old directory");
+  assert.match(installer, /packageType = \$PackageType/);
+  assert.match(updater, /stageCommand = if \(\$packageType -eq 'server'\) \{ 'stage-server' \}/);
+  assert.match(updater, /if \(\$packageType -eq 'server-pos'\)[\s\S]*BMS-POS-Update\.exe/);
+  assert.match(runner, /-PackageType \$PackageType/);
+  assert.match(iss, /DPackageType|\{#PackageType\}/);
+  assert.match(diagnostics, /'server-pos', 'server', 'pos'/);
+});
+
+test("POS-only online bootstraps download one signed desktop component for supported architectures", () => {
+  const builder = read("deploy/retail-local/build-online-pos-bootstrap.ps1");
+  const windowsSetup = read("deploy/retail-local/pos-online/windows/install-pos-online.ps1");
+  const windowsIss = read("deploy/retail-local/pos-online/windows/BMSPOSOnline.iss");
+  const linuxSetup = read("deploy/retail-local/pos-online/linux/bms-pos-online-setup");
+  const linuxBuilder = read("deploy/retail-local/pos-online/linux/build-deb.sh");
+  assert.match(builder, /GoArch = "386"/);
+  assert.match(builder, /GoArch = "amd64"/);
+  assert.match(builder, /windows-10-x86-pos/);
+  assert.match(builder, /ValidateSet\("All", "Windows", "Linux"\)/);
+  assert.match(builder, /ubuntu-24\.04-lts-x64/);
+  assert.match(builder, /Length -gt 25MB/);
+  assert.match(windowsSetup, /stage-desktop/);
+  assert.match(windowsSetup, /Write-Progress/);
+  assert.match(windowsSetup, /StartsWith\("BMS_PROGRESS "\)[\s\S]*Substring\(13\)[\s\S]*ConvertFrom-Json/);
+  assert.match(windowsIss, /PrivilegesRequired=lowest/);
+  assert.match(linuxSetup, /stage-desktop/);
+  assert.match(linuxSetup, /BMS_PROGRESS /);
+  assert.match(linuxSetup, /heartbeat/);
+  assert.match(linuxSetup, /dpkg --configure -a[\s\S]*apt-get -o DPkg::Lock::Timeout=60 install -y/);
+  assert.match(linuxBuilder, /Architecture: amd64/);
+  assert.match(builder, /keyringText -match 'PRIVATE KEY'/);
+  for (const source of [windowsSetup, windowsIss, linuxSetup, linuxBuilder]) {
+    assert.doesNotMatch(source, /PRIVATE KEY|private[-_]key/i);
+  }
+});
+
+test("Windows local release test uses production-format signing without serving private keys", () => {
+  const onlineBuilder = read("deploy/retail-local/build-online-bootstrap.ps1");
+  const prepare = read("deploy/retail-local/managed-runtime/windows/prepare-local-test-release.ps1");
+  const stop = read("deploy/retail-local/managed-runtime/windows/stop-local-test-release.ps1");
+  const keyGenerator = read("deploy/retail-local/managed-runtime/create-local-test-signing-key.mjs");
+  const server = read("deploy/retail-local/managed-runtime/serve-local-test-release.mjs");
+
+  assert.match(onlineBuilder, /parsed\.Host -eq "localhost"/);
+  assert.match(prepare, /create-local-test-signing-key\.mjs/);
+  assert.match(prepare, /sign-release\.mjs/);
+  assert.match(prepare, /verify-release\.mjs/);
+  assert.match(prepare, /docker image save/);
+  assert.match(prepare, /docker export/);
+  assert.match(prepare, /BMS_SOURCE_COMMIT[\s\S]*org\.opencontainers\.image\.revision[\s\S]*server-only/);
+  assert.match(prepare, /publicRoot = Join-Path \$outputRoot "public"/);
+  assert.match(prepare, /secretRoot = Join-Path \$outputRoot "secrets"/);
+  assert.match(prepare, /--range 0-31/);
+  assert.match(prepare, /-AllowTestEndpoints/);
+  assert.match(keyGenerator, /generateKeyPairSync\("ed25519"\)/);
+  assert.match(keyGenerator, /formatVersion: 1/);
+  assert.match(server, /Accept-Ranges/);
+  assert.match(server, /Content-Range/);
+  assert.match(server, /listen\(port, "127\.0\.0\.1"/);
+  assert.doesNotMatch(server, /private|secrets/i);
+  assert.match(stop, /FindByThumbprint/);
+  assert.match(stop, /is not the recorded local test release server/);
 });
 
 test("Linux release preparation builds all signed payload components before signing", () => {
@@ -339,6 +642,7 @@ test("Linux release preparation builds all signed payload components before sign
   }
   assert.match(prepare, /packages\/retail-local-contract\/shop-archetypes\.json/);
   assert.match(prepare, /docker buildx build --platform linux\/amd64 --provenance=false --load/);
+  assert.match(prepare, /BMS_SOURCE_COMMIT[\s\S]*org\.opencontainers\.image\.revision[\s\S]*server-only/);
   assert.match(prepare, /docker image inspect --format '\{\{\.Id\}\}'/);
   assert.match(prepare, /release-descriptor\.json[\s\S]*sign-release\.mjs/);
   assert.match(prepare, /BMS_ALLOW_LOCAL_RELEASE_SIGNING=1/);
@@ -354,6 +658,7 @@ test("Retail Local licensing records evidence but can never stop store operation
   const linuxInstaller = read("deploy/retail-local/managed-runtime/linux/install-managed-runtime.sh");
   const linuxUninstall = read("deploy/retail-local/managed-runtime/linux/uninstall-managed-runtime.sh");
   const windowsInstaller = read("deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1");
+  const macosInstaller = read("deploy/retail-local/managed-runtime/macos/bms-retail-local");
   const windowsUninstall = read("deploy/retail-local/managed-runtime/windows/uninstall-managed-runtime.ps1");
   const controlPlane = read("apps/web/lib/bms/retailLocalLicensing.ts");
   const controlPlaneMigration = read("db/migrations/10.16__bms_retail_local_license_control_plane.sql");
@@ -370,10 +675,15 @@ test("Retail Local licensing records evidence but can never stop store operation
   assert.match(linuxService, /ExecStartPost=-.*license-pulse/);
   assert.match(linuxEvidenceService, /ExecStart=-.*license-pulse/);
   assert.match(linuxEvidenceTimer, /OnCalendar=\*-\*-\* 03:00:00[\s\S]*Persistent=true/);
-  assert.match(linuxInstaller, /enable --now bms-retail-local-license-evidence\.timer[\s\S]*\|\|[\s\S]*ร้านยังใช้งานได้/);
+  assert.match(linuxInstaller, /enable --now bms-retail-local-license-evidence\.timer[\s\S]*\|\|[\s\S]*shop can continue operating/);
   assert.match(windowsInstaller, /New-ScheduledTaskTrigger -Daily[\s\S]*License Evidence/);
+  assert.match(macosInstaller, /license-record[\s\S]*INSTALLATION_REGISTERED/);
+  assert.match(macosInstaller, /license-pulse[\s\S]*\|\| true/);
   assert.match(linuxUninstall, /INSTALLATION_DEACTIVATED[\s\S]*\|\| true/);
-  assert.match(windowsUninstall, /INSTALLATION_DEACTIVATED[\s\S]*Unregister-ScheduledTask -TaskName "BMS Retail Local License Evidence"/);
+  assert.match(windowsUninstall, /BMS Retail Local License Evidence/);
+  assert.match(windowsUninstall, /INSTALLATION_DEACTIVATED/);
+  assert.ok(windowsUninstall.indexOf("Stop-AndRemoveScheduledTask $taskName") <
+    windowsUninstall.indexOf("INSTALLATION_DEACTIVATED"));
   assert.ok(schema.properties.event.properties.eventType.enum.includes("RUNTIME_SEEN"));
   assert.equal(JSON.stringify(schema).includes("hardwareSerial"), false);
   assert.equal(JSON.stringify(schema).includes("macAddress"), false);
@@ -387,12 +697,16 @@ test("activation and replacement recovery preserve business continuity without c
   const linuxInstaller = read("deploy/retail-local/managed-runtime/linux/install-managed-runtime.sh");
   const linuxActivation = read("deploy/retail-local/managed-runtime/linux/activate-managed-runtime.sh");
   const windowsInstaller = read("deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1");
+  const macosInstaller = read("deploy/retail-local/managed-runtime/macos/bms-retail-local");
   const windowsActivation = read("deploy/retail-local/managed-runtime/windows/activate-managed-runtime.ps1");
   const activationRoute = read("apps/web/app/api/bms/retail-local/activate/route.ts");
   const localctl = read("deploy/retail-local/managed-runtime/runtime-rootfs/bms-localctl");
 
-  assert.match(linuxInstaller, /Activation ยังไม่สำเร็จ[\s\S]*ร้านติดตั้งและใช้งานต่อได้/);
-  assert.match(windowsInstaller, /Activation ยังไม่สำเร็จ[\s\S]*การติดตั้งและการใช้งานร้านจะดำเนินต่อ/);
+  assert.doesNotMatch(linuxInstaller, /read[^\n]*Activation Code|activation_result=\$\(curl/);
+  assert.doesNotMatch(windowsInstaller, /Read-Host[^\n]*Activation Code|Invoke-RestMethod -Uri \$ActivationUri/);
+  assert.match(linuxActivation, /Failed to redeem the Activation Code; the shop can continue operating/);
+  assert.match(windowsActivation, /the shop can continue operating/);
+  assert.match(macosInstaller, /Activation did not complete[\s\S]*Installation and shop operations can continue/);
   assert.match(linuxActivation, /--transfer[\s\S]*TRANSFER_REQUESTED/);
   assert.match(windowsActivation, /\[switch\]\$Transfer[\s\S]*TRANSFER_REQUESTED/);
   assert.match(windowsActivation, /runtime-read[\s\S]*\/var\/lib\/bms-retail-local\/installation\.json/);
@@ -405,6 +719,7 @@ test("activation and replacement recovery preserve business continuity without c
   assert.doesNotMatch(localctl, /license-evidence|evidenceToken|ingestionToken/);
   assert.match(linuxInstaller, /licenseCode/);
   assert.match(windowsInstaller, /licenseCode/);
+  assert.match(macosInstaller, /licenseCode/);
 });
 
 test("stable promotion requires current external evidence for every GA gate", () => {
@@ -432,7 +747,7 @@ test("stable promotion requires current external evidence for every GA gate", ()
     new Date("2026-09-26T00:00:00Z")), /production-release-key/);
   assert.throws(() => verifyPromotionEvidence(evidence, { ...descriptor, sourceCommit: "b".repeat(40) },
     new Date("2026-09-26T00:00:00Z")), /sourceCommit/);
-  assert.throws(() => verifyPromotionEvidence(evidence, descriptor, new Date("2027-02-01T00:00:00Z")), /หมดอายุ/);
+  assert.throws(() => verifyPromotionEvidence(evidence, descriptor, new Date("2027-02-01T00:00:00Z")), /has expired/);
   assert.throws(() => verifyPromotionEvidence(
     { ...evidence, platformTarget: "ubuntu-99.99-lts-x64" },
     { ...descriptor, platformTarget: "ubuntu-99.99-lts-x64" },
@@ -502,21 +817,36 @@ test("installed-shop updates are signed, newer-only, backup-first, and recoverab
 
   assert.match(agentMain, /case "verify-update"/);
   assert.match(agentMain, /case "check-update"[\s\S]*"updateAvailable": comparison > 0/);
-  assert.match(agentMain, /ปฏิเสธ release replay\/downgrade/);
+  assert.match(agentMain, /Release replay or downgrade refused/);
   assert.match(release, /compareSemver/);
   assert.match(transaction, /bms-localctl backup[\s\S]*write_phase "\$version" backed-up/);
   assert.match(transaction, /compose run --rm migrate[\s\S]*wait_healthy/);
   assert.match(transaction, /rollback_safe[\s\S]*bms-localctl restore/);
-  assert.match(transaction, /พบ update ที่ถูกขัดจังหวะ[\s\S]*rollback "\$version"/);
+  assert.match(transaction, /exec 9>"\$root\/\.license-ui.lock"[\s\S]*flock -w 60 9/);
+  assert.match(transaction, /BMS_LICENSE_LOCK_HELD=1 bms-localctl restore/);
+  const localctl = read("deploy/retail-local/managed-runtime/runtime-rootfs/bms-localctl");
+  assert.match(localctl, /BMS_LICENSE_LOCK_HELD[\s\S]*flock -w 60 9[\s\S]*update-active/);
+  const nextReceipt = linuxUpdater.indexOf('>"$transaction_dir/installation.next.json"');
+  assert.ok(nextReceipt > linuxUpdater.indexOf('bms-update-transaction begin'));
+  assert.match(windowsUpdater, /Invoke-Transaction @\("begin"[\s\S]*runtime-read[\s\S]*\$current = Get-Content -LiteralPath \$nextReceiptPath/);
+  assert.match(transaction, /Found an interrupted update[\s\S]*rollback "\$version"/);
   const commitBlock = transaction.slice(transaction.indexOf("  commit)"), transaction.indexOf("  rollback)"));
   assert.ok(commitBlock.indexOf("take_lock") < commitBlock.indexOf("read_phase"));
   assert.match(linuxUpdater, /verify-update[\s\S]*engine-load[\s\S]*bms-update-transaction begin/);
+  assert.match(linuxUpdater, /bms-update-transaction prepare[\s\S]*stage-release/);
+  assert.match(windowsUpdater, /if \(\$CheckOnly\)[\s\S]*return[\s\S]*Invoke-Transaction @\("prepare"\)[\s\S]*stage-release/);
+  const prepare = transaction.slice(transaction.indexOf("  prepare)"), transaction.indexOf("  begin)"));
+  assert.match(prepare, /start postgres redis web ws/);
+  assert.doesNotMatch(prepare, /compose up|compose run|replace_ref|bms-localctl restore/);
   assert.match(windowsUpdater, /verify-update[\s\S]*engine-load[\s\S]*Invoke-Transaction @\("begin"/);
+  assert.match(windowsUpdater, /function Invoke-WslCommand[\s\S]*ExitCode = \$exitCode/);
+  assert.match(windowsUpdater, /BMS_PROGRESS[\s\S]*Write-Progress/);
+  assert.match(linuxUpdater, /run_agent_json_progress[\s\S]*stage-release[\s\S]*-progress/);
   assert.match(agentMain, /"channel":\s+verified\.Payload\.Channel/);
   assert.match(linuxUpdateCommand, /--check[\s\S]*--yes[\s\S]*update-managed-runtime\.sh/);
-  assert.match(linuxUpdater, /preflight[\s\S]*check-update[\s\S]*updateAvailable[\s\S]*mode == check[\s\S]*พิมพ์ UPDATE[\s\S]*stage-release/);
+  assert.match(linuxUpdater, /preflight[\s\S]*check-update[\s\S]*updateAvailable[\s\S]*mode == check[\s\S]*Type UPDATE[\s\S]*stage-release/);
   assert.match(windowsUpdater, /preflight[\s\S]*check-update[\s\S]*updateAvailable[\s\S]*\$CheckOnly[\s\S]*Read-Host[\s\S]*stage-release/);
-  assert.match(windowsInstaller, /Check for Updates[\s\S]*-CheckOnly[\s\S]*BMS Retail Local Update/);
+  assert.match(windowsInstaller, /Check for Updates[\s\S]*-CheckOnly[\s\S]*BMS POS\+ Retail Local Update/);
   assert.ok(linuxUpdater.indexOf("mode == check") < linuxUpdater.indexOf("install -m 0755 -o root -g root \"$localctl_source\""));
   assert.ok(windowsUpdater.indexOf("if ($CheckOnly)") < windowsUpdater.indexOf("runtime-install-control"));
   assert.match(linuxService, /ExecStartPre=.*bms-update-transaction recover/);

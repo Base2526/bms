@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { LanguageSelector } from '../../components/LanguageSelector';
+import { posText, usePosLanguage } from '../../i18n/language';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Share,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,18 +15,33 @@ import { ScreenContainer } from '../../components/ScreenContainer';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
+import { PairingScannerButton } from '../../components/PairingScannerButton';
 import { StatusPill } from '../../components/StatusPill';
 import { useTheme } from '../../theme/ThemeProvider';
 import { useResponsive } from '../../theme/useResponsive';
 import { useDevice } from '../../state/DeviceContext';
 import { useStoreMode } from '../../state/StoreModeContext';
+import { useSession } from '../../state/SessionContext';
 import {
   displayHost,
-  maskToken,
   normalizeServerUrl,
   parsePairingInput,
 } from '../../lib/pairing';
 import { loadOfflineSales } from '../../lib/offlineSales';
+import {
+  LAN_TRUST_UNSUPPORTED,
+  parsePairingCodeInput,
+  redeemPairingCode,
+} from '../../lib/pairingCode';
+import {
+  isPairingCode,
+  pairingPinFingerprint,
+} from '../../../../../packages/pos-client-core/src/pairingQr';
+import { shopTrustSupported } from '../../lib/shopTrust';
+import { useServerHealth } from '../../state/ServerHealthContext';
+import { useRealtime } from '../../state/RealtimeContext';
+import { exportPosDiagnostics, getPosDiagnosticSummary, retryPosDiagnosticUpload } from '../../lib/supportDiagnostics';
+import { savePickupQueueEnabled, usePickupQueueEnabled } from '../../lib/pickupQueuePreference';
 import type { RootStackParamList } from '../../navigation/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
@@ -37,9 +55,9 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 function formatCheckedAt(at: number): string {
   const time = new Date(at);
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(time.getHours())}:${pad(time.getMinutes())}:${pad(
+  return posText("{v0}:{v1}:{v2} น.", { v0: pad(time.getHours()), v1: pad(time.getMinutes()), v2: pad(
     time.getSeconds(),
-  )} น.`;
+  ) });
 }
 
 /** แผงขวาบนแท็บเล็ต — เท่ากับแผงตะกร้า/แผงบิลของหน้าอื่น ให้ความกว้างของแอปเป็นภาษาเดียวกัน */
@@ -51,7 +69,11 @@ const STATUS_PANEL_WIDTH = 360;
 // มาจากเซิร์ฟเวอร์ตอนกด "ทดสอบการเชื่อมต่อ" เท่านั้น (`bmsPosSession`)
 // ห้ามเพิ่มช่องให้เลือกร้าน/สาขาเองเด็ดขาด — เป็นกฎของทั้งระบบว่า tenant มาจาก token ฝั่ง server
 export default function DeviceSettingsScreen({ route, navigation }: Props) {
+  usePosLanguage();
   const { colors, spacing, typography, radius, minTouchTarget } = useTheme();
+  const pickupQueueEnabled = usePickupQueueEnabled();
+  const { session, signOut } = useSession();
+  const branchPickupQueueEnabled = session?.branch.pickupQueue?.enabled === true;
   const { isTablet } = useResponsive();
   const {
     status,
@@ -64,10 +86,20 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
     runVerify,
   } = useDevice();
   const { mode } = useStoreMode();
+  const health = useServerHealth();
+  const realtime = useRealtime();
+  const [diagnosticSummary, setDiagnosticSummary] = useState<Awaited<ReturnType<typeof getPosDiagnosticSummary>> | null>(null);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+
+  const refreshDiagnostics = useCallback(async () => {
+    setDiagnosticSummary(await getPosDiagnosticSummary(target));
+  }, [target]);
+  useEffect(() => { refreshDiagnostics().catch(() => undefined); }, [refreshDiagnostics, health.lastCheckedAt]);
 
   const [input, setInput] = useState('');
   const [serverInput, setServerInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState(false);
 
   // ลิงก์ `bmspos://pair?t=...` ที่เปิดแอปขึ้นมา — react-navigation แกะ query ให้เป็น route params
   // **เติมลงช่องให้เฉย ๆ ไม่บันทึกเอง** โดยตั้งใจ: ลิงก์ที่ใครส่งมาก็ได้สามารถชี้เครื่องนี้ไป
@@ -76,35 +108,77 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
     const t = route.params?.t;
     if (!t) return;
     const h = route.params?.h;
-    setInput(`bmspos://pair?t=${t}${h ? `&h=${h}` : ''}`);
+    setInput(
+      `bmspos://pair?t=${encodeURIComponent(t)}${h ? `&h=${encodeURIComponent(h)}` : ''}`,
+    );
   }, [route.params?.t, route.params?.h]);
 
-  const parsed = useMemo(
-    () => (input.trim() ? parsePairingInput(input) : null),
-    [input],
+  // One-time pairing code (10.170): a typed `pcd_` code with the server below, or the v2 QR text.
+  const typedCode = isPairingCode(input.trim());
+  const codeParsed = useMemo(
+    () => (input.trim() ? parsePairingCodeInput(input, serverInput) : null),
+    [input, serverInput],
   );
-  const parsedServer = parsed?.ok ? parsed.serverUrl : null;
+  const parsed = useMemo(
+    () => (input.trim() && !codeParsed ? parsePairingInput(input) : null),
+    [input, codeParsed],
+  );
+  const parsedServer = parsed?.ok
+    ? parsed.serverUrl
+    : codeParsed?.ok && !typedCode
+    ? codeParsed.target.serverUrl
+    : null;
   // เซิร์ฟเวอร์ที่จะบันทึกจริง: เอาจากลิงก์ก่อน ถ้าลิงก์ไม่พกมาค่อยใช้ที่พิมพ์เอง
   const effectiveServer = parsedServer ?? normalizeServerUrl(serverInput);
-  const canSave = Boolean(parsed?.ok && effectiveServer);
+  const codeError = !codeParsed
+    ? null
+    : !codeParsed.ok
+    ? typedCode
+      ? null
+      : codeParsed.error
+    : codeParsed.target.caPin && !shopTrustSupported()
+    ? LAN_TRUST_UNSUPPORTED()
+    : null;
+  const canSave = Boolean(
+    (parsed?.ok && effectiveServer) ||
+      (codeParsed?.ok && !(codeParsed.target.caPin && !shopTrustSupported())),
+  );
 
   async function onSave() {
-    if (!parsed?.ok || !effectiveServer) return;
+    if (scanning || saving || !canSave) return;
     setSaving(true);
     try {
-      await pair({ serverUrl: effectiveServer, token: parsed.token });
+      if (codeParsed?.ok) {
+        // Redeeming spends the code and replaces this register's token on the server, so the
+        // offline-cash rule that pair() enforces is checked first.
+        const pending = await loadOfflineSales();
+        if (pending.some(record => record.serverUrl !== codeParsed.target.serverUrl)) {
+          throw new Error(
+            posText("ยังมีเงินสดออฟไลน์ค้างจากเซิร์ฟเวอร์เดิม ห้ามเปลี่ยนเซิร์ฟเวอร์จนกว่าจะซิงก์หรือตรวจสอบเสร็จ"),
+          );
+        }
+        const redeemed = await redeemPairingCode(codeParsed.target);
+        await pair({
+          serverUrl: codeParsed.target.serverUrl,
+          token: redeemed.token,
+          ...(codeParsed.target.caPin ? { caPin: codeParsed.target.caPin } : {}),
+        });
+      } else if (parsed?.ok && effectiveServer) {
+        await pair({ serverUrl: effectiveServer, token: parsed.token });
+      }
       setInput('');
       setServerInput('');
       // pair() ทดสอบ token ใหม่กับ server ให้เสร็จในตัว — จึงไม่เสี่ยงอ่าน target
       // รอบเก่าจาก React state และไม่ปล่อยให้คนเดินจากไปโดยคิดว่า token ใช้ได้แล้ว
     } catch (e: any) {
-      Alert.alert('บันทึกไม่สำเร็จ', String(e?.message ?? e));
+      Alert.alert(posText("บันทึกไม่สำเร็จ"), String(e?.message ?? e));
     } finally {
       setSaving(false);
     }
   }
 
   async function onUnpair() {
+    if (scanning || saving) return;
     try {
       // Keychain survives app upgrades/re-pairing. Any accepted-cash row on this physical device
       // must block unpair, including a legacy row from a previous target that the current UI cannot
@@ -112,34 +186,40 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
       const pending = await loadOfflineSales();
       if (pending.length > 0) {
         Alert.alert(
-          'ยังเลิกจับคู่ไม่ได้',
-          `มีรายการรับเงินออฟไลน์ค้าง ${pending.length} รายการ กรุณาซิงก์หรือตรวจสอบให้เสร็จก่อน เพื่อไม่ให้ยอดขายหายจากเครื่องเดิม`,
+          posText("ยังเลิกจับคู่ไม่ได้"),
+          posText("มีรายการรับเงินออฟไลน์ค้าง {v0} รายการ กรุณาซิงก์หรือตรวจสอบให้เสร็จก่อน เพื่อไม่ให้ยอดขายหายจากเครื่องเดิม", { v0: pending.length }),
         );
         return;
       }
     } catch (error) {
       Alert.alert(
-        'ยังเลิกจับคู่ไม่ได้',
+        posText("ยังเลิกจับคู่ไม่ได้"),
         error instanceof Error
-          ? `${error.message} · ต้องตรวจคิวให้ได้ก่อน`
-          : 'ตรวจคิวออฟไลน์ไม่ได้ กรุณาให้ผู้ดูแลตรวจสอบเครื่อง',
+          ? posText("{v0} · ต้องตรวจคิวให้ได้ก่อน", { v0: error.message })
+          : posText("ตรวจคิวออฟไลน์ไม่ได้ กรุณาให้ผู้ดูแลตรวจสอบเครื่อง"),
       );
       return;
     }
     Alert.alert(
-      'เลิกจับคู่เครื่องนี้?',
-      'เครื่องจะลืม token และใช้ขายไม่ได้จนกว่าจะจับคู่ใหม่ · token เดิมที่หน้าแอดมินยังใช้ได้อยู่ (ถ้ายังไม่ได้ออกใหม่)',
+      posText("เลิกจับคู่เครื่องนี้?"),
+      posText("เครื่องจะลืม token และใช้ขายไม่ได้จนกว่าจะจับคู่ใหม่ · token เดิมที่หน้าแอดมินยังใช้ได้อยู่ (ถ้ายังไม่ได้ออกใหม่)"),
       [
-        { text: 'ยกเลิก', style: 'cancel' },
+        { text: posText("ยกเลิก"), style: 'cancel' },
         {
-          text: 'เลิกจับคู่',
+          text: posText("เลิกจับคู่"),
           style: 'destructive',
           onPress: async () => {
             try {
               await unpair();
-              navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+              signOut();
+              // Leave Settings open for the next QR. Remove any signed-in register
+              // beneath it so Android Back cannot return to an unpaired POS.
+              navigation.reset({
+                index: 1,
+                routes: [{ name: 'Login' }, { name: 'Settings' }],
+              });
             } catch (e: any) {
-              Alert.alert('เลิกจับคู่ไม่สำเร็จ', String(e?.message ?? e));
+              Alert.alert(posText("เลิกจับคู่ไม่สำเร็จ"), String(e?.message ?? e));
             }
           },
         },
@@ -164,18 +244,55 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
   // ---- แผงสถานะ: "ตอนนี้เครื่องนี้เป็นของใคร" -------------------------------
   const statusPanel = (
     <View style={{ gap: spacing.md }}>
+      <Button
+        label={posText("เครื่องพิมพ์ใบเสร็จ")}
+        variant="secondary"
+        fullWidth
+        onPress={() => navigation.navigate('PrinterSettings')}
+      />
+      <Card>
+        <Text style={[typography.captionStrong, { color: colors.textMuted }]}>
+          {posText("เลขคิวรับของ") + " "}</Text>
+        <Text
+          style={[
+            typography.caption,
+            { color: colors.textSoft, marginTop: spacing.xs, marginBottom: spacing.sm },
+          ]}
+        >
+          {branchPickupQueueEnabled
+            ? posText("สาขานี้เปิดออกเลขคิวทุกเครื่องจากหลังบ้านแล้ว จึงปิดจากโทรศัพท์เครื่องนี้ไม่ได้")
+            : posText("ตั้งค่าเฉพาะเครื่องนี้ · บิลขายหน้าร้านและบิลกลับบ้านจะได้เลขคิว พิมพ์บนใบเสร็จ และขึ้นจอเรียกคิว")}
+          {' '}{posText("(เปิดจอเรียกคิวจากเครื่องขายบนเว็บหรือแอปเดสก์ท็อป)") + " "}</Text>
+        <Button
+          label={branchPickupQueueEnabled
+            ? posText("ออกเลขคิว: เปิดทั้งสาขา")
+            : pickupQueueEnabled
+            ? posText("ออกเลขคิวของเครื่องนี้: เปิด · กดเพื่อปิด")
+            : posText("ออกเลขคิวของเครื่องนี้: ปิด · กดเพื่อเปิด")}
+          variant={branchPickupQueueEnabled || pickupQueueEnabled ? 'primary' : 'secondary'}
+          disabled={branchPickupQueueEnabled}
+          fullWidth
+          onPress={() => {
+            savePickupQueueEnabled(!pickupQueueEnabled).catch(error =>
+              Alert.alert(
+                posText("บันทึกไม่สำเร็จ"),
+                error instanceof Error ? error.message : posText("ลองใหม่อีกครั้ง"),
+              ),
+            );
+          }}
+        />
+      </Card>
       <Card>
         <View style={styles.rowBetween}>
           <Text style={[typography.captionStrong, { color: colors.textMuted }]}>
-            ประเภทร้านจากเซิร์ฟเวอร์
-          </Text>
+            {posText("ประเภทร้านจากเซิร์ฟเวอร์") + " "}</Text>
           <StatusPill
             label={
               mode === 'restaurant'
-                ? 'ร้านอาหาร'
+                ? posText("ร้านอาหาร")
                 : mode === 'pharmacy'
-                ? 'ร้านขายยา'
-                : 'ร้านทั่วไป'
+                ? posText("ร้านขายยา")
+                : posText("ร้านทั่วไป")
             }
             tone="success"
           />
@@ -186,25 +303,22 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
             { color: colors.textSoft, marginTop: spacing.xs },
           ]}
         >
-          แอปอ่านค่านี้จากเครื่องที่จับคู่ไว้ ไม่รับ tenant สาขา
-          หรือประเภทร้านจากผู้ใช้
-        </Text>
+          {posText("แอปอ่านค่านี้จากเครื่องที่จับคู่ไว้ ไม่รับ tenant สาขา หรือประเภทร้านจากผู้ใช้") + " "}</Text>
       </Card>
 
       <Card>
         <View style={styles.rowBetween}>
           <Text style={[typography.captionStrong, { color: colors.textMuted }]}>
-            สถานะเครื่อง
-          </Text>
+            {posText("สถานะเครื่อง") + " "}</Text>
           <StatusPill
             label={
               status === 'LOADING'
-                ? 'กำลังอ่าน'
+                ? posText("กำลังอ่าน")
                 : status === 'PAIRED'
-                ? 'จับคู่แล้ว'
+                ? posText("จับคู่แล้ว")
                 : status === 'UNAVAILABLE'
-                ? 'อ่านค่าไม่ได้'
-                : 'ยังไม่จับคู่'
+                ? posText("อ่านค่าไม่ได้")
+                : posText("ยังไม่จับคู่")
             }
             tone={
               status === 'PAIRED'
@@ -223,19 +337,21 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
               { color: colors.danger, marginTop: spacing.sm },
             ]}
           >
-            อ่านค่าจากที่เก็บปลอดภัยของเครื่องไม่ได้ ({storeError}) —
-            ยังไม่ต้องสรุปว่าเครื่องไม่เคยจับคู่
-          </Text>
+            {posText("อ่านค่าจากที่เก็บปลอดภัยของเครื่องไม่ได้ (")}{storeError}{posText(") — ยังไม่ต้องสรุปว่าเครื่องไม่เคยจับคู่") + " "}</Text>
         )}
 
         {target ? (
           <View style={{ marginTop: spacing.md, gap: spacing.xs }}>
             <FieldRow
-              label="เซิร์ฟเวอร์"
+              label={posText("เซิร์ฟเวอร์")}
               value={displayHost(target.serverUrl)}
             />
-            {/* ห้ามโชว์ token เต็มตัว — จอนี้อยู่กลางร้าน และ token ไม่มีวันหมดอายุ */}
-            <FieldRow label="token" value={maskToken(target.token)} />
+            {target.caPin ? (
+              <FieldRow
+                label={posText("ใบรับรองของร้าน")}
+                value={pairingPinFingerprint(target.caPin)}
+              />
+            ) : null}
           </View>
         ) : (
           status !== 'LOADING' && (
@@ -245,8 +361,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
                 { color: colors.textMuted, marginTop: spacing.sm },
               ]}
             >
-              เครื่องนี้ยังไม่ได้ผูกกับร้านไหน — วางลิงก์จับคู่ทางขวาเพื่อเริ่ม
-            </Text>
+              {posText("เครื่องนี้ยังไม่ได้ผูกกับร้านไหน — วางลิงก์จับคู่ทางขวาเพื่อเริ่ม") + " "}</Text>
           )
         )}
       </Card>
@@ -259,50 +374,46 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
               { color: colors.textMuted, marginBottom: spacing.sm },
             ]}
           >
-            เครื่องนี้เป็นของร้านไหน
-          </Text>
+            {posText("เครื่องนี้เป็นของร้านไหน") + " "}</Text>
 
           {verify.kind === 'IDLE' && (
             <Text style={[typography.body, { color: colors.textMuted }]}>
-              ยังไม่ได้ถามเซิร์ฟเวอร์ — ค่าที่เก็บไว้บอกได้แค่ว่า
-              “จะไปถามที่ไหน” ไม่ได้บอกว่า token ยังใช้ได้
-            </Text>
+              {posText("ยังไม่ได้ถามเซิร์ฟเวอร์ — ค่าที่เก็บไว้บอกได้แค่ว่า “จะไปถามที่ไหน” ไม่ได้บอกว่า token ยังใช้ได้") + " "}</Text>
           )}
           {verify.kind === 'CHECKING' && (
             <Text style={[typography.body, { color: colors.textMuted }]}>
-              กำลังถามเซิร์ฟเวอร์…
-            </Text>
+              {posText("กำลังถามเซิร์ฟเวอร์…") + " "}</Text>
           )}
           {verify.kind === 'OK' && (
             <View style={{ gap: spacing.xs }}>
-              <FieldRow label="สาขา" value={verify.info.branchName ?? '—'} />
+              <FieldRow label={posText("สาขา")} value={verify.info.branchName ?? '—'} />
               <FieldRow
-                label="รหัสสาขา"
+                label={posText("รหัสสาขา")}
                 value={verify.info.branchCode ?? '—'}
               />
               <FieldRow
-                label="เครื่อง"
+                label={posText("เครื่อง")}
                 value={`${verify.info.deviceCode}${
                   verify.info.deviceName ? ` · ${verify.info.deviceName}` : ''
                 }`}
               />
               <FieldRow
-                label="ประเภทจากเซิร์ฟเวอร์"
+                label={posText("ประเภทจากเซิร์ฟเวอร์")}
                 value={
                   verify.info.businessArchetype === 'pharmacy'
-                    ? 'ร้านขายยา'
+                    ? posText("ร้านขายยา")
                     : verify.info.surface === 'restaurant'
-                    ? 'ร้านอาหาร'
-                    : 'ร้านทั่วไป/ค้าปลีก'
+                    ? posText("ร้านอาหาร")
+                    : posText("ร้านทั่วไป/ค้าปลีก")
                 }
               />
               <FieldRow
-                label="กะที่เปิดอยู่"
-                value={verify.info.shiftOpen ? 'มี' : 'ยังไม่เปิดกะ'}
+                label={posText("กะที่เปิดอยู่")}
+                value={verify.info.shiftOpen ? posText("มี") : posText("ยังไม่เปิดกะ")}
               />
               <FieldRow
-                label="ผู้ปฏิบัติงานที่ขายได้"
-                value={`${verify.info.cashierCount} คน`}
+                label={posText("ผู้ปฏิบัติงานที่ขายได้")}
+                value={posText("{v0} คน", { v0: verify.info.cashierCount })}
               />
               {/* ชื่อร้าน (tenant) ไม่อยู่ใน bmsPosSession — payload มีแค่สาขา/เครื่อง/เลขผู้เสียภาษี
                   ถ้าอยากให้จอบอก "ร้านชื่ออะไร" ต้องเพิ่มฟิลด์ที่ route ฝั่งเว็บก่อน */}
@@ -312,9 +423,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
                   { color: colors.textSoft, marginTop: spacing.xs },
                 ]}
               >
-                (เซิร์ฟเวอร์ยังไม่ส่งชื่อร้านมาให้ —
-                ระบุตัวร้านได้จากเซิร์ฟเวอร์ + สาขา)
-              </Text>
+                {posText("(เซิร์ฟเวอร์ยังไม่ส่งชื่อร้านมาให้ — ระบุตัวร้านได้จากเซิร์ฟเวอร์ + สาขา)") + " "}</Text>
             </View>
           )}
           {verify.kind === 'REJECTED' && (
@@ -332,8 +441,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
               {verify.message}
               {'\n'}
               <Text style={typography.caption}>
-                ต่อไม่ได้ ≠ token ผิด — ยังไม่ต้องเลิกจับคู่
-              </Text>
+                {posText("ต่อไม่ได้ ≠ token ผิด — ยังไม่ต้องเลิกจับคู่") + " "}</Text>
             </Text>
           )}
 
@@ -348,10 +456,10 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
               ]}
             >
               {verify.kind === 'CHECKING'
-                ? `กำลังถามใหม่ · คำตอบก่อนหน้าเมื่อ ${formatCheckedAt(
+                ? posText("กำลังถามใหม่ · คำตอบก่อนหน้าเมื่อ {v0}", { v0: formatCheckedAt(
                     lastCheckedAt,
-                  )}`
-                : `ตรวจล่าสุด ${formatCheckedAt(lastCheckedAt)}`}
+                  ) })
+                : posText("ตรวจล่าสุด {v0}", { v0: formatCheckedAt(lastCheckedAt) })}
             </Text>
           )}
 
@@ -364,15 +472,77 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
             }}
           >
             <Button
-              label="ทดสอบการเชื่อมต่อ"
+              label={posText("ทดสอบการเชื่อมต่อ")}
               variant="secondary"
               loading={verify.kind === 'CHECKING'}
+              disabled={scanning || saving}
               onPress={runVerify}
             />
-            <Button label="เลิกจับคู่" variant="danger" onPress={onUnpair} />
+            <Button
+              label={posText("เลิกจับคู่")}
+              variant="danger"
+              disabled={scanning || saving}
+              onPress={onUnpair}
+            />
           </View>
         </Card>
       )}
+      <Card>
+        <Text style={[typography.captionStrong, { color: colors.textMuted, marginBottom: spacing.sm }]}>
+          {posText("หลักฐานการเชื่อมต่อเครื่องนี้")}
+        </Text>
+        <Text style={[typography.body, { color: colors.text }]}>
+          {health.status === 'checking' ? posText("ยังไม่ได้ตรวจหรือกำลังตรวจ")
+            : health.status === 'online' ? posText("เชื่อมต่อหลังบ้านปกติ")
+            : posText("เชื่อมต่อหลังบ้านไม่ได้")}
+          {health.lastCode ? ` · ${health.lastCode}` : ''}
+          {health.lastHttpStatus ? ` · HTTP ${health.lastHttpStatus}` : ''}
+        </Text>
+        {health.status === 'online' && ['degraded', 'reconnecting', 'authentication_required'].includes(realtime.status)
+          && <Text style={[typography.caption, { color: colors.warning, marginTop: spacing.xs }]}>
+            {posText("HTTP ยังใช้งานได้ แต่ข้อมูลสดขัดข้อง ตรวจ WebSocket/proxy หรือสิทธิ์กับผู้ดูแล; ข้อมูลหลักยังอ่านผ่าน HTTP ได้")}
+          </Text>}
+        {health.lastCheckedAt && <Text style={[typography.caption, { color: colors.textSoft, marginTop: spacing.xs }]}>
+          {posText("ตรวจล่าสุด {v0}", { v0: formatCheckedAt(health.lastCheckedAt) })}
+        </Text>}
+        {health.status === 'offline' && <Text style={[typography.caption, { color: colors.warning, marginTop: spacing.sm }]}>
+          {health.lastCode === 'POS_AUTHENTICATION' ? posText("ให้ผู้ดูแลตรวจ token ของเครื่อง เก็บข้อมูลค้างไว้ก่อนเปลี่ยนการจับคู่")
+            : health.lastCode === 'POS_PERMISSION' ? posText("ตรวจสิทธิ์เครื่องกับผู้ดูแล ไม่ต้องเลิกจับคู่")
+            : health.lastCode === 'POS_RATE_LIMIT' ? posText("รอสักครู่ก่อนลองอีกครั้ง")
+            : health.lastCode === 'POS_TIMEOUT' ? posText("หมดเวลารอคำตอบ ตรวจการเชื่อมต่อและสถานะเซิร์ฟเวอร์")
+            : health.lastCode === 'POS_PROTOCOL' || health.lastCode === 'POS_VERSION' ? posText("ตรวจ URL และเวอร์ชันแอปกับหลังบ้าน")
+            : health.lastCode === 'POS_SERVER' ? posText("แจ้งผู้ดูแลพร้อมเวลาและรหัสเหตุ")
+            : posText("การเชื่อมต่อล้มเหลว ไม่ทราบสาเหตุย่อย ตรวจเครือข่าย URL และใบรับรอง HTTPS")}
+        </Text>}
+        <Text style={[typography.caption, { color: colors.textSoft, marginTop: spacing.sm }]}>
+          {posText("ค้างส่ง {v0} · เซิร์ฟเวอร์ปฏิเสธ {v1} · หลักฐานขาดหาย {v2}", {
+            v0: diagnosticSummary?.pending ?? 0, v1: diagnosticSummary?.rejected ?? 0,
+            v2: diagnosticSummary?.gaps.reduce((sum, item) => sum + item.count, 0) ?? 0 })}
+        </Text>
+        {diagnosticSummary?.blockedReason && <Text style={[typography.caption, { color: colors.danger }]}>
+          {posText("ส่งหลักฐานไม่ได้: {v0}", { v0: diagnosticSummary.blockedReason })}
+        </Text>}
+        {!!diagnosticSummary?.otherTargetCount && <Text style={[typography.caption, { color: colors.warning }]}>
+          {posText("มีหลักฐานของการจับคู่อื่นอีก {v0} ชุด เก็บไว้ในเครื่องและส่งออกได้ แต่จะไม่ส่งด้วยการจับคู่ปัจจุบัน", {
+            v0: diagnosticSummary.otherTargetCount })}
+        </Text>}
+        {diagnosticSummary?.storageError && <Text style={[typography.caption, { color: colors.danger }]}>
+          {posText("บันทึกหลักฐานลงเครื่องไม่สำเร็จ กรุณาส่งออกข้อมูลทันที")}
+        </Text>}
+        {diagnosticSummary?.gaps.map((item, index) => <Text key={`${item.reason}-${index}`}
+          style={[typography.caption, { color: colors.warning }]}>
+          {`${item.reason} · ${item.count} · ${item.from} → ${item.to}`}
+        </Text>)}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
+          <Button label={posText("ส่งหลักฐานอีกครั้ง")} variant="secondary" loading={diagnosticBusy}
+            disabled={!target || status !== 'PAIRED' || verify.kind !== 'OK'} onPress={async () => { setDiagnosticBusy(true);
+              try { await retryPosDiagnosticUpload(target); await refreshDiagnostics(); }
+              finally { setDiagnosticBusy(false); } }} />
+          <Button label={posText("ส่งออกหลักฐานจากเครื่อง")} variant="secondary"
+            onPress={async () => { try { await Share.share({ message: await exportPosDiagnostics(),
+              title: 'BMS POS diagnostics' }); } catch { Alert.alert(posText("ส่งออกหลักฐานไม่สำเร็จ")); } }} />
+        </View>
+      </Card>
     </View>
   );
 
@@ -381,23 +551,20 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
     <View style={{ gap: spacing.md }}>
       <Card>
         <Text style={[typography.captionStrong, { color: colors.textMuted }]}>
-          ลิงก์จับคู่
-        </Text>
+          {posText("ลิงก์จับคู่") + " "}</Text>
         <Text
           style={[
             typography.caption,
             { color: colors.textSoft, marginTop: spacing.xs },
           ]}
         >
-          เอามาจากระบบหลังบ้าน → เครื่องขาย (POS) → ปุ่ม “ออก token”
-          แล้วคัดลอกลิงก์
-        </Text>
+          {posText("เอามาจากระบบหลังบ้าน → เครื่องขาย (POS) → ปุ่ม “ออก token” แล้วสแกน QR เพื่อเพิ่ม token อัตโนมัติ หรือคัดลอกลิงก์มาวาง") + " "}</Text>
 
         <TextInput
           value={input}
           onChangeText={setInput}
           placeholder={
-            'bmspos://pair?t=pos_...\nหรือ https://ร้านของคุณ/pos?t=pos_...\nหรือวาง token ที่ขึ้นต้นด้วย pos_'
+            posText("bmspos://pair?t=pos_...\nหรือ https://ร้านของคุณ/pos?t=pos_...\nหรือวาง token ที่ขึ้นต้นด้วย pos_")
           }
           placeholderTextColor={colors.textSoft}
           multiline
@@ -413,28 +580,24 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
 
         {/* บอกผลการแกะทันทีที่พิมพ์ — กด "บันทึก" แล้วค่อยรู้ว่าลิงก์ผิดคือการเสียเวลาเปล่า
             และคนจะไม่รู้ว่าผิดตรงไหนของลิงก์ */}
-        {parsed && !parsed.ok && (
+        {((parsed && !parsed.ok) || codeError) && (
           <Text
             style={[
               typography.caption,
               { color: colors.danger, marginTop: spacing.sm },
             ]}
           >
-            {parsed.error}
+            {parsed && !parsed.ok ? parsed.error : codeError}
           </Text>
         )}
-        {parsed?.ok && (
+        {(parsed?.ok || (codeParsed?.ok && !typedCode && !codeError)) && (
           <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
             <FieldRow
-              label="token ที่อ่านได้"
-              value={maskToken(parsed.token)}
-            />
-            <FieldRow
-              label="เซิร์ฟเวอร์จากลิงก์"
+              label={posText("เซิร์ฟเวอร์จากลิงก์")}
               value={
                 parsedServer
                   ? displayHost(parsedServer)
-                  : 'ลิงก์นี้ไม่ได้พกมา — กรอกด้านล่าง'
+                  : posText("ลิงก์นี้ไม่ได้พกมา — กรอกด้านล่าง")
               }
             />
           </View>
@@ -442,7 +605,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
 
         {/* ช่องเซิร์ฟเวอร์โผล่เฉพาะตอนลิงก์ไม่พก origin มาให้ — ช่องที่ต้องกรอกทั้งที่ระบบรู้อยู่แล้ว
             คือช่องที่คนกรอกผิด */}
-        {parsed?.ok && !parsedServer && (
+        {((parsed?.ok && !parsedServer) || typedCode) && (
           <View style={{ marginTop: spacing.md }}>
             <Text
               style={[
@@ -450,8 +613,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
                 { color: colors.textMuted, marginBottom: spacing.xs },
               ]}
             >
-              ที่อยู่เซิร์ฟเวอร์
-            </Text>
+              {posText("ที่อยู่เซิร์ฟเวอร์") + " "}</Text>
             <TextInput
               value={serverInput}
               onChangeText={setServerInput}
@@ -469,20 +631,37 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
                 { color: colors.textSoft, marginTop: spacing.xs },
               ]}
             >
-              ไม่ต้องพิมพ์ https:// — เติมให้เอง (แอปไม่ยอมต่อแบบไม่เข้ารหัส
-              เพราะ token วิ่งไปกับทุกคำขอ)
-            </Text>
+              {posText("ไม่ต้องพิมพ์ https:// — เติมให้เอง (แอปไม่ยอมต่อแบบไม่เข้ารหัส เพราะ token วิ่งไปกับทุกคำขอ)") + " "}</Text>
           </View>
         )}
 
-        <Button
-          label={target ? 'บันทึกและใช้ token ใหม่นี้' : 'จับคู่เครื่อง'}
-          fullWidth
-          disabled={!canSave}
-          loading={saving}
-          style={{ marginTop: spacing.lg }}
-          onPress={onSave}
-        />
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'stretch',
+            gap: spacing.sm,
+            marginTop: spacing.lg,
+          }}
+        >
+          <Button
+            label={target ? posText("บันทึกและใช้ token ใหม่นี้") : posText("จับคู่เครื่อง")}
+            fullWidth
+            disabled={!canSave || scanning}
+            loading={saving}
+            style={{ flex: 1 }}
+            onPress={onSave}
+          />
+          <PairingScannerButton
+            target={target}
+            disabled={saving || status === 'LOADING' || status === 'UNAVAILABLE'}
+            pair={pair}
+            onBusyChange={setScanning}
+            onPaired={() => {
+              setInput('');
+              setServerInput('');
+            }}
+          />
+        </View>
       </Card>
 
       <Card>
@@ -492,23 +671,15 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
             { color: colors.textMuted, marginBottom: spacing.sm },
           ]}
         >
-          ข้อควรรู้
-        </Text>
+          {posText("ข้อควรรู้") + " "}</Text>
         <Bullet>
-          1 ไอแพด = 1 เครื่องขายในระบบ · ห้ามใช้ token เดียวกันหลายเครื่อง
-          เลขใบเสร็จรันต่อเครื่อง และเปิดกะค้างได้เครื่องละกะเดียว
-        </Bullet>
+          {posText("1 อุปกรณ์ = 1 เครื่องขายในระบบ · ห้ามใช้ token เดียวกันหลายเครื่อง เลขใบเสร็จรันต่อเครื่อง และเปิดกะค้างได้เครื่องละกะเดียว") + " "}</Bullet>
         <Bullet>
-          ออก token ใหม่ที่หน้าแอดมินเมื่อไร ตัวเก่าใช้ไม่ได้ทันที —
-          เป็นวิธีตัดเครื่องที่หายออกจากระบบ
-        </Bullet>
+          {posText("ออก token ใหม่ที่หน้าแอดมินเมื่อไร ตัวเก่าใช้ไม่ได้ทันที — เป็นวิธีตัดเครื่องที่หายออกจากระบบ") + " "}</Bullet>
         <Bullet>
-          สาขาเป็นของเครื่อง ไม่ใช่ของคน — เปลี่ยนสาขาต้องไปแก้ที่หน้าแอดมิน
-          ไม่ใช่ที่เครื่อง
-        </Bullet>
+          {posText("สาขาเป็นของเครื่อง ไม่ใช่ของคน — เปลี่ยนสาขาต้องไปแก้ที่หน้าแอดมิน ไม่ใช่ที่เครื่อง") + " "}</Bullet>
         <Bullet>
-          เครื่องจำ token ไว้จนกว่าจะกดเลิกจับคู่ ไม่ต้องใส่ใหม่ทุกวัน
-        </Bullet>
+          {posText("เครื่องจำ token ไว้จนกว่าจะกดเลิกจับคู่ ไม่ต้องใส่ใหม่ทุกวัน") + " "}</Bullet>
       </Card>
     </View>
   );
@@ -516,10 +687,11 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
   return (
     <ScreenContainer>
       <ScreenHeader
-        title="ตั้งค่าเครื่อง"
-        subtitle="ผูกไอแพดเครื่องนี้เข้ากับร้าน/สาขาในระบบ"
+        title={posText("ตั้งค่าเครื่อง")}
+        subtitle={posText("ผูกอุปกรณ์เครื่องนี้เข้ากับร้าน/สาขาในระบบ")}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
       />
+      <LanguageSelector />
       {isTablet ? (
         <View style={{ flex: 1, flexDirection: 'row', gap: spacing.lg }}>
           <ScrollView

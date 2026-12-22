@@ -1,5 +1,8 @@
+import { readBranchPrice, branchPrice } from "./branchPrices";
+import { usableLotSql, usableStockSql, inheritQualityHold } from "./lotQuality";
+import { validateTransferLotReceiptInTx } from "./lots";
 // =============================================================
-// BMS POS — ขายหน้าร้าน (channel = "pos")
+// BMS POS+ — ขายหน้าร้าน (channel = "pos")
 // -------------------------------------------------------------
 // POS ไม่ใช่ระบบใหม่ — เป็นช่องทางที่ 8 ที่เรียก business logic ตัวเดิม
 // ห้ามไฟล์นี้ INSERT/UPDATE bms_orders / bms_inventory เองนอกจากขั้นตอน
@@ -17,20 +20,32 @@
 // =============================================================
 
 import crypto from "crypto";
+import { requireCapacityForUpsert } from "./entitlements";
 import bcrypt from "bcryptjs";
 import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import { isPosPinValid } from "@pos-core/posPin";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { insertAuditInTx } from "./audit";
+import { assertManageablePosAccountInTx } from "./userAdmin";
+import { buildReturnFinancialSnapshot } from "./returnFinancialSnapshot";
 import { resetMenuAvailabilityForLocationInTx } from "./menuAvailability";
+import { lockKioskShiftReadinessInTx } from "./restaurantKioskReadiness";
+import { linkRetailKioskSaleInTx } from "./retailKioskSaleLink";
 import { refreshSessionFromGroupsInTx } from "./boardGameSessionStatus";
 import { createOrder, createOrderInTx, cancelOrder, type OrderItemInput } from "./orders";
+import { parsePosOpenItems, type PosOpenItem } from "./posOpenItems";
 import { resolveStockConsumptionInTx } from "./stockConsumption";
 import { cancelKitchenTicketsForOrderInTx, cancelKitchenTicketsForOrderItemsInTx, enqueueKitchenTicketsInTx } from "./kitchen";
+import { cancelPickupQueueForOrderInTx, formatPickupQueueNo } from "./pickupQueue";
 import { parseScaleBarcode } from "./barcode";
+import { currentWeightedKgRate, weightedKgLineCents, weightedKgMoney } from "./weightedKgPricing";
 import { POS_APPROVAL_PERMISSIONS } from "./posApprovals";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
 import { normalizePosReceiptName } from "./posReceiptDisplay";
+import { matchesPosReturnReplayLines, parsePosReturnOrderItemId } from "./posReturnReplay";
+import { hashKioskReservation, hashPosSaleRequest, storedPosSaleHashMatches } from "./posSaleRequest";
+import { boardGameReceiptNotes } from "./boardGameReceiptNotes";
 import { type PaymentMethod } from "./payments";
 import { orderRefundPaymentsForAllocation } from "@/lib/pos/refundAllocation";
 import { recordMovement, recordOrderMovements } from "./movements";
@@ -58,6 +73,7 @@ import { isPharmacistReviewableBlock } from "./pharmacy/productPolicyDecision";
 import { createProductReviewAssessmentOnce } from "./pharmacy/assessments";
 import {
   cashRoundingDelta,
+  applyOrderVatInTx,
   getVatSettings,
   issueAbbreviatedInvoiceInTx,
   issueCreditNote,
@@ -77,6 +93,7 @@ import { markRestockSubscriptionsPurchasedForOrder } from "./restockSubscription
 import { sendStaffMessage } from "./inbox";
 import { reportBmsFailure } from "./failureAlert";
 import { normalizeReceiptPrefix } from "./taxDocumentNumber";
+import { taxRequestUrl, taxRequestUnavailableReason } from "./taxRequestToken";
 import { cancelQueuedTaxDocumentInTx } from "./etax/queue";
 import {
   composeDiscounts,
@@ -94,6 +111,13 @@ import {
   shouldPrintMemberPoints,
   type OrderDiscountLine,
 } from "./membership";
+
+import { receiptPromotionNotes } from "./receiptPromotionNotes";
+import { promotionFromRow } from "./crossSkuPromotions";
+import { missingGiftReturns } from "@pos-core/crossSkuPromotion";
+import { normalizePricingSnapshot } from "./pricing";
+import { getEffectiveVatReference } from "./taxMaster";
+import { maskPhoneForDevice } from "./phoneMask";
 
 export const POS_CHANNEL = "pos" as const;
 const COUNTER_RETURN_UNSUPPORTED_CHANNELS = new Set([
@@ -118,10 +142,32 @@ export type PosDevice = {
   scannerMaxGapMs: number;
   active: boolean;
   lastSeenAt: string | null;
+  /** Last authoritative device edit; older client timestamps cannot prove branch assignment. */
+  updatedAt?: string | null;
 };
 
 function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/**
+ * Replace a device's bearer token inside the caller's tenant transaction. The previous token
+ * stops working when the transaction commits. Returns the new token once (only its hash is
+ * stored), or null when the device does not exist in this tenant. The caller audits.
+ */
+export async function rotatePosDeviceTokenInTx(
+  client: PoolClient,
+  tenantId: string,
+  deviceId: string
+): Promise<string | null> {
+  const token = `pos_${crypto.randomBytes(32).toString("base64url")}`;
+  const res = await client.query(
+    `UPDATE bms_pos_devices
+        SET token_hash = $3, token_issued_at = now(), updated_at = now()
+      WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, deviceId, hashToken(token)]
+  );
+  return res.rowCount ? token : null;
 }
 
 /**
@@ -130,16 +176,32 @@ function hashToken(token: string): string {
  */
 export async function issuePosDeviceToken(
   tenantId: string,
-  deviceId: string
+  deviceId: string,
+  writeContext?: { editorId?: string | number | null; auditActor?: string | null }
 ): Promise<{ token: string } | null> {
-  const token = `pos_${crypto.randomBytes(32).toString("base64url")}`;
-  const res = await query(
-    `UPDATE bms_pos_devices
-        SET token_hash = $3, token_issued_at = now(), updated_at = now()
-      WHERE tenant_id = $1 AND id = $2`,
-    [tenantId, deviceId, hashToken(token)]
-  );
-  return res.rowCount ? { token } : null;
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: writeContext?.editorId });
+    const token = await rotatePosDeviceTokenInTx(client, tenantId, deviceId);
+    if (!token) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    // Rotating a device credential and recording who did it are one sensitive mutation.
+    // An audit failure must leave the old token usable; never include either token in metadata.
+    await client.query(
+      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+       VALUES ($1, $2, 'pos.device.token.issue', $3, '{}'::jsonb)`,
+      [tenantId, writeContext?.auditActor ?? String(writeContext?.editorId ?? "system"), deviceId]
+    );
+    await client.query("COMMIT");
+    return { token };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -152,7 +214,7 @@ export async function authenticatePosDevice(token: string): Promise<PosDevice | 
   if (!raw) return null;
   const res = await query<any>(
     `SELECT id, tenant_id, location_id, code, name, registered_pos_no, receipt_prefix,
-            scanner_mode, scanner_prefix_key, scanner_suffix_key, scanner_max_gap_ms, active
+            scanner_mode, scanner_prefix_key, scanner_suffix_key, scanner_max_gap_ms, active, updated_at
        FROM bms_pos_devices
       WHERE token_hash = $1 AND active`,
     [hashToken(raw)]
@@ -179,6 +241,7 @@ export async function authenticatePosDevice(token: string): Promise<PosDevice | 
     scannerMaxGapMs: Number(r.scanner_max_gap_ms ?? 80),
     active: r.active,
     lastSeenAt: null,
+    ...(r.updated_at ? { updatedAt: new Date(r.updated_at).toISOString() } : {}),
   };
 }
 
@@ -227,7 +290,7 @@ export type PosOperationalReadiness = {
 
 /** ข้อเท็จจริงที่ตรวจจากฐานข้อมูลได้ก่อนเปิดเคาน์เตอร์ — ไม่แทน rehearsal/hardware checklist */
 export async function getPosOperationalReadiness(tenantId: string): Promise<PosOperationalReadiness> {
-  const [core, products, cashiers, refunds, vat] = await Promise.all([
+  const [core, products, cashiers, refunds, vat, vatReference] = await Promise.all([
     query<any>(
       `SELECT
          (SELECT COUNT(*) FROM bms_locations WHERE tenant_id = $1 AND active) AS active_locations,
@@ -242,13 +305,15 @@ export async function getPosOperationalReadiness(tenantId: string): Promise<PosO
          (SELECT COUNT(*)
             FROM bms_inventory i
            WHERE i.tenant_id = $1
-             AND i.current_stock - i.reserved_stock > 0
+             AND ${usableStockSql('i')} > 0
              AND EXISTS (
                SELECT 1 FROM bms_pos_devices d
                 WHERE d.tenant_id = i.tenant_id AND d.location_id = i.location_id AND d.active
              )) AS stocked_variants,
          (SELECT COUNT(*) FROM bms_products
-           WHERE tenant_id = $1 AND active AND vat_category = 'UNKNOWN') AS unknown_vat_products`
+           WHERE tenant_id = $1 AND active AND vat_category = 'UNKNOWN') AS unknown_vat_products,
+         (SELECT COUNT(*) FROM bms_product_packs pack
+           WHERE pack.tenant_id = $1 AND pack.active AND pack.unit_code IS NULL) AS unmapped_unit_packs`
       , [tenantId]
     ),
     query<any>(
@@ -273,6 +338,7 @@ export async function getPosOperationalReadiness(tenantId: string): Promise<PosO
       [tenantId]
     ),
     getVatSettings(tenantId),
+    getEffectiveVatReference("TH"),
   ]);
   const row = core.rows[0] ?? {};
   const productRow = products.rows[0] ?? {};
@@ -315,6 +381,13 @@ export async function getPosOperationalReadiness(tenantId: string): Promise<PosO
   if (result.openShifts > 0) result.warnings.push(`มีกะเปิดค้างอยู่ ${result.openShifts} กะ`);
   if (vat.vatRegistered && !vat.abbreviatedApproved) {
     result.warnings.push("ร้านจด VAT แต่ยังไม่ได้บันทึกการอนุมัติใช้ใบกำกับภาษีอย่างย่อ");
+  }
+  if (vat.vatRegistered && vatReference && Math.abs(vat.vatRate - vatReference.rate) > 0.0001) {
+    result.warnings.push(`อัตรา VAT ของร้าน ${vat.vatRate}% ไม่ตรงกับอัตราอ้างอิงที่มีผล ${vatReference.rate}% — ตรวจสอบการตั้งค่า (ไม่บล็อกการขาย)`);
+  }
+  const unmappedUnitPacks = Number(productRow.unmapped_unit_packs ?? 0);
+  if (unmappedUnitPacks > 0) {
+    result.warnings.push(`หน่วยขายที่ยังไม่ map รหัส UN/ECE สำหรับ e-Tax ${unmappedUnitPacks} รายการ (ไม่บล็อกการขาย)`);
   }
   result.ready = result.blockers.length === 0;
   return result;
@@ -369,6 +442,7 @@ export async function upsertPosDevice(
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: writeContext?.editorId });
+    await requireCapacityForUpsert(tenantId, "devices", input.code.trim(), client);
     // prefix คือส่วนเดียวของเลขใบกำกับอย่างย่อที่บอกว่ามาจากเครื่องไหน — สองเครื่องใช้
     // prefix เดียวกัน เลขจะชนกันได้ (taxDocumentNumber.ts ต่อรหัสเครื่องให้เองเพื่อไม่ให้
     // การขายล้ม แต่รูปแบบเลขจะเปลี่ยน) · ตรวจเฉพาะตอน "เปลี่ยน" prefix เท่านั้น
@@ -457,6 +531,7 @@ export async function upsertPosDevice(
 // ---------------------------------------------------------------
 
 export type PosScanHit = {
+  barcode?: string | null;
   sku: string;
   productName: string;
   /** ชื่อสั้นสำหรับพิมพ์ใบเสร็จ (ยังไม่มีคอลัมน์แยก — ใช้ชื่อเต็มไปก่อน) */
@@ -480,6 +555,8 @@ export type PosScanHit = {
   priceTiers: PriceTier[];
   /** true = ต้องระบุเลขเครื่องครบทุกชิ้นก่อนขาย (8.3) — จอต้องกางช่องกรอกให้ */
   serialTracked: boolean;
+  /** Server-derived eligibility for native cash-only emergency offline sales. */
+  offlineRetailEligible: boolean;
   /**
    * โปรที่ใช้งานอยู่ของสินค้านี้ (8.7) — ส่งให้จอพรีวิวยอดด้วยกฎเดียวกับ createOrder
    * null = ไม่มีโปร หรือหมดช่วงเวลาไปแล้ว
@@ -507,6 +584,110 @@ export type PosScanHit = {
   /** Raw prefix-22 label; the server re-parses this at commit. */
   scaleBarcode?: string | null;
 };
+
+/**
+ * A product-level barcode/SKU identifies the product, but not one of several active variants.
+ *
+ * This is intentionally different from "not found": adapters must ask the cashier to choose the
+ * real catalog variant instead of silently picking an alphabetical minimum. Exact pack barcodes
+ * still resolve immediately because `bms_product_packs.size` already identifies the variant.
+ */
+export class PosVariantSelectionRequiredError extends Error {
+  readonly code = "POS_VARIANT_SELECTION_REQUIRED";
+
+  constructor(
+    readonly sku: string,
+    readonly productName: string,
+  ) {
+    super(`${productName} (${sku}) มีหลายไซซ์ กรุณาเลือกไซซ์ก่อนเพิ่มสินค้า`);
+    this.name = "PosVariantSelectionRequiredError";
+  }
+}
+
+export function isPosVariantSelectionRequiredError(
+  error: unknown,
+): error is PosVariantSelectionRequiredError {
+  return error instanceof PosVariantSelectionRequiredError
+    || (error instanceof Error
+      && (error as Error & { code?: unknown }).code === "POS_VARIANT_SELECTION_REQUIRED");
+}
+
+export type PosVariantChoice = {
+  size: string;
+  available: number;
+  price: number;
+  stockTracked: boolean;
+};
+
+/**
+ * Catalog-authoritative choices shown only after a generic code matches a multi-variant product.
+ * A variant does not need an inventory row: RECIPE/NON_STOCK products deliberately keep their own
+ * inventory at zero, while DIRECT products remain visibly disabled when the branch has no stock.
+ */
+export async function listPosVariantChoices(
+  tenantId: string,
+  productSku: string,
+  locationId: string,
+): Promise<PosVariantChoice[]> {
+  const result = await query<{
+    size: string;
+    available: string;
+    price: string;
+    stock_tracked: boolean;
+  }>(
+    `WITH product AS (
+       SELECT p.tenant_id, p.sku, p.price, p.is_bundle,
+              COALESCE(policy.stock_policy, 'DIRECT') AS stock_policy
+         FROM bms_products p
+         LEFT JOIN bms_product_stock_policies policy
+           ON policy.tenant_id = p.tenant_id AND policy.product_sku = p.sku
+        WHERE p.tenant_id = $1 AND p.sku = $2 AND p.active
+     ), choices AS (
+       SELECT variant.code AS size, variant.sort_order
+         FROM bms_product_variants variant
+        WHERE variant.tenant_id = $1 AND variant.product_sku = $2 AND variant.active
+       UNION ALL
+       SELECT DISTINCT inventory.size, 2147483647 AS sort_order
+         FROM bms_inventory inventory
+        WHERE inventory.tenant_id = $1 AND inventory.product_sku = $2
+          AND NOT EXISTS (
+            SELECT 1 FROM bms_product_variants variant
+             WHERE variant.tenant_id = $1 AND variant.product_sku = $2 AND variant.active
+          )
+     )
+     SELECT choices.size,
+            COALESCE(SUM(${usableStockSql('inventory')}), 0)::text
+              AS available,
+            COALESCE(sized.price, shared.price, product.price)::text AS price,
+            NOT (
+              COALESCE(product.is_bundle, FALSE)
+              OR product.stock_policy IN ('RECIPE', 'NON_STOCK')
+            ) AS stock_tracked
+       FROM product
+       JOIN choices ON TRUE
+       LEFT JOIN bms_inventory inventory
+         ON inventory.tenant_id = product.tenant_id
+        AND inventory.product_sku = product.sku
+        AND upper(inventory.size) = upper(choices.size)
+        AND inventory.location_id = $3
+       LEFT JOIN bms_product_packs sized
+         ON sized.tenant_id = product.tenant_id AND sized.product_sku = product.sku
+        AND upper(sized.size) = upper(choices.size) AND sized.is_base AND sized.active
+       LEFT JOIN bms_product_packs shared
+         ON shared.tenant_id = product.tenant_id AND shared.product_sku = product.sku
+        AND shared.size IS NULL AND shared.is_base AND shared.active
+      GROUP BY choices.size, choices.sort_order, sized.price, shared.price, product.price,
+               product.is_bundle, product.stock_policy
+      ORDER BY choices.sort_order, choices.size`,
+    [tenantId, productSku, locationId],
+  );
+  return Promise.all(result.rows.map(async (row) => ({
+    size: row.size,
+    available: Math.max(0, Number(row.available) || 0),
+    price: await readBranchPrice(tenantId,locationId,productSku,row.size) ?? Number(row.price),
+    stockTracked: row.stock_tracked,
+  })));
+}
 
 /**
  * Whether a variant's own `bms_inventory` row is the real selling ceiling.
@@ -544,9 +725,9 @@ export async function getPosVariantAvailable(
   size: string,
 ): Promise<number> {
   const stock = await query<{ available: string }>(
-    `SELECT (current_stock - reserved_stock) AS available
-       FROM bms_inventory
-      WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4`,
+    `SELECT ${usableStockSql('i')} AS available
+       FROM bms_inventory i
+      WHERE i.tenant_id = $1 AND i.location_id = $2 AND i.product_sku = $3 AND i.size = $4`,
     [tenantId, locationId, productSku, size],
   );
   return stock.rowCount ? Number(stock.rows[0].available) : 0;
@@ -570,8 +751,12 @@ export async function resolvePosScan(
     locationId?: string | null;
     packCode?: string | null;
     surface?: "RETAIL_POS" | "RESTAURANT_POS";
+    /** Keep a kiosk accept quote on the same tenant transaction as the order. */
+    client?: PoolClient;
   } = {}
 ): Promise<PosScanHit | null> {
+  const reader: { query: typeof query } = opts.client
+    ? { query: opts.client.query.bind(opts.client) as typeof query } : { query };
   const rawBarcode = code.trim();
   if (!rawBarcode) return null;
   // ห้าม toUpperCase() — ไซซ์จริงมีตัวพิมพ์เล็ก ("150 ml", "60 ml") การแปลงเป็น
@@ -595,8 +780,8 @@ export async function resolvePosScan(
   // grams moves the wrong amount of stock while everything on screen still looks right.
   const scale = parseScaleBarcode(rawBarcode);
   if (scale && scale.kind === "WEIGHT" && scale.grams > 0
-      && await isCapabilityEnabledInTx({ query }, tenantId, "WEIGHTED_PRODUCT")) {
-    const mapped = await query<{ sku: string; scale_size: string; display_unit: string | null }>(
+      && await isCapabilityEnabledInTx(reader, tenantId, "WEIGHTED_PRODUCT")) {
+    const mapped = await reader.query<{ sku: string; scale_size: string; display_unit: string | null }>(
       `SELECT p.sku, sp.scale_size, sp.display_unit
          FROM bms_product_stock_policies sp
          JOIN bms_products p
@@ -626,7 +811,7 @@ export async function resolvePosScan(
     }
   }
 
-  const res = await query<{
+  const res = await reader.query<{
     sku: string;
     name: string;
     base_price: string;
@@ -634,12 +819,20 @@ export async function resolvePosScan(
     unit_name: string | null;
     base_qty: number | null;
     pack_price: string | null;
+    barcode: string | null;
     size: string | null;
+    stock_policy: string;
+    is_bundle: boolean;
+    serial_tracked: boolean;
   }>(
     `SELECT p.sku,
             p.name,
             p.price                                  AS base_price,
+            CASE WHEN k.pack_code IS NOT NULL AND k.pack_code <> 'BASE'
+              THEN k.barcode ELSE COALESCE(k.barcode, p.barcode) END AS barcode,
             p.serial_tracked,
+            p.is_bundle,
+            COALESCE(policy.stock_policy, 'DIRECT') AS stock_policy,
             k.pack_code,
             k.unit_name,
             k.base_qty,
@@ -661,22 +854,36 @@ export async function resolvePosScan(
                   AND variant.active AND upper(variant.code) = upper($3::text)
                 LIMIT 1),
               -- 2. บาร์โค้ดที่ยิงมาเป็นของหน่วยขายที่ผูกไซซ์ไว้แล้ว (7.93)
-              --    นี่คือทางปกติของระบบค้าปลีก: 1 บาร์โค้ด = 1 หน่วยขาย
-              k.size,
-              -- 3. ตกมาถึงนี่คือบาร์โค้ดเก่าที่ยังผูกกับสินค้าไม่ใช่หน่วยขาย
-              --    เลือกไซซ์แรกตามตัวอักษร — ต้องนิ่ง ห้ามขึ้นกับสต็อก ไม่งั้น
-              --    ยิงขวดเดิมวันนี้กับพรุ่งนี้ได้คนละขนาด
-              (SELECT min(i.size) FROM bms_inventory i
-                WHERE i.tenant_id = p.tenant_id AND i.product_sku = p.sku
-                  AND ($4::uuid IS NULL OR i.location_id = $4)),
-              -- 4. ยังไม่มีแถวสต็อกเลย (เมนู NON_STOCK/RECIPE ที่ยังไม่เคยขาย) —
-              --    ตัวเลือกในแคตตาล็อก (9.51) คือความจริงของไซซ์ ไม่ใช่ตารางสต็อก
-              --    กิ่งนี้ทำงานเฉพาะตอนสามกิ่งบนได้ NULL ซึ่งวันนี้แปลว่าสแกนไม่ได้อยู่แล้ว
+              --    ใช้ได้ทันทีเมื่อเป็นบาร์โค้ด pack ที่แยกจากรหัสระดับสินค้า หรือเมื่อ
+              --    ผู้เรียกระบุ packCode ตอน revalidate ตะกร้าแล้ว · ข้อมูล legacy เคย copy
+              --    p.barcode ไปไว้ที่ base pack ของไซซ์แรกตามตัวอักษร ถ้ายอมให้แถวนั้นชนะ
+              --    สินค้า S/L จะยังถูกตีความเป็น L โดยไม่มีหลักฐานว่าคนยิงต้องการ L
+              CASE
+                WHEN $5::text IS NOT NULL OR p.barcode IS DISTINCT FROM $2 THEN k.size
+                ELSE NULL
+              END,
+              -- 3. รหัสระดับสินค้าเลือกเองได้เฉพาะเมื่อ catalog มีไซซ์เดียวจริง ๆ
+              --    min(code) แบบเดิมทำให้สินค้า S/L ถูกเลือกเป็น L ตามตัวอักษร ทั้งที่
+              --    โปรโมชั่นหรือชิ้นที่ลูกค้าถืออาจเป็น S — หลายไซซ์ต้องให้คนเลือก
               (SELECT min(variant.code) FROM bms_product_variants variant
                 WHERE variant.tenant_id = p.tenant_id AND variant.product_sku = p.sku
-                  AND variant.active)
+                  AND variant.active
+                HAVING count(DISTINCT upper(variant.code)) = 1),
+              -- 4. รองรับฐาน legacy ที่ยังไม่มี catalog variant: เลือกได้เมื่อสาขานี้มี
+              --    แถวไซซ์เดียวเท่านั้น และห้าม fallback กิ่งนี้ถ้ามี catalog หลายไซซ์
+              (SELECT min(i.size) FROM bms_inventory i
+                WHERE i.tenant_id = p.tenant_id AND i.product_sku = p.sku
+                  AND ($4::uuid IS NULL OR i.location_id = $4)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM bms_product_variants variant
+                     WHERE variant.tenant_id = p.tenant_id
+                       AND variant.product_sku = p.sku AND variant.active
+                  )
+                HAVING count(DISTINCT upper(i.size)) = 1)
             )                                        AS size
        FROM bms_products p
+       LEFT JOIN bms_product_stock_policies policy
+         ON policy.tenant_id = p.tenant_id AND policy.product_sku = p.sku
        LEFT JOIN bms_product_packs k
         ON k.tenant_id = p.tenant_id AND k.product_sku = p.sku
         AND (k.barcode = $2 OR (
@@ -705,31 +912,35 @@ export async function resolvePosScan(
   );
 
   const row = res.rows[0];
-  if (!row || !row.size) return null;
+  if (!row) return null;
+  if (!row.size) {
+    throw new PosVariantSelectionRequiredError(row.sku, row.name);
+  }
 
   // 9.61: โปรของสาขาทับโปรทั้งร้าน · `LIMIT 1` เดิมใช้ไม่ได้แล้ว เพราะตอนนี้ SKU เดียว
   // มีได้สองแถว (ทั้งร้าน + สาขานี้) แล้วแถวที่ได้จะขึ้นกับลำดับที่ Postgres บังเอิญคืนมา
-  const promoRes = await query<any>(
-    `SELECT location_id, kind, buy_qty, get_qty, bundle_price FROM bms_product_promotions
-      WHERE tenant_id = $1 AND product_sku = $2 AND active
+  const promoRes = await reader.query<any>(
+    `SELECT promo.* FROM bms_product_promotions promo
+      WHERE tenant_id = $1 AND (product_sku = $2 OR to_jsonb(promo)->>'gift_sku' = $2) AND active
         AND (location_id IS NULL OR location_id = $3)
         AND (starts_at IS NULL OR starts_at <= now())
         AND (ends_at   IS NULL OR ends_at   >  now())`,
     [tenantId, row.sku, opts.locationId ?? null]
   );
   const promotion: Promotion | null = pickPromotionForLocation(
-    promoRes.rows.map((promoRow: any) => ({
+    promoRes.rows.flatMap((promoRow: any) => {
+      if (promoRow.sales_surface && promoRow.sales_surface!==salesSurface) return [];
+      const promotion = promotionFromRow(promoRow);
+      return !promotion || (promotion.kind === "BUY_A_GET_B" && salesSurface !== "RETAIL_POS") ? [] : [{
       locationId: promoRow.location_id ?? null,
-      promotion: promoRow.kind === "BUY_X_GET_Y"
-        ? { kind: "BUY_X_GET_Y" as const, buyQty: Number(promoRow.buy_qty), getQty: Number(promoRow.get_qty) }
-        : { kind: "N_FOR_PRICE" as const, buyQty: Number(promoRow.buy_qty), bundlePrice: Number(promoRow.bundle_price) },
-    })),
+      promotion,
+    }]; }),
     opts.locationId ?? null
   );
 
   // 9.65: บันไดของสาขาแทนที่บันไดของทั้งร้าน — ตัดสินด้วย pickPriceTiersForLocation()
   // ตัวเดียวกับ createOrder ตอน commit (สองสูตรจะ drift แล้วเป็น PAYMENT_MISMATCH)
-  const tierRes = await query<{
+  const tierRes = await reader.query<{
     location_id: string | null; min_qty: number; unit_price: string | null;
     scope: PriceTier["scope"]; discount_pct: string | null; size: string | null;
   }>(
@@ -752,9 +963,9 @@ export async function resolvePosScan(
     opts.locationId ?? null
   );
 
-  const modifierEnabled = await isCapabilityEnabledInTx({ query }, tenantId, "MODIFIER");
+  const modifierEnabled = await isCapabilityEnabledInTx(reader, tenantId, "MODIFIER");
   const modifierRes = modifierEnabled
-    ? await query<{
+    ? await reader.query<{
         code: string; name: string; price_delta: string; group_code: string; group_name: string;
         selection_type: "SINGLE" | "MULTIPLE"; min_select: number; max_select: number | null;
         default_selected: boolean;
@@ -777,9 +988,9 @@ export async function resolvePosScan(
         default_selected: boolean;
       }> };
 
-  const basePrice = await getVariantBasePrice(tenantId, row.sku, row.size);
+  const basePrice = await getVariantBasePriceInTx(reader, tenantId, row.sku, row.size, opts.locationId);
   if (basePrice == null) return null;
-  const packOptions = await query<{
+  const packOptions = await reader.query<{
     pack_code: string;
     unit_name: string | null;
     base_qty: number;
@@ -795,25 +1006,35 @@ export async function resolvePosScan(
   const baseQty = embeddedBaseQty ?? row.base_qty ?? 1;
   // pack ไม่ตั้งราคาไว้ → ราคาต่อ pack = ราคาต่อหน่วยฐาน × base_qty (ไม่มีส่วนลดยกกล่อง)
   const resolvedPackCode = row.pack_code ?? "BASE";
+  const branchPackPrice = await branchPrice(reader,tenantId,opts.locationId,row.sku,row.size,resolvedPackCode);
+  for (const pack of packOptions.rows) {
+    const override=await branchPrice(reader,tenantId,opts.locationId,row.sku,row.size,pack.pack_code);
+    if(override!=null) pack.price=String(override);
+  }
+  const weightedRate = scaleBarcode ? await currentWeightedKgRate(reader,tenantId,row.sku,row.size) : null;
   const packPrice = scaleBarcode
-    ? basePrice * baseQty
+    ? weightedRate ? weightedKgMoney(weightedKgLineCents(weightedRate.rateCents,baseQty)) : basePrice * baseQty
     : resolvedPackCode === "BASE"
     ? basePrice
-    : row.pack_price != null ? Number(row.pack_price) : basePrice * baseQty;
+    : branchPackPrice ?? (row.pack_price != null ? Number(row.pack_price) : basePrice * baseQty);
 
   return {
     sku: row.sku,
     productName: row.name,
     receiptName: row.name,
+    barcode: row.barcode ?? null,
     size: row.size,
     packCode: resolvedPackCode,
-    unitName: scaleUnitName ?? row.unit_name ?? "ชิ้น",
+    unitName: weightedRate ? "กรัม" : scaleUnitName ?? row.unit_name ?? "ชิ้น",
     baseQty,
     packPrice,
     basePrice,
-    priceTiers,
-    serialTracked: (row as any).serial_tracked === true,
-    promotion,
+    priceTiers: weightedRate ? [] : priceTiers,
+    serialTracked: row.serial_tracked === true,
+    offlineRetailEligible: !row.is_bundle && !row.serial_tracked
+      && (row.stock_policy === "DIRECT" || row.stock_policy === "PACK")
+      && !scaleBarcode,
+    promotion: weightedRate ? null : promotion,
     modifiers: modifierRes.rows.map((modifier) => ({
       code: modifier.code,
       name: modifier.name,
@@ -875,7 +1096,7 @@ export async function listPosCashiers(tenantId: string): Promise<PosCashier[]> {
             (u.pos_pin_hash IS NOT NULL) AS has_pin
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
-      WHERE u.tenant_id = $1
+      WHERE u.tenant_id = $1 AND u.is_platform_admin = FALSE
         AND (
           r.name = 'Administrator'
           OR EXISTS (
@@ -926,7 +1147,7 @@ export async function listPosApprovers(
             END AS approvals
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
-      WHERE u.tenant_id = $1
+      WHERE u.tenant_id = $1 AND u.is_platform_admin = FALSE
         AND (
           r.name = 'Administrator'
           OR EXISTS (
@@ -963,7 +1184,7 @@ export async function listPosKitchenOperators(tenantId: string): Promise<PosCash
             (u.pos_pin_hash IS NOT NULL) AS has_pin
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
-      WHERE u.tenant_id = $1
+      WHERE u.tenant_id = $1 AND u.is_platform_admin = FALSE
         AND (
           r.name = 'Administrator'
           OR EXISTS (
@@ -993,7 +1214,7 @@ export async function listPosPurchaseReceivers(tenantId: string): Promise<PosCas
             (u.pos_pin_hash IS NOT NULL) AS has_pin
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
-      WHERE u.tenant_id = $1
+      WHERE u.tenant_id = $1 AND u.is_platform_admin = FALSE
         AND (
           r.name = 'Administrator'
           OR EXISTS (
@@ -1036,16 +1257,23 @@ export async function setCashierAccountMode(
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actingUserId });
-    const target = await client.query<{ role_name: string | null }>(
-      `SELECT r.name AS role_name FROM users u LEFT JOIN roles r ON r.id = u.role_id
+    await assertManageablePosAccountInTx(client, tenantId, userId, actingUserId);
+    const target = await client.query<{ role_name: string | null; is_platform_admin: boolean }>(
+      `SELECT r.name AS role_name, u.is_platform_admin FROM users u LEFT JOIN roles r ON r.id = u.role_id
         WHERE u.tenant_id = $1 AND u.id = $2 FOR UPDATE OF u`,
       [tenantId, userId]
     );
     if (!target.rowCount) throw new Error("ไม่พบพนักงานคนนี้ในร้าน");
-    if (posOnly && target.rows[0].role_name === "Administrator") {
-      throw new Error("ตั้ง Administrator เป็นบัญชีเฉพาะหน้าร้านไม่ได้");
+    if (posOnly && (target.rows[0].role_name === "Administrator" || target.rows[0].is_platform_admin)) {
+      throw new Error("ตั้งผู้ดูแลระบบเป็นบัญชีเฉพาะหน้าร้านไม่ได้");
     }
-    await client.query(`UPDATE users SET pos_only = $3 WHERE tenant_id = $1 AND id = $2`, [tenantId, userId, posOnly]);
+    await client.query(
+      `UPDATE users SET pos_only = $3,
+          admin_session_version = CASE WHEN pos_only IS DISTINCT FROM $3
+            THEN admin_session_version + 1 ELSE admin_session_version END
+        WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, userId, posOnly]
+    );
     await client.query(
       `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
        VALUES ($1,$2,$3,$4,$5)`,
@@ -1069,7 +1297,7 @@ export async function listTenantStaff(tenantId: string): Promise<PosCashier[]> {
             (u.pos_pin_hash IS NOT NULL) AS has_pin
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
-      WHERE u.tenant_id = $1
+      WHERE u.tenant_id = $1 AND u.is_platform_admin = FALSE
       ORDER BY r.name NULLS LAST, u.name NULLS LAST, u.email`,
     [tenantId]
   );
@@ -1108,6 +1336,7 @@ export async function setCashierPin(
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actingUserId ?? userId });
+    if (actingUserId) await assertManageablePosAccountInTx(client, tenantId, userId, actingUserId);
     const res = await client.query(
       `UPDATE users
           SET pos_pin_hash = $3, pos_pin_set_at = now(),
@@ -1138,6 +1367,7 @@ export async function clearCashierPin(
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actingUserId ?? userId });
+    if (actingUserId) await assertManageablePosAccountInTx(client, tenantId, userId, actingUserId);
     const res = await client.query(
       `UPDATE users SET pos_pin_hash = NULL, pos_pin_set_at = NULL,
                         pos_pin_failures = 0, pos_pin_locked_until = NULL
@@ -1258,6 +1488,20 @@ export async function cashierHasPermission(
     [tenantId, userId, permission]
   );
   return Boolean(res.rows[0]?.has_permission);
+}
+
+/** Optional staff branch restriction, in addition to device and role authorization. */
+export async function cashierCanAccessLocation(tenantId: string, userId: string, locationId: string) {
+  const result = await query<{ allowed: boolean }>(
+    `SELECT NOT EXISTS (
+       SELECT 1 FROM bms_user_allowed_locations WHERE tenant_id = $1 AND user_id = $2
+     ) OR EXISTS (
+       SELECT 1 FROM bms_user_allowed_locations
+        WHERE tenant_id = $1 AND user_id = $2 AND location_id = $3
+     ) AS allowed`,
+    [tenantId, userId, locationId]
+  );
+  return result.rows[0]?.allowed === true;
 }
 
 async function cashierHasPermissionInTx(
@@ -1381,6 +1625,7 @@ export async function openPosShift(input: {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: input.openedBy });
+    await lockKioskShiftReadinessInTx(client, tenantId, device.rows[0].location_id);
     // Opening service is one of the two reset signals for "sold out today". Keep it in
     // the shift transaction so a failed shift-open never silently reopens the menu.
     const reopenedMenuCount = await resetMenuAvailabilityForLocationInTx(
@@ -1393,17 +1638,18 @@ export async function openPosShift(input: {
       [tenantId, device.rows[0].location_id, deviceId, input.openedBy,
         openingFloat, input.pharmacistUserId ?? null]
     );
-    await client.query(
-      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
-       VALUES ($1, $2, 'pos.shift.open', $3, $4)`,
-      [tenantId, input.openedBy, res.rows[0].id, JSON.stringify({
+    await insertAuditInTx(client, {
+      tenantId, actor: input.openedBy, actorKind: "STAFF", actorUserId: input.openedBy,
+      action: "pos.shift.open", target: res.rows[0].id, targetKind: "POS_SHIFT",
+      source: "POS_SERVICE", eventKey: `pos.shift.open:${res.rows[0].id}`,
+      meta: {
         deviceId,
         locationId: device.rows[0].location_id,
         openingFloat,
         pharmacistUserId: input.pharmacistUserId ?? null,
         reopenedMenuCount,
-      })]
-    );
+      },
+    });
     await client.query("COMMIT");
     return { status: "OPENED", shift: mapShift(res.rows[0]) };
   } catch (err) {
@@ -1476,6 +1722,11 @@ export type PosShiftOverviewFilters = {
   signal?: "VARIANCE" | "STALE_OPEN" | "PENDING_REFUND" | "OPEN_EXPENSE" | "RETURN" | "VOID" | "NO_SALE" | "ALL" | null;
   limit?: number | null;
   offset?: number | null;
+  /**
+   * Server-resolved branch scope of the caller (`allowedLocationIdsForUser`). `null`/omitted =
+   * every branch; an array limits rows, totals and filter options to those branches.
+   */
+  allowedLocationIds?: string[] | null;
 };
 
 export type PosShiftOverviewRow = {
@@ -1585,6 +1836,10 @@ function buildPosShiftOverviewWhere(filters: PosShiftOverviewFilters) {
   if (typeof filters.locationId === "string" && filters.locationId) {
     params.push(filters.locationId);
     where.push(`s.location_id = $${params.length}::uuid`);
+  }
+  if (Array.isArray(filters.allowedLocationIds)) {
+    params.push(filters.allowedLocationIds);
+    where.push(`s.location_id = ANY($${params.length}::uuid[])`);
   }
   if (typeof filters.deviceId === "string" && filters.deviceId) {
     params.push(filters.deviceId);
@@ -1844,6 +2099,8 @@ export async function listPosShiftOverview(
   where.params[0] = tenantId;
   const baseSql = posShiftOverviewBaseSql(where.whereSql);
   const vat = await getVatSettings(tenantId);
+  // Filter options follow the same branch scope as the rows (null = every branch).
+  const scope = Array.isArray(filters.allowedLocationIds) ? filters.allowedLocationIds : null;
 
   const [rows, summary, options] = await Promise.all([
     query<any>(
@@ -1877,18 +2134,29 @@ export async function listPosShiftOverview(
     Promise.all([
       query<any>(
         `SELECT id, name, branch_code FROM bms_locations
-          WHERE tenant_id = $1 ORDER BY is_head_office DESC, name`,
-        [tenantId]
+          WHERE tenant_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+          ORDER BY is_head_office DESC, name`,
+        [tenantId, scope]
       ),
       query<any>(
         `SELECT id, location_id, code, name FROM bms_pos_devices
-          WHERE tenant_id = $1 ORDER BY code`,
-        [tenantId]
+          WHERE tenant_id = $1 AND ($2::uuid[] IS NULL OR location_id = ANY($2::uuid[]))
+          ORDER BY code`,
+        [tenantId, scope]
       ),
       query<any>(
         `SELECT DISTINCT u.id, COALESCE(u.name, u.email) AS label
            FROM users u
           WHERE u.tenant_id = $1
+            AND ($2::uuid[] IS NULL OR EXISTS (
+              SELECT 1 FROM bms_pos_shifts ss
+               WHERE ss.tenant_id = u.tenant_id
+                 AND ss.location_id = ANY($2::uuid[])
+                 AND (ss.opened_by = u.id OR ss.closed_by = u.id OR ss.pharmacist_user_id = u.id
+                      OR EXISTS (SELECT 1 FROM bms_orders so
+                                  WHERE so.tenant_id = ss.tenant_id AND so.pos_shift_id = ss.id
+                                    AND so.cashier_user_id = u.id))
+            ))
             AND EXISTS (
               SELECT 1 FROM bms_pos_shifts s
                WHERE s.tenant_id = u.tenant_id
@@ -1916,7 +2184,7 @@ export async function listPosShiftOverview(
                WHERE n.tenant_id = u.tenant_id AND n.actor_user_id = u.id
             )
           ORDER BY label`,
-        [tenantId]
+        [tenantId, scope]
       ),
     ]),
   ]);
@@ -2034,6 +2302,24 @@ export async function getPosShiftReturnSummary(tenantId: string, deviceId: strin
  * (amount ของ payment คือยอดบิล ไม่ใช่เงินที่ยื่นมา → เงินทอนหักไปแล้วในตัว)
  * ส่วนต่างคำนวณโดยฐานข้อมูล (generated column) ไม่ให้แอปคิดเอง
  */
+/** Branch of a POS device, for admin-side branch-scope checks (null = no such device). */
+export async function posDeviceLocationId(tenantId: string, deviceId: string): Promise<string | null> {
+  const res = await query<{ location_id: string }>(
+    `SELECT location_id FROM bms_pos_devices WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, deviceId]
+  );
+  return res.rows[0]?.location_id ?? null;
+}
+
+/** Branch of a POS shift, for admin-side branch-scope checks (null = no such shift). */
+export async function posShiftLocationId(tenantId: string, shiftId: string): Promise<string | null> {
+  const res = await query<{ location_id: string }>(
+    `SELECT location_id FROM bms_pos_shifts WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, shiftId]
+  );
+  return res.rows[0]?.location_id ?? null;
+}
+
 export async function closePosShift(input: {
   tenantId: string;
   shiftId: string;
@@ -2050,8 +2336,8 @@ export async function closePosShift(input: {
   try {
     await beginTenantTx(client, input.tenantId);
 
-    const open = await client.query<{ id: string; opening_float: string }>(
-      `SELECT id, opening_float FROM bms_pos_shifts
+    const open = await client.query<{ id: string; opening_float: string; location_id: string }>(
+      `SELECT id, opening_float, location_id FROM bms_pos_shifts
         WHERE tenant_id = $1 AND id = $2 AND status = 'OPEN' FOR UPDATE`,
       [input.tenantId, input.shiftId]
     );
@@ -2059,6 +2345,7 @@ export async function closePosShift(input: {
       await client.query("ROLLBACK");
       return { status: "NOT_OPEN" };
     }
+    await lockKioskShiftReadinessInTx(client, input.tenantId, open.rows[0].location_id);
 
     const pendingRefunds = await client.query<{ count: string; amount: string }>(
       `SELECT COUNT(*)::text AS count, COALESCE(SUM(a.amount), 0)::text AS amount
@@ -2118,18 +2405,19 @@ export async function closePosShift(input: {
     // ปิดกะคือจังหวะที่ผู้จัดการเซ็นรับเงินจากแคชเชียร์ — เงินขาด/เกินต้องมีบรรทัด
     // ของตัวเองใน audit log ไม่ใช่อยู่แค่ในคอลัมน์ของกะที่ต้องรู้ก่อนว่าจะไปหาที่ไหน
     const counted = Math.max(0, Number(input.countedCash));
-    await client.query(
-      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
-       VALUES ($1, $2, 'pos.shift.close', $3, $4)`,
-      [input.tenantId, input.closedBy, input.shiftId, JSON.stringify({
+    await insertAuditInTx(client, {
+      tenantId: input.tenantId, actor: input.closedBy, actorKind: "STAFF", actorUserId: input.closedBy,
+      action: "pos.shift.close", target: input.shiftId, targetKind: "POS_SHIFT",
+      source: "POS_SERVICE", eventKey: `pos.shift.close:${input.shiftId}`,
+      meta: {
         expectedCash: expected,
         countedCash: counted,
         variance: Math.round((counted - expected) * 100) / 100,
         cashIn,
         cashOut,
         partialReturnCashOut,
-      })]
-    );
+      },
+    });
 
     await client.query("COMMIT");
     return { status: "CLOSED", shift: mapShift(res.rows[0]), partialReturnCashOut, cashIn, cashOut };
@@ -2181,11 +2469,14 @@ export type PosSaleInput = {
   cashierUserId: string;
   /** สร้างที่เครื่อง: {device}-{shift}-{seq} — ยิงซ้ำต้องได้บิลเดิม ไม่ใช่บิลใหม่ */
   idempotencyKey: string;
+  /** Server-derived, accepted food_beverage proposal. The sale key is fixed to this ID. */
+  retailKioskSubmissionId?: string | null;
   /** เวลาที่รับเงินจริงขณะเครื่องติดต่อ BMS ไม่ได้; ใช้เฉพาะ retail cash offline tender */
   offlineTenderedAt?: string | null;
   /** SALE = รับเต็มยอดและส่งของทันที; DEPOSIT = จองของและรับมัดจำงวดแรก */
   mode?: "SALE" | "DEPOSIT";
   lines: PosSaleLine[];
+  openItems?: PosOpenItem[] | null;
   /**
    * Which catalog surface the POS cart came from.
    * Restaurant counter sales use restaurant menu rows without a table check.
@@ -2307,11 +2598,13 @@ async function loadPosReceiptDiscountLines(
       coupon_id: string | null;
       receipt_gross: string;
       extra_total: string;
+      open_total: string;
     }>(
       `SELECT o.total_amount,
               o.discount_amount,
               COALESCE((
-                SELECT SUM(COALESCE(oi.pack_qty, oi.qty) * oi.receipt_unit_price)
+                SELECT SUM(CASE WHEN oi.pricing_snapshot ? 'weightedKg' THEN oi.line_amount
+                  ELSE COALESCE(oi.pack_qty, oi.qty) * oi.receipt_unit_price END)
                   FROM bms_order_items oi
                  WHERE oi.tenant_id = o.tenant_id AND oi.order_id = o.id
               ), 0) AS receipt_gross,
@@ -2319,7 +2612,9 @@ async function loadPosReceiptDiscountLines(
                 SELECT SUM(extra.qty * extra.unit_amount)
                   FROM bms_order_extra_lines extra
                  WHERE extra.tenant_id = o.tenant_id AND extra.order_id = o.id
-              ), 0) AS extra_total
+              ), 0) AS extra_total,
+              COALESCE((SELECT SUM(line.line_amount) FROM bms_order_open_items line
+                         WHERE line.tenant_id=o.tenant_id AND line.order_id=o.id),0) AS open_total
          FROM bms_orders o
         WHERE o.tenant_id = $1 AND o.id = $2`,
       [tenantId, orderId]
@@ -2337,7 +2632,7 @@ async function loadPosReceiptDiscountLines(
   if (row) {
     const productTotalBeforeOrderDiscount = Number(row.total_amount)
       + Number(row.discount_amount)
-      - Number(row.extra_total);
+      - Number(row.extra_total) - Number(row.open_total);
     const pricingDiscount = Math.round(
       Math.max(0, Number(row.receipt_gross) - productTotalBeforeOrderDiscount) * 100
     ) / 100;
@@ -2367,10 +2662,13 @@ async function loadPosReceiptExtraLines(
   orderId: string
 ): Promise<PosReceiptExtraLine[]> {
   const result = await db.query<{ label: string; qty: string; unit_amount: string }>(
-    `SELECT label, qty, unit_amount
-       FROM bms_order_extra_lines
-      WHERE tenant_id = $1 AND order_id = $2
-      ORDER BY id`,
+    `SELECT label, qty, unit_amount FROM (
+       SELECT label, qty, unit_amount, 0 AS source_order, id
+         FROM bms_order_extra_lines WHERE tenant_id = $1 AND order_id = $2
+       UNION ALL
+       SELECT label, qty, unit_amount, 1 AS source_order, id
+         FROM bms_order_open_items WHERE tenant_id = $1 AND order_id = $2
+     ) lines ORDER BY source_order, id`,
     [tenantId, orderId]
   );
   return result.rows.map((row) => {
@@ -2378,6 +2676,34 @@ async function loadPosReceiptExtraLines(
     const unitAmount = Number(row.unit_amount);
     return { label: row.label, qty, unitAmount, amount: Math.round(qty * unitAmount * 100) / 100 };
   });
+}
+
+async function loadBoardGameReceiptNotes(
+  db: { query<T extends QueryResultRow = QueryResultRow>(text: string, params?: any[]): Promise<QueryResult<T>> },
+  tenantId: string,
+  orderId: string,
+): Promise<string[]> {
+  const result = await db.query<{ charge_snapshot: unknown }>(
+    `SELECT g.charge_snapshot FROM bms_orders o
+       JOIN bms_board_game_billing_groups g
+         ON g.tenant_id = o.tenant_id AND g.id = o.board_game_billing_group_id
+      WHERE o.tenant_id = $1 AND o.id = $2`,
+    [tenantId, orderId],
+  );
+  return boardGameReceiptNotes(result.rows[0]?.charge_snapshot);
+}
+
+async function loadPosReceiptPromotionNotes(
+  db: { query<T extends QueryResultRow = QueryResultRow>(text: string, params?: any[]): Promise<QueryResult<T>> },
+  tenantId: string,
+  orderId: string,
+): Promise<string[]> {
+  const result = await db.query<Parameters<typeof receiptPromotionNotes>[0][number]>(
+    `SELECT product_sku, product_name, size, qty, pack_unit_price, receipt_unit_price, pricing_snapshot
+       FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
+    [tenantId, orderId],
+  );
+  return receiptPromotionNotes(result.rows);
 }
 
 /** แถวจาก bms_tax_documents → ตัวเลขที่ใบเสร็จใช้ · null = บิลนี้ไม่มีใบกำกับ */
@@ -2405,6 +2731,7 @@ function mapReceiptVat(row: {
 export type PosSaleResult =
   | {
       status: "SOLD";
+      taxRequestUrl?: string | null;
       orderId: string;
       saleLocationId: string;
       posDeviceId: string;
@@ -2422,6 +2749,8 @@ export type PosSaleResult =
       discountLines: PosReceiptDiscountLine[];
       /** ค่าบริการ/ค่าถุง/ค่าเวลา ตาม snapshot ที่ถูกบันทึกในออร์เดอร์ */
       extraLines: PosReceiptExtraLine[];
+      promotionNotes?: string[];
+      boardGameTimeNotes?: string[];
       /**
        * จำนวนรายการที่เข้าคิวครัวจากบิลนี้ (9.40) · 0 = ไม่มี
        * หน้าขายต้องบอกแคชเชียร์ว่าครัวรับไปแล้วกี่รายการ ไม่งั้นไม่มีทางรู้ว่าตั๋วออกหรือยัง
@@ -2479,6 +2808,15 @@ export type PosSaleResult =
   | { status: string; [k: string]: unknown };
 
 export type PosRecentReceipt = {
+  /** เลขคิวรับของ (10.111) · null = บิลนี้ไม่ได้ออกเลข */
+  pickupQueueLabel?: string | null;
+  pointsEarned?: number | null;
+  pointsBalance?: number | null;
+  pointsExpiring?: number | null;
+  pointsExpireAt?: string | null;
+  promotionNotes?: string[];
+  taxRequestUrl?: string | null;
+  taxRequestUnavailableReason?: string | null;
   orderId: string;
   docNo: string | null;
   /** เลขใบเสร็จที่มนุษย์ใช้ค้นหา/สแกนคืนของ — ตอนนี้ map จาก docNo เพื่อแยกจาก orderId ชัดเจน */
@@ -2523,6 +2861,7 @@ export type PosRecentReceipt = {
   discountLines: PosReceiptDiscountLine[];
   /** ค่าบริการที่ไม่ใช่สินค้า รวมค่าเวลาเล่นบอร์ดเกม */
   extraLines: PosReceiptExtraLine[];
+  boardGameTimeNotes?: string[];
   payments: Array<{
     id: string;
     method: PaymentMethod;
@@ -2552,7 +2891,7 @@ export type PosRecentReceipt = {
     approvedByName: string | null;
     creditNoteNo: string | null;
     items: Array<{
-      orderItemId: number;
+      orderItemId: string;
       sku: string;
       receiptName: string;
       size: string;
@@ -2565,7 +2904,7 @@ export type PosRecentReceipt = {
     }>;
   }>;
   lines: Array<{
-    orderItemId: number;
+    orderItemId: string;
     sku: string;
     receiptName: string;
     size: string;
@@ -2595,11 +2934,12 @@ async function canonicalizePosSaleLines(
   // แต่ **คิดเงินไม่ได้** โดยขึ้นเป็น INVALID_PACK ที่อ่านไม่รู้เรื่องหน้าลูกค้า
   salesSurface: "RETAIL_POS" | "RESTAURANT_POS"
 ): Promise<
-  | { ok: true; items: OrderItemInput[]; serialLines: CanonicalPosSerialLine[] }
+  | { ok: true; items: OrderItemInput[]; serialLines: CanonicalPosSerialLine[]; offlineRestrictedSku: string | null }
   | { ok: false; sku: string; packCode: string }
 > {
   const items: OrderItemInput[] = [];
   const serialLines: CanonicalPosSerialLine[] = [];
+  let offlineRestrictedSku: string | null = null;
   for (const line of lines) {
     const sku = String(line.sku ?? "").trim();
     // ดูเหตุผลที่ห้าม toUpperCase() ที่ resolvePosScan — ไซซ์ที่มีหน่วยตัวพิมพ์เล็ก
@@ -2609,6 +2949,7 @@ async function canonicalizePosSaleLines(
     if (!sku || !size || !Number.isInteger(packQty) || packQty <= 0) continue;
     const rawScaleBarcode = String(line.scaleBarcode ?? "").trim();
     if (rawScaleBarcode) {
+      offlineRestrictedSku ??= sku;
       const scaleHit = await resolvePosScan(tenantId, rawScaleBarcode, { locationId });
       if (!scaleHit || !scaleHit.scaleBarcode || scaleHit.sku !== sku || scaleHit.size !== size) {
         return { ok: false, sku, packCode: "SCALE" };
@@ -2625,6 +2966,7 @@ async function canonicalizePosSaleLines(
         packUnitName: scaleHit.unitName,
         packQty: baseQuantity,
         packUnitPrice: null,
+        verifiedScaleLabels: [{barcode:rawScaleBarcode,copies:packQty}],
         modifierCodes: line.modifierCodes ?? [],
       });
       continue;
@@ -2638,9 +2980,13 @@ async function canonicalizePosSaleLines(
       pack_price: string | null;
       stored_size: string | null;
       serial_tracked: boolean;
+      is_bundle: boolean;
+      stock_policy: string;
     }>(
       `SELECT COALESCE(sized_base.price, shared_base.price, p.price) AS base_price,
               p.serial_tracked,
+              p.is_bundle,
+              COALESCE(sp.stock_policy, 'DIRECT') AS stock_policy,
               k.pack_code,
               k.unit_name,
               k.base_qty,
@@ -2695,9 +3041,13 @@ async function canonicalizePosSaleLines(
     if (!row || (packCode !== "BASE" && !row.pack_code)) {
       return { ok: false, sku, packCode };
     }
+    if (row.is_bundle || row.serial_tracked
+      || (row.stock_policy !== "DIRECT" && row.stock_policy !== "PACK")) {
+      offlineRestrictedSku ??= sku;
+    }
     const baseQty = row.base_qty ?? 1;
-    const basePrice = Number(row.base_price);
-    const packPrice = row.pack_price == null ? basePrice * baseQty : Number(row.pack_price);
+    const basePrice = await readBranchPrice(tenantId,locationId,sku,row.stored_size ?? size) ?? Number(row.base_price);
+    const packPrice = await readBranchPrice(tenantId,locationId,sku,row.stored_size ?? size,packCode) ?? (row.pack_price == null ? basePrice * baseQty : Number(row.pack_price));
     items.push({
       sku,
       // ใช้ไซซ์ตามที่เก็บใน bms_inventory ไม่ใช่ที่ client ส่งมา —
@@ -2721,7 +3071,7 @@ async function canonicalizePosSaleLines(
       });
     }
   }
-  return { ok: true, items, serialLines };
+  return { ok: true, items, serialLines, offlineRestrictedSku };
 }
 
 export type BoardGamePosPricingPreview = {
@@ -2866,6 +3216,7 @@ export async function previewRestaurantPosPricing(input: {
     pointsRequested: input.pointsToRedeem ?? 0,
     couponDiscount,
     manualDiscount: input.manualDiscount ?? 0,
+    earnExtraAmount: extraTotal,
   });
   const requestedManual = Math.max(
     0,
@@ -3263,7 +3614,7 @@ async function checkSellableLots(
   for (const ln of lines) {
     const res = await query<{ lots: string; sellable: string }>(
       `SELECT count(*) AS lots,
-              COALESCE(SUM(qty) FILTER (WHERE expiry_date IS NULL OR expiry_date >= (now() AT TIME ZONE 'Asia/Bangkok')::date), 0) AS sellable
+              COALESCE(SUM(qty) FILTER (WHERE (expiry_date IS NULL OR expiry_date >= (now() AT TIME ZONE 'Asia/Bangkok')::date) AND ${usableLotSql('bms_inventory_lots')}), 0) AS sellable
          FROM bms_inventory_lots
         WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4`,
       [tenantId, locationId, ln.sku, ln.size]
@@ -3338,6 +3689,7 @@ async function fulfilPosOrderInTx(
       `SELECT id, qty FROM bms_inventory_lots
         WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4
           AND qty > 0 AND (expiry_date IS NULL OR expiry_date >= (now() AT TIME ZONE 'Asia/Bangkok')::date)
+          AND ${usableLotSql('bms_inventory_lots')}
         ORDER BY expiry_date NULLS LAST, received_at
         FOR UPDATE`,
       [tenantId, it.location_id, it.product_sku, it.size]
@@ -3404,6 +3756,9 @@ async function fulfilPosOrderInTx(
   }
   // ร้านที่ยังไม่จด VAT ขายได้ตามปกติ แค่ไม่มีใบกำกับ — ไม่ใช่ error
   if (issued.status === "NOT_VAT_REGISTERED") {
+    // Freeze the exempt revenue bucket even without a tax document; later registration changes
+    // must not make historical non-VAT sales indistinguishable from missing legacy snapshots.
+    await applyOrderVatInTx(client, tenantId, orderId, taxArgs.settings);
     return { docNo: null, vat: null, vatIssue: null, kitchenTickets };
   }
   // ร้านจด VAT แล้วแต่สินค้ายังไม่ระบุประเภทภาษี = ออกใบไม่ได้ ต้องหยุดทั้งบิล
@@ -3490,8 +3845,47 @@ export function validateOfflinePosArchetype(
 
 export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult> {
   const { tenantId } = input;
+  const requestHash = hashPosSaleRequest(input);
+  const replayConflict = (): PosSaleResult => ({
+    status: "PAYMENT_FAILED",
+    reason: "คีย์คำขอนี้ถูกใช้กับรายละเอียดการขายอื่นแล้ว ให้ตรวจผลบิลเดิมก่อนส่งคำขอใหม่",
+  });
   const isDeposit = input.mode === "DEPOSIT";
+  if (input.idempotencyKey?.startsWith("retail-kiosk:") && !input.retailKioskSubmissionId)
+    return { status: "PAYMENT_FAILED", reason: "คีย์คำขอ Kiosk ใช้ได้เฉพาะเส้นทางตรวจคำขอ" };
+  if (input.retailKioskSubmissionId && (isDeposit || input.restaurantCheckId ||
+    input.boardGameBillingGroupId || input.offlineTenderedAt || input.openItems?.length ||
+    input.extraLines?.length || input.couponCode || Number(input.pointsToRedeem ?? 0) > 0 ||
+    Number(input.manualDiscount ?? 0) > 0 || input.pharmacyApprovedAssessmentId ||
+    input.pharmacistCounterAuthorization || input.payments.length !== 1 ||
+    input.payments[0]?.method !== "CASH" ||
+    (input.salesSurface ?? "RETAIL_POS") !== "RETAIL_POS" ||
+    input.idempotencyKey !== `retail-kiosk:${input.retailKioskSubmissionId}`)) {
+    return { status: "PAYMENT_FAILED", reason: "คำขอ Kiosk ค้าปลีกต้องขายผ่านบิล POS ปกติเท่านั้น" };
+  }
   const boardGameBillingGroupId = input.boardGameBillingGroupId?.trim() || null;
+  const parsedOpenItems = parsePosOpenItems(input.openItems);
+  if (!parsedOpenItems.ok) return { status: "PAYMENT_FAILED", reason: parsedOpenItems.reason };
+  const openItems = parsedOpenItems.items;
+  if (openItems.length) {
+    if (isDeposit || boardGameBillingGroupId || input.restaurantCheckId
+      || (input.salesSurface ?? "RETAIL_POS") !== "RETAIL_POS" || input.offlineTenderedAt
+      || input.payments.length !== 1 || input.payments[0].method !== "CASH"
+      || input.couponCode || Number(input.pointsToRedeem ?? 0) > 0
+      || Number(input.manualDiscount ?? 0) > 0 || input.pharmacyApprovedAssessmentId
+      || input.pharmacistCounterAuthorization) {
+      return { status: "PAYMENT_FAILED", reason: "ขายสินค้าชั่วคราวได้เฉพาะขายปลีกเงินสดเต็มจำนวน โดยไม่ใช้มัดจำหรือส่วนลด" };
+    }
+    if (!(await cashierHasPermission(tenantId, input.cashierUserId, "pos.open_item.sell"))) {
+      return { status: "PAYMENT_FAILED", reason: "ไม่มีสิทธิ์ขายสินค้าชั่วคราว" };
+    }
+    const archetype = await query<{ business_archetype: string | null }>(
+      `SELECT business_archetype FROM bms_store_profile WHERE tenant_id=$1`, [tenantId]
+    );
+    if (["restaurant", "board_game_cafe", "pharmacy"].includes(archetype.rows[0]?.business_archetype ?? "")) {
+      return { status: "PAYMENT_FAILED", reason: "ร้านประเภทนี้ต้องขายผ่านรายการที่ตั้งค่าและตรวจสอบแล้ว" };
+    }
+  }
   if (isDeposit && boardGameBillingGroupId) {
     return { status: "DEPOSIT_INVALID", reason: "ค่าเล่นบอร์ดเกมต้องชำระเต็มจำนวน" };
   }
@@ -3517,7 +3911,8 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   // เดิน settlement เดิมต่อได้โดยไม่สร้าง order/payment ซ้ำ
   if (!isDeposit) {
     const replay = await findSaleByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
-    if (replay) return replay;
+    if (replay) return storedPosSaleHashMatches(replay.requestHash, requestHash)
+      ? replay.result : replayConflict();
   }
 
   const requestedPayments = input.payments
@@ -3589,8 +3984,14 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     input.restaurantCheckId ? "RESTAURANT_POS" : input.salesSurface ?? "RETAIL_POS"
   );
   if (!canonical.ok) return { status: "INVALID_PACK", sku: canonical.sku, packCode: canonical.packCode };
+  if (input.offlineTenderedAt && canonical.offlineRestrictedSku) {
+    return {
+      status: "OFFLINE_NOT_ALLOWED",
+      reason: `สินค้า ${canonical.offlineRestrictedSku} ต้องขายขณะเชื่อมต่อระบบ เนื่องจากมีวิธีตัดสต็อกหรือขั้นตอนเฉพาะ`,
+    };
+  }
   const items = canonical.items;
-  if (items.length === 0 && !boardGameBillingGroupId) return { status: "EMPTY" };
+  if (items.length === 0 && !boardGameBillingGroupId && !openItems.length) return { status: "EMPTY" };
 
   // ---- เลขเครื่อง (8.3) ----
   // ตรวจก่อนเรียก createOrder โดยตั้งใจ: ล้มตรงนี้ยังไม่มีสต็อกถูกตัด ไม่มีแต้มถูกหัก
@@ -3645,8 +4046,20 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     }
   }
 
+  // A kiosk proposal reserves the basket before the cashier can correct a rejected cash
+  // amount. Bind every other field now and the full tender in the payment transaction.
+  const reservationHash = input.retailKioskSubmissionId
+    ? hashKioskReservation(input) : requestHash;
   const existing = await findPosOrderByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
   if (existing) {
+    // Kitchen rounds reserve stock before there is a sale request. The locked CLOSING
+    // claim below must still own this exact order before we can stamp its first digest.
+    const kitchenReservation = !isDeposit && !boardGameBillingGroupId && input.restaurantCheckId &&
+      input.restaurantSettlementAttemptId && existing.restaurantCheckId === input.restaurantCheckId &&
+      existing.status === "PENDING" && existing.requestHash === null;
+    if (!kitchenReservation && !storedPosSaleHashMatches(existing.requestHash, requestHash) &&
+        !(existing.status === "PENDING" && storedPosSaleHashMatches(existing.requestHash, reservationHash)))
+      return replayConflict();
     if (isDeposit) {
       if (existing.status !== "PENDING") {
         return { status: "DEPOSIT_INVALID", reason: `คีย์บิลนี้ถูกใช้กับสถานะ ${existing.status} แล้ว` };
@@ -3718,12 +4131,14 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   const created = await createOrder({
     tenantId,
     channel: POS_CHANNEL,
+    entryOrigin: !input.restaurantCheckId && !boardGameBillingGroupId ? "POS_STAFF" : undefined,
     items,
     locationId: shift.location_id,
     posDeviceId: shift.device_id,
     posShiftId: shift.id,
     cashierUserId: input.cashierUserId,
     idempotencyKey: key,
+    posSaleRequestHash: reservationHash,
     posSalesSurface: input.restaurantCheckId ? "RESTAURANT_POS" : input.salesSurface ?? "RETAIL_POS",
     restaurantCheckId: input.restaurantCheckId ?? null,
     boardGameBillingGroupId,
@@ -3732,6 +4147,7 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     customerId: input.customerId ?? null,
     pointsToRedeem: input.pointsToRedeem ?? null,
     extraLines: input.extraLines ?? null,
+    openItems,
     manualDiscount: input.manualDiscount ?? null,
     discountApprovedBy: input.discountApprovedBy ?? null,
     discountReason: input.discountReason ?? null,
@@ -3748,9 +4164,13 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   if (created === null) {
     if (!isDeposit) {
       const again = await findSaleByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
-      if (again) return again;
+      if (again) return storedPosSaleHashMatches(again.requestHash, requestHash)
+        ? again.result : replayConflict();
     }
     const pending = await findPosOrderByIdempotencyKey(tenantId, input.deviceId, input.shiftId, key);
+    if (pending && !storedPosSaleHashMatches(pending.requestHash, requestHash) &&
+        !(pending.status === "PENDING" && storedPosSaleHashMatches(pending.requestHash, reservationHash)))
+      return replayConflict();
     if (pending && ["PENDING", "PAID"].includes(pending.status)) {
       if (isDeposit) {
         if (pending.status !== "PENDING") {
@@ -3815,7 +4235,10 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
   // "ยอดเงินปัดเศษ" บนใบกำกับจริงที่ใช้อ้างอิง)
   const paid = Math.round(requestedPayments.reduce((sum, payment) => sum + payment.amount, 0) * 100) / 100;
   if (Math.abs(paid - amountToCollect) > 0.01) {
-    await cancelOrder(tenantId, orderId);
+    // The kiosk proposal owns a stable sale key. Keep its PENDING reservation so
+    // the cashier can correct the tender and replay that same order exactly once.
+    // Cancelling here would consume the key and strand an ACCEPTED proposal.
+    if (!input.retailKioskSubmissionId) await cancelOrder(tenantId, orderId);
     return {
       status: "PAYMENT_MISMATCH",
       expected: amountToCollect,
@@ -4039,8 +4462,11 @@ async function finalizePosSale(args: {
       shipping_fee: string | null;
       rounding_amount: string | null;
       board_game_billing_group_id: string | null;
+      idempotency_key: string | null;
     }>(
-      `SELECT status, total_amount, shipping_fee, rounding_amount, board_game_billing_group_id FROM bms_orders
+      `SELECT status, total_amount, shipping_fee, rounding_amount, board_game_billing_group_id,
+              idempotency_key
+         FROM bms_orders
         WHERE tenant_id = $1 AND id = $2 AND pos_shift_id = $3
           AND pos_device_id = $4 AND cashier_user_id = $5
         FOR UPDATE`,
@@ -4048,6 +4474,13 @@ async function finalizePosSale(args: {
     );
     if (!orderLock.rowCount) throw new Error("บิลไม่ตรงกับเครื่อง กะ หรือพนักงานผู้ขาย");
     const current = orderLock.rows[0];
+    // A register on shop Wi-Fi can resend a sale while the first copy is still settling. The copy
+    // that waited on this row lock then finds its own bill COMPLETED. It answers with that bill
+    // (the catch below checks the request digest), exactly as the replay check at the top of
+    // recordPosSale() would a moment later. A bill owned by another key keeps the refusal below.
+    if (current.status === "COMPLETED" && current.idempotency_key === input.idempotencyKey.trim()) {
+      throw new PosSaleSettledByOverlapError();
+    }
     if (input.offlineTenderedAt) {
       const offlineStamp = await client.query(
         `UPDATE bms_orders
@@ -4106,6 +4539,18 @@ async function finalizePosSale(args: {
       }
     } else if (current.board_game_billing_group_id) {
       throw new Error("บิลนี้ต้องระบุกลุ่มบิลบอร์ดเกมก่อนรับชำระ");
+    }
+    if (input.restaurantCheckId || input.retailKioskSubmissionId) {
+      const digest = hashPosSaleRequest(input);
+      const bound = await client.query(
+        `UPDATE bms_orders SET pos_sale_request_hash = $3
+          WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'
+            AND restaurant_check_id IS NOT DISTINCT FROM $4
+            AND (pos_sale_request_hash = $3 OR pos_sale_request_hash IS NOT DISTINCT FROM $5)`,
+        [input.tenantId, orderId, digest, input.restaurantCheckId ?? null,
+          input.retailKioskSubmissionId ? hashKioskReservation(input) : null],
+      );
+      if (!bound.rowCount) throw new Error("บิลไม่ตรงกับคำขอรับชำระ");
     }
     const roundingAmount = args.roundingAmount ?? Number(current.rounding_amount ?? 0);
     if (Math.abs(Number(current.rounding_amount ?? 0) - roundingAmount) > 0.001) {
@@ -4214,8 +4659,9 @@ async function finalizePosSale(args: {
       }
 
       const externalTotal = Math.round(payments.reduce((sum, payment) => sum + payment.amount, 0) * 100) / 100;
-      if (Math.abs(externalTotal + reservationDepositApplied - amountDue) > 0.01) {
-        throw new Error(`ยอดชำระไม่ตรง (ต้องเก็บ ${amountDue - reservationDepositApplied})`);
+      // The locked payments include earlier deposit instalments. Collect only the balance.
+      if (Math.abs(foundPaid + externalTotal + reservationDepositApplied - amountDue) > 0.01) {
+        throw new Error(`ยอดชำระไม่ตรง (ต้องเก็บ ${Math.round((amountDue - foundPaid - reservationDepositApplied) * 100) / 100})`);
       }
 
       for (const payment of payments) {
@@ -4406,6 +4852,7 @@ async function finalizePosSale(args: {
         ...(input.offlineTenderedAt
           ? { offlineTenderedAt: input.offlineTenderedAt, offlineSynced: true }
           : {}),
+        ...(input.openItems?.length ? { openItemCount: input.openItems.length } : {}),
       })]
     );
 
@@ -4430,11 +4877,18 @@ async function finalizePosSale(args: {
         WHERE o.tenant_id = $1 AND o.id = $2`,
       [input.tenantId, orderId]
     );
-    const [receiptDiscountLines, receiptExtraLines] = await Promise.all([
+    const [receiptDiscountLines, receiptExtraLines, promotionNotes, boardGameTimeNotes] = await Promise.all([
       loadPosReceiptDiscountLines(client, input.tenantId, orderId),
       loadPosReceiptExtraLines(client, input.tenantId, orderId),
+      loadPosReceiptPromotionNotes(client, input.tenantId, orderId),
+      loadBoardGameReceiptNotes(client, input.tenantId, orderId),
     ]);
 
+    if (input.retailKioskSubmissionId) {
+      await linkRetailKioskSaleInTx(client, { tenantId: input.tenantId,
+        locationId: shift.location_id, submissionId: input.retailKioskSubmissionId,
+        orderId, cashierUserId: input.cashierUserId });
+    }
     await client.query("COMMIT");
     const loyaltyRow = loyalty.rows[0];
     // ร้านที่ปิดโปรแกรมสะสมแต้มต้องไม่พิมพ์ "แต้มที่ได้บิลนี้ +0" — ลูกค้าอ่านว่า
@@ -4454,6 +4908,7 @@ async function finalizePosSale(args: {
       cashTendered,
       cashChange,
       docNo: fulfilled.docNo,
+      taxRequestUrl: fulfilled.docNo ? taxRequestUrl(input.tenantId, orderId) : null,
       receiptNo: fulfilled.docNo,
       billNo: fulfilled.docNo,
       vat: fulfilled.vat,
@@ -4462,6 +4917,8 @@ async function finalizePosSale(args: {
       kitchenTickets: fulfilled.kitchenTickets,
       discountLines: receiptDiscountLines,
       extraLines: receiptExtraLines,
+      promotionNotes,
+      boardGameTimeNotes,
       pointsEarned: hasMember ? Number(loyaltyRow?.earned ?? 0) : null,
       pointsBalance: hasMember ? Number(loyaltyRow?.balance ?? 0) : null,
       // ผู้เรียกที่รู้ค่าปัดเศษจริงจะเขียนทับให้ (recordPosSale) — ทางที่มาถึงตรงนี้
@@ -4474,9 +4931,25 @@ async function finalizePosSale(args: {
     if (err instanceof PosSerialAlreadySoldError) {
       return { status: "SERIAL_ALREADY_SOLD", sku: err.sku, serial: err.serial };
     }
+    if (err instanceof PosSaleSettledByOverlapError) {
+      const settled = await findSaleByIdempotencyKey(
+        input.tenantId, input.deviceId, shift.id, input.idempotencyKey.trim()
+      );
+      if (settled?.result.orderId === orderId
+        && storedPosSaleHashMatches(settled.requestHash, hashPosSaleRequest(input))) {
+        return settled.result;
+      }
+    }
     return { status: "PAYMENT_FAILED", reason: String(err?.message ?? err) };
   } finally {
     client.release();
+  }
+}
+
+/** The order was settled by an overlapping request with the same key; see finalizePosSale(). */
+class PosSaleSettledByOverlapError extends Error {
+  constructor() {
+    super("บิลอยู่สถานะ COMPLETED ไม่สามารถปิดการขายได้");
   }
 }
 
@@ -4485,9 +4958,9 @@ async function findPosOrderByIdempotencyKey(
   deviceId: string,
   shiftId: string,
   key: string
-): Promise<{ orderId: string; status: string; amountDue: number } | null> {
-  const res = await query<{ id: string; status: string; total_amount: string; shipping_fee: string | null }>(
-    `SELECT id, status, total_amount, shipping_fee
+): Promise<{ orderId: string; status: string; amountDue: number; restaurantCheckId: string | null; requestHash: string | null } | null> {
+  const res = await query<{ id: string; status: string; total_amount: string; shipping_fee: string | null; restaurant_check_id: string | null; pos_sale_request_hash: string | null }>(
+    `SELECT id, status, total_amount, shipping_fee, restaurant_check_id, pos_sale_request_hash
        FROM bms_orders
       WHERE tenant_id = $1 AND idempotency_key = $2 AND channel = 'pos'
         AND pos_device_id = $3 AND pos_shift_id = $4
@@ -4499,6 +4972,8 @@ async function findPosOrderByIdempotencyKey(
     orderId: row.id,
     status: row.status,
     amountDue: Number(row.total_amount) + Number(row.shipping_fee ?? 0),
+    restaurantCheckId: row.restaurant_check_id,
+    requestHash: row.pos_sale_request_hash,
   } : null;
 }
 
@@ -4507,7 +4982,7 @@ async function findSaleByIdempotencyKey(
   deviceId: string,
   shiftId: string | null,
   key: string
-): Promise<(PosSaleResult & { status: "SOLD" }) | null> {
+): Promise<{ result: PosSaleResult & { status: "SOLD" }; requestHash: string | null } | null> {
   const res = await query<{
     id: string;
     total_amount: string;
@@ -4528,8 +5003,9 @@ async function findSaleByIdempotencyKey(
     location_id: string;
     pos_device_id: string;
     pos_shift_id: string;
+    pos_sale_request_hash: string | null;
   }>(
-    `SELECT o.id, o.location_id, o.pos_device_id, o.pos_shift_id,
+    `SELECT o.id, o.location_id, o.pos_device_id, o.pos_shift_id, o.pos_sale_request_hash,
             o.total_amount, o.shipping_fee, o.rounding_amount AS order_rounding,
             pay.cash_tendered, pay.cash_change,
             doc.doc_no, doc.vat_rate, doc.taxable_amount, doc.exempt_amount,
@@ -4563,7 +5039,7 @@ async function findSaleByIdempotencyKey(
   // ยอดปัดเศษเก็บแยกใน rounding_amount และไม่ถูกบวกกลับเข้า total_amount
   // ต้องบวกตอนอ่านเสมอ ไม่งั้นบิลที่พิมพ์ซ้ำจะแสดงยอดคนละตัวกับเงินที่รับจริง
   const rounding = Number(row.order_rounding ?? 0);
-  return {
+  return { requestHash: row.pos_sale_request_hash, result: {
     status: "SOLD",
     orderId: row.id,
     saleLocationId: row.location_id,
@@ -4573,10 +5049,13 @@ async function findSaleByIdempotencyKey(
     cashTendered: row.cash_tendered == null ? null : Number(row.cash_tendered),
     cashChange: row.cash_change == null ? null : Number(row.cash_change),
     docNo: row.doc_no ?? null,
+    taxRequestUrl: row.doc_no ? taxRequestUrl(tenantId, row.id) : null,
     vat: mapReceiptVat(row),
     roundingAmount: rounding,
     discountLines: await loadPosReceiptDiscountLines({ query }, tenantId, row.id),
     extraLines: await loadPosReceiptExtraLines({ query }, tenantId, row.id),
+    promotionNotes: await loadPosReceiptPromotionNotes({ query }, tenantId, row.id),
+    boardGameTimeNotes: await loadBoardGameReceiptNotes({ query }, tenantId, row.id),
     kitchenTickets: 0,
     // พิมพ์ซ้ำต้องบอกความจริงของ "ตอนขาย" ไม่ใช่ของการตั้งค่าวันนี้ — บิลที่ได้แต้ม
     // ไปแล้วยังโชว์แต้มแม้ร้านปิดโปรแกรมทีหลัง (กฎเดียวกับตอนขาย)
@@ -4591,7 +5070,7 @@ async function findSaleByIdempotencyKey(
       }
       : { pointsEarned: null, pointsBalance: null }),
     replayed: true,
-  };
+  } };
 }
 
 /** ตรวจผลคำขอเดิมได้โดยไม่ต้องอาศัยว่ากะนั้นยังเปิดอยู่ */
@@ -4604,7 +5083,7 @@ export async function recoverPosSaleByIdempotencyKey(
   if (!normalized || normalized.length > 240) {
     return { status: "PAYMENT_FAILED", reason: "idempotencyKey ไม่ถูกต้อง" };
   }
-  return (await findSaleByIdempotencyKey(tenantId, deviceId, null, normalized))
+  return (await findSaleByIdempotencyKey(tenantId, deviceId, null, normalized))?.result
     ?? { status: "EMPTY" };
 }
 
@@ -4673,10 +5152,18 @@ export async function listRecentPosSales(
     member_no: string | null;
     member_name: string | null;
     member_phone: string | null;
+    points_earned: string | null;
+    points_balance: number | null;
+    loyalty_enabled: boolean;
+    points_expiring: string | null;
+    points_expire_at: Date | string | null;
+    board_game_charge_snapshot: unknown;
     voided_at: Date | null;
     pos_shift_id: string | null;
     pos_offline_tendered_at: Date | string | null;
     pos_offline_synced_at: Date | string | null;
+    pickup_queue_no: number | null;
+    pickup_queue_prefix: string | null;
   }>(
     `SELECT o.id,
             o.channel,
@@ -4712,12 +5199,31 @@ export async function listRecentPosSales(
             extras.extra_total,
             cust.member_no,
             cust.name AS member_name,
-            cust.phone AS member_phone
+            cust.phone AS member_phone,
+            cust.points_balance,
+            COALESCE(ls.enabled, FALSE) AS loyalty_enabled,
+            (SELECT COALESCE(SUM(l.points), 0) FROM bms_loyalty_ledger l
+              WHERE l.tenant_id = o.tenant_id AND l.order_id = o.id AND l.kind = 'EARN') AS points_earned,
+            expiry.points_expiring,
+            expiry.points_expire_at,
+            bg.charge_snapshot AS board_game_charge_snapshot,
+            pq.queue_no AS pickup_queue_no, pq.queue_prefix AS pickup_queue_prefix
        FROM bms_orders o
+       LEFT JOIN bms_pickup_queue pq ON pq.tenant_id = o.tenant_id AND pq.order_id = o.id
        LEFT JOIN bms_pos_devices dev ON dev.tenant_id = o.tenant_id AND dev.id = o.pos_device_id
        LEFT JOIN bms_locations loc ON loc.tenant_id = o.tenant_id AND loc.id = o.location_id
        LEFT JOIN users u ON u.id = o.cashier_user_id AND u.tenant_id = o.tenant_id
        LEFT JOIN bms_customers cust ON cust.tenant_id = o.tenant_id AND cust.id = o.customer_id
+       LEFT JOIN bms_loyalty_settings ls ON ls.tenant_id = o.tenant_id
+       LEFT JOIN bms_board_game_billing_groups bg
+         ON bg.tenant_id = o.tenant_id AND bg.id = o.board_game_billing_group_id
+       LEFT JOIN LATERAL (
+         SELECT SUM(l.points - l.consumed_points) AS points_expiring, l.expires_at AS points_expire_at
+           FROM bms_loyalty_ledger l
+          WHERE l.tenant_id = o.tenant_id AND l.customer_id = o.customer_id
+            AND l.points > 0 AND l.points > l.consumed_points AND l.expires_at > now()
+          GROUP BY l.expires_at ORDER BY l.expires_at LIMIT 1
+       ) expiry ON TRUE
        LEFT JOIN LATERAL (
          SELECT COALESCE(SUM(extra.qty * extra.unit_amount), 0) AS extra_total
            FROM bms_order_extra_lines extra
@@ -4762,6 +5268,9 @@ export async function listRecentPosSales(
                  )
                )
           )
+          OR EXISTS (SELECT 1 FROM bms_order_open_items open_item
+                      WHERE open_item.tenant_id=o.tenant_id AND open_item.order_id=o.id
+                        AND open_item.label ILIKE '%' || $4 || '%')
         )
       ORDER BY (o.pos_device_id = $2) DESC, COALESCE(o.paid_at, o.created_at) DESC, o.id DESC
       LIMIT $3`,
@@ -4779,7 +5288,7 @@ export async function listRecentPosSales(
   const orderIds = orderRes.rows.map((row) => row.id);
 
   const linesRes = await query<{
-    id: number;
+    id: string;
     order_id: string;
     product_sku: string;
     product_name: string | null;
@@ -4791,7 +5300,9 @@ export async function listRecentPosSales(
     pack_unit_price: string | null;
     unit_price: string;
     receipt_unit_price: string;
+    line_amount: string;
     returned_pack_qty: string | null;
+    pricing_snapshot: unknown;
   }>(
     `SELECT oi.id,
             oi.order_id,
@@ -4805,6 +5316,8 @@ export async function listRecentPosSales(
             oi.pack_unit_price,
             oi.unit_price,
             oi.receipt_unit_price,
+            oi.line_amount,
+            oi.pricing_snapshot,
             COALESCE((
               SELECT SUM(pri.pack_qty)
                 FROM bms_pos_return_items pri
@@ -4823,8 +5336,11 @@ export async function listRecentPosSales(
   for (const line of linesRes.rows) {
     const packQty = line.pack_qty ?? line.qty;
     const receiptUnitPrice = Number(line.receipt_unit_price);
+    const snapshot = typeof line.pricing_snapshot === "string"
+      ? JSON.parse(line.pricing_snapshot) as {weightedKg?:unknown}
+      : line.pricing_snapshot as {weightedKg?:unknown}|null;
     const mapped = {
-      orderItemId: line.id,
+      orderItemId: String(line.id),
       sku: line.product_sku,
       receiptName: normalizePosReceiptName(line.product_name, line.product_sku),
       size: line.size,
@@ -4836,7 +5352,36 @@ export async function listRecentPosSales(
       returnedPackQty: Number(line.returned_pack_qty ?? 0),
       refundablePackQty: Math.max(0, packQty - Number(line.returned_pack_qty ?? 0)),
       unitName: line.pack_unit_name ?? "ชิ้น",
-      lineTotal: packQty * receiptUnitPrice,
+      lineTotal: snapshot?.weightedKg ? Number(line.line_amount) : packQty * receiptUnitPrice,
+    };
+    const existing = linesByOrder.get(line.order_id) ?? [];
+    existing.push(mapped);
+    linesByOrder.set(line.order_id, existing);
+  }
+
+  const openLineRes = await query<{
+    id: string; order_id: string; label: string; qty: number;
+    unit_amount: string; line_amount: string; returned_qty: string;
+  }>(
+    `SELECT oi.id,oi.order_id,oi.label,oi.qty,oi.unit_amount,oi.line_amount,
+            COALESCE((SELECT SUM(ri.qty) FROM bms_pos_return_open_items ri
+                       JOIN bms_pos_returns pr ON pr.tenant_id=ri.tenant_id AND pr.id=ri.pos_return_id
+                      WHERE ri.tenant_id=oi.tenant_id AND ri.order_open_item_id=oi.id
+                        AND pr.order_id=oi.order_id),0) AS returned_qty
+       FROM bms_order_open_items oi
+      WHERE oi.tenant_id=$1 AND oi.order_id=ANY($2::uuid[])
+      ORDER BY oi.order_id,oi.id`,
+    [tenantId, orderIds]
+  );
+  for (const line of openLineRes.rows) {
+    const qty = Number(line.qty);
+    const returned = Number(line.returned_qty);
+    const mapped = {
+      orderItemId: `-${line.id}`, sku: "", receiptName: line.label, size: "",
+      packCode: "BASE", baseQty: 1, packPrice: Number(line.unit_amount),
+      basePrice: Number(line.unit_amount), packQty: qty, returnedPackQty: returned,
+      refundablePackQty: Math.max(0, qty - returned), unitName: "ชิ้น",
+      lineTotal: Number(line.line_amount),
     };
     const existing = linesByOrder.get(line.order_id) ?? [];
     existing.push(mapped);
@@ -4852,7 +5397,7 @@ export async function listRecentPosSales(
     `SELECT order_id, label, qty, unit_amount
        FROM bms_order_extra_lines
       WHERE tenant_id = $1 AND order_id = ANY($2::uuid[])
-      ORDER BY order_id, id`,
+       ORDER BY order_id, id`,
     [tenantId, orderIds]
   );
   const extraLinesByOrder = new Map<string, PosReceiptExtraLine[]>();
@@ -5006,14 +5551,21 @@ export async function listRecentPosSales(
        JOIN bms_order_items oi
          ON oi.tenant_id = pri.tenant_id AND oi.id = pri.order_item_id
       WHERE pri.tenant_id = $1 AND pr.order_id = ANY($2::uuid[])
-      ORDER BY pr.created_at, pri.id`,
+      UNION ALL
+      SELECT pr.order_id,ri.pos_return_id,-ri.order_open_item_id AS order_item_id,
+             ri.qty AS pack_qty,ri.refund_amount,'' AS product_sku,oi.label AS product_name,'' AS size
+        FROM bms_pos_return_open_items ri
+        JOIN bms_pos_returns pr ON pr.tenant_id=ri.tenant_id AND pr.id=ri.pos_return_id
+        JOIN bms_order_open_items oi ON oi.tenant_id=ri.tenant_id AND oi.id=ri.order_open_item_id
+       WHERE ri.tenant_id=$1 AND pr.order_id=ANY($2::uuid[])
+      ORDER BY order_id, pos_return_id, order_item_id`,
     [tenantId, orderIds]
   );
   const returnItemsByReturn = new Map<string, PosRecentReceipt["returnEvents"][number]["items"]>();
   for (const row of returnItemRows.rows) {
     const existing = returnItemsByReturn.get(row.pos_return_id) ?? [];
     existing.push({
-      orderItemId: Number(row.order_item_id),
+      orderItemId: String(row.order_item_id),
       sku: String(row.product_sku),
       receiptName: normalizePosReceiptName(row.product_name, row.product_sku),
       size: String(row.size),
@@ -5057,6 +5609,8 @@ export async function listRecentPosSales(
   }
 
   return orderRes.rows.map((row) => ({
+    taxRequestUnavailableReason: taxRequestUnavailableReason(Boolean(row.doc_no), row.status === "COMPLETED" && !row.voided_at && !returnEventsByOrder.get(row.id)?.length),
+    taxRequestUrl: row.doc_no && row.status === "COMPLETED" && !row.voided_at && !returnEventsByOrder.get(row.id)?.length ? taxRequestUrl(tenantId, row.id) : null,
     orderId: row.id,
     docNo: row.doc_no ?? null,
     receiptNo: row.doc_no ?? null,
@@ -5098,7 +5652,23 @@ export async function listRecentPosSales(
     cashierName: row.cashier_name ?? null,
     memberNo: row.member_no ?? null,
     memberName: row.member_no ? (row.member_name ?? null) : null,
-    memberPhone: row.member_phone ?? null,
+    // Device reads (recent/last sale) answer without a PIN: show only the last four digits.
+    memberPhone: maskPhoneForDevice(row.member_phone),
+    // เลขคิวรับของ (10.111) — พิมพ์ซ้ำจากเซิร์ฟเวอร์ต้องได้เลขเดียวกับใบแรก
+    pickupQueueLabel: row.pickup_queue_no == null ? null
+      : formatPickupQueueNo(Number(row.pickup_queue_no), String(row.pickup_queue_prefix ?? "")),
+    ...(shouldPrintMemberPoints({
+      loyaltyEnabled: Boolean(row.loyalty_enabled),
+      isMember: Boolean(row.member_no),
+      pointsEarned: Number(row.points_earned ?? 0),
+    }) ? {
+      pointsEarned: Number(row.points_earned ?? 0),
+      pointsBalance: row.points_balance == null ? null : Number(row.points_balance),
+      pointsExpiring: row.points_expiring == null ? null : Number(row.points_expiring),
+      pointsExpireAt: row.points_expire_at ? toISO(row.points_expire_at) : null,
+    } : { pointsEarned: null, pointsBalance: null, pointsExpiring: null, pointsExpireAt: null }),
+    promotionNotes: receiptPromotionNotes(linesRes.rows.filter((line) => line.order_id === row.id)),
+    boardGameTimeNotes: boardGameReceiptNotes(row.board_game_charge_snapshot),
     discountLines: discountLinesByOrder.get(row.id) ?? [],
     extraLines: extraLinesByOrder.get(row.id) ?? [],
     payments: paymentsByOrder.get(row.id) ?? [],
@@ -5109,6 +5679,8 @@ export async function listRecentPosSales(
 }
 
 export type PosReturnResult =
+  | { status: "GIFT_RETURN_REQUIRED"; reason: string }
+  | { status: "STOCK_REVIEW_REQUIRED"; reason: string }
   | {
       status: "RETURNED";
       /** เลขใบลดหนี้ที่ออกให้การคืนครั้งนี้ — null เมื่อร้านไม่ได้จด VAT */
@@ -5118,7 +5690,7 @@ export type PosReturnResult =
       refundAmount: number;
       /** เวลาที่สร้างรายการคืนจริงจากฐานข้อมูล (คงเดิมเมื่อ replay idempotency key) */
       returnedAt: string;
-      returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }>;
+      returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }>;
       settlementStatus: "PENDING" | "COMPLETED";
       refunds: PosRefundAllocation[];
       pricingAdjustmentAmount: number;
@@ -5138,8 +5710,9 @@ export type PosReturnResult =
   | { status: "REFUND_METHOD_UNAVAILABLE"; method: PaymentMethod }
   | { status: "IDEMPOTENCY_CONFLICT" }
   | { status: "EMPTY" }
-  | { status: "ITEM_NOT_FOUND"; orderItemId: number }
-  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: number; remaining: number; requested: number }
+  | { status: "ITEM_NOT_FOUND"; orderItemId: string }
+  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: string; remaining: number; requested: number }
+  | { status: "TAX_ADJUSTMENT_REVIEW_REQUIRED"; reason: string }
   | { status: "REPRICE_PAYMENT_REQUIRED"; additionalAmount: number; remainingAmount: number }
   | { status: "SHIFT_NOT_OPEN" }
   | { status: "WOULD_OVERDRAW"; available: number | null }
@@ -5157,6 +5730,8 @@ export type PosRefundAllocation = {
 };
 
 export type PosPartialReturnResult =
+  | { status: "GIFT_RETURN_REQUIRED"; reason: string }
+  | { status: "STOCK_REVIEW_REQUIRED"; reason: string }
   | {
       status: "PARTIAL_RETURNED";
       /** เลขใบลดหนี้ที่ออกให้การคืนครั้งนี้ — null เมื่อร้านไม่ได้จด VAT */
@@ -5166,7 +5741,7 @@ export type PosPartialReturnResult =
       refundAmount: number;
       /** เวลาที่สร้างรายการคืนจริงจากฐานข้อมูล (คงเดิมเมื่อ replay idempotency key) */
       returnedAt: string;
-      returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }>;
+      returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }>;
       settlementStatus: "PENDING" | "COMPLETED";
       refunds: PosRefundAllocation[];
       /** ยอดคืนที่ลดลงเพราะจำนวนคงเหลือไม่ผ่านราคาตามจำนวนเดิม */
@@ -5192,8 +5767,9 @@ export type PosPartialReturnResult =
   | { status: "REFUND_METHOD_UNAVAILABLE"; method: PaymentMethod }
   | { status: "IDEMPOTENCY_CONFLICT" }
   | { status: "EMPTY" }
-  | { status: "ITEM_NOT_FOUND"; orderItemId: number }
-  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: number; remaining: number; requested: number }
+  | { status: "ITEM_NOT_FOUND"; orderItemId: string }
+  | { status: "RETURN_QTY_EXCEEDED"; orderItemId: string; remaining: number; requested: number }
+  | { status: "TAX_ADJUSTMENT_REVIEW_REQUIRED"; reason: string }
   | { status: "REPRICE_PAYMENT_REQUIRED"; additionalAmount: number; remainingAmount: number }
   | { status: "SHIFT_NOT_OPEN" }
   | { status: "WOULD_OVERDRAW"; available: number | null }
@@ -5258,7 +5834,7 @@ export async function partiallyReturnPosSale(input: {
   shiftId: string | null;
   orderId: string;
   actorUserId: string;
-  lines: Array<{ orderItemId: number; packQty: number }>;
+  lines: Array<{ orderItemId: string | number; packQty: number }>;
   note?: string | null;
   approvedByUserId?: string | null;
   preferredRefundMethod?: PaymentMethod | null;
@@ -5272,7 +5848,7 @@ export async function cancelRestaurantOrderLines(input: {
   locationId: string;
   orderId: string;
   actorUserId: string;
-  lines: Array<{ orderItemId: number; packQty: number; cause: RestaurantCancellationCause }>;
+  lines: Array<{ orderItemId: string | number; packQty: number; cause: RestaurantCancellationCause }>;
   idempotencyKey: string;
   managerApprovedByUserId?: string | null;
   note?: string | null;
@@ -5331,7 +5907,7 @@ async function ensurePosReturnCreditNote(input: {
   mode: "FULL" | "PARTIAL";
   refundAmount: number;
   actorUserId: string;
-  returnedItems: Array<{ orderItemId: number; refundAmount: number }>;
+  returnedItems: Array<{ orderItemId: string; refundAmount: number }>;
 }): Promise<string | null> {
   // คืนของได้ 0 บาทเมื่อของที่เก็บไว้เสียสิทธิ์โปรพอดีกับมูลค่าของที่คืน
   // ไม่มีมูลค่าให้ลดหนี้ จึงไม่ควรสร้างเอกสาร 0 บาทหรือรายงาน error หลอก
@@ -5379,7 +5955,7 @@ export async function processPosReturn(input: {
   orderId: string;
   actorUserId: string;
   mode: "FULL" | "PARTIAL";
-  lines: Array<{ orderItemId: number; packQty: number }>;
+  lines: Array<{ orderItemId: string | number; packQty: number }>;
   note?: string | null;
   approvedByUserId?: string | null;
   preferredRefundMethod?: PaymentMethod | null;
@@ -5395,14 +5971,26 @@ export async function processPosReturn(input: {
   voidShiftId?: string | null;
   restaurantCancellation?: {
     expectedLocationId: string;
-    causes: Array<{ orderItemId: number; cause: RestaurantCancellationCause }>;
+    causes: Array<{ orderItemId: string | number; cause: RestaurantCancellationCause }>;
     merchantAbsorbApprovedByUserId?: string | null;
   };
 }): Promise<PosPartialReturnResult> {
-  const requestedMap = new Map<number, number>();
+  const requestHash = crypto.createHash("sha256").update(JSON.stringify({
+    orderId: input.orderId, deviceId: input.deviceId, shiftId: input.shiftId,
+    actorUserId: input.actorUserId, approvedByUserId: input.approvedByUserId?.trim() || null,
+    mode: input.mode, note: input.note ?? null, preferredRefundMethod: input.preferredRefundMethod ?? null,
+    isVoid: input.isVoid === true, voidReason: input.voidReason ?? null, voidShiftId: input.voidShiftId ?? null,
+    restaurantCancellation: input.restaurantCancellation ?? null,
+    lines: input.lines.map((line) => ({ orderItemId: String(line.orderItemId), packQty: line.packQty }))
+      .sort((a, b) => a.orderItemId.localeCompare(b.orderItemId)),
+  })).digest("hex");
+  const requestedMap = new Map<string, number>();
   for (const line of input.lines) {
-    if (!Number.isInteger(line.orderItemId) || !Number.isInteger(line.packQty) || line.packQty <= 0) continue;
-    requestedMap.set(line.orderItemId, (requestedMap.get(line.orderItemId) ?? 0) + line.packQty);
+    const id = parsePosReturnOrderItemId(line.orderItemId);
+    if (!id || !Number.isSafeInteger(line.packQty) || line.packQty <= 0) return { status: "EMPTY" };
+    const quantity = (requestedMap.get(id) ?? 0) + line.packQty;
+    if (!Number.isSafeInteger(quantity)) return { status: "EMPTY" };
+    requestedMap.set(id, quantity);
   }
   if (input.mode === "PARTIAL" && requestedMap.size === 0) return { status: "EMPTY" };
 
@@ -5411,11 +5999,16 @@ export async function processPosReturn(input: {
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
 
+    // Lock before the replay lookup: two concurrent retries must observe one committed return.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 1042))`,
+      [JSON.stringify(["pos-return", input.tenantId, input.idempotencyKey])]);
+
     const replay = await client.query<{
       id: string;
       order_id: string;
       pos_device_id: string | null;
       return_mode: "FULL" | "PARTIAL";
+      is_void: boolean;
       refund_amount: string;
       settlement_status: "PENDING" | "COMPLETED";
       created_at: unknown;
@@ -5426,10 +6019,15 @@ export async function processPosReturn(input: {
       sale_location_id: string | null;
       return_location_id: string | null;
       cross_branch: boolean;
+      request_hash: string | null;
+      note: string | null;
+      returned_by: string;
+      approved_by: string | null;
     }>(
-      `SELECT id, order_id, pos_device_id, return_mode, refund_amount, settlement_status,
+      `SELECT id, order_id, pos_device_id, return_mode, is_void, refund_amount, settlement_status,
               created_at, pricing_adjustment_amount, remaining_amount_after_return,
-              preferred_refund_method, shift_id, sale_location_id, return_location_id, cross_branch
+              preferred_refund_method, shift_id, sale_location_id, return_location_id, cross_branch,
+              request_hash, note, returned_by, approved_by
          FROM bms_pos_returns
         WHERE tenant_id = $1 AND idempotency_key = $2
         LIMIT 1`,
@@ -5438,17 +6036,30 @@ export async function processPosReturn(input: {
     if (replay.rows[0]) {
       const existing = replay.rows[0];
       if (existing.order_id !== input.orderId
+          || (existing.request_hash !== null && existing.request_hash !== requestHash)
+          || (existing.request_hash === null && (existing.note !== (input.note ?? null)
+            || existing.returned_by !== input.actorUserId
+            || (existing.approved_by !== (input.approvedByUserId?.trim() || null)
+              && ((input.approvedByUserId?.trim() || null) !== null
+                || existing.approved_by !== input.actorUserId))))
           || existing.pos_device_id !== input.deviceId
           || existing.return_mode !== input.mode
+          || existing.is_void !== (input.isVoid === true)
           || existing.preferred_refund_method !== (input.preferredRefundMethod ?? null)
           || (input.restaurantCancellation
             && existing.sale_location_id !== input.restaurantCancellation.expectedLocationId)) {
         await client.query("ROLLBACK");
         return { status: "IDEMPOTENCY_CONFLICT" };
       }
-      const [items, refunds] = await Promise.all([
+      const [items, openItems, refunds] = await Promise.all([
         client.query<{ order_item_id: string; pack_qty: number; refund_amount: string }>(
           `SELECT order_item_id, pack_qty, refund_amount FROM bms_pos_return_items
+            WHERE tenant_id = $1 AND pos_return_id = $2 ORDER BY id`,
+          [input.tenantId, existing.id]
+        ),
+        client.query<{ order_item_id: string; pack_qty: number; refund_amount: string }>(
+          `SELECT -order_open_item_id AS order_item_id, qty AS pack_qty, refund_amount
+             FROM bms_pos_return_open_items
             WHERE tenant_id = $1 AND pos_return_id = $2 ORDER BY id`,
           [input.tenantId, existing.id]
         ),
@@ -5459,16 +6070,20 @@ export async function processPosReturn(input: {
           [input.tenantId, existing.id]
         ),
       ]);
+      const returnedItems = [...items.rows, ...openItems.rows].map((row) => ({
+        orderItemId: String(row.order_item_id),
+        packQty: Number(row.pack_qty),
+        refundAmount: Number(row.refund_amount),
+      }));
+      if (!matchesPosReturnReplayLines(input.mode, input.lines, returnedItems)) {
+        await client.query("ROLLBACK");
+        return { status: "IDEMPOTENCY_CONFLICT" };
+      }
       await client.query("ROLLBACK");
       // issueCreditNote เปิด tenant transaction ของตัวเอง จึงคืน connection นี้ก่อน
       // ป้องกัน deadlock เมื่อ instance ตั้ง POSTGRES_POOL_MAX=1
       client.release();
       clientReleased = true;
-      const returnedItems = items.rows.map((row) => ({
-        orderItemId: Number(row.order_item_id),
-        packQty: Number(row.pack_qty),
-        refundAmount: Number(row.refund_amount),
-      }));
       const creditNoteNo = input.isVoid
         ? null
         : await ensurePosReturnCreditNote({
@@ -5539,16 +6154,26 @@ export async function processPosReturn(input: {
       coupon_id: string | null;
       fulfillment_type: "DELIVERY" | "PICKUP" | null;
       extra_total: string;
+      extra_taxable: string;
+      taxable_amount: string;
+      exempt_amount: string;
+      vat_amount: string;
     }>(
       `SELECT id, status, channel, pos_device_id, location_id, total_amount, shipping_fee,
               rounding_amount,
-              discount_amount, coupon_id, fulfillment_type,
+              discount_amount, coupon_id, fulfillment_type, taxable_amount, exempt_amount, vat_amount,
               COALESCE((
                 SELECT SUM(extra.qty * extra.unit_amount)
                   FROM bms_order_extra_lines extra
                  WHERE extra.tenant_id = bms_orders.tenant_id
                    AND extra.order_id = bms_orders.id
-              ), 0) AS extra_total
+              ), 0) AS extra_total,
+              COALESCE((
+                SELECT SUM(extra.qty * extra.unit_amount)
+                  FROM bms_order_extra_lines extra
+                 WHERE extra.tenant_id = bms_orders.tenant_id AND extra.order_id = bms_orders.id
+                   AND extra.vat_category <> 'N'
+              ), 0) AS extra_taxable
          FROM bms_orders
         WHERE tenant_id = $1 AND id = $2
         FOR UPDATE`,
@@ -5584,6 +6209,16 @@ export async function processPosReturn(input: {
       return { status: "INVALID_ORDER_STATUS", current: order.status };
     }
 
+    // Price-only tax notes do not alter the paid basket. Refunding its old price would
+    // overpay/over-credit; a staff accountant must reconcile this case explicitly.
+    const taxAdjustments = await client.query(`SELECT 1 FROM bms_tax_documents
+      WHERE tenant_id=$1 AND order_id=$2 AND adjustment_kind='PRICE' AND cancelled_at IS NULL LIMIT 1`,
+      [input.tenantId, input.orderId]);
+    if (taxAdjustments.rowCount) {
+      await client.query("ROLLBACK");
+      return { status: "TAX_ADJUSTMENT_REVIEW_REQUIRED", reason: "บิลมีใบลด/เพิ่มหนี้ปรับราคา กรุณาให้บัญชีกระทบยอดก่อนคืนสินค้า" };
+    }
+
     const saleLocationId = order.location_id;
     let resolvedReturnLocationId = saleLocationId;
     if (returnShift) {
@@ -5608,7 +6243,7 @@ export async function processPosReturn(input: {
     }
 
     const itemsRes = await client.query<{
-      id: number;
+      id: string;
       order_id: string;
       tenant_id: string;
       location_id: string;
@@ -5622,7 +6257,10 @@ export async function processPosReturn(input: {
       receipt_unit_price: string;
       pricing_snapshot: unknown;
       returned_pack_qty: string | null;
+      stock_consumption_version: number;
+      restaurant_check_item_id: string | null;
       returned_refund_amount: string | null;
+      vat_category: string;
     }>(
       `SELECT oi.id,
               oi.order_id,
@@ -5637,6 +6275,9 @@ export async function processPosReturn(input: {
               oi.line_amount,
               oi.receipt_unit_price,
               oi.pricing_snapshot,
+              oi.vat_category,
+              oi.stock_consumption_version,
+              oi.restaurant_check_item_id,
               COALESCE((
                 SELECT SUM(pri.pack_qty)
                   FROM bms_pos_return_items pri
@@ -5661,14 +6302,43 @@ export async function processPosReturn(input: {
       [input.tenantId, input.orderId]
     );
 
-    // bms_order_items.id เป็น BIGSERIAL และ pg คืน int8 มาเป็น "string" (ไม่มี
-    // setTypeParser ในโปรเจกต์นี้) ส่วน orderItemId ที่ผู้เรียกส่งมาเป็น number
-    // ถ้าไม่แปลงให้เป็นชนิดเดียวกัน byId.get(978) จะไม่เจอ "978" แล้วการคืนสินค้า
-    // แบบระบุรายการจะตอบ ITEM_NOT_FOUND ทุกครั้ง (คืนทั้งบิลไม่โดนเพราะสร้าง
-    // requestedMap จาก row.id เอง ชนิดจึงตรงกันโดยบังเอิญ)
-    const orderItems = itemsRes.rows.map((row) => ({ ...row, id: Number(row.id) }));
+    // Preserve BIGSERIAL ids as decimal strings through receipt, selection and refund.
+    // The order row is already locked for this return. Open sale lines are append-only
+    // under bms_app, so no second row lock is needed (SELECT FOR SHARE requires UPDATE
+    // privilege and would defeat the immutable-table grant).
+    const openRes = await client.query<{
+      id: string; label: string; qty: number; unit_amount: string; line_amount: string;
+      vat_category: string; returned_pack_qty: string; returned_refund_amount: string;
+    }>(
+      `SELECT oi.id, oi.label, oi.qty, oi.unit_amount, oi.line_amount, oi.vat_category,
+              COALESCE((SELECT SUM(ri.qty) FROM bms_pos_return_open_items ri
+                         JOIN bms_pos_returns pr ON pr.tenant_id=ri.tenant_id AND pr.id=ri.pos_return_id
+                        WHERE ri.tenant_id=oi.tenant_id AND ri.order_open_item_id=oi.id
+                          AND pr.order_id=oi.order_id),0) AS returned_pack_qty,
+              COALESCE((SELECT SUM(ri.refund_amount) FROM bms_pos_return_open_items ri
+                         JOIN bms_pos_returns pr ON pr.tenant_id=ri.tenant_id AND pr.id=ri.pos_return_id
+                        WHERE ri.tenant_id=oi.tenant_id AND ri.order_open_item_id=oi.id
+                          AND pr.order_id=oi.order_id),0) AS returned_refund_amount
+         FROM bms_order_open_items oi
+        WHERE oi.tenant_id=$1 AND oi.order_id=$2 ORDER BY oi.id`,
+      [input.tenantId, input.orderId]
+    );
+    const orderItems = [
+      ...itemsRes.rows.map((row) => ({ ...row, id: String(row.id), isOpen: false })),
+      ...openRes.rows.map((row) => ({
+        id: `-${row.id}`, order_id: input.orderId, tenant_id: input.tenantId,
+        location_id: saleLocationId, product_sku: `OPEN:${row.id}`, size: "",
+        qty: Number(row.qty), pack_qty: Number(row.qty), pack_unit_price: null,
+        unit_price: row.unit_amount, line_amount: row.line_amount,
+        receipt_unit_price: row.unit_amount,
+        pricing_snapshot: { source: "SALE", priceTiers: [], promotion: null, modifierUnitPrice: 0 },
+        returned_pack_qty: row.returned_pack_qty, returned_refund_amount: row.returned_refund_amount,
+        stock_consumption_version: 0, restaurant_check_item_id: null,
+        vat_category: row.vat_category, isOpen: true,
+      })),
+    ];
     const byId = new Map(orderItems.map((row) => [row.id, row]));
-    const cancellationCauses = new Map<number, RestaurantCancellationCause>();
+    const cancellationCauses = new Map<string, RestaurantCancellationCause>();
     if (input.mode === "PARTIAL") for (const [orderItemId, packQty] of requestedMap) {
       const line = { orderItemId, packQty };
       const item = byId.get(line.orderItemId);
@@ -5697,7 +6367,7 @@ export async function processPosReturn(input: {
     }
 
     if (onlineCancellation) {
-      const selected = new Map((input.restaurantCancellation?.causes ?? []).map((row) => [row.orderItemId, row.cause]));
+      const selected = new Map((input.restaurantCancellation?.causes ?? []).map((row) => [parsePosReturnOrderItemId(row.orderItemId), row.cause]));
       const unavailable = await client.query<{ product_sku: string }>(
         `SELECT product_sku FROM bms_product_menu_unavailability
           WHERE tenant_id = $1 AND location_id = $2
@@ -5724,10 +6394,16 @@ export async function processPosReturn(input: {
     const grossTotal = orderItems.reduce((sum, item) => sum + Number(item.line_amount), 0);
     if (!(grossTotal > 0) || !(orderAmount >= 0)) throw new Error("ยอดบิลสำหรับคำนวณคืนเงินไม่ถูกต้อง");
 
-    const lineNetTotals = new Map<number, number>();
+    const hasGiftEvidence = orderItems.some((item) =>
+      normalizePricingSnapshot(item.pricing_snapshot).crossSkuGifts?.length);
+    const lineNetTotals = new Map<string, number>();
     let allocatedNet = 0;
+    let cumulativeGross = 0;
     orderItems.forEach((item, index) => {
-      const lineNet = index === orderItems.length - 1
+      cumulativeGross += Number(item.line_amount);
+      const lineNet = hasGiftEvidence
+        ? Math.round((Math.round(orderAmount * cumulativeGross / grossTotal * 100) / 100 - allocatedNet) * 100) / 100
+        : index === orderItems.length - 1
         ? Math.round((orderAmount - allocatedNet) * 100) / 100
         : Math.round((orderAmount * (Number(item.line_amount) / grossTotal)) * 100) / 100;
       lineNetTotals.set(item.id, lineNet);
@@ -5752,8 +6428,7 @@ export async function processPosReturn(input: {
     // ประเมิน "สินค้าที่ลูกค้าเก็บไว้" ใหม่ด้วยกติกาที่ snapshot ตอนขาย
     // ตัวอย่าง: 5 × 100 ได้ราคาส่ง 90 = 450; คืน 1 แล้วเหลือ 4 ไม่ถึงขั้นต่ำ
     // มูลค่าคงเหลือจึงเป็น 400 และคืนได้ 50 ไม่ใช่รักษาราคาส่งแล้วคืน 90
-    const remainingPricing = priceRemainingLines(
-      orderItems.map((item) => ({
+    const returnPricingLines = orderItems.map((item) => ({
         id: item.id,
         sku: item.product_sku,
         size: item.size,
@@ -5763,9 +6438,37 @@ export async function processPosReturn(input: {
         receiptUnitPrice: Number(item.receipt_unit_price),
         packUnitPrice: item.pack_unit_price == null ? null : Number(item.pack_unit_price),
         pricingSnapshot: item.pricing_snapshot,
-      })),
-      requestedMap
-    );
+        lineAmount: Number(item.line_amount),
+        promotionGroup: item.restaurant_check_item_id ? JSON.stringify([item.product_sku, item.size]) : undefined,
+      }));
+    const remainingPricing = priceRemainingLines(returnPricingLines, requestedMap);
+    const giftOriginal = orderItems.map((l) => ({ sku: l.product_sku, size: l.size, qty: Number(l.qty),
+      unitPrice: Number(l.receipt_unit_price), eligible: l.pack_unit_price == null }));
+    const giftRemaining = giftOriginal.map((l, i) => ({ ...l,
+      qty: remainingPricing.lines[i].remainingPackQty * Number(orderItems[i].qty) / Number(orderItems[i].pack_qty ?? orderItems[i].qty) }));
+    const missingGifts = missingGiftReturns(giftOriginal, giftRemaining,
+      orderItems.flatMap((l) => normalizePricingSnapshot(l.pricing_snapshot).crossSkuGifts ?? []));
+    // A previously refunded paid B cannot subsequently be counted as a returned free gift.
+    // Require the retained gift back instead of shifting tax value between A and B.
+    if (hasGiftEvidence) {
+      const beforePricing = priceRemainingLines(returnPricingLines);
+      orderItems.forEach((item, index) => {
+        const evidence = normalizePricingSnapshot(item.pricing_snapshot).crossSkuGifts ?? [];
+        if (item.pack_unit_price != null || !evidence.some(({ rule }) =>
+          rule.giftSku === item.product_sku && rule.giftSize === item.size)) return;
+        const increaseCents = Math.round((remainingPricing.lines[index].amount - beforePricing.lines[index].amount) * 100);
+        if (increaseCents > 0) {
+          const qty = Math.ceil(increaseCents / Math.max(1, Math.round(Number(item.receipt_unit_price) * 100)));
+          const missing = missingGifts.find((g) => g.sku === item.product_sku && g.size === item.size);
+          if (missing) missing.qty = Math.max(missing.qty, qty);
+          else missingGifts.push({ sku: item.product_sku, size: item.size, qty });
+        }
+      });
+    }
+    if (missingGifts.length) {
+      await client.query("ROLLBACK");
+      return { status: "GIFT_RETURN_REQUIRED", reason: `ต้องคืนของแถมที่เสียสิทธิ์พร้อมสินค้า: ${missingGifts.map((g) => `${g.sku} (${g.size}) ${g.qty} ชิ้น`).join(", ")}` };
+    }
     const allReturned = remainingPricing.lines.every((line) => line.remainingPackQty === 0);
     if (crossBranch && !allReturned) {
       const serialSelection = await client.query(
@@ -5889,17 +6592,25 @@ export async function processPosReturn(input: {
       Math.round((orderAmount - previousRefundAmount - roundedRefundAmount) * 100) / 100);
 
     // ใบลดหนี้ต้องแจกยอดคืนลงแต่ละบรรทัด และผลรวมต้องตรงยอดเงินจริง
-    const weightTotal = rawCalculated.reduce((sum, line) => (
-      sum + (line.refundAmount > 0
-        ? line.refundAmount
-        : line.packQty * Number(line.item.receipt_unit_price))
-    ), 0);
+    // Allocate only the value no longer retained, not the average price of paid + free B.
+    const retainedById = new Map(remainingPricing.lines.map((line) => [line.id, line.amount]));
+    const refundWeight = (line: typeof rawCalculated[number]) => hasGiftEvidence
+      ? Math.max(0, Math.round(((lineNetTotals.get(line.item.id) ?? 0)
+          - Number(line.item.returned_refund_amount ?? 0)
+          - (retainedById.get(line.item.id) ?? 0) * orderDiscountRatio) * 100) / 100)
+      : line.refundAmount > 0 ? line.refundAmount : line.packQty * Number(line.item.receipt_unit_price);
+    const weightTotal = rawCalculated.reduce((sum, line) => sum + refundWeight(line), 0);
+    if (hasGiftEvidence && roundedRefundAmount > 0 && weightTotal <= 0) {
+      throw new Error("ไม่สามารถจัดสรรยอดคืนตามหลักฐานราคาตอนขายได้");
+    }
     let allocatedRefund = 0;
+    let cumulativeWeight = 0;
     const calculated = rawCalculated.map((line, index) => {
-      const weight = line.refundAmount > 0
-        ? line.refundAmount
-        : line.packQty * Number(line.item.receipt_unit_price);
-      const refundAmount = index === rawCalculated.length - 1
+      const weight = refundWeight(line);
+      cumulativeWeight += weight;
+      const refundAmount = hasGiftEvidence
+        ? Math.round((Math.round(roundedRefundAmount * (weightTotal > 0 ? cumulativeWeight / weightTotal : 0) * 100) / 100 - allocatedRefund) * 100) / 100
+        : index === rawCalculated.length - 1
         ? Math.round((roundedRefundAmount - allocatedRefund) * 100) / 100
         : Math.round((roundedRefundAmount * (weightTotal > 0 ? weight / weightTotal : 0)) * 100) / 100;
       allocatedRefund += refundAmount;
@@ -5927,30 +6638,57 @@ export async function processPosReturn(input: {
       }
       // ถ้าแคชเชียร์มีสิทธิ์อนุมัติเอง ให้เก็บตัวตนไว้ใน audit column ด้วย
       // ไม่ปล่อย approved_by เป็น NULL จนรายงานแยกไม่ออกว่าอนุมัติแล้วหรือข้อมูลขาด
-      if (!approvedBy && actorCanApprove) approvedBy = input.actorUserId;
+      if (!approverCanApprove && actorCanApprove) approvedBy = input.actorUserId;
     }
 
+    // The order row is locked above: prior evidence and this new return share one serialised
+    // transaction. Replay exits before here; never reconstruct a legacy/retried snapshot.
+    const financialHistory = await client.query<{ amount: string; snapshot: unknown }>(
+      `SELECT refund_amount::text AS amount, financial_snapshot AS snapshot
+         FROM bms_pos_returns WHERE tenant_id=$1 AND order_id=$2 ORDER BY created_at, id LIMIT 1001`,
+      [input.tenantId, input.orderId]
+    );
+    const financialSnapshot = buildReturnFinancialSnapshot({
+      amount: roundedRefundAmount.toFixed(2), previousRefund: previousRefundAmount.toFixed(2),
+      exactPricing: hasExactSaleTimeRules, allReturned,
+      source: { payable: orderAmount.toFixed(2), shipping: order.shipping_fee ?? "0.00",
+        rounding: order.rounding_amount ?? "0.00", extras: order.extra_total,
+        extraTaxable: order.extra_taxable, taxable: order.taxable_amount, exempt: order.exempt_amount, vat: order.vat_amount },
+      lines: calculated.map(line => ({ orderItemId: String(line.item.id), amount: line.refundAmount.toFixed(2),
+        vatCategory: line.item.vat_category ?? "UNKNOWN" })),
+      previous: financialHistory.rows,
+    });
     const ret = await client.query<{ id: string; created_at: unknown }>(
       `INSERT INTO bms_pos_returns
          (tenant_id, order_id, pos_device_id, shift_id, returned_by, approved_by, return_mode,
           refund_amount, settlement_status, idempotency_key, note, is_void, merchant_absorbed_amount,
           pricing_adjustment_amount, remaining_amount_after_return, preferred_refund_method,
-          source_channel, sale_location_id, return_location_id, cross_branch)
+          source_channel, sale_location_id, return_location_id, cross_branch, financial_snapshot, request_hash)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $9, $10, $11, $12, $13, $14, $15,
-               $16, $17, $18, $19)
+               $16, $17, $18, $19, $20::jsonb, $21)
        RETURNING id, created_at`,
       [input.tenantId, input.orderId, input.deviceId, input.shiftId, input.actorUserId, approvedBy,
         input.mode, roundedRefundAmount, input.idempotencyKey, input.note ?? null,
         input.isVoid === true, merchantAbsorbedAmount, pricingAdjustmentAmount, remainingAmount,
         input.preferredRefundMethod ?? null, order.channel, saleLocationId, returnLocationId,
-        crossBranch]
+        crossBranch, JSON.stringify(financialSnapshot), requestHash]
     );
     const posReturnId = ret.rows[0].id;
 
-    const returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }> = [];
+    const returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }> = [];
 
     for (const line of calculated) {
       const item = line.item;
+      if (item.isOpen) {
+        await client.query(
+          `INSERT INTO bms_pos_return_open_items
+             (tenant_id,pos_return_id,order_open_item_id,qty,refund_amount)
+           VALUES ($1,$2,$3,$4,$5)`,
+          [input.tenantId, posReturnId, item.id.slice(1), line.packQty, line.refundAmount]
+        );
+        returnedItems.push({ orderItemId: item.id, packQty: line.packQty, refundAmount: line.refundAmount });
+        continue;
+      }
       const originalPackQty = item.pack_qty ?? item.qty;
       const baseQtyPerPack = Math.max(1, Math.round(item.qty / Math.max(1, originalPackQty)));
       const baseQtyToReturn = line.packQty * baseQtyPerPack;
@@ -5977,7 +6715,9 @@ export async function processPosReturn(input: {
           ORDER BY product_sku, size`,
         [input.tenantId, input.orderId, item.id]
       );
-      if (!stockLines.rowCount && !onlineCancellation) throw new Error(`ไม่พบบรรทัด stock ของรายการ ${item.id}`);
+      if (!stockLines.rowCount && !onlineCancellation && Number(item.stock_consumption_version) !== 2) {
+        throw new Error(`ไม่พบบรรทัด stock ของรายการ ${item.id}`);
+      }
 
       if (onlineCancellation) {
         for (const stockLine of stockLines.rows) {
@@ -6035,7 +6775,7 @@ export async function processPosReturn(input: {
           note: string | null;
           available_to_return: number;
         }>(
-          `SELECT oil.lot_id, lot.lot_no, lot.expiry_date, lot.received_at,
+          `SELECT oil.lot_id, lot.lot_no, lot.expiry_date::text AS expiry_date, lot.received_at,
                   lot.supplier_id, lot.unit_cost, lot.note,
                   (oil.qty - COALESCE((
                     SELECT SUM(pril.qty)
@@ -6052,9 +6792,25 @@ export async function processPosReturn(input: {
               AND oil.order_item_id = $2
               AND lot.product_sku = $3
               AND lot.size = $4
-            ORDER BY oil.id`,
+            ORDER BY oil.id FOR UPDATE OF lot`,
           [input.tenantId, item.id, stockLine.product_sku, stockLine.size]
         );
+        const returnableLots = lotsRes.rows
+          .filter(lot => Number(lot.available_to_return) > 0)
+          .map(lot => ({ ...lot, qty: Number(lot.available_to_return) }));
+        if (lotsRes.rowCount && returnableLots.reduce((sum, lot) => sum + lot.qty, 0) < exactQty) {
+          await client.query("ROLLBACK");
+          return { status: "STOCK_REVIEW_REQUIRED", reason: `จำนวน lot ต้นทางของ ${stockLine.product_sku}/${stockLine.size} ไม่พอสำหรับรับคืน` };
+        }
+        const lotReceiptError = await validateTransferLotReceiptInTx(client, {
+          tenantId: input.tenantId, locationId: returnLocationId,
+          productSku: stockLine.product_sku, size: stockLine.size,
+          receivedQty: exactQty, lots: returnableLots,
+        });
+        if (lotReceiptError) {
+          await client.query("ROLLBACK");
+          return { status: "STOCK_REVIEW_REQUIRED", reason: lotReceiptError };
+        }
         for (const lot of lotsRes.rows) {
           if (remainingBase <= 0) break;
           const giveBack = Math.min(remainingBase, Math.max(0, lot.available_to_return));
@@ -6088,6 +6844,7 @@ export async function processPosReturn(input: {
               [input.tenantId, lot.lot_id, giveBack]
             );
           }
+          await inheritQualityHold(client,input.tenantId,lot.lot_id,restockLotId,input.actorUserId);
           await client.query(
             `INSERT INTO bms_pos_return_item_lots
                (tenant_id, pos_return_item_id, lot_id, restock_lot_id, qty)
@@ -6109,6 +6866,8 @@ export async function processPosReturn(input: {
           qty: exactQty,
           refOrderId: input.orderId,
           note: `POS return ${posReturnId}${crossBranch ? ` from ${saleLocationId}` : ""}`,
+          orderItemId: item.id,
+          returnId: posReturnId,
           actor: input.actorUserId,
         });
       }
@@ -6344,6 +7103,9 @@ export async function processPosReturn(input: {
         pricingAdjustmentAmount,
         remainingAmount,
         merchantAbsorbedAmount,
+        financialSnapshotVersion: financialSnapshot.version,
+        financialSnapshotPolicy: financialSnapshot.policy,
+        financialSnapshotIssues: financialSnapshot.issues,
         cancellationCauses: [...cancellationCauses.entries()],
         pointsReversed: loyaltyReversal.earnedReversed,
         pointsReturned: loyaltyReversal.redeemedReturned,
@@ -6387,6 +7149,8 @@ export async function processPosReturn(input: {
       // ครัวต้องหยุดทำอาหารของบิลที่ยกเลิกไปแล้ว — ตั๋วที่ค้างบนกระดานหลัง void
       // แปลว่าเงินคืนไปแล้วแต่ของยังถูกทำและถูกทิ้ง โดยไม่มีใครรู้ว่าทำไม
       await cancelKitchenTicketsForOrderInTx(client, input.tenantId, input.orderId);
+      // เลขคิวรับของ (10.111) ของบิลที่ยกเลิกต้องหายจากจอเรียกคิวในทรานแซกชันเดียวกัน
+      await cancelPickupQueueForOrderInTx(client, input.tenantId, input.orderId);
       // การลบยอดขายออกจากกะคือช่องทุจริตตรงที่สุดที่ POS มี — ต้องมีบรรทัดของตัวเอง
       // ใน audit log กลาง พร้อมชื่อผู้อนุมัติ ไม่ใช่แค่ voided_by บนบิล
       await client.query(
@@ -6653,6 +7417,7 @@ type PosParkedCartPayload = {
   pointsToRedeem?: string;
   couponCode?: string;
   extraLines?: unknown;
+  openItems?: unknown;
   pharmacyReview?: {
     assessmentId?: string | null;
     caseCode?: string | null;
@@ -6763,7 +7528,9 @@ export async function parkSale(input: {
 }): Promise<ParkSaleResult> {
   const label = input.label.trim();
   if (!label) return { status: "EMPTY" };
-  if (parkedCartLines(input.cart).length === 0) return { status: "EMPTY" };
+  const parkedOpen = parsePosOpenItems((input.cart as PosParkedCartPayload | null)?.openItems);
+  if (!parkedOpen.ok) return { status: "EMPTY" };
+  if (parkedCartLines(input.cart).length === 0 && parkedOpen.items.length === 0) return { status: "EMPTY" };
 
   const shift = await query<{ id: string; location_id: string }>(
     `SELECT id, location_id FROM bms_pos_shifts
@@ -7183,6 +7950,12 @@ export async function recordCashMovement(input: {
   if (!idempotencyKey || idempotencyKey.length > 240) {
     return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
   }
+  if (input.direction === "OUT") {
+    const approver = input.approvedByUserId?.trim();
+    if (!approver || approver.toLowerCase() === input.actorUserId.trim().toLowerCase()) {
+      return { status: "INVALID", reason: "เงินออกจากลิ้นชักต้องมีผู้อนุมัติคนละคน" };
+    }
+  }
 
   const client = await getClient();
   try {
@@ -7205,7 +7978,8 @@ export async function recordCashMovement(input: {
     // แต่ห้ามบอกว่าเหลือเท่าไร ไม่งั้นข้อความ error กลายเป็นช่องอ่านคำตอบ
     const blind = (await getVatSettings(input.tenantId)).blindClose;
     const replay = await client.query<any>(
-      `SELECT id, direction, amount, reason, created_at
+      `SELECT id, shift_id, device_id, direction, amount, reason,
+              actor_user_id, approved_by, created_at
          FROM bms_pos_cash_movements
         WHERE tenant_id = $1 AND idempotency_key = $2`,
       [input.tenantId, idempotencyKey]
@@ -7213,6 +7987,12 @@ export async function recordCashMovement(input: {
     if (replay.rows[0]) {
       const r = replay.rows[0];
       await client.query("ROLLBACK");
+      if (r.shift_id !== input.shiftId || r.device_id !== input.deviceId
+        || r.direction !== input.direction || Number(r.amount) !== amount
+        || r.reason !== reason || r.actor_user_id !== input.actorUserId
+        || (r.approved_by ?? null) !== (input.approvedByUserId?.trim() || null)) {
+        return { status: "INVALID", reason: "idempotencyKey นี้ใช้กับรายการเงินอื่นแล้ว" };
+      }
       return {
         status: "RECORDED",
         replayed: true,
@@ -7382,6 +8162,10 @@ export async function voidPosSale(input: {
   const reason = input.reason.trim();
   if (!reason) return { status: "NOT_VOIDABLE", reason: "ต้องระบุเหตุผล" };
   if (reason.length > 200) return { status: "NOT_VOIDABLE", reason: "เหตุผลยาวเกินไป" };
+  if (!input.approvedByUserId?.trim()
+    || input.approvedByUserId.trim().toLowerCase() === input.actorUserId.trim().toLowerCase()) {
+    return { status: "NOT_VOIDABLE", reason: "การยกเลิกบิลต้องมีผู้อนุมัติคนละคน" };
+  }
 
   const check = await query<{ status: string; pos_shift_id: string | null; shift_status: string | null; voided_at: Date | null; returns: string }>(
     `SELECT o.status, o.pos_shift_id, o.voided_at, s.status AS shift_status,
@@ -7424,7 +8208,7 @@ export async function voidPosSale(input: {
     voidShiftId: input.shiftId,
   });
   if (result.status !== "PARTIAL_RETURNED") {
-    return { status: "NOT_VOIDABLE", reason: `ยกเลิกไม่สำเร็จ (${result.status})` };
+    return { status: "NOT_VOIDABLE", reason: "reason" in result ? result.reason : `ยกเลิกไม่สำเร็จ (${result.status})` };
   }
 
   return { status: "VOIDED", orderId: input.orderId, refundAmount: result.refundAmount };
@@ -7776,8 +8560,10 @@ export async function getPosShiftExportData(
     query<any>(
       `SELECT o.id AS order_id, doc.doc_no, o.created_at AS sold_at,
               COALESCE(u.name, u.email) AS cashier, o.status, o.voided_at,
-              (SELECT COUNT(*) FROM bms_order_items oi
-                WHERE oi.tenant_id = o.tenant_id AND oi.order_id = o.id)::int AS item_count,
+              ((SELECT COUNT(*) FROM bms_order_items oi
+                WHERE oi.tenant_id = o.tenant_id AND oi.order_id = o.id)
+                + (SELECT COUNT(*) FROM bms_order_open_items open_item
+                   WHERE open_item.tenant_id=o.tenant_id AND open_item.order_id=o.id))::int AS item_count,
               (o.total_amount + COALESCE(o.discount_amount, 0)) AS gross_total,
               COALESCE(o.discount_amount, 0) AS discount_total,
               COALESCE(o.rounding_amount, 0) AS rounding_amount,
@@ -8063,16 +8849,25 @@ export async function blindReturnPosSale(input: {
     return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
   }
 
-  const lines = input.lines
-    .map((l) => ({
-      sku: l.sku.trim(),
-      size: l.size.trim(),
-      qty: Math.trunc(Number(l.qty)),
-      unitRefund: Math.round(Number(l.unitRefund) * 100) / 100,
-    }))
-    .filter((l) => l.sku && l.size && Number.isInteger(l.qty) && l.qty > 0
-      && Number.isFinite(l.unitRefund) && l.unitRefund >= 0);
-  if (lines.length === 0) return { status: "EMPTY" };
+  if (!Array.isArray(input.lines) || input.lines.length === 0) return { status: "EMPTY" };
+  if (input.lines.some((line) => !line || typeof line !== "object"
+    || typeof line.sku !== "string" || !line.sku.trim()
+    || typeof line.size !== "string" || !line.size.trim()
+    || typeof line.qty !== "number" || !Number.isSafeInteger(line.qty) || line.qty <= 0
+    || typeof line.unitRefund !== "number" || !Number.isFinite(line.unitRefund)
+    || line.unitRefund < 0 || !Number.isSafeInteger(Math.round(line.unitRefund * 100))
+    || Math.abs(Math.round(line.unitRefund * 100) - line.unitRefund * 100) > 1e-7)) {
+    return { status: "INVALID", reason: "รายการคืนสินค้าไม่ถูกต้อง" };
+  }
+  const lines = input.lines.map((line) => ({
+    sku: line.sku.trim(), size: line.size.trim(), qty: line.qty, unitRefund: line.unitRefund,
+  }));
+  const requestHash = crypto.createHash("sha256").update(JSON.stringify({
+    deviceId: input.deviceId, shiftId: input.shiftId, actorUserId: input.actorUserId,
+    approvedByUserId: input.approvedByUserId, reason, customerId: input.customerId ?? null,
+    customerNote: input.customerNote ?? null,
+    lines: [...lines].sort((a, b) => `${a.sku}:${a.size}:${a.qty}:${a.unitRefund}`.localeCompare(`${b.sku}:${b.size}:${b.qty}:${b.unitRefund}`)),
+  })).digest("hex");
 
   const client = await getClient();
   try {
@@ -8086,12 +8881,35 @@ export async function blindReturnPosSale(input: {
         WHERE tenant_id = $1 AND id = $2 AND device_id = $3 FOR UPDATE`,
       [input.tenantId, input.shiftId, input.deviceId]
     );
-    const replay = await client.query<{ id: string; refund_amount: string }>(
-      `SELECT id, refund_amount FROM bms_pos_blind_returns
+    const replay = await client.query<{ id: string; refund_amount: string; request_hash: string | null;
+      device_id: string; shift_id: string; returned_by: string; approved_by: string;
+      reason: string; customer_id: string | null; customer_note: string | null }>(
+      `SELECT id, refund_amount, request_hash, device_id, shift_id, returned_by, approved_by,
+              reason, customer_id, customer_note FROM bms_pos_blind_returns
         WHERE tenant_id = $1 AND idempotency_key = $2`,
       [input.tenantId, idempotencyKey]
     );
     if (replay.rows[0]) {
+      const existing = replay.rows[0];
+      let legacyMatches = false;
+      if (existing.request_hash === null) {
+        const oldLines = await client.query<{ product_sku: string; size: string; qty: number; unit_refund: string }>(
+          `SELECT product_sku, size, qty, unit_refund FROM bms_pos_blind_return_items
+            WHERE tenant_id = $1 AND blind_return_id = $2`, [input.tenantId, existing.id]);
+        const normalize = (rows: Array<{ sku: string; size: string; qty: number; unitRefund: number }>) =>
+          rows.map((line) => `${line.sku}:${line.size}:${line.qty}:${line.unitRefund.toFixed(2)}`).sort();
+        legacyMatches = existing.device_id === input.deviceId && existing.shift_id === input.shiftId
+          && existing.returned_by === input.actorUserId && existing.approved_by === input.approvedByUserId
+          && existing.reason === reason && existing.customer_id === (input.customerId ?? null)
+          && existing.customer_note === (input.customerNote ?? null)
+          && JSON.stringify(normalize(oldLines.rows.map((line) => ({
+            sku: line.product_sku, size: line.size, qty: Number(line.qty), unitRefund: Number(line.unit_refund),
+          })))) === JSON.stringify(normalize(lines));
+      }
+      if (existing.request_hash === null ? !legacyMatches : existing.request_hash !== requestHash) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: "idempotencyKey นี้ใช้กับรายการคืนอื่นแล้ว" };
+      }
       await client.query("ROLLBACK");
       return {
         status: "RETURNED",
@@ -8126,10 +8944,19 @@ export async function blindReturnPosSale(input: {
           WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4`,
         [input.tenantId, locationId, line.sku, line.size]
       );
-      const maxUnitRefund = await getVariantBasePriceInTx(client, input.tenantId, line.sku, line.size);
+      const maxUnitRefund = await getVariantBasePriceInTx(client, input.tenantId, line.sku, line.size, locationId);
       if (!variant.rowCount || maxUnitRefund == null) {
         await client.query("ROLLBACK");
         return { status: "INVALID", reason: `ไม่พบสินค้า ${line.sku} ขนาด ${line.size} ที่เปิดขายอยู่ในสาขานี้` };
+      }
+      const policy = await client.query<{ lot_tracking: boolean; expiry_tracking: boolean }>(
+        `SELECT lot_tracking, expiry_tracking FROM bms_product_stock_policies
+          WHERE tenant_id=$1 AND product_sku=$2`,
+        [input.tenantId, line.sku],
+      );
+      if (policy.rows[0]?.lot_tracking || policy.rows[0]?.expiry_tracking) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: "สินค้าติดตามล็อต/วันหมดอายุต้องรับคืนผ่านบิลต้นทางเพื่อระบุล็อต" };
       }
       if (line.unitRefund > maxUnitRefund + 0.001) {
         await client.query("ROLLBACK");
@@ -8150,12 +8977,12 @@ export async function blindReturnPosSale(input: {
     const head = await client.query<{ id: string }>(
       `INSERT INTO bms_pos_blind_returns
          (tenant_id, location_id, device_id, shift_id, returned_by, approved_by,
-          reason, customer_id, customer_note, refund_amount, idempotency_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+          reason, customer_id, customer_note, refund_amount, idempotency_key, request_hash)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        RETURNING id`,
       [input.tenantId, locationId, input.deviceId, input.shiftId, input.actorUserId,
         input.approvedByUserId, reason, input.customerId ?? null, input.customerNote ?? null,
-        refundAmount, idempotencyKey]
+        refundAmount, idempotencyKey, requestHash]
     );
     const blindReturnId = head.rows[0].id;
 
@@ -8166,8 +8993,8 @@ export async function blindReturnPosSale(input: {
          VALUES ($1,$2,$3,$4,$5,$6)`,
         [input.tenantId, blindReturnId, line.sku, line.size, line.qty, line.unitRefund]
       );
-      // ของกลับเข้าสต็อกที่สาขาของเครื่องนี้ · ไม่คืนล็อตเพราะไม่รู้ว่าของมาจากล็อตไหน
-      // (ไม่มีบิลต้นทาง) — ลงเป็นของเข้าใหม่ที่ไม่ผูกล็อต ซึ่งตรงกับความจริง
+      // No receipt means no authoritative lot identity. Only an untracked destination
+      // can accept these units, including when tracking flags were switched off later.
       await client.query(
         `INSERT INTO bms_inventory (tenant_id, location_id, product_sku, size, current_stock, reserved_stock)
          VALUES ($1,$2,$3,$4,$5,0)
@@ -8175,6 +9002,14 @@ export async function blindReturnPosSale(input: {
            DO UPDATE SET current_stock = bms_inventory.current_stock + EXCLUDED.current_stock, updated_at = now()`,
         [input.tenantId, locationId, line.sku, line.size, line.qty]
       );
+      const lotReceiptError = await validateTransferLotReceiptInTx(client, {
+        tenantId: input.tenantId, locationId, productSku: line.sku, size: line.size,
+        receivedQty: line.qty, lots: [],
+      });
+      if (lotReceiptError) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: lotReceiptError };
+      }
       await recordMovement(client, {
         tenantId: input.tenantId, locationId, sku: line.sku, size: line.size,
         type: "RETURN", qty: line.qty,

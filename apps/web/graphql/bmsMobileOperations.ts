@@ -6,8 +6,9 @@ import {
   upsertCommissionRule,
   type CommissionScope,
 } from "@/lib/bms/commission";
-import { listLocations } from "@/lib/bms/locations";
-import { requirePermission } from "@/lib/bms/permissions";
+import { allowedLocationIdsForUser, listLocationsForUser } from "@/lib/bms/locations";
+import { commandStaffStockTransfer } from "@/lib/bms/staffStockTransfers";
+import { myPermissions, requirePermission } from "@/lib/bms/permissions";
 import { getPosReturnAuditSummary, getPosReturnSummary } from "@/lib/bms/reports";
 import { listRestaurantRequests, reviewRestaurantRequest } from "@/lib/bms/restaurantRequests";
 import {
@@ -19,16 +20,13 @@ import {
   type StockCountStatus,
 } from "@/lib/bms/stockCounts";
 import {
-  cancelStockTransfer,
-  createStockTransfer,
   listStockTransfers,
-  receiveStockTransfer,
-  sendStockTransfer,
   type StockTransferStatus,
 } from "@/lib/bms/stockTransfers";
 import { findStoreCredit, getStoreCreditOutstanding, issueStoreCredit } from "@/lib/bms/storeCredit";
 import { getStoreProfile } from "@/lib/bms/storeProfile";
 import { getTenantId } from "@/lib/bms/tenant";
+import { scopedLocation } from "./bmsReports";
 import { mobileGraphqlError } from "./mobileErrorContract";
 
 export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
@@ -47,6 +45,7 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
   }
 
   input BmsStockTransferInput {
+    idempotencyKey: String
     action: String!
     fromLocationId: ID
     toLocationId: ID
@@ -59,6 +58,7 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
 
   input BmsStockCountInput {
     action: String!
+    idempotencyKey: String
     locationId: ID
     countId: ID
     sku: String
@@ -68,6 +68,7 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
   }
 
   input BmsCreateStockTransferInput {
+    idempotencyKey: String
     fromLocationId: ID!
     toLocationId: ID!
     items: [BmsStockTransferLineInput!]!
@@ -75,17 +76,20 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
   }
 
   input BmsReceiveStockTransferInput {
+    idempotencyKey: String
     transferId: ID!
     received: [BmsStockTransferReceiptLineInput!]
     receivingNote: String
   }
 
   input BmsCreateStockCountInput {
+    idempotencyKey: String!
     locationId: ID!
     note: String
   }
 
   input BmsRecordStockCountItemInput {
+    idempotencyKey: String
     countId: ID!
     sku: String!
     size: String!
@@ -106,10 +110,13 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
 
   input BmsIssueStoreCreditInput {
     amount: Float!
+    confirmed: Boolean!
     customerId: ID
     code: String
     expiresAt: String
     note: String
+    "Required retry key. The same exact request returns the same card, including a chosen code."
+    idempotencyKey: String!
   }
 
   input BmsCommissionRuleInput {
@@ -397,13 +404,13 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
 
   extend type Mutation {
     bmsCreateStockTransfer(input: BmsCreateStockTransferInput!): BmsMobileStockTransferActionResult!
-    bmsSendStockTransfer(transferId: ID!): BmsMobileStockTransferActionResult!
+    bmsSendStockTransfer(transferId: ID!, idempotencyKey: String): BmsMobileStockTransferActionResult!
     bmsReceiveStockTransfer(input: BmsReceiveStockTransferInput!): BmsMobileStockTransferActionResult!
-    bmsCancelStockTransfer(transferId: ID!): BmsMobileStockTransferActionResult!
+    bmsCancelStockTransfer(transferId: ID!, idempotencyKey: String): BmsMobileStockTransferActionResult!
     bmsCreateStockCount(input: BmsCreateStockCountInput!): BmsMobileStockCountActionResult!
     bmsRecordStockCountItem(input: BmsRecordStockCountItemInput!): BmsMobileStockCountActionResult!
-    bmsApplyStockCount(countId: ID!): BmsMobileStockCountActionResult!
-    bmsCancelStockCount(countId: ID!): BmsMobileStockCountActionResult!
+    bmsApplyStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
+    bmsCancelStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
     bmsStockTransfer(input: BmsStockTransferInput!): BmsMobileStockTransferActionResult! @deprecated(reason: "Use the named stock-transfer mutations")
     bmsStockCount(input: BmsStockCountInput!): BmsMobileStockCountActionResult! @deprecated(reason: "Use the named stock-count mutations")
     bmsReviewRestaurantRequest(input: BmsReviewRestaurantRequestInput!): BmsMobileRestaurantRequestActionResult!
@@ -457,21 +464,25 @@ export const bmsMobileOperationsResolvers = {
         ? args.status as StockTransferStatus
         : null;
       const [transfers, locations] = await Promise.all([
-        listStockTransfers(tenantId, status),
-        listLocations(tenantId),
+        listStockTransfers(tenantId, status, 50, null, null, actorId(ctx)),
+        listLocationsForUser(tenantId, actorId(ctx)),
       ]);
       return { transfers, locations };
     },
 
     async bmsStockCounts(_parent: unknown, args: { status?: string | null }, ctx: any) {
-      await requirePermission(ctx, "inventory.count");
+      const perms = await myPermissions(ctx);
+      if (!perms.includes("inventory.count") && !perms.includes("inventory.count.apply")) {
+        await requirePermission(ctx, "inventory.count");
+      }
       const tenantId = getTenantId(ctx);
       const status = COUNT_STATUSES.includes(args.status as StockCountStatus)
         ? args.status as StockCountStatus
         : null;
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actorId(ctx));
       const [counts, locations] = await Promise.all([
-        listStockCounts(tenantId, status),
-        listLocations(tenantId),
+        listStockCounts(tenantId, status, 50, null, null, allowedLocationIds),
+        listLocationsForUser(tenantId, actorId(ctx)),
       ]);
       return { counts, locations };
     },
@@ -506,45 +517,23 @@ export const bmsMobileOperationsResolvers = {
       return { report: await getCommissionReport(getTenantId(ctx), args.from, args.to) };
     },
 
+    // The mobile summaries lack a branch argument. Reuse the report center's default
+    // for one branch and its PICK_BRANCH response when an explicit selection is required.
     async bmsPosReturnSummary(_parent: unknown, args: { from?: string | null; to?: string | null }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getPosReturnSummary(getTenantId(ctx), args.from ?? null, args.to ?? null);
+      return getPosReturnSummary(getTenantId(ctx), args.from ?? null, args.to ?? null, await scopedLocation(ctx, null));
     },
 
     async bmsPosReturnAuditSummary(_parent: unknown, args: { from?: string | null; to?: string | null }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getPosReturnAuditSummary(getTenantId(ctx), args.from ?? null, args.to ?? null);
+      return getPosReturnAuditSummary(getTenantId(ctx), args.from ?? null, args.to ?? null, await scopedLocation(ctx, null));
     },
   },
 
   Mutation: {
     async bmsStockTransfer(_parent: unknown, args: { input: unknown }, ctx: any) {
       await requirePermission(ctx, "inventory.transfer");
-      const input = inputRecord(args.input);
-      const tenantId = getTenantId(ctx);
-      const actingUserId = actorId(ctx);
-      const action = String(input.action ?? "");
-      if (action === "create") {
-        return createStockTransfer({
-          tenantId,
-          fromLocationId: uuidInput(input.fromLocationId, "สาขาต้นทางไม่ถูกต้อง"),
-          toLocationId: uuidInput(input.toLocationId, "สาขาปลายทางไม่ถูกต้อง"),
-          items: Array.isArray(input.items) ? input.items as any[] : [],
-          note: typeof input.note === "string" ? input.note : null,
-          createdBy: actingUserId,
-        });
-      }
-      const transferId = uuidInput(input.transferId, "transferId ไม่ถูกต้อง");
-      if (action === "send") return sendStockTransfer({ tenantId, transferId, actorUserId: actingUserId });
-      if (action === "receive") return receiveStockTransfer({
-        tenantId,
-        transferId,
-        actorUserId: actingUserId,
-        received: Array.isArray(input.received) ? input.received as any[] : undefined,
-        receivingNote: typeof input.receivingNote === "string" ? input.receivingNote : null,
-      });
-      if (action === "cancel") return cancelStockTransfer({ tenantId, transferId, actorUserId: actingUserId });
-      throw mobileGraphqlError("action ไม่ถูกต้อง", "BAD_USER_INPUT");
+      return commandStaffStockTransfer(getTenantId(ctx), actorId(ctx), args.input);
     },
 
     async bmsStockCount(_parent: unknown, args: { input: unknown }, ctx: any) {
@@ -553,11 +542,15 @@ export const bmsMobileOperationsResolvers = {
       await requirePermission(ctx, action === "apply" ? "inventory.count.apply" : "inventory.count");
       const tenantId = getTenantId(ctx);
       const actingUserId = actorId(ctx);
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actingUserId);
+      const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : null;
       if (action === "create") return createStockCount({
         tenantId,
         locationId: uuidInput(input.locationId, "สาขาไม่ถูกต้อง"),
         note: typeof input.note === "string" ? input.note : null,
         createdBy: actingUserId,
+        idempotencyKey,
+        allowedLocationIds,
       });
       const countId = uuidInput(input.countId, "countId ไม่ถูกต้อง");
       if (action === "item") return recordCountItem({
@@ -565,12 +558,14 @@ export const bmsMobileOperationsResolvers = {
         countId,
         sku: String(input.sku ?? ""),
         size: String(input.size ?? ""),
-        countedQty: Number(input.countedQty ?? 0),
+        countedQty: typeof input.countedQty === "number" ? input.countedQty : Number.NaN,
         note: typeof input.note === "string" ? input.note : null,
         actorUserId: actingUserId,
+        idempotencyKey,
+        allowedLocationIds,
       });
-      if (action === "apply") return applyStockCount({ tenantId, countId, actorUserId: actingUserId });
-      if (action === "cancel") return cancelStockCount({ tenantId, countId, actorUserId: actingUserId });
+      if (action === "apply") return applyStockCount({ tenantId, countId, actorUserId: actingUserId, idempotencyKey, allowedLocationIds });
+      if (action === "cancel") return cancelStockCount({ tenantId, countId, actorUserId: actingUserId, idempotencyKey, allowedLocationIds });
       throw mobileGraphqlError("action ไม่ถูกต้อง", "BAD_USER_INPUT");
     },
 
@@ -594,6 +589,7 @@ export const bmsMobileOperationsResolvers = {
     async bmsIssueStoreCredit(_parent: unknown, args: { input: unknown }, ctx: any) {
       await requirePermission(ctx, "storecredit.issue");
       const input = inputRecord(args.input);
+      if (input.confirmed !== true) throw mobileGraphqlError("ต้องยืนยันการออกเครดิตร้าน", "BAD_USER_INPUT");
       return issueStoreCredit({
         tenantId: getTenantId(ctx),
         amount: Number(input.amount ?? 0),
@@ -602,6 +598,7 @@ export const bmsMobileOperationsResolvers = {
         expiresAt: typeof input.expiresAt === "string" ? input.expiresAt : null,
         note: typeof input.note === "string" ? input.note : null,
         issuedBy: actorId(ctx),
+        idempotencyKey: typeof input.idempotencyKey === "string" ? input.idempotencyKey : null,
       });
     },
 
@@ -655,7 +652,7 @@ Object.assign(bmsMobileOperationsResolvers.Mutation, {
     },
     async bmsSendStockTransfer(parent: unknown, args: Record<string, any>, ctx: any) {
       return namedMobileAction(compatibilityMutations.bmsStockTransfer, "send", parent, {
-        input: { transferId: args.transferId },
+        input: { transferId: args.transferId, idempotencyKey: args.idempotencyKey },
       }, ctx);
     },
     async bmsReceiveStockTransfer(parent: unknown, args: Record<string, any>, ctx: any) {
@@ -663,7 +660,7 @@ Object.assign(bmsMobileOperationsResolvers.Mutation, {
     },
     async bmsCancelStockTransfer(parent: unknown, args: Record<string, any>, ctx: any) {
       return namedMobileAction(compatibilityMutations.bmsStockTransfer, "cancel", parent, {
-        input: { transferId: args.transferId },
+        input: { transferId: args.transferId, idempotencyKey: args.idempotencyKey },
       }, ctx);
     },
     async bmsCreateStockCount(parent: unknown, args: Record<string, any>, ctx: any) {
@@ -674,12 +671,12 @@ Object.assign(bmsMobileOperationsResolvers.Mutation, {
     },
     async bmsApplyStockCount(parent: unknown, args: Record<string, any>, ctx: any) {
       return namedMobileAction(compatibilityMutations.bmsStockCount, "apply", parent, {
-        input: { countId: args.countId },
+        input: { countId: args.countId, idempotencyKey: args.idempotencyKey },
       }, ctx);
     },
     async bmsCancelStockCount(parent: unknown, args: Record<string, any>, ctx: any) {
       return namedMobileAction(compatibilityMutations.bmsStockCount, "cancel", parent, {
-        input: { countId: args.countId },
+        input: { countId: args.countId, idempotencyKey: args.idempotencyKey },
       }, ctx);
     },
 });

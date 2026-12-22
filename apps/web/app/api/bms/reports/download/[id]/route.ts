@@ -16,15 +16,16 @@ import { query } from "@/lib/db";
 import { openStoredFileStream, statStoredFile } from "@/lib/storage";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { recordSecurityEvent } from "@/lib/bms/securityEvents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function handleGET(req: NextRequest, { params }: { params: { id: string } }) {
+async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authorizeAdminRoute("report.view");
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
 
-  const fileId = Number(params.id);
+  const fileId = Number((await params).id);
   if (!fileId || Number.isNaN(fileId)) {
     return NextResponse.json({ error: "invalid id" }, { status: 400 });
   }
@@ -35,8 +36,8 @@ async function handleGET(req: NextRequest, { params }: { params: { id: string } 
   if (!owned) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   const { rows } = await query<{ filename: string; original_name: string | null; mimetype: string | null; relpath: string; deleted_at: string | null }>(
-    `SELECT filename, original_name, mimetype, relpath, deleted_at FROM files WHERE id = $1 LIMIT 1`,
-    [fileId]
+    `SELECT filename, original_name, mimetype, relpath, deleted_at FROM files WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    [fileId, auth.tenantId]
   );
   const row = rows[0];
   if (!row || row.deleted_at) return NextResponse.json({ error: "not found" }, { status: 404 });
@@ -46,6 +47,11 @@ async function handleGET(req: NextRequest, { params }: { params: { id: string } 
 
   const downloadName = (row.original_name || row.filename || `report-${fileId}`).replace(/[\/\\?%*:|"<>]/g, "_");
 
+  await recordSecurityEvent({
+    tenantId: auth.tenantId, actorUserId: String(auth.adminId),
+    event: "access.sensitive_read", outcome: "SUCCESS", source: "REPORT_DOWNLOAD",
+    meta: { resourceKind: "generated_report", resourceId: String(owned.id) },
+  });
   const nodeStream = await openStoredFileStream(row.relpath);
   const webStream = Readable.toWeb(nodeStream) as any;
 

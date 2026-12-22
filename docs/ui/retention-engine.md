@@ -1,5 +1,13 @@
 # Retention engine
 
+Cloud feature policy (`10.74`): Business is required for new analyses in newly created shops.
+All pre-rollout shops retain permanent access; Retail Local is separate. The service checks
+entitlement before scanning order history/generating cases, within the write transaction.
+After downgrade, old cases/analytics remain readable and existing-case transitions remain
+permission-gated as before. `bmsRefreshRetention(existingOnly:true)` updates conversion/expiry
+without generating recommendations or new cases. The default remains full generation and denies
+without entitlement. Both refresh modes audit transactionally; holdout and human approval remain.
+
 `/admin/followup-queue` includes a permission-gated Retention engine tab backed by
 `bmsRetentionCases` and `bmsRetentionAnalytics`. Refresh creates one monthly case per identified
 customer with paid POS or online history. The queue shows RFM, value, expected return date, risk,
@@ -12,3 +20,34 @@ accepted or contacted at the service layer. Paid orders after contact (treatment
 (holdout) drive conversion and revenue attribution; the UI reports both rates and their difference
 as estimated incremental lift.
 Attribution is limited to 30 days and stale open cases become `EXPIRED`.
+
+## Campaign audience, coupons and attribution (`10.175`)
+
+`/admin/retention-campaigns` builds on the retention campaigns above; nothing is sent automatically.
+
+- **Purchase-history filter.** Optional bounds on order count, spend, days since the last purchase,
+  and "bought SKU X within N days" (paid orders only). The filter can only narrow the RFM audience.
+  Saving with a typed but unapplied filter stops, refreshes the preview and asks for a second save.
+  It is stored on the campaign (`audience_filter`) and is part of the draft's request hash only when
+  it is set.
+- **Contact evidence.** When the provider accepts a message, the case becomes `CONTACTED` with
+  `contacted_at`. Earlier code never set it, so treatment conversions were not counted.
+- **Linked coupon issuance** (opt-in per campaign, `issue_linked_coupon`):
+  - The coupon is assigned to the recipient's wallet only after a provider accepts the message, in a
+    savepoint.
+  - A customer who already holds that coupon in any state is skipped (`ALREADY_IN_WALLET`), so a
+    redeemed coupon is never reset.
+  - A failed issue never undoes the send record. The result per recipient is
+    `coupon_issue_status`.
+- **Attribution** (`bmsRetentionCampaignAttribution`, `retention.view`), over 30 days after each
+  send:
+  - the funnel, buyers and conversion
+  - gross, returned and net sales; linked-coupon redemptions; points earned and redeemed
+  - the planned budget
+  - a holdout comparison
+  
+  It is correlation with a holdout, not proof the campaign caused the sales.
+- **Pilot gate.** Real sends need `BMS_RETENTION_SEND_ENABLED=true` **and** the tenant UUID in
+  `BMS_RETENTION_SEND_PILOT_TENANTS` (comma-separated). An environment that already had only the
+  flag stops sending until its tenant is listed. Run the LINE provider test and a one-shop pilot
+  first.
