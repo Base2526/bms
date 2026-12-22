@@ -5,6 +5,7 @@ import { Alert, Button, Card, DatePicker, Descriptions, Drawer, Empty, Input, Se
 import { useState } from "react";
 import { useIsMobile } from "@/app/hooks/useMediaQuery";
 import { useI18n } from "@/lib/i18nContext";
+import { operatorMessage } from "@/lib/operatorMessage";
 
 const Q_HISTORY = gql`query AiRequestHistory($from: String, $to: String, $actorSearch: String, $feature: String, $status: String) {
   bmsAiRequestHistory(from: $from, to: $to, actorSearch: $actorSearch, feature: $feature, status: $status, limit: 100) {
@@ -28,7 +29,7 @@ const STATUS = ["STARTED", "SUCCESS", "CLARIFICATION", "DENIED", "TOOL_FAILED",
   "PROVIDER_FAILED", "FALLBACK", "UNVERIFIED"];
 
 export default function AiRequestHistoryPage() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const mobile = useIsMobile();
   const en = lang === "en";
   const [filter, setFilter] = useState<{ from?: string; to?: string; actorSearch?: string;
@@ -44,6 +45,10 @@ export default function AiRequestHistoryPage() {
     value?.graphQLErrors?.some(item => item.extensions?.code === "FORBIDDEN"));
   const rows: Row[] = data?.bmsAiRequestHistory ?? [];
   const item = detail.data?.bmsAiRequestHistoryItem;
+  // A failed refetch is rendered from the query error, not as an unhandled rejection.
+  const retry = (query: { refetch: () => Promise<unknown> }) => { void query.refetch().catch(() => undefined); };
+  const failure = (error: unknown, query: { refetch: () => Promise<unknown> }) => <Empty description={operatorMessage(error, t, "read")}>
+    <Button onClick={() => retry(query)}>{en ? "Try again" : "ลองใหม่"}</Button></Empty>;
   const cost = (value: number | null, unpriced: number) => value == null || unpriced > 0
     ? `${en ? "Unknown" : "ไม่ทราบ"} (${unpriced} ${en ? "unpriced calls" : "ครั้งที่ยังไม่มีราคา"})`
     : `$${value.toFixed(8)}`;
@@ -75,13 +80,12 @@ export default function AiRequestHistoryPage() {
       <Input style={{ width: 235 }} placeholder={en ? "User email / channel" : "อีเมลผู้ใช้/ช่องทาง"} onChange={e => setFilter(f => ({ ...f, actorSearch: e.target.value || undefined }))} />
       <Select allowClear style={{ width: 190 }} placeholder={en ? "Feature" : "ความสามารถ"} options={["staff_assistant", "customer_tool_loop"].map(v => ({ value: v, label: v }))}
         onChange={v => setFilter(f => ({ ...f, feature: v }))} />
-      <Select allowClear style={{ width: 180 }} placeholder={en ? "Status" : "สถานะ"} options={STATUS.map(v => ({ value: v, label: v }))}
+      <Select allowClear style={{ width: 180 }} placeholder={en ? "Status" : "สถานะ"} options={STATUS.map(v => ({ value: v, label: statusLabel(v) }))}
         onChange={v => setFilter(f => ({ ...f, status: v }))} />
-      <Button onClick={() => refetch()}>{en ? "Refresh" : "รีเฟรช"}</Button>
+      <Button onClick={() => retry({ refetch })}>{en ? "Refresh" : "รีเฟรช"}</Button>
     </Space></Card>
-    {error && <Alert type="error" closable message={error.message} style={{ marginBottom: 16 }} />}
     <Table<Row> rowKey="id" loading={loading} dataSource={rows} scroll={{ x: 900 }} pagination={{ pageSize: 20 }}
-      locale={{ emptyText: <Empty description={en ? "No captured requests. Older usage has no request text history." : "ยังไม่มีคำขอที่บันทึกไว้ ข้อมูลเก่าไม่มีข้อความย้อนหลัง"} /> }}
+      locale={{ emptyText: error ? failure(error, { refetch }) : <Empty description={en ? "No captured requests. Older usage has no request text history." : "ยังไม่มีคำขอที่บันทึกไว้ ข้อมูลเก่าไม่มีข้อความย้อนหลัง"} /> }}
       onRow={row => ({ onClick: () => setId(row.id), style: { cursor: "pointer" } })}
       columns={[
         { title: en ? "Time" : "เวลา", dataIndex: "createdAt", render: (v: string) => new Date(v).toLocaleString(en ? "en-US" : "th-TH", { timeZone: "Asia/Bangkok" }) },
@@ -98,6 +102,7 @@ export default function AiRequestHistoryPage() {
         ? "These are accounting events, not reconstructed requests. Original commands and answers are unavailable."
         : "ส่วนนี้เป็นรายการบัญชีการใช้ AI ไม่ใช่คำขอที่สร้างย้อนหลัง คำสั่งและคำตอบเดิมไม่มีข้อมูลย้อนหลัง"}</Typography.Paragraph>
       <Table<any> rowKey="id" loading={legacy.loading} dataSource={legacy.data?.bmsAiLegacyUsageEvents ?? []}
+        locale={legacy.error ? { emptyText: failure(legacy.error, legacy) } : undefined}
         scroll={{ x: 760 }} pagination={{ pageSize: 10 }} columns={[
           { title: en ? "Time" : "เวลา", dataIndex: "createdAt", render: (v: string) => new Date(v).toLocaleString(en ? "en-US" : "th-TH", { timeZone: "Asia/Bangkok" }) },
           { title: en ? "Feature" : "ความสามารถ", dataIndex: "feature" },
@@ -137,7 +142,7 @@ export default function AiRequestHistoryPage() {
           { key: "ledger", label: en ? "Credit ledger" : "บัญชีแต้ม AI", children: Array.isArray(item.creditLedger) && item.creditLedger.length ? item.creditLedger.map((v: any) => <div key={v.id}>{v.id} · {v.entryType} · {v.amount} {en ? "points" : "แต้ม"}</div>) : "—" },
           { key: "audit", label: en ? "Tool / business audit" : "หลักฐานทูล/ธุรกิจ", children: Array.isArray(item.toolAndBusinessAudits) && item.toolAndBusinessAudits.length ? item.toolAndBusinessAudits.map((v: any) => <div key={v.id}>{v.id} · {v.action} · {v.target} {v.outcome ? `· ${v.outcome}` : ""}</div>) : "—" },
         ]} />
-      </> : <Empty description={en ? "No record for this tenant" : "ไม่พบข้อมูลในร้านนี้"} />}
+      </> : detail.error ? failure(detail.error, detail) : <Empty description={en ? "No record for this tenant" : "ไม่พบข้อมูลในร้านนี้"} />}
     </Drawer>
   </div>;
 }

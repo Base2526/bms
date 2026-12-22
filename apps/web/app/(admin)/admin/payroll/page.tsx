@@ -5,7 +5,7 @@
 import { gql, useApolloClient, useQuery } from "@apollo/client";
 import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, Typography, message } from "antd";
 import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
@@ -113,6 +113,8 @@ const COPY = {
   lines: { th: "รายพนักงาน", en: "By employee" },
   truncated: { th: "แสดงสูงสุด 2,000 รายการ", en: "Showing at most 2,000 entries" },
   failed: { th: "ทำรายการไม่สำเร็จ", en: "Action failed" },
+  loadFailed: { th: "โหลดข้อมูลเงินเดือนไม่สำเร็จ", en: "Could not load payroll" },
+  retry: { th: "ลองใหม่", en: "Try again" },
   otCol: { th: "OT", en: "OT" },
   byBranch: { th: "สรุปตามสาขาหลักของพนักงาน", en: "Summary by employees' home branch" },
   branchCol: { th: "สาขา", en: "Branch" },
@@ -145,6 +147,22 @@ const ERROR_COPY: Record<string, { th: string; en: string }> = {
   CONFLICT: { th: "มีรายการซ้ำอยู่แล้ว", en: "A matching record already exists" },
   FORBIDDEN: { th: "ไม่มีสิทธิ์", en: "Not permitted" },
 };
+// Stable server codes; an unrecognised one stays visible as-is.
+const CODE_COPY: Record<string, { th: string; en: string }> = {
+  DRAFT: { th: "ร่าง", en: "Draft" },
+  APPROVED: { th: "อนุมัติแล้ว", en: "Approved" },
+  VOID: { th: "ยกเลิกแล้ว", en: "Void" },
+  RETIRED: { th: "เลิกใช้", en: "Retired" },
+  RECORDED: { th: "รอยืนยัน", en: "Awaiting confirmation" },
+  CONFIRMED: { th: "ยืนยันแล้ว", en: "Confirmed" },
+  MANUAL: { th: "กรอกเอง", en: "Manual" },
+  ROSTER: { th: "ตารางกะ", en: "Roster" },
+  NO_RATE: { th: "ไม่มีอัตราค่าจ้าง", en: "No pay rate" },
+  RATE_CHANGED_IN_PERIOD: { th: "อัตราเปลี่ยนกลางเดือน", en: "Rate changed mid-month" },
+  UNCONFIRMED_ENTRIES: { th: "มีเวลาที่ยังไม่ยืนยัน", en: "Unconfirmed work time" },
+  OT_NOT_APPROVED: { th: "มี OT ที่ยังไม่อนุมัติ", en: "OT not approved" },
+  INVALID_ENTRY_TIME: { th: "เวลาทำงานไม่ถูกต้อง", en: "Invalid work time" },
+};
 type Copy = { [K in keyof typeof COPY]: string };
 const copyFor = (lang: string): Copy => Object.fromEntries(Object.entries(COPY).map(([k, v]) => [k, lang === "en" ? v.en : v.th])) as Copy;
 
@@ -169,7 +187,16 @@ export default function PayrollPage() {
   const ws = useQuery(Q, { variables: { periodMonth, locationId }, skip: permLoading || !canView, fetchPolicy: "network-only" });
   const data = ws.data?.bmsPayrollWorkspace?.status === "OK" ? ws.data.bmsPayrollWorkspace.data : null;
   const client = useApolloClient();
+  const codeText = (code: string) => CODE_COPY[code]?.[lang === "en" ? "en" : "th"] ?? code;
+  // A failed reload is shown by ws.error; it must not read as a failed command.
+  const reload = () => ws.refetch().then(() => undefined, () => undefined);
+  // The ref blocks a second click before React re-renders the disabled buttons.
+  const inFlight = useRef(false);
+  // The running command: only its own button spins, every other command waits.
+  const [busy, setBusy] = useState<keyof typeof FIELDS | null>(null);
   const exec = async (key: keyof typeof FIELDS, input: object) => {
+    if (inFlight.current) return null;
+    inFlight.current = true; setBusy(key);
     try {
       const result = await client.mutate({ mutation: MUTATIONS[key], variables: { input } });
       const payload = (result.data as any)?.[FIELDS[key]];
@@ -178,8 +205,9 @@ export default function PayrollPage() {
         message.error(ERROR_COPY[code]?.[lang === "en" ? "en" : "th"] ?? `${T.failed} (${code})`);
         return null;
       }
-      message.success(T.ok); await ws.refetch(); return payload.data ?? {};
+      message.success(T.ok); await reload(); return payload.data ?? {};
     } catch (error) { message.error(operatorMessage(error, t, "write")); return null; }
+    finally { inFlight.current = false; setBusy(null); }
   };
   const employeeName = useMemo(() => new Map<string, string>((data?.employees ?? []).map((e: any) => [e.id, e.name])), [data]);
   const branchName = useMemo(() => new Map<string, string>((data?.locations ?? []).map((l: any) => [l.id, l.name])), [data]);
@@ -193,8 +221,11 @@ export default function PayrollPage() {
   const [holidayForm] = Form.useForm();
   const [ruleForm] = Form.useForm();
 
-  if (!permLoading && !canView) return <Alert closable type="warning" showIcon message={T.noAccess} />;
+  if (permLoading) return <Card loading />;
+  // Not an Alert: dismissing it would leave a blank page with no reason.
+  if (!canView) return <Card title={T.title}><Empty description={T.noAccess} /></Card>;
 
+  const loadStatus = String(ws.data?.bmsPayrollWorkspace?.status ?? "");
   const exportHref = (runId: string, format: string) => `/api/bms/payroll/runs/${runId}/export?format=${format}&lang=${lang === "en" ? "en" : "th"}`;
   const reasonPrompt = (title: string, onOk: (reason: string) => Promise<unknown>) => {
     let reason = "";
@@ -205,11 +236,11 @@ export default function PayrollPage() {
   const runsTab = (
     <Space direction="vertical" style={{ width: "100%" }}>
       {!approvedRule && <Alert closable type="warning" showIcon message={T.noRule} />}
-      {canManage && <Button type="primary" disabled={!approvedRule} onClick={() => exec("computeRun", { periodMonth, locationId, requestKey: uuid() })}>{T.compute}</Button>}
+      {canManage && <Button type="primary" loading={busy === "computeRun"} disabled={!approvedRule || !!busy} onClick={() => exec("computeRun", { periodMonth, locationId, requestKey: uuid() })}>{T.compute}</Button>}
       {(data?.runs ?? []).length === 0 && <Empty description={T.none} />}
       {(data?.runs ?? []).map((run: any) => (
-        <Card key={run.id} size="small" title={<Space wrap>
-          <Tag color={statusColor[run.status]}>{run.status}</Tag>
+        <Card key={run.id} size="small" styles={{ header: { flexWrap: "wrap" }, title: { whiteSpace: "normal", minWidth: 240 } }} title={<Space wrap>
+          <Tag color={statusColor[run.status]}>{codeText(run.status)}</Tag>
           <span>{run.periodMonth} · {run.locationId ? branchName.get(run.locationId) ?? run.locationId : T.allBranches}</span>
           <span>{T.gross}: {run.currency} {money(run.grossMinor)}</span>
           {run.blockingIssueCount > 0 && <Tag color="red">{T.issues}: {run.blockingIssueCount}</Tag>}
@@ -242,12 +273,12 @@ export default function PayrollPage() {
             { title: T.holidayPay, dataIndex: "holidayMinor", align: "right", render: money },
             { title: T.holidayOtPay, dataIndex: "holidayOtMinor", align: "right", render: money },
             { title: T.gross, dataIndex: "grossMinor", align: "right", render: (v: string) => <b>{money(v)}</b> },
-            { title: T.issues, dataIndex: "issues", render: (v: string[]) => v.map(i => <Tag key={i} color={i === "OT_NOT_APPROVED" ? "orange" : "red"}>{i}</Tag>) },
+            { title: T.issues, dataIndex: "issues", render: (v: string[]) => v.map(i => <Tag key={i} color={i === "OT_NOT_APPROVED" ? "orange" : "red"}>{codeText(i)}</Tag>) },
           ]} />
           {(run.result?.lines?.length ?? 0) > 0 && <>
             <Typography.Title level={5} style={{ marginTop: 16 }}>{T.byBranch}</Typography.Title>
             <Typography.Text type="secondary">{T.byBranchNote}</Typography.Text>
-            <Table size="small" style={{ marginTop: 8 }} rowKey={(r: any) => r.locationId ?? "none"} pagination={false}
+            <Table size="small" style={{ marginTop: 8 }} rowKey={(r: any) => r.locationId ?? "none"} pagination={false} scroll={{ x: 640 }}
               dataSource={summarizePayrollByBranch(run.result)} columns={[
                 { title: T.branchCol, dataIndex: "locationId", render: (v: string | null) => v ? branchName.get(v) ?? v : T.noHomeBranch },
                 { title: T.employeesCol, dataIndex: "employees", align: "right" },
@@ -279,7 +310,7 @@ export default function PayrollPage() {
           <Form.Item name="dayType"><Select allowClear style={{ width: 170 }} placeholder={T.autoDayType}
             options={[{ value: "WORKDAY", label: T.workday }, { value: "HOLIDAY", label: T.holidayDay }]} /></Form.Item>
           <Form.Item name="note"><Input maxLength={300} placeholder={T.note} /></Form.Item>
-          <Button htmlType="submit" type="primary">{T.save}</Button>
+          <Button htmlType="submit" type="primary" loading={busy === "recordEntry"} disabled={!!busy}>{T.save}</Button>
         </Form>
       </Card>}
       {canManage && <Card size="small" title={T.importRoster}>
@@ -292,7 +323,7 @@ export default function PayrollPage() {
             options={(data?.locations ?? []).map((l: any) => ({ value: l.id, label: l.name }))} /></Form.Item>
           <Form.Item name="fromDate" rules={[{ required: true }]}><Input type="date" aria-label={T.from} /></Form.Item>
           <Form.Item name="toDate" rules={[{ required: true }]}><Input type="date" aria-label={T.to} /></Form.Item>
-          <Button htmlType="submit">{T.importRoster}</Button>
+          <Button htmlType="submit" loading={busy === "importRoster"} disabled={!!busy}>{T.importRoster}</Button>
         </Form>
       </Card>}
       {data?.entriesTruncated && <Alert closable type="info" message={T.truncated} />}
@@ -306,15 +337,15 @@ export default function PayrollPage() {
         { title: T.worked, dataIndex: "workedMinutes", align: "right" },
         { title: T.dayType, dataIndex: "dayType", render: (v: string) => v === "HOLIDAY" ? <Tag color="purple">{T.holidayDay}</Tag> : T.workday },
         { title: T.otCol, dataIndex: "otApproved", render: (v: boolean) => v ? <Tag color="green">✓</Tag> : null },
-        { title: T.source, dataIndex: "source" },
-        { title: T.status, dataIndex: "status", render: (v: string) => <Tag color={statusColor[v]}>{v}</Tag> },
+        { title: T.source, dataIndex: "source", render: codeText },
+        { title: T.status, dataIndex: "status", render: (v: string) => <Tag color={statusColor[v]}>{codeText(v)}</Tag> },
         { title: "", key: "actions", render: (_: unknown, row: any) => canManage && <Space>
           {row.status === "RECORDED" && <Button size="small" type="primary" onClick={() => { setConfirming(row); confirmForm.setFieldsValue({ otApproved: false,
             breakMinutes: row.breakMinutes, dayType: row.dayType, note: row.note }); }}>{T.confirm}</Button>}
           {row.status !== "VOID" && <Button size="small" danger onClick={() => reasonPrompt(T.void, reason => exec("voidEntry", { entryId: row.id, reason, confirmed: true }))}>{T.void}</Button>}
         </Space> },
       ]} />
-      <Modal open={!!confirming} title={T.confirmEntryTitle} okText={T.confirm} cancelText={T.cancel} onCancel={() => setConfirming(null)}
+      <Modal open={!!confirming} title={T.confirmEntryTitle} okText={T.confirm} cancelText={T.cancel} confirmLoading={busy === "confirmEntry"} onCancel={() => setConfirming(null)}
         onOk={async () => {
           const v = await confirmForm.validateFields();
           const ok = await exec("confirmEntry", { entryId: confirming.id, expectedVersion: confirming.version, otApproved: v.otApproved === true,
@@ -348,7 +379,7 @@ export default function PayrollPage() {
         <Form.Item name="rate" rules={[{ required: true }]}><InputNumber min={0.01} step={0.01} precision={2} placeholder={T.rate} /></Form.Item>
         <Form.Item name="effectiveFrom" rules={[{ required: true }]}><Input type="date" aria-label={T.effectiveFrom} /></Form.Item>
         <Form.Item name="note"><Input maxLength={300} placeholder={T.note} /></Form.Item>
-        <Button htmlType="submit" type="primary">{T.addRate}</Button>
+        <Button htmlType="submit" type="primary" loading={busy === "addRate"} disabled={!!busy}>{T.addRate}</Button>
       </Form>}
       <Table size="small" rowKey="id" pagination={false} dataSource={data?.rates ?? []} columns={[
         { title: T.employee, dataIndex: "userId", render: (v: string) => employeeName.get(v) ?? v },
@@ -365,12 +396,12 @@ export default function PayrollPage() {
           <Form.Item name="name" rules={[{ required: true }]}><Input maxLength={120} placeholder={T.holidayName} /></Form.Item>
           <Form.Item name="locationId"><Select allowClear style={{ width: 160 }} placeholder={T.allBranches}
             options={(data?.locations ?? []).map((l: any) => ({ value: l.id, label: l.name }))} /></Form.Item>
-          <Button htmlType="submit">{T.addHoliday}</Button>
+          <Button htmlType="submit" loading={busy === "addHoliday"} disabled={!!busy}>{T.addHoliday}</Button>
         </Form>}
         <Table size="small" rowKey="id" pagination={false} dataSource={data?.holidays ?? []} columns={[
           { title: T.date, dataIndex: "holidayDate" }, { title: T.holidayName, dataIndex: "name" },
           { title: T.branch, dataIndex: "locationId", render: (v: string | null) => v ? branchName.get(v) ?? v : T.allBranches },
-          { title: "", key: "x", render: (_: unknown, row: any) => canManage && <Button size="small" danger onClick={() => exec("removeHoliday", { holidayId: row.id })}>{T.remove}</Button> },
+          { title: "", key: "x", render: (_: unknown, row: any) => canManage && <Button size="small" danger disabled={!!busy} onClick={() => exec("removeHoliday", { holidayId: row.id })}>{T.remove}</Button> },
         ]} />
       </Card>
     </Space>
@@ -398,12 +429,12 @@ export default function PayrollPage() {
           <Form.Item name="otRequiresApproval" valuePropName="checked"><Checkbox>{T.otReq}</Checkbox></Form.Item>
           <Form.Item name="requireSecondApprover" valuePropName="checked"><Checkbox>{T.second}</Checkbox></Form.Item>
           <Form.Item name="sourceNote" label={T.sourceNote} rules={[{ required: true, min: 3 }]}><Input.TextArea maxLength={500} /></Form.Item>
-          <Button htmlType="submit" type="primary">{T.save}</Button>
+          <Button htmlType="submit" type="primary" loading={busy === "createRule"} disabled={!!busy}>{T.save}</Button>
         </Form>
       </Card>}
       <Table size="small" rowKey="id" pagination={false} dataSource={data?.ruleSets ?? []} columns={[
         { title: "v", dataIndex: "version" }, { title: T.ruleTitle, dataIndex: "title" },
-        { title: T.status, dataIndex: "status", render: (v: string) => <Tag color={statusColor[v]}>{v}</Tag> },
+        { title: T.status, dataIndex: "status", render: (v: string) => <Tag color={statusColor[v]}>{codeText(v)}</Tag> },
         { title: T.stdHours, dataIndex: "standardMinutesPerDay", render: (v: number) => hours(v) },
         { title: T.workdayOt, dataIndex: "workdayOtBps", render: (v: number) => (v / 10000).toFixed(2) },
         { title: T.holidayDaily, dataIndex: "holidayWorkDailyBps", render: (v: number) => (v / 10000).toFixed(2) },
@@ -427,15 +458,18 @@ export default function PayrollPage() {
         <Select style={{ width: 200 }} value={locationId ?? "__all"} onChange={v => setLocationId(v === "__all" ? null : v)} options={[
           ...(data?.allBranchesAllowed !== false ? [{ value: "__all", label: T.allBranches }] : []),
           ...(data?.locations ?? []).map((l: any) => ({ value: l.id, label: l.name }))]} />
-        <Button icon={<ReloadOutlined />} onClick={() => ws.refetch()} loading={ws.loading}>{T.refresh}</Button>
+        <Button icon={<ReloadOutlined />} onClick={() => void reload()} loading={ws.loading}>{T.refresh}</Button>
       </Space>
-      {ws.data?.bmsPayrollWorkspace && ws.data.bmsPayrollWorkspace.status !== "OK" && <Alert closable type="error" message={ws.data.bmsPayrollWorkspace.status} />}
-      <Tabs items={[
+      {/* Without data the tabs would claim "no rules" and "no entries", which nobody has checked. */}
+      {!data ? ws.loading ? <Card loading /> : <Card title={T.loadFailed}>
+        <Empty description={ws.error ? operatorMessage(ws.error, t, "read") : ERROR_COPY[loadStatus]?.[lang === "en" ? "en" : "th"] ?? loadStatus}>
+          <Button type="primary" onClick={() => void reload()}>{T.retry}</Button></Empty>
+      </Card> : <Tabs items={[
         { key: "runs", label: T.tabRuns, children: runsTab },
         { key: "entries", label: T.tabEntries, children: entriesTab },
         { key: "rates", label: T.tabRates, children: ratesTab },
         { key: "rules", label: T.tabRules, children: rulesTab },
-      ]} />
+      ]} />}
     </div>
   );
 }

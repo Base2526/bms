@@ -3,7 +3,7 @@
 import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
 import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
 import { DownloadOutlined, PlusOutlined, SaveOutlined } from "@ant-design/icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
@@ -125,7 +125,15 @@ export default function RestaurantPlanningPage() {
     } catch (error) { message.error(operatorMessage(error, t, "read")); }
   };
 
+  // A second click must not open a second review, which could save the plan twice.
+  const reviewing = useRef(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  // Kept until the server answers: saving the same content again after a lost answer replays
+  // the first request instead of creating a second plan or version.
+  const unanswered = useRef<{ content: string; requestId: string } | null>(null);
   const submit = async (values: any) => {
+    if (reviewing.current) return;
+    reviewing.current = true; setReviewBusy(true);
     try {
       const input = { ...values };
       delete input.planTitle; delete input.scenarioTitle;
@@ -135,6 +143,10 @@ export default function RestaurantPlanningPage() {
       const result = reviewed.data?.bmsPreviewRestaurantLaunchScenario;
       if (!result || result.status !== "OK") { message.error(t("restaurant_launch.invalid")); return; }
       const projection = result.projection;
+      const command = { planId, scenarioId, locationId, planTitle: values.planTitle, scenarioTitle: values.scenarioTitle, expectedVersion, input };
+      const content = JSON.stringify(command);
+      if (unanswered.current?.content !== content) unanswered.current = { content, requestId: crypto.randomUUID() };
+      const { requestId } = unanswered.current;
       Modal.confirm({
         title: t("restaurant_launch.confirm_title"),
         content: <div><p>{t("restaurant_launch.confirm_body")}</p><p>{t("restaurant_launch.status")}: {codeText(projection.status)} · {t("restaurant_launch.runway")}: {codeText(projection.runwayStatus)}</p>
@@ -142,21 +154,22 @@ export default function RestaurantPlanningPage() {
           {projection.incompleteReasons?.length > 0 && <Typography.Text type="warning">{codeList(projection.incompleteReasons)}</Typography.Text>}</div>,
         okText: t("restaurant_launch.save"), cancelText: t("common.cancel"),
         onOk: async () => {
-          const result = await save({ variables: { input: {
-            planId, scenarioId, locationId, planTitle: values.planTitle, scenarioTitle: values.scenarioTitle,
-            expectedVersion, requestId: crypto.randomUUID(), input, confirmed: true,
-          } } });
+          const result = await save({ variables: { input: { ...command, requestId, confirmed: true } } })
+            .catch(error => { message.error(operatorMessage(error, t, "write")); return null; });
+          if (!result) return;
+          unanswered.current = null;
           const outcome = result.data?.bmsSaveRestaurantLaunchScenario;
           if (outcome?.status === "SAVED") {
             message.success(t("restaurant_launch.saved"));
             setPlanId(outcome.planId); setScenarioId(outcome.scenarioId); setExpectedVersion(Number(outcome.version ?? 0));
-            await plansQuery.refetch({ locationId });
+            await plansQuery.refetch({ locationId }).catch(() => undefined); // plansQuery.error renders it.
           } else if (outcome?.status === "VERSION_CONFLICT") message.error(t("restaurant_launch.conflict"));
           else if (outcome?.status === "REJECTED" && outcome.errorCode) message.error(operatorMessage(outcome.errorCode, t, "write"));
           else message.error(t("restaurant_launch.invalid"));
         },
       });
     } catch (error) { message.error(operatorMessage(error, t, "write")); }
+    finally { reviewing.current = false; setReviewBusy(false); }
   };
 
   if (permissionsLoading) return <Card loading />;
@@ -306,7 +319,7 @@ export default function RestaurantPlanningPage() {
           </Card>)}
           <Button icon={<PlusOutlined />} onClick={() => add({ monthOffset: 0, repeat: "ONCE" })}>{t("restaurant_launch.add_flow")}</Button>
         </>}</Form.List>
-        <Button style={{ marginTop: 20 }} type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saveState.loading}>{t("restaurant_launch.preview")}</Button>
+        <Button style={{ marginTop: 20 }} type="primary" htmlType="submit" icon={<SaveOutlined />} loading={reviewBusy || saveState.loading}>{t("restaurant_launch.preview")}</Button>
       </Form>
     </Card>}
     <Card title={t("restaurant_launch.compare")}>
