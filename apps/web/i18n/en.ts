@@ -3163,6 +3163,8 @@ const en = {
     subtitle: "Published, reviewed evidence across Web, backend, POS and Kiosk",
     empty: "No reviews have been published yet.",
     unavailable: "Reviews are unavailable. Check whether the migration has been applied.",
+    loading: "Loading reviews…",
+    retry: "Try again",
     open: "Open review",
     import: "Publish a review",
     import_title: "Publish a reviewed journey",

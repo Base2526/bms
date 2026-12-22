@@ -41,7 +41,8 @@ export default function RestaurantTemplatesPage() {
   }, [search]);
 
   if (loading) return <Card loading />;
-  if (!can("report.view")) return <Alert closable type="warning" showIcon message={T.permission} />;
+  // Not an Alert: dismissing it would leave a blank page with no reason.
+  if (!can("report.view")) return <Card title={T.title}><Empty description={T.permission} /></Card>;
 
   const items = TEMPLATE_CATEGORIES.map(category => {
     const rows = filtered.filter(t => t.category === category.id);
