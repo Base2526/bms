@@ -1,0 +1,2 @@
+shop-ca sha256/E8QNjP44ZhfhMUcdV2lrQKkdOOsvnZ1h3v6+naQo3fA=
+other-ca sha256/6xfXBacyjUf+hC0Q9zYhvRo+dZNn6wf1eBvky0qhzWI=

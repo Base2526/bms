@@ -3,8 +3,12 @@ import { readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { adjacent, smokes, validateBrowserCatalog } from "./testing/browser-smoke-catalog.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+validateBrowserCatalog();
+const browserGroups = new Map(smokes.map(entry => [entry.file, entry.group === "pr" ? "browser-pr" : "browser-isolated"]));
+for (const entry of adjacent) browserGroups.set(entry.file, entry.group === "manual-preview" ? "special-manual" : "browser-isolated");
 const ignored = new Set(["node_modules", ".next", ".git", "dist", "build", "coverage", ".test-output"]);
 function walk(dir) {
   return readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(entry => {
@@ -16,8 +20,13 @@ function walk(dir) {
 const candidates = ["scripts", "apps", "packages"].flatMap(walk).filter(file =>
   /(?:\.test\.(?:mts|mjs|ts|tsx|sh|ps1)|_test\.go|-browser-smoke\.mjs|-smoke\.(?:mts|mjs)|smoke-main\.mjs|-mutations\.mjs)$/.test(file)
   || file === "scripts/ai-eval/run.mjs"
+  || file === "apps/kiosk-desktop/test/smoke.mjs"
+  || browserGroups.has(file)
 ).sort();
 const manualSpecial = new Set([
+  "scripts/web-security-header-smoke.mjs",
+  "scripts/audit-actor-flow-perf-smoke.mjs",
+  "scripts/audit-timeline-pglite-smoke.mjs",
   "scripts/retail-local-setup-diagnostics.test.ps1",
   "scripts/tax-invoice-pdf-smoke.mts",
   "scripts/realtime-live-smoke.mts",
@@ -35,13 +44,16 @@ function classify(file) {
     return file.includes("-db-contract") ? "web-db" : "web-pure";
   }
   if (file === "scripts/retail-local-migration-checksum.test.mjs") return "web-pure";
-  if (/^scripts\/[^/]+-browser-smoke\.mjs$/.test(file)) return "browser-manual";
+  if (browserGroups.has(file)) return browserGroups.get(file);
   if (ciSpecial.has(file)) return "retail-local-ci";
   if (manualSpecial.has(file)) return "special-manual";
   if (/^scripts\/testing\/[^/]+-mutations\.mjs$/.test(file)) return "mutation-manual";
   if (file === "scripts/ai-eval/run.mjs") return "live-model-manual";
   if (/^apps\/mobile\/.+\.test\.tsx?$/.test(file)) return "mobile-ci";
   if (/^apps\/desktop\/test\/.+\.test\.mjs$/.test(file)) return "desktop-ci";
+  if (/^apps\/kiosk-desktop\/test\/.+\.test\.mjs$/.test(file)) return "desktop-ci";
+  if (file === "apps/kiosk-desktop/test/smoke.mjs" || /^apps\/kiosk-desktop\/test\/.+-smoke\.mjs$/.test(file)) return "desktop-ci";
+  if (file === "apps/desktop/scripts/run-keystore-smoke.mjs") return "desktop-manual";
   if (file === "apps/desktop/test/smoke-main.mjs") return "desktop-ci";
   if (/^apps\/desktop\/test\/.+-smoke\.mjs$/.test(file)) return "desktop-manual";
   if (/^apps\/retail-local-agent\/.+_test\.go$/.test(file)) return "go-ci";

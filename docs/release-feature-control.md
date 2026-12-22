@@ -22,8 +22,8 @@ It fails if the count of features without feature-level test links grows beyond 
 baseline. Existing missing links remain visible in every manifest; a catalog contract alone is
 not evidence that each business operation works.
 
-The 2026-11-12 reconciliation linked known workflows added after the older human inventory snapshot
-and mapped existing capability suites; 8 known capabilities still lack direct workflow test links.
+The reconciliation linked known workflows added after the older human inventory snapshot
+and mapped existing capability suites; 2 known capabilities still lack direct workflow test links.
 It still has `baseline-in-progress` scope. Continue with
 [feature-completion-plan.md](feature-completion-plan.md); the mapped suites must run on the release
 commit, and DB/provider/hardware results must be recorded separately.
@@ -31,8 +31,9 @@ commit, and DB/provider/hardware results must be recorded separately.
 ## Before release
 
 1. Merge changes, then select the **exact clean commit** to release. `npm run gate` checks the
-   registry, regression-file inventory, Web types, all database-free contracts, and the Web production build. Mobile,
-   desktop, DB, browser, and real-provider/hardware checks remain separate. Run the suites for
+   registry, regression-file inventory, Web types, all database-free contracts, the Web production
+   build, and the fixture-only browser catalog. Mobile, desktop, real-DB browser, DB contract,
+   provider and hardware checks remain separate. Run the suites for
    the changed domains on isolated test infrastructure. DB suites write data and must never run
    on production.
 2. From the repo root, run:

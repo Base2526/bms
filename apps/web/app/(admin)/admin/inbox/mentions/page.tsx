@@ -91,9 +91,10 @@ export default function MyMentionsPage() {
     skip: permsLoading || !can("inbox.view"),
     fetchPolicy: "cache-and-network",
   });
+  const showReadError = () => { message.error(t("admin_inbox_mentions.read_failed")); };
   const [markRead] = useMutation(M_MARK_READ);
   const [markAllRead, { loading: markingAll }] = useMutation(M_MARK_ALL_READ, {
-    onCompleted: () => { message.success(t("admin_inbox_mentions.mark_all_read_success")); refetch(); },
+    onCompleted: () => { message.success(t("admin_inbox_mentions.mark_all_read_success")); void refetch().catch(showReadError); },
   });
 
   const mentions: Mention[] = data?.bmsMyMentions || [];
@@ -137,8 +138,8 @@ export default function MyMentionsPage() {
   const markGroupRead = async (g: Group) => {
     const unreadIds = g.items.filter((i) => !i.readAt).map((i) => i.id);
     if (!unreadIds.length) return;
-    await Promise.all(unreadIds.map((id) => markRead({ variables: { id } }).catch(() => {})));
-    refetch();
+    await Promise.all(unreadIds.map((id) => markRead({ variables: { id } }).catch(showReadError)));
+    void refetch().catch(showReadError);
   };
 
   const openGroup = async (g: Group) => {
@@ -147,8 +148,8 @@ export default function MyMentionsPage() {
   };
 
   const markInstanceRead = async (id: string) => {
-    await markRead({ variables: { id } }).catch(() => {});
-    refetch();
+    await markRead({ variables: { id } }).catch(showReadError);
+    void refetch().catch(showReadError);
   };
 
   const toggleExpand = (groupUid: string) => {
@@ -176,7 +177,7 @@ export default function MyMentionsPage() {
               { label: t("admin_inbox_mentions.filter_all"), value: "all" },
             ]}
           />
-          <Button icon={<CheckOutlined />} loading={markingAll} onClick={() => markAllRead()}>
+          <Button icon={<CheckOutlined />} loading={markingAll} onClick={() => void markAllRead().catch(showReadError)}>
             {t("admin_inbox_mentions.mark_all_read_button")}
           </Button>
         </Space>

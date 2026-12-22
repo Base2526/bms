@@ -1,4 +1,4 @@
-export const REQUIRED_PICKUP_EMAIL_TEMPLATES = ["paid", "packing", "shipped", "completed"]
+export const REQUIRED_PICKUP_EMAIL_TEMPLATES = ["paid", "packing", "ready", "shipped", "completed"]
   .flatMap((status) => ["th", "en"].map((locale) => ({ key: `order.pickup.${status}`, locale })));
 
 type TemplateRow = { key: string; locale: string; version: number; subject_tpl: string; html_tpl: string };

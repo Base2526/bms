@@ -28,8 +28,9 @@ import { typography as typographyTokens } from '../../theme/typography';
 import { useShift } from '../../state/ShiftContext';
 import { useSession } from '../../state/SessionContext';
 import { useStoreMode } from '../../state/StoreModeContext';
+import { useRestaurantOperations } from '../../state/RestaurantOperationsContext';
 import { PosBootstrapDocument } from '../../graphql/generated';
-import type { CashMovementType } from '../../lib/shiftMath';
+import { parseDrawerCountInput, type CashMovementType } from '../../lib/shiftMath';
 import { createIdempotencyKey } from '../../lib/operation';
 import { useRootNavigationActions } from '../../navigation/RootNavigationActions';
 import type { ShiftStackParamList } from '../../navigation/types';
@@ -46,6 +47,7 @@ export default function ShiftScreen({ onBack }: Props) {
   const shift = useShift();
   const { session, signOut } = useSession();
   const { mode } = useStoreMode();
+  const { refreshKiosk } = useRestaurantOperations();
   const navigation =
     useNavigation<NativeStackNavigationProp<ShiftStackParamList>>();
   const { openSettings, resetToLogin } = useRootNavigationActions();
@@ -62,6 +64,10 @@ export default function ShiftScreen({ onBack }: Props) {
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [closing, setClosing] = useState(false);
+  const [handoffRefreshing, setHandoffRefreshing] = useState(false);
+  const [closeKioskHandoff, setCloseKioskHandoff] = useState<{
+    pendingCount: number; openShiftCount: number;
+  } | null>(null);
   const [countedCash, setCountedCash] = useState('');
   const [opening, setOpening] = useState(false);
   const [openingFloat, setOpeningFloat] = useState('');
@@ -127,7 +133,12 @@ export default function ShiftScreen({ onBack }: Props) {
       setError(posText("กรุณากรอกเงินทอนตั้งต้น หรือ 0 หากไม่มีเงินทอน"));
       return;
     }
-    const failure = await shift.reopenShift(Number(openingFloat));
+    const float = parseDrawerCountInput(openingFloat);
+    if (!float.ok) {
+      setError(float.error ?? posText("กรุณากรอกเงินทอนตั้งต้น หรือ 0 หากไม่มีเงินทอน"));
+      return;
+    }
+    const failure = await shift.reopenShift(float.amount);
     if (failure) {
       setError(failure);
       return;
@@ -528,10 +539,21 @@ export default function ShiftScreen({ onBack }: Props) {
           accessibilityLabel={posText("ปิดกะและนับเงินในลิ้นชัก")}
           variant="danger"
           fullWidth
-          onPress={() => {
+          onPress={async () => {
             setError('');
             setCountedCash('');
             setClosing(true);
+            setCloseKioskHandoff(null);
+            if (mode === 'restaurant') {
+              setHandoffRefreshing(true);
+              try {
+                setCloseKioskHandoff(await refreshKiosk());
+              } catch {
+                setCloseKioskHandoff(null);
+              } finally {
+                setHandoffRefreshing(false);
+              }
+            }
           }}
         />
       )}
@@ -934,6 +956,21 @@ export default function ShiftScreen({ onBack }: Props) {
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={[typography.subtitle, { color: colors.text }]}>
                 {posText("ปิดกะ") + " "}</Text>
+              {mode === 'restaurant' ? (
+                <Text style={[typography.captionStrong, { color: colors.danger }]}>
+                  {handoffRefreshing
+                    ? posText("กำลังตรวจจำนวนคำขอจากจอสั่งเอง")
+                    : closeKioskHandoff
+                    ? posText("คำขอจอสั่งเองที่ยังรอตรวจ: {v0} รายการ ตรวจรหัสคำขอก่อนปิดกะ", {
+                        v0: closeKioskHandoff.pendingCount,
+                      })
+                    : posText("ตรวจจำนวนคำขอจากจอสั่งเองไม่ได้ กรุณาเปิดรายการคำขอและตรวจรหัสก่อนปิดกะ")}
+                  {' '}
+                  {closeKioskHandoff?.openShiftCount === 1
+                    ? posText("เมื่อปิดกะสุดท้าย จอสั่งเองจะพักรับคำขอใหม่ชั่วคราว คำขอเดิมยังรอตรวจได้ 30 นาที")
+                    : null}
+                </Text>
+              ) : null}
               {/* ไม่บอก "ควรมีเท่าไร" ก่อนนับ — การนับแบบเห็นคำตอบก่อนไม่ใช่การนับ
                   (ฝั่งเว็บมีโหมดนับปิดตาด้วยเหตุผลเดียวกัน) */}
               <Text style={[typography.caption, { color: colors.textMuted }]}>
@@ -1002,6 +1039,8 @@ export default function ShiftScreen({ onBack }: Props) {
               accessibilityLabel={posText("เงินทอนตั้งต้น")}
               value={openingFloat}
               onChangeText={setOpeningFloat}
+              // The field carries the last counted cash; typing must replace it, not append to it.
+              selectTextOnFocus
               placeholder={posText("เงินทอนตั้งต้น")}
               placeholderTextColor={colors.textSoft}
               keyboardType="decimal-pad"

@@ -11,6 +11,17 @@ import { getClient } from "@/lib/db";
 import { beginTenantTx, getTenantId } from "./tenant";
 
 export const BMS_PERMISSIONS = [
+  // Outpatient clinic pilot. Clinical reads also require explicit clinic staff access;
+  // Administrator's super-role permission alone cannot open a patient chart.
+  "clinic.staff.manage",
+  "clinic.patient.register",
+  "clinic.patient.read",
+  "clinic.appointment.manage",
+  "clinic.record.read",
+  "clinic.record.write",
+  "clinic.record.sign",
+  "clinic.billing.manage",
+  "clinic.audit.read",
   "operations.quality.view",
   "operations.quality.manage",
   "operations.quality.hold",
@@ -36,6 +47,8 @@ export const BMS_PERMISSIONS = [
   "retail_local.license.manage",
   "product.view",
   "product.edit",
+  "product.spec.publish",
+  "product.weighted_price.publish",
   "product.delete",
   "stock.adjust",
   // โอนย้ายระหว่างสาขา + นับสต็อก — seed ที่ 7.98
@@ -54,6 +67,12 @@ export const BMS_PERMISSIONS = [
   "order.cancel",
   "order.return",
   "order.line.cancel",
+  "quotation.view",
+  "quotation.create",
+  "quotation.approve",
+  "quotation.send",
+  "quotation.accept",
+  "quotation.convert",
   "purchase.view",
   "purchase.edit",
   "purchase.receive",
@@ -94,6 +113,12 @@ export const BMS_PERMISSIONS = [
   "followup.manage",
   "retention.view",
   "retention.manage",
+  // Payroll & OT (10.174) — salary data; no role is seeded (Administrator is super).
+  // view = workspace/runs/export, manage = rates/holidays/time entries/draft runs,
+  // approve = approve rule sets and runs (a second person unless the rule set allows self-approval).
+  "payroll.view",
+  "payroll.manage",
+  "payroll.approve",
   "pharmacy.assessment.read",
   "pharmacy.assessment.assign",
   "pharmacy.assessment.request_more_information",
@@ -117,10 +142,12 @@ export const BMS_PERMISSIONS = [
   "location.manage",
   // POS — seed ที่ 7.87
   "pos.sell",
+  "pos.open_item.sell",
   "pos.shift.open",
   "pos.shift.close",
   "pos.discount.approve",
   "pos.device.manage",
+  "retail.kiosk.manage",
   "pos.pin.manage",
   // จัดการบัญชีพนักงานหน้าร้าน (role Cashier + ปิดทางเข้าหลังบ้าน) — seed ที่ 7.92
   "pos.staff.manage",
@@ -235,6 +262,14 @@ export async function loadPermissions(ctx: any): Promise<Set<string>> {
   if (!canUseAdminPermissions) {
     throw new GraphQLError("Admin only", {
       extensions: { code: "FORBIDDEN", http: { status: 403 } },
+    });
+  }
+  // x-scope: web with a storefront user cookie AND a different staff cookie: permissions would come
+  // from the staff account while requireAuth().author_id names the storefront user, so writes and
+  // audits would credit the wrong person. Refuse the ambiguous request (recheck 2026-12-07, K3).
+  if (auth.scope === "web" && ctx?.user?.id != null && String(ctx.user.id) !== String(ctx.admin.id)) {
+    throw new GraphQLError("บัญชีที่เข้าสู่ระบบหน้าร้านกับบัญชีพนักงานเป็นคนละบัญชี — ออกจากระบบหน้าร้านหรือใช้งานจากหน้าแอดมิน", {
+      extensions: { code: "FORBIDDEN", reason: "MIXED_IDENTITY", http: { status: 403 } },
     });
   }
 

@@ -6,7 +6,7 @@ export const WORK_ASSISTANT_CONFIRM_MUTATIONS: Record<
   { doc: any; vars: (args: any) => Record<string, unknown> }
 > = {
   bmsConfirmPayment: {
-    doc: gql`mutation($id: ID!) { bmsConfirmPayment(id: $id, confirmed: true) { __typename } }`,
+    doc: gql`mutation($id: ID!) { bmsConfirmPayment(id: $id, confirmed: true) { status message } }`,
     vars: (args) => ({ id: args.id }),
   },
   bmsRejectPayment: {
@@ -61,13 +61,38 @@ export const WORK_ASSISTANT_CONFIRM_MUTATIONS: Record<
     vars: (args) => ({ id: args.id }),
   },
   bmsSendMessage: {
-    doc: gql`mutation($id: ID!, $body: String) { bmsSendMessage(id: $id, body: $body) { status } }`,
+    doc: gql`mutation($id: ID!, $body: String) { bmsSendMessage(id: $id, body: $body) { status delivered needsReview message } }`,
     vars: (args) => ({ id: args.id, body: args.body }),
   },
   bmsEmailReport: {
-    doc: gql`mutation($fileId: Int!, $to: String!, $subject: String) {
-      bmsEmailReport(fileId: $fileId, to: $to, subject: $subject) { fileId to reportType format }
+    doc: gql`mutation($fileId: Int!, $to: String!, $subject: String, $historyRequestId: ID) {
+      bmsEmailReport(fileId: $fileId, to: $to, subject: $subject, historyRequestId: $historyRequestId) { fileId to reportType format }
     }`,
-    vars: (args) => ({ fileId: args.fileId, to: args.to, subject: args.subject ?? null }),
+    vars: (args) => ({ fileId: args.fileId, to: args.to, subject: args.subject ?? null,
+      historyRequestId: args.historyRequestId ?? null }),
   },
 };
+
+/** HTTP and GraphQL success can still carry a business rejection. */
+export function confirmationSucceeded(mutation: string, result: unknown): boolean {
+  if (mutation === "bmsCancelOrder" || mutation === "bmsReturnOrder" ||
+      mutation === "bmsCancelPurchaseOrder" || mutation === "bmsCancelShipment" ||
+      mutation === "bmsRejectPayment" || mutation === "bmsRefundPayment" ||
+      mutation === "bmsMergeCustomers") return result === true;
+  if (!result || typeof result !== "object") return false;
+  const value = result as Record<string, unknown>;
+  switch (mutation) {
+    case "bmsConfirmPayment": return value.status === "CONFIRMED";
+    case "bmsAdjustStock": return value.__typename === "BmsVariant";
+    case "bmsCreateStockTransfer": return value.status === "CREATED" && Boolean(value.transferId);
+    case "bmsCreatePurchaseOrder": return value.status === "CREATED" && Boolean(value.poId);
+    case "bmsSendMessage": return value.status === "SENT" && value.delivered === true && value.needsReview === false;
+    case "bmsEmailReport": return Number.isInteger(value.fileId);
+    default: return false;
+  }
+}
+
+export function formatProposalValue(value: unknown): string {
+  if (value == null) return "—";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}

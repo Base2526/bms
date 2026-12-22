@@ -4,6 +4,8 @@ import { Readable } from "node:stream";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
+import * as storedFileKinds from "../apps/web/lib/bms/storedFileKinds.ts";
+import * as webhookBody from "../apps/web/lib/bms/webhookBody.ts";
 
 const previousSecret = process.env.BMS_CHECKOUT_SECRET;
 process.env.BMS_CHECKOUT_SECRET = "FAKE-inbox-media-contract-secret";
@@ -21,7 +23,7 @@ const db = { query: async (sql: string, values: unknown[]) => {
     relpath: file.relpath, mimetype: "image/png", original_name: "FAKE.png" }], rowCount: 1 };
 } };
 const media = loadWithStubs("apps/web/lib/bms/inboxMedia.ts", {
-  "@/lib/db": db, "node:crypto": { createHmac, timingSafeEqual },
+  "@/lib/db": db, "node:crypto": { createHmac, timingSafeEqual }, "@/lib/bms/storedFileKinds": storedFileKinds,
 });
 
 test("Inbox media tokens are scoped to tenant and file and reject tampering or expiry", () => {
@@ -87,14 +89,19 @@ test("Inbox upload binds the server tenant and actor, and rejects oversized inpu
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant-a", adminId: "actor-a" }) },
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
     "node:crypto": { randomUUID: () => "FAKE-uuid" },
+    "@/lib/bms/webhookBody": webhookBody,
   });
   const small = new File([Buffer.from("FAKE")], "FAKE.png", { type: "image/png" });
-  const accepted = await upload.POST({ formData: async () => new Map([["file", small]]) });
+  const smallForm = new FormData();
+  smallForm.set("file", small);
+  const accepted = await upload.POST(new Request("http://localhost/api/bms/inbox/upload", { method: "POST", body: smallForm }));
   assert.equal(accepted.status, 200);
   assert.match(accepted.body.url, /^\/api\/bms\/inbox\/media\/11\?token=/);
   assert.deepEqual(writes[0].slice(1), ["bms-inbox-FAKE-uuid", "private", "tenant-a", "actor-a"]);
   const large = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "too-large.png", { type: "image/png" });
-  assert.equal((await upload.POST({ formData: async () => new Map([["file", large]]) })).status, 413);
+  const largeForm = new FormData();
+  largeForm.set("file", large);
+  assert.equal((await upload.POST(new Request("http://localhost/api/bms/inbox/upload", { method: "POST", body: largeForm }))).status, 413);
   assert.equal(writes.length, 1);
 });
 
@@ -125,6 +132,7 @@ test("staff file download denies unrelated Sales before reading storage", async 
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant-a",
       adminId: "sales-a", admin: { role: "Sales" } }), authorizePlatformAdminRoute: async () => ({ ok: false, status: 403 }) },
     "@/lib/bms/inbox": { canAccessInboxConversation: async () => allowed },
+    "@/lib/bms/storedFileKinds": storedFileKinds,
     "@/lib/bms/reportEngine": {}, "@/lib/bms/permissions": {},
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
   });

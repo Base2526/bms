@@ -25,12 +25,12 @@ export interface MockRefundAllocation {
 }
 
 interface ExchangeSourceLine {
-  orderItemId: number;
+  orderItemId: string | number;
   refundablePackQty: number;
 }
 
 interface ReturnedItem {
-  orderItemId: number;
+  orderItemId: string | number;
   packQty: number;
 }
 
@@ -121,15 +121,15 @@ export function exchangeSeedLines<T extends ExchangeSourceLine>(
     returnedItems
       .filter(
         item =>
-          Number.isInteger(item.orderItemId) &&
+          typeof item.orderItemId !== 'undefined' &&
           Number.isFinite(item.packQty) &&
           item.packQty > 0,
       )
-      .map(item => [item.orderItemId, item.packQty]),
+      .map(item => [String(item.orderItemId), item.packQty]),
   );
 
   return lines.flatMap((line, index) => {
-    const returnedQty = returnedById.get(line.orderItemId) ?? 0;
+    const returnedQty = returnedById.get(String(line.orderItemId)) ?? 0;
     const refundableQty = Number.isFinite(line.refundablePackQty)
       ? Math.max(0, line.refundablePackQty)
       : 0;

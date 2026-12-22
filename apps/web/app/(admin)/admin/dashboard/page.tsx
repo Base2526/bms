@@ -21,16 +21,19 @@ import {
   WarningOutlined,
 } from "@ant-design/icons";
 import Link from "next/link";
+import GuideLinks from "@/components/learning/GuideLinks";
 import { useI18n } from "@/lib/i18nContext";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import styles from "./dashboard.module.css";
 import DashboardActions from "@/components/dashboard/DashboardActions";
+import SourceActionQueue from "@/components/dashboard/SourceActionQueue";
 
 const { Text, Title } = Typography;
 
 const Q_DASH = gql`
   query {
     bmsDashboard {
+      restrictedToBranches
       revenueTotal revenueToday orderCount lowStockCount customerCount
       ordersByStatus { status count }
       topProducts { sku name qty revenue }
@@ -231,17 +234,19 @@ export default function Page() {
     skip: shouldSkipReportQueries,
   });
   const d = data?.bmsDashboard;
+  const isBranchRestricted = d?.restrictedToBranches === true;
+  const showWholeShop = Boolean(d) && !isBranchRestricted;
   const { data: channelsData } = useQuery(Q_CHANNELS, {
     fetchPolicy: "cache-first",
     pollInterval: 60000,
-    skip: shouldSkipReportQueries,
+    skip: shouldSkipReportQueries || !showWholeShop,
   });
   const cfgByChannel: Record<string, any> = Object.fromEntries((channelsData?.bmsChannels || []).map((c: any) => [c.channel, c]));
   const healthByChannel: Record<string, any> = Object.fromEntries((channelsData?.bmsChannelHealth || []).map((h: any) => [h.channel, h]));
   const channelStates = CHANNEL_ORDER.map((key) => ({ key, ...channelState(cfgByChannel[key], healthByChannel[key], t) }));
   const brokenChannels = channelStates.filter((c) => c.tone === "bad");
 
-  const { data: aiData } = useQuery(Q_AI, { fetchPolicy: "cache-first", skip: shouldSkipReportQueries });
+  const { data: aiData } = useQuery(Q_AI, { fetchPolicy: "cache-first", skip: shouldSkipReportQueries || !showWholeShop });
   const aiUsage = aiData?.bmsAiUsage;
   const aiHasKey = aiData?.bmsAiConfig?.has_key;
   const aiOverLimit = !aiHasKey && aiUsage && !aiUsage.unlimited && aiUsage.remaining === 0;
@@ -249,7 +254,7 @@ export default function Page() {
   const { data: alertsData } = useQuery(Q_ALERTS, {
     fetchPolicy: "cache-first",
     pollInterval: 120000,
-    skip: shouldSkipReportQueries,
+    skip: shouldSkipReportQueries || !showWholeShop,
   });
   const alerts = alertsData?.bmsOperationalAlerts;
   const { data: inventoryLocationsData, error: inventoryLocationsError, loading: inventoryLocationsLoading, refetch: refetchInventoryLocations } = useQuery(Q_INVENTORY_LOCATIONS, { skip:shouldSkipReportQueries, notifyOnNetworkStatusChange:true });
@@ -279,7 +284,7 @@ export default function Page() {
   const { data: aiFailureData } = useQuery(Q_AI_FAILURES, {
     fetchPolicy: "cache-first",
     pollInterval: 120000,
-    skip: shouldSkipReportQueries,
+    skip: shouldSkipReportQueries || !showWholeShop,
   });
   const aiFailure = aiFailureData?.bmsAiFailureSummary;
   const aiFailureRate = aiFailure?.totalToolCalls
@@ -401,13 +406,14 @@ export default function Page() {
 
   return (
     <div>
+      <GuideLinks slugs={["dashboard-first-read"]} />
       <div className={styles.pageHead}>
         <div className={styles.pageHeadMain}>
           <Title level={2} className={styles.pageTitle}>{t("admin_dashboard.page_heading")}</Title>
           <Text type="secondary">{t("admin_dashboard.subtitle")}</Text>
         </div>
         <div className={styles.pageHeadActions}>
-          <span
+          {showWholeShop && <span
             title={systemOk ? "" : t("admin_dashboard.broken_channels_tooltip", { list: brokenChannels.map((c) => CHANNEL_LABEL[c.key]).join(", ") })}
             style={{
               display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 500,
@@ -419,10 +425,16 @@ export default function Page() {
           >
             {systemOk ? <CheckCircleOutlined /> : <WarningOutlined />}
             {systemOk ? t("admin_dashboard.system_ok") : t("admin_dashboard.system_bad")}
-          </span>
+          </span>}
           <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_dashboard.refresh")}</Button>
         </div>
       </div>
+
+      {isBranchRestricted && <Alert type="info" showIcon closable style={{ marginBottom: 8 }}
+        message={lang === "en" ? "Figures cover your assigned branches" : "ตัวเลขแสดงเฉพาะสาขาที่คุณมีสิทธิ์"}
+        description={lang === "en"
+          ? "Shop-wide channel, operational, action and AI health summaries are hidden because they cannot be attributed to branches."
+          : "ซ่อนสรุปช่องทาง งานค้าง Action Center และสุขภาพ AI ที่ยังแยกตามสาขาไม่ได้"} />}
 
       <Row gutter={[8, 8]} style={{ marginBottom: 8 }}>
         <Col xs={12} xl={6}>
@@ -443,7 +455,7 @@ export default function Page() {
         </Col>
       </Row>
 
-      <Text strong style={{ display: "block", marginBottom: 8 }}>{t("admin_dashboard.channel_status_heading")}</Text>
+      {showWholeShop && <><Text strong style={{ display: "block", marginBottom: 8 }}>{t("admin_dashboard.channel_status_heading")}</Text>
       <div className={styles.channelGrid}>
         {channelStates.map((c) => {
           const clickable = c.tone !== "ok";
@@ -463,9 +475,11 @@ export default function Page() {
             ? <Link key={c.key} href={`/admin/settings?focus=channel&channel=${c.key}`} title={t("admin_dashboard.go_to_settings")} className={styles.channelCard} style={style}>{content}</Link>
             : <div key={c.key} className={styles.channelCard} style={style}>{content}</div>;
         })}
-      </div>
+      </div></>}
 
-      <DashboardActions enabled={!shouldSkipReportQueries} canManage={canManageActions} />
+      <DashboardActions enabled={!shouldSkipReportQueries && showWholeShop && !d.restrictedToBranches} canManage={canManageActions} />
+      <SourceActionQueue enabled={!shouldSkipReportQueries && (can("payment.view") || can("order.view"))}
+        canManage={canManageActions} />
 
       <div className={styles.inventorySection} role="region" aria-label={lang === "en" ? "Inventory intelligence" : "วิเคราะห์สต็อก"}>
         <h2>{t("admin_dashboard.phase1_heading")}</h2>
@@ -522,11 +536,11 @@ export default function Page() {
               description={lang === "en" ? "These are deterministic signals, not proof of fraud. Stock changes still require the normal count, transfer, or receiving workflow." : "รายการเหล่านี้เป็นสัญญาณจากกฎที่ตรวจสอบได้ ไม่ใช่ข้อสรุปเรื่องทุจริต การแก้ยอดยังต้องผ่านขั้นตอนตรวจนับ โอน หรือรับสินค้าตามปกติ"}
             />
             <Table
-              rowKey={(row:any,index?:number)=>`${row.code}-${row.locationId || "all"}-${row.sku || "none"}-${row.size || "none"}-${index ?? 0}`}
+              rowKey="key"
               size="small"
               pagination={false}
               scroll={{ x:760 }}
-              dataSource={inventoryAnomalies.items || []}
+              dataSource={(inventoryAnomalies.items || []).map((row: any, index: number) => ({ ...row, key: `${row.code}-${row.locationId || "all"}-${row.sku || "none"}-${row.size || "none"}-${index}` }))}
               columns={[
                 { title:lang === "en" ? "Severity" : "ระดับ",dataIndex:"severity",width:90,render:(value:string)=><Tag color={value === "CRITICAL" ? "red" : value === "HIGH" ? "orange" : "gold"}>{value}</Tag> },
                 { title:lang === "en" ? "Signal" : "สัญญาณ",dataIndex:"code",width:190 },
@@ -814,7 +828,7 @@ export default function Page() {
           </Col>
         </Row>
 
-        <Row gutter={[8, 8]} style={{ marginTop: 8 }}>
+        {showWholeShop && <Row gutter={[8, 8]} style={{ marginTop: 8 }}>
           <Col xs={24} lg={10}>
             <Card
               title={t("admin_dashboard.ai_health_7d")}
@@ -868,7 +882,7 @@ export default function Page() {
               />
             </Card>
           </Col>
-        </Row>
+        </Row>}
 
         {d?.couponSummary && (
           <Row gutter={[8, 8]} style={{ marginTop: 8 }}>

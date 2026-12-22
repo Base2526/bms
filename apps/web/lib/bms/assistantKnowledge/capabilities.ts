@@ -167,7 +167,7 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
   {
     id: "shipping.carrier-integrations", module: "shipping",
     title: both("เชื่อมต่อผู้ให้บริการขนส่ง (Flash/Kerry)", "Carrier integrations (Flash/Kerry)"),
-    description: both("ตัวเชื่อมสำหรับจองพัสดุกับ Flash/Kerry โดยตรงจากระบบ", "Adapters for booking parcels with Flash/Kerry directly from BMS."),
+    description: both("ตัวเชื่อมสำหรับจองพัสดุกับ Flash/Kerry โดยตรงจากระบบ", "Adapters for booking parcels with Flash/Kerry directly from BMS POS+."),
     aliases: aliases(["Flash", "Kerry", "จองขนส่ง", "เรียกรถเข้ารับ"], ["Flash", "Kerry", "carrier booking", "pickup request"]),
     status: "MOCK", route: "/admin/shipment", requiredPermissions: ["shipping.view"],
     configurationDependencies: ["A signed merchant contract and verified carrier credentials are required."],
@@ -276,6 +276,30 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
     ),
   },
   {
+    id: "restaurant.kiosk-self-order", module: "pos",
+    title: both("จอ Kiosk ให้ลูกค้าสั่งอาหารเองหน้าร้าน", "Restaurant self-order Kiosk screen"),
+    description: both("จอลูกค้าแยกจาก POS ส่งคำขอสั่งอาหาร พนักงานตรวจราคาและโต๊ะใน POS แล้วกดรับก่อนถึงจะเข้าครัวและเข้าบิล มีแอป Desktop Kiosk สำหรับเครื่องที่ลงทะเบียน", "A customer screen separate from POS sends order requests; staff review price and table in POS and accept before anything reaches the kitchen or the bill. A Desktop Kiosk app runs on registered devices."),
+    aliases: aliases([
+      "จอสั่งอาหารเอง", "kiosk ร้านอาหาร", "ตู้สั่งอาหาร", "จอสั่งอาหารหน้าร้าน", "ระบบมี kiosk ไหม",
+      "kiosk สั่งอาหารเอง", "ระบบมี kiosk สั่งอาหารไหม", "kiosk ให้ลูกค้าสั่งอาหารเอง", "จอให้ลูกค้าสั่งอาหารเอง",
+      "ติดตั้งแอป kiosk", "ดาวน์โหลดตัวติดตั้ง kiosk",
+    ], [
+      "restaurant kiosk", "self-order kiosk", "ordering screen", "does it support a kiosk",
+      "install the kiosk app", "download the kiosk installer",
+    ]),
+    status: "BETA", route: "/admin/restaurant-floor",
+    requiredPermissions: ["restaurant.floor.manage"],
+    configurationDependencies: [
+      "Migrations 10.144-10.152 and 10.155 on the target database.",
+      "A branch kiosk URL, a registered device with a maintenance PIN, and an open POS shift to accept requests.",
+      "The Windows installer appears only after a signed release is published to that branch.",
+    ],
+    limitations: both(
+      "assisted pilot เท่านั้น ยังไม่อนุมัติให้ลูกค้าจริงใช้เอง (ยังรอฐานข้อมูลที่ restore, ตัวติดตั้งที่ลงนาม และการทดสอบเครื่องจริง) · คำขอยังไม่ใช่ออร์เดอร์ จอไม่รับเงิน ปิดบิลที่ POS · QR self-checkout ปิดอยู่",
+      "Assisted pilot only; not approved for unattended live customers (restored DB, signed installer and physical acceptance pending). A request is not an order; the screen takes no payment and the bill closes at POS. QR self-checkout stays off."
+    ),
+  },
+  {
     id: "restaurant.waitlist", module: "pos",
     title: both("บัตรคิวหน้าร้านและการจองโต๊ะ", "Walk-in queue and table reservations"),
     description: both("รายการเดียวสำหรับคนที่ยังไม่มีโต๊ะ — ออกบัตรคิว รับจองล่วงหน้าหรือคำขอจองจากแชท เรียกคิว และพาไปนั่งซึ่งเปิดบิลโต๊ะให้ในทรานแซกชันเดียวกัน", "One list of parties without a table yet: issue queue numbers, take advance bookings or chat booking requests, call a party, and seat them — which opens the dine-in check in the same transaction."),
@@ -315,8 +339,8 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
       "Kitchen tickets require the KITCHEN_WORKFLOW store capability.",
     ],
     limitations: both(
-      "ยังไม่มีการส่งงานเข้าเครื่องพิมพ์ครัวแยกสถานี — ใช้จอครัวเป็นแหล่งงานจริง",
-      "Per-station kitchen printer routing is not supported; the kitchen display remains the work source of truth."
+      "Desktop มี pilot ให้แต่ละเครื่องจับคู่สถานีกับเครื่องพิมพ์ครัวของเครื่องนั้นได้ ยังไม่มีการจัดการเส้นทางพิมพ์ส่วนกลางหรือการพิมพ์จากมือถือ/เบราว์เซอร์ จอครัวยังเป็นแหล่งงานจริง",
+      "Desktop has a local pilot that maps each kitchen station to that workstation's printer. Central routing and mobile/browser printing are not available; the kitchen display remains the work source of truth."
     ),
   },
   {

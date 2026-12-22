@@ -38,6 +38,7 @@ import {
   type SellableProduct,
 } from "../products";
 import { listProductModifiers } from "../productRecipes";
+import { publishedTechnicalSpecsForTool, searchPublishedTechnicalSpecs } from "../productTechnicalSpecs";
 import { customerFoodProfile } from "../productFoodSafety";
 import { getPharmacyCustomerServiceStatus, getCustomerPharmacyCaseStatus, getPharmacyProductFacts } from "../pharmacyCustomer";
 import { listRestaurantOrderLocations } from "../restaurantOrdering";
@@ -104,18 +105,28 @@ import {
   getLifetimeSalesSummary,
   getLifetimeTopSellingProducts,
 } from "../reports";
+import { getSalesDiagnostic, getSalesInsights } from "../salesInsights";
 import {
   findPosShiftOrderReference,
   getPosShiftExportData,
   isPosShiftOverviewDate,
   listPosShiftOverview,
+  posShiftLocationId,
   type PosShiftOverviewRow,
 } from "../pos";
 import { getDashboard } from "../dashboard";
 import { explainInventoryRisk, findInventoryTransferOpportunities, getInventoryForecastAccuracy, getInventoryIntelligence } from "../inventoryIntelligence";
 import { getInventoryAnomalies } from "../inventoryAnomalies";
 import { getSupplierIntelligence } from "../supplierIntelligence";
-import { getCustomerBranchParking, listLocationsForUser, userHasLocationScope } from "../locations";
+import { allowedLocationIdsForUser, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
+
+/** Staff report tools follow the user's branch scope; `null` location = the whole shop. */
+async function staffReportLocation(ec: ExecCtx): Promise<{ ok: true; locationId: string | null } | { ok: false; error: string }> {
+  const userId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+  if (!userId) return { ok: false, error: "ต้องเข้าสู่ระบบในฐานะพนักงาน" };
+  const scope = await resolveReportLocationScope(ec.tenantId, userId, null);
+  return scope.ok ? scope : { ok: false, error: REPORT_SCOPE_MESSAGES[scope.reason] };
+}
 import { assignConversation, setConversationStatus, setConversationTags, addNote, getConversation, listMessages } from "../inbox";
 import { subscribeToRestock } from "../restockSubscriptions";
 import { getStoreProfile } from "../storeProfile";
@@ -127,11 +138,13 @@ import {
   supportsCustomerPaymentMethod,
 } from "../paymentConfiguration";
 import { getTenantName, getTenantSlug } from "../platform";
-import { generateInvoice, generateQuotation } from "../documents";
+import { generateInvoice, generateQuotation, QuotationValidationError } from "../documents";
 import { understand } from "../nlu";
 import { checkCouponForCustomer, listAvailableCouponsForCustomer, listCustomerCouponWallet } from "../coupons";
 import { recordSynonymCandidate } from "../aiSynonyms";
 import { generateReport, REPORT_TYPES, REPORT_FORMATS } from "../reportEngine";
+import { assertTaxPeriod } from "../taxReportMath";
+import { requirePermission } from "../permissions";
 import { isKnownReportRecipient } from "../reportEmail";
 import { getAssistantSelfProfile, getTenantStaffUserAccess, searchTenantStaffUsers } from "../assistantAccess";
 import {
@@ -247,7 +260,9 @@ function auditCtxOf(ec: ExecCtx): any {
   return ec.ctx ?? { tenant_id: ec.tenantId, admin: { email: ec.actor } };
 }
 async function auditWrite(ec: ExecCtx, action: string, target: string | null, meta: Record<string, unknown>) {
-  await audit(auditCtxOf(ec), action, target, { ...meta, via: `ai:${ec.surface}` });
+  await audit(auditCtxOf(ec), action, target, {
+    ...meta, via: `ai:${ec.surface}`, conversationId: ec.conversationId ?? null,
+  }, { actorKind: "AI", source: ec.surface === "customer" ? "CUSTOMER_AI" : "STAFF_AI" });
 }
 
 async function inventoryToolScope(ec: ExecCtx, locationId?: string | null) {
@@ -292,7 +307,8 @@ function safeCatalogProduct(product: SellableProduct, tenantSlug: string | null)
   return {
     sku: product.sku,
     name: product.name,
-    price: product.price,
+    price: product.stockPolicy === "WEIGHTED" ? null : product.price,
+    priceBasis: product.stockPolicy === "WEIGHTED" ? "NOT_VERIFIED_FOR_CUSTOMER" : "CATALOG_BASE_UNIT",
     description: product.description?.slice(0, 400) ?? null,
     category: product.category,
     brand: product.brand,
@@ -798,7 +814,7 @@ const findAlternativesTool: BmsTool = {
 const getProduct: BmsTool = {
   name: "get_product",
   description:
-    "Get one product by sku, including every size, remaining stock, and its customer-safe publicPath/publicUrl for sharing.",
+    "Get one product by sku, including every size, remaining stock, and published sourced technical facts. Never infer dimensions, material grade, standards or structural/electrical suitability from free text; unprovided facts are unknown.",
   surfaces: ["customer", "staff"],
   permission: "product.view",
   inputSchema: {
@@ -818,9 +834,10 @@ const getProduct: BmsTool = {
     ]);
     const p = items.find((x) => x.sku.toLowerCase() === sku.toLowerCase());
     if (!p) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
-    const [variants, sellableResult] = await Promise.all([
+    const [variants, sellableResult, technicalSpecs] = await Promise.all([
       listVariants(ec.tenantId, p.sku),
       listSellableProducts(ec.tenantId, { search: p.sku, limit: 5 }),
+      publishedTechnicalSpecsForTool(ec.tenantId, p.sku),
     ]);
     const sellable = sellableResult.items.find((item) => item.sku.toLowerCase() === p.sku.toLowerCase()) ?? null;
     if (ec.surface === "customer" && !sellable) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
@@ -832,11 +849,26 @@ const getProduct: BmsTool = {
         verifiedAt: new Date().toISOString(),
         sku: p.sku,
         name: p.name,
-        price: variantPrices.length ? Math.min(...variantPrices) : Number(p.price),
-        maxPrice: variantPrices.length ? Math.max(...variantPrices) : Number(p.price),
+        price: sellable?.stockPolicy === "WEIGHTED" ? null
+          : variantPrices.length ? Math.min(...variantPrices) : Number(p.price),
+        maxPrice: sellable?.stockPolicy === "WEIGHTED" ? null
+          : variantPrices.length ? Math.max(...variantPrices) : Number(p.price),
         description: p.description?.slice(0, 800) ?? null,
         category: p.category,
         brand: p.brand,
+        technicalFactsStatus: technicalSpecs.status,
+        technicalFacts: technicalSpecs.items.map((spec) => ({
+          variantCode: spec.variant_code,
+          revisionNo: spec.revision_no,
+          publishedAt: spec.published_at,
+          lengthMm: spec.length_mm == null ? null : Number(spec.length_mm),
+          widthMm: spec.width_mm == null ? null : Number(spec.width_mm),
+          diameterMm: spec.diameter_mm == null ? null : Number(spec.diameter_mm),
+          thicknessMm: spec.thickness_mm == null ? null : Number(spec.thickness_mm),
+          nominalWeightG: spec.nominal_weight_g == null ? null : Number(spec.nominal_weight_g),
+          grade: spec.grade, standardCode: spec.standard_code,
+          usageLimitations: spec.usage_limitations,
+        })),
         foodProfile: customerFoodProfile({
           allergenCodes: p.allergen_codes,
           allergenInformationProvided: p.allergen_information_provided,
@@ -865,6 +897,34 @@ const getProduct: BmsTool = {
         })),
       },
     };
+  },
+};
+
+const searchProductSpecs: BmsTool = {
+  name: "search_product_specs",
+  description: "Search only published, sourced technical facts by product, variant, grade or standard. Results do not certify structural/electrical safety, suitability or compatibility. Unknown facts stay unknown.",
+  surfaces: ["customer", "staff"],
+  permission: "product.view",
+  whenToUse: "The customer asks for a stated dimension, grade, standard or documented use limit, including when they do not know the SKU.",
+  whenNotToUse: "Do not infer engineering suitability, load capacity, electrical safety or compatibility; hand those questions to qualified staff.",
+  inputSchema: { type: "object", properties: { keyword: { type: "string", description: "Product, grade, standard or variant to look up." } }, required: ["keyword"] },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const keyword = reqString(args, "keyword");
+    if (keyword.length > 100) return { ok: false, error: "Search term is too long" };
+    const result = await searchPublishedTechnicalSpecs(ec.tenantId, keyword);
+    return { ok: true, data: { verifiedAt: new Date().toISOString(),
+      technicalFactsStatus: result.status,
+      products: result.items.map((row) => ({
+        sku: row.product_sku, name: row.product_name, variantCode: row.variant_code,
+        revisionNo: row.revision_no, publishedAt: row.published_at,
+        lengthMm: row.length_mm == null ? null : Number(row.length_mm),
+        widthMm: row.width_mm == null ? null : Number(row.width_mm),
+        diameterMm: row.diameter_mm == null ? null : Number(row.diameter_mm),
+        thicknessMm: row.thickness_mm == null ? null : Number(row.thickness_mm),
+        nominalWeightG: row.nominal_weight_g == null ? null : Number(row.nominal_weight_g),
+        grade: row.grade, standardCode: row.standard_code,
+        usageLimitations: row.usage_limitations,
+      })) } };
   },
 };
 
@@ -1225,14 +1285,15 @@ const getVariantReservationsTool: BmsTool = {
   execute: async (args, ec): Promise<ToolResult> => {
     const sku = reqString(args, "sku");
     const size = optString(args, "size") ?? null;
-    const reservations = await listVariantReservations(ec.tenantId, sku, size);
+    const actorId = String(ec.ctx?.admin?.id ?? "");
+    const allowedLocationIds = actorId ? await allowedLocationIdsForUser(ec.tenantId, actorId) : [];
+    const reservations = await listVariantReservations(ec.tenantId, sku, size, allowedLocationIds);
     return {
       ok: true,
       data: {
         ...reservations,
-        // The page resolver may show phone/reference to an authorized human. The Assistant only
-        // needs the order and a display name to answer who holds stock, so omit extra PII here.
-        orders: reservations.orders.map(({ customerPhone: _phone, customerRef: _ref, ...order }) => order),
+        // The staff assistant can identify a hold by bill and branch without exporting CRM identity.
+        orders: reservations.orders.map(({ customerName: _name, customerPhone: _phone, customerRef: _ref, ...order }) => order),
         verifiedAt: new Date().toISOString(),
       },
     };
@@ -1259,6 +1320,9 @@ const subscribeRestockNotificationTool: BmsTool = {
     if (!ec.channel || !ec.customerRef) {
       return { ok: false, error: "ไม่พบตัวตนลูกค้าจากช่องทางนี้" };
     }
+    if (!ec.restockConsentHash) {
+      return { ok: false, error: "ยังไม่มีคำขอแจ้งเตือนของเข้าที่ลูกค้าระบุชัดในข้อความปัจจุบัน" };
+    }
     const result = await subscribeToRestock({
       tenantId: ec.tenantId,
       channel: ec.channel,
@@ -1267,6 +1331,7 @@ const subscribeRestockNotificationTool: BmsTool = {
       size: reqString(args, "size"),
       requestedQty: optInt(args, "requestedQty", 1, 999),
       actor: ec.actor,
+      consentEvidenceHash: ec.restockConsentHash,
     });
     return { ok: true, data: result };
   },
@@ -1387,12 +1452,19 @@ const getCustomerCheckoutTool: BmsTool = {
 
 const listLowStockTool: BmsTool = {
   name: "list_low_stock",
-  description: "List products whose stock is below their reorder point — for staff planning what to restock.",
+  description: "List products whose stock is below their reorder point in a server-authorized branch. Ask a multi-branch restricted user to choose one branch.",
   surfaces: ["staff"],
   permission: "report.view",
-  inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => {
-    const rows = await listLowStock(ec.tenantId);
+  inputSchema: { type: "object", properties: {
+    locationId: { type: "string", description: "Branch UUID, checked against the authenticated staff member's allowed branches." },
+  }, additionalProperties: false },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const userId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!userId) return { ok: false, error: "ต้องเข้าสู่ระบบในฐานะพนักงาน" };
+    const requested = optString(args, "locationId") ?? null;
+    const scope = await resolveReportLocationScope(ec.tenantId, userId, requested);
+    if (!scope.ok) return { ok: false, error: REPORT_SCOPE_MESSAGES[scope.reason] };
+    const rows = await listLowStock(ec.tenantId, scope.locationId);
     return { ok: true, data: { items: rows } };
   },
 };
@@ -1404,13 +1476,17 @@ const getInventorySummaryTool: BmsTool = {
   surfaces: ["staff"],
   permission: "report.view",
   inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => ({ ok: true, data: await getInventorySummary(ec.tenantId) }),
+  execute: async (_args, ec): Promise<ToolResult> => {
+    const scope = await staffReportLocation(ec);
+    if (!scope.ok) return scope;
+    return { ok: true, data: await getInventorySummary(ec.tenantId, scope.locationId) };
+  },
 };
 
 const getSalesSummaryTool: BmsTool = {
   name: "get_sales_summary",
   description:
-    "Sales summary for a date range (default: the last 30 days). Revenue counts only orders that reached PAID or later. " +
+    "Sales summary for a date range (default: the last 30 days). Revenue is original merchandise receipts including returned orders; refundTotal is completed merchandise refunds on their event date; netRevenue is revenue less refundTotal. These are not cash receipts or net profit. " +
     "If 'all' could mean all time versus all rows, ask the user to clarify before calling; never silently choose the 30-day default.",
   surfaces: ["staff"],
   permission: "report.view",
@@ -1433,9 +1509,75 @@ const getSalesSummaryTool: BmsTool = {
     if (scope && scope !== "all_time") return { ok: false, error: "scope ไม่ถูกต้อง" };
     if (scope === "all_time") {
       if (from || to) return { ok: false, error: "scope=all_time ห้ามส่ง from/to พร้อมกัน" };
+      const reportScope = await staffReportLocation(ec);
+      if (!reportScope.ok) return reportScope;
+      // Lifetime totals are shop-wide only.
+      if (reportScope.locationId) return { ok: false, error: "ยอดตั้งแต่เปิดร้านเป็นยอดทั้งร้าน บัญชีที่จำกัดสาขาให้ระบุช่วงวันที่แทน" };
       return { ok: true, data: await getLifetimeSalesSummary(ec.tenantId) };
     }
-    return { ok: true, data: await getSalesSummary(ec.tenantId, from, to) };
+    const reportScope = await staffReportLocation(ec);
+    if (!reportScope.ok) return reportScope;
+    return { ok: true, data: await getSalesSummary(ec.tenantId, from, to, reportScope.locationId) };
+  },
+};
+
+const getSalesInsightsTool: BmsTool = {
+  name: "get_sales_insights",
+  description:
+    "Verified sales decision brief for a specific date range or server-resolved store-local day/month/year preset: gross/refunds/net, equal-length previous period, store-local hourly pattern, aggregate new/returning customers, current catalog categories, basket-pair counts, top products and current low-stock overlap. " +
+    "Use for 'why did sales change', 'best hours', 'repeat customers', and 'what should I check today'. Give facts, observations, then proposed checks; cite /admin/reports. " +
+    "Always state period, store time zone, branch scope and metric definitions. A null percentage means a zero previous base followed by a nonzero value, not zero growth. " +
+    "Pairings include sample counts; small samples are marked limited. State when branchesTruncated, categoriesTruncated, pairsTruncated or topProductLowStockTruncated is true. The category-line and top-product bases do not reconcile to gross receipt totals. Do not claim causes, historical stockout duration, lost sales, profit, or customer identities from this brief.",
+  surfaces: ["staff"],
+  permission: "report.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      from: { type: "string", description: "YYYY-MM-DD, inclusive store-local date; default last 30 days" },
+      to: { type: "string", description: "YYYY-MM-DD, inclusive store-local date" },
+      period: { type: "string", enum: ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"], description: "Server-derived store-local period; omit from/to." },
+    },
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const from = optString(args, "from") ?? null;
+    const to = optString(args, "to") ?? null;
+    const period = enumVal(args, "period", ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"] as const, false);
+    if (period && (from || to)) return { ok: false, error: "ห้ามส่งช่วงวันพร้อม period" };
+    const scope = await staffReportLocation(ec);
+    if (!scope.ok) return scope;
+    return { ok: true, data: await getSalesInsights(ec.tenantId, from, to, scope.locationId, period) };
+  },
+};
+
+const getSalesDiagnosticTool: BmsTool = {
+  name: "get_sales_diagnostic",
+  description:
+    "Read an existing verified report for one topic: DISCOUNTS (observed discount and promotion counts, not causal lift), PROFIT (gross profit only when cost evidence is complete), or RETURNS (POS return counts, payment state and bounded recorded reason codes plus cancelled/returned order status counts). " +
+    "Always state store-local date range and branch scope; a POS return request amount is not a completed cash refund. Never invent missing costs, causes, or a promotion's incremental effect.",
+  surfaces: ["staff"],
+  permission: "report.view",
+  inputSchema: {
+    type: "object",
+    properties: {
+      topic: { type: "string", enum: ["DISCOUNTS", "PROFIT", "RETURNS"] },
+      from: { type: "string", description: "YYYY-MM-DD, inclusive store-local date" },
+      to: { type: "string", description: "YYYY-MM-DD, inclusive store-local date" },
+      period: { type: "string", enum: ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"], description: "Server-derived store-local period; omit from/to." },
+    },
+    required: ["topic"],
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const topic = enumVal(args, "topic", ["DISCOUNTS", "PROFIT", "RETURNS"] as const);
+    if (!topic) return { ok: false, error: "ต้องระบุ topic" };
+    const from = optString(args, "from") ?? null;
+    const to = optString(args, "to") ?? null;
+    const period = enumVal(args, "period", ["TODAY", "YESTERDAY", "THIS_MONTH", "LAST_MONTH", "THIS_YEAR", "LAST_YEAR"] as const, false);
+    if (period && (from || to)) return { ok: false, error: "ห้ามส่งช่วงวันพร้อม period" };
+    const scope = await staffReportLocation(ec);
+    if (!scope.ok) return scope;
+    return { ok: true, data: await getSalesDiagnostic(ec.tenantId, topic, from, to, scope.locationId, period) };
   },
 };
 
@@ -1467,25 +1609,71 @@ const getTopProductsTool: BmsTool = {
     if (scope && scope !== "all_time") return { ok: false, error: "scope ไม่ถูกต้อง" };
     if (scope === "all_time") {
       if (from || to) return { ok: false, error: "scope=all_time ห้ามส่ง from/to พร้อมกัน" };
+      const reportScope = await staffReportLocation(ec);
+      if (!reportScope.ok) return reportScope;
+      if (reportScope.locationId) return { ok: false, error: "อันดับตั้งแต่เปิดร้านเป็นของทั้งร้าน บัญชีที่จำกัดสาขาให้ระบุช่วงวันที่แทน" };
       return { ok: true, data: await getLifetimeTopSellingProducts(ec.tenantId, limit) };
     }
-    return { ok: true, data: await getTopSellingProducts(ec.tenantId, from, to, limit) };
+    const reportScope = await staffReportLocation(ec);
+    if (!reportScope.ok) return reportScope;
+    return { ok: true, data: await getTopSellingProducts(ec.tenantId, from, to, limit, reportScope.locationId) };
   },
 };
 
 const getDashboardTool: BmsTool = {
   name: "get_dashboard",
   description:
-    "Live-read store overview: total and today's revenue, order count, products running low, orders broken down by status, and top products and customers. " +
-    "Returns fetchedAt, which is the time this tool read the data; it is not the last-change timestamp of every underlying record.",
+    "Live-read store overview for the staff member's authorized branches: all-time and today's net merchandise sales after completed refunds, paid receipt sample count, order count, products running low, orders broken down by status, top products and anonymous customer ranks. " +
+    "State when restrictedToBranches is true. This is not cash received or profit. Returns fetchedAt, which is the time this tool read the data; it is not the last-change timestamp of every underlying record.",
   surfaces: ["staff"],
   permission: "report.view",
   inputSchema: { type: "object", properties: {} },
-  execute: async (_args, ec): Promise<ToolResult> => ({
-    ok: true,
-    data: { ...(await getDashboard(ec.tenantId)), fetchedAt: new Date().toISOString(), source: "live_query" },
-  }),
+  execute: async (_args, ec): Promise<ToolResult> => {
+    const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!actorId) return { ok: false, error: "ต้องเข้าสู่ระบบในฐานะพนักงาน" };
+    const allowedLocationIds = await allowedLocationIdsForUser(ec.tenantId, actorId);
+    const data = await getDashboard(ec.tenantId, allowedLocationIds);
+    const perms = await loadPermissions(ec.ctx);
+    return { ok: true, data: {
+      ...data,
+      topCustomers: data.topCustomers.map((customer, index) => ({
+        rank: index + 1, spent: customer.spent, orders: customer.orders,
+      })),
+      couponSummary: perms.has("coupon.view") ? {
+        ...data.couponSummary,
+        topCoupons: data.couponSummary.topCoupons.map((coupon) => ({ ...coupon, usages: [] })),
+      } : null,
+      metricDefinitions: {
+        revenue: "Original paid merchandise receipts, including returned bills, less completed refunds on their event dates, capped at merchandise total; excludes shipping and is not cash received or profit.",
+        paidReceiptCount: "All-time count of originally paid merchandise receipts in the authorized branch scope; not a count of refund events.",
+        periods: {
+          revenueTotal: "all_time",
+          revenueToday: data.salesDaily.at(-1)?.day ?? null,
+          salesDailyFrom: data.salesDaily[0]?.day ?? null,
+          salesDailyTo: data.salesDaily.at(-1)?.day ?? null,
+          timeZone: data.timeZone,
+        },
+        limitations: "Top products and customer ranks exclude returned bills; coupon redemption counts include cancelled and returned orders. These rankings do not reconcile to net sales.",
+      },
+      fetchedAt: new Date().toISOString(), source: "live_query",
+    } };
+  },
 };
+
+/** AI export calls must never use reportEngine's current-month default for statutory VAT. */
+export function validatedTaxExportDates(args: Record<string, unknown>, reportType: string) {
+  const dateFrom = optString(args, "dateFrom") ?? null;
+  const dateTo = optString(args, "dateTo") ?? null;
+  if (reportType === "VAT_SALES" || reportType === "VAT_PURCHASE") {
+    if (!dateFrom || !dateTo) throw new ToolArgError("รายงานภาษีต้องระบุเดือนและปีภาษีก่อนสร้างไฟล์");
+    try { assertTaxPeriod(dateFrom, dateTo); }
+    catch { throw new ToolArgError("ช่วงวันที่รายงานภาษีไม่ถูกต้อง"); }
+    if (dateFrom.slice(0, 7) !== dateTo.slice(0, 7) || Number(dateFrom.slice(0, 4)) > 2100) {
+      throw new ToolArgError("รายงานภาษีออกครั้งละหนึ่งเดือน โดยใช้ปี ค.ศ. ในวันที่ของ tool");
+    }
+  }
+  return { dateFrom, dateTo };
+}
 
 const generateReportTool: BmsTool = {
   name: "generate_report",
@@ -1493,7 +1681,9 @@ const generateReportTool: BmsTool = {
     "Generate a downloadable report file (Excel/CSV/PDF) for Sales, Inventory, Profit, Products, Payments, Purchases, Customers, or Operations and return a download link. " +
     "Produces a real file the user can open/download — use this instead of get_sales_summary/get_inventory_summary " +
     "when the user explicitly asks to export/download/generate a document (e.g. 'export sales to Excel', " +
-    "'generate a PDF profit report'), not when they're just asking a question you can answer in chat.",
+    "'generate a PDF profit report'), not when they're just asking a question you can answer in chat. " +
+    "VAT_SALES and VAT_PURCHASE are one tax month per file, XLSX or CSV only. Ask which tax type, month, " +
+    "and format for an ambiguous or annual tax-report request; do not silently export the current month.",
   whenToUse:
     "The user's message asks for a file/export/document (mentions Excel/CSV/PDF, 'export', 'download', 'generate a report').",
   whenNotToUse:
@@ -1508,7 +1698,7 @@ const generateReportTool: BmsTool = {
     type: "object",
     properties: {
       reportType: { type: "string", enum: [...REPORT_TYPES], description: "Which report to generate." },
-      locationId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified permitted branch UUID; omit only for requested all branches." },
+      locationId: { type: "string", description: "For VAT_SALES, VAT_PURCHASE, STOCK_LEDGER or BOARD_GAME_ANALYTICS: verified permitted branch UUID. Omit for all authorized branches." },
       areaId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified area UUID, requires locationId. This report supports XLSX only and explicit dates up to 92 days." },
       dateFrom: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       dateTo: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
@@ -1518,11 +1708,11 @@ const generateReportTool: BmsTool = {
     required: ["reportType", "format"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
+    const reportType = enumVal(args, "reportType", REPORT_TYPES) as string;
     const result = await generateReport(ec.tenantId, ec.ctx, {
       ...boardGameReportExportArgs(args),
-      reportType: enumVal(args, "reportType", REPORT_TYPES) as string,
-      dateFrom: optString(args, "dateFrom") ?? null,
-      dateTo: optString(args, "dateTo") ?? null,
+      reportType,
+      ...validatedTaxExportDates(args, reportType),
       format: enumVal(args, "format", REPORT_FORMATS) as string,
       includeSummary: args.includeSummary !== false,
     });
@@ -1558,7 +1748,7 @@ const emailReportTool: BmsTool = {
     type: "object",
     properties: {
       reportType: { type: "string", enum: [...REPORT_TYPES], description: "Which report to generate." },
-      locationId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified permitted branch UUID." },
+      locationId: { type: "string", description: "For VAT_SALES, VAT_PURCHASE, STOCK_LEDGER or BOARD_GAME_ANALYTICS: verified permitted branch UUID. Omit for all authorized branches." },
       areaId: { type: "string", description: "BOARD_GAME_ANALYTICS only: verified area UUID; requires branch. XLSX and explicit 1–92 day dates required." },
       dateFrom: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
       dateTo: { type: "string", description: "YYYY-MM-DD, if the user gave a date range. Not used for INVENTORY." },
@@ -1576,20 +1766,21 @@ const emailReportTool: BmsTool = {
     }
     const reportType = enumVal(args, "reportType", REPORT_TYPES) as string;
     const format = enumVal(args, "format", REPORT_FORMATS) as string;
+    const dates = validatedTaxExportDates(args, reportType);
+    const scope = boardGameReportExportArgs(args);
+    await requirePermission(ec.ctx, "report.view");
+    const known = await isKnownReportRecipient(ec.tenantId, to);
+    const subject = optString(args, "subject") ?? null;
 
     // generate ไฟล์จริงตอนนี้เลย (ไม่ sensitive — เหมือน generate_report เดิมทุกประการ, แค่ยังดาวน์โหลด
     // เองได้ปกติแม้จะยกเลิกคำขอส่งอีเมลทีหลัง) มีแค่ "ส่งออกไปที่ไหน" เท่านั้นที่รอการยืนยัน
     const generated = await generateReport(ec.tenantId, ec.ctx, {
-      ...boardGameReportExportArgs(args),
+      ...scope,
       reportType,
-      dateFrom: optString(args, "dateFrom") ?? null,
-      dateTo: optString(args, "dateTo") ?? null,
+      ...dates,
       format,
       includeSummary: args.includeSummary !== false,
     });
-
-    const known = await isKnownReportRecipient(ec.tenantId, to);
-    const subject = optString(args, "subject") ?? null;
 
     return {
       ok: true,
@@ -1746,6 +1937,9 @@ const analyzePosShiftTool: BmsTool = {
 
     let selectedShiftId = shiftId ?? null;
     let candidateNote: unknown = null;
+    // Staff assistant reads follow the signed-in user's branch scope (null = every branch).
+    const shiftActorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    const shiftScope = shiftActorId ? await allowedLocationIdsForUser(ec.tenantId, shiftActorId) : [];
 
     if (!selectedShiftId && (orderId || receiptNo)) {
       const ref = await findPosShiftOrderReference(ec.tenantId, { orderId, receiptNo });
@@ -1778,6 +1972,7 @@ const analyzePosShiftTool: BmsTool = {
 
     if (!selectedShiftId) {
       const firstPass = await listPosShiftOverview(ec.tenantId, {
+        allowedLocationIds: shiftScope,
         openedFrom,
         openedTo,
         status,
@@ -1804,6 +1999,7 @@ const analyzePosShiftTool: BmsTool = {
         };
       }
       const overview = await listPosShiftOverview(ec.tenantId, {
+        allowedLocationIds: shiftScope,
         openedFrom,
         openedTo,
         deviceId: exactDevice?.id ?? null,
@@ -1843,6 +2039,11 @@ const analyzePosShiftTool: BmsTool = {
       };
     }
 
+    // Branch scope applies to an exact shift/order reference too; outside it reads as not found.
+    const selectedLocation = await posShiftLocationId(ec.tenantId, selectedShiftId);
+    if (!selectedLocation || !shiftActorId || !(await userCanAccessLocation(ec.tenantId, shiftActorId, selectedLocation))) {
+      return { ok: false, error: `ไม่พบกะ POS ${selectedShiftId}` };
+    }
     const data = await getPosShiftExportData(ec.tenantId, selectedShiftId, null);
     if (!data) return { ok: false, error: `ไม่พบกะ POS ${selectedShiftId}` };
     const report = data.report;
@@ -2374,9 +2575,11 @@ const createOrderTool: BmsTool = {
     const r = await createOrder({
       tenantId: ec.tenantId,
       channel,
+      entryOrigin: ec.surface === "customer" ? "ONLINE_CUSTOMER" : "STAFF_BACKOFFICE",
       customerRef,
       items,
       editorId: ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,
+      auditConversationId: ec.conversationId ?? null,
       couponCode: optString(args, "couponCode") ?? null,
       preferredCarrier: requestedCarrier ?? null,
       locationId: requestedLocationId,
@@ -2420,7 +2623,6 @@ const createOrderTool: BmsTool = {
     }
     if (r.status === "CREATED") {
       if (ec.surface === "customer") ec.createdOrderId = r.orderId;
-      await auditWrite(ec, "order.create", r.orderId, { itemCount: items.length, total: r.total });
       if (ec.surface === "customer" && ec.channel && ec.customerRef) {
         return {
           ok: true,
@@ -2500,19 +2702,11 @@ const saveCustomerCheckoutDetailsTool: BmsTool = {
         addressLabel: optString(args, "addressLabel") ?? null,
         province: optString(args, "province") ?? null,
         postcode: optString(args, "postcode") ?? null,
-      }
+      },
+      ec.actor ?? "ai:customer"
     );
     // ที่อยู่/จังหวัดเพิ่งมาถึง → คิดค่าส่งของออร์เดอร์ที่ยังไม่จ่ายใหม่ (7.47)
     if (saved.customerId) await recalculateOrderShipping(ec.tenantId, saved.customerId);
-    await auditWrite(ec, "customer.checkout_update", saved.customerId, {
-      fields: [
-        optString(args, "recipientName") ? "recipientName" : null,
-        optString(args, "phone") ? "phone" : null,
-        optString(args, "shippingAddress") ? "shippingAddress" : null,
-        optString(args, "province") ? "province" : null,
-        optString(args, "postcode") ? "postcode" : null,
-      ].filter(Boolean),
-    });
     return { ok: true, data: saved.status };
   },
 };
@@ -2658,11 +2852,11 @@ const reorderTool: BmsTool = {
       ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,
       ec.surface === "customer" && ec.channel && ec.customerRef
         ? { channel: ec.channel, customerRef: ec.customerRef }
-        : null
+        : null,
+      ec.conversationId ?? null
     );
     if ((r as any).status === "CREATED") {
       if (ec.surface === "customer") ec.createdOrderId = (r as any).orderId;
-      await auditWrite(ec, "order.create", (r as any).orderId, { reorderFrom: orderId });
     }
     return { ok: true, data: r };
   },
@@ -2799,7 +2993,7 @@ const createPurchaseOrderTool: BmsTool = {
 const upsertCustomerTool: BmsTool = {
   name: "upsert_customer",
   description:
-    "Create or edit a customer (name, phone, note, tags) — pass customerId to edit an existing one; omit it to create a new one.",
+    "Create or edit a customer (name, phone, note). Omitted phone/note keep their saved values; use set_customer_tags for tags. Pass customerId to edit; omit it to create.",
   surfaces: ["staff"],
   permission: "customer.edit",
   inputSchema: {
@@ -2813,13 +3007,14 @@ const upsertCustomerTool: BmsTool = {
     required: ["name"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
+    const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!actorId) throw new ToolArgError("ต้องมีบัญชีพนักงานเพื่อแก้ข้อมูลลูกค้า");
     const c = await upsertCustomer(ec.tenantId, {
       id: optString(args, "customerId") ?? null,
       name: reqString(args, "name"),
-      phone: optString(args, "phone") ?? null,
-      note: optString(args, "note") ?? null,
-    });
-    await auditWrite(ec, "customer.edit", (c as any)?.id ?? null, { kind: "upsert" });
+      ...(args.phone === undefined ? {} : { phone: optString(args, "phone") }),
+      ...(args.note === undefined ? {} : { note: optString(args, "note") }),
+    }, actorId);
     return { ok: true, data: c };
   },
 };
@@ -2838,10 +3033,11 @@ const setCustomerTagsTool: BmsTool = {
     required: ["customerId", "tags"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
+    const actorId = ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null;
+    if (!actorId) throw new ToolArgError("ต้องมีบัญชีพนักงานเพื่อแก้ข้อมูลลูกค้า");
     const id = reqString(args, "customerId");
     const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
-    const ok = await setCustomerTags(ec.tenantId, id, tags);
-    if (ok) await auditWrite(ec, "customer.edit", id, { kind: "tags" });
+    const ok = await setCustomerTags(ec.tenantId, id, tags, actorId);
     return { ok: true, data: { updated: ok } };
   },
 };
@@ -2943,7 +3139,9 @@ const verifyPaymentSlipTool: BmsTool = {
     required: ["paymentId"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const v = await verifyPaymentSlip(ec.tenantId, reqString(args, "paymentId"));
+    const v = await verifyPaymentSlip(
+      ec.tenantId, reqString(args, "paymentId"), ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null
+    );
     if (!v) return { ok: false, error: "ไม่พบการชำระเงิน หรือไม่มีสลิปให้ตรวจ" };
     return { ok: true, data: v };
   },
@@ -3405,7 +3603,7 @@ const generateInvoiceTool: BmsTool = {
 const generateQuotationTool: BmsTool = {
   name: "generate_quotation",
   description:
-    "Generate a quotation from a list of items (priced at current prices plus estimated shipping; it is not tied to any order and reserves no stock).",
+    "Generate a provisional staff quotation from current catalog prices. Every requested line must be valid; unavailable lines reject the whole quotation. Unknown shipping makes total null. This reserves no stock, fixes no price, and is not an approved project quote.",
   surfaces: ["staff"],
   permission: "order.view",
   inputSchema: {
@@ -3424,9 +3622,15 @@ const generateQuotationTool: BmsTool = {
     required: ["items"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const items = reqItems(args);
-    const doc = await generateQuotation(ec.tenantId, items, optString(args, "customerRef") ?? null);
-    return { ok: true, data: doc };
+    // Let the service report all invalid lines together, including malformed model output.
+    const items = args.items as Array<{ sku: string; size: string; qty: number }>;
+    try {
+      const doc = await generateQuotation(ec.tenantId, items, optString(args, "customerRef") ?? null);
+      return { ok: true, data: doc };
+    } catch (error) {
+      if (error instanceof QuotationValidationError) return { ok: false, error: error.message };
+      throw error;
+    }
   },
 };
 
@@ -3884,6 +4088,7 @@ export const ALL_TOOLS: BmsTool[] = [
   listNewArrivalsTool,
   findAlternativesTool,
   getProduct,
+  searchProductSpecs,
   checkStockTool,
   listMenuModifiersTool,
   listRestaurantOrderLocationsTool,
@@ -3903,6 +4108,8 @@ export const ALL_TOOLS: BmsTool[] = [
   listLowStockTool,
   getInventorySummaryTool,
   getSalesSummaryTool,
+  getSalesInsightsTool,
+  getSalesDiagnosticTool,
   getTopProductsTool,
   listBoardGameReportBranchesTool,
   getBoardGameTopGamesTool,

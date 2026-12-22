@@ -1,7 +1,7 @@
-# BMS POS Mobile
+# BMS POS+ Mobile
 
 Bare React Native POS client (`react-native@0.87.1`, no Expo). The app uses HTTPS GraphQL for
-authoritative reads and commands and GraphQL WS only for scoped invalidation. The database and BMS
+authoritative reads and commands and GraphQL WS only for scoped invalidation. The database and BMS POS+
 services remain the source of truth.
 
 ## Operator language (Thai / English)
@@ -29,7 +29,8 @@ OS dialogs and printer output still require Android/iOS device QA.
 Open Admin **POS Devices** through a device-reachable HTTPS origin, select the register and confirm
 **Issue token**. The one-time display now includes a locally generated QR containing the HTTPS
 origin and the issued device credential (`bmspos://pair?t=...&h=...`). No external QR service is used.
-In the mobile app, open **Device Settings > Scan QR to pair**. A valid scan calls the existing
+In the mobile app, open **Device Settings** and tap the square QR icon beside **Pair device**
+(its accessibility label is "Scan QR to pair"; it shows a spinner while scanning). A valid scan calls the existing
 server verification and secure-storage flow automatically; a different existing credential requires
 confirmation first. Cashier PIN/RBAC and unresolved offline-cash guards still apply.
 
@@ -38,7 +39,8 @@ does not revoke its token. Do not share screenshots. Only the token hash is reta
 an existing token cannot be redisplayed. Issuing another token invalidates the old one immediately.
 HTTP/loopback Admin origins do not offer a mobile QR. Both devices must reach the advertised HTTPS
 origin and trust its certificate. Manual link/token entry remains available; externally opened deep
-links still only prefill Settings and require Save.
+links still only prefill Settings and require Save. A pairing link with an invalid or cleartext
+remote server is rejected; a bare token may still use the server entered separately in Settings.
 
 The QR action uses the existing native QR scanner separately from product lookup. Invalid QR,
 cancelled scans and late results after leaving Settings do not change pairing. The native scanner
@@ -55,8 +57,11 @@ Detailed recheck on `codex/mobile-qr-pairing` (2026-11-03) also covers:
 - malformed bootstrap identities/errors, HTTP 401 versus 403/5xx, failed secure-storage writes and
   incompatible pending cash; only a verified, stored token reports success;
 - credential redaction before status display, diagnostic persistence and restored-queue delivery;
-- navigation remaining on Settings after a rejected first-pair candidate, while a revoked saved
-  credential still clears the cashier and resets navigation;
+- navigation remaining on Settings after a rejected first-pair candidate; a revoked saved
+  credential clears the cashier and removes the register from the back stack while keeping an
+  open Settings screen visible with its verification result and unsaved pairing input;
+- confirmed unpairing leaves Device Settings open for a new QR or pairing link, with Login beneath
+  it and no register on the back stack;
 - rejecting pairing QR/token inputs on product/stock scanners before calling a SKU resolver.
 
 The three previously failing source-text contracts were updated to verify the current safeguards:
@@ -84,6 +89,26 @@ attempt or clear its busy state. Four additional regression tests reproduce thes
 validation passed Mobile TypeScript, **390 tests / 48 suites**, targeted scanner ESLint, and
 production-mode Android/iOS Metro bundles. The native/device/PostgreSQL limitations above remain;
 Web gate, Desktop tests and Android native build results refer to the preceding recheck.
+
+### One-time code QR (v2) and the shop server on the LAN
+
+Admin **POS Devices** also offers **one-time pairing** (`10.170`): a QR
+`bmspos://pair?v=2&c=pcd_...&h=<https origin>[&fp=sha256/...]` and the same `pcd_` code for typing.
+It holds no token, works once, and expires after 10 minutes. The app redeems it over HTTPS and
+stores the rotated token like a scanned v1 QR.
+
+When the QR carries `fp=` (a Local POS Server on the shop network,
+[local-pos-server-lan.md § M2](../../docs/architecture/local-pos-server-lan.md)), the app checks
+that host's certificate against the shop CA only:
+
+- Implementation: `src/lib/shopTrust.ts`, Android `com.bms.pos.shoptrust`, iOS `ios/BmsShopTrust`.
+- The pin is accepted only for a private IPv4 host.
+- A build without the native module refuses the QR before sending anything.
+- The pin is stored with the pairing and re-applied at launch. Other hosts keep normal system trust.
+- While paired with such a server, the status pill says "ยังเชื่อมต่อเซิร์ฟเวอร์ในร้านไม่ได้" /
+  "เชื่อมต่อเซิร์ฟเวอร์ในร้านแล้ว" instead of offline/online.
+- Evidence: Android was verified on an emulator through the gateway; iOS was compiled only.
+  Neither has been verified on a real device.
 
 ## Feature recheck 2026-11-12
 
@@ -135,13 +160,14 @@ native iOS compilation on macOS, signed store builds, suspended-app push, global
 pharmacy evidence capture are not supplied by this audit. No production deployment or database write
 was performed.
 
-A read-only GraphQL regeneration validated every native operation against `schema.graphql`, but
-the full generated-file comparison is **not clean**: the unused Admin helper
-`SchemaMutationBmsSetPharmacistLicenseArgs` lacks `confirmed`, and
-`SchemaQueryBmsPharmacyLicenseCandidatesArgs` is absent. No native operation uses these helpers.
-The committed generated file was left unchanged under the repository instruction prohibiting changes
-to generated artifacts; the comparison is saved in `.test-output/cross-app-codegen-diff.log`.
-It is a remaining codegen maintenance item, not a passing drift check.
+GraphQL codegen is in sync: `npm run graphql:check` regenerates `src/graphql/generated.ts` from
+`schema.graphql` and exits 0 with no diff (2026-11-23 regeneration `53e95aba`, rechecked
+2026-11-24). The pharmacist-licence helpers once reported missing are present.
+
+2026-11-24 recheck fixes: the Inventory permission panel is chosen from the GraphQL
+`extensions.code` (`FORBIDDEN`), so it also appears in English mode (`isPermissionDeniedError`);
+the shared 15-second operation timeout and cancel errors are translated by code
+(`lib/operation.ts`), keeping the seconds count. Jest: 65 suites / 501 tests.
 
 The Mobile dependency audit improves from **40 findings (1 critical, 20 high)** to **20 findings
 (0 critical, 1 high, 10 moderate, 9 low)**. The remaining high item is the `image-size` parser used by
@@ -171,6 +197,15 @@ decided/unknown GraphQL errors keep the idempotency key. Pairing body reads, WS-
 diagnostic sends use independent deadlines even if the transport ignores abort; late pairing data
 cannot save credentials. A stuck diagnostic batch no longer blocks later queued events.
 
+Connection health transitions, HTTP/GraphQL failures, realtime ticket/socket degradation and
+recovery now carry fixed reason codes and a client attempt ID when an HTTP request was made.
+Settings shows the latest check, code, pending/rejected diagnostic counts and any count/time-range
+gap. Its share action exports safe JSON from Keychain without contacting the server. Up to 25
+events per target remain for 30 days; accepted/duplicate ACKs clear only those events, while
+401/403, invalid ACKs and server rejections remain visible for retry or export. A different server
+or rotated token gets a separate queue; it cannot upload the old target's evidence. A timed-out
+business mutation remains unknown and is never retried by diagnostics.
+
 Verification: **461 tests / 59 suites**, TypeScript, ESLint, and Android/iOS production Metro bundles
 passed. The new tests cover auth/denial, rate limits, server errors, malformed responses, read/write
 timeout guidance, privacy, late pairing responses and stalled diagnostic sends.
@@ -180,7 +215,7 @@ maintenance findings above remain outstanding.
 
 ## Product Positioning
 
-BMS Cloud and BMS Hybrid POS are one product, not separate editions or databases. Cloud is the
+BMS POS+ Cloud and BMS POS+ Hybrid POS are one product, not separate editions or databases. Cloud is the
 authoritative operating mode. The native client's **Emergency Offline Mode** is a bounded continuity
 capability inside that product: today it queues only plain retail cash sales on the paired mobile
 device, then submits them through the normal server settlement path when connectivity returns. It is
@@ -287,7 +322,7 @@ screens, components, and state providers do not import mock data.
 React Native screen
   -> generated Apollo query/mutation over HTTPS
   -> thin GraphQL resolver
-  -> BMS service + PostgreSQL transaction
+  -> BMS POS+ service + PostgreSQL transaction
   -> authoritative response
 
 PostgreSQL transaction -> realtime outbox -> dispatcher -> Redis -> GraphQL WS
@@ -364,6 +399,7 @@ automated-test audit, not real-device certification or proof of every backend da
 | Unpair checked pending offline cash only before the confirmation dialog | Recheck in `DeviceProvider.unpair()` immediately before removing credentials; storage-read failure also blocks removal | Pending cash and unavailable secure-storage tests |
 | A socket stuck connecting/reconnecting did not receive HTTP fallback refreshes | Reconcile active reads every 30 seconds in these states as well as offline/degraded | Fake-timer tests for all connection states and cleanup |
 | Counter actions and returns retained spent keys after decided GraphQL rejections; return/void also dropped keys on missing results | Clear keys on decided errors; preserve them for network/internal-server uncertainty and absent business results | Deposit, return and void tests covering decided errors, unknown failures and missing results |
+| A return/void with an unknown result could reuse its key after the cashier edited quantity, reason or approval | Keep the original request body with the key in device-only secure storage before transport, disclose and confirm a retry of that original body, require a new approver PIN after restart, and block switching to another return/void action until it resolves; unreadable storage fails closed | `SaleDetailReturns.test.tsx` covers changed forms, switching and restart; `pendingSaleAction.test.ts` covers secure journal, concurrent replacement and corrupt storage |
 | A successful counter action/return could be reported as failed when its follow-up read failed | Keep the committed outcome; do not reopen a completed return as a retryable failure | Successful deposit and partial-return tests with a rejected refresh |
 | Sale-history search only filtered the latest 50 locally and could discard barcode matches | Send the search through the existing branch-scoped GraphQL service; retain its matches and 50-row bound | Search query, old receipt, barcode and clear-search tests |
 | Secure storage unavailable at launch stayed unavailable after unlocking; incomplete saved credentials looked unpaired | Retry the same Keychain service on foreground, distinguish corrupt records from absent records, and ignore a late restore after explicit pairing changes | Locked/unlocked, corrupt/absent, unchanged token and late-restore tests |
@@ -421,7 +457,10 @@ outside temporary `build/` output. Background: [Ninja Windows long-path issue](h
 No generated Ninja file or scanner dependency source needs a manual edit, and non-Windows builds
 retain their existing staging location. Very deep checkout roots can still require shorter paths.
 
-The development artifact is `android/app/build/outputs/apk/debug/app-debug.apk`. It requires Metro
+The development artifact is `android/app/build/outputs/apk/debug/bms-pos_debug_<versionName>.apk`
+(`bms-pos_debug_1.0.1.apk` at the current version). Gradle names release variants
+`bms-pos_release_<versionName>.apk`; the filename does not prove release signing.
+The debug build requires Metro
 on port 8082 and is not the upload-signed release package. Do not uninstall an existing shop app to
 work around a debug/release signing mismatch. Native scanner operation, camera permissions,
 Google scanner UI availability and pairing retention still require a real-device upgrade test.

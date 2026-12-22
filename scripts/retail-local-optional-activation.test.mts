@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { skipPortablePowerShell, windowsPowerShell } from './testing/portablePowerShell.mjs';
 
 const read = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const mac = read('deploy/retail-local/managed-runtime/macos/bms-retail-local');
@@ -135,7 +136,7 @@ printf 'RECEIPT='; cat "$RECEIPT"; printf '\\n'
 });
 
 test('Windows setup preserves an older redeemed license without prompting again before reboot', {
-  skip: process.platform !== 'win32',
+  skip: skipPortablePowerShell,
 }, t => {
   const source = read('deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1');
   const start = source.indexOf('# Public setup never asks');
@@ -155,14 +156,14 @@ ${source.slice(start, end)}
 if ($LicenseId -ne 'LIC-existing' -or $LicenseEvidenceToken -ne 'existing-token') { throw 'resume credential lost' }
 Write-Host 'RESUME_OK'
 `);
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+  const result = spawnSync(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
     { encoding: 'utf8', timeout: 10000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /RESUME_OK/);
 });
 
 test('Windows schedules daily evidence before an optional later Admin activation, including repair', {
-  skip: process.platform !== 'win32',
+  skip: skipPortablePowerShell,
 }, t => {
   const source = read('deploy/retail-local/managed-runtime/windows/install-managed-runtime.ps1');
   const start = source.indexOf('function Register-LicenseEvidenceTask');
@@ -186,7 +187,7 @@ if ('BMS Retail Local License Evidence' -notin $script:scheduled) { throw 'missi
 if ('BMS Retail Local License UI' -in $script:scheduled) { throw 'bridge needs trusted endpoint' }
 Write-Host 'TASKS_OK'
 `);
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+  const result = spawnSync(windowsPowerShell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
     { encoding: 'utf8', timeout: 10000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /TASKS_OK/);

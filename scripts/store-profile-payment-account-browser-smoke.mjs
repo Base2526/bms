@@ -95,7 +95,10 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     try {
       await page.goto(`${base}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-      await page.getByRole("tab", { name: lang === "th" ? "ข้อมูลร้าน" : "Store info" }).click();
+      const storeTab = page.getByRole("tab", { name: lang === "th" ? "ข้อมูลร้าน" : "Store info" });
+      // The mobile tab strip can start scrolled to Chat channels; keyboard activation is the accessible path.
+      if (width < 600) { await storeTab.focus(); await storeTab.press("Enter"); }
+      else await storeTab.click();
       const contactBrand = page.locator(".ant-collapse-header").filter({ hasText: lang === "th" ? "ติดต่อ / แบรนด์" : "Contact / branding" });
       await contactBrand.click();
       await page.getByText(lang === "th" ? "รูปพื้นหลังหน้าต้อนรับจอลูกค้า" : "Customer-display welcome background", { exact: false }).waitFor();

@@ -28,7 +28,7 @@ export default function SequenceDiagram({ source, title, lang, labels, zoomLabel
   const [zoom, setZoom] = useState("fit"), [available, setAvailable] = useState<number | null>(null);
   const [activeEventIndex, setActiveEventIndex] = useState<number | undefined>();
   const sequence = useMemo(() => parseSequence(source), [source]);
-  const layout = useMemo(() => layoutSequence(sequence, measure, lang, labels), [sequence, measure, lang, labels]);
+  const layout = useMemo(() => layoutSequence(sequence, measure, measure === estimate ? null : lang, labels), [sequence, measure, lang, labels]);
   useEffect(() => {
     let active = true;
     const refresh = () => {

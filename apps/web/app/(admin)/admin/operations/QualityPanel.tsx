@@ -420,8 +420,8 @@ export default function QualityPanel({
               </Card>
               <Card title={tr("history")}>
                 <Table
-                  rowKey={(_, i) => String(i)}
-                  dataSource={d.events}
+                  rowKey="key"
+                  dataSource={d.events.map((event: any, index: number) => ({ ...event, key: index }))}
                   scroll={{ x: 650 }}
                   columns={[
                     {
@@ -668,8 +668,8 @@ export default function QualityPanel({
             />
             <h4>{tr("production")}</h4>
             <Table
-              rowKey={(_, i) => String(i)}
-              dataSource={trace.productions}
+              rowKey="key"
+              dataSource={trace.productions.map((production: any, index: number) => ({ ...production, key: index }))}
               scroll={{ x: 800 }}
               columns={[
                 { title: tr("source"), dataIndex: "sourceLotId" },
@@ -688,8 +688,8 @@ export default function QualityPanel({
             />
             <h4>{tr("sales")}</h4>
             <Table
-              rowKey={(_, i) => String(i)}
-              dataSource={trace.sales}
+              rowKey="key"
+              dataSource={trace.sales.map((sale: any, index: number) => ({ ...sale, key: index }))}
               scroll={{ x: 750 }}
               columns={[
                 { title: tr("source"), dataIndex: "order_id" },

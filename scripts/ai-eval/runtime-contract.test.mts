@@ -188,6 +188,18 @@ test("plain provider response is returned and usage is finalized", async () => {
   assert.equal(usage[0].payload.inputTokens, 3);
 });
 
+test("successful report file stays in structured tool evidence even if model reply is wrong", async () => {
+  let round = 0;
+  const tool = makeTool({ name: "generate_report", surfaces: ["staff"],
+    execute: async () => ({ ok: true, data: { fileId: 42, fileUrl: "/api/bms/reports/download/42" } }) });
+  const options = baseOptions([tool]);
+  options.execCtx.surface = "staff";
+  const result = await __toolLoopTest.run(options, depsFor(async () =>
+    round++ === 0 ? toolResponse("generate_report", {}) : textResponse("No file was created")));
+  assert.deepEqual(result.generatedReportUrls,["/api/bms/reports/download/42"]);
+  assert.equal(result.trace[0].ok,true);
+});
+
 test("budget denial prevents network I/O and finalizes a zero-attempt refundable reservation", async () => {
   let networkCalls = 0;
   const usage: Array<{id: string; payload: any}> = [];
@@ -408,6 +420,7 @@ test("shared DeepSeek timeout falls back once before tools under the same usage 
   assert.equal(usage[0]?.payload.unpricedProviderCalls, 1);
   assert.equal(usage[0]?.payload.meta.runtime_fallback_used, true);
   assert.equal(usage[0]?.payload.meta.providers_attempted, "deepseek,anthropic");
+  assert.deepEqual(usage[0]?.payload.providerUsages.map((item: any) => item.provider), ["anthropic"]);
   assert.deepEqual(
     usage[0]?.payload.providerOutcomes.map((item: any) => [item.provider, item.status]),
     [["deepseek", "failed"], ["anthropic", "completed"]]
@@ -503,6 +516,11 @@ test("cached usage stores total input tokens and cache-adjusted estimated cost",
   // input_tokens เป็นผลรวม จึงบอกไม่ได้ว่า prompt cache hit จริงไหมถ้าไม่มีสองค่านี้
   assert.equal(usage[0]?.payload.cacheReadInputTokens, 300);
   assert.equal(usage[0]?.payload.cacheCreationInputTokens, 200);
+  assert.deepEqual(usage[0]?.payload.providerUsages[0], {
+    provider: "anthropic", model: CREDS.model,
+    inputTokens: 100, outputTokens: 10,
+    cacheCreationInputTokens: 200, cacheReadInputTokens: 300,
+  });
 });
 
 test("usage breakdown is reported as zero, not omitted, when a cache breakpoint is sent but never hits", async () => {
@@ -588,6 +606,7 @@ test("partial provider usage keeps known cost while flagging the call as unprice
   assert.equal(usage[0]?.payload.unpricedProviderCalls, 1);
   assert.equal(usage[0]?.payload.costMeasured, true);
   assert.equal(usage[0]?.payload.estimatedCost, 0.0003);
+  assert.equal(usage[0]?.payload.providerUsages[0].outputTokens, null);
 });
 
 test("unknown tool is rejected, audited, and returned to the model as an error", async () => {

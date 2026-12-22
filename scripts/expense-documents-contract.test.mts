@@ -67,7 +67,8 @@ test("expense mutations use exact idempotency and transactional audit", () => {
   const src = read("apps/web/lib/bms/expenseDocuments.ts");
   assert.match(src, /request_hash/);
   assert.match(src, /request_hash !== requestHash/);
-  assert.match(src, /runInTransaction\(actorUserId/);
+  // Tenant transaction: SET LOCAL ROLE bms_app + tenant GUC (recheck 2026-12-07, K2b).
+  assert.match(src, /runInTenantTransaction\(tenantId, actorUserId/);
   assert.match(src, /expense\.document\.create/);
   assert.match(src, /expense\.document\.void/);
   assert.match(src, /FOR UPDATE/);

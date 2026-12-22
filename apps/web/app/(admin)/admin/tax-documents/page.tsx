@@ -262,6 +262,7 @@ export default function TaxDocumentsPage() {
         }
       `}</style>
       <AdminPageHeader title={t("admin_tax_documents.page_title")}>
+        <Button href="/learn/tax-accounting" target="_blank" rel="noopener noreferrer">{t("admin_tax_documents.tax_accounting_guide")}</Button>
         <Select
           allowClear
           value={locationId}
@@ -602,7 +603,7 @@ export default function TaxDocumentsPage() {
               {buyerIdentity && <div>{buyerIdentity}</div>}
               {invoice.buyer.phone && <div>{t("admin_tax_documents.buyer_phone")}: {invoice.buyer.phone}</div>}
             </Card>
-            <Table size="small" rowKey={(_: any, index?: number) => String(index)} pagination={false} dataSource={invoice.lines} scroll={{ x: 560 }}
+            <Table size="small" rowKey="key" pagination={false} dataSource={invoice.lines.map((line: any, index: number) => ({ ...line, key: index }))} scroll={{ x: 560 }}
               columns={[
                 { title: t("admin_tax_documents.line_no"), render: (_: unknown, __: unknown, index: number) => index + 1, width: 60 },
                 { title: t("admin_tax_documents.line_item"), render: (_: unknown, line: any) => `${line.name}${line.size && line.size !== "-" ? ` (${line.size})` : ""}` },
@@ -692,7 +693,7 @@ export default function TaxDocumentsPage() {
             </Card>
             <div style={{ marginBottom: 12 }}><b>{t("admin_tax_documents.credit_reason")}:</b> {note.reason}</div>
             {note.lines.length > 0 ? (
-              <Table size="small" rowKey={(_: any, index?: number) => String(index)} pagination={false} dataSource={note.lines} scroll={{ x: 480 }}
+              <Table size="small" rowKey="key" pagination={false} dataSource={note.lines.map((line: any, index: number) => ({ ...line, key: index }))} scroll={{ x: 480 }}
                 title={() => <b>{t("admin_tax_documents.credit_lines")}</b>}
                 columns={[
                   { title: t("admin_tax_documents.line_no"), render: (_: unknown, __: unknown, index: number) => index + 1, width: 60 },

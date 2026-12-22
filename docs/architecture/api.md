@@ -1,5 +1,84 @@
 # API Surface
 
+## Community accounts and live display
+
+The public sign-in page uses `loginUser` and validates its local return path. The admin sign-in
+flow is separate. Community notifications and `myPosts` use the authenticated author ID.
+Public post search, pagination and global search return published posts only. An author can
+also read their own unpublished posts by ID and in their profile. Only the author or a
+database-verified platform administrator outside an acting-tenant session may edit, clone or
+delete a post. A multi-delete locks and checks the entire selection before deleting any rows.
+
+The live display at `/live-dashboard` explicitly requests the admin session for its permission
+and data queries. The GraphQL route verifies that session and each resolver enforces its own
+permissions. Demo mode makes no live dashboard queries.
+
+## Work assistant confirmations
+
+The full page and the drawer render nested proposal arguments and check the business result
+returned by the selected mutation. A rejected payment or failed transfer keeps the proposal
+available for review. A successful stock transfer proposal creates a draft. Stock moves only
+in the subsequent branch workflow.
+
+## Order-source summary (`10.152`)
+
+`bmsOrders(originKind: BmsOrderOriginKind, search, status, locationId, limit, offset)` returns
+`channel` and `originKind` separately. The origin filter/search runs in the tenant-scoped SQL
+before pagination and retains the authenticated user's allowed-branch restriction and `order.view`
+permission. Search can match a Kiosk request code only through an accepted immutable check-item
+link, under the same tenant and branch query; this also runs before pagination. `bmsOrder.originKind`
+rechecks branch access on a detail read. When the source migration
+is absent, the summary is `UNKNOWN`; the API does not infer staff entry from `channel=pos`.
+`kioskRequestCodes` comes only from accepted current order-item links and is not a public token.
+The POS check read returns `sourceKind` and an optional short display of the Kiosk request code
+for each line under device/branch scope. These fields are descriptive and do not change settlement,
+payments, returns or tax. See [order-origin.md](../business/order-origin.md).
+
+## Assisted customer Kiosk pilots (`10.144`–`10.156`)
+
+`GET/POST /api/bms/restaurant-kiosk/[token]` serves the restaurant public identity/menu,
+item detail, quote, proposal and status. `GET/POST /api/bms/retail-kiosk/[token]` is the separate
+food/beverage counter menu, proposal and status route. Both take a bounded request body, apply
+public rate limits, resolve the tenant and branch from the server-side URL binding, and return
+no-store responses for proposal/status evidence. A request code is not a pickup number or a sale.
+
+`GET/POST /api/bms/{restaurant,retail}-kiosk-device` uses a separate branch-bound device
+credential for binding and maintenance PIN checks. The public URL, device credential, maintenance
+PIN and cashier PIN confer different authority; the device route has no settlement action.
+`GET/POST /api/pos/restaurant/kiosk` and `/api/pos/retail-kiosk` use the paired POS device for
+branch-scoped reads. Their mutations additionally require an open shift, cashier PIN, branch
+access and the action's permission. Restaurant acceptance creates the check and
+kitchen round through the restaurant service; retail sale calls `recordPosSale()` with a stable
+idempotency key. The guest cannot call either staff route. See the
+[restaurant](../business/restaurant-kiosk-pilot-checklist.md) and
+[counter](../business/retail-kiosk-pilot-checklist.md) pilot gates. Both remain No-Go for live
+customers pending target-device, POS/receipt and rollout evidence.
+
+## Outpatient clinic technical pilot
+
+`GET/POST /api/bms/clinic` is a session-authenticated admin adapter. Actions cover bootstrap,
+patient registration/search/read, appointment create/list/transition/reschedule, encounter
+open/draft/sign/addendum/history, emergency access, a bounded signed-encounter cashier worklist,
+charge sheet review/order creation and patient access history. Business actions have a clinic
+permission and a separate active clinic staff check; tenant is derived from the session.
+Reschedule requires a stable `requestKey`. A reused key with different target values returns
+`REQUEST_KEY_CONFLICT`; a delayed retry cannot revert a later move (`10.142`).
+`GET action=emergencyAccess` returns only the caller clinician's active expiry for one patient;
+`POST action=revokeEmergencyAccess` requires `clinic.record.read`, active clinician role and explicit
+confirmation. It revokes only the caller's grants for that patient; a repeat returns
+`ALREADY_INACTIVE`. Apply `10.143` before this app version.
+Appointment list returns `{ appointments, truncated }`; the server reads at most 501 rows and
+returns 500, with `truncated=true` when the selected range is incomplete. Calendar counts must not
+be treated as availability evidence in that state; overlap exclusion remains authoritative.
+Bootstrap accepts any `clinic.*` permission so billing
+staff can enter without clinical-record read access. Request bodies are capped at 32 KiB. The flag
+`BMS_CLINIC_PILOT_TENANTS` is empty by default and all routes answer no-store.
+
+`GET/POST /api/bms/clinic/attachments` streams at most 2 MiB of PDF/PNG/JPEG through a
+clinic-only route that rechecks encounter assignment, care team and tenant on every access.
+There is no public signed URL, generic `files` route or AI tool. See
+[pilot scope](../business/clinic-pilot-technical-th.md) for financial and release limits.
+
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Architecture overview: [system.md](system.md)
 
 ## Package capacity and pilot metrics (`10.75`)
@@ -67,8 +146,11 @@ permission or AI tool.
 
 `bmsEmergencyFacilities(locationId)` and `bmsEmergencyFacilityLocations` read the Settings
 directory/allowed branches. `bmsUpsertEmergencyFacility(input)` creates or updates;
-`bmsDeactivateEmergencyFacility(id, confirmed:true)` soft-deactivates. These use the existing
-store-profile admin-scope guard (no new permission), server-derived tenant and authenticated actor.
+`bmsDeactivateEmergencyFacility(id, confirmed:true)` soft-deactivates. Reads use the admin-scope
+guard; the two writes require the shop Administrator or a verified platform admin
+(`requireTenantSettingsAdministrator`, like other store-profile writes, since 2026-11-24 — before
+that any admin-scope login could change the numbers customer emergency replies quote). No new
+permission; server-derived tenant and authenticated actor.
 The service checks both old/new branch scope, audits inside the tenant transaction and never deletes.
 They are **not AI tools**. The customer pipeline reads active 24-hour entries via the bounded service,
 not GraphQL, and never accepts a customer location or model-selected tenant.
@@ -104,6 +186,35 @@ events in the transaction, and the client uses them only to refetch matching act
 rollout. See the [realtime production audit](realtime-production-audit.md) and
 [ADR 001](decisions/001-transactional-realtime-invalidation.md).
 
+## Payroll, campaign attribution, planning baseline and templates (`10.174`, `10.175`)
+
+**Payroll — GraphQL:**
+- `bmsPayrollWorkspace(periodMonth, locationId)` needs `payroll.view`.
+- `bmsPayroll*` mutations take `input: JSON!` and return `BmsPayrollResult { status data }`.
+- Writes need `payroll.view` plus `payroll.manage`. Approving a rule set, approving a run and voiding
+  a run need `payroll.approve`.
+- The tenant and actor come from the session; branch scope comes from the user's allowed locations.
+
+**Payroll — REST:**
+- `GET /api/bms/payroll/runs/[id]/export?format=xlsx|pdf&lang=th|en` needs `payroll.view`.
+- A run outside the caller's branches returns 404.
+- Each export records an `ADMIN_PAYROLL_EXPORT` security event and is sent `no-store`.
+
+**Campaigns:**
+- `bmsRetentionCampaignAudience` accepts `audienceFilter: JSON`.
+- The create-draft mutation accepts `audienceFilter` and `issueLinkedCoupon`.
+- `bmsRetentionCampaignAttribution(campaignId)` needs `retention.view`.
+- An invalid filter returns `BAD_USER_INPUT`.
+
+**Planner:**
+- `bmsRestaurantPlanningBaseline(fromDate, toDate)` needs `product.view` + `report.view`, is
+  read-only, and refuses periods outside 7–366 days.
+- `POST /api/bms/restaurant-planning/workbook` also accepts `format: "pdf"`.
+
+**Templates:**
+- `GET /api/bms/restaurant-templates/[id]?format=xlsx|pdf&lang=th|en` needs `report.view`.
+- It serves a static FORM from the catalogue; live-workflow entries return 404.
+
 ## REST exceptions and compatibility
 
 REST remains the permanent transport for file upload/download, generated exports, external
@@ -127,16 +238,19 @@ One route per channel, all shaped `POST /api/bms/{channel}/webhook/[tenantId]`:
 | Channel | Route | Signature verification |
 | --- | --- | --- |
 | LINE | `line/webhook/[tenantId]` | `X-Line-Signature` (`verifyLineSignature`) |
-| TikTok | `tiktok/webhook/[tenantId]` | inline HMAC-SHA256 hex header |
-| Facebook | `facebook/webhook/[tenantId]` | `X-Hub-Signature-256` (`verifyMetaSignature`) + `GET` challenge |
-| Instagram | `instagram/webhook/[tenantId]` | `X-Hub-Signature-256` (`verifyMetaSignature`) + `GET` challenge |
+| TikTok | `tiktok/webhook/[tenantId]` | HMAC-SHA256 hex header (`verifyHexHmacSignature`, constant time) |
+| Facebook | `facebook/webhook/[tenantId]` | `X-Hub-Signature-256` (`verifyMetaSignature`) + `GET` challenge (verify token compared in constant time) |
+| Instagram | `instagram/webhook/[tenantId]` | `X-Hub-Signature-256` (`verifyMetaSignature`) + `GET` challenge (verify token compared in constant time) |
 | Web | `web/webhook/[tenantId]` | public bootstrap; signed tenant-bound `sessionId` for continuity, rate-limit + CORS; unsigned legacy IDs start fresh, invalid signed tokens return 401 |
-| Shopee 🧪 | `shopee/webhook/[tenantId]` | placeholder HMAC — **not verified against real API docs** |
-| Lazada 🧪 | `lazada/webhook/[tenantId]` | placeholder HMAC — **not verified against real API docs** |
+| Shopee 🧪 | `shopee/webhook/[tenantId]` | placeholder HMAC via `verifyHexHmacSignature` — **not verified against real API docs** |
+| Lazada 🧪 | `lazada/webhook/[tenantId]` | placeholder HMAC via `verifyHexHmacSignature` — **not verified against real API docs** |
 
 Events with a stable platform id are atomically claimed in `bms_inbound_events` before
 `runPipeline()`. Retries return success without repeating AI or writes. Web Chat accepts
 `messageId` or `Idempotency-Key`; message text is intentionally never used as a dedup key.
+
+Signatures and the Meta `GET` verify token are always compared in constant time through
+`lib/bms/crypto.ts`; never compare a secret with `===`/`!==` (`webhook-signature-compare-contract`).
 
 Details per channel: [../integrations/](../integrations/).
 
@@ -231,6 +345,11 @@ are rejected because Seller Center remains authoritative. Runtime signing uses
 `BMS_CHECKOUT_SECRET` (all compose files inject it, defaulting to the deployment's `JWT_SECRET`);
 production refuses to create or verify links when no secret is configured.
 
+Public routes that catch errors (checkout `PATCH`, board-game booking request/read/cancel/payment,
+nearby search) answer with `publicErrorMessage()` (`lib/publicErrorMessage.ts`): the service's own
+customer-facing message, or the route fallback for PostgreSQL, Node system and JavaScript runtime
+errors, so anonymous callers never see constraint, column or stack details.
+
 ## REST — tax reports and receipt-QR tax-invoice requests (`10.37`–`10.39`, `10.58`)
 
 | Route | Guard | Purpose |
@@ -271,12 +390,32 @@ record (`authenticatePosDevice()` compares a SHA-256 hash — the raw token is s
 rejects an unknown or deactivated device with `401`). A device token identifies the register, never a
 person, so the acting human is a separate layer: `cashierUserId` + `pin` verified by
 `verifyCashierPin()` (bcrypt, 5 wrong PINs lock the user for 15 minutes) and the action permission by
-`cashierHasPermission()`. Read routes expose session, scan/search, and device-local recent/last sales.
+`cashierHasPermission()`. POST routes carry `pin` in the JSON body; a GET route that needs a person
+takes it from the `x-pos-cashier-pin` header and never reads `?pin=`, because query strings reach
+proxy access logs and browser history (`pos-pin-header-contract`, 2026-11-24).
+Read routes expose session, scan/search, and device-local recent/last sales.
 One header serves all three registers, and only the place the token rests differs: the browser keeps
 it in `localStorage`, the native app in `react-native-keychain`, and the desktop shell
 (`apps/desktop`) in the OS keystore, handing it to its renderer over IPC. The desktop shell also uses
 the read-only `GET /api/pos/session` as its pairing probe, so an unknown, revoked or re-issued token
 is rejected before anything is stored.
+`GET /api/pos/server-status` (device token, read-only, `no-store`) reports `database`, `storage`,
+`internet` and `cloudSync` as separate components so a register never reads "reached the server" as
+"the internet works": the server never probes the internet (`NOT_CHECKED`), and Retail Local reports
+cloud sync as `NOT_AVAILABLE` because none exists. Retail Local with local storage also reports
+`disk`: `OK`, `LOW` (under 15 % free) or `CRITICAL` (under 5 %, which makes `overall` `DEGRADED`).
+This is an alarm only; no sale or shift reads it. Probes are bounded to 3 s and return no error
+text. See [local-pos-server-lan.md](local-pos-server-lan.md) M0 and M4.
+
+One-time pairing (`10.170`, M2 in [local-pos-server-lan.md](local-pos-server-lan.md)): the
+GraphQL mutation `bmsIssuePosPairingCode(deviceId)` (`pos.device.manage`) returns a 10-minute
+single-use `pcd_` code and, from server configuration only, the advertised HTTPS origin and shop-CA
+pin. It does not rotate the device token. `POST /api/bms/pos-pairing/redeem` is public by design:
+the code is the credential. It is rate limited per source address before the body is read, accepts
+only `{"code": "pcd_…"}` as JSON of at most 1 KiB, answers `no-store`, and returns
+`{token, device}` once. Every unusable code gets the same 400 `PAIRING_CODE_INVALID`. Redeeming
+consumes the code and rotates the device token in one audited transaction, so the register that
+used the old token is signed out.
 
 Mutating routes verify both layers — `/api/pos/park` is the single deliberate exception:
 
@@ -326,7 +465,7 @@ Mutating routes verify both layers — `/api/pos/park` is the single deliberate 
   `orderId`, a non-empty `reason`, `idempotencyKey`, the seller's `cashierUserId` + `pin`, and
   **always** `approverUserId` + `approverPin` from a second user holding `pos.void`. Results:
   `VOIDED` (200), `NOT_FOUND` (404), `SHIFT_CLOSED`/`ALREADY_RETURNED` (409), `NOT_VOIDABLE` (400).
-- `GET /api/pos/ar?customerId=&cashierUserId=&pin=` (`9.30`) — the credit account of the customer
+- `GET /api/pos/ar?customerId=&cashierUserId=` + header `x-pos-cashier-pin` (`9.30`) — the credit account of the customer
   attached to the bill, plus its open invoices. Requires `ar.view`. A customer with no account
   answers `200` with `account: null`, not `404`: "this customer has no credit account" is the
   correct answer to the question, not an error. The counter needs this *before* deciding to extend
@@ -485,7 +624,7 @@ Mutating routes verify both layers — `/api/pos/park` is the single deliberate 
   money, stock or document, and the events worth having most — a rejected token, a failed
   bootstrap, a dead network — happen before anyone has typed a PIN. Staff read them back through
   `bmsPosDeviceDiagnostics`, which requires `support.logs.view`.
-- `GET /api/pos/shift-report?cashierUserId=&pin=[&shiftId=]` (`7.97`) — X (mid-shift) / Z
+- `GET /api/pos/shift-report?cashierUserId=[&shiftId=]` + header `x-pos-cashier-pin` (`7.97`) — X (mid-shift) / Z
   (post-close) summary as `{ report }`; omitting `shiftId` reports the device's open shift, and no
   shift at all is `404`. An explicit `shiftId` is still scoped to the calling device — a shift
   belonging to a different register in the same store answers `404`, not that register's numbers.
@@ -537,6 +676,16 @@ resolver (`order.pay`, `purchase.receive`, `report.view`, …) and take the tena
 the drill-down cookie, so an admin of one shop can no longer act on another's data through them.
 `scripts/inventory-tenant-scope-contract.test.mts` fails if any route under `/api/bms` has no guard.
 
+The staff report GET routes for `sales`, `inventory`, `top-products`, `pos-returns` and
+`pos-return-audit` apply `report.view` and resolve `locationId` from the actor's allowed branches.
+An unrestricted account may omit the filter. One assigned branch becomes the default. Several
+assigned branches require an explicit selection (400 `PICK_BRANCH`). A disallowed branch returns
+403 `OUT_OF_SCOPE`, and a malformed UUID returns 400 `INVALID_LOCATION`. A selected management
+report lists sales only for that branch. The report picker reads the allowed branch list separately.
+The mobile `bmsPosReturnSummary` and `bmsPosReturnAuditSummary` queries have no branch selector.
+When a branch choice is required they return `BAD_USER_INPUT` with reason `PICK_BRANCH`.
+Use the report center to choose a permitted branch.
+
 The eight routes that already authenticated by hand — payment confirm/refund/reject, report
 generate/download/pos-returns/pos-return-audit, and the AI playground `chat` — now call the same
 helper instead of repeating the session + acting-tenant + permission dance locally. That repetition
@@ -550,10 +699,12 @@ logged-in user — they now require `product.edit` and `inbox.reply`, the permis
 consume the file already need.
 
 Two single-tenant webhook mocks (`/api/bms/line/webhook` and `/api/bms/tiktok/webhook`, the versions
-without a `[tenantId]`) cannot be fixed this way — a webhook has no session to check. They ran the AI
-pipeline and wrote into the default shop's inbox for anyone who posted, so they now return 404 when
-`NODE_ENV=production`; the real path is the per-tenant webhook that verifies the channel signature
-fail-closed. `/api/bms/demo-chat` stays public on purpose (it is the marketing demo) but was calling
+without a `[tenantId]`) cannot be fixed this way — a webhook has no session to check. They write
+into the default shop's inbox for anyone who posts in development; LINE also runs the AI pipeline.
+Both return 404 when `NODE_ENV=production`. In development they have a shared 20-per-minute limit
+per mock route, a 64 KiB streaming body limit, and a 200-event cap. The real path is the per-tenant
+webhook that verifies the channel signature fail-closed. `/api/bms/demo-chat` stays public on purpose
+(it is the marketing demo) but was calling
 the model with no ceiling at all, and now carries a 20-per-minute-per-IP limit like the web-widget
 webhook already did.
 - `GET /api/bms/restaurant-qr/[token]`, `GET /api/bms/restaurant-qr/menu`,
@@ -766,7 +917,7 @@ Readiness reports Open Banking as `NOT_CONFIGURED`. The four permissions are see
 
 | File | Covers |
 | --- | --- |
-| `bmsProducts.ts` | products (`bmsProducts` list plus lazy `bmsProductBySku` configuration detail), categories, stock adjustments, bulk CSV/XLSX product/menu import (`bmsImportProducts`), catalog variants and sales surfaces, publish readiness (`bmsPublishProduct`), draft configuration cloning (`bmsDuplicateProduct`), shop-maintained customer facts on `BmsProduct` (`allergenCodes`, `allergenInformationProvided`, `dietaryTags`, `foodSafetyNote` from `10.43`; `medicineLabel` from `10.44`; written through the normal `product.edit` upsert, and an empty unreviewed declaration means unknown), and reservation drill-down (`bmsVariantReservations`, gated on `order.view` because the answer carries bill ids and customer contact) |
+| `bmsProducts.ts` | products (`bmsProducts` list plus lazy `bmsProductBySku` configuration detail), categories, stock adjustments and reorder points (`stock.adjust` plus branch access through `userCanAccessLocation`), bulk CSV/XLSX product/menu import (`bmsImportProducts`), catalog variants and sales surfaces, publish readiness (`bmsPublishProduct`), draft configuration cloning (`bmsDuplicateProduct`), shop-maintained customer facts on `BmsProduct` (`allergenCodes`, `allergenInformationProvided`, `dietaryTags`, `foodSafetyNote` from `10.43`; `medicineLabel` from `10.44`; written through the normal `product.edit` upsert, and an empty unreviewed declaration means unknown), and reservation drill-down (`bmsVariantReservations`, gated on `order.view` because the answer carries bill ids and customer contact) |
 | `bmsOrders.ts` | order lifecycle transitions, staff create/reorder, invoice projection, shipping-address eligibility |
 | `bmsCustomers.ts` | CRM: profile, addresses, tags, merge. `bmsCustomerOrderDetail(customerId, orderId)` (`customer.view`) returns one purchase's exact sale lines, totals and points. A merge is reviewed: `bmsCustomerMergePreview` (`customer.edit`) returns a ten-minute signed preview with server-counted impact, and `bmsMergeCustomers` requires its `review` input (preview token, reason, verification method, evidence reference, `confirmed`) — old callers without a review are refused. See [../business/crm.md](../business/crm.md) |
 | `bmsInbox.ts` | conversations, messages, notes, timeline, diagnostic Inbox message creation (`bmsCreateInboxDiagnosticMessage`). Outbound `status` includes `PENDING`/`PARTIAL`/`SENT`/`DELIVERED`/`READ`/`FAILED` (null = legacy row): LINE/Meta replies commit as `PENDING` before provider I/O; Meta delivery/read webhooks advance confirmed sends without promoting an uncertain or partial row. `bmsRetryMessage` (`inbox.reply`) atomically claims only a `FAILED` push message as `PENDING` before external I/O. Assignment, helper, status, tag, unread and note writes recheck Sales scope under a tenant transaction; mutation audit and note mentions commit with the write, with notifications after commit |
@@ -791,7 +942,7 @@ Readiness reports Open Banking as `NOT_CONFIGURED`. The four permissions are see
 | `graphql/resolvers.ts` (`createSupportTicket`, `bmsSupportTickets`, `bmsUpdateSupportTicket`) | public support intake + platform ticket review/status/comments |
 | `bmsAiConfig.ts` | tenant BYOK key config + key tests (`bmsAiConfig`, `bmsSetAiKey`, `bmsRemoveAiKey`, `bmsTestAiKey`), AI usage/points reporting (`bmsAiUsage`, `bmsAiUsageBreakdown`, `bmsAiUsageEvents`, `bmsAiCreditLedger`), the per-recipient AI limit inbox (`bmsAiLimitNotifications`, `bmsReadAiLimitNotification`, `10.55`), platform-only point adjustment (`bmsAdjustAiCredits`), and platform-only provider health (`bmsAiProviderHealth`, `bmsAiProviderHealthCount`, `bmsCheckAllAiProviderHealth`, `bmsTestPlatformAiKey`) |
 | `bmsSaas.ts` | platform admin: tenants, plans, signup, drill-down. `bmsChangePlan` and `bmsSetTenantPlan` both require database-verified platform admin — shop access is not payment evidence |
-| `bmsAssistant.ts` | staff AI assistant (`bmsAssistant` + additive `bmsWorkAssistant`) — shared tool-calling runtime filtered by caller RBAC; the work surface adds bounded page context, citations and links; sensitive tools return proposals instead of executing |
+| `bmsAssistant.ts` | staff AI assistant (`bmsAssistant` + additive `bmsWorkAssistant`) — shared tool-calling runtime filtered by caller RBAC; the work surface adds bounded page context, citations and links; sensitive tools return proposals instead of executing. `bmsPharmacyAssistantTest` (Pharmacy Intake Lab simulator) requires `pharmacy.assessment.read`, the same permission as its menu entry |
 | `bmsPos.ts` | POS back-office: locations (`bmsUpsertLocation` re-checks the actor's branch scope, carries the `10.52` `parking` object; `bmsManageableLocations` lists the branches a `location.manage` holder may edit), devices/pairing tokens (`bmsIssuePosDeviceToken`, `pos.device.manage`, commits the new token hash and a credential-free `pos.device.token.issue` audit in one tenant transaction; `/admin/pos-devices` renders the one-time credential plus an HTTPS origin as a locally generated pairing QR — no new operation, and closing the QR does not revoke the token), cashier PIN/account-mode management, shift open/close, lot listing/reconciliation, VAT settings, tax document issuance, e-Tax queue status, product pack/barcode setup. Counter selling is **not** here — the browser register uses `/api/pos/*` and the native register uses `bmsPosDevice.ts` |
 | `bmsTaxReports.ts` | Branch-scoped tax-document list and sales-tax summary (`tax.document.view`), including buyer tax identity and reconciliation exceptions; every read intersects `bms_user_allowed_locations` |
 | `bmsExpenseDocuments.ts` | Tenant-scoped expense evidence, input-VAT/withholding summaries, idempotent creation and reason-required voiding (`expense.view` / `expense.manage`). Since `10.37` the same mutation records `SUPPLIER_CREDIT_NOTE` / `SUPPLIER_DEBIT_NOTE` with `receivedDate`, `referenceDocumentNo` and `adjustmentReason`; the VAT claim month is the month received |
@@ -880,6 +1031,24 @@ visibility and role/quota time-of-check-to-time-of-use gaps.
 Because `/admin/permissions` itself stays behind `requireSuper` (`bmsDashboard.ts`), a `Manager`
 can never grant `user.manage` to anyone — only the shop `Administrator` can, which also makes
 unticking it the kill switch for this feature.
+
+### POS + backend recheck changes (2026-12-07)
+
+No migration. Ledger: [pos-backend-recheck-2026-12-07.md](pos-backend-recheck-2026-12-07.md).
+
+- `bmsAdjustStock(..., idempotencyKey: String)` — optional retry key stored in
+  `bms_inventory_operation_idempotency` (`9.88`); the same key replays the first result, a different
+  request with that key is refused. The admin bulk dialog sends one key per row.
+- `BmsIssueStoreCreditInput.idempotencyKey` — optional; with no `code`, the card code is derived
+  from the tenant and key, so a retry returns the same card instead of issuing a second one.
+- `report.view` resolvers, saved single-location reports, the shift overview/export
+  (`/api/bms/pos-shifts`) and admin open/close shift stay inside the caller's
+  `bms_user_allowed_locations`: one branch is the default, several must be picked, an outside branch
+  answers `NOT_FOUND`/404. The tenant-wide `bmsDashboard` is a known residual.
+- `x-scope: web` requests whose storefront user differs from the staff session get `FORBIDDEN`
+  (`MIXED_IDENTITY`) instead of staff permissions.
+- POS device-only member, recent sale and deposit reads return a masked phone (last four digits).
+- `User.createdAt`, `Notification.createdAt` and `Comment.createdAt` are ISO strings.
 
 ### Orders and Customer 360 Quick Actions
 
@@ -976,7 +1145,10 @@ invariants.
 
 ### Decision intelligence (Q1-Q3)
 
-Phase 1 dashboard reads require `report.view`. Action refresh/transitions require `report.manage`;
+Phase 1 dashboard reads require `report.view`; `bmsDashboard.couponSummary` additionally needs
+`coupon.view` and resolves to `null` without it (the `BmsDashboard` type resolver; every exported
+type resolver must be listed in `graphql/resolvers.ts`, checked by
+`graphql-type-resolver-wiring-contract`). Action refresh/transitions require `report.manage`;
 inventory demand feedback and policy writes use `inventory.adjust`. Recommendations are advisory and
 do not create POs or move stock. Phase 2 retention is intentionally independent from follow-up
 permissions: `bmsRetentionCases`/`bmsRetentionAnalytics` require `retention.view`, while refresh and
@@ -1000,6 +1172,12 @@ duplicate-SKU rules. If a future feature needs a similar "review before you comm
 follow this same shape rather than inventing a separate preview-only query/REST endpoint.
 
 ### Sales digest report subscriptions
+
+Slack destinations must be official `https://hooks.slack.com/services/...` incoming webhook URLs.
+The server validates the full URL when staff save it and again before a scheduled or test send;
+legacy arbitrary HTTPS destinations now fail without a network call. Redirects are refused. Shops
+that previously used a non-Slack relay must replace it with an official Slack webhook before
+re-enabling report delivery. This does not change email or LINE delivery.
 
 `bmsReportSchedule.ts` splits into a tenant-facing half and a platform-admin half, both backed by
 `lib/bms/reportDigest.ts`:
@@ -1077,8 +1255,9 @@ notices (80%, 90%, exhausted, recovered), read and acknowledged per recipient an
 
 ### Support tickets
 
-`createSupportTicket` powers the public `/support` form. It persists the ticket row, best-effort
-emails the support inbox, and returns a ticket code the user can keep for follow-up. Platform
+`createSupportTicket` powers the public `/support` form. It needs no login, so it is rate limited
+before any write (`enforceAuthRateLimit`: 5 per sender address and 20 per IP per hour; excess calls
+get `RATE_LIMITED`). It persists the ticket row, best-effort emails the support inbox, and returns a ticket code the user can keep for follow-up. Platform
 admins review tickets through `bmsSupportTickets`, change status and leave internal notes through
 `bmsUpdateSupportTicket`, and the resolver appends those notes to `support_ticket_comments` so the
 status trail stays visible. The UI is intentionally BMS-specific rather than a generic contact page.
@@ -1187,8 +1366,8 @@ exist and requires those accounts to be resolved first. Public registration vali
 email, phone, and bcrypt's 72-byte password boundary on the backend, reserves system-like handles,
 and does not issue a login cookie until email verification. `loginUser`, `loginAdmin`, legacy
 `login`, social login, mobile login, and password-reset lookup all use the same canonical identity.
-Auth attempts use bounded in-memory IP + hashed-identity rate limits; this is per app instance and
-must move to Redis before relying on it as a distributed production limit.
+Auth attempts use Redis-backed IP + hashed-identity rate limits across instances. If Redis cannot
+check a counter, the attempt is denied until it recovers.
 
 Google social login verifies the ID token signature, issuer, expiry, audience, subject, and verified
 email through `google-auth-library`; decoding JWT claims without verification is forbidden. Facebook
@@ -1222,8 +1401,9 @@ increments the user's admin session version so existing admin JWTs stop working 
 **Admin session lifetime (2026-07):** `loginAdmin` (`graphql/resolvers.ts`) signs the JWT and sets
 `ADMIN_COOKIE`'s `maxAge` from the same `sessionMaxAgeSec` value, so the two can't drift apart —
 Administrator (full RBAC permissions) gets a 1-day session; Manager/Sales/Warehouse get 7 days.
-Admin session ids are stored in Redis, so logout can revoke an admin token before JWT expiry;
-Redis failures deliberately fail open and trust the still-valid JWT. Expiry itself is enforced only
+Admin session ids are stored in Redis, so logout can revoke an admin token before JWT expiry.
+Registry failure denies login and admin requests; logout reports 503 without clearing the cookie
+when revocation cannot be confirmed. Expiry itself is enforced only
 when the *next* request is made: `verifyTokenString()`
 (`lib/auth/token.ts`) swallows `jwt.verify()`'s `TokenExpiredError` and returns `null`, `requireAuth()`
 (`lib/auth.ts`) then throws `UNAUTHENTICATED`/`reason: "backend_admin"`, and the Apollo `errorLink`
@@ -1432,3 +1612,15 @@ administrator check. `GET` returns the latest answer-key run for an existing sel
 The tenant must resolve through `resolveExistingTenantId`; a client-provided tenant id is never used
 without that server-side existence/authorization check. This API is for QA only and is not an AI
 tool.
+
+## UI journey reviews
+
+`GET /api/admin/ui-journeys` lists at most 100 published reviews. `POST` accepts a validated,
+size-bounded bundle only from a DB-verified platform admin after explicit metadata/pixel review
+confirmation. POST and DELETE require a same-origin JSON request; the import page previews each
+image before confirmation. `GET /api/admin/ui-journeys/[id]` returns one published manifest, and
+`GET /api/admin/ui-journeys/[id]/asset?path=...` streams only that review's private image/evidence
+with `no-store` and `nosniff`. `DELETE /api/admin/ui-journeys/[id]` requires explicit confirmation
+and revokes the review; its asset URLs then return 404. Publish/revoke and audit share a tenant
+transaction. The `/admin/ui-journeys` list and detail are read-only; management is on a separate
+platform-admin page. This is review evidence, not a release gate or AI tool.

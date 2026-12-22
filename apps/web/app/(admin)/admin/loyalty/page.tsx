@@ -11,11 +11,13 @@ import {
 } from "antd";
 import { PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined, ReadOutlined, UserAddOutlined, ClockCircleOutlined } from "@ant-design/icons";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useIsMobile, panelWidth } from "@/app/hooks/useMediaQuery";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useI18n } from "@/lib/i18nContext";
+import { useSessionCtx } from "@/lib/session-context";
+import { finishLoyaltyAdjustment, hasPendingLoyaltyAdjustment, prepareLoyaltyAdjustment } from "@/lib/loyaltyAdjustJournal";
 
 const { Text, Title } = Typography;
 
@@ -77,8 +79,8 @@ const M_ENROLL = gql`
   }
 `;
 const M_ADJUST = gql`
-  mutation ($customerId: ID!, $points: Int!, $note: String!) {
-    bmsAdjustLoyaltyPoints(customerId: $customerId, points: $points, note: $note) { balance }
+  mutation ($customerId: ID!, $points: Int!, $note: String!, $idempotencyKey: String!) {
+    bmsAdjustLoyaltyPoints(customerId: $customerId, points: $points, note: $note, idempotencyKey: $idempotencyKey) { balance }
   }
 `;
 const M_EXPIRE = gql`mutation { bmsExpireLoyaltyPoints { customers points } }`;
@@ -101,17 +103,24 @@ function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
 }) {
   const uiText = useUiText();
   const { t } = useI18n();
+  const { admin } = useSessionCtx();
   const isMobile = useIsMobile();
   const [form] = Form.useForm();
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustAttempt = useRef<{ customerId: string; points: number; note: string; idempotencyKey: string; storageKey: string } | null>(null);
+  const preparingAdjustment = useRef(false);
   const { data, loading, refetch } = useQuery(Q_LEDGER, {
     variables: { customerId: member?.customerId },
     skip: !member,
     fetchPolicy: "network-only",
   });
   const [adjust, { loading: adjusting }] = useMutation(M_ADJUST, {
-    onCompleted: () => {
+    onCompleted: async () => {
+      const pending = adjustAttempt.current;
+      const cleared = pending && await finishLoyaltyAdjustment(pending.storageKey, pending.idempotencyKey);
+      if (cleared) adjustAttempt.current = null;
       message.success(t("admin_loyalty.adjust_success"));
+      if (pending && !cleared) message.warning(t("admin_loyalty.adjust_journal_cleanup_failed"));
       setAdjustOpen(false);
       form.resetFields();
       refetch();
@@ -126,7 +135,12 @@ function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
       onClose={onClose}
       width={panelWidth(isMobile, 640)}
       title={member ? `${member.name} · ${member.memberNo ?? "—"}` : ""}
-      extra={canAdjust && <Button size="small" onClick={() => setAdjustOpen(true)}>{t("admin_loyalty.btn_adjust")}</Button>}
+      extra={canAdjust && <Button size="small" onClick={async () => {
+        if (admin?.id && member?.customerId && await hasPendingLoyaltyAdjustment({
+          actorId: String(admin.id), customerId: member.customerId, points: 0, note: "",
+        })) message.info(t("admin_loyalty.adjust_retry_original"));
+        setAdjustOpen(true);
+      }}>{t("admin_loyalty.btn_adjust")}</Button>}
     >
       {member && (
         <>
@@ -186,7 +200,32 @@ function LedgerDrawer({ member, onClose, canAdjust, onAdjusted }: {
         <Form
           form={form}
           layout="vertical"
-          onFinish={(v) => adjust({ variables: { customerId: member.customerId, points: v.points, note: v.note } })}
+          onFinish={async (v) => {
+            if (preparingAdjustment.current) return;
+            preparingAdjustment.current = true;
+            try {
+              const body = { customerId: member.customerId, points: v.points, note: String(v.note).trim() };
+              const pending = adjustAttempt.current;
+              if (pending && (pending.customerId !== body.customerId || pending.points !== body.points || pending.note !== body.note)) {
+                form.setFieldsValue({ points: pending.points, note: pending.note });
+                message.warning(t("admin_loyalty.adjust_retry_original"));
+                return;
+              }
+              if (!adjustAttempt.current) {
+                const prepared = await prepareLoyaltyAdjustment({
+                  ...body, actorId: admin?.id == null ? "" : String(admin.id),
+                });
+                if (prepared.status !== "READY") {
+                  message.warning(t(prepared.status === "CONFLICT"
+                    ? "admin_loyalty.adjust_retry_original" : "admin_loyalty.adjust_journal_unavailable"));
+                  return;
+                }
+                adjustAttempt.current = { ...body, idempotencyKey: prepared.key, storageKey: prepared.storageKey };
+              }
+              const { customerId, points, note, idempotencyKey } = adjustAttempt.current;
+              void adjust({ variables: { customerId, points, note, idempotencyKey } });
+            } finally { preparingAdjustment.current = false; }
+          }}
         >
           <Form.Item name="points" label={t("admin_loyalty.form_adjust_points")} rules={[{ required: true }]}>
             <InputNumber style={{ width: "100%" }} placeholder="+100 / -50" />

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || "playwright");
 const base = process.env.BMS_SMOKE_URL || "http://localhost:3003";
@@ -79,7 +80,7 @@ try {
     const scan = async (code) => {
       const input = page.getByLabel("สแกนบาร์โค้ดหรือรหัสสินค้า");
       await input.fill(code); await input.press("Enter");
-      await page.waitForFunction(() => document.querySelector('input[aria-label="สแกนบาร์โค้ดหรือรหัสสินค้า"]')?.value === "");
+      await waitForPageCondition(page, () => document.querySelector('input[aria-label="สแกนบาร์โค้ดหรือรหัสสินค้า"]')?.value === "");
     };
     try {
       await page.goto(`${base}/pos/app`, { waitUntil: "domcontentloaded", timeout: 120000 });
@@ -97,7 +98,7 @@ try {
       assert.equal(await page.getByLabel("รับเงินมา", { exact: true }).inputValue(), "9559");
       await page.getByLabel("รับเงินมา", { exact: true }).fill("12354");
       await page.getByText("฿2,795.00", { exact: true }).waitFor();
-      await page.waitForFunction(() => !Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("ยืนยันรับชำระ"))?.disabled);
+      await waitForPageCondition(page, () => !Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("ยืนยันรับชำระ"))?.disabled);
       const cashBounds = await page.getByLabel("รับเงินมา", { exact: true }).boundingBox();
       assert.ok(cashBounds.x >= 0 && cashBounds.x + cashBounds.width <= width, "cash field stays inside viewport");
       await page.screenshot({ path: `${output}/${width}.png`, fullPage: true });
@@ -130,7 +131,7 @@ try {
       await page.getByLabel("ยอดช่องทางนี้", { exact: true }).nth(0).fill("3559");
       await page.getByLabel("เลขอ้างอิง (ไม่บังคับ)", { exact: true }).waitFor();
       await page.getByText("Dynamic QR ระบุยอดแล้ว กรุณาตรวจชื่อผู้รับ ยอด และรายการเงินเข้าก่อนกดยืนยัน", { exact: true }).waitFor();
-      await page.waitForFunction(() => !Array.from(document.querySelectorAll("button"))
+      await waitForPageCondition(page, () => !Array.from(document.querySelectorAll("button"))
         .find((button) => button.textContent?.includes("ยืนยันรับชำระ"))?.disabled);
       assert.equal(await page.getByRole("button", { name: /ยืนยันรับชำระ/ }).isDisabled(), false,
         "a balanced QR tender does not require a typed reference");
@@ -138,7 +139,7 @@ try {
         await page.screenshot({ path: `${output}/${width}-qr-optional.png`, fullPage: true });
       }
       await page.locator("fieldset").getByRole("button", { name: "ลบ", exact: true }).nth(0).click();
-      await page.waitForFunction(() => Array.from(document.querySelectorAll("label"))
+      await waitForPageCondition(page, () => Array.from(document.querySelectorAll("label"))
         .find(label => label.textContent.startsWith("รับเงินมา"))?.querySelector("input")?.value === "9559");
       if (width === 1440) await page.getByRole("button", { name: "พอดี", exact: true }).click();
       else await page.getByLabel("รับเงินมา", { exact: true }).fill("12354");
@@ -151,7 +152,7 @@ try {
       await page.locator("#pos-receipt").waitFor();
       const dialog = page.getByRole("dialog", { name: "ชำระเงินสำเร็จ" });
       await dialog.waitFor();
-      await page.waitForFunction(() => document.activeElement?.closest('[role="dialog"]'));
+      await waitForPageCondition(page, () => document.activeElement?.closest('[role="dialog"]'));
       assert.equal(await page.locator('section[inert]').count(), 1, "checkout remains visible but cannot accept another payment");
       const dialogBounds = await dialog.boundingBox();
       assert.ok(dialogBounds.x >= 0 && dialogBounds.x + dialogBounds.width <= width, "receipt dialog fits viewport");

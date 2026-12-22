@@ -21,6 +21,8 @@ import {
   preparePickupQueueAnnouncement,
   type PickupQueueVoiceSettings,
 } from "@/lib/pos/pickupQueueVoice";
+import { shouldPlayCashierQueueAnnouncement } from "@/lib/pos/cashierQueueAudio";
+import { notifyQueueBoardRefresh } from "@/lib/pos/queueBoardRefresh";
 
 const PICKUP_QUEUE_PREF_PREFIX = "bms.pos.pickupQueue.";
 export const PICKUP_QUEUE_POLL_MS = 5000;
@@ -207,13 +209,17 @@ export function PickupQueueStrip({ token, cashierUserId, cashierPin, refreshKey,
         setError(data?.error ?? posText("ทำรายการไม่สำเร็จ (HTTP {v0})", { v0: res.status }));
         return;
       }
+      if (data?.entry?.id === row.id) {
+        setRows((previous) => previous.map((item) => item.id === row.id ? data.entry as PickupQueueRow : item));
+      }
+      setError(null);
+      notifyQueueBoardRefresh();
       if (action === "call") {
-        void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        void shouldPlayCashierQueueAnnouncement(token).then((playHere) => {
+          if (playHere) void playPickupQueueAnnouncement(announcement, row.label, voiceSettings);
+        });
       }
-      const refreshed = await load();
-      if (!refreshed) {
-        setError(posText("ทำรายการคิวสำเร็จแล้ว · แต่โหลดสถานะล่าสุดไม่สำเร็จ"));
-      }
+      void load();
     } catch {
       setError(posText("ส่งคำสั่งคิวไม่สำเร็จ · ตรวจการเชื่อมต่อแล้วลองใหม่"));
     } finally {
@@ -273,7 +279,7 @@ export function PickupQueueStrip({ token, cashierUserId, cashierPin, refreshKey,
             {!currentReady && nextPreparing && <button type="button" className="pos-btn" data-action="call" disabled={actionsDisabled}
               onClick={() => void act(nextPreparing, "call")} title={posText("กดเพื่อเรียกคิวนี้ขึ้นจอ")}>{posText("เรียกคิว")}</button>}
             <button type="button" className="pos-btn" data-action="manage" onClick={() => setManagerOpen(true)}
-              title={posText("ดูคิวทั้งหมดของวันนี้ เรียกด้วยเลข ย้อนสถานะ และยกเลิกคิว")}>{posText("จัดการคิว")}</button>
+              title={posText("ดูคิวที่ยังเปิดและประวัติล่าสุด ค้นเลขคิวเก่าเพื่อจัดการได้")}>{posText("จัดการคิว")}</button>
           </span>
         </div>
         {readyFlash && readyFlash !== currentReady?.label && <span role="status" data-pickup-ready-flash>
@@ -306,7 +312,7 @@ export function PickupQueueStrip({ token, cashierUserId, cashierPin, refreshKey,
             : posText("คิวรับของ · กำลังเตรียม {v0} · พร้อมรับ {v1}", { v0: preparing.length, v1: ready.length })}
         </span>
         <button type="button" className="pos-btn" onClick={() => setManagerOpen(true)}
-          title={posText("ดูคิวทั้งหมดของวันนี้ เรียกด้วยเลข และยกเลิกคิว")}>
+          title={posText("ดูคิวที่ยังเปิดและประวัติล่าสุด ค้นเลขคิวเก่าเพื่อจัดการได้")}>
           {posText("จัดการคิว") + " "}</button>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

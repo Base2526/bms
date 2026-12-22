@@ -105,6 +105,8 @@ export type CheckoutView = {
   fulfillment: {
     type: "DELIVERY" | "PICKUP" | null;
     locationName: string | null;
+    readyAt: string | null;
+    handoverAt: string | null;
     shipmentStatus: string | null;
     carrier: string | null;
     trackingNo: string | null;
@@ -184,11 +186,15 @@ export async function getCheckoutByToken(
     customer_name: string | null;
     customer_phone: string | null;
     fulfillment_type: "DELIVERY" | "PICKUP" | null;
+    retail_fulfillment_type: "DELIVERY" | "PICKUP" | null;
     location_name: string | null;
+    retail_pickup_ready_at: Date | string | null;
+    retail_pickup_handover_at: Date | string | null;
   }>(
     `SELECT o.id, o.channel, o.customer_ref, o.customer_id, o.status, o.created_at,
             c.name AS customer_name, c.phone AS customer_phone,
-            o.fulfillment_type, location.name AS location_name
+            o.fulfillment_type, o.retail_fulfillment_type, o.retail_pickup_ready_at,
+            o.retail_pickup_handover_at, location.name AS location_name
        FROM bms_orders o
        LEFT JOIN bms_customers c
          ON c.tenant_id = o.tenant_id
@@ -202,6 +208,7 @@ export async function getCheckoutByToken(
   );
   const order = orderResult.rows[0];
   if (!order) return { ok: false, reason: "ไม่พบออร์เดอร์นี้" };
+  const pickup = order.fulfillment_type === "PICKUP" || order.retail_fulfillment_type === "PICKUP";
 
   const [
     invoice,
@@ -212,7 +219,7 @@ export async function getCheckoutByToken(
   ] = await Promise.all([
     generateInvoice(payload.tenantId, payload.orderId),
     getStoreProfile(payload.tenantId),
-    order.customer_id && order.fulfillment_type !== "PICKUP"
+    order.customer_id && !pickup
       ? query<{
           id: string;
           label: string | null;
@@ -289,7 +296,6 @@ export async function getCheckoutByToken(
   const accounts = publicPaymentAccounts(profile.paymentAccounts);
   const latest = paymentResult.rows[0];
   // Only the persisted fulfillment choice can waive an address, never a request field.
-  const pickup = order.fulfillment_type === "PICKUP";
   const missingFields: CustomerCheckoutMissingField[] = marketplaceManaged ? []
     : (checkoutStatus?.missingFields ?? ["recipientName", "phone", "shippingAddress"])
       .filter((field): field is CustomerCheckoutMissingField => !pickup || field !== "shippingAddress");
@@ -349,8 +355,12 @@ export async function getCheckoutByToken(
           : null,
       },
       fulfillment: {
-        type: order.fulfillment_type ?? null,
+        type: order.retail_fulfillment_type ?? order.fulfillment_type ?? null,
         locationName: clean(order.location_name),
+        readyAt: order.retail_fulfillment_type === "PICKUP" && order.retail_pickup_ready_at
+          ? new Date(order.retail_pickup_ready_at).toISOString() : null,
+        handoverAt: order.retail_fulfillment_type === "PICKUP" && order.retail_pickup_handover_at
+          ? new Date(order.retail_pickup_handover_at).toISOString() : null,
         shipmentStatus: shipmentResult.rows[0]?.status ?? null,
         carrier: shipmentResult.rows[0]?.carrier ?? null,
         trackingNo: shipmentResult.rows[0]?.tracking_no ?? null,

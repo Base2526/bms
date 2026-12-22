@@ -13,18 +13,22 @@ export const Q_ACTION_LIST = gql`
     bmsActions(group: $group, limit: $limit, offset: $offset) {
       id priority title titleEn evidence expectedImpact expectedImpactEn confidence
       ownerName dueAt deepLink status statusReason measuredOutcome
+      sourceType sourceId sourceLocationId sourceState resolutionState sourceFirstSeenAt sourceVerifiedAt
     }
   }
 `;
 const Q_METRICS = gql`query DashboardActionMetrics { bmsActionMetrics { acceptanceRate completionRate avgTimeToActionMinutes measuredOutcomeCount } }`;
 const M_REFRESH = gql`mutation { bmsRefreshActions }`;
-const M_TRANSITION = gql`mutation($id: ID!, $status: String!, $reason: String, $measuredOutcome: JSON) {
+const M_TRANSITION = gql`mutation($id: ID!, $status: BmsActionStatus!, $reason: String, $measuredOutcome: JSON) {
   bmsTransitionAction(id: $id, status: $status, reason: $reason, measuredOutcome: $measuredOutcome) { id status }
 }`;
 type Action = {
   id: string; priority: string; title: string; titleEn: string; evidence: unknown;
   expectedImpact: string; expectedImpactEn: string; confidence: number; ownerName: string | null;
   dueAt: string | null; deepLink: string; status: string; statusReason: string | null; measuredOutcome: unknown;
+  sourceType: string | null; sourceId: string | null; sourceLocationId: string | null;
+  sourceState: string | null; resolutionState: string | null;
+  sourceFirstSeenAt: string | null; sourceVerifiedAt: string | null;
 };
 const ACTIVE = ["NEW", "ACCEPTED"];
 const PRIORITY: Record<string, string> = { CRITICAL: "red", HIGH: "orange", MEDIUM: "blue", LOW: "default" };
@@ -80,6 +84,8 @@ export default function DashboardActions({ enabled, canManage }: { enabled: bool
   const openList = (next = "ALL") => { setGroup(next); setPage(0); setSelected(null); setOpen(true); };
   const title = (a: Action) => lang === "en" ? a.titleEn : a.title;
   const statusLabel = (status: string) => label(`action_status_${status.toLowerCase()}`);
+  const resolutionLabel = (status: string | null) => status === "OPEN" ? label("action_resolution_open")
+    : status === "RESOLVED" ? label("action_resolution_resolved") : label("action_source_unknown");
   const due = (a: Action) => {
     const overdue = ACTIVE.includes(a.status) && a.dueAt && Date.parse(a.dueAt) < Date.now();
     return <span className={overdue ? styles.overdue : undefined}>
@@ -112,6 +118,8 @@ export default function DashboardActions({ enabled, canManage }: { enabled: bool
     action={<Button size="small" onClick={retry}>{label("action_retry")}</Button>} />;
   const data = metrics.data?.bmsActionMetrics;
 
+  if (!enabled) return null;
+
   return <section className={styles.section} aria-label={label("action_today")}>
     <div className={styles.heading}><h2>{label("action_today")}</h2><Space>
       {canManage ? <Tooltip title={label("action_refresh")}><Button type="text" icon={<ReloadOutlined />} aria-label={label("action_refresh")}
@@ -138,6 +146,11 @@ export default function DashboardActions({ enabled, canManage }: { enabled: bool
         <p>{label("action_confidence")}: {Math.round(selected.confidence * 100)}%</p>
         {selected.statusReason ? <p>{label("action_reason")}: {selected.statusReason}</p> : null}
         <h4>{label("action_evidence")}</h4><pre>{JSON.stringify(selected.evidence, null, 2)}</pre>
+        {selected.sourceId ? <p>{label("action_source_record")}: {selected.sourceId}<br />
+          {label("action_source_state")}: {selected.sourceState || label("action_source_unknown")} ·
+          {label("action_resolution_state")}: {resolutionLabel(selected.resolutionState)}
+          {selected.sourceVerifiedAt ? ` · ${label("action_source_verified")}: ${new Date(selected.sourceVerifiedAt).toLocaleString(lang === "en" ? "en-GB" : "th-TH")}` : ""}
+        </p> : null}
         {selected.measuredOutcome ? <><h4>{label("action_result")}</h4><pre>{JSON.stringify(selected.measuredOutcome, null, 2)}</pre></> : null}
         <Space wrap>{controls(selected)}<Link href={selected.deepLink}>{label("action_open_source")} <ArrowRightOutlined /></Link></Space>
       </div> : <>

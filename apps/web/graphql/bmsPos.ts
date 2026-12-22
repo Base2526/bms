@@ -1,4 +1,4 @@
-// GraphQL resolvers — BMS POS (เครื่องขายหน้าร้าน, กะ/ลิ้นชักเงินสด, lot)
+// GraphQL resolvers — BMS POS+ (เครื่องขายหน้าร้าน, กะ/ลิ้นชักเงินสด, lot)
 //
 // ที่นี่คือ "หลังร้าน": ตั้งค่าเครื่อง เปิด/ปิดกะ ดูสาขา ดู lot ใกล้หมดอายุ
 // การขายจริงไม่ผ่าน GraphQL — เครื่องหน้าร้านยิง POST /api/pos/sale ด้วย
@@ -7,8 +7,8 @@ import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { loadPermissions, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
-import { audit } from "@/lib/bms/audit";
-import { listLocations, listLocationsForUser, upsertLocation } from "@/lib/bms/locations";
+import { audit, auditActorFromCtx } from "@/lib/bms/audit";
+import { listLocations, listLocationsForUser, upsertLocation, userCanAccessLocation } from "@/lib/bms/locations";
 import {
   clearCashierPin,
   closePosShift,
@@ -19,11 +19,14 @@ import {
   listTenantStaff,
   listPosDevices,
   openPosShift,
+  posDeviceLocationId,
+  posShiftLocationId,
   setCashierAccountMode,
   setCashierPin,
   upsertPosDevice,
 } from "@/lib/bms/pos";
 import { listExpiringLots, listLots, listOrdersForLot, reconcileLotTotals } from "@/lib/bms/lots";
+import { issuePosPairingCode, PosPairingError } from "@/lib/bms/posPairing";
 import { setVatCategoryForUnknown } from "@/lib/bms/products";
 import {
   getVatSettings,
@@ -45,7 +48,8 @@ import {
   setPharmacyCounterSettings,
   listProductsNeedingPolicyReview,
 } from "@/lib/bms/pharmacy/policyReadiness";
-import { listPosDeviceDiagnosticEvents } from "@/lib/bms/supportDiagnostics";
+import { listPosDeviceDiagnosticEvents, listPosDeviceDiagnosticPage,
+  SupportDiagnosticsInputError } from "@/lib/bms/supportDiagnostics";
 
 type ID_ = string;
 
@@ -57,7 +61,8 @@ export const bmsPosResolvers = {
       return listLocationsForUser(getTenantId(ctx), String(auth.author_id));
     },
     async bmsLocations(_p: unknown, _a: unknown, ctx: any) {
-      await requirePermission(ctx, "product.view");
+      const perms = await loadPermissions(ctx);
+      if (!perms.has("pos.device.manage")) await requirePermission(ctx, "product.view");
       return listLocations(getTenantId(ctx));
     },
 
@@ -73,6 +78,20 @@ export const bmsPosResolvers = {
         deviceId: args.deviceId ?? null,
         limit: args.limit ?? 50,
       });
+    },
+
+    async bmsPosDeviceDiagnosticsPage(_p: unknown, args: { filter?: {
+      deviceId?: string | null; from?: string | null; to?: string | null; status?: string | null;
+      errorCode?: string | null; correlationId?: string | null; cursor?: string | null; limit?: number | null;
+    } | null }, ctx: any) {
+      await requirePermission(ctx, "support.logs.view");
+      try {
+        return await listPosDeviceDiagnosticPage({ tenantId: getTenantId(ctx), ...(args.filter ?? {}) });
+      } catch (error) {
+        if (error instanceof SupportDiagnosticsInputError)
+          throw new GraphQLError("Invalid POS diagnostic filter", { extensions: { code: "BAD_USER_INPUT" } });
+        throw error;
+      }
     },
 
     /** ผู้จัดการ PIN ต้องเห็นรายชื่อผู้ที่จะตั้ง PIN ได้; การแก้โหมดบัญชียังใช้ pos.staff.manage */
@@ -230,6 +249,28 @@ export const bmsPosResolvers = {
       return issued;
     },
 
+    /** One-time pairing code (10.170). Does not rotate the token; redeeming it does. */
+    async bmsIssuePosPairingCode(_p: unknown, args: { deviceId: string }, ctx: any) {
+      await requirePermission(ctx, "pos.device.manage");
+      const auth = requireAuth(ctx);
+      let issued;
+      try {
+        issued = await issuePosPairingCode(getTenantId(ctx), args.deviceId, {
+          editorId: auth.author_id,
+          auditActor: String(ctx?.admin?.email ?? ctx?.admin?.id ?? auth.author_id),
+        });
+      } catch (e) {
+        if (e instanceof PosPairingError && e.code === "DEVICE_INACTIVE") {
+          throw new GraphQLError("เครื่องขายนี้ปิดใช้งานอยู่", { extensions: { code: "BAD_USER_INPUT" } });
+        }
+        throw e;
+      }
+      if (!issued) {
+        throw new GraphQLError("ไม่พบเครื่องขายนี้", { extensions: { code: "NOT_FOUND" } });
+      }
+      return issued;
+    },
+
     /**
      * ตั้งค่าภาษีของร้าน (จด VAT / อัตรา / วิธีปัดเศษ / อนุมัติใบกำกับอย่างย่อ)
      * มีผลกับบิลใหม่เท่านั้น เอกสารที่ออกไปแล้วเก็บอัตราของตัวเองไว้ในแถวของมัน
@@ -237,12 +278,9 @@ export const bmsPosResolvers = {
     async bmsUpdateTaxSettings(_p: unknown, args: { input: any }, ctx: any) {
       await requirePermission(ctx, "tax.setting.manage");
       const tenantId = getTenantId(ctx);
-      const before = await getVatSettings(tenantId);
       try {
-        const after = await updateVatSettings(tenantId, args.input);
-        // ค่าพวกนี้เปลี่ยนเอกสารที่ออกให้ลูกค้า — ต้องรู้ว่าใครเปลี่ยนจากอะไรเป็นอะไร
-        await audit(ctx, "tax.setting.update", tenantId, { before, after });
-        return after;
+        // The service writes the before/after audit in the same transaction as the settings row.
+        return await updateVatSettings(tenantId, args.input, auditActorFromCtx(ctx));
       } catch (e: any) {
         throw new GraphQLError(e?.message || "บันทึกค่าตั้งภาษีไม่สำเร็จ", {
           extensions: { code: "BAD_USER_INPUT" },
@@ -313,6 +351,7 @@ export const bmsPosResolvers = {
         if (args.pin) await setCashierPin(tenantId, args.userId, args.pin, actorUserId);
         else await clearCashierPin(tenantId, args.userId, actorUserId);
       } catch (e: any) {
+        if (e instanceof GraphQLError) throw e;
         throw new GraphQLError(e?.message || "ตั้ง PIN ไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
       }
       return true;
@@ -326,6 +365,7 @@ export const bmsPosResolvers = {
           getTenantId(ctx), args.userId, args.posOnly, String(requireAuth(ctx).author_id)
         );
       } catch (e: any) {
+        if (e instanceof GraphQLError) throw e;
         throw new GraphQLError(e?.message || "ตั้งค่าบัญชีไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
       }
       return true;
@@ -334,11 +374,8 @@ export const bmsPosResolvers = {
     async bmsUpsertProductPack(_p: unknown, args: { input: UpsertPackInput }, ctx: any) {
       await requirePermission(ctx, "product.edit");
       try {
-        const pack = await upsertProductPack(getTenantId(ctx), args.input);
-        await audit(ctx, "product.pack.upsert", pack.id, {
-          sku: pack.productSku, size: pack.size, packCode: pack.packCode,
-        });
-        return pack;
+        // The service writes the audit (price before/after) in the same transaction as the pack.
+        return await upsertProductPack(getTenantId(ctx), args.input, auditActorFromCtx(ctx));
       } catch (e: any) {
         throw new GraphQLError(e?.message || "บันทึกหน่วยขายไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
       }
@@ -346,9 +383,7 @@ export const bmsPosResolvers = {
 
     async bmsDeleteProductPack(_p: unknown, args: { id: ID_ }, ctx: any) {
       await requirePermission(ctx, "product.edit");
-      const ok = await deleteProductPack(getTenantId(ctx), args.id);
-      if (ok) await audit(ctx, "product.pack.delete", args.id);
-      return ok;
+      return deleteProductPack(getTenantId(ctx), args.id, auditActorFromCtx(ctx));
     },
 
     /** เดินคิวด้วยมือ — ปกติ cron ทำให้ แต่ต้องกดเองได้ตอนไล่ปัญหา */
@@ -373,16 +408,21 @@ export const bmsPosResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pos.shift.open");
+      const tenantId = getTenantId(ctx);
+      const openedBy = String(requireAuth(ctx).author_id);
+      // A device outside the caller's branches answers like a missing device.
+      const deviceLocation = await posDeviceLocationId(tenantId, args.deviceId);
+      if (!deviceLocation || !(await userCanAccessLocation(tenantId, openedBy, deviceLocation))) {
+        return { status: "DEVICE_NOT_FOUND" };
+      }
       const result = await openPosShift({
-        tenantId: getTenantId(ctx),
+        tenantId,
         deviceId: args.deviceId,
-        openedBy: String(requireAuth(ctx).author_id),
+        openedBy,
         openingFloat: args.openingFloat ?? 0,
         pharmacistUserId: args.pharmacistUserId ?? null,
       });
-      if (result.status === "OPENED") {
-        await audit(ctx, "pos.shift.open", result.shift.id, { deviceId: args.deviceId });
-      }
+      // openPosShift commits the shift and its audit on one client.
       return result;
     },
 
@@ -416,21 +456,21 @@ export const bmsPosResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "pos.shift.close");
+      const tenantId = getTenantId(ctx);
+      const closedBy = String(requireAuth(ctx).author_id);
+      // A shift outside the caller's branches answers like a shift that is not open.
+      const shiftLocation = await posShiftLocationId(tenantId, args.shiftId);
+      if (!shiftLocation || !(await userCanAccessLocation(tenantId, closedBy, shiftLocation))) {
+        return { status: "NOT_OPEN" };
+      }
       const result = await closePosShift({
-        tenantId: getTenantId(ctx),
+        tenantId,
         shiftId: args.shiftId,
-        closedBy: String(requireAuth(ctx).author_id),
+        closedBy,
         countedCash: args.countedCash,
         note: args.note ?? null,
       });
-      if (result.status === "CLOSED") {
-        // ส่วนต่างเงินสดคือสิ่งที่ต้องตามได้ย้อนหลัง — เก็บลง audit เสมอ
-        await audit(ctx, "pos.shift.close", result.shift.id, {
-          expectedCash: result.shift.expectedCash,
-          countedCash: result.shift.countedCash,
-          cashVariance: result.shift.cashVariance,
-        });
-      }
+      // closePosShift commits cash variance and audit in the shift transaction.
       return result;
     },
   },

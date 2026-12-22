@@ -12,6 +12,11 @@ export interface PairingTarget {
   serverUrl: string;
   /** device token ตัวจริง — ค่านี้คือความลับ อย่าเอาไปโชว์ทั้งตัวบนจอ/ล็อก */
   token: string;
+  /**
+   * Shop CA pin (`sha256/<base64 SPKI digest>`) of a Local POS Server on the shop LAN, from the
+   * one-time pairing QR. Absent/null = a Cloud server checked against the system trust store.
+   */
+  caPin?: string | null;
 }
 
 export type ParsedPairing =
@@ -26,7 +31,16 @@ const TOKEN_SHAPE = /^pos_[A-Za-z0-9_-]{16,}$/;
  * (`https://a.com/pos?t=x` → `https://a.com`) — เก็บ path ไว้ไม่มีประโยชน์และทำให้ประกอบ
  * URL ของ API ผิดทีหลัง
  */
-export function normalizeServerUrl(raw: string): string | null {
+/** Release builds never send the bearer token over cleartext, not even to loopback. */
+function devBuild(): boolean {
+  return typeof __DEV__ !== 'undefined' && __DEV__ === true;
+}
+
+export function normalizeServerUrl(
+  raw: string,
+  options: { allowLoopbackHttp?: boolean } = {},
+): string | null {
+  const allowLoopbackHttp = options.allowLoopbackHttp ?? devBuild();
   const s = raw.trim();
   if (!s) return null;
   // ยอมให้พิมพ์แค่โดเมนได้ (คนหน้าร้านไม่พิมพ์ https:// เอง) — เติม https ให้ ไม่ใช่ http
@@ -49,8 +63,8 @@ export function normalizeServerUrl(raw: string): string | null {
   if (!local && !ipv4 && !dns) {
     return null;
   }
-  // bearer token ห้ามวิ่งผ่าน cleartext; ยอม http เฉพาะ loopback สำหรับ dev/simulator
-  if (scheme !== 'https' && !local) return null;
+  // bearer token ห้ามวิ่งผ่าน cleartext; ยอม http เฉพาะ loopback ใน dev build (simulator)
+  if (scheme !== 'https' && !(local && allowLoopbackHttp)) return null;
   return `${scheme}://${authority}`;
 }
 
@@ -96,10 +110,13 @@ export function parsePairingInput(raw: string): ParsedPairing {
         error: posText("ค่า t= ในลิงก์ไม่ใช่ token ของเครื่องขาย (ต้องขึ้นต้นด้วย pos_)"),
       };
     const host = queryParam(input, ['h', 'host', 'server']);
+    const serverUrl = host ? normalizeServerUrl(host) : null;
+    if (host && !serverUrl)
+      return { ok: false, error: posText("Server URL ไม่ถูกต้อง ระบบจริงต้องใช้ HTTPS") };
     return {
       ok: true,
       token,
-      serverUrl: host ? normalizeServerUrl(host) : null,
+      serverUrl,
     };
   }
 
@@ -119,7 +136,10 @@ export function parsePairingInput(raw: string): ParsedPairing {
         error:
           posText("ค่า t= ในลิงก์ไม่ใช่ token ของเครื่องขาย (ต้องขึ้นต้นด้วย pos_)"),
       };
-    return { ok: true, token, serverUrl: normalizeServerUrl(input) };
+    const serverUrl = normalizeServerUrl(input);
+    if (!serverUrl)
+      return { ok: false, error: posText("Server URL ไม่ถูกต้อง ระบบจริงต้องใช้ HTTPS") };
+    return { ok: true, token, serverUrl };
   }
 
   // 3) token เปล่า

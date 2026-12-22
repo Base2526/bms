@@ -65,6 +65,20 @@ test("pickup handover mail uses the stored fulfillment type without reading parc
   assert.equal(delivery.calls.shipmentReads, 1);
 });
 
+test("retail staff ready event sends bilingual pickup-ready mail only after commit", async () => {
+  const service = read("apps/web/lib/bms/orders.ts");
+  const migration = read("db/migrations/10.161__bms_retail_pickup_ready_email.sql");
+  assert.equal(orderEmailTemplateKey("ready", "PICKUP"), "order.pickup.ready");
+  const pickup = emailHarness("PICKUP");
+  await pickup.notify("tenant", "12345678-order", "ready");
+  assert.deepEqual(pickup.calls.templates, ["order.pickup.ready"]);
+  assert.equal(pickup.calls.shipmentReads, 0);
+  assert.equal(pickup.calls.messages.length, 1);
+  assert.match(service, /export async function markRetailPickupReady[\s\S]*await client\.query\("COMMIT"\);[\s\S]*notifyOrderStatusEmail\(tenantId, orderId, "ready"\)/);
+  for (const locale of ["th", "en"]) assert.match(migration, new RegExp(`\\('order\\.pickup\\.ready', '${locale}', 1, true, true,`));
+  assert.match(migration, /ON CONFLICT \(key, locale, version\) DO NOTHING/);
+});
+
 test("pickup templates are bilingual and seeded idempotently before the caller", () => {
   const service = read("apps/web/lib/bms/orderNotify.ts");
   const migration = read("db/migrations/10.114__bms_pickup_status_email_templates.sql");
@@ -85,7 +99,7 @@ test("deployment readiness rejects missing, unpublished or empty latest pickup m
   const preflight = read("scripts/preflight-deploy.mts");
   const all = REQUIRED_PICKUP_EMAIL_TEMPLATES.map(({ key, locale }) =>
     ({ key, locale, version: 1, subject_tpl: "Order", html_tpl: "<p>Order</p>" }));
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 10);
   assert.deepEqual(missingPickupEmailTemplates(all), []);
   assert.deepEqual(missingPickupEmailTemplates(all.filter(({ key, locale }) =>
     !(key === "order.pickup.paid" && locale === "th"))), ["order.pickup.paid:th"]);

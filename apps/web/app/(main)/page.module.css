@@ -1,8 +1,14 @@
 .page {
   display: grid;
   gap: 56px;
+  grid-template-columns: minmax(0, 1fr);
   padding: 10px;
 }
+
+.flowCtas { min-width: 0; }
+.flowCtas :global(.ant-space-item) { max-width: 100%; min-width: 0; }
+.flowCtas :global(.ant-space-item) > a { display: block; max-width: 100%; }
+.flowCtas :global(.ant-btn) { height: auto; max-width: 100%; min-height: 44px; white-space: normal; }
 
 .hero {
   align-items: center;

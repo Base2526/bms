@@ -1,5 +1,24 @@
 # Payments
 
+> Android restaurant Kiosk QR self-checkout remains a [No-Go design](android-kiosk-self-checkout-design-th.md).
+> The maintenance-only LAN printer test and POS-backed queue-status display do not create a
+> bill-bound provider payment attempt. The current Kiosk still requires cashier settlement.
+> Android now checks a branch-bound catalog quote fingerprint at review and
+> submission. This is neither a stock reservation nor payment evidence.
+> `10.155` may identify the native device that submitted a proposal, but that
+> credential never confirms funds or permits settlement.
+> Migration `10.156` only tightens assisted proposal replay and adds a default-off
+> branch QR preference. Neither creates a provider attempt, payment event, or
+> payment authority. No provider merchant account or sandbox has been selected.
+> Pure self-checkout guards require exact attempt terms and route late or second
+> success to staff review, but no authenticated provider adapter calls them yet.
+> Assisted guest status is limited to 24 hours and is not phone tracking for a
+> future QR checkout. Manager trace requires a confirmed payment and non-voided
+> POS order before calling a linked line PAID.
+
+See the [Android Kiosk operator guide](android-kiosk-operator-guide-th.md) for
+the current cashier-confirmed payment workflow and its reporting/recovery steps.
+
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Tools: [../ai/tools.md](../ai/tools.md) · Data: `bms_payments` ([../architecture/database.md](../architecture/database.md))
 
 An order cannot move to `PAID` without payment verification, and **only the backend confirms
@@ -8,6 +27,9 @@ The legacy `bmsPayOrder`/`POST /api/bms/order/:id/pay` Boolean adapters now refu
 order-ID transition. Staff open the Payment page from a pending order, record the actual payment
 if needed, review its identity/method/amount, and explicitly confirm it with `payment.confirm`.
 `confirmPayment()` commits the payment, order, loyalty effects and audit together.
+If a confirmation response is lost after commit, calling it again for the same payment ID returns
+`CONFIRMED` from the locked payment row without earning points, auditing or notifying twice.
+This is source-tested; the new concurrent restored-DB contract is pending an isolated database.
 REST and GraphQL order cancellation/whole-order return are separate goods workflows: they require
 an explicit human confirmation, branch access, and an actor audit in the same stock transaction.
 Returning goods does not itself refund a confirmed payment; the payment refund workflow is separate.
@@ -60,7 +82,9 @@ the service directly. See [retail readiness](retail-omnichannel-readiness.md) fo
 
 ## AI slip verification
 
-`verifyPaymentSlip()` loads and normalizes the image, obtains the active provider through
+`verifyPaymentSlip()` loads and normalizes the image (only a `files` row of the paying tenant: the
+slip URL is free text from `payment.submit`, so `loadSlipImage` binds `files.tenant_id` and a legacy
+slip without a tenant falls back to manual checking — `payment-slip-tenant-db-contract`), obtains the active provider through
 `lib/bms/slipReaders/index.ts`, calls the provider-neutral `SlipReader` contract, and compares the
 extracted amount against the expected backend amount. The current adapters are
 `lib/bms/slipReaders/anthropic.ts` and `lib/bms/slipReaders/qwen.ts`; provider selection now lives
@@ -91,3 +115,13 @@ record the accepted goods and restored stock; `bms_pos_refund_allocations` alloc
 against the original confirmed payments. Cash completes immediately. Non-cash methods stay pending
 until a user with `payment.refund` records an external reference, and the register shift cannot close
 while one of its allocations is pending. Full workflow: [pos.md](pos.md).
+
+## Internal receivables statement
+
+`bmsArStatement(accountId)` requires `ar.view` and derives the tenant from the authenticated
+session. `getArStatement()` reads the account, nonzero invoice balances, overdue amounts and recent
+events from `bms_ar_ledger` in one SQL snapshot. It compares the cached account/invoice amounts
+with that ledger and displays a mismatch warning. The result is bounded to 200 invoices and 200
+entries, with explicit truncation flags. This is an internal preview: it does not issue a tax
+document, send a reminder or alter AR. Credit after a paid return remains a negative balance rather
+than an invented incoming payment. See [construction-material release evidence](building-materials-release-evidence-2026-11-19.md).

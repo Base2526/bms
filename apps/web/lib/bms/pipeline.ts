@@ -26,8 +26,12 @@ import { checkStock, resolveProduct, type StockResult } from "./stock";
 import { createOrder, type CreateOrderResult } from "./orders";
 import { catalogStockMenu, stockResultMenu, insufficientStockMenu, type CustomerStockMenu } from "./customerStockChoices";
 import { generateResponse } from "./ai";
+import { formatGeneratedCustomerReply } from "./customerReplyPresentation";
 import { runApprovedTool, runToolLoop, type ToolTraceEntry } from "./tools/runtime";
+import { recordCustomerAiRequest, type AiRequestStatus } from "./aiRequestHistory";
+import { createHash, randomUUID } from "crypto";
 import { customerTools } from "./tools/catalog";
+import { hasExplicitRestockConsent } from "./restockConsent";
 import { answerBmsPresales } from "./platformPresalesAssistant";
 import { boardGameCustomerGuard, boardGameUrgentGuard, BOARD_GAME_CUSTOMER_GUARD_POLICY } from "./boardGameCustomerGuard";
 import { boardGameReservationSummary, boardGameReservationReceipt, boardGameReservationStatusMenu,
@@ -246,7 +250,7 @@ const HANDOFF_REPLY_EN = "Sorry, an admin needs to help with this request. Pleas
 export type Channel =
   | "line" | "tiktok" | "facebook" | "instagram" | "web"
   | "shopee" | "lazada" | "grabfood" | "lineman" | "foodpanda"
-  | "pos" | "test";
+  | "pos" | "clinic" | "test";
 
 export type PipelineResult = {
   channel: Channel;
@@ -462,6 +466,7 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
     "ห้ามเสนอสินค้าทดแทนคนละหมวดแบบเดาสุ่ม: ถ้า find_alternatives ไม่คืนตัวเลือกที่เกี่ยวข้อง ให้บอกว่าไม่มีตัวเลือกใกล้เคียงที่ตรวจสอบได้ แล้วถามว่าต้องการให้แอดมินช่วยดูต่อไหม",
     "ข้อความสุขภาพหรืออาการป่วยที่กำกวมต้องถามยืนยันก่อน โดยเฉพาะร้านที่ไม่ใช่ pharmacy ห้ามเดาว่าลูกค้าต้องการยา/สินค้า และห้ามวินิจฉัยโรค",
     "ถ้าสินค้าหรือไซซ์ที่ลูกค้าต้องการหมด ให้ถามสั้น ๆ ว่าต้องการให้ทางร้านแจ้งเมื่อของเข้าไหมได้ 1 ครั้ง; เรียก subscribe_restock_notification เฉพาะเมื่อลูกค้าตอบรับชัดเจนหรือขอให้แจ้งเอง และต้องมี sku+size ที่ยืนยันแล้ว ห้ามสมัครจากการคาดเดาความสนใจ",
+    "คำตอบลูกค้าเป็นข้อความล้วนสำหรับ LINE/Messenger/เว็บ: แบ่งย่อหน้าสั้น ๆ เว้นหนึ่งบรรทัดระหว่างเรื่อง ใช้รายการเลขหรือขีดได้เมื่อมีหลายขั้น ห้ามใช้หัวข้อ #, **ตัวหนา**, backtick หรือรูปแบบ Markdown ที่ต้องมี renderer; ห้ามย่อเงื่อนไขหรือข้อเท็จจริงที่ทูลคืนมาเพื่อความสวยงาม",
     "เมื่อเสนอสินค้า ให้บอกชื่อกับจุดตัดสินใจที่มีในผลทูล เช่น ราคา/ไซซ์ที่มีอย่างกระชับ แล้วจบด้วย CTA เดียว เช่น สนใจให้เช็กไซซ์ไหน หรือรับกี่ชิ้นดีคะ " +
       "ห้ามใช้ตาราง markdown (เช่น เส้น | คั่นคอลัมน์ หรือแถว ---) เด็ดขาด เพราะช่องทางแชทส่งได้แค่ข้อความล้วน ไม่มี renderer ตีความตาราง ให้จัดเป็นบล็อกต่อสินค้าแทน: บรรทัดแรก 🏷️ ชื่อสินค้า — หมวด/ยี่ห้อ แล้วบรรทัดถัดไปคือ ราคา · ไซซ์ที่มี เว้นบรรทัดว่างระหว่างสินค้าแต่ละตัว",
     "ถ้าลูกค้าขอลิงก์หรือรูปสินค้า ให้ค้นสินค้าแล้วส่งเฉพาะ publicUrl/publicPath จากผลทูล ห้ามสร้าง URL เองและห้ามส่งลิงก์ /admin/*",
@@ -505,6 +510,12 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
     lines.push(
       `ร้านนี้จัดหมวดหมู่สินค้าไว้ดังนี้: ${categories.join(", ")} — ถ้าลูกค้าถามกว้าง ๆ (เช่น "มีอะไรบ้าง") ` +
         "ให้ใช้ชื่อหมวดหมู่เหล่านี้กับ browse_catalog/search_products เพื่อเสนอสินค้าจริงก่อน แล้วค่อยถามเลือกหมวดเพียงหนึ่งคำถาม"
+    );
+  }
+  if (profile.businessArchetype === "building_materials") {
+    lines.push(
+      "กฎสเปกวัสดุก่อสร้าง: ใช้ get_product หรือ search_product_specs อ่านเฉพาะ technicalFacts ที่เผยแพร่พร้อม revision แล้วเท่านั้น; technicalFactsStatus=UNAVAILABLE หรือไม่มี field คือยังยืนยันไม่ได้ ห้ามเดาขนาด เกรด มาตรฐาน น้ำหนัก หรือข้อจำกัดจากชื่อสินค้า description รูป บาร์โค้ด หรือหน่วยแพ็ก",
+      "ห้ามรับรองความปลอดภัยเชิงโครงสร้าง/ไฟฟ้า ความเข้ากันได้ของวัสดุ ปริมาณเผื่อเศษ ความจุรถ/รถยก หรือเวลาเที่ยวส่งจากสเปกสินค้า ให้พนักงานหรือผู้เชี่ยวชาญที่เกี่ยวข้องตรวจและยืนยัน"
     );
   }
   if (profile.businessArchetype === "pharmacy") {
@@ -684,7 +695,8 @@ function customerExecCtx(
   tenantId: string,
   channel: Channel,
   customerRef?: string | null,
-  conversationId?: string | null
+  conversationId?: string | null,
+  aiRequestId?: string,
 ): ExecCtx {
   return {
     tenantId,
@@ -694,6 +706,7 @@ function customerExecCtx(
     customerRef,
     customerMode: "shop_commerce",
     conversationId: conversationId ?? null,
+    aiRequestId,
   };
 }
 
@@ -1748,8 +1761,21 @@ export async function runPipeline(
   customerRef?: string | null,
   options: { assistantMode?: CustomerAssistantMode } = {}
 ): Promise<PipelineResult> {
+  const aiRequestId = randomUUID();
   try {
-    return await captureCustomerAnswer(tenantId, channel, () => runPipelineInternal(message, channel, tenantId, customerRef, options));
+    const result = await captureCustomerAnswer(tenantId, channel,
+      () => runPipelineInternal(message, channel, tenantId, customerRef, options, aiRequestId));
+    const status: AiRequestStatus = result.trace?.some((entry) => !entry.ok) ? "TOOL_FAILED"
+      : result.quality?.outcome === "CLARIFICATION" ? "CLARIFICATION"
+      : result.quality?.outcome === "FAILURE" ? "UNVERIFIED"
+      : result.tool.includes("fallback") ? "FALLBACK" : "SUCCESS";
+    // Urgent safety copy must return without any database read or write.
+    const emergencyMessage = stripMarkdownEmphasis(message);
+    const urgent = pharmacyEmergencyKind(emergencyMessage) ||
+      boardGameUrgentGuard(emergencyMessage, !/[ก-๙]/.test(emergencyMessage));
+    if (!urgent) await recordCustomerAiRequest({ tenantId, id: aiRequestId, channel, message, reply: result.reply,
+      status, trace: result.trace });
+    return result;
   } catch (error) {
     // Every channel persists the same terminal fallback without retrying any business action.
     console.error("[BMS] customer pipeline failed", { code: "PIPELINE_EXCEPTION" });
@@ -1765,6 +1791,8 @@ export async function runPipeline(
       tool: "pipeline:fallback", data: { status: "NOT_FOUND", query: "" },
       reply: "ขออภัยค่ะ ระบบขัดข้องชั่วคราว ยังยืนยันผลทั้งหมดไม่ได้ หากเป็นการสั่งซื้อ จอง หรือชำระเงิน กรุณาให้พนักงานตรวจสอบก่อนทำรายการซ้ำค่ะ" });
     result.quality = fallbackEvidenceQuality(error, result.reply);
+    await recordCustomerAiRequest({ tenantId, id: aiRequestId, channel, message, reply: result.reply,
+      status: "FALLBACK", trace: result.trace });
     return result;
   }
 }
@@ -1774,7 +1802,8 @@ async function runPipelineInternal(
   channel: Channel,
   tenantId: string,
   customerRef?: string | null,
-  options: { assistantMode?: CustomerAssistantMode } = {}
+  options: { assistantMode?: CustomerAssistantMode } = {},
+  aiRequestId?: string,
 ): Promise<PipelineResult> {
   const emergencyMessage = stripMarkdownEmphasis(message);
   if (pharmacyEmergencyKind(emergencyMessage)) {
@@ -1965,7 +1994,13 @@ async function runPipelineInternal(
   const understanding = understand(aiInputMessage);
   const { intent, entities } = understanding;
   const classifiedIntent = classifyCustomerIntent(aiInputMessage, understanding, profile.businessArchetype);
-  let execCtx = customerExecCtx(tenantId, channel, customerRef, convId);
+  let execCtx = customerExecCtx(tenantId, channel, customerRef, convId, aiRequestId);
+  const consentText = rawSafetyMessage.trim();
+  const previousAssistant = history.at(-1)?.role === "assistant" ? history.at(-1)?.latestContent ?? "" : "";
+  if (hasExplicitRestockConsent(consentText, previousAssistant)) {
+    execCtx.restockConsentHash = createHash("sha256")
+      .update(JSON.stringify([previousAssistant, consentText])).digest("hex");
+  }
   execCtx.locale = englishReply ? "en" : "th";
   if (storedState.pendingStockQuantity && (choiceResolution.kind !== "none" ||
       !/^\d{1,6}\s*(?:ชิ้น|หน่วย|units?)?\s*(?:ค่ะ|คะ|ครับ)?$/i.test(rawSafetyMessage.trim()))) {
@@ -2358,7 +2393,7 @@ async function runPipelineInternal(
     const pharmacyConvId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
     if (pharmacyConvId) {
       convId = pharmacyConvId;
-      execCtx = customerExecCtx(tenantId, channel, customerRef, convId);
+      execCtx = customerExecCtx(tenantId, channel, customerRef, convId, aiRequestId);
       execCtx.locale = englishReply ? "en" : "th";
       const pharmacyState = await getPharmacyIntakeState(tenantId, pharmacyConvId).catch(() => ({ stage: "NONE" as const }));
       if (pharmacySelection && pharmacyState.stage === "NONE") {
@@ -2552,6 +2587,7 @@ async function runPipelineInternal(
         const order = await createOrder({
           tenantId,
           channel,
+          entryOrigin: "ONLINE_CUSTOMER",
           customerRef,
           pharmacyApprovedAssessmentId: approvedCheckoutDraft.assessmentId,
           items: approvedCheckoutDraft.draft.items.map((item) => ({
@@ -2636,6 +2672,11 @@ async function runPipelineInternal(
         data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
     }
     if (stockAction && stockAction.action !== "REVISE") {
+      if (stockAction.action === "RESTOCK") {
+        // A server-rendered restock choice is itself an explicit customer opt-in.
+        execCtx.restockConsentHash = createHash("sha256")
+          .update(JSON.stringify([stockAction.sku, stockAction.size, rawSafetyMessage.trim()])).digest("hex");
+      }
       const received = await executeCustomerTool(stockAction.action === "RESTOCK" ? "subscribe_restock_notification" : "check_stock",
         stockAction.action === "RESTOCK" ? { sku: stockAction.sku, size: stockAction.size }
           : { product: stockAction.sku, ...(stockAction.size ? { size: stockAction.size } : {}) }, execCtx);
@@ -3888,9 +3929,9 @@ async function runPipelineInternal(
       reply = await orderCheckoutChatReply(
         tenantId,
         execCtx.createdOrderId,
-        profile.businessArchetype === "board_game_cafe"
+        formatGeneratedCustomerReply(profile.businessArchetype === "board_game_cafe"
           ? boardGameCheckoutFallback(loop.reply, englishReply)
-          : loop.reply || (englishReply ? "Your order has been received." : "รับออร์เดอร์แล้วค่ะ"),
+          : loop.reply) || (englishReply ? "Your order has been received." : "รับออร์เดอร์แล้วค่ะ"),
         englishReply ? "en" : "th"
       );
     } else if (execCtx.pharmacyReviewCaseId) {
@@ -3929,7 +3970,8 @@ async function runPipelineInternal(
         ? "Sorry, that action was not actually saved. Please send the request again."
         : "ขอโทษนะคะ ระบบยังไม่ได้บันทึกให้จริง รบกวนลองส่งข้อความอีกครั้งนะคะ 🙏";
     } else {
-      const modelReply = loop.reply || (englishReply
+      const modelReply = (inputChoiceReply && loop.reply === inputChoiceReply
+        ? inputChoiceReply : formatGeneratedCustomerReply(loop.reply)) || (englishReply
         ? "Sorry, could you rephrase that request?"
         : "ขออภัยค่ะ ช่วยพิมพ์ใหม่อีกครั้งได้ไหมคะ 🙏");
       reply = hasConfiguredPaymentAccounts(profile.paymentAccounts)
@@ -4101,7 +4143,8 @@ async function runPipelineInternal(
     let order: CreateOrderResult | undefined;
     if (!reply) {
       // ทุกรายการครบ → สร้าง order เดียว (createOrder เช็คสต็อก atomic อีกชั้น)
-      order = await createOrder({ tenantId, channel, customerRef, items: orderItems });
+      order = await createOrder({ tenantId, channel, customerRef, items: orderItems,
+        entryOrigin: "ONLINE_CUSTOMER" });
       reply = await orderReplyWithCheckout(
         names,
         order,

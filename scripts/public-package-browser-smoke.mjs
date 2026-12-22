@@ -45,7 +45,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     try {
       await page.goto(`${base}/#pricing`, { waitUntil: 'domcontentloaded' });
-      const comparisonName = lang === 'th' ? 'เปรียบเทียบแพ็กเกจ BMS' : 'Compare BMS plans';
+      const comparisonName = lang === 'th' ? 'เปรียบเทียบแพ็กเกจ BMS POS+' : 'Compare BMS POS+ plans';
       const region = page.getByRole('region', { name: comparisonName });
       const table = page.getByRole('table', { name: comparisonName });
       await table.getByText('Growth', { exact: true }).waitFor({ state: 'attached' });

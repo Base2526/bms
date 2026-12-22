@@ -40,6 +40,13 @@ import {
   upsertProductCatalogVariant,
 } from "@/lib/bms/productConfiguration";
 import { getProductStockPolicy } from "@/lib/bms/productStockPolicies";
+import { allowedLocationIdsForUser, userCanAccessLocation } from "@/lib/bms/locations";
+
+async function readLocationScope(ctx: any): Promise<string[] | null> {
+  const actorId = String(ctx?.admin?.id ?? "");
+  if (!actorId) return [];
+  return allowedLocationIdsForUser(getTenantId(ctx), actorId);
+}
 
 function toGqlError(err: any): never {
   // ทุก error จาก service ถูกห่อเป็น 400 เหมือนกันหมด ทั้งที่บางอันไม่ใช่ความผิด
@@ -47,14 +54,22 @@ function toGqlError(err: any): never {
   // ต้องเหลือร่องรอยจริงไว้ใน log ของ server ไม่งั้นเหลือแค่ 400 เปล่า ๆ ให้ไล่
   if (err?.code || err?.detail || err?.stack) {
     console.error("[bmsProducts] resolver error", {
-      code: err?.code ?? null,          // SQLSTATE ถ้ามาจาก pg
-      detail: err?.detail ?? null,
-      message: err?.message ?? null,
+      sqlstate: typeof err?.code === "string" && /^[0-9A-Z]{5}$/.test(err.code) ? err.code : null,
     });
   }
   throw new GraphQLError(err?.message || "operation failed", {
     extensions: { code: "BAD_USER_INPUT", http: { status: 400 } },
   });
+}
+
+/** A branch-restricted actor may only change stock in a branch they are assigned to. */
+async function assertStockLocationAccess(ctx: any, locationId: string | null | undefined): Promise<void> {
+  const actorId = String(ctx?.admin?.id ?? "");
+  if (!actorId || !(await userCanAccessLocation(getTenantId(ctx), actorId, locationId))) {
+    throw new GraphQLError("ไม่มีสิทธิ์จัดการสต็อกของสาขานี้", {
+      extensions: { code: "FORBIDDEN", http: { status: 403 } },
+    });
+  }
 }
 
 const shapeVariant = (r: {
@@ -133,7 +148,7 @@ export const bmsProductsResolvers = {
     },
     async bmsLowStock(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "product.view");
-      const rows = await listLowStock(getTenantId(ctx));
+      const rows = await listLowStock(getTenantId(ctx), null, await readLocationScope(ctx));
       return rows.map((row) => ({
         ...row,
         locationId: row.location_id,
@@ -147,7 +162,7 @@ export const bmsProductsResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "product.view");
-      return listMovements(getTenantId(ctx), args.sku, args.size ?? null, args.limit ?? 50);
+      return listMovements(getTenantId(ctx), args.sku, args.size ?? null, args.limit ?? 50, await readLocationScope(ctx));
     },
     async bmsVariantReservations(
       _p: unknown,
@@ -166,7 +181,7 @@ export const bmsProductsResolvers = {
         });
       }
       try {
-        return await listVariantReservations(getTenantId(ctx), sku, size);
+        return await listVariantReservations(getTenantId(ctx), sku, size, await readLocationScope(ctx));
       } catch (err) {
         toGqlError(err);
       }
@@ -224,7 +239,6 @@ export const bmsProductsResolvers = {
       const auth = requireAuth(ctx);
       try {
         const p = await upsertProduct(getTenantId(ctx), args.input, auth.author_id);
-        await audit(ctx, "product.upsert", args.input?.sku, { name: args.input?.name });
         return p;
       } catch (err) {
         toGqlError(err);
@@ -277,7 +291,6 @@ export const bmsProductsResolvers = {
       const ok = args.active
         ? true
         : await setProductActive(getTenantId(ctx), args.sku, false, auth.author_id);
-      if (ok) await audit(ctx, "product.active", args.sku, { active: args.active });
       return ok;
     },
     async bmsPublishProduct(_p: unknown, args: { sku: string }, ctx: any) {
@@ -375,11 +388,12 @@ export const bmsProductsResolvers = {
     },
     async bmsAdjustStock(
       _p: unknown,
-      args: { sku: string; size: string; delta: number; note?: string; locationId: string },
+      args: { sku: string; size: string; delta: number; note?: string; locationId: string; idempotencyKey?: string | null },
       ctx: any
     ) {
       await requirePermission(ctx, "stock.adjust");
       const auth = requireAuth(ctx);
+      await assertStockLocationAccess(ctx, args.locationId);
       try {
         const row = await adjustStock(
           getTenantId(ctx),
@@ -389,11 +403,9 @@ export const bmsProductsResolvers = {
           args.note ?? null,
           `admin:${ctx?.admin?.email ?? ctx?.admin?.id ?? "?"}`,
           auth.author_id,
-          args.locationId
+          args.locationId,
+          args.idempotencyKey ?? null
         );
-        await audit(ctx, "stock.adjust", args.sku, {
-          locationId: args.locationId, size: args.size, delta: args.delta,
-        });
         return shapeVariant(row);
       } catch (err) {
         toGqlError(err);
@@ -406,6 +418,7 @@ export const bmsProductsResolvers = {
     ) {
       await requirePermission(ctx, "stock.adjust");
       const auth = requireAuth(ctx);
+      await assertStockLocationAccess(ctx, args.locationId);
       try {
         const row = await setReorderPoint(
           getTenantId(ctx), args.sku, args.size, args.reorderPoint, auth.author_id, args.locationId

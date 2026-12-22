@@ -1,0 +1,95 @@
+name: Browser smokes on disposable fixtures
+
+# This job is deliberately manual and only runs on a runner labelled for
+# disposable browser fixtures. It fails closed if the fixture is absent.
+on:
+  workflow_dispatch:
+    inputs:
+      group:
+        description: Dedicated local fixture to exercise
+        required: true
+        type: choice
+        options:
+          - isolated-checkout
+          - isolated-retail
+          - isolated-installer
+          - isolated-monthly
+          - isolated-costing
+
+jobs:
+  isolated-browser:
+    if: inputs.group != 'isolated-checkout'
+    runs-on: [self-hosted, bms-disposable-browser]
+    timeout-minutes: 100
+    env:
+      BMS_BROWSER_DISPOSABLE: '1'
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: ${{ vars.BMS_BROWSER_TEST_DB_PORT }}
+      POSTGRES_DB: ${{ vars.BMS_BROWSER_TEST_DB_NAME }}
+      POSTGRES_USER: ${{ vars.BMS_BROWSER_TEST_DB_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.BMS_BROWSER_TEST_DB_PASSWORD }}
+      BMS_SMOKE_JWT_SECRET: ${{ secrets.BMS_BROWSER_TEST_JWT_SECRET }}
+      BMS_LIVE_COSTING_FIXTURE: ${{ vars.BMS_BROWSER_TEST_COSTING_FIXTURE }}
+      BMS_SMOKE_URL: ${{ inputs.group == 'isolated-costing' && vars.BMS_BROWSER_TEST_COSTING_ORIGIN || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            packages/realtime/package-lock.json
+      - name: Install realtime dependencies
+        working-directory: packages/realtime
+        run: npm ci --omit=dev
+      - name: Install Web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Install test browsers
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium firefox
+      - name: Verify catalog
+        working-directory: apps/web
+        run: npm run browser:catalog
+      - name: Run only the selected disposable fixture group
+        run: node scripts/run-browser-smokes.mjs --group "${{ inputs.group }}"
+
+      # Private fixture logs/screenshots can include credentials or synthetic
+      # account tokens. Do not upload .test-output from this job.
+
+  checkout-browser:
+    if: inputs.group == 'isolated-checkout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            packages/realtime/package-lock.json
+      - name: Install realtime dependencies
+        working-directory: packages/realtime
+        run: npm ci --omit=dev
+      - name: Install Web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Install test browser
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium
+      - name: Run signed checkout against a fresh synthetic PostgreSQL container
+        env:
+          BMS_BROWSER_DISPOSABLE: '1'
+        run: node scripts/run-browser-smokes.mjs --group isolated-checkout
+      - name: Upload checkout failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bms-checkout-browser-failure-${{ github.sha }}
+          path: .test-output/browser-smokes/
+          if-no-files-found: ignore
+          retention-days: 3
+      # The bearer link in a trace is unusable after the tmpfs DB is removed.

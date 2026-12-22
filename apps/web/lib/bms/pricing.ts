@@ -13,6 +13,21 @@
 
 import { crossSkuGiftPricing, normalizeCrossSkuPromotion, type CrossSkuPromotion, type GiftSaleEvidence } from "@pos-core/crossSkuPromotion";
 
+type WeightedKgSnapshot = { rateCents: string; basisGrams: 1000; revisionNo: number;
+  labels: Array<{barcode:string;copies:number;grams:number}>; rounding: "HALF_UP_PER_LABEL" };
+
+function readWeightedKgSnapshot(raw: unknown): WeightedKgSnapshot | null {
+  let value = raw;
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return null; } }
+  const item = value && typeof value === "object" ? (value as Record<string,unknown>).weightedKg : null;
+  if (!item || typeof item !== "object") return null;
+  const snapshot = item as Record<string,unknown>;
+  if (snapshot.basisGrams !== 1000 || snapshot.rounding !== "HALF_UP_PER_LABEL"
+    || typeof snapshot.rateCents !== "string" || !/^\d+$/.test(snapshot.rateCents)
+    || !Array.isArray(snapshot.labels)) return null;
+  return snapshot as WeightedKgSnapshot;
+}
+
 export type PriceTier = {
   /** ซื้อครบกี่หน่วยฐานถึงได้ราคานี้ */
   minQty: number;
@@ -105,8 +120,8 @@ export function normalizePricingSnapshot(raw: unknown): PricingSnapshot {
     ...(crossSkuGifts.length ? { crossSkuGifts } : {}) };
 }
 
-export type RemainingPricingLine = {
-  id: number;
+export type RemainingPricingLine<TId extends string | number = number> = {
+  id: TId;
   sku: string;
   size: string;
   /** จำนวนหน่วยฐานในบรรทัดเดิม */
@@ -117,6 +132,8 @@ export type RemainingPricingLine = {
   receiptUnitPrice: number;
   packUnitPrice: number | null;
   pricingSnapshot: unknown;
+  /** Frozen line_amount is the return allocation authority for measured sales. */
+  lineAmount?: number;
   /** Server-owned restaurant line group; ordinary retail return behavior is unchanged. */
   promotionGroup?: string;
 };
@@ -128,14 +145,14 @@ export type RemainingPricingLine = {
  * ส่งของ SKU เหมือนตอนสร้างออร์เดอร์ ส่วน BASE ต้องทดสอบราคาส่ง/โปรใหม่จากจำนวน
  * คงเหลือทั้งหมด ไม่ใช่รักษาราคาที่เคยผ่านขั้นต่ำไว้ตลอดอายุบิล
  */
-export function priceRemainingLines(
-  lines: RemainingPricingLine[],
-  additionalReturns: ReadonlyMap<number, number> = new Map()
+export function priceRemainingLines<TId extends string | number>(
+  lines: RemainingPricingLine<TId>[],
+  additionalReturns: ReadonlyMap<TId, number> = new Map()
 ): {
   pricingSubtotal: number;
   shelfSubtotal: number;
   pricingDiscount: number;
-  lines: Array<{ id: number; remainingPackQty: number; amount: number; shelfAmount: number }>;
+  lines: Array<{ id: TId; remainingPackQty: number; amount: number; shelfAmount: number }>;
 } {
   const remaining = lines.map((line) => {
     const originalPackQty = Math.max(1, Math.trunc(Number(line.packQty)));
@@ -154,7 +171,7 @@ export function priceRemainingLines(
     qtyBySku.set(line.sku, (qtyBySku.get(line.sku) ?? 0) + line.remainingBaseQty);
   }
 
-  const promotionAmounts = new Map<number, number>();
+  const promotionAmounts = new Map<TId, number>();
   const promotionGroups = new Map<string, typeof remaining>();
   for (const line of remaining) {
     const snapshot = normalizePricingSnapshot(line.pricingSnapshot);
@@ -178,6 +195,17 @@ export function priceRemainingLines(
     }
   }
   const priced = remaining.map((line) => {
+    const weighted = readWeightedKgSnapshot(line.pricingSnapshot);
+    if (weighted) {
+      if (line.lineAmount == null || !Number.isSafeInteger(Math.round(line.lineAmount * 100))) {
+        throw new Error("WEIGHTED_RETURN_SNAPSHOT_INVALID");
+      }
+      const originalCents = BigInt(Math.round(line.lineAmount * 100));
+      const keptCents = (originalCents * BigInt(line.remainingPackQty) + BigInt(line.packQty) / 2n)
+        / BigInt(line.packQty);
+      const amount = Number(keptCents) / 100;
+      return {id:line.id,remainingPackQty:line.remainingPackQty,amount,shelfAmount:amount};
+    }
     const shelfAmount = round2(line.receiptUnitPrice * line.remainingPackQty);
     if (line.packUnitPrice != null) {
       return {
@@ -204,7 +232,8 @@ export function priceRemainingLines(
   });
   const giftRules = remaining.flatMap((l) => normalizePricingSnapshot(l.pricingSnapshot).crossSkuGifts?.map((e) => e.rule) ?? []);
   const gifts = crossSkuGiftPricing(remaining.map((l) => ({ sku: l.sku, size: l.size,
-    qty: l.remainingBaseQty, unitPrice: l.receiptUnitPrice, eligible: l.packUnitPrice == null })), giftRules);
+    qty: l.remainingBaseQty, unitPrice: l.receiptUnitPrice,
+    eligible: l.packUnitPrice == null && !readWeightedKgSnapshot(l.pricingSnapshot) })), giftRules);
   priced.forEach((l, index) => { l.amount = round2(Math.max(0, l.amount - gifts.discounts[index])); });
   const pricingSubtotal = round2(priced.reduce((sum, line) => sum + line.amount, 0));
   const shelfSubtotal = round2(priced.reduce((sum, line) => sum + line.shelfAmount, 0));

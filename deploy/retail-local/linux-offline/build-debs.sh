@@ -14,7 +14,7 @@ output_dir=$4
 source_root=$(cd "$(dirname "$0")" && pwd)
 
 [[ $version =~ ^[A-Za-z0-9.+~-]{1,64}$ ]] || { echo "invalid version" >&2; exit 2; }
-[[ -f $bundle_root/compose.yml && -f $bundle_root/release.json && -f $bundle_root/shop-archetypes.json ]] || {
+[[ -f $bundle_root/compose.yml && -f $bundle_root/release.json && -f $bundle_root/shop-archetypes.json && -f $bundle_root/lan/Caddyfile ]] || {
   echo "invalid server bundle" >&2; exit 2;
 }
 [[ -f $pos_deb ]] || { echo "missing POS deb" >&2; exit 2; }
@@ -60,19 +60,22 @@ stage_payload() {
   install -d -m 0755 \
     "$stage/DEBIAN" \
     "$stage/opt/bms-retail-local/images" \
+    "$stage/opt/bms-retail-local/lan" \
     "$stage/usr/lib/bms-retail-local" \
     "$stage/usr/bin" \
     "$stage/lib/systemd/system"
   install -m 0644 "$bundle_root/compose.yml" "$stage/opt/bms-retail-local/compose.yml"
   install -m 0644 "$bundle_root/release.json" "$stage/opt/bms-retail-local/release.json"
   install -m 0644 "$bundle_root/shop-archetypes.json" "$stage/opt/bms-retail-local/shop-archetypes.json"
+  install -m 0644 "$bundle_root/lan/Caddyfile" "$stage/opt/bms-retail-local/lan/Caddyfile"
   install -m 0644 "$image_archive" "$stage/opt/bms-retail-local/images/$(basename "$image_archive")"
   (
     cd "$stage/opt/bms-retail-local"
     sha256sum "images/$(basename "$image_archive")" >image.sha256
   )
   install -m 0644 "$source_root/common.sh" "$stage/usr/lib/bms-retail-local/common.sh"
-  for command in setup start stop status doctor backup; do
+  install -m 0644 "$source_root/lan.sh" "$stage/usr/lib/bms-retail-local/lan.sh"
+  for command in setup start stop status doctor backup lan; do
     install -m 0755 "$source_root/bms-retail-local-$command" "$stage/usr/bin/bms-retail-local-$command"
   done
   install -m 0644 "$source_root/bms-retail-local.service" "$stage/lib/systemd/system/bms-retail-local.service"
@@ -85,18 +88,18 @@ build_package() {
   local package_name output_name description dependencies
   stage_payload "$stage"
 
-  dependencies='bash, ca-certificates, curl, jq, openssl, tar'
+  dependencies='bash, ca-certificates, curl, jq, openssl, tar, iproute2, iptables'
   if [[ $kind == server-pos ]]; then
     package_name=bms-retail-local-server-pos
-    output_name="BMS-Retail-Local-Server-POS-$version-linux-x64.deb"
-    description='BMS Retail Local offline server with BMS POS installer'
+    output_name="BMS-POS-Plus-Retail-Local-Server-POS-$version-linux-x64.deb"
+    description='BMS POS+ Retail Local offline server with BMS POS+ installer'
     install -m 0644 "$pos_deb" "$stage/opt/bms-retail-local/BMS-POS.deb"
     dependencies="$dependencies, $pos_dependencies"
     conflicts='bms-retail-local-server'
   else
     package_name=bms-retail-local-server
-    output_name="BMS-Retail-Local-Server-$version-linux-x64.deb"
-    description='BMS Retail Local offline server'
+    output_name="BMS-POS-Plus-Retail-Local-Server-$version-linux-x64.deb"
+    description='BMS POS+ Retail Local offline server'
     conflicts='bms-retail-local-server-pos'
   fi
 
@@ -112,8 +115,9 @@ Recommends: docker.io, docker-compose-v2
 Conflicts: $conflicts
 Provides: bms-retail-local
 Description: $description
- Includes pinned Web, WebSocket, PostgreSQL and Redis images for an offline
- single-shop Retail Local deployment. Application services bind to loopback.
+ Includes pinned Web, WebSocket, PostgreSQL, Redis and LAN gateway images for an
+ offline single-shop Retail Local deployment. Application services bind to loopback;
+ shop-LAN access is an explicit HTTPS-only step (bms-retail-local-lan).
 EOF
 
   chmod -R go-w "$stage"

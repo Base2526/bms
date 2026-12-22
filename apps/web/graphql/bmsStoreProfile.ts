@@ -13,6 +13,8 @@ import {
 import { getVatSettings } from "@/lib/bms/taxDocuments";
 import { updateTenantIdentity } from "@/lib/bms/platform";
 import { getOnboardingProgress, updateOnboardingProgress } from "@/lib/bms/onboarding";
+import { getGoLiveReadiness } from "@/lib/bms/goLiveReadiness";
+import { loadPermissions } from "@/lib/bms/permissions";
 import { listLocationsForUser } from "@/lib/bms/locations";
 import { listEmergencyFacilities, upsertEmergencyFacility, deactivateEmergencyFacility,
   EmergencyFacilityError, type EmergencyFacilityInput } from "@/lib/bms/emergencyFacilities";
@@ -67,13 +69,21 @@ export const bmsStoreProfileResolvers = {
       requireTenantAdmin(ctx);
       return getOnboardingProgress(getTenantId(ctx));
     },
+    async bmsGoLiveReadiness(_p: unknown, _a: unknown, ctx: any) {
+      requireTenantAdmin(ctx);
+      return getGoLiveReadiness(getTenantId(ctx), await loadPermissions(ctx));
+    },
   },
   Mutation: {
+    // Store configuration that customer emergency replies quote: shop Administrator (or verified
+    // platform admin) like the rest of Settings → store, not any admin-scope login.
     async bmsUpsertEmergencyFacility(_p: unknown, args: { input: EmergencyFacilityInput }, ctx: any) {
+      await requireTenantSettingsAdministrator(ctx);
       const actorId = facilityActor(ctx);
       return facilityMutation(() => upsertEmergencyFacility(getTenantId(ctx), actorId, args.input));
     },
     async bmsDeactivateEmergencyFacility(_p: unknown, args: { id: string; confirmed: boolean }, ctx: any) {
+      await requireTenantSettingsAdministrator(ctx);
       const actorId = facilityActor(ctx);
       if (args.confirmed !== true) throw new GraphQLError("Confirmation required", { extensions: { code: "BAD_USER_INPUT" } });
       return facilityMutation(() => deactivateEmergencyFacility(getTenantId(ctx), actorId, args.id));

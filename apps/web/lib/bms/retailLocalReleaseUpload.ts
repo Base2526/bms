@@ -19,7 +19,12 @@ const ALLOWED_FIELDS = new Set([
   "isLatest",
   "minOs",
   "releaseNotes",
+  "sha256",
 ]);
+const REQUIRED_BEFORE_FILE = [
+  "platform", "packageType", "version", "channel", "status",
+  "accessLevel", "isLatest", "minOs", "sha256",
+] as const;
 
 export class RetailLocalReleaseUploadError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -56,10 +61,15 @@ function uploadError(error: unknown): RetailLocalReleaseUploadError {
  */
 export async function parseRetailLocalReleaseUploadStream(
   source: NodeJS.ReadableStream,
-  requestHeaders: MultipartHeaders
+  requestHeaders: MultipartHeaders,
+  options: { maxBytes?: number; allowedFields?: readonly string[]; requiredBeforeFile?: readonly string[] } = {},
 ): Promise<ParsedRetailLocalReleaseUpload> {
   const fields: Record<string, string> = {};
-  const limit = maxReleaseBytes();
+  // The raw multipart transport is shared with the separate BMS Kiosk release
+  // workflow. The default preserves the Retail Local field/size contract.
+  const allowedFields = options.allowedFields ? new Set(options.allowedFields) : ALLOWED_FIELDS;
+  const requiredBeforeFile = options.requiredBeforeFile ?? REQUIRED_BEFORE_FILE;
+  const limit = options.maxBytes ?? maxReleaseBytes();
   let fileSeen = false;
   let parseFailure: RetailLocalReleaseUploadError | null = null;
   let storedFile: PendingStoredFile | null = null;
@@ -82,10 +92,10 @@ export async function parseRetailLocalReleaseUploadStream(
       limits: {
         fileSize: limit,
         files: 1,
-        fields: ALLOWED_FIELDS.size,
+        fields: allowedFields.size,
         // Busboy emits partsLimit when the counter reaches (not exceeds) the
         // configured value, so reserve one sentinel beyond metadata fields + file.
-        parts: ALLOWED_FIELDS.size + 2,
+        parts: allowedFields.size + 2,
         fieldSize: MAX_FIELD_BYTES,
       },
     });
@@ -96,7 +106,11 @@ export async function parseRetailLocalReleaseUploadStream(
   }
 
   parser.on("field", (name, value, info) => {
-    if (!ALLOWED_FIELDS.has(name)) {
+    if (fileSeen) {
+      fail(new RetailLocalReleaseUploadError("all release metadata must appear before the file"));
+      return;
+    }
+    if (!allowedFields.has(name)) {
       fail(new RetailLocalReleaseUploadError(`unexpected field: ${name}`));
       return;
     }
@@ -121,6 +135,12 @@ export async function parseRetailLocalReleaseUploadStream(
     }
 
     fileSeen = true;
+    const missing = requiredBeforeFile.filter((field) => !fields[field]);
+    if (missing.length > 0) {
+      fail(new RetailLocalReleaseUploadError(`metadata must precede file: ${missing.join(", ")}`));
+      file.resume();
+      return;
+    }
     file.once("limit", () => {
       fail(new RetailLocalReleaseUploadError(`release file exceeds ${limit} bytes`, 413));
     });
@@ -152,11 +172,11 @@ export async function parseRetailLocalReleaseUploadStream(
       source.pipe(parser);
     });
 
+    if (parseFailure) throw parseFailure;
     if (!fileSeen || !storedPromise) {
       throw new RetailLocalReleaseUploadError("file is required");
     }
     storedFile = await storedPromise;
-    if (parseFailure) throw parseFailure;
     return { fields, storedFile };
   } catch (error) {
     if (typeof (source as Readable).destroy === "function") {

@@ -11,6 +11,19 @@ import type { ThemeMode } from "@/lib/theme";
 import { getLangCookie, setLangCookie, isLang } from "@/lib/lang";
 import { useI18n } from "@/lib/i18nContext";
 import { useSessionCtx } from "@/lib/session-context";
+import styles from "./profile.module.css";
+
+const permissionGroups = [
+  { key: "care", prefixes: ["clinic", "pharmacy"] },
+  { key: "operations", prefixes: ["operations", "retail_local", "location"] },
+  { key: "catalog", prefixes: ["product", "stock", "inventory", "purchase"] },
+  { key: "sales", prefixes: ["order", "quotation", "shipping", "coupon"] },
+  { key: "pos", prefixes: ["pos", "restaurant", "board_game", "retail"] },
+  { key: "channels", prefixes: ["inbox", "delivery"] },
+  { key: "customers", prefixes: ["customer", "member", "loyalty", "followup", "retention"] },
+  { key: "finance", prefixes: ["payment", "storecredit", "ar", "commission", "tax", "etax", "expense", "bank_reconciliation"] },
+  { key: "admin", prefixes: ["report", "action", "user", "ai_quality", "support"] },
+] as const;
 
 const Q = gql`
   query {
@@ -55,11 +68,36 @@ export default function Page() {
   const [uploadAvatar, { loading: uploadingAvatar }] = useMutation(M_UPLOAD_AVATAR);
   const [updateMe, { loading: saving }] = useMutation(M_UPDATE_ME);
   const [avatarUrl, setAvatarUrl] = useState<string>("");
+  const [permissionSearch, setPermissionSearch] = useState("");
   const { setTheme } = useTheme();
   const { refreshSession } = useSessionCtx();
   const router = useRouter();
 
   const me = data?.bmsMe;
+  const permissions: string[] = me?.permissions || [];
+  const search = permissionSearch.trim().toLocaleLowerCase();
+  const visiblePermissions = search
+    ? permissions.filter((permission) => permission.toLocaleLowerCase().includes(search))
+    : permissions;
+  const groupedPermissions: { key: string; permissions: string[] }[] = permissionGroups.map((group) => ({
+    key: group.key,
+    permissions: visiblePermissions.filter((permission) => group.prefixes.some((prefix) => permission.startsWith(`${prefix}.`))),
+  }));
+  const otherPermissions = visiblePermissions.filter((permission) =>
+    !permissionGroups.some((group) => group.prefixes.some((prefix) => permission.startsWith(`${prefix}.`))));
+  if (otherPermissions.length) groupedPermissions.push({ key: "other", permissions: otherPermissions });
+  const permissionGroupLabels: Record<string, string> = {
+    care: t("admin_profile.permissions_group_care"),
+    operations: t("admin_profile.permissions_group_operations"),
+    catalog: t("admin_profile.permissions_group_catalog"),
+    sales: t("admin_profile.permissions_group_sales"),
+    pos: t("admin_profile.permissions_group_pos"),
+    channels: t("admin_profile.permissions_group_channels"),
+    customers: t("admin_profile.permissions_group_customers"),
+    finance: t("admin_profile.permissions_group_finance"),
+    admin: t("admin_profile.permissions_group_admin"),
+    other: t("admin_profile.permissions_group_other"),
+  };
 
   useEffect(() => {
     if (!me) return;
@@ -273,14 +311,36 @@ export default function Page() {
               )}
             </Card>
 
-            <Card title={<><SafetyOutlined /> {t("admin_profile.permissions_card_title", { count: me.permissions?.length || 0 })}</>}>
-              {me.permissions?.length ? (
-                <Space wrap size={[8, 8]}>
-                  {me.permissions.map((p: string) => <Tag key={p}>{p}</Tag>)}
-                </Space>
-              ) : (
-                <Empty description={t("admin_profile.no_permissions")} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-              )}
+          </Col>
+          <Col span={24}>
+            <Card title={<><SafetyOutlined /> {t("admin_profile.permissions_card_title", { count: permissions.length })}</>}>
+              {permissions.length ? (
+                <>
+                  <Input.Search
+                    className={styles.permissionSearch}
+                    allowClear
+                    value={permissionSearch}
+                    onChange={(event) => setPermissionSearch(event.target.value)}
+                    placeholder={t("admin_profile.permissions_search")}
+                    aria-label={t("admin_profile.permissions_search")}
+                  />
+                  {visiblePermissions.length ? (
+                    <div className={styles.permissionGrid}>
+                      {groupedPermissions.filter((group) => group.permissions.length).map((group) => (
+                        <section className={styles.permissionGroup} key={group.key}>
+                          <div className={styles.permissionGroupHeader}>
+                            <strong>{permissionGroupLabels[group.key]}</strong>
+                            <Tag className={styles.permissionCount}>{group.permissions.length}</Tag>
+                          </div>
+                          <div className={styles.permissionTags}>
+                            {group.permissions.map((permission) => <Tag key={permission}>{permission}</Tag>)}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  ) : <Empty description={t("admin_profile.permissions_no_match")} image={Empty.PRESENTED_IMAGE_SIMPLE} />}
+                </>
+              ) : <Empty description={t("admin_profile.no_permissions")} image={Empty.PRESENTED_IMAGE_SIMPLE} />}
             </Card>
           </Col>
         </Row>

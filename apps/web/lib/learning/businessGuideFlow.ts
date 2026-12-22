@@ -1,6 +1,6 @@
 import type { TrackId } from "./catalog";
 
-export type BusinessTrackId = Exclude<TrackId, "inventory">;
+export type BusinessTrackId = Exclude<TrackId, "inventory" | "kiosk" | "tax-accounting" | "getting-started">;
 export type GuideLang = "th" | "en";
 export type GuideCopy = Record<GuideLang, string>;
 export type GuideTone = "green" | "orange" | "red" | "purple";
@@ -51,6 +51,93 @@ const node = (
 ): BusinessFlowNode => ({ target, icon, title, description, narration, ...options });
 
 export const businessGuideFlows: Record<BusinessTrackId, BusinessGuideConfig> = {
+  "pet-supply": {
+    eyebrow: "PET SUPPLY · RETAIL POS",
+    heading: bi("จากถุงอาหารสัตว์ถึงบิลและสต็อกที่ตรวจได้", "From pet-food bag to verified bill and stock"),
+    description: bi("ตั้งสินค้าและล็อตจริง ขายด้วย Retail POS แล้วตรวจใบเสร็จ สต็อก และกะ", "Configure real products and lots, sell through retail POS, then verify receipt, stock and shift."),
+    flowTitle: bi("Flow ร้านขายอาหารสัตว์", "Pet supply workflow"),
+    flowNote: bi("pet_supply เป็น preset; ล็อต FEFO ขนาดบรรจุ และช่องทางขายต้องตั้งที่สินค้า", "pet_supply is a preset; configure lots, FEFO evidence, packs and sales surfaces per product."),
+    lanes: [
+      [
+        node("shop", "▣", bi("ร้าน / สาขา / คน", "Shop / branch / staff"), bi("สิทธิ์และ PIN", "Permissions and PIN"), bi("เลือก pet_supply ตั้งสาขา พนักงาน สิทธิ์ PIN และเครื่อง POS ก่อนขาย", "Choose pet_supply and configure branch, staff, permissions, PIN and register before selling.")),
+        node("product", "◆", bi("SKU / ขนาด / แพ็ก", "SKU / size / pack"), bi("ราคาแต่ละขนาด", "Price for each size"), bi("บาร์โค้ด variant และ Product Pack ต้องตรงฉลากจริง พร้อมราคาแต่ละขนาดที่ตรวจแล้ว", "Barcode, variant and Product Pack must match physical labels, with a verified price for each size.")),
+        node("receive", "⬢", bi("รับเข้า / ล็อต", "Receive / lot"), bi("สาขาและวันหมดอายุ", "Branch and expiry"), bi("รับของเข้าที่สาขาจริงพร้อมล็อตและวันหมดอายุ แล้วตรวจยอดพร้อมขาย", "Receive into the physical branch with lot and expiry, then check sellable stock.")),
+        node("shift", "▣", bi("เปิดกะ", "Open shift"), bi("ผู้ขายและเงินตั้งต้น", "Cashier and float"), bi("พนักงานเปิดกะบนเครื่องที่จับคู่ ตรวจเงินตั้งต้นและสาขา", "The cashier opens a shift on the paired register and checks float and branch.")),
+        node("sale", "▥", bi("สแกน / ขาย", "Scan / sell"), bi("ตรวจแพ็กและสต็อก", "Check pack and stock"), bi("POS ตรวจ SKU ขนาด ราคาแพ็ก สต็อกสาขาและล็อตที่ขายได้ก่อนยืนยัน", "POS checks SKU, size, pack price, branch stock and eligible lot before settlement.")),
+        node("receipt", "✓", bi("ใบเสร็จ / ตัดสต็อก", "Receipt / stock"), bi("ยอดจากบิลจริง", "Actual bill amount"), bi("ขายสำเร็จแล้วตรวจใบเสร็จ movement ยอดคงเหลือ และรายงานกะ", "After success, verify receipt, movement, remaining stock and shift report."), { tone: "green" }),
+      ],
+      [
+        node("customer", "●", bi("ลูกค้าถาม / ซื้อซ้ำ", "Ask / reorder"), bi("ประวัติที่ตรวจได้", "Verified history"), bi("AI ตรวจ catalog แพ็ก ราคา สต็อก และออร์เดอร์ที่ผูกลูกค้าจริงก่อนตอบหรือ reorder", "AI checks catalog, packs, prices, stock and linked prior orders before replying or reordering."), { ai: "customer" }),
+        node("order", "▰", bi("ออร์เดอร์ออนไลน์", "Online order"), bi("ช่องทางที่เปิดจริง", "Enabled channel"), bi("ออร์เดอร์ออนไลน์ต้องใช้ช่องทางที่เชื่อมจริงและยืนยันรายการก่อน backend ตรวจอีกครั้ง", "Online orders require a connected channel and confirmed items before backend validation.")),
+        node("restock", "◇", bi("แจ้งของเข้า", "Restock notice"), bi("ลูกค้ายินยอม", "Customer consent"), bi("สมัครแจ้งเมื่อสินค้าเข้าสต็อกได้หลังลูกค้ายินยอมชัดเจน", "Subscribe to restock notices only after explicit customer consent.")),
+      ],
+      [
+        node("return", "↶", bi("คืน / Void", "Return / void"), bi("บิลเดิมและผู้อนุมัติ", "Original bill and approver"), bi("คืนจากบิลเดิมและตรวจล็อต; Void ต้องมี PIN ผู้อนุมัติอีกคน", "Return from the original bill with lot reconciliation; void needs a second approver PIN."), { tone: "red" }),
+        node("owner", "▥", bi("ตรวจยอด / ตัดสินใจ", "Review / decide"), bi("รายงานตามสิทธิ์", "Permission-scoped reports"), bi("เจ้าของตรวจยอดขาย สต็อก ล็อต และกะจากหลักฐานจริง การเปลี่ยนยอดต้องให้คนมีสิทธิ์ยืนยัน", "Owners inspect sales, stock, lots and shifts from actual records; authorized people confirm changes."), { ai: "owner" }),
+      ],
+    ],
+    customer: {
+      title: bi("ลูกค้าถามผ่านช่องทางที่เชื่อมแล้ว", "Customers ask on a connected channel"),
+      question: bi("อาหารแมวถุง 1 กก. ที่เคยซื้อยังมีไหม?", "Is my previous 1 kg cat food bag available?"),
+      answer: bi("AI ตรวจประวัติที่ผูกตัวตน catalog ขนาด ราคาและสต็อกก่อนตอบ ถ้าไม่พบประวัติจะถามชื่อสินค้า", "AI checks linked order history, catalog, size, price and stock. If history is absent it asks for the product."),
+      capabilities: { th: ["ค้นสินค้าที่เผยแพร่", "ตรวจแพ็กและสต็อก", "สั่งซ้ำจากออร์เดอร์จริง", "รับความยินยอมแจ้งของเข้า"], en: ["Search published products", "Check packs and stock", "Reorder a real order", "Obtain consent for restock notices"] },
+      limit: bi("AI ไม่วินิจฉัยโรค ไม่รับรองอาหารเฉพาะโรคหรือการรักษา ส่งต่อสัตวแพทย์", "AI does not diagnose or certify therapeutic diets or treatment; hand off to a veterinarian."), focusTarget: "customer",
+    },
+    owner: {
+      title: bi("เจ้าของตรวจงานจากข้อมูลที่บันทึก", "Owners review recorded operations"),
+      question: bi("อาหารแมวเหลือกี่ถุง ล็อตไหนใกล้หมดอายุ และยอดขายกะนี้เท่าไร?", "How many bags remain, which lot expires soon and what were this shift's sales?"),
+      metrics: { th: [{ label: "สต็อก", value: "ตามสาขา" }, { label: "ล็อต", value: "จากการรับเข้า" }, { label: "ยอดขาย", value: "จากบิลจริง" }], en: [{ label: "Stock", value: "By branch" }, { label: "Lot", value: "From receipts" }, { label: "Sales", value: "Actual bills" }] },
+      analyses: { th: ["ตรวจยอด 10 → 9 จาก movement", "เทียบล็อตและวันหมดอายุ", "กระทบยอดกะและเงินสด", "ระบุข้อมูลที่ยังไม่ทราบ"], en: ["Check 10 → 9 from movement", "Review lots and expiry", "Reconcile shift cash", "Flag unknown facts"] },
+      limit: bi("ตัวเลขนี้เป็นตัวอย่าง AI เปลี่ยนราคา คืนเงิน หรือปรับสต็อกเองไม่ได้", "These figures are examples. AI cannot change price, refund or adjust stock by itself."), focusTarget: "owner", formats: ["XLSX", "CSV", "PDF"],
+    },
+    authority: { th: ["pet_supply ใช้ Retail POS", "Pack และราคาต้องตรวจต่อขนาด", "ล็อต/FEFO ต้องตั้งและรับข้อมูลจริง", "สุขภาพสัตว์ส่งต่อผู้เชี่ยวชาญ"], en: ["pet_supply uses retail POS", "Verify packs and prices per size", "Lots/FEFO need configured, received evidence", "Refer animal health questions to specialists"] },
+    architecture: { th: ["สินค้า / แพ็ก", "รับเข้า / ล็อต", "Retail POS / ชำระเงิน", "ใบเสร็จ / สต็อก", "รายงาน / ลูกค้า"], en: ["Product / pack", "Receipt / lot", "Retail POS / payment", "Receipt / stock", "Reports / customer"] },
+    guideSlug: "pet-supply-rehearsal",
+  },
+  "building-materials": {
+    eyebrow: "PILOT · BUILDING MATERIALS",
+    heading: bi("จากสินค้าและสเปก สู่ใบเสนอราคาและการส่งมอบ", "From catalog and specs to quotations and handoff"),
+    description: bi("เดินตามงานร้านวัสดุก่อสร้างที่ตรวจสอบได้ พร้อมระบุส่วนที่ยังต้องทดสอบในร้านจริง", "Follow verified building-material workflows and see what still needs a real-shop pilot."),
+    flowTitle: bi("Flow ร้านวัสดุก่อสร้าง · ทดลอง", "Building-materials pilot flow"),
+    flowNote: bi("ใบเสนอราคาไม่จองสินค้า การแปลงเป็นออร์เดอร์ตรวจสต็อกซ้ำ; งานตัดจากม้วน ส่งหลายเที่ยว และเจ้าหนี้ยังไม่ครบ", "Quotes do not reserve stock; conversion rechecks it. Roll cutting, multi-trip delivery and payables remain incomplete."),
+    lanes: [
+      [
+        node("shop", "▣", bi("ตั้งร้าน / สาขา", "Shop / branch"), bi("คน สิทธิ์ และภาษี", "People, permissions, VAT"), bi("เริ่มจากสาขา พนักงาน สิทธิ์ และภาษีที่ตรวจแล้วก่อนทำรายการจริง", "Start with verified branches, staff permissions and tax settings before real transactions.")),
+        node("catalog", "◆", bi("สินค้า / หน่วย", "Products / units"), bi("ถุง พาเลท สี และเลขเครื่องมือ", "Bags, pallets, paint, serials"), bi("ปูนถุงกับพาเลทใช้ตัวคูณแพ็กที่ตรวจได้ สีต่างขนาดแยกสต็อก และเครื่องมือที่ติดตามรายชิ้นต้องมีเลขประจำตัว", "Cement bags and pallets need verified pack factors; paint sizes keep separate stock, and tracked tools need serials.")),
+        node("specs", "▤", bi("สเปกมีที่มา", "Sourced specs"), bi("ผู้ตรวจเผยแพร่", "Reviewed publication"), bi("ขนาด เกรด และมาตรฐานเผยแพร่ได้เมื่อมีเอกสารอ้างอิงและผู้มีสิทธิ์ตรวจ ห้ามเดาจากชื่อสินค้า", "Publish dimensions, grades and standards only with a source and authorized review; never infer them from a product name.")),
+        node("quote", "▧", bi("เสนอราคา", "Quote"), bi("รายการและค่าส่งที่ทราบ", "Verified lines and freight"), bi("ฝ่ายขายสร้างใบเสนอราคาที่มีรายการ หน่วย ราคา ภาษี และค่าส่งที่ทราบ ถ้าค่าส่งไม่ทราบจะไม่แสดงยอดยืนยัน", "Sales drafts a quote with checked lines, units, price, tax and known freight; unknown freight cannot become a confirmed total.")),
+        node("approval", "✓", bi("อนุมัติ / ยอมรับ", "Approve / accept"), bi("แยกผู้ตรวจและเก็บหลักฐาน", "Separate reviewer and evidence"), bi("ผู้มีสิทธิ์อีกคนอนุมัติ บันทึกการส่งและหลักฐานยอมรับ การแก้ใบที่ส่งแล้วสร้างรุ่นใหม่", "A separate authorized person approves; sending and acceptance are recorded, and a sent quote is revised as a new version."), { tone: "purple" }),
+      ],
+      [
+        node("order", "▰", bi("แปลงเป็นออร์เดอร์", "Convert to order"), bi("ตรวจอายุและสต็อกซ้ำ", "Recheck validity and stock"), bi("ใบเสนอราคาไม่จองสินค้า เมื่อแปลงเป็นออร์เดอร์ ระบบตรวจอายุ ราคา และสต็อกอีกครั้งก่อนจอง", "A quote holds no goods. Conversion checks validity, prices and stock again before reservation.")),
+        node("sale", "▥", bi("ขาย / ชำระ / เชื่อ", "Sale / payment / credit"), bi("ยอดจริงและลูกหนี้", "Real money and receivables"), bi("พนักงานขายผ่านเครื่องที่มีสิทธิ์ ยอดชำระและการขายเชื่อบันทึกตามบิลจริง โดยลูกหนี้ไม่ใช่เงินสดในลิ้นชัก", "Authorized staff settle through POS; payments and credit follow the bill, and receivables are not drawer cash.")),
+        node("purchase", "⬢", bi("ซื้อเข้า / รับบางส่วน", "PO / partial receipt"), bi("หน่วยและยอดที่รับจริง", "Verified units and quantity"), bi("ใบสั่งซื้อรับของได้บางส่วน แต่ต้องตรวจหน่วยจากผู้ขายกับหน่วยสต็อก และบันทึกการเคลื่อนไหวตามของจริง", "A PO can be received partially; verify supplier-to-stock units and post movements for actual goods.")),
+        node("handoff", "▰", bi("ส่งมอบ", "Handoff"), bi("ส่งทั้งบิลหรือรับที่สาขา", "Whole order or branch pickup"), bi("การส่งมอบปัจจุบันทำระดับทั้งบิลหรือรับสินค้าที่สาขา ยังไม่มีการส่งบิลเดียวหลายเที่ยวพร้อมรายการย่อย", "Current delivery handles a whole order or branch pickup; line-level multi-trip shipping is not yet complete."), { tone: "orange" }),
+      ],
+      [
+        node("return", "↶", bi("คืน / ภาษี", "Return / VAT"), bi("อ้างบิลและตรวจสินค้า", "Original bill and inspection"), bi("การคืนบางส่วนอ้างบิลเดิม ตรวจสินค้า ล็อตหรือเลขประจำตัว เงินคืนและภาษี ก่อนเปลี่ยนสต็อก", "Partial returns use the original bill and check product identity, refund and VAT before stock changes."), { tone: "red" }),
+        node("customer", "●", bi("แชท / เว็บ", "Chat / web"), bi("ข้อเท็จจริงที่เผยแพร่", "Published facts only"), bi("เอไอลูกค้าตอบราคา หน่วย สต็อก และสเปกที่เผยแพร่จริง เมื่อไม่ทราบค่าส่งหรือข้อจำกัดการใช้ต้องส่งต่อพนักงาน", "Customer AI answers only published prices, units, stock and specs; unknown freight or use limits require staff handoff."), { ai: "customer" }),
+        node("owner", "▥", bi("รายงาน / ตัดสินใจ", "Reports / decisions"), bi("คนมีสิทธิ์ยืนยัน", "Authorized human confirms"), bi("เจ้าของตรวจยอดขายและสต็อกจากรายงาน ส่วนลูกหนี้กับของคืนตรวจหน้าที่เกี่ยวข้อง เอไอสรุปเฉพาะข้อมูลที่มีเครื่องมืออนุญาต การเปลี่ยนราคา เครดิต คืนเงินและสต็อกต้องให้คนมีสิทธิ์ยืนยัน", "Owners review sales and stock reports, while receivables and returns are checked in their own screens. AI summarizes only approved-tool facts; authorized people confirm price, credit, refund and stock changes."), { ai: "owner" }),
+      ],
+    ],
+    customer: {
+      title: bi("ลูกค้าถามสินค้าที่ร้านเผยแพร่", "Customers ask about published products"),
+      question: bi("ปูนรุ่นนี้ขายเป็นพาเลทไหม และส่งหน้างานได้เมื่อไร?", "Is this cement sold by pallet, and when can it reach my site?"),
+      answer: bi("AI ตรวจแพ็ก ราคา และสต็อกที่เผยแพร่ได้ แต่เวลาส่งและค่าส่งที่ยังไม่ยืนยันต้องให้พนักงานตรวจ", "AI can check published packs, prices and stock; staff must confirm unverified delivery time and freight."),
+      capabilities: { th: ["ตรวจราคาและหน่วยที่เผยแพร่", "ตรวจสต็อกตามข้อมูลที่อนุญาต", "ตอบสเปกที่มีแหล่งอ้างอิง", "แนะนำให้ขอใบเสนอราคาจากพนักงาน"], en: ["Check published price and units", "Check permitted stock facts", "Answer sourced specs", "Direct quotation requests to staff"] },
+      limit: bi("AI ไม่รับรองความปลอดภัย ความเข้ากันได้ รถยก หรือเที่ยวส่ง และไม่อนุมัติราคา/เครดิต", "AI cannot certify safety, compatibility, lifting or delivery trips, or approve price or credit."), focusTarget: "customer",
+    },
+    owner: {
+      title: bi("เจ้าของตรวจข้อมูลหลังบ้าน", "Owners review back-office facts"),
+      question: bi("เดือนนี้ยอดขายปูนเท่าไร และสินค้าตัวไหนเสี่ยงหมด?", "What are cement sales this month, and which products risk stocking out?"),
+      metrics: { th: [{ label: "ยอดขาย", value: "จากบิลจริง" }, { label: "ขายดี", value: "ตามช่วงที่เลือก" }, { label: "เสี่ยงหมด", value: "จากสต็อกจริง" }], en: [{ label: "Sales", value: "Actual bills" }, { label: "Top products", value: "Selected period" }, { label: "Stockout risk", value: "Verified stock" }] },
+      analyses: { th: ["เปรียบเทียบยอดขายตามสาขาและช่วงเวลา", "ตรวจสินค้าขายดีจากบิลที่ยืนยัน", "ตรวจสินค้าที่เสี่ยงหมดจากสต็อกจริง", "ตรวจคำเตือนความผิดปกติของสต็อก"], en: ["Compare branch sales over time", "Review top products from confirmed bills", "Check stockout risk from verified balances", "Review inventory integrity warnings"] },
+      limit: bi("ตัวอย่างนี้ไม่มีตัวเลขจริง; ลูกหนี้ต้องตรวจหน้า Receivables โดยตรง AI ไม่อนุมัติใบเสนอราคา เครดิต คืนเงิน หรือเปลี่ยนสต็อก", "These examples contain no live figures; review receivables in the Receivables screen. AI does not approve quotes, credit, refunds or stock changes."), focusTarget: "owner", formats: ["XLSX", "CSV", "PDF"],
+    },
+    authority: { th: ["preset ร้านวัสดุก่อสร้างไม่ได้เปิดทุกฟีเจอร์", "ใบเสนอราคาไม่จองสต็อกและต้องตรวจใหม่ก่อนแปลง", "งานตัดจากม้วน ส่งหลายเที่ยว และเจ้าหนี้ยังไม่ครบ", "เอกสารภาษีต้องให้นักบัญชีตรวจรูปแบบก่อนใช้ยื่นจริง"], en: ["The building-materials preset does not enable every feature", "Quotes hold no stock and conversion rechecks it", "Roll cutting, multi-trip delivery and payables remain incomplete", "An accountant must review tax documents before filing"] },
+    architecture: { th: ["ร้าน / สาขา", "สินค้าและสเปก", "ใบเสนอราคา", "ออร์เดอร์ / เงิน / สต็อก", "รายงานที่ตรวจได้"], en: ["Shop / branch", "Catalog and specs", "Quotation", "Order / money / stock", "Verified reports"] },
+    guideSlug: "building-materials-quotations",
+  },
   retail: {
     eyebrow: "AI · RETAIL",
     heading: bi("ตั้งแต่สแกนสินค้าไปจนถึงรายงานเจ้าของร้าน", "From product scan to the owner's report"),

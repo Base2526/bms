@@ -237,3 +237,12 @@ test("full screen reuses the on-page player and diagram, with a fallback where t
   assert.match(css, /\.fullscreenFrame \{[^}]*position: fixed;[^}]*inset: 0;/);
   assert.match(css, /\.fullscreenFrame \.diagramScroll \{[^}]*min-height: 0;/, "the diagram, not the page, scrolls inside full screen");
 });
+
+test("the first Thai diagram render is independent of browser ICU word boundaries", (t) => {
+  t.mock.method(Intl, "Segmenter", function () {
+    throw new Error("hydration must not use a runtime dictionary");
+  });
+  const rows = wrapSequenceText("พนักงาน / แคชเชียร์", 90, measure, null);
+  assert.equal(rows.join(" ").replaceAll(" ", ""), "พนักงาน/แคชเชียร์");
+  assert.ok(rows.every(row => measure(row) <= 90 && !/^\p{M}/u.test(row)));
+});

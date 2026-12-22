@@ -688,8 +688,8 @@ export default function MaterialPanel({
                   />
                 )}
                 <Table
-                  rowKey={(_, i) => String(i)}
-                  dataSource={d.events}
+                  rowKey="key"
+                  dataSource={d.events.map((event: any, index: number) => ({ ...event, key: index }))}
                   pagination={false}
                   scroll={{ x: 600 }}
                   columns={[

@@ -156,6 +156,11 @@ rows turns the coupon into a branch-specific promotion. POS coupon preview and `
 check the order/device branch before applying the discount, so a branch-only coupon cannot be shown
 as usable at POS and then fail later at settlement.
 
+Low-stock lists, stock movements, and order reservations on the Products page are filtered to
+the signed-in operator's allowed branches. The staff assistant uses the same branch scope and
+omits customer name, phone and channel reference from its reservation result. An operator assigned to
+no branches receives no rows; an unrestricted operator keeps the shop-wide view.
+
 `bms_user_allowed_locations` is also optional for now. No rows for a user means existing tenant-wide
 RBAC still applies; once branch-restricted staff management is wired, rows in this table become the
 allow-list that list pages and mutations must respect in addition to the normal permission check.
@@ -303,7 +308,10 @@ Mutation.bmsImportProducts(items: [BmsProductImportRowInput!]!, commit: Boolean 
 Template columns (Thai headers, matched by trimmed/case-insensitive text so a reordered or
 hand-edited sheet still parses): `SKU` / `บาร์โค้ด` / `ชื่อสินค้า` / `รายละเอียด` / `ราคาขาย` /
 `ต้นทุน` / `หมวดหมู่` / `ยี่ห้อ` / `คีย์เวิร์ด` / `รูปแบบสินค้า` / `Stock Policy` / `หน่วยฐาน` /
-`ตัวเลือก` / `ช่องทางขาย`. Lists use `|` (or `,`); variant spelling is preserved.
+`ตัวเลือก` / `ช่องทางขาย` / `ประเภท VAT`. Lists use `|` (or `,`); variant spelling is preserved.
+`ประเภท VAT` is an optional column: `V`, `N`, or `UNKNOWN`; a blank cell preserves an existing
+SKU's VAT category, while a new SKU remains unknown until reviewed. Invalid values are per-row
+preview errors, not silently coerced. The tax classification must be confirmed by an accountant.
 `SKU`/`ชื่อสินค้า`/`ราคาขาย` are required. Missing, duplicate and unknown headers are rejected
 with the exact column names. There is no `เปิดขาย` column: new products always remain Draft.
 
@@ -333,6 +341,15 @@ fix failed rows and upload them again. A quota-blocked batch is never shown as s
 
 ## Purchase Orders (supplier replenishment)
 
+The Purchase page's **Manage suppliers** action (requires `purchase.edit`) creates or edits the
+tenant's supplier master data: name, phone, email, individual/company type, 13-digit tax ID,
+5-digit branch code, address and note. The GraphQL mutation calls `upsertSupplier()`; validation,
+tenant transaction and actor audit commit together. Omitted optional fields on an API update keep
+their old values; explicit null clears them. The list read uses `purchase.view` and returns the
+saved fields to the editor. Supplier details help prefill later expense documents. Existing POs
+keep their supplier ID and display its current name; their amounts and receipts do not change.
+Previously issued expense documents keep their recorded details.
+
 ### Fish-dock receipts and historical Excel (`10.119`)
 
 `/admin/fish-intake` has three explicit actions. A live receipt records the supplier/แพ,
@@ -341,18 +358,40 @@ lot, and reviewed THB amount. The operator previews totals and confirms; stock i
 by **actual grams** (integer base units, displayed as kg to three decimals). The reviewed
 line amount plus reviewed extra cost enters the existing moving-average valuation, and
 the stock movement, lot, intake evidence and one audit record commit together. A live
+receipt has one line per lot: the add-line button creates another receipt line, and leaving
+its lot ID blank generates a distinct lot ID for that line. Supplying an existing lot ID
+can receive into that lot when its SKU/size/expiry identity matches. The recent-receipts
+table opens a read-only detail view with each saved line, its recorded lot ID, weights,
+dates, supplier and reviewed amounts. These are receipt-time facts, not the current lot
+balance. Live/history details require `purchase.view`; opening details require
+`inventory.count`, with the same tenant and branch scope as the recent list. A live
 receipt requires `purchase.view`, `purchase.edit`, `purchase.receive`, an active allowed
 branch, and the `WEIGHTED_PRODUCT` capability. Products must be weighted/GRAM with an
 active variant and lot tracking; expiry is required when configured. This path is separate
 from integer-quantity PO receiving and does not create a PO, payable, cash payment or tax document.
+For a confirmed LIVE receipt, staff with `purchase.view` and `purchase.edit` may use
+**Add forgotten cost** on a chosen receipt line. Category, positive THB amount (up to two
+decimals), reason and optional evidence reference are reviewed before explicit confirmation.
+Each adjustment is append-only and appears in the receipt timeline with actor and time; the
+original `extra_amount` and `purchase_amount` remain unchanged. A stable request key prevents
+duplicate cost on retry, and a stale preview must be reviewed again. The adjustment increases
+the current branch/SKU/size moving-average inventory value without changing stock grams, lot
+balance or stock movements. This is allowed only when no physical valuation movement follows
+the original receipt batch, so the whole added amount is still attributable to on-hand stock.
+After a sale, return, transfer, later receipt, production or stock adjustment, the route refuses
+the correction with `LATER_STOCK_ACTIVITY_REVIEW_REQUIRED`; it does not guess how much belongs
+to historical COGS. Future physical SHIP entries and the fish-owner COGS view use the revised
+moving-average value. General sales-margin reports based on frozen order cost snapshots keep
+their existing independent cost basis. No payment, payable, or accounting expense is created automatically.
 The fish/size selector also lists active products that cannot yet be selected, with the missing
 stock-policy, gram-unit, lot-tracking or active-variant setting and a link to that product's stock
 model. The catalog selling price is separate from the reviewed bill rate. The current order/POS
-path multiplies integer grams by a catalog price stored to two decimal places **per gram**. It
-cannot exactly quote or charge a rate such as 43.17 THB/kg for arbitrary weights (that would
-require 0.04317 THB/gram). Operators may receive and value fish but must not open sales at a
-per-kg rate that cannot be represented exactly per gram until a separate per-kg selling-price
-contract is implemented across all sales channels. Neither the fish bill rate nor its lot value
+path multiplies integer grams by a catalog price stored to two decimal places **per gram** unless
+the product has a published retail prefix-22 rate from `10.136`. That pilot stores an exact
+VAT-inclusive baht/kg rate and computes satang from integer grams with a frozen sale snapshot;
+it does not enable web orders, cut products or a full fish sales rollout. Operators may receive
+and value fish, but should open per-kg sales only after a physical scale and refund pilot.
+Neither the fish bill rate nor its lot value
 automatically becomes a selling price.
 
 For example, a **new receipt** for one fish/size can have bill weight 12.500 kg, actual received
@@ -371,7 +410,7 @@ created**. The file hash is the retry key, so re-uploading the same confirmed fi
 not duplicate rows. It requires `purchase.view` to preview and `purchase.edit` to commit.
 Overlapping receipts in a different file with different bytes are not automatically deduplicated;
 the operator must compare source documents before confirming another file.
-The source workbook is retained by the operator; BMS stores its name/hash and parsed rows,
+The source workbook is retained by the operator; BMS POS+ stores its name/hash and parsed rows,
 not a copy of the uploaded file.
 
 Opening stock records the fish physically counted on day one, by branch/SKU/size/lot,
@@ -418,13 +457,13 @@ monthly revenue basis. Return rows retain negative revenue but receive no second
 Its line-revenue weights precede order-wide discounts and VAT, so this
 is an explicit management estimate, not statutory net profit or a purchase-lot cost assertion.
 
-Staff can create a customer/branch delivery commitment and link one ordinary BMS order for each
+Staff can create a customer/branch delivery commitment and link one ordinary BMS POS+ order for each
 delivery trip. The view counts shipped or completed order grams against the agreed weight; an
 order still awaiting shipment does not count as delivered. Non-void partial returns reduce the
 linked order's remaining weight; voided returns do not. It shows pending payment on linked
 `PENDING` orders separately from outstanding linked credit-sale AR invoices. Staff must create,
 pay, pack and ship the ordinary orders through their normal workflows; linking does none of these
-steps. Unlinked orders and payments outside BMS are outside this plan view. The page requires
+steps. Unlinked orders and payments outside BMS POS+ are outside this plan view. The page requires
 report, purchase, product, shipping and AR read permissions; count/plan/link writes need their
 respective stock, order and shipping permissions. This feature requires migration `10.120` in
 the target environment and is not a claim of production rollout.
@@ -497,6 +536,12 @@ When a customer explicitly opts in after an exact SKU/size is unavailable, the c
 call `subscribe_restock_notification`. The subscription is scoped to the server-established
 channel identity and is supported only on channels with real proactive push delivery: LINE,
 Facebook, and Instagram. The AI must not infer consent from a product question or purchase intent.
+The server checks the current message, an affirmative reply to the immediately preceding
+notification offer, or a selected server-rendered restock option, then stores a SHA-256 consent
+fingerprint. The SKU must be enabled for both
+`CUSTOMER_AI` and `ONLINE_ORDER`; usable stock across active branches is checked in one tenant
+transaction with the conversation, subscription, and audit writes. A duplicate request for the
+same customer, SKU, and size updates the existing subscription.
 
 This is more than a convenience reminder. It is a **sales-recovery workflow**:
 
@@ -542,7 +587,7 @@ For demos and team explanations, position this feature as:
 
 `out-of-stock -> capture demand -> notify when replenished -> recover the sale`
 
-That makes `restock subscriptions` one of the clearest examples that BMS is not just answering
+That makes `restock subscriptions` one of the clearest examples that BMS POS+ is not just answering
 chat, but turning missed demand into an actionable sales pipeline.
 
 ## POS stock and lot handling
@@ -614,6 +659,13 @@ because a snapshot that chases every edit would swallow the sales that happened 
 
 Applying is refused outright (`WOULD_BREAK_RESERVED`) if it would drop stock below what customers
 have reserved at that branch; that situation needs a person to decide, not a silent winner.
+
+Count create, item, apply and cancel accept a retry key at the Admin REST and staff GraphQL
+boundaries. The Admin page stores only the request digest and opaque key in tab session storage
+until a definite result; an uncertain network/server outcome keeps the key for an exact retry.
+Changing the request while one outcome remains uncertain requires the operator to inspect the
+count before clearing that pending key. The service rechecks current branch access before returning
+any saved item/apply/cancel result. Native POS keeps its separate device/PIN-scoped key contract.
 
 `inventory.count` and `inventory.count.apply` are deliberately separate permissions, seeded by
 `7.98` to Warehouse and Manager respectively. Walking the shelves and writing numbers down is a
@@ -1682,6 +1734,24 @@ cost in the same transaction; existing received stock is not rewritten. Allocati
 input rather than an automatic split of a supplier invoice, so a source/basis note is mandatory on
 each line whose additional acquisition cost is positive.
 
+Supplier package receipts (`10.137`, pilot): a PO line may freeze a supplier unit name, integer
+package count, integer base units per package and a staff-reviewed source reference. The ordered
+base quantity must equal package count × factor. Partial receipts of that line require the actual
+integer package count and matching base quantity; a mismatch or missing package count rolls back
+before stock, lot or movement changes. Inventory and valuation continue to use integer base units
+and the existing per-base-unit cost. Converted lines require an explicit cost and stable create/
+receipt keys; an omitted cost cannot become zero, and a changed retry cannot add stock again.
+Legacy PO lines remain base-unit lines. Admin, POS REST and native GraphQL receiving pass the
+supplier count to the same service; the screens expose the frozen factor and the server rechecks it.
+Staff receipt retries also check the actor's allowed receiving branch in the transaction.
+Staff REST and GraphQL receipt boundaries require a stable request key before invoking the
+service, so an omitted key cannot bypass that branch check or duplicate an ambiguous receipt.
+The Admin form lists only active receiving branches available to the user, requires a choice
+when several are available and freezes it with the retry key. The service rechecks branch access
+inside the stock transaction and returns `BRANCH_FORBIDDEN` before any stock or movement write.
+This does not turn a supplier's per-pallet invoice into an AP payable or allocate a fractional
+per-base-unit invoice cost; that needs the separate AP and three-way-match workflow.
+
 - **Actual valuation:** moving weighted average per SKU/variant/branch, using authoritative PO item
   cost on receipt. Review unknown opening inventory at Reports > Actual costs and menu engineering,
   with evidence, current quantity/version and explicit confirmation. It never rewrites old sales.
@@ -1780,6 +1850,20 @@ production rollout.
   fractional base-unit BOMs, stale review or failed audit publish nothing. Replays create no duplicates.
   Requires product.edit + product.delete (activation permission) + report.view and all-branch access.
 
+### Restaurant opening-plan and menu workbook extension (`10.173`)
+
+`/admin/restaurant-planning` saves versioned opening scenarios and cash projections separately from
+actual financial records. For menu economics, continue to use the existing recipe cost and
+`calculatePricePlan()` services; the workbook export from the Recipe Price Plan re-reads the selected
+recipe/cost basis and writes the BMS calculation result with recipe version and observation time.
+The blank workbook calculator is an input form, not a price publication route. Publishing a real
+price or promotion still requires the existing preview/confirmation service and its permissions.
+
+Unknown recipe ingredients, assumptions, actual costs or sales evidence remain unknown. Recipe cost
+estimates are not historical sale COGS, and scenario margins are not full menu or shop profit.
+Migration `10.173` must be applied before the planner, new workbook endpoint or campaign planning
+fields are deployed; the source branch is not evidence of rollout.
+
 ## Native stock lookup review
 
 Stock lookup reads active catalog variants even before a branch inventory row exists (zero balance).
@@ -1795,3 +1879,15 @@ Each product pack may optionally reference a UN/ECE Recommendation 20 `unit_code
 `bms_master_units`. `unit_name` remains the tenant-owned receipt/display snapshot. New sales freeze
 the selected code on the order item for e-Tax; changing or retiring a master unit never rewrites an
 old bill. Missing mappings are warnings on POS readiness, not sale blockers.
+## Variant technical specifications (`10.135`, pilot)
+
+`bms_product_technical_specs` stores sourced, typed length/width/diameter/thickness in millimetres,
+nominal weight in grams, grade, stated standard and documented use limits per SKU and catalog variant.
+It does not convert physically distinct paint containers into divisible packs or assert structural
+or electrical fitness. A staff member with `product.edit` stages a new immutable revision with a
+source reference and request key. A different staff member with `product.spec.publish` publishes
+it. The prior published revision remains customer-visible while a new draft is reviewed; publication
+supersedes it atomically. Customer AI tools read only published revisions and never receive the
+source reference or draft facts. Missing fields are unknown. All writes use a tenant transaction,
+RLS and same-transaction audit. Search covers published grade, standard, product and variant on
+the online sales surface; it is not a stock or engineering-safety assertion.

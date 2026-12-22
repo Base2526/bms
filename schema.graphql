@@ -56,6 +56,13 @@ type BmsAction {
   ownerId: ID
   ownerName: String
   priority: String!
+  resolutionState: String
+  sourceFirstSeenAt: String
+  sourceId: ID
+  sourceLocationId: ID
+  sourceState: String
+  sourceType: String
+  sourceVerifiedAt: String
   status: BmsActionStatus!
   statusReason: String
   title: String!
@@ -71,6 +78,19 @@ type BmsActionMetrics {
   days: Int!
   measuredOutcomeCount: Int!
   total: Int!
+}
+
+type BmsActionSourceOwner {
+  id: ID!
+  name: String
+}
+
+type BmsActionSourceWorkQueue {
+  items: [BmsAction!]!
+  locations: [BmsLocation!]!
+  owners: [BmsActionSourceOwner!]!
+  pendingCount: Int!
+  totalCount: Int!
 }
 
 enum BmsActionStatus {
@@ -249,6 +269,38 @@ input BmsAiRateCardInput {
   provider: String!
   source: String!
   sourceVersion: String!
+}
+
+type BmsAiRequestHistory {
+  actor: String
+  actorUserId: ID
+  channel: String
+  completedAt: String
+  completeness: String!
+  costUsd: Float
+  createdAt: String!
+  creditLedger: JSON
+  feature: String!
+  generatedFileId: Int
+  id: ID!
+  inputTokens: Float
+  outputTokens: Float
+  points: Int!
+  proposalState: String
+  providerCalls: Int!
+  replyCapture: String!
+  replyText: String
+  requestCapture: String!
+  requestText: String!
+  sourceConversationId: String
+  sourceMessageId: String
+  status: String!
+  surface: String!
+  tenantId: ID!
+  toolAndBusinessAudits: JSON
+  tools: JSON!
+  unpricedCalls: Int!
+  usageEvents: JSON!
 }
 
 type BmsAiSynonymCandidate {
@@ -436,6 +488,45 @@ type BmsArReceiptResult {
   status: String!
 }
 
+type BmsArStatement {
+  accountId: ID!
+  asOf: String!
+  balanceMismatch: Boolean!
+  cachedBalance: Float!
+  creditBalance: Float!
+  customerName: String
+  entries: [BmsArStatementEntry!]!
+  grossOutstanding: Float!
+  hasMoreEntries: Boolean!
+  hasMoreInvoices: Boolean!
+  invoices: [BmsArStatementInvoice!]!
+  ledgerBalance: Float!
+  overdueAmount: Float!
+}
+
+type BmsArStatementEntry {
+  amount: Float!
+  createdAt: String!
+  id: ID!
+  invoiceId: ID!
+  kind: String!
+  orderId: ID
+  receiptId: ID
+}
+
+type BmsArStatementInvoice {
+  balance: Float!
+  credits: Float!
+  docNo: String
+  dueAt: String!
+  id: ID!
+  issuedAt: String!
+  orderId: ID!
+  originalAmount: Float!
+  overdue: Boolean!
+  payments: Float!
+}
+
 type BmsArWriteOffResult {
   amount: Float!
   balanceAfter: Float!
@@ -478,6 +569,7 @@ type BmsAssistantProposal {
 type BmsAssistantResult {
   proposals: [BmsAssistantProposal!]!
   reply: String!
+  requestId: ID
   trace: [BmsAssistantTrace!]!
 }
 
@@ -505,6 +597,32 @@ type BmsAuditEntry {
   id: ID!
   meta: JSON
   target: String
+}
+
+type BmsAuditTimelineEvent {
+  action: String!
+  actor: String
+  actorUserId: ID
+  created_at: String!
+  id: ID!
+  meta: JSON
+  outcome: String
+  source: String!
+  target: String
+}
+
+input BmsAuditTimelineFilter {
+  actorUserId: ID
+  cursor: String
+  from: String
+  limit: Int
+  q: String
+  to: String
+}
+
+type BmsAuditTimelinePage {
+  nextCursor: String
+  nodes: [BmsAuditTimelineEvent!]!
 }
 
 type BmsBankAccount {
@@ -851,7 +969,7 @@ type BmsBusinessDoc {
   shippingFee: Float
   store: BmsStoreSummary!
   subtotal: Float!
-  total: Float!
+  total: Float
   type: String!
 }
 
@@ -1552,6 +1670,7 @@ input BmsCreateExpenseDocumentInput {
 }
 
 input BmsCreateStockCountInput {
+  idempotencyKey: String!
   locationId: ID!
   note: String
 }
@@ -1913,6 +2032,7 @@ type BmsCustomerTimelineEntry {
 
 type BmsDailySales {
   day: String!
+  netRevenue: Float
   orders: Int!
   revenue: Float!
 }
@@ -1923,6 +2043,7 @@ type BmsDashboard {
   lowStockCount: Int!
   orderCount: Int!
   ordersByStatus: [BmsStatusCount!]!
+  restrictedToBranches: Boolean!
   revenueToday: Float!
   revenueTotal: Float!
   salesDaily: [BmsDailySales!]!
@@ -2118,6 +2239,55 @@ type BmsExpiringPointsRow {
   memberNo: String
   name: String!
   phone: String
+}
+
+input BmsFactoryBomInput {
+  confirmed: Boolean!
+  expectedActiveVersion: Int!
+  idempotencyKey: String!
+  ingredients: [BmsProductionIngredient!]!
+  outputQty: Int!
+  outputSize: String!
+  outputSku: String!
+  sopSteps: [String!]!
+}
+
+input BmsFactoryDemandInput {
+  action: String!
+  confirmed: Boolean!
+  customerId: ID
+  dueAt: String
+  id: ID
+  idempotencyKey: String!
+  locationId: ID
+  note: String
+  outputSize: String
+  outputSku: String
+  qty: Int
+  version: Int
+}
+
+input BmsFactoryMachineInput {
+  active: Boolean!
+  code: String!
+  confirmed: Boolean!
+  id: ID
+  idempotencyKey: String!
+  locationId: ID!
+  name: String!
+  version: Int
+}
+
+input BmsFactoryQcPolicyInput {
+  confirmed: Boolean!
+  dueMinutes: Int!
+  idempotencyKey: String!
+  locationId: ID!
+  required: Boolean!
+  reviewerId: ID
+  size: String!
+  sku: String!
+  version: Int!
 }
 
 type BmsFeatureAccess {
@@ -2331,6 +2501,15 @@ type BmsGeneratedReport {
   params: JSON!
   reportType: String!
   summary: String
+}
+
+type BmsGoLiveReadinessCheck {
+  checkedAt: String!
+  code: String!
+  detail: String!
+  href: String!
+  source: String!
+  status: String!
 }
 
 enum BmsImprovementAction {
@@ -2647,8 +2826,14 @@ type BmsIssueFullTaxInvoiceResult {
 input BmsIssueStoreCreditInput {
   amount: Float!
   code: String
+  confirmed: Boolean!
   customerId: ID
   expiresAt: String
+
+  """
+  Required retry key. The same exact request returns the same card, including a chosen code.
+  """
+  idempotencyKey: String!
   note: String
 }
 
@@ -3880,8 +4065,10 @@ type BmsOrder {
   hasShippingAddress: Boolean!
   id: ID!
   items: [BmsOrderItem!]!
+  kioskRequestCodes: [ID!]!
   locationId: ID
   locationName: String
+  originKind: BmsOrderOriginKind!
   pendingRefundAmount: Float!
   pendingRefundCount: Int!
   pendingRefundSince: String
@@ -3889,7 +4076,11 @@ type BmsOrder {
   posShiftId: ID
   preferred_carrier: BmsCarrier
   promisedAt: String
+  quoteSiteAddress: String
   registeredPosNo: String
+  retailFulfillmentType: String
+  retailPickupHandoverAt: String
+  retailPickupReadyAt: String
   shipping_fee: Float!
   status: BmsOrderStatus!
   total_amount: Float!
@@ -3942,6 +4133,17 @@ type BmsOrderJourney {
   returnedTotal: Float!
   status: BmsOrderStatus!
   steps: [BmsOrderStep!]!
+}
+
+enum BmsOrderOriginKind {
+  KIOSK_ONLY
+  MIXED
+  MIXED_PARTIAL
+  ONLINE_ONLY
+  PARTIAL
+  POS_STAFF_ONLY
+  STAFF_BACKOFFICE_ONLY
+  UNKNOWN
 }
 
 enum BmsOrderStatus {
@@ -4080,6 +4282,14 @@ enum BmsPaymentStatus {
   PENDING
   REFUNDED
   REJECTED
+}
+
+"""
+Payroll & OT result. status is OK or a business rejection code; data is set only on OK.
+"""
+type BmsPayrollResult {
+  data: JSON
+  status: String!
 }
 
 type BmsPeriodComparison {
@@ -4536,6 +4746,13 @@ type BmsPlatformTimezone {
   code: String!
   nameEn: String!
   nameTh: String!
+}
+
+input BmsPoSuggestionItemInput {
+  qty: Int!
+  reason: String
+  size: String!
+  sku: String!
 }
 
 type BmsPosApprover {
@@ -5627,6 +5844,22 @@ type BmsPosDeviceDiagnosticEvent {
   status: String
 }
 
+input BmsPosDeviceDiagnosticFilter {
+  correlationId: String
+  cursor: String
+  deviceId: ID
+  errorCode: String
+  from: String
+  limit: Int = 50
+  status: String
+  to: String
+}
+
+type BmsPosDeviceDiagnosticPage {
+  events: [BmsPosDeviceDiagnosticEvent!]!
+  nextCursor: String
+}
+
 input BmsPosDeviceInput {
   active: Boolean
   code: String!
@@ -5766,7 +5999,7 @@ type BmsPosIncomingOrder {
 type BmsPosIncomingOrderItem {
   modifierCodes: [String!]
   name: String
-  orderItemId: Int!
+  orderItemId: ID!
   qty: Float!
   size: String!
   sku: String!
@@ -5936,6 +6169,13 @@ type BmsPosNoSalesResult {
   noSales: [BmsPosNoSale!]!
 }
 
+input BmsPosOpenItemInput {
+  label: String!
+  qty: Int!
+  unitAmount: Float!
+  vatCategory: String!
+}
+
 type BmsPosOperationalReadiness {
   activeDevices: Int!
   activeLocations: Int!
@@ -5958,6 +6198,15 @@ type BmsPosPackOption {
   code: String!
   price: Float!
   unitName: String!
+}
+
+""" One-time pairing code (10.170): returned once; single use; expires at expiresAt. serverUrl/caPin are the advertised LAN origin and shop CA key pin set in server configuration, or null. 
+"""
+type BmsPosPairingCode {
+  caPin: String
+  code: String!
+  expiresAt: String!
+  serverUrl: String
 }
 
 type BmsPosParkActionResult {
@@ -5986,6 +6235,7 @@ type BmsPosParkedCart {
   extraLines: [BmsPosParkedExtraLine!]
   lines: [BmsPosParkedCartLine!]!
   member: BmsPosParkedCartMember
+  openItems: [BmsPosParkedOpenItem!]
   pharmacyReview: BmsPosParkedCartPharmacyReview
   pointsToRedeem: String
   version: Int!
@@ -5998,7 +6248,7 @@ type BmsPosParkedCartLine {
   imageUrl: String
   key: String
   modifierCodes: [String!]
-  orderItemId: Int
+  orderItemId: ID
   packCode: String
   packPrice: Float
   packQty: Int
@@ -6034,6 +6284,13 @@ type BmsPosParkedCartPharmacyReview {
 type BmsPosParkedExtraLine {
   label: String!
   unitAmount: String!
+}
+
+type BmsPosParkedOpenItem {
+  label: String!
+  qty: Int!
+  unitAmount: Float!
+  vatCategory: String!
 }
 
 type BmsPosParkedPharmacyReview {
@@ -6247,7 +6504,7 @@ type BmsPosReceiptLine {
   basePrice: Float!
   baseQty: Float!
   lineTotal: Float!
-  orderItemId: Int!
+  orderItemId: ID!
   packCode: String!
   packPrice: Float!
   packQty: Float!
@@ -6286,7 +6543,7 @@ type BmsPosReceiptReturnEvent {
 }
 
 type BmsPosReceiptReturnItem {
-  orderItemId: Int!
+  orderItemId: ID!
   packQty: Float!
   receiptName: String!
   refundAmount: Float!
@@ -6317,6 +6574,7 @@ input BmsPosReceivePurchaseLineInput {
   qty: Int!
   size: String!
   sku: String!
+  supplierQty: Int
 }
 
 type BmsPosRecentReturnSummary {
@@ -6409,7 +6667,7 @@ input BmsPosRestaurantCancelCheckInput {
 
 input BmsPosRestaurantCancelLineInput {
   cause: String!
-  orderItemId: Int!
+  orderItemId: ID!
   packQty: Int!
 }
 
@@ -6520,6 +6778,7 @@ type BmsPosRestaurantCheckItem {
   baseQty: Float
   createdAt: String
   id: ID!
+  kioskRequestCode: String
   kitchenNote: String
   kitchenStatus: String
   lineAmount: Float
@@ -6533,6 +6792,7 @@ type BmsPosRestaurantCheckItem {
   sentAt: String
   size: String!
   sku: String!
+  sourceKind: String!
   status: String!
   unitName: String
 }
@@ -6615,6 +6875,121 @@ type BmsPosRestaurantIncomingResult {
   config: BmsPosRestaurantOrderingConfig!
   orders: [BmsPosIncomingOrder!]!
   refunds: [BmsPosPendingRestaurantRefund!]!
+}
+
+input BmsPosRestaurantKioskAcceptInput {
+  cashierUserId: ID!
+  checkId: ID
+  confirmedPriceChange: Boolean
+  confirmedTable: Boolean
+  expectedCheckOpenedAt: String
+  expectedCheckVersion: Int
+  expectedTableId: ID
+  pin: String!
+  quoteFingerprint: String
+  submissionId: ID!
+}
+
+type BmsPosRestaurantKioskDecisionResult {
+  check: BmsPosRestaurantCheck
+  kitchenTickets: Int
+  reason: String
+  replayed: Boolean
+  status: String!
+}
+
+type BmsPosRestaurantKioskOrdersResult {
+  active: Boolean!
+  openShiftCount: Int!
+  pendingCount: Int!
+  submissions: [BmsPosRestaurantKioskSubmission!]!
+}
+
+type BmsPosRestaurantKioskPreview {
+  check: BmsPosRestaurantKioskSelectedCheck
+  priceChanged: Boolean!
+  quote: BmsPosRestaurantKioskQuote!
+  serviceMode: String!
+  submissionId: ID!
+  submittedLines: [BmsPosRestaurantKioskSubmittedLine]
+}
+
+input BmsPosRestaurantKioskPreviewInput {
+  cashierUserId: ID!
+  checkId: ID
+  pin: String!
+  submissionId: ID!
+}
+
+type BmsPosRestaurantKioskQuote {
+  fingerprint: String!
+  lines: [BmsPosRestaurantKioskQuoteLine!]!
+  total: Float!
+}
+
+type BmsPosRestaurantKioskQuoteLine {
+  lineAmount: Float!
+  modifiers: [BmsPosRestaurantKioskQuoteModifier!]!
+  packQty: Int!
+  productName: String!
+  size: String!
+  sku: String!
+  unitPrice: Float!
+}
+
+type BmsPosRestaurantKioskQuoteModifier {
+  code: String!
+  name: String!
+  priceDelta: Float!
+}
+
+input BmsPosRestaurantKioskRejectInput {
+  cashierUserId: ID!
+  pin: String!
+  reason: String!
+  submissionId: ID!
+}
+
+type BmsPosRestaurantKioskSelectedCheck {
+  areaName: String!
+  id: ID!
+  openedAt: String!
+  splitGroupNo: Int!
+  tableCode: String!
+  tableId: ID!
+  tableName: String!
+  version: Int!
+}
+
+type BmsPosRestaurantKioskSubmission {
+  areaName: String
+  checkId: ID
+  checkStatus: String
+  id: ID!
+  items: [BmsPosRestaurantKioskSubmissionItem!]!
+  orderId: ID
+  rejectionReason: String
+  reviewedAt: String
+  serviceMode: String!
+  splitGroupNo: Int
+  status: String!
+  submittedAt: String!
+  tableCode: String
+  tableName: String
+}
+
+type BmsPosRestaurantKioskSubmissionItem {
+  kitchenNote: String
+  modifierCodes: [String!]!
+  packQty: Int!
+  productName: String!
+  size: String
+  sku: String!
+}
+
+type BmsPosRestaurantKioskSubmittedLine {
+  lineAmount: Float
+  unitPrice: Float
 }
 
 input BmsPosRestaurantMenuAvailabilityInput {
@@ -6966,7 +7341,7 @@ type BmsPosReturnActionResult {
   maxUnitRefund: Float
   method: String
   orderId: ID
-  orderItemId: Int
+  orderItemId: ID
   pointsReturned: Float
   pointsReversed: Float
   posReturnId: ID
@@ -7020,7 +7395,7 @@ input BmsPosReturnInput {
 }
 
 input BmsPosReturnLineInput {
-  orderItemId: Int!
+  orderItemId: ID!
   packQty: Int!
 }
 
@@ -7043,7 +7418,7 @@ type BmsPosReturnSummaryResult {
 }
 
 type BmsPosReturnedItem {
-  orderItemId: Int!
+  orderItemId: ID!
   packQty: Float!
   refundAmount: Float!
 }
@@ -7066,6 +7441,7 @@ input BmsPosSaleInput {
   manualDiscount: Float
   mode: String
   offlineTenderedAt: String
+  openItems: [BmsPosOpenItemInput!]
   payments: [BmsPosPaymentInput!]!
   pharmacistAuthorizationNote: String
   pharmacistAuthorizerPin: String
@@ -7568,6 +7944,7 @@ input BmsProductImportRowInput {
   sku: String!
   stock_policy: String
   variant_codes: [String!]
+  vat_category: String
 }
 
 type BmsProductImportRowResult {
@@ -7862,11 +8239,17 @@ input BmsProductionInput {
   confirmed: Boolean!
   dueAt: String
   dutyKey: String
+  endedAt: String
+  energyKwh: Float
   expiryDate: String
+  factoryBomId: ID
+  factoryDemandId: ID
   id: ID
   idempotencyKey: String!
   ingredients: [BmsProductionIngredient!]
+  laborMinutes: Int
   locationId: ID
+  machineId: ID
   note: String
   outputSize: String
   outputSku: String
@@ -7874,16 +8257,19 @@ input BmsProductionInput {
   producedOn: String
   qty: Int
   recipeId: ID
+  rejectedQty: Int
+  startedAt: String
   templateId: ID
   version: Int
 }
 
 input BmsProductionPreviewInput {
+  factoryBomId: ID
   locationId: ID!
   outputSize: String!
   outputSku: String!
   plannedQty: Int!
-  recipeId: ID!
+  recipeId: ID
 }
 
 type BmsProfitDay {
@@ -7929,6 +8315,8 @@ input BmsPublishPriceInput {
 type BmsPurchaseItem {
   additionalCostNote: String
   additionalUnitCost: Float!
+  baseQtyPerSupplierUnit: Int
+  conversionEvidence: String
   landedUnitCost: Float!
   qtyOrdered: Int!
   qtyReceived: Int!
@@ -7936,12 +8324,16 @@ type BmsPurchaseItem {
   sku: String!
   supplierProductName: String
   supplierSku: String
+  supplierUnitName: String
+  supplierUnitQty: Int
   unitCost: Float!
 }
 
 input BmsPurchaseItemInput {
   additionalCostNote: String
   additionalUnitCost: Float
+  baseQtyPerSupplierUnit: Int
+  conversionEvidence: String
   leadTimeDays: Int
   minOrderQty: Int
   packQty: Int
@@ -7951,6 +8343,8 @@ input BmsPurchaseItemInput {
   supplierBarcode: String
   supplierProductName: String
   supplierSku: String
+  supplierUnitName: String
+  supplierUnitQty: Int
   unitCost: Float
 }
 
@@ -8064,6 +8458,7 @@ input BmsReceiveItemInput {
   qty: Int!
   size: String!
   sku: String!
+  supplierQty: Int
 }
 
 input BmsReceiveStockTransferInput {
@@ -8179,6 +8574,7 @@ type BmsReconciliationReport {
 input BmsRecordStockCountItemInput {
   countId: ID!
   countedQty: Int!
+  idempotencyKey: String
   note: String
   size: String!
   sku: String!
@@ -8540,6 +8936,68 @@ type BmsRestaurantFloorAdmin {
   tables: [BmsRestaurantTableAdmin!]!
 }
 
+type BmsRestaurantKioskAdminState {
+  active: Boolean!
+  pendingCount: Int!
+}
+
+type BmsRestaurantLaunchPlan {
+  createdAt: String!
+  id: ID!
+  locationId: ID
+  scenarios: [BmsRestaurantLaunchScenario!]!
+  title: String!
+  updatedAt: String!
+}
+
+type BmsRestaurantLaunchPreview {
+  input: JSON
+  projection: JSON
+  status: String!
+}
+
+input BmsRestaurantLaunchSaveInput {
+  confirmed: Boolean!
+  expectedVersion: Int!
+  input: JSON!
+  locationId: ID
+  planId: ID
+  planTitle: String!
+  requestId: ID!
+  scenarioId: ID
+  scenarioTitle: String!
+}
+
+type BmsRestaurantLaunchSaveResult {
+  errorCode: String
+  planId: ID
+  replayed: Boolean!
+  scenarioId: ID
+  status: String!
+  version: Int
+}
+
+type BmsRestaurantLaunchScenario {
+  currency: String!
+  currentVersion: Int!
+  id: ID!
+  input: JSON!
+  projection: JSON!
+  title: String!
+  updatedAt: String!
+}
+
+type BmsRestaurantLaunchScenarioVersion {
+  createdAt: String!
+  createdBy: ID!
+  currency: String!
+  id: ID!
+  input: JSON!
+  projection: JSON!
+  scenarioId: ID!
+  version: Int!
+}
+
 type BmsRestaurantMenuAnalysis {
   bundle: BmsRestaurantBundleAnalysis
   contributionThreshold: Float
@@ -8778,6 +9236,112 @@ type BmsRetentionAnalytics {
   treatmentTotal: Int!
 }
 
+type BmsRetentionAudienceDecision {
+  caseId: ID!
+  customerId: ID!
+  eligible: Boolean!
+  reason: String
+  riskScore: Int!
+  segment: String!
+}
+
+type BmsRetentionBatchRecipientResult {
+  delivered: Boolean
+  providerAccepted: Boolean
+  reason: String
+  recipientId: ID!
+  status: String!
+}
+
+type BmsRetentionBatchResult {
+  results: [BmsRetentionBatchRecipientResult!]!
+  status: String!
+}
+
+type BmsRetentionCampaign {
+  approvedAt: String
+  audienceFilter: JSON
+  channel: String!
+  createdAt: String!
+  createdBy: ID
+  id: ID!
+  issueLinkedCoupon: Boolean
+  linkedCouponId: ID
+  linkedPromotionIds: [ID!]!
+  maxRecipients: Int!
+  messageBody: String!
+  periodKey: String!
+  plannedBudgetMinor: String
+  plannedChannels: [String!]!
+  queuedCount: Int!
+  recipientCount: Int!
+  scheduledEndAt: String
+  scheduledStartAt: String
+  sentCount: Int!
+  status: String!
+  suppressedCount: Int!
+  targetMembershipTierIds: [ID!]!
+  targetSegments: [String!]!
+  title: String!
+  uncertainCount: Int!
+  version: Int!
+}
+
+type BmsRetentionCampaignAudience {
+  audienceFilter: JSON
+  decisions: [BmsRetentionAudienceDecision!]!
+  eligibleCount: Int!
+  holdoutCount: Int!
+  invalidTargetMembershipTierIds: [ID!]!
+  invalidTargetSegments: [String!]!
+  periodKey: String!
+  segments: [String!]!
+  selectedMembershipTierIds: [ID!]!
+  selectedSegments: [String!]!
+  suppressedCount: Int!
+  treatmentCount: Int!
+  truncated: Boolean!
+}
+
+type BmsRetentionCampaignCohort {
+  cases: Int!
+  cohort: String!
+  conversions: Int!
+  gross: Float!
+  knownCompletedRefunds: Float!
+  knownPosRefunds: Float!
+  netAfterKnownCompletedRefunds: Float!
+  netAfterKnownPosRefunds: Float!
+  returnedOrders: Int!
+}
+
+type BmsRetentionCampaignOutcome {
+  caveat: String!
+  cohorts: [BmsRetentionCampaignCohort!]!
+}
+
+type BmsRetentionCampaignRecipient {
+  attemptedAt: String
+  caseId: ID!
+  couponIssueStatus: String
+  customerId: ID!
+  id: ID!
+  providerMessageId: String
+  sentAt: String
+  status: String!
+  suppressionReason: String
+}
+
+type BmsRetentionCampaignResult {
+  campaignId: ID
+  delivered: Boolean
+  providerAccepted: Boolean
+  queued: Int
+  reason: String
+  replayed: Boolean
+  status: String!
+}
+
 type BmsRetentionCase {
   cohort: String!
   contactedAt: String
@@ -8800,6 +9364,11 @@ type BmsRetentionCase {
   rfmSegment: String!
   riskScore: Int!
   status: BmsRetentionStatus!
+}
+
+type BmsRetentionRecoveryResult {
+  count: Int!
+  status: String!
 }
 
 enum BmsRetentionStatus {
@@ -9217,6 +9786,7 @@ input BmsStockCountInput {
   action: String!
   countId: ID
   countedQty: Int
+  idempotencyKey: String
   locationId: ID
   note: String
   size: String
@@ -9331,6 +9901,7 @@ type BmsStoreProfile {
   shippingPolicy: String
   shippingWeightTiers: [BmsShippingWeightTier!]!
   shippingZoneRates: [BmsShippingZoneRate!]!
+  storefrontThemeColor: String
   subdistrict: String
   subdistrictCode: String
   taxId: String
@@ -9381,6 +9952,7 @@ input BmsStoreProfileInput {
   shippingPolicy: String
   shippingWeightTiers: [BmsShippingWeightTierInput!]
   shippingZoneRates: [BmsShippingZoneRateInput!]
+  storefrontThemeColor: String
   subdistrictCode: String
   taxId: String
   tenantName: String
@@ -9402,6 +9974,18 @@ type BmsSupplier {
   entityType: String
   id: ID!
   name: String!
+  note: String
+  phone: String
+  taxId: String
+}
+
+input BmsSupplierInput {
+  address: String
+  branchCode: String
+  email: String
+  entityType: String
+  id: ID
+  name: String
   note: String
   phone: String
   taxId: String
@@ -9802,6 +10386,7 @@ type BmsTenantInfo {
 
 type BmsTenantRow {
   active: Boolean!
+  businessArchetype: String
   created_at: String!
   id: ID!
   name: String!
@@ -10003,6 +10588,8 @@ type BmsVoidExpenseDocumentResult {
 input BmsWorkAssistantInput {
   currentPath: String
   history: [BmsAssistantTurn!]
+  image: Upload
+  imageBmsConfirmed: Boolean
   locale: String
   message: String!
   pageId: String
@@ -10014,6 +10601,7 @@ type BmsWorkAssistantResult {
   links: [BmsAssistantLink!]!
   proposals: [BmsAssistantProposal!]!
   reply: String!
+  requestId: ID
   trace: [BmsAssistantTrace!]!
 }
 
@@ -10265,18 +10853,23 @@ type Mutation {
   bmsAddConversationHelper(id: ID!, userId: ID!): Boolean!
   bmsAddConversationNote(body: String!, id: ID!, mentionedUserIds: [ID!]): BmsConversationNote
   bmsAddCustomerAddress(address: String!, districtCode: String, id: ID!, isDefault: Boolean, label: String, postcode: String, provinceCode: String, subdistrictCode: String): BmsCustomerAddress!
+  bmsAddPayrollHoliday(input: JSON!): BmsPayrollResult!
+  bmsAddPayrollRate(input: JSON!): BmsPayrollResult!
   bmsAdjustAiCredits(amount: Int!, note: String): Boolean!
-  bmsAdjustLoyaltyPoints(customerId: ID!, note: String!, points: Int!): BmsLoyaltyBalance!
-  bmsAdjustStock(delta: Int!, locationId: ID!, note: String, size: String!, sku: String!): BmsVariant!
+  bmsAdjustLoyaltyPoints(customerId: ID!, idempotencyKey: String!, note: String!, points: Int!): BmsLoyaltyBalance!
+  bmsAdjustStock(delta: Int!, idempotencyKey: String, locationId: ID!, note: String, size: String!, sku: String!): BmsVariant!
   bmsApplyMasterDrugSuggestion(masterDrugCode: String!, productSku: String!): BmsPharmacyProductPolicy!
   bmsApplyStarterCategories: BmsStarterCategoryApplyResult!
-  bmsApplyStockCount(countId: ID!): BmsMobileStockCountActionResult!
+  bmsApplyStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
   bmsApproveAssessment(assessmentId: ID!, expectedVersion: Int!, orderDraft: JSON, pharmacistResponse: String!): BmsPharmacyAssessment!
+  bmsApprovePayrollRuleSet(input: JSON!): BmsPayrollResult!
+  bmsApprovePayrollRun(input: JSON!): BmsPayrollResult!
 
   """
   Licensed pharmacist only (users.is_licensed_pharmacist); version pins the text that was read
   """
   bmsApprovePharmacyGuidance(id: ID!, version: Int!): BmsPharmacyGuidanceTemplate!
+  bmsApproveRetentionCampaign(campaignId: ID!, confirmed: Boolean!, expectedVersion: Int!): BmsRetentionCampaignResult!
   bmsArchiveBankAccount(id: ID!): BmsBankMutationResult!
 
   """ปิดใช้งาน ไม่ใช่ลบ — force = ปิดทั้งที่ยังมีสินค้าเปิดขายผูกอยู่"""
@@ -10293,7 +10886,7 @@ type Mutation {
   bmsCancelPurchaseOrder(id: ID!): Boolean!
   bmsCancelRestockSubscription(id: ID!): Boolean!
   bmsCancelShipment(id: ID!): Boolean!
-  bmsCancelStockCount(countId: ID!): BmsMobileStockCountActionResult!
+  bmsCancelStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
   bmsCancelStockTransfer(idempotencyKey: String, transferId: ID!): BmsMobileStockTransferActionResult!
   bmsChangePlan(planCode: String!): Boolean!
   bmsCheckAllAiProviderHealth: [BmsAiProviderHealth!]!
@@ -10305,20 +10898,25 @@ type Mutation {
   bmsCommissionRule(input: BmsCommissionRuleInput!): BmsMobileCommissionRuleActionResult!
   bmsCommitBankStatementImport(confirmed: Boolean!, id: ID!): BmsBankMutationResult!
   bmsCompleteOrder(id: ID!): Boolean!
+  bmsComputePayrollRun(input: JSON!): BmsPayrollResult!
   bmsConfirmBankMatch(confirmed: Boolean!, input: BmsConfirmBankMatchInput!): BmsBankMutationResult!
   bmsConfirmInventoryValue(input: BmsInventoryOpeningInput!): BmsCostingActionResult!
   bmsConfirmMenuNetProfit(input: BmsMenuProfitInput!, review: BmsPricePublicationReview!): BmsCostingActionResult!
   bmsConfirmPayment(confirmed: Boolean!, id: ID!): BmsPaymentResult!
+  bmsConfirmPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+  bmsConfirmPoSuggestion(confirmed: Boolean!, previewId: ID!): JSON!
   bmsCreateBankAccount(input: BmsCreateBankAccountInput!): BmsBankAccount!
   bmsCreateExpenseDocument(input: BmsCreateExpenseDocumentInput!): BmsExpenseDocument!
   bmsCreateInboxDiagnosticMessage(body: String, channel: String!): BmsInboxDiagnosticMessageResult!
   bmsCreateKitchenStation(input: BmsKitchenStationInput!): BmsKitchenStation!
   bmsCreateOrder(channel: String, couponCode: String, customerRef: String, items: [BmsOrderItemInput!]!, locationId: ID, preferredCarrier: BmsCarrier): BmsReorderResult!
+  bmsCreatePayrollRuleSet(input: JSON!): BmsPayrollResult!
   bmsCreatePharmacyLabOrder(items: [BmsPharmacyLabCartItemInput!]!): BmsReorderResult!
   bmsCreateProductCategory(name: String!): BmsProductCategory!
   bmsCreatePurchaseOrder(items: [BmsPurchaseItemInput!]!, note: String, requestId: String, supplierId: ID, supplierName: String): BmsPurchaseResult!
   bmsCreateRestaurantArea(locationId: ID!, name: String!): BmsRestaurantArea!
   bmsCreateRestaurantTable(areaId: ID!, locationId: ID!, name: String!, seats: Int!, shape: String!): BmsRestaurantTableAdmin!
+  bmsCreateRetentionCampaignDraft(audienceFilter: JSON, issueLinkedCoupon: Boolean, linkedCouponId: ID, linkedPromotionIds: [ID!], maxRecipients: Int!, messageBody: String!, plannedBudget: String, plannedChannels: [String!], requestKey: ID!, scheduledEndAt: String, scheduledStartAt: String, targetMembershipTierIds: [ID!], targetSegments: [String!], title: String!): BmsRetentionCampaignResult!
   bmsCreateShipment(carrier: BmsCarrier!, note: String, orderId: ID!, trackingNo: String): BmsShipmentResult!
   bmsCreateStockCount(input: BmsCreateStockCountInput!): BmsMobileStockCountActionResult!
   bmsCreateStockTransfer(input: BmsCreateStockTransferInput!): BmsMobileStockTransferActionResult!
@@ -10335,35 +10933,44 @@ type Mutation {
   bmsDeleteRestaurantTable(tableId: ID!): Boolean!
   bmsDeleteTenant(tenantId: ID!): Boolean!
   bmsDismissAiQualityCase(id: ID!): BmsAiQualityCaseDetail!
+  bmsDispatchRetentionCampaignBatch(campaignId: ID!, confirmed: Boolean!, limit: Int!): BmsRetentionBatchResult!
+  bmsDispatchRetentionCampaignRecipient(confirmed: Boolean!, recipientId: ID!): BmsRetentionCampaignResult!
   bmsDuplicateProduct(sourceSku: String!, targetName: String!, targetSku: String!): BmsProductDuplicateResult!
   bmsEditAssessmentSummary(assessmentId: ID!, summaryText: String!): BmsPharmacyAssessment!
   bmsEditPharmacistDecisionNotes(assessmentId: ID!, decisionNotes: String!, expectedVersion: Int!): BmsPharmacyAssessment!
-  bmsEmailReport(fileId: Int!, subject: String, to: String!): BmsEmailReportResult!
+  bmsEmailReport(fileId: Int!, historyRequestId: ID, subject: String, to: String!): BmsEmailReportResult!
   bmsEmitInboxDiagnosticEvent(channel: String!, probeId: ID!): BmsInboxDiagnosticEventResult!
   bmsEnrollMember(name: String, phone: String!): BmsEnrollMemberResult!
   bmsEnterTenant(tenantId: ID!): Boolean!
   bmsEscalateAssessmentToEmergency(assessmentId: ID!, reason: String!): BmsPharmacyAssessment!
   bmsExitTenant: Boolean!
   bmsExpireLoyaltyPoints: BmsLoyaltyExpireResult!
+  bmsFactoryDemandCommand(input: BmsFactoryDemandInput!): BmsChecklistCommandResult!
   bmsGenerateInStoreBarcode: String!
   bmsGenerateMedicationSuggestions(assessmentId: ID!): BmsPharmacyAssessment!
   bmsGenerateReport(input: BmsGenerateReportInput!): BmsGenerateReportResult!
+  bmsHandoverRetailPickup(confirmed: Boolean!, id: ID!, proofMethod: String!): Boolean!
   bmsIgnoreBankStatementEntry(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
   bmsImportProducts(commit: Boolean = false, items: [BmsProductImportRowInput!]!): BmsProductImportResult!
+  bmsImportRosterTimeEntries(input: JSON!): BmsPayrollResult!
   bmsImprovementCommand(input: BmsImprovementInput!): BmsChecklistCommandResult!
+  bmsIssueCustomerReturnToken(conversationId: ID!, evidenceMessageId: ID!, orderId: ID!): JSON!
   bmsIssueFullTaxInvoice(buyer: BmsTaxInvoiceBuyerInput!, orderId: ID!): BmsIssueFullTaxInvoiceResult!
   bmsIssuePosDeviceToken(deviceId: ID!): BmsPosDeviceToken!
+  bmsIssuePosPairingCode(deviceId: ID!): BmsPosPairingCode!
   bmsIssueRestaurantTableQr(rotate: Boolean, tableId: ID!): BmsRestaurantTableQr!
   bmsIssueStoreCredit(input: BmsIssueStoreCreditInput!): BmsMobileStoreCreditActionResult!
   bmsManualFillAssessmentFields(assessmentId: ID!, fields: JSON!): BmsPharmacyAssessment!
   bmsMarkAllMentionsRead: Boolean!
-  bmsMarkConversationRead(id: ID!): Boolean!
+  bmsMarkConversationRead(id: ID!, observedLatestMessageId: ID): Boolean!
   bmsMarkMentionRead(id: ID!): Boolean!
+  bmsMarkRetailPickupReady(confirmed: Boolean!, id: ID!): Boolean!
   bmsMaterialCommand(input: BmsMaterialInput!): BmsChecklistCommandResult!
   bmsMergeCustomers(keepId: ID!, mergeId: ID!, review: BmsCustomerMergeReviewInput): Boolean!
   bmsOpenPosShift(deviceId: ID!, openingFloat: Float = 0, pharmacistUserId: ID): BmsOpenShiftResult!
   bmsOperationTeamCommand(input: BmsTeamCommandInput!): BmsChecklistCommandResult!
   bmsPackOrder(id: ID!): Boolean!
+  bmsPauseRetentionCampaign(campaignId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
   bmsPayOrder(id: ID!): Boolean!
 
   """
@@ -10434,6 +11041,9 @@ type Mutation {
   bmsPosRestaurantContactRequest(input: BmsPosRestaurantRequestDecisionInput!): BmsPosRestaurantRequestActionResult!
   bmsPosRestaurantFloorSetup(input: BmsPosRestaurantFloorSetupInput!): BmsPosRestaurantFloorResult!
   bmsPosRestaurantIncomingAction(input: BmsPosRestaurantIncomingActionInput!): BmsPosRestaurantIncomingActionResult! @deprecated(reason: "Use the named incoming-order mutations")
+  bmsPosRestaurantKioskAccept(input: BmsPosRestaurantKioskAcceptInput!): BmsPosRestaurantKioskDecisionResult!
+  bmsPosRestaurantKioskPreview(input: BmsPosRestaurantKioskPreviewInput!): BmsPosRestaurantKioskPreview!
+  bmsPosRestaurantKioskReject(input: BmsPosRestaurantKioskRejectInput!): BmsPosRestaurantKioskDecisionResult!
   bmsPosRestaurantMenuAvailability(input: BmsPosRestaurantMenuAvailabilityInput!): BmsPosMenuAvailabilityResult!
   bmsPosRestaurantMergeChecks(checkId: ID!, input: BmsPosRestaurantMergeChecksInput!): BmsPosRestaurantCheckActionResult!
   bmsPosRestaurantMoveCheck(checkId: ID!, input: BmsPosRestaurantMoveCheckInput!): BmsPosRestaurantCheckActionResult!
@@ -10463,6 +11073,7 @@ type Mutation {
   bmsPosUpdateBoardGameReservation(input: BmsPosBoardGameReservationUpdateInput!): BmsPosBoardGameWaitlistEntry!
   bmsPosVerifyCashier(input: BmsPosCredentialsInput!): BmsPosCashier!
   bmsPosVoid(input: BmsPosVoidInput!): BmsPosReturnActionResult!
+  bmsPreviewPoSuggestion(items: [BmsPoSuggestionItemInput!]!, locationId: ID!, supplierId: ID!): JSON!
   bmsProductionCommand(input: BmsProductionInput!): BmsChecklistCommandResult!
   bmsPublishMenuBundle(input: BmsMenuBundlePublicationInput!, review: BmsPricePublicationReview!): BmsPricePublicationResult!
   bmsPublishMessengerProfile(input: BmsMessengerProfileInput!): BmsMessengerProfile!
@@ -10470,8 +11081,10 @@ type Mutation {
   bmsPublishProduct(sku: String!): BmsProductReadiness!
   bmsQualityCommand(input: BmsQualityInput!): BmsChecklistCommandResult!
   bmsReadAiLimitNotification(id: ID!): Boolean!
-  bmsReceivePurchaseOrder(id: ID!, idempotencyKey: String, items: [BmsReceiveItemInput!]!): BmsPurchaseResult!
+  bmsReceivePurchaseOrder(id: ID!, idempotencyKey: String, items: [BmsReceiveItemInput!]!, locationId: ID): BmsPurchaseResult!
   bmsReceiveStockTransfer(input: BmsReceiveStockTransferInput!): BmsMobileStockTransferActionResult!
+  bmsReconcileCustomerReturnRequest(confirmed: Boolean!, id: ID!): JSON!
+  bmsReconcileUncertainRetentionSends(confirmed: Boolean!): BmsRetentionRecoveryResult!
 
   """
   รับชำระที่ไม่ใช่เงินสด · เงินสดต้องทำที่เครื่องขายเพื่อให้เข้าลิ้นชักของกะ
@@ -10479,7 +11092,9 @@ type Mutation {
   bmsRecordArReceipt(accountId: ID!, amount: Float!, idempotencyKey: String!, method: String!, note: String, reference: String): BmsArReceiptResult!
   bmsRecordInventoryDemand(input: BmsInventoryDemandInput!): ID!
   bmsRecordInventoryWastage(input: BmsInventoryWastageInput!): BmsInventoryWastageResult!
+  bmsRecordPayrollTimeEntry(input: JSON!): BmsPayrollResult!
   bmsRecordPharmacyConsent(assessmentId: ID!, consentVersion: String!, status: String!): BmsPharmacyAssessment!
+  bmsRecordRetentionMarketingConsent(confirmed: Boolean!, consentVersion: String!, conversationId: ID!, customerId: ID!, evidenceMessageId: ID!): BmsRetentionCampaignResult!
   bmsRecordStockCountItem(input: BmsRecordStockCountItemInput!): BmsMobileStockCountActionResult!
   bmsReferAssessmentToDoctor(assessmentId: ID!, expectedVersion: Int!, reason: String!): BmsPharmacyAssessment!
   bmsRefreshActions: Int!
@@ -10489,6 +11104,7 @@ type Mutation {
   bmsRejectPayment(id: ID!, note: String): Boolean!
   bmsRemoveAiKey: Boolean!
   bmsRemoveConversationHelper(id: ID!, userId: ID!): Boolean!
+  bmsRemovePayrollHoliday(input: JSON!): BmsPayrollResult!
   bmsRenameProductCategory(id: ID!, name: String!): BmsProductCategory!
   bmsRenameRestaurantArea(areaId: ID!, name: String!): BmsRestaurantArea!
   bmsReopenBankReconciliationPeriod(accountId: ID!, confirmed: Boolean!, month: String!, reason: String!): BmsBankPeriodMutationResult!
@@ -10502,20 +11118,26 @@ type Mutation {
   bmsReturnOrder(confirmed: Boolean!, id: ID!): Boolean!
   bmsReviewAiQualityCase(category: String!, id: ID!, note: String, verdict: String!): BmsAiQualityCaseDetail!
   bmsReviewAiSynonymCandidate(decision: String!, id: ID!, productSku: String): BmsAiSynonymCandidate!
+  bmsReviewCustomerReturnRequest(confirmed: Boolean!, expectedVersion: Int!, id: ID!, note: String!, status: String!): JSON!
   bmsReviewMasterBarcode(input: BmsMasterBarcodeReviewInput!): BmsMasterBarcode!
   bmsReviewMemberTier(customerId: ID): BmsTierReviewResult!
   bmsReviewOperatingCost(input: BmsOperatingCostReviewInput!): BmsOperatingCostReviewResult!
   bmsReviewPharmacyProductPolicy(decision: String!, productSku: String!): BmsPharmacyProductPolicy!
   bmsReviewPharmacyProtocol(decision: String!, id: ID!): BmsPharmacyProtocol!
   bmsReviewRestaurantRequest(input: BmsReviewRestaurantRequestInput!): BmsMobileRestaurantRequestActionResult!
+  bmsRevokeCustomerReturnTokens(confirmed: Boolean!, orderId: ID!): JSON!
+  bmsRevokeRetentionMarketingConsent(confirmed: Boolean!, customerId: ID!, reason: String!): BmsRetentionCampaignResult!
   bmsRunEtaxQueue(limit: Int = 20): BmsEtaxRunResult!
   bmsRunFollowupsNow: BmsFollowupRunResult!
   bmsRunReadOnlySql(sql: String!): BmsSqlResult!
   bmsRunSandboxedJs(code: String!): BmsJsConsoleResult!
   bmsRunSql(sql: String!): BmsSqlResult!
   bmsSaveCostAllocation(input: BmsCostAllocationSaveInput!): BmsCostAllocationSaveResult!
+  bmsSaveFactoryBom(input: BmsFactoryBomInput!): BmsChecklistCommandResult!
+  bmsSaveFactoryMachine(input: BmsFactoryMachineInput!): BmsChecklistCommandResult!
   bmsSavePharmacyGuidanceDraft(body: String!, code: String!, locale: String!): BmsPharmacyGuidanceTemplate!
   bmsSaveRestaurantFloorLayout(locationId: ID!, positions: [BmsRestaurantTablePositionInput!]!): Boolean!
+  bmsSaveRestaurantLaunchScenario(input: BmsRestaurantLaunchSaveInput!): BmsRestaurantLaunchSaveResult!
   bmsSeedPharmacyGuidanceDrafts: Int!
   bmsSeedPharmacyQueueDemo(answers: JSON, protocolKey: String, transcript: JSON): BmsSeedPharmacyQueueDemoResult!
   bmsSendAllReadyRestockNotifications: BmsRestockSendAllResult!
@@ -10535,6 +11157,7 @@ type Mutation {
   bmsSetConversationTags(id: ID!, tags: [String!]!): Boolean!
   bmsSetCustomerTags(id: ID!, tags: [String!]!): Boolean!
   bmsSetDefaultCustomerAddress(addressId: ID!): BmsCustomerAddress!
+  bmsSetFactoryQcPolicy(input: BmsFactoryQcPolicyInput!): BmsChecklistCommandResult!
   bmsSetMyAvailability(available: Boolean!): Boolean!
   bmsSetPharmacistLicense(confirmed: Boolean!, isLicensedPharmacist: Boolean!, licenseNo: String, userId: ID!): Boolean!
 
@@ -10569,6 +11192,7 @@ type Mutation {
   bmsTestChannel(channel: String!): BmsTestChannelResult!
   bmsTestPlatformAiKey(provider: String): BmsTestAiKeyResult!
   bmsTransitionAction(id: ID!, measuredOutcome: JSON, ownerId: ID, reason: String, status: BmsActionStatus!): BmsAction!
+  bmsTransitionActionSource(id: ID!, status: BmsActionStatus!): BmsAction!
   bmsTransitionRetentionCase(id: ID!, reason: String, status: BmsRetentionStatus!): BmsRetentionCase!
   bmsUpdateCustomerAddress(address: String!, addressId: ID!, districtCode: String, label: String, postcode: String, provinceCode: String, subdistrictCode: String): BmsCustomerAddress!
   bmsUpdateKitchenStation(id: ID!, input: BmsKitchenStationInput!): BmsKitchenStation!
@@ -10614,11 +11238,14 @@ type Mutation {
   bmsUpsertReportSubscription(input: BmsUpsertReportSubscriptionInput!): BmsReportSubscription!
   bmsUpsertStoreCapability(capability: String!, config: JSON, enabled: Boolean!): BmsStoreCapability!
   bmsUpsertStoreProfile(input: BmsStoreProfileInput!): BmsStoreProfile!
+  bmsUpsertSupplier(input: BmsSupplierInput!): BmsSupplier!
   bmsVerifyPaymentSlip(id: ID!): BmsSlipVerification
   bmsVerifyShopSignup(token: String!): BmsVerifyShopSignupResult!
   bmsVoidBankMatch(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
   bmsVoidBankStatementImport(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
   bmsVoidExpenseDocument(id: ID!, reason: String!): BmsVoidExpenseDocumentResult!
+  bmsVoidPayrollRun(input: JSON!): BmsPayrollResult!
+  bmsVoidPayrollTimeEntry(input: JSON!): BmsPayrollResult!
   bmsWorkAssistant(input: BmsWorkAssistantInput!): BmsWorkAssistantResult!
   bmsWriteOffArInvoice(invoiceId: ID!, reason: String!): BmsArWriteOffResult!
   bookmark(postId: ID!): ToggleBookmarkResult!
@@ -10923,12 +11550,14 @@ type Query {
   bankDetail(accountNo: String!, bankCode: String!): BankEntityDetail!
   bmsActingTenant: BmsActingTenant
   bmsActionMetrics(days: Int = 30): BmsActionMetrics!
+  bmsActionSourceWorkQueue(dueBefore: String, group: String = "ALL", limit: Int = 20, locationId: ID, offset: Int = 0, ownerId: ID): BmsActionSourceWorkQueue!
   bmsActions(group: String = "ALL", limit: Int = 50, offset: Int = 0): [BmsAction!]!
   bmsAiAnswerEvidence(messageId: ID!): JSON
   bmsAiAnswerEvidenceCoverage(days: Int = 30): JSON!
   bmsAiConfig: BmsAiConfig!
   bmsAiCreditLedger(limit: Int): [BmsAiCreditLedgerEntry!]!
   bmsAiFailureSummary(days: Int = 7): BmsAiFailureSummary!
+  bmsAiLegacyUsageEvents(limit: Int = 20): JSON!
   bmsAiLimitNotifications: BmsAiLimitInbox!
   bmsAiProviderHealth: [BmsAiProviderHealth!]!
   bmsAiProviderHealthCount: Int!
@@ -10936,6 +11565,8 @@ type Query {
   bmsAiQualityCases(days: Int = 30, limit: Int = 50, offset: Int = 0, outcome: String, source: String, status: String): [BmsAiQualityCase!]!
   bmsAiQualityMetrics(days: Int = 30): BmsAiQualityMetrics!
   bmsAiRateCards: [BmsAiRateCard!]!
+  bmsAiRequestHistory(actorSearch: String, actorUserId: ID, feature: String, from: String, limit: Int = 50, status: String, to: String): [BmsAiRequestHistory!]!
+  bmsAiRequestHistoryItem(id: ID!): BmsAiRequestHistory
   bmsAiSynonymCandidates(limit: Int = 50, status: String = "PENDING"): [BmsAiSynonymCandidate!]!
   bmsAiUsage: BmsAiUsage!
   bmsAiUsageBreakdown(limit: Int): [BmsAiUsageBreakdown!]!
@@ -10945,8 +11576,10 @@ type Query {
   bmsArInvoices(accountId: ID, limit: Int = 200, openOnly: Boolean, overdueOnly: Boolean): [BmsArInvoice!]!
   bmsArLedger(accountId: ID, invoiceId: ID, limit: Int = 200): [BmsArLedgerEntry!]!
   bmsArOutstanding: BmsArOutstanding!
+  bmsArStatement(accountId: ID!): BmsArStatement
   bmsAssignableStaff: [BmsStaffRef!]!
   bmsAuditLog(limit: Int = 100): [BmsAuditEntry!]!
+  bmsAuditTimeline(filter: BmsAuditTimelineFilter, platformGlobal: Boolean = false): BmsAuditTimelinePage!
   bmsBankAccounts(includeArchived: Boolean): [BmsBankAccount!]!
   bmsBankMatchCandidates(entryId: ID!): [BmsBankMatchCandidate!]!
   bmsBankReconciliationLinks(entryId: ID!): [BmsBankReconciliationLink!]!
@@ -10991,6 +11624,7 @@ type Query {
   bmsCustomerLocations: [BmsLocation!]!
   bmsCustomerMergePreview(keepId: ID!, mergeId: ID!): BmsCustomerMergePreview!
   bmsCustomerOrderDetail(customerId: ID!, orderId: ID!): BmsCustomerOrderDetail
+  bmsCustomerReturnRequests(limit: Int = 50, offset: Int = 0, status: String): JSON!
   bmsCustomerTimeline(customerId: ID!): [BmsCustomerTimelineEntry!]!
   bmsCustomers(enrolledLocationId: ID, limit: Int = 50, offset: Int = 0, search: String): [BmsCustomer!]!
   bmsDashboard: BmsDashboard!
@@ -11004,6 +11638,11 @@ type Query {
   bmsExpenseSuppliers: [BmsSupplier!]!
   bmsExpenseTaxSummary(from: String!, locationId: ID, to: String!): BmsExpenseTaxSummary!
   bmsExpiringLots(withinDays: Int = 90): [BmsInventoryLot!]!
+  bmsFactoryBomDetail(id: ID!): JSON!
+  bmsFactoryDemandCustomers(search: String!): JSON!
+  bmsFactoryDemandWorkspace(locationId: ID, offset: Int, search: String): JSON!
+  bmsFactoryMachines(locationId: ID!, search: String): JSON!
+  bmsFactoryQcPolicy(locationId: ID!, size: String!, sku: String!): JSON!
   bmsFeatureAccess: [BmsFeatureAccess!]!
   bmsFollowupAnalytics(windowDays: Int): BmsFollowupAnalytics!
   bmsFollowupHistory(conversationId: ID, limit: Int): [BmsFollowupHistoryEntry!]!
@@ -11012,6 +11651,7 @@ type Query {
   bmsFullTaxInvoiceView(documentId: ID!): BmsFullTaxInvoiceView
   bmsGenerateInvoice(orderId: ID!): BmsBusinessDoc
   bmsGeneratedReports(limit: Int): [BmsGeneratedReport!]!
+  bmsGoLiveReadiness: [BmsGoLiveReadinessCheck!]!
   bmsImprovementCatalog(kind: String!, locationId: ID!, search: String): JSON!
   bmsImprovementDetail(id: ID!, kind: String!): JSON!
   bmsImprovementForRun(id: ID!): JSON
@@ -11088,11 +11728,16 @@ type Query {
   bmsOrder(id: ID!): BmsOrder
   bmsOrderJourney(orderId: ID!): BmsOrderJourney
   bmsOrderLocations: [BmsLocation!]!
-  bmsOrders(limit: Int = 50, locationId: ID, offset: Int = 0, search: String, status: BmsOrderStatus): [BmsOrder!]!
+  bmsOrders(limit: Int = 50, locationId: ID, offset: Int = 0, originKind: BmsOrderOriginKind, search: String, status: BmsOrderStatus): [BmsOrder!]!
   bmsPackToolsConfigured: Boolean!
   bmsPackageMetrics(from: String!, to: String!): BmsPackageMetrics!
   bmsPayment(id: ID!): BmsPayment
   bmsPayments(limit: Int = 50, offset: Int = 0, orderId: ID, search: String, status: BmsPaymentStatus): [BmsPayment!]!
+
+  """
+  Payroll & OT workspace for one calendar month (payroll.view). Amounts are minor-unit strings.
+  """
+  bmsPayrollWorkspace(locationId: ID, periodMonth: String!): BmsPayrollResult!
   bmsPermissionCatalog: [String!]!
 
   """
@@ -11123,6 +11768,8 @@ type Query {
   bmsPharmacyProtocols: [BmsPharmacyProtocol!]!
   bmsPlanCatalog: [BmsPlanCatalog!]!
   bmsPlatformReferences: BmsPlatformReferences!
+  bmsPoSuggestionCandidates(locationId: ID!, supplierId: ID!): JSON!
+  bmsPoSuggestionLocations: [BmsLocation!]!
   bmsPosArAccount(credentials: BmsPosCredentialsInput!, customerId: ID!): BmsPosArAccountResult!
   bmsPosBoardGameCheckout(credentials: BmsPosCredentialsInput!, id: ID!): BmsPosBoardGameCheckout
   bmsPosBoardGameServiceCalls(credentials: BmsPosCredentialsInput!): BmsPosBoardGameServiceCallsResult!
@@ -11133,6 +11780,7 @@ type Query {
   bmsPosCatalogSearch(q: String = ""): BmsPosCatalogSearchResult!
   bmsPosDeposits(q: String): BmsPosDepositsResult!
   bmsPosDeviceDiagnostics(deviceId: ID, limit: Int = 50): [BmsPosDeviceDiagnosticEvent!]!
+  bmsPosDeviceDiagnosticsPage(filter: BmsPosDeviceDiagnosticFilter): BmsPosDeviceDiagnosticPage!
   bmsPosDevices: [BmsPosDevice!]!
   bmsPosExpenses(credentials: BmsPosCredentialsInput!): BmsPosExpensesResult!
   bmsPosKitchenTickets(limit: Int = 100, status: String): BmsPosKitchenTicketsResult!
@@ -11154,6 +11802,7 @@ type Query {
   bmsPosRestaurantCheck(id: ID!): BmsPosRestaurantCheck
   bmsPosRestaurantFloor: BmsPosRestaurantFloorResult!
   bmsPosRestaurantIncoming: BmsPosRestaurantIncomingResult!
+  bmsPosRestaurantKioskOrders(requestCode: String): BmsPosRestaurantKioskOrdersResult!
   bmsPosRestaurantMenu: BmsPosRestaurantMenuResult!
   bmsPosRestaurantQrOrders: BmsPosRestaurantQrOrdersResult!
   bmsPosRestaurantRequests(credentials: BmsPosCredentialsInput!): BmsPosRestaurantRequestsResult!
@@ -11176,6 +11825,7 @@ type Query {
   bmsPreviewMenuNetProfit(input: BmsMenuProfitInput!): BmsPricePublicationResult!
   bmsPreviewPlanCatalogChange(input: BmsPlanCatalogInput!): BmsPlanCatalogPreview!
   bmsPreviewPricePublication(input: BmsPublishPriceInput!): BmsPricePublicationResult!
+  bmsPreviewRestaurantLaunchScenario(input: JSON!): BmsRestaurantLaunchPreview!
   bmsProductBundleItems(bundleSku: String!): [BmsBundleItem!]!
   bmsProductBySku(sku: String!): BmsProduct
   bmsProductCategories: [BmsProductCategory!]!
@@ -11197,6 +11847,7 @@ type Query {
   bmsPublicPlans: [BmsPlan!]!
   bmsPurchaseOrder(id: ID!): BmsPurchaseOrder
   bmsPurchaseOrders(limit: Int = 50, offset: Int = 0, search: String): [BmsPurchaseOrder!]!
+  bmsPurchaseReceivingLocations: [BmsLocation!]!
   bmsQualityDetail(id: ID!): JSON!
   bmsQualityForRun(id: ID!): JSON
   bmsQualityLots(locationId: ID!, search: String): JSON!
@@ -11210,8 +11861,17 @@ type Query {
   bmsRestaurantCancellationLossReport: [BmsRestaurantCancellationLoss!]!
   bmsRestaurantFloorAdmin(locationId: ID!): BmsRestaurantFloorAdmin!
   bmsRestaurantFloorLocations: [BmsLocation!]!
+  bmsRestaurantKioskAdminState(locationId: ID!): BmsRestaurantKioskAdminState!
+  bmsRestaurantLaunchLocations: [BmsLocation!]!
+  bmsRestaurantLaunchPlans(locationId: ID): [BmsRestaurantLaunchPlan!]!
+  bmsRestaurantLaunchScenarioHistory(scenarioId: ID!): [BmsRestaurantLaunchScenarioVersion!]!
   bmsRestaurantMenuActual(input: BmsMenuActualInput!): BmsMenuActualReport!
   bmsRestaurantMenuPlan(input: BmsRestaurantMenuPlanInput!): BmsRestaurantMenuPlan!
+
+  """
+  Read-only past sales per allowed branch plus suggested planner inputs (owner reviews before saving).
+  """
+  bmsRestaurantPlanningBaseline(fromDate: String!, toDate: String!): JSON
   bmsRestaurantPricePlan(input: BmsRestaurantPricePlanInput!): BmsRestaurantPricePlan!
   bmsRestaurantTableQr(tableId: ID!): BmsRestaurantTableQr
   bmsRestockDeliveries(subscriptionId: ID!): [BmsRestockDelivery!]!
@@ -11220,6 +11880,15 @@ type Query {
   bmsRestockStatusCounts(search: String): BmsRestockStatusCounts!
   bmsRestockSubscriptions(limit: Int = 50, offset: Int = 0, search: String, status: String): BmsRestockSubscriptionConnection!
   bmsRetentionAnalytics: BmsRetentionAnalytics!
+
+  """
+  Per-campaign result for recipients the provider accepted (30-day window). Observational, not causal.
+  """
+  bmsRetentionCampaignAttribution(campaignId: ID!): JSON
+  bmsRetentionCampaignAudience(audienceFilter: JSON, maxRecipients: Int = 100, targetMembershipTierIds: [ID!], targetSegments: [String!]): BmsRetentionCampaignAudience!
+  bmsRetentionCampaignOutcome(campaignId: ID!): BmsRetentionCampaignOutcome
+  bmsRetentionCampaignRecipients(campaignId: ID!): [BmsRetentionCampaignRecipient!]!
+  bmsRetentionCampaigns: [BmsRetentionCampaign!]!
   bmsRetentionCases(limit: Int = 100): [BmsRetentionCase!]!
   bmsRevisionCompare(fromRevisionId: ID!, kind: BmsRevisionKind!, toRevisionId: ID!): BmsRevisionComparison
   bmsRevisionDetail(kind: BmsRevisionKind!, revisionId: ID!): BmsRevisionEntry

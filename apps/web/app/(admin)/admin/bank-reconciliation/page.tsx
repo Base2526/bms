@@ -1132,7 +1132,8 @@ export default function BankReconciliationPage() {
           value={month}
           onChange={(v) => v && selectMonth(v)}
         />
-        <Button icon={<ReloadOutlined />} onClick={() => void refresh()} />
+        <Button aria-label={L("รีเฟรช", "Refresh")} icon={<ReloadOutlined />}
+          onClick={() => void refresh().catch(() => message.error(L("โหลดข้อมูลไม่สำเร็จ", "Unable to refresh data")))} />
       </AdminPageHeader>
       {boot.error && !featureError ? (
         <Alert

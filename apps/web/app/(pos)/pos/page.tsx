@@ -16,6 +16,7 @@ import { Fragment, forwardRef, memo, useCallback, useContext, useEffect, useImpe
 import { InfoCircleOutlined } from "@ant-design/icons";
 import { crossSkuGiftPricing } from "@pos-core/crossSkuPromotion";
 import RestaurantRequestQueue from '@/components/RestaurantRequestQueue';
+import RetailKioskPanel from "@/components/pos/RetailKioskPanel";
 import { useLiveRefresh, usePageVisible } from "@/app/hooks/useLiveRefresh";
 import { useOrderAlerts } from "@/app/hooks/useOrderAlerts";
 import OrderAlertSettingsModal from "@/components/pos/OrderAlertSettingsModal";
@@ -46,6 +47,7 @@ import {
 import { isCameraScanSupported, needsDecoderDownload, startCameraScan } from "@/lib/pos/cameraScan";
 import { cashRoundingForPayments, type CashRounding } from "@/lib/pos/cashRounding";
 import { cartLineCharge } from "@/lib/pos/cartCharge";
+import { parsePosOpenItems } from "@/lib/bms/posOpenItems";
 // เกณฑ์ "เคสนี้เภสัชกรตัดสินได้ไหม" ต้องเป็นชุดเดียวกับ server (ไฟล์นี้ pure ไม่มี import อื่น)
 import { isPharmacistReviewableBlock } from "@/lib/bms/pharmacy/productPolicyDecision";
 import { RESTAURANT_CANCELLATION_CAUSES } from "@/lib/bms/restaurantCancellationPolicy";
@@ -75,6 +77,7 @@ import { selectedReturnLines, type ReturnDraft } from "@/lib/pos/returnDraft";
 import { appendSplitPaymentRow, rebalanceSplitPayments, type PosPaymentDraft } from "@/lib/pos/paymentDraft";
 import { isEnrollablePhone } from "@/lib/pos/memberEnroll";
 import { describePosFailure as describeFailure, describeTransportFailure } from "@/lib/pos/failureMessage";
+import { describePosConnectionFailure } from "@pos-core/connectionFailure";
 import {
   CUSTOMER_DISPLAY_CHANNEL,
   EMPTY_CUSTOMER_DISPLAY,
@@ -97,8 +100,10 @@ import {
   requestDesktopOperationalAttention,
   writeBrowserPosDeviceToken,
 } from "@/lib/pos/deviceTokenClient";
+import { browserPairingCodeFrom, redeemBrowserPairingCode } from "@/lib/pos/browserPairingCode";
 import { PosWorkspaceContext, type PosIncomingFeedHealth, type PosTab } from "@/components/pos/PosWorkspaceContext";
 import { PosConnectionStatus } from "@/components/realtime/RealtimeProvider";
+import { posDiagnosticFetch as fetch } from "@/lib/pos/diagnosticFetch";
 
 /**
  * แถบงานด้านซ้าย — จอ POS สูง 768px เป็นมาตรฐาน แกนตั้งจึงเป็นของหายาก
@@ -414,7 +419,7 @@ type CartLine = ScanHit & {
   modifierCodes?: string[];
   /** เลขเครื่องที่พนักงานยิง/พิมพ์ไว้สำหรับบรรทัดนี้ (8.3) */
   serials?: string[];
-  orderItemId?: number;
+  orderItemId?: string;
   returnedPackQty?: number;
   refundablePackQty?: number;
 };
@@ -581,6 +586,7 @@ type ParkedCartSnapshot = {
   pointsToRedeem?: string;
   couponCode?: string;
   extraLines?: Array<{ label: string; unitAmount: string }>;
+  openItems?: Array<{ label: string; qty: string; unitAmount: string; vatCategory: "V" | "N" | "" }>;
   pharmacyReview?: {
     assessmentId: string;
     caseCode: string;
@@ -606,6 +612,14 @@ function parseParkedCartSnapshot(raw: unknown): ParkedCartSnapshot {
       ? (value.extraLines as Array<any>).map((line) => ({
           label: typeof line?.label === "string" ? line.label : "",
           unitAmount: typeof line?.unitAmount === "string" ? line.unitAmount : "",
+        }))
+      : [],
+    openItems: Array.isArray(value.openItems)
+      ? (value.openItems as Array<any>).slice(0, 10).map((line) => ({
+          label: typeof line?.label === "string" ? line.label : "",
+          qty: typeof line?.qty === "string" ? line.qty : "",
+          unitAmount: typeof line?.unitAmount === "string" ? line.unitAmount : "",
+          vatCategory: line?.vatCategory === "V" || line?.vatCategory === "N" ? line.vatCategory : "",
         }))
       : [],
     pharmacyReview:
@@ -958,7 +972,7 @@ type Receipt = {
     approvedByName: string | null;
     creditNoteNo: string | null;
     items: Array<{
-      orderItemId: number;
+      orderItemId: string;
       sku: string;
       receiptName: string;
       size: string;
@@ -1512,11 +1526,13 @@ type IncomingRestaurantOrder = {
   providerCommandStatus: string | null;
   providerCommandError: string | null;
   // qty is the quantity still live on the order, in the same unit cancel_lines expects.
-  items: Array<{ orderItemId: number; sku: string; name: string; size: string; qty: number; unitName: string | null; modifierCodes: string[] }>;
+  items: Array<{ orderItemId: string; sku: string; name: string; size: string; qty: number; unitName: string | null; modifierCodes: string[] }>;
 };
 type IncomingRefund = { id: string; orderId: string; amount: number; method: string; channel: string; customerRef: string | null; cancelledBy: string | null; createdAt: string };
 
 function incomingHttpFailure(response: Response, body: any, method: "GET" | "POST") {
+  if ([401, 403, 404, 408, 429].includes(response.status) || response.status >= 500)
+    return describeTransportFailure(response.status, typeof navigator === "undefined" ? true : navigator.onLine, method);
   if (typeof body?.status === "string") return describeFailure(body);
   if (body?.error || body?.reason) return String(body.error ?? body.reason);
   return describeTransportFailure(
@@ -1561,6 +1577,7 @@ export default function PosPage() {
   const [token, setToken] = useState<string>(initialToken);
   const [deviceStorageNamespace, setDeviceStorageNamespace] = useState<string>("");
   const [tokenInput, setTokenInput] = useState("");
+  const [pairingCodeBusy, setPairingCodeBusy] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const receiptLanguageMode = session?.store?.receiptLanguageMode ?? "th";
   const receiptText = (thai: string, english: string) => receiptLabel(receiptLanguageMode, thai, english);
@@ -1913,6 +1930,9 @@ export default function PosPage() {
   // ---- ค่าบริการ/ค่าถุง (8.6) ----
   // ไม่ใช่สินค้าในคลัง จึงไม่อยู่ในตะกร้า แต่ต้องรวมในยอดที่ลูกค้าจ่าย
   const [extraLines, setExtraLines] = useState<Array<{ label: string; unitAmount: string }>>([]);
+  const [openItems, setOpenItems] = useState<Array<{
+    label: string; qty: string; unitAmount: string; vatCategory: "V" | "N" | "";
+  }>>([]);
   const [boardGameCheckoutId, setBoardGameCheckoutId] = useState("");
   const [boardGameCheckout, setBoardGameCheckout] = useState<BoardGameCheckout | null>(null);
   const [boardGameCheckoutLoading, setBoardGameCheckoutLoading] = useState(false);
@@ -2066,6 +2086,7 @@ export default function PosPage() {
       setCouponCode(snapshot.couponCode ?? "");
       setCouponOpen(Boolean(snapshot.couponCode?.trim()));
       setExtraLines(snapshot.extraLines ?? []);
+      setOpenItems(snapshot.openItems ?? []);
       if (typeof saved.body.boardGameBillingGroupId === "string") {
         setBoardGameCheckoutId(saved.body.boardGameBillingGroupId);
       }
@@ -2098,6 +2119,7 @@ export default function PosPage() {
       setCouponCode(snapshot.couponCode ?? "");
       setCouponOpen(Boolean(snapshot.couponCode?.trim()));
       setExtraLines(snapshot.extraLines ?? []);
+      setOpenItems(snapshot.openItems ?? []);
       setPharmacyReviewLink(saved.pharmacyReviewLink ?? (
         snapshot.pharmacyReview?.assessmentId && snapshot.pharmacyReview.caseCode
           ? {
@@ -2275,21 +2297,28 @@ export default function PosPage() {
     }
     setLoadingSession(true);
     try {
-      let res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store" });
+      let res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store",
+        signal: AbortSignal.timeout(8_000) });
       // 401 ครั้งเดียวยังไม่ตัดสินว่า token ตาย — ลองซ้ำก่อน เพราะการไล่คนหน้าร้าน
       // ไปจับคู่ใหม่ทั้งที่ token ยังดีอยู่ แพงกว่าการยิงซ้ำหนึ่งครั้งมาก
       if (res.status === 401) {
         await new Promise((r) => setTimeout(r, 400));
-        res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store" });
+        res = await fetch("/api/pos/session", { headers: authHeaders, cache: "no-store",
+          signal: AbortSignal.timeout(8_000) });
       }
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setSessionError(body?.error ?? `HTTP ${res.status}`);
+        setSessionError(describePosConnectionFailure({ httpStatus: res.status }, false, posText).message);
         setTokenRejected(res.status === 401);
         setSession(null);
         return;
       }
-      const data: Session = await res.json();
+      const data = await res.json().catch(() => null) as Session | null;
+      if (!data?.device?.id || !Array.isArray(data.cashiers) || !Array.isArray(data.approvers)
+        || !data.vat || typeof data.vat !== "object") {
+        setSessionError(describePosConnectionFailure({ code: "INVALID_RESPONSE", httpStatus: 200 }, false, posText).message);
+        setSession(null);
+        return;
+      }
       // ร้านอาหารเริ่มที่ shell /pos/restaurant ซึ่งฝัง workspace นี้ไว้ใน “งานอื่น” แล้ว
       // `?surface=retail` คงไว้เป็น deep-link รุ่นเก่า/ทางกู้ฉุกเฉินเท่านั้น ไม่ใช่ navigation
       // ปกติ เพราะการสลับ shell ทำให้ identity ของร้านและบริบทผู้ปฏิบัติงานขาดตอน
@@ -2310,12 +2339,12 @@ export default function PosPage() {
       setCashierId((cur) => cur || data.cashiers.find((c) => c.hasPin)?.id || "");
     } catch (e: any) {
       // เน็ตหลุด ≠ token ผิด — อย่าไล่ให้ไปจับคู่ใหม่ทั้งที่แค่เน็ตสะดุด
-      setSessionError(String(e?.message ?? e));
+      setSessionError(describePosConnectionFailure(e, false, posText).message);
       setSession(null);
     } finally {
       setLoadingSession(false);
     }
-  }, [token, authHeaders, embedded]);
+  }, [token, authHeaders, embedded, posText]);
 
   async function unpair() {
     if (embedded && onUnpair) {
@@ -2369,7 +2398,7 @@ export default function PosPage() {
   useEffect(() => {
     if (!deviceStorageNamespace || !localDraftRestoredRef.current) return;
     const key = LOCAL_CART_DRAFT_KEY_PREFIX + deviceStorageNamespace;
-    if (cart.length === 0) {
+    if (cart.length === 0 && openItems.length === 0) {
       window.localStorage.removeItem(key);
       return;
     }
@@ -2384,7 +2413,7 @@ export default function PosPage() {
     };
     window.localStorage.setItem(key, JSON.stringify(snapshot));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, member, pointsToRedeem, couponCode, extraLines, deviceStorageNamespace, session?.shift?.id]);
+  }, [cart, member, pointsToRedeem, couponCode, extraLines, openItems, deviceStorageNamespace, session?.shift?.id]);
 
   useEffect(() => {
     if (!deviceStorageNamespace) return;
@@ -2424,7 +2453,7 @@ export default function PosPage() {
         return;
       }
       const snapshot = parseParkedCartSnapshot(parsed);
-      if (snapshot.lines.length === 0) return;
+      if (snapshot.lines.length === 0 && !snapshot.openItems?.length) return;
       restoreBillFromSnapshot({ ...snapshot, pharmacyReview: null });
       setNotice({ type: "ok", text: posText("กู้ตะกร้าที่ค้างไว้ก่อนหน้าคืนแล้ว — ตรวจรายการก่อนกดจ่ายอีกครั้ง") });
     } catch {
@@ -2512,6 +2541,11 @@ export default function PosPage() {
     }, 0),
     [extraLines]
   );
+  const openItemTotal = useMemo(() => Math.round(openItems.reduce((sum, item) => {
+    const qty = Number(item.qty), price = Number(item.unitAmount);
+    return sum + (item.label.trim() && Number.isInteger(qty) && qty > 0
+      && Number.isFinite(price) && price > 0 ? qty * price : 0);
+  }, 0) * 100) / 100, [openItems]);
 
   /**
    * โปรโมชัน (8.7) — คิดต่อ SKU+ไซซ์จากจำนวนรวมทั้งตะกร้า
@@ -2568,7 +2602,8 @@ export default function PosPage() {
     }
     return Math.round(sum * 100) / 100;
   }, [cart, tierPriceByKey, promoBySku]);
-  const itemCount = useMemo(() => cart.reduce((sum, l) => sum + l.packQty, 0), [cart]);
+  const itemCount = useMemo(() => cart.reduce((sum, l) => sum + l.packQty, 0)
+    + openItems.reduce((sum, item) => sum + (Number.isInteger(Number(item.qty)) ? Number(item.qty) : 0), 0), [cart, openItems]);
 
   // ---- สมาชิก + แต้ม (7.96) ----------------------------------------
   // ส่วนลดทุกชั้นคิดที่ server เท่านั้น (/api/pos/member/preview) จอแค่แสดงผล
@@ -2582,7 +2617,7 @@ export default function PosPage() {
   /** ส่วนลดทุกชนิดใช้ฐานสินค้าเท่านั้น ค่าถุง/ค่าบริการบวกหลังหักส่วนลด */
   const netTotal = Math.round(Math.max(0, total - discountTotal) * 100) / 100;
   const fallbackPayableBeforeRounding = Math.round(
-    (netTotal + extraTotal + (boardGameCheckout?.totalDue ?? 0)) * 100
+    (netTotal + extraTotal + openItemTotal + (boardGameCheckout?.totalDue ?? 0)) * 100
   ) / 100;
   const payableBeforeRounding = boardGameCheckout && memberPreview?.status === "READY"
     && memberPreview.amountDue != null
@@ -2688,8 +2723,8 @@ export default function PosPage() {
   async function loadArAccount(customerId: string) {
     if (!cashierId || !pin) return;
     try {
-      const params = new URLSearchParams({ customerId, cashierUserId: cashierId, pin });
-      const res = await fetch(`/api/pos/ar?${params.toString()}`, { headers: authHeaders });
+      const params = new URLSearchParams({ customerId, cashierUserId: cashierId });
+      const res = await fetch(`/api/pos/ar?${params.toString()}`, { headers: { ...authHeaders, "x-pos-cashier-pin": pin } });
       if (!res.ok) { setArAccount(null); return; }
       const data = await res.json();
       setArAccount(data?.account ?? null);
@@ -2793,6 +2828,7 @@ export default function PosPage() {
     clearPharmacyReviewState();
     // ค่าบริการผูกกับบิลใบนี้ ไม่ใช่ค่าตั้งของเครื่อง — ขายจบต้องล้าง
     setExtraLines([]);
+    setOpenItems([]);
     // บัญชีเครดิตผูกกับลูกค้าของบิลนี้ (9.30) — ค้างไว้ = บิลถัดไปเห็นวงเงินของคนก่อน
     clearArState();
   }
@@ -2845,7 +2881,7 @@ export default function PosPage() {
   function openBlindReturn() {
     if (blindOpen) return;
     if (
-      cart.length > 0
+      (cart.length > 0 || openItems.length > 0 || extraLines.length > 0)
       && !window.confirm(posText("การเปิดโหมดคืนไม่มีใบเสร็จจะล้างตะกร้าปัจจุบันและข้อมูลลูกค้าของบิลนี้ ต้องการเริ่มใหม่หรือไม่?"))
     ) {
       return;
@@ -2923,6 +2959,7 @@ export default function PosPage() {
       pointsToRedeem,
       couponCode,
       extraLines,
+      openItems,
       pharmacyReview: pharmacyReviewLink
         ? {
             assessmentId: pharmacyReviewLink.assessmentId,
@@ -2943,6 +2980,7 @@ export default function PosPage() {
     setCouponCode(snapshot.couponCode ?? "");
     setCouponOpen(Boolean(snapshot.couponCode?.trim()));
     setExtraLines(snapshot.extraLines ?? []);
+    setOpenItems(snapshot.openItems ?? []);
     setPharmacyReviewLink(
       snapshot.pharmacyReview?.assessmentId && snapshot.pharmacyReview.caseCode
         ? {
@@ -3207,7 +3245,7 @@ export default function PosPage() {
     if (result && order.provider) {
       setNotice({
         type: "ok",
-        text: posText("ปฏิเสธใน BMS แล้ว · ตรวจและยืนยันการปฏิเสธบน provider tablet ด้วยจนกว่า Reject API จะผ่าน live gate"),
+        text: posText("ปฏิเสธใน BMS POS+ แล้ว · ตรวจและยืนยันการปฏิเสธบน provider tablet ด้วยจนกว่า Reject API จะผ่าน live gate"),
       });
     }
   }
@@ -3278,7 +3316,7 @@ export default function PosPage() {
   }
 
   async function doParkSale() {
-    if (cart.length === 0) { setNotice({ type: "error", text: posText("ตะกร้าว่าง") }); return; }
+    if (cart.length === 0 && openItems.length === 0) { setNotice({ type: "error", text: posText("ตะกร้าว่าง") }); return; }
     if (!parkLabel.trim()) {
       setNotice({ type: "error", text: posText("ตั้งชื่อบิลก่อน เช่น ชื่อลูกค้า") });
       return;
@@ -3290,7 +3328,7 @@ export default function PosPage() {
         headers: { ...authHeaders, "content-type": "application/json" },
         body: JSON.stringify({
           action: "park", cashierUserId: cashierId, label: parkLabel.trim(),
-          cart: buildParkedCartSnapshot(), itemCount: itemCount, subtotalHint: total,
+          cart: buildParkedCartSnapshot(), itemCount: itemCount, subtotalHint: total + openItemTotal,
         }),
       });
       const data = await res.json();
@@ -3315,7 +3353,7 @@ export default function PosPage() {
   }
 
   async function doResumeParked(parkedId: string) {
-    if (cart.length > 0) {
+    if (cart.length > 0 || openItems.length > 0 || extraLines.length > 0) {
       setNotice({ type: "error", text: posText("ตะกร้ายังมีของ — ปิดบิลหรือพักบิลปัจจุบันก่อน") });
       return;
     }
@@ -3385,6 +3423,7 @@ export default function PosPage() {
   async function requestPharmacyReviewFromPos() {
     if (!session?.shift) { setNotice({ type: "error", text: posText("ยังไม่ได้เปิดกะ") }); return; }
     if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกผู้ขายและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
+    if (openItems.length > 0) { setNotice({ type: "error", text: posText("บิลส่งเภสัชกรไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน") }); return; }
     if (cart.length === 0) { setNotice({ type: "error", text: posText("ตะกร้าว่าง") }); return; }
     setPharmacyReviewBusy(true);
     setNotice(null);
@@ -3904,6 +3943,10 @@ export default function PosPage() {
 
   async function createDepositFromCart() {
     if (!session?.shift || cart.length === 0 || !cashierId || !pin || busy || hasPendingSale) return;
+    if (openItems.length > 0) {
+      setNotice({ type: "error", text: posText("บิลมัดจำไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน") });
+      return;
+    }
     // เหมือนหน้าขาย: เภสัชกรอนุมัติที่เครื่องแล้วไม่ต้องรอคิว (9.29)
     if (pharmacyReviewLink && pharmacyReviewLink.status !== "APPROVED" && !pharmacistAuth) {
       setNotice({ type: "error", text: posText("รอเภสัชกรอนุมัติเคส {v0} ก่อนสร้างบิลมัดจำ", { v0: pharmacyReviewLink.caseCode }) });
@@ -4064,6 +4107,10 @@ export default function PosPage() {
   }
 
   async function doDepositAction(action: "take" | "add" | "settle" | "close") {
+    if (action === "settle" && openItems.length > 0) {
+      setNotice({ type: "error", text: posText("บิลมัดจำไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน") });
+      return;
+    }
     if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
     if (!depositOrderId.trim()) { setNotice({ type: "error", text: posText("เลือกบิลที่ต้องการทำรายการมัดจำ") }); return; }
     const amount = Number(depositAmount);
@@ -4169,7 +4216,7 @@ export default function PosPage() {
         return;
       }
       setVoidTarget(null); setVoidReason(""); setVoidApproverPin("");
-      void loadRecentReceipts(recentSalesQuery);
+      void refreshReturnState();
       setNotice({ type: "ok", text: posText("ยกเลิกบิลแล้ว · คืนเงิน ฿{v0}", { v0: baht(data.refundAmount) }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -4309,9 +4356,9 @@ export default function PosPage() {
   async function loadShiftReport(shiftId?: string) {
     if (!cashierId || !pin) { setNotice({ type: "error", text: posText("เลือกพนักงานและใส่ PIN ก่อน") }); focusCashierOrPin(); return; }
     try {
-      const qs = new URLSearchParams({ cashierUserId: cashierId, pin });
+      const qs = new URLSearchParams({ cashierUserId: cashierId });
       if (shiftId) qs.set("shiftId", shiftId);
-      const res = await fetch(`/api/pos/shift-report?${qs}`, { headers: authHeaders });
+      const res = await fetch(`/api/pos/shift-report?${qs}`, { headers: { ...authHeaders, "x-pos-cashier-pin": pin } });
       const data = await res.json();
       if (!res.ok) { setNotice({ type: "error", text: data.error ?? posText("ดูสรุปกะไม่ได้") }); return; }
       setShiftReport(data.report);
@@ -4636,7 +4683,7 @@ export default function PosPage() {
       ch.postMessage(idle);
       return;
     }
-    const completed = cart.length === 0 && extraTotal === 0 && !boardGameCheckout ? justSold : null;
+    const completed = cart.length === 0 && openItems.length === 0 && extraTotal === 0 && !boardGameCheckout ? justSold : null;
     const needsPreview = Boolean(boardGameCheckout || member || pointsToRedeem || couponCode.trim() || approvedDiscount);
     const pendingPricing = (needsPreview || Boolean(memberPreview)) && (!memberPreview || memberPreview.status !== "READY"
       || memberPreviewAppliedKey !== memberPreviewRequestKey);
@@ -4653,6 +4700,12 @@ export default function PosPage() {
           unitName: l.unitName,
           amount: cartLineCharge(l, tierPriceByKey.get(l.key)).amount,
         })),
+        ...openItems
+          .filter((item) => item.label.trim() && Number(item.qty) > 0 && Number(item.unitAmount) > 0)
+          .map((item) => ({
+            name: item.label.trim(), size: null, qty: Number(item.qty), unitName: "",
+            amount: Math.round(Number(item.qty) * Number(item.unitAmount) * 100) / 100,
+          })),
         ...extraLines
           .filter((x) => x.label.trim() && Number(x.unitAmount) > 0)
           .map((x) => ({
@@ -4669,20 +4722,20 @@ export default function PosPage() {
         }] : []),
       ],
       itemCount,
-      total,
+      total: Math.round((total + openItemTotal) * 100) / 100,
       discountTotal,
       amountDue,
       memberAttached: completed ? completed.memberAttached : Boolean(member),
       memberName: displayMemberName(completed ? completed.memberName : member?.name),
       pointsEarned: completed ? completed.pointsEarned : null,
       pointsBalance: completed ? completed.pointsBalance : member?.pointsBalance ?? null,
-      pointsWillEarn: memberPreview?.pointsWillEarn ?? null,
+      pointsWillEarn: openItems.length ? null : memberPreview?.pointsWillEarn ?? null,
       paymentQr: (() => {
         const configuredQr = session?.store?.paymentQr;
         const qrAmount = Math.round(payments
           .filter((payment) => payment.method === "QR")
           .reduce((sum, payment) => sum + Math.max(0, Number(payment.amount) || 0), 0) * 100) / 100;
-        return !pendingPricing && !approvedDiscount?.amount && configuredQr && qrAmount > 0
+        return !openItems.length && !pendingPricing && !approvedDiscount?.amount && configuredQr && qrAmount > 0
           ? { ...configuredQr, amount: qrAmount }
           : null;
       })(),
@@ -4694,7 +4747,7 @@ export default function PosPage() {
     };
     displayPayload.current = payload;
     ch.postMessage(payload);
-  }, [suppressCustomerDisplay, token, tokenRejected, cashierId, pin, tab, cart, extraLines, extraTotal, boardGameCheckout, itemCount, total, discountTotal, amountDue, member, memberPreview, memberPreviewAppliedKey, memberPreviewRequestKey, pointsToRedeem, couponCode, approvedDiscount, justSold, tierPriceByKey, payments, session]);
+  }, [suppressCustomerDisplay, token, tokenRejected, cashierId, pin, tab, cart, openItems, openItemTotal, extraLines, extraTotal, boardGameCheckout, itemCount, total, discountTotal, amountDue, member, memberPreview, memberPreviewAppliedKey, memberPreviewRequestKey, pointsToRedeem, couponCode, approvedDiscount, justSold, tierPriceByKey, payments, session]);
 
   const pharmacyReviewOfferCartKey = useMemo(
     () => JSON.stringify(cart.map((line) => [line.key, line.packQty, line.size, line.packCode])),
@@ -4763,7 +4816,16 @@ export default function PosPage() {
     if (hasPendingDepositSale) return posText("มีรายการมัดจำรอตรวจสอบ — ไปแท็บมัดจำและกดตรวจรายการเดิม");
     if (blindOpen) return posText("กำลังอยู่ในโหมดคืนไม่มีใบเสร็จ — ยืนยันคืนหรือยกเลิกรายการนี้ก่อน");
     if (boardGameCheckoutLoading) return posText("กำลังโหลดบิลเวลาเล่น");
-    if (cart.length === 0 && !boardGameCheckout) return posText("ยังไม่มีสินค้าในบิล");
+    if (cart.length === 0 && openItems.length === 0 && !boardGameCheckout) return posText("ยังไม่มีสินค้าในบิล");
+    if (openItems.length && (boardGameCheckout || couponCode.trim() || Number(pointsToRedeem) > 0 || approvedDiscount))
+      return posText("สินค้าชั่วคราวใช้กับบิลเงินสดที่ไม่มีคูปอง แต้ม หรือส่วนลดมือ");
+    if (openItems.length && (payments.length !== 1 || payments[0].method !== "CASH"))
+      return posText("สินค้าชั่วคราวรับชำระด้วยเงินสดเท่านั้น");
+    if (!parsePosOpenItems(openItems.map((item) => ({
+      label: item.label, qty: Number(item.qty), unitAmount: Number(item.unitAmount),
+      vatCategory: item.vatCategory,
+    }))).ok)
+      return posText("กรอกชื่อ จำนวน ราคา และ VAT ของสินค้าชั่วคราวให้ครบ");
     if (!session?.shift) return posText("ยังไม่ได้เปิดกะ");
     if (!cashierId) return posText("เลือกผู้ขายก่อน");
     if (!pin) return posText("ใส่ PIN ของผู้ขาย");
@@ -4797,6 +4859,7 @@ export default function PosPage() {
   const cartDepositBlockedReason: string | null = (() => {
     if (hasPendingDepositSale) return null; // ปุ่มเปลี่ยนหน้าที่เป็น "ตรวจรายการมัดจำเดิม"
     if (hasPendingSale) return posText("มีบิลขายรอตรวจสอบ — ปิดให้จบก่อน");
+    if (openItems.length > 0) return posText("บิลมัดจำไม่รองรับสินค้าชั่วคราว — ปิดหรือลบรายการชั่วคราวก่อน");
     if (cart.length === 0) return posText("ยังไม่มีสินค้าในบิล");
     if (!session?.shift) return posText("ยังไม่ได้เปิดกะ");
     if (!cashierId) return posText("เลือกผู้ขายก่อน");
@@ -5035,7 +5098,7 @@ export default function PosPage() {
         posDeviceId: data.sale.posDeviceId ?? null,
         shiftId: data.sale.shiftId ?? null,
         lines: (data.sale.lines ?? []).map((line: any, idx: number) => ({
-          orderItemId: Number(line.orderItemId ?? 0) || undefined,
+          orderItemId: line.orderItemId == null ? undefined : String(line.orderItemId),
           sku: String(line.sku ?? ""),
           productName: String(line.receiptName ?? ""),
           receiptName: String(line.receiptName ?? ""),
@@ -5075,6 +5138,7 @@ export default function PosPage() {
           ? data.sale.payments.map((payment: any) => {
               const method = String(payment.method ?? "");
               return {
+                id: payment.id == null ? undefined : String(payment.id),
                 method,
                 label: posPaymentMethodLabel(method),
                 amount: Number(payment.amount ?? 0),
@@ -5106,6 +5170,12 @@ export default function PosPage() {
     }
   }
 
+  // The recent-sales list is filtered and paginated. Only the device session
+  // knows the totals and pending settlements for the entire current shift.
+  async function refreshReturnState() {
+    await Promise.all([loadSession(), loadRecentReceipts(recentSalesQuery)]);
+  }
+
   async function loadRecentReceipts(query = recentSalesQuery) {
     if (!token) return;
     try {
@@ -5135,7 +5205,7 @@ export default function PosPage() {
           voidedAt: sale.voidedAt ?? null,
           shiftId: sale.shiftId ?? null,
           lines: (sale.lines ?? []).map((line: any, idx: number) => ({
-            orderItemId: Number(line.orderItemId ?? 0) || undefined,
+            orderItemId: line.orderItemId == null ? undefined : String(line.orderItemId),
             sku: String(line.sku ?? ""),
             productName: String(line.receiptName ?? ""),
             receiptName: String(line.receiptName ?? ""),
@@ -5175,6 +5245,7 @@ export default function PosPage() {
             ? sale.payments.map((payment: any) => {
                 const method = String(payment.method ?? "");
                 return {
+                  id: payment.id == null ? undefined : String(payment.id),
                   method,
                   label: posPaymentMethodLabel(method),
                   amount: Number(payment.amount ?? 0),
@@ -5414,7 +5485,7 @@ export default function PosPage() {
     });
   }
 
-  function updateReturnDraft(orderId: string, orderItemId: number, qty: number, maxQty: number) {
+  function updateReturnDraft(orderId: string, orderItemId: string, qty: number, maxQty: number) {
     setReturnDrafts((cur) => ({
       ...cur,
       [orderId]: {
@@ -5479,7 +5550,7 @@ export default function PosPage() {
   function returnIdempotencyKey(
     row: Receipt,
     mode: "FULL" | "PARTIAL",
-    lines: Array<{ orderItemId: number; packQty: number }> = [],
+    lines: Array<{ orderItemId: string; packQty: number }> = [],
     preferredRefundMethod: string | null = null
   ) {
     const baseline = row.lines.map((line) => `${line.orderItemId ?? 0}:${line.returnedPackQty ?? 0}`).join(",");
@@ -5494,11 +5565,11 @@ export default function PosPage() {
 
   function buildReturnReceiptLines(
     row: Receipt,
-    returnedItems: Array<{ orderItemId: number; packQty: number; refundAmount: number }>
+    returnedItems: Array<{ orderItemId: string; packQty: number; refundAmount: number }>
   ): CartLine[] {
-    const returnedById = new Map(returnedItems.map((item) => [Number(item.orderItemId), item]));
+    const returnedById = new Map(returnedItems.map((item) => [String(item.orderItemId), item]));
     return row.lines.flatMap((line) => {
-      const returned = line.orderItemId ? returnedById.get(Number(line.orderItemId)) : null;
+      const returned = line.orderItemId ? returnedById.get(line.orderItemId) : null;
       const packQty = Number(returned?.packQty ?? 0);
       if (!returned || packQty <= 0) return [];
       // ใบรับคืนแสดงมูลค่าที่คืนจริงของบรรทัด ไม่ใช่ราคาป้ายบนใบขายเดิม
@@ -5775,7 +5846,7 @@ export default function PosPage() {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key === "F2") {
-        if (tab === "boardgame" || cart.length === 0 || hasPendingOrderWrite) return;
+        if (tab === "boardgame" || (cart.length === 0 && openItems.length === 0) || hasPendingOrderWrite) return;
         event.preventDefault();
         setParkOpen(true);
         return;
@@ -5995,7 +6066,7 @@ export default function PosPage() {
   }
 
   async function pay() {
-    if (!session?.shift || (cart.length === 0 && !boardGameCheckout) || !cashierId || !pin || busy) return;
+    if (!session?.shift || (cart.length === 0 && openItems.length === 0 && !boardGameCheckout) || !cashierId || !pin || busy) return;
     if (blindOpen) {
       setNotice({ type: "error", text: posText("กำลังอยู่ในโหมดคืนไม่มีใบเสร็จ — ต้องยืนยันคืนหรือยกเลิกรายการนี้ก่อนขาย") });
       return;
@@ -6119,6 +6190,10 @@ export default function PosPage() {
           modifierCodes: line.modifierCodes ?? [],
           // เลขเครื่อง (8.3) — ส่งเฉพาะที่กรอกไว้ server บังคับความครบเอง
           serials: line.serials?.length ? line.serials : undefined,
+        })),
+        openItems: openItems.map((item) => ({
+          label: item.label.trim(), qty: Number(item.qty),
+          unitAmount: Number(item.unitAmount), vatCategory: item.vatCategory,
         })),
         // ค่าบริการ/ค่าถุง (8.6) — ส่งเฉพาะแถวที่กรอกครบ
         extraLines: extraLines
@@ -6245,6 +6320,7 @@ export default function PosPage() {
               : posText(" · รับ ฿{v0}", { v0: baht(soldTotal) }), v2: Number(data.kitchenTickets ?? 0) > 0 ? posText(" · เข้าครัว {v0} รายการ", { v0: Number(data.kitchenTickets) }) : "", v3: data.pickupQueue?.label ? posText(" · คิว {v0}", { v0: data.pickupQueue.label }) : "", v4: data.replayed ? posText(" (บิลเดิม ไม่ได้ขายซ้ำ)") : "" }),
         });
         setCart([]);
+        setOpenItems([]);
         clearBoardGameCheckout();
         // สมาชิก/คูปองผูกกับบิล ไม่ใช่กับเครื่อง — ต้องล้างทุกบิล ไม่งั้นลูกค้า
         // คนถัดไปได้ส่วนลด/แต้มของคนก่อน
@@ -6396,7 +6472,7 @@ export default function PosPage() {
         setReturnDrafts((cur) => ({ ...cur, [orderId]: {} }));
         setPreferredRefundMethods((cur) => ({ ...cur, [orderId]: "" }));
         setReturnPanelOrderId(null);
-        void loadRecentReceipts(recentSalesQuery);
+        void refreshReturnState();
         return;
       }
       const message =
@@ -6512,7 +6588,7 @@ export default function PosPage() {
         setReturnReasonCodes((cur) => ({ ...cur, [row.orderId!]: "" }));
         setPreferredRefundMethods((cur) => ({ ...cur, [row.orderId!]: "" }));
         setReturnPanelOrderId(null);
-        void loadRecentReceipts(recentSalesQuery);
+        void refreshReturnState();
         return;
       }
       const message =
@@ -6585,7 +6661,7 @@ export default function PosPage() {
       }
       setNotice({ type: "ok", text: posText("ยืนยันคืนเงินจริง ฿{v0} สำเร็จแล้ว", { v0: baht(allocation.amount) }) });
       setSettlementRefs((cur) => ({ ...cur, [allocation.id]: "" }));
-      await loadRecentReceipts(recentSalesQuery);
+      await refreshReturnState();
       if (receipt?.orderId === row.orderId) await loadLastReceiptFromServer();
     } catch (e: any) {
       setNotice({ type: "error", text: posText("ยืนยันคืนเงินไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
@@ -6604,7 +6680,7 @@ export default function PosPage() {
       setNotice({ type: "error", text: posText("มีบิลที่ผลลัพธ์ยังไม่แน่ชัด — กู้บิลนั้นให้เสร็จก่อนทำรายการเปลี่ยนสินค้า") });
       return;
     }
-    const replacingSaleCart = !blindOpen && cart.length > 0;
+    const replacingSaleCart = !blindOpen && (cart.length > 0 || openItems.length > 0 || extraLines.length > 0);
     if (!confirmDiscardBlindReturnDraft(posText("ทำบิลเปลี่ยนสินค้าจากใบเสร็จใบนี้"))) return;
 
     const note = buildReturnNote(row.orderId);
@@ -6616,6 +6692,10 @@ export default function PosPage() {
     const lines = selectedReturnLines(row.lines, returnDrafts[row.orderId] ?? {});
     if (lines.length === 0) {
       setNotice({ type: "error", text: posText("เลือกจำนวนสินค้าที่ต้องการเปลี่ยนอย่างน้อย 1 รายการ") });
+      return;
+    }
+    if (lines.some((line) => line.orderItemId.startsWith("-"))) {
+      setNotice({ type: "error", text: posText("สินค้าชั่วคราวทำบิลเปลี่ยนต่ออัตโนมัติไม่ได้ — คืนรายการก่อน แล้วเปิดบิลขายใหม่") });
       return;
     }
     const refundPaymentOptions = getRefundPaymentOptions(row);
@@ -6631,7 +6711,7 @@ export default function PosPage() {
       return;
     }
     if (replacingSaleCart && !window.confirm(
-      posText("ตะกร้าขายปัจจุบันมี {v0} รายการและจะถูกแทนที่ด้วยบิลเปลี่ยนสินค้า ต้องการทำต่อหรือไม่?", { v0: cart.length })
+      posText("ตะกร้าขายปัจจุบันมี {v0} รายการและจะถูกแทนที่ด้วยบิลเปลี่ยนสินค้า ต้องการทำต่อหรือไม่?", { v0: cart.length + openItems.length + extraLines.length })
     )) return;
     if (!window.confirm(
       posText("ยืนยันรับคืนสินค้าที่เลือกก่อนเปิดบิลเปลี่ยน? เงินสดจะถือว่าคืนแล้ว ส่วนบัตร/QR/วอลเล็ทต้องยืนยันคืนเงินจริงอีกครั้ง")
@@ -6678,9 +6758,9 @@ export default function PosPage() {
       }
 
       const returnedItems = Array.isArray(data.returnedItems)
-        ? data.returnedItems as Array<{ orderItemId: number; packQty: number; refundAmount: number }>
+        ? data.returnedItems as Array<{ orderItemId: string; packQty: number; refundAmount: number }>
         : [];
-      const returnedById = new Map(returnedItems.map((item) => [Number(item.orderItemId), Number(item.packQty)]));
+      const returnedById = new Map(returnedItems.map((item) => [String(item.orderItemId), Number(item.packQty)]));
       const exchangeSeed = row.lines.flatMap((line, idx): CartLine[] => {
         const packQty = line.orderItemId ? Number(returnedById.get(line.orderItemId) ?? 0) : 0;
         if (packQty <= 0) return [];
@@ -6761,7 +6841,7 @@ export default function PosPage() {
       setPreferredRefundMethods((cur) => ({ ...cur, [row.orderId!]: "" }));
       setReturnPanelOrderId(null);
       setTab("sell");
-      void loadRecentReceipts(recentSalesQuery);
+      void refreshReturnState();
       const settlementNote = data.settlementStatus === "COMPLETED"
         ? posText("คืนเงินจริงของเดิมครบแล้ว")
         : posText("รับคืนของเดิมแล้ว แต่ยังมีช่องทางที่ต้องยืนยันคืนเงินจริง");
@@ -6800,11 +6880,7 @@ export default function PosPage() {
             <div style={{ fontWeight: 500 }}>{posText("ระบบไม่รับ token ของเครื่องนี้")}</div>
             <div style={{ marginTop: 4 }}>
               {posText("สาเหตุที่พบบ่อยที่สุดคือมีการกด \"ออก token\" ใหม่ให้เครื่องนี้ระหว่างที่จอขายเปิดอยู่ — ตัวเก่าจะใช้ไม่ได้ทันที") + " "}</div>
-            {token && (
-              <div style={{ marginTop: 8, fontSize: 12 }}>
-                {posText("เครื่องยังจำ token เดิมไว้ (ลงท้าย …")}{token.slice(-6)})
-              </div>
-            )}
+            <div style={{ marginTop: 8, fontSize: 12 }}>POS_AUTHENTICATION</div>
             <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
               {token && (
                 <button
@@ -6820,7 +6896,7 @@ export default function PosPage() {
         {desktopClient ? (
           <>
             <p style={{ color: "var(--posx-muted, #666)", fontSize: 14 }}>
-              {posText("กลับไปหน้าตั้งค่า BMS POS Desktop เพื่อเปลี่ยน Server URL หรือจับคู่ด้วย token ใหม่") + " "}</p>
+              {posText("กลับไปหน้าตั้งค่า BMS POS+ Desktop เพื่อเปลี่ยน Server URL หรือจับคู่ด้วย token ใหม่") + " "}</p>
             <button
               onClick={() => { void unpair(); }}
               style={{ width: "100%", padding: 14, fontSize: 16, marginTop: 12 }}
@@ -6832,19 +6908,52 @@ export default function PosPage() {
             <p style={{ color: "var(--posx-muted, #666)", fontSize: 14 }}>
               {tokenRejected
                 ? posText("ถ้าออก token ใหม่มาแล้ว วางลิงก์หรือ token ตัวใหม่ที่นี่")
-                : posText("ใส่ token ที่ออกจากหน้าแอดมิน (ออกให้ครั้งเดียว ถ้าหายต้องออกใหม่)")}
+                : posText("ใส่รหัสจับคู่ใช้ครั้งเดียว (pcd_...) จากหน้าแอดมิน หรือ token เดิมของเครื่องนี้")}
             </p>
             <input
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder={posText("pos_... หรือวางลิงก์จับคู่ทั้งลิงก์")}
+              placeholder={posText("pcd_... หรือ pos_...")}
+              autoComplete="off"
               style={{ width: "100%", padding: 12, fontSize: 16, marginTop: 12 }}
             />
             <button
-              disabled={!tokenInput.trim()}
-              onClick={() => {
-                // ก๊อปมาทั้งลิงก์ก็รับ — ดึงเฉพาะค่า token ออกมาให้เอง
+              disabled={!tokenInput.trim() || pairingCodeBusy}
+              onClick={async () => {
                 const raw = tokenInput.trim();
+                // A one-time code is redeemed on this page's own server; the token it returns
+                // never appears in the address bar, history or a reusable QR.
+                const pairing = browserPairingCodeFrom(raw, window.location.origin);
+                if (pairing?.kind === "other-server") {
+                  setNotice({ type: "error", text: posText("รหัสนี้เป็นของเซิร์ฟเวอร์ {v0} เปิดหน้าขายจากเซิร์ฟเวอร์นั้นแล้วจับคู่ใหม่", { v0: pairing.serverUrl }) });
+                  return;
+                }
+                if (pairing?.kind === "code") {
+                  setPairingCodeBusy(true);
+                  try {
+                    const redeemed = await redeemBrowserPairingCode(pairing.code);
+                    if (!redeemed.ok) {
+                      setNotice({ type: "error", text: redeemed.reason === "INVALID"
+                        ? posText("รหัสจับคู่ใช้ไม่ได้ (ใช้ไปแล้ว หมดอายุ หรือพิมพ์ไม่ครบ) กรุณาสร้าง QR จับคู่ใหม่จากหน้าจัดการเครื่อง POS")
+                        : redeemed.reason === "RATE_LIMITED"
+                          ? posText("ส่งคำขอถี่เกินไป รอสักครู่แล้วลองใหม่")
+                          : posText("ติดต่อเซิร์ฟเวอร์เพื่อจับคู่ไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่") });
+                      return;
+                    }
+                    if (!writeBrowserPosDeviceToken(redeemed.token)) return;
+                    const namespace = await posDeviceStorageNamespace(redeemed.token);
+                    setTokenInput("");
+                    setToken(redeemed.token);
+                    setDeviceStorageNamespace(namespace);
+                    setTokenRejected(false);
+                    setSessionError("");
+                    setNotice(null);
+                  } finally {
+                    setPairingCodeBusy(false);
+                  }
+                  return;
+                }
+                // ก๊อปมาทั้งลิงก์ก็รับ — ดึงเฉพาะค่า token ออกมาให้เอง
                 let t = raw;
                 const m = raw.match(/[?&](?:t|token)=([^&\s]+)/);
                 if (m) t = decodeURIComponent(m[1]);
@@ -7008,6 +7117,21 @@ export default function PosPage() {
         .pos-display-toggle-copy { color: var(--posx-ink2, #475467); font-size: 13px; }
         .pos-display-select { width: 100%; }
         .pos-display-select .ant-select-selector { min-height: 44px !important; align-items: center; }
+        .pos-display-multi-queue {
+          display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 14px; margin-top: 18px; padding-top: 18px;
+          border-top: 1px solid var(--posx-line, #e4e7ec);
+        }
+        .pos-display-multi-queue-list, .pos-display-multi-queue > .pos-settings-inline-warning { grid-column: 1 / -1; }
+        .pos-display-multi-queue-list { display: flex; flex-direction: column; gap: 8px; }
+        .pos-display-multi-queue-row {
+          min-width: 0; display: flex; align-items: center; justify-content: space-between;
+          gap: 12px; padding: 10px 12px; border: 1px solid var(--posx-line, #e4e7ec);
+          border-radius: 9px; background: var(--posx-soft, #f8fafc);
+        }
+        .pos-display-multi-queue-row > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .pos-display-multi-queue-row strong { overflow-wrap: anywhere; font-size: 13px; }
+        .pos-display-multi-queue-row small { color: var(--posx-muted, #667085); font-size: 12px; }
         .pos-display-preview-button { width: 100%; min-height: 44px; margin-top: 4px; }
         .pos-display-role-foot {
           min-height: 46px; margin-top: 14px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
@@ -7109,6 +7233,8 @@ export default function PosPage() {
           .pos-display-role-head { min-height: 0; }
           .pos-display-role-controls { grid-template-columns: minmax(0, 1fr); row-gap: 12px; margin-top: 18px; }
           .pos-display-preview-button { width: 100%; }
+          .pos-display-multi-queue { grid-template-columns: minmax(0, 1fr); }
+          .pos-display-multi-queue-row { align-items: stretch; flex-direction: column; }
           .pos-display-role-foot { align-items: flex-start; flex-direction: column; }
           .pos-display-advanced > summary { position: relative; align-items: flex-start; flex-direction: column; gap: 3px; padding-right: 42px; }
           .pos-display-advanced > summary::after { position: absolute; right: 16px; }
@@ -7255,7 +7381,7 @@ export default function PosPage() {
       {receipt && receiptPrinter.disabled && !receiptModalOpen && !justSold && <ReceiptPrinterStatus />}
       {sessionError && !tokenRejected && (
         <PosDismissibleAlert key={sessionError} style={{ background: "var(--posx-danger-bg, #fdecea)", color: "var(--posx-danger-text, #611a15)", padding: 12, borderRadius: 8 }} onClose={() => setSessionError("")}>
-          {posText("เชื่อมต่อไม่ได้:") + " "}{sessionError} {" " + posText("— ตรวจอินเทอร์เน็ตแล้วลอง")}{" "}
+          {posText("เชื่อมต่อไม่ได้:") + " "}{sessionError}{" "}
           <button onClick={() => void loadSession()} style={{ padding: "2px 10px" }}>{posText("เชื่อมต่อใหม่")}</button>
         </PosDismissibleAlert>
       )}
@@ -8790,7 +8916,7 @@ export default function PosPage() {
                   <div className="pos-shift-close pos-shift-panel">
                     <div className="pos-block-title">{posText("ปิดกะ")}</div>
                     {/* ปิดกะขณะมีของค้างในตะกร้าไม่ได้ — บิลที่ยังไม่จบจะหายไปกับกะ */}
-                  {cart.length > 0 ? (
+                  {cart.length > 0 || openItems.length > 0 ? (
                     <PosDismissibleAlert className="pos-note pos-note--warn">
                       {posText("ยังมีสินค้าค้างในตะกร้า — ปิดบิลให้จบหรือล้างบิลก่อนปิดกะ") + " "}</PosDismissibleAlert>
                   ) : (
@@ -9249,7 +9375,7 @@ export default function PosPage() {
               <div className="pos-settings-card">
                 {hasDesktopCustomerDisplayBridge() && <CustomerDisplaySettings />}
                 {hasDesktopPosBridge() && <div role="status" className="pos-settings-inline-warning">
-                  {posText("จอเรียกคิวแบบจอที่สองต้องใช้ BMS POS Desktop รุ่นล่าสุด กรุณาอัปเดตแอปแล้วเปิดใหม่") + " "}</div>}
+                  {posText("จอเรียกคิวแบบจอที่สองต้องใช้ BMS POS+ Desktop รุ่นล่าสุด กรุณาอัปเดตแอปแล้วเปิดใหม่") + " "}</div>}
                 {!hasDesktopManagedDisplayBridge() && <QueueBoardPreferenceSettings />}
               </div>
             </section>}
@@ -9371,6 +9497,8 @@ export default function PosPage() {
       )}
 
       {tab === "sell" && (<>
+          {session?.businessArchetype === "food_beverage" && token && <RetailKioskPanel
+            token={token} cashierUserId={cashierId} cashierPin={pin} />}
           {pickupQueueActive && token && (
             <PickupQueueStrip token={token} cashierUserId={cashierId} cashierPin={pin} refreshKey={pickupQueueRefresh} />
           )}
@@ -9589,16 +9717,16 @@ export default function PosPage() {
             <div>
               <div className="pos-sale-basket-title">{posText("รายการขาย")}</div>
               <div className="pos-sale-basket-meta">
-                {cart.length === 0
+                {cart.length === 0 && openItems.length === 0
                   ? (boardGameCheckout ? posText("บิลเวลาเล่น {v0}", { v0: boardGameCheckout.tableName }) : posText("ยังไม่มีรายการ"))
-                  : posText("{v0} รายการ · {v1} ชิ้น", { v0: cart.length, v1: itemCount })}
+                  : posText("{v0} รายการ · {v1} ชิ้น", { v0: cart.length + openItems.length, v1: itemCount })}
                 {session?.device.registeredPosNo ? ` · POS#${session.device.registeredPosNo}` : ""}
               </div>
             </div>
             <div className="pos-sale-basket-actions">
               <button
                 type="button"
-                disabled={hasPendingOrderWrite || cart.length === 0}
+                disabled={hasPendingOrderWrite || (cart.length === 0 && openItems.length === 0)}
                 onClick={() => setParkOpen(true)}
               >
                 <svg className="pos-sale-action-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -9665,7 +9793,7 @@ export default function PosPage() {
           )}
           <div className="pos-sale-lines">
             <GiftPromotionSummary lines={cart.map((line) => ({ ...line, qty: line.packQty }))} onAdd={(sku, size) => enqueueScan(sku, "manual", size)} />
-            {cart.length > 0 && (
+            {(cart.length > 0 || openItems.length > 0) && (
               <div className="pos-sale-line-header" aria-hidden="true">
                 <span>{posText("สินค้า")}</span>
                 <span>{posText("ราคา")}</span>
@@ -9765,10 +9893,25 @@ export default function PosPage() {
                 </div>
               </div>
             ))}
-            {cart.length === 0 && !boardGameCheckout && (
+            {openItems.map((item, index) => (
+              <div key={`open-${index}`} className="pos-line-item">
+                <div className="pos-line-product">
+                  <div className="pos-line-product-copy">
+                    <div className="pos-line-name">
+                      <span>{item.label.trim() || posText("สินค้าชั่วคราว")}</span>
+                    </div>
+                    <div className="pos-line-meta">{posText("สินค้าชั่วคราว · ไม่ตัดสต็อก")}</div>
+                  </div>
+                </div>
+                <div className="pos-line-unit-price">฿{baht(Number(item.unitAmount) || 0)}</div>
+                <div className="pos-qty"><span className="pos-qty-value">{item.qty || "?"}</span></div>
+                <div className="pos-line-amount">฿{baht((Number(item.qty) || 0) * (Number(item.unitAmount) || 0))}</div>
+              </div>
+            ))}
+            {cart.length === 0 && openItems.length === 0 && !boardGameCheckout && (
               <div className="pos-sale-empty" role="status">
                 <span className="pos-sale-empty-icon" aria-hidden="true">▣</span>
-                <strong>{posText("ยังไม่มีสินค้าในบิล")}</strong>
+                <strong>{openItems.length ? posText("สินค้าชั่วคราวในบิล") : posText("ยังไม่มีสินค้าในบิล")}</strong>
                 <span>{posText("ยิงบาร์โค้ดหรือค้นหาสินค้าเพื่อเริ่มขาย")}</span>
               </div>
             )}
@@ -9787,6 +9930,7 @@ export default function PosPage() {
               <div className="pos-sale-summary">
                 <div><span>{posText("ยอดสินค้า")}</span><strong>฿{baht(total)}</strong></div>
                 {extraTotal > 0 && <div><span>{posText("ค่าบริการเพิ่มเติม")}</span><strong>฿{baht(extraTotal)}</strong></div>}
+                {openItemTotal > 0 && <div><span>{posText("สินค้าชั่วคราว · ไม่ตัดสต็อก")}</span><strong>฿{baht(openItemTotal)}</strong></div>}
                 {boardGameCheckout && <div><span>{posText("ค่าเล่นบอร์ดเกม")}</span><strong>฿{baht(boardGameCheckout.totalDue)}</strong></div>}
                 <div><span>{posText("ส่วนลด")}</span><strong>−฿{baht(discountTotal)}</strong></div>
                 <div className="pos-sale-summary-total"><span>{posText("ยอดสุทธิ")}</span><strong>฿{baht(amountDue)}</strong></div>
@@ -9801,6 +9945,7 @@ export default function PosPage() {
             <div className="pos-sale-summary">
               <div><span>{posText("ยอดสินค้า")}</span><strong>฿{baht(total)}</strong></div>
               {extraTotal > 0 && <div><span>{posText("ค่าบริการเพิ่มเติม")}</span><strong>฿{baht(extraTotal)}</strong></div>}
+              {openItemTotal > 0 && <div><span>{posText("สินค้าชั่วคราว · ไม่ตัดสต็อก")}</span><strong>฿{baht(openItemTotal)}</strong></div>}
               <div><span>{posText("ส่วนลด")}</span><strong>−฿{baht(discountTotal)}</strong></div>
               <div className="pos-sale-summary-total"><span>{posText("ยอดสุทธิ")}</span><strong>฿{baht(amountDue)}</strong></div>
             </div>
@@ -9812,6 +9957,13 @@ export default function PosPage() {
                   .map((x, i) => (
                     <div key={i}>{x.label.trim()} +฿{baht(Number(x.unitAmount))}</div>
                   ))}
+              </div>
+            )}
+            {openItems.length > 0 && (
+              <div className="pos-total-break" style={{ borderTop: "1px solid var(--pos-line)", paddingTop: 7, marginTop: 8 }}>
+                {openItems.map((item, index) => (
+                  <div key={index}>{item.label.trim() || posText("สินค้าชั่วคราว")} × {item.qty || "?"} · ฿{baht(Number(item.unitAmount) || 0)}</div>
+                ))}
               </div>
             )}
             {boardGameCheckout && (
@@ -10063,7 +10215,7 @@ export default function PosPage() {
 
                   {/* แต้มที่บิลนี้จะได้ ต้องเห็น "ก่อนรับเงิน" ไม่ใช่ไปรู้ตอนใบเสร็จออกจาก
                       เครื่องพิมพ์ · server เป็นคนคิดและเป็นคนบอกเหตุผลเมื่อได้ 0 จอไม่เดาเอง */}
-                  {memberPreview?.pointsWillEarn != null && memberPreview.status === "READY"
+                  {!openItems.length && memberPreview?.pointsWillEarn != null && memberPreview.status === "READY"
                     && memberPreviewAppliedKey === memberPreviewRequestKey && (
                     <span
                       style={{
@@ -10831,7 +10983,7 @@ export default function PosPage() {
             <button
               type="button"
               className="pos-sale-footer-park"
-              disabled={hasPendingOrderWrite || cart.length === 0}
+              disabled={hasPendingOrderWrite || (cart.length === 0 && openItems.length === 0)}
               onClick={() => setParkOpen(true)}
             >
               <span aria-hidden="true">Ⅱ</span>
@@ -10841,11 +10993,16 @@ export default function PosPage() {
           <details className="pos-sale-bill-options">
             <summary>{tab === "sell" ? posText("ตัวเลือกบิล") : posText("ตัวเลือก")}</summary>
             <div className="pos-sale-bill-options-body">
+          <button type="button" className="pos-sale-bill-options-close"
+            onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>
+            {posText("ปิด")}
+          </button>
           <button
             className="pos-sale-clear-bill"
             disabled={hasPendingOrderWrite}
             onClick={() => {
               setCart([]);
+              setOpenItems([]);
               clearBoardGameCheckout();
               setPayments([{ id: "pay-1", method: "CASH", amount: "", tendered: "", ref: "" }]);
               resetToSimpleCash();
@@ -10900,6 +11057,46 @@ export default function PosPage() {
           <div className="pos-block-hint" style={{ display: "flex", alignItems: "center", justifyContent: "center", marginTop: 4 }}>
             {posText("ไม่ตัดสต็อก แต่รวมในยอดชำระและแสดงบนใบเสร็จ") + " "}<PosHelp title={posText("ค่าบริการและค่าถุง")} align="right">
               {posText("ใช้กับรายการที่ไม่ใช่สินค้าในคลัง เช่น ค่าถุงหรือค่าบริการ ชื่อและยอดที่กรอกจะแสดงให้ลูกค้าเห็นบนใบเสร็จ") + " "}</PosHelp>
+          </div>
+          <div style={{ borderTop: "1px solid var(--pos-line)", marginTop: 12, paddingTop: 10 }}>
+            <strong>{posText("ขายสินค้าชั่วคราว")}</strong>
+            <p className="pos-block-hint">{posText("สำหรับสินค้าจริงที่ยังไม่มีในระบบ · รับเงินสดเท่านั้น · ไม่ตัดสต็อก · ผู้ขายต้องมีสิทธิ์เฉพาะ")}</p>
+            {openItems.map((row, idx) => (
+              <div key={idx} style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 7 }}>
+                <input aria-label={posText("ชื่อสินค้าชั่วคราว")}
+                  value={row.label} maxLength={120} disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, label: e.target.value } : x))}
+                  placeholder={posText("ชื่อสินค้า")}
+                  style={{ flex: "2 1 160px", minWidth: 0, padding: "8px 10px", fontSize: 13 }} />
+                <input aria-label={posText("จำนวนสินค้าชั่วคราว")}
+                  value={row.qty} inputMode="numeric" disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, qty: e.target.value.replace(/[^0-9]/g, "") } : x))}
+                  placeholder={posText("จำนวน")}
+                  style={{ flex: "0 1 65px", minWidth: 0, padding: "8px 10px", fontSize: 13 }} />
+                <input aria-label={posText("ราคาต่อหน่วย")}
+                  value={row.unitAmount} inputMode="decimal" disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, unitAmount: e.target.value.replace(/[^0-9.]/g, "") } : x))}
+                  placeholder={posText("บาทต่อหน่วย")}
+                  style={{ flex: "0 1 100px", minWidth: 0, padding: "8px 10px", fontSize: 13 }} />
+                <select aria-label={posText("ประเภท VAT ของสินค้าชั่วคราว")}
+                  value={row.vatCategory} disabled={hasPendingOrderWrite}
+                  onChange={(e) => setOpenItems((cur) => cur.map((x, i) => i === idx ? { ...x, vatCategory: e.target.value as "V" | "N" | "" } : x))}
+                  style={{ flex: "0 1 120px", padding: "8px 10px", fontSize: 13 }}>
+                  <option value="">{posText("เลือก VAT")}</option>
+                  <option value="V">{posText("VAT ปกติ")}</option>
+                  <option value="N">{posText("ยกเว้น VAT")}</option>
+                </select>
+                <button type="button" aria-label={posText("ลบสินค้าชั่วคราว")}
+                  disabled={hasPendingOrderWrite}
+                  onClick={() => setOpenItems((cur) => cur.filter((_, i) => i !== idx))}
+                  className="pos-btn-ghost" style={{ padding: "0 10px" }}>✕</button>
+              </div>
+            ))}
+            <button type="button" disabled={hasPendingOrderWrite || openItems.length >= 10}
+              onClick={() => setOpenItems((cur) => [...cur, { label: "", qty: "1", unitAmount: "", vatCategory: "" }])}
+              style={{ marginTop: 7, padding: "10px 0", fontSize: 14 }}>
+              {posText("+ ขายสินค้าชั่วคราว")}
+            </button>
           </div>
             </div>
           </details>
@@ -11253,7 +11450,7 @@ export default function PosPage() {
               background: receipt.receiptType === "return" ? "var(--posx-danger-bg, #fdecec)" : "var(--posx-ok-bg, #e7f6ec)",
               color: receipt.receiptType === "return" ? "var(--posx-danger-text, #a32d2d)" : "var(--posx-ok-text, #1a6b3c)",
             }}>
-              {receipt.receiptType === "return" ? posText("รับคืน") : receipt.receiptType === "exchange" ? posText("เปลี่ยนสินค้า") : posText("สำเร็จ")}
+              {receipt.receiptType === "return" ? posText("ใบรับคืนสินค้า") : receipt.receiptType === "exchange" ? posText("เปลี่ยนสินค้า") : posText("สำเร็จ")}
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

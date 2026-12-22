@@ -1,7 +1,12 @@
 import { resolveBilingual, type Bilingual } from "@/lib/static-page-i18n";
+import { buildingMaterialsLessons } from "./buildingMaterialsLessons";
+import { petSupplyLessons } from "./petSupplyLessons";
+import { gettingStartedLessons } from "./gettingStartedLessons";
+import { kioskLessons } from "./kioskLessons";
+import { taxAccountingLessons } from "./taxAccountingLessons";
 
 export const LEARNING_REVIEWED_AT = "2026-10-28";
-export type TrackId = "retail" | "board-game" | "restaurant" | "pharmacy" | "inventory";
+export type TrackId = "getting-started" | "retail" | "board-game" | "restaurant" | "pharmacy" | "pet-supply" | "building-materials" | "inventory" | "kiosk" | "tax-accounting";
 export type RestaurantFormat = "dine-in" | "counter-kitchen" | "pickup-delivery";
 export type RetailFormat = "general" | "variants" | "food-counter" | "wholesale";
 export type TrackFormat = RestaurantFormat | RetailFormat;
@@ -11,6 +16,7 @@ export const bi = (th: string, en: string): Localized => ({ th, en });
 export const localize = (value: Localized, lang: "th" | "en") => resolveBilingual(value, lang);
 
 export type Lesson = {
+  reviewedAt?: string;
   slug: string;
   title: Localized;
   summary: Localized;
@@ -23,6 +29,7 @@ export type Lesson = {
   action: string;
   prerequisite: Localized;
   steps: Localized[];
+  example?: Localized;
   check: Localized;
   caution: Localized;
 };
@@ -41,13 +48,16 @@ export const categoryLabels = {
 };
 
 // Authored public instructions only. Never import internal tool catalogs, tenant records or secrets.
-const everyTrack: TrackId[] = ["retail", "board-game", "restaurant", "pharmacy"];
-export const businessTrackIds = ["retail", "board-game", "restaurant", "pharmacy"] as const;
-export const specialistTrackIds = ["inventory"] as const;
+const everyTrack: TrackId[] = ["retail", "board-game", "restaurant", "pharmacy", "building-materials"];
+export const businessTrackIds = ["retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials"] as const;
+export const specialistTrackIds = ["inventory", "tax-accounting", "kiosk"] as const;
 const all: Role[] = ["owner", "manager", "cashier", "pharmacist"];
 const managers: Role[] = ["owner", "manager"];
 const pharmacyManagers: Role[] = ["owner", "manager", "pharmacist"];
 export const lessons: Lesson[] = [
+  ...gettingStartedLessons,
+  ...kioskLessons,
+  ...taxAccountingLessons,
   {
     slug: "start-here", title: bi("เริ่มต้น: เตรียมร้านและเลือกประเภทธุรกิจ", "Start here: prepare your shop"),
     summary: bi("สิ่งที่ต้องเตรียมก่อนสมัคร เลือกประเภทร้าน และวางแผนย้ายจากระบบเดิม", "Prepare your information, select a business type and plan a migration."),
@@ -55,7 +65,7 @@ export const lessons: Lesson[] = [
     prerequisite: bi("เตรียมอีเมลเจ้าของร้าน ชื่อร้าน ที่อยู่ รายชื่อสาขา และผู้รับผิดชอบการเงิน", "Prepare the owner's email, shop name, address, branches and finance contact."),
     steps: [
       bi("สมัครร้านด้วยอีเมลที่เจ้าของควบคุมเอง ทำขั้นตอนยืนยันตัวตนที่หน้าจอกำหนด แล้วตรวจชื่อร้านและบัญชีผู้ดูแล", "Register with an owner-controlled email, complete the identity checks shown and verify the shop and administrator account."),
-      bi("เลือกประเภทร้านให้ตรงกับงานหลักก่อนสร้างออร์เดอร์จริงครั้งแรก: ร้านค้าปลีก/อาหารและเครื่องดื่มสำหรับขายสินค้า, ร้านอาหารสำหรับบิลโต๊ะและงานครัว, ร้านบอร์ดเกมสำหรับค่าเล่นตามเวลา หรือร้านขายยาสำหรับนโยบายสินค้าและการทบทวนโดยเภสัชกร", "Choose the business type before the first real order: retail/food and beverage for product sales, restaurant for table and kitchen workflows, board-game cafe for timed play, or pharmacy for product-policy and licensed-pharmacist review workflows."),
+      bi("เลือกประเภทร้านให้ตรงกับงานหลักก่อนสร้างออร์เดอร์จริงครั้งแรก: ค้าปลีกสำหรับขายสินค้า, ร้านอาหารสำหรับบิลโต๊ะและครัว, บอร์ดเกมสำหรับค่าเล่น, ร้านขายยาสำหรับนโยบายยา หรือวัสดุก่อสร้างสำหรับคู่มือสินค้าและใบเสนอราคา โดย preset ไม่ได้เปิดฟีเจอร์ที่ยังเป็น pilot", "Choose the business type before the first real order: retail for goods, restaurant for tables and kitchen, board games for timed play, pharmacy for medicine policy, or building materials for catalog and quotation guidance. The preset does not enable pilot features automatically."),
       bi("มอบหมายผู้ดูแลข้อมูลสินค้า คลังเกม สมาชิก เงิน และอุปกรณ์ แยกร้านทดสอบออกจากร้านจริง และใช้ข้อมูลสมมติในการฝึก", "Assign owners for products, games, customers, finance and devices. Train with fictional data in a separate test shop."),
       bi("หากย้ายระบบ เลือกวันตัดยอด เก็บรายงานระบบเดิม และรวบรวมสต็อก สมาชิก คะแนน แพ็กเกจ เงินมัดจำ และการจองค้างเพื่อเทียบยอด", "For migration, choose a cutover date, retain old reports and reconcile stock, members, points, passes, deposits and open reservations."),
     ],
@@ -320,14 +330,14 @@ export const lessons: Lesson[] = [
       bi("แก้วันเวลา/โต๊ะได้เฉพาะการจอง CONFIRMED ที่ยังไม่เช็กอิน ระบบตรวจโต๊ะและช่วงเวลาซ้ำ ถ้าเป็น REQUESTED ให้ร้านพิจารณาคำขอ; คำขอหมดอายุ มัดจำเลยกำหนด และ No-show เป็นคนละสถานะ", "Time/table edits require a CONFIRMED reservation before check-in and recheck availability. REQUESTED entries need staff review. Request expiry, unpaid-deposit expiry and no-show are distinct outcomes."),
       bi("งานตามตารางจะทำเครื่องหมาย NO_SHOW หลังเลยเวลานัด 6 ชั่วโมงสำหรับรายการที่ยัง CONFIRMED ไม่ปิดคนที่เช็กอิน WAITING/CALLED แล้วโดยอัตโนมัติ พนักงานต้องตรวจคิวเหล่านั้นเองและทีมระบบต้องเปิดงานตามตารางไว้", "The scheduled job marks still-CONFIRMED bookings NO_SHOW after six hours past the appointment. It does not automatically close checked-in WAITING/CALLED parties; staff own those queues and the scheduler must be enabled."),
     ],
-    check: bi("คำขอที่บันทึกผ่าน BMS อยู่ในระบบเดียวกัน โต๊ะ/ช่วงเวลาไม่ชนและยอดมัดจำไม่ถูกเก็บซ้ำ การจองทางโทรศัพท์/ระบบภายนอกต้องให้พนักงานลงก่อน ไม่ได้ซิงก์เอง", "Bookings recorded through BMS share one workflow, with no conflicting table windows or duplicate deposits. Staff must enter phone/external bookings; they do not synchronize automatically."),
+    check: bi("คำขอที่บันทึกผ่าน BMS POS+ อยู่ในระบบเดียวกัน โต๊ะ/ช่วงเวลาไม่ชนและยอดมัดจำไม่ถูกเก็บซ้ำ การจองทางโทรศัพท์/ระบบภายนอกต้องให้พนักงานลงก่อน ไม่ได้ซิงก์เอง", "Bookings recorded through BMS POS+ share one workflow, with no conflicting table windows or duplicate deposits. Staff must enter phone/external bookings; they do not synchronize automatically."),
     caution: bi("คิวไม่จำเป็นต้องเข้าตามลำดับเป๊ะเมื่อขนาดโต๊ะไม่พอ ให้พนักงานอธิบายเหตุผล และอย่าสัญญาเวลารอที่ไม่มีข้อมูลรองรับ", "Capacity can prevent strict FIFO seating. Explain the reason and do not promise unsupported wait times."),
   },
   {
     slug: "line-ai-booking", title: bi("LINE OA และ AI รับจองโต๊ะ", "LINE OA & AI-assisted booking"),
     summary: bi("เชื่อมแชต กำหนดข้อมูลที่เผยแพร่ และทดสอบตั้งแต่ถามจนยืนยันจอง", "Connect chat, control published facts and test inquiry-to-booking confirmation."),
     category: "growth", roles: managers, tracks: ["board-game"], menu: bi("Settings → Channels / โต๊ะบอร์ดเกม → ตั้งค่า / Inbox", "Settings → Channels / Board-game settings / Inbox"), action: "/admin/settings",
-    prerequisite: bi("สิทธิ์ดูแล LINE OA และ BMS สาขารับจอง และผู้รับเรื่องใน Inbox", "LINE OA and BMS administration access, a bookable branch and an Inbox owner."),
+    prerequisite: bi("สิทธิ์ดูแล LINE OA และ BMS POS+ สาขารับจอง และผู้รับเรื่องใน Inbox", "LINE OA and BMS POS+ administration access, a bookable branch and an Inbox owner."),
     steps: [
       bi("ที่ Settings เลือก LINE Official Account ใส่ Access Token และ Channel Secret ของร้าน เปิดใช้งานแล้วบันทึก คัดลอก Webhook URL ที่ระบบแสดงไปตั้งใน Messaging API ของ LINE OA ร้านนั้น ไม่พิมพ์ URL ของร้านอื่นหรือส่ง Token ในแชต", "In Settings choose LINE Official Account, enter the shop's Access Token and Channel Secret, enable and save. Copy the displayed Webhook URL into that shop's LINE OA Messaging API configuration. Do not use another shop's URL or share tokens in chat."),
       bi("ใช้ปุ่มทดสอบช่องทางเมื่อมีสิทธิ์ แล้วส่งข้อความจากบัญชีลูกค้าทดสอบ ตรวจว่ามาถึง Inbox ร้านนี้และตอบกลับได้ การบันทึกสำเร็จหรือสวิตช์เปิดยังไม่ยืนยันว่ารับส่งจริงทำงาน", "Use Test channel when permitted, then send a test-customer message. Verify it reaches this shop's Inbox and a reply can be delivered. A successful save or enabled switch alone does not prove end-to-end messaging."),
@@ -504,7 +514,7 @@ export const lessons: Lesson[] = [
   {
     slug: "launch-checklist", title: bi("ซ้อมครบวงจรและ Checklist ก่อนเปิดจริง", "End-to-end rehearsal & launch checklist"),
     summary: bi("ทดสอบตามบทบาท ทำ Soft Opening และตกลงแผนย้อนกลับ", "Rehearse by role, run a soft opening and agree on rollback ownership."),
-    category: "recovery", roles: managers, tracks: everyTrack, menu: bi("POS Readiness → ร้านทดสอบ → Soft Opening", "POS Readiness → Test shop → Soft opening"), action: "/admin/pos-readiness",
+    category: "recovery", roles: managers, tracks: ["retail", "board-game", "restaurant", "pharmacy"], menu: bi("POS Readiness → ร้านทดสอบ → Soft Opening", "POS Readiness → Test shop → Soft opening"), action: "/admin/pos-readiness",
     prerequisite: bi("อ่านบทตั้งค่าแล้ว มีร้านทดสอบและผู้รับผิดชอบทุกบทบาท", "Setup lessons completed, a test shop and all role owners available."),
     steps: [
       bi("ตรวจยอดตั้งต้นสินค้า สมาชิก สิทธิ์และมัดจำ เลือกวันตัดระบบเดิม กำหนดว่าหากไม่ผ่านจะหยุดรับรายการใหม่และให้ใครกระทบยอด ห้ามใช้สองระบบขายทับกัน", "Reconcile opening stock, members, entitlements and deposits. Choose cutover and define who stops new entries/reconciles on failure. Avoid overlapping sales in two systems."),
@@ -1230,17 +1240,30 @@ export const lessons: Lesson[] = [
     check: bi("ผู้ปฏิบัติงานทำงานครบวงจรและอธิบายส่วนต่างได้ โดยไม่มี movement ซ้ำหรือข้อมูลจริงปะปน", "Operators complete the lifecycle and explain variances without duplicate movements or real data."),
     caution: bi("การทดสอบหน้าเว็บไม่พิสูจน์เครื่องสแกน เครื่องพิมพ์ เครือข่าย หรือฐาน Production ต้องซ้อมอุปกรณ์และแผนย้อนกลับแยก", "Web tests do not prove scanners, printers, networking or production data; rehearse hardware and rollback separately."),
   },
+  ...buildingMaterialsLessons,
+  ...petSupplyLessons,
 ];
 
 export const tracks: Record<TrackId, { title: Localized; description: Localized; icon: string }> = {
+  "getting-started": { title: bi("เริ่มต้นใช้งานและตั้งค่าร้าน", "Getting started & shop setup"), description: bi("จากสมัครร้านและเข้าใช้งาน ไปจนตั้งทีม ช่องทาง POS และตรวจความพร้อมก่อนเปิดจริง อ่านได้โดยไม่ต้องล็อกอิน", "From signup and sign-in through staff, channels, POS and go-live checks. Read without signing in."), icon: "🚀" },
   retail: { title: bi("ร้านค้าปลีกและค้าส่ง", "Retail & wholesale"), description: bi("ขายหน้าร้าน คาเฟ่เคาน์เตอร์ สินค้ามีรุ่น และงานขายส่ง โดยใช้ POS สินค้า สต็อกและการเงินชุดเดียวกัน", "Counter retail, counter cafes, variant goods and wholesale using the shared POS, catalog, stock and finance workflows."), icon: "🛒" },
   "board-game": { title: bi("ร้านบอร์ดเกม", "Board-game cafe"), description: bi("จากโต๊ะว่าง สู่รอบเล่นแรกและปิดกะอย่างมั่นใจ", "From an empty floor to your first session and reconciled shift."), icon: "🎲" },
   restaurant: { title: bi("ร้านอาหารและคาเฟ่", "Restaurants & cafes"), description: bi("สำหรับร้านที่ใช้ Restaurant POS บิลโต๊ะหรือ TAKEAWAY รอบส่งครัว และ Kitchen Board; คาเฟ่ขายหน้าเคาน์เตอร์ทั่วไปอยู่ในคู่มือค้าปลีก", "For shops using Restaurant POS, table or TAKEAWAY checks, kitchen rounds and Kitchen Board; ordinary counter cafes use the retail guide."), icon: "🍽" },
   pharmacy: { title: bi("ร้านขายยา", "Pharmacy"), description: bi("ตั้งสินค้าและนโยบายขาย ทำงานที่เคาน์เตอร์และ Pharmacy Queue โดยให้เภสัชกรมีใบอนุญาตเป็นผู้ตัดสินทุกเรื่องทางคลินิก", "Configure products and sale policy, then operate counter and Pharmacy Queue workflows while every clinical decision remains with a licensed pharmacist."), icon: "⚕️" },
+  "pet-supply": { title: bi("ร้านขายอาหารสัตว์", "Pet supply store"), description: bi("อาหาร ขนม ทรายแมว และอุปกรณ์สัตว์เลี้ยงบน POS ค้าปลีก: ตั้งขนาดบรรจุ รับล็อต ขาย ตรวจสต็อก และตอบลูกค้าจากข้อมูลที่ตรวจได้", "Pet food, treats, litter and accessories on retail POS: configure packs, receive lots, sell, check stock and answer from verified facts."), icon: "🐾" },
+  "building-materials": { title: bi("ร้านวัสดุก่อสร้าง (ทดลอง)", "Building materials (pilot)"), description: bi("คู่มือทดลองสำหรับสินค้าเป็นถุง/พาเลท ใบเสนอราคา ขายเชื่อ และรับของที่สาขา; งานตัดจากม้วน ส่งหลายเที่ยว และเจ้าหนี้ยังไม่ครบ", "Pilot guide for bags/pallets, quotations, credit sales and branch pickup; roll cutting, multi-trip delivery and payables remain incomplete."), icon: "🧱" },
   inventory: { title: bi("สต็อกและคลังสินค้า", "Inventory & warehouse"), description: bi("คู่มือเฉพาะงานที่ใช้ร่วมทุกประเภทร้าน ตั้ง Catalog รับเข้า เติมสินค้า โอน ตรวจนับ จอง กักกัน ของเสีย และกระทบยอด", "A cross-business specialist guide for catalog, receiving, replenishment, transfers, counts, reservations, quarantine, wastage and reconciliation."), icon: "📦" },
+  "tax-accounting": { title: bi("ภาษีและบัญชี", "Tax & accounting"), description: bi("ตรวจรายการภาษี เลือกงวดและสาขา ส่งออกรายงาน แล้วส่งให้นักบัญชีทำงานต่อ", "Review tax items, choose the period and establishment, export reports, then share them with your accountant."), icon: "▤" },
+  kiosk: { title: bi("Kiosk (คู่มือทดลอง)", "Kiosk (pilot guide)"), description: bi("ติดตั้งและซ้อมจอสั่งเองแบบพนักงานช่วย: Restaurant, Retail และ QR โต๊ะ โดยแยกสิทธิ์ POS คิว ใบเสร็จ และข้อจำกัด QR ชำระเงิน", "Install and rehearse staff-assisted Restaurant, Retail and table-QR ordering, with POS authority, queue, receipt and payment-QR limits kept clear."), icon: "🖥️" },
 };
 
 export const trackOrder: Record<TrackId, string[]> = {
+  "getting-started": [
+    "bms-overview", "shop-signup-verification", "sign-in-account", "shop-profile-setup", "dashboard-first-read",
+    "shop-team-users", "channel-setup-overview", "channel-line-oa", "channel-meta-messaging", "channel-tiktok-inbound",
+    "channel-web-chat", "opening-payments-products", "pos-pin-readiness", "verify-inbox-channels",
+    "logs-diagnostics-guide", "opening-checklist",
+  ],
   retail: [
     "start-here", "branches-hours", "staff-permissions", "products-import", "retail-packs-barcodes", "retail-variants-serials",
     "inventory", "tax-receipts", "pos-devices", "desktop-hardware", "payments-qr", "retail-pos-sale",
@@ -1270,11 +1293,30 @@ export const trackOrder: Record<TrackId, string[]> = {
     "pharmacy-counter-sale", "pharmacy-intake-queue", "pharmacy-evidence-privacy", "expenses-input-vat", "pharmacy-guidance-protocols",
     "returns-recovery", "reports-ai", "pharmacy-emergency-boundary", "outages-support", "pharmacy-rehearsal", "launch-checklist",
   ],
+  "pet-supply": [
+    "pet-supply-start", "pet-supply-team-pos", "pet-supply-products", "pet-supply-packs", "pet-supply-weighted",
+    "pet-supply-receiving", "pet-supply-sale", "pet-supply-customer", "pet-supply-recovery", "pet-supply-rehearsal", "pet-supply-launch",
+  ],
+  "building-materials": [
+    "start-here", "branches-hours", "staff-permissions", "building-materials-packs", "building-materials-variants",
+    "building-materials-specs", "products-import", "inventory", "tax-receipts", "pos-devices", "desktop-hardware",
+    "payments-qr", "members-coupons", "balances-privacy", "shifts", "building-materials-weighted", "building-materials-quotations", "building-materials-credit",
+    "building-materials-purchase-delivery", "building-materials-chat-web", "expenses-input-vat", "returns-recovery",
+    "reports-ai", "outages-support", "building-materials-rehearsal",
+  ],
   inventory: [
     "inventory-overview", "products-import", "inventory-catalog-models", "inventory-branch-balances",
     "inventory", "inventory-purchase-receiving", "inventory-requisitions", "inventory-transfer-control",
     "inventory-count-control", "inventory-reservations", "inventory-lots-quality", "inventory-wastage",
     "inventory-ai-assistant", "inventory-reports-recovery", "inventory-rehearsal",
+  ],
+  kiosk: [
+    "kiosk-overview", "kiosk-prepare-branch", "kiosk-pair-device", "kiosk-request-pos",
+    "kiosk-queue-receipt", "kiosk-manager-report", "kiosk-recovery", "kiosk-rehearsal",
+  ],
+  "tax-accounting": [
+    "tax-accounting-exceptions", "tax-accounting-period-scope", "tax-accounting-sales-vat",
+    "tax-accounting-purchase-vat", "tax-accounting-stock-ledger", "tax-accounting-share",
   ],
 };
 
@@ -1287,12 +1329,14 @@ export function lessonSupportsRetailFormat(lesson: Lesson, format: RetailFormat)
 }
 export function getTrackLessons(track: TrackId, format?: TrackFormat) {
   const categories = Object.keys(categoryLabels);
-  return trackOrder[track].map((slug) => getLesson(slug)!)
+  const ordered = trackOrder[track].map((slug) => getLesson(slug)!);
+  if (track === "getting-started") return ordered;
+  return ordered
     .filter((lesson) => track !== "restaurant" || !format || !isRestaurantFormat(format) || lessonSupportsRestaurantFormat(lesson, format))
     .filter((lesson) => track !== "retail" || !format || !isRetailFormat(format) || lessonSupportsRetailFormat(lesson, format))
     .sort((a, b) => categories.indexOf(a.category) - categories.indexOf(b.category));
 }
-export function isTrack(value: string): value is TrackId { return value === "retail" || value === "board-game" || value === "restaurant" || value === "pharmacy" || value === "inventory"; }
+export function isTrack(value: string): value is TrackId { return value === "getting-started" || value === "retail" || value === "board-game" || value === "restaurant" || value === "pharmacy" || value === "pet-supply" || value === "building-materials" || value === "inventory" || value === "kiosk" || value === "tax-accounting"; }
 export function isRestaurantFormat(value: string): value is RestaurantFormat {
   return value === "dine-in" || value === "counter-kitchen" || value === "pickup-delivery";
 }
@@ -1332,7 +1376,7 @@ export function searchLessons(query: string, lang: "th" | "en", track?: TrackId,
   return lessons.filter((lesson) => (!track || lesson.tracks.includes(track)) && (!role || lesson.roles.includes(role)))
     .map((lesson) => {
       const title = localize(lesson.title, lang).toLocaleLowerCase();
-      const body = [lesson.title, lesson.summary, lesson.menu, lesson.prerequisite, ...lesson.steps, lesson.check, lesson.caution]
+      const body = [lesson.title, lesson.summary, lesson.menu, lesson.prerequisite, ...lesson.steps, ...(lesson.example ? [lesson.example] : []), lesson.check, lesson.caution]
         .map((text) => `${text.th} ${text.en}`).join(" ").normalize("NFKC").toLocaleLowerCase();
       return { lesson, score: words.reduce((score, word) => score + (title.includes(word) ? 5 : body.includes(word) ? 1 : 0), 0) };
     }).filter(({ score }) => words.length === 0 || score > 0)

@@ -38,6 +38,13 @@ The browser GraphQL URL now defaults to same-origin `/api/graphql` when the buil
 
 ## Real browser verification
 
+After `setup`, the cataloged command `BMS_BROWSER_DISPOSABLE=1 node scripts/run-browser-smokes.mjs --group isolated-retail`
+builds and starts/stops the two test Web origins, runs the Retail Local guide, Inbox,
+system-health and the two adjacent real-browser programs, and records private results in
+`.test-output/browser-smokes/`. On PowerShell, set `$env:BMS_BROWSER_DISPOSABLE = '1'` before the
+`node` command. It refuses a missing or unlabelled disposable database. The commands below remain
+useful when debugging one browser program against a server already started by hand.
+
 In another terminal, with Playwright installed or `BMS_PLAYWRIGHT_MODULE` pointing to an absolute
 `file:///.../playwright/index.mjs` URL, run:
 

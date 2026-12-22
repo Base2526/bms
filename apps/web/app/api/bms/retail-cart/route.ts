@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     if (!body || typeof body !== "object" || Array.isArray(body))
       return NextResponse.json({ status: "INVALID" }, { status: 400, headers });
     if (body.action === "preview") {
-      const result = await previewRetailCart(body.tenantSlug, body.items);
+      const result = await previewRetailCart(body.tenantSlug, body.items, body.fulfillmentType, body.locationId);
       return NextResponse.json(result, { status: result.status === "READY" ? 200 : 400, headers });
     }
     if (body.action === "confirm" && typeof body.quoteToken === "string") {

@@ -37,7 +37,10 @@ test("release inventory validates its evidence and emits a commit-bound diff", (
       ["scripts/ar-contract.test.mts", "scripts/ar-db-contract.test.mts"],
     );
     assert.equal(manifest.scope, "baseline-in-progress");
-    assert.ok(manifest.unmappedTests.length > 0, "missing evidence must remain visible");
+    assert.deepEqual(manifest.unmappedTests, [], "all registered features require test links");
+    for (const id of ["settings.marketplaces", "shipping.carrier-integrations"]) {
+      assert.ok(manifest.features.find((feature: { id: string }) => feature.id === id)?.tests.length);
+    }
 
     const compared = run("--version", "test-2", "--output", second, "--previous", path.join(first, "release-features.json"), "--allow-dirty");
     assert.equal(compared.status, 0, compared.stderr);

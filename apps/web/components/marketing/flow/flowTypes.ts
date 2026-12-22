@@ -1,4 +1,4 @@
-export type FeatureStatus = "ready" | "config" | "pilot" | "planned";
+export type FeatureStatus = "ready" | "config" | "pilot" | "sandbox" | "planned";
 
 export type FlowGroup = "chat" | "orderIntake" | "pos" | "core" | "module" | "output" | "loop";
 
@@ -47,7 +47,7 @@ export interface FlowNode {
   status: FeatureStatus;
   scenarios: ShopScenario[];
   compact: boolean;
-  href?: string;
+  href: string;
 }
 
 export interface FlowEdge {

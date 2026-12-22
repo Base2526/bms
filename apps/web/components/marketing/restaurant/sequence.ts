@@ -53,14 +53,21 @@ export function parseSequence(source: string): Sequence {
 }
 
 export type Measure = (text: string) => number;
-export function wrapSequenceText(text: string, max: number, measure: Measure, lang: string): string[] {
+export function wrapSequenceText(text: string, max: number, measure: Measure, lang: string | null): string[] {
   const rows: string[] = [];
   let row = "";
   const append = (part: string) => {
     if (row && measure(row + part) > max) { rows.push(row.trim()); row = part.trimStart(); }
     else row += part;
   };
-  for (const { segment } of new Intl.Segmenter(lang, { granularity: "word" }).segment(text)) {
+  // The server and the first client render must agree even when their ICU dictionaries differ.
+  // Use measured, locale-aware wrapping once the canvas and fonts are available.
+  if (lang === null) {
+    for (const part of text.split(/(\s+)/)) {
+      if (measure(part) <= max) append(part);
+      else for (const cluster of part.match(/\P{M}\p{M}*|\p{M}+/gu) ?? []) append(cluster);
+    }
+  } else for (const { segment } of new Intl.Segmenter(lang, { granularity: "word" }).segment(text)) {
     // Long identifiers must fit too; grapheme splitting keeps Thai combining marks intact.
     if (measure(segment) > max) {
       for (const { segment: character } of new Intl.Segmenter(lang, { granularity: "grapheme" }).segment(segment)) append(character);
@@ -77,7 +84,7 @@ export type Shape = (
   | { type: "self"; x: number; y: number; assistant?: boolean }) & { eventIndex?: number };
 export type DiagramLabels = { person: string; system: string; assistant: string; alt: string; opt: string; loop: string; else: string };
 
-export function layoutSequence(sequence: Sequence, measure: Measure, lang: string, labels: DiagramLabels) {
+export function layoutSequence(sequence: Sequence, measure: Measure, lang: string | null, labels: DiagramLabels) {
   const width = Math.max(850, sequence.participants.length * 170 + 100);
   const xs = sequence.participants.map((_, i) => 95 + i * (width - 190) / (sequence.participants.length - 1));
   const content: Shape[] = [], frames: Shape[] = [], headers: Shape[] = [];

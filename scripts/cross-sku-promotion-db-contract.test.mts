@@ -23,7 +23,8 @@ test.after(async () => { await closeDatabasePool(); });
 scratchTest("setup isolated gift products, two branches and distinct approver", async () => {
   const seed = (await query(`SELECT u.tenant_id, u.id FROM users u JOIN roles r ON r.id=u.role_id
     WHERE r.name='Administrator' AND u.tenant_id IS NOT NULL ORDER BY u.created_at LIMIT 1`)).rows[0];
-  tenantId = (await query(`INSERT INTO bms_tenants(name,slug) VALUES($1,$2) RETURNING id`,
+  // Two branches and two registers require a plan with multi-branch capacity.
+  tenantId = (await query(`INSERT INTO bms_tenants(name,slug,plan) VALUES($1,$2,'business') RETURNING id`,
     [tag, tag.toLowerCase()])).rows[0].id;
   actor = (await query(`INSERT INTO users(name,email,role,password_hash,fake_test,tenant_id,role_id)
     SELECT $2,$3,role,password_hash,TRUE,$4,role_id FROM users WHERE id=$1 RETURNING id`,
@@ -72,10 +73,12 @@ async function sell(suffix: string, a = 4, b = 2, amount = 400, couponCode?: str
     idempotencyKey: key(suffix), lines: [{ sku: A, size: "M", packQty: a }, { sku: B, size: "M", packQty: b }],
     payments: [{ method: "CASH", amount, cashTendered: amount }] });
   assert.equal(sold.status, "SOLD", JSON.stringify(sold));
-  assert.ok(sold.status === "SOLD");
-  const items = (await query(`SELECT id,product_sku,line_amount,pricing_snapshot FROM bms_order_items
+  assert.ok(sold.status === "SOLD" && typeof sold.orderId === "string");
+  const items = (await query<{ id: string; product_sku: string; line_amount: string;
+    pricing_snapshot: { crossSkuGifts: Array<{ awardedQty: number }> } }>(
+    `SELECT id,product_sku,line_amount,pricing_snapshot FROM bms_order_items
     WHERE tenant_id=$1 AND order_id=$2 ORDER BY product_sku`, [tenantId, sold.orderId])).rows;
-  return { sold, items: items.map((i) => ({ ...i, id: Number(i.id) })) };
+  return { sold: { orderId: sold.orderId }, items: items.map((i) => ({ ...i, id: Number(i.id) })) };
 }
 
 scratchTest("before migration: legacy create/update/list/scan/settlement work; new kind refuses clearly", async () => {
@@ -172,10 +175,11 @@ scratchTest("named packs coexist with gifts without qualifying or changing their
     idempotencyKey: key("pack"), lines: [{ sku: A, size: "M", packCode: "BOX", packQty: 1 },
       { sku: A, size: "M", packQty: 2 }, { sku: B, size: "M", packQty: 1 }],
     payments: [{ method: "CASH", amount: 350, cashTendered: 350 }] });
-  assert.ok(sold.status === "SOLD", JSON.stringify(sold));
+  assert.ok(sold.status === "SOLD" && typeof sold.orderId === "string", JSON.stringify(sold));
   const rows = (await query(`SELECT id,pack_code,line_amount,pricing_snapshot FROM bms_order_items
     WHERE tenant_id=$1 AND order_id=$2`, [tenantId, sold.orderId])).rows;
   const pack = rows.find((r) => r.pack_code === "BOX");
+  assert.ok(pack, "the named pack must be present in the sale");
   assert.equal(Number(pack.line_amount), 150);
   assert.equal(pack.pricing_snapshot.crossSkuGifts, undefined);
   const returned = await partiallyReturnPosSale({ tenantId, deviceId: deviceA, shiftId: shiftA,

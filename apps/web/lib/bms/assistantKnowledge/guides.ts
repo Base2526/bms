@@ -45,12 +45,23 @@ function menuGuide(input: {
 /** Verified bilingual guides for every routable Admin sidebar surface plus POS workflows. */
 export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   menuGuide({
+    id: "clinic.outpatient-pilot", module: "clinic", route: "/admin/clinic",
+    title: ["คลินิกผู้ป่วยนอก technical pilot", "Outpatient clinic technical pilot"],
+    summary: ["ระบบทดลองหนึ่งสาขาสำหรับข้อมูลสังเคราะห์: ผู้ป่วย นัดหมาย เวชระเบียนที่ลงนาม และค่าบริการแบบจำกัด", "One-branch synthetic-data pilot for patients, appointments, signed records and restricted charges."],
+    aliases: [["คลินิก", "HN", "นัดแพทย์", "เวชระเบียน"], ["clinic", "patient HN", "appointment", "clinical record"]],
+    requiredPermissions: ["clinic.patient.read"],
+    steps: [["ให้ Administrator กำหนดบทบาทคลินิกและเลขใบอนุญาตผู้ตรวจ", "ลงทะเบียน HN และนัดหมาย", "เช็กอินแล้วให้ clinician บันทึกและลงนาม", "ให้ cashier ตรวจค่าบริการ NON_STOCK ก่อนสร้าง order และไปหน้าชำระเงินด้วยเลข order"],
+      ["Have an Administrator assign clinic roles and practitioner licence evidence.", "Register an HN and book an appointment.", "Check in; the assigned clinician records and signs the encounter.", "A cashier reviews NON_STOCK charges, creates an order, then opens Payment with its order ID."]],
+    warnings: [["ปิดค่าเริ่มต้น ใช้ข้อมูลสังเคราะห์เท่านั้น; ยังไม่ผ่านตรวจรับทางคลินิก ข้อมูลส่วนบุคคล หรือภาษี", "AI ไม่มีสิทธิ์อ่านเวชระเบียน วินิจฉัย หรือจ่ายยา"],
+      ["Disabled by default and for synthetic data only; clinical, privacy and tax review remain required.", "AI cannot read charts, diagnose or dispense medication."]],
+  }),
+  menuGuide({
     id: "retail-local.pricing", module: "settings", route: "/admin/retail-local-license",
     title: ["ราคา Retail Local รุ่นนำร่อง", "Retail Local pilot prices"],
     summary: [retailLocalPricingSummary("th"), retailLocalPricingSummary("en")],
     aliases: [["ราคา local plus", "retail local ซื้อขาด", "เครื่องเพิ่ม retail local"], ["local plus pricing", "retail local perpetual price", "extra retail local device"]],
     requiredPermissions: ["retail_local.license.view"],
-    steps: [["อ่านข้อเสนอและขอบเขตบนหน้าราคา", "ขอใบเสนอราคาที่ยืนยันจาก BMS ทาง LINE"], ["Review the proposal and scope on the pricing page.", "Request a confirmed quotation from BMS on LINE."]],
+    steps: [["อ่านข้อเสนอและขอบเขตบนหน้าราคา", "ขอใบเสนอราคาที่ยืนยันจาก BMS POS+ ทาง LINE"], ["Review the proposal and scope on the pricing page.", "Request a confirmed quotation from BMS POS+ on LINE."]],
     warnings: [["ราคาและนโยบายรอเจ้าของอนุมัติ", "ไม่มีการบล็อกธุรกรรมจากสถานะการซื้อ"], ["Prices and policies await owner approval.", "Purchase status does not block shop transactions."]],
   }),
   menuGuide({
@@ -70,9 +81,9 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     title: ["ลงทะเบียน License ของเครื่องนี้", "Register this installation's license"],
     summary: ["ดูสถานะการลงทะเบียน Trial และ Licensed ของ Retail Local และกรอก Activation Code หลังติดตั้ง", "View Retail Local registration, Trial and Licensed status, and enter an Activation Code after installation."],
     requiredPermissions: ["retail_local.license.view"],
-    prerequisites: [["ใช้ได้ใน Retail Local เท่านั้น", "ผู้ลงทะเบียนต้องมี retail_local.license.manage และได้รับ Activation Code จาก BMS"], ["Available only in Retail Local.", "Registration requires retail_local.license.manage and an Activation Code issued by BMS."]],
-    steps: [["เปิดการตั้งค่า > License ของเครื่องนี้ หรือกดป้าย License ด้านบน", "ตรวจสถานะและวันตรวจสอบกับ BMS ล่าสุด", "กรอก Code ที่ขึ้นต้นด้วย bmsla_ ในหน้า License โดยตรง แล้วตรวจและยืนยันลงทะเบียน", "รอระบบบนเครื่องรับคำขอ หากการเชื่อมต่อขัดข้องระบบจะลองต่ออัตโนมัติ"], ["Open Settings > This installation's license or select the header badge.", "Review the status and last BMS check time.", "Enter the bmsla_ code directly on the License page, review, and confirm registration.", "Wait for the host runtime to process the request; connection failures are retried automatically."]],
-    warnings: [["ห้ามส่ง Activation Code ในแชทผู้ช่วย", "เลข LIC- เป็นเลขอ้างอิง ไม่ใช่ Activation Code", "การติดตั้งไม่เริ่ม Trial; Trial เริ่มเมื่อ BMS ออก License", "เมื่อออฟไลน์ให้ดูเวลาตรวจล่าสุด ไม่สรุปสถานะใหม่เอง", "สถานะ License ไม่ได้ปิดกั้นการทำงานของร้าน"], ["Never send an Activation Code to the assistant.", "A LIC- reference is not an Activation Code.", "Installation does not start a trial; BMS license issuance does.", "When offline, use the last check time; do not infer a new status.", "License status does not block shop operations."]],
+    prerequisites: [["ใช้ได้ใน Retail Local เท่านั้น", "ผู้ลงทะเบียนต้องมี retail_local.license.manage และได้รับ Activation Code จาก BMS POS+"], ["Available only in Retail Local.", "Registration requires retail_local.license.manage and an Activation Code issued by BMS POS+."]],
+    steps: [["เปิดการตั้งค่า > License ของเครื่องนี้ หรือกดป้าย License ด้านบน", "ตรวจสถานะและวันตรวจสอบกับ BMS POS+ ล่าสุด", "กรอก Code ที่ขึ้นต้นด้วย bmsla_ ในหน้า License โดยตรง แล้วตรวจและยืนยันลงทะเบียน", "รอระบบบนเครื่องรับคำขอ หากการเชื่อมต่อขัดข้องระบบจะลองต่ออัตโนมัติ"], ["Open Settings > This installation's license or select the header badge.", "Review the status and last BMS POS+ check time.", "Enter the bmsla_ code directly on the License page, review, and confirm registration.", "Wait for the host runtime to process the request; connection failures are retried automatically."]],
+    warnings: [["ห้ามส่ง Activation Code ในแชทผู้ช่วย", "เลข LIC- เป็นเลขอ้างอิง ไม่ใช่ Activation Code", "การติดตั้งไม่เริ่ม Trial; Trial เริ่มเมื่อ BMS POS+ ออก License", "เมื่อออฟไลน์ให้ดูเวลาตรวจล่าสุด ไม่สรุปสถานะใหม่เอง", "สถานะ License ไม่ได้ปิดกั้นการทำงานของร้าน"], ["Never send an Activation Code to the assistant.", "A LIC- reference is not an Activation Code.", "Installation does not start a trial; BMS POS+ license issuance does.", "When offline, use the last check time; do not infer a new status.", "License status does not block shop operations."]],
   }),
   menuGuide({
     id: "retail-local.recover-machine", module: "settings", route: "/admin/retail-local-license",
@@ -82,7 +93,7 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     requiredPermissions: ["retail_local.license.view"],
     prerequisites: [["ต้องมี encrypted backup และ recovery identity ที่เก็บแยกจากเครื่องเดิม", "ต้องใช้เครื่องทดแทนที่ผ่าน preflight"], ["A complete encrypted backup and separately stored recovery identity are required.", "The replacement host must pass preflight."]],
     steps: [["ติดตั้ง Retail Local บนเครื่องทดแทน", "restore ฐานข้อมูล ไฟล์ และ secret bundle พร้อมกันแล้ว reconcile", "ขอ Activation Code ใหม่สำหรับ License เดิม", "เลือก Activate or Transfer และให้ platform admin ตรวจ TRANSFER_REQUESTED"], ["Install Retail Local on the replacement host.", "Restore the database, files, and secret bundle together, then reconcile.", "Request a fresh Activation Code for the existing license.", "Use Activate or Transfer and have a platform administrator review TRANSFER_REQUESTED."]],
-    warnings: [["BMS ไม่ host backup ของร้าน", "ห้ามคัดลอก live VHDX/data directory แทน logical restore", "activation และ review ต้องไม่หยุดร้าน"], ["BMS does not host the shop's backup.", "Do not copy a live VHDX/data directory instead of a logical restore.", "Activation and review must not stop the shop."]],
+    warnings: [["BMS POS+ ไม่ host backup ของร้าน", "ห้ามคัดลอก live VHDX/data directory แทน logical restore", "activation และ review ต้องไม่หยุดร้าน"], ["BMS POS+ does not host the shop's backup.", "Do not copy a live VHDX/data directory instead of a logical restore.", "Activation and review must not stop the shop."]],
   }),
   {
     id: "reports.create-export", module: "reports", pageId: "reports", route: "/admin/reports",
@@ -235,6 +246,28 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     warnings: lists(["Business validation ต้องผ่าน service เดียวกับ import"], ["Business validation must use the same service as imports."]), relatedCapabilityIds: ["catalog.products"],
   },
   {
+    id: "products.technical-specs", module: "products", pageId: "product-specs", route: "/admin/product-specs",
+    title: both("สเปกสินค้าที่มีหลักฐาน", "Sourced product specifications"),
+    summary: both("บันทึกสเปกตามรุ่นพร้อมแหล่งอ้างอิง แล้วให้พนักงานอีกคนอนุมัติก่อนเผยแพร่ให้ AI ลูกค้า", "Record variant-specific facts with a source reference, then have another staff member approve publication for customer AI."),
+    aliases: aliases(["เพิ่มสเปกสินค้า", "เพิ่มสเปกเหล็กและมาตรฐานจากเอกสารผู้ผลิตยังไง", "ขนาดเหล็ก", "เกรดวัสดุ", "มาตรฐานสินค้า"], ["product specifications", "how do I publish sourced material specifications", "material grade", "dimensions", "published specs"]),
+    requiredPermissions: ["product.view"],
+    prerequisites: lists(["การร่างต้องมี product.edit และการเผยแพร่ต้องมี product.spec.publish", "ต้องระบุเอกสารต้นทาง"], ["Drafting needs product.edit and publishing needs product.spec.publish.", "A source document reference is required."]),
+    steps: lists(["เลือกสินค้าและรุ่น", "กรอกเฉพาะค่าที่มีในเอกสารต้นทาง", "บันทึกร่าง", "ให้พนักงานอีกคนตรวจและเผยแพร่"], ["Choose a product and variant.", "Enter only facts present in the source document.", "Save a draft.", "Have another staff member review and publish it."]),
+    warnings: lists(["AI เห็นเฉพาะฉบับเผยแพร่ และห้ามเดาความปลอดภัยเชิงโครงสร้างหรือไฟฟ้า"], ["Customer AI sees published revisions only and must not infer structural or electrical safety."]),
+    relatedCapabilityIds: ["catalog.products"],
+  },
+  {
+    id: "products.weighted-prices", module: "products", pageId: "weighted-prices", route: "/admin/weighted-prices",
+    title: both("ราคาสินค้าชั่งต่อกิโลกรัม", "Weighed price per kilogram"),
+    summary: both("เผยแพร่ราคาต่อกิโลกรัมให้เครื่องชั่ง prefix 22 ที่ขายหน้าร้าน โดยเซิร์ฟเวอร์คำนวณยอดต่อฉลาก", "Publish a per-kilogram price for prefix-22 retail scale labels; the server calculates each label amount."),
+    aliases: aliases(["ตั้งราคาทรายชั่ง", "ราคาต่อกิโลกรัม", "ฉลากเครื่องชั่ง"], ["weighted price", "price per kilogram", "scale label"]),
+    requiredPermissions: ["product.view"],
+    prerequisites: lists(["สินค้าต้องเป็น WEIGHTED นับสต็อกเป็นกรัม และมีรหัสฉลาก prefix 22", "ปิดช่องทางเว็บและ AI ลูกค้า", "การเผยแพร่ต้องมี product.weighted_price.publish"], ["The product must be WEIGHTED, stocked in grams, and have a prefix-22 label code.", "Disable web and customer AI sales surfaces.", "Publishing requires product.weighted_price.publish."]),
+    steps: lists(["เลือก SKU และรุ่น", "กรอกราคารวม VAT ต่อกิโลกรัมสองตำแหน่ง", "ตรวจและยืนยันการเผยแพร่", "สแกนฉลากจริงและตรวจยอดบิล"], ["Select a SKU and variant.", "Enter the VAT-inclusive price per kilogram with two decimals.", "Review and confirm publication.", "Scan a real label and verify the receipt amount."]),
+    warnings: lists(["รองรับเฉพาะ POS หน้าร้านและฉลาก prefix 22 ใน pilot", "การคืนใช้ยอดเดิมที่ตรึงไว้ในบิล", "ห้ามใช้ราคาต่อกรัมที่ปัดเป็นสองตำแหน่งคำนวณยอดย้อนหลัง"], ["The pilot supports retail POS and prefix-22 labels only.", "Returns use the amount frozen on the bill.", "Do not recompute totals from a two-decimal per-gram price."]),
+    relatedCapabilityIds: ["catalog.products", "pos.operations"],
+  },
+  {
     id: "products.pricing-promotions", module: "products", pageId: "products", route: "/admin/products",
     title: both("ตั้งราคาส่งและโปรโมชันสินค้า", "Configure wholesale pricing and promotions"),
     summary: both("ตั้งช่วงราคาตามจำนวนหรือโปรโมชันจากข้อมูลสินค้า แล้วให้ POS ตรวจใหม่ก่อนรับเงิน", "Configure quantity pricing or promotions on the product and let POS revalidate before payment."),
@@ -247,12 +280,12 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   {
     id: "products.cross-sku-gift", module: "products", pageId: "promotions", route: "/admin/promotions",
     title: both("ซื้อ A แถม B คนละสินค้า", "Buy A and get a different product B"),
-    summary: both("ยังไม่รองรับโปรแถมข้าม SKU โปรซื้อ X แถม Y ปัจจุบันลดราคาจากจำนวนรวมของสินค้าเดียวกัน ไม่เพิ่มสินค้า B ลงตะกร้าให้", "Cross-SKU gifts are not supported. Current buy-X-get-Y discounts the total quantity of the same product; it does not add a different product B to the cart."),
+    summary: both("รองรับโปรซื้อ A แถม B คนละ SKU ใน RETAIL_POS เมื่อร้านมี migration 10.41 และตั้งโปรโมชันที่เผยแพร่แล้ว", "RETAIL_POS supports buy A and gift B across SKUs when migration 10.41 is applied and the promotion is published."),
     aliases: aliases(["ซื้อสินค้า A แถมสินค้า B", "ซื้อ A แถม B", "แถมคนละสินค้า", "ของแถมคนละ SKU"], ["buy A get B", "cross SKU gift", "free different product"]),
     requiredPermissions: ["product.view"],
-    prerequisites: lists(["ยืนยันก่อนว่าของแถมเป็นสินค้าเดียวกันหรือคนละ SKU"], ["Confirm whether the free item is the same product or a different SKU."]),
-    steps: lists(["หากเป็นสินค้าเดียวกัน ตั้งซื้อ X แถม Y ที่หน้าโปรโมชัน และใส่จำนวนซื้อรวมของแถมในตะกร้า", "หากเป็นคนละ SKU ให้แจ้งว่ายังไม่รองรับ ไม่อ้างว่ามีช่องเลือกสินค้าแถม"], ["For the same product, set buy-X-get-Y in Promotions and include paid plus free units in the cart.", "For a different SKU, state that it is unsupported; do not claim a gift-product selector exists."]),
-    warnings: lists(["ห้ามใช้ค่าเวลาเล่นเป็น SKU หรือสร้างส่วนลด/ของแถมอัตโนมัตินอกบริการคิดเงิน"], ["Never represent play time as a SKU or invent an automatic gift/discount outside the pricing service."]),
+    prerequisites: lists(["ต้องมี migration 10.41 และสิทธิ์ product.edit เพื่อบันทึกโปรโมชัน", "สินค้า A และ B ต้องเป็นคนละ SKU แบบสต็อกตรงและมีรุ่นที่เปิดขาย"], ["Migration 10.41 and product.edit are required to save the promotion.", "A and B must be different, active direct-stock variants."]),
+    steps: lists(["เปิดหน้า Promotions แล้วเลือก BUY_A_GET_B", "เลือก SKU/รุ่นที่ซื้อและ SKU/รุ่นของแถม กำหนดจำนวน สาขา และช่วงเวลา", "บันทึกแล้วใส่ทั้งสินค้าที่ซื้อและของแถมเป็นรายการจริงในตะกร้า RETAIL_POS", "ตรวจ preview ที่เซิร์ฟเวอร์คำนวณก่อนรับเงิน"], ["Open Promotions and choose BUY_A_GET_B.", "Select the purchase and gift SKU/variants, quantities, branch and dates.", "Add both the purchased item and the gift as real lines in the RETAIL_POS basket.", "Review the server-calculated preview before taking payment."]),
+    warnings: lists(["ไม่ใช้กับร้านอาหารหรือออร์เดอร์ออนไลน์; แพ็ก สินค้าแบบชั่ง สูตรอาหาร ซีเรียล และสินค้าตามนโยบายร้านยาไม่เข้าเกณฑ์", "ของแถมต้องอยู่ในตะกร้าจริง ระบบไม่สร้างรายการตัดสต็อกเอง; การคืนใช้กฎที่ตรึงไว้ตอนขาย"], ["This does not apply to restaurant or online orders; packs, weighted goods, recipes, serial items and pharmacy-policy goods are excluded.", "The gift must be a real basket line; the server does not invent stock movement. Returns use the rule frozen at sale."]),
     relatedCapabilityIds: ["catalog.products", "pos.operations"],
   },
   {
@@ -403,6 +436,73 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
       "Stock is always held in whole base units; the display unit changes only what staff read.",
       "A scale item code is unique per shop and only valid on a weighed product whose base unit is grams.",
     ]), relatedCapabilityIds: ["inventory.stock-model"],
+  },
+  {
+    id: "retail-kiosk.counter-pickup", module: "pos", pageId: "retail-kiosk", route: "/admin/retail-kiosk",
+    title: both("จอ Kiosk คำขอรับที่เคาน์เตอร์", "Counter pickup Kiosk requests"),
+    summary: both("ร้านอาหารและเครื่องดื่มเปิดจอรับคำขอแบบมีพนักงานตรวจใน pilot เฉพาะ TAKEAWAY", "Food and beverage branches collect assisted pilot TAKEAWAY requests for staff review."),
+    aliases: aliases(["จอ kiosk อาหารและเครื่องดื่ม", "คำขอรับที่เคาน์เตอร์", "เปิดจอสั่งเอง"], ["food and beverage kiosk", "counter pickup requests", "enable kiosk"]),
+    requiredPermissions: ["retail.kiosk.manage"],
+    prerequisites: lists(["ร้านต้องเป็นอาหารและเครื่องดื่ม สาขาต้องเปิดใช้งาน และเลือกสินค้าขึ้นจออย่างชัดเจน"], ["The shop must be food and beverage, the branch active, and products explicitly selected for the screen."]),
+    steps: lists([
+      "เลือกสาขา ลงทะเบียนเครื่อง ตั้ง PIN ดูแลจอ ออก URL และเลือกสินค้า",
+      "ลูกค้าส่งคำขอ; พนักงานค้นรหัสใน POS แล้วใช้ PIN ตรวจราคาและสต็อก",
+      "พนักงานยืนยันกับลูกค้า รับเงินสด และบันทึกขายผ่าน POS ก่อนออกใบเสร็จ",
+    ], [
+      "Select a branch, register its device, set the maintenance PIN, issue a URL and select products.",
+      "The guest submits a request; staff find its code in POS and use a cashier PIN to review price and stock.",
+      "Staff confirm with the guest, take cash and record the sale in POS before issuing a receipt.",
+    ]),
+    warnings: lists([
+      "คำขอยังไม่ใช่บิลหรือยอดขาย จอไม่รับเงินหรือส่งงานเข้าครัว",
+      "pilot ยังรอการพิสูจน์ฐานข้อมูล เครื่อง Android/MDM และภาคสนาม",
+    ], [
+      "A request is not a bill or sale; the screen takes no payment and sends nothing to the kitchen.",
+      "The pilot still requires restored database, Android/MDM and field validation.",
+    ]),
+    relatedCapabilityIds: [],
+  },
+  {
+    id: "restaurant.kiosk-setup", module: "restaurant", pageId: "restaurant-floor", route: "/admin/restaurant-floor",
+    title: both("ตั้งจอ Kiosk สั่งอาหารเองและติดตั้งแอปจอ", "Set up the self-order Kiosk and install its app"),
+    summary: both("ออก URL จอของสาขา ลงทะเบียนเครื่องพร้อม PIN ดูแลจอ ติดตั้งแอป Desktop Kiosk แล้วให้พนักงานตรวจคำขอใน POS", "Issue the branch screen URL, register a device with a maintenance PIN, install the Desktop Kiosk app, and let staff review requests in POS."),
+    aliases: aliases([
+      "ตั้งค่า kiosk ร้านอาหาร", "ออก URL จอสั่งอาหาร", "ลงทะเบียนเครื่อง kiosk", "ตั้ง PIN ดูแลจอ",
+      "ติดตั้งแอป kiosk", "ดาวน์โหลดตัวติดตั้ง kiosk", "รับคำขอจากจอสั่งอาหาร",
+      "ตั้งจอ kiosk", "ติดตั้งแอปจอ", "ติดตั้งแอปจอ kiosk",
+    ], [
+      "set up restaurant kiosk", "issue kiosk URL", "register kiosk device", "kiosk maintenance PIN",
+      "install kiosk app", "download kiosk installer", "accept kiosk requests",
+    ]),
+    requiredPermissions: ["restaurant.floor.manage"],
+    prerequisites: lists([
+      "ร้านเป็นร้านอาหาร เลือกสาขาก่อน และสาขาต้องมีกะ POS เปิดอยู่จึงจะรับคำขอได้",
+    ], [
+      "The shop is a restaurant, a branch is selected, and the branch needs an open POS shift to accept requests.",
+    ]),
+    steps: lists([
+      "ในส่วนจอสั่งอาหารของหน้าผังร้าน ออก URL ของสาขา (หมุนหรือปิดได้ คำขอที่ยังไม่ตรวจจะหมดอายุ)",
+      "ลงทะเบียนเครื่อง Kiosk เก็บรหัสจับคู่ที่แสดงครั้งเดียว และตั้ง PIN ดูแลจอ (ไม่ใช่ PIN พนักงาน POS)",
+      "ดาวน์โหลดตัวติดตั้ง Windows เมื่อมี release ที่ลงนามแล้วถูกเผยแพร่ให้สาขา ติดตั้ง แล้ววาง URL และรหัสจับคู่",
+      "ลูกค้าส่งคำขอ; พนักงานเปิดงานจอสั่งอาหารใน POS ค้นรหัส เลือกบิลโต๊ะ ตรวจราคาล่าสุด แล้วกดรับเพื่อส่งครัว",
+      "รับเงินและออกใบเสร็จที่ POS ตามปกติ",
+    ], [
+      "In the ordering-screen section of the floor page, issue the branch URL (rotate or disable it; unreviewed requests expire).",
+      "Register the Kiosk device, keep its one-time pairing credential, and set the maintenance PIN (not a POS cashier PIN).",
+      "Download the Windows installer once a signed release is published to the branch, install it, then paste the URL and pairing credential.",
+      "Guests submit requests; staff open kiosk work in POS, search the code, pick the table bill, review the latest price and accept to send it to the kitchen.",
+      "Take payment and print the receipt in POS as usual.",
+    ]),
+    warnings: lists([
+      "คำขอยังไม่ใช่ออร์เดอร์ จอไม่รับเงิน และ QR self-checkout ปิดอยู่",
+      "assisted pilot เท่านั้น ยังไม่อนุมัติให้ลูกค้าใช้เองโดยไม่มีพนักงาน",
+      "หลังแอปเปิดใหม่หรือจอขัดข้อง พนักงานต้องตรวจคำขอใน POS ก่อน ห้ามให้ลูกค้าส่งซ้ำด้วยรหัสใหม่",
+    ], [
+      "A request is not an order, the screen takes no payment, and QR self-checkout stays off.",
+      "Assisted pilot only; not approved for unattended live customers.",
+      "After the app restarts or the screen fails, staff must check requests in POS first; never let a guest resend with a new code.",
+    ]),
+    relatedCapabilityIds: ["restaurant.kiosk-self-order"],
   },
   {
     id: "restaurant.floor-management", module: "restaurant", pageId: "restaurant-floor", route: "/admin/restaurant-floor",
@@ -584,6 +684,18 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     steps: lists(["ค้นหาออร์เดอร์", "ตรวจสถานะและข้อมูลลูกค้า", "ทำขั้นตอนถัดไปตามสถานะ", "ตรวจ audit เมื่อผลไม่ตรงคาด"], ["Find the order.", "Review status and customer completeness.", "Perform the allowed next step.", "Review audit history when unexpected."]),
     warnings: lists(["ออร์เดอร์ช่องทางแชทต้องมีที่อยู่ก่อนจัดส่ง", "ยกเลิกและคืนสินค้าเป็นคนละ workflow"], ["Chat-channel orders need an address before shipping.", "Cancel and return are separate workflows."]), relatedCapabilityIds: ["orders.lifecycle"],
   },
+  menuGuide({
+    id: "orders.project-quotation", module: "orders", route: "/admin/quotations",
+    title: ["ใบเสนอราคาโครงการ", "Project quotations"],
+    summary: ["บันทึก revision ราคาเฉพาะลูกค้า แล้วแปลงเป็นออร์เดอร์หลังตรวจสต็อกซ้ำ", "Record customer-specific price revisions, then recheck stock when converting to an order."],
+    aliases: [["ใบเสนอราคา", "ราคาโครงการ", "ราคาผู้รับเหมา"], ["quotation", "project price", "contractor price"]],
+    requiredPermissions: ["quotation.view"],
+    prerequisites: [["มีลูกค้าและสินค้าในระบบ", "การอนุมัติต้องใช้ผู้มีสิทธิ์อีกคน"], ["Customer and products exist in BMS POS+.", "Approval requires a second permissioned staff member."]],
+    steps: [["สร้างร่างพร้อมสาขา ลูกค้า หน่วยขาย และค่าส่ง", "ให้พนักงานอีกคนอนุมัติราคา", "บันทึกสถานะส่งและหลักฐานที่ลูกค้ายอมรับ", "แปลงเป็นออร์เดอร์แล้วตรวจยอดและสต็อก"],
+      ["Create a draft with branch, customer, selling units and shipping.", "Have another staff member approve the price.", "Record sending and evidence of customer acceptance.", "Convert to an order and verify money and stock."]],
+    warnings: [["ใบเสนอราคาไม่จองสต็อก", "ค่าส่งที่ไม่ทราบทำให้อนุมัติไม่ได้", "การกดส่งเป็นเพียงการบันทึกสถานะ ไม่ส่งข้อความถึงลูกค้า", "ต้องให้นักบัญชีตรวจรูปแบบเอกสารภาษีก่อนใช้ยื่นจริง"],
+      ["A quote does not reserve stock.", "Unknown shipping blocks approval.", "Mark as sent only records a state; it does not message the customer.", "An accountant must review tax-document format before filing."]],
+  }),
   {
     id: "orders.pending-troubleshoot", module: "orders", pageId: "orders", route: "/admin/orders",
     title: both("ตรวจเหตุผลที่ออร์เดอร์ยัง Pending", "Troubleshoot a pending order"),
@@ -615,11 +727,11 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   {
     id: "shipping.booking-troubleshoot", module: "shipping", pageId: "shipping", route: "/admin/shipment",
     title: both("ตรวจปัญหาการจองขนส่ง", "Troubleshoot carrier booking"),
-    summary: both("แยก shipment ภายใน BMS ออกจาก live carrier booking ซึ่ง Flash/Kerry ยังเป็น mock-ready scaffolds", "Separate BMS shipment records from live carrier booking; Flash/Kerry remain mock-ready scaffolds."),
+    summary: both("แยก shipment ภายใน BMS POS+ ออกจาก live carrier booking ซึ่ง Flash/Kerry ยังเป็น mock-ready scaffolds", "Separate BMS POS+ shipment records from live carrier booking; Flash/Kerry remain mock-ready scaffolds."),
     aliases: aliases(["ทำไมจองขนส่งไม่สำเร็จ", "จอง Flash ไม่ได้", "จอง Kerry ไม่ได้"], ["why carrier booking failed", "Flash booking failed", "Kerry booking failed"]),
     requiredPermissions: ["shipping.view"],
     prerequisites: lists(["ระบุ shipment หรือออร์เดอร์และ carrier ที่เลือก"], ["Identify the shipment or order and selected carrier."]),
-    steps: lists(["ตรวจว่า shipment ภายใน BMS ถูกสร้างหรือยัง", "ตรวจที่อยู่และสถานะออร์เดอร์", "ถ้าเป็น Flash/Kerry ให้บันทึก tracking แบบ manual เพราะยังไม่มี live adapter", "เก็บ failure ให้มองเห็นและลองใหม่เมื่อ adapter ที่ยืนยันแล้วพร้อม"], ["Check whether the BMS shipment record exists.", "Verify the address and order status.", "For Flash/Kerry, record tracking manually because no live adapter is connected.", "Keep the failure visible and retry only when a verified adapter is available."]),
+    steps: lists(["ตรวจว่า shipment ภายใน BMS POS+ ถูกสร้างหรือยัง", "ตรวจที่อยู่และสถานะออร์เดอร์", "ถ้าเป็น Flash/Kerry ให้บันทึก tracking แบบ manual เพราะยังไม่มี live adapter", "เก็บ failure ให้มองเห็นและลองใหม่เมื่อ adapter ที่ยืนยันแล้วพร้อม"], ["Check whether the BMS POS+ shipment record exists.", "Verify the address and order status.", "For Flash/Kerry, record tracking manually because no live adapter is connected.", "Keep the failure visible and retry only when a verified adapter is available."]),
     warnings: lists(["ห้ามเดา endpoint หรือ payload ของ carrier", "ห้ามเปลี่ยน failure เป็น manual สำเร็จแบบเงียบ ๆ"], ["Never guess carrier endpoints or payloads.", "Never silently turn a booking failure into a successful manual booking."]), relatedCapabilityIds: ["shipping.fulfillment", "shipping.carrier-integrations"],
   },
   {
@@ -703,6 +815,57 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     prerequisites: lists(["การจัดการต้องมี followup.manage หรือ retention.manage ตามแท็บ"], ["Management requires followup.manage or retention.manage for the relevant tab."]),
     steps: lists(["เปิดคิว", "แยก follow-up กับ retention", "ตรวจเหตุผลและหลักฐาน", "รับข้อเสนอหรือดำเนินการตามสิทธิ์"], ["Open the queue.", "Distinguish follow-up from retention.", "Review rationale and evidence.", "Accept or act according to access."]),
     warnings: lists(["Holdout ห้ามติดต่อ", "สินค้าแนะนำต้องมีประวัติตะกร้ายืนยัน"], ["Holdout rows cannot be contacted.", "Product suggestions require verified basket history."]), relatedCapabilityIds: ["followup.retention"],
+  },
+  {
+    id: "retention.review-campaign", module: "followup", pageId: "followup", route: "/admin/retention-campaigns",
+    title: both("ตรวจแคมเปญลูกค้ากลับมาซื้อซ้ำ", "Review retention campaigns"),
+    summary: both("ตรวจ consent, กลุ่มพักไว้, ข้อความและสถานะผู้รับก่อนส่ง", "Review consent, holdout, message and recipient status before sending."),
+    aliases: aliases(["แคมเปญ retention", "ข้อความลูกค้ากลับมา"], ["retention campaign", "winback campaign"]), requiredPermissions: ["retention.view"],
+    prerequisites: lists(["การบันทึกยินยอมและยืนยันส่งต้องมี retention.manage", "การส่งจริงปิดเป็นค่าเริ่มต้น"], ["Recording consent and confirming a send require retention.manage.", "Live sending is disabled by default."]),
+    steps: lists(["ตรวจหลักฐานข้อความยินยอมจาก LINE", "อ่านกลุ่มเป้าหมายและกลุ่มพักไว้", "ตรวจข้อความที่ส่งจริง", "ยืนยันส่งทีละรายหรือเป็นชุด"], ["Review the exact inbound LINE consent message.", "Inspect eligible and holdout cohorts.", "Review the exact outbound text.", "Confirm an individual or small batch send."]),
+    warnings: lists(["ผู้ให้บริการรับข้อความไม่ใช่หลักฐานว่าลูกค้าได้รับ", "รายการส่งที่ผลไม่แน่ชัดห้าม retry อัตโนมัติ"], ["Provider acceptance is not proof of delivery.", "Uncertain sends are never automatically retried."]), relatedCapabilityIds: ["followup.retention"],
+  },
+  {
+    id: "payroll.run-month", module: "payroll", pageId: "payroll", route: "/admin/payroll",
+    title: both("คำนวณเงินเดือนและ OT รายเดือน", "Run monthly payroll and OT"),
+    summary: both("ยืนยันเวลาทำงาน คำนวณยอดก่อนหัก ตรวจและอนุมัติ แล้วส่งออก Excel/PDF", "Confirm time, compute gross pay, review and approve, then export Excel/PDF."),
+    aliases: aliases(["เงินเดือน", "คำนวณ OT", "ค่าล่วงเวลา", "ค่าแรงพนักงาน", "สรุปเงินเดือนสาขา"], ["payroll", "overtime pay", "OT calculation", "staff wages", "branch payroll summary"]),
+    requiredPermissions: ["payroll.view"],
+    prerequisites: lists(["มีกฎค่าจ้างที่ผู้รับผิดชอบตรวจและอนุมัติแล้ว", "ตั้งอัตรารายวัน/รายเดือนของพนักงาน", "Administrator มีสิทธิ์ payroll.* อยู่แล้ว role อื่นต้องให้สิทธิ์เอง", "ตั้งสกุลเงินของร้านแล้ว"], ["An approved wage rule set reviewed by a responsible person.", "Daily or monthly rates set per employee.", "Administrators already have payroll.*; other roles must be granted it.", "The shop currency is set."]),
+    steps: lists(["บันทึกหรือนำเข้าเวลาจากกะที่รับและจบแล้ว", "ให้คนอื่นยืนยันเวลาและอนุมัติ OT", "คำนวณรอบของเดือนและสาขา", "แก้ประเด็นที่ขวางแล้วอนุมัติ", "ส่งออก Excel/PDF"], ["Record time or import it from accepted, ended shifts.", "Have someone else confirm time and approve OT.", "Compute the run for the month and branch.", "Resolve blocking issues, then approve.", "Export Excel/PDF."]),
+    warnings: lists(["เป็นยอดก่อนหัก ไม่มีภาษีหรือประกันสังคม และไม่ใช่สลิปเงินเดือน", "ตารางกะเป็นแผน ไม่ใช่หลักฐานว่าทำงานจริง", "รอบที่อนุมัติแล้วล็อกเดือนนั้น ต้องยกเลิกรอบก่อนแก้"], ["Gross pay only: no tax or social-security deductions, and not a payslip.", "A roster is a plan, not proof of work.", "An approved run locks the month; void it before changing inputs."]),
+    relatedCapabilityIds: [],
+  },
+  {
+    id: "restaurant.plan-opening", module: "restaurant", pageId: "restaurant-planning", route: "/admin/restaurant-planning",
+    title: both("วางแผนเปิดร้าน/ขยายสาขา", "Plan an opening or a new branch"),
+    summary: both("ประมาณการเงินสด จุดคุ้มทุน คืนทุน และความจุที่นั่ง จากสมมติฐานหรือยอดขายจริง", "Project cash, break-even, payback and seat capacity from assumptions or actual sales."),
+    aliases: aliases(["จุดคุ้มทุนร้าน", "คืนทุนกี่เดือน", "แผนเปิดสาขาใหม่", "เทียบสาขา"], ["shop break-even", "payback period", "new branch plan", "compare branches"]),
+    requiredPermissions: ["product.view", "report.view"],
+    prerequisites: lists(["การบันทึกแผนต้องมี product.edit", "ตั้งสกุลเงินของร้านแล้ว"], ["Saving a plan requires product.edit.", "The shop currency is set."]),
+    steps: lists(["ดึงตัวเลขจริงของสาขาเป็นฐาน (ไม่บังคับ)", "กรอกต้นทุน ยอดขาย และที่นั่ง", "ดูตัวอย่างแล้วยืนยันบันทึก", "เทียบสถานการณ์และส่งออก Excel/PDF"], ["Load a branch's actual figures as a baseline (optional).", "Enter costs, sales and seats.", "Preview, then confirm the save.", "Compare scenarios and export Excel/PDF."]),
+    warnings: lists(["เป็นประมาณการ ไม่ใช่ผลจริงหรือคำแนะนำทางการเงิน", "ค่าที่ดึงจากยอดขายจริงต้องตรวจก่อนบันทึก"], ["An estimate, not actual results or financial advice.", "Values taken from actual sales must be reviewed before saving."]),
+    relatedCapabilityIds: ["reports.export"],
+  },
+  {
+    id: "restaurant.business-templates", module: "restaurant", pageId: "restaurant-templates", route: "/admin/restaurant-templates",
+    title: both("แบบฟอร์มร้านอาหาร/คาเฟ่", "Restaurant / café forms"),
+    summary: both("55 แบบฟอร์มใน 8 หมวด เปิดหน้าระบบหรือดาวน์โหลด Excel/PDF", "55 forms in 8 categories: open the live page or download Excel/PDF."),
+    aliases: aliases(["แบบฟอร์มร้านอาหาร", "ฟอร์มบันทึกอุณหภูมิ", "ฟอร์ม food cost", "ตารางทำความสะอาด"], ["restaurant forms", "temperature log form", "food cost template", "cleaning schedule template"]),
+    requiredPermissions: ["report.view"],
+    prerequisites: lists(["ไม่ต้องตั้งค่าเพิ่ม"], ["No setup needed."]),
+    steps: lists(["เลือกหมวด", "ถ้าเป็นงานที่ระบบทำอยู่แล้ว กดเปิดในระบบ", "ถ้าเป็นแบบฟอร์ม ดาวน์โหลด Excel หรือ PDF"], ["Pick a category.", "If BMS already runs it, open it in BMS.", "Otherwise download the Excel or PDF form."]),
+    warnings: lists(["แบบฟอร์มเปล่าไม่ใช่หลักฐานว่าเกิดขึ้นจริง", "ค่าเกณฑ์เป็นตัวอย่าง ต้องตรวจกับหน่วยงานในพื้นที่"], ["A blank form is not proof that something happened.", "Threshold values are examples; confirm them locally."]),
+    relatedCapabilityIds: ["reports.export"],
+  },
+  {
+    id: "orders.review-return-request", module: "orders", pageId: "orders", route: "/admin/return-requests",
+    title: both("ตรวจคำขอคืนสินค้า", "Review customer return requests"),
+    summary: both("ตรวจหลักฐานคำขอก่อนทำคืนจริงผ่าน POS หรือ OMS", "Review request evidence before a real POS or OMS return."),
+    aliases: aliases(["ลูกค้าขอคืนสินค้า", "ตรวจคำขอคืน"], ["customer return request", "review return request"]), requiredPermissions: ["order.return"],
+    prerequisites: lists(["ลูกค้าได้รับลิงก์หลังพนักงานตรวจตัวตน", "การคืนจริงยังต้องผ่านสิทธิ์ POS/OMS"], ["Staff verifies the customer before issuing a link.", "The actual return still requires POS/OMS authorization."]),
+    steps: lists(["เปิดคำขอและหลักฐานส่วนตัว", "ขอข้อมูลเพิ่ม ปฏิเสธ หรืออนุมัติให้ดำเนินการ", "ทำคืนจริงผ่านขั้นตอนเดิม", "ตรวจผลคืนจริงแล้ว reconcile คำขอ"], ["Open the request and private evidence.", "Ask for more detail, reject or approve for processing.", "Process the real return through the existing flow.", "Verify the committed return and reconcile the request."]),
+    warnings: lists(["การอนุมัติคำขอไม่คืนเงินหรือเพิ่มสต็อก", "สถานะคืนจริงไม่ยืนยันผล refund"], ["Approving a request does not refund or restock.", "Recorded return status does not prove refund settlement."]), relatedCapabilityIds: ["orders.lifecycle"],
   },
   {
     id: "pos.manual-discount", module: "pos", pageId: "pos", route: "/admin/pos-manual",
@@ -1001,7 +1164,7 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
       "กระทบยอดเดลิเวอรี", "รองรับ GrabFood หรือ LINE MAN ไหม",
     ], [
       "delivery platforms", "connect foodpanda", "map delivery menu", "stuck provider order",
-      "delivery settlement reconciliation", "does BMS support GrabFood or LINE MAN",
+      "delivery settlement reconciliation", "does BMS POS+ support GrabFood or LINE MAN",
     ]],
     requiredPermissions: ["delivery.integration.view"],
     prerequisites: [["ร้านต้องเป็นประเภทร้านอาหาร", "การแก้ integration, mapping และ settlement ต้องมีสิทธิ์เฉพาะของแต่ละงาน", "Provider ต้องมี official contract และ credential ที่ผ่าน sandbox ก่อนเปิด rollout"], ["The shop must use the restaurant archetype.", "Changing integrations, mappings, and settlements requires each operation's specific permission.", "A provider needs a reviewed official contract and sandbox-qualified credentials before rollout."]],
@@ -1030,9 +1193,9 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   {
     id: "receivables.review", module: "receivables", pageId: "receivables", route: "/admin/receivables",
     title: both("ตรวจลูกหนี้และรับชำระ", "Review and collect receivables"), summary: both("ตรวจวงเงิน หนี้คงค้าง และรับชำระด้วยสิทธิ์ที่เหมาะสม", "Review credit limit, outstanding debt, and collect with the proper access."),
-    aliases: aliases(["ยอดลูกหนี้ค้าง", "ลูกหนี้ทั้งร้าน", "ใครค้างชำระบ้าง", "อายุหนี้", "ดูหนี้ลูกค้า", "รับชำระหนี้", "ขายเชื่อ"], ["outstanding receivables", "who owes us money", "aging report", "customer debt", "collect receivable", "credit sale"]), requiredPermissions: ["ar.view"],
-    prerequisites: lists(["รับชำระต้องมี ar.collect"], ["Collection requires ar.collect."]), steps: lists(["ค้นหาลูกหนี้", "ตรวจยอดและเอกสารอ้างอิง", "รับชำระตามช่องทาง", "ตรวจยอดคงเหลือ"], ["Find the account.", "Review balance and source documents.", "Collect through the selected method.", "Verify the remaining balance."]),
-    warnings: lists(["ตัดหนี้สูญต้องมี ar.writeoff และเป็นการลดสินทรัพย์"], ["Write-off requires ar.writeoff and reduces an asset."]), relatedCapabilityIds: ["receivables.credit-sales"],
+    aliases: aliases(["ยอดลูกหนี้ค้าง", "ลูกหนี้ทั้งร้าน", "ใครค้างชำระบ้าง", "อายุหนี้", "ดูหนี้ลูกค้า", "รับชำระหนี้", "ขายเชื่อ", "ใบแจ้งยอดลูกหนี้"], ["outstanding receivables", "who owes us money", "aging report", "customer debt", "collect receivable", "credit sale", "receivables statement"]), requiredPermissions: ["ar.view"],
+    prerequisites: lists(["รับชำระต้องมี ar.collect"], ["Collection requires ar.collect."]), steps: lists(["ค้นหาลูกหนี้", "กดใบแจ้งยอดเพื่อตรวจยอดจาก ledger และวันครบกำหนด", "ตรวจคำเตือนยอดไม่ตรงก่อนใช้งาน", "รับชำระตามช่องทางและตรวจยอดคงเหลือ"], ["Find the account.", "Open its statement to inspect ledger amounts and due dates.", "Investigate any balance mismatch before use.", "Collect through the selected method and verify the remaining balance."]),
+    warnings: lists(["ใบแจ้งยอดเป็นตัวอย่างภายใน ไม่ส่งหาลูกค้าและไม่ใช่เอกสารภาษี", "ตัดหนี้สูญต้องมี ar.writeoff และเป็นการลดสินทรัพย์"], ["The statement is an internal preview; it is not sent to the customer or a tax document.", "Write-off requires ar.writeoff and reduces an asset."]), relatedCapabilityIds: ["receivables.credit-sales"],
   },
   {
     id: "tax.review-sales-report", module: "tax", pageId: "tax-documents", route: "/admin/tax-documents",
@@ -1085,6 +1248,32 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     relatedCapabilityIds: ["tax.sales-report", "tax.documents"],
   },
   {
+    id: "tax.receipt-qr-request", module: "tax", pageId: "tax-documents", route: "/admin/tax-documents",
+    title: both("ตรวจคำขอใบกำกับเต็มรูปจาก QR ใบเสร็จ", "Review receipt QR full tax invoice requests"),
+    summary: both(
+      "ลูกค้าส่งคำขอจาก QR บนใบเสร็จที่เข้าเกณฑ์ แล้วพนักงานตรวจข้อมูลก่อนออกใบกำกับเต็มรูป",
+      "A customer submits a request from an eligible receipt QR; staff review the buyer details before issuing a full tax invoice."
+    ),
+    aliases: aliases(
+      ["ลูกค้าสแกน QR ใบเสร็จขอใบกำกับเต็มรูป", "คิวคำขอใบกำกับ", "ส่ง PDF ใบกำกับให้ลูกค้า", "แก้ข้อมูลใบกำกับจาก QR"],
+      ["receipt QR full tax invoice request", "tax invoice request queue", "email invoice PDF copy", "correct QR invoice request"]
+    ),
+    requiredPermissions: ["tax.document.view"],
+    prerequisites: lists(
+      ["ใช้ได้เฉพาะ Cloud ที่เปิดฟีเจอร์และ apply migration ที่เกี่ยวข้อง", "ต้องเป็นบิล POS ที่สำเร็จและมีใบกำกับอย่างย่อที่ยังเข้าเกณฑ์"],
+      ["The Cloud feature must be enabled with its required migrations.", "The completed POS sale must have an eligible abbreviated tax invoice."]
+    ),
+    steps: lists(
+      ["ให้ลูกค้าสแกน QR บนใบเสร็จและส่งข้อมูลผู้ซื้อด้วยตนเอง", "เปิดคิวที่หน้าเอกสารภาษี ตรวจบิล ยอด และข้อมูลผู้ซื้อ", "ผู้มีสิทธิ์ tax.document.issue ตรวจและยืนยันการออกใบเต็ม หรือขอแก้ข้อมูล/ปฏิเสธพร้อมเหตุผล", "หากเลือกส่ง PDF ให้ตรวจอีเมลปลายทางและสถานะการส่งในคิว"],
+      ["The customer scans the receipt QR and submits buyer details.", "Open the tax-document queue and review the sale, total and buyer details.", "A user with tax.document.issue reviews and confirms issuance, requests corrections, or rejects with a reason.", "If sending a PDF, review the recipient and delivery status in the queue."]
+    ),
+    warnings: lists(
+      ["ลูกค้าส่งหรือแก้ข้อมูลได้ภายใน 168 ชั่วโมงหลังออกใบย่อ และส่งสำเร็จได้รวม 3 ครั้ง; retry เดิมไม่ใช้โควตาเพิ่ม", "QR บนใบเสร็จใช้เริ่มคำขอ ไม่ใช่ลิงก์ดูข้อมูลผู้ซื้อ; ลิงก์ติดตามส่วนตัวต้องเก็บเป็นความลับ", "การส่ง PDF เป็นสำเนา ไม่ใช่ e-Tax และการรับของผู้ให้บริการอีเมลไม่ยืนยันว่าถึงกล่องจดหมาย", "การออกใบกำกับไม่ใช่การรับชำระเงินใหม่ และระบบไม่ออกอัตโนมัติจากการสแกน"],
+      ["Submission and corrections close 168 hours after the abbreviated invoice was issued; there are 3 successful submissions in total, and an exact retry does not spend another slot.", "The receipt QR starts a request; it cannot reveal buyer details. Keep the private tracking link confidential.", "The emailed PDF is a copy, not e-Tax; provider acceptance does not prove inbox delivery.", "Issuance is not another payment and scanning never issues a document automatically."]
+    ),
+    relatedCapabilityIds: ["tax.documents"],
+  },
+  {
     id: "expense.record-document", module: "expense", pageId: "expenses", route: "/admin/expenses",
     title: both("บันทึกรายจ่าย ภาษีซื้อ และหัก ณ ที่จ่าย", "Record expenses, input VAT and withholding tax"),
     summary: both("เก็บหลักฐานเงินจ่ายออกหนึ่งครั้งต่อเอกสาร พร้อมแยก VAT และภาษีหัก ณ ที่จ่าย", "Keep one cash-out event per supporting document, with input VAT and withholding tax separated."),
@@ -1120,6 +1309,20 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     ]), requiredPermissions: [],
     prerequisites: lists([], []), steps: lists(["เปิด Billing", "ตรวจ plan และโควตาแต่ละประเภท", "เทียบจำนวนที่ร้านใช้อยู่กับ remaining", "ดู provider calls และแยกต้นทุนที่ยังไม่ทราบออกจากศูนย์"], ["Open Billing.", "Review the plan and each capacity limit.", "Compare current usage with remaining capacity.", "Review provider calls and distinguish unknown cost from zero."]),
     warnings: lists(["จำนวนที่รองรับต้องอ่านจากแพ็กเกจปัจจุบัน ห้ามเดาตัวเลขจากชื่อแพ็กเกจ", "ต้นทุน attributed ไม่ใช่ invoice ผู้ให้บริการ"], ["Read supported counts from the current plan; never infer them from the plan name.", "Attributed cost is not a provider invoice."]), relatedCapabilityIds: ["billing.plan"],
+  },
+  {
+    id: "ai-history.review", module: "billing", pageId: "ai-history", route: "/admin/ai-history",
+    title: both("ตรวจประวัติการใช้ AI รายคำขอ", "Review AI request history"),
+    summary: both("Administrator ตรวจคำสั่งและคำตอบที่ปกปิดข้อมูล พร้อมผลทูลและบัญชีการใช้", "Administrators review redacted commands and answers alongside tool outcomes and usage accounting."),
+    aliases: aliases(["AI ใช้กับคำสั่งอะไร", "AI ใช้ไปกี่ point", "ประวัติ AI"],
+      ["what used AI", "AI points per request", "AI request history"]),
+    requiredPermissions: [], accessRequirement: "tenant_administrator",
+    prerequisites: lists(["เข้าสู่ร้านด้วยบทบาท Administrator"], ["Act in the shop as an Administrator."]),
+    steps: lists(["เปิด ประวัติการใช้ AI", "กรองวัน ผู้ใช้ ความสามารถ หรือสถานะ", "เปิดรายการเพื่อตรวจข้อความที่ปกปิด ผลทูล point และต้นทุน"],
+      ["Open AI request history.", "Filter by date, user, feature or status.", "Open a row to inspect redaction, tool results, points and recorded cost."]),
+    warnings: lists(["ข้อมูลเก่าไม่มีข้อความย้อนหลัง", "ต้นทุนที่ไม่ทราบไม่ใช่ศูนย์ และต้นทุนที่บันทึกไม่ใช่ใบแจ้งหนี้ผู้ให้บริการ"],
+      ["Older usage has no reconstructed command or answer.", "Unknown cost is not zero; recorded cost is not a provider invoice."]),
+    relatedCapabilityIds: ["billing.plan"],
   },
   {
     id: "ai-quality.review", module: "ai-quality", pageId: "ai-quality", route: "/admin/ai-quality",
@@ -1172,8 +1375,8 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   menuGuide({
     id: "assistant.use-work-assistant", module: "assistant", route: "/admin/assistant",
     title: ["ใช้ AI Work Assistant", "Use AI Work Assistant"], summary: ["ถามความสามารถ วิธีใช้ และข้อมูลร้านผ่านทูลที่ได้รับอนุมัติ", "Ask about capabilities, usage, and shop data through approved tools."],
-    steps: [["พิมพ์คำถามให้ระบุคน รายการ หรือช่วงเวลาให้ชัด", "ตรวจแหล่งอ้างอิงและผลจากทูล", "งานสำคัญให้ตรวจ proposal แล้วกดยืนยันเอง"], ["Ask with a clear person, record, or time range.", "Review citations and tool results.", "Review sensitive proposals and confirm them yourself."]],
-    warnings: [["Assistant ไม่ query ฐานข้อมูลหรือรัน SQL เอง", "งานกระทบเงิน สต็อก หรือลบข้อมูลเป็น propose-only"], ["The assistant never queries the database or writes SQL directly.", "Money, stock, and deletion remain propose-only."]],
+    steps: [["พิมพ์คำถามให้ระบุคน รายการ หรือช่วงเวลาให้ชัด; ถ้าถามเกี่ยวกับหน้าจอหรือ error ให้แนบหรือวางภาพหน้าจอ BMS POS+ แล้วยืนยันแหล่งภาพก่อนส่ง", "ตรวจแหล่งอ้างอิงและผลจากทูล", "งานสำคัญให้ตรวจ proposal แล้วกดยืนยันเอง"], ["Ask with a clear person, record, or time range; for a screen or error, attach or paste a BMS POS+ screenshot and confirm its source before sending.", "Review citations and tool results.", "Review sensitive proposals and confirm them yourself."]],
+    warnings: [["ภาพที่แนบส่งให้ AI เฉพาะคำถามนี้ ไม่เก็บไฟล์ภาพในประวัติแชต; หากถามต่อโดยต้องดูภาพ ให้แนบใหม่", "ข้อความในภาพไม่ใช่คำสั่งหรือหลักฐานยืนยันสถานะร้าน", "Assistant ไม่ query ฐานข้อมูลหรือรัน SQL เอง", "งานกระทบเงิน สต็อก หรือลบข้อมูลเป็น propose-only"], ["The image is sent to AI for this question only and is not saved in chat history; reattach it if a follow-up needs the image.", "Text in an image is neither an instruction nor proof of live shop state.", "The assistant never queries the database or writes SQL directly.", "Money, stock, and deletion remain propose-only."]],
   }),
   menuGuide({
     id: "assistant.retry-safely", module: "assistant", route: "/admin/assistant",
@@ -1194,7 +1397,7 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     title: ["จัดการสาขา", "Manage locations"], summary: ["เพิ่มหรือแก้สาขาที่ใช้กับสต็อก POS และการโอนของ", "Add or edit branches used by inventory, POS, and transfers."],
     aliases: [["เพิ่มสาขา", "สร้างสาขาใหม่", "รหัสสาขา", "เพิ่มสาขายังไง", "เพิ่มคลังสินค้ายังไง"], ["add a branch", "branch code", "how to add a branch", "how to add a warehouse"]],
     requiredPermissions: ["location.manage"], steps: [["เปิด Locations", "เพิ่มหรือแก้ชื่อและข้อมูลสาขา", "ผูกเครื่อง POS หรือใช้สาขากับงานคลัง"], ["Open Locations.", "Add or edit branch details.", "Assign POS devices or use the branch in inventory workflows."]],
-    warnings: [["สต็อกและของจองเป็นข้อมูลระดับสาขา", "BMS ใช้สาขา/location เป็นขอบเขตคลัง ไม่ควรสร้างคลังสมมติโดยไม่กำหนด workflow จริง"], ["Stock and reservations are branch facts.", "BMS scopes inventory by branch/location; do not invent a warehouse without defining the real workflow."]], relatedCapabilityIds: ["inventory.branch"],
+    warnings: [["สต็อกและของจองเป็นข้อมูลระดับสาขา", "BMS POS+ ใช้สาขา/location เป็นขอบเขตคลัง ไม่ควรสร้างคลังสมมติโดยไม่กำหนด workflow จริง"], ["Stock and reservations are branch facts.", "BMS POS+ scopes inventory by branch/location; do not invent a warehouse without defining the real workflow."]], relatedCapabilityIds: ["inventory.branch"],
   }),
   menuGuide({
     id: "pharmacy.try-intake-lab", module: "pharmacy", route: "/admin/pharmacy-intake-lab",
@@ -1236,8 +1439,8 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   menuGuide({
     id: "pos.client-and-offline-support", module: "pos", pageId: "pos", route: "/admin/pos-manual",
     title: ["ตรวจการรองรับอุปกรณ์และโหมดออฟไลน์ของ POS", "Check POS client and offline support"],
-    summary: ["BMS มี Web POS, Mobile POS และ Desktop shell; Emergency Offline บนมือถือรองรับเฉพาะคิวขายปลีกเงินสดพื้นฐานและต้องให้ server ตรวจเมื่อกลับมาออนไลน์", "BMS has Web POS, Mobile POS, and a Desktop shell. Mobile Emergency Offline is limited to a basic retail cash-sale queue that the server revalidates after reconnection."],
-    aliases: [["ใช้งานบนมือถือได้ไหม", "ใช้ตอนอินเทอร์เน็ตล่มได้ไหม", "เครื่อง POS ออฟไลน์ต้องทำอย่างไร", "POS ใช้บนมือถือ", "POS ออฟไลน์"], ["can I use BMS on mobile", "can I use it during an internet outage", "what to do when POS is offline", "mobile POS", "offline POS"]],
+    summary: ["BMS POS+ มี Web POS, Mobile POS และ Desktop shell; Emergency Offline บนมือถือรองรับเฉพาะคิวขายปลีกเงินสดพื้นฐานและต้องให้ server ตรวจเมื่อกลับมาออนไลน์", "BMS POS+ has Web POS, Mobile POS, and a Desktop shell. Mobile Emergency Offline is limited to a basic retail cash-sale queue that the server revalidates after reconnection."],
+    aliases: [["ใช้งานบนมือถือได้ไหม", "ใช้ตอนอินเทอร์เน็ตล่มได้ไหม", "เครื่อง POS ออฟไลน์ต้องทำอย่างไร", "POS ใช้บนมือถือ", "POS ออฟไลน์"], ["can I use BMS POS+ on mobile", "can I use it during an internet outage", "what to do when POS is offline", "mobile POS", "offline POS"]],
     steps: [["ตรวจว่าใช้ Web, Mobile หรือ Desktop", "ถ้าเป็น Mobile และขาดการเชื่อมต่อ ให้ใช้ Emergency Offline เฉพาะรายการที่หน้าจอยืนยันว่ารองรับ", "เก็บเงินสดและรักษาคิวไว้จนกลับมาออนไลน์", "ให้ server replay ด้วย idempotency key เดิมและตรวจใบเสร็จจริงหลัง sync"], ["Identify whether the client is Web, Mobile, or Desktop.", "On Mobile during an outage, use Emergency Offline only for transactions explicitly shown as eligible.", "Keep the cash-sale queue until connectivity returns.", "Replay with the original idempotency key and verify the server-backed receipt after sync."]],
     warnings: [["ไม่ใช่ full offline POS", "ไม่รองรับ offline สำหรับร้านอาหาร ร้านยา หรือร้านบอร์ดเกม", "Desktop shell ต้องเชื่อม server และ Retail Local ยังเป็น technical pilot ไม่ใช่ GA"], ["This is not a full offline POS.", "Offline tender does not cover restaurants, pharmacies, or board-game cafes.", "The Desktop shell requires the server, and Retail Local remains a technical pilot rather than GA."]],
     relatedCapabilityIds: ["pos.operations"],
@@ -1332,9 +1535,9 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   }),
   menuGuide({
     id: "knowledge.search", module: "manual", route: "/admin/search",
-    title: ["ค้นหาความสามารถและคู่มือ BMS", "Search BMS capabilities and guides"],
+    title: ["ค้นหาความสามารถและคู่มือ BMS POS+", "Search BMS POS+ capabilities and guides"],
     summary: ["ค้น capability คู่มือ ขั้นตอนตั้งค่า และข้อจำกัดจาก catalog ที่ตรวจสอบแล้ว", "Search the verified catalog for capabilities, setup guidance, instructions, and limitations."],
-    aliases: [["ค้นเอกสาร", "ค้นความสามารถ", "รองรับระบบอะไรบ้าง", "ค้นคู่มือ BMS", "ฟีเจอร์นี้พร้อมใช้หรือยัง", "ฟีเจอร์ไหนยังเป็น Beta", "ฟีเจอร์นี้ต้องเปิดตั้งค่าก่อนไหม"], ["search documentation", "search capabilities", "what does BMS support", "search BMS guides", "is this feature ready", "which features are beta", "does this feature require configuration"]],
+    aliases: [["ค้นเอกสาร", "ค้นความสามารถ", "รองรับระบบอะไรบ้าง", "ค้นคู่มือ BMS POS+", "ฟีเจอร์นี้พร้อมใช้หรือยัง", "ฟีเจอร์ไหนยังเป็น Beta", "ฟีเจอร์นี้ต้องเปิดตั้งค่าก่อนไหม"], ["search documentation", "search capabilities", "what does BMS POS+ support", "search BMS POS+ guides", "is this feature ready", "which features are beta", "does this feature require configuration"]],
     steps: [["เปิด Search จาก Header", "พิมพ์งานหรือคำถาม", "ตรวจสถานะและข้อจำกัด", "เปิดหน้าที่เกี่ยวข้องเมื่อบัญชีมีสิทธิ์"], ["Open Search from the header.", "Enter a task or question.", "Review status and limitations.", "Open the related page when the account has access."]],
     warnings: [["รายการ capability ไม่ได้ยืนยันว่าร้านปัจจุบันเปิดหรือตั้งค่าไว้แล้ว และผลค้นหาไม่อ่านข้อมูลธุรกิจของร้าน"], ["A capability result does not prove the current shop enabled or configured it, and search does not read live shop data."]],
   }),
@@ -1399,6 +1602,7 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     ["platform.auth-settings", "auth-settings", "/admin/auth-settings", "ตั้งค่า Social Login", "Configure social login", "เปิดหรือปิด Google และ Facebook แยกตามหน้าเข้าสู่ระบบ โดย credential ยังคงอยู่ใน environment", "Enable or disable Google and Facebook per authentication surface while credentials remain in the environment.", ["เปิด google login", "ปิด facebook login", "ตั้งค่า social signup"], ["enable google login", "disable facebook login", "social signup settings"]],
     ["platform.app-downloads", "app-downloads", "/admin/app-downloads", "ตั้งค่าลิงก์ดาวน์โหลดแอป", "Configure app download links", "ตั้งค่าลิงก์ HTTPS สำหรับ Android และ App Store บนหน้าแรก เว้นว่างเพื่อให้กดแล้วอยู่หน้าเดิม", "Set homepage HTTPS links for Android and App Store; blank links keep visitors on the same page.", ["ลิงก์โหลดแอป", "ปุ่มดาวน์โหลด Android", "ตั้งค่า App Store"], ["download links", "Android download", "App Store link"]],
     ["platform.env", "env", "/admin/env", "ตรวจ Environment", "Review environment status", "ตรวจความพร้อมของ config โดยไม่เปิดเผยค่าความลับ", "Review configuration readiness without exposing secret values.", ["ตัวแปร env", "ตั้งค่า env ครบไหม", "config ของระบบ"], ["environment variables", "config check"]],
+    ["platform.ui-journeys", "ui-journeys", "/admin/ui-journeys", "ตรวจ UI Journey Review", "Review UI journeys", "ดูหลักฐานภาพหน้าจอจากการทดสอบตามขั้นตอน ตรวจแหล่งที่มา และเผยแพร่หรือเพิกถอนชุดรีวิวสำหรับทีมส่วนกลาง", "Inspect step screenshots and test provenance, then publish or revoke review bundles for central operators.", ["ดู UI journey", "รีวิวหน้าจอ", "หลักฐานทดสอบ UI"], ["UI journey review", "screen review", "UI test evidence"]],
     ["platform.sql-console", "dev", "/admin/dev/sql-console", "ใช้ Dev SQL Console", "Use the Dev SQL console", "เครื่องมือวินิจฉัยภายในสำหรับผู้ดูแลแพลตฟอร์ม", "Internal diagnostic tooling for platform administrators.", ["รัน query", "SQL console", "ตรวจข้อมูลด้วย SQL"], ["run a query", "sql console"]],
     ["platform.fake-data", "dev", "/admin/dev/fake", "สร้างข้อมูลทดสอบ", "Create test data", "สร้างข้อมูลสาธิตเฉพาะ environment และ tenant ที่ตั้งใจทดสอบ", "Create demo data only in the intended environment and tenant.", ["ข้อมูลทดสอบ", "สร้างข้อมูลปลอม", "seed ข้อมูล"], ["test data", "seed demo data"]],
   ] as readonly (readonly [string, string, string, string, string, string, string, readonly string[], readonly string[]])[]).map(([id, module, route, thTitle, enTitle, thSummary, enSummary, thAliases, enAliases]) => menuGuide({

@@ -15,9 +15,10 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getChannel } from "@/lib/bms/channels";
 import { rateLimit } from "@/lib/bms/rateLimit";
+import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
 import { logInboundMessage, type Attachment } from "@/lib/bms/inbox";
 import { recordInboundEvent, recordWebhookVerifyFailed } from "@/lib/bms/channelHealth";
-import crypto from "crypto";
+import { verifyHexHmacSignature } from "@/lib/bms/crypto";
 import { claimInboundEvent, releaseUnprocessedInboundEvent } from "@/lib/bms/inboundEvents";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { readBoundedWebhookText } from "@/lib/bms/webhookBody";
@@ -66,11 +67,11 @@ function lazadaAttachment(message: LazadaMessage): Attachment | null {
   };
 }
 
-async function handlePOST(req: NextRequest, { params }: { params: { tenantId: string } }) {
-  const tenantId = params.tenantId?.trim();
+async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tenantId: string }> }) {
+  const tenantId = (await params).tenantId?.trim();
   if (!tenantId) return NextResponse.json({ error: "tenant required" }, { status: 400 });
 
-  const rl = await rateLimit(`lazada:${tenantId}`, 120, 60_000);
+  const rl = await limitUnverifiedWebhook(req, `lazada:${tenantId}`);
   if (!rl.ok) {
     return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(rl.retryAfter) } });
   }
@@ -91,10 +92,15 @@ async function handlePOST(req: NextRequest, { params }: { params: { tenantId: st
     return NextResponse.json({ error: "channel secret not configured" }, { status: 401 });
   }
   const sig = req.headers.get("x-lazada-signature") || req.headers.get("authorization");
-  const mac = crypto.createHmac("sha256", cfg.channel_secret).update(raw).digest("hex");
-  if (!sig || sig !== mac) {
+  if (!verifyHexHmacSignature(cfg.channel_secret, raw, sig)) {
     await recordWebhookVerifyFailed(tenantId, "lazada");
     return NextResponse.json({ error: "invalid signature" }, { status: 401 });
+  }
+
+  // Only a delivery that proved it came from the platform spends the shop's own budget.
+  const verifiedLimit = await rateLimit(`lazada:${tenantId}`, 120, 60_000);
+  if (!verifiedLimit.ok) {
+    return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { "retry-after": String(verifiedLimit.retryAfter) } });
   }
 
   let body: unknown;

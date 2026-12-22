@@ -46,6 +46,9 @@ wrong, and update the doc in the same change.
 | `apps/mobile/` | Bare React Native POS — secure device pairing, generated Apollo GraphQL reads/commands, cashier PIN/RBAC, Wi-Fi/LAN ESC/POS receipt printing, and named WS invalidation for retail/restaurant/board-game/branch-inventory/shift workflows |
 | `apps/web/scheduler/` · `apps/web/Dockerfile` (`scheduler` target) | Opt-in central cron dispatcher — timing only; all business logic stays in the Web cron routes |
 | `apps/desktop/` | Electron POS shell for Windows/Linux/macOS — first-run pairing, OS-keystore device token, origin-restricted IPC bridge; it hosts `/pos` and owns no business rule |
+| `apps/kiosk-desktop/` | Separate assisted-pilot customer ordering shell for restaurant `/kiosk/[token]` and food/beverage `/retail-kiosk/[token]`; branch-bound device credential and maintenance PIN, no POS token or payment authority |
+| `apps/kiosk-android/` | Source-only Android customer Kiosk pilot shell for both public page/device contracts; no signed release, target hardware or MDM validation yet |
+| `apps/web/app/learn/` · `apps/web/lib/learning/` | Public bilingual Kiosk pilot lessons and Flow; instructional content only, with no POS or payment authority |
 | `apps/retail-local-agent/` · `deploy/retail-local/` | Go host agent (resumable staging, update transaction, signed licence evidence, local licence UI, installation telemetry) · Retail Local Compose profile, Managed Runtime and online/offline installer builds — a delivery layer that owns no business rule |
 | `apps/ws/` · `packages/graphql-core/` | Subscription-only WebSocket gateway (no database connection, ever) · shared typeDefs/resolvers used by both web and ws |
 | `packages/realtime/` | The one realtime contract: event union + per-event audience/permission rules, topic builders, validation/redaction, ticket claims, `subscriptionAuth`, `NAMED_REALTIME_SUBSCRIPTIONS` |
@@ -97,7 +100,10 @@ before changing that domain.
   (503 when the secret is unset — never `if (secret && …)`). Never read the tenant from the body;
   public routes need `rateLimit()`.
 - Secrets resolve in a function that throws in production when missing; never `process.env.X ||
-  "literal"`, never a module-level const, never exported.
+  "literal"`, never a module-level const, never exported. Compare secrets/signatures in constant time
+  (`lib/bms/crypto.ts`), never with `===`; a cashier PIN never goes in a URL (`x-pos-cashier-pin`).
+- Anonymous routes answer with `publicErrorMessage()`, never a raw caught `error.message`; a file id
+  taken from user text is read with its `tenant_id`.
 - Files: `files.tenant_id` mismatch answers 404; `visibility` missing = private; uploads bind the
   owner from session/device/signed token only. Personal uploads carry `owner_user_id` (`10.109`);
   community-chat images/audio are private and stream only to members of the referencing chat (a
@@ -121,6 +127,14 @@ before changing that domain.
 - A return reconciles lot identity before refunding in the same transaction. Unknown source lots,
   mixed tracked/untracked stock, conflicting expiry, or a no-receipt return into existing/tracked
   lots fails closed with `STOCK_REVIEW_REQUIRED`; no stock/refund/return evidence may partially land.
+- Open-item retail sales (`10.129`–`10.130`) are cash-only, PIN/`pos.sell`/`pos.open_item.sell`
+  gated, and record app-role append-only `bms_order_open_items` instead of creating a SKU, stock
+  movement, or `bms_order_extra_lines` service fee. Freeze label, quantity, amount, and `V`/`N`
+  tax choice at sale;
+  cost stays unknown. Return/void appends `bms_pos_return_open_items` without adding stock; an
+  exchange needs a separate new sale. Reject open items in deposit, pharmacy, restaurant, board-game,
+  coupon, points redemption, manual-discount, and Emergency Offline flows. Preserve an open-item basket when
+  switching or resuming workflows.
 - Money authority is `bms_order_items.line_amount` (`10.13`), never `unit_price × qty`. Tax documents
   are immutable; a full invoice issues only for a completed, never-voided/returned bill; back office
   refuses cancel/return/refund with an active tax document.
@@ -143,6 +157,7 @@ before changing that domain.
   server-backed receipt raster after `DLE EOT` checks.
 
 **Domains**
+- Kiosk public guides must follow the assisted proposal → staff kitchen acceptance → POS payment order. A request code is not a queue number; a catalog quote or printer test page is not payment or receipt evidence. Recorded guide audio requires published files matching its transcript and provenance.
 - Catalog (`9.40`–`9.52`): sizes come from `bms_product_variants`, never `bms_inventory`; channel
   visibility is `bms_product_sales_surfaces`; only `RECIPE`/`MODIFIER`/`WEIGHTED_PRODUCT`/`WASTAGE`/
   `KITCHEN_WORKFLOW` capabilities gate behaviour.
@@ -171,7 +186,8 @@ before changing that domain.
 - Realtime: outbox row in the same tenant tx, dispatched after commit; `apps/ws` never touches
   Postgres; new events use `packages/realtime` only; 18 named views share one authorizer.
 - Typed GraphQL: regenerate `schema.graphql` in the same change; no caller-supplied scope; business
-  rejections stay in `data.<op>.status`, not GraphQL errors.
+  rejections stay in `data.<op>.status`, not GraphQL errors. A module type resolver runs only if
+  `graphql/resolvers.ts` lists it (`graphql-type-resolver-wiring-contract`).
 
 ## i18n
 
@@ -196,6 +212,9 @@ before changing that domain.
   silently dropped. Target third-party classes with ordinary descendant selectors.
 - Keep public auth routes in `isAuthPath()` and other public standalone routes (e.g. `/checkout`) in
   `skipsSessionLayer()` (`ClientProviders.tsx`). Two different gates; don't widen the wrong one.
+- antd v5 `message`/`notification`/static `Modal` render nothing on React 19 without
+  `lib/antdReact19Render.ts`, which stays the first import of `ClientProviders.tsx`. `srcDoc` iframes
+  get `sandbox=""`; a shop "today" is `bangkokDateKey()`.
 - Scope Thai-only typography through `html[lang="th"]` so English layout is unaffected.
 - Public CTAs are session-aware: with a valid admin session, send the user to `/admin/dashboard`
   instead of showing "start free" / "log in" again.
@@ -224,7 +243,9 @@ before changing that domain.
   every code/test/doc reference in the same change and document handling for environments that ran
   the old name. Migrations must be safe to re-run (guarded/idempotent style in `db/migrations/`).
 - Every new tenant-owned `bms_*` table needs `tenant_id`, an RLS policy, and `bms_app` grants — follow
-  `4.2__bms_rls.sql` and `4.3__bms_rls_role.sql`.
+  `4.2__bms_rls.sql` and `4.3__bms_rls_role.sql` for the role/grant pattern, but use a **fail-closed**
+  policy: `tenant_id = NULLIF(current_setting('bms.tenant_id', true), '')::uuid`. The historical
+  `COALESCE(..., tenant_id)` expression admits every tenant row when the GUC is missing; do not copy it.
 - Use `beginTenantTx()` for tenant writes; keep multi-step stock/order/payment changes atomic. Pass
   `{ editorId }` when the write should be attributable in revision history. A "single statement, it
   has its own `WHERE tenant_id`" write is still wrong: without `beginTenantTx` the GUC is unset, the
@@ -340,13 +361,14 @@ dumps. Never commit `.env*`, tokens, customer data, or credentials.
 ## Testing and verification
 
 ```bash
-cd apps/web && npm run gate   # release features → regression inventory → typecheck → every DB-free contract suite → production build
+cd apps/web && npm run gate   # release features → regression inventory → typecheck → DB-free contracts → build → fixture browser smokes
 ```
 
 - `npm run test:pure` (no DB) · `npm run test:db` (`-db-contract`, local host only, writes data —
   never production). The runner walks `scripts/`, `scripts/ai-eval/`, and `scripts/infra/`
   (`*.test.mts`, plus the Retail Local migration-checksum `.test.mjs`);
   `gate.yml` runs the same steps as `npm run gate`, never DB mode, so "pure green" ≠ DB path exercised.
+  Install the pinned Chromium/Firefox binaries with `npm run browser:install` before a local gate.
 - One file from `apps/web`: `node ../../scripts/run-contract-tests.mjs <pure|db> <name-filter>`
   (a filter matching nothing exits 2). From the repository root, omit the leading `../../`.
 - Never claim a check passed unless it ran. Cover what you touched: schema (ordering, idempotency,
@@ -355,8 +377,9 @@ cd apps/web && npm run gate   # release features → regression inventory → ty
 - Realtime DB suites need `9.70`–`9.74`/`9.84`–`9.86`; prove on the throwaway instance
   ([realtime-test-database.md](docs/architecture/realtime-test-database.md)) with a baseline first.
 - `apps/mobile` (Jest) and `apps/desktop` (`node --test`) have their own suites that `gate.yml`
-  does not run. Browser smokes (`scripts/*-browser-smoke.mjs`) and the live-model suite
-  (`scripts/ai-eval/run.mjs`, dev tenants only) run by hand.
+  does not run. Cataloged fixture browser smokes run in the PR gate; real-DB/service browser
+  smokes require the separate disposable-fixture workflow. The live-model suite
+  (`scripts/ai-eval/run.mjs`, dev tenants only) runs by hand.
 - Which suite covers what: [docs/agents-long-form.md § Testing](docs/agents-long-form.md#testing-and-verification-long-form-with-suite-table)
   and [scripts/README.md](scripts/README.md).
 

@@ -12,6 +12,8 @@ import {
   payOrder,
   packOrder,
   shipOrder,
+  markRetailPickupReady,
+  handoverRetailPickup,
   completeOrder,
   cancelOrder,
   returnOrder,
@@ -23,7 +25,9 @@ import {
 import { restaurantCancellationLossReport } from "@/lib/bms/restaurantOrdering";
 import { MARKETPLACE_CHANNELS } from "@/lib/bms/shipping";
 import { listOrderDiscounts, listOrderDiscountsBatch } from "@/lib/bms/membership";
-import { loadOrderListItems, loadOrderListShippingAddresses } from "@/lib/bms/orderListRead";
+import { loadOrderListItems, loadOrderListShippingAddresses, loadOrderKioskRequestCodes } from "@/lib/bms/orderListRead";
+import { kioskTenantRead } from "@/lib/bms/restaurantKioskTenantRead";
+import type { OrderOriginKind } from "@/lib/bms/orderOrigin";
 import { generateInvoice } from "@/lib/bms/documents";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
@@ -31,6 +35,7 @@ import { audit } from "@/lib/bms/audit";
 import { listLocationsForUser, userCanAccessLocation } from "@/lib/bms/locations";
 import { requireAuth } from "@/lib/auth";
 import { GraphQLError } from "graphql/error";
+import { issueCustomerReturnToken, revokeCustomerReturnTokens, listCustomerReturnRequests, reviewCustomerReturnRequest, reconcileCustomerReturnRequest } from "@/lib/bms/customerReturnRequests";
 
 const ORDER_STATUSES = [
   "PENDING", "PAID", "PACKING", "SHIPPED", "COMPLETED", "CANCELLED", "RETURNED",
@@ -82,13 +87,19 @@ async function resolveWritableLocationId(tenantId: string, userId: string, reque
 
 export const bmsOrdersResolvers = {
   Query: {
+    async bmsCustomerReturnRequests(_p: unknown, args: { status?: string | null; limit?: number; offset?: number }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      const auth = requireAuth(ctx);
+      return listCustomerReturnRequests({ tenantId: getTenantId(ctx), actorId: String(auth.author_id),
+        status: args.status, limit: args.limit, offset: args.offset });
+    },
     async bmsRestaurantCancellationLossReport(_p: unknown, _args: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
       return restaurantCancellationLossReport(getTenantId(ctx));
     },
     async bmsOrders(
       _p: unknown,
-      args: { search?: string; status?: OrderStatus; limit?: number; offset?: number; locationId?: string | null },
+      args: { search?: string; status?: OrderStatus; originKind?: OrderOriginKind | null; limit?: number; offset?: number; locationId?: string | null },
       ctx: any,
       info: GraphQLResolveInfo
     ) {
@@ -102,13 +113,42 @@ export const bmsOrdersResolvers = {
       const locationId = args.locationId?.trim() || null;
       const userId = String(requireAuth(ctx).author_id || "");
 
-      const res = await query(
+      // Provenance is read in the same tenant transaction as the list; its
+      // append-only evidence tables use forced RLS and fail closed without GUC.
+      const res = await kioskTenantRead(tid, async (client) => {
+        const available = await client.query<{ present: boolean }>(
+          "SELECT to_regprocedure('public.bms_order_origin_kind(uuid,uuid)') IS NOT NULL AS present"
+        );
+        const originSql = available.rows[0]?.present
+          ? "bms_order_origin_kind(o.tenant_id, o.id)" : "'UNKNOWN'::text";
+        const kioskLinksAvailable = search && (await client.query<{ present: boolean }>(
+          "SELECT to_regclass('public.bms_restaurant_kiosk_submission_items') IS NOT NULL AS present"
+        )).rows[0]?.present;
+        const kioskCodeSearch = kioskLinksAvailable ? `
+              OR EXISTS (
+                SELECT 1 FROM bms_order_items origin_item
+                JOIN bms_restaurant_kiosk_submission_items origin_link
+                  ON origin_link.tenant_id = origin_item.tenant_id
+                 AND origin_link.location_id = o.location_id
+                 AND origin_link.check_item_id = origin_item.restaurant_check_item_id
+                JOIN bms_restaurant_kiosk_submissions origin_request
+                  ON origin_request.tenant_id = origin_link.tenant_id
+                 AND origin_request.location_id = origin_link.location_id
+                 AND origin_request.id = origin_link.submission_id
+                 AND origin_request.status = 'ACCEPTED'
+               WHERE origin_item.tenant_id = o.tenant_id
+                 AND origin_item.order_id = o.id
+                 AND origin_link.submission_id::text ILIKE '%' || $5 || '%'
+              )` : "";
+        return client.query(
         `SELECT o.id, o.channel, o.customer_ref, o.customer_id, o.status, o.total_amount, o.discount_amount, o.shipping_fee,
+                ${originSql} AS origin_kind,
                 (o.total_amount + o.shipping_fee) AS amount_due,
                 COALESCE(d.deposit_paid, 0) AS deposit_paid,
                 CASE WHEN d.id IS NULL THEN 0 ELSE GREATEST(d.total_amount - d.deposit_paid, 0) END AS deposit_balance_due,
                 d.status AS deposit_status,
-                o.coupon_code, o.preferred_carrier, o.fulfillment_type, o.promised_at, o.location_id,
+                o.coupon_code, o.preferred_carrier, o.fulfillment_type, o.retail_fulfillment_type,
+                o.quote_site_address, o.promised_at, o.location_id, o.retail_pickup_ready_at, o.retail_pickup_handover_at,
                 loc.name AS location_name, loc.branch_code,
                 pd.name AS pos_device_name, pd.registered_pos_no,
                 o.pos_shift_id, o.created_at, o.updated_at,
@@ -129,6 +169,7 @@ export const bmsOrdersResolvers = {
           WHERE o.tenant_id = $4
             AND ($1::text IS NULL OR o.status = $1)
             AND ($6::uuid IS NULL OR o.location_id = $6)
+            AND ($8::text IS NULL OR ${originSql} = $8)
             AND (
               NOT EXISTS (
                 SELECT 1 FROM bms_user_allowed_locations al
@@ -148,26 +189,33 @@ export const bmsOrdersResolvers = {
               OR COALESCE(o.customer_ref, '') ILIKE '%' || $5 || '%'
               OR COALESCE(loc.name, '') ILIKE '%' || $5 || '%'
               OR COALESCE(loc.branch_code, '') ILIKE '%' || $5 || '%'
+              OR ${originSql} ILIKE '%' || $5 || '%'
+              ${kioskCodeSearch}
             )
           ORDER BY o.created_at DESC
           LIMIT $2 OFFSET $3`,
-        [status, limit, offset, tid, search, locationId, userId]
+        [status, limit, offset, tid, search, locationId, userId, args.originKind ?? null]
       );
+      });
       const rows = res.rows;
       if (!rows.length) return rows;
       const selected = requestedOrderListFields(info);
       const orderIds = rows.map(row => String(row.id));
-      const [items, shippingCustomers, discounts] = await Promise.all([
+      const [items, shippingCustomers, discounts, kioskRequestCodes] = await Promise.all([
         selected.has("items") ? loadOrderListItems(tid, rows as { id: string; customer_id: string | null }[]) : Promise.resolve(null),
         selected.has("hasShippingAddress") ? loadOrderListShippingAddresses(tid, rows as { id: string; customer_id: string | null }[]) : Promise.resolve(null),
         selected.has("discountLines") ? listOrderDiscountsBatch(tid, orderIds) : Promise.resolve(null),
+        selected.has("kioskRequestCodes") ? loadOrderKioskRequestCodes(tid, orderIds) : Promise.resolve(null),
       ]);
       return rows.map(row => ({ ...row,
         __listItems: items?.get(String(row.id)),
         __listHasShippingAddress: shippingCustomers
-          ? (row.fulfillment_type === "PICKUP" || MARKETPLACE_CHANNELS.has(row.channel) ||
+          ? (row.fulfillment_type === "PICKUP" || row.retail_fulfillment_type === "PICKUP"
+            || Boolean(row.quote_site_address) || MARKETPLACE_CHANNELS.has(row.channel) ||
             (Boolean(row.customer_id) && shippingCustomers.has(String(row.customer_id)))) : undefined,
         __listDiscountLines: discounts?.get(String(row.id)),
+        __listKioskRequestCodes: kioskRequestCodes?.get(String(row.id)),
+        originKind: row.origin_kind,
       }));
     },
 
@@ -188,7 +236,8 @@ export const bmsOrdersResolvers = {
                 COALESCE(d.deposit_paid, 0) AS deposit_paid,
                 CASE WHEN d.id IS NULL THEN 0 ELSE GREATEST(d.total_amount - d.deposit_paid, 0) END AS deposit_balance_due,
                 d.status AS deposit_status,
-                o.coupon_code, o.preferred_carrier, o.fulfillment_type, o.promised_at, o.location_id,
+                o.coupon_code, o.preferred_carrier, o.fulfillment_type, o.retail_fulfillment_type,
+                o.quote_site_address, o.promised_at, o.location_id, o.retail_pickup_ready_at, o.retail_pickup_handover_at,
                 loc.name AS location_name, loc.branch_code,
                 pd.name AS pos_device_name, pd.registered_pos_no,
                 o.pos_shift_id, o.created_at, o.updated_at,
@@ -236,6 +285,30 @@ export const bmsOrdersResolvers = {
   },
 
   Mutation: {
+    async bmsIssueCustomerReturnToken(_p: unknown, args: { orderId: string; conversationId: string; evidenceMessageId: string }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, args.orderId);
+      return issueCustomerReturnToken({ tenantId, actorId: String(requireAuth(ctx).author_id),
+        orderId: args.orderId, conversationId: args.conversationId, evidenceMessageId: args.evidenceMessageId });
+    },
+    async bmsRevokeCustomerReturnTokens(_p: unknown, args: { orderId: string; confirmed: boolean }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      if (!args.confirmed) return { status: "CONFIRMATION_REQUIRED" };
+      return revokeCustomerReturnTokens({ tenantId: getTenantId(ctx), actorId: String(requireAuth(ctx).author_id), orderId: args.orderId });
+    },
+    async bmsReviewCustomerReturnRequest(_p: unknown, args: {
+      id: string; status: "NEEDS_INFO" | "REJECTED" | "APPROVED_FOR_PROCESSING";
+      note: string; expectedVersion: number; confirmed: boolean;
+    }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      return reviewCustomerReturnRequest({ tenantId: getTenantId(ctx), actorId: String(requireAuth(ctx).author_id), ...args });
+    },
+    async bmsReconcileCustomerReturnRequest(_p: unknown, args: { id: string; confirmed: boolean }, ctx: any) {
+      await requirePermission(ctx, "order.return");
+      if (!args.confirmed) return { status: "CONFIRMATION_REQUIRED" };
+      return reconcileCustomerReturnRequest({ tenantId: getTenantId(ctx), actorId: String(requireAuth(ctx).author_id), id: args.id });
+    },
     async bmsPayOrder(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "order.pay");
       const tenantId = getTenantId(ctx);
@@ -257,6 +330,20 @@ export const bmsOrdersResolvers = {
       await assertOrderBranchAccess(ctx, tenantId, args.id);
       const ok = await shipOrder(tenantId, args.id, String(requireAuth(ctx).author_id));
       return ok;
+    },
+    async bmsMarkRetailPickupReady(_p: unknown, args: { id: string; confirmed: boolean }, ctx: any) {
+      await requirePermission(ctx, "order.ship");
+      if (args.confirmed !== true) return false;
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, args.id);
+      return markRetailPickupReady(tenantId, args.id, String(requireAuth(ctx).author_id));
+    },
+    async bmsHandoverRetailPickup(_p: unknown, args: { id: string; confirmed: boolean; proofMethod: string }, ctx: any) {
+      await requirePermission(ctx, "order.ship");
+      if (args.confirmed !== true || args.proofMethod !== "ORDER_CODE") return false;
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, args.id);
+      return handoverRetailPickup(tenantId, args.id, String(requireAuth(ctx).author_id), args.proofMethod);
     },
     async bmsCompleteOrder(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "order.pay");
@@ -291,7 +378,6 @@ export const bmsOrdersResolvers = {
       await assertOrderBranchAccess(ctx, tenantId, args.id);
       const r = await reorderFromOrder(tenantId, args.id, ctx?.admin?.id ?? null);
       if (r.status === "CREATED") {
-        await audit(ctx, "order.reorder", r.orderId, { sourceOrderId: args.id });
         return { status: r.status, orderId: r.orderId, total: r.total, message: `สร้างออร์เดอร์ใหม่แล้ว ยอดรวม ${r.total.toLocaleString()} ฿` };
       }
       const messages: Record<string, string> = {
@@ -324,6 +410,7 @@ export const bmsOrdersResolvers = {
       const r = await createOrder({
         tenantId,
         channel,
+        entryOrigin: "STAFF_BACKOFFICE",
         customerRef: args.customerRef ?? null,
         items: args.items ?? [],
         editorId: ctx?.admin?.id ?? null,
@@ -332,7 +419,6 @@ export const bmsOrdersResolvers = {
         locationId,
       });
       if (r.status === "CREATED") {
-        await audit(ctx, "order.create", r.orderId, { itemCount: (args.items ?? []).length, total: r.total, discount: r.discount, couponCode: r.couponCode });
         const discountNote = r.discount > 0 ? ` (ใช้โค้ดส่วนลด ${r.couponCode} -${r.discount.toLocaleString()} ฿)` : "";
         return { status: r.status, orderId: r.orderId, total: r.total, message: `สร้างออร์เดอร์แล้ว ยอดรวม ${r.total.toLocaleString()} ฿${discountNote}` };
       }
@@ -357,6 +443,29 @@ export const bmsOrdersResolvers = {
 
   // field resolver: ดึงรายการสินค้าในออร์เดอร์
   BmsOrder: {
+    async originKind(parent: { id: string; originKind?: OrderOriginKind }, _args: unknown, ctx: any) {
+      if (parent.originKind) return parent.originKind;
+      await requirePermission(ctx, "order.view");
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, parent.id);
+      return kioskTenantRead(tenantId, async (client) => {
+        const available = await client.query<{ present: boolean }>(
+          "SELECT to_regprocedure('public.bms_order_origin_kind(uuid,uuid)') IS NOT NULL AS present"
+        );
+        if (!available.rows[0]?.present) return "UNKNOWN";
+        const result = await client.query<{ kind: OrderOriginKind }>(
+          "SELECT bms_order_origin_kind($1::uuid, $2::uuid) AS kind", [tenantId, parent.id]
+        );
+        return result.rows[0]?.kind ?? "UNKNOWN";
+      });
+    },
+    async kioskRequestCodes(parent: { id: string; __listKioskRequestCodes?: string[] }, _args: unknown, ctx: any) {
+      if (parent.__listKioskRequestCodes) return parent.__listKioskRequestCodes;
+      await requirePermission(ctx, "order.view");
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, parent.id);
+      return (await loadOrderKioskRequestCodes(tenantId, [parent.id])).get(parent.id) ?? [];
+    },
     async items(parent: { id: string; __listItems?: unknown[] }, _args: unknown, ctx: any) {
       if (parent.__listItems) return parent.__listItems;
       const res = await query(
@@ -368,9 +477,12 @@ export const bmsOrdersResolvers = {
       return res.rows;
     },
     // External fulfillment platforms keep delivery/rider authority on their side.
-    async hasShippingAddress(parent: { channel: string; customer_id: string | null; fulfillment_type?: string | null; __listHasShippingAddress?: boolean }, _args: unknown, ctx: any) {
+    async hasShippingAddress(parent: { channel: string; customer_id: string | null; fulfillment_type?: string | null;
+      retail_fulfillment_type?: string | null; quote_site_address?: string | null;
+      __listHasShippingAddress?: boolean }, _args: unknown, ctx: any) {
       if (typeof parent.__listHasShippingAddress === "boolean") return parent.__listHasShippingAddress;
-      if (parent.fulfillment_type === "PICKUP") return true;
+      if (parent.fulfillment_type === "PICKUP" || parent.retail_fulfillment_type === "PICKUP"
+        || Boolean(parent.quote_site_address)) return true;
       if (MARKETPLACE_CHANNELS.has(parent.channel)) return true;
       if (!parent.customer_id) return false;
       const res = await query(
@@ -395,8 +507,12 @@ export const bmsOrdersResolvers = {
     deposit_status: (p: any) => p.deposit_status ?? null,
     coupon_code: (p: any) => p.coupon_code ?? null,
     preferred_carrier: (p: any) => p.preferred_carrier ?? null,
-    fulfillmentType: (p: any) => p.fulfillment_type ?? null,
+    fulfillmentType: (p: any) => p.retail_fulfillment_type ?? p.fulfillment_type ?? null,
+    retailFulfillmentType: (p: any) => p.retail_fulfillment_type ?? null,
+    quoteSiteAddress: (p: any) => p.quote_site_address ?? null,
     promisedAt: (p: any) => p.promised_at instanceof Date ? p.promised_at.toISOString() : p.promised_at ?? null,
+    retailPickupReadyAt: (p: any) => p.retail_pickup_ready_at instanceof Date ? p.retail_pickup_ready_at.toISOString() : p.retail_pickup_ready_at ?? null,
+    retailPickupHandoverAt: (p: any) => p.retail_pickup_handover_at instanceof Date ? p.retail_pickup_handover_at.toISOString() : p.retail_pickup_handover_at ?? null,
     pendingRefundCount: (p: any) => Number(p.pending_refund_count ?? 0),
     pendingRefundAmount: (p: any) => Number(p.pending_refund_amount ?? 0),
     pendingRefundSince: (p: any) => p.pending_refund_since instanceof Date ? p.pending_refund_since.toISOString() : p.pending_refund_since ?? null,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir } from "node:fs/promises";
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || "playwright");
 const base = process.env.BMS_SMOKE_URL || "http://127.0.0.1:3107";
@@ -21,7 +22,7 @@ const rows = [["full", "FULL"], ["credit", "CREDIT_NOTE"], ["cancelled-full", "F
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   for (const width of [1280, 390]) {
-    const context = await browser.newContext({ viewport: { width, height: 1000 }, serviceWorkers: "block" });
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, serviceWorkers: "block", ignoreHTTPSErrors: true });
     await context.addCookies([{ name: "ADMIN_COOKIE", value: "FAKE-fixture", url: base }, { name: "lang", value: "th", url: base }]);
     await context.route("**/*", async route => {
       const url = new URL(route.request().url());
@@ -71,7 +72,7 @@ try {
         await page.locator(`tr[data-row-key="${id}"]`).getByRole("button").click();
         const dialog = page.getByRole("dialog");
         await dialog.getByRole("button", { name: /พิมพ์/ }).waitFor();
-        await page.waitForFunction(() => !document.querySelector('[data-print-root]'));
+        await waitForPageCondition(page, () => !document.querySelector('[data-print-root]'));
         assert.equal(await dialog.getByRole("button", { name: /พิมพ์/ }).isDisabled(), true);
         await dialog.getByRole("button", { name: "ปิด", exact: true }).click();
         await dialog.waitFor({ state: "hidden" });

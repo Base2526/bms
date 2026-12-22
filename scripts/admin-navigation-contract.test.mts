@@ -119,6 +119,18 @@ test("every Admin page keeps an entry point for someone who is allowed to open i
 });
 
 test("menu guards match the read gate of the page they open", () => {
+  const kioskRoute = "/admin/retail-kiosk";
+  assert.ok(routesOf(buildAdminNavigation(withPermissions(["retail.kiosk.manage"],
+    { archetype: "food_beverage" }), "SHOP")).includes(kioskRoute));
+  assert.ok(!routesOf(buildAdminNavigation(withPermissions([],
+    { archetype: "food_beverage" }), "SHOP")).includes(kioskRoute));
+  for (const archetype of ["restaurant", "mini_mart", "pharmacy", null])
+    assert.ok(!routesOf(buildAdminNavigation(withPermissions(["retail.kiosk.manage"],
+      { archetype }), "SHOP")).includes(kioskRoute), `${archetype} must not enter counter kiosk`);
+  const sidebar = source("apps/web/components/AdminSidebar.tsx");
+  assert.match(sidebar, /bmsStoreProfile\s*\{\s*businessArchetype/);
+  assert.match(sidebar, /archetype: bootstrapData\?\.bmsStoreProfile\?\.businessArchetype/);
+
   assert.ok(routesOf(buildAdminNavigation(withPermissions(["delivery.settlement.view"], { archetype: "restaurant" }), "SHOP"))
     .includes("/admin/delivery-platforms"), "finance-only staff must reach Delivery Analytics and Finance");
   assert.ok(!routesOf(buildAdminNavigation(withPermissions(["delivery.settlement.view"], { archetype: "mini_mart" }), "SHOP"))
@@ -178,6 +190,12 @@ test("a catalog manager with product.view alone reaches every product tool", () 
   assert.ok(!routes.includes("/admin/payment"));
   assert.ok(!routes.includes("/admin/users"), "product.view must not expose the team list");
   assert.ok(!routes.includes("/admin/wastage"), "wastage needs a real capability signal, not product.view alone");
+});
+
+test("clinic cashier can reach the signed-encounter billing worklist without chart permission", () => {
+  const routes = routesOf(buildAdminNavigation(withPermissions(["clinic.billing.manage"]), "SHOP"));
+  assert.ok(routes.includes("/admin/clinic"));
+  assert.ok(!routes.includes("/admin/pharmacy-queue"));
 });
 
 test("empty sections never render, and a shop with no permissions still has a way to start", () => {
@@ -298,6 +316,10 @@ test("platform tools are separated from shop work and hidden from shop staff", (
   // The shop area stays complete for the same person: switching areas is not switching tenants.
   const shopRoutes = routesOf(buildAdminNavigation(platformAdmin, "SHOP"));
   assert.ok(shopRoutes.includes("/admin/orders"));
+  assert.ok(!shopRoutes.includes("/admin/ai-history"), "platform admin needs an acting tenant for private AI history");
+  assert.ok(routesOf(buildAdminNavigation(administrator({ isPlatformAdmin: true, hasActingTenant: true }), "SHOP"))
+    .includes("/admin/ai-history"));
+  assert.ok(routesOf(buildAdminNavigation(shopAdmin, "SHOP")).includes("/admin/ai-history"));
   assert.ok(!shopRoutes.some((route) => platformRoutes.includes(route)), "an entry belongs to one workspace");
 
   // AI Quality and Playground are tenant permissions, so they stay in the shop area.

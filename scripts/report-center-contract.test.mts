@@ -120,11 +120,13 @@ test("sales totals retain returned receipts before subtracting refund events", (
   const salesStart = reports.indexOf("export async function getSalesSummary");
   const salesEnd = reports.indexOf("export async function getLifetimeSalesSummary");
   const sales = reports.slice(salesStart, salesEnd);
+  const refundEvents = read("apps/web/lib/bms/reportRefunds.ts");
   assert.match(sales, /FINANCIAL_ORDER_STATUSES/);
   assert.match(sales, /netRevenue: revenue - refundTotal/);
-  assert.match(sales, /PARTITION BY order_id ORDER BY occurred_at, event_id/);
-  assert.match(sales, /GREATEST\(LEAST\(amount, total_amount - COALESCE\(SUM\(amount\) OVER/);
-  assert.match(sales, /pr\.return_location_id AS location_id/);
+  assert.match(sales, /getCompletedMerchandiseRefunds\(/);
+  assert.match(refundEvents, /PARTITION BY order_id ORDER BY occurred_at, event_id/);
+  assert.match(refundEvents, /GREATEST\(LEAST\(amount, total_amount - COALESCE\(SUM\(amount\) OVER/);
+  assert.match(refundEvents, /pr\.return_location_id AS location_id/);
 });
 
 test("report status array parameters are explicitly typed for postgres", () => {
@@ -157,11 +159,12 @@ test("report queries never skip a postgres parameter number", () => {
   assert.ok(checked > 0);
 });
 
-test("branch comparison binds only its date range and paid statuses", () => {
+test("branch comparison binds the branch separately from its date range and paid statuses", () => {
   const reports = read("apps/web/lib/bms/reports.ts");
   const branchQuery = reports.slice(reports.indexOf("`SELECT l.id, l.code, l.name"), reports.indexOf("`WITH sold AS"));
   assert.match(branchQuery, /ANY\(\$4::text\[\]\)/);
-  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, PAID\]/);
+  assert.match(branchQuery, /AND \(\$5::uuid IS NULL OR l\.id = \$5::uuid\)/);
+  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, PAID, locationId \|\| null\]/);
 });
 
 test("shipment aggregates use shipment status and timestamps after joining orders", () => {

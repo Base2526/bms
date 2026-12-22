@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { createRequire } from "node:module";
+
+const XLSX: typeof import("../apps/web/node_modules/xlsx") =
+  createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
 
 import { query } from "../apps/web/lib/db.ts";
 import {
@@ -9,6 +13,8 @@ import {
   listExpenseDocuments,
   voidExpenseDocument,
 } from "../apps/web/lib/bms/expenseDocuments.ts";
+import { buildCsv, buildInputVatReportDoc, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
+import { formatTaxDate } from "../apps/web/lib/bms/taxReportMath.ts";
 
 const tag = `FAKE-expense-contract-${process.pid}`;
 let tenantId = "";
@@ -139,6 +145,13 @@ test("supplier notes replay once, use receipt month, sign reports, exclude VOID 
   const report=await getInputVatReport(tenantId,may);
   assert.equal(report.rows.length,2);
   assert.deepEqual(report.totals,{documentCount:2,amountBeforeVat:-1500,vatAmount:-105,totalAmount:-1605});
+  const exportDoc = buildInputVatReportDoc(report, (date) => formatTaxDate(date, "BE"));
+  const workbook = XLSX.read(buildXlsx(exportDoc), { type: "buffer" });
+  assert.ok(workbook.SheetNames.some((name) => name.startsWith("ภาษีซื้อ-00000")));
+  const csv = buildCsv(exportDoc);
+  assert.equal(csv.subarray(0, 3).toString("hex"), "efbbbf");
+  assert.match(csv.toString("utf8"), /# ภาษีซื้อ-00000.*CN-001/s);
+  assert.match(csv.toString("utf8"), /-140/);
   assert.match(report.rows.find(r=>r.documentNo==="CN-001")!.note!,/ใบลดหนี้.*INV-original/);
   assert.equal((await getInputVatReport(tenantId,{from:"2026-04-01",to:"2026-04-30",locationId})).rows.length,0);
   assert.equal((await getExpenseTaxSummary(tenantId,may)).grandTotal.vatPurchase,-105);

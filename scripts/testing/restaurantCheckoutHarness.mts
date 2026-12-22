@@ -20,7 +20,7 @@ export function loadService(file: string, dependencies: Record<string, unknown>,
 }
 
 export function checkoutFixture(options: {
-  type?: string | null; missing?: string[]; channel?: string; invalidToken?: boolean;
+  type?: string | null; retailType?: string | null; missing?: string[]; channel?: string; invalidToken?: boolean;
 } = {}) {
   const calls: string[] = [];
   const missing = options.missing ?? ["shippingAddress"];
@@ -32,7 +32,8 @@ export function checkoutFixture(options: {
       if (sql.includes("FROM bms_orders o")) return { rows: [{
         id: "order", customer_id: "customer", customer_ref: "ref", channel,
         status: "PENDING", created_at: "2026-10-22", customer_name: "FAKE Guest",
-        customer_phone: "0000000000", fulfillment_type: options.type ?? null, location_name: "FAKE Branch",
+        customer_phone: "0000000000", fulfillment_type: options.type ?? null,
+        retail_fulfillment_type: options.retailType ?? null, location_name: "FAKE Branch",
       }] };
       if (sql.includes("bms_customer_addresses")) return { rows: [{
         id: "address", address: "FAKE private address", label: null, is_default: true,

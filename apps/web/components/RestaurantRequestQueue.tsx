@@ -114,7 +114,7 @@ export default function RestaurantRequestQueue({english=false,canReview=true,pos
   const buttonStyle={padding:'8px 12px',cursor:'pointer',margin:'4px'};
   if (enabled === false || (enabled === null && !error)) return null;
   return <section style={{border:'1px solid #b8c8cc',borderRadius:12,padding:16,marginBottom:20,overflowWrap:'anywhere'}}>
-    <h3>{english ? 'Restaurant requests — awaiting shop review':'คำขอร้านอาหาร — รอร้านตรวจ'}</h3>
+    <h3>{english ? 'Restaurant chat requests — awaiting shop review':'คำขอร้านอาหารจากแชท — รอร้านตรวจ'}</h3>
     <p>{english ? 'Requested quantities are retained without stock reservation or payment. Call the customer if changes are needed; confirm only the quantities agreed.'
       :'เก็บจำนวนที่ลูกค้าขอครบ ยังไม่จองสต็อกและไม่เรียกชำระเงิน หากต้องปรับรายการให้โทรคุยก่อน แล้วบันทึกจำนวนที่ตกลง'}</p>
     <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>

@@ -1,5 +1,5 @@
 # --- Builder stage ---
-FROM node:20-bookworm-slim AS builder
+FROM node:24-bookworm-slim AS builder
 
 RUN apt-get update && apt-get install -y \
     python3 \
@@ -18,6 +18,7 @@ COPY apps/web/package*.json ./
 ARG NEXT_PUBLIC_BASE_URL
 ARG NEXT_PUBLIC_GRAPHQL_HTTP
 ARG NEXT_PUBLIC_GRAPHQL_WS
+ARG NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH
 ARG NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED
 ARG NEXT_PUBLIC_GOOGLE_CLIENT_ID
 
@@ -39,6 +40,7 @@ ARG NODE_BUILD_MAX_OLD_SPACE_SIZE=4096
 ENV NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL
 ENV NEXT_PUBLIC_GRAPHQL_HTTP=$NEXT_PUBLIC_GRAPHQL_HTTP
 ENV NEXT_PUBLIC_GRAPHQL_WS=$NEXT_PUBLIC_GRAPHQL_WS
+ENV NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH=$NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH
 ENV NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED=$NEXT_PUBLIC_BMS_BANK_RECONCILIATION_ENABLED
 ENV NEXT_PUBLIC_GOOGLE_CLIENT_ID=$NEXT_PUBLIC_GOOGLE_CLIENT_ID
 
@@ -62,7 +64,7 @@ RUN case "$TARGETARCH" in \
       amd64) sharp_cpu=x64 ;; \
       *) echo "Unsupported Docker target architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
- && npm install --os=linux --cpu="$sharp_cpu" sharp --force --ignore-scripts=false
+ && npm install --os=linux --cpu="$sharp_cpu" sharp@0.35.5 --force --ignore-scripts=false --no-save
 RUN npm rebuild sharp --force || true
 
 COPY apps/web ./
@@ -73,11 +75,12 @@ ENV NEXT_BUILD_CPUS=$NEXT_BUILD_CPUS
 ENV NODE_OPTIONS=--max-old-space-size=$NODE_BUILD_MAX_OLD_SPACE_SIZE
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN npm run build
+# Webpack's compilation cache is only useful while building; keep it out of the runtime image.
+RUN npm run build && rm -rf .next/cache/webpack
 
 # Scheduler uses this Dockerfile but does not compile Next.js or carry database code.
-# Node 22 runs the shared Redis client's erasable TypeScript directly.
-FROM node:22-bookworm-slim AS scheduler
+# Node 24 runs the shared Redis client's erasable TypeScript directly.
+FROM node:24-bookworm-slim AS scheduler
 WORKDIR /app/apps/web
 COPY apps/web/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts
@@ -89,7 +92,12 @@ USER node
 CMD ["node", "scheduler.mjs"]
 
 # --- Runner stage ---
-FROM node:20-bookworm-slim AS runner
+FROM node:24-bookworm-slim AS runner
+
+# Publishing BMS Kiosk installers verifies Authenticode against the system CA
+# bundle. Missing verifier or trust roots fail closed and keep releases in draft.
+RUN apt-get update && apt-get install -y --no-install-recommends osslsigncode ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app/apps/web
 
@@ -100,7 +108,6 @@ ENV NODE_ENV=production
 
 COPY --from=builder /app/apps/web ./
 COPY --from=builder /app/packages /app/packages
-COPY --from=builder /app/apps/web/node_modules ./node_modules
 COPY db /app/db
 
 EXPOSE 3000

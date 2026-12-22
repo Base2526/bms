@@ -129,6 +129,14 @@ export interface PosExtraLine {
   unitAmount: number;
 }
 
+export interface PosOpenItem {
+  id: string;
+  label: string;
+  qty: number;
+  unitAmount: number;
+  vatCategory: 'V' | 'N';
+}
+
 export interface PosTable {
   id: string;
   code: string;
@@ -165,7 +173,7 @@ export interface PosIncomingOrder {
   promisedAt: string | null;
   status: string;
   lines: Array<{
-    orderItemId: number;
+    orderItemId: string;
     sku: string;
     name: string;
     qty: number;

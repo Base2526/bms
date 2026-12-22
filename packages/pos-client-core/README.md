@@ -4,6 +4,11 @@ Dependency-free client behaviour shared by the native iOS/Android POS and the de
 It contains navigation transitions, operation timeout/idempotency helpers, payment-form maths, and
 the cashier-facing cart price preview.
 
+Keep explicit `.js` extensions on relative imports for NodeNext output. Metro and webpack
+resolve those imports against TypeScript sources. Keep the mobile Jest mapping in sync when
+adding runtime imports. Run `npm run typecheck` in `apps/mobile` to check both the mobile
+bundler configuration and this package's standalone NodeNext configuration.
+
 This package is not a business-rules layer. Prices, permissions, inventory, shifts, tenders, and
 settlement remain authoritative in the BMS backend. Client calculations exist only to present and
 validate the cashier form before the server recomputes and commits the transaction.
