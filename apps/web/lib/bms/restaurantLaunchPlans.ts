@@ -31,6 +31,9 @@ function asJson(value: unknown) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
+// The API declares these as String; a pg Date would otherwise be serialised as epoch milliseconds.
+const iso = (value: Date | string) => new Date(value).toISOString();
+
 export async function previewRestaurantLaunchScenario(input: unknown) {
   try {
     const normalized = normalizeRestaurantLaunchInput(input);
@@ -67,8 +70,8 @@ export async function saveRestaurantLaunchScenario(args: {
   try {
     await beginTenantTx(client, args.tenantId, { editorId: args.actorId });
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1743))", [JSON.stringify([args.tenantId, args.requestId])]);
-    // The advisory lock above serialises this request. No row lock: bms_app may only read and append
-    // here, and FOR UPDATE needs the UPDATE privilege, so it refused every save.
+    // No row lock: bms_app may only SELECT/INSERT this append-only table, and the advisory lock
+    // above already serialises retries of the same request.
     const previous = await client.query<any>(`SELECT payload_hash,plan_id,scenario_id,version FROM bms_restaurant_launch_requests
       WHERE tenant_id=$1 AND request_id=$2`, [args.tenantId, args.requestId]);
     if (previous.rows[0]) {
@@ -155,10 +158,10 @@ export async function listRestaurantLaunchPlans(tenantId: string, actorId: strin
     const mapped = new Map<string, any>();
     for (const row of plans.rows) {
       let plan = mapped.get(row.id);
-      if (!plan) { plan = { id: row.id, locationId: row.location_id, title: row.title, createdAt: row.created_at,
-        updatedAt: row.updated_at, scenarios: [] }; mapped.set(row.id, plan); }
+      if (!plan) { plan = { id: row.id, locationId: row.location_id, title: row.title, createdAt: iso(row.created_at),
+        updatedAt: iso(row.updated_at), scenarios: [] }; mapped.set(row.id, plan); }
       if (row.scenario_id) plan.scenarios.push({ id: row.scenario_id, title: row.scenario_title, currentVersion: Number(row.current_version),
-        currency: row.currency, input: asJson(row.input_snapshot), projection: asJson(row.projection_snapshot), updatedAt: row.version_created_at });
+        currency: row.currency, input: asJson(row.input_snapshot), projection: asJson(row.projection_snapshot), updatedAt: iso(row.version_created_at) });
     }
     return [...mapped.values()];
   } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
@@ -179,7 +182,7 @@ export async function listRestaurantLaunchScenarioHistory(tenantId: string, acto
       ORDER BY v.version DESC LIMIT 50`, [tenantId, scenarioId, allowed.length ? allowed : null]);
     await client.query("COMMIT");
     return rows.rows.map(row => ({ id: row.id, scenarioId: row.scenario_id, version: Number(row.version), currency: row.currency,
-      input: asJson(row.input_snapshot), projection: asJson(row.projection_snapshot), createdBy: row.created_by, createdAt: row.created_at }));
+      input: asJson(row.input_snapshot), projection: asJson(row.projection_snapshot), createdBy: row.created_by, createdAt: iso(row.created_at) }));
   } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
   finally { client.release(); }
 }

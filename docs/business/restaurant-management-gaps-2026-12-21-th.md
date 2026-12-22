@@ -38,7 +38,7 @@ Q4 Profit/Growth Simulation ยังเป็น roadmap ([roadmap](../../apps/
   - สรุปรายพนักงาน และสรุปรายสาขาตามสาขาหลักของพนักงาน (สาขาบนอัตราค่าจ้าง) ทั้งบนหน้าจอและเป็นชีต "รายสาขา" ใน Excel/PDF — พนักงานที่ไปทำกะสาขาอื่นยังนับที่สาขาหลักครั้งเดียว
   - fingerprint ของ input ต้องตรงตอนอนุมัติ
   - ตั้งให้ต้องมีผู้อนุมัติคนที่สองได้
-- สิทธิ์ `payroll.view` / `payroll.manage` / `payroll.approve` **ไม่ได้ seed ให้ role ใด** (ข้อมูลเงินเดือนอ่อนไหว)
+- สิทธิ์ `payroll.view` / `payroll.manage` / `payroll.approve` **ไม่ได้ seed ให้ role ใด** (ข้อมูลเงินเดือนอ่อนไหว) — ยกเว้น `Administrator` ซึ่งเป็น super-role มีสิทธิ์ทุกตัวในตัว จึง**เห็นค่าจ้างของทุกคนทันทีที่ deploy**
 
 ### 2.2 Marketing Campaign — migration `10.175` · [retention-engine.md](../ui/retention-engine.md)
 
@@ -92,7 +92,8 @@ Q4 Profit/Growth Simulation ยังเป็น roadmap ([roadmap](../../apps/
 | `retention-campaign-audience-contract` (pure) | 7/7 |
 | `retention-campaign-attribution-db-contract` (ฐาน throwaway) | ผ่าน — ตัวกรอง, pilot gate, `CONTACTED`, คูปอง `ISSUED`/`ALREADY_IN_WALLET`, attribution; **เจอและแก้** bug NULL tier |
 | `retail-growth-purchase-retention` (pure, ของเดิม) | 14/14 — ปรับ mock ที่ค้างจาก `10.173` และเพิ่ม pilot tenant |
-| `restaurant-launch-economics-contract` (pure) | 7/7 |
+| `restaurant-launch-economics-contract` (pure) | 9/9 (2026-12-22) |
+| `restaurant-launch-planning-db-contract` (ฐาน throwaway, 2026-12-22) | ผ่านหลังแก้ `FOR UPDATE`; โค้ดเดิมล้มด้วย `42501` ดู § 5 |
 | `restaurant-planning-baseline-db-contract` (ฐาน throwaway) | ผ่าน — 2 สาขา, บิลโต๊ะ PAID/CANCELLED, ออเดอร์ข้ามเที่ยงคืนตามเวลาไทย, ต้นทุน snapshot, ที่นั่ง (ไม่นับโต๊ะปิด/ถูกบล็อก), ผู้ใช้จำกัดสาขาเห็นเฉพาะสาขาตัวเอง, ช่วงวันที่ผิดถูกปฏิเสธ; ลบ fixture หมด |
 | `restaurant-launch-planning-contract`, `restaurant-campaign-planning`, `retention-engine-contract` (ของเดิม) | ผ่าน |
 | `restaurant-templates-contract` (pure) | 6/6 |
@@ -111,7 +112,7 @@ Q4 Profit/Growth Simulation ยังเป็น roadmap ([roadmap](../../apps/
    - ไม่มีภาษี ประกันสังคม กองทุน และไม่ใช่สลิปเงินเดือน
    - ค่าเริ่มต้น 8 ชม./30 วัน/1.5×/1×/2×/3× ต้องให้ผู้รับผิดชอบตรวจกับกฎหมายและสัญญาจ้างก่อนอนุมัติ
    - ควรรันคู่ขนานกับระบบเดิมอย่างน้อย 1 เดือน
-3. **ต้องให้สิทธิ์ `payroll.*` เองต่อร้าน** — ไม่ seed ไว้ ถ้าลืม หน้าจะ 403
+3. **สิทธิ์ `payroll.*`** — role อื่นต้องให้เองต่อร้าน (ไม่ seed; ถ้าลืม หน้าจะ 403) แต่ `Administrator` ทุกคนเห็นและแก้ค่าจ้างได้ทันทีโดยไม่ต้องให้สิทธิ์ ตรวจรายชื่อ Administrator ของร้านก่อน deploy
 4. **pilot gate เปลี่ยนพฤติกรรม**: environment ที่ตั้ง `BMS_RETENTION_SEND_ENABLED=true` ไว้แล้วจะ **หยุดส่ง** จนกว่าจะใส่ tenant ใน `BMS_RETENTION_SEND_PILOT_TENANTS`
    - ต้องทดสอบ provider LINE และ pilot ร้านเดียวก่อนขยาย
    - ไม่ได้ทดสอบกับ LINE จริงในงานนี้
@@ -119,9 +120,28 @@ Q4 Profit/Growth Simulation ยังเป็น roadmap ([roadmap](../../apps/
 6. **ฐานข้อมูลจริงของ planner ยังไม่ได้รันกับข้อมูลร้านอาหารจริง**
    - `restaurant-planning-baseline-db-contract` ทดสอบ SQL กับ schema จริงด้วย fixture แล้ว
    - ยังไม่ได้เทียบตัวเลขกับร้านที่เปิดขายจริง — ตรวจกับ `/admin/reports` ของสาขานั้นก่อนใช้
-7. **เปิดในเบราว์เซอร์กับข้อมูลจำลองแล้ว 2026-12-22** — `/admin/payroll`, `/admin/restaurant-templates` และ `/admin/restaurant-planning` มี browser smoke (ไทย/อังกฤษ, 1280/390 px) ที่ mock API · ยังไม่ได้กดกับฐานข้อมูลจริงหรือร้านจริง
-8. **Templates เป็นแบบฟอร์มเปล่า**
+7. **ตรวจในเบราว์เซอร์แล้วเฉพาะบนฐานทดสอบ (2026-12-22, § 5)** — ยังไม่ได้ลองบนมือถือ/แท็บเล็ต, ผู้ใช้ที่ไม่ใช่ Administrator, การส่ง LINE จริง หรือข้อมูลร้านจริง · มี browser smoke กับข้อมูลจำลองของทั้งสามหน้าอยู่ในชุด PR แล้ว
+8. **ร้านต้องตั้งสกุลเงินก่อน** — Payroll และแผนเปิดร้านปฏิเสธการคำนวณ/บันทึกถ้า `bms_store_profile.currency` ว่าง (ร้านในฐาน dev ว่างทุกร้าน)
+9. **Templates เป็นแบบฟอร์มเปล่า**
    - ไม่ใช่หลักฐานว่าเกิดขึ้นจริง
    - ตัวเลขเกณฑ์ (อุณหภูมิ, % เป้า) และรายการใบอนุญาตเป็นตัวอย่าง ต้องตรวจกับหน่วยงานในพื้นที่
-9. **แก้แล้ว 2026-12-22**: เลข migration `10.170` เคยซ้ำสองไฟล์ — ไฟล์ RLS ย้ายเป็น `10.176__bms_inventory_restock_rls_fail_closed.sql` (เนื้อ SQL เดิม) ส่วน `10.170` เหลือเฉพาะรหัสจับคู่เครื่อง POS
-10. **ไม่ได้รัน DB contract ชุดอื่นทั้งหมด** — รันเฉพาะชุดที่เกี่ยวข้อง และ CI ไม่มีโหมด DB
+10. **แก้แล้ว 2026-12-22**: เลข migration `10.170` เคยซ้ำสองไฟล์ — ไฟล์ RLS ย้ายเป็น `10.176__bms_inventory_restock_rls_fail_closed.sql` (เนื้อ SQL เดิม) ส่วน `10.170` เหลือเฉพาะรหัสจับคู่เครื่อง POS
+11. **ไม่ได้รัน DB contract ชุดอื่นทั้งหมด** — รันเฉพาะชุดที่เกี่ยวข้อง และ CI ไม่มีโหมด DB
+
+## 5. ตรวจในเบราว์เซอร์ 2026-12-22
+
+รันบน dev server กับฐาน clone ชั่วคราว ผู้ใช้ทดสอบเป็น Administrator ไทยและอังกฤษ ไม่แตะฐาน dev หรือ production
+
+**กดจริงแล้ว**
+
+- Payroll: กฎค่าจ้าง → อัตรา → บันทึกเวลา → ยืนยันพร้อม OT → คำนวณ (500 + OT 2 ชม. × 93.75 = 687.50) → อนุมัติ → เดือนถูกล็อก → Excel/PDF → ยกเลิกรอบ · วันหยุด · นำเข้าจากกะ (ไม่มีกะ = 0 รายการ)
+- Templates: 33 แบบฟอร์ม × Excel/PDF × ไทย/อังกฤษ = 132 ไฟล์ ดาวน์โหลดได้ครบ · ไม่ล็อกอินได้ 401
+- Planner: ฐานยอดขายจริงตรงกับออเดอร์ `COMPLETED` ในฐาน (24 ออเดอร์, 4,783.00) → บันทึกแผน → ประมาณการ/คืนทุน/ที่นั่ง → เทียบ → Excel/PDF
+- Campaign: ตัวกรองประวัติซื้อ → บันทึกฉบับรอตรวจ (ไม่ได้อนุมัติและไม่ได้ส่ง)
+
+**พบและแก้**
+
+- **บันทึกแผนเปิดร้านไม่ได้เลยทุก environment** — โค้ดใช้ `SELECT … FOR UPDATE` กับ `bms_restaurant_launch_requests` ซึ่ง `10.173` ให้ `bms_app` แค่ `SELECT, INSERT` และหน้าเว็บไม่แสดง error · เอา row lock ออก (advisory lock กันซ้ำอยู่แล้ว) ไม่ต้องมี migration
+- **ตัวกรองแคมเปญที่พิมพ์แต่ไม่ได้กด "ใช้ตัวกรอง" ถูกทิ้งเงียบ ๆ** ทำให้ฉบับรอตรวจรวมลูกค้าที่ตั้งใจตัดออก — ตอนนี้หยุดบันทึก อัปเดตกลุ่มให้ตรวจ แล้วให้กดบันทึกอีกครั้ง
+- เวลานั่งเฉลี่ยที่เกิน 10 ชม. (โต๊ะเปิดค้าง) เคยถูกปัดเป็น 600 นาทีแล้วแนะนำ — ตอนนี้เว้นว่างพร้อมเหตุผล
+- หน้าต่างกรอกหมายเหตุของ Payroll ปิดทิ้งข้อความเมื่อกรอกไม่ครบ · รหัสดิบภาษาอังกฤษบนทั้งสามหน้าและในไฟล์ export · หน้า planner ล้นขอบจอ · เวลาในประวัติแผนเป็นตัวเลข epoch

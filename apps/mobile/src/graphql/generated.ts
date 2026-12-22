@@ -1057,6 +1057,17 @@ export type SchemaBmsBusinessDoc = {
   type: Scalars['String']['output'];
 };
 
+export type SchemaBmsBusinessModules = {
+  __typename?: 'BmsBusinessModules';
+  /** false = the shop never chose, so nothing is hidden. */
+  configured: Scalars['Boolean']['output'];
+  /** null while not configured. */
+  effective: Maybe<Array<Scalars['String']['output']>>;
+  /** Modules that already hold data. They stay visible whatever is selected. */
+  inUse: Array<Scalars['String']['output']>;
+  selected: Array<Scalars['String']['output']>;
+};
+
 export type SchemaBmsCapacity = {
   __typename?: 'BmsCapacity';
   canAdd: Scalars['Boolean']['output'];
@@ -4561,6 +4572,13 @@ export type SchemaBmsPaymentStatus =
   | 'REFUNDED'
   | 'REJECTED';
 
+/** Payroll & OT result. status is OK or a business rejection code; data is set only on OK. */
+export type SchemaBmsPayrollResult = {
+  __typename?: 'BmsPayrollResult';
+  data: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type SchemaBmsPeriodComparison = {
   __typename?: 'BmsPeriodComparison';
   currentNetRevenue: Scalars['Float']['output'];
@@ -6535,6 +6553,15 @@ export type SchemaBmsPosPackOption = {
   unitName: Scalars['String']['output'];
 };
 
+/**  One-time pairing code (10.170): returned once; single use; expires at expiresAt. serverUrl/caPin are the advertised LAN origin and shop CA key pin set in server configuration, or null.  */
+export type SchemaBmsPosPairingCode = {
+  __typename?: 'BmsPosPairingCode';
+  caPin: Maybe<Scalars['String']['output']>;
+  code: Scalars['String']['output'];
+  expiresAt: Scalars['String']['output'];
+  serverUrl: Maybe<Scalars['String']['output']>;
+};
+
 export type SchemaBmsPosParkActionResult = {
   __typename?: 'BmsPosParkActionResult';
   cart: Maybe<SchemaBmsPosParkedCart>;
@@ -8277,6 +8304,8 @@ export type SchemaBmsProduct = {
   priceTiers: Array<SchemaBmsPriceTier>;
   readiness: SchemaBmsProductReadiness;
   salesSurfaces: Array<Scalars['String']['output']>;
+  /** 10.177 — true = the shop has not set a selling price (price is 0 but it is not free). */
+  sellingPriceUnset: Scalars['Boolean']['output'];
   sku: Scalars['String']['output'];
   stockPolicy: Maybe<SchemaBmsProductStockPolicy>;
   variants: Array<SchemaBmsVariant>;
@@ -8342,6 +8371,8 @@ export type SchemaBmsProductImportRowInput = {
   price: Scalars['Float']['input'];
   rowNumber: Scalars['Int']['input'];
   sales_surfaces: InputMaybe<Array<Scalars['String']['input']>>;
+  /** true = no selling price yet; price must be 0. An existing price is kept. */
+  selling_price_unset: InputMaybe<Scalars['Boolean']['input']>;
   sku: Scalars['String']['input'];
   stock_policy: InputMaybe<Scalars['String']['input']>;
   variant_codes: InputMaybe<Array<Scalars['String']['input']>>;
@@ -8381,6 +8412,8 @@ export type SchemaBmsProductInput = {
   price: Scalars['Float']['input'];
   price_tiers: InputMaybe<Array<SchemaBmsPriceTierInput>>;
   sales_surfaces: InputMaybe<Array<Scalars['String']['input']>>;
+  /** true = no selling price yet; price must be 0. An existing price is kept. */
+  selling_price_unset: InputMaybe<Scalars['Boolean']['input']>;
   sku: Scalars['String']['input'];
   stock_policy: InputMaybe<Scalars['String']['input']>;
   variant_codes: InputMaybe<Array<Scalars['String']['input']>>;
@@ -9720,9 +9753,12 @@ export type SchemaBmsRetentionBatchResult = {
 export type SchemaBmsRetentionCampaign = {
   __typename?: 'BmsRetentionCampaign';
   approvedAt: Maybe<Scalars['String']['output']>;
+  audienceFilter: Maybe<Scalars['JSON']['output']>;
   channel: Scalars['String']['output'];
   createdAt: Scalars['String']['output'];
+  createdBy: Maybe<Scalars['ID']['output']>;
   id: Scalars['ID']['output'];
+  issueLinkedCoupon: Maybe<Scalars['Boolean']['output']>;
   linkedCouponId: Maybe<Scalars['ID']['output']>;
   linkedPromotionIds: Array<Scalars['ID']['output']>;
   maxRecipients: Scalars['Int']['output'];
@@ -9746,6 +9782,7 @@ export type SchemaBmsRetentionCampaign = {
 
 export type SchemaBmsRetentionCampaignAudience = {
   __typename?: 'BmsRetentionCampaignAudience';
+  audienceFilter: Maybe<Scalars['JSON']['output']>;
   decisions: Array<SchemaBmsRetentionAudienceDecision>;
   eligibleCount: Scalars['Int']['output'];
   holdoutCount: Scalars['Int']['output'];
@@ -9783,6 +9820,7 @@ export type SchemaBmsRetentionCampaignRecipient = {
   __typename?: 'BmsRetentionCampaignRecipient';
   attemptedAt: Maybe<Scalars['String']['output']>;
   caseId: Scalars['ID']['output'];
+  couponIssueStatus: Maybe<Scalars['String']['output']>;
   customerId: Scalars['ID']['output'];
   id: Scalars['ID']['output'];
   providerMessageId: Maybe<Scalars['String']['output']>;
@@ -11378,6 +11416,8 @@ export type SchemaMutation = {
   bmsAddConversationHelper: Scalars['Boolean']['output'];
   bmsAddConversationNote: Maybe<SchemaBmsConversationNote>;
   bmsAddCustomerAddress: SchemaBmsCustomerAddress;
+  bmsAddPayrollHoliday: SchemaBmsPayrollResult;
+  bmsAddPayrollRate: SchemaBmsPayrollResult;
   bmsAdjustAiCredits: Scalars['Boolean']['output'];
   bmsAdjustLoyaltyPoints: SchemaBmsLoyaltyBalance;
   bmsAdjustStock: SchemaBmsVariant;
@@ -11385,6 +11425,8 @@ export type SchemaMutation = {
   bmsApplyStarterCategories: SchemaBmsStarterCategoryApplyResult;
   bmsApplyStockCount: SchemaBmsMobileStockCountActionResult;
   bmsApproveAssessment: SchemaBmsPharmacyAssessment;
+  bmsApprovePayrollRuleSet: SchemaBmsPayrollResult;
+  bmsApprovePayrollRun: SchemaBmsPayrollResult;
   /** Licensed pharmacist only (users.is_licensed_pharmacist); version pins the text that was read */
   bmsApprovePharmacyGuidance: SchemaBmsPharmacyGuidanceTemplate;
   bmsApproveRetentionCampaign: SchemaBmsRetentionCampaignResult;
@@ -11415,16 +11457,19 @@ export type SchemaMutation = {
   bmsCommissionRule: SchemaBmsMobileCommissionRuleActionResult;
   bmsCommitBankStatementImport: SchemaBmsBankMutationResult;
   bmsCompleteOrder: Scalars['Boolean']['output'];
+  bmsComputePayrollRun: SchemaBmsPayrollResult;
   bmsConfirmBankMatch: SchemaBmsBankMutationResult;
   bmsConfirmInventoryValue: SchemaBmsCostingActionResult;
   bmsConfirmMenuNetProfit: SchemaBmsCostingActionResult;
   bmsConfirmPayment: SchemaBmsPaymentResult;
+  bmsConfirmPayrollTimeEntry: SchemaBmsPayrollResult;
   bmsConfirmPoSuggestion: Scalars['JSON']['output'];
   bmsCreateBankAccount: SchemaBmsBankAccount;
   bmsCreateExpenseDocument: SchemaBmsExpenseDocument;
   bmsCreateInboxDiagnosticMessage: SchemaBmsInboxDiagnosticMessageResult;
   bmsCreateKitchenStation: SchemaBmsKitchenStation;
   bmsCreateOrder: SchemaBmsReorderResult;
+  bmsCreatePayrollRuleSet: SchemaBmsPayrollResult;
   bmsCreatePharmacyLabOrder: SchemaBmsReorderResult;
   bmsCreateProductCategory: SchemaBmsProductCategory;
   bmsCreatePurchaseOrder: SchemaBmsPurchaseResult;
@@ -11466,10 +11511,12 @@ export type SchemaMutation = {
   bmsHandoverRetailPickup: Scalars['Boolean']['output'];
   bmsIgnoreBankStatementEntry: SchemaBmsBankMutationResult;
   bmsImportProducts: SchemaBmsProductImportResult;
+  bmsImportRosterTimeEntries: SchemaBmsPayrollResult;
   bmsImprovementCommand: SchemaBmsChecklistCommandResult;
   bmsIssueCustomerReturnToken: Scalars['JSON']['output'];
   bmsIssueFullTaxInvoice: SchemaBmsIssueFullTaxInvoiceResult;
   bmsIssuePosDeviceToken: SchemaBmsPosDeviceToken;
+  bmsIssuePosPairingCode: SchemaBmsPosPairingCode;
   bmsIssueRestaurantTableQr: SchemaBmsRestaurantTableQr;
   bmsIssueStoreCredit: SchemaBmsMobileStoreCreditActionResult;
   bmsManualFillAssessmentFields: SchemaBmsPharmacyAssessment;
@@ -11603,6 +11650,7 @@ export type SchemaMutation = {
   bmsRecordArReceipt: SchemaBmsArReceiptResult;
   bmsRecordInventoryDemand: Scalars['ID']['output'];
   bmsRecordInventoryWastage: SchemaBmsInventoryWastageResult;
+  bmsRecordPayrollTimeEntry: SchemaBmsPayrollResult;
   bmsRecordPharmacyConsent: SchemaBmsPharmacyAssessment;
   bmsRecordRetentionMarketingConsent: SchemaBmsRetentionCampaignResult;
   bmsRecordStockCountItem: SchemaBmsMobileStockCountActionResult;
@@ -11614,6 +11662,7 @@ export type SchemaMutation = {
   bmsRejectPayment: Scalars['Boolean']['output'];
   bmsRemoveAiKey: Scalars['Boolean']['output'];
   bmsRemoveConversationHelper: Scalars['Boolean']['output'];
+  bmsRemovePayrollHoliday: SchemaBmsPayrollResult;
   bmsRenameProductCategory: SchemaBmsProductCategory;
   bmsRenameRestaurantArea: SchemaBmsRestaurantArea;
   bmsReopenBankReconciliationPeriod: SchemaBmsBankPeriodMutationResult;
@@ -11656,6 +11705,8 @@ export type SchemaMutation = {
   bmsSendTestEmail: SchemaBmsTestEmailResult;
   bmsSendTestReportNow: SchemaBmsSendReportResult;
   bmsSetAiKey: Scalars['Boolean']['output'];
+  /** Display only: never changes permissions, stock or data. null = show the full menu again. */
+  bmsSetBusinessModules: SchemaBmsBusinessModules;
   /** posOnly=true → บัญชีนี้ login เข้าหลังบ้านไม่ได้อีก ใช้ได้เฉพาะ PIN ที่เครื่องขาย */
   bmsSetCashierAccountMode: Scalars['Boolean']['output'];
   bmsSetCashierPin: Scalars['Boolean']['output'];
@@ -11748,6 +11799,8 @@ export type SchemaMutation = {
   bmsVoidBankMatch: SchemaBmsBankMutationResult;
   bmsVoidBankStatementImport: SchemaBmsBankMutationResult;
   bmsVoidExpenseDocument: SchemaBmsVoidExpenseDocumentResult;
+  bmsVoidPayrollRun: SchemaBmsPayrollResult;
+  bmsVoidPayrollTimeEntry: SchemaBmsPayrollResult;
   bmsWorkAssistant: SchemaBmsWorkAssistantResult;
   bmsWriteOffArInvoice: SchemaBmsArWriteOffResult;
   bookmark: SchemaToggleBookmarkResult;
@@ -11869,6 +11922,16 @@ export type SchemaMutationBmsAddCustomerAddressArgs = {
 };
 
 
+export type SchemaMutationBmsAddPayrollHolidayArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaMutationBmsAddPayrollRateArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsAdjustAiCreditsArgs = {
   amount: Scalars['Int']['input'];
   note: InputMaybe<Scalars['String']['input']>;
@@ -11910,6 +11973,16 @@ export type SchemaMutationBmsApproveAssessmentArgs = {
   expectedVersion: Scalars['Int']['input'];
   orderDraft: InputMaybe<Scalars['JSON']['input']>;
   pharmacistResponse: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsApprovePayrollRuleSetArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaMutationBmsApprovePayrollRunArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -12069,6 +12142,11 @@ export type SchemaMutationBmsCompleteOrderArgs = {
 };
 
 
+export type SchemaMutationBmsComputePayrollRunArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsConfirmBankMatchArgs = {
   confirmed: Scalars['Boolean']['input'];
   input: SchemaBmsConfirmBankMatchInput;
@@ -12089,6 +12167,11 @@ export type SchemaMutationBmsConfirmMenuNetProfitArgs = {
 export type SchemaMutationBmsConfirmPaymentArgs = {
   confirmed: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsConfirmPayrollTimeEntryArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -12129,6 +12212,11 @@ export type SchemaMutationBmsCreateOrderArgs = {
 };
 
 
+export type SchemaMutationBmsCreatePayrollRuleSetArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsCreatePharmacyLabOrderArgs = {
   items: Array<SchemaBmsPharmacyLabCartItemInput>;
 };
@@ -12164,6 +12252,8 @@ export type SchemaMutationBmsCreateRestaurantTableArgs = {
 
 
 export type SchemaMutationBmsCreateRetentionCampaignDraftArgs = {
+  audienceFilter: InputMaybe<Scalars['JSON']['input']>;
+  issueLinkedCoupon: InputMaybe<Scalars['Boolean']['input']>;
   linkedCouponId: InputMaybe<Scalars['ID']['input']>;
   linkedPromotionIds: InputMaybe<Array<Scalars['ID']['input']>>;
   maxRecipients: Scalars['Int']['input'];
@@ -12362,6 +12452,11 @@ export type SchemaMutationBmsImportProductsArgs = {
 };
 
 
+export type SchemaMutationBmsImportRosterTimeEntriesArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsImprovementCommandArgs = {
   input: SchemaBmsImprovementInput;
 };
@@ -12381,6 +12476,11 @@ export type SchemaMutationBmsIssueFullTaxInvoiceArgs = {
 
 
 export type SchemaMutationBmsIssuePosDeviceTokenArgs = {
+  deviceId: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsIssuePosPairingCodeArgs = {
   deviceId: Scalars['ID']['input'];
 };
 
@@ -13036,6 +13136,11 @@ export type SchemaMutationBmsRecordInventoryWastageArgs = {
 };
 
 
+export type SchemaMutationBmsRecordPayrollTimeEntryArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsRecordPharmacyConsentArgs = {
   assessmentId: Scalars['ID']['input'];
   consentVersion: Scalars['String']['input'];
@@ -13090,6 +13195,11 @@ export type SchemaMutationBmsRejectPaymentArgs = {
 export type SchemaMutationBmsRemoveConversationHelperArgs = {
   id: Scalars['ID']['input'];
   userId: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsRemovePayrollHolidayArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -13316,6 +13426,11 @@ export type SchemaMutationBmsSetAiKeyArgs = {
   apiKey: InputMaybe<Scalars['String']['input']>;
   model: InputMaybe<Scalars['String']['input']>;
   provider: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaMutationBmsSetBusinessModulesArgs = {
+  modules: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 
@@ -13827,6 +13942,16 @@ export type SchemaMutationBmsVoidBankStatementImportArgs = {
 export type SchemaMutationBmsVoidExpenseDocumentArgs = {
   id: Scalars['ID']['input'];
   reason: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsVoidPayrollRunArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaMutationBmsVoidPayrollTimeEntryArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -14483,6 +14608,8 @@ export type SchemaQuery = {
   bmsBranchRequisitionMetrics: SchemaBmsRequisitionMetrics;
   bmsBranchRequisitionNotices: Array<SchemaBmsRequisitionNotice>;
   bmsBranchRequisitions: SchemaBmsRequisitionList;
+  /** Which modules the shop chose to see. Display only; null when it could not be read. */
+  bmsBusinessModules: Maybe<SchemaBmsBusinessModules>;
   bmsChannelHealth: Array<SchemaBmsChannelHealth>;
   bmsChannelHealthCount: Scalars['Int']['output'];
   bmsChannels: Array<SchemaBmsChannelConfig>;
@@ -14614,6 +14741,8 @@ export type SchemaQuery = {
   bmsPackageMetrics: SchemaBmsPackageMetrics;
   bmsPayment: Maybe<SchemaBmsPayment>;
   bmsPayments: Array<SchemaBmsPayment>;
+  /** Payroll & OT workspace for one calendar month (payroll.view). Amounts are minor-unit strings. */
+  bmsPayrollWorkspace: SchemaBmsPayrollResult;
   bmsPermissionCatalog: Array<Scalars['String']['output']>;
   /** บันทึกการจ่ายยาที่เภสัชกรอนุมัติที่เคาน์เตอร์ (9.29) — สิทธิ์ pharmacy.audit.read */
   bmsPharmacistCounterAuthorizations: SchemaBmsPharmacistCounterAuthorizationPage;
@@ -14731,6 +14860,8 @@ export type SchemaQuery = {
   bmsRestaurantLaunchScenarioHistory: Array<SchemaBmsRestaurantLaunchScenarioVersion>;
   bmsRestaurantMenuActual: SchemaBmsMenuActualReport;
   bmsRestaurantMenuPlan: SchemaBmsRestaurantMenuPlan;
+  /** Read-only past sales per allowed branch plus suggested planner inputs (owner reviews before saving). */
+  bmsRestaurantPlanningBaseline: Maybe<Scalars['JSON']['output']>;
   bmsRestaurantPricePlan: SchemaBmsRestaurantPricePlan;
   bmsRestaurantTableQr: Maybe<SchemaBmsRestaurantTableQr>;
   bmsRestockDeliveries: Array<SchemaBmsRestockDelivery>;
@@ -14739,6 +14870,8 @@ export type SchemaQuery = {
   bmsRestockStatusCounts: SchemaBmsRestockStatusCounts;
   bmsRestockSubscriptions: SchemaBmsRestockSubscriptionConnection;
   bmsRetentionAnalytics: SchemaBmsRetentionAnalytics;
+  /** Per-campaign result for recipients the provider accepted (30-day window). Observational, not causal. */
+  bmsRetentionCampaignAttribution: Maybe<Scalars['JSON']['output']>;
   bmsRetentionCampaignAudience: SchemaBmsRetentionCampaignAudience;
   bmsRetentionCampaignOutcome: Maybe<SchemaBmsRetentionCampaignOutcome>;
   bmsRetentionCampaignRecipients: Array<SchemaBmsRetentionCampaignRecipient>;
@@ -15607,6 +15740,12 @@ export type SchemaQueryBmsPaymentsArgs = {
 };
 
 
+export type SchemaQueryBmsPayrollWorkspaceArgs = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
+  periodMonth: Scalars['String']['input'];
+};
+
+
 export type SchemaQueryBmsPharmacistCounterAuthorizationsArgs = {
   from: InputMaybe<Scalars['String']['input']>;
   limit: InputMaybe<Scalars['Int']['input']>;
@@ -16053,6 +16192,12 @@ export type SchemaQueryBmsRestaurantMenuPlanArgs = {
 };
 
 
+export type SchemaQueryBmsRestaurantPlanningBaselineArgs = {
+  fromDate: Scalars['String']['input'];
+  toDate: Scalars['String']['input'];
+};
+
+
 export type SchemaQueryBmsRestaurantPricePlanArgs = {
   input: SchemaBmsRestaurantPricePlanInput;
 };
@@ -16086,7 +16231,13 @@ export type SchemaQueryBmsRestockSubscriptionsArgs = {
 };
 
 
+export type SchemaQueryBmsRetentionCampaignAttributionArgs = {
+  campaignId: Scalars['ID']['input'];
+};
+
+
 export type SchemaQueryBmsRetentionCampaignAudienceArgs = {
+  audienceFilter: InputMaybe<Scalars['JSON']['input']>;
   maxRecipients?: InputMaybe<Scalars['Int']['input']>;
   targetMembershipTierIds: InputMaybe<Array<Scalars['ID']['input']>>;
   targetSegments: InputMaybe<Array<Scalars['String']['input']>>;
