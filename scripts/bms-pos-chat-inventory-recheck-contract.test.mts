@@ -30,7 +30,7 @@ test("restock consent requires a direct request or an affirmative answer to an a
 });
 
 test("inventory and restock policies fail closed without a tenant GUC", async () => {
-  const migration = await read("db/migrations/10.170__bms_inventory_restock_rls_fail_closed.sql");
+  const migration = await read("db/migrations/10.176__bms_inventory_restock_rls_fail_closed.sql");
   for (const table of ["bms_stock_transfers", "bms_stock_transfer_items", "bms_stock_counts",
     "bms_stock_count_items", "bms_stock_transfer_item_lots", "bms_restock_subscriptions", "bms_restock_deliveries"]) {
     assert.ok(migration.includes(`'${table}'`));

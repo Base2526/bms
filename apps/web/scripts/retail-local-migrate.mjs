@@ -22,6 +22,17 @@ const EXCLUDED = new Map([
 // Preserve checksum-ledger continuity for migrations renumbered after parallel branches merged.
 const RENAMED_MIGRATIONS = new Map([
   [
+    // 10.170 was also taken by the POS pairing codes; the SQL itself is unchanged.
+    "10.176__bms_inventory_restock_rls_fail_closed.sql",
+    {
+      name: "10.170__bms_inventory_restock_rls_fail_closed.sql",
+      checksums: new Set([
+        "1133cfec1a01ef8ee264ab7ba5fc1b6575793a9d7fd5e3354c7f5461ff40ecaa",
+        "81f87ec714c3229b3a2a9ffd92108832c5c6171051e6af846524d1c4788710d0",
+      ]),
+    },
+  ],
+  [
     "10.168__bms_action_source_items.sql",
     {
       name: "10.164__bms_action_source_items.sql",
