@@ -972,13 +972,6 @@ export const MIGRATIONS: Migration[] = [
     ],
   },
   {
-    file: "10.46__bms_emergency_facilities.sql",
-    impact: "Emergency facility settings and the pharmacy emergency reply cannot read the shop directory",
-    needs: [
-      { kind: "table", name: "bms_emergency_facilities" },
-    ],
-  },
-  {
     file: "10.45__bms_pharmacy_guidance_templates.sql",
     impact: "Pharmacist-approved guidance cannot be edited or matched for customer questions",
     needs: [
@@ -1176,6 +1169,8 @@ export const READINESS_EXEMPTIONS: Record<string, string> = {
     "POS and order pricing read gift columns through to_jsonb, and saving a gift promotion checks the columns first",
   "10.42__bms_board_game_library_images.sql":
     "Library reads use to_jsonb and image upload checks the column first",
+  "10.46__bms_emergency_facilities.sql":
+    "The emergency reply catches a missing table and answers with the fixed national numbers, so it must never hold back a deploy; only the settings card needs the table",
   "10.70__bms_variant_price_promotions.sql":
     "Pricing treats a missing sales_surface as all surfaces, and only surface-specific promotions write it",
   "10.73__bms_freemium_phase_one.sql":
