@@ -516,6 +516,12 @@
       "SKU"
     ]
   },
+  "apps/web/app/(admin)/admin/retention-campaigns/page.tsx": {
+    "reason": "LINE is the messaging platform's brand name; the option stores the LINE channel code and is identical in Thai and English.",
+    "strings": [
+      "LINE"
+    ]
+  },
   "apps/web/components/admin/RestaurantKioskTrace.tsx": {
     "reason": "BMS Kiosk is the exact reviewed source badge and product name in both operator languages.",
     "strings": [

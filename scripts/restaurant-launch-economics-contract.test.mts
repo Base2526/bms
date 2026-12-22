@@ -7,6 +7,8 @@ import { createRequire } from "node:module";
 import {
   calculateRestaurantLaunchProjection, normalizeRestaurantLaunchInput, suggestLaunchInputFromActuals,
 } from "../apps/web/lib/bms/restaurantLaunchPlanning.ts";
+import { createUiTranslator } from "../apps/web/i18n/uiText.ts";
+import { operatorMessage, planningExportFailureCode } from "../apps/web/lib/operatorMessage.ts";
 import { buildRestaurantLaunchReportDoc, buildRestaurantLaunchWorkbook } from "../apps/web/lib/bms/restaurantLaunchWorkbook.ts";
 
 const XLSX = createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
@@ -115,4 +117,27 @@ test("baseline service is read-only, branch-scoped and gated like the planner", 
   const route = read("apps/web/app/api/bms/restaurant-planning/workbook/route.ts");
   assert.match(route, /body\.format === "pdf"/);
   assert.match(route, /"Cache-Control": "private, no-store"/);
+});
+
+test("every planner status and reason has a Thai and English label, never a raw code", () => {
+  const source = read("apps/web/lib/bms/restaurantLaunchPlanning.ts");
+  const codes = new Set([
+    ...[...source.matchAll(/reasons\.add\("([A-Z_]+)"\)/g)].map((match) => match[1]),
+    ...[...source.matchAll(/^ {2}(?:status|paybackBasis|paybackStatus|capacityStatus|runwayStatus): (.+);/gm)]
+      .flatMap((match) => [...match[1].matchAll(/"([A-Z_]+)"/g)].map((code) => code[1])),
+  ]);
+  assert.ok(codes.size > 25, `only ${codes.size} codes were read from the planner source`);
+  for (const code of [...codes, "PAYBACK_WITHIN_HORIZON"]) {
+    const key = `restaurant_launch_code.${code}`;
+    assert.match(createUiTranslator("th")(key), /[ก-๙]/, `${code} has no Thai label`);
+    assert.doesNotMatch(createUiTranslator("en")(key), /restaurant_launch_code|[ก-๙]/, `${code} has no English label`);
+  }
+});
+
+test("a failed planner export explains the cause instead of a protocol code", () => {
+  const t = createUiTranslator("en");
+  for (const status of [400, 401, 403, 404, 409, 413, 500, 502]) {
+    const text = operatorMessage(new Error(planningExportFailureCode(status)), t, "read");
+    assert.doesNotMatch(text, /[A-Z]{3,}_[A-Z]|operator_message/, `HTTP ${status} shows a code: ${text}`);
+  }
 });

@@ -1,6 +1,18 @@
 /** Explain server business rejections without exposing protocol codes as the instruction. */
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
+/** A failed file download has no GraphQL code; map its HTTP status to one operatorMessage() explains. */
+export function planningExportFailureCode(status: number): string {
+  switch (status) {
+    case 401: return "UNAUTHENTICATED";
+    case 403: return "FORBIDDEN";
+    case 404: return "RESTAURANT_LAUNCH_BRANCH_NOT_FOUND";
+    case 400: case 413: return "RESTAURANT_LAUNCH_INVALID_INPUT";
+    case 409: return "RESTAURANT_LAUNCH_CURRENCY_NOT_CONFIGURED";
+    default: return "SERVER_ERROR";
+  }
+}
+
 export function operatorMessage(error: unknown, t: Translate, action: "read" | "write" = "read"): string {
   const gqlCode = error && typeof error === "object" && "graphQLErrors" in error
     ? (error as { graphQLErrors?: Array<{ extensions?: { code?: unknown } }> }).graphQLErrors?.[0]?.extensions?.code
@@ -20,7 +32,7 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
     case "RESTAURANT_LAUNCH_BRANCH_NOT_FOUND": case "RESTAURANT_LAUNCH_BRANCH_CONFLICT":
     case "RESTAURANT_LAUNCH_PLAN_NOT_FOUND": case "RESTAURANT_LAUNCH_SCENARIO_NOT_FOUND":
       return t("operator_message.refresh");
-    case "RESTAURANT_LAUNCH_INVALID_INPUT": return t("operator_message.check_input");
+    case "RESTAURANT_LAUNCH_INVALID_INPUT": case "RESTAURANT_BASELINE_INVALID_RANGE": return t("operator_message.check_input");
     case "FORBIDDEN": case "VALUATION_FORBIDDEN": case "COST_ALLOCATION_FORBIDDEN": case "NET_PROFIT_FORBIDDEN":
       return t("operator_message.permission");
     case "MENU_PROFIT_ALL_BRANCH_ACCESS_REQUIRED": case "BUNDLE_PUBLISH_ALL_BRANCH_ACCESS_REQUIRED":
