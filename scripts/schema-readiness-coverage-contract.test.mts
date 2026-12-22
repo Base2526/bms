@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import test from "node:test";
 
-import { MIGRATIONS } from "./schemaReadiness.mts";
+import { MIGRATIONS, READINESS_EXEMPTIONS } from "./schemaReadiness.mts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION_DIR = path.join(ROOT, "db", "migrations");
@@ -128,4 +128,111 @@ test("คอลัมน์ที่ createOrderInTx เขียนทุกบ
     `คอลัมน์นี้ถูก INSERT ทุกบิลแต่ไม่มีใน schemaReadiness — ฐานที่ยังไม่ apply จะ "ผ่าน readiness" `
     + `แล้วขายไม่ได้ทั้งระบบ: ${missing.map((column) => `${column} (${addedBy.get(column)})`).join(", ")}`
   );
+});
+
+// -------------------------------------------------------------
+// ด่านข้างบนเดินจาก INSERT INTO bms_orders ตัวเดียว จึงมองไม่เห็นคอลัมน์ที่ตารางอื่นเขียนทุกบิล
+// (2026-12-22: `10.119` เพิ่ม bms_inventory_value_entries.fish_intake_line_id ซึ่ง valuation INSERT
+// ทุก movement แต่ไม่มีในลิสต์ — ฐานที่ขาดไฟล์นี้ได้คำตอบว่า "ครบ" แล้วขายไม่ได้ทั้งระบบ)
+// -------------------------------------------------------------
+
+/** ตัดคอมเมนต์ก่อนอ่านเสมอ — บล็อก ROLLBACK ท้าย migration มีชื่อตาราง/คอลัมน์อยู่เต็ม */
+const stripSqlComments = (sql: string) => sql.replace(/--.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+
+type SchemaChange = { tables: string[]; columns: Array<{ table: string; name: string }> };
+const schemaChanges = new Map<string, SchemaChange>(migrationFiles.map((file) => {
+  const sql = stripSqlComments(readFileSync(path.join(MIGRATION_DIR, file), "utf8"));
+  return [file, {
+    tables: [...sql.matchAll(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?(bms_\w+)/gi)]
+      .map((match) => match[1]),
+    columns: [...sql.matchAll(/ALTER TABLE\s+(?:IF EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?(\w+)([^;]*);/gi)]
+      .flatMap((alter) => [...alter[2].matchAll(/ADD COLUMN\s+(?:IF NOT EXISTS\s+)?(\w+)/gi)]
+        .map((column) => ({ table: alter[1], name: column[1] }))),
+  }] as const;
+}));
+
+const declaredFiles = new Set(MIGRATIONS.map((migration) => migration.file));
+/** ไม่มีบันทึกว่า production มีไฟล์ใดหลัง 9.93 — ตั้งแต่จุดนี้จึงห้ามเดาว่า "น่าจะรันแล้ว" */
+const FIRST_UNRECORDED: [number, number] = [9, 94];
+
+test("migration ที่สร้างตารางหรือเพิ่มคอลัมน์ ต้องถูกตรวจ หรือถูกยกเว้นพร้อมเหตุผล", () => {
+  const undecided = migrationFiles
+    .filter((file) => isAtLeast(version(file), FIRST_UNRECORDED))
+    .filter((file) => {
+      const change = schemaChanges.get(file)!;
+      return change.tables.length > 0 || change.columns.length > 0;
+    })
+    .filter((file) => !declaredFiles.has(file) && !Object.hasOwn(READINESS_EXEMPTIONS, file));
+  assert.deepEqual(undecided, [],
+    "เพิ่มเข้า MIGRATIONS แล้ว regenerate db/checks/schema-readiness.sql หรือใส่ READINESS_EXEMPTIONS พร้อมเหตุผล");
+});
+
+test("รายการยกเว้นต้องมีไฟล์จริง มีเหตุผล และไม่ซ้ำกับลิสต์ที่ตรวจ", () => {
+  for (const [file, reason] of Object.entries(READINESS_EXEMPTIONS)) {
+    assert.ok(migrationFiles.includes(file), `${file} อยู่ในรายการยกเว้นแต่ไม่มีไฟล์จริง`);
+    assert.ok(reason.trim().length > 30, `${file} ต้องบอกว่าทำไมขาดได้`);
+    assert.ok(!declaredFiles.has(file), `${file} อยู่ทั้งในลิสต์ที่ตรวจและรายการยกเว้น`);
+  }
+});
+
+test("ไฟล์ที่ประกาศแล้ว ต้องประกาศคอลัมน์ที่เพิ่มให้ตารางเดิมครบทุกตัว", () => {
+  const declared = new Set(MIGRATIONS.flatMap((migration) => migration.needs)
+    .filter((need) => need.kind === "column")
+    .map((need) => `${need.kind === "column" ? need.table : ""}.${need.name}`));
+  const missing = [...schemaChanges]
+    .filter(([file]) => declaredFiles.has(file) && isAtLeast(version(file), [10, 112]))
+    .flatMap(([file, change]) => change.columns
+      .filter((column) => !change.tables.includes(column.table))
+      .filter((column) => !declared.has(`${column.table}.${column.name}`))
+      .map((column) => `${column.table}.${column.name} (${file})`));
+  assert.deepEqual(missing, []);
+});
+
+test("คอลัมน์ที่ INSERT ของเส้นทางเงิน สต็อก audit และ login เขียน ต้องอยู่ในลิสต์", () => {
+  // เดินจากซอร์สจริง: คอลัมน์ไหนมาจาก migration ไหน แล้วไฟล์นั้นถูกตรวจหรือยัง
+  // ยกเว้นไม่ได้ — INSERT ที่ระบุชื่อคอลัมน์ล้มทันทีถ้าไม่มีคอลัมน์ ไม่มีทาง fallback
+  const hotPaths: Array<[file: string, table: string]> = [
+    ["inventoryValuation.ts", "bms_inventory_value_entries"],
+    ["audit.ts", "bms_audit_log"],
+    ["securityEvents.ts", "bms_security_events"],
+    ["pos.ts", "bms_pos_returns"],
+    ["pos.ts", "bms_pos_blind_returns"],
+    ["orders.ts", "bms_order_items"],
+    ["movements.ts", "bms_stock_movements"],
+    ["taxDocuments.ts", "bms_tax_documents"],
+    ["restockSubscriptions.ts", "bms_restock_subscriptions"],
+    ["retentionCampaigns.ts", "bms_retention_campaigns"],
+    ["storeProfile.ts", "bms_store_profile"],
+    ["operationProduction.ts", "bms_operation_production"],
+  ];
+  const addedBy = new Map<string, string>();
+  for (const file of [...migrationFiles].sort((a, b) => {
+    const [am, an] = version(a); const [bm, bn] = version(b);
+    return am - bm || an - bn;
+  })) {
+    for (const column of schemaChanges.get(file)!.columns) {
+      const key = `${column.table}.${column.name}`;
+      if (!addedBy.has(key)) addedBy.set(key, file);
+    }
+  }
+  const covered = new Set(MIGRATIONS.flatMap((migration) => migration.needs)
+    .map((need) => need.kind === "column" ? `${need.table}.${need.name}` : need.name));
+  const missing: string[] = [];
+  for (const [file, table] of hotPaths) {
+    const source = read("apps", "web", "lib", "bms", file);
+    const inserts = [...source.matchAll(new RegExp(`INSERT INTO\\s+${table}\\s*\\(([^)]*)\\)`, "g"))];
+    assert.ok(inserts.length > 0, `หา INSERT INTO ${table} ใน ${file} ไม่เจอ — ต้องเล็งใหม่ ไม่ใช่ลบทิ้ง`);
+    const columns = inserts.flatMap((insert) => insert[1].split(",").map((column) => column.trim()));
+    if (!covered.has(table)) {
+      const creator = [...schemaChanges].find(([, change]) => change.tables.includes(table))?.[0];
+      if (creator && isAtLeast(version(creator), FIRST_UNRECORDED)) missing.push(`${table} (${creator})`);
+    }
+    for (const column of columns) {
+      const key = `${table}.${column}`;
+      const creator = addedBy.get(key);
+      if (!creator || !isAtLeast(version(creator), FIRST_UNRECORDED)) continue;
+      if (!covered.has(key)) missing.push(`${key} (${creator}, เขียนใน ${file})`);
+    }
+  }
+  assert.deepEqual([...new Set(missing)], []);
 });
