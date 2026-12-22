@@ -385,11 +385,14 @@ export function suggestLaunchInputFromActuals(actual: LaunchActuals): LaunchInpu
   }
   const seats = actual.activeSeats > 0 ? actual.activeSeats : null;
   if (seats == null) reasons.add("NO_ACTIVE_TABLES");
-  const averageDiningMinutes = actual.paidChecks > 0 && actual.avgTableMinutes != null && actual.avgTableMinutes >= 5
-    ? Math.min(600, Math.round(actual.avgTableMinutes)) : null;
+  // Tables left open for days are not dining time: say so instead of suggesting a capped figure.
+  const implausibleDining = actual.paidChecks > 0 && actual.avgTableMinutes != null && actual.avgTableMinutes > 600;
+  if (implausibleDining) reasons.add("DINING_TIME_IMPLAUSIBLE");
+  const averageDiningMinutes = actual.paidChecks > 0 && !implausibleDining && actual.avgTableMinutes != null && actual.avgTableMinutes >= 5
+    ? Math.round(actual.avgTableMinutes) : null;
   const guestsPerTransaction = actual.paidChecks > 0 && actual.guests > 0
     ? formatBps(roundDiv(BigInt(actual.guests) * 100n, BigInt(actual.paidChecks))) : null;
-  if (averageDiningMinutes == null || guestsPerTransaction == null) reasons.add("NO_DINE_IN_CHECKS");
+  if ((averageDiningMinutes == null && !implausibleDining) || guestsPerTransaction == null) reasons.add("NO_DINE_IN_CHECKS");
   return { averageTicket, transactionsPerDay, openDaysPerMonth, variableCostPercent, seats, averageDiningMinutes,
     guestsPerTransaction: guestsPerTransaction != null && guestsPerTransaction !== "0.00" ? guestsPerTransaction : null,
     reasons: [...reasons].sort() };
