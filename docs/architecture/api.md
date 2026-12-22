@@ -814,6 +814,15 @@ permission). The actor recorded on every write is the admin id from that session
   `note` → `CREATED` (200, with `transferId`/`transferNo`) or `INVALID` (400). `send`, `receive`
   (optional `received[]` to receive short), and `cancel` take `transferId` (missing → 400) and answer
   `OK` (200), `NOT_FOUND` (404), or 409 for `WRONG_STATE`/`INSUFFICIENT`.
+- `GET /api/bms/inventory/opening-stock` — requires `inventory.count.apply`. Returns `{ documents, locations }`
+  for the caller's branches. `?id=` returns `{ lines }` and `?candidatesFor=<locationId>` returns
+  `{ items, truncated }`; both answer 404 outside the caller's branches.
+- `POST /api/bms/inventory/opening-stock` — same permission. `action: "preview"` writes nothing and answers
+  `CHECKED` (200) with an `issue` per line. `action: "post"` needs `idempotencyKey` (8–200 characters) and
+  answers `POSTED` (200), `INVALID` (400), or 409 for `LINES_REJECTED`/`IDEMPOTENCY_CONFLICT`. Both take
+  `locationId`, `cutoffDate`, `evidence` and `lines[] {sku, size?, qty, lotNo?, expiryDate?}` (at most 500).
+- GraphQL `bmsBusinessModules` / `bmsSetBusinessModules(modules)` — menu display choice only. The mutation
+  needs the Administrator role; `null` restores the full menu.
 - `GET /api/bms/inventory/counts?status=` — requires `inventory.count`. Returns `{ counts, locations }`;
   the accepted `status` values are `DRAFT`, `APPLIED`, `CANCELLED`.
 - `POST /api/bms/inventory/counts` — **the permission depends on the action**: `apply` requires

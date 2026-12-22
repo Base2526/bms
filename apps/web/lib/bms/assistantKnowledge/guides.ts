@@ -401,6 +401,15 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     warnings: lists(["ใช้ counted − snapshot ไม่ใช่เขียนยอด absolute", "ห้าม apply จนต่ำกว่าสต็อกที่จอง"], ["Apply counted minus snapshot, not an absolute overwrite.", "Cannot apply below reserved stock."]), relatedCapabilityIds: ["inventory.branch"],
   },
   {
+    id: "inventory.opening-stock", module: "inventory", pageId: "opening-stock", route: "/admin/opening-stock",
+    title: both("ใส่ยอดตั้งต้นก่อนเริ่มใช้ระบบ", "Enter opening stock before going live"),
+    summary: both("บันทึกของที่มีอยู่จริงในวันตัดยอดเป็นเอกสารต่อสาขา ก่อนสินค้านั้นมีประวัติสต็อก", "Record what the shop really has on the cut-off day, one document per branch, before the product has stock history."),
+    aliases: aliases(["ยอดตั้งต้น", "ใส่ยอดตั้งต้น", "ยอดตั้งต้นสต็อก", "ยอดยกมา", "สต็อกตั้งต้น", "ใช้แค่สต็อก", "เริ่มจากสต็อกก่อน"], ["opening stock", "opening balance", "initial stock", "stock only"]), requiredPermissions: ["inventory.count.apply"],
+    prerequisites: lists(["มีสินค้าในระบบแล้ว ยังไม่มีราคาขายก็ได้", "ผู้บันทึกมี inventory.count.apply"], ["The products exist; they do not need a selling price.", "The user has inventory.count.apply."]),
+    steps: lists(["ที่หน้าเริ่มต้นใช้งาน เลือกงานที่ร้านใช้ เพื่อให้เมนูยอดตั้งต้นแสดง", "เลือกสาขา วันที่ตัดยอด และใส่หลักฐาน", "เติมรายการหรืออัปโหลดไฟล์ แล้วใส่จำนวนหน่วยฐาน", "กดตรวจรายการ แก้แถวที่ไม่ผ่าน แล้วบันทึกเข้าสต็อก"], ["On the getting-started page, choose what the shop uses so the opening stock menu appears.", "Choose the branch and cut-off date, and enter the evidence.", "Fill the rows or upload a file, with quantities in the base unit.", "Check the rows, fix any that fail, then add them to stock."]),
+    warnings: lists(["ใส่ได้ครั้งเดียวต่อสาขาและตัวเลือก หลังจากนั้นใช้การนับสต็อก", "สินค้าคุมล็อตต้องใส่เลขล็อต ส่วนสินค้าคุมเลขเครื่องใส่ยอดรวมไม่ได้", "ต้นทุนของยอดตั้งต้นต้องยืนยันแยก"], ["Each variant opens once per branch. Afterwards, use a stock count.", "Lot-tracked products need a lot number, and serial-tracked products cannot take a total.", "The cost of opening stock is confirmed separately."]), relatedCapabilityIds: ["inventory.branch"],
+  },
+  {
     id: "inventory.stock-models", module: "inventory", pageId: "stock-models", route: "/admin/stock-models",
     title: both("ตั้งรูปแบบสต็อกของสินค้า", "Set a product's stock model"),
     summary: both("เปิดความสามารถที่ร้านต้องใช้ แล้วบอกว่าสินค้าแต่ละตัวถูกตัดออกจากชั้นอย่างไร", "Turn on the capabilities this shop needs, then say how each product leaves the shelf."),

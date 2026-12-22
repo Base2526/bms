@@ -125,6 +125,7 @@ try {
             resetsAt: "2026-12-01T00:00:00Z", creditStatus: "NORMAL" },
           bmsAiLimitNotifications: { unreadCount: 0, items: [] },
         };
+        else if (q.includes("bmsBusinessModules")) data = { bmsBusinessModules: { configured: false, selected: [], inUse: [], effective: null } };
         else if (q.includes("bmsAiFailureSummary")) data = { bmsAiFailureSummary: { days: 7, totalToolCalls: 0, errorCalls: 0, handoffCount: 0, topFailingTools: [] } };
         json = { data };
       }

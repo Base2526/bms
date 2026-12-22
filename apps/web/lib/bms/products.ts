@@ -66,6 +66,8 @@ export type ProductRowFull = {
   medicine_label: MedicineLabel | Record<string, never>;
   /** 7.88 · เขียนได้ตั้งแต่มีช่องในฟอร์มสินค้า */
   vat_category?: VatCategory;
+  /** 10.177 · TRUE only while the stored price is still 0: "not priced yet", not "free". */
+  selling_price_unset?: boolean;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -234,6 +236,7 @@ export async function listProducts(
   const itemsRes = await query<ProductRowFull>(
     `SELECT tenant_id, sku, name, active, price, keywords, barcode,
             image_url, description, cost_price, weight_grams, category, brand, vat_category,
+            (selling_price_unset AND price = 0) AS selling_price_unset,
             allergen_codes, allergen_information_provided, dietary_tags, food_safety_note, medicine_label,
             created_at, updated_at,
             ${rankSql}
@@ -263,7 +266,8 @@ export async function getProductBySku(
   const result = await query<ProductRowFull>(
     `SELECT tenant_id, sku, name, active, price, keywords, barcode,
             image_url, description, cost_price, weight_grams, category, brand,
-            vat_category, allergen_codes, allergen_information_provided, dietary_tags,
+            vat_category, (selling_price_unset AND price = 0) AS selling_price_unset,
+            allergen_codes, allergen_information_provided, dietary_tags,
             food_safety_note, medicine_label, created_at, updated_at
        FROM bms_products
       WHERE tenant_id = $1 AND sku = $2
@@ -848,6 +852,12 @@ export type UpsertProductInput = {
   sku: string;
   name: string;
   price: number;
+  /**
+   * 10.177 — the shop explicitly says it has no selling price yet. `price` must then be 0.
+   * A new SKU is stored unpriced with no sales surface unless one was asked for; an existing SKU
+   * keeps the price it already has. Omitted or false = price is the real figure, as always.
+   */
+  selling_price_unset?: boolean | null;
   keywords?: string[];
   active?: boolean;
   barcode?: string | null;
@@ -1481,6 +1491,7 @@ export type NormalizedProductFields = {
   sku: string;
   name: string;
   price: number;
+  sellingPriceUnset: boolean;
   keywords: string[];
   active: boolean | null;
   barcode: string | null;
@@ -1513,6 +1524,10 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
   // bms_products.price is NUMERIC(12,2). Reject sub-satang values before Postgres rounds them.
   if (Math.abs(price * 100 - Math.round(price * 100)) > 1e-8) {
     throw new Error("คอลัมน์ ราคาขาย รองรับทศนิยมไม่เกิน 2 ตำแหน่ง (สตางค์)");
+  }
+  const sellingPriceUnset = input.selling_price_unset === true;
+  if (sellingPriceUnset && price !== 0) {
+    throw new Error("ระบุว่ายังไม่มีราคาขาย แต่ส่งราคามาด้วย — เลือกอย่างใดอย่างหนึ่ง");
   }
 
   const keywords = (input.keywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean);
@@ -1557,7 +1572,7 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
     rawVat === "V" || rawVat === "N" || rawVat === "UNKNOWN" ? (rawVat as VatCategory) : null;
 
   return {
-    sku, name, price, keywords, active, barcode, description, category, brand,
+    sku, name, price, sellingPriceUnset, keywords, active, barcode, description, category, brand,
     costPrice, weightGrams, vatCategory, allergenCodes, allergenInformationProvided,
     dietaryTags, foodSafetyNote, medicineLabel,
   };
@@ -1627,7 +1642,7 @@ export async function upsertProduct(
   options: { importMode?: boolean } = {}
 ): Promise<ProductRowFull> {
   const {
-    sku, name, price, keywords, barcode, description, category, brand, costPrice, weightGrams,
+    sku, name, price, sellingPriceUnset, keywords, barcode, description, category, brand, costPrice, weightGrams,
     vatCategory, allergenCodes, allergenInformationProvided, dietaryTags, foodSafetyNote, medicineLabel,
   } = validateProductFields(input);
   const normalizedPriceTiers = Array.isArray(input.price_tiers)
@@ -1687,12 +1702,15 @@ export async function upsertProduct(
       `INSERT INTO bms_products
          (tenant_id, sku, name, price, keywords, active, barcode, image_url, description, cost_price,
           category, brand, weight_grams, vat_category, allergen_codes,
-          allergen_information_provided, dietary_tags, food_safety_note, medicine_label)
+          allergen_information_provided, dietary_tags, food_safety_note, medicine_label, selling_price_unset)
        VALUES ($1, $2, $3, $4, $5, COALESCE($6,FALSE), $7, $8, $9, $10, $11, $12, $13,
                COALESCE($14, 'UNKNOWN'), COALESCE($15::text[], '{}'), COALESCE($16, FALSE),
-               COALESCE($17::text[], '{}'), NULLIF($18, ''), COALESCE($19::jsonb, '{}'::jsonb))
+               COALESCE($17::text[], '{}'), NULLIF($18, ''), COALESCE($19::jsonb, '{}'::jsonb), $21::boolean)
        ON CONFLICT (tenant_id, sku) DO UPDATE
-         SET name = EXCLUDED.name, price = EXCLUDED.price,
+         SET name = EXCLUDED.name,
+             -- "No selling price" never erases a price the shop already set.
+             price = CASE WHEN $21::boolean THEN bms_products.price ELSE EXCLUDED.price END,
+             selling_price_unset = $21::boolean AND bms_products.price = 0,
              keywords = CASE WHEN 'keywords' = ANY($20::text[]) THEN EXCLUDED.keywords ELSE bms_products.keywords END,
              active = COALESCE($6, bms_products.active),
              barcode = CASE WHEN 'barcode' = ANY($20::text[]) THEN EXCLUDED.barcode ELSE bms_products.barcode END,
@@ -1716,12 +1734,13 @@ export async function upsertProduct(
              medicine_label = COALESCE($19::jsonb, bms_products.medicine_label),
              updated_at = now()
        RETURNING tenant_id, sku, name, active, price, keywords, barcode, image_url, description,
-                 cost_price, category, brand, weight_grams, vat_category, allergen_codes,
+                 cost_price, category, brand, weight_grams, vat_category,
+                 (selling_price_unset AND price = 0) AS selling_price_unset, allergen_codes,
                  allergen_information_provided, dietary_tags, food_safety_note, medicine_label`,
       [tenantId, sku, name, price, keywords, effectiveActive, barcode, imageUrl, description,
         costPrice, category, brand, weightGrams, vatCategory, allergenCodes,
         allergenInformationProvided, dietaryTags, foodSafetyNote,
-        medicineLabel === null ? null : JSON.stringify(medicineLabel), providedFields]
+        medicineLabel === null ? null : JSON.stringify(medicineLabel), providedFields, sellingPriceUnset]
     );
 
     if (isNew) {
@@ -1766,7 +1785,10 @@ export async function upsertProduct(
       );
     }
 
-    const surfaces = requestedSurfaces ?? (isNew ? templateDefaults.surfaces : null);
+    // An unpriced product has nothing to sell yet, so a template must not open a channel for it:
+    // that would only leave a draft nobody can publish for stock work.
+    const surfaces = requestedSurfaces
+      ?? (isNew ? (sellingPriceUnset ? [] : templateDefaults.surfaces) : null);
     if (surfaces) {
       await assertWeightedKgSalesSurfacesSupportedInTx(client, tenantId, sku, surfaces);
       await client.query(

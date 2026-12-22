@@ -123,9 +123,10 @@ async function collectSignals(tenantId: string): Promise<Signal[]> {
     getInventoryActionCenter(tenantId, 30, 30, 20),
     getInventoryAnomalies({ tenantId, limit: 100 }),
     query<any>(`SELECT
-      COUNT(*) FILTER (WHERE cost_price IS NOT NULL AND price <= cost_price)::int AS non_positive_count,
+      COUNT(*) FILTER (WHERE cost_price IS NOT NULL AND price <= cost_price
+        AND NOT (selling_price_unset AND price = 0))::int AS non_positive_count,
       COUNT(*) FILTER (WHERE cost_price IS NULL)::int AS missing_cost_count,
-      COUNT(*) FILTER (WHERE price = 0)::int AS zero_price_count
+      COUNT(*) FILTER (WHERE price = 0 AND NOT selling_price_unset)::int AS zero_price_count
       FROM bms_products WHERE tenant_id=$1 AND active`, [tenantId]),
     query<any>(`SELECT COUNT(*)::int AS count FROM bms_customers c WHERE c.tenant_id=$1
       AND EXISTS (SELECT 1 FROM bms_orders o WHERE o.tenant_id=$1 AND o.customer_id=c.id AND o.status=ANY($2) AND o.created_at < now()-interval '60 days')

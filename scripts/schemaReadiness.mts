@@ -36,6 +36,15 @@ const tenantPolicy = (table: string): Need =>
   ({ kind: "policy", table, name: `${table}_tenant_isolation`, contains: TENANT_REQUIRED });
 
 export const MIGRATIONS: Migration[] = [
+  {file:'10.177__bms_stock_first_onboarding.sql',impact:'Every product list, product save and publish reads the no-selling-price flag: the product page and product search fail without it',needs:[
+    {kind:'column',table:'bms_products',name:'selling_price_unset'},
+    {kind:'table',name:'bms_business_module_settings'},
+    {kind:'table',name:'bms_opening_stock_documents'},
+    {kind:'table',name:'bms_opening_stock_lines'},
+    tenantPolicy('bms_business_module_settings'),
+    tenantPolicy('bms_opening_stock_documents'),
+    tenantPolicy('bms_opening_stock_lines'),
+  ]},
   {file:'10.176__bms_inventory_restock_rls_fail_closed.sql',impact:'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context',needs:[
     tenantPolicy('bms_stock_transfers'),
     tenantPolicy('bms_stock_transfer_items'),

@@ -204,6 +204,7 @@ const PURGE_BEFORE_SHARED_PARENTS = [
   // Retention
   "bms_retention_campaign_events", "bms_retention_campaign_recipients", "bms_retention_campaigns", "bms_retention_marketing_consents",
   // Stock, purchasing and fish dock
+  "bms_opening_stock_lines", "bms_opening_stock_documents",
   "bms_inventory_value_entries", "bms_stock_count_items", "bms_stock_counts", "bms_inventory_wastage",
   "bms_purchase_suggestion_previews",
   "bms_fish_delivery_plan_lines", "bms_fish_delivery_plan_orders", "bms_fish_delivery_plans",
