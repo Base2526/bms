@@ -1610,3 +1610,13 @@ deployed).** Evidence per item, and what stays BLOCKED:
 - `BMS_SUPPORT_RETENTION_HOLD=true` keeps expired support evidence without stopping the scheduler.
 - A test shop that used payroll, quotations, counts, store credit, Kiosks, factory, fish dock or delivery can be deleted.
 - `/admin/operations-schedule` explains each job in Thai and English.
+
+**Stock-first onboarding (`10.177`, branch `codex/stock-first-20261222`, 2026-12-22; nothing deployed).**
+Rules and limits: [stock-first-onboarding-th.md](business/stock-first-onboarding-th.md).
+- A shop can choose which work it uses. This filters menus and setup steps only; a shop that never chose sees no change.
+- Products can be saved, imported and made active for stock work with no selling price, which is not price 0.
+- Opening stock is its own document per branch, posted once per variant with evidence, movement and audit together.
+- Manual adjustments can carry a reason, and quick and manual adjustments now send a retry key. A failed adjustment no
+  longer also shows the success message.
+- Checked on synthetic shops only: 507 pure files, 146 DB contract files on a throwaway database, the production build and
+  91 PR browser smokes. `stock-transfers` failed once while four smokes ran in parallel, then passed three times alone.

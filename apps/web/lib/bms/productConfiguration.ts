@@ -263,6 +263,7 @@ export async function getProductReadinessInTx(
 ): Promise<ProductReadiness> {
   const productResult = await client.query<{
     price: string;
+    selling_price_unset: boolean;
     vat_category: string;
     stock_policy: string | null;
     kitchen_station: string | null;
@@ -276,7 +277,8 @@ export async function getProductReadinessInTx(
     scale_size: string | null;
     business_archetype: string | null;
   }>(
-    `SELECT p.price, p.vat_category, p.is_bundle, p.serial_tracked,
+    `SELECT p.price, (p.selling_price_unset AND p.price = 0) AS selling_price_unset,
+            p.vat_category, p.is_bundle, p.serial_tracked,
             policy.stock_policy,
             COALESCE(station.name, policy.kitchen_station) AS kitchen_station,
             station.active AS kitchen_station_active,
@@ -447,6 +449,11 @@ export async function getProductReadinessInTx(
       field: "kitchenStation",
     });
   }
+  // Stock work (receive, count, transfer, reorder point) needs no price; only selling does, and
+  // the blockers above refuse that as soon as a sales surface is on.
+  if (product.selling_price_unset && variantsResult.rows.every((variant) => Number(variant.effective_price) <= 0)) {
+    warnings.push({ code: "SELLING_PRICE_UNSET", message: "ยังไม่ได้ตั้งราคาขาย ใช้รับ นับ โอน และเติมสต็อกได้ แต่ยังขายไม่ได้", field: "price" });
+  }
   if (surfaces.size === 0) {
     warnings.push({ code: "NO_SALES_SURFACE", message: "รายการนี้ใช้ภายในร้านและยังไม่เปิดขายในช่องทางใด", field: "salesSurfaces" });
   }
@@ -568,9 +575,11 @@ export async function duplicateProductConfiguration(
       // (bms_product_serials) ยังไม่ถูกคัดลอกตามเดิม — มันคือของจริงชิ้นเดียวในโลก
       `INSERT INTO bms_products
          (tenant_id, sku, name, active, price, keywords, barcode, image_url, description,
-          cost_price, category, brand, weight_grams, vat_category, is_bundle, serial_tracked)
+          cost_price, category, brand, weight_grams, vat_category, is_bundle, serial_tracked,
+          selling_price_unset)
        SELECT tenant_id, $3, $4, FALSE, price, keywords, NULL, image_url, description,
-              cost_price, category, brand, weight_grams, vat_category, is_bundle, serial_tracked
+              cost_price, category, brand, weight_grams, vat_category, is_bundle, serial_tracked,
+              selling_price_unset
          FROM bms_products
         WHERE tenant_id = $1 AND sku = $2
        RETURNING sku, name`,

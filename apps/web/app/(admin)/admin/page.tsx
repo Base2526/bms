@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { gql, useQuery } from "@apollo/client";
 import { Skeleton } from "antd";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
 import { useSessionCtx } from "@/lib/session-context";
 import { firstAdminDestination } from "@/lib/bms/adminNavigation";
 
@@ -26,6 +27,7 @@ export default function AdminHome() {
   const { admin } = useSessionCtx();
   const { can, loading: permsLoading } = useBmsPermissions();
   // errorPolicy: 'all' — เหตุผลเดียวกับ sidebar: FORBIDDEN ที่คาดไว้แล้วไม่ควรทำให้หน้าค้าง
+  const { effective: businessModules, loading: modulesLoading } = useBusinessModules();
   const { data, loading } = useQuery(Q_HOME, { fetchPolicy: "cache-first", errorPolicy: "all" });
 
   // ยิง replace ครั้งเดียว — `can` มาจาก useCallback ที่ผูกกับ array ของ Apollo ซึ่งเปลี่ยน
@@ -33,7 +35,7 @@ export default function AdminHome() {
   // ไม่ควรยิง navigation ซ้ำเพราะ dependency ขยับ
   const redirected = useRef(false);
   useEffect(() => {
-    if (permsLoading || loading || redirected.current) return;
+    if (permsLoading || loading || modulesLoading || redirected.current) return;
     redirected.current = true;
     router.replace(firstAdminDestination({
       can,
@@ -43,8 +45,9 @@ export default function AdminHome() {
       kitchenBoardEnabled: data?.bmsKitchenBoardEnabled === true,
       wastageEnabled: data?.bmsWastageEnabled === true,
       packToolsConfigured: data?.bmsPackToolsConfigured === true,
+      businessModules,
     }));
-  }, [permsLoading, loading, can, data, admin?.role, router]);
+  }, [permsLoading, loading, modulesLoading, businessModules, can, data, admin?.role, router]);
 
   return <Skeleton active paragraph={{ rows: 6 }} />;
 }

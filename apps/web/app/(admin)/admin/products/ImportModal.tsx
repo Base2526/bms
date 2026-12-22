@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { gql, useMutation } from "@apollo/client";
 import {
+  Checkbox,
   Modal,
   Upload,
   Button,
@@ -16,6 +17,7 @@ import { InboxOutlined, DownloadOutlined } from "@ant-design/icons";
 import * as XLSX from "xlsx";
 import { PRODUCT_IMPORT_MAX_ROWS } from "@/lib/bms/productImport.constants";
 import { useI18n } from "@/lib/i18nContext";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
 import { shopExperienceForArchetype } from "@/lib/bms/shopExperience";
 import {
   ProductImportTemplateError,
@@ -55,12 +57,12 @@ type ImportResult = {
 // ไม่มีคอลัมน์ "เปิดขาย" โดยตั้งใจ: ตั้งแต่ 9.51 lifecycle เปลี่ยนได้ทาง
 // bmsSetProductActive/publishProduct ที่ตรวจ readiness เท่านั้น upsertProduct
 // จึงไม่สนใจค่า active ที่ส่งมา — คอลัมน์ที่กรอกแล้วไม่มีผลแย่กว่าไม่มีคอลัมน์
-function parseWorkbook(buf: ArrayBuffer, t: TFn): DraftRow[] {
+function parseWorkbook(buf: ArrayBuffer, t: TFn, blankPriceMeansUnset: boolean): DraftRow[] {
   const wb = XLSX.read(buf, { type: "array", raw: true, cellNF: true, cellDates: true });
   const sheetName = selectProductImportSheetName(wb.SheetNames);
   if (!sheetName) throw new Error(t("admin_product_import.err_no_sheet"));
   try {
-    return parseProductImportWorkbook(wb);
+    return parseProductImportWorkbook(wb, { blankPriceMeansUnset });
   } catch (error) {
     if (error instanceof ProductImportTemplateError) {
       if (error.code === "EMPTY_FILE") throw new Error(t("admin_product_import.err_empty_file"));
@@ -112,6 +114,8 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
 }) {
   const { t } = useI18n();
   const shopExperience = shopExperienceForArchetype(businessArchetype);
+  const { configured: choseModules } = useBusinessModules();
+  const [allowUnpriced, setAllowUnpriced] = useState(false);
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [sourceRows, setSourceRows] = useState<DraftRow[]>([]);
   const [retrying, setRetrying] = useState(false);
@@ -146,7 +150,7 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
     }
     try {
       const buf = await file.arrayBuffer();
-      const parsed = parseWorkbook(buf, t);
+      const parsed = parseWorkbook(buf, t, allowUnpriced);
       if (parsed.length === 0) {
         setFileError(t("admin_product_import.err_no_rows"));
         return false;
@@ -173,7 +177,7 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
       return false;
     }
     try {
-      const parsed = parseWorkbook(await file.arrayBuffer(), t);
+      const parsed = parseWorkbook(await file.arrayBuffer(), t, allowUnpriced);
       const selection = selectProductImportRetryRows(sourceRows, parsed, finalResult.rows);
       if (selection.error === "ROWS_CHANGED") throw new Error(t("admin_product_import.retry_keep_success"));
       if (selection.error === "DUPLICATE_SUCCESS") throw new Error(t("admin_product_import.retry_duplicate_success"));
@@ -285,6 +289,11 @@ export default function ImportModal({ open, businessArchetype, onClose, onImport
           >
             {t("admin_product_import.btn_download_template")}
           </Button>
+          {choseModules && (
+            <Checkbox checked={allowUnpriced} onChange={(event) => setAllowUnpriced(event.target.checked)} style={{ display: "flex", marginBottom: 16 }}>
+              {t("admin_product_import.allow_unpriced")}
+            </Checkbox>
+          )}
           <Upload.Dragger
             accept=".csv,.xlsx,.xls"
             multiple={false}

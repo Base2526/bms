@@ -432,6 +432,7 @@ export const bmsProductsResolvers = {
 
   BmsProduct: {
     price: (p: any) => Number(p.price),
+    sellingPriceUnset: (p: any) => p.selling_price_unset === true && Number(p.price) === 0,
     /**
      * ขั้นราคาส่ง (8.1)
      *
