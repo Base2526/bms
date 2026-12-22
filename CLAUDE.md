@@ -128,7 +128,7 @@ POS sale, loyalty adjustment and order paths (declared in schema-readiness), so 
 deploying current `develop`. `10.159` makes recognised Inbox/slip files private; never revert it to
 public. `10.163` (store credit issue) is also declared in schema-readiness, as are `10.165`–`10.175`;
 migrations left out on purpose carry a reason in `READINESS_EXEMPTIONS` (`scripts/schemaReadiness.mts`). Every stage of
-`npm run gate` last passed on 2026-12-22 (`codex/release-blockers-20261222`), and 141 of 142 DB
+`npm run gate` last passed on 2026-12-22 (`codex/release-blockers-20261222`), and 145 of 146 DB
 contract files passed the same day on a throwaway database with synthetic shops
 ([ledger](docs/architecture/release-blockers-recheck-2026-12-22.md)). Neither
 establishes production deployment or DB migration verification.
