@@ -60,6 +60,17 @@ additionally fails when a cron-guarded route is neither scheduled nor exempt wit
 | hourly | Top of each hour | Top of each hour | Report digest (each tenant's configured local send hour is checked by the Web service) |
 | daily | 20:00 | 03:00 next day | Loyalty maintenance, channel health, AI health, inventory intelligence, answer-evidence retention, AI request-history retention, support-diagnostics retention, pharmacy stale-case expiry (answers `skipped` while `PHARMACY_INTAKE_ENABLED` is off) |
 
+### Jobs that remove or close data
+
+These have no undo. The first run after a rollout also handles everything that expired while nothing called them,
+so count it first with the read-only queries in the
+[rollout plan](release-blockers-recheck-2026-12-22.md#แผน-rollout-ยังไม่ได้ทำ-ต้องได้รับอนุมัติก่อน).
+
+| Job | What it does | Per run | How to hold it |
+| --- | --- | --- | --- |
+| `support-diagnostics-retention` | Deletes the stored file of support bundles past `expires_at` (90 days) and expired installer reports | 100 bundles, 1,000 reports | `BMS_SUPPORT_RETENTION_HOLD=true` on `web` |
+| `pharmacy-expire-stale` | Closes every open pharmacy case past `expires_at` as `CLOSED` | No limit | Does nothing while `PHARMACY_INTAKE_ENABLED` is off; the first run after it is switched on closes the whole backlog |
+
 Polling is every 10 seconds with at most three concurrent requests. Startup/recovery catches up
 only the latest quarter-hour, hourly and daily period, including the previous UTC day's daily slot before
 20:00. It never replays a historical dispatcher backlog. The checklist service itself catches up

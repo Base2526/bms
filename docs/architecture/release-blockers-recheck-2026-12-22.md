@@ -85,6 +85,30 @@ payroll มีตัวกันกดซ้ำสองชั้น เอา�
    docker compose exec -T postgres psql -U <user> -d <db> -c "SELECT count(*) FROM bms_support_events WHERE message IS NOT NULL"
    ```
 
+   นับของที่งานตั้งเวลาจะลบหรือปิดในรอบแรกหลัง deploy (อ่านอย่างเดียว · ตารางที่ยังไม่มีจะขึ้น `does not exist` แปลว่ายังไม่มีของค้าง):
+
+   ```sql
+   SELECT count(*) AS bundles, min(expires_at) AS oldest FROM bms_support_bundles
+    WHERE status = 'SENT' AND file_id IS NOT NULL AND expires_at <= now();
+   SELECT count(*) AS installer_reports, min(expires_at) AS oldest FROM bms_installer_reports WHERE expires_at <= now();
+   SELECT count(*) AS pharmacy_cases, min(expires_at) AS oldest FROM bms_pharmacy_assessments
+    WHERE expires_at IS NOT NULL AND expires_at < now() AND deleted_at IS NULL
+      AND status NOT IN ('APPROVED','REJECTED','REFER_TO_DOCTOR','EMERGENCY_REFERRAL','CLOSED');
+   ```
+
+   readiness ตรวจโครงสร้าง ไม่ตรวจข้อมูล ไฟล์ที่เปลี่ยนเฉพาะข้อมูลหรือสิทธิ์จึงต้องตรวจเอง:
+
+   ```sql
+   -- 10.84: หลัง apply ต้องได้ GB|t และ UK|f
+   SELECT code, active FROM bms_master_countries WHERE code IN ('GB','UK');
+   -- 10.85: หลัง apply ต้องได้ 1
+   SELECT count(*) FROM pg_trigger WHERE tgname = 'bms_store_profile_reference_issues_trg';
+   -- 10.121: ก่อน apply นับร้านที่เจ้าของอาจถูกเลื่อน role (ตัวเลขนี้เป็นเพดานบน เงื่อนไขเต็มอยู่ในไฟล์ migration)
+   SELECT count(DISTINCT u.tenant_id) FROM bms_pending_shop_signups p
+     JOIN users u ON u.tenant_id = p.tenant_id AND lower(btrim(u.email)) = lower(btrim(p.email))
+    WHERE p.verified_at IS NOT NULL AND u.role = 'Manager' AND u.is_email_verified;
+   ```
+
 2. **สำรอง** แล้วทดลอง restore ไปฐานแยกก่อน:
 
    ```bash
@@ -116,6 +140,11 @@ payroll มีตัวกันกดซ้ำสองชั้น เอา�
 | `10.139` | ซ่อนแถว installer ที่ชื่อไม่ตรง metadata — รัน diagnostic ก่อน |
 | `10.140` | ล้างข้อความใน `bms_support_events` และข้อความ log เก่าบางส่วน |
 | `10.159` | ไฟล์แนบ Inbox/สลิปเป็น private ห้ามย้อนเป็นสาธารณะ |
+
+| งานตั้งเวลา (เริ่มทำงานเองหลัง deploy) | ผล | วิธีเลื่อน |
+| --- | --- | --- |
+| `support-diagnostics-retention` วันละครั้ง | ลบไฟล์จริงของ support bundle ที่เลย 90 วัน (รอบละ 100) และแถว installer report ที่หมดอายุ (รอบละ 1,000) · ฝั่ง Cloud ไม่เคยมีตัวเรียกมาก่อน รอบแรกจึงลบของค้างย้อนหลัง | ตั้ง `BMS_SUPPORT_RETENTION_HOLD=true` ที่ `web` ก่อน deploy งานยังบันทึกประวัติเป็น `skipped` พร้อมจำนวนที่รออยู่ |
+| `pharmacy-expire-stale` วันละครั้ง | ปิดเคสยาที่เลยกำหนดทุกเคสเป็น `CLOSED` | ไม่ทำอะไรขณะ `PHARMACY_INTAKE_ENABLED` ปิด · ก่อนเปิด flag ให้นับเคสค้างด้วย SQL ในขั้นที่ 1 |
 
 ## ผลรันสุดท้าย
 
