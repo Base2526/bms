@@ -67,8 +67,10 @@ export async function saveRestaurantLaunchScenario(args: {
   try {
     await beginTenantTx(client, args.tenantId, { editorId: args.actorId });
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1743))", [JSON.stringify([args.tenantId, args.requestId])]);
+    // The advisory lock above serialises this request. No row lock: bms_app may only read and append
+    // here, and FOR UPDATE needs the UPDATE privilege, so it refused every save.
     const previous = await client.query<any>(`SELECT payload_hash,plan_id,scenario_id,version FROM bms_restaurant_launch_requests
-      WHERE tenant_id=$1 AND request_id=$2 FOR UPDATE`, [args.tenantId, args.requestId]);
+      WHERE tenant_id=$1 AND request_id=$2`, [args.tenantId, args.requestId]);
     if (previous.rows[0]) {
       if (previous.rows[0].payload_hash !== inputHash) throw new Error("RESTAURANT_LAUNCH_IDEMPOTENCY_CONFLICT");
       await client.query("COMMIT");
