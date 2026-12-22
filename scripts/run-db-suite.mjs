@@ -110,6 +110,8 @@ async function startServer(name, { user, db, ports, password, extra = [] }) {
 
 function childEnv(password, extra) {
   const env = { ...process.env, POSTGRES_HOST: "127.0.0.1", POSTGRES_USER: "app", POSTGRES_PASSWORD: password,
+    // The default is /app/storage, which exists only in the container image.
+    STORAGE_DIR: path.join(OUT, "storage"),
     // Nothing listens there: a contract that needs Redis must bring its own fake.
     REDIS_URL: "redis://127.0.0.1:1", ...extra };
   for (const key of ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "SLACK_WEBHOOK_URL", "DATABASE_URL"]) delete env[key];
