@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-10 (through PR #484 and migration `10.163`). The
+Entries were brought up to date on 2026-12-22 (through PR #498 and migration `10.176`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1486,8 +1486,7 @@ and live evidence.
   or migration apply ran. There was no Android device or emulator, and no live provider or hardware.
   Every flow stays `IN PROGRESS` except the release gate and native suites.
 
-**Local POS Server over shop LAN, M0–M2 (`10.170`; branch `codex/local-pos-lan`, not merged, not
-applied to production).** See [architecture/local-pos-server-lan.md](architecture/local-pos-server-lan.md).
+**Local POS Server over shop LAN, M0–M2 (`10.170`; merged in #497, not applied to production).** See [architecture/local-pos-server-lan.md](architecture/local-pos-server-lan.md).
 - **M0:** `GET /api/pos/server-status` reports server, database, storage, internet (`NOT_CHECKED`)
   and cloud sync (`NOT_AVAILABLE` on Retail Local) separately, so reaching the server is never read
   as having internet.
@@ -1511,7 +1510,7 @@ applied to production).** See [architecture/local-pos-server-lan.md](architectur
   real `.deb`, and any sale through the LAN. No claim is made that LAN offline selling works.
 
 **Local POS Server over shop LAN, M2 native pinning, M3 runs, M4/M5/M6 (same branch, no new
-migration; not merged, not applied to production).**
+migration; merged in #497, not applied to production).**
 - **M2:** Android (`ShopTrustManager` through `OkHttpClientProvider`, fetch + WebSocket) and iOS
   (`BmsShopTrust`: URLSession challenge + SocketRocket policy) pin the shop CA, for private IPv4
   hosts only. The browser register redeems a one-time code on its own origin. The v1 token QR is
@@ -1533,8 +1532,7 @@ migration; not merged, not applied to production).**
   WAN unplugged, printers, and the packaged Linux install.
 
 **Restaurant/café management gaps — payroll, campaigns, planning economics, 55 templates
-(`10.174`–`10.175`, branch `codex/restaurant-management-gaps-20261221`, 2026-12-21; not committed,
-not applied to production).** Gap review, tests and rollout limits:
+(`10.174`–`10.175`, 2026-12-21; merged in #498, not applied to production).** Gap review, tests and rollout limits:
 [restaurant-management-gaps-2026-12-21-th.md](business/restaurant-management-gaps-2026-12-21-th.md).
 - **Payroll & OT (`10.174`, [payroll.md](business/payroll.md)):**
   - versioned wage rules that need approval
@@ -1570,3 +1568,36 @@ not applied to production).** Gap review, tests and rollout limits:
   - the planning baseline on a database with real restaurant orders
   - the other DB suites
   - production
+
+**Entries added on 2026-12-22 for work merged 2026-12-12 to 2026-12-21 (none applied to production).**
+Written from the merged code and migration comments; no database was available for this pass.
+- **AI request history (`10.164`):** one redacted evidence row per AI request, readable by the store
+  Administrator. It never changes usage or credit accounting, and a failed write never fails the
+  request.
+- **Retail growth (`10.165`–`10.168`, #491/#493):**
+  - `10.165`: a ten-minute preview that a person confirms before a purchase order exists.
+  - `10.166`: after-sale requests with private evidence. They move no money and no stock.
+  - `10.167`: explicit LINE marketing consent and reviewed campaigns. A queued row is not a send.
+  - `10.168`: Action Center tasks tied to their exact payment or packing source.
+- **UI journey reviews (`10.169`, #495):** platform-admin only, private bytes, never `/api/files`.
+- **POS return and restock hardening (`10.171`–`10.172`):** a return retry must match the complete
+  original request, and a restock opt-in keeps a non-PII fingerprint of the message that gave it.
+- **Restaurant opening plans (`10.173`):** versioned scenarios and campaign plan metadata. They are
+  planning evidence and never post to expenses, stock, tax or payments. The same file adds
+  `bms_store_profile.storefront_theme_color`, which `/shop` and store settings read.
+- **Restock/transfer RLS (`10.176`):** merged as a second `10.170` and renumbered with identical SQL.
+
+**Release-blocker fixes (branch `codex/release-blockers-20261222`, 2026-12-22; no new schema, nothing
+deployed).** Evidence per item, and what stays BLOCKED:
+[release-blockers-recheck-2026-12-22.md](architecture/release-blockers-recheck-2026-12-22.md).
+- Schema readiness now covers every migration it had missed or records why it is left out, and a
+  contract fails when a new one is neither.
+- Two daily jobs that nothing ran are scheduled: support-bundle retention and pharmacy case expiry.
+- Every API route leaves a log trace when it fails, without request or customer values.
+- Payroll, AI history and UI journey pages show a failed load as a failure with a retry. The planner
+  replays one request when a save answer is lost.
+- `/help` is a real help page that links to `/learn`, the admin manual and Support.
+- The opening planner (`10.173`) could not save at all: it locked a row in a table the app role may
+  only read and append to. Found by its DB contract, fixed, and guarded by the pure contract.
+- 141 of 142 DB contract files pass on a throwaway database built from zero to `10.176`.
+  `freemium-restored` still needs a restored copy of a real database.

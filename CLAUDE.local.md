@@ -11,23 +11,20 @@
 > บันทึก 2026-08-17 → 2026-10-23) อยู่ใต้ "ชุดที่ 2" ของ archive — ค้นด้วยเลข migration เช่น
 > `grep -n "9.66" docs/local-notes-archive.md`
 
-## สถานะ working tree ล่าสุด (2026-12-10)
+## สถานะ working tree ล่าสุด (2026-12-22)
 
-- **PR ทุกตัว merge เข้า `develop`** (`origin/main` ค้างอยู่ที่ #115) · `develop` ล่าสุด = `298f278c` (#484 full feature recheck
-  2026-12-10 + `10.163` store credit retry; #483 web security headers/CSP; #482 docs sync) · ช่วง #452–#481: Retail Local release identity `10.139` · POS diagnostics `10.140` · คลินิก pilot
-  `10.141`–`10.143` (flag ปิด) · Kiosk ร้านอาหาร/เครื่องดื่ม + Desktop/Android shell `10.144`–`10.156` (No-Go ลูกค้าจริง) ·
-  จอคิวเสียง/fullscreen · recheck Kiosk และ POS+backend 2026-12-07 · POS+ retries/Click & Collect `10.157`–`10.161` ·
-  สรุปทั้งหมดอยู่ท้าย [docs/status-log.md](docs/status-log.md) · #444 เปลี่ยนชื่อเป็น **BMS POS+** (appId/bundle ID เดิม) ·
-  branch `codex/retail-local-pilot-15-build` = `develop` + Retail Local `0.2.14-pilot.15` + อัปเดตเอกสาร (push แล้ว ยังไม่ merge) ·
-  branch `codex/full-system-flow-recheck-20261210` = pilot-15 + recheck ทุก flow (แก้ redirect วน `/th/...`, overflow ร้านอาหาร,
-  lint mobile, fixture smoke) — ไม่มี DB ในเครื่องจึงไม่ได้รัน DB contract · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
+- **PR ทุกตัว merge เข้า `develop`** · `develop` = `4e542075d` (#498 ช่องว่างการบริหารร้านอาหาร `10.174`–`10.175`; #497 Local POS LAN
+  `10.170`) · `origin/main` = `619ad4a3b` (#476, 2026-12-07) มี migration ถึง `10.156` และตามหลัง `develop` 93 commit ·
+  branch `codex/release-blockers-20261222` = แก้ตัวกัน release (ยังไม่ push) รายการอยู่ใน
+  [ledger](docs/architecture/release-blockers-recheck-2026-12-22.md) · สรุปทุกช่วงอยู่ท้าย [docs/status-log.md](docs/status-log.md) · #444 เปลี่ยนชื่อเป็น **BMS POS+** (appId/bundle ID เดิม) · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
   `develop` — push ด้วย `git push -u origin <ชื่อ branch>` เสมอ ห้าม `git push` เปล่า ๆ ครั้งแรก
 - **recheck 2026-11-24** = #451 (merge แล้ว, ไม่มี migration) — รายการแก้/ค้างใน
   [system-recheck-2026-11-24.md](docs/architecture/system-recheck-2026-11-24.md) · หลัง `git pull` ต้อง `npm ci` ทุกแพ็กเกจ (host
   `node_modules` ค้าง Next 14 ทำ gate ล้มที่ typecheck) · ฐาน `bms_recheck_1123` (:5433, readiness ครบ) ใช้ clone เป็นฐานทดสอบได้ ·
   DB suite หลายไฟล์บังคับชื่อฐาน (`bms_realtime_test`, `bms_requisition_test`, `bms_operations_test`, `bms_freemium_test`,
   `bms_restaurant_readiness_test` :5547) และ flag `BMS_{AUDIT,INBOX,TEAM}_DISPOSABLE_DB=1` · dev server ต้อง `next dev --webpack`
-- **migration ล่าสุดบน branch `codex/restaurant-management-gaps-20261221` = `10.175`** (`10.174` payroll, `10.175` campaign audience/attribution · เลขว่างถัดไป `10.176` · `develop` มี `10.170` ซ้ำสองไฟล์อยู่แล้ว) · บน `develop`: **`10.163`** (เลขว่างถัดไป `10.164` — ตรวจด้วยคำสั่งในกับดักข้อ 4 ก่อนตั้งเสมอ) ·
+- **migration ล่าสุด = `10.176`** (RLS เติมสต็อก/โอน/นับ ย้ายเลขจาก `10.170` ที่ซ้ำ เนื้อ SQL เดิม) · **เลขว่างถัดไป `10.177`** — ตรวจด้วยคำสั่งใน
+  กับดักข้อ 4 ก่อนตั้งเสมอ ·
   `10.122`/`10.123` โรงงานคงเดิม; audit ที่ชนเลขย้ายเป็น `10.131`/`10.132` และมีวิธีจัดการ
   ledger เก่าใน [audit traceability](docs/architecture/audit-traceability.md#verification-and-rollout) ·
   คิวรับของคือ `10.112`–`10.113` (ไม่ใช่ `10.111` = ใบอนุญาตเภสัชกร)
@@ -195,7 +192,7 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   → `10.122`–`10.127` (โรงงาน) → `10.128` (owner repair retry) → `10.129` → `10.130` (สินค้าชั่วคราว)
   → `10.131` → `10.132` (audit) → `10.133`–`10.137` (ร้านวัสดุก่อสร้าง; `10.134`/`10.136`/`10.137` อยู่ใน readiness
   — โค้ด `develop` ใช้ทุกบิล/ทุกการสแกน/ทุก PO จึงต้อง apply ก่อน deploy) → `10.138` (ต้นทุนตามหลังของปลา;
-  ไม่อยู่ใน readiness — หน้า fish-intake อ่านตารางนี้ ต้อง apply คู่กับ `10.119`–`10.120`) → `10.139` (ตัวตน release
+  อยู่ใน readiness — หน้า fish-intake อ่านตารางนี้) → `10.139` (ตัวตน release
   Retail Local; **เปลี่ยนข้อมูลจริง**: ซ่อนแถว release ที่ชื่อไฟล์ไม่ตรง metadata — ก่อน apply รัน
   `scripts/retail-local-release-identity-diagnostic.mts --verify-storage` (read-only) แล้วเตรียม installer ที่ถูกต้องไว้อัปโหลดใหม่)
   → `10.140` (**ลบข้อมูลถาวร**: `bms_support_events.message` เป็น NULL + เหลือเฉพาะ context ที่เป็นรหัส — สำรองก่อนถ้ายังต้องใช้)
@@ -203,10 +200,12 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   (`10.157`/`10.158`/`10.160` อยู่ใน readiness — ขายหน้า POS/ปรับแต้ม/อ่านออร์เดอร์ใช้ทุกครั้ง ต้อง apply ก่อน deploy `develop` ·
   `10.159` เปลี่ยนไฟล์ Inbox/สลิปเดิมเป็น private ห้ามย้อนเป็น public) → `10.162` (อีเมลรายงาน; เพิ่มตารางอย่างเดียว)
   → `10.163` (store credit issue retry; อยู่ใน readiness — ออก store credit ใช้ทุกครั้ง ต้อง apply ก่อน deploy)
-  → … → `10.170` (รหัสจับคู่เครื่อง POS ใช้ครั้งเดียว; branch `codex/local-pos-lan` ยังไม่ merge · เพิ่มตารางอย่างเดียว
-  ไม่อยู่ใน readiness — ไม่มีตาราง = ปุ่ม "จับคู่ (QR ใช้ครั้งเดียว)" ล้มแบบ fail closed, token เดิมไม่ถูกแตะ)
+  → `10.164` (ประวัติ AI; เขียนแบบ best effort ไม่อยู่ใน readiness) → `10.165`–`10.168` (retail growth; อยู่ใน readiness, Action Center อ่าน `10.168`)
+  → `10.169` (รีวิวหน้าจอ เฉพาะ platform admin) → `10.170` (รหัสจับคู่ POS; ไม่มีตาราง = ปุ่มจับคู่แบบใหม่ล้มแบบ fail closed, token เดิมไม่ถูกแตะ)
+  → `10.171` (**คืนสินค้า/void ที่ POS ใช้ทุกครั้ง**) → `10.172` (สมัครแจ้งของเข้า) → `10.173` (**`/shop` และตั้งค่าร้านอ่านคอลัมน์สีร้าน**; แผนเปิดร้าน)
   → `10.174` (เงินเดือน/OT; เพิ่มตารางอย่างเดียว, ไม่ seed สิทธิ์ `payroll.*`) → `10.175` (คอลัมน์แคมเปญ; โค้ดแคมเปญใหม่อ่านทุกครั้ง
   ต้อง apply ก่อน deploy · ส่งจริงต้องใส่ tenant ใน `BMS_RETENTION_SEND_PILOT_TENANTS` ด้วย ไม่งั้นหยุดส่ง)
+  → `10.176` (RLS fail closed; รันซ้ำได้ · ฐานที่เคยรัน `10.170` ต้องดูว่าเป็นไฟล์ไหน — [database.md](docs/architecture/database.md))
 - **`10.107` ผูกกับโค้ด `develop` แล้ว** — `stockTransfers.ts` อ่าน `bms_stock_transfer_item_lots` และ
   readiness ระบุว่าการโอนทุกหน้าล้มถ้าไม่มีตาราง → deploy `develop` = ตัดสินใจ rollout `10.107` ไปด้วย
   ต้องได้การยืนยันก่อน
@@ -220,11 +219,12 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
 - **`10.111`** สร้างฟังก์ชัน `bms_set_pharmacist_license` — ต้องมี `7.57` และ `10.47` ก่อน · รันซ้ำได้
 - **`10.112`/`10.113`/`10.116` อยู่ใน schema-readiness** (คิวรับของ, ตั้งค่าคิว/สไลด์จอลูกค้า, หน้าต่างราคาสาขา —
   ไม่มีตาราง = ครัว/void/ใบเสร็จ หรือแคตตาล็อก/สแกน/checkout ล้ม) · **`10.114`** (template อีเมลรับเอง) ต้อง apply
-  ก่อน deploy `orderEmailTemplateKey()` · **`10.115`** (สื่อจอเรียกคิว) ไม่อยู่ใน readiness
-- **`10.117`–`10.120` ยังไม่อยู่ใน schema-readiness — ตรวจฐานเป้าหมายเอง:** `10.117` เพิ่ม `publish_to_chat`
+  ก่อน deploy `orderEmailTemplateKey()` · **`10.115`** (สื่อจอเรียกคิว) อยู่ใน readiness ตั้งแต่ 2026-12-22
+- **`10.117`, `10.119`, `10.120` อยู่ใน schema-readiness แล้ว (2026-12-22) · `10.118` ไม่อยู่ ตรวจเอง:** `10.117` เพิ่ม `publish_to_chat`
   (ค่าเริ่มต้น FALSE → แพ็ก/โปรเดิมหายจากแชทลูกค้าจนผู้จัดการเปิดทีละรายการ; โค้ด board game อ่านคอลัมน์นี้) ·
   `10.118` ฟังก์ชัน `bms_set_own_inbox_availability` (ไม่ให้ `bms_app` UPDATE `users` ตรง) — verify บนฐาน throwaway
-  แล้ว 2026-11-14 · `10.119`–`10.120` ตาราง fish-dock (หลักฐาน/แผนส่ง ไม่ย้ายสต็อกเอง; ใช้สิทธิ์
+  แล้ว 2026-11-14 · `10.119` **ไม่ได้กระทบแค่หน้า fish-intake**: ทุก movement (ขาย รับ คืน โอน ปรับยอด) เขียน
+  `bms_inventory_value_entries.fish_intake_line_id` ไม่มีคอลัมน์ = ล้มทั้งธุรกรรม · `10.119`–`10.120` ตาราง fish-dock (หลักฐาน/แผนส่ง ไม่ย้ายสต็อกเอง; ใช้สิทธิ์
   `purchase.*`/`inventory.count*`/`report.view` เดิม ไม่ต้อง seed) — rollback = ปิด route ก่อนแล้วเก็บแถวไว้
 - **`10.121` เปลี่ยน role ผู้ใช้จริง** — เลื่อนเจ้าของร้านที่สมัครด้วยอีเมลที่ยืนยันแล้วและยังเป็น `Manager` เป็น
   `Administrator` เฉพาะร้านที่ยังไม่มี Administrator และไม่มี audit `user.update` ของเจ้าของหลังจากนั้น · ต้องมี role
