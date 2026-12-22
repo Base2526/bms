@@ -12,7 +12,11 @@
 export type Need =
   | { kind: "table"; name: string }
   | { kind: "column"; table: string; name: string }
-  | { kind: "constraint"; table: string; name: string; contains: string };
+  | { kind: "constraint"; table: string; name: string; contains: string }
+  /** `contains` ต้องอยู่ทั้งใน USING และ WITH CHECK — ชื่อ policy อย่างเดียวแยกของเก่ากับของใหม่ไม่ได้ */
+  | { kind: "policy"; table: string; name: string; contains: string }
+  /** ต้องมีฟังก์ชันที่ชนิด argument ตรงกัน และ `bms_app` ต้องเรียกได้ */
+  | { kind: "function"; name: string; args: string };
 
 export type Migration = {
   file: string;
@@ -23,9 +27,46 @@ export type Migration = {
 
 // ครอบไฟล์ที่ "โค้ดปัจจุบันอ้างถึงแบบไม่มีเงื่อนไข" — ของเก่ากว่านี้ถ้าขาด ระบบจะพัง
 // ตั้งแต่หน้าแรกจนเห็นเองอยู่แล้ว · ไฟล์ที่ตั้งใจไม่ตรวจอยู่ใน READINESS_EXEMPTIONS ด้านล่างพร้อมเหตุผล
-// ไฟล์ที่ไม่สร้างตาราง/คอลัมน์ (เช่น `10.111` สร้างแค่ฟังก์ชัน bms_set_pharmacist_license ซึ่ง fail closed,
-// `10.100` เปลี่ยนแค่ FK, `10.101` แก้ข้อมูลแพ็กเกจ) ตรวจด้วยวิธีนี้ไม่ได้ จึงไม่อยู่ทั้งสองลิสต์
+// ไฟล์ที่แก้แค่ข้อมูล ข้อจำกัด หรือ FK ตรวจด้วยวิธีนี้ไม่ได้ จึงไม่อยู่ทั้งสองลิสต์ — คำสั่งตรวจทีละไฟล์อยู่ใน
+// docs/architecture/release-blockers-recheck-2026-12-22.md § แผน rollout
+
+/** ร้านที่ไม่มี context ต้องไม่เห็นแถวใดเลย — policy รุ่นเก่าใช้ COALESCE(..., tenant_id) ซึ่งเห็นทุกร้าน */
+const TENANT_REQUIRED = "(tenant_id = (NULLIF(current_setting('bms.tenant_id'::text, true), ''::text))::uuid)";
+const tenantPolicy = (table: string): Need =>
+  ({ kind: "policy", table, name: `${table}_tenant_isolation`, contains: TENANT_REQUIRED });
+
 export const MIGRATIONS: Migration[] = [
+  {file:'10.176__bms_inventory_restock_rls_fail_closed.sql',impact:'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context',needs:[
+    tenantPolicy('bms_stock_transfers'),
+    tenantPolicy('bms_stock_transfer_items'),
+    tenantPolicy('bms_stock_counts'),
+    tenantPolicy('bms_stock_count_items'),
+    tenantPolicy('bms_stock_transfer_item_lots'),
+    tenantPolicy('bms_restock_subscriptions'),
+    tenantPolicy('bms_restock_deliveries'),
+  ]},
+  {file:'10.145__bms_restaurant_kiosk_rls_scope.sql',impact:'Restaurant Kiosk and submission rows stay visible across shops whenever a query runs without a tenant context',needs:[
+    tenantPolicy('bms_restaurant_kiosks'),
+    tenantPolicy('bms_restaurant_kiosk_submissions'),
+  ]},
+  {file:'10.118__bms_inbox_self_availability.sql',impact:'Staff cannot switch their own Inbox availability on or off',needs:[
+    {kind:'function',name:'bms_set_own_inbox_availability',args:'uuid, uuid, boolean'},
+  ]},
+  {file:'10.111__bms_pharmacist_license_admin_write.sql',impact:'The shop Administrator cannot save a pharmacist licence, so no one can approve pharmacy guidance',needs:[
+    {kind:'function',name:'bms_set_pharmacist_license',args:'uuid, uuid, boolean, text'},
+  ]},
+  {file:'10.86__bms_master_reference_write_functions.sql',impact:'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data',needs:[
+    {kind:'function',name:'upsert_master_bank',args:'uuid, text, text, text, text, text, boolean, integer, text, text'},
+    {kind:'function',name:'upsert_master_unit',args:'uuid, text, text, text, text, text[], text, numeric, boolean, text, text'},
+    {kind:'function',name:'upsert_master_th_province',args:'uuid, text, text, text, boolean, text, text'},
+    {kind:'function',name:'upsert_master_th_district',args:'uuid, text, text, text, text, boolean, text, text'},
+    {kind:'function',name:'upsert_master_th_subdistrict',args:'uuid, text, text, text, text, text, text, boolean, text, text'},
+    {kind:'function',name:'upsert_master_carrier',args:'uuid, text, text, text, text, text, text, text, boolean, text, text'},
+    {kind:'function',name:'ensure_master_province_shipping_zone',args:'text, text'},
+  ]},
+  {file:'10.47__bms_guidance_approval_license_lock.sql',impact:'Approving pharmacy guidance, protocols or product policies fails for every pharmacist',needs:[
+    {kind:'function',name:'bms_lock_guidance_pharmacist_license',args:'uuid, uuid'},
+  ]},
   {file:'10.167__bms_retention_campaigns.sql',impact:'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records',needs:[
     {kind:'table',name:'bms_retention_marketing_consents'},
     {kind:'table',name:'bms_retention_campaigns'},
@@ -1165,6 +1206,12 @@ export const MIGRATIONS: Migration[] = [
  * (`schema-readiness-coverage-contract` บังคับ) เพราะไม่มีบันทึกว่า production มีไฟล์ใดหลัง 9.93
  */
 export const READINESS_EXEMPTIONS: Record<string, string> = {
+  "10.84__bms_master_data_phase8_corrections.sql":
+    "Corrects 10.83, which is exempt too: only the UK/GB country code and overlapping AI cost rates change",
+  "10.139__bms_retail_local_release_identity.sql":
+    "Hides existing installer rows, so it waits for the owner's approval; reads and sales work without it, only mismatched installer rows stay listed",
+  "10.85__bms_store_reference_issue_sync.sql":
+    "Only a trigger that keeps the platform reference-issue list in step with store settings; no sale or setting depends on it",
   "10.41__bms_cross_sku_promotions.sql":
     "POS and order pricing read gift columns through to_jsonb, and saving a gift promotion checks the columns first",
   "10.42__bms_board_game_library_images.sql":
@@ -1229,9 +1276,10 @@ export function renderReadinessSql(): string {
   const rows: string[] = [];
   for (const migration of MIGRATIONS) {
     for (const need of migration.needs) {
-      rows.push(`    (${lit(migration.file)}, ${lit(need.kind)}, `
-        + `${lit(need.kind === "table" ? need.name : need.table)}, `
-        + `${lit(need.kind !== "table" ? need.name : null)}, ${lit(migration.impact)}, ${lit(need.kind === "constraint" ? need.contains : null)})`);
+      const target = need.kind === "table" || need.kind === "function" ? need.name : need.table;
+      const member = need.kind === "table" ? null : need.kind === "function" ? need.args : need.name;
+      rows.push(`    (${lit(migration.file)}, ${lit(need.kind)}, ${lit(target)}, ${lit(member)}, `
+        + `${lit(migration.impact)}, ${lit("contains" in need ? need.contains : null)})`);
     }
   }
   return `-- สร้างจาก scripts/check-schema-readiness.mts --sql — อย่าแก้ไฟล์นี้ด้วยมือ
@@ -1246,6 +1294,14 @@ SELECT r.*,
                  OR EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid=to_regclass('public.' || r.tbl)
                             AND c.conname=r.col AND c.contype='c' AND c.convalidated
                             AND position(r.expected in pg_get_constraintdef(c.oid))>0)
+            WHEN r.kind = 'policy' THEN to_regclass('public.' || r.tbl) IS NULL
+                 OR EXISTS (SELECT 1 FROM pg_policies p
+                             WHERE p.schemaname='public' AND p.tablename=r.tbl AND p.policyname=r.col
+                               AND position(r.expected in p.qual)>0 AND position(r.expected in p.with_check)>0)
+            WHEN r.kind = 'function' THEN
+                 EXISTS (SELECT 1 FROM pg_proc f JOIN pg_roles app ON app.rolname='bms_app'
+                          WHERE f.oid=to_regprocedure('public.' || r.tbl || '(' || r.col || ')')
+                            AND has_function_privilege(app.oid, f.oid, 'EXECUTE'))
             -- คอลัมน์ของตารางที่ยังไม่มี ไม่ต้องรายงานซ้ำ — แถวของตารางรายงานไปแล้ว
             ELSE to_regclass('public.' || r.tbl) IS NULL
                  OR EXISTS (SELECT 1 FROM information_schema.columns c
@@ -1257,6 +1313,8 @@ SELECT r.*,
 SELECT migration AS "ไฟล์ที่ยังไม่ได้รัน",
        CASE WHEN kind = 'table' THEN 'ไม่มีตาราง ' || tbl
             WHEN kind = 'constraint' THEN 'Constraint missing or incompatible: ' || tbl || '.' || col
+            WHEN kind = 'policy' THEN 'policy ไม่ใช่รุ่นที่ต้องใช้: ' || tbl || '.' || col
+            WHEN kind = 'function' THEN 'ไม่มีฟังก์ชัน หรือ bms_app เรียกไม่ได้: ' || tbl || '(' || col || ')'
             ELSE 'ไม่มีคอลัมน์ ' || tbl || '.' || col END AS "ของที่ขาด",
        impact AS "ผลถ้าไม่รัน"
   FROM bms_schema_readiness WHERE NOT ok ORDER BY migration, tbl, col;
