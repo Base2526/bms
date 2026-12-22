@@ -172,6 +172,37 @@ export function withRouteErrorLog<Args extends any[]>(
   };
 }
 
+/**
+ * Leave a trace when a route catches an unexpected error itself and answers 5xx, so the
+ * wrapper above never sees it. The answer to the client stays the route's own.
+ *
+ * These routes handle receipts, tax ids, licence tokens and buyer addresses, and a driver
+ * message can quote bound values. Only the error class, SQLSTATE and our own stack frames are
+ * kept: never the message, the request or a bound value.
+ */
+export function reportRouteFailure(routeName: string, error: unknown, request?: Request): void {
+  const failure = error as { name?: unknown; code?: unknown; stack?: unknown } | null | undefined;
+  const name = /^[A-Za-z]{1,60}$/.test(String(failure?.name ?? "")) ? String(failure!.name) : "Error";
+  const code = /^[0-9A-Z_]{3,40}$/.test(String(failure?.code ?? "")) ? String(failure!.code) : null;
+  const frames = String(failure?.stack ?? "").split(/\r?\n/)
+    .filter((line) => /^\s+at .*:\d+:\d+\)?$/.test(line)).slice(0, 20).join("\n");
+  const stack = safeErrorText(frames, 4_000) || null;
+  const args = request ? [request] : [];
+  console.error(`[route] failed ${routeName}`, { name, code, stack });
+  void (async () => {
+    if (!shouldLog(`api-failed|${await errorSourceKey(args)}|${routeName}|${code ?? name}`, ERROR_WINDOW_MS)) return;
+    await writeLogServer("error", "api", `route failed: ${routeName}`, {
+      action: "api.route.failed",
+      status: "500",
+      routeName,
+      errorMessage: code ? `${name} (${code})` : name,
+      stack,
+      sqlstate: code && /^[0-9A-Z]{5}$/.test(code) ? code : null,
+      tenantId: await resolveErrorTenant(args),
+    });
+  })().catch(() => { /* Logging must never change the route's answer. */ });
+}
+
 function errorResponse(message: string | null, routeName: string, args: unknown[]) {
   const request = args[0] as NextRequest | undefined;
   const english = /^en\b/i.test(request?.headers?.get?.("accept-language") ?? "");
