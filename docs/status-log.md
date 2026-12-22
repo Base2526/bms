@@ -1620,3 +1620,7 @@ Rules and limits: [stock-first-onboarding-th.md](business/stock-first-onboarding
   longer also shows the success message.
 - Checked on synthetic shops only: 507 pure files, 146 DB contract files on a throwaway database, the production build and
   91 PR browser smokes. `stock-transfers` failed once while four smokes ran in parallel, then passed three times alone.
+- Fixed an older bug found here: adjustments, reorder points, counts, transfers, demand records and stock policies
+  upper-cased the variant, so `60 ml` could get a second balance row `60 ML`. They now use the catalog's spelling, and a
+  branch requisition can transfer such a variant. Rows already split stay as they are
+  ([how to find them](business/inventory.md#variant-spelling-in-stock-work)). No migration.

@@ -18,6 +18,7 @@ import { beginTenantTx } from "./tenant";
 import { queryInTenantTx } from "./tenantQuery";
 import { assertNoQualityHold, LotQualityHoldError, type QualityHoldRejection } from "./lotQuality";
 import { recordMovement } from "./movements";
+import { resolveStockVariantCodeInTx } from "./productConfiguration";
 import { insertWithDailyDocNo } from "./dailyDocNo";
 import {
   inventoryIdempotency,
@@ -294,14 +295,13 @@ export async function recordCountItem(input: {
   idempotencyKey?: string | null;
   allowedLocationIds?: string[] | null;
 }): Promise<CountItemResult> {
-  const size = input.size.trim().toUpperCase();
   const counted = input.countedQty;
   if (!Number.isInteger(counted) || counted < 0 || counted > 2_147_483_647)
     return { status: "INVALID", reason: "จำนวนที่นับได้ไม่ถูกต้อง" };
   const idempotency = inventoryIdempotency("count.item", input.idempotencyKey, {
     countId: input.countId,
     sku: input.sku.trim(),
-    size,
+    size: input.size.trim().toUpperCase(),
     countedQty: counted,
     note: input.note?.trim() || null,
   });
@@ -380,6 +380,8 @@ export async function recordCountItem(input: {
       };
     }
 
+    const size = await resolveStockVariantCodeInTx(
+      { query: client.query.bind(client) }, input.tenantId, input.sku, input.size);
     const inv = await client.query<{ current_stock: number }>(
       `SELECT current_stock FROM bms_inventory
         WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4`,

@@ -77,7 +77,8 @@ Emergency Offline ของแอปมือถือเป็นคิวข�
 
 ## ข้อจำกัดที่รู้แล้ว
 
-- ตัวเลือกที่มีตัวพิมพ์เล็ก เช่น `60 ml`: ยอดตั้งต้นใช้ชื่อเดิมถูกต้อง แต่ปรับสต็อก นับ และโอน แปลงเป็นตัวพิมพ์ใหญ่ จึงอาจแยกเป็นอีกแถว
+- ร้านที่เคยปรับ นับ หรือโอนตัวเลือกตัวพิมพ์เล็กก่อนการแก้ อาจมียอดแยกเป็นสองแถวอยู่แล้ว ระบบไม่รวมให้เอง
+  ดูวิธีตรวจที่ [inventory.md](inventory.md#variant-spelling-in-stock-work)
 - บันทึกของเสียยังไม่มีคีย์กันกดซ้ำ และของกักกันจากการโอนยังไม่มีขั้นตอนนำออก
 - หน้านับค้นด้วย SKU เท่านั้น ยังไม่รับบาร์โค้ด
 - เมื่อมียอดขายใน BMS พอแล้ว สินค้าที่ขายนอกระบบอย่างเดียวอาจถูกจัดเป็นสินค้าไม่เคลื่อนไหว
@@ -86,4 +87,4 @@ Emergency Offline ของแอปมือถือเป็นคิวข�
 ## การทดสอบ
 
 `scripts/stock-first-contract.test.mts` · `scripts/stock-first-db-contract.test.mts` ·
-`scripts/stock-first-browser-smoke.mjs`
+`scripts/stock-first-browser-smoke.mjs` · `scripts/stock-variant-spelling-db-contract.test.mts`

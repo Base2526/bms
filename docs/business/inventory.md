@@ -129,6 +129,26 @@ An admin manual adjustment can carry a reason. It is stored in the movement note
 `REASON:<CODE> · detail` (`lib/bms/stockAdjustReasons.ts`): stock used in the shop, sold outside BMS,
 samples, corrections. A sale made outside BMS is never recorded as an order, and forecasts do not see it.
 
+### Variant spelling in stock work
+
+Selling and receiving find a balance by the exact variant code in the catalog. Manual adjustments, reorder
+points, counts, transfers, demand records and stock policies used to upper-case the code first, so working on
+`60 ml` created a second row, `60 ML`, that nothing sold from. They now use the catalog's own spelling
+(`resolveStockVariantCodeInTx`). An exact match wins, and a code the catalog has never seen is still upper-cased.
+
+Rows that were already split are not merged, because only a person can say which figure is real. This read-only
+query lists them:
+
+```sql
+SELECT tenant_id, location_id, product_sku, array_agg(size || ' = ' || current_stock || ' (reserved ' || reserved_stock || ')')
+  FROM bms_inventory
+ GROUP BY tenant_id, location_id, product_sku, lower(size)
+HAVING COUNT(*) > 1;
+```
+
+To fix one, count the shelf, then adjust each spelling to its real figure. Lot-tracked products need the lot
+workflow. Cancel and restart a draft count or transfer that was opened on the upper-case twin before the upgrade.
+
 ### Opening stock and stock-first shops (`10.177`)
 
 `/admin/opening-stock` records what a branch really has before a variant has any stock history. It is

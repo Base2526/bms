@@ -180,15 +180,30 @@ export async function resolveStoredVariantCodeInTx(
   client: QueryClient,
   tenantId: string,
   productSku: string,
-  code: string
+  code: string,
+  whenNew: string = code
 ): Promise<string> {
+  // The exact spelling wins: a shop that already has both "60 ml" and "60 ML" must reach each row.
   const existing = await client.query<{ code: string }>(
     `SELECT code FROM bms_product_variants
       WHERE tenant_id = $1 AND product_sku = $2 AND lower(code) = lower($3)
+      ORDER BY code = $3 DESC, code = upper($3) DESC, code
       LIMIT 1`,
     [tenantId, productSku, code]
   );
-  return existing.rows[0]?.code ?? code;
+  return existing.rows[0]?.code ?? whenNew;
+}
+
+/**
+ * The spelling a stock write must use. Selling and receiving find the balance by the catalog's exact
+ * code, so upper-casing "60 ml" here would move stock on a second row nobody sells from. A code the
+ * catalog has never seen is still upper-cased, as stock writes always did.
+ */
+export function resolveStockVariantCodeInTx(
+  client: QueryClient, tenantId: string, productSku: string, size: string
+): Promise<string> {
+  const typed = size.trim();
+  return resolveStoredVariantCodeInTx(client, tenantId, productSku, typed, typed.toUpperCase());
 }
 
 export async function listProductSalesSurfaces(
