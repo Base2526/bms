@@ -2,6 +2,25 @@
 -- บนเซิร์ฟเวอร์:  docker compose ... exec -T postgres psql -U <user> -d <db> < readiness.sql
 CREATE TEMP TABLE bms_schema_readiness AS
 WITH required(migration, kind, tbl, col, impact, expected) AS (VALUES
+    ('10.176__bms_inventory_restock_rls_fail_closed.sql', 'policy', 'bms_stock_transfers', 'bms_stock_transfers_tenant_isolation', 'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.176__bms_inventory_restock_rls_fail_closed.sql', 'policy', 'bms_stock_transfer_items', 'bms_stock_transfer_items_tenant_isolation', 'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.176__bms_inventory_restock_rls_fail_closed.sql', 'policy', 'bms_stock_counts', 'bms_stock_counts_tenant_isolation', 'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.176__bms_inventory_restock_rls_fail_closed.sql', 'policy', 'bms_stock_count_items', 'bms_stock_count_items_tenant_isolation', 'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.176__bms_inventory_restock_rls_fail_closed.sql', 'policy', 'bms_stock_transfer_item_lots', 'bms_stock_transfer_item_lots_tenant_isolation', 'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.176__bms_inventory_restock_rls_fail_closed.sql', 'policy', 'bms_restock_subscriptions', 'bms_restock_subscriptions_tenant_isolation', 'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.176__bms_inventory_restock_rls_fail_closed.sql', 'policy', 'bms_restock_deliveries', 'bms_restock_deliveries_tenant_isolation', 'Stock transfer, count and restock rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.145__bms_restaurant_kiosk_rls_scope.sql', 'policy', 'bms_restaurant_kiosks', 'bms_restaurant_kiosks_tenant_isolation', 'Restaurant Kiosk and submission rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.145__bms_restaurant_kiosk_rls_scope.sql', 'policy', 'bms_restaurant_kiosk_submissions', 'bms_restaurant_kiosk_submissions_tenant_isolation', 'Restaurant Kiosk and submission rows stay visible across shops whenever a query runs without a tenant context', '(tenant_id = (NULLIF(current_setting(''bms.tenant_id''::text, true), ''''::text))::uuid)'),
+    ('10.118__bms_inbox_self_availability.sql', 'function', 'bms_set_own_inbox_availability', 'uuid, uuid, boolean', 'Staff cannot switch their own Inbox availability on or off', NULL),
+    ('10.111__bms_pharmacist_license_admin_write.sql', 'function', 'bms_set_pharmacist_license', 'uuid, uuid, boolean, text', 'The shop Administrator cannot save a pharmacist licence, so no one can approve pharmacy guidance', NULL),
+    ('10.86__bms_master_reference_write_functions.sql', 'function', 'upsert_master_bank', 'uuid, text, text, text, text, text, boolean, integer, text, text', 'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data', NULL),
+    ('10.86__bms_master_reference_write_functions.sql', 'function', 'upsert_master_unit', 'uuid, text, text, text, text, text[], text, numeric, boolean, text, text', 'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data', NULL),
+    ('10.86__bms_master_reference_write_functions.sql', 'function', 'upsert_master_th_province', 'uuid, text, text, text, boolean, text, text', 'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data', NULL),
+    ('10.86__bms_master_reference_write_functions.sql', 'function', 'upsert_master_th_district', 'uuid, text, text, text, text, boolean, text, text', 'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data', NULL),
+    ('10.86__bms_master_reference_write_functions.sql', 'function', 'upsert_master_th_subdistrict', 'uuid, text, text, text, text, text, text, boolean, text, text', 'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data', NULL),
+    ('10.86__bms_master_reference_write_functions.sql', 'function', 'upsert_master_carrier', 'uuid, text, text, text, text, text, text, text, boolean, text, text', 'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data', NULL),
+    ('10.86__bms_master_reference_write_functions.sql', 'function', 'ensure_master_province_shipping_zone', 'text, text', 'Platform Admin cannot edit banks, units, Thai addresses or carriers in Master data', NULL),
+    ('10.47__bms_guidance_approval_license_lock.sql', 'function', 'bms_lock_guidance_pharmacist_license', 'uuid, uuid', 'Approving pharmacy guidance, protocols or product policies fails for every pharmacist', NULL),
     ('10.167__bms_retention_campaigns.sql', 'table', 'bms_retention_marketing_consents', NULL, 'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records', NULL),
     ('10.167__bms_retention_campaigns.sql', 'table', 'bms_retention_campaigns', NULL, 'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records', NULL),
     ('10.167__bms_retention_campaigns.sql', 'table', 'bms_retention_campaign_recipients', NULL, 'Reviewed retention campaigns and opt-out require explicit consent, recipient and outcome records', NULL),
@@ -462,6 +481,14 @@ SELECT r.*,
                  OR EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid=to_regclass('public.' || r.tbl)
                             AND c.conname=r.col AND c.contype='c' AND c.convalidated
                             AND position(r.expected in pg_get_constraintdef(c.oid))>0)
+            WHEN r.kind = 'policy' THEN to_regclass('public.' || r.tbl) IS NULL
+                 OR EXISTS (SELECT 1 FROM pg_policies p
+                             WHERE p.schemaname='public' AND p.tablename=r.tbl AND p.policyname=r.col
+                               AND position(r.expected in p.qual)>0 AND position(r.expected in p.with_check)>0)
+            WHEN r.kind = 'function' THEN
+                 EXISTS (SELECT 1 FROM pg_proc f JOIN pg_roles app ON app.rolname='bms_app'
+                          WHERE f.oid=to_regprocedure('public.' || r.tbl || '(' || r.col || ')')
+                            AND has_function_privilege(app.oid, f.oid, 'EXECUTE'))
             -- คอลัมน์ของตารางที่ยังไม่มี ไม่ต้องรายงานซ้ำ — แถวของตารางรายงานไปแล้ว
             ELSE to_regclass('public.' || r.tbl) IS NULL
                  OR EXISTS (SELECT 1 FROM information_schema.columns c
@@ -473,6 +500,8 @@ SELECT r.*,
 SELECT migration AS "ไฟล์ที่ยังไม่ได้รัน",
        CASE WHEN kind = 'table' THEN 'ไม่มีตาราง ' || tbl
             WHEN kind = 'constraint' THEN 'Constraint missing or incompatible: ' || tbl || '.' || col
+            WHEN kind = 'policy' THEN 'policy ไม่ใช่รุ่นที่ต้องใช้: ' || tbl || '.' || col
+            WHEN kind = 'function' THEN 'ไม่มีฟังก์ชัน หรือ bms_app เรียกไม่ได้: ' || tbl || '(' || col || ')'
             ELSE 'ไม่มีคอลัมน์ ' || tbl || '.' || col END AS "ของที่ขาด",
        impact AS "ผลถ้าไม่รัน"
   FROM bms_schema_readiness WHERE NOT ok ORDER BY migration, tbl, col;

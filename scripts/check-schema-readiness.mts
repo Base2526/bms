@@ -77,6 +77,8 @@ function explainConnectionFailure(error: any): string[] {
 let tables: Set<string>;
 let columns: Set<string>;
 let constraints: Map<string,string>;
+let policies: Map<string,{qual:string|null;with_check:string|null}>;
+let functions: Set<string>;
 try {
   tables = new Set(
     (await query<{ tablename: string }>(
@@ -92,6 +94,17 @@ try {
     )).rows.map((row) => row.key)
   );
   constraints=new Map((await query<{key:string;definition:string}>(`SELECT t.relname||'.'||c.conname key,pg_get_constraintdef(c.oid) definition FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND c.contype='c' AND c.convalidated`)).rows.map(row=>[row.key,row.definition]));
+  policies = new Map((await query<{ key: string; qual: string | null; with_check: string | null }>(
+    `SELECT tablename || '.' || policyname AS key, qual, with_check FROM pg_policies WHERE schemaname = 'public'`
+  )).rows.map((row) => [row.key, row]));
+  // เทียบด้วย to_regprocedure เหมือนไฟล์ .sql จึงไม่ต้องเดารูปแบบชื่อชนิดข้อมูล
+  const wanted = MIGRATIONS.flatMap((migration) => migration.needs)
+    .flatMap((need) => need.kind === "function" ? [`${need.name}(${need.args})`] : []);
+  functions = new Set((await query<{ key: string }>(
+    `SELECT w.key FROM unnest($1::text[]) AS w(key) JOIN pg_roles app ON app.rolname = 'bms_app'
+      WHERE to_regprocedure('public.' || w.key) IS NOT NULL
+        AND has_function_privilege(app.oid, to_regprocedure('public.' || w.key)::oid, 'EXECUTE')`, [wanted]
+  )).rows.map((row) => row.key));
 } catch (error: any) {
   console.log("❌ ต่อฐานข้อมูลไม่ได้ — ยังไม่ได้ตรวจอะไรเลย");
   for (const line of explainConnectionFailure(error)) console.log(`   ${line}`);
@@ -109,12 +122,19 @@ const missingFiles: Migration[] = [];
 console.log("ตรวจ schema เทียบกับสิ่งที่โค้ดชุดนี้ต้องใช้\n");
 
 for (const migration of MIGRATIONS) {
-  const missing = migration.needs.filter((need) =>
-    need.kind === "table"
-      ? !tables.has(need.name)
-      // คอลัมน์ของตารางที่ยังไม่มี ไม่ต้องรายงานซ้ำ — ไฟล์ที่สร้างตารางนั้นจะถูกรายงานเอง
-      : tables.has(need.table) && (need.kind==='constraint'?!constraints.get(`${need.table}.${need.name}`)?.includes(need.contains):!columns.has(`${need.table}.${need.name}`))
-  );
+  const missing = migration.needs.filter((need) => {
+    if (need.kind === "table") return !tables.has(need.name);
+    if (need.kind === "function") return !functions.has(`${need.name}(${need.args})`);
+    // ของที่อยู่บนตารางที่ยังไม่มี ไม่ต้องรายงานซ้ำ — ไฟล์ที่สร้างตารางนั้นจะถูกรายงานเอง
+    if (!tables.has(need.table)) return false;
+    const key = `${need.table}.${need.name}`;
+    if (need.kind === "constraint") return !constraints.get(key)?.includes(need.contains);
+    if (need.kind === "policy") {
+      const policy = policies.get(key);
+      return !policy?.qual?.includes(need.contains) || !policy.with_check?.includes(need.contains);
+    }
+    return !columns.has(key);
+  });
   if (!missing.length) {
     console.log(`✅ ${migration.file}`);
     continue;
@@ -123,7 +143,11 @@ for (const migration of MIGRATIONS) {
   console.log(`❌ ${migration.file}`);
   console.log(`   ผลถ้าไม่รัน: ${migration.impact}`);
   for (const need of missing) {
-    console.log(need.kind === "table" ? `   - ไม่มีตาราง ${need.name}` : need.kind==='constraint'?`   - Constraint missing or incompatible: ${need.table}.${need.name}`:`   - ไม่มีคอลัมน์ ${need.table}.${need.name}`);
+    console.log(need.kind === "table" ? `   - ไม่มีตาราง ${need.name}`
+      : need.kind === "constraint" ? `   - Constraint missing or incompatible: ${need.table}.${need.name}`
+      : need.kind === "policy" ? `   - policy ไม่ใช่รุ่นที่ต้องใช้: ${need.table}.${need.name}`
+      : need.kind === "function" ? `   - ไม่มีฟังก์ชัน หรือ bms_app เรียกไม่ได้: ${need.name}(${need.args})`
+      : `   - ไม่มีคอลัมน์ ${need.table}.${need.name}`);
   }
 }
 

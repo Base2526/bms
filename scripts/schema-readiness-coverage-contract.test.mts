@@ -57,6 +57,19 @@ test("ของที่ลิสต์บอกให้ตรวจ ต้อ�
       } else if(need.kind==='constraint') {
         const blocks=sql.match(new RegExp(`ALTER TABLE\\s+(?:public\\.)?${need.table}\\b[\\s\\S]*?;`,'gi'))??[];
         assert.ok(blocks.some(block=>new RegExp(`ADD CONSTRAINT\\s+${need.name}\\b`,'i').test(block)&&block.includes(need.contains)),`${migration.file} must establish the required constraint definition`);
+      } else if (need.kind === "policy") {
+        // ชื่อ policy อาจประกอบจากชื่อตารางใน DO block — ต้องเห็นทั้งตารางและรูปแบบชื่อในไฟล์นี้
+        const code = stripSqlComments(sql);
+        assert.match(code, /CREATE POLICY/i, `${migration.file} ไม่ได้สร้าง policy`);
+        assert.ok(new RegExp(`CREATE POLICY\\s+${need.name}\\s+ON\\s+${need.table}\\b`, "i").test(code)
+          || (code.includes(`'${need.table}'`) && code.includes("'_tenant_isolation'")
+            && need.name === `${need.table}_tenant_isolation`),
+        `${migration.file} ไม่ได้สร้าง policy ${need.name}`);
+      } else if (need.kind === "function") {
+        const signature = need.args.replace(/\s+/g, "").toLowerCase();
+        const grants = [...stripSqlComments(sql).matchAll(/GRANT EXECUTE ON FUNCTION\s+(?:public\.)?(\w+)\s*\(([^)]*)\)\s+TO\s+bms_app/gi)]
+          .map((grant) => `${grant[1]}(${grant[2].replace(/\s+/g, "").toLowerCase()})`);
+        assert.ok(grants.includes(`${need.name}(${signature})`), `${migration.file} ไม่ได้ให้ bms_app เรียก ${need.name}(${need.args})`);
       } else {
         // ผูกคอลัมน์กับตารางของมันเสมอ — ไฟล์เดียวแก้ได้หลายตาราง ถ้าเจอคำว่า ADD COLUMN
         // ลอย ๆ ที่ไหนก็ได้ในไฟล์ ด่านนี้จะยืนยันได้แค่ "มีคำนี้อยู่" ไม่ใช่ "เพิ่มให้ตารางนี้"
@@ -139,7 +152,7 @@ test("คอลัมน์ที่ createOrderInTx เขียนทุกบ
 /** ตัดคอมเมนต์ก่อนอ่านเสมอ — บล็อก ROLLBACK ท้าย migration มีชื่อตาราง/คอลัมน์อยู่เต็ม */
 const stripSqlComments = (sql: string) => sql.replace(/--.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
 
-type SchemaChange = { tables: string[]; columns: Array<{ table: string; name: string }> };
+type SchemaChange = { tables: string[]; columns: Array<{ table: string; name: string }>; behavior: string[] };
 const schemaChanges = new Map<string, SchemaChange>(migrationFiles.map((file) => {
   const sql = stripSqlComments(readFileSync(path.join(MIGRATION_DIR, file), "utf8"));
   return [file, {
@@ -148,6 +161,8 @@ const schemaChanges = new Map<string, SchemaChange>(migrationFiles.map((file) =>
     columns: [...sql.matchAll(/ALTER TABLE\s+(?:IF EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?(\w+)([^;]*);/gi)]
       .flatMap((alter) => [...alter[2].matchAll(/ADD COLUMN\s+(?:IF NOT EXISTS\s+)?(\w+)/gi)]
         .map((column) => ({ table: alter[1], name: column[1] }))),
+    behavior: [...sql.matchAll(/CREATE\s+(?:OR REPLACE\s+)?(POLICY|FUNCTION|TRIGGER)\s+(?:public\.)?(%?\w+)/gi)]
+      .map((match) => `${match[1].toUpperCase()} ${match[2]}`),
   }] as const;
 }));
 
@@ -155,12 +170,12 @@ const declaredFiles = new Set(MIGRATIONS.map((migration) => migration.file));
 /** ไม่มีบันทึกว่า production มีไฟล์ใดหลัง 9.93 — ตั้งแต่จุดนี้จึงห้ามเดาว่า "น่าจะรันแล้ว" */
 const FIRST_UNRECORDED: [number, number] = [9, 94];
 
-test("migration ที่สร้างตารางหรือเพิ่มคอลัมน์ ต้องถูกตรวจ หรือถูกยกเว้นพร้อมเหตุผล", () => {
+test("migration ที่สร้างตาราง คอลัมน์ policy หรือฟังก์ชัน ต้องถูกตรวจ หรือถูกยกเว้นพร้อมเหตุผล", () => {
   const undecided = migrationFiles
     .filter((file) => isAtLeast(version(file), FIRST_UNRECORDED))
     .filter((file) => {
       const change = schemaChanges.get(file)!;
-      return change.tables.length > 0 || change.columns.length > 0;
+      return change.tables.length > 0 || change.columns.length > 0 || change.behavior.length > 0;
     })
     .filter((file) => !declaredFiles.has(file) && !Object.hasOwn(READINESS_EXEMPTIONS, file));
   assert.deepEqual(undecided, [],
@@ -235,4 +250,21 @@ test("คอลัมน์ที่ INSERT ของเส้นทางเง
     }
   }
   assert.deepEqual([...new Set(missing)], []);
+});
+
+test("ฟังก์ชันที่แอปเรียกตรง ต้องถูกตรวจด้วยไฟล์ล่าสุดที่ให้สิทธิ์ bms_app หรือไฟล์นั้นถูกยกเว้น", () => {
+  // ตารางของไฟล์เดียวกันอาจถูกสร้างไว้ก่อนแล้ว แต่ฟังก์ชันมาทีหลัง — readiness เดิมจึงตอบว่าครบ
+  const grantedBy = new Map<string, string>();
+  for (const file of migrationFiles) {
+    if (!isAtLeast(version(file), FIRST_UNRECORDED)) continue;
+    const change = schemaChanges.get(file)!;
+    if (change.tables.length || change.columns.length) continue;
+    const sql = stripSqlComments(readFileSync(path.join(MIGRATION_DIR, file), "utf8"));
+    for (const grant of sql.matchAll(/GRANT EXECUTE ON FUNCTION\s+(?:public\.)?(\w+)/gi)) grantedBy.set(grant[1], file);
+  }
+  assert.ok(grantedBy.size >= 8, `อ่านฟังก์ชันได้แค่ ${grantedBy.size} ตัว — regex น่าจะพลาด`);
+  const checked = new Set(MIGRATIONS.flatMap((migration) => migration.needs)
+    .flatMap((need) => need.kind === "function" ? [need.name] : []));
+  const missing = [...grantedBy].filter(([name, file]) => !checked.has(name) && !Object.hasOwn(READINESS_EXEMPTIONS, file));
+  assert.deepEqual(missing, []);
 });

@@ -97,7 +97,7 @@ test("a board-game table cannot be opened or closed against a database the check
   // รู้ว่ามี migration ใหม่เพิ่มเข้ามา ซึ่งเป็นรูปของความล้มเหลวที่เงียบที่สุด
   const declaredTables = new Set(
     MIGRATIONS.flatMap((migration) =>
-      migration.needs.map((need) => (need.kind === "table" ? need.name : need.table))),
+      migration.needs.map((need) => ("table" in need ? need.table : need.name))),
   );
 
   // ตารางที่เส้นทางหลักของโต๊ะแตะแบบไม่มีเงื่อนไข: เปิด · อ่าน · ปิดกลุ่ม · ปิดโต๊ะ · ยกเลิก
