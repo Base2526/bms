@@ -888,8 +888,9 @@ question type and language, with a text **its own licensed pharmacist approved**
   even then the 3 seeded protocols ship `enabled=false`/`clinically_approved=false` — a
   pharmacist must review and flip a protocol's `enabled` flag (via
   `bmsSetPharmacyProtocolEnabled`) before any live intake can start.
-- **Cron `POST /api/bms/pharmacy/assessments/expire-stale` is not yet scheduled** (same gap
-  as every other cron endpoint in this codebase — ready, just not automated).
+- **Cron `POST /api/bms/pharmacy/assessments/expire-stale` runs daily** in both scheduler
+  manifests (job `pharmacy-expire-stale`). While `PHARMACY_INTAKE_ENABLED` is off it answers
+  `skipped`, changes nothing and records no run.
 - **`/admin/pharmacy-queue`'s sidebar badge counts `riskLevel=EMERGENCY` cases regardless of
   open/closed status** (the read API doesn't support a multi-status filter yet) — an
   approximate signal like several other sidebar badges in this codebase, not exact.

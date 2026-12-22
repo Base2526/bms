@@ -259,7 +259,7 @@ Details per channel: [../integrations/](../integrations/).
 Routes using `authorizeCronRequest()` require header `x-cron-secret` matching
 `BMS_CRON_SECRET`; an unset secret fails closed with 503 and a wrong header returns 401. Exactly
 one scheduler owner should call them: the opt-in Docker `scheduler` service (registry
-`apps/web/scheduler/jobs.json`, 22 jobs: 16 every 15 minutes, 6 daily) or the GitHub Action
+`apps/web/scheduler/jobs.json`, 25 jobs: 16 every 15 minutes, 1 hourly, 8 daily) or the GitHub Action
 `.github/workflows/bms-cron.yml` with repository variable `BMS_CRON_RUNNER=github` — see
 [scheduler.md](scheduler.md). Other routes remain visible as ready-but-unscheduled on
 `/admin/operations-schedule`.
