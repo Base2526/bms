@@ -94,10 +94,10 @@ const DEFINITIONS: OperationDefinition[] = [
     docsPath: "docs/business/support-diagnostics.md",
     triggerHint: "POST /api/bms/support-diagnostics/purge-expired",
     purposeFallback: "Physically delete expired private diagnostic bundles and soft-delete their file records.",
-    whenFallback: "Recommended daily",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Daily",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/support-diagnostics/purge-expired",
-    evidenceFallback: "Cron endpoint is available, but no repository-level scheduler is configured.",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
   },
   {
     key: "release-expired",
@@ -107,10 +107,10 @@ const DEFINITIONS: OperationDefinition[] = [
     docsPath: "docs/architecture/api.md",
     triggerHint: "POST /api/bms/orders/release-expired?minutes=30",
     purposeFallback: "Cancel stale RESERVED orders and return reserved stock.",
-    whenFallback: "Recommended every 5 minutes",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Every 15 minutes",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/orders/release-expired?minutes=30",
-    evidenceFallback: "Cron endpoint is available, but no repository-level scheduler is configured.",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
   },
   {
     key: "menu-availability-reset",
@@ -230,6 +230,45 @@ const DEFINITIONS: OperationDefinition[] = [
     evidenceFallback: "Called by the frequent matrix in .github/workflows/bms-cron.yml.",
   },
   {
+    key: "board-game-reservation-reminders",
+    name: "Board-game Reservation Reminders",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/board-game/reservations/remind/route.ts",
+    docsPath: "docs/business/board-game-cafe.md",
+    triggerHint: "POST /api/bms/board-game/reservations/remind",
+    purposeFallback: "Remind customers of confirmed board-game reservations before arrival.",
+    whenFallback: "Every 15 minutes",
+    statusFallback: "Scheduled",
+    triggerFallback: "Selected Docker or GitHub scheduler",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
+  },
+  {
+    key: "ai-request-history-retention",
+    name: "AI Request History Retention",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/ai/history/purge-expired/route.ts",
+    docsPath: "docs/ai/quality.md",
+    triggerHint: "POST /api/bms/ai/history/purge-expired",
+    purposeFallback: "Delete AI request history after its retention period.",
+    whenFallback: "Daily",
+    statusFallback: "Scheduled",
+    triggerFallback: "Authenticated paginated retention worker",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
+  },
+  {
+    key: "pharmacy-expire-stale",
+    name: "Pharmacy Stale Case Expiry",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/pharmacy/assessments/expire-stale/route.ts",
+    docsPath: "apps/web/lib/bms/pharmacy/README.md",
+    triggerHint: "POST /api/bms/pharmacy/assessments/expire-stale",
+    purposeFallback: "Close pharmacy cases left open past their expiry. Does nothing while pharmacy intake is disabled.",
+    whenFallback: "Daily",
+    statusFallback: "Scheduled",
+    triggerFallback: "Selected Docker or GitHub scheduler",
+    evidenceFallback: "Both scheduler manifests include this job; it records no run while PHARMACY_INTAKE_ENABLED is false.",
+  },
+  {
     key: "board-game-pass-renewals",
     name: "Board-game Pass Renewals",
     kind: "Cron Endpoint",
@@ -251,11 +290,10 @@ const DEFINITIONS: OperationDefinition[] = [
     triggerHint: "POST /api/bms/loyalty/maintenance",
     purposeFallback:
       "Expire overdue loyalty points (FIFO) and re-evaluate membership tiers for every shop with the program enabled.",
-    whenFallback: "Recommended daily (e.g. 03:00)",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Daily",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/loyalty/maintenance",
-    evidenceFallback:
-      "Cron endpoint is available and idempotent, but no repository-level scheduler is configured — points do not expire until it runs.",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
   },
   {
     key: "channel-health",
@@ -265,10 +303,10 @@ const DEFINITIONS: OperationDefinition[] = [
     docsPath: "docs/architecture/system.md",
     triggerHint: "POST /api/bms/channels/check-health",
     purposeFallback: "Detect channels with no inbound events for too long and flag them for ops.",
-    whenFallback: "Recommended daily",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Daily",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/channels/check-health",
-    evidenceFallback: "Cron endpoint is available, but no repository-level scheduler is configured.",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
   },
   {
     key: "ai-health",
@@ -278,10 +316,10 @@ const DEFINITIONS: OperationDefinition[] = [
     docsPath: "docs/architecture/system.md",
     triggerHint: "POST /api/bms/ai/check-health",
     purposeFallback: "Run real provider checks and update shared AI health status.",
-    whenFallback: "Recommended hourly",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Daily",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/ai/check-health",
-    evidenceFallback: "Cron endpoint is available, but no repository-level scheduler is configured.",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
   },
   {
     key: "report-digest",
@@ -345,10 +383,10 @@ const DEFINITIONS: OperationDefinition[] = [
     triggerHint: "POST /api/bms/followups/run",
     purposeFallback:
       "Schedule new follow-up jobs for idle conversations, then process due jobs and record the outcomes.",
-    whenFallback: "Recommended every 2-5 minutes",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Every 15 minutes",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/followups/run",
-    evidenceFallback: "Cron endpoint is available, but no repository-level scheduler is configured.",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
   },
   {
     key: "carrier-tracking-sync",
@@ -358,10 +396,10 @@ const DEFINITIONS: OperationDefinition[] = [
     docsPath: "docs/architecture/api.md",
     triggerHint: "POST /api/bms/shipping/sync-carriers",
     purposeFallback: "Refresh active Flash/Kerry shipment statuses from configured carrier adapters.",
-    whenFallback: "Recommended every 15 minutes",
-    statusFallback: "Ready but unscheduled",
+    whenFallback: "Every 15 minutes",
+    statusFallback: "Scheduled",
     triggerFallback: "POST /api/bms/shipping/sync-carriers",
-    evidenceFallback: "Cron endpoint is available, but no repository-level scheduler is configured.",
+    evidenceFallback: "Both scheduler manifests include this job; inspect run history to verify execution.",
   },
 ];
 
@@ -497,7 +535,8 @@ async function buildRouteRow(def: OperationDefinition): Promise<OperationSchedul
 
 const SCHEDULER_EVIDENCE = "Configured in apps/web/scheduler/jobs.json. Enable the Docker scheduler profile OR set GitHub BMS_CRON_RUNNER=github. Configuration is not proof of execution; check run history.";
 function schedulerWhen(group: string): string {
-  return group === "daily" ? "Daily at 20:00 UTC (03:00 Asia/Bangkok)" : "Every 15 minutes (UTC)";
+  if (group === "daily") return "Daily at 20:00 UTC (03:00 Asia/Bangkok)";
+  return group === "hourly" ? "Hourly, on the hour (UTC)" : "Every 15 minutes (UTC)";
 }
 
 function buildFallbackRow(def: OperationDefinition): OperationScheduleRow {

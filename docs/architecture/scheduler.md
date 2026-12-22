@@ -6,7 +6,7 @@ production follow-up, `runMaterialFollowups()` claims confirmed plans with SKIP 
 supply or due plan review, and deduplicates by plan version. Failure contributes to the same job
 failure record. No supplier calls, stock receipt, external messages or new environment knobs.
 
-The opt-in `scheduler` Compose service runs 22 authenticated BMS cron APIs. The flag-off e-Tax
+The opt-in `scheduler` Compose service runs 25 authenticated BMS cron APIs. The flag-off e-Tax
 submission endpoint uses the same cron guard and job history, but remains deliberately unscheduled
 until a verified signing/submission provider and rollout gate exist.
 It owns timing and dispatch only: all SQL, tenant selection, permissions, business rules,
@@ -50,13 +50,15 @@ the actual cron response is checked separately. No secret, response body or cust
 ## Schedule and failure semantics
 
 `apps/web/scheduler/jobs.json` is the Docker schedule registry. A contract test checks exact
-name/path/group parity with the existing GitHub workflow.
+name/path/group parity with the existing GitHub workflow. `scripts/scheduled-jobs-coverage-contract.test.mts`
+additionally fails when a cron-guarded route is neither scheduled nor exempt with a reason, or when
+`/admin/operations-schedule` disagrees with this registry.
 
 | Group | UTC schedule | Bangkok time | Jobs |
 | --- | --- | --- | --- |
 | frequent | Every 15 minutes | Every 15 minutes | 16 order, follow-up, shipping, menu, delivery, board-game, tax-request email and operation-checklist jobs |
 | hourly | Top of each hour | Top of each hour | Report digest (each tenant's configured local send hour is checked by the Web service) |
-| daily | 20:00 | 03:00 next day | Loyalty maintenance, channel health, AI health, inventory intelligence, answer-evidence retention |
+| daily | 20:00 | 03:00 next day | Loyalty maintenance, channel health, AI health, inventory intelligence, answer-evidence retention, AI request-history retention, support-diagnostics retention, pharmacy stale-case expiry (answers `skipped` while `PHARMACY_INTAKE_ENABLED` is off) |
 
 Polling is every 10 seconds with at most three concurrent requests. Startup/recovery catches up
 only the latest quarter-hour, hourly and daily period, including the previous UTC day's daily slot before
@@ -71,7 +73,7 @@ oldest sweep first, SKIP LOCKED). Recipient and configured/on-duty supervisor no
 an unchanged sweep does not resend. Failure counts cover schedules, checklist follow-up and handovers;
 a failed tenant does not undo other commits.
 There is no external notification provider or new scheduler job.
-A first deployment can therefore run all 22 jobs
+A first deployment can therefore run all 25 jobs
 soon after startup rather than waiting for the next daily boundary.
 
 Before any POST, one Redis Lua command claims both the job's UTC slot and an in-flight lease.
@@ -110,7 +112,7 @@ even with HTTP 200. The final `warnings` count distinguishes this from a clean r
 success and container health do not assert that every domain item/provider succeeded.
 
 Every dispatch has a `runId`, and every page a separate `requestId`. Web accepts only valid UUIDs
-on the 22 registered cron paths for correlation. These headers grant no authority; the existing
+on the 25 registered cron paths for correlation. These headers grant no authority; the existing
 cron-secret guard still decides whether the handler may execute. AsyncLocalStorage isolates
 simultaneous requests. When `recordJobRun()` inserts history, Web returns `x-bms-job-run-id`;
 on a recognized error it also returns a safe machine code such as SQLSTATE `42703`.
