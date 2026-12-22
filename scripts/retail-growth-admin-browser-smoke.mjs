@@ -94,7 +94,9 @@ try {
         await page.getByRole("textbox", { name: lang === "en" ? "Exact message body" : "ข้อความที่จะส่งจริง" })
           .fill("FAKE staff reviewed message for this shop.");
         await page.getByRole("button", { name: lang === "en" ? "Save draft" : "บันทึกฉบับรอตรวจ" }).click();
-        await page.waitForFunction(() => document.body.textContent?.includes("DRAFT"), null, { timeout: 10000 });
+        // The operator sees the translated status in the result notice, not the DRAFT code.
+        await page.locator(".ant-message-notice").getByText(lang === "en" ? "Draft" : "ฉบับรอตรวจ", { exact: true })
+          .waitFor({ timeout: 10000 });
         assert.ok(mutations.some(query => query.includes("bmsCreateRetentionCampaignDraft")), "draft command missing");
       } else {
         await page.getByRole("button", { name: lang === "en" ? "Review" : "ตรวจคำขอ" }).click();
