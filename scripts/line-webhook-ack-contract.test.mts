@@ -182,6 +182,7 @@ test("unverified or token-mismatched identity never claims a text event or guess
     for (const botSync of [async () => ({ ok: false }), async () => { throw new Error("FAKE cache failed"); }]) {
       const h = webhookHarness("line", { lineBotExtra: extra, botSync });
       assert.equal((await h.post()).status, 503);
+      assert.equal(h.calls.routeFailures.length, 1, "a 503 leaves a log trace");
       assert.equal(h.calls.claims.length, 0);
       assert.equal(h.calls.pipeline.length, 0);
       assert.equal(h.calls.deliveries.length, 0);
