@@ -9,7 +9,8 @@ import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
 import { operatorMessage } from "@/lib/operatorMessage";
-import { bangkokDateKey } from "@/lib/date";
+import { bangkokDateKey, formatDate } from "@/lib/date";
+import { launchLabel, launchLabels } from "@/lib/bms/restaurantLaunchLabels";
 
 const Q = gql`query RestaurantLaunchPlans($locationId:ID){
   bmsRestaurantLaunchPlans(locationId:$locationId){id locationId title createdAt updatedAt scenarios{id title currentVersion currency input projection updatedAt}}
@@ -62,15 +63,15 @@ export default function RestaurantPlanningPage() {
 
   const compareRows = useMemo(() => plans.flatMap(plan => plan.scenarios.map(scenario => ({
     key: scenario.id, plan: plan.title, scenario: scenario.title, version: scenario.currentVersion, currency: scenario.currency,
-    status: scenario.projection?.status,
+    status: launchLabel(scenario.projection?.status, lang),
     startup: scenario.projection?.startupCostTotal,
     firstCash: scenario.projection?.months?.[0]?.closingCash ?? null,
     lastCash: scenario.projection?.months?.at(-1)?.closingCash ?? null,
-    runway: scenario.projection?.runwayStatus,
+    runway: launchLabel(scenario.projection?.runwayStatus, lang),
     breakEven: scenario.projection?.economics?.breakEvenSalesPerMonth ?? null,
-    payback: scenario.projection?.economics ? (scenario.projection.economics.paybackMonth ?? scenario.projection.economics.paybackStatus) : null,
-    capacity: scenario.projection?.economics?.capacityStatus ?? null,
-  }))), [plans]);
+    payback: scenario.projection?.economics ? (scenario.projection.economics.paybackMonth ?? launchLabel(`PAYBACK_${scenario.projection.economics.paybackStatus}`, lang)) : null,
+    capacity: launchLabel(scenario.projection?.economics?.capacityStatus, lang) || null,
+  }))), [plans, lang]);
 
   const beginNewPlan = () => {
     setPlanId(null); setScenarioId(null); setExpectedVersion(0);
@@ -120,23 +121,25 @@ export default function RestaurantPlanningPage() {
       const projection = result.projection;
       Modal.confirm({
         title: t("restaurant_launch.confirm_title"),
-        content: <div><p>{t("restaurant_launch.confirm_body")}</p><p>{t("restaurant_launch.status")}: {projection.status} · {t("restaurant_launch.runway")}: {projection.runwayStatus}</p>
+        content: <div><p>{t("restaurant_launch.confirm_body")}</p><p>{t("restaurant_launch.status")}: {launchLabel(projection.status, lang)} · {t("restaurant_launch.runway")}: {launchLabel(projection.runwayStatus, lang)}</p>
           <p>{t("restaurant_launch.initial_investment")}: {moneyText(input.initialInvestment)}</p>
-          {projection.incompleteReasons?.length > 0 && <Typography.Text type="warning">{projection.incompleteReasons.join(", ")}</Typography.Text>}</div>,
+          {projection.incompleteReasons?.length > 0 && <Typography.Text type="warning">{launchLabels(projection.incompleteReasons, lang)}</Typography.Text>}</div>,
         okText: t("restaurant_launch.save"), cancelText: t("common.cancel"),
         onOk: async () => {
-          const result = await save({ variables: { input: {
-            planId, scenarioId, locationId, planTitle: values.planTitle, scenarioTitle: values.scenarioTitle,
-            expectedVersion, requestId: crypto.randomUUID(), input, confirmed: true,
-          } } });
-          const outcome = result.data?.bmsSaveRestaurantLaunchScenario;
-          if (outcome?.status === "SAVED") {
-            message.success(t("restaurant_launch.saved"));
-            setPlanId(outcome.planId); setScenarioId(outcome.scenarioId); setExpectedVersion(Number(outcome.version ?? 0));
-            await plansQuery.refetch({ locationId });
-          } else if (outcome?.status === "VERSION_CONFLICT") message.error(t("restaurant_launch.conflict"));
-          else if (outcome?.status === "REJECTED" && outcome.errorCode) message.error(operatorMessage(outcome.errorCode, t, "write"));
-          else message.error(t("restaurant_launch.invalid"));
+          try {
+            const result = await save({ variables: { input: {
+              planId, scenarioId, locationId, planTitle: values.planTitle, scenarioTitle: values.scenarioTitle,
+              expectedVersion, requestId: crypto.randomUUID(), input, confirmed: true,
+            } } });
+            const outcome = result.data?.bmsSaveRestaurantLaunchScenario;
+            if (outcome?.status === "SAVED") {
+              message.success(t("restaurant_launch.saved"));
+              setPlanId(outcome.planId); setScenarioId(outcome.scenarioId); setExpectedVersion(Number(outcome.version ?? 0));
+              await plansQuery.refetch({ locationId });
+            } else if (outcome?.status === "VERSION_CONFLICT") message.error(t("restaurant_launch.conflict"));
+            else if (outcome?.status === "REJECTED" && outcome.errorCode) message.error(operatorMessage(outcome.errorCode, t, "write"));
+            else message.error(t("restaurant_launch.invalid"));
+          } catch (error) { message.error(operatorMessage(error, t, "write")); }
         },
       });
     } catch (error) { message.error(operatorMessage(error, t, "write")); }
@@ -157,7 +160,7 @@ export default function RestaurantPlanningPage() {
     form.setFieldsValue(patch);
     message.info(t("restaurant_launch.baseline_used"));
   };
-  return <div style={{ padding: 24, display: "grid", gap: 16 }}>
+  return <div style={{ padding: 24, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
     <AdminPageHeader title={t("restaurant_launch.title")} />
     <Alert type="info" showIcon message={t("restaurant_launch.scope")} />
     <Card size="small" title={t("restaurant_launch.related_title")}>
@@ -193,11 +196,11 @@ export default function RestaurantPlanningPage() {
           {[row.suggestion.averageTicket && `${t("restaurant_launch.average_ticket")} ${row.suggestion.averageTicket}`,
             row.suggestion.transactionsPerDay != null && `${t("restaurant_launch.transactions")} ${row.suggestion.transactionsPerDay}`,
             row.suggestion.variableCostPercent && `${t("restaurant_launch.variable_cost")} ${row.suggestion.variableCostPercent}`].filter(Boolean).join(" · ") || "—"}
-          {row.suggestion.reasons?.length > 0 && <div><Typography.Text type="warning" style={{ fontSize: 12 }}>{row.suggestion.reasons.join(", ")}</Typography.Text></div>}
+          {row.suggestion.reasons?.length > 0 && <div><Typography.Text type="warning" style={{ fontSize: 12 }}>{launchLabels(row.suggestion.reasons, lang)}</Typography.Text></div>}
         </Typography.Text> },
         { title: "", render: (_: unknown, row: any) => canEdit ? <Button size="small" onClick={() => applyBaseline(row)}>{t("restaurant_launch.baseline_use")}</Button> : null },
       ]} />}
-      {baselineData && <Typography.Paragraph type="secondary" style={{ marginTop: 8, fontSize: 12 }}>{baselineData.caveat}</Typography.Paragraph>}
+      {baselineData && <Typography.Paragraph type="secondary" style={{ marginTop: 8, fontSize: 12 }}>{t("restaurant_launch.baseline_caveat")}</Typography.Paragraph>}
     </Card>
     {plansQuery.error && <Alert type="error" showIcon message={t("restaurant_launch.loading_error")} description={operatorMessage(plansQuery.error, t)} />}
     <Card>
@@ -219,7 +222,7 @@ export default function RestaurantPlanningPage() {
           { title: t("restaurant_launch.plan_title"), dataIndex: ["plan", "title"] },
           { title: t("restaurant_launch.scenario"), dataIndex: ["scenario", "title"] },
           { title: t("restaurant_launch.version"), dataIndex: ["scenario", "currentVersion"] },
-          { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => <Tag color={row.scenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{row.scenario.projection?.status ?? "UNKNOWN"}</Tag> },
+          { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => <Tag color={row.scenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{launchLabel(row.scenario.projection?.status ?? "UNKNOWN", lang)}</Tag> },
           { title: "", render: (_: unknown, row: any) => <Button size="small" onClick={() => selectScenario(row.scenario.id)}>{t("restaurant_launch.scenario")}</Button> },
         ]} />}
     </Card>
@@ -304,8 +307,8 @@ export default function RestaurantPlanningPage() {
       ]} />
     </Card>
     {activeScenario && <Card title={`${t("restaurant_launch.projection")} · ${activeScenario.title} · v${activeScenario.currentVersion}`}>
-      <Tag color={activeScenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{activeScenario.projection?.status}</Tag>
-      {activeScenario.projection?.incompleteReasons?.length > 0 && <Alert style={{ marginBlock: 12 }} type="warning" showIcon message={activeScenario.projection.incompleteReasons.join(", ")} />}
+      <Tag color={activeScenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{launchLabel(activeScenario.projection?.status, lang)}</Tag>
+      {activeScenario.projection?.incompleteReasons?.length > 0 && <Alert style={{ marginBlock: 12 }} type="warning" showIcon message={launchLabels(activeScenario.projection.incompleteReasons, lang)} />}
       <Table size="small" rowKey="month" scroll={{ x: 950 }} pagination={{ pageSize: 12 }} dataSource={monthRows} columns={[
         { title: t("restaurant_launch.start_month"), dataIndex: "month" },
         { title: t("restaurant_launch.sales"), dataIndex: "estimatedSales", render: (value: unknown) => money(value, activeScenario.currency) },
@@ -320,18 +323,18 @@ export default function RestaurantPlanningPage() {
       <Typography.Paragraph type="secondary">{t("restaurant_launch.economics_scope")}</Typography.Paragraph>
       {!economics ? <Alert closable type="info" showIcon message={t("restaurant_launch.economics_resave")} /> : <>
         <Space wrap style={{ marginBottom: 8 }}>
-          <Tag color={economics.status === "COMPLETE" ? "green" : "orange"}>{economics.status}</Tag>
-          <Tag color={economics.capacityStatus === "WITHIN_CAPACITY" ? "green" : economics.capacityStatus === "UNKNOWN" ? "default" : "red"}>{economics.capacityStatus}</Tag>
-          <Tag>{economics.paybackStatus}</Tag>
+          <Tag color={economics.status === "COMPLETE" ? "green" : "orange"}>{launchLabel(economics.status, lang)}</Tag>
+          <Tag color={economics.capacityStatus === "WITHIN_CAPACITY" ? "green" : economics.capacityStatus === "UNKNOWN" ? "default" : "red"}>{launchLabel(economics.capacityStatus, lang)}</Tag>
+          <Tag>{launchLabel(`PAYBACK_${economics.paybackStatus}`, lang)}</Tag>
         </Space>
         <Table size="small" rowKey="k" pagination={false} showHeader={false} dataSource={[
           ["margin", economics.contributionMarginPercent], ["fixed_costs", money(economics.openingMonthFixedCosts, activeScenario.currency)],
           ["break_even_sales", money(economics.breakEvenSalesPerMonth, activeScenario.currency)], ["break_even_tx", economics.breakEvenTransactionsPerDay],
           ["first_operating", money(economics.firstMonthOperatingProfit, activeScenario.currency)], ["last_operating", money(economics.lastMonthOperatingProfit, activeScenario.currency)],
-          ["payback_basis", economics.paybackBasis], ["payback_month", economics.paybackMonth],
+          ["payback_basis", economics.paybackBasis ? launchLabel(economics.paybackBasis, lang) : null], ["payback_month", economics.paybackMonth],
           ["guest_capacity", economics.guestCapacityPerDay], ["utilisation_open", economics.openingUtilisationPercent],
           ["utilisation_peak", economics.peakUtilisationPercent], ["utilisation_break_even", economics.breakEvenUtilisationPercent],
-          ["missing", economics.reasons?.length ? economics.reasons.join(", ") : "—"],
+          ["missing", economics.reasons?.length ? launchLabels(economics.reasons, lang) : "—"],
         ].map(([k, v]) => ({ k, v }))} columns={[
           { dataIndex: "k", render: (k: string) => t(`restaurant_launch.${k}`) },
           { dataIndex: "v", render: (v: unknown) => v == null ? t("restaurant_launch.unknown") : String(v) },
@@ -342,10 +345,10 @@ export default function RestaurantPlanningPage() {
       <Typography.Title level={5} style={{ marginTop: 20 }}>{t("restaurant_launch.history")}</Typography.Title>
       {history.error && <Alert type="error" message={operatorMessage(history.error, t)} />}
       <Table size="small" rowKey="id" loading={history.loading} dataSource={history.data?.bmsRestaurantLaunchScenarioHistory ?? []} pagination={{ pageSize: 5 }} columns={[
-        { title: t("restaurant_launch.version"), dataIndex: "version" }, { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => row.projection?.status },
+        { title: t("restaurant_launch.version"), dataIndex: "version" }, { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => launchLabel(row.projection?.status, lang) },
         { title: t("restaurant_launch.start_month"), render: (_: unknown, row: any) => row.input?.startMonth },
         { title: t("restaurant_launch.closing_cash"), render: (_: unknown, row: any) => money(row.projection?.months?.at(-1)?.closingCash, row.currency) },
-        { title: t("restaurant_launch.source"), dataIndex: "createdAt" },
+        { title: t("restaurant_launch.saved_at"), dataIndex: "createdAt", render: (value: string) => formatDate(value, "DD/MM/YYYY HH:mm") },
       ]} />
       <Typography.Paragraph type="secondary">{t("restaurant_launch.export_hint")}</Typography.Paragraph>
     </Card>}

@@ -481,7 +481,10 @@ export async function voidPayrollRun(tenantId: string, actorId: string, input: {
   });
 }
 
-export async function getPayrollRunForExport(tenantId: string, actorId: string, runId: string) {
+type PayrollRunExport = { run: ReturnType<typeof runRow>; locationName: string | null; ruleSet: ReturnType<typeof ruleRow>;
+  locationNames: Record<string, string> };
+
+export async function getPayrollRunForExport(tenantId: string, actorId: string, runId: string): Promise<Status<PayrollRunExport>> {
   if (!UUID.test(runId)) return { status: "INVALID_INPUT" };
   return inTx(tenantId, null, async c => {
     const run = (await c.query(`SELECT * FROM bms_payroll_runs WHERE tenant_id=$1 AND id=$2`, [tenantId, runId])).rows[0];

@@ -1,6 +1,7 @@
 // Payroll run → shared ReportDoc, so XLSX and PDF cannot disagree on columns.
 import type { ReportDoc } from "./documentGenerator";
 import { formatMinor, summarizePayrollByBranch, type PayrollResult } from "./payrollCalc";
+import { payrollLabel } from "./payrollLabels";
 
 const hours = (minutes: number) => (minutes / 60).toFixed(2);
 const bps = (value: number) => `${(value / 10000).toFixed(2)}x`;
@@ -20,7 +21,7 @@ export function buildPayrollReportDoc(args: {
     title: `${l("สรุปเงินเดือนและ OT", "Payroll & OT summary")}${draft ? ` (${l("ร่าง ยังไม่อนุมัติ", "DRAFT, not approved")})` : ""}`,
     subtitle: `${run.periodMonth} · ${args.locationName ?? l("ทุกสาขา", "All branches")}`,
     meta: [
-      { label: l("สถานะ", "Status"), value: run.status },
+      { label: l("สถานะ", "Status"), value: payrollLabel(run.status, args.language) },
       { label: l("สกุลเงิน", "Currency"), value: run.currency },
       { label: l("ยอดรวมก่อนหัก", "Gross total"), value: formatMinor(run.result.grossMinor) ?? "0.00" },
       { label: l("ชุดกฎค่าจ้าง", "Wage rule set"), value: `v${ruleSet.version} ${ruleSet.title}` },
@@ -60,11 +61,11 @@ export function buildPayrollReportDoc(args: {
       ],
       rows: run.result.lines.map(line => ({
         name: line.name, branch: line.locationId ? args.locationNames[line.locationId] ?? line.locationId : "",
-        basis: line.payBasis ?? "", rate: money(line.rateMinor), entries: line.confirmedEntries,
+        basis: payrollLabel(line.payBasis, args.language), rate: money(line.rateMinor), entries: line.confirmedEntries,
         regularHours: hours(line.regularMinutes), otHours: hours(line.workdayOtMinutes), holidayHours: hours(line.holidayMinutes),
         holidayOtHours: hours(line.holidayOtMinutes), unapprovedOtHours: hours(line.unapprovedOtMinutes),
         base: money(line.baseMinor), ot: money(line.workdayOtMinor), holiday: money(line.holidayMinor), holidayOt: money(line.holidayOtMinor),
-        gross: money(line.grossMinor), issues: line.issues.join(", "),
+        gross: money(line.grossMinor), issues: line.issues.map(i => payrollLabel(i, args.language)).join(", "),
       })),
       footer: [[l("รวม", "Total"), "", "", "", "", hours(run.result.totals.regularMinutes), hours(run.result.totals.workdayOtMinutes),
         hours(run.result.totals.holidayMinutes), hours(run.result.totals.holidayOtMinutes), hours(run.result.totals.unapprovedOtMinutes),

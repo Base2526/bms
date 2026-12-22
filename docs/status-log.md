@@ -1533,8 +1533,8 @@ migration; not merged, not applied to production).**
   WAN unplugged, printers, and the packaged Linux install.
 
 **Restaurant/café management gaps — payroll, campaigns, planning economics, 55 templates
-(`10.174`–`10.175`, branch `codex/restaurant-management-gaps-20261221`, 2026-12-21; not committed,
-not applied to production).** Gap review, tests and rollout limits:
+(`10.174`–`10.175`, branch `codex/restaurant-management-gaps-20261221`, 2026-12-21; merged
+in #498, not applied to production).** Gap review, tests and rollout limits:
 [restaurant-management-gaps-2026-12-21-th.md](business/restaurant-management-gaps-2026-12-21-th.md).
 - **Payroll & OT (`10.174`, [payroll.md](business/payroll.md)):**
   - versioned wage rules that need approval
@@ -1565,8 +1565,21 @@ not applied to production).** Gap review, tests and rollout limits:
   - throwaway-DB payroll and campaign attribution contracts green (each found and fixed one real bug)
   - Thai PDF rendered
 - **Not verified:**
-  - browser walkthrough of the new pages
+  - browser walkthrough of the new pages (done 2026-12-22, next entry)
   - LINE provider sends
   - the planning baseline on a database with real restaurant orders
   - the other DB suites
   - production
+
+**Restaurant management pages — browser walkthrough and fixes (2026-12-22; no migration, not
+deployed).** Checked on a disposable clone in Thai and English; details in § 5 of
+[restaurant-management-gaps-2026-12-21-th.md](business/restaurant-management-gaps-2026-12-21-th.md).
+- **Saving a launch plan failed everywhere:** a `FOR UPDATE` on `bms_restaurant_launch_requests`, which
+  `bms_app` may only SELECT/INSERT, and the page showed no error. The row lock is gone; the advisory
+  lock already serialises retries. `restaurant-launch-planning-db-contract` reproduces it.
+- **A campaign filter that was typed but not applied was dropped,** widening the audience. Saving now
+  stops until the refreshed audience is reviewed.
+- Average table time over 10 hours is reported as implausible instead of being capped at 600 minutes.
+- Payroll note dialogs keep their text; statuses and reasons have Thai/English wording on the payroll,
+  planner and campaign pages and in payroll/planner exports; planner page overflow and epoch
+  timestamps fixed.

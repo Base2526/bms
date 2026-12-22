@@ -27,6 +27,7 @@ Attribution is limited to 30 days and stale open cases become `EXPIRED`.
 
 - **Purchase-history filter.** Optional bounds on order count, spend, days since the last purchase,
   and "bought SKU X within N days" (paid orders only). The filter can only narrow the RFM audience.
+  Saving with a typed but unapplied filter stops, refreshes the preview and asks for a second save.
   It is stored on the campaign (`audience_filter`) and is part of the draft's request hash only when
   it is set.
 - **Contact evidence.** When the provider accepts a message, the case becomes `CONTACTED` with
