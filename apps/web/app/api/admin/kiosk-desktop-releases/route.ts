@@ -6,7 +6,7 @@ import {
   hideKioskDesktopRelease, KIOSK_RELEASE_UUID, KioskDesktopReleaseError,
   listKioskDesktopReleasesForPublisher, publishKioskDesktopReleaseForBranch,
 } from "@/lib/bms/kioskDesktopReleases";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +17,10 @@ async function handleGET() {
   try {
     return NextResponse.json({ releases: await listKioskDesktopReleasesForPublisher() },
       { headers: { "Cache-Control": "private, no-store" } });
-  } catch { return NextResponse.json({ code: "RELEASE_UNAVAILABLE" }, { status: 503 }); }
+  } catch (error) {
+    reportRouteFailure("GET /api/admin/kiosk-desktop-releases", error);
+    return NextResponse.json({ code: "RELEASE_UNAVAILABLE" }, { status: 503 });
+  }
 }
 
 async function handlePOST(req: NextRequest) {
@@ -46,6 +49,7 @@ async function handlePOST(req: NextRequest) {
       releaseId: String(body.releaseId), tenantId: auth.tenantId, locationId, adminId: auth.adminId,
     }) });
   } catch (error) {
+    if (!(error instanceof KioskDesktopReleaseError)) reportRouteFailure("POST /api/admin/kiosk-desktop-releases", error, req);
     const status = error instanceof KioskDesktopReleaseError ? error.status : 503;
     return NextResponse.json({ code: error instanceof KioskDesktopReleaseError ? error.code : "RELEASE_UNAVAILABLE" },
       { status });

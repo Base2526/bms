@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { myPermissions, type BmsPermission } from "@/lib/bms/permissions";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import {
   ClinicError, clinicBootstrap, grantClinicStaff, listClinicAccessEvents, type ClinicRole,
 } from "@/lib/bms/clinic/access";
@@ -49,7 +49,8 @@ const POST_PERMISSIONS: Record<string, BmsPermission> = {
   revokeEmergencyAccess: "clinic.record.read",
 };
 
-function errorResponse(error: unknown) {
+function errorResponse(error: unknown, route: string, req: NextRequest) {
+  if (!(error instanceof ClinicError)) reportRouteFailure(route, error, req);
   const status = error instanceof ClinicError ? error.status : 500;
   const code = error instanceof ClinicError ? error.code : "CLINIC_UNAVAILABLE";
   return NextResponse.json({ status: code }, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -97,7 +98,7 @@ async function handleGET(req: NextRequest) {
         result = await readClinicEmergencyAccess({ tenantId, actorId, patientId: p.get("patientId") }); break;
     }
     return NextResponse.json({ status: "OK", result }, { headers: { "Cache-Control": "private, no-store" } });
-  } catch (error) { return errorResponse(error); }
+  } catch (error) { return errorResponse(error, "GET /api/bms/clinic", req); }
 }
 
 async function handlePOST(req: NextRequest) {
@@ -191,7 +192,7 @@ async function handlePOST(req: NextRequest) {
           confirmation: body.confirmation }); break;
     }
     return NextResponse.json({ status: "OK", result }, { headers: { "Cache-Control": "private, no-store" } });
-  } catch (error) { return errorResponse(error); }
+  } catch (error) { return errorResponse(error, "POST /api/bms/clinic", req); }
 }
 
 export const GET = withRouteErrorLog("GET /api/bms/clinic", handleGET);

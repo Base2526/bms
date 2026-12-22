@@ -4,7 +4,7 @@ import { userCanAccessLocation } from "@/lib/bms/locations";
 import {
   issueRetailKioskDevice, RETAIL_KIOSK_DEVICE_PAGE_SIZE, listRetailKioskDevices, manageRetailKioskDevice,
 } from "@/lib/bms/retailKioskDevices";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { readRestaurantKioskJson } from "@/lib/bms/restaurantKioskRequestBody";
 
 export const runtime = "nodejs";
@@ -35,7 +35,8 @@ async function handleGET(req: NextRequest) {
   try {
     return NextResponse.json(await listRetailKioskDevices(access.auth.tenantId, locationId, Number(pageText)),
       { headers: { "cache-control": "no-store" } });
-  } catch {
+  } catch (error) {
+    reportRouteFailure("GET /api/bms/retail-kiosk-devices", error, req);
     return NextResponse.json({ error: "อ่านรายการเครื่อง Kiosk ไม่สำเร็จ" }, { status: 503 });
   }
 }
@@ -84,6 +85,7 @@ async function handlePOST(req: NextRequest) {
       "สาขานี้มีเครื่องเปิดใช้อยู่แล้ว",
       "ไม่พบเครื่อง Kiosk ในสาขานี้", "เครื่อง Kiosk ถูกเพิกถอนแล้ว",
     ].includes(error.message);
+    if (!invalid && !conflict) reportRouteFailure("POST /api/bms/retail-kiosk-devices", error, req);
     return NextResponse.json({ error: invalid || conflict ? (error as Error).message : "จัดการเครื่อง Kiosk ไม่สำเร็จ" },
       { status: invalid ? 400 : conflict ? 409 : 503 });
   }

@@ -17,8 +17,15 @@ type SlackLogSignal = {
   session_id?: string | null;
 };
 
+/** Written by withRouteErrorLog() and reportRouteFailure(); the message names the route. */
+function isRouteFailure(s: SlackLogSignal) {
+  return s.action === "api.route.unhandled" || s.action === "api.route.failed";
+}
+
 function buildDedupeKey(s: SlackLogSignal) {
-  const fingerprint = [s.action, s.category, s.error_message || s.message, s.platform, s.app_version]
+  const fingerprint = [s.action, s.category, s.error_message || s.message, s.platform, s.app_version,
+    // Two routes can fail with the same error class; one must not hide the other.
+    ...(isRouteFailure(s) ? [s.message] : [])]
     .map((value) => String(value ?? "")).join("\u0000");
   return `critical::${crypto.createHash("sha256").update(fingerprint).digest("hex")}`;
 }
@@ -26,6 +33,8 @@ function buildDedupeKey(s: SlackLogSignal) {
 function isCritical(s: SlackLogSignal) {
   const level = String(s.level || "").toLowerCase();
   if (level !== "error") return false;
+
+  if (isRouteFailure(s)) return true;
 
   const action = String(s.action || "");
   if (/^AUDIO_/i.test(action)) return true;
@@ -80,8 +89,9 @@ export async function maybeAlertSlackForLog(signal: SlackLogSignal) {
           AND ($3::text IS NULL OR (action = $3 OR meta->>'action' = $3))
           AND ($4::text IS NULL OR (platform = $4 OR meta->>'platform' = $4))
           AND ($5::text IS NULL OR (app_version = $5 OR meta->>'appVersion' = $5))
+          AND ($6::text IS NULL OR message = $6)
           AND created_at > (now() - interval '10 minutes')`,
-      [category, diagnostic, action, platform, appVersion]
+      [category, diagnostic, action, platform, appVersion, isRouteFailure(signal) ? signal.message || "" : null]
     );
 
     const count = rows?.[0]?.count ?? 0;
@@ -97,7 +107,8 @@ export async function maybeAlertSlackForLog(signal: SlackLogSignal) {
       `*Env:* ${env}`,
       `*Action:* ${action || "-"}`,
       `*Category:* ${signal.category || "-"}`,
-      `*Error:* ${(signal.error_message || "").slice(0, 600) || "-"}`,
+      // A database message can quote what a customer typed, so route failures point to the log.
+      `*Error:* ${isRouteFailure(signal) ? "see /admin/logs" : (signal.error_message || "").slice(0, 600) || "-"}`,
       `*Message:* ${(signal.message || "").slice(0, 600) || "-"}`,
       `*User:* ${signal.created_by ?? "-"}`,
       `*Correlation:* ${signal.correlation_id || "-"}`,

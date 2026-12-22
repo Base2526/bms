@@ -28,8 +28,9 @@ async function handlePOST(req: NextRequest) {
   try {
     const flagged = await recordJobRun("channel-health", "cron", () => detectStaleChannels());
     return NextResponse.json({ ok: true, flagged });
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: String(err?.message ?? err) }, { status: 500 });
+  } catch {
+    // recordJobRun() already stored the reason in the job history and system log.
+    return NextResponse.json({ ok: false, error: "JOB_FAILED" }, { status: 500 });
   }
 }
 
