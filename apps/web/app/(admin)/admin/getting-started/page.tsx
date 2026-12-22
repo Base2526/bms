@@ -23,6 +23,7 @@ import {
   shopArchetypeHasStarterCatalog,
 } from "@/lib/bms/shopArchetypes";
 import { useI18n } from "@/lib/i18nContext";
+import GuideLinks from "@/components/learning/GuideLinks";
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -45,6 +46,7 @@ const Q = gql`
     bmsProducts(limit: 1, offset: 0) { total }
     bmsRestockStatusCounts { total }
     bmsOnboardingProgress { completed skipped dismissedAt lastSeenAt }
+    bmsGoLiveReadiness { code status source checkedAt detail href }
   }
 `;
 
@@ -87,6 +89,7 @@ export default function Page() {
   const { t } = useI18n();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
   const [saveProgress] = useMutation(M_PROGRESS);
+  const progressFailed = () => { message.error(t("admin_getting_started.progress_failed")); };
   const [applyStarterCategories, { loading: applyingCategories }] = useMutation(M_APPLY_STARTER_CATEGORIES);
   const [creatingSample, setCreatingSample] = useState(false);
   const [deletingSample, setDeletingSample] = useState(false);
@@ -104,6 +107,7 @@ export default function Page() {
   const canOfferSampleData = sampleStatusLoaded && !sampleStatus && productTotal === 0 &&
     shopArchetypeHasStarterCatalog(archetype);
   const activeSample = sampleStatus?.status === "ACTIVE" ? sampleStatus : null;
+  const readiness: Array<{ code: string; status: string; source: string; checkedAt: string; detail: string; href: string }> = data?.bmsGoLiveReadiness || [];
 
   const loadSampleStatus = useCallback(async () => {
     setSampleStatusLoaded(false);
@@ -197,7 +201,7 @@ export default function Page() {
         skipped: skippedKeys.filter((key) => !completedKeys.includes(key)),
         dismissed: Boolean(storedProgress?.dismissedAt),
       },
-    });
+    }).catch(progressFailed);
   }, [completedKeys.join("|"), data, loading, saveProgress, skippedKeys.join("|"), storedProgress?.dismissedAt]);
 
   if (error) {
@@ -262,18 +266,29 @@ export default function Page() {
 
   async function skipStep(key: string) {
     const skipped = Array.from(new Set([...skippedKeys, key])).filter((item) => !completedKeys.includes(item));
-    await saveProgress({ variables: { completed: completedKeys, skipped, dismissed: false } });
+    try {
+      await saveProgress({ variables: { completed: completedKeys, skipped, dismissed: false } });
+    } catch {
+      progressFailed();
+      return;
+    }
     message.info(t("admin_getting_started.skip_saved"));
-    await refetch();
+    await refetch().catch(() => message.error(t("admin_getting_started.load_error")));
   }
 
   async function dismissOnboarding() {
-    await saveProgress({ variables: { completed: completedKeys, skipped: skippedKeys, dismissed: true } });
+    try {
+      await saveProgress({ variables: { completed: completedKeys, skipped: skippedKeys, dismissed: true } });
+    } catch {
+      progressFailed();
+      return;
+    }
     window.location.assign("/admin/dashboard");
   }
 
   return (
     <div style={{ maxWidth: 1120 }}>
+      <GuideLinks start slugs={["shop-team-users", "pos-pin-readiness", "opening-checklist"]} />
       <Card loading={loading} style={{ marginBottom: 16 }}>
         <Space direction="vertical" size={4} style={{ width: "100%" }}>
           <Title level={2} style={{ margin: 0 }}>{t("admin_getting_started.page_title")}</Title>
@@ -309,6 +324,28 @@ export default function Page() {
             </Space>
           </Col>
         </Row>
+      </Card>
+
+      <Card title={t("admin_getting_started.readiness_title")} style={{ marginBottom: 16 }}>
+        <Paragraph type="secondary">{t("admin_getting_started.readiness_hint")}</Paragraph>
+        <Space direction="vertical" style={{ width: "100%" }} size={12}>
+          {readiness.map(check => (
+            <div key={check.code} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #eee", paddingBottom: 8 }}>
+              <div>
+                <Text strong>{t(`admin_getting_started.readiness_${check.code.toLowerCase()}`)}</Text>{" "}
+                <Tag color={check.status === "PASS" ? "green" : check.status === "UNKNOWN" ? "default" : "orange"}>
+                  {t(`admin_getting_started.readiness_status_${check.status.toLowerCase()}`)}
+                </Tag>
+                <div><Text type="secondary">{check.detail === "PERMISSION_REQUIRED"
+                  ? t("admin_getting_started.readiness_permission")
+                  : check.detail === "READ_FAILED" || check.detail === "NO_RESULT"
+                    ? t("admin_getting_started.readiness_read_failed")
+                    : `${check.detail} · ${check.source} · ${new Date(check.checkedAt).toLocaleString()}`}</Text></div>
+              </div>
+              <Link href={check.href}><Button size="small">{t("admin_getting_started.readiness_open")}</Button></Link>
+            </div>
+          ))}
+        </Space>
       </Card>
 
       <Alert closable
@@ -436,6 +473,7 @@ export default function Page() {
               style={{ height: "100%" }}
             >
               <Paragraph>{step.description}</Paragraph>
+              <GuideLinks slugs={step.key === "shop" ? ["shop-profile-setup"] : step.key === "payment" || step.key === "products" ? ["opening-payments-products"] : step.key === "channels" ? ["channel-setup-overview", "verify-inbox-channels"] : ["opening-checklist"]} />
               <Space wrap>
                 <Link href={step.href}>
                   <Button type={step.done ? "default" : "primary"}>{step.buttonLabel}</Button>

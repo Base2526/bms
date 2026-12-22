@@ -11,6 +11,7 @@ import { branchPrice } from "./branchPrices";
 // =============================================================
 
 import { beginTenantTx } from "./tenant";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
 import { getClient, query } from "@/lib/db";
 import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 
@@ -189,11 +190,34 @@ export type UpsertPackInput = {
   active?: boolean;
 };
 
-export async function upsertProductPack(tenantId: string, input: UpsertPackInput): Promise<ProductPack> {
+export async function upsertProductPack(
+  tenantId: string,
+  input: UpsertPackInput,
+  actor?: AuditActorInput,
+): Promise<ProductPack> {
   const client = await getClient();
   try {
-    await beginTenantTx(client,tenantId);
-    const result = await upsertProductPackInTx(client,tenantId,input);
+    await beginTenantTx(client, tenantId, { editorId: actor?.actorUserId ?? null });
+    // A pack carries a selling price: its audit (with the price before and after) must commit with it.
+    const before = input.id
+      ? (await client.query<{ price: string | null; active: boolean }>(
+          `SELECT price, active FROM bms_product_packs WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+          [tenantId, input.id],
+        )).rows[0] ?? null
+      : null;
+    const result = await upsertProductPackInTx(client, tenantId, input);
+    if (actor) {
+      await insertAuditInTx(client, {
+        tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
+        action: "product.pack.upsert", target: result.id, targetKind: "product_pack",
+        meta: {
+          sku: result.productSku, size: result.size, packCode: result.packCode,
+          priceBefore: before?.price == null ? null : Number(before.price),
+          priceAfter: result.price ?? null,
+          activeBefore: before?.active ?? null, activeAfter: result.active,
+        },
+      });
+    }
     await client.query("COMMIT"); return result;
   } catch(error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
 }
@@ -286,9 +310,34 @@ export async function upsertProductPackInTx(client: PoolClient, tenantId: string
   return mapPack(res.rows[0]);
 }
 
-export async function deleteProductPack(tenantId: string, id: string): Promise<boolean> {
-  const res = await query(`DELETE FROM bms_product_packs WHERE tenant_id = $1 AND id = $2`, [tenantId, id]);
-  return (res.rowCount ?? 0) > 0;
+export async function deleteProductPack(tenantId: string, id: string, actor?: AuditActorInput): Promise<boolean> {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actor?.actorUserId ?? null });
+    const res = await client.query<{ product_sku: string; size: string; pack_code: string; price: string | null }>(
+      `DELETE FROM bms_product_packs WHERE tenant_id = $1 AND id = $2
+       RETURNING product_sku, size, pack_code, price`,
+      [tenantId, id],
+    );
+    const removed = res.rows[0];
+    if (removed && actor) {
+      await insertAuditInTx(client, {
+        tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
+        action: "product.pack.delete", target: id, targetKind: "product_pack",
+        meta: {
+          sku: removed.product_sku, size: removed.size, packCode: removed.pack_code,
+          priceBefore: removed.price == null ? null : Number(removed.price),
+        },
+      });
+    }
+    await client.query("COMMIT");
+    return Boolean(removed);
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export type PackAudit = {

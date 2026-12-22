@@ -132,7 +132,8 @@ export async function listMovements(
   tenantId: string,
   sku: string,
   size: string | null,
-  limit = 50
+  limit = 50,
+  allowedLocationIds?: string[] | null,
 ): Promise<MovementRow[]> {
   const lim = Math.min(Math.max(limit, 1), 200);
   const res = await query<MovementRow>(
@@ -143,9 +144,10 @@ export async function listMovements(
        LEFT JOIN bms_locations loc ON loc.tenant_id = m.tenant_id AND loc.id = m.location_id
       WHERE m.tenant_id = $1 AND m.product_sku = $2
         AND ($3::text IS NULL OR m.size = $3)
+        AND ($5::uuid[] IS NULL OR m.location_id = ANY($5::uuid[]))
       ORDER BY m.created_at DESC, m.id DESC
       LIMIT $4`,
-    [tenantId, sku, size, lim]
+    [tenantId, sku, size, lim, allowedLocationIds ?? null]
   );
   return res.rows.map((r) => ({
     ...r,

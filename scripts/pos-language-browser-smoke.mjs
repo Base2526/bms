@@ -232,8 +232,39 @@ const currentPosLanguage = async (page) =>
       modifiers: [],
       packs: [],
     };
+    const largeOrderItemId = "9007199254740993";
+    const returnAttempts = [];
+    const returnSale = {
+      orderId: "FAKE-order-bigserial", docNo: "TEST-RETURN-BIGID", receiptNo: "TEST-RETURN-BIGID",
+      sourceChannel: "pos", orderStatus: "COMPLETED", saleLocationId: "FAKE-branch",
+      posDeviceId: "FAKE-device", shiftId: "FAKE-shift", soldAt: "2026-12-15T03:00:00.000Z",
+      total: 25, paymentMethod: "CASH", cashierName: "Test operator", locationName: "Test shop",
+      payments: [
+        { id: "FAKE-pay-cash", method: "CASH", amount: 15 },
+        { id: "FAKE-pay-qr", method: "QR", amount: 10 },
+      ],
+      lines: [{ orderItemId: largeOrderItemId, sku: "FAKE-PRODUCT", size: "STD",
+        receiptName: "Fixture product", packQty: 1, refundablePackQty: 1, returnedPackQty: 0,
+        packPrice: 25, basePrice: 25, baseQty: 1, unitName: "unit" }],
+      refunds: [], returnEvents: [],
+    };
     await page.context().route("**/api/**", async (route) => {
       const req = route.request();
+      if (req.url().includes("/api/pos/recent-sales")) return route.fulfill({
+        json: { sales: [returnSale], depositMatches: [] },
+      });
+      if (req.url().endsWith("/api/pos/return") && req.method() === "POST") {
+        returnAttempts.push(req.postDataJSON());
+        return route.fulfill({
+          status: returnAttempts.length === 1 ? 409 : 200,
+          json: returnAttempts.length === 1
+            ? { status: "ITEM_NOT_FOUND" }
+            : { status: "PARTIAL_RETURNED", orderId: returnSale.orderId,
+                returnedItems: [{ orderItemId: largeOrderItemId, packQty: 1, refundAmount: 25 }],
+                refundAmount: 25, remainingAmount: 0, settlementStatus: "PENDING",
+                returnedAt: "2026-12-15T03:05:00.000Z", refunds: [] },
+        });
+      }
       if (req.url().includes("/api/pos/pickup-queue")) return route.fulfill({
         json: { entries: [{ label: "A042", status: "READY", calledAt: null, readyAt: null }],
           settings: { enabled: true, showPreparing: true, branchName: "สาขาทดสอบ", voiceMode: "OFF" },
@@ -373,6 +404,33 @@ const currentPosLanguage = async (page) =>
       ),
       true
     );
+    const returnCard = page.locator(".pos-ret-card").filter({ hasText: "TEST-RETURN-BIGID" });
+    if (!(await returnCard.isVisible())) await page.locator(".pos-ret-toggle").click();
+    await returnCard.locator(".pos-ret-actions button").nth(2).click();
+    const returnPanel = returnCard.locator(".pos-ret-expand");
+    await returnPanel.waitFor();
+    await returnPanel.locator(".pos-ret-method select").selectOption("CASH");
+    await returnPanel.locator(".pos-ret-reason select").selectOption("OTHER");
+    await returnPanel.locator(".pos-ret-reason input").fill("Fixture return reason");
+    await returnPanel.locator(".pos-ret-step button").last().click();
+    const partialReturn = returnPanel.locator(".pos-ret-form-actions button").first();
+    const firstReturn = page.waitForResponse((response) => response.url().endsWith("/api/pos/return") && response.status() === 409);
+    page.once("dialog", (dialog) => dialog.accept());
+    await partialReturn.click();
+    await firstReturn;
+    const retriedReturn = page.waitForResponse((response) => response.url().endsWith("/api/pos/return") && response.status() === 200);
+    page.once("dialog", (dialog) => dialog.accept());
+    await partialReturn.click();
+    await retriedReturn;
+    assert.equal(returnAttempts.length, 2);
+    for (const attempt of returnAttempts) {
+      assert.deepEqual(attempt.lines, [{ orderItemId: largeOrderItemId, packQty: 1 }]);
+      assert.equal(attempt.preferredRefundMethod, "CASH");
+    }
+    assert.equal(returnAttempts[0].idempotencyKey, returnAttempts[1].idempotencyKey,
+      "a denied return retry retains the exact key and line identity");
+    await page.screenshot({ path: out + "/returns-bigserial-en-mobile.png" });
+    await page.getByRole("dialog", { name: "Receipt" }).getByRole("button", { name: "Close" }).first().click();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("button", { name: "Board game", exact: true }).click();
     await page.getByText("โต๊ะทดสอบ", { exact: true }).waitFor();
@@ -416,18 +474,25 @@ const currentPosLanguage = async (page) =>
     session.businessArchetype = "restaurant";
     await page.goto(origin + "/pos/restaurant");
     await page
-      .getByRole("heading", { name: "BMS Restaurant", exact: true })
+      .getByRole("heading", { name: "BMS POS+ Restaurant", exact: true })
       .waitFor();
     await page.getByRole("button", { name: "ตั้งค่าเครื่องขาย", exact: true }).click();
     await choosePosLanguage(page, "en");
     assert.equal(await currentPosLanguage(page), "en");
-    await page.screenshot({ path: out + "/restaurant-en-mobile.png" });
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth
-      ),
-      true
-    );
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.screenshot({ path: out + `/restaurant-en-${width}.png` });
+      const mobileOverflow = await page.evaluate(() => ({
+        width: innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        beyond: [...document.querySelectorAll("body *")]
+          .filter((element) => element.getBoundingClientRect().right > innerWidth + 1)
+          .slice(0, 8)
+          .map((element) => ({ tag: element.tagName, className: String(element.className).slice(0, 100),
+            right: Math.round(element.getBoundingClientRect().right) })),
+      }));
+      assert.ok(mobileOverflow.scrollWidth <= mobileOverflow.width, JSON.stringify(mobileOverflow));
+    }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.screenshot({ path: out + "/restaurant-en-desktop.png" });
     assert.equal(

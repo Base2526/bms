@@ -19,8 +19,9 @@ import {
 import { redactDeviceToken, type PairingTarget } from '../lib/pairing';
 import { graphqlHttpUrl } from '../lib/realtime';
 import { recordPosDiagnosticEvent } from '../lib/supportDiagnostics';
+import { applyShopTrust } from '../lib/shopTrust';
 import { runWithOperationTimeout } from '../lib/operation';
-import { describePosConnectionFailure, isPosBusinessError } from '../../../../packages/pos-client-core/src/connectionFailure';
+import { describePosConnectionFailure, isPosBusinessError, newPosAttemptId } from '../../../../packages/pos-client-core/src/connectionFailure';
 
 // "เครื่องนี้เป็นของร้านไหน" — state ระดับแอป
 //
@@ -132,6 +133,17 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
       if (!alive || revision !== pairingRevision.current) return;
       unavailable = res.status === 'UNAVAILABLE';
       if (res.status === 'PAIRED') {
+        // A Local POS Server is trusted only through its shop CA: pin it before the first request.
+        try {
+          await applyShopTrust([res.target]);
+        } catch (e: any) {
+          if (!alive || revision !== pairingRevision.current) return;
+          unavailable = true;
+          setStoreError(String(e?.message ?? e));
+          setStatus('UNAVAILABLE');
+          return;
+        }
+        if (!alive || revision !== pairingRevision.current) return;
         setStoreError(null);
         setTarget(res.target);
         setStatus('PAIRED');
@@ -168,6 +180,7 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
         }
         await clearPairing();
         pairingRevision.current += 1;
+        await applyShopTrust([]).catch(() => undefined);
         // ถ้ามีคำขอ verify ค้างอยู่ ผลของมันต้องหมดสิทธิ์ทันทีที่เลิกจับคู่
         verifySeq.current += 1;
         setTarget(null);
@@ -196,6 +209,8 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
       options: { publish: boolean } = { publish: true },
     ): Promise<VerifyState> => {
       const seq = ++verifySeq.current;
+      const attemptId = newPosAttemptId();
+      let serverResponded = false;
       if (options.publish) setVerify({ kind: 'CHECKING' });
       // ทุกทางออกที่ "ได้คำตอบแล้ว" ต้องประทับเวลา ไม่ใช่เฉพาะทางที่ผ่าน — คำตอบที่ล้มซ้ำ
       // ด้วยข้อความเดิมก็อ่านไม่ออกเหมือนกันว่าเพิ่งถามไปหรือค้างมาจากรอบก่อน
@@ -224,10 +239,12 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
             authorization: `Bearer ${candidate.token}`,
             'x-pos-device-token': candidate.token,
             'x-scope': 'pos',
+            'x-pos-attempt-id': attemptId,
           },
           body: JSON.stringify({ query: print(PosBootstrapDocument) }),
           signal,
         });
+          serverResponded = response.headers?.get?.('x-pos-attempt-id') === attemptId;
           const payload = response.ok ? await response.json().catch(() => null) : null;
           return { res: response, body: payload as {
             data?: PosBootstrapQuery;
@@ -240,10 +257,12 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           recordPosDiagnosticEvent(candidate, {
             category: 'pos',
             action: 'pos.device.verify',
+            correlationId: attemptId,
             status: 'error',
             message: rejectedTokenMessage(),
             context: {
-              route: 'DeviceProvider.verifyTarget',
+              route: '/api/graphql',
+              serverResponded,
               httpStatus: 401,
               durationMs: Date.now() - startedAt,
               errorCode: 'UNAUTHENTICATED',
@@ -258,10 +277,12 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           recordPosDiagnosticEvent(candidate, {
             category: 'pos',
             action: 'pos.device.verify',
+            correlationId: attemptId,
             status: 'error',
             message: describePosConnectionFailure({ httpStatus: res.status }, false, posText).message,
             context: {
-              route: 'DeviceProvider.verifyTarget',
+              route: '/api/graphql',
+              serverResponded,
               httpStatus: res.status,
               durationMs: Date.now() - startedAt,
             },
@@ -279,6 +300,11 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
         // auth rejection. The JSON body is another asynchronous boundary.
         if (seq !== verifySeq.current) return { kind: 'IDLE' };
         if (body?.errors != null && !Array.isArray(body.errors)) {
+          recordPosDiagnosticEvent(candidate, { category: 'pos', action: 'pos.device.verify',
+            correlationId: attemptId, status: 'error',
+            context: { route: '/api/graphql', errorCode: 'INVALID_GRAPHQL_RESPONSE',
+              httpStatus: 200, durationMs: Date.now() - startedAt, serverResponded,
+              outcome: 'read_failed' } });
           return settle({ kind: 'SERVER_ERROR', message: posText("เซิร์ฟเวอร์ตอบข้อมูลผิดรูปแบบ กรุณาให้ผู้ดูแลตรวจสอบ"), cause: 'INVALID_GRAPHQL_RESPONSE' });
         }
         if (
@@ -289,10 +315,12 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           recordPosDiagnosticEvent(candidate, {
             category: 'pos',
             action: 'pos.device.verify',
+            correlationId: attemptId,
             status: 'error',
             message: rejectedTokenMessage(),
             context: {
-              route: 'DeviceProvider.verifyTarget',
+              route: '/api/graphql',
+              serverResponded,
               durationMs: Date.now() - startedAt,
               errorCode: 'UNAUTHENTICATED',
             },
@@ -311,10 +339,12 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           recordPosDiagnosticEvent(candidate, {
             category: 'pos',
             action: 'pos.device.verify',
+            correlationId: attemptId,
             status: 'error',
             message: errorMessage,
             context: {
-              route: 'DeviceProvider.verifyTarget',
+              route: '/api/graphql',
+              serverResponded,
               durationMs: Date.now() - startedAt,
               errorCode,
             },
@@ -335,11 +365,13 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           recordPosDiagnosticEvent(candidate, {
             category: 'pos',
             action: 'pos.device.verify',
+            correlationId: attemptId,
             status: 'error',
             message:
               posText("ที่อยู่นี้ตอบกลับมาไม่ใช่ข้อมูลของเครื่องขาย — ตรวจว่าใส่เซิร์ฟเวอร์ถูกตัวหรือยัง"),
             context: {
-              route: 'DeviceProvider.verifyTarget',
+              route: '/api/graphql',
+              serverResponded,
               durationMs: Date.now() - startedAt,
               errorCode: 'INVALID_POS_BOOTSTRAP',
             },
@@ -355,10 +387,12 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
         recordPosDiagnosticEvent(candidate, {
           category: 'pos',
           action: 'pos.device.verify',
+            correlationId: attemptId,
           status: 'success',
           message: posText("ตรวจเครื่อง POS กับเซิร์ฟเวอร์สำเร็จ"),
           context: {
-            route: 'DeviceProvider.verifyTarget',
+            route: '/api/graphql',
+              serverResponded,
             durationMs: Date.now() - startedAt,
           },
         });
@@ -383,16 +417,16 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
         recordPosDiagnosticEvent(candidate, {
           category: 'pos',
           action: 'pos.device.verify',
+            correlationId: attemptId,
           status: 'error',
           message: aborted
             ? posText("ไม่ได้คำตอบภายใน {v0} วินาที", { v0: VERIFY_TIMEOUT_MS / 1000 })
             : failure.message,
           context: {
-            route: 'DeviceProvider.verifyTarget',
+            route: '/api/graphql',
+              serverResponded,
             errorName: aborted ? 'AbortError' : String(e?.name ?? 'Error'),
-            errorCode: aborted
-              ? `TIMEOUT ${VERIFY_TIMEOUT_MS / 1000}s`
-              : undefined,
+              errorCode: failure.code,
           },
         });
         return settle({
@@ -448,47 +482,57 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           }
         };
         assertCompatibleQueue(await loadOfflineSales());
-        const checked = await verifyTarget(next, { publish: target == null });
-        if (checked.kind !== 'OK') {
-          const reason =
-            checked.kind === 'IDLE'
-              ? posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่")
-              : checked.kind === 'CHECKING'
-              ? posText("ยังตรวจ token ไม่เสร็จ")
-              : checked.message;
-          throw new Error(reason);
-        }
-        // Verification can take seconds; accepted cash may have appeared while it was in flight.
-        const checkedSequence = verifySeq.current;
-        assertCompatibleQueue(await loadOfflineSales(), checked.info.deviceId);
-        if (checkedSequence !== verifySeq.current) {
-          throw new Error(posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่"));
-        }
-        await savePairing(next);
-        pairingRevision.current += 1;
-        // Set this before React can flush the PAIRED render; otherwise the startup effect can race
-        // pair() and send the same bootstrap verification twice.
-        verifiedOnce.current = true;
-        setTarget(next);
-        setStatus('PAIRED');
-        setStoreError(null);
-        if (checkedSequence === verifySeq.current) {
-          setVerify(checked);
-          setLastCheckedAt(Date.now());
-        } else {
-          // Storage is asynchronous too. Keep the saved credential but do not overwrite
-          // a newer rejection with the pre-write success; check the persisted target again.
-          const latest = await verifyTarget(next);
-          if (latest.kind !== 'OK') {
-            throw new Error(
-              latest.kind === 'REJECTED' ||
-              latest.kind === 'SERVER_ERROR' ||
-              latest.kind === 'OFFLINE'
-                ? latest.message
-                : posText("บันทึกข้อมูลจับคู่แล้ว แต่ยังตรวจ token ไม่สำเร็จ กรุณาลองใหม่"),
-            );
+        // Pin a LAN server's shop CA for this attempt while the current pairing keeps its own.
+        await applyShopTrust([next, target]);
+        let saved = false;
+        try {
+          const checked = await verifyTarget(next, { publish: target == null });
+          if (checked.kind !== 'OK') {
+            const reason =
+              checked.kind === 'IDLE'
+                ? posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่")
+                : checked.kind === 'CHECKING'
+                ? posText("ยังตรวจ token ไม่เสร็จ")
+                : checked.message;
+            throw new Error(reason);
           }
+          // Verification can take seconds; accepted cash may have appeared while it was in flight.
+          const checkedSequence = verifySeq.current;
+          assertCompatibleQueue(await loadOfflineSales(), checked.info.deviceId);
+          if (checkedSequence !== verifySeq.current) {
+            throw new Error(posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่"));
+          }
+          await savePairing(next);
+          saved = true;
+          pairingRevision.current += 1;
+          // Set this before React can flush the PAIRED render; otherwise the startup effect can race
+          // pair() and send the same bootstrap verification twice.
+          verifiedOnce.current = true;
+          setTarget(next);
+          setStatus('PAIRED');
+          setStoreError(null);
+          if (checkedSequence === verifySeq.current) {
+            setVerify(checked);
+            setLastCheckedAt(Date.now());
+          } else {
+            // Storage is asynchronous too. Keep the saved credential but do not overwrite
+            // a newer rejection with the pre-write success; check the persisted target again.
+            const latest = await verifyTarget(next);
+            if (latest.kind !== 'OK') {
+              throw new Error(
+                latest.kind === 'REJECTED' ||
+                latest.kind === 'SERVER_ERROR' ||
+                latest.kind === 'OFFLINE'
+                  ? latest.message
+                  : posText("บันทึกข้อมูลจับคู่แล้ว แต่ยังตรวจ token ไม่สำเร็จ กรุณาลองใหม่"),
+              );
+            }
+          }
+        } catch (error) {
+          await applyShopTrust([saved ? next : target]).catch(() => undefined);
+          throw error;
         }
+        await applyShopTrust([next]).catch(() => undefined);
       }),
     [changePairing, target, verifyTarget],
   );

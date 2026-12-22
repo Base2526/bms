@@ -5,7 +5,14 @@
 AI must never delete orders, refund payments, or change prices without explicit human
 confirmation or role permission (see [../ai/prompts.md](../ai/prompts.md)).
 
+**Order source is separate from channel and payment.** `/admin/orders` now shows the existing
+`bms_orders.channel` beside a proven-source summary; `channel=pos` does not prove staff keyed every
+line. New non-restaurant orders can carry append-only server entry evidence (`10.152`); restaurant
+orders use current item-to-check-item links. Legacy orders without evidence remain unknown. See the
+[source decision table and reporting limits](order-origin.md).
+
 ## Order lifecycle
+
 
 **Implemented statuses** (`bms_orders.status`):
 
@@ -78,6 +85,19 @@ handover uses the locked order stock transition without creating a parcel. Cance
 retain the shared templates. Apply `10.114` before deploying the
 new caller; as with all mail, real-provider delivery still needs an environment-specific check.
 
+An approved **retail quotation** or public cart pickup stores `retail_fulfillment_type='PICKUP'`
+separately from restaurant `fulfillment_type`. The cart quote binds the chosen active branch and
+rechecks current price and stock on confirmation; `createOrder()` reserves that branch in one
+transaction. Public signed checkout asks for recipient name and phone, not a shipping address,
+and shows the branch and recorded ready status. Staff with `order.ship` explicitly mark the
+`PACKING` order ready after checking its reservation; handover requires them to verify the
+presented order reference and confirm again. Only handover consumes reserved stock and records
+an attributed `ORDER_CODE` attestation in the order transaction. After the ready commit, a
+bilingual status email is attempted for customers with an email address (`10.161`); delivery is
+best-effort, and checkout remains the recorded status source. Cancellation before handover
+releases reservation; return after handover uses the shared order return path. This source
+workflow still needs DB/browser proof and a branch pilot before public availability claims.
+
 **Staff action alerts (2026-09):** a committed non-POS order creates a persistent, user-scoped
 notification for staff with `order.view`; reaching `PAID` notifies the staff who hold `order.ship`,
 and an accepted restaurant online order that creates kitchen tickets notifies staff with
@@ -99,6 +119,49 @@ unset). Edited from the "อีเมลแจ้งสถานะออร์�
 `/admin/settings`.
 
 ## Staff-created orders and invoices
+
+The staff assistant's `generate_quotation` remains an ephemeral estimate, not an approved
+project quotation. It rejects the entire request with numbered line errors when a requested
+SKU/size is unavailable, inactive, unpriced or has an invalid quantity; it never drops a line
+and presents the remainder as a complete quotation. When the store cannot calculate shipping,
+both `shippingFee` and `total` are null. The product subtotal is not a confirmed payable total.
+The estimate reserves no stock and does not freeze prices, customer terms or a document revision.
+It checks the active catalog variant and the retail sales surface; an empty stock row does not
+make an otherwise sellable product disappear from a non-reserving estimate.
+
+### Project quotations (`10.133`–`10.134`, pilot)
+
+`/admin/quotations` uses `lib/bms/salesQuotations.ts` through staff-only REST routes. A draft
+records a CRM customer, branch, project/site, VAT-inclusive selling unit, integer base-unit
+conversion, list and agreed unit prices, line discount and authoritative line amount. A quote is
+never a stock reservation. An unknown delivery fee keeps the total null and blocks approval;
+PICKUP explicitly has zero fee. Product status, catalog variant, retail sales surface, pack
+factor and price are read on the server. A line that is missing or invalid rejects the entire
+draft, with line numbers. Duplicate SKU/variant/pack lines are rejected rather than merged.
+
+State is `DRAFT → APPROVED → SENT → ACCEPTED → CONVERTED`, with `SENT → REJECTED` and a new
+`DRAFT` revision from a draft, approved, sent or rejected revision. The prior revision becomes
+`SUPERSEDED`; its lines remain immutable. The preparer cannot approve their own revision.
+Approval requires resolved VAT categories, known shipping, a site address for delivery and an eligible VAT-inclusive shop
+price setting. `SENT` means a staff member recorded that state; it does not send a customer
+message. `ACCEPTED` requires a staff-entered evidence reference to the customer's agreement.
+The approval freezes the quoted price and tax-settings snapshot until its stated expiry.
+
+Conversion locks the accepted revision, validates the same customer/branch and expiry, then calls
+`createOrderInTx()` in the same tenant transaction. That service revalidates active packs and
+stock, reserves only the requested base units, and applies the quote's frozen line prices and
+shipping fee. Promotions, member price discounts, coupons, points redemption, manual discounts,
+extra/open items cannot alter the agreed total. A rejected order rolls everything back and the
+quote remains `ACCEPTED`. A successful conversion links the order and is repeat-safe. The order's
+`line_amount` and pricing snapshot preserve the quote prices for receipts and partial-return
+arithmetic. `10.134` snapshots the quote's delivery site on the order, and stores retail pickup
+separately from restaurant pickup. Retail pickup uses a confirmed handover that consumes reserved
+stock once; ordinary shipping refuses it. A free-text site is not a structured carrier address,
+so automated carrier booking rejects quote site deliveries. Staff can confirm whole-order delivery
+from the order page after checking the site. Neither path supports partial dispatch yet.
+The resulting order still follows the ordinary payment, shipping, cancellation,
+return and tax-document services. Staff must review the actual tax-document form with an
+accountant before claiming it is ready for statutory filing.
 
 Inbox Customer 360 exposes a **สร้างออเดอร์** Quick Action for staff with `order.create`.
 `bmsCreateOrder(channel, customerRef, items)` derives the tenant from the authenticated context and
@@ -265,6 +328,8 @@ top code carries recent usage rows so operators can expand it and see which cust
 used the code, including subtotal, discount, net total, and order status. All values are derived from
 the same `bms_orders.coupon_code`/`discount_amount` columns (no separate redemption table). The field
 is **masked to `null`** for roles without `coupon.view`
+(the `BmsDashboard` type resolver; it was not wired into the schema until 2026-11-24, so before that
+Sales received the full summary)
 (e.g. Sales, who has `report.view` and can see the rest of the dashboard) via a field resolver in
 `bmsDashboard.ts` rather than a schema-level permission — this keeps `bmsDashboard` itself usable by
 every `report.view` role while still hiding margin-sensitive numbers from roles that can't open
@@ -290,7 +355,7 @@ override is applied only to customer-initiated reorder.
 Carrier adapter setup and live-enablement checklist: [../integrations/carriers.md](../integrations/carriers.md).
 
 **Implemented** (`bms_shipments`): carrier = `FLASH` / `KERRY` / `DHL` / `AUSPOST` / `NZPOST` / `OTHER`.
-As of August 11, 2026, shipment rows can also keep carrier-integration metadata so BMS can
+As of August 11, 2026, shipment rows can also keep carrier-integration metadata so BMS POS+ can
 progressively support real carrier-backed shipment creation and sync (`external_shipment_id`,
 `carrier_last_synced_at`, `carrier_tracking_source`, `carrier_booking_*`) without changing the core
 fulfillment flow. Normalized carrier events are retained in `bms_shipment_tracking_events`.
@@ -313,14 +378,14 @@ an order cannot reach `COMPLETED` before it's `SHIPPED`. `PICKUP` orders are ref
 or parcel writes. The `shipping.create` audit row commits with the shipment for REST, GraphQL and
 confirmed AI-tool calls; audit failure rolls the local shipment and stock transition back. When a
 configured carrier client supports
-shipment creation, BMS first commits the local fulfillment transaction, releases its database locks,
+shipment creation, BMS POS+ first commits the local fulfillment transaction, releases its database locks,
 and then attempts carrier booking with the shipment UUID as a stable idempotency key. A failed,
 unconfigured, or unavailable carrier no longer looks like a successful booking: its typed status and
 bounded error are shown in Shipping, where staff can retry with `bmsBookShipmentLive`. Flash/Kerry
 currently expose only a safe scaffold here: mock mode works end-to-end for testing, but live
 request/response shapes remain intentionally unverified until merchant-specific docs/keys are wired.
-If staff supplies a tracking number during creation, BMS treats the parcel as already created
-externally and skips carrier shipment creation to prevent duplicates. Lazada/Shopee also skip BMS
+If staff supplies a tracking number during creation, BMS POS+ treats the parcel as already created
+externally and skips carrier shipment creation to prevent duplicates. Lazada/Shopee also skip BMS POS+
 carrier booking because their fulfillment remains marketplace-managed in Seller Center.
 
 The Shipping admin page exposes `bmsSyncShipmentLive` for Flash/Kerry shipments with a tracking
@@ -329,7 +394,7 @@ the event with the newest valid `occurredAt`. The status and event history are p
 tenant transaction after re-locking and re-checking the carrier/tracking number, so a concurrent edit
 cannot revive a cancelled shipment. Carrier sync never moves a status backwards and never changes a
 terminal `DELIVERED`, `RETURNED`, or `CANCELLED` shipment. Carrier label links must be HTTPS; the
-existing printable BMS label remains the fallback.
+existing printable BMS POS+ label remains the fallback.
 
 `POST /api/bms/shipping/sync-carriers` is the cron-secret-gated polling entrypoint. It scans up to
 100 active shipments older than 15 minutes, runs five lookups concurrently, records its job run, and
@@ -419,7 +484,13 @@ formula between "shown to the customer" and "actually charged".
   has a weight-in-grams field next to cost price. `/checkout` shows a "ค่าจัดส่ง" line (free = "ฟรี").
   The chat order-confirmation message breaks out product total / shipping / grand total whenever
   shipping is non-zero, so the customer doesn't see a total higher than what was discussed without
-  explanation.
+  explanation. Product weight is stored in whole grams; fractional input is rejected instead of
+  being truncated.
+- Store profile shipping inputs are checked on save: flat rate and free-shipping threshold must be
+  nonnegative satang amounts; estimated days must be nonnegative whole numbers with minimum no
+  greater than maximum. An older invalid flat rate is not quoted as a negative charge: the estimate
+  returns an unavailable fee and a warning until an Administrator corrects the settings. An invalid
+  free-shipping threshold is ignored with a warning. Unrelated profile edits preserve old values.
 - `get_shipping_estimate` accepts `province`/`items` and its description tells the model to read
   `warnings` before answering (guessed province/incomplete weight must be disclosed as an estimate).
   `save_customer_checkout_details` accepts `province`/`postcode` and is told never to guess a province

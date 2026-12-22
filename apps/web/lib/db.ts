@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import crypto from "crypto";
+import { databaseEnv, requireProductionDatabaseConfig } from "./dbConfig";
 
 type DatabaseGlobal = typeof globalThis & {
   __bmsPostgresPool?: Pool;
@@ -26,11 +27,11 @@ function poolInt(name: string, fallback: number): number {
 
 function createPool(): Pool {
   const created = new Pool({
-    host: process.env.POSTGRES_HOST || "localhost",
+    host: databaseEnv("POSTGRES_HOST", "localhost"),
     port: Number(process.env.POSTGRES_PORT || 5432),
-    database: process.env.POSTGRES_DB || "appdb",
-    user: process.env.POSTGRES_USER || "app",
-    password: process.env.POSTGRES_PASSWORD || "app",
+    database: databaseEnv("POSTGRES_DB", "appdb"),
+    user: databaseEnv("POSTGRES_USER", "app"),
+    password: databaseEnv("POSTGRES_PASSWORD", "app"),
     max: poolInt("POSTGRES_POOL_MAX", 10),
     // Hand idle connections back so a scaled-out fleet doesn't pin its peak
     // connection count forever after one traffic spike.
@@ -91,6 +92,7 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: any[]
 ): Promise<QueryResult<T>> {
+  requireProductionDatabaseConfig();
   const start = Date.now();
   try {
     const res = await pool.query<T>(text, params);
@@ -110,6 +112,7 @@ export async function runInTransaction<T>(
   userId: string,
   work: (client: PoolClient, ctx: TxContext) => Promise<T>
 ): Promise<TxWorkResult<T>> {
+  requireProductionDatabaseConfig();
   const client = await pool.connect();
   const revisionId = crypto.randomUUID();
 
@@ -135,6 +138,7 @@ export async function runInTransaction<T>(
 }
 
 export async function getClient(): Promise<PoolClient> {
+  requireProductionDatabaseConfig();
   return pool.connect();
 }
 

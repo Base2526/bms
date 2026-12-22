@@ -26,7 +26,9 @@ for (const policy of ["lot_tracking", "expiry_tracking"]) {
       throw new Error(`Unexpected SQL after tracked adjustment: ${sql}`);
     } };
     const service = load("products", { "@/lib/db": { getClient: async () => client },
-      "./tenant": { beginTenantTx: async () => {} } });
+      "./tenant": { beginTenantTx: async () => {} },
+      "./inventoryIdempotency": { inventoryIdempotency: () => null, replayInventoryResult: async () => null,
+        storeInventoryResult: async () => {} } });
     await assert.rejects(service.adjustStock("tenant", "SKU", "BASE", 1, null, "actor", "actor", "branch"), /ล็อต/);
     assert.equal(calls.at(-1), "ROLLBACK");
   });
@@ -109,13 +111,58 @@ for (const countedQty of [1.5, -0.5, NaN, Infinity, 2147483648, null, undefined,
   });
 }
 
+test("creating a stock count without a stable key fails before opening a transaction", async () => {
+  const service = load("stockCounts", {
+    "@/lib/db": { getClient: async () => assert.fail("missing key must not access DB") },
+    "./inventoryIdempotency": { inventoryIdempotency: () => assert.fail("missing key must not hash") },
+  });
+  assert.equal((await service.createStockCount({ tenantId: "tenant", locationId: "branch", createdBy: "actor" })).status, "INVALID");
+});
+
+test("creating a count replays one document and rejects a changed request under the same key", async () => {
+  let inserted = 0, audited = 0, committed = 0;
+  const saved = new Map<string, { hash: string; result: any }>();
+  const client = { release() {}, query: async (sql: string) => {
+    if (sql === "COMMIT") { committed++; return rows(); }
+    if (sql === "ROLLBACK") return rows();
+    if (sql.includes("FROM bms_locations")) return rows([{ id: "branch" }]);
+    if (sql.includes("INSERT INTO bms_stock_counts")) { inserted++; return rows([{ id: "count-1" }]); }
+    if (sql.includes("INSERT INTO bms_audit_log")) { audited++; return rows(); }
+    throw new Error(`Unexpected count create SQL: ${sql}`);
+  } };
+  const service = load("stockCounts", {
+    "@/lib/db": { getClient: async () => client },
+    "./tenant": { beginTenantTx: async () => {} },
+    "./tenantQuery": { queryInTenantTx: async () => rows() },
+    "./dailyDocNo": { insertWithDailyDocNo: async (_client: any, _meta: any, insert: any) => insert("CNT-TEST-001") },
+    "./inventoryIdempotency": {
+      inventoryIdempotency: (_action: string, key: string, request: any) => ({ key, hash: JSON.stringify(request) }),
+      replayInventoryResult: async (_client: any, _tenant: string, request: any) => {
+        const prior = saved.get(request.key);
+        if (!prior) return null;
+        if (prior.hash !== request.hash) throw new Error("idempotency conflict");
+        return prior.result;
+      },
+      storeInventoryResult: async (_client: any, _tenant: string, request: any, result: any) => saved.set(request.key, { hash: request.hash, result }),
+    },
+  });
+  const input = { tenantId: "tenant", locationId: "branch", createdBy: "actor", idempotencyKey: "count-stable-key" };
+  const first = await service.createStockCount(input);
+  assert.deepEqual(await service.createStockCount(input), first);
+  await assert.rejects(service.createStockCount({ ...input, note: "different" }), /idempotency conflict/);
+  assert.deepEqual({ inserted, audited, committed }, { inserted: 1, audited: 1, committed: 2 });
+});
+
 test("REST and staff GraphQL reject omitted counts while preserving explicit zero", async () => {
   const service = load("stockCounts", {
     "@/lib/db": { getClient: async () => assert.fail("invalid count must not access DB") },
     "./inventoryIdempotency": { inventoryIdempotency: () => null },
   });
-  const recordCountItem = async (input: any) => input.countedQty === 0
-    ? { status: "OK", snapshotQty: 5, variance: -5 } : service.recordCountItem(input);
+  const recordCountItem = async (input: any) => {
+    if (input.countedQty !== 0) return service.recordCountItem(input);
+    assert.equal(input.idempotencyKey, "count-retry-key", "staff adapter must forward the retry key");
+    return { status: "OK", snapshotQty: 5, variance: -5 };
+  };
   const deps = {
     "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant", adminId: "actor" }) },
@@ -124,11 +171,14 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
     "@/lib/auth": { requireAuth: () => ({ author_id: "actor" }) },
     "@/lib/bms/permissions": { requirePermission: async () => {} },
     "@/lib/bms/tenant": { getTenantId: () => "tenant" },
+    // Counts are branch-scoped (recheck 2026-12-07); null = an actor with every branch.
+    "@/lib/bms/locations": { allowedLocationIdsForUser: async () => null, listLocationsForUser: async () => [] },
   };
   const rest = load("../../app/api/bms/inventory/counts/route", deps);
   const gql = load("../../graphql/bmsMobileOperations", deps);
   for (const countedQty of [undefined, null, "", false, 0]) {
-    const input = { action: "item", countId: "00000000-0000-4000-8000-000000000001", sku: "SKU", size: "BASE", countedQty };
+    const input = { action: "item", countId: "00000000-0000-4000-8000-000000000001", sku: "SKU", size: "BASE", countedQty,
+      idempotencyKey: "count-retry-key" };
     const response = await rest.POST({ json: async () => input });
     assert.equal(response.status, countedQty === 0 ? 200 : 400);
     assert.equal((await gql.bmsMobileOperationsResolvers.Mutation.bmsStockCount(null, { input }, {})).status,
@@ -150,9 +200,108 @@ test("REST PO receipt forwards lot evidence and the authenticated actor", async 
     lotNo: " A ", expiryDate: "2027-01-01" }] }) }, { params: { id: "po" } })).status, 200);
 });
 
+test("staff REST receipt reports a denied receiving branch as 403", async () => {
+  const route=load("../../app/api/bms/purchase/[id]/receive/route", {
+    "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
+    "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ok:true,tenantId:"tenant",adminId:"actor"}) },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/bms/purchase": { receivePurchaseOrder: async () => ({status:"BRANCH_FORBIDDEN"}) },
+  });
+  const response=await route.POST({json:async()=>({idempotencyKey:"receipt-key",
+    items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1}]})},{params:{id:"po"}});
+  assert.equal(response.status,403);
+  assert.equal(response.body.status,"BRANCH_FORBIDDEN");
+});
+
+test("staff REST receipt validates and forwards an explicitly selected branch", async () => {
+  const locationId="00000000-0000-4000-8000-000000000001";
+  const route=load("../../app/api/bms/purchase/[id]/receive/route", {
+    "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
+    "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ok:true,tenantId:"tenant",adminId:"actor"}) },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/bms/purchase": { receivePurchaseOrder: async (...args: unknown[]) => {
+      assert.equal((args[5] as any).locationId,locationId);
+      assert.equal((args[5] as any).staffIdempotency.key,"receipt-key");
+      return {status:"PARTIAL"};
+    } },
+  });
+  const input={idempotencyKey:"receipt-key",locationId,
+    items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1}]};
+  const missingKey=await route.POST({json:async()=>({...input,idempotencyKey:undefined})},{params:{id:"po"}});
+  assert.equal(missingKey.status,400);
+  assert.equal(missingKey.body.reasonCode,"IDEMPOTENCY_REQUIRED");
+  assert.equal((await route.POST({json:async()=>input},{params:{id:"po"}})).status,200);
+  for (const invalid of [true,"wrong-branch",0]) {
+    const response=await route.POST({json:async()=>({...input,locationId:invalid})},{params:{id:"po"}});
+    assert.equal(response.status,400);
+  }
+});
+
+test("staff GraphQL receiving branches require permission and derive tenant and actor", async () => {
+  const locationId="00000000-0000-4000-8000-000000000021";
+  let permitted=false, reads=0, writes=0;
+  const resolver=load("../../graphql/bmsPurchase", {
+    "@/lib/bms/purchase": { receivePurchaseOrder: async (...args: unknown[]) => {
+      writes++;
+      assert.equal(args[0],"tenant-from-session");
+      assert.equal((args[5] as any).locationId,locationId);
+      return {status:"PARTIAL",poId:"po"};
+    } },
+    "@/lib/bms/permissions": { requirePermission: async (_ctx: unknown, permission: string) => {
+      assert.equal(permission,"purchase.receive");
+      if (!permitted) throw new Error("forbidden");
+    } },
+    "@/lib/bms/tenant": { getTenantId: () => "tenant-from-session" },
+    "@/lib/auth": { requireAuth: () => ({author_id:"actor-from-session"}) },
+    "@/lib/bms/locations": { listLocationsForUser: async (tenant: string, actor: string) => {
+      reads++;
+      assert.deepEqual([tenant,actor],["tenant-from-session","actor-from-session"]);
+      return [{id:locationId,active:true},{id:"inactive",active:false}];
+    } },
+  }).bmsPurchaseResolvers;
+  await assert.rejects(resolver.Query.bmsPurchaseReceivingLocations(null,{},{}),/forbidden/);
+  assert.equal(reads,0);
+  permitted=true;
+  assert.deepEqual(await resolver.Query.bmsPurchaseReceivingLocations(null,{},{}),[{id:locationId,active:true}]);
+  assert.equal(reads,1);
+  const missingKey=await resolver.Mutation.bmsReceivePurchaseOrder(null,{id:"po",locationId,
+    items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1}]},{});
+  assert.equal(missingKey.status,"INVALID_INPUT");
+  assert.equal(missingKey.reasonCode,"IDEMPOTENCY_REQUIRED");
+  assert.equal(writes,0);
+  assert.equal((await resolver.Mutation.bmsReceivePurchaseOrder(null,{id:"po",locationId:"wrong",
+    idempotencyKey:"receipt-key",items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1}]},{})).status,"INVALID_INPUT");
+  assert.equal(writes,0);
+  const result=await resolver.Mutation.bmsReceivePurchaseOrder(null,{id:"po",locationId,
+    idempotencyKey:"receipt-key",items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1}]},{});
+  assert.equal(result.status,"PARTIAL");
+  assert.equal(writes,1);
+});
+
+test("POS REST receipt forwards supplier package count with the device branch and stable key", async () => {
+  const id="00000000-0000-4000-8000-000000000001";
+  const route=load("../../app/api/pos/purchase/route", {
+    "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
+    "@/lib/bms/pos": { authenticatePosDevice: async () => ({tenantId:"tenant",id,locationId:id}),
+      verifyCashierPin: async () => ({ok:true,userId:id}), cashierHasPermission: async () => true },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/bms/purchase": { receivePurchaseOrder: async (...args: unknown[]) => {
+      assert.deepEqual(args[2], [{sku:"SKU",size:"BASE",qty:40,supplierQty:1,lotNo:"PALLET-A",expiryDate:null}]);
+      assert.deepEqual((args[5] as any).idempotency,{deviceId:id,actorUserId:id,key:"receipt-key"});
+      assert.equal((args[5] as any).locationId,id);
+      return {status:"PARTIAL"};
+    } },
+  });
+  const response=await route.POST({headers:{get:()=>"FAKE-token"},json:async()=>({action:"receive",poId:id,
+    cashierUserId:id,pin:"1234",idempotencyKey:"receipt-key",
+    items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1,lotNo:"PALLET-A"}]})},{params:{id}});
+  assert.equal(response.status,200);
+});
+
 test("receipt rejects malformed quantity and lot types before any database access", async () => {
   const service = load("purchase", {});
   for (const patch of [{qty:true}, {qty:[1]}, {qty:"1"}, {qty:2147483648}, {qty:1.5},
+    {supplierQty:true}, {supplierQty:"1"}, {supplierQty:1.5},
     {qty:NaN}, {qty:Infinity}, {lotNo:123}, {expiryDate:20270101}, {sku:123}, {size:1}]) {
     const result = await service.receivePurchaseOrderInTx({ query: () => assert.fail("invalid input accessed DB") },
       "tenant", "po", [{sku:"SKU",size:"BASE",qty:1,...patch}]);
@@ -170,7 +319,8 @@ for (const surface of ["staff", "pos"]) test(`${surface} REST receipt refuses JS
     "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
     "@/lib/bms/purchase": { receivePurchaseOrder: () => assert.fail("invalid input reached mutation") },
   });
-  for (const patch of [{qty:true}, {qty:[1]}, {qty:"1"}, {lotNo:123}, {expiryDate:20270101}, {sku:123}, {size:1}]) {
+  for (const patch of [{qty:true}, {qty:[1]}, {qty:"1"}, {supplierQty:true}, {supplierQty:"1"},
+    {lotNo:123}, {expiryDate:20270101}, {sku:123}, {size:1}]) {
     const response=await route.POST({ headers:{get:()=>"FAKE-token"}, json:async()=>({action:"receive",poId:id,
       cashierUserId:id,pin:"1234",idempotencyKey:"receipt-key",items:[{sku:"SKU",size:"BASE",qty:1,...patch}]}) },{params:{id}});
     assert.equal(response.status,400,JSON.stringify(patch));
@@ -388,6 +538,8 @@ test("PO receipt rolls back a tracked destination receiving units without lot id
 for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty historical lot", "plain stock"]) {
   test(`no-receipt return preserves stock and cash: ${scenario}`, async () => {
     let state = { stock: 5, writes: [] as string[] }, backup: typeof state;
+    let savedReturn: any = null;
+    const savedLines: any[] = [];
     const calls: string[] = [];
     let released = false;
     const client = { release() { released = true; }, async query(sql: string, params: any[] = []) {
@@ -396,7 +548,8 @@ for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty h
       if (sql === "ROLLBACK") { state = backup; return rows(); }
       if (sql === "COMMIT") return rows();
       if (sql.includes("FROM bms_pos_shifts")) return rows([{ id: "shift", status: "OPEN", location_id: "branch", opening_float: "1000" }]);
-      if (sql.includes("FROM bms_pos_blind_returns")) return rows();
+      if (sql.includes("FROM bms_pos_blind_returns")) return rows(savedReturn?.key === params[1] ? [savedReturn] : []);
+      if (sql.includes("FROM bms_pos_blind_return_items")) return rows(savedLines);
       if (sql.includes("FROM bms_product_stock_policies")) {
         assert.deepEqual(params, ["tenant", "SKU"]);
         return rows([{ lot_tracking: scenario === "lot policy", expiry_tracking: scenario === "expiry policy" }]);
@@ -408,6 +561,14 @@ for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty h
       if (sql.includes("FROM bms_inventory")) return rows([{ current_stock: state.stock }]);
       if (sql.includes("INSERT INTO bms_inventory")) { state.stock += params[4]; state.writes.push(sql); return rows(); }
       if (/INSERT INTO bms_(pos_blind_returns|pos_blind_return_items|pos_cash_movements|audit_log)/.test(sql)) {
+        if (sql.includes("INSERT INTO bms_pos_blind_returns")) savedReturn = {
+          id: "return", key: params[10], refund_amount: "20", request_hash: params[11],
+          device_id: params[2], shift_id: params[3], returned_by: params[4], approved_by: params[5],
+          reason: params[6], customer_id: params[7], customer_note: params[8],
+        };
+        if (sql.includes("INSERT INTO bms_pos_blind_return_items")) savedLines.push({
+          product_sku: params[2], size: params[3], qty: params[4], unit_refund: String(params[5]),
+        });
         state.writes.push(sql); return rows([{ id: "return" }]);
       }
       throw new Error(`Unexpected blind-return SQL: ${sql}`);
@@ -416,6 +577,7 @@ for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty h
     const start = source.indexOf("export async function blindReturnPosSale(");
     const body = source.slice(start, source.indexOf("\n}\n", start) + 3);
     const deps = {
+      crypto: require("node:crypto"),
       getClient: async () => client, beginTenantTx: async () => client.query("BEGIN"),
       getVariantBasePriceInTx: async () => 10, drawerExpectedInTx: async () => 1000,
       validateTransferLotReceiptInTx: load("lots", {}).validateTransferLotReceiptInTx,
@@ -425,13 +587,25 @@ for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty h
     new Function("exports", ...Object.keys(deps), ts.transpileModule(body, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText)(service, ...Object.values(deps));
-    const result = await service.blindReturnPosSale({ tenantId: "tenant", deviceId: "device", shiftId: "shift",
+    const input = { tenantId: "tenant", deviceId: "device", shiftId: "shift",
       actorUserId: "cashier", approvedByUserId: "manager", reason: "return", idempotencyKey: "stable-key",
-      lines: [{ sku: "SKU", size: "BASE", qty: 2, unitRefund: 10 }] });
+      lines: [{ sku: "SKU", size: "BASE", qty: 2, unitRefund: 10 }] };
+    const result = await service.blindReturnPosSale(input);
     if (scenario === "plain stock") {
       assert.equal(result.status, "RETURNED"); assert.equal(state.stock, 7);
-      assert.ok(state.writes.some(sql => sql.includes("pos_cash_movements")));
       assert.equal(calls.at(-1), "COMMIT");
+      const writes = state.writes.length;
+      assert.equal((await service.blindReturnPosSale(input)).replayed, true);
+      assert.equal((await service.blindReturnPosSale({ ...input, reason: "different" })).status, "INVALID");
+      assert.equal((await service.blindReturnPosSale({ ...input, lines: [{}] as any })).status, "INVALID");
+      assert.equal(state.writes.length, writes);
+      assert.ok(state.writes.some(sql => sql.includes("pos_cash_movements")));
+      assert.equal(calls.at(-1), "ROLLBACK");
+      savedReturn.request_hash = null;
+      assert.equal((await service.blindReturnPosSale(input)).replayed, true);
+      assert.equal((await service.blindReturnPosSale({ ...input, reason: "different" })).status, "INVALID");
+      assert.equal(state.writes.length, writes);
+      assert.equal((await service.blindReturnPosSale({ ...input, idempotencyKey: "decimal-key", lines: [{ sku: "SKU", size: "BASE", qty: 1, unitRefund: 0.29 }] })).status, "RETURNED");
     } else {
       assert.equal(result.status, "INVALID"); assert.ok(result.reason);
       assert.deepEqual(state, { stock: 5, writes: [] }); assert.equal(calls.at(-1), "ROLLBACK");

@@ -1,4 +1,26 @@
 PODS:
+  - BmsShopTrust (1.0.0):
+    - hermes-engine
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-Core
+    - React-Core-prebuilt
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - Yoga
   - boost (1.84.0):
     - ReactNativeDependencies
   - CocoaAsyncSocket (7.6.5)
@@ -1910,6 +1932,7 @@ PODS:
     - React-Core-prebuilt
 
 DEPENDENCIES:
+  - BmsShopTrust (from `./BmsShopTrust`)
   - boost (from `build/rndeps-facades/boost`)
   - DoubleConversion (from `build/rndeps-facades/DoubleConversion`)
   - fast_float (from `build/rndeps-facades/fast_float`)
@@ -2012,6 +2035,8 @@ SPEC REPOS:
     - CocoaAsyncSocket
 
 EXTERNAL SOURCES:
+  BmsShopTrust:
+    :path: "./BmsShopTrust"
   boost:
     :path: build/rndeps-facades/boost
   DoubleConversion:
@@ -2205,6 +2230,7 @@ EXTERNAL SOURCES:
     :path: build/rncore-facades/Yoga
 
 SPEC CHECKSUMS:
+  BmsShopTrust: 40d032a4e6ddeef1c5f82edfc8a2dfd746dc89d2
   boost: 8502bfdc46e2804408af2e163049ece181009af4
   CocoaAsyncSocket: 065fd1e645c7abab64f7a6a2007a48038fdc6a99
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
@@ -2302,6 +2328,6 @@ SPEC CHECKSUMS:
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
-PODFILE CHECKSUM: 3cdf9075a31cd815c2c90e19bc0d76b78d39f4c6
+PODFILE CHECKSUM: c5860bd407e5993935297a0a180bbfcb4779d237
 
 COCOAPODS: 1.16.2

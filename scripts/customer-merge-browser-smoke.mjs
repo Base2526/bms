@@ -74,7 +74,7 @@ try {
       await page.locator(".ant-select-item-option").filter({ hasText: lang === "en" ? "Verified with the customer in both channels" : "ตรวจสอบกับลูกค้าผ่านทั้งสองช่องทาง" }).click();
       await review.getByRole("textbox").fill("FAKE-CASE-001");
       await review.getByRole("textbox").press("Tab");
-      await page.locator(".ant-select-dropdown:visible").waitFor({ state: "hidden" });
+      await page.locator(".ant-select-dropdown:visible").first().waitFor({ state: "hidden" });
       await page.screenshot({ path: `${output}/${lang}-${width}.png`, fullPage: true });
       await review.getByText(lang === "en" ? "Review customer merge" : "ตรวจสอบก่อนรวมลูกค้า", { exact: true }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${output}/${lang}-${width}-preview.png`, fullPage: true });

@@ -1,0 +1,141 @@
+import type { Lesson } from "./catalog";
+
+const bi = (th: string, en: string) => ({ th, en });
+const track = ["kiosk"] as const;
+const managers = ["owner", "manager"] as const;
+const operators = ["owner", "manager", "cashier"] as const;
+const reviewedAt = "2026-12-01";
+
+// Public instructions for the assisted source pilot. Do not publish credentials or imply a live QR checkout.
+export const kioskLessons: Lesson[] = [
+  {
+    slug: "kiosk-overview", reviewedAt,
+    title: bi("เลือก Kiosk ให้ตรงงานและสถานะทดลอง", "Choose the right Kiosk pilot"),
+    summary: bi("แยก Restaurant, Retail และ QR โต๊ะก่อนตั้งเครื่อง", "Distinguish restaurant, retail and table QR workflows before setup."),
+    category: "setup", roles: [...operators], tracks: [...track],
+    menu: bi("ศูนย์เรียนรู้ → Kiosk (คู่มือทดลอง)", "Learning center → Kiosk (pilot guide)"), action: "/learn/kiosk",
+    prerequisite: bi("ทราบประเภทร้าน สาขา และผู้รับผิดชอบ POS ของรอบทดสอบ", "Know the shop type, branch and POS owner for the rehearsal."),
+    steps: [
+      bi("Restaurant Kiosk บน Desktop หรือ Android ให้ลูกค้าเลือก DINE_IN หรือ TAKEAWAY และส่งคำขอให้พนักงานตรวจ; คำขอไม่ใช่ยอดขาย ยังไม่เข้าครัวจนพนักงานรับ", "Restaurant Kiosk on Desktop or Android lets guests choose DINE_IN or TAKEAWAY and submit a proposal for staff review. It is not a sale and reaches the kitchen only after staff accept it."),
+      bi("Retail Kiosk สำหรับร้านอาหาร/เครื่องดื่มหน้าเคาน์เตอร์ใช้ URL และขั้นตอน POS ค้าปลีกของตัวเอง รับเฉพาะ TAKEAWAY; ไม่มีบิลโต๊ะหรือครัว KDS", "Retail Kiosk for a food and beverage counter has its own URL and retail POS path. It accepts TAKEAWAY only, without table checks or kitchen KDS work."),
+      bi("QR ที่โต๊ะ DINE_IN ผูกกับโต๊ะและบิลเปิดของ Restaurant POS; ลูกค้าส่งรายการเป็นคำขอ พนักงานตรวจและรับก่อนเข้าครัว ไม่ใช่ QR รับเงิน", "The DINE_IN table QR binds to a table and its open Restaurant POS check. Guests submit proposals; staff review and accept before kitchen work. It is not a payment QR."),
+      bi("Restaurant และ Retail Kiosk ยังเป็น assisted pilot; QR โต๊ะ DINE_IN เป็นคำขอที่พนักงานต้องตรวจรับเช่นกัน ร้านต้องมีพนักงานเฝ้าคำขอและใช้สิทธิ์/PIN ของตนใน POS. QR self-checkout รายบิลและใบเสร็จขายจาก Android ยังไม่เปิดใช้", "Restaurant and Retail Kiosks remain assisted pilots. DINE_IN table QR also submits proposals for staff review. Staff must monitor requests and use their own POS permissions and PIN. Bill-bound QR self-checkout and Android sale-receipt printing are unavailable."),
+    ],
+    example: bi("ตัวอย่างซ้อม: สาขา MAIN ใช้ Android Restaurant TAKEAWAY; พนักงานรับคำขอและรับเงินใน POS แยกจากจอลูกค้า", "Rehearsal: branch MAIN uses Android Restaurant TAKEAWAY; staff accept the request and take payment in POS, separately from the guest screen."),
+    check: bi("เลือกคู่มือและ URL ให้ตรง workflow ได้ และอธิบายได้ว่ารหัสคำขอไม่ใช่เลขคิวหรือหลักฐานเงินเข้า", "You can choose the correct workflow and URL and explain why a request code is neither a queue number nor payment evidence."),
+    caution: bi("source/build/ภาพจำลองไม่อนุมัติให้เปิดลูกค้าใช้จริง; Restaurant และ Retail ต้องผ่านใบตรวจ pilot ของตนแยกกัน", "Source, builds and fixtures do not authorize live customer use. Restaurant and Retail have separate pilot gates."),
+  },
+  {
+    slug: "kiosk-prepare-branch", reviewedAt,
+    title: bi("เตรียมสินค้า สาขา ครัว คิว และ POS", "Prepare products, branch, kitchen, queue and POS"),
+    summary: bi("ตั้งของที่ต้องมี ก่อนออก URL จอลูกค้า", "Set the prerequisites before issuing a guest URL."),
+    category: "setup", roles: [...managers], tracks: [...track],
+    menu: bi("Products → Locations → จัดผังร้าน → POS", "Products → Locations → Floor Plan → POS"), action: "/admin/products",
+    prerequisite: bi("ร้านทดสอบหนึ่งสาขา เมนูสมมติ ผู้ดูแลสินค้าและพนักงาน POS ที่ได้รับสิทธิ์", "One test branch, fictional menu, product owner and authorized POS staff."),
+    steps: [
+      bi("สำหรับ Restaurant POS เปิดผิวขาย RESTAURANT_POS ที่ Products ตรวจราคา ขนาด variant/modifier และสินค้าหมด; ผูกสูตร/สต็อกและสถานีครัวตามชนิดเมนู ลองเมนูที่ไม่พร้อมขายว่ากดสั่งไม่ได้", "For Restaurant POS, enable the RESTAURANT_POS surface in Products. Check prices, sizes, variants/modifiers and sold-out items; configure recipes/stock and kitchen stations as appropriate. Verify unavailable items cannot be ordered."),
+      bi("ที่ Locations เลือกสาขา ตรวจเวลาร้านและการออกเลขคิวรับของ; หากใช้ pickup queue ให้เปิดของสาขา ตั้ง prefix และเลขเริ่มต้น แล้วกำหนดผู้ดูแล READY/COLLECTED ใน KDS หรือ POS", "In Locations select the branch, check hours and pickup numbering. If used, enable its pickup queue, set the prefix/start number and assign staff to update READY/COLLECTED in KDS or POS."),
+      bi("จับคู่เครื่อง POS กับสาขา กำหนดสิทธิ์ pos.sell และ cashier PIN ให้คนจริง เปิดกะและตรวจเครื่องพิมพ์ใบเสร็จ POS; PIN ดูแลจอ Kiosk ใช้แทน cashier PIN ไม่ได้", "Pair the POS with the branch, grant pos.sell and a cashier PIN to real staff, open a shift and check its receipt printer. The Kiosk maintenance PIN is not a cashier PIN."),
+      bi("เตรียมพนักงานเฝ้า inbox คำขอและ KDS ระหว่างทดลอง; กะสุดท้ายปิดแล้วจอพักคำขอใหม่ แต่คำขอเดิมยังต้องตรวจจนหมดอายุ", "Assign staff to watch the request inbox and KDS during rehearsal. Closing the final shift pauses new proposals, but existing proposals still need review until expiry."),
+    ],
+    check: bi("สาขา เมนู ครัว คิว POS กะและคนรับคำขอพร้อมตามผลที่ตรวจจริง", "Branch, menu, kitchen, queue, POS shift and request owner are ready by observed checks."),
+    caution: bi("Catalog quote บน Kiosk ไม่กันสต็อกและไม่ใช่ยอด POS สุดท้าย; การรับคำขอ Restaurant จึงกันสต็อกและส่งครัวก่อนรับเงิน", "The Kiosk catalog quote does not reserve stock or equal the final POS total. Restaurant acceptance reserves stock and sends kitchen work before payment."),
+  },
+  {
+    slug: "kiosk-pair-device", reviewedAt,
+    title: bi("ออก URL จับคู่เครื่อง และตั้ง PIN ดูแลจอ", "Issue a URL, pair a device and set its PIN"),
+    summary: bi("หนึ่ง device record ต่อเครื่อง พร้อม recovery gate และใบทดสอบ LAN", "One device record per unit, with a recovery gate and LAN printer test."),
+    category: "setup", roles: [...managers], tracks: [...track],
+    menu: bi("POS ร้านอาหาร → จอสั่ง; จัดผังร้าน → เครื่อง Kiosk; Android → ดูแลจอ", "Restaurant POS → Kiosk; Floor Plan → Kiosk devices; Android → Staff settings"), action: "/admin/restaurant-floor",
+    prerequisite: bi("สาขา/กะ POS พร้อม ผู้ติดตั้งที่ได้รับมอบหมาย และเครื่องทดสอบที่ไม่เปิดให้ลูกค้าจริง", "Ready branch/POS shift, assigned installer and a test screen kept away from live customers."),
+    steps: [
+      bi("พนักงานที่มีสิทธิ์ออก URL จอสั่งจากแท็บ จอสั่ง ใน Restaurant POS; URL นี้เป็นของสาขาและอาจใช้ร่วมหลายเครื่อง อย่าบันทึกในภาพหรือ ticket สาธารณะ", "An authorized operator issues the guest URL from Restaurant POS → Kiosk. It belongs to the branch and may be shared by several devices. Keep it out of public screenshots or tickets."),
+      bi("ผู้จัดการไปที่ จัดผังร้าน เลือกสาขา ลงทะเบียนหนึ่ง Kiosk device record ต่อเครื่อง คัดลอก one-time credential ทางช่องทางลับ และตั้ง PIN ดูแลจอ 6–8 หลักแยกเครื่อง", "A manager selects the branch in Floor Plan, registers one Kiosk device record per unit, transfers its one-time credential privately and sets a separate 6–8 digit maintenance PIN for that unit."),
+      bi("บน Desktop หรือ Android กรอก URL และ credential ของเครื่องนั้น ตรวจชื่อร้าน/สาขาจาก server แล้วทำขั้น ตรวจคำขอใน POS ก่อนเปิดจอ; พนักงานยืนยันว่าได้ดูคำขอค้างและใช้ PIN ดูแลจอที่ server ตรวจใหม่", "On Desktop or Android, enter that unit's URL and credential, verify the server-returned shop/branch, then complete Check POS requests before opening the guest screen. Staff acknowledge pending requests and use a freshly server-verified maintenance PIN."),
+      bi("Android: ที่ ดูแลจอ → ตั้งค่าเครื่องพิมพ์ใบเสร็จ ค้นหา LAN printer หรือกรอก IPv4/พอร์ต เลือก 58/80 มม. ตรวจสถานะและพิมพ์ใบทดสอบ; หน้านี้ยังไม่พิมพ์ใบเสร็จขาย", "Android: under Staff settings → Receipt printer, discover a LAN printer or enter its IPv4/port, choose 58/80 mm, check status and print a test page. This does not print sale receipts."),
+    ],
+    check: bi("ชื่อสาขาตรง, credential ของอีกสาขาหรือเครื่องที่ถูก revoke ใช้ไม่ได้, PIN ผ่านเฉพาะเครื่องนี้ และใบทดสอบระบุว่าไม่ใช่ใบเสร็จขาย", "Branch matches; wrong-branch or revoked credentials fail; the PIN applies to this device; the test page is marked as not a sale receipt."),
+    caution: bi("Android ยังไม่มีรุ่นเครื่อง/MDM/signed release ที่ตรวจรับ; USB, Bluetooth และ printer ในตัวไม่อยู่ในขอบเขต LAN pilot", "Android has no accepted device model, MDM policy or signed release. USB, Bluetooth and built-in printers are outside the LAN pilot."),
+  },
+  {
+    slug: "kiosk-request-pos", reviewedAt,
+    title: bi("ลูกค้าส่งคำขอ พนักงานรับ และชำระใน POS", "Submit, review and settle a request in POS"),
+    summary: bi("เดิน TAKEAWAY assisted ตามหลักฐานจริง ไม่ชำระบนจอลูกค้า", "Follow the assisted TAKEAWAY path without guest-screen payment."),
+    category: "daily", roles: [...operators], tracks: [...track],
+    menu: bi("Android → ตรวจรายการ; POS ร้านอาหาร → จอสั่ง → เปิดบิลนี้ใน POS", "Android → Review order; Restaurant POS → Kiosk → Open this check in POS"), action: "/pos/restaurant",
+    prerequisite: bi("เมนู/กะ/ครัวพร้อม พนักงานมี pos.sell และ cashier PIN ของตน", "Ready menu, shift and kitchen; staff with pos.sell and their own cashier PIN."),
+    steps: [
+      bi("ลูกค้าเลือก รับกลับ เลือกเมนู จำนวน ขนาดและ modifier แล้วกด ตรวจรายการ; ดูสาขา รายการและยอด quote จาก server ยอดนี้ยังไม่ใช่ยอดชำระสุดท้าย", "Guest chooses TAKEAWAY, items, quantity, size and modifiers, then Review order. Check the branch, lines and server quote; this is not the final amount due."),
+      bi("กด ส่งให้พนักงานตรวจ ครั้งเดียว เก็บรหัสคำขอ 8 ตัวแรก; ถ้า timeout ให้ตรวจคำขอเดิมหรือเรียกพนักงาน ห้ามเริ่มคำขอใหม่เพื่อแก้ผลที่ยังไม่ชัด", "Submit for staff review once and keep the first eight request-code characters. On timeout, retry the same request or ask staff; do not start a new request to resolve an uncertain result."),
+      bi("พนักงานเปิด /pos/restaurant?screen=kiosk ค้นรหัสอย่างน้อย 8 ตัว กด ตรวจราคาและบิลล่าสุดจาก server แล้วตรวจสาขาและรายการ; ถ้าเมนู ตัวเลือกหรือราคาเปลี่ยน ให้ลูกค้ายอมรับก่อนติ๊กยืนยัน หรือใส่เหตุผลแล้วกด ปฏิเสธ", "Staff open /pos/restaurant?screen=kiosk, search at least eight code characters, select Review latest server price and bill, then check branch and lines. If menu, options or price changed, obtain guest agreement before checking the confirmation box, or enter a reason and decline."),
+      bi("กด รับและส่งครัว ด้วย cashier PIN แล้ว เปิดบิลนี้ใน POS; การรับกันสต็อกและส่งครัวทันทีแต่ยังไม่รับเงิน ตรวจยอด/ภาษี/ส่วนลดสุดท้าย รับเงินจริงและยืนยัน settlement ใน POS ด้วย PIN ของพนักงาน", "Accept and send kitchen work with the cashier PIN, then Open this check in POS. Acceptance reserves stock and sends kitchen work but does not take payment. Check final amount/tax/discount, take the tender and settle in POS with the cashier's PIN."),
+    ],
+    check: bi("คำขอผูกกับบิลที่ตรวจสอบได้; จอแสดง PAID จากบิลขายสำเร็จและ payment ที่ยืนยันแล้ว ใบเสร็จต้องตรวจแยก; รหัสคำขอไม่ใช่เลขคิว", "The proposal has a traceable check. The screen shows PAID from a completed sale with confirmed payment; verify the receipt separately. The request code is not a pickup number."),
+    caution: bi("ยืนยันยอดให้จอ Kiosk เป็นเพียงยอดให้ดู ไม่ใช่รับเงิน; QR พร้อมยอดทั่วไปหรือรูปสลิปใช้พิสูจน์ PAID ของบิลนี้ไม่ได้", "Confirm total for Kiosk is a display amount, not payment. A generic amount QR or slip photo cannot prove this bill is PAID."),
+  },
+  {
+    slug: "kiosk-queue-receipt", reviewedAt,
+    title: bi("ตรวจคิว ส่งมอบอาหาร และพิมพ์ใบเสร็จ POS", "Check pickup status and print the POS receipt"),
+    summary: bi("แยกหลักฐานชำระ เลขคิวจริง และใบทดสอบ printer", "Keep payment proof, real queue number and printer test page distinct."),
+    category: "daily", roles: [...operators], tracks: [...track],
+    menu: bi("POS → บิล/ใบเสร็จ; ครัว/KDS; POS → เลขคิวรับของ", "POS → Bills/receipts; Kitchen/KDS; POS → Pickup queue"), action: "/pos/restaurant",
+    prerequisite: bi("บิล POS ชำระสำเร็จและมีคนตรวจครัว/จุดรับอาหาร", "A settled POS bill and staff monitoring the kitchen/pickup point."),
+    steps: [
+      bi("หลัง POS รับเงินจริง ตรวจบิลที่ขายสำเร็จและ payment ที่ยืนยันแล้ว; ตรวจใบเสร็จของบิลนั้นแยกต่างหาก Android แสดง PAID จากหลักฐานบิล/เงินใน server แม้การพิมพ์มีปัญหา ปุ่ม ตรวจสถานะอีกครั้ง อ่านข้อมูล ไม่เปลี่ยนสถานะเอง", "After POS takes payment, verify the completed bill and confirmed payment; check its receipt separately. Android reads PAID from server sale/payment evidence even if printing fails. Check status again is read-only."),
+      bi("ถ้าเปิด pickup queue และระบบออกเลขแล้ว ให้แจ้งเลขรับอาหารจริง; PREPARING, READY และ COLLECTED เปลี่ยนโดย KDS/พนักงาน ไม่คาดจากเวลา ถ้าออกเลขไม่ได้ให้แก้กับบิลเดิม", "If pickup queue is enabled and a number was issued, give the real pickup number. KDS/staff update PREPARING, READY and COLLECTED; time alone does not. Resolve a missing queue on the existing bill."),
+      bi("พิมพ์ใบเสร็จขายจาก POS หรือเปิดบิลเดิมพิมพ์ซ้ำตามสิทธิ์; ใบทดสอบจาก Android LAN printer ไม่มีรายการขาย/ภาษีและห้ามมอบเป็นใบเสร็จ", "Print the sale receipt from POS or reprint the same bill under the proper permission. An Android LAN printer test page has no sale/tax evidence and is not a receipt."),
+      bi("ถ้า printer กระดาษหมด ฝาเปิด เน็ตหลุด หรือผลส่งไม่แน่ใจ ให้ดูถาดและสถานะบิลก่อนพิมพ์ซ้ำ; ปัญหาพิมพ์ไม่ย้อนเงิน/บิลและห้ามขายใหม่เพื่อให้ได้กระดาษ", "On paper out, open cover, network loss or uncertain print result, inspect the tray and bill before a manual reprint. Printing failure does not reverse payment or justify another sale."),
+    ],
+    check: bi("เลขคิวที่จอและ POS ตรงกันเมื่อมีคิว; ใบจริงอ้างบิลที่ขายแล้วและสถานะครัวมาจากผู้ปฏิบัติงาน", "When issued, screen and POS queue numbers agree; the actual receipt references the settled bill and kitchen status comes from operators."),
+    caution: bi("จออ่านสถานะล่าสุดไม่ได้ต้องให้พนักงานตรวจ POS ก่อนบอกว่าจ่ายแล้ว; Android ยังไม่มี print job ใบเสร็จขาย", "When fresh status cannot be read, staff verify POS before saying paid. Android has no sale-receipt print job."),
+  },
+  {
+    slug: "kiosk-manager-report", reviewedAt,
+    title: bi("ตามรหัสคำขอและอ่านรายงาน Kiosk", "Trace a request and read Kiosk reports"),
+    summary: bi("ตรวจหลักฐานทีละคำขอและแยกเวลาส่งจากเวลาชำระ", "Inspect one request's evidence and distinguish submission from payment time."),
+    category: "growth", roles: [...managers], tracks: [...track],
+    menu: bi("จัดผังร้าน → ติดตามคำขอ BMS Kiosk; รายงาน → BMS Kiosk", "Floor Plan → Track BMS Kiosk requests; Reports → BMS Kiosk"), action: "/admin/reports",
+    prerequisite: bi("สิทธิ์ดูสาขาและ report.view พร้อมรหัสคำขอที่ปกปิดข้อมูลลูกค้า", "Branch access and report.view with a request code free of customer details."),
+    steps: [
+      bi("ที่ จัดผังร้าน เลือกสาขา เปิด ติดตามคำขอ BMS Kiosk แล้วค้นรหัสคำขอ; ตรวจ proposal, บิลปัจจุบัน, รายการครัว, payment, เอกสารและคิวตามหลักฐานที่หน้าแสดง", "In Floor Plan select the branch, open Track BMS Kiosk requests and search the code. Inspect proposal, current check, kitchen lines, payment, document and queue evidence shown there."),
+      bi("ดูแหล่งที่มารายเครื่องเฉพาะคำขอ Android native ที่ server ตรวจ credential แล้ว; public URL ร่วมกันหรือคำขอเก่าอาจไม่ทราบเครื่อง ห้ามเดาจาก URL", "Use physical-device attribution only for native Android submissions whose credential the server verified. Shared public URLs and legacy requests may have unknown device; never infer it from the URL."),
+      bi("ที่ รายงาน → BMS Kiosk เลือกวันและสาขาแล้วรีเฟรช; จำนวนคำขอนับตามเวลาส่ง ส่วนจำนวนบิลที่เคยจ่ายนับตามเวลาชำระใน POS จึงไม่จำเป็นต้องตรงกันในวันเดียว", "In Reports → BMS Kiosk choose dates and branch, then refresh. Requests count by submission time; ever-paid bills count by POS payment time, so same-day totals need not match."),
+      bi("แยกบิลผสม รายการที่หลักฐานไม่ครบ การคืนและ void เพื่อตรวจ POS; รายงานยังไม่จัดสรรยอดขายสุทธิ เงินคืนหรือ VAT แยก Kiosk ถึง source lines จึงต้องระบุว่า ยังระบุไม่ได้", "Review mixed bills, incomplete provenance, returns and voids in POS. The report cannot allocate net sales, refunds or VAT to Kiosk source lines, so state that those figures are unavailable."),
+    ],
+    check: bi("รหัสคำขอพาไปบิลและหลักฐานที่มีจริง; วันที่ส่งกับวันที่จ่ายอธิบายได้ และไม่มีตัวเลขรายได้ Kiosk ที่เดาจาก channel", "The request code leads to actual bill evidence; submission and payment dates are explainable; no Kiosk revenue is guessed from channel."),
+    caution: bi("การค้น trace ไม่ได้ไม่แปลว่าไม่จ่าย; ตรวจบิล POS ที่สาขาก่อนตัดสิน และอย่าเผยข้อมูลลูกค้าหรือ credential ในรายงานซ้อม", "A failed trace read does not mean unpaid. Inspect branch POS before deciding and keep customer data and credentials out of rehearsal records."),
+  },
+  {
+    slug: "kiosk-recovery", reviewedAt,
+    title: bi("กู้คำขอและป้องกันการส่งหรือขายซ้ำ", "Recover a request without duplicate submission or sale"),
+    summary: bi("รับมือ timeout, idle, reboot, PIN, URL และคิวไม่ออก", "Handle timeout, idle, reboot, PIN, URL and missing queue."),
+    category: "recovery", roles: [...operators], tracks: [...track],
+    menu: bi("Android → เรียกพนักงาน → ดูแลจอ; POS → จอสั่ง/บิลเดิม", "Android → Ask staff → Staff settings; POS → Kiosk/existing bill"), action: "/pos/restaurant",
+    prerequisite: bi("พนักงานเข้าถึง POS สาขาและมี PIN ดูแลจอของเครื่องเฉพาะงานที่ได้รับมอบหมาย", "Staff can access branch POS and the assigned device's maintenance PIN."),
+    steps: [
+      bi("ถ้าส่งแล้ว timeout หรือเน็ตหลุด อย่าตีความว่าคำขอล้มเหลว; กด ตรวจคำขอเดิม ที่จอหรือค้นรหัส/รายการล่าสุดใน POS ก่อนทำคำขอใหม่", "On submit timeout or network loss, do not assume failure. Use Check the same request on screen or search recent branch POS requests before creating another."),
+      bi("Android หลังส่งคำขอแล้ว idle 2 นาทีจะซ่อนรหัส ยอดและคิว แต่เก็บ attempt เข้ารหัส; พนักงานตรวจ POS ผ่าน PIN ดูแลจอ แล้วกด ตรวจ POS แล้วเริ่มลูกค้าคนถัดไป เพื่อยืนยันล้างเฉพาะข้อมูลบนเครื่อง", "After two idle minutes Android hides the request code, amount and queue but retains an encrypted attempt. Staff inspect POS, pass the device PIN and choose Check POS and start next customer to clear only the device copy."),
+      bi("หลัง reboot/process death/reload หรือเปลี่ยน URL ให้หยุดที่ recovery gate ตรวจคำขอค้าง/ล่าสุดใน POS ติ๊กยืนยัน และให้ server ตรวจ PIN ใหม่; ถ้าเครื่องถูก revoke, PIN เปลี่ยนหรือ URL ผิดสาขา ให้ผู้จัดการแก้ record/การจับคู่ก่อนเปิด guest", "After reboot, process death, reload or URL change, use the recovery gate: inspect pending/recent POS requests, acknowledge review and obtain fresh server PIN verification. For revoke, changed PIN or wrong-branch URL, have a manager repair pairing before guest entry."),
+      bi("ถ้า POS รับเงินแล้วแต่คิวไม่ออกหรือ printer ล้มเหลว ให้ค้นและแก้บิลเดิม ตรวจถาดก่อนพิมพ์ซ้ำ; อย่าสร้างบิลขายใหม่หรือแจ้งว่าไม่ได้รับเงินจากจอที่อ่านสถานะไม่ได้", "If POS has taken payment but queue issuance or printing fails, find and repair the existing bill and inspect the tray before reprinting. Do not sell again or call it unpaid because the screen cannot refresh."),
+    ],
+    check: bi("กู้คำขอได้โดยใช้รหัส/บิลเดิมและมีคนตรวจ POS ก่อนล้าง attempt; ไม่มีคำขอหรือยอดขายซ้ำจากการแก้ timeout", "Recovery uses the same request/bill and human POS review before clearing the attempt; timeout handling creates no duplicate request or sale."),
+    caution: bi("maintenance PIN ดูแลหน้าจอ ไม่อนุญาตให้รับคำขอหรือรับเงิน; ถ้าตรวจ POS ไม่ได้ให้คงจอลูกค้าปิด", "The maintenance PIN controls the display, not order acceptance or payment. If POS cannot be checked, keep guest entry closed."),
+  },
+  {
+    slug: "kiosk-rehearsal", reviewedAt,
+    title: bi("ซ้อม TAKEAWAY หนึ่งคำขอก่อนตัดสินเปิด pilot", "Rehearse one TAKEAWAY request before a pilot decision"),
+    summary: bi("บันทึกผลตั้งค่า → ส่งคำขอ → รับและส่งครัว → ชำระ POS → คิว → รายงาน", "Record setup → proposal → accept and send kitchen → POS payment → queue → report."),
+    category: "recovery", roles: [...operators], tracks: [...track],
+    menu: bi("Products → Locations → POS → Android → KDS → รายงาน", "Products → Locations → POS → Android → KDS → Reports"), action: "/learn/kiosk",
+    prerequisite: bi("ร้าน/สาขาทดสอบ ข้อมูลสมมติ และใบตรวจ pilot ที่ระบุผู้รับผิดชอบแต่ละขั้น", "A test shop/branch, fictional data and a pilot checklist with owners per step."),
+    steps: [
+      bi("เตรียมเมนูสมมติหนึ่งรายการ เช่น ข้าวหนึ่งจานพร้อมตัวเลือก ตั้งสถานีครัว/คิว เปิดกะและเครื่องพิมพ์ POS; จดผลผ่าน/ไม่ผ่าน/ไม่ได้ทดสอบโดยไม่เก็บข้อมูลลับ", "Prepare one fictional dish and option, kitchen station/queue, open shift and POS printer. Record pass/fail/not tested without secrets."),
+      bi("จับคู่เครื่องด้วย record ของมัน ผ่าน recovery PIN และทดสอบ LAN printer ด้วยใบทดสอบที่ไม่ใช่ใบเสร็จ; ลูกค้าทดสอบตรวจ quote และส่งคำขอเพียงครั้งเดียว จดรหัสที่ปกปิดบางส่วนกับเวลา", "Pair the device with its own record, pass recovery PIN and test the LAN printer with a non-receipt page. A test guest reviews the quote and submits once; note a redacted code and time."),
+      bi("แคชเชียร์ค้นคำขอ ตรวจราคาล่าสุด กด รับและส่งครัว ด้วย PIN ของตน ตรวจ KDS แล้วเปิดบิลเดิม รับเงินใน POS ของสภาพทดสอบและตรวจใบเสร็จ/คิว; ทดสอบเลขคิวไม่ออกโดยไม่ขายใหม่", "Cashier searches the request, checks current price, accepts/sends kitchen with their own PIN, checks KDS, opens the linked bill and settles in the test environment. Verify receipt/queue; rehearse missing queue without another sale."),
+      bi("ผู้จัดการค้น trace และรายงาน BMS Kiosk ตามวัน/สาขา เทียบเวลาส่งกับเวลาชำระ; ซ้อมเน็ตหลุด/idle/printer เสียและบันทึกหลักฐานที่ปกปิด URL, credential, PIN, token, QR payload, ชื่อ/เบอร์และใบเสร็จที่มีข้อมูลลูกค้า", "Manager checks branch trace and BMS Kiosk report, comparing submission and payment times. Rehearse outage, idle and printer failure; redact URL, credentials, PIN, tokens, QR payload, names/phones and receipts containing customer data."),
+    ],
+    example: bi("ตัวอย่างใบซ้อม: MAIN · คำขอ 8 อักษรที่ปกปิดท้าย · ส่ง 10:05 · POS รับ/ส่งครัว 10:06 · จ่าย 10:08 · เลขคิวจากระบบเมื่อสาขาเปิดใช้และออกสำเร็จ · รายงานนับตามเวลาของแต่ละเหตุการณ์", "Example log: MAIN · redacted eight-character request code · submitted 10:05 · POS accepted/sent kitchen work 10:06 · paid 10:08 · server-issued pickup number if enabled and issued · report counts each event by its own timestamp."),
+    check: bi("มีผลและผู้รับผิดชอบของทุกขั้น รวม DB restore, POS/KDS/receipt, จอ/MDM และ printer จริง; ช่องที่ไม่ทดสอบยังระบุ ไม่ได้ทดสอบ", "Every step has a result and owner, including restored DB, POS/KDS/receipt, screen/MDM and real printer; missing evidence remains marked not tested."),
+    caution: bi("Assisted pilot และ QR self-checkout ยัง No-Go จนผ่านเกณฑ์แยก; QR ต้องมี merchant sandbox/provider จริง ส่วน Android ต้องมีรุ่นจอ/printer, signed release และหลักฐานเครื่องจริง; auto settlement ยังไม่ได้อนุมัติ", "Assisted pilot and QR self-checkout remain No-Go pending separate gates. QR needs a real merchant sandbox/provider; Android needs selected hardware/printer, signed release and physical evidence. Auto settlement is not approved."),
+  },
+];

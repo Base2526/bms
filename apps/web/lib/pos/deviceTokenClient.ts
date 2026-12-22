@@ -28,7 +28,22 @@ export type DesktopCustomerDisplayState = {
   conflict?: boolean;
 };
 
-export type DesktopQueueDisplayState = DesktopCustomerDisplayState;
+export type DesktopQueueDisplayState = DesktopCustomerDisplayState & {
+  /** Present on Desktop builds that can manage several queue windows. */
+  maxDisplays?: number;
+  displayCount?: number;
+  targetDisplayIds?: string[];
+  activeDisplayIds?: string[];
+  audioDisplayId?: string | null;
+  preferredAudioDisplayId?: string | null;
+  screens?: Array<{ id: string; label: string; connected: boolean; open: boolean; audio: boolean }>;
+};
+
+export type DesktopQueueWindowPresentation = {
+  displayId: string | null;
+  audioEnabled: boolean;
+  preview: boolean;
+};
 
 export type DesktopExternalDisplayRole = "customer" | "queue";
 
@@ -96,6 +111,14 @@ declare global {
       getDeviceToken(): Promise<string | null>;
       getStorageNamespace(): Promise<string | null>;
       getAppInfo?(): Promise<DesktopAppInfo | null>;
+      getDiagnosticSummary?(): Promise<{ pending: number; rejected: number; gaps: Array<{ reason: string; count: number; from: string; to: string }>; last: { eventId: string; code: string; occurredAt: string } | null } | null>;
+      exportDiagnostics?(): Promise<{ ok: boolean; cancelled?: boolean; error?: string; events?: number; gaps?: number }>;
+      recordDiagnostic?(input: {
+        action: string; code: string; route?: string; httpStatus?: number | null;
+        durationMs?: number; nativeCode?: number; outcome?: "unknown" | "rejected" | "read_failed";
+        correlationId?: string; serverResponded?: boolean; previousState?: string; nextState?: string;
+        status?: "error" | "warning" | "success";
+      }): Promise<{ ok: boolean; eventId?: string; code?: string }>;
       /** Opens the paired server's admin login in the system browser without POS credentials. */
       openAdmin?(): Promise<{ ok: boolean }>;
       getPrinterState?(): Promise<DesktopPrinterState | null>;
@@ -129,6 +152,13 @@ declare global {
       ): () => void;
       /** Added with pickup queue display management; optional for older desktop shells. */
       getQueueDisplayState?(): Promise<DesktopQueueDisplayState | null>;
+      getQueueWindowPresentation?(): Promise<DesktopQueueWindowPresentation | null>;
+      getQueueWindowFullscreen?(): Promise<boolean | null>;
+      setQueueWindowFullscreen?(desired: boolean): Promise<{ ok: boolean; fullscreen: boolean }>;
+      onQueueWindowFullscreenChanged?(listener: (fullscreen: boolean) => void): () => void;
+      onQueueWindowPresentationChanged?(
+        listener: (state: DesktopQueueWindowPresentation) => void,
+      ): () => void;
       openQueueDisplayPreview?(): Promise<{
         ok: boolean; error?: string; state?: DesktopQueueDisplayState;
       }>;
@@ -139,6 +169,12 @@ declare global {
         mode: DesktopCustomerDisplayMode;
         targetDisplayId?: string | null;
       }): Promise<{ ok: boolean; error?: string; state?: DesktopQueueDisplayState }>;
+      setQueueDisplaysConfig?(input: {
+        mode: DesktopCustomerDisplayMode;
+        displayCount: number;
+        targetDisplayIds: string[];
+        audioDisplayId: string | null;
+      }): Promise<{ ok: boolean; error?: string; state?: DesktopManagedDisplayState }>;
       onQueueDisplayStateChanged?(
         listener: (state: DesktopQueueDisplayState) => void,
       ): () => void;

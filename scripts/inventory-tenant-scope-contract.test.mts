@@ -148,6 +148,7 @@ const PUBLIC_BY_DESIGN = new Map([
   ["app/api/bms/tax-invoice-request/route.ts", "Cloud receipt-only capability for submission; independent private tracking secret; bounded body and IP/token rate limits"],
   ["app/api/bms/web/webhook/[tenantId]/route.ts", "วิดเจ็ตแชทบนเว็บของร้าน — ฝั่ง client ไม่มีความลับให้เซ็น"],
   ["app/api/bms/demo-chat/route.ts", "เดโมหน้าขายของ — ใครก็ลองได้โดยตั้งใจ"],
+  ["app/api/bms/pos-pairing/redeem/route.ts", "Register being paired has no credential; 192-bit single-use 10-minute code hash decides tenant/device; IP rate limit before the body"],
   ["app/api/bms/retail-local/activate/route.ts", "ตัวติดตั้งแลก one-use activation code ที่ entropy สูง; ไม่รู้ tenant และมี rate limit"],
   ["app/api/bms/retail-local/installations/route.ts", "ตัวติดตั้งส่งทะเบียนเทคนิคขั้นต่ำด้วย random bearer ประจำ installation; ไม่รับ tenant authority และมี rate limit"],
   ["app/api/bms/restaurant-qr/[token]/route.ts", "ลูกค้าสแกนรหัสโต๊ะเพื่อเริ่ม session ที่ผูกกับบิล OPEN"],
@@ -155,6 +156,14 @@ const PUBLIC_BY_DESIGN = new Map([
   ["app/api/bms/restaurant-qr/menu-item/route.ts", "ลูกค้าที่มี table session อ่านตัวเลือกเมนู"],
   ["app/api/bms/restaurant-qr/submissions/route.ts", "ลูกค้าที่มี table session ส่งและติดตามคำขอ"],
   ["app/api/bms/restaurant-qr/service-calls/route.ts", "ลูกค้าที่มี table session เรียกพนักงานและดูสถานะ"],
+  ["app/api/bms/restaurant-kiosk/[token]/route.ts", "จอสั่งเองสาธารณะของสาขาอ่านเมนูและส่งคำขอเท่านั้น; token hash + IP มี rate limit และพนักงานต้องกดรับก่อนเข้าครัว"],
+  ["app/api/bms/restaurant-kiosk/[token]/attract/[id]/route.ts", "ภาพประชาสัมพันธ์สาธารณะเฉพาะ URL จอสั่งที่ยังใช้งาน ผูก tenant/สาขา ภาพที่เผยแพร่และช่วงเวลาปัจจุบัน พร้อม Redis rate limit"],
+  ["app/api/bms/restaurant-kiosk-device/route.ts", "Desktop Kiosk native main ใช้ credential เครื่องเฉพาะที่ตรวจ hash และ RLS; Redis rate limit ก่อนอ่าน body; public URL ใช้แทน credential ไม่ได้"],
+  ["app/api/bms/retail-kiosk/[token]/route.ts", "food_beverage guest ใช้ URL token hash เฉพาะสาขา; ส่งเพียง proposal ที่ไม่ขายจริง และ Redis rate limit ทุกคำขอ"],
+  ["app/api/bms/retail-kiosk-device/route.ts", "Kiosk shell ใช้ device credential hash เฉพาะสาขา; Redis rate limit ก่อนอ่าน body, PIN ดูแลจอไม่ใช่สิทธิ์ POS"],
+  ["app/api/bms/return-requests/route.ts", "ลูกค้าใช้ token อายุสั้นที่ผูก tenant/order หลังพนักงานตรวจตัวตน; จำกัดคำขอด้วย IP และ token"],
+  ["app/api/bms/return-requests/evidence/[id]/route.ts", "ไฟล์คืนสินค้าเป็น private; อ่านด้วย token ของออร์เดอร์หรือสิทธิ์พนักงานและจำกัดคำขอ"],
+  ["app/api/bms/retention/opt-out/route.ts", "ลูกค้าใช้ purpose-bound signed token เพื่อยกเลิกข้อความการตลาด; จำกัดคำขอด้วย IP"],
   ["app/api/bms/board-game-guest/[token]/route.ts", "ลูกค้าสแกน QR ของ session บอร์ดเกมที่กำลังเปิด"],
   ["app/api/bms/board-game-guest/service-calls/route.ts", "ลูกค้าที่มี guest token เรียกพนักงานและดูสถานะ"],
   ["app/api/bms/delivery/[provider]/webhook/[integrationId]/route.ts", "provider webhook สาธารณะโดยจำเป็น; tenant มาจาก opaque integration id และ adapter ตรวจ signature แบบ fail-closed"],
@@ -173,7 +182,7 @@ test("every /api/bms route is guarded, or public by design with a rate limit", (
     const reason = PUBLIC_BY_DESIGN.get(rel);
     if (reason) {
       // เปิดสาธารณะได้ แต่ต้องมีเพดาน ไม่งั้นเป็นช่องเผาเงินค่าโมเดล
-      if (!/rateLimit\(|require(?:RestaurantQr|BoardGameGuest|Checkout)RateLimit\(/.test(src)) unlimited.push(rel);
+      if (!/rateLimit\(|limitUnverifiedWebhook\(|require(?:RestaurantQr|BoardGameGuest|Checkout)RateLimit\(|checkRestaurantKioskRateLimit\(/.test(src)) unlimited.push(rel);
       continue;
     }
     if (!ROUTE_GUARDS.some((guard) => src.includes(guard))) unguarded.push(rel);

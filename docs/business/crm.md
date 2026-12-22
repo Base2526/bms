@@ -47,6 +47,15 @@ order can move from `PACKING` to `SHIPPED`; `shipOrder()` and `createShipment()`
 Lazada/Shopee are exempt because the shipping address stays in Seller Center. Customers are **never
 hard deleted** — only soft-deleted (`deleted_at`).
 
+Customer profile, tags, address, default-address and soft-delete writes use a tenant transaction with
+the authenticated staff editor and an audit row before commit. Choosing a new default clears the old
+one in that same transaction; two choices for one customer serialize on the customer row. A failed
+audit or second update rolls back the entire change. Soft delete rechecks usable member points in
+its serializable transaction. An API update that omits phone, note or tags preserves the saved value;
+explicit null clears it. Address updates likewise preserve omitted Thai-address codes and clear
+the saved codes/text/postcode when the editor explicitly clears the structured fields. The staff
+AI customer tool uses the same service and never supplies a model-selected tenant or editor.
+
 The customer chat checkout reads delivery completeness through `getCustomerCheckoutStatus()`, scoped
 to the channel identity. Its AI tool returns only booleans/counts, an optional address label, and
 ordered missing-field names; raw CRM PII is not sent merely to decide whether a form is needed.
@@ -64,7 +73,7 @@ Customer-safe own-order status, payment submission, and reorder resolve the chan
 canonical `customer_id` first. After staff merges duplicate LINE/Facebook/etc. records, those reads
 therefore see the combined cross-channel order history. Legacy orders with no `customer_id` remain
 readable only through their exact server-established `(channel, customer_ref)` key. A customer
-reorder creates the new order on the channel currently talking to BMS, even when its source order
+reorder creates the new order on the channel currently talking to BMS POS+, even when its source order
 came from another merged identity.
 
 Payment auto-selection is deliberately narrower: it uses only the latest `PENDING` order whose
@@ -178,6 +187,14 @@ The self-availability switch requires `inbox.view` and the signed-in user's own 
 `10.118` provides a narrow `bms_app` function that checks the acting tenant and editor inside the
 transaction before updating the legacy `users` table; it does not grant direct table UPDATE.
 
+The list and selected detail use separate reads. Detail includes bounded message, note and system
+event fields; `bms_audit_log.target` is text, so the event query compares it to the conversation
+UUID converted to text. A selected chat shows loading, error/Retry, or not-found/access-denied
+states instead of the unselected prompt. Its link keeps `?c=<id>` across refreshes. The page
+marks unread as read only after a current message has loaded, and passes that message ID to
+`bmsMarkConversationRead`. The server leaves unread intact if a newer inbound message committed
+before the mark-read transaction. The optional ID keeps older callers compatible.
+
 **Incoming-message alerts (2026-09):** `GlobalInboxNotifier` is mounted for every admin session with
 `inbox.view`, not only on the Inbox route. A committed unread customer message outside the chat the
 operator is currently viewing produces a local two-beep sound, an in-app toast and (when permitted)
@@ -228,7 +245,7 @@ reports the acceptance with `needsReview`; the stored row stays `PENDING` and th
 check the channel before replying again. Shopee and Lazada webhook payload/signature mappings
 remain unverified scaffolds;
 their Inbox presence is not evidence of a production chat integration. TikTok has no outbound send
-API in BMS yet. Inbound text on TikTok/Shopee/Lazada is saved for staff without running AI or
+API in BMS POS+ yet. Inbound text on TikTok/Shopee/Lazada is saved for staff without running AI or
 committing an unseen business action. Web chat returns an AI reply in the widget's HTTP response; staff Inbox drafts are
 not pushed back to the widget.
 

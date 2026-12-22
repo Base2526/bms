@@ -1,5 +1,14 @@
 # AI Tool Catalog
 
+Staff financial answers use a final runtime guard: when a sales/profit/tax question has no
+successful approved report read, or a model currency amount is absent from the numeric values
+returned by that read, the raw model prose is replaced with a no-claim message. Only staff with
+`report.view` receive the `/admin/reports` path. This is a conservative contradiction check, not
+proof that every remaining sentence is correct: the model can still omit context or make a
+non-numeric inference. Provider/model evaluations and target-tenant review remain required.
+Profit wording needs a `PROFIT` diagnostic with an actual gross-profit figure; a sales total cannot
+be relabeled as profit. This tool does not establish net profit, so net-profit claims are suppressed.
+
 Customer evidence (`10.53`): every actual `customerTools()` entry must have an explicit projection
 policy in `customerAnswerEvidence.ts`. The registry contract test checks factory-created tools
 too. This records safe result snapshots for QA, not raw args in `ai.tool_call`; no new AI tool or
@@ -143,7 +152,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `present_customer_choices` | A1/presentation | yes | — | bounded question/options, no business mutation or confirmation authority |
 | `search_staff_users`, `get_staff_user_access` | A1/access | no | `user.view` | bounded current-tenant staff lookup / effective access; excludes platform identities and sensitive account fields |
 | `get_loyalty_program_status` | A1/config | no | `member.view` | tenant loyalty enablement and verified earning/redemption settings, including the before/after-discount earning base; not a customer balance |
-| `search_products`, `browse_catalog`, `list_new_arrivals`, `find_alternatives`, `get_product`, `check_stock`, `list_menu_modifiers`, `recommend_products` | A1 | yes | `product.view` | read |
+| `search_products`, `browse_catalog`, `list_new_arrivals`, `find_alternatives`, `get_product`, `search_product_specs`, `check_stock`, `list_menu_modifiers`, `recommend_products` | A1 | yes | `product.view` | read; technical specs are published sourced facts only |
 | `get_variant_reservations` | A1 | no | `order.view` | bounded tenant-scoped reconstruction of orders holding one SKU/size, including bundle sources and unattributed/over-attributed totals |
 | `list_customer_coupons`, `list_available_coupons`, `check_coupon` | A1 | yes | `coupon.view` | read / backend validation |
 | `get_loyalty_points` | A1 | own `(channel, customer_ref)` only | `member.view` | read; never redeems |
@@ -153,7 +162,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `get_customer_checkout` | A1 | own `(channel, customer_ref)` only | — | completeness read; no raw PII |
 | `get_store_info`, `get_payment_info`, `get_shipping_estimate`, `detect_language` | A1/helper | yes | — | read/deterministic |
 | `list_restaurant_order_locations`, `get_restaurant_availability`, `get_restaurant_reservation_status` | A1/restaurant | restaurant customers only | `product.view` / `order.view` | exact branch ids, current aggregate table/queue/kitchen facts, opt-in area/floor and capacity-grouped counts, and own request status; no guest/table/ticket identities and no promised wait time |
-| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | read / file export; dashboard results include the live-query fetch time, not a fabricated last-change time |
+| `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_sales_insights`, `get_sales_diagnostic`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | branch-checked read / file export; multi-branch restricted staff must choose a branch for `list_low_stock`; sales insights compare equal-length periods; `get_dashboard` gives anonymous customer ranks and no per-customer coupon uses, plus a live-query fetch time rather than a fabricated last-change time |
 | `list_board_game_report_branches`, `get_board_game_top_games`, `get_board_game_table_revenue` | A1 | no | `report.view` | staff-only board-game report reads; actor-scoped branches, bounded loan rankings and attributed table revenue; no costs or writes |
 | `get_board_game_report` | A1 | no | `report.view` | SUMMARY, HEATMAP, OFFERS; PROFIT additionally requires `product.view` AND `tax.document.view` and returns product gross profit, never shop net profit |
 | `get_board_game_live_operations`, `get_board_game_pass_balances` | A1 | no | `board_game.session.manage` | existing operational read permission; branch-scoped floor/queue/reservations and pass balances/expiry, no customer identity or mutations |
@@ -163,7 +172,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `list_shipments`, `get_shipment_label` | A1 | no | `shipping.view` | read |
 | `list_payments` | A1 | no | `payment.view` | read |
 | `list_purchase_orders`, `get_purchase_order`, `list_suppliers`, `get_supplier_intelligence` | A1 | no | `purchase.view` | bounded evidence-backed read; supplier metrics do not invent an SLA |
-| `generate_invoice`, `generate_quotation` | A1 | no | `order.view` | ephemeral document data |
+| `generate_invoice`, `generate_quotation` | A1 | no | `order.view` | ephemeral document data; quotation rejects all lines if any requested item is unavailable or unpriced, and its total is null when shipping is unknown |
 | `get_inventory_intelligence`, `explain_inventory_risk`, `get_inventory_anomalies`, `find_inventory_transfer_opportunities`, `get_inventory_forecast_accuracy`, `forecast_demand`, `predict_stockout`, `suggest_purchase_order` | A1 | no | `report.view` | branch-aware deterministic/heuristic reads; never move stock |
 | `get_branch_requisitions` | A1 | no | `inventory.requisition.view` (+`inventory.requisition.review` for DEMAND/METRICS; purchases only with `purchase.view`) | branch-scoped request list, consolidated demand and fulfilment metrics; never creates, approves or transfers |
 | `get_production_batches` | A1 | no | `operations.checklist.view` (+`product.view`) | branch-scoped central-kitchen batches (planned/actual yield, status, expiry); never creates, posts or disposes |
@@ -178,7 +187,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `update_tracking`, `set_shipment_status` | A2 | no | `shipping.update` | execute + domain audit |
 | `create_purchase_order` | A3 | no | `purchase.edit` | proposal only; stable request id makes confirmation retry-safe |
 | `propose_stock_transfer` | A3 | no | `inventory.transfer` | proposal for a draft only; send and receive remain separate human actions |
-| `upsert_customer`, `set_customer_tags` | A2 | no | `customer.edit` | execute + domain audit |
+| `upsert_customer`, `set_customer_tags` | A2 | no | `customer.edit` | same tenant service transaction + domain audit; upsert preserves omitted phone/note/tags, tags change through the separate tool |
 | `assign_conversation` | A2 | no | `inbox.assign` | execute + domain audit |
 | `set_conversation_status`, `set_conversation_tags`, `add_note` | A2 | no | `inbox.manage` | execute + domain audit |
 | `verify_payment_slip` | advisory | no | `payment.confirm` | read/advisory only |
@@ -191,7 +200,16 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `cancel_purchase_order` | A3 | no | `purchase.cancel` | proposal only |
 | `cancel_shipment` | A3 | no | `shipping.update` | proposal only |
 | `send_customer_message` | A3 | no | `inbox.reply` | proposal only |
-| `email_report` | A3 | no | `report.email` | generates the file immediately (same as `generate_report`), proposes the *send* only — recipient is free text, never verified, so a human must Confirm before anything is emailed |
+| `email_report` | A3 | no | `report.email` + `report.view` | generates the file immediately (same as `generate_report`), proposes the *send* only — recipient is free text, never verified, so a human must Confirm before anything is emailed |
+
+For `VAT_SALES`, `VAT_PURCHASE`, and `STOCK_LEDGER`, both report tools accept a verified
+`locationId` for one permitted branch; omitting it uses the server-authorized branch scope.
+`reportEngine` rechecks source permissions and branch assignments. Email confirmation claims
+one attempt per tenant, generated file, and normalized recipient before calling the provider.
+A successful retry returns the prior result without a second email. A provider failure is
+recorded as `UNKNOWN` because delivery may already have happened; staff must inspect the mail
+log and recipient before creating a new report. The claim and outcome are audited in tenant
+transactions (`10.162`).
 
 ## Registry-only tool metadata (disambiguation, not schema)
 
@@ -1077,12 +1095,21 @@ permission gate มาก่อน · seed ให้ Manager/Sales ที่ mig
 ## getDashboard()
 
 Today's overview (revenue, low stock, orders by status, top products/customers, 7-day sales).
+The tool resolves allowed branches from the signed-in staff actor. Restricted users receive only
+orders, stock, customer-with-order counts, top lists and coupon use from those branches; orders
+without a branch do not enter that view. It returns `restrictedToBranches` so the model must not
+describe a restricted result as the whole shop. Coupon details are `null` without `coupon.view`.
+The tool has no model-supplied tenant or branch override. Shop-wide Action Center and AI health
+figures are unavailable to branch-restricted staff until the underlying events have branch evidence.
 
 ---
 
 ## getSalesSummary()
 
-ยอดขายตามช่วงวันที่ (default = 30 วันล่าสุด) — revenue นับเฉพาะ PAID ขึ้นไป หากคำว่า
+ยอดขายตามช่วงวันที่ (default = 30 วันล่าสุด) — `revenue` คือยอดค่าสินค้าจากบิลที่เคยจ่ายแล้ว
+รวม `RETURNED`; `refundTotal` คือยอดคืนเงินที่เสร็จจริงตามวันที่เกิดเหตุการณ์และไม่เกินค่าสินค้า;
+`netRevenue` คือส่วนต่าง ไม่ใช่เงินสดรับหรือกำไร `byDay` มีทั้ง `revenue` และ `netRevenue`
+และ all-time tool ใช้นิยามเดียวกัน หากคำว่า
 “ทั้งหมด” ยังไม่ชัดว่าหมายถึงทุกช่วงเวลาหรือทุกรายการ ต้องถามยืนยันก่อน ห้ามปล่อยให้ default 30 วันทำงานแทน
 เมื่อผู้ใช้ยืนยันว่าหมายถึงตั้งแต่เปิดร้าน ให้ส่ง `scope: "all_time"` โดยไม่ส่ง `from`/`to`; โหมดนี้คืน
 aggregate ทั้งช่วงและไม่สร้าง `byDay` รายวัน เพื่อไม่ให้ผลลัพธ์โตตามอายุร้าน
@@ -1099,11 +1126,58 @@ Output
 
 {
     from, to,
-    revenue, orderCount, avgOrderValue,
-    byDay[]     { day, revenue, orders },
+    revenue, refundTotal, netRevenue, orderCount, avgOrderValue,
+    byDay[]     { day, revenue, netRevenue, orders }, // omitted for all_time
     byStatus[]  { status, count },
     byChannel[] { channel, revenue, orders }
 }
+
+---
+
+## get_sales_insights (staff)
+
+`report.view` only; tenant and allowed branch come from the authenticated server context. Optional
+`from`/`to` use the same store-local date validation and 30-day default as `get_sales_summary`.
+Alternatively `period: TODAY | YESTERDAY | THIS_MONTH | LAST_MONTH | THIS_YEAR | LAST_YEAR`
+derives dates on the server in the store timezone and cannot be combined with `from`/`to`;
+`THIS_MONTH` and `THIS_YEAR` are through the store's current day, not full future months/years;
+range is at most 367 days. Returns the current sales summary (gross receipt merchandise totals,
+completed refund events, net, bill count and gross average), the immediately preceding **equal
+number of calendar days**, percent changes (`null` for zero-to-nonzero; zero-to-zero is 0%), store-local
+hourly, weekday and branch gross receipt counts (weekday includes days observed; branch list is
+bounded to 30), identified new/returning customer **counts for the period and preceding equal
+period** (including a zero-base-safe returning-customer change), current catalog
+category line totals (top 15), basket pairs with counts and small-sample flags (top 10), a bounded
+top-10 product ranking and current low-stock overlap (at most 3 variants per ranked SKU and 20 output rows), `fetchedAt`, store timezone, branch scope,
+truncation flags, definitions, caveats and `/admin/reports` as the source report path. Trend is daily for up to 62
+days and monthly for longer ranges. Anonymous orders are separate and cannot be classified.
+
+The customer's first paid-or-later order in the period is called returning only if an earlier
+paid-or-later order exists in shop-wide history; a branch filter applies to the selected period.
+Hourly values and category lines are gross, not net after refunds; category totals may differ from receipts because open items and other order components are outside catalog lines. The existing top-product ranking
+excludes returned receipts, so its revenue cannot be reconciled with gross receipts. Pair counts include only positive-amount SKU lines, including returned receipts but excluding zero-amount gifts, and do not prove
+incremental sales. A zero-receipt hour/day does not establish that the shop was open or demand
+was absent. Current category labels may differ from sale-time labels. Low-stock is
+current evidence, not historical outage duration or lost sales. This tool does not establish a
+cause for sales movement, profit, promotion lift, targets, or a forecast. For those questions use
+the separate verified reports/tools if available, or state that the evidence is missing. Read-only
+recommendations never create promotions, change price or stock, or place a purchase order.
+
+---
+
+## get_sales_diagnostic (staff)
+
+`report.view` only, same server-derived tenant/branch and date validation as Reports. Requires
+`topic: DISCOUNTS | PROFIT | RETURNS`; `from`/`to` optional, or the same store-local `period`
+preset as `get_sales_insights` (never both). Reuses the existing management,
+gross-profit and POS-return report services respectively, returning a small facts bundle to the
+model. DISCOUNTS gives observed order/discount/promotion counts and amounts, **not** promotion
+lift or causation. PROFIT returns `null` cost/profit when cost evidence is incomplete, plus the
+existing evidence method/disclaimer and legacy-cost count. RETURNS gives POS return request,
+settled and pending amounts separately, aggregate reason **codes** from the five most common
+recorded notes (only known POS codes; other prefixes become `UNSPECIFIED`), and cancelled/returned order status counts; raw notes, staff and customer names,
+and recent return records are not sent to the model. POS request totals and completed refund
+events are different measures; never equate them.
 
 ---
 
@@ -1153,11 +1227,11 @@ Output
 Input
 
 {
-    reportType,         // SALES | INVENTORY | PROFIT | PRODUCTS | PAYMENTS | PURCHASES | CUSTOMERS | OPERATIONS | SPECIALIZED
+    reportType,         // SALES | INVENTORY | PROFIT | PRODUCTS | PAYMENTS | PURCHASES | CUSTOMERS | OPERATIONS | SPECIALIZED | VAT_SALES | VAT_PURCHASE | STOCK_LEDGER | BOARD_GAME_ANALYTICS
     dateFrom?,          // YYYY-MM-DD, ใช้กับ SALES / PROFIT
     dateTo?,            // YYYY-MM-DD
     format,             // XLSX | CSV | PDF
-    includeSummary?     // default true — ให้ AI เขียน executive summary จาก facts เดิมเท่านั้น
+    includeSummary?     // default true — AI เลือกได้ 1–3 ข้อเท็จจริงจาก metadata; backend ประกอบ summary เอง
 }
 
 Output
@@ -1174,6 +1248,13 @@ Permission: report.view
 
 ใช้เมื่อผู้ใช้ "ขอไฟล์" ชัดเจน เช่น "export sales to Excel", "สร้าง PDF รายงานกำไร", "ขอดาวน์โหลดรายงานสต็อก"
 
+รายงาน `VAT_SALES` และ `VAT_PURCHASE` ออกได้ครั้งละหนึ่งเดือนภาษี เป็น XLSX หรือ CSV เท่านั้น
+ถ้าขอรายงานภาษีทั้งปีหรือไม่ระบุว่าภาษีขาย/ซื้อ ให้ถามประเภท เดือน และรูปแบบไฟล์ก่อน
+ผลสำเร็จจาก `generate_report` ต้องแสดงลิงก์ดาวน์โหลดที่ backend คืนมาจริง
+คำขอจาก staff assistant ที่ระบุประเภท เดือน และรูปแบบครบจะผ่าน approved tool โดยตรงก่อน model loop;
+ปี พ.ศ. ในข้อความแปลงเป็นปี ค.ศ. สำหรับการอ่านข้อมูล และไม่เลือกเดือนปัจจุบันแทนคำขอที่กำกวม
+ถ้าระบุชื่อสาขาในแชทแต่ยังตรวจ locationId ไม่ได้ ให้เลือกสาขาในหน้ารายงานก่อนสร้างไฟล์
+
 อย่าใช้เมื่อผู้ใช้แค่ถามตัวเลขในบทสนทนา เช่น "เดือนนี้ขายได้เท่าไหร่" — กรณีนั้นใช้
 `get_sales_summary` / `get_inventory_summary` / `get_top_products` แล้วตอบในแชท
 
@@ -1184,7 +1265,7 @@ Permission: report.view
   แทนการตีต้นทุนเป็นศูนย์ ต้องแสดง `disclaimer`/evidence state ในไฟล์เสมอ
 - `OPERATIONS` รวม previous-period comparison, reconciliation, inventory activity aging/cover และ discount signals;
   `PURCHASES` รวม supplier fill rate/approximate lead time; `CUSTOMERS` รวม paid-customer segments
-- PDF ใช้ `pdfkit` font มาตรฐาน จึงยังไม่รองรับ Thai glyphs ครบ; heading/label ของเอกสารจงใจเป็น English
+- PDF รายงานทั่วไปฝัง Sarabun จึงแสดงข้อมูลภาษาไทยได้ แต่ heading/label ยังเป็น English; PDF จำกัด 10,000 แถวและปฏิเสธเมื่อเกิน (ไม่ตัดข้อมูลเงียบ ๆ). รายงานภาษี/บัญชีสต็อกยังออกเฉพาะ XLSX/CSV จนกว่าจะจัดรูปแบบตาราง PDF ครบ
 - ดาวน์โหลดต้องผ่าน `/api/bms/reports/download/<id>` ซึ่งเช็ค tenant ownership ของ `bms_generated_reports`
   ก่อนเสมอ ไม่ใช้ `/api/files/<id>` ตรง ๆ
 
@@ -1440,6 +1521,9 @@ Unallocated result lists expose their own truncation flags; a partial list never
 - `search_products(keyword?, category?, maxPrice?)` — ค้น active catalog จากชื่อ/SKU/barcode/alias/
   หมวด/แบรนด์ คืนราคา สต็อกรวม ไซซ์ที่มี วันที่เพิ่ม และ public product path/URL
 - `get_product(sku)` — อ่านรายละเอียด/ราคา/สต็อกทุกไซซ์ของ SKU พร้อม public path/URL ที่ส่งให้
+  ลูกค้า; `technicalFactsStatus` แยกข้อเท็จจริงที่เผยแพร่แล้วออกจากข้อมูลที่ยังไม่พร้อม
+- `search_product_specs(keyword)` — ค้นเฉพาะสเปกตามรุ่นที่พนักงานอีกคนอนุมัติพร้อมแหล่งอ้างอิง
+  ห้ามตีความว่าเป็นการรับรองความปลอดภัยโครงสร้าง/ไฟฟ้าหรือความเข้ากันได้ของวัสดุ
   ลูกค้าได้; ห้ามประกอบ URL หรือส่ง `/admin/*` เอง
 - `browse_catalog(keyword?, category?, minPrice?, maxPrice?, limit?)` — สำหรับคำถามกว้าง คืนเฉพาะ
   สินค้าที่มีของขายจริงแบบ bounded; pipeline ใช้ทูลนี้โดยตรงเมื่อมี follow-up ว่า

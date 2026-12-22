@@ -285,8 +285,8 @@ const M_GENERATE_BARCODE = gql`
 const M_UPSERT = gql`mutation ($input: BmsProductInput!) { bmsUpsertProduct(input: $input) { sku } }`;
 const M_SET_ACTIVE = gql`mutation ($sku: String!, $active: Boolean!) { bmsSetProductActive(sku: $sku, active: $active) }`;
 const M_ADJUST = gql`
-  mutation ($sku: String!, $size: String!, $locationId: ID!, $delta: Int!) {
-    bmsAdjustStock(sku: $sku, size: $size, locationId: $locationId, delta: $delta) { size available }
+  mutation ($sku: String!, $size: String!, $locationId: ID!, $delta: Int!, $idempotencyKey: String) {
+    bmsAdjustStock(sku: $sku, size: $size, locationId: $locationId, delta: $delta, idempotencyKey: $idempotencyKey) { size available }
   }
 `;
 const M_REORDER = gql`
@@ -1902,6 +1902,9 @@ function ProductDetail({
   const [manualVariant, setManualVariant] = useState<Variant | null>(null);
   const [manualDelta, setManualDelta] = useState<number>(1);
   const [bulkOpen, setBulkOpen] = useState(false);
+  // One retry key per bulk row until the dialog closes: if a row in the middle fails, pressing
+  // confirm again replays the rows that already moved stock instead of moving it twice.
+  const bulkKeys = useRef(new Map<string, string>());
   const [bulkApplying, setBulkApplying] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   // undefined = ปิด · null = เปิดแบบรวมทุกไซซ์ · string = เปิดไซซ์นั้น
@@ -1959,6 +1962,7 @@ function ProductDetail({
   }, [adjustStockMut, movesCalled, onChanged, product.sku, refetchMoves, t]);
 
   const openBulkAdjust = () => {
+    bulkKeys.current = new Map();
     setBulkDraft(
       Object.fromEntries(product.variants.map((variant) => [`${variant.locationId}\u0000${variant.size}`, 0]))
     );
@@ -2550,8 +2554,11 @@ function ProductDetail({
           try {
             for (const [key, delta] of entries) {
               const [locationId, size] = key.split("\u0000");
+              const rowKey = `${key}\u0000${Number(delta)}`;
+              if (!bulkKeys.current.has(rowKey)) bulkKeys.current.set(rowKey, crypto.randomUUID());
               await adjustStockMut({ variables: {
                 sku: product.sku, locationId, size, delta: Number(delta),
+                idempotencyKey: bulkKeys.current.get(rowKey),
               } });
             }
             message.success(t("admin_products.bulk_success", { n: entries.length }));

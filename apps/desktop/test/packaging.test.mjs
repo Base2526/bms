@@ -7,6 +7,15 @@ const read = (path) => readFileSync(new URL(path, root), "utf8");
 const pkg = JSON.parse(read("package.json"));
 const PAGES = ["setup", "startup"];
 
+test("rebranded Desktop keeps the installed identity and paired user data", () => {
+  assert.equal(pkg.build.appId, "com.bms.pos.desktop");
+  assert.equal(pkg.build.productName, "BMS POS+");
+  assert.equal(pkg.build.nsis.shortcutName, "BMS POS+");
+  assert.equal(pkg.build.mac.executableName, "BMS POS", "reuse the existing .app path for in-place macOS upgrades");
+  assert.match(read("src/main.mjs"), /app\.setPath\("userData", path\.join\(app\.getPath\("appData"\), "BMS POS"\)\)/);
+  assert.match(read("src/main.mjs"), /app\.setAppUserModelId\("com\.bms\.pos\.desktop"\)/);
+});
+
 // electron-builder's default Depends: overriding `deb.depends` replaces this list, so every
 // entry must be carried over or the package installs without a library Electron links against.
 const ELECTRON_BUILDER_DEFAULT_DEB_DEPENDS = [
@@ -74,6 +83,10 @@ test("the bundled fonts are inside the packaged files glob", () => {
   assert.ok(pkg.build.files.includes("renderer/**/*"), "renderer/fonts must be packaged");
 });
 
+test("the Windows installer targets x64 on an ARM build host too", () => {
+  assert.match(pkg.scripts["pack:win"], /--win nsis --x64(?:\s|$)/);
+});
+
 test("every native packaging workflow gates the build on setup smoke and retains screenshots", () => {
   for (const [platform, runner, command] of [
     ["windows", "windows-latest", "npm run test:smoke"],
@@ -89,4 +102,18 @@ test("every native packaging workflow gates the build on setup smoke and retains
     assert.match(workflow, /name: Upload setup smoke screenshots\s+if: always\(\)/);
     assert.ok(workflow.includes("path: apps/desktop/dist-smoke/*.png"));
   }
+});
+
+test("packaged Desktop disables Node entry points and verifies its own archive (recheck 2026-12-07, K6)", () => {
+  assert.deepEqual(pkg.build.electronFuses, {
+    runAsNode: false,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableNodeCliInspectArguments: false,
+    onlyLoadAppFromAsar: true,
+    enableEmbeddedAsarIntegrityValidation: true,
+    resetAdHocDarwinSignature: true,
+  });
+  assert.equal(pkg.build.asar, true, "asar integrity needs an asar payload");
+  const main = read("src/main.mjs");
+  assert.doesNotMatch(main, /ELECTRON_RUN_AS_NODE|utilityProcess\.fork|child_process/, "nothing relies on run-as-node");
 });

@@ -664,6 +664,11 @@ export const typeDefs = /* GraphQL */ `
     status: String!
   }
 
+  type BmsRestaurantKioskAdminState {
+    active: Boolean!
+    pendingCount: Int!
+  }
+
   type BmsRestaurantFloorAdmin {
     publishTableDetails: Boolean!
     areas: [BmsRestaurantArea!]!
@@ -742,6 +747,22 @@ export const typeDefs = /* GraphQL */ `
     context: JSON!
   }
 
+  input BmsPosDeviceDiagnosticFilter {
+    deviceId: ID
+    from: String
+    to: String
+    status: String
+    errorCode: String
+    correlationId: String
+    cursor: String
+    limit: Int = 50
+  }
+
+  type BmsPosDeviceDiagnosticPage {
+    events: [BmsPosDeviceDiagnosticEvent!]!
+    nextCursor: String
+  }
+
   input BmsPosDeviceInput {
     id: ID
     locationId: ID!
@@ -759,6 +780,14 @@ export const typeDefs = /* GraphQL */ `
   " token ค่าจริงคืนครั้งเดียวตอนออกเท่านั้น ฐานข้อมูลเก็บแต่ hash "
   type BmsPosDeviceToken {
     token: String!
+  }
+
+  " One-time pairing code (10.170): returned once; single use; expires at expiresAt. serverUrl/caPin are the advertised LAN origin and shop CA key pin set in server configuration, or null. "
+  type BmsPosPairingCode {
+    code: String!
+    expiresAt: String!
+    serverUrl: String
+    caPin: String
   }
 
   type BmsPosOperationalReadiness {
@@ -1237,6 +1266,45 @@ export const typeDefs = /* GraphQL */ `
     createdAt: String!
   }
 
+  type BmsArStatementInvoice {
+    id: ID!
+    orderId: ID!
+    docNo: String
+    issuedAt: String!
+    dueAt: String!
+    originalAmount: Float!
+    payments: Float!
+    credits: Float!
+    balance: Float!
+    overdue: Boolean!
+  }
+
+  type BmsArStatementEntry {
+    id: ID!
+    invoiceId: ID!
+    kind: String!
+    amount: Float!
+    createdAt: String!
+    receiptId: ID
+    orderId: ID
+  }
+
+  type BmsArStatement {
+    accountId: ID!
+    customerName: String
+    asOf: String!
+    ledgerBalance: Float!
+    cachedBalance: Float!
+    grossOutstanding: Float!
+    creditBalance: Float!
+    overdueAmount: Float!
+    balanceMismatch: Boolean!
+    hasMoreInvoices: Boolean!
+    hasMoreEntries: Boolean!
+    invoices: [BmsArStatementInvoice!]!
+    entries: [BmsArStatementEntry!]!
+  }
+
   type BmsArAging {
     current: Float!
     d1to30: Float!
@@ -1341,16 +1409,19 @@ export const typeDefs = /* GraphQL */ `
     bmsLocations: [BmsLocation!]!
     bmsManageableLocations: [BmsLocation!]!
     bmsRestaurantFloorAdmin(locationId: ID!): BmsRestaurantFloorAdmin!
+    bmsRestaurantKioskAdminState(locationId: ID!): BmsRestaurantKioskAdminState!
     # สาขาที่ผู้ใช้คนนี้จัดผังได้จริง (bms_user_allowed_locations, 9.37) — ไม่ใช่ bmsLocations
     bmsRestaurantFloorLocations: [BmsLocation!]!
     bmsRestaurantTableQr(tableId: ID!): BmsRestaurantTableQr
     bmsPosDevices: [BmsPosDevice!]!
     bmsPosDeviceDiagnostics(deviceId: ID, limit: Int = 50): [BmsPosDeviceDiagnosticEvent!]!
+    bmsPosDeviceDiagnosticsPage(filter: BmsPosDeviceDiagnosticFilter): BmsPosDeviceDiagnosticPage!
     # ---- ขายเชื่อ / ลูกหนี้การค้า (9.30) ----
     bmsArAccounts(search: String, status: String, withBalanceOnly: Boolean, limit: Int = 200): [BmsArAccount!]!
     bmsArAccount(id: ID, customerId: ID): BmsArAccount
     bmsArInvoices(accountId: ID, openOnly: Boolean, overdueOnly: Boolean, limit: Int = 200): [BmsArInvoice!]!
     bmsArLedger(invoiceId: ID, accountId: ID, limit: Int = 200): [BmsArLedgerEntry!]!
+    bmsArStatement(accountId: ID!): BmsArStatement
     bmsArOutstanding: BmsArOutstanding!
 
     bmsProductPacks(productSku: String!): BmsProductPackList!
@@ -1473,7 +1544,8 @@ export const typeDefs = /* GraphQL */ `
     myContactSpamMarkedPhoneKeys: [String!]!
 
     # ===== BMS orders (admin) =====
-    bmsOrders(search: String, status: BmsOrderStatus, locationId: ID, limit: Int = 50, offset: Int = 0): [BmsOrder!]!
+    bmsOrders(search: String, status: BmsOrderStatus, originKind: BmsOrderOriginKind, locationId: ID, limit: Int = 50, offset: Int = 0): [BmsOrder!]!
+    bmsCustomerReturnRequests(status: String, limit: Int = 50, offset: Int = 0): JSON!
     bmsRestaurantCancellationLossReport: [BmsRestaurantCancellationLoss!]!
     bmsOrderLocations: [BmsLocation!]!
     bmsOrder(id: ID!): BmsOrder
@@ -1492,7 +1564,10 @@ export const typeDefs = /* GraphQL */ `
 
     # ===== BMS Purchase (admin) =====
     bmsPurchaseOrders(search: String, limit: Int = 50, offset: Int = 0): [BmsPurchaseOrder!]!
+    bmsPurchaseReceivingLocations: [BmsLocation!]!
     bmsPurchaseOrder(id: ID!): BmsPurchaseOrder
+    bmsPoSuggestionCandidates(locationId: ID!, supplierId: ID!): JSON!
+    bmsPoSuggestionLocations: [BmsLocation!]!
     bmsSuppliers: [BmsSupplier!]!
     bmsSupplierProducts(supplierId: ID!, search: String, limit: Int = 200): [BmsSupplierProduct!]!
 
@@ -1555,9 +1630,16 @@ export const typeDefs = /* GraphQL */ `
     bmsInventoryForecastAccuracy(locationId: ID, days: Int = 90): BmsInventoryForecastAccuracy!
     bmsInventoryIntelligenceLocations: [BmsLocation!]!
     bmsActions(limit: Int = 50, group: String = "ALL", offset: Int = 0): [BmsAction!]!
+    bmsActionSourceWorkQueue(group: String = "ALL", locationId: ID, ownerId: ID, dueBefore: String, limit: Int = 20, offset: Int = 0): BmsActionSourceWorkQueue!
     bmsActionMetrics(days: Int = 30): BmsActionMetrics!
     bmsRetentionCases(limit: Int = 100): [BmsRetentionCase!]!
     bmsRetentionAnalytics: BmsRetentionAnalytics!
+    bmsRetentionCampaignAudience(maxRecipients: Int = 100, targetSegments: [String!], targetMembershipTierIds: [ID!], audienceFilter: JSON): BmsRetentionCampaignAudience!
+    "Per-campaign result for recipients the provider accepted (30-day window). Observational, not causal."
+    bmsRetentionCampaignAttribution(campaignId: ID!): JSON
+    bmsRetentionCampaigns: [BmsRetentionCampaign!]!
+    bmsRetentionCampaignRecipients(campaignId: ID!): [BmsRetentionCampaignRecipient!]!
+    bmsRetentionCampaignOutcome(campaignId: ID!): BmsRetentionCampaignOutcome
 
     # ===== BMS settings / channels (admin) =====
     bmsMyTenant: BmsTenantInfo!
@@ -1598,6 +1680,9 @@ export const typeDefs = /* GraphQL */ `
     bmsAiCreditLedger(limit: Int): [BmsAiCreditLedgerEntry!]!
     bmsAiUsageBreakdown(limit: Int): [BmsAiUsageBreakdown!]!
     bmsAiUsageEvents(limit: Int = 20, evalRef: String, feature: String): [BmsAiUsageEvent!]!
+    bmsAiRequestHistory(from: String, to: String, actorUserId: ID, actorSearch: String, feature: String, status: String, limit: Int = 50): [BmsAiRequestHistory!]!
+    bmsAiRequestHistoryItem(id: ID!): BmsAiRequestHistory
+    bmsAiLegacyUsageEvents(limit: Int = 20): JSON!
     # platform-admin เท่านั้น (ไม่ผูก tenant) — สถานะเชื่อมต่อจริงของ shared AI provider
     bmsAiProviderHealth: [BmsAiProviderHealth!]!
     bmsAiProviderHealthCount: Int!   # จำนวน provider/purpose ที่ configured แต่สถานะไม่ปกติ — badge sidebar
@@ -1614,6 +1699,7 @@ export const typeDefs = /* GraphQL */ `
     bmsEmergencyFacilityLocations: [BmsLocation!]!
     bmsStoreProfile: BmsStoreProfile!   # ข้อมูลร้าน + ค่าส่ง (สำหรับหน้า Settings)
     bmsOnboardingProgress: BmsOnboardingProgress!
+    bmsGoLiveReadiness: [BmsGoLiveReadinessCheck!]!
     bmsStoreCapabilities: [BmsStoreCapability!]!
     bmsKitchenBoardEnabled: Boolean!
     bmsWastageEnabled: Boolean!
@@ -1634,6 +1720,14 @@ export const typeDefs = /* GraphQL */ `
     bmsPreviewCostAllocation(input: BmsCostAllocationPreviewInput!): BmsCostAllocationPreview!
     bmsRestaurantPricePlan(input: BmsRestaurantPricePlanInput!): BmsRestaurantPricePlan!
     bmsRestaurantMenuPlan(input: BmsRestaurantMenuPlanInput!): BmsRestaurantMenuPlan!
+    bmsRestaurantLaunchPlans(locationId: ID): [BmsRestaurantLaunchPlan!]!
+    bmsRestaurantLaunchLocations: [BmsLocation!]!
+    bmsRestaurantLaunchScenarioHistory(scenarioId: ID!): [BmsRestaurantLaunchScenarioVersion!]!
+    "Read-only past sales per allowed branch plus suggested planner inputs (owner reviews before saving)."
+    bmsRestaurantPlanningBaseline(fromDate: String!, toDate: String!): JSON
+    bmsPreviewRestaurantLaunchScenario(input: JSON!): BmsRestaurantLaunchPreview!
+    "Payroll & OT workspace for one calendar month (payroll.view). Amounts are minor-unit strings."
+    bmsPayrollWorkspace(periodMonth: String!, locationId: ID): BmsPayrollResult!
     bmsSalesEvidence(input: BmsSalesEvidenceInput!): BmsSalesEvidence!
     bmsProductModifiers(productSku: String!, size: String): [BmsProductModifier!]!
     bmsProductBundleItems(bundleSku: String!): [BmsBundleItem!]!
@@ -1697,6 +1791,7 @@ export const typeDefs = /* GraphQL */ `
     bmsPermissionCatalog: [String!]!      # รายการสิทธิ์ทั้งหมด
     bmsRolePermissions: [BmsRolePermissions!]!
     bmsAuditLog(limit: Int = 100): [BmsAuditEntry!]!
+    bmsAuditTimeline(filter: BmsAuditTimelineFilter, platformGlobal: Boolean = false): BmsAuditTimelinePage!
     bmsRevisionHistory(kind: BmsRevisionKind!, entityId: ID!, limit: Int = 50): [BmsRevisionEntry!]!
     bmsRevisionDetail(kind: BmsRevisionKind!, revisionId: ID!): BmsRevisionEntry
     bmsRevisionCompare(kind: BmsRevisionKind!, fromRevisionId: ID!, toRevisionId: ID!): BmsRevisionComparison
@@ -1711,6 +1806,17 @@ export const typeDefs = /* GraphQL */ `
     COMPLETED
     CANCELLED
     RETURNED
+  }
+
+  enum BmsOrderOriginKind {
+    KIOSK_ONLY
+    POS_STAFF_ONLY
+    STAFF_BACKOFFICE_ONLY
+    ONLINE_ONLY
+    MIXED
+    MIXED_PARTIAL
+    PARTIAL
+    UNKNOWN
   }
 
   type BmsOrderItem {
@@ -1732,6 +1838,7 @@ export const typeDefs = /* GraphQL */ `
   type BmsOrder {
     id: ID!
     channel: String!
+    originKind: BmsOrderOriginKind! # Proven entry/item origin, independent of channel, payment and tax issuer
     customer_ref: String
     status: BmsOrderStatus!
     total_amount: Float!
@@ -1744,6 +1851,10 @@ export const typeDefs = /* GraphQL */ `
     coupon_code: String
     preferred_carrier: BmsCarrier   # ขนส่งที่ลูกค้าแจ้งไว้ตอนสั่ง — เป็นความต้องการ ไม่ใช่ขนส่งจริงที่ใช้ส่ง (7.46)
     fulfillmentType: String
+    retailFulfillmentType: String
+    retailPickupReadyAt: String
+    retailPickupHandoverAt: String
+    quoteSiteAddress: String
     promisedAt: String
     pendingRefundCount: Int!
     pendingRefundAmount: Float!
@@ -1754,6 +1865,7 @@ export const typeDefs = /* GraphQL */ `
     posDeviceName: String
     registeredPosNo: String
     posShiftId: ID
+    kioskRequestCodes: [ID!]! # Proven by current order-item -> immutable Kiosk check-item link only
     created_at: String!
     updated_at: String!
     items: [BmsOrderItem!]!
@@ -1850,7 +1962,7 @@ export const typeDefs = /* GraphQL */ `
     discount: Float!
     couponCode: String
     shippingFee: Float
-    total: Float!
+    total: Float
     paymentStatus: String
     note: String!
   }
@@ -1870,6 +1982,17 @@ export const typeDefs = /* GraphQL */ `
     email: String
     note: String
   }
+  input BmsSupplierInput {
+    id: ID
+    name: String
+    phone: String
+    email: String
+    note: String
+    taxId: String
+    branchCode: String
+    address: String
+    entityType: String
+  }
 
   type BmsPurchaseItem {
     sku: String!
@@ -1882,6 +2005,10 @@ export const typeDefs = /* GraphQL */ `
     additionalUnitCost: Float!
     landedUnitCost: Float!
     additionalCostNote: String
+    supplierUnitName: String
+    supplierUnitQty: Int
+    baseQtyPerSupplierUnit: Int
+    conversionEvidence: String
   }
 
   type BmsPurchaseOrder {
@@ -1911,6 +2038,16 @@ export const typeDefs = /* GraphQL */ `
     packQty: Int
     minOrderQty: Int
     leadTimeDays: Int
+    supplierUnitName: String
+    supplierUnitQty: Int
+    baseQtyPerSupplierUnit: Int
+    conversionEvidence: String
+  }
+  input BmsPoSuggestionItemInput {
+    sku: String!
+    size: String!
+    qty: Int!
+    reason: String
   }
 
   type BmsSupplierProduct {
@@ -1934,6 +2071,7 @@ export const typeDefs = /* GraphQL */ `
     sku: String!
     size: String!
     qty: Int!
+    supplierQty: Int
     lotNo: String
     expiryDate: String
   }
@@ -2500,6 +2638,7 @@ export const typeDefs = /* GraphQL */ `
     barcode: String
     description: String
     cost_price: Float
+    vat_category: String
     category: String
     brand: String
     creation_template: String
@@ -2874,7 +3013,7 @@ export const typeDefs = /* GraphQL */ `
   type BmsStatusCount { status: String!  count: Int! }
   type BmsTopProduct  { sku: String!  name: String!  qty: Int!  revenue: Float! }
   type BmsTopCustomer { id: ID!  name: String!  tags: [String!]!  spent: Float!  orders: Int! }
-  type BmsDailySales  { day: String!  revenue: Float!  orders: Int! }
+  type BmsDailySales  { day: String!  revenue: Float!  netRevenue: Float  orders: Int! }
 
   # ===== BMS reports (แยกส่วนจาก dashboard) =====
   type BmsChannelSales { channel: String!  revenue: Float!  orders: Int! }
@@ -3208,6 +3347,7 @@ export const typeDefs = /* GraphQL */ `
   }
 
   type BmsDashboard {
+    restrictedToBranches: Boolean!
     revenueTotal: Float!
     revenueToday: Float!
     orderCount: Int!
@@ -3326,11 +3466,23 @@ export const typeDefs = /* GraphQL */ `
   type BmsInventoryAnomalyResult { items: [BmsInventoryAnomaly!]! totalCount: Int! truncated: Boolean! verifiedAt: String! }
   type BmsInventoryForecastAccuracy { method: String! methodVersion: String! windowDays: Int! sampleCount: Int! mae: Float! wape: Float bias: Float! firstGeneratedAt: String lastEvaluatedAt: String disclaimer: String! }
 
-  type BmsAction { id: ID! actionKey: String! category: String! priority: String! title: String! titleEn: String! evidence: JSON! expectedImpact: String! expectedImpactEn: String! confidence: Float! ownerId: ID ownerName: String dueAt: String deepLink: String! status: BmsActionStatus! statusReason: String measuredOutcome: JSON firstSeenAt: String! lastSeenAt: String! }
+  type BmsAction { id: ID! actionKey: String! category: String! priority: String! title: String! titleEn: String! evidence: JSON! expectedImpact: String! expectedImpactEn: String! confidence: Float! ownerId: ID ownerName: String dueAt: String deepLink: String! status: BmsActionStatus! statusReason: String measuredOutcome: JSON firstSeenAt: String! lastSeenAt: String! sourceType: String sourceId: ID sourceLocationId: ID sourceState: String resolutionState: String sourceFirstSeenAt: String sourceVerifiedAt: String }
+  type BmsActionSourceOwner { id: ID! name: String }
+  type BmsActionSourceWorkQueue { items: [BmsAction!]! totalCount: Int! pendingCount: Int! owners: [BmsActionSourceOwner!]! locations: [BmsLocation!]! }
   type BmsActionMetrics { days: Int! total: Int! accepted: Int! completed: Int! acceptanceRate: Float! completionRate: Float! avgTimeToActionMinutes: Float! measuredOutcomeCount: Int! }
   enum BmsRetentionStatus { NEW ACCEPTED CONTACTED CONVERTED DISMISSED EXPIRED }
   type BmsRetentionCase { id: ID! customerId: ID! customerName: String! cohort: String! status: BmsRetentionStatus! rfmSegment: String! recencyDays: Int! frequency: Int! monetary: Float! expectedReturnAt: String riskScore: Int! recommendedChannel: String recommendedMessageTh: String! recommendedMessageEn: String! recommendedOffer: String! recommendedProductSku: String reasonTh: String! reasonEn: String! contactedAt: String convertedAt: String convertedRevenue: Float }
   type BmsRetentionAnalytics { treatmentTotal: Int! holdoutTotal: Int! treatmentConverted: Int! holdoutConverted: Int! treatmentRate: Float! holdoutRate: Float! incrementalLift: Float! retentionRevenue: Float! }
+  type BmsRetentionAudienceDecision { caseId: ID! customerId: ID! segment: String! riskScore: Int! eligible: Boolean! reason: String }
+  type BmsRetentionCampaignAudience { periodKey: String! segments: [String!]! selectedSegments: [String!]! invalidTargetSegments: [String!]! selectedMembershipTierIds: [ID!]! invalidTargetMembershipTierIds: [ID!]! audienceFilter: JSON treatmentCount: Int! holdoutCount: Int! eligibleCount: Int! suppressedCount: Int! truncated: Boolean! decisions: [BmsRetentionAudienceDecision!]! }
+  type BmsRetentionCampaign { id: ID! title: String! messageBody: String! periodKey: String! channel: String! status: String! version: Int! maxRecipients: Int! plannedBudgetMinor: String scheduledStartAt: String scheduledEndAt: String targetSegments: [String!]! targetMembershipTierIds: [ID!]! linkedCouponId: ID linkedPromotionIds: [ID!]! plannedChannels: [String!]! audienceFilter: JSON issueLinkedCoupon: Boolean createdBy: ID createdAt: String! approvedAt: String recipientCount: Int! queuedCount: Int! sentCount: Int! suppressedCount: Int! uncertainCount: Int! }
+  type BmsRetentionCampaignRecipient { id: ID! caseId: ID! customerId: ID! status: String! suppressionReason: String providerMessageId: String attemptedAt: String sentAt: String couponIssueStatus: String }
+  type BmsRetentionCampaignResult { status: String! campaignId: ID replayed: Boolean queued: Int providerAccepted: Boolean delivered: Boolean reason: String }
+  type BmsRetentionBatchRecipientResult { recipientId: ID! status: String! providerAccepted: Boolean delivered: Boolean reason: String }
+  type BmsRetentionBatchResult { status: String! results: [BmsRetentionBatchRecipientResult!]! }
+  type BmsRetentionRecoveryResult { status: String! count: Int! }
+  type BmsRetentionCampaignCohort { cohort: String! cases: Int! conversions: Int! gross: Float! knownPosRefunds: Float! knownCompletedRefunds: Float! returnedOrders: Int! netAfterKnownPosRefunds: Float! netAfterKnownCompletedRefunds: Float! }
+  type BmsRetentionCampaignOutcome { cohorts: [BmsRetentionCampaignCohort!]! caveat: String! }
   enum BmsActionStatus { NEW ACCEPTED COMPLETED DISMISSED EXPIRED }
   enum BmsInventoryDemandKind { LOST_SALE RESTOCK_REQUEST }
   input BmsInventoryDemandInput { locationId: ID sku: String! size: String! kind: BmsInventoryDemandKind! qty: Int! note: String }
@@ -3435,6 +3587,32 @@ export const typeDefs = /* GraphQL */ `
     target: String
     meta: JSON
     created_at: String!
+  }
+
+  input BmsAuditTimelineFilter {
+    actorUserId: ID
+    q: String
+    from: String
+    to: String
+    cursor: String
+    limit: Int
+  }
+
+  type BmsAuditTimelineEvent {
+    id: ID!
+    source: String!
+    actor: String
+    actorUserId: ID
+    action: String!
+    target: String
+    meta: JSON
+    outcome: String
+    created_at: String!
+  }
+
+  type BmsAuditTimelinePage {
+    nodes: [BmsAuditTimelineEvent!]!
+    nextCursor: String
   }
 
   enum BmsRevisionKind {
@@ -3551,6 +3729,7 @@ export const typeDefs = /* GraphQL */ `
   # ===== BMS platform admin (เจ้าของแพลตฟอร์ม — ข้ามร้าน) =====
   type BmsTenantRow {
     id: ID!  name: String!  slug: String!  plan: String!  active: Boolean!
+    businessArchetype: String
     created_at: String!
     users: Int!  products: Int!  orders: Int!  revenue: Float!
   }
@@ -4178,6 +4357,37 @@ export const typeDefs = /* GraphQL */ `
     createdAt: String!
     completedAt: String
   }
+  type BmsAiRequestHistory {
+    id: ID!
+    tenantId: ID!
+    actorUserId: ID
+    actor: String
+    surface: String!
+    feature: String!
+    channel: String
+    requestText: String!
+    replyText: String
+    requestCapture: String!
+    replyCapture: String!
+    completeness: String!
+    status: String!
+    tools: JSON!
+    proposalState: String
+    generatedFileId: Int
+    sourceConversationId: String
+    sourceMessageId: String
+    createdAt: String!
+    completedAt: String
+    points: Int!
+    providerCalls: Int!
+    unpricedCalls: Int!
+    inputTokens: Float
+    outputTokens: Float
+    costUsd: Float
+    usageEvents: JSON!
+    creditLedger: JSON
+    toolAndBusinessAudits: JSON
+  }
   type BmsTestAiKeyResult { ok: Boolean!  message: String! }
 
   # ===== BMS AI Provider Health (platform-wide, ไม่ผูก tenant — ดู docs/local-notes-archive.md § AI Provider Health) =====
@@ -4600,6 +4810,7 @@ export const typeDefs = /* GraphQL */ `
     shippingZoneRates: [BmsShippingZoneRate!]!
     shippingWeightTiers: [BmsShippingWeightTier!]!
     emailThemeColor: String   # #RRGGBB — สีแบรนด์ในอีเมลแจ้งสถานะออร์เดอร์ (7.20)
+    storefrontThemeColor: String # #RRGGBB — สีแบรนด์บนหน้าร้านสาธารณะ (10.173)
     emailFooterText: String   # ข้อความท้ายอีเมลแจ้งสถานะออร์เดอร์ (ไม่บังคับ)
     barcodeMasterContributionEnabled: Boolean!
   }
@@ -4608,6 +4819,14 @@ export const typeDefs = /* GraphQL */ `
     skipped: [String!]!
     dismissedAt: String
     lastSeenAt: String
+  }
+  type BmsGoLiveReadinessCheck {
+    code: String!
+    status: String!
+    source: String!
+    checkedAt: String!
+    detail: String!
+    href: String!
   }
   type BmsStoreCapability {
     capability: String!
@@ -4896,6 +5115,27 @@ export const typeDefs = /* GraphQL */ `
   type BmsRestaurantPricePlan {
     status: String!, errorCode: String, estimate: BmsRecipeCostEstimate, scenarios: [BmsRestaurantPriceScenario!]!
   }
+  "Payroll & OT result. status is OK or a business rejection code; data is set only on OK."
+  type BmsPayrollResult {
+    status: String!
+    data: JSON
+  }
+  type BmsRestaurantLaunchPlan {
+    id: ID!, locationId: ID, title: String!, createdAt: String!, updatedAt: String!
+    scenarios: [BmsRestaurantLaunchScenario!]!
+  }
+  type BmsRestaurantLaunchScenario {
+    id: ID!, title: String!, currentVersion: Int!, currency: String!, input: JSON!, projection: JSON!, updatedAt: String!
+  }
+  type BmsRestaurantLaunchScenarioVersion {
+    id: ID!, scenarioId: ID!, version: Int!, currency: String!, input: JSON!, projection: JSON!, createdBy: ID!, createdAt: String!
+  }
+  type BmsRestaurantLaunchPreview { status: String!, input: JSON, projection: JSON }
+  input BmsRestaurantLaunchSaveInput {
+    planId: ID, scenarioId: ID, locationId: ID, planTitle: String!, scenarioTitle: String!, expectedVersion: Int!
+    requestId: ID!, input: JSON!, confirmed: Boolean!
+  }
+  type BmsRestaurantLaunchSaveResult { status: String!, errorCode: String, planId: ID, scenarioId: ID, version: Int, replayed: Boolean! }
   type BmsRecipeCostRate { quantity: Float!, rate: Float!, source: String! }
   input BmsRecipeCostRateInput { quantity: Float!, rate: Float!, source: String! }
   type BmsRecipeCostAssumptions { labor: BmsRecipeCostRate, electricity: BmsRecipeCostRate, gas: BmsRecipeCostRate }
@@ -5113,6 +5353,7 @@ export const typeDefs = /* GraphQL */ `
     shippingZoneRates: [BmsShippingZoneRateInput!]
     shippingWeightTiers: [BmsShippingWeightTierInput!]
     emailThemeColor: String
+    storefrontThemeColor: String
     emailFooterText: String
     barcodeMasterContributionEnabled: Boolean
   }
@@ -5388,6 +5629,9 @@ export const typeDefs = /* GraphQL */ `
   }
   input BmsWorkAssistantInput {
     message: String!
+    image: Upload
+    # Staff declaration, required with image; file bytes cannot prove which app was captured.
+    imageBmsConfirmed: Boolean
     history: [BmsAssistantTurn!]
     currentPath: String
     pageId: String
@@ -5415,6 +5659,7 @@ export const typeDefs = /* GraphQL */ `
     summary: String!
   }
   type BmsAssistantResult {
+    requestId: ID
     reply: String!
     proposals: [BmsAssistantProposal!]!
     trace: [BmsAssistantTrace!]!
@@ -5436,6 +5681,7 @@ export const typeDefs = /* GraphQL */ `
     path: String!
   }
   type BmsWorkAssistantResult {
+    requestId: ID
     reply: String!
     answerType: String!
     citations: [BmsAssistantCitation!]!
@@ -5457,10 +5703,19 @@ export const typeDefs = /* GraphQL */ `
 
     bmsRefreshActions: Int!
     bmsTransitionAction(id: ID!, status: BmsActionStatus!, reason: String, ownerId: ID, measuredOutcome: JSON): BmsAction!
+    bmsTransitionActionSource(id: ID!, status: BmsActionStatus!): BmsAction!
     bmsRecordInventoryDemand(input: BmsInventoryDemandInput!): ID!
     bmsUpsertInventoryPolicy(input: BmsInventoryPolicyInput!): Boolean!
     bmsRefreshRetention(existingOnly: Boolean = false): Int!
     bmsTransitionRetentionCase(id: ID!, status: BmsRetentionStatus!, reason: String): BmsRetentionCase!
+    bmsRecordRetentionMarketingConsent(customerId: ID!, conversationId: ID!, evidenceMessageId: ID!, consentVersion: String!, confirmed: Boolean!): BmsRetentionCampaignResult!
+    bmsRevokeRetentionMarketingConsent(customerId: ID!, reason: String!, confirmed: Boolean!): BmsRetentionCampaignResult!
+    bmsCreateRetentionCampaignDraft(title: String!, messageBody: String!, maxRecipients: Int!, requestKey: ID!, plannedBudget: String, scheduledStartAt: String, scheduledEndAt: String, targetSegments: [String!], targetMembershipTierIds: [ID!], linkedCouponId: ID, linkedPromotionIds: [ID!], plannedChannels: [String!], audienceFilter: JSON, issueLinkedCoupon: Boolean): BmsRetentionCampaignResult!
+    bmsApproveRetentionCampaign(campaignId: ID!, expectedVersion: Int!, confirmed: Boolean!): BmsRetentionCampaignResult!
+    bmsPauseRetentionCampaign(campaignId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
+    bmsDispatchRetentionCampaignRecipient(recipientId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
+    bmsDispatchRetentionCampaignBatch(campaignId: ID!, limit: Int!, confirmed: Boolean!): BmsRetentionBatchResult!
+    bmsReconcileUncertainRetentionSends(confirmed: Boolean!): BmsRetentionRecoveryResult!
 
     # ---- สาขา (9.1) ----
     bmsUpsertLocation(input: BmsLocationInput!): BmsLocation!
@@ -5478,6 +5733,7 @@ export const typeDefs = /* GraphQL */ `
     # ---- POS (7.87) ----
     bmsUpsertPosDevice(input: BmsPosDeviceInput!): BmsPosDevice!
     bmsIssuePosDeviceToken(deviceId: ID!): BmsPosDeviceToken!
+    bmsIssuePosPairingCode(deviceId: ID!): BmsPosPairingCode!
     bmsIssueFullTaxInvoice(orderId: ID!, buyer: BmsTaxInvoiceBuyerInput!): BmsIssueFullTaxInvoiceResult!
 
     # ---- ขายเชื่อ / ลูกหนี้การค้า (9.30) ----
@@ -5643,9 +5899,15 @@ export const typeDefs = /* GraphQL */ `
     bmsPayOrder(id: ID!): Boolean!        # Legacy adapter returns false; use bmsSubmitPayment + bmsConfirmPayment
     bmsPackOrder(id: ID!): Boolean!       # PAID → PACKING
     bmsShipOrder(id: ID!): Boolean!       # PACKING → SHIPPED (ตัดสต็อก)
+    bmsMarkRetailPickupReady(id: ID!, confirmed: Boolean!): Boolean! # PACKING retail pickup → ready after stock check
+    bmsHandoverRetailPickup(id: ID!, confirmed: Boolean!, proofMethod: String!): Boolean! # verified order reference at handover
     bmsCompleteOrder(id: ID!): Boolean!   # SHIPPED → COMPLETED
     bmsCancelOrder(id: ID!, confirmed: Boolean!): Boolean!     # (PENDING/PAID/PACKING) → CANCELLED (คืน reserved)
     bmsReturnOrder(id: ID!, confirmed: Boolean!): Boolean!     # (SHIPPED/COMPLETED) → RETURNED (คืนสต็อก)
+    bmsIssueCustomerReturnToken(orderId: ID!, conversationId: ID!, evidenceMessageId: ID!): JSON!
+    bmsRevokeCustomerReturnTokens(orderId: ID!, confirmed: Boolean!): JSON!
+    bmsReviewCustomerReturnRequest(id: ID!, status: String!, note: String!, expectedVersion: Int!, confirmed: Boolean!): JSON!
+    bmsReconcileCustomerReturnRequest(id: ID!, confirmed: Boolean!): JSON!
     bmsReorderFromOrder(id: ID!): BmsReorderResult!   # "ซื้อซ้ำ" — สร้างออร์เดอร์ใหม่จากรายการเดิม
     bmsCreateOrder(channel: String, customerRef: String, items: [BmsOrderItemInput!]!, couponCode: String, preferredCarrier: BmsCarrier, locationId: ID): BmsReorderResult!  # แอดมิน/staff สร้างออร์เดอร์เอง (จองสต็อก atomic เหมือน AI create_order)
 
@@ -5662,12 +5924,15 @@ export const typeDefs = /* GraphQL */ `
     bmsApplyStarterCategories: BmsStarterCategoryApplyResult!
     bmsRenameProductCategory(id: ID!, name: String!): BmsProductCategory!
     bmsDeleteProductCategory(id: ID!): Boolean!
-    bmsAdjustStock(sku: String!, size: String!, locationId: ID!, delta: Int!, note: String): BmsVariant!
+    bmsAdjustStock(sku: String!, size: String!, locationId: ID!, delta: Int!, note: String, idempotencyKey: String): BmsVariant!
     bmsSetReorderPoint(sku: String!, size: String!, locationId: ID!, reorderPoint: Int!): BmsVariant!
 
     # ===== BMS purchase (admin) — PO lifecycle =====
     bmsCreatePurchaseOrder(requestId: String, supplierId: ID, supplierName: String, note: String, items: [BmsPurchaseItemInput!]!): BmsPurchaseResult!
-    bmsReceivePurchaseOrder(id: ID!, items: [BmsReceiveItemInput!]!, idempotencyKey: String): BmsPurchaseResult!  # OPEN/PARTIAL → PARTIAL/RECEIVED (STOCK_IN)
+    bmsPreviewPoSuggestion(locationId: ID!, supplierId: ID!, items: [BmsPoSuggestionItemInput!]!): JSON!
+    bmsConfirmPoSuggestion(previewId: ID!, confirmed: Boolean!): JSON!
+    bmsUpsertSupplier(input: BmsSupplierInput!): BmsSupplier!
+    bmsReceivePurchaseOrder(id: ID!, items: [BmsReceiveItemInput!]!, idempotencyKey: String, locationId: ID): BmsPurchaseResult!  # OPEN/PARTIAL → PARTIAL/RECEIVED (STOCK_IN)
     bmsCancelPurchaseOrder(id: ID!): Boolean!                                            # OPEN/PARTIAL → CANCELLED
 
     # ===== BMS payment (admin) =====
@@ -5694,7 +5959,7 @@ export const typeDefs = /* GraphQL */ `
     bmsSetMyAvailability(available: Boolean!): Boolean!              # ปิด/เปิดรับแชทใหม่ (ไม่กระทบแชทที่ถืออยู่แล้ว)
     bmsSetConversationStatus(id: ID!, status: BmsConvStatus!): Boolean!
     bmsSetConversationTags(id: ID!, tags: [String!]!): Boolean!
-    bmsMarkConversationRead(id: ID!): Boolean!
+    bmsMarkConversationRead(id: ID!, observedLatestMessageId: ID): Boolean!
     bmsAddConversationNote(id: ID!, body: String!, mentionedUserIds: [ID!]): BmsConversationNote
     bmsMarkMentionRead(id: ID!): Boolean!
     bmsMarkAllMentionsRead: Boolean!
@@ -5731,6 +5996,19 @@ export const typeDefs = /* GraphQL */ `
     bmsUpsertProductStockPolicy(input: BmsProductStockPolicyInput!): BmsProductStockPolicy!
     bmsUpsertProductRecipe(input: BmsProductRecipeInput!): BmsProductRecipe!
     bmsReviewOperatingCost(input: BmsOperatingCostReviewInput!): BmsOperatingCostReviewResult!
+    bmsSaveRestaurantLaunchScenario(input: BmsRestaurantLaunchSaveInput!): BmsRestaurantLaunchSaveResult!
+    bmsCreatePayrollRuleSet(input: JSON!): BmsPayrollResult!
+    bmsApprovePayrollRuleSet(input: JSON!): BmsPayrollResult!
+    bmsAddPayrollRate(input: JSON!): BmsPayrollResult!
+    bmsAddPayrollHoliday(input: JSON!): BmsPayrollResult!
+    bmsRemovePayrollHoliday(input: JSON!): BmsPayrollResult!
+    bmsRecordPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+    bmsImportRosterTimeEntries(input: JSON!): BmsPayrollResult!
+    bmsConfirmPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+    bmsVoidPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+    bmsComputePayrollRun(input: JSON!): BmsPayrollResult!
+    bmsApprovePayrollRun(input: JSON!): BmsPayrollResult!
+    bmsVoidPayrollRun(input: JSON!): BmsPayrollResult!
     bmsSaveCostAllocation(input: BmsCostAllocationSaveInput!): BmsCostAllocationSaveResult!
     bmsUpsertProductModifier(input: BmsProductModifierInput!): BmsProductModifier!
     # ส่งรายการว่าง = เลิกเป็นสินค้าชุด (is_bundle ถูก derive จากรายการนี้เสมอ)
@@ -5746,7 +6024,7 @@ export const typeDefs = /* GraphQL */ `
     bmsRecordInventoryWastage(input: BmsInventoryWastageInput!): BmsInventoryWastageResult!
     bmsUpdateMyTenant(name: String, slug: String): BmsTenantInfo!          # แก้ชื่อร้าน/slug (Administrator ของร้าน)
     bmsGenerateReport(input: BmsGenerateReportInput!): BmsGenerateReportResult!   # permission report.view
-    bmsEmailReport(fileId: Int!, to: String!, subject: String): BmsEmailReportResult!   # permission report.email — ปุ่ม Confirm ของ proposal email_report (A3) เท่านั้น
+    bmsEmailReport(fileId: Int!, to: String!, subject: String, historyRequestId: ID): BmsEmailReportResult!   # permission report.email — ปุ่ม Confirm ของ proposal email_report (A3) เท่านั้น
     bmsUpsertCoupon(input: BmsCouponInput!): BmsCoupon!    # สร้าง/แก้โค้ดส่วนลด (permission coupon.manage)
     bmsDeleteCoupon(id: ID!): Boolean!
     # โปรโมชันต่อสินค้า: หนึ่งขอบเขต (สินค้า × สาขา/ทั้งร้าน) มีโปร active ได้ทีละหนึ่ง
@@ -5761,7 +6039,7 @@ export const typeDefs = /* GraphQL */ `
     bmsUpsertMembershipTier(input: BmsMembershipTierInput!): BmsMembershipTier!
     bmsDeleteMembershipTier(id: ID!): BmsTierDeleteResult!          # ยังมีสมาชิกอยู่ = ปิดใช้งานแทนลบ
     bmsEnrollMember(phone: String!, name: String): BmsEnrollMemberResult!   # permission member.manage
-    bmsAdjustLoyaltyPoints(customerId: ID!, points: Int!, note: String!): BmsLoyaltyBalance!   # permission loyalty.adjust — ต้องมีเหตุผล
+    bmsAdjustLoyaltyPoints(customerId: ID!, points: Int!, note: String!, idempotencyKey: String!): BmsLoyaltyBalance!   # permission loyalty.adjust — ต้องมีเหตุผล
     bmsReviewMemberTier(customerId: ID): BmsTierReviewResult!       # ไม่ส่ง customerId = ทบทวนทุกคน
     bmsExpireLoyaltyPoints: BmsLoyaltyExpireResult!                 # ยังไม่มี cron จริง ต้องกดเอง
 

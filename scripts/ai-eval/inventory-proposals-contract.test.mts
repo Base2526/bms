@@ -36,3 +36,28 @@ test("staff inventory tools reject a missing actor before any scope or inventory
   const tool = ALL_TOOLS.find((t) => t.name === "get_inventory_intelligence")!;
   await assert.rejects(tool.execute({}, ctx), /ต้องมีบัญชีพนักงาน/);
 });
+
+test("staff confirmations require a successful business result and readable nested arguments", () => {
+  const { confirmationSucceeded, formatProposalValue } = module.exports;
+  for (const [name, accepted, rejected] of [
+    ["bmsCreateStockTransfer", { status: "CREATED", transferId: "FAKE" }, { status: "INVALID" }],
+    ["bmsCreatePurchaseOrder", { status: "CREATED", poId: "FAKE" }, { status: "INVALID" }],
+    ["bmsConfirmPayment", { status: "CONFIRMED" }, { status: "INVALID_AMOUNT" }],
+    ["bmsSendMessage", { status: "SENT", delivered: true, needsReview: false }, { status: "SENT", delivered: false, needsReview: true }],
+    ["bmsCancelOrder", true, false],
+    ["bmsEmailReport", { fileId: 1 }, null],
+    ["bmsAdjustStock", { __typename: "BmsVariant" }, null],
+  ] as const) {
+    assert.equal(confirmationSucceeded(name, accepted), true);
+    assert.equal(confirmationSucceeded(name, rejected), false);
+    assert.equal(confirmationSucceeded(name, undefined), false);
+  }
+  const input = { items: [{ sku: "FAKE", size: "M", qty: 5 }] };
+  assert.deepEqual(JSON.parse(formatProposalValue(input)), input);
+  assert.equal(formatProposalValue(0), "0");
+  for (const path of ["app/(admin)/admin/assistant/page.tsx", "components/work-assistant/WorkAssistantDrawer.tsx"]) {
+    const ui = readFileSync(new URL("../../apps/web/" + path, import.meta.url), "utf8");
+    assert.match(ui, /confirmationSucceeded\(/);
+    assert.match(ui, /formatProposalValue\(/);
+  }
+});

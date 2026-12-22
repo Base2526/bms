@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { skipPortablePowerShell } from "./testing/portablePowerShell.mjs";
 
 const read = (name: string) => readFileSync(new URL(`../deploy/retail-local/${name}`, import.meta.url), "utf8");
 test("all online build entrypoints default to the BMS release host using one target map", () => {
@@ -13,7 +14,7 @@ test("all online build entrypoints default to the BMS release host using one tar
     assert.doesNotMatch(source, /github\.com\/Base2526\/bms\/releases\/download/);
   }
 });
-test("release URL mapping preserves the public x86 folder, HTTPS, and version", { skip: process.platform !== "win32" }, () => {
+test("release URL mapping preserves the public x86 folder, HTTPS, and version", { skip: skipPortablePowerShell }, () => {
   const helper = fileURLToPath(new URL("../deploy/retail-local/release-urls.ps1", import.meta.url)).replaceAll("'", "''");
   const invoke = (extra: string) => spawnSync("pwsh", ["-NoProfile", "-Command", `$ErrorActionPreference='Stop'; . '${helper}'; ${extra}`], { encoding: "utf8" });
   const result = invoke("Get-RetailLocalReleaseUrls -Version 0.2.14-pilot.1 | ConvertTo-Json -Compress");

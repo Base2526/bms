@@ -1,7 +1,7 @@
 import desktopLocale from '../renderer/locale.cjs';
 const { posText } = desktopLocale;
 import { readFile, writeFile, rename, rm } from "node:fs/promises";
-import { parsePairingInput } from "./pairing.mjs";
+import { isPairingCaPin, parsePairingInput } from "./pairing.mjs";
 import { cachedPosEntryPath } from "./renderer-route.mjs";
 
 export const PAIRING_CONFIG_VERSION = 1;
@@ -29,6 +29,9 @@ export function createPairingWriter(file, encrypt, io = { readFile, writeFile, r
           serverUrl: snapshot.serverUrl,
           token: encrypt(snapshot.token),
           posEntryPath: cachedPosEntryPath(snapshot.posEntryPath),
+          // Shop-CA pin of a Local POS Server (not secret; older app versions ignore it and
+          // then fail closed on the shop certificate instead of trusting it).
+          ...(isPairingCaPin(snapshot.caPin) ? { caPin: snapshot.caPin } : {}),
         });
         await io.writeFile(`${file}.tmp`, payload, { encoding: "utf8", mode: 0o600 });
         if (!isCurrent()) {
@@ -70,7 +73,15 @@ export async function readSavedPairing(file, decrypt, read = readFile) {
     const token = decrypt(raw.token);
     const parsed = token ? parsePairingInput({ serverUrl: raw.serverUrl, pairingInput: token }) : null;
     if (!parsed?.ok) throw new Error("Invalid saved pairing");
-    return { serverUrl: parsed.serverUrl, token: parsed.token, posEntryPath: cachedPosEntryPath(raw.posEntryPath) };
+    if (raw.caPin !== undefined && (!isPairingCaPin(raw.caPin) || !parsed.serverUrl.startsWith("https://"))) {
+      throw new Error("Invalid saved pairing");
+    }
+    return {
+      serverUrl: parsed.serverUrl,
+      token: parsed.token,
+      caPin: raw.caPin ?? null,
+      posEntryPath: cachedPosEntryPath(raw.posEntryPath),
+    };
   } catch {
     // Do not forward OS/JSON errors: they may contain credential bytes or private paths.
     throw new PairingRestoreError();

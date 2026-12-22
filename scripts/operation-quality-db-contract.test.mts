@@ -36,10 +36,8 @@ import { checkStock } from "../apps/web/lib/bms/stock";
 import { availability } from "../apps/web/lib/bms/operationProductionReads";
 import { operationWeeklyReport } from "../apps/web/lib/bms/operationImprovementReads";
 import { bmsOperationQualityResolvers } from "../apps/web/graphql/bmsOperationQuality";
-import {
-  commandProduction,
-  directProduct,
-} from "../apps/web/lib/bms/operationProduction";
+import { commandProduction } from "../apps/web/lib/bms/operationProduction";
+import { directProduct } from "../apps/web/lib/bms/operationProductionProduct";
 import { upsertProductRecipe } from "../apps/web/lib/bms/productRecipes";
 import {
   confirmInventoryValue,
@@ -801,6 +799,7 @@ test("generic adjustment, transfer and direct wastage cannot bypass an active qu
       fromLocationId: f.location,
       toLocationId: f.locations[1],
       createdBy: f.actor,
+      idempotencyKey: `${f.tenant}-quality-count`,
       items: [{ sku: "FAKE-H", size: "BASE", qty: 1 }],
     });
     assert.equal(transfer.status, "CREATED");

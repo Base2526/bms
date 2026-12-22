@@ -21,6 +21,7 @@ import {
   AiUsageAdmissionError,
   hasAiCostRate,
   recordAiProviderAttempt,
+  type AiProviderUsage,
 } from "../aiUsage";
 import { audit } from "../audit";
 import { reportBmsFailure, type BmsFailureCode } from "../failureAlert";
@@ -54,6 +55,8 @@ export type ToolLoopResult = {
   reply: string;
   proposals: ToolProposal[];
   trace: ToolTraceEntry[];
+  /** Server-verified report download routes, independent of model prose. */
+  generatedReportUrls?: string[];
   /** false = ไม่มี AI credentials → caller ต้อง fallback (rule-based/template) */
   usedAi: boolean;
   /**
@@ -216,6 +219,73 @@ export function hasSensitiveStaffIntent(
   );
 }
 
+const FINANCIAL_READ_TOOLS = new Set([
+  "get_dashboard", "get_sales_summary", "get_sales_insights", "get_sales_diagnostic",
+  "get_top_products",
+]);
+
+function collectReportNumbers(value: unknown, found: Set<number>, depth = 0): void {
+  if (depth > 8 || found.size > 2_000) return;
+  if (typeof value === "number" && Number.isFinite(value)) { found.add(value); return; }
+  if (typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value) && value.length < 20) {
+    found.add(Number(value)); return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value.slice(0, 200)) collectReportNumbers(item, found, depth + 1);
+  } else if (value && typeof value === "object") {
+    for (const item of Object.values(value).slice(0, 200)) collectReportNumbers(item, found, depth + 1);
+  }
+}
+
+function unsupportedCurrencyClaim(reply: string, verifiedNumbers: Set<number>): boolean {
+  const claims = [
+    ...reply.matchAll(/฿\s*(-?[\d,]+(?:\.\d+)?)/g),
+    ...reply.matchAll(/(-?[\d,]+(?:\.\d+)?)\s*(?:บาท|THB|baht)/gi),
+  ];
+  return claims.some((match) => {
+    const amount = Number(match[1].replace(/,/g, ""));
+    return !Number.isFinite(amount) || ![...verifiedNumbers].some((verified) => Math.abs(verified - amount) < 0.005);
+  });
+}
+
+/** A financial answer without a successful, authorized read has no figures to explain. */
+function unsupportedFinancialReply(opts: ToolLoopOptions, trace: ToolTraceEntry[], reply: string,
+  verifiedNumbers: Set<number>, verifiedGrossProfitNumbers: Set<number>, generatedReportUrls: Set<string>,
+  proposals: ToolProposal[]): string | null {
+  if (opts.execCtx.surface !== "staff") return null;
+  const latest = [...opts.messages].reverse().find((message) => message.role === "user");
+  const question = messageText(latest?.content).trim();
+  if (!/(ยอดขาย|รายได้|รายรับ|กำไร|ขาดทุน|คืนเงิน|ภาษี|ต้นทุน|ลูกหนี้|ยอดรับ|sales|revenue|profit|margin|refund|tax|cost|receivable)/i.test(question)) return null;
+  const canReport = opts.execCtx.ctx?.__bmsPerms?.has?.("report.view") === true;
+  const annualTaxReport = /(?:รายงานภาษี|tax report|VAT)/i.test(question)
+    && /(?:ประจำปี|ทั้งปี|รายปี|annual|yearly|\b(?:25|20)\d{2}\b)/i.test(question)
+    && !/(?:เดือน|month)/i.test(question);
+  if (annualTaxReport) {
+    return canReport
+      ? "รายงานภาษีในระบบออกครั้งละหนึ่งเดือน แยกภาษีขายกับภาษีซื้อ และดาวน์โหลดเป็น Excel หรือ CSV ได้ โปรดระบุประเภทภาษี เดือน และรูปแบบไฟล์ที่ต้องการ หากต้องการทั้งปีต้องออกแยก 12 เดือน"
+      : "บัญชีนี้ไม่มีสิทธิ์ดูรายงาน โปรดติดต่อผู้ดูแลสิทธิ์ของร้าน";
+  }
+  if (generatedReportUrls.size > 0 && /(?:รายงาน|ไฟล์|ดาวน์โหลด|ส่งออก|report|export|download|file)/i.test(question)) {
+    const pendingEmail = proposals.some((proposal) => proposal.tool === "email_report")
+      ? " การส่งอีเมลยังรอให้คุณตรวจผู้รับและกดยืนยันในหน้าจอ" : "";
+    return `สร้างไฟล์รายงานแล้ว ดาวน์โหลดได้ที่ ${[...generatedReportUrls].join(" ")}${pendingEmail}`;
+  }
+  const profitQuestion = /(กำไร|profit|margin)/i.test(question);
+  const netProfitQuestion = /(กำไรสุทธิ|net\s+profit)/i.test(question);
+  const relevantNumbers = profitQuestion ? verifiedGrossProfitNumbers : verifiedNumbers;
+  if (!netProfitQuestion && relevantNumbers.size > 0
+    && trace.some((entry) => entry.ok && FINANCIAL_READ_TOOLS.has(entry.tool))
+    && !unsupportedCurrencyClaim(reply, relevantNumbers)) return null;
+  if (/[ก-๙]/u.test(question)) {
+    return canReport
+      ? "ตรวจตัวเลขนี้จากแชทไม่ได้ เพราะยังไม่มีผลอ่านรายงานที่ยืนยันได้ โปรดเปิด /admin/reports เพื่อตรวจข้อมูลตามสิทธิ์ของคุณ"
+      : "ตรวจตัวเลขนี้จากแชทไม่ได้ และบัญชีนี้ไม่มีสิทธิ์ดูรายงาน โปรดติดต่อผู้ดูแลสิทธิ์ของร้าน";
+  }
+  return canReport
+    ? "I can't verify those figures from this chat because no authorized report result was returned. Open /admin/reports to review the data you can access."
+    : "I can't verify those figures from this chat. This account has no report access; ask your shop administrator.";
+}
+
 /**
  * ลูปนี้เคยถูกเรียกว่า "bounded" แต่คุมแค่ฝั่ง AI (MAX_ROUNDS + timeout ต่อ provider call)
  * ส่วน `tool.execute` ซึ่งไปแตะ Postgres จริงไม่มีเพดานเวลาเลย — lock contention หรือ query
@@ -298,7 +368,7 @@ async function auditToolCall(
   tool?: BmsTool
 ): Promise<void> {
   const safeName = toolName.replace(/[^a-zA-Z0-9_.:-]/g, "_").slice(0, 120) || "unknown";
-  const ctx = ec.ctx ?? { tenant_id: ec.tenantId, admin: { email: ec.actor } };
+  const ctx = ec.ctx ?? { tenant_id: ec.tenantId, admin: { email: ec.actor }, __aiRequestId: ec.aiRequestId };
   await audit(ctx, "ai.tool_call", safeName, {
     surface: ec.surface,
     outcome,
@@ -306,7 +376,9 @@ async function auditToolCall(
     sensitive: Boolean(tool?.sensitive),
     channel: ec.surface === "customer" ? ec.channel ?? null : null,
     customerMode: ec.surface === "customer" ? ec.customerMode ?? "shop_commerce" : null,
-  });
+    conversationId: ec.conversationId ?? null,
+    requestId: ec.aiRequestId ?? null,
+  }, { actorKind: "AI", source: ec.surface === "customer" ? "CUSTOMER_AI" : "STAFF_AI", targetKind: "AI_TOOL" });
 }
 
 async function callProviderMessages(
@@ -365,6 +437,8 @@ function isRetryableProviderError(err: unknown): boolean {
 
 export type ToolLoopOptions = {
   tenantId: string;
+  /** Reject a text-only configured model before the provider call or quota charge. */
+  requiresVision?: boolean;
   /** ส่วนที่ต้อง byte-identical ทุก request ของร้านเดียวกัน — เป็น prefix ที่ถูก cache */
   system: string;
   /**
@@ -500,6 +574,7 @@ async function runToolLoopInternal(
   const creds = await resolveCredentials(opts.tenantId, {
     surface: opts.execCtx.surface,
     feature: opts.execCtx.surface === "staff" ? "staff_assistant" : "customer_tool_loop",
+    requiresVision: opts.requiresVision,
     channel: opts.execCtx.surface === "customer" ? opts.execCtx.channel ?? null : null,
     meta: {
       actor: opts.execCtx.actor,
@@ -507,9 +582,10 @@ async function runToolLoopInternal(
         opts.execCtx.surface === "staff" &&
         hasSensitiveStaffIntent(opts.messages, opts.tools),
       ...(opts.usageMeta ?? {}),
+      ...(opts.execCtx.aiRequestId ? { request_id: opts.execCtx.aiRequestId } : {}),
     },
   });
-  if (!creds) return { reply: "", proposals: [], trace: [], usedAi: false };
+  if (!creds) return { reply: "", proposals: [], trace: [], generatedReportUrls: [], usedAi: false };
   let activeCreds = creds;
   const attemptedProviders: string[] = [];
   let runtimeFallbackUsed = false;
@@ -548,6 +624,9 @@ async function runToolLoopInternal(
 
   const proposals: ToolProposal[] = [];
   const trace: ToolTraceEntry[] = [];
+  const verifiedFinancialNumbers = new Set<number>();
+  const verifiedGrossProfitNumbers = new Set<number>();
+  const generatedReportUrls = new Set<string>();
   const messages: AnthMessage[] = [...opts.messages];
   // Provider อาจ retry/repeat tool_use เดิมใน loop เดียวกัน หลัง service write สำเร็จแล้ว
   // เก็บเฉพาะผลสำเร็จเพื่อ replay tool_result โดยไม่ execute domain action ซ้ำ; error ไม่ cache
@@ -571,6 +650,7 @@ async function runToolLoopInternal(
   let hasAnyMeteredUsage = false;
   let allMeteredRatesKnown = true;
   let estimatedCost = 0;
+  const providerUsages: AiProviderUsage[] = [];
   const providerOutcomes: Array<{
     provider: string;
     status: "completed" | "failed";
@@ -590,6 +670,7 @@ async function runToolLoopInternal(
       costMeasured: hasAnyMeteredUsage,
       costRateKnown: hasAnyMeteredUsage ? allMeteredRatesKnown : undefined,
       estimatedCost,
+      providerUsages,
       meta: {
         providers_attempted: attemptedProviders.join(","),
         runtime_fallback_used: runtimeFallbackUsed,
@@ -646,14 +727,16 @@ async function runToolLoopInternal(
       }
       if (
         Number.isFinite(resp?.usage?.input_tokens) &&
+        resp.usage.input_tokens >= 0 &&
         Number.isFinite(resp?.usage?.output_tokens) &&
+        resp.usage.output_tokens >= 0 &&
         hasAiCostRate(activeCreds.model, activeCreds.provider)
       ) {
         pricedProviderCalls += 1;
       }
       if (
-        Number.isFinite(resp?.usage?.input_tokens) ||
-        Number.isFinite(resp?.usage?.output_tokens)
+        (Number.isFinite(resp?.usage?.input_tokens) && resp.usage.input_tokens >= 0) ||
+        (Number.isFinite(resp?.usage?.output_tokens) && resp.usage.output_tokens >= 0)
       ) {
         hasAnyMeteredUsage = true;
         if (!hasAiCostRate(activeCreds.model, activeCreds.provider)) {
@@ -666,6 +749,18 @@ async function runToolLoopInternal(
       );
       cacheReadInputTokens += tokenCount(resp?.usage?.cache_read_input_tokens);
       outputTokens += tokenCount(resp?.usage?.output_tokens);
+      providerUsages.push({
+        provider: activeCreds.provider,
+        model: activeCreds.model,
+        inputTokens: Number.isFinite(resp?.usage?.input_tokens) && resp.usage.input_tokens >= 0
+          ? tokenCount(resp.usage.input_tokens) : null,
+        outputTokens: Number.isFinite(resp?.usage?.output_tokens) && resp.usage.output_tokens >= 0
+          ? tokenCount(resp.usage.output_tokens) : null,
+        cacheCreationInputTokens: Number.isFinite(resp?.usage?.cache_creation_input_tokens) && resp.usage.cache_creation_input_tokens >= 0
+          ? tokenCount(resp.usage.cache_creation_input_tokens) : null,
+        cacheReadInputTokens: Number.isFinite(resp?.usage?.cache_read_input_tokens) && resp.usage.cache_read_input_tokens >= 0
+          ? tokenCount(resp.usage.cache_read_input_tokens) : null,
+      });
       estimatedCost += estimateCachedAiCostUsd(
         {
           inputTokens: tokenCount(resp?.usage?.input_tokens),
@@ -717,6 +812,7 @@ async function runToolLoopInternal(
             reply: latestVerifiedFallback ?? "",
             proposals,
             trace,
+            generatedReportUrls: [...generatedReportUrls],
             usedAi: true,
             systemFailure: "empty_reply",
           };
@@ -727,7 +823,9 @@ async function runToolLoopInternal(
             ...usagePayload(),
           });
         }
-        return { reply, proposals, trace, usedAi: true };
+        return { reply: unsupportedFinancialReply(opts, trace, reply, verifiedFinancialNumbers,
+          verifiedGrossProfitNumbers, generatedReportUrls, proposals) ?? reply, proposals, trace,
+          generatedReportUrls: [...generatedReportUrls], usedAi: true };
       }
 
       // เก็บ assistant turn (มี tool_use blocks) ไว้ในสาย
@@ -774,6 +872,13 @@ async function runToolLoopInternal(
               rememberStoreRead(toolName, r, traceInput, opts.execCtx);
               if (r.ok && r.proposal) {
                 if (!tool.sensitive) throw new Error("non-sensitive tool returned a proposal");
+                if (toolName === "email_report") {
+                  const url = (r.data as { fileUrl?: unknown } | undefined)?.fileUrl;
+                  if (typeof url === "string" && /^\/api\/bms\/reports\/download\/\d+$/.test(url)) {
+                    generatedReportUrls.add(url);
+                    latestVerifiedFallback = `สร้างไฟล์รายงานแล้ว ดาวน์โหลดได้ที่ ${url} การส่งอีเมลยังรอให้คุณตรวจผู้รับและกดยืนยันในหน้าจอ`;
+                  }
+                }
                 proposals.push(r.proposal);
                 outcome = "proposal";
                 resultContent = JSON.stringify({
@@ -788,6 +893,18 @@ async function runToolLoopInternal(
                 if (tool.sensitive) throw new Error("sensitive tool must return a proposal");
                 outcome = "ok";
                 resultContent = JSON.stringify(r.data ?? { ok: true });
+                if (toolName === "generate_report") {
+                  const url = (r.data as { fileUrl?: unknown } | undefined)?.fileUrl;
+                  if (typeof url === "string" && /^\/api\/bms\/reports\/download\/\d+$/.test(url)) {
+                    generatedReportUrls.add(url);
+                    latestVerifiedFallback = `สร้างไฟล์รายงานแล้ว ดาวน์โหลดได้ที่ ${url}`;
+                  }
+                }
+                if (FINANCIAL_READ_TOOLS.has(toolName)) collectReportNumbers(r.data, verifiedFinancialNumbers);
+                if (toolName === "get_sales_diagnostic" && traceInput.topic === "PROFIT") {
+                  const grossProfit = (r.data as { profit?: { grossProfit?: unknown } } | undefined)?.profit?.grossProfit;
+                  if (typeof grossProfit === "number" && Number.isFinite(grossProfit)) verifiedGrossProfitNumbers.add(grossProfit);
+                }
                 let fallbackReply: string | null = null;
                 if (tool.fallbackReply) {
                   try {
@@ -856,6 +973,7 @@ async function runToolLoopInternal(
       reply: latestVerifiedFallback ?? "ขออภัยค่ะ ระบบประมวลผลนานเกินไป ลองใหม่อีกครั้งนะคะ",
       proposals,
       trace,
+      generatedReportUrls: [...generatedReportUrls],
       usedAi: true,
     };
   } catch (err) {
@@ -873,7 +991,7 @@ async function runToolLoopInternal(
           : opts.execCtx.locale === "en"
           ? "Platform AI spending is paused because its budget or usage records cannot safely cover another call. Please check AI usage in Billing or contact an administrator."
           : "พักการใช้ AI ส่วนกลาง เนื่องจากงบหรือข้อมูลต้นทุนยังไม่รองรับการเรียกเพิ่มอย่างปลอดภัย กรุณาตรวจการใช้ AI ในหน้าการเรียกเก็บเงินหรือติดต่อผู้ดูแล"),
-        proposals, trace, usedAi: true,
+        proposals, trace, generatedReportUrls: [...generatedReportUrls], usedAi: true,
       };
     }
     // provider call ล้มเหลว (network/timeout/!=2xx) — คืน usedAi:true กันการ retry แบบ rule-based
@@ -886,6 +1004,7 @@ async function runToolLoopInternal(
       reply: latestVerifiedFallback ?? "ขออภัยค่ะ ระบบขัดข้องชั่วคราว ลองใหม่อีกครั้งนะคะ",
       proposals,
       trace,
+      generatedReportUrls: [...generatedReportUrls],
       usedAi: true,
     };
   }

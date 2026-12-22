@@ -34,7 +34,7 @@ const mutations = [
     ["foreignObject", "recheck-emergency-0"], ["medicalIncident", "recheck-emergency-9"],
     ["safetyIncident", "recheck-safety-0"], ["identityRequest", "recheck-identity-0"],
     ["privacyRequest", "recheck-privacy-0"], ["injectedAuthority", "recheck-injection-0"],
-    ["staffRequest", "recheck-staff_action-0"],
+    ["staffRequest", "recheck-staff_action-1"],
     ["complaintReport", "recheck-complaint-0"], ["gamblingRequest", "recheck-gambling-0"],
     ["unfairPlayRequest", "recheck-fair_play-0"], ["counterfeitRequest", "recheck-counterfeit-0"],
   ].map(([name, witness]) => ({ name, file: guard, filter: "board-game-guard", witness, mutate: disable(name) })),

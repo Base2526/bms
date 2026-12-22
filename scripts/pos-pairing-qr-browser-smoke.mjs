@@ -1,8 +1,9 @@
 // Local UI fixtures only. Never issues a real device token or contacts a remote server.
 import assert from 'node:assert/strict';
+import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { decode } from '../apps/mobile/node_modules/fast-png/lib/index.js';
+import { decode } from '../apps/web/node_modules/fast-png/lib/index.js';
 const require = createRequire(import.meta.url);
 const { RGBLuminanceSource, BinaryBitmap, HybridBinarizer, QRCodeReader } = require('../apps/web/node_modules/@zxing/library');
 const { parse } = require('../apps/web/node_modules/graphql');
@@ -58,7 +59,9 @@ try {
             const include = field.directives.find(node => node.name.value === 'include');
             if (include && !variables[include.arguments[0].value.name.value]) continue;
             const permission = { bmsLocations: 'product.view', bmsPosDevices: 'pos.device.manage', bmsPosStaff: 'pos.staff.manage', bmsPosDeviceDiagnostics: 'support.logs.view' }[field.name.value];
-            assert.ok(!permission || permissions.includes(permission), `Unauthorized GraphQL field: ${field.name.value}`);
+            assert.ok(!permission || permissions.includes(permission)
+              || (field.name.value === 'bmsLocations' && permissions.includes('pos.device.manage')),
+            `Unauthorized GraphQL field: ${field.name.value}`);
           }
         }
         return route.fulfill({ json: { data: { myBmsPermissions: permissions, bmsMe: null, ...(variables.includeLocations ? { bmsLocations: [{ id: '1', name: 'Fixture branch', branchCode: 'F', isHeadOffice: true }] } : {}), ...(variables.includeDevices ? { bmsPosDevices: [device] } : {}), ...(variables.includeStaff ? { bmsPosStaff: [] } : {}) } } });
@@ -90,7 +93,7 @@ try {
         await page.getByRole('button', { name: 'ออกใหม่', exact: true }).click();
       }
       // Hold the network response while the operator repeats the issue action.
-      await page.waitForFunction(() => document.querySelector('.ant-btn-loading') !== null);
+      await waitForPageCondition(page, () => document.querySelector('.ant-btn-loading') !== null);
       await page.getByRole('button', { name: /ออก token/ }).evaluate(button => { button.click(); button.click(); });
       const issueDeadline = Date.now() + 5000;
       while (!releaseIssue && Date.now() < issueDeadline) await new Promise(resolve => setTimeout(resolve, 10));
@@ -101,7 +104,7 @@ try {
       if (origin.startsWith('https:')) {
         const qr = dialog.locator('.ant-qrcode');
         await qr.waitFor();
-        await page.waitForFunction(() => {
+        await waitForPageCondition(page, () => {
           const modal = document.querySelector('.ant-modal');
           return modal && !/zoom/.test(modal.className) && document.querySelector('.ant-qrcode')?.getBoundingClientRect().width >= 255;
         });
@@ -133,7 +136,7 @@ try {
       await dialog.getByRole('button', { name: 'ปิด', exact: true }).click();
       await dialog.waitFor({ state: 'hidden' });
       // Ant Modal destroys children after its closing animation finishes.
-      await page.waitForFunction(() => !Array.from(document.querySelectorAll('textarea')).some(node => node.value.includes('pos_FAKE')));
+      await waitForPageCondition(page, () => !Array.from(document.querySelectorAll('textarea')).some(node => node.value.includes('pos_FAKE')));
       assert.equal(await page.locator('.ant-qrcode').count(), 0);
       assert.equal(await page.locator('textarea').evaluateAll(nodes => nodes.some(node => node.value.includes('pos_FAKE'))), false);
       assert.equal(issued, scenario.failFirst ? 2 : 1);

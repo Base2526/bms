@@ -1,9 +1,11 @@
-# BMS POS Desktop
+# BMS POS+ Desktop
 
-Windows, Linux and macOS desktop shell for the existing BMS POS surface. The backend remains
+Windows, Linux and macOS desktop shell for the existing BMS POS+ surface. The backend remains
 authoritative; this app does not contain a database or a second settlement path.
+The current `0.2.14-pilot.13` build is an internal pilot, not a certified shop release: installers
+are unsigned and real printer, scanner, display, reconnect and OS-keystore acceptance is still open.
 
-BMS Cloud and BMS Hybrid POS are one product. This desktop shell is currently a cloud-connected POS
+BMS POS+ Cloud and BMS POS+ Hybrid POS are one product. This desktop shell is currently a cloud-connected POS
 surface within it; **Emergency Offline Mode is mobile-only**. The shell must not be sold as a local
 server or full-offline register until it has an encrypted queue, the same server revalidation and
 recovery guarantees, and its own failure-mode evidence.
@@ -27,7 +29,9 @@ external admin pages and raw server/user text retain their own language; receipt
 announcement voice remain separate store/device settings.
 
 The shared operator catalog is `apps/web/i18n/pos-client.json`; the dependency-free shell catalog is
-`renderer/locale.cjs`. Keep interpolation data verbatim. Tests cover persistence and native labels;
+`renderer/locale.cjs`. Keep interpolation data verbatim. Tests cover persistence, native labels and
+that every literal `posText()` message in `src/` and `renderer/` has an English entry (a missing one
+falls back to Thai silently); the preload bridge is tested by loading the real `preload.cjs`;
 browser smokes cover setup at desktop/compact widths, language changes and retained inputs.
 
 The customer display and queue board follow the register language while already open, using a
@@ -39,6 +43,15 @@ earlier preference write fails.
 
 - first-run server and device pairing;
 - pairing verification through the existing device-scoped `/api/pos/session` endpoint;
+- pairing links with an invalid or cleartext remote server are rejected; a bare token may still
+  use the server entered separately;
+- one-time pairing (M2, [local-pos-server-lan.md](../../docs/architecture/local-pos-server-lan.md)):
+  a `pcd_` code or a v2 QR link is redeemed at `POST /api/bms/pos-pairing/redeem` for the device
+  token. A QR `fp=` shop-CA pin is enforced by `setCertificateVerifyProc` (`src/cert-pin.mjs`) for
+  that host only. Each attempt uses a fresh in-memory session because Chromium caches certificate
+  verdicts, and the app relaunches once if this run already trusted that host under a different pin.
+  A typed code to a private IPv4 address whose certificate is not publicly trusted shows the issuer
+  fingerprint for the operator to compare with `/admin/pos-devices` before it is accepted;
 - device token encrypted at rest with Electron `safeStorage` (Windows DPAPI, Linux Secret Service
   or KWallet, and macOS Keychain); Linux refuses Electron's insecure `basic_text` fallback;
 - locked-down Electron window with context isolation, renderer sandboxing, origin checks, and a small
@@ -61,15 +74,29 @@ earlier preference write fails.
 - paired startup paints a local connection screen before probing the server, bounds the compatibility
   probe and page navigation with timeouts, and offers retry or re-pair recovery instead of leaving the
   native window on its background colour when the network or web deployment stalls;
+- full POS navigation and explicit full reload show a bundled loading cover while the hosted page
+  starts. A read-only, main-window DOM probe accepts only a visible route-specific register surface
+  with an operator control; HTTP 200, `loadURL()` and `did-finish-load` alone do not dismiss it.
+  The probe also supports older hosted versions without a new server bridge. If usable UI does not
+  appear within 45 seconds, the local recovery screen offers Retry and safe diagnostic reference
+  `POS_UI_NOT_READY`. Retry reloads UI and checks connectivity; it never replays a sale, payment,
+  or print. Cashiers should check recent transactions before repeating an uncertain action. Pairing
+  and its encrypted credential remain intact. Main-frame network/5xx and renderer-crash recovery
+  remain separate; a failed subresource does not displace a working register;
+
+  In local development, Next.js can restart when it approaches its memory threshold. A later HTTP
+  200 response does not prove the client rendered. Investigate the dev server's memory and logs
+  separately; increasing Docker RAM can reduce restart frequency on a constrained machine, but it is
+  not the Desktop recovery mechanism and must not change production settings without measurements.
 - first-run setup on **Windows, Linux and macOS** shows a quiet link under the pairing field,
   "ยังไม่มีลิงก์? …", whose target is decided by the main process, never the renderer. When this
-  machine runs BMS Retail Local (macOS installation receipt, or a 1.5-second probe of the fixed
+  machine runs BMS POS+ Retail Local (macOS installation receipt, or a 1.5-second probe of the fixed
   loopback `/admin/login`) it reads **สร้างจากระบบหลังบ้านบนเครื่องนี้**: the app checks the local
   `/admin/login` (eight-second limit, no credentials or redirects) and opens `/admin/pos-devices`
   in the system browser, which still requires the normal admin login. On macOS it first validates
   the receipt/root-owned controller and starts the managed server when needed; Windows/Linux use
   the service already started by the installer, never elevate or execute a user-writable startup
-  script. Otherwise (a POS-only machine) it reads **สร้างจากระบบหลังบ้าน BMS** and opens the cloud
+  script. Otherwise (a POS-only machine) it reads **สร้างจากระบบหลังบ้าน BMS POS+** and opens the cloud
   login `https://bms.jachoei.com/admin/login`. Only the local target fills an empty Server URL, and
   neither ever overwrites a remote URL or pairing link;
 - retail, restaurant, board-game, customer-display, and cashier-manual POS routes remain hosted in
@@ -128,6 +155,9 @@ writes cannot overwrite each other's temporary file. A failed write reports fail
 without blocking a later removal or retry; tests cover delayed writes and rename failure. A reopened
 window waits for pending removal before restoring credentials. Overlapping restores share the
 one-use installer handoff, and an old read cannot replace a newer pairing or storage-recovery state.
+`--pairing-handoff=<path>` is honoured only for the basenames the Retail Local installers write
+(`pairing-handoff.json`, `bms-pairing-handoff.json`, `pairing-handoff-<hex>.json`); any other path is
+ignored and never deleted (the consumer removes the file it reads).
 If removal fails, the shell restores the live credential and customer display, reports a readable
 error, and all three POS surfaces preserve the operator and draft. Startup recovery buttons remain
 usable after a denied or failed action; they never report removal success on failure.
@@ -135,6 +165,8 @@ Successful unpairing acknowledges removal before invoking the renderer's cleanup
 accepts navigation completion only from that same cashier frame. This prevents unloading the
 renderer before it clears the operator and drafts. A five-second fallback opens setup if the
 renderer stops responding; older clients retain the original immediate setup flow.
+Unpair and closing the cashier window also close every `/pos/manual` and legacy
+`/pos/queue-board` popup the register opened, so none keeps running on the old pairing.
 
 Server rejection text identifies HTTP 401 without claiming expiry; HTTP 403 asks for permission
 review without recommending re-pairing. Neither response automatically removes the saved token.
@@ -155,6 +187,10 @@ probe cannot replace the new setup/recovery screen. Dock activation on macOS and
 all platforms reopen the cashier even if a manual/utility window is still open. A stale macOS
 local-server probe cannot start recovery after unpairing. Display hotplug while the cashier is
 closed cannot reopen the customer display by itself.
+
+The 2026-11-30 source audit passed 185 desktop Node tests, lint and the Windows Electron setup/
+recovery smoke. It did not exercise a paired shop, physical receipt printer, scanner, external
+display, signed installer, or OS keystore on Linux/macOS.
 
 The 2026-11-05 recheck passed 116 desktop Node tests, syntax checks, and 3,378 DB-free web tests
 (two skipped). The Windows Electron smoke covers setup/recovery, reopening the cashier while a
@@ -265,7 +301,11 @@ an NSIS installation/upgrade test or a published release.
 
 `npm run test:keystore-smoke` also passed real Windows `safeStorage` encryption/decryption with
 synthetic text and an isolated Electron profile. It does not read the register's pairing or prove an
-installed-client upgrade. Logs for the follow-up are under repository-root `.test-output/cross-app-*`.
+installed-client upgrade. The command starts a separate Electron process and removes its temporary
+profile when the probe exits. The parent stops the probe after 30 seconds even if a synchronous
+native call blocks Electron. A timeout leaves the host keystore unverified.
+
+Logs for the follow-up are under repository-root `.test-output/cross-app-*`.
 
 These are source changes; installed clients need a rebuilt package. Native keystore upgrade tests,
 physical printers/displays and Linux/macOS installation acceptance remain separate checks.
@@ -304,6 +344,13 @@ The compact startup gate stops its spinner on failure and retains retry controls
 banner is dismissed. Before the first valid restaurant floor snapshot, tables/bills show unavailable
 rather than fabricated zero counts or an empty-floor setup action; existing snapshots survive failed reads.
 An offline indicator never proves that a submitted write was unsent.
+The shell writes coded startup, pairing, navigation, main-frame HTTP 5xx and renderer-crash events
+to a user-only local journal (500 events/30 days). The recovery and pairing screens export that
+journal without the backend, including dropped-count/time-range summaries and rejected upload
+reasons. After the saved pairing is verified, only events for that server/token target are uploaded;
+server ACKs remove accepted or duplicate items only. The export contains no credential, URL query,
+request/response body or free-text exception. A timed-out sale still has an unknown outcome and
+must be checked with its original idempotency key before any follow-up action.
 Pairing probes now describe HTTP 408/429 as temporary failures instead of an incompatible server.
 
 Desktop Node tests: **137 passed**, syntax checks passed. The shared transport contract tests cover
@@ -341,7 +388,7 @@ shell.
 
 ## Start with the computer
 
-The **BMS POS** menu has a checkbox, *เปิดแอปอัตโนมัติเมื่อเปิดเครื่อง*. It is a per-user OS setting,
+The **BMS POS+** menu has a checkbox, *เปิดแอปอัตโนมัติเมื่อเปิดเครื่อง*. It is a per-user OS setting,
 not a server setting. It is **on by default**: the first packaged launch registers the app, and
 `launch-at-login.json` in the user-data folder records the choice so unticking it is never undone by
 a restart or an update:
@@ -374,22 +421,32 @@ display** opens the same live customer view as a normal framed, resizable window
 temporary: it is not saved as a second-display choice and never reopens with the app. Closing it has
 no effect on the cashier window or the persisted automatic/selected display setting.
 
-One register supports one cashier display plus one read-only window per external-display role.
+One register supports one cashier display, one read-only customer window, and one read-only queue
+window per selected external monitor. The queue count is limited by the monitors the shell detects,
+not by a fixed cap (`MAX_QUEUE_DISPLAYS = 32` only rejects malformed saved or IPC input; the
+preload forwards up to the same 32 ids — before 2026-11-24 it silently kept only the first 4). Auto mode
+offers the count of free external monitors and keeps a saved count while screens are disconnected;
+Selected mode keeps the chosen screens and shows a missing one as waiting until it reconnects.
 With one external monitor, enabling customer or queue atomically releases the other role and reuses
-that screen. With two external monitors, both roles may stay open; automatic selection keeps them on
-different screens. Identify, temporary preview, startup reopen and display hot-plug recovery follow
+that screen; an explicit queue setup also claims a customer screen that it selects. With more
+external monitors, both roles may stay open; automatic selection keeps them on different screens.
+All queue windows show the same branch queue and media, and exactly one active queue window owns
+announcements; if it disconnects, the first remaining active queue window takes audio. Identify, temporary preview, startup reopen and display hot-plug recovery follow
 the same policy for both roles. On Linux Wayland the compositor may refuse application-directed positioning;
 the settings page reports that limitation so the operator can move the window manually.
 
 The queue-display card also has a workstation-local presentation selector: Spotlight, Three zones,
-Preparing ticker, Minimal TV, Queue list, or Split. The saved choice is shared by that till's managed
-queue display and temporary preview, updates an already-open window through origin storage events,
+Preparing ticker, Minimal TV, Queue list, or Split. The saved choice is the workstation default for
+that till's managed queue displays and temporary preview. Each queue screen may override it, or pick
+Follow default to remove its override and track later default changes. Changes update an
+already-open window through origin storage events,
 and never changes queue status or branch policy. Dense layouts page visible numbers every eight
 seconds instead of shrinking them beyond across-the-room readability.
 Promotion and default images are configured per branch in Backoffice → Locations → Queue board media;
 the workstation setting controls only layout and sound. Customer and queue windows keep rendering
-while the cashier has focus and retry an initial page-load failure every five seconds until the
-configured window closes or the pairing changes.
+while the cashier has focus and retry a failed page load, including an HTTP 5xx main document,
+every five seconds until the configured window closes or the pairing changes. Failed subresources
+and unrelated windows do not trigger a display reload.
 The same card chooses AI Studio speech, AI Studio speech plus a counter bell, counter bell only,
 double beep, or soft ping, with a queue-001 preview button. A branch-wide `OFF` policy still wins;
 the workstation choice cannot silently re-enable announcements disabled by the owner for the branch.
@@ -474,8 +531,8 @@ npm run test:smoke
 npm run pack:linux
 ```
 
-The build writes both `BMS-POS-<version>-x86_64.AppImage` and
-`BMS-POS-<version>-amd64.deb` to `apps/desktop/dist/`. AppImage is the portable pilot artifact; the
+The build writes both `BMS-POS-Plus-<version>-x86_64.AppImage` and
+`BMS-POS-Plus-<version>-amd64.deb` to `apps/desktop/dist/`. AppImage is the portable pilot artifact; the
 DEB is the managed install for Debian/Ubuntu deployments. Build production Linux artifacts on a
 Linux CI runner even though electron-builder can prepare some Linux targets from other hosts: that
 runner is where executable permissions, desktop integration, dependencies, and launch behaviour
@@ -548,11 +605,13 @@ cd apps/desktop
 npm run pack:mac
 ```
 
-The build writes `BMS-POS-<version>-arm64.dmg` for Apple Silicon and
-`BMS-POS-<version>-x64.dmg` for Intel Macs to `apps/desktop/dist/`.
+The build writes `BMS-POS-Plus-<version>-arm64.dmg` for Apple Silicon and
+`BMS-POS-Plus-<version>-x64.dmg` for Intel Macs to `apps/desktop/dist/`.
+The macOS bundle remains `BMS POS.app` on disk so it replaces an existing installation;
+Finder, Dock, and the application menu display `BMS POS+`.
 
 When this same client is embedded in the Retail Local `server-pos` package and is paired to the exact
-managed origin `http://127.0.0.1:3100`, opening BMS POS also checks the local service. If launchd has
+managed origin `http://127.0.0.1:3100`, opening BMS POS+ also checks the local service. If launchd has
 not started it yet, Desktop invokes only the root-owned `bms-retail-local ensure-running` controller
 and waits for health before opening the register. This behavior never applies to a remote pairing,
 to `localhost`, or to another port, so Desktop cannot silently change a cashier's selected server.
@@ -581,7 +640,8 @@ cd apps/desktop
 npm run pack:win
 ```
 
-The unsigned installer is written to `apps/desktop/dist/`. Production distribution still requires a
+`pack:win` pins x64 explicitly, including when invoked on an ARM build host. The unsigned installer
+is written to `apps/desktop/dist/`. Production distribution still requires a
 Windows code-signing certificate and a release/update policy; the Linux AppImage/DEB and the macOS
 DMGs are unsigned for the same reason and have no update channel either. A signed macOS release
 additionally needs an Apple Developer ID and notarization — the macOS workflow runs with

@@ -75,6 +75,19 @@ test("pairing checks the authenticated session body without following a redirect
     return {ok:true,status:200,json:async()=>session};
   }),session);
 });
+test("a rejected pairing response retains only a validated client attempt and echoed proof", async () => {
+  let sentAttempt;
+  await assert.rejects(fetchPairingSession(pairing, async (_url, options) => {
+    sentAttempt = options.headers['x-pos-attempt-id'];
+    return { ok: false, status: 503, headers: { get: key => key === 'x-pos-attempt-id' ? sentAttempt : null } };
+  }), error => {
+    assert.match(sentAttempt, /^[0-9a-f-]{36}$/);
+    assert.equal(error.attemptId, sentAttempt);
+    assert.equal(error.serverResponded, true);
+    assert.ok(error.durationMs >= 0);
+    return true;
+  });
+});
 for(const body of [null,{}, {device:{id:"device"}}, {device:{id:"",code:"POS-01"}}]) {
   test(`HTTP 200 with an invalid session is not successful pairing: ${JSON.stringify(body)}`,async()=>{
     await assert.rejects(fetchPairingSession(pairing,async()=>({ok:true,status:200,json:async()=>body})),
@@ -94,4 +107,28 @@ for(const phase of ['headers','body']) test(`pairing times out and aborts a hang
   },10);
   await assert.rejects(result,error=>error.userMessage.includes('ไม่ตอบภายในเวลาที่กำหนด'));
   assert.equal(signal.aborted,true);
+});
+
+test("redeeming a pairing code posts only the code and accepts only a device token back", async () => {
+  const { redeemPairingCode } = await import("../src/pairing-server.mjs");
+  const code = `pcd_${"b".repeat(32)}`;
+  const token = `pos_${"t".repeat(43)}`;
+  const calls = [];
+  const reply = (status, body) => async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
+  };
+  assert.deepEqual(await redeemPairingCode({ serverUrl: "https://192.168.1.10", code }, reply(200, { token, device: { id: "d1" } })),
+    { token, deviceId: "d1" });
+  assert.equal(calls[0].url, "https://192.168.1.10/api/bms/pos-pairing/redeem");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.redirect, "error");
+  assert.equal(calls[0].init.body, JSON.stringify({ code }));
+  assert.equal(String(calls[0].url).includes(code), false, "the code never travels in the URL");
+  await assert.rejects(redeemPairingCode({ serverUrl: "https://s", code }, reply(400, { error: "PAIRING_CODE_INVALID" })),
+    (error) => error.status === 400 && /QR|pairing/i.test(error.userMessage));
+  await assert.rejects(redeemPairingCode({ serverUrl: "https://s", code }, reply(404, {})), (error) => error.status === 404);
+  await assert.rejects(redeemPairingCode({ serverUrl: "https://s", code }, reply(200, { token: "pos_short", device: { id: "d" } })));
+  await assert.rejects(redeemPairingCode({ serverUrl: "https://s", code }, async () => { throw new Error("net::ERR_CERT_AUTHORITY_INVALID"); }),
+    (error) => error.code === "POS_NETWORK" && !String(error.userMessage).includes(code));
 });

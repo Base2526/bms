@@ -52,6 +52,10 @@ test("expiry, purpose and production secret fail closed", () => {
   }
 });
 
+const TENANT_A = "00000000-0000-4000-8000-00000000000a";
+const TENANT_B = "00000000-0000-4000-8000-00000000000b";
+const TENANT_INACTIVE = "00000000-0000-4000-8000-0000000000ff";
+
 test("real route keeps reply/sessionId contract, rejects forgery before pipeline, and scopes duplicate messages", async () => {
   const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
   const ts = require("typescript");
@@ -74,11 +78,15 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
       claimed.add(scoped); return true;
     } },
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
+    "@/lib/bms/publicTenant": {
+      isTenantIdShape: (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value),
+      isActiveTenantId: async (value: string) => value === TENANT_A || value === TENANT_B,
+    },
   };
   const exports: any = {};
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { exports, require: (name: string) => { assert.ok(name in mocks, name); return mocks[name]; } });
-  const post = (body: unknown, tenantId = "tenant-a", headers: Record<string, string> = {}) =>
+  const post = (body: unknown, tenantId = TENANT_A, headers: Record<string, string> = {}) =>
     exports.POST(new Request("https://example.test/api/bms/web/webhook/tenant-a", {
       method: "POST", headers, body: JSON.stringify(body),
     }), { params: { tenantId } });
@@ -105,7 +113,7 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
   assert.equal(calls.length, 4);
   const stranger = await post({ message: "next", messageId: "two" });
   assert.equal(stranger.data.reply, "FAKE reply", "one visitor cannot consume another visitor's message ID");
-  for (const [sessionId, tenantId] of [[first.data.sessionId + "x", "tenant-a"], [first.data.sessionId, "tenant-b"]]) {
+  for (const [sessionId, tenantId] of [[first.data.sessionId + "x", TENANT_A], [first.data.sessionId, TENANT_B]]) {
     const before = calls.length;
     const bad = await post({ message: "history", sessionId }, tenantId);
     assert.equal(bad.options.status, 401);
@@ -114,12 +122,12 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
   const noSession = { message: "FAKE initial order" };
   const header = { "idempotency-key": "FAKE-first-request" };
   const beforeBootstrap = calls.length;
-  const newSession = await post(noSession, "tenant-a", header);
-  const noSessionRetry = await post(noSession, "tenant-a", header);
+  const newSession = await post(noSession, TENANT_A, header);
+  const noSessionRetry = await post(noSession, TENANT_A, header);
   assert.equal(noSessionRetry.data.duplicate, true);
   assert.equal(calls.length, beforeBootstrap + 2);
   assert.notEqual(newSession.data.sessionId, noSessionRetry.data.sessionId);
-  const otherTenant = await post(noSession, "tenant-b", header);
+  const otherTenant = await post(noSession, TENANT_B, header);
   assert.equal(otherTenant.data.reply, "FAKE reply");
   const beforeInvalid = calls.length;
   for (const body of [null, [], "bad", { message: "hello", messageId: "x".repeat(257) }]) {
@@ -128,4 +136,11 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
   }
   assert.equal((await post({ message: "x".repeat(64 * 1024) })).options.status, 413);
   assert.equal(calls.length, beforeInvalid);
+
+  // A URL tenant that is not a live shop never reaches the AI pipeline or the inbox.
+  for (const tenantId of ["tenant-a", "00000000-0000-4000-8000-00000000dead", TENANT_INACTIVE]) {
+    const unknown = await post({ message: "FAKE spend your AI budget" }, tenantId);
+    assert.equal(unknown.options.status, 404, tenantId);
+  }
+  assert.equal(calls.length, beforeInvalid, "unknown or inactive shops must not run the pipeline");
 });

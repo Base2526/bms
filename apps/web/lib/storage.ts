@@ -52,7 +52,14 @@ export function makeSafeName(name: string) {
 }
 
 function buildKey(rawName: string): { key: string; storedName: string } {
-  const storedName = `${Date.now()}-${makeSafeName(rawName || "file.bin")}`;
+  const safeName = makeSafeName(rawName || "file.bin");
+  const extensionAt = safeName.lastIndexOf(".");
+  const hasExtension = extensionAt > 0;
+  const stem = hasExtension ? safeName.slice(0, extensionAt) : safeName;
+  const extension = hasExtension ? safeName.slice(extensionAt) : "";
+  // Keep the established `<timestamp>-<kind>-...` prefix used by the private-file
+  // authorization classifiers, while making every physical object key collision-proof.
+  const storedName = `${Date.now()}-${stem}-${crypto.randomUUID()}${extension}`;
   return { key: `${dateKeyPrefix()}/${storedName}`, storedName };
 }
 
@@ -79,23 +86,30 @@ async function insertFileRow(params: {
   /** ผู้ใช้อัปโหลด/เจ้าของ (10.109) — derive จาก session เท่านั้น */
   ownerUserId?: string | null;
 }): Promise<StoredFileRow> {
-  const { rows } = await query(
-    `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath, visibility, tenant_id, owner_user_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-     RETURNING id, filename, original_name, mimetype, size, checksum, relpath, created_at, updated_at`,
-    [
-      params.storedName,
-      params.originalName,
-      params.mimetype,
-      params.size,
-      params.checksum,
-      params.key,
-      params.visibility,
-      params.tenantId ?? null,
-      params.ownerUserId ?? null,
-    ]
-  );
-  return rows[0] as StoredFileRow;
+  try {
+    const { rows } = await query(
+      `INSERT INTO files (filename, original_name, mimetype, size, checksum, relpath, visibility, tenant_id, owner_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING id, filename, original_name, mimetype, size, checksum, relpath, created_at, updated_at`,
+      [
+        params.storedName,
+        params.originalName,
+        params.mimetype,
+        params.size,
+        params.checksum,
+        params.key,
+        params.visibility,
+        params.tenantId ?? null,
+        params.ownerUserId ?? null,
+      ]
+    );
+    return rows[0] as StoredFileRow;
+  } catch (error) {
+    // Every caller wrote bytes before registering them. A failed INSERT must not leave an orphan.
+    try { await deleteStoredFile(params.key); }
+    catch (cleanupError) { console.error("[storage] upload cleanup failed:", cleanupError); }
+    throw error;
+  }
 }
 
 /** รับ Web File → เซฟผ่าน storage driver → คืนข้อมูล row ในตาราง files */
@@ -244,10 +258,13 @@ export async function persistBuffer(
   // ผู้ใช้จริงของฟังก์ชันนี้คือไฟล์รายงานที่ generate เอง ซึ่งมี route ดาวน์โหลด
   // ที่ตรวจ tenant อยู่แล้ว — private เป็นค่าปริยายที่ถูกต้อง
   visibility: FileVisibility = "private",
-  tenantId?: string | null
+  tenantId?: string | null,
+  // Stored/key name when it must differ from the display name (e.g. Inbox media is recognized by
+  // its stored name — lib/bms/storedFileKinds.ts). original_name stays `filename`.
+  storageName?: string
 ): Promise<StoredFileRow> {
   const checksum = crypto.createHash("sha256").update(buf).digest("hex");
-  const { key, storedName } = buildKey(filename);
+  const { key, storedName } = buildKey(storageName || filename);
 
   await getStorageDriver().write(key, buf);
 
@@ -284,6 +301,19 @@ export async function openStoredFileStream(
   range?: ByteRange
 ): Promise<Readable> {
   return getStorageDriver().openStream(toStorageKey(relpath), range);
+}
+
+/** Hash stored bytes through a bounded stream; no installer is buffered in memory. */
+export async function inspectStoredFile(relpath: string): Promise<{ size: number; checksum: string }> {
+  const stream = await getStorageDriver().openStream(toStorageKey(relpath));
+  const hash = crypto.createHash("sha256");
+  let size = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer | Uint8Array | string>) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    hash.update(buffer);
+  }
+  return { size, checksum: hash.digest("hex") };
 }
 
 /** สร้าง URL เสิร์ฟไฟล์ (แบบ REST ผ่าน id) */

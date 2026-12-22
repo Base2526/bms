@@ -10,16 +10,19 @@ import { useUiText, thaiUiText, type UiTranslator } from "@/lib/useUiText";
 // จึงไม่มีปุ่ม "ดูอีกครั้ง" ให้กด หายแล้วออกใหม่อย่างเดียว
 import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
 import {
-  Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, QRCode, Select, Space, Switch, Table, Tag,
+  Alert, Button, Card, DatePicker, Descriptions, Empty, Form, Input, InputNumber, Modal, Popconfirm, QRCode, Result, Select, Space, Switch, Table, Tag,
   Typography, message,
 } from "antd";
 import { ReadOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
+import { posSetupLoadState } from "./loadState";
+import { canManageStaffRole } from "@/lib/bms/staffRoles";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
+import GuideLinks from "@/components/learning/GuideLinks";
 import { LocalExtraDeviceNotice } from "@/components/retail-local/LocalCommercial";
-import { buildPairingQr } from "@pos-core/pairingQr";
+import { buildPairingCodeQr, buildPairingQr, pairingPinFingerprint } from "@pos-core/pairingQr";
 import {
   isPosPinValid,
   normalizePosPinInput,
@@ -27,18 +30,24 @@ import {
 } from "@pos-core/posPin";
 
 const Q = gql`
-  query PosSetup($includeDevices: Boolean!, $includeLocations: Boolean!, $includeStaff: Boolean!, $includeDiagnostics: Boolean!, $diagnosticDeviceId: ID) {
+  query PosSetup($includeDevices: Boolean!, $includeLocations: Boolean!, $includeStaff: Boolean!) {
     bmsLocations @include(if: $includeLocations) { id name branchCode isHeadOffice }
     bmsPosDevices @include(if: $includeDevices) {
       id locationId code name registeredPosNo receiptPrefix
       scannerMode scannerPrefixKey scannerSuffixKey scannerMaxGapMs active lastSeenAt
     }
     bmsPosStaff @include(if: $includeStaff) { id name email role isPharmacist hasPin posOnly }
-    bmsPosDeviceDiagnostics(deviceId: $diagnosticDeviceId, limit: 50) @include(if: $includeDiagnostics) {
-      id occurredAt receivedAt correlationId actorKind actorLabel actorRole deviceId locationId category action status message context
+  }
+`;
+const Q_DIAGNOSTICS = gql`
+  query PosDeviceDiagnosticsPage($filter: BmsPosDeviceDiagnosticFilter) {
+    bmsPosDeviceDiagnosticsPage(filter: $filter) {
+      nextCursor
+      events { id occurredAt receivedAt correlationId actorKind actorLabel actorRole deviceId locationId category action status message context }
     }
   }
 `;
+const Q_ME = gql`query { bmsMe { id role is_platform_admin } }`;
 const M_UPSERT = gql`
   mutation($input: BmsPosDeviceInput!) {
     bmsUpsertPosDevice(input: $input) { id code }
@@ -46,6 +55,10 @@ const M_UPSERT = gql`
 `;
 const M_TOKEN = gql`
   mutation($deviceId: ID!) { bmsIssuePosDeviceToken(deviceId: $deviceId) { token } }
+`;
+// One-time pairing code (10.170): issuing does not rotate the device token; redeeming does.
+const M_PAIRING_CODE = gql`
+  mutation($deviceId: ID!) { bmsIssuePosPairingCode(deviceId: $deviceId) { code expiresAt serverUrl caPin } }
 `;
 const M_PIN = gql`
   mutation($userId: ID!, $pin: String) { bmsSetCashierPin(userId: $userId, pin: $pin) }
@@ -85,6 +98,15 @@ const DIAGNOSTIC_CONTEXT_LABELS = (uiText: UiTranslator = thaiUiText): Record<st
   sequence: uiText("admin_ui.sort_order_cb88e"),
   bundleVersion: uiText("admin_ui.diagnostics_version_67bb1"),
   digest: "Digest",
+  previousState: uiText.language === "en" ? "Previous state" : "สถานะก่อนหน้า",
+  nextState: uiText.language === "en" ? "Next state" : "สถานะหลังเหตุ",
+  outcome: uiText.language === "en" ? "Command outcome" : "ผลคำสั่ง",
+  nativeCode: uiText.language === "en" ? "Native code" : "รหัสระบบเครื่อง",
+  serverResponded: uiText.language === "en" ? "Server received request" : "เซิร์ฟเวอร์รับคำขอ",
+  droppedCount: uiText.language === "en" ? "Missing events" : "เหตุที่ขาดหาย",
+  gapFrom: uiText.language === "en" ? "Gap start" : "เริ่มช่วงขาดหาย",
+  gapTo: uiText.language === "en" ? "Gap end" : "สิ้นสุดช่วงขาดหาย",
+  gapReason: uiText.language === "en" ? "Gap reason" : "สาเหตุที่ขาดหาย",
 });
 
 function formatDiagnosticValue(key: string, value: unknown, uiText: UiTranslator = thaiUiText): string {
@@ -92,6 +114,18 @@ function formatDiagnosticValue(key: string, value: unknown, uiText: UiTranslator
     return value >= 1_000 ? uiText("admin_ui.seconds_a1554", { v0: (value / 1_000).toFixed(2) }) : `${value} ms`;
   }
   if (key === "online" && typeof value === "boolean") return value ? uiText("admin_ui.online_5a91b") : uiText("admin_ui.offline_d2a59");
+  if (key === "serverResponded" && typeof value === "boolean") return value
+    ? uiText.language === "en" ? "Confirmed by response header" : "มี header ตอบกลับยืนยัน"
+    : uiText.language === "en" ? "No response proof; delivery unknown" : "ไม่มีหลักฐานตอบกลับ ยังไม่ทราบว่าคำขอถึงหรือไม่";
+  if (key === "outcome") {
+    const keys: Record<string, string> = {
+      unknown: "admin_ui.pos_diagnostic_outcome_unknown",
+      rejected: "admin_ui.pos_diagnostic_outcome_rejected",
+      read_failed: "admin_ui.pos_diagnostic_outcome_read_failed",
+    };
+    const label = keys[String(value)];
+    if (label) return uiText(label);
+  }
   return String(value);
 }
 
@@ -100,20 +134,43 @@ const SCANNER_PREFIX_OPTIONS = ["F9", ...Array.from({ length: 24 }, (_, index) =
 
 export default function PosDevicesPage() {
   const uiText = useUiText();
+  const [messageApi, messageContextHolder] = message.useMessage();
   const apollo = useApolloClient();
-  const { can, loading: permsLoading } = useBmsPermissions();
+  const { can, loading: permsLoading, error: permsError, refetch: refetchPerms } = useBmsPermissions();
+  const { data: meData } = useQuery(Q_ME);
   const canDevices = can("pos.device.manage");
   const canPins = can("pos.pin.manage");
   const canStaff = can("pos.staff.manage");
   const canDiagnostics = can("support.logs.view");
-  const canLocations = can("product.view");
+  const canLocations = can("product.view") || canDevices;
   const [diagnosticDeviceId, setDiagnosticDeviceId] = useState<string | null>(null);
+  const [draftDiagnosticDeviceId, setDraftDiagnosticDeviceId] = useState("");
   const [diagnosticStatus, setDiagnosticStatus] = useState("all");
-  const { data, loading, refetch } = useQuery(Q, {
+  const [diagnosticFrom, setDiagnosticFrom] = useState<string | null>(null);
+  const [diagnosticTo, setDiagnosticTo] = useState<string | null>(null);
+  const [diagnosticCode, setDiagnosticCode] = useState("");
+  const [diagnosticCorrelation, setDiagnosticCorrelation] = useState("");
+  const [draftDiagnosticCode, setDraftDiagnosticCode] = useState("");
+  const [draftDiagnosticCorrelation, setDraftDiagnosticCorrelation] = useState("");
+  const [diagnosticCursor, setDiagnosticCursor] = useState<string | null>(null);
+  const [diagnosticHistory, setDiagnosticHistory] = useState<Array<string | null>>([]);
+  const { data, loading, error: setupError, refetch } = useQuery(Q, {
     fetchPolicy: "cache-and-network",
-    variables: { includeDevices: canDevices, includeLocations: canLocations, includeStaff: canStaff || canPins, includeDiagnostics: canDiagnostics, diagnosticDeviceId },
+    variables: { includeDevices: canDevices, includeLocations: canLocations, includeStaff: canStaff || canPins },
     skip: !canDevices && !canPins && !canStaff && !canDiagnostics,
   });
+  const { data: diagnosticData, loading: diagnosticLoading, error: diagnosticError, refetch: refetchDiagnostics } = useQuery(Q_DIAGNOSTICS, {
+    fetchPolicy: "network-only",
+    skip: !canDiagnostics,
+    variables: { filter: {
+      deviceId: diagnosticDeviceId, from: diagnosticFrom, to: diagnosticTo,
+      status: diagnosticStatus === "all" ? null : diagnosticStatus,
+      errorCode: diagnosticCode.trim().toUpperCase() || null,
+      correlationId: diagnosticCorrelation.trim() || null,
+      cursor: diagnosticCursor, limit: 50,
+    } },
+  });
+  const resetDiagnosticPage = () => { setDiagnosticCursor(null); setDiagnosticHistory([]); };
 
   const [deviceForm] = Form.useForm();
   const [editing, setEditing] = useState<Device | null>(null);
@@ -130,6 +187,19 @@ export default function PosDevicesPage() {
   }, []);
   useEffect(() => { if (!canDevices) setIssued(null); }, [canDevices]);
   const issuedToken = issued?.token ?? null;
+  const [pairingCode, setPairingCode] = useState<{
+    code: string; expiresAt: string; serverUrl: string | null; caPin: string | null; device: Device;
+  } | null>(null);
+  const [pairingCodeExpired, setPairingCodeExpired] = useState(false);
+  useEffect(() => { if (!canDevices) setPairingCode(null); }, [canDevices]);
+  useEffect(() => {
+    setPairingCodeExpired(false);
+    if (!pairingCode) return;
+    const remaining = Date.parse(pairingCode.expiresAt) - Date.now();
+    if (!(remaining > 0)) { setPairingCodeExpired(true); return; }
+    const timer = setTimeout(() => setPairingCodeExpired(true), Math.min(remaining, 2_147_000_000));
+    return () => clearTimeout(timer);
+  }, [pairingCode]);
   const [pinFor, setPinFor] = useState<{ id: string; label: string } | null>(null);
   const [pinValue, setPinValue] = useState("");
 
@@ -137,21 +207,46 @@ export default function PosDevicesPage() {
   const [setPin, { loading: pinSaving }] = useMutation(M_PIN);
   const [setMode] = useMutation(M_MODE);
 
-  if (!permsLoading && !canDevices && !canPins && !canStaff && !canDiagnostics) {
+  const loadState = posSetupLoadState({
+    permissionsLoading: permsLoading,
+    permissionsError: Boolean(permsError),
+    hasPermission: canDevices || canPins || canStaff || canDiagnostics,
+    dataLoading: loading,
+    dataError: Boolean(setupError),
+    hasData: Boolean(data),
+  });
+  if (loadState === "permissions-loading") {
+    return <div role="status" aria-live="polite" aria-label={uiText("admin_ui.pos_setup_permissions_loading")}>
+      <Card loading />
+    </div>;
+  }
+  if (loadState === "permissions-error") {
+    return <Result status="error" title={uiText("admin_ui.pos_setup_permissions_error")}
+      extra={<Button onClick={() => void refetchPerms().catch(() => undefined)}>{uiText("admin_ui.refresh_78a47")}</Button>} />;
+  }
+  if (loadState === "denied") {
     return <Alert closable type="error" showIcon message={uiText("admin_ui.you_do_not_have_permission_to_view_this_7354b")} />;
+  }
+  if (loadState === "data-error") {
+    return <Result status="error" title={uiText("admin_ui.pos_setup_data_error")}
+      extra={<Button onClick={() => void refetch().catch(() => undefined)}>{uiText("admin_ui.refresh_78a47")}</Button>} />;
   }
 
   const locations = data?.bmsLocations ?? [];
   const devices: Device[] = data?.bmsPosDevices ?? [];
   const cashiers = data?.bmsPosStaff ?? [];
-  const diagnostics: DiagnosticEvent[] = data?.bmsPosDeviceDiagnostics ?? [];
+  const myId: string | undefined = meData?.bmsMe?.id;
+  const myRole: string | undefined = meData?.bmsMe?.role;
+  const isPlatformAdmin = meData?.bmsMe?.is_platform_admin === true;
+  const canManageStaffAccount = (staff: { id: string; role: string | null }) =>
+    Boolean(myId && (staff.id === myId || isPlatformAdmin || canManageStaffRole(myRole, staff.role)));
+  const diagnostics: DiagnosticEvent[] = diagnosticData?.bmsPosDeviceDiagnosticsPage?.events ?? [];
+  const nextDiagnosticCursor: string | null = diagnosticData?.bmsPosDeviceDiagnosticsPage?.nextCursor ?? null;
   const diagnosticDeviceOptions = canDevices
     ? devices.map((device) => ({ value: device.id, label: `${device.code}${device.name ? ` · ${device.name}` : ""}` }))
     : Array.from(new Set(diagnostics.map((event) => event.deviceId).filter((id): id is string => Boolean(id))))
       .map((id) => ({ value: id, label: id }));
-  const visibleDiagnostics = diagnosticStatus === "all"
-    ? diagnostics
-    : diagnostics.filter((event) => (event.status ?? "info") === diagnosticStatus);
+  const visibleDiagnostics = diagnostics;
   const locationName = (id: string) => locations.find((l: any) => l.id === id)?.name ?? "—";
   const deviceLabel = (id: string | null | undefined) => {
     const device = devices.find((item) => item.id === id);
@@ -170,14 +265,14 @@ export default function PosDevicesPage() {
     try {
       const values = await deviceForm.validateFields();
       await upsert({ variables: { input: { ...values, id: editing?.id ?? null } } });
-      message.success(uiText("admin_ui.pos_device_saved_6f443"));
+      messageApi.success(uiText("admin_ui.pos_device_saved_6f443"));
       setDeviceOpen(false);
       setEditing(null);
       deviceForm.resetFields();
       await refetch();
     } catch (e: any) {
       if (e?.errorFields) return; // form validation — antd แสดงเองแล้ว
-      message.error(e?.message ?? uiText("admin_ui.could_not_save_2fe23"));
+      messageApi.error(e?.message ?? uiText("admin_ui.could_not_save_2fe23"));
     }
   }
 
@@ -194,7 +289,36 @@ export default function PosDevicesPage() {
       }
       if (mounted.current && canIssue.current) setIssued({ token, device });
     } catch {
-      if (mounted.current) message.error(uiText("admin_ui.no_valid_token_received_yet_check_the_connection_dc1a2"));
+      if (mounted.current) messageApi.error(uiText("admin_ui.no_valid_token_received_yet_check_the_connection_dc1a2"));
+    } finally {
+      issueInFlight.current = false;
+      if (mounted.current) setIssuing(false);
+    }
+  }
+
+  async function handleIssuePairingCode(device: Device) {
+    if (issueInFlight.current || !canIssue.current) return;
+    issueInFlight.current = true;
+    setIssuing(true);
+    try {
+      // The code is a short-lived secret: keep it out of the Apollo cache like the token.
+      const res = await apollo.mutate({ mutation: M_PAIRING_CODE, fetchPolicy: "no-cache", variables: { deviceId: device.id } });
+      const issuedCode = res.data?.bmsIssuePosPairingCode;
+      if (!issuedCode || typeof issuedCode.code !== "string" || !/^pcd_[A-Za-z0-9_-]{32}$/.test(issuedCode.code)
+        || typeof issuedCode.expiresAt !== "string") {
+        throw new Error(uiText("admin_ui.en_invalid_device_credential_response_a4f70"));
+      }
+      if (mounted.current && canIssue.current) {
+        setPairingCode({
+          code: issuedCode.code,
+          expiresAt: issuedCode.expiresAt,
+          serverUrl: typeof issuedCode.serverUrl === "string" ? issuedCode.serverUrl : null,
+          caPin: typeof issuedCode.caPin === "string" ? issuedCode.caPin : null,
+          device,
+        });
+      }
+    } catch {
+      if (mounted.current) messageApi.error(uiText("admin_ui.one_time_qr_unavailable_m2a07"));
     } finally {
       issueInFlight.current = false;
       if (mounted.current) setIssuing(false);
@@ -205,45 +329,48 @@ export default function PosDevicesPage() {
     try {
       if (!navigator.clipboard?.writeText) throw new Error(uiText("admin_ui.en_clipboard_unavailable_bec46"));
       await navigator.clipboard.writeText(value);
-      if (mounted.current) message.success(success);
+      if (mounted.current) messageApi.success(success);
     } catch {
-      if (mounted.current) message.warning(uiText("admin_ui.could_not_copy_select_the_text_and_copy_96d37"));
+      if (mounted.current) messageApi.warning(uiText("admin_ui.could_not_copy_select_the_text_and_copy_96d37"));
     }
   }
 
   async function toggleMode(userId: string, posOnly: boolean) {
     try {
       await setMode({ variables: { userId, posOnly } });
-      message.success(posOnly ? uiText("admin_ui.back_office_access_disabled_14676") : uiText("admin_ui.back_office_access_enabled_0d43e"));
+      messageApi.success(posOnly ? uiText("admin_ui.back_office_access_disabled_14676") : uiText("admin_ui.back_office_access_enabled_0d43e"));
       await refetch();
     } catch (e: any) {
-      message.error(e?.message ?? uiText("admin_ui.couldn_t_save_settings_473c9"));
+      messageApi.error(e?.message ?? uiText("admin_ui.couldn_t_save_settings_473c9"));
     }
   }
 
   async function savePin(target: { id: string; label: string }, pin: string | null) {
     if (pin !== null && !isPosPinValid(pin)) {
-      message.error(uiText("admin_ui.pin_must_contain_4_8_digits_24222"));
+      messageApi.error(uiText("admin_ui.pin_must_contain_4_8_digits_24222"));
       return;
     }
     try {
       await setPin({ variables: { userId: target.id, pin } });
-      message.success(pin === null ? uiText("admin_ui.pin_cleared_47036") : uiText("admin_ui.pin_set_297a4"));
+      messageApi.success(pin === null ? uiText("admin_ui.pin_cleared_47036") : uiText("admin_ui.pin_set_297a4"));
       if (pinFor?.id === target.id) {
         setPinFor(null);
         setPinValue("");
       }
       await refetch();
     } catch (e: any) {
-      message.error(e?.message ?? uiText("admin_ui.could_not_set_pin_5a625"));
+      messageApi.error(e?.message ?? uiText("admin_ui.could_not_set_pin_5a625"));
     }
   }
 
   return (
-    <Space direction="vertical" size="large" style={{ width: "100%" }}>
+    <>
+      {messageContextHolder}
+      <Space direction="vertical" size="large" style={{ width: "100%" }}>
       <AdminPageHeader title={uiText("admin_ui.pos_devices_b3778")}>
         <Link href="/admin/pos-manual"><Button icon={<ReadOutlined />}>{uiText("admin_ui.cashier_manual_3e8eb")}</Button></Link>
       </AdminPageHeader>
+      <GuideLinks slugs={["pos-pin-readiness"]} />
 
       {canDevices && (
         <Card
@@ -335,6 +462,9 @@ export default function PosDevicesPage() {
                       >
                         <Button size="small" loading={issuing}>{uiText("admin_ui.issue_token_40693")}</Button>
                       </Popconfirm>
+                      <Button size="small" type="primary" disabled={!d.active} loading={issuing}
+                        onClick={() => void handleIssuePairingCode(d)}>
+                        {uiText("admin_ui.pair_one_time_qr_m2a01")}</Button>
                     </Space>
                   ),
                 },
@@ -348,7 +478,7 @@ export default function PosDevicesPage() {
 
       {canDiagnostics && (
         <Card
-          title={uiText("admin_ui.recent_pos_device_events_90903")}
+          title={uiText.language === "en" ? "POS device diagnostics" : "เหตุการณ์เครื่อง POS"}
           extra={
             <Space wrap>
               <Select
@@ -356,14 +486,21 @@ export default function PosDevicesPage() {
                 placeholder={uiText("admin_ui.all_devices_1e63a")}
                 style={{ width: 260 }}
                 value={diagnosticDeviceId ?? undefined}
-                onChange={(value) => setDiagnosticDeviceId(value ?? null)}
+                onChange={(value) => { setDiagnosticDeviceId(value ?? null); setDraftDiagnosticDeviceId(""); resetDiagnosticPage(); }}
                 options={diagnosticDeviceOptions}
+              />
+              <Input
+                aria-label={uiText.language === "en" ? "Device ID" : "รหัสเครื่อง (UUID)"}
+                placeholder={uiText.language === "en" ? "Device ID" : "รหัสเครื่อง (UUID)"}
+                value={draftDiagnosticDeviceId}
+                onChange={(event) => setDraftDiagnosticDeviceId(event.target.value)}
+                style={{ width: 210 }}
               />
               <Select
                 aria-label={uiText("admin_ui.filter_pos_event_status_22049")}
                 style={{ width: 150 }}
                 value={diagnosticStatus}
-                onChange={setDiagnosticStatus}
+                onChange={(value) => { setDiagnosticStatus(value); resetDiagnosticPage(); }}
                 options={[
                   { value: "all", label: uiText("admin_ui.all_statuses_8ca94") },
                   { value: "error", label: uiText("admin_ui.en_error_7f2f6") },
@@ -372,11 +509,39 @@ export default function PosDevicesPage() {
                   { value: "info", label: uiText("admin_ui.en_info_4b631") },
                 ]}
               />
-              <Button onClick={() => void refetch()}>{uiText("admin_ui.refresh_78a47")}</Button>
+              <DatePicker.RangePicker
+                showTime
+                aria-label={uiText.language === "en" ? "Event time range" : "ช่วงเวลาเกิดเหตุ"}
+                onChange={(range) => {
+                  setDiagnosticFrom(range?.[0]?.toISOString() ?? null);
+                  setDiagnosticTo(range?.[1]?.toISOString() ?? null);
+                  resetDiagnosticPage();
+                }}
+              />
+              <Input
+                aria-label={uiText.language === "en" ? "Error code" : "รหัสเหตุ"}
+                placeholder={uiText.language === "en" ? "Error code" : "รหัสเหตุ"}
+                value={draftDiagnosticCode}
+                onChange={(event) => setDraftDiagnosticCode(event.target.value)}
+                style={{ width: 150 }}
+              />
+              <Input
+                aria-label={uiText("admin_ui.en_correlation_id_805ca")}
+                placeholder={uiText("admin_ui.en_correlation_id_805ca")}
+                value={draftDiagnosticCorrelation}
+                onChange={(event) => setDraftDiagnosticCorrelation(event.target.value)}
+                style={{ width: 215 }}
+              />
+              <Button onClick={() => { if (draftDiagnosticDeviceId.trim()) setDiagnosticDeviceId(draftDiagnosticDeviceId.trim());
+                setDiagnosticCode(draftDiagnosticCode); setDiagnosticCorrelation(draftDiagnosticCorrelation); resetDiagnosticPage(); }}>
+                {uiText.language === "en" ? "Search" : "ค้นหา"}
+              </Button>
+              <Button onClick={() => void refetchDiagnostics()}>{uiText("admin_ui.refresh_78a47")}</Button>
             </Space>
           }
-          loading={loading}
+          loading={diagnosticLoading}
         >
+          {diagnosticError && <Alert closable type="error" showIcon message={uiText.language === "en" ? "Could not load diagnostics. Check the filters and retry." : "โหลดเหตุการณ์ไม่ได้ ตรวจตัวกรองแล้วลองใหม่"} style={{ marginBottom: 12 }} />}
           <Alert closable
             type="info"
             showIcon
@@ -389,11 +554,7 @@ export default function PosDevicesPage() {
             rowKey="id"
             dataSource={visibleDiagnostics}
             scroll={{ x: 900 }}
-            pagination={{
-              pageSize: 10,
-              showSizeChanger: false,
-              showTotal: (total) => uiText("admin_ui.latest_events_856fd", { v0: total }),
-            }}
+            pagination={false}
             expandable={{
               expandRowByClick: true,
               expandedRowRender: (row: DiagnosticEvent) => {
@@ -415,7 +576,8 @@ export default function PosDevicesPage() {
                     size="small"
                     column={{ xs: 1, sm: 2, lg: 3 }}
                     items={[
-                      { key: "location", label: uiText("admin_ui.branch_63a7c"), children: row.locationId ? locationName(row.locationId) : "—" },
+                      { key: "location", label: uiText.language === "en" ? "Verified branch at occurrence" : "สาขาที่ตรวจยืนยัน ณ เวลาเกิดเหตุ",
+                        children: row.locationId ? locationName(row.locationId) : "—" },
                       {
                         key: "actor",
                         label: row.actorKind === "cashier" ? uiText("admin_ui.selected_staff_member_bb086") : uiText("admin_ui.diagnostics_sender_02077"),
@@ -430,7 +592,15 @@ export default function PosDevicesPage() {
                       {
                         key: "receiveDelay",
                         label: uiText("admin_ui.difference_from_device_time_2a876"),
-                        children: receiveDelay == null ? "—" : `${receiveDelay >= 0 ? "+" : ""}${receiveDelay} ms`,
+                        children: receiveDelay == null ? "—" : <>
+                          {receiveDelay >= 0 ? "+" : "−"}{formatDiagnosticValue("durationMs", Math.abs(receiveDelay), uiText)}
+                          {receiveDelay > 60_000 && <Tag color="gold" style={{ marginLeft: 8 }}>
+                            {uiText.language === "en" ? "Queued / delayed" : "คิวส่งช้า"}
+                          </Tag>}
+                          {receiveDelay < -60_000 && <Tag color="orange" style={{ marginLeft: 8 }}>
+                            {uiText.language === "en" ? "Check device clock" : "ตรวจนาฬิกาเครื่อง"}
+                          </Tag>}
+                        </>,
                       },
                       {
                         key: "correlationId",
@@ -485,6 +655,17 @@ export default function PosDevicesPage() {
               },
             ]}
           />
+          <Space style={{ marginTop: 12 }}>
+            <Button disabled={!diagnosticHistory.length} onClick={() => {
+              const previous = diagnosticHistory.at(-1) ?? null;
+              setDiagnosticHistory(diagnosticHistory.slice(0, -1));
+              setDiagnosticCursor(previous);
+            }}>{uiText.language === "en" ? "Previous" : "ก่อนหน้า"}</Button>
+            <Button disabled={!nextDiagnosticCursor} onClick={() => {
+              setDiagnosticHistory([...diagnosticHistory, diagnosticCursor]);
+              setDiagnosticCursor(nextDiagnosticCursor);
+            }}>{uiText.language === "en" ? "Next 50" : "ถัดไป 50 รายการ"}</Button>
+          </Space>
         </Card>
       )}
 
@@ -533,7 +714,7 @@ export default function PosDevicesPage() {
                 dataIndex: "posOnly",
                 width: 150,
                 render: (v: boolean, c: any) =>
-                  canStaff ? (
+                  canStaff && canManageStaffAccount(c) ? (
                     <Popconfirm
                       title={v
                         ? uiText("admin_ui.allow_back_office_confirm", { v0: c.name || c.email })
@@ -544,7 +725,7 @@ export default function PosDevicesPage() {
                     >
                       <Switch
                         checked={v}
-                        disabled={c.role === "Administrator"}
+                        disabled={c.role === "Administrator" || (c.id === myId && !v)}
                         checkedChildren={uiText("admin_ui.block_admin_9bdc9")}
                         unCheckedChildren={uiText("admin_ui.allowed_00dd1")}
                       />
@@ -558,7 +739,7 @@ export default function PosDevicesPage() {
               {
                 title: "",
                 width: 200,
-                render: (_: unknown, c: any) => canPins ? (
+                render: (_: unknown, c: any) => canPins && canManageStaffAccount(c) ? (
                   <Space>
                     <Button size="small" onClick={() => { setPinFor({ id: c.id, label: c.name || c.email }); setPinValue(""); }}>
                       {c.hasPin ? uiText("admin_ui.change_pin_ecd74") : uiText("admin_ui.set_pin_23abc")}
@@ -640,7 +821,7 @@ export default function PosDevicesPage() {
             <Form.Item name="scannerSuffixKey" label={uiText("admin_ui.en_suffix_key_e6363")} rules={[{ required: true }]}>
               <Select
                 options={[
-                  { value: uiText("admin_ui.en_enter_2b9ec"), label: uiText("admin_ui.en_enter_2b9ec") },
+                  { value: "Enter", label: uiText("admin_ui.en_enter_2b9ec") },
                   { value: "Tab", label: "Tab" },
                 ]}
                 style={{ width: 130 }}
@@ -664,10 +845,51 @@ export default function PosDevicesPage() {
       </Modal>
 
       <Modal
+        open={Boolean(pairingCode)}
+        title={uiText("admin_ui.one_time_qr_title_m2a02", { v0: pairingCode?.device.code ?? "" })}
+        onCancel={() => setPairingCode(null)}
+        destroyOnHidden
+        footer={<Button onClick={() => setPairingCode(null)}>{uiText("admin_ui.close_96d79")}</Button>}
+      >
+        {pairingCode && (() => {
+          const serverUrl = pairingCode.serverUrl ?? (typeof window === "undefined" ? "" : window.location.origin);
+          const qr = pairingCodeExpired ? null
+            : buildPairingCodeQr({ serverUrl, code: pairingCode.code, caPin: pairingCode.caPin });
+          return <>
+            <Typography.Paragraph>
+              {uiText("admin_ui.one_time_qr_help_m2a03", { v0: fmtDT(pairingCode.expiresAt) })}</Typography.Paragraph>
+            {pairingCodeExpired ? (
+              <Alert type="warning" showIcon closable style={{ marginBottom: 12 }}
+                message={uiText("admin_ui.one_time_qr_expired_m2a09")} />
+            ) : qr ? (
+              <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}>
+                <QRCode value={qr} size={256} type="svg" bgColor="#ffffff" color="#000000" bordered={false} style={{ padding: 24 }} />
+              </div>
+            ) : (
+              <Alert type="warning" showIcon closable style={{ marginBottom: 12 }}
+                message={uiText("admin_ui.cannot_generate_a_mobile_pairing_qr_yet_e5090")}
+                description={uiText("admin_ui.open_the_back_office_over_https_reachable_from_0feac")} />
+            )}
+            {!pairingCodeExpired && <>
+              <Typography.Paragraph strong style={{ marginBottom: 4 }}>
+                {uiText("admin_ui.one_time_qr_code_label_m2a04")}</Typography.Paragraph>
+              <Input value={pairingCode.code} readOnly />
+              <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+                {uiText("admin_ui.one_time_qr_server_m2a05", { v0: serverUrl })}</Typography.Paragraph>
+            </>}
+            {pairingCode.caPin && (
+              <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                {uiText("admin_ui.one_time_qr_ca_pin_m2a06", { v0: pairingPinFingerprint(pairingCode.caPin) })}</Typography.Paragraph>
+            )}
+          </>;
+        })()}
+      </Modal>
+
+      <Modal
         open={Boolean(issuedToken)}
         title={uiText("admin_ui.pair_device_2c853", { v0: issued?.device.code ?? "" })}
         onCancel={() => setIssued(null)}
-        destroyOnClose
+        destroyOnHidden
         footer={<Button onClick={() => setIssued(null)}>{uiText("admin_ui.close_96d79")}</Button>}
       >
         <Alert closable
@@ -738,6 +960,7 @@ export default function PosDevicesPage() {
         <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
           {uiText("admin_ui.give_the_pin_directly_to_the_staff_member_dd375")}</Typography.Paragraph>
       </Modal>
-    </Space>
+      </Space>
+    </>
   );
 }

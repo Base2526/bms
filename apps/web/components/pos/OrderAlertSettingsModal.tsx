@@ -60,7 +60,7 @@ export default function OrderAlertSettingsModal({
     onCancel={onClose}
     title={t("pos_alerts.title")}
     footer={<Button type="primary" onClick={onClose}>{t("pos_alerts.done")}</Button>}
-    destroyOnClose
+    destroyOnHidden
     width={520}
   >
     <p style={{ marginTop: 0, opacity: 0.75 }}>{t("pos_alerts.device_scope")}</p>
@@ -85,7 +85,7 @@ export default function OrderAlertSettingsModal({
       {/* ⚠️ `defaultValue` ไม่ใช่ `value` โดยตั้งใจ — ทุกครั้งที่ `update` ถูกเรียกจะเขียน
           localStorage หนึ่งครั้ง การลากแถบเลื่อนหนึ่งครั้งยิง onChange หลายสิบครั้ง
           = เขียนดิสก์หลายสิบรอบบนแท็บเล็ตเก่าเพื่อค่าเดียวที่คนตั้งใจตั้ง
-          · โมดัลนี้ `destroyOnClose` จึง remount พร้อมค่าล่าสุดทุกครั้งที่เปิด */}
+          · โมดัลนี้ `destroyOnHidden` จึง remount พร้อมค่าล่าสุดทุกครั้งที่เปิด */}
       <Slider
         min={0}
         max={100}

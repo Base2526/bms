@@ -27,12 +27,12 @@
 | รับสินค้า PO โอนสาขา นับสต็อก | มีในโค้ด | [Inventory](inventory.md), `stockTransfers.ts`, `stockCounts.ts`; โอนเป็นส่งแล้วรับ นับเป็นส่วนต่าง |
 | ขายหลายรายการผ่านแชท | มีในโค้ด ต้องตั้งช่องทาง/AI | `pipeline.ts`, `tools/catalog.ts`, `requestedItems.ts`; ลูกค้ายืนยันสรุปก่อนสร้าง order และต้องทดสอบโมเดล/ช่องทางจริงก่อนโฆษณาประสิทธิภาพ |
 | CRM และ Inbox รวมงานขาย | มีในโค้ด | `customers.ts`, `inbox.ts`; ความสามารถตอบกลับแตกต่างกันตามช่องทาง |
-| แค็ตตาล็อกเว็บร้าน/หน้าสินค้า | มีในโค้ด | `/shop/[tenantSlug]/products`, `getPublicProduct()`; แสดงสินค้า แชร์ โทร/ลิงก์เว็บไซต์ร้าน ยังไม่มีตะกร้าและการสั่งซื้อเองจากหน้านี้ |
+| แค็ตตาล็อกเว็บร้าน/หน้าสินค้า | มีในโค้ด; ตะกร้าเป็น pilot หลังวันที่ตรวจเอกสารนี้ | `/shop/[tenantSlug]/products`, `getPublicProduct()` และ `/shop/[tenantSlug]/cart`; ตะกร้าค้าปลีกตรวจราคา/สต็อกฝั่ง server ก่อนสร้างออร์เดอร์ แต่ยังต้องพิสูจน์ DB/browser และ rollout ตาม [แผน](../feature-completion-plan.md#retail-web-cart-and-click--collect) |
 | ลิงก์ checkout หลังสั่งผ่านแชท | มีในโค้ด | `checkout.ts`, `/checkout`, `/api/bms/checkout`; ลงชื่อผู้รับ/ที่อยู่ ส่งสลิป ดูสถานะและเลขพัสดุที่บันทึกแล้ว |
 | รับเงินออนไลน์ | โอน/PromptPay ที่ร้านตั้งค่า + คนยืนยัน | `paymentConfiguration.ts`, `submitPaymentOnce()`; checkout รับเฉพาะ BANK_TRANSFER/QR และสร้าง PENDING ไม่ใช่ตรวจเงินเข้าบัญชีอัตโนมัติ |
 | คูปอง/โปรโมชัน | มี แต่ไม่เท่ากันทุกช่องทาง | [Orders](order.md#coupons-discount-codes), [POS](pos.md); ซื้อ A แถม B ข้าม SKU (`10.41`) เฉพาะ RETAIL_POS และสินค้าตัดสต็อกตรง |
 | แพ็กของ จัดส่ง เลขติดตาม | มี workflow ภายใน | `shipping.ts`; Flash/Kerry ยังไม่มี live booking adapter ที่ยืนยันกับสัญญาร้านจริง ดู [Carriers](../integrations/carriers.md) |
-| สั่งออนไลน์แล้วเลือกรับที่สาขา (ค้าปลีก) | ยังไม่มี workflow เฉพาะนี้ | `orders.ts` ปฏิเสธ `fulfillmentType`/`promisedAt` นอก restaurant online; อย่าใช้ความสามารถ pickup ของร้านอาหารเป็นหลักฐานของค้าปลีก |
+| สั่งออนไลน์แล้วเลือกรับที่สาขา (ค้าปลีก) | มี source workflow; ยังไม่ผ่าน DB/browser pilot | ตะกร้าเว็บเลือกสาขารับและให้ server ตรวจราคา/สต็อกก่อนยืนยัน; `orders.ts` จองสต็อกสาขานั้น, แยก retail จาก restaurant, ล็อกแถวสต็อกก่อนบันทึกพร้อมรับ, บันทึกส่งมอบพร้อมผู้ปฏิบัติ/การตรวจรหัสออร์เดอร์; signed checkout แสดงสาขาและพร้อมรับจากข้อมูลจริง; อีเมลพร้อมรับเป็น best-effort หลัง commit. การสูญของหลังสถานะพร้อมรับยังต้องให้พนักงานตรวจแก้เมื่อส่งมอบถูกปฏิเสธ. ต้อง apply `10.160`–`10.161` และพิสูจน์บนฐาน throwaway กับ tenant เป้าหมายก่อนเปิดใช้จริง |
 | ภาษี รายงานยอดขาย/สต็อก/การเงิน | มีในโค้ด พร้อมเงื่อนไข | [POS](pos.md), [Payments](payment.md), `/admin/reports`; e-Tax ยังไม่ผ่าน live provider และ PDF อีเมลยังต้องทดสอบผู้ให้บริการจริง |
 | สิทธิ์พนักงาน หลายสาขา Audit | มีในโค้ด | `permissions.ts`, tenant transaction/RLS, server-derived device scope; ต้องตรวจ migrations/สิทธิ์บนฐานเป้าหมาย |
 | Mobile/Desktop/Offline | มีขอบเขตเฉพาะ | [Cloud/Hybrid](cloud-hybrid-pos.md); mobile offline เฉพาะคิวขายเงินสดค้าปลีกพื้นฐาน ส่วน Desktop offline ไม่มี และ [Retail Local](retail-local-ga-readiness.md) ยังเป็น pilot |
@@ -114,7 +114,7 @@ limiter กลางยังมี fallback ต่อ instance เมื่อ 
 - HTTP smoke กับ build เดียวกัน: GET ลิงก์ผิดเป็น 404, PATCH JSON null เป็น 400,
   PATCH เกิน 16 KiB เป็น 413; ทั้งหมดมี JSON error และ no-store ไม่มีการเขียนข้อมูลร้าน
   Redis ไม่ได้เปิด จึงทดสอบเส้นทาง fallback ของ limiter ไม่ใช่เพดานร่วมหลาย instance
-- ยังไม่รัน DB suites: ไม่มี BMS PostgreSQL/Redis stack ที่กำลังทำงานใน Docker ที่ตรวจพบ
+- ยังไม่รัน DB suites: ไม่มี BMS POS+ PostgreSQL/Redis stack ที่กำลังทำงานใน Docker ที่ตรวจพบ
   ไม่ได้ใช้ฐาน production หรือ dump เป็นทางลัด
 - ยังไม่พิสูจน์ provider/hardware/live AI/โหลดจริง จึงยังไม่มีหลักฐานสำหรับคำว่า production-ready ทุกส่วน
 

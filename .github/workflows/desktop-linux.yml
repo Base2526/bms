@@ -45,8 +45,31 @@ jobs:
       - name: Check desktop sources
         run: npm run lint
 
+      - name: Allow the smoke Electron binary to use its namespace sandbox
+        run: |
+          # Ubuntu restricts unprivileged user namespaces. Keep the sandbox enabled
+          # and scope the runner exception to this executable for the smoke step.
+          node -e "require('electron')"
+          if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
+            cat > "$RUNNER_TEMP/bms-electron-smoke" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bms-electron-smoke "$PWD/node_modules/electron/dist/electron" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -a "$RUNNER_TEMP/bms-electron-smoke"
+          fi
+
       - name: Smoke-test the Electron setup screen
         run: xvfb-run -a npm run test:smoke
+
+      - name: Remove the smoke profile
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/bms-electron-smoke" ]]; then
+            sudo apparmor_parser -R "$RUNNER_TEMP/bms-electron-smoke"
+          fi
 
       - name: Upload setup smoke screenshots
         if: always()

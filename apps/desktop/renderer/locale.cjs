@@ -1,9 +1,9 @@
 (function () {
   // Local shell copy only. The hosted register uses apps/web/i18n/pos-client.json.
   const english = {
-    "เกี่ยวกับ BMS POS": "About BMS POS",
+    "เกี่ยวกับ BMS POS+": "About BMS POS+",
     "บริการ": "Services",
-    "ซ่อน BMS POS": "Hide BMS POS",
+    "ซ่อน BMS POS+": "Hide BMS POS+",
     "ซ่อนแอปอื่น": "Hide Others",
     "แสดงทั้งหมด": "Show All",
     "ออกจากแอป": "Quit",
@@ -64,8 +64,8 @@
       "Retail Local Server control file is unsafe. Reinstall the server or contact an administrator.",
     "ข้อมูลการติดตั้ง Retail Local Server ไม่ถูกต้อง กรุณาติดตั้ง Server ใหม่หรือติดต่อผู้ดูแลระบบ":
       "Invalid Retail Local Server installation data. Reinstall the server or contact an administrator.",
-    "พบ Retail Local Server แต่เริ่มบริการไม่สำเร็จ กรุณาลองใหม่ หากยังไม่สำเร็จให้เปิด BMS Retail Local เพื่อตรวจสอบระบบ":
-      "Retail Local Server found, but startup failed. Retry, or open BMS Retail Local to inspect the system.",
+    "พบ Retail Local Server แต่เริ่มบริการไม่สำเร็จ กรุณาลองใหม่ หากยังไม่สำเร็จให้เปิด BMS POS+ Retail Local เพื่อตรวจสอบระบบ":
+      "Retail Local Server found, but startup failed. Retry, or open BMS POS+ Retail Local to inspect the system.",
     "ตรวจสอบเครื่องพิมพ์ไม่สำเร็จ กรุณาตรวจระบบพิมพ์แล้วลองใหม่":
       "Could not check printer. Check the printing system and retry.",
     "กำลังเปลี่ยนข้อมูลจับคู่ กรุณารอสักครู่แล้วลองใหม่":
@@ -74,8 +74,8 @@
       "Could not remove pairing. Existing data remains. Check file permissions for your OS account and retry.",
     "ย้ายแอปไปไว้ในโฟลเดอร์ Applications ก่อน":
       "Move the app into Applications first",
-    "แอปกำลังเปิดจากไฟล์ติดตั้ง (DMG) ซึ่งจะหายไปหลังรีสตาร์ท ลาก BMS POS ไปไว้ใน Applications แล้วเปิดจากที่นั่น จากนั้นค่อยติ๊กตัวเลือกนี้":
-      "The app is running from an installer DMG that disappears after restart. Drag BMS POS into Applications, open it there, then enable this option.",
+    "แอปกำลังเปิดจากไฟล์ติดตั้ง (DMG) ซึ่งจะหายไปหลังรีสตาร์ท ลาก BMS POS+ ไปไว้ใน Applications แล้วเปิดจากที่นั่น จากนั้นค่อยติ๊กตัวเลือกนี้":
+      "The app is running from an installer DMG that disappears after restart. Drag BMS POS+ into Applications, open it there, then enable this option.",
     ตั้งให้เปิดอัตโนมัติไม่สำเร็จ: "Could not enable launch at login",
     ยกเลิกการเปิดอัตโนมัติไม่สำเร็จ: "Could not disable launch at login",
     "macOS อาจต้องให้อนุญาตเองที่ System Settings > General > Login Items":
@@ -83,10 +83,10 @@
     "ระบบปฏิบัติการไม่ยอมบันทึกการตั้งค่านี้ กรุณาลองใหม่หรือตั้งค่าจากระบบปฏิบัติการโดยตรง":
       "The operating system could not save this setting. Retry or configure it directly in system settings.",
     "จอ {v0}": "Display {v0}",
-    "BMS POS — ทดสอบจอลูกค้า": "BMS POS — Customer display preview",
-    "BMS POS — จอลูกค้า": "BMS POS — Customer display",
-    "BMS POS — ทดสอบจอเรียกคิว": "BMS POS — Queue display preview",
-    "BMS POS — จอเรียกคิว": "BMS POS — Queue display",
+    "BMS POS+ — ทดสอบจอลูกค้า": "BMS POS+ — Customer display preview",
+    "BMS POS+ — จอลูกค้า": "BMS POS+ — Customer display",
+    "BMS POS+ — ทดสอบจอเรียกคิว": "BMS POS+ — Queue display preview",
+    "BMS POS+ — จอเรียกคิว": "BMS POS+ — Queue display",
     จอลูกค้า: "Customer display",
     "พบจอเพิ่มเติม ใช้เป็นจอลูกค้าหรือไม่?":
       "An additional display was found. Use it as a customer display?",
@@ -102,6 +102,8 @@
       "Retail Local Server found on this computer. Starting services and checking the database. Please wait.",
     "เชื่อมต่อหน้าขายไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตหรือเซิร์ฟเวอร์แล้วลองใหม่":
       "Cannot open the register. Check internet or server and retry.",
+    "ใบรับรองของเซิร์ฟเวอร์ร้านไม่ตรงกับที่เครื่องนี้จับคู่ไว้ เครื่องจึงหยุดเชื่อมต่อเพื่อความปลอดภัย ให้ผู้จัดการตรวจเซิร์ฟเวอร์ของร้าน และจับคู่เครื่องนี้ใหม่เฉพาะเมื่อเซิร์ฟเวอร์เปลี่ยนใบรับรองจริง":
+      "The shop server's certificate does not match the one this register was paired with, so the register stopped connecting for safety. Ask a manager to check the shop server, and pair this register again only if the server's certificate really changed.",
     "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจ URL อินเทอร์เน็ต และใบรับรอง HTTPS":
       "Cannot connect to server. Check URL, internet and HTTPS certificate.",
     ไม่มีสิทธิ์ตั้งค่าเครื่องพิมพ์: "Not authorized to configure printers",
@@ -169,6 +171,13 @@
     หน้าต่างนี้ไม่มีสิทธิ์ตั้งค่าจอเรียกคิว:
       "This window is not authorized to configure the queue display",
     รูปแบบการตั้งค่าจอเรียกคิวไม่ถูกต้อง: "Invalid queue display mode",
+    จอที่บันทึกไว้: "Saved display",
+    จำนวนจอเรียกคิวไม่ถูกต้อง: "Invalid number of queue displays",
+    รายการจอเรียกคิวไม่ถูกต้อง: "Invalid queue display list",
+    จอประกาศเสียงไม่ถูกต้อง: "Invalid announcement display",
+    จอประกาศเสียงต้องอยู่ในรายการจอคิว:
+      "The announcement display must be one of the queue displays",
+    ไม่พบจอประกาศเสียง: "Announcement display not found",
     จอแคชเชียร์ใช้เป็นจอเรียกคิวไม่ได้:
       "Cashier display cannot be used for queues",
     "จอนี้กำลังใช้เป็นจอลูกค้า กรุณาเลือกคนละจอ":
@@ -193,16 +202,16 @@
       "Too many requests (HTTP 429). Wait and retry the connection check. Do not change server or reissue a token.",
     "การตรวจเครื่องหมดเวลารอ (HTTP 408) ตรวจเครือข่ายและสถานะ Server แล้วลองใหม่ ข้อมูลจับคู่เดิมยังอยู่":
       "Device verification timed out (HTTP 408). Check network and server, then retry. Existing pairing remains.",
-    "Server ไม่รองรับการเชื่อมต่อ BMS POS (HTTP {v0}) กรุณาตรวจสอบ URL หรือเปลี่ยน Server":
-      "Server does not support BMS POS (HTTP {v0}). Check the URL or change server.",
+    "Server ไม่รองรับการเชื่อมต่อ BMS POS+ (HTTP {v0}) กรุณาตรวจสอบ URL หรือเปลี่ยน Server":
+      "Server does not support BMS POS+ (HTTP {v0}). Check the URL or change server.",
     "Server ตอบกลับไม่ถูกต้อง กรุณาตรวจสอบ URL หรือเปลี่ยน Server":
       "Invalid server response. Check the URL or change server.",
     "เซิร์ฟเวอร์ไม่ตอบภายในเวลาที่กำหนด กรุณาตรวจเครือข่ายหรือเซิร์ฟเวอร์แล้วลองใหม่":
       "Server response timed out. Check network or server and retry.",
-    "เซิร์ฟเวอร์ตอบข้อมูลที่ไม่ใช่ BMS POS กรุณาตรวจ URL และการเชื่อมต่อ":
-      "Server returned non-BMS POS data. Check URL and connection.",
-    "เซิร์ฟเวอร์ไม่ส่งข้อมูลเครื่อง BMS POS กรุณาตรวจ URL แล้วลองใหม่":
-      "Server returned no BMS POS device data. Check URL and retry.",
+    "เซิร์ฟเวอร์ตอบข้อมูลที่ไม่ใช่ BMS POS+ กรุณาตรวจ URL และการเชื่อมต่อ":
+      "Server returned non-BMS POS+ data. Check URL and connection.",
+    "เซิร์ฟเวอร์ไม่ส่งข้อมูลเครื่อง BMS POS+ กรุณาตรวจ URL แล้วลองใหม่":
+      "Server returned no BMS POS+ device data. Check URL and retry.",
     "พบข้อมูลจับคู่เดิม แต่ยังอ่านหรือถอดรหัสไม่ได้ ไม่ได้แปลว่า token หมดอายุ กรุณาปลดล็อกที่เก็บข้อมูลของระบบและใช้บัญชีระบบปฏิบัติการเดิม แล้วกดลองใหม่ ข้อมูลจับคู่เดิมยังไม่ถูกลบ":
       "Existing pairing could not be read or decrypted. This does not mean the token expired. Unlock secure storage using the original OS account, then retry. Existing pairing has not been deleted.",
     "กรุณาวางลิงก์จับคู่หรือ token ของเครื่องขาย":
@@ -277,14 +286,14 @@
     "แอปไม่สามารถตรวจสอบการจับคู่ได้ กรุณาปิดแล้วเปิดใหม่":
       "App could not verify pairing. Close and reopen it.",
     สร้างจากระบบหลังบ้านบนเครื่องนี้: "Create from local back office",
-    "สร้างจากระบบหลังบ้าน BMS": "Create from BMS back office",
+    "สร้างจากระบบหลังบ้าน BMS POS+": "Create from BMS POS+ back office",
     เปิดระบบหลังบ้านไม่สำเร็จ: "Could not open back office",
     "แอปไม่สามารถเปิดระบบหลังบ้านได้ กรุณาปิดแล้วเปิดใหม่":
       "App could not open back office. Close and reopen it.",
     "ระบบปฏิบัติการไม่มีที่เก็บ Device Token ที่ปลอดภัย":
       "Operating system has no secure device token storage",
-    "อ่านข้อมูลแอปไม่สำเร็จ กรุณาปิดแล้วเปิด BMS POS ใหม่":
-      "Could not read app information. Close and reopen BMS POS.",
+    "อ่านข้อมูลแอปไม่สำเร็จ กรุณาปิดแล้วเปิด BMS POS+ ใหม่":
+      "Could not read app information. Close and reopen BMS POS+.",
     "กำลังเริ่ม Retail Local Server": "Starting Retail Local Server",
     "พบ Server ในเครื่องนี้ กำลังเริ่มบริการ กรุณารอสักครู่":
       "Server found on this computer. Starting services. Please wait.",
@@ -297,7 +306,7 @@
     ลองใหม่: "Retry",
     "เปลี่ยนเซิร์ฟเวอร์ไม่สำเร็จ กรุณาลองใหม่":
       "Could not change server. Try again.",
-    "ตั้งค่า BMS POS": "Set up BMS POS",
+    "ตั้งค่า BMS POS+": "Set up BMS POS+",
     ตั้งค่าครั้งแรก: "First-time setup",
     เครื่องขายที่ปลอดภัย: "Secure point of sale",
     บนทุกระบบปฏิบัติการ: "On every operating system",
@@ -316,6 +325,18 @@
     เว้นว่างได้เมื่อวางลิงก์จับคู่แบบเต็ม:
       "Optional when pasting a complete pairing link",
     "ลิงก์จับคู่ หรือ Device Token": "Pairing link or device token",
+    "รหัสจับคู่ ลิงก์จับคู่ หรือ Device Token": "Pairing code, pairing link or device token",
+    "กุญแจใบรับรองของร้านไม่ถูกต้อง กรุณาเริ่มจับคู่ใหม่": "The shop certificate key is invalid. Start pairing again",
+    "กรอก Server URL ที่แสดงบนหน้าจอจับคู่ในระบบหลังบ้าน (ต้องเป็น HTTPS)": "Enter the Server URL shown on the back-office pairing screen (it must be HTTPS)",
+    "QR จับคู่ไม่ถูกต้อง": "Invalid pairing QR",
+    "รหัสจับคู่ใช้ไม่ได้ (ใช้ไปแล้ว หมดอายุ หรือพิมพ์ไม่ครบ) กรุณาสร้าง QR จับคู่ใหม่จากหน้าจัดการเครื่อง POS": "This pairing code cannot be used (already used, expired or incomplete). Create a new pairing QR on the POS devices page",
+    "เซิร์ฟเวอร์นี้ยังไม่รองรับรหัสจับคู่ กรุณาอัปเดตเซิร์ฟเวอร์ หรือใช้ลิงก์จับคู่แบบเดิม": "This server does not support pairing codes yet. Update the server or use a pairing link",
+    "เซิร์ฟเวอร์ในร้านใช้ใบรับรองของร้านเอง เทียบรหัสกุญแจด้านล่างกับหน้าจอจับคู่ในระบบหลังบ้านก่อนเชื่อมต่อ": "The in-store server uses the shop's own certificate. Compare the key below with the back-office pairing screen before connecting",
+    "ยกเลิกแล้ว ไม่ได้เชื่อมต่อกับเซิร์ฟเวอร์นี้ ตรวจว่าเครื่องนี้อยู่ใน Wi-Fi ของร้านและที่อยู่เซิร์ฟเวอร์ถูกต้อง": "Cancelled; this register did not connect to that server. Check that it is on the shop Wi-Fi and the server address is correct",
+    "เทียบกุญแจใบรับรองของร้าน": "Compare the shop certificate key",
+    "ตัวอักษรนี้ต้องตรงกับ “กุญแจใบรับรองของร้าน” บนหน้าจอจับคู่ในระบบหลังบ้านทุกตัว ถ้าไม่ตรง อย่าเชื่อมต่อ": "Every character must match the “Shop certificate key” on the back-office pairing screen. If it does not match, do not connect",
+    "ตรงกัน เชื่อมต่อ": "It matches, connect",
+    "ไม่ตรง ยกเลิก": "It does not match, cancel",
     "ยังไม่มีลิงก์?": "Need a link?",
     สร้างจากระบบหลังบ้าน: "Create in back office",
     "กำลังเปิด...": "Opening…",
@@ -325,15 +346,32 @@
     "กำลังตรวจสอบ...": "Verifying…",
     "token ถูกเข้ารหัสด้วยที่เก็บข้อมูลปลอดภัยของระบบปฏิบัติการ":
       "Token encrypted with operating system secure storage",
-    "กำลังเปิด BMS POS": "Opening BMS POS",
+    "กำลังเปิด BMS POS+": "Opening BMS POS+",
     กำลังเชื่อมต่อเครื่องขาย: "Connecting register",
     "กำลังตรวจสอบเซิร์ฟเวอร์และเตรียมหน้าขาย กรุณารอสักครู่":
       "Checking server and preparing the register. Please wait.",
+    "กำลังเปิดหน้าขาย": "Opening register",
+    "กำลังตรวจสอบเซิร์ฟเวอร์และรอให้หน้าขายแสดงผล กรุณารอสักครู่":
+      "Checking the server and waiting for the register to appear. Please wait.",
+    "หน้าขายยังไม่แสดงผล กรุณาลองใหม่และตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ":
+      "The register did not appear. Retry loading, and check recent transactions before repeating any action.",
+    "หน้าขายยังไม่พร้อมแสดงผล": "Register is not ready to display",
     เปิดหน้าขายไม่สำเร็จ: "Could not open register",
     ยังเชื่อมต่อเซิร์ฟเวอร์ไม่ได้: "Cannot connect to server yet",
     เปลี่ยนเซิร์ฟเวอร์: "Change server",
     "ปุ่มลองใหม่จะใช้ข้อมูลจับคู่เครื่องเดิม ไม่ต้องจับคู่ใหม่":
       "Retry keeps this device's existing pairing. No need to pair it again.",
+    "หากผลรายการก่อนหน้าไม่ชัดเจน ให้ตรวจรายการล่าสุดก่อนทำธุรกรรมซ้ำ":
+      "If a previous transaction's result is unclear, check recent transactions before repeating it.",
+    "ส่งออกข้อมูลตรวจสอบจากเครื่อง": "Export diagnostics from this computer",
+    "ส่งออกข้อมูลตรวจสอบสำเร็จ": "Diagnostics exported",
+    "ส่งออกข้อมูลตรวจสอบไม่สำเร็จ": "Could not export diagnostics",
+    "ส่งออกข้อมูลตรวจสอบไม่สำเร็จ กรุณาเลือกที่จัดเก็บอื่น": "Could not export diagnostics. Choose another location.",
+    "รอส่ง {v0} เหตุการณ์": "{v0} events pending upload",
+    "เซิร์ฟเวอร์ปฏิเสธ {v0} เหตุการณ์": "Server rejected {v0} events",
+    "ประวัติขาดหาย {v0} เหตุการณ์": "{v0} events missing from history",
+    "บันทึกข้อมูลตรวจสอบในเครื่องไม่สำเร็จ": "Could not save diagnostics on this computer",
+    "อ่านข้อมูลตรวจสอบในเครื่องไม่ได้": "Could not read diagnostics on this computer",
   };
   let language = "th";
   const getAppLanguage = () => language;

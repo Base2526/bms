@@ -34,8 +34,10 @@ import {
   issuePosDeviceToken,
   listCashMovements,
   listParkedSales,
+  listPosShiftOverview,
   listRecentPosSales,
   openPosShift,
+  posShiftLocationId,
   parkSale,
   listNoSales,
   recordCashMovement,
@@ -730,7 +732,19 @@ test("blind close hides expected cash while the shift is open, everywhere it cou
   assert.equal(over.status, "WOULD_OVERDRAW");
   assert.equal(over.status === "WOULD_OVERDRAW" ? over.available : 0, null);
 
-  await updateVatSettings(tenantId, { ...before, blindClose: false });
+  // K2a (recheck 2026-12-07): a staff change writes its before/after audit in the same transaction.
+  await updateVatSettings(tenantId, { ...before, blindClose: false }, { actor: "recheck@example.test", actorUserId: null });
+  const settingAudit = await query<{ before_blind: boolean; after_blind: boolean }>(
+    `SELECT (meta->'before'->>'blindClose')::boolean AS before_blind,
+            (meta->'after'->>'blindClose')::boolean AS after_blind
+       FROM bms_audit_log
+      WHERE tenant_id = $1 AND action = 'tax.setting.update' AND actor = 'recheck@example.test'
+      ORDER BY created_at DESC LIMIT 1`,
+    [tenantId]
+  );
+  assert.equal(settingAudit.rowCount, 1, "การแก้ค่าภาษีต้องมี audit ในทรานแซกชันเดียวกัน");
+  assert.equal(settingAudit.rows[0].before_blind, true);
+  assert.equal(settingAudit.rows[0].after_blind, false);
   const open = await getPosShiftReport(tenantId, shiftId);
   assert.notEqual(open!.expectedCash, null, "ปิดโหมดแล้วต้องกลับมาเห็น");
 });
@@ -874,6 +888,70 @@ test("a pending POS sale recovers after UNKNOWN product VAT is classified", asyn
   }
 });
 
+// A register on shop Wi-Fi can resend a sale while the first request is still being settled
+// (client timeout shorter than the server's work). Every copy must come back as the one bill:
+// the losers used to wait on the order row lock, then find it COMPLETED and answer
+// PAYMENT_FAILED, which told the cashier the sale had failed when it had not.
+test("overlapping retries with one key settle one bill and every copy returns it", async () => {
+  const opened = await openPosShift({
+    tenantId, deviceId, openedBy: cashierId, openingFloat: 0,
+  });
+  assert.ok(opened.status === "OPENED" || opened.status === "ALREADY_OPEN", JSON.stringify(opened));
+  if (opened.status !== "OPENED" && opened.status !== "ALREADY_OPEN") return;
+  const overlapShiftId = opened.shift.id;
+  const input = {
+    tenantId, deviceId, shiftId: overlapShiftId, cashierUserId: cashierId,
+    idempotencyKey: key("overlap"),
+    lines: [{ sku: SKU, size: SIZE, packQty: 1 }],
+    payments: [{ method: "CASH", amount: 100, cashTendered: 100 }],
+  } as any;
+  const stock = async () => Number((await query<{ current_stock: number }>(
+    `SELECT current_stock FROM bms_inventory
+      WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4`,
+    [tenantId, locationId, SKU, SIZE]
+  )).rows[0]?.current_stock);
+
+  try {
+    const stockBefore = await stock();
+    const results = await Promise.all(Array.from({ length: 6 }, () => recordPosSale(input)));
+    for (const result of results) assert.equal(result.status, "SOLD", JSON.stringify(result));
+    const orderIds = new Set(results.map((result) => result.status === "SOLD" ? result.orderId : ""));
+    assert.equal(orderIds.size, 1, "every overlapping copy must name the same bill");
+    assert.equal(results.filter((result) => result.status === "SOLD" && !result.replayed).length <= 1, true,
+      "at most one copy may report that it created the bill");
+
+    const owned = await query<{ orders: string; payments: string }>(
+      `SELECT COUNT(DISTINCT o.id)::text AS orders, COUNT(p.id)::text AS payments
+         FROM bms_orders o
+         LEFT JOIN bms_payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+        WHERE o.tenant_id = $1 AND o.idempotency_key = $2`,
+      [tenantId, input.idempotencyKey]
+    );
+    assert.equal(Number(owned.rows[0]?.orders), 1, "one key owns one order");
+    assert.equal(Number(owned.rows[0]?.payments), 1, "cash is collected once");
+    assert.equal(await stock(), stockBefore - 1, "stock moves once");
+
+    const changed = await recordPosSale({
+      ...input,
+      lines: [{ sku: SKU, size: SIZE, packQty: 2 }],
+      payments: [{ method: "CASH", amount: 200, cashTendered: 200 }],
+    });
+    assert.notEqual(changed.status, "SOLD", "the same key with another basket is still refused");
+    assert.equal(await stock(), stockBefore - 1, "a refused conflicting replay moves no stock");
+  } finally {
+    const report = await getPosShiftReport(tenantId, overlapShiftId);
+    if (report) {
+      await closePosShift({
+        tenantId,
+        shiftId: overlapShiftId,
+        closedBy: cashierId,
+        countedCash: Number(report.expectedCash ?? 0),
+        note: `${TAG} overlap close`,
+      });
+    }
+  }
+});
+
 test("expense retries return their committed result after the shift has closed", async () => {
   const directReplay = await createPosExpense({
     tenantId, deviceId, shiftId, kind: "DIRECT", category: "INGREDIENTS",
@@ -915,6 +993,24 @@ test("parallel wrong PIN attempts still reach the lock threshold", async () => {
   if (!correctWhileLocked.ok) assert.equal(correctWhileLocked.reason, "LOCKED");
   // ไม่ทิ้ง Administrator ของ dev tenant ไว้ในสถานะล็อกหลังชุดทดสอบ
   await setCashierPin(tenantId, cashierId, PIN);
+});
+
+test("shift overview honours the caller's branch scope (recheck 2026-12-07, K9a)", async () => {
+  const branch = await posShiftLocationId(tenantId, shiftId);
+  assert.ok(branch, "the suite's shift has a branch");
+  const mine = await listPosShiftOverview(tenantId, { allowedLocationIds: [branch!], limit: 100 });
+  assert.ok(mine.rows.some((row) => row.id === shiftId), "own branch keeps its shift");
+  const other = await listPosShiftOverview(tenantId, {
+    allowedLocationIds: ["00000000-0000-4000-8000-00000000abcd"],
+    limit: 100,
+  });
+  assert.equal(other.rows.length, 0, "another branch's shifts never appear");
+  assert.equal(other.summary.totalShifts, 0, "totals follow the same scope");
+  assert.equal(other.filters.locations.length, 0, "branch options follow the scope");
+  assert.equal(other.filters.devices.length, 0, "device options follow the scope");
+  assert.equal(other.filters.people.length, 0, "people options follow the scope");
+  const whole = await listPosShiftOverview(tenantId, { limit: 100 });
+  assert.ok(whole.rows.some((row) => row.id === shiftId), "unrestricted callers still see every branch");
 });
 
 test("teardown: remove every row this suite created", async () => {

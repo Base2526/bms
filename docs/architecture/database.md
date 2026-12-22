@@ -1,6 +1,173 @@
 # Database
 
+## Payroll & OT (`10.174`)
+
+Seven tenant tables with FORCE RLS (fail-closed `bms.tenant_id`):
+- `bms_payroll_rule_sets`: versioned DRAFT/APPROVED/RETIRED, one APPROVED per tenant.
+- `bms_payroll_employee_rates`: append-only, unique per user and effective date.
+- `bms_payroll_holidays`: per branch or shop-wide; soft removal.
+- `bms_payroll_time_entries`: RECORDED/CONFIRMED/VOID. A CHECK enforces `confirmed_by <> user_id`.
+  One live entry per roster shift.
+- `bms_payroll_runs`: DRAFT/APPROVED/VOID. One live run per tenant, month and scope; a CHECK refuses
+  approval while blocking issues remain. Stores the input fingerprint and the result snapshot.
+- `bms_payroll_run_lines`.
+- `bms_payroll_events`: append-only.
+
+Privileges for `bms_app`:
+- `SELECT, INSERT` on every table, `DELETE` only on run lines (recompute).
+- Column-level `UPDATE` on the status fields only.
+- `UPDATE/DELETE` revoked on events and rates.
+
+Nothing references POS, cash, expense, stock, tax or realtime objects. No role is seeded with
+`payroll.*`. Rollback (migration footer): hide the page and revoke the permissions, export approved
+runs, then drop the tables.
+
+## Campaign audience and attribution (`10.175`)
+
+- `bms_retention_campaigns.audience_filter JSONB NOT NULL DEFAULT '{}'`, with a CHECK that it is an
+  object.
+- `bms_retention_campaigns.issue_linked_coupon BOOLEAN NOT NULL DEFAULT FALSE`, with a CHECK that a
+  linked coupon exists when it is true.
+- `bms_retention_campaign_recipients.coupon_issue_status`: `ISSUED`, `ALREADY_IN_WALLET`,
+  `COUPON_UNAVAILABLE` or `FAILED`.
+
+The campaign list and dispatch read these columns, so apply `10.175` before deploying that code.
+Additive only; the rollback is to drop the three columns after reverting the code.
+
+## Restaurant opening and campaign planning (`10.173`)
+
+`bms_restaurant_launch_plans` owns a tenant and optional `location_id`;
+`bms_restaurant_launch_scenarios` belongs to a plan and points to its current version;
+`bms_restaurant_launch_scenario_versions` is append-only normalized input/projection/currency
+evidence; `bms_restaurant_launch_requests` stores the idempotency digest and original save result.
+All four tables use FORCE RLS with `tenant_id = NULLIF(current_setting('bms.tenant_id', true), '')::uuid`.
+Plans/scenarios allow the service's reviewed title/current-version update; versions and request rows
+are insert/read only for `bms_app`. The service uses `beginTenantTx()`, server actor/tenant,
+expected-version checks, branch access and same-transaction audit. Forecast values never enter a
+payment, expense, stock, tax, ledger or actual-profit table.
+
+The same migration adds `bms_store_profile.storefront_theme_color`, constrained to `#RRGGBB`, and
+campaign planning columns on `bms_retention_campaigns`: budget in minor units, scheduled instants,
+RFM segments, optional loyalty tier UUID array, optional existing coupon UUID, existing product
+promotion BIGINT array, and planned channels. References are tenant-validated in the service; they do
+not create or mutate coupon/promotion rows. Actual dispatch still uses the pre-existing consented
+LINE flow and rechecks linked references before a provider call. The extra channel labels do not
+create integrations or provider calls. Apply `10.173` before deploying readers/writers of these
+columns. Roll back the app first; the migration carries a rollback note and drops only these planning
+columns/tables, never ledger evidence.
+
+## Retail Click & Collect readiness and handover (`10.160`)
+
+`bms_orders` records staff-ready time/actor and physical handover time/actor/proof for
+`retail_fulfillment_type='PICKUP'`. The existing order RLS and `bms_app` grants cover the new
+columns; no tenant-owned table or new grant is introduced. The check constraint allows only
+`ORDER_CODE` for new handovers. Historical audited handovers receive their original audit time
+and `LEGACY_UNRECORDED`, without fabricated readiness or recipient evidence. The ready write
+checks the branch reservation and records audit in the same tenant transaction. The handover
+locks the order, consumes reserved stock and records proof/audit atomically. Apply `10.160`
+before the Web binary that selects these columns. Roll back the binary, not the evidence columns.
+The DB contract requires an isolated restored database; it has not run in this source review.
+
+`10.161` adds bilingual `order.pickup.ready` email templates without replacing operator-published
+versions. The ready email is best-effort and sent only after the ready transaction commits; a
+missing customer email or mail-provider failure leaves the recorded order state intact. Apply
+`10.161` before enabling the caller and verify publication with the pickup-mail readiness check.
+
+## POS sale replay request digest (`10.157`)
+
+`bms_orders.pos_sale_request_hash` is nullable for non-POS and historical orders. New POS sale and
+deposit orders store a SHA-256 digest of the server request at creation, in the same reservation
+transaction. Replaying a key with a changed request or a historical NULL digest cannot perform a
+write. The read-only POS recovery path can still retrieve a completed historical receipt. The
+existing `bms_orders` tenant RLS policy and `bms_app` table grants cover this column; no new table
+or policy is introduced. Apply `10.157` before starting Web code that reads or inserts the column.
+Kitchen reservations have no payment request yet. The owning restaurant settlement claim binds
+the digest under the check and order locks. Retail kiosk reservations initially hash the fixed
+proposal and cashier context with a separate prefix, allowing cash correction while unpaid.
+Both paths commit the full digest with settlement. A failed payment rolls that change back.
+
+## Manual loyalty adjustment replay (`10.158`)
+
+`bms_loyalty_adjust_idempotency` stores a tenant/key, request digest and original balance result.
+The staff mutation requires a key. It takes a tenant/key transaction advisory lock, compares the
+request, then commits the result with the points ledger and audit. A changed request returns a
+conflict, and an exact retry returns the recorded result without a second point movement. The table
+has tenant ID, FORCE RLS requiring the tenant GUC, and `bms_app` SELECT/INSERT grants. Apply before
+using the staff loyalty adjustment UI on this release.
+
+## Legacy Inbox and slip visibility (`10.159`)
+
+Migration `10.159` changes only active files with recognized Inbox or payment-slip stored-name
+patterns to `private`; repeated runs change no additional rows. The generic file GET also treats
+those names as private even while a historical row still says `public`, including no-store caching.
+Run `db/checks/legacy-sensitive-files-readonly.sql` with an authorized read-only target role before
+and after migration to count matching rows by visibility and missing tenant ownership. No target
+counts were available in the source review. An old bare Inbox file URL cannot be resent to an
+external provider after the private migration; staff must attach it through the signed Inbox upload
+route. Do not restore public visibility as a rollback.
+
+
+The proposed Android Kiosk QR self-checkout has [design and release gates](../business/android-kiosk-self-checkout-design-th.md),
+but this change adds no quote, reservation, payment-attempt or print-job table and no migration.
+Existing POS payment, order, pickup-queue and Kiosk submission rows retain their current
+authority and lifecycle. Printer configuration is a non-secret, device-local preference.
+
+## Order entry and restaurant line origins (`10.152`)
+
+`bms_order_entry_origins` freezes a trusted server entry path for newly created non-restaurant
+orders. `bms_restaurant_staff_item_origins` freezes direct POS staff adds;
+`bms_restaurant_qr_item_origins` freezes newly accepted QR item-to-check-item links because the
+older QR `accepted_check_item_id` column is mutable. Each table has a tenant-keyed order/item FK,
+FORCE RLS denying a missing tenant GUC, and `bms_app` SELECT/INSERT without UPDATE/DELETE. The
+writers add evidence in the order/check acceptance transaction; an unapplied migration leaves
+the source unknown without blocking the existing order path. The existing `10.149` Kiosk line link
+is the Kiosk authority. The invoker functions `bms_restaurant_check_item_origin()` and
+`bms_order_origin_kind()` classify conflicting or missing links as unknown/partial; current order
+items determine ownership after kitchen rounds and split/merge. No table here allocates payments,
+refunds, discounts or VAT. See [order-origin.md](../business/order-origin.md). The isolated fixture
+checks SQL/RLS but is not proof of full-schema deployment or settlement.
+
+## Outpatient clinic technical pilot (`10.141`–`10.143`)
+
+Flag-disabled, one-active-branch pilot. `bms_clinic_patients` owns patient UUID/HN separately from CRM;
+`bms_clinic_patient_contacts` records staff-verified contacts without granting portal access.
+`bms_clinic_staff` grants explicit clinic roles; `bms_clinic_break_glass` holds 15-minute clinician
+emergency access with reason. `10.143` adds `revoked_at`/`revoked_by` and a tenant-keyed actor FK;
+the clinician's own revocation shortens `expires_at` in the same transaction, so rollback to an
+older app cannot reopen the grant. `bms_app` may update only these three revocation fields.
+`bms_clinic_appointments` has tenant-scoped request-key uniqueness and
+GiST exclusion constraints for practitioner and room overlap. `10.142` adds append-only
+`bms_clinic_appointment_reschedules` with a tenant-scoped request key and payload hash, so an old
+retry cannot revert a later move. It has tenant-keyed FKs, FORCE RLS and `bms_app` SELECT/INSERT
+grants without UPDATE/DELETE. `bms_clinic_encounters` stores only the mutable draft and optimistic
+version; `bms_clinic_signed_notes` is append-only, with addenda linked
+to their source. `bms_clinic_attachments` stores bounded PDF/PNG/JPEG bytes outside generic `files`.
+`bms_clinic_charge_sheets` and lines freeze reviewed non-stock, VAT-N service prices before atomically
+linking an ordinary BMS order. A prescription note never moves stock.
+
+Every table has tenant-keyed FKs, FORCE RLS with a missing-GUC deny policy and explicit `bms_app`
+grants; signed notes and attachments have no UPDATE/DELETE grant and have immutable triggers.
+Sensitive writes audit in the tenant transaction, reads write `bms_security_events` without clinical
+text. No migration or archetype opens the feature; see [pilot scope](../business/clinic-pilot-technical-th.md).
+The phase 1 calendar bound changes no schema: a tenant-scoped read fetches at most 501 rows to
+report whether the first 500 are incomplete. The disposable fixture check does not replace a
+restored BMS-schema rehearsal; see [phase 1 evidence](../business/clinic-phase1-acceptance-2026-11-26-th.md).
+
 ## POS device credential issuance (existing tables)
+
+### Open retail sale lines (`10.129`)
+
+`bms_order_open_items` stores tenant/order FK, immutable sale label, integer qty,
+unit/line amount and `V`/`N` VAT category. It has no SKU or inventory link.
+`bms_pos_return_open_items` stores tenant/return/open-line FK, returned qty and
+allocated refund. Both tables have tenant RLS and `bms_app` SELECT/INSERT and
+sequence grants. Migration `10.130` revokes UPDATE/DELETE from `bms_app` so a
+return or void adds evidence without rewriting the sale or an earlier return.
+The Manager role gains `pos.open_item.sell`; existing permissions and cashier PIN
+still apply. Negative open-line IDs in POS return and financial-snapshot APIs are
+an adapter namespace for these positive DB IDs; they are never inventory IDs.
+Apply this migration before the application because ordinary POS receipts, history,
+tax and sales evidence query these tables unconditionally.
 
 `issuePosDeviceToken()` updates `bms_pos_devices.token_hash/token_issued_at` and inserts the
 `pos.device.token.issue` row in `bms_audit_log` on the same client inside `beginTenantTx()`.
@@ -85,6 +252,27 @@ bms_app grants; only batch state fields are mutable. Dependencies: 10.91–10.93
 and 10.67 valuation tables. New movement kinds PRODUCTION_OUT/PRODUCTION_IN transfer material value
 without counting conversion as expense. No new realtime triggers; inventory's existing triggers fire.
 Read details and rollback in [production workflow](../business/operation-production.md).
+
+### Factory production extension (`10.122`–`10.127`)
+
+`10.122` creates tenant/branch/output `bms_factory_qc_policies` (required/due minutes/version).
+`10.123` creates immutable-version `bms_factory_boms` and `bms_factory_bom_items`, adds nullable
+`factory_bom_id` to production, and makes `recipe_id` nullable with an exactly-one-source check.
+`10.124` creates `bms_factory_demands` (OPEN/ORDERED/CANCELLED, required CRM customer, output,
+quantity/due, linked order), plus nullable production `factory_demand_id`. `10.125` creates
+`bms_factory_machines` and optional machine/time/rejected/labor/energy evidence on production.
+`10.126` adds an explicit eligible QC case owner to policy settings; existing legacy rows may be
+null and are checked against the posting actor before use.
+`10.127` pins output and component base units on BOM versions. It deactivates older unitless BOMs
+because their original units cannot be reconstructed safely; existing production snapshots remain
+unchanged. New active versions require pinned units, and planning refuses catalog unit drift.
+New tables have tenant FKs, FORCE RLS, missing-GUC denial, bms_app read/insert and narrow update
+grants. BOM items and posted production evidence have no app DELETE/UPDATE authority. Factory
+machine actual intervals are guarded in the service under a per-machine transaction lock. Demand
+conversion calls the existing order writer in the demand transaction; no order/stock state is
+inferred from planning demand. Apply all six migrations after `10.98` before new app code; a
+rollout must never deploy a writer that reads the policy/BOM tables before they exist. No destructive
+down migration or historical backfill. [Operator flow](../business/operation-production.md#factory-extension-for-plastic-twine-and-straws-1012210127).
 
 ## Operations checklists / food-safety evidence (`10.91`–`10.93`)
 
@@ -181,10 +369,21 @@ Summary metrics and transfer timeline are derived reads, never duplicate stock/f
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Architecture overview: [system.md](system.md)
 
-All BMS tables are tenant-scoped (`tenant_id UUID`) and enforced by Postgres Row-Level Security
-(RLS) — see `db/migrations/4.2__bms_rls.sql` / `4.3__bms_rls_role.sql`. Writes go through
-`beginTenantTx()` (`lib/bms/tenant.ts`), which drops the connection to role `bms_app` and sets
-`bms.tenant_id` so RLS applies even if a `WHERE tenant_id = ...` clause is ever missed.
+Tenant-owned BMS tables carry `tenant_id` and RLS policies, but the historical policies are not
+uniformly fail-closed. Migration `4.2__bms_rls.sql` and later files use
+`COALESCE(NULLIF(current_setting('bms.tenant_id', true), '')::uuid, tenant_id)` on some tables;
+without the tenant GUC that expression admits every non-null tenant row to `bms_app`.
+`beginTenantTx()` (`lib/bms/tenant.ts`) sets `bms.tenant_id` and switches to `bms_app` for BMS
+writes. Plain pool queries use the runtime database login, which may be a superuser in existing
+Compose installations and therefore bypass RLS. Service `WHERE tenant_id` checks remain essential.
+The 2026-12-15 security recheck records this as an unresolved defense-in-depth gap: changing the
+older policies and runtime role needs a complete disposable BMS database to inventory every
+policy, grant, trigger and legacy read before rollout. A synthetic fixture cannot prove that change.
+
+Web database connection entry points reject missing `POSTGRES_HOST`, `POSTGRES_DB`,
+`POSTGRES_USER` or `POSTGRES_PASSWORD` in production before opening a connection. The old
+localhost/`appdb`/`app` defaults are development-only; builds can still compile without runtime
+credentials. Deployment must supply all four variables explicitly.
 
 Plain `pg_dump` backups made with `--no-owner` / `--no-privileges` do not include PostgreSQL
 cluster roles or object grants. After restoring one, apply migrations through
@@ -423,10 +622,10 @@ debit note increases it (`lib/bms/expenseAdjustments.ts`).
 | CRM | `bms_customers`, `bms_customer_identities`, `bms_customer_addresses` | `3.6` |
 | Purchase | `bms_suppliers`, `bms_supplier_products`, `bms_purchase_orders`, `bms_purchase_order_items` | `5.2`, `9.18` |
 | Payment | `bms_payments` | `5.3` |
-| POS & tax | `bms_locations`, `bms_inventory_lots`, `bms_stock_transfer_item_lots`, `bms_product_packs`, `bms_product_price_tiers`, `bms_pos_devices`, `bms_pos_shifts`, `bms_pos_purchase_receipts`, `bms_pos_expenses`, `bms_pos_petty_cash_wallets`, `bms_pos_petty_cash_ledger`, `bms_order_item_lots`, `bms_pos_returns`, `bms_pos_return_items`, `bms_pos_return_item_lots`, `bms_pos_refund_allocations`, `bms_store_credits`, `bms_store_credit_ledger`, `bms_pos_deposits`, `bms_ar_accounts`, `bms_ar_invoices`, `bms_ar_receipts`, `bms_ar_ledger`, `bms_tax_documents`, `bms_expense_documents`, `bms_tenant_vat_settings`, `bms_etax_submissions`, `bms_tax_invoice_requests`, `bms_tax_request_submissions`, `bms_tax_request_emails` (+ supplier credit/debit-note columns on expense documents; `users.pos_only`, per-size pack and wholesale-price columns, cross-size wholesale scope/percentage, credit-note/cash-rounding columns; scanner protocol columns on POS devices; deposit, drawer-movement, expense, and PO-receipt idempotency; `CREDIT` added to payment/refund methods; preferred split-refund method; return/refund event-shift attribution; sale/receiving branch and source/destination lot attribution for returns and transfers) | `7.84`–`10.11` (`9.4` repair), `10.37` (supplier VAT notes), `10.38`–`10.39` (receipt-QR tax-invoice requests), `10.58` (tax-request email outbox), `10.107` (transfer-lot provenance) |
+| POS & tax | `bms_locations`, `bms_inventory_lots`, `bms_stock_transfer_item_lots`, `bms_product_packs`, `bms_product_price_tiers`, `bms_pos_devices`, `bms_pos_shifts`, `bms_pos_purchase_receipts`, `bms_pos_expenses`, `bms_pos_petty_cash_wallets`, `bms_pos_petty_cash_ledger`, `bms_order_item_lots`, `bms_pos_returns`, `bms_pos_return_items`, `bms_pos_return_item_lots`, `bms_pos_refund_allocations`, `bms_store_credits`, `bms_store_credit_ledger`, `bms_pos_deposits`, `bms_ar_accounts`, `bms_ar_invoices`, `bms_ar_receipts`, `bms_ar_ledger`, `bms_tax_documents`, `bms_expense_documents`, `bms_tenant_vat_settings`, `bms_etax_submissions`, `bms_tax_invoice_requests`, `bms_tax_request_submissions`, `bms_tax_request_emails` (+ supplier credit/debit-note columns on expense documents; `users.pos_only`, per-size pack and wholesale-price columns, cross-size wholesale scope/percentage, credit-note/cash-rounding columns; scanner protocol columns on POS devices; deposit, drawer-movement, expense, and PO-receipt idempotency; `CREDIT` added to payment/refund methods; preferred split-refund method; return/refund event-shift attribution; sale/receiving branch and source/destination lot attribution for returns and transfers; `10.163` adds hashed request key/payload identity to store-credit issuance; `10.171` adds return request hashes) | `7.84`–`10.11` (`9.4` repair), `10.37` (supplier VAT notes), `10.38`–`10.39` (receipt-QR tax-invoice requests), `10.58` (tax-request email outbox), `10.107` (transfer-lot provenance), `10.163` (store-credit retry identity), `10.171` (return retry identity) |
 | Shipping | `bms_shipments`, `bms_shipment_tracking_events` | `5.4`, `7.76`, `7.77` |
 | Omnichannel Inbox | `bms_conversations`, `bms_messages`, `bms_conversation_notes`, `bms_conversation_note_mentions`, `bms_channel_inbound_jobs` (Facebook/Instagram durable inbound queue) | `5.5`, `7.18`, `7.51` (read/search indexes), `10.104` (inbound jobs + `bms_tenant_channels.webhook_verify_token`/`external_account_id`), `10.108` (bounded `event_meta`), `10.118` (tenant/editor-checked self-availability function) |
-| Restock follow-up | `bms_restock_subscriptions`, `bms_restock_deliveries` | `7.41` |
+| Restock follow-up | `bms_restock_subscriptions`, `bms_restock_deliveries` (`consent_message_hash` holds a non-PII fingerprint of the customer opt-in) | `7.41`, `10.170` (fail-closed RLS), `10.172` (consent evidence) |
 | Multi-tenant / RBAC | `bms_tenants`, `bms_tenant_channels`, `bms_role_permissions`, `bms_plans`, `bms_audit_log` | `4.0`–`5.1`, `5.7`, `5.8`, `7.78` |
 | Channel Health | `bms_channel_health_log` (+ columns on `bms_tenant_channels`) | `6.4` |
 | Store profile / AI policy | `bms_store_profile`, `bms_store_capabilities` | `6.9`, `7.17`, `7.30`, `9.39` (receipt language), `9.40`, `9.43`, `10.90` (customer-display welcome background) |
@@ -440,7 +639,17 @@ debit note increases it (`lib/bms/expenseAdjustments.ts`).
 | Retail Local leads (platform-global) | `bms_retail_local_leads`, `bms_retail_local_leads_revisions`, `bms_retail_local_lead_events` (+ `bms_submit_retail_local_lead()`, `bms_erase_retail_local_lead()`) | `10.105`, `10.106` |
 | Mail log | `bms_mail_log` (platform-wide, nullable `tenant_id`) | `7.40`, `10.59` (`smtp` provider) |
 | Homepage app downloads | `bms_app_download_settings` (platform-global singleton, no `tenant_id`) | `10.57` |
-| AI usage / credits | `bms_tenant_ai_config`, `bms_ai_usage_monthly`, `bms_ai_usage_events`, `bms_ai_credit_ledger`, `bms_ai_limit_notices` | `6.8`, `7.27`, `7.35`, `7.82` (billing/provider/cost split), `10.54` (shared cost reservations, historical since `10.56`), `10.55` (owner notices and refusal status), `10.56` (monthly AI point packages on `bms_plans`; no USD cap) |
+| AI usage / credits | `bms_tenant_ai_config`, `bms_ai_usage_monthly`, `bms_ai_usage_events`, `bms_ai_credit_ledger`, `bms_ai_limit_notices`, `bms_ai_request_history` | `6.8`, `7.27`, `7.35`, `7.82` (billing/provider/cost split), `10.54` (shared cost reservations, historical since `10.56`), `10.55` (owner notices and refusal status), `10.56` (monthly AI point packages on `bms_plans`; no USD cap), `10.164` (90-day redacted request history) |
+
+`10.164__bms_ai_request_history.sql` adds an owner-facing request evidence row keyed by a
+server UUID. It holds tenant and staff actor IDs, surface/feature/channel, bounded redacted
+request/reply text with capture labels, terminal status, sanitized tool names/outcomes, a
+proposal state and optional report file ID. There is no raw tool argument column. RLS is forced
+and requires the tenant GUC for reads and writes; `bms_app` has only the table CRUD grants.
+Tenant/time, tenant/actor/time and expiry indexes support the owner view and daily 90-day
+retention. An expression index on `(tenant_id, meta->>'request_id')` links existing usage events
+without changing point accounting. Request history deletion does not rewrite credit or audit
+ledgers. Older or expired usage events are displayed as events with “ไม่มีข้อมูลย้อนหลัง”.
 | AI context safety / learning | `bms_inbound_events`, `bms_ai_synonym_candidates`; `bms_conversations.ai_state` | `7.30` |
 | AI quality review | `bms_messages.meta.aiQuality`, `bms_ai_quality_reviews` | `7.31`, `7.32` |
 | AI Provider Health | `bms_ai_provider_health`, `bms_ai_provider_health_log` (platform-wide, no `tenant_id`) | `7.34` |
@@ -448,7 +657,7 @@ debit note increases it (`lib/bms/expenseAdjustments.ts`).
 | Generated report exports | `bms_generated_reports` | `7.53` |
 | Sales digest reports | `bms_report_subscriptions`, `bms_report_deliveries` | `7.37` |
 | Support tickets | `support_tickets`, `support_ticket_comments` | `7.45` |
-| Support diagnostics | `bms_support_events`, `bms_support_bundles`; `system_logs.tenant_id`; diagnostic linkage on `support_tickets` | `9.46` |
+| Support diagnostics | `bms_support_events`, `bms_support_bundles`; `system_logs.tenant_id`; diagnostic linkage on `support_tickets`; POS lookup indexes and legacy event/context and identifiable POS server-log privacy scrub | `9.46`, `10.140` |
 | Follow-up Automation (MVP core) | `bms_conversation_intents`, `bms_followup_rules`, `bms_followup_jobs`, `bms_followup_history` (+ `bms_conversations.last_sender_type`, `bms_customers.followup_opt_out`) | `7.52` |
 | Report email permission | (permission-only, no new table) | `7.54` |
 | Job run history | `bms_job_runs` (platform-wide, no `tenant_id`) | `7.55` (renumbered from `7.53` — see note below) |
@@ -521,6 +730,18 @@ the same tenant transaction. `bms_inventory_policies` supplies per-variant safet
 lead-time assumptions. `bms_inventory_demand_events` records lost sales and restock requests so unmet
 demand contributes to later purchase recommendations. All four tables use forced tenant RLS and
 `bms_app` grants. Recommendations remain advisory and never create a PO automatically.
+
+**Exact Action Center sources (`10.168`, pending deployment)** —
+`bms_action_source_items` binds one payment slip or overdue packing order to one existing
+`bms_actions` row using `(tenant_id, source_type, source_id)` as its stable identity.
+The source item keeps the branch, first/last observation, last source state and verified
+resolution state. The application creates these two kinds of actions under stable source keys
+instead of daily aggregate keys. A refresh marks a source resolved only after reading a
+persisted terminal payment/order state; an operator's `COMPLETED` transition rechecks and
+locks the source in the same tenant transaction. A missing source stays unresolved.
+The new table has tenant-scoped foreign keys, forced RLS and `bms_app` read/write grants;
+no source item carries copied customer PII or money/stock authority. Apply `10.168`
+before deploying the Action Center code that reads this table.
 
 **Phase 2 retention engine (`9.14`)** — `bms_retention_cases` stores one monthly case per tenant and
 identified customer. It snapshots RFM inputs, expected return date, risk, bilingual recommendation,
@@ -672,6 +893,9 @@ the standard tenant RLS policy and `bms_app` grants. Permissions seeded: `pos.vo
 drawer are the two classic retail leaks), `pos.shift.report` for `Manager`/`Sales`/`Cashier`. A cashier
 can still perform a void or a cash-out, but with a supervisor's PIN at that moment rather than by
 holding the permission.
+
+`10.170` replaces the legacy transfer, count, transfer-lot, and restock policies with fail-closed
+tenant checks when `bms.tenant_id` is missing. It does not backfill or expose any rows.
 
 **Inter-branch transfers & stock counts (`7.98__bms_stock_transfers_and_counts.sql`)** — `7.84` added
 `bms_locations` and `bms_inventory.location_id`, but there was no way to move goods between branches and
@@ -1039,7 +1263,8 @@ support intake from `/support`; it keeps the user-submitted contact/topic/messag
 metadata and trackable `updated_at` / `closed_at` timestamps. `support_ticket_comments` stores the
 internal notes and status transitions for `/admin/support-tickets`, preserving a readable history
 of what changed and why. The support tables are platform-wide rather than tenant-owned because
-they belong to ops/support, not a specific shop's business data.
+they belong to ops/support, not a specific shop's business data. Anonymous intake is rate limited
+before the insert (5 per sender address, 20 per IP per hour).
 
 **`bms_role_permissions`** — composite key `(tenant_id, role_id, permission)`; `permission` is a
 free-text string validated against the `BMS_PERMISSIONS` catalog in `lib/bms/permissions.ts`, not a
@@ -1049,6 +1274,14 @@ role; both `users.role` and `users.role_id` must agree, and missing role setup a
 Migration `10.121` upgrades only email-verified signup owners still on `Manager` when that shop
 has no Administrator and no later `user.update` audit for the owner. Other Manager accounts are
 left unchanged. The role change and its audit row are atomic, and the session version is bumped.
+The ordered `10.121` file now uses a transaction-local two-minute statement limit, five-second
+lock limit, and advisory lock. Retail Local accepts only the exact pre-timeout `10.121` checksums
+for installations that already applied it, preserving their ledger evidence; fresh installs run
+the bounded file in order. Migration `10.128` repeats the same guarded repair after `10.121`
+for older installations and is idempotent. After a failed HeidiSQL attempt, run `ROLLBACK;`
+alone in the same connection before rerunning the ordered sequence; see
+[the owner-repair runbook](owner-repair-rollout.md). A zero-row retry is valid when no eligible
+owner remains.
 Migration `7.78` seeds `user.view`/`user.manage` here for `Manager` in every tenant, which is what
 lets a shop owner manage their own staff; *which* users they may touch is a separate code-level role
 rank (`lib/bms/staffRoles.ts`) and is not stored in this table — see the RBAC section of
@@ -1210,8 +1443,20 @@ request authentication compares it with the live user row. `password_reset_token
 stores only a SHA-256 digest of the bearer token. The legacy plaintext `token` column remains
 nullable for migration compatibility but new code never writes or queries it.
 
-**`bms_audit_log`** — append-only, written via `audit(ctx, action, target, meta)`
-(`lib/bms/audit.ts`); failures to write are swallowed (never blocks the mutation that triggered it).
+**`bms_audit_log`** — append-only business audit. Required decisions use `insertAuditInTx()`
+(`lib/bms/audit.ts`) and roll back with the business write if audit fails. Legacy resolver
+`audit(ctx, action, target, meta)` remains best-effort and swallows failures.
+Migration `10.131` adds stable `actor_user_id`, actor/source/target classification, request and
+idempotency keys, and removes `UPDATE`/`DELETE` grants from `bms_app`. Required business audits use
+`insertAuditInTx()` on the same transaction; `audit(ctx)` remains best-effort for diagnostics.
+Migration `10.132` adds a tenant/legacy-text-actor/time index for exact UUID-text history lookups;
+`listAuditTimeline()` limits each source before merging them, then uses keyset cursors rather than
+offsets. This bounds the final merge even when the audit tables are large. The tables themselves
+are still unpartitioned and have no retention/archive policy; see the audit traceability capacity
+section before claiming ten-year operating readiness.
+`bms_security_events` records auth and sensitive-read events, including platform/unknown-tenant
+events that cannot fit `bms_audit_log.tenant_id NOT NULL`. See
+[audit traceability](audit-traceability.md) for guarantees and known gaps.
 The AI runtime writes `ai.tool_call` for every tool success, failure, denial, or proposal. Its meta
 contains only surface/outcome/permission/sensitivity/channel—not raw args, prompts, or customer PII.
 Successful AI writes also retain their normal domain action, while confirmed sensitive proposals
@@ -1310,6 +1555,18 @@ The FK intentionally prevents deleting a referenced check item: cleanup deletes 
 The authorized full-tenant purge is the exception: `deleteTenantRows()` nulls only the selected
 tenants' order-item links before deleting checks, inside the existing purge transaction. A failed
 purge restores these links; ordinary check operations cannot detach historical evidence.
+The same purge also nulls those tenants' `bms_orders.restaurant_check_id` links before deleting
+checks, releasing the reverse FK from migration `9.44` in that transaction.
+Before deleting checks, it deletes the selected tenants' QR service calls, proposals, sessions,
+table tokens and waitlist rows in FK order, then releases split/merge self-links. These actions
+remain inside the authorized whole-tenant purge transaction.
+The purge also clears member enrollment's `enrolled_shift_id` for the selected tenants after
+their orders are removed and before their POS shifts are removed (`9.38`); customer rows are
+deleted later in that same transaction.
+Before deleting users, the purge removes the selected tenants' pharmacy assessments and then
+protocols: assessments reference protocols without cascade, and reviewed protocols reference
+their reviewer without cascade. A reviewer still referenced by another tenant's clinical record
+blocks deletion; the purge never alters that other tenant's approval evidence.
 
 The old SKU/size/pack unique index now applies only to non-restaurant lines. Restaurant orders use
 unique `(order_id, restaurant_check_item_id)`, allowing different round snapshots for the same menu.
@@ -1797,6 +2054,170 @@ anti-repeat rule safe across phones and app instances. These rows are deliberate
 submission items: they never carry product data, prices, stock reservations or kitchen tickets.
 Staff transitions and their audit rows commit in one tenant transaction.
 
+Migration `10.154` adds separate food/beverage retail counter Kiosk tables:
+`bms_retail_kiosks` (one active hashed URL per branch),
+`bms_retail_kiosk_products` (explicit tenant/branch/SKU opt-in),
+`bms_retail_kiosk_submissions` (unique kiosk idempotency key, bounded JSON
+lines, quote fingerprints, PENDING/ACCEPTED/REJECTED/EXPIRED/SOLD, exact POS
+`order_id` FK), and `bms_retail_kiosk_devices` (one active branch maintenance
+identity with hashed credential and PIN). Each has tenant/location FKs, RLS,
+`bms_app` grants and revisions; the device revision trigger removes credential
+and PIN hashes. Locator RLS reads require their own transaction-local token or
+device hash GUC. `beginTenantTx()` protects writes and audit. `SOLD` is written
+inside normal POS settlement with exact order-line verification; submissions
+never create orders themselves. This migration and its DB behavior remain
+unverified on a restored throwaway database and are **not** a rollout signal.
+
+Migration `10.144` adds `bms_restaurant_kiosks` and `bms_restaurant_kiosk_submissions` for
+branch-bound customer self-order screens. A kiosk row stores only the SHA-256 token digest and may
+be rotated or disabled by a PIN-authenticated floor manager. Its token selects the tenant and branch
+for public menu reads and bounded `PENDING` proposals; it never authorizes a POS mutation. The
+proposal freezes structured item codes and `DINE_IN`/`TAKEAWAY` intent, with a per-kiosk idempotency
+key and status `PENDING -> ACCEPTED | REJECTED | EXPIRED`. An unreviewed request reads as expired
+after 30 minutes and cannot be accepted or rejected after that point. Composite foreign keys bind
+the kiosk and accepted check to the same branch. `DINE_IN` acceptance requires staff to
+select an existing OPEN table check; `TAKEAWAY` acceptance opens a tableless check. Both paths add
+items, reserve stock and send the existing kitchen round in the staff transaction, then link the
+accepted check and write audit. Rotation/disable expires pending proposals in the same tenant
+transaction. The tables have tenant RLS, `bms_app` grants and revision triggers.
+Each submitted item also carries a server-derived catalog price evidence object in the same
+`items` JSONB; browsers do not supply that object. Staff preview recomputes prices and a SHA-256
+fingerprint that includes selected option names/prices and active modifier group selection rules.
+Acceptance resolves the quote on its order transaction's connection, checks frozen receipt unit
+prices and re-reads the quote before commit. A changed fingerprint is rejected. It also rechecks the selected
+dine-in check's version, table and opening time under the transaction lock. The recorded quote is
+not the settlement ledger; promotions, VAT and discounts remain in the ordinary POS order/payment.
+Android assisted review calls a stateless, versioned catalog quote endpoint. Its
+SHA-256 fingerprint binds the priced lines, branch and service mode. Submission
+recomputes it before creating a proposal and rejects a mismatch. This adds no
+checkout, reservation, payment-attempt or print-job table; the review quote is
+not persisted and does not reserve inventory.
+The existing `10.144` migration is not rewritten for these application-only fields. Migration
+`10.145` replaces its permissive RLS fallback: submissions require the tenant GUC, while an
+active kiosk locator may be read only when its token hash matches the transaction-local
+`bms.kiosk_token_hash` GUC. All proposal reads use a scoped tenant transaction. This policy and
+the public locator must be proven under `bms_app` on a disposable restored database before rollout.
+The admin restaurant-floor kiosk summary uses the same tenant-scoped read to count unexpired
+`PENDING` proposals and active URLs for a branch selected from the manager's allowed locations.
+It returns no token or token hash. Mobile device GraphQL lists proposals from the paired device's
+tenant/branch and requires cashier PIN, `pos.sell`, branch scope and an OPEN device shift for
+preview/accept/reject; all three call the same kiosk services as Web POS. No new table or payment
+ledger is introduced for these surfaces.
+
+Migration `10.146` adds `bms_restaurant_kiosk_devices` as a separate native
+Desktop Kiosk identity. Each row stores
+only a SHA-256 digest of a dedicated device credential and a bcrypt
+maintenance-PIN hash, PIN revision UUID, lock counter/time, revocation state and attribution.
+The public kiosk token is not a device credential. Tenant/location composite FK,
+`bms_app` grants and forced RLS apply. Without a tenant GUC, a transaction may
+locate only the active row matching `bms.kiosk_device_hash`; writes require the
+tenant GUC. Five wrong PIN attempts lock the row for 15 minutes under `FOR UPDATE`
+so concurrent attempts share one count. Device/PIN changes and lock/unlock write
+audit in the same transaction. The custom revision trigger removes both hashes
+from OLD snapshots, and revision RLS fails closed without a tenant GUC. The
+credential cannot perform a POS mutation or change the public kiosk URL.
+Local disposable restored-DB checks are recorded in the
+[Kiosk recheck](kiosk-recheck-2026-12-07.md); target DB and installer sign-off remain pilot gates.
+Migration `10.150` drops only the partial unique index that limited active
+devices to one per `(tenant_id, location_id)`. A branch may have multiple active
+screens with distinct IDs, labels, credentials and PIN state. The credential
+hash remains unique; tenant/location FK, forced RLS, grants and redacted
+revisions remain intact. The manager list is server paginated, sorts active
+devices first and counts active/total rows per branch. Existing device rows and
+the branch public URL are unchanged by this migration.
+
+Migration `10.147` adds a platform-owned `bms_kiosk_desktop_releases` catalog
+for immutable BMS Kiosk Windows x64 version/channel/file identities. Drafts
+record the private file id, size, SHA-256 and actual Authenticode verification
+result. Publish requires a valid signature and records publisher/time; hidden
+is terminal. The separate tenant-owned
+`bms_kiosk_desktop_release_branches` grants a published release to an active
+branch through a tenant/location composite FK. It has forced, fail-closed RLS,
+`bms_app` grants and revisions. Upload, publish, grant and hide decisions write
+audit in the same DB transaction as the decision. Download checks the grant,
+release state and stored-byte checksum, then streams the private file. No
+release is seeded by the migration. Local release DB checks are recorded in the
+[Kiosk recheck](kiosk-recheck-2026-12-07.md); target DB and signed-file verification
+still require pilot sign-off.
+
+Migration `10.148` adds `accepted_order_id` to the existing kiosk submission.
+The acceptance transaction stores the exact newly reserved order ID with the
+check link and audit before commit. A later kitchen round may replace the
+check's `current_order_id`; the acceptance ID remains immutable and does not
+claim to be the paid order. A tenant/location composite FK binds it to an
+order in the same branch, and a trigger requires it for new accept transitions
+while leaving older accepted rows NULL rather than guessing their history.
+The existing fail-closed RLS, `bms_app` grants and revision trigger cover the
+new column. A branch-scoped index on `split_from_check_id` supports the bounded
+manager trace's conservative split detection. The local disposable restored-DB Kiosk suite
+reapplied `10.148`; target-schema and operator sign-off remain pilot gates.
+
+Migration `10.149` adds append-only `bms_restaurant_kiosk_submission_items` to
+bind each newly accepted kiosk proposal line number to the exact restaurant
+check-item ID. The acceptance transaction inserts these links after the order,
+stock reservation, kitchen tickets and frozen-price checks, before its audit and
+commit. Tenant/location and tenant/item composite FKs plus an insert guard require
+the line to belong to the accepted check in that branch; unique keys prevent a
+line or check item being linked twice. The table has forced fail-closed tenant RLS,
+`bms_app` SELECT/INSERT only, and a scoped revision table. Later kitchen rounds
+may replace `current_order_id`, and split/merge may change an item's `check_id`;
+the immutable item ID resolves the current check/order/payment/return on read.
+No backfill guesses identities for legacy accepted requests. The local disposable
+restored-DB Kiosk suite reapplied `10.149`; target-schema and end-to-end trace
+sign-off remain pilot gates. Deploy this migration before the matching service and trace UI.
+
+Migration `10.153` adds nullable POS-confirmed display amount, check/order/version,
+timestamp and confirmer columns to `bms_restaurant_kiosk_submissions`. The public
+read must revalidate all of them against the current check and order. These fields
+are not a payment intent or money evidence; they expire after five minutes and
+are invalidated by split/merge, a later kitchen round, settlement, cancellation or
+an amount/version change. No new RLS surface is created; writes retain the table's
+tenant policy, POS cashier permission and same-transaction audit.
+
+Migration `10.155` adds nullable `device_id` to restaurant kiosk submissions with
+a composite `(tenant_id, location_id, device_id)` FK to the separately paired
+physical kiosk. A partial index supports tenant/branch/device trace reads. The
+existing forced tenant RLS and `bms_app` grants on the submission table apply;
+there is no new payment or receipt table. Only a native submission carrying an
+active same-branch device credential can set this field. Public URL and legacy
+submissions stay NULL. Deploy the migration before the matching native/API
+changes. Local fixture evidence is recorded in the
+[Kiosk recheck](kiosk-recheck-2026-12-07.md); target-schema FK/RLS sign-off remains open.
+
+Migration `10.156` adds nullable `request_fingerprint` to
+`bms_restaurant_kiosk_submissions`, constrained to a lowercase 64-character
+SHA-256 hex string. New assisted submissions bind their idempotency key to the
+normalized proposal and submitted catalog quote; legacy rows stay NULL for
+frozen-item replay comparison. It also adds
+`bms_locations.restaurant_kiosk_qr_enabled BOOLEAN NOT NULL DEFAULT FALSE`.
+These are existing tenant-owned tables with their existing RLS and grants; no
+payment attempt, stock reservation or print job table exists yet. There is no
+management writer for this flag and no runtime QR flow. The DB contract applies
+the migration twice and checks the default and constraint. It ran in the local
+disposable restored-DB fixture recorded in the
+[2026-12-07 Kiosk recheck](kiosk-recheck-2026-12-07.md); this does not prove a target database
+has the migration or grant production use.
+The Android/API assisted submit contract now carries quote version `1` as well
+as the quote fingerprint; its request digest uses a new format for that explicit
+version. Old saved bodies without a version preserve their earlier digest for
+replay. No schema change is needed beyond `10.156`. Guest status reads expire
+after 24 hours; the manager's branch-scoped trace remains available. Trace
+reads check the order void marker and count confirmed payments before labelling
+linked lines PAID; this is a read rule, not a new financial record.
+
+Migration `10.151` adds `bms_restaurant_kiosk_attract_media` for up to three
+branch-scoped still images shown only while an empty customer kiosk is idle.
+Rows reference a tenant-owned private `files` record, carry draft/published
+state and optional start/end times, and have forced tenant RLS with `bms_app`
+grants. A narrow tenant-GUC-checked definer function validates normalized
+private WebP bytes by file metadata before linking or publishing; the dedicated
+public media route rechecks kiosk URL binding, branch, publication, schedule,
+stored length and SHA-256 on every read. The generic file route blocks this
+file kind. Manager actions require `restaurant.floor.manage`, allowed branch
+scope and same-transaction audit. No order, price or POS state is stored here.
+Apply/reapply, RLS/grants/FKs and branch isolation still require a disposable
+restored-DB test before enabling the feature outside fixtures.
+
 `9.45` does not add a second payment or kitchen ledger. Split tender continues to write the normal
 POS payment allocations, and KDS polling reads the existing branch-scoped ticket rows. Its only
 schema addition is modifier catalog pricing plus the restaurant-specific RBAC seeds.
@@ -1948,7 +2369,7 @@ forced RLS. These rows — never a `FAKE-`/`SAMPLE-` prefix — decide what remo
 widens the `bms_onboarding_seed_runs` archetype CHECK to every archetype (restaurant seeding failed
 before it).
 
-## Retail Local installation and releases (`10.15`, `10.17`–`10.20`, `10.27`–`10.29`, `10.32`–`10.34`)
+## Retail Local installation and releases (`10.15`, `10.17`–`10.20`, `10.27`–`10.29`, `10.32`–`10.34`, `10.139`)
 
 - `10.15` `bms_local_installation`: database singleton written once by first-run provisioning, with RLS.
 - `10.17` adds licence type, commercial status, trial start/expiry and conversion columns to
@@ -1964,6 +2385,12 @@ before it).
 - `10.28` requires a well-formed `customer_reference` (CHECK `NOT VALID`); `10.29` adds `macos-x64`;
   `10.33` adds `windows-x86-legacy` restricted to `package_type = 'pos'`; `10.34` re-labels x86 POS
   installers that had been stored as `windows-x64`.
+- `10.139` derives package/platform/version only from canonical installer names. Conflicting legacy
+  rows are retained for audit but changed to `hidden`/not-latest; CHECK constraints prevent them from
+  becoming downloadable again. It never changes a Server row into POS. The migration also hides a
+  release whose `files.original_name`, stored filename/`relpath`, size, checksum or deletion state no
+  longer agrees with that identity. The application repeats those checks, verifies object presence
+  for discovery/listing, and streams a SHA-256 verification pass before opening the download stream.
 
 ## Retail Local license evidence control plane (`10.16`)
 
@@ -2268,6 +2695,11 @@ never revisits a completed event. Environment overrides keep precedence for the 
 deployment settings. `10.84` serializes each provider/model timeline and closes adjacent periods so
 future rates cannot overlap even when admins add them out of chronological order. Unknown model cost
 remains `NULL`; this table never grants AI entitlement.
+Tool-loop and pharmacy retries pass each provider response's token breakdown to finalization, so a
+multi-provider event uses the effective rate for each provider/model. A call with incomplete usage
+remains in `unpriced_provider_calls`; known costs from other calls remain a subtotal. Older callers
+that supply an explicit cost without per-response evidence retain that estimate and are labelled
+`CALLER_ESTIMATE` in event metadata.
 
 Operational reports, scheduled digests, restaurant ordering hours, menu reset boundaries, waitlist
 service dates, customer reservations, and pharmacy lot dates prefer the validated `timezone_code`.
@@ -2374,6 +2806,26 @@ reallocating prior receipts. Existing received stock and historical value entrie
 backfilled. The PO UI and GraphQL reader expose base, additional and landed unit costs plus the
 allocation evidence separately.
 
+### 10.137 — supplier package snapshot on purchase orders
+
+`bms_purchase_order_items` adds nullable `supplier_unit_name`,
+`supplier_unit_qty_ordered`, `base_qty_per_supplier_unit` and
+`supplier_unit_evidence`. All four are null for legacy/base-unit lines. A check constraint requires
+a complete sourced package snapshot and enforces `supplier_unit_qty_ordered ×
+base_qty_per_supplier_unit = qty_ordered`. Existing tenant RLS and `bms_app` grants apply to the
+columns. The PO creation service validates this before writing, freezes the values with the line,
+and includes them in the request fingerprint only when a conversion is supplied so legacy retries
+retain their old hash. Converted lines require an explicit base-unit cost and a stable create key.
+Receipts of converted lines require a stable staff/device retry key and supply integer supplier package count and base
+quantity; the service checks the frozen factor under the PO/line locks before stock, lot and
+`STOCK_IN` movement commit. Staff and POS receipt idempotency hashes include the package count;
+GraphQL POS, REST POS and Admin adapters forward it without trusting their own quantity preview.
+Staff receipt transactions lock the actor's allowed-location rows and return `BRANCH_FORBIDDEN`
+before stock changes when the default receiving branch is outside that scope. POS keeps the
+device-derived branch. Admin branch selection is not yet available for a differently scoped user.
+The quantity and cost ledger still use integer base units and per-base-unit cost. Supplier invoice,
+AP and fractional cost allocation are separate, unimplemented contracts.
+
 ## Restaurant pickup checkout audit (2026-10-22; no schema change)
 
 Existing `bms_orders.fulfillment_type = 'PICKUP'` (9.56) waives the shipping-address
@@ -2475,6 +2927,18 @@ lot, movement, value entry and decision audit use one tenant transaction. The ap
 integer grams because the existing inventory and movement quantities are integers; kg
 input is accepted to three decimal places without changing shared quantity columns.
 
+Migration `10.138` adds `bms_fish_late_cost_adjustments`, an append-only tenant-scoped value-only
+ledger for confirmed LIVE intake lines. The row stores the original line link, request key/hash,
+category, reviewed THB amount, reason/reference, actor/time, on-hand valuation before/after and
+quantity snapshot. Forced RLS and `bms_app` SELECT/INSERT grants apply; UPDATE/DELETE are revoked.
+On commit, the service locks the branch/SKU/size `bms_inventory_values` row and increases only
+its value/version if no later physical stock movement exists after the intake batch. The
+adjustment, value update and `fish.cost.adjust` audit are atomic. Existing intake rows, physical
+movements, lots and stock quantities remain unchanged. This records a current-value correction;
+historic SHIP/RETURN COGS entries are not rewritten. Deploy `10.138` before the application code.
+General sales reports that use frozen `bms_order_items.cost_amount_snapshot` remain a separate
+cost basis; this value-only correction flows to future physical valuation movements instead.
+
 ## Fish-dock owner evidence (`10.120`)
 
 `bms_fish_storage_counts` and its lines hold a human-confirmed READY/COLD_ROOM/OTHER split of
@@ -2488,3 +2952,132 @@ other customers/branches, unrelated SKU/size and over-committed grams. The ordin
 shipment, payment and AR tables remain authoritative. New rows have composite tenant foreign
 keys, forced tenant RLS and `bms_app` grants. Both creation and linking audit in the same tenant
 transaction. The sidecar has no implicit stock or money mutation.
+
+## Project quotations (`10.133`)
+
+`bms_sales_quotations` stores one immutable revision per row with `(tenant_id, quote_no,
+revision_no)` uniqueness, a root id, request-key/hash retry guard, branch/customer identity,
+human state transitions, VAT-inclusive money totals and a VAT settings snapshot. The current
+revision is unique per tenant/root; old revisions are `SUPERSEDED`. `bms_sales_quotation_lines`
+stores each exact SKU, variant, selling-pack quantity, integer base quantity, price and VAT
+category. Composite tenant FKs, forced tenant RLS and `bms_app` grants protect both tables.
+The additional `users.is_platform_admin` column-level read grant supports branch validation
+inside `beginTenantTx()` without exposing password columns. Approval, revision and conversion
+audit in their own transaction. `CONVERTED` links to a real order, whose ordinary stock,
+payment and tax rows remain authoritative; quotations never move or reserve stock.
+
+`10.134` adds `bms_orders.quote_site_address` and `retail_fulfillment_type` as conversion
+snapshots. The retail field is separate from restaurant `fulfillment_type`, so packing a
+retail order does not enqueue kitchen work. Delivery uses the stored site rather than a CRM
+default; pickup stock handover requires a separate confirmed operation. The schema does not
+yet represent line-level dispatch or a structured carrier destination for project sites.
+
+## Exact weighted-kilogram rates (`10.136`)
+
+`10.136` adds `bms_weighted_kg_prices`: one current revision per tenant/SKU/variant,
+with an integer satang rate per 1,000-gram basis, request key/hash, publisher and timestamp.
+A partial unique index selects the current revision. Tenant RLS and `bms_app` grants protect
+reads/writes. Publication locks the product, retires the prior current row, inserts a revision
+and audits in one tenant transaction. Orders snapshot the rate and revalidated prefix-22 labels
+in `bms_order_items.pricing_snapshot`; monetary authority stays `line_amount`. Retail-scale pilot
+only; it does not define a cut-length or web price contract.
+
+## Sourced product technical facts (`10.135`)
+
+`bms_product_technical_specs` has a tenant/variant/revision primary key, composite variant FK,
+forced RLS and `bms_app` grants. A draft and a published revision may coexist; unique partial
+indexes permit one of each per variant. New drafts do not withdraw an older published fact.
+Publication moves the previous published row to `SUPERSEDED` and marks the reviewed draft
+`PUBLISHED` in one tenant transaction with audit. Request key/hash makes staging retry-safe.
+Customer tools project only published facts and omit the source reference; drafts and previous
+revisions remain staff evidence, not customer claims.
+
+## Generated-report email attempts (`10.162`)
+
+`bms_report_email_attempts` claims one send per tenant, generated file id, and SHA-256
+hash of the normalized recipient. Its `CLAIMED`, `SENT`, and `UNKNOWN` states prevent
+concurrent confirms and blind retries after uncertain provider errors. The file id has no
+foreign key so deletion of an expired report cannot erase the retry guard. Tenant RLS,
+`bms_app` grants, and in-transaction claim/outcome audits protect the record. The table
+stores no recipient address; the existing mail log records delivery details.
+
+## Retail growth evidence (`10.165`–`10.168`)
+
+The merge reserved `10.164` for AI request history. Action Center moved from
+`10.164__bms_action_source_items.sql` to `10.168__bms_action_source_items.sql` with identical SQL.
+For Retail Local, the runner renames only a matching legacy ledger entry after validating its
+checksum. A mismatch stops the upgrade. Keep the AI entry intact. For manually managed databases,
+verify both filenames separately and apply the idempotent 10.168 migration in numeric order.
+Preserve existing source evidence. Check the table, indexes, tenant policy and grants before rollout.
+
+`10.168` adds `bms_action_source_items`, unique by tenant, source type and exact source id, and
+by tenant and action. Payment-slip and packing-order actions retain their first-seen identity
+across refreshes. Resolution records the checked source state; an Action Center status alone
+does not settle payment or ship an order. The source-only work queue filters by the persisted
+`location_id` and current staff branch grants; aggregate actions without trustworthy branches
+remain restricted to whole-shop staff.
+
+`10.165` adds `bms_purchase_suggestion_previews`. A ten-minute, actor-bound JSON evidence
+snapshot and SHA-256 hash guard PO confirmation. Confirmation rechecks branch access, supplier
+mapping and inventory intelligence before calling the existing purchase service in a tenant
+transaction. A preview never moves or receives stock.
+Confirmation also rechecks that the branch remains active inside that transaction. The pilot
+accepts only verified one-to-one supplier packs (`pack_qty=1`); other conversions require review.
+
+`10.166` adds tenant-bound return-request tokens, requests, events and private image evidence.
+Tokens are hashed and purpose-bound; rotation revokes older links. A unique active request per
+order line and sold-minus-returned-minus-pending quantity checks prevent over-requesting.
+Staff review changes request state only; `RETURN_RECORDED` needs a verified POS return line or
+completed OMS return. Refund status is not inferred from request status.
+Issuing a private link requires a recent exact inbound request from the order customer's linked
+LINE identity; a staff checkbox alone cannot create one. The audit records message and
+conversation references without copying the customer's text.
+`bms_order_items.id` and `bms_order_open_items.id` are `BIGSERIAL`: POS receipt,
+partial-return and restaurant cancellation adapters carry their IDs as decimal GraphQL `ID`
+strings (open items use a negative string). The return service uses the same canonical ID for
+locked-line lookup, pricing, replay, stock/return rows and credit-note VAT allocation; it never
+rounds an int8 through JavaScript `Number`. This is an application contract and adds no migration.
+
+`10.167` adds explicit LINE marketing consent evidence, campaigns, recipient decisions and
+append-only campaign events. One customer can enter at most one campaign per Bangkok month.
+Approval rechecks opt-out and channel state; send claims are durable and uncertain attempts are
+never blindly retried. `SENT_TO_PROVIDER` means provider acceptance only, not delivery. The
+`BMS_RETENTION_SEND_ENABLED` flag is false by default in all Web compose profiles.
+Consent version `marketing-v2` requires an exact staff-sent opt-in prompt and exact inbound
+customer reply in the same linked LINE conversation, after provider acceptance of the prompt.
+Earlier staff-asserted versions are ineligible for sending. Cohort outcome uses the same
+completed POS allocation and refunded-payment cap as the sales report; pending and unverified
+external refunds remain outside the known net figure.
+
+All ten new tables have tenant ids, forced RLS, tenant policies and `bms_app` grants. The
+event sequences grant `USAGE` and `SELECT` to `bms_app`. These migrations were syntax and RLS
+checked on a synthetic disposable PostgreSQL schema; restored-schema and production rollout
+are separate gates.
+
+## Private UI journey reviews (`10.169`)
+
+`bms_ui_journey_reviews` stores curated published manifests and revocation state;
+`bms_ui_journey_assets` stores their private image/evidence bytes. These are platform-owned
+artifacts, not tenant business rows. Only DB-verified platform admins may use the dedicated
+service/routes; assets never use `/api/files` or `public/`. Publishing and revocation write a
+tenant-scoped audit row in the same `beginTenantTx` transaction as the review change. The
+25 MiB per-review limit bounds each PostgreSQL bytea bundle; the audit uses the platform
+administrator's home tenant even during acting-tenant drill-down. Physical retention is not
+automated yet, so rollout needs an operator retention policy. Migration presence is not approval
+to publish real customer captures.
+The stored manifest's `reviewer` is replaced with the authenticated publisher ID at publication;
+the uploaded file cannot name an arbitrary reviewer as an authority.
+
+## One-time POS pairing codes (`10.170`)
+
+`bms_pos_pairing_codes` holds a SHA-256 hash of each short-lived pairing code (`code_hash`, 64 hex
+characters, unique), never the code itself, with `tenant_id`, `device_id`, `created_by`,
+`expires_at`, `consumed_at` and `revoked_at`. CHECKs keep expiry at most 30 minutes after creation
+and forbid a row that is both consumed and revoked; a partial unique index allows one open code per
+device. RLS is ENABLE + FORCE with the standard `bms.tenant_id` policy; `bms_app` gets SELECT,
+INSERT and UPDATE (no DELETE: expired rows stay as evidence). Redeem looks up the tenant by hash
+before entering the tenant transaction, then consumes the code and rotates
+`bms_pos_devices.token_hash` in that transaction with its audit row. Not in schema-readiness: only
+pairing reads the table, and it fails closed without it. Rollback: `DROP TABLE
+bms_pos_pairing_codes` after reverting the code; device tokens are unaffected. See
+[local-pos-server-lan.md](local-pos-server-lan.md) M2.

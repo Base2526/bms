@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "../apps/web/node_modules/typescript/lib/typescript.js";
 import { buildReturnFinancialSnapshot as build, readReturnFinancialSnapshot as parse } from "../apps/web/lib/bms/returnFinancialSnapshot.ts";
 import { inspectSalesEvidence } from "../apps/web/lib/bms/salesEvidenceMath.ts";
+import { matchesPosReturnReplayLines, parsePosReturnOrderItemId } from "../apps/web/lib/bms/posReturnReplay.ts";
 import { MIGRATIONS } from "./schemaReadiness.mts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -145,13 +147,13 @@ test("migration is additive, immutable, rerunnable, no backfill; readiness cover
 
 // Execute the actual exported processPosReturn body, with strict SQL/dependency doubles.
 // This proves orchestration/rollback requests, not PostgreSQL locking or RLS.
-function harness() {
-  const controls = { fail: "", exact: true, online: false, method: "CARD", noPayments: false, returnBranch: "branch-a", drawer: 1000, sourceLots: [] as any[] };
+function harness(orderItemId = "1") {
+  const controls = { fail: "", exact: true, online: false, method: "CARD", noPayments: false, returnBranch: "branch-a", drawer: 1000, sourceLots: [] as any[], approvalRequired: false };
   let state: any = { returns: [], items: [], allocations: [], audits: [], movements: [], stock: 0, lots: [], returnedLots: [], inheritedHolds: [] }, backup: any = null;
   const calls: string[] = []; let releases = 0, credits = 0;
   const result = (rows: any[] = []) => ({ rows, rowCount: rows.length });
   const input: any = { tenantId: "tenant-a", orderId: "order-a", deviceId: "device-a", shiftId: "shift-a", actorUserId: "user-a",
-    mode: "PARTIAL", lines: [{ orderItemId: 1, packQty: 1 }], idempotencyKey: "key-a" };
+    mode: "PARTIAL", lines: [{ orderItemId, packQty: 1 }], idempotencyKey: "key-a" };
   const client = { release() { releases++; calls.push("RELEASE"); }, async query(sql: string, p: any[] = []) {
     calls.push(sql);
     if (sql === "BEGIN") { backup = structuredClone(state); return result(); }
@@ -164,10 +166,11 @@ function harness() {
       pos_device_id: input.deviceId, location_id: "branch-a", total_amount: "310.00", shipping_fee: "20.00", rounding_amount: "-0.25", discount_amount: "0.00",
       coupon_id: null, fulfillment_type: "DELIVERY", extra_total: "10.00", extra_taxable: "10.00", taxable_amount: "330.00", exempt_amount: "0.00", vat_amount: "21.59" }]);
     if (sql.includes("FROM bms_tax_documents") && sql.includes("adjustment_kind")) return result();
-    if (sql.includes("FROM bms_order_items oi") && sql.includes("FOR UPDATE")) return result([{ id: "1", qty: 3, pack_qty: null, pack_unit_price: null,
+    if (sql.includes("FROM bms_order_items oi") && sql.includes("FOR UPDATE")) return result([{ id: orderItemId, qty: 3, pack_qty: null, pack_unit_price: null,
       product_sku: "MEAL", size: "BOWL", unit_price: "100.00", receipt_unit_price: "100.00", line_amount: "300.00", pricing_snapshot: {}, vat_category: "V",
       stock_consumption_version: 2, restaurant_check_item_id: "check-item", returned_pack_qty: String(state.items.reduce((a: number, r: any) => a + r.pack_qty, 0)),
       returned_refund_amount: String(state.items.reduce((a: number, r: any) => a + r.refund_amount, 0)) }]);
+    if (sql.includes("FROM bms_order_open_items oi") && sql.includes("ORDER BY oi.id")) return result();
     if (sql.includes("FROM bms_product_menu_unavailability")) return result();
     if (sql.includes("financial_snapshot AS snapshot")) {
       assert.deepEqual(p, ["tenant-a", "order-a"]); assert.match(sql, /LIMIT 1001/);
@@ -175,8 +178,9 @@ function harness() {
     }
     if (sql.includes("INSERT INTO bms_pos_returns")) {
       if (controls.fail === "snapshot") throw new Error("snapshot write failed");
-      const r = { id: `return-${state.returns.length + 1}`, key: p[8], order_id: p[1], pos_device_id: p[2], shift_id: p[3], return_mode: p[6], refund_amount: p[7],
-        created_at: "2026-10-15T00:00:00Z", preferred_refund_method: p[14], sale_location_id: p[16], return_location_id: p[17], cross_branch: p[18], financial_snapshot: JSON.parse(p[19]) };
+      const r = { id: `return-${state.returns.length + 1}`, key: p[8], order_id: p[1], pos_device_id: p[2], shift_id: p[3], return_mode: p[6], is_void: p[10], refund_amount: p[7],
+        created_at: "2026-10-15T00:00:00Z", preferred_refund_method: p[14], sale_location_id: p[16], return_location_id: p[17], cross_branch: p[18], financial_snapshot: JSON.parse(p[19]),
+        request_hash: p[20], note: p[9], returned_by: p[4], approved_by: p[5] };
       assert.ok(backup); assert.ok(parse(r.financial_snapshot, r.refund_amount.toFixed(2))); state.returns.push(r); return result([r]);
     }
     if (sql.includes("INSERT INTO bms_pos_return_items")) {
@@ -185,6 +189,7 @@ function harness() {
       state.items.push(r); return result([r]);
     }
     if (sql.includes("SELECT order_item_id, pack_qty, refund_amount FROM bms_pos_return_items")) return result(state.items.filter((r: any) => r.pos_return_id === p[1]));
+    if (sql.includes("FROM bms_pos_return_open_items") && sql.includes("AS order_item_id")) return result();
     if (sql.includes("FROM bms_pos_refund_allocations") && !sql.includes("FROM bms_payments")) return result(state.allocations.filter((r: any) => r.pos_return_id === p[1]));
     if (sql.includes("FROM bms_order_stock_lines")) return result([{ product_sku: "INGREDIENT", size: "BASE", qty: 3 }]);
     if (sql.includes("FROM bms_order_item_lots")) return result(controls.sourceLots);
@@ -217,15 +222,17 @@ function harness() {
     throw new Error(`Unexpected SQL: ${sql}`);
   } };
   const deps: any = {
+    crypto,
     getClient: async () => client, beginTenantTx: async (c: any, tenant: string, options: any) => {
       assert.equal(tenant, "tenant-a"); assert.equal(options.editorId, "user-a"); await c.query("BEGIN");
-    }, COUNTER_RETURN_UNSUPPORTED_CHANNELS: new Set(), cashierHasPermissionInTx: async () => true,
+    }, COUNTER_RETURN_UNSUPPORTED_CHANNELS: new Set(), cashierHasPermissionInTx: async (_client: any, _tenant: string, userId: string, permission: string) =>
+      permission === "pos.return.cross_branch" || userId === "user-a",
     normalizePricingSnapshot: () => ({}), missingGiftReturns: () => [], isSaleTimePricingSnapshot: () => controls.exact,
     priceRemainingLines: (lines: any[], requested = new Map()) => {
       const priced = lines.map(l => ({ id: l.id, remainingPackQty: l.packQty - l.returnedPackQty - (requested.get(l.id) ?? 0),
         amount: 100 * (l.packQty - l.returnedPackQty - (requested.get(l.id) ?? 0)) }));
       return { lines: priced, pricingSubtotal: priced.reduce((n: number, l: any) => n + l.amount, 0) };
-    }, buildReturnFinancialSnapshot: build, approvalRuleForRefundAmount: () => ({ requiredPermission: null }),
+    }, buildReturnFinancialSnapshot: build, approvalRuleForRefundAmount: () => ({ requiredPermission: controls.approvalRequired ? "payment.refund" : null }),
     orderRefundPaymentsForAllocation: (rows: any[]) => rows, mapRefundAllocation: (r: any) => r,
     drawerExpectedInTx: async () => controls.drawer, getVatSettings: async () => ({ blindClose: true }),
     recordMovement: async (_c: any, movement: any) => { assert.ok(backup); state.movements.push(movement); },
@@ -236,7 +243,7 @@ function harness() {
     cancelPickupQueueForOrderInTx: async () => {},
     RESTAURANT_CANCELLATION_CAUSES: ["CUSTOMER_CHANGED_MIND"],
     ensurePosReturnCreditNote: async () => { assert.equal(backup, null); assert.equal(calls.at(-1), "RELEASE"); credits++; return null; },
-    toISO: (v: any) => v,
+    toISO: (v: any) => v, matchesPosReturnReplayLines, parsePosReturnOrderItemId,
   };
   const source = read("apps/web/lib/bms/pos.ts");
   const start = source.indexOf("export async function processPosReturn(");
@@ -260,6 +267,42 @@ test("real return flow persists snapshot and audit atomically; retries do not wr
   h.controls.fail = "snapshot";
   assert.equal((await h.run()).replayed, true); assert.deepEqual(h.state(), before);
   assert.deepEqual(h.counts(), { releases: 2, credits: 2 });
+});
+
+test("return retry rejects a changed note and never attributes approval to an unqualified user", async () => {
+  const h = harness();
+  h.controls.approvalRequired = true;
+  const input = { approvedByUserId: "user-b", note: "original" };
+  assert.equal((await h.run(input)).status, "PARTIAL_RETURNED");
+  assert.equal(h.state().returns[0].approved_by, "user-a");
+  const before = structuredClone(h.state());
+  assert.equal((await h.run(input)).replayed, true);
+  assert.equal((await h.run({ ...input, note: "changed" })).status, "IDEMPOTENCY_CONFLICT");
+  assert.deepEqual(h.state(), before);
+});
+
+test("legacy return replay cannot substitute a different approver", async () => {
+  const h = harness();
+  h.controls.approvalRequired = true;
+  const input = { note: "legacy approval" };
+  assert.equal((await h.run(input)).status, "PARTIAL_RETURNED");
+  h.state().returns[0].request_hash = null;
+  assert.equal((await h.run(input)).replayed, true);
+  assert.equal((await h.run({ ...input, approvedByUserId: "user-b" })).status, "IDEMPOTENCY_CONFLICT");
+});
+
+test("POS return preserves a BIGSERIAL line id beyond JavaScript's safe integer in commit and replay", async () => {
+  const id = "9007199254740993";
+  const h = harness(id);
+  const first = await h.run();
+  assert.equal(first.status, "PARTIAL_RETURNED");
+  assert.deepEqual(first.returnedItems.map((item: any) => item.orderItemId), [id]);
+  assert.equal(h.state().items[0].order_item_id, id);
+  const replay = await h.run();
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.returnedItems.map((item: any) => item.orderItemId), [id]);
+  assert.equal((await h.run({ lines: [{ orderItemId: "9007199254740992", packQty: 1 }] })).status,
+    "IDEMPOTENCY_CONFLICT");
 });
 
 test("real partial then full return preserves refunded money and freezes auxiliaries exactly once", async () => {
@@ -337,6 +380,8 @@ test("cross-branch return keeps sale and receiving branches, requires distinct a
 test("replay conflicts cannot replace persisted evidence", async () => {
   const h = harness(); await h.run(); const before = structuredClone(h.state());
   assert.equal((await h.run({ orderId: "foreign-order" })).status, "IDEMPOTENCY_CONFLICT");
+  assert.equal((await h.run({ lines: [{ orderItemId: 1, packQty: 2 }] })).status, "IDEMPOTENCY_CONFLICT");
+  assert.equal((await h.run({ isVoid: true })).status, "IDEMPOTENCY_CONFLICT");
   assert.deepEqual(h.state(), before);
 });
 

@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron/renderer");
 
+// Mirrors MAX_QUEUE_DISPLAYS in src/display-policy.mjs (a sandboxed preload cannot import it).
+// The main process validates the list again; this only bounds what crosses the bridge.
+const MAX_QUEUE_DISPLAYS = 32;
+
 const refreshListeners = new Set();
 ipcRenderer.on("bms-pos:refresh-data", (_event, requestId) => {
   const listeners = Array.from(refreshListeners);
@@ -27,11 +31,22 @@ contextBridge.exposeInMainWorld("bmsDesktop", {
   pair: (input) => ipcRenderer.invoke("bms-pos:pair", {
     serverUrl: typeof input?.serverUrl === "string" ? input.serverUrl : "",
     pairingInput: typeof input?.pairingInput === "string" ? input.pairingInput : "",
+    confirmedCaPin: typeof input?.confirmedCaPin === "string" ? input.confirmedCaPin : "",
   }),
   getSetupAdminTarget: () => ipcRenderer.invoke("bms-pos:setup-admin-target"),
   openSetupAdmin: () => ipcRenderer.invoke("bms-pos:open-setup-admin"),
   retryStartup: () => ipcRenderer.invoke("bms-pos:retry-startup"),
   changeServer: () => ipcRenderer.invoke("bms-pos:change-server"),
+  getDiagnosticSummary: () => ipcRenderer.invoke("bms-pos:get-diagnostic-summary"),
+  exportDiagnostics: () => ipcRenderer.invoke("bms-pos:export-diagnostics"),
+  recordDiagnostic: (input) => ipcRenderer.invoke("bms-pos:record-diagnostic", {
+    action: input?.action, code: input?.code, route: input?.route,
+    httpStatus: input?.httpStatus, durationMs: input?.durationMs,
+    nativeCode: input?.nativeCode, outcome: input?.outcome,
+    correlationId: input?.correlationId, serverResponded: input?.serverResponded,
+    previousState: input?.previousState, nextState: input?.nextState,
+    status: input?.status,
+  }),
   getDeviceToken: () => ipcRenderer.invoke("bms-pos:get-device-token"),
   getStorageNamespace: () => ipcRenderer.invoke("bms-pos:get-storage-namespace"),
   openAdmin: () => ipcRenderer.invoke("bms-pos:open-admin"),
@@ -84,11 +99,33 @@ contextBridge.exposeInMainWorld("bmsDesktop", {
     return () => ipcRenderer.removeListener("bms-pos:customer-display-state-changed", handler);
   },
   getQueueDisplayState: () => ipcRenderer.invoke("bms-pos:get-queue-display-state"),
+  getQueueWindowPresentation: () => ipcRenderer.invoke("bms-pos:get-queue-window-presentation"),
+  getQueueWindowFullscreen: () => ipcRenderer.invoke("bms-pos:get-queue-window-fullscreen"),
+  setQueueWindowFullscreen: (desired) => ipcRenderer.invoke("bms-pos:set-queue-window-fullscreen", desired === true),
+  onQueueWindowFullscreenChanged: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const handler = (_event, fullscreen) => listener(fullscreen === true);
+    ipcRenderer.on("bms-pos:queue-window-fullscreen-changed", handler);
+    return () => ipcRenderer.removeListener("bms-pos:queue-window-fullscreen-changed", handler);
+  },
+  onQueueWindowPresentationChanged: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const handler = (_event, state) => listener(state);
+    ipcRenderer.on("bms-pos:queue-window-presentation-changed", handler);
+    return () => ipcRenderer.removeListener("bms-pos:queue-window-presentation-changed", handler);
+  },
   openQueueDisplayPreview: () => ipcRenderer.invoke("bms-pos:open-queue-display-preview"),
   closeQueueDisplayPreview: () => ipcRenderer.invoke("bms-pos:close-queue-display-preview"),
   setQueueDisplayConfig: (input) => ipcRenderer.invoke("bms-pos:set-queue-display-config", {
     mode: typeof input?.mode === "string" ? input.mode : "",
     targetDisplayId: typeof input?.targetDisplayId === "string" ? input.targetDisplayId : null,
+  }),
+  setQueueDisplaysConfig: (input) => ipcRenderer.invoke("bms-pos:set-queue-displays-config", {
+    mode: typeof input?.mode === "string" ? input.mode : "",
+    displayCount: input?.displayCount,
+    targetDisplayIds: Array.isArray(input?.targetDisplayIds)
+      ? input.targetDisplayIds.slice(0, MAX_QUEUE_DISPLAYS).map((id) => typeof id === "string" ? id : "") : null,
+    audioDisplayId: typeof input?.audioDisplayId === "string" ? input.audioDisplayId : null,
   }),
   setExternalDisplayRole: (input) => ipcRenderer.invoke("bms-pos:set-external-display-role", {
     role: input?.role === "customer" || input?.role === "queue" ? input.role : "",

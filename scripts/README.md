@@ -1,5 +1,135 @@
 # scripts/ — ชุดเทสและเครื่องมือตรวจของ repo นี้
 
+## Browser smoke runner (Playwright and raw Chrome)
+
+The authoritative per-file audit is [browser-smoke-catalog.json](browser-smoke-catalog.json).
+`node scripts/run-browser-smokes.mjs --check` compares every `*-browser-smoke.mjs` on disk with
+that explicit catalog and fails for a new, unreviewed file. `--list` prints each file's group,
+browser, server and real-write classification. Being listed is **not** a passing test result.
+
+Install from a clean checkout (Node 22; use `--with-deps` on Linux CI):
+
+```text
+cd packages/realtime && npm ci --omit=dev
+cd ../../apps/web && npm ci
+npm run browser:install
+cd ../..
+node scripts/run-browser-smokes.mjs --group pr
+```
+
+`apps/web` declares Playwright and `fast-png` as development dependencies. The runner uses the
+Chromium/Firefox binaries pinned by that Playwright version (legacy `channel: "chrome"` calls
+resolve to bundled Chromium inside this runner). It builds Web
+with the repository's Webpack option, starts a loopback-only Next server on port 3217, supplies
+the installed Playwright package to both ESM and CommonJS scripts, runs each cataloged PR smoke,
+and stops its server. Set `BMS_BROWSER_PORT` to another unused loopback port if needed. Run one
+file with `node scripts/run-browser-smokes.mjs --name kiosk-learning-browser-smoke`; after an
+already completed `npm run build`, `--skip-build` avoids rebuilding. PR fixtures intercept browser
+APIs and the runner points Web's PostgreSQL/Redis hosts at closed loopback ports. It supplies a
+fake GA4 ID and test-only tax-request configuration for the SEO/receipt form fixtures; neither
+uses a customer account or production origin. They do not prove
+real payment, stock, database, provider or OS-shell behavior.
+
+Every run writes a per-script latest `result.json` and `run.log` under ignored
+`.test-output/browser-smokes/`, plus an immutable `attempts/<timestamp>-<pid>/` with that run's
+result and log. On failure, Playwright contexts retain a final screenshot and trace ZIP inside
+that attempt's `captures/` folder; the two raw-Chrome CDP scripts retain screenshots. A successful
+retry removes only its own captures and preserves prior failed attempts. The PR gate runs this group after `npm run build` and uploads
+only this browser evidence when the job fails. The runner never silently skips a failed script.
+
+For an explicit UI Journey Review capture, pass `--review` with `--name` (or `--group`):
+successful attempts then retain private screenshots/traces under `.test-output/browser-smokes/`.
+The default runner and `npm run gate` still delete success captures. Named step captures currently
+exist in the checkout invalid-link, POS stock-rejection, retail Kiosk uncertain-retry and
+restaurant Kiosk staff-handoff smokes.
+Use `node scripts/ui-journey/assemble.mjs <attempt> --surface <surface> --flow <flowId>` to create `journey.json`
+with the registry's explicit unverified gaps,
+then `node scripts/ui-journey/cli.mjs build <attempt>/journey.json --output .test-output/ui-journey/<new-directory>`
+and `node scripts/ui-journey/cli.mjs preview .test-output/ui-journey/<new-directory>` to inspect
+it on loopback. `pack.mjs` creates a private JSON bundle for the separate platform-admin import
+page; inspect all image pixels and metadata before publishing. See [the review plan](../docs/testing/ui-journey-review-plan-th.md).
+`node scripts/ui-journey/coverage.mjs` writes the private check inventory and explicit flow
+registry from `scripts/ui-journey/flows.json` to `.test-output/ui-journey/coverage.json`.
+`test-candidate` means only that a relevant check exists; `partial-fixture-capture` is limited
+to the named captured states; `not-covered` names a flow without a review capture.
+For an optional revision-matched backend node, run
+`node scripts/ui-journey/run-check.mjs <pure-contract-name> --output .test-output/ui-journey/checks/<new-result>.json`
+after the browser capture, then add `--check-result <result.json>` to `assemble.mjs`. A pure
+contract is labelled as such; DB and hardware gaps remain open.
+`learning-center-browser-smoke.mjs` visits more than 200 language/viewport/page combinations;
+its cataloged 15-minute ceiling is longer than the 5-minute default, while each Playwright wait
+still has its own short timeout.
+
+Real-server groups run **only** with `BMS_BROWSER_DISPOSABLE=1` and their dedicated fixtures:
+
+| Command | Required isolated environment | Guard and setup |
+| --- | --- | --- |
+| `node scripts/run-browser-smokes.mjs --group isolated-checkout` | Docker and the pinned Chromium binary; no external database or account | Set `BMS_BROWSER_DISPOSABLE=1`. Runner creates a fresh labelled PostgreSQL 16 tmpfs container on `127.0.0.1:55443`, loads only `checkout-browser-fixture.sql` synthetic rows, checks DB marker and `app` role, builds/starts Web on `localhost:3218`, and stops/removes both. Use `--skip-build` only after a compatible production build. |
+| `node scripts/run-browser-smokes.mjs --group isolated-retail` | [labelled Retail Local clone](../docs/architecture/retail-local-commercial-test.md), PostgreSQL/Redis, two Web ports, Go for licence rehearsal | `localState()` verifies the labelled container and `bms_retail_local_commercial_test`; runner builds and starts/stops Web on 3011/3012 |
+| `node scripts/run-browser-smokes.mjs --group isolated-installer` | `bms_installer_reports_test` and synthetic admin fixture | loopback DB on a nondefault port with the disposable DB marker; runner uses test JWT secret and Web :3107 |
+| `node scripts/run-browser-smokes.mjs --group isolated-monthly` | `bms_freemium_test`, platform/shop admin fixtures, dedicated `BMS_SMOKE_JWT_SECRET` | loopback DB on a nondefault port with the disposable DB marker; runner starts Web :3007 |
+| `node scripts/run-browser-smokes.mjs --group isolated-costing` | disposable `live-costing-<uuid>@example.invalid` account JSON in `BMS_LIVE_COSTING_FIXTURE`, local Docker Caddy HTTPS origin in `BMS_SMOKE_URL` | scripts pin DNS to loopback and verify the server address; the externally managed stack must be running |
+
+The separate manual [browser-isolated workflow](../.github/workflows/browser-isolated.yml)
+runs `isolated-checkout` on GitHub's disposable Ubuntu runner and uploads its synthetic failure
+screenshots/traces for three days; its signed link is invalid after the tmpfs database is removed. The other isolated groups require
+a self-hosted runner labelled `bms-disposable-browser`; there is no production fallback.
+Configure its test-only variables/secrets and provision the fixture before dispatching a group.
+It deliberately uploads no private traces, logs, state files or account credentials. For local
+installer/monthly runs, the runner also requires a loopback `POSTGRES_HOST`, a nondefault
+`POSTGRES_PORT`, and the exact test DB name in the table. The fixture provisioner must run
+`ALTER DATABASE bms_installer_reports_test SET bms.browser_disposable = 'bms_installer_reports_test'`
+or the corresponding statement for `bms_freemium_test` **on the disposable instance**; the runner
+connects and checks that marker before starting Web. Never point these commands at a customer
+tenant. The three costing scripts and the Retail Local integration/rehearsal scripts perform real
+writes; `retail-local-commercial-browser-smoke.mjs` reads the real release fixture but intercepts
+its lead submission.
+
+The catalog additionally records two real Retail Local browser programs without the `-smoke`
+suffix; `isolated-retail` runs them too. `node scripts/board-game-analytics-browser-preview.mjs`
+starts an interactive fixture preview on loopback :3108, not an automated assertion. Reconcile route/workflow coverage with
+[browser-smoke-coverage.md](../docs/testing/browser-smoke-coverage.md); a file count is not proof
+that a feature or integration works end to end.
+
+The `isolated-retail` account smoke signs in as a synthetic account, checks post and
+notification ownership, verifies a mixed-owner delete leaves both rows intact and cleans up
+its test records. The live dashboard smoke exercises the store admin's permission query and
+six reads at desktop and mobile widths. The guide smoke needs a provisioned local installation
+bound to the synthetic shop and POS device. Run these against the labelled disposable stack
+with `BMS_BROWSER_DISPOSABLE=1`. The account and system health checks restore the fixture
+language after testing. Avoid running them concurrently with another test using the same login.
+
+
+The signed checkout smoke uses a real SSR read from its ephemeral PostgreSQL database. It verifies
+the signed bearer link and cross-tenant/tamper denial in Thai/English at 1280/390 px, order item and
+server total, no receiving account, zero mutation requests, and zero payment rows. Its deliberately
+small SQL fixture is for this read path only; it does not prove full migrations, payment submission,
+shipping recalculation, provider settlement or customer tenancy on a production-shaped schema.
+
+- `node scripts/web-security-header-smoke.mjs http://127.0.0.1:3114`: read-only
+  HTTP smoke of a running production Web build. Checks nonce CSP, framing,
+  referrer and permissions headers on public/admin/checkout/POS/kiosk pages,
+  API policy isolation and escaped search parameters. Pass the deployed HTTPS
+  origin plus `--expect-proxy` to require Caddy HSTS and nosniff as well. The
+  matching pure contract is `web-document-security`.
+
+- `node scripts/android-kiosk-manual-browser-smoke.mjs`: local Next server at
+  `BMS_SMOKE_URL` (default `http://localhost:3217`), real Chrome with synthetic admin API
+  responses. Checks the Android Kiosk pilot warning in `/admin/manual` in Thai and English at
+  1440/390 px and rejects page overflow. The catalog runner uses pinned Playwright Chromium
+  for both this and the retail kiosk CDP fixture. Direct runs use installed Chrome by default
+  and accept a custom executable via `BMS_CHROME_PATH`.
+  Screenshots go under ignored `apps/kiosk-android/build/manual-browser/`; no POS request is sent.
+
+- `node scripts/kiosk-learning-browser-smoke.mjs`: local Next server at `BMS_SMOKE_URL`
+  (default `http://localhost:3217`), optional `BMS_PLAYWRIGHT_MODULE`. Checks the public
+  Kiosk lessons and rehearsal guide at 1440/390 px in Thai/English for a visible title and
+  no horizontal overflow. The only intercepted API is anonymous auth; no POS write occurs.
+
+- `node scripts/retail-kiosk-uncertain-browser-smoke.mjs`: local Playwright fixture for
+  a Retail Kiosk `409 CONFLICT`. It verifies that retry sends the exact frozen request
+  body/key and two idle minutes mask the previous guest's cart in Thai and English.
+
 - `node scripts/playground-denial-browser-smoke.mjs`: local synthetic AI Playground smoke at
   `BMS_SMOKE_URL` (default `http://127.0.0.1:3000`), with optional `BMS_PLAYWRIGHT_MODULE`.
   Chrome and Firefox at 1280/390 px verify 403 and 413 show useful errors without inventing an
@@ -84,11 +214,39 @@ editing `inventoryNarration.ts`, run `inventory-narration-export.mts`, then
 `generate-inventory-thai-audio.py --model-dir .test-output/fastthai-model`. Commit the generated
 Inventory manifest, MP3 files and provenance together; the learning-center contract checks every cue.
 
-The four business learning flows use that same pinned voice. After editing
+Five business learning flows use that same pinned voice. The pet-supply flow currently has
+text and a diagram but no recorded narration. When editing a recorded flow in
 `lib/learning/businessGuideFlow.ts`, run `business-guide-narration-export.mts`, then
 `generate-business-guide-thai-audio.py --model-dir .test-output/fastthai-model`. Commit
 `businessThaiAudio.json`, the MP3 files and their provenance together; the learning-center contract
-checks that every Thai cue has a verified recording.
+checks that every Thai cue in those recorded flows has a verified recording.
+
+The twenty-baht shop pilot uses the same recorded player and voice. Export its five public captions
+with `node apps/web/node_modules/tsx/dist/cli.mjs scripts/twenty-baht-narration-export.mts`, then
+run `scripts/generate-business-guide-thai-audio.py --model-dir .test-output/fastthai-model
+--requests-file .test-output/twenty-baht-narration/requests.json --output-dir
+apps/web/public/audio/twenty-baht-shop/th --manifest-file
+apps/web/app/learn/twenty-baht-shop/twentyBahtThaiAudio.json --checkpoint-file
+.test-output/twenty-baht-narration/generated-kokoro.json` with the pinned Python environment.
+Commit only the completed manifest, recordings, provenance and attribution.
+
+The factory pilot's 15 Thai captions can be recorded with Google AI Studio's
+`gemini-3.8-flash-tts` model. In a shell with `GEMINI_API_KEY` set, run
+`node scripts/generate-factory-guide-tts.mts` from the repository root. The script stages and
+checksum-verifies WAV clips under ignored `.test-output/`, then publishes the complete
+`factoryThaiAudio.json` manifest, public WAVs and provenance together. Never commit the API key.
+Without a complete recorded pack, the factory guide uses the device speech engine; the public
+runtime makes no Google API call. Regenerate the pack when a Thai caption changes.
+
+The Kiosk learning Flow follows the same offline AI Studio pattern. Its 11 Thai
+transcripts are authored in `apps/web/lib/learning/kioskGuideFlow.ts`; run
+`node scripts/generate-kiosk-guide-tts.mts` at the repository root only in a
+shell with `GEMINI_API_KEY` set. Review every resulting WAV against the authored
+text before committing the complete `kioskThaiAudio.json`, WAV files and
+`provenance.json`. Until the full pack exists, `/learn/kiosk` labels its narration
+as device speech and makes no Google request at runtime. The learning-center
+contract checks all 11 manifest entries, transcript text, published WAV hashes
+and provenance before recorded narration can be claimed. Never commit the key.
 - `node scripts/restaurant-public-browser-smoke.mjs`: local web at `BMS_SMOKE_URL` (default port
   3107); TH/EN at 1440/390 px, every diagram, zoom/pan, deep links/history, text transcript,
   light/dark themes, session-aware CTA, homepage/footer links and page overflow. Uses intercepted
@@ -151,8 +309,19 @@ The browser suite uses guest/admin session fixtures and never writes business da
 It checks exact satang inputs (including 65.10 baht), all seven audio transitions, MP3 download,
 media failure/retry and light/dark layouts at desktop, tablet and mobile widths.
 
-For PO landed costs, `purchase-landed-cost-browser-smoke.mjs` uses mocked API responses to check
-the base/additional/landed columns, required allocation evidence and create payload on desktop/mobile.
+For PO landed costs and supplier units, `purchase-landed-cost-browser-smoke.mjs` uses mocked API
+responses to check base/additional/landed columns, required allocation evidence, supplier
+package factors and unknown-cost rejection, partial package receipt, frozen retry controls,
+tenant/user scoped unresolved creates and storage-write refusal, and
+create/receipt payloads in Thai/English at desktop/mobile widths. Its mocks do not prove stock
+writes; use `purchase-supplier-units-db-contract` on a disposable restored database for that.
+
+For a single synthetic lot through purchase, input VAT, branch transfer, POS settlement,
+refund and reports, run `node scripts/run-contract-tests.mjs db retail-transaction-trace`.
+This suite requires `BMS_TRACE_DISPOSABLE=1` and a marked loopback clone. Its optional upgrade
+case uses a receipt created by the pre-10.157 application. See the
+[trace and upgrade procedure](../docs/qa/full-system-audit/TRANSACTIONS.md).
+
 `node scripts/run-contract-tests.mjs db restaurant-actual-costs` requires the disposable restored
 database described in `docs/architecture/realtime-test-database.md`, including migrations 10.99 and
 10.103. It also proves partial receipt valuation, create replay/conflict, tenant isolation and
@@ -283,6 +452,17 @@ still required before production use.
   disposal. Set `BMS_PLAYWRIGHT_MODULE` to the installed Playwright module if not locally resolvable.
 - Regression: `restaurant-actual-costs` DB filter on :5433; `operation-checklists` on its separate
   synthetic `bms_operations_test` DB. Never run either against an active shop database.
+
+### Factory extension — plastic twine and straws (`10.122`–`10.127`)
+
+- The same `operation-production` pure/DB filters now cover optional output expiry, versioned
+  factory BOM, staged stock units, customer demand to order, branch machine intervals, automatic
+  QC hold and permission/idempotency/rollback boundaries. DB mode requires the disposable
+  restored `bms_realtime_test` instance and all six factory migrations.
+- The production browser fixture also opens the factory BOM, demand, machine and QC policy
+  controls at English/Thai × desktop/mobile widths. It mocks auth/GraphQL and takes screenshots;
+  it is not a real-account or production deployment check.
+- Pilot setup and explicit scope limits: [factory-twine-straw-pilot-th.md](../docs/business/factory-twine-straw-pilot-th.md).
 
 ## Board-game owner assistant reads
 
@@ -698,8 +878,9 @@ Use `BMS_SMOKE_URL` for a local server and `BMS_PLAYWRIGHT_MODULE` for an extern
 | `*.test.mts` อื่น ๆ (รวม `ai-eval/`) | เทส pure — อ่านซอร์ส/ตรรกะ/fake provider | ไม่ต้อง |
 | `check-*.mts`, `rotate-*.mts` | เครื่องมือตรวจ/ซ่อมของจริง (อ่านอย่างเดียว ยกเว้น rotate) | แล้วแต่ตัว |
 | `preflight-deploy.mts`, `export-graphql-schema.mts` | เครื่องมือก่อน deploy · เรนเดอร์ SDL artifact | preflight ต้องมี · export ไม่ต้อง |
-| `retail-local-*.test.{mjs,sh,ps1}`, `installer-reports-browser-smoke.mjs` | เทสของตัวติดตั้ง Retail Local — ตัวรันกลางหยิบเฉพาะ `retail-local-migration-checksum.test.mjs`; ที่เหลือดู § 9 | ไม่ต้อง |
-| `*-browser-smoke.mjs`, `tax-invoice-pdf-smoke.mts`, `testing/*-mutations.mjs`, `testing/scheduler-smoke.mjs` | สโมคเบราว์เซอร์/คอนเทนเนอร์และตัวขับ mutation — ตัวรันกลางไม่หยิบ ดู § 10 | ไม่ต้อง (บางตัวต้องมี dev server/Docker) |
+| `retail-local-*.test.{mjs,sh,ps1}` | เทสของตัวติดตั้ง Retail Local — contract runner หยิบเฉพาะ `retail-local-migration-checksum.test.mjs`; ที่เหลือดู § 9 | แล้วแต่ตัว |
+| `*-browser-smoke.mjs` | browser runner ด้านบนหยิบทุกไฟล์ตาม catalog; กลุ่ม PR ใช้ fixture, กลุ่ม isolated ต้องใช้ฐาน/บริการทดสอบแยก | แล้วแต่กลุ่ม |
+| `tax-invoice-pdf-smoke.mts`, `testing/*-mutations.mjs`, `testing/scheduler-smoke.mjs` | สโมค/ตัวขับ mutation อื่น ไม่อยู่ใน browser runner | แล้วแต่ตัว |
 
 Tax review checks (2026-10-14): `node scripts/run-contract-tests.mjs pure tax` includes
 `tax-invoice-eligibility-contract` (executes service guards with a fake query client, no database).
@@ -712,11 +893,14 @@ feature enabled with a test-only secret and HTTPS public origin. Both smokes blo
 These checks do not prove SQL execution: run `db tax-sales-report` and `db tax-backoffice-guards`
 against a restored disposable local database before deploying.
 
-ตอนนี้ (นับ 2026-11-14 บน `codex/bms-completion-core-20261113`): **468 ไฟล์ที่ตัวรันหยิบ** = pure **365 ไฟล์** (329 ชั้นบนสุดของ
-`scripts/` รวม `retail-local-migration-checksum.test.mjs` + 35 ใน `scripts/ai-eval/` + 1 ใน `scripts/infra/`)
-+ DB **103 ไฟล์** (ทั้งหมดอยู่ชั้นบนสุดของ `scripts/`)
+ตอนนี้ (นับ 2026-11-24 บน `recheck/full-system-2026-11-24`): **537 ไฟล์ที่ตัวรันหยิบ** = pure **419 ไฟล์** (381 ชั้นบนสุดของ
+`scripts/` รวม `retail-local-migration-checksum.test.mjs` + 37 ใน `scripts/ai-eval/` + 1 ใน `scripts/infra/`)
++ DB **118 ไฟล์** (ทั้งหมดอยู่ชั้นบนสุดของ `scripts/`)
 
-ผลรัน `npm run gate` วันเดียวกัน (macOS): **3,718 เทส — 3,708 ผ่าน · 0 แดง · 10 ข้าม (skip)** · build 151 หน้า · `exit=0` ·
+ผลรัน `npm run gate` 2026-11-24 (`6bda5848`): **3,962 เทส — 3,956 ผ่าน · 0 แดง · 6 ข้าม** · build 149 หน้า · `exit=0` ·
+ชุด DB ทุกไฟล์เขียวบนฐาน throwaway ที่ชื่อตรงกับ guard ของไฟล์นั้น (ดู [system-recheck-2026-11-24.md](../docs/architecture/system-recheck-2026-11-24.md)) ·
+ผลรัน 2026-11-16 ชุด pure: **3,826 เทส** (แดง 1 = `realtime-client-contract` ที่ยังตรวจรูปโค้ดเก่าของ
+`RootNavigator` — แก้เทสให้ตรวจ sign-out ครั้งเดียว + `resetRoot` แล้ว) · ผลรัน 2026-11-14 (macOS): **3,718 เทส — 3,708 ผ่าน · 0 แดง · 10 ข้าม (skip)** · build 151 หน้า · `exit=0` ·
 รอบก่อน (2026-11-09): 3,480 เทส — 3,474 ผ่าน · 6 ข้าม ·
 ใช้เวลา ~4 นาทีบนเครื่อง Windows ที่รัน (เครื่อง Linux/CI เร็วกว่า) · ตัวแดงของรอบ 2026-10-13
 (`ai-eval/restaurant-customer-assistance-contract`) ไม่แดงแล้ว · **ชุด DB ไม่ได้รันในรอบนี้** (เครื่องที่นับ
@@ -725,7 +909,7 @@ against a restored disposable local database before deploying.
 ตัวรัน `scripts/run-contract-tests.mjs` เดินหาไฟล์เอง: `*.test.mts` ชั้นบนสุดของ `scripts/` +
 โฟลเดอร์ย่อย `ai-eval/` และ `infra/` + `retail-local-migration-checksum.test.mjs` (`scripts/testing/`
 ไม่ถูกเดิน) · ชื่อมี `-db-contract` = โหมด db ที่เหลือ = โหมด pure · ตัวรันพิมพ์จำนวนไฟล์ของโหมดเป็น
-บรรทัดแรก (`[gate] โหมด pure — 365 ไฟล์`) · `run-contract-tests.mjs <mode> --list` พิมพ์รายชื่อไฟล์ของ
+บรรทัดแรก (`[gate] โหมด pure — 419 ไฟล์`) · `run-contract-tests.mjs <mode> --list` พิมพ์รายชื่อไฟล์ของ
 โหมดนั้นเป็น JSON และ `run-contract-tests.mjs <mode> zzz-nope` บอกจำนวนไฟล์ของโหมดนั้นตอนกรองไม่ตรง
 
 > **ตัวเลขนี้เก่าได้เร็ว** — นับใหม่ก่อนอ้าง (ตรงกับวิธีที่ตัวรันแยกโหมด):
@@ -750,7 +934,7 @@ against a restored disposable local database before deploying.
 `npm run regression:inventory` ตรวจทุกไฟล์เทส/สโมคใน `scripts/`, `apps/` และ `packages/`
 แล้วเทียบรายชื่อ `web-pure`/`web-db` กับตัวรันจริง ถ้าไฟล์ใหม่ไม่ถูกจัดกลุ่มจะล้มทันที
 ผล JSON สร้างด้วย `node scripts/check-regression-inventory.mjs --output .test-output/regression-inventory.json`.
-กลุ่ม `browser-manual`, `desktop-manual`, `special-manual`, `mutation-manual` และ
+กลุ่ม `browser-isolated`, `desktop-manual`, `special-manual`, `mutation-manual` และ
 `live-model-manual` ยังต้องรันในสภาพแวดล้อมเฉพาะ;
 การถูกนับใน inventory **ไม่ได้แปลว่ารันผ่าน**
 
@@ -766,7 +950,7 @@ JSON/Markdown สำหรับ release และเทียบ manifest ร�
 cd apps/web && npm run gate
 ```
 
-`gate` = `release:features:check` → `regression:inventory` → `typecheck` → `test:pure` → `build` (นิยามอยู่ใน `apps/web/package.json`)
+`gate` = `release:features:check` → `regression:inventory` → `typecheck` → `test:pure` → `build` → `browser:pr --skip-build` (นิยามอยู่ใน `apps/web/package.json`; ติดตั้ง Chromium/Firefox ตามหัวข้อ Browser smoke ก่อน)
 **รันก่อน merge ทุกครั้ง** · CI (`.github/workflows/gate.yml`) รันชุดเดียวกันนี้ต่อ PR
 **ไม่มี job ของเทส DB ใน CI** เพราะสร้างฐานใหม่จาก `db/migrations` ไม่ได้ (ดู `CLAUDE.local.md`)
 
@@ -780,10 +964,16 @@ cd apps/web && npm run gate
 cd apps/web && npm run test:pure
 ```
 
+บน macOS และ Linux ถ้ามี PowerShell 7 (`pwsh`) ใน PATH ชุด `installer-reports-contract`,
+`retail-local-optional-activation` และ `retail-local-release-urls` จะรันการสร้าง ZIP ด้วย .NET
+การคืนค่าใบอนุญาต การจำลอง Scheduled Task และการตรวจ URL เพิ่ม 4 กรณี
+`retail-local-bootstrap-behavior.test.mjs` ใช้หลักเดียวกันกับ 5 กรณีที่จำลองคำสั่งของ Windows
+ถ้าไม่พบ pwsh จะรายงาน skip พร้อมเหตุผล บน Windows ยังคงใช้ interpreter เดิมและตรวจเฉพาะระบบต่อไป
+
 ### ผ่าน (สิ่งที่จะได้เห็นบนจอ)
 
 ตัวอย่างนี้มาจากรอบ 2026-09-07 ตอนชุดยังมี 80 ไฟล์ — **รูปแบบยังเหมือนเดิม แต่ตัวเลขปัจจุบันดูหัวไฟล์นี้**
-(รอบ 2026-11-14 มี 365 ไฟล์):
+(รอบ 2026-11-24 มี 419 ไฟล์):
 
 ```
 [gate] โหมด pure — 80 ไฟล์
@@ -960,6 +1150,22 @@ cd apps/web && POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5433 \
 เมื่อรันบน `bms_realtime_test` ไฟล์เหล่านี้จะ fail ตาม guard โดยตั้งใจ ให้รันแยกกับฐานที่ชื่อ
 ถูกต้องและอ่านผลของชุดที่เหลือแยกจากกัน. `restaurant-pickup` บังคับพอร์ต `5547` ด้วย
 (ดูคำสั่งในหัวข้อ Restaurant pickup checkout). `npm run gate` ไม่รวม DB mode.
+
+แผนที่ฐานที่ guard บังคับ (ตรวจ 2026-11-24 — ทุกชุดเขียวเมื่อรันบนฐานที่ถูกต้อง):
+
+| ฐาน (POSTGRES_DB) | ชุด |
+| --- | --- |
+| `bms_realtime_test` (:5433, ต้อง readiness ครบ) | `fish-dock` (หรือ `bms_fish_cost_test`), `operation-production/-material/-quality/-improvement`, `restaurant-costing`, `restaurant-costing-migrations`, `restaurant-actual-costs`, `restaurant-completion`, `stock-integrity`, `pos-offline-product`, `order-list-batch`; ต้องเปิด flag และ `POSTGRES_HOST=127.0.0.1` ด้วย: `audit-traceability` (`BMS_AUDIT_DISPOSABLE_DB=1`), `inbox-read`/`inbox-inbound-claim` (`BMS_INBOX_DISPOSABLE_DB=1`), `team-assistant-access`/`user-admin-audit` (`BMS_TEAM_DISPOSABLE_DB=1`) |
+| `bms_requisition_test` | `branch-requisitions`, `staff-stock-transfer-route` |
+| `bms_permissions_test` หรือฐานทิ้งได้ที่ชื่อมีคำว่า `test`, `fixture` หรือ `qa` แยกด้วยขีดล่าง | `permission-catalog` ตรวจสิทธิ์ทุกชื่อ การเปลี่ยนสิทธิ์พร้อม audit และการแยกข้อมูลรายงานสองร้าน ใช้ schema และ roles เต็มชุด |
+| `bms_operations_test` (ฐานว่าง) | `operation-checklists` |
+| `bms_freemium_test` (ฐานว่าง) | `fake-package`, `freemium-*` |
+| `bms_installer_reports_test` (ฐานว่าง) | `installer-reports` |
+| `bms_restaurant_readiness_test` (`127.0.0.1:5547`) | `restaurant-pickup` |
+
+เทส DB ที่เรียก route handler ของ App Router จริงใช้ `scripts/testing/nextRequestCookies.mts`
+(`runWithRequestCookies`) — Next 16 เลิก `request-async-storage.external.js` และ `cookies()` ต้องมีทั้ง
+work store และ request work-unit store.
 
 ### ด่านกันรันผิดฐาน — ทั้งสองแบบออก exit `2` และ **ยังไม่รันเทสสักตัว**
 
@@ -1263,7 +1469,7 @@ seed permission ใหม่ครบทุกร้าน) **จงใจเป
 
 ## 9. เทสของตัวติดตั้ง Retail Local ที่อยู่นอกตัวรันกลาง
 
-`run-contract-tests.mjs` หยิบ `*.test.mts` ใน `scripts/`, `ai-eval/`, `infra/` และ `retail-local-migration-checksum.test.mjs` ไฟล์อื่นด้านล่างจึง **ไม่อยู่ใน `npm run gate`**:
+`run-contract-tests.mjs` หยิบ `*.test.mts` ใน `scripts/`, `ai-eval/`, `infra/` และ `retail-local-migration-checksum.test.mjs` โดยตรง; fixture browser smokes อยู่ใน CI gate ผ่าน `browser:pr` แยกจาก pure runner:
 
 | ไฟล์ | รันที่ไหน |
 | --- | --- |
@@ -1272,7 +1478,8 @@ seed permission ใหม่ครบทุกร้าน) **จงใจเป
 | `retail-local-update-transaction.test.sh` | workflow เดียวกัน (Ubuntu) |
 | `retail-local-uninstall-container.test.sh` | workflow เดียวกัน — ใน container `ubuntu:24.04` |
 | `retail-local-license-container.test.mjs` | workflow เดียวกัน (job ของ licensing) — `node --test` · **ต้องมี Docker** (probe mailbox ใน container แยก ไม่แตะ stack ของร้าน) |
-| `retail-local-setup-diagnostics.test.ps1` · `installer-reports-browser-smoke.mjs` | **รันมือเท่านั้น** — ไม่มี workflow ไหนเรียก |
+| `retail-local-setup-diagnostics.test.ps1` | บน Windows ชุด `retail-local-bootstrap-behavior.test.mjs` เรียกผ่าน Windows PowerShell ทั้ง 64 และ 32 บิต |
+| `installer-reports-browser-smoke.mjs` | `browser-isolated.yml` แบบ manual dispatch บน disposable runner เท่านั้น |
 
 workflow เดียวกันรัน `go test` ของ `apps/retail-local-agent` และสร้างตัวติดตั้งแบบ unsigned เพื่อตรวจ
 (smoke) — **ผลของ CI ไม่ใช่หลักฐานการติดตั้งจริงบนเครื่องสะอาด** ดู
@@ -1286,14 +1493,14 @@ workflow เดียวกันรัน `go test` ของ `apps/retail-loca
 
 ## 10. สโมคและตัวขับ mutation ที่อยู่นอกตัวรันกลาง
 
-ไฟล์กลุ่มนี้ **ไม่อยู่ใน `npm run gate`/CI** ต้องรันมือ · ผล "ผ่าน" ของมันจึงเป็นหลักฐานเฉพาะรอบที่มีคนรัน
-และ **ไม่ใช่หลักฐานกับฐานข้อมูลจริง/ผู้ให้บริการจริง** (เกือบทุกตัว mock API)
+กลุ่ม `browser-pr` รันอัตโนมัติใน CI หลัง build และใช้ fixture/synthetic API จึง **ไม่ใช่หลักฐานกับฐานข้อมูลหรือผู้ให้บริการจริง**
+กลุ่ม `browser-isolated` ต้องใช้ labelled fixture และ manual workflow แยก; ผล "ผ่าน" เป็นหลักฐานเฉพาะรอบที่รันจริง
 
 ### สโมคเบราว์เซอร์ (`scripts/*-browser-smoke.mjs`)
 
-ทุกตัวใช้ Playwright (`BMS_PLAYWRIGHT_MODULE` ชี้โมดูลได้ · ค่าปริยาย `playwright`) เปิด Chrome headless
-กับ dev server ท้องถิ่น (`BMS_SMOKE_URL` · ค่าปริยายแตกต่างกันต่อไฟล์ เช่น `http://localhost:3003`)
-**ดัก `/api/*` และ `/graphql` ด้วย fixture `FAKE-*`** (เขียนอะไรลงฐานไม่ได้) แล้วเก็บภาพหน้าจอไว้ใต้
+ส่วนใหญ่ใช้ Playwright กับ bundled Chromium; `fish-dock` ใช้ Firefox และสองไฟล์ Kiosk ใช้ raw Chrome CDP
+กลุ่ม PR ใช้ production Web build บน loopback (`BMS_SMOKE_URL`) และส่วนใหญ่ดัก `/api/*` กับ `/graphql`
+ด้วย fixture `FAKE-*` (เขียนลงฐานไม่ได้) แล้วเก็บภาพหน้าจอไว้ใต้
 `.test-output/<ชื่อ>/` (สองตัวของเดสก์ท็อปเก็บใต้ `apps/desktop/dist-smoke/`) · หลายตัวไล่ทั้ง th/en และ
 ความกว้าง 1440/1280 กับ 390 px
 
@@ -1642,3 +1849,13 @@ The browser also asserts exact due-time preservation on findings-only edits and 
 - `node scripts/retail-local-license-rehearsal-browser.mjs`: issue Trial/code, payment review/Paid,
   fresh Go host identities, confirmed transfer, audit and post-transfer heartbeats through real APIs/UI.
   Requires Go, Chrome, Playwright and the same isolated environment. Cleans its own synthetic license.
+
+# Kiosk idle promotion fixture
+
+`scripts/restaurant-kiosk-attract-browser-smoke.mjs` exercises the customer
+attract screen on a local Next server with Playwright API fixtures at desktop,
+small-window and mobile widths in Thai and English. It covers opt-in fallback,
+first-touch consumption, cart preservation, pause, broken media and revoked URL.
+Set `BMS_SMOKE_URL=http://localhost:3194` and `BMS_PLAYWRIGHT_MODULE` when the
+module is installed outside the Web workspace. It does not prove PostgreSQL
+publication, a physical touch panel or video playback.

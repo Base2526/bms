@@ -156,6 +156,44 @@ export async function listLocationsForUser(tenantId: string, userId: string): Pr
   return res.rows.map(mapRow);
 }
 
+/**
+ * Branch ids an actor may act on, or `null` when the actor has no branch restriction. Services take
+ * this list and filter inside their own SQL so REST and GraphQL cannot drift apart.
+ */
+export async function allowedLocationIdsForUser(tenantId: string, userId: string): Promise<string[] | null> {
+  if (!userId || !(await userHasLocationScope(tenantId, userId))) return userId ? null : [];
+  return (await listLocationsForUser(tenantId, userId)).map((location) => location.id);
+}
+
+export type ReportLocationScope =
+  | { ok: true; locationId: string | null }
+  | { ok: false; reason: "OUT_OF_SCOPE" | "PICK_BRANCH" };
+
+/**
+ * Which branch a report may read for this user (POS + backend recheck 2026-12-07, K9a).
+ * Unrestricted users (and system jobs without a user) keep the requested value, `null` = whole
+ * shop. A branch-restricted user may read only one of their branches: an explicit branch must be in
+ * scope, and without one a single-branch user gets that branch while anyone else must pick one,
+ * because these reports filter by a single location.
+ */
+export async function resolveReportLocationScope(
+  tenantId: string,
+  userId: string | null,
+  requested: string | null | undefined
+): Promise<ReportLocationScope> {
+  const wanted = requested || null;
+  if (!userId) return { ok: true, locationId: wanted };
+  const allowed = await allowedLocationIdsForUser(tenantId, userId);
+  if (allowed === null) return { ok: true, locationId: wanted };
+  if (wanted) return allowed.includes(wanted) ? { ok: true, locationId: wanted } : { ok: false, reason: "OUT_OF_SCOPE" };
+  return allowed.length === 1 ? { ok: true, locationId: allowed[0] } : { ok: false, reason: "PICK_BRANCH" };
+}
+
+export const REPORT_SCOPE_MESSAGES = {
+  OUT_OF_SCOPE: "ไม่มีสิทธิ์ดูรายงานของสาขานี้",
+  PICK_BRANCH: "บัญชีนี้ดูได้เฉพาะบางสาขา — เลือกสาขาก่อนดูรายงาน",
+} as const;
+
 export async function userCanAccessLocation(
   tenantId: string,
   userId: string,

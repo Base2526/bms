@@ -32,6 +32,9 @@ import { useSession } from "@/lib/useSession";
 // - ?demo=1 ไม่ยิง query จริงและไม่ render dashboard ตัวอย่างแล้ว
 // =============================================================================
 
+// This display lives outside /admin. Its staff-only reads still use the admin session.
+const staffQueryContext = { headers: { "x-scope": "admin" } };
+
 const Q_PERMS = gql`
   query LiveDashboardPermissions {
     myBmsPermissions
@@ -86,6 +89,7 @@ const Q_SALES = gql`
   ) {
     bmsSalesSummary(from: $from, to: $to) {
       revenue
+      netRevenue
       orderCount
       byStatus {
         status
@@ -101,6 +105,7 @@ const Q_SALES = gql`
       byDay {
         day
         revenue
+        netRevenue
         orders
       }
     }
@@ -108,6 +113,7 @@ const Q_SALES = gql`
       byDay {
         day
         revenue
+        netRevenue
         orders
       }
     }
@@ -285,7 +291,7 @@ type LowStockItem = {
   reorder_point: number;
 };
 
-type DailySalesRow = { day: string; revenue: number; orders: number };
+type DailySalesRow = { day: string; revenue: number; netRevenue?: number | null; orders: number };
 type StatusCountRow = { status: string; count: number };
 type TopProductRow = { sku: string; name: string; qty: number; revenue: number };
 type ChannelSalesRow = { channel: string; revenue: number; orders: number };
@@ -379,6 +385,7 @@ export default function LiveDashboardPage() {
   }, []);
 
   const { data: permsData, loading: permsLoading } = useQuery(Q_PERMS, {
+    context: staffQueryContext,
     skip: !isAdminSession || isDemo,
     fetchPolicy: "cache-and-network",
   });
@@ -411,6 +418,7 @@ export default function LiveDashboardPage() {
     refetch: refetchDash,
     networkStatus: dashNetworkStatus,
   } = useQuery(Q_DASH, {
+    context: staffQueryContext,
     skip: !canView || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -422,6 +430,7 @@ export default function LiveDashboardPage() {
     refetch: refetchAlerts,
     networkStatus: alertsNetworkStatus,
   } = useQuery(Q_ALERTS, {
+    context: staffQueryContext,
     skip: !canView || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -434,6 +443,7 @@ export default function LiveDashboardPage() {
     refetch: refetchSales,
     networkStatus: salesNetworkStatus,
   } = useQuery(Q_SALES, {
+    context: staffQueryContext,
     variables: {
       from: salesRange.today,
       to: salesRange.today,
@@ -453,6 +463,7 @@ export default function LiveDashboardPage() {
     refetch: refetchChannelHealth,
     networkStatus: channelHealthNetworkStatus,
   } = useQuery(Q_CHANNEL_HEALTH, {
+    context: staffQueryContext,
     skip: !canView || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -464,6 +475,7 @@ export default function LiveDashboardPage() {
     refetch: refetchOrders,
     networkStatus: ordersNetworkStatus,
   } = useQuery(Q_ORDERS, {
+    context: staffQueryContext,
     skip: !canView || !canViewOrders || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -475,6 +487,7 @@ export default function LiveDashboardPage() {
     refetch: refetchLowStock,
     networkStatus: lowStockNetworkStatus,
   } = useQuery(Q_LOW_STOCK, {
+    context: staffQueryContext,
     skip: !canViewLowStock || isDemo,
     fetchPolicy: "cache-and-network",
     pollInterval: 30000,
@@ -495,18 +508,18 @@ export default function LiveDashboardPage() {
   const todayPoint = currentDaily[currentDaily.length - 1] ?? null;
   const yesterdayPoint = currentDaily[currentDaily.length - 2] ?? null;
 
-  const revenueToday = Number(todaySales?.revenue ?? dashboard?.revenueToday ?? todayPoint?.revenue ?? 0);
+  const revenueToday = Number(todaySales?.netRevenue ?? dashboard?.revenueToday ?? todayPoint?.netRevenue ?? todayPoint?.revenue ?? 0);
   const ordersToday = Number(todaySales?.orderCount ?? todayPoint?.orders ?? 0);
   const avgToday = ordersToday > 0 ? revenueToday / ordersToday : 0;
   const avgYesterday = Number(yesterdayPoint?.orders ?? 0) > 0
-    ? Number(yesterdayPoint?.revenue ?? 0) / Number(yesterdayPoint?.orders ?? 0)
+    ? Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0) / Number(yesterdayPoint?.orders ?? 0)
     : 0;
 
   const hasComparison = Boolean(todayPoint && yesterdayPoint);
   const revenueDelta = !hasComparison
     ? null
-    : Number(yesterdayPoint?.revenue ?? 0) > 0
-    ? ((revenueToday - Number(yesterdayPoint?.revenue ?? 0)) / Number(yesterdayPoint?.revenue ?? 0)) * 100
+    : Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0) > 0
+    ? ((revenueToday - Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0)) / Number(yesterdayPoint?.netRevenue ?? yesterdayPoint?.revenue ?? 0)) * 100
     : 0;
   const orderDelta = hasComparison ? ordersToday - Number(yesterdayPoint?.orders ?? 0) : null;
   const avgDelta = !hasComparison ? null : avgYesterday > 0 ? ((avgToday - avgYesterday) / avgYesterday) * 100 : 0;
@@ -588,8 +601,8 @@ export default function LiveDashboardPage() {
     .map((row) => ({ status: row.status, count: Number(row.count ?? 0), ...statusMeta[row.status] }));
 
   // max ร่วมของสองเส้นในกราฟ (ดูเหตุผลใน trendPath)
-  const trendCurrent = currentWeek.map((row) => Number(row.revenue ?? 0));
-  const trendPrev = previousWeek.map((row) => Number(row.revenue ?? 0));
+  const trendCurrent = currentWeek.map((row) => Number(row.netRevenue ?? row.revenue ?? 0));
+  const trendPrev = previousWeek.map((row) => Number(row.netRevenue ?? row.revenue ?? 0));
   const trendMax = useMemo(() => Math.max(...trendCurrent, ...trendPrev, 1), [trendCurrent, trendPrev]);
 
   const channelDonutCss = useMemo(() => {
@@ -916,7 +929,7 @@ export default function LiveDashboardPage() {
 
             <div className="ld-panel">
               <h2>
-                สัดส่วนยอดขายตามช่องทาง
+                ยอดขายก่อนหักคืนเงินตามช่องทาง
               </h2>
               <div className="ld-donut-row">
                 <div className="ld-donut" style={{ background: channelDonutCss }}>
@@ -1067,7 +1080,7 @@ export default function LiveDashboardPage() {
                 <MockTag title="ยังทำไม่ได้จริง — ต้องต่อ Live API ของแต่ละแพลตฟอร์มก่อน (Facebook Live / TikTok Live / Shopee-Lazada Live)" />
               </h2>
               <p className="ld-pending-note">
-                กลุ่มนี้ต่างจากที่อื่นในหน้านี้ — ไม่ใช่แค่ยังไม่ได้ต่อ แต่ <b>ยังไม่มีข้อมูลใน BMS ให้ต่อเลย</b>
+                กลุ่มนี้ต่างจากที่อื่นในหน้านี้ — ไม่ใช่แค่ยังไม่ได้ต่อ แต่ <b>ยังไม่มีข้อมูลใน BMS POS+ ให้ต่อเลย</b>
                 ต้องขออนุญาตและต่อ Live API ของแต่ละแพลตฟอร์มแยกกันก่อน
               </p>
               <div className="ld-pending-grid">

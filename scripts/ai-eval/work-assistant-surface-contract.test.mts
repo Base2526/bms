@@ -53,11 +53,11 @@ test("verified help remains available without an AI provider and excluded routes
 test("explicit current-page help resolves before prior conversation history reaches the model", () => {
   const resolver = read("apps/web/graphql/bmsAssistant.ts");
   const pageIntentHelper = read("apps/web/lib/bms/assistantKnowledge/pageIntent.ts");
-  const pageIntent = resolver.indexOf("if (currentPath && isCurrentPageHelpRequest(message))");
-  const loyaltyIntent = resolver.indexOf("if (isLoyaltyRedemptionCalculationRequest(message, currentPath, pageId))");
+  const pageIntent = resolver.indexOf("if (!image && currentPath && isCurrentPageHelpRequest(message))");
+  const loyaltyIntent = resolver.indexOf("if (!image && isLoyaltyRedemptionCalculationRequest(message, currentPath, pageId))");
   const ambiguityGuard = resolver.indexOf("const clarification = clarifyAmbiguousStaffRequest(message)");
   const priorHistory = resolver.indexOf("const priorTurns = history");
-  const modelLoop = resolver.indexOf("const loop = await runToolLoop");
+  const modelLoop = resolver.indexOf("loop = await runToolLoop");
   assert.ok(pageIntent >= 0, "missing deterministic current-page branch");
   assert.ok(pageIntent < ambiguityGuard, "report ambiguity handling can intercept explicit page help");
   assert.ok(pageIntent < priorHistory, "prior POS history can override the current route");
@@ -136,14 +136,14 @@ test("how-to replies remain numbered and actionable without an AI provider", () 
 test("live staff facts expose the missing grounding fields through approved tools", () => {
   const catalog = read("apps/web/lib/bms/tools/catalog.ts");
   assert.match(catalog, /name: "get_variant_reservations"[\s\S]*?permission: "order\.view"/);
-  assert.match(catalog, /listVariantReservations\(ec\.tenantId, sku, size\)/);
+  assert.match(catalog, /listVariantReservations\(ec\.tenantId, sku, size, allowedLocationIds\)/);
   assert.match(catalog, /name: "analyze_pos_shift"[\s\S]*?permission: "pos\.shift\.report\.all"/);
   assert.match(catalog, /getPosShiftExportData\(ec\.tenantId, selectedShiftId, null\)/);
   assert.match(catalog, /findPosShiftOrderReference\(ec\.tenantId, \{ orderId, receiptNo \}\)/);
   assert.match(catalog, /expectedCashHidden[\s\S]*hidden by blind-close/);
   assert.match(catalog, /expectedCashHidden[\s\S]*ไม่เปิดเผย expected cash หรือรายการประกอบยอด/);
   assert.match(catalog, /countedCashComparison/);
-  assert.match(catalog, /customerPhone: _phone, customerRef: _ref/);
+  assert.match(catalog, /customerName: _name, customerPhone: _phone, customerRef: _ref/);
   assert.match(catalog, /earnBase: settings\.earnBase/);
   assert.match(catalog, /name: "get_dashboard"[\s\S]*?fetchedAt: new Date\(\)\.toISOString\(\)/);
   assert.match(catalog, /source: "live_query"/);
@@ -226,7 +226,8 @@ test("a proposal shows what will execute, and an outbound recipient must be revi
   assert.match(drawer, /Object\.entries\(proposal\.args/);
   assert.match(drawer, /isEmailReport/);
   assert.match(drawer, /disabled=\{isEmailReport && !recipientValid\}/);
-  assert.match(drawer, /isKnownRecipient === false/);
+  assert.match(drawer, /isKnownRecipient === true/);
+  assert.match(drawer, /toValue\.trim\(\)\.toLowerCase\(\) === String\(proposal\.args\?\.to/);
 });
 
 test("the register guide surface stays inside the register", () => {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Typography, message } from "antd";
+import { Alert, Button, Card, Descriptions, Form, Input, InputNumber, List, Modal, Select, Space, Table, Tabs, Typography, message } from "antd";
 import { PlusOutlined, DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
@@ -18,6 +18,18 @@ type ImportPreview={previewHash:string;rowCount:number;readyCount:number;issues:
   fishNames:Array<{name:string;count:number}>;
   sample:Array<{row:number;billDate:string;receivedDate:string;supplierName:string;fishName:string;receivedKg:string;purchaseAmount:string}>};
 type Saved={status:"SAVED"|"REPLAYED";intakeId:string;lineCount:number;billGrams:number;receivedGrams:number;purchaseAmount:string;extraAmount:string};
+type LateCostPreview={status:"PREVIEW";previewHash:string;lineNo:number;originalExtraAmount:string;
+  priorAdjustments:string;currentExtraCost:string;addedAmount:string;newExtraCost:string;
+  valuationBefore:string;valuationAfter:string;stockQty:number};
+type IntakeDetail={id:string;kind:FishIntakeKind;locationName:string|null;sourceName:string|null;
+  sourceSheet:string|null;sourceYear:number|null;note:string|null;createdAt:string;lines:Array<{
+    lineNo:number;sourceRow:number|null;billDate:string|null;receivedDate:string|null;
+    supplierName:string|null;vesselRegistration:string|null;fishName:string;billSize:string|null;
+    actualSize:string|null;sku:string|null;size:string|null;billGrams:number|null;
+    receivedGrams:number;unitPricePerKg:string|null;purchaseAmount:string;extraAmount:string;
+    quality:string|null;note:string|null;lotNo:string|null;expiryDate:string|null;
+  }>;adjustments:Array<{id:string;lineNo:number;category:string;amount:string;reason:string;
+    reference:string|null;actorId:string;actorName:string|null;createdAt:string}>};
 
 async function readJson(response:Response, lang:string, action:"read"|"write"="read") {
   const parsed=await response.json().catch(()=>null);
@@ -36,8 +48,11 @@ async function readJson(response:Response, lang:string, action:"read"|"write"="r
   return result;
 }
 const formatKg=(grams:number)=>`${(grams/1000).toLocaleString(undefined,{maximumFractionDigits:3})} kg`;
+const moneyCents=(amount:string)=>{const [whole,fraction=""]=amount.split(".");
+  return BigInt(whole)*100n+BigInt(fraction.padEnd(2,"0"));};
+const formatCents=(amount:bigint)=>`${(amount/100n).toLocaleString("en-US")}.${String(amount%100n).padStart(2,"0")}`;
 
-function HistoryImport({onSaved,canCommit}:{onSaved:()=>void;canCommit:boolean}) {
+function HistoryImport({onSaved,onOpenDetail,canCommit}:{onSaved:()=>void;onOpenDetail:(id:string)=>void;canCommit:boolean}) {
   const {lang,t}=useI18n();
   const L=(th:string,en:string)=>lang==="en"?en:th;
   const [file,setFile]=useState<File|null>(null);
@@ -144,13 +159,17 @@ function HistoryImport({onSaved,canCommit}:{onSaved:()=>void;canCommit:boolean})
       </Typography.Text>}
     </Card>}
     {saved && <Alert type="success" showIcon closable message={L(saved.status==="REPLAYED"?"ไฟล์นี้เคยนำเข้าแล้ว":"นำเข้าสำเร็จ",saved.status==="REPLAYED"?"This file was already imported":"Import complete")}
-      description={`${saved.lineCount.toLocaleString()} ${L("แถว","rows")} · ${saved.intakeId}`} />}
+      description={<Space wrap>{`${saved.lineCount.toLocaleString()} ${L("แถว","rows")} · ${saved.intakeId}`}
+        <Button type="link" onClick={()=>onOpenDetail(saved.intakeId)}>{L("ดูรายละเอียด","View details")}</Button></Space>} />}
   </Space>;
 }
 
-function StockEntry({kind,options,onSaved,onSearchProducts,canCommit}:{kind:"LIVE"|"OPENING";options:Options;onSaved:()=>void;onSearchProducts:(search:string)=>void;canCommit:boolean}) {
+function StockEntry({kind,options,onSaved,onOpenDetail,onSearchProducts,canCommit}:{kind:"LIVE"|"OPENING";options:Options;onSaved:()=>void;onOpenDetail:(id:string)=>void;onSearchProducts:(search:string)=>void;canCommit:boolean}) {
   const {lang,t}=useI18n();
   const L=(th:string,en:string)=>lang==="en"?en:th;
+  const kgRule={pattern:/^(?:0|[1-9]\d{0,6})(?:\.\d{1,3})?$/,
+    message:L("กรอกน้ำหนักเป็นกิโลกรัม ทศนิยมไม่เกิน 3 ตำแหน่ง","Enter kg with up to 3 decimal places")};
+  const trimWeight=(value:unknown)=>typeof value==="string"?value.trim():value;
   const [form]=Form.useForm();
   const [requestKey,setRequestKey]=useState(()=>crypto.randomUUID());
   const [preview,setPreview]=useState<{previewHash:string;totals:{lineCount:number;billGrams:number;receivedGrams:number;purchaseAmount:string;extraAmount:string}}|null>(null);
@@ -276,18 +295,19 @@ function StockEntry({kind,options,onSaved,onSearchProducts,canCommit}:{kind:"LIV
                 ]}/>
             </Form.Item>
             {kind==="LIVE" && <Form.Item {...rest} name={[name,"billSize"]} label={L("ไซซ์ตามบิล","Bill size")}><Input maxLength={100}/></Form.Item>}
-            {kind==="LIVE" && <Form.Item {...rest} name={[name,"billKg"]} label={L("น้ำหนักตามบิล (กก.)","Bill weight (kg)")} rules={[{required:true}]}><Input inputMode="decimal"/></Form.Item>}
-            <Form.Item {...rest} name={[name,"receivedKg"]} label={kind==="LIVE"?L("น้ำหนักรับจริง (กก.)","Received weight (kg)"):L("น้ำหนักที่นับ (กก.)","Counted weight (kg)")} rules={[{required:true}]}><Input inputMode="decimal"/></Form.Item>
+            {kind==="LIVE" && <Form.Item {...rest} name={[name,"billKg"]} label={L("น้ำหนักตามบิล (กก.)","Bill weight (kg)")} normalize={trimWeight} rules={[{required:true},kgRule]}><Input inputMode="decimal"/></Form.Item>}
+            <Form.Item {...rest} name={[name,"receivedKg"]} label={kind==="LIVE"?L("น้ำหนักรับจริง (กก.)","Received weight (kg)"):L("น้ำหนักที่นับ (กก.)","Counted weight (kg)")} normalize={trimWeight} rules={[{required:true},kgRule]}><Input inputMode="decimal"/></Form.Item>
             {kind==="LIVE" && <Form.Item {...rest} name={[name,"unitPricePerKg"]} label={L("ราคาตามบิล (บาท/กก.)","Bill rate (THB/kg)")}><Input inputMode="decimal"/></Form.Item>}
             <Form.Item {...rest} name={[name,"purchaseAmount"]} label={kind==="LIVE"?L("ยอดค่าปลาตามบิล (บาท)","Reviewed goods amount (THB)"):L("มูลค่าสต็อกที่นับ (บาท)","Opening stock value (THB)")} rules={[{required:true}]}><Input inputMode="decimal"/></Form.Item>
             {kind==="LIVE" && <Form.Item {...rest} name={[name,"extraAmount"]} label={L("ต้นทุนเพิ่มที่ตรวจแล้ว (บาท)","Reviewed additional cost (THB)")}><Input inputMode="decimal"/></Form.Item>}
-            <Form.Item {...rest} name={[name,"lotNo"]} label={L("เลขล็อต (ว่าง = ระบบสร้าง)","Lot ID (blank = generated)")}><Input maxLength={120}/></Form.Item>
+            <Form.Item {...rest} name={[name,"lotNo"]} label={L("เลขล็อตของรายการนี้ (ว่าง = สร้างล็อตใหม่)","Lot ID for this line (blank = new lot)")}
+              extra={L("แต่ละรายการที่ปล่อยว่างจะได้เลขล็อตแยกกันหลังยืนยัน","Each blank line gets a separate lot ID after confirmation")}><Input maxLength={120}/></Form.Item>
             <Form.Item {...rest} name={[name,"expiryDate"]} label={L("วันหมดอายุ ถ้าติดตาม","Expiry date if tracked")}><Input type="date"/></Form.Item>
             <Form.Item {...rest} name={[name,"quality"]} label={L("สภาพ/เกรดปลา","Quality/grade")}><Input maxLength={200}/></Form.Item>
           </Space>
           <Form.Item {...rest} name={[name,"note"]} label={L("หมายเหตุ","Note")}><Input maxLength={1000}/></Form.Item>
         </Card>)}
-        <Button icon={<PlusOutlined/>} onClick={()=>add({extraAmount:"0"})}>{L("เพิ่มชนิดปลา","Add fish line")}</Button>
+        <Button icon={<PlusOutlined/>} onClick={()=>add({extraAmount:"0"})}>{L("เพิ่มรายการรับ / ล็อต","Add receipt line / lot")}</Button>
       </Space>}</Form.List>
       <Form.Item name="note" label={L("หมายเหตุทั้งใบ","Receipt note")} style={{marginTop:16}}><Input maxLength={1000}/></Form.Item>
       <Space wrap>
@@ -306,18 +326,103 @@ function StockEntry({kind,options,onSaved,onSearchProducts,canCommit}:{kind:"LIV
     {preview && <Alert showIcon closable type="info" message={L("ยอดที่ตรวจแล้ว","Reviewed totals")}
       description={`${preview.totals.lineCount} ${L("รายการ","lines")} · ${kind==="LIVE"?`${L("ตามบิล","bill")} ${formatKg(preview.totals.billGrams)} → `:""}${L("รับจริง","actual")} ${formatKg(preview.totals.receivedGrams)} · ${Number(preview.totals.purchaseAmount).toLocaleString()} ฿${kind==="LIVE"?` + ${Number(preview.totals.extraAmount).toLocaleString()} ฿`:""}`} />}
     {saved && <Alert showIcon closable type="success" message={L(saved.status==="REPLAYED"?"รายการนี้เคยบันทึกแล้ว":"บันทึกสำเร็จ",saved.status==="REPLAYED"?"This request was already saved":"Saved")}
-      description={saved.intakeId} />}
+      description={<Space wrap>{saved.intakeId}<Button type="link" onClick={()=>onOpenDetail(saved.intakeId)}>{L("ดูรายละเอียดและเลขล็อต","View details and lot IDs")}</Button></Space>} />}
   </Space>;
 }
 
 export default function FishIntakePage() {
   const {lang,t}=useI18n();
   const L=(th:string,en:string)=>lang==="en"?en:th;
+  const costCategoryLabel=(category:string)=>({TRANSPORT:L("ค่าขนส่ง","Transport"),ICE:L("ค่าน้ำแข็ง","Ice"),
+    HANDLING:L("ค่าขนถ่าย","Handling"),OTHER:L("อื่น ๆ","Other")})[category as "TRANSPORT"|"ICE"|"HANDLING"|"OTHER"]??category;
   const {can,loading:permissionsLoading}=useBmsPermissions();
   const [options,setOptions]=useState<Options>({locations:[],products:[],unreadyProducts:[],currency:null});
   const [recent,setRecent]=useState<Array<{id:string;kind:FishIntakeKind;createdAt:string;lineCount:number;receivedGrams:number;purchaseAmount:string;sourceName:string|null}>>([]);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState<string|null>(null);
+  const [detailId,setDetailId]=useState<string|null>(null);
+  const [detail,setDetail]=useState<IntakeDetail|null>(null);
+  const [detailLoading,setDetailLoading]=useState(false);
+  const [detailError,setDetailError]=useState<string|null>(null);
+  const [costOpen,setCostOpen]=useState(false);
+  const [costLine,setCostLine]=useState<number|null>(null);
+  const [costCategory,setCostCategory]=useState("TRANSPORT");
+  const [costAmount,setCostAmount]=useState("");
+  const [costReason,setCostReason]=useState("");
+  const [costReference,setCostReference]=useState("");
+  const [costKey,setCostKey]=useState(()=>crypto.randomUUID());
+  const [costPreview,setCostPreview]=useState<LateCostPreview|null>(null);
+  const [costBusy,setCostBusy]=useState(false);
+  const [costConfirmOpen,setCostConfirmOpen]=useState(false);
+  const [costError,setCostError]=useState<string|null>(null);
+  const [costResult,setCostResult]=useState<string|null>(null);
+  async function openDetail(id:string,resetCost=true) {
+    if (resetCost) {setCostOpen(false);setCostConfirmOpen(false);setCostPreview(null);setCostError(null);setCostResult(null);
+      setCostAmount("");setCostReason("");setCostReference("");setCostKey(crypto.randomUUID());}
+    setDetailId(id);setDetail(null);setDetailError(null);setDetailLoading(true);
+    try {
+      const item=await readJson(await fetch(`/api/bms/fish-intake/${encodeURIComponent(id)}`,{credentials:"include"}),lang) as IntakeDetail;
+      setDetail(item);setCostLine(item.lines[0]?.lineNo??null);
+    } catch(e) {setDetailError(operatorMessage(e,t));}
+    finally {setDetailLoading(false);}
+  }
+  async function sendLateCost(action:"preview"|"commit",confirmed=false) {
+    if (!detail || costLine==null) return;
+    setCostBusy(true);setCostError(null);setCostResult(null);
+    try {
+      const response=await fetch(`/api/bms/fish-intake/${encodeURIComponent(detail.id)}/late-cost`,{
+        method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action,confirmed,previewHash:costPreview?.previewHash,
+          input:{lineNo:costLine,category:costCategory,amount:costAmount,reason:costReason,
+            reference:costReference,requestKey:costKey}}),
+      });
+      const result=await response.json().catch(()=>null);
+      if (!response.ok) {
+        if (response.status===401) throw new Error(L("กรุณาเข้าสู่ระบบอีกครั้ง","Please sign in again"));
+        if (response.status===403) throw new Error(L("ไม่มีสิทธิ์เพิ่มต้นทุน","You cannot add receipt cost"));
+        if (result?.code==="PREVIEW_STALE") {setCostPreview(null);throw new Error(L("ยอดต้นทุนเปลี่ยนแล้ว กรุณาตรวจยอดอีกครั้ง","Cost changed. Preview again."));}
+        if (result?.code==="IDEMPOTENCY_CONFLICT") throw new Error(L("รหัสคำขอนี้เคยใช้กับข้อมูลอื่นแล้ว","This request key was used for different details."));
+        if (result?.code==="LATER_STOCK_ACTIVITY_REVIEW_REQUIRED") throw new Error(L(
+          "มีการขาย คืน รับเพิ่ม หรือปรับสต็อกหลังใบนี้ จึงยังเพิ่มต้นทุนย้อนหลังอัตโนมัติไม่ได้",
+          "Stock moved after this receipt. A manual cost review is required."));
+        if (result?.code==="STOCK_ALREADY_CONSUMED") throw new Error(L("สต็อกขายหรือใช้หมดแล้ว ต้องตรวจต้นทุนย้อนหลัง","Stock is fully consumed. Historical cost review is required."));
+        if (lang==="en") {
+          const errors:Record<string,string>={INVALID_LINE:"Choose a valid receipt line.",INVALID_CATEGORY:"Choose a valid cost category.",
+            INVALID_AMOUNT:"Enter more than 0 THB with at most two decimal places.",INVALID_REASON:"Enter a reason of at most 1,000 characters.",
+            INVALID_REFERENCE:"The evidence reference must be at most 200 characters.",INVALID_KEY:"Invalid request key.",
+            INVALID_INTAKE:"Invalid receipt ID.",INTAKE_LINE_NOT_FOUND:"This LIVE receipt line is unavailable.",
+            VALUATION_UNKNOWN:"Inventory value is unknown. Cost cannot be added.",
+            STOCK_REVIEW_REQUIRED:"Inventory and valuation quantities differ. Review them first.",
+            LOT_REVIEW_REQUIRED:"Lot and stock quantities differ. Review them first.",
+            MOVEMENT_REVIEW_REQUIRED:"Receipt stock evidence is incomplete.",
+            VALUATION_SOURCE_REVIEW_REQUIRED:"Original receipt valuation evidence is incomplete."};
+          errors.STORE_CURRENCY_REQUIRED="Set the store currency to THB before adding fish cost.";
+          if (typeof result?.code==="string"&&errors[result.code]) throw new Error(errors[result.code]);
+        }
+        throw new Error(result?.error??L("บันทึกไม่สำเร็จ","Could not save"));
+      }
+      if (result.status==="REPLAYED") {
+        setCostResult(L("คำขอนี้เคยบันทึกแล้ว ไม่เพิ่มต้นทุนซ้ำ","Already saved. No duplicate cost added."));
+        setCostPreview(null);setCostKey(crypto.randomUUID());setCostOpen(false);
+        setCostAmount("");setCostReason("");setCostReference("");
+        await openDetail(detail.id,false);
+      } else if (action==="preview") setCostPreview(result as LateCostPreview);
+      else {
+        setCostResult(result.status==="REPLAYED"?L("คำขอนี้เคยบันทึกแล้ว ไม่เพิ่มต้นทุนซ้ำ","Already saved. No duplicate cost added."):
+          L("เพิ่มต้นทุนสำเร็จ","Cost added"));
+        setCostPreview(null);setCostKey(crypto.randomUUID());setCostOpen(false);
+        setCostAmount("");setCostReason("");setCostReference("");
+        await openDetail(detail.id,false);
+      }
+    } catch(e) {setCostError(e instanceof Error?e.message:String(e));}
+    finally {setCostBusy(false);}
+  }
+  function changeCost(update:()=>void) {update();setCostPreview(null);setCostError(null);}
+  async function confirmLateCost() {
+    if (!costPreview || costBusy) return;
+    await sendLateCost("commit",true);
+    setCostConfirmOpen(false);
+  }
   async function searchProducts(search:string) {
     if (search.trim().length<2) return;
     try {
@@ -347,19 +452,19 @@ export default function FishIntakePage() {
   useEffect(()=>{void refresh();},[]);
   const tabs=[];
   if (can("purchase.view")) tabs.push({key:"history",label:L("นำเข้าประวัติ Excel","Historical Excel import"),
-    children:<HistoryImport canCommit={can("purchase.edit")} onSaved={()=>void refresh()}/>});
+    children:<HistoryImport canCommit={can("purchase.edit")} onSaved={()=>void refresh()} onOpenDetail={id=>void openDetail(id)}/>});
   if (can("purchase.view")) tabs.push({key:"live",label:L("รับปลาใหม่","New fish receipt"),
     children:<StockEntry kind="LIVE" options={options} canCommit={can("purchase.edit")&&can("purchase.receive")}
-      onSearchProducts={search=>void searchProducts(search)} onSaved={()=>void refresh()}/>});
+      onSearchProducts={search=>void searchProducts(search)} onSaved={()=>void refresh()} onOpenDetail={id=>void openDetail(id)}/>});
   if (can("inventory.count")) tabs.push({key:"opening",label:L("ยอดสต็อกวันแรก","Opening stock"),
     children:<StockEntry kind="OPENING" options={options} canCommit={can("inventory.count.apply")&&can("report.view")}
-      onSearchProducts={search=>void searchProducts(search)} onSaved={()=>void refresh()}/>});
+      onSearchProducts={search=>void searchProducts(search)} onSaved={()=>void refresh()} onOpenDetail={id=>void openDetail(id)}/>});
   return <Space direction="vertical" size="large" style={{width:"100%"}}>
     <AdminPageHeader title={L("ล้งปลา: รับปลาและประวัติ","Fish dock: receipts and history")}/>
     {error && <Alert type="error" showIcon closable message={error} />}
     {!permissionsLoading&&tabs.length===0 && <Alert type="warning" showIcon closable message={L("ไม่มีสิทธิ์ใช้งานหน้านี้","No permission for this page")}/ >}
     <Card loading={loading}><Tabs items={tabs}/></Card>
-    {can("purchase.view")&&<Card title={L("รายการล่าสุด","Recent records")} extra={<Button icon={<ReloadOutlined/>} onClick={()=>void refresh()}>{L("โหลดใหม่","Refresh")}</Button>}>
+    {(can("purchase.view")||can("inventory.count"))&&<Card title={L("รายการล่าสุด","Recent records")} extra={<Button icon={<ReloadOutlined/>} onClick={()=>void refresh()}>{L("โหลดใหม่","Refresh")}</Button>}>
       <Table rowKey="id" dataSource={recent} pagination={{pageSize:10}} scroll={{x:700}} columns={[
         {title:L("เวลา","Time"),dataIndex:"createdAt",render:(v:string)=>new Date(v).toLocaleString(lang==="en"?"en-GB":"th-TH")},
         {title:L("ประเภท","Type"),dataIndex:"kind",render:(v:FishIntakeKind)=>v==="HISTORICAL"?L("ประวัติ","History"):v==="OPENING"?L("ยอดตั้งต้น","Opening"):L("รับปลา","Receipt")},
@@ -367,7 +472,112 @@ export default function FishIntakePage() {
         {title:L("น้ำหนักรับ","Received"),dataIndex:"receivedGrams",render:(v:number)=>formatKg(v)},
         {title:L("ยอดซื้อ/มูลค่า","Amount/value"),dataIndex:"purchaseAmount",render:(v:string)=>`${Number(v).toLocaleString()} ฿`},
         {title:L("ไฟล์","File"),dataIndex:"sourceName",render:(v:string|null)=>v??"—"},
+        {title:L("รายละเอียด","Details"),key:"detail",render:(_:unknown,r:{id:string})=><Button type="link" onClick={()=>void openDetail(r.id)}>{L("ดูรายการ / ล็อต","View lines / lots")}</Button>},
       ]}/>
     </Card>}
+    <Modal open={detailId!==null} onCancel={()=>{setDetailId(null);setCostConfirmOpen(false);}} footer={null} width={900} centered
+      title={L("รายละเอียดใบรับปลา","Fish intake details")} styles={{body:{maxHeight:"70vh",overflowY:"auto"}}}>
+      {detailError && <Alert closable type="error" showIcon message={detailError}/>}
+      {detailLoading && <Card loading/>}
+      {detail && <Space direction="vertical" size="middle" style={{width:"100%"}}>
+        <Typography.Text copyable>{detail.id}</Typography.Text>
+        {detail.kind==="LIVE"&&can("purchase.view")&&can("purchase.edit")&&
+          <Button onClick={()=>{setCostOpen(value=>!value);setCostError(null);setCostResult(null);}}>
+            {L("เพิ่มค่าใช้จ่ายที่ลืมลง","Add forgotten cost")}</Button>}
+        {detail.kind==="LIVE"&&can("purchase.view")&&!can("purchase.edit")&&
+          <Typography.Text type="secondary">{L("การเพิ่มค่าใช้จ่ายต้องมีสิทธิ์ purchase.edit","Adding cost requires purchase.edit permission")}</Typography.Text>}
+        {costResult&&<Alert type="success" showIcon closable message={costResult}/>}
+        {costOpen&&detail.kind==="LIVE"&&<Card size="small" title={L("เพิ่มค่าใช้จ่ายในใบรับปลา","Add receipt cost")}>
+          <Space direction="vertical" style={{width:"100%"}}>
+            <Typography.Text>{L("รายการรับปลา / ล็อต","Receipt line / lot")}</Typography.Text>
+            <Select aria-label={L("รายการรับปลา / ล็อต","Receipt line / lot")} style={{width:"100%"}} value={costLine} onChange={v=>changeCost(()=>setCostLine(v))}
+              options={detail.lines.map(line=>({value:line.lineNo,label:`${L("รายการ","Line")} ${line.lineNo} · ${line.fishName} · ${line.lotNo??"—"}`}))}/>
+            <Typography.Text>{L("ประเภทค่าใช้จ่าย","Cost category")}</Typography.Text>
+            <Select aria-label={L("ประเภทค่าใช้จ่าย","Cost category")} style={{width:"100%"}} value={costCategory} onChange={v=>changeCost(()=>setCostCategory(v))}
+              options={[["TRANSPORT",L("ค่าขนส่ง","Transport")],["ICE",L("ค่าน้ำแข็ง","Ice")],
+                ["HANDLING",L("ค่าขนถ่าย","Handling")],["OTHER",L("อื่น ๆ","Other")]].map(([value,label])=>({value,label}))}/>
+            <Typography.Text>{L("จำนวนเงินที่เพิ่ม (บาท)","Added amount (THB)")}</Typography.Text>
+            <Input aria-label={L("จำนวนเงินที่เพิ่ม (บาท)","Added amount (THB)")} value={costAmount} onChange={e=>changeCost(()=>setCostAmount(e.target.value))}
+              placeholder={L("จำนวนเงินเพิ่ม (บาท)","Added amount (THB)")} inputMode="decimal"/>
+            <Typography.Text>{L("เหตุผล (บังคับ)","Reason (required)")}</Typography.Text>
+            <Input.TextArea aria-label={L("เหตุผล (บังคับ)","Reason (required)")} value={costReason} onChange={e=>changeCost(()=>setCostReason(e.target.value))}
+              maxLength={1000} placeholder={L("เหตุผลที่เพิ่มค่าใช้จ่าย (บังคับ)","Reason (required)")}/>
+            <Typography.Text>{L("หลักฐานอ้างอิง (ถ้ามี)","Evidence reference (optional)")}</Typography.Text>
+            <Input aria-label={L("หลักฐานอ้างอิง (ถ้ามี)","Evidence reference (optional)")} value={costReference} onChange={e=>changeCost(()=>setCostReference(e.target.value))}
+              maxLength={200} placeholder={L("เลขที่ใบเสร็จหรือหลักฐานอ้างอิง (ถ้ามี)","Receipt or evidence reference (optional)")}/>
+            {costError&&<Alert type="error" showIcon closable message={costError}/>}
+            {costPreview&&<Alert type="info" showIcon closable message={L("ผลตรวจยอดก่อนยืนยัน","Review before confirmation")}
+              description={<Space direction="vertical">
+                <span>{L("ต้นทุนเพิ่มเดิม","Original extra cost")}: {costPreview.originalExtraAmount} ฿</span>
+                <span>{L("ปรับปรุงก่อนหน้า","Prior adjustments")}: {costPreview.priorAdjustments} ฿</span>
+                <span>{L("ต้นทุนเพิ่มปัจจุบัน","Current extra cost")}: {costPreview.currentExtraCost} ฿</span>
+                <span>{L("เพิ่มครั้งนี้","Add now")}: {costPreview.addedAmount} ฿</span>
+                <strong>{L("ต้นทุนเพิ่มใหม่","New extra cost")}: {costPreview.newExtraCost} ฿</strong>
+                <span>{L("มูลค่าสต็อกก่อน → หลัง","On-hand value before → after")}: {costPreview.valuationBefore} → {costPreview.valuationAfter} ฿</span>
+                <span>{L("ปริมาณสต็อกไม่เปลี่ยน","Stock quantity unchanged")}</span>
+                <span>{L("ต้นทุนขายในอนาคตจะใช้มูลค่าเฉลี่ยใหม่","Future COGS uses the new moving-average value")}</span>
+              </Space>}/>}
+            <Space wrap><Button loading={costBusy} onClick={()=>void sendLateCost("preview")}>{L("ตรวจยอดก่อนยืนยัน","Preview totals")}</Button>
+              <Button type="primary" disabled={!costPreview||costBusy} onClick={()=>setCostConfirmOpen(true)}>
+                {L("ยืนยันเพิ่มค่าใช้จ่าย","Confirm added cost")}</Button></Space>
+          </Space>
+        </Card>}
+        <Descriptions size="small" column={{xs:1,sm:2}} items={[
+          {key:"kind",label:L("ประเภท","Type"),children:detail.kind==="HISTORICAL"?L("ประวัติ","History"):detail.kind==="OPENING"?L("ยอดตั้งต้น","Opening"):L("รับปลา","Receipt")},
+          {key:"created",label:L("เวลาบันทึก","Saved at"),children:new Date(detail.createdAt).toLocaleString(lang==="en"?"en-GB":"th-TH")},
+          {key:"branch",label:L("สาขา","Branch"),children:detail.locationName??"—"},
+          {key:"lines",label:L("จำนวนรายการ","Lines"),children:detail.lines.length},
+          ...(detail.kind!=="HISTORICAL"?[{key:"lots",label:L("จำนวนล็อตในใบรับ","Distinct receipt lots"),
+            children:new Set(detail.lines.filter(line=>line.lotNo).map(line=>JSON.stringify([line.sku,line.size,line.lotNo]))).size}]:[]),
+          ...(detail.sourceName?[{key:"source",label:L("ไฟล์ต้นทาง","Source file"),children:detail.sourceName}]:[]),
+          ...(detail.sourceSheet?[{key:"sheet",label:L("ชีต","Sheet"),children:detail.sourceSheet}]:[]),
+          ...(detail.sourceYear?[{key:"year",label:L("ปีข้อมูล","Source year"),children:detail.sourceYear}]:[]),
+          ...(detail.note?[{key:"note",label:L("หมายเหตุทั้งใบ","Receipt note"),children:detail.note}]:[]),
+        ]}/>
+        {detail.kind!=="HISTORICAL" && <Alert closable type="info" showIcon
+          message={L("เลขล็อตด้านล่างเป็นเลขที่บันทึกตอนรับเข้า น้ำหนักคงเหลืออาจเปลี่ยนหลังมีการขายหรือปรับสต็อก",
+            "Lot IDs below are from this receipt. Current balances may have changed after sales or stock adjustments.")}/>}
+        {detail.kind==="LIVE"&&<Card size="small" title={L("ประวัติการเพิ่มค่าใช้จ่าย","Cost adjustment history")}>
+          {detail.adjustments.length===0?<Typography.Text type="secondary">{L("ยังไม่มีรายการปรับปรุง","No adjustments yet")}</Typography.Text>:
+            <List dataSource={detail.adjustments} renderItem={adjustment=><List.Item>
+              <Space direction="vertical"><strong>{`${L("รายการ","Line")} ${adjustment.lineNo} · ${adjustment.amount} ฿ · ${costCategoryLabel(adjustment.category)}`}</strong>
+                <span>{adjustment.reason}{adjustment.reference?` · ${adjustment.reference}`:""}</span>
+                <Typography.Text type="secondary">{adjustment.actorName??adjustment.actorId} · {new Date(adjustment.createdAt).toLocaleString(lang==="en"?"en-GB":"th-TH")}</Typography.Text>
+              </Space></List.Item>}/>}
+        </Card>}
+        <List dataSource={detail.lines} pagination={{pageSize:10,hideOnSinglePage:true}}
+          renderItem={line=><List.Item style={{display:"block",paddingInline:0}}>
+            <Card size="small" title={`${L("รายการ","Line")} ${line.lineNo} · ${line.fishName}`}>
+              <Descriptions size="small" column={{xs:1,sm:2}} items={[
+                ...(line.sourceRow!=null?[{key:"sourceRow",label:L("แถวในไฟล์","Source row"),children:line.sourceRow}]:[]),
+                {key:"product",label:L("สินค้า / ไซซ์","Product / size"),children:line.sku?`${line.sku} / ${line.size}`:"—"},
+                {key:"lot",label:L("เลขล็อต","Lot ID"),children:line.lotNo?<Typography.Text code copyable>{line.lotNo}</Typography.Text>:"—"},
+                {key:"billDate",label:L("วันที่บิล","Bill date"),children:line.billDate??"—"},
+                {key:"receivedDate",label:L("วันที่รับ","Received date"),children:line.receivedDate??"—"},
+                {key:"supplier",label:L("แพ / ผู้ขาย","Supplier"),children:line.supplierName??"—"},
+                {key:"vessel",label:L("ทะเบียนเรือ / รถ","Vessel / vehicle"),children:line.vesselRegistration??"—"},
+                {key:"billSize",label:L("ไซซ์ตามบิล","Bill size"),children:line.billSize??"—"},
+                {key:"size",label:L("ไซซ์รับจริง","Actual size"),children:line.actualSize??line.size??"—"},
+                {key:"billKg",label:L("น้ำหนักตามบิล","Bill weight"),children:line.billGrams==null?"—":formatKg(line.billGrams)},
+                {key:"receivedKg",label:L("น้ำหนักรับจริง","Received weight"),children:formatKg(line.receivedGrams)},
+                {key:"rate",label:L("ราคาตามบิล / กก.","Bill rate / kg"),children:line.unitPricePerKg==null?"—":`${Number(line.unitPricePerKg).toLocaleString()} ฿`},
+                {key:"amount",label:L("ยอดค่าปลา / มูลค่า","Fish amount / value"),children:`${Number(line.purchaseAmount).toLocaleString()} ฿`},
+                {key:"extra",label:L("ต้นทุนเพิ่มตอนรับ","Original additional cost"),children:`${Number(line.extraAmount).toLocaleString()} ฿`},
+                {key:"late",label:L("เพิ่มภายหลัง","Added later"),children:`${formatCents(detail.adjustments.filter(a=>a.lineNo===line.lineNo).reduce((sum,a)=>sum+moneyCents(a.amount),0n))} ฿`},
+                {key:"totalExtra",label:L("ต้นทุนเพิ่มรวม","Total additional cost"),children:`${formatCents(detail.adjustments.filter(a=>a.lineNo===line.lineNo).reduce((sum,a)=>sum+moneyCents(a.amount),moneyCents(line.extraAmount)))} ฿`},
+                {key:"expiry",label:L("วันหมดอายุ","Expiry date"),children:line.expiryDate??"—"},
+                {key:"quality",label:L("สภาพ / เกรด","Quality / grade"),children:line.quality??"—"},
+                {key:"note",label:L("หมายเหตุ","Note"),children:line.note??"—"},
+              ]}/>
+            </Card>
+          </List.Item>}/>
+      </Space>}
+    </Modal>
+    <Modal open={costConfirmOpen} title={L("ยืนยันเพิ่มต้นทุนปลา","Confirm added fish cost")}
+      okText={L("ยืนยัน","Confirm")} okButtonProps={{disabled:!costPreview,loading:costBusy}}
+      onCancel={()=>setCostConfirmOpen(false)} onOk={()=>void confirmLateCost()}>
+      {L(`เพิ่ม ${costPreview?.addedAmount} บาทในรายการ ${costLine} โดยไม่บันทึกการจ่ายเงินหรือเจ้าหนี้`,
+        `Add ${costPreview?.addedAmount} THB to line ${costLine} without creating payment or payable?`)}
+    </Modal>
   </Space>;
 }

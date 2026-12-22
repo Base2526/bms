@@ -1,7 +1,9 @@
+import { listOwnPosts, lockCommunityPosts } from "@/lib/bms/communityPosts";
 import crypto, { randomUUID }  from "crypto";
+import { isoTimestampValue } from "./timestampFields";
 import { GraphQLError } from "graphql/error";
 import bcrypt from 'bcryptjs';
-import { query, runInTransaction } from "@/lib/db";
+import { getClient, query, runInTransaction } from "@/lib/db";
 import { publishRealtimeHint } from "@/lib/pubsub";
 import * as jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
@@ -9,6 +11,7 @@ import path from "path";
 import GraphQLJSON from "graphql-type-json";
 
 import { USER_COOKIE, jwtSecret } from "@/lib/auth/token";
+import { secureSessionCookie } from "@/lib/auth/sessionCookie";
 import {
   normalizeEmail,
   normalizeUsername,
@@ -24,10 +27,11 @@ import {
   RESET_TOKEN_TTL_MIN,
   sendPasswordResetEmail,
 } from "@/lib/passwordReset";
-import { buildFileUrlById, persistUploadStream } from "@/lib/storage";
+import { buildFileUrlById, deleteStoredFile, persistUploadStream, type StoredFileRow } from "@/lib/storage";
 import { requireAuth, sha256Hex, generateRawToken } from "@/lib/auth"
 import { getTenantName } from "@/lib/bms/platform";
 import { addLog } from "@/lib/log/log.server";
+import { sanitizeLogText, sanitizeLogValue } from "@/lib/log/sanitize";
 import { v4 as uuidv4 } from 'uuid';
 
 import { verifySocialIdentity, type VerifiedSocialIdentity } from "@/lib/auth/social";
@@ -71,9 +75,12 @@ import { bmsRestaurantCostingResolvers } from "@/graphql/bmsRestaurantCosting";
 import { bmsNetProfitResolvers } from "@/graphql/bmsNetProfit";
 import { bmsRestaurantPricePlanResolvers } from "@/graphql/bmsRestaurantPricePlans";
 import { bmsRestaurantMenuPlanResolvers } from "@/graphql/bmsRestaurantMenuPlans";
+import { bmsRestaurantLaunchPlanResolvers } from "@/graphql/bmsRestaurantLaunchPlans";
+import { bmsPayrollResolvers } from "@/graphql/bmsPayroll";
 import { bmsReportEngineResolvers } from "@/graphql/bmsReportEngine";
 import { bmsCustomer360Resolvers } from "@/graphql/bmsCustomer360";
 import { bmsAssistantResolvers } from "@/graphql/bmsAssistant";
+import { bmsAiRequestHistoryResolvers } from "@/graphql/bmsAiRequestHistory";
 import { bmsStoreProfileResolvers } from "@/graphql/bmsStoreProfile";
 import { bmsStockCapabilityResolvers } from "@/graphql/bmsStockCapabilities";
 import { bmsRevisionsResolvers } from "@/graphql/bmsRevisions";
@@ -93,6 +100,7 @@ import { bmsAiQualityResolvers } from "@/graphql/bmsAiQuality";
 import { bmsReportScheduleResolvers } from "@/graphql/bmsReportSchedule";
 import { bmsBoardGameAnalyticsResolvers } from "@/graphql/bmsBoardGameAnalytics";
 import { bmsFollowupsResolvers } from "@/graphql/bmsFollowups";
+import { bmsRetentionCampaignResolvers } from "@/graphql/bmsRetentionCampaigns";
 import { bmsPharmacyResolvers } from "@/graphql/bmsPharmacy";
 import { bmsMailLogResolvers } from "@/graphql/bmsMailLog";
 import { bmsRestockSubscriptionsResolvers } from "@/graphql/bmsRestockSubscriptions";
@@ -103,9 +111,11 @@ import { enforceUserQuota } from "@/lib/bms/plans";
 import { reassignStaffConversations } from "@/lib/bms/inbox";
 import { requirePermission } from "@/lib/bms/permissions";
 import { audit } from "@/lib/bms/audit";
+import { insertSecurityEventInTx, recordSecurityEvent, recordSecurityEventBestEffort } from "@/lib/bms/securityEvents";
 import { assertSocialAuthAvailable } from "@/lib/bms/socialAuthSettings";
 import {
   assertNoActiveStaffAssignments,
+  assertAdministratorRemains,
   auditUserChangeInTx,
   canReadStaffContact,
   explainUserDeleteFailure,
@@ -119,7 +129,7 @@ import { logAsync } from "@/lib/logger";
 import { isExpectedGraphqlError } from "./expectedErrorCodes";
 
 // =============================================================
-// Authz helpers — จัดการผู้ใช้/สิทธิ์ ใน BMS admin
+// Authz helpers — จัดการผู้ใช้/สิทธิ์ ใน BMS POS+ admin
 // platform admin เห็น/แก้ได้ทุกร้านเมื่ออยู่มุมแพลตฟอร์ม
 // แต่ถ้ากำลัง drill-down/acting tenant ต้องทำตัวเป็น tenant-scoped เพื่อไม่หลุดร้านที่กำลังดู
 // =============================================================
@@ -153,6 +163,10 @@ async function requireUserAdmin(
   };
 }
 
+async function canModerateCommunityPosts(ctx: any) {
+  return ctx.scope === "admin" && !ctx.admin?.__actingTenantId && await isPlatformAdmin(ctx);
+}
+
 /** gate เฉพาะ platform admin (เช่น จัดการ role กลางทั้งระบบ) */
 async function requirePlatformOnly(ctx: any): Promise<void> {
   const auth = requireAuth(ctx);
@@ -182,7 +196,6 @@ export const NOTI_CREATED   = 'NOTI_CREATED';
 export const INCOMING_MESSAGE  = 'INCOMING_MESSAGE';
 
 const isDev = process.env.NODE_ENV !== "production";
-const useSecureCookie = process.env.COOKIE_SECURE === "true";
 
 type GraphQLUploadFile = {
   filename?: string | null;
@@ -244,6 +257,14 @@ function normalizeStr(input: string): string {
 async function passwordMatches(password: string, user: any): Promise<boolean> {
   const valid = await bcrypt.compare(password, user?.password_hash || DUMMY_PASSWORD_HASH);
   return !!user?.password_hash && valid;
+}
+
+async function recordDeniedLogin(source: string, user?: any, reasonCode = "BAD_CREDENTIALS") {
+  await recordSecurityEventBestEffort({
+    tenantId: user?.tenant_id ?? null,
+    actorUserId: user?.id ? String(user.id) : null,
+    event: "auth.login_denied", outcome: "DENIED", source, reasonCode,
+  });
 }
 
 async function findAndLinkSocialUser(identity: VerifiedSocialIdentity, email: string) {
@@ -324,7 +345,7 @@ function calcRisk(reportCount: number): number {
 // ค่า default ต้องตรงกับ `lib/bms/orderNotify.ts` และ `lib/passwordReset.ts` (แบรนด์เดียวกันทั้งระบบ)
 function baseData(locale: string) {
   return {
-    app_name: process.env.NEXT_PUBLIC_WEB_NAME ?? "BMS",
+    app_name: process.env.NEXT_PUBLIC_WEB_NAME ?? "BMS POS+",
     year: new Date().getFullYear(),
     support_url: process.env.NEXT_PUBLIC_SUPPORT_URL ?? "https://bms.jachoei.com/support",
     locale,
@@ -560,34 +581,8 @@ function serializeError(err: unknown): { name?: string; message?: string } {
   }
 }
 
-function redactSecrets(value: unknown, depth = 0): unknown {
-  if (depth > 6) return "[MaxDepth]";
-  if (value == null) return value;
-  if (typeof value !== "object") return value;
-
-  if (Array.isArray(value)) {
-    return value.map((v) => redactSecrets(v, depth + 1));
-  }
-
-  const obj = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (/password|token|secret|authorization|cookie/i.test(k)) {
-      out[k] = "[REDACTED]";
-      continue;
-    }
-    out[k] = redactSecrets(v, depth + 1);
-  }
-  return out;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function pickValue(source: unknown, key: string): unknown {
-  if (!isRecord(source)) return undefined;
-  return source[key];
 }
 
 function buildResolverMeta(kind: "Query" | "Mutation", name: string, args: unknown, ctx: unknown) {
@@ -596,25 +591,10 @@ function buildResolverMeta(kind: "Query" | "Mutation", name: string, args: unkno
   const user_id = (ctxUser?.id ?? ctxRec?.author_id ?? null) as unknown;
 
   const argsRec = isRecord(args) ? args : undefined;
-  const input = argsRec && isRecord(argsRec.input) ? (argsRec.input as Record<string, unknown>) : undefined;
-  const source: unknown = input ?? argsRec ?? {};
-
-  const client_id = pickValue(source, "client_id") ?? pickValue(source, "clientId");
-  const phone = pickValue(source, "phone");
-  const bank_name = pickValue(source, "bank_name") ?? pickValue(source, "bankName");
-  const account = pickValue(source, "account") ?? pickValue(source, "account_no") ?? pickValue(source, "account_norm");
-  const postId = pickValue(source, "postId") ?? pickValue(source, "post_id");
-  const id = pickValue(source, "id");
-
   const meta: Record<string, unknown> = {
     resolver: `${kind}.${name}`,
     user_id,
-    client_id,
-    phone,
-    bank_name,
-    account,
-    postId,
-    id,
+    argumentKeys: argsRec ? Object.keys(argsRec).slice(0, 30) : [],
   };
 
   // strip null/undefined to keep logs tidy
@@ -640,10 +620,7 @@ function wrapResolverMap(kind: "Query" | "Mutation", map: Record<string, unknown
       const meta = buildResolverMeta(kind, name, args, ctx);
 
       void logAsync("info", "graphql", `${kind}.${name} called`, meta);
-      void logAsync("debug", "graphql", `${kind}.${name} args`, {
-        ...meta,
-        args: redactSecrets(args),
-      });
+      void logAsync("debug", "graphql", `${kind}.${name} args`, meta);
 
       try {
         const result = await Promise.resolve((fn as (...a: unknown[]) => unknown)(...resolverArgs));
@@ -824,6 +801,10 @@ const rawResolvers = {
   JSON: GraphQLJSON,
   Upload: GraphQLUpload,
   Role: {
+    // pg returns timestamptz as Date; GraphQLString would send epoch millis and /admin/roles
+    // would render "Invalid Date" (CLAUDE.local.md trap 1).
+    created_at: (parent: any) => (parent?.created_at instanceof Date ? parent.created_at.toISOString() : parent?.created_at),
+    updated_at: (parent: any) => (parent?.updated_at instanceof Date ? parent.updated_at.toISOString() : parent?.updated_at),
     user_count: async (parent: any, _: any, ctx: any) => {
       const roleId = parent?.id;
       if (!roleId) return 0;
@@ -836,12 +817,20 @@ const rawResolvers = {
         );
         return rows[0]?.count || 0;
       } catch (err) {
-        console.error('[Role.user_count] Error counting users:', err);
+        console.error('[Role.user_count] Error counting users:', sanitizeLogValue(err));
         return 0;
       }
     },
   },
+  Notification: {
+    created_at: (parent: any) => isoTimestampValue(parent?.created_at),
+  },
+  Comment: {
+    created_at: (parent: any) => isoTimestampValue(parent?.created_at),
+    updated_at: (parent: any) => isoTimestampValue(parent?.updated_at ?? parent?.created_at),
+  },
   User: {
+    created_at: (parent: any) => isoTimestampValue(parent?.created_at),
     email: (parent: any, _: any, ctx: any) => canReadStaffContact(parent, ctx) ? parent?.email ?? null : null,
     phone: (parent: any, _: any, ctx: any) => canReadStaffContact(parent, ctx) ? parent?.phone ?? null : null,
     themePreference: (parent: any) => parent?.themePreference ?? parent?.theme_preference ?? null,
@@ -856,7 +845,7 @@ const rawResolvers = {
         );
         return rows[0] || null;
       } catch (err) {
-        console.error('[User.roleDetails] Error fetching role:', err);
+        console.error('[User.roleDetails] Error fetching role:', sanitizeLogValue(err));
         return null;
       }
     },
@@ -867,7 +856,7 @@ const rawResolvers = {
       try {
         return await getTenantName(parent.tenant_id);
       } catch (err) {
-        console.error('[User.tenantName] Error fetching tenant name:', err);
+        console.error('[User.tenantName] Error fetching tenant name:', sanitizeLogValue(err));
         return null;
       }
     },
@@ -973,7 +962,6 @@ const rawResolvers = {
     // resolver: posts
     posts: async (_: any, { search }: { search?: string }, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, {  optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] posts :", author_id);
 
       const params: any[] = [];
       let sql = `
@@ -999,10 +987,13 @@ const rawResolvers = {
         FROM posts p
         LEFT JOIN users u ON p.author_id = u.id
         LEFT JOIN bookmarks bm ON bm.post_id = p.id
+        WHERE p.status = 'public'
       `;
 
       if (search) {
-        sql += ` WHERE p.title ILIKE $1 OR p.phone ILIKE $1 `;
+        sql += ` AND (p.title ILIKE $1 OR EXISTS (
+          SELECT 1 FROM post_tel_numbers t WHERE t.post_id = p.id AND t.tel ILIKE $1
+        )) `;
         params.push(`%${search}%`);
       }
 
@@ -1030,7 +1021,6 @@ const rawResolvers = {
       ctx: any
     ) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, { optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] postsPaged :", author_id);
 
       const params: any[] = [];
       let whereSql = "";
@@ -1199,7 +1189,6 @@ const rawResolvers = {
     },
     post: async (_: any, { id }: { id: string }, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, {  optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] post :", author_id);
 
       // ✅ 1) ดึง post + author + province + is_bookmarked + social_posts (facebook)
       const { rows } = await query(
@@ -1233,9 +1222,9 @@ const rawResolvers = {
           ON sp_fb.post_id = p.id
         AND sp_fb.platform = 'facebook'
 
-        WHERE p.id = $1
+        WHERE p.id = $1 AND (p.status = 'public' OR p.author_id = $2 OR $3::boolean)
         `,
-        [id, author_id ?? null]
+        [id, author_id ?? null, await canModerateCommunityPosts(ctx)]
       );
 
       const r = rows[0];
@@ -1300,26 +1289,9 @@ const rawResolvers = {
         fb_social_post_id: r.fb_social_post_id ?? null,
       };
     },
-    myPosts: async (_:any, { search }:{search?:string}, ctx:any) => {
-      const { author_id, scope, isAuthenticated } = requireAuth(ctx);
-      console.log("[Query] myPosts :", author_id);
-
-      if (search) {
-        const { rows } = await query(
-          `SELECT p.*, row_to_json(u.*) as author_json
-           FROM posts p LEFT JOIN users u ON p.author_id = u.id
-           WHERE p.author_id=$1 AND (p.title ILIKE $2 OR p.phone ILIKE $2)
-           ORDER BY p.created_at DESC`, [author_id, '%' + search + '%']
-        );
-        return rows.map((r :any)=>({ ...r, author: r.author_json }));
-      }
-      const { rows } = await query(
-        `SELECT p.*, row_to_json(u.*) as author_json
-         FROM posts p LEFT JOIN users u ON p.author_id = u.id
-         WHERE p.author_id=$1
-         ORDER BY p.created_at DESC`, [author_id]
-      );
-      return rows.map((r :any)=>({ ...r, author: r.author_json }));
+    myPosts: async (_: unknown, { search }: { search?: string }, ctx: any) => {
+      const { author_id } = requireAuth(ctx);
+      return listOwnPosts(String(author_id), search);
     },
     getOrCreateDm: async (_:any, { user_id }:{user_id:string}, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx);
@@ -1540,7 +1512,7 @@ const rawResolvers = {
         FROM bookmarks b
         JOIN posts p ON b.post_id = p.id
         LEFT JOIN users u ON p.author_id = u.id
-        WHERE b.user_id = $1
+        WHERE b.user_id = $1 AND (p.status = 'public' OR p.author_id = $1)
         ORDER BY b.created_at DESC
         LIMIT $2 OFFSET $3
         `,
@@ -1745,7 +1717,7 @@ const rawResolvers = {
         );
         return rows;
       } catch (err) {
-        console.error('[Query.roles] Error fetching roles:', err);
+        console.error('[Query.roles] Error fetching roles:', sanitizeLogValue(err));
         return [];
       }
     },
@@ -1762,7 +1734,7 @@ const rawResolvers = {
         );
         return rows[0] || null;
       } catch (err) {
-        console.error('[Query.role] Error fetching role:', err);
+        console.error('[Query.role] Error fetching role:', sanitizeLogValue(err));
         return null;
       }
     },
@@ -1772,7 +1744,6 @@ const rawResolvers = {
       ctx: any
     ) => {
       const auth = requireAuth(ctx);
-      console.log("[Query] users :", auth.author_id, { search, limit, offset });
 
       // กัน limit โหด ๆ
       const safeLimit = Math.min(Math.max(limit || 10, 1), 100);
@@ -1861,9 +1832,8 @@ const rawResolvers = {
     },
     postsByUserId: async (_: any, { user_id }: { user_id: string }, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, {  optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] postsByUserId :", author_id, "target:", user_id);
 
-      const params: any[] = [user_id];
+      const params: any[] = [user_id, author_id ?? null, await canModerateCommunityPosts(ctx)];
       const sql = `
         SELECT
           p.*,
@@ -1924,7 +1894,7 @@ const rawResolvers = {
         FROM posts p
         LEFT JOIN users u ON p.author_id = u.id
         LEFT JOIN bookmarks bm ON bm.post_id = p.id
-        WHERE p.author_id = $1
+        WHERE p.author_id = $1 AND (p.status = 'public' OR p.author_id = $2 OR $3::boolean)
         GROUP BY p.id, u.id
         ORDER BY p.created_at DESC
       `;
@@ -2006,7 +1976,10 @@ const rawResolvers = {
       );
       return rows;
     },
+    // stats/pending/latestUsers/latestPosts read users, posts, files and system_logs across every
+    // shop, so they are platform-admin views (a signed-in shop or public account is not enough).
     stats: async (_:any, __:any, ctx:any) => {
+      await requirePlatformOnly(ctx);
       const { author_id, scope, isAuthenticated } = requireAuth(ctx);
       console.log("[Query] stats :", author_id);
 
@@ -2022,25 +1995,29 @@ const rawResolvers = {
       return { users, posts, files, logs };
     },
     latestUsers: async (_: any, { limit = 5 }: any, ctx: any) => {
+      await requirePlatformOnly(ctx);
       const { author_id, scope, isAuthenticated } = requireAuth(ctx);
       console.log("[Query] latestUsers :", author_id);
+      const boundedLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 5, 1), 50);
 
       const { rows } = await query(
         `SELECT id, name, email, role, created_at, avatar
         FROM users
         ORDER BY created_at DESC
         LIMIT $1`,
-        [limit]
+        [boundedLimit]
       );
 
       return rows.map((u: any) => ({
         ...u,
+        created_at: toIso(u.created_at),
         avatar: u.avatar || null, // ถ้าไม่มีค่าให้เป็น null
       }));
     },
     latestPosts: async (_: any, { limit = 5 }: any, ctx: any) => {
+      await requirePlatformOnly(ctx);
       const { author_id, scope, isAuthenticated } = requireAuth(ctx);
-      console.log("[Query] latestPosts :", author_id);
+      const boundedLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 5, 1), 50);
 
       const { rows } = await query(
         `
@@ -2056,14 +2033,14 @@ const rawResolvers = {
         ORDER BY p.created_at DESC
         LIMIT $1
         `,
-        [limit]
+        [boundedLimit]
       );
 
       return rows.map((r: any) => ({
         id: r.id,
         title: r.title,
         status: r.status,
-        created_at: r.created_at,
+        created_at: toIso(r.created_at),
         images: (r.images_json || []).map((it: any) => ({
           id: it.id,
           url: buildFileUrlById(it.id),
@@ -2071,6 +2048,7 @@ const rawResolvers = {
       }));
     },
     pending: async (_:any, __:any, ctx:any) => {
+      await requirePlatformOnly(ctx);
       const { author_id, scope, isAuthenticated } = requireAuth(ctx);
       console.log("[Query] pending :", author_id);
 
@@ -2139,8 +2117,7 @@ const rawResolvers = {
       args: { limit?: number; offset?: number },
       ctx: any
     ) => {
-      const user = ctx.user; // สมมติ auth middleware ใส่มาแล้ว
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
 
       const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit!, 1), 100) : 20;
       const offset = Number.isInteger(args.offset) ? Math.min(Math.max(args.offset!, 0), 10_000) : 0;
@@ -2164,14 +2141,13 @@ const rawResolvers = {
         LIMIT $2
         OFFSET $3
         `,
-        [user.id, limit, offset]
+        [author_id, limit, offset]
       );
 
       return rows;
     },
     myUnreadNotificationCount: async (_: any, __: any, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
 
       const { rows } = await query(
         `
@@ -2180,7 +2156,7 @@ const rawResolvers = {
         WHERE user_id = $1
           AND is_read = FALSE
         `,
-        [user.id]
+        [author_id]
       );
 
       return rows[0]?.count ?? 0;
@@ -2246,7 +2222,6 @@ const rawResolvers = {
     },
     globalSearch: async (_: any, { q }: { q: string }, ctx: any) => {
       const { author_id, scope, isAuthenticated } = requireAuth(ctx, {  optionalWeb: true, optionalAndroid: true });
-      console.log("[Query] globalSearch (pro) :", author_id, q);
 
       const term = (q || "").trim();
       if (!term) {
@@ -2288,7 +2263,7 @@ const rawResolvers = {
               similarity(coalesce(p.detail_unaccent, ''), unaccent($1))
             ) AS sim
           FROM posts p
-          WHERE
+          WHERE p.status = 'public' AND (
                 tsvector_concat(
                   setweight(to_tsvector('simple', coalesce(p.title_unaccent,  '')), 'A'),
                   setweight(to_tsvector('simple', coalesce(p.detail_unaccent, '')), 'C')
@@ -2297,7 +2272,7 @@ const rawResolvers = {
              OR p.detail_unaccent ILIKE unaccent($2)
              -- เผื่อ row เก่าที่ยังไม่ได้ backfill
              OR p.title  ILIKE $2
-             OR p.detail ILIKE $2
+             OR p.detail ILIKE $2)
         ) AS s
         ORDER BY
           (s.ft_rank * 2.0 + s.sim * 5.0) DESC,
@@ -2508,7 +2483,6 @@ const rawResolvers = {
       }: { cursor?: string | null; limit: number; sinceVersion: string },
       ctx: any
     ) => {
-      console.log("[Query] scamPhonesDelta", { cursor, sinceVersion, limit });
 
       // เลือก source ก่อน: cursor > sinceVersion
       const rawSince = cursor || sinceVersion;
@@ -2610,7 +2584,6 @@ const rawResolvers = {
       { q, limit = 20 }: { q: string; limit: number },
       ctx: any
     ) => {
-      console.log("[Query] searchBankAccounts", { q, limit });
 
       const term = String(q || "").trim();
       if (!term) return [];
@@ -2618,7 +2591,6 @@ const rawResolvers = {
       const safeLimit = Math.min(Math.max(limit || 20, 1), 50);
       const qNorm = normalizeAccountNo(term);
 
-      console.log("[Query][qNorm] searchBankAccounts", qNorm);
 
       const mapRow = async (r: any) => {
         const masked = maskAccount(r.account_no || r.account_norm);
@@ -2973,6 +2945,7 @@ const rawResolvers = {
     ...bmsAiQualityResolvers.Query,
     ...bmsChannelsResolvers.Query,
     ...bmsAiConfigResolvers.Query,
+    ...bmsAiRequestHistoryResolvers.Query,
     ...bmsSqlConsoleResolvers.Query,
     ...bmsStoreProfileResolvers.Query,
     ...bmsStockCapabilityResolvers.Query,
@@ -2991,6 +2964,7 @@ const rawResolvers = {
     ...bmsArResolvers.Query,
     ...bmsReportScheduleResolvers.Query,
     ...bmsFollowupsResolvers.Query,
+    ...bmsRetentionCampaignResolvers.Query,
     ...bmsPharmacyResolvers.Query,
     ...bmsMailLogResolvers.Query,
     ...bmsSaasResolvers.Query,
@@ -3007,6 +2981,8 @@ const rawResolvers = {
     ...bmsRestaurantCostingResolvers.Query,
     ...bmsRestaurantPricePlanResolvers.Query,
     ...bmsRestaurantMenuPlanResolvers.Query,
+    ...bmsRestaurantLaunchPlanResolvers.Query,
+    ...bmsPayrollResolvers.Query,
     ...bmsReportEngineResolvers.Query,
     ...bmsBoardGameAnalyticsResolvers.Query,
     ...bmsCustomer360Resolvers.Query,
@@ -3014,6 +2990,8 @@ const rawResolvers = {
     ...bmsMasterDataResolvers.Query,
   },
   Mutation: {
+    ...bmsRestaurantLaunchPlanResolvers.Mutation,
+    ...bmsPayrollResolvers.Mutation,
     ...bmsRestaurantCostingResolvers.Mutation,
     ...bmsExpenseDocumentsResolvers.Mutation,
     ...bmsBankReconciliationResolvers.Mutation,
@@ -3032,7 +3010,7 @@ const rawResolvers = {
       await enforceAuthRateLimit(ctx, "login", identifier, 10, 60, 15 * 60_000);
       const { rows } = await query(
         `
-        SELECT id, name, username, email, role, avatar, phone, password_hash
+        SELECT id, tenant_id, name, username, email, role, avatar, phone, password_hash, is_email_verified
         FROM users
         WHERE ${email ? "lower(btrim(email))" : "lower(btrim(username))"} = $1
         LIMIT 1
@@ -3042,8 +3020,13 @@ const rawResolvers = {
 
       const user = rows[0];
       if (!(await passwordMatches(password, user))) {
+        await recordDeniedLogin("LEGACY_SESSION", user);
         // ป้องกันการเดารหัส/บัญชี โดยไม่บอกว่า email หรือ password ผิด
         return { ok: false, message: "Invalid credentials" };
+      }
+      if (user.is_email_verified === false) {
+        await recordDeniedLogin("LEGACY_SESSION", user, "EMAIL_UNVERIFIED");
+        return { ok: false, message: "Please verify your email before signing in" };
       }
 
       // // สร้าง token อย่างง่าย (ควรเปลี่ยนเป็น JWT/Session จริงในงานจริง)
@@ -3068,14 +3051,27 @@ const rawResolvers = {
       // (ทางเลือก) ยกเลิก session เดิมของผู้ใช้ (ให้มี 1 session ต่อคน)
       // await query(`DELETE FROM sessions WHERE user_id=$1`, [user.id]);
 
-      // แทรก session ใหม่
-      await query(
-        `
-        INSERT INTO sessions (token, user_id, user_agent, ip, expired_at)
-        VALUES ($1, $2, $3, $4, NOW() + ($5 || ' days')::interval)
-        `,
-        [token, user.id, ua, ip, String(ttlDays)]
-      );
+      // Session and its login evidence commit together.
+      const sessionClient = await getClient();
+      try {
+        await sessionClient.query("BEGIN");
+        await sessionClient.query(
+          `INSERT INTO sessions (token, user_id, user_agent, ip, expired_at)
+           VALUES ($1, $2, $3, $4, NOW() + ($5 || ' days')::interval)`,
+          [token, user.id, ua, ip, String(ttlDays)]
+        );
+        await insertSecurityEventInTx(sessionClient, {
+          tenantId: user.tenant_id ?? null, actorUserId: String(user.id),
+          event: "auth.login", outcome: "SUCCESS", source: "LEGACY_SESSION",
+          sessionId: token,
+        });
+        await sessionClient.query("COMMIT");
+      } catch (error) {
+        await sessionClient.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        sessionClient.release();
+      }
 
       // (ทางเลือกแนะนำ) ตั้ง httpOnly cookie ที่ชั้น Route/Handler
       // ctx.res?.setHeader("Set-Cookie", `token=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ttlDays*86400}`);
@@ -3105,8 +3101,14 @@ const rawResolvers = {
       const user = rows[0];
 
       const valid = await passwordMatches(password, user);
-      if (!valid) throw new Error("Invalid credentials");
-      if (user.is_email_verified === false) throw new Error("Please verify your email before signing in");
+      if (!valid) {
+        await recordDeniedLogin("USER_PASSWORD", user);
+        throw new Error("Invalid credentials");
+      }
+      if (user.is_email_verified === false) {
+        await recordDeniedLogin("USER_PASSWORD", user, "EMAIL_UNVERIFIED");
+        throw new Error("Please verify your email before signing in");
+      }
 
       const token = jwt.sign(
         { id: user.id, email: user.email, role: user.role },
@@ -3114,7 +3116,11 @@ const rawResolvers = {
         { expiresIn: "7d" }
       );
 
-      cookies().set(USER_COOKIE, token, { httpOnly: true, secure: useSecureCookie && !isDev, sameSite: "lax", path: "/" });
+      await recordSecurityEvent({
+        tenantId: user.tenant_id ?? null, actorUserId: String(user.id),
+        event: "auth.login", outcome: "SUCCESS", source: "USER_PASSWORD",
+      });
+      (await cookies()).set(USER_COOKIE, token, { httpOnly: true, secure: secureSessionCookie(), sameSite: "lax", path: "/" });
       return {
         ok: true,
         message: "Login success",
@@ -3137,9 +3143,11 @@ const rawResolvers = {
       const socialData = await verifySocialIdentity(normalizedProvider, accessToken);
 
       if (!socialData) {
+        await recordDeniedLogin("USER_SOCIAL", null, "TOKEN_INVALID");
         throw new GraphQLError("Social token invalid");
       }
       if (socialData.email_verified !== true) {
+        await recordDeniedLogin("USER_SOCIAL", null, "EMAIL_UNVERIFIED");
         throw new GraphQLError("Social account email is not verified");
       }
 
@@ -3176,7 +3184,11 @@ const rawResolvers = {
         { expiresIn: "7d" }
       );
 
-      cookies().set(USER_COOKIE, token, { httpOnly: true, secure: useSecureCookie && !isDev, sameSite: "lax", path: "/" });
+      await recordSecurityEvent({
+        tenantId: user.tenant_id ?? null, actorUserId: String(user.id),
+        event: "auth.login", outcome: "SUCCESS", source: "USER_SOCIAL",
+      });
+      (await cookies()).set(USER_COOKIE, token, { httpOnly: true, secure: secureSessionCookie(), sameSite: "lax", path: "/" });
 
       return {
         ok: true,
@@ -3205,25 +3217,34 @@ const rawResolvers = {
       const user = rows[0];
 
       if (!(await passwordMatches(password, user))) {
+        await recordDeniedLogin("ADMIN_PASSWORD", user);
         throw new Error("Invalid credentials");
       }
       // บัญชีเฉพาะหน้าร้าน (7.92): ยืนยันตัวตนด้วย PIN ที่เครื่องขายเท่านั้น
       // ปฏิเสธที่นี่ ไม่ใช่แค่ไม่ให้สิทธิ์ — แคชเชียร์ที่รู้รหัสผ่านตัวเองต้องเข้า
       // หลังบ้านไม่ได้เลย ไม่ใช่เข้าได้แต่เห็นหน้าว่าง
       if (user.pos_only === true) {
+        await recordDeniedLogin("ADMIN_PASSWORD", user, "POS_ONLY");
         throw new Error("บัญชีนี้ใช้ได้เฉพาะที่เครื่องขายหน้าร้าน (เข้าด้วย PIN ที่เครื่อง)");
       }
       if (!user.is_platform_admin && (!user.tenant_id || String(user.role).toLowerCase() === "subscriber")) {
+        await recordDeniedLogin("ADMIN_PASSWORD", user, "ACCOUNT_INELIGIBLE");
         throw new Error("Invalid credentials");
       }
-      if (user.is_email_verified === false) throw new Error("Please verify your email before signing in");
-      if (user.tenant_id && user.tenant_active === false) throw new Error("Shop is not active");
+      if (user.is_email_verified === false) {
+        await recordDeniedLogin("ADMIN_PASSWORD", user, "EMAIL_UNVERIFIED");
+        throw new Error("Please verify your email before signing in");
+      }
+      if (user.tenant_id && user.tenant_active === false) {
+        await recordDeniedLogin("ADMIN_PASSWORD", user, "TENANT_INACTIVE");
+        throw new Error("Shop is not active");
+      }
 
-      const token = await issueAdminSession(user);
+      const token = await issueAdminSession(user, "ADMIN_PASSWORD");
 
       // best-effort — พลาดตรงนี้ต้องไม่ทำให้ login ล้มเหลว (แค่แสดง last login ไม่ได้)
       query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]).catch((err) => {
-        console.error("[loginAdmin] update last_login_at failed:", err);
+        console.error("[loginAdmin] update last_login_at failed:", sanitizeLogValue(err));
       });
 
       return {
@@ -3248,6 +3269,7 @@ const rawResolvers = {
 
       const socialData = await verifySocialIdentity(normalizedProvider, accessToken);
       if (!socialData?.email_verified) {
+        await recordDeniedLogin("ADMIN_SOCIAL", null, "TOKEN_INVALID");
         throw new GraphQLError("Social token invalid");
       }
       const emailResult = validateEmail(socialData.email);
@@ -3262,18 +3284,26 @@ const rawResolvers = {
         throw new Error("Invalid credentials");
       }
       if (user.pos_only === true) {
+        await recordDeniedLogin("ADMIN_SOCIAL", user, "POS_ONLY");
         throw new Error("บัญชีนี้ใช้ได้เฉพาะที่เครื่องขายหน้าร้าน (เข้าด้วย PIN ที่เครื่อง)");
       }
       if (!user.is_platform_admin && (!user.tenant_id || String(user.role).toLowerCase() === "subscriber")) {
+        await recordDeniedLogin("ADMIN_SOCIAL", user, "ACCOUNT_INELIGIBLE");
         throw new Error("Invalid credentials");
       }
-      if (user.is_email_verified === false) throw new Error("Please verify your email before signing in");
-      if (user.tenant_id && user.tenant_active === false) throw new Error("Shop is not active");
+      if (user.is_email_verified === false) {
+        await recordDeniedLogin("ADMIN_SOCIAL", user, "EMAIL_UNVERIFIED");
+        throw new Error("Please verify your email before signing in");
+      }
+      if (user.tenant_id && user.tenant_active === false) {
+        await recordDeniedLogin("ADMIN_SOCIAL", user, "TENANT_INACTIVE");
+        throw new Error("Shop is not active");
+      }
 
-      const token = await issueAdminSession(user);
+      const token = await issueAdminSession(user, "ADMIN_SOCIAL");
 
       query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]).catch((err) => {
-        console.error("[loginAdminWithSocial] update last_login_at failed:", err);
+        console.error("[loginAdminWithSocial] update last_login_at failed:", sanitizeLogValue(err));
       });
 
       return {
@@ -3292,13 +3322,23 @@ const rawResolvers = {
         [emailNorm]
       );
       const user = rows[0];
-      if (!(await passwordMatches(password, user))) throw new Error("Invalid credentials");
-      if (user.is_email_verified === false) throw new Error("Please verify your email before signing in");
+      if (!(await passwordMatches(password, user))) {
+        await recordDeniedLogin("MOBILE_PASSWORD", user);
+        throw new Error("Invalid credentials");
+      }
+      if (user.is_email_verified === false) {
+        await recordDeniedLogin("MOBILE_PASSWORD", user, "EMAIL_UNVERIFIED");
+        throw new Error("Please verify your email before signing in");
+      }
       const token = jwt.sign(
         { id: user.id, email: user.email, role: user.role },
         jwtSecret(),
         { expiresIn: "7d" }
       );
+      await recordSecurityEvent({
+        tenantId: user.tenant_id ?? null, actorUserId: String(user.id),
+        event: "auth.login", outcome: "SUCCESS", source: "MOBILE_PASSWORD",
+      });
       return { ok: true, message: "Login success", token, user };
     },
     registerUser: async(_: any, { input }: any, ctx: any) => {
@@ -3366,7 +3406,7 @@ const rawResolvers = {
         );
       } catch (tokenError) {
         await cleanupUnverifiedRegistration().catch((cleanupError) => {
-          console.error("[registerUser] cleanup after verification-token failure failed:", cleanupError);
+          console.error("[registerUser] cleanup after verification-token failure failed:", sanitizeLogValue(cleanupError));
         });
         throw tokenError;
       }
@@ -3399,7 +3439,7 @@ const rawResolvers = {
       } catch (mailError) {
         // Do not leave a newly-created, unusable account that makes the retry look like a duplicate.
         await cleanupUnverifiedRegistration().catch((cleanupError) => {
-          console.error("[registerUser] cleanup after verification-email failure failed:", cleanupError);
+          console.error("[registerUser] cleanup after verification-email failure failed:", sanitizeLogValue(cleanupError));
         });
         throw mailError;
       }
@@ -3437,7 +3477,7 @@ const rawResolvers = {
         }
       } catch (e) {
         // ไม่ throw — การสมัครสำเร็จแม้สร้าง chat ไม่ได้
-        console.error('[registerUser] failed to create admin chat', e);
+        console.error('[registerUser] failed to create admin chat', sanitizeLogValue(e));
       }
 
       return true;
@@ -3490,7 +3530,7 @@ const rawResolvers = {
         // Preserve the non-enumerating response and make the unsent token
         // unusable. The mailer already records the provider failure.
         await invalidateResetToken(token).catch(() => void 0);
-        console.error("[requestPasswordReset] email delivery failed", err);
+        console.error("[requestPasswordReset] email delivery failed", sanitizeLogValue(err));
       }
 
       return true;
@@ -3500,22 +3540,37 @@ const rawResolvers = {
       const passwordResult = validateNewPassword(newPassword);
       if (!passwordResult.ok) throw new Error("Invalid new password");
       const password_hash = await bcrypt.hash(passwordResult.value, 10);
-      const claimed = await query(
-        `WITH claimed AS (
-           UPDATE password_reset_tokens
-              SET used = true
-            WHERE token_hash = $1 AND used = false AND expires_at > now()
-            RETURNING user_id
-         )
-         UPDATE users u
-            SET password_hash = $2,
-                admin_session_version = admin_session_version + 1
-           FROM claimed c
-          WHERE u.id = c.user_id
-         RETURNING u.id`,
-        [sha256Hex(token), password_hash]
-      );
-      if (!claimed.rowCount) throw new Error("Invalid or expired token");
+      const client = await getClient();
+      try {
+        await client.query("BEGIN");
+        const claimed = await client.query<{ id: string; tenant_id: string | null }>(
+          `WITH claimed AS (
+             UPDATE password_reset_tokens
+                SET used = true
+              WHERE token_hash = $1 AND used = false AND expires_at > now()
+              RETURNING user_id
+           )
+           UPDATE users u
+              SET password_hash = $2,
+                  admin_session_version = admin_session_version + 1
+             FROM claimed c
+            WHERE u.id = c.user_id
+           RETURNING u.id, u.tenant_id`,
+          [sha256Hex(token), password_hash]
+        );
+        if (!claimed.rowCount) throw new Error("Invalid or expired token");
+        const user = claimed.rows[0];
+        await insertSecurityEventInTx(client, {
+          tenantId: user.tenant_id, actorUserId: user.id,
+          event: "auth.password_reset", outcome: "SUCCESS", source: "RESET_TOKEN",
+        });
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
 
       // (ออปชัน) revoke sessions อื่นๆ ของ user นี้
 
@@ -3564,7 +3619,7 @@ const rawResolvers = {
       // (apps/web/i18n) ไม่รู้จัก ซึ่งจะ getMessage() แล้วได้ key เปล่ากลับมาแทนข้อความจริง
       const languageVal = language === "th" || language === "en" ? language : null;
 
-      console.log("[Mutation] updateMe :", author_id, name, phone, username, languageVal, gender, themePreferenceVal, notifications_enabled );
+      console.log("[Mutation] updateMe :", author_id, { fields: Object.keys(data) });
       const { rows } = await query(
         `UPDATE users SET
           name = COALESCE($1, name),
@@ -3817,8 +3872,8 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
-      console.log("[Mutation] upsertPost :", author_id, data, image_ids_delete);
 
       // ✅ ให้เก็บ postId ไว้ใช้ emit หลัง commit
       let finalPostId: string | null = null;
@@ -3831,6 +3886,10 @@ const rawResolvers = {
       let finalTelNumbers: Array<{ id: number; tel: string }> | null = null;
 
       const { revisionId, result } = await runInTransaction(author_id, async (client, ctx) => {
+        if (id && !(await lockCommunityPosts(client, [id], author_id, moderator))) {
+          throw new GraphQLError("Post not found");
+        }
+
         let postId: string;
 
         // ============================================================
@@ -3901,30 +3960,22 @@ const rawResolvers = {
             const phone = tel.tel;
             const post = postId;
 
-            console.log(`[TEL_SYNC] mode=${mode} | id=${telId} | tel="${phone}" | postId=${post}`);
 
             if (mode === "deleted") {
-              console.log(`[TEL_DELETE] DELETE FROM post_tel_numbers WHERE id=${telId} AND post_id=${post}`);
               await client.query(`DELETE FROM post_tel_numbers WHERE id=$1 AND post_id=$2`, [telId, post]);
-              console.log(`[TEL_DELETE] success id=${telId}`);
             } else if (mode === "edited") {
-              console.log(`[TEL_UPDATE] UPDATE post_tel_numbers SET tel="${phone}" WHERE id=${telId} AND post_id=${post}`);
               await client.query(`UPDATE post_tel_numbers SET tel=$1 WHERE id=$2 AND post_id=$3`, [
                 phone,
                 telId,
                 post,
               ]);
-              console.log(`[TEL_UPDATE] success id=${telId}, newTel="${phone}"`);
             } else if (mode === "new") {
-              console.log(`[TEL_INSERT] INSERT INTO post_tel_numbers (post_id, tel) VALUES (${post}, "${phone}")`);
               await client.query(
                 `INSERT INTO post_tel_numbers (post_id, tel)
                 VALUES ($1,$2) ON CONFLICT DO NOTHING`,
                 [post, phone]
               );
-              console.log(`[TEL_INSERT] success tel="${phone}"`);
             } else {
-              console.warn(`[TEL_SYNC] Unknown mode="${mode}" for id=${telId}`);
             }
           }
         }
@@ -4058,7 +4109,6 @@ const rawResolvers = {
         return out;
       });
 
-      console.log("[upsertPost] = ", result);
 
       // ============================================================
       // ✅ EMIT EVENT (หลัง commit เท่านั้น)
@@ -4072,8 +4122,8 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
-      console.log("[Mutation] deletePost :", author_id, id);
 
       type PostSnap = {
         postId: string;
@@ -4087,6 +4137,10 @@ const rawResolvers = {
       const { revisionId, result } = await runInTransaction<{ ok: boolean; snap: PostSnap | null }>(
         author_id,
         async (client) => {
+          if (!(await lockCommunityPosts(client, [id], author_id, moderator))) {
+            return { ok: false, snap: null };
+          }
+
           // ✅ 0) snapshot ก่อนลบ
           const { rows: posts } = await client.query(
             `SELECT id, title, detail, website, auto_publish
@@ -4146,8 +4200,8 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
-      console.log("[Mutation] deletePosts :", author_id, ids?.length);
 
       if (!Array.isArray(ids) || ids.length === 0) {
         throw new GraphQLError("No IDs provided", { extensions: { code: "BAD_USER_INPUT" } });
@@ -4169,6 +4223,10 @@ const rawResolvers = {
       }> = [];
 
       const { revisionId, result } = await runInTransaction<boolean>(author_id, async (client, ctx) => {
+        if (!(await lockCommunityPosts(client, validIds, author_id, moderator))) {
+          return false;
+        }
+
         // ✅ 0) snapshot ของทุก post ก่อนลบ
         const { rows: posts } = await client.query(
           `SELECT id, title, detail, website, auto_publish
@@ -4233,10 +4291,14 @@ const rawResolvers = {
         throw new Error("Unauthenticated");
       }
       const author_id = String(auth.author_id);
+      const moderator = await canModerateCommunityPosts(ctx);
 
-      console.log("[Mutation] clonePost :", author_id, id);
 
       const { revisionId, result } =  await runInTransaction(author_id, async (client, ctx) => {
+        if (!(await lockCommunityPosts(client, [id], author_id, moderator))) {
+          throw new GraphQLError("Source post not found");
+        }
+
         // ==================================
         // 1) หา source post
         // ==================================
@@ -5437,7 +5499,7 @@ const rawResolvers = {
             }
           }
         } catch (e) {
-          if (isDev) console.warn("[FCM] push send failed", e);
+          if (isDev) console.warn("[FCM] push send failed", sanitizeLogValue(e));
         }
       })();
 
@@ -5474,8 +5536,10 @@ const rawResolvers = {
 
       // 2️⃣ ทำความสะอาดข้อมูล
       const name = (data.name ?? '').trim();
-      const avatar = data.avatar ?? null;
-      const phone = data.phone ?? null;
+      // GraphQL distinguishes an omitted optional field from an explicit null.
+      // An edit that only changes a role/password must preserve existing contact data.
+      const avatar = data.avatar;
+      const phone = data.phone;
       if (!name) throw new GraphQLError("name is required");
       const emailResult = data.email ? validateEmail(String(data.email)) : null;
       if (!id && (!emailResult || !emailResult.ok)) throw new GraphQLError("valid email is required");
@@ -5509,6 +5573,11 @@ const rawResolvers = {
         );
         const roleId = resolvedRole?.roleId ?? null;
 
+        if (target?.tenant_id && !target.is_platform_admin && target.role === "Administrator" &&
+            resolvedRole && resolvedRole.roleName !== "Administrator") {
+          await assertAdministratorRemains(client, target.tenant_id, [target.id]);
+        }
+
         if (id) {
           if (String(id) === gate.actorId && !platform && !gate.isSuper &&
               resolvedRole && resolvedRole.roleName !== target?.role) {
@@ -5526,13 +5595,17 @@ const rawResolvers = {
           updateValues.push(name);
           paramIndex++;
 
-          updateFields.push(`avatar = $${paramIndex}`);
-          updateValues.push(avatar);
-          paramIndex++;
+          if (avatar !== undefined) {
+            updateFields.push(`avatar = $${paramIndex}`);
+            updateValues.push(avatar);
+            paramIndex++;
+          }
 
-          updateFields.push(`phone = $${paramIndex}`);
-          updateValues.push(phone);
-          paramIndex++;
+          if (phone !== undefined) {
+            updateFields.push(`phone = $${paramIndex}`);
+            updateValues.push(phone);
+            paramIndex++;
+          }
 
           // เขียนเฉพาะ `role_id` — เลิกเขียน `role` เป็น text (trigger sync ชื่อให้เองอยู่แล้ว)
           // path text เป็นทางเดียวที่ทำให้เกิด role ใหม่ในตารางกลางโดยไม่ตั้งใจ
@@ -5591,7 +5664,7 @@ const rawResolvers = {
           const { rows } = await client.query(
             `INSERT INTO users (name, avatar, phone, email, role_id, password_hash, tenant_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-            [name, avatar, phone, email, roleId, passwordHash, newTenantId]
+            [name, avatar ?? null, phone ?? null, email, roleId, passwordHash, newTenantId]
           );
           resultUser = rows[0] || null;
 
@@ -5634,44 +5707,63 @@ const rawResolvers = {
       // Self-edit still needs a tenant match (notably during platform drill-down).
       await requireManageableTarget(ctx, gate, String(user_id), undefined, true);
 
-      const { revisionId, result } = await runInTransaction(author_id, async (client) => {
-        // Repeat the row guard under lock. The target may have been promoted
-        // after the early UX check but before this transaction started.
-        await requireManageableTarget(ctx, gate, String(user_id), client, true);
-        const f = await file; // { filename, mimetype, encoding, createReadStream }
+      const uploaded: { row: StoredFileRow | null } = { row: null };
+      try {
+        const { result } = await runInTransaction(author_id, async (client) => {
+          // Repeat the row guard under lock. The target may have been promoted
+          // after the early UX check but before this transaction started.
+          const target = await requireManageableTarget(ctx, gate, String(user_id), client, true);
+          const f = await file; // { filename, mimetype, encoding, createReadStream }
 
-        // สร้างชื่อใหม่ เช่น avatar-<user_id>.ext
-        const ext = path.extname(f.filename || f.fileName || "");
-        const renameTo = `avatar-${user_id}${ext || ""}`;
+          const ext = path.extname(f.filename || f.fileName || "");
+          const renameTo = `avatar-${user_id}${ext || ""}`;
 
-        const row = await persistUploadStream(f, renameTo, {
-          visibility: "public",
-          tenantId: platform ? null : tenantId,
-          ownerUserId: String(user_id),
-          maxBytes: 5 * 1024 * 1024,
-          allowedMimeTypes: SAFE_IMAGE_UPLOAD_MIME_TYPES,
-        });
-
-        const avatarUrl = buildFileUrlById(row.id);
-
-        const updateRes = platform
-          ? await client.query(`UPDATE users SET avatar=$1 WHERE id=$2`, [avatarUrl, user_id])
-          : await client.query(`UPDATE users SET avatar=$1 WHERE id=$2 AND tenant_id=$3`, [avatarUrl, user_id, tenantId]);
-        if (updateRes.rowCount !== 1) {
-          throw new GraphQLError("user not found in current tenant", {
-            extensions: { code: "NOT_FOUND" },
+          const row = await persistUploadStream(f, renameTo, {
+            visibility: "public",
+            tenantId: platform ? null : tenantId,
+            ownerUserId: String(user_id),
+            maxBytes: 5 * 1024 * 1024,
+            allowedMimeTypes: SAFE_IMAGE_UPLOAD_MIME_TYPES,
           });
-        }
+          uploaded.row = row;
 
-        await addLog("info", "upload-avatar", "Upload avatar", {
-          userId: user_id,
-          fileId: row.id,
+          const avatarUrl = buildFileUrlById(row.id);
+
+          const updateRes = platform
+            ? await client.query(`UPDATE users SET avatar=$1 WHERE id=$2`, [avatarUrl, user_id])
+            : await client.query(`UPDATE users SET avatar=$1 WHERE id=$2 AND tenant_id=$3`, [avatarUrl, user_id, tenantId]);
+          if (updateRes.rowCount !== 1) {
+            throw new GraphQLError("user not found in current tenant", {
+              extensions: { code: "NOT_FOUND" },
+            });
+          }
+
+          await auditUserChangeInTx(client, target.tenant_id ?? tenantId, author_id,
+            "user.avatar", String(user_id), { fileId: row.id });
+
+          await addLog("info", "upload-avatar", "Upload avatar", {
+            userId: user_id,
+            fileId: row.id,
+          });
+
+          return avatarUrl;
         });
 
-        return avatarUrl;
-      });
-
-      return result;
+        return result;
+      } catch (error) {
+        // Storage/file metadata is written outside the user transaction. If the
+        // account write or audit rolls back, remove only this new orphan.
+        if (uploaded.row) {
+          try {
+            const removed = await query(`DELETE FROM files WHERE id = $1 AND owner_user_id = $2`,
+              [uploaded.row.id, String(user_id)]);
+            if (removed.rowCount === 1) await deleteStoredFile(uploaded.row.relpath);
+          } catch (cleanupError) {
+            console.error("[uploadAvatar] orphan cleanup failed:", sanitizeLogValue(cleanupError));
+          }
+        }
+        throw error;
+      }
     },
     deleteUser: async (_: any, { id }: { id: string }, ctx: any) => {
       // gate: platform admin ลบได้ทุกร้าน · Administrator ร้านตัวเอง · role ที่มี user.manage
@@ -5691,6 +5783,9 @@ const rawResolvers = {
 
       const { revisionId, result } = await runInTransaction(author_id, async (client) => {
         const target = await requireManageableTarget(ctx, gate, String(id), client);
+        if (target.tenant_id && !target.is_platform_admin && target.role === "Administrator") {
+          await assertAdministratorRemains(client, target.tenant_id, [target.id]);
+        }
         // Reassignment and deletion are atomic: a failed delete must not leave
         // conversations moved as a partial side effect.
         if (target.tenant_id) {
@@ -5742,6 +5837,17 @@ const rawResolvers = {
         if (targets.length === 0) return { ok: false, ids: [] as string[] };
         const deletableIds = targets.map((t) => t.id);
 
+        const administratorIdsByTenant = new Map<string, string[]>();
+        for (const target of targets) {
+          if (target.tenant_id && !target.is_platform_admin && target.role === "Administrator") {
+            administratorIdsByTenant.set(target.tenant_id,
+              [...(administratorIdsByTenant.get(target.tenant_id) ?? []), target.id]);
+          }
+        }
+        for (const tenant of [...administratorIdsByTenant.keys()].sort()) {
+          await assertAdministratorRemains(client, tenant, administratorIdsByTenant.get(tenant)!);
+        }
+
         for (const t of targets) {
           if (t.tenant_id) {
             await assertNoActiveStaffAssignments(client, t.tenant_id, t.id);
@@ -5785,7 +5891,7 @@ const rawResolvers = {
       }
       const author_id = String(auth.author_id);
 
-      console.log("[Mutation] updateMyProfile :", author_id, data);
+      console.log("[Mutation] updateMyProfile :", author_id, { fields: Object.keys(data) });
 
       const { revisionId, result } = await runInTransaction(author_id, async (client, ctx) => {
         const { rows } = await client.query(
@@ -5820,7 +5926,6 @@ const rawResolvers = {
       }
       const author_id = String(auth.author_id);
 
-      console.log('[Mutation] renameChat :', chat_id, name, author_id);
 
       const { revisionId, result } = await runInTransaction(author_id, async (client, ctx) => {
         const renamed = await client.query(
@@ -6058,7 +6163,7 @@ const rawResolvers = {
       });
 
       // Redis I/O must happen only after commit. This legacy signal is still best effort;
-      // durable community delivery needs its own non-BMS outbox design.
+      // durable community delivery needs its own non-BMS POS+ outbox design.
       if (result && deletedChatId) {
         // ผู้รับต้องเดินทางไปกับ event เพราะ `apps/ws` ต่อฐานข้อมูลไม่ได้ — ถ้าไม่ส่งไป
         // ตัวกรองฝั่ง subscription จะไม่มีอะไรให้ตัดสิน แล้วต้องยิงให้ทุกคนที่ subscribe
@@ -6073,7 +6178,6 @@ const rawResolvers = {
         });
       }
 
-      console.log("revisionId =", revisionId, "result =", result);
       return result;
     },
     deleteFile: async (_: any, { id }: { id: string }, ctx: any) => {
@@ -6110,7 +6214,6 @@ const rawResolvers = {
         }
       });
 
-      console.log("revisionId =", revisionId, "result =", result);
 
       return result;
     },
@@ -6156,7 +6259,6 @@ const rawResolvers = {
         return deleted;
       });
 
-      console.log("revisionId =", revisionId, "result =", result);
 
       return result;
     },
@@ -6264,7 +6366,7 @@ const rawResolvers = {
           myBookmarkStatusChanged: payload,
         });
       } catch (e) {
-        console.warn("[toggleBookmark] publish myBookmarkStatusChanged failed", e);
+        console.warn("[toggleBookmark] publish myBookmarkStatusChanged failed", sanitizeLogValue(e));
       }
 
       // ✅ หลัง transaction commit → addLog สำหรับ external service (optional)
@@ -6320,7 +6422,7 @@ const rawResolvers = {
           myBookmarkStatusChanged: payload,
         });
       } catch (e) {
-        console.warn("[bookmark] publish myBookmarkStatusChanged failed", e);
+        console.warn("[bookmark] publish myBookmarkStatusChanged failed", sanitizeLogValue(e));
       }
 
       return {
@@ -6368,7 +6470,7 @@ const rawResolvers = {
           myBookmarkStatusChanged: payload,
         });
       } catch (e) {
-        console.warn("[unbookmark] publish myBookmarkStatusChanged failed", e);
+        console.warn("[unbookmark] publish myBookmarkStatusChanged failed", sanitizeLogValue(e));
       }
 
       return {
@@ -6378,8 +6480,7 @@ const rawResolvers = {
       };
     },
     markNotificationRead: async ( _: any, args: { id: string }, ctx: any ) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
       const { rows } = await query(
         `
         UPDATE notifications
@@ -6388,24 +6489,22 @@ const rawResolvers = {
           AND user_id = $2
         RETURNING id
         `,
-        [args.id, user.id]
+        [args.id, author_id]
       );
 
       return rows.length > 0;
     },
     setNotificationRead: async (_: any, args: { id: string; isRead: boolean }, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
       const { rows } = await query(
         `UPDATE notifications SET is_read = $3
           WHERE id = $1 AND user_id = $2 RETURNING id`,
-        [args.id, user.id, args.isRead]
+        [args.id, author_id, args.isRead]
       );
       return rows.length > 0;
     },
     markAllNotificationsRead: async (_: any, __: any, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
 
       await query(
         `
@@ -6414,17 +6513,16 @@ const rawResolvers = {
         WHERE user_id = $1
           AND is_read = FALSE
         `,
-        [user.id]
+        [author_id]
       );
 
       return true;
     },
     deleteNotification: async (_: any, args: { id: string }, ctx: any) => {
-      const user = ctx.user;
-      if (!user) throw new Error('Unauthorized');
+      const { author_id } = requireAuth(ctx);
       const { rows } = await query(
         `DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id`,
-        [args.id, user.id]
+        [args.id, author_id]
       );
       return rows.length > 0;
     },
@@ -6439,7 +6537,6 @@ const rawResolvers = {
       
       const user = await getUserById(author_id); // { id, name, avatar, ... }
 
-      console.log("[Mutation] addComment:", author_id, user);
 
       const id = uuidv4();
 
@@ -6454,7 +6551,6 @@ const rawResolvers = {
       );
       const comment = rows[0];
 
-      console.log("[Mutation] addComment-comment", comment);
 
       // หาเจ้าของโพสต์เพื่อแจ้งเตือน
       const postRes = await query(
@@ -6511,7 +6607,6 @@ const rawResolvers = {
 
       const user = await getUserById(author_id);
 
-      console.log("[replyComment]", author_id, user);
 
       const id = uuidv4();
 
@@ -6633,7 +6728,6 @@ const rawResolvers = {
         app_version,
       } = input;
 
-      console.log("[reportScamPhone] input:", input);
 
       const auth = requireAuth(ctx);
       if (!auth.isAuthenticated || !auth.author_id) throw new Error("Unauthenticated");
@@ -6788,6 +6882,9 @@ const rawResolvers = {
       return result;
     },
     createSupportTicket: async (_: any, { input }: any, ctx: any) => {
+      // Public contact form: no login, but every call writes a ticket and sends an email from the
+      // platform's domain, so bound it per sender address and per IP before doing either.
+      await enforceAuthRateLimit(ctx, "support-ticket", String(input?.email || "").trim().toLowerCase(), 5, 20, 60 * 60_000);
       const ticketId = `SUP-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
       const ip =
         ctx?.req?.headers?.get?.("x-forwarded-for")?.split(",")[0]?.trim() ||
@@ -6841,7 +6938,7 @@ const rawResolvers = {
           { category: "support", triggeredBy: "resolvers:createSupportTicket" }
         );
       } catch (e: any) {
-        console.error("[support] email notification failed", e?.message || e);
+        console.error("[support] email notification failed", sanitizeLogValue(e));
       }
 
       return { ok: true, message: "Received. We will reply soon.", ticketId };
@@ -7000,7 +7097,7 @@ const rawResolvers = {
       } catch (err: any) {
         console.error("[uploadDiagnostics] failed", {
           uploadId,
-          message: err?.message || "unknown",
+          message: sanitizeLogText(err?.message || "unknown"),
         });
 
         await addLog("error", "diagnostics-upload", "Mobile diagnostics upload failed", {
@@ -7492,7 +7589,7 @@ const rawResolvers = {
           myBankBlockStatusChanged: payload,
         });
       } catch (e) {
-        console.warn("[reportScamBankAccount] publish myBankBlockStatusChanged failed", e);
+        console.warn("[reportScamBankAccount] publish myBankBlockStatusChanged failed", sanitizeLogValue(e));
       }
 
       return result;
@@ -7605,7 +7702,7 @@ const rawResolvers = {
           myBankBlockStatusChanged: payload,
         });
       } catch (e) {
-        console.warn("[unreportScamBankAccount] publish myBankBlockStatusChanged failed", e);
+        console.warn("[unreportScamBankAccount] publish myBankBlockStatusChanged failed", sanitizeLogValue(e));
       }
 
       return result;
@@ -7617,7 +7714,6 @@ const rawResolvers = {
     createRole: async (_: any, { input }: { input: any }, ctx: any) => {
       await requirePlatformOnly(ctx); // role = นิยามกลางทั้งระบบ → platform admin เท่านั้น
       const { author_id } = requireAuth(ctx);
-      console.log('[Mutation] createRole:', author_id, input);
 
       const { name, description, is_active } = input;
 
@@ -7649,11 +7745,11 @@ const rawResolvers = {
            RETURNING id, name, description, is_active, created_at, updated_at`,
           [trimmedName, description || null, is_active !== false]
         );
+        await audit(ctx, "role.create", rows[0]?.id ?? null, { name: trimmedName, isActive: is_active !== false });
 
-        console.log('[Mutation] createRole success:', rows[0]);
         return rows[0];
       } catch (err: any) {
-        console.error('[Mutation] createRole error:', err);
+        console.error('[Mutation] createRole error:', sanitizeLogValue(err));
         throw new Error(err.message || 'Failed to create role');
       }
     },
@@ -7661,7 +7757,6 @@ const rawResolvers = {
     updateRole: async (_: any, { id, input }: { id: string; input: any }, ctx: any) => {
       await requirePlatformOnly(ctx); // role = นิยามกลางทั้งระบบ → platform admin เท่านั้น
       const { author_id } = requireAuth(ctx);
-      console.log('[Mutation] updateRole:', author_id, id, input);
 
       const { name, description, is_active } = input;
 
@@ -7737,11 +7832,17 @@ const rawResolvers = {
            RETURNING id, name, description, is_active, created_at, updated_at`,
           params
         );
+        // Same evidence as setRoleActive: this path can also switch a global role on or off.
+        await audit(ctx, "role.update", id, {
+          previousName: existingRole[0]?.name ?? null,
+          name: rows[0]?.name ?? null,
+          ...(is_active !== undefined ? { isActive: !!is_active } : {}),
+          changed: updates.filter((u) => !u.startsWith("updated_at")).map((u) => u.split(" ")[0]),
+        });
 
-        console.log('[Mutation] updateRole success:', rows[0]);
         return rows[0];
       } catch (err: any) {
-        console.error('[Mutation] updateRole error:', err);
+        console.error('[Mutation] updateRole error:', sanitizeLogValue(err));
         throw new Error(err.message || 'Failed to update role');
       }
     },
@@ -7779,16 +7880,19 @@ const rawResolvers = {
 
         // Safe to delete (no users are using this role)
         await query(`DELETE FROM roles WHERE id = $1`, [id]);
+        await audit(ctx, "role.delete", id, { name: existingRole[0]?.name ?? null });
 
         console.log('[Mutation] deleteRole success:', id);
         return true;
       } catch (err: any) {
-        console.error('[Mutation] deleteRole error:', err);
+        console.error('[Mutation] deleteRole error:', sanitizeLogValue(err));
         throw new Error(err.message || 'Failed to delete role');
       }
     },
 
     setRoleActive: async (_: any, { id, is_active }: { id: string; is_active: boolean }, ctx: any) => {
+      // Same rule as create/update/delete: a role is a global definition shared by every shop.
+      await requirePlatformOnly(ctx);
       const { author_id } = requireAuth(ctx);
       console.log('[Mutation] setRoleActive:', author_id, id, is_active);
 
@@ -7811,11 +7915,12 @@ const rawResolvers = {
            RETURNING id, name, description, is_active, created_at, updated_at`,
           [!!is_active, id]
         );
+        await audit(ctx, "role.set_active", id, { name: rows[0]?.name ?? null, isActive: !!is_active });
 
         console.log('[Mutation] setRoleActive success:', rows[0]);
         return rows[0];
       } catch (err: any) {
-        console.error('[Mutation] setRoleActive error:', err);
+        console.error('[Mutation] setRoleActive error:', sanitizeLogValue(err));
         throw new Error(err.message || 'Failed to set role active status');
       }
     },
@@ -7852,6 +7957,7 @@ const rawResolvers = {
     ...bmsReportScheduleResolvers.Mutation,
     ...bmsBoardGameAnalyticsResolvers.Mutation,
     ...bmsFollowupsResolvers.Mutation,
+    ...bmsRetentionCampaignResolvers.Mutation,
     ...bmsPharmacyResolvers.Mutation,
     ...bmsRestockSubscriptionsResolvers.Mutation,
     ...bmsMasterDataResolvers.Mutation,
@@ -7868,6 +7974,14 @@ const rawResolvers = {
   BmsConversation: bmsInboxResolvers.BmsConversation,
   BmsConversationNote: bmsInboxResolvers.BmsConversationNote,
   BmsAuditEntry: bmsDashboardResolvers.BmsAuditEntry,
+  // Type resolvers below were exported but never listed here, so the live schema used default
+  // property reads: couponSummary skipped its coupon.view mask, tracking events returned snake_case
+  // rows into non-null camelCase fields, and parked carts skipped normalization.
+  // graphql-type-resolver-wiring-contract keeps every exported type resolver attached.
+  BmsDashboard: bmsDashboardResolvers.BmsDashboard,
+  BmsShipmentTrackingEvent: bmsShippingResolvers.BmsShipmentTrackingEvent,
+  BmsPosParkedSale: bmsPosDeviceResolvers.BmsPosParkedSale,
+  BmsPosParkActionResult: bmsPosDeviceResolvers.BmsPosParkActionResult,
 };
 
 export const resolvers = {

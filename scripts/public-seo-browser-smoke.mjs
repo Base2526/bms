@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { waitForPageCondition } from './testing/wait-for-page-condition.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.BMS_SMOKE_URL || 'http://127.0.0.1:3114';
@@ -83,7 +84,7 @@ try {
   assert.equal(tagRequests, 0);
   await openPreferences(page);
   await page.locator('.bms-pdpa-primary').click();
-  await page.waitForFunction(() => (window.bmsAnalyticsLayer || []).some(args => args[1] === 'page_view'));
+  await waitForPageCondition(page, () => (window.bmsAnalyticsLayer || []).some(args => args[1] === 'page_view'));
   assert.equal(tagRequests, 1);
   let sent = await commands(page);
   const config = sent.find(args => args[0] === 'config')[2];
@@ -97,7 +98,7 @@ try {
   const before = sent.filter(args => args[1] === 'page_view').length;
   await page.locator('.bms-footer a[href="/th/about"]').click();
   await page.waitForURL('**/th/about');
-  await page.waitForFunction(n => (window.bmsAnalyticsLayer || []).filter(args => args[1] === 'page_view').length > n, before);
+  await waitForPageCondition(page, n => (window.bmsAnalyticsLayer || []).filter(args => args[1] === 'page_view').length > n, before);
   assert.equal(tagRequests, 1, 'SPA navigation must reuse the tag');
   sent = await commands(page);
   assert.equal(sent.filter(args => args[1] === 'page_view').at(-1)[2].discovery_source, 'chatgpt');
@@ -118,20 +119,20 @@ try {
   await other.goto(`${base}/th/about`);
   await openPreferences(other);
   await other.locator('.bms-pdpa-primary').click();
-  await page.waitForFunction(id => window[`ga-disable-${id}`] === false, fakeId);
+  await waitForPageCondition(page, id => window[`ga-disable-${id}`] === false, fakeId);
   await openPreferences(other);
   await other.locator('.bms-pdpa-secondary').click();
-  await page.waitForFunction(id => window[`ga-disable-${id}`] === true, fakeId);
+  await waitForPageCondition(page, id => window[`ga-disable-${id}`] === true, fakeId);
   await openPreferences(page);
   await page.locator('.bms-pdpa-primary').click();
-  await page.waitForFunction(id => window[`ga-disable-${id}`] === false, fakeId);
+  await waitForPageCondition(page, id => window[`ga-disable-${id}`] === false, fakeId);
   const beforeExpiry = await commands(page);
   await page.evaluate(() => {
     const future = Date.now() + 181 * 24 * 60 * 60 * 1000;
     Date.now = () => future;
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await page.waitForFunction(id => window[`ga-disable-${id}`] === true, fakeId);
+  await waitForPageCondition(page, id => window[`ga-disable-${id}`] === true, fakeId);
   assert.deepEqual(await commands(page), beforeExpiry, 'expired consent must not emit another event');
   await ctx.close();
   console.log('[seo-browser] PASS opt-in, sanitized payloads, SPA page views, CTA intent, revoke, expiry and cross-tab sync');
@@ -148,16 +149,16 @@ try {
   await openPreferences(slowPage);
   await slowPage.locator('.bms-pdpa-secondary').click();
   await pendingTag.fulfill({ contentType: 'application/javascript', body: '' });
-  await slowPage.waitForFunction(() => document.querySelector('script[data-bms-analytics]')?.dataset.loaded === 'true');
+  await waitForPageCondition(slowPage, () => document.querySelector('script[data-bms-analytics]')?.dataset.loaded === 'true');
   assert.deepEqual(await commands(slowPage), [], 'late tag load must not replay events after withdrawal');
   await openPreferences(slowPage);
   await slowPage.locator('.bms-pdpa-primary').click();
-  await slowPage.waitForFunction(() => (window.bmsAnalyticsLayer || []).some(args => args[1] === 'page_view'));
+  await waitForPageCondition(slowPage, () => (window.bmsAnalyticsLayer || []).some(args => args[1] === 'page_view'));
   const priorPrivate = await commands(slowPage);
   // Next patches history.pushState, so this exercises the same pathname subscription without
   // invoking an authenticated workflow or relying on an admin session.
   await slowPage.evaluate(() => history.pushState(null, '', '/admin/dashboard?customer=private'));
-  await slowPage.waitForFunction(id => window[`ga-disable-${id}`] === true, fakeId);
+  await waitForPageCondition(slowPage, id => window[`ga-disable-${id}`] === true, fakeId);
   assert.deepEqual(await commands(slowPage), priorPrivate, 'private paths must not become page views');
   await slow.close();
   console.log('[seo-browser] PASS revoke during tag load and private-path suppression');
@@ -183,7 +184,7 @@ try {
     assert.equal(requests, 0, mode);
     if (mode === 'blocked-storage') {
       await page.locator('.bms-pdpa-primary').click();
-      await page.waitForFunction(() => (window.bmsAnalyticsLayer || []).some(args => args[1] === 'page_view'));
+      await waitForPageCondition(page, () => (window.bmsAnalyticsLayer || []).some(args => args[1] === 'page_view'));
       assert.equal(requests, 1);
       await openPreferences(page);
       await page.locator('.bms-pdpa-secondary').click();

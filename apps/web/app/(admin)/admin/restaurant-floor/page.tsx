@@ -15,6 +15,9 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import QRCode from "qrcode";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import RestaurantTableChairs from "@/components/RestaurantTableChairs";
+import RestaurantKioskDevices from "@/components/admin/RestaurantKioskDevices";
+import RestaurantKioskTrace from "@/components/admin/RestaurantKioskTrace";
+import RestaurantKioskAttract from "@/components/admin/RestaurantKioskAttract";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
 import styles from "./page.module.css";
@@ -36,6 +39,12 @@ const Q_FLOOR = gql`
       areas { id name sortOrder tableCount }
       tables { id areaId code name seats shape positionX positionY blocked active status }
     }
+  }
+`;
+
+const Q_KIOSK_STATE = gql`
+  query RestaurantKioskAdminState($locationId: ID!) {
+    bmsRestaurantKioskAdminState(locationId: $locationId) { active pendingCount }
   }
 `;
 
@@ -112,7 +121,7 @@ function errorMessage(error: unknown, fallback: string) {
 
 export default function RestaurantFloorPage() {
   const uiText = useUiText();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { can, loading: permissionsLoading } = useBmsPermissions();
   const canManage = can("restaurant.floor.manage");
   const bootstrap = useQuery(Q_BOOTSTRAP, { skip: !canManage, fetchPolicy: "cache-and-network" });
@@ -122,6 +131,12 @@ export default function RestaurantFloorPage() {
     variables: { locationId: locationId ?? "" },
     skip: !canManage || !locationId,
     fetchPolicy: "cache-and-network",
+  });
+  const kioskState = useQuery(Q_KIOSK_STATE, {
+    variables: { locationId: locationId ?? "" },
+    skip: !canManage || !locationId,
+    fetchPolicy: "network-only",
+    pollInterval: 10_000,
   });
   const areas: Area[] = floor.data?.bmsRestaurantFloorAdmin?.areas ?? [];
   // Apollo can recreate the table array after a scalar-only floor update. Keep the
@@ -169,7 +184,10 @@ export default function RestaurantFloorPage() {
   const [issueTableQr, issueTableQrState] = useMutation(M_ISSUE_TABLE_QR);
 
   useEffect(() => {
-    if (!locationId && locations.length) setLocationId(locations[0].id);
+    if (!locationId && locations.length) {
+      const requested = new URLSearchParams(window.location.search).get("locationId");
+      setLocationId(locations.find((location) => location.id === requested)?.id ?? locations[0].id);
+    }
     if (locationId && !locations.some((location) => location.id === locationId)) {
       setLocationId(locations[0]?.id ?? null);
     }
@@ -192,10 +210,7 @@ export default function RestaurantFloorPage() {
   );
 
   useEffect(() => {
-    if (!selectedTable) {
-      tableEditForm.resetFields();
-      return;
-    }
+    if (!selectedTable) return;
     tableEditForm.setFieldsValue({
       name: selectedTable.name,
       seats: selectedTable.seats,
@@ -424,23 +439,36 @@ export default function RestaurantFloorPage() {
     <Space direction="vertical" size="large" className={styles.page}>
       <AdminPageHeader title={t("admin_restaurant_floor.title")} />
 
+      {locations.length > 1 && <Card>
+        <label className={styles.branchPicker}>
+          <span>{t("admin_restaurant_floor.branch")}</span>
+          <Select value={locationId} placeholder={t("admin_restaurant_floor.branch_placeholder")}
+            options={locations.map((location) => ({ value: location.id, label: location.name }))}
+            onChange={(value) => {
+              setLocationId(value);
+              setAreaId(null);
+              setSelectedTableId(null);
+            }} />
+        </label>
+      </Card>}
+
+      <Card title={lang === "en" ? "Customer ordering screen" : "จอสั่งอาหารหน้าร้าน"}>
+        {kioskState.error ? <Alert closable type="warning" showIcon message={lang === "en" ? "Screen status is unavailable. Check the POS before changing the URL." : "อ่านสถานะจอไม่ได้ กรุณาตรวจที่ POS ก่อนเปลี่ยน URL"} /> :
+          <Typography.Text>{kioskState.loading && !kioskState.data ? (lang === "en" ? "Loading…" : "กำลังโหลด…") :
+            `${kioskState.data?.bmsRestaurantKioskAdminState?.active ? (lang === "en" ? "Active" : "เปิดใช้งาน") : (lang === "en" ? "Disabled" : "ปิดอยู่")} · ${kioskState.data?.bmsRestaurantKioskAdminState?.pendingCount ?? 0} ${lang === "en" ? "pending requests" : "คำขอรอตรวจ"}`}</Typography.Text>}
+        <p>{lang === "en" ? "Issue, rotate or disable the URL at the paired restaurant POS with an open shift, staff PIN and floor permission. The new URL is shown once. Check pending request codes before closing the shift. The last shift temporarily pauses new requests; the URL stays active." : "ออก หมุน หรือปิด URL ที่ POS ร้านอาหารซึ่งจับคู่เครื่อง เปิดกะ และยืนยัน PIN กับสิทธิ์จัดการผังร้านแล้ว URL ใหม่แสดงครั้งเดียว ตรวจรหัสคำขอค้างก่อนปิดกะ เมื่อปิดกะสุดท้ายจอพักรับคำขอใหม่ชั่วคราวโดย URL ยังใช้ได้"}</p>
+        <Button href="/pos/restaurant?screen=kiosk" type="primary">{lang === "en" ? "Open kiosk work in POS" : "เปิดงานจอสั่งอาหารใน POS"}</Button>
+      </Card>
+
+      <div id="kiosk-trace"><RestaurantKioskTrace key={locationId ?? "none"} locationId={locationId} lang={lang} /></div>
+
+      <RestaurantKioskAttract key={locationId ?? "none"} locationId={locationId} lang={lang} />
+
+      <RestaurantKioskDevices key={locationId ?? "none"} locationId={locationId}
+        locationName={locations.find((location) => location.id === locationId)?.name ?? null} lang={lang} />
+
       <Card className={styles.toolbarCard}>
         <div className={styles.toolbar}>
-          {locations.length > 1 && (
-            <label className={styles.branchPicker}>
-              <span>{t("admin_restaurant_floor.branch")}</span>
-              <Select
-                value={locationId}
-                placeholder={t("admin_restaurant_floor.branch_placeholder")}
-                options={locations.map((location) => ({ value: location.id, label: location.name }))}
-                onChange={(value) => {
-                  setLocationId(value);
-                  setAreaId(null);
-                  setSelectedTableId(null);
-                }}
-              />
-            </label>
-          )}
           <Space wrap>
             <Space>
               <Switch
@@ -644,6 +672,7 @@ export default function RestaurantFloorPage() {
       </Spin>
 
       <Modal
+        forceRender
         open={Boolean(areaModal)}
         title={areaModal?.mode === "rename" ? t("admin_restaurant_floor.rename_area") : t("admin_restaurant_floor.add_area")}
         okText={t("admin_restaurant_floor.save")}
@@ -684,6 +713,7 @@ export default function RestaurantFloorPage() {
       </Modal>
 
       <Modal
+        forceRender
         open={tableModalOpen}
         title={t("admin_restaurant_floor.add_table")}
         okText={t("admin_restaurant_floor.save")}

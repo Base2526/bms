@@ -1,14 +1,16 @@
 // =============================================================
 // BMS Dashboard — รวม metric ภาพรวมธุรกิจ (Reporting/Analytics)
 // -------------------------------------------------------------
-// revenue = ออเดอร์ที่จ่ายแล้ว (PAID ขึ้นไป, ไม่นับ CANCELLED/RETURNED)
+// revenue = paid merchandise receipts including RETURNED, less completed refunds
 // =============================================================
 
 import { query } from "@/lib/db";
 import { getInventoryIntelligence } from "@/lib/bms/inventoryIntelligence";
 import { resolveStoreTimezone } from "@/lib/bms/storeLocale";
+import { getCompletedMerchandiseRefunds } from "@/lib/bms/reportRefunds";
 
 const PAID = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
+const FINANCIAL_ORDER_STATUSES = [...PAID, "RETURNED"];
 
 const PACKING_OVERDUE_HOURS = 24;
 const SLIP_PENDING_HOURS = 2;
@@ -16,9 +18,10 @@ const CHAT_WAITING_MINUTES = 30;
 const RESERVATION_EXPIRE_MINUTES = 30;       // matches release-expired-orders default (?minutes=30)
 const RESERVATION_WARN_MINUTES = 20;          // warn window: 20–30 min old, not yet auto-released
 
-export async function getDashboard(tenantId: string) {
+export async function getDashboard(tenantId: string, allowedLocationIds: readonly string[] | null) {
   const timeZone = await resolveStoreTimezone(tenantId);
-  const [summary, byStatus, low, custCount, topProducts, topCustomers, daily, couponMonth, topCoupons, couponUsages] =
+  const scope = allowedLocationIds === null ? null : [...allowedLocationIds];
+  const [summary, byStatus, low, custCount, topProducts, topCustomers, daily, couponMonth, topCoupons, couponUsages, refunds] =
     await Promise.all([
       query(
         `SELECT
@@ -28,18 +31,26 @@ export async function getDashboard(tenantId: string) {
                AND COALESCE(paid_at,created_at) >= (((now() AT TIME ZONE $3)::date)::timestamp AT TIME ZONE $3)
                AND COALESCE(paid_at,created_at) < ((((now() AT TIME ZONE $3)::date + 1)::timestamp) AT TIME ZONE $3)
            ), 0) AS revenue_today,
-           COUNT(*) AS order_count
-         FROM bms_orders WHERE tenant_id = $2`,
-        [PAID, tenantId, timeZone]
+           COUNT(*) AS order_count,
+           COUNT(*) FILTER (WHERE status = ANY($1))::int AS paid_receipt_count
+         FROM bms_orders WHERE tenant_id = $2
+           AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))`,
+        [FINANCIAL_ORDER_STATUSES, tenantId, timeZone, scope]
       ),
-      query(`SELECT status, COUNT(*)::int AS count FROM bms_orders WHERE tenant_id = $1 GROUP BY status`, [tenantId]),
+      query(`SELECT status, COUNT(*)::int AS count FROM bms_orders WHERE tenant_id = $1
+        AND ($2::uuid[] IS NULL OR location_id = ANY($2::uuid[])) GROUP BY status`, [tenantId, scope]),
       query(
         `SELECT COUNT(*)::int AS c FROM bms_inventory i
            JOIN bms_products p ON p.tenant_id = i.tenant_id AND p.sku = i.product_sku
-          WHERE i.tenant_id = $1 AND p.active AND (i.current_stock - i.reserved_stock) <= i.reorder_point`,
-        [tenantId]
+          WHERE i.tenant_id = $1 AND p.active AND (i.current_stock - i.reserved_stock) <= i.reorder_point
+            AND ($2::uuid[] IS NULL OR i.location_id = ANY($2::uuid[]))`,
+        [tenantId, scope]
       ),
-      query(`SELECT COUNT(*)::int AS c FROM bms_customers WHERE tenant_id = $1 AND deleted_at IS NULL`, [tenantId]),
+      query(`SELECT COUNT(*)::int AS c FROM bms_customers c WHERE c.tenant_id = $1 AND c.deleted_at IS NULL
+        AND ($2::uuid[] IS NULL OR EXISTS (
+          SELECT 1 FROM bms_orders o WHERE o.tenant_id = c.tenant_id AND o.customer_id = c.id
+            AND o.location_id = ANY($2::uuid[])
+        ))`, [tenantId, scope]),
       query(
         `SELECT oi.product_sku AS sku, p.name,
                 SUM(oi.qty)::int AS qty,
@@ -48,19 +59,21 @@ export async function getDashboard(tenantId: string) {
            JOIN bms_orders o ON o.id = oi.order_id
            JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
           WHERE oi.tenant_id = $2 AND o.status = ANY($1)
+            AND ($3::uuid[] IS NULL OR o.location_id = ANY($3::uuid[]))
           GROUP BY oi.product_sku, p.name
           ORDER BY qty DESC LIMIT 5`,
-        [PAID, tenantId]
+        [PAID, tenantId, scope]
       ),
       query(
         `SELECT c.id, c.name, c.tags,
                 SUM(o.total_amount) AS spent, COUNT(o.id)::int AS orders
            FROM bms_customers c
-           JOIN bms_orders o ON o.customer_id = c.id
+           JOIN bms_orders o ON o.tenant_id = c.tenant_id AND o.customer_id = c.id
           WHERE c.tenant_id = $2 AND o.status = ANY($1) AND c.deleted_at IS NULL
+            AND ($3::uuid[] IS NULL OR o.location_id = ANY($3::uuid[]))
           GROUP BY c.id, c.name, c.tags
           ORDER BY spent DESC LIMIT 5`,
-        [PAID, tenantId]
+        [PAID, tenantId, scope]
       ),
       query(
         `WITH daily AS (
@@ -68,6 +81,7 @@ export async function getDashboard(tenantId: string) {
                   SUM(total_amount) AS revenue, COUNT(*)::int AS orders
              FROM bms_orders
             WHERE tenant_id = $2 AND status = ANY($1)
+              AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))
               AND COALESCE(paid_at, created_at) >= (((now() AT TIME ZONE $3)::date - 6)::timestamp AT TIME ZONE $3)
               AND COALESCE(paid_at, created_at) < ((((now() AT TIME ZONE $3)::date + 1)::timestamp) AT TIME ZONE $3)
             GROUP BY 1
@@ -81,7 +95,7 @@ export async function getDashboard(tenantId: string) {
            ) d
            LEFT JOIN daily ON daily.day = d::date
           ORDER BY day`,
-        [PAID, tenantId, timeZone]
+        [FINANCIAL_ORDER_STATUSES, tenantId, timeZone, scope]
       ),
       // ส่วนลดที่แจกไปเดือนนี้ — ไม่กรองตาม status (เหมือน bms_coupons.redemptions_count เดิมที่ไม่
       // ลดตอน cancel/return ก็ตาม เพื่อให้เลขตรงกับ "ใช้ไปแล้ว" ที่โชว์ใน /admin/coupons)
@@ -89,23 +103,26 @@ export async function getDashboard(tenantId: string) {
         `SELECT COALESCE(SUM(discount_amount), 0) AS discount_total, COUNT(*)::int AS redemption_count
            FROM bms_orders
           WHERE tenant_id = $1 AND coupon_code IS NOT NULL
+            AND ($2::uuid[] IS NULL OR location_id = ANY($2::uuid[]))
             AND created_at >= (date_trunc('month', now() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok')`,
-        [tenantId]
+        [tenantId, scope]
       ),
       query(
         `SELECT coupon_code AS code, COUNT(*)::int AS redemptions, COALESCE(SUM(discount_amount), 0) AS discount
            FROM bms_orders
           WHERE tenant_id = $1 AND coupon_code IS NOT NULL
+            AND ($2::uuid[] IS NULL OR location_id = ANY($2::uuid[]))
             AND created_at >= (date_trunc('month', now() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok')
           GROUP BY coupon_code
           ORDER BY redemptions DESC LIMIT 5`,
-        [tenantId]
+        [tenantId, scope]
       ),
       query(
         `WITH top_codes AS (
             SELECT coupon_code AS code
               FROM bms_orders
              WHERE tenant_id = $1 AND coupon_code IS NOT NULL
+               AND ($2::uuid[] IS NULL OR location_id = ANY($2::uuid[]))
                AND created_at >= (date_trunc('month', now() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok')
              GROUP BY coupon_code
              ORDER BY COUNT(*) DESC
@@ -122,17 +139,24 @@ export async function getDashboard(tenantId: string) {
               LEFT JOIN bms_customer_identities ci
                 ON ci.tenant_id = o.tenant_id AND ci.channel = o.channel AND ci.external_ref = o.customer_ref
              WHERE o.tenant_id = $1
+               AND ($2::uuid[] IS NULL OR o.location_id = ANY($2::uuid[]))
                AND o.created_at >= (date_trunc('month', now() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok')
           )
           SELECT code, order_id, customer_id, channel, status, total_amount, discount_amount, created_at, customer_name
             FROM ranked
            WHERE rn <= 10
            ORDER BY code, created_at DESC`,
-        [tenantId]
+        [tenantId, scope]
       ),
+      getCompletedMerchandiseRefunds(tenantId, timeZone, scope),
     ]);
 
   const s = summary.rows[0];
+  const todayParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date());
+  const todayPart = (type: "year" | "month" | "day") => todayParts.find((part) => part.type === type)?.value ?? "";
+  const todayKey = `${todayPart("year")}-${todayPart("month")}-${todayPart("day")}`;
   const cm = couponMonth.rows[0];
   const usagesByCode = new Map<string, any[]>();
   for (const r of couponUsages.rows as any[]) {
@@ -151,8 +175,11 @@ export async function getDashboard(tenantId: string) {
     usagesByCode.set(code, rows);
   }
   return {
-    revenueTotal: Number(s.revenue_total),
-    revenueToday: Number(s.revenue_today),
+    restrictedToBranches: scope !== null,
+    timeZone,
+    paidReceiptCount: Number(s.paid_receipt_count),
+    revenueTotal: Number(s.revenue_total) - refunds.total,
+    revenueToday: Number(s.revenue_today) - (refunds.byDay.get(todayKey) ?? 0),
     orderCount: Number(s.order_count),
     lowStockCount: low.rows[0].c,
     customerCount: custCount.rows[0].c,
@@ -163,11 +190,10 @@ export async function getDashboard(tenantId: string) {
     topCustomers: topCustomers.rows.map((r: any) => ({
       id: r.id, name: r.name, tags: r.tags ?? [], spent: Number(r.spent), orders: r.orders,
     })),
-    salesDaily: daily.rows.map((r: any) => ({
-      day: r.day instanceof Date ? r.day.toISOString().slice(0, 10) : String(r.day).slice(0, 10),
-      revenue: Number(r.revenue),
-      orders: r.orders,
-    })),
+    salesDaily: daily.rows.map((r: any) => {
+      const day = r.day instanceof Date ? r.day.toISOString().slice(0, 10) : String(r.day).slice(0, 10);
+      return { day, revenue: Number(r.revenue) - (refunds.byDay.get(day) ?? 0), orders: r.orders };
+    }),
     couponSummary: {
       discountThisMonth: Number(cm.discount_total),
       redemptionsThisMonth: cm.redemption_count,

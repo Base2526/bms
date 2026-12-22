@@ -42,6 +42,7 @@ export type AdminNavContext = {
   can: (permission: string) => boolean;
   isPlatformAdmin: boolean;
   isAdministrator: boolean;
+  hasActingTenant?: boolean;
   archetype: string | null;
   /** Real capability signals, resolved by the shell's bounded bootstrap query. */
   kitchenBoardEnabled: boolean;
@@ -135,12 +136,26 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
 
   // ---- การขาย ----
   {
+    id: "sales.clinic", route: "/admin/clinic", labelKey: "admin_nav.clinic",
+    section: "sales", workspace: "SHOP", visible: (ctx) =>
+      ["clinic.patient.read", "clinic.patient.register", "clinic.appointment.manage",
+        "clinic.record.read", "clinic.billing.manage", "clinic.staff.manage"].some((permission) => ctx.can(permission)),
+  },
+  {
     id: "sales.operations", route: "/admin/operations", labelKey: "operation_checklists.title",
     section: "sales", workspace: "SHOP", visible: (ctx) => ctx.can("operations.checklist.view"),
   },
   {
     id: "sales.orders", route: "/admin/orders", labelKey: "admin_nav.orders",
     section: "sales", workspace: "SHOP", visible: (ctx) => ctx.can("order.view"),
+  },
+  {
+    id: "sales.return-requests", route: "/admin/return-requests", labelKey: "admin_nav.return_requests",
+    section: "sales", workspace: "SHOP", visible: (ctx) => ctx.can("order.return"),
+  },
+  {
+    id: "sales.quotations", route: "/admin/quotations", labelKey: "admin_nav.quotations",
+    section: "sales", workspace: "SHOP", visible: (ctx) => ctx.can("quotation.view"),
   },
   {
     id: "sales.shipment", route: "/admin/shipment", labelKey: "admin_nav.shipment",
@@ -163,6 +178,24 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     visible: (ctx) => ctx.archetype === "restaurant" && ctx.can("restaurant.floor.manage"),
   },
   {
+    id: "sales.restaurant-planning", route: "/admin/restaurant-planning", labelKey: "admin_nav.restaurant_planning",
+    section: "sales", workspace: "SHOP",
+    visible: (ctx) => (ctx.archetype === "restaurant" || ctx.archetype === "food_beverage")
+      && ctx.can("product.view") && ctx.can("report.view"),
+  },
+  {
+    // Blank operating forms (no shop data) plus links to the live BMS screens that already cover a form.
+    id: "sales.restaurant-templates", route: "/admin/restaurant-templates", labelKey: "admin_nav.restaurant_templates",
+    section: "sales", workspace: "SHOP",
+    // Same reach for every archetype (house rule: archetype changes order, not reach).
+    visible: (ctx) => ctx.can("report.view"),
+  },
+  {
+    id: "sales.retail-kiosk", route: "/admin/retail-kiosk", labelKey: "admin_nav.retail_kiosk",
+    section: "sales", workspace: "SHOP",
+    visible: (ctx) => ctx.archetype === "food_beverage" && ctx.can("retail.kiosk.manage"),
+  },
+  {
     id: "sales.delivery-platforms", route: "/admin/delivery-platforms", labelKey: "admin_nav.delivery_platforms",
     section: "sales", workspace: "SHOP",
     visible: (ctx) => ctx.archetype === "restaurant"
@@ -181,6 +214,14 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   // ---- สินค้าและสต็อก ----
   {
     id: "inventory.products", route: "/admin/products", labelKey: "admin_nav.products",
+    section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("product.view"),
+  },
+  {
+    id: "inventory.product-specs", route: "/admin/product-specs", labelKey: "admin_nav.product_specs",
+    section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("product.view"),
+  },
+  {
+    id: "inventory.weighted-prices", route: "/admin/weighted-prices", labelKey: "admin_nav.weighted_prices",
     section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("product.view"),
   },
   {
@@ -222,7 +263,7 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   },
   {
     id: "inventory.stock-counts", route: "/admin/stock-counts", labelKey: "admin_nav.stock_counts",
-    section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("inventory.count"),
+    section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("inventory.count") || ctx.can("inventory.count.apply"),
   },
   {
     id: "inventory.wastage", route: "/admin/wastage", labelKey: "admin_nav.wastage",
@@ -278,6 +319,10 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     id: "customers.followup-queue", route: "/admin/followup-queue", labelKey: "admin_nav.followup_queue",
     section: "customers", workspace: "SHOP", visible: canSeeFollowupQueue,
   },
+  {
+    id: "customers.retention-campaigns", route: "/admin/retention-campaigns", labelKey: "admin_nav.retention_campaigns",
+    section: "customers", workspace: "SHOP", visible: (ctx) => ctx.can("retention.view"),
+  },
 
   // ---- การเงินและรายงาน ----
   {
@@ -304,6 +349,11 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     id: "finance.commission", route: "/admin/commission", labelKey: "admin_nav.commission",
     section: "finance", workspace: "SHOP", visible: (ctx) => ctx.can("commission.view"),
+  },
+  {
+    // Salary data: payroll.view is seeded to no role; Administrator sees it as super role.
+    id: "finance.payroll", route: "/admin/payroll", labelKey: "admin_nav.payroll",
+    section: "finance", workspace: "SHOP", visible: (ctx) => ctx.can("payroll.view"),
   },
   {
     id: "finance.reports", route: "/admin/reports", labelKey: "admin_nav.reports",
@@ -388,6 +438,11 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     id: "settings.billing", route: "/admin/billing", labelKey: "admin_nav.billing",
     section: "settings", workspace: "SHOP", visible: always,
+  },
+  {
+    id: "settings.ai-history", route: "/admin/ai-history", labelKey: "admin_nav.ai_history",
+    section: "settings", workspace: "SHOP",
+    visible: (ctx) => ctx.isPlatformAdmin ? ctx.hasActingTenant === true : ctx.isAdministrator,
   },
   {
     id: "settings.ai-quality", route: "/admin/ai-quality", labelKey: "admin_nav.ai_quality",
@@ -492,6 +547,10 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     section: "platform_ops", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
   },
   {
+    id: "platform.ui-journeys", route: "/admin/ui-journeys", labelKey: "admin_nav.ui_journeys",
+    section: "platform_ops", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
+  },
+  {
     id: "platform.env", route: "/admin/env", labelKey: "admin_nav.env",
     section: "platform_ops", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
     badge: "aiProviderHealth",
@@ -548,9 +607,9 @@ const ARCHETYPE_EMPHASIS: Record<string, readonly string[]> = {
   mini_mart: ["sales.pos-shifts", "inventory.products", "inventory.product-packs", "inventory.purchase", "inventory.stock-counts"],
   fashion: ["sales.orders", "inventory.products", "sales.shipment", "customers.customers"],
   pharmacy: ["inventory.products", "sales.pos-shifts", "settings.pos-readiness"],
-  b2b_wholesale: ["sales.orders", "inventory.product-packs", "finance.receivables", "inventory.purchase", "sales.shipment"],
-  building_materials: ["sales.orders", "inventory.product-packs", "finance.receivables", "inventory.purchase", "sales.shipment"],
-  food_beverage: ["sales.pos-shifts", "inventory.products", "inventory.stock-models", "inventory.wastage"],
+  b2b_wholesale: ["sales.quotations", "sales.orders", "inventory.product-packs", "finance.receivables", "inventory.purchase", "sales.shipment"],
+  building_materials: ["sales.quotations", "sales.orders", "inventory.product-specs", "inventory.weighted-prices", "inventory.product-packs", "finance.receivables", "inventory.purchase", "sales.shipment"],
+  food_beverage: ["sales.retail-kiosk", "sales.pos-shifts", "inventory.products", "inventory.stock-models", "inventory.wastage"],
   beauty_personal_care: ["sales.orders", "inventory.products", "customers.customers"],
   gadgets_accessories: ["sales.orders", "inventory.products", "sales.shipment"],
   home_kitchen: ["sales.orders", "inventory.products", "sales.shipment"],

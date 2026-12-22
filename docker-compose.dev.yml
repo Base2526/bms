@@ -55,13 +55,21 @@ services:
 
   web:
     command: >
-      sh -c "test -f node_modules/.package-lock.json || npm ci &&
-             test -f ../../packages/realtime/node_modules/.package-lock.json || npm --prefix ../../packages/realtime ci &&
-             test -f ../../packages/graphql-core/node_modules/.package-lock.json || npm --prefix ../../packages/graphql-core ci &&
+      sh -c "(npm ls --depth=0 --omit=optional >/dev/null 2>&1 || (npm ci && find .next -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +)) &&
+             (test -f ../../packages/realtime/node_modules/.package-lock.json || npm --prefix ../../packages/realtime ci) &&
+             (test -f ../../packages/graphql-core/node_modules/.package-lock.json || npm --prefix ../../packages/graphql-core ci) &&
              npm run dev"
     environment:
       # Optional public-page analytics; empty means no Google tag or collection.
       PUBLIC_GA4_MEASUREMENT_ID: ${PUBLIC_GA4_MEASUREMENT_ID:-}
+      BMS_RETENTION_SEND_ENABLED: ${BMS_RETENTION_SEND_ENABLED:-false}
+      # Comma-separated tenant UUIDs allowed to send real campaign messages (pilot). Empty = nobody.
+      BMS_RETENTION_SEND_PILOT_TENANTS: ${BMS_RETENTION_SEND_PILOT_TENANTS:-}
+      NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH: ${NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH:-}
+      # One-time POS pairing QR (10.170): advertised HTTPS origin and optional shop-CA key pin.
+      # Empty means the admin's own page origin and system trust (Cloud).
+      BMS_POS_PAIRING_ORIGIN: ${BMS_POS_PAIRING_ORIGIN:-}
+      BMS_POS_PAIRING_CA_PIN: ${BMS_POS_PAIRING_CA_PIN:-}
       NODE_ENV: development
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-${NEXT_PUBLIC_GOOGLE_CLIENT_ID}}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-${NEXT_PUBLIC_FACEBOOK_APP_ID}}
@@ -80,6 +88,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       BMS_AI_MODEL: ${BMS_AI_MODEL}
       RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL: ${RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL:-}
+      BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS: ${BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS:-}
       RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL: ${RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL:-}
       RETAIL_LOCAL_MACOS_DOWNLOAD_URL: ${RETAIL_LOCAL_MACOS_DOWNLOAD_URL:-}
       # ความลับที่โค้ดต้องใช้ตอน runtime — ต้องอยู่ใน environment: ไม่ใช่แค่ใน .env
@@ -117,6 +126,7 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       MAIL_FROM: ${MAIL_FROM:-}
       PHARMACY_INTAKE_ENABLED: ${PHARMACY_INTAKE_ENABLED}
+      BMS_CLINIC_PILOT_TENANTS: ${BMS_CLINIC_PILOT_TENANTS:-}
       PHARMACY_AI_ENABLED: ${PHARMACY_AI_ENABLED}
       PHARMACY_PROTOCOLS_ENABLED: ${PHARMACY_PROTOCOLS_ENABLED}
     ports:

@@ -197,9 +197,9 @@ test('order actions enforce branch access and audit rollback; pack, ship and com
     await query(`UPDATE bms_orders SET fulfillment_type='PICKUP' WHERE tenant_id=$1 AND id=$2`, [tenant,id]);
     assert.equal(await shipOrder(tenant,id,actor),true);
     assert.equal(await completeOrder(tenant,id,actor),true);
-    const actions = (await query(`SELECT action,actor FROM bms_audit_log WHERE tenant_id=$1 AND target=$2
+    const actions = (await query<{ action: string; actor: string }>(`SELECT action,actor FROM bms_audit_log WHERE tenant_id=$1 AND target=$2
       AND action IN ('order.pack','order.ship','order.complete') ORDER BY id`, [tenant,id])).rows;
-    assert.deepEqual(actions.map((r:{action:string;actor:string})=>[r.action,r.actor]),
+    assert.deepEqual(actions.map(r=>[r.action,r.actor]),
       [['order.pack',actor],['order.ship',actor],['order.complete',actor]]);
   } finally {
     await query(`DELETE FROM bms_user_allowed_locations WHERE tenant_id=$1 AND user_id=$2`, [tenant,actor]);
@@ -252,7 +252,7 @@ for(const corrupt of [false,true]) test(`full return ${corrupt?'rejects missing 
 
 test('count rejects fractional input and applies only the variance after an intervening stock change',async()=>{
   const sku=await product('COUNT',false,10);
-  const c=await createStockCount({tenantId:tenant,locationId:location,createdBy:actor}); assert.equal(c.status,'CREATED'); if(c.status!=='CREATED')return;
+  const c=await createStockCount({tenantId:tenant,locationId:location,createdBy:actor,idempotencyKey:`${tenant}-integrity-count`}); assert.equal(c.status,'CREATED'); if(c.status!=='CREATED')return;
   const input={tenantId:tenant,countId:c.countId,sku,size:'BASE',actorUserId:actor};
   assert.equal((await recordCountItem({...input,countedQty:8.5})).status,'INVALID');
   assert.equal((await recordCountItem({...input,countedQty:8})).status,'OK');

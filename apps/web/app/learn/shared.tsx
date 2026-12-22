@@ -5,20 +5,24 @@ import { businessTrackIds, categoryLabels, localize, specialistTrackIds, tracks,
 import s from "./learning.module.css";
 import { localizedPublicPath, publicAlternates, type PublicSeoLocale } from "@/lib/publicSeo";
 
-export function learningLang(): "th" | "en" { return cookies().get("lang")?.value === "en" ? "en" : "th"; }
+export async function learningLang(): Promise<"th" | "en"> { return (await cookies()).get("lang")?.value === "en" ? "en" : "th"; }
 export function learningMetadata(title: string, description: string, path: string, lang: PublicSeoLocale): Metadata {
-  return { title: `${title} | BMS`, description, alternates: publicAlternates(path, lang),
-    openGraph: { title, description, url: localizedPublicPath(path, lang), type: "website", siteName: "BMS", locale: lang === "th" ? "th_TH" : "en_US", images: [{ url: "/og.png", width: 1200, height: 630, alt: "BMS learning center" }] },
+  return { title: `${title} | BMS POS+`, description, alternates: publicAlternates(path, lang),
+    openGraph: { title, description, url: localizedPublicPath(path, lang), type: "website", siteName: "BMS POS+", locale: lang === "th" ? "th_TH" : "en_US", images: [{ url: "/og.png", width: 1200, height: 630, alt: "BMS POS+ learning center" }] },
     twitter: { card: "summary_large_image", title, description, images: ["/og.png"] } };
 }
-export function Sidebar({ lang, track }: { lang: "th" | "en"; track?: TrackId }) {
+export function Sidebar({ lang, track, factoryGuide = false, twentyBahtGuide = false, clinicGuide = false }: { lang: "th" | "en"; track?: TrackId; factoryGuide?: boolean; twentyBahtGuide?: boolean; clinicGuide?: boolean }) {
   return <nav className={s.sidebar} aria-label={lang === "th" ? "หมวดคู่มือ" : "Guide categories"}>
     <h2>{lang === "th" ? "เลือกคู่มือ" : "Explore"}</h2>
-    <Link href={localizedPublicPath("/learn", lang)} aria-current={!track ? "page" : undefined}>{lang === "th" ? "ศูนย์เรียนรู้" : "Learning center"}</Link>
+    <Link href={localizedPublicPath("/learn", lang)} aria-current={!track && !factoryGuide && !twentyBahtGuide && !clinicGuide ? "page" : undefined}>{lang === "th" ? "ศูนย์เรียนรู้" : "Learning center"}</Link>
+    <Link href={localizedPublicPath("/learn/getting-started", lang)} aria-current={track === "getting-started" ? "page" : undefined}>🚀 {lang === "th" ? "เริ่มต้นใช้งานและตั้งค่าร้าน" : "Getting started & shop setup"}</Link>
     {businessTrackIds.map((id) => <Link key={id} href={localizedPublicPath(`/learn/${id}`, lang)} aria-current={track === id ? "page" : undefined}>{tracks[id].icon} {localize(tracks[id].title, lang)}</Link>)}
+    <Link href={localizedPublicPath("/learn/clinic", lang)} aria-current={clinicGuide ? "page" : undefined}>🩺 {lang === "th" ? "คลินิกผู้ป่วยนอก (ทดลอง)" : "Outpatient clinic (pilot)"}</Link>
     <hr />
     <h2>{lang === "th" ? "คู่มือเฉพาะงาน" : "Specialist guides"}</h2>
     {specialistTrackIds.map((id) => <Link key={id} href={localizedPublicPath(`/learn/${id}`, lang)} aria-current={track === id ? "page" : undefined}>{tracks[id].icon} {localize(tracks[id].title, lang)}</Link>)}
+    <Link href={localizedPublicPath("/learn/twenty-baht-shop", lang)} aria-current={twentyBahtGuide ? "page" : undefined}>🏷️ {lang === "th" ? "ร้าน 20 บาท (ทดลอง)" : "Twenty-baht shop (pilot)"}</Link>
+    <Link href={localizedPublicPath("/learn/factory-twine-straw", lang)} aria-current={factoryGuide ? "page" : undefined}>🏭 {lang === "th" ? "โรงงานเชือกและหลอด (ทดลอง)" : "Twine & straw factory (pilot)"}</Link>
     <hr />
     <Link href={localizedPublicPath("/learn/guides/pos-devices", lang)}>{lang === "th" ? "POS และอุปกรณ์" : "POS & hardware"}</Link>
     <Link href={localizedPublicPath("/learn/guides/line-ai-booking", lang)}>LINE OA + AI</Link>

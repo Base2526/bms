@@ -4,12 +4,13 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { AppstoreOutlined, ArrowLeftOutlined, ArrowRightOutlined, AudioMutedOutlined, BellOutlined, CheckCircleFilled, ClockCircleOutlined, CloseCircleOutlined, CoffeeOutlined, CustomerServiceOutlined, DownloadOutlined, FileTextOutlined, FullscreenExitOutlined, FullscreenOutlined, MergeCellsOutlined, MoreOutlined, PrinterOutlined, QrcodeOutlined, ReloadOutlined, ScissorOutlined, SettingOutlined, ShopOutlined, ShoppingOutlined, SoundOutlined, SwapOutlined, TeamOutlined, UserAddOutlined, WalletOutlined } from "@ant-design/icons";
-import { Alert, Button, Checkbox, Input, Modal, Segmented, Spin, Tag, message } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Segmented, Spin, Tag, message as antdMessage } from "antd";
 import { cashRoundingForPayments, type CashRounding } from "@/lib/pos/cashRounding";
 import { usePosText } from "@/lib/pos/usePosText";
 import { appendSplitPaymentRow, checkoutBlockReason, rebalanceSplitPayments, type PosPaymentDraft } from "@/lib/pos/paymentDraft";
 import { describePosFailure, describeTransportFailure } from "@/lib/pos/failureMessage";
 import { readPosJson } from "@/lib/pos/response";
+import { safePosDiagnosticRoute } from "@pos-core/diagnosticOperations";
 import {
   CUSTOMER_DISPLAY_CHANNEL,
   EMPTY_CUSTOMER_DISPLAY,
@@ -50,9 +51,11 @@ import { posPaymentMethodLabel, receiptDocumentTitle,
   restaurantServiceLabel,
   type ReceiptLanguageMode } from "@/lib/pos/receiptI18n";
 import { useI18n } from "@/lib/i18nContext";
-import { flushSupportActivity, localSupportEventCount, recordSupportActivity } from "@/lib/supportActivity";
+import { flushSupportActivity, localSupportEventCount, localSupportEvidenceSummary, recordSupportActivity } from "@/lib/supportActivity";
 import PosGuideAssistant from "@/components/work-assistant/PosGuideAssistant";
 import RestaurantTableChairs from "@/components/RestaurantTableChairs";
+import RestaurantKioskPanel, { type KioskSubmission } from "@/components/pos/RestaurantKioskPanel";
+import { readKioskHandoff } from "@/lib/pos/kioskHandoff";
 import {
   formatKitchenElapsed,
   groupKitchenTickets,
@@ -117,10 +120,10 @@ const LOCAL_CHECK_KEY_PREFIX = "bms.pos.restaurantCheck.";
 // กันแท็บเล็ตที่ถูกหยิบมาเช้าวันถัดไปแล้วเปิดบิลค้างของเมื่อวานขึ้นมาเงียบ ๆ
 // ค่าเท่ากับ LOCAL_CART_DRAFT_MAX_AGE_MS ของหน้าค้าปลีก (ครอบหนึ่งกะเต็ม)
 const LOCAL_CHECK_MAX_AGE_MS = 8 * 60 * 60 * 1000;
-type RestaurantScreen = "ORDER" | "FLOOR" | "INCOMING" | "QUEUE" | "QR" | "CALLS" | "KITCHEN" | "BILLS" | "SHIFT" | "SETTINGS" | "OTHER";
+type RestaurantScreen = "ORDER" | "FLOOR" | "INCOMING" | "QUEUE" | "QR" | "KIOSK" | "CALLS" | "KITCHEN" | "BILLS" | "SHIFT" | "SETTINGS" | "OTHER";
 type OtherWorkTab = Extract<PosTab, "sell" | "returns" | "stock" | "deposits">;
 const OTHER_WORK_TABS: readonly OtherWorkTab[] = ["sell", "returns", "stock", "deposits"];
-const RESTAURANT_SCREENS: RestaurantScreen[] = ["ORDER", "FLOOR", "INCOMING", "QUEUE", "QR", "CALLS", "KITCHEN", "BILLS", "SHIFT", "SETTINGS", "OTHER"];
+const RESTAURANT_SCREENS: RestaurantScreen[] = ["ORDER", "FLOOR", "INCOMING", "QUEUE", "QR", "KIOSK", "CALLS", "KITCHEN", "BILLS", "SHIFT", "SETTINGS", "OTHER"];
 // จอครัวที่ติดผนังต้องปักหมุดลิงก์ได้ — ?screen=kitchen ชนะค่าที่จำไว้เสมอ จึงตรงแม้
 // เครื่องนั้นล้าง site data หรือเปิดในโหมดส่วนตัว (ล้อรูปแบบ ?surface=retail ที่มีอยู่แล้ว)
 //
@@ -128,7 +131,7 @@ const RESTAURANT_SCREENS: RestaurantScreen[] = ["ORDER", "FLOOR", "INCOMING", "Q
 // ทุกครั้งที่สลับจอ การโหลดครั้งถัดไป *ทุกครั้ง* จะดูเหมือนลิงก์ที่คนตั้งใจปักหมุด แล้ว
 // การคืนค่าอื่น (บิลที่ทำอยู่) ถูกข้ามไปเงียบ ๆ · พารามิเตอร์นี้ต้องมีเมื่อ "คนตั้งใจใส่" เท่านั้น
 const SCREEN_FROM_URL: Record<string, RestaurantScreen> = {
-  order: "ORDER", sell: "ORDER", floor: "FLOOR", table: "FLOOR", tables: "FLOOR", incoming: "INCOMING", delivery: "INCOMING", queue: "QUEUE", waitlist: "QUEUE", booking: "QUEUE", qr: "QR", qrorders: "QR", calls: "CALLS", service: "CALLS", kitchen: "KITCHEN", kds: "KITCHEN", bills: "BILLS", receipts: "BILLS", shift: "SHIFT", settings: "SETTINGS", setup: "SETTINGS", other: "OTHER",
+  order: "ORDER", sell: "ORDER", floor: "FLOOR", table: "FLOOR", tables: "FLOOR", incoming: "INCOMING", delivery: "INCOMING", queue: "QUEUE", waitlist: "QUEUE", booking: "QUEUE", qr: "QR", qrorders: "QR", kiosk: "KIOSK", calls: "CALLS", service: "CALLS", kitchen: "KITCHEN", kds: "KITCHEN", bills: "BILLS", receipts: "BILLS", shift: "SHIFT", settings: "SETTINGS", setup: "SETTINGS", other: "OTHER",
 };
 const OPEN_CHECK_STATUSES = ["OPEN", "CLOSING"];
 
@@ -164,7 +167,7 @@ const FLOOR_TABLE_SIZE = {
   round: { width: 96, height: 96 },
   rect: { width: 128, height: 76 },
 } as const;
-type CheckItem = { id: string; sku: string; productName: string; size: string; packQty: number; packCode: string | null; unitName: string | null; packPrice: number | null; lineAmount: number | null; modifierCodes: string[]; modifierNames: string[]; kitchenNote: string | null; status: "NEW" | "SENT" | "CANCELLED"; roundNo: number | null; sentAt: string | null; kitchenStatus: string | null };
+type CheckItem = { id: string; sku: string; productName: string; size: string; packQty: number; packCode: string | null; unitName: string | null; packPrice: number | null; lineAmount: number | null; modifierCodes: string[]; modifierNames: string[]; kitchenNote: string | null; status: "NEW" | "SENT" | "CANCELLED"; roundNo: number | null; sentAt: string | null; kitchenStatus: string | null; sourceKind?: "KIOSK" | "POS_STAFF" | "ONLINE_QR" | "UNKNOWN"; kioskRequestCode?: string | null };
 type RestaurantCheck = { id: string;
   serviceMode: RestaurantServiceMode;
   tableId: string | null;
@@ -353,7 +356,7 @@ const MENU_CARD_TINTS = [
 // ภาพอาหารบนการ์ด — วาดด้วย SVG ในโค้ด ไม่โหลดจาก CDN ตามเหตุผลเดียวกับที่หน้านี้
 // ไม่โหลดฟอนต์ภายนอก (จอนี้ต้องทำงานตอนเน็ตร้านหลุด) · ใช้เมื่อสินค้ายังไม่มีรูปจริง
 // ถ้าร้านอัปโหลดรูปเมนูไว้ที่ /admin/products รูปจริงชนะเสมอ
-const DISH_ART: Record<string, (a: string) => JSX.Element> = {
+const DISH_ART: Record<string, (a: string) => React.JSX.Element> = {
   RICE: (a) => <svg viewBox="0 0 100 100" width="100%" height="100%" aria-hidden="true">
     <ellipse cx="50" cy="64" rx="34" ry="15" fill={a} opacity=".28" />
     <path d="M20 62c0-13 13-22 30-22s30 9 30 22z" fill={a} />
@@ -541,6 +544,7 @@ const lineKitchenStates = (t: Translate): Record<string, { label: string; color:
 });
 
 export default function RestaurantPosPage() {
+  const [message, messageContextHolder] = antdMessage.useMessage();
   const posText = usePosText();
   const receiptPrinter = useReceiptPrinter();
   const router = useRouter();
@@ -588,6 +592,7 @@ export default function RestaurantPosPage() {
   const knownTicketIds = useRef<Set<string> | null>(null);
   const knownReadyTicketIds = useRef<Set<string> | null>(null);
   const knownQrSubmissionIds = useRef<Set<string> | null>(null);
+  const knownKioskSubmissionIds = useRef<Set<string> | null>(null);
   const knownServiceCallIds = useRef<Set<string> | null>(null);
   const knownIncomingActionKeys = useRef<Set<string> | null>(null);
   const incomingRequestSequenceRef = useRef(0);
@@ -628,6 +633,9 @@ export default function RestaurantPosPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [qrSubmissions, setQrSubmissions] = useState<QrSubmission[]>([]);
+  const [kioskSubmissions, setKioskSubmissions] = useState<KioskSubmission[]>([]);
+  const [kioskActive, setKioskActive] = useState(false);
+  const [kioskHandoff, setKioskHandoff] = useState<{ pendingCount: number; openShiftCount: number } | null>(null);
   const [serviceCalls, setServiceCalls] = useState<ServiceCall[]>([]);
   const [incomingOrders, setIncomingOrders] = useState<IncomingOrderNotice[]>([]);
   const [incomingFeedHealth, setIncomingFeedHealth] = useState<PosIncomingFeedHealth>({
@@ -1023,6 +1031,7 @@ export default function RestaurantPosPage() {
     ]);
   const unsentInCheck = check?.items.filter((item) => item.status === "NEW").length ?? 0;
   const pendingQrSubmissions = qrSubmissions.filter((submission) => submission.status === "PENDING");
+  const pendingKioskSubmissions = kioskSubmissions.filter((submission) => submission.status === "PENDING");
   const pendingServiceCalls = serviceCalls.filter((call) => call.status === "PENDING");
   const selectedQrSubmission = qrSubmissions.find((submission) => submission.id === qrSelectedId)
     ?? pendingQrSubmissions[0] ?? qrSubmissions[0] ?? null;
@@ -1135,31 +1144,45 @@ export default function RestaurantPosPage() {
     }
     let response: Response;
     let body: Record<string, any>;
+    let attemptId: string | undefined;
+    let serverResponded = false;
     try {
-      ({ response, body } = await readPosJson(url, { ...init, headers: { "x-pos-device-token": token, ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers ?? {}) }, cache: "no-store" }));
+      ({ response, body, attemptId, serverResponded } = await readPosJson(url, { ...init, headers: { "x-pos-device-token": token, ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers ?? {}) }, cache: "no-store" }));
     } catch (cause) {
       // fetch rejection has no response/status (network, DNS, TLS or timeout abort). Do not leak
       // browser-specific "Failed to fetch"/AbortError strings onto an operator screen.
+      const failure = cause as { code?: unknown; httpStatus?: unknown; attemptId?: unknown; serverResponded?: unknown };
+      recordSupportActivity(supportScope, {
+        category: "pos", action: "restaurant.api.failed", status: "error",
+        locationId: session?.location?.id ?? null, deviceId: session?.device?.id ?? null,
+        correlationId: typeof failure.attemptId === "string" ? failure.attemptId : null,
+        context: { route: safePosDiagnosticRoute(url.split("?")[0]) ?? "/api/pos",
+          errorCode: typeof failure.code === "string" ? failure.code : "POS_NETWORK",
+          httpStatus: typeof failure.httpStatus === "number" ? failure.httpStatus : null,
+          durationMs: Date.now() - startedAt, online: navigator.onLine,
+          serverResponded: failure.serverResponded === true, source: "restaurant-pos",
+          outcome: method === "GET" ? "read_failed" : "unknown" },
+      });
       const transportMessage = cause instanceof Error ? cause.message : describeTransportFailure(0, navigator.onLine, method);
       throw new RestaurantApiError(transportMessage, 0);
     }
     if (method !== "GET" || !response.ok) {
-      let requestedAction = method;
-      try {
-        const requestBody = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-        if (typeof requestBody?.action === "string") requestedAction = requestBody.action.slice(0, 80);
-      } catch {}
       recordSupportActivity(supportScope, {
-        category: "pos.restaurant",
-        action: `restaurant.api.${requestedAction.toLowerCase()}`,
+        category: "pos",
+        action: "restaurant.api.result",
         status: response.ok ? "success" : "error",
         locationId: session?.location?.id ?? null,
         deviceId: session?.device?.id ?? null,
+        correlationId: attemptId ?? null,
         context: {
-          route: url.split("?")[0],
+          route: safePosDiagnosticRoute(url.split("?")[0]) ?? "/api/pos",
           httpStatus: response.status,
           durationMs: Date.now() - startedAt,
           online: navigator.onLine,
+          serverResponded,
+          source: "restaurant-pos",
+          ...(!response.ok ? { outcome: method === "GET" ? "read_failed"
+            : response.status === 408 || response.status >= 500 ? "unknown" : "rejected" } : {}),
         },
       });
     }
@@ -1514,6 +1537,16 @@ export default function RestaurantPosPage() {
       : rows.find((row) => row.status === "PENDING")?.id ?? rows[0]?.id ?? "");
     return rows;
   }
+  async function loadKioskSubmissions(signal?: AbortSignal) {
+    const data = await json("/api/pos/restaurant/kiosk", { signal });
+    const rows: KioskSubmission[] = Array.isArray(data.submissions) ? data.submissions : [];
+    const pendingIds = rows.filter((row) => row.status === "PENDING").map((row) => row.id);
+    if (newAlertIds(knownKioskSubmissionIds.current, pendingIds).length > 0) alerts.notify("QR_PENDING");
+    knownKioskSubmissionIds.current = new Set(pendingIds);
+    setKioskActive(data.kiosk?.active === true);
+    setKioskHandoff(readKioskHandoff(data.kiosk));
+    setKioskSubmissions(rows);
+  }
   async function loadServiceCalls(signal?: AbortSignal) {
     const data = await json("/api/pos/restaurant/service-calls", { signal });
     const rows: ServiceCall[] = Array.isArray(data.calls) ? data.calls : [];
@@ -1773,7 +1806,7 @@ export default function RestaurantPosPage() {
   // จอครัวไม่ต้องการผังโต๊ะใหม่ทุก 5 วินาที (ใช้แค่ป้ายจำนวนบนแถบซ้ายกับแถบสรุป)
   useLiveRefresh({
     enabled: Boolean(token) && !tokenRejected,
-    intervalMs: alertPollIntervalMs({ focused: screen === "FLOOR", visible: pageVisible }),
+    intervalMs: alertPollIntervalMs({ focused: screen === "FLOOR" || screen === "KIOSK", visible: pageVisible }),
     onRefresh: (signal) => loadFloor(signal),
   });
   // ป้ายจำนวน "ออร์เดอร์ QR รอรับ" อยู่บนแถบซ้ายเพื่อให้เห็นจากทุกจอ — ถ้าดึงข้อมูล
@@ -1783,6 +1816,11 @@ export default function RestaurantPosPage() {
     enabled: Boolean(token) && !tokenRejected,
     intervalMs: alertPollIntervalMs({ focused: screen === "QR", visible: pageVisible }),
     onRefresh: (signal) => loadQrSubmissions(signal),
+  });
+  useLiveRefresh({
+    enabled: Boolean(token) && !tokenRejected,
+    intervalMs: alertPollIntervalMs({ focused: screen === "KIOSK", visible: pageVisible }),
+    onRefresh: (signal) => loadKioskSubmissions(signal),
   });
   // คำเรียกพนักงานมี badge บนแถบซ้ายและต้องเด้งขณะยืนอยู่ทุกจอ เช่นเดียวกับออร์เดอร์ QR
   useLiveRefresh({
@@ -2183,7 +2221,7 @@ export default function RestaurantPosPage() {
     return {
       taxRequestUrl: result.taxRequestUrl ?? null,
       languageMode: mode,
-      storeName: session?.location?.name ?? "BMS Restaurant",
+      storeName: session?.location?.name ?? "BMS POS+ Restaurant",
       storeAddress: session?.store?.address ?? null,
       storePhone: session?.store?.phone ?? null,
       storeLogoUrl: session?.store?.logoUrl ?? null,
@@ -2463,6 +2501,20 @@ export default function RestaurantPosPage() {
       await Promise.all([loadFloor(), loadTickets(), loadSession()]);
     });
   }
+  async function confirmKioskPaymentTotal() {
+    if (!check) return;
+    const sent = check.items.filter((item) => item.status === "SENT");
+    const code = sent[0]?.kioskRequestCode;
+    if (!code || sent.length !== check.items.length
+      || sent.some((item) => item.sourceKind !== "KIOSK" || item.kioskRequestCode !== code)) return;
+    await run(async () => {
+      const result = await json(`/api/pos/restaurant/checks/${check.id}`, {
+        method: "POST",
+        body: JSON.stringify(auth({ action: "confirm_kiosk_payment_total", submissionId: code })),
+      }) as { amountDue: number };
+      message.success(t("pos_restaurant.kiosk_total_confirmed", { amount: money(result.amountDue) }));
+    });
+  }
   function openCancel() {
     setCancelReason("");
     setCancelApproverPin("");
@@ -2556,15 +2608,25 @@ export default function RestaurantPosPage() {
       if (check?.id) await loadCheck(check.id).catch(() => {});
     });
   }
+  async function prepareCloseShift() {
+    try {
+      const data = await json("/api/pos/restaurant/kiosk");
+      setKioskHandoff(readKioskHandoff(data.kiosk));
+    } catch { setKioskHandoff(null); }
+    setShiftModal("CLOSE");
+  }
+
   async function changeShift() {
     if (!shiftModal || !operatorReady) return;
     await run(async () => {
       const actionName = shiftModal;
       await json("/api/pos/shift", { method: "POST", body: JSON.stringify({ action: actionName.toLowerCase(), userId: actorUserId, pin: actorPin, ...(actionName === "OPEN" ? { openingFloat: cashAmount } : { countedCash: cashAmount }) }) });
+      if (actionName === "CLOSE") lockOperator();
       setShiftModal(null);
       setCashAmount(0);
       setShiftReport(null);
       await loadSession();
+      await loadKioskSubmissions();
       message.success(actionName === "OPEN" ? t("pos_restaurant.toast_shift_opened") : t("pos_restaurant.toast_shift_closed"));
     });
   }
@@ -2616,8 +2678,8 @@ export default function RestaurantPosPage() {
   async function loadShiftReport() {
     if (!actorUserId || !actorPin) { message.error(t("pos_restaurant.need_operator_pin")); return; }
     await run(async () => {
-      const query = new URLSearchParams({ cashierUserId: actorUserId, pin: actorPin });
-      const body = await json(`/api/pos/shift-report?${query}`);
+      const query = new URLSearchParams({ cashierUserId: actorUserId });
+      const body = await json(`/api/pos/shift-report?${query}`, { headers: { "x-pos-cashier-pin": actorPin } });
       setShiftReport(body.report ?? null);
     });
   }
@@ -2677,6 +2739,7 @@ export default function RestaurantPosPage() {
   // สองสถานะนี้ไม่มีแถบซ้าย (ยังไม่มีอะไรให้สลับ) จึงใช้ .pagePlain ที่ไม่ใช่ grid สองคอลัมน์
   // ไม่งั้นเนื้อหาไปกองอยู่คอลัมน์ที่สองโดยเว้นช่องว่าง 64px ทางซ้ายไว้เฉย ๆ
   if (!ready || loading) return <main className={`${styles.page} ${styles.pagePlain}`}>
+    {messageContextHolder}
     <div className={styles.appLoading} role="status" aria-live="polite">
       <Spin size="large" />
       <h1>{t("pos_restaurant.app_loading_title")}</h1>
@@ -2684,6 +2747,7 @@ export default function RestaurantPosPage() {
     </div>
   </main>;
   if (tokenRejected) return <main className={`${styles.page} ${styles.pagePlain}`}>
+    {messageContextHolder}
     <Alert
       closable
       type="error"
@@ -2693,7 +2757,7 @@ export default function RestaurantPosPage() {
       action={<Button onClick={() => void unpairFromSettings()}>{t("pos_restaurant.token_rejected_reset")}</Button>}
     />
   </main>;
-  if (!token) return <main className={`${styles.page} ${styles.pagePlain}`}><Alert closable type="warning" showIcon message={t("pos_restaurant.no_token_title")} description={t("pos_restaurant.no_token_desc")} /></main>;
+  if (!token) return <main className={`${styles.page} ${styles.pagePlain}`}>{messageContextHolder}<Alert closable type="warning" showIcon message={t("pos_restaurant.no_token_title")} description={t("pos_restaurant.no_token_desc")} /></main>;
 
   const waitingIncomingOrders = incomingOrders.filter((order) => order.status === "PAID");
   const incomingProblemOrders = incomingOrders.filter((order) => incomingOrderOperationalState(order) === "PROBLEM");
@@ -2745,6 +2809,7 @@ export default function RestaurantPosPage() {
     { key: "INCOMING" as const, short: t("pos_restaurant.rail_incoming_short"), full: t("pos_restaurant.rail_incoming"), icon: <BellOutlined />, badge: incomingActionOrders.length },
     { key: "QUEUE" as const, short: t("pos_restaurant.rail_queue_short"), full: t("pos_restaurant.rail_queue"), icon: <TeamOutlined />, badge: waitlist.requestedCount + waitlist.waitingCount + waitlist.calledCount },
     { key: "QR" as const, short: "QR", full: t("pos_restaurant.rail_qr"), icon: <QrcodeOutlined />, badge: pendingQrSubmissions.length },
+    { key: "KIOSK" as const, short: t("pos_restaurant.rail_kiosk_short"), full: t("pos_restaurant.rail_kiosk"), icon: <QrcodeOutlined />, badge: pendingKioskSubmissions.length },
     { key: "CALLS" as const, short: t("pos_restaurant.rail_calls_short"), full: t("pos_restaurant.rail_calls"), icon: <span aria-hidden="true">🔔</span>, badge: pendingServiceCalls.length },
     { key: "KITCHEN" as const, short: t("pos_restaurant.rail_kitchen_short"), full: t("pos_restaurant.rail_kitchen"), icon: <CoffeeOutlined />, badge: kitchenCooking + kitchenReady },
     { key: "BILLS" as const, short: t("pos_restaurant.rail_bills_short"), full: t("pos_restaurant.rail_bills"), icon: <FileTextOutlined />, badge: 0 },
@@ -2752,6 +2817,7 @@ export default function RestaurantPosPage() {
   ];
 
   return <main className={styles.page} data-pos-theme="restaurant-classic" ref={rootRef}>
+    {messageContextHolder}
     {/* เมนูนำทางฝั่งซ้าย — ป้ายตัวเลขบอกงานค้างของจอนั้น (โต๊ะที่ยังไม่ส่งครัว / ตั๋วในครัว)
         เพื่อให้เห็นว่าต้องไปจอไหนต่อโดยไม่ต้องเข้าไปดูทีละจอ */}
     <nav className={styles.rail} aria-label={t("pos_restaurant.rail_aria")}>
@@ -2789,7 +2855,7 @@ export default function RestaurantPosPage() {
     </nav>
     <div className={styles.shell}>
       <header className={styles.topbar}>
-        <div className={styles.brand}><div><h1 className={styles.title}>BMS Restaurant</h1><p className={styles.subtitle}>{session?.location?.name ?? "-"} · {session?.device.code}</p></div></div>
+        <div className={styles.brand}><div><h1 className={styles.title}>BMS POS+ Restaurant</h1><p className={styles.subtitle}>{session?.location?.name ?? "-"} · {session?.device.code}</p></div></div>
         <div className={styles.topActions}>
           <div className={styles.topStatusGroup}>
             <div className={styles.connectionStatus}><PosConnectionStatus apiStatus={incomingApiStatus} /></div>
@@ -3130,6 +3196,17 @@ export default function RestaurantPosPage() {
         </div>
       </section></Spin>}
 
+      {screen === "KIOSK" && <RestaurantKioskPanel
+        active={kioskActive} submissions={kioskSubmissions} tables={floor.tables} areas={floor.areas}
+        operatorReady={operatorReady} shiftOpen={Boolean(session?.shift)}
+        request={json} auth={auth} reload={async () => { await Promise.all([loadKioskSubmissions(), loadFloor()]); }}
+        onAccepted={async () => { await Promise.all([loadFloor(), loadTickets()]); }}
+        onOpenCheck={async (checkId) => {
+          const table = floor.tables.find((row) => row.checks.some((entry) => entry.id === checkId)) ?? null;
+          await openCheckById(table, checkId);
+        }}
+      />}
+
       {screen === "BILLS" && <Spin spinning={working}><section className={styles.counterScreen}>
         <div className={styles.panelHeader}>
           <div><h2>{t("pos_restaurant.bills_title")}</h2><small>{t("pos_restaurant.bills_subtitle")}</small></div>
@@ -3146,7 +3223,7 @@ export default function RestaurantPosPage() {
       </section></Spin>}
 
       {screen === "SHIFT" && <Spin spinning={working}><section className={styles.counterScreen}>
-        <div className={styles.panelHeader}><div><h2>{t("pos_restaurant.shift_title")}</h2><small>{session?.shift ? t("pos_restaurant.opened_at", { time: new Date(session.shift.openedAt).toLocaleString(uiLocale) }) : t("pos_restaurant.shift_not_open")}</small></div><div className={styles.searchRow}><button type="button" className={styles.btn} disabled={!session?.shift || !operatorReady} title={operatorReady ? t("pos_restaurant.shift_view_open_report") : t("pos_restaurant.need_operator_pin")} onClick={() => void loadShiftReport()}>{t("pos_restaurant.view_x_report")}</button>{session?.shift && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.shift_close_with_count") : t("pos_restaurant.need_operator_pin")} onClick={() => setShiftModal("CLOSE")}>{t("pos_restaurant.shift_close")}</button>}</div></div>
+        <div className={styles.panelHeader}><div><h2>{t("pos_restaurant.shift_title")}</h2><small>{session?.shift ? t("pos_restaurant.opened_at", { time: new Date(session.shift.openedAt).toLocaleString(uiLocale) }) : t("pos_restaurant.shift_not_open")}</small></div><div className={styles.searchRow}><button type="button" className={styles.btn} disabled={!session?.shift || !operatorReady} title={operatorReady ? t("pos_restaurant.shift_view_open_report") : t("pos_restaurant.need_operator_pin")} onClick={() => void loadShiftReport()}>{t("pos_restaurant.view_x_report")}</button>{session?.shift && <button type="button" className={`${styles.btn} ${styles.btnDanger}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.shift_close_with_count") : t("pos_restaurant.need_operator_pin")} onClick={() => void prepareCloseShift()}>{t("pos_restaurant.shift_close")}</button>}</div></div>
         <div className={styles.counterGrid}>
           <article className={styles.counterCard}><h3>{t("pos_restaurant.cash_move_title")}</h3><Segmented value={cashMoveDirection} onChange={(value) => { setCashMoveDirection(value as "IN" | "OUT"); setCashMoveExternalConfirmed(false); }} options={[{ label: t("pos_restaurant.cash_in"), value: "IN" }, { label: t("pos_restaurant.cash_out"), value: "OUT" }]} /><label>{t("pos_restaurant.amount")}<input type="number" min="0.01" step="0.01" value={cashMoveAmount} onChange={(event) => setCashMoveAmount(event.target.value)} /></label><label>{t("pos_restaurant.reason")}<input value={cashMoveReason} onChange={(event) => setCashMoveReason(event.target.value)} /></label>{cashMoveDirection === "IN" && <Checkbox className={styles.cashConfirm} checked={cashMoveExternalConfirmed} onChange={(event) => setCashMoveExternalConfirmed(event.target.checked)}>{t("pos_restaurant.cash_external_confirm")}</Checkbox>}{cashMoveDirection === "OUT" && <><label>{t("pos_restaurant.approver")}<select value={cashMoveApproverId} onChange={(event) => setCashMoveApproverId(event.target.value)}><option value="">{t("pos_restaurant.approver_select")}</option>{(session?.approvers ?? []).filter((person) => person.id !== actorUserId && person.hasPin && person.approvals.includes("pos.cash.movement")).map((person) => <option key={person.id} value={person.id}>{person.name ?? person.email ?? person.id}</option>)}</select></label><label>{t("pos_restaurant.approver_pin")}<input type="password" inputMode="numeric" autoComplete="off" value={cashMoveApproverPin} onChange={(event) => setCashMoveApproverPin(event.target.value)} /></label></>}<button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift || !operatorReady || !(Number(cashMoveAmount) > 0) || !cashMoveReason.trim() || (cashMoveDirection === "IN" ? !cashMoveExternalConfirmed : !cashMoveApproverId || !cashMoveApproverPin)} title={!operatorReady ? t("pos_restaurant.need_operator_pin") : t("pos_restaurant.cash_move_submit_title")} onClick={() => void recordCashMove()}>{t("pos_restaurant.save_entry")}</button></article>
           <article className={styles.counterCard}><h3>{t("pos_restaurant.no_sale_title")}</h3><p>{t("pos_restaurant.no_sale_desc")}</p><label>{t("pos_restaurant.reason")}<input value={noSaleReason} onChange={(event) => setNoSaleReason(event.target.value)} placeholder={t("pos_restaurant.no_sale_reason_placeholder")} /></label><button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!session?.shift || !operatorReady || !noSaleReason.trim()} title={!operatorReady ? t("pos_restaurant.need_operator_pin") : t("pos_restaurant.no_sale_submit")} onClick={() => void recordNoSale()}>{t("pos_restaurant.no_sale_submit")}</button></article>
@@ -3418,6 +3495,10 @@ export default function RestaurantPosPage() {
                 const kitchenState = !dropped && !stillCharged && item.status === "SENT" && item.kitchenStatus
                   ? LINE_KITCHEN_STATE[item.kitchenStatus] ?? null
                   : null;
+                const sourceLabel = item.sourceKind === "KIOSK" ? t("pos_restaurant.source_kiosk")
+                  : item.sourceKind === "POS_STAFF" ? t("pos_restaurant.source_staff")
+                  : item.sourceKind === "ONLINE_QR" ? t("pos_restaurant.source_online_qr")
+                  : t("pos_restaurant.source_unknown");
                 return <article className={`${styles.item} ${item.status === "NEW" ? styles.itemUnsent : ""} ${dropped ? styles.itemDropped : ""} ${stillCharged ? styles.itemKitchenCancelled : ""}`} key={item.id}>
                   <span className={styles.itemQty}>{item.packQty}</span>
                   <span>
@@ -3435,6 +3516,8 @@ export default function RestaurantPosPage() {
                       ].filter(Boolean).join(" · ")}
                       {dropped && <b className={styles.itemDropMark}> {t("pos_restaurant.line_kitchen_dropped")}</b>}
                     </span>
+                    <span className={styles.itemSource}>{sourceLabel}{item.sourceKind === "KIOSK" && item.kioskRequestCode
+                      ? ` · ${item.kioskRequestCode.slice(0, 8).toUpperCase()}` : ""}</span>
                     {item.kitchenNote && <span className={styles.itemNote}>{t("pos_restaurant.kitchen_note_prefix")} {item.kitchenNote}</span>}
                     {stillCharged && <span className={styles.itemCancelTag}>{t("pos_restaurant.line_kitchen_still_charged")}</span>}
                     {kitchenState && <span className={`${styles.itemKitchenTag} ${kitchenState.loud ? styles.itemKitchenTagLoud : ""}`} style={{ color: kitchenState.color }}>{kitchenState.label}</span>}
@@ -3806,7 +3889,7 @@ export default function RestaurantPosPage() {
           onChange={(event) => setQrRejectReason(event.target.value)} placeholder={t("pos_restaurant.reject_reason_example")} /></label>
       </div>
     </Modal>
-    <Modal title={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.shift_close")} open={Boolean(shiftModal)} onCancel={() => setShiftModal(null)} onOk={() => void changeShift()} confirmLoading={working} okButtonProps={{ disabled: !operatorReady }} okText={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.confirm_close_shift")} getContainer={modalContainer}><div className={styles.modalGrid}><Alert closable type={shiftModal === "OPEN" ? "info" : "warning"} message={shiftModal === "OPEN" ? t("pos_restaurant.opening_float") : t("pos_restaurant.counted_cash")} /><label>{t("pos_restaurant.amount")}<input type="number" min={0} step="0.01" value={cashAmount} onChange={(event) => setCashAmount(Number(event.target.value))} /></label></div></Modal>
+    <Modal title={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.shift_close")} open={Boolean(shiftModal)} onCancel={() => setShiftModal(null)} onOk={() => void changeShift()} confirmLoading={working} okButtonProps={{ disabled: !operatorReady }} okText={shiftModal === "OPEN" ? t("pos_restaurant.open_shift") : t("pos_restaurant.confirm_close_shift")} getContainer={modalContainer}><div className={styles.modalGrid}>{shiftModal === "CLOSE" && <Alert closable type="warning" showIcon message={kioskHandoff ? t("pos_restaurant.kiosk_handoff_pending", { count: kioskHandoff.pendingCount }) : t("pos_restaurant.kiosk_handoff_unavailable")} description={kioskHandoff ? (kioskHandoff.openShiftCount <= 1 ? t("pos_restaurant.kiosk_handoff_last_shift") : t("pos_restaurant.kiosk_handoff_other_shift")) : t("pos_restaurant.kiosk_handoff_check_inbox")} />}<Alert closable type={shiftModal === "OPEN" ? "info" : "warning"} message={shiftModal === "OPEN" ? t("pos_restaurant.opening_float") : t("pos_restaurant.counted_cash")} /><label>{t("pos_restaurant.amount")}<input type="number" min={0} step="0.01" value={cashAmount} onChange={(event) => setCashAmount(Number(event.target.value))} /></label></div></Modal>
     {/* กล่องนี้มีสองงานคนละชั้น: แถบสรุปคือ "งานของแคชเชียร์" (ทอนเท่าไร ครัวได้กี่ใบ
         คิดซ้ำหรือเปล่า) ส่วนกระดาษคือ "สิ่งที่ลูกค้าจะได้" — ยอด/ส่วนลด/VAT/แต้ม อยู่บน
         กระดาษที่เดียว ไม่ซ้ำกับแถบสรุป เพราะเลขเดียวกันสองที่คือจุดที่เริ่ม drift
@@ -3891,10 +3974,27 @@ export default function RestaurantPosPage() {
       ]}
     >
       <Alert closable type="info" showIcon message={t("pos_restaurant.support_scope")} />
+      {(() => { const evidence = localSupportEvidenceSummary(supportScope); return evidence.dropped || evidence.rejected
+        ? <Alert style={{ marginTop: 12 }} type="warning" showIcon closable message={t("pos_restaurant.support_local_evidence_gaps", {
+          dropped: evidence.dropped, rejected: evidence.rejected })} />
+        : null; })()}
+      {localSupportEvidenceSummary(supportScope).storageError && <Alert style={{ marginTop: 12 }} type="error" showIcon closable
+        message={t("pos_restaurant.support_local_evidence_storage_error")} />}
       <Input.TextArea style={{ marginTop: 16 }} rows={4} maxLength={2000} showCount value={supportDescription} onChange={(event) => setSupportDescription(event.target.value)} placeholder={t("pos_restaurant.support_description_placeholder")} />
       <Checkbox style={{ marginTop: 12 }} checked={supportConfirmed} onChange={(event) => setSupportConfirmed(event.target.checked)}>{t("pos_restaurant.support_consent")}</Checkbox>
     </Modal>
     <Modal title={t("pos_restaurant.take_payment_title", { table: check?.tableName ?? "" })} open={checkoutOpen} onCancel={() => setCheckoutOpen(false)} onOk={() => void settle()} confirmLoading={working} okText={t("pos_restaurant.confirm_payment")} okButtonProps={{ disabled: Boolean(checkoutBlock) }} width={680} getContainer={modalContainer}>{check && <div className={styles.modalGrid}>
+      {check.items.length > 0 && check.items.every((item) => item.status === "SENT"
+        && item.sourceKind === "KIOSK" && !!item.kioskRequestCode
+        && item.kioskRequestCode === check.items[0].kioskRequestCode) && <div>
+        <button type="button" className={styles.btn} disabled={working || Boolean(pricingError)
+          || Boolean(checkMember) || Boolean(couponCode.trim()) || Number(pointsToRedeem) > 0
+          || Number(manualDiscount) > 0}
+          onClick={() => void confirmKioskPaymentTotal()}>
+          {t("pos_restaurant.kiosk_confirm_total")}
+        </button>
+        <small>{t("pos_restaurant.kiosk_confirm_total_hint")}</small>
+      </div>}
       <div className={styles.memberBox}><b>{t("pos_restaurant.member_optional")}</b>{checkoutLoyalty && checkoutLoyalty.pointsForAmount != null && checkoutLoyalty.pointsForAmount > 0 ? <small className={styles.memberEarnHint}>{t("pos_restaurant.points_will_earn", { points: checkoutLoyalty.pointsForAmount })}</small> : checkoutLoyalty?.block ? <small className={styles.memberEarnWarn}>{earnBlockText(checkoutLoyalty.block)}</small> : null}{checkMember ? <div className={styles.memberSelected}><span>{checkMember.name} · {checkMember.memberNo ?? checkMember.phone ?? t("pos_restaurant.member")}<small>{t("pos_restaurant.points_available", { points: checkMember.pointsUsable })}</small></span><button type="button" className={styles.btn} onClick={() => chooseCheckoutMember(null)}>{t("pos_restaurant.remove")}</button></div> : <><div className={styles.searchRow}><input value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchMembers(); } }} placeholder={t("pos_restaurant.member_search_placeholder")} /><button type="button" className={styles.btn} onClick={() => void searchMembers()}>{t("pos_restaurant.search")}</button></div>{memberResults.map((member) => <button type="button" className={styles.memberResult} key={member.customerId} onClick={() => chooseCheckoutMember(member)}><span>{member.name}<small>{member.memberNo ?? member.phone ?? ""}</small></span><b>{t("pos_restaurant.points_count", { points: member.pointsUsable })}</b></button>)}
         {/* ทางไปต่อของ "ค้นแล้วไม่พบ" — เดิมกล่องนี้ตัน พนักงานได้แค่ปล่อยขายแบบไม่ผูกสมาชิก
             แล้วจดชื่อไว้เอง · ปุ่มขึ้นเฉพาะตอน server ยืนยันแล้วว่าไม่มีเบอร์นี้ (memberNotFound)

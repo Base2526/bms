@@ -29,6 +29,7 @@ try {
     } catch { /* synthetic fixture ignores unrelated frames */ }
   }));
   await context.addCookies([{ name: "ADMIN_COOKIE", value: "FAKE-localization-fixture", url: origin }, { name: "lang", value: "en", url: origin }]);
+  let allowProductView = true;
   await context.route("**/api/**", async route => {
     const pathname = new URL(route.request().url()).pathname;
     let json = { items: [], total: 0 };
@@ -45,7 +46,7 @@ try {
           while (isNonNullType(type)) type = type.ofType;
           data[alias] = isListType(type) ? [] : null;
           if (/Paged$/.test(name)) data[alias] = { items: [], total: 0 };
-          if (name === "myBmsPermissions") data[alias] = permissions;
+          if (name === "myBmsPermissions") data[alias] = allowProductView ? permissions : permissions.filter(p => p !== "product.view");
           if (name === "post") data[alias] = {
             id: "FAKE-post", title: "FAKE post ร้านไทย", detail: "FAKE details", first_last_name: "FAKE name", status: "pending",
             transfer_amount: 0, transfer_date: "2026-11-12", updated_at: "2026-11-12T09:00:00Z", created_at: "2026-11-12T09:00:00Z",
@@ -96,9 +97,20 @@ try {
   page.setDefaultTimeout(30000);
   page.on("pageerror", error => { errors.push(error.message); });
   const switchLanguage = async language => {
-    await page.getByRole("button", { name: /^(Account menu|เมนูบัญชีของฉัน)$/ }).click();
-    await page.getByRole("menuitem", { name: /Language|ภาษา/ }).hover();
-    await page.locator(`[data-admin-language="${language}"]`).click();
+    const choice = page.locator(`[data-admin-language="${language}"]`);
+    let opened = false;
+    for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+      await page.getByRole("button", { name: /^(Account menu|เมนูบัญชีของฉัน)$/ }).click();
+      await page.getByRole("menuitem", { name: /Language|ภาษา/ }).hover();
+      try {
+        await choice.waitFor({ state: "visible", timeout: 2000 });
+        opened = true;
+      } catch {
+        await page.keyboard.press("Escape");
+      }
+    }
+    assert.equal(opened, true, `Language menu did not open for ${language}`);
+    await choice.click();
     await page.waitForFunction(value => document.documentElement.lang === value, language);
   };
 
@@ -155,7 +167,7 @@ try {
       // Admin posts require a DB-verified platform admin, outside this synthetic smoke.
       await page.goto(`${origin}/${route.startsWith("post/") ? route : `admin/${route}`}`);
       if (route === "pharmacy-queue") await page.getByText(language === "en" ? "Awaiting pharmacist" : "รอเภสัชกร", { exact: true }).first().waitFor();
-      if (route === "orders") await page.getByRole("heading", { name: language === "en" ? "BMS Orders (OMS)" : "จัดการออเดอร์ BMS (OMS)", exact: true }).waitFor();
+      if (route === "orders") await page.getByRole("heading", { name: language === "en" ? "BMS POS+ Orders (OMS)" : "จัดการออเดอร์ BMS POS+ (OMS)", exact: true }).waitFor();
       if (route === "restock-subscriptions") await page.locator("h3").first().waitFor();
       if (route === "post/FAKE-post") await page.getByText(language === "en" ? "2 minutes ago" : "2 นาทีที่ผ่านมา", { exact: true }).waitFor();
       if (route === "loyalty") await page.getByText(language === "en" ? "Nov 2026" : "พ.ย. 2569", { exact: true }).waitFor();
@@ -179,6 +191,11 @@ try {
   await page.keyboard.press("Escape");
   await page.goto(`${origin}/admin/stock-transfers`);
   await page.getByText("Stock transfers between branches", { exact: true }).waitFor();
+  // Loading permissions must transition to a denial without breaking hook order.
+  allowProductView = false;
+  await page.goto(`${origin}/admin/wastage`);
+  await page.getByText("Your role cannot view products, so wastage is unavailable.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Wastage", exact: true }).count(), 0);
   assert.deepEqual(errors, []);
   console.log("PASS admin Thai/English: retained SKU, persisted language, calendar months, role dialogs, transfers, bounded stock preview, pharmacy status, loyalty months, report delivery status and shared comment times at desktop/mobile widths");
 } catch (error) {

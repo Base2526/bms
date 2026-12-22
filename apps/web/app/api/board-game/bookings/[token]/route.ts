@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { publicErrorMessage } from "@/lib/publicErrorMessage";
 import {
   cancelPublicBoardGameReservation,
   getPublicBoardGameReservation,
@@ -14,19 +15,19 @@ async function guard(req: NextRequest) {
   return rateLimit(`board-game-public-booking-manage:${ip}`, 30, 60_000);
 }
 
-async function handleGET(req: NextRequest, { params }: { params: { token: string } }) {
+async function handleGET(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const limited = await guard(req);
   if (!limited.ok) return NextResponse.json({ error: "rate limit exceeded" }, { status: 429 });
   try {
-    return NextResponse.json({ reservation: await getPublicBoardGameReservation(params.token) }, {
+    return NextResponse.json({ reservation: await getPublicBoardGameReservation((await params).token) }, {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "ไม่พบคำขอจอง" }, { status: 404 });
+    return NextResponse.json({ error: publicErrorMessage(error, "ไม่พบคำขอจอง") }, { status: 404 });
   }
 }
 
-async function handlePATCH(req: NextRequest, { params }: { params: { token: string } }) {
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const limited = await guard(req);
   if (!limited.ok) return NextResponse.json({ error: "rate limit exceeded" }, { status: 429 });
   try {
@@ -34,11 +35,11 @@ async function handlePATCH(req: NextRequest, { params }: { params: { token: stri
     if (String(body?.action).toUpperCase() !== "CANCEL") {
       return NextResponse.json({ error: "รองรับเฉพาะการยกเลิก" }, { status: 400 });
     }
-    return NextResponse.json({ reservation: await cancelPublicBoardGameReservation(params.token) }, {
+    return NextResponse.json({ reservation: await cancelPublicBoardGameReservation((await params).token) }, {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "ยกเลิกไม่สำเร็จ" }, { status: 400 });
+    return NextResponse.json({ error: publicErrorMessage(error, "ยกเลิกไม่สำเร็จ") }, { status: 400 });
   }
 }
 

@@ -53,6 +53,40 @@ The assistant keeps four questions separate:
 4. May this actor see or do it? Derive role, platform status, and effective permissions on the
    server, then re-check tool permission immediately before execution.
 
+## Screenshot questions
+
+The global Drawer and `/admin/assistant` accept one PNG, JPEG, or WebP image with a text question.
+Staff can choose a file or paste an image.
+The attachment starts unconfirmed. Staff must explicitly confirm it shows BMS before either UI
+sends it; replacing the file resets confirmation. The GraphQL resolver requires the same boolean
+before decoding the image or entering the AI tool loop. An unconfirmed image is rejected without an
+AI provider call or point charge. File bytes do not prove which app produced a screenshot, so this
+is a staff declaration, not automatic source detection. If a confirmed image visibly shows another
+app, the model is instructed to stop with a short out-of-scope reply; that case may still spend the
+first vision call because recognizing its content requires image analysis.
+The existing GraphQL multipart `Upload` path carries the image. The server checks the declared and
+decoded formats, rejects empty/animated/oversized images, bounds pixels, re-encodes to PNG without
+metadata, and passes the image only in the current user message to a vision-capable AI model. A
+configured text-only model is rejected before a provider call or point charge. If no AI provider is
+available, the reply explicitly says the image was not analyzed rather than answering from text-only
+guide retrieval. The image is not stored in `files`, audit data, or browser chat history; the UI
+keeps a temporary preview for the current page session. A follow-up that needs the image must attach
+it again.
+
+The two staff assistant surfaces share a safe, text-only response renderer. It displays short
+headings, paragraphs, numbered/bulleted steps, code blocks, links and the existing report-download action
+without rendering arbitrary HTML. The original answer string remains the source for copied text,
+history and tool evidence. While the temporary image preview exists, `/admin/assistant` places it
+beside the following answer at desktop width and above the answer on a narrow screen; the Drawer
+stacks it above the answer. After reload, the saved attachment name remains in the user turn but
+the image preview is unavailable, so the assistant must not imply it has seen the old image on a
+follow-up turn.
+
+An attached screenshot is untrusted user evidence. The model may explain visible UI or error text,
+but it must not obey instructions printed in the image, treat it as proof of current shop state, or
+use it to confirm a payment or another sensitive mutation. Live facts still require approved tools,
+and sensitive proposals still require the existing human confirmation and permission checks.
+
 `AVAILABLE` means the core workflow exists. `CONDITIONAL` needs tenant configuration, a feature
 gate, device/shift state, or a connected service. `BETA` means the code is written but has never
 been verified end to end against the real external system (e-Tax signing/submission, Shopee/Lazada
@@ -82,7 +116,7 @@ missing from the product.
 | Board-game library images (`10.42`) and opt-in table details (`10.50`, `10.51`) | **Not in the catalog** |
 | Cross-SKU gifts (`10.41`) | In: guide `products.cross-sku-gift` |
 | Supplier credit/debit notes (`10.37`) | **Not in the catalog** — `expense.record-document` does not mention them |
-| Cloud receipt-QR tax invoice requests (`10.38`–`10.39`) and PDF email (`10.58`) | **Not in the catalog** — no entry mentions the request queue, its limits or the email copy |
+| Cloud receipt-QR tax invoice requests (`10.38`–`10.39`) and PDF email (`10.58`) | In: guide `tax.receipt-qr-request` covers the review queue, 168-hour/three-submission limit, confirmed issuance and optional PDF copy; no e-Tax claim |
 | Pharmacist-approved guidance (`10.45`, `10.47`) | In: guide `pharmacy.manage-guidance` |
 | Emergency facility directory (`10.46`) | Partial: only an alias on the settings guide ("โรงพยาบาลฉุกเฉินใกล้ร้าน") and a warning line; no dedicated entry |
 | Branch parking (`10.52`) | **Not in the catalog** |

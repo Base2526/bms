@@ -19,6 +19,7 @@ import {
   Empty,
   Input,
   Select,
+  Modal,
 } from "antd";
 import Link from "next/link";
 import RestaurantRequestQueue from '@/components/RestaurantRequestQueue';
@@ -44,11 +45,14 @@ import { useI18n } from "@/lib/i18nContext";
 // ---- Types --------------------------------------------------
 type OrderStatus =
   | "PENDING" | "PAID" | "PACKING" | "SHIPPED" | "COMPLETED" | "CANCELLED" | "RETURNED";
+type OrderOriginKind = "KIOSK_ONLY" | "POS_STAFF_ONLY" | "STAFF_BACKOFFICE_ONLY" | "ONLINE_ONLY" | "MIXED" | "MIXED_PARTIAL" | "PARTIAL" | "UNKNOWN";
+const ORIGIN_KINDS: OrderOriginKind[] = ["KIOSK_ONLY", "POS_STAFF_ONLY", "STAFF_BACKOFFICE_ONLY", "ONLINE_ONLY", "MIXED", "MIXED_PARTIAL", "PARTIAL", "UNKNOWN"];
 
 type OrderItem = { product_sku: string; product_name: string | null; size: string; qty: number; unit_price: number; line_amount: number };
 type Order = {
   id: string;
   channel: string;
+  originKind: OrderOriginKind;
   customer_ref: string | null;
   status: OrderStatus;
   total_amount: number;
@@ -71,18 +75,22 @@ type Order = {
   posDeviceName: string | null;
   registeredPosNo: string | null;
   posShiftId: string | null;
+  kioskRequestCodes: string[];
   created_at: string;
   updated_at: string;
   items: OrderItem[];
   hasShippingAddress: boolean;
+  retailFulfillmentType: string | null;
+  retailPickupReadyAt: string | null;
+  quoteSiteAddress: string | null;
 };
 
 // ---- GraphQL ------------------------------------------------
 const Q_ORDERS = gql`
-  query BmsOrders($search: String, $status: BmsOrderStatus, $locationId: ID, $limit: Int, $offset: Int) {
-    bmsOrders(search: $search, status: $status, locationId: $locationId, limit: $limit, offset: $offset) {
-      id channel customer_ref status total_amount discount_amount shipping_fee amount_due deposit_paid deposit_balance_due deposit_status coupon_code
-      locationId locationName branchCode posDeviceName registeredPosNo posShiftId fulfillmentType promisedAt pendingRefundCount pendingRefundAmount pendingRefundSince created_at updated_at hasShippingAddress
+  query BmsOrders($search: String, $status: BmsOrderStatus, $originKind: BmsOrderOriginKind, $locationId: ID, $limit: Int, $offset: Int) {
+    bmsOrders(search: $search, status: $status, originKind: $originKind, locationId: $locationId, limit: $limit, offset: $offset) {
+      id channel originKind customer_ref status total_amount discount_amount shipping_fee amount_due deposit_paid deposit_balance_due deposit_status coupon_code kioskRequestCodes
+      locationId locationName branchCode posDeviceName registeredPosNo posShiftId fulfillmentType retailFulfillmentType retailPickupReadyAt quoteSiteAddress promisedAt pendingRefundCount pendingRefundAmount pendingRefundSince created_at updated_at hasShippingAddress
       discountLines { source label amount pointsUsed }
       items { product_sku product_name size qty unit_price line_amount }
     }
@@ -95,9 +103,17 @@ const Q_LOCATIONS = gql`
 `;
 const M_PACK = gql`mutation ($id: ID!) { bmsPackOrder(id: $id) }`;
 const M_SHIP = gql`mutation ($id: ID!) { bmsShipOrder(id: $id) }`;
+const M_RETAIL_READY = gql`mutation ($id: ID!) { bmsMarkRetailPickupReady(id: $id, confirmed: true) }`;
+const M_RETAIL_HANDOVER = gql`mutation ($id: ID!) { bmsHandoverRetailPickup(id: $id, confirmed: true, proofMethod: "ORDER_CODE") }`;
 const M_COMPLETE = gql`mutation ($id: ID!) { bmsCompleteOrder(id: $id) }`;
 const M_CANCEL = gql`mutation ($id: ID!) { bmsCancelOrder(id: $id, confirmed: true) }`;
 const M_RETURN = gql`mutation ($id: ID!) { bmsReturnOrder(id: $id, confirmed: true) }`;
+const M_ISSUE_RETURN_LINK = gql`mutation ($orderId: ID!, $conversationId: ID!, $evidenceMessageId: ID!) {
+  bmsIssueCustomerReturnToken(orderId: $orderId, conversationId: $conversationId, evidenceMessageId: $evidenceMessageId)
+}`;
+const M_REVOKE_RETURN_LINK = gql`mutation ($orderId: ID!) {
+  bmsRevokeCustomerReturnTokens(orderId: $orderId, confirmed: true)
+}`;
 const STAFF_F = `id name avatar email`;
 const Q_JOURNEY = gql`
   query ($orderId: ID!) {
@@ -143,6 +159,37 @@ const money = (n: number) => `${Number(n || 0).toLocaleString()} ฿`;
 const orderSubtotal = (order: Order) =>
   order.items.reduce((sum, it) => sum + (Number(it.unit_price) || 0) * (Number(it.qty) || 0), 0);
 
+function KioskOrderSource({ order, canOpenTrace, label }: { order: Order; canOpenTrace: boolean; label: string }) {
+  if (!order.kioskRequestCodes?.length) return null;
+  return <Space size={4} wrap>{order.kioskRequestCodes.map((code) => {
+    const text = `${label} · ${code.slice(0, 8).toUpperCase()}`;
+    return canOpenTrace && order.locationId
+      ? <Link key={code} href={`/admin/restaurant-floor?locationId=${encodeURIComponent(order.locationId)}&requestCode=${encodeURIComponent(code)}#kiosk-trace`}><Tag color="red" style={{ cursor: "pointer" }}>{text}</Tag></Link>
+      : <Tag key={code} color="red">{text}</Tag>;
+  })}</Space>;
+}
+
+function originLabel(kind: OrderOriginKind, t: (key: string) => string): string {
+  switch (kind) {
+    case "KIOSK_ONLY": return t("admin_orders.origin_kiosk_only");
+    case "POS_STAFF_ONLY": return t("admin_orders.origin_pos_staff_only");
+    case "STAFF_BACKOFFICE_ONLY": return t("admin_orders.origin_staff_backoffice_only");
+    case "ONLINE_ONLY": return t("admin_orders.origin_online_only");
+    case "MIXED": return t("admin_orders.origin_mixed");
+    case "MIXED_PARTIAL": return t("admin_orders.origin_mixed_partial");
+    case "PARTIAL": return t("admin_orders.origin_partial");
+    case "UNKNOWN": return t("admin_orders.origin_unknown");
+  }
+}
+
+function OrderOriginBadge({ kind, t }: { kind: OrderOriginKind; t: (key: string) => string }) {
+  const colors: Record<OrderOriginKind, string> = {
+    KIOSK_ONLY: "red", POS_STAFF_ONLY: "blue", STAFF_BACKOFFICE_ONLY: "geekblue",
+    ONLINE_ONLY: "green", MIXED: "purple", MIXED_PARTIAL: "gold", PARTIAL: "gold", UNKNOWN: "default",
+  };
+  return <Tag color={colors[kind] ?? "default"}>{originLabel(kind, t)}</Tag>;
+}
+
 function OrdersManagement() {
   const uiText = useUiText();
   const { t, lang } = useI18n();
@@ -150,10 +197,19 @@ function OrdersManagement() {
   const { can } = useBmsPermissions();
   const isMobile = useIsMobile();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("ALL");
+  const [originFilter, setOriginFilter] = useState<OrderOriginKind | null>(null);
   const [locationFilter, setLocationFilter] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
+  const [returnLinkOrderId, setReturnLinkOrderId] = useState<string | null>(null);
+  const [returnConversationId, setReturnConversationId] = useState("");
+  const [returnMessageId, setReturnMessageId] = useState("");
+
+  useEffect(() => {
+    const orderId = new URLSearchParams(window.location.search).get("orderId")?.trim();
+    if (orderId && /^[0-9a-f-]{36}$/i.test(orderId)) setSearchInput(orderId);
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -167,7 +223,7 @@ function OrdersManagement() {
   }, [searchInput, search]);
 
   const { data, loading, error, refetch } = useQuery(Q_ORDERS, {
-    variables: { search: search || null, status: filter === "ALL" ? null : filter, locationId: locationFilter, limit: 101, offset },
+    variables: { search: search || null, status: filter === "ALL" ? null : filter, originKind: originFilter, locationId: locationFilter, limit: 101, offset },
     fetchPolicy: "cache-and-network",
     pollInterval: 15000,
   });
@@ -186,10 +242,34 @@ function OrdersManagement() {
 
   const [pack, { loading: l2 }] = useMutation(M_PACK, opts(t("admin_orders.packing_success")));
   const [ship, { loading: l3 }] = useMutation(M_SHIP, opts(t("admin_orders.shipped_success")));
+  const [markRetailReady, { loading: lRetailReady }] = useMutation(M_RETAIL_READY, opts(t("admin_orders.pickup_ready_success")));
+  const [handoverRetail, { loading: lRetailHandover }] = useMutation(M_RETAIL_HANDOVER, opts(t("admin_orders.pickup_handover_success")));
   const [complete, { loading: l4 }] = useMutation(M_COMPLETE, opts(t("admin_orders.completed_success")));
   const [cancel, { loading: l5 }] = useMutation(M_CANCEL, opts(t("admin_orders.cancelled_success")));
   const [ret, { loading: l6 }] = useMutation(M_RETURN, opts(t("admin_orders.returned_success")));
-  const busy = l2 || l3 || l4 || l5 || l6;
+  const [issueReturnLink, { loading: issuingReturnLink }] = useMutation(M_ISSUE_RETURN_LINK);
+  const [revokeReturnLink, { loading: revokingReturnLink }] = useMutation(M_REVOKE_RETURN_LINK);
+  const issueCustomerLink = async (orderId: string) => {
+    try {
+      const result = await issueReturnLink({ variables: { orderId, conversationId: returnConversationId.trim(),
+        evidenceMessageId: returnMessageId.trim() } });
+      const token = result.data?.bmsIssueCustomerReturnToken?.token;
+      if (!token) throw new Error(t("admin_orders.return_link_failed"));
+      const url = `${window.location.origin}/returns/${encodeURIComponent(token)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        message.success(t("admin_orders.return_link_copied"));
+      } catch {
+        Modal.info({ title: t("admin_orders.return_link_issue"), content: <Typography.Text copyable>{url}</Typography.Text> });
+      }
+      setReturnLinkOrderId(null);
+      setReturnConversationId("");
+      setReturnMessageId("");
+    } catch (error: any) {
+      Modal.error({ title: t("admin_orders.return_link_failed"), content: error?.message || t("admin_orders.return_link_failed") });
+    }
+  };
+  const busy = l2 || l3 || lRetailReady || lRetailHandover || l4 || l5 || l6;
 
   const fetchedOrders: Order[] = data?.bmsOrders || [];
   const orders = fetchedOrders.slice(0, 100);
@@ -210,10 +290,14 @@ function OrdersManagement() {
     const payBtn = <Link key="pay" href={`/admin/payment?orderId=${encodeURIComponent(r.id)}`}>
       <Button type="link" size="small" icon={<DollarOutlined />} disabled={busy}>{t("admin_orders.btn_pay")}</Button>
     </Link>;
-    const packBtn = <Button key="pack" type="link" size="small" icon={<InboxOutlined />} disabled={busy} onClick={() => pack(v)}>{r.fulfillmentType ? t("admin_orders.btn_accept") : t("admin_orders.btn_pack")}</Button>;
+    const packBtn = <Button key="pack" type="link" size="small" icon={<InboxOutlined />} disabled={busy} onClick={() => pack(v)}>{r.fulfillmentType && !r.retailFulfillmentType ? t("admin_orders.btn_accept") : t("admin_orders.btn_pack")}</Button>;
+    const retailPickup = r.retailFulfillmentType === "PICKUP";
+    const readyBtn = <Popconfirm key="ready" title={t("admin_orders.pickup_ready_confirm_title")} description={t("admin_orders.pickup_ready_confirm_desc")} okText={t("admin_orders.btn_ready")} cancelText={t("admin_orders.cancel_text")} disabled={busy} onConfirm={() => markRetailReady(v)}>
+      <Button type="link" size="small" icon={<CheckCircleOutlined />} disabled={busy}>{t("admin_orders.btn_ready")}</Button>
+    </Popconfirm>;
     const shipBtn = r.hasShippingAddress ? (
-      <Popconfirm key="ship" title={r.fulfillmentType === "PICKUP" ? t("admin_orders.pickup_confirm_title") : t("admin_orders.ship_confirm_title")} description={r.fulfillmentType === "PICKUP" ? t("admin_orders.pickup_confirm_desc") : t("admin_orders.ship_confirm_desc")} okText={r.fulfillmentType === "PICKUP" ? t("admin_orders.btn_handover") : t("admin_orders.ship_ok_text")} cancelText={t("admin_orders.cancel_text")} disabled={busy} onConfirm={() => ship(v)}>
-        <Button type="link" size="small" icon={<CarOutlined />} disabled={busy}>{r.fulfillmentType === "PICKUP" ? t("admin_orders.btn_handover") : t("admin_orders.btn_ship")}</Button>
+      <Popconfirm key="ship" title={retailPickup ? t("admin_orders.pickup_confirm_title") : t("admin_orders.ship_confirm_title")} description={r.quoteSiteAddress ? `${t("admin_orders.quote_site_address")}: ${r.quoteSiteAddress} · ${t("admin_orders.ship_confirm_desc")}` : retailPickup ? t("admin_orders.pickup_confirm_desc") : t("admin_orders.ship_confirm_desc")} okText={retailPickup ? t("admin_orders.btn_handover") : t("admin_orders.ship_ok_text")} cancelText={t("admin_orders.cancel_text")} disabled={busy} onConfirm={() => retailPickup ? handoverRetail(v) : ship(v)}>
+        <Button type="link" size="small" icon={<CarOutlined />} disabled={busy}>{retailPickup ? t("admin_orders.btn_handover") : t("admin_orders.btn_ship")}</Button>
       </Popconfirm>
     ) : (
       <Space key="ship" size={4}>
@@ -226,6 +310,16 @@ function OrdersManagement() {
     const doneBtn = <Button key="done" type="link" size="small" icon={<CheckCircleOutlined />} disabled={busy} onClick={() => complete(v)}>{t("admin_orders.btn_done")}</Button>;
     const cancelBtn = <CancelBtn key="c" onOk={() => cancel(v)} disabled={busy} t={t} />;
     const returnBtn = <ReturnBtn key="r" onOk={() => ret(v)} disabled={busy} t={t} />;
+    const returnLinkBtn = <Button key="return-link" type="link" size="small" disabled={issuingReturnLink}
+      onClick={() => setReturnLinkOrderId(r.id)}>{t("admin_orders.return_link_issue")}</Button>;
+    const revokeLinkBtn = <Popconfirm key="revoke-return-link" title={t("admin_orders.return_link_revoke_confirm")}
+      okText={t("admin_orders.return_link_revoke")} cancelText={t("common.cancel")}
+      onConfirm={async () => {
+        try { await revokeReturnLink({ variables: { orderId: r.id } }); message.success(t("admin_orders.return_link_revoked")); }
+        catch (error: any) { message.error(error?.message || t("admin_orders.return_link_failed")); }
+      }}>
+      <Button type="link" size="small" disabled={revokingReturnLink}>{t("admin_orders.return_link_revoke")}</Button>
+    </Popconfirm>;
 
     switch (r.status) {
       case "PENDING":
@@ -237,15 +331,15 @@ function OrdersManagement() {
         if (can("order.cancel")) btns.push(cancelBtn);
         break;
       case "PACKING":
-        if (can("order.ship")) btns.push(shipBtn);
+        if (can("order.ship")) btns.push(retailPickup && !r.retailPickupReadyAt ? readyBtn : shipBtn);
         if (can("order.cancel")) btns.push(cancelBtn);
         break;
       case "SHIPPED":
         if (can("order.pay")) btns.push(doneBtn);
-        if (can("order.return")) btns.push(returnBtn);
+        if (can("order.return")) btns.push(returnBtn, returnLinkBtn, revokeLinkBtn);
         break;
       case "COMPLETED":
-        if (can("order.return")) btns.push(returnBtn);
+        if (can("order.return")) btns.push(returnBtn, returnLinkBtn, revokeLinkBtn);
         break;
     }
     return btns.length ? btns : [<span key="none" style={{ color: "#999" }}>—</span>];
@@ -253,10 +347,15 @@ function OrdersManagement() {
 
   const columns = useMemo(
     () => [
-      { title: uiText("admin_ui.en_order_1d757"), dataIndex: "id", key: "id", width: 100,
-        render: (id: string) => <Typography.Text code>{id.slice(0, 8)}</Typography.Text> },
+      { title: uiText("admin_ui.en_order_1d757"), dataIndex: "id", key: "id", width: 180,
+        render: (id: string, r: Order) => <Space direction="vertical" size={3}>
+          <Typography.Text code>{id.slice(0, 8)}</Typography.Text>
+          <KioskOrderSource order={r} canOpenTrace={can("restaurant.floor.manage")} label={t("admin_orders.kiosk_source")} />
+        </Space> },
       { title: uiText("admin_ui.en_channel_879f0"), dataIndex: "channel", key: "channel", width: 90,
         render: (c: string) => <Tag color={CHANNEL_COLOR[c] || "default"}>{c}</Tag> },
+      { title: t("admin_orders.origin_column"), dataIndex: "originKind", key: "originKind", width: 190,
+        render: (kind: OrderOriginKind) => <OrderOriginBadge kind={kind} t={t} /> },
       { title: uiText("admin_ui.en_customer_0e857"), dataIndex: "customer_ref", key: "customer_ref",
         render: (c: string | null) => c || <span style={{ color: "#999" }}>—</span> },
       {
@@ -323,6 +422,19 @@ function OrdersManagement() {
 
   return (
     <div>
+      <Modal open={!!returnLinkOrderId} title={t("admin_orders.return_link_verify_title")}
+        onCancel={() => setReturnLinkOrderId(null)} onOk={() => returnLinkOrderId && void issueCustomerLink(returnLinkOrderId)}
+        okText={t("admin_orders.return_link_issue")} okButtonProps={{ disabled: !returnConversationId.trim() || !/^\d+$/.test(returnMessageId) }}
+        confirmLoading={issuingReturnLink}>
+        <Typography.Paragraph>{t("admin_orders.return_link_verify_desc")}</Typography.Paragraph>
+        <Typography.Paragraph copyable>{lang === "en" ? "Request a return link" : "ขอลิงก์คืนสินค้า"}</Typography.Paragraph>
+        <Space direction="vertical" style={{ width: "100%" }}>
+          <Input aria-label={t("admin_orders.return_link_conversation_id")} placeholder={t("admin_orders.return_link_conversation_id")}
+            value={returnConversationId} onChange={event => setReturnConversationId(event.target.value)} />
+          <Input aria-label={t("admin_orders.return_link_message_id")} placeholder={t("admin_orders.return_link_message_id")}
+            inputMode="numeric" value={returnMessageId} onChange={event => setReturnMessageId(event.target.value)} />
+        </Space>
+      </Modal>
       <RestaurantRequestQueue english={lang === 'en'} canReview={can('order.create')} />
       <AdminPageHeader title={t("admin_orders.page_title")}>
         <Input.Search
@@ -340,6 +452,15 @@ function OrdersManagement() {
         />
         <Select
           allowClear
+          aria-label={t("admin_orders.origin_filter")}
+          placeholder={t("admin_orders.origin_filter")}
+          style={{ width: isMobile ? "100%" : 230 }}
+          value={originFilter ?? undefined}
+          onChange={(value) => { setOffset(0); setOriginFilter(value ?? null); }}
+          options={ORIGIN_KINDS.map((kind) => ({ value: kind, label: originLabel(kind, t) }))}
+        />
+        <Select
+          allowClear
           placeholder={t("admin_orders.branch_filter_placeholder")}
           style={{ width: isMobile ? "100%" : 220 }}
           value={locationFilter ?? undefined}
@@ -347,28 +468,33 @@ function OrdersManagement() {
           options={locations.map((l) => ({ value: l.id, label: `${l.name} (${l.branchCode})` }))}
         />
         <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_orders.refresh")}</Button>
+        {can("order.return") && <Link href="/admin/return-requests"><Button>{t("admin_orders.return_requests_queue")}</Button></Link>}
       </AdminPageHeader>
 
       <Alert
         type="info" showIcon closable style={{ marginBottom: 16 }}
         message={t("admin_orders.workflow_hint")}
       />
+      {can("restaurant.floor.manage") && <Alert
+        type="info" showIcon closable style={{ marginBottom: 16 }}
+        message={<>{t("admin_orders.kiosk_not_order_hint")} <Link href="/admin/restaurant-floor#kiosk-trace">{t("admin_orders.kiosk_trace_link")}</Link></>}
+      />}
 
       {isMobile ? (
         <AdminMobileList
-          key={`${search}-${filter}-${locationFilter}-${offset}`}
+          key={`${search}-${filter}-${originFilter}-${locationFilter}-${offset}`}
           loading={loading}
           dataSource={orders}
           rowKey={(o) => o.id}
           totalText={(n) => (offset > 0 || hasOlderOrders)
             ? t("admin.batch_loaded", { count: n })
             : t("admin_orders.total_orders", { n })}
-          renderItem={(r) => <MobileOrderCard key={r.id} order={r} actions={actionsFor(r)} />}
+          renderItem={(r) => <MobileOrderCard key={r.id} order={r} actions={actionsFor(r)} canOpenTrace={can("restaurant.floor.manage")} />}
           emptyText={t("admin_orders.empty_no_orders")}
         />
       ) : (
         <Table
-          key={`${search}-${filter}-${locationFilter}-${offset}`}
+          key={`${search}-${filter}-${originFilter}-${locationFilter}-${offset}`}
           rowKey="id" loading={loading} dataSource={orders} columns={columns}
           scroll={{ x: "max-content" }}
           expandable={{ expandedRowRender: (r: Order) => <OrderDetails order={r} /> }}
@@ -475,6 +601,7 @@ function OrderDetails({ order: r }: { order: Order }) {
         {r.fulfillmentType && <Tag color="purple">
           {r.fulfillmentType === "PICKUP" ? t("admin_orders.fulfillment_pickup") : t("admin_orders.fulfillment_delivery")}
         </Tag>}
+        {r.quoteSiteAddress && <Typography.Text>{t("admin_orders.quote_site_address")}: {r.quoteSiteAddress}</Typography.Text>}
         {r.promisedAt && <Tag>{t("admin_orders.promised_at")}: {new Date(r.promisedAt).toLocaleString(uiText.locale)}</Tag>}
       </div>
       <div>
@@ -534,7 +661,7 @@ function OrderDetails({ order: r }: { order: Order }) {
 }
 
 /** 1 ออร์เดอร์ = 1 การ์ดบนมือถือ — รายละเอียด (journey/รายการ) กางในการ์ดเดียวกัน */
-function MobileOrderCard({ order: r, actions }: { order: Order; actions: React.ReactNode }) {
+function MobileOrderCard({ order: r, actions, canOpenTrace }: { order: Order; actions: React.ReactNode; canOpenTrace: boolean }) {
   const uiText = useUiText();
   const { t } = useI18n();
   const STATUS_LABEL = useMemo(() => getStatusLabel(t), [t]);
@@ -544,13 +671,16 @@ function MobileOrderCard({ order: r, actions }: { order: Order; actions: React.R
       title={
         <Space size={6} wrap>
           <Typography.Text code>{r.id.slice(0, 8)}</Typography.Text>
-          <Tag color={CHANNEL_COLOR[r.channel] || "default"} style={{ marginInlineEnd: 0 }}>{r.channel}</Tag>
+          <KioskOrderSource order={r} canOpenTrace={canOpenTrace} label={t("admin_orders.kiosk_source")} />
         </Space>
       }
       extra={<Tag color={STATUS_COLOR[r.status]} style={{ marginInlineEnd: 0 }}>{STATUS_LABEL[r.status]}</Tag>}
       fields={[
+        { label: t("admin_orders.channel_column"), value: <Tag color={CHANNEL_COLOR[r.channel] || "default"}>{r.channel}</Tag> },
+        { label: t("admin_orders.origin_column"), value: <OrderOriginBadge kind={r.originKind} t={t} /> },
         { label: t("admin_orders.customer_label"), value: r.customer_ref || <span style={{ color: "#999" }}>—</span> },
         { label: t("admin_orders.sale_branch"), value: r.locationName ? `${r.locationName}${r.branchCode ? ` (${r.branchCode})` : ""}` : "—" },
+        ...(r.quoteSiteAddress ? [{ label: t("admin_orders.quote_site_address"), value: r.quoteSiteAddress }] : []),
         { label: t("admin_orders.items_short_label"), value: t("admin_orders.col_items", { qty: r.items.reduce((n, it) => n + it.qty, 0), count: r.items.length }) },
         {
           label: t("admin_orders.col_amount_due"),

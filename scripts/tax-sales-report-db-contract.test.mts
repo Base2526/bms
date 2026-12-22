@@ -32,7 +32,7 @@ import {
 } from "../apps/web/lib/bms/taxDocuments.ts";
 import { getSalesTaxReport, listTaxDocuments } from "../apps/web/lib/bms/taxReports.ts";
 import { cancelOrder } from "../apps/web/lib/bms/orders.ts";
-import { buildSalesTaxReportDoc, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
+import { buildSalesTaxReportDoc, buildCsv, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
 import { formatTaxDate } from "../apps/web/lib/bms/taxReportMath.ts";
 import { taxClockOf } from "../apps/web/lib/bms/taxDocumentNumber.ts";
 
@@ -273,6 +273,30 @@ test("the report lists what would make it incomplete", async () => {
   assert.equal(r.cancelled.length, 1);
 });
 
+test("exception totals remain exact beyond the 500 displayed rows and obey month and branch scope", async () => {
+  const marker = `FAKE-${TAG}-bulk-${process.pid}-`;
+  await query(
+    `INSERT INTO bms_orders (tenant_id, channel, customer_ref, status, total_amount, location_id, paid_at)
+     SELECT $1, 'pos', $3 || n::text, 'PAID', 107, $2, now()
+       FROM generate_series(1, 501) AS n`, [tenantId, hqId, marker],
+  );
+  try {
+    const all = await getSalesTaxReport(tenantId, period);
+    assert.equal(all.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 503);
+    assert.equal(all.exceptions.filter((row) => row.kind === "PAID_WITHOUT_TAX_DOCUMENT").length, 500);
+    const branch = await getSalesTaxReport(tenantId, { ...period, allowedLocationIds: [branchId] });
+    assert.equal(branch.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 0);
+    assert.ok(branch.exceptions.every((row) => row.locationId === branchId));
+    const previous = new Date(`${period.from}T00:00:00Z`);
+    previous.setUTCMonth(previous.getUTCMonth() - 1);
+    const previousMonth = previous.toISOString().slice(0, 7);
+    const prior = await getSalesTaxReport(tenantId, { from: `${previousMonth}-01`, to: `${previousMonth}-28` });
+    assert.equal(prior.exceptionCounts.PAID_WITHOUT_TAX_DOCUMENT, 0);
+  } finally {
+    await query("DELETE FROM bms_orders WHERE tenant_id=$1 AND customer_ref LIKE $2", [tenantId, `${marker}%`]);
+  }
+});
+
 test("a full invoice replacing last month's abbreviated invoice never moves or duplicates tax value", async () => {
   // ย้ายใบย่อที่ถูกแทนไปเดือนก่อน — สภาพของลูกค้าที่มาขอใบเต็มหลังสิ้นเดือน
   await query(
@@ -342,6 +366,18 @@ test("the XLSX export has every sheet and Thai-dated rows", async () => {
   assert.equal(total[5], "รวมทั้งสิ้น");
   assert.equal(total[6], 300);
   assert.equal(total[7], 21);
+});
+
+test("sales-tax CSV opens as UTF-8 and retains both establishments, totals and exceptions", async () => {
+  const report = await getSalesTaxReport(tenantId, period);
+  const csv = buildCsv(buildSalesTaxReportDoc(report, (date) => formatTaxDate(date, "BE")));
+  assert.equal(csv.subarray(0, 3).toString("hex"), "efbbbf");
+  const text = csv.toString("utf8");
+  for (const section of ["# ภาษีขาย-00000-1", "# ภาษีขาย-00001-2", "# ต้องตรวจสอบ", "# เอกสารที่ยกเลิก"]) {
+    assert.ok(text.includes(section), section);
+  }
+  assert.match(text, /0105555555554/);
+  assert.match(text, /24\.5/);
 });
 
 test("a credit note prints its returned lines, the original invoice and value net of earlier notes", async () => {

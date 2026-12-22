@@ -17,6 +17,7 @@ import OperatingCostReport from "./OperatingCostReport";
 import CostAllocationReport from "./CostAllocationReport";
 import RestaurantActualCosts from "./RestaurantActualCosts";
 import NetProfitReport from "./NetProfitReport";
+import KioskAttributionCard from "./KioskAttributionCard";
 
 const { RangePicker } = DatePicker;
 
@@ -62,6 +63,7 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
   ];
   const [reportType, setReportType] = useState("SALES");
   const [format, setFormat] = useState("XLSX");
+  const statutoryReport = reportType === "VAT_SALES" || reportType === "VAT_PURCHASE" || reportType === "STOCK_LEDGER";
   const [includeSummary, setIncludeSummary] = useState(true);
   const { data, loading, refetch } = useQuery(Q_GENERATED_REPORTS, { fetchPolicy: "cache-and-network" });
   const [generate, { loading: generating }] = useMutation(M_GENERATE_REPORT, {
@@ -82,8 +84,8 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
         <a href="/admin/assistant">/admin/assistant</a> {t("admin_reports.generator_desc_end")}
       </Typography.Paragraph>
       <Space wrap>
-        <Select value={reportType} onChange={setReportType} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
-        <Select value={format} onChange={setFormat} options={FORMAT_OPTIONS} style={{ width: 160 }} />
+        <Select value={reportType} onChange={(value) => { setReportType(value); if ((value === "VAT_SALES" || value === "VAT_PURCHASE" || value === "STOCK_LEDGER") && format === "PDF") setFormat("XLSX"); }} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
+        <Select value={format} onChange={setFormat} options={FORMAT_OPTIONS.filter((option) => !statutoryReport || option.value !== "PDF")} style={{ width: 160 }} />
         <Space size={6}><Switch checked={includeSummary} onChange={setIncludeSummary} size="small" /> {t("admin_reports.ai_summary_label")}</Space>
         <Button
           type="primary"
@@ -131,6 +133,11 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
 }
 
 // ---- GraphQL ------------------------------------------------
+// The branch performance rows are scoped to the active filter. The picker must
+// remain available even when a multi-branch user has not selected a branch yet.
+const Q_REPORT_BRANCHES = gql`
+  query ReportBranches { bmsInventoryIntelligenceLocations { id code name active } }
+`;
 const Q_REPORTS = gql`
   query ($from: String, $to: String, $locationId: ID) {
     bmsSalesSummary(from: $from, to: $to, locationId: $locationId) {
@@ -254,6 +261,7 @@ export default function Page() {
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => rangeFromUrl(searchParams) ?? [dayjs().subtract(29, "day"), dayjs()]);
   const fromDashboard = searchParams?.get("source") === "dashboard-kpi";
   const [locationId, setLocationId] = useState<string | undefined>();
+  const [kioskRefresh, setKioskRefresh] = useState(0);
   useEffect(() => {
     const next = rangeFromUrl(searchParams);
     if (next) setRange(next);
@@ -265,12 +273,21 @@ export default function Page() {
   const { data, loading, error, refetch } = useQuery(Q_REPORTS, {
     variables: { from, to, locationId }, fetchPolicy: "cache-and-network",
   });
+  const needsBranch = error?.graphQLErrors?.some((item) =>
+    item.extensions?.reason === "PICK_BRANCH" || item.extensions?.reason === "OUT_OF_SCOPE");
+  const { data: locations, loading: loadingLocations, error: locationsError } = useQuery(Q_REPORT_BRANCHES, {
+    skip: !needsBranch && !locationId, fetchPolicy: "network-only",
+  });
+  const canReadReturns = !!data?.bmsManagementReport && !error && !loading;
   const [posReturns, setPosReturns] = useState<any | null>(null);
-  const [posReturnsLoading, setPosReturnsLoading] = useState(false);
+  const [posReturnsLoading, setPosReturnsLoading] = useState(true);
   const [posReturnAudit, setPosReturnAudit] = useState<any | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setPosReturns(null);
+    setPosReturnAudit(null);
+    if (!canReadReturns) return;
     setPosReturnsLoading(true);
     void (async () => {
       try {
@@ -279,12 +296,14 @@ export default function Page() {
           cache: "no-store",
         });
         const body = await res.json().catch(() => null);
-        if (!cancelled) setPosReturns(body);
+        if (!res.ok || !body || cancelled) return;
         const auditRes = await fetch(`/api/bms/reports/pos-return-audit?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${branchParam}`, {
           cache: "no-store",
         });
         const auditBody = await auditRes.json().catch(() => null);
-        if (!cancelled) setPosReturnAudit(auditBody);
+        if (!auditRes.ok || !auditBody || cancelled) return;
+        setPosReturns(body);
+        setPosReturnAudit(auditBody);
       } catch {
         if (!cancelled) setPosReturns(null);
         if (!cancelled) setPosReturnAudit(null);
@@ -295,14 +314,37 @@ export default function Page() {
     return () => {
       cancelled = true;
     };
-  }, [from, to, locationId]);
-
-  if (error) return <Alert closable type="error" message={t("admin_reports.load_error")} description={error.message} showIcon />;
+  }, [from, to, locationId, canReadReturns]);
 
   const s = data?.bmsSalesSummary;
   const inv = data?.bmsInventorySummary;
   const top = data?.bmsTopSellingProducts || [];
   const management = data?.bmsManagementReport;
+  const branchPicker = (
+    <Select
+      aria-label={t("admin_reports.col_branch")}
+      allowClear={!!locationId}
+      value={locationId || management?.locationId || undefined}
+      loading={loadingLocations}
+      placeholder={t(needsBranch ? "admin_reports.choose_branch" : "admin_reports.all_branches")}
+      style={{ width: isMobile ? "100%" : 220 }}
+      onChange={(value) => setLocationId(value || undefined)}
+      options={locations?.bmsInventoryIntelligenceLocations?.filter((row: any) => row.active)
+        .map((row: any) => ({ value: row.id, label: `${row.code} · ${row.name}` }))
+        ?? (management?.branches || []).map((branch: any) => ({
+          value: branch.locationId, label: `${branch.code} · ${branch.name}`,
+        }))}
+    />
+  );
+  if (needsBranch && !locationsError) return (
+    <div>
+      <AdminPageHeader title={t("admin_reports.page_title")}>{branchPicker}</AdminPageHeader>
+      <Alert key="choose-branch" closable type="info" message={t("admin_reports.choose_branch")} showIcon />
+    </div>
+  );
+  if (error || locationsError) return <Alert closable type="error" message={t("admin_reports.load_error")}
+    description={(locationsError || error)?.message} showIcon />;
+
   const archetypeReport = management?.archetype;
   const reportProfile = archetypeReport?.profile;
   const reportModules = new Set<string>(reportProfile?.moduleKeys || []);
@@ -320,17 +362,8 @@ export default function Page() {
   return (
     <div>
       <AdminPageHeader title={t("admin_reports.page_title")}>
-        <Select
-          allowClear
-          value={locationId}
-          placeholder={t("admin_reports.all_branches")}
-          style={{ width: isMobile ? "100%" : 220 }}
-          onChange={(value) => setLocationId(value || undefined)}
-          options={(management?.branches || []).map((branch: any) => ({
-            value: branch.locationId,
-            label: `${branch.code} · ${branch.name}`,
-          }))}
-        />
+        <Button href="/learn/tax-accounting" target="_blank" rel="noopener noreferrer">{t("admin_reports.tax_accounting_guide")}</Button>
+        {branchPicker}
         <RangePicker value={range} allowClear={false}
           style={{ width: isMobile ? "100%" : undefined }}
           onChange={(v) => v && v[0] && v[1] && setRange([v[0], v[1]])}
@@ -340,7 +373,7 @@ export default function Page() {
             { label: t("admin_reports.preset_this_month"), value: [dayjs().startOf("month"), dayjs()] },
           ]}
         />
-        <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_reports.refresh")}</Button>
+        <Button icon={<ReloadOutlined />} onClick={() => { void refetch(); setKioskRefresh((value) => value + 1); }} loading={loading}>{t("admin_reports.refresh")}</Button>
       </AdminPageHeader>
 
       <Alert
@@ -348,10 +381,14 @@ export default function Page() {
         type="info"
         showIcon
         message={t("admin_reports.archetype_report_title", { archetype: archetypeLabel })}
-        description={t("admin_reports.archetype_report_desc", {
-          group: t(`admin_reports.report_group_${String(reportProfile?.group || "RETAIL").toLowerCase()}`),
-        })}
-        action={<Space wrap>{(reportProfile?.moduleKeys || []).map((key: string) => <Tag key={key}>{key}</Tag>)}</Space>}
+        description={
+          <Space direction="vertical">
+            {t("admin_reports.archetype_report_desc", {
+              group: t(`admin_reports.report_group_${String(reportProfile?.group || "RETAIL").toLowerCase()}`),
+            })}
+            <Space wrap>{(reportProfile?.moduleKeys || []).map((key: string) => <Tag key={key}>{key}</Tag>)}</Space>
+          </Space>
+        }
       />
 
       {/* ---- Sales KPIs ---- */}
@@ -446,10 +483,14 @@ export default function Page() {
           </Card>
         </Col>
       </Row>
+      {reportProfile?.archetype === "restaurant" && <KioskAttributionCard from={from} to={to} locationId={locationId} refreshToken={kioskRefresh} />}
 
+      {canReadReturns && !posReturnsLoading && (!posReturns || !posReturnAudit) ? (
+        <Alert closable type="error" showIcon message={t("admin_reports.load_error")} />
+      ) : <>
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} md={10}>
-          <Card title={t("admin_reports.pos_returns_title")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.pos_returns_title")} loading={!canReadReturns || posReturnsLoading}>
             <Row gutter={[16, 16]}>
               <Col span={8}>
                 <Statistic title={t("admin_reports.return_count")} value={posReturns?.returnCount ?? 0} />
@@ -483,7 +524,7 @@ export default function Page() {
           </Card>
         </Col>
         <Col xs={24} md={14}>
-          <Card title={t("admin_reports.return_log_title")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.return_log_title")} loading={!canReadReturns || posReturnsLoading}>
             <Table
               rowKey="id"
               size="small"
@@ -516,7 +557,7 @@ export default function Page() {
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} md={8}>
-          <Card title={t("admin_reports.return_controls_title")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.return_controls_title")} loading={!canReadReturns || posReturnsLoading}>
             <Row gutter={[16, 16]}>
               <Col span={12}>
                 <Statistic title={t("admin_reports.approval_candidates")} value={posReturnAudit?.approvalCandidateCount ?? 0} />
@@ -546,7 +587,7 @@ export default function Page() {
           </Card>
         </Col>
         <Col xs={24} md={16}>
-          <Card title={t("admin_reports.returns_by_cashier")} loading={posReturnsLoading}>
+          <Card title={t("admin_reports.returns_by_cashier")} loading={!canReadReturns || posReturnsLoading}>
             <Table
               rowKey="cashier"
               size="small"
@@ -561,6 +602,8 @@ export default function Page() {
           </Card>
         </Col>
       </Row>
+
+      </>}
 
       {/* ---- Top selling ---- */}
       <Card title={t("admin_reports.top_products")} style={{ marginTop: 16 }}>

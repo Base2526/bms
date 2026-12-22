@@ -17,12 +17,14 @@ whichever is wrong, in the same change.
 - [POS and tax](#pos-and-tax)
 - [Retail Local deployment](#retail-local-deployment)
 - [Restaurant POS (dine-in)](#restaurant-pos-dine-in)
+- [Restaurant opening and campaign planning (`10.173`)](#restaurant-opening-and-campaign-planning-10173)
 - [Board game cafe](#board-game-cafe)
 - [Product catalog: variants, sales surfaces, and stock policies](#product-catalog-variants-sales-surfaces-and-stock-policies)
 - [Restaurant online ordering (chat, delivery, sold-out)](#restaurant-online-ordering-chat-delivery-sold-out)
 - [Membership and loyalty points](#membership-and-loyalty-points)
 - [Branch inventory operations](#branch-inventory-operations)
 - [REST route authentication and tenancy](#rest-route-authentication-and-tenancy)
+- [POS and backend recheck rules (2026-12-07)](#pos-and-backend-recheck-rules-2026-12-07)
 - [Reserved stock: who is holding it](#reserved-stock-who-is-holding-it)
 - [AI provider selection, BYOK, and health](#ai-provider-selection-byok-and-health)
 - [Follow-up automation scheduler](#follow-up-automation-scheduler)
@@ -33,6 +35,19 @@ whichever is wrong, in the same change.
 - [Frontend and CSS Modules](#frontend-and-css-modules)
 
 ## AI tool-calling (two surfaces)
+
+**Owner request history (`10.164`)**: staff/customer requests get a server UUID shared by the
+redacted 90-day history row, usage event metadata and tool audit `request_id`. Administrator-only
+tenant reads are checked server-side, including platform drill-down; other roles cannot read via
+GraphQL. The `/admin/ai-history` layout uses the same fresh, revocation-aware admin context and
+requires the signed acting-tenant flow for a platform admin before mounting Apollo reads. A denial
+routes the user back to an accessible admin page; it never relaxes the GraphQL check. No raw prompt,
+reply or tool arguments enter `ai.tool_call` or operational logs. Customer
+text is omitted in this history; staff text is visibly redacted/omitted. Usage, ledger and audits
+remain independent sources of accounting and business evidence. Unknown provider cost is `NULL`,
+shown with unpriced-call count. A displayed answer never verifies a tool action. Email proposals
+retain pending/confirmed/sent/unknown independently of file creation and require the same tenant,
+actor and file when linked to a request. Old usage without a history UUID has no reconstructed text.
 
 Since 2026-07, Claude drives two separate tool-calling surfaces over the same runtime
 (`apps/web/lib/bms/tools/runtime.ts`) and catalog (`apps/web/lib/bms/tools/catalog.ts`):
@@ -46,7 +61,10 @@ Since 2026-07, Claude drives two separate tool-calling surfaces over the same ru
   `reorder`/`subscribe_restock_notification`. No sensitive tool is ever exposed here.
   Out-of-stock/not-found replies must offer a verified alternative size or product from these tools
   rather than ending at "not found", and the model may create a restock subscription only after the
-  customer explicitly opts in. AI-first; falls back to the old deterministic rule-based path only
+  customer explicitly opts in. The server verifies the current customer message, an affirmative
+  reply to the immediately preceding offer, or a server-rendered restock choice; subscription and
+  audit commit together, with a hashed consent fingerprint instead of raw text. AI-first; falls back
+  to the old deterministic rule-based path only
   when the tenant has no AI credentials or has exhausted its shared-key quota — never mid-loop, to
   avoid duplicate writes.
   Post-order delivery collection is **identity-first and PII-minimizing**: `get_customer_checkout` /
@@ -147,16 +165,46 @@ AI. AI-native helpers
 outbound (`send_customer_message` → `bmsSendMessage`, LINE/Meta only — TikTok send and email have no
 real API yet, so they are intentionally not implemented rather than stubbed).
 
+Staff sales decision reads use `lib/bms/salesInsights.ts` through `get_sales_insights` and
+`get_sales_diagnostic` only, with `report.view` rechecked at runtime and the actor's server-derived
+branch scope. The brief reuses `getSalesSummary()` for receipt/refund authority, compares an equal
+number of preceding store-local days, sends only aggregate customer counts and bounded rankings,
+and marks zero-base percentages and truncated lists. Diagnostic topics reuse the management,
+profit and POS-return services; missing cost stays `null`, raw return notes never enter model
+context, and neither promotion counts nor current low stock prove causal lift or lost sales.
+The staff tool loop suppresses a financial model answer when no approved report read succeeded or
+when a currency amount is absent from the read result; a permitted staff member receives a link
+to `/admin/reports`, while a denied actor receives no report link. This numeric guard does not
+certify every model sentence; live evaluations and provenance review are still required.
+Profit claims require a `PROFIT` diagnostic with a known gross-profit figure. Net profit is not
+supported by that diagnostic and must not be inferred from net sales.
+
 Generated report exports (`lib/bms/reportEngine.ts`, `lib/bms/documentGenerator.ts`, migration
 `7.53__bms_generated_reports.sql`) are also shared across three entry points: staff AI tool
 `generate_report`, GraphQL `bmsGenerateReport`/`bmsGeneratedReports`, and REST
 `POST /api/bms/reports/generate` + `GET /api/bms/reports/download/[id]`. Preserve that single-service
-shape: date-range validation, report assembly, optional AI executive summary, file persistence, DB row,
+shape: date-range validation, report assembly, optional AI-selected verified metadata summary, file persistence, DB row,
 and audit all belong in `generateReport()`, while API layers stay thin. Downloaded files must go through
 the tenant-gated `/api/bms/reports/download/[id]` route, never the bare `/api/files/[id]` path, because
-generated reports may contain revenue/profit/customer data. Current PDF output deliberately uses English
-labels only: `pdfkit`'s built-in fonts do not render Thai glyphs correctly until a Thai-capable TTF is
-embedded, so do not "translate" PDF headings into Thai without adding font embedding in the generator.
+generated reports may contain revenue/profit/customer data. History, direct download and email
+must recheck the actor's current branch rights against the report's persisted scope for every
+report type. A restricted user cannot read an old shop-wide file with no explicit branch scope.
+The model selects only 1–3 numbered report metadata facts; the service composes the saved summary.
+Malformed selection yields no summary. It must never store free-form model prose as a report fact.
+General PDF output embeds the bundled OFL Sarabun font for Thai values, but the report builders
+still supply English labels and have no viewer-language parameter. Statutory VAT/stock-ledger
+reports remain XLSX/CSV-only until their preamble, grouped headings and totals have a complete
+PDF layout. PDF rejects more than 10,000
+rows instead of silently dropping rows.
+Staff VAT export requests are resolved before the model loop: an explicit sales/purchase type,
+one month and XLSX/CSV format select the existing approved report tool with Gregorian dates derived
+from the requested Buddhist year. Annual, ambiguous and PDF requests ask for clarification before
+any file is created; the assistant never substitutes the current month. A verified tool result
+supplies the download URL, while email still produces a proposal that requires human confirmation.
+An unverified branch name in the chat asks for branch selection on the report page; it never widens
+to all permitted branches. Generated VAT metadata stores the full tax month actually rendered.
+Generating and emailing require `report.view` as well as the source permission; emailing additionally
+requires `report.email`. The dedicated download route also checks the file row's tenant.
 Report field completeness is a two-step contract, not one: a summary query (e.g. `getSalesSummary()`,
 `listLowStock()` in `lib/bms/reports.ts`/`products.ts`) can return a field that never reaches any
 output, because each `build*ReportDoc()` function in `documentGenerator.ts` explicitly lists which
@@ -224,7 +272,8 @@ reads for every archetype. `MEDICAL`, `POISONING`, `SELF_HARM` share a pure no-i
 acquisition) and a 400 ms SQL statement timeout; no data/error/timeout means the canonical empty-list
 copy exactly. Only active 24h entries, max 3; unknown branch means all-branch entries only. Never
 collect customer location. Existing-case emergency persistence is best-effort and must never delay
-the response. Store-profile admin access and old/new branch checks gate directory edits; audit and
+the response. Administrator (or verified platform admin) access, as for every other store-profile
+write, and old/new branch checks gate directory edits; audit and
 revision belong in the tenant transaction. Clinical guidance's 500 ms rendering budget must include
 shop-placeholder reads too, not only the approved-body query.
 Guidance approval (`10.47`) must acquire the licence helper's user-row SHARE lock after
@@ -242,12 +291,37 @@ approved text. Approval remains per tenant, not a platform-wide publication deci
 
 ## Authentication identity and registration
 
+- Migration `10.131` adds an append-only security-event stream. Successful login and password
+  reset must record evidence before returning success; the legacy session insert and reset update
+  commit with that evidence. Failed anonymous attempts and logout are best-effort so audit storage
+  cannot disclose account existence or prevent sign-out. Never store a raw session token in an
+  event: hash its opaque identifier. Platform drill-down and test-shop deletion use global security
+  events; deletion evidence commits in the deletion transaction. See
+  [audit traceability](architecture/audit-traceability.md) for coverage and rollout.
 - A verified `/shop-signup` creates the new tenant's first user as an active tenant
   `Administrator`, for both email and social signup. A missing Administrator role aborts
   provisioning. Never use the Manager permissions as a substitute for shop ownership.
   Migration `10.121` repairs only a verified email signup owner who is still Manager,
   has no later user-update audit, and belongs to a shop with no Administrator; it bumps
-  the admin session version and audits the repair in the same transaction.
+  the admin session version and audits the repair in the same transaction. `10.128` is
+  an idempotent retry with the same eligibility rules. The ordered `10.121` file has
+  transaction-local timeouts; the Retail Local runner recognizes only its exact
+  pre-timeout checksums for already-applied installations. Clear a failed transaction
+  before retrying either file.
+- Admin identity refresh applies the current account gates to existing sessions. A switch to
+  `users.pos_only` increments `admin_session_version` in the same tenant transaction and rejects
+  already-open admin sessions; unverified, Subscriber, and inactive-tenant accounts are also denied.
+  The `/admin/login` redirect checks the same Redis session and refreshed identity as
+  `/api/auth/me` and GraphQL. A signed but revoked or ineligible cookie must leave the login form
+  reachable; checking only the JWT creates a `/admin` ↔ `/admin/login` navigation loop.
+  Team edits preserve omitted optional phone/avatar fields; an explicit `null` clears them.
+  Avatar changes write a tenant audit row in the account transaction and clean up a new upload if
+  that transaction fails. Profile logs record changed field names, never contact values.
+  Demoting or deleting a tenant Administrator must leave another tenant Administrator; the check
+  serializes concurrent removals and bulk deletion enforces it per tenant.
+  POS PIN changes use the same target-role boundary as Users: staff may change their own PIN,
+  but cannot reset a higher-ranked or platform-admin account. The legacy login mutation also
+  checks email verification before creating a session.
 - Editing a tenant's role permission matrix is Administrator-only. Validate requested permission
   names against `BMS_PERMISSIONS`; show the exact grant/revoke diff to the human and require
   `confirmed: true` at GraphQL; lock the tenant and replace the matrix inside `beginTenantTx()`
@@ -270,8 +344,8 @@ approved text. Approval remains per tenant, not a platform-wide publication deci
   enumeration. Keep the 72-byte bcrypt input limit for newly registered/reset passwords. Verification
   and reset tokens are single-use via atomic SQL, not a SELECT followed by a later mark-used UPDATE.
 - Auth rate limiting uses the same `lib/bms/rateLimit.ts` with IP and hashed-identity keys, counted in
-  Redis so it holds across every `web` instance (see § Multi-instance readiness below) — it degrades to
-  the old per-instance in-memory window if Redis is unreachable, it does not fail open. Never put raw
+  Redis so it holds across every `web` instance (see § Multi-instance readiness below). Redis failure
+  denies rate-limited requests; a per-instance fallback cannot enforce the fleet limit. Never put raw
   email, username, token, or password into a rate-limit key/log.
 - Google login must call `google-auth-library.verifyIdToken()` with the configured audience and require
   a verified email. Decoding claims without signature/issuer/expiry/audience validation is an account
@@ -326,7 +400,8 @@ Invariants to preserve when touching `lib/bms/checkout.ts`, `lib/bms/checkoutTok
   active, so a customer can upload a replacement slip. Keep `submitPayment()` (staff path)
   non-reusing; the two behaviors share `submitPaymentInternal()` via overloads.
 - **Uploads stay untrusted.** Slips are limited to JPG/PNG/WEBP, 8 MB, and a pixel bound, and are
-  re-validated by decoding with `sharp` — MIME type alone is not proof of an image.
+  re-validated by decoding with `sharp` — MIME type alone is not proof of an image. The multipart
+  request body is capped while streaming before `formData()` runs, even without `Content-Length`.
 - **Public checkout APIs are bounded before work.** Keep IP limits before body parsing, then
   hashed-token limits before service/storage calls (`checkout/routeHelpers.ts`). GET, PATCH and
   payment POST have independent ceilings. Delivery JSON is stream-bounded to 16 KiB and must be
@@ -336,6 +411,9 @@ Invariants to preserve when touching `lib/bms/checkout.ts`, `lib/bms/checkoutTok
   the chat-surface rule: never surface a payment channel the shop cannot actually receive money on.
 - **The checkout never confirms payment.** It creates `PENDING` only; a human still clicks Confirm
   before the order becomes `PAID`. Do not add auto-confirm, a payment gateway, or card fields.
+- **Confirmation replay reads the durable payment state.** A second authorized call for a
+  `CONFIRMED` payment ID returns the original `CONFIRMED` result after a lost response. It must
+  not repeat loyalty, order state, audit, email or notifications; non-confirmed states still reject.
 - **Lazada/Shopee are rejected, not re-asked.** Those channels report `marketplaceManaged` and keep
   delivery + payment in Seller Center.
 - Delivery edits reuse `saveCustomerCheckoutDetails()`, so omitted fields are preserved rather than
@@ -394,6 +472,15 @@ obtained. Do not "finish" an adapter by guessing endpoints, payload fields, or s
   `carrier-tracking-sync`. It is ready but unscheduled; recommended cadence is every 15 minutes.
 
 ## POS and tax
+
+- Open-item retail sales (`10.129`) use `bms_order_open_items`, not a fake SKU or
+  `bms_order_extra_lines`. Require cash-only settlement, `pos.open_item.sell`, cashier PIN,
+  and the existing POS idempotency key. The immutable sale label/qty/price/VAT category
+  enter receipts, tax and sale evidence. Returns write `bms_pos_return_open_items` in the
+  same transaction as the refund and never move stock. Missing cost is explicit. No
+  restaurant/board-game/pharmacy, deposit, coupon, points redemption, manual discount or
+  emergency-offline path may accept an open item. `10.130` removes app-role UPDATE/DELETE
+  on sale and return open-item rows; corrections append a return/void instead.
 
 - Back-office payment confirmation needs `payment.confirm` and an explicit `confirmed: true` at
   GraphQL or REST after the human sees the payment identity, amount and method. The API refuses an
@@ -458,6 +545,9 @@ as exports; each establishment paginates separately with page totals and a final
 
 The generated `VAT_PURCHASE` workbook is one tax month at a time, follows `vat_claim_month` rather
 than document or payment date, and contains active tax invoices plus supplier credit/debit notes. The
+expense page's base and document count follow document date, while its VAT card follows claim month;
+those card labels must state the different periods. Compare a tax workbook to the tax-print view for
+the same claim month and branch scope, not to the expense-base card for that month.
 goods/materials workbook contains the actual voucher-by-voucher movement ledger (opening, receipt,
 issue and running balance) as well as the reconciliation summary; reservations, quarantine and lost
 transfers are not legal stock movements and never enter those columns. Both workbooks identify the
@@ -539,6 +629,12 @@ notes; `lib/bms/etax/*` (`7.94`) owns the e-Tax submission queue. Full operator/
   further popups. The main process owns the one `/pos/display` window on a configured non-cashier
   display. That customer window shares the same storage partition only for same-origin
   `BroadcastChannel`, carries no preload/IPC bridge, and never becomes a second register. The
+  shell may own independent `/pos/queue-board` windows on detected external screens, with one
+  read-only audio owner and per-screen local layout. Queue settings and window presentation remain
+  shell concerns; queue state and media still come from the server's device-scoped board API. The
+  managed queue window alone may request its own fullscreen state through a paired-origin,
+  main-frame and window-identity checked IPC; preview, cashier and legacy popup frames cannot call
+  it. Fullscreen IPC carries no POS command, token or display assignment authority. The
   shell may request generic OS-level attention for a newly observed incoming order, but that IPC is
   cashier-frame-only, throttled and accepts no renderer-supplied notification text or order data;
   the web surface still owns the badge, sound, accept/reject/ready/handoff and pause/resume flow.
@@ -597,7 +693,13 @@ notes; `lib/bms/etax/*` (`7.94`) owns the e-Tax submission queue. Full operator/
   unloading the register; only the initiating cashier frame may complete that navigation, with a
   bounded fallback for a crashed renderer. A stale local-server probe
   cannot start recovery after unpair; display hotplug cannot reopen a customer window without a
-  cashier window. Direct ESC/POS printing, cash-drawer
+  cashier window. Managed displays retry HTTP 5xx main documents as well as network load failures;
+  subresource failures never restart a working display. Cashier POS navigation and full reload keep a
+  bundled loading cover visible until a same-window, same-pairing, same-origin route has visible
+  register controls. A main document's HTTP 200 or load completion alone is insufficient. A bounded
+  45-second UI wait ends in local recovery with safe diagnostics and Retry; Retry must not replay
+  sale, payment or print operations, and display failures must not clear encrypted pairing.
+  Direct ESC/POS printing, cash-drawer
   control and offline
   tender are not in the shell. OS-driver receipt printing is supported: a cashier-main-frame-only
   IPC snapshots the existing server-backed receipt into an isolated, no-preload print window and
@@ -661,6 +763,24 @@ notes; `lib/bms/etax/*` (`7.94`) owns the e-Tax submission queue. Full operator/
   rounding adjustment by design while `bms_payments.amount` includes it, so without `roundingTotal`
   the sales figure and the payment-method breakdown printed beneath it cannot reconcile on any shop
   with `cash_rounding` enabled.
+- **A POS sale retry key is bound to the original request.** Migration `10.157` adds
+  `bms_orders.pos_sale_request_hash`; `createOrder()` writes the digest in the order reservation
+  transaction. Every completed, pending and concurrent-create replay checks it before any payment
+  or stock action. A changed request or legacy row with no digest fails closed; the read-only
+  recovery endpoint can still locate a completed legacy receipt. The digest excludes only the
+  transient restaurant settlement claim ID and stores no PIN or raw sale payload.
+  A kitchen reservation precedes the sale request. Only its locked current CLOSING check and
+  matching claim can bind the first digest during settlement. Cash-only retail kiosk PENDING
+  reservations use a separate digest that omits cash amount and tendered cash while retaining
+  the basket, reference, actor and scope. Successful payment binds the full digest atomically.
+- **Manual loyalty adjustments are exact-replay staff commands (`10.158`).** GraphQL requires an
+  idempotency key. The service serializes a tenant/key, compares customer/points/reason/actor,
+  and commits the recorded balance result with the ledger and audit. Changed-body replay is a
+  `CONFLICT`; an unknown network outcome retains the original browser attempt until resolved.
+- **Historical Inbox and payment-slip names are private regardless of stale `files.visibility`.**
+  The generic file route applies authentication, tenant and domain permissions plus `no-store`
+  cache headers even before `10.159` reclassifies recognized rows. Run the aggregate read-only
+  diagnostic on each target; source code cannot assert that no older public row exists there.
 - **Every route under `/api/pos/**`carries its own guard, and`scripts/pos-route-guard-contract.test.mts`enforces it.**`middleware.ts`covers`/admin/\*\*` only, and these routes authenticate with a device
   token plus a cashier PIN rather than a session. Device authentication is mandatory; any route that
   writes must verify a person's PIN — a register left on a counter is not anybody's identity — unless
@@ -976,6 +1096,46 @@ deployment profile. The operator contract and remaining release gates live in
   a new installation instance; downloads are not installs; `ACTIVE` is registry state and only a recent
   `last_seen_at` indicates recent contact. Reporting is best-effort and can never fail setup or runtime.
 
+## Food and beverage counter Kiosk (assisted source pilot)
+
+- `food_beverage` keeps its own `/retail-kiosk/[token]`, `bms_retail_kiosk_*`
+  tables and retail `/pos` inbox. Do not widen `requireRestaurantTenant()`,
+  restaurant checks, `RESTAURANT_POS`, kitchen rounds or KDS. Only TAKEAWAY
+  counter pickup is in scope.
+- Admin issue/rotation, branch device identity and SKU opt-in need
+  `retail.kiosk.manage` and branch access. The public URL, device credential,
+  maintenance PIN and cashier PIN have separate authority. The latter needs
+  `pos.sell` and an open shift for staff review and sale.
+- Guest submissions are branch-scoped, bounded and idempotent proposals. A SKU
+  needs explicit branch opt-in plus `RETAIL_POS`; the server derives every price
+  and compares the quote fingerprint at review/sale. A changed quote requires
+  confirmation of that exact fingerprint; a further change requires another
+  review. The guest polls PENDING and ACCEPTED until a terminal result. No proposal writes money,
+  order, inventory or kitchen rows.
+- Replay compares parsed `{sku,size,qty}` lines, never raw JSONB text (JSONB reorders keys);
+  quoted lines are built in a fixed key order so the stored fingerprint is reproducible.
+  A sale-step price confirmation is persisted with audit (`retail.kiosk.sale_quote_confirmed`)
+  before `recordPosSale()`, so a corrected cash tender sells once. An ACCEPTED proposal with no
+  live POS bill can be cancelled to REJECTED under the sale lock (`retail.kiosk.cancel_accepted`).
+  Each kiosk holds at most 100 PENDING proposals within 30 minutes; expiry uses the database clock
+  and writes `retail.kiosk.expire`. The guest page resets after 120 s idle and returns to Thai
+  when no send is uncertain. An uncertain send retains its exact body/key and masks the prior
+  guest's cart after 120 s; staff must check POS before restarting the screen.
+- `recordPosSale()` is the sole money/stock path. It uses the stable proposal
+  idempotency key; finalization verifies the exact bill lines and links `order_id`
+  to the proposal with audit in that transaction. Never infer kiosk sales from
+  the order channel or a request code alone. Failed/expired/rejected proposals
+  remain non-sales.
+- Native Android/Desktop shells route by the validated URL and server binding,
+  keep device credentials in secure storage and preserve the staff/PIN recovery
+  gate after pairing, cold start, guest disposal, process death or uncertain POST
+  for both restaurant and food/beverage workflows. No shell has business rules or
+  cashier authority. Source pilot is No-Go pending restored DB and field checks.
+  Android's maintenance-only LAN printer configuration may print a synthetic
+  test page after a fresh server PIN; it grants no sale-receipt job or POS
+  authority. A TCP connection alone is not printer readiness, and an unknown
+  print result is never automatically retried.
+
 ## Restaurant POS (dine-in)
 
 `lib/bms/restaurantPos.ts`, `app/(pos)/pos/restaurant`, `app/api/pos/restaurant/*`,
@@ -1115,6 +1275,159 @@ own dine-in service. Operator detail:
   one opaque, rotatable token. A scan creates only a hashed, expiring browser session bound to the
   table's current `OPEN` check. The browser never supplies tenant, branch, table or check authority,
   and its structured basket becomes a `PENDING` proposal only. Public endpoints are rate-limited.
+- **A branch kiosk is also proposal-only (`10.144`).** Its hashed, rotatable URL derives the tenant
+  and branch; the customer chooses `DINE_IN` or `TAKEAWAY` and catalog codes, never a check, price,
+  device, shift or cashier. A PIN-authenticated `pos.sell` operator accepts the whole proposal into
+  an existing OPEN dine-in check selected by staff, or opens a tableless takeaway check, and sends
+  the ordinary reservation/KDS round in one transaction. Pending requests expire after 30 minutes;
+  rotation or disable expires them immediately. The public screen never settles or mints a pickup
+  queue number. The manager's request-code trace on the restaurant-floor page is a scoped, bounded
+  read of proposal → check → current order → POS payment/receipt/pickup evidence. New requests
+  require at least one OPEN POS shift in the URL's tenant and branch. The server checks this inside
+  the submission tenant transaction, serialized with shift open/close by a branch lock. Closing
+  the last shift only pauses new proposals; it does not revoke the URL, device credential or PIN,
+  alter existing PENDING rows, reset their 30-minute expiry, or trigger native recovery. Opening
+  a shift resumes ordering automatically. Shift handoff uses the new cashier's POS PIN; a shift
+  does not prove an operator is watching the inbox. Before closing, Web/Desktop and Mobile POS show
+  the server's branch pending count; a missing or malformed count is unknown and must never be
+  displayed as zero. Mobile uses the count from the device-scoped Kiosk GraphQL query, not the
+  bounded inbox array. `10.148`
+  freezes the exact acceptance order ID on new proposals; older rows may be NULL. `10.149` also
+  inserts each newly accepted line's immutable check-item ID in the acceptance transaction. Trace
+  reads follow those IDs to their current check/order after later rounds or split/merge and inspect
+  return quantities. Only complete line evidence with every line paid may be called PAID; missing
+  legacy links, cancellation, partial return or inconsistent status require POS review. Original-check
+  payment IDs and receipt must not be presented as proof of moved lines. Never report a pending proposal as a sale
+  or a CLOSING/RETURNED bill as newly paid; a failed trace read directs staff to verify at POS.
+  The source label in POS and manager trace comes from the accepted submission and its
+  immutable check-item links. Migration `10.152` adds append-only evidence for direct staff
+  check-item adds and newly accepted table-QR lines, plus trusted non-restaurant order entry.
+  The shared public URL identifies a branch kiosk record, not a physical Desktop machine.
+  Migration `10.155` optionally records `device_id` on a new native Android
+  submission only after the service verifies an active, PIN-configured device
+  credential against that tenant and branch, then rechecks it under the tenant
+  transaction. A public/legacy request has no verified device. A replay from
+  another device cannot claim an already device-bound request. This attribution
+  does not authorize payment, POS settlement or receipt printing.
+  `bms_orders.channel=pos` is a workflow value, not proof of staff entry. A paid restaurant bill
+  is proven Kiosk-only only when all current order lines link to accepted Kiosk items and there
+  are no extra lines; a proven mixed bill needs another proven source. Unlinked or legacy lines
+  are partial/unknown, never implicitly staff. See [the source decision table](business/order-origin.md).
+  Do not allocate mixed-bill discounts, VAT,
+  payments or refunds to a kiosk revenue figure without per-line financial evidence.
+  The attribution route checks `report.view` once per request (`authorizeAdminRoute`), and
+  every aggregate statement rechecks the reader's allowed branches, including an all-branch
+  request. Request counts use submission time,
+  historical paid-bill counts use POS payment time, and linked return/void events use
+  return creation time. A returned or voided bill remains in the ever-paid cohort;
+  current full returns and voids of bills with a proven kiosk line are separate using
+  `voided_at`. A linked return event may also include non-kiosk lines;
+  only linked return-item quantities with a stored `pack_qty` count as kiosk pieces.
+  Legacy missing links or quantities remain unknown. The customer screen displays menu
+  prices as estimates; only POS determines the final payment and VAT breakdown.
+  Android's native cart requests a read-only, versioned server catalog quote before
+  submission and returns its branch/mode/line fingerprint. A mismatch rejects a new
+  proposal for another customer review. The quote reserves no stock and cannot be
+  used to create a QR, receipt, payment status or pickup number. No merchant
+  provider, target hardware or auto-settlement policy approval exists for this pilot;
+  a cashier still settles with their own POS PIN.
+  Migration `10.156` binds each *new assisted proposal* idempotency key to a
+  SHA-256 fingerprint of its normalized items, branch, mode and submitted quote
+  fingerprint. Both the early replay and the insert-conflict path reject a
+  different payload; legacy rows without a fingerprint compare frozen items.
+  This is proposal identity, not payment evidence. The same migration adds a
+  separate branch QR preference defaulting to false. No writer or payment
+  adapter enables it yet, so assisted ordering remains the only runtime flow.
+  New Android submissions send the reviewed quote version explicitly; the
+  request fingerprint includes it. Older saved submit bodies keep the prior
+  fingerprint format for exact replay. Public and private guest status reads
+  expire 24 hours after submission, use rate limits and `no-store`; manager
+  trace remains available through staff branch scope. Manager trace may label
+  a line PAID only with a non-voided completed POS order and a confirmed payment;
+  a review result must not display a pickup status as current.
+  Native Android masks a submitted or uncertain request after 120 seconds idle
+  without dropping its encrypted attempt. A staff member must review branch POS
+  and pass the maintenance PIN before clearing the device attempt for the next
+  customer; clearing the device does not cancel or settle the server request.
+  `restaurantKioskSelfCheckoutPolicy` is a pure future-flow guard for exact
+  provider-attempt binding, late/duplicate review and uncertain print retry.
+  It does not authenticate a webhook, persist evidence or grant payment authority.
+  The public `/learn/kiosk` lessons and 11-step Flow are instructional views of
+  this assisted lifecycle: staff acceptance sends kitchen work before POS
+  settlement. PAID requires completed sale and confirmed payment evidence;
+  receipt availability is checked separately. The audio label must reflect
+  published transcript-matched recordings, not an AI Studio browser preview.
+  A standalone Desktop Kiosk (`10.146`) has a separate branch-bound device
+  credential and maintenance PIN. Neither is a cashier PIN or POS device token.
+  `10.150` allows multiple active devices in one branch, each with its own
+  credential, PIN and revocation state. They share the branch public URL;
+  rotating or disabling it affects all devices and pending proposals. Device
+  credential/PIN actions affect only the selected device. Do not attribute a
+  proposal to a device from a browser-supplied identifier.
+  Guest renderer has no preload/IPC; only the bundled local staff renderer may
+  ask native main to verify PIN through the device-only backend endpoint. The
+  maintenance PIN unlocks local settings, never order review or URL issuance.
+  The native app fails closed on missing secure storage, revoked credential,
+  invalid URL binding and PIN/network failure. Device and PIN hashes must not
+  appear in audit, revision snapshots, logs or admin list responses.
+  On Linux, only identified Secret Service/KWallet backends may store the credential;
+  `basic_text` and unknown backends fail closed. Cancelled setup/PIN/recovery
+  requests must not retain a late pending proposal or reopen a prior guest.
+  Device binding checks the current credential, PIN revision and public URL's
+  branch together; wrong-branch/rotated-URL/PIN-change codes remain distinct.
+  Native page-load callbacks must not revive a guest after PIN/recovery opens.
+  The customer route uses `no-referrer`; the native guest strips external
+  `Referer` headers so a third-party catalog image cannot receive the URL token.
+  Desktop Kiosk installers use the dedicated `10.147` release/grant tables,
+  never public app-download links or Retail Local POS package types. Only a
+  platform administrator uploads drafts and grants signed published releases;
+  shop downloads require an active admin session, `restaurant.floor.manage`
+  and branch scope. The server rechecks the private file checksum before
+  streaming it. Publishing requires the verified Authenticode signer thumbprint
+  in `BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS`; an unset/malformed allowlist or a
+  signer removed later blocks the shop download. The current Linux verifier
+  cannot extract a signer thumbprint, so Linux publish fails closed. A draft,
+  hidden, unsigned or corrupt release is not a shop
+  download. Installer possession grants no URL, PIN, POS or payment authority.
+  Staff review uses a server-computed catalog quote and compares its fingerprint when accepting;
+  acceptance resolves and rechecks the quote on the same transaction connection as the check,
+  reservation and kitchen work. The fingerprint includes option labels and group rules, and the
+  frozen order receipt unit prices must match the reviewed quote. Menu cards derive starting
+  prices from active sizes sellable under the branch's stock policy.
+  The public menu filters only on actual non-empty `bms_products.category` values attached to
+  branch-visible `RESTAURANT_POS` items; a kitchen station is not a merchandise category.
+  Product media comes from the catalog primary image. A missing or failed image uses a neutral
+  food-and-drink fallback, including the hero; neither demo photos nor unsupported promotion badges
+  are customer content. Item detail and modifier prices are fetched from the server, and the visual
+  cart total remains an estimate before POS settlement.
+  Optional idle-screen promotion images (`10.151`) are distinct from product media: 1–3
+  normalized private images are scoped to the branch and served only after publication
+  and active schedule through the bound public kiosk URL. The upload alone is a draft.
+  Admin list, upload and publication accept the full `bms_locations.id` UUID from the
+  branch selector. A malformed ID is 400; a missing, inactive or other-tenant branch
+  is 404; a same-tenant branch outside the actor's allowed scope is 403. The client
+  stops media requests when the branch selector supplies no valid ID; it never
+  substitutes a different branch.
+  Only a READY, empty, non-submitting browsing screen may show them after 60 seconds;
+  first touch dismisses the overlay without selecting an underlying menu or dining mode.
+  The existing 120-second idle reset and exact submission retry payload remain separate.
+  Video publication stays closed until format verification and target-device playback are proven.
+  a changed submission-time catalog price needs explicit customer confirmation. Dine-in review
+  binds the selected OPEN check's version, table and opening time, all checked again under the
+  acceptance transaction lock. The request code leads to the exact check/order in the POS; it is
+  neither a receipt nor a pickup queue number. The quote excludes POS promotions, VAT and discounts.
+  `10.145` fails kiosk/submission RLS closed without a tenant GUC; the public locator uses only a
+  transaction-local token-hash GUC for an active matching kiosk. Reads of submissions must open a
+  tenant transaction; a bare pool query will return no rows after this migration. Public routes
+  use shared Redis kiosk counters (503 during Redis failure), not an IP derived from untrusted
+  forwarding headers, and an old URL returns 410 so the shared screen clears its guest state.
+  Web and Desktop share `/pos/restaurant`; Mobile Restaurant Ops reads the same branch proposals
+  through device GraphQL and uses the same server review/accept/reject services, with PIN, `pos.sell`,
+  cashier branch scope and an OPEN device shift on each mutation. Mobile may open only the exact
+  linked check in its existing check/checkout flow. The admin floor view exposes active/pending
+  counts only to a branch-scoped floor manager; URL issue/rotate/disable stay in paired POS and
+  the new token is shown once. Mobile inbox polling is ten seconds until a named invalidation
+  is designed; do not infer immediate delivery from a successful build.
 - **Staff acceptance is the kitchen boundary.** A device-authenticated, PIN-verified operator with
   `pos.sell` accepts or rejects the entire proposal. Acceptance adds all items, refreshes the same
   whole-check reservation, creates the normal KDS round, records the review and audit, and commits
@@ -1684,6 +1997,23 @@ Disposal revalidates the frozen output unit/policy; detail reads share one seria
 Recipe/output selectors search independently on the server. A denied retry after a lost response
 must release the retry-only UI while keeping the original outcome explicitly unverified.
 
+Factory extension (`10.122`–`10.127`): `bms_factory_qc_policies` may hold a newly posted output
+lot with case/hold/audit/realtime in the production transaction; the assigned QC owner must retain
+quality-view access. Policy edits compare the last-read version, and both edits and output posting
+serialize on the tenant/branch/output QC key so a concurrent enable cannot leave a newly posted
+lot unheld. Disabling the policy does not
+release an existing hold. `bms_factory_boms` are versioned direct-stock conversion definitions;
+`10.127` pins output/component units in the definition and deactivates older unitless BOMs; a
+changed catalog unit blocks new batches until an operator reviews and saves a new version.
+the production row references exactly one legacy recipe or factory BOM, and the frozen snapshot
+remains authoritative. Factory demand is planning evidence, never a reservation or fixed quote;
+conversion reuses `createOrderInTx()` inside the same tenant transaction and succeeds only after
+linked posted output and live customer/usable stock checks. Machine time and rejected/labor/energy
+figures are explicit evidence, not inventory or actual conversion-cost postings. Optional output
+expiry is allowed only when the product policy does not track expiry. Disabled catalog products
+cannot enter a new BOM, demand or production post; existing output lots remain disposable. See
+[factory workflow](business/operation-production.md#factory-extension-for-plastic-twine-and-straws-1012210127).
+
 - `/admin/operations` is an admin-session surface, not a POS/PIN or offline workflow. Both
   reads and mutations require checklist permission plus server-resolved tenant/branch scope.
 - Template content and run snapshots are immutable; editing creates a new version. Publication
@@ -1790,6 +2120,17 @@ findings from 2026-09-04 are folded in below as durable rules, not "recent bug" 
   (`PAID -> PACKING`) is the human-accept boundary, and it enqueues kitchen tickets only when the
   order carries a `fulfillment_type` — an ordinary retail bill that happens to contain a product
   with a kitchen station must never get a kitchen ticket just because it was packed.
+- **Retail Click & Collect uses `retail_fulfillment_type`, never restaurant
+  `fulfillment_type` (`10.134`, `10.160`).** The public cart quote binds the selected active
+  branch, current catalog price and stock. Confirmation rechecks and reserves the branch in the
+  order transaction. Only a paid `PACKING` retail pickup may be marked ready by a staff actor
+  with `order.ship` and branch access. Readiness locks each reserved inventory row through its
+  commit so a concurrent adjustment cannot make the ready message stale at commit. Ready does
+  not mean handed over; a second explicit
+  order-reference check records actor/time/proof and consumes reserved stock atomically. A
+  signed checkout link may display only recorded readiness. Legacy audited handovers have
+  `LEGACY_UNRECORDED`, never fabricated recipient proof. Uncollected paid orders need human
+  policy; the existing 30-minute cron only releases old `PENDING` reservations.
 - **Restaurant customer assistance (`10.43`) is evidence-first and propose-only where a table is
   involved.** Product tools expose shop-maintained positive allergen declarations and dietary menu
   labels with an explicit reviewed flag; a missing/empty declaration is unknown, and a reviewed list
@@ -1910,7 +2251,9 @@ numbers, tiers, discounts, and points. Operator detail and the go-live checklist
 - **Customer AI may read only its own balance.** `get_loyalty_points` resolves identity from the
   server-established `(tenant_id, channel, customer_ref)` and never redeems or adjusts points.
 Staff writes require `member.manage`, `loyalty.settings`, or `loyalty.adjust` as appropriate; a
-  manual adjustment requires a reason and audit.
+  manual adjustment requires a reason, audit and a stable request key. The browser persists only
+  a hashed actor/customer/request scope and key before transport, reuses it after reload, and
+  refuses a changed payload or unavailable journal until the uncertain attempt is reviewed.
 - **Maintenance is scheduled work, not a read side effect.**
   `POST /api/bms/loyalty/maintenance` expires grants FIFO and re-reviews tiers. The GitHub workflow
   calls it only when `BMS_APP_BASE_URL` and `BMS_CRON_SECRET` are configured; verify actual runs in
@@ -1932,6 +2275,10 @@ fall back to published details with full conditions or an explicit unknown/branc
 `lib/bms/{stockTransfers,stockCounts,dailyDocNo}.ts`, the REST admin routes under
 `/api/bms/inventory/*`, and migration `7.98` own inter-branch transfers and shelf counts. Full state,
 audit, and rollout detail: [business/inventory.md](business/inventory.md#multiple-branches-transfers-and-counts-798).
+Migration `10.170` closes the missing-GUC RLS fallback on transfer, count, transfer-lot and restock
+tables. Their reads run under tenant context. Low-stock, movement and reservation reads use the
+authenticated operator's branch allowlist, including the staff assistant. Count creation needs a
+stable key; `inventory.count.apply` can read draft counts without gaining count/edit/cancel rights.
 
 Since `9.35`, an inventory row also carries non-sellable `quarantine_stock`. Product administration
 must name the branch on every adjustment and reorder-point write. A transfer receive partitions sent
@@ -1949,7 +2296,9 @@ an operator note, and the audit preserves those per-line facts. Never add damage
   device-location + cashier guards. An unknown result retries the same payload/key, never a fresh key.
 - **A count applies a delta, never an absolute.** Each line keeps its first-entry snapshot; apply adds
   `counted_qty - snapshot_qty` to current stock so sales during the count survive. The whole apply is
-  refused if any result would fall below reserved stock.
+  refused if any result would fall below reserved stock. Admin REST and staff GraphQL forward a
+  stable retry key to the shared service; a saved item/apply/cancel result is returned only after
+  current branch access is checked. The Admin tab keeps a digest and key for an uncertain request.
 - **Aggregate stock work must not erase identity.** Counts still carry only integer `SKU + size`
   quantities and therefore refuse lot/expiry-tracked stock. Since `10.107`, transfers allocate usable
   source lots FEFO, snapshot their provenance, and recreate the received good quantity as the same lot
@@ -1962,11 +2311,19 @@ an operator note, and the audit preserves those per-line facts. Never add damage
   requires review of ambiguous dates, likely duplicate rows and totals before confirmation, and
   writes no stock, lot, movement or valuation. Live and opening intake convert kg to integer grams,
   require weighted/GRAM products with lots and the applicable permission, and commit stock, lot,
-  reviewed line value and audit in one tenant transaction. Opening accepts only an empty SKU/size
+  reviewed line value and audit in one tenant transaction. A blank lot ID generates a distinct lot
+  per receipt line; receipt details are read-only evidence and use the same tenant/branch scope as
+  the list (`purchase.view` for live/history, `inventory.count` for opening). Opening accepts only an empty SKU/size
   balance. Fish receipt is not a payment or payable posting. The selling catalog price remains
   a separate two-decimal per-gram amount. Arbitrary per-kg fish rates such as 43.17 THB/kg are
   not yet exact across order/POS/customer channels; do not describe fish receipt as a complete
   weighed-fish sales pricing workflow.
+- **Late fish cost (`10.138`) is append-only and value-only.** A confirmed LIVE line may receive a
+  reviewed extra cost only while no physical stock movement for its branch/SKU/size follows
+  the original receipt batch. The adjustment, current moving-average value, and audit commit in
+  one tenant transaction. Quantity, lot, movement, original receipt values, payment, payable and
+  accounting expense never change. A later sale, return, transfer, new receipt, production or
+  adjustment fails closed: historical COGS cannot be reconstructed from the current balance alone.
 - **Fish-owner evidence (`10.120`) does not replace stock or money authority.** Zone counts lock a
   fish lot, must sum to its actual grams, and become stale on any later lot update. Delivery plans
   bind one customer/branch and weighted fish SKU/size to multiple ordinary orders; only an order's
@@ -2089,6 +2446,69 @@ The rules that follow from it:
 fails when one carries no guard from an explicit allowlist, and requires a `rateLimit()` call on the
 two files marked public by design. The allowlist deliberately excludes `requireAdminOrInternal` —
 it proves a session and checks no permission.
+
+Added by the 2026-11-24 recheck (each pinned by the named contract):
+
+- **Compare secrets in constant time.** Webhook HMACs and the Meta `GET` verify token go through
+  `verifyHexHmacSignature` / `constantTimeTextEqual` / `verifyLineSignature` / `verifyMetaSignature`
+  in `lib/bms/crypto.ts`, never `===`/`!==` (`webhook-signature-compare-contract`). The tenant-scope
+  contract only proves a secret is referenced, not how it is compared.
+- **A PIN never travels in a URL.** POS `POST` routes take `pin` in the JSON body; a `GET` route that
+  needs a person reads `x-pos-cashier-pin` and ignores `?pin=` (`pos-pin-header-contract`).
+- **Anonymous routes return the service's message, never a raw caught error.** Use
+  `publicErrorMessage(error, fallback)`; it hides PostgreSQL, Node system and runtime errors
+  (`public-error-message-contract`).
+- **A stored file id from free text is bound to the tenant.** `loadSlipImage` reads `files` by id and
+  `tenant_id`; any service that turns a user-supplied `/api/files/<id>` into bytes must do the same.
+- **Public intake is bounded per sender and per IP** before it writes or sends mail
+  (`createSupportTicket` → `enforceAuthRateLimit`). Client log batches cannot use the reserved
+  `log-admin` category (`client-log-category-contract`).
+
+## POS and backend recheck rules (2026-12-07)
+
+Source of each rule: [pos-backend-recheck-2026-12-07.md](architecture/pos-backend-recheck-2026-12-07.md).
+
+- **A retry key replays only the identical request.** Deposits compare order, amount and method
+  (`depositKeyState`); store credit (`10.163`) persists hashed key and complete request identity
+  even for a staff-chosen code, and records `storecredit.issue` audit with the issue ledger;
+  `adjustStock`/`bmsAdjustStock` use
+  `bms_inventory_operation_idempotency`. The same key with a different request is refused, never
+  replayed. A multi-row UI (bulk stock adjust) keeps one key per row until the dialog reopens.
+- **Tenant writes run under the tenant role.** Use `runInTenantTransaction` / `beginTenantTx`, never
+  `lib/db.runInTransaction` (pool login role, no `bms.tenant_id`, RLS admits any tenant). Statements
+  after a claim transaction still filter `tenant_id` (e-Tax queue).
+- **Price/value changes audit inside their transaction.** Pack price upsert/delete, AI point
+  adjustments, loyalty expiry (cron = `SYSTEM`) and VAT settings take `AuditActorInput` and call
+  `insertAuditInTx` before `COMMIT`; their resolvers pass `auditActorFromCtx(ctx)` and do not add a
+  second post-commit `audit()` row.
+- **Branch-restricted users read only their branches.** Stock counts and wastage take
+  `allowedLocationIds`; the admin shift overview/export and admin open/close shift check the
+  device/shift branch; `report.view` resolvers, single-location saved reports and staff report
+  tools use `resolveReportLocationScope` (single branch = default, several = must pick, never the
+  whole shop). Lifetime totals refuse restricted users. `bmsDashboard` and `get_dashboard` derive
+  the allowed branch set from the actor and filter every business read, including coupons and
+  customer-with-order counts; staff AI needs `coupon.view` for coupon details. The admin Dashboard
+  hides shop-wide channel/operational/Action Center/AI health cards for restricted users, and those
+  GraphQL queries reject them because the underlying events lack reliable branch attribution.
+  The separate source-action work queue reads only payment-slip and packing-order rows with a
+  persisted branch, filters by the actor's allowed locations, and rechecks branch access in the
+  source transition transaction; it never exposes the shop-wide aggregate queue.
+- **Staff permissions never run with another storefront identity.** `loadPermissions` refuses
+  `x-scope: web` when the storefront user id differs from the staff id (`MIXED_IDENTITY`).
+- **POS device-only reads mask phone numbers.** Member search/preview/enrol summaries, recent/last
+  sale and deposit mappers return `maskPhoneForDevice()` (last four digits). Admin and PIN-gated
+  reads keep their own mappers. The restaurant waitlist keeps the guest phone (branch scoped; staff
+  call the guest).
+- **Webhooks spend the shop's budget only after the signature.** Stage 1 is a shop+caller bucket
+  (`limitUnverifiedWebhook`); the shop bucket follows verification. Web chat answers 404 for a
+  malformed, unknown or inactive shop before the pipeline.
+- **GraphQL timestamps are ISO strings** (`isoTimestampValue`) for `User`, `Notification` and
+  `Comment`.
+- **Desktop:** packaged builds set Electron fuses (no run-as-node, `NODE_OPTIONS` or inspect; asar
+  only with integrity). `bms-pos:get-device-token` answers only a window's top-level paired POS page.
+  Links leaving the POS open only over `https` or loopback `http`.
+- **Mobile:** release builds pair only over `https` (loopback `http` is `__DEV__` only); the pairing
+  is stored `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY` and loading it never writes.
 
 ## Reserved stock: who is holding it
 
@@ -2349,10 +2769,12 @@ reuse `sharedRedisClient` exported from `lib/cache.ts` and namespace your own ke
   newly created product is visible on the very next AI tool call; adding a cache there reintroduces
   exactly the staleness that design avoids.
 - **Admin session revocation** (`apps/web/lib/redisSession.ts`) — the admin JWT (`ADMIN_COOKIE`) is
-  still stateless and still carries its own `exp`; this only adds the ability to revoke it _before_
-  `exp` (logout). Enforced once, in `createContext()` in `app/api/graphql/route.ts`, which is the
-  choke point nearly every admin action goes through. Fail-open on Redis error (trust the JWT alone,
-  same behavior as before this existed) rather than locking out every admin during a Redis outage.
+  still stateless and still carries its own `exp`; the registry revokes it _before_ `exp` (logout).
+  The shared `verifyAdminSession()` checks Redis for server-rendered pages as well as GraphQL,
+  admin REST and session refresh; platform/tenant page gates also call `refreshAdminIdentity()` for
+  current account and session version. Missing `jti` or Redis failure denies admin
+  access; login does not issue a cookie unless the registry write succeeds. Failed logout revocation
+  returns 503 and keeps the cookie so it can be retried rather than falsely reporting sign-out.
   **Not yet extended to the community/`USER_COOKIE` login paths** (`loginUser`/`loginWithSocial`/
   `registerUser` in `resolvers.ts`) — those remain fully stateless JWT; extend using the same
   `jti` + Redis-key pattern if that's ever asked for, don't invent a second mechanism.
@@ -2381,11 +2803,10 @@ Redis auth is opt-in as of 2026-08: set `REDIS_PASSWORD` and the compose redis s
 it holds session ids, rate-limit counters, and (transiently) store payment-account data via the cache.
 TLS is still not configured anywhere; use `rediss://` for any cross-host hop.
 
-Redis is also now load-bearing for rate limiting (`lib/bms/rateLimit.ts`), not just pub/sub, cache and
-session revocation. That path is deliberately **not** fail-open the way `lib/cache.ts` is: a Redis
-outage drops it back to a per-instance in-memory window, which still refuses traffic over the limit.
-Do not "simplify" it into the cache's fail-open shape — that would disable login brute-force
-protection exactly when Redis is unhealthy.
+Redis is also load-bearing for rate limiting (`lib/bms/rateLimit.ts`), not just pub/sub, cache and
+session revocation. A Redis outage denies rate-limited requests with `ok:false`. This sacrifices
+availability until Redis recovers because a per-instance window weakens the configured fleet limit.
+The read-through cache alone remains fail-open.
 
 **Multi-instance readiness (2026-08)**: `web` and `ws` can now run as more than one container with
 every default unchanged from single-instance behavior. If you add a new per-request file write, a
@@ -2533,11 +2954,54 @@ Production migration state, recovery/load proof, and bounded replay remain separ
   and production recovery/load proof are still incomplete. The shared
   `realtimeInvalidation.ts` must have an entry for every event domain or that domain refetches
   nothing and reads on screen exactly like realtime being switched off.
+- The Web Apollo client accepts only an absolute `ws://` or `wss://` value for the build-time
+  `NEXT_PUBLIC_GRAPHQL_WS`. Missing/malformed values mark realtime degraded (or offline) and let
+  existing polling/refetch paths continue; never open a relative `/admin/undefined` socket against
+  the Web server. A configured gateway is still required for live invalidation.
 - POS device authentication updates `bms_pos_devices.last_seen_at` as throttled bookkeeping. Keep
   that column and `receipt_seq` out of the `device.session.changed` trigger (`9.84`): otherwise an RN
   GraphQL request can emit an invalidation whose response is to verify and refetch GraphQL again.
 
 ## Typed GraphQL surface for external clients
+
+The Web runtime uses Node.js 24 LTS, Next.js 16.4.6, React 19, Apollo Server 5 and
+`graphql-upload-nextjs` 3.1.6. The custom `server.mjs` remains the production entry point; builds
+use `--webpack` because `next.config.js` still defines webpack aliases. Cookie-based auth helpers
+await `cookies()` and their callers await the session result. Browser multipart mutations send
+`Apollo-Require-Preflight: true`, which the upload parser requires for CSRF preflight.
+
+`/api/graphql` caps JSON at 1 MiB and multipart at 64 MiB by bytes actually read, before parsing.
+The multipart `map` must point only to existing null placeholders under `variables`, never to
+`__proto__`, `constructor` or `prototype`; the validated `FormData` is passed once to the uploader.
+Caddy enforces the same outer ceilings. Keep these checks when replacing the uploader or upgrading
+Apollo/Next, even if the current uploader also validates map paths.
+The public board-game deposit upload is capped at 9 MiB per request; pharmacy evidence and fish
+intake uploads are capped at 11 MiB before multipart parsing. The POS pharmacy evidence JSON path
+is capped at 64 KiB. These app limits apply to the bytes read even when `Content-Length` is absent
+or forged; both Caddy configs have matching outer route limits.
+
+Dependency security review (2026-11-23): Apollo Server 5.5.2 pulls a vulnerable
+`@graphql-tools/utils` range for incremental result merging. Web pins only Apollo's subtree to
+12.0.4 because Apollo's declared range ends before 12.0.2; the pure contract runs the merge in a
+subprocess with a malformed path and confirms a normal merge still works. The BMS executable schema
+does not consume an untrusted upstream incremental response, so the installed-version advisory was
+not proof of an exploitable BMS route. WS and shared GraphQL core use `@graphql-tools/schema`
+10.1.5, which resolves patched `@graphql-tools/utils` 12.1.0. Keep the override scoped until Apollo
+accepts a patched utils version in its own dependency range.
+
+Web imports `nodemailer-safe` (an npm alias of Nodemailer 10.6.1) for Gmail/SMTP. `next-auth` 4
+has an optional Nodemailer 7 peer for its unused Email provider; BMS configures its Facebook
+provider only. The provider factory is normalized for Node ESM's CommonJS `{ default }` shape and
+Next's direct-function interop; a pure contract imports the actual auth options. The alias keeps
+the mail transport patched without installing that optional peer.
+General request/system mail logs retain provider, status and diagnostic codes without recipient,
+subject, content or raw provider response. The separately authorized mail-history table keeps its
+existing delivery evidence contract.
+The `xlsx` dependency comes from the official SheetJS 0.20.3 tarball because the npm registry's
+0.18.5 release has no patched version. Product, bank-statement, and fish-intake workbooks are
+untrusted inputs; keep their existing size and content validation when changing parsers.
+The Docker builder's architecture-specific Sharp install must name the audited version in the
+Web package and lockfile; an unversioned second `npm install sharp` can silently drift from them.
 
 The mobile/POS GraphQL surface is code-generated in `apps/mobile`, and remains suitable for external
 clients. Rationale and phase order:
@@ -2597,8 +3061,24 @@ per-screen examples: [architecture/react-native-graphql-client.md](architecture/
   fixture-driven REST-versus-GraphQL response-shape suite yet, so moving a caller is still blocked on
   writing one. `mobile-transport-compat-contract` only proves the REST routes still exist and still
   authenticate.
+- **A type resolver only runs if `graphql/resolvers.ts` lists it.** `rawResolvers` names module type
+  resolvers by hand; an exported `BmsDashboard.couponSummary` mask, tracking-event mapping and
+  parked-cart normaliser compiled and passed unit tests for months without ever running.
+  `graphql-type-resolver-wiring-contract` builds the real schema and requires a resolve function on
+  every field of every exported type resolver.
+- **A branch-scoped write checks the actor's branch, not only the tenant.** `bmsAdjustStock` and
+  `bmsSetReorderPoint` call `userCanAccessLocation` (`stock-adjust-branch-scope-contract`); stock
+  counts (REST and GraphQL) still do not — open follow-up in
+  [system-recheck-2026-11-24.md](architecture/system-recheck-2026-11-24.md).
 
 ## Observability (`/admin/system-health`)
+
+Operational logging is a separate evidence path: redact metadata and free text before stdout,
+Postgres or alerts; never log GraphQL argument values. Client log submissions must bind actor and
+tenant from live server identity, be bounded, and never trigger a server-failure Slack alert.
+Deleting system logs requires platform authority, explicit confirmation and a same-transaction
+deletion record. Daily AI triage treats log content as untrusted data and sends only redacted,
+bounded fields to the model.
 
 Platform-admin-only page (`requirePlatformAdminPage()` in its own `layout.tsx`, same gate as
 `/admin/env`) that answers "how is the system doing right now" in one place instead of across four.
@@ -2776,9 +3256,9 @@ converted, on purpose). Separately, `components/AppLayout.tsx` has **zero import
 repo** — it is dead code carrying its own untranslated PDPA bar and app-download section; the live
 footer/consent bar is `components/footer/AppFooter.tsx`, which is already bilingual via a page-local
 `COPY.th/en`. Delete `AppLayout.tsx` rather than translating it. Generated report files
-(`lib/bms/documentGenerator.ts`) have no language parameter and are English-label-only regardless of
-the viewer's language (deliberate for PDF, due to `pdfkit`'s font gap; not deliberate for XLSX/CSV,
-just not done).
+(`lib/bms/documentGenerator.ts`) have no language parameter and retain English labels regardless
+of the viewer's language; PDF now embeds Sarabun for Thai data values. Translating report labels
+still requires bilingual report builders across PDF, XLSX and CSV.
 
 If you're asked to "make X bilingual," check which of the mechanisms above (if any) the file already
 uses before adding translated strings — most _admin_ files use none, and adding real 2-language
@@ -2807,6 +3287,21 @@ falls into before copying one pattern verbatim.
 
 ## Frontend and CSS Modules
 
+- **antd v5 static APIs need the React 19 render hook.** `message.*`, `notification.*` and
+  `Modal.confirm/info/warning/error/success` mount through rc-util, which finds neither
+  `createRoot` nor `render` on React 19's main `react-dom` export and silently renders nothing.
+  `lib/antdReact19Render.ts` registers antd's `unstableSetRender` with `react-dom/client`; it must
+  stay the first import of `app/ClientProviders.tsx` (`antd-react19-render-contract`). A page outside
+  `ClientProviders` that uses these APIs must import it too.
+- **Stored HTML in an iframe is sandboxed** (`sandbox=""` on every `srcDoc`,
+  `stored-html-iframe-sandbox-contract`): a `srcDoc` document shares the admin origin;
+  the document CSP is defense in depth and does not replace the sandbox. See
+  [web document security headers](architecture/web-security-headers.md) for nonce,
+  framing, and route-specific policy rules.
+- **Share cards are built from the shop's own messages only.** The Inbox renders coupon/product
+  cards for outbound messages; customer text stays text, and card links pass `safeStoredLinkUrl`.
+- **A "today" on a shop screen is the Bangkok day** (`bangkokDateKey()` in `lib/date.ts`), never
+  `toISOString().slice(0, 10)`.
 - Keep public authentication routes synchronized with `isAuthPath()` in
   `apps/web/app/ClientProviders.tsx`. Public signup/login pages must not load the global session,
   chat, or notification wires unless they explicitly need them. `skipsSessionLayer()` in the same
@@ -2939,3 +3434,60 @@ audit in the same transaction. Until the migration is installed, `branchPrice()`
 branch overrides only; scheduled windows remain unavailable. Apply the migration before publishing
 or cancelling a window. Catalog price ranges, branch product cards, stock checks, POS scans and
 settlement must all show the active window price for the same branch and instant.
+
+## Restaurant opening and campaign planning (`10.173`)
+
+- Opening scenarios are planning evidence. Keep plan, branch, scenario title, normalized input,
+  currency, projection and version history in the `restaurantLaunchPlans` service; never write a
+  projection to orders, stock, payment, expenses, tax, ledger or actual-profit reports.
+- Resolve tenant and actor from authenticated server context. Require `product.view` + `report.view`
+  to read/preview and `product.edit` + `report.view` to save. Validate active branch and the caller's
+  allowed locations in the service. Tenant writes use `beginTenantTx()` with `editorId`; a save needs
+  explicit confirmation, expected version, UUID request id, idempotent replay and same-transaction
+  `restaurant.launch_plan_saved` audit.
+- `bms_restaurant_launch_scenario_versions` is append-only. Store the normalized input and the
+  server-calculated result together. Use exact minor-unit arithmetic, preserve null as unknown, and
+  require the user to affirm reviewed cost categories before an incomplete estimate can be marked
+  complete. Do not infer zero, branch attribution or sales growth.
+- Reuse recipe costing, Price Plan, actual Menu Engineering, promotion, coupon, CRM and loyalty
+  services. Workbook export re-runs recipe Price Plan on the server, scopes weighted-average reads
+  by branch, and emits no PII. Never publish a planned price/coupon/promotion from the workbook or
+  planning page.
+- Retention campaign segments and loyalty-tier filters select existing CRM/loyalty rows. Coupon and
+  product-promotion references are tenant-validated plan metadata, never create/update/assign those
+  records. Recheck target tier and references at approval and immediately before provider calls.
+  Actual sends stay LINE-only, require `LINE` in the planned channels, and require verified marketing
+  consent, existing staff approval and explicit confirmation; planned channels do not imply
+  integration. Campaign outcome statistics are
+  observed evidence, not causal attribution.
+- Storefront brand color must be validated as `#RRGGBB` by the profile service and migration. SOP,
+  acknowledgement, training and evaluation remain distinct; no record certifies food safety or
+  staff competence.
+- Migration `10.173` must be applied before Web code that reads/writes its columns/tables. Source
+  tests are not production migration evidence. Update `docs/business/restaurant-launch-planning.md`,
+  the restaurant readiness page and `docs/feature-inventory.md` in the same change.
+
+# Clinic outpatient pilot (`10.141`–`10.143`)
+
+The clinic pilot is tenant allowlisted and one-active-branch only. Patient UUID/HN, contacts,
+encounters, signed notes and attachments stay in `bms_clinic_*`; CRM merge and AI tools never
+gain chart access. Clinical reads need an active clinic clinician/care-team role beyond RBAC;
+Administrator/platform-admin alone is insufficient. Emergency access is clinician-only,
+reasoned, 15-minute and audited. `10.143` lets the clinician revoke their own active grant;
+the tenant transaction records actor/time and shortens `expires_at`, so older app code cannot
+reopen a revoked grant during rollback. Appointment reschedules retain a transaction-scoped request key
+(`10.142`): replaying an old request must not undo a newer move. Signed notes and attachments are
+immutable. The appointment list is capped at 500 and must surface `truncated`; its calendar counts
+are hidden when incomplete, while database exclusion constraints still reject overlapping bookings.
+A medication plan
+is a note, never dispensing or stock movement. Charge sheets may create an ordinary order only
+for reviewed NON_STOCK/VAT-N catalog services and must roll back if the server order amount differs.
+Closed clinic orders require reconciliation; a retry must not report a cancelled or returned order
+as an active replay or create a replacement automatically.
+The cashier's signed-encounter worklist contains patient identity and billing state only, no
+clinical notes; its access and the charge-sheet read need `clinic.billing.manage` and an active
+CASHIER role. A CLINICIAN role alone does not read the charge sheet. CHECK_IN, CANCEL and NO_SHOW
+retries that find their own resulting status return without another write or audit; a different
+terminal status remains a conflict. Bootstrap accepts any clinic permission but never grants chart
+access by itself.
+The feature flag defaults off and does not establish clinical, privacy or tax release approval.

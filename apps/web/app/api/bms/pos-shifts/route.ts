@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { isPosShiftOverviewDate, listPosShiftOverview } from "@/lib/bms/pos";
+import { allowedLocationIdsForUser } from "@/lib/bms/locations";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -47,7 +48,10 @@ async function handleGET(req: NextRequest) {
   if (signal && !signals.includes(signal)) {
     return NextResponse.json({ error: "invalid signal" }, { status: 400 });
   }
+  // A branch-restricted manager sees only the shifts of their own branches.
+  const allowedLocationIds = await allowedLocationIdsForUser(auth.tenantId, String(auth.adminId));
   const result = await listPosShiftOverview(auth.tenantId, {
+    allowedLocationIds,
     openedFrom: from,
     openedTo: to,
     locationId,

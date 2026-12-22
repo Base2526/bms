@@ -47,7 +47,7 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     page.setDefaultTimeout(20000);
     await page.goto(`${origin}/admin/followup-queue`);
-    await page.getByText("Automatic follow-up stopped: BMS cannot send to this channel. Contact the customer in the provider app.").waitFor();
+    await page.getByText("Automatic follow-up stopped: BMS POS+ cannot send to this channel. Contact the customer in the provider app.").waitFor();
     await page.getByRole("tab", { name: /History/ }).click();
     await page.getByText("Provider accepted the message, but the send status was not saved. Check the channel before contacting again.").waitFor();
     assert.deepEqual(errors, []);

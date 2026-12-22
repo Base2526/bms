@@ -21,6 +21,30 @@ Today's overview in one call: revenue, low-stock alerts, order counts by status,
 products/customers, and a 7-day sales trend. This is the landing page after login
 (`/admin` redirects here).
 
+`revenueTotal`, `revenueToday` and the seven daily points are merchandise sales **after completed
+refunds**. Original paid receipts include `RETURNED` bills; completed refund allocations or payment
+refunds are subtracted on their own event date, capped at each bill's merchandise amount. Shipping
+is outside this figure. A refund today for a sale last month can make today's net sales negative.
+This is neither cash received nor profit. The dated sales report keeps `revenue` as original
+receipts, `refundTotal` as completed refunds and `netRevenue` as their difference; each `byDay`
+row has both gross `revenue` and `netRevenue`. The all-time staff tool now follows those definitions.
+The Live Dashboard's KPI and trend compare daily net sales; its channel split explicitly shows
+gross receipts before refunds because refund attribution by original channel is not available.
+
+The GraphQL resolver and staff `get_dashboard` tool now derive the caller's permitted branch IDs
+on the server and pass the same scope to every overview read: orders, sales trend, stock, customers
+with orders in those branches, top lists and coupon use. A branch-restricted user's customer count
+means distinct CRM customers with an order in an assigned branch; unallocated orders are excluded.
+The tool also omits coupon details unless the actor has `coupon.view`; even with that permission,
+it excludes individual coupon uses and gives anonymous top-customer ranks. `list_low_stock` uses
+the same server-checked branch rule and asks staff with several permitted branches to choose one.
+`restrictedToBranches` in
+`BmsDashboard` tells the UI which view it received. Tenant-wide channel status, operational alerts,
+persisted Action Center actions/metrics and AI health have no reliable branch attribution today,
+so the Dashboard hides those cards for a restricted actor and their direct GraphQL queries reject
+the actor. Inventory intelligence retains its own permitted-branch filter. This is a scoped
+overview, not a shop-wide total for a restricted account.
+
 The dashboard also includes an **AI health** card for the last 7 days, backed by
 `bmsAiFailureSummary`: total tool calls, error/denied calls, force-handoff count, and the tools
 that fail most often. This reuses `bms_audit_log` (`ai.tool_call`) and `bms_conversation_notes`
@@ -74,7 +98,7 @@ through the admin shell. It lives at `apps/web/app/(main)/live-dashboard/page.ts
 instead of `AdminSidebar`/`AdminLayoutClient`. The intended use case is putting it on a TV or second
 monitor in the shop while a live stream runs.
 
-**Current status after the phase-1 pass:** this page now reads real business data for the parts BMS
+**Current status after the phase-1 pass:** this page now reads real business data for the parts BMS POS+
 already owns, and keeps the truly missing pieces clearly pending instead of faking them. The route
 still reuses the public shell, but it now queries the same tenant-scoped GraphQL reads that power
 the admin dashboard/reports instead of rendering a full mock screen.
@@ -118,10 +142,10 @@ the Bangkok calendar day changes, so a TV does not remain pinned to yesterday un
   | Block | Why it is still pending |
   | --- | --- |
   | Intraday/hourly live sales curve | `salesDaily[]` is only daily; a true during-stream chart needs a new finer-grained query |
-  | Viewers / comments / conversion | BMS has no owned source for these; requires per-platform Live API integration |
+  | Viewers / comments / conversion | BMS POS+ has no owned source for these; requires per-platform Live API integration |
 
 - **Live-stream metrics are a different category.** ผู้ชมสด / Conversion / คอมเมนต์ are not
-  "unwired" — BMS has no data for them at all, and getting it requires per-platform Live API
+  "unwired" — BMS POS+ has no data for them at all, and getting it requires per-platform Live API
   integration (Facebook Live, TikTok Live, Shopee/Lazada Live) that does not exist. They are
   deliberately placed last, on a dashed-border card, and must keep their "ตัวอย่าง" tag until a real
   integration lands. Conversion in particular cannot be computed before viewer counts are real.
@@ -209,12 +233,12 @@ also listed in the corresponding sheet's `columns`/`rows` in `documentGenerator.
 separate steps, and forgetting the second one is exactly how the by-status/reorder-point fields above
 went missing for a while.
 
-Known output limitation:
+Known output limits:
 
-- **PDF Thai text**: current PDF generation uses `pdfkit`'s built-in fonts, which do not render Thai
-  glyphs correctly. The generator therefore keeps its own headings/labels in English for now. Thai
-  data values in PDF remain a known limitation until a Thai-capable TTF is embedded. XLSX/CSV use
-  UTF-8 and handle Thai correctly today.
+- General PDFs embed the bundled OFL Sarabun font, so Thai shop-entered values render. Report
+  headings and labels remain English because the shared document model has no language parameter.
+  The PDF builder rejects more than 10,000 rows instead of silently truncating at 200. Statutory
+  VAT and stock-ledger sheets still require XLSX/CSV until their full table layout is implemented.
 
 ## Sales digest subscriptions (email/Slack/LINE)
 
@@ -270,4 +294,4 @@ at `/admin/report-schedule`.
 
 New report queries should follow the same shape (a `lib/bms/reports.ts` function, a `report.view`
 gated GraphQL query, no writes). See [../architecture/api.md](../architecture/api.md) for the
-resolver pattern shared across every BMS module.
+resolver pattern shared across every BMS POS+ module.

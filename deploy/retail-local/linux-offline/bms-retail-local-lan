@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Open or close this Retail Local server to POS devices on the shop Wi-Fi/LAN.
+#
+#   sudo bms-retail-local-lan enable --address 192.168.1.10 --subnet 192.168.1.0/24 [--port 443]
+#   sudo bms-retail-local-lan status
+#   sudo bms-retail-local-lan renew-cert
+#   sudo bms-retail-local-lan disable
+#
+# Only an HTTPS gateway listens on the LAN. Web, WS, PostgreSQL and Redis never do.
+set -euo pipefail
+. /usr/lib/bms-retail-local/common.sh
+. /usr/lib/bms-retail-local/lan.sh
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  sudo bms-retail-local-lan enable --address <server LAN IPv4> --subnet <shop network CIDR> [--port 443]
+  sudo bms-retail-local-lan status
+  sudo bms-retail-local-lan renew-cert
+  sudo bms-retail-local-lan disable
+EOF
+  exit 2
+}
+
+print_trust_details() {
+  local origin=$1 subnet=$2
+  printf '\nShop LAN address: %s\n' "$origin"
+  printf 'Allowed devices:  %s only\n' "$subnet"
+  printf 'Shop CA key pin:  %s\n' "$(cat "$BMS_LAN_CA_DIR/ca.spki-sha256")"
+  printf 'Shop CA file:     %s\n' "$BMS_LAN_CA_DIR/ca.crt"
+  printf 'Shop CA %s\n' "$(openssl x509 -in "$BMS_LAN_CA_DIR/ca.crt" -noout -fingerprint -sha256)"
+  cat <<'EOF'
+
+Before opening the shop:
+  - Reserve this server's IP address in the router (DHCP reservation). The certificate names it.
+  - Turn off AP/client isolation ("guest mode") on the Wi-Fi the POS devices use.
+  - Devices must trust this shop's CA. Compare the fingerprint above on each device; never
+    accept a certificate warning. The CA private key stays on this server and is in backups.
+EOF
+}
+
+cmd_enable() {
+  local address="" subnet_input="" port=443
+  while (( $# > 0 )); do
+    case $1 in
+      --address) address=${2:-}; shift 2 ;;
+      --subnet) subnet_input=${2:-}; shift 2 ;;
+      --port) port=${2:-}; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n $address && -n $subnet_input ]] || usage
+
+  lan_require_tools
+  lan_valid_ipv4 "$address" || die "--address must be an IPv4 address, for example 192.168.1.10"
+  lan_is_private_ipv4 "$address" || \
+    die "$address is not a private shop-network address (10.x, 172.16-31.x or 192.168.x). Internet exposure is not supported"
+  local subnet
+  subnet=$(lan_subnet_for "$subnet_input" "$address") || \
+    die "--subnet must be the private shop network that contains $address, between /16 and /30, for example 192.168.1.0/24"
+  lan_valid_port "$port" || die "--port must be 443 or another free port that is not used by BMS services"
+  lan_address_assigned "$address" || die "$address is not assigned to any network interface on this server"
+  lan_require_loopback_services
+  lan_require_release_support
+
+  local origin
+  origin=$(lan_origin "$address" "$port")
+  lan_install_gateway_config
+  lan_ensure_ca
+  lan_cert_matches "$address" || lan_issue_server_cert "$address"
+  local pin
+  pin=$(lan_pairing_pin) || die "The shop CA key pin could not be read from $BMS_LAN_CA_DIR"
+
+  set_env_value BMS_LOCAL_LAN_ADDRESS "$address"
+  set_env_value BMS_LOCAL_LAN_SUBNET "$subnet"
+  set_env_value BMS_LOCAL_LAN_HTTPS_PORT "$port"
+  set_env_value BMS_LOCAL_WS_ALLOWED_ORIGINS "$(lan_ws_allowed_origins "$origin")"
+  # The one-time pairing QR advertises this origin and the shop CA key pin (web reads them).
+  set_env_value BMS_LOCAL_LAN_ORIGIN "$origin"
+  set_env_value BMS_LOCAL_LAN_CA_PIN "$pin"
+  set_env_value BMS_LOCAL_LAN_ENABLED 1
+
+  printf 'Applying the shop-network firewall rule...\n'
+  lan_firewall_apply "$address" "$port" "$subnet"
+  printf 'Restarting BMS POS+ web and live updates, then starting the HTTPS LAN gateway.\n'
+  printf 'Sales on this computer pause for up to a minute; finish open sales first.\n'
+  if ! { compose up -d web ws && compose up -d lan-gateway && lan_wait_ready "$origin"; }; then
+    printf 'The LAN gateway did not pass its HTTPS and WebSocket checks. Closing LAN access...\n' >&2
+    compose rm --stop --force lan-gateway >/dev/null 2>&1 || true
+    lan_firewall_remove || true
+    set_env_value BMS_LOCAL_LAN_ENABLED 0
+    set_env_value BMS_LOCAL_WS_ALLOWED_ORIGINS "$(lan_ws_allowed_origins)"
+    set_env_value BMS_LOCAL_LAN_ORIGIN ""
+    set_env_value BMS_LOCAL_LAN_CA_PIN ""
+    compose up -d web ws >/dev/null 2>&1 || true
+    die "LAN access was not enabled. This computer still works at 127.0.0.1. Run sudo bms-retail-local-doctor"
+  fi
+  printf 'LAN access is enabled.\n'
+  print_trust_details "$origin" "$subnet"
+}
+
+cmd_disable() {
+  local enabled_before=0
+  lan_enabled && enabled_before=1
+  # Stop the gateway first so no LAN connection is accepted after the rule is removed.
+  compose --profile lan rm --stop --force lan-gateway >/dev/null 2>&1 || true
+  lan_firewall_remove || die "Could not remove the LAN firewall rule; the gateway is stopped"
+  set_env_value BMS_LOCAL_LAN_ENABLED 0
+  set_env_value BMS_LOCAL_WS_ALLOWED_ORIGINS "$(lan_ws_allowed_origins)"
+  set_env_value BMS_LOCAL_LAN_ORIGIN ""
+  set_env_value BMS_LOCAL_LAN_CA_PIN ""
+  (( enabled_before == 0 )) || compose up -d web ws
+  printf 'LAN access is disabled. Only this computer can reach BMS POS+ (127.0.0.1).\n'
+  printf 'The shop CA was kept so paired devices keep trusting this server if LAN access is enabled again.\n'
+}
+
+cmd_status() {
+  if ! lan_enabled; then
+    printf 'LAN access: disabled (only this computer, 127.0.0.1)\n'
+    return 0
+  fi
+  local address port subnet origin
+  address=$(env_value BMS_LOCAL_LAN_ADDRESS)
+  port=$(env_value BMS_LOCAL_LAN_HTTPS_PORT)
+  subnet=$(env_value BMS_LOCAL_LAN_SUBNET)
+  origin=$(lan_origin "$address" "$port")
+  printf 'LAN access: enabled\nAddress: %s\nAllowed network: %s\n' "$origin" "$subnet"
+  if lan_address_assigned "$address"; then printf 'Address on this server: yes\n'; else printf 'Address on this server: NO (IP changed?)\n'; fi
+  if lan_firewall_present "$address" "$port" "$subnet"; then printf 'Firewall rule: present\n'; else printf 'Firewall rule: MISSING\n'; fi
+  if [[ -f $BMS_LAN_TLS_DIR/server.crt ]]; then
+    printf 'Certificate %s\n' "$(openssl x509 -in "$BMS_LAN_TLS_DIR/server.crt" -noout -enddate)"
+  else
+    printf 'Certificate: MISSING\n'
+  fi
+  [[ -f $BMS_LAN_CA_DIR/ca.spki-sha256 ]] && printf 'Shop CA key pin: %s\n' "$(cat "$BMS_LAN_CA_DIR/ca.spki-sha256")"
+  if lan_https_ready "$origin" >/dev/null 2>&1; then printf 'HTTPS gateway: answering\n'; else printf 'HTTPS gateway: NOT answering\n'; fi
+  if lan_websocket_ready "$origin"; then printf 'Live updates (WebSocket): answering\n'; else printf 'Live updates (WebSocket): NOT answering\n'; fi
+}
+
+cmd_renew_cert() {
+  lan_enabled || die "LAN access is disabled"
+  lan_require_tools
+  local address port origin
+  address=$(env_value BMS_LOCAL_LAN_ADDRESS)
+  port=$(env_value BMS_LOCAL_LAN_HTTPS_PORT)
+  lan_address_assigned "$address" || die "$address is not on this server. Run enable with the current address instead"
+  lan_install_gateway_config
+  lan_ensure_ca
+  lan_issue_server_cert "$address"
+  origin=$(lan_origin "$address" "$port")
+  compose up -d --force-recreate lan-gateway
+  lan_wait_ready "$origin" || die "The LAN gateway did not answer after renewing the certificate. Run sudo bms-retail-local-doctor"
+  printf 'Certificate renewed: %s\n' "$(openssl x509 -in "$BMS_LAN_TLS_DIR/server.crt" -noout -enddate)"
+  printf 'The shop CA did not change, so paired devices do not need to be paired again.\n'
+}
+
+require_root
+require_installed
+require_docker
+command=${1:-}
+[[ -n $command ]] || usage
+shift
+case $command in
+  enable) cmd_enable "$@" ;;
+  disable) [[ $# -eq 0 ]] || usage; cmd_disable ;;
+  status) [[ $# -eq 0 ]] || usage; cmd_status ;;
+  renew-cert) [[ $# -eq 0 ]] || usage; cmd_renew_cert ;;
+  *) usage ;;
+esac

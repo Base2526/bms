@@ -60,6 +60,7 @@ export function stripPublicLocale(pathname: string): string {
 export function isLocalizedPublicPath(pathname: string): boolean {
   const path = pathname.split(/[?#]/, 1)[0] || "/";
   if (PUBLIC_MARKETING_PATH_SET.has(path)) return true;
+  if (/^\/how-it-works\/details\/[a-z0-9-]+$/.test(path)) return true;
   return path === "/learn" || (path.startsWith("/learn/") && !path.endsWith("/sitemap.xml"));
 }
 
@@ -99,7 +100,7 @@ export function publicPageMetadata(input: {
     alternates: publicAlternates(input.path, input.locale),
     openGraph: {
       type: "website",
-      siteName: "BMS",
+      siteName: "BMS POS+",
       title: input.title,
       description: input.description,
       url,

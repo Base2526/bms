@@ -90,9 +90,12 @@ import {
   parsePosExtraLines,
   parsePosPayments,
   parsePosSaleLines,
+  parsePosReturnLines,
   normalizePosSearchQuery,
   isPosUuid,
 } from "@/lib/bms/posRouteHelpers";
+import { parsePosOpenItems } from "@/lib/bms/posOpenItems";
+import { parsePosReturnOrderItemId } from "@/lib/bms/posReturnReplay";
 import {
   createPosExpense,
   fundPosPettyCash,
@@ -147,6 +150,13 @@ import {
   rejectRestaurantQrSubmission,
 } from "@/lib/bms/restaurantQrOrdering";
 import {
+  listRestaurantKioskSubmissions,
+  previewRestaurantKioskSubmission,
+  rejectRestaurantKioskSubmission,
+  restaurantKioskState,
+} from "@/lib/bms/restaurantKiosk";
+import { acceptRestaurantKioskSubmission } from "@/lib/bms/restaurantPos";
+import {
   listRestaurantRequests,
   reviewRestaurantRequest,
 } from "@/lib/bms/restaurantRequests";
@@ -198,6 +208,7 @@ import {
   badPosInput,
   requireOpenPosShift,
   requirePosCashier,
+  requirePosCashierAtBranch,
   requirePosDevice,
   requirePosPermissionForActor,
   requirePosSecondPerson,
@@ -237,8 +248,15 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     unitAmount: Float!
   }
 
+  input BmsPosOpenItemInput {
+    label: String!
+    qty: Int!
+    unitAmount: Float!
+    vatCategory: String!
+  }
+
   input BmsPosReturnLineInput {
-    orderItemId: Int!
+    orderItemId: ID!
     packQty: Int!
   }
 
@@ -253,6 +271,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     sku: String!
     size: String!
     qty: Int!
+    supplierQty: Int
     lotNo: String
     expiryDate: String
   }
@@ -264,7 +283,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   input BmsPosRestaurantCancelLineInput {
-    orderItemId: Int!
+    orderItemId: ID!
     packQty: Int!
     cause: String!
   }
@@ -288,6 +307,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     offlineTenderedAt: String
     mode: String
     lines: [BmsPosSaleLineInput!]!
+    openItems: [BmsPosOpenItemInput!]
     boardGameBillingGroupId: ID
     payments: [BmsPosPaymentInput!]!
     couponCode: String
@@ -568,6 +588,33 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     action: String!
     submissionId: ID!
     reason: String
+  }
+
+  input BmsPosRestaurantKioskPreviewInput {
+    cashierUserId: ID!
+    pin: String!
+    submissionId: ID!
+    checkId: ID
+  }
+
+  input BmsPosRestaurantKioskAcceptInput {
+    cashierUserId: ID!
+    pin: String!
+    submissionId: ID!
+    checkId: ID
+    quoteFingerprint: String
+    confirmedPriceChange: Boolean
+    confirmedTable: Boolean
+    expectedCheckVersion: Int
+    expectedTableId: ID
+    expectedCheckOpenedAt: String
+  }
+
+  input BmsPosRestaurantKioskRejectInput {
+    cashierUserId: ID!
+    pin: String!
+    submissionId: ID!
+    reason: String!
   }
 
   input BmsPosRestaurantRequestActionInput {
@@ -992,6 +1039,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
 
   type BmsPosRestaurantCheckItem {
     id: ID!
+    sourceKind: String!
+    kioskRequestCode: String
     sku: String!
     productName: String!
     size: String!
@@ -1258,7 +1307,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosReceiptReturnItem {
-    orderItemId: Int!
+    orderItemId: ID!
     sku: String!
     receiptName: String!
     size: String!
@@ -1284,7 +1333,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosReceiptLine {
-    orderItemId: Int!
+    orderItemId: ID!
     sku: String!
     receiptName: String!
     size: String!
@@ -1408,9 +1457,16 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     key: String
     modifierCodes: [String!]
     serials: [String!]
-    orderItemId: Int
+    orderItemId: ID
     returnedPackQty: Float
     refundablePackQty: Float
+  }
+
+  type BmsPosParkedOpenItem {
+    label: String!
+    qty: Int!
+    unitAmount: Float!
+    vatCategory: String!
   }
 
   type BmsPosParkedCart {
@@ -1420,6 +1476,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     pointsToRedeem: String
     couponCode: String
     extraLines: [BmsPosParkedExtraLine!]
+    openItems: [BmsPosParkedOpenItem!]
     pharmacyReview: BmsPosParkedCartPharmacyReview
   }
 
@@ -1526,7 +1583,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosIncomingOrderItem {
-    orderItemId: Int!
+    orderItemId: ID!
     sku: String!
     name: String
     size: String!
@@ -1607,6 +1664,94 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
 
   type BmsPosRestaurantQrOrdersResult {
     submissions: [BmsPosRestaurantQrSubmission!]!
+  }
+
+  type BmsPosRestaurantKioskSubmissionItem {
+    sku: String!
+    productName: String!
+    size: String
+    packQty: Int!
+    modifierCodes: [String!]!
+    kitchenNote: String
+  }
+
+  type BmsPosRestaurantKioskSubmission {
+    id: ID!
+    serviceMode: String!
+    status: String!
+    checkId: ID
+    checkStatus: String
+    orderId: ID
+    tableCode: String
+    tableName: String
+    areaName: String
+    splitGroupNo: Int
+    submittedAt: String!
+    reviewedAt: String
+    rejectionReason: String
+    items: [BmsPosRestaurantKioskSubmissionItem!]!
+  }
+
+  type BmsPosRestaurantKioskOrdersResult {
+    active: Boolean!
+    pendingCount: Int!
+    openShiftCount: Int!
+    submissions: [BmsPosRestaurantKioskSubmission!]!
+  }
+
+  type BmsPosRestaurantKioskQuoteModifier {
+    code: String!
+    name: String!
+    priceDelta: Float!
+  }
+
+  type BmsPosRestaurantKioskQuoteLine {
+    sku: String!
+    productName: String!
+    size: String!
+    packQty: Int!
+    unitPrice: Float!
+    lineAmount: Float!
+    modifiers: [BmsPosRestaurantKioskQuoteModifier!]!
+  }
+
+  type BmsPosRestaurantKioskQuote {
+    fingerprint: String!
+    total: Float!
+    lines: [BmsPosRestaurantKioskQuoteLine!]!
+  }
+
+  type BmsPosRestaurantKioskSubmittedLine {
+    unitPrice: Float
+    lineAmount: Float
+  }
+
+  type BmsPosRestaurantKioskSelectedCheck {
+    id: ID!
+    version: Int!
+    tableId: ID!
+    tableCode: String!
+    tableName: String!
+    areaName: String!
+    splitGroupNo: Int!
+    openedAt: String!
+  }
+
+  type BmsPosRestaurantKioskPreview {
+    submissionId: ID!
+    serviceMode: String!
+    submittedLines: [BmsPosRestaurantKioskSubmittedLine]
+    quote: BmsPosRestaurantKioskQuote!
+    priceChanged: Boolean!
+    check: BmsPosRestaurantKioskSelectedCheck
+  }
+
+  type BmsPosRestaurantKioskDecisionResult {
+    status: String!
+    reason: String
+    replayed: Boolean
+    kitchenTickets: Int
+    check: BmsPosRestaurantCheck
   }
 
   type BmsPosRestaurantServiceCall {
@@ -1860,7 +2005,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
   }
 
   type BmsPosReturnedItem {
-    orderItemId: Int!
+    orderItemId: ID!
     packQty: Float!
     refundAmount: Float!
   }
@@ -1888,7 +2033,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     current: String
     channel: String
     method: String
-    orderItemId: Int
+    orderItemId: ID
     remaining: Float
     requested: Float
     additionalAmount: Float
@@ -2947,6 +3092,7 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     bmsPosRestaurantCheck(id: ID!): BmsPosRestaurantCheck
     bmsPosRestaurantIncoming: BmsPosRestaurantIncomingResult!
     bmsPosRestaurantQrOrders: BmsPosRestaurantQrOrdersResult!
+    bmsPosRestaurantKioskOrders(requestCode: String): BmsPosRestaurantKioskOrdersResult!
     bmsPosRestaurantServiceCalls: BmsPosRestaurantServiceCallsResult!
     bmsPosRestaurantWaitlist: BmsPosRestaurantWaitlistResult!
     "Open pickup numbers of today's service day at this till's branch (10.111)."
@@ -3257,6 +3403,15 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
       input: BmsPosRestaurantQrOrderActionInput!
     ): BmsPosRestaurantQrActionResult!
       @deprecated(reason: "Use the named QR-submission mutations")
+    bmsPosRestaurantKioskPreview(
+      input: BmsPosRestaurantKioskPreviewInput!
+    ): BmsPosRestaurantKioskPreview!
+    bmsPosRestaurantKioskAccept(
+      input: BmsPosRestaurantKioskAcceptInput!
+    ): BmsPosRestaurantKioskDecisionResult!
+    bmsPosRestaurantKioskReject(
+      input: BmsPosRestaurantKioskRejectInput!
+    ): BmsPosRestaurantKioskDecisionResult!
     bmsPosRestaurantRequestAction(
       input: BmsPosRestaurantRequestActionInput!
     ): BmsPosRestaurantRequestActionResult!
@@ -3859,6 +4014,28 @@ export const bmsPosDeviceResolvers = {
       };
     },
 
+    async bmsPosRestaurantKioskOrders(
+      _parent: unknown,
+      args: { requestCode?: string | null },
+      ctx: any,
+    ) {
+      const device = requirePosDevice(ctx);
+      const [state, submissions] = await Promise.all([
+        restaurantKioskState(device.tenantId, device.locationId),
+        listRestaurantKioskSubmissions(
+          device.tenantId,
+          device.locationId,
+          args.requestCode ?? undefined,
+        ),
+      ]);
+      return {
+        active: state.active,
+        pendingCount: state.pendingCount,
+        openShiftCount: state.openShiftCount,
+        submissions,
+      };
+    },
+
     async bmsPosRestaurantServiceCalls(
       _parent: unknown,
       _args: unknown,
@@ -4333,11 +4510,19 @@ export const bmsPosDeviceResolvers = {
         });
       }
       const lines = parsePosSaleLines(input.lines);
+      const parsedOpenItems = parsePosOpenItems(input.openItems);
+      if (!parsedOpenItems.ok) return badPosInput(parsedOpenItems.reason);
+      const openItems = parsedOpenItems.items;
+      if (openItems.length && !(await cashierHasPermission(device.tenantId, actor.userId, "pos.open_item.sell"))) {
+        throw mobileGraphqlError("ไม่มีสิทธิ์ขายสินค้าชั่วคราว", "FORBIDDEN", {
+          permission: "pos.open_item.sell",
+        });
+      }
       const boardGameBillingGroupId = optionalUuidInput(
         input.boardGameBillingGroupId,
         "session บอร์ดเกมไม่ถูกต้อง",
       );
-      if (!lines.length && !boardGameBillingGroupId)
+      if (!lines.length && !boardGameBillingGroupId && !openItems.length)
         return badPosInput(
           "ต้องมีรายการสินค้าหรือ session บอร์ดเกมอย่างน้อย 1 รายการ",
         );
@@ -4466,6 +4651,7 @@ export const bmsPosDeviceResolvers = {
         offlineTenderedAt: textInput(input.offlineTenderedAt) || null,
         mode,
         lines,
+        openItems,
         boardGameBillingGroupId,
         salesSurface:
           profile.businessArchetype === "restaurant"
@@ -4623,20 +4809,10 @@ export const bmsPosDeviceResolvers = {
         input.approvalPin,
       );
       const rawLines = Array.isArray(input.lines) ? input.lines : [];
-      const lines = rawLines
-        .map((line: any) => ({
-          orderItemId: Number(line?.orderItemId),
-          packQty: Number(line?.packQty),
-        }))
-        .filter(
-          (line) =>
-            Number.isInteger(line.orderItemId) &&
-            Number.isInteger(line.packQty) &&
-            line.packQty > 0,
-        );
+      const lines = parsePosReturnLines(rawLines);
       if (
         mode === "PARTIAL" &&
-        (lines.length === 0 || lines.length !== rawLines.length)
+        (!lines || lines.length === 0)
       ) {
         return badPosInput("การคืนบางรายการต้องมี lines ที่ถูกต้องทุกบรรทัด");
       }
@@ -4658,7 +4834,7 @@ export const bmsPosDeviceResolvers = {
         idempotencyKey,
       };
       return mode === "PARTIAL"
-        ? partiallyReturnPosSale({ ...common, lines })
+        ? partiallyReturnPosSale({ ...common, lines: lines ?? [] })
         : returnPosSale(common);
     },
 
@@ -4919,6 +5095,7 @@ export const bmsPosDeviceResolvers = {
         sku: typeof raw?.sku === "string" ? raw.sku.trim() : "",
         size: typeof raw?.size === "string" ? raw.size.trim() : "",
         qty: Number(raw?.qty),
+        ...(raw?.supplierQty == null ? {} : { supplierQty: raw.supplierQty }),
         lotNo: typeof raw?.lotNo === "string" ? raw.lotNo.trim() || null : null,
         expiryDate:
           typeof raw?.expiryDate === "string" && isIsoDate(raw.expiryDate)
@@ -4934,6 +5111,7 @@ export const bmsPosDeviceResolvers = {
             item.size.length > 100 ||
             !Number.isInteger(item.qty) ||
             item.qty <= 0 ||
+            (item.supplierQty != null && (!Number.isInteger(item.supplierQty) || item.supplierQty <= 0)) ||
             (item.expiryDate != null && !item.lotNo),
         )
       ) {
@@ -4962,6 +5140,7 @@ export const bmsPosDeviceResolvers = {
       const messages: Record<string, string> = {
         PO_NOT_FOUND: "ไม่พบใบสั่งซื้อ กรุณาโหลดรายการใหม่",
         LOCATION_NOT_FOUND: "ไม่พบสาขาที่รับสินค้า",
+        BRANCH_FORBIDDEN: "ไม่มีสิทธิ์รับสินค้าเข้าสาขานี้",
         INVALID_INPUT: "ตรวจจำนวนรับ เลขล็อต และวันหมดอายุอีกครั้ง",
         INVALID_STATE: "ใบสั่งซื้อนี้รับสินค้าเพิ่มไม่ได้แล้ว กรุณาโหลดรายการใหม่",
         LINE_NOT_FOUND: "ไม่พบสินค้ารายการนี้ในใบสั่งซื้อ",
@@ -6182,13 +6361,13 @@ export const bmsPosDeviceResolvers = {
         const rawLines = Array.isArray(input.lines) ? input.lines : [];
         const lines = rawLines
           .map((line: any) => ({
-            orderItemId: Number(line?.orderItemId),
+            orderItemId: parsePosReturnOrderItemId(line?.orderItemId),
             packQty: Number(line?.packQty),
             cause: String(line?.cause ?? ""),
           }))
           .filter(
             (line) =>
-              Number.isInteger(line.orderItemId) &&
+              line.orderItemId !== null &&
               Number.isInteger(line.packQty) &&
               line.packQty > 0 &&
               ["MERCHANT_OUT_OF_STOCK", "CUSTOMER_CHANGED"].includes(
@@ -6266,6 +6445,67 @@ export const bmsPosDeviceResolvers = {
         });
       }
       return badPosInput("คำสั่งไม่ถูกต้อง");
+    },
+
+    async bmsPosRestaurantKioskPreview(
+      _parent: unknown,
+      args: { input: unknown },
+      ctx: any,
+    ) {
+      const device = requirePosDevice(ctx);
+      const input = recordInput(args.input);
+      await requirePosCashierAtBranch(device, input, "pos.sell");
+      await requireOpenPosShift(device);
+      return previewRestaurantKioskSubmission({
+        tenantId: device.tenantId,
+        locationId: device.locationId,
+        submissionId: uuidInput(input.submissionId, "คำขอไม่ถูกต้อง"),
+        checkId: input.checkId ? uuidInput(input.checkId, "บิลไม่ถูกต้อง") : null,
+      });
+    },
+
+    async bmsPosRestaurantKioskAccept(
+      _parent: unknown,
+      args: { input: unknown },
+      ctx: any,
+    ) {
+      const device = requirePosDevice(ctx);
+      const input = recordInput(args.input);
+      const actor = await requirePosCashierAtBranch(device, input, "pos.sell");
+      const shift = await requireOpenPosShift(device);
+      return acceptRestaurantKioskSubmission({
+        tenantId: device.tenantId,
+        locationId: device.locationId,
+        deviceId: device.id,
+        shiftId: shift.id,
+        actorUserId: actor.userId,
+        submissionId: uuidInput(input.submissionId, "คำขอไม่ถูกต้อง"),
+        checkId: input.checkId ? uuidInput(input.checkId, "บิลไม่ถูกต้อง") : null,
+        quoteFingerprint: textInput(input.quoteFingerprint),
+        confirmedPriceChange: input.confirmedPriceChange === true,
+        confirmedTable: input.confirmedTable === true,
+        expectedCheckVersion: typeof input.expectedCheckVersion === "number" ? input.expectedCheckVersion : undefined,
+        expectedTableId: typeof input.expectedTableId === "string" ? input.expectedTableId : null,
+        expectedCheckOpenedAt: typeof input.expectedCheckOpenedAt === "string" ? input.expectedCheckOpenedAt : null,
+      });
+    },
+
+    async bmsPosRestaurantKioskReject(
+      _parent: unknown,
+      args: { input: unknown },
+      ctx: any,
+    ) {
+      const device = requirePosDevice(ctx);
+      const input = recordInput(args.input);
+      const actor = await requirePosCashierAtBranch(device, input, "pos.sell");
+      await requireOpenPosShift(device);
+      return rejectRestaurantKioskSubmission({
+        tenantId: device.tenantId,
+        locationId: device.locationId,
+        actorUserId: actor.userId,
+        submissionId: uuidInput(input.submissionId, "คำขอไม่ถูกต้อง"),
+        reason: textInput(input.reason),
+      });
     },
 
     async bmsPosRestaurantRequestAction(

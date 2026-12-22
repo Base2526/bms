@@ -1,8 +1,9 @@
 import { LanguageSelector } from '../../components/LanguageSelector';
 import { posText, usePosLanguage } from '../../i18n/language';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Share,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,11 +24,23 @@ import { useStoreMode } from '../../state/StoreModeContext';
 import { useSession } from '../../state/SessionContext';
 import {
   displayHost,
-  maskToken,
   normalizeServerUrl,
   parsePairingInput,
 } from '../../lib/pairing';
 import { loadOfflineSales } from '../../lib/offlineSales';
+import {
+  LAN_TRUST_UNSUPPORTED,
+  parsePairingCodeInput,
+  redeemPairingCode,
+} from '../../lib/pairingCode';
+import {
+  isPairingCode,
+  pairingPinFingerprint,
+} from '../../../../../packages/pos-client-core/src/pairingQr';
+import { shopTrustSupported } from '../../lib/shopTrust';
+import { useServerHealth } from '../../state/ServerHealthContext';
+import { useRealtime } from '../../state/RealtimeContext';
+import { exportPosDiagnostics, getPosDiagnosticSummary, retryPosDiagnosticUpload } from '../../lib/supportDiagnostics';
 import { savePickupQueueEnabled, usePickupQueueEnabled } from '../../lib/pickupQueuePreference';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -59,7 +72,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
   usePosLanguage();
   const { colors, spacing, typography, radius, minTouchTarget } = useTheme();
   const pickupQueueEnabled = usePickupQueueEnabled();
-  const { session } = useSession();
+  const { session, signOut } = useSession();
   const branchPickupQueueEnabled = session?.branch.pickupQueue?.enabled === true;
   const { isTablet } = useResponsive();
   const {
@@ -73,6 +86,15 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
     runVerify,
   } = useDevice();
   const { mode } = useStoreMode();
+  const health = useServerHealth();
+  const realtime = useRealtime();
+  const [diagnosticSummary, setDiagnosticSummary] = useState<Awaited<ReturnType<typeof getPosDiagnosticSummary>> | null>(null);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+
+  const refreshDiagnostics = useCallback(async () => {
+    setDiagnosticSummary(await getPosDiagnosticSummary(target));
+  }, [target]);
+  useEffect(() => { refreshDiagnostics().catch(() => undefined); }, [refreshDiagnostics, health.lastCheckedAt]);
 
   const [input, setInput] = useState('');
   const [serverInput, setServerInput] = useState('');
@@ -91,20 +113,59 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
     );
   }, [route.params?.t, route.params?.h]);
 
-  const parsed = useMemo(
-    () => (input.trim() ? parsePairingInput(input) : null),
-    [input],
+  // One-time pairing code (10.170): a typed `pcd_` code with the server below, or the v2 QR text.
+  const typedCode = isPairingCode(input.trim());
+  const codeParsed = useMemo(
+    () => (input.trim() ? parsePairingCodeInput(input, serverInput) : null),
+    [input, serverInput],
   );
-  const parsedServer = parsed?.ok ? parsed.serverUrl : null;
+  const parsed = useMemo(
+    () => (input.trim() && !codeParsed ? parsePairingInput(input) : null),
+    [input, codeParsed],
+  );
+  const parsedServer = parsed?.ok
+    ? parsed.serverUrl
+    : codeParsed?.ok && !typedCode
+    ? codeParsed.target.serverUrl
+    : null;
   // เซิร์ฟเวอร์ที่จะบันทึกจริง: เอาจากลิงก์ก่อน ถ้าลิงก์ไม่พกมาค่อยใช้ที่พิมพ์เอง
   const effectiveServer = parsedServer ?? normalizeServerUrl(serverInput);
-  const canSave = Boolean(parsed?.ok && effectiveServer);
+  const codeError = !codeParsed
+    ? null
+    : !codeParsed.ok
+    ? typedCode
+      ? null
+      : codeParsed.error
+    : codeParsed.target.caPin && !shopTrustSupported()
+    ? LAN_TRUST_UNSUPPORTED()
+    : null;
+  const canSave = Boolean(
+    (parsed?.ok && effectiveServer) ||
+      (codeParsed?.ok && !(codeParsed.target.caPin && !shopTrustSupported())),
+  );
 
   async function onSave() {
-    if (scanning || saving || !parsed?.ok || !effectiveServer) return;
+    if (scanning || saving || !canSave) return;
     setSaving(true);
     try {
-      await pair({ serverUrl: effectiveServer, token: parsed.token });
+      if (codeParsed?.ok) {
+        // Redeeming spends the code and replaces this register's token on the server, so the
+        // offline-cash rule that pair() enforces is checked first.
+        const pending = await loadOfflineSales();
+        if (pending.some(record => record.serverUrl !== codeParsed.target.serverUrl)) {
+          throw new Error(
+            posText("ยังมีเงินสดออฟไลน์ค้างจากเซิร์ฟเวอร์เดิม ห้ามเปลี่ยนเซิร์ฟเวอร์จนกว่าจะซิงก์หรือตรวจสอบเสร็จ"),
+          );
+        }
+        const redeemed = await redeemPairingCode(codeParsed.target);
+        await pair({
+          serverUrl: codeParsed.target.serverUrl,
+          token: redeemed.token,
+          ...(codeParsed.target.caPin ? { caPin: codeParsed.target.caPin } : {}),
+        });
+      } else if (parsed?.ok && effectiveServer) {
+        await pair({ serverUrl: effectiveServer, token: parsed.token });
+      }
       setInput('');
       setServerInput('');
       // pair() ทดสอบ token ใหม่กับ server ให้เสร็จในตัว — จึงไม่เสี่ยงอ่าน target
@@ -150,7 +211,13 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
           onPress: async () => {
             try {
               await unpair();
-              navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+              signOut();
+              // Leave Settings open for the next QR. Remove any signed-in register
+              // beneath it so Android Back cannot return to an unpaired POS.
+              navigation.reset({
+                index: 1,
+                routes: [{ name: 'Login' }, { name: 'Settings' }],
+              });
             } catch (e: any) {
               Alert.alert(posText("เลิกจับคู่ไม่สำเร็จ"), String(e?.message ?? e));
             }
@@ -279,8 +346,12 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
               label={posText("เซิร์ฟเวอร์")}
               value={displayHost(target.serverUrl)}
             />
-            {/* ห้ามโชว์ token เต็มตัว — จอนี้อยู่กลางร้าน และ token ไม่มีวันหมดอายุ */}
-            <FieldRow label="token" value={maskToken(target.token)} />
+            {target.caPin ? (
+              <FieldRow
+                label={posText("ใบรับรองของร้าน")}
+                value={pairingPinFingerprint(target.caPin)}
+              />
+            ) : null}
           </View>
         ) : (
           status !== 'LOADING' && (
@@ -416,6 +487,62 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
           </View>
         </Card>
       )}
+      <Card>
+        <Text style={[typography.captionStrong, { color: colors.textMuted, marginBottom: spacing.sm }]}>
+          {posText("หลักฐานการเชื่อมต่อเครื่องนี้")}
+        </Text>
+        <Text style={[typography.body, { color: colors.text }]}>
+          {health.status === 'checking' ? posText("ยังไม่ได้ตรวจหรือกำลังตรวจ")
+            : health.status === 'online' ? posText("เชื่อมต่อหลังบ้านปกติ")
+            : posText("เชื่อมต่อหลังบ้านไม่ได้")}
+          {health.lastCode ? ` · ${health.lastCode}` : ''}
+          {health.lastHttpStatus ? ` · HTTP ${health.lastHttpStatus}` : ''}
+        </Text>
+        {health.status === 'online' && ['degraded', 'reconnecting', 'authentication_required'].includes(realtime.status)
+          && <Text style={[typography.caption, { color: colors.warning, marginTop: spacing.xs }]}>
+            {posText("HTTP ยังใช้งานได้ แต่ข้อมูลสดขัดข้อง ตรวจ WebSocket/proxy หรือสิทธิ์กับผู้ดูแล; ข้อมูลหลักยังอ่านผ่าน HTTP ได้")}
+          </Text>}
+        {health.lastCheckedAt && <Text style={[typography.caption, { color: colors.textSoft, marginTop: spacing.xs }]}>
+          {posText("ตรวจล่าสุด {v0}", { v0: formatCheckedAt(health.lastCheckedAt) })}
+        </Text>}
+        {health.status === 'offline' && <Text style={[typography.caption, { color: colors.warning, marginTop: spacing.sm }]}>
+          {health.lastCode === 'POS_AUTHENTICATION' ? posText("ให้ผู้ดูแลตรวจ token ของเครื่อง เก็บข้อมูลค้างไว้ก่อนเปลี่ยนการจับคู่")
+            : health.lastCode === 'POS_PERMISSION' ? posText("ตรวจสิทธิ์เครื่องกับผู้ดูแล ไม่ต้องเลิกจับคู่")
+            : health.lastCode === 'POS_RATE_LIMIT' ? posText("รอสักครู่ก่อนลองอีกครั้ง")
+            : health.lastCode === 'POS_TIMEOUT' ? posText("หมดเวลารอคำตอบ ตรวจการเชื่อมต่อและสถานะเซิร์ฟเวอร์")
+            : health.lastCode === 'POS_PROTOCOL' || health.lastCode === 'POS_VERSION' ? posText("ตรวจ URL และเวอร์ชันแอปกับหลังบ้าน")
+            : health.lastCode === 'POS_SERVER' ? posText("แจ้งผู้ดูแลพร้อมเวลาและรหัสเหตุ")
+            : posText("การเชื่อมต่อล้มเหลว ไม่ทราบสาเหตุย่อย ตรวจเครือข่าย URL และใบรับรอง HTTPS")}
+        </Text>}
+        <Text style={[typography.caption, { color: colors.textSoft, marginTop: spacing.sm }]}>
+          {posText("ค้างส่ง {v0} · เซิร์ฟเวอร์ปฏิเสธ {v1} · หลักฐานขาดหาย {v2}", {
+            v0: diagnosticSummary?.pending ?? 0, v1: diagnosticSummary?.rejected ?? 0,
+            v2: diagnosticSummary?.gaps.reduce((sum, item) => sum + item.count, 0) ?? 0 })}
+        </Text>
+        {diagnosticSummary?.blockedReason && <Text style={[typography.caption, { color: colors.danger }]}>
+          {posText("ส่งหลักฐานไม่ได้: {v0}", { v0: diagnosticSummary.blockedReason })}
+        </Text>}
+        {!!diagnosticSummary?.otherTargetCount && <Text style={[typography.caption, { color: colors.warning }]}>
+          {posText("มีหลักฐานของการจับคู่อื่นอีก {v0} ชุด เก็บไว้ในเครื่องและส่งออกได้ แต่จะไม่ส่งด้วยการจับคู่ปัจจุบัน", {
+            v0: diagnosticSummary.otherTargetCount })}
+        </Text>}
+        {diagnosticSummary?.storageError && <Text style={[typography.caption, { color: colors.danger }]}>
+          {posText("บันทึกหลักฐานลงเครื่องไม่สำเร็จ กรุณาส่งออกข้อมูลทันที")}
+        </Text>}
+        {diagnosticSummary?.gaps.map((item, index) => <Text key={`${item.reason}-${index}`}
+          style={[typography.caption, { color: colors.warning }]}>
+          {`${item.reason} · ${item.count} · ${item.from} → ${item.to}`}
+        </Text>)}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
+          <Button label={posText("ส่งหลักฐานอีกครั้ง")} variant="secondary" loading={diagnosticBusy}
+            disabled={!target || status !== 'PAIRED' || verify.kind !== 'OK'} onPress={async () => { setDiagnosticBusy(true);
+              try { await retryPosDiagnosticUpload(target); await refreshDiagnostics(); }
+              finally { setDiagnosticBusy(false); } }} />
+          <Button label={posText("ส่งออกหลักฐานจากเครื่อง")} variant="secondary"
+            onPress={async () => { try { await Share.share({ message: await exportPosDiagnostics(),
+              title: 'BMS POS diagnostics' }); } catch { Alert.alert(posText("ส่งออกหลักฐานไม่สำเร็จ")); } }} />
+        </View>
+      </Card>
     </View>
   );
 
@@ -432,19 +559,6 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
           ]}
         >
           {posText("เอามาจากระบบหลังบ้าน → เครื่องขาย (POS) → ปุ่ม “ออก token” แล้วสแกน QR เพื่อเพิ่ม token อัตโนมัติ หรือคัดลอกลิงก์มาวาง") + " "}</Text>
-
-        <View style={{ marginTop: spacing.md }}>
-          <PairingScannerButton
-            target={target}
-            disabled={saving || status === 'LOADING' || status === 'UNAVAILABLE'}
-            pair={pair}
-            onBusyChange={setScanning}
-            onPaired={() => {
-              setInput('');
-              setServerInput('');
-            }}
-          />
-        </View>
 
         <TextInput
           value={input}
@@ -466,22 +580,18 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
 
         {/* บอกผลการแกะทันทีที่พิมพ์ — กด "บันทึก" แล้วค่อยรู้ว่าลิงก์ผิดคือการเสียเวลาเปล่า
             และคนจะไม่รู้ว่าผิดตรงไหนของลิงก์ */}
-        {parsed && !parsed.ok && (
+        {((parsed && !parsed.ok) || codeError) && (
           <Text
             style={[
               typography.caption,
               { color: colors.danger, marginTop: spacing.sm },
             ]}
           >
-            {parsed.error}
+            {parsed && !parsed.ok ? parsed.error : codeError}
           </Text>
         )}
-        {parsed?.ok && (
+        {(parsed?.ok || (codeParsed?.ok && !typedCode && !codeError)) && (
           <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
-            <FieldRow
-              label={posText("token ที่อ่านได้")}
-              value={maskToken(parsed.token)}
-            />
             <FieldRow
               label={posText("เซิร์ฟเวอร์จากลิงก์")}
               value={
@@ -495,7 +605,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
 
         {/* ช่องเซิร์ฟเวอร์โผล่เฉพาะตอนลิงก์ไม่พก origin มาให้ — ช่องที่ต้องกรอกทั้งที่ระบบรู้อยู่แล้ว
             คือช่องที่คนกรอกผิด */}
-        {parsed?.ok && !parsedServer && (
+        {((parsed?.ok && !parsedServer) || typedCode) && (
           <View style={{ marginTop: spacing.md }}>
             <Text
               style={[
@@ -525,14 +635,33 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
           </View>
         )}
 
-        <Button
-          label={target ? posText("บันทึกและใช้ token ใหม่นี้") : posText("จับคู่เครื่อง")}
-          fullWidth
-          disabled={!canSave || scanning}
-          loading={saving}
-          style={{ marginTop: spacing.lg }}
-          onPress={onSave}
-        />
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'stretch',
+            gap: spacing.sm,
+            marginTop: spacing.lg,
+          }}
+        >
+          <Button
+            label={target ? posText("บันทึกและใช้ token ใหม่นี้") : posText("จับคู่เครื่อง")}
+            fullWidth
+            disabled={!canSave || scanning}
+            loading={saving}
+            style={{ flex: 1 }}
+            onPress={onSave}
+          />
+          <PairingScannerButton
+            target={target}
+            disabled={saving || status === 'LOADING' || status === 'UNAVAILABLE'}
+            pair={pair}
+            onBusyChange={setScanning}
+            onPaired={() => {
+              setInput('');
+              setServerInput('');
+            }}
+          />
+        </View>
       </Card>
 
       <Card>

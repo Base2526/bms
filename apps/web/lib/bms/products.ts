@@ -7,6 +7,9 @@ import { getClient, query } from "@/lib/db";
 import { recordMovement } from "./movements";
 import { markRestockSubscriptionsReady } from "./restockSubscriptions";
 import { beginTenantTx } from "./tenant";
+import { assertWeightedKgSalesSurfacesSupportedInTx } from "./weightedKgPricing";
+import { insertAuditInTx } from "./audit";
+import { inventoryIdempotency, replayInventoryResult, storeInventoryResult } from "./inventoryIdempotency";
 import { assertNoQualityHold, usableStockSql } from "./lotQuality";
 import { resolveDefaultLocationIdInTx } from "./locations";
 import { findDefaultLocationId, resolveDefaultLocationId } from "./locations";
@@ -36,6 +39,11 @@ import {
   resolveStoredVariantCodeInTx,
   type ProductSalesSurface,
 } from "./productConfiguration";
+
+function auditUserId(value: string | number | null | undefined): string | null {
+  const id = value == null ? "" : String(value);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : null;
+}
 
 export type ProductRowFull = {
   tenant_id?: string;
@@ -72,6 +80,7 @@ export type PublicProduct = {
     name: string;
     slug: string;
     logoUrl: string | null;
+    storefrontThemeColor: string | null;
     website: string | null;
     phone: string | null;
     currency: string;
@@ -112,6 +121,7 @@ export type PublicShopCard = {
   slug: string;
   name: string;
   logoUrl: string | null;
+  storefrontThemeColor: string | null;
   website: string | null;
   phone: string | null;
   currency: string;
@@ -123,6 +133,7 @@ export type PublicShop = {
   slug: string;
   name: string;
   logoUrl: string | null;
+  storefrontThemeColor: string | null;
   website: string | null;
   phone: string | null;
   currency: string;
@@ -1051,7 +1062,7 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
             p.category, p.brand, p.allergen_codes, p.allergen_information_provided,
             p.dietary_tags, p.food_safety_note, p.updated_at,
             t.name AS tenant_name, t.slug AS tenant_slug,
-            sp.logo_url, sp.website, sp.phone, sp.currency,
+            sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency,
             COALESCE(sp.business_archetype, '') <> 'restaurant'
               AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces order_surface
               WHERE order_surface.tenant_id = p.tenant_id AND order_surface.product_sku = p.sku
@@ -1111,6 +1122,7 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
       name: row.tenant_name,
       slug: row.tenant_slug,
       logoUrl: row.logo_url ?? null,
+      storefrontThemeColor: row.storefront_theme_color ?? null,
       website: row.website ?? null,
       phone: row.phone ?? null,
       currency: /^[A-Z]{3}$/.test(currency) ? currency : "THB",
@@ -1228,6 +1240,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     slug: string;
     name: string;
     logo_url: string | null;
+    storefront_theme_color: string | null;
     website: string | null;
     phone: string | null;
     currency: string | null;
@@ -1237,6 +1250,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     `SELECT t.slug,
             t.name,
             sp.logo_url,
+            sp.storefront_theme_color,
             sp.website,
             sp.phone,
             sp.currency,
@@ -1254,7 +1268,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
        LEFT JOIN bms_store_profile sp
          ON sp.tenant_id = t.id
       WHERE t.active = TRUE
-      GROUP BY t.slug, t.name, sp.logo_url, sp.website, sp.phone, sp.currency
+      GROUP BY t.slug, t.name, sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency
       ORDER BY MAX(p.updated_at) DESC NULLS LAST, t.name
       LIMIT $1`,
     [safeLimit]
@@ -1264,6 +1278,7 @@ export async function listPublicShops(limit = 24): Promise<PublicShopCard[]> {
     slug: row.slug,
     name: row.name,
     logoUrl: row.logo_url ?? null,
+    storefrontThemeColor: row.storefront_theme_color ?? null,
     website: row.website ?? null,
     phone: row.phone ?? null,
     currency: normalizeCurrency(row.currency),
@@ -1280,6 +1295,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     slug: string;
     name: string;
     logo_url: string | null;
+    storefront_theme_color: string | null;
     website: string | null;
     phone: string | null;
     currency: string | null;
@@ -1291,6 +1307,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     `SELECT t.slug,
             t.name,
             sp.logo_url,
+            sp.storefront_theme_color,
             sp.website,
             sp.phone,
             sp.currency,
@@ -1311,7 +1328,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
         )
       WHERE t.slug = $1
         AND t.active = TRUE
-      GROUP BY t.id, t.slug, t.name, sp.logo_url, sp.website, sp.phone, sp.currency, sp.business_archetype
+      GROUP BY t.id, t.slug, t.name, sp.logo_url, sp.storefront_theme_color, sp.website, sp.phone, sp.currency, sp.business_archetype
       LIMIT 1`,
     [slug]
   );
@@ -1322,6 +1339,7 @@ export async function getPublicShop(tenantSlug: string): Promise<PublicShop | nu
     slug: row.slug,
     name: row.name,
     logoUrl: row.logo_url ?? null,
+    storefrontThemeColor: row.storefront_theme_color ?? null,
     website: row.website ?? null,
     phone: row.phone ?? null,
     currency: normalizeCurrency(row.currency),
@@ -1527,8 +1545,8 @@ export function validateProductFields(input: UpsertProductInput): NormalizedProd
   // จะไม่ถูกคิดและ quoteShipping() จะเตือนแทนการเดาน้ำหนัก
   let weightGrams: number | null = null;
   if (input.weight_grams != null && input.weight_grams !== ("" as any)) {
-    weightGrams = Math.trunc(Number(input.weight_grams));
-    if (!Number.isFinite(weightGrams) || weightGrams < 0) throw new Error("น้ำหนักไม่ถูกต้อง");
+    weightGrams = Number(input.weight_grams);
+    if (!Number.isSafeInteger(weightGrams) || weightGrams < 0) throw new Error("น้ำหนักต้องเป็นจำนวนเต็มกรัมตั้งแต่ 0 ขึ้นไป");
     if (weightGrams > 2_000_000) throw new Error("น้ำหนักเกินความเป็นจริง (สูงสุด 2,000 กก.)");
   }
 
@@ -1750,6 +1768,7 @@ export async function upsertProduct(
 
     const surfaces = requestedSurfaces ?? (isNew ? templateDefaults.surfaces : null);
     if (surfaces) {
+      await assertWeightedKgSalesSurfacesSupportedInTx(client, tenantId, sku, surfaces);
       await client.query(
         `UPDATE bms_product_sales_surfaces
             SET enabled = FALSE, updated_at = now()
@@ -1870,6 +1889,14 @@ export async function upsertProduct(
       confirmed: input.confirm_barcode_master === true,
     });
 
+    if (!transaction && !options.importMode) {
+      await insertAuditInTx(client, {
+        tenantId, actor: editorId == null ? "system" : String(editorId),
+        actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+        action: "product.upsert", target: sku, targetKind: "PRODUCT", source: "PRODUCT_SERVICE",
+        meta: { fields: providedFields },
+      });
+    }
     if (!transaction) await client.query("COMMIT");
     return res.rows[0];
   } catch (error) {
@@ -1895,6 +1922,14 @@ export async function setProductActive(
       `UPDATE bms_products SET active = $3, updated_at = now() WHERE tenant_id = $1 AND sku = $2`,
       [tenantId, sku, active]
     );
+    if (res.rowCount) {
+      await insertAuditInTx(client, {
+        tenantId, actor: editorId == null ? "system" : String(editorId),
+        actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+        action: "product.active", target: sku, targetKind: "PRODUCT", source: "PRODUCT_SERVICE",
+        meta: { active },
+      });
+    }
     await client.query("COMMIT");
     return (res.rowCount ?? 0) > 0;
   } catch (err) {
@@ -1931,6 +1966,12 @@ export async function setReorderPoint(
                  0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
       [tenantId, sku, size.trim().toUpperCase(), rp, locationId]
     );
+    await insertAuditInTx(client, {
+      tenantId, actor: editorId == null ? "system" : String(editorId),
+      actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+      action: "inventory.reorder_point.set", target: sku, targetKind: "INVENTORY",
+      source: "PRODUCT_SERVICE", meta: { locationId, size: size.trim().toUpperCase(), reorderPoint: rp },
+    });
     await client.query("COMMIT");
     return res.rows[0];
   } catch (err) {
@@ -1941,7 +1982,7 @@ export async function setReorderPoint(
   }
 }
 
-export async function listLowStock(tenantId: string, locationId?: string | null): Promise<
+export async function listLowStock(tenantId: string, locationId?: string | null, allowedLocationIds?: string[] | null): Promise<
   Array<VariantRow & { sku: string; name: string; available: number }>
 > {
   const res = await query<any>(
@@ -1954,10 +1995,35 @@ export async function listLowStock(tenantId: string, locationId?: string | null)
        JOIN bms_locations loc ON loc.tenant_id = i.tenant_id AND loc.id = i.location_id
       WHERE i.tenant_id = $1
         AND ($2::uuid IS NULL OR i.location_id=$2::uuid)
+        AND ($3::uuid[] IS NULL OR i.location_id = ANY($3::uuid[]))
         AND (i.current_stock - i.reserved_stock) <= i.reorder_point
         AND p.active
       ORDER BY available ASC, loc.name, p.name`,
-    [tenantId, locationId || null]
+    [tenantId, locationId || null, allowedLocationIds ?? null]
+  );
+  return res.rows;
+}
+
+/** At most three current low-stock variants for each SKU in a bounded report ranking. */
+export async function listLowStockForSkus(tenantId: string, skus: readonly string[], locationId?: string | null): Promise<
+  Array<{ sku: string; location_name: string; size: string; available: number; reorder_point: number }>
+> {
+  if (skus.length === 0) return [];
+  if (skus.length > 10) throw new Error("Too many ranked SKUs");
+  const res = await query<any>(
+    `SELECT sku, location_name, size, available, reorder_point FROM (
+       SELECT i.product_sku AS sku, loc.name AS location_name, i.size,
+              (i.current_stock - i.reserved_stock) AS available, i.reorder_point,
+              ROW_NUMBER() OVER (PARTITION BY i.product_sku
+                ORDER BY (i.current_stock - i.reserved_stock), loc.name, i.size) AS rank
+         FROM bms_inventory i
+         JOIN bms_products p ON p.tenant_id=i.tenant_id AND p.sku=i.product_sku
+         JOIN bms_locations loc ON loc.tenant_id=i.tenant_id AND loc.id=i.location_id
+        WHERE i.tenant_id=$1 AND i.product_sku=ANY($2::text[])
+          AND ($3::uuid IS NULL OR i.location_id=$3::uuid)
+          AND (i.current_stock - i.reserved_stock) <= i.reorder_point AND p.active
+     ) ranked WHERE rank <= 3`,
+    [tenantId, skus, locationId || null]
   );
   return res.rows;
 }
@@ -1976,14 +2042,27 @@ export async function adjustStock(
    * ร้านที่มีหลายสาขาปรับสต็อกสาขาอื่นไม่ได้เลย ทั้งที่ 7.84 แยก location_id ไว้แล้ว
    * และ POS แต่ละเครื่องตัดสต็อกตามสาขาตัวเอง — ยอดจึงเพี้ยนโดยไม่มีทางแก้
    */
-  locationIdArg?: string | null
+  locationIdArg?: string | null,
+  /**
+   * Optional retry key (recheck 2026-12-07, K1). The same key with the same request returns the
+   * first result without moving stock again; with a different request it is refused.
+   */
+  idempotencyKey?: string | null
 ): Promise<VariantRow> {
   if (!Number.isInteger(delta) || delta === 0) throw new Error("delta ต้องเป็นจำนวนเต็มที่ไม่ใช่ 0");
   const sizeUp = size.trim().toUpperCase();
+  const idempotency = inventoryIdempotency("stock.adjust", idempotencyKey, {
+    sku, size: sizeUp, delta, locationId: locationIdArg ?? null, note: note ?? null,
+  });
 
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId });
+    const replay = await replayInventoryResult<VariantRow>(client, tenantId, idempotency);
+    if (replay) {
+      await client.query("COMMIT");
+      return replay;
+    }
 
     const prod = await client.query<{ lot_tracking: boolean; expiry_tracking: boolean }>(
       `SELECT COALESCE(policy.lot_tracking, false) AS lot_tracking,
@@ -2071,6 +2150,14 @@ export async function adjustStock(
       type: delta > 0 ? "STOCK_IN" : "STOCK_OUT",
       qty: Math.abs(delta), note: note ?? null, actor: actor ?? "admin",
     });
+
+    await insertAuditInTx(client, {
+      tenantId, actor: actor ?? (editorId == null ? "system" : String(editorId)),
+      actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
+      action: "stock.adjust", target: sku, targetKind: "INVENTORY", source: "PRODUCT_SERVICE",
+      meta: { locationId, size: sizeUp, delta },
+    });
+    await storeInventoryResult(client, tenantId, idempotency, row);
 
     await client.query("COMMIT");
     if (delta > 0) {

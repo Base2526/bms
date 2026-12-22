@@ -71,7 +71,7 @@ test("LINE MAN onboarding separates the one-time platform contract from tenant s
   assert.match(service, /assertTenantDeliveryConfigurationAllowed/);
   assert.match(service, /A placeholder must not preserve guessed credentials/);
   const page = read("apps/web/app\/(admin)\/admin\/delivery-platforms\/page.tsx");
-  assert.match(page, /BMS กำลังรอ Partner API contract จาก LINE MAN/);
+  assert.match(page, /BMS POS\+ กำลังรอ Partner API contract จาก LINE MAN/);
   assert.match(page, /Only a connection placeholder can be saved/);
   assert.match(page, /disabled=\{!tenantCredentialFieldsAvailable\}/);
   assert.match(read("docs/integrations/lineman-partner-intake.md"), /Exact signed bytes and canonicalization/);
@@ -135,7 +135,9 @@ test("foodpanda normalization rejects implicit currency and never invents provid
 test("webhook boundary derives tenant from integration and enforces auth, size and rate limits", () => {
   const route = read("apps/web/app/api/bms/delivery/[provider]/webhook/[integrationId]/route.ts");
   const service = read("apps/web/lib/bms/deliveryPlatforms/webhooks.ts");
-  assert.match(route, /rateLimit\(/);
+  // Unsigned requests spend a shop+caller bucket, never the integration's own budget.
+  assert.match(route, /limitUnverifiedWebhook\(req, /);
+  assert.doesNotMatch(route, /rateLimit\(`delivery-webhook:\$\{provider\}:\$\{integrationId\}`/);
   assert.match(route, /256 \* 1024/);
   assert.match(route, /readBoundedWebhookText\(req, MAX_BODY_BYTES\)/);
   assert.match(service, /verifyWebhook/);

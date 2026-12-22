@@ -160,18 +160,21 @@ const CHILD_OF_AGGREGATE = [
   "bms_shipment_tracking_events", "bms_stock_count_items", "bms_stock_transfer_items",
   "bms_stock_transfer_item_lots",
   "bms_support_events", "bms_order_discounts", "bms_order_extra_lines",
+  "bms_order_open_items", "bms_pos_return_open_items", // Order/return aggregate publishes after commit.
   "bms_order_item_stock_consumption", "bms_stock_movements",
   "bms_board_game_reservation_deposit_applications", "bms_board_game_pass_renewal_runs",
   "bms_delivery_order_lines", "bms_delivery_order_modifiers", "bms_delivery_order_events",
   "bms_delivery_handoffs", "bms_delivery_settlement_lines",
+  "bms_factory_bom_items", // Immutable child of a versioned factory BOM.
 ];
 
 /** ร่องรอย/ตัวชี้วัดของระบบ ไม่ใช่สถานะธุรกิจที่จอไหนเฝ้าดูอยู่ */
 const OPS_TELEMETRY = [
   "bms_package_events", // Platform package pilot refreshes on demand; no operational subscriber.
-  "bms_ai_turn_evidence", "bms_ai_tool_evidence", // QA snapshots refresh on inspection, never business authority.
+  "bms_ai_turn_evidence", "bms_ai_tool_evidence", "bms_ai_request_history", // Owner evidence refreshes on demand; no realtime audience.
   "bms_ai_provider_health", "bms_ai_provider_health_log", "bms_ai_usage_monthly",
-  "bms_audit_log", "bms_channel_health_log", "bms_channel_inbound_jobs", "bms_failure_incidents",
+  "bms_audit_log", "bms_security_events", // Append-only evidence is read on demand; no realtime audience.
+  "bms_channel_health_log", "bms_channel_inbound_jobs", "bms_failure_incidents",
   "bms_fake_eval_cases", "bms_fake_eval_results", "bms_fake_eval_runs", "bms_job_runs",
   "bms_mail_log", "bms_onboarding_seed_runs", "bms_support_bundles",
   "bms_ai_credit_ledger", "bms_ai_quality_reviews", "bms_ai_synonym_candidates",
@@ -221,6 +224,8 @@ const CONFIGURATION = [
   "bms_conversation_helpers", "bms_conversation_intents", "bms_conversation_notes",
   "bms_actions", "bms_pharmacy_clinical_evidence", "bms_pos_purchase_receipts",
   "bms_restaurant_qr_sessions", "bms_restaurant_table_qr_tokens",
+  "bms_restaurant_kiosks", // Branch kiosk configuration: staff refetches after issue/rotate/disable.
+  "bms_retail_kiosks", "bms_retail_kiosk_products", // Pilot branch settings and SKU opt-ins refetch after each admin write.
   "bms_board_game_areas", "bms_board_game_public_locations", "bms_board_game_tables",
   "bms_board_game_time_rates", "bms_board_game_titles", "bms_board_game_offers",
   "bms_board_game_guest_tokens", "bms_board_game_branch_hours",
@@ -233,9 +238,18 @@ const CONFIGURATION = [
 
 /** Operational state whose owning surface performs bounded polling plus post-write refresh. */
 const POLLED_OPERATIONAL_SURFACE = [
+  "bms_restaurant_kiosk_submissions", // POS kiosk badge polls branch proposals from every screen; review refreshes immediately.
+  "bms_restaurant_kiosk_submission_items", // Inserted with acceptance; manager trace polls bounded branch evidence every 10s.
+  "bms_restaurant_kiosk_devices", // Native shell checks revocation/PIN/URL binding every 15s; admin refetches after writes. No credential event payload.
+  "bms_retail_kiosk_submissions", // Branch POS inbox polls every 15s and refetches after review/sale; public status polls by exact key.
+  "bms_retail_kiosk_devices", // Shell polls device binding and admin refetches after writes; credentials never enter realtime.
+  "bms_restaurant_kiosk_attract_media", // Public kiosk polls published branch images every 10s; manager editor refreshes after each confirmed write.
   // Fish intake page refreshes its bounded recent list after confirmed writes;
   // live/opening stock itself uses the canonical inventory movement path.
   "bms_fish_intakes", "bms_fish_intake_lines",
+  // Value-only fish cost evidence refreshes with the receipt detail after confirmation;
+  // no physical stock event is emitted because quantity and lots do not change.
+  "bms_fish_late_cost_adjustments",
   // Fish owner view loads bounded evidence on open and refreshes after each confirmed count/plan/link.
   // These sidecars never move stock or money; canonical order/stock paths emit their own events.
   "bms_fish_storage_counts", "bms_fish_storage_count_lines",
@@ -254,6 +268,9 @@ const POLLED_OPERATIONAL_SURFACE = [
   "bms_operation_policies", "bms_operation_notices", "bms_operation_escalations",
   "bms_operation_rosters", "bms_operation_handovers", "bms_operation_team_events", "bms_operation_team_notices", "bms_operation_daily_reviews",
   "bms_operation_production", "bms_operation_production_inputs", "bms_operation_production_events", "bms_operation_production_waste",
+  // Factory settings/demand/machines refresh on open and after writes. A QC hold also emits
+  // the existing inventory.changed event in the posting transaction.
+  "bms_factory_boms", "bms_factory_demands", "bms_factory_machines", "bms_factory_qc_policies",
   // Release F is polled on view/refetch; actionable work reuses canonical checklist notifications.
   "bms_operation_standards", "bms_operation_learning", "bms_operation_issues", "bms_operation_issue_sources", "bms_operation_weekly_reviews", "bms_operation_improvements", "bms_operation_improvement_events",
   "bms_ai_limit_notices", // Personal admin bell: 30-second/focus/mutation refresh; no shop-wide broadcast of recipients.
@@ -270,6 +287,24 @@ const POLLED_OPERATIONAL_SURFACE = [
   "bms_board_game_identity_holds",
   "bms_delivery_orders", "bms_delivery_intake_controls", "bms_delivery_settlements",
   "bms_delivery_adjustments", "bms_delivery_disputes",
+];
+
+// Retail-growth sidecars are read on opening their owning page and explicitly refetched
+// after staff/public commands. The canonical payment, order, stock and PO rows retain their
+// existing realtime contracts; these evidence tables do not authorize those business writes.
+const RETAIL_GROWTH_REFETCHED_EVIDENCE = [
+  "bms_action_source_items", "bms_purchase_suggestion_previews",
+  "bms_customer_return_tokens", "bms_customer_return_requests",
+  "bms_customer_return_events", "bms_customer_return_evidence",
+  "bms_retention_marketing_consents", "bms_retention_campaigns",
+  "bms_retention_campaign_recipients", "bms_retention_campaign_events",
+];
+
+// Payroll (10.174) is back-office salary data: /admin/payroll refetches its workspace after every
+// command and on open. Broadcasting it would widen who sees pay; no POS/kitchen audience exists.
+const PAYROLL_BACK_OFFICE = [
+  "bms_payroll_rule_sets", "bms_payroll_employee_rates", "bms_payroll_holidays", "bms_payroll_time_entries",
+  "bms_payroll_runs", "bms_payroll_run_lines", "bms_payroll_events",
 ];
 
 // Immutable financial evidence has no live POS audience. The tax page refreshes on open,
@@ -296,6 +331,16 @@ const BANK_RECONCILIATION_EVIDENCE = [
   "bms_bank_reconciliation_periods",
 ];
 const CLASSIFIED = new Map<string, string>();
+for (const table of [
+  "bms_clinic_appointments", "bms_clinic_appointment_reschedules",
+  "bms_clinic_attachments", "bms_clinic_break_glass",
+  "bms_clinic_care_team", "bms_clinic_charge_lines", "bms_clinic_charge_sheets",
+  "bms_clinic_encounters", "bms_clinic_hn_counters", "bms_clinic_patient_contacts",
+  "bms_clinic_patients", "bms_clinic_signed_notes", "bms_clinic_staff",
+]) {
+  CLASSIFIED.set(table,
+    "Private clinical pilot data must not enter the shared realtime payload; the clinic page refreshes after commands and on explicit request.");
+}
 for (const table of ["bms_branch_requisitions", "bms_branch_requisition_items", "bms_branch_requisition_events", "bms_branch_requisition_transfers", "bms_branch_requisition_purchases"]) {
   CLASSIFIED.set(table, "Requisition planning uses explicit/post-write refresh and optimistic versions; stock transfers retain their existing events. No realtime subscriber in this release.");
 }
@@ -306,14 +351,39 @@ for (const [reason, tables] of [
   ["ops/telemetry, not a mobile-visible business state", OPS_TELEMETRY],
   ["configuration read on demand, not a live surface", CONFIGURATION],
   ["authoritative polling plus post-write refresh; no realtime event contract", POLLED_OPERATIONAL_SURFACE],
+  ["owning UI refetches after command or on open; no additional realtime audience", RETAIL_GROWTH_REFETCHED_EVIDENCE],
+  ["salary data refetched by its own back-office page; never broadcast", PAYROLL_BACK_OFFICE],
 ] as const) {
   for (const table of tables) CLASSIFIED.set(table, reason);
 }
 CLASSIFIED.set("bms_delivery_dispute_evidence",
   "private dispute evidence; Finance reads on open and refetches after upload; no POS realtime audience");
+CLASSIFIED.set("bms_kiosk_desktop_releases",
+  "platform installer catalog; Admin reads on open and refetches after publish/hide, with no customer or POS realtime audience");
+CLASSIFIED.set("bms_kiosk_desktop_release_branches",
+  "branch installer grant; Admin reads on branch selection and refetches after publish, with no customer or POS realtime audience");
+CLASSIFIED.set("bms_pos_pairing_codes",
+  "one-time device pairing secret (hash only); the issuing admin gets the code in the mutation result and the register in the redeem response, so no other device needs an event");
+CLASSIFIED.set("bms_ui_journey_reviews",
+  "platform-only review bundle; Admin reads on open and refreshes after publish/revoke, with no tenant or POS realtime audience");
+CLASSIFIED.set("bms_ui_journey_assets",
+  "private platform-only screenshot evidence; immutable assets load on demand through the authenticated route, with no realtime audience");
 
 /** การลบทั้ง tenant ไม่มี subscriber เหลืออยู่ และ outbox ของ tenant ถูก cascade ทิ้ง */
 const OPERATION_EXEMPTIONS = new Map<string, string>([
+  ["bms_report_email_attempts:INSERT", "staff-confirmed outbound email claim; the confirming UI receives the mutation result, with no cross-device subscriber"],
+  ["bms_report_email_attempts:UPDATE", "mail provider outcome is returned to the confirming UI; no realtime subscriber reads attempt state"],
+  ["bms_loyalty_adjust_idempotency:INSERT", "exact-replay result committed with the points ledger; the customer points event is emitted by the ledger trigger"],
+  ["bms_sales_quotations:INSERT", "quote drafts are staff-only evidence; the admin list refreshes after a command"],
+  ["bms_sales_quotations:UPDATE", "quote transitions are staff-only and the admin detail/list refresh after a command"],
+  ["bms_product_technical_specs:INSERT", "spec drafts are staff-only; the admin page refreshes after staging"],
+  ["bms_product_technical_specs:UPDATE", "spec publication is staff-confirmed; the admin page refreshes after approval"],
+  ["bms_weighted_kg_prices:INSERT", "staff-published rate revisions are read on register scan; the admin page refreshes after publication"],
+  ["bms_weighted_kg_prices:UPDATE", "retiring the prior rate is part of one staff-confirmed publication; the admin page refreshes after publication"],
+  ["bms_sales_quotation_lines:INSERT", "immutable quote evidence is read with the header; no stock or urgent cross-device action"],
+  ["bms_order_entry_origins:INSERT", "append-only entry evidence is committed with the order; order views refetch on navigation or polling"],
+  ["bms_restaurant_staff_item_origins:INSERT", "append-only line evidence is committed with the POS check item; check views refetch after the add command"],
+  ["bms_restaurant_qr_item_origins:INSERT", "append-only line evidence is committed with QR acceptance; check views refetch after acceptance"],
   ["bms_messages:UPDATE", "outbound delivery metadata; conversation invalidation is emitted after delivery"],
   ["bms_orders:DELETE", "platform tenant teardown"],
   ["bms_payments:DELETE", "reservation fixture cleanup and platform tenant teardown"],
@@ -398,7 +468,7 @@ test("bank reconciliation coverage is backed by open/manual/post-write refresh",
   const page = read("apps/web/app/(admin)/admin/bank-reconciliation/page.tsx");
   assert.match(page, /fetchPolicy: "cache-and-network"/);
   assert.match(page, /const refresh = async \(\) => \{[\s\S]*boot\.refetch\(\)[\s\S]*entries\.refetch\(\)/);
-  assert.match(page, /<Button icon=\{<ReloadOutlined \/>\} onClick=\{\(\) => void refresh\(\)\} \/>/);
+  assert.match(page, /<Button aria-label=\{L\("รีเฟรช", "Refresh"\)\} icon=\{<ReloadOutlined \/>\}\s+onClick=\{\(\) => void refresh\(\)\.catch\(\(\) => message\.error\(/);
   for (const table of BANK_RECONCILIATION_EVIDENCE) {
     assert.equal(CLASSIFIED.get(table), "bank-reconciliation evidence; cache-and-network on open plus manual/post-write refresh");
   }

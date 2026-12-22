@@ -28,7 +28,7 @@ const Q = gql`
       shippingMode shippingOriginProvince shippingOriginPostcode
       shippingZoneRates { zone fee }
       shippingWeightTiers { maxGrams surcharge }
-      emailThemeColor emailFooterText
+      emailThemeColor storefrontThemeColor emailFooterText
       barcodeMasterContributionEnabled
     }
     bmsMasterBanks(includeInactive: true) { code nameTh nameEn active }
@@ -52,7 +52,7 @@ const PROFILE_KEYS = [
   "shippingFlatRate", "shippingFreeThreshold", "shippingEstDaysMin", "shippingEstDaysMax",
   "enabledCarriers",
   "shippingMode", "shippingOriginProvince", "shippingOriginPostcode",
-  "emailThemeColor", "emailFooterText",
+  "emailThemeColor", "storefrontThemeColor", "emailFooterText",
   "barcodeMasterContributionEnabled",
 ] as const;
 
@@ -188,7 +188,8 @@ export default function StoreProfileCard() {
         shippingOriginPostcode: p?.shippingOriginPostcode,
         shippingZoneRates: (p?.shippingZoneRates || []).map((r: any) => ({ zone: r.zone, fee: r.fee })),
         shippingWeightTiers: (p?.shippingWeightTiers || []).map((wt: any) => ({ maxGrams: wt.maxGrams, surcharge: wt.surcharge })),
-        emailThemeColor: p?.emailThemeColor || DEFAULT_EMAIL_THEME_COLOR, emailFooterText: p?.emailFooterText,
+        emailThemeColor: p?.emailThemeColor || DEFAULT_EMAIL_THEME_COLOR,
+        storefrontThemeColor: p?.storefrontThemeColor || "#1677ff", emailFooterText: p?.emailFooterText,
         barcodeMasterContributionEnabled: p?.barcodeMasterContributionEnabled === true,
       });
     }
@@ -872,10 +873,10 @@ export default function StoreProfileCard() {
                       </Col>
                     </Row>
                     <Row gutter={16}>
-                      <Col xs={12} md={6}><Form.Item name="shippingFlatRate" label={t("admin_store_profile.flat_rate_label")}><InputNumber min={0} style={{ width: "100%" }} /></Form.Item></Col>
-                      <Col xs={12} md={6}><Form.Item name="shippingFreeThreshold" label={t("admin_store_profile.free_threshold_label")}><InputNumber min={0} style={{ width: "100%" }} /></Form.Item></Col>
-                      <Col xs={12} md={6}><Form.Item name="shippingEstDaysMin" label={t("admin_store_profile.est_days_min_label")}><InputNumber min={0} style={{ width: "100%" }} /></Form.Item></Col>
-                      <Col xs={12} md={6}><Form.Item name="shippingEstDaysMax" label={t("admin_store_profile.est_days_max_label")}><InputNumber min={0} style={{ width: "100%" }} /></Form.Item></Col>
+                      <Col xs={12} md={6}><Form.Item name="shippingFlatRate" label={t("admin_store_profile.flat_rate_label")}><InputNumber min={0} precision={2} style={{ width: "100%" }} /></Form.Item></Col>
+                      <Col xs={12} md={6}><Form.Item name="shippingFreeThreshold" label={t("admin_store_profile.free_threshold_label")}><InputNumber min={0} precision={2} style={{ width: "100%" }} /></Form.Item></Col>
+                      <Col xs={12} md={6}><Form.Item name="shippingEstDaysMin" label={t("admin_store_profile.est_days_min_label")}><InputNumber min={0} precision={0} style={{ width: "100%" }} /></Form.Item></Col>
+                      <Col xs={12} md={6}><Form.Item name="shippingEstDaysMax" label={t("admin_store_profile.est_days_max_label")}><InputNumber min={0} precision={0} style={{ width: "100%" }} /></Form.Item></Col>
                     </Row>
                     <Form.Item
                       label={t("admin_store_profile.zone_rates_label")}
@@ -965,6 +966,11 @@ export default function StoreProfileCard() {
                     <Col xs={24} md={16}>
                       <Form.Item name="emailFooterText" label={t("admin_store_profile.email_footer_label")}>
                         <Input placeholder={t("admin_store_profile.email_footer_placeholder")} maxLength={300} />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={8}>
+                      <Form.Item name="storefrontThemeColor" label={t("admin_store_profile.storefront_theme_color_label")} tooltip={t("admin_store_profile.storefront_theme_color_tooltip")}>
+                        <Input type="color" style={{ width: 64, height: 32, padding: 2, cursor: "pointer" }} />
                       </Form.Item>
                     </Col>
                   </Row>

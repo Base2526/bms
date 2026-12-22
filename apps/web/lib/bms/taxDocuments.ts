@@ -24,6 +24,7 @@ import { beginTenantTx } from "./tenant";
 import { bahtText, computeVat, unresolvedVatSkus, type VatCategory, type VatRounding, type VatSettings } from "./vat";
 import { cashRoundingDelta, isCashRounding, type CashRounding } from "@/lib/pos/cashRounding";
 import { invalidateStoreProfileCache } from "./storeProfile";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
 import { cancelQueuedTaxDocumentInTx, enqueueTaxDocument } from "./etax/queue";
 import { resolveThaiAddressCodesInTx, structuredAddressSnapshot } from "./thaiAddress";
 import {
@@ -266,7 +267,8 @@ const VAT_ROUNDING_MODES: VatRounding[] = ["BASE_FIRST", "VAT_FIRST_TRUNCATE", "
  */
 export async function updateVatSettings(
   tenantId: string,
-  input: TenantVatSettingsInput
+  input: TenantVatSettingsInput,
+  actor?: AuditActorInput
 ): Promise<TenantVatSettings> {
   const rate = Number(input.vatRate);
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
@@ -285,7 +287,15 @@ export async function updateVatSettings(
     throw new Error("ขณะนี้ระบบรองรับเฉพาะราคาที่รวม VAT แล้ว เพราะทุกช่องทางเก็บเงินตามราคาสินค้าโดยไม่บวก VAT เพิ่ม");
   }
 
-  await query(
+  const client = await getClient();
+  let after: TenantVatSettings;
+  try {
+    await beginTenantTx(client, tenantId);
+    const reader = { query: client.query.bind(client) as unknown as typeof query };
+    // Lock the profile row so the before snapshot in the audit is the row this write replaces.
+    await client.query(`SELECT 1 FROM bms_store_profile WHERE tenant_id = $1 FOR UPDATE`, [tenantId]);
+    const before = await getVatSettings(tenantId, reader);
+    await client.query(
     `INSERT INTO bms_store_profile (
        tenant_id, vat_registered, price_includes_vat, vat_rate, vat_rounding,
        calendar_era, abbreviated_tax_invoice_approved, cash_rounding, pos_blind_close
@@ -311,10 +321,26 @@ export async function updateVatSettings(
       input.cashRounding,
       Boolean(input.blindClose),
     ]
-  );
+    );
+    after = await getVatSettings(tenantId, reader);
+    if (actor) {
+      // These values change customer tax documents: who changed what commits with the change.
+      await insertAuditInTx(client, {
+        tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
+        action: "tax.setting.update", target: tenantId, targetKind: "store_profile",
+        meta: { before, after },
+      });
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw err;
+  } finally {
+    client.release();
+  }
   // โปรไฟล์ร้านอยู่แถวเดียวกันและถูก cache ไว้ — ไม่ล้างแล้วหน้าอื่นจะเห็นค่าเก่า
   await invalidateStoreProfileCache(tenantId);
-  return getVatSettings(tenantId);
+  return after;
 }
 
 type OrderLineForVat = {
@@ -358,7 +384,13 @@ async function loadOrderLinesInTx(client: PoolClient, tenantId: string, orderId:
             vat_category,
             unit_amount * qty AS amount,
             FALSE AS discount_eligible
-       FROM bms_order_extra_lines WHERE tenant_id = $1 AND order_id = $2`,
+       FROM bms_order_extra_lines WHERE tenant_id = $1 AND order_id = $2
+      UNION ALL
+      SELECT 'OPEN:' || id AS product_sku,
+             vat_category,
+             line_amount AS amount,
+             FALSE AS discount_eligible
+        FROM bms_order_open_items WHERE tenant_id = $1 AND order_id = $2`,
     [tenantId, orderId]
   );
   return res.rows.map((r: any) => ({
@@ -772,7 +804,7 @@ export async function issueCreditNote(args: {
    * รายการที่คืนจริง (orderItemId + ยอด) — ถ้าให้มา จะแยก VAT จากของที่คืนจริง
    * ไม่ให้มา = แบ่งตามสัดส่วนของบิลเดิม ซึ่งผิดเมื่อคืนเฉพาะของยกเว้น VAT
    */
-  returnedItems?: Array<{ orderItemId: number; refundAmount: number }>;
+  returnedItems?: Array<{ orderItemId: string | number; refundAmount: number }>;
 }): Promise<CreditNoteResult> {
   const { tenantId, orderId } = args;
   const amount = Math.round((Number(args.amount) + Number.EPSILON) * 100) / 100;
@@ -835,20 +867,23 @@ export async function issueCreditNote(args: {
     let exempt: number;
     let vat: number;
 
-    const itemIds = (args.returnedItems ?? []).map((i) => i.orderItemId);
+    const itemIds = (args.returnedItems ?? []).map((i) => String(i.orderItemId));
     const byLine = itemIds.length > 0
-      ? await client.query<{ id: number; vat_category: string }>(
+      ? await client.query<{ id: string; vat_category: string }>(
           `SELECT id, vat_category FROM bms_order_items
-            WHERE tenant_id = $1 AND order_id = $2 AND id = ANY($3::bigint[])`,
+            WHERE tenant_id = $1 AND order_id = $2 AND id = ANY($3::bigint[])
+           UNION ALL
+           SELECT -id AS id, vat_category FROM bms_order_open_items
+            WHERE tenant_id = $1 AND order_id = $2 AND -id = ANY($3::bigint[])`,
           [tenantId, orderId, itemIds]
         )
       : null;
 
     if (byLine && byLine.rowCount === itemIds.length) {
-      const catById = new Map(byLine.rows.map((r) => [Number(r.id), r.vat_category]));
+      const catById = new Map(byLine.rows.map((r) => [String(r.id), r.vat_category]));
       let taxableGross = 0;
       for (const it of args.returnedItems ?? []) {
-        if (catById.get(it.orderItemId) !== "N") taxableGross += Number(it.refundAmount);
+        if (catById.get(String(it.orderItemId)) !== "N") taxableGross += Number(it.refundAmount);
       }
       taxable = Math.round(taxableGross * 100) / 100;
       exempt = Math.round((amount - taxable) * 100) / 100;
@@ -1018,6 +1053,14 @@ export async function getFullTaxInvoiceView(
     lines.push({ sku: "", name: row.label, size: "", qty: Number(row.qty), unit: "หน่วย",
       unitPrice: Number(row.unit_amount), amount: Math.round(Number(row.qty) * Number(row.unit_amount) * 100) / 100 });
   }
+  const openItems = await reader.query<any>(
+    `SELECT label,qty,unit_amount,line_amount FROM bms_order_open_items
+      WHERE tenant_id=$1 AND order_id=$2 ORDER BY id`, [tenantId, d.order_id]
+  );
+  for (const row of openItems.rows) {
+    lines.push({ sku: "", name: row.label, size: "", qty: Number(row.qty), unit: "ชิ้น",
+      unitPrice: Number(row.unit_amount), amount: Number(row.line_amount) });
+  }
   const subtotal = Math.round(lines.reduce((sum: number, line: any) => sum + line.amount, 0) * 100) / 100;
   const taxableAmount = Number(d.taxable_amount);
   const exemptAmount = Number(d.exempt_amount);
@@ -1155,6 +1198,17 @@ export async function getCreditNoteView(
         [tenantId, returnRef, d.order_id]
       )
     : { rows: [] as any[] };
+  const openReturnItems = returnRef
+    ? await reader.query<any>(
+        `SELECT ri.qty,ri.refund_amount,oi.label AS item_name
+           FROM bms_pos_return_open_items ri
+           JOIN bms_pos_returns pr ON pr.tenant_id=ri.tenant_id AND pr.id=ri.pos_return_id
+           JOIN bms_order_open_items oi ON oi.tenant_id=ri.tenant_id AND oi.id=ri.order_open_item_id
+          WHERE ri.tenant_id=$1 AND ri.pos_return_id=$2 AND pr.order_id=$3
+          ORDER BY ri.id`,
+        [tenantId, returnRef, d.order_id]
+      )
+    : { rows: [] as any[] };
   const lines = items.rows.map((row: any) => ({
     name: row.item_name,
     size: row.size ?? "",
@@ -1162,6 +1216,10 @@ export async function getCreditNoteView(
     unit: row.pack_unit_name ?? "หน่วย",
     amount: Number(row.refund_amount),
   }));
+  for (const row of openReturnItems.rows) {
+    lines.push({ name: row.item_name, size: "", qty: Number(row.qty), unit: "ชิ้น",
+      amount: Number(row.refund_amount) });
+  }
 
   const figures = creditNoteFigures({
     originalTotal: Number(d.original_total ?? d.original_grand_total),

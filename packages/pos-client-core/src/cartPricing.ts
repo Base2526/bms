@@ -11,8 +11,10 @@
  * ก่อนไฟล์นี้ แอปคิด `qty × unitPrice` ล้วน ๆ → ร้านที่ตั้งราคาส่ง (8.1) โปรโมชัน (8.7)
  * หรือเปิดปัดเศษเงินสด (7.95) **ขายจากมือถือไม่ได้เลยสักบิล**
  *
- * ไฟล์นี้ตั้งใจไม่ import อะไรเลย (แบบ cartLine.ts / shiftMath.ts) — เทสได้โดยไม่ต้องมี React
+ * ใช้เฉพาะโมดูลคำนวณภายในแพ็กเกจ จึงทดสอบได้โดยไม่ต้องมี React
  */
+
+import { crossSkuGiftPricing, normalizeCrossSkuPromotion, type CrossSkuPromotion } from './crossSkuPromotion.js';
 
 export type PriceTier = {
   /** ซื้อครบกี่หน่วยฐานถึงได้ราคานี้ */
@@ -24,8 +26,6 @@ export type PriceTier = {
   unitPrice?: number | null;
   discountPct?: number | null;
 };
-
-import { crossSkuGiftPricing, normalizeCrossSkuPromotion, type CrossSkuPromotion } from './crossSkuPromotion';
 
 export type Promotion =
   | CrossSkuPromotion
@@ -271,7 +271,11 @@ function resolveLine(line: PricedCartLine): ResolvedLine {
     baseUnits,
     // บรรทัดชั่งขายถูก canonicalize เป็น packCode BASE ที่ packQty = จำนวนหน่วยฐาน
     soldUnits: scale ? baseUnits : packQty,
-    fixedPack: !scale && isFixedPricePack(line.packCode),
+    // A verified scale label with no tier/promotion is priced per physical label.
+    // Repeated labels round separately; multiplying a fractional per-gram rate
+    // by their combined grams can differ by one satang from the server.
+    fixedPack: (!scale && isFixedPricePack(line.packCode))
+      || (scale && !(line.priceTiers?.length) && !line.promotion),
     tiers: normalizePriceTiers(line.priceTiers),
     promotion: line.promotion ?? null,
   };

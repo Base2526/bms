@@ -4,7 +4,7 @@ import { requireAuth } from "@/lib/auth";
 import { getDashboard, getInventoryActionCenter, getOperationalAlerts } from "@/lib/bms/dashboard";
 import { getInventoryAnomalies } from "@/lib/bms/inventoryAnomalies";
 import { getInventoryForecastAccuracy } from "@/lib/bms/inventoryIntelligence";
-import { listLocationsForUser, userCanAccessLocation, userHasLocationScope } from "@/lib/bms/locations";
+import { allowedLocationIdsForUser, listLocationsForUser, userCanAccessLocation, userHasLocationScope } from "@/lib/bms/locations";
 import { getAiFailureSummary } from "@/lib/bms/aiUsage";
 import { getTenantId } from "@/lib/bms/tenant";
 import {
@@ -16,7 +16,9 @@ import {
   setRolePermissions,
 } from "@/lib/bms/permissions";
 import { audit, listAudit } from "@/lib/bms/audit";
-import { getActionMetrics, listActions, recordDemandEvent, refreshActions, transitionAction, upsertInventoryPolicy } from "@/lib/bms/actionCenter";
+import { listAuditTimeline, type AuditTimelineFilter } from "@/lib/bms/auditTimeline";
+import { requirePlatformAdmin } from "@/lib/bms/platform";
+import { getActionMetrics, getActionSourceType, listActions, listActionSourceWorkQueue, recordDemandEvent, refreshActions, transitionAction, upsertInventoryPolicy } from "@/lib/bms/actionCenter";
 
 // จัดการ RBAC ได้เฉพาะ Administrator (super)
 function requireSuper(ctx: any) {
@@ -28,15 +30,31 @@ function requireSuper(ctx: any) {
   }
 }
 
+/** Aggregate Action Center and operational/AI health summaries lack safe branch attribution. */
+async function requireWholeShopDashboard(ctx: any): Promise<string> {
+  const tenantId = getTenantId(ctx);
+  const actor = String(requireAuth(ctx).author_id);
+  if ((await allowedLocationIdsForUser(tenantId, actor)) !== null) {
+    throw new GraphQLError("ข้อมูลส่วนนี้เป็นยอดรวมทั้งร้านและยังแยกตามสิทธิ์สาขาไม่ได้", {
+      extensions: { code: "FORBIDDEN", http: { status: 403 } },
+    });
+  }
+  return tenantId;
+}
+
 export const bmsDashboardResolvers = {
   Query: {
     async bmsDashboard(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getDashboard(getTenantId(ctx));
+      const tenantId = getTenantId(ctx);
+      const actor = String(requireAuth(ctx).author_id);
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actor);
+      return getDashboard(tenantId, allowedLocationIds);
     },
     async bmsOperationalAlerts(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getOperationalAlerts(getTenantId(ctx));
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return getOperationalAlerts(tenantId);
     },
     async bmsInventoryActionCenter(
       _p: unknown,
@@ -79,18 +97,45 @@ export const bmsDashboardResolvers = {
     },
     async bmsAiFailureSummary(_p: unknown, args: { days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getAiFailureSummary(getTenantId(ctx), args.days ?? 7);
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return getAiFailureSummary(tenantId, args.days ?? 7);
     },
     async bmsActions(_p: unknown, args: { limit?: number; group?: string; offset?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      const tenantId = await requireWholeShopDashboard(ctx);
       if (!["ALL", "NEW", "ACCEPTED", "HISTORY"].includes(args.group ?? "ALL") || (args.offset ?? 0) < 0) {
         throw new GraphQLError("invalid action filter", { extensions: { code: "BAD_USER_INPUT" } });
       }
-      return listActions(getTenantId(ctx), args.limit ?? 50, args.group ?? "ALL", args.offset ?? 0);
+      const perms = await loadPermissions(ctx);
+      const allowedSources = [
+        ...(perms.has("payment.view") ? ["PAYMENT_SLIP"] : []),
+        ...(perms.has("order.view") ? ["PACKING_ORDER"] : []),
+      ];
+      return listActions(tenantId, args.limit ?? 50, args.group ?? "ALL", args.offset ?? 0, allowedSources);
+    },
+    async bmsActionSourceWorkQueue(_p: unknown, args: {
+      group?: string; locationId?: string | null; ownerId?: string | null;
+      dueBefore?: string | null; limit?: number; offset?: number;
+    }, ctx: any) {
+      await requirePermission(ctx, "report.view");
+      const tenantId = getTenantId(ctx);
+      const actor = String(requireAuth(ctx).author_id);
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actor);
+      const perms = await loadPermissions(ctx);
+      const allowedSourceTypes = [
+        ...(perms.has("payment.view") ? ["PAYMENT_SLIP"] : []),
+        ...(perms.has("order.view") ? ["PACKING_ORDER"] : []),
+      ];
+      const [page, locations] = await Promise.all([
+        listActionSourceWorkQueue({ tenantId, allowedLocationIds, allowedSourceTypes, ...args }),
+        listLocationsForUser(tenantId, actor),
+      ]);
+      return { ...page, locations };
     },
     async bmsActionMetrics(_p: unknown, args: { days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
-      return getActionMetrics(getTenantId(ctx), args.days ?? 30);
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return getActionMetrics(tenantId, args.days ?? 30);
     },
     // สิทธิ์ของ admin ปัจจุบัน (สำหรับ UI ซ่อน/แสดงปุ่ม)
     async myBmsPermissions(_p: unknown, _a: unknown, ctx: any) {
@@ -107,17 +152,52 @@ export const bmsDashboardResolvers = {
       requireSuper(ctx);
       return listAudit(getTenantId(ctx), args.limit ?? 100);
     },
+    async bmsAuditTimeline(_p: unknown, args: { filter?: AuditTimelineFilter; platformGlobal?: boolean }, ctx: any) {
+      if (args.platformGlobal === true) await requirePlatformAdmin(ctx);
+      else if (ctx?.admin?.role === "Administrator") requireSuper(ctx);
+      else await requirePlatformAdmin(ctx);
+      const tenantId = args.platformGlobal === true ? null : ctx?.admin?.tenant_id ?? null;
+      if (!tenantId) await requirePlatformAdmin(ctx);
+      const page = await listAuditTimeline(tenantId, args.filter ?? {});
+      return {
+        ...page,
+        nodes: page.nodes.map((row) => ({ ...row, actorUserId: row.actor_user_id })),
+      };
+    },
   },
   Mutation: {
     async bmsRefreshActions(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "action.manage");
-      return refreshActions(getTenantId(ctx));
+      const tenantId = await requireWholeShopDashboard(ctx);
+      return refreshActions(tenantId);
     },
     async bmsTransitionAction(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "action.manage");
+      const tenantId = await requireWholeShopDashboard(ctx);
       const actor = String(requireAuth(ctx).author_id);
+      const sourceType = await getActionSourceType(tenantId, args.id);
+      if (sourceType === "PAYMENT_SLIP") await requirePermission(ctx, "payment.view");
+      if (sourceType === "PACKING_ORDER") await requirePermission(ctx, "order.view");
       try {
-        return await transitionAction(getTenantId(ctx), args.id, actor, args.status, args.reason, args.ownerId, args.measuredOutcome);
+        return await transitionAction(tenantId, args.id, actor, args.status, args.reason, args.ownerId, args.measuredOutcome);
+      } catch (err: any) {
+        throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } });
+      }
+    },
+    async bmsTransitionActionSource(_p: unknown, args: any, ctx: any) {
+      await requirePermission(ctx, "action.manage");
+      if (!["ACCEPTED", "COMPLETED"].includes(args.status))
+        throw new GraphQLError("invalid source action transition", { extensions: { code: "BAD_USER_INPUT" } });
+      const tenantId = getTenantId(ctx);
+      const actor = String(requireAuth(ctx).author_id);
+      const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actor);
+      const sourceType = await getActionSourceType(tenantId, args.id);
+      if (sourceType === "PAYMENT_SLIP") await requirePermission(ctx, "payment.view");
+      else if (sourceType === "PACKING_ORDER") await requirePermission(ctx, "order.view");
+      else throw new GraphQLError("source action not found", { extensions: { code: "BAD_USER_INPUT" } });
+      try {
+        return await transitionAction(tenantId, args.id, actor, args.status, null,
+          null, null, { allowedLocationIds });
       } catch (err: any) {
         throw new GraphQLError(err?.message || "failed", { extensions: { code: "BAD_USER_INPUT" } });
       }

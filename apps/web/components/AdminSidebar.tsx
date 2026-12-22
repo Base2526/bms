@@ -104,6 +104,7 @@ import AdminCommandPalette from '@/components/work-assistant/AdminCommandPalette
 const Q_SIDEBAR_BOOTSTRAP = gql`
   query {
     bmsIsPlatformAdmin
+    bmsActingTenant { id }
     bmsStoreProfile {
       businessArchetype
     }
@@ -242,17 +243,25 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'overview.dashboard': <DashboardOutlined />,
   'overview.getting-started': <ThunderboltOutlined />,
   'sales.orders': <OrderedListOutlined />,
+  'sales.return-requests': <AuditOutlined />,
+  'sales.quotations': <FileTextOutlined />,
   'sales.shipment': <CarOutlined />,
   'sales.pos-shifts': <ProfileOutlined />,
   'sales.operations': <ProfileOutlined />,
+  'sales.clinic': <FileSearchOutlined />,
   'sales.kitchen': <CoffeeOutlined />,
   'sales.restaurant-floor': <ShopOutlined />,
+  'sales.restaurant-planning': <BarChartOutlined />,
+  'sales.restaurant-templates': <FileTextOutlined />,
+  'sales.retail-kiosk': <ShopOutlined />,
   'sales.delivery-platforms': <CloudOutlined />,
   'platform.delivery-provider-settings': <ApiOutlined />,
   'platform.master-data': <DatabaseOutlined />,
   'sales.board-game': <AppstoreOutlined />,
   'sales.pos-manual': <ReadOutlined />,
   'inventory.products': <ShoppingCartOutlined />,
+  'inventory.product-specs': <ProfileOutlined />,
+  'inventory.weighted-prices': <ProfileOutlined />,
   'inventory.stock-models': <BuildOutlined />,
   'inventory.product-packs': <ScanOutlined />,
   'inventory.product-labels': <PrinterOutlined />,
@@ -272,10 +281,12 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'customers.promotions': <GiftOutlined />,
   'customers.followup-rules': <BranchesOutlined />,
   'customers.followup-queue': <ClockCircleOutlined />,
+  'customers.retention-campaigns': <MessageOutlined />,
   'finance.payment': <DollarOutlined />,
   'finance.receivables': <AuditOutlined />,
   'finance.tax-documents': <FileTextOutlined />,
   'finance.expenses': <AuditOutlined />,
+  'finance.payroll': <DollarOutlined />,
   'finance.bank-reconciliation': <BankOutlined />,
   'finance.commission': <PercentageOutlined />,
   'finance.reports': <BarChartOutlined />,
@@ -294,6 +305,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'settings.revisions': <HistoryOutlined />,
   'settings.audit': <ProfileOutlined />,
   'settings.billing': <CreditCardOutlined />,
+  'settings.ai-history': <FileTextOutlined />,
   'settings.ai-quality': <FundViewOutlined />,
   'settings.playground': <ExperimentOutlined />,
   'settings.support-diagnostics': <CustomerServiceOutlined />,
@@ -317,6 +329,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'platform.auth-settings': <KeyOutlined />,
   'platform.app-downloads': <DownloadOutlined />,
   'platform.system-health': <HeartOutlined />,
+  'platform.ui-journeys': <PartitionOutlined />,
   'platform.env': <EnvironmentOutlined />,
   'platform.sql-console': <CodeOutlined />,
   'platform.fake-data': <ThunderboltOutlined />,
@@ -500,6 +513,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
     can,
     isPlatformAdmin,
     isAdministrator,
+    hasActingTenant: Boolean(bootstrapData?.bmsActingTenant?.id),
     archetype: bootstrapData?.bmsStoreProfile?.businessArchetype ?? null,
     kitchenBoardEnabled,
     wastageEnabled: bootstrapData?.bmsWastageEnabled === true,
@@ -681,7 +695,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
         {!mini && (
           <Link href="/admin" style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--app-text)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden' }}>
             <ShopOutlined />
-            <span>BMS</span>
+            <span>BMS POS+</span>
           </Link>
         )}
         {!inDrawer && (
@@ -959,7 +973,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
             style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--app-text)', fontWeight: 600 }}
           >
             <ShopOutlined />
-            <span>BMS</span>
+            <span>BMS POS+</span>
           </Link>
           {canViewInbox && alerts > 0 && (
             <Link href="/admin/inbox" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>

@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { existsSync } from "node:fs";
 
 import { getMessage } from "../apps/web/i18n/index.ts";
 import {
   flowEdges,
   flowNodes,
   flowScenarios,
-  realFlowRoutes,
+  getFlowTransition,
+  isFlowNodeRelevant,
 } from "../apps/web/components/marketing/flow/flowData.ts";
+import { flowDetails } from "../apps/web/components/marketing/flow/flowDetails.ts";
+import { getLesson } from "../apps/web/lib/learning/catalog.ts";
+import { localizedPublicPath } from "../apps/web/lib/publicSeo.ts";
 
 const ids = new Set(flowNodes.map((node) => node.id));
 const forbiddenProviders = [
@@ -16,6 +21,12 @@ const forbiddenProviders = [
 
 test("BMS flow node ids are unique", () => {
   assert.equal(ids.size, flowNodes.length);
+});
+
+test("homepage summary keeps all six modules and all five outcomes", () => {
+  const shown = flowNodes.filter((node) => node.compact);
+  assert.equal(shown.filter((node) => node.group === "module").length, 6);
+  assert.equal(shown.filter((node) => node.group === "output").length, 5);
 });
 
 test("BMS flow edges and scenarios reference existing nodes", () => {
@@ -28,8 +39,58 @@ test("BMS flow edges and scenarios reference existing nodes", () => {
   }
 });
 
-test("compact flow never exposes a planned feature", () => {
-  assert.equal(flowNodes.some((node) => node.compact && node.status === "planned"), false);
+test("unavailable intake is labeled and cannot feed the live flow", () => {
+  const unavailable = flowNodes.filter((node) => node.status === "planned");
+  assert.deepEqual(unavailable.map((node) => node.id), ["in-grabfood", "in-lineman"]);
+  assert.equal(flowEdges.some((edge) => edge.from === "in-lineman"), false);
+  assert.equal(getMessage("th", "bmsFlow.status.planned"), "ยังไม่เปิด");
+  assert.equal(getMessage("en", "bmsFlow.status.planned"), "Not available");
+  assert.equal(flowNodes.find((node) => node.id === "in-grabfood")?.status, "planned");
+  assert.equal(flowNodes.find((node) => node.id === "in-kiosk")?.status, "pilot");
+});
+
+test("the three entry groups converge at confirmation without implying a sequence", () => {
+  const sources = ["ai-inbox", "intake-accept", "cloud-pos"];
+  for (const from of sources) {
+    assert.ok(flowEdges.some((edge) => edge.from === from && edge.to === "confirm"), `${from} must enter confirmation`);
+  }
+  assert.equal(flowEdges.some((edge) => sources.includes(edge.from) && sources.includes(edge.to)), false);
+});
+
+test("shop filters distinguish the aggregate view from a specific shop", () => {
+  const node = (id: string) => flowNodes.find((item) => item.id === id)!;
+  assert.equal(isFlowNodeRelevant(node("in-kiosk"), "all"), true);
+  assert.equal(isFlowNodeRelevant(node("in-kiosk"), "restaurant"), true);
+  assert.equal(isFlowNodeRelevant(node("in-kiosk"), "pharmacy"), false);
+  assert.equal(isFlowNodeRelevant(node("o-shipping"), "restaurant"), false);
+  assert.equal(isFlowNodeRelevant(node("o-shipping"), "retail"), true);
+  assert.equal(isFlowNodeRelevant(node("pos-web"), "boardgame"), true);
+});
+
+test("customer-facing payment and pharmacy examples do not claim unconfigured or clinical AI actions", () => {
+  for (const lang of ["th", "en"] as const) {
+    const payment = getMessage(lang, "bmsFlow.scenarios.retail.step5");
+    const pharmacy = getMessage(lang, "bmsFlow.scenarios.pharmacy.step2");
+    assert.match(payment, lang === "th" ? /ร้านรองรับ/ : /shop supports/);
+    assert.match(pharmacy, lang === "th" ? /เภสัชกร/ : /pharmacist/);
+    assert.doesNotMatch(pharmacy, /AI (?:collects|approves)|AI ซักประวัติ/);
+  }
+});
+
+test("playback never invents a connection between unrelated stages", () => {
+  const restaurant = flowScenarios.find((scenario) => scenario.id === "restaurant")!;
+  assert.deepEqual(
+    getFlowTransition(restaurant.steps, 2),
+    flowEdges.find((edge) => edge.from === "intake-accept" && edge.to === "confirm"),
+  );
+  assert.equal(getFlowTransition(restaurant.steps, 5), null, "kitchen output must not appear wired to payment");
+  assert.equal(getFlowTransition(restaurant.steps, 7), null, "tax module must not appear wired to reports");
+
+  const pharmacy = flowScenarios.find((scenario) => scenario.id === "pharmacy")!;
+  assert.deepEqual(pharmacy.steps.map((step) => step.nodeId), ["ch-line", "ai-inbox", "confirm", "bms-core", "m-stock"]);
+  for (let index = 1; index < pharmacy.steps.length; index++) {
+    assert.ok(getFlowTransition(pharmacy.steps, index), `pharmacy transition ${index} must follow a directed edge`);
+  }
 });
 
 test("every BMS flow key resolves in Thai and English", () => {
@@ -56,9 +117,33 @@ test("BMS flow data contains no prohibited provider name", () => {
   for (const provider of forbiddenProviders) assert.equal(serialized.includes(provider), false, provider);
 });
 
-test("node links point only at verified public routes", () => {
-  const routes = new Set<string>(realFlowRoutes);
-  for (const node of flowNodes) if (node.href) assert.ok(routes.has(node.href), node.href);
+test("every selectable node has bilingual detail and an exact existing destination", () => {
+  assert.deepEqual(Object.keys(flowDetails).sort(), [...ids].sort());
+  const publicPages = new Set(["/live-dashboard", "/ai-business-system"]);
+  const dedicatedTemplate = new URL("../apps/web/app/(main)/how-it-works/details/[id]/page.tsx", import.meta.url);
+  assert.ok(existsSync(dedicatedTemplate));
+  for (const node of flowNodes) {
+    const detail = flowDetails[node.id];
+    assert.equal(node.href, detail.href);
+    assert.ok(node.href.startsWith("/") && !node.href.startsWith("/admin/"), node.id);
+    for (const lang of ["th", "en"] as const) {
+      for (const field of ["step", "actors", "requirements"] as const) {
+        assert.ok(detail[lang][field].trim().length >= 20, `${node.id} ${lang} ${field}`);
+      }
+      const localized = localizedPublicPath(node.href, lang);
+      assert.ok(localized === node.href || localized.startsWith(`/${lang}/`), `${node.id} ${lang} destination`);
+    }
+    if (node.href.startsWith("/learn/guides/")) {
+      const lesson = getLesson(node.href.slice("/learn/guides/".length));
+      assert.ok(lesson, node.href);
+      assert.ok(lesson.title.th && lesson.title.en && lesson.summary.th && lesson.summary.en, node.href);
+    } else if (node.href.startsWith("/how-it-works/details/")) {
+      assert.equal(node.href, `/how-it-works/details/${node.id}`);
+    } else {
+      assert.ok(publicPages.has(node.href), node.href);
+      assert.ok(existsSync(new URL(`../apps/web/app/(main)${node.href}/page.tsx`, import.meta.url)), node.href);
+    }
+  }
 });
 
 
@@ -100,6 +185,7 @@ test("flow diagram draws no dashed strokes", async () => {
   const css = readFileSync(new URL("../apps/web/components/marketing/flow/BmsFlowDiagram.module.css", import.meta.url), "utf8");
   const tsx = readFileSync(new URL("../apps/web/components/marketing/flow/BmsFlowDiagram.tsx", import.meta.url), "utf8");
   assert.equal(/stroke-dasharray|strokeDasharray|\bdashed\b/.test(css + tsx), false, "dashed stroke found");
+  assert.equal(/<marker\b|markerEnd=|marker-end:/.test(css + tsx), false, "flow lines must not have arrowheads");
 });
 
 test("detail panel can stick: the flow section clips instead of becoming a scroll container", async () => {
