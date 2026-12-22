@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { calculateRestaurantLaunchProjection, normalizeRestaurantLaunchInput, type RestaurantLaunchProjection } from "./restaurantLaunchPlanning";
 import type { ReportDoc } from "./documentGenerator";
+import { launchLabel, launchLabels } from "./restaurantLaunchLabels";
 
 const safeCell = (value: unknown) => {
   const text = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 1000);
@@ -37,8 +38,8 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
     [label("วันเปิดต่อเดือน", "Open days per month"), input.openDaysPerMonth ?? label("ยังไม่ทราบ", "Unknown")],
     [label("การเติบโตยอดขายต่อเดือน (%)", "Monthly sales growth (%)"), safeCell(input.monthlyGrowthPercent)],
     [label("ต้นทุนผันแปรต่อยอดขาย (%)", "Variable cost rate (%)"), safeCell(input.variableCostPercent)],
-    [label("ตรวจค่าใช้จ่ายครั้งเดียวแล้ว", "One-time costs reviewed"), input.oneTimeCostsReviewed ? "Yes" : "No"],
-    [label("ตรวจค่าใช้จ่ายประจำแล้ว", "Recurring costs reviewed"), input.monthlyCostsReviewed ? "Yes" : "No"],
+    [label("ตรวจค่าใช้จ่ายครั้งเดียวแล้ว", "One-time costs reviewed"), input.oneTimeCostsReviewed ? label("ใช่", "Yes") : label("ไม่", "No")],
+    [label("ตรวจค่าใช้จ่ายประจำแล้ว", "Recurring costs reviewed"), input.monthlyCostsReviewed ? label("ใช่", "Yes") : label("ไม่", "No")],
     [label("ที่มาสมมติฐาน", "Assumption source"), safeCell(input.assumptionSource)],
     [],
     [label("ค่าใช้จ่ายเปิดร้านและประจำ", "Opening and recurring costs")],
@@ -57,10 +58,10 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
 
   const cashRows: unknown[][] = [
     [label("ประมาณการจากการคำนวณของ BMS", "BMS server-calculated projection")],
-    [label("สถานะ", "Status"), projection.status],
+    [label("สถานะ", "Status"), launchLabel(projection.status, args.language)],
     [label("สกุลเงิน", "Currency"), args.currency],
-    [label("เหตุที่ข้อมูลไม่ครบ", "Incomplete reasons"), safeCell(projection.incompleteReasons.join(", "))],
-    [label("สถานะเงินทุนหมุนเวียน", "Working-capital status"), projection.runwayStatus],
+    [label("เหตุที่ข้อมูลไม่ครบ", "Incomplete reasons"), launchLabels(projection.incompleteReasons, args.language)],
+    [label("สถานะเงินทุนหมุนเวียน", "Working-capital status"), launchLabel(projection.runwayStatus, args.language)],
     [label("เดือนแรกที่ต่ำกว่าเป้า", "First month below target"), projection.runwayMonths ?? label("ยังไม่ทราบ", "Unknown")],
     [],
     [label("เดือน", "Month"), label("ยอดขายประมาณการ", "Estimated sales"), label("ต้นทุนขายประมาณการ", "Estimated cost of sales"),
@@ -139,7 +140,7 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
       [label("ผลคำนวณเมนูจากเซิร์ฟเวอร์ BMS", "BMS server-calculated menu results")],
       [label("สูตร", "Recipe"), safeCell(estimate.recipeId), label("เวอร์ชันสูตร", "Recipe version"), estimate.recipeVersion ?? label("ยังไม่ทราบ", "Unknown")],
       [label("เวลาคำนวณ", "Calculated at"), safeCell(estimate.calculatedAt ?? label("ยังไม่ทราบ", "Unknown")),
-        label("สถานะต้นทุนสูตร", "Recipe cost status"), safeCell(estimate.status ?? "UNKNOWN")],
+        label("สถานะต้นทุนสูตร", "Recipe cost status"), safeCell(launchLabel(estimate.status ?? "UNKNOWN", args.language))],
       [label("ฐานต้นทุน", "Cost basis"), safeCell(estimate.costBasis ?? plan.costBasis ?? "CATALOG"),
         label("ต้นทุนต่อหน่วยสูตร", "Recipe cost / unit"), moneyCell(estimate.totalUnitCost, label("ยังไม่ทราบ", "Unknown"))],
       [label("ค่าใช้จ่ายคงที่/วัน", "Daily fixed cost"), moneyCell(plan.dailyFixedCost, label("ยังไม่ทราบ", "Unknown")),
@@ -185,24 +186,24 @@ export function launchEconomicsRows(projection: RestaurantLaunchProjection, lang
   const e = projection.economics;
   if (!e) return [[label("สถานะ", "Status"), label("บันทึกแผนใหม่เพื่อคำนวณ", "Save the plan again to calculate")]];
   return [
-    [label("สถานะ", "Status"), e.status],
+    [label("สถานะ", "Status"), launchLabel(e.status, language)],
     [label("อัตรากำไรส่วนเกิน (%)", "Contribution margin (%)"), v(e.contributionMarginPercent)],
     [label("ค่าใช้จ่ายคงที่เดือนแรก", "Opening-month fixed costs"), v(e.openingMonthFixedCosts)],
     [label("ยอดขายคุ้มทุนต่อเดือน", "Break-even sales per month"), v(e.breakEvenSalesPerMonth)],
     [label("จำนวนบิลคุ้มทุนต่อวัน", "Break-even transactions per day"), v(e.breakEvenTransactionsPerDay)],
     [label("กำไรจากการดำเนินงานเดือนแรก", "First-month operating profit"), v(e.firstMonthOperatingProfit)],
     [label("กำไรจากการดำเนินงานเดือนสุดท้าย", "Last-month operating profit"), v(e.lastMonthOperatingProfit)],
-    [label("ฐานคืนทุน", "Payback basis"), e.paybackBasis ?? unknown],
+    [label("ฐานคืนทุน", "Payback basis"), e.paybackBasis ? launchLabel(e.paybackBasis, language) : unknown],
     [label("จำนวนเงินที่ต้องคืนทุน", "Amount to recover"), v(e.paybackAmount)],
-    [label("สถานะคืนทุน", "Payback status"), e.paybackStatus],
+    [label("สถานะคืนทุน", "Payback status"), launchLabel(`PAYBACK_${e.paybackStatus}`, language)],
     [label("คืนทุนในเดือนที่", "Payback month"), v(e.paybackMonth)],
     [label("รอบที่นั่งต่อวัน", "Seat turns per day"), v(e.seatTurnsPerDay)],
     [label("รับลูกค้าได้สูงสุดต่อวัน", "Guest capacity per day"), v(e.guestCapacityPerDay)],
     [label("การใช้ที่นั่งเดือนแรก (%)", "Opening seat utilisation (%)"), v(e.openingUtilisationPercent)],
     [label("การใช้ที่นั่งสูงสุด (%)", "Peak seat utilisation (%)"), v(e.peakUtilisationPercent)],
     [label("การใช้ที่นั่ง ณ จุดคุ้มทุน (%)", "Break-even seat utilisation (%)"), v(e.breakEvenUtilisationPercent)],
-    [label("สถานะความจุ", "Capacity status"), e.capacityStatus],
-    [label("ข้อมูลที่ยังขาด", "Missing evidence"), e.reasons.length ? e.reasons.join(", ") : "—"],
+    [label("สถานะความจุ", "Capacity status"), launchLabel(e.capacityStatus, language)],
+    [label("ข้อมูลที่ยังขาด", "Missing evidence"), e.reasons.length ? launchLabels(e.reasons, language) : "—"],
   ];
 }
 
@@ -219,8 +220,8 @@ export function buildRestaurantLaunchReportDoc(args: { input: unknown; planTitle
     meta: [
       { label: label("สกุลเงิน", "Currency"), value: args.currency },
       { label: label("เดือนเริ่ม", "Start month"), value: input.startMonth },
-      { label: label("สถานะกระแสเงินสด", "Cash-flow status"), value: projection.status },
-      { label: label("เงินทุนหมุนเวียน", "Runway"), value: projection.runwayStatus },
+      { label: label("สถานะกระแสเงินสด", "Cash-flow status"), value: launchLabel(projection.status, args.language) },
+      { label: label("เงินทุนหมุนเวียน", "Runway"), value: launchLabel(projection.runwayStatus, args.language) },
       { label: label("ที่มาสมมติฐาน", "Assumption source"), value: input.assumptionSource },
       { label: label("ข้อจำกัด", "Limits"), value: label("ประมาณการจากสมมติฐานที่เจ้าของกรอก ไม่ใช่ผลจริงหรือคำแนะนำทางการเงิน",
         "Estimate from the owner's assumptions; not actual results or financial advice") },

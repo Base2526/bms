@@ -7257,7 +7257,8 @@ const th = {
     baseline_from: "ตั้งแต่", baseline_to: "ถึง", baseline_load: "ดึงตัวเลขจริง", baseline_use: "ใช้เป็นสมมติฐาน", baseline_used: "คัดลอกค่าลงฟอร์มแล้ว — ตรวจก่อนบันทึก",
     sales_days: "วันที่มียอดขาย", orders: "ออเดอร์ที่ชำระ", net_revenue: "รายได้สุทธิ", cost_of_sales: "ต้นทุนขาย", cost_incomplete: "ยังไม่ครบ", checks: "บิลโต๊ะที่ชำระ", guests: "จำนวนลูกค้า",
     table_minutes: "เวลานั่งเฉลี่ย (นาที)", suggested: "ค่าที่แนะนำ", baseline_source: "ยอดขายจริงใน BMS {from}–{to} สาขา {branch}", baseline_truncated: "แสดงเฉพาะ 20 สาขาแรก",
-    pdf: "สรุป PDF",
+    baseline_caveat: "ผลในอดีตจากออเดอร์ การคืนเงิน และต้นทุน ณ เวลาขายใน BMS รายได้ไม่รวมค่าส่ง ต้นทุนขายไม่รวมค่าแรง ค่าเช่า ค่าส่ง และค่าธรรมเนียมบัตร ตรวจทุกค่าก่อนบันทึก",
+    pdf: "สรุป PDF", saved_at: "บันทึกเมื่อ",
   },
   restaurant_price_plan: {
     title: "จำลองราคาและจุดคุ้มทุน", scope: "ใช้วางแผนเท่านั้น — ไม่บันทึกราคาขาย บิล สต็อก หรือรายการบัญชี",

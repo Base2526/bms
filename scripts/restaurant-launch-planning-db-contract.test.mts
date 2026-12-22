@@ -40,6 +40,9 @@ test("restaurant launch migration is idempotent and planning versions, RLS, bran
     const history = await listRestaurantLaunchScenarioHistory(fixture.tenant, fixture.actor, saved.scenarioId!);
     assert.equal(history.length, 1);
     assert.equal(history[0].version, 1);
+    // String fields must be ISO text, never a pg Date (which GraphQL would send as epoch milliseconds).
+    for (const at of [history[0].createdAt, plans[0].createdAt, plans[0].updatedAt, plans[0].scenarios[0].updatedAt])
+      assert.match(String(at), /^\d{4}-\d{2}-\d{2}T/);
 
     const conflict = await saveRestaurantLaunchScenario({ ...args, scenarioId: saved.scenarioId, planId: saved.planId, expectedVersion: 0, requestId: randomUUID() });
     assert.equal(conflict.status, "VERSION_CONFLICT");
