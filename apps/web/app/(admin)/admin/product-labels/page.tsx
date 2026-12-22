@@ -23,13 +23,13 @@ import { checkBarcode } from "@/lib/bms/barcode";
 const Q_PRODUCTS = gql`
   query LabelProducts($search: String, $limit: Int) {
     bmsProducts(search: $search, limit: $limit) {
-      items { sku name price barcode }
+      items { sku name price sellingPriceUnset barcode }
       total
     }
   }
 `;
 
-type Row = { sku: string; name: string; price: number; barcode: string | null };
+type Row = { sku: string; name: string; price: number; sellingPriceUnset?: boolean; barcode: string | null };
 
 /**
  * บาร์โค้ด EAN เป็น SVG
@@ -203,7 +203,8 @@ export default function ProductLabelsPage() {
             <div className="label" key={`${row.sku}-${i}`}>
               <div className="label-name">{row.name}</div>
               {row.barcode && <EanSvg code={row.barcode} />}
-              <div className="label-price">฿{Number(row.price).toLocaleString("th-TH")}</div>
+              {/* A label must not promise ฿0 for a product nobody has priced yet. */}
+              {!row.sellingPriceUnset && <div className="label-price">฿{Number(row.price).toLocaleString("th-TH")}</div>}
             </div>
           ))
         )}

@@ -132,6 +132,50 @@ test("Slack alerts claim atomically and release a failed webhook delivery", asyn
   }
 });
 
+test("a failing API route alerts once per route after three repeats, without the raw error", async () => {
+  const sent: string[] = [];
+  const claimed = new Set<unknown>();
+  let repeats = 2;
+  let countParams: unknown[] = [];
+  const { maybeAlertSlackForLog } = loadTs("apps/web/lib/log/alertSlackServer.ts", {
+    "server-only": {}, crypto: require("node:crypto"), "./sanitize": { sanitizeLogValue },
+    "@/lib/db": { query: async (sql: string, params: unknown[]) => {
+      if (sql.includes("COUNT(*)")) { countParams = params; return { rows: [{ count: repeats }] }; }
+      if (sql.includes("INSERT INTO slack_alert_dedupe")) {
+        if (claimed.has(params[0])) return { rows: [] };
+        claimed.add(params[0]);
+        return { rows: [{ last_sent_at: "2026-12-22T00:00:00Z" }] };
+      }
+      return { rows: [], rowCount: 1 };
+    } },
+  }, { fetch: async (_url: string, init: { body: string }) => { sent.push(init.body); return { ok: true, status: 200 }; } });
+  const oldWebhook = process.env.SLACK_WEBHOOK_URL;
+  process.env.SLACK_WEBHOOK_URL = "https://example.test/slack";
+  const failure = (route: string, action = "api.route.unhandled") => ({
+    level: "error", category: "api", action, message: `unhandled error: ${route}`,
+    error_message: 'invalid input syntax for type uuid: "0812345678"',
+  });
+  try {
+    await maybeAlertSlackForLog(failure("POST /api/pos/sale"));
+    assert.equal(sent.length, 0, "below the threshold");
+    repeats = 3;
+    await maybeAlertSlackForLog(failure("POST /api/pos/sale"));
+    await maybeAlertSlackForLog(failure("POST /api/pos/sale"));
+    assert.equal(sent.length, 1, "the same route alerts once");
+    assert.equal(countParams.at(-1), "unhandled error: POST /api/pos/sale", "repeats are counted per route");
+    await maybeAlertSlackForLog(failure("GET /api/files/[id]"));
+    await maybeAlertSlackForLog(failure("GET /api/files/[id]", "api.route.failed"));
+    assert.equal(sent.length, 3, "another route or kind of failure is its own alert");
+    assert.ok(sent[0].includes("POST /api/pos/sale"));
+    assert.ok(sent.every((body) => !body.includes("0812345678")), "no customer value leaves the system");
+    await maybeAlertSlackForLog({ ...failure("GET /x"), action: "api.request.rejected" });
+    assert.equal(sent.length, 3, "other api log rows stay out of Slack");
+  } finally {
+    if (oldWebhook === undefined) delete process.env.SLACK_WEBHOOK_URL;
+    else process.env.SLACK_WEBHOOK_URL = oldWebhook;
+  }
+});
+
 test("client log API validates batches and binds actor, tenant and source on the server", async () => {
   const writes: Array<{ level: string; meta: Record<string, unknown>; options: unknown }> = [];
   const { POST } = loadTs("apps/web/app/api/logs/route.ts", {

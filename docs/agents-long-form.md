@@ -599,7 +599,7 @@ cd apps/web && npm run gate
 path or a mismatch with the contract runner or explicit browser catalog. A suite that only
 runs by hand does not run. `.github/workflows/gate.yml` runs the same steps as `npm run gate`
 (release features → regression inventory → typecheck → pure → build → fixture browser smokes)
-on every PR, never DB mode. See [the browser smoke matrix](testing/browser-smoke-coverage.md) for
+on every PR, and a separate `database` job runs every DB contract with `npm run test:db:suite`. See [the browser smoke matrix](testing/browser-smoke-coverage.md) for
 the separate disposable-fixture workflow. (`apps/ws`, `packages/graphql-core`,
 `packages/realtime` each have their own `npm run build`.)
 
@@ -671,8 +671,8 @@ the separate disposable-fixture workflow. (`apps/ws`, `packages/graphql-core`,
   attribution incl. bundles and unexplained holds; `scripts/reserve-stock-db-contract.test.mts`
   covers cross-shop/cross-branch reservation, the ledger row, and rollback). Run them from
   `apps/web` with the `next-runtime-shim` import and `--test-concurrency=1`; the exact command lives
-  in [CLAUDE.local.md](../CLAUDE.local.md). `gate.yml` does **not** run this mode, so "pure is green"
-  never means the database path was exercised. Newer DB suites follow the same rule:
+  in [CLAUDE.local.md](../CLAUDE.local.md). `npm run gate` does **not** run this mode, so "pure is green"
+  never means the database path was exercised; run `npm run test:db:suite` (Docker only, no dump), as CI does. Newer DB suites follow the same rule:
   `tax-backoffice-guards-`, `tax-sales-report-`, `tax-document-numbering-`, `stock-ledger-`,
   `expense-documents-`, `delivery-platform-hardening-`, `retail-local-license-`,
   `retail-local-sample-data-`, `retail-local-onboarding-all-archetypes-`,

@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-10 (through PR #484 and migration `10.163`). The
+Entries were brought up to date on 2026-12-22 (through PR #498 and migration `10.176`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1486,8 +1486,7 @@ and live evidence.
   or migration apply ran. There was no Android device or emulator, and no live provider or hardware.
   Every flow stays `IN PROGRESS` except the release gate and native suites.
 
-**Local POS Server over shop LAN, M0–M2 (`10.170`; branch `codex/local-pos-lan`, not merged, not
-applied to production).** See [architecture/local-pos-server-lan.md](architecture/local-pos-server-lan.md).
+**Local POS Server over shop LAN, M0–M2 (`10.170`; merged in #497, not applied to production).** See [architecture/local-pos-server-lan.md](architecture/local-pos-server-lan.md).
 - **M0:** `GET /api/pos/server-status` reports server, database, storage, internet (`NOT_CHECKED`)
   and cloud sync (`NOT_AVAILABLE` on Retail Local) separately, so reaching the server is never read
   as having internet.
@@ -1511,7 +1510,7 @@ applied to production).** See [architecture/local-pos-server-lan.md](architectur
   real `.deb`, and any sale through the LAN. No claim is made that LAN offline selling works.
 
 **Local POS Server over shop LAN, M2 native pinning, M3 runs, M4/M5/M6 (same branch, no new
-migration; not merged, not applied to production).**
+migration; merged in #497, not applied to production).**
 - **M2:** Android (`ShopTrustManager` through `OkHttpClientProvider`, fetch + WebSocket) and iOS
   (`BmsShopTrust`: URLSession challenge + SocketRocket policy) pin the shop CA, for private IPv4
   hosts only. The browser register redeems a one-time code on its own origin. The v1 token QR is
@@ -1533,8 +1532,7 @@ migration; not merged, not applied to production).**
   WAN unplugged, printers, and the packaged Linux install.
 
 **Restaurant/café management gaps — payroll, campaigns, planning economics, 55 templates
-(`10.174`–`10.175`, branch `codex/restaurant-management-gaps-20261221`, 2026-12-21; merged
-in #498, not applied to production).** Gap review, tests and rollout limits:
+(`10.174`–`10.175`, 2026-12-21; merged in #498, not applied to production).** Gap review, tests and rollout limits:
 [restaurant-management-gaps-2026-12-21-th.md](business/restaurant-management-gaps-2026-12-21-th.md).
 - **Payroll & OT (`10.174`, [payroll.md](business/payroll.md)):**
   - versioned wage rules that need approval
@@ -1570,6 +1568,68 @@ in #498, not applied to production).** Gap review, tests and rollout limits:
   - the planning baseline on a database with real restaurant orders
   - the other DB suites
   - production
+
+**Entries added on 2026-12-22 for work merged 2026-12-12 to 2026-12-21 (none applied to production).**
+Written from the merged code and migration comments; no database was available for this pass.
+- **AI request history (`10.164`):** one redacted evidence row per AI request, readable by the store
+  Administrator. It never changes usage or credit accounting, and a failed write never fails the
+  request.
+- **Retail growth (`10.165`–`10.168`, #491/#493):**
+  - `10.165`: a ten-minute preview that a person confirms before a purchase order exists.
+  - `10.166`: after-sale requests with private evidence. They move no money and no stock.
+  - `10.167`: explicit LINE marketing consent and reviewed campaigns. A queued row is not a send.
+  - `10.168`: Action Center tasks tied to their exact payment or packing source.
+- **UI journey reviews (`10.169`, #495):** platform-admin only, private bytes, never `/api/files`.
+- **POS return and restock hardening (`10.171`–`10.172`):** a return retry must match the complete
+  original request, and a restock opt-in keeps a non-PII fingerprint of the message that gave it.
+- **Restaurant opening plans (`10.173`):** versioned scenarios and campaign plan metadata. They are
+  planning evidence and never post to expenses, stock, tax or payments. The same file adds
+  `bms_store_profile.storefront_theme_color`, which `/shop` and store settings read.
+- **Restock/transfer RLS (`10.176`):** merged as a second `10.170` and renumbered with identical SQL.
+
+**Release-blocker fixes (branch `codex/release-blockers-20261222`, 2026-12-22; no new schema, nothing
+deployed).** Evidence per item, and what stays BLOCKED:
+[release-blockers-recheck-2026-12-22.md](architecture/release-blockers-recheck-2026-12-22.md).
+- Schema readiness now covers every migration it had missed or records why it is left out, and a
+  contract fails when a new one is neither.
+- Two daily jobs that nothing ran are scheduled: support-bundle retention and pharmacy case expiry.
+- Every API route leaves a log trace when it fails, without request or customer values.
+- Payroll, AI history and UI journey pages show a failed load as a failure with a retry. The planner
+  replays one request when a save answer is lost.
+- `/help` is a real help page that links to `/learn`, the admin manual and Support.
+- The opening planner (`10.173`) could not save at all: it locked a row in a table the app role may
+  only read and append to. Found by its DB contract, fixed, and guarded by the pure contract.
+- 141 of 142 DB contract files pass on a throwaway database built from zero to `10.176`.
+  `freemium-restored` still needs a restored copy of a real database.
+- Follow-up on the same branch: `npm run test:db:suite` builds a throwaway database from the migrations and runs
+  every DB contract; CI has a separate `database` job for it.
+- Schema readiness also checks policies and functions, so a database without `10.176` is no longer reported ready.
+- Every route that answers 5xx itself now leaves a trace, checked by a scan of all routes. Slack alerts per failing route.
+- Two old bugs with the same cause, a timestamp that lost its microseconds in a JavaScript `Date`: the support-bundle
+  purge deleted the file but never closed the bundle, and a failed Slack delivery was never retried.
+- `BMS_SUPPORT_RETENTION_HOLD=true` keeps expired support evidence without stopping the scheduler.
+- A test shop that used payroll, quotations, counts, store credit, Kiosks, factory, fish dock or delivery can be deleted.
+- `/admin/operations-schedule` explains each job in Thai and English.
+
+**Stock-first onboarding (`10.177`, branch `codex/stock-first-20261222`, 2026-12-22; nothing deployed).**
+Rules and limits: [stock-first-onboarding-th.md](business/stock-first-onboarding-th.md).
+- A shop can choose which work it uses. This filters menus and setup steps only; a shop that never chose sees no change.
+- Products can be saved, imported and made active for stock work with no selling price, which is not price 0.
+- Opening stock is its own document per branch, posted once per variant with evidence, movement and audit together.
+- Manual adjustments can carry a reason, and quick and manual adjustments now send a retry key. A failed adjustment no
+  longer also shows the success message.
+- Checked on synthetic shops only: 507 pure files, 146 DB contract files on a throwaway database, the production build and
+  91 PR browser smokes. `stock-transfers` failed once while four smokes ran in parallel, then passed three times alone.
+- Fixed an older bug found here: adjustments, reorder points, counts, transfers, demand records and stock policies
+  upper-cased the variant, so `60 ml` could get a second balance row `60 ML`. They now use the catalog's spelling, and a
+  branch requisition can transfer such a variant. Rows already split stay as they are
+  ([how to find them](business/inventory.md#variant-spelling-in-stock-work)). No migration.
+- Second review of the two commits above found and fixed: purchase orders could still create the `60 ML` twin; filtering
+  stock advice by variant missed lots, incoming orders and unallocated demand; approving an AI synonym turned "no price"
+  into 0; the AI product read and shelf labels showed 0 baht for a product with no price; a stopped bulk adjustment left old
+  balances on screen; a new adjustment equal to one whose answer was lost could be ignored; the stock-insights choice had no
+  effect; menus with their own records (payroll, coupons, suppliers and others) could be hidden; and adjustments needed
+  HTTPS or localhost for their retry key. No migration.
 
 **Restaurant management pages — browser walkthrough and fixes (2026-12-22; no migration, not
 deployed).** Checked on a disposable clone in Thai and English; details in § 5 of

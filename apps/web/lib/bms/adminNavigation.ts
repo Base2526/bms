@@ -1,3 +1,4 @@
+import { navItemInModules, type BusinessModule } from "./businessModuleCatalog";
 import { shopExperienceForArchetype } from "./shopExperience";
 
 /**
@@ -48,6 +49,11 @@ export type AdminNavContext = {
   kitchenBoardEnabled: boolean;
   wastageEnabled: boolean;
   packToolsConfigured: boolean;
+  /**
+   * Modules a stock-first shop turned on, plus any it already uses (lib/bms/businessModules.ts).
+   * null/undefined = the shop never chose, so the whole menu shows exactly as before.
+   */
+  businessModules?: readonly BusinessModule[] | null;
 };
 
 export type AdminNavItem = {
@@ -265,6 +271,13 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     id: "inventory.stock-counts", route: "/admin/stock-counts", labelKey: "admin_nav.stock_counts",
     section: "inventory", workspace: "SHOP", visible: (ctx) => ctx.can("inventory.count") || ctx.can("inventory.count.apply"),
+  },
+  {
+    // Offered only to shops that chose their modules: every other shop keeps the menu it knows
+    // and still opens stock through a count or a purchase receipt.
+    id: "inventory.opening-stock", route: "/admin/opening-stock", labelKey: "admin_nav.opening_stock",
+    section: "inventory", workspace: "SHOP",
+    visible: (ctx) => ctx.businessModules != null && ctx.can("inventory.count.apply"),
   },
   {
     id: "inventory.wastage", route: "/admin/wastage", labelKey: "admin_nav.wastage",
@@ -636,7 +649,8 @@ export function buildAdminNavigation(
     const index = emphasis.indexOf(item.id);
     return index === -1 ? emphasis.length : index;
   };
-  const visible = ADMIN_NAV_ITEMS.filter((item) => item.workspace === workspace && item.visible(ctx));
+  const visible = ADMIN_NAV_ITEMS.filter((item) => item.workspace === workspace && item.visible(ctx)
+    && navItemInModules(item.id, ctx.businessModules));
 
   // Home first, then the queues in declared order — the strip must not shuffle by shop type.
   const topLevel = [

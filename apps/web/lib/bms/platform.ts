@@ -181,6 +181,53 @@ export async function updateTenantIdentity(
 }
 
 /**
+ * Module rows that keep a blocking FK to users, products, customers, orders, locations or each
+ * other. Children come before their parents. `tenant-purge-order-db-contract` compares the whole
+ * purge with every foreign key in the schema, so a new table that would block it fails there.
+ * Never turn those keys into CASCADE: they protect real shops from losing evidence.
+ *
+ * Signed clinical notes, reviewed clinic charges and a shop bound to a Retail Local machine are
+ * left out on purpose: the purge fails and rolls back instead of removing them.
+ */
+const PURGE_PAYROLL = [
+  "bms_payroll_events", "bms_payroll_run_lines", "bms_payroll_runs", "bms_payroll_time_entries",
+  "bms_payroll_employee_rates", "bms_payroll_holidays", "bms_payroll_rule_sets",
+] as const;
+const PURGE_BEFORE_SHARED_PARENTS = [
+  // Sales, returns, credit and tax evidence
+  "bms_sales_quotation_lines", "bms_sales_quotations",
+  "bms_customer_return_events", "bms_customer_return_evidence", "bms_customer_return_requests", "bms_customer_return_tokens",
+  "bms_pos_return_open_items",
+  "bms_tax_request_emails", "bms_tax_document_actions", "bms_tax_period_snapshots",
+  "bms_board_game_pass_renewal_runs", "bms_board_game_pass_renewals",
+  "bms_store_credit_ledger", "bms_store_credits", "bms_commission_rules",
+  // Retention
+  "bms_retention_campaign_events", "bms_retention_campaign_recipients", "bms_retention_campaigns", "bms_retention_marketing_consents",
+  // Stock, purchasing and fish dock
+  "bms_opening_stock_lines", "bms_opening_stock_documents",
+  "bms_inventory_value_entries", "bms_stock_count_items", "bms_stock_counts", "bms_inventory_wastage",
+  "bms_purchase_suggestion_previews",
+  "bms_fish_delivery_plan_lines", "bms_fish_delivery_plan_orders", "bms_fish_delivery_plans",
+  "bms_fish_late_cost_adjustments", "bms_fish_intake_lines", "bms_fish_intakes", "bms_fish_storage_counts",
+  // Factory: its production rows left with operations above
+  "bms_factory_demands", "bms_factory_bom_items", "bms_factory_boms", "bms_factory_machines", "bms_factory_qc_policies",
+  // Delivery platforms
+  "bms_delivery_adjustments", "bms_delivery_disputes", "bms_delivery_commands", "bms_delivery_handoffs",
+  "bms_delivery_order_lines", "bms_delivery_settlement_lines", "bms_delivery_orders", "bms_delivery_menu_mappings",
+  // Customer Kiosks and opening plans
+  "bms_restaurant_kiosk_submission_items", "bms_restaurant_kiosk_submissions", "bms_restaurant_kiosk_devices", "bms_restaurant_kiosks",
+  "bms_retail_kiosk_submissions", "bms_retail_kiosk_devices", "bms_retail_kiosks", "bms_kiosk_desktop_release_branches",
+  "bms_restaurant_launch_requests", "bms_restaurant_launch_scenario_versions", "bms_restaurant_launch_scenarios", "bms_restaurant_launch_plans",
+  // Clinic drafts
+  "bms_clinic_appointment_reschedules", "bms_clinic_charge_lines", "bms_clinic_charge_sheets", "bms_clinic_care_team",
+  "bms_clinic_encounters", "bms_clinic_appointments", "bms_clinic_break_glass", "bms_clinic_patient_contacts",
+  "bms_clinic_patients", "bms_clinic_hn_counters", "bms_clinic_staff",
+  // Catalogue rows with a second product, variant or publisher
+  "bms_branch_price_windows", "bms_branch_prices", "bms_weighted_kg_prices", "bms_product_technical_specs",
+  "bms_product_bundle_items", "bms_product_modifier_items", "bms_product_serials",
+] as const;
+
+/**
  * ลบร้านถาวร — **เฉพาะร้านทดสอบ** (slug ต้องขึ้นต้นด้วย "test-") กันมือลั่นลบร้านลูกค้าจริง
  * ห้ามลบ DEFAULT_TENANT_ID เด็ดขาด (ร้านระบบที่ fixture/seed เก่าอ้างถึง)
  *
@@ -199,6 +246,8 @@ export async function updateTenantIdentity(
  */
 async function deleteTenantRows(client: PoolClient, tenantIds: string[]): Promise<void> {
   if (!tenantIds.length) return;
+  // Confirmed time keeps the roster it came from, so payroll leaves before operations.
+  for (const table of PURGE_PAYROLL) await client.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
   // H records restrict lot and task deletion; only authorized whole-tenant purge removes them.
   for (const table of ['bms_operation_quality_events','bms_operation_quality_decisions','bms_operation_lot_holds','bms_operation_quality_cases'])
     await client.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
@@ -220,6 +269,13 @@ async function deleteTenantRows(client: PoolClient, tenantIds: string[]): Promis
     'bms_operation_handovers','bms_operation_rosters','bms_operation_daily_reviews',
     'bms_operation_notices','bms_operation_escalations','bms_operation_policies',
   ]) await client.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
+  // A renewed pass and its renewal point at each other; release one side first.
+  await client.query(
+    `UPDATE bms_board_game_member_passes SET renewal_id = NULL
+      WHERE tenant_id = ANY($1::uuid[]) AND renewal_id IS NOT NULL`,
+    [tenantIds]
+  );
+  for (const table of PURGE_BEFORE_SHARED_PARENTS) await client.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
   // Requisition evidence deliberately restricts deletion of its PO/transfer/product/user.
   // Only this already-authorized full tenant purge removes it, inside the same transaction.
   await client.query(`DELETE FROM bms_branch_requisition_events WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
@@ -284,14 +340,8 @@ async function deleteTenantRows(client: PoolClient, tenantIds: string[]): Promis
   // Reservation deposits (`10.2`) deliberately keep restrictive links between the public
   // reservation, its cash receipt, and the internal order tender. A tenant purge is the one place
   // where that evidence is intentionally removed, so unwind the graph from its leaves first.
-  await client.query(
-    `DELETE FROM bms_pos_refund_allocations allocation
-      USING bms_payments payment
-      WHERE allocation.tenant_id = ANY($1::uuid[])
-        AND payment.tenant_id = allocation.tenant_id AND payment.id = allocation.payment_id
-        AND payment.source_payment_id IS NOT NULL`,
-    [tenantIds]
-  );
+  // Payments also hold passes and other payments, so all of them leave here, not with their order.
+  await client.query(`DELETE FROM bms_pos_refund_allocations WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
   await client.query(
     `DELETE FROM bms_board_game_reservation_deposit_applications
       WHERE tenant_id = ANY($1::uuid[])`,
@@ -302,16 +352,7 @@ async function deleteTenantRows(client: PoolClient, tenantIds: string[]): Promis
       WHERE tenant_id = ANY($1::uuid[]) AND deposit_payment_id IS NOT NULL`,
     [tenantIds]
   );
-  await client.query(
-    `DELETE FROM bms_payments
-      WHERE tenant_id = ANY($1::uuid[]) AND source_payment_id IS NOT NULL`,
-    [tenantIds]
-  );
-  await client.query(
-    `DELETE FROM bms_payments
-      WHERE tenant_id = ANY($1::uuid[]) AND payable_type = 'BOARD_GAME_RESERVATION'`,
-    [tenantIds]
-  );
+  await client.query(`DELETE FROM bms_payments WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
   await client.query(`DELETE FROM bms_board_game_waitlist WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
   // Analytics evidence is tenant-owned. Occupancy also cascades with seatings, but deleting it
   // explicitly keeps this lifecycle independent of FK ordering and branch-hours has no session parent.

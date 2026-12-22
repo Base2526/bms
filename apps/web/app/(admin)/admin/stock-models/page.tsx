@@ -598,7 +598,9 @@ export default function StockModelsPage() {
       await quickIngredient({ variables: { input: {
         sku,
         name: String(values.name).trim(),
+        // An ingredient has no selling price; this also keeps the price of a SKU that already has one.
         price: 0,
+        selling_price_unset: true,
         active: false,
         keywords: [],
         creation_template: "INGREDIENT",

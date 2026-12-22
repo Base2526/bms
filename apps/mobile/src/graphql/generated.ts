@@ -1057,6 +1057,17 @@ export type SchemaBmsBusinessDoc = {
   type: Scalars['String']['output'];
 };
 
+export type SchemaBmsBusinessModules = {
+  __typename?: 'BmsBusinessModules';
+  /** false = the shop never chose, so nothing is hidden. */
+  configured: Scalars['Boolean']['output'];
+  /** null while not configured. */
+  effective: Maybe<Array<Scalars['String']['output']>>;
+  /** Modules that already hold data. They stay visible whatever is selected. */
+  inUse: Array<Scalars['String']['output']>;
+  selected: Array<Scalars['String']['output']>;
+};
+
 export type SchemaBmsCapacity = {
   __typename?: 'BmsCapacity';
   canAdd: Scalars['Boolean']['output'];
@@ -8293,6 +8304,8 @@ export type SchemaBmsProduct = {
   priceTiers: Array<SchemaBmsPriceTier>;
   readiness: SchemaBmsProductReadiness;
   salesSurfaces: Array<Scalars['String']['output']>;
+  /** 10.177 — true = the shop has not set a selling price (price is 0 but it is not free). */
+  sellingPriceUnset: Scalars['Boolean']['output'];
   sku: Scalars['String']['output'];
   stockPolicy: Maybe<SchemaBmsProductStockPolicy>;
   variants: Array<SchemaBmsVariant>;
@@ -8358,6 +8371,8 @@ export type SchemaBmsProductImportRowInput = {
   price: Scalars['Float']['input'];
   rowNumber: Scalars['Int']['input'];
   sales_surfaces: InputMaybe<Array<Scalars['String']['input']>>;
+  /** true = no selling price yet; price must be 0. An existing price is kept. */
+  selling_price_unset: InputMaybe<Scalars['Boolean']['input']>;
   sku: Scalars['String']['input'];
   stock_policy: InputMaybe<Scalars['String']['input']>;
   variant_codes: InputMaybe<Array<Scalars['String']['input']>>;
@@ -8397,6 +8412,8 @@ export type SchemaBmsProductInput = {
   price: Scalars['Float']['input'];
   price_tiers: InputMaybe<Array<SchemaBmsPriceTierInput>>;
   sales_surfaces: InputMaybe<Array<Scalars['String']['input']>>;
+  /** true = no selling price yet; price must be 0. An existing price is kept. */
+  selling_price_unset: InputMaybe<Scalars['Boolean']['input']>;
   sku: Scalars['String']['input'];
   stock_policy: InputMaybe<Scalars['String']['input']>;
   variant_codes: InputMaybe<Array<Scalars['String']['input']>>;
@@ -11688,6 +11705,8 @@ export type SchemaMutation = {
   bmsSendTestEmail: SchemaBmsTestEmailResult;
   bmsSendTestReportNow: SchemaBmsSendReportResult;
   bmsSetAiKey: Scalars['Boolean']['output'];
+  /** Display only: never changes permissions, stock or data. null = show the full menu again. */
+  bmsSetBusinessModules: SchemaBmsBusinessModules;
   /** posOnly=true → บัญชีนี้ login เข้าหลังบ้านไม่ได้อีก ใช้ได้เฉพาะ PIN ที่เครื่องขาย */
   bmsSetCashierAccountMode: Scalars['Boolean']['output'];
   bmsSetCashierPin: Scalars['Boolean']['output'];
@@ -13410,6 +13429,11 @@ export type SchemaMutationBmsSetAiKeyArgs = {
 };
 
 
+export type SchemaMutationBmsSetBusinessModulesArgs = {
+  modules: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
+
 export type SchemaMutationBmsSetCashierAccountModeArgs = {
   posOnly: Scalars['Boolean']['input'];
   userId: Scalars['ID']['input'];
@@ -14584,6 +14608,8 @@ export type SchemaQuery = {
   bmsBranchRequisitionMetrics: SchemaBmsRequisitionMetrics;
   bmsBranchRequisitionNotices: Array<SchemaBmsRequisitionNotice>;
   bmsBranchRequisitions: SchemaBmsRequisitionList;
+  /** Which modules the shop chose to see. Display only; null when it could not be read. */
+  bmsBusinessModules: Maybe<SchemaBmsBusinessModules>;
   bmsChannelHealth: Array<SchemaBmsChannelHealth>;
   bmsChannelHealthCount: Scalars['Int']['output'];
   bmsChannels: Array<SchemaBmsChannelConfig>;

@@ -617,6 +617,7 @@ debit note increases it (`lib/bms/expenseAdjustments.ts`).
 | Module | Tables | Key migration |
 | --- | --- | --- |
 | Products & Inventory | `bms_products`, `bms_product_images`, `bms_inventory`, `bms_stock_movements`, `bms_product_categories`, `bms_product_bundle_items`, `bms_product_stock_policies`, `bms_product_recipes`, `bms_product_recipe_items`, `bms_product_modifiers`, `bms_product_modifier_items`, `bms_product_menu_unavailability`, `bms_order_item_stock_consumption`, `bms_inventory_wastage` (+ `bms_order_stock_lines` view) | `3.2`, `5.9`, `6.0`, `6.5`, `7.33` (AI discovery indexes), `8.8` (`9.3` repair), `9.40`–`9.41`, `9.55`, `10.43` (allergen/dietary declarations), `10.44` (`medicine_label`) |
+| Stock-first onboarding | `bms_products.selling_price_unset`, `bms_business_module_settings`, `bms_opening_stock_documents`, `bms_opening_stock_lines` | `10.177` |
 | Orders | `bms_orders`, `bms_order_items` | `3.3`, `3.5`, `7.21` (discount columns), `7.86` (pack snapshot), `9.21` (pack-aware line uniqueness), `9.22` (receipt price snapshot), `9.23` (pricing-rule snapshot), `9.24` (snapshot provenance), `10.13` (exact sale-line amount) |
 | Coupons | `bms_coupons`, `bms_customer_coupon_wallet` | `7.21`, `7.25` |
 | CRM | `bms_customers`, `bms_customer_identities`, `bms_customer_addresses` | `3.6` |
@@ -893,6 +894,13 @@ the standard tenant RLS policy and `bms_app` grants. Permissions seeded: `pos.vo
 drawer are the two classic retail leaks), `pos.shift.report` for `Manager`/`Sales`/`Cashier`. A cashier
 can still perform a void or a cash-out, but with a supervisor's PIN at that moment rather than by
 holding the permission.
+
+`10.177` is additive. `bms_products.selling_price_unset` (default `FALSE`) means "no selling price yet"
+only while `price` is 0. `bms_business_module_settings` holds one display choice per shop; no row means
+the full menu. `bms_opening_stock_documents`/`_lines` are append-only for `bms_app` (SELECT/INSERT), and
+every line points at its `STOCK_IN` movement. All three tables use fail-closed RLS. Product reads need the
+column, so apply it before deploying the code. Rules and rollback:
+[stock-first-onboarding-th.md](../business/stock-first-onboarding-th.md).
 
 `10.176` replaces the legacy transfer, count, transfer-lot, and restock policies with fail-closed
 tenant checks when `bms.tenant_id` is missing. It does not backfill or expose any rows. It was first

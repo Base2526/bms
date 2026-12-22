@@ -9,7 +9,7 @@ import {
   getSampleDataStatus,
   SampleDataError,
 } from "@/lib/bms/sampleData";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,12 +18,12 @@ function authError(status: 401 | 403) {
   return NextResponse.json({ error: status === 401 ? "Unauthorized" : "Forbidden" }, { status });
 }
 
-function sampleError(error: unknown) {
+function sampleError(error: unknown, route: string) {
   if (error instanceof SampleDataError) {
     const status = error.code === "NOT_FOUND" ? 404 : 409;
     return NextResponse.json({ error: error.message, code: error.code }, { status });
   }
-  console.error("[BMS] onboarding sample data failed:", error);
+  reportRouteFailure(route, error);
   return NextResponse.json({ error: "จัดการข้อมูลตัวอย่างไม่สำเร็จ" }, { status: 500 });
 }
 
@@ -35,7 +35,7 @@ async function handleGET() {
     const sample = await getSampleDataStatus(auth.tenantId);
     return NextResponse.json({ ok: true, sample });
   } catch (error) {
-    return sampleError(error);
+    return sampleError(error, "GET /api/bms/onboarding/sample-data");
   }
 }
 
@@ -60,7 +60,7 @@ async function handlePOST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, sample });
   } catch (error) {
-    return sampleError(error);
+    return sampleError(error, "POST /api/bms/onboarding/sample-data");
   }
 }
 
@@ -83,7 +83,7 @@ async function handleDELETE(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
-    return sampleError(error);
+    return sampleError(error, "DELETE /api/bms/onboarding/sample-data");
   }
 }
 

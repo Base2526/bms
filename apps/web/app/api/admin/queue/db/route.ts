@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { authorizeCronRequest } from "@/lib/bms/cronRouteAuth";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,10 +40,9 @@ async function handleGET(req: Request) {
     );
 
     return NextResponse.json({ ok: true, rows });
-  } catch (e: any) {
-    const msg = String(e?.message ?? e);
-    const status = msg === "unauthorized" ? 401 : 500;
-    return NextResponse.json({ ok: false, error: msg }, { status });
+  } catch (error) {
+    reportRouteFailure("GET /api/admin/queue/db", error, req);
+    return NextResponse.json({ ok: false, error: "QUEUE_UNAVAILABLE" }, { status: 500 });
   }
 }
 

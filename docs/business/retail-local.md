@@ -103,7 +103,9 @@ price, stock, permission, payment, tax documents, and audit.
   one development machine (Android emulator and Desktop); nothing is verified on real shop devices
   or a real shop network
   ([local-pos-server-lan.md § M1–M2](../architecture/local-pos-server-lan.md));
-- no Cloud replication. The database on this host is the sole source of truth.
+- no Cloud replication. The database on this host is the sole source of truth. Moving to Cloud is a
+  supervised one-time cutover, with no tool yet
+  ([checklist](stock-first-onboarding-th.md#ย้ายจาก-local-ไป-cloud)).
 
 Internet-dependent capabilities (AI providers, email, chat channels, payment terminals, carriers,
 delivery platforms, and e-Tax providers) still require the internet and their real provider

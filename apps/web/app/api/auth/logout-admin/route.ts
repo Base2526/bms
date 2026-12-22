@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { ADMIN_COOKIE, verifyTokenString } from "@/lib/auth/token";
 import { revokeAdminSession } from "@/lib/redisSession";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { recordSecurityEventBestEffort } from "@/lib/bms/securityEvents";
 import { secureSessionCookie } from "@/lib/auth/sessionCookie";
 
@@ -27,8 +27,8 @@ async function handlePOST() {
         sessionId: payload.jti,
       });
     }
-  } catch (err: any) {
-    console.error("[logout-admin] session revoke failed", err?.name || "SessionStoreError");
+  } catch (error) {
+    reportRouteFailure("POST /api/auth/logout-admin", error);
     return NextResponse.json({ ok: false, message: "Session revocation unavailable; retry logout" }, { status: 503 });
   }
 

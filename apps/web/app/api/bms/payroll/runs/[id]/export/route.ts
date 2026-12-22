@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
-import { getPayrollRunForExport } from "@/lib/bms/payroll";
+import { getPayrollRunForExport, type PayrollRunExport } from "@/lib/bms/payroll";
 import { buildPayrollReportDoc } from "@/lib/bms/payrollExport";
 import { buildPdf, buildXlsx } from "@/lib/bms/documentGenerator";
 import { recordSecurityEvent } from "@/lib/bms/securityEvents";
@@ -20,9 +20,11 @@ async function handleGET(request: NextRequest, context: { params: Promise<{ id: 
   const format = request.nextUrl.searchParams.get("format") === "pdf" ? "pdf" : "xlsx";
   const language = request.nextUrl.searchParams.get("lang") === "en" ? "en" : "th";
   if (!UUID.test(id)) return NextResponse.json({ error: "invalid parameters" }, { status: 400 });
-  const found = await getPayrollRunForExport(auth.tenantId, String(auth.adminId), id);
+  const result = await getPayrollRunForExport(auth.tenantId, String(auth.adminId), id);
   // A run outside the caller's branches answers exactly like a missing one.
-  if (found.status !== "OK" || !("run" in found)) return NextResponse.json({ error: "not found" }, { status: 404 });
+  if (result.status !== "OK") return NextResponse.json({ error: "not found" }, { status: 404 });
+  // `in` narrowing here type-checked or not depending on the incremental build order.
+  const found = result as { status: "OK" } & PayrollRunExport;
   const doc = buildPayrollReportDoc({ run: found.run as any, ruleSet: found.ruleSet as any, locationName: found.locationName,
     locationNames: found.locationNames, language });
   const body = format === "pdf" ? await buildPdf(doc) : buildXlsx(doc);

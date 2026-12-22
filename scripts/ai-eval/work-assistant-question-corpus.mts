@@ -318,6 +318,8 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
   { q: "why a new product cannot be sold", locale: "en", context: GUIDES, expect: "answer", expectTop: "inventory.stock-sale-blockers", expectAlso: ["products.create"] },
   { q: "โอนของไปสาขาอื่นยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.transfer", origin: "coverage" },
   { q: "นับสต็อกแล้วปรับยอดยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.count", origin: "coverage" },
+  { q: "ใส่ยอดตั้งต้นสต็อกก่อนเริ่มใช้ระบบยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.opening-stock", origin: "coverage" },
+  { q: "how do I enter opening stock", locale: "en", context: GUIDES, expect: "answer", expectTop: "inventory.opening-stock", origin: "coverage" },
   { q: "ล้งปลานำเข้า Excel เก่าและรับปลาตามน้ำหนักจริงยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.fish-intake", origin: "coverage" },
   { q: "how do I import old fish Excel and receive weighed fish", locale: "en", context: GUIDES, expect: "answer", expectTop: "inventory.fish-intake", origin: "coverage" },
   { q: "ขายปลาโอลาย 43.17 บาทต่อกิโลตามน้ำหนักกรัมได้ตรงไหม", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.fish-intake", origin: "coverage" },

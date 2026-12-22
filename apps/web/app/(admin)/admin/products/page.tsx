@@ -23,6 +23,7 @@ import {
   Avatar,
   List,
   Popconfirm,
+  Checkbox,
   Card,
 } from "antd";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
@@ -42,6 +43,9 @@ import {
   CopyOutlined,
 } from "@ant-design/icons";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
+import { decodeStockReason, encodeStockReason, reasonsForDelta, STOCK_REASON_DETAIL_MAX, type StockAdjustReason } from "@/lib/bms/stockAdjustReasons";
+import { newRequestKey } from "@/lib/clientRequestKey";
 import { useI18n } from "@/lib/i18nContext";
 import { checkBarcode, isInStoreBarcode } from "@/lib/bms/barcode";
 import { inferProductCreationTemplate, productTemplateDefaults, type ProductCreationTemplate } from "@/lib/bms/productTemplatePresets";
@@ -84,6 +88,7 @@ type Product = {
   name: string;
   active: boolean;
   price: number;
+  sellingPriceUnset: boolean;
   keywords: string[];
   barcode: string | null;
   imageUrl: string | null;
@@ -158,6 +163,7 @@ const Q_PRODUCTS = gql`
         name
         active
         price
+        sellingPriceUnset
         keywords
         barcode
         imageUrl
@@ -199,7 +205,7 @@ const Q_PRODUCT_CONFIGURATION = gql`
   query BmsProductConfiguration($sku: String!) {
     bmsProductBySku(sku: $sku) {
       sku
-      name active price keywords barcode imageUrl description costPrice weightGrams category brand vatCategory
+      name active price sellingPriceUnset keywords barcode imageUrl description costPrice weightGrams category brand vatCategory
       allergenCodes allergenInformationProvided dietaryTags foodSafetyNote
       medicineLabel
       images { id url }
@@ -285,8 +291,8 @@ const M_GENERATE_BARCODE = gql`
 const M_UPSERT = gql`mutation ($input: BmsProductInput!) { bmsUpsertProduct(input: $input) { sku } }`;
 const M_SET_ACTIVE = gql`mutation ($sku: String!, $active: Boolean!) { bmsSetProductActive(sku: $sku, active: $active) }`;
 const M_ADJUST = gql`
-  mutation ($sku: String!, $size: String!, $locationId: ID!, $delta: Int!, $idempotencyKey: String) {
-    bmsAdjustStock(sku: $sku, size: $size, locationId: $locationId, delta: $delta, idempotencyKey: $idempotencyKey) { size available }
+  mutation ($sku: String!, $size: String!, $locationId: ID!, $delta: Int!, $note: String, $idempotencyKey: String) {
+    bmsAdjustStock(sku: $sku, size: $size, locationId: $locationId, delta: $delta, note: $note, idempotencyKey: $idempotencyKey) { size available }
   }
 `;
 const M_REORDER = gql`
@@ -364,6 +370,8 @@ function ProductsManagement() {
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const [form] = Form.useForm();
   const basePriceDraft = Form.useWatch("price", form);
+  const priceUnsetDraft = Form.useWatch("sellingPriceUnset", form) === true;
+  const { configured: choseModules } = useBusinessModules();
   const creationTemplate = Form.useWatch("creationTemplate", form);
   const stockPolicyDraft = Form.useWatch("stockPolicy", form);
   const [modalOpen, setModalOpen] = useState(false);
@@ -660,6 +668,7 @@ function ProductsManagement() {
       active: false,
       keywords: [],
       vatCategory: "UNKNOWN",
+      sellingPriceUnset: false,
       creationTemplate: template,
       stockPolicy: defaults.stockPolicy,
       baseUnit: defaults.baseUnit,
@@ -712,7 +721,9 @@ function ProductsManagement() {
           : []
     );
     form.setFieldsValue({
-      sku: configuredProduct.sku, name: configuredProduct.name, price: configuredProduct.price,
+      sku: configuredProduct.sku, name: configuredProduct.name,
+      price: configuredProduct.sellingPriceUnset ? undefined : configuredProduct.price,
+      sellingPriceUnset: configuredProduct.sellingPriceUnset === true,
       keywords: configuredProduct.keywords, active: configuredProduct.active, barcode: configuredProduct.barcode || "",
       description: configuredProduct.description || "", costPrice: configuredProduct.costPrice ?? undefined,
       weightGrams: configuredProduct.weightGrams ?? undefined,
@@ -793,7 +804,9 @@ function ProductsManagement() {
       await upsertProduct({
         variables: {
           input: {
-            sku: v.sku.trim(), name: v.name.trim(), price: Number(v.price),
+            sku: v.sku.trim(), name: v.name.trim(),
+            price: v.sellingPriceUnset ? 0 : Number(v.price),
+            ...(v.sellingPriceUnset ? { selling_price_unset: true } : {}),
             keywords: v.keywords || [], active: v.active,
             barcode: v.barcode?.trim() || null,
             image_url: imageUrls[0] || null,
@@ -928,8 +941,8 @@ function ProductsManagement() {
         title: uiText("admin_ui.en_price_3e824"), dataIndex: "price", key: "price", width: 110, align: "right" as const,
         render: (v: number, p: Product) => (
           <Space direction="vertical" size={0} align="end">
-            <span>{Number(v).toLocaleString()} ฿</span>
-            {p.costPrice != null && (
+            {p.sellingPriceUnset ? <Tag style={{ marginInlineEnd: 0 }}>{t("admin_products.price_unset_tag")}</Tag> : <span>{Number(v).toLocaleString()} ฿</span>}
+            {p.costPrice != null && !p.sellingPriceUnset && (
               <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                 {t("admin_products.profit", { amount: (Number(v) - p.costPrice).toLocaleString() })}
               </Typography.Text>
@@ -1438,9 +1451,17 @@ function ProductsManagement() {
             </Card>
           )}
 
+          {/* A shop that already priced this product cannot un-price it here. */}
+          {(editing ? editing.sellingPriceUnset : choseModules) && (
+            <Form.Item name="sellingPriceUnset" valuePropName="checked" extra={t("admin_products.price_unset_hint")}>
+              <Checkbox onChange={(event) => {
+                if (event.target.checked) form.setFieldsValue({ price: undefined, salesSurfaces: [] });
+              }}>{t("admin_products.price_unset_label")}</Checkbox>
+            </Form.Item>
+          )}
           <Space.Compact block>
-            <Form.Item label={editing?.variants.length ? t("admin_products.label_base_price") : t("admin_products.label_price")} name="price" rules={[{ required: true, message: t("admin_products.rule_price") }]} style={{ flex: 1, marginInlineEnd: 8 }} extra={stockPolicyDraft === "WEIGHTED" ? t("admin_products.weighted_price_per_gram_hint") : undefined}>
-              <InputNumber min={0} style={{ width: "100%" }} />
+            <Form.Item label={editing?.variants.length ? t("admin_products.label_base_price") : t("admin_products.label_price")} name="price" rules={[{ required: !priceUnsetDraft, message: t("admin_products.rule_price") }]} style={{ flex: 1, marginInlineEnd: 8 }} extra={stockPolicyDraft === "WEIGHTED" ? t("admin_products.weighted_price_per_gram_hint") : undefined}>
+              <InputNumber min={0} disabled={priceUnsetDraft} style={{ width: "100%" }} />
             </Form.Item>
             <Form.Item label={t("admin_products.label_cost")} name="costPrice" style={{ flex: 1, marginInlineEnd: 8 }} extra={stockPolicyDraft === "WEIGHTED" ? t("admin_products.weighted_cost_per_gram_hint") : undefined}>
               <InputNumber min={0} style={{ width: "100%" }} placeholder={t("admin_products.placeholder_cost")} />
@@ -1901,9 +1922,15 @@ function ProductDetail({
   const [newVariantName, setNewVariantName] = useState("");
   const [manualVariant, setManualVariant] = useState<Variant | null>(null);
   const [manualDelta, setManualDelta] = useState<number>(1);
+  const [manualReason, setManualReason] = useState<StockAdjustReason | null>(null);
+  const [manualDetail, setManualDetail] = useState("");
+  // Kept until the server answers, so pressing again after a lost connection replays the same
+  // adjustment instead of moving stock twice. The balance on screen is part of the key: once a
+  // refresh shows it moved, the same amount again is new stock, not a retry.
+  const adjustKeys = useRef(new Map<string, string>());
   const [bulkOpen, setBulkOpen] = useState(false);
-  // One retry key per bulk row until the dialog closes: if a row in the middle fails, pressing
-  // confirm again replays the rows that already moved stock instead of moving it twice.
+  // One retry key per bulk row until the server answers it or the dialog closes: a row whose answer
+  // was lost replays, and a row that moved is cleared from the form so it is never sent again.
   const bulkKeys = useRef(new Map<string, string>());
   const [bulkApplying, setBulkApplying] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -1952,14 +1979,22 @@ function ProductDetail({
   }, [loadReservations, product.sku]);
 
   const runAdjust = useCallback(async (
-    locationId: string, size: string, delta: number, successText?: string
-  ) => {
-    if (!delta) return;
-    await adjustStockMut({ variables: { sku: product.sku, locationId, size, delta } });
-    message.success(successText || t("admin_products.stock_adjusted"));
+    locationId: string, size: string, delta: number, note: string | null = null
+  ): Promise<boolean> => {
+    if (!delta) return false;
+    const shown = product.variants.find((variant) => variant.locationId === locationId && variant.size === size)?.current_stock;
+    const attempt = JSON.stringify([locationId, size, delta, note, shown]);
+    const idempotencyKey = adjustKeys.current.get(attempt) ?? newRequestKey();
+    adjustKeys.current.set(attempt, idempotencyKey);
+    // useMutation's onError has already shown the reason; it resolves without data instead of throwing.
+    const result = await adjustStockMut({ variables: { sku: product.sku, locationId, size, delta, note, idempotencyKey } });
+    if (!result?.data) return false;
+    adjustKeys.current.delete(attempt);
+    message.success(t("admin_products.stock_adjusted"));
     onChanged();
     if (movesCalled) void refetchMoves?.({ sku: product.sku });
-  }, [adjustStockMut, movesCalled, onChanged, product.sku, refetchMoves, t]);
+    return true;
+  }, [adjustStockMut, movesCalled, onChanged, product.sku, product.variants, refetchMoves, t]);
 
   const openBulkAdjust = () => {
     bulkKeys.current = new Map();
@@ -2169,6 +2204,8 @@ function ProductDetail({
             onClick={() => {
               setManualVariant(v);
               setManualDelta(1);
+              setManualReason(null);
+              setManualDetail("");
             }}
           >
             {t("admin_products.btn_manual")}
@@ -2190,6 +2227,11 @@ function ProductDetail({
     { title: uiText("admin_ui.en_order_1d757"), dataIndex: "ref_order_id", key: "ref", width: 100,
       render: (o: string | null) => o ? <Typography.Text code>{o.slice(0, 8)}</Typography.Text> : "—" },
     { title: t("admin_products.col_actor"), dataIndex: "actor", key: "actor", render: (a: string | null) => a || "—" },
+    { title: t("admin_products.col_move_note"), dataIndex: "note", key: "note", width: 200,
+      render: (note: string | null) => {
+        const { reason, detail } = decodeStockReason(note);
+        return [reason && t(`admin_products.adjust_reason_${reason.toLowerCase()}`), detail].filter(Boolean).join(" · ") || "—";
+      } },
   ];
 
   return (
@@ -2515,9 +2557,11 @@ function ProductDetail({
         title={manualVariant ? t("admin_products.manual_modal_title_size", { size: manualVariant.size }) : t("admin_products.manual_modal_title")}
         open={!!manualVariant}
         onCancel={() => setManualVariant(null)}
+        confirmLoading={adjustingStock}
         onOk={async () => {
           if (!manualVariant || !manualDelta) return;
-          await runAdjust(manualVariant.locationId, manualVariant.size, manualDelta);
+          const note = manualReason ? encodeStockReason(manualReason, manualDetail) : manualDetail.trim() || null;
+          if (!await runAdjust(manualVariant.locationId, manualVariant.size, manualDelta, note)) return;
           setManualVariant(null);
           setManualDelta(1);
         }}
@@ -2530,9 +2574,29 @@ function ProductDetail({
           </Typography.Text>
           <InputNumber
             value={manualDelta}
-            onChange={(value) => setManualDelta(Number(value) || 0)}
+            onChange={(value) => {
+              const next = Number(value) || 0;
+              setManualDelta(next);
+              if (manualReason && !reasonsForDelta(next).includes(manualReason)) setManualReason(null);
+            }}
             style={{ width: "100%" }}
             step={1}
+          />
+          <Select<StockAdjustReason>
+            allowClear
+            aria-label={t("admin_products.adjust_reason")}
+            placeholder={t("admin_products.adjust_reason")}
+            value={manualReason ?? undefined}
+            onChange={(value) => setManualReason(value ?? null)}
+            style={{ width: "100%" }}
+            options={reasonsForDelta(manualDelta).map((value) => ({ value, label: t(`admin_products.adjust_reason_${value.toLowerCase()}`) }))}
+          />
+          <Input
+            aria-label={t("admin_products.adjust_detail")}
+            placeholder={t("admin_products.adjust_detail")}
+            maxLength={STOCK_REASON_DETAIL_MAX}
+            value={manualDetail}
+            onChange={(event) => setManualDetail(event.target.value)}
           />
         </Space>
       </Modal>
@@ -2555,11 +2619,19 @@ function ProductDetail({
             for (const [key, delta] of entries) {
               const [locationId, size] = key.split("\u0000");
               const rowKey = `${key}\u0000${Number(delta)}`;
-              if (!bulkKeys.current.has(rowKey)) bulkKeys.current.set(rowKey, crypto.randomUUID());
-              await adjustStockMut({ variables: {
+              if (!bulkKeys.current.has(rowKey)) bulkKeys.current.set(rowKey, newRequestKey());
+              const result = await adjustStockMut({ variables: {
                 sku: product.sku, locationId, size, delta: Number(delta),
                 idempotencyKey: bulkKeys.current.get(rowKey),
               } });
+              // Stop at the failed row (its reason is already on screen) and keep the dialog open,
+              // showing the balances the earlier rows really have now.
+              if (!result?.data) {
+                onChanged();
+                return;
+              }
+              bulkKeys.current.delete(rowKey);
+              setBulkDraft((current) => ({ ...current, [key]: 0 }));
             }
             message.success(t("admin_products.bulk_success", { n: entries.length }));
             setBulkOpen(false);

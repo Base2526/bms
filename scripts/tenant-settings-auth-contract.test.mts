@@ -54,6 +54,8 @@ test("Sales cannot write channel credentials, AI keys or store identity through 
     "@/lib/bms/permissions": {},
     "@/lib/bms/storeProfile": {}, "@/lib/bms/taxDocuments": {},
     "@/lib/bms/goLiveReadiness": {},
+    "@/lib/bms/businessModules": { setBusinessModules: async () => { calls.push("modules"); return {}; } },
+    "@/lib/bms/businessModuleCatalog": { isBusinessModule: () => true },
     "@/lib/bms/platform": { updateTenantIdentity: async () => { calls.push("identity"); return { id: "tenant-1" }; } },
     "@/lib/bms/onboarding": {}, "@/lib/bms/locations": {}, "@/lib/bms/emergencyFacilities": {},
   }).bmsStoreProfileResolvers;
@@ -61,6 +63,7 @@ test("Sales cannot write channel credentials, AI keys or store identity through 
   await assert.rejects(() => channels.Mutation.bmsUpsertChannel(null, { channel: "line" }, sales));
   await assert.rejects(() => ai.Mutation.bmsSetAiKey(null, { apiKey: "FAKE" }, sales));
   await assert.rejects(() => profile.Mutation.bmsUpdateMyTenant(null, { name: "FAKE" }, sales));
+  await assert.rejects(() => profile.Mutation.bmsSetBusinessModules(null, { modules: [] }, sales));
   assert.deepEqual(calls, []);
 
   const admin = { admin: { id: "admin-1", role: "Administrator" } };
@@ -83,7 +86,7 @@ test("Sales cannot change the emergency directory that customer emergency replie
     "@/lib/bms/tenant": { getTenantId: () => "tenant-1" },
     "@/lib/bms/audit": { audit: async () => {} },
     "@/lib/bms/storeProfile": {}, "@/lib/bms/taxDocuments": {}, "@/lib/bms/platform": {},
-    "@/lib/bms/goLiveReadiness": {},
+    "@/lib/bms/goLiveReadiness": {}, "@/lib/bms/businessModules": {}, "@/lib/bms/businessModuleCatalog": {},
     "@/lib/bms/onboarding": {}, "@/lib/bms/locations": {},
     "@/lib/bms/emergencyFacilities": {
       EmergencyFacilityError: class extends Error {},

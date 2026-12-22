@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authorizePlatformAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { getInstallerReport, updateInstallerReport } from "@/lib/bms/installerReports";
 import { InstallerReportError, readInstallerReportBody } from "@/lib/bms/installerReportFormat";
+import { withRouteErrorLog, reportRouteFailure } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,8 +27,11 @@ async function handle(request: NextRequest, { params }: { params: Promise<{ id: 
   } catch (error) {
     if (error instanceof InstallerReportError) return NextResponse.json({ error: error.message }, { status: error.status, headers });
     if (error instanceof SyntaxError) return NextResponse.json({ error: "invalid_report" }, { status: 400, headers });
+    reportRouteFailure(`${update ? "PATCH" : "GET"} /api/admin/installer-reports/[id]`, error, request);
     return NextResponse.json({ error: "reports_unavailable" }, { status: 503, headers });
   }
 }
-export const GET = (request: NextRequest, context: { params: Promise<{ id: string }> }) => handle(request, context, false);
-export const PATCH = (request: NextRequest, context: { params: Promise<{ id: string }> }) => handle(request, context, true);
+export const GET = withRouteErrorLog("GET /api/admin/installer-reports/[id]",
+  (request: NextRequest, context: { params: Promise<{ id: string }> }) => handle(request, context, false));
+export const PATCH = withRouteErrorLog("PATCH /api/admin/installer-reports/[id]",
+  (request: NextRequest, context: { params: Promise<{ id: string }> }) => handle(request, context, true));

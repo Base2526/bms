@@ -7,7 +7,7 @@ import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/bms/payments";
 import { audit } from "@/lib/bms/audit";
 import { buildFileUrlById, persistWebFile } from "@/lib/storage";
 import sharp, { type Metadata } from "sharp";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { requireCheckoutRateLimit } from "../routeHelpers";
 import { readBoundedFormData } from "@/lib/bms/webhookBody";
 
@@ -151,7 +151,7 @@ async function handlePOST(req: NextRequest) {
       result.result.status === "SUBMITTED" ? 201 : 200
     );
   } catch (error) {
-    console.error("[BMS] checkout payment upload failed:", error);
+    reportRouteFailure("POST /api/bms/checkout/payment", error, req);
     return response({ error: "แจ้งชำระไม่สำเร็จ กรุณาลองอีกครั้ง" }, 500);
   }
 }

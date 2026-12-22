@@ -347,8 +347,17 @@ test("partial return: half the bill reverses half the points both ways", async (
   const replay = await partiallyReturnPosSale({
     tenantId, deviceId, shiftId, orderId: soldOrderId, actorUserId: cashierId,
     lines: [{ orderItemId: Number(items.rows[0].id), packQty: 5 }],
+    note: `${TAG} partial`,
     idempotencyKey: key("ret-1"),
   });
+  // 10.171: the key is bound to the whole request, so a different one is refused, not replayed.
+  const changed = await partiallyReturnPosSale({
+    tenantId, deviceId, shiftId, orderId: soldOrderId, actorUserId: cashierId,
+    lines: [{ orderItemId: Number(items.rows[0].id), packQty: 4 }],
+    note: `${TAG} partial`,
+    idempotencyKey: key("ret-1"),
+  });
+  assert.equal(changed.status, "IDEMPOTENCY_CONFLICT");
   assert.equal(replay.status, "PARTIAL_RETURNED");
   if (replay.status === "PARTIAL_RETURNED") {
     assert.equal(replay.replayed, true);

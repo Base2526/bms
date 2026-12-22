@@ -1,8 +1,6 @@
 // เทส pure — **ตั้งใจให้อยู่ในชุดที่ CI รันจริง**
 //
-// ⚠️ `gate.yml` รันแค่ typecheck + `test:pure` + build · **ชุด DB ไม่มี job ใน CI** (สร้างฐานใหม่จาก
-// `db/migrations` ไม่ได้) ดังนั้น `ai-usage-db-contract` ซึ่งเป็นตัวที่พิสูจน์พฤติกรรมจริง
-// **ไม่เคยถูกรันอัตโนมัติเลย** · บั๊กที่ทำให้ finalize ล้ม 100% บน BMS-LIVE เป็นการันตีที่สมควรมี
+// `ai-usage-db-contract` พิสูจน์พฤติกรรมจริงและรันใน job `database` ของ CI แต่ `npm run gate` ในเครื่องไม่รัน · บั๊กที่ทำให้ finalize ล้ม 100% บน BMS-LIVE เป็นการันตีที่สมควรมี
 // ด่านในชุดที่รันทุก PR ด้วย ไม่ใช่เฉพาะตอนมีคนนึกได้ว่าต้องรัน `test:db`
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';

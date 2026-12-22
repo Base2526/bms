@@ -21,7 +21,7 @@ const leaf = fixture("leaf.pem");
 const otherCa = fixture("other-ca.pem");
 const otherLeaf = fixture("other-leaf.pem");
 const clientLeaf = fixture("client-leaf.pem");
-const pins = Object.fromEntries(fixture("pins.txt").trim().split("\n").map((line) => line.split(" ")));
+const pins = Object.fromEntries(fixture("pins.txt").trim().split(/\r?\n/).map((line) => line.split(" ")));
 const SHOP_PIN = pins["shop-ca"];
 const OTHER_PIN = pins["other-ca"];
 // Inside every fixture's validity window, so the test does not expire with the certificates.

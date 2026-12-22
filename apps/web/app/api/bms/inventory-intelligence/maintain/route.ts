@@ -24,8 +24,9 @@ async function handlePOST(req: NextRequest) {
       return page;
     });
     return NextResponse.json({ok:true,...result});
-  } catch (error) {
-    return NextResponse.json({ok:false,error:error instanceof Error ? error.message : "failed"},{status:500});
+  } catch {
+    // recordJobRun() already stored the reason in the job history and system log.
+    return NextResponse.json({ ok: false, error: "JOB_FAILED" }, { status: 500 });
   }
 }
 

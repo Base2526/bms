@@ -7,6 +7,8 @@ import { createRequire } from "node:module";
 import {
   calculateRestaurantLaunchProjection, normalizeRestaurantLaunchInput, suggestLaunchInputFromActuals,
 } from "../apps/web/lib/bms/restaurantLaunchPlanning.ts";
+import { createUiTranslator } from "../apps/web/i18n/uiText.ts";
+import { operatorMessage, planningExportFailureCode } from "../apps/web/lib/operatorMessage.ts";
 import { buildRestaurantLaunchReportDoc, buildRestaurantLaunchWorkbook } from "../apps/web/lib/bms/restaurantLaunchWorkbook.ts";
 import { launchLabel } from "../apps/web/lib/bms/restaurantLaunchLabels.ts";
 
@@ -134,5 +136,13 @@ test("every code the planner emits has Thai and English wording", () => {
   for (const c of codes) {
     assert.match(launchLabel(c, "th"), /[\u0E00-\u0E7F]/, `${c} has no Thai wording`);
     assert.notEqual(launchLabel(c, "en"), c, `${c} has no English wording`);
+  }
+});
+
+test("a failed planner export explains the cause instead of a protocol code", () => {
+  const t = createUiTranslator("en");
+  for (const status of [400, 401, 403, 404, 409, 413, 500, 502]) {
+    const text = operatorMessage(new Error(planningExportFailureCode(status)), t, "read");
+    assert.doesNotMatch(text, /[A-Z]{3,}_[A-Z]|operator_message/, `HTTP ${status} shows a code: ${text}`);
   }
 });
