@@ -307,6 +307,13 @@ const PAYROLL_BACK_OFFICE = [
   "bms_payroll_runs", "bms_payroll_run_lines", "bms_payroll_events",
 ];
 
+// Opening/expansion plans (10.173) are back-office estimates: /admin/restaurant-planning reads on open
+// and refetches after a save, and a stale editor is refused by expectedVersion instead of overwriting.
+const RESTAURANT_LAUNCH_PLANNING = [
+  "bms_restaurant_launch_plans", "bms_restaurant_launch_scenarios",
+  "bms_restaurant_launch_scenario_versions", "bms_restaurant_launch_requests",
+];
+
 // Immutable financial evidence has no live POS audience. The tax page refreshes on open,
 // explicit reload and after a confirmed write; stale confirmations are rejected by the service.
 const ARCHIVED_FINANCIAL_EVIDENCE = ["bms_tax_document_actions", "bms_tax_period_snapshots",
@@ -353,6 +360,7 @@ for (const [reason, tables] of [
   ["authoritative polling plus post-write refresh; no realtime event contract", POLLED_OPERATIONAL_SURFACE],
   ["owning UI refetches after command or on open; no additional realtime audience", RETAIL_GROWTH_REFETCHED_EVIDENCE],
   ["salary data refetched by its own back-office page; never broadcast", PAYROLL_BACK_OFFICE],
+  ["planning estimates refetched by their own page; optimistic version check", RESTAURANT_LAUNCH_PLANNING],
 ] as const) {
   for (const table of tables) CLASSIFIED.set(table, reason);
 }
