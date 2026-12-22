@@ -11,11 +11,11 @@ const COPY = {
   th: { title: 'เงินเดือนและ OT', subtitle: /คำนวณยอดก่อนหัก/, noAccess: /ไม่มีสิทธิ์ดูข้อมูลเงินเดือน/, failed: 'โหลดข้อมูลเงินเดือนไม่สำเร็จ', retry: 'ลองใหม่',
     noRule: /ยังไม่มีกฎค่าจ้างที่อนุมัติ/, none: 'ยังไม่มีข้อมูล', compute: 'คำนวณ/คำนวณใหม่ (ร่าง)', gross: /รวมก่อนหัก/, draft: 'ร่าง', approved: 'อนุมัติแล้ว',
     approve: 'อนุมัติ', approveTitle: 'อนุมัติรอบเงินเดือนนี้?', entries: 'เวลาทำงาน', runs: 'รอบเงินเดือน', confirm: 'ยืนยัน', confirmed: 'ยืนยันแล้ว',
-    self: 'ยืนยันเวลาทำงานของตัวเองไม่ได้', locked: 'เดือนนี้อนุมัติแล้ว ยกเลิกรอบก่อนแก้ไข', void: 'ยกเลิก', cancel: 'ยกเลิก', ok: 'สำเร็จ', issue: 'มี OT ที่ยังไม่อนุมัติ', forbidden: 'คุณไม่มีสิทธิ์ในสาขานี้' },
+    self: 'ยืนยันเวลาทำงานของตัวเองไม่ได้', locked: 'เดือนนี้อนุมัติแล้ว ยกเลิกรอบก่อนแก้ไข', void: 'ยกเลิก', cancel: 'ยกเลิก', ok: 'สำเร็จ', issue: 'มี OT ที่ไม่ได้อนุมัติ (ไม่จ่าย)', forbidden: 'คุณไม่มีสิทธิ์ในสาขานี้' },
   en: { title: 'Payroll & OT', subtitle: /Gross pay from confirmed work time/, noAccess: /You cannot view payroll/, failed: 'Could not load payroll', retry: 'Try again',
     noRule: /No approved wage rule set yet/, none: 'No data yet', compute: 'Compute / recompute draft', gross: /Gross/, draft: 'Draft', approved: 'Approved',
     approve: 'Approve', approveTitle: 'Approve this payroll run?', entries: 'Work time', runs: 'Payroll runs', confirm: 'Confirm', confirmed: 'Confirmed',
-    self: 'You cannot confirm your own time', locked: 'This month is approved; void the run before changing it', void: 'Void', cancel: 'Cancel', ok: 'Done', issue: 'OT not approved', forbidden: 'You do not have access to this branch' },
+    self: 'You cannot confirm your own time', locked: 'This month is approved; void the run before changing it', void: 'Void', cancel: 'Cancel', ok: 'Done', issue: 'Unapproved OT (unpaid)', forbidden: 'You do not have access to this branch' },
 };
 const ALL = ['payroll.view', 'payroll.manage', 'payroll.approve'];
 const MAIN = '10000000-0000-4000-8000-000000000001';
@@ -140,11 +140,15 @@ try {
 
       await card.getByRole('button', { name: T.approve, exact: true }).click();
       const approval = page.getByRole('dialog').filter({ hasText: T.approveTitle });
+      // The server refuses an approval without a note, so the dialog must not send one.
+      await approval.getByRole('button', { name: T.approve, exact: true }).click();
+      assert.equal(state.commands.filter(c => c.field === 'bmsApprovePayrollRun').length, 0, 'an empty note must not be sent');
+      await approval.getByRole('textbox').fill('FAKE reviewed');
       await approval.getByRole('button', { name: T.approve, exact: true }).dblclick();
       await card.getByText(T.approved, { exact: true }).waitFor();
       const approvals = state.commands.filter(c => c.field === 'bmsApprovePayrollRun');
       assert.equal(approvals.length, 1, 'a double click must approve once');
-      assert.deepEqual([approvals[0].input.expectedVersion, approvals[0].input.confirmed], [1, true]);
+      assert.deepEqual([approvals[0].input.expectedVersion, approvals[0].input.approvalNote, approvals[0].input.confirmed], [1, 'FAKE reviewed', true]);
       assert.equal(await card.getByRole('button', { name: T.approve, exact: true }).count(), 0, 'an approved run cannot be approved again');
       await approval.waitFor({ state: 'hidden' });
       const clipped = await card.evaluate(node => [node.querySelector('.ant-card-head-title'), ...node.querySelectorAll('table')].filter(part => {
