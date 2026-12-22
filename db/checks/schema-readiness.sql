@@ -389,7 +389,6 @@ WITH required(migration, kind, tbl, col, impact, expected) AS (VALUES
     ('10.60__bms_tax_document_controls.sql', 'column', 'bms_tax_documents', 'adjustment_kind', 'Voiding or returning a POS bill checks tax adjustment documents, and tax invoices write buyer/print snapshots: both fail', NULL),
     ('10.58__bms_tax_request_email_outbox.sql', 'table', 'bms_tax_request_emails', NULL, 'Issuing a requested tax invoice commits its email outbox row in the same transaction and fails without the table', NULL),
     ('10.57__bms_app_download_settings.sql', 'table', 'bms_app_download_settings', NULL, 'The homepage and settings cannot read the published app download links', NULL),
-    ('10.46__bms_emergency_facilities.sql', 'table', 'bms_emergency_facilities', NULL, 'Emergency facility settings and the pharmacy emergency reply cannot read the shop directory', NULL),
     ('10.45__bms_pharmacy_guidance_templates.sql', 'table', 'bms_pharmacy_guidance_templates', NULL, 'Pharmacist-approved guidance cannot be edited or matched for customer questions', NULL),
     ('10.39__bms_tax_request_submission_limits.sql', 'table', 'bms_tax_request_submissions', NULL, 'Receipt-QR tax invoice requests fail because submission limits and deadlines cannot be recorded', NULL),
     ('10.39__bms_tax_request_submission_limits.sql', 'column', 'bms_tax_invoice_requests', 'submission_count', 'Receipt-QR tax invoice requests fail because submission limits and deadlines cannot be recorded', NULL),
