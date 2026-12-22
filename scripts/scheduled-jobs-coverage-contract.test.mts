@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { getMessage } from "../apps/web/i18n/index.ts";
 
 // A cron route nobody calls looks finished: it is guarded, tested and listed, and its work
 // silently never happens. Every cron-guarded route is therefore scheduled or exempt with a
@@ -46,8 +47,7 @@ const definitions = registry
       key: field("key"),
       kind: field("kind"),
       sourcePath: field("sourcePath"),
-      status: field("statusFallback"),
-      evidence: field("evidenceFallback"),
+      status: field("status"),
       route: field("triggerHint").replace(/^POST\s+/, "").split("?")[0],
     };
   });
@@ -74,8 +74,32 @@ test("the operations page lists every scheduled job and says it is scheduled", (
     const row = byRoute.get(pathOf(job));
     assert.ok(row, `${job.name} is missing from operationsSchedule.ts`);
     assert.equal(row.status, "Scheduled", `${row.key} is scheduled in jobs.json`);
-    assert.doesNotMatch(row.evidence, /no repository-level scheduler/);
   }
+});
+
+test("the operations page explains every job in Thai and English", () => {
+  const thai = /[\u0E00-\u0E7F]/;
+  const needed = new Set(["when_frequent", "when_hourly", "when_daily", "evidence_scheduler", "trigger_workflow"]);
+  for (const row of definitions) {
+    const id = row.key.replaceAll("-", "_");
+    needed.add(`purpose_${id}`);
+    if (!scheduled.has(row.route)) { needed.add(`when_${id}`); needed.add(`evidence_${id}`); }
+  }
+  for (const key of needed) {
+    const [th, en] = (["th", "en"] as const).map((lang) => getMessage(lang, `admin_operations_schedule.${key}`));
+    assert.match(th, thai, `${key} has no Thai text`);
+    assert.ok(en.length > 5 && !en.includes("admin_operations_schedule") && !thai.test(en), `${key} has no English text`);
+  }
+  // A sentence written into the registry would show English to a Thai user again.
+  assert.doesNotMatch(registry.slice(registry.indexOf("const DEFINITIONS")), /\b(?:purpose|when|evidence)\w*:\s*"/);
+});
+
+test("the log-triage text matches its workflow", () => {
+  const workflow = read(".github/workflows/daily-log-triage.yml");
+  assert.match(workflow, /cron: "0 22 \* \* \*"/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /LOG_WINDOW_HOURS: "24"/);
+  assert.match(workflow, /LOG_MAX_GROUPS: "30"/);
 });
 
 test("the operations page never claims a schedule that does not exist", () => {
