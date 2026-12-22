@@ -8,7 +8,7 @@ import Link from "next/link";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
-import { operatorMessage } from "@/lib/operatorMessage";
+import { operatorMessage, planningExportFailureCode } from "@/lib/operatorMessage";
 import { bangkokDateKey } from "@/lib/date";
 
 const Q = gql`query RestaurantLaunchPlans($locationId:ID){
@@ -39,6 +39,8 @@ export default function RestaurantPlanningPage() {
   const [planId, setPlanId] = useState<string | null>(null);
   const [scenarioId, setScenarioId] = useState<string | null>(null);
   const [expectedVersion, setExpectedVersion] = useState(0);
+  // Remounts the load-error alert, so dismissing one failure never hides the next.
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [form] = Form.useForm();
   const locations = useQuery(Q_LOCATIONS, { skip: permissionsLoading || !canView, fetchPolicy: "cache-and-network" });
   const plansQuery = useQuery(Q, { variables: { locationId }, skip: permissionsLoading || !canView, fetchPolicy: "network-only", notifyOnNetworkStatusChange: true });
@@ -93,6 +95,21 @@ export default function RestaurantPlanningPage() {
     void loadHistory({ variables: { scenarioId: id } });
   };
 
+  // Planner statuses and reasons are stable codes; an unrecognised one stays visible as-is.
+  const codeText = (code: unknown) => {
+    if (code == null || code === "") return t("restaurant_launch.unknown");
+    const key = `restaurant_launch_code.${String(code)}`;
+    const label = t(key);
+    return label === key ? String(code) : label;
+  };
+  const codeList = (codes: unknown) => (Array.isArray(codes) ? codes : []).map(codeText).join(", ");
+  const paybackText = (code: unknown) => codeText(code === "WITHIN_HORIZON" ? "PAYBACK_WITHIN_HORIZON" : code);
+
+  const retryPlans = async () => {
+    setLoadAttempt(attempt => attempt + 1);
+    try { await plansQuery.refetch({ locationId }); } catch { /* plansQuery.error renders the failure. */ }
+  };
+
   const exportWorkbook = async (format: "xlsx" | "pdf" = "xlsx") => {
     if (!activeScenario) return;
     try {
@@ -100,7 +117,7 @@ export default function RestaurantPlanningPage() {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ locationId: activePlan?.locationId ?? null, planTitle: activePlan?.title, scenarioTitle: activeScenario.title, input: activeScenario.input, language: lang, format }),
       });
-      if (!response.ok) throw new Error("WORKBOOK_EXPORT_FAILED");
+      if (!response.ok) throw new Error(planningExportFailureCode(response.status));
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a"); link.href = url; link.download = `restaurant-opening-plan.${format}`; link.click();
@@ -120,9 +137,9 @@ export default function RestaurantPlanningPage() {
       const projection = result.projection;
       Modal.confirm({
         title: t("restaurant_launch.confirm_title"),
-        content: <div><p>{t("restaurant_launch.confirm_body")}</p><p>{t("restaurant_launch.status")}: {projection.status} · {t("restaurant_launch.runway")}: {projection.runwayStatus}</p>
+        content: <div><p>{t("restaurant_launch.confirm_body")}</p><p>{t("restaurant_launch.status")}: {codeText(projection.status)} · {t("restaurant_launch.runway")}: {codeText(projection.runwayStatus)}</p>
           <p>{t("restaurant_launch.initial_investment")}: {moneyText(input.initialInvestment)}</p>
-          {projection.incompleteReasons?.length > 0 && <Typography.Text type="warning">{projection.incompleteReasons.join(", ")}</Typography.Text>}</div>,
+          {projection.incompleteReasons?.length > 0 && <Typography.Text type="warning">{codeList(projection.incompleteReasons)}</Typography.Text>}</div>,
         okText: t("restaurant_launch.save"), cancelText: t("common.cancel"),
         onOk: async () => {
           const result = await save({ variables: { input: {
@@ -143,7 +160,8 @@ export default function RestaurantPlanningPage() {
   };
 
   if (permissionsLoading) return <Card loading />;
-  if (!canView) return <Alert type="warning" showIcon message={t("restaurant_launch.permission")} />;
+  // Not an Alert: dismissing it would leave a blank page with no reason.
+  if (!canView) return <Card title={t("restaurant_launch.title")}><Empty description={t("restaurant_launch.permission")} /></Card>;
 
   const money = (value: unknown, currency?: string) => value == null ? t("restaurant_launch.unknown") : moneyText(value, currency);
   const economics = activeScenario?.projection?.economics ?? null;
@@ -159,7 +177,7 @@ export default function RestaurantPlanningPage() {
   };
   return <div style={{ padding: 24, display: "grid", gap: 16 }}>
     <AdminPageHeader title={t("restaurant_launch.title")} />
-    <Alert type="info" showIcon message={t("restaurant_launch.scope")} />
+    <Alert closable type="info" showIcon message={t("restaurant_launch.scope")} />
     <Card size="small" title={t("restaurant_launch.related_title")}>
       <Space wrap>
         <Link href="/admin/stock-models">{t("restaurant_launch.menu_prices")}</Link>
@@ -193,13 +211,14 @@ export default function RestaurantPlanningPage() {
           {[row.suggestion.averageTicket && `${t("restaurant_launch.average_ticket")} ${row.suggestion.averageTicket}`,
             row.suggestion.transactionsPerDay != null && `${t("restaurant_launch.transactions")} ${row.suggestion.transactionsPerDay}`,
             row.suggestion.variableCostPercent && `${t("restaurant_launch.variable_cost")} ${row.suggestion.variableCostPercent}`].filter(Boolean).join(" · ") || "—"}
-          {row.suggestion.reasons?.length > 0 && <div><Typography.Text type="warning" style={{ fontSize: 12 }}>{row.suggestion.reasons.join(", ")}</Typography.Text></div>}
+          {row.suggestion.reasons?.length > 0 && <div><Typography.Text type="warning" style={{ fontSize: 12 }}>{codeList(row.suggestion.reasons)}</Typography.Text></div>}
         </Typography.Text> },
         { title: "", render: (_: unknown, row: any) => canEdit ? <Button size="small" onClick={() => applyBaseline(row)}>{t("restaurant_launch.baseline_use")}</Button> : null },
       ]} />}
       {baselineData && <Typography.Paragraph type="secondary" style={{ marginTop: 8, fontSize: 12 }}>{baselineData.caveat}</Typography.Paragraph>}
     </Card>
-    {plansQuery.error && <Alert type="error" showIcon message={t("restaurant_launch.loading_error")} description={operatorMessage(plansQuery.error, t)} />}
+    {plansQuery.error && <Alert key={loadAttempt} closable type="error" showIcon message={t("restaurant_launch.loading_error")} description={operatorMessage(plansQuery.error, t)}
+      action={<Button size="small" loading={plansQuery.loading} onClick={() => void retryPlans()}>{t("restaurant_launch.retry")}</Button>} />}
     <Card>
       <Space wrap style={{ width: "100%", justifyContent: "space-between" }}>
         <Select aria-label={t("restaurant_launch.branch")} allowClear style={{ minWidth: 240 }} placeholder={t("restaurant_launch.all_branches")}
@@ -219,7 +238,7 @@ export default function RestaurantPlanningPage() {
           { title: t("restaurant_launch.plan_title"), dataIndex: ["plan", "title"] },
           { title: t("restaurant_launch.scenario"), dataIndex: ["scenario", "title"] },
           { title: t("restaurant_launch.version"), dataIndex: ["scenario", "currentVersion"] },
-          { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => <Tag color={row.scenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{row.scenario.projection?.status ?? "UNKNOWN"}</Tag> },
+          { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => <Tag color={row.scenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{codeText(row.scenario.projection?.status)}</Tag> },
           { title: "", render: (_: unknown, row: any) => <Button size="small" onClick={() => selectScenario(row.scenario.id)}>{t("restaurant_launch.scenario")}</Button> },
         ]} />}
     </Card>
@@ -293,19 +312,19 @@ export default function RestaurantPlanningPage() {
     <Card title={t("restaurant_launch.compare")}>
       <Table size="small" rowKey="key" pagination={{ pageSize: 8 }} scroll={{ x: 900 }} dataSource={compareRows} columns={[
         { title: t("restaurant_launch.plan_title"), dataIndex: "plan" }, { title: t("restaurant_launch.scenario"), dataIndex: "scenario" },
-        { title: t("restaurant_launch.version"), dataIndex: "version" }, { title: t("restaurant_launch.status"), dataIndex: "status" },
+        { title: t("restaurant_launch.version"), dataIndex: "version" }, { title: t("restaurant_launch.status"), dataIndex: "status", render: codeText },
         { title: t("restaurant_launch.one_time"), render: (_: unknown, row: any) => money(row.startup, row.currency) },
         { title: t("restaurant_launch.opening_cash"), render: (_: unknown, row: any) => money(row.firstCash, row.currency) },
         { title: t("restaurant_launch.closing_cash"), render: (_: unknown, row: any) => money(row.lastCash, row.currency) },
-        { title: t("restaurant_launch.runway"), dataIndex: "runway" },
+        { title: t("restaurant_launch.runway"), dataIndex: "runway", render: codeText },
         { title: t("restaurant_launch.break_even_sales"), render: (_: unknown, row: any) => money(row.breakEven, row.currency) },
-        { title: t("restaurant_launch.payback"), render: (_: unknown, row: any) => row.payback ?? t("restaurant_launch.unknown") },
-        { title: t("restaurant_launch.capacity_status"), render: (_: unknown, row: any) => row.capacity ?? t("restaurant_launch.unknown") },
+        { title: t("restaurant_launch.payback"), render: (_: unknown, row: any) => typeof row.payback === "number" ? row.payback : paybackText(row.payback) },
+        { title: t("restaurant_launch.capacity_status"), render: (_: unknown, row: any) => codeText(row.capacity) },
       ]} />
     </Card>
     {activeScenario && <Card title={`${t("restaurant_launch.projection")} · ${activeScenario.title} · v${activeScenario.currentVersion}`}>
-      <Tag color={activeScenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{activeScenario.projection?.status}</Tag>
-      {activeScenario.projection?.incompleteReasons?.length > 0 && <Alert style={{ marginBlock: 12 }} type="warning" showIcon message={activeScenario.projection.incompleteReasons.join(", ")} />}
+      <Tag color={activeScenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{codeText(activeScenario.projection?.status)}</Tag>
+      {activeScenario.projection?.incompleteReasons?.length > 0 && <Alert key={`${activeScenario.id}:${activeScenario.currentVersion}`} closable style={{ marginBlock: 12 }} type="warning" showIcon message={codeList(activeScenario.projection.incompleteReasons)} />}
       <Table size="small" rowKey="month" scroll={{ x: 950 }} pagination={{ pageSize: 12 }} dataSource={monthRows} columns={[
         { title: t("restaurant_launch.start_month"), dataIndex: "month" },
         { title: t("restaurant_launch.sales"), dataIndex: "estimatedSales", render: (value: unknown) => money(value, activeScenario.currency) },
@@ -320,18 +339,18 @@ export default function RestaurantPlanningPage() {
       <Typography.Paragraph type="secondary">{t("restaurant_launch.economics_scope")}</Typography.Paragraph>
       {!economics ? <Alert closable type="info" showIcon message={t("restaurant_launch.economics_resave")} /> : <>
         <Space wrap style={{ marginBottom: 8 }}>
-          <Tag color={economics.status === "COMPLETE" ? "green" : "orange"}>{economics.status}</Tag>
-          <Tag color={economics.capacityStatus === "WITHIN_CAPACITY" ? "green" : economics.capacityStatus === "UNKNOWN" ? "default" : "red"}>{economics.capacityStatus}</Tag>
-          <Tag>{economics.paybackStatus}</Tag>
+          <Tag color={economics.status === "COMPLETE" ? "green" : "orange"}>{codeText(economics.status)}</Tag>
+          <Tag color={economics.capacityStatus === "WITHIN_CAPACITY" ? "green" : economics.capacityStatus === "UNKNOWN" ? "default" : "red"}>{codeText(economics.capacityStatus)}</Tag>
+          <Tag>{paybackText(economics.paybackStatus)}</Tag>
         </Space>
         <Table size="small" rowKey="k" pagination={false} showHeader={false} dataSource={[
           ["margin", economics.contributionMarginPercent], ["fixed_costs", money(economics.openingMonthFixedCosts, activeScenario.currency)],
           ["break_even_sales", money(economics.breakEvenSalesPerMonth, activeScenario.currency)], ["break_even_tx", economics.breakEvenTransactionsPerDay],
           ["first_operating", money(economics.firstMonthOperatingProfit, activeScenario.currency)], ["last_operating", money(economics.lastMonthOperatingProfit, activeScenario.currency)],
-          ["payback_basis", economics.paybackBasis], ["payback_month", economics.paybackMonth],
+          ["payback_basis", economics.paybackBasis == null ? null : codeText(economics.paybackBasis)], ["payback_month", economics.paybackMonth],
           ["guest_capacity", economics.guestCapacityPerDay], ["utilisation_open", economics.openingUtilisationPercent],
           ["utilisation_peak", economics.peakUtilisationPercent], ["utilisation_break_even", economics.breakEvenUtilisationPercent],
-          ["missing", economics.reasons?.length ? economics.reasons.join(", ") : "—"],
+          ["missing", economics.reasons?.length ? codeList(economics.reasons) : "—"],
         ].map(([k, v]) => ({ k, v }))} columns={[
           { dataIndex: "k", render: (k: string) => t(`restaurant_launch.${k}`) },
           { dataIndex: "v", render: (v: unknown) => v == null ? t("restaurant_launch.unknown") : String(v) },
@@ -340,9 +359,9 @@ export default function RestaurantPlanningPage() {
       <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>{t("restaurant_launch.actual_hint")}</Typography.Paragraph>
       <Link href="/admin/reports">{t("restaurant_launch.open_actual")}</Link>
       <Typography.Title level={5} style={{ marginTop: 20 }}>{t("restaurant_launch.history")}</Typography.Title>
-      {history.error && <Alert type="error" message={operatorMessage(history.error, t)} />}
+      {history.error && <Alert key={scenarioId} closable type="error" message={operatorMessage(history.error, t)} />}
       <Table size="small" rowKey="id" loading={history.loading} dataSource={history.data?.bmsRestaurantLaunchScenarioHistory ?? []} pagination={{ pageSize: 5 }} columns={[
-        { title: t("restaurant_launch.version"), dataIndex: "version" }, { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => row.projection?.status },
+        { title: t("restaurant_launch.version"), dataIndex: "version" }, { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => codeText(row.projection?.status) },
         { title: t("restaurant_launch.start_month"), render: (_: unknown, row: any) => row.input?.startMonth },
         { title: t("restaurant_launch.closing_cash"), render: (_: unknown, row: any) => money(row.projection?.months?.at(-1)?.closingCash, row.currency) },
         { title: t("restaurant_launch.source"), dataIndex: "createdAt" },
