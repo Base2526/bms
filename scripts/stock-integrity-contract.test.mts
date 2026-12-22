@@ -492,6 +492,7 @@ test("aggregate adjustment and count refuse actual lots even with tracking flags
     const service = load(count ? "stockCounts" : "products", {
       "@/lib/db": { getClient: async () => client }, "./tenant": { beginTenantTx: async () => {} },
       "./lotQuality": quality,
+      "./productConfiguration": { resolveStockVariantCodeInTx: async (_c: unknown, _t: string, _s: string, size: string) => size },
       "./inventoryIdempotency": { inventoryIdempotency: () => null, replayInventoryResult: async () => null },
     });
     if (count) assert.equal((await service.applyStockCount({ tenantId: "tenant", countId: "count", actorUserId: "actor" })).status, "INVALID");

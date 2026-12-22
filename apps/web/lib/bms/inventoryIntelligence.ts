@@ -157,7 +157,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
           AND ($6::text IS NULL OR EXISTS (
             SELECT 1 FROM bms_order_stock_lines sl
              WHERE sl.tenant_id=o.tenant_id AND sl.order_id=o.id
-               AND sl.product_sku=$6 AND ($7::text IS NULL OR sl.size=$7)
+               AND sl.product_sku=$6 AND ($7::text IS NULL OR upper(sl.size)=$7)
           )) GROUP BY o.location_id`,
       params
     ),
@@ -208,7 +208,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
           AND ($4::uuid IS NULL OR i.location_id=$4)
           AND ($5::uuid[] IS NULL OR i.location_id=ANY($5))
           AND ($6::text IS NULL OR i.product_sku=$6)
-          AND ($7::text IS NULL OR i.size=$7)
+          AND ($7::text IS NULL OR upper(i.size)=$7)
         ORDER BY l.name,p.name,i.size`,
       params
     ),

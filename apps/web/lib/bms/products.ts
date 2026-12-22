@@ -36,6 +36,7 @@ import {
   productTemplateDefaults,
   assertReadinessAllowsSaveOfActiveProduct,
   getProductReadinessInTx,
+  resolveStockVariantCodeInTx,
   resolveStoredVariantCodeInTx,
   type ProductSalesSurface,
 } from "./productConfiguration";
@@ -1978,6 +1979,7 @@ export async function setReorderPoint(
       [tenantId, locationId]
     );
     if (!location.rowCount) throw new Error("ไม่พบสาขานี้ในร้าน หรือสาขาถูกปิดใช้งาน");
+    const variant = await resolveStockVariantCodeInTx({ query: client.query.bind(client) }, tenantId, sku, size);
     const res = await client.query<VariantRow>(
       `INSERT INTO bms_inventory
          (tenant_id, location_id, product_sku, size, current_stock, reserved_stock, reorder_point)
@@ -1986,13 +1988,13 @@ export async function setReorderPoint(
          SET reorder_point = EXCLUDED.reorder_point, updated_at = now()
        RETURNING location_id, size, current_stock, reserved_stock, quarantine_stock,
                  0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
-      [tenantId, sku, size.trim().toUpperCase(), rp, locationId]
+      [tenantId, sku, variant, rp, locationId]
     );
     await insertAuditInTx(client, {
       tenantId, actor: editorId == null ? "system" : String(editorId),
       actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
       action: "inventory.reorder_point.set", target: sku, targetKind: "INVENTORY",
-      source: "PRODUCT_SERVICE", meta: { locationId, size: size.trim().toUpperCase(), reorderPoint: rp },
+      source: "PRODUCT_SERVICE", meta: { locationId, size: variant, reorderPoint: rp },
     });
     await client.query("COMMIT");
     return res.rows[0];
@@ -2072,9 +2074,9 @@ export async function adjustStock(
   idempotencyKey?: string | null
 ): Promise<VariantRow> {
   if (!Number.isInteger(delta) || delta === 0) throw new Error("delta ต้องเป็นจำนวนเต็มที่ไม่ใช่ 0");
-  const sizeUp = size.trim().toUpperCase();
+  // The retry fingerprint keeps its original upper-case form, so a retry started before an upgrade still replays.
   const idempotency = inventoryIdempotency("stock.adjust", idempotencyKey, {
-    sku, size: sizeUp, delta, locationId: locationIdArg ?? null, note: note ?? null,
+    sku, size: size.trim().toUpperCase(), delta, locationId: locationIdArg ?? null, note: note ?? null,
   });
 
   const client = await getClient();
@@ -2119,20 +2121,21 @@ export async function adjustStock(
     } else {
       locationId = await resolveDefaultLocationIdInTx(client, tenantId);
     }
+    const variant = await resolveStockVariantCodeInTx({ query: client.query.bind(client) }, tenantId, sku, size);
 
     const cur = await client.query<VariantRow>(
       `SELECT location_id, size, current_stock, reserved_stock, quarantine_stock,
               0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point
          FROM bms_inventory
         WHERE tenant_id = $1 AND location_id = $4 AND product_sku = $2 AND size = $3 FOR UPDATE`,
-      [tenantId, sku, sizeUp, locationId]
+      [tenantId, sku, variant, locationId]
     );
 
-    await assertNoQualityHold(client,tenantId,locationId,sku,sizeUp);
+    await assertNoQualityHold(client,tenantId,locationId,sku,variant);
     const trackedLots = await client.query(
       `SELECT 1 FROM bms_inventory_lots
         WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size=$4 LIMIT 1`,
-      [tenantId, locationId, sku, sizeUp],
+      [tenantId, locationId, sku, variant],
     );
     if (trackedLots.rowCount) {
       throw new Error("สินค้านี้มีล็อตอยู่แล้ว ปรับยอดรวมไม่ได้ กรุณาใช้การรับสินค้าระบุล็อตหรือตัดของเสียตามล็อต");
@@ -2148,7 +2151,7 @@ export async function adjustStock(
          VALUES ($1, $5, $2, $3, $4, 0)
          RETURNING location_id, size, current_stock, reserved_stock, quarantine_stock,
                    0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
-        [tenantId, sku, sizeUp, delta, locationId]
+        [tenantId, sku, variant, delta, locationId]
       );
       row = ins.rows[0];
     } else {
@@ -2162,13 +2165,13 @@ export async function adjustStock(
           WHERE tenant_id = $1 AND location_id = $5 AND product_sku = $2 AND size = $3
           RETURNING location_id, size, current_stock, reserved_stock, quarantine_stock,
                     0::integer AS in_transit_qty, 0::integer AS transfer_lost_qty, reorder_point`,
-        [tenantId, sku, sizeUp, delta, locationId]
+        [tenantId, sku, variant, delta, locationId]
       );
       row = upd.rows[0];
     }
 
     await recordMovement(client, {
-      tenantId, locationId, sku, size: sizeUp,
+      tenantId, locationId, sku, size: variant,
       type: delta > 0 ? "STOCK_IN" : "STOCK_OUT",
       qty: Math.abs(delta), note: note ?? null, actor: actor ?? "admin",
     });
@@ -2177,14 +2180,14 @@ export async function adjustStock(
       tenantId, actor: actor ?? (editorId == null ? "system" : String(editorId)),
       actorKind: editorId == null ? "SYSTEM" : "STAFF", actorUserId: auditUserId(editorId),
       action: "stock.adjust", target: sku, targetKind: "INVENTORY", source: "PRODUCT_SERVICE",
-      meta: { locationId, size: sizeUp, delta },
+      meta: { locationId, size: variant, delta },
     });
     await storeInventoryResult(client, tenantId, idempotency, row);
 
     await client.query("COMMIT");
     if (delta > 0) {
       try {
-        await markRestockSubscriptionsReady(tenantId, sku, sizeUp);
+        await markRestockSubscriptionsReady(tenantId, sku, variant);
       } catch (error) {
         console.error("[BMS] restock ready hook failed after stock adjustment:", error);
       }
