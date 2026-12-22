@@ -7255,7 +7255,8 @@ const en = {
     baseline_from: "From", baseline_to: "To", baseline_load: "Load actual figures", baseline_use: "Use as assumptions", baseline_used: "Values copied into the form — review them before saving.",
     sales_days: "Sales days", orders: "Paid orders", net_revenue: "Net revenue", cost_of_sales: "Cost of sales", cost_incomplete: "incomplete", checks: "Paid checks", guests: "Guests",
     table_minutes: "Avg table minutes", suggested: "Suggested inputs", baseline_source: "BMS actual sales {from}–{to}, branch {branch}", baseline_truncated: "Only the first 20 branches are shown.",
-    pdf: "PDF summary",
+    baseline_caveat: "Past results from BMS orders, refunds and sale-time costs. Revenue excludes shipping; cost of sales excludes labour, rent, delivery and card fees. Review every value before saving.",
+    pdf: "PDF summary", saved_at: "Saved at",
   },
   restaurant_price_plan: {
     title: "Price & break-even scenarios", scope: "Planning only — no prices, bills, stock or accounting entries are saved.",

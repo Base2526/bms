@@ -8,6 +8,7 @@ import {
   calculateRestaurantLaunchProjection, normalizeRestaurantLaunchInput, suggestLaunchInputFromActuals,
 } from "../apps/web/lib/bms/restaurantLaunchPlanning.ts";
 import { buildRestaurantLaunchReportDoc, buildRestaurantLaunchWorkbook } from "../apps/web/lib/bms/restaurantLaunchWorkbook.ts";
+import { launchLabel } from "../apps/web/lib/bms/restaurantLaunchLabels.ts";
 
 const XLSX = createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").split(/\r?\n/).map(l => l.replace(/^\s*\/\/.*$/, "")).join("\n");
@@ -115,4 +116,23 @@ test("baseline service is read-only, branch-scoped and gated like the planner", 
   const route = read("apps/web/app/api/bms/restaurant-planning/workbook/route.ts");
   assert.match(route, /body\.format === "pdf"/);
   assert.match(route, /"Cache-Control": "private, no-store"/);
+});
+
+test("tables left open for days are flagged, never suggested as dining time", () => {
+  const s = suggestLaunchInputFromActuals({ periodDays: 30, salesDays: 25, orders: 500, revenueMinor: 6_250_000n, costOfSalesMinor: 2_500_000n,
+    paidChecks: 400, guests: 1000, avgTableMinutes: 13694, activeSeats: 40 });
+  assert.equal(s.averageDiningMinutes, null);
+  assert.deepEqual(s.reasons, ["DINING_TIME_IMPLAUSIBLE"]);
+});
+
+test("every code the planner emits has Thai and English wording", () => {
+  const code = strip(readFileSync(new URL("../apps/web/lib/bms/restaurantLaunchPlanning.ts", import.meta.url), "utf8"));
+  const codes = new Set([...code.matchAll(/reasons\.add\("([A-Z_]+)"\)/g)].map(m => m[1]));
+  for (const [field, prefix] of [["runwayStatus", ""], ["capacityStatus", ""], ["paybackBasis", ""], ["paybackStatus", "PAYBACK_"]])
+    for (const m of (new RegExp(`${field}: ([^;]+);`).exec(code)?.[1] ?? "").matchAll(/"([A-Z_]+)"/g)) codes.add(prefix + m[1]);
+  assert.ok(codes.size > 25, `found only ${codes.size} codes`);
+  for (const c of codes) {
+    assert.match(launchLabel(c, "th"), /[\u0E00-\u0E7F]/, `${c} has no Thai wording`);
+    assert.notEqual(launchLabel(c, "en"), c, `${c} has no English wording`);
+  }
 });

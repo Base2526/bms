@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { campaignLabel } from "../apps/web/lib/bms/retentionCampaignLabels.ts";
 import {
   audienceFilterParams, audienceFilterSql, EMPTY_AUDIENCE_FILTER, isEmptyAudienceFilter, normalizeRetentionAudienceFilter,
 } from "../apps/web/lib/bms/retentionAudienceFilter.ts";
@@ -73,4 +74,27 @@ test("10.175 is additive, constrained and keeps a rollback note", () => {
   assert.match(migration, /ISSUED.*ALREADY_IN_WALLET.*COUPON_UNAVAILABLE.*FAILED/s);
   assert.match(migration, /ROLLBACK/i);
   assert.equal(/\bDROP\s+(TABLE|COLUMN)\b(?![^\n]*--)/i.test(migration.replace(/--[^\n]*/g, "")), false);
+});
+
+test("every campaign status and reason has Thai and English wording", () => {
+  const code = service.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const codes = new Set([...code.matchAll(/(?:status|reason|suppression)\s*[:=]\s*"([A-Z_]+)"/g)].map(m => m[1]));
+  // The one-click opt-out page has its own wording; this admin page never receives its token error.
+  codes.delete("INVALID_TOKEN");
+  const table = readFileSync(new URL("../db/migrations/10.167__bms_retention_campaigns.sql", import.meta.url), "utf8")
+    + migration.replace(/--[^\n]*/g, "");
+  for (const list of table.matchAll(/status\s+IN\s*\(([^)]+)\)/g)) for (const m of list[1].matchAll(/'([A-Z_]+)'/g)) codes.add(m[1]);
+  assert.ok(codes.size > 35, `found only ${codes.size} codes`);
+  for (const c of codes) {
+    assert.match(campaignLabel(c, "th"), /[\u0E00-\u0E7F]/, `${c} has no Thai wording`);
+    assert.notEqual(campaignLabel(c, "en"), c, `${c} has no English wording`);
+  }
+});
+
+test("a purchase filter that was typed but not applied stops the save instead of being dropped", () => {
+  const page = readFileSync(new URL("../apps/web/app/(admin)/admin/retention-campaigns/page.tsx", import.meta.url), "utf8");
+  const guard = page.indexOf("JSON.stringify(typed) !== JSON.stringify(audienceFilter)");
+  const save = page.indexOf('"bmsCreateRetentionCampaignDraft");');
+  assert.ok(guard > 0 && save > guard, "the guard must run before the draft is created");
+  assert.match(page.slice(guard, save), /setAudienceFilter\(typed\);[\s\S]*?message\.warning[\s\S]*?return;/);
 });

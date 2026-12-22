@@ -93,7 +93,8 @@ never store amounts.
 ## Permissions
 
 `payroll.view`, `payroll.manage` and `payroll.approve` are **not seeded** to any role. The
-Administrator super-role has them. Grant them per shop at `/admin/permissions` after the shop
+Administrator super-role has them, so every shop Administrator can see and change pay as soon as
+this is deployed. Grant them to other roles per shop at `/admin/permissions` after the shop
 decides who may see pay. Branch-restricted users see and export only their branches.
 
 ## Rollout

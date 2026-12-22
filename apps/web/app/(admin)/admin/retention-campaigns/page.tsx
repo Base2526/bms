@@ -7,6 +7,7 @@ import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { RETENTION_MARKETING_CONSENT_POLICY } from "@/lib/bms/retentionConsentPolicy";
+import { campaignLabel } from "@/lib/bms/retentionCampaignLabels";
 
 const Q = gql`query($max:Int!,$segments:[String!],$tierIds:[ID!],$filter:JSON){bmsRetentionCampaignAudience(maxRecipients:$max,targetSegments:$segments,targetMembershipTierIds:$tierIds,audienceFilter:$filter){audienceFilter periodKey segments selectedSegments invalidTargetSegments selectedMembershipTierIds invalidTargetMembershipTierIds treatmentCount holdoutCount eligibleCount suppressedCount truncated decisions{caseId customerId segment eligible reason}} bmsRetentionCampaigns{id title messageBody periodKey status version maxRecipients plannedBudgetMinor scheduledStartAt scheduledEndAt targetSegments targetMembershipTierIds linkedCouponId linkedPromotionIds plannedChannels audienceFilter issueLinkedCoupon recipientCount queuedCount sentCount suppressedCount uncertainCount}}`;
 const Q_COUPONS = gql`query RetentionCampaignCoupons { bmsCoupons { id code active startsAt expiresAt } }`;
@@ -36,6 +37,13 @@ export default function RetentionCampaignsPage() {
   const [targetMembershipTierIds, setTargetMembershipTierIds] = useState<string[]>([]);
   // Purchase-history filter (10.175). Only applied to the preview when "Apply filter" is pressed.
   const [audienceFilter, setAudienceFilter] = useState<Record<string, unknown> | null>(null);
+  const typedFilter = (v: any): Record<string, unknown> | null => {
+    const money = (x: unknown) => x == null || x === "" ? null : Number(x).toFixed(2);
+    const next = { minFrequency: v.filterMinFrequency ?? null, maxFrequency: v.filterMaxFrequency ?? null, minSpend: money(v.filterMinSpend),
+      maxSpend: money(v.filterMaxSpend), minRecencyDays: v.filterMinRecencyDays ?? null, maxRecencyDays: v.filterMaxRecencyDays ?? null,
+      purchasedSkus: v.filterSkus ?? [], purchasedWithinDays: v.filterSkus?.length ? v.filterWithinDays ?? null : null };
+    return Object.values(next).some(x => Array.isArray(x) ? x.length : x != null) ? next : null;
+  };
   const [selected, setSelected] = useState<string | null>(null);
   const [draftKey, setDraftKey] = useState(() => crypto.randomUUID());
   const [form] = Form.useForm();
@@ -56,7 +64,7 @@ export default function RetentionCampaignsPage() {
   const [consent] = useMutation(CONSENT);
   const [revoke] = useMutation(REVOKE);
   const refresh = async () => { await refetch(); if (selected) await detail.refetch(); };
-  const report = (status: string) => message.info(status);
+  const report = (status: string) => message.info(campaignLabel(status, lang));
   const run = async (operation: () => Promise<any>, field: string) => {
     try { const result = await operation(); report(result.data?.[field]?.status ?? "UNKNOWN"); await refresh(); }
     catch (error: any) { message.error(error.message); }
@@ -74,11 +82,21 @@ export default function RetentionCampaignsPage() {
       <Table size="small" rowKey="caseId" pagination={{ pageSize: 10 }} dataSource={audience?.decisions ?? []} columns={[
         { title: en ? "Customer ID" : "รหัสลูกค้า", dataIndex: "customerId", ellipsis: true },
         { title: en ? "RFM segment" : "กลุ่ม RFM", dataIndex: "segment" },
-        { title: en ? "Decision" : "ผลตรวจ", render: (_: unknown, row: any) => row.eligible ? <Tag color="green">{en ? "Eligible" : "ส่งได้"}</Tag> : <Tag color="red">{row.reason}</Tag> },
+        { title: en ? "Decision" : "ผลตรวจ", render: (_: unknown, row: any) => row.eligible ? <Tag color="green">{en ? "Eligible" : "ส่งได้"}</Tag> : <Tag color="red" style={{ whiteSpace: "normal" }}>{campaignLabel(row.reason, lang)}</Tag> },
       ]} />
     </Card>
     {mayManage && <Card title={en ? "Create draft for review" : "สร้างฉบับรอตรวจ"} style={{ marginBottom: 16 }}>
-      <Form form={form} layout="vertical" initialValues={{ maxRecipients: max, targetSegments: [] }} onFinish={values => run(async () => {
+      <Form form={form} layout="vertical" initialValues={{ maxRecipients: max, targetSegments: [] }} onFinish={values => {
+        // A filter that was typed but never applied must not be dropped: that would message customers the
+        // owner meant to exclude. Refresh the preview and make them review it before saving.
+        const typed = typedFilter(values);
+        if (JSON.stringify(typed) !== JSON.stringify(audienceFilter)) {
+          setAudienceFilter(typed);
+          message.warning(en ? "The purchase filter had not been applied. The audience above is now updated; review it, then save again."
+            : "ตัวกรองประวัติซื้อยังไม่ได้ใช้ ระบบอัปเดตกลุ่มเป้าหมายด้านบนแล้ว ตรวจก่อนแล้วกดบันทึกอีกครั้ง", 8);
+          return;
+        }
+        return run(async () => {
         const toUtc = (value: string | undefined) => value ? new Date(value).toISOString() : null;
         const { filterMinFrequency: _a, filterMaxFrequency: _b, filterMinSpend: _c, filterMaxSpend: _d, filterMinRecencyDays: _e,
           filterMaxRecencyDays: _f, filterSkus: _g, filterWithinDays: _h, ...rest } = values;
@@ -90,7 +108,8 @@ export default function RetentionCampaignsPage() {
           scheduledStartAt: toUtc(values.scheduledStartAt), scheduledEndAt: toUtc(values.scheduledEndAt) } });
         if (result.data?.bmsCreateRetentionCampaignDraft?.status === "DRAFT") setDraftKey(crypto.randomUUID());
         return result;
-      }, "bmsCreateRetentionCampaignDraft")}>
+        }, "bmsCreateRetentionCampaignDraft");
+      }}>
         <Form.Item name="title" label={en ? "Title" : "ชื่อแคมเปญ"} rules={[{ required: true }]}><Input maxLength={120} /></Form.Item>
         <Form.Item name="messageBody" label={en ? "Exact message body" : "ข้อความที่จะส่งจริง"} rules={[{ required: true }]}><Input.TextArea rows={4} maxLength={900} /></Form.Item>
         <Form.Item name="maxRecipients" label={en ? "Maximum recipients" : "ผู้รับสูงสุด"} rules={[{ required: true }]}><InputNumber min={1} max={100} onChange={value => setMax(value ?? 30)} /></Form.Item>
@@ -117,14 +136,7 @@ export default function RetentionCampaignsPage() {
             <Form.Item name="filterSkus" label={en ? "Bought any of these SKUs" : "เคยซื้อ SKU เหล่านี้"}><Select mode="tags" style={{ minWidth: 220 }} tokenSeparators={[","]} /></Form.Item>
             <Form.Item name="filterWithinDays" label={en ? "…within days" : "…ภายใน (วัน)"}><InputNumber min={1} max={730} /></Form.Item>
           </Space>
-          <Button onClick={() => {
-            const v = form.getFieldsValue();
-            const money = (x: unknown) => x == null || x === "" ? null : Number(x).toFixed(2);
-            const next = { minFrequency: v.filterMinFrequency ?? null, maxFrequency: v.filterMaxFrequency ?? null, minSpend: money(v.filterMinSpend),
-              maxSpend: money(v.filterMaxSpend), minRecencyDays: v.filterMinRecencyDays ?? null, maxRecencyDays: v.filterMaxRecencyDays ?? null,
-              purchasedSkus: v.filterSkus ?? [], purchasedWithinDays: v.filterSkus?.length ? v.filterWithinDays ?? null : null };
-            setAudienceFilter(Object.values(next).some(x => Array.isArray(x) ? x.length : x != null) ? next : null);
-          }}>{en ? "Apply filter to preview" : "ใช้ตัวกรองกับกลุ่มเป้าหมาย"}</Button>
+          <Button onClick={() => setAudienceFilter(typedFilter(form.getFieldsValue()))}>{en ? "Apply filter to preview" : "ใช้ตัวกรองกับกลุ่มเป้าหมาย"}</Button>
           <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>{en ? "Figures come from the latest retention refresh. A filter only narrows the audience; consent and opt-out still apply." : "ตัวเลขมาจากการคำนวณ retention ล่าสุด ตัวกรองทำได้แค่จำกัดกลุ่ม ยังต้องมีการยินยอมและไม่ได้ยกเลิกรับข้อความ"}</Typography.Paragraph>
         </Card>
         {mayViewCoupons && <Form.Item name="issueLinkedCoupon" valuePropName="checked"><Checkbox>{en ? "Put the linked coupon in each recipient's wallet after LINE accepts the message (skipped if they ever held it)" : "แจกคูปองที่อ้างอิงเข้ากระเป๋าคูปองของผู้รับ หลัง LINE รับข้อความ (ข้ามคนที่เคยมีคูปองนี้แล้ว)"}</Checkbox></Form.Item>}
@@ -149,7 +161,7 @@ export default function RetentionCampaignsPage() {
     <Card title={en ? "Campaign review" : "ตรวจแคมเปญ"} style={{ marginBottom: 16 }}>
       <Table rowKey="id" dataSource={data?.bmsRetentionCampaigns ?? []} columns={[
         { title: en ? "Campaign" : "แคมเปญ", dataIndex: "title" },
-        { title: en ? "Status" : "สถานะ", dataIndex: "status" },
+        { title: en ? "Status" : "สถานะ", dataIndex: "status", render: (value: string) => campaignLabel(value, lang) },
         { title: en ? "Plan metadata" : "ข้อมูลแผน", render: (_: unknown, row: any) => <Typography.Text>{en ? "Budget (minor): " : "งบ (หน่วยย่อย): "}{row.plannedBudgetMinor ?? (en ? "Unknown" : "ไม่ทราบ")}<br />{en ? "Window: " : "ช่วงเวลา: "}{row.scheduledStartAt ?? "—"} → {row.scheduledEndAt ?? "—"}<br />{en ? "RFM segments: " : "กลุ่ม RFM: "}{(row.targetSegments ?? []).join(", ") || "—"}<br />{en ? "Loyalty tier IDs: " : "รหัสชั้นสมาชิก: "}{(row.targetMembershipTierIds ?? []).join(", ") || (en ? "All" : "ทุกคน")}<br />{en ? "Coupon: " : "คูปอง: "}{coupons.data?.bmsCoupons?.find((coupon: any) => coupon.id === row.linkedCouponId)?.code ?? "—"}<br />{en ? "Product promotions: " : "โปรโมชันสินค้า: "}{(row.linkedPromotionIds ?? []).map((id: string) => promotions.data?.bmsProductPromotions?.find((promo: any) => promo.id === id)?.productSku ?? id).join(", ") || "—"}<br />{en ? "Planned channels: " : "ช่องทางตามแผน: "}{(row.plannedChannels ?? []).join(", ")}</Typography.Text> },
         { title: en ? "Queued / Accepted / Uncertain" : "รอส่ง / ผู้ให้บริการรับ / ไม่แน่ชัด", render: (_: unknown, row: any) => `${row.queuedCount} / ${row.sentCount} / ${row.uncertainCount}` },
         { title: en ? "Review" : "ตรวจ", render: (_: unknown, row: any) => <Space><Button onClick={() => setSelected(row.id)}>{en ? "Open" : "เปิด"}</Button>
@@ -162,9 +174,9 @@ export default function RetentionCampaignsPage() {
       <Typography.Paragraph>{data?.bmsRetentionCampaigns?.find((row: any) => row.id === selected)?.messageBody}</Typography.Paragraph>
       <Table rowKey="id" dataSource={detail.data?.bmsRetentionCampaignRecipients ?? []} loading={detail.loading} columns={[
         { title: en ? "Customer ID" : "รหัสลูกค้า", dataIndex: "customerId", ellipsis: true },
-        { title: en ? "Status" : "สถานะ", render: (_: unknown, row: any) => <>{row.status}{row.suppressionReason && ` (${row.suppressionReason})`}</> },
+        { title: en ? "Status" : "สถานะ", render: (_: unknown, row: any) => <>{campaignLabel(row.status, lang)}{row.suppressionReason && ` (${campaignLabel(row.suppressionReason, lang)})`}</> },
         { title: en ? "Provider reference" : "รหัสผู้ให้บริการ", dataIndex: "providerMessageId", ellipsis: true },
-        { title: en ? "Coupon" : "คูปอง", dataIndex: "couponIssueStatus" },
+        { title: en ? "Coupon" : "คูปอง", dataIndex: "couponIssueStatus", render: (value: string | null) => campaignLabel(value, lang) || "—" },
         { title: en ? "Action" : "ดำเนินการ", render: (_: unknown, row: any) => mayManage && row.status === "QUEUED" ? <Button onClick={() => Modal.confirm({ title: en ? "Send this exact message to one customer?" : "ส่งข้อความนี้ให้ลูกค้ารายนี้?", content: en ? "Eligibility is checked again before the provider call." : "ระบบจะตรวจสิทธิ์และการยินยอมอีกครั้งก่อนเรียกผู้ให้บริการ", onOk: () => run(() => send({ variables: { recipientId: row.id, confirmed: true } }), "bmsDispatchRetentionCampaignRecipient") })}>{en ? "Confirm send" : "ยืนยันส่ง"}</Button> : null },
       ]} />
       {detail.data?.bmsRetentionCampaignAttribution && (() => { const a = detail.data.bmsRetentionCampaignAttribution; return (
@@ -177,16 +189,16 @@ export default function RetentionCampaignsPage() {
           <Descriptions.Item label={en ? "Sales (net of known refunds)" : "ยอดขาย (หักคืนเงินที่ทราบ)"}>{a.netAfterKnownRefunds.toLocaleString()}</Descriptions.Item>
           <Descriptions.Item label={en ? "Linked coupon used" : "ใช้คูปองที่ผูก"}>{a.linkedCouponRedemptions ?? "—"}</Descriptions.Item>
           <Descriptions.Item label={en ? "Points earned / redeemed" : "แต้มที่ได้ / ใช้"}>{a.pointsEarned} / {a.pointsRedeemed}</Descriptions.Item>
-          <Descriptions.Item label={en ? "Coupons issued" : "คูปองที่แจก"}>{(a.couponIssues ?? []).map((c: any) => `${c.status}: ${c.count}`).join(", ") || "—"}</Descriptions.Item>
+          <Descriptions.Item label={en ? "Coupons issued" : "คูปองที่แจก"}>{(a.couponIssues ?? []).map((c: any) => `${campaignLabel(c.status, lang)}: ${c.count}`).join(", ") || "—"}</Descriptions.Item>
         </Descriptions>); })()}
-      {detail.data?.bmsRetentionCampaignAttribution && <Typography.Paragraph type="secondary">{detail.data.bmsRetentionCampaignAttribution.caveat}</Typography.Paragraph>}
+      {detail.data?.bmsRetentionCampaignAttribution && <Typography.Paragraph type="secondary">{en ? detail.data.bmsRetentionCampaignAttribution.caveat : "นับเฉพาะผู้รับที่ผู้ให้บริการรับข้อความแล้ว ภายใน 30 วันหลังส่ง การรับจากผู้ให้บริการไม่ใช่หลักฐานว่าลูกค้าได้รับหรืออ่าน กลุ่มพักไว้คือกลุ่มเปรียบเทียบในช่วงเดียวกัน ความต่างเป็นข้อสังเกต ไม่ใช่ข้อพิสูจน์ว่าแคมเปญเป็นสาเหตุ"}</Typography.Paragraph>}
       <Table rowKey="cohort" pagination={false} dataSource={detail.data?.bmsRetentionCampaignOutcome?.cohorts ?? []} columns={[
-        { title: en ? "Cohort" : "กลุ่ม", dataIndex: "cohort" }, { title: en ? "Cases" : "เคส", dataIndex: "cases" },
+        { title: en ? "Cohort" : "กลุ่ม", dataIndex: "cohort", render: (value: string) => campaignLabel(value, lang) }, { title: en ? "Cases" : "เคส", dataIndex: "cases" },
         { title: en ? "Conversions" : "กลับมาซื้อ", dataIndex: "conversions" }, { title: en ? "Gross" : "ยอดขาย", dataIndex: "gross" },
         { title: en ? "Completed refunds" : "คืนเงินที่สำเร็จ", dataIndex: "knownCompletedRefunds" },
         { title: en ? "Net after completed refunds" : "สุทธิหลังคืนเงินสำเร็จ", dataIndex: "netAfterKnownCompletedRefunds" },
       ]} />
-      <Typography.Paragraph type="secondary">{detail.data?.bmsRetentionCampaignOutcome?.caveat}</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">{en ? detail.data?.bmsRetentionCampaignOutcome?.caveat : detail.data?.bmsRetentionCampaignOutcome && "นับเฉพาะกลุ่ม RFM ที่เลือก ยอดคืนเงินรวมรายการที่ POS คืนสำเร็จและการชำระที่คืนแล้ว ไม่รวมรายการที่ค้างหรือคืนนอกระบบ ไม่ใช่ข้อพิสูจน์ว่าแคมเปญเป็นสาเหตุ"}</Typography.Paragraph>
     </Card>}
     {mayManage && <Card title={en ? "Consent evidence and opt-out" : "หลักฐานยินยอมและยกเลิก"}>
       <Typography.Paragraph>{en ? "Send this exact invitation in the linked LINE conversation. The customer must reply with the exact sentence below. The server verifies both messages and their order." : "ส่งคำเชิญนี้ตรงตัวในบทสนทนา LINE ที่ผูกกับลูกค้า ลูกค้าต้องตอบตรงตามประโยคด้านล่าง ระบบตรวจทั้งสองข้อความและลำดับก่อนบันทึก"}</Typography.Paragraph>

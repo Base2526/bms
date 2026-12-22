@@ -59,6 +59,8 @@ is read-only and covers the branches the user may access, for a period of 7–36
   active seats.
 - It suggests planner inputs. The owner must press "Use as assumptions" and review every value
   before saving.
+- An average table time over 10 hours means tables were left open: it is reported as implausible and
+  no dining time is suggested.
 - Variable cost from actuals is cost of sales only (no labour, rent, delivery or card fees).
 
 The table doubles as a branch comparison. The scenario comparison adds break-even, payback and
