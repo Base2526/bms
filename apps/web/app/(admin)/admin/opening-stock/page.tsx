@@ -14,6 +14,7 @@ import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import type { OpeningCandidate, OpeningDocument, OpeningDocumentLine, OpeningLineCheck } from "@/lib/bms/openingStock";
 import { OPENING_STOCK_MAX_LINES, OpeningStockFileError, type OpeningStockLineInput } from "@/lib/bms/openingStockTemplate";
 import { buildOpeningStockWorkbook, parseOpeningStockWorkbook } from "@/lib/bms/openingStockWorkbook";
+import { newRequestKey } from "@/lib/clientRequestKey";
 import { useI18n } from "@/lib/i18nContext";
 
 const ENDPOINT = "/api/bms/inventory/opening-stock";
@@ -29,11 +30,6 @@ type Row = {
 let nextKey = 1;
 const emptyRow = (): Row => ({ key: nextKey++, sku: "", size: "", qty: null, lotNo: "", expiryDate: "" });
 const isBlank = (row: Row) => !row.sku.trim() && row.qty === null;
-
-async function digest(value: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 export default function OpeningStockPage() {
   const { t, lang } = useI18n();
@@ -163,10 +159,10 @@ export default function OpeningStockPage() {
     const payload = { action, ...header, evidence: header.evidence.trim(), lines };
     let idempotencyKey: string | undefined;
     if (action === "post") {
-      const hash = await digest(JSON.stringify(payload));
-      const saved = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? "null") as { hash: string; key: string } | null;
-      idempotencyKey = saved?.hash === hash ? saved.key : crypto.randomUUID();
-      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ hash, key: idempotencyKey }));
+      const request = JSON.stringify(payload);
+      const saved = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? "null") as { request: string; key: string } | null;
+      idempotencyKey = saved?.request === request ? saved.key : newRequestKey();
+      sessionStorage.setItem(PENDING_KEY, JSON.stringify({ request, key: idempotencyKey }));
     }
     try {
       const response = await fetch(ENDPOINT, {

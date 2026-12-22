@@ -51,7 +51,7 @@ async function handleGET(req: NextRequest) {
 async function handlePOST(req: NextRequest) {
   const auth = await authorizeAdminRoute("inventory.count.apply");
   if (!auth.ok) return denied(auth.status);
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const actorUserId = String(auth.adminId);
   const text = (value: unknown) => (typeof value === "string" ? value : "");
   const input = {

@@ -45,6 +45,7 @@ import {
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useBusinessModules } from "@/app/hooks/useBusinessModules";
 import { decodeStockReason, encodeStockReason, reasonsForDelta, STOCK_REASON_DETAIL_MAX, type StockAdjustReason } from "@/lib/bms/stockAdjustReasons";
+import { newRequestKey } from "@/lib/clientRequestKey";
 import { useI18n } from "@/lib/i18nContext";
 import { checkBarcode, isInStoreBarcode } from "@/lib/bms/barcode";
 import { inferProductCreationTemplate, productTemplateDefaults, type ProductCreationTemplate } from "@/lib/bms/productTemplatePresets";
@@ -1924,11 +1925,12 @@ function ProductDetail({
   const [manualReason, setManualReason] = useState<StockAdjustReason | null>(null);
   const [manualDetail, setManualDetail] = useState("");
   // Kept until the server answers, so pressing again after a lost connection replays the same
-  // adjustment instead of moving stock twice.
+  // adjustment instead of moving stock twice. The balance on screen is part of the key: once a
+  // refresh shows it moved, the same amount again is new stock, not a retry.
   const adjustKeys = useRef(new Map<string, string>());
   const [bulkOpen, setBulkOpen] = useState(false);
-  // One retry key per bulk row until the dialog closes: if a row in the middle fails, pressing
-  // confirm again replays the rows that already moved stock instead of moving it twice.
+  // One retry key per bulk row until the server answers it or the dialog closes: a row whose answer
+  // was lost replays, and a row that moved is cleared from the form so it is never sent again.
   const bulkKeys = useRef(new Map<string, string>());
   const [bulkApplying, setBulkApplying] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -1980,8 +1982,9 @@ function ProductDetail({
     locationId: string, size: string, delta: number, note: string | null = null
   ): Promise<boolean> => {
     if (!delta) return false;
-    const attempt = JSON.stringify([locationId, size, delta, note]);
-    const idempotencyKey = adjustKeys.current.get(attempt) ?? crypto.randomUUID();
+    const shown = product.variants.find((variant) => variant.locationId === locationId && variant.size === size)?.current_stock;
+    const attempt = JSON.stringify([locationId, size, delta, note, shown]);
+    const idempotencyKey = adjustKeys.current.get(attempt) ?? newRequestKey();
     adjustKeys.current.set(attempt, idempotencyKey);
     // useMutation's onError has already shown the reason; it resolves without data instead of throwing.
     const result = await adjustStockMut({ variables: { sku: product.sku, locationId, size, delta, note, idempotencyKey } });
@@ -1991,7 +1994,7 @@ function ProductDetail({
     onChanged();
     if (movesCalled) void refetchMoves?.({ sku: product.sku });
     return true;
-  }, [adjustStockMut, movesCalled, onChanged, product.sku, refetchMoves, t]);
+  }, [adjustStockMut, movesCalled, onChanged, product.sku, product.variants, refetchMoves, t]);
 
   const openBulkAdjust = () => {
     bulkKeys.current = new Map();
@@ -2616,13 +2619,19 @@ function ProductDetail({
             for (const [key, delta] of entries) {
               const [locationId, size] = key.split("\u0000");
               const rowKey = `${key}\u0000${Number(delta)}`;
-              if (!bulkKeys.current.has(rowKey)) bulkKeys.current.set(rowKey, crypto.randomUUID());
+              if (!bulkKeys.current.has(rowKey)) bulkKeys.current.set(rowKey, newRequestKey());
               const result = await adjustStockMut({ variables: {
                 sku: product.sku, locationId, size, delta: Number(delta),
                 idempotencyKey: bulkKeys.current.get(rowKey),
               } });
-              // Stop at the failed row (its reason is already on screen) and keep the dialog open.
-              if (!result?.data) return;
+              // Stop at the failed row (its reason is already on screen) and keep the dialog open,
+              // showing the balances the earlier rows really have now.
+              if (!result?.data) {
+                onChanged();
+                return;
+              }
+              bulkKeys.current.delete(rowKey);
+              setBulkDraft((current) => ({ ...current, [key]: 0 }));
             }
             message.success(t("admin_products.bulk_success", { n: entries.length }));
             setBulkOpen(false);

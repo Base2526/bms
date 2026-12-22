@@ -375,6 +375,8 @@ export async function listOpeningCandidates(
         AND NOT EXISTS (SELECT 1 FROM bms_inventory i WHERE i.tenant_id = p.tenant_id AND i.location_id = $2
                           AND i.product_sku = p.sku AND upper(i.size) = upper(v.code)
                           AND (i.current_stock <> 0 OR i.reserved_stock <> 0 OR i.quarantine_stock <> 0))
+        AND NOT EXISTS (SELECT 1 FROM bms_inventory_lots lot WHERE lot.tenant_id = p.tenant_id AND lot.location_id = $2
+                          AND lot.product_sku = p.sku AND upper(lot.size) = upper(v.code) AND lot.qty <> 0)
       ORDER BY p.sku, size LIMIT $3`, [tenantId, locationId, OPENING_STOCK_MAX_LINES + 1]);
   return {
     truncated: found.rows.length > OPENING_STOCK_MAX_LINES,

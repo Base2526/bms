@@ -32,7 +32,7 @@ try {
       orders:[], coupons:[], membership:null,
     }));
     const calls = [], sourceCalls = [], mutations = [], errors = [], consoleErrors = [], reportRanges = [], orderOffsets = [], customerOffsets = [];
-    let metricsReads = 0, failList = false;
+    let metricsReads = 0, failList = false, modules = null;
     await context.route("**/api/**", async route => {
       const path = new URL(route.request().url()).pathname;
       let json = {};
@@ -125,7 +125,7 @@ try {
             resetsAt: "2026-12-01T00:00:00Z", creditStatus: "NORMAL" },
           bmsAiLimitNotifications: { unreadCount: 0, items: [] },
         };
-        else if (q.includes("bmsBusinessModules")) data = { bmsBusinessModules: { configured: false, selected: [], inUse: [], effective: null } };
+        else if (q.includes("bmsBusinessModules")) data = { bmsBusinessModules: { configured: modules !== null, selected: modules ?? [], inUse: [], effective: modules } };
         else if (q.includes("bmsAiFailureSummary")) data = { bmsAiFailureSummary: { days: 7, totalToolCalls: 0, errorCalls: 0, handoffCount: 0, topFailingTools: [] } };
         json = { data };
       }
@@ -277,6 +277,13 @@ try {
         await page.getByText("รายการ 101–101").waitFor();
         await page.getByText("แสดง 1 รายการในชุดนี้").waitFor();
         assert.ok(customerOffsets.includes(100), "customers reach the second server batch");
+        const advice = ["รายการแนะนำให้สั่งซื้อ", "รายการสั่งซื้อที่แนะนำ", "สินค้าขายช้าและ Dead stock"];
+        for (const [chosen, shown] of [[null, true], [["INSIGHTS"], true], [[], false]]) {
+          modules = chosen;
+          await page.goto(`${base}/admin/dashboard`, { waitUntil:"domcontentloaded" });
+          await page.getByText("รายการใกล้หมดที่ควรโฟกัส", { exact:true }).waitFor();
+          for (const title of advice) await page.getByText(title, { exact:true }).first().waitFor({ state: shown ? "visible" : "detached" });
+        }
       }
       console.log(`PASS ${width}px ${manage ? "manager" : "reader"}: compact preview, overdue, detail, history pagination, permissions, failure/retry; fixture-only writes`);
     } catch (error) {

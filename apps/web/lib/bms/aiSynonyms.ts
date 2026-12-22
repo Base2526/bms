@@ -109,6 +109,8 @@ export async function reviewSynonymCandidate(
       sku: product.sku,
       name: product.name,
       price: Number(product.price),
+      // Approving a word must not turn "no price yet" into a price of 0.
+      ...(product.selling_price_unset ? { selling_price_unset: true } : {}),
       keywords,
       active: product.active,
       barcode: product.barcode,

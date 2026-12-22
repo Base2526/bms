@@ -223,19 +223,20 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
           AND ($2::uuid IS NULL OR lot.location_id=$2)
           AND ($3::uuid[] IS NULL OR lot.location_id=ANY($3))
           AND ($4::text IS NULL OR lot.product_sku=$4)
-          AND ($5::text IS NULL OR lot.size=$5)
+          AND ($5::text IS NULL OR upper(lot.size)=$5)
         ORDER BY lot.expiry_date,lot.qty DESC`,
       [input.tenantId, locationId, allowed, sku, size]
     ),
     includeUnallocated ? client.query<any>(
-      `SELECT product_sku sku,size,SUM(qty)::int qty FROM (
+      `SELECT product_sku sku,MAX(size COLLATE "C") size,SUM(qty)::int qty FROM (
          SELECT product_sku,size,qty FROM bms_inventory_demand_events
           WHERE tenant_id=$1 AND location_id IS NULL AND occurred_at>=now()-make_interval(days=>$2)
          UNION ALL
          SELECT product_sku,size,requested_qty qty FROM bms_restock_subscriptions
           WHERE tenant_id=$1 AND status IN ('ACTIVE','READY_TO_NOTIFY','NOTIFIED')
-       ) q WHERE ($3::text IS NULL OR product_sku=$3) AND ($4::text IS NULL OR size=$4)
-       GROUP BY product_sku,size ORDER BY qty DESC`,
+       ) q WHERE ($3::text IS NULL OR product_sku=$3) AND ($4::text IS NULL OR upper(size)=$4)
+       -- Restock requests keep an upper-cased size, demand keeps the catalog's: one variant, one row.
+       GROUP BY product_sku,upper(size) ORDER BY qty DESC`,
       [input.tenantId, windowDays, sku, size]
     ) : Promise.resolve({ rows: [] }),
     includeUnallocated ? client.query<any>(
@@ -254,7 +255,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
        )
        SELECT rem.sku,rem.size,SUM(GREATEST(rem.qty-COALESCE(a.qty,0),0))::int qty
          FROM remaining rem LEFT JOIN allocated a ON a.po_item_id=rem.id
-        WHERE ($2::text IS NULL OR rem.sku=$2) AND ($3::text IS NULL OR rem.size=$3)
+        WHERE ($2::text IS NULL OR rem.sku=$2) AND ($3::text IS NULL OR upper(rem.size)=$3)
         GROUP BY rem.sku,rem.size HAVING SUM(GREATEST(rem.qty-COALESCE(a.qty,0),0))>0
         ORDER BY qty DESC`,
       [input.tenantId, sku, size]

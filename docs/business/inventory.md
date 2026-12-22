@@ -135,6 +135,8 @@ Selling and receiving find a balance by the exact variant code in the catalog. M
 points, counts, transfers, demand records and stock policies used to upper-case the code first, so working on
 `60 ml` created a second row, `60 ML`, that nothing sold from. They now use the catalog's own spelling
 (`resolveStockVariantCodeInTx`). An exact match wins, and a code the catalog has never seen is still upper-cased.
+Purchase orders follow the same rule when they are created, except that a code the catalog has never seen is kept as
+typed. Two spellings of one variant in one order are refused. Orders created before this keep the size they were saved with.
 
 Rows that were already split are not merged, because only a person can say which figure is real. This read-only
 query lists them:
