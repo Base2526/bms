@@ -1672,8 +1672,13 @@ export async function openPosShift(input: {
     });
     await client.query("COMMIT");
     return { status: "OPENED", shift: mapShift(res.rows[0]) };
-  } catch (err) {
+  } catch (err: any) {
     try { await client.query("ROLLBACK"); } catch {}
+    // Two presses at once: the other request opened this register first.
+    if (err?.code === "23505" && err?.constraint === "uq_bms_pos_shifts_open_per_device") {
+      const shift = await getOpenPosShift(tenantId, deviceId);
+      if (shift) return { status: "ALREADY_OPEN", shift };
+    }
     throw err;
   } finally {
     client.release();

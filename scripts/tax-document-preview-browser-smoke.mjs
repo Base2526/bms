@@ -14,7 +14,7 @@ const invoice = { id: "full", orderId: "order", docNo: "FAKE-FULL-001", issueDat
 const note = { id: "credit", orderId: "order", docNo: "FAKE-CN-001", issueDate: "2026-10-14", cancelledAt: null, cancelledReason: null, reason: "FAKE รับคืนสินค้า", calendarEra: "BE", seller, buyer,
   original: { docNo: invoice.docNo, docType: "FULL", issueDate: invoice.issueDate }, replacesDocNo: null,
   lines: [{ name: "FAKE สินค้าทดสอบภาษาไทย", size: "M", qty: 1, unit: "ชิ้น", amount: 107 }], lineAdjustment: -10,
-  originalValue: 214, previouslyCredited: 0, correctValue: 117, difference: 97, differenceBeforeVat: 90.65, exemptAmount: 0, vatAmount: 6.35, vatRate: 7, amountText: "เก้าสิบเจ็ดบาทถ้วน" };
+  originalValue: 214, previouslyCredited: 0, correctValue: 117, difference: 97, differenceBeforeVat: 90.65, exemptAmount: 0, vatAmount: 6.35, roundingAmount: -0.25, vatRate: 7, amountText: "เก้าสิบเจ็ดบาทถ้วน" };
 const rows = [["full", "FULL"], ["credit", "CREDIT_NOTE"], ["cancelled-full", "FULL"], ["cancelled-credit", "CREDIT_NOTE"]].map(([id, docType]) => ({
   id, orderId: "order", locationId: "hq", locationCode: "HQ", branchCode: "00000", deviceCode: null, docType, docNo: `FAKE-${id}`, issueDate: "2026-10-14", issuedAt: "2026-10-14T10:00:00Z",
   cancelledAt: id.startsWith("cancelled") ? "2026-10-14T11:00:00Z" : null, cancelledReason: null, buyerName: buyer.name, buyerTaxId: null, referenceDocNo: null, channel: "pos", base: 100, exempt: 0, vat: 7, total: 107, rounding: 0,
@@ -22,6 +22,7 @@ const rows = [["full", "FULL"], ["credit", "CREDIT_NOTE"], ["cancelled-full", "F
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   for (const width of [1280, 390]) {
+    let lang = "th";
     const context = await browser.newContext({ viewport: { width, height: 1000 }, serviceWorkers: "block", ignoreHTTPSErrors: true });
     await context.addCookies([{ name: "ADMIN_COOKIE", value: "FAKE-fixture", url: base }, { name: "lang", value: "th", url: base }]);
     await context.route("**/*", async route => {
@@ -29,7 +30,7 @@ try {
       if (url.origin !== new URL(base).origin) return route.abort();
       if (!/\/api\/|\/graphql$/.test(url.pathname)) return route.continue();
       let json = {};
-      if (url.pathname === "/api/auth/me") json = { isAuthenticated: true, admin: { id: "FAKE", role: "Administrator", name: "FAKE admin", language: "th" } };
+      if (url.pathname === "/api/auth/me") json = { isAuthenticated: true, admin: { id: "FAKE", role: "Administrator", name: "FAKE admin", language: lang } };
       else if (url.pathname === "/api/bms/tax-invoice-requests") json = { enabled: false, rows: [], hasMore: false };
       else if (url.pathname.endsWith("/graphql")) {
         const { query: q = "", variables = {} } = route.request().postDataJSON() || {};
@@ -58,6 +59,7 @@ try {
         assert.ok((await root.innerText()).includes("14/10/2569"));
         await dialog.getByText("สำเนา", { exact: true }).first().click();
         assert.ok((await root.innerText()).includes("สำเนา"));
+        if (id === "credit") assert.match(await root.innerText(), /ยอดปัดเศษเงินสด\s*-0\.25/);
         assert.equal(await root.locator(".ant-card").innerText(), "ผู้ซื้อสินค้า/ผู้รับบริการ\nFAKE ผู้ซื้อ\nFAKE ที่อยู่ผู้ซื้อ");
         assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `modal overflow at ${width}px: ${id}`);
         await page.screenshot({ path: `${output}/${width}-${id}.png`, fullPage: true, animations: "disabled" });
@@ -79,6 +81,15 @@ try {
       }
       await page.goto(`${base}/admin/manual`, { waitUntil: "domcontentloaded", timeout: 120000 });
       await page.getByText(/ใบกำกับเต็มรูปออกได้เฉพาะ COMPLETED/).waitFor();
+      lang = "en";
+      await context.addCookies([{ name: "lang", value: lang, url: base }]);
+      await page.goto(`${base}/admin/tax-documents`, { waitUntil: "domcontentloaded", timeout: 120000 });
+      await page.locator('tr[data-row-key="credit"]').getByRole("button", { name: "View credit note" }).click();
+      const english = page.getByRole("dialog");
+      await english.getByText("Cash rounding", { exact: true }).waitFor();
+      assert.ok((await english.locator("[data-print-root]").innerText()).includes("-0.25"));
+      assert.ok(await english.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `English modal overflow at ${width}px`);
+      await page.screenshot({ path: `${output}/${width}-credit-en.png`, fullPage: true, animations: "disabled" });
       assert.deepEqual(errors, []);
       console.log(`PASS ${width}px: invoice/credit note, copy label, Thai dates, cancelled-print denial, manual; mocked API only`);
     } catch (e) {
