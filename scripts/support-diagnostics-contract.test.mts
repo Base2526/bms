@@ -54,7 +54,8 @@ test("ingestion allowlists context and never trusts a tenant from the body", asy
   const service = code(await read("apps/web/lib/bms/supportDiagnostics.ts"));
   const route = code(await read("apps/web/app/api/bms/support-diagnostics/events/route.ts"));
   assert.match(service, /ALLOWED_CONTEXT_KEYS/);
-  assert.match(service, /safeContext\(event\.context\)/);
+  assert.match(service, /const context = safeEventContext\(category, event\.context, input\.kioskWorkflow\)/);
+  assert.match(service, /category === "pos" \? safePosContext\(value\)\s*: category === "kiosk" \? safeKioskContext\(value, workflow\) : safeContext\(value\)/);
   assert.match(service, /safeDiagnosticValue/);
   assert.match(service, /ON CONFLICT \(tenant_id, client_event_id\) DO NOTHING/);
   assert.match(service, /allowedDevices\.has\(deviceId\)/);
@@ -159,7 +160,8 @@ test("native POS diagnostics are device-attributed and visible by server-side de
   assert.match(route, /deviceId:\s*device\.id/);
   assert.match(route, /category:\s*"pos"/);
   assert.doesNotMatch(route, /category:\s*event\?\.category/);
-  assert.match(service, /WHERE e\.tenant_id = \$1[\s\S]*e\.category = 'pos'[\s\S]*e\.device_id = \$2::uuid/);
+  assert.match(service, /WHERE e\.tenant_id = \$1[\s\S]*e\.category = \$11[\s\S]*e\.device_id = \$2::uuid/);
+  assert.match(service, /deviceType == null \|\| input\.deviceType === "pos" \? "pos" : input\.deviceType;\s*if \(category !== "pos" && category !== "kiosk"\) throw/);
   assert.match(service, /SELECT e\.id, e\.occurred_at, e\.received_at, e\.correlation_id, e\.device_id/);
   assert.match(service, /correlationId: row\.correlation_id \?\? null/);
   assert.match(service, /allowedCashiers\.has\(cashierUserId\)/);

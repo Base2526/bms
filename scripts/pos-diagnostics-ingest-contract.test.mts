@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { gzip, gunzipSync } from "node:zlib";
 import { promisify } from "node:util";
 import test from "node:test";
-import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode, safePosDiagnosticReason } from "../packages/pos-client-core/src/diagnosticOperations.ts";
+import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode, safePosDiagnosticReason, safePosErrorDigest,
+  safePosErrorFrame, safePosErrorName } from "../packages/pos-client-core/src/diagnosticOperations.ts";
+import * as kioskDiagnostics from "../packages/pos-client-core/src/kioskDiagnostics.ts";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 
 const tenantId = randomUUID();
@@ -42,7 +44,9 @@ function harness(options: { duplicate?: boolean; insertFails?: boolean; pageRows
     "./tenant": { beginTenantTx: async () => statements.push({ sql: "BEGIN TENANT", params: [tenantId] }) },
     "@pos-core/diagnosticOperations": { isAllowedPosDiagnosticAction: (action: string) => action === "health.failed",
       safePosDiagnosticRoute: (route: string) => route === "/api/pos/session" ? route : null,
-      safePosDiagnosticErrorCode, safePosDiagnosticReason },
+      safePosDiagnosticErrorCode, safePosDiagnosticReason, safePosErrorDigest, safePosErrorFrame, safePosErrorName },
+    "@pos-core/kioskDiagnostics": kioskDiagnostics,
+    "@/lib/log/deviceAlerts.server": { maybeAlertDeviceFaults: async () => {} },
   });
   return { service, statements, get released() { return released; } };
 }
