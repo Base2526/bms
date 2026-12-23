@@ -118,4 +118,4 @@ Google/Facebook sign-in, LINE, e-mail, printers, tablets, and any migration on r
 - The fish-dock owner view does not subtract stock returned from a buffet round.
 - A lot forgotten when opening stock was confirmed cannot be added as opening stock later.
 - Older installed Mobile and Desktop versions were not tested against the new retry rules.
-- `10.179` was separate uncommitted work at the time; it is now the module-access migration on `claude/module-entitlements-20261223`.
+- `10.179` was separate uncommitted work at the time; it is now the module-access migration, merged in #509.
