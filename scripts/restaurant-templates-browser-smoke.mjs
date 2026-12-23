@@ -38,12 +38,12 @@ try {
       const { page } = session;
       await page.getByRole('heading', { name: T.title, exact: true }).waitFor();
       await page.getByText(T.scope).waitFor();
-      assert.equal(await page.locator('.ant-collapse-header').count(), 8);
+      assert.equal(await page.locator('.ant-collapse-header').count(), 9);
       assert.match(await page.getByRole('link', { name: T.open }).first().getAttribute('href'), /^\/admin\//);
       const search = page.getByPlaceholder(T.search);
       await search.fill('zzz-no-such-form');
       await page.getByText(T.empty, { exact: true }).first().waitFor();
-      assert.equal(await page.getByText(T.empty, { exact: true }).count(), 8, 'every category says it is empty');
+      assert.equal(await page.getByText(T.empty, { exact: true }).count(), 9, 'every category says it is empty');
       await search.fill(T.formTitle);
       const card = page.locator('.ant-collapse-content .ant-card').filter({ hasText: T.formTitle });
       await card.waitFor();
