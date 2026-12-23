@@ -37,7 +37,7 @@ export function webhookHarness(channel: "line" | "facebook" | "instagram", optio
   inboundSaved?: boolean;
 } = {}) {
   const calls = { claims: [] as any[][], pipeline: [] as any[][], logs: [] as any[][], deliveryStatuses: [] as any[][],
-    deliveries: [] as any[][], incidents: [] as any[], health: [] as any[][], inbound: [] as any[][], releases: [] as any[][],
+    deliveries: [] as any[][], incidents: [] as any[], routeFailures: [] as any[][], health: [] as any[][], inbound: [] as any[][], releases: [] as any[][],
     profiles: 0, botSync: [] as any[][] };
   const verifiedExtra = { botBasicId: "@fake-shop", botInfoSyncedAt: new Date().toISOString(),
     botIdentityTokenHash: lineBotIdentity.lineBotTokenHash("FAKE-token") };
@@ -113,7 +113,8 @@ export function webhookHarness(channel: "line" | "facebook" | "instagram", optio
     },
     "@/lib/bms/failureAlert": { reportBmsFailure: async (incident: any) => { calls.incidents.push(incident); } },
     // Leave errors visible to assert.rejects; production wraps these in a non-200 response.
-    "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
+    "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler,
+      reportRouteFailure: (...args: any[]) => { calls.routeFailures.push(args); } },
     "@/lib/bms/meta": { metaChallenge: () => null, metaEnvelopeMatches: () => true,
       parseMetaInboxSignals: () => [],
       parseMetaEvents: (body: any) => body.events.map((item: any) => ({ ...item, meta: item.meta ?? {}, externalAccountId: "123456789012345" })) },

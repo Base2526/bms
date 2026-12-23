@@ -843,15 +843,18 @@ const getProduct: BmsTool = {
     if (ec.surface === "customer" && !sellable) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
     const uncounted = sellable?.stockPolicy === "NON_STOCK" || sellable?.stockPolicy === "RECIPE";
     const variantPrices = variants.map((variant) => Number(variant.price));
+    // "No price yet" must reach the model as unknown, never as 0 baht.
+    const unpriced = p.selling_price_unset === true && variantPrices.every((price) => price <= 0);
     return {
       ok: true,
       data: {
         verifiedAt: new Date().toISOString(),
         sku: p.sku,
         name: p.name,
-        price: sellable?.stockPolicy === "WEIGHTED" ? null
+        ...(unpriced ? { priceStatus: "NOT_SET" } : {}),
+        price: unpriced || sellable?.stockPolicy === "WEIGHTED" ? null
           : variantPrices.length ? Math.min(...variantPrices) : Number(p.price),
-        maxPrice: sellable?.stockPolicy === "WEIGHTED" ? null
+        maxPrice: unpriced || sellable?.stockPolicy === "WEIGHTED" ? null
           : variantPrices.length ? Math.max(...variantPrices) : Number(p.price),
         description: p.description?.slice(0, 800) ?? null,
         category: p.category,
@@ -893,7 +896,7 @@ const getProduct: BmsTool = {
         variants: variants.map((v) => ({
           size: v.size,
           ...(!uncounted ? { available: Math.max(0, v.current_stock - v.reserved_stock) } : {}),
-          price: Number(v.price),
+          price: unpriced ? null : Number(v.price),
         })),
       },
     };

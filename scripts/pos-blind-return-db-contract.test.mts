@@ -141,10 +141,18 @@ test("replaying the same key pays out once, not twice", async () => {
   const before = await stock();
   const again = await blindReturnPosSale({
     tenantId, deviceId, shiftId, actorUserId: cashierId, approvedByUserId: approverId,
+    reason: "ลูกค้าทำใบเสร็จหาย ของยังอยู่ในสภาพเดิม",
+    lines: [{ sku: SKU, size: SIZE, qty: 2, unitRefund: 100 }],
+    idempotencyKey: key("ok"),
+  });
+  // 10.171: the key is bound to the whole request, so a changed reason is refused, not replayed.
+  const changed = await blindReturnPosSale({
+    tenantId, deviceId, shiftId, actorUserId: cashierId, approvedByUserId: approverId,
     reason: "ยิงซ้ำเพราะเน็ตหลุด",
     lines: [{ sku: SKU, size: SIZE, qty: 2, unitRefund: 100 }],
     idempotencyKey: key("ok"),
   });
+  assert.equal(changed.status, "INVALID");
   assert.equal(again.status, "RETURNED");
   assert.equal(again.status === "RETURNED" ? again.replayed : false, true);
   assert.equal(await stock(), before, "ของต้องไม่เข้าสต็อกรอบสอง");

@@ -44,7 +44,8 @@ test("SQL ที่ generate ต้องครอบทุกอย่างใ
   for (const migration of MIGRATIONS) {
     assert.ok(sql.includes(`'${migration.file}'`), `${migration.file} หายจาก SQL`);
     for (const need of migration.needs) {
-      assert.ok(sql.includes(`'${need.kind === "table" ? need.name : need.table}'`));
+      assert.ok(sql.includes(`'${"table" in need ? need.table : need.name}'`));
+      if (need.kind === "function") assert.ok(sql.includes(`'${need.args}'`));
     }
   }
   assert.match(sql, /to_regclass\('public\.' \|\| r\.tbl\)/);
@@ -70,7 +71,7 @@ test("ตารางที่โมดูล idempotency อ่านทุก�
   assert.ok(tables.length > 0, "ต้องอ่านชื่อตารางจากซอร์สได้จริง");
   const covered = new Set(
     MIGRATIONS.flatMap((migration) =>
-      migration.needs.map((need) => (need.kind === "table" ? need.name : need.table)),
+      migration.needs.map((need) => ("table" in need ? need.table : need.name)),
     ),
   );
   assert.deepEqual(
@@ -90,7 +91,7 @@ test("ตาราง idempotency ของ Board Game ต้องถูกค�
   assert.ok(tables.length > 0, "ต้องอ่านชื่อตารางจากซอร์สได้จริง");
   const covered = new Set(
     MIGRATIONS.flatMap((migration) =>
-      migration.needs.map((need) => (need.kind === "table" ? need.name : need.table)),
+      migration.needs.map((need) => ("table" in need ? need.table : need.name)),
     ),
   );
   assert.deepEqual([...new Set(tables)].filter((table) => !covered.has(table)), []);

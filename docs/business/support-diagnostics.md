@@ -6,8 +6,11 @@ days. Sending creates a `SUP-*` ticket and stores a private gzip-compressed NDJS
 configured storage driver; bundle metadata includes a SHA-256 checksum and Support download access
 expires after 90 days. `POST /api/bms/support-diagnostics/purge-expired` is a fail-closed,
 `BMS_CRON_SECRET`-protected retention job that physically removes expired objects through either the
-local or S3 storage driver and soft-deletes their file rows. Run it daily; the database claim uses
+local or S3 storage driver and soft-deletes their file rows. Both scheduler manifests run it daily (job `support-diagnostics-retention`); the database claim uses
 `FOR UPDATE SKIP LOCKED`, so overlapping scheduler instances do not process the same bundle.
+Set `BMS_SUPPORT_RETENTION_HOLD=true` on the web service to keep expired bundles and installer reports for now.
+The job still runs, deletes nothing and records `skipped` with the number waiting; the scheduler and every other
+job continue. Support still cannot open an expired bundle while it is held.
 
 The browser keeps a bounded 1,000-event local ring buffer so navigation, connectivity changes and UI
 failures survive a refresh or a temporary network outage. Restaurant POS also records mutating API

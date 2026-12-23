@@ -6,7 +6,7 @@ import type { NextRequest } from "next/server";
 import { persistWebFile } from "@/lib/storage";
 import { assertInboxMediaSigningConfigured, inboxMediaPath } from "@/lib/bms/inboxMedia";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { randomUUID } from "node:crypto";
 import { readBoundedFormData } from "@/lib/bms/webhookBody";
 
@@ -36,8 +36,10 @@ async function handlePOST(req: NextRequest) {
       name: row.original_name ?? file.name ?? null,
       mimeType: row.mimetype ?? file.type ?? null,
     });
-  } catch (e: any) {
-    return NextResponse.json({ error: e?.message || "upload failed" }, { status: 500 });
+  } catch (error) {
+    reportRouteFailure("POST /api/bms/inbox/upload", error, req);
+    // No `error` text: the page shows its own translated upload message.
+    return NextResponse.json({ status: "UPLOAD_FAILED" }, { status: 500 });
   }
 }
 

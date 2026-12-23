@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const shellCode = (source: string) => source.split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
 const yamlCode = shellCode;
 const LINUX = "deploy/retail-local/linux-offline";

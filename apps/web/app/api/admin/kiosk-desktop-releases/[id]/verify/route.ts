@@ -4,12 +4,12 @@ import { distributedRateLimit } from "@/lib/bms/rateLimit";
 import {
   inspectKioskDesktopReleaseForPublisher, KIOSK_RELEASE_UUID, KioskDesktopReleaseError,
 } from "@/lib/bms/kioskDesktopReleases";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authorizePlatformAdminRoute();
   if (!auth.ok) return NextResponse.json({ code: auth.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN" }, { status: auth.status });
   const releaseId = (await params).id;
@@ -21,6 +21,7 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json(await inspectKioskDesktopReleaseForPublisher(releaseId),
       { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    if (!(error instanceof KioskDesktopReleaseError)) reportRouteFailure("GET /api/admin/kiosk-desktop-releases/[id]/verify", error, req);
     const status = error instanceof KioskDesktopReleaseError ? error.status : 503;
     return NextResponse.json({ code: status === 404 ? "NOT_FOUND" : "RELEASE_UNAVAILABLE" }, { status });
   }

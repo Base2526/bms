@@ -259,7 +259,7 @@ Details per channel: [../integrations/](../integrations/).
 Routes using `authorizeCronRequest()` require header `x-cron-secret` matching
 `BMS_CRON_SECRET`; an unset secret fails closed with 503 and a wrong header returns 401. Exactly
 one scheduler owner should call them: the opt-in Docker `scheduler` service (registry
-`apps/web/scheduler/jobs.json`, 22 jobs: 16 every 15 minutes, 6 daily) or the GitHub Action
+`apps/web/scheduler/jobs.json`, 25 jobs: 16 every 15 minutes, 1 hourly, 8 daily) or the GitHub Action
 `.github/workflows/bms-cron.yml` with repository variable `BMS_CRON_RUNNER=github` — see
 [scheduler.md](scheduler.md). Other routes remain visible as ready-but-unscheduled on
 `/admin/operations-schedule`.
@@ -814,6 +814,15 @@ permission). The actor recorded on every write is the admin id from that session
   `note` → `CREATED` (200, with `transferId`/`transferNo`) or `INVALID` (400). `send`, `receive`
   (optional `received[]` to receive short), and `cancel` take `transferId` (missing → 400) and answer
   `OK` (200), `NOT_FOUND` (404), or 409 for `WRONG_STATE`/`INSUFFICIENT`.
+- `GET /api/bms/inventory/opening-stock` — requires `inventory.count.apply`. Returns `{ documents, locations }`
+  for the caller's branches. `?id=` returns `{ lines }` and `?candidatesFor=<locationId>` returns
+  `{ items, truncated }`; both answer 404 outside the caller's branches.
+- `POST /api/bms/inventory/opening-stock` — same permission. `action: "preview"` writes nothing and answers
+  `CHECKED` (200) with an `issue` per line. `action: "post"` needs `idempotencyKey` (8–200 characters) and
+  answers `POSTED` (200), `INVALID` (400), or 409 for `LINES_REJECTED`/`IDEMPOTENCY_CONFLICT`. Both take
+  `locationId`, `cutoffDate`, `evidence` and `lines[] {sku, size?, qty, lotNo?, expiryDate?}` (at most 500).
+- GraphQL `bmsBusinessModules` / `bmsSetBusinessModules(modules)` — menu display choice only. The mutation
+  needs the Administrator role; `null` restores the full menu.
 - `GET /api/bms/inventory/counts?status=` — requires `inventory.count`. Returns `{ counts, locations }`;
   the accepted `status` values are `DRAFT`, `APPLIED`, `CANCELLED`.
 - `POST /api/bms/inventory/counts` — **the permission depends on the action**: `apply` requires
@@ -1074,7 +1083,9 @@ events/status/source without status regression. `bmsShipmentTrackingEvents` requ
 `POST /api/bms/shipping/sync-carriers` is the cross-tenant polling entrypoint, protected by
 `x-cron-secret` and wrapped in `recordJobRun("carrier-tracking-sync", ...)`. Missing credentials and
 unverified live adapters are typed/skipped rather than throwing or pretending the carrier accepted
-the request. The endpoint is ready but unscheduled; recommended cadence is every 15 minutes.
+the request. Both scheduler manifests (`apps/web/scheduler/jobs.json` and `bms-cron.yml`) call it every
+15 minutes. A failed scheduled job answers `{ ok: false, error: "JOB_FAILED" }`; the reason is only in the
+job history and `system_logs`.
 
 ### Membership & loyalty (`7.96`)
 

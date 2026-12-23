@@ -14,6 +14,7 @@ export default function JourneyReviewClient({ id }: { id: string }) {
   const { t } = useI18n();
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [imagePath, setImagePath] = useState<string | null>(null);
@@ -21,14 +22,14 @@ export default function JourneyReviewClient({ id }: { id: string }) {
     const controller = new AbortController();
     fetch(`/api/admin/ui-journeys/${encodeURIComponent(id)}`, { cache: "no-store", signal: controller.signal })
       .then(async response => { if (!response.ok) throw new Error(); return response.json(); })
-      .then(data => setManifest(data.review?.manifest ?? null))
+      .then(data => { if (!data.review?.manifest) throw new Error(); setManifest(data.review.manifest); })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [id]);
+  }, [id, attempt]);
   const selected = useMemo(() => manifest?.nodes.find(node => node.id === selectedId) ?? manifest?.nodes[0] ?? null, [manifest, selectedId]);
   const assetUrl = (path: string) => `/api/admin/ui-journeys/${encodeURIComponent(id)}/asset?path=${encodeURIComponent(path)}`;
-  if (error) return <main className={styles.page}><Link href="/admin/ui-journeys">{t("ui_journey.back")}</Link><p role="alert">{t("ui_journey.unavailable")}</p></main>;
-  if (!manifest) return <main className={styles.page}><p>{t("ui_journey.title")}</p></main>;
+  if (error) return <main className={styles.page}><Link href="/admin/ui-journeys">{t("ui_journey.back")}</Link><p role="alert">{t("ui_journey.unavailable")} <button type="button" onClick={() => { setError(false); setAttempt(value => value + 1); }}>{t("ui_journey.retry")}</button></p></main>;
+  if (!manifest) return <main className={styles.page}><p role="status">{t("ui_journey.loading")}</p></main>;
   return <main className={styles.page}>
     <Link href="/admin/ui-journeys">← {t("ui_journey.back")}</Link>
     <h1>{manifest.title}</h1>

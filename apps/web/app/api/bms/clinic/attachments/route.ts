@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { ClinicError } from "@/lib/bms/clinic/access";
 import { readClinicAttachment, uploadClinicAttachment } from "@/lib/bms/clinic/attachments";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const HEADERS = { "Cache-Control": "private, no-store, no-cache, max-age=0", "X-Content-Type-Options": "nosniff" };
 
-function fail(error: unknown) {
+function fail(error: unknown, route: string, req: NextRequest) {
+  if (!(error instanceof ClinicError)) reportRouteFailure(route, error, req);
   const status = error instanceof ClinicError ? error.status : 500;
   return NextResponse.json({ status: error instanceof ClinicError ? error.code : "CLINIC_UNAVAILABLE" },
     { status, headers: HEADERS });
@@ -25,7 +26,7 @@ async function handleGET(req: NextRequest) {
       ...HEADERS, "Content-Type": file.mime_type,
       "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.file_name)}`,
     } });
-  } catch (error) { return fail(error); }
+  } catch (error) { return fail(error, "GET /api/bms/clinic/attachments", req); }
 }
 
 async function handlePOST(req: NextRequest) {
@@ -52,7 +53,7 @@ async function handlePOST(req: NextRequest) {
       fileName: req.headers.get("x-clinic-file-name"), mimeType: req.headers.get("content-type"),
       content: Buffer.concat(chunks) });
     return NextResponse.json({ status: "OK", id }, { headers: HEADERS });
-  } catch (error) { return fail(error); }
+  } catch (error) { return fail(error, "POST /api/bms/clinic/attachments", req); }
 }
 
 export const GET = withRouteErrorLog("GET /api/bms/clinic/attachments", handleGET);

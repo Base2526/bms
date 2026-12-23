@@ -82,6 +82,7 @@ import { setLangCookie } from '@/lib/lang';
 import type { Lang } from '@/i18n';
 import { gql, useQuery } from '@apollo/client';
 import { useBmsPermissions } from '@/app/hooks/useBmsPermissions';
+import { useBusinessModules } from '@/app/hooks/useBusinessModules';
 import { useIsMobile } from '@/app/hooks/useMediaQuery';
 import { useSessionCtx } from '@/lib/session-context';
 import { useEffect, useState } from 'react';
@@ -271,6 +272,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'inventory.stock-transfers': <SwapOutlined />,
   'inventory.branch-requisitions': <SwapOutlined />,
   'inventory.stock-counts': <ContainerOutlined />,
+  'inventory.opening-stock': <ContainerOutlined />,
   'inventory.wastage': <DeleteOutlined />,
   'customers.inbox': <MessageOutlined />,
   'customers.mentions': <NotificationOutlined />,
@@ -418,6 +420,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
   // กระดานครัวตามความสามารถที่ร้านเปิดจริง ไม่ใช่ตามประเภทร้าน — preset ของร้านอาหาร
   // เปิด KITCHEN_WORKFLOW ให้อยู่แล้ว ส่วนร้านประเภทอื่นที่เปิดเองก็ต้องเห็นเมนูนี้ด้วย
   // (เดิม gate ด้วย archetype === "restaurant" ร้านที่เปิดเองจึงมีตั๋วครัวแต่ไม่มีทางเปิดดู)
+  const { effective: businessModules } = useBusinessModules();
   const kitchenBoardEnabled = bootstrapData?.bmsKitchenBoardEnabled === true;
 
   // shared AI provider (Anthropic/DeepSeek/Qwen) configured แต่เชื่อมต่อไม่ได้จริง —
@@ -509,6 +512,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
   // ไฟล์นี้เหลือหน้าที่ 3 อย่าง: ผูกไอคอน, ผูก badge จากตัวนับที่ poll อยู่แล้ว, และเรนเดอร์
   // ⚠️ การซ่อนเมนูไม่ใช่การกันสิทธิ์ — ทุกหน้ายังตรวจสิทธิ์ของตัวเองฝั่ง server เหมือนเดิม
   const navContext: AdminNavContext = {
+    businessModules,
     retailLocal,
     can,
     isPlatformAdmin,

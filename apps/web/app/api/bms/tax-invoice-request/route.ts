@@ -13,6 +13,7 @@ import {
   recoverTaxRequest,
   TaxRequestError,
 } from "@/lib/bms/taxInvoiceRequests";
+import { withRouteErrorLog, reportRouteFailure } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ const headers = {
   "Referrer-Policy": "no-referrer",
 };
 /** Public by design: purpose-bound receipt capability / private tracking secret, never session authority. */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const ip =
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   const ipLimit = await rateLimit(`tax-request:ip:${ip}`, 60, 60_000);
@@ -91,10 +92,14 @@ export async function POST(req: NextRequest) {
         { error: error.message },
         { status: error.status, headers }
       );
-    // Do not log tokens, buyer identity, request bodies, or driver errors containing bound PII.
+    // Do not log tokens, buyer identity, request bodies, or driver errors containing bound PII:
+    // reportRouteFailure keeps the error class, SQLSTATE and code location only.
+    reportRouteFailure("POST /api/bms/tax-invoice-request", error, req);
     return NextResponse.json(
       { error: "ดำเนินการไม่สำเร็จ กรุณาตรวจลิงก์หรือติดต่อร้าน" },
       { status: 400, headers }
     );
   }
 }
+
+export const POST = withRouteErrorLog("POST /api/bms/tax-invoice-request", handlePOST);

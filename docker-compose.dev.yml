@@ -65,6 +65,8 @@ services:
       BMS_RETENTION_SEND_ENABLED: ${BMS_RETENTION_SEND_ENABLED:-false}
       # Comma-separated tenant UUIDs allowed to send real campaign messages (pilot). Empty = nobody.
       BMS_RETENTION_SEND_PILOT_TENANTS: ${BMS_RETENTION_SEND_PILOT_TENANTS:-}
+      # "true" keeps expired support bundles and installer reports instead of deleting them daily.
+      BMS_SUPPORT_RETENTION_HOLD: ${BMS_SUPPORT_RETENTION_HOLD:-false}
       NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH: ${NEXT_PUBLIC_GRAPHQL_WS_SECURE_PATH:-}
       # One-time POS pairing QR (10.170): advertised HTTPS origin and optional shop-CA key pin.
       # Empty means the admin's own page origin and system trust (Cloud).

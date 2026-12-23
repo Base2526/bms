@@ -469,7 +469,7 @@ obtained. Do not "finish" an adapter by guessing endpoints, payload fields, or s
   never from an argument.
 - `POST /api/bms/shipping/sync-carriers` is the cron-secret-gated cross-tenant poller (bounded batch
   and concurrency, skips unconfigured/`not_implemented` adapters) and records into `bms_job_runs` as
-  `carrier-tracking-sync`. It is ready but unscheduled; recommended cadence is every 15 minutes.
+  `carrier-tracking-sync`. Both scheduler manifests run it every 15 minutes.
 
 ## POS and tax
 
@@ -2275,10 +2275,15 @@ fall back to published details with full conditions or an explicit unknown/branc
 `lib/bms/{stockTransfers,stockCounts,dailyDocNo}.ts`, the REST admin routes under
 `/api/bms/inventory/*`, and migration `7.98` own inter-branch transfers and shelf counts. Full state,
 audit, and rollout detail: [business/inventory.md](business/inventory.md#multiple-branches-transfers-and-counts-798).
-Migration `10.170` closes the missing-GUC RLS fallback on transfer, count, transfer-lot and restock
+Migration `10.176` (first merged as `10.170`) closes the missing-GUC RLS fallback on transfer, count, transfer-lot and restock
 tables. Their reads run under tenant context. Low-stock, movement and reservation reads use the
 authenticated operator's branch allowlist, including the staff assistant. Count creation needs a
 stable key; `inventory.count.apply` can read draft counts without gaining count/edit/cancel rights.
+
+Migration `10.177`: opening stock (`lib/bms/openingStock.ts`) is the only way to declare a first balance. It
+posts once per branch and variant, before any movement, and never writes serial, bundle, recipe or non-stock
+products. `bms_business_module_settings` is a menu choice, never an authorization check; no row means nothing is
+filtered. `selling_price_unset` is not price 0, and no sell path may treat it as sellable.
 
 Since `9.35`, an inventory row also carries non-sellable `quarantine_stock`. Product administration
 must name the branch on every adjustment and reorder-point write. A transfer receive partitions sent

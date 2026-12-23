@@ -21,7 +21,7 @@ import {
 import { browserPairingCodeFrom, redeemBrowserPairingCode } from "../apps/web/lib/pos/browserPairingCode.ts";
 
 const root = new URL("../", import.meta.url);
-const read = (relative: string) => readFileSync(new URL(relative, root), "utf8");
+const read = (relative: string) => readFileSync(new URL(relative, root), "utf8").replace(/\r\n/g, "\n");
 const code = (source: string) => source
   .replace(/\/\*[\s\S]*?\*\//g, "")
   .replace(/^[ \t]*\/\/.*$/gm, "")

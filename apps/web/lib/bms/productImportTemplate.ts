@@ -68,8 +68,19 @@ function parseImportNumber(raw: string): number {
   return Number.isFinite(value) ? value : -1;
 }
 
+export type ProductImportParseOptions = {
+  /**
+   * The person importing said blank prices mean "no selling price yet" (stock-first shops). Without
+   * it a blank price stays an error, so a forgotten cell can never become a product with no price.
+   */
+  blankPriceMeansUnset?: boolean;
+};
+
 /** Parse the worksheet AOA used by XLSX. This is shared so downloaded examples can be round-tripped in tests. */
-export function parseProductImportWorksheet(aoa: readonly (readonly unknown[])[]): ParsedProductImportRow[] {
+export function parseProductImportWorksheet(
+  aoa: readonly (readonly unknown[])[],
+  options: ProductImportParseOptions = {},
+): ParsedProductImportRow[] {
   if (aoa.length === 0) throw new ProductImportTemplateError("EMPTY_FILE");
 
   const headerRow = (aoa[0] ?? []).map(normalizeHeader);
@@ -83,7 +94,8 @@ export function parseProductImportWorksheet(aoa: readonly (readonly unknown[])[]
     if (index >= 0) colIndex[field] = index;
   }
   const missingHeaders = PRODUCT_IMPORT_TEMPLATE_COLUMNS
-    .filter(({ field, required }) => required && colIndex[field] === undefined)
+    .filter(({ field, required }) => required && colIndex[field] === undefined
+      && !(field === "price" && options.blankPriceMeansUnset))
     .map(({ header }) => header);
   if (missingHeaders.length > 0) {
     throw new ProductImportTemplateError("MISSING_HEADERS", missingHeaders);
@@ -103,6 +115,7 @@ export function parseProductImportWorksheet(aoa: readonly (readonly unknown[])[]
       .map((item) => transform(item.trim()))
       .filter(Boolean);
     const cost = get("cost_price");
+    const unpriced = options.blankPriceMeansUnset === true && get("price") === "";
     const parsed: ParsedProductImportRow = {
       rowNumber: index + 2,
       sku: get("sku"),
@@ -110,7 +123,8 @@ export function parseProductImportWorksheet(aoa: readonly (readonly unknown[])[]
       name: get("name"),
       description: get("description") || null,
       // Never use NaN: JSON turns it into null and GraphQL rejects the entire batch.
-      price: parseImportNumber(get("price")),
+      price: unpriced ? 0 : parseImportNumber(get("price")),
+      ...(unpriced ? { selling_price_unset: true } : {}),
       cost_price: cost ? parseImportNumber(cost) : null,
       vat_category: get("vat_category") ? get("vat_category").toUpperCase() as UpsertProductInput["vat_category"] : undefined,
       category: get("category") || null,

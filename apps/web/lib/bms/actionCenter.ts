@@ -1,5 +1,6 @@
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { resolveStockVariantCodeInTx } from "./productConfiguration";
 import { getInventoryActionCenter, getOperationalAlerts } from "./dashboard";
 import { getInventoryAnomalies } from "./inventoryAnomalies";
 import { listChannelHealth } from "./channelHealth";
@@ -123,9 +124,10 @@ async function collectSignals(tenantId: string): Promise<Signal[]> {
     getInventoryActionCenter(tenantId, 30, 30, 20),
     getInventoryAnomalies({ tenantId, limit: 100 }),
     query<any>(`SELECT
-      COUNT(*) FILTER (WHERE cost_price IS NOT NULL AND price <= cost_price)::int AS non_positive_count,
+      COUNT(*) FILTER (WHERE cost_price IS NOT NULL AND price <= cost_price
+        AND NOT (selling_price_unset AND price = 0))::int AS non_positive_count,
       COUNT(*) FILTER (WHERE cost_price IS NULL)::int AS missing_cost_count,
-      COUNT(*) FILTER (WHERE price = 0)::int AS zero_price_count
+      COUNT(*) FILTER (WHERE price = 0 AND NOT selling_price_unset)::int AS zero_price_count
       FROM bms_products WHERE tenant_id=$1 AND active`, [tenantId]),
     query<any>(`SELECT COUNT(*)::int AS count FROM bms_customers c WHERE c.tenant_id=$1
       AND EXISTS (SELECT 1 FROM bms_orders o WHERE o.tenant_id=$1 AND o.customer_id=c.id AND o.status=ANY($2) AND o.created_at < now()-interval '60 days')
@@ -447,7 +449,8 @@ export async function recordDemandEvent(tenantId: string, actorId: string, input
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actorId });
-    const result = await client.query<any>(`INSERT INTO bms_inventory_demand_events (tenant_id,location_id,product_sku,size,kind,qty,note,actor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [tenantId, input.locationId ?? null, input.sku.trim(), input.size.trim().toUpperCase(), input.kind, input.qty, input.note?.trim() || null, actorId]);
+    const size = await resolveStockVariantCodeInTx({ query: client.query.bind(client) }, tenantId, input.sku.trim(), input.size);
+    const result = await client.query<any>(`INSERT INTO bms_inventory_demand_events (tenant_id,location_id,product_sku,size,kind,qty,note,actor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [tenantId, input.locationId ?? null, input.sku.trim(), size, input.kind, input.qty, input.note?.trim() || null, actorId]);
     await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.demand.record',$3,$4)`, [tenantId, actorId, result.rows[0].id, JSON.stringify({ locationId:input.locationId ?? null,sku: input.sku, size: input.size, kind: input.kind, qty: input.qty })]);
     await client.query("COMMIT"); return result.rows[0].id;
   } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
@@ -459,12 +462,13 @@ export async function upsertInventoryPolicy(tenantId: string, actorId: string, i
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: actorId });
+    const size = await resolveStockVariantCodeInTx({ query: client.query.bind(client) }, tenantId, input.sku.trim(), input.size);
     if (input.locationId) {
       await client.query(`INSERT INTO bms_inventory_location_policies (tenant_id,location_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        ON CONFLICT (tenant_id,location_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.locationId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
+        ON CONFLICT (tenant_id,location_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.locationId,input.sku.trim(),size,input.safetyStockDays,input.leadTimeDays,actorId]);
     } else {
       await client.query(`INSERT INTO bms_inventory_policies (tenant_id,product_sku,size,safety_stock_days,lead_time_days,updated_by) VALUES ($1,$2,$3,$4,$5,$6)
-        ON CONFLICT (tenant_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.sku.trim(),input.size.trim().toUpperCase(),input.safetyStockDays,input.leadTimeDays,actorId]);
+        ON CONFLICT (tenant_id,product_sku,size) DO UPDATE SET safety_stock_days=EXCLUDED.safety_stock_days,lead_time_days=EXCLUDED.lead_time_days,updated_by=EXCLUDED.updated_by,updated_at=now()`, [tenantId,input.sku.trim(),size,input.safetyStockDays,input.leadTimeDays,actorId]);
     }
     await client.query(`INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta) VALUES ($1,$2,'inventory.policy.update',$3,$4)`, [tenantId,actorId,`${input.locationId ?? "tenant"}:${input.sku}:${input.size}`,JSON.stringify({ locationId:input.locationId ?? null,safetyStockDays:input.safetyStockDays,leadTimeDays:input.leadTimeDays })]);
     await client.query("COMMIT"); return true;
