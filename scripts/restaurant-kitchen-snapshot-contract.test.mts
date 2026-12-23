@@ -106,6 +106,10 @@ function harness() {
       assert.equal(c, client); assert.equal(tenant, input.tenantId);
       assert.equal(options.editorId, input.actorUserId); await c.query("BEGIN");
     } };
+    // Replacing a table's reservation is internal: the guest must never be told an order was cancelled.
+    if (name === "./orderNotify") return { enqueueOrderStatusEmailInTx: async () => {
+      throw new Error("a kitchen round must not queue an order status email");
+    } };
     if (name === "./buffetHeadSkus") return { buffetHeadSkus: async () => new Set() };
     if (name === "./restaurantCheckLock") return { lockRestaurantCheckInTx: async (c: any, tenant: string, check: string) => {
       assert.equal(c, client); assert.equal(tenant, input.tenantId); assert.equal(check, input.checkId);
