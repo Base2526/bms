@@ -58,7 +58,10 @@ try {
         else if (q.includes("query MobilePosCatalog")) data = { bmsPosCatalogSearch: { items: [] } };
         else if (q.includes("query MobilePosScan")) data = { bmsPosScan: hits[variables.code] || Object.values(hits).find(h => h.sku === variables.code && h.size === variables.size) };
         else if (q.includes("query DesktopBenefitsPreview")) data = { bmsPosMemberPreview: preview(variables.input) };
-        else if (q.includes("mutation MobilePosSale")) {
+        else if (q.includes("query MobilePosSaleRecovery")) {
+          assert.equal(variables.input.idempotencyKey, sales[0].idempotencyKey, "a retry first asks about the same key");
+          data = { bmsPosSaleRecovery: { status: "EMPTY" } };
+        } else if (q.includes("mutation MobilePosSale")) {
           sales.push(variables.input);
           data = sales.length === 1 ? { bmsPosSale: { status: "PAYMENT_FAILED", reason: "FAKE VAT category missing" } }
             : { bmsPosSale: { status: "SOLD", orderId: savedReceipt.orderId, receiptNo: savedReceipt.receiptNo,
@@ -148,8 +151,8 @@ try {
       assert.equal(await page.locator('[data-pos-connection="offline"]').count(), 0, "business rejection keeps connection online");
       assert.equal(await page.getByLabel("รับเงินมา", { exact: true }).isDisabled(), true, "pending tender is frozen");
       await page.getByRole("button", { name: "ลองบันทึกซ้ำด้วยรหัสเดิม", exact: true }).click();
-      assert.deepEqual(sales[1], sales[0], "VAT correction retries the same key, basket and tender");
       await page.locator("#pos-receipt").waitFor();
+      assert.deepEqual(sales[1], sales[0], "VAT correction retries the same key, basket and tender");
       const dialog = page.getByRole("dialog", { name: "ชำระเงินสำเร็จ" });
       await dialog.waitFor();
       await waitForPageCondition(page, () => document.activeElement?.closest('[role="dialog"]'));
