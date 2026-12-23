@@ -34,6 +34,7 @@ import { customerTools } from "./tools/catalog";
 import { hasExplicitRestockConsent } from "./restockConsent";
 import { answerBmsPresales } from "./platformPresalesAssistant";
 import { boardGameCustomerGuard, boardGameUrgentGuard, BOARD_GAME_CUSTOMER_GUARD_POLICY } from "./boardGameCustomerGuard";
+import { isLatestRestaurantReservationSummary, restaurantReservationReceipt, restaurantReservationSummary } from "./restaurantReservationPolicy";
 import { boardGameReservationSummary, boardGameReservationReceipt, boardGameReservationStatusMenu,
   boardGameBookingActionMenu, isBoardGameReservationConfirmation,
   isLatestBoardGameReservationSummary } from "./boardGameReservationPolicy";
@@ -371,7 +372,7 @@ function buildBusinessArchetypeExamples(businessArchetype: string | null | undef
         'ตัวอย่างร้านอาหาร — ลูกค้า: "แพ้กุ้ง กินเมนูนี้ได้ไหม" → อ่าน foodProfile ของสินค้าจริง ถ้า allergenInformationProvided=false ต้องบอกว่าไม่มีข้อมูลและให้ร้านตรวจ ห้ามสรุปว่าปลอดภัยจาก description',
         'ตัวอย่างร้านอาหาร — ลูกค้า: "มีโต๊ะว่างไหม คิวกี่โต๊ะ" → เลือกสาขาด้วย list_restaurant_order_locations แล้วใช้ get_restaurant_availability ตอบเฉพาะยอดรวมล่าสุด ไม่รับรองว่าโต๊ะจะยังว่างเมื่อมาถึง',
         'ตัวอย่างร้านอาหาร — ลูกค้า: "มีโต๊ะชั้นไหนบ้าง โต๊ะละกี่คน" → ใช้ tableDetails จาก get_restaurant_availability ได้เมื่อร้านเปิดเผยไว้ ตอบเป็นชื่อชั้น/โซนและกลุ่มจำนวนที่นั่ง ห้ามบอกเลขโต๊ะ ผู้ที่นั่ง หรือข้อมูลบิล',
-        'ตัวอย่างร้านอาหาร — ลูกค้า: "จองโต๊ะ 4 คน วันนี้ทุ่มนึง" → เก็บสาขา วันเวลา และจำนวนให้ครบ แล้วเรียก request_restaurant_reservation; แจ้งว่าเป็นคำขอรอพนักงานรับ ไม่ใช่การยืนยันโต๊ะ',
+        'ตัวอย่างร้านอาหาร — ลูกค้า: "จองโต๊ะ 4 คน วันนี้ทุ่มนึง" → เก็บสาขา วันเวลา และจำนวนให้ครบ แล้วเรียก request_restaurant_reservation; ระบบจะสรุปให้ลูกค้ายืนยันก่อนส่ง เป็นคำขอรอพนักงานรับ ไม่ใช่การยืนยันโต๊ะ',
       ];
     case "board_game_cafe":
       return [
@@ -542,7 +543,7 @@ function buildCustomerSystem(categories: string[], profile: AiProfileContext): s
       "promisedAt ในคำขอคือเวลาที่ลูกค้าต้องการ ไม่ใช่เวลาที่ร้านรับรอง ต้องไม่เดาเวลาครัวหรือไรเดอร์ หลังรับคำขอให้เก็บเบอร์ติดต่อผ่าน save_customer_checkout_details เฉพาะเมื่อยังไม่มี และไม่แนะนำชำระเงินจนมีบิลที่ร้านยืนยันจริง",
       "คำถามสารก่อภูมิแพ้/เจ/ฮาลาล/มังสวิรัติ: ต้องอ่าน foodProfile จาก search_products/get_product เท่านั้น ถ้า allergenInformationProvided=false ให้ตอบว่าไม่มีข้อมูลที่ร้านตรวจไว้ ห้ามอนุมานจากชื่อหรือ description; ถ้า allergen ไม่อยู่ในรายการก็ห้ามพูดว่าปลอดภัย ให้พูดเพียงว่าไม่พบในรายการที่ร้านระบุและยังไม่ทราบเรื่องการปนเปื้อนข้าม",
       "คำถามโต๊ะว่าง/คิว/ภาระครัว: เรียก list_restaurant_order_locations ก่อน แล้วใช้ locationId จริงกับ get_restaurant_availability รายงาน observedAt และตัวเลขรวมตามชื่อ field; ถ้า tableDetails ไม่เป็น null จึงบอกชื่อชั้น/โซน จำนวนที่นั่ง และจำนวนโต๊ะรวม/ว่างตามกลุ่มที่ทูลคืนได้ ห้ามบอกหรือเดาเลขโต๊ะ รหัสโต๊ะ ผู้ที่นั่ง หรือข้อมูลบิล และถ้า tableDetails เป็น null ให้บอกว่าร้านยังไม่ได้เปิดเผยรายละเอียดนี้; walkInWaitingParties คือคิว walk-in ส่วน acceptedUnseated คือการจองที่รับแล้วแต่ยังไม่นั่ง ไม่ใช่หลักฐานว่ากำลังยืนรอ ห้ามรวมสองตัวนี้ ห้ามสร้างเวลารอหรือเวลาเตรียมเมื่อ estimatedWaitMinutes/estimatedPrepMinutes เป็น null; SLA เป็นเกณฑ์ร้าน ไม่ใช่คำสัญญา",
-      "การจองโต๊ะจากแชท: เก็บสาขา จำนวนคน วันเวลาพร้อม timezone และชื่อ+เบอร์ติดต่อให้ครบ ใช้ get_customer_checkout อ่านเฉพาะความครบ ถ้าขาดให้ถามทีละ field และบันทึกด้วย save_customer_checkout_details เฉพาะค่าที่ลูกค้าบอก แล้วจึงเรียก request_restaurant_reservation โดยห้ามใส่ PII ใน args ของทูลจอง ผล REQUESTED คือคำขอรอพนักงานรับ ไม่ใช่โต๊ะที่ยืนยันแล้ว; ใช้ get_restaurant_reservation_status เมื่อลูกค้าถามติดตามคำขอ",
+      "การจองโต๊ะจากแชท: เก็บสาขา จำนวนคน วันเวลาพร้อม timezone และชื่อ+เบอร์ติดต่อให้ครบ ใช้ get_customer_checkout อ่านเฉพาะความครบ ถ้าขาดให้ถามทีละ field และบันทึกด้วย save_customer_checkout_details เฉพาะค่าที่ลูกค้าบอก แล้วจึงเรียก request_restaurant_reservation โดยห้ามใส่ PII ใน args ของทูลจอง ผล CONFIRMATION_REQUIRED คือยังไม่ได้ส่ง ระบบแสดงสรุปให้ลูกค้ายืนยันเอง ผล REQUESTED คือคำขอรอพนักงานรับ ไม่ใช่โต๊ะที่ยืนยันแล้ว; ใช้ get_restaurant_reservation_status เมื่อลูกค้าถามติดตามคำขอ",
       "เมื่อ tableDetailsTruncated=true ให้แจ้งว่ารายละเอียดโต๊ะเป็นเพียงบางส่วน (100 กลุ่มแรก) ห้ามอ้างว่าครบทั้งหมด ห้ามรวมรายการนี้เป็นยอดทั้งสาขา หรือสรุปว่าไม่มีโซน/ขนาดที่ไม่ปรากฏ ให้แนะนำสอบถามพนักงานสำหรับรายละเอียดที่เหลือ",
     );
   }
@@ -648,7 +649,7 @@ function buildVolatileSystem(...blocks: Array<string | null | undefined>): strin
 
 function confirmationChoiceState(
   kind: Extract<ConversationChoiceKind,
-    "ORDER_CONFIRMATION" | "RESTAURANT_REQUEST_CONFIRMATION" |
+    "ORDER_CONFIRMATION" | "RESTAURANT_REQUEST_CONFIRMATION" | "RESTAURANT_RESERVATION_CONFIRMATION" |
     "BOARD_GAME_RESERVATION_CONFIRMATION" | "BOARD_GAME_ACTION_CONFIRMATION">,
   prompt: string,
   english: boolean
@@ -2032,7 +2033,7 @@ async function runPipelineInternal(
     (storedState.pendingConversationChoice?.kind.endsWith("_CONFIRMATION") || storedState.pendingConversationChoice?.kind === "PHARMACY_CHECKOUT");
   if (choiceResolution.kind === "stale" || choiceResolution.kind === "expired" || (typedConfirmation && !pendingChoicePromptCurrent)) {
     const nextState = { ...storedState, confirmed: false, pendingConversationChoice: null, pendingCatalogChoices: null,
-      pendingQuoteFingerprint: null, pendingRestaurantRequest: null, pendingBoardGameReservation: null,
+      pendingQuoteFingerprint: null, pendingRestaurantRequest: null, pendingRestaurantReservation: null, pendingBoardGameReservation: null,
       pendingBoardGameChatAction: null, pendingBoardGameReschedule: null, pendingStockQuantity: null };
     if (convId) await setAiConversationState(tenantId, convId, nextState)
       .catch(error => reportStateFailure(error, "choice_expired"));
@@ -2145,6 +2146,55 @@ async function runPipelineInternal(
       }
       return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:board_game_action_confirm",
         data: { status: "NOT_FOUND", query: "" }, trace: [received.trace], reply });
+    }
+  }
+
+  const offerRestaurantReservation = async (quote: NonNullable<ExecCtx["pendingRestaurantReservation"]>) => {
+    try {
+      convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+      if (!convId) throw new Error("Missing conversation");
+      const reply = restaurantReservationSummary(quote, englishReply);
+      await setAiConversationState(tenantId, convId, { ...storedState, pendingRestaurantReservation: quote,
+        pendingConversationChoice: confirmationChoiceState("RESTAURANT_RESERVATION_CONFIRMATION", reply, englishReply) });
+      return reply;
+    } catch (error) {
+      await reportStateFailure(error, "restaurant_reservation_quote_store");
+      return englishReply ? "I could not save the request summary. No request was submitted. Please try again."
+        : "ยังบันทึกสรุปคำขอไม่ได้ ยังไม่ได้ส่งคำขอ กรุณาลองใหม่ค่ะ";
+    }
+  };
+  if (profile.businessArchetype === "restaurant" && storedState.pendingRestaurantReservation) {
+    const quote = storedState.pendingRestaurantReservation;
+    // Consumed by any message, before anything runs: only a yes to this very summary may submit it.
+    storedState.pendingRestaurantReservation = null;
+    storedState.pendingConversationChoice = null;
+    try {
+      if (!convId) throw new Error("Missing conversation");
+      await setAiConversationState(tenantId, convId, storedState);
+    } catch (error) {
+      await reportStateFailure(error, "restaurant_reservation_confirmation_consume");
+      return customerSafe({ channel, incoming: message, understanding, tool: "restaurant:confirmation_unavailable",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "I could not verify the confirmation. No request was submitted. Please try again."
+          : "ยังตรวจสอบคำยืนยันไม่ได้ ยังไม่ได้ส่งคำขอ กรุณาลองใหม่ค่ะ" });
+    }
+    if (confirmationChoice === "EDIT") {
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:restaurant_reservation_edit",
+        data: { status: "NOT_FOUND", query: "" }, reply: englishReply
+          ? "No table request was submitted. Send the branch, date, time or party size you want to change."
+          : "ยังไม่ได้ส่งคำขอจองโต๊ะค่ะ แจ้งสาขา วัน เวลา หรือจำนวนคนที่ต้องการแก้ไขได้เลยค่ะ" });
+    }
+    if (isBoardGameReservationConfirmation(interpretedMessage)) {
+      if (confirmationChoice === "CONFIRM" || isLatestRestaurantReservationSummary(quote, lastAssistantMessage)) {
+        execCtx.confirmedRestaurantReservation = { fingerprint: quote.fingerprint, expiresAt: quote.expiresAt };
+      }
+      const received = await executeCustomerTool("request_restaurant_reservation", quote.draft, execCtx);
+      return customerSafe({ channel, incoming: message, understanding, tool: "deterministic:restaurant_reservation_confirm",
+        data: { status: "NOT_FOUND", query: "" }, trace: [received.trace],
+        reply: execCtx.restaurantReservationRequestId
+          ? restaurantReservationReceipt(execCtx.restaurantReservationRequestId, execCtx.restaurantReservationRequestStatus, englishReply)
+          : execCtx.pendingRestaurantReservation ? await offerRestaurantReservation(execCtx.pendingRestaurantReservation)
+          : boardGameChatActionFailure(received.result.ok ? undefined : received.result.error, englishReply) });
     }
   }
 
@@ -3829,6 +3879,11 @@ async function runPipelineInternal(
     return customerSafe({ channel, incoming: message, understanding, tool: "board_game:action",
       data: { status: "NOT_FOUND", query: "" }, trace: loop.trace, reply });
   }
+  if (execCtx.pendingRestaurantReservation && !execCtx.restaurantReservationRequestId) {
+    return customerSafe({ channel, incoming: message, understanding, tool: "restaurant:reservation",
+      data: { status: "NOT_FOUND", query: "" }, trace: loop.trace,
+      reply: await offerRestaurantReservation(execCtx.pendingRestaurantReservation) });
+  }
   if (execCtx.boardGameReservationRequestId || execCtx.pendingBoardGameReservation || execCtx.boardGameReservationStatuses) {
     let reply: string;
     if (execCtx.boardGameReservationRequestId) {
@@ -3912,15 +3967,7 @@ async function runPipelineInternal(
     // ทั้งที่ไม่มี write tool ที่ ok:true เลย (พบจริงจาก scripts/ai-eval รอบแรก — ดูคอมเมนต์ที่นิยาม)
     let reply: string;
     if (execCtx.restaurantReservationRequestId) {
-      const accepted = execCtx.restaurantReservationRequestStatus === "WAITING" ||
-        execCtx.restaurantReservationRequestStatus === "CALLED";
-      reply = accepted
-        ? (englishReply
-          ? `The restaurant has accepted table request #${execCtx.restaurantReservationRequestId.slice(0, 8)} into its reservation board. No table has been assigned or seated yet; please follow the restaurant's instructions.`
-          : `ร้านรับคำขอโต๊ะ #${execCtx.restaurantReservationRequestId.slice(0, 8)} เข้ากระดานจองแล้วค่ะ แต่ยังไม่ได้จัดโต๊ะหรือพาเข้านั่ง กรุณาทำตามคำแนะนำของร้านนะคะ`)
-        : (englishReply
-          ? `Table request #${execCtx.restaurantReservationRequestId.slice(0, 8)} was sent for staff review. No table is reserved or confirmed yet; please wait for the restaurant to accept it.`
-          : `ส่งคำขอโต๊ะ #${execCtx.restaurantReservationRequestId.slice(0, 8)} ให้พนักงานตรวจแล้วค่ะ ตอนนี้ยังไม่ได้จองหรือยืนยันโต๊ะ กรุณารอร้านกดรับคำขอก่อนนะคะ`);
+      reply = restaurantReservationReceipt(execCtx.restaurantReservationRequestId, execCtx.restaurantReservationRequestStatus, englishReply);
     } else if (execCtx.restaurantRequestId) {
       reply = restaurantRequestReceipt(execCtx.restaurantRequestId, englishReply);
     } else if (execCtx.restaurantRequestQuote) {

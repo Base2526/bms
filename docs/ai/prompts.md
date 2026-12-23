@@ -166,7 +166,8 @@ or verification of a production LINE deployment.
   For both restaurant and board-game replies, `tableDetailsTruncated=true` means only the first
   100 groups are shown. Explain the partial list and refer to staff for remaining details; never
   claim completeness, sum it as a branch total or infer that omitted areas/capacities do not exist.
-  `request_restaurant_reservation` creates `REQUESTED` only. The deterministic post-tool reply says
+  `request_restaurant_reservation` first shows a server summary and writes nothing; the customer's yes to
+  that summary creates `REQUESTED` only. The deterministic post-tool reply says
   explicitly that no table is reserved or confirmed until staff accepts it.
 - **Staff** — `STAFF_SYSTEM` in [`graphql/bmsAssistant.ts`](../../apps/web/graphql/bmsAssistant.ts):
   back-office assistant; sensitive actions are prepared as *proposals* the human must confirm — the

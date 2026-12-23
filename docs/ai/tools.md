@@ -179,7 +179,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `summarize_conversation` | A1 | no | `inbox.view` | read |
 | `classify_intent` | helper | no | — | deterministic |
 | `create_order`, `reorder` | A2 | own identity; customer `reorder` defaults to latest own order; pharmacy SKU must pass approved backend Product Policy | `order.create` | execute + domain audit + deterministic signed checkout link |
-| `request_restaurant_reservation` | A2/restaurant | own identity, restaurant customers only | `order.create` | creates `REQUESTED` for staff review; never reserves or confirms a table |
+| `request_restaurant_reservation` | A2/restaurant | own identity, restaurant customers only | `order.create` | first call returns `CONFIRMATION_REQUIRED` and writes nothing; after the customer accepts the server summary (15 minutes, consumed by any other message) it creates `REQUESTED` for staff review; never reserves or confirms a table |
 | `subscribe_restock_notification` | A2 | explicit opt-in for own channel identity | — | save waitlist entry; staff reviews before outbound |
 | `save_customer_checkout_details` | A2 | own `(channel, customer_ref)` only | — | save only delivery fields explicitly supplied by that customer |
 | `submit_payment` | A2 | own order only | `payment.submit` | create PENDING + domain audit |

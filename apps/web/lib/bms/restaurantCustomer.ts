@@ -1,3 +1,4 @@
+import { resolveStoreTimezone } from "./storeLocale";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { RestaurantRequestRejection } from "./restaurantRequestPolicy";
@@ -182,14 +183,7 @@ export async function getRestaurantCustomerAvailability(tenantId: string, locati
   };
 }
 
-export async function requestRestaurantReservation(input: {
-  tenantId: string;
-  locationId: string;
-  customerId: string;
-  partySize: number;
-  desiredAt: string;
-  note?: string | null;
-}) {
+function checkedReservation(input: { partySize: number; desiredAt: string; note?: string | null }) {
   const partySize = input.partySize;
   if (!Number.isInteger(partySize) || partySize < 1 || partySize > 100) {
     throw new RestaurantRequestRejection("จำนวนลูกค้าต้องอยู่ระหว่าง 1–100 คน");
@@ -212,6 +206,33 @@ export async function requestRestaurantReservation(input: {
     throw new RestaurantRequestRejection("ส่งคำขอจองล่วงหน้าได้ไม่เกิน 180 วัน");
   }
   const note = String(input.note ?? "").trim().slice(0, 300) || null;
+  return { partySize, desiredAt, note };
+}
+
+/** Checks a table request and names its branch. Writes nothing: the customer has not agreed yet. */
+export async function previewRestaurantReservation(input: {
+  tenantId: string; locationId: string; partySize: number; desiredAt: string; note?: string | null;
+}) {
+  const { partySize, desiredAt, note } = checkedReservation(input);
+  const location = await query<{ name: string }>(
+    `SELECT location.name FROM bms_locations location
+       JOIN bms_store_profile profile ON profile.tenant_id = location.tenant_id
+      WHERE location.tenant_id = $1 AND location.id = $2 AND location.active AND profile.business_archetype = 'restaurant'`,
+    [input.tenantId, input.locationId]);
+  if (!location.rows[0]) throw new RestaurantRequestRejection("ไม่พบสาขาร้านอาหารนี้");
+  return { draft: { locationId: input.locationId, partySize, desiredAt: desiredAt.toISOString(), note },
+    branch: location.rows[0].name, timezone: await resolveStoreTimezone(input.tenantId) };
+}
+
+export async function requestRestaurantReservation(input: {
+  tenantId: string;
+  locationId: string;
+  customerId: string;
+  partySize: number;
+  desiredAt: string;
+  note?: string | null;
+}) {
+  const { partySize, desiredAt, note } = checkedReservation(input);
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId);
