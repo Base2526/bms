@@ -27,7 +27,7 @@ export class SourceUnreadableError extends Error {
 
 /** Ranking pattern, used by Postgres (~*) and JavaScript alike: money, stock, or a till that cannot sell. */
 export const CRITICAL_PATTERN =
-  "sale|checkout|settle|payment|refund|return|void|deposit|cash|shift|order|purchase|receiv|stock|inventor|transfer|kiosk|renderer|startup|pos/(session|scan|search)|pos(session|scan|search|bootstrap)";
+  "sale|checkout|settle|payment|refund|return|void|deposit|cash|shift|order|purchase|receiv|stock|inventor|transfer|kiosk|renderer|startup|crash|not_ready|pos/(session|scan|search)|pos(session|scan|search|bootstrap)";
 const CRITICAL = new RegExp(CRITICAL_PATTERN, "i");
 export const MAX_GROUPS_READ = 2_000;
 
@@ -110,6 +110,11 @@ const DEVICE_EVENTS = `
          COALESCE(e.context->>'platform', '')   AS platform,
          COALESCE(e.context->>'appVersion', '') AS app_version,
          COALESCE(e.context->>'outcome', '')    AS outcome,
+         COALESCE(e.context->>'errorName', e.context->>'errorClass', '') AS error_name,
+         COALESCE(e.context->>'errorFrame', e.context->>'frame', '')     AS frame,
+         COALESCE(e.context->>'httpStatus', '') AS http_status,
+         COALESCE(e.context->>'nativeCode', '') AS native_code,
+         COALESCE(e.context->>'workflow', '')   AS workflow,
          e.context->>'serverResponded' = 'false' AS no_answer,
          EXISTS (SELECT 1 FROM system_logs s
                   WHERE s.correlation_id = e.correlation_id AND s.level IN ('error', 'warn')
@@ -121,6 +126,7 @@ const DEVICE_EVENTS = `
 const DEVICE_GROUPS = `
   WITH events AS (${DEVICE_EVENTS})
   SELECT category, action, code, route, platform, app_version, outcome,
+         error_name, frame, http_status, native_code, workflow,
          count(*)::int AS rows, count(DISTINCT tenant_id)::int AS shops, count(DISTINCT device_id)::int AS devices,
          min(occurred_at) AS first_at, max(occurred_at) AS last_at,
          count(*) FILTER (WHERE received_at - occurred_at > interval '1 hour')::int AS late,
@@ -128,14 +134,15 @@ const DEVICE_GROUPS = `
          count(*) FILTER (WHERE no_answer)::int      AS no_answer,
          count(*) OVER ()::int AS total_groups
     FROM events
-   GROUP BY category, action, code, route, platform, app_version, outcome
-   ORDER BY outcome = 'unknown' DESC, (action || ' ' || route) ~* $2 DESC, shops DESC, rows DESC
+   GROUP BY category, action, code, route, platform, app_version, outcome,
+            error_name, frame, http_status, native_code, workflow
+   ORDER BY outcome = 'unknown' AND action NOT LIKE 'pos.print.%' DESC, (action || ' ' || route) ~* $2 DESC, shops DESC, rows DESC
    LIMIT ${MAX_GROUPS_READ}`;
 
 const PAIRING = `
   WITH events AS (${DEVICE_EVENTS})
   SELECT count(*)::int AS events,
-         count(*) FILTER (WHERE outcome = 'unknown')::int                    AS unknown_outcome,
+         count(*) FILTER (WHERE outcome = 'unknown' AND action NOT LIKE 'pos.print.%')::int AS unknown_outcome,
          count(*) FILTER (WHERE correlation_id IS NOT NULL)::int             AS with_attempt,
          count(*) FILTER (WHERE seen_by_server)::int                         AS seen_by_server,
          count(*) FILTER (WHERE no_answer AND NOT seen_by_server)::int       AS no_answer_not_seen,

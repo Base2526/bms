@@ -36,8 +36,8 @@ const log = (row: Record<string, unknown>) => query(
     row.action ?? "api.route.unhandled", row.route, row.attempt ?? null, row.shop ?? null, JSON.stringify(row.meta ?? {}), row.mins ?? 5]);
 const event = (row: Record<string, unknown>) => query(
   `INSERT INTO bms_support_events (tenant_id, client_event_id, occurred_at, received_at, device_id, category, action, status, correlation_id, context)
-   VALUES ($1, gen_random_uuid(), now() - make_interval(hours => $2), now() - make_interval(hours => $3), $4, 'pos', $5, $6, $7, $8::jsonb)`,
-  [row.shop, row.happened ?? 0, row.received ?? 0, row.device ?? null, row.action, row.status ?? "error", row.attempt ?? null, JSON.stringify(row.context ?? {})]);
+   VALUES ($1, gen_random_uuid(), now() - make_interval(hours => $2), now() - make_interval(hours => $3), $4, $5, $6, $7, $8, $9::jsonb)`,
+  [row.shop, row.happened ?? 0, row.received ?? 0, row.device ?? null, row.category ?? "pos", row.action, row.status ?? "error", row.attempt ?? null, JSON.stringify(row.context ?? {})]);
 const sectionOf = (report: string, needle: string) => report.split(/^### /m).find((part) => part.includes(needle)) ?? "";
 
 before(async () => {
@@ -161,6 +161,28 @@ test("one report answers where, what, which release, how wide and with what outc
   const cut = await collect({ LOG_MAX_GROUPS: "2" });
   assert.match(cut.report, /Showing 2 of 6 groups; 4 lower-impact groups were cut by LOG_MAX_GROUPS/);
   assert.match(cut.output, /groups=9/);
+});
+
+test("a failed screen, a kiosk and a printer keep the evidence they sent", async () => {
+  await query("DELETE FROM system_logs");
+  await query("DELETE FROM bms_support_events");
+  const device = randomUUID();
+  await event({ shop: shops[0], device, action: "pos.screen.crash", context: { errorCode: "POS_SCREEN_CRASHED", route: "/pos",
+    source: "browser-pos", errorName: "TypeError", errorFrame: "page-150bc79800d6fd8d.js:1:2345" } });
+  await event({ shop: shops[0], device, category: "kiosk", action: "kiosk.app", context: { errorCode: "KIOSK_APP_CRASHED", platform: "android",
+    appVersion: "0.1.0", workflow: "restaurant", errorClass: "IllegalStateException", frame: "KioskActivity.kt:512" } });
+  await event({ shop: shops[0], device, category: "kiosk", action: "kiosk.page", context: { errorCode: "KIOSK_PAGE_NETWORK", workflow: "retail", nativeCode: "-106" } });
+  await event({ shop: shops[0], device, action: "pos.print.receipt", context: { errorCode: "POS_PRINT_UNKNOWN", outcome: "unknown" } });
+  await event({ shop: shops[0], device, action: "network.MobilePosSale", context: { errorCode: "POS_TIMEOUT", outcome: "unknown" } });
+  const { report } = await collect();
+  assert.match(sectionOf(report, "D1."), /MobilePosSale[\s\S]*Outcome unknown: the till did not learn/, "an unknown sale outranks an unknown print");
+  assert.match(sectionOf(report, "pos\\.screen\\.crash"), /error class: TypeError · at page-150bc79800d6fd8d\\\.js:1:2345/);
+  assert.match(sectionOf(report, "kiosk\\.app"), /kiosk workflow: restaurant · error class: IllegalStateException · at KioskActivity\\\.kt:512/);
+  assert.match(sectionOf(report, "kiosk\\.page"), /platform error -106/);
+  const print = sectionOf(report, "pos\\.print\\.receipt");
+  assert.match(print, /Look at the paper before printing again/);
+  assert.doesNotMatch(print, /till did not learn/);
+  assert.match(report, /outcome unknown: 1$/m, "a print is not a sale with an unknown result");
 });
 
 test("an attempt id pairs a device and a server row of the same shop only", async () => {
