@@ -87,6 +87,13 @@ test("the Windows installer targets x64 on an ARM build host too", () => {
   assert.match(pkg.scripts["pack:win"], /--win nsis --x64(?:\s|$)/);
 });
 
+test("pack commands never publish to GitHub Releases", () => {
+  // Without the flag electron-builder tries to publish on any CI run that is not a pull request.
+  const packs = Object.entries(pkg.scripts).filter(([name]) => name.startsWith("pack:"));
+  assert.ok(packs.length > 0);
+  for (const [name, command] of packs) assert.match(command, /--publish never(?:\s|$)/, name);
+});
+
 test("every native packaging workflow gates the build on setup smoke and retains screenshots", () => {
   for (const [platform, runner, command] of [
     ["windows", "windows-latest", "npm run test:smoke"],
