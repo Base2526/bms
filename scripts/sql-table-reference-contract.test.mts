@@ -129,7 +129,7 @@ const relationsInSource = (raw: string): Reference[] => {
    * in another, and a per-literal view would call its own CTE an unknown table.
    */
   const ctes = new Set<string>();
-  for (const match of source.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s+AS\s+(?:NOT\s+)?(?:MATERIALIZED\s+)?\(/gi)) {
+  for (const match of source.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)(?:\s*\([\w\s,]*\))?\s+AS\s+(?:NOT\s+)?(?:MATERIALIZED\s+)?\(/gi)) {
     ctes.add(match[1].toLowerCase());
   }
 

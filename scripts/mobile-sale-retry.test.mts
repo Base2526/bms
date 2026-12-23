@@ -16,6 +16,7 @@ const compiled = ts.transpileModule(handler, { compilerOptions: { target: ts.Scr
 
 function harness(responses: any[], options: { offlineEligible?: boolean; mode?: string; source?: string; refreshFails?: boolean } = {}) {
   const requests: any[] = [], queued: string[] = [], discarded: string[] = [], completed: string[] = [], stages: any[] = [], alerts: any[] = [];
+  const remembered = new Set<string>();
   const attempt = { current: null as any }, key = { current: null as string | null };
   let sequence = 0, pricingChecks = 0, offlineMarks = 0, navigations = 0, message = "", cartClears = 0;
   const cart = {
@@ -30,7 +31,10 @@ function harness(responses: any[], options: { offlineEligible?: boolean; mode?: 
     pickupQueueEnabled: false,
     canConfirmPayment: true, restaurantPaymentsValid: true, restaurantReady: true, boardGameReady: true,
     openSaleInvalid: false,
-    session: { credentials: { cashierUserId: "FAKE-cashier", pin: "1234" }, cashier: { id: "FAKE-cashier" } },
+    session: { credentials: { cashierUserId: "FAKE-cashier", pin: "1234" }, cashier: { id: "FAKE-cashier" }, deviceId: "FAKE-device" },
+    deviceTarget: { serverUrl: "https://fake.invalid" },
+    rememberUnfinishedSale: async (sale: any) => { assert.doesNotMatch(JSON.stringify(sale), /1234/); remembered.add(sale.key); },
+    forgetUnfinishedSale: async (id: string) => { remembered.delete(id); },
     setSubmitting: () => {}, setConfirmOpen: () => {}, setSaleRetryMessage: (value: string) => { message = value; },
     serverHealth: { status: "online", checkNow: async () => true, markOffline: () => { offlineMarks++; } },
     offlineEligible: options.offlineEligible ?? false, source: options.source ?? "retail", saleMode: options.mode ?? "SALE",
@@ -61,7 +65,7 @@ function harness(responses: any[], options: { offlineEligible?: boolean; mode?: 
     PosSaleResultError, posErrorConnectionStatus, isDecidedRejection,
   };
   const submit = new Function(...Object.keys(deps), `${compiled}; return completeSale;`)(...Object.values(deps));
-  return { submit, attempt, key, requests, queued, discarded, stages, completed, cart, deps,
+  return { submit, attempt, key, requests, queued, discarded, stages, completed, remembered, cart, deps,
     stats: () => ({ pricingChecks, offlineMarks, navigations, message, cartClears }) };
 }
 
@@ -142,7 +146,9 @@ test("mobile non-offline sale retains unknown results; completed sale/deposit su
   const uncertain = harness([new PosConnectionError("timeout"), { status: "SOLD", orderId: "same" }]);
   await uncertain.submit();
   assert.ok(uncertain.attempt.current);
+  assert.equal(uncertain.remembered.size, 1, "an unanswered non-cash sale survives an app restart");
   await uncertain.submit();
+  assert.equal(uncertain.remembered.size, 0);
   assert.equal(uncertain.requests[0], uncertain.requests[1]);
   for (const mode of ["SALE", "DEPOSIT"]) {
     const h = harness([{ status: mode === "SALE" ? "SOLD" : "DEPOSIT_TAKEN", orderId: "committed" }], { mode, refreshFails: true });

@@ -923,7 +923,12 @@ test("remaining mobile BMS REST gaps use tenant context, RBAC, and shared servic
 });
 
 test("RN money and stock commands retain idempotency keys across unknown outcomes", () => {
-  assert.match(mobileOperationsScreen, /operationKeys\.current\[key\] \?\?=/);
+  assert.match(mobileOperationsScreen, /attempts\.get\(slot\)/);
+  assert.equal(
+    mobileOperationsScreen.match(/idempotencyKey: idempotencyKey!/g)?.length,
+    mobileOperationsScreen.match(/input: await same\(\{/g)?.length,
+    "every keyed cash action must repeat its first request while that one is unanswered",
+  );
   assert.match(mobileOperationsScreen, /cause instanceof BusinessResultError/);
   assert.doesNotMatch(
     mobileOperationsScreen,

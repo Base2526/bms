@@ -49,7 +49,8 @@ function harness(items = [row("A", 0)], options: { cold?: string; fail?: boolean
   const tenantModule = load("tenant", {});
   const evidence = load("inventoryEvidenceRead", { "@/lib/db": db, "./tenant": tenantModule });
   const lot = load("lotQuality", { "./operationQualityDispatch": {} });
-  const deps = { "@/lib/db": db, "./tenant": tenantModule, "./forecastQuality": quality, "./lotQuality": lot, "./inventoryEvidenceRead": evidence };
+  const tenantQuery = load("tenantQuery", { "@/lib/db": db, "./tenant": tenantModule });
+  const deps = { "@/lib/db": db, "./tenant": tenantModule, "./tenantQuery": tenantQuery, "./forecastQuality": quality, "./lotQuality": lot, "./inventoryEvidenceRead": evidence };
   return { service: load("inventoryIntelligence", deps), anomalies: load("inventoryAnomalies", deps),
     suppliers: load("supplierIntelligence", deps), calls, released: () => released };
 }

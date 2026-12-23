@@ -333,7 +333,8 @@ export default function OperationsScreen({
     const slot = [session?.branch.id, credentials.cashierUserId, key].join(':');
     let attempt = idempotencyPrefix ? attempts.get(slot) : undefined;
     if (idempotencyPrefix && !attempt) {
-      attempt = { idempotencyKey: createIdempotencyKey(idempotencyPrefix), unanswered: false };
+      const newKey = createIdempotencyKey(idempotencyPrefix);
+      attempt = { idempotencyKey: newKey, unanswered: false };
       attempts.set(slot, attempt);
     }
     let edited = false;
