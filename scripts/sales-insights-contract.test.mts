@@ -322,7 +322,9 @@ test("email report proposal is never described as sent despite a misleading mode
   const result = await __toolLoopTest.run({ tenantId: "tenant-a", system: "test",
     messages: [{ role: "user", content: "ส่งไฟล์รายงานภาษีซื้อเดือนพฤศจิกายน 2569 CSV ทางอีเมล" }], tools: [tool],
     execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
-      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view", "report.email"]) } } }, {
+      ctx: { scope: "admin", admin: { id: "123", tenant_id: "tenant-a" }, __bmsPerms: new Set(["report.view", "report.email"]),
+        // A shop that never opted in to module access (10.179).
+        __bmsModuleAccess: { "tenant-a": Promise.resolve({ available: true, enforced: false, modules: [] }) } } } }, {
     resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
     recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
     auditAttempt: async () => undefined, reportFailure: async () => undefined,

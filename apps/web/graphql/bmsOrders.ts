@@ -382,6 +382,7 @@ export const bmsOrdersResolvers = {
       }
       const messages: Record<string, string> = {
         SOURCE_NOT_FOUND: "ไม่พบออร์เดอร์ต้นทาง",
+        MODULE_NOT_ENABLED: "ร้านยังไม่ได้เปิดโมดูลที่ใช้สร้างออร์เดอร์นี้",
         EMPTY: "ออร์เดอร์ต้นทางไม่มีรายการสินค้า",
         INVALID_ITEM: r.status === "INVALID_ITEM" ? r.reason : "รายการสินค้าไม่ถูกต้อง",
         NOT_FOUND: `ไม่พบสินค้า ${("sku" in r) ? r.sku : ""} ในระบบ (อาจถูกลบไปแล้ว)`,
@@ -424,6 +425,7 @@ export const bmsOrdersResolvers = {
       }
       const messages: Record<string, string> = {
         EMPTY: "ไม่มีรายการสินค้า",
+        MODULE_NOT_ENABLED: "ร้านยังไม่ได้เปิดโมดูลที่ใช้สร้างออร์เดอร์นี้",
         INVALID_ITEM: r.status === "INVALID_ITEM" ? `รายการที่ ${r.index + 1}: ${r.reason}` : "รายการสินค้าไม่ถูกต้อง",
         NOT_FOUND: `ไม่พบสินค้า ${("sku" in r) ? r.sku : ""} ในระบบ (อาจถูกลบไปแล้ว)`,
         INSUFFICIENT: (r.status === "INSUFFICIENT") ? `${r.sku} (${r.size}) เหลือ ${r.available} ไม่พอสั่ง ${r.requested}` : "สต็อกไม่พอ",

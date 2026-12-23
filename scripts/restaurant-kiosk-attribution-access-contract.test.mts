@@ -15,6 +15,7 @@ test("kiosk attribution limits an omitted branch to the actor's allowed branches
   const branchB = "22222222-2222-4222-8222-222222222222";
   const calls: unknown[] = [];
   let authorized = true;
+  let moduleEnabled = true;
   const mocks: Record<string, unknown> = {
     "next/server": { NextResponse: { json: (body: unknown, options?: { status?: number; headers?: HeadersInit }) =>
       Response.json(body, { status: options?.status ?? 200, headers: options?.headers }) } },
@@ -22,6 +23,10 @@ test("kiosk attribution limits an omitted branch to the actor's allowed branches
       calls.push(["auth", permission]);
       return authorized ? { ok: true, tenantId: "tenant-A", adminId: "actor-A" }
         : { ok: false, status: 403 };
+    } },
+    "@/lib/bms/permissions": { requireBusinessModules: async (_ctx: unknown, required: string[]) => {
+      assert.deepEqual(required, ["POS"]);
+      if (!moduleEnabled) throw new Error("module not enabled");
     } },
     "@/lib/bms/locations": {
       userCanAccessLocation: async (_tenant: string, _actor: string, id: string) => id === branchA,
@@ -56,6 +61,12 @@ test("kiosk attribution limits an omitted branch to the actor's allowed branches
   assert.equal(response.status, 200);
   assert.deepEqual(calls.at(-1), ["service", { tenantId: "tenant-A", from: "2026-11-01", to: "2026-11-29",
     locationId: null, actorId: "actor-A" }]);
+  calls.length = 0;
+  moduleEnabled = false;
+  response = await get(url());
+  assert.equal(response.status, 403);
+  assert.deepEqual(calls, [["auth", "report.view"]], "a shop without POS reads nothing");
+  moduleEnabled = true;
   calls.length = 0;
   authorized = false;
   response = await get(url());

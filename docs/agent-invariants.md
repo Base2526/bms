@@ -2285,6 +2285,12 @@ posts once per branch and variant, before any movement, and never writes serial,
 products. `bms_business_module_settings` is a menu choice, never an authorization check; no row means nothing is
 filtered. `selling_price_unset` is not price 0, and no sell path may treat it as sellable.
 
+Migration `10.179`: `bms_tenant_module_entitlements` is the authorization check, separate from that menu choice and
+always on top of RBAC. No row means legacy behaviour; never backfill one. A new permission must be listed in
+`BUSINESS_MODULE_PERMISSION_REQUIREMENTS` or in the Stock Core exemptions (`businessModuleCatalog.ts`). A read that
+shares `report.view` with Stock Core needs its own `requireBusinessModules` call, and a staff AI tool needs `modules`.
+An internal workflow that creates an order for another module passes `businessModule` to `createOrderInTx`.
+
 Migration `10.178`: a buffet head SKU must be `NON_STOCK`. The only actual cost of a round is stock that left for it:
 ISSUE − RETURN + stock WASTE + surcharge lines that deducted stock at sale. A movement links to one round once; a production
 run is provenance, never a second cost. Leftover and waste entries never move stock or add cost. Missing evidence is unknown,

@@ -36,6 +36,18 @@ const tenantPolicy = (table: string): Need =>
   ({ kind: "policy", table, name: `${table}_tenant_isolation`, contains: TENANT_REQUIRED });
 
 export const MIGRATIONS: Migration[] = [
+  {
+    file: "10.179__bms_business_module_entitlements.sql",
+    impact: "Explicit Stock Core enrollment and new Retail Local MAIN-branch provisioning need these tenant-owned settings; without them, module access remains legacy and a new Local provision cannot complete",
+    needs: [
+      { kind: "table", name: "bms_tenant_module_entitlements" },
+      tenantPolicy("bms_tenant_module_entitlements"),
+      { kind: "constraint", table: "bms_tenant_module_entitlements", name: "bms_tenant_module_entitlements_known", contains: "modules <@ ARRAY" },
+      { kind: "table", name: "bms_tenant_deployment_profiles" },
+      tenantPolicy("bms_tenant_deployment_profiles"),
+      { kind: "constraint", table: "bms_tenant_deployment_profiles", name: "bms_tenant_deployment_profiles_check", contains: "OFFLINE_LOCAL" },
+    ],
+  },
   {file:'10.177__bms_stock_first_onboarding.sql',impact:'Every product list, product save and publish reads the no-selling-price flag: the product page and product search fail without it',needs:[
     {kind:'column',table:'bms_products',name:'selling_price_unset'},
     {kind:'table',name:'bms_business_module_settings'},

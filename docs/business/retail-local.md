@@ -1,5 +1,10 @@
 # BMS POS+ Retail Local
 
+New Retail Local provisioning records `OFFLINE_LOCAL` with a `SINGLE_MAIN` branch policy in
+migration `10.179`. The location service enforces that profile for the new installation. Existing
+Local installations have no profile backfill and retain their current branch behavior. This profile
+does not provide Local-to-Cloud replication; Retail Local remains a technical pilot, not GA.
+
 ## Audio and diagram guide
 
 The public `/th/retail-local` and `/en/retail-local` pages place a 12-chapter guide below the hero,

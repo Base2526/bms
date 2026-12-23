@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { requireBusinessModules } from "@/lib/bms/permissions";
 import { getTaxPrintReport } from "@/lib/bms/reportEngine";
 import { renderTaxReportPrint } from "@/lib/bms/taxReportPrint";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -11,6 +12,8 @@ export const dynamic = "force-dynamic";
 async function handleGET(req: NextRequest) {
   const auth = await authorizeAdminRoute("report.view");
   if (!auth.ok) return NextResponse.json({ error: "unauthorized" }, { status: auth.status });
+  try { await requireBusinessModules(auth.ctx, ["POS", "ORDERS"], "report.view"); }
+  catch { return NextResponse.json({ error: "forbidden" }, { status: 403 }); }
   const params = req.nextUrl.searchParams;
   try {
     const doc = await getTaxPrintReport(auth.tenantId, auth.ctx, {

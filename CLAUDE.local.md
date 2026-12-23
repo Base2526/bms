@@ -13,9 +13,9 @@
 
 ## สถานะ working tree ล่าสุด (2026-12-23)
 
-- **PR ทุกตัว merge เข้า `develop`** · `develop` = `bb1a5ed5e` (#506 ต้นทุนบุฟเฟต์ `10.178`, 2026-12-23) · #501 = เริ่มจากสต็อกก่อน `10.177` + แก้ตัวกัน release
+- **PR ทุกตัว merge เข้า `develop`** · `develop` = `900a397b8` (#508 recheck ทั้งระบบ + `10.180`, 2026-12-23) · สิทธิ์โมดูล `10.179` อยู่ branch `claude/module-entitlements-20261223` · #506 = ต้นทุนบุฟเฟต์ `10.178` · #501 = เริ่มจากสต็อกก่อน `10.177` + แก้ตัวกัน release
   ([ledger](docs/architecture/release-blockers-recheck-2026-12-22.md)) · #499 แก้หน้าบริหารร้านอาหาร · #498 `10.174`–`10.175` · #497 Local POS LAN
-  `10.170` · `origin/main` = `619ad4a3b` (#476, 2026-12-07) มี migration ถึง `10.156` และตามหลัง `develop` 147 commit ·
+  `10.170` · `origin/main` = `619ad4a3b` (#476, 2026-12-07) มี migration ถึง `10.156` และตามหลัง `develop` 172 commit ·
   `apps/web/next-env.d.ts` สลับสองบรรทัดเองทุกครั้งที่สลับ `next build`/`next dev` — ไม่ต้อง commit · สรุปทุกช่วงอยู่ท้าย [docs/status-log.md](docs/status-log.md) · #444 เปลี่ยนชื่อเป็น **BMS POS+** (appId/bundle ID เดิม) · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
   `develop` — push ด้วย `git push -u origin <ชื่อ branch>` เสมอ ห้าม `git push` เปล่า ๆ ครั้งแรก
 - **recheck 2026-11-24** = #451 (merge แล้ว, ไม่มี migration) — รายการแก้/ค้างใน
@@ -23,7 +23,7 @@
   `node_modules` ค้าง Next 14 ทำ gate ล้มที่ typecheck) · ฐาน `bms_recheck_1123` (:5433, readiness ครบ) ใช้ clone เป็นฐานทดสอบได้ ·
   DB suite หลายไฟล์บังคับชื่อฐาน (`bms_realtime_test`, `bms_requisition_test`, `bms_operations_test`, `bms_freemium_test`,
   `bms_restaurant_readiness_test` :5547) และ flag `BMS_{AUDIT,INBOX,TEAM}_DISPOSABLE_DB=1` · dev server ต้อง `next dev --webpack`
-- **migration ล่าสุด = `10.178`** (ต้นทุนบุฟเฟต์) · `10.177` = เริ่มจากสต็อกก่อน · `10.176` = RLS เติมสต็อก/โอน/นับ ย้ายเลขจาก `10.170` ที่ซ้ำ เนื้อ SQL เดิม · **เลขว่างถัดไป `10.179`** — ตรวจด้วยคำสั่งใน
+- **migration ล่าสุด = `10.180`** (ยกเลิกอัตราค่าจ้างที่ใส่ผิด) · `10.179` = สิทธิ์โมดูลแบบร้านเลือกเปิด + โปรไฟล์สาขาเดียวของ Retail Local ใหม่ · `10.178` = ต้นทุนบุฟเฟต์ · `10.177` = เริ่มจากสต็อกก่อน · `10.176` = RLS เติมสต็อก/โอน/นับ ย้ายเลขจาก `10.170` ที่ซ้ำ เนื้อ SQL เดิม · **เลขว่างถัดไป `10.181`** — ตรวจด้วยคำสั่งใน
   กับดักข้อ 4 ก่อนตั้งเสมอ ·
   `10.122`/`10.123` โรงงานคงเดิม; audit ที่ชนเลขย้ายเป็น `10.131`/`10.132` และมีวิธีจัดการ
   ledger เก่าใน [audit traceability](docs/architecture/audit-traceability.md#verification-and-rollout) ·
@@ -79,8 +79,8 @@ node scripts/run-contract-tests.mjs pure <name-filter>   # ไฟล์เดี
 node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี POSTGRES_HOST/POSTGRES_DB ของเครื่องท้องถิ่น
 ```
 
-- นับ 2026-12-23: **657 ไฟล์ที่ตัวรันหยิบ** = pure **508** (469 ชั้นบนของ `scripts/` รวม
-  `retail-local-migration-checksum.test.mjs` + 37 ใน `ai-eval/` + 2 ใน `infra/`) + DB **149**
+- นับ 2026-12-23: **665 ไฟล์ที่ตัวรันหยิบ** = pure **510** (471 ชั้นบนของ `scripts/` รวม
+  `retail-local-migration-checksum.test.mjs` + 37 ใน `ai-eval/` + 2 ใน `infra/`) + DB **155**
   (`-db-contract` ทั้งหมดอยู่ชั้นบนของ `scripts/`) · นับใหม่ด้วย
   `node scripts/run-contract-tests.mjs pure --list` (และ `db --list`) — พิมพ์รายชื่อเป็น JSON
 - ผลรันจะถูกเขียนลง `.test-output/<mode>.tap` + `.test-output/<mode>.run.txt` — **ไฟล์ `.run.txt`
@@ -165,7 +165,7 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
 - **ของที่ยังไม่พร้อม production** = รายการ 🧪 ใน [CLAUDE.md § Current status](CLAUDE.md) (ไม่คัดลอกมาซ้ำที่นี่)
 - **ราคา Retail Local ยังเป็นข้อเสนอ** (`retailLocalPricing.approved = false`) — หน้า `/retail-local` แสดง
   "รอเจ้าของอนุมัติ" · ห้ามอ้างเป็นราคาขายจริงก่อนเจ้าของอนุมัติ
-- **release feature manifest = baseline ที่ยังไม่ครบ** (`scope: baseline-in-progress`, registry เพิ่มเติม 50 รายการ, รวม 106) —
+- **release feature manifest = baseline ที่ยังไม่ครบ** (`scope: baseline-in-progress`, registry เพิ่มเติม 55 รายการ, รวม 111) —
   ยังไม่ได้ reconcile กับทุกแถวของ `docs/feature-inventory.md` ([release-feature-control.md](docs/release-feature-control.md))
 - **`schema-readiness` ตรวจ `10.99`, `10.103`, `10.104`, `10.108`, `10.109` แล้ว (เพิ่ม 2026-11-09)** —
   Action Center/ข่าวกรองการสั่งซื้อ, สร้าง/รับ PO, ช่องทางแชททุกช่อง (`getChannel()`), คิวข้อความ Meta และ
@@ -210,6 +210,8 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   → `10.176` (RLS fail closed; รันซ้ำได้ · ฐานที่เคยรัน `10.170` ต้องดูว่าเป็นไฟล์ไหน — [database.md](docs/architecture/database.md))
   → `10.177` (เริ่มจากสต็อกก่อน; เพิ่มอย่างเดียว รันซ้ำได้ อยู่ใน readiness — **หน้าสินค้าและการค้นหาสินค้าอ่านคอลัมน์นี้ทุกครั้ง** ต้อง apply ก่อน deploy)
   → `10.178` (ต้นทุนบุฟเฟต์; เพิ่มตารางและให้สิทธิ์ `buffet.*` กับ Manager ทุกร้าน · อยู่ใน readiness — ไม่มีตาราง = `/admin/buffet` และขายบุฟเฟต์ที่ POS ล้ม ขายปกติไม่กระทบ)
+  → `10.179` (สิทธิ์โมดูล; เพิ่มสองตาราง ไม่เปิดให้ร้านใดเอง อยู่ใน readiness — ไม่มีตาราง = ร้านเดิมทำงานเหมือนเดิม แต่ติดตั้ง Retail Local ใหม่ไม่สำเร็จ)
+  → `10.180` (ยกเลิกอัตราค่าจ้าง; เพิ่มคอลัมน์ อยู่ใน readiness — `/admin/payroll` อ่านทุกครั้ง ต้อง apply ก่อน deploy)
 - **`10.107` ผูกกับโค้ด `develop` แล้ว** — `stockTransfers.ts` อ่าน `bms_stock_transfer_item_lots` และ
   readiness ระบุว่าการโอนทุกหน้าล้มถ้าไม่มีตาราง → deploy `develop` = ตัดสินใจ rollout `10.107` ไปด้วย
   ต้องได้การยืนยันก่อน

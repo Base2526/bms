@@ -12,7 +12,7 @@ import {
   getTopSellingProducts,
 } from "@/lib/bms/reports";
 import { GraphQLError } from "graphql/error";
-import { requirePermission } from "@/lib/bms/permissions";
+import { requireAllBusinessModules, requireBusinessModules, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
 import { REPORT_SCOPE_MESSAGES, resolveReportLocationScope } from "@/lib/bms/locations";
 
@@ -30,6 +30,7 @@ export const bmsReportsResolvers = {
   Query: {
     async bmsSalesSummary(_p: unknown, args: { from?: string; to?: string; locationId?: string }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.view");
       const locationId = await scopedLocation(ctx, args.locationId);
       return getSalesSummary(getTenantId(ctx), args.from ?? null, args.to ?? null, locationId);
     },
@@ -45,6 +46,7 @@ export const bmsReportsResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.view");
       const locationId = await scopedLocation(ctx, args.locationId);
       return getTopSellingProducts(
         getTenantId(ctx),
@@ -61,6 +63,7 @@ export const bmsReportsResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "report.view");
+      await requireAllBusinessModules(ctx, ["PROCUREMENT", "INSIGHTS", "POS", "ORDERS", "CRM", "PRODUCTION"], "report.view");
       const locationId = await scopedLocation(ctx, args.locationId);
       return getManagementReport(
         getTenantId(ctx),
