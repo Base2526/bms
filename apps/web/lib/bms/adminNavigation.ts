@@ -184,6 +184,12 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     visible: (ctx) => ctx.archetype === "restaurant" && ctx.can("restaurant.floor.manage"),
   },
   {
+    // Kitchen staff hold buffet.record only and see rounds without money.
+    id: "sales.buffet", route: "/admin/buffet", labelKey: "admin_nav.buffet",
+    section: "sales", workspace: "SHOP",
+    visible: (ctx) => ctx.can("buffet.view") || ctx.can("buffet.record"),
+  },
+  {
     id: "sales.restaurant-planning", route: "/admin/restaurant-planning", labelKey: "admin_nav.restaurant_planning",
     section: "sales", workspace: "SHOP",
     // Archetype changes order, not reach: a shop planning its first café is still another archetype.

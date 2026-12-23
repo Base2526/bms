@@ -1416,6 +1416,20 @@
       "fixture": "Playwright synthetic HTTP fixture; server gate on built Web, gated page bundled from source"
     },
     {
+      "file": "scripts/buffet-costing-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3217",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP fixture"
+    },
+    {
       "file": "scripts/payroll-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",

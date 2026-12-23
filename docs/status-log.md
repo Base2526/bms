@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-23 (through PR #505 and migration `10.177`). The
+Entries were brought up to date on 2026-12-23 (through PR #506 and migration `10.178`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1665,3 +1665,12 @@ Written from the merged code, commit messages and existing ledgers; no test in t
   every push to `develop` failed after the installer was built. #503 added nothing beyond #501.
 - **Roadmap (#500, docs only):** [architecture/system.md](architecture/system.md) groups the remaining
   work by what unblocks it.
+
+**Buffet costing (`10.178`, 2026-12-23; merged in #506, not applied to production).** Scope, gap analysis,
+rollout and limits: [buffet-costing-th.md](business/buffet-costing-th.md).
+- Per-head SKUs are `NON_STOCK`, so selling guests never deducts food again; the round's own stock issues are the actual cost.
+- Two shared services changed: `salesLineExVat.ts` now holds the discount/VAT split menu engineering used, and net profit
+  subtracts stock returned from a buffet round.
+- Found while testing: two forms on the page shared an element id, so a label could point at a field on another tab; buffet
+  rows would have blocked deleting a test shop. Both fixed and pinned by tests.
+- Restaurant templates: 55 → 65 (nine categories). Each buffet example is checked against its own Excel formula.

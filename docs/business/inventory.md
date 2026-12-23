@@ -105,7 +105,7 @@ Manual refresh displays current progress. Full scope, limitations and rollout:
 | Type | Meaning |
 | --- | --- |
 | `STOCK_IN` | Manual adjustment increase, receiving a Purchase Order, or opening stock (note `OPENING:<document>`) |
-| `STOCK_OUT` | Manual adjustment decrease |
+| `STOCK_OUT` | Manual adjustment decrease, or stock issued to a buffet round (`10.178`; its return is a `STOCK_IN` at the issued cost) |
 | `RESERVE` | Order created (reserve stock) |
 | `RELEASE` | Order cancelled or auto-released (return reservation) |
 | `SHIP` | Order shipped (permanent deduction: current −= qty, reserved −= qty) |

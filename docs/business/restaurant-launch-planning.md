@@ -69,13 +69,13 @@ returns a PDF summary with `format: "pdf"`.
 
 ## Restaurant / café templates
 
-`/admin/restaurant-templates` lists 55 templates in eight categories (food & beverage cost 8,
+`/admin/restaurant-templates` lists 65 templates in nine categories (food & beverage cost 8,
 P&L 8, stock/ordering/FIFO/FEFO 10, standard recipe/SOP 9, cleaning & safety 5, staff/payroll/OT 5,
-sales & marketing 4, planning & expansion 6).
+sales & marketing 4, planning & expansion 6, buffet 10).
 
 - **22 are live BMS workflows** and link to their page: recipes, waste, stock counts, PO, transfers,
   requisitions, checklists, reports, expenses, shifts, payroll, campaigns, coupons and this planner.
-- **33 are downloadable forms:**
+- **43 are downloadable forms:**
   - Excel: a blank sheet with formulas, plus an example sheet.
   - PDF: the example, then write-in rows.
   - Both are available in Thai or English, from `GET /api/bms/restaurant-templates/[id]`

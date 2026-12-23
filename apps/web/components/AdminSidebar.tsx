@@ -252,6 +252,7 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'sales.clinic': <FileSearchOutlined />,
   'sales.kitchen': <CoffeeOutlined />,
   'sales.restaurant-floor': <ShopOutlined />,
+  'sales.buffet': <CoffeeOutlined />,
   'sales.restaurant-planning': <BarChartOutlined />,
   'sales.restaurant-templates': <FileTextOutlined />,
   'sales.retail-kiosk': <ShopOutlined />,

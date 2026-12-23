@@ -2285,6 +2285,11 @@ posts once per branch and variant, before any movement, and never writes serial,
 products. `bms_business_module_settings` is a menu choice, never an authorization check; no row means nothing is
 filtered. `selling_price_unset` is not price 0, and no sell path may treat it as sellable.
 
+Migration `10.178`: a buffet head SKU must be `NON_STOCK`. The only actual cost of a round is stock that left for it:
+ISSUE − RETURN + stock WASTE + surcharge lines that deducted stock at sale. A movement links to one round once; a production
+run is provenance, never a second cost. Leftover and waste entries never move stock or add cost. Missing evidence is unknown,
+never zero and never the plan. Cost per package is an allocation and must be labelled so.
+
 Since `9.35`, an inventory row also carries non-sellable `quarantine_stock`. Product administration
 must name the branch on every adjustment and reorder-point write. A transfer receive partitions sent
 units into sellable, damaged/quarantined and missing; a discrepancy needs a controlled reason plus

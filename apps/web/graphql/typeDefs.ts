@@ -1728,6 +1728,22 @@ export const typeDefs = /* GraphQL */ `
     "Read-only past sales per allowed branch plus suggested planner inputs (owner reviews before saving)."
     bmsRestaurantPlanningBaseline(fromDate: String!, toDate: String!): JSON
     bmsPreviewRestaurantLaunchScenario(input: JSON!): BmsRestaurantLaunchPreview!
+    "Buffet packages, plans, recipes and current head prices (buffet.view or buffet.record; plan costs need buffet.view)."
+    bmsBuffetWorkspace(locationId: ID): BmsBuffetResult!
+    "Every saved version of one buffet package (buffet.view)."
+    bmsBuffetPackageHistory(packageId: ID!): BmsBuffetResult!
+    "Calculate a buffet cost plan without saving anything (buffet.view)."
+    bmsBuffetPlanPreview(input: JSON!, locationId: ID): BmsBuffetResult!
+    "Show what publishing a head price would change; writes nothing (buffet.manage and product.edit)."
+    bmsBuffetPricePreview(input: JSON!): BmsBuffetResult!
+    "Service rounds by service date (buffet.view or buffet.record)."
+    bmsBuffetRuns(filter: JSON!): BmsBuffetResult!
+    "One round. Costs need buffet.view; the result with sales also needs report.view. Hidden figures are null."
+    bmsBuffetRun(runId: ID!): BmsBuffetResult!
+    "Stock that can be issued to a round, and stock-outs that can be linked (buffet.record)."
+    bmsBuffetStockOptions(runId: ID!, search: String): BmsBuffetResult!
+    "Buffet dashboard by service date (buffet.view and report.view)."
+    bmsBuffetReport(filter: JSON!): BmsBuffetResult!
     "Payroll & OT workspace for one calendar month (payroll.view). Amounts are minor-unit strings."
     bmsPayrollWorkspace(periodMonth: String!, locationId: ID): BmsPayrollResult!
     bmsSalesEvidence(input: BmsSalesEvidenceInput!): BmsSalesEvidence!
@@ -5132,6 +5148,13 @@ export const typeDefs = /* GraphQL */ `
   type BmsRestaurantPricePlan {
     status: String!, errorCode: String, estimate: BmsRecipeCostEstimate, scenarios: [BmsRestaurantPriceScenario!]!
   }
+  "Buffet result. status is OK or a business rejection code; field names the rejected input; data is set only on OK."
+  type BmsBuffetResult {
+    status: String!
+    field: String
+    data: JSON
+  }
+
   "Payroll & OT result. status is OK or a business rejection code; data is set only on OK."
   type BmsPayrollResult {
     status: String!
@@ -6016,6 +6039,19 @@ export const typeDefs = /* GraphQL */ `
     bmsUpsertProductRecipe(input: BmsProductRecipeInput!): BmsProductRecipe!
     bmsReviewOperatingCost(input: BmsOperatingCostReviewInput!): BmsOperatingCostReviewResult!
     bmsSaveRestaurantLaunchScenario(input: BmsRestaurantLaunchSaveInput!): BmsRestaurantLaunchSaveResult!
+    bmsSaveBuffetPackage(input: JSON!): BmsBuffetResult!
+    bmsSetBuffetPackageStatus(input: JSON!): BmsBuffetResult!
+    bmsCreateBuffetHeadProduct(input: JSON!): BmsBuffetResult!
+    bmsSaveBuffetPlan(input: JSON!): BmsBuffetResult!
+    bmsPublishBuffetPrice(input: JSON!): BmsBuffetResult!
+    bmsOpenBuffetRun(input: JSON!): BmsBuffetResult!
+    bmsMoveBuffetRun(input: JSON!): BmsBuffetResult!
+    bmsIssueBuffetStock(input: JSON!): BmsBuffetResult!
+    bmsReturnBuffetStock(input: JSON!): BmsBuffetResult!
+    bmsWasteBuffetStock(input: JSON!): BmsBuffetResult!
+    bmsLinkBuffetMovement(input: JSON!): BmsBuffetResult!
+    bmsRecordBuffetEntry(input: JSON!): BmsBuffetResult!
+    bmsVoidBuffetEntry(input: JSON!): BmsBuffetResult!
     bmsCreatePayrollRuleSet(input: JSON!): BmsPayrollResult!
     bmsApprovePayrollRuleSet(input: JSON!): BmsPayrollResult!
     bmsAddPayrollRate(input: JSON!): BmsPayrollResult!

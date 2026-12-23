@@ -1040,6 +1040,16 @@
 .page .stepper button:disabled { color: var(--ink-3); cursor: not-allowed; }
 .stepperValue { width: 64px; height: 48px; display: grid; place-items: center; font-size: 19px; font-weight: 700;
   font-variant-numeric: tabular-nums; border-inline: 1px solid var(--line); }
+/* กล่องเลือกบุฟเฟต์ (10.178) */
+.buffetPackages { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 8px; }
+.page .buffetPackage { display: grid; gap: 2px; min-height: 56px; height: auto; padding: 9px 11px; text-align: left; white-space: normal;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.page .buffetPackage small { color: var(--ink-3); font-size: 12px; font-weight: 400; }
+.page .buffetPackage:hover:not(:disabled) { background: var(--panel-2); }
+.page .buffetPackage:disabled { cursor: not-allowed; }
+.page .buffetPackageOn, .page .buffetPackageOn:hover:not(:disabled) { background: var(--green-bg); border-color: var(--accent); color: var(--accent); }
+.buffetLine { display: flex; align-items: center; gap: 10px; }
+.buffetLine small { display: block; color: var(--ink-3); font-size: 12.5px; font-weight: 400; }
 .quickQty { display: flex; gap: 6px; flex-wrap: wrap; }
 .page .quickQtyBtn { height: 34px; min-height: 34px; min-width: 44px; padding: 0 10px; border: 1px solid var(--line);
   border-radius: 6px; background: var(--panel); color: var(--ink-2); font: inherit; font-size: 13px;
