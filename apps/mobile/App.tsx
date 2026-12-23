@@ -18,6 +18,7 @@ import { ServerHealthProvider } from './src/state/ServerHealthContext';
 import { BmsGraphqlProvider } from './src/graphql/BmsGraphqlProvider';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { PrinterProvider } from './src/state/PrinterContext';
+import { AppErrorBoundary } from './src/components/AppErrorBoundary';
 
 function ThemedStatusBar() {
   const { scheme } = useTheme();
@@ -32,6 +33,7 @@ function ThemedStatusBar() {
 export default function App() {
   useEffect(() => { loadPosLanguage(); }, []);
   return (
+    <AppErrorBoundary>
     <SafeAreaProvider>
       <ThemeProvider>
         {/* DeviceProvider อยู่นอก navigator — "เครื่องนี้เป็นของร้านไหน" เป็นของทั้งแอป
@@ -55,5 +57,6 @@ export default function App() {
         </DeviceProvider>
       </ThemeProvider>
     </SafeAreaProvider>
+    </AppErrorBoundary>
   );
 }

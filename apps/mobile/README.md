@@ -206,6 +206,11 @@ events per target remain for 30 days; accepted/duplicate ACKs clear only those e
 or rotated token gets a separate queue; it cannot upload the old target's evidence. A timed-out
 business mutation remains unknown and is never retried by diagnostics.
 
+A crashed screen or a fatal JavaScript error is written to its own Keychain record and sent after the next start; the original
+React Native handler always runs. The recovery screen never creates a bill and never clears an item whose result is
+unknown. When the 25-event queue is full, crashes and sales are kept and repeated network failures are dropped with a count.
+Printer results are sent as codes only. Native crashes, and a crash before the pairing is loaded, are not seen.
+
 Verification: **461 tests / 59 suites**, TypeScript, ESLint, and Android/iOS production Metro bundles
 passed. The new tests cover auth/denial, rate limits, server errors, malformed responses, read/write
 timeout guidance, privacy, late pairing responses and stalled diagnostic sends.

@@ -12,10 +12,12 @@ import TcpSocket from 'react-native-tcp-socket';
 import * as Keychain from 'react-native-keychain';
 import {
   NetworkPrinter,
+  printFaultCode,
   validatePrinterConfig,
   type PrinterConfig,
   type PrinterState,
 } from '../lib/networkPrinter';
+import { recordPosDiagnosticEvent } from '../lib/supportDiagnostics';
 import { useDevice } from './DeviceContext';
 
 const SERVICE = 'com.bms.pos.network-printer.v1';
@@ -40,6 +42,32 @@ export function PrinterProvider({ children }: { children: React.ReactNode }) {
   const [saved, setSaved] = useState<PrinterConfig | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const configured = useRef(false);
+  const lastFault = useRef<string | null>(null);
+  // Every printer result goes out as a fixed code, once per fault until printing works again.
+  const reportResult = (error?: unknown) => {
+    const code = error === undefined ? null : printFaultCode(error);
+    if (error !== undefined && !code) return;
+    if (code === lastFault.current) return;
+    const recovered = !code;
+    lastFault.current = code;
+    recordPosDiagnosticEvent(target, {
+      category: 'pos',
+      action: 'pos.print.receipt',
+      status: recovered ? 'success' : 'error',
+      context: {
+        errorCode: code ?? 'POS_RECOVERED',
+        outcome: code === 'POS_PRINT_UNKNOWN' ? 'unknown' : undefined,
+      },
+    });
+  };
+  const reported = async (work: Promise<void>) => {
+    try {
+      await work;
+    } catch (error) {
+      reportResult(error);
+      throw error;
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -81,7 +109,7 @@ export function PrinterProvider({ children }: { children: React.ReactNode }) {
   const connect = async (input: PrinterConfig) => {
     const config = validatePrinterConfig(input);
     configured.current = true;
-    await client.connect(config);
+    await reported(client.connect(config));
     setSaved(config);
     setStorageWarning(null);
     try {
@@ -108,7 +136,11 @@ export function PrinterProvider({ children }: { children: React.ReactNode }) {
         storageWarning,
         connect,
         disconnect: client.disconnect,
-        print: render => client.print(render),
+        print: async render => {
+          await reported(client.print(render));
+          // Connecting is not enough: only a completed job shows that printing works again.
+          reportResult();
+        },
       }}
     >
       {children}
