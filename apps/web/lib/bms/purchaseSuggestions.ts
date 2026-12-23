@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { allowedLocationIdsForUser } from "./locations";
 import { getInventoryIntelligence, getInventoryIntelligenceInTx, type InventoryIntelligenceItem } from "./inventoryIntelligence";
 import { createPurchaseOrderInTx, type PoItemInput } from "./purchase";
@@ -193,7 +194,11 @@ export async function confirmPoSuggestionPreview(input: { tenantId: string; acto
     return { status: "CREATED", poId: result.poId, replayed: false };
   } catch (error: any) {
     try { await client.query("ROLLBACK"); } catch {}
-    if (error?.code === "40001") return { status: "STALE", poId: null };
-    throw error;
+    if (error?.code !== "40001") throw error;
   } finally { client.release(); }
+  // Lost a race. If the winner was this same preview (double click, retried request), its order is the answer.
+  const winner = await queryInTenantTx<{ po_id: string }>(input.tenantId,
+    `SELECT po_id FROM bms_purchase_suggestion_previews WHERE tenant_id=$1 AND id=$2 AND actor_id=$3 AND status='CONFIRMED'`,
+    [input.tenantId, input.previewId, input.actorId]);
+  return winner.rows[0] ? { status: "CREATED", poId: winner.rows[0].po_id, replayed: true } : { status: "STALE", poId: null };
 }

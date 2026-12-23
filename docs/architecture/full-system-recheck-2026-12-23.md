@@ -23,17 +23,17 @@ fails on it.
 
 | รหัส | อาการ | ไฟล์:บรรทัด | ความรุนแรง | สิ่งที่แก้ | test ที่พิสูจน์ | สถานะ |
 | --- | --- | --- | --- | --- | --- | --- |
-| L1 | Buffet head products can be sold as ordinary dishes outside the Web grid | `lib/bms/restaurantPos.ts` `listRestaurantMenu`, `resolveRestaurantCheckItemRequest` | P1 | | `buffet-costing-db-contract` | TODO |
-| L2 | `10.165`, `10.166`, `10.168`, `10.169` had no real-database test | `scripts/` | P1 | two new DB contract files | `retail-growth-db-contract`, `ui-journey-reviews-db-contract` | IN-PROGRESS |
+| L1 | Buffet head products can be sold as ordinary dishes outside the Web grid | `lib/bms/restaurantPos.ts` `listRestaurantMenu`, `resolveRestaurantCheckItemRequest` | P1 | heads hidden from the plain menu and refused on every order path except the buffet button (`2a4fc408a`) | `buffet-costing-db-contract` (red before; both guards mutated) | VERIFIED |
+| L2 | `10.165`, `10.166`, `10.168`, `10.169` had no real-database test | `scripts/` | P1 | two new DB contract files | `retail-growth-db-contract`, `ui-journey-reviews-db-contract` | VERIFIED |
 | L3 | Registry and capability catalog miss five shipped features | `scripts/release-feature-registry.json` | P2 | | `release:features:check` | TODO |
 | L4 | Mobile has no buffet button | `apps/mobile` | P2 | | | TODO |
 | L5 | Readers that treat "no selling price" as 0 baht | see F16-1, F16-2 | P2 | | `stock-first-db-contract` | TODO |
 | L6 | Four documents not linked from the index | `docs/` | P3 | | | TODO |
-| F7-1 | A second confirm of the same purchase suggestion answers "stale" although the PO exists | `lib/bms/purchaseSuggestions.ts` | P2 | | `retail-growth-db-contract` (failed first) | IN-PROGRESS |
-| F7-2 | A PO made from a suggestion is not counted as incoming, so it is suggested again | `lib/bms/inventoryIntelligence.ts` | P1 | | `retail-growth-db-contract` | TODO |
-| F7-3 | Raw codes reach the user in the suggestion dialog | `admin/purchase/PoSuggestionModal.tsx` | P2 | | | TODO |
-| F8-1 | Return page still offers quantity while a request is open | `lib/bms/customerReturnRequests.ts` | P2 | | `retail-growth-db-contract` (failed first) | IN-PROGRESS |
-| F8-2 | Return page shows raw status codes to customers | `(main)/returns/[token]/page.tsx` | P2 | | | TODO |
+| F7-1 | A second confirm of the same purchase suggestion answers "stale" although the PO exists | `lib/bms/purchaseSuggestions.ts` | P2 | a lost race re-reads the preview and returns the order it created | `retail-growth-db-contract` (failed first) | VERIFIED |
+| F7-2 | A PO made from a suggestion is not counted as incoming, so it is suggested again | `lib/bms/inventoryIntelligence.ts` | P1 | open quantity of a confirmed suggestion counts as incoming to its branch and leaves the unallocated list | `retail-growth-db-contract`, `inventory-intelligence-sql-db-contract` | VERIFIED |
+| F7-3 | Raw codes reach the user in the suggestion dialog | `admin/purchase/PoSuggestionModal.tsx` | P2 | Thai/English explanation per refusal | typecheck; screen not opened | FIXED |
+| F8-1 | Return page still offers quantity while a request is open | `lib/bms/customerReturnRequests.ts` | P2 | quantity is 0 while a request is open; a second one answers `ALREADY_REQUESTED` | `retail-growth-db-contract` (failed first) | VERIFIED |
+| F8-2 | Return page shows raw status codes to customers | `(main)/returns/[token]/page.tsx` | P2 | each refusal explained; a busy server no longer says the link is dead | typecheck; screen not opened | FIXED |
 | F1-1 | POS return retry refused after the shift changes; Mobile can then refund twice | `lib/bms/pos.ts` return digest | P0 | | | TODO (reported) |
 | F1-2 | Mobile drops the return journal on a refused retry | `apps/mobile` `SaleDetailScreen.tsx` | P0 | | | TODO (reported) |
 | F1-3 | Web deposit retry rebuilds the body; a conflict clears the key | `(pos)/pos/page.tsx` | P0 | | | TODO (reported) |
@@ -60,4 +60,10 @@ fails on it.
 | F15-5 | Second-approver rule can be passed by recomputing | `lib/bms/payroll.ts` | P2 | | | TODO (reported) |
 | F15-6 | Closing a branch leaves unconfirmed entries stuck | `lib/bms/payroll.ts` | P3 | | | TODO (reported) |
 | F13-1 | Three reads of the `10.176` tables run without tenant context | `lib/bms/{products,stock,restockSubscriptions}.ts` | P2 | | | TODO (reported) |
-| X-1 | A `DATE` goes through JS `Date` and can shift one day | `lib/bms/{inventoryIntelligence,lots}.ts` | P2 | | | TODO |
+| X-1 | A `DATE` goes through JS `Date` and can shift one day | `lib/bms/{inventoryIntelligence,lots}.ts` | P2 | `pgDateText` reads local calendar fields in dashboard, reports, delivery, refunds, retention, lots and pharmacy | `bangkok-date-key-contract` | VERIFIED |
+| F19-1 | Google sign-in button likely blocked by the login page's CSP and referrer policy | `lib/webSecurityPolicy.ts` | P1 |  |  | TODO (reported) |
+| F14-1 | Negative satang prints as `-19412.-15`; workbook turns negatives into text; impossible margin shows a blank price | `lib/bms/restaurantLaunch{Planning,Workbook}.ts` | P2 |  |  | TODO (reported) |
+| F14-2 | Planner page always shows THB | `admin/restaurant-planning/page.tsx` | P3 |  |  | TODO (reported) |
+| F11-1 | UI journey upload over 10 MiB is cut by the middleware body limit | `apps/web/middleware.ts` | P2 |  |  | TODO (reported) |
+| F18-1 | FEFO template shows about -46000 days on blank rows | `lib/bms/restaurantTemplates.ts` | P3 |  |  | TODO (reported) |
+| F20-1 | Two cron routes are in neither the schedule nor the unscheduled list | `api/bms/jobs/report-run`, `api/admin/queue/db` | P3 |  |  | TODO (reported) |

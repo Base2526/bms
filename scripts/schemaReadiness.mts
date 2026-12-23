@@ -88,7 +88,7 @@ export const MIGRATIONS: Migration[] = [
     {kind:'table',name:'bms_customer_return_events'},
     {kind:'table',name:'bms_customer_return_evidence'},
   ]},
-  {file:'10.165__bms_purchase_suggestion_previews.sql',impact:'Purchase suggestion review needs a short-lived tenant-bound preview before PO confirmation',needs:[
+  {file:'10.165__bms_purchase_suggestion_previews.sql',impact:'Dashboard and every purchase suggestion read these rows to count goods already on order; PO confirmation needs the preview',needs:[
     {kind:'table',name:'bms_purchase_suggestion_previews'},
   ]},
   {file:'10.168__bms_action_source_items.sql',impact:'Action Center needs exact source evidence to display and close payment or packing tasks',needs:[

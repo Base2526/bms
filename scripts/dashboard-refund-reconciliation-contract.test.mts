@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
+import { pgDateText } from "../apps/web/lib/bms/pgDate.ts";
 
 const root = new URL("../", import.meta.url);
 const dashboard = readFileSync(new URL("apps/web/lib/bms/dashboard.ts", root), "utf8");
@@ -25,6 +26,7 @@ test("dashboard and sales report use the same completed, merchandise-capped refu
 test("refund read preserves tenant, branch and Bangkok date range and groups completed events", async () => {
   const reads: { sql: string; params: unknown[] }[] = [];
   const service = loadWithStubs("apps/web/lib/bms/reportRefunds.ts", {
+    "./pgDate": { pgDateText },
     "@/lib/db": { query: async (sql: string, params: unknown[]) => {
       reads.push({ sql, params });
       return { rows: [
