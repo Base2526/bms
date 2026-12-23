@@ -52,6 +52,7 @@ const header = (value: unknown) => String(value ?? "").trim().replace(/\s+/g, " 
 
 /**
  * Worksheet rows → lines. A row whose quantity is blank is skipped (the shop left it uncounted);
+ * a row with a quantity but no SKU is kept so the check says which row needs one;
  * anything that is not a whole number is kept as NaN so the server's check names the row instead
  * of the file quietly losing it.
  */
@@ -64,7 +65,7 @@ export function parseOpeningStockWorksheet(aoa: readonly (readonly unknown[])[])
   const lines = aoa.slice(1).flatMap((row) => {
     const get = (index: number) => (column[index] < 0 ? "" : String(row[column[index]] ?? "").trim());
     const rawQty = get(2).replace(/^(\d{1,3})((?:,\d{3})+)$/, (whole) => whole.replace(/,/g, ""));
-    if (!get(0) || rawQty === "") return [];
+    if (rawQty === "") return [];
     return [{
       sku: get(0),
       size: get(1) || null,

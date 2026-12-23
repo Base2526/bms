@@ -24,7 +24,7 @@ import {
   resolveSellableProduct,
   type SellableProduct,
 } from "./products";
-import { getVariantBasePrice, listSellablePacksForSize } from "./productPacks";
+import { getVariantBasePrice, isVariantSwitchedOffInTx, listSellablePacksForSize, variantSwitchedOffSql } from "./productPacks";
 
 export type StockAlternative = Pick<
   SellableProduct,
@@ -455,7 +455,7 @@ export async function resolveProduct(
 export async function checkStock(
   tenantId: string,
   productText: string,
-  size: string | null,
+  requestedSize: string | null,
   requestedLocationId?: string | null,
 ): Promise<StockResult> {
   const requested = requestedLocationId?.trim() || null;
@@ -479,6 +479,9 @@ export async function checkStock(
     });
     return { status: "NOT_FOUND", query: productText, alternatives: items };
   }
+
+  // A size the shop switched off is answered like an unknown one: list the sizes on sale.
+  const size = requestedSize && await isVariantSwitchedOffInTx({ query }, tenantId, product.sku, requestedSize) ? null : requestedSize;
 
   const menuState = await query<{
     stock_policy: string;
@@ -569,7 +572,8 @@ export async function checkStock(
            ON shared.tenant_id = i.tenant_id AND shared.product_sku = i.product_sku
           AND shared.size IS NULL AND shared.is_base AND shared.active
         WHERE i.tenant_id = $2 AND i.location_id = $3 AND i.product_sku = $1
-        ORDER BY array_position(ARRAY['S','M','L','XL','XXL'], size)`,
+          AND NOT ${variantSwitchedOffSql("i.tenant_id", "i.product_sku", "i.size")}
+        ORDER BY array_position(ARRAY['S','M','L','XL','XXL'], i.size), i.size`,
       [product.sku, tenantId, locationId],
     );
     const sizes = await Promise.all(res.rows.map(async row => ({
@@ -604,6 +608,7 @@ export async function checkStock(
         `SELECT size, ${usableStockSql('i')} AS available
            FROM bms_inventory i
           WHERE tenant_id = $2 AND location_id = $3 AND product_sku = $1
+            AND NOT ${variantSwitchedOffSql("i.tenant_id", "i.product_sku", "i.size")}
           ORDER BY array_position(ARRAY['S','M','L','XL','XXL'], size), size`,
         [product.sku, tenantId, locationId],
       ),

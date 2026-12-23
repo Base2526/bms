@@ -6,7 +6,7 @@ import { beginTenantTx } from "./tenant";
 import { insertAuditInTx } from "./audit";
 import { insertWithDailyDocNo } from "./dailyDocNo";
 import { branchPrice } from "./branchPrices";
-import { getVariantBasePriceInTx } from "./productPacks";
+import { getVariantBasePriceInTx, isSellingPriceMissingInTx } from "./productPacks";
 import { currentWeightedKgRate } from "./weightedKgPricing";
 import { getVatSettings } from "./taxDocuments";
 import { computeVat, type VatCategory } from "./vat";
@@ -116,7 +116,8 @@ async function resolveLines(client: PoolClient, tenantId: string, input: QuoteDr
       issues.push({line:index+1,code:"MEASURED_ITEM_UNSUPPORTED"}); continue;
     }
     const basePrice = await getVariantBasePriceInTx(client, tenantId, item.sku, item.size, input.locationId);
-    if (basePrice == null || !Number.isFinite(basePrice) || basePrice < 0) {
+    if (basePrice == null || !Number.isFinite(basePrice) || basePrice < 0
+      || (basePrice === 0 && await isSellingPriceMissingInTx(client, tenantId, item.sku, item.size, input.locationId))) {
       issues.push({ line: index + 1, code: "PRICE_UNAVAILABLE" }); continue;
     }
     let factor = 1;

@@ -53,7 +53,7 @@ import {
   type ScopedPriceTier,
   type ScopedPromotion,
 } from "./pricing";
-import { getVariantBasePriceInTx } from "./productPacks";
+import { getVariantBasePriceInTx, isSellingPriceMissingInTx, isVariantSwitchedOffInTx } from "./productPacks";
 import { currentWeightedKgRate, weightedKgLineCents, weightedKgMoney } from "./weightedKgPricing";
 import { parseScaleBarcode } from "./barcode";
 import type { VatCategory } from "./vat";
@@ -115,6 +115,9 @@ export type OrderItemInput = {
   restaurantCheckItemId?: string;
   restaurantStockSnapshot?: RestaurantItemSnapshot;
 };
+
+/** Channels where the customer chooses the item. Platform imports and staff work are not here. */
+const CUSTOMER_ORDER_CHANNELS = new Set(["line", "tiktok", "facebook", "instagram", "web", "test"]);
 
 export type CreateOrderInput = {
   tenantId: string;
@@ -1336,6 +1339,12 @@ export async function createOrderInTx(
       if (listPrice == null) {
         return { status: "NOT_FOUND", sku: it.sku, size: it.size };
       }
+      // A customer cannot order a size the shop switched off. Staff, accepted quotes and orders a
+      // delivery platform already took payment for still go through.
+      if (CUSTOMER_ORDER_CHANNELS.has(input.channel) && !input.approvedQuoteId
+        && await isVariantSwitchedOffInTx(client, tenantId, it.sku, it.size)) {
+        return { status: "NOT_FOUND", sku: it.sku, size: it.size };
+      }
       const key = variantKey(it.sku, it.size);
       // ราคาส่ง (8.1) — ไม่มีขั้นไหนเข้าเงื่อนไข = ได้ราคาป้ายตามเดิม
       // บรรทัดที่ขายเป็นหน่วยขาย (pack) ไม่ถูกแตะ: ราคา pack บอกตรง ๆ ว่ากล่องนี้
@@ -1371,6 +1380,11 @@ export async function createOrderInTx(
       // per-unit reference because a 3-for-100 line cannot fit exactly in NUMERIC(12,2).
       const agreedQuote = quotePrices.get(JSON.stringify([it.sku, it.size, normalizePackCode(it.packCode)]));
       const weightedRate = await currentWeightedKgRate(client, tenantId, it.sku, it.size, true);
+      // An open restaurant check must stay payable; its lines were accepted when they were ordered.
+      if (listPrice <= 0 && !(Number(it.packUnitPrice) > 0) && !agreedQuote && !weightedRate && !input.restaurantCheckId
+        && await isSellingPriceMissingInTx(client, tenantId, it.sku, it.size, locationId)) {
+        return { status: "INVALID_ITEM", index: itemIndex, reason: "SELLING_PRICE_UNSET" };
+      }
       let weightedEvidence: { rateCents: string; basisGrams: 1000; revisionNo: number;
         labels: Array<{ barcode: string; copies: number; grams: number }>; rounding: string } | null = null;
       let weightedLineAmount: number | null = null;
