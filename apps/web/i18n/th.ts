@@ -7306,6 +7306,7 @@ const th = {
     credit_correct_value: "มูลค่าสินค้าที่ถูกต้อง",
     credit_difference: "ผลต่าง (รวมภาษีมูลค่าเพิ่ม)",
     credit_difference_before_vat: "ผลต่างก่อนภาษีมูลค่าเพิ่ม",
+    credit_rounding: "ยอดปัดเศษเงินสด",
     credit_exempt: "ส่วนที่ได้รับยกเว้นภาษีมูลค่าเพิ่ม",
     credit_vat: "ภาษีมูลค่าเพิ่มของผลต่าง",
     print_credit: "พิมพ์ / บันทึก PDF",

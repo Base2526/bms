@@ -167,6 +167,8 @@ export const bmsTaxReportsTypeDefs = /* GraphQL */ `
     differenceBeforeVat: Float!
     exemptAmount: Float!
     vatAmount: Float!
+    "Cash rounding returned with this note; outside the VAT base"
+    roundingAmount: Float!
     vatRate: Float!
     amountText: String!
   }
