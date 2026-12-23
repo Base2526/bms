@@ -163,6 +163,9 @@ jobs:
           # Private support bundles are promised to be gone after 90 days; the route deletes them.
           - name: support-diagnostics-retention
             path: /api/bms/support-diagnostics/purge-expired
+          # Counts expired logs only; deletes nothing until BMS_LOG_RETENTION_ENABLED=true on `web`.
+          - name: log-retention
+            path: /api/bms/log-retention/purge-expired
           # Answers "skipped" and changes nothing while PHARMACY_INTAKE_ENABLED is false.
           - name: pharmacy-expire-stale
             path: /api/bms/pharmacy/assessments/expire-stale

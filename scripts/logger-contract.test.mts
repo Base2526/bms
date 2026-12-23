@@ -56,6 +56,13 @@ test("legacy JSON console and optional DB logger share the redaction boundary", 
   try {
     logger.log("error", "auth", "failed for a@example.com", { phone: "0812345678" });
     logger.log("info", "auth", "unsafe getter", { get value() { throw new Error("sensitive"); } });
+    delete process.env.DB_LOG_LEVELS;
+    await logger.writeLogToDb({ level: "info", category: "graphql", message: "Query.me called", at: new Date().toISOString() });
+    assert.equal(params.length, 0, "info is two rows per resolver call, so it is opt-in");
+    process.env.DB_LOG_LEVELS = "error,info";
+    await logger.writeLogToDb({ level: "info", category: "graphql", message: "Query.me called", at: new Date().toISOString() });
+    assert.equal(params.length, 1);
+    delete process.env.DB_LOG_LEVELS;
     await logger.writeLogToDb({ level: "error", category: "auth", message: "Bearer abc.def", meta: { password: "secret" }, at: new Date().toISOString() });
   } finally {
     console.log = oldLog;
@@ -107,7 +114,7 @@ test("Slack alerts claim atomically and release a failed webhook delivery", asyn
   const { maybeAlertSlackForLog } = loadTs("apps/web/lib/log/alertSlackServer.ts", {
     "server-only": {},
     crypto: require("node:crypto"),
-    "./sanitize": { sanitizeLogValue },
+    "./errorEvidence": { errorEvidenceLabel: () => "Error", safeErrorEvidence: () => ({}) }, "./faultEvidence.server": { writeFaultLine: () => {} },
     "@/lib/db": { query: async (sql: string, params: unknown[]) => {
       calls.push({ sql, params });
       if (sql.includes("COUNT(*)")) return { rows: [{ count: 3 }] };
@@ -143,7 +150,8 @@ test("a failing API route alerts once per route after three repeats, without the
   let repeats = 2;
   let countParams: unknown[] = [];
   const { maybeAlertSlackForLog } = loadTs("apps/web/lib/log/alertSlackServer.ts", {
-    "server-only": {}, crypto: require("node:crypto"), "./sanitize": { sanitizeLogValue },
+    "server-only": {}, crypto: require("node:crypto"),
+    "./errorEvidence": { errorEvidenceLabel: () => "Error", safeErrorEvidence: () => ({}) }, "./faultEvidence.server": { writeFaultLine: () => {} },
     "@/lib/db": { query: async (sql: string, params: unknown[]) => {
       if (sql.includes("COUNT(*)")) { countParams = params; return { rows: [{ count: repeats }] }; }
       if (sql.includes("INSERT INTO slack_alert_dedupe")) {
