@@ -13,7 +13,7 @@ try {
     let saved = null;
     let version = 1;
     const submissions = [], errors = [];
-    const policy = { canSubmit: true, expiresAt: "2026-10-18T14:00:00Z", submissions: 0, maxSubmissions: 3, remaining: 3 };
+    const policy = { canSubmit: true, expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), submissions: 0, maxSubmissions: 3, remaining: 3 };
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== new URL(base).origin) return route.abort();

@@ -157,7 +157,7 @@ export function CustomerDisplayView({ state, linked }: { state: CustomerDisplayP
             {(line.size || line.unitName) && <small>{[line.size, line.unitName].filter(Boolean).join(" · ")}</small>}</div>
           <strong>{baht(line.amount)}</strong>
         </div>)}</div>
-        {state.lines.length > visibleLimit && <p className={styles.muted}>{posText("และอีก") + " "}{state.lines.length - visibleLimit} {" " + posText("รายการก่อนหน้า")}</p>}
+        {state.lines.length > visibleLimit && <p className={styles.muted}>{posText("และอีก") + " "}{state.lines.length - visibleLimit}{" " + posText("รายการก่อนหน้า")}</p>}
       </section>
       <aside className={styles.summary}><Member state={state} /><div className={styles.totals}>
         {state.pendingApproval || state.pendingPricing ? <p>{posText("กรุณารอพนักงานยืนยันยอดชำระ")}</p> : <>
