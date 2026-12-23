@@ -49,6 +49,17 @@ export function validatePrinterConfig(value: PrinterConfig): PrinterConfig {
   return { host, port: value.port, paperWidth: value.paperWidth };
 }
 
+export type PrintFaultCode = 'POS_PRINT_NOT_CONFIGURED' | 'POS_PRINT_NOT_READY' | 'POS_PRINT_UNREACHABLE'
+  | 'POS_PRINT_TIMEOUT' | 'POS_PRINT_UNKNOWN' | 'POS_PRINT_FAILED';
+/** `null` = stopped by the app or the user, which is not a printer fault. */
+const printFault = (printCode: PrintFaultCode | null, message: string) =>
+  Object.assign(new Error(message), { printCode });
+/** A fixed code only: driver text, printer address and paper content never leave the device. */
+export function printFaultCode(error: unknown): PrintFaultCode | null {
+  const code = (error as { printCode?: PrintFaultCode | null } | null)?.printCode;
+  return code === undefined ? 'POS_PRINT_FAILED' : code;
+}
+
 export class NetworkPrinter {
   private state: PrinterState = {
     status: 'disconnected',
@@ -72,10 +83,13 @@ export class NetworkPrinter {
     this.state = { ...this.state, status, message };
     this.listeners.forEach(listener => listener());
   }
-  disconnect = (message = posText("ยังไม่ได้เชื่อมต่อเครื่องพิมพ์")) => {
+  disconnect = (
+    message = posText("ยังไม่ได้เชื่อมต่อเครื่องพิมพ์"),
+    printCode: PrintFaultCode | null = null,
+  ) => {
     const socket = this.socket;
     this.socket = null;
-    this.pending.forEach(reject => reject(new Error(message)));
+    this.pending.forEach(reject => reject(printFault(printCode, message)));
     socket?.destroy();
     this.update('disconnected', message);
   };
@@ -83,12 +97,18 @@ export class NetworkPrinter {
     if (this.socket !== socket) return;
     const message =
       error instanceof Error ? error.message : posText("เชื่อมต่อเครื่องพิมพ์ไม่ได้");
-    this.disconnect(message);
+    // An error the socket raised by itself carries no code: the printer dropped off the network.
+    this.disconnect(
+      message,
+      error instanceof Error && 'printCode' in error
+        ? printFaultCode(error)
+        : 'POS_PRINT_UNREACHABLE',
+    );
     this.update('error', message);
   }
   private assertConnected(socket: PrinterSocket) {
     if (this.socket !== socket || socket.destroyed)
-      throw new Error(posText("การเชื่อมต่อเครื่องพิมพ์ถูกยกเลิก"));
+      throw printFault(null, posText("การเชื่อมต่อเครื่องพิมพ์ถูกยกเลิก"));
   }
   private wait<T>(
     start: (
@@ -96,6 +116,7 @@ export class NetworkPrinter {
       reject: (error: Error) => void,
     ) => (() => void) | void,
     ms = 4000,
+    timeoutCode: PrintFaultCode = 'POS_PRINT_TIMEOUT',
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       let cleanup: (() => void) | void;
@@ -113,7 +134,8 @@ export class NetworkPrinter {
       const timer = setTimeout(
         () =>
           cancel(
-            new Error(
+            printFault(
+              timeoutCode,
               posText("เครื่องพิมพ์ไม่ตอบกลับ ตรวจ Wi-Fi, IP และสิทธิ์เครือข่ายภายใน"),
             ),
           ),
@@ -139,7 +161,7 @@ export class NetworkPrinter {
       };
       socket.on('data', onData);
       socket.write(new Uint8Array([0x10, 0x04, kind]), undefined, error => {
-        if (error) reject(error);
+        if (error) reject(printFault('POS_PRINT_UNREACHABLE', error.message));
       });
       return () => {
         socket.removeListener('data', onData);
@@ -151,13 +173,13 @@ export class NetworkPrinter {
     const cause = await this.statusByte(socket, 2);
     const paper = await this.statusByte(socket, 4);
     this.assertConnected(socket);
-    if (cause & 0x04) throw new Error(posText("ฝาเครื่องพิมพ์เปิดอยู่"));
-    if (paper & 0x60 || cause & 0x20) throw new Error(posText("กระดาษเครื่องพิมพ์หมด"));
+    if (cause & 0x04) throw printFault('POS_PRINT_NOT_READY', posText("ฝาเครื่องพิมพ์เปิดอยู่"));
+    if (paper & 0x60 || cause & 0x20) throw printFault('POS_PRINT_NOT_READY', posText("กระดาษเครื่องพิมพ์หมด"));
     if (online & 0x68 || cause & 0x48)
-      throw new Error(posText("เครื่องพิมพ์ออฟไลน์หรือมีข้อผิดพลาด"));
+      throw printFault('POS_PRINT_NOT_READY', posText("เครื่องพิมพ์ออฟไลน์หรือมีข้อผิดพลาด"));
   }
   async connect(input: PrinterConfig) {
-    if (this.operating) throw new Error(posText("เครื่องพิมพ์กำลังทำงาน"));
+    if (this.operating) throw printFault(null, posText("เครื่องพิมพ์กำลังทำงาน"));
     const config = validatePrinterConfig(input);
     this.disconnect();
     this.state = { ...this.state, config };
@@ -183,7 +205,7 @@ export class NetworkPrinter {
           { host: config.host, port: config.port, connectTimeout: 5000 },
           () => resolve(),
         );
-      }, 6000);
+      }, 6000, 'POS_PRINT_UNREACHABLE');
       await this.health(socket);
       this.update('ready', posText("เชื่อมต่อเครื่องพิมพ์แล้ว"));
     } catch (error) {
@@ -212,9 +234,12 @@ export class NetworkPrinter {
   }
   async print(render: (config: PrinterConfig) => Promise<Uint8Array>) {
     if (this.operating)
-      throw new Error(posText("กำลังตรวจสถานะเครื่องพิมพ์ กรุณาลองอีกครั้ง"));
+      throw printFault(null, posText("กำลังตรวจสถานะเครื่องพิมพ์ กรุณาลองอีกครั้ง"));
     if (this.state.status !== 'ready' || !this.socket || !this.state.config) {
-      throw new Error(posText("ยังไม่ได้เชื่อมต่อเครื่องพิมพ์"));
+      throw printFault(
+        this.state.config ? 'POS_PRINT_UNREACHABLE' : 'POS_PRINT_NOT_CONFIGURED',
+        posText("ยังไม่ได้เชื่อมต่อเครื่องพิมพ์"),
+      );
     }
     this.operating = true;
     const socket = this.socket;
@@ -224,7 +249,7 @@ export class NetworkPrinter {
       const config = this.state.config;
       const bytes = await this.wait<Uint8Array>((resolve, reject) => {
         render(config).then(resolve, reject);
-      }, 15000);
+      }, 15000, 'POS_PRINT_FAILED');
       if (!bytes.length || bytes.length > 2_000_000)
         throw new Error(posText("ขนาดงานพิมพ์เกินขอบเขตที่รองรับ"));
       await this.health(socket);
@@ -246,7 +271,8 @@ export class NetworkPrinter {
       this.update('ready', posText("ส่งข้อมูลแล้ว กรุณาตรวจใบเสร็จที่เครื่องพิมพ์"));
     } catch (error) {
       const failure = wrote
-        ? new Error(
+        ? printFault(
+            'POS_PRINT_UNKNOWN',
             posText("ส่งงานพิมพ์ไม่ครบหรือไม่ทราบผล กรุณาตรวจกระดาษก่อนพิมพ์ซ้ำ"),
           )
         : error;

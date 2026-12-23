@@ -9,6 +9,8 @@ services:
     build:
       context: .
       dockerfile: ./apps/ws/Dockerfile
+      args:
+        BMS_SOURCE_COMMIT: ${BMS_SOURCE_COMMIT:-unknown}
     image: myapp-ws:latest
     environment:
       NODE_ENV: production
@@ -67,6 +69,9 @@ services:
       context: .
       dockerfile: ./apps/web/Dockerfile
       args:
+        # Commit written into every server log row: BMS_SOURCE_COMMIT=$(git rev-parse HEAD).
+        # Build-time only. Setting it under environment: could name a commit this image is not.
+        BMS_SOURCE_COMMIT: ${BMS_SOURCE_COMMIT:-unknown}
         NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
         NEXT_PUBLIC_GRAPHQL_HTTP: ${NEXT_PUBLIC_GRAPHQL_HTTP}
         NEXT_PUBLIC_GRAPHQL_WS: ${NEXT_PUBLIC_GRAPHQL_WS}
@@ -107,6 +112,11 @@ services:
       BMS_RETENTION_SEND_PILOT_TENANTS: ${BMS_RETENTION_SEND_PILOT_TENANTS:-}
       # "true" keeps expired support bundles and installer reports instead of deleting them daily.
       BMS_SUPPORT_RETENTION_HOLD: ${BMS_SUPPORT_RETENTION_HOLD:-false}
+      # The daily log clean-up only counts expired rows until this is "true"; deleted logs cannot be restored.
+      BMS_LOG_RETENTION_ENABLED: ${BMS_LOG_RETENTION_ENABLED:-false}
+      BMS_LOG_RETENTION_PROBLEM_DAYS: ${BMS_LOG_RETENTION_PROBLEM_DAYS:-90}
+      BMS_LOG_RETENTION_INFO_DAYS: ${BMS_LOG_RETENTION_INFO_DAYS:-14}
+      BMS_DEVICE_EVENT_RETENTION_DAYS: ${BMS_DEVICE_EVENT_RETENTION_DAYS:-90}
       BMS_BANK_FINGERPRINT_SECRET: ${BMS_BANK_FINGERPRINT_SECRET:-${JWT_SECRET}}
       RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL: ${RETAIL_LOCAL_WINDOWS_DOWNLOAD_URL:-}
       BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS: ${BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS:-}

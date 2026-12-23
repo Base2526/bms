@@ -2,6 +2,7 @@ import desktopLocale from '../renderer/locale.cjs';
 const { posText } = desktopLocale;
 import { readFileSync } from "node:fs";
 import { printerHealth } from "./printer-health.mjs";
+import { printFault } from "./print-diagnostics.mjs";
 
 export const DEFAULT_PRINTER_CONFIG = Object.freeze({ version: 1, deviceName: "", paperWidth: 80, tested: false });
 
@@ -36,12 +37,12 @@ export function normalizePrinterConfig(value) {
 }
 
 export function receiptPrintOptions(config, printers, heightPx) {
-  if (!config.deviceName) throw new Error(posText("กรุณาเลือกเครื่องพิมพ์ที่ ตั้งค่า > เครื่องพิมพ์ใบเสร็จ"));
+  if (!config.deviceName) throw printFault("POS_PRINT_NOT_CONFIGURED", posText("กรุณาเลือกเครื่องพิมพ์ที่ ตั้งค่า > เครื่องพิมพ์ใบเสร็จ"));
   if (!printers.some((printer) => printer.name === config.deviceName)) {
-    throw new Error(posText("ไม่พบเครื่องพิมพ์ที่บันทึกไว้ กรุณาตรวจการเชื่อมต่อหรือตั้งค่าเครื่องพิมพ์ใหม่"));
+    throw printFault("POS_PRINT_NOT_FOUND", posText("ไม่พบเครื่องพิมพ์ที่บันทึกไว้ กรุณาตรวจการเชื่อมต่อหรือตั้งค่าเครื่องพิมพ์ใหม่"));
   }
   const health = printerHealth(printers.find(printer => printer.name === config.deviceName));
-  if (health.status === "blocked") throw new Error(health.message);
+  if (health.status === "blocked") throw printFault("POS_PRINT_NOT_READY", health.message);
   if (!Number.isFinite(heightPx) || heightPx <= 0 || heightPx > 100_000) {
     throw new Error(posText("ไม่สามารถจัดหน้าใบเสร็จได้"));
   }
@@ -118,8 +119,9 @@ export function createReceiptPrinter({ createWindow, getPrinters, getConfig, tim
     let printWindow;
     let timer;
     let cancelled = false;
+    let submitted = false;
     const check = () => {
-      if (cancelled || !authorized()) throw new Error(posText("หน้าขายเปลี่ยนแล้ว กรุณาเปิดใบเสร็จและลองใหม่"));
+      if (cancelled || !authorized()) throw printFault(null, posText("หน้าขายเปลี่ยนแล้ว กรุณาเปิดใบเสร็จและลองใหม่"));
     };
     try {
       const job = (async () => {
@@ -136,6 +138,7 @@ export function createReceiptPrinter({ createWindow, getPrinters, getConfig, tim
         const height = await printWindow.webContents.executeJavaScript(RECEIPT_READY_SCRIPT);
         const options = receiptPrintOptions(config, await getPrinters(), height);
         check();
+        submitted = true;
         await new Promise((resolve, reject) => {
           printWindow.webContents.print(options, (ok) => ok ? resolve() : reject(new Error(posText("ส่งใบเสร็จไม่สำเร็จ กรุณาตรวจเครื่องพิมพ์และคิวพิมพ์"))));
         });
@@ -143,7 +146,8 @@ export function createReceiptPrinter({ createWindow, getPrinters, getConfig, tim
       await Promise.race([job, new Promise((_, reject) => {
         timer = setTimeout(() => {
           cancelled = true;
-          reject(new Error(posText("เครื่องพิมพ์ไม่ตอบกลับ กรุณาตรวจคิวพิมพ์ก่อนพิมพ์ซ้ำ")));
+          reject(printFault(submitted ? "POS_PRINT_UNKNOWN" : "POS_PRINT_TIMEOUT",
+            posText("เครื่องพิมพ์ไม่ตอบกลับ กรุณาตรวจคิวพิมพ์ก่อนพิมพ์ซ้ำ")));
         }, timeoutMs);
       })]);
       return { ok: true };
@@ -154,8 +158,9 @@ export function createReceiptPrinter({ createWindow, getPrinters, getConfig, tim
         "ไม่พบใบเสร็จสำหรับพิมพ์",
         "โหลดรูปบนใบเสร็จไม่สำเร็จ กรุณาตรวจโลโก้ร้านแล้วลองใหม่",
       ].find((message) => error?.message?.endsWith(message));
-      if (scriptFailure) return { ok: false, error: posText(scriptFailure) };
-      return { ok: false, error: error?.message || posText("พิมพ์ใบเสร็จไม่สำเร็จ") };
+      if (scriptFailure) return { ok: false, printCode: "POS_PRINT_FAILED", error: posText(scriptFailure) };
+      return { ok: false, printCode: error?.printCode === undefined ? "POS_PRINT_FAILED" : error.printCode,
+        error: error?.message || posText("พิมพ์ใบเสร็จไม่สำเร็จ") };
     } finally {
       clearTimeout(timer);
       if (printWindow && !printWindow.isDestroyed()) printWindow.destroy();

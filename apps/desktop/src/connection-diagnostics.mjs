@@ -13,7 +13,17 @@ const VALID_CODES = new Set([
   'POS_RENDERER', 'POS_RENDERER_CRASHED', 'POS_RENDERER_OOM', 'POS_RENDERER_KILLED',
   'POS_RENDERER_LAUNCH_FAILED', 'POS_RENDERER_INTEGRITY_FAILURE',
   'POS_RENDERER_ABNORMAL_EXIT',
+  'POS_SCREEN_CRASHED', 'POS_SCRIPT_ERROR', 'POS_UNHANDLED_REJECTION',
+  'POS_PRINT_NOT_CONFIGURED', 'POS_PRINT_NOT_FOUND', 'POS_PRINT_NOT_READY',
+  'POS_PRINT_TIMEOUT', 'POS_PRINT_UNKNOWN', 'POS_PRINT_FAILED',
 ]);
+// Same rules as packages/pos-client-core, which is not part of the packaged app.
+const ERROR_NAMES = new Set([
+  'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'AbortError', 'TimeoutError',
+  'NetworkError', 'FetchError', 'ApolloError', 'ChunkLoadError', 'SecurityError',
+  'QuotaExceededError', 'NotFoundError', 'InvalidStateError', 'Invariant Violation',
+]);
+const ERROR_FRAME = /^(?:(?:page|layout|error|global-error|not-found|loading|main|main-app|framework|webpack|_app|[0-9a-f]{8})-|[0-9]{1,6}[.-])?[0-9a-f]{16}\.js:[1-9][0-9]{0,6}:[1-9][0-9]{0,7}$/;
 const VALID_REASONS = new Set([
   'local_retention', 'local_capacity', 'gap_summary_rotated', 'journal_invalid_event',
   'journal_invalid_gap', 'journal_unreadable', 'server_rejected', 'event_too_old',
@@ -29,6 +39,7 @@ const POS_ACTIONS = new Set([
   'desktop.navigation.failed', 'desktop.connection.recovered',
   'desktop.startup.failed', 'desktop.pairing.failed', 'desktop.api.request', 'restaurant.api.request',
   'restaurant.api.failed', 'restaurant.api.result',
+  'pos.screen.crash', 'pos.script.error', 'pos.print.receipt', 'pos.print.kitchen',
 ]);
 const POS_ROUTES = new Set([
   '/pos', '/pos/app', '/pos/restaurant', '/pos/manual', '/pos/display', '/pos/queue-board',
@@ -66,6 +77,10 @@ function cleanEvent(input, platform, appVersion) {
   if (['unchecked', 'checking', 'online', 'offline', 'degraded', 'reconnecting', 'authentication_required'].includes(input.previousState)) context.previousState = input.previousState;
   if (['unchecked', 'checking', 'online', 'offline', 'degraded', 'reconnecting', 'authentication_required'].includes(input.nextState)) context.nextState = input.nextState;
   if (typeof input.serverResponded === 'boolean') context.serverResponded = input.serverResponded;
+  if (ERROR_NAMES.has(input.errorName)) context.errorName = input.errorName;
+  if (typeof input.errorFrame === 'string' && ERROR_FRAME.test(input.errorFrame)) context.errorFrame = input.errorFrame;
+  if (typeof input.errorDigest === 'string' && /^[1-9][0-9]{0,9}$/.test(input.errorDigest)
+    && Number(input.errorDigest) <= 0xffffffff) context.errorDigest = input.errorDigest;
   return {
     eventId: VALID_UUID.test(input.eventId ?? '') ? input.eventId : randomUUID(),
     occurredAt: new Date().toISOString(),
@@ -89,6 +104,7 @@ function restoreEvent(item, platform, appVersion) {
     nativeCode: Number(item.context?.nativeCode), outcome: item.context?.outcome,
     previousState: item.context?.previousState, nextState: item.context?.nextState,
     serverResponded: item.context?.serverResponded, correlationId: item.correlationId,
+    errorName: item.context?.errorName, errorFrame: item.context?.errorFrame, errorDigest: item.context?.errorDigest,
     targetKey: item.targetKey, status: item.status }, savedPlatform, savedVersion);
   if (!clean || clean.eventId !== item.eventId) return null;
   clean.occurredAt = new Date(item.occurredAt).toISOString();

@@ -41,6 +41,7 @@ class RestaurantKioskGuest(
     private val onStaff: () -> Unit,
     private val onRevoked: () -> Unit,
     private val api: RestaurantKioskApi = RestaurantKioskApi(HttpsKioskTransport(1_048_576)),
+    private val diagnostics: KioskFaultLog = NoKioskFaultLog,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val imageWorker = Executors.newFixedThreadPool(2)
@@ -121,6 +122,10 @@ class RestaurantKioskGuest(
     fun start() {
         active = true
         attempt = attempts.read(url.value)
+        diagnostics.recovered(KioskFaultSource.ORDER_STORAGE)
+        if (attempt == null) diagnostics.close(KioskFaultSource.ORDER)
+        else if (attempt?.submissionId == null)
+            diagnostics.record(KioskFaultSource.ORDER, "KIOSK_SUBMISSION_UNKNOWN")
         if (attempt != null) screen = if (attempt?.submissionId == null) "UNCERTAIN" else "STATUS"
         render()
         menuPoll.run()
@@ -208,14 +213,21 @@ class RestaurantKioskGuest(
             .setPositiveButton(t("พนักงานดูแลเครื่อง", "Staff device controls")) { _, _ -> onStaff() }
             .show()
     }
-    private fun <T> task(work: () -> T, done: (T) -> Unit, fail: (String) -> Unit) {
+    private fun <T> task(work: () -> T, done: (T) -> Unit, fail: (String) -> Unit,
+                         source: KioskFaultSource? = null) {
         val ticket = epoch
         worker.execute {
             try {
                 val value = work()
-                handler.post { if (active && ticket == epoch) done(value) }
+                handler.post { if (active && ticket == epoch) {
+                    source?.let { diagnostics.recovered(it) }
+                    done(value)
+                } }
             } catch (error: KioskApiError) {
                 handler.post { if (active && ticket == epoch) {
+                    // On this public route REVOKED means the kiosk URL is off, not the device credential.
+                    source?.let { diagnostics.recordApiError(it, if (error.code == "REVOKED")
+                        KioskApiError("URL_UNAVAILABLE", error.httpStatus) else error) }
                     if (error.code == "REVOKED") onRevoked() else fail(error.code)
                 } }
             } catch (_: Exception) {
@@ -235,8 +247,22 @@ class RestaurantKioskGuest(
             menuError = code
             if (changed && (screen == "MENU" || screen == "CART")) render()
             else updateHeaderState()
-        })
+        }, KioskFaultSource.MENU)
     }
+    /** Notes only that the result of this saved attempt is unknown; the request itself is untouched. */
+    private fun sendOrder(body: String): RestaurantKioskApi.Submission {
+        try {
+            val result = api.submit(url, body)
+            diagnostics.recovered(KioskFaultSource.ORDER)
+            return result
+        } catch (error: Exception) {
+            if (error is KioskApiError && isDefiniteKioskSubmitRejection(error.code))
+                diagnostics.recovered(KioskFaultSource.ORDER)
+            else diagnostics.record(KioskFaultSource.ORDER, "KIOSK_SUBMISSION_UNKNOWN")
+            throw error
+        }
+    }
+    private fun attemptStorageFailed() = diagnostics.record(KioskFaultSource.ORDER_STORAGE, "KIOSK_STORAGE")
     private fun refreshStatus() {
         val pending = attempt ?: return
         val id = pending.submissionId ?: return
@@ -309,17 +335,19 @@ class RestaurantKioskGuest(
                 .put("quoteFingerprint", quote.fingerprint)
                 .put("items", cartItems()).toString()
             KioskAttemptStore.Attempt(url.value, body, key, null).also {
-                try { attempts.write(it); attempt = it }
+                try { attempts.write(it); attempt = it; diagnostics.recovered(KioskFaultSource.ORDER_STORAGE) }
                 catch (_: KioskConfigError) {
+                    attemptStorageFailed()
                     notice = t("บันทึกคำขอเพื่อป้องกันส่งซ้ำไม่ได้ กรุณาเรียกพนักงาน", "Cannot safely save the request. Please ask staff.")
                     render(); return
                 }
             }
         }
         busy = true; notice = t("กำลังส่งคำขอ…", "Sending request…"); render()
-        task({ api.submit(url, current.body) }, { result ->
+        task({ sendOrder(current.body) }, { result ->
             val saved = current.copy(submissionId = result.id)
             try { attempts.write(saved) } catch (_: KioskConfigError) {
+                attemptStorageFailed()
                 notice = t("บันทึกสถานะบนเครื่องไม่ได้ กรุณาแจ้งรหัสคำขอให้พนักงาน", "Cannot save the status on this device. Show the request code to staff.")
             }
             attempt = saved; submission = result
@@ -344,10 +372,11 @@ class RestaurantKioskGuest(
         if (busy) return
         busy = true; render()
         task({ if (saved.submissionId != null) api.status(url, saved.submissionId, saved.key)
-            else api.submit(url, saved.body) }, { result ->
+            else sendOrder(saved.body) }, { result ->
             val withId = saved.copy(submissionId = result.id)
             notice = null
             try { attempts.write(withId) } catch (_: KioskConfigError) {
+                attemptStorageFailed()
                 notice = t("บันทึกสถานะบนเครื่องไม่ได้ กรุณาแจ้งรหัสคำขอให้พนักงาน", "Cannot save the status on this device. Show the request code to staff.")
             }
             attempt = withId; submission = result

@@ -1,6 +1,7 @@
 import EventEmitter from 'eventemitter3';
 import {
   NetworkPrinter,
+  printFaultCode,
   validatePrinterConfig,
   type PrinterSocket,
 } from '../src/lib/networkPrinter';
@@ -228,4 +229,41 @@ test('background cancellation during rendering cannot send the old receipt later
   expect(await cancelled).toBeInstanceOf(Error);
   expect(socket.writes.every(b => b[0] === 16)).toBe(true);
   expect(client.getSnapshot().status).toBe('disconnected');
+});
+
+describe('result codes', () => {
+  const codeOf = async (work: Promise<unknown>) =>
+    printFaultCode(await work.then(() => { throw new Error('expected a failure'); }, error => error));
+  const paper = async () => new Uint8Array([1]);
+
+  test('each failure has its own code and an app-side stop has none', async () => {
+    const idle = setup();
+    expect(await codeOf(idle.client.print(paper))).toBe('POS_PRINT_NOT_CONFIGURED');
+    const away = setup();
+    away.socket.rejectConnect = true;
+    expect(await codeOf(away.client.connect(config))).toBe('POS_PRINT_UNREACHABLE');
+    expect(await codeOf(away.client.print(paper))).toBe('POS_PRINT_UNREACHABLE');
+    const empty = setup();
+    empty.socket.statuses[4] = 0x72;
+    expect(await codeOf(empty.client.connect(config))).toBe('POS_PRINT_NOT_READY');
+    const lost = setup();
+    await lost.client.connect(config);
+    lost.socket.failWrite = true;
+    expect(await codeOf(lost.client.print(paper))).toBe('POS_PRINT_UNKNOWN');
+    const stopped = setup();
+    stopped.socket.statuses[1] = null;
+    const connecting = codeOf(stopped.client.connect(config));
+    await new Promise<void>(resolve => setImmediate(() => resolve()));
+    stopped.client.disconnect();
+    expect(await connecting).toBeNull();
+  });
+
+  test('a printer that connects but never answers is a timeout', async () => {
+    jest.useFakeTimers();
+    const silent = setup();
+    silent.socket.statuses[1] = null;
+    const result = codeOf(silent.client.connect(config));
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(await result).toBe('POS_PRINT_TIMEOUT');
+  });
 });

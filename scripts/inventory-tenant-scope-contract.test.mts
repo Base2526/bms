@@ -159,6 +159,7 @@ const PUBLIC_BY_DESIGN = new Map([
   ["app/api/bms/restaurant-kiosk/[token]/route.ts", "จอสั่งเองสาธารณะของสาขาอ่านเมนูและส่งคำขอเท่านั้น; token hash + IP มี rate limit และพนักงานต้องกดรับก่อนเข้าครัว"],
   ["app/api/bms/restaurant-kiosk/[token]/attract/[id]/route.ts", "ภาพประชาสัมพันธ์สาธารณะเฉพาะ URL จอสั่งที่ยังใช้งาน ผูก tenant/สาขา ภาพที่เผยแพร่และช่วงเวลาปัจจุบัน พร้อม Redis rate limit"],
   ["app/api/bms/restaurant-kiosk-device/route.ts", "Desktop Kiosk native main ใช้ credential เครื่องเฉพาะที่ตรวจ hash และ RLS; Redis rate limit ก่อนอ่าน body; public URL ใช้แทน credential ไม่ได้"],
+  ["app/api/bms/kiosk-diagnostics/events/route.ts", "Kiosk shell รายงานปัญหาของตัวเองด้วย device credential hash; ร้าน/สาขา/เครื่องมาจาก credential, Redis rate limit ก่อนแตะฐาน, เขียนเหตุการณ์แบบรหัสได้อย่างเดียว อ่านกลับไม่ได้"],
   ["app/api/bms/retail-kiosk/[token]/route.ts", "food_beverage guest ใช้ URL token hash เฉพาะสาขา; ส่งเพียง proposal ที่ไม่ขายจริง และ Redis rate limit ทุกคำขอ"],
   ["app/api/bms/retail-kiosk-device/route.ts", "Kiosk shell ใช้ device credential hash เฉพาะสาขา; Redis rate limit ก่อนอ่าน body, PIN ดูแลจอไม่ใช่สิทธิ์ POS"],
   ["app/api/bms/return-requests/route.ts", "ลูกค้าใช้ token อายุสั้นที่ผูก tenant/order หลังพนักงานตรวจตัวตน; จำกัดคำขอด้วย IP และ token"],

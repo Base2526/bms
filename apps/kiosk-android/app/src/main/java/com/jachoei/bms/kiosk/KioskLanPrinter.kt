@@ -13,8 +13,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 
-enum class KioskPrinterState { READY, COVER_OPEN, PAPER_OUT, OFFLINE, UNAVAILABLE, UNKNOWN_PRINT }
+enum class KioskPrinterState { READY, COVER_OPEN, PAPER_OUT, OFFLINE, UNAVAILABLE, TIMEOUT, UNKNOWN_PRINT }
 class KioskPrinterException(val state: KioskPrinterState, message: String) : IOException(message)
 
 fun kioskPrinterHealth(online: Int, cause: Int, paper: Int): KioskPrinterState = when {
@@ -57,7 +58,8 @@ class KioskLanPrinter {
             action(socket)
         }
     } catch (error: KioskPrinterException) { throw error }
-      catch (_: IOException) { throw KioskPrinterException(KioskPrinterState.UNAVAILABLE,
+      catch (error: IOException) { throw KioskPrinterException(
+          if (error is SocketTimeoutException) KioskPrinterState.TIMEOUT else KioskPrinterState.UNAVAILABLE,
           "เชื่อมต่อเครื่องพิมพ์ไม่ได้ ตรวจ IP, Wi-Fi/LAN และสิทธิ์เครือข่าย") }
 
     fun check(config: KioskPrinterConfig): KioskPrinterState = connected(config) { KioskPrinterState.READY }

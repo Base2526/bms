@@ -4,6 +4,7 @@ import { createLanguageStore } from './language-store.mjs';
 import electronMain from "electron/main";
 import { createReceiptPrinter, DEFAULT_PRINTER_CONFIG, isReceiptPrinterCaller, normalizePrinterConfig } from "./receipt-printer.mjs";
 import { printerReadiness } from "./printer-health.mjs";
+import { createPrintDiagnostics, printBlockCode } from "./print-diagnostics.mjs";
 import { createKitchenPrinter, DEFAULT_KITCHEN_PRINTER_CONFIG, normalizeKitchenPrinterConfig } from "./kitchen-printer.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -108,6 +109,8 @@ function recordConnectionDiagnostic(fields, pairing = activePairing) {
   if (verifiedConnection?.targetKey === targetKey && targetKey) scheduleDiagnosticFlush();
   return { eventId, code: fields.code };
 }
+
+const reportPrintResult = createPrintDiagnostics({ record: (fields) => recordConnectionDiagnostic(fields) });
 
 function scheduleDiagnosticFlush() {
   if (diagnosticFlushTimer || !verifiedConnection || !activePairing) return;
@@ -1944,19 +1947,32 @@ function registerIpc() {
       return { ok: false, error: error?.message || posText("บันทึกเครื่องพิมพ์ไม่สำเร็จ") };
     } finally { printerOperationBusy = false; }
   });
+  const printKitchen = async (job, options, authorized) => {
+    const pairing = activePairing;
+    const startedAt = Date.now();
+    const result = await printDesktopKitchenTicket(job, options, authorized);
+    if (activePairing === pairing) reportPrintResult("kitchen", result, Date.now() - startedAt);
+    return result;
+  };
   const runPrinterJob = async (event, testPage) => {
     if (printerOperationBusy) return { ok: false, error: posText("กำลังใช้เครื่องพิมพ์ กรุณารอสักครู่") };
     printerOperationBusy = true;
     const pairing = activePairing;
+    const startedAt = Date.now();
     try {
       const state = await printerState();
-      if (!(testPage ? state.canTest : state.canPrint)) return { ok: false, error: state.message };
+      if (!(testPage ? state.canTest : state.canPrint)) {
+        reportPrintResult("receipt", { ok: false, printCode: printBlockCode(state) });
+        return { ok: false, error: state.message };
+      }
       pendingPrinterTest = null;
       const result = await printDesktopReceipt(event.sender, testPage, () => activePairing === pairing && isPrinterCaller(event));
+      if (activePairing === pairing) reportPrintResult("receipt", result, Date.now() - startedAt);
       if (!result.ok) printerProblem = result.error;
       else if (testPage) pendingPrinterTest = printerConfig;
       return result;
     } catch {
+      reportPrintResult("receipt", { ok: false, printCode: "POS_PRINT_FAILED" }, Date.now() - startedAt);
       printerProblem = posText("ตรวจสอบเครื่องพิมพ์ไม่สำเร็จ กรุณาตรวจสอบและพิมพ์ทดสอบอีกครั้ง");
       return { ok: false, error: printerProblem };
     }
@@ -2018,7 +2034,7 @@ function registerIpc() {
     const route = normalizeKitchenPrinterConfig(kitchenPrinterConfig).routes.find((item) => item.stationKey === stationKey);
     if (!route) return { ok: false, error: posText("ไม่พบสถานีที่ตั้งค่าไว้") };
     const pairing = activePairing;
-    return printDesktopKitchenTicket({
+    return printKitchen({
       jobId: `test:${route.stationKey}:${Date.now()}`,
       stationId: route.stationKey.startsWith("id:") ? route.stationKey.slice(3) : null,
       stationName: route.stationName || (route.stationKey.startsWith("name:") ? route.stationKey.slice(5) : posText("สถานีทดสอบ")),
@@ -2030,7 +2046,7 @@ function registerIpc() {
   ipcMain.handle("bms-pos:print-kitchen-ticket", async (event, input, options) => {
     if (!isPrinterCaller(event)) return { ok: false, error: posText("ไม่มีสิทธิ์พิมพ์ใบงานครัว") };
     const pairing = activePairing;
-    return printDesktopKitchenTicket(input, { auto: options?.auto === true, retry: options?.retry === true },
+    return printKitchen(input, { auto: options?.auto === true, retry: options?.retry === true },
       () => activePairing === pairing && isPrinterCaller(event));
   });
   ipcMain.on("bms-pos:refresh-data-result", (event, result) => {

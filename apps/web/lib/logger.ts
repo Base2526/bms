@@ -11,7 +11,8 @@ export type LogPayload = {
   at: string;
 };
 
-const DEFAULT_DB_LEVELS: ReadonlySet<LogLevel> = new Set(["error", "warn", "info"]);
+// `info` is two rows for every Query and Mutation; ask for it by name in DB_LOG_LEVELS.
+const DEFAULT_DB_LEVELS: ReadonlySet<LogLevel> = new Set(["error", "warn"]);
 
 function parseDbLogLevels(): ReadonlySet<LogLevel> {
   const raw = process.env.DB_LOG_LEVELS;

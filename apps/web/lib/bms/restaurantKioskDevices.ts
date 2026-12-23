@@ -162,6 +162,17 @@ async function locateKioskDesktopDevice(credential: string) {
   } finally { client.release(); }
 }
 
+/** For attributing a server error only; it grants nothing. */
+export async function restaurantKioskDeviceTenant(credential: string): Promise<string | null> {
+  return (await locateKioskDesktopDevice(credential))?.tenant_id ?? null;
+}
+
+/** Who is reporting an event. Never use it to authorize an order, a menu or a PIN. */
+export async function restaurantKioskDeviceScope(credential: string) {
+  const device = await locateKioskDesktopDevice(credential);
+  return device ? { tenantId: device.tenant_id, locationId: device.location_id, deviceId: device.id } : null;
+}
+
 export async function kioskDesktopDeviceStatus(credential: string) {
   const device = await locateKioskDesktopDevice(credential);
   if (!device) return null;

@@ -8,6 +8,7 @@ import {
   posAssetRecoveryUrl,
   posAssetRecoveryWasAttempted,
 } from "@/lib/posAssetRecovery";
+import { reportPosScreenError } from "@/lib/pos/posDiagnosticReport";
 
 function reloadWithFreshAssetManifest(): void {
   window.location.replace(posAssetRecoveryUrl(window.location.href, Date.now()));
@@ -28,6 +29,8 @@ export default function PosError({
     // Next's generic white error page and gives an operator a safe recovery path without mutating
     // the active bill, shift, stock, or payment state.
     console.error("[pos] render failed", error);
+    // Stored before a possible reload; the next page load sends it.
+    reportPosScreenError("POS_SCREEN_CRASHED", error);
     if (!isPosAssetLoadError(error) || posAssetRecoveryWasAttempted(window.location.href, Date.now())) return;
 
     // A dev-server restart or a rolling deployment can invalidate a CSS/JS hash that an open POS

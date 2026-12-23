@@ -103,6 +103,8 @@ WORKDIR /app/apps/web
 
 ARG BMS_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.revision=$BMS_SOURCE_COMMIT
+# Readable by the process, so every server log row names the commit it came from.
+ENV BMS_SOURCE_COMMIT=$BMS_SOURCE_COMMIT
 
 ENV NODE_ENV=production
 

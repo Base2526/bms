@@ -23,5 +23,6 @@
   { "name": "ai-answer-evidence-retention", "group": "daily", "path": "/api/bms/ai/evidence/purge-expired", "paginated": true },
   { "name": "ai-request-history-retention", "group": "daily", "path": "/api/bms/ai/history/purge-expired", "paginated": true },
   { "name": "support-diagnostics-retention", "group": "daily", "path": "/api/bms/support-diagnostics/purge-expired" },
+  { "name": "log-retention", "group": "daily", "path": "/api/bms/log-retention/purge-expired" },
   { "name": "pharmacy-expire-stale", "group": "daily", "path": "/api/bms/pharmacy/assessments/expire-stale" }
 ]

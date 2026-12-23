@@ -3,6 +3,7 @@ import { getLangCookie } from '@/lib/lang';
 import { PosConnectionError, runWithOperationTimeout } from "@pos-core/operation";
 import { describePosConnectionFailure, isPosBusinessError, newPosAttemptId, posTransportError } from "@pos-core/connectionFailure";
 import { safePosDiagnosticOperation } from "@pos-core/diagnosticOperations";
+import { posDiagnosticsAvailable, reportPosDiagnostic, type PosDiagnosticInput } from "./posDiagnosticReport";
 import { getOperationAST } from "graphql/utilities/getOperationAST";
 import { parse } from "graphql/language/parser";
 
@@ -314,13 +315,13 @@ export class PosGraphqlError extends Error {
 
 const lastDesktopDiagnosticAt = new Map<string, number>();
 let desktopGraphqlFailure = false;
-function reportDesktopGraphql(input: Parameters<NonNullable<NonNullable<Window['bmsDesktop']>['recordDiagnostic']>>[0], mutation = false) {
-  if (typeof window === 'undefined' || !window.bmsDesktop?.recordDiagnostic) return;
+function reportDesktopGraphql(input: PosDiagnosticInput, mutation = false) {
+  if (!posDiagnosticsAvailable()) return;
   const key = `${input.action}:${input.code}`;
   const now = Date.now();
   if (!mutation && input.status !== 'success' && now - (lastDesktopDiagnosticAt.get(key) ?? 0) < 30_000) return;
   lastDesktopDiagnosticAt.set(key, now);
-  void window.bmsDesktop.recordDiagnostic(input).catch(() => undefined);
+  void reportPosDiagnostic(input);
 }
 
 export async function posGraphqlRequest<T>(

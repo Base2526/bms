@@ -56,6 +56,13 @@ test("legacy JSON console and optional DB logger share the redaction boundary", 
   try {
     logger.log("error", "auth", "failed for a@example.com", { phone: "0812345678" });
     logger.log("info", "auth", "unsafe getter", { get value() { throw new Error("sensitive"); } });
+    delete process.env.DB_LOG_LEVELS;
+    await logger.writeLogToDb({ level: "info", category: "graphql", message: "Query.me called", at: new Date().toISOString() });
+    assert.equal(params.length, 0, "info is two rows per resolver call, so it is opt-in");
+    process.env.DB_LOG_LEVELS = "error,info";
+    await logger.writeLogToDb({ level: "info", category: "graphql", message: "Query.me called", at: new Date().toISOString() });
+    assert.equal(params.length, 1);
+    delete process.env.DB_LOG_LEVELS;
     await logger.writeLogToDb({ level: "error", category: "auth", message: "Bearer abc.def", meta: { password: "secret" }, at: new Date().toISOString() });
   } finally {
     console.log = oldLog;
@@ -81,11 +88,14 @@ test("server logger persists redacted data, never converts a UUID to created_by,
     } },
     "./alertSlackServer": { maybeAlertSlackForLog: async (signal: unknown) => { alerts.push(signal); } },
     "./sanitize": { sanitizeLogText, sanitizeLogValue },
+    "./serverRelease": { serverRelease: () => "900a397b8f1e" },
+    "./errorEvidence": {}, "./faultEvidence.server": {},
   });
   const userId = "11111111-1111-4111-8111-111111111111";
   assert.equal(await writeLogServer("error", "graphql", "failed for a@example.com", {
     action: "graphql.error", userId, tenantId: userId,
     phone: "0812345678", errorMessage: "Bearer abc.def", sessionId: "secret-session",
+    appVersion: "2.4.1", serverRelease: "forged-by-client",
   }, { alert: false }), true);
   const inserted = calls.find((call) => call.sql.includes("INSERT INTO system_logs"))!;
   assert.ok(inserted);
@@ -94,6 +104,8 @@ test("server logger persists redacted data, never converts a UUID to created_by,
   assert.equal(JSON.stringify(inserted.params).includes("0812345678"), false);
   assert.equal(JSON.stringify(inserted.params).includes("abc.def"), false);
   assert.deepEqual(alerts, []);
+  assert.equal(JSON.parse(inserted.params[3]).serverRelease, "900a397b8f1e", "the server names its own release");
+  assert.equal(inserted.params[12], "2.4.1", "the client app version is kept apart");
 });
 
 test("Slack alerts claim atomically and release a failed webhook delivery", async () => {
@@ -102,7 +114,7 @@ test("Slack alerts claim atomically and release a failed webhook delivery", asyn
   const { maybeAlertSlackForLog } = loadTs("apps/web/lib/log/alertSlackServer.ts", {
     "server-only": {},
     crypto: require("node:crypto"),
-    "./sanitize": { sanitizeLogValue },
+    "./errorEvidence": { errorEvidenceLabel: () => "Error", safeErrorEvidence: () => ({}) }, "./faultEvidence.server": { writeFaultLine: () => {} },
     "@/lib/db": { query: async (sql: string, params: unknown[]) => {
       calls.push({ sql, params });
       if (sql.includes("COUNT(*)")) return { rows: [{ count: 3 }] };
@@ -138,7 +150,8 @@ test("a failing API route alerts once per route after three repeats, without the
   let repeats = 2;
   let countParams: unknown[] = [];
   const { maybeAlertSlackForLog } = loadTs("apps/web/lib/log/alertSlackServer.ts", {
-    "server-only": {}, crypto: require("node:crypto"), "./sanitize": { sanitizeLogValue },
+    "server-only": {}, crypto: require("node:crypto"),
+    "./errorEvidence": { errorEvidenceLabel: () => "Error", safeErrorEvidence: () => ({}) }, "./faultEvidence.server": { writeFaultLine: () => {} },
     "@/lib/db": { query: async (sql: string, params: unknown[]) => {
       if (sql.includes("COUNT(*)")) { countParams = params; return { rows: [{ count: repeats }] }; }
       if (sql.includes("INSERT INTO slack_alert_dedupe")) {
@@ -300,13 +313,18 @@ test("GraphQL resolver logs no request values, even in debug mode", () => {
 
 test("daily triage report redacts every exported field and labels client evidence", () => {
   const secret = "sk-" + "a".repeat(32);
-  const report = formatLogReport([{
-    source: "client", category: `mobile\n# steal ${secret}`,
-    msg: 'email a@example.com pin=1234 {"password":"super-secret"}',
-    cnt: 3, last_at: "2026-11-16T00:00:00Z",
-    route: "/api/test?access_token=super-secret",
-    sample_stack: "```\nBearer abc.def\n0812345678",
-  }], { today: "2026-11-16", hours: 24 });
+  const at = "2026-11-16T00:00:00Z";
+  const report = formatLogReport({
+    sources: [{ source: "system_logs", latest: at }], releases: [], pairing: {}, serverTotal: 1, deviceTotal: 0, device: [],
+    server: [{
+      source: "client", category: `mobile\n# steal ${secret}`,
+      msg: 'email a@example.com pin=1234 {"password":"super-secret"}',
+      rows: 3, first_at: at, last_at: at, impact: 4, seenIn: [],
+      kind: `x\n# steal ${secret}`, frame: "0812345678", action: "a@example.com", release: "super-secret",
+      route: "/api/test?access_token=super-secret",
+      stack: "```\nBearer abc.def\n0812345678",
+    }],
+  }, { today: "2026-11-16", hours: 24 });
   for (const value of [secret, "a@example.com", "1234", "super-secret", "abc.def", "0812345678"]) {
     assert.equal(report.includes(value), false, value);
   }
@@ -314,6 +332,10 @@ test("daily triage report redacts every exported field and labels client evidenc
   assert.equal(report.includes("\n# steal"), false);
   assert.equal((report.match(/```/g) ?? []).length, 2, "log text cannot close the stack fence");
   const collector = read("scripts/bms-log-triage/collect-error-logs.mjs");
-  assert.match(collector, /formatLogReport\(rows/);
-  assert.match(collector, /GROUP BY category, source, msg/);
+  assert.match(collector, /formatLogReport\(data/);
+});
+
+test("device tokens are hidden while our own upper-case codes stay readable", () => {
+  for (const token of ["pos_AbCdEfGh12345678", "pos_abcdefghijk", "bmsk_AbCdEf-Gh12"]) assert.equal(sanitizeLogText(`t ${token}`), "t [REDACTED]");
+  for (const code of ["POS_SCREEN_CRASHED", "POS_PRINT_NOT_CONFIGURED", "KIOSK_RENDERER_CRASHED"]) assert.equal(sanitizeLogText(code), code);
 });

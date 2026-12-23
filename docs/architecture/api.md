@@ -268,7 +268,7 @@ Details per channel: [../integrations/](../integrations/).
 Routes using `authorizeCronRequest()` require header `x-cron-secret` matching
 `BMS_CRON_SECRET`; an unset secret fails closed with 503 and a wrong header returns 401. Exactly
 one scheduler owner should call them: the opt-in Docker `scheduler` service (registry
-`apps/web/scheduler/jobs.json`, 25 jobs: 16 every 15 minutes, 1 hourly, 8 daily) or the GitHub Action
+`apps/web/scheduler/jobs.json`, 26 jobs: 16 every 15 minutes, 1 hourly, 9 daily) or the GitHub Action
 `.github/workflows/bms-cron.yml` with repository variable `BMS_CRON_RUNNER=github` — see
 [scheduler.md](scheduler.md). Other routes remain visible as ready-but-unscheduled on
 `/admin/operations-schedule`.
@@ -635,7 +635,13 @@ Mutating routes verify both layers — `/api/pos/park` is the single deliberate 
   **no** cashier PIN (`pos-route-guard-contract` holds the exception and its reason): it moves no
   money, stock or document, and the events worth having most — a rejected token, a failed
   bootstrap, a dead network — happen before anyone has typed a PIN. Staff read them back through
-  `bmsPosDeviceDiagnostics`, which requires `support.logs.view`.
+  `bmsPosDeviceDiagnostics`, which requires `support.logs.view`. A Kiosk credential is refused here.
+- `POST /api/bms/kiosk-diagnostics/events` — the same batch contract (256 KiB, 100 events, one result per event) for customer
+  Kiosks. Header `x-kiosk-device-token` only; shop, branch, device and workflow come from that credential and values in the body
+  are ignored. Rate-limited per device, and refused with 503 while Redis is unavailable. It only writes; staff read
+  through `bmsPosDeviceDiagnostics(deviceType: "kiosk")`.
+- `POST /api/bms/log-retention/purge-expired` — cron only. Counts expired logs and device events, and deletes them only when
+  `BMS_LOG_RETENTION_ENABLED=true` ([details](logging-and-triage.md#volume-and-retention)).
 - `GET /api/pos/shift-report?cashierUserId=[&shiftId=]` + header `x-pos-cashier-pin` (`7.97`) — X (mid-shift) / Z
   (post-close) summary as `{ report }`; omitting `shiftId` reports the device's open shift, and no
   shift at all is `404`. An explicit `shiftId` is still scoped to the calling device — a shift

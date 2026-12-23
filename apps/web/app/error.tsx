@@ -11,6 +11,7 @@
 import { useEffect } from "react";
 import { addLog } from "@/lib/log/log";
 import { useUiText } from "@/lib/useUiText";
+import { reportPosScreenError } from "@/lib/pos/posDiagnosticReport";
 
 export default function GlobalPageError({
   error,
@@ -21,6 +22,8 @@ export default function GlobalPageError({
 }) {
   const uiText = useUiText();
   useEffect(() => {
+    // addLog() skips the POS on purpose; a till reports with its device token instead.
+    if (/^\/pos(?:\/|$)/.test(window.location.pathname)) reportPosScreenError("POS_SCREEN_CRASHED", error);
     void addLog("error", "ui", `render error: ${error.message}`, {
       action: "ui.render_error",
       // digest คือรหัสที่ Next ใช้ผูกกับ error จริงฝั่ง server (production ซ่อน
