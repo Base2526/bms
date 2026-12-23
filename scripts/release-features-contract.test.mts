@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { reconcileFeatureInventory } from "./featureInventoryReconciliation.mts";
+
 const root = path.resolve(import.meta.dirname, "..");
 const cli = path.join(root, "apps/web/node_modules/tsx/dist/cli.mjs");
 const script = path.join(root, "scripts/release-features.mts");
@@ -36,7 +38,11 @@ test("release inventory validates its evidence and emits a commit-bound diff", (
       manifest.features.find((feature: { id: string }) => feature.id === "receivables.credit-sales")?.tests,
       ["scripts/ar-contract.test.mts", "scripts/ar-db-contract.test.mts"],
     );
-    assert.equal(manifest.scope, "baseline-in-progress");
+    assert.equal(manifest.scope, "reconciled");
+    const evidence = manifest.features.find((feature: { id: string }) => feature.id === "receivables.credit-sales")?.evidence;
+    assert.deepEqual(evidence, {
+      code: "AVAILABLE", linkedSuites: { pure: 1, database: 1, app: 0 }, pilot: "NOT_RECORDED", production: "NOT_RECORDED",
+    }, "code, suites, pilot and production are separate answers");
     assert.deepEqual(manifest.unmappedTests, [], "all registered features require test links");
     for (const id of ["settings.marketplaces", "shipping.carrier-integrations"]) {
       assert.ok(manifest.features.find((feature: { id: string }) => feature.id === id)?.tests.length);
@@ -58,4 +64,22 @@ test("release inventory rejects an invalid version", () => {
   const result = run("--version", "../escape", "--output", "ignored", "--allow-dirty");
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Invalid release version/);
+});
+
+test("the human inventory and the registry cannot drift apart", () => {
+  const known = [{ id: "a.ready", status: "AVAILABLE" }, { id: "b.pilot", status: "PILOT" }];
+  const page = (...rows: string[]) => ["| คำ | ความหมาย |", "| --- | --- |", "| ✅ | not a feature row |", "",
+    "| ฟีเจอร์ | สถานะ | migration | ID |", "| --- | --- | --- | --- |", ...rows, ""].join("\n");
+  const problems = (...rows: string[]) => reconcileFeatureInventory(page(...rows), known).problems;
+  const good = ["| A | ✅ | — | `a.ready` |", "| B \\| C | 🧪 | — | `b.pilot` |"];
+
+  assert.deepEqual(reconcileFeatureInventory(page(...good, "| Later | 📋 | — | — |"), known), { rows: 3, planned: 1, problems: [] });
+  assert.match(problems(good[0]).join(), /b\.pilot is registered but not in the inventory/);
+  assert.match(problems(...good, "| D | ✅ | — | — |").join(), /line 9 has no feature ID/);
+  assert.match(problems(...good, "| D | ✅ | — | `c.unknown` |").join(), /line 9 names an unknown ID c\.unknown/);
+  assert.match(problems(...good, "| D | ✅ | — | `a.ready` `b.pilot` |").join(), /line 9 says ready but b\.pilot is PILOT/);
+  assert.match(problems(...good, "| D | ✅ | — |").join(), /line 9 has 3 cells, expected 4/);
+  assert.match(problems(...good, "| D | 📋 | — | `a.ready` |").join(), /line 9 is planned but names a\.ready/);
+  assert.match(reconcileFeatureInventory("| ฟีเจอร์ | สถานะ |\n| --- | --- |\n| A | ✅ |", known).problems.join(), /has no ID column/);
+  assert.match(reconcileFeatureInventory("no tables", known).problems.join(), /no feature tables/);
 });

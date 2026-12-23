@@ -109,8 +109,8 @@ and shows the branch and recorded ready status. Staff with `order.ship` explicit
 `PACKING` order ready after checking its reservation; handover requires them to verify the
 presented order reference and confirm again. Only handover consumes reserved stock and records
 an attributed `ORDER_CODE` attestation in the order transaction. After the ready commit, a
-bilingual status email is queued for customers with an email address (`10.161`); delivery is
-best-effort, and checkout remains the recorded status source. Cancellation before handover
+bilingual status email (`10.161`) is queued with that change for customers with an email address. Delivery is
+retried a bounded number of times and is not guaranteed; checkout remains the recorded status source. Cancellation before handover
 releases reservation; return after handover uses the shared order return path. This source
 workflow still needs DB/browser proof and a branch pilot before public availability claims.
 
