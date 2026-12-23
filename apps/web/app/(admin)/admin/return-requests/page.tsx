@@ -5,6 +5,7 @@ import { gql, useMutation, useQuery } from "@apollo/client";
 import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
 import { useState } from "react";
 import { useI18n } from "@/lib/i18nContext";
+import { operatorMessage } from "@/lib/operatorMessage";
 
 const Q = gql`query($status: String, $limit: Int, $offset: Int) {
   bmsCustomerReturnRequests(status: $status, limit: $limit, offset: $offset)
@@ -37,14 +38,15 @@ export default function ReturnRequestsPage() {
       if (result?.status !== decision) throw new Error(result?.status || t("admin_return_requests.save_failed"));
       message.success(t("admin_return_requests.saved"));
       setSelected(null); setNote(""); await refetch();
-    } catch (error: any) { message.error(error?.message || t("admin_return_requests.save_failed")); }
+    } catch (error: any) { message.error(operatorMessage(error, t, "write")); void refetch(); }
   };
   const checkReturn = async (row: RequestRow) => {
     try {
       const result = (await reconcile({ variables: { id: row.id, confirmed: true } })).data?.bmsReconcileCustomerReturnRequest;
-      if (result?.status !== "RETURN_RECORDED") throw new Error(t("admin_return_requests.not_recorded"));
+      if (result?.status !== "RETURN_RECORDED") throw new Error(result?.status === "RETURN_NOT_RECORDED"
+        ? t("admin_return_requests.not_recorded") : result?.status || t("admin_return_requests.save_failed"));
       message.success(t("admin_return_requests.recorded")); await refetch();
-    } catch (error: any) { message.error(error?.message || t("admin_return_requests.save_failed")); }
+    } catch (error: any) { message.error(operatorMessage(error, t, "write")); }
   };
   return <div>
     <Typography.Title level={2}>{t("admin_return_requests.title")}</Typography.Title>
@@ -55,7 +57,7 @@ export default function ReturnRequestsPage() {
         options={["REQUESTED", "NEEDS_INFO", "APPROVED_FOR_PROCESSING", "REJECTED", "RETURN_RECORDED"].map(value => ({ value, label: t(`admin_return_requests.status_${value.toLowerCase()}`) }))} />
       <Button onClick={() => refetch()}>{t("admin_return_requests.refresh")}</Button>
     </Space>
-    {error && <Alert closable type="error" showIcon message={error.message} />}
+    {error && <Alert closable type="error" showIcon message={operatorMessage(error, t)} />}
     <Table rowKey="id" loading={loading} dataSource={rows} pagination={false} scroll={{ x: 1000 }} columns={[
       { title: t("admin_return_requests.request"), key: "id", width: 120, render: (_: unknown, row: RequestRow) => row.id.slice(0, 8) },
       { title: t("admin_return_requests.order"), key: "order", width: 170, render: (_: unknown, row: RequestRow) => <Link href={`/admin/orders?orderId=${encodeURIComponent(row.order_id)}`}>{row.order_id.slice(0, 8)}</Link> },

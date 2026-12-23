@@ -82,7 +82,7 @@ test("return link issuance requires a matching verified LINE request and audits 
   } finally { pool.connect = originalConnect; pool.query = originalQuery; }
 });
 
-test("a return request cannot exceed the sold line after returns and pending requests", async () => {
+test("a line with a request still open cannot be requested again", async () => {
   const calls: string[] = [];
   (globalThis as any).__bmsPostgresPool.connect = async () => ({
     release() {},
@@ -100,7 +100,7 @@ test("a return request cannot exceed the sold line after returns and pending req
   });
   try {
     const result = await submitCustomerReturnRequest({ token, orderItemId: 3, qty: 1, reason: "Damaged item", idempotencyKey: "request-key-123456" });
-    assert.deepEqual(result, { status: "OVER_REQUEST", remaining: 0 });
+    assert.deepEqual(result, { status: "ALREADY_REQUESTED" });
     assert.equal(calls.some(sql => sql.includes("INSERT INTO bms_customer_return_requests")), false);
     assert.equal(calls.at(-1), "ROLLBACK");
   } finally { (globalThis as any).__bmsPostgresPool.connect = originalConnect; }

@@ -1688,6 +1688,8 @@ is keyed by `(tenant, location, SKU, size)`. Demand velocity comes from
 An optional row in `bms_inventory_location_policies` overrides the tenant-wide policy for one branch.
 Demand and open PO quantities that have no verified branch allocation remain in separate
 `unallocatedDemand` / `unallocatedIncoming` lists; they are never copied into every branch.
+A PO confirmed from a branch's own purchase suggestion (`10.165`) is verified evidence: its open
+quantity counts as incoming to that branch, so the same shortage is not suggested twice.
 
 The Dashboard and assistant expose deterministic reservation/lot reconciliation, stale transfer/PO,
 repeated count adjustment, wastage/loss and missing-policy signals. These are review signals, not a

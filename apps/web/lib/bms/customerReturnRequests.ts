@@ -131,8 +131,10 @@ async function readPublicViewInTx(client: any, tenantId: string, orderId: string
   return {
     order: { id: row.id, status: row.status },
     lines: lines.rows.map((item: any) => ({ id: item.id, sku: item.product_sku, name: item.name, size: item.size,
-      soldQty: Number(item.sold_qty), requestableQty: row.status === "RETURNED" ? 0
-        : Math.max(0, Number(item.sold_qty) - Number(item.returned_qty) - Number(item.pending_qty)) })),
+      soldQty: Number(item.sold_qty), requestableQty:
+        // One open request per line; more can be asked for once staff finish the first.
+        row.status === "RETURNED" || Number(item.pending_qty) > 0 ? 0
+        : Math.max(0, Number(item.sold_qty) - Number(item.returned_qty)) })),
     requests: requests.rows.map((request: any) => ({ ...request, evidenceUrl: request.evidence_id
       ? `/api/bms/return-requests/evidence/${request.evidence_id}` : null,
       events: events.rows.filter((event: any) => event.request_id === request.id).map((event: any) => ({
@@ -216,7 +218,8 @@ export async function submitCustomerReturnRequest(input: {
       COALESCE((SELECT SUM(requested_qty) FROM bms_customer_return_requests
         WHERE tenant_id=$1 AND order_item_id=$3 AND status IN ('REQUESTED','NEEDS_INFO','APPROVED_FOR_PROCESSING')),0)::int pending`,
       [parsed.tenantId, orderId, orderItemId]);
-    const remaining = Number(item.rows[0].sold_qty) - Number(used.rows[0].returned) - Number(used.rows[0].pending);
+    if (Number(used.rows[0].pending) > 0) { await client.query("ROLLBACK"); return { status: "ALREADY_REQUESTED" }; }
+    const remaining = Number(item.rows[0].sold_qty) - Number(used.rows[0].returned);
     if (input.qty > remaining) { await client.query("ROLLBACK"); return { status: "OVER_REQUEST", remaining }; }
     const inserted = await client.query<{ id: string }>(`INSERT INTO bms_customer_return_requests
       (tenant_id,order_id,location_id,order_item_id,customer_id,requested_qty,reason,idempotency_key,payload_hash)
@@ -235,7 +238,7 @@ export async function submitCustomerReturnRequest(input: {
     return { status: "REQUESTED", requestId, replayed: false };
   } catch (error: any) {
     try { await client.query("ROLLBACK"); } catch {}
-    if (error?.code === "23505") return { status: "OVER_REQUEST" };
+    if (error?.code === "23505") return { status: "ALREADY_REQUESTED" };
     throw error;
   } finally { client.release(); }
 }

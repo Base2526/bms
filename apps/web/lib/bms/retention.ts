@@ -2,6 +2,7 @@ import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { createHash } from "crypto";
 import { requirePackageFeature } from "./featureAccess";
+import { pgDateText } from "./pgDate";
 
 const PAID = ["PAID","PACKING","SHIPPED","COMPLETED"];
 const ATTRIBUTION_DAYS = 30;
@@ -10,7 +11,7 @@ type RetentionStatus = (typeof RETENTION_STATUSES)[number];
 
 function shape(r:any) {
   return { id:r.id,customerId:r.customer_id,customerName:r.customer_name,cohort:r.cohort,status:r.status,rfmSegment:r.rfm_segment,
-    recencyDays:Number(r.recency_days),frequency:Number(r.frequency),monetary:Number(r.monetary),expectedReturnAt:r.expected_return_at instanceof Date?r.expected_return_at.toISOString().slice(0,10):r.expected_return_at,
+    recencyDays:Number(r.recency_days),frequency:Number(r.frequency),monetary:Number(r.monetary),expectedReturnAt:r.expected_return_at==null?null:pgDateText(r.expected_return_at),
     riskScore:Number(r.risk_score),recommendedChannel:r.recommended_channel,recommendedMessageTh:r.recommended_message_th,recommendedMessageEn:r.recommended_message_en,
     recommendedOffer:r.recommended_offer,recommendedProductSku:r.recommended_product_sku,reasonTh:r.recommendation_reason_th,reasonEn:r.recommendation_reason_en,
     contactedAt:r.contacted_at?.toISOString?.()??r.contacted_at??null,convertedAt:r.converted_at?.toISOString?.()??r.converted_at??null,convertedRevenue:r.converted_revenue==null?null:Number(r.converted_revenue) };
