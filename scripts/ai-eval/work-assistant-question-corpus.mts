@@ -165,6 +165,8 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
     q: "ทำไมออเดอร์ยังเป็น Pending", locale: "th", expect: "answer", expectTop: "orders.pending-troubleshoot",
     expectTool: { name: "get_order_status", permission: "order.view" },
   },
+  { q: "ลูกค้าไม่ได้รับอีเมลสถานะออร์เดอร์ ต้องทำยังไง", locale: "th", expect: "answer", expectTop: "orders.unsent-status-emails" },
+  { q: "how do I resend an order status email", locale: "en", expect: "answer", expectTop: "orders.unsent-status-emails" },
   { q: "แก้ที่อยู่จัดส่งของลูกค้ายังไง", locale: "th", expect: "answer", expectTop: "customers.manage-address" },
   { q: "ส่งสินค้าและคูปองในแชทยังไง", locale: "th", expect: "answer", expectTop: "inbox.sell-from-conversation" },
   { q: "ทำไมจองขนส่งไม่สำเร็จ", locale: "th", expect: "answer", expectTop: "shipping.booking-troubleshoot" },

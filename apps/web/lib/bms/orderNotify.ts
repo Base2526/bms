@@ -29,6 +29,11 @@ const APP_NAME = process.env.NEXT_PUBLIC_WEB_NAME ?? "BMS POS+";
 const SUPPORT_URL = process.env.NEXT_PUBLIC_SUPPORT_URL ?? "";
 /** Longer than any mail provider timeout in lib/mailer.ts, so a live send is never declared dead. */
 const CLAIM_LEASE = "5 minutes";
+/** Two missed cron rounds. Past this nobody is working the queue, so staff must see the message. */
+const OVERDUE_AFTER = "30 minutes";
+/** Left on a row whose next copy is already with the provider when an earlier copy reports success. */
+const EARLIER_COPY_SENT = "EARLIER_COPY_SENT";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Call inside the status-change transaction, after the guarded UPDATE succeeded. A failure here is
@@ -160,8 +165,11 @@ async function inTenant<T>(tenantId: string, work: (client: PoolClient) => Promi
 async function claimNext(tenantId: string, orderId: string | null): Promise<Job | "SKIPPED" | null> {
   return inTenant(tenantId, async (client) => {
     await client.query(
-      `UPDATE bms_order_status_emails SET status = 'UNKNOWN', error_code = 'INTERRUPTED', finished_at = now()
-        WHERE tenant_id = $1 AND status = 'SENDING' AND started_at < now() - $2::interval`, [tenantId, CLAIM_LEASE]);
+      `UPDATE bms_order_status_emails
+          SET status = CASE WHEN error_code = $3 THEN 'SENT' ELSE 'UNKNOWN' END,
+              error_code = CASE WHEN error_code = $3 THEN NULL ELSE 'INTERRUPTED' END, finished_at = now()
+        WHERE tenant_id = $1 AND status = 'SENDING' AND started_at < now() - $2::interval`,
+      [tenantId, CLAIM_LEASE, EARLIER_COPY_SENT]);
     // Oldest first per order: a message waits while an earlier one is being sent or has not been tried.
     const next = await client.query<Job & { expired: boolean; superseded: boolean }>(
       `SELECT e.id, e.order_id, e.status_key, e.attempts,
@@ -229,16 +237,29 @@ export async function processOrderStatusEmail(
   }
   if (outcome === "RETRY" && job.attempts >= ORDER_EMAIL_MAX_ATTEMPTS) outcome = "FAILED";
 
-  await inTenant(tenantId, (client) => client.query(
-    // A send that finished after its lease was declared lost is still a known success.
-    `UPDATE bms_order_status_emails
-        SET status = $4, error_code = $5, provider_message_id = $6,
-            finished_at = CASE WHEN $4 = 'PENDING' THEN NULL ELSE now() END,
-            next_attempt_at = CASE WHEN $4 = 'PENDING' THEN now() + make_interval(secs => $7::int) ELSE next_attempt_at END
-      WHERE tenant_id = $1 AND id = $2 AND attempts = $3
-        AND (status = 'SENDING' OR (status = 'UNKNOWN' AND $4 = 'SENT'))`,
-    [tenantId, job.id, job.attempts, outcome === "RETRY" ? "PENDING" : outcome, errorCode, messageId,
-      orderEmailRetryDelaySeconds(job.attempts)]));
+  await inTenant(tenantId, async (client) => {
+    const own = await client.query(
+      `UPDATE bms_order_status_emails
+          SET status = CASE WHEN error_code = $8 THEN 'SENT' ELSE $4 END,
+              error_code = CASE WHEN error_code = $8 THEN NULL ELSE $5 END,
+              provider_message_id = COALESCE($6, provider_message_id),
+              finished_at = CASE WHEN $4 = 'PENDING' AND error_code IS DISTINCT FROM $8 THEN NULL ELSE now() END,
+              next_attempt_at = CASE WHEN $4 = 'PENDING' THEN now() + make_interval(secs => $7::int) ELSE next_attempt_at END
+        WHERE tenant_id = $1 AND id = $2 AND attempts = $3 AND status = 'SENDING'`,
+      [tenantId, job.id, job.attempts, outcome === "RETRY" ? "PENDING" : outcome, errorCode, messageId,
+        orderEmailRetryDelaySeconds(job.attempts), EARLIER_COPY_SENT]);
+    if (own.rowCount || outcome !== "SENT") return;
+    // Declared lost, yet it arrived. That success outlives the claim: a copy that has not left is
+    // cancelled, and one already with the provider is noted so that it is never tried again.
+    await client.query(
+      `UPDATE bms_order_status_emails
+          SET status = CASE WHEN status = 'SENDING' THEN status ELSE 'SENT' END,
+              error_code = CASE WHEN status = 'SENDING' THEN $5 ELSE NULL END,
+              provider_message_id = COALESCE($4, provider_message_id),
+              finished_at = CASE WHEN status = 'SENDING' THEN finished_at ELSE now() END
+        WHERE tenant_id = $1 AND id = $2 AND attempts >= $3 AND status <> 'SENT'`,
+      [tenantId, job.id, job.attempts, messageId, EARLIER_COPY_SENT]);
+  });
   return outcome;
 }
 
@@ -257,9 +278,18 @@ export async function deliverOrderStatusEmails(tenantId: string, orderId: string
 const HELD_EMAIL_DAYS = 7;
 
 export type HeldOrderEmail = {
-  id: string; orderId: string; statusKey: OrderEmailKey; status: "FAILED" | "UNKNOWN";
+  id: string; orderId: string; statusKey: OrderEmailKey; status: "FAILED" | "UNKNOWN" | "OVERDUE";
   errorCode: string | null; attempts: number; createdAt: string; canResend: boolean;
 };
+
+/**
+ * What staff are told about a row, whether or not a worker has been by to record it: without a cron
+ * nobody marks a dead worker's message as unknown or picks up a retry that is due.
+ */
+const HELD_STATUS = (lease: string, overdue: string) =>
+  `CASE WHEN e.status = 'SENDING' AND e.started_at < now() - ${lease}::interval AND e.error_code IS NULL THEN 'UNKNOWN'
+        WHEN e.status = 'PENDING' AND e.next_attempt_at < now() - ${overdue}::interval THEN 'OVERDUE'
+        WHEN e.status IN ('FAILED','UNKNOWN') THEN e.status END`;
 
 /**
  * Messages that will not be sent again by themselves. Only the newest message of an order counts:
@@ -267,11 +297,12 @@ export type HeldOrderEmail = {
  */
 export async function listHeldOrderEmails(tenantId: string, userId: string, limit = 20): Promise<HeldOrderEmail[]> {
   const result = await query<any>(
-    `SELECT e.id, e.order_id, e.status_key, e.status, e.error_code, e.attempts, e.created_at,
+    `SELECT e.id, e.order_id, e.status_key, ${HELD_STATUS("$6", "$7")} AS status, e.error_code, e.attempts, e.created_at,
             e.created_at >= now() - make_interval(hours => $4::int) AND e.attempts < 20 AS can_resend
        FROM bms_order_status_emails e
        JOIN bms_orders o ON o.tenant_id = e.tenant_id AND o.id = e.order_id
-      WHERE e.tenant_id = $1 AND e.status IN ('FAILED','UNKNOWN')
+      WHERE e.tenant_id = $1 AND e.status IN ('FAILED','UNKNOWN','SENDING','PENDING')
+        AND ${HELD_STATUS("$6", "$7")} IS NOT NULL
         AND e.created_at >= now() - make_interval(days => $5::int)
         AND NOT EXISTS (SELECT 1 FROM bms_order_status_emails newer
                          WHERE newer.tenant_id = e.tenant_id AND newer.order_id = e.order_id
@@ -281,7 +312,8 @@ export async function listHeldOrderEmails(tenantId: string, userId: string, limi
              OR EXISTS (SELECT 1 FROM bms_user_allowed_locations al
                          WHERE al.tenant_id = e.tenant_id AND al.user_id = $2 AND al.location_id = o.location_id))
       ORDER BY e.created_at DESC, e.id LIMIT $3`,
-    [tenantId, userId, Math.min(Math.max(Math.trunc(limit) || 20, 1), 100), ORDER_EMAIL_MAX_AGE_HOURS, HELD_EMAIL_DAYS]);
+    [tenantId, userId, Math.min(Math.max(Math.trunc(limit) || 20, 1), 100), ORDER_EMAIL_MAX_AGE_HOURS, HELD_EMAIL_DAYS,
+      CLAIM_LEASE, OVERDUE_AFTER]);
   return result.rows.map((row) => ({
     id: row.id, orderId: row.order_id, statusKey: row.status_key, status: row.status, errorCode: row.error_code,
     attempts: Number(row.attempts), createdAt: new Date(row.created_at).toISOString(), canResend: row.can_resend === true,
@@ -299,20 +331,21 @@ export async function resendOrderStatusEmail(input: {
   tenantId: string; orderId: string; emailId: string; expectedAttempts: number; actor: AuditActorInput;
 }): Promise<ResendOrderEmailResult> {
   const { tenantId, orderId, emailId } = input;
+  if (!UUID_RE.test(orderId) || !UUID_RE.test(emailId)) return "NOT_HELD";
   return inTenant(tenantId, async (client) => {
     // Status changes lock the order first and queue their email under that lock.
     await client.query(`SELECT 1 FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, orderId]);
     const found = await client.query<any>(
-      `SELECT e.status, e.status_key, e.attempts, e.error_code,
+      `SELECT e.status, ${HELD_STATUS("$5", "$6")} AS held, e.status_key, e.attempts, e.error_code,
               e.created_at < now() - make_interval(hours => $4::int) AS expired,
               EXISTS (SELECT 1 FROM bms_order_status_emails newer
                        WHERE newer.tenant_id = e.tenant_id AND newer.order_id = e.order_id
                          AND newer.created_at > e.created_at) AS superseded
          FROM bms_order_status_emails e
         WHERE e.tenant_id = $1 AND e.order_id = $2 AND e.id = $3 FOR UPDATE OF e`,
-      [tenantId, orderId, emailId, ORDER_EMAIL_MAX_AGE_HOURS]);
+      [tenantId, orderId, emailId, ORDER_EMAIL_MAX_AGE_HOURS, CLAIM_LEASE, OVERDUE_AFTER]);
     const email = found.rows[0];
-    if (!email || !["FAILED", "UNKNOWN"].includes(email.status) || Number(email.attempts) !== input.expectedAttempts
+    if (!email || !email.held || Number(email.attempts) !== input.expectedAttempts
       || Number(email.attempts) >= 20) return "NOT_HELD";
     if (email.superseded) return "SUPERSEDED";
     if (email.expired) return "EXPIRED";

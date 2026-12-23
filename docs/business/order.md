@@ -73,8 +73,13 @@ order-status change. How delivery behaves:
 - **Refused or not configured:** `FAILED` at once.
 - **Result unknown** (timeout or dropped connection after the request, or a worker that died while
   sending): `UNKNOWN`, never sent again by itself.
+- **A late success counts.** When a worker that was declared lost reports that the provider took the
+  message, the row becomes `SENT`: a second copy still in the queue is cancelled, and one already with the
+  provider is not tried again. A copy that has left cannot be recalled.
 - **Staff can send a held message again** from `/admin/orders`. The page lists `UNKNOWN` and `FAILED`
-  messages of the last 7 days (the newest message per order, in the branches the person may see). Reading
+  messages of the last 7 days, and two cases that no worker has recorded because the scheduled job is not
+  running: a send that stopped more than 5 minutes ago (shown as unknown) and a message overdue by more than
+  30 minutes (`OVERDUE`) (the newest message per order, in the branches the person may see). Reading
   needs `order.view`. Sending needs `order.cancel` and a confirmation that the customer may get a second
   copy, and is written to the audit log (`order.email.resend`) in the same transaction. It is refused when
   the message is older than 24 hours, when the order has a newer status message, or when the message
@@ -83,6 +88,7 @@ order-status change. How delivery behaves:
   customer whose address is gone. The address and text are read when sending and not stored in the queue.
 - `SENT` means the provider accepted the message, not that it reached the mailbox.
 
+`10.182` adds the index this list uses; without it the page only gets slower.
 Without `10.181` orders still work but no status email is sent. Templates live in the existing global `email_templates` table
 (keys `order.paid`/`order.packing`/`order.shipped`/`order.completed`/`order.cancelled`/
 `order.returned`, seeded in both `th`/`en` locale by migration `7.19`), personalized per tenant at
