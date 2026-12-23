@@ -6055,6 +6055,8 @@ export const typeDefs = /* GraphQL */ `
     bmsCreatePayrollRuleSet(input: JSON!): BmsPayrollResult!
     bmsApprovePayrollRuleSet(input: JSON!): BmsPayrollResult!
     bmsAddPayrollRate(input: JSON!): BmsPayrollResult!
+    "Takes back a pay rate entered by mistake while its months are still open."
+    bmsVoidPayrollRate(input: JSON!): BmsPayrollResult!
     bmsAddPayrollHoliday(input: JSON!): BmsPayrollResult!
     bmsRemovePayrollHoliday(input: JSON!): BmsPayrollResult!
     bmsRecordPayrollTimeEntry(input: JSON!): BmsPayrollResult!

@@ -16,7 +16,7 @@ import { payrollLabel } from "@/lib/bms/payrollLabels";
 
 const Q = gql`query PayrollWorkspace($periodMonth:String!,$locationId:ID){bmsPayrollWorkspace(periodMonth:$periodMonth,locationId:$locationId){status data}}`;
 const FIELDS = {
-  createRule: "bmsCreatePayrollRuleSet", approveRule: "bmsApprovePayrollRuleSet", addRate: "bmsAddPayrollRate",
+  createRule: "bmsCreatePayrollRuleSet", approveRule: "bmsApprovePayrollRuleSet", addRate: "bmsAddPayrollRate", voidRate: "bmsVoidPayrollRate",
   addHoliday: "bmsAddPayrollHoliday", removeHoliday: "bmsRemovePayrollHoliday", recordEntry: "bmsRecordPayrollTimeEntry",
   importRoster: "bmsImportRosterTimeEntries", confirmEntry: "bmsConfirmPayrollTimeEntry", voidEntry: "bmsVoidPayrollTimeEntry",
   computeRun: "bmsComputePayrollRun", approveRun: "bmsApprovePayrollRun", voidRun: "bmsVoidPayrollRun",
@@ -90,7 +90,7 @@ const COPY = {
   monthly: { th: "รายเดือน", en: "Monthly" },
   effectiveFrom: { th: "มีผลตั้งแต่", en: "Effective from" },
   homeBranch: { th: "สาขาหลัก", en: "Home branch" },
-  rateHint: { th: "อัตราเป็นประวัติต่อท้าย เปลี่ยนอัตราให้เพิ่มแถวใหม่พร้อมวันที่มีผล", en: "Rates are append-only history. To change a rate, add a new row with its effective date." },
+  rateHint: { th: "อัตราเป็นประวัติต่อท้าย เปลี่ยนอัตราให้เพิ่มแถวใหม่พร้อมวันที่มีผล ถ้าใส่ผิดให้ยกเลิกแถวนั้นแล้วเพิ่มใหม่ (ทำได้จนกว่าจะอนุมัติเดือนที่ใช้อัตรานั้น)", en: "Rates are append-only history. To change a rate, add a new row with its effective date. To correct a mistake, void that row and add it again (until a month that uses it is approved)." },
   holidays: { th: "วันหยุดของร้าน", en: "Shop holidays" },
   holidayName: { th: "ชื่อวันหยุด", en: "Holiday name" },
   addHoliday: { th: "เพิ่มวันหยุด", en: "Add holiday" },
@@ -390,6 +390,8 @@ export default function PayrollPage() {
         { title: T.rate, dataIndex: "rateMinor", align: "right", render: money },
         { title: T.effectiveFrom, dataIndex: "effectiveFrom" },
         { title: T.note, dataIndex: "note" },
+        ...(canManage ? [{ title: "", key: "void", render: (_: unknown, row: any) => <Button size="small" danger disabled={!!busy}
+          onClick={() => reasonPrompt(T.void, reason => exec("voidRate", { rateId: row.id, reason, confirmed: true }))}>{T.void}</Button> }] : []),
       ]} />
       <Card size="small" title={T.holidays}>
         {canManage && <Form form={holidayForm} layout="vertical" onFinish={v => exec("addHoliday", { holidayDate: v.holidayDate, name: v.name,

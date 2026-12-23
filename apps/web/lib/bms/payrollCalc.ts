@@ -28,6 +28,8 @@ export type PayrollRate = { userId: string; locationId: string; payBasis: PayBas
 export type PayrollEntry = {
   id: string; userId: string; locationId: string; workDate: string; startedAt: string; endedAt: string;
   breakMinutes: number; dayType: "WORKDAY" | "HOLIDAY"; otApproved: boolean; status: "RECORDED" | "CONFIRMED";
+  /** The shop calendar lists this date as a holiday now; the entry may have been saved before that. */
+  calendarHoliday?: boolean;
 };
 export type PayrollInput = {
   periodMonth: string;
@@ -37,7 +39,7 @@ export type PayrollInput = {
   rates: PayrollRate[];
   entries: PayrollEntry[];
 };
-export type PayrollIssue = "NO_RATE" | "RATE_CHANGED_IN_PERIOD" | "UNCONFIRMED_ENTRIES" | "OT_NOT_APPROVED" | "INVALID_ENTRY_TIME" | "NO_TIME_RECORDED";
+export type PayrollIssue = "NO_RATE" | "RATE_CHANGED_IN_PERIOD" | "UNCONFIRMED_ENTRIES" | "OT_NOT_APPROVED" | "INVALID_ENTRY_TIME" | "NO_TIME_RECORDED" | "HOLIDAY_PAID_AS_WORKDAY";
 export const BLOCKING_PAYROLL_ISSUES: readonly PayrollIssue[] = ["NO_RATE", "RATE_CHANGED_IN_PERIOD", "UNCONFIRMED_ENTRIES", "INVALID_ENTRY_TIME"];
 export type PayrollLine = {
   userId: string; name: string; locationId: string | null; payBasis: PayBasis | null; rateMinor: string | null;
@@ -144,6 +146,7 @@ export function calculatePayroll(input: PayrollInput): PayrollResult {
     let regular = 0, workdayOt = 0, holiday = 0, holidayOt = 0, unapproved = 0;
     const workedOnDay = new Map<string, number>();
     for (const entry of [...confirmed].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.id.localeCompare(b.id))) {
+      if (entry.calendarHoliday && entry.dayType === "WORKDAY") issues.add("HOLIDAY_PAID_AS_WORKDAY");
       const worked = entryWorkedMinutes(entry);
       if (worked == null) { issues.add("INVALID_ENTRY_TIME"); continue; }
       const earlier = workedOnDay.get(entry.workDate) ?? 0;
