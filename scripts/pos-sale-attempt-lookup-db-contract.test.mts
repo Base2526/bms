@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { query } from "../apps/web/lib/db.ts";
-import { closePosShift, findPosSaleAttempt, openPosShift, recordPosSale } from "../apps/web/lib/bms/pos.ts";
+import { closePosShift, findPosSaleAttempt, openPosShift, recordPosSale, recoverPosSaleByIdempotencyKey } from "../apps/web/lib/bms/pos.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
 
 test("the lookup finds this register's sale or deposit in any shift, and nothing else", () => withCostingFixture(async f => {
@@ -35,9 +35,13 @@ test("the lookup finds this register's sale or deposit in any shift, and nothing
   assert.equal((found as any).replayed, true);
   const taken = await findPosSaleAttempt(f.tenant, reg.device, depositKey) as any;
   assert.equal(taken.status, "DEPOSIT_TAKEN");
+  // Mobile and Desktop ask through GraphQL: EMPTY there reads as "not paid, charge again".
+  assert.equal((await recoverPosSaleByIdempotencyKey(f.tenant, reg.device, depositKey)).status, "DEPOSIT_TAKEN");
+  assert.equal((await recoverPosSaleByIdempotencyKey(f.tenant, reg.device, saleKey)).status, "SOLD");
   assert.deepEqual([taken.orderId, taken.total, taken.deposit.depositPaid, taken.replayed], [(deposit as any).orderId, 107, 40, true]);
 
   const other = await f.register(f.locations[1]);
+  assert.equal((await recoverPosSaleByIdempotencyKey(f.tenant, other.device, depositKey)).status, "EMPTY");
   assert.deepEqual(await findPosSaleAttempt(f.tenant, other.device, saleKey), { status: "NONE" });
   assert.deepEqual(await findPosSaleAttempt(randomUUID(), reg.device, saleKey), { status: "NONE" });
   assert.deepEqual(await findPosSaleAttempt(f.tenant, reg.device, randomUUID()), { status: "NONE" });

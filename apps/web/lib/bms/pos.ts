@@ -5083,8 +5083,9 @@ export async function recoverPosSaleByIdempotencyKey(
   if (!normalized || normalized.length > 240) {
     return { status: "PAYMENT_FAILED", reason: "idempotencyKey ไม่ถูกต้อง" };
   }
-  return (await findSaleByIdempotencyKey(tenantId, deviceId, null, normalized))?.result
-    ?? { status: "EMPTY" };
+  // A deposit is money taken too. Reporting it as EMPTY would tell the cashier to charge again.
+  const found = await findPosSaleAttempt(tenantId, deviceId, normalized);
+  return found.status === "SOLD" || found.status === "DEPOSIT_TAKEN" ? found : { status: "EMPTY" };
 }
 
 /**

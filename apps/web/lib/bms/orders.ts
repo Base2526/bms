@@ -1383,7 +1383,7 @@ export async function createOrderInTx(
       // An open restaurant check must stay payable; its lines were accepted when they were ordered.
       if (listPrice <= 0 && !(Number(it.packUnitPrice) > 0) && !agreedQuote && !weightedRate && !input.restaurantCheckId
         && await isSellingPriceMissingInTx(client, tenantId, it.sku, it.size, locationId)) {
-        return { status: "INVALID_ITEM", index: itemIndex, reason: "SELLING_PRICE_UNSET" };
+        return { status: "INVALID_ITEM", index: itemIndex, reason: `${it.sku} ยังไม่ได้ตั้งราคาขาย` };
       }
       let weightedEvidence: { rateCents: string; basisGrams: 1000; revisionNo: number;
         labels: Array<{ barcode: string; copies: number; grams: number }>; rounding: string } | null = null;
