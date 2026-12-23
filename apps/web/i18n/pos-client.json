@@ -3857,5 +3857,11 @@
   "ยอดเงินต้องเป็นตัวเลขไม่ติดลบ ทศนิยมไม่เกิน 2 ตำแหน่ง": "Amount must be a non-negative number with at most 2 decimal places",
   "รหัสนี้เป็นของเซิร์ฟเวอร์ {v0} เปิดหน้าขายจากเซิร์ฟเวอร์นั้นแล้วจับคู่ใหม่": "This code belongs to server {v0}. Open the register from that server and pair again",
   "ติดต่อเซิร์ฟเวอร์เพื่อจับคู่ไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่": "Could not reach the server to pair. Check the connection and try again",
-  "เชื่อมต่อเซิร์ฟเวอร์ในร้านแล้ว": "Connected to the in-store server"
+  "เชื่อมต่อเซิร์ฟเวอร์ในร้านแล้ว": "Connected to the in-store server",
+  "ไว้ภายหลัง": "Later",
+  "บิลก่อนปิดแอปบันทึกแล้ว": "The bill from before the app closed is saved",
+  "บิลก่อนปิดแอปยังไม่ถูกบันทึก": "The bill from before the app closed was not saved",
+  "ไม่พบบิลยอด ฿{v0} บนเซิร์ฟเวอร์ ถ้าลูกค้าจ่ายแล้วให้ทำบิลใหม่และตรวจยอดเงินเข้า อย่าเก็บเงินซ้ำ": "The server has no bill for ฿{v0}. If the customer already paid, ring the bill up again and check the incoming payment. Do not take payment twice.",
+  "ยังตรวจผลบิลก่อนปิดแอปไม่ได้": "Could not check the bill from before the app closed",
+  "บิลยอด ฿{v0} ยังไม่ทราบผล ห้ามเก็บเงินซ้ำจนกว่าจะตรวจเสร็จ": "The result of the ฿{v0} bill is still unknown. Do not take payment again until it is checked."
 }

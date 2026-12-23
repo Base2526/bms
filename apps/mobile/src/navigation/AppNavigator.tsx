@@ -11,6 +11,7 @@ import { SalesProvider } from '../state/SalesContext';
 import { sessionCashierName, useSession } from '../state/SessionContext';
 import { ShiftProvider } from '../state/ShiftContext';
 import { OrderAlertWatcher } from '../components/OrderAlertWatcher';
+import { UnfinishedSaleWatcher } from '../components/UnfinishedSaleWatcher';
 import { OfflineStatusBanner } from '../components/OfflineStatusBanner';
 import { OfflineSalesProvider } from '../state/OfflineSalesContext';
 import { View } from 'react-native';
@@ -60,6 +61,7 @@ export function AppNavigator({ navigation: rootNavigation }: Props) {
                     <RestaurantOperationsProvider>
                       <BoardGameServiceProvider>
                         <OrderAlertWatcher />
+                        <UnfinishedSaleWatcher />
                         <View style={{ flex: 1 }}>
                           <Stack.Navigator
                             screenOptions={{ headerShown: false }}

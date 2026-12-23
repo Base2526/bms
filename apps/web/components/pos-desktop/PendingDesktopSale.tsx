@@ -54,7 +54,7 @@ export default function PendingDesktopSale({ token, cashier, pin, shiftId, cashi
         input: { cashierUserId: cashier.id, pin, idempotencyKey: target.key },
       });
       const found = data.bmsPosSaleRecovery;
-      if (found?.status === "SOLD") settle(target, soldText(target, found));
+      if (found?.status === "SOLD" || found?.status === "DEPOSIT_TAKEN") settle(target, soldText(target, found));
       else if (found?.status === "EMPTY") setUnsaved(true);
       else setMessage(found?.reason ?? posText("ยังตรวจผลรายการเดิมไม่ได้ กรุณาลองอีกครั้ง"));
     } catch (error) {

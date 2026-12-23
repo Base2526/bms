@@ -383,7 +383,7 @@ test("an order never takes a product with no price as 0 baht, but a branch price
                ON CONFLICT DO NOTHING`, [shop.id]);
   const refused = await order("line", "FAKE-LEGACY", "STD") as any;
   assert.equal(refused.status, "INVALID_ITEM");
-  assert.equal(refused.reason, "SELLING_PRICE_UNSET");
+  assert.match(refused.reason, /ยังไม่ได้ตั้งราคาขาย/, "staff and customers read this text as it is");
   const catalog = (await getGoLiveReadiness(shop.id, new Set(["product.view"]))).find((check) => check.code === "CATALOG");
   assert.notEqual(catalog?.status, "PASS", "an unpriced product on sale is not ready");
 
