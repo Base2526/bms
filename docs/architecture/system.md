@@ -250,7 +250,7 @@ external-client rollout completes. See the
 *Operations before a real production deploy:*
 - A password/TLS for Redis.
 - One configured scheduler owner. The opt-in Docker `scheduler` service and
-  `.github/workflows/bms-cron.yml` cover the same 22 APIs. Docker uses the Web cron secret
+  `.github/workflows/bms-cron.yml` cover the same 25 APIs. Docker uses the Web cron secret
   and Redis slot claims; automatic GitHub runs require repository variable `BMS_CRON_RUNNER=github`
   plus `BMS_APP_BASE_URL` and `BMS_CRON_SECRET` secrets. Enabled GitHub jobs now fail visibly when
   these secrets are missing. See [scheduler setup and ownership](scheduler.md), and confirm real
@@ -263,11 +263,13 @@ applied) is historical only. Always check the target database with `scripts/pref
 and `db/checks/schema-readiness.sql` — see [CLAUDE.local.md](../../CLAUDE.local.md) § ก่อน production. `7.96`–`7.98` each seed new
 permissions; skip one and its admin screen returns 403 with nothing in the UI to explain why.
 
-**Clean-room replay does not work.** Applying `db/init.sql` plus every migration in order against an
+**Replaying the files by hand does not work.** Applying `db/init.sql` plus every migration in order against an
 empty database fails (verified 2026-08-18): `init.sql` ends with a seed referencing a column a later
 migration adds, and 19 of the 175 migrations error out, leaving `roles` and `bms_role_permissions`
 incomplete. These files are applied by hand against a database that grew with them. Disaster recovery
-means restoring a dump, not replaying migrations.
+means restoring a dump, not replaying migrations. The Retail Local runner can build an empty database
+because it reorders the conflicting files; `npm run test:db:suite` uses it for tests with synthetic shops
+([details](realtime-test-database.md)). That is not a recovery path for real data.
 
 ## RBAC model (two tiers)
 

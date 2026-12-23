@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-22 (through PR #498 and migration `10.176`). The
+Entries were brought up to date on 2026-12-23 (through PR #505 and migration `10.177`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1462,13 +1462,12 @@ See [architecture/web-security-headers.md](architecture/web-security-headers.md)
 - **Still open (confirmed):** post-commit order status email has no durable outbox. Release evidence,
   pilots, hardware, providers and target deployment remain TODO.
 
-**Retail Local `0.2.14-pilot.15` (branch `codex/retail-local-pilot-15-build`).** Bumps the Desktop
+**Retail Local `0.2.14-pilot.15` (#485).** Bumps the Desktop
 package version and updates the bootstrap test for the BMS POS+ admin title. Retail Local remains a
 technical pilot, not GA. `node --test scripts/retail-local-bootstrap-behavior.test.mjs` passed
 21/21 with 21 platform skips on 2026-12-10.
 
-**Full system flow recheck 2026-12-10 (no migration; branch `codex/full-system-flow-recheck-20261210`,
-on top of the pilot.15 commit).** The ledger
+**Full system flow recheck 2026-12-10 (#486, no migration).** The ledger
 [architecture/full-system-flow-recheck-2026-12-10.md](architecture/full-system-flow-recheck-2026-12-10.md)
 walks every end-to-end flow and separates source, test and browser-fixture evidence from DB, device
 and live evidence.
@@ -1587,8 +1586,7 @@ Written from the merged code and migration comments; no database was available f
   `bms_store_profile.storefront_theme_color`, which `/shop` and store settings read.
 - **Restock/transfer RLS (`10.176`):** merged as a second `10.170` and renumbered with identical SQL.
 
-**Release-blocker fixes (branch `codex/release-blockers-20261222`, 2026-12-22; no new schema, nothing
-deployed).** Evidence per item, and what stays BLOCKED:
+**Release-blocker fixes (2026-12-22; merged in #501, no new schema, nothing deployed).** Evidence per item, and what stays BLOCKED:
 [release-blockers-recheck-2026-12-22.md](architecture/release-blockers-recheck-2026-12-22.md).
 - Schema readiness now covers every migration it had missed or records why it is left out, and a
   contract fails when a new one is neither.
@@ -1611,7 +1609,7 @@ deployed).** Evidence per item, and what stays BLOCKED:
 - A test shop that used payroll, quotations, counts, store credit, Kiosks, factory, fish dock or delivery can be deleted.
 - `/admin/operations-schedule` explains each job in Thai and English.
 
-**Stock-first onboarding (`10.177`, branch `codex/stock-first-20261222`, 2026-12-22; nothing deployed).**
+**Stock-first onboarding (`10.177`, 2026-12-22; merged in #501, not applied to production).**
 Rules and limits: [stock-first-onboarding-th.md](business/stock-first-onboarding-th.md).
 - A shop can choose which work it uses. This filters menus and setup steps only; a shop that never chose sees no change.
 - Products can be saved, imported and made active for stock work with no selling price, which is not price 0.
@@ -1631,8 +1629,8 @@ Rules and limits: [stock-first-onboarding-th.md](business/stock-first-onboarding
   effect; menus with their own records (payroll, coupons, suppliers and others) could be hidden; and adjustments needed
   HTTPS or localhost for their retry key. No migration.
 
-**Restaurant management pages — browser walkthrough and fixes (2026-12-22; no migration, not
-deployed).** Checked on a disposable clone in Thai and English; details in § 5 of
+**Restaurant management pages — browser walkthrough and fixes (2026-12-22; merged in #499, no
+migration, not deployed).** Checked on a disposable clone in Thai and English; details in § 5 of
 [restaurant-management-gaps-2026-12-21-th.md](business/restaurant-management-gaps-2026-12-21-th.md).
 - **Saving a launch plan failed everywhere:** a `FOR UPDATE` on `bms_restaurant_launch_requests`, which
   `bms_app` may only SELECT/INSERT, and the page showed no error. The row lock is gone; the advisory
@@ -1643,3 +1641,27 @@ deployed).** Checked on a disposable clone in Thai and English; details in § 5 
 - Payroll note dialogs keep their text; statuses and reasons have Thai/English wording on the payroll,
   planner and campaign pages and in payroll/planner exports; planner page overflow and epoch
   timestamps fixed.
+
+**Entries added on 2026-12-23 for merged work this log had missed (#487–#505; no migration unless named).**
+Written from the merged code, commit messages and existing ledgers; no test in these ledgers was rerun.
+- **Admin AI point status (#487):** `/admin` pages send `x-scope: admin` to GraphQL. They send no
+  `Referer`, so the route had verified the web session instead of the admin one.
+- **VAT files from the staff assistant (#488):** a parser settles the report type, tax month and format
+  before any model round. It asks when one is missing, refuses PDF, refuses a branch named only in free
+  text, and never falls back to the current month. Report email and download also need `report.view`.
+  See [ai/tools.md](ai/tools.md).
+- **22-domain review (#489):** failed uploads no longer leave stored bytes behind, and browser smokes
+  joined the gate. Evidence: [bms-22-domain-review-2026-12-11.md](testing/bms-22-domain-review-2026-12-11.md),
+  [browser-smoke-coverage.md](testing/browser-smoke-coverage.md).
+- **Full-system audit (#490, #492):** partially verified; start at
+  [FINAL-REPORT.md](qa/full-system-audit/FINAL-REPORT.md) and
+  [BLOCKERS.md](qa/full-system-audit/BLOCKERS.md). A restaurant bill can be settled after a shift
+  change, a rejected Kiosk cash amount can be corrected without replaying a completed bill, and AI
+  history hides cashier PINs. #492 also moved the Action Center migration to `10.168` after a number clash.
+- **Security recheck (#494):** session and deployment hardening; see
+  [system-security-recheck-2026-12-15.md](architecture/system-security-recheck-2026-12-15.md).
+- **CI and packaging (#496, #502–#505):** Kiosk attract, tax-request, team and shop-archetype tests no
+  longer fail on timing or environment. Desktop and Kiosk packaging pass `--publish never`; before that,
+  every push to `develop` failed after the installer was built. #503 added nothing beyond #501.
+- **Roadmap (#500, docs only):** [architecture/system.md](architecture/system.md) groups the remaining
+  work by what unblocks it.
