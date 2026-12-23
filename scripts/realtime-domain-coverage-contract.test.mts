@@ -318,6 +318,14 @@ const RESTAURANT_LAUNCH_PLANNING = [
   "bms_restaurant_launch_scenario_versions", "bms_restaurant_launch_requests",
 ];
 
+// Buffet costing (10.178): packages, plans, rounds and their evidence are read when their page opens and after
+// each command. The order, stock and check rows behind them keep their existing realtime events.
+const BUFFET_BACK_OFFICE = [
+  "bms_buffet_packages", "bms_buffet_package_versions", "bms_buffet_plans", "bms_buffet_plan_versions",
+  "bms_buffet_runs", "bms_buffet_run_packages", "bms_buffet_stock_links", "bms_buffet_entries",
+  "bms_buffet_admissions", "bms_buffet_requests",
+];
+
 // Immutable financial evidence has no live POS audience. The tax page refreshes on open,
 // explicit reload and after a confirmed write; stale confirmations are rejected by the service.
 const ARCHIVED_FINANCIAL_EVIDENCE = ["bms_tax_document_actions", "bms_tax_period_snapshots",
@@ -365,6 +373,7 @@ for (const [reason, tables] of [
   ["owning UI refetches after command or on open; no additional realtime audience", RETAIL_GROWTH_REFETCHED_EVIDENCE],
   ["salary data refetched by its own back-office page; never broadcast", PAYROLL_BACK_OFFICE],
   ["planning estimates refetched by their own page; optimistic version check", RESTAURANT_LAUNCH_PLANNING],
+  ["buffet evidence refetched by its own page; stock and order rows already emit", BUFFET_BACK_OFFICE],
 ] as const) {
   for (const table of tables) CLASSIFIED.set(table, reason);
 }

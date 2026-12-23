@@ -27,7 +27,7 @@ export function normalizeSalesEvidenceFilter(input: unknown): SalesEvidenceFilte
 // Each source is one event, not a join of sales x returns x payment allocations.
 // Identity paging covers the whole selected population (or explicitly reports the safety cap).
 // Header selection is bounded BEFORE expanding line JSON. No current catalog or recipe reads.
-const EVENTS_SQL = `WITH events AS (
+const eventsSql = (page: string, timezone: string) => `WITH events AS (
   SELECT 'SALE:'||o.id AS key, 'SALE'::text AS kind, o.id AS order_id, o.id::text AS source_id,
     COALESCE(o.paid_at,o.created_at) AS occurred_at, o.location_id, o.channel,
     o.paid_at IS NULL AS legacy_date
@@ -57,14 +57,10 @@ const EVENTS_SQL = `WITH events AS (
   FROM bms_tax_documents d JOIN bms_orders o ON o.tenant_id=d.tenant_id AND o.id=d.order_id
   WHERE d.tenant_id=$1 AND d.doc_type IN ('CREDIT_NOTE','DEBIT_NOTE') AND d.cancelled_at IS NULL
 ), page AS (
-  SELECT * FROM events WHERE occurred_at >= ($2::date::timestamp AT TIME ZONE COALESCE(NULLIF($8::text,''),'Asia/Bangkok'))
-    AND occurred_at < (($3::date + 1)::timestamp AT TIME ZONE COALESCE(NULLIF($8::text,''),'Asia/Bangkok'))
-    AND ($4::uuid[] IS NULL OR location_id=ANY($4::uuid[]))
-    AND ($5::text IS NULL OR channel=$5) AND key COLLATE "C" > $6::text COLLATE "C"
-  ORDER BY key COLLATE "C" LIMIT $7
+  ${page}
 )
 SELECT e.key, e.kind, e.order_id AS "orderId", e.location_id AS "locationId", e.channel,
-  to_char(e.occurred_at AT TIME ZONE COALESCE(NULLIF($8::text,''),'Asia/Bangkok'),'YYYY-MM-DD') AS day,
+  to_char(e.occurred_at AT TIME ZONE COALESCE(NULLIF(${timezone}::text,''),'Asia/Bangkok'),'YYYY-MM-DD') AS day,
   CASE e.kind
   WHEN 'SALE' THEN (SELECT jsonb_build_object('legacyDate',e.legacy_date,
     'cancelledWithoutReturn',o.status='CANCELLED' AND NOT EXISTS
@@ -113,6 +109,25 @@ SELECT e.key, e.kind, e.order_id AS "orderId", e.location_id AS "locationId", e.
   WHEN 'TAX_ADJUSTMENT' THEN (SELECT jsonb_build_object('amount',d.grand_total::text,'docType',d.doc_type,'creditReason',d.credit_reason,'vat',d.vat_amount::text) FROM bms_tax_documents d WHERE d.tenant_id=$1 AND d.id=e.source_id::uuid)
   END AS payload
 FROM page e ORDER BY e.key COLLATE "C"`;
+const EVENTS_SQL = eventsSql(`SELECT * FROM events WHERE occurred_at >= ($2::date::timestamp AT TIME ZONE COALESCE(NULLIF($8::text,''),'Asia/Bangkok'))
+    AND occurred_at < (($3::date + 1)::timestamp AT TIME ZONE COALESCE(NULLIF($8::text,''),'Asia/Bangkok'))
+    AND ($4::uuid[] IS NULL OR location_id=ANY($4::uuid[]))
+    AND ($5::text IS NULL OR channel=$5) AND key COLLATE "C" > $6::text COLLATE "C"
+  ORDER BY key COLLATE "C" LIMIT $7`, "$8");
+const ORDER_EVENTS_SQL = eventsSql(`SELECT * FROM events WHERE order_id=ANY($2::uuid[]) ORDER BY key COLLATE "C" LIMIT $3`, "$4");
+export const SALES_EVIDENCE_ORDER_LIMIT = 100;
+
+/** Same evidence for known orders, whatever day they were paid or returned. The caller owns the tenant
+ * transaction, branch scope and permissions, and passes at most SALES_EVIDENCE_ORDER_LIMIT orders. */
+export async function readOrderSalesEvidenceInTx(client: PoolClient, tenantId: string, orderIds: string[]) {
+  if (!orderIds.length) return [];
+  if (orderIds.length > SALES_EVIDENCE_ORDER_LIMIT) throw new Error("SALES_EVIDENCE_ORDER_LIMIT");
+  const limit = SALES_EVIDENCE_ORDER_LIMIT * 20;
+  const rows = (await client.query<SalesEvidenceEvent>(ORDER_EVENTS_SQL, [tenantId, orderIds, limit + 1, "Asia/Bangkok"])).rows;
+  if (rows.length > limit) throw new Error("SALES_EVIDENCE_ORDER_LIMIT");
+  await attachActualSalesCosts(client, tenantId, rows);
+  return rows;
+}
 
 /** Internal shared source for P&L/menu readers. Consumer must be synchronous and side-effect-free.
  * Callers authorize report.view + tax.document.view; branch scope is repeated in the same snapshot.

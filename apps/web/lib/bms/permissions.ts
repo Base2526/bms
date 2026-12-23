@@ -119,6 +119,12 @@ export const BMS_PERMISSIONS = [
   "payroll.view",
   "payroll.manage",
   "payroll.approve",
+  // Buffet costing (10.178) — seeded to Manager. view = costs, plans and results, manage = packages, plans, rounds,
+  // record = kitchen log and stock of a round. Moving stock also needs stock.adjust, publishing a price also needs
+  // product.edit, and sales figures also need report.view.
+  "buffet.view",
+  "buffet.manage",
+  "buffet.record",
   "pharmacy.assessment.read",
   "pharmacy.assessment.assign",
   "pharmacy.assessment.request_more_information",

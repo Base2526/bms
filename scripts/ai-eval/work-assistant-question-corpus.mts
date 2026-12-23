@@ -399,6 +399,8 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
   { q: "ตรวจแคมเปญ retention ก่อนส่งยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "retention.review-campaign", origin: "coverage" },
   { q: "คำนวณเงินเดือนและ OT ยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "payroll.run-month", origin: "coverage" },
   { q: "how do I work out the payback period for a new branch", locale: "en", context: GUIDES, expect: "answer", expectTop: "restaurant.plan-opening", origin: "coverage" },
+  { q: "ดูต้นทุนบุฟเฟต์ต่อหัวยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "restaurant.buffet-costing", origin: "coverage" },
+  { q: "how do I track buffet leftovers and cost per head", locale: "en", context: GUIDES, expect: "answer", expectTop: "restaurant.buffet-costing", origin: "coverage" },
   { q: "มีแบบฟอร์มบันทึกอุณหภูมิตู้เย็นให้ดาวน์โหลดไหม", locale: "th", context: GUIDES, expect: "answer", expectTop: "restaurant.business-templates", origin: "coverage" },
   { q: "ตรวจคำขอคืนสินค้าของลูกค้ายังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "orders.review-return-request", origin: "coverage" },
   { q: "ตั้งกฎติดตามลูกค้ายังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "followup.configure-rules", origin: "coverage" },
