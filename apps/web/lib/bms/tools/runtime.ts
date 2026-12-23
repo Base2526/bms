@@ -248,10 +248,27 @@ function unsupportedCurrencyClaim(reply: string, verifiedNumbers: Set<number>): 
   });
 }
 
+const NUMBER_TOKEN = /\d[\d,]*(?:\.\d+)?/g;
+
+/** Figures a guide, proposal or lookup really returned, including those inside its text. */
+function collectTextNumbers(value: unknown, found: Set<number>): void {
+  for (const token of (JSON.stringify(value) ?? "").slice(0, 200_000).match(NUMBER_TOKEN) ?? []) {
+    if (found.size > 5_000) return;
+    found.add(Number(token.replace(/,/g, "")));
+  }
+}
+
+/** Small counts and page paths are prose; every money amount and larger number needs a source. */
+function unsupportedFigure(reply: string, known: Set<number>): boolean {
+  if (unsupportedCurrencyClaim(reply, known)) return true;
+  return (reply.replace(/https?:\/\/\S+|\/[\w/-]+/g, " ").match(NUMBER_TOKEN) ?? [])
+    .some((token) => token.replace(/\D/g, "").length >= 3 && !known.has(Number(token.replace(/,/g, ""))));
+}
+
 /** A financial answer without a successful, authorized read has no figures to explain. */
 function unsupportedFinancialReply(opts: ToolLoopOptions, trace: ToolTraceEntry[], reply: string,
   verifiedNumbers: Set<number>, verifiedGrossProfitNumbers: Set<number>, generatedReportUrls: Set<string>,
-  proposals: ToolProposal[]): string | null {
+  proposals: ToolProposal[], supportingNumbers: Set<number>): string | null {
   if (opts.execCtx.surface !== "staff") return null;
   const latest = [...opts.messages].reverse().find((message) => message.role === "user");
   const question = messageText(latest?.content).trim();
@@ -276,6 +293,16 @@ function unsupportedFinancialReply(opts: ToolLoopOptions, trace: ToolTraceEntry[
   if (!netProfitQuestion && relevantNumbers.size > 0
     && trace.some((entry) => entry.ok && FINANCIAL_READ_TOOLS.has(entry.tool))
     && !unsupportedCurrencyClaim(reply, relevantNumbers)) return null;
+  // How-to answers, pending confirmations and refund/tax/debt lookups are not sales figures. Keep them
+  // when their own tool succeeded and every figure they mention came from it or from the question.
+  const salesQuestion = /(ยอดขาย|รายได้|รายรับ|กำไร|ขาดทุน|sales|revenue|profit|margin)/i.test(question);
+  const asksAmount = /(เท่าไร|เท่าไหร่|เท่าใด|กี่บาท|how much|how many)/i.test(question);
+  const succeeded = (tool?: string) => trace.some((entry) => entry.ok && (!tool || entry.tool === tool));
+  if (proposals.length > 0 || (salesQuestion ? !asksAmount && succeeded("search_system_guides") : succeeded())) {
+    const known = new Set([...supportingNumbers, ...verifiedNumbers]);
+    collectTextNumbers(question, known);
+    if (!unsupportedFigure(reply, known)) return null;
+  }
   if (/[ก-๙]/u.test(question)) {
     return canReport
       ? "ตรวจตัวเลขนี้จากแชทไม่ได้ เพราะยังไม่มีผลอ่านรายงานที่ยืนยันได้ โปรดเปิด /admin/reports เพื่อตรวจข้อมูลตามสิทธิ์ของคุณ"
@@ -626,6 +653,7 @@ async function runToolLoopInternal(
   const trace: ToolTraceEntry[] = [];
   const verifiedFinancialNumbers = new Set<number>();
   const verifiedGrossProfitNumbers = new Set<number>();
+  const supportingNumbers = new Set<number>();
   const generatedReportUrls = new Set<string>();
   const messages: AnthMessage[] = [...opts.messages];
   // Provider อาจ retry/repeat tool_use เดิมใน loop เดียวกัน หลัง service write สำเร็จแล้ว
@@ -824,7 +852,7 @@ async function runToolLoopInternal(
           });
         }
         return { reply: unsupportedFinancialReply(opts, trace, reply, verifiedFinancialNumbers,
-          verifiedGrossProfitNumbers, generatedReportUrls, proposals) ?? reply, proposals, trace,
+          verifiedGrossProfitNumbers, generatedReportUrls, proposals, supportingNumbers) ?? reply, proposals, trace,
           generatedReportUrls: [...generatedReportUrls], usedAi: true };
       }
 
@@ -880,6 +908,7 @@ async function runToolLoopInternal(
                   }
                 }
                 proposals.push(r.proposal);
+                collectTextNumbers([r.proposal.summary, r.proposal.args], supportingNumbers);
                 outcome = "proposal";
                 resultContent = JSON.stringify({
                   status: "PENDING_CONFIRMATION",
@@ -900,6 +929,7 @@ async function runToolLoopInternal(
                     latestVerifiedFallback = `สร้างไฟล์รายงานแล้ว ดาวน์โหลดได้ที่ ${url}`;
                   }
                 }
+                collectTextNumbers(r.data, supportingNumbers);
                 if (FINANCIAL_READ_TOOLS.has(toolName)) collectReportNumbers(r.data, verifiedFinancialNumbers);
                 if (toolName === "get_sales_diagnostic" && traceInput.topic === "PROFIT") {
                   const grossProfit = (r.data as { profit?: { grossProfit?: unknown } } | undefined)?.profit?.grossProfit;

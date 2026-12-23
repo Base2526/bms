@@ -45,11 +45,11 @@ fails on it.
 | F9-3 | Customers without consent use up the month's audience | `lib/bms/retentionCampaigns.ts` | P2 | the limit counts only people who can be contacted | `retention-campaign-fairness-db-contract` (failed first) | VERIFIED |
 | F9-4 | Attribution counts one order for two campaigns; holdout ignores the filter | `lib/bms/retentionCampaigns.ts` | P2 | last campaign wins; the control group is recorded at draft | `retention-campaign-fairness-db-contract` | VERIFIED |
 | F9-5 | Coupon issuing by campaign does not need `coupon.manage` | `graphql/bmsRetentionCampaigns.ts` | P2 | drafts that issue a coupon ask for `coupon.manage` | `retention-campaign-coupon-permission` | VERIFIED |
-| F5-1 | Financial guard replaces valid how-to answers | `lib/bms/tools/runtime.ts` | P2 | | | TODO (reported) |
-| F5-2 | "May I have … November 2026" exports May | `lib/bms/staffTaxReportRequest.ts` | P1 | | | TODO (reported) |
-| F5-3 | A missing AI-history row blocks the report e-mail | `lib/bms/reportEmailAttempt.ts` | P2 | | | TODO (reported) |
-| F6-1 | Some phone formats stay readable in AI history | `lib/bms/aiRequestHistory.ts` | P2 | | | TODO (reported) |
-| F6-2 | History purge repeats a cursor and stops the Docker runner | `lib/bms/aiRequestHistory.ts` | P3 | | | TODO (reported) |
+| F5-1 | Financial guard replaces valid how-to answers | `lib/bms/tools/runtime.ts` | P2 | how-to answers, pending proposals and refund, tax or debt lookups keep their own text when every figure in it came from the tool or the question | `sales-insights-contract` (failed first) | VERIFIED |
+| F5-2 | "May I have … November 2026" exports May | `lib/bms/staffTaxReportRequest.ts` | P1 | every month and year in the text is collected without e-mail addresses; anything other than one month asks back | `staff-tax-report-request-contract` (failed first) | VERIFIED |
+| F5-3 | A missing AI-history row blocks the report e-mail | `lib/bms/reportEmailAttempt.ts` | P2 | a missing or unfinished history row no longer blocks the confirmed e-mail; a live row of another file or person still does | `report-email-attempt-db-contract` (failed first) | VERIFIED |
+| F6-1 | Some phone formats stay readable in AI history | `lib/bms/aiRequestHistory.ts` | P2 | common Thai and foreign phone formats and Thai digits are masked; dates and amounts stay readable | `ai-request-history-contract` (failed first) | VERIFIED |
+| F6-2 | History purge repeats a cursor and stops the Docker runner | `lib/bms/aiRequestHistory.ts` | P3 | both AI purge jobs drain a shop, then move the cursor forward only | `ai-request-history-contract` (failed first) | VERIFIED |
 | F16-1 | Clearing a pack price leaves an active product at 0 baht | `lib/bms/productPacks.ts` | P1 | saving or deleting a unit re-checks that a product on sale still has a price | `stock-first-db-contract` (failed first) | VERIFIED |
 | F16-2 | A switched-off, unpriced size is still quoted and orderable at 0 baht | `lib/bms/{stock,products,orders}.ts` | P1 | switched-off sizes are left out of search, stock answers, storefront and customer orders; an order, quote or go-live check treats an unset price as missing, not 0 | `stock-first-db-contract` (failed first) | VERIFIED |
 | F16-3 | Opening-stock file drops a row with a quantity but no SKU | `lib/bms/openingStockTemplate.ts` | P2 | the row is kept and reported as missing its SKU | `stock-first-contract` | VERIFIED |
@@ -61,7 +61,7 @@ fails on it.
 | F15-6 | Closing a branch leaves unconfirmed entries stuck | `lib/bms/payroll.ts` | P3 | | | TODO (reported) |
 | F13-1 | Three reads of the `10.176` tables run without tenant context | `lib/bms/{products,stock,restockSubscriptions}.ts` | P2 | | | TODO (reported) |
 | X-1 | A `DATE` goes through JS `Date` and can shift one day | `lib/bms/{inventoryIntelligence,lots}.ts` | P2 | `pgDateText` reads local calendar fields in dashboard, reports, delivery, refunds, retention, lots and pharmacy | `bangkok-date-key-contract` | VERIFIED |
-| F19-1 | Google sign-in button likely blocked by the login page's CSP and referrer policy | `lib/webSecurityPolicy.ts` | P1 |  |  | TODO (reported) |
+| F19-1 | Google sign-in button likely blocked by the login page's CSP and referrer policy | `lib/webSecurityPolicy.ts` | P1 | `/admin/login` sends its origin; Google and Facebook sign-in endpoints are in the document policy | `web-document-security-contract` (failed first); a real sign-in was not tried | FIXED |
 | F14-1 | Negative satang prints as `-19412.-15`; workbook turns negatives into text; impossible margin shows a blank price | `lib/bms/restaurantLaunch{Planning,Workbook}.ts` | P2 |  |  | TODO (reported) |
 | F14-2 | Planner page always shows THB | `admin/restaurant-planning/page.tsx` | P3 |  |  | TODO (reported) |
 | F11-1 | UI journey upload over 10 MiB is cut by the middleware body limit | `apps/web/middleware.ts` | P2 |  |  | TODO (reported) |
