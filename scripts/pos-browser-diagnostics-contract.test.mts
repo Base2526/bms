@@ -202,3 +202,14 @@ test("every code and action a POS app can send is one the server knows", async (
   assert.deepEqual([...codes].filter((code) => operations.safePosDiagnosticErrorCode(code) !== code), []);
   assert.deepEqual([...actions].filter((action) => !operations.isAllowedPosDiagnosticAction(action)), []);
 });
+
+test("the server keeps a bundle position and nothing that only looks like one", async () => {
+  const { safePosErrorFrame, safePosErrorDigest } = await import("../packages/pos-client-core/src/diagnosticOperations.ts");
+  for (const frame of ["page-150bc79800d6fd8d.js:1:2345", "10587-95def20b1933f829.js:1:2345", "123.95def20b1933f829.js:1:9",
+    "index.android.bundle:812:44", "main.jsbundle:1:0"]) assert.equal(safePosErrorFrame(frame), frame);
+  for (const value of ["0890000000", "leak@example.com", "somchai.js:1:1", "page-0890000000.js:1:1", "/home/shop/page-150bc79800d6fd8d.js:1:2345",
+    "page-150bc79800d6fd8d.js:1:2345 PIN 1234", "page-150bc79800d6fd8d.js:1:2345\nPIN", "https://shop.example/k/secret:1:1", 1234, null, {}]) {
+    assert.equal(safePosErrorFrame(value), null, String(value));
+  }
+  for (const value of ["0890000000", "4111111111111111", "12a", -1]) assert.equal(safePosErrorDigest(value), null, String(value));
+});
