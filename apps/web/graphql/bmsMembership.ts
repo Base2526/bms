@@ -6,7 +6,7 @@
 // ถ้าไม่ได้เข้าร้านจะไปแก้ร้าน default เงียบ ๆ โดยไม่มี error เตือน
 import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
-import { requirePermission } from "@/lib/bms/permissions";
+import { requireBusinessModules, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
 import { isIdempotencyConflictError } from "@/lib/bms/idempotencyErrors";
 import { audit, auditActorFromCtx } from "@/lib/bms/audit";
@@ -75,14 +75,17 @@ export const bmsMembershipResolvers = {
     async bmsLoyaltyOutstanding(_p: unknown, _a: unknown, ctx: any) {
       // ยอดแต้มค้าง = ภาระผูกพันของร้าน ผูกกับ report.view เพราะเป็นตัวเลขทางบัญชี
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["CRM"], "report.view");
       return loyaltyOutstandingReport(getTenantId(ctx));
     },
     async bmsLoyaltyActivity(_p: unknown, args: { months?: number | null }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["CRM"], "report.view");
       return loyaltyActivityReport(getTenantId(ctx), args.months ?? 6);
     },
     async bmsSalesByTier(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["CRM"], "report.view");
       return salesByTierReport(getTenantId(ctx));
     },
     async bmsMembersExpiringPoints(_p: unknown, args: { days?: number | null; limit?: number | null }, ctx: any) {

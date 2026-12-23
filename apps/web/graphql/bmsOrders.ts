@@ -29,7 +29,7 @@ import { loadOrderListItems, loadOrderListShippingAddresses, loadOrderKioskReque
 import { kioskTenantRead } from "@/lib/bms/restaurantKioskTenantRead";
 import type { OrderOriginKind } from "@/lib/bms/orderOrigin";
 import { generateInvoice } from "@/lib/bms/documents";
-import { requirePermission } from "@/lib/bms/permissions";
+import { requireBusinessModules, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
 import { audit, auditActorFromCtx } from "@/lib/bms/audit";
 import { deliverOrderStatusEmails, listHeldOrderEmails, resendOrderStatusEmail } from "@/lib/bms/orderNotify";
@@ -96,6 +96,7 @@ export const bmsOrdersResolvers = {
     },
     async bmsRestaurantCancellationLossReport(_p: unknown, _args: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.view");
       return restaurantCancellationLossReport(getTenantId(ctx));
     },
     async bmsOrders(

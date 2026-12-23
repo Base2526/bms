@@ -101,16 +101,22 @@ async function tablesWithRowsInTx(client: PoolClient, tenantId: string): Promise
   return new Set(found.rows.map((row) => row.name));
 }
 
-async function readStateInTx(client: PoolClient, tenantId: string): Promise<BusinessModuleState> {
-  const saved = await client.query<{ modules: string[] }>(
-    `SELECT modules FROM bms_business_module_settings WHERE tenant_id = $1`, [tenantId]);
+/** Modules the shop's records need, given the ones that are open or about to be. */
+async function usedModulesInTx(client: PoolClient, tenantId: string, open: readonly BusinessModule[]): Promise<Set<string>> {
   const used = new Set((await client.query<{ module: string }>(IN_USE_SQL, [tenantId])).rows.map((row) => row.module));
-  const selected = (saved.rows[0]?.modules ?? []).filter(isBusinessModule);
   const withRows = await tablesWithRowsInTx(client, tenantId);
   for (const { tables, modules } of OWN_DATA) {
     if (tables.some((table) => withRows.has(table))
-      && !modules.some((module) => used.has(module) || selected.includes(module))) used.add(modules[0]);
+      && !modules.some((module) => used.has(module) || open.includes(module))) used.add(modules[0]);
   }
+  return used;
+}
+
+async function readStateInTx(client: PoolClient, tenantId: string): Promise<BusinessModuleState> {
+  const saved = await client.query<{ modules: string[] }>(
+    `SELECT modules FROM bms_business_module_settings WHERE tenant_id = $1`, [tenantId]);
+  const selected = (saved.rows[0]?.modules ?? []).filter(isBusinessModule);
+  const used = await usedModulesInTx(client, tenantId, selected);
   const access = await readBusinessModuleAccessInTx(client, tenantId);
   const deployment = await readTenantDeploymentProfileInTx(client, tenantId);
   const accessFields = {
@@ -241,7 +247,10 @@ export async function setBusinessModuleAccess(
     const access = await readBusinessModuleAccessInTx(client, tenantId);
     if (!access.available) throw new BusinessModuleAccessError("MIGRATION_REQUIRED");
     const before = await readStateInTx(client, tenantId);
-    const missingInUse = before.inUse.filter((module) => !wanted.includes(module));
+    // Decide from the records and the modules asked for, not from `inUse`: that list leaves out a
+    // menu the shop chose to show, and names ORDERS for records that POS alone would keep open.
+    const used = await usedModulesInTx(client, tenantId, wanted);
+    const missingInUse = BUSINESS_MODULES.filter((module) => used.has(module) && !wanted.includes(module));
     if (missingInUse.length) throw new BusinessModuleAccessError("MODULE_IN_USE", missingInUse);
     const missingPreviouslyEnabled = access.modules.filter((module) => !wanted.includes(module));
     if (access.enforced && missingPreviouslyEnabled.length) {

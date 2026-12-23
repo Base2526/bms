@@ -23,7 +23,6 @@ const files = ["app/(admin)", "components", "app/hooks"].flatMap((dir) => walk(p
 /** Mixed on purpose. The page must not send it, or must cope, when the module is off: say how. */
 const REVIEWED: Record<string, string> = {
   "app/(admin)/admin/inbox/realtime-diagnostics/page.tsx": "a page of the customer module",
-  "app/(admin)/admin/loyalty/page.tsx": "a page of the customer module",
   "app/(admin)/admin/pos-devices/page.tsx": "a page of the POS module",
   "app/(admin)/admin/pos-readiness/page.tsx": "a page of the POS module",
   "app/(admin)/admin/restaurant-floor/page.tsx": "a page of the POS module",

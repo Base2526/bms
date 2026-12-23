@@ -9,6 +9,10 @@ import {
   BusinessModuleAccessError, getBusinessModules, setBusinessModuleAccess,
 } from "../apps/web/lib/bms/businessModules.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
+import { execute, parse } from "../apps/web/node_modules/graphql/index.js";
+import { ALL_TOOLS } from "../apps/web/lib/bms/tools/catalog.ts";
+import { runApprovedTool } from "../apps/web/lib/bms/tools/runtime.ts";
+import { buildBmsGraphqlSchema } from "../apps/web/graphql/schema.ts";
 import { bmsStoreProfileResolvers } from "../apps/web/graphql/bmsStoreProfile.ts";
 
 const STAMP = `${Date.now()}-${process.pid}`;
@@ -92,6 +96,65 @@ test("two people adding different modules at once never drop each other's module
   const winner = results.find((item) => item.status === "fulfilled") as PromiseFulfilledResult<any>;
   assert.deepEqual(await saved(shop.id), winner.value.accessModules);
   assert.equal(await audits(shop.id), 3, "a refused change is not audited as done");
+});
+
+test("a shop cannot enroll without a module its own records need", async () => {
+  const fresh = await createShop("own-data");
+  try {
+    await query(`INSERT INTO bms_suppliers (tenant_id, name) VALUES ($1, 'FAKE supplier')`, [fresh.id]);
+    // The display choice alone used to hide this from the check.
+    await query(`INSERT INTO bms_business_module_settings (tenant_id, modules) VALUES ($1, '{PROCUREMENT}')`, [fresh.id]);
+    await assert.rejects(setBusinessModuleAccess(fresh.id, ["POS"], staff(fresh.admin)), (error: any) =>
+      error.reason === "MODULE_IN_USE" && error.modules.join() === "PROCUREMENT");
+    assert.equal(await saved(fresh.id), null, "a refused request enrolls nobody");
+    // Either POS or ORDERS opens the commission menu, so either one is enough.
+    await query(`INSERT INTO bms_commission_rules (tenant_id, scope, percent, effective_from) VALUES ($1, 'DEFAULT', 1, '2026-12-01')`, [fresh.id]);
+    await assert.rejects(setBusinessModuleAccess(fresh.id, ["PROCUREMENT", "CRM"], staff(fresh.admin)), (error: any) => error.reason === "MODULE_IN_USE");
+    const state = await setBusinessModuleAccess(fresh.id, ["PROCUREMENT", "POS"], staff(fresh.admin));
+    assert.deepEqual([...state.accessModules].sort(), ["POS", "PROCUREMENT"]);
+  } finally {
+    await query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[fresh.admin, fresh.manager]]).catch(() => {});
+  }
+});
+
+test("reports, staff lists and AI tools of a module are closed when the shop did not open it", async () => {
+  const closed = await createShop("closed");
+  try {
+    await setBusinessModuleAccess(closed.id, [], staff(closed.admin));
+    const ctx = () => ({ scope: "admin", tenantId: closed.id, admin: { id: closed.admin, role: "Administrator", tenant_id: closed.id } }) as any;
+    const schema = buildBmsGraphqlSchema() as any;
+    const input = `{ from: "2026-12-01", to: "2026-12-02" }`;
+    for (const field of [
+      "bmsPosReturnSummary { __typename }", "bmsPosReturnAuditSummary { __typename }", "bmsPosStaff { __typename }",
+      "bmsLoyaltyOutstanding { __typename }", "bmsLoyaltyActivity { __typename }", "bmsSalesByTier { __typename }",
+      "bmsRestaurantCancellationLossReport { __typename }", "bmsBuffetWorkspace { __typename }",
+      `bmsBoardGameAnalytics(input: ${input}) { __typename }`, `bmsBoardGameBranchHours(locationId: "${closed.id}") { __typename }`,
+    ]) {
+      const result: any = await execute({ schema, document: parse(`{ ${field} }`), contextValue: ctx() });
+      assert.equal(result.errors?.[0]?.extensions?.reason, "BUSINESS_MODULE_NOT_ENABLED", `${field}: ${result.errors?.[0]?.message}`);
+    }
+    const ec = () => ({ tenantId: closed.id, surface: "staff", actor: "FAKE", ctx: ctx() }) as any;
+    const call = async (name: string, input: any): Promise<any> => (await runApprovedTool({
+      tool: ALL_TOOLS.find((tool) => tool.name === name)!, input, execCtx: ec() })).result;
+    for (const [name, args] of Object.entries({
+      get_sales_summary: {}, get_sales_insights: {}, get_sales_diagnostic: { topic: "RETURNS" }, get_top_products: {},
+      get_inventory_intelligence: {}, explain_inventory_risk: { sku: "FAKE", size: "BASE" },
+      list_board_game_report_branches: {}, get_board_game_table_revenue: { from: "2026-12-01", to: "2026-12-02" },
+      get_board_game_top_games: { from: "2026-12-01", to: "2026-12-02" },
+      get_board_game_report: { view: "SUMMARY", from: "2026-12-01", to: "2026-12-02" },
+    })) {
+      const result: any = await call(name, args);
+      assert.equal(result.ok, false, name);
+      assert.match(String(result.error), /ยังไม่ได้เปิดโมดูล/, name);
+    }
+    const dashboard: any = await call("get_dashboard", {});
+    assert.equal(dashboard.ok, true, dashboard.error);
+    for (const key of ["revenueTotal", "revenueToday", "orderCount", "paidReceiptCount", "ordersByStatus", "topProducts", "salesDaily",
+      "customerCount", "topCustomers", "couponSummary"]) assert.equal(dashboard.data[key], null, key);
+    assert.equal(dashboard.data.lowStockCount, 0, "stock belongs to every shop");
+  } finally {
+    await query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[closed.admin, closed.manager]]).catch(() => {});
+  }
 });
 
 test("the application role reads and writes only the shop it is working for", async () => {
