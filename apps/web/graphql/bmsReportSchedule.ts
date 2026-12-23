@@ -6,7 +6,7 @@ import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { getTenantId } from "@/lib/bms/tenant";
 import { requirePlatformAdmin } from "@/lib/bms/platform";
-import { requirePermission } from "@/lib/bms/permissions";
+import { requireBusinessModules, requirePermission } from "@/lib/bms/permissions";
 import { audit } from "@/lib/bms/audit";
 import { FeatureAccessError } from "@/lib/bms/featurePolicy";
 import {
@@ -30,11 +30,13 @@ export const bmsReportScheduleResolvers = {
     async bmsReportSubscription(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.view");
       return getReportSubscription(getTenantId(ctx));
     },
     async bmsReportDeliveries(_p: unknown, args: { limit?: number }, ctx: any) {
       requireTenantAdmin(ctx);
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.view");
       return listReportDeliveries(getTenantId(ctx), args.limit ?? 50);
     },
     // ===== Platform admin — ข้ามร้าน =====
@@ -51,6 +53,7 @@ export const bmsReportScheduleResolvers = {
     async bmsUpsertReportSubscription(_p: unknown, args: { input: UpsertReportSubscriptionInput }, ctx: any) {
       requireTenantAdmin(ctx);
       await requirePermission(ctx, "report.email");
+      await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.email");
       try {
         const sub = await upsertReportSubscription(getTenantId(ctx), args.input, String(requireAuth(ctx).author_id));
         return sub;
@@ -61,6 +64,7 @@ export const bmsReportScheduleResolvers = {
     async bmsSendTestReportNow(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
       await requirePermission(ctx, "report.email");
+      await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.email");
       try {
         const result = await sendTestDigest(getTenantId(ctx));
         await audit(ctx, "report.subscription.test", null, { overallStatus: result.overallStatus });

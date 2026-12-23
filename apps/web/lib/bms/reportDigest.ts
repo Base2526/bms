@@ -20,6 +20,7 @@ import { getTenantName } from "./platform";
 import { getStoreProfile, DEFAULT_EMAIL_THEME_COLOR } from "./storeProfile";
 import { parseRecipientList, invalidEmails, invalidSlackWebhookUrls, invalidLineUserIds } from "./reportRecipients";
 import { DEFAULT_STORE_TIMEZONE, isValidTimeZone, resolveStoreTimezone } from "./storeLocale";
+import { isBusinessModuleAccessAllowed } from "./businessModules";
 
 export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY";
 
@@ -570,6 +571,9 @@ export async function sendDigestForTenant(
   periodKey: string,
   opts: { isTest?: boolean } = {}
 ): Promise<{ results: ChannelResult[]; overallStatus: "SUCCESS" | "PARTIAL" | "FAILED" }> {
+  if (!(await isBusinessModuleAccessAllowed(tenantId, ["POS", "ORDERS"]))) {
+    throw new Error("เปิด POS หรือ Orders ก่อนส่งรายงานยอดขาย");
+  }
   const rawSub = await query<any>(`SELECT * FROM bms_report_subscriptions WHERE tenant_id = $1`, [tenantId]);
   const sub = rawSub.rows[0];
   if (!sub) throw new Error("ร้านนี้ยังไม่ได้ตั้งค่าระบบส่งรายงาน");

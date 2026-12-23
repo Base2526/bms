@@ -25,7 +25,7 @@ import GuideLinks from "@/components/learning/GuideLinks";
 import { useI18n } from "@/lib/i18nContext";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useBusinessModules } from "@/app/hooks/useBusinessModules";
-import { showsStockInsights } from "@/lib/bms/businessModuleCatalog";
+import { showsStockInsights, type BusinessModule } from "@/lib/bms/businessModuleCatalog";
 import styles from "./dashboard.module.css";
 import DashboardActions from "@/components/dashboard/DashboardActions";
 import SourceActionQueue from "@/components/dashboard/SourceActionQueue";
@@ -227,8 +227,12 @@ export default function Page() {
   const uiText = useUiText();
   const { t, lang } = useI18n();
   const { can, loading: permsLoading } = useBmsPermissions();
+  const moduleState = useBusinessModules();
+  const moduleShown = (module: BusinessModule) => moduleState.effective == null || moduleState.effective.includes(module);
+  const showCommerce = moduleShown("POS") || moduleShown("ORDERS");
+  const showCrm = moduleShown("CRM");
   // A shop that has not chosen its modules keeps every card.
-  const showInsights = showsStockInsights(useBusinessModules().effective);
+  const showInsights = showsStockInsights(moduleState.effective);
   const canViewReports = can("report.view");
   const canManageActions = can("action.manage");
   const shouldSkipReportQueries = permsLoading || !canViewReports;
@@ -243,7 +247,7 @@ export default function Page() {
   const { data: channelsData } = useQuery(Q_CHANNELS, {
     fetchPolicy: "cache-first",
     pollInterval: 60000,
-    skip: shouldSkipReportQueries || !showWholeShop,
+    skip: shouldSkipReportQueries || !showWholeShop || !showCrm,
   });
   const cfgByChannel: Record<string, any> = Object.fromEntries((channelsData?.bmsChannels || []).map((c: any) => [c.channel, c]));
   const healthByChannel: Record<string, any> = Object.fromEntries((channelsData?.bmsChannelHealth || []).map((h: any) => [h.channel, h]));
@@ -258,15 +262,15 @@ export default function Page() {
   const { data: alertsData } = useQuery(Q_ALERTS, {
     fetchPolicy: "cache-first",
     pollInterval: 120000,
-    skip: shouldSkipReportQueries || !showWholeShop,
+    skip: shouldSkipReportQueries || !showWholeShop || (!showCommerce && !showCrm),
   });
   const alerts = alertsData?.bmsOperationalAlerts;
-  const { data: inventoryLocationsData, error: inventoryLocationsError, loading: inventoryLocationsLoading, refetch: refetchInventoryLocations } = useQuery(Q_INVENTORY_LOCATIONS, { skip:shouldSkipReportQueries, notifyOnNetworkStatusChange:true });
+  const { data: inventoryLocationsData, error: inventoryLocationsError, loading: inventoryLocationsLoading, refetch: refetchInventoryLocations } = useQuery(Q_INVENTORY_LOCATIONS, { skip:shouldSkipReportQueries || !showInsights, notifyOnNetworkStatusChange:true });
   const { data: inventoryActionData, error: inventoryActionError, loading: inventoryActionLoading, refetch: refetchInventoryAction } = useQuery(Q_INVENTORY_ACTION, {
     variables:{locationId:inventoryLocationId},
     fetchPolicy: "cache-first",
     pollInterval: 120000,
-    skip: shouldSkipReportQueries,
+    skip: shouldSkipReportQueries || !showInsights,
     notifyOnNetworkStatusChange: true,
   });
   const inventoryAction = inventoryActionData?.bmsInventoryActionCenter;
@@ -274,7 +278,7 @@ export default function Page() {
     variables:{locationId:inventoryLocationId},
     fetchPolicy:"cache-first",
     pollInterval:120000,
-    skip:shouldSkipReportQueries,
+    skip:shouldSkipReportQueries || !showInsights,
     notifyOnNetworkStatusChange:true,
   });
   const inventoryAnomalies = inventoryAnomalyData?.bmsInventoryAnomalies;
@@ -441,25 +445,25 @@ export default function Page() {
           : "ซ่อนสรุปช่องทาง งานค้าง Action Center และสุขภาพ AI ที่ยังแยกตามสาขาไม่ได้"} />}
 
       <Row gutter={[8, 8]} style={{ marginBottom: 8 }}>
-        <Col xs={12} xl={6}>
+        {showCommerce && <Col xs={12} xl={6}>
           <KpiCard title={t("admin_dashboard.kpi_revenue_today")} value={baht(d?.revenueToday)} hint={t("admin_dashboard.kpi_revenue_total_hint", { value: baht(d?.revenueTotal) })} icon={<DollarOutlined />}
             href={today ? `/admin/reports?from=${today}&to=${today}&source=dashboard-kpi#sales-summary` : undefined} detailLabel={t("admin_dashboard.view_details")} />
-        </Col>
-        <Col xs={12} xl={6}>
+        </Col>}
+        {showCommerce && <Col xs={12} xl={6}>
           <KpiCard title={t("admin_dashboard.kpi_order_count")} value={d?.orderCount ?? 0} hint={t("admin_dashboard.kpi_order_hint", { completed, shipped })} icon={<ShoppingCartOutlined />}
             href={can("order.view") ? "/admin/orders" : undefined} detailLabel={t("admin_dashboard.view_details")} />
-        </Col>
-        <Col xs={12} xl={6}>
+        </Col>}
+        {showCrm && <Col xs={12} xl={6}>
           <KpiCard title={t("admin_dashboard.kpi_customer_count")} value={d?.customerCount ?? 0} hint={t("admin_dashboard.kpi_people_unit")} icon={<TeamOutlined />}
             href={can("customer.view") ? "/admin/customers" : undefined} detailLabel={t("admin_dashboard.view_details")} />
-        </Col>
+        </Col>}
         <Col xs={12} xl={6}>
           <KpiCard title={t("admin_dashboard.kpi_low_stock")} value={t("admin_dashboard.kpi_items_unit", { n: d?.lowStockCount ?? 0 })} hint={t("admin_dashboard.kpi_low_stock_hint")} icon={<InboxOutlined />}
             href={can("product.view") ? "/admin/products#low-stock" : undefined} detailLabel={t("admin_dashboard.view_details")} />
         </Col>
       </Row>
 
-      {showWholeShop && <><Text strong style={{ display: "block", marginBottom: 8 }}>{t("admin_dashboard.channel_status_heading")}</Text>
+      {showWholeShop && showCrm && <><Text strong style={{ display: "block", marginBottom: 8 }}>{t("admin_dashboard.channel_status_heading")}</Text>
       <div className={styles.channelGrid}>
         {channelStates.map((c) => {
           const clickable = c.tone !== "ok";
@@ -481,10 +485,11 @@ export default function Page() {
         })}
       </div></>}
 
-      <DashboardActions enabled={!shouldSkipReportQueries && showWholeShop && !d.restrictedToBranches} canManage={canManageActions} />
-      <SourceActionQueue enabled={!shouldSkipReportQueries && (can("payment.view") || can("order.view"))}
+      <DashboardActions enabled={!shouldSkipReportQueries && showWholeShop && !d.restrictedToBranches && (showCommerce || showCrm || showInsights)} canManage={canManageActions} />
+      <SourceActionQueue enabled={!shouldSkipReportQueries && showCommerce && (can("payment.view") || can("order.view"))}
         canManage={canManageActions} />
 
+      {showInsights ? <>
       <div className={styles.inventorySection} role="region" aria-label={lang === "en" ? "Inventory intelligence" : "วิเคราะห์สต็อก"}>
         <h2>{t("admin_dashboard.phase1_heading")}</h2>
         <Space wrap style={{ marginBottom: 8 }}>
@@ -733,13 +738,18 @@ export default function Page() {
         </Row>
         </>}
       </div>
+      </> : <Alert closable showIcon type="info" style={{ marginBottom: 8 }}
+        message={lang === "en" ? "Stock-only view" : "มุมมอง Stock-only"}
+        description={lang === "en"
+          ? "Basic stock levels and inventory reports are available. Turn on Inventory Insights to see forecasts, anomaly review, and reorder recommendations."
+          : "ดูยอดสต็อกพื้นฐานและรายงานสินค้าคงคลังได้ หากต้องการ forecast การตรวจสัญญาณผิดปกติ และคำแนะนำสั่งซื้อ ให้เปิด Inventory Insights"} />}
 
       {/* ===== ภาพรวมธุรกิจ — ดูเมื่อมีเวลา ไม่ใช่งานเร่งด่วน จึงลดน้ำหนักภาพลงด้วยพื้นหลังทึบกว่า ===== */}
       <div style={{ background: "var(--app-surface-2)", border: "1px solid var(--app-border)", borderRadius: 12, padding: 12, marginTop: 12 }}>
         <Text strong style={{ display: "block", marginBottom: 8, fontSize: 12.5 }}>{t("admin_dashboard.business_overview")}</Text>
 
         <Row gutter={[8, 8]}>
-          <Col xs={24} lg={16}>
+          {showCommerce && <Col xs={24} lg={16}>
             <Card title={t("admin_dashboard.sales_7d")} loading={loading} style={{ borderRadius: 10 }} className={styles.compactCard}>
               <div className={styles.salesChart} style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 90, paddingTop: 4 }}>
                 {(d?.salesDaily || []).map((x: any) => (
@@ -761,19 +771,19 @@ export default function Page() {
                 ))}
               </div>
             </Card>
-          </Col>
+          </Col>}
 
           <Col xs={24} lg={8}>
             <Card title={t("admin_dashboard.business_summary")} loading={loading} style={{ borderRadius: 10, height: "100%" }} className={styles.compactCard}>
               <Space direction="vertical" size={4} style={{ width: "100%", fontSize: 12 }}>
-                <div className={styles.statRow}>
+                {showCommerce && <div className={styles.statRow}>
                   <Text type="secondary">{t("admin_dashboard.total_revenue")}</Text>
                   <Text strong>{baht(d?.revenueTotal)}</Text>
-                </div>
-                <div className={styles.statRow}>
+                </div>}
+                {showCrm && <div className={styles.statRow}>
                   <Text type="secondary">{t("admin_dashboard.customers_label")}</Text>
                   <Text strong><TeamOutlined /> {Number(d?.customerCount ?? 0).toLocaleString()}</Text>
-                </div>
+                </div>}
                 <div className={styles.statRow}>
                   <Text type="secondary">{t("admin_dashboard.kpi_low_stock")}</Text>
                   <Text strong>{Number(d?.lowStockCount ?? 0).toLocaleString()}</Text>
@@ -781,7 +791,7 @@ export default function Page() {
                 <Space wrap size={6} style={{ marginTop: 2 }}>
                   <Link href="/admin/reports"><Button size="small">{uiText("admin_ui.en_reports_88bc3")}</Button></Link>
                   <Link href="/admin/products"><Button size="small">{uiText("admin_ui.en_products_fe0a0")}</Button></Link>
-                  <Link href="/admin/customers"><Button size="small">{uiText("admin_ui.en_customers_035ea")}</Button></Link>
+                  {showCrm && <Link href="/admin/customers"><Button size="small">{uiText("admin_ui.en_customers_035ea")}</Button></Link>}
                 </Space>
               </Space>
             </Card>
@@ -789,7 +799,7 @@ export default function Page() {
         </Row>
 
         <Row gutter={[8, 8]} style={{ marginTop: 8 }}>
-          <Col xs={24} lg={14}>
+          {showCommerce && <Col xs={24} lg={14}>
             <Card title={t("admin_dashboard.top_products")} loading={loading} style={{ borderRadius: 10 }} className={styles.compactCard}>
               <Table
                 rowKey="sku"
@@ -805,8 +815,8 @@ export default function Page() {
                 ]}
               />
             </Card>
-          </Col>
-          <Col xs={24} lg={10}>
+          </Col>}
+          {showCrm && <Col xs={24} lg={10}>
             <Card title={t("admin_dashboard.top_customers")} loading={loading} style={{ borderRadius: 10 }} className={styles.compactCard}>
               <Table
                 rowKey="id"
@@ -829,7 +839,7 @@ export default function Page() {
                 ]}
               />
             </Card>
-          </Col>
+          </Col>}
         </Row>
 
         {showWholeShop && <Row gutter={[8, 8]} style={{ marginTop: 8 }}>

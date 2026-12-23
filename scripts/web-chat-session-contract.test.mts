@@ -62,12 +62,16 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
   const source = readFileSync(new URL("../apps/web/app/api/bms/web/webhook/[tenantId]/route.ts", import.meta.url), "utf8");
   const calls: any[] = [];
   const claimed = new Set<string>();
+  let crmEnabled = true;
   const mocks: Record<string, any> = {
     "next/server": { NextResponse: { json: (data: unknown, options: unknown) => ({ data, options }) } },
     "crypto": require("node:crypto"),
     "@/lib/bms/webChatSession": await import("../apps/web/lib/bms/webChatSession.ts"),
     "@/lib/bms/pipeline": { runPipeline: async (...args: any[]) => { calls.push(args); return { reply: "FAKE reply", quality: {} }; } },
     "@/lib/bms/channels": { getChannel: async () => null },
+    "@/lib/bms/businessModules": { isBusinessModuleAccessAllowed: async (_tenant: string, required: string[]) => {
+      assert.equal(required.join(), "CRM"); return crmEnabled;
+    } },
     "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) },
     "@/lib/bms/webhookBody": { readBoundedWebhookText },
     "@/lib/bms/inbox": { logConversation: async (...args: any[]) => { calls.push(args); } },
@@ -90,6 +94,11 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
     exports.POST(new Request("https://example.test/api/bms/web/webhook/tenant-a", {
       method: "POST", headers, body: JSON.stringify(body),
     }), { params: { tenantId } });
+  crmEnabled = false;
+  const closed = await post({ message: "hello", sessionId: "legacy", messageId: "one" });
+  assert.equal(closed.options.status, 404);
+  assert.equal(calls.length + claimed.size, 0, "a shop without CRM starts no conversation (10.179)");
+  crmEnabled = true;
   const first = await post({ message: "hello", sessionId: "legacy", messageId: "one" });
   assert.equal(first.data.reply, "FAKE reply");
   assert.equal(first.data.sessionReset, true);

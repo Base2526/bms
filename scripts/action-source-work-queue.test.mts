@@ -106,6 +106,7 @@ test("GraphQL work queue derives branches and source permissions from the staff 
     "@/lib/bms/permissions": {
       requirePermission: async (_ctx: any, permission: string) => { if (permission === "order.view") throw new Error("FORBIDDEN"); },
       loadPermissions: async () => new Set(["payment.view"]),
+      requireBusinessModules: async () => undefined, hasBusinessModules: async () => true,
     },
     "@/lib/bms/audit": {}, "@/lib/bms/auditTimeline": {}, "@/lib/bms/platform": {},
     "@/lib/bms/actionCenter": {
