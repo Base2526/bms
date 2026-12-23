@@ -4204,6 +4204,7 @@ const th = {
     purpose_etax: "ส่ง e-Tax เมื่อมีผู้ให้บริการลงนามและนำส่งที่ผ่านการตรวจสอบแล้ว",
     purpose_inventory_intelligence_maintenance: "เทียบยอดคาดการณ์กับยอดขายจริงของแต่ละสาขา ไม่ย้ายสต็อกและไม่สร้างใบสั่งซื้อ",
     purpose_tax_request_email: "ส่งสำเนาใบกำกับภาษีที่ยืนยันแล้วทางอีเมล",
+    purpose_order_status_email: "ส่งอีเมลแจ้งสถานะออร์เดอร์ที่ยังค้างอยู่ให้ลูกค้า",
     purpose_followups: "นัดและส่งข้อความติดตามลูกค้าที่เงียบไป แล้วบันทึกผล",
     purpose_carrier_tracking_sync: "อัปเดตสถานะพัสดุ Flash และ Kerry",
     when_frequent: "ทุก 15 นาที",

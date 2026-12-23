@@ -30,7 +30,7 @@ import { isCarrier, type Carrier } from "./carriers/constants";
 import { quoteShipping, type ShippingFeeSource } from "./shippingRates";
 import type { PoolClient } from "pg";
 import { restaurantOrderItemsInTx, readRestaurantItemSnapshot, type RestaurantItemSnapshot } from "./restaurantItemSnapshots";
-import { notifyOrderStatusEmail } from "./orderNotify";
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { notifyOrderActionCommitted } from "./orderActionNotify";
 import { applyCouponInTx, releaseCouponForOrdersInTx, releaseCustomerCouponReservationsInTx, reserveCustomerCouponInTx } from "./coupons";
 import {
@@ -2170,6 +2170,7 @@ export async function packOrder(tenantId: string, orderId: string, actor = "syst
       createdKitchenTickets = true;
     }
     await auditOrderTransitionInTx(client, tenantId, actor, "order.pack", orderId);
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "packing");
     await client.query("COMMIT");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2177,7 +2178,7 @@ export async function packOrder(tenantId: string, orderId: string, actor = "syst
   } finally {
     client.release();
   }
-  void notifyOrderStatusEmail(tenantId, orderId, "packing");
+  void deliverOrderStatusEmails(tenantId, orderId);
   if (createdKitchenTickets) {
     await notifyOrderActionCommitted({ tenantId, orderId, kind: "KITCHEN_TICKETS_CREATED" });
   }
@@ -2197,6 +2198,7 @@ export async function completeOrder(tenantId: string, orderId: string, actor = "
     ok = Boolean(updated.rowCount);
     if (!ok) { await client.query("ROLLBACK"); return false; }
     await auditOrderTransitionInTx(client, tenantId, actor, "order.complete", orderId);
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "completed");
     await client.query("COMMIT");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2204,7 +2206,7 @@ export async function completeOrder(tenantId: string, orderId: string, actor = "
   } finally {
     client.release();
   }
-  if (ok) void notifyOrderStatusEmail(tenantId, orderId, "completed");
+  if (ok) void deliverOrderStatusEmails(tenantId, orderId);
   return ok;
 }
 
@@ -2266,8 +2268,9 @@ export async function shipOrder(tenantId: string, orderId: string, actor = "syst
       await client.query("ROLLBACK");
       return false;
     }
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "shipped");
     await client.query("COMMIT");
-    void notifyOrderStatusEmail(tenantId, orderId, "shipped");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2318,8 +2321,9 @@ export async function markRetailPickupReady(tenantId: string, orderId: string, a
        VALUES($1,$2,'order.retail_pickup_ready',$3,'{}'::jsonb,$4)`,
       [tenantId, actor, orderId, `order.retail_pickup_ready:${orderId}`]
     );
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "ready");
     await client.query("COMMIT");
-    void notifyOrderStatusEmail(tenantId, orderId, "ready");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2366,8 +2370,9 @@ export async function handoverRetailPickup(tenantId: string, orderId: string, ac
        VALUES($1,$2,'order.retail_pickup_handover',$3,$4::jsonb,$5)`,
       [tenantId, actor, orderId, JSON.stringify({ proofMethod }), `order.retail_pickup_handover:${orderId}`]
     );
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "shipped");
     await client.query("COMMIT");
-    void notifyOrderStatusEmail(tenantId, orderId, "shipped");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2432,10 +2437,11 @@ export async function returnOrder(tenantId: string, orderId: string, actor = "sy
     await reverseCreditForOrderInTx(client, tenantId, orderId);
     await reopenRestockSubscriptionsForOrders({ orderIds: [orderId], client });
     await auditOrderTransitionInTx(client, tenantId, actor, "order.return", orderId);
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "returned");
 
     await client.query("COMMIT");
     await markRestockSubscriptionsReadyForOrders([orderId]);
-    void notifyOrderStatusEmail(tenantId, orderId, "returned");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2504,10 +2510,13 @@ export async function cancelOrderInTx(
     return true;
 }
 
-/** งานหลัง commit แยกไว้ให้ workflow ที่ยกเลิก order ใน transaction ใหญ่กว่าเรียกซ้ำได้ */
+/**
+ * งานหลัง commit แยกไว้ให้ workflow ที่ยกเลิก order ใน transaction ใหญ่กว่าเรียกซ้ำได้ ·
+ * ผู้เรียกต้อง enqueueOrderStatusEmailInTx(..., "cancelled") ก่อน COMMIT เอง ถ้าต้องแจ้งลูกค้า
+ */
 export async function afterOrderCancellationCommitted(tenantId: string, orderId: string): Promise<void> {
   await markRestockSubscriptionsReadyForOrders([orderId]);
-  void notifyOrderStatusEmail(tenantId, orderId, "cancelled");
+  void deliverOrderStatusEmails(tenantId, orderId);
 }
 
 /**
@@ -2546,6 +2555,7 @@ export async function cancelOrder(tenantId: string, orderId: string, actor = "sy
       return false;
     }
 
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "cancelled");
     await client.query("COMMIT");
     await afterOrderCancellationCommitted(tenantId, orderId);
     return true;

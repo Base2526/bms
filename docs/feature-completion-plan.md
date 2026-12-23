@@ -32,7 +32,7 @@ closed.** “Repository progress” is the 2026-11-17 review snapshot; it is not
 | C | Money, stock and order integrity | Existing service and pure/DB contract suites identified; shipment audit moved into its transaction | Restored DB races, replay/rollback, backup restore and shipment-create idempotency policy |
 | D | Retail web cart and pickup | Server-reviewed variant/pack cart, branch pickup selection, staff ready/handover/email and signed checkout are in source | `10.160`–`10.161` DB/browser/provider proof, uncollected-order policy and end-to-end branch pilot |
 | E | Branch pricing | Base/pack branch overrides, promotion windows, return snapshots and `10.116` dated branch prices exist in source | Isolated DB/browser proof, cross-channel satang tests and target rollout |
-| F | Restaurant counter and notifications | Pickup email templates/queue code exist; report digest now dispatches hourly for local send hours | Apply migrations, durable status-email retry, printer/display tests and branch pilot |
+| F | Restaurant counter and notifications | Pickup email templates/queue code exist; report digest now dispatches hourly for local send hours | Apply migrations (status-email queue is `10.181`), live mail provider test, printer/display tests and branch pilot |
 | G | Mobile and desktop POS | Native suites exist; code and packaging work is active | Signed builds, reconnect/replay, device and OS hardware matrix |
 | H | External providers and delivery | Adapter scaffolds and capability gates exist | Contracts, verified signatures, sandbox/shadow/live reconciliation and carrier booking policy |
 | I | Tax, finance, pharmacy and operations | e-Tax cron now uses central auth/history and reports partial failure; regulated workflows remain gated | Isolated DB/clinical/finance checks, licensed pharmacist, real sender/provider and branch pilots |
@@ -230,9 +230,9 @@ has code and migrations `10.112`–`10.113`:
 verify issuance after sale, same-number replay, kitchen ready/undo, void, public-board redaction,
 display windows and hardware. SMS/LINE queue calling is separate provider work.
 
-Order-status email is currently fire-and-forget after commit. A provider failure can lose a
-notification without retry; a durable outbox and replay/duplicate-send policy need design and DB
-tests before calling delivery reliable.
+Order-status email is queued with the status change since `10.181`, with bounded retry and no automatic
+resend after an uncertain result ([order.md](business/order.md)). It is tested on a throwaway database
+only: a live provider, and what staff do with an uncertain message, are still open.
 
 Exit: customer and operator can complete each workflow end to end on desktop and mobile browser
 widths, with DB race/rollback evidence and no invented payment or fulfillment state.
@@ -426,8 +426,8 @@ counter, `P3` depends on provider authority, `P4` is regulated, `P5` is pilot qu
 
 **[22] Make status email durable and qualify tax-PDF/SMTP delivery.**
 
-- Convert fire-and-forget order-status email to a committed outbox with explicit retry and
-  uncertain-send reconciliation; define a stable message key and bounded backoff. Confirm all
+- Done in source (`10.181`): committed order-status outbox, bounded backoff, uncertain sends held.
+  Still open: a staff view or resend for `UNKNOWN`/`FAILED` messages (owner decision). Confirm all
   `10.114` pickup templates on the target before enabling the caller.
 - With a verified sender, exercise success, timeout, provider rejection, retry and duplicate
   prevention for status emails and `10.58` invoice PDFs; apply `10.59` before SMTP logging. Exit

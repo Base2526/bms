@@ -52,7 +52,7 @@ function shipmentHarness(fulfillmentType: string | null, orderStatus = "PACKING"
     "@/lib/db": { getClient: async () => client, query: async () => { throw new Error("Unexpected pool query"); } },
     "./orderShippingStock": stockModule.exports,
     "./tenant": { beginTenantTx: async () => {} },
-    "./orderNotify": { notifyOrderStatusEmail: async () => { calls.emails++; } },
+    "./orderNotify": { enqueueOrderStatusEmailInTx: async () => { calls.emails++; }, deliverOrderStatusEmails: async () => {} },
     "./carriers": { getCarrierClient: () => null },
     "./carriers/safeCall": { runCarrierCall: async () => { throw new Error("Unexpected carrier call"); } },
     "./shippingMaster": {

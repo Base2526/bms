@@ -16,6 +16,7 @@
 
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { afterOrderCancellationCommitted, cancelOrderInTx } from "./orders";
 import { maskPhoneForDevice } from "./phoneMask";
 
@@ -560,6 +561,7 @@ export async function closeDeposit(input: {
       [input.tenantId, input.actorUserId, input.orderId,
         JSON.stringify({ outcome: input.outcome, reason, depositPaid: Number(dep.deposit_paid) })]
     );
+    await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
     await client.query("COMMIT");
     await afterOrderCancellationCommitted(input.tenantId, input.orderId);
 

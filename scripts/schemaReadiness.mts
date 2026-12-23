@@ -767,6 +767,14 @@ export const MIGRATIONS: Migration[] = [
     needs: ["voided_at", "voided_by", "void_reason"].map(name => ({ kind: "column" as const, table: "bms_payroll_employee_rates", name })),
   },
   {
+    file: "10.181__bms_order_status_email_outbox.sql",
+    impact: "Orders still change status, but no customer is emailed about it: every status email is queued in this table first",
+    needs: [
+      { kind: "table", name: "bms_order_status_emails" },
+      tenantPolicy("bms_order_status_emails"),
+    ],
+  },
+  {
     file: "10.173__bms_restaurant_launch_planning.sql",
     impact: "Every store profile and storefront product read selects storefront_theme_color, so /shop and shop settings fail; campaign and restaurant planning pages need the planning columns and tables",
     needs: [

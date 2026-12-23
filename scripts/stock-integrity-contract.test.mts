@@ -453,7 +453,8 @@ for (const scenario of ["missing allocation", "partial allocation", "lot mismatc
       assertNoActiveSalesTaxDocumentInTx: async () => {}, ...orderLots,
       recordOrderMovements: async () => { state.movements++; }, releasePointsForOrdersInTx: async () => {},
       reverseCreditForOrderInTx: async () => {}, reopenRestockSubscriptionsForOrders: async () => {},
-      markRestockSubscriptionsReadyForOrders: async () => {}, notifyOrderStatusEmail: async () => {},
+      markRestockSubscriptionsReadyForOrders: async () => {},
+      enqueueOrderStatusEmailInTx: async () => {}, deliverOrderStatusEmails: async () => {},
       auditOrderTransitionInTx: async () => {},
     };
     const service: any = {};

@@ -1,5 +1,16 @@
 # Database
 
+## Order status email queue (`10.181`)
+
+`bms_order_status_emails` holds one row per committed order status change that should reach a customer: order, status key,
+transaction time, delivery status, attempts, next attempt, a coded error and the provider message id. No address and no message text
+is stored. Unique on `(tenant_id, order_id, status_key, transitioned_at)`; RLS is forced and fails closed; the application role may
+insert the first three columns, update delivery columns only, and never delete. Rows leave with their order or tenant. The insert
+runs in a savepoint inside the order transaction, so a missing table or a failed insert loses the email, not the order change.
+Declared in schema-readiness: without it no status email is sent. Additive and safe to run twice; it changes no existing row. To go
+back, return to the previous code first, then drop the table (unsent messages are lost). Rules:
+[order.md](../business/order.md).
+
 ## Voided pay rates (`10.180`)
 
 Adds `voided_at`, `voided_by` and `void_reason` to `bms_payroll_employee_rates`. A mistaken rate is voided with a reason, never edited

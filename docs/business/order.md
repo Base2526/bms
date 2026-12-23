@@ -57,12 +57,28 @@ available; new writes set the event timestamp in the state-change transaction.
 `completeOrder`/`cancelOrder`/`returnOrder` in `lib/bms/orders.ts`, plus the two other places an
 order can reach `PAID`/`SHIPPED`/`COMPLETED` outside those functions (`confirmPayment()` in
 `lib/bms/payments.ts`, and `createShipment()`/`setShipmentStatus()` in `lib/bms/shipping.ts`) —
-fires `notifyOrderStatusEmail()` (`lib/bms/orderNotify.ts`) after its `COMMIT`. The hook lives in the
-shared service layer, not at each GraphQL/REST/AI-tool call site, so every caller gets it for free
-and none can forget to wire it. It is fire-and-forget and swallows all its own errors (missing
-`bms_customers.email` is the common case — most customers come from chat channels and never provide
-one — and is treated as a normal skip, not a failure); an email/SendGrid outage can never block or
-roll back an order-status change. Templates live in the existing global `email_templates` table
+queues one email in the same transaction (`enqueueOrderStatusEmailInTx()`, `lib/bms/orderNotify.ts`,
+`10.181`) and tries to send it after `COMMIT`. The hook lives in the shared service layer, not at each
+GraphQL/REST/AI-tool call site. A customer without an email address is a normal skip: most come from
+chat channels and never provide one. A broken queue or mail provider can never block or roll back an
+order-status change. How delivery behaves:
+
+- A rolled back change leaves no message. The same status reached again later is a new message; the
+  same status queued twice inside one change is one message.
+- One worker claims a message before calling the provider, so two workers never send it twice, and one
+  order's messages go out in order.
+- **Definitely not accepted** (provider busy, never connected): tried again after 1 min, 5 min, 30 min
+  and 2 h, five attempts in all, then `FAILED`. The scheduled job runs every 15 minutes, so a retry may
+  wait that long.
+- **Refused or not configured:** `FAILED` at once.
+- **Result unknown** (timeout or dropped connection after the request, or a worker that died while
+  sending): `UNKNOWN`, never sent again by itself. There is no staff screen or resend button for these
+  yet.
+- Skipped, not sent: older than 24 hours, a retry overtaken by a newer status of the same order, or a
+  customer whose address is gone. The address and text are read when sending and not stored in the queue.
+- `SENT` means the provider accepted the message, not that it reached the mailbox.
+
+Without `10.181` orders still work but no status email is sent. Templates live in the existing global `email_templates` table
 (keys `order.paid`/`order.packing`/`order.shipped`/`order.completed`/`order.cancelled`/
 `order.returned`, seeded in both `th`/`en` locale by migration `7.19`), personalized per tenant at
 render time via `getStoreProfile()`/`getTenantName()`.
@@ -93,7 +109,7 @@ and shows the branch and recorded ready status. Staff with `order.ship` explicit
 `PACKING` order ready after checking its reservation; handover requires them to verify the
 presented order reference and confirm again. Only handover consumes reserved stock and records
 an attributed `ORDER_CODE` attestation in the order transaction. After the ready commit, a
-bilingual status email is attempted for customers with an email address (`10.161`); delivery is
+bilingual status email is queued for customers with an email address (`10.161`); delivery is
 best-effort, and checkout remains the recorded status source. Cancellation before handover
 releases reservation; return after handover uses the shared order return path. This source
 workflow still needs DB/browser proof and a branch pilot before public availability claims.
