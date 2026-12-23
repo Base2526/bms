@@ -22,7 +22,6 @@ import { getGoLiveReadiness } from "../apps/web/lib/bms/goLiveReadiness.ts";
 import { publishProduct } from "../apps/web/lib/bms/productConfiguration.ts";
 import { adjustStock, getProductBySku, listLowStock, listProducts, listSellableProducts, resolveSellableProduct, setReorderPoint, upsertProduct } from "../apps/web/lib/bms/products.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
-import { createOrder } from "../apps/web/lib/bms/orders.ts";
 import { upsertLocation } from "../apps/web/lib/bms/locations.ts";
 import { ALL_TOOLS } from "../apps/web/lib/bms/tools/catalog.ts";
 
