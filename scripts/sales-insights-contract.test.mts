@@ -189,9 +189,14 @@ test("real tool registry and runtime reject customer, missing permission, missin
     assert.equal(customer.result.ok, false);
     const noSession = await __toolLoopTest.runApproved({ tool, execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture" }, input: {} }, deps);
     assert.equal(noSession.result.ok, false);
-    const noPermission: ExecCtx = { tenantId: "tenant-a", surface: "staff", actor: "fixture", ctx: { scope: "admin", admin: { id: "1" }, __bmsPerms: new Set() } };
+    const noPermission: ExecCtx = { tenantId: "tenant-a", surface: "staff", actor: "fixture", ctx: { scope: "admin", admin: { id: "1", tenant_id: "tenant-a" }, __bmsPerms: new Set(),
+      __bmsModuleAccess: { "tenant-a": Promise.resolve({ enforced: false, modules: [] }) } } };
     assert.equal((await __toolLoopTest.runApproved({ tool, execCtx: noPermission, input: {} }, deps)).result.ok, false);
     const authorized: ExecCtx = { ...noPermission, ctx: { ...noPermission.ctx, __bmsPerms: new Set(["report.view"]) } };
+    const closed = await __toolLoopTest.runApproved({ tool, input: {}, execCtx: { ...authorized,
+      ctx: { ...authorized.ctx, __bmsModuleAccess: { "tenant-a": Promise.resolve({ enforced: true, modules: ["PURCHASING"] }) } } } }, deps);
+    assert.equal(closed.result.ok, false);
+    assert.match(closed.trace.summary, /POS \/ ORDERS/, "a shop without sales modules is refused");
     const unknown = await __toolLoopTest.runApproved({ tool, execCtx: authorized, input: { tenantId: "other-tenant" } }, deps);
     assert.equal(unknown.result.ok, false);
     assert.match(unknown.trace.summary, /tenantId/);

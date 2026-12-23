@@ -143,7 +143,7 @@ test("menu guards match the read gate of the page they open", () => {
   assert.match(posSetupPage, /\{\(canPins \|\| canStaff\) && \(/);
   assert.match(posSetupPage, /onConfirm=\{\(\) => savePin\(\{ id: c\.id, label: c\.name \|\| c\.email \}, null\)\}/);
   assert.match(posSetupPage, /onConfirm=\{\(\) => toggleMode\(c\.id, !v\)\}/);
-  assert.match(posResolver, /if \(!\(await loadPermissions\(ctx\)\)\.has\("pos\.pin\.manage"\)\) \{\s*await requirePermission\(ctx, "pos\.staff\.manage"\)/);
+  assert.match(posResolver, /async bmsPosStaff\([^)]*\) \{\s*await requirePermission\(ctx, \(await loadPermissions\(ctx\)\)\.has\("pos\.pin\.manage"\) \? "pos\.pin\.manage" : "pos\.staff\.manage"\);/);
   for (const permission of ["pos.device.manage", "pos.pin.manage", "pos.staff.manage", "support.logs.view"]) {
     assert.ok(routesOf(buildAdminNavigation(withPermissions([permission]), "SHOP")).includes("/admin/pos-devices"),
       `${permission} cannot reach the POS setup view it can read`);
