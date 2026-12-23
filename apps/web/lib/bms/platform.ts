@@ -193,6 +193,11 @@ const PURGE_PAYROLL = [
   "bms_payroll_events", "bms_payroll_run_lines", "bms_payroll_runs", "bms_payroll_time_entries",
   "bms_payroll_employee_rates", "bms_payroll_holidays", "bms_payroll_rule_sets",
 ] as const;
+/** Buffet evidence points at production rows, so it leaves before operations. */
+const PURGE_BUFFET = [
+  "bms_buffet_requests", "bms_buffet_admissions", "bms_buffet_entries", "bms_buffet_stock_links", "bms_buffet_run_packages", "bms_buffet_runs",
+  "bms_buffet_plan_versions", "bms_buffet_plans", "bms_buffet_package_versions", "bms_buffet_packages",
+] as const;
 const PURGE_BEFORE_SHARED_PARENTS = [
   // Sales, returns, credit and tax evidence
   "bms_sales_quotation_lines", "bms_sales_quotations",
@@ -247,7 +252,7 @@ const PURGE_BEFORE_SHARED_PARENTS = [
 async function deleteTenantRows(client: PoolClient, tenantIds: string[]): Promise<void> {
   if (!tenantIds.length) return;
   // Confirmed time keeps the roster it came from, so payroll leaves before operations.
-  for (const table of PURGE_PAYROLL) await client.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
+  for (const table of [...PURGE_PAYROLL, ...PURGE_BUFFET]) await client.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
   // H records restrict lot and task deletion; only authorized whole-tenant purge removes them.
   for (const table of ['bms_operation_quality_events','bms_operation_quality_decisions','bms_operation_lot_holds','bms_operation_quality_cases'])
     await client.query(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, [tenantIds]);
