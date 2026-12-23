@@ -53,11 +53,11 @@ fails on it.
 | F16-1 | Clearing a pack price leaves an active product at 0 baht | `lib/bms/productPacks.ts` | P1 | saving or deleting a unit re-checks that a product on sale still has a price | `stock-first-db-contract` (failed first) | VERIFIED |
 | F16-2 | A switched-off, unpriced size is still quoted and orderable at 0 baht | `lib/bms/{stock,products,orders}.ts` | P1 | switched-off sizes are left out of search, stock answers, storefront and customer orders; an order, quote or go-live check treats an unset price as missing, not 0 | `stock-first-db-contract` (failed first) | VERIFIED |
 | F16-3 | Opening-stock file drops a row with a quantity but no SKU | `lib/bms/openingStockTemplate.ts` | P2 | the row is kept and reported as missing its SKU | `stock-first-contract` | VERIFIED |
-| F15-1 | A branch-restricted user sees other branches' pay | `lib/bms/payroll.ts` `payrollWorkspace` | P1 | | | TODO (reported) |
-| F15-2 | Monthly staff who left are paid with no warning | `lib/bms/payrollCalc.ts` | P1 | | | TODO (reported) |
-| F15-3 | Entries can change while a month is being approved | `lib/bms/payroll.ts` `assertMonthOpen` | P1 | | | TODO (reported) |
-| F15-4 | OT is worked out per entry, so a split shift earns none | `lib/bms/payrollCalc.ts` | P1 | | | TODO (reported) |
-| F15-5 | Second-approver rule can be passed by recomputing | `lib/bms/payroll.ts` | P2 | | | TODO (reported) |
+| F15-1 | A branch-restricted user sees other branches' pay | `lib/bms/payroll.ts` `payrollWorkspace` | P1 | rates follow the user's own branches; the all-branch run is hidden from branch-restricted users | `payroll-db-contract` | VERIFIED |
+| F15-2 | Monthly staff who left are paid with no warning | `lib/bms/payrollCalc.ts` | P1 | a visible, non-blocking warning; the salary itself is unchanged because BMS stores no leaving date | `payroll-contract` (failed first) | VERIFIED |
+| F15-3 | Entries can change while a month is being approved | `lib/bms/payroll.ts` `assertMonthOpen` | P1 | entries, rates, holidays, computing and approving take the same month lock, in one order | `payroll-db-contract` | VERIFIED |
+| F15-4 | OT is worked out per entry, so a split shift earns none | `lib/bms/payrollCalc.ts` | P1 | OT is counted over the work date; older drafts must be recomputed | `payroll-contract` (failed first) | VERIFIED |
+| F15-5 | Second-approver rule can be passed by recomputing | `lib/bms/payroll.ts` | P2 | the last person who computed the run cannot approve it | `payroll-db-contract` | VERIFIED |
 | F15-6 | Closing a branch leaves unconfirmed entries stuck | `lib/bms/payroll.ts` | P3 | | | TODO (reported) |
 | F13-1 | Three reads of the `10.176` tables run without tenant context | `lib/bms/{products,stock,restockSubscriptions}.ts` | P2 | | | TODO (reported) |
 | X-1 | A `DATE` goes through JS `Date` and can shift one day | `lib/bms/{inventoryIntelligence,lots}.ts` | P2 | `pgDateText` reads local calendar fields in dashboard, reports, delivery, refunds, retention, lots and pharmacy | `bangkok-date-key-contract` | VERIFIED |

@@ -8,8 +8,8 @@
 // - MONTHLY basis: hourly = monthly rate / monthlyDivisorDays / standard hours. The monthly
 //                  rate is paid once for the month; holiday regular minutes earn an extra
 //                  holidayWorkMonthlyBps on top of it.
-// - Minutes beyond the standard day are OT: workdayOtBps on a workday, holidayOtBps on a
-//   holiday. When otRequiresApproval is on, OT on an entry without approval is reported as
+// - Minutes beyond the standard day are OT, counted over the whole work date in time order, so a
+//   split shift earns OT too: workdayOtBps on a workday, holidayOtBps on a holiday. When otRequiresApproval is on, OT on an entry without approval is reported as
 //   unapproved and is not paid.
 // The defaults a shop types are its own policy. BMS does not certify them as compliant
 // with any labour law; a responsible person approves the rule set before use.
@@ -37,7 +37,7 @@ export type PayrollInput = {
   rates: PayrollRate[];
   entries: PayrollEntry[];
 };
-export type PayrollIssue = "NO_RATE" | "RATE_CHANGED_IN_PERIOD" | "UNCONFIRMED_ENTRIES" | "OT_NOT_APPROVED" | "INVALID_ENTRY_TIME";
+export type PayrollIssue = "NO_RATE" | "RATE_CHANGED_IN_PERIOD" | "UNCONFIRMED_ENTRIES" | "OT_NOT_APPROVED" | "INVALID_ENTRY_TIME" | "NO_TIME_RECORDED";
 export const BLOCKING_PAYROLL_ISSUES: readonly PayrollIssue[] = ["NO_RATE", "RATE_CHANGED_IN_PERIOD", "UNCONFIRMED_ENTRIES", "INVALID_ENTRY_TIME"];
 export type PayrollLine = {
   userId: string; name: string; locationId: string | null; payBasis: PayBasis | null; rateMinor: string | null;
@@ -142,16 +142,21 @@ export function calculatePayroll(input: PayrollInput): PayrollResult {
       if (startRate || (startsMidMonth && (workedBefore || rate.payBasis === "MONTHLY"))) issues.add("RATE_CHANGED_IN_PERIOD");
     }
     let regular = 0, workdayOt = 0, holiday = 0, holidayOt = 0, unapproved = 0;
-    for (const entry of confirmed) {
+    const workedOnDay = new Map<string, number>();
+    for (const entry of [...confirmed].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.id.localeCompare(b.id))) {
       const worked = entryWorkedMinutes(entry);
       if (worked == null) { issues.add("INVALID_ENTRY_TIME"); continue; }
-      const reg = Math.min(worked, rules.standardMinutesPerDay);
+      const earlier = workedOnDay.get(entry.workDate) ?? 0;
+      workedOnDay.set(entry.workDate, earlier + worked);
+      const reg = Math.min(worked, Math.max(0, rules.standardMinutesPerDay - earlier));
       const over = worked - reg;
       const paidOver = rules.otRequiresApproval && !entry.otApproved ? 0 : over;
       if (over > paidOver) { unapproved += over - paidOver; issues.add("OT_NOT_APPROVED"); }
       if (entry.dayType === "HOLIDAY") { holiday += reg; holidayOt += paidOver; }
       else { regular += reg; workdayOt += paidOver; }
     }
+    // A monthly salary is still owed, but a person who already left looks exactly like this: ask.
+    if (rate?.payBasis === "MONTHLY" && inScope(rate.locationId) && !mine.length) issues.add("NO_TIME_RECORDED");
     let base: bigint | null = null, otAmount: bigint | null = null, holidayAmount: bigint | null = null, holidayOtAmount: bigint | null = null;
     if (rate) {
       const r = BigInt(rate.rateMinor);
