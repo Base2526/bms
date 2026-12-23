@@ -32,7 +32,7 @@ CREATE TABLE bms_store_profile (tenant_id uuid PRIMARY KEY,
   shipping_mode text, shipping_origin_province text, shipping_origin_postcode text,
   shipping_zone_rates jsonb, shipping_weight_tiers jsonb, email_theme_color text, email_footer_text text,
   barcode_master_contribution_enabled boolean, province_code text, district_code text,
-  subdistrict_code text, province text, district text, subdistrict text, postcode text);
+  subdistrict_code text, province text, district text, subdistrict text, postcode text, storefront_theme_color text);
 
 INSERT INTO bms_tenants VALUES
   ('11111111-1111-4111-8111-111111111111', 'FAKE Checkout Shop'),
