@@ -11,7 +11,7 @@
 > coupon/promotion references และสี public storefront. ยังต้อง apply migration `10.173` ก่อน Web code;
 > ไม่มีหลักฐาน production deployment หรือการส่ง marketing channel อื่น.
 
-> งานช่องว่างการบริหารร้านอาหาร/คาเฟ่ (`10.174`–`10.175`, branch `codex/restaurant-management-gaps-20261221`,
+> งานช่องว่างการบริหารร้านอาหาร/คาเฟ่ (`10.174`–`10.175`, merge แล้วใน #498 และแก้เพิ่มใน #499,
 > 21 ธ.ค. 2026): เงินเดือน/OT, ตัวกรองแคมเปญ + คูปอง + ผลรายแคมเปญ, จุดคุ้มทุน/คืนทุน/ฐานยอดขายจริงใน
 > planner และแบบฟอร์ม 55 รายการ — ทดสอบบนฐาน throwaway เท่านั้น ยังไม่ apply production
 > [ดูผลสำรวจ ผลทดสอบ และข้อจำกัด](business/restaurant-management-gaps-2026-12-21-th.md)

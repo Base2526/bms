@@ -1,6 +1,6 @@
 # Buffet Costing: วางแผน บริการ และวัดกำไรบุฟเฟต์
 
-สำรวจและออกแบบ 2026-12-23 จาก `develop` (`f72d09aea`) · branch `claude/buffet-costing-20261223` · migration `10.178`
+สำรวจและออกแบบ 2026-12-23 จาก `develop` (`f72d09aea`) · branch `claude/buffet-costing-20261223` (merge แล้วใน #506) · migration `10.178`
 
 ## Gap Analysis ก่อนพัฒนา
 
