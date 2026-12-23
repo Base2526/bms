@@ -234,6 +234,8 @@ const CONFIGURATION = [
   "bms_app_download_settings", // Public homepage reads on load; admin form uses the saved response.
   "bms_local_installation", "bms_retail_local_release_assets", "bms_sample_runs", "bms_sample_records",
   "bms_business_module_settings", // Menu display choice; the setup card refetches after its own save.
+  "bms_tenant_module_entitlements", // Checked on every request; the setup card uses the saved response.
+  "bms_tenant_deployment_profiles", // Written once while a Retail Local shop is provisioned, before anyone signs in.
   "bms_category_template_applications", // Opt-in configuration ledger; Getting Started refreshes after the mutation.
 ];
 

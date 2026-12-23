@@ -3803,7 +3803,7 @@ const getProductionBatchesTool: BmsTool = {
 const getInventoryAnomaliesTool: BmsTool = {
   name:"get_inventory_anomalies",
   description:"Read deterministic inventory integrity warnings for permitted branches: reservation attribution, lot reconciliation, stale transfers/POs, repeated adjustments, wastage/loss and missing branch policy. It only recommends what to inspect and never fixes stock.",
-  surfaces:["staff"],permission:"report.view",
+  surfaces:["staff"],permission:"report.view",modules:["INSIGHTS"],
   inputSchema:{type:"object",properties:{locationId:{type:"string"},limit:{type:"integer"}},additionalProperties:false},
   execute:async(args,ec):Promise<ToolResult>=>{
     const locationId=optString(args,"locationId"); const scope=await inventoryToolScope(ec,locationId);
@@ -3814,7 +3814,7 @@ const getInventoryAnomaliesTool: BmsTool = {
 const findInventoryTransfersTool: BmsTool = {
   name:"find_inventory_transfer_opportunities",
   description:"Find review-only branch rebalancing opportunities. It uses usable surplus above the donor branch safety/coverage target and a verified shortage at the receiver. It does not create, send or receive a transfer.",
-  surfaces:["staff"],permission:"report.view",
+  surfaces:["staff"],permission:"report.view",modules:["INSIGHTS"],
   inputSchema:{type:"object",properties:{sku:{type:"string"},size:{type:"string"},windowDays:{type:"integer"},coverageDays:{type:"integer"},limit:{type:"integer"}},additionalProperties:false},
   execute:async(args,ec):Promise<ToolResult>=>{
     const scope=await inventoryToolScope(ec,null);
@@ -3826,7 +3826,7 @@ const findInventoryTransfersTool: BmsTool = {
 const getInventoryForecastAccuracyTool: BmsTool = {
   name:"get_inventory_forecast_accuracy",
   description:"Read MAE, WAPE and bias from matured branch forecast snapshots. A small sample is reported as limited evidence and is never a guarantee of future demand.",
-  surfaces:["staff"],permission:"report.view",
+  surfaces:["staff"],permission:"report.view",modules:["INSIGHTS"],
   inputSchema:{type:"object",properties:{locationId:{type:"string"},days:{type:"integer"}},additionalProperties:false},
   execute:async(args,ec):Promise<ToolResult>=>{
     const locationId=optString(args,"locationId"); const scope=await inventoryToolScope(ec,locationId);
@@ -3849,6 +3849,7 @@ const forecastDemandTool: BmsTool = {
     "Forecast future demand per sku (heuristic, based on average past sales — not guaranteed figures).",
   surfaces: ["staff"],
   permission: "report.view",
+  modules: ["INSIGHTS"],
   inputSchema: {
     type: "object",
     properties: {
@@ -3871,6 +3872,7 @@ const predictStockOutTool: BmsTool = {
     "Estimate how many days until each size runs out of stock, based on recent sales velocity (heuristic — highest risk listed first).",
   surfaces: ["staff"],
   permission: "report.view",
+  modules: ["INSIGHTS"],
   inputSchema: { type: "object", properties: { windowDays: { type: "integer" }, locationId:{type:"string"} } },
   execute: async (args, ec): Promise<ToolResult> => {
     const scope=await inventoryToolScope(ec,optString(args,"locationId"));
@@ -3885,6 +3887,7 @@ const suggestPurchaseOrderTool: BmsTool = {
     "Suggest how much to purchase so stock covers a given number of days of sales (heuristic — must be reviewed before ordering for real).",
   surfaces: ["staff"],
   permission: "report.view",
+  modules: ["INSIGHTS"],
   inputSchema: {
     type: "object",
     properties: {

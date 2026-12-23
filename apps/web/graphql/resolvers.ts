@@ -7982,6 +7982,7 @@ const rawResolvers = {
   // rows into non-null camelCase fields, and parked carts skipped normalization.
   // graphql-type-resolver-wiring-contract keeps every exported type resolver attached.
   BmsDashboard: bmsDashboardResolvers.BmsDashboard,
+  BmsOperationalAlerts: bmsDashboardResolvers.BmsOperationalAlerts,
   BmsShipmentTrackingEvent: bmsShippingResolvers.BmsShipmentTrackingEvent,
   BmsPosParkedSale: bmsPosDeviceResolvers.BmsPosParkedSale,
   BmsPosParkActionResult: bmsPosDeviceResolvers.BmsPosParkActionResult,

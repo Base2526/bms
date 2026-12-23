@@ -52,6 +52,8 @@ async function handlePOST(req: NextRequest) {
   const httpStatus =
     result.status === "CREATED"
       ? 201
+      : result.status === "MODULE_NOT_ENABLED"
+      ? 403
       : result.status === "NOT_FOUND"
       ? 404
       : result.status === "EMPTY"

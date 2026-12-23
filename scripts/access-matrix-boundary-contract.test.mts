@@ -51,6 +51,9 @@ function harness(options: { fail?: "insert" | "audit"; roleName?: string } = {})
     "./tenant": { getTenantId: () => "tenant-a", beginTenantTx: async (_client: unknown, tenantId: string, opts: unknown) => {
       calls.push({ sql: "beginTenantTx", params: [tenantId, opts] });
     } },
+    // These cases cover the role matrix; stock-first-contract covers module access.
+    "./businessModuleCatalog": { BUSINESS_MODULE_PERMISSION_REQUIREMENTS: {}, businessModulesAllow: () => { throw new Error("unexpected module check"); } },
+    "./businessModules": { getBusinessModuleAccess: async () => { throw new Error("unexpected module check"); } },
   };
   const module = { exports: {} as Record<string, any> };
   const source = ts.transpileModule(read("apps/web/lib/bms/permissions.ts"), {

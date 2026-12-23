@@ -10,21 +10,25 @@ await mkdir(output, { recursive: true });
 
 const COPY = {
   th: { choose: 'เลือกงานที่ใช้', save: 'บันทึก', menu: 'ยอดตั้งต้น', inbox: /กล่องข้อความ|แชท/, showAll: 'แสดงเมนูครบ', change: 'เปลี่ยนงานที่ใช้', crm: /ลูกค้าและแชท/, inUse: 'ใช้อยู่',
+    enableAccess: 'เปิดสิทธิ์แบบ Stock Core ก่อน', confirmAccess: 'ยืนยันและเปิดการบังคับสิทธิ์', stockOnlyReport: 'รายงานสำหรับ Stock-only', stockReport: 'สต็อกปัจจุบัน',
     noAccess: /ต้องมีสิทธิ์ปิดใบนับสต็อก/, evidence: 'หลักฐาน', cutoff: 'วันที่ตัดยอด', fill: 'เติมรายการจากสินค้าในร้าน', qty: 'จำนวน (หน่วยฐาน)', lot: 'เลขล็อต', check: 'ตรวจรายการ', post: 'บันทึกเข้าสต็อก',
     needLot: 'ต้องระบุเลขล็อต', problems: /มี 1 รายการที่ต้องแก้/, ready: /ตรวจผ่าน 2 รายการ/, unknown: /ยังไม่รู้ผลการบันทึก/, posted: /บันทึก OPN-FAKE แล้ว/, down: /ติดต่อเซิร์ฟเวอร์ของร้านไม่ได้/,
     bulk: 'ปรับสต็อกหลายรายการ', bulkConfirm: 'ยืนยันการปรับ', noPrice: 'ยังไม่มีราคาขาย', manual: 'ระบุเอง', confirm: 'ยืนยัน', reason: 'เหตุผล (ไม่บังคับ)', sold: 'ขายนอกระบบ BMS', adjusted: /ปรับสต็อก/ },
   en: { choose: 'Choose what we use', save: 'Save', menu: 'Opening stock', inbox: /Inbox/, showAll: 'Show every menu', change: 'Change what we use', crm: /Customers and chat/, inUse: 'In use',
+    enableAccess: 'Enable Stock Core access', confirmAccess: 'Confirm and enforce access', stockOnlyReport: 'Stock-only report view', stockReport: 'Current inventory',
     noAccess: /You need permission to post stock counts/, evidence: 'Evidence', cutoff: 'Cut-off date', fill: "Fill from the shop's products", qty: 'Quantity (base unit)', lot: 'Lot number', check: 'Check the rows', post: 'Add to stock',
     needLot: 'Enter a lot number', problems: /1 rows need fixing/, ready: /2 rows passed/, unknown: /We do not know whether this was recorded/, posted: /Recorded OPN-FAKE/, down: /server cannot be reached/,
     bulk: 'Adjust several sizes', bulkConfirm: 'Confirm adjustment', noPrice: 'No selling price', manual: 'Custom', confirm: 'Confirm', reason: 'Reason (optional)', sold: 'Sold outside BMS', adjusted: /[Ss]tock adjusted/ },
 };
 const MAIN = '10000000-0000-4000-8000-000000000001';
-const ALL = ['product.view', 'product.edit', 'stock.adjust', 'inventory.count', 'inventory.count.apply', 'inventory.transfer', 'inbox.view', 'customer.view', 'order.view'];
+const ALL = ['product.view', 'product.edit', 'stock.adjust', 'inventory.count', 'inventory.count.apply', 'inventory.transfer', 'inbox.view', 'customer.view', 'order.view', 'report.view', 'report.email'];
 
 function backend() {
-  const state = { configured: false, selected: [], inUse: [], moduleSaves: [], moduleRead: 'ok', posts: [], previews: 0, answer: 'ok', adjusts: [], adjustFails: false, failSize: null, sizes: ['STD'], stock: 10 };
+  const state = { configured: false, selected: [], inUse: [], moduleSaves: [], accessAvailable: true, accessEnforced: false, accessModules: [], accessSaves: [], deploymentMode: 'ONLINE_CLOUD', branchPolicy: 'MULTI_BRANCH', branchPolicyEnforced: false, moduleRead: 'ok', posts: [], previews: 0, answer: 'ok', adjusts: [], adjustFails: false, failSize: null, sizes: ['STD'], stock: 10 };
   const modules = () => ({ __typename: 'BmsBusinessModules', configured: state.configured, selected: state.selected, inUse: state.inUse,
-    effective: state.configured ? [...new Set([...state.selected, ...state.inUse])] : null });
+    effective: state.configured ? [...new Set([...state.selected, ...state.inUse])] : null,
+    accessAvailable: state.accessAvailable, accessEnforced: state.accessEnforced, accessModules: state.accessModules,
+    deploymentMode: state.deploymentMode, branchPolicy: state.branchPolicy, branchPolicyEnforced: state.branchPolicyEnforced });
   const variant = { __typename: 'BmsVariant', locationId: MAIN, locationName: 'FAKE สาขาหลัก', branchCode: '00000', size: 'STD', current_stock: 10, reserved_stock: 2, quarantine_stock: 1,
     inTransitQty: 3, transferLostQty: 0, available: 8, reorder_point: 5, low: false, price: 0, priceOverride: null, basePackId: '1' };
   const product = { __typename: 'BmsProduct', sku: 'FAKE-1', name: 'FAKE สินค้าไม่มีราคา', active: true, price: 0, sellingPriceUnset: true, keywords: [], barcode: null, imageUrl: null, images: [], description: null,
@@ -40,7 +44,20 @@ function backend() {
       state.selected = variables.modules ?? [];
       return { data: { bmsSetBusinessModules: modules() } };
     }
+    if (query.includes('bmsSetBusinessModuleAccess')) {
+      state.accessSaves.push(variables.modules);
+      state.accessEnforced = true;
+      state.accessModules = variables.modules;
+      return { data: { bmsSetBusinessModuleAccess: modules() } };
+    }
     if (query.includes('bmsBusinessModules')) return state.moduleRead === 'fail' ? graphqlFailure() : { data: { bmsBusinessModules: modules() } };
+    if (query.includes('bmsGeneratedReports')) return { data: { bmsGeneratedReports: [] } };
+    if (query.includes('bmsInventoryIntelligenceLocations')) return { data: { bmsInventoryIntelligenceLocations: [{ id: MAIN, code: 'MAIN', name: 'FAKE สาขาหลัก', active: true }] } };
+    if (query.includes('bmsInventorySummary')) return { data: { bmsInventorySummary: { skuCount: 1, variantCount: 1, totalUnits: 10,
+      reservedUnits: 2, availableUnits: 8, stockValue: 80, stockRetailValue: 120, stockCostValue: 50,
+      knownStockCostValue: 50, missingCostVariantCount: 0, lowStockCount: 1, outOfStockCount: 0 } } };
+    if (query.includes('bmsDashboard')) return { data: { bmsDashboard: { restrictedToBranches: false, revenueTotal: 0, revenueToday: 0,
+      orderCount: 0, lowStockCount: 1, customerCount: 0, ordersByStatus: [], topProducts: [], topCustomers: [], salesDaily: [], couponSummary: null } } };
     if (query.includes('bmsUpdateOnboardingProgress')) return { data: { bmsUpdateOnboardingProgress: { __typename: 'O', completed: [], skipped: [], dismissedAt: null, lastSeenAt: null } } };
     if (query.includes('bmsGoLiveReadiness')) {
       return { data: { bmsMyTenant: { __typename: 'T', id: 'FAKE', name: 'FAKE ร้าน', slug: 'fake' }, bmsStoreProfile: profile, bmsChannels: [], bmsProducts: { __typename: 'L', total: 1 },
@@ -119,6 +136,40 @@ try {
       await dialog.getByRole('button', { name: T.showAll, exact: true }).click();
       await page.getByText('FAKE-POS_CASHIER').waitFor();
       assert.equal(state.moduleSaves.at(-1), null);
+      await session.context.close();
+    }, { output, browser });
+
+    await run(`${lang}-${width} explicit Stock Core access`, async () => {
+      const session = await open('/admin/getting-started', ALL);
+      const { page, state } = session;
+      await page.getByRole('button', { name: T.enableAccess, exact: true }).waitFor();
+      await page.getByRole('button', { name: T.enableAccess, exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('checkbox').first().waitFor();
+      await dialog.getByRole('button', { name: T.confirmAccess, exact: true }).click();
+      await toast(page, /สิทธิ์โมดูลแล้ว|Module access saved/);
+      assert.deepEqual(state.accessSaves, [[]], 'explicitly enroll with Stock Core and no optional modules');
+      assert.equal(state.accessEnforced, true);
+      await assertClean(session, 'module access enrollment');
+      await session.context.close();
+    }, { output, browser });
+
+    await run(`${lang}-${width} Stock-only reports`, async () => {
+      const session = await open('/admin/reports', ALL, state => { state.accessEnforced = true; });
+      const { page } = session;
+      await page.getByText(T.stockOnlyReport, { exact: true }).waitFor();
+      await page.getByText(T.stockReport, { exact: true }).waitFor();
+      assert.equal(await page.getByText(lang === 'en' ? 'Sales in selected period' : 'ยอดขายในช่วงที่เลือก', { exact: true }).count(), 0,
+        'a Stock-only report must not render sales figures');
+      await assertClean(session, 'Stock-only reports');
+      await page.screenshot({ path: `${output}/reports-${lang}-${width}.png`, fullPage: true });
+      await session.context.close();
+    }, { output, browser });
+
+    await run(`${lang}-${width} Stock-only dashboard`, async () => {
+      const session = await open('/admin/dashboard', ALL, state => { state.accessEnforced = true; });
+      await session.page.getByText(lang === 'en' ? 'Stock-only view' : 'มุมมอง Stock-only', { exact: true }).waitFor();
+      await assertClean(session, 'Stock-only dashboard');
       await session.context.close();
     }, { output, browser });
 

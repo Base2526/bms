@@ -11,6 +11,7 @@ import { audit } from "@/lib/bms/audit";
 import { isPlatformAdmin } from "@/lib/bms/platform";
 import { topicBmsInboxChanged, type BmsInboxChangedPayload } from "../../../packages/graphql-core/src/bmsInboxSync";
 import { getMessengerProfile, publishMessengerProfile } from "@/lib/bms/messengerProfile";
+import { requireBusinessModules } from "@/lib/bms/permissions";
 
 /** pg คืน timestamp เป็น Date object — ต้อง toISOString() ก่อนคืนใน field ที่เป็น String (ดู CLAUDE.local.md) */
 function toISO(v: unknown): string | null {
@@ -47,10 +48,12 @@ export const bmsChannelsResolvers = {
     },
     async bmsChannels(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       return listChannelsMasked(getTenantId(ctx));
     },
     async bmsChannelHealth(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       const rows = await listChannelHealth(getTenantId(ctx));
       return rows.map((r) => ({
         ...r,
@@ -62,10 +65,12 @@ export const bmsChannelsResolvers = {
     },
     async bmsChannelHealthCount(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       return countUnhealthyChannels(getTenantId(ctx));
     },
     async bmsMessengerProfile(_p: unknown, _a: unknown, ctx: any) {
       requireTenantAdmin(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       return getMessengerProfile(getTenantId(ctx));
     },
   },
@@ -76,6 +81,7 @@ export const bmsChannelsResolvers = {
       ctx: any
     ) {
       await requireTenantSettingsAdministrator(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       if (!ALLOWED.includes(args.channel)) {
         throw new GraphQLError("channel ไม่ถูกต้อง", { extensions: { code: "BAD_USER_INPUT" } });
       }
@@ -95,6 +101,7 @@ export const bmsChannelsResolvers = {
     },
     async bmsTestChannel(_p: unknown, args: { channel: string }, ctx: any) {
       await requireTenantSettingsAdministrator(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       if (!ALLOWED.includes(args.channel)) {
         throw new GraphQLError("channel ไม่ถูกต้อง", { extensions: { code: "BAD_USER_INPUT" } });
       }
@@ -108,6 +115,7 @@ export const bmsChannelsResolvers = {
       ctx: any,
     ) {
       await requireTenantSettingsAdministrator(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       try {
         return await publishMessengerProfile(
           getTenantId(ctx),
@@ -122,6 +130,7 @@ export const bmsChannelsResolvers = {
     },
     async bmsEmitInboxDiagnosticEvent(_p: unknown, args: { channel: string; probeId: string }, ctx: any) {
       await requireRealtimeDiagnosticsAdmin(ctx);
+      await requireBusinessModules(ctx, ["CRM"]);
       if (!ALLOWED.includes(args.channel)) {
         throw new GraphQLError("channel ไม่ถูกต้อง", { extensions: { code: "BAD_USER_INPUT" } });
       }

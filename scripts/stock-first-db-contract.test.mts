@@ -5,7 +5,10 @@ import test, { after, before } from "node:test";
 
 import { getClient, query } from "../apps/web/lib/db.ts";
 import { reviewSynonymCandidate } from "../apps/web/lib/bms/aiSynonyms.ts";
-import { getBusinessModules, setBusinessModules } from "../apps/web/lib/bms/businessModules.ts";
+import {
+  BusinessModuleAccessError, getBusinessModules, isBusinessModuleAccessAllowed,
+  setBusinessModuleAccess, setBusinessModules,
+} from "../apps/web/lib/bms/businessModules.ts";
 import { upsertCustomer } from "../apps/web/lib/bms/customers.ts";
 import {
   getOpeningDocumentLines, listOpeningCandidates, listOpeningDocuments, postOpeningStock, previewOpeningStock,
@@ -19,6 +22,8 @@ import { getGoLiveReadiness } from "../apps/web/lib/bms/goLiveReadiness.ts";
 import { publishProduct } from "../apps/web/lib/bms/productConfiguration.ts";
 import { adjustStock, getProductBySku, listLowStock, listProducts, listSellableProducts, resolveSellableProduct, setReorderPoint, upsertProduct } from "../apps/web/lib/bms/products.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
+import { createOrder } from "../apps/web/lib/bms/orders.ts";
+import { upsertLocation } from "../apps/web/lib/bms/locations.ts";
 import { ALL_TOOLS } from "../apps/web/lib/bms/tools/catalog.ts";
 
 const STAMP = `${Date.now()}-${process.pid}`;
@@ -240,7 +245,8 @@ test("branch, shop and header checks fail closed", async () => {
   const client = await getClient();
   try {
     await beginTenantTx(client, other.id);
-    for (const table of ["bms_opening_stock_documents", "bms_opening_stock_lines", "bms_business_module_settings"]) {
+    for (const table of ["bms_opening_stock_documents", "bms_opening_stock_lines", "bms_business_module_settings",
+      "bms_tenant_module_entitlements", "bms_tenant_deployment_profiles"]) {
       assert.equal((await client.query(`SELECT 1 FROM ${table}`)).rowCount, 0, `${table} leaked another shop's rows`);
     }
     await assert.rejects(client.query(`UPDATE bms_opening_stock_lines SET qty = 1`), (error: any) => error.code === "42501");
@@ -271,7 +277,10 @@ test("choosing modules changes one settings row and nothing about the shop's sto
             (SELECT md5(string_agg(r::text, '|' ORDER BY r::text)) FROM bms_role_permissions r WHERE tenant_id = $1) AS permissions,
             (SELECT md5(string_agg(s::text, '|')) FROM bms_store_profile s WHERE tenant_id = $1) AS profile`, [shop.id])).rows[0];
   const before = await snapshot();
-  assert.deepEqual(await getBusinessModules(shop.id), { configured: false, selected: [], inUse: [], effective: null });
+  const initial = await getBusinessModules(shop.id);
+  assert.deepEqual([initial.configured, initial.selected, initial.inUse, initial.effective], [false, [], [], null]);
+  assert.equal(initial.accessAvailable, true);
+  assert.equal(initial.accessEnforced, false);
 
   const actor = { actor: shop.actor, actorUserId: shop.actor } as any;
   assert.deepEqual((await setBusinessModules(shop.id, [], actor)).effective, []);
@@ -281,6 +290,60 @@ test("choosing modules changes one settings row and nothing about the shop's sto
   assert.equal((await setBusinessModules(shop.id, null, actor)).configured, false);
   assert.deepEqual(await snapshot(), before);
   assert.equal(await count(`SELECT COUNT(*) AS n FROM bms_audit_log WHERE tenant_id = $1 AND action = 'store.business_modules'`), 3);
+});
+
+test("module access is explicit, additive, dual-gated with RBAC, and legacy-safe", async () => {
+  const fresh = await createShop("entitlements", 1);
+  const actor = { actor: fresh.actor, actorUserId: fresh.actor } as any;
+  assert.equal(await isBusinessModuleAccessAllowed(fresh.id, ["POS"]), true, "no enrollment preserves legacy behavior");
+
+  const enrolled = await setBusinessModuleAccess(fresh.id, [], actor);
+  assert.equal(enrolled.accessEnforced, true);
+  assert.deepEqual(enrolled.accessModules, []);
+  assert.equal(await isBusinessModuleAccessAllowed(fresh.id, ["POS"]), false);
+  assert.equal(await isBusinessModuleAccessAllowed(fresh.id, ["POS", "ORDERS"]), false);
+  assert.equal(await isBusinessModuleAccessAllowed(fresh.id, []), true, "Stock Core has no optional-module gate");
+
+  const onlineBlocked = await createOrder({ tenantId: fresh.id, channel: "web", items: [{ sku: "FAKE", size: "STD", qty: 1 }] });
+  const posBlocked = await createOrder({ tenantId: fresh.id, channel: "pos", items: [{ sku: "FAKE", size: "STD", qty: 1 }] });
+  assert.deepEqual([onlineBlocked.status, (onlineBlocked as any).module], ["MODULE_NOT_ENABLED", "ORDERS"]);
+  assert.deepEqual([posBlocked.status, (posBlocked as any).module], ["MODULE_NOT_ENABLED", "POS"]);
+  assert.equal(await count(`SELECT COUNT(*) AS n FROM bms_orders WHERE tenant_id = $1`, [fresh.id]), 0);
+
+  const added = await setBusinessModuleAccess(fresh.id, ["ORDERS"], actor);
+  assert.deepEqual(added.accessModules, ["ORDERS"]);
+  assert.equal(await isBusinessModuleAccessAllowed(fresh.id, ["POS", "ORDERS"]), true);
+  await assert.rejects(setBusinessModuleAccess(fresh.id, [], actor), (error: any) =>
+    error instanceof BusinessModuleAccessError && error.reason === "MODULES_CANNOT_BE_DISABLED");
+  assert.deepEqual((await getBusinessModules(fresh.id)).accessModules, ["ORDERS"], "a failed removal leaves the grant intact");
+});
+
+test("module enrollment requires modules already represented by tenant data", async () => {
+  const usedShop = await createShop("entitlement-use", 1);
+  await upsertCustomer(usedShop.id, { name: "FAKE customer" } as any, usedShop.actor);
+  await assert.rejects(
+    setBusinessModuleAccess(usedShop.id, [], { actor: usedShop.actor, actorUserId: usedShop.actor } as any),
+    (error: any) => error instanceof BusinessModuleAccessError
+      && error.reason === "MODULE_IN_USE" && error.modules.includes("CRM"),
+  );
+  const enrolled = await setBusinessModuleAccess(usedShop.id, ["CRM"], { actor: usedShop.actor, actorUserId: usedShop.actor } as any);
+  assert.deepEqual(enrolled.accessModules, ["CRM"]);
+  assert.equal(await isBusinessModuleAccessAllowed(usedShop.id, ["CRM"]), true);
+});
+
+test("new Offline Local profile blocks extra branches while unprofiled Cloud remains multi-branch", async () => {
+  const local = await createShop("local-profile", 1);
+  await query(`INSERT INTO bms_tenant_deployment_profiles (tenant_id, deployment_mode, branch_policy)
+               VALUES ($1, 'OFFLINE_LOCAL', 'SINGLE_MAIN')`, [local.id]);
+  const mainId = (await query<{ id: string }>(
+    `SELECT id FROM bms_locations WHERE tenant_id = $1 AND code = 'MAIN'`, [local.id])).rows[0].id;
+  await assert.rejects(upsertLocation(local.id, { code: "B2", name: "FAKE second", branchCode: "00001" }, local.actor),
+    /OFFLINE_LOCAL_SINGLE_MAIN_BRANCH/);
+  const main = await upsertLocation(local.id, { id: mainId, code: "MAIN", name: "FAKE main", branchCode: "00000" }, local.actor);
+  assert.equal(main.id, mainId);
+  const cloud = await createShop("cloud-profile", 1);
+  const branch = await upsertLocation(cloud.id, { code: "B2", name: "FAKE second", branchCode: "00001" }, cloud.actor);
+  assert.equal(branch.code, "B2");
 });
 
 test("work already in use stays visible, and an untouched register does not count as use", async () => {

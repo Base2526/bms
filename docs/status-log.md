@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-23 (through PR #506 and migration `10.178`). The
+Entries were brought up to date on 2026-12-23 (through PR #508 and migrations `10.179`–`10.180`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1675,7 +1675,7 @@ rollout and limits: [buffet-costing-th.md](business/buffet-costing-th.md).
   rows would have blocked deleting a test shop. Both fixed and pinned by tests.
 - Restaurant templates: 55 → 65 (nine categories). Each buffet example is checked against its own Excel formula.
 
-**Full-system recheck of `10.157`–`10.178` (2026-12-23; branch only, nothing deployed).** Every finding, its test and what is
+**Full-system recheck of `10.157`–`10.178` (2026-12-23; merged in #508, nothing deployed).** Every finding, its test and what is
 unproven: [full-system-recheck-2026-12-23.md](architecture/full-system-recheck-2026-12-23.md).
 - **Paying or refunding twice:** Web, Desktop and Mobile now repeat the first request with its key when an answer was lost, for
   sales, deposits, receipt returns, no-receipt returns and drawer actions. A changed form asks first; a wrong PIN keeps the key.
@@ -1685,3 +1685,14 @@ unproven: [full-system-recheck-2026-12-23.md](architecture/full-system-recheck-2
 - **Campaigns:** opt-out, consent and control group follow a customer merge.
 - **Purchasing:** confirmed suggestions and orders without a branch count as goods on the way.
 - **Chat:** a restaurant table request needs the customer's yes to a server summary.
+
+**Module access per shop (`10.179`, 2026-12-23; branch `claude/module-entitlements-20261223`, not applied to production).** Rules:
+[stock-first-onboarding-th.md](business/stock-first-onboarding-th.md); tables: [database.md](architecture/database.md).
+- A shop opts in explicitly. From then on the server refuses a module it has not enabled, on top of RBAC. Enabled modules can be
+  added to, never turned off. A shop without a row behaves as before, and no shop is enrolled by the migration.
+- A newly provisioned Retail Local shop is limited to its `MAIN` branch; existing installs are not. Provisioning needs the table.
+- Found while preparing the commit: the resolver that hides slip, chat and packing counts from a shop without the module was
+  exported but not listed in `resolvers.ts`, so it never ran. Four new Admin notices could not be closed. Both fixed.
+- Fifteen contract files used stubs or source patterns that did not know the module check. They were updated, and new checks cover
+  sales and Kiosk reports, VAT files, web chat and the Administrator-only mutation.
+- Not checked on this branch: the production build, the browser smokes, a real shop.

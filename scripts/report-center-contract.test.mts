@@ -72,7 +72,7 @@ test("pharmacy report remains aggregate and excludes clinical case tables", () =
 test("report page carries the same date and branch scope into reads and generated files", () => {
   const page = read("apps/web/app/(admin)/admin/reports/page.tsx");
   assert.match(page, /bmsManagementReport\(from: \$from, to: \$to, locationId: \$locationId\)/);
-  assert.match(page, /input: \{ reportType, format, includeSummary, dateFrom: from, dateTo: to, locationId \}/);
+  assert.match(page, /input: \{ reportType: selectedReportType, format, includeSummary, dateFrom: from, dateTo: to, locationId \}/);
   assert.match(page, /const branchParam = locationId \? `&locationId=/);
   assert.match(page, /pos-returns\?from=.*\$\{branchParam\}/);
   assert.match(page, /pos-return-audit\?from=.*\$\{branchParam\}/);
