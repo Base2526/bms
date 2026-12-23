@@ -69,6 +69,15 @@ const DEFINITIONS: OperationDefinition[] = [
     status: "Scheduled",
   },
   {
+    key: "log-retention",
+    name: "Log Retention",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/log-retention/purge-expired/route.ts",
+    docsPath: "docs/architecture/logging-and-triage.md",
+    triggerHint: "POST /api/bms/log-retention/purge-expired",
+    status: "Scheduled",
+  },
+  {
     key: "release-expired",
     name: "Release Expired Orders",
     kind: "Cron Endpoint",
