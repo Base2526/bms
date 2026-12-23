@@ -5,6 +5,9 @@ import type { LogLevel, LogMeta } from "./types";
 import { query } from "@/lib/db";
 import { maybeAlertSlackForLog } from "./alertSlackServer";
 import { sanitizeLogText, sanitizeLogValue } from "./sanitize";
+import { serverRelease } from "./serverRelease";
+import { errorEvidenceLabel, safeErrorEvidence } from "./errorEvidence";
+import { writeFaultLine } from "./faultEvidence.server";
 
 function pickString(meta: LogMeta, ...keys: string[]): string | null {
   for (const key of keys) {
@@ -85,11 +88,13 @@ export async function writeLogServer(
 ) {
   // Never crash application flows due to logging.
   try {
-    const metaRedacted = sanitizeLogValue(meta ?? {}) as LogMeta;
+    const release = serverRelease();
+    // After redaction and last, so a client-sent value cannot pose as the server's own release.
+    const metaRedacted = { ...(sanitizeLogValue(meta ?? {}) as LogMeta), serverRelease: release };
     const serializedMeta = JSON.stringify(metaRedacted ?? {});
     const storedMeta = Buffer.byteLength(serializedMeta, "utf8") <= 64 * 1024
       ? serializedMeta
-      : JSON.stringify({ truncated: true, keys: Object.keys(metaRedacted ?? {}).slice(0, 30) });
+      : JSON.stringify({ truncated: true, serverRelease: release, keys: Object.keys(metaRedacted).slice(0, 30) });
     const safeCategory = sanitizeLogText(category, 80);
     const safeMessage = sanitizeLogText(message);
 
@@ -182,6 +187,8 @@ export async function writeLogServer(
     return true;
   } catch (err) {
     console.error("[writeLogServer] failed", sanitizeLogValue(err));
+    // The production build has no console: without this line a lost log row leaves no trace.
+    writeFaultLine("log.write_failed", { error: errorEvidenceLabel(safeErrorEvidence(err)) });
     return false;
   }
 }

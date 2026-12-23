@@ -15,6 +15,7 @@ import {
   releaseRealtimeConnectionLease,
 } from "../../../packages/realtime/src/pubsub.js";
 import { verifyRealtimeTicket, type RealtimeTicketClaims } from "../../../packages/realtime/src/wsTicket.js";
+import { normalizeRelease } from "./release.js";
 import { typeDefs, resolvers } from "./shared.js";
 import {
   inspectSubscriptionOperation,
@@ -82,9 +83,10 @@ const metrics = {
   eventToClientLatencySamples: 0,
 };
 let draining = false;
+const RELEASE = normalizeRelease(process.env.BMS_SOURCE_COMMIT);
 
 function securityLog(event: string, data: Record<string, string | number | boolean | undefined> = {}) {
-  console.log(JSON.stringify({ level: "info", component: "ws", event, ...data }));
+  console.log(JSON.stringify({ level: "info", component: "ws", release: RELEASE, event, ...data }));
 }
 
 function requestIp(request: { socket?: { remoteAddress?: string }; headers?: Record<string, unknown> }): string {

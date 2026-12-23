@@ -9,6 +9,8 @@ services:
     build:
       context: .
       dockerfile: ./apps/ws/Dockerfile
+      args:
+        BMS_SOURCE_COMMIT: ${BMS_SOURCE_COMMIT:-unknown}
     image: myapp-ws:latest
     environment:
       NODE_ENV: production
@@ -67,6 +69,9 @@ services:
       context: .
       dockerfile: ./apps/web/Dockerfile
       args:
+        # Commit written into every server log row: BMS_SOURCE_COMMIT=$(git rev-parse HEAD).
+        # Build-time only. Setting it under environment: could name a commit this image is not.
+        BMS_SOURCE_COMMIT: ${BMS_SOURCE_COMMIT:-unknown}
         NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
         NEXT_PUBLIC_GRAPHQL_HTTP: ${NEXT_PUBLIC_GRAPHQL_HTTP}
         NEXT_PUBLIC_GRAPHQL_WS: ${NEXT_PUBLIC_GRAPHQL_WS}

@@ -6,6 +6,7 @@ import test from "node:test";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 import { sanitizeLogText } from "../apps/web/lib/log/sanitize.ts";
 import { safePosAttemptId } from "../packages/pos-client-core/src/connectionFailure.ts";
+import { knownDiagnosticCode } from "../apps/web/scheduler/diagnostics.mjs";
 
 // An unwrapped handler that throws answers an empty 500 and leaves no row in system_logs.
 const apiRoot = path.resolve(import.meta.dirname, "../apps/web/app/api");
@@ -118,6 +119,7 @@ test("the 5xx scan sees each way an error can disappear", () => {
 
 function loadRouteError(overrides: Record<string, unknown> = {}) {
   const writes: any[][] = [];
+  const lines: unknown[] = [];
   const module = loadWithStubs("apps/web/lib/log/routeError.ts", {
     "server-only": {}, crypto,
     "next/server": { NextResponse: { json: (body: unknown, init: ResponseInit) => Response.json(body, init) } },
@@ -128,16 +130,19 @@ function loadRouteError(overrides: Record<string, unknown> = {}) {
     "@/lib/bms/restaurantPosErrors": { isRestaurantCheckError: () => false },
     "@/lib/bms/scheduledJobTrace": { withScheduledJobTrace: (_req: unknown, run: () => unknown) => run() },
     "@/lib/bms/requestMetrics": { recordRequestMetric: () => {} },
+    "@/lib/bms/kioskErrorTenant": { kioskRequestCredential: () => null, kioskErrorTenant: async () => null },
     "./sanitize": { sanitizeLogText },
+    "./errorEvidence": loadWithStubs("apps/web/lib/log/errorEvidence.ts", { "../../scheduler/diagnostics.mjs": { knownDiagnosticCode } }),
+    "./faultEvidence.server": { locateEvidence: async (value: unknown) => value, writeFaultLine: (...line: unknown[]) => { lines.push(line); } },
     "@pos-core/connectionFailure": { safePosAttemptId },
     ...overrides,
   });
-  return { module, writes };
+  return { module, writes, lines };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 test("a self-handled failure logs class, SQLSTATE and frames but no customer value", async () => {
-  const { module, writes } = loadRouteError();
+  const { module, writes, lines } = loadRouteError();
   const fault = Object.assign(new Error('duplicate key (tax_id)=(0105551234567) buyer "บริษัท ตัวอย่าง" a@b.co\n    detail token=abc'),
     { name: "DatabaseError", code: "23505", detail: "secret detail" });
   const printed: unknown[] = [];
@@ -155,7 +160,7 @@ test("a self-handled failure logs class, SQLSTATE and frames but no customer val
   assert.equal(meta.sqlstate, "23505");
   assert.equal(meta.tenantId, "tenant-a");
   assert.match(meta.stack, /route-error-log-coverage-contract/);
-  assert.doesNotMatch(JSON.stringify([writes, printed]), /0105551234567|ตัวอย่าง|a@b\.co|token=abc|secret detail|duplicate key/);
+  assert.doesNotMatch(JSON.stringify([writes, printed, lines]), /0105551234567|ตัวอย่าง|a@b\.co|token=abc|secret detail|duplicate key/);
 });
 
 test("a hostile error shape or a broken log sink never reaches the caller", async () => {

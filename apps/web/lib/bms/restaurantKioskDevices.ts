@@ -162,6 +162,11 @@ async function locateKioskDesktopDevice(credential: string) {
   } finally { client.release(); }
 }
 
+/** For attributing a server error only; it grants nothing. */
+export async function restaurantKioskDeviceTenant(credential: string): Promise<string | null> {
+  return (await locateKioskDesktopDevice(credential))?.tenant_id ?? null;
+}
+
 export async function kioskDesktopDeviceStatus(credential: string) {
   const device = await locateKioskDesktopDevice(credential);
   if (!device) return null;
