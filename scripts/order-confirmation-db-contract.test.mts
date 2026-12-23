@@ -53,6 +53,8 @@ async function cleanup() {
     tenantId,
     SKU,
   ]);
+  await query(`DELETE FROM bms_product_packs WHERE tenant_id = $1 AND product_sku = $2`, [tenantId, SKU]);
+  await query(`DELETE FROM bms_conversations WHERE tenant_id = $1 AND customer_ref = $2`, [tenantId, CUSTOMER_REF]);
   await query(`DELETE FROM bms_inventory WHERE tenant_id = $1 AND product_sku = $2`, [
     tenantId,
     SKU,
@@ -184,4 +186,50 @@ test("staff surface ไม่ถูกกระทบ — แอดมินส�
   assert.equal((result.data as any).status, "CREATED");
   assert.equal(await orderCount(), before + 1);
   assert.equal(execCtx.pendingOrderQuote, undefined);
+});
+
+// The pipeline has two more ways to an order besides the model's own create_order call.
+const orderLines = async () => (await query(
+  `SELECT i.qty, i.pack_code, i.pack_qty FROM bms_order_items i JOIN bms_orders o ON o.id = i.order_id
+    WHERE o.tenant_id = $1 AND o.customer_ref = $2 ORDER BY o.created_at DESC, i.id LIMIT 1`, [tenantId, CUSTOMER_REF])).rows;
+
+async function chat(t: any) {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("no provider may be contacted"); });
+  const { runPipeline } = await import("../apps/web/lib/bms/pipeline.ts");
+  const { logConversation } = await import("../apps/web/lib/bms/inbox.ts");
+  return async (message: string) => {
+    const result = await runPipeline(message, "web", tenantId, CUSTOMER_REF);
+    await logConversation(tenantId, "web", CUSTOMER_REF, message, result.reply, result.quality);
+    return result;
+  };
+}
+
+for (const [name, message] of [
+  ["ordering again", "สั่งเหมือนเดิม"],
+  ["ordering while the AI provider is unavailable", "เอา สินค้าทดสอบยืนยันออร์เดอร์ ไซซ์ M 2 ชิ้น"],
+] as const) {
+  test(`${name} shows every line and writes nothing until the customer says yes`, async (t) => {
+    const say = await chat(t);
+    const orders = await orderCount(), reserved = await reservedStock();
+    const quote = await say(message);
+    assert.equal(await orderCount(), orders, `${quote.tool}: ${quote.reply}`);
+    assert.equal(await reservedStock(), reserved);
+    assert.match(quote.reply, /สินค้าทดสอบยืนยันออร์เดอร์[\s\S]*ยืนยัน/);
+    const done = await say("ยืนยัน");
+    assert.equal(await orderCount(), orders + 1, `${done.tool}: ${done.reply}`);
+    assert.equal(await reservedStock(), reserved + 2);
+    await say("ยืนยัน");
+    assert.equal(await orderCount(), orders + 1, "a second yes is not a second order");
+  });
+}
+
+test("ordering a pack again asks about the pack, not loose pieces", async (t) => {
+  await query(`INSERT INTO bms_product_packs (tenant_id, product_sku, pack_code, unit_name, base_qty, price)
+    VALUES ($1, $2, 'BOX', 'กล่องทดสอบ', 6, 500)`, [tenantId, SKU]);
+  const staff = ctx({ surface: "staff", actor: "staff@example.com", customerRef: null, ctx: { admin: { id: null } } } as any);
+  await createOrderTool.execute({ items: [{ sku: SKU, size: SIZE, qty: 1, packCode: "BOX" }], customerRef: CUSTOMER_REF, channel: "web" }, staff);
+  const say = await chat(t);
+  assert.match((await say("สั่งเหมือนเดิม")).reply, /กล่องทดสอบ/);
+  await say("ยืนยัน");
+  assert.deepEqual(await orderLines(), [{ qty: 6, pack_code: "BOX", pack_qty: 1 }]);
 });

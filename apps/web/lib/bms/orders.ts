@@ -2074,6 +2074,23 @@ export async function findCustomerPayableOrder(
   };
 }
 
+/** What was bought, as it was sold: the pack and options too. Prices are always today's. */
+export async function listReorderLines(tenantId: string, orderId: string) {
+  const res = await query<{
+    product_sku: string; size: string; qty: number;
+    pack_code: string | null; pack_qty: number | null; stock_modifier_codes: string[] | null;
+  }>(
+    `SELECT product_sku, size, qty, pack_code, pack_qty, stock_modifier_codes
+       FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
+    [tenantId, orderId]
+  );
+  return res.rows.map((r) => ({
+    sku: r.product_sku, size: r.size, qty: Number(r.qty),
+    packCode: r.pack_code, packQty: r.pack_qty == null ? null : Number(r.pack_qty),
+    modifierCodes: r.stock_modifier_codes ?? [],
+  }));
+}
+
 /**
  * "ซื้อซ้ำ" — สร้างออร์เดอร์ใหม่จากรายการสินค้าของออร์เดอร์เก่า (channel/customer เดิม)
  * ราคาตัดตามราคาปัจจุบันของสินค้า (snapshot ใหม่) ไม่ใช่ราคาย้อนหลัง · ใช้ createOrder() เดิมทั้งหมด
@@ -2092,15 +2109,8 @@ export async function reorderFromOrder(
   );
   if (src.rowCount === 0) return { status: "SOURCE_NOT_FOUND" };
 
-  const itemsRes = await query<{
-    product_sku: string; size: string; qty: number;
-    pack_code: string | null; pack_qty: number | null; stock_modifier_codes: string[] | null;
-  }>(
-    `SELECT product_sku, size, qty, pack_code, pack_qty, stock_modifier_codes
-       FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
-    [tenantId, orderId]
-  );
-  if (itemsRes.rowCount === 0) return { status: "EMPTY" };
+  const items = await listReorderLines(tenantId, orderId);
+  if (items.length === 0) return { status: "EMPTY" };
 
   const targetIdentity = reorderTargetIdentity(
     { channel: src.rows[0].channel, customerRef: src.rows[0].customer_ref },
@@ -2111,11 +2121,7 @@ export async function reorderFromOrder(
     tenantId,
     channel: targetIdentity.channel as Channel,
     customerRef: targetIdentity.customerRef,
-    items: itemsRes.rows.map((r) => ({
-      sku: r.product_sku, size: r.size, qty: Number(r.qty),
-      packCode: r.pack_code, packQty: r.pack_qty == null ? null : Number(r.pack_qty),
-      modifierCodes: r.stock_modifier_codes ?? [],
-    })),
+    items,
     editorId,
     auditSourceOrderId: orderId,
     auditConversationId,
