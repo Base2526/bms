@@ -1246,6 +1246,8 @@ export const MIGRATIONS: Migration[] = [
  * (`schema-readiness-coverage-contract` บังคับ) เพราะไม่มีบันทึกว่า production มีไฟล์ใดหลัง 9.93
  */
 export const READINESS_EXEMPTIONS: Record<string, string> = {
+  "10.182__bms_order_status_email_held_index.sql":
+    "One index: the list of unsent order emails reads the same rows without it, only slower",
   "10.84__bms_master_data_phase8_corrections.sql":
     "Corrects 10.83, which is exempt too: only the UK/GB country code and overlapping AI cost rates change",
   "10.139__bms_retail_local_release_identity.sql":

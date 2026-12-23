@@ -26,3 +26,24 @@ export function publicErrorMessage(error: unknown, fallback: string): string {
   const message = typeof error.message === "string" ? error.message.trim() : "";
   return message || fallback;
 }
+
+/** Postgres' own sentences, for callers that rethrew `error.message` and lost the original error. */
+const DATABASE_TEXT = new RegExp([
+  "violates (?:check|unique|foreign key|not-null|exclusion) constraint", "violates row-level security policy",
+  "^invalid input (?:syntax|value) for ", "^(?:relation|column|function|operator|type|schema) .+ does not exist$",
+  "^permission denied for ", "^value too long for type ", "^(?:numeric field overflow|deadlock detected|division by zero)$",
+  "^(?:integer|bigint|smallint) out of range$", "out of range for type ", "^could not (?:serialize|determine data type)",
+  "^canceling statement due to ", "^current transaction is aborted", "^syntax error at or near ", "^there is no unique or exclusion constraint",
+].join("|"), "i");
+
+/**
+ * True when showing this error would show the database, the network stack or a programming error.
+ * A `RAISE EXCEPTION` in our own migrations is a sentence we wrote, so it is not one of them.
+ */
+export function isInternalErrorText(message: string, cause?: unknown): boolean {
+  if (DATABASE_TEXT.test(message.trim())) return true;
+  if (!(cause instanceof Error)) return false;
+  const detail = cause as Error & { routine?: unknown };
+  if (detail.routine === "exec_stmt_raise" || !cause.message.trim()) return false;
+  return message.includes(cause.message.trim()) && publicErrorMessage(cause, "") === "";
+}

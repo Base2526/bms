@@ -368,16 +368,153 @@ test("held messages stay inside the shop and the staff member's branches", async
   } finally { await query(`DELETE FROM bms_tenants WHERE id = $1`, [other]); }
 }));
 
+async function declareLost(f: Fixture, orderId: string) {
+  await query(`UPDATE bms_order_status_emails SET started_at = now() - interval '6 minutes' WHERE order_id = $1`, [orderId]);
+  assert.equal(await processOrderStatusEmail(f.tenant, orderId, provider().delivery), null);
+  assert.equal((await rows(orderId))[0].status, "UNKNOWN");
+}
+/** Attempt 1 is still inside the provider call, was declared lost, and staff asked for a second copy. */
+async function resentWhileSending(f: Fixture, meanwhile: (held: { id: string; email: string }) => Promise<void>, answer: any = { messageId: "FAKE-first" }) {
+  const order = await makeOrder(f);
+  await enqueue(f, order.id, "paid");
+  let problem: unknown;
+  const first = provider(async () => {
+    try {
+      await declareLost(f, order.id);
+      const held = { id: order.id, email: (await rows(order.id))[0].id as string };
+      assert.equal(await resend(f, held), "QUEUED");
+      await meanwhile(held);
+    } catch (error) { problem = error; }
+    return answer;
+  });
+  assert.equal(await processOrderStatusEmail(f.tenant, order.id, first.delivery), "SENT");
+  if (problem) throw problem;
+  return order;
+}
+
+test("a first copy that turns out delivered cancels the second one still in the queue", async () => withCostingFixture(async (f) => {
+  const order = await resentWhileSending(f, async () => {});
+  const second = provider();
+  assert.equal(await processOrderStatusEmail(f.tenant, order.id, second.delivery), null);
+  assert.equal(second.sent.length, 0, "the customer already has it");
+  const [row] = await rows(order.id);
+  assert.deepEqual([row.status, row.attempts, row.provider_message_id, row.error_code], ["SENT", 1, "FAKE-first", null]);
+  assert.ok(row.finished_at);
+}));
+
+test("a first copy that turns out delivered stops every try after the second one", async () => withCostingFixture(async (f) => {
+  // The second copy is refused or lost while the first is still on its way, or the first reports in between.
+  for (const [label, error] of [["busy", { responseCode: 451 }], ["silent", { code: "ETIMEDOUT", command: "CONN" }]] as const) {
+    const order = await resentWhileSending(f, async (held) => {
+      await processOrderStatusEmail(f.tenant, held.id, provider(() => fail(label, error)).delivery);
+    });
+    await due(order.id);
+    const third = provider();
+    assert.equal(await processOrderStatusEmail(f.tenant, order.id, third.delivery), null, label);
+    assert.deepEqual([(await rows(order.id))[0].status, third.sent.length], ["SENT", 0], label);
+  }
+  for (const messageId of ["FAKE-first", null]) {
+    let release!: () => void, started!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const inProvider = new Promise<void>((resolve) => { started = resolve; });
+    let second!: Promise<unknown>;
+    const order = await resentWhileSending(f, async (item) => {
+      second = processOrderStatusEmail(f.tenant, item.id, provider(async () => {
+        started(); await held; fail("busy", { responseCode: 451 });
+      }).delivery);
+      await inProvider;
+    }, { messageId });
+    assert.equal((await rows(order.id))[0].status, "SENDING", "the second copy is with the provider and cannot be recalled");
+    release();
+    await second;
+    const [row] = await rows(order.id);
+    assert.deepEqual([row.status, row.error_code, row.provider_message_id], ["SENT", null, messageId]);
+    await due(order.id);
+    const third = provider();
+    assert.equal(await processOrderStatusEmail(f.tenant, order.id, third.delivery), null);
+    assert.equal(third.sent.length, 0);
+  }
+}));
+
+test("a second worker that dies after the first copy arrived is recorded as sent, not unknown", async () => withCostingFixture(async (f) => {
+  const order = await resentWhileSending(f, async (held) => {
+    await query(`UPDATE bms_order_status_emails SET status = 'SENDING', attempts = 2, started_at = now() - interval '6 minutes' WHERE id = $1`, [held.email]);
+  });
+  assert.deepEqual(await listHeldOrderEmails(f.tenant, f.actor), [], "nothing for staff to decide");
+  assert.equal(await processOrderStatusEmail(f.tenant, order.id, provider().delivery), null);
+  assert.deepEqual([(await rows(order.id))[0].status, (await rows(order.id))[0].error_code], ["SENT", null]);
+}));
+
+test("a late failure never overwrites the copy staff asked for", async () => withCostingFixture(async (f) => {
+  const order = await makeOrder(f);
+  await enqueue(f, order.id, "paid");
+  const first = provider(async () => {
+    await declareLost(f, order.id);
+    assert.equal(await resend(f, { id: order.id, email: (await rows(order.id))[0].id }), "QUEUED");
+    fail("Timeout", { code: "ETIMEDOUT", command: "CONN" });
+  });
+  await processOrderStatusEmail(f.tenant, order.id, first.delivery);
+  assert.equal((await rows(order.id))[0].status, "PENDING");
+  assert.equal(await processOrderStatusEmail(f.tenant, order.id, provider().delivery), "SENT");
+}));
+
+test("without a running cron, staff still see a dead worker's message and one that is overdue", async () => withCostingFixture(async (f) => {
+  const dead = await makeOrder(f), live = await makeOrder(f), overdue = await makeOrder(f), waiting = await makeOrder(f);
+  for (const order of [dead, live, overdue, waiting]) await enqueue(f, order.id, "paid");
+  await query(`UPDATE bms_order_status_emails SET status = 'SENDING', attempts = 1, started_at = now() - interval '6 minutes' WHERE order_id = $1`, [dead.id]);
+  await query(`UPDATE bms_order_status_emails SET status = 'SENDING', attempts = 1, started_at = now() - interval '1 minute' WHERE order_id = $1`, [live.id]);
+  await query(`UPDATE bms_order_status_emails SET attempts = 1, next_attempt_at = now() - interval '31 minutes' WHERE order_id = $1`, [overdue.id]);
+  await query(`UPDATE bms_order_status_emails SET attempts = 1, next_attempt_at = now() + interval '5 minutes' WHERE order_id = $1`, [waiting.id]);
+  const listed = await listHeldOrderEmails(f.tenant, f.actor);
+  assert.deepEqual(listed.map((row) => [row.orderId, row.status, row.canResend]).sort(),
+    [[dead.id, "UNKNOWN", true], [overdue.id, "OVERDUE", true]].sort());
+  const email = async (order: { id: string }) => ({ id: order.id, email: (await rows(order.id))[0].id as string });
+  assert.equal(await resend(f, await email(live)), "NOT_HELD", "it may still be on its way");
+  assert.equal(await resend(f, await email(waiting)), "NOT_HELD", "it will be sent by itself");
+  for (const order of [dead, overdue]) {
+    const clicks = await Promise.all([1, 2, 3].map(async () => resend(f, await email(order))));
+    assert.deepEqual(clicks.sort(), ["NOT_HELD", "NOT_HELD", "QUEUED"]);
+    assert.equal(await processOrderStatusEmail(f.tenant, order.id, provider().delivery), "SENT");
+  }
+  assert.deepEqual(await listHeldOrderEmails(f.tenant, f.actor), []);
+}));
+
+test("the list staff poll is answered from an index, however many messages were sent", async () => withCostingFixture(async (f) => {
+  const order = await heldOrder(f);
+  await query(`WITH sold AS (INSERT INTO bms_orders (tenant_id, location_id, channel, status, total_amount)
+      SELECT $1, $2, 'web', 'PAID', 1 FROM generate_series(1, 10000) RETURNING tenant_id, id)
+    INSERT INTO bms_order_status_emails (tenant_id, order_id, status_key, status, attempts, created_at)
+    SELECT tenant_id, id, unnest(ARRAY['paid','packing']), 'SENT', 1, now() - random() * interval '300 days' FROM sold`, [f.tenant, f.location]);
+  await query(`ANALYZE bms_order_status_emails`);
+  const statements: [string, unknown[]][] = [];
+  const client: any = await getClient();
+  const prototype = client.constructor.prototype, original = prototype.query;
+  prototype.query = function (...args: any[]) {
+    if (/can_resend/.test(String(args[0]?.text ?? args[0]))) statements.push([args[0]?.text ?? args[0], args[1] ?? args[0]?.values]);
+    return original.apply(this, args);
+  };
+  try {
+    assert.deepEqual((await listHeldOrderEmails(f.tenant, f.actor)).map((row) => row.id), [order.email]);
+  } finally { prototype.query = original; client.release(); }
+  assert.equal(statements.length, 1);
+  const nodes = (plan: any): any[] => [plan, ...(plan.Plans ?? []).flatMap(nodes)];
+  const plan = nodes((await query<any>(`EXPLAIN (FORMAT JSON) ${statements[0][0]}`, statements[0][1])).rows[0]["QUERY PLAN"][0].Plan);
+  assert.ok(plan.some((node) => node["Index Name"] === "idx_bms_order_status_emails_unfinished"),
+    plan.map((node) => `${node["Node Type"]} ${node["Index Name"] ?? node["Relation Name"] ?? ""}`).join(" > "));
+  assert.ok(!plan.some((node) => node["Node Type"] === "Seq Scan" && node["Relation Name"] === "bms_order_status_emails"));
+}));
+
 test("running the migration again keeps queued messages", async () => withCostingFixture(async (f) => {
   const order = await makeOrder(f);
   await enqueue(f, order.id, "paid");
   const before = await query(`SELECT * FROM bms_order_status_emails WHERE order_id = $1`, [order.id]);
   const dir = new URL("../db/migrations/", import.meta.url);
-  const file = readdirSync(dir).find((name) => name.startsWith("10.181__"))!;
+  const files = readdirSync(dir).filter((name) => /^10\.18[12]__/.test(name)).sort();
+  assert.equal(files.length, 2);
   const client = await getClient();
   try {
     await client.query("BEGIN");
-    await client.query(readFileSync(new URL(file, dir), "utf8"));
+    for (const file of files) await client.query(readFileSync(new URL(file, dir), "utf8"));
     await client.query("COMMIT");
   } finally { await client.query("ROLLBACK").catch(() => {}); client.release(); }
   assert.deepEqual((await query(`SELECT * FROM bms_order_status_emails WHERE order_id = $1`, [order.id])).rows, before.rows);
