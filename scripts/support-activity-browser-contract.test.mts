@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { safePosAttemptId } from '../packages/pos-client-core/src/connectionFailure.ts';
 import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode, safePosDiagnosticReason,
-  safePosDiagnosticRoute } from '../packages/pos-client-core/src/diagnosticOperations.ts';
+  safePosDiagnosticRoute, safePosErrorDigest, safePosErrorFrame, safePosErrorName } from '../packages/pos-client-core/src/diagnosticOperations.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url));
@@ -20,7 +20,7 @@ function loadBrowserQueue() {
   const mocks: Record<string, unknown> = {
     '@pos-core/connectionFailure': { safePosAttemptId },
     '@pos-core/diagnosticOperations': { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode,
-      safePosDiagnosticReason, safePosDiagnosticRoute },
+      safePosDiagnosticReason, safePosDiagnosticRoute, safePosErrorDigest, safePosErrorFrame, safePosErrorName },
   };
   new Function('require', 'module', 'exports', js)((name: string) => {
     assert.ok(name in mocks, `unexpected dependency ${name}`);

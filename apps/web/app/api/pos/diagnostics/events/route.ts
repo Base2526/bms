@@ -7,6 +7,8 @@ import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 
+const POS_SOURCES = new Set(["desktop-pos", "browser-pos", "restaurant-pos"]);
+
 async function handlePOST(req: NextRequest) {
   const authorization = req.headers.get("authorization") ?? "";
   const bearer = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? "";
@@ -55,7 +57,7 @@ async function handlePOST(req: NextRequest) {
       sessionId: null,
       context: {
         ...(event?.context && typeof event.context === "object" ? event.context : {}),
-        source: event?.context?.source === "desktop-pos" ? "desktop-pos" : "native-pos",
+        source: POS_SOURCES.has(event?.context?.source) ? event.context.source : "native-pos",
       },
     })),
   });

@@ -2,6 +2,7 @@ import desktopLocale from '../renderer/locale.cjs';
 const { posText } = desktopLocale;
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { printFault } from "./print-diagnostics.mjs";
 import { RECEIPT_READY_SCRIPT, receiptPrintOptions } from "./receipt-printer.mjs";
 
 export const DEFAULT_KITCHEN_PRINTER_CONFIG = Object.freeze({ version: 1, routes: [] });
@@ -81,7 +82,9 @@ export function createKitchenPrinter({ createWindow, getPrinters, getConfig, get
     try { job = normalizeKitchenPrintJob(input); }
     catch (error) { return { ok: false, retrySafe: true, error: error.message }; }
     const route = getConfig().routes.find((entry) => entry.stationKey === job.stationKey);
-    if (!route) return { ok: false, retrySafe: true, error: posText("ยังไม่ได้ตั้งค่าเครื่องพิมพ์สถานี {v0}", { v0: job.stationName || job.stationId }) };
+    // A station without a printer is a choice until somebody asks for paper.
+    if (!route) return { ok: false, retrySafe: true,
+      printCode: options.auto === true ? null : "POS_PRINT_NOT_CONFIGURED", error: posText("ยังไม่ได้ตั้งค่าเครื่องพิมพ์สถานี {v0}", { v0: job.stationName || job.stationId }) };
     if (options.auto === true && !route.autoPrint) return { ok: true, skipped: true };
     const key = kitchenJobKey(job);
     const prior = getJournal()[key];
@@ -95,7 +98,7 @@ export function createKitchenPrinter({ createWindow, getPrinters, getConfig, get
     let cancelled = false;
     let submitted = false;
     const check = () => {
-      if (cancelled || !authorized()) throw new Error(posText("หน้าขายเปลี่ยนแล้ว กรุณาลองใหม่"));
+      if (cancelled || !authorized()) throw printFault(null, posText("หน้าขายเปลี่ยนแล้ว กรุณาลองใหม่"));
     };
     try {
       const task = (async () => {
@@ -126,7 +129,7 @@ export function createKitchenPrinter({ createWindow, getPrinters, getConfig, get
       await Promise.race([task, new Promise((_, reject) => {
         timer = setTimeout(() => {
           cancelled = true;
-          reject(new Error(posText("เครื่องพิมพ์ไม่ตอบกลับ")));
+          reject(printFault("POS_PRINT_TIMEOUT", posText("เครื่องพิมพ์ไม่ตอบกลับ")));
         }, timeoutMs);
       })]);
       return { ok: true };
@@ -139,6 +142,7 @@ export function createKitchenPrinter({ createWindow, getPrinters, getConfig, get
         catch { /* PRINTING already prevents automatic retry. */ }
       }
       return { ok: false, uncertain: submitted, retrySafe: !submitted,
+        printCode: submitted ? "POS_PRINT_UNKNOWN" : error?.printCode === undefined ? "POS_PRINT_FAILED" : error.printCode,
         error: `${error?.message || posText("พิมพ์ใบงานไม่สำเร็จ")}${submitted ? posText(" · กรุณาตรวจถาดก่อนพิมพ์ซ้ำ") : ""}` };
     } finally {
       clearTimeout(timer);

@@ -263,7 +263,7 @@ export function safePosErrorDigest(value: unknown): string | null {
 }
 
 // `page-150bc79800d6fd8d.js:1:2345`, `10587-95def20b1933f829.js:1:2345`: the hash names one build.
-const WEB_FRAME = /^(?:(?:page|layout|error|main|main-app|[0-9]{1,6}|[0-9a-f]{8})-)?[0-9a-f]{16}\.js:[1-9][0-9]{0,6}:[1-9][0-9]{0,7}$/;
+const WEB_FRAME = /^(?:(?:page|layout|error|global-error|not-found|loading|main|main-app|framework|webpack|_app|[0-9a-f]{8})-|[0-9]{1,6}[.-])?[0-9a-f]{16}\.js:[1-9][0-9]{0,6}:[1-9][0-9]{0,7}$/;
 const NATIVE_FRAME = /^(?:index\.android\.bundle|main\.jsbundle):[1-9][0-9]{0,6}:[0-9]{1,9}$/;
 
 export function safePosErrorFrame(value: unknown): string | null {

@@ -2,8 +2,9 @@ import * as Keychain from 'react-native-keychain';
 import { Platform } from 'react-native';
 import packageInfo from '../../package.json';
 import { newPosAttemptId } from '../../../../packages/pos-client-core/src/connectionFailure';
-import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode,
-  safePosDiagnosticReason, safePosDiagnosticRoute } from '../../../../packages/pos-client-core/src/diagnosticOperations';
+import { isAllowedPosDiagnosticAction, POS_SALE_OPERATIONS, POS_SCREEN_FAILURE_CODES, posErrorEvidence,
+  safePosDiagnosticErrorCode, safePosDiagnosticReason, safePosDiagnosticRoute, safePosErrorFrame,
+  safePosErrorName } from '../../../../packages/pos-client-core/src/diagnosticOperations';
 import type { PairingTarget } from './pairing';
 import { runWithOperationTimeout } from './operation';
 
@@ -15,7 +16,7 @@ type Context = {
   outcome?: 'unknown' | 'rejected' | 'read_failed'; serverResponded?: boolean;
   droppedCount?: number; gapFrom?: string; gapTo?: string;
   gapReason?: string;
-  nativeCode?: string;
+  nativeCode?: string; errorFrame?: string;
 };
 type Event = { eventId: string; occurredAt: string; category: 'pos'; action: string;
   status: Status; correlationId: string | null; context: Context;
@@ -52,7 +53,12 @@ function fingerprint(target: PairingTarget): string {
 }
 function gap(gaps: Gap[], event: Pick<Event, 'occurredAt'>, reason: string, count = 1) {
   const last = gaps.at(-1);
-  if (last?.reason === reason && last.delivery === 'pending') { last.count += count; last.to = event.occurredAt; }
+  if (last?.reason === reason && last.delivery === 'pending') {
+    // Events are not always dropped in time order, see rotate().
+    last.count += count;
+    if (event.occurredAt < last.from) last.from = event.occurredAt;
+    if (event.occurredAt > last.to) last.to = event.occurredAt;
+  }
   else gaps.push({ id: newPosAttemptId(), reason, count, from: event.occurredAt, to: event.occurredAt, delivery: 'pending' });
   if (gaps.length > 30) {
     const removed = gaps.splice(0, gaps.length - 29);
@@ -61,11 +67,20 @@ function gap(gaps: Gap[], event: Pick<Event, 'occurredAt'>, reason: string, coun
       from: removed[0].from, to: removed.at(-1)!.to });
   }
 }
+/** Crashes and sales with an unknown or refused result: a long outage must not push these out. */
+function mustKeep(event: Event): boolean {
+  if (event.status === 'success') return false;
+  return POS_SCREEN_FAILURE_CODES.includes(event.context.errorCode ?? '')
+    || POS_SALE_OPERATIONS.includes(event.action.replace(/^(?:graphql|network)\./, ''));
+}
 function rotate(queue: Queue) {
   const cutoff = Date.now() - MAX_AGE_MS;
   for (const event of queue.events) if (Date.parse(event.occurredAt) < cutoff) gap(queue.gaps, event, 'local_retention');
   queue.events = queue.events.filter(event => Date.parse(event.occurredAt) >= cutoff);
-  while (queue.events.length > MAX_EVENTS) gap(queue.gaps, queue.events.shift()!, 'local_capacity');
+  while (queue.events.length > MAX_EVENTS) {
+    const oldest = Math.max(0, queue.events.findIndex(event => !mustKeep(event)));
+    gap(queue.gaps, queue.events.splice(oldest, 1)[0], 'local_capacity');
+  }
 }
 function ensure(store: Store, key: string): Queue {
   store.targets[key] ??= { events: [], gaps: [], blockedReason: null };
@@ -85,7 +100,8 @@ function safeContext(value: Context | undefined): Context {
   if (route) result.route = route;
   if (typeof value.cashierUserId === 'string' && UUID.test(value.cashierUserId)) result.cashierUserId = value.cashierUserId;
   if (value.errorCode != null) result.errorCode = safePosDiagnosticErrorCode(value.errorCode);
-  if (typeof value.errorName === 'string' && /^(?:Error|TypeError|AbortError|TimeoutError|NetworkError|FetchError|SyntaxError|ApolloError)$/.test(value.errorName)) result.errorName = value.errorName;
+  if (safePosErrorName(value.errorName)) result.errorName = value.errorName;
+  if (safePosErrorFrame(value.errorFrame)) result.errorFrame = value.errorFrame;
   if (typeof value.nativeCode === 'string' && /^-?\d{1,4}$/.test(value.nativeCode)) result.nativeCode = value.nativeCode;
   if (Number.isInteger(value.httpStatus) && value.httpStatus! >= 100 && value.httpStatus! <= 599) result.httpStatus = value.httpStatus;
   if (typeof value.durationMs === 'number' && Number.isFinite(value.durationMs) && value.durationMs >= 0 && value.durationMs <= 120_000) result.durationMs = Math.round(value.durationMs);
@@ -287,6 +303,35 @@ export function recordPosDiagnosticEvent(target: PairingTarget | null | undefine
     // Wait for the paired health check to confirm this exact target before upload.
     if (item.action !== 'pos.device.verify') await flush(target);
   }).catch(() => { storageError = true; });
+}
+// A fatal error ends the app within moments, while the queue may be waiting for an upload. One
+// crash therefore has its own small record, moved into the queue at the next start.
+const CRASH_SERVICE = 'com.bms.pos.crash';
+export async function rememberPosCrash(target: PairingTarget | null, error: unknown): Promise<void> {
+  if (!target) return;
+  const { errorName, errorFrame } = posErrorEvidence(error);
+  const event = safeEvent({ action: 'pos.app.crash', status: 'error',
+    context: { errorCode: 'POS_APP_CRASHED', errorName, errorFrame: errorFrame ?? undefined } });
+  await Keychain.setGenericPassword(fingerprint(target), JSON.stringify(event), {
+    service: CRASH_SERVICE, accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK });
+}
+/** Files the crash under the pairing it happened with, which may not be the current one. */
+export async function restorePosCrash(): Promise<void> {
+  work = work.then(async () => {
+    const saved = await Keychain.getGenericPassword({ service: CRASH_SERVICE });
+    if (!saved) return;
+    let event: Event | null = null;
+    try { event = restored(JSON.parse(saved.password)); } catch { /* a torn record proves nothing */ }
+    if (event && /^target-[a-z0-9-]{3,40}$/.test(saved.username)) {
+      const store = await read();
+      const queue = ensure(store, saved.username);
+      if (!queue.events.some(item => item.eventId === event.eventId)) queue.events.push(event);
+      rotate(queue);
+      await write(store);
+    }
+    await Keychain.resetGenericPassword({ service: CRASH_SERVICE });
+  }).catch(() => undefined);
+  await work;
 }
 export async function retryPosDiagnosticUpload(target: PairingTarget | null | undefined): Promise<void> {
   if (!target) return;
