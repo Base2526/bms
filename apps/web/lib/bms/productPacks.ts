@@ -133,6 +133,45 @@ export async function getVariantBasePrice(
   return getVariantBasePriceInTx({ query }, tenantId, productSku, size, locationId);
 }
 
+/**
+ * The same price rule for many variants in one read. A menu of 500 dishes otherwise needs
+ * thousands of queries. Must answer exactly like getVariantBasePrice().
+ */
+export async function listVariantBasePrices(
+  tenantId: string, items: Array<{ sku: string; size: string }>, locationId: string
+): Promise<Map<string, number>> {
+  if (!items.length) return new Map();
+  // 10.116 can be missing on a database the web was deployed to first, as in branchPrice().
+  const windows = (await query<{ present: boolean }>(
+    "SELECT to_regclass('bms_branch_price_windows') IS NOT NULL AS present")).rows[0]?.present === true;
+  const res = await query<{ sku: string; size: string; price: string }>(
+    `SELECT w.sku, w.size, COALESCE(branch.price, sized.price, shared.price, p.price)::text AS price
+       FROM (SELECT DISTINCT sku, size FROM unnest($3::text[], $4::text[]) AS x(sku, size)) w
+       JOIN bms_products p ON p.tenant_id = $1 AND p.sku = w.sku AND p.active
+       LEFT JOIN bms_product_packs sized ON sized.tenant_id = p.tenant_id AND sized.product_sku = p.sku
+        AND sized.size = w.size AND sized.is_base AND sized.active
+       LEFT JOIN bms_product_packs shared ON shared.tenant_id = p.tenant_id AND shared.product_sku = p.sku
+        AND shared.size IS NULL AND shared.is_base AND shared.active
+       LEFT JOIN LATERAL (
+         SELECT bp.price FROM (
+           SELECT price, 1 AS priority FROM bms_branch_prices
+            WHERE tenant_id = $1 AND location_id = $2 AND product_sku = w.sku AND size = w.size AND pack_code = 'BASE'
+           ${windows ? `UNION ALL
+           SELECT price, 0 FROM bms_branch_price_windows
+            WHERE tenant_id = $1 AND location_id = $2 AND product_sku = w.sku AND size = w.size AND pack_code = 'BASE'
+              AND cancelled_at IS NULL AND starts_at <= transaction_timestamp()
+              AND (ends_at IS NULL OR ends_at > transaction_timestamp())` : ""}
+         ) bp
+          WHERE EXISTS (SELECT 1 FROM bms_product_variants v WHERE v.tenant_id = $1 AND v.product_sku = w.sku AND v.code = w.size AND v.active)
+             OR EXISTS (SELECT 1 FROM bms_product_packs k WHERE k.tenant_id = $1 AND k.product_sku = w.sku
+                  AND (k.size = w.size OR k.size IS NULL) AND upper(k.pack_code) = 'BASE' AND k.active)
+          ORDER BY bp.priority LIMIT 1
+       ) branch ON TRUE`,
+    [tenantId, locationId, items.map((item) => item.sku), items.map((item) => item.size)]
+  );
+  return new Map(res.rows.map((row) => [JSON.stringify([row.sku, row.size]), Number(row.price)]));
+}
+
 export async function listProductPacks(tenantId: string, productSku: string): Promise<ProductPack[]> {
   const res = await query(
     `SELECT * FROM bms_product_packs

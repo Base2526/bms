@@ -20,6 +20,7 @@ import {
 } from "./openingStockTemplate";
 import { markRestockSubscriptionsReady } from "./restockSubscriptions";
 import { beginTenantTx } from "./tenant";
+import { resolveStoreTimezone } from "./storeLocale";
 import { queryInTenantTx } from "./tenantQuery";
 
 export type OpeningLineIssue =
@@ -71,9 +72,9 @@ function headerReason(input: OpeningStockRequest): HeaderReason | null {
 
 async function branchReasonInTx(client: PoolClient, input: OpeningStockRequest): Promise<HeaderReason | null> {
   const found = await client.query<{ future: boolean }>(
-    `SELECT $3::date > (now() AT TIME ZONE 'Asia/Bangkok')::date AS future
+    `SELECT $3::date > (now() AT TIME ZONE $4)::date AS future
        FROM bms_locations WHERE tenant_id = $1 AND id = $2 AND active`,
-    [input.tenantId, input.locationId, input.cutoffDate]);
+    [input.tenantId, input.locationId, input.cutoffDate, await resolveStoreTimezone(input.tenantId)]);
   if (!found.rows[0]) return "LOCATION_NOT_FOUND";
   return found.rows[0].future ? "CUTOFF_IN_FUTURE" : null;
 }

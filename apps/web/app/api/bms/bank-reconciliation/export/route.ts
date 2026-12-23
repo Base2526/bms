@@ -45,7 +45,7 @@ async function handleGET(request: NextRequest) {
   const staleIds = await listStaleBankEntryIds(auth.tenantId, accountId, month);
   const result = await queryBankReconciliation<any>(
     auth.tenantId,
-    `SELECT e.posted_on,e.direction,e.amount,e.balance_after,e.reference,e.description,
+    `SELECT e.posted_on::text posted_on,e.direction,e.amount,e.balance_after,e.reference,e.description,
       e.counterparty_masked,CASE WHEN e.id=ANY($4::uuid[]) THEN 'STALE' ELSE e.reconciliation_status END reconciliation_status,
       COALESCE(sum(l.matched_amount),0) matched_amount,
       COALESCE(string_agg(l.source_key, ', ' ORDER BY l.source_key) FILTER(WHERE l.status='CONFIRMED'),'') source_keys
@@ -57,7 +57,7 @@ async function handleGET(request: NextRequest) {
     [auth.tenantId, accountId, month, staleIds],
   );
   const rows = result.rows.map((r: any) => ({
-    Date: safeCell(String(r.posted_on).slice(0, 10)),
+    Date: safeCell(r.posted_on),
     Direction: safeCell(r.direction),
     // Keep NUMERIC(18,2) as text: JavaScript/Excel numbers only retain about
     // 15 significant digits and would silently change large financial values.

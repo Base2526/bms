@@ -601,6 +601,39 @@ export async function listRestockDeliveries(tenantId: string, subscriptionId: st
   }));
 }
 
+/** Takes the row lock, so two staff pressing send together cannot message the customer twice. */
+async function claimRestockAttempt(tenantId: string, subscriptionId: string, channel: string, body: string, actor: string) {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    const current = await client.query<{ status: string }>(
+      `SELECT status FROM bms_restock_subscriptions WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, subscriptionId]);
+    const last = await client.query<{ status: string; recent: boolean }>(
+      `SELECT status, COALESCE(completed_at, created_at) > now() - make_interval(secs => $3) AS recent
+         FROM bms_restock_deliveries WHERE tenant_id = $1 AND subscription_id = $2 ORDER BY attempt_no DESC LIMIT 1`,
+      [tenantId, subscriptionId, SUCCESS_RESEND_COOLDOWN_MS / 1000]);
+    const previous = last.rows[0]?.recent ? last.rows[0].status : null;
+    const refusal = !["READY_TO_NOTIFY", "NOTIFIED"].includes(current.rows[0]?.status ?? "")
+      ? { refused: "INVALID_STATE" as const, message: "สถานะนี้ยังส่งข้อความไม่ได้" }
+      : previous === "SENT" ? { refused: "COOLDOWN" as const, message: "เพิ่งส่งสำเร็จ กรุณารอ 5 นาทีก่อนส่งซ้ำ" }
+      : previous === "QUEUED" ? { refused: "COOLDOWN" as const, message: "มีคนกำลังส่งข้อความนี้อยู่ กรุณารอ 5 นาทีแล้วตรวจผลก่อนส่งซ้ำ" }
+      : null;
+    if (refusal) { await client.query("ROLLBACK"); return refusal; }
+    const attempt = await client.query<{ id: string; attempt_no: number }>(
+      `INSERT INTO bms_restock_deliveries
+         (tenant_id, subscription_id, attempt_no, channel, body, status, triggered_by)
+       SELECT $1, $2, COALESCE(MAX(attempt_no), 0) + 1, $3, $4, 'QUEUED', $5
+         FROM bms_restock_deliveries WHERE tenant_id = $1 AND subscription_id = $2
+       RETURNING id, attempt_no`,
+      [tenantId, subscriptionId, channel, body, actor]);
+    await client.query("COMMIT");
+    return attempt.rows[0];
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally { client.release(); }
+}
+
 export async function sendRestockNotification(
   tenantId: string,
   subscriptionId: string,
@@ -636,24 +669,9 @@ export async function sendRestockNotification(
     return { status: "UNSUPPORTED_CHANNEL" as const, delivered: false, message: "ช่องทางนี้ยังส่งข้อความเชิงรุกไม่ได้" };
   }
 
-  const last = await tenantQuery<{ status: string; completed_at: Date | string | null }>(tenantId,
-    `SELECT status, completed_at FROM bms_restock_deliveries
-      WHERE tenant_id = $1 AND subscription_id = $2 ORDER BY attempt_no DESC LIMIT 1`,
-    [tenantId, subscriptionId]
-  );
-  const lastCompleted = last.rows[0]?.completed_at ? new Date(last.rows[0].completed_at).getTime() : 0;
-  if (last.rows[0]?.status === "SENT" && Date.now() - lastCompleted < SUCCESS_RESEND_COOLDOWN_MS) {
-    return { status: "COOLDOWN" as const, delivered: false, message: "เพิ่งส่งสำเร็จ กรุณารอ 5 นาทีก่อนส่งซ้ำ" };
-  }
-
-  const attempt = await tenantQuery<{ id: string; attempt_no: number }>(tenantId,
-    `INSERT INTO bms_restock_deliveries
-       (tenant_id, subscription_id, attempt_no, channel, body, status, triggered_by)
-     SELECT $1, $2, COALESCE(MAX(attempt_no), 0) + 1, $3, $4, 'QUEUED', $5
-       FROM bms_restock_deliveries WHERE tenant_id = $1 AND subscription_id = $2
-     RETURNING id, attempt_no`,
-    [tenantId, subscriptionId, row.channel, text, actor]
-  );
+  const claimed = await claimRestockAttempt(tenantId, subscriptionId, row.channel, text, actor);
+  if ("refused" in claimed) return { status: claimed.refused, delivered: false, message: claimed.message };
+  const attempt = { rows: [claimed] };
 
   try {
     const sent = await sendStaffMessage(tenantId, row.conversation_id, text, actor);
@@ -670,7 +688,7 @@ export async function sendRestockNotification(
       `UPDATE bms_restock_subscriptions
           SET status = $3, last_notified_at = CASE WHEN $3 = 'NOTIFIED' THEN now() ELSE last_notified_at END,
               updated_at = now()
-        WHERE tenant_id = $1 AND id = $2`,
+        WHERE tenant_id = $1 AND id = $2 AND status IN ('READY_TO_NOTIFY','NOTIFIED')`, // ordered or cancelled during the send wins
       [tenantId, subscriptionId, delivered ? "NOTIFIED" : "READY_TO_NOTIFY"]
     );
     return {
@@ -713,7 +731,7 @@ export async function sendAllReadyRestockNotifications(
                 WHERE h.tenant_id = c.tenant_id AND h.conversation_id = c.id AND h.user_id = $2
              ))
         ))
-      ORDER BY s.ready_at ASC NULLS LAST, s.created_at ASC`,
+      ORDER BY s.ready_at ASC NULLS LAST, s.created_at ASC LIMIT 100`, // one request sends them one by one; press again for the rest
     [tenantId, assignedTo ?? null]
   );
 

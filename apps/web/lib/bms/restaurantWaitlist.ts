@@ -82,7 +82,7 @@ function mapEntry(row: WaitlistRow) {
   };
 }
 
-const SELECT_COLUMNS = `w.id, w.kind, w.status, w.source, w.service_date, w.queue_no, w.reserved_for,
+const SELECT_COLUMNS = `w.id, w.kind, w.status, w.source, w.service_date::text AS service_date, w.queue_no, w.reserved_for,
         w.party_size, w.guest_name, w.guest_phone, w.note, w.preferred_table_id,
         w.seated_table_id, w.check_id, w.called_at, w.seated_at, w.closed_at, w.created_at,
         pt.code AS preferred_table_code, st.code AS seated_table_code`;

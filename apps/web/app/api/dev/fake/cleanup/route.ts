@@ -177,12 +177,15 @@ async function handleDELETE(req: NextRequest) {
     const resPO = await query(`DELETE FROM bms_purchase_orders WHERE note LIKE 'FAKE%' AND tenant_id = $1 RETURNING id`, [tenantId]);
     // coupons ไม่มี FK ผูกกับ order แบบ RESTRICT (bms_orders.coupon_id → ON DELETE SET NULL) ลบตรงได้เลย
     const resCoupons = await query(`DELETE FROM bms_coupons WHERE note LIKE 'FAKE%' AND tenant_id = $1 RETURNING id`, [tenantId]);
+    // Reviewed purchase suggestions are append-only evidence, so their supplier stays.
+    const reviewed = await queryInTenantTx<{ supplier_id: string }>(tenantId, `SELECT DISTINCT supplier_id FROM bms_purchase_suggestion_previews WHERE tenant_id = $1`, [tenantId]);
     const resSuppliers = await query(
       `DELETE FROM bms_suppliers s
         WHERE (s.name LIKE 'FAKE %' OR s.note LIKE 'FAKE%') AND s.tenant_id = $1
           AND NOT EXISTS (SELECT 1 FROM bms_purchase_orders po WHERE po.supplier_id = s.id)
+          AND s.id <> ALL($2::uuid[])
         RETURNING s.id`,
-      [tenantId]
+      [tenantId, reviewed.rows.map((row) => row.supplier_id)]
     );
     const resProducts = await query(
       `DELETE FROM bms_products p

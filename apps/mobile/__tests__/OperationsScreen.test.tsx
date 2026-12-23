@@ -94,3 +94,38 @@ test('two taps before a render send one deposit request', async () => {
     await Promise.all([first, second]);
   });
 });
+
+test('an unanswered cash action is resent unchanged, survives a wrong PIN and leaving the screen', async () => {
+  const amount = (value: string) => act(async () => {
+    tree.root.findAllByType(TextInput).find(node => node.props.placeholder === 'ยอดรับเพิ่ม')!.props.onChangeText(value);
+  });
+  mockMutation.mockRejectedValueOnce(new Error('network'));
+  await act(async () => { await submit().props.onPress(); });
+  mockMutation.mockRejectedValueOnce({ graphQLErrors: [{ extensions: { code: 'FORBIDDEN' } }] });
+  await act(async () => { await submit().props.onPress(); });
+  await act(async () => tree.unmount());
+  await act(async () => {
+    tree = ReactTestRenderer.create(
+      <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, right: 0, bottom: 0, left: 0 } }}>
+        <ThemeProvider><OperationsScreen section="REGISTER" /></ThemeProvider>
+      </SafeAreaProvider>,
+    );
+  });
+  await amount('40');
+  (Alert.alert as jest.Mock).mockClear();
+  // Declining sends nothing; accepting sends the first request again, not the new amount.
+  (Alert.alert as jest.Mock).mockImplementationOnce((_t, _m, buttons) => buttons[0].onPress());
+  await act(async () => { await submit().props.onPress(); });
+  expect(mockMutation).toHaveBeenCalledTimes(2);
+  (Alert.alert as jest.Mock).mockImplementationOnce((_t, _m, buttons) => buttons[1].onPress());
+  mockMutation.mockResolvedValue({ data: { bmsPosDeposit: { status: 'TAKEN' } } });
+  await act(async () => { await submit().props.onPress(); });
+  const sent = mockMutation.mock.calls.map(([args]) => args.variables.input);
+  expect(sent.map(input => input.amount)).toEqual([25, 25, 25]);
+  expect(new Set(sent.map(input => input.idempotencyKey)).size).toBe(1);
+  expect(Alert.alert).toHaveBeenLastCalledWith('รายการครั้งก่อนบันทึกแล้ว', expect.any(String));
+  await act(async () => { await submit().props.onPress(); });
+  const next = mockMutation.mock.calls[3][0].variables.input;
+  expect(next.amount).toBe(40);
+  expect(next.idempotencyKey).not.toBe(sent[0].idempotencyKey);
+});

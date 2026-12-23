@@ -24,7 +24,7 @@ async function lockRun(c: PoolClient, tenantId: string, actorId: string, runId: 
   const id = uuid(runId, "runId");
   const run = (await c.query<RunRow>("SELECT id,location_id,status,version,service_date::text AS service_date FROM bms_buffet_runs WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [tenantId, id])).rows[0];
   if (!run) return fail("RUN_NOT_FOUND");
-  await assertBranch(c, tenantId, actorId, run.location_id);
+  await assertBranch(c, tenantId, actorId, run.location_id, true);
   if (!allowed.includes(run.status)) fail(run.status === "FINALIZED" ? "RUN_FINALIZED" : run.status === "VOID" ? "RUN_VOID" : "RUN_NOT_OPEN");
   return run;
 }
@@ -276,7 +276,7 @@ export async function buffetStockOptions(tenantId: string, actorId: string, args
   return buffetTx(tenantId, null, async c => {
     const run = (await c.query("SELECT location_id,service_date::text AS service_date FROM bms_buffet_runs WHERE tenant_id=$1 AND id=$2", [tenantId, uuid(args.runId, "runId")])).rows[0];
     if (!run) fail("RUN_NOT_FOUND");
-    await assertBranch(c, tenantId, actorId, run.location_id);
+    await assertBranch(c, tenantId, actorId, run.location_id, true);
     const search = `%${(args.search ?? "").trim().slice(0, 80).replace(/[\\%_]/g, "\\$&")}%`;
     const products = (await c.query(`SELECT i.product_sku AS sku,i.size,p.name,COALESCE(sp.base_unit,'PIECE') AS unit,GREATEST(i.current_stock-i.reserved_stock,0) AS stock FROM bms_inventory i
       JOIN bms_products p ON p.tenant_id=i.tenant_id AND p.sku=i.product_sku AND p.active AND NOT p.serial_tracked AND NOT p.is_bundle
@@ -397,7 +397,7 @@ export async function getBuffetRun(tenantId: string, actorId: string, runId: str
   return buffetTx(tenantId, null, async c => {
     const row = (await c.query(`${RUN_SELECT} WHERE r.tenant_id=$1 AND r.id=$2`, [tenantId, uuid(runId, "runId")])).rows[0];
     if (!row) fail("RUN_NOT_FOUND");
-    await assertBranch(c, tenantId, actorId, row.location_id);
+    await assertBranch(c, tenantId, actorId, row.location_id, true);
     const { links, entries } = await readEvidence(c, tenantId, [row.id]);
     const result: BuffetRoundResult | null = access.seeCost && access.seeSales ? roundResult(row, links, entries, await admissionSales(c, tenantId, { runIds: [row.id] })) : null;
     return { run: mapRun(row), links: access.seeCost ? links : links.map(l => ({ ...l, amount: null })), entries: access.seeCost ? entries : entries.map(e => ({ ...e, value: null, estimatedUnitCost: null })), result, costHidden: !access.seeCost };

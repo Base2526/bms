@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import test from "node:test";
 import { getClient, query } from "../apps/web/lib/db.ts";
-import { authenticatePosDevice } from "../apps/web/lib/bms/pos.ts";
+import { authenticatePosDevice, issuePosDeviceToken } from "../apps/web/lib/bms/pos.ts";
 import { issuePosPairingCode, PosPairingError, redeemPosPairingCode } from "../apps/web/lib/bms/posPairing.ts";
 
 const disposable = /test/i.test(process.env.POSTGRES_DB ?? "") || process.env.BMS_POS_PAIRING_DISPOSABLE_DB === "1";
@@ -79,6 +79,16 @@ test("issue does not rotate the token, revokes the previous code and audits with
     );
     assert.equal(audits.rows.length, 2);
     assert.ok(audits.rows.every((row) => JSON.stringify(row.meta) === "{}"));
+  }));
+
+test("issuing a new token by hand cancels the open pairing code", { skip }, () =>
+  withDevice(async ({ tenant, device }) => {
+    const code = await issuePosPairingCode(tenant, device, { auditActor: "contract" });
+    assert.ok(code);
+    assert.ok(await issuePosDeviceToken(tenant, device));
+    const current = await tokenHash(tenant, device);
+    await assert.rejects(redeemPosPairingCode(code.code), invalid, "an old QR must not replace the token just typed in");
+    assert.equal(await tokenHash(tenant, device), current);
   }));
 
 test("redeem consumes once, rotates the token and the new token authenticates", { skip }, () =>

@@ -7,6 +7,7 @@ import { userCanAccessLocation } from "@/lib/bms/locations";
 import { buildPosShiftWorkbook } from "@/lib/bms/posShiftExport";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { recordSecurityEvent } from "@/lib/bms/securityEvents";
+import { resolveStoreTimezone } from "@/lib/bms/storeLocale";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ async function handlePOST(req: NextRequest) {
 
   const receivables = await getArShiftSummary(auth.tenantId, shiftId);
   const workbook = buildPosShiftWorkbook(data, receivables);
-  const opened = data.report.openedAt.slice(0, 10);
+  const opened = new Date(data.report.openedAt).toLocaleDateString("en-CA", { timeZone: await resolveStoreTimezone(auth.tenantId) });
   const filename = `pos-shift-${data.report.deviceCode.replace(/[^a-zA-Z0-9_-]/g, "-")}-${opened}.xlsx`;
 
   await recordSecurityEvent({

@@ -22,7 +22,7 @@ import {
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { getClient } from "../apps/web/lib/db.ts";
 import { listVariants } from "../apps/web/lib/bms/products.ts";
-import { getRestockMetrics } from "../apps/web/lib/bms/restockSubscriptions.ts";
+import { getRestockMetrics, sendRestockNotification } from "../apps/web/lib/bms/restockSubscriptions.ts";
 import { searchBranchStock } from "../apps/web/lib/bms/stock.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
 
@@ -868,3 +868,35 @@ test("stock on its way to a branch and restock follow-up totals are visible to t
     assert.equal((await searchBranchStock({ tenantId: randomUUID(), locationId: f.locations[1], search: "FAKE-TRANSIT" }) as any).total ?? 0, 0);
   });
 });
+
+test("two staff notifying the same waiting customer send one message, and a cancel during the send stays cancelled", () => withCostingFixture(async (f) => {
+  await f.product("FAKE-WAIT", 10);
+  const realFetch = globalThis.fetch;
+  try {
+    await query("INSERT INTO bms_tenant_channels(tenant_id,channel,access_token,active,status) VALUES ($1,'line','FAKE-token',TRUE,'connected')", [f.tenant]);
+    const waiting = async (ref: string) => {
+      const chat = (await query("INSERT INTO bms_conversations(tenant_id,channel,customer_ref) VALUES ($1,'line',$2) RETURNING id", [f.tenant, ref])).rows[0].id;
+      return (await query(`INSERT INTO bms_restock_subscriptions(tenant_id,conversation_id,channel,customer_ref,product_sku,size,status,ready_at)
+        VALUES ($1,$2,'line',$3,'FAKE-WAIT','BASE','READY_TO_NOTIFY',now()) RETURNING id`, [f.tenant, chat, ref])).rows[0].id as string;
+    };
+    const status = async (id: string) => (await query("SELECT status FROM bms_restock_subscriptions WHERE id=$1", [id])).rows[0].status;
+    let pushes = 0, during = async () => {};
+    globalThis.fetch = (async () => { pushes++; await during(); return new Response("{}", { status: 200 }); }) as typeof fetch;
+
+    const first = await waiting("Uwait-1");
+    during = () => new Promise((done) => setTimeout(done, 300));
+    const both = await Promise.all([1, 2].map(() => sendRestockNotification(f.tenant, first, "FAKE ready", "FAKE staff")));
+    assert.deepEqual(both.map((r) => r.status).sort(), ["COOLDOWN", "SENT"], JSON.stringify(both));
+    assert.equal(pushes, 1);
+    assert.equal(await status(first), "NOTIFIED");
+
+    const second = await waiting("Uwait-2");
+    during = async () => { await query("UPDATE bms_restock_subscriptions SET status='CANCELLED' WHERE id=$1", [second]); };
+    assert.equal((await sendRestockNotification(f.tenant, second, "FAKE ready", "FAKE staff")).status, "SENT");
+    assert.equal(await status(second), "CANCELLED");
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const table of ["bms_restock_deliveries", "bms_restock_subscriptions", "bms_messages", "bms_conversations", "bms_tenant_channels"])
+      await query(`DELETE FROM ${table} WHERE tenant_id=$1`, [f.tenant]);
+  }
+}));

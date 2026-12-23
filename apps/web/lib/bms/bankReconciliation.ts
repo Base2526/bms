@@ -480,7 +480,7 @@ export async function listStatementEntries(
   ];
   const result = await queryBankReconciliation(
     tenantId,
-    `SELECT e.id,e.import_id,e.bank_account_id,e.posted_on,e.direction,e.amount,e.balance_after,
+    `SELECT e.id,e.import_id,e.bank_account_id,e.posted_on::text posted_on,e.direction,e.amount,e.balance_after,
       e.reference,e.description,e.counterparty_masked,e.reconciliation_status,
       COALESCE((SELECT sum(l.matched_amount) FROM bms_bank_reconciliation_links l WHERE l.tenant_id=e.tenant_id AND l.bank_entry_id=e.id AND l.status='CONFIRMED'),0) matched_amount
     FROM bms_bank_statement_entries e JOIN bms_bank_statement_imports i ON i.tenant_id=e.tenant_id AND i.id=e.import_id
@@ -590,14 +590,14 @@ export async function listCandidates(
       ? client.query<T>(sql, params)
       : queryBankReconciliation<T>(tenantId, sql, params);
   const entryResult = await run<any>(
-    `SELECT e.* FROM bms_bank_statement_entries e JOIN bms_bank_statement_imports i ON i.tenant_id=e.tenant_id AND i.id=e.import_id
+    `SELECT e.*,e.posted_on::text posted_on FROM bms_bank_statement_entries e JOIN bms_bank_statement_imports i ON i.tenant_id=e.tenant_id AND i.id=e.import_id
     WHERE e.tenant_id=$1 AND e.id=$2 AND i.status='COMMITTED'`,
     [tenantId, id(entryId)],
   );
   const entry = entryResult.rows[0];
   if (!entry) throw new Error("ไม่พบรายการธนาคาร");
   const amount = String(entry.amount);
-  const date = String(entry.posted_on).slice(0, 10);
+  const date = String(entry.posted_on);
   const direction = String(entry.direction);
   const result = await run<any>(
     `WITH candidates AS (
@@ -626,16 +626,17 @@ export async function listCandidates(
   ), ranked AS (SELECT *,CASE WHEN amount=$3::numeric AND source_date=$2::date THEN 100 WHEN amount=$3::numeric THEN 90
       WHEN abs(amount-$3::numeric)<=0.01 THEN 80 ELSE 60 END confidence
     FROM candidates)
-    SELECT r.* FROM ranked r
+    SELECT r.*,r.source_date::text source_date FROM ranked r
     WHERE NOT EXISTS(SELECT 1 FROM bms_bank_reconciliation_links l
       WHERE l.tenant_id=$1 AND l.bank_entry_id=$5 AND l.source_key=r.source_key AND l.status='CONFIRMED')
-    ORDER BY confidence DESC,abs(source_date-$2::date),source_key LIMIT 50`,
+    ORDER BY r.confidence DESC,abs(r.source_date-$2::date),r.source_key LIMIT 50`,
     [tenantId, date, amount, direction, entryId],
   );
   return result.rows.map((r: any) => {
     const normalized = [
       r.source_key,
-      String(r.source_date).slice(0, 10),
+      // The stale check hashes the same YYYY-MM-DD text in SQL.
+      String(r.source_date),
       String(r.amount),
       r.reference || "",
     ].join("|");

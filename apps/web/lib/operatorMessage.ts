@@ -108,6 +108,7 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
     case "BRANCH_WIDE_COST_NOT_CHANNEL_ALLOCATED": return t("operator_message.expense_unknown");
     case "RETURN_COST_IS_QUANTITY_BASIS": case "RETURN_COST_REVERSAL_UNVERIFIED":
       return t("operator_message.return_cost_unknown");
+    case "BUFFET_HEADS_EXCLUDED": return t("operator_message.buffet_heads_excluded");
     case "RETURN_VAT_IS_SALE_ALLOCATION": return t("operator_message.return_vat_basis");
     case "RESERVATION_RELEASE_NOT_RESTOCK": return t("operator_message.reservation_basis");
     case "LINE_LIMIT": case "EVENT_LIMIT": case "RETURN_HISTORY_LIMIT": case "PROFIT_GAP_LIMIT":

@@ -435,6 +435,17 @@ export async function listRetentionCampaignRecipients(tenantId: string, campaign
   finally { client.release(); }
 }
 
+/**
+ * After a customer merge one person can have two cases for the month: the second stays with the merged
+ * record as evidence. If either is a holdout or already handled, this person gets no message.
+ */
+const OTHER_CASE_BLOCKS = `EXISTS(SELECT 1 FROM bms_retention_cases other WHERE other.tenant_id=r.tenant_id
+        AND other.period_key=rc.period_key AND other.id<>rc.id AND (other.cohort<>'TREATMENT' OR other.status NOT IN ('NEW','ACCEPTED'))
+        AND other.customer_id::text IN (WITH RECURSIVE same_person(id) AS (
+          SELECT r.customer_id::text UNION SELECT merge.meta->>'mergedId' FROM same_person JOIN bms_audit_log merge
+            ON merge.tenant_id=r.tenant_id AND merge.action='customer.merge' AND merge.target=same_person.id)
+          SELECT id FROM same_person)) other_case_blocks`;
+
 export async function dispatchRetentionCampaignRecipient(input: {
   tenantId: string; actorId: string; recipientId: string; confirmed: boolean;
 }, transport: typeof deliverToChannelTracked = deliverToChannelTracked) {
@@ -447,7 +458,7 @@ export async function dispatchRetentionCampaignRecipient(input: {
     const found = await client.query<any>(`SELECT r.id,r.campaign_id,r.case_id,r.customer_id,r.status,c.message_body,c.status campaign_status,c.planned_channels,
       c.issue_linked_coupon,
       c.period_key campaign_period,c.scheduled_start_at,c.scheduled_end_at,c.target_membership_tier_ids,
-      c.linked_coupon_id,c.linked_promotion_ids,rc.period_key case_period,rc.cohort,rc.status case_status
+      c.linked_coupon_id,c.linked_promotion_ids,rc.period_key case_period,rc.cohort,rc.status case_status,${OTHER_CASE_BLOCKS}
       FROM bms_retention_campaign_recipients r JOIN bms_retention_campaigns c
         ON c.tenant_id=r.tenant_id AND c.id=r.campaign_id
       JOIN bms_retention_cases rc ON rc.tenant_id=r.tenant_id AND rc.id=r.case_id
@@ -464,7 +475,7 @@ export async function dispatchRetentionCampaignRecipient(input: {
         || (recipient.scheduled_end_at && new Date(recipient.scheduled_end_at).getTime() <= now)) {
       await client.query("ROLLBACK"); return { status: "OUTSIDE_SCHEDULE" };
     }
-    const eligibility = recipient.cohort === "TREATMENT" && recipient.case_period === recipient.campaign_period &&
+    const eligibility = !recipient.other_case_blocks && recipient.cohort === "TREATMENT" && recipient.case_period === recipient.campaign_period &&
       ["NEW", "ACCEPTED"].includes(recipient.case_status)
       ? await eligibilityInTx(client, input.tenantId, recipient.customer_id)
       : { ok: false as const, reason: "CASE_CHANGED" };
@@ -499,7 +510,7 @@ export async function dispatchRetentionCampaignRecipient(input: {
     await beginTenantTx(lock, input.tenantId);
     const eligibility = await eligibilityInTx(lock, input.tenantId, recipient.customer_id);
     const current = await lock.query<any>(`SELECT c.status,c.planned_channels,c.scheduled_start_at,c.scheduled_end_at,c.target_membership_tier_ids,
-        c.linked_coupon_id,c.linked_promotion_ids,rc.cohort,rc.status case_status,rc.period_key case_period
+        c.linked_coupon_id,c.linked_promotion_ids,rc.cohort,rc.status case_status,rc.period_key case_period,${OTHER_CASE_BLOCKS}
       FROM bms_retention_campaigns c JOIN bms_retention_campaign_recipients r
         ON r.tenant_id=c.tenant_id AND r.campaign_id=c.id
       JOIN bms_retention_cases rc ON rc.tenant_id=r.tenant_id AND rc.id=r.case_id
@@ -518,7 +529,7 @@ export async function dispatchRetentionCampaignRecipient(input: {
     else if (currentRow?.status !== "APPROVED") suppression = "CAMPAIGN_PAUSED";
     else if ((currentRow?.scheduled_start_at && new Date(currentRow.scheduled_start_at).getTime() > Date.now())
         || (currentRow?.scheduled_end_at && new Date(currentRow.scheduled_end_at).getTime() <= Date.now())) suppression = "OUTSIDE_SCHEDULE";
-    else if (currentRow?.cohort !== "TREATMENT" || !["NEW", "ACCEPTED"].includes(currentRow?.case_status)) suppression = "CASE_CHANGED";
+    else if (currentRow?.other_case_blocks || currentRow?.cohort !== "TREATMENT" || !["NEW", "ACCEPTED"].includes(currentRow?.case_status)) suppression = "CASE_CHANGED";
     else {
       const base = String(process.env.NEXT_PUBLIC_BASE_URL ?? "").replace(/\/$/, "");
       if (!/^https:\/\//.test(base)) suppression = "PUBLIC_URL_UNAVAILABLE";

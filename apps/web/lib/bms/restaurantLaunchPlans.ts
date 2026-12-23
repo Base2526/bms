@@ -149,10 +149,10 @@ export async function listRestaurantLaunchPlans(tenantId: string, actorId: strin
     const params = locationId ? [tenantId, locationId] : allowed.length ? [tenantId, allowed] : [tenantId];
     const plans = await client.query<any>(`SELECT p.id,p.location_id,p.title,p.created_at,p.updated_at,
         s.id scenario_id,s.title scenario_title,s.current_version,v.currency,v.input_snapshot,v.projection_snapshot,v.created_at version_created_at
-      FROM bms_restaurant_launch_plans p
+      FROM (SELECT * FROM bms_restaurant_launch_plans p WHERE p.tenant_id=$1 AND p.archived_at IS NULL ${filter}
+        ORDER BY p.updated_at DESC,p.id LIMIT 100) p
       LEFT JOIN bms_restaurant_launch_scenarios s ON s.tenant_id=p.tenant_id AND s.plan_id=p.id AND s.archived_at IS NULL
       LEFT JOIN bms_restaurant_launch_scenario_versions v ON v.tenant_id=s.tenant_id AND v.scenario_id=s.id AND v.version=s.current_version
-      WHERE p.tenant_id=$1 AND p.archived_at IS NULL ${filter}
       ORDER BY p.updated_at DESC,p.id,s.updated_at DESC,s.id`, params);
     await client.query("COMMIT");
     const mapped = new Map<string, any>();

@@ -1944,7 +1944,8 @@ export default function PosPage() {
   const [blindReason, setBlindReason] = useState("");
   const [blindApproverId, setBlindApproverId] = useState("");
   const [blindApproverPin, setBlindApproverPin] = useState("");
-  const blindReturnRequestRef = useRef<{ signature: string; key: string } | null>(null);
+  // One open attempt per cashier. An unanswered one outlives the panel: starting over with a new key pays twice.
+  const blindReturnRequestRef = useRef<Record<string, { signature: string; key: string; body: Record<string, unknown>; unanswered: boolean }>>({});
   // สมัครสมาชิกเป็นงานนาน ๆ ครั้ง จึงยอมให้เป็นกล่องเต็มจอ + numpad ได้
   // (ต่างจากการค้นที่เกิดทุกบิล ซึ่งอยู่ในแผงชำระเงินเลย)
   const [enrollOpen, setEnrollOpen] = useState(false);
@@ -2851,7 +2852,7 @@ export default function PosPage() {
     setBlindReason("");
     setBlindApproverId("");
     setBlindApproverPin("");
-    blindReturnRequestRef.current = null;
+    for (const [who, attempt] of Object.entries(blindReturnRequestRef.current)) if (!attempt.unanswered) delete blindReturnRequestRef.current[who];
     if (!options.keepOpen) setBlindOpen(false);
   }
 
@@ -4302,7 +4303,7 @@ export default function PosPage() {
     }
     try {
       // กะไม่อยู่ในลายเซ็น: กดซ้ำหลังเปลี่ยนกะยังเป็นการคืนรายการเดิม ต้องใช้คีย์เดิม
-      const signature = JSON.stringify({
+      const request = {
         cashierUserId: cashierId,
         approverUserId: blindApproverId,
         reason: blindReason.trim(),
@@ -4311,31 +4312,33 @@ export default function PosPage() {
           sku: line.sku, size: line.size,
           qty: line.packQty * line.baseQty, unitRefund: line.basePrice,
         })),
-      });
-      if (blindReturnRequestRef.current?.signature !== signature) {
-        blindReturnRequestRef.current = { signature, key: `blind-${crypto.randomUUID()}` };
+      };
+      const signature = JSON.stringify(request);
+      let attempt = blindReturnRequestRef.current[cashierId];
+      const resendsEarlier = Boolean(attempt?.unanswered && attempt.signature !== signature);
+      if (resendsEarlier && !window.confirm(posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งรายการเดิมและคีย์เดิมเพื่อตรวจผล ไม่ใช้จำนวนหรือเหตุผลที่เพิ่งแก้"))) return;
+      if (!attempt || (!attempt.unanswered && attempt.signature !== signature)) {
+        attempt = { signature, key: `blind-${crypto.randomUUID()}`, body: request, unanswered: false };
+        blindReturnRequestRef.current[cashierId] = attempt;
       }
+      const wasUnanswered = attempt.unanswered;
+      attempt.unanswered = true; // until a definite answer below
       const res = await fetch("/api/pos/blind-return", {
         method: "POST",
         headers: { ...authHeaders, "content-type": "application/json" },
         body: JSON.stringify({
-          cashierUserId: cashierId, pin,
-          approverUserId: blindApproverId, approverPin: blindApproverPin,
-          reason: blindReason.trim(),
-          customerId: member?.customerId ?? null,
+          ...attempt.body, pin, approverPin: blindApproverPin,
           // UUID นี้คงเดิมเฉพาะ retry ของ attempt เดียวกัน รายการใหม่ที่ตะกร้าเหมือนกัน
           // ต้องได้ UUID ใหม่ ไม่งั้นลูกค้าคนถัดไปจะ replay รายการของคนก่อน
-          idempotencyKey: blindReturnRequestRef.current.key,
-          lines: cart.map((line) => ({
-            sku: line.sku,
-            size: line.size,
-            qty: line.packQty * line.baseQty,
-            unitRefund: line.basePrice,
-          })),
+          idempotencyKey: attempt.key,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        // A service status answers this very request. A wrong PIN or a server error does not say
+        // whether an earlier attempt was saved, so that one stays open.
+        if (typeof data.status === "string") delete blindReturnRequestRef.current[cashierId];
+        else if (res.status < 500) attempt.unanswered = wasUnanswered;
         setNotice({ type: "error", text:
           data.status === "PRICE_TOO_HIGH" ? posText("{v0}: คืนได้ไม่เกินชิ้นละ ฿{v1}", { v0: data.sku, v1: baht(data.maxUnitRefund) })
           : data.status === "NOT_ENOUGH_CASH" ? (data.available == null
@@ -4344,7 +4347,12 @@ export default function PosPage() {
           : data.error ?? data.reason ?? posText("คืนไม่สำเร็จ") });
         return;
       }
-      blindReturnRequestRef.current = null;
+      delete blindReturnRequestRef.current[cashierId];
+      if (resendsEarlier) {
+        // The items on screen were not sent; keep them for the cashier to check.
+        setNotice({ type: "ok", text: `${posText("รายการครั้งก่อนบันทึกแล้ว")} · ฿${baht(data.refundAmount)} · ${posText("รายการที่เพิ่งแก้ยังไม่ได้ส่ง ตรวจสอบก่อนทำรายการใหม่")}` });
+        return;
+      }
       setCart([]);
       clearBillCustomerState();
       resetBlindReturnState();

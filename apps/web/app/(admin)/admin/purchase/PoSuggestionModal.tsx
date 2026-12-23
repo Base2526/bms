@@ -24,6 +24,7 @@ type Candidate = {
     leadTimeDays: number; safetyStock: number; suggestedQty: number; classification: string;
   };
   mapping: { supplierSku: string; unitCost: number; minOrderQty: number; baseUnit: string } | null;
+  openPoWithoutBranch: number;
   eligible: boolean;
   reason: string | null;
 };
@@ -119,7 +120,8 @@ export default function PoSuggestionModal({ open, suppliers, onClose, onCreated 
             { title: t("admin_purchase.suggestion_sku"), key: "sku", width: 170, render: (_: unknown, item: Candidate) => `${item.evidence.sku} / ${item.evidence.size}` },
             { title: t("admin_purchase.suggestion_stock"), key: "stock", width: 125, render: (_: unknown, item: Candidate) => `${item.evidence.usableStock} (${item.evidence.currentStock}−${item.evidence.reservedStock})` },
             { title: t("admin_purchase.suggestion_demand"), key: "demand", width: 125, render: (_: unknown, item: Candidate) => `${item.evidence.soldInWindow} + ${item.evidence.confirmedDemand}` },
-            { title: t("admin_purchase.suggestion_incoming"), key: "incoming", width: 85, render: (_: unknown, item: Candidate) => item.evidence.allocatedIncoming },
+            { title: t("admin_purchase.suggestion_incoming"), key: "incoming", width: 150, render: (_: unknown, item: Candidate) => <>{item.evidence.allocatedIncoming}
+              {item.openPoWithoutBranch > 0 && <Typography.Text type="warning" style={{ display: "block", fontSize: 12 }}>{t("admin_purchase.suggestion_open_po", { qty: item.openPoWithoutBranch })}</Typography.Text>}</> },
             { title: t("admin_purchase.suggestion_lead_safety"), key: "lead", width: 110, render: (_: unknown, item: Candidate) => `${item.evidence.leadTimeDays} / ${item.evidence.safetyStock}` },
             { title: t("admin_purchase.suggestion_suggested"), key: "suggested", width: 90, render: (_: unknown, item: Candidate) => item.evidence.suggestedQty },
             { title: t("admin_purchase.suggestion_cost"), key: "cost", width: 130, render: (_: unknown, item: Candidate) => item.mapping ? `${item.mapping.unitCost} / ${item.mapping.baseUnit}` : t("admin_purchase.suggestion_unavailable") },

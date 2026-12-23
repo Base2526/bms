@@ -1,5 +1,5 @@
 import { buffetHeadSkus } from "./buffetHeadSkus";
-import { getVariantBasePrice } from "./productPacks";
+import { listVariantBasePrices } from "./productPacks";
 import { kioskQuoteChanged } from "./restaurantKioskReview";
 import { kioskTenantRead } from "./restaurantKioskTenantRead";
 import { usableStockSql } from "./lotQuality";
@@ -784,15 +784,14 @@ export async function listRestaurantMenu(tenantId: string, locationId: string) {
   const heads = await buffetHeadSkus(tenantId);
   const rows = res.rows.filter((row) => !heads.has(row.sku));
   const images = await listPrimaryProductImages(tenantId, rows.map((row) => row.sku));
-  return Promise.all(rows.map(async (row) => {
-    const sizes = row.sizes ?? [];
-    const pricedSizes = await Promise.all(sizes.map(async (variant) => ({
-      ...variant,
-      price: await getVariantBasePrice(tenantId, row.sku, variant.size, locationId) ?? Number(row.price),
-    })));
+  const prices = await listVariantBasePrices(tenantId,
+    rows.flatMap((row) => ["STD", ...(row.sizes ?? []).map((variant) => variant.size)].map((size) => ({ sku: row.sku, size }))), locationId);
+  const priceOf = (sku: string, size: string, fallback: string) => prices.get(JSON.stringify([sku, size])) ?? Number(fallback);
+  return rows.map((row) => {
+    const pricedSizes = (row.sizes ?? []).map((variant) => ({ ...variant, price: priceOf(row.sku, variant.size, row.price) }));
     const starting = restaurantMenuStartingPrice({ variants: pricedSizes,
       stockPolicy: row.stock_policy, temporarilyUnavailable: row.unavailable_resets_at != null,
-      fallbackPrice: await getVariantBasePrice(tenantId, row.sku, "STD", locationId) ?? Number(row.price) });
+      fallbackPrice: priceOf(row.sku, "STD", row.price) });
     const sellability = isMenuSellable({
       stockPolicy: row.stock_policy,
       temporarilyUnavailable: row.unavailable_resets_at != null,
@@ -819,7 +818,7 @@ export async function listRestaurantMenu(tenantId: string, locationId: string) {
       unavailableReason: row.unavailable_reason,
       imageUrl: images.get(row.sku) ?? null,
     };
-  }));
+  });
 }
 
 export async function createDefaultRestaurantFloor(input: {

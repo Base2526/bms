@@ -187,6 +187,14 @@ export async function issuePosDeviceToken(
       await client.query("ROLLBACK");
       return null;
     }
+    // An unused pairing code would hand out yet another token and undo this one. Before 10.170 there are none.
+    if ((await client.query<{ present: boolean }>("SELECT to_regclass('bms_pos_pairing_codes') IS NOT NULL AS present")).rows[0]?.present) {
+      await client.query(
+        `UPDATE bms_pos_pairing_codes SET revoked_at = now()
+          WHERE tenant_id = $1 AND device_id = $2 AND consumed_at IS NULL AND revoked_at IS NULL`,
+        [tenantId, deviceId]
+      );
+    }
     // Rotating a device credential and recording who did it are one sensitive mutation.
     // An audit failure must leave the old token usable; never include either token in metadata.
     await client.query(
