@@ -23,8 +23,10 @@ const COPY = {
 const MAIN = '10000000-0000-4000-8000-000000000001';
 const ALL = ['product.view', 'product.edit', 'stock.adjust', 'inventory.count', 'inventory.count.apply', 'inventory.transfer', 'inbox.view', 'customer.view', 'order.view', 'report.view', 'report.email'];
 
-// The server refuses these for a shop that enforces modules and has not enabled them.
-const REFUSED_FOR_STOCK_ONLY = ['bmsSalesSummary', 'bmsManagementReport', 'bmsInventoryActionCenter', 'bmsInventoryAnomalies'];
+// The server refuses these for a shop that enforces modules and has not enabled them. One refused
+// field fails the whole response, so the fixture answers like the server: no data at all.
+const REFUSED_FOR_STOCK_ONLY = ['bmsSalesSummary', 'bmsManagementReport', 'bmsInventoryActionCenter', 'bmsInventoryAnomalies',
+  'bmsChannels', 'bmsChannelHealth', 'bmsMessengerProfile', 'bmsRestockStatusCounts', 'bmsInboxUnreadCount', 'bmsMyMentionsUnreadCount', 'bmsRestockReadyCount'];
 
 function backend() {
   const state = { configured: false, selected: [], inUse: [], moduleSaves: [], accessAvailable: true, accessEnforced: false, accessModules: [], accessSaves: [], refusedReads: [], deploymentMode: 'ONLINE_CLOUD', branchPolicy: 'MULTI_BRANCH', branchPolicyEnforced: false, moduleRead: 'ok', posts: [], previews: 0, answer: 'ok', adjusts: [], adjustFails: false, failSize: null, sizes: ['STD'], stock: 10 };
@@ -42,7 +44,9 @@ function backend() {
     country: 'TH', currency: 'THB', businessHours: null, shippingFlatRate: null, shippingFreeThreshold: null, paymentAccounts: [] };
   const graphql = async (query, variables) => {
     if (state.accessEnforced && !state.accessModules.length) {
-      state.refusedReads.push(...REFUSED_FOR_STOCK_ONLY.filter(field => query.includes(field)));
+      const refused = REFUSED_FOR_STOCK_ONLY.filter(field => new RegExp(`\\b${field}\\b`).test(query));
+      state.refusedReads.push(...refused);
+      if (refused.length) return graphqlFailure('FORBIDDEN');
     }
     if (query.includes('bmsSetBusinessModules')) {
       state.moduleSaves.push(variables.modules);
@@ -56,6 +60,8 @@ function backend() {
       state.accessModules = variables.modules;
       return { data: { bmsSetBusinessModuleAccess: modules() } };
     }
+    if (query.includes('bmsBusinessModules') && state.moduleRead === 'hang') return new Promise(() => {});
+    if (query.includes('bmsBusinessModules') && state.moduleRead === 'slow') await new Promise(resolve => setTimeout(resolve, 2_000));
     if (query.includes('bmsBusinessModules')) return state.moduleRead === 'fail' ? graphqlFailure() : { data: { bmsBusinessModules: modules() } };
     if (query.includes('bmsGeneratedReports')) return { data: { bmsGeneratedReports: [] } };
     if (query.includes('bmsInventoryIntelligenceLocations')) return { data: { bmsInventoryIntelligenceLocations: [{ id: MAIN, code: 'MAIN', name: 'FAKE สาขาหลัก', active: true }] } };
@@ -66,10 +72,14 @@ function backend() {
       orderCount: 0, lowStockCount: 1, customerCount: 0, ordersByStatus: [], topProducts: [], topCustomers: [], salesDaily: [], couponSummary: null } } };
     if (query.includes('bmsUpdateOnboardingProgress')) return { data: { bmsUpdateOnboardingProgress: { __typename: 'O', completed: [], skipped: [], dismissedAt: null, lastSeenAt: null } } };
     if (query.includes('bmsGoLiveReadiness')) {
-      return { data: { bmsMyTenant: { __typename: 'T', id: 'FAKE', name: 'FAKE ร้าน', slug: 'fake' }, bmsStoreProfile: profile, bmsChannels: [], bmsProducts: { __typename: 'L', total: 1 },
-        bmsRestockStatusCounts: { __typename: 'C', total: 0 }, bmsOnboardingProgress: { __typename: 'O', completed: [], skipped: [], dismissedAt: null, lastSeenAt: null },
+      return { data: { bmsMyTenant: { __typename: 'T', id: 'FAKE', name: 'FAKE ร้าน', slug: 'fake' }, bmsStoreProfile: profile, bmsProducts: { __typename: 'L', total: 1 },
+        bmsOnboardingProgress: { __typename: 'O', completed: [], skipped: [], dismissedAt: null, lastSeenAt: null },
         bmsGoLiveReadiness: ['SHOP_BRANCH', 'PAYMENT_METHOD', 'CATALOG', 'POS_CASHIER', 'CHAT_CHANNEL'].map(code => ({ __typename: 'G', code, status: 'FAIL', source: 'FAKE', checkedAt: '2026-12-22T00:00:00Z', detail: `FAKE-${code}`, href: '/admin/settings' })) } };
     }
+    if (query.includes('GettingStartedCustomerSetup')) return { data: { bmsChannels: [], bmsRestockStatusCounts: { __typename: 'C', total: 0 } } };
+    if (query.includes('SettingsChannels')) return { data: { bmsChannels: [], bmsChannelHealth: [], bmsMessengerProfile: null } };
+    if (query.includes('bmsAiConfig')) return { data: { bmsMyTenant: { __typename: 'T', id: 'FAKE', name: 'FAKE ร้าน', slug: 'fake' },
+      bmsAiConfig: { __typename: 'A', has_key: false, api_key_masked: null, model: null, provider: null }, bmsAiUsage: null } };
     product.variants = state.sizes.map(size => ({ ...variant, size, current_stock: state.stock }));
     if (query.includes('bmsAdjustStock(')) {
       state.adjusts.push(variables);
@@ -179,6 +189,41 @@ try {
       assert.deepEqual(session.state.refusedReads, [], 'the dashboard waits for the modules before it reads');
       await assertClean(session, 'Stock-only dashboard');
       await session.context.close();
+    }, { output, browser });
+
+    await run(`${lang}-${width} Stock-only setup and settings stay open`, async () => {
+      const setup = await open('/admin/getting-started', ALL, state => { state.accessEnforced = true; });
+      await setup.page.getByText('FAKE-CATALOG').waitFor();
+      await setup.page.getByRole('button', { name: T.choose, exact: true }).waitFor();
+      assert.equal(await setup.page.getByText('FAKE-CHAT_CHANNEL').count(), 0);
+      assert.deepEqual(setup.state.refusedReads, [], 'setup asks only for what the shop may read');
+      await assertClean(setup, 'Stock-only setup');
+      await setup.page.screenshot({ path: `${output}/setup-${lang}-${width}.png`, fullPage: true });
+      await setup.context.close();
+
+      const settings = await open('/admin/settings', ALL, state => { state.accessEnforced = true; });
+      await settings.page.getByRole('tab', { name: /AI/ }).waitFor();
+      await settings.page.waitForFunction(count => document.querySelectorAll('[role="tab"]').length === count, 2);
+      assert.deepEqual(settings.state.refusedReads, [], 'settings asks only for what the shop may read');
+      await assertClean(settings, 'Stock-only settings');
+      await settings.page.screenshot({ path: `${output}/settings-${lang}-${width}.png`, fullPage: true });
+      await settings.context.close();
+
+      const full = await open('/admin/settings', ALL);
+      await full.page.waitForFunction(count => document.querySelectorAll('[role="tab"]').length === count, 4);
+      await full.context.close();
+    }, { output, browser });
+
+    await run(`${lang}-${width} modules that answer late or never`, async () => {
+      for (const route of ['/admin/dashboard', '/admin/reports']) {
+        for (const moduleRead of ['slow', 'hang', 'fail']) {
+          const session = await open(route, ALL, state => { state.moduleRead = moduleRead; });
+          const read = session.page.waitForRequest(request => /bmsDashboard|bmsInventorySummary/.test(request.postData() ?? ''), { timeout: 20_000 });
+          await read;
+          await assertClean(session, `${route} ${moduleRead}`);
+          await session.context.close();
+        }
+      }
     }, { output, browser });
 
     await run(`${lang}-${width} unreadable choice shows everything`, async () => {
