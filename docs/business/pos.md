@@ -266,6 +266,12 @@ sensitive mutation. Manual discount, void and cash-out selectors filter the serv
 the exact permission and exclude the acting cashier; that filtering is UX, not authorization.
 
 Money, board-game and stock commands preserve one idempotency key across an unknown network result.
+A register that lost the answer to a sale or deposit first asks what its key became
+(`/api/pos/sale/recover` on `/pos`, `bmsPosSaleRecovery` on the Desktop sell screen). It sends the
+original body again only when nothing was sold, with the same cashier and approvers. The key is
+stored on the machine without any PIN, so a reload or crash still finds it. The Desktop sell screen
+then blocks selling until the cashier settles that bill. A return retried after the shift closed
+finds the return it already saved.
 Board-game time fees are display-only service lines in the client and are resolved from the frozen
 session by the server; they are never submitted as product SKUs. Transfer/count screens derive the
 working branch from the paired device and expose only a destination or aggregate ID for the server

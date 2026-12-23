@@ -296,7 +296,7 @@ describe('one-time pairing code QR (v2)', () => {
       await view.press();
       // The candidate is pinned on top of what was pinned, before the code leaves the device.
       expect(order).toEqual(['pin:192.168.1.10,10.0.0.9', 'fetch:https://192.168.1.10/api/bms/pos-pairing/redeem']);
-      expect(view.props.pair).toHaveBeenCalledWith({ serverUrl: 'https://192.168.1.10', token: fresh, caPin: pin });
+      expect(view.props.pair).toHaveBeenCalledWith({ serverUrl: 'https://192.168.1.10', token: fresh, caPin: pin }, { deviceId: 'device-1' });
       expect(alert.mock.calls).toEqual([['จับคู่สำเร็จ', expect.any(String)]]);
     });
 
@@ -331,7 +331,7 @@ describe('one-time pairing code QR (v2)', () => {
     expect(alert.mock.calls).toEqual([['จับคู่สำเร็จ', expect.any(String)]]);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy.mock.calls[0][0]).toBe('https://shop.example.test/api/bms/pos-pairing/redeem');
-    expect(view.props.pair).toHaveBeenCalledWith({ serverUrl: 'https://shop.example.test', token: fresh });
+    expect(view.props.pair).toHaveBeenCalledWith({ serverUrl: 'https://shop.example.test', token: fresh }, { deviceId: 'device-1' });
     expect(view.props.onPaired).toHaveBeenCalledTimes(1);
   });
 

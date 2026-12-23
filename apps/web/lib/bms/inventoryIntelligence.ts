@@ -3,6 +3,7 @@ import { getClient, query } from "@/lib/db";
 import { forecastDataQualityFromCounts, type ForecastDataQuality } from "./forecastQuality";
 import { usableStockSql } from "./lotQuality";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { readInventoryEvidence } from "./inventoryEvidenceRead";
 import type { PoolClient } from "pg";
 
@@ -123,6 +124,36 @@ function isoDateAfter(days: number) {
     .toISOString().slice(0,10);
 }
 
+/** Open purchase quantity that no branch owns. */
+const UNALLOCATED_INCOMING_SQL = `WITH remaining AS (
+         SELECT poi.id,poi.product_sku sku,poi.size,GREATEST(poi.qty_ordered-poi.qty_received,0)::int qty
+           FROM bms_purchase_order_items poi
+           JOIN bms_purchase_orders po ON po.tenant_id=poi.tenant_id AND po.id=poi.po_id
+          WHERE poi.tenant_id=$1 AND po.status IN ('OPEN','PARTIAL')
+            AND (NOT EXISTS (SELECT 1 FROM bms_purchase_suggestion_previews preview
+              WHERE preview.tenant_id=po.tenant_id AND preview.po_id=po.id AND preview.status='CONFIRMED')
+              OR EXISTS (SELECT 1 FROM bms_branch_requisition_purchases rp
+              WHERE rp.tenant_id=poi.tenant_id AND rp.po_item_id=poi.id))
+       ), allocated AS (
+         SELECT rp.po_item_id,SUM(GREATEST(rp.qty-poi.qty_received,0))::int qty
+           FROM bms_branch_requisition_purchases rp
+           JOIN bms_purchase_order_items poi ON poi.tenant_id=rp.tenant_id AND poi.id=rp.po_item_id
+           JOIN bms_branch_requisition_items ri ON ri.tenant_id=rp.tenant_id AND ri.id=rp.item_id
+           JOIN bms_branch_requisitions r ON r.tenant_id=ri.tenant_id AND r.id=ri.requisition_id
+          WHERE rp.tenant_id=$1 AND r.status NOT IN ('REJECTED','CANCELLED') GROUP BY rp.po_item_id
+       )
+       SELECT rem.sku,rem.size,SUM(GREATEST(rem.qty-COALESCE(a.qty,0),0))::int qty
+         FROM remaining rem LEFT JOIN allocated a ON a.po_item_id=rem.id
+        WHERE ($2::text IS NULL OR rem.sku=$2) AND ($3::text IS NULL OR upper(rem.size)=$3)
+        GROUP BY rem.sku,rem.size HAVING SUM(GREATEST(rem.qty-COALESCE(a.qty,0),0))>0
+        ORDER BY qty DESC`;
+
+/** Open purchase orders of the whole shop that name no branch, per variant. */
+export async function listUnallocatedIncoming(tenantId: string): Promise<UnallocatedInventorySignal[]> {
+  const rows = await queryInTenantTx<{ sku: string; size: string; qty: number }>(tenantId, UNALLOCATED_INCOMING_SQL, [tenantId, null, null]);
+  return rows.rows.map(row => ({ sku: String(row.sku), size: String(row.size), qty: Number(row.qty) }));
+}
+
 export async function getInventoryIntelligence(input: InventoryIntelligenceInput): Promise<InventoryIntelligenceResult> {
   return readInventoryIntelligence(input);
 }
@@ -178,15 +209,25 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
             AND occurred_at>=now()-make_interval(days=>$2)
           GROUP BY location_id,product_sku,size
        ), allocated_incoming AS (
+         SELECT location_id,sku,size,SUM(qty)::int qty FROM (
          SELECT r.location_id,ri.product_sku sku,ri.size,
-           SUM(GREATEST(rp.qty-poi.qty_received,0))::int qty
+           GREATEST(rp.qty-poi.qty_received,0) qty
            FROM bms_branch_requisition_purchases rp
            JOIN bms_branch_requisition_items ri ON ri.tenant_id=rp.tenant_id AND ri.id=rp.item_id
            JOIN bms_branch_requisitions r ON r.tenant_id=ri.tenant_id AND r.id=ri.requisition_id
            JOIN bms_purchase_order_items poi ON poi.tenant_id=rp.tenant_id AND poi.id=rp.po_item_id
            JOIN bms_purchase_orders po ON po.tenant_id=poi.tenant_id AND po.id=poi.po_id
           WHERE rp.tenant_id=$1 AND r.status NOT IN ('REJECTED','CANCELLED') AND po.status IN ('OPEN','PARTIAL')
-          GROUP BY r.location_id,ri.product_sku,ri.size
+         UNION ALL
+         -- A PO confirmed from a branch's own suggestion is on its way to that branch.
+         SELECT preview.location_id,poi.product_sku,poi.size,GREATEST(poi.qty_ordered-poi.qty_received,0)
+           FROM bms_purchase_suggestion_previews preview
+           JOIN bms_purchase_orders po ON po.tenant_id=preview.tenant_id AND po.id=preview.po_id
+           JOIN bms_purchase_order_items poi ON poi.tenant_id=po.tenant_id AND poi.po_id=po.id
+          WHERE preview.tenant_id=$1 AND preview.status='CONFIRMED' AND po.status IN ('OPEN','PARTIAL')
+            AND NOT EXISTS (SELECT 1 FROM bms_branch_requisition_purchases rp
+              WHERE rp.tenant_id=poi.tenant_id AND rp.po_item_id=poi.id)
+         ) incoming GROUP BY location_id,sku,size
        )
        SELECT i.location_id,l.name location_name,i.product_sku sku,p.name,i.size,
               i.current_stock::int,i.reserved_stock::int,i.quarantine_stock::int,
@@ -213,7 +254,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
       params
     ),
     client.query<any>(
-      `SELECT lot.location_id,l.name location_name,lot.product_sku sku,p.name,lot.size,lot.lot_no,lot.expiry_date,lot.qty::int,
+      `SELECT lot.location_id,l.name location_name,lot.product_sku sku,p.name,lot.size,lot.lot_no,lot.expiry_date::text,lot.qty::int,
               (lot.expiry_date-(now() AT TIME ZONE 'Asia/Bangkok')::date)::int days_to_expiry
          FROM bms_inventory_lots lot
          JOIN bms_products p ON p.tenant_id=lot.tenant_id AND p.sku=lot.product_sku
@@ -240,24 +281,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
       [input.tenantId, windowDays, sku, size]
     ) : Promise.resolve({ rows: [] }),
     includeUnallocated ? client.query<any>(
-      `WITH remaining AS (
-         SELECT poi.id,poi.product_sku sku,poi.size,GREATEST(poi.qty_ordered-poi.qty_received,0)::int qty
-           FROM bms_purchase_order_items poi
-           JOIN bms_purchase_orders po ON po.tenant_id=poi.tenant_id AND po.id=poi.po_id
-          WHERE poi.tenant_id=$1 AND po.status IN ('OPEN','PARTIAL')
-       ), allocated AS (
-         SELECT rp.po_item_id,SUM(GREATEST(rp.qty-poi.qty_received,0))::int qty
-           FROM bms_branch_requisition_purchases rp
-           JOIN bms_purchase_order_items poi ON poi.tenant_id=rp.tenant_id AND poi.id=rp.po_item_id
-           JOIN bms_branch_requisition_items ri ON ri.tenant_id=rp.tenant_id AND ri.id=rp.item_id
-           JOIN bms_branch_requisitions r ON r.tenant_id=ri.tenant_id AND r.id=ri.requisition_id
-          WHERE rp.tenant_id=$1 AND r.status NOT IN ('REJECTED','CANCELLED') GROUP BY rp.po_item_id
-       )
-       SELECT rem.sku,rem.size,SUM(GREATEST(rem.qty-COALESCE(a.qty,0),0))::int qty
-         FROM remaining rem LEFT JOIN allocated a ON a.po_item_id=rem.id
-        WHERE ($2::text IS NULL OR rem.sku=$2) AND ($3::text IS NULL OR upper(rem.size)=$3)
-        GROUP BY rem.sku,rem.size HAVING SUM(GREATEST(rem.qty-COALESCE(a.qty,0),0))>0
-        ORDER BY qty DESC`,
+      UNALLOCATED_INCOMING_SQL,
       [input.tenantId, sku, size]
     ) : Promise.resolve({ rows: [] }),
   ]);
@@ -324,7 +348,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
     return {
       locationId: String(row.location_id), locationName: String(row.location_name), sku: String(row.sku),
       name: String(row.name), size: String(row.size), lotNo: String(row.lot_no),
-      expiryDate: row.expiry_date instanceof Date ? row.expiry_date.toISOString().slice(0, 10) : String(row.expiry_date),
+      expiryDate: String(row.expiry_date),
       qty: Number(row.qty), daysToExpiry: days,
       recommendedAction: (days < 0 ? "BLOCK_AND_DISPOSE" : days <= 30 ? "FEFO_MARKDOWN_OR_TRANSFER" : "FEFO_PRIORITY") as
         "BLOCK_AND_DISPOSE" | "FEFO_MARKDOWN_OR_TRANSFER" | "FEFO_PRIORITY",

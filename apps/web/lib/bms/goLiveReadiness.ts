@@ -46,6 +46,9 @@ const checks: CheckDefinition[] = [
                  count(*) FILTER (WHERE NOT p.active)::int AS drafts,
                  count(*) FILTER (WHERE p.active AND p.price >= 0 AND EXISTS (
                    SELECT 1 FROM bms_product_packs k WHERE k.tenant_id=p.tenant_id AND k.product_sku=p.sku AND k.is_base AND k.active
+                 ) AND NOT (p.selling_price_unset AND p.price=0
+                   AND EXISTS (SELECT 1 FROM bms_product_sales_surfaces s WHERE s.tenant_id=p.tenant_id AND s.product_sku=p.sku AND s.enabled)
+                   AND NOT EXISTS (SELECT 1 FROM bms_product_packs k WHERE k.tenant_id=p.tenant_id AND k.product_sku=p.sku AND k.is_base AND k.active AND k.price > 0)
                  ))::int AS ready,
                  count(*) FILTER (WHERE p.active AND (p.barcode IS NULL OR p.barcode=''))::int AS missing_barcode
             FROM bms_products p WHERE p.tenant_id=$1`,

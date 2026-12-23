@@ -137,3 +137,21 @@ test("email stays a proposal, and failed or mismatched tool output never claims 
     assert.doesNotMatch(result.reply, /download\/42|download\/999|สร้างรายงานภาษีขายงวด/);
   }
 });
+
+test("the exported month is the one asked for, never a word, an email or half of a range", () => {
+  const november = { kind: "generate", reportType: "VAT_SALES", format: "XLSX", dateFrom: "2026-11-01", dateTo: "2026-11-30" };
+  assert.deepEqual(parseStaffTaxReportRequest("May I have the sales tax report for November 2026 in Excel", NOW, "en"), november);
+  assert.deepEqual(parseStaffTaxReportRequest("sales tax report Nov 2026 Excel", NOW, "en"), november);
+  assert.deepEqual(parseStaffTaxReportRequest("sales tax report for May 2026 Excel", NOW, "en"),
+    { ...november, dateFrom: "2026-05-01", dateTo: "2026-05-31" });
+  assert.deepEqual(parseStaffTaxReportRequest("รายงานภาษีขายพฤศจิกายน 2569 (2026) Excel", NOW), november);
+  assert.deepEqual(parseStaffTaxReportRequest("รายงานภาษีขาย 11/2569 Excel ส่งไปที่ may.2025@example.invalid", NOW),
+    { ...november, to: "may.2025@example.invalid" });
+  for (const question of [
+    "รายงานภาษีขายตุลาคมถึงพฤศจิกายน 2569 Excel", "รายงานภาษีขาย ต.ค.-พ.ย. 2569 Excel", "รายงานภาษีขาย 10/2569 ถึง 11/2569 Excel",
+    "รายงานภาษีขาย ต.ค-พ.ย. 2569 Excel", "รายงานภาษีขายพฤศจิกายน 2568 และ 2569 Excel", "รายงานภาษีขาย 3 เดือนที่แล้ว Excel",
+    "รายงานภาษีขายสามเดือนที่แล้ว Excel", "รายงานภาษีขายเดือนที่แล้วกับเดือนนี้ Excel", "รายงานภาษีขายตั้งแต่พฤศจิกายน 2569 ถึงปัจจุบัน Excel",
+    "รายงานภาษีขายพฤศจิกายน Excel ส่ง shop2026@example.invalid",
+    "sales tax report Jan to March 2026 Excel", "sales tax report since November 2026 Excel", "May I have the sales tax report for 2026 in Excel",
+  ]) assert.equal(parseStaffTaxReportRequest(question, NOW).kind, "clarify", question);
+});

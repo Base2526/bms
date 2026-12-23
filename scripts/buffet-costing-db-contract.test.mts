@@ -8,6 +8,8 @@ import { getClient, query } from "../apps/web/lib/db.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { addBuffetToCheck, posBuffetCatalog } from "../apps/web/lib/bms/buffetPos.ts";
 import { buffetPackageHistory, buffetWorkspace, createBuffetHeadProduct, previewBuffetPlan, previewBuffetPrice, publishBuffetPrice, saveBuffetPackage, saveBuffetPlan, setBuffetPackageStatus } from "../apps/web/lib/bms/buffetPackages.ts";
+import { getVariantBasePrice, listVariantBasePrices } from "../apps/web/lib/bms/productPacks.ts";
+import { getRestaurantMenuActual } from "../apps/web/lib/bms/restaurantMenuActual.ts";
 import { buffetReport, buffetStockOptions, getBuffetRun, issueBuffetStock, linkBuffetMovement, moveBuffetRun, openBuffetRun, recordBuffetEntry, returnBuffetStock, voidBuffetEntry, wasteBuffetStock } from "../apps/web/lib/bms/buffetRuns.ts";
 import { buffetExportDoc } from "../apps/web/lib/bms/buffetExport.ts";
 import { buildPdf, buildXlsx } from "../apps/web/lib/bms/documentGenerator.ts";
@@ -17,7 +19,7 @@ import { getNetProfitReport } from "../apps/web/lib/bms/netProfit.ts";
 import { adjustStock } from "../apps/web/lib/bms/products.ts";
 import { upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { partiallyReturnPosSale } from "../apps/web/lib/bms/pos.ts";
-import { addRestaurantCheckItem, cancelRestaurantCheck, openRestaurantCheck, removeRestaurantCheckItem, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
+import { addRestaurantCheckItem, cancelRestaurantCheck, listRestaurantMenu, openRestaurantCheck, quoteRestaurantKioskItems, removeRestaurantCheckItem, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
 import { withAuditFailure, withCostingFixture, assertCostingTestDatabase } from "./testing/restaurantCostingFixture.mts";
 
 type F = Parameters<Parameters<typeof withCostingFixture>[0]>[0];
@@ -38,6 +40,9 @@ async function ingredient(f: F, sku: string, unit: number) {
   await f.product(sku, unit);
   // The fixture stocks size BASE; a stocked variant must exist to be issued.
   await query("INSERT INTO bms_product_variants(tenant_id,product_sku,code,sort_order) VALUES($1,$2,'BASE',0) ON CONFLICT DO NOTHING", [f.tenant, sku]);
+  await confirmValue(f, sku, unit);
+}
+async function confirmValue(f: F, sku: string, unit: number) {
   const row = (await inventoryValuation(f.tenant, f.actor, f.location)).rows.find(r => r.sku === sku)!;
   await confirmInventoryValue(f.tenant, f.actor, { locationId: f.location, sku, size: "BASE", qty: row.qty, version: row.version, value: String(unit * 1000), evidence: "FAKE opening value", requestId: id(), confirmed: true });
 }
@@ -244,6 +249,31 @@ test("POS: ordinary dishes are unchanged; removed lines, cancelled bills and clo
   assert.ok(await sell(f, third.check.id, { ...order(1), runId }));
 }));
 
+test("POS: a head is sold only with its package, on every restaurant screen and before or after the package is active", () => withCostingFixture(async f => {
+  await shop(f); await f.product("FAKE-SOUP", 20, 107); await f.product("FAKE-LOBSTER", 50, 214);
+  // An existing NON_STOCK product may be chosen as a tier; it is a head only while its package is on sale.
+  await f.product("FAKE-OLD", 0, 100);
+  await query("INSERT INTO bms_product_stock_policies(tenant_id,product_sku,stock_policy,base_unit) VALUES($1,'FAKE-OLD','NON_STOCK','PIECE') ON CONFLICT (tenant_id,product_sku) DO UPDATE SET stock_policy='NON_STOCK'", [f.tenant]);
+  await query("INSERT INTO bms_product_variants(tenant_id,product_sku,code,sort_order) SELECT $1,x,'BASE',0 FROM unnest(ARRAY['FAKE-OLD','FAKE-SOUP','FAKE-LOBSTER']) x ON CONFLICT DO NOTHING", [f.tenant]);
+  const { check } = await newCheck(f);
+  const add = (sku: string, size: string) => addRestaurantCheckItem({ tenantId: f.tenant, locationId: f.location, checkId: check.id, actorUserId: f.actor, sku, size, packQty: 1, modifierCodes: [] } as any);
+  const menu = async () => (await listRestaurantMenu(f.tenant, f.location)).map(i => i.sku).filter(s => /ADULT|CHILD|OLD|SOUP|LOBSTER/.test(s)).sort();
+  const locked = async (sku: string, size: string) => {
+    await assert.rejects(add(sku, size), /buffet button/i);
+    await assert.rejects(quoteRestaurantKioskItems(f.tenant, f.location, [{ sku, size, packQty: 1 }] as any), /buffet button/i);
+  };
+  await locked("FAKE-ADULT", "STD"); assert.deepEqual(await menu(), ["FAKE-LOBSTER", "FAKE-OLD", "FAKE-SOUP"]);
+  const packageId = await activePackage(f, "STD", { surcharges: [{ sku: "FAKE-LOBSTER", size: "BASE", label: "Lobster" }],
+    tiers: [...definition().tiers, { code: "OLD", label: "x", kind: "OTHER", sku: "FAKE-OLD", size: "BASE" }] });
+  await locked("FAKE-CHILD", "STD"); await locked("FAKE-OLD", "BASE");
+  assert.deepEqual(await menu(), ["FAKE-LOBSTER", "FAKE-SOUP"]);
+  assert.ok(await add("FAKE-SOUP", "BASE")); assert.ok(await add("FAKE-LOBSTER", "BASE"), "a paid extra may also be ordered on its own");
+  const sold = await sell(f, check.id, { requestId: id(), packageId, packageVersion: 1, heads: [{ code: "ADULT", qty: 1 }, { code: "OLD", qty: 1 }], expectedTotal: 421 }) as any;
+  assert.equal(sold.items.length, 4);
+  ok(await setBuffetPackageStatus(f.tenant, f.actor, { requestId: id(), id: packageId, expectedVersion: 1, status: "ARCHIVED", confirmed: true }));
+  await locked("FAKE-ADULT", "STD"); assert.ok(await add("FAKE-OLD", "BASE"));
+}));
+
 test("price: preview writes nothing, publishing needs the same reviewed state and keeps branch limits", () => withCostingFixture(async f => {
   await shop(f); const packageId = await activePackage(f);
   const price = async () => ok(await buffetWorkspace(f.tenant, f.actor, { canSeeCost: true, locationId: f.location })).prices["FAKE-ADULT|STD"];
@@ -298,4 +328,69 @@ test("report: planned vs actual, branches, unlinked sales, permissions and real 
   }
   const cashier = f.ctx("Cashier");
   for (const call of [() => bmsBuffetResolvers.Query.bmsBuffetReport(null, { filter: period }, cashier), () => bmsBuffetResolvers.Query.bmsBuffetRun(null, { runId }, cashier), () => bmsBuffetResolvers.Mutation.bmsIssueBuffetStock(null, { input: {} }, cashier)]) await assert.rejects(call(), /ไม่มีสิทธิ์/);
+}));
+
+/** A zone where the clock now reads between `from` and `from + 1` o'clock. */
+const zoneAt = (from: number) => {
+  for (let offset = -12; offset <= 14; offset++) {
+    const hour = (new Date().getUTCHours() - offset + 48) % 24, zone = offset === 0 ? "Etc/GMT" : `Etc/GMT${offset > 0 ? "+" : "-"}${Math.abs(offset)}`;
+    if (hour === from && offset <= 12) return zone;
+  }
+  throw new Error(`no zone at ${from}`);
+};
+
+test("rounds: last night's round takes guests only until 06:00, and a closed branch can still finish its round", () => withCostingFixture(async f => {
+  await shop(f);
+  const packageId = await activePackage(f);
+  const localDay = async (zone: string, days: number) => (await query(`SELECT ((now() AT TIME ZONE $1)::date+$2::int)::text AS d`, [zone, days])).rows[0].d as string;
+  const rounds = async (zone: string) => {
+    await query("UPDATE bms_store_profile SET timezone_code=$2,timezone=$2 WHERE tenant_id=$1", [f.tenant, zone]);
+    return (await posBuffetCatalog(f.tenant, f.location, null)).rounds.map(r => r.id);
+  };
+  const night = zoneAt(2), morning = zoneAt(11);
+  const lateRound = await openRun(f, [packageId], { serviceDate: await localDay(night, -1), title: "FAKE late" });
+  assert.deepEqual(await rounds(night), [lateRound], "guests after midnight belong to last night");
+  await query("UPDATE bms_buffet_runs SET service_date=$2 WHERE id=$1", [lateRound, await localDay(morning, -1)]);
+  assert.deepEqual(await rounds(morning), [], "a round nobody closed must not take today's guests");
+
+  await query("UPDATE bms_locations SET active=FALSE WHERE id=$1", [f.location]);
+  ok(await getBuffetRun(f.tenant, f.actor, lateRound, { seeCost: true, seeSales: true }));
+  ok(await moveBuffetRun(f.tenant, f.actor, { requestId: id(), runId: lateRound, expectedVersion: 1, action: "CLOSE", confirmed: true }));
+  await status(openBuffetRun(f.tenant, f.actor, { requestId: id(), locationId: f.location, serviceDate: await today(), title: "FAKE new", packageIds: [packageId] }), "BRANCH_NOT_FOUND");
+  await query("UPDATE bms_locations SET active=TRUE WHERE id=$1", [f.location]);
+}));
+
+test("menu report: buffet heads are left out and named, so ordinary dishes are still classified", () => withCostingFixture(async f => {
+  await shop(f); await f.product("FAKE-SOUP", 20, 107);
+  await confirmValue(f, "FAKE-SOUP", 20);
+  const packageId = await activePackage(f), { reg, check } = await newCheck(f);
+  await openRun(f, [packageId]);
+  await addRestaurantCheckItem({ tenantId: f.tenant, locationId: f.location, checkId: check.id, actorUserId: f.actor, sku: "FAKE-SOUP", size: "BASE", packQty: 1, modifierCodes: [] } as any);
+  await sell(f, check.id, { requestId: id(), packageId, packageVersion: 1, heads: [{ code: "ADULT", qty: 1 }], expectedTotal: 321 });
+  await pay(f, check.id, reg, 428);
+  const day = await today();
+  const report = await getRestaurantMenuActual(f.tenant, f.actor, { from: day, to: day }) as any;
+  assert.deepEqual(report.rows.filter((r: any) => /ADULT|SOUP/.test(r.sku)).map((r: any) => [r.sku, r.revenue]), [["FAKE-SOUP", "100.00"]]);
+  assert.deepEqual(report.issues, ["BUFFET_HEADS_EXCLUDED"]);
+  assert.notEqual(report.rows.find((r: any) => r.sku === "FAKE-SOUP").classification, "UNCLASSIFIED");
+}));
+
+test("menu prices: one read answers exactly like the price rule used at the till", () => withCostingFixture(async f => {
+  for (const sku of ["FAKE-A", "FAKE-B", "FAKE-C", "FAKE-D"]) {
+    await f.product(sku, 0, 100);
+    for (const code of ["STD", "L"]) await query("INSERT INTO bms_product_variants(tenant_id,product_sku,code,sort_order) VALUES($1,$2,$3,1) ON CONFLICT DO NOTHING", [f.tenant, sku, code]);
+  }
+  const pack = (sku: string, size: string | null, price: number) => query(`INSERT INTO bms_product_packs(tenant_id,product_sku,size,pack_code,unit_name,base_qty,price,is_base,active)
+    VALUES($1,$2,$3,'BASE','FAKE',1,$4,TRUE,TRUE) ON CONFLICT DO NOTHING`, [f.tenant, sku, size, price]);
+  const branch = (sku: string, size: string, price: number) => query("INSERT INTO bms_branch_prices(tenant_id,location_id,product_sku,size,pack_code,price) VALUES($1,$2,$3,$4,'BASE',$5)", [f.tenant, f.location, sku, size, price]);
+  const window = (sku: string, size: string, price: number, from: string, to: string | null) => query(`INSERT INTO bms_branch_price_windows(tenant_id,location_id,product_sku,size,pack_code,price,starts_at,ends_at)
+    VALUES($1,$2,$3,$4,'BASE',$5,now()+$6::interval,now()+$7::interval)`, [f.tenant, f.location, sku, size, price, from, to]);
+  await pack("FAKE-A", "L", 120); await pack("FAKE-B", null, 90);
+  await branch("FAKE-B", "L", 0); await branch("FAKE-C", "STD", 77); await window("FAKE-C", "STD", 66, "-1 hour", "1 hour"); await window("FAKE-C", "L", 55, "1 hour", null);
+  await query("UPDATE bms_products SET active=FALSE WHERE tenant_id=$1 AND sku='FAKE-D'", [f.tenant]);
+  const items = ["FAKE-A", "FAKE-B", "FAKE-C", "FAKE-D", "FAKE-NONE"].flatMap(sku => ["STD", "L", "XL"].map(size => ({ sku, size })));
+  const all = await listVariantBasePrices(f.tenant, items, f.location);
+  const expected = await Promise.all(items.map(i => getVariantBasePrice(f.tenant, i.sku, i.size, f.location)));
+  assert.deepEqual(items.map(i => all.get(JSON.stringify([i.sku, i.size])) ?? null), expected);
+  assert.deepEqual([all.get('["FAKE-A","L"]'), all.get('["FAKE-B","L"]'), all.get('["FAKE-C","STD"]'), all.get('["FAKE-C","L"]')], [120, 0, 66, 100]);
 }));

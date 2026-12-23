@@ -43,6 +43,7 @@ import {
 export type { RememberedPatientProfile } from "./patientMemory";
 import { pharmacyAssessmentTtlMinutes } from "./config";
 import type { CompletenessStatus, ProtocolEscalationAction } from "./ruleEngine";
+import { pgDateText } from "../pgDate";
 
 // ---------------------------------------------------------------
 // Delivering a pharmacist's decision back to the customer's chat
@@ -274,7 +275,7 @@ function mapRow(r: any): PharmacyAssessmentRow {
     approvedBy: r.approved_by ?? null,
     approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null,
     decisionReason: r.decision_reason ?? null,
-    patientDob: r.patient_dob ? new Date(r.patient_dob).toISOString().slice(0, 10) : null,
+    patientDob: r.patient_dob ? pgDateText(r.patient_dob) : null,
     patientAgeYears: r.patient_age_years ?? null,
     biologicalSex: r.biological_sex,
     weightKg: r.weight_kg != null ? Number(r.weight_kg) : null,

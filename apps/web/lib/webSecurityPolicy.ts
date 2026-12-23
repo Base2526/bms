@@ -10,6 +10,8 @@ export function documentContentSecurityPolicy(
     "'self'",
     "https://www.google-analytics.com", "https://region1.google-analytics.com",
     "https://www.googletagmanager.com",
+    // Google Identity Services and the Facebook JS SDK, used by the sign-in buttons.
+    "https://accounts.google.com/gsi/", "https://graph.facebook.com", "https://www.facebook.com",
   ];
   if (configuredGraphqlHttp) {
     try {
@@ -32,7 +34,7 @@ export function documentContentSecurityPolicy(
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://www.googletagmanager.com https://unpkg.com https://accounts.google.com https://connect.facebook.net${development ? " 'unsafe-eval'" : ""}`,
     // Ant Design and existing page components inject styles at runtime.
-    "style-src 'self' 'unsafe-inline' https://unpkg.com",
+    "style-src 'self' 'unsafe-inline' https://unpkg.com https://accounts.google.com/gsi/style",
     "img-src 'self' https: data: blob:",
     "font-src 'self' data:",
     `connect-src ${[...new Set(connectSources)].join(" ")}`,
@@ -56,6 +58,8 @@ const PRIVATE_DOCUMENT_PREFIXES = [
 ];
 
 export function documentReferrerPolicy(pathname: string): string {
+  // Google Identity Services checks the page origin and refuses "no-referrer". Only the origin is sent.
+  if (pathname === "/admin/login") return "strict-origin-when-cross-origin";
   return PRIVATE_DOCUMENT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix))
     ? "no-referrer"
     : "strict-origin-when-cross-origin";

@@ -113,3 +113,40 @@ test("staff history omits PINs and masks grouped identifiers before either write
   assert.equal(update.args[3], "REDACTED");
   assert.doesNotMatch(JSON.stringify([insert.args, update.args]), /2345|67890|4111|1111 1111/);
 });
+
+test("history masks the phone formats people actually type and keeps dates and amounts readable", () => {
+  const { history } = historyHarness();
+  for (const phone of ["021234567", "02-123-4567", "0812345678", "66812345678", "+66 81 234 5678", "+66 (0) 81 234 5678",
+    "(081) 234-5678", "081.234.5678", "081 234 5678", "๐๘๑๒๓๔๕๖๗๘", "๐๘๑-๒๓๔-๕๖๗๘", "+1 415 555 0100"]) {
+    const { text, capture } = history.redactAiHistoryText(`โทร ${phone} ครับ`, "staff");
+    assert.equal(capture, "REDACTED", phone);
+    assert.doesNotMatch(text, /[0-9๐-๙]/, phone);
+  }
+  for (const plain of ["วันที่ 01-12-2026", "ยอด 1,234,567 บาท", "วันที่ 2026-12-23", "บิล 100123", "เวลา 09:00"]) {
+    assert.equal(history.redactAiHistoryText(plain, "staff").capture, "COMPLETE", plain);
+  }
+});
+
+test("history purge drains a busy shop and always moves the cursor forward", async () => {
+  for (const [file, run] of [["aiRequestHistory", "purgeAiRequestHistory"], ["answerEvidenceStore", "purgeAnswerEvidence"]] as const) {
+    let left = 1_200;
+    const tenants = [TENANT_A, TENANT_B];
+    let tenant = "";
+    const take = () => { const n = tenant === TENANT_A ? Math.min(500, left) : 0; left -= n; return { rows: Array.from({ length: n }, (_, id) => ({ id })), rowCount: n }; };
+    const client = { query: async (sql: string) => /FOR UPDATE SKIP LOCKED/.test(sql) ? take() : { rows: [], rowCount: 0 }, release() {} };
+    const store = loadWithStubs(`apps/web/lib/bms/${file}.ts`, {
+      crypto: { randomUUID: () => TENANT_A, createHash: () => ({}) }, "graphql/error": { GraphQLError },
+      "@/lib/db": { getClient: async () => client, query: async (_sql: string, args: any[]) =>
+        ({ rows: tenants.filter((id) => !args[0] || id > args[0]).map((id) => ({ id })) }) },
+      "@/lib/auth": {}, "./platform": {}, "./tenant": { beginTenantTx: async (_client: any, id: string) => { tenant = id; } },
+      "./answerEvidence": {}, "./aiQuality": {}, "./customerAnswerEvidence": {}, "./audit": {},
+    });
+    const seen = new Set<string>();
+    let cursor: string | null = null, pages = 0;
+    do {
+      cursor = (await store[run](cursor)).nextTenant;
+      if (cursor) { assert.ok(!seen.has(cursor), `${file} repeats a cursor`); seen.add(cursor); }
+    } while (cursor && ++pages < 10);
+    assert.equal(left, 0, `${file} drains the shop`);
+  }
+});

@@ -29,7 +29,8 @@ const blank = () => ({ startMonth: localMonth(), horizonMonths: 12, initialInves
   oneTimeCostsReviewed: false, monthlyCostsReviewed: false, costs: [], otherFlows: [], assumptionSource: "",
   seats: null, openHoursPerDay: null, averageDiningMinutes: null, guestsPerTransaction: null });
 const shiftDay = (key: string, days: number) => new Date(Date.parse(`${key}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-const moneyText = (value: unknown, currency = "THB") => value == null ? "—" : `${currency} ${value}`;
+// The shop's currency comes from the server; without it the amount is shown alone, never as baht.
+const moneyText = (value: unknown, currency?: string | null) => value == null ? "—" : currency ? `${currency} ${value}` : String(value);
 
 export default function RestaurantPlanningPage() {
   const { t, lang } = useI18n();
@@ -141,7 +142,7 @@ export default function RestaurantPlanningPage() {
       Modal.confirm({
         title: t("restaurant_launch.confirm_title"),
         content: <div><p>{t("restaurant_launch.confirm_body")}</p><p>{t("restaurant_launch.status")}: {launchLabel(projection.status, lang)} · {t("restaurant_launch.runway")}: {launchLabel(projection.runwayStatus, lang)}</p>
-          <p>{t("restaurant_launch.initial_investment")}: {moneyText(input.initialInvestment)}</p>
+          <p>{t("restaurant_launch.initial_investment")}: {moneyText(input.initialInvestment, activeScenario?.currency ?? baseline.data?.bmsRestaurantPlanningBaseline?.currency)}</p>
           {projection.incompleteReasons?.length > 0 && <Typography.Text type="warning">{launchLabels(projection.incompleteReasons, lang)}</Typography.Text>}</div>,
         okText: t("restaurant_launch.save"), cancelText: t("common.cancel"),
         onOk: async () => {
@@ -167,7 +168,7 @@ export default function RestaurantPlanningPage() {
   // Not an Alert: dismissing it would leave a blank page with no reason.
   if (!canView) return <Card title={t("restaurant_launch.title")}><Empty description={t("restaurant_launch.permission")} /></Card>;
 
-  const money = (value: unknown, currency?: string) => value == null ? t("restaurant_launch.unknown") : moneyText(value, currency);
+  const money = (value: unknown, currency?: string | null) => value == null ? t("restaurant_launch.unknown") : moneyText(value, currency);
   const economics = activeScenario?.projection?.economics ?? null;
   const baselineData = baseline.data?.bmsRestaurantPlanningBaseline ?? null;
   const applyBaseline = (branch: any) => {
@@ -206,8 +207,8 @@ export default function RestaurantPlanningPage() {
         { title: t("restaurant_launch.branch"), render: (_: unknown, row: any) => row.code ? `${row.code} · ${row.name}` : row.name },
         { title: t("restaurant_launch.sales_days"), render: (_: unknown, row: any) => `${row.salesDays}/${row.periodDays}` },
         { title: t("restaurant_launch.orders"), dataIndex: "orders" },
-        { title: t("restaurant_launch.net_revenue"), render: (_: unknown, row: any) => money(row.netRevenue) },
-        { title: t("restaurant_launch.cost_of_sales"), render: (_: unknown, row: any) => row.costComplete ? money(row.costOfSales) : <Tag color="orange">{t("restaurant_launch.cost_incomplete")}</Tag> },
+        { title: t("restaurant_launch.net_revenue"), render: (_: unknown, row: any) => money(row.netRevenue, baselineData.currency) },
+        { title: t("restaurant_launch.cost_of_sales"), render: (_: unknown, row: any) => row.costComplete ? money(row.costOfSales, baselineData.currency) : <Tag color="orange">{t("restaurant_launch.cost_incomplete")}</Tag> },
         { title: t("restaurant_launch.checks"), dataIndex: "paidChecks" }, { title: t("restaurant_launch.guests"), dataIndex: "guests" },
         { title: t("restaurant_launch.table_minutes"), render: (_: unknown, row: any) => row.avgTableMinutes ?? "—" },
         { title: t("restaurant_launch.seats"), dataIndex: "activeSeats" },

@@ -4,6 +4,7 @@
 import type { PoolClient } from "pg";
 import { getClient } from "@/lib/db";
 import { auditBuffet, sha, UUID } from "./buffetCommon";
+import { buffetHeadSkus } from "./buffetHeadSkus";
 import { buffetSaleBlock, readPackages, storeClock, type BuffetDefinition } from "./buffetPackages";
 import { lockRestaurantCheckInTx } from "./restaurantCheckLock";
 import { getRestaurantCheck, insertStaffCheckItemInTx, resolveRestaurantCheckItemRequest, withCheckLock } from "./restaurantPos";
@@ -32,16 +33,17 @@ const satang = (value: number) => Math.round(value * 100);
 async function installed(c: PoolClient) {
   return (await c.query<{ present: boolean }>("SELECT to_regclass('bms_buffet_admissions') IS NOT NULL AS present")).rows[0].present;
 }
-/** Only today's or last night's rounds: a round somebody forgot to close must not collect new guests. */
-const openRounds = async (c: PoolClient, tenantId: string, locationId: string, today: string) => (await c.query<{ id: string; title: string; service_date: string; packages: string[] }>(
+/** Last night's round still takes guests until this shop time. After it, a round nobody closed must not collect today's. */
+const LATE_ROUND_UNTIL = "06:00";
+const openRounds = async (c: PoolClient, tenantId: string, locationId: string, now: { date: string; time: string }) => (await c.query<{ id: string; title: string; service_date: string; packages: string[] }>(
   `SELECT r.id,r.title,r.service_date::text AS service_date,array_agg(p.package_id::text) AS packages FROM bms_buffet_runs r
      JOIN bms_buffet_run_packages p ON p.tenant_id=r.tenant_id AND p.run_id=r.id
-    WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.status='OPEN' AND r.service_date BETWEEN $3::date-1 AND $3::date
-    GROUP BY r.id ORDER BY r.service_date DESC,r.opened_at DESC`, [tenantId, locationId, today])).rows;
+    WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.status='OPEN' AND r.service_date BETWEEN $3::date-$4::int AND $3::date
+    GROUP BY r.id ORDER BY r.service_date DESC,r.opened_at DESC`, [tenantId, locationId, now.date, now.time < LATE_ROUND_UNTIL ? 1 : 0])).rows;
 
 async function pricedLines(c: PoolClient, tenantId: string, locationId: string, d: BuffetDefinition) {
   const price = async (sku: string, size: string) => {
-    try { return (await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku, size, packQty: 1 }, c)).packPrice; }
+    try { return (await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku, size, packQty: 1 }, c, { buffetHead: true })).packPrice; }
     catch (error) { if (error instanceof RestaurantCheckError) return null; throw error; }
   };
   const tiers = [], surcharges = [];
@@ -62,7 +64,7 @@ export async function posBuffetCatalog(tenantId: string, locationId: string, che
       packages.push({ id: p.id, version: p.version, name: p.name, nameEn: p.nameEn, kind: p.kind, diningMinutes: p.definition.diningMinutes, note: p.definition.note,
         blocked, blockedMessage: blocked ? MESSAGES[blocked as keyof typeof MESSAGES] : null, ...await pricedLines(c, tenantId, locationId, p.definition) });
     }
-    const rounds = await openRounds(c, tenantId, locationId, now.date);
+    const rounds = await openRounds(c, tenantId, locationId, now);
     const onCheck = checkId && UUID.test(checkId) ? (await c.query(`SELECT p.name,p.name_en,v.definition->>'diningMinutes' AS minutes,min(a.created_at) AS started_at,
         SUM(a.qty) FILTER (WHERE a.line_kind='HEAD')::int AS heads,(array_agg(r.title))[1] AS round
       FROM bms_buffet_admissions a JOIN bms_restaurant_check_items i ON i.tenant_id=a.tenant_id AND i.id=a.check_item_id
@@ -74,7 +76,7 @@ export async function posBuffetCatalog(tenantId: string, locationId: string, che
     await c.query("COMMIT");
     return { packages, rounds: rounds.map(r => ({ id: r.id, title: r.title, serviceDate: r.service_date, packageIds: r.packages })),
       // The menu grid leaves these out, so a head cannot be sold without its package.
-      headSkus: [...new Set(all.flatMap(p => p.definition.tiers.map(t => t.sku)))],
+      headSkus: [...await buffetHeadSkus(tenantId, c)],
       onCheck: onCheck.map(r => ({ name: r.name, nameEn: r.name_en, heads: r.heads ?? 0, round: r.round, startedAt: new Date(r.started_at).toISOString(),
         endsAt: r.minutes ? new Date(new Date(r.started_at).getTime() + Number(r.minutes) * 60_000).toISOString() : null })) };
   } catch (error) { try { await c.query("ROLLBACK"); } catch {} throw error; } finally { c.release(); }
@@ -113,7 +115,7 @@ export async function addBuffetToCheck(input: { tenantId: string; locationId: st
       if (pack.version !== Number(body.packageVersion)) refuse("CHANGED");
       const now = await storeClock(c, tenantId), blocked = buffetSaleBlock(pack.definition, locationId, now);
       if (blocked) refuse(blocked as keyof typeof MESSAGES);
-      const rounds = (await openRounds(c, tenantId, locationId, now.date)).filter(r => r.packages.includes(packageId));
+      const rounds = (await openRounds(c, tenantId, locationId, now)).filter(r => r.packages.includes(packageId));
       if (wantedRun && !rounds.some(r => r.id === wantedRun)) refuse("ROUND_NOT_OPEN");
       if (!wantedRun && rounds.length > 1) refuse("CHOOSE_ROUND");
       const runId = wantedRun ?? rounds[0]?.id ?? null;
@@ -126,7 +128,7 @@ export async function addBuffetToCheck(input: { tenantId: string; locationId: st
       const resolved = [];
       let total = 0;
       for (const line of lines) {
-        const item = await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku: line.sku, size: line.size, packQty: line.qty }, c);
+        const item = await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku: line.sku, size: line.size, packQty: line.qty }, c, { buffetHead: true });
         if (item.packPrice == null) refuse("NO_PRICE");
         if (item.sku !== line.sku || item.size !== line.size || item.baseQty !== 1) refuse("CHANGED");
         total += satang(item.packPrice!) * line.qty; resolved.push(item);

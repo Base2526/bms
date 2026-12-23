@@ -45,9 +45,10 @@ import { listRestaurantOrderLocations } from "../restaurantOrdering";
 import {
   getRestaurantCustomerAvailability,
   listCustomerRestaurantReservations,
-  requestRestaurantReservation,
+  previewRestaurantReservation, requestRestaurantReservation,
 } from "../restaurantCustomer";
 import { readBoardGameCustomerInfo, readBoardGameCustomerPasses, readBoardGameCustomerCatalog, type BoardGameCustomerRead } from "../boardGameCustomerInfo";
+import { restaurantReservationFingerprint } from "../restaurantReservationPolicy";
 import { executeBoardGameReservationRequest } from "../boardGameReservationPolicy";
 import { BOARD_GAME_CHAT_ACTIONS, executeBoardGameChatAction } from "../boardGameChatActionPolicy";
 import { previewBoardGameChatAction, commitBoardGameChatAction, validateBoardGameChatAction } from "../boardGameChatActions";
@@ -834,7 +835,7 @@ const getProduct: BmsTool = {
     ]);
     const p = items.find((x) => x.sku.toLowerCase() === sku.toLowerCase());
     if (!p) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
-    const [variants, sellableResult, technicalSpecs] = await Promise.all([
+    const [allVariants, sellableResult, technicalSpecs] = await Promise.all([
       listVariants(ec.tenantId, p.sku),
       listSellableProducts(ec.tenantId, { search: p.sku, limit: 5 }),
       publishedTechnicalSpecsForTool(ec.tenantId, p.sku),
@@ -842,7 +843,8 @@ const getProduct: BmsTool = {
     const sellable = sellableResult.items.find((item) => item.sku.toLowerCase() === p.sku.toLowerCase()) ?? null;
     if (ec.surface === "customer" && !sellable) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
     const uncounted = sellable?.stockPolicy === "NON_STOCK" || sellable?.stockPolicy === "RECIPE";
-    const variantPrices = variants.map((variant) => Number(variant.price));
+    const variants = ec.surface === "customer" ? allVariants.filter((variant) => !variant.switched_off) : allVariants;
+    const variantPrices = variants.filter((variant) => !variant.switched_off).map((variant) => Number(variant.price));
     // "No price yet" must reach the model as unknown, never as 0 baht.
     const unpriced = p.selling_price_unset === true && variantPrices.every((price) => price <= 0);
     return {
@@ -1205,7 +1207,7 @@ const getRestaurantAvailabilityTool: BmsTool = {
 const requestRestaurantReservationTool: BmsTool = {
   name: "request_restaurant_reservation",
   description:
-    "Submit a restaurant table REQUEST for staff review. This never reserves or confirms a table. Requires an exact branch locationId, party size, an ISO-8601 desired time with timezone, and a saved customer name and phone. Read completeness with get_customer_checkout and save only name/phone explicitly supplied by the customer; never put PII in this tool's arguments.",
+    "Prepare a restaurant table REQUEST for staff review. The first call returns CONFIRMATION_REQUIRED and writes nothing; the server shows the summary and submits after the customer confirms. This never reserves or confirms a table. Requires an exact branch locationId, party size, an ISO-8601 desired time with timezone, and a saved customer name and phone. Read completeness with get_customer_checkout and save only name/phone explicitly supplied by the customer; never put PII in this tool's arguments.",
   surfaces: ["customer"],
   permission: "order.create",
   inputSchema: {
@@ -1234,14 +1236,22 @@ const requestRestaurantReservationTool: BmsTool = {
       };
     }
     try {
-      const result = await requestRestaurantReservation({
+      const preview = await previewRestaurantReservation({
         tenantId: ec.tenantId,
         locationId: reqString(args, "locationId"),
-        customerId,
         partySize: reqInt(args, "partySize", 1),
         desiredAt: reqString(args, "desiredAt"),
         note: optString(args, "note") ?? null,
       });
+      const fingerprint = restaurantReservationFingerprint(preview.draft, customerId);
+      const confirmed = ec.confirmedRestaurantReservation;
+      if (!confirmed || confirmed.fingerprint !== fingerprint || confirmed.expiresAt <= Date.now()) {
+        ec.pendingRestaurantReservation = { ...preview, fingerprint, expiresAt: Date.now() + 15 * 60_000 };
+        return { ok: true, data: { status: "CONFIRMATION_REQUIRED", branch: preview.branch, partySize: preview.draft.partySize,
+          desiredAt: preview.draft.desiredAt, notice: "Nothing was submitted. The customer must confirm the summary first." } };
+      }
+      const result = await requestRestaurantReservation({ tenantId: ec.tenantId, customerId, ...preview.draft });
+      ec.pendingRestaurantReservation = undefined;
       ec.restaurantReservationRequestId = result.requestId;
       ec.restaurantReservationRequestStatus = result.status;
       return { ok: true, data: result };

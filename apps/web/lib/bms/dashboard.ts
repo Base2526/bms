@@ -8,6 +8,7 @@ import { query } from "@/lib/db";
 import { getInventoryIntelligence } from "@/lib/bms/inventoryIntelligence";
 import { resolveStoreTimezone } from "@/lib/bms/storeLocale";
 import { getCompletedMerchandiseRefunds } from "@/lib/bms/reportRefunds";
+import { pgDateText } from "./pgDate";
 
 const PAID = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 const FINANCIAL_ORDER_STATUSES = [...PAID, "RETURNED"];
@@ -191,7 +192,7 @@ export async function getDashboard(tenantId: string, allowedLocationIds: readonl
       id: r.id, name: r.name, tags: r.tags ?? [], spent: Number(r.spent), orders: r.orders,
     })),
     salesDaily: daily.rows.map((r: any) => {
-      const day = r.day instanceof Date ? r.day.toISOString().slice(0, 10) : String(r.day).slice(0, 10);
+      const day = pgDateText(r.day);
       return { day, revenue: Number(r.revenue) - (refunds.byDay.get(day) ?? 0), orders: r.orders };
     }),
     couponSummary: {

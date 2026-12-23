@@ -12,6 +12,16 @@ type View = {
     events: Array<{ status: string; note: string | null; at: string }> }>;
 };
 
+/** What the customer can do about each refusal. Anything else gets the general "try again" text. */
+const REFUSALS: Record<string, string> = {
+  ALREADY_REQUESTED: "customer_returns.already_requested", OVER_REQUEST: "customer_returns.over_request",
+  IDEMPOTENCY_CONFLICT: "customer_returns.changed", LINE_NOT_FOUND: "customer_returns.changed",
+  NOT_ELIGIBLE: "customer_returns.not_eligible", INVALID_INPUT: "customer_returns.check_input",
+  INVALID_IMAGE: "customer_returns.invalid_image", INVALID_TOKEN: "customer_returns.link_invalid",
+  RATE_LIMITED: "customer_returns.rate_limited",
+};
+const ORDER_STATUSES = ["SHIPPED", "COMPLETED", "RETURNED"];
+
 export default function CustomerReturnPage() {
   const { t } = useI18n();
   const params = useParams<{ token: string }>();
@@ -27,10 +37,15 @@ export default function CustomerReturnPage() {
     setLoading(true);
     try {
       const response = await fetch(`/api/bms/return-requests?t=${encodeURIComponent(token)}`, { cache: "no-store" });
-      if (!response.ok) throw new Error(t("customer_returns.link_invalid"));
+      if (!response.ok) {
+        // Only 404 means the link is dead; a busy or failing server must not tell the customer that.
+        setError(t(response.status === 404 ? "customer_returns.link_invalid"
+          : response.status === 429 ? "customer_returns.rate_limited" : "customer_returns.load_failed"));
+        return;
+      }
       setView(await response.json());
       setError(null);
-    } catch (e: any) { setError(e?.message || t("customer_returns.load_failed")); }
+    } catch { setError(t("customer_returns.load_failed")); }
     finally { setLoading(false); }
   }, [token, t]);
   useEffect(() => { if (token) void load(); }, [load, token]);
@@ -47,13 +62,17 @@ export default function CustomerReturnPage() {
         body: JSON.stringify({ token, ...values, imageDataUrl: image, idempotencyKey: key }),
       });
       const result = await response.json();
-      if (result.status !== "REQUESTED") throw new Error(result.status || t("customer_returns.submit_failed"));
+      if (result.status !== "REQUESTED") {
+        if (["ALREADY_REQUESTED", "OVER_REQUEST", "IDEMPOTENCY_CONFLICT", "LINE_NOT_FOUND"].includes(result.status)) await load();
+        setError(t(REFUSALS[result.status] ?? "customer_returns.submit_failed"));
+        return;
+      }
       message.success(t("customer_returns.submitted"));
       pendingSubmission.current = null;
       form.resetFields();
       setImage(null);
       await load();
-    } catch (e: any) { setError(e?.message || t("customer_returns.submit_failed")); }
+    } catch { setError(t("customer_returns.submit_failed")); }
     finally { setSubmitting(false); }
   };
 
@@ -65,7 +84,8 @@ export default function CustomerReturnPage() {
     {loading && <Card loading />}
     {view && <Space direction="vertical" style={{ width: "100%" }} size={16}>
       <Card title={`${t("customer_returns.order")}: ${view.order.id.slice(0, 8)}`}>
-        <Typography.Text type="secondary">{t("customer_returns.order_status")}: {view.order.status}</Typography.Text>
+        {ORDER_STATUSES.includes(view.order.status) && <Typography.Text type="secondary">
+          {t("customer_returns.order_status")}: {t(`customer_returns.order_${view.order.status.toLowerCase()}`)}</Typography.Text>}
       </Card>
       {available.length > 0 && <Card title={t("customer_returns.new_request")}>
         <Form form={form} layout="vertical" onFinish={submit}>
@@ -80,7 +100,8 @@ export default function CustomerReturnPage() {
               </Form.Item>;
             }}
           </Form.Item>
-          <Form.Item name="reason" label={t("customer_returns.reason")} rules={[{ required: true, min: 5, max: 1000 }]}>
+          <Form.Item name="reason" label={t("customer_returns.reason")} rules={[{ required: true, max: 1000, message: t("customer_returns.reason_rule") },
+            { validator: (_, value) => !value || String(value).trim().length >= 5 ? Promise.resolve() : Promise.reject(new Error(t("customer_returns.reason_rule"))) }]}>
             <Input.TextArea rows={3} maxLength={1000} />
           </Form.Item>
           <Upload accept="image/jpeg,image/png,image/webp" maxCount={1} showUploadList={Boolean(image)}

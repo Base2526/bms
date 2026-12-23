@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { allowedLocationIdsForUser } from "./locations";
-import { getInventoryIntelligence, getInventoryIntelligenceInTx, type InventoryIntelligenceItem } from "./inventoryIntelligence";
+import { getInventoryIntelligence, getInventoryIntelligenceInTx, listUnallocatedIncoming, type InventoryIntelligenceItem } from "./inventoryIntelligence";
 import { createPurchaseOrderInTx, type PoItemInput } from "./purchase";
 
 type Mapping = {
@@ -83,9 +84,11 @@ export async function listPoSuggestionCandidates(input: { tenantId: string; acto
     throw error;
   } finally { client.release(); }
   const forecast = await getInventoryIntelligence({ tenantId: input.tenantId, locationId: input.locationId, limit: 100, includeUnallocated: false });
+  // An ordinary PO names no branch, so it cannot be subtracted here, but the buyer must see it.
+  const openPo = new Map((await listUnallocatedIncoming(input.tenantId)).map(row => [JSON.stringify([row.sku, row.size]), row.qty]));
   const candidates = await Promise.all(forecast.purchaseSuggestions.map(async evidence => {
     const mapping = await readMapping(input.tenantId, input.supplierId, evidence.sku, evidence.size);
-    return { evidence, mapping, eligible: mapping !== null, reason: mapping ? null : "MISSING_VERIFIED_SUPPLIER_COST_OR_UNIT" };
+    return { evidence, mapping, openPoWithoutBranch: openPo.get(JSON.stringify([evidence.sku, evidence.size])) ?? 0, eligible: mapping !== null, reason: mapping ? null : "MISSING_VERIFIED_SUPPLIER_COST_OR_UNIT" };
   }));
   return { generatedAt: forecast.verifiedAt, dataQuality: forecast.dataQuality, truncated: forecast.truncated, candidates };
 }
@@ -193,7 +196,11 @@ export async function confirmPoSuggestionPreview(input: { tenantId: string; acto
     return { status: "CREATED", poId: result.poId, replayed: false };
   } catch (error: any) {
     try { await client.query("ROLLBACK"); } catch {}
-    if (error?.code === "40001") return { status: "STALE", poId: null };
-    throw error;
+    if (error?.code !== "40001") throw error;
   } finally { client.release(); }
+  // Lost a race. If the winner was this same preview (double click, retried request), its order is the answer.
+  const winner = await queryInTenantTx<{ po_id: string }>(input.tenantId,
+    `SELECT po_id FROM bms_purchase_suggestion_previews WHERE tenant_id=$1 AND id=$2 AND actor_id=$3 AND status='CONFIRMED'`,
+    [input.tenantId, input.previewId, input.actorId]);
+  return winner.rows[0] ? { status: "CREATED", poId: winner.rows[0].po_id, replayed: true } : { status: "STALE", poId: null };
 }

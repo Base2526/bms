@@ -108,7 +108,7 @@ test("intake has consent, deployment opt-in, rate limits and no public GET; admi
   assert.match(route, /req.method !== "POST"/);
   assert.match(route, /readInstallerReportUpload\(req\)/);
   assert.match(route, /setHeader\("Connection", "close"\)/);
-  assert.match(await read("apps/web/middleware.ts"), /releases-upload\|api\/installer-reports\|/);
+  assert.match(await read("apps/web/middleware.ts"), /\(\?!api\/\|/);
   for (const path of ["apps/web/app/api/admin/installer-reports/route.ts", "apps/web/app/api/admin/installer-reports/[id]/route.ts"]) {
     const source = await read(path); assert.match(source, /await authorizePlatformAdminRoute\(\)/); assert.match(source, /if \(!auth.ok\)/); assert.match(source, /no-store/);
   }

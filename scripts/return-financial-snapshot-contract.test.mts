@@ -7,12 +7,13 @@ import { buildReturnFinancialSnapshot as build, readReturnFinancialSnapshot as p
 import { inspectSalesEvidence } from "../apps/web/lib/bms/salesEvidenceMath.ts";
 import { matchesPosReturnReplayLines, parsePosReturnOrderItemId } from "../apps/web/lib/bms/posReturnReplay.ts";
 import { MIGRATIONS } from "./schemaReadiness.mts";
+import { pgDateText } from "../apps/web/lib/bms/pgDate.ts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const lotService: any = {};
 new Function("require", "exports", ts.transpileModule(read("apps/web/lib/bms/lots.ts"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText)(() => ({}), lotService);
+}).outputText)((name: string) => (name === "./pgDate" ? { pgDateText } : {}), lotService);
 const source = { payable: "329.75", shipping: "20.00", rounding: "-0.25", extras: "10.00", extraTaxable: "10.00",
   taxable: "330.00", exempt: "0.00", vat: "21.59" };
 const line = (amount = "100.00", patch: any = {}) => ({ orderItemId: "1", amount, vatCategory: "V", ...patch });

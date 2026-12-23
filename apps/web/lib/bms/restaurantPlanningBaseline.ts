@@ -27,6 +27,8 @@ export async function restaurantPlanningBaseline(tenantId: string, actorId: stri
   const range = period(args.fromDate, args.toDate);
   const allowed = await allowedLocationIdsForUser(tenantId, actorId);
   const timeZone = await resolveStoreTimezone(tenantId);
+  const profileRow = await query<{ currency: string | null }>("SELECT currency FROM bms_store_profile WHERE tenant_id=$1", [tenantId]);
+  const currency = profileRow.rows[0]?.currency?.toUpperCase() ?? null;
   const activity = await query<any>(
     `WITH bounds AS (SELECT ($2::date::timestamp AT TIME ZONE $4) AS lo, (($3::date + 1)::timestamp AT TIME ZONE $4) AS hi)
      SELECT l.id, l.code, l.name,
@@ -72,7 +74,7 @@ export async function restaurantPlanningBaseline(tenantId: string, actorId: stri
     });
   }
   return {
-    from: range.from, to: range.to, periodDays: range.days, timeZone,
+    from: range.from, to: range.to, periodDays: range.days, timeZone, currency,
     branchScope: allowed == null ? "ALL" : "RESTRICTED",
     truncated: activity.rows.length > MAX_BRANCHES,
     branches,

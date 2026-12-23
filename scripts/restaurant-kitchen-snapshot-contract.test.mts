@@ -106,6 +106,7 @@ function harness() {
       assert.equal(c, client); assert.equal(tenant, input.tenantId);
       assert.equal(options.editorId, input.actorUserId); await c.query("BEGIN");
     } };
+    if (name === "./buffetHeadSkus") return { buffetHeadSkus: async () => new Set() };
     if (name === "./restaurantCheckLock") return { lockRestaurantCheckInTx: async (c: any, tenant: string, check: string) => {
       assert.equal(c, client); assert.equal(tenant, input.tenantId); assert.equal(check, input.checkId);
       assert.ok(backup); calls.push("LOCK_CHECK");

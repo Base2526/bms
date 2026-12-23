@@ -258,3 +258,37 @@ test('after app restart an uncertain return reuses the saved body and key with a
   expect(mockReturn.mock.calls[1][0].variables.input).toEqual(first);
   expect(mockPendingAction).toBeNull();
 });
+
+test.each(['คืนบางรายการ', 'Void ทั้งบิล'])('%s: a refused retry never drops a request whose first result is unknown', async label => {
+  const isVoid = label === 'Void ทั้งบิล';
+  const mutation = isVoid ? mockVoid : mockReturn;
+  mutation.mockRejectedValueOnce(new Error('connection lost'))
+    .mockRejectedValueOnce({ graphQLErrors: [{ extensions: { code: 'FORBIDDEN' } }] })
+    .mockResolvedValueOnce({ data: isVoid ? { bmsPosVoid: { status: 'VOIDED', refundAmount: 100 } }
+      : { bmsPosReturn: { status: 'PARTIAL_RETURNED', refundAmount: 50 } } });
+  await openAction(label);
+  if (isVoid) await act(() => button('Manager').props.onPress());
+  for (const pin of ['5678', '0000', '8765']) {
+    if (isVoid) await act(() => input('PIN ผู้อนุมัติ').props.onChangeText(pin));
+    await act(async () => { await button('ยืนยัน').props.onPress(); });
+  }
+  const sent = mutation.mock.calls.map(([args]) => args.variables.input);
+  expect(sent).toHaveLength(3);
+  expect(new Set(sent.map(item => item.idempotencyKey)).size).toBe(1);
+  if (isVoid) expect(sent.map(item => item.approverPin)).toEqual(['5678', '0000', '8765']);
+  expect(mockPendingAction).toBeNull();
+});
+
+test('a key that already belongs to a saved return is released only after the bill is reloaded', async () => {
+  mockReturn.mockRejectedValueOnce(new Error('connection lost'))
+    .mockResolvedValue({ data: { bmsPosReturn: { status: 'IDEMPOTENCY_CONFLICT' } } });
+  mockRefresh.mockRejectedValueOnce(new Error('offline'));
+  await openAction('คืนบางรายการ');
+  await act(async () => { await button('ยืนยัน').props.onPress(); });
+  await act(async () => { await button('ยืนยัน').props.onPress(); });
+  expect(mockPendingAction).not.toBeNull();
+  await act(async () => { await button('ยืนยัน').props.onPress(); });
+  expect(mockPendingAction).toBeNull();
+  expect(new Set(mockReturn.mock.calls.map(([args]) => args.variables.input.idempotencyKey)).size).toBe(1);
+  expect(Alert.alert).toHaveBeenLastCalledWith('คืนสินค้าไม่สำเร็จ', expect.stringContaining('ห้ามคืนเงินซ้ำ'));
+});

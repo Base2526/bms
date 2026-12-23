@@ -123,29 +123,34 @@ export async function getAnswerEvidence(tenantId: string, messageId: string) {
 export async function purgeAnswerEvidence(afterTenant: string | null = null) {
   const tenants = await query<{ id: string }>(`SELECT id FROM bms_tenants
     WHERE ($1::uuid IS NULL OR id > $1::uuid) ORDER BY id LIMIT 50`, [afterTenant]);
-  let expired = 0, deleted = 0;
-  let previousTenant = afterTenant;
+  let expired = 0, deleted = 0, batches = 0;
   for (const tenant of tenants.rows) {
-    const client = await getClient();
-    try {
-      await beginTenantTx(client, tenant.id);
-      await client.query("SET LOCAL statement_timeout = '5000ms'");
-      const rows = await client.query(`SELECT id,expires_at FROM bms_ai_turn_evidence
-        WHERE tenant_id=$1 AND ((snapshot_expires_at <= now() AND status <> 'EXPIRED') OR expires_at <= now())
-        ORDER BY snapshot_expires_at LIMIT 500 FOR UPDATE SKIP LOCKED`, [tenant.id]);
-      if (rows.rows.length) {
-        const ids = rows.rows.map(row => row.id);
-        await client.query(`DELETE FROM bms_ai_tool_evidence WHERE tenant_id=$1 AND turn_id=ANY($2::uuid[])`, [tenant.id,ids]);
-        const removed = await client.query(`DELETE FROM bms_ai_turn_evidence WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND expires_at <= now()`, [tenant.id,ids]);
-        const changed = await client.query(`UPDATE bms_ai_turn_evidence SET status='EXPIRED' WHERE tenant_id=$1 AND id=ANY($2::uuid[])`, [tenant.id,ids]);
-        deleted += removed.rowCount ?? 0; expired += changed.rowCount ?? 0;
-      }
-      await client.query("COMMIT");
-      // Drain a full tenant batch on the next bounded request before advancing the fleet cursor.
-      if (rows.rows.length === 500) return { expired, deleted, nextTenant: previousTenant ?? "00000000-0000-0000-0000-000000000000" };
-      previousTenant = tenant.id;
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
-    finally { client.release(); }
+    // Schedulers refuse a repeated cursor, so a busy shop is drained here and the cursor only moves forward.
+    // Whatever a very large backlog leaves after 20 batches goes on the next daily run.
+    for (let batch = 0; batch < 20; batch++) {
+      const client = await getClient();
+      let found = 0;
+      try {
+        await beginTenantTx(client, tenant.id);
+        await client.query("SET LOCAL statement_timeout = '5000ms'");
+        const rows = await client.query(`SELECT id,expires_at FROM bms_ai_turn_evidence
+          WHERE tenant_id=$1 AND ((snapshot_expires_at <= now() AND status <> 'EXPIRED') OR expires_at <= now())
+          ORDER BY snapshot_expires_at LIMIT 500 FOR UPDATE SKIP LOCKED`, [tenant.id]);
+        found = rows.rows.length;
+        if (found) {
+          const ids = rows.rows.map(row => row.id);
+          await client.query(`DELETE FROM bms_ai_tool_evidence WHERE tenant_id=$1 AND turn_id=ANY($2::uuid[])`, [tenant.id,ids]);
+          const removed = await client.query(`DELETE FROM bms_ai_turn_evidence WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND expires_at <= now()`, [tenant.id,ids]);
+          const changed = await client.query(`UPDATE bms_ai_turn_evidence SET status='EXPIRED' WHERE tenant_id=$1 AND id=ANY($2::uuid[])`, [tenant.id,ids]);
+          deleted += removed.rowCount ?? 0; expired += changed.rowCount ?? 0;
+        }
+        await client.query("COMMIT");
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+      batches++;
+      if (found < 500) break;
+    }
+    if (batches >= 70) return { expired, deleted, nextTenant: tenant.id };
   }
   return { expired, deleted, nextTenant: tenants.rows.length === 50 ? tenants.rows[49].id : null };
 }

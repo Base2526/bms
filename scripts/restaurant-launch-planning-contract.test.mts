@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateRestaurantLaunchProjection, normalizeRestaurantLaunchInput } from "../apps/web/lib/bms/restaurantLaunchPlanning.ts";
 import { readFileSync } from "node:fs";
+import * as XLSX from "../apps/web/node_modules/xlsx/xlsx.mjs";
+import { buildRestaurantLaunchWorkbook } from "../apps/web/lib/bms/restaurantLaunchWorkbook.ts";
 
 const input = (patch: Record<string, unknown> = {}) => ({
   startMonth: "2027-01", horizonMonths: 3, initialInvestment: "20000.00", workingCapitalTarget: "5000.00",
@@ -98,4 +100,35 @@ test("launch planning schema and GraphQL contract are tenant-scoped and server-a
   assert.match(resolvers, /requirePermission\(ctx, "product\.edit"\)/);
   assert.match(resolvers, /requirePermission\(ctx, "report\.view"\)/);
   assert.doesNotMatch(service, /process\.env/);
+});
+
+test("a loss of baht and satang keeps one minus sign", () => {
+  const result = calculateRestaurantLaunchProjection(input({ initialInvestment: "0.25", costs: [
+    { label: "Rent", amount: "12000.75", source: "Lease", monthOffset: 0, repeat: "MONTHLY" }] }));
+  assert.equal(result.months[0].netCashFlow, "-0.75");
+  assert.equal(result.months[0].closingCash, "-0.50");
+  assert.equal(result.months[0].operatingProfit, "-0.75");
+  assert.equal(result.months[2].closingCash, "-2.00");
+});
+
+test("the workbook keeps negative amounts as amounts and never suggests a price for an impossible margin", () => {
+  const book = XLSX.read(buildRestaurantLaunchWorkbook({ input: input({ costs: [
+    { label: "=1+1", amount: "12000.75", source: "-Lease", monthOffset: 0, repeat: "MONTHLY" }] }), currency: "USD", language: "en" }), { type: "buffer" });
+  const cells = (name: string) => Object.values(book.Sheets[name]).filter((cell: any) => cell?.v != null).map((cell: any) => String(cell.v));
+  assert.ok(cells("Break-even & payback").includes("-0.75"));
+  assert.ok(!cells("Break-even & payback").some((value) => value.startsWith("'-")));
+  assert.ok(cells("Opening plan").includes("'=1+1"), "text that could run as a formula is still neutralised");
+  assert.ok(cells("Opening plan").includes("'-Lease"));
+
+  // Evaluate the exported formula itself: cost 50, inclusive VAT 7%, GP 30% of the customer total, margin m.
+  const formula = (book.Sheets["Menu cost calculator"].Y5 as any).f as string;
+  const price = (margin: number) => {
+    const cell: Record<string, unknown> = { T5: 50, H5: "INCLUSIVE", I5: 7, J5: 30, K5: "CUSTOMER_TOTAL", M5: margin };
+    const js = formula.replace(/\b([A-Z])5\b/g, (ref) => `c.${ref}`).replace(/([^<>=])=(?!=)/g, "$1===").replace(/<>/g, "!==");
+    const fns = { IF: (a: any, b: any, d: any) => a ? b : d, OR: (...a: any[]) => a.some(Boolean), MAX: Math.max,
+      IFERROR: (a: any) => typeof a === "number" && !Number.isFinite(a) ? "" : a, ROUNDUP: (a: number, d: number) => Math.sign(a) * Math.ceil(Math.abs(a) * 10 ** d - 1e-9) / 10 ** d };
+    return new Function("c", ...Object.keys(fns), `return ${js}`)(cell, ...Object.values(fns));
+  };
+  assert.equal(price(20), 111.7);
+  assert.equal(price(90), "", "no price can reach a margin the platform fee already eats");
 });

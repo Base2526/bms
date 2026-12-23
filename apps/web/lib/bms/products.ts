@@ -7,13 +7,14 @@ import { getClient, query } from "@/lib/db";
 import { recordMovement } from "./movements";
 import { markRestockSubscriptionsReady } from "./restockSubscriptions";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { assertWeightedKgSalesSurfacesSupportedInTx } from "./weightedKgPricing";
 import { insertAuditInTx } from "./audit";
 import { inventoryIdempotency, replayInventoryResult, storeInventoryResult } from "./inventoryIdempotency";
 import { assertNoQualityHold, usableStockSql } from "./lotQuality";
 import { resolveDefaultLocationIdInTx } from "./locations";
 import { findDefaultLocationId, resolveDefaultLocationId } from "./locations";
-import { getVariantBasePrice } from "./productPacks";
+import { getVariantBasePrice, variantSwitchedOffSql } from "./productPacks";
 import { isMenuSellable, type MenuStockPolicy } from "./menuAvailability";
 import { resolveKitchenStationForProductInTx } from "./kitchenStations";
 import { enforceProductQuota } from "./plans";
@@ -159,6 +160,8 @@ export type VariantRow = {
   reorder_point: number;
   /** ราคาที่ขายจริงของไซซ์นี้: override ของ BASE pack แล้ว fallback เป็นราคาสินค้า */
   price: number;
+  /** ร้านปิดไซซ์นี้แล้ว — หน้าสต็อกยังต้องเห็น แต่ห้ามบอกราคาหรือขายให้ลูกค้า */
+  switched_off?: boolean;
   /** null = ใช้ราคาหลักของสินค้า */
   price_override: number | null;
   base_pack_id: string | null;
@@ -373,6 +376,7 @@ export async function listSellableProducts(
             AND sellable_i.product_sku = p.sku
             AND ($${locationParam}::uuid IS NULL OR sellable_i.location_id = $${locationParam})
             AND ${usableStockSql('sellable_i')} > 0
+            AND NOT ${variantSwitchedOffSql("sellable_i.tenant_id", "sellable_i.product_sku", "sellable_i.size")}
             AND ($${sizeParam}::text IS NULL OR sellable_i.size = $${sizeParam})
        ))`;
   }
@@ -409,6 +413,7 @@ export async function listSellableProducts(
            AND price_i.product_sku = p.sku
            AND ($${locationParam}::uuid IS NULL OR price_i.location_id = $${locationParam})
            AND ($${sizeParam}::text IS NULL OR price_i.size = $${sizeParam})
+           AND NOT ${variantSwitchedOffSql("price_i.tenant_id", "price_i.product_sku", "price_i.size")}
         UNION
         SELECT v.code FROM bms_product_variants v
          JOIN bms_product_stock_policies policy ON policy.tenant_id=v.tenant_id AND policy.product_sku=v.product_sku
@@ -546,6 +551,7 @@ export async function listSellableProducts(
          ON i.tenant_id = m.tenant_id
         AND i.product_sku = m.sku
         AND ($${locationParam}::uuid IS NULL OR i.location_id = $${locationParam})
+        AND NOT ${variantSwitchedOffSql("i.tenant_id", "i.product_sku", "i.size")}
       GROUP BY m.tenant_id, m.sku, m.name, m.price, m.description, m.category, m.brand,
                m.allergen_codes, m.allergen_information_provided, m.dietary_tags, m.food_safety_note,
                m.created_at, m.updated_at, m.search_rank, sp.stock_policy
@@ -646,7 +652,8 @@ export async function resolveSellableProduct(
             COALESCE((
               SELECT MIN(COALESCE(sized.price, shared.price, p.price))
                 FROM (SELECT DISTINCT size FROM bms_inventory
-                       WHERE tenant_id = p.tenant_id AND product_sku = p.sku) variants
+                       WHERE tenant_id = p.tenant_id AND product_sku = p.sku
+                         AND NOT ${variantSwitchedOffSql("p.tenant_id", "p.sku", "bms_inventory.size")}) variants
                 LEFT JOIN bms_product_packs sized
                   ON sized.tenant_id = p.tenant_id AND sized.product_sku = p.sku
                  AND sized.size = variants.size AND sized.is_base AND sized.active
@@ -773,7 +780,7 @@ export async function findAlternativeProducts(
 }
 
 export async function listVariants(tenantId: string, sku: string): Promise<VariantRow[]> {
-  const res = await query<VariantRow>(
+  const res = await queryInTenantTx<VariantRow>(tenantId,
     `WITH variant_keys AS (
        SELECT loc.id AS location_id, variant.code AS size
          FROM bms_product_variants variant
@@ -799,6 +806,7 @@ export async function listVariants(tenantId: string, sku: string): Promise<Varia
             COALESCE(loss.qty, 0)::integer AS transfer_lost_qty,
             COALESCE(i.reorder_point, 0)::integer AS reorder_point,
             COALESCE(sized.price, shared.price, p.price)::float8 AS price,
+            ${variantSwitchedOffSql("p.tenant_id", "p.sku", "keys.size")} AS switched_off,
             sized.price::float8 AS price_override,
             sized.id::text AS base_pack_id
        FROM variant_keys keys
@@ -1110,9 +1118,10 @@ export async function getPublicProduct(tenantSlug: string, sku: string): Promise
   const orderable = requestedOrderable && Boolean(orderLocationId);
   // Retail orders reserve the default branch. Show that branch's availability
   // and current base price for products that can enter this cart.
+  const onSale = allVariants.filter((variant) => !variant.switched_off);
   const branchVariants = requestedOrderable
-    ? allVariants.filter((variant) => variant.location_id === orderLocationId)
-    : allVariants;
+    ? onSale.filter((variant) => variant.location_id === orderLocationId)
+    : onSale;
   const variants = await Promise.all(branchVariants.map(async (variant) => ({
     ...variant,
     price: orderLocationId

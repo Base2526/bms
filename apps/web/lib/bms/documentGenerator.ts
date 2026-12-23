@@ -1180,7 +1180,7 @@ function csvEscape(v: unknown): string {
   // = + - @ อาจถูกตีความเป็นสูตร/DDE ได้ · เติม apostrophe เฉพาะค่าที่เดิมเป็น string
   // เพื่อให้ยอดติดลบที่เป็น number ยังเป็นตัวเลขสำหรับนักบัญชี
   const s = typeof v === "string" && /^\s*[=+\-@]/.test(raw) ? `'${raw}` : raw;
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /**

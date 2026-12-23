@@ -1,4 +1,5 @@
-import { getVariantBasePrice } from "./productPacks";
+import { buffetHeadSkus } from "./buffetHeadSkus";
+import { listVariantBasePrices } from "./productPacks";
 import { kioskQuoteChanged } from "./restaurantKioskReview";
 import { kioskTenantRead } from "./restaurantKioskTenantRead";
 import { usableStockSql } from "./lotQuality";
@@ -779,17 +780,18 @@ export async function listRestaurantMenu(tenantId: string, locationId: string) {
                ${menuStation.name} NULLS LAST, p.name`,
     [tenantId, locationId]
   );
-  const skus = res.rows.map((row) => row.sku);
-  const images = await listPrimaryProductImages(tenantId, skus);
-  return Promise.all(res.rows.map(async (row) => {
-    const sizes = row.sizes ?? [];
-    const pricedSizes = await Promise.all(sizes.map(async (variant) => ({
-      ...variant,
-      price: await getVariantBasePrice(tenantId, row.sku, variant.size, locationId) ?? Number(row.price),
-    })));
+  // ค่าหัวบุฟเฟต์ขายผ่านปุ่มบุฟเฟต์เท่านั้น จึงไม่อยู่ในเมนูของทุกจอ (POS, QR โต๊ะ, Kiosk, Mobile)
+  const heads = await buffetHeadSkus(tenantId);
+  const rows = res.rows.filter((row) => !heads.has(row.sku));
+  const images = await listPrimaryProductImages(tenantId, rows.map((row) => row.sku));
+  const prices = await listVariantBasePrices(tenantId,
+    rows.flatMap((row) => ["STD", ...(row.sizes ?? []).map((variant) => variant.size)].map((size) => ({ sku: row.sku, size }))), locationId);
+  const priceOf = (sku: string, size: string, fallback: string) => prices.get(JSON.stringify([sku, size])) ?? Number(fallback);
+  return rows.map((row) => {
+    const pricedSizes = (row.sizes ?? []).map((variant) => ({ ...variant, price: priceOf(row.sku, variant.size, row.price) }));
     const starting = restaurantMenuStartingPrice({ variants: pricedSizes,
       stockPolicy: row.stock_policy, temporarilyUnavailable: row.unavailable_resets_at != null,
-      fallbackPrice: await getVariantBasePrice(tenantId, row.sku, "STD", locationId) ?? Number(row.price) });
+      fallbackPrice: priceOf(row.sku, "STD", row.price) });
     const sellability = isMenuSellable({
       stockPolicy: row.stock_policy,
       temporarilyUnavailable: row.unavailable_resets_at != null,
@@ -816,7 +818,7 @@ export async function listRestaurantMenu(tenantId: string, locationId: string) {
       unavailableReason: row.unavailable_reason,
       imageUrl: images.get(row.sku) ?? null,
     };
-  }));
+  });
 }
 
 export async function createDefaultRestaurantFloor(input: {
@@ -1157,7 +1159,9 @@ export async function resolveRestaurantCheckItemRequest(
   tenantId: string,
   locationId: string,
   input: RestaurantCheckItemRequest,
-  client?: PoolClient
+  client?: PoolClient,
+  /** Only the buffet writer, which records the package and the round with the line, may set this. */
+  options: { buffetHead?: boolean } = {}
 ): Promise<ResolvedRestaurantCheckItem> {
   const hit = await resolvePosScan(tenantId, input.sku, {
     locationId,
@@ -1167,6 +1171,11 @@ export async function resolveRestaurantCheckItemRequest(
     client,
   });
   if (!hit) throw new RestaurantCheckError("ไม่พบเมนูหรือหน่วยขายนี้");
+  if (!options.buffetHead && (await buffetHeadSkus(tenantId, client)).has(hit.sku)) {
+    throw new RestaurantCheckError(
+      `${hit.productName} เป็นค่าหัวบุฟเฟต์ กรุณาเพิ่มจากปุ่มบุฟเฟต์บนหน้าร้านอาหาร / This is a buffet price per person. Add it with the buffet button on the restaurant screen.`
+    );
+  }
   // ด่าน "หมดวันนี้" (9.55) ของบิลโต๊ะอยู่ตรงนี้ — จุดที่บรรทัดเข้าบิล ไม่ใช่ตอนคิดยอด
   // (createOrderInTx ข้ามการกรองนี้ให้บิลโต๊ะโดยตั้งใจ · เหตุผลอยู่ในคอมเมนต์ที่นั่น)
   // ครอบทั้งพนักงานกดเพิ่มเอง การส่งคำขอจาก QR และการที่พนักงานกดรับคำขอนั้น

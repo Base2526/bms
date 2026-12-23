@@ -18,6 +18,7 @@ import { getLocation } from "./locations";
 import { normalizeShopArchetype, type ShopArchetype } from "./shopArchetypes";
 import { DEFAULT_STORE_TIMEZONE, resolveStoreTimezone } from "./storeLocale";
 import { getCompletedMerchandiseRefunds } from "./reportRefunds";
+import { pgDateText } from "./pgDate";
 
 const PAID = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 // A RETURNED order was still a paid receipt. Keep the receipt and its later
@@ -137,7 +138,7 @@ export async function getSalesSummary(
   const revenue = Number(totals.rows[0].revenue);
   const refundTotal = refunds.total;
   const orders = Number(totals.rows[0].orders);
-  const toISO = (d: any) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+  const toISO = pgDateText;
 
   return {
     from: r.from,
@@ -198,11 +199,7 @@ export async function getLifetimeSalesSummary(tenantId: string) {
   const row = totals.rows[0];
   const revenue = Number(row.revenue);
   const orders = Number(row.orders);
-  const toISO = (value: unknown) => value instanceof Date
-    ? value.toISOString().slice(0, 10)
-    : value == null
-      ? null
-      : String(value).slice(0, 10);
+  const toISO = (value: unknown) => value == null ? null : pgDateText(value);
 
   return {
     scope: "all_time" as const,
@@ -505,7 +502,7 @@ export async function getProfitSummary(
   const complete = missingCostLineCount === 0;
   const authoritative = complete && legacyCostLineCount === 0;
   const profit = complete ? revenue - knownCost : null;
-  const toISO = (d: any) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+  const toISO = pgDateText;
 
   return {
     method: authoritative ? "sale_time_snapshot" as const : "mixed_evidence" as const,

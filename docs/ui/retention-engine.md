@@ -30,11 +30,17 @@ Attribution is limited to 30 days and stale open cases become `EXPIRED`.
   Saving with a typed but unapplied filter stops, refreshes the preview and asks for a second save.
   It is stored on the campaign (`audience_filter`) and is part of the draft's request hash only when
   it is set.
+- **Who is counted.** The recipient limit counts only people the shop may contact now; people without
+  consent no longer use up the month's audience. The message goes only to the LINE account whose own
+  chat holds the consent, never to another account linked to the same customer.
+- **Opt-out after a merge.** An opt-out link sent before staff merged two customers applies to the
+  customer record that was kept. Consent and campaign rows move with the merge.
 - **Contact evidence.** When the provider accepts a message, the case becomes `CONTACTED` with
   `contacted_at`. Earlier code never set it, so treatment conversions were not counted.
 - **Linked coupon issuance** (opt-in per campaign, `issue_linked_coupon`):
   - The coupon is assigned to the recipient's wallet only after a provider accepts the message, in a
     savepoint.
+  - Creating the draft needs `coupon.manage`, the permission for assigning a coupon by hand.
   - A customer who already holds that coupon in any state is skipped (`ALREADY_IN_WALLET`), so a
     redeemed coupon is never reset.
   - A failed issue never undoes the send record. The result per recipient is
@@ -44,7 +50,9 @@ Attribution is limited to 30 days and stale open cases become `EXPIRED`.
   - the funnel, buyers and conversion
   - gross, returned and net sales; linked-coupon redemptions; points earned and redeemed
   - the planned budget
-  - a holdout comparison
+  - a holdout comparison. The control group is recorded when the draft is made; a filtered campaign
+    drafted before that shows no control figure instead of an unfair one
+  - each purchase and point entry counts for the last campaign the customer received, never for two
   
   It is correlation with a holdout, not proof the campaign caused the sales.
 - **Pilot gate.** Real sends need `BMS_RETENTION_SEND_ENABLED=true` **and** the tenant UUID in

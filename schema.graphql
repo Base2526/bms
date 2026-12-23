@@ -11299,6 +11299,11 @@ type Mutation {
   bmsVoidBankStatementImport(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
   bmsVoidBuffetEntry(input: JSON!): BmsBuffetResult!
   bmsVoidExpenseDocument(id: ID!, reason: String!): BmsVoidExpenseDocumentResult!
+
+  """
+  Takes back a pay rate entered by mistake while its months are still open.
+  """
+  bmsVoidPayrollRate(input: JSON!): BmsPayrollResult!
   bmsVoidPayrollRun(input: JSON!): BmsPayrollResult!
   bmsVoidPayrollTimeEntry(input: JSON!): BmsPayrollResult!
   bmsWasteBuffetStock(input: JSON!): BmsBuffetResult!

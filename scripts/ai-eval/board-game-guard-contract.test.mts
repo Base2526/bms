@@ -254,6 +254,50 @@ test("pipeline urgent path and five context outage seams never reach a provider,
         assert.ok(calls.some(sql => sql.includes("UPDATE bms_conversations")));
       } finally { tool.execute = original; respond = contextRespond; }
     });
+    await t.test("restaurant table request is sent only by a yes to its latest summary", async () => {
+      const { restaurantReservationSummary } = await import("../../apps/web/lib/bms/restaurantReservationPolicy.ts");
+      const { ALL_TOOLS } = await import("../../apps/web/lib/bms/tools/catalog.ts");
+      const { confirmationChoiceOptions, createPendingConversationChoice } = await import("../../apps/web/lib/bms/conversationChoices.ts");
+      const quote = { draft: { locationId: "FAKE", partySize: 4, desiredAt: "2027-01-10T11:00:00.000Z", note: null },
+        branch: "FAKE branch", timezone: "Asia/Bangkok", fingerprint: "FAKE", expiresAt: Date.now() + 60000 };
+      const summary = restaurantReservationSummary(quote, false);
+      assert.match(summary, /FAKE branch.*18:00.*4 คน/);
+      const contextRespond = respond;
+      let last = summary, choice: unknown = null;
+      respond = sql => {
+        if (sql.includes("FROM bms_store_profile")) return [{ business_archetype: "restaurant" }];
+        if (sql.includes("SELECT ai_state")) return [{ ai_state: { pendingRestaurantReservation: quote, pendingConversationChoice: choice } }];
+        if (sql.includes("'{pendingConversationChoice,consumed}'")) return [{ id: "FAKE-conversation" }];
+        if (sql.includes("FROM bms_messages")) return [{ direction: "OUT", body: last }];
+        return contextRespond(sql);
+      };
+      const tool = ALL_TOOLS.find(t => t.name === "request_restaurant_reservation")!;
+      const original = tool.execute;
+      const confirmations: unknown[] = [];
+      tool.execute = async (args, ec) => {
+        assert.deepEqual(args, quote.draft);
+        confirmations.push(ec.confirmedRestaurantReservation?.fingerprint);
+        if (!ec.confirmedRestaurantReservation) { ec.pendingRestaurantReservation = quote; return { ok: true, data: { status: "CONFIRMATION_REQUIRED" } }; }
+        ec.restaurantReservationRequestId = "FAKE-request"; ec.restaurantReservationRequestStatus = "REQUESTED";
+        return { ok: true, data: { status: "REQUESTED" } };
+      };
+      try {
+        const yes = await runPipeline("ตกลงค่ะ", "web", "FAKE-table", "FAKE-customer");
+        assert.equal(yes.tool, "deterministic:restaurant_reservation_confirm");
+        assert.match(yes.reply, /ยังไม่ได้จองหรือยืนยันโต๊ะ/);
+        // The yes answers some other message: show the summary again instead of sending.
+        last = "FAKE other message";
+        assert.equal((await runPipeline("ตกลงค่ะ", "web", "FAKE-table", "FAKE-customer")).reply, summary);
+        last = summary;
+        const menu = () => createPendingConversationChoice({ kind: "RESTAURANT_RESERVATION_CONFIRMATION", prompt: summary, options: confirmationChoiceOptions(false) });
+        choice = menu();
+        assert.match((await runPipeline("1", "web", "FAKE-table", "FAKE-customer")).reply, /ส่งคำขอโต๊ะ/);
+        choice = menu();
+        assert.equal((await runPipeline("2", "web", "FAKE-table", "FAKE-customer")).tool, "deterministic:restaurant_reservation_edit");
+        assert.deepEqual(confirmations, ["FAKE", undefined, "FAKE"]);
+        assert.equal(network.mock.callCount(), 0);
+      } finally { tool.execute = original; respond = contextRespond; }
+    });
     await t.test("failed consent persistence cannot authorize a booking write", async () => {
       calls.length = 0;
       const contextRespond = respond;

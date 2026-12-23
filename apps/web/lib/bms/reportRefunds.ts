@@ -1,5 +1,6 @@
 import { query } from "@/lib/db";
 import type { PoolClient } from "pg";
+import { pgDateText } from "./pgDate";
 
 /** Completed merchandise refunds, allocated once per order before date/branch filtering. */
 export async function getCompletedMerchandiseRefunds(
@@ -51,7 +52,7 @@ export async function getCompletedMerchandiseRefunds(
   const byDay = new Map<string, number>();
   let total = 0;
   for (const row of result.rows) {
-    const day = row.day instanceof Date ? row.day.toISOString().slice(0, 10) : String(row.day).slice(0, 10);
+    const day = pgDateText(row.day);
     const amount = Number(row.refund_amount);
     byDay.set(day, amount);
     total += amount;

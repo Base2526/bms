@@ -16,7 +16,7 @@ async function cleanup(tenant: string) {
   try {
     await client.query("BEGIN");
     for (const table of ["bms_retention_campaign_events", "bms_retention_campaign_recipients", "bms_retention_campaigns",
-      "bms_retention_marketing_consents", "bms_retention_cases", "bms_customer_coupon_wallet", "bms_coupons", "bms_customer_identities",
+      "bms_retention_marketing_consents", "bms_retention_cases", "bms_customer_coupon_wallet", "bms_coupons", "bms_conversations", "bms_customer_identities",
       "bms_tenant_channels", "bms_customers", "bms_audit_log", "users"])
       await client.query(`DELETE FROM ${table} WHERE tenant_id=$1`, [tenant]);
     await client.query("DELETE FROM bms_tenants WHERE id=$1", [tenant]);
@@ -47,8 +47,11 @@ test("campaign filter, pilot gate, contact marking, one-time coupon issuance and
       const id = (await query(`INSERT INTO bms_customers(tenant_id,name) VALUES ($1,$2) RETURNING id`, [tenant, `FAKE ${label}`])).rows[0].id as string;
       ids[label] = id;
       await query(`INSERT INTO bms_customer_identities(tenant_id,customer_id,channel,external_ref) VALUES ($1,$2,'line',$3)`, [tenant, id, `U-fake-${label}-${tenant}`]);
+      // Consent is recorded from a real chat, and the message may go only to that chat's LINE account.
+      const chat = (await query(`INSERT INTO bms_conversations(tenant_id,customer_id,channel,customer_ref) VALUES ($1,$2,'line',$3) RETURNING id`,
+        [tenant, id, `U-fake-${label}-${tenant}`])).rows[0].id as string;
       await query(`INSERT INTO bms_retention_marketing_consents(tenant_id,customer_id,channel,purpose,status,evidence_ref,consent_version)
-        VALUES ($1,$2,'line','MARKETING','GRANTED',$3,'marketing-v2')`, [tenant, id, `v2:${randomUUID()}:1`]);
+        VALUES ($1,$2,'line','MARKETING','GRANTED',$3,'marketing-v2')`, [tenant, id, `v2:${chat}:1`]);
       await query(`INSERT INTO bms_retention_cases(tenant_id,customer_id,period_key,cohort,rfm_segment,recency_days,frequency,monetary,risk_score,
           recommended_message_th,recommended_message_en,recommended_offer,recommendation_reason_th,recommendation_reason_en)
         VALUES ($1,$2,$3,'TREATMENT','LOYAL',$4,$5,$6,50,'FAKE','FAKE','PERSONAL_SERVICE_NO_DISCOUNT','FAKE','FAKE')`,

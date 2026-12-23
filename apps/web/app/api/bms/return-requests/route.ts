@@ -48,7 +48,7 @@ async function handlePOST(req: NextRequest) {
     });
     const status = result.status === "REQUESTED" ? 200
       : result.status === "INVALID_TOKEN" ? 404
-        : result.status === "OVER_REQUEST" || result.status === "IDEMPOTENCY_CONFLICT" ? 409 : 400;
+        : ["OVER_REQUEST", "ALREADY_REQUESTED", "IDEMPOTENCY_CONFLICT"].includes(result.status) ? 409 : 400;
     return reply(result, status);
   } catch (error) {
     if (error instanceof RetailLocalRequestBodyError) return reply({ status: "INVALID_INPUT" }, error.status);

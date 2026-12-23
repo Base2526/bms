@@ -44,6 +44,7 @@ test("inventory PostgreSQL SQL, RLS, partial receipts, migrations and exact fore
       CREATE TABLE bms_inventory_wastage(tenant_id uuid, location_id uuid, product_sku text, size text, qty int, created_at timestamptz);
       CREATE TABLE bms_suppliers(tenant_id uuid, id uuid, name text);
       CREATE TABLE bms_supplier_products(tenant_id uuid, supplier_id uuid, active boolean);
+      CREATE TABLE bms_purchase_suggestion_previews(tenant_id uuid, id uuid, location_id uuid, po_id uuid, status text);
       GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO bms_app;
     `);
     for (let pass = 0; pass < 2; pass++) {
@@ -76,6 +77,11 @@ test("inventory PostgreSQL SQL, RLS, partial receipts, migrations and exact fore
       await client.query("INSERT INTO bms_branch_requisition_items VALUES($1,$2,$3,'TEST','M')", [tenant,item,requisition]);
       await client.query("INSERT INTO bms_branch_requisition_purchases VALUES($1,$2,1,$3)", [tenant,item,qty]);
     }
+    // A PO confirmed from branch A's own suggestion: 8 ordered, 3 received, 5 still coming to A only.
+    const suggested = randomUUID();
+    await client.query("INSERT INTO bms_purchase_orders VALUES($1,$2,NULL,'PARTIAL',now(),now())", [tenant,suggested]);
+    await client.query("INSERT INTO bms_purchase_order_items VALUES($1,2,$2,'TEST','M',8,3,10)", [tenant,suggested]);
+    await client.query("INSERT INTO bms_purchase_suggestion_previews VALUES($1,$2,$3,$4,'CONFIRMED')", [tenant,randomUUID(),a,suggested]);
     function load(name: string, deps: Record<string, any>) {
       const code = ts.transpileModule(read(`apps/web/lib/bms/${name}.ts`), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
       const mod = { exports: {} as any };
@@ -89,15 +95,16 @@ test("inventory PostgreSQL SQL, RLS, partial receipts, migrations and exact fore
     const tenantModule = load("tenant", {});
     const evidence = load("inventoryEvidenceRead", { "@/lib/db": db, "./tenant": tenantModule });
     const deps = { "@/lib/db": db, "./tenant": tenantModule, "./inventoryEvidenceRead": evidence,
+      "./tenantQuery": load("tenantQuery", { "@/lib/db": db, "./tenant": tenantModule }),
       "./forecastQuality": load("forecastQuality", {}), "./lotQuality": load("lotQuality", { "./operationQualityDispatch": {} }) };
     const service = load("inventoryIntelligence", deps);
     const result = await service.getInventoryIntelligence({ tenantId: tenant });
     assert.equal(result.items.length, 2);
     assert.equal(result.items[0].policySource, "LOCATION", "RLS must expose the current tenant's policy");
     assert.equal(result.items[0].safetyStockDays, 9);
-    assert.deepEqual(result.items.map((i: any) => i.allocatedIncoming), [30,10]);
+    assert.deepEqual(result.items.map((i: any) => i.allocatedIncoming), [35,10]);
     assert.equal(result.summary.unallocatedIncomingUnits, 30);
-    assert.equal(result.items.reduce((sum: number, i: any) => sum+i.allocatedIncoming, 0)+result.summary.unallocatedIncomingUnits, 70);
+    assert.equal(result.items.reduce((sum: number, i: any) => sum+i.allocatedIncoming, 0)+result.summary.unallocatedIncomingUnits, 75);
     const scoped = await service.getInventoryIntelligence({ tenantId: tenant, allowedLocationIds: [a] });
     assert.deepEqual(scoped.items.map((i: any) => i.locationId), [a]);
     assert.deepEqual(scoped.unallocatedIncoming, []);

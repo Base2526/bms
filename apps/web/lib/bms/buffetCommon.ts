@@ -79,10 +79,11 @@ export async function allowedBranches(c: PoolClient, tenantId: string, actorId: 
   const rows = (await c.query<{ location_id: string }>("SELECT location_id FROM bms_user_allowed_locations WHERE tenant_id=$1 AND user_id=$2", [tenantId, actorId])).rows;
   return rows.length ? rows.map(r => r.location_id) : null;
 }
-export async function assertBranch(c: PoolClient, tenantId: string, actorId: string, locationId: string | null) {
+/** `closedToo`: a round that already exists must still be closed and read after its branch is switched off. */
+export async function assertBranch(c: PoolClient, tenantId: string, actorId: string, locationId: string | null, closedToo = false) {
   const allowed = await allowedBranches(c, tenantId, actorId);
   if (allowed && (!locationId || !allowed.includes(locationId))) fail("BRANCH_FORBIDDEN");
-  if (locationId && !(await c.query("SELECT 1 FROM bms_locations WHERE tenant_id=$1 AND id=$2 AND active", [tenantId, locationId])).rowCount) fail("BRANCH_NOT_FOUND");
+  if (locationId && !(await c.query("SELECT 1 FROM bms_locations WHERE tenant_id=$1 AND id=$2 AND (active OR $3)", [tenantId, locationId, closedToo])).rowCount) fail("BRANCH_NOT_FOUND");
 }
 /** Packages, plans and shared prices reach every branch, so a branch-restricted user may not change them. */
 export async function assertAllBranches(c: PoolClient, tenantId: string, actorId: string) {

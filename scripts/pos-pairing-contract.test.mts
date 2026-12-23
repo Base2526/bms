@@ -98,7 +98,7 @@ test("redeeming consumes the code, rotates the token and audits in one transacti
 test("the public redeem route is rate limited before reading a bounded JSON body and never caches", () => {
   const route = code(read("apps/web/app/api/bms/pos-pairing/redeem/route.ts"));
   const handler = between(route, "async function handlePOST", "export const POST");
-  const firstBodyRead = Math.min(...[...handler.matchAll(/request\.(?:clone\(\)\.)?(?:text|json|formData|arrayBuffer|blob)\(\)|request\.body\b/g)]
+  const firstBodyRead = Math.min(...[...handler.matchAll(/request\.(?:clone\(\)\.)?(?:text|json|formData|arrayBuffer|blob)\(\)|request\.body\b|readBoundedWebhookText\(request/g)]
     .map((match) => match.index!));
   assert.ok(Number.isFinite(firstBodyRead) && handler.indexOf("rateLimit(") < firstBodyRead, "limit before any body read");
   assert.match(handler, /MAX_BODY_BYTES/);

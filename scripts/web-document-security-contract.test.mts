@@ -66,7 +66,7 @@ test("configured cross-origin GraphQL HTTP remains reachable without opening arb
 });
 
 test("private documents do not refer bearer URLs and API route CSPs remain independent", () => {
-  for (const path of ["/checkout?t=test", "/pos", "/admin/login", "/kiosk/test", "/retail-kiosk/test"]) {
+  for (const path of ["/checkout?t=test", "/pos", "/admin/orders", "/kiosk/test", "/retail-kiosk/test"]) {
     const result = request(path);
     assert.equal(result.headers.get("referrer-policy"), "no-referrer", path);
     assert.equal(result.headers.get("x-frame-options"), "DENY", path);
@@ -91,4 +91,30 @@ test("language cookie remains readable by the frontend and secure on HTTPS", () 
   const lang = readFileSync(new URL("../apps/web/lib/lang.ts", import.meta.url), "utf8");
   assert.match(lang, /document\.cookie\.match/);
   assert.match(lang, /location\.protocol === "https:" \? "; secure"/);
+});
+
+test("Google and Facebook sign-in load under the document policy", () => {
+  const csp = documentContentSecurityPolicy("testnonce", false, undefined);
+  const source = (name: string) => csp.match(new RegExp(`${name} ([^;]+)`))?.[1] ?? "";
+  assert.match(source("connect-src"), /https:\/\/accounts\.google\.com\/gsi\//);
+  assert.match(source("style-src"), /https:\/\/accounts\.google\.com\/gsi\/style/);
+  assert.match(source("connect-src"), /https:\/\/graph\.facebook\.com/);
+  assert.match(source("connect-src"), /https:\/\/www\.facebook\.com/);
+  // Google refuses a button whose page hides its origin; only the origin leaves this page.
+  assert.equal(request("/admin/login").headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  assert.equal(request("/admin/login-history").headers.get("referrer-policy"), "no-referrer");
+  assert.equal(request("/admin").headers.get("referrer-policy"), "no-referrer");
+});
+
+test("API request bodies never pass through middleware, which keeps only the first 10 MB", async () => {
+  const { config } = await import("../apps/web/middleware.ts");
+  const matches = (path: string) => config.matcher.some((source: string) => source.startsWith("/((")
+    ? new RegExp(`^${source}$`).test(path) : path.startsWith(source.replace("/:path*", "")));
+  for (const path of ["/api/admin/ui-journeys", "/api/files", "/api/graphql", "/api/bms/products/upload", "/api/installer-reports",
+    "/api/admin/kiosk-desktop-releases-upload", "/api/admin/retail-local/releases-upload", "/api/admin/retail-local/runtime-release-upload"]) {
+    assert.equal(matches(path), false, path);
+  }
+  for (const path of ["/admin/orders", "/th", "/pos", "/checkout", "/apiary"]) assert.equal(matches(path), true, path);
+  const nextConfig = readFileSync(new URL("../apps/web/next.config.js", import.meta.url), "utf8");
+  assert.match(nextConfig, /source: "\/api\/:path\*"[\s\S]{0,120}X-Robots-Tag[\s\S]{0,60}noindex, nofollow/);
 });
