@@ -868,6 +868,32 @@ export async function createDefaultRestaurantFloor(input: {
   }
 }
 
+/**
+ * ที่นั่งหนึ่งโต๊ะเป็นของลูกค้ากลุ่มเดียว — unique index กันได้แค่ (โต๊ะ, เลขบิลแยก) ซ้ำกัน ดังนั้น
+ * เมื่อบิลใบที่ 1 จ่ายแล้วแต่ใบที่ 2 ยังเปิด ช่องที่ 1 จะว่างให้กลุ่มอื่นเข้ามาปนได้ ·
+ * บิลที่แยกจากกันมา (สายเดียวกันตาม split_from_check_id) ย้ายตามกันไปโต๊ะเดียวกันได้
+ * ผู้เรียกต้องล็อกแถวของโต๊ะก่อน เพื่อให้สองคำขอพร้อมกันเห็นผลของกันและกัน
+ */
+async function assertTableFreeInTx(
+  client: PoolClient, tenantId: string, tableId: string, checkId: string | null, message: string
+): Promise<void> {
+  const other = await client.query(
+    `WITH RECURSIVE party AS (
+       SELECT id, split_from_check_id FROM bms_restaurant_checks WHERE tenant_id = $1 AND id = $3
+       UNION
+       SELECT c.id, c.split_from_check_id FROM bms_restaurant_checks c
+         JOIN party p ON c.id = p.split_from_check_id OR c.split_from_check_id = p.id
+        WHERE c.tenant_id = $1
+     )
+     SELECT 1 FROM bms_restaurant_checks
+      WHERE tenant_id = $1 AND table_id = $2 AND status IN ('OPEN', 'CLOSING')
+        AND id NOT IN (SELECT id FROM party)
+      LIMIT 1`,
+    [tenantId, tableId, checkId]
+  );
+  if (other.rowCount) throw new RestaurantCheckError(message);
+}
+
 export type OpenRestaurantCheckInput = {
   tenantId: string;
   locationId: string;
@@ -909,6 +935,7 @@ export async function openRestaurantCheckInTx(
       [input.tenantId, tableId, input.locationId]
     );
     if (!table.rowCount) throw new RestaurantCheckError("โต๊ะนี้ไม่พร้อมใช้งาน");
+    await assertTableFreeInTx(client, input.tenantId, tableId!, null, "โต๊ะนี้มีบิลเปิดอยู่แล้ว");
   }
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO bms_restaurant_checks
@@ -2120,6 +2147,11 @@ export async function moveRestaurantCheck(input: {
     try {
       await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
       await lockCheckInTx(client, input.tenantId, input.checkId);
+      await client.query(
+        `SELECT 1 FROM bms_restaurant_tables WHERE tenant_id = $1 AND id = $2 AND location_id = $3 FOR UPDATE`,
+        [input.tenantId, input.targetTableId, input.locationId]
+      );
+      await assertTableFreeInTx(client, input.tenantId, input.targetTableId, input.checkId, "โต๊ะปลายทางมีบิลเปิดอยู่แล้ว");
       const moved = await client.query<{ previous_table_id: string }>(
         `WITH current AS (
            SELECT table_id AS previous_table_id FROM bms_restaurant_checks
