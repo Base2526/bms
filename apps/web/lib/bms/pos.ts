@@ -59,7 +59,7 @@ import {
   type Promotion,
 } from "./pricing";
 import { getVariantBasePrice, getVariantBasePriceInTx } from "./productPacks";
-import { markDepositCompletedInTx, takeDeposit, type Deposit } from "./deposits";
+import { getDepositByOrder, markDepositCompletedInTx, takeDeposit, type Deposit } from "./deposits";
 import { chargeArInTx, precheckArCharge, reduceArForReturnInTx } from "./ar";
 import {
   findStoreCredit,
@@ -5087,6 +5087,36 @@ export async function recoverPosSaleByIdempotencyKey(
     ?? { status: "EMPTY" };
 }
 
+/**
+ * What this register's key became, whatever shift is open now.
+ * NONE = no order, or one that was cancelled, so nothing can still be collected under this key.
+ */
+export async function findPosSaleAttempt(tenantId: string, deviceId: string, key: string): Promise<
+  | (PosSaleResult & { status: "SOLD" | "DEPOSIT_TAKEN" })
+  | { status: "PENDING"; orderId: string; orderStatus: string }
+  | { status: "NONE" }
+> {
+  const found = await query<{ id: string; status: string; location_id: string; pos_shift_id: string }>(
+    `SELECT id, status, location_id, pos_shift_id FROM bms_orders
+      WHERE tenant_id = $1 AND idempotency_key = $2 AND channel = 'pos' AND pos_device_id = $3
+      LIMIT 1`,
+    [tenantId, key, deviceId]
+  );
+  const order = found.rows[0];
+  if (!order) return { status: "NONE" };
+  const deposit = await getDepositByOrder(tenantId, order.id);
+  if (deposit) {
+    return {
+      status: "DEPOSIT_TAKEN", orderId: order.id, saleLocationId: order.location_id, posDeviceId: deviceId,
+      shiftId: order.pos_shift_id, total: deposit.totalAmount, deposit, replayed: true,
+    };
+  }
+  const sale = await findSaleByIdempotencyKey(tenantId, deviceId, null, key);
+  if (sale) return sale.result;
+  return order.status === "CANCELLED" ? { status: "NONE" }
+    : { status: "PENDING", orderId: order.id, orderStatus: order.status };
+}
+
 export async function getLatestPosSale(
   tenantId: string,
   deviceId: string
@@ -5975,11 +6005,13 @@ export async function processPosReturn(input: {
     merchantAbsorbApprovedByUserId?: string | null;
   };
 }): Promise<PosPartialReturnResult> {
-  const requestHash = crypto.createHash("sha256").update(JSON.stringify({
-    orderId: input.orderId, deviceId: input.deviceId, shiftId: input.shiftId,
+  // The shift is this server's state, not part of the request: a retry after the next shift opened is
+  // still the same refund, so a replay is hashed with the shift the first attempt was saved in.
+  const requestHashIn = (shiftId: string | null) => crypto.createHash("sha256").update(JSON.stringify({
+    orderId: input.orderId, deviceId: input.deviceId, shiftId,
     actorUserId: input.actorUserId, approvedByUserId: input.approvedByUserId?.trim() || null,
     mode: input.mode, note: input.note ?? null, preferredRefundMethod: input.preferredRefundMethod ?? null,
-    isVoid: input.isVoid === true, voidReason: input.voidReason ?? null, voidShiftId: input.voidShiftId ?? null,
+    isVoid: input.isVoid === true, voidReason: input.voidReason ?? null, voidShiftId: input.voidShiftId ? shiftId : null,
     restaurantCancellation: input.restaurantCancellation ?? null,
     lines: input.lines.map((line) => ({ orderItemId: String(line.orderItemId), packQty: line.packQty }))
       .sort((a, b) => a.orderItemId.localeCompare(b.orderItemId)),
@@ -6036,7 +6068,7 @@ export async function processPosReturn(input: {
     if (replay.rows[0]) {
       const existing = replay.rows[0];
       if (existing.order_id !== input.orderId
-          || (existing.request_hash !== null && existing.request_hash !== requestHash)
+          || (existing.request_hash !== null && existing.request_hash !== requestHashIn(existing.shift_id))
           || (existing.request_hash === null && (existing.note !== (input.note ?? null)
             || existing.returned_by !== input.actorUserId
             || (existing.approved_by !== (input.approvedByUserId?.trim() || null)
@@ -6671,7 +6703,7 @@ export async function processPosReturn(input: {
         input.mode, roundedRefundAmount, input.idempotencyKey, input.note ?? null,
         input.isVoid === true, merchantAbsorbedAmount, pricingAdjustmentAmount, remainingAmount,
         input.preferredRefundMethod ?? null, order.channel, saleLocationId, returnLocationId,
-        crossBranch, JSON.stringify(financialSnapshot), requestHash]
+        crossBranch, JSON.stringify(financialSnapshot), requestHashIn(input.shiftId)]
     );
     const posReturnId = ret.rows[0].id;
 
@@ -8829,7 +8861,8 @@ export type BlindReturnResult =
 export async function blindReturnPosSale(input: {
   tenantId: string;
   deviceId: string;
-  shiftId: string;
+  /** null = no shift is open now. Only a replay of a saved return can succeed then. */
+  shiftId: string | null;
   actorUserId: string;
   approvedByUserId: string;
   reason: string;
@@ -8862,8 +8895,9 @@ export async function blindReturnPosSale(input: {
   const lines = input.lines.map((line) => ({
     sku: line.sku.trim(), size: line.size.trim(), qty: line.qty, unitRefund: line.unitRefund,
   }));
-  const requestHash = crypto.createHash("sha256").update(JSON.stringify({
-    deviceId: input.deviceId, shiftId: input.shiftId, actorUserId: input.actorUserId,
+  // Same rule as processPosReturn: a retry in the next shift is still the same request.
+  const requestHashIn = (shiftId: string | null) => crypto.createHash("sha256").update(JSON.stringify({
+    deviceId: input.deviceId, shiftId, actorUserId: input.actorUserId,
     approvedByUserId: input.approvedByUserId, reason, customerId: input.customerId ?? null,
     customerNote: input.customerNote ?? null,
     lines: [...lines].sort((a, b) => `${a.sku}:${a.size}:${a.qty}:${a.unitRefund}`.localeCompare(`${b.sku}:${b.size}:${b.qty}:${b.unitRefund}`)),
@@ -8898,7 +8932,7 @@ export async function blindReturnPosSale(input: {
             WHERE tenant_id = $1 AND blind_return_id = $2`, [input.tenantId, existing.id]);
         const normalize = (rows: Array<{ sku: string; size: string; qty: number; unitRefund: number }>) =>
           rows.map((line) => `${line.sku}:${line.size}:${line.qty}:${line.unitRefund.toFixed(2)}`).sort();
-        legacyMatches = existing.device_id === input.deviceId && existing.shift_id === input.shiftId
+        legacyMatches = existing.device_id === input.deviceId
           && existing.returned_by === input.actorUserId && existing.approved_by === input.approvedByUserId
           && existing.reason === reason && existing.customer_id === (input.customerId ?? null)
           && existing.customer_note === (input.customerNote ?? null)
@@ -8906,7 +8940,7 @@ export async function blindReturnPosSale(input: {
             sku: line.product_sku, size: line.size, qty: Number(line.qty), unitRefund: Number(line.unit_refund),
           })))) === JSON.stringify(normalize(lines));
       }
-      if (existing.request_hash === null ? !legacyMatches : existing.request_hash !== requestHash) {
+      if (existing.request_hash === null ? !legacyMatches : existing.request_hash !== requestHashIn(existing.shift_id)) {
         await client.query("ROLLBACK");
         return { status: "INVALID", reason: "idempotencyKey นี้ใช้กับรายการคืนอื่นแล้ว" };
       }
@@ -8918,7 +8952,7 @@ export async function blindReturnPosSale(input: {
         replayed: true,
       };
     }
-    if (!shift.rowCount || shift.rows[0].status !== "OPEN") {
+    if (!input.shiftId || !shift.rowCount || shift.rows[0].status !== "OPEN") {
       await client.query("ROLLBACK");
       return { status: "SHIFT_NOT_OPEN" };
     }
@@ -8982,7 +9016,7 @@ export async function blindReturnPosSale(input: {
        RETURNING id`,
       [input.tenantId, locationId, input.deviceId, input.shiftId, input.actorUserId,
         input.approvedByUserId, reason, input.customerId ?? null, input.customerNote ?? null,
-        refundAmount, idempotencyKey, requestHash]
+        refundAmount, idempotencyKey, requestHashIn(input.shiftId)]
     );
     const blindReturnId = head.rows[0].id;
 

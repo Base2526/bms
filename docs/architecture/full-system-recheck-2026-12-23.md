@@ -34,17 +34,17 @@ fails on it.
 | F7-3 | Raw codes reach the user in the suggestion dialog | `admin/purchase/PoSuggestionModal.tsx` | P2 | Thai/English explanation per refusal | typecheck; screen not opened | FIXED |
 | F8-1 | Return page still offers quantity while a request is open | `lib/bms/customerReturnRequests.ts` | P2 | quantity is 0 while a request is open; a second one answers `ALREADY_REQUESTED` | `retail-growth-db-contract` (failed first) | VERIFIED |
 | F8-2 | Return page shows raw status codes to customers | `(main)/returns/[token]/page.tsx` | P2 | each refusal explained; a busy server no longer says the link is dead | typecheck; screen not opened | FIXED |
-| F1-1 | POS return retry refused after the shift changes; Mobile can then refund twice | `lib/bms/pos.ts` return digest | P0 | | | TODO (reported) |
-| F1-2 | Mobile drops the return journal on a refused retry | `apps/mobile` `SaleDetailScreen.tsx` | P0 | | | TODO (reported) |
-| F1-3 | Web deposit retry rebuilds the body; a conflict clears the key | `(pos)/pos/page.tsx` | P0 | | | TODO (reported) |
-| F1-4 | Web sale retry rebuilds the body; the register stays stuck on a sold bill | `(pos)/pos/page.tsx` | P1 | | | TODO (reported) |
-| F1-5 | A wrong PIN on a Web retry clears the pending sale key (older than this range) | `(pos)/pos/page.tsx` | P0 | | | TODO (reported) |
+| F1-1 | POS return retry refused after the shift changes; Mobile can then refund twice | `lib/bms/pos.ts` return digest | P0 | the retry looks up the saved return before it needs an open shift; the request digest accepts the shift it was saved under | `pos-return-retry-db-contract` (failed first) | VERIFIED |
+| F1-2 | Mobile drops the return journal on a refused retry | `apps/mobile` `SaleDetailScreen.tsx` | P0 | a refused retry keeps the return key and its body until the result is known | `SaleDetailReturns.test.tsx` (3 failed first) | VERIFIED |
+| F1-3 | Web deposit retry rebuilds the body; a conflict clears the key | `(pos)/pos/page.tsx` | P0 | looks up the key first, then resends the original body; a refusal frees the key only when no money can be held | `pos-pending-attempt-contract`, `pos-pending-attempt-browser-smoke` (10 of 10) | VERIFIED |
+| F1-4 | Web sale retry rebuilds the body; the register stays stuck on a sold bill | `(pos)/pos/page.tsx` | P1 | new `/api/pos/sale/recover` tells the register what its key became, after a shift change too | `pos-sale-attempt-lookup-db-contract`, browser smoke | VERIFIED |
+| F1-5 | A wrong PIN on a Web retry clears the pending sale key (older than this range) | `(pos)/pos/page.tsx` | P0 | a wrong PIN keeps the key | `pos-pending-attempt-contract`, browser smoke | VERIFIED |
 | F12-1 | A redeemed pairing token is dropped when the follow-up check times out | `apps/desktop`, `apps/mobile` | P2 | | | TODO (reported) |
-| F9-1 | Opt-out link sent before a customer merge does not stop messages | `lib/bms/retentionCampaigns.ts` | P1 | | | TODO (reported) |
-| F9-2 | Consent from one LINE account authorises another after a merge | `lib/bms/retentionCampaigns.ts` | P1 | | | TODO (reported) |
-| F9-3 | Customers without consent use up the month's audience | `lib/bms/retentionCampaigns.ts` | P2 | | | TODO (reported) |
-| F9-4 | Attribution counts one order for two campaigns; holdout ignores the filter | `lib/bms/retentionCampaigns.ts` | P2 | | | TODO (reported) |
-| F9-5 | Coupon issuing by campaign does not need `coupon.manage` | `graphql/bmsRetentionCampaigns.ts` | P2 | | | TODO (reported) |
+| F9-1 | Opt-out link sent before a customer merge does not stop messages | `lib/bms/retentionCampaigns.ts` | P1 | the token follows the merge history to the kept customer | `retention-campaign-fairness-db-contract` (failed first) | VERIFIED |
+| F9-2 | Consent from one LINE account authorises another after a merge | `lib/bms/retentionCampaigns.ts` | P1 | only the LINE account of the consenting chat is used | `retention-campaign-fairness-db-contract` (failed first) | VERIFIED |
+| F9-3 | Customers without consent use up the month's audience | `lib/bms/retentionCampaigns.ts` | P2 | the limit counts only people who can be contacted | `retention-campaign-fairness-db-contract` (failed first) | VERIFIED |
+| F9-4 | Attribution counts one order for two campaigns; holdout ignores the filter | `lib/bms/retentionCampaigns.ts` | P2 | last campaign wins; the control group is recorded at draft | `retention-campaign-fairness-db-contract` | VERIFIED |
+| F9-5 | Coupon issuing by campaign does not need `coupon.manage` | `graphql/bmsRetentionCampaigns.ts` | P2 | drafts that issue a coupon ask for `coupon.manage` | `retention-campaign-coupon-permission` | VERIFIED |
 | F5-1 | Financial guard replaces valid how-to answers | `lib/bms/tools/runtime.ts` | P2 | | | TODO (reported) |
 | F5-2 | "May I have … November 2026" exports May | `lib/bms/staffTaxReportRequest.ts` | P1 | | | TODO (reported) |
 | F5-3 | A missing AI-history row blocks the report e-mail | `lib/bms/reportEmailAttempt.ts` | P2 | | | TODO (reported) |
@@ -67,3 +67,5 @@ fails on it.
 | F11-1 | UI journey upload over 10 MiB is cut by the middleware body limit | `apps/web/middleware.ts` | P2 |  |  | TODO (reported) |
 | F18-1 | FEFO template shows about -46000 days on blank rows | `lib/bms/restaurantTemplates.ts` | P3 |  |  | TODO (reported) |
 | F20-1 | Two cron routes are in neither the schedule nor the unscheduled list | `api/bms/jobs/report-run`, `api/admin/queue/db` | P3 |  |  | TODO (reported) |
+| F1-6 | A reload or crash on the Desktop sell screen loses the key of an unanswered sale; the bill is rung up twice | `components/pos-desktop/DesktopPosRenderer.tsx` | P1 | key and body stored without PINs before sending; a dialog settles the bill at the next sign-in; an in-session retry asks first | `desktop-pending-sale-browser-smoke` (8 of 8), `desktop-sale-retry`, `pos-pending-attempt-contract` | VERIFIED |
+| F1-7 | Mobile stores only cash sales; the key of a QR or card sale is lost if the app is killed before the answer | `apps/mobile` `CheckoutScreen.tsx` | P2 |  |  | TODO |

@@ -300,6 +300,8 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
         return;
       }
     }
+    // An earlier attempt may already be saved, so only a result for that same key can drop it.
+    const recheckingEarlier = Boolean(saved || returnAttempt.current || voidAttempt.current);
     setSubmitting(true);
     try {
       if (isReturnAction) {
@@ -347,7 +349,11 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
             posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งรายการเดิมและคีย์เดิมเพื่อตรวจผล ไม่ใช้จำนวนหรือเหตุผลที่เพิ่งแก้"),
           ))) return;
         }
-        returnAttempt.current ??= { action, input: candidate };
+        // Same request and key; the PINs are whatever the cashier typed now, or a typo would stick.
+        returnAttempt.current = { action, input: returnAttempt.current ? {
+          ...returnAttempt.current.input, pin: candidate.pin,
+          approvalPin: returnAttempt.current.input.approvalUserId ? approverPin || null : null,
+        } : candidate };
         const journal: PendingSaleAction = saved ?? {
           orderId: sale.id, branchId: session.branch.id, cashierUserId: session.cashier.id,
           action, idempotencyKey: returnKey.current,
@@ -365,13 +371,18 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
         }
         const successStatus =
           action === 'RETURN_FULL' ? 'RETURNED' : 'PARTIAL_RETURNED';
+        if (result.status === 'IDEMPOTENCY_CONFLICT') {
+          // This key already belongs to a saved return. Show it before allowing a new request.
+          await refresh();
+        }
         if (result?.status !== successStatus) {
           await clearPendingSaleAction(journalScope, returnKey.current);
           pendingJournal.current = null;
           returnKey.current = null;
           returnAttempt.current = null;
-          throw new Error(
-            result?.reason ?? result?.status ?? posText("คืนสินค้าไม่สำเร็จ"),
+          throw new Error(result.status === 'IDEMPOTENCY_CONFLICT'
+            ? posText("รายการคืนครั้งก่อนบันทึกแล้ว ตรวจประวัติการคืนของบิลนี้ก่อนทำรายการใหม่ ห้ามคืนเงินซ้ำ")
+            : result?.reason ?? result?.status ?? posText("คืนสินค้าไม่สำเร็จ"),
           );
         }
         // The refund has committed; later exchange preparation must not leave it retryable.
@@ -513,7 +524,8 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
             posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งเหตุผลและคีย์เดิมเพื่อตรวจผล ไม่ใช้ข้อมูลที่เพิ่งแก้"),
           ))) return;
         }
-        voidAttempt.current ??= candidate;
+        voidAttempt.current = voidAttempt.current
+          ? { ...voidAttempt.current, pin: candidate.pin, approverPin: candidate.approverPin } : candidate;
         const journal: PendingSaleAction = saved ?? {
           orderId: sale.id, branchId: session.branch.id, cashierUserId: session.cashier.id,
           action, idempotencyKey: voidKey.current,
@@ -545,7 +557,7 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
       await refresh().catch(() => undefined);
       close();
     } catch (error) {
-      if (isDecidedRejection(error)) {
+      if (isDecidedRejection(error) && !recheckingEarlier) {
         if (journalScope) {
           const key = isReturnAction ? returnKey.current : voidKey.current;
           if (key) await clearPendingSaleAction(journalScope, key).catch(() => undefined);
