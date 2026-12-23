@@ -1,7 +1,8 @@
 // POST /api/bms/order/:id/cancel — OMS transition (cancelOrder) [signed admin + RBAC · tenant จาก session]
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { cancelOrder, canAccessOrderBranch } from "@/lib/bms/orders";
+import { cancelOrder, canAccessOrderBranch, OrderCancelRefusedError } from "@/lib/bms/orders";
+import { RestaurantCheckError } from "@/lib/bms/restaurantPosErrors";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
@@ -18,7 +19,13 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!(await canAccessOrderBranch(auth.tenantId, orderId, String(auth.adminId)))) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
-  const ok = await cancelOrder(auth.tenantId, orderId, String(auth.adminId));
+  let ok: boolean;
+  try {
+    ok = await cancelOrder(auth.tenantId, orderId, String(auth.adminId));
+  } catch (error) {
+    if (!(error instanceof OrderCancelRefusedError || error instanceof RestaurantCheckError)) throw error;
+    return NextResponse.json({ status: "CANCEL_REFUSED", orderId, error: error.message }, { status: 409 });
+  }
   if (!ok) return NextResponse.json({ status: "INVALID_TRANSITION", orderId }, { status: 409 });
   return NextResponse.json({ ok: true, orderId });
 }

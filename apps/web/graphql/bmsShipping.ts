@@ -155,15 +155,13 @@ export const bmsShippingResolvers = {
 
     async bmsSetShipmentStatus(_p: unknown, args: { id: string; status: ShipmentStatus }, ctx: any) {
       await requirePermission(ctx, "shipping.update");
-      const ok = await setShipmentStatus(getTenantId(ctx), args.id, args.status);
-      if (ok) await audit(ctx, "shipping.set_status", args.id, { status: args.status });
+      const ok = await setShipmentStatus(getTenantId(ctx), args.id, args.status, actorOf(ctx));
       return ok;
     },
 
     async bmsCancelShipment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "shipping.update");
-      const ok = await cancelShipment(getTenantId(ctx), args.id);
-      if (ok) await audit(ctx, "shipping.cancel", args.id);
+      const ok = await cancelShipment(getTenantId(ctx), args.id, actorOf(ctx));
       return ok;
     },
 
