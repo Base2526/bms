@@ -68,9 +68,15 @@ function serverGroup(row, index) {
 
 function deviceGroup(row, index) {
   let md = `### D${index + 1}. ${inline(row.action, 120)}${row.code ? ` · ${inline(row.code, 80)}` : ""}\n`;
-  if (row.outcome === "unknown") md += "- **Outcome unknown: the till did not learn the result. Check for a completed or duplicated transaction before anything else.**\n";
+  if (row.outcome === "unknown" && String(row.action).startsWith("pos.print.")) {
+    md += "- **Print result unknown: the job was handed over, but nobody knows whether paper came out. Look at the paper before printing again.**\n";
+  } else if (row.outcome === "unknown") md += "- **Outcome unknown: the till did not learn the result. Check for a completed or duplicated transaction before anything else.**\n";
   else if (row.outcome) md += `- Outcome: ${inline(row.outcome, 40)}\n`;
   md += `- Category: ${inline(row.category, 60)} · route: ${inline(row.route || "none", 200)} · platform: ${inline(row.platform || "not sent", 40)} · app version: ${inline(row.app_version || "not sent", 80)}\n`;
+  const detail = [row.workflow && `kiosk workflow: ${inline(row.workflow, 20)}`, row.error_name && `error class: ${inline(row.error_name, 60)}`,
+    row.frame && `at ${inline(row.frame, 120)}`, row.http_status && `HTTP ${inline(row.http_status, 5)}`,
+    row.native_code && `platform error ${inline(row.native_code, 10)}`].filter(Boolean);
+  if (detail.length) md += `- Evidence: ${detail.join(" · ")}\n`;
   md += `- Events: ${Number(row.rows) || 0} · shops: ${Number(row.shops) || 0} · devices: ${Number(row.devices) || 0}\n`;
   md += `- Happened: ${time(row.first_at)} to ${time(row.last_at)}${Number(row.late) ? ` · ${Number(row.late)} arrived more than an hour late` : ""}\n`;
   md += `- Same attempt in the server log: ${Number(row.seen_by_server) || 0} · device got no answer: ${Number(row.no_answer) || 0}\n`;
