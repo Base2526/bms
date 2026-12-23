@@ -36,6 +36,38 @@ Log detail and deletion accept both integer and legacy UUID row IDs. Log filters
 IDs, dates and pagination values instead of broadening a query. Legacy GraphQL resolver `console`
 calls that printed customer input or returned rows have been removed; fallback error output is
 sanitized before reaching stdout.
+
+### Evidence kept for POS and Kiosk errors
+
+These paths handle PINs, tokens and customer text, so the exception message, constraint, path and
+request are never stored. `lib/log/errorEvidence.ts` keeps what cannot carry them:
+
+| Field | Content |
+| --- | --- |
+| `meta.errorName` | Class from a fixed list; any other name becomes `Error` |
+| `meta.sqlstate`, `meta.errorCode` | SQLSTATE, or a listed network/Redis/filesystem code |
+| `meta.faultFrame` | First position in our own code, past the driver and `lib/db.ts` |
+| `stack` | Up to 12 repository positions; lines quoted inside a message are cut off first |
+| `meta.serverRelease` | First 12 characters of the built commit, or `unknown`; a client cannot set it |
+
+An allowlisted name set by a new error class must be added to `ERROR_NAMES`
+(`error-evidence-contract` fails otherwise). Kiosk errors resolve their shop on the server from the
+device credential or public link; neither is stored. `app_version` stays the client's own version.
+
+A production build runs minified chunks. `experimental.serverSourceMaps` writes maps beside the
+server chunks, and `lib/log/faultEvidence.server.ts` reads one only when a throttled row is about to
+be stored. They are not served over HTTP; browser maps stay off. Without a map the row keeps the
+chunk position, which still works together with the release.
+
+`removeConsole` strips **every** `console.*` call from the production web build, so older text that
+described a `console.error` fallback did not hold there. The fallback is one JSON line on stderr
+(`"component":"web"`), written even while Postgres is down: `api.route.unhandled` and
+`api.route.failed` for every REST fault (not throttled), `graphql.failed` for unexpected POS GraphQL
+faults (throttled) and `log.write_failed` when a row could not be stored. Positions in it are chunk
+positions. Admin GraphQL faults do not write this line.
+
+Re-running migration `10.140` clears `stack` and `meta` of POS rows, including this evidence.
+
 The Redis request metric records every GraphQL error response, including expected ones; its error
 rate is a request-outcome metric, not a count of server faults. Wrapped REST routes use a static
 `rest:METHOD:/api/...` metric label. Every route is wrapped by
@@ -48,10 +80,12 @@ purpose: scheduled jobs (`recordJobRun()` stores the reason and writes `schedule
 With `SLACK_WEBHOOK_URL` set, `api.route.unhandled` and `api.route.failed` alert after three repeats of the
 same route within ten minutes. The alert names the route and points to `/admin/logs`; it never carries the error text.
 
-The daily collector in `scripts/bms-log-triage/collect-error-logs.mjs` selects `level=error`, groups
-and redacts every exported field, labels client/server origin and bounds the report. The report is
-untrusted input to its model workflow; text inside a log cannot authorize an action. Its workflow
-opens only a draft PR for review. It does not equate
+The [daily collector](../../scripts/bms-log-triage/README.md) reads `level=error` rows and error or
+warning events from `bms_support_events`, groups them by cause and release, ranks by impact, counts
+shops and devices without naming them, and redacts every exported field. It fails when a table
+cannot be read. The report is untrusted input to its model workflow; text inside a log cannot
+authorize an action. The model's job can only read the repository; a second job checks which files
+the patch touches and opens a draft PR into `develop`. It does not equate
 `status=error` with a server failure. A locally copied/restored database and the live deployment
 can have different log IDs, counts, timestamps and schema state; record which source was inspected
 before comparing trends or claiming a production fix.
@@ -63,6 +97,7 @@ before comparing trends or claiming a production fix.
 2. For `UNAUTHENTICATED`/`FORBIDDEN`, verify the session, role and permission path. A normal denial
    is not a server outage. For malformed GraphQL JSON, check the HTTP status: empty or malformed
    JSON now returns `400 BAD_REQUEST` before Apollo parsing.
+   Read `meta.faultFrame` against the commit in `meta.serverRelease`, not against today's `develop`.
 3. For mobile `Network request failed`, correlate nearby operations, device connectivity and the
    configured API origin. Several unrelated operations failing at the same instant can indicate a
    client or emulator network problem; it does not identify one broken resolver.

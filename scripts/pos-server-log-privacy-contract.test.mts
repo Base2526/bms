@@ -45,6 +45,7 @@ function loadRouteError(lines: unknown[], writes: any[][], overrides: Record<str
 test("received POS GraphQL failures keep the attempt ID and code position but no client operation or message", async () => {
   const writes: any[][] = [];
   const metrics: any[] = [];
+  const lines: any[] = [];
   const plugin = loadWithStubs("apps/web/graphql/metricsPlugin.ts", {
     "@/lib/bms/requestMetrics": { recordRequestMetric: (value: unknown) => metrics.push(value) },
     "@/lib/log/writeLog.server": { writeLogServer: (...args: unknown[]) => writes.push(args) },
@@ -53,7 +54,7 @@ test("received POS GraphQL failures keep the attempt ID and code position but no
     "@pos-core/connectionFailure": { safePosAttemptId },
     "@pos-core/diagnosticOperations": { safePosDiagnosticErrorCode, safePosDiagnosticOperation },
     "@/lib/log/errorEvidence": evidence,
-    "@/lib/log/faultEvidence.server": { locateEvidence: async (value: unknown) => value },
+    "@/lib/log/faultEvidence.server": { locateEvidence: async (value: unknown) => value, writeFaultLine: (...args: unknown[]) => { lines.push(args); } },
   });
   const listener = await plugin.metricsPlugin().requestDidStart();
   const attemptId = "53d0faad-81a4-473c-99c0-28c775abcf27";
@@ -77,7 +78,9 @@ test("received POS GraphQL failures keep the attempt ID and code position but no
   assert.deepEqual([meta.errorName, meta.sqlstate, meta.faultFrame], ["DatabaseError", "42703", "apps/web/lib/bms/pos.ts:42:8"]);
   assert.equal(meta.path, null);
   assert.equal(metrics[0].name, "gql:Unknown");
-  assert.doesNotMatch(JSON.stringify({ writes, metrics }), /0890000000|1234|Bearer secret|customer@example.com|PRIVATE_HOST/);
+  assert.deepEqual(lines, [["graphql.failed", { routeName: "gql:Unknown", error: "DatabaseError (42703)",
+    trail: "apps/web/lib/bms/pos.ts:42:8 < apps/web/app/api/pos/sale/route.ts:7:3", correlationId: attemptId }]], "the container log has it when Postgres does not");
+  assert.doesNotMatch(JSON.stringify({ writes, metrics, lines }), /0890000000|1234|Bearer secret|customer@example.com|PRIVATE_HOST/);
 });
 
 test("received POS REST faults keep the code position without persisting exception text", async () => {

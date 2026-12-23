@@ -1685,3 +1685,11 @@ unproven: [full-system-recheck-2026-12-23.md](architecture/full-system-recheck-2
 - **Campaigns:** opt-out, consent and control group follow a customer merge.
 - **Purchasing:** confirmed suggestions and orders without a branch count as goods on the way.
 - **Chat:** a restaurant table request needs the customer's yes to a server summary.
+
+**Logs an AI can diagnose from, phases 1–3 (2026-12-23; branch only, no migration, nothing deployed).** Each item, its test and
+what is unproven: [ai-log-diagnosis-2026-12-23.md](architecture/ai-log-diagnosis-2026-12-23.md).
+- **POS and Kiosk server errors** keep the class, SQLSTATE and source position, still never the message; Kiosk errors know their shop.
+- **Every server log row names its commit** when the image is built with `BMS_SOURCE_COMMIT`.
+- **Container log fallback** now exists in production: the build strips `console.*`, so the old one never printed.
+- **Daily report** adds device events, groups by cause and release, and fails when a table cannot be read. It needs
+  `SELECT` on `bms_support_events` before the new workflow reaches `main`.

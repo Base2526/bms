@@ -100,6 +100,10 @@ migration also removes free-text message/stack/meta from identifiable historical
 faults and POS GraphQL logs identified by a valid attempt ID or a standard POS operation name.
 Historical GraphQL logs with neither identifier cannot be attributed to POS with certainty, so
 the bundle reader continues to omit all server free text.
+New POS and Kiosk server errors keep a listed error class, SQLSTATE, repository code positions and
+the server commit, never the exception message
+([fields](../architecture/logging-and-triage.md#evidence-kept-for-pos-and-kiosk-errors)).
+Running `10.140` again would clear them.
 Bundles
 sent before this migration are immutable stored files and remain under the existing 90-day purge
 policy; this migration does not rewrite copies already downloaded. No PIN, device token, headers,
