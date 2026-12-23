@@ -95,6 +95,7 @@ test("inventory PostgreSQL SQL, RLS, partial receipts, migrations and exact fore
     const tenantModule = load("tenant", {});
     const evidence = load("inventoryEvidenceRead", { "@/lib/db": db, "./tenant": tenantModule });
     const deps = { "@/lib/db": db, "./tenant": tenantModule, "./inventoryEvidenceRead": evidence,
+      "./tenantQuery": load("tenantQuery", { "@/lib/db": db, "./tenant": tenantModule }),
       "./forecastQuality": load("forecastQuality", {}), "./lotQuality": load("lotQuality", { "./operationQualityDispatch": {} }) };
     const service = load("inventoryIntelligence", deps);
     const result = await service.getInventoryIntelligence({ tenantId: tenant });
