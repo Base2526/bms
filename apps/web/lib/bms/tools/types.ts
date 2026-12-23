@@ -50,6 +50,9 @@ export type ExecCtx = {
   boardGameReservationStatuses?: Awaited<ReturnType<typeof import('../boardGameWaitlist').listChatBoardGameReservationsForCustomer>>;
   pendingBoardGameReservation?: import('../boardGameReservationPolicy').BoardGameReservationQuote;
   confirmedBoardGameReservation?: { fingerprint: string; expiresAt: number; requestKey?: string };
+  /** Server-only: the summary the customer must accept before a table request is written. */
+  pendingRestaurantReservation?: import('../restaurantReservationPolicy').RestaurantReservationQuote;
+  confirmedRestaurantReservation?: { fingerprint: string; expiresAt: number };
   restaurantReservationRequestStatus?: "REQUESTED" | "WAITING" | "CALLED";
   restaurantRequestQuote?: {
     draft: import('../restaurantRequestPolicy').RestaurantRequestDraft;

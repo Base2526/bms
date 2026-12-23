@@ -104,7 +104,8 @@ test("restaurant prompt corpus pins allergen, availability and reservation behav
   assert.match(pipeline, /tableDetailsTruncated=true.*ห้ามอ้างว่าครบทั้งหมด/);
   assert.match(source("apps/web/lib/bms/boardGameCustomerGuard.ts"), /tableDetailsTruncated=true.*not the complete branch/);
   assert.match(pipeline, /ห้ามบอกหรือเดาเลขโต๊ะ/);
-  assert.match(pipeline, /ยังไม่ได้จองหรือยืนยันโต๊ะ/);
+  assert.match(source("apps/web/lib/bms/restaurantReservationPolicy.ts"), /ยังไม่ได้จองหรือยืนยันโต๊ะ/);
+  assert.match(pipeline, /confirmationChoiceState\("RESTAURANT_RESERVATION_CONFIRMATION"/);
   const runner = source("scripts/ai-eval/run.mjs");
   for (const caseId of [
     "restaurant-allergen-grounding",
@@ -326,7 +327,24 @@ test("reservation services validate input, replay stored evidence, and preserve 
         if (sql.includes("INSERT INTO bms_restaurant_waitlist")) throw new Error("fixture database outage");
         return requestResponse(sql);
       };
-      await assert.rejects(reservation.execute({ locationId: "branch-a", partySize: 4, desiredAt }, context), /fixture database outage/);
+      const args = { locationId: "branch-a", partySize: 4, desiredAt };
+      calls.length = 0;
+      const preview = await reservation.execute(args, context);
+      assert.equal((preview as any).data.status, "CONFIRMATION_REQUIRED");
+      assert.ok(!calls.some((call) => /INSERT|UPDATE/.test(call.sql)), "the first call writes nothing");
+      const quote = context.pendingRestaurantReservation;
+      // Another party size, or a summary older than 15 minutes, is not what the customer accepted.
+      for (const [changed, confirmed] of [
+        [{ ...args, partySize: 5 }, { fingerprint: quote.fingerprint, expiresAt: quote.expiresAt }],
+        [args, { fingerprint: quote.fingerprint, expiresAt: Date.now() - 1 }],
+      ] as const) {
+        context.confirmedRestaurantReservation = confirmed;
+        const refused = await reservation.execute(changed, context);
+        assert.equal((refused as any).data.status, "CONFIRMATION_REQUIRED");
+      }
+      assert.ok(!calls.some((call) => /INSERT|UPDATE/.test(call.sql)));
+      context.confirmedRestaurantReservation = { fingerprint: quote.fingerprint, expiresAt: quote.expiresAt };
+      await assert.rejects(reservation.execute(args, context), /fixture database outage/);
       assert.equal(context.restaurantReservationRequestId, undefined);
     });
   } finally {
