@@ -37,6 +37,9 @@ under it cannot be approved by whoever computed them.
 
 - **Rates** (`bms_payroll_employee_rates`): append-only rows per user, with home branch, pay basis
   (DAILY/MONTHLY), amount and an effective-from date. There is no edit — add a new row.
+  A rate entered by mistake can be **voided** with a reason (`10.180`) and entered again, until a month it
+  pays is approved. A user limited to some branches cannot add or void a rate for someone whose current
+  rate belongs to another branch.
 - **Holidays** (`bms_payroll_holidays`): the shop's own payroll calendar, for one branch or for all
   branches. It is separate from the display-only master holidays (`10.80`).
 - **Time entries** (`bms_payroll_time_entries`):
@@ -64,6 +67,8 @@ under it cannot be approved by whoever computed them.
   **unpaid and flagged**.
 - **No work time in the month:** monthly staff are still paid in full, with a warning to check that
   the person still works there. It does not block approval; BMS has no end-of-employment date.
+- **Holiday added after the time was recorded:** the entry keeps its saved day type. The run warns that a
+  holiday is paid as a workday and must be recomputed; void and record the entry again if that is wrong.
 - **Money** is BigInt minor units with half-up rounding.
 - **Blocking issues**, which prevent approval:
   - no rate

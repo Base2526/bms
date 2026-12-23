@@ -750,6 +750,11 @@ export const MIGRATIONS: Migration[] = [
     ],
   },
   {
+    file: "10.180__bms_payroll_rate_void.sql",
+    impact: "The payroll page and every payroll run fail: both skip voided pay rates",
+    needs: ["voided_at", "voided_by", "void_reason"].map(name => ({ kind: "column" as const, table: "bms_payroll_employee_rates", name })),
+  },
+  {
     file: "10.173__bms_restaurant_launch_planning.sql",
     impact: "Every store profile and storefront product read selects storefront_theme_color, so /shop and shop settings fail; campaign and restaurant planning pages need the planning columns and tables",
     needs: [
