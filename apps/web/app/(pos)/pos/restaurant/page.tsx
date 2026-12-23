@@ -51,6 +51,7 @@ import { posPaymentMethodLabel, receiptDocumentTitle,
   restaurantServiceLabel,
   type ReceiptLanguageMode } from "@/lib/pos/receiptI18n";
 import { useI18n } from "@/lib/i18nContext";
+import BuffetPicker, { type BuffetCatalog, type BuffetOrder } from "./BuffetPicker";
 import { flushSupportActivity, localSupportEventCount, localSupportEvidenceSummary, recordSupportActivity } from "@/lib/supportActivity";
 import PosGuideAssistant from "@/components/work-assistant/PosGuideAssistant";
 import RestaurantTableChairs from "@/components/RestaurantTableChairs";
@@ -730,6 +731,8 @@ export default function RestaurantPosPage() {
   const [cancelApproverPin, setCancelApproverPin] = useState("");
   const [operatorOpen, setOperatorOpen] = useState(false);
   const [guestOpen, setGuestOpen] = useState(false);
+  const [buffet, setBuffet] = useState<BuffetCatalog | null>(null);
+  const [buffetOpen, setBuffetOpen] = useState(false);
   const [guestEdit, setGuestEdit] = useState("2");
   const [moreOpen, setMoreOpen] = useState(false);
   // Modal ของ antd portal ไป document.body โดยดีฟอลต์ ซึ่งอยู่นอก .page —
@@ -1760,12 +1763,26 @@ export default function RestaurantPosPage() {
   const visibleMenuItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return menuItems.filter((item) => {
+      // A buffet head is sold through its package, which also records guests and the service round.
+      if (buffet?.headSkus.includes(item.sku)) return false;
       if (menuOnlySoldOut && item.availability !== "SOLD_OUT_TODAY") return false;
       if (menuCategory && (item.kitchenStation ?? "") !== menuCategory) return false;
       if (!q) return true;
       return item.name.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q);
     });
-  }, [menuItems, menuCategory, menuOnlySoldOut, search]);
+  }, [menuItems, menuCategory, menuOnlySoldOut, search, buffet]);
+  const buffetCheckId = check?.id ?? "";
+  const buffetCheckLines = check?.items.length ?? 0;
+  // A shop without buffet packages gets an empty catalog and sees no change on this screen.
+  useEffect(() => {
+    if (!buffetCheckId || !token) { setBuffet(null); setBuffetOpen(false); return; }
+    let current = true;
+    void json(`/api/pos/restaurant/buffet?checkId=${encodeURIComponent(buffetCheckId)}`)
+      .then((data: BuffetCatalog) => { if (current) setBuffet(Array.isArray(data?.packages) ? data : null); })
+      .catch(() => { if (current) setBuffet(null); });
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buffetCheckId, buffetCheckLines, token]);
   // ตัวกรองที่ค้างอยู่กับกริดว่างอ่านได้ว่า "ระบบพัง" — ปลดเองเมื่อเปิดขายครบแล้ว
   // (กติกาเดียวกับตัวกรองสถานีบนจอครัว)
   useEffect(() => { if (menuOnlySoldOut && soldOutCount === 0) setMenuOnlySoldOut(false); }, [menuOnlySoldOut, soldOutCount]);
@@ -1954,6 +1971,18 @@ export default function RestaurantPosPage() {
     await run(async () => { await loadMenuHit(menuSource.sku, size); });
   }
   async function addMenu() { if (!check || !menuHit) return; await run(async () => { const body = await json(`/api/pos/restaurant/checks/${check.id}`, { method: "POST", body: JSON.stringify(auth({ action: "add_item", sku: menuHit.sku, size: menuHit.size, packCode: menuHit.packCode, packQty: menuQty, modifierCodes, kitchenNote })) }); setCheck(body.check); setMenuHit(null); setMenuSource(null); setSearch(""); await loadFloor(); }); }
+  async function openBuffet() {
+    if (!check) return;
+    // Prices and rounds change during service, so the dialog always opens on fresh ones.
+    await run(async () => { setBuffet(await json(`/api/pos/restaurant/buffet?checkId=${encodeURIComponent(check.id)}`)); setBuffetOpen(true); });
+  }
+  async function addBuffet(order: BuffetOrder) {
+    if (!check) return;
+    await run(async () => {
+      const body = await json(`/api/pos/restaurant/checks/${check.id}`, { method: "POST", body: JSON.stringify(auth({ action: "add_buffet", ...order })) });
+      setCheck(body.check); setBuffetOpen(false); await loadFloor();
+    });
+  }
   /**
    * สั่งซ้ำบรรทัดเดิม — คุณค่าอยู่ที่การก็อป **ตัวเลือก + โน้ตครัว** ไม่ใช่ก็อปเมนู
    * ("เผ็ดน้อย เพิ่มไข่ดาว ไม่ใส่ผักชี" ถ้าไม่มีปุ่มนี้ต้องเลือกใหม่ทั้งชุดทุกครั้ง)
@@ -3340,6 +3369,9 @@ export default function RestaurantPosPage() {
               {/* งานปิด/เปิดเมนูเป็นงานวันละไม่กี่ครั้ง จึงอยู่บนแถบเครื่องมือแถวเดียว
                   ไม่ใช่แถบใต้การ์ดทุกใบตลอดกะ (ซึ่งอ่านเป็น "สถานะ" มากกว่า "ปุ่ม") */}
               <div className={styles.menuTools}>
+                {Boolean(buffet?.packages.length) && <button type="button" className={`${styles.menuTool} ${styles.menuToolOn}`}
+                  disabled={working || !operatorReady} title={operatorReady ? undefined : t("pos_restaurant.need_operator_pin")}
+                  onClick={() => void openBuffet()}>{t("pos_restaurant.buffet_button")}</button>}
                 <button type="button" aria-pressed={menuManage}
                   className={`${styles.menuTool} ${menuManage ? styles.menuToolOn : ""}`}
                   onClick={() => setMenuManage((on) => !on)}>{menuManage ? t("pos_restaurant.done") : t("pos_restaurant.mark_sold_out_mode")}</button>
@@ -3476,6 +3508,7 @@ export default function RestaurantPosPage() {
               <div className={styles.checkHeadText}>
                 <h2>{check.tableName}{check.splitGroupNo > 1 ? t("pos_restaurant.bill_suffix", { number: check.splitGroupNo }) : ""} · {t("pos_restaurant.people_count", { count: check.guestCount })}</h2>
                 <p>{check.areaName} · {t("pos_restaurant.check_open_meta", { time: timeOf(check.openedAt, uiLocale), minutes: checkMinutes == null ? "" : t("pos_restaurant.minutes_suffix", { minutes: checkMinutes }), round: lastRound ? t("pos_restaurant.latest_round_suffix", { round: lastRound }) : "" })}</p>
+                {buffet?.onCheck.map((row) => <p key={`${row.startedAt}-${row.name}`}>{t(row.endsAt ? "pos_restaurant.buffet_on_check" : "pos_restaurant.buffet_on_check_open", { name: (lang === "en" && row.nameEn) || row.name, count: row.heads, time: row.endsAt ? timeOf(row.endsAt, uiLocale) : "" })}</p>)}
               </div>
               <button type="button" className={`${styles.btn} ${styles.btnIcon}`} onClick={() => setMoreOpen(true)} title={t("pos_restaurant.check_actions_title")} aria-label={t("pos_restaurant.check_actions")}><MoreOutlined /></button>
             </div>
@@ -3531,7 +3564,7 @@ export default function RestaurantPosPage() {
                     {/* คำบนปุ่มเปลี่ยนตามสถานะบรรทัด: บรรทัดที่ครัวยกเลิก อาหารไม่เคยถึงลูกค้า
                         สิ่งที่คนกดกำลังทำคือ "ทำใหม่ให้" ไม่ใช่ "เอาเพิ่มอีกที่" — ไอคอน ⟳ ตัวเดียว
                         พูดสองเรื่องนี้ไม่ได้ และ ⟳ บนจอเดียวกันนี้ยังแปลว่า "รีเฟรช" อยู่อีกที่ */}
-                    {item.status !== "NEW" && <button type="button" className={styles.itemAgain}
+                    {item.status !== "NEW" && !buffet?.headSkus.includes(item.sku) && <button type="button" className={styles.itemAgain}
                       title={t("pos_restaurant.order_line_again_label", { name: item.productName, action: dropped || stillCharged ? t("pos_restaurant.line_new_badge") : t("pos_restaurant.line_repeat_badge") })}
                       aria-label={t("pos_restaurant.order_line_again_label", { name: item.productName, action: dropped || stillCharged ? t("pos_restaurant.line_new_badge") : t("pos_restaurant.line_repeat_badge") })}
                       disabled={working} onClick={() => void reorderLine(item)}>
@@ -3725,6 +3758,8 @@ export default function RestaurantPosPage() {
       </div>
     </div>
 
+    {buffet && <BuffetPicker open={buffetOpen} catalog={buffet} working={working} onClose={() => setBuffetOpen(false)}
+      onAdd={(order) => void addBuffet(order)} getContainer={modalContainer} />}
     <Modal title={t("pos_restaurant.edit_guest_count_title", { table: check?.tableName ?? "" })} open={guestOpen} onCancel={() => setGuestOpen(false)} confirmLoading={working} okText={t("pos_restaurant.save")} getContainer={modalContainer}
       onOk={() => void action("set_guest_count", { guestCount: Number(guestEdit) }).then(() => setGuestOpen(false))}>
       <div className={styles.modalGrid}><label>{t("pos_restaurant.guest_count")}<input type="number" min={1} max={500} value={guestEdit} onChange={(event) => setGuestEdit(event.target.value)} /></label></div>

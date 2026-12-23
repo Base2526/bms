@@ -69,6 +69,7 @@ export async function recordMovement(
     transferItemId?: string | number | null;
     purchaseItemId?: string | number | null;
     fishIntakeLineId?: string | number | null;
+    buffetIssueMovementId?: string | null;
     initialQty?: string;
     productionId?: string;
   }

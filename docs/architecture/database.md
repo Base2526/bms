@@ -1,5 +1,19 @@
 # Database
 
+## Buffet costing (`10.178`)
+
+Ten tenant tables with FORCE RLS (fail-closed `bms.tenant_id`), all `bms_buffet_*`:
+- `packages` / `package_versions`, `plans` / `plan_versions`: current row plus append-only versions. A package stores SKUs, never prices.
+- `runs`, `run_packages`: OPEN/CLOSED/FINALIZED/VOID service rounds that pin package and plan versions.
+- `stock_links`: one stock movement belongs to at most one round (unique), as ISSUE, RETURN or WASTE.
+- `entries`: prepared/served/refill/leftover/waste/guest evidence. Corrected by void and replace; never moves stock.
+- `admissions`: which bill lines were sold through which package version and round.
+- `requests`: request id + hash for exact retries.
+
+`bms_app` gets SELECT/INSERT and column-level UPDATE on status fields only. Seeds `buffet.view/manage/record` to `Manager`.
+Nothing else reads these tables except net profit (guarded by `to_regclass`). Rollout and rollback:
+[buffet-costing-th.md](../business/buffet-costing-th.md).
+
 ## Payroll & OT (`10.174`)
 
 Seven tenant tables with FORCE RLS (fail-closed `bms.tenant_id`):

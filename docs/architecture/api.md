@@ -186,6 +186,15 @@ events in the transaction, and the client uses them only to refetch matching act
 rollout. See the [realtime production audit](realtime-production-audit.md) and
 [ADR 001](decisions/001-transactional-realtime-invalidation.md).
 
+## Buffet costing (`10.178`)
+
+- Admin GraphQL `bmsBuffet*` takes `input: JSON!` and returns `BmsBuffetResult { status field data }`. Reads need `buffet.view`;
+  kitchen staff with only `buffet.record` can read rounds with money removed.
+- Writes need `buffet.manage` or `buffet.record`; stock commands also need `stock.adjust`, price publication `product.edit`.
+- `GET /api/bms/buffet/export?type=run|plan|report&format=xlsx|pdf&lang=th|en` needs `buffet.view`, plus `report.view` for runs and reports; `no-store`.
+- POS: `GET /api/pos/restaurant/buffet?checkId=` (device token) and `POST /api/pos/restaurant/checks/[id]` with `action: "add_buffet"`
+  (cashier PIN + permission). The server prices the lines and refuses a stale `expectedTotal`.
+
 ## Payroll, campaign attribution, planning baseline and templates (`10.174`, `10.175`)
 
 **Payroll — GraphQL:**

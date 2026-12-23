@@ -46,6 +46,7 @@ const NAV_ITEM_MODULES: Record<string, readonly BusinessModule[]> = {
   // Packed online orders reach the kitchen board too.
   "sales.kitchen": ["POS", "ORDERS"],
   "sales.restaurant-floor": ["POS"],
+  "sales.buffet": ["POS"],
   "sales.restaurant-planning": ["POS"],
   "sales.restaurant-templates": ["POS"],
   "sales.retail-kiosk": ["POS"],

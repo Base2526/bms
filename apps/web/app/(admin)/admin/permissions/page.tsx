@@ -46,6 +46,7 @@ function resourceLabels(t: (key: string) => string): Record<string, string> {
     board_game: t("admin_permissions.res_board_game"),
     support: t("admin_permissions.res_support"),
     payroll: t("admin_permissions.res_payroll"),
+    buffet: t("admin_permissions.res_buffet"),
     "pharmacy.assessment": t("admin_permissions.res_pharmacy_assessment"),
     "pharmacy.protocol": t("admin_permissions.res_pharmacy_protocol"),
     "pharmacy.audit": t("admin_permissions.res_pharmacy_audit"),
