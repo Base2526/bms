@@ -334,3 +334,8 @@ test("daily triage report redacts every exported field and labels client evidenc
   const collector = read("scripts/bms-log-triage/collect-error-logs.mjs");
   assert.match(collector, /formatLogReport\(data/);
 });
+
+test("device tokens are hidden while our own upper-case codes stay readable", () => {
+  for (const token of ["pos_AbCdEfGh12345678", "pos_abcdefghijk", "bmsk_AbCdEf-Gh12"]) assert.equal(sanitizeLogText(`t ${token}`), "t [REDACTED]");
+  for (const code of ["POS_SCREEN_CRASHED", "POS_PRINT_NOT_CONFIGURED", "KIOSK_RENDERER_CRASHED"]) assert.equal(sanitizeLogText(code), code);
+});

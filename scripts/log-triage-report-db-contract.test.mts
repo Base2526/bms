@@ -176,6 +176,8 @@ test("a failed screen, a kiosk and a printer keep the evidence they sent", async
   await event({ shop: shops[0], device, action: "network.MobilePosSale", context: { errorCode: "POS_TIMEOUT", outcome: "unknown" } });
   const { report } = await collect();
   assert.match(sectionOf(report, "D1."), /MobilePosSale[\s\S]*Outcome unknown: the till did not learn/, "an unknown sale outranks an unknown print");
+  assert.match(report, /pos\\\.screen\\\.crash · POS\\_SCREEN\\_CRASHED/, "a till token starts with pos_; a code starts with POS_ and must stay readable");
+  assert.match(report, /pos\\\.print\\\.receipt · POS\\_PRINT\\_UNKNOWN/);
   assert.match(sectionOf(report, "pos\\.screen\\.crash"), /error class: TypeError · at page-150bc79800d6fd8d\\\.js:1:2345/);
   assert.match(sectionOf(report, "kiosk\\.app"), /kiosk workflow: restaurant · error class: IllegalStateException · at KioskActivity\\\.kt:512/);
   assert.match(sectionOf(report, "kiosk\\.page"), /platform error -106/);
