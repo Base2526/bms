@@ -804,7 +804,8 @@ export async function getShipment(tenantId: string, id: string) {
 
 export async function listShipments(
   tenantId: string,
-  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number } = {}
+  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number;
+    allowedLocationIds?: string[] | null } = {}
 ) {
   const limit = Math.min(Math.max(Number(opts.limit ?? 50), 1), 200);
   const offset = Math.max(Number(opts.offset ?? 0), 0);
@@ -829,9 +830,11 @@ export async function listShipments(
           OR COALESCE(tracking_no, '') ILIKE '%' || $6 || '%'
           OR COALESCE(note, '') ILIKE '%' || $6 || '%'
         )
+        AND ($7::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_orders o WHERE o.tenant_id = bms_shipments.tenant_id
+          AND o.id = bms_shipments.order_id AND o.location_id = ANY($7)))
       ORDER BY created_at DESC
       LIMIT $4 OFFSET $5`,
-    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search]
+    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search, opts.allowedLocationIds ?? null]
   );
   return res.rows;
 }

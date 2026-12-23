@@ -10,6 +10,8 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { submitPayment, listPayments, PAYMENT_METHODS, type PaymentMethod } from "@/lib/bms/payments";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { canAccessRecordBranch } from "@/lib/bms/recordBranch";
+import { allowedLocationIdsForUser } from "@/lib/bms/locations";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -24,6 +26,7 @@ async function handleGET(req: NextRequest) {
     status: url.searchParams.get("status"),
     limit: Number(url.searchParams.get("limit")) || 50,
     offset: Number(url.searchParams.get("offset")) || 0,
+    allowedLocationIds: await allowedLocationIdsForUser(auth.tenantId, String(auth.adminId)),
   });
   return NextResponse.json({ payments: rows });
 }
@@ -40,6 +43,9 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: `method must be one of ${PAYMENT_METHODS.join(", ")}` }, { status: 400 });
   }
 
+  if (!(await canAccessRecordBranch(auth.tenantId, String(auth.adminId), { orderId }))) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
   const result = await submitPayment({
     tenantId: auth.tenantId,
     orderId,

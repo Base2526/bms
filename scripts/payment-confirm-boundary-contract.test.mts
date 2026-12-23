@@ -9,7 +9,7 @@ const read = (relative: string) => readFileSync(path.join(root, relative), "utf8
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript") as typeof import("typescript");
 
-function routeHarness(allowed = true) {
+function routeHarness(allowed = true, inBranch = true) {
   const calls: unknown[][] = [];
   const mocks: Record<string, unknown> = {
     "next/server": { NextResponse: { json: (body: unknown, options?: { status?: number }) =>
@@ -23,6 +23,10 @@ function routeHarness(allowed = true) {
       return allowed ? { ok: true, tenantId: "tenant-a", adminId: "admin-1" } : { ok: false, status: 403 };
     } },
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
+    "@/lib/bms/recordBranch": { canAccessRecordBranch: async (...args: unknown[]) => {
+      assert.deepEqual(args, ["tenant-a", "admin-1", { paymentId: "p1" }]);
+      return inBranch;
+    } },
   };
   const module = { exports: {} as Record<string, any> };
   const source = ts.transpileModule(read("apps/web/app/api/bms/payment/[id]/confirm/route.ts"), {
@@ -59,6 +63,13 @@ test("confirmed REST call uses authenticated tenant and actor", async () => {
   assert.deepEqual(h.calls, [["tenant-a", "p1", "admin-1"]]);
 });
 
+test("a payment of a branch this person does not manage is refused before touching money", async () => {
+  const h = routeHarness(true, false);
+  const result = await h.POST(request({ confirmed: true }), { params: { id: "p1" } });
+  assert.equal(result.status, 403);
+  assert.deepEqual(h.calls, []);
+});
+
 test("GraphQL and both human confirmation surfaces send the explicit flag", () => {
   const resolver = read("apps/web/graphql/bmsPayments.ts").split("async bmsConfirmPayment(")[1].split("async bmsRejectPayment(")[0];
   assert.match(resolver, /requirePermission\(ctx, "payment\.confirm"\)/);
@@ -72,7 +83,7 @@ test("GraphQL and both human confirmation surfaces send the explicit flag", () =
 });
 
 test("GraphQL payment confirmation attributes loyalty to the authenticated user ID, not email", async () => {
-  const calls: unknown[][] = [];
+  const calls: unknown[][] = [], checked: unknown[] = [];
   const mocks: Record<string, unknown> = {
     "@/lib/bms/payments": { confirmPayment: async (...args: unknown[]) => {
       calls.push(args);
@@ -85,6 +96,10 @@ test("GraphQL payment confirmation attributes loyalty to the authenticated user 
     "@/lib/bms/audit": { audit: async () => {} },
     "@/lib/auth": { requireAuth: () => ({ author_id: "11111111-1111-4111-8111-111111111111" }) },
     "graphql/error": { GraphQLError: class extends Error {} },
+    "./branchGuard": { assertBranchAccess: async (_ctx: unknown, record: unknown) => {
+      assert.equal(calls.length, 0, "the branch is checked before the payment is confirmed");
+      checked.push(record);
+    } },
   };
   const module = { exports: {} as Record<string, any> };
   const source = ts.transpileModule(read("apps/web/graphql/bmsPayments.ts"), {

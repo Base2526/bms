@@ -195,6 +195,12 @@ export const REPORT_SCOPE_MESSAGES = {
   PICK_BRANCH: "บัญชีนี้ดูได้เฉพาะบางสาขา — เลือกสาขาก่อนดูรายงาน",
 } as const;
 
+/** The same rule decides where staff may create an order; only the wording differs. */
+export const ORDER_BRANCH_MESSAGES = {
+  OUT_OF_SCOPE: "ไม่มีสิทธิ์สร้างออเดอร์ให้สาขานี้",
+  PICK_BRANCH: "ต้องเลือกสาขาก่อนสร้างออเดอร์",
+} as const;
+
 export async function userCanAccessLocation(
   tenantId: string,
   userId: string,
