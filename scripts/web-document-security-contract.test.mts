@@ -105,3 +105,16 @@ test("Google and Facebook sign-in load under the document policy", () => {
   assert.equal(request("/admin/login-history").headers.get("referrer-policy"), "no-referrer");
   assert.equal(request("/admin").headers.get("referrer-policy"), "no-referrer");
 });
+
+test("API request bodies never pass through middleware, which keeps only the first 10 MB", async () => {
+  const { config } = await import("../apps/web/middleware.ts");
+  const matches = (path: string) => config.matcher.some((source: string) => source.startsWith("/((")
+    ? new RegExp(`^${source}$`).test(path) : path.startsWith(source.replace("/:path*", "")));
+  for (const path of ["/api/admin/ui-journeys", "/api/files", "/api/graphql", "/api/bms/products/upload", "/api/installer-reports",
+    "/api/admin/kiosk-desktop-releases-upload", "/api/admin/retail-local/releases-upload", "/api/admin/retail-local/runtime-release-upload"]) {
+    assert.equal(matches(path), false, path);
+  }
+  for (const path of ["/admin/orders", "/th", "/pos", "/checkout", "/apiary"]) assert.equal(matches(path), true, path);
+  const nextConfig = readFileSync(new URL("../apps/web/next.config.js", import.meta.url), "utf8");
+  assert.match(nextConfig, /source: "\/api\/:path\*"[\s\S]{0,120}X-Robots-Tag[\s\S]{0,60}noindex, nofollow/);
+});

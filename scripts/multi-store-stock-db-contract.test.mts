@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -20,6 +21,10 @@ import {
 } from "../apps/web/lib/bms/kitchen.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { getClient } from "../apps/web/lib/db.ts";
+import { listVariants } from "../apps/web/lib/bms/products.ts";
+import { getRestockMetrics } from "../apps/web/lib/bms/restockSubscriptions.ts";
+import { searchBranchStock } from "../apps/web/lib/bms/stock.ts";
+import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
 
 const TAG = "multi-store-stock-test";
 const MENU = `FAKE-${TAG}-MENU`;
@@ -846,4 +851,20 @@ test("teardown the throwaway tenant", async () => {
   assert.equal(Number((await query<{ n: string }>(
     `SELECT count(*)::text AS n FROM bms_tenants WHERE id = ANY($1::uuid[])`, [ids]
   )).rows[0].n), 0);
+});
+
+test("stock on its way to a branch and restock follow-up totals are visible to that shop only", async () => {
+  await withCostingFixture(async (f) => {
+    await query("INSERT INTO bms_products(tenant_id,sku,name,price,active) VALUES ($1,'FAKE-TRANSIT','FAKE transit item',10,TRUE)", [f.tenant]);
+    await query("INSERT INTO bms_inventory(tenant_id,product_sku,size,location_id,current_stock) VALUES ($1,'FAKE-TRANSIT','M',$2,1)", [f.tenant, f.locations[1]]);
+    const transfer = (await query(`INSERT INTO bms_stock_transfers(tenant_id,transfer_no,from_location,to_location,status,created_by)
+      VALUES ($1,'FAKE-TR-1',$2,$3,'IN_TRANSIT',$4) RETURNING id`, [f.tenant, f.locations[0], f.locations[1], f.actor])).rows[0].id;
+    await query("INSERT INTO bms_stock_transfer_items(tenant_id,transfer_id,product_sku,size,qty) VALUES ($1,$2,'FAKE-TRANSIT','M',7)", [f.tenant, transfer]);
+    const found = await searchBranchStock({ tenantId: f.tenant, locationId: f.locations[1], search: "FAKE-TRANSIT" }) as any;
+    assert.deepEqual((found.items ?? found.rows).map((row: any) => [row.sku, row.size, row.incomingStock]), [["FAKE-TRANSIT", "M", 7]]);
+    const variants = await listVariants(f.tenant, "FAKE-TRANSIT") as any[];
+    assert.ok(variants.some((row) => row.in_transit_qty === 7), JSON.stringify(variants));
+    assert.equal((await getRestockMetrics(f.tenant, {})).sentDeliveries, 0);
+    assert.equal((await searchBranchStock({ tenantId: randomUUID(), locationId: f.locations[1], search: "FAKE-TRANSIT" }) as any).total ?? 0, 0);
+  });
 });

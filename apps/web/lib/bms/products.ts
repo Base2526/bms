@@ -7,6 +7,7 @@ import { getClient, query } from "@/lib/db";
 import { recordMovement } from "./movements";
 import { markRestockSubscriptionsReady } from "./restockSubscriptions";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { assertWeightedKgSalesSurfacesSupportedInTx } from "./weightedKgPricing";
 import { insertAuditInTx } from "./audit";
 import { inventoryIdempotency, replayInventoryResult, storeInventoryResult } from "./inventoryIdempotency";
@@ -779,7 +780,7 @@ export async function findAlternativeProducts(
 }
 
 export async function listVariants(tenantId: string, sku: string): Promise<VariantRow[]> {
-  const res = await query<VariantRow>(
+  const res = await queryInTenantTx<VariantRow>(tenantId,
     `WITH variant_keys AS (
        SELECT loc.id AS location_id, variant.code AS size
          FROM bms_product_variants variant

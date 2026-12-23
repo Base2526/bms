@@ -106,3 +106,8 @@ test("download route needs report.view, serves only static forms, and never cach
   const nav = readFileSync(new URL("../apps/web/lib/bms/adminNavigation.ts", import.meta.url), "utf8");
   assert.match(nav, /\/admin\/restaurant-templates/);
 });
+
+test("an empty expiry row stays empty instead of showing thousands of days overdue", () => {
+  const form = asFormTemplate(RESTAURANT_TEMPLATES.find((t) => t.id === "st-fefo-expiry"))!;
+  assert.equal(form.columns.find((column) => column.key === "days")!.formula, 'IF(C{r}="","",IFERROR(C{r}-TODAY(),""))');
+});

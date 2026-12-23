@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -123,4 +124,28 @@ test("AI delivery audit failure rolls back the customer update", async () => {
       assert.equal(calls.at(-1), "COMMIT");
     }
   }
+});
+
+test("transfer, count and restock tables are never read without the shop's own transaction", () => {
+  // 10.176 returns no rows when bms.tenant_id is unset, so a bare read looks like "nothing in transit".
+  const table = /\bbms_(?:stock_transfers|stock_transfer_items|stock_transfer_item_lots|stock_counts|stock_count_items|restock_subscriptions|restock_deliveries)\b/;
+  const root = new URL("../apps/web/", import.meta.url);
+  const files = ["lib/bms", "graphql", "app/api"].flatMap((dir) => readdirSync(new URL(dir, root), { recursive: true })
+    .map((name) => `${dir}/${String(name).replace(/\\/g, "/")}`).filter((name) => /\.tsx?$/.test(name)));
+  assert.ok(files.length > 300);
+  const bare: string[] = [];
+  for (const file of files) {
+    const source = readFileSync(new URL(file, root), "utf8");
+    for (const call of source.matchAll(/(?<![.\w])query\s*(?:<[^;()]*>)?\(\s*`/g)) {
+      const start = call.index! + call[0].length;
+      let end = start, depth = 0;
+      for (; end < source.length; end++) {
+        if (source.startsWith("${", end)) { depth++; end++; }
+        else if (depth && source[end] === "}") depth--;
+        else if (!depth && source[end] === "`") break;
+      }
+      if (table.test(source.slice(start, end))) bare.push(`${file}:${source.slice(0, start).split("\n").length}`);
+    }
+  }
+  assert.deepEqual(bare, []);
 });

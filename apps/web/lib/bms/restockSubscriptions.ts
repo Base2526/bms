@@ -448,12 +448,12 @@ export async function getRestockMetrics(
     [tenantId, search, options.assignedTo ?? null]
   );
 
-  const deliveryTotals = await query<{
+  const deliveryTotals = await tenantQuery<{
     sent_deliveries: string;
     failed_deliveries: string;
     notified_subscriptions: string;
     recovered_from_notified: string;
-  }>(
+  }>(tenantId,
     `SELECT
         COUNT(DISTINCT CASE WHEN d.status = 'SENT' THEN d.id END) AS sent_deliveries,
         COUNT(DISTINCT CASE WHEN d.status = 'FAILED' THEN d.id END) AS failed_deliveries,

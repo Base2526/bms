@@ -142,7 +142,7 @@ export const RESTAURANT_TEMPLATES: RestaurantTemplate[] = [
   form("st-fefo-expiry", "STOCK", b("ติดตามวันหมดอายุ (FEFO)", "Expiry tracker (FEFO)"),
     b("เรียงตามวันหมดอายุ ของที่ใกล้หมดอายุใช้ก่อน", "Sort by expiry so the nearest-expiry stock is used first"),
     [c("item", "สินค้า", "Item"), c("lot", "ล็อต", "Lot"), c("expiry", "วันหมดอายุ", "Expiry date"), c("qty", "จำนวน", "Qty"),
-      c("days", "เหลือ (วัน)", "Days left", `IFERROR(C{r}-TODAY(),"")`), c("action", "การจัดการ", "Action")],
+      c("days", "เหลือ (วัน)", "Days left", `IF(C{r}="","",IFERROR(C{r}-TODAY(),""))`), c("action", "การจัดการ", "Action")],
     [[b("ครีมสด", "Fresh cream"), "C07", "2027-01-09", 6, 4, b("ใช้ทำเมนูพิเศษ", "Use in special")]],
     b("สินค้าที่บันทึกล็อตในระบบแล้ว ให้ใช้ล็อตและวันหมดอายุจาก BMS เป็นหลัก", "For lot-tracked products, BMS lots and expiry dates remain the record")),
   live("st-transfer", "STOCK", b("โอนสต็อกระหว่างสาขา", "Branch stock transfer"),
