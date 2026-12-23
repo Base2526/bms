@@ -51,7 +51,7 @@ test("restaurant direct-stock menu excludes held lots without hiding virtual rec
     const restaurant = load("restaurantPos", {
       "./lotQuality": quality, "./menuAvailability": menuPolicy, "./buffetHeadSkus": { buffetHeadSkus: async () => new Set() },
       "./restaurantMenuStartingPrice": startingPrice,
-      "./productPacks": { getVariantBasePrice: async () => 25 },
+      "./productPacks": { getVariantBasePrice: async () => 25, listVariantBasePrices: async () => new Map() },
       "./products": { listPrimaryProductImages: async () => new Map() },
       "./kitchenStations": { kitchenStationColumnsSql: () => ({ id: "st.id", name: "st.name" }) },
       "@/lib/db": { query: async (sql: string, params: unknown[]) => {

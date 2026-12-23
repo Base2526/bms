@@ -21,7 +21,8 @@ test("lookup preserves base quantities, bounds pages, and reports unsupported id
   }));
   const exported: any = {};
   new Function("require", "exports", code)((name: string) => {
-    if (name === "@/lib/db") return { query: async (sql: string, params: unknown[]) => {
+    if (name === "./tenantQuery") return { queryInTenantTx: async (tenantId: string, sql: string, params: unknown[]) => {
+      assert.equal(tenantId, "tenant-a");
       calls.push({ sql, params }); return { rows };
     } };
     if (name === "./lotQuality") return { usableStockSql: () => "1300" };
