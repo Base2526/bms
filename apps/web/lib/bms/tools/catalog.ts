@@ -61,6 +61,7 @@ import { shippingEstimateItems } from "./shippingEstimateInput";
 import {
   createOrder,
   recalculateOrderShipping,
+  listReorderLines,
   reorderFromOrder,
   getOrderJourney,
   listCustomerOrderStatuses,
@@ -2821,7 +2822,7 @@ const submitPaymentTool: BmsTool = {
 const reorderTool: BmsTool = {
   name: "reorder",
   description:
-    "Repeat a previous order (reserves stock again, at current prices). Use when the customer says to order the same as before. " +
+    "Repeat a previous order at current prices. Customer surface: writes nothing; the server shows the lines and waits for the customer's yes, like create_order. Use when the customer says to order the same as before. " +
     "Customer surface: never ask for or pass orderId — the customer's latest order is used automatically. Staff surface must pass orderId.",
   surfaces: ["customer", "staff"],
   permission: "order.create",
@@ -2859,18 +2860,20 @@ const reorderTool: BmsTool = {
     if (ec.surface === "customer" && !(await customerOwnsOrder(ec, orderId))) {
       return { ok: false, error: "ไม่พบออร์เดอร์นี้ในบัญชีของคุณ" };
     }
-    const r = await reorderFromOrder(
-      ec.tenantId,
-      orderId,
-      ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,
-      ec.surface === "customer" && ec.channel && ec.customerRef
-        ? { channel: ec.channel, customerRef: ec.customerRef }
-        : null,
-      ec.conversationId ?? null
-    );
-    if ((r as any).status === "CREATED") {
-      if (ec.surface === "customer") ec.createdOrderId = (r as any).orderId;
+    // The customer must see the lines at today's prices before anything is written, so this only
+    // prepares the basket. create_order owns the summary, the confirmation and the write.
+    if (ec.surface === "customer") {
+      const lines = await listReorderLines(ec.tenantId, orderId);
+      if (!lines.length) return { ok: false, error: "ไม่พบรายการสินค้าในออร์เดอร์เดิม" };
+      return createOrderTool.execute({
+        items: lines.map((line) => ({
+          sku: line.sku, size: line.size, qty: line.packCode && line.packQty ? line.packQty : line.qty,
+          ...(line.packCode && line.packQty ? { packCode: line.packCode } : {}),
+          ...(line.modifierCodes.length ? { modifierCodes: line.modifierCodes } : {}),
+        })),
+      }, ec);
     }
+    const r = await reorderFromOrder(ec.tenantId, orderId, ec.ctx?.admin?.id ?? null, null, ec.conversationId ?? null);
     return { ok: true, data: r };
   },
 };
