@@ -336,6 +336,8 @@ test("a concurrent first real order cannot race past the database lock", async (
         (result) => { changeSettled = true; return result; },
         (error) => { changeSettled = true; throw error; }
       );
+    // The refusal can arrive before COMMIT returns here, so handle it now; assert.rejects() still checks it.
+    change.catch(() => {});
 
     await new Promise((resolve) => setTimeout(resolve, 75));
     assert.equal(changeSettled, false, "the archetype write must wait for the in-flight order transaction");
