@@ -15,23 +15,35 @@ const THAI_MONTHS = [
 const ENGLISH_MONTHS = ["january", "february", "march", "april", "may", "june",
   "july", "august", "september", "october", "november", "december"];
 
-function requestedMonth(text: string, now: Date): { year: number; month: number } | null {
+// "May" and "March" are also everyday words, so they count only beside a year or a date word.
+const ENGLISH_MONTH_PATTERNS = ENGLISH_MONTHS.map((name) => {
+  const names = name === "may" ? "may" : name === "september" ? "september|sept?" : `${name}|${name.slice(0, 3)}`;
+  return name === "may" || name === "march"
+    ? new RegExp(`\\b(?:${names})\\b\\.?,?\\s*(?:of\\s+)?(?:25|20)\\d{2}|\\b(?:in|for|of|month|from|to|until|through|and)\\s+(?:${names})\\b|[-–]\\s*(?:${names})\\b|\\b(?:${names})\\s*(?:[-–]|to\\b|and\\b)`, "i")
+    : new RegExp(`\\b(?:${names})\\b`, "i");
+});
+const PERIOD_RANGE = /(?:\d+|สอง|สาม|สี่|ห้า|หก|หลาย)\s*เดือน\s*(?:ที่แล้ว|ที่ผ่านมา|ย้อนหลัง|ล่าสุด|ก่อน)|ถึงปัจจุบัน|จนถึงวันนี้|ไตรมาส|\b(?:since|to date|until (?:now|today)|(?:last|past) (?:\d+|two|three|six) months|quarter)\b/i;
+
+/** Every month and year the request names. Anything other than exactly one month needs a question. */
+function requestedMonth(text: string, now: Date): { year: number; month: number } | "many" | null {
+  if (PERIOD_RANGE.test(text)) return "many";
   const today = taxClockOf(now);
+  const relative: { year: number; month: number }[] = [];
   if (/เดือนที่แล้ว|last month/i.test(text)) {
-    return today.month === 1 ? { year: today.year - 1, month: 12 } : { year: today.year, month: today.month - 1 };
+    relative.push(today.month === 1 ? { year: today.year - 1, month: 12 } : { year: today.year, month: today.month - 1 });
   }
-  if (/เดือนนี้|this month/i.test(text)) return { year: today.year, month: today.month };
-  let month = THAI_MONTHS.findIndex((names) => names.some((name) => text.includes(name))) + 1;
-  if (!month) month = ENGLISH_MONTHS.findIndex((name) => new RegExp(`\\b${name}(?:\\b|\\.)`, "i").test(text)) + 1;
-  if (!month) {
-    const numeric = /(?:^|\D)(0?[1-9]|1[0-2])\s*[/-]\s*((?:25|20)\d{2})(?=\D|$)/.exec(text);
-    if (numeric) month = Number(numeric[1]);
-  }
-  const yearMatch = /(?:25|20)\d{2}/.exec(text);
-  if (!month || !yearMatch) return null;
-  let year = Number(yearMatch[0]);
-  if (year >= 2400) year -= 543;
-  return { year, month };
+  if (/เดือนนี้|this month/i.test(text)) relative.push({ year: today.year, month: today.month });
+  const months = new Set<number>();
+  THAI_MONTHS.forEach(([name, short], index) => {
+    if (text.includes(name) || text.includes(short.slice(0, -1))) months.add(index + 1);
+  });
+  ENGLISH_MONTH_PATTERNS.forEach((pattern, index) => { if (pattern.test(text)) months.add(index + 1); });
+  for (const numeric of text.matchAll(/(?<!\d)(0?[1-9]|1[0-2])\s*[/-]\s*(?:25|20)\d{2}(?!\d)/g)) months.add(Number(numeric[1]));
+  const years = new Set([...text.matchAll(/(?<!\d)(?:25|20)\d{2}(?!\d)/g)]
+    .map(([year]) => Number(year) >= 2400 ? Number(year) - 543 : Number(year)));
+  if (relative.length + months.size > 1 || years.size > 1) return "many";
+  if (relative.length) return relative[0];
+  return months.size && years.size ? { year: [...years][0], month: [...months][0] } : null;
 }
 
 /** Narrow deterministic path for statutory VAT exports. No month or format is inferred by the model. */
@@ -42,7 +54,8 @@ export function parseStaffTaxReportRequest(message: string, now = new Date(), lo
   if (!taxReport) return { kind: "unrelated" };
   const say = (th: string, en: string) => locale === "en" ? en : th;
 
-  const period = requestedMonth(text, now);
+  // Digits and words inside an address are never a tax period.
+  const period = requestedMonth(text.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, " "), now);
   const annual = /ประจำปี|ทั้งปี|รายปี|annual|yearly|ตลอดปี|\ball (?:of )?(?:20|25)\d{2}\b/i.test(text)
     || /ปี\s*(?:25|20)\d{2}/.test(text) && !period;
   if (annual) return { kind: "clarify", reply: say("รายงานภาษีออกได้ครั้งละหนึ่งเดือนภาษี หากต้องการทั้งปีต้องสร้างแยก 12 เดือน กรุณาระบุภาษีขายหรือภาษีซื้อ เดือนที่จะเริ่ม และรูปแบบ Excel หรือ CSV",
@@ -60,6 +73,8 @@ export function parseStaffTaxReportRequest(message: string, now = new Date(), lo
   if (excel === csv) return { kind: "clarify", reply: say("ต้องการไฟล์รายงานภาษีเป็น Excel หรือ CSV ครับ?",
     "Would you like the VAT report in Excel or CSV?") };
 
+  if (period === "many") return { kind: "clarify", reply: say("รายงานภาษีออกได้ครั้งละหนึ่งเดือนภาษี กรุณาเลือกทีละเดือน เช่น พฤศจิกายน 2569",
+    "VAT reports cover one tax month per file. Please ask for one month at a time, for example November 2026.") };
   if (!period) return { kind: "clarify", reply: say("กรุณาระบุเดือนและปีภาษีที่ต้องการ เช่น พฤศจิกายน 2569 เพื่อไม่ให้ระบบเลือกเดือนปัจจุบันแทน",
     "Please specify the tax month and year, for example November 2026, so the current month is not selected by default.") };
 

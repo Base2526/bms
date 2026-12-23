@@ -26,8 +26,9 @@ export function redactAiHistoryText(value: string, surface: "staff" | "customer"
     .replace(/https?:\/\/\S+/gi, HIDDEN)
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, HIDDEN)
     // Mask the entire identifier before the phone matcher can consume only part of it.
-    .replace(/\d(?:[ \u00a0-]?\d){12,}/g, HIDDEN)
-    .replace(/(?:\+66|0)[ -]?[0-9][0-9 -]{7,12}[0-9]/g, HIDDEN);
+    .replace(/[0-9๐-๙](?:[ \u00a0-]?[0-9๐-๙]){12,}/g, HIDDEN)
+    // 0x / 66x / +country numbers with spaces, dots, dashes or brackets. A date such as 01-12-2026 is shorter.
+    .replace(/(?<![0-9๐-๙])\(?(?:\+[0-9๐-๙]|66|๖๖|[0๐])(?:[ \u00a0().–-]{0,3}[0-9๐-๙]){8,14}/g, HIDDEN);
   const redacted = text !== original;
   const truncated = text.length > 2000;
   if (truncated) text = `${text.slice(0, 2000)} [ตัดข้อความส่วนที่เหลือ]`;
@@ -261,20 +262,26 @@ export async function listLegacyAiUsageEvents(tenantId: string, limit = 20) {
 export async function purgeAiRequestHistory(afterTenant: string | null = null) {
   const tenants = await query<{ id: string }>(`SELECT id FROM bms_tenants
     WHERE ($1::uuid IS NULL OR id>$1::uuid) ORDER BY id LIMIT 50`, [afterTenant]);
-  let deleted = 0, previousTenant = afterTenant;
+  let deleted = 0, batches = 0;
   for (const tenant of tenants.rows) {
-    const client = await getClient();
-    try {
-      await beginTenantTx(client, tenant.id);
-      const result = await client.query(`DELETE FROM bms_ai_request_history WHERE tenant_id=$1 AND id IN
-        (SELECT id FROM bms_ai_request_history WHERE tenant_id=$1 AND expires_at<=now()
-          ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED)`, [tenant.id]);
-      await client.query("COMMIT");
-      deleted += result.rowCount ?? 0;
-      if (result.rowCount === 500) return { deleted, nextTenant: previousTenant ?? "00000000-0000-0000-0000-000000000000" };
-      previousTenant = tenant.id;
-    } catch (error) { await client.query("ROLLBACK").catch(() => {}); throw error; }
-    finally { client.release(); }
+    // Schedulers refuse a repeated cursor, so a busy shop is drained here and the cursor only moves forward.
+    // Whatever a very large backlog leaves after 20 batches goes on the next daily run.
+    for (let batch = 0; batch < 20; batch++) {
+      const client = await getClient();
+      let removed = 0;
+      try {
+        await beginTenantTx(client, tenant.id);
+        const result = await client.query(`DELETE FROM bms_ai_request_history WHERE tenant_id=$1 AND id IN
+          (SELECT id FROM bms_ai_request_history WHERE tenant_id=$1 AND expires_at<=now()
+            ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED)`, [tenant.id]);
+        await client.query("COMMIT");
+        removed = result.rowCount ?? 0;
+      } catch (error) { await client.query("ROLLBACK").catch(() => {}); throw error; }
+      finally { client.release(); }
+      deleted += removed; batches++;
+      if (removed < 500) break;
+    }
+    if (batches >= 70) return { deleted, nextTenant: tenant.id };
   }
   return { deleted, nextTenant: tenants.rows.length === 50 ? tenants.rows[49].id : null };
 }

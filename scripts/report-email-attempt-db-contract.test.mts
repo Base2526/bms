@@ -26,7 +26,15 @@ test("report email claims are tenant-scoped, one attempt per file/recipient and 
     await finishAiRequest({ tenantId: tenantA, id: historyId, surface: "staff", reply: "file ready",
       status: "SUCCESS", proposalPending: true, proposalFileId: 103 });
     const actorCtx = { admin: { id: actorId } };
-    await assert.rejects(claimReportEmailAttempt(tenantB,103,to,actorCtx,historyId), /ไม่พบคำขอ AI/);
+    // History is best effort: a request id with no row in this shop must not stop a confirmed e-mail,
+    // and it can never touch or be recorded against another shop's request.
+    assert.equal(await claimReportEmailAttempt(tenantB,103,to,actorCtx,historyId), "NEW");
+    assert.equal(await claimReportEmailAttempt(tenantA,105,to,actorCtx,randomUUID()), "NEW");
+    assert.equal((await query("SELECT proposal_state FROM bms_ai_request_history WHERE id=$1",[historyId])).rows[0].proposal_state,"PENDING");
+    assert.ok((await query("SELECT request_id FROM bms_audit_log WHERE action='report.email.claim' AND tenant_id=ANY($1::uuid[])",[[tenantA,tenantB]]))
+      .rows.every((row: any) => row.request_id === null));
+    await resolveReportEmailAttempt({ tenantId: tenantA, fileId: 105, to, status: "SENT",
+      reportType: "VAT_SALES", format: "XLSX", ctx: actorCtx, historyRequestId: randomUUID() });
     await assert.rejects(claimReportEmailAttempt(tenantA,104,to,actorCtx,historyId), /ไม่พบคำขอ AI/);
     assert.equal(await claimReportEmailAttempt(tenantA,103,to,actorCtx,historyId),"NEW");
     assert.equal((await query("SELECT proposal_state FROM bms_ai_request_history WHERE id=$1",[historyId])).rows[0].proposal_state,"CONFIRMED");

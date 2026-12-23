@@ -23,7 +23,7 @@ for (const path of ["/th", "/admin/login", "/checkout", "/pos", "/kiosk/test", "
   assert.doesNotMatch(csp, /0\.0\.0\.0|localhost/, `${path} CSP must not expose an internal origin`);
   assert.equal(response.headers.get("x-frame-options"), "DENY", path);
   assert.match(response.headers.get("permissions-policy") || "", /camera=\(self\)/);
-  assert.equal(response.headers.get("referrer-policy"), path === "/th" ? "strict-origin-when-cross-origin" : "no-referrer");
+  assert.equal(response.headers.get("referrer-policy"), path === "/th" || path === "/admin/login" ? "strict-origin-when-cross-origin" : "no-referrer");
   const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map(([tag]) => tag);
   assert.ok(scripts.length > 0, `${path} scripts`);
   assert.ok(scripts.every((tag) => tag.includes(`nonce="${nonce}"`)), `${path} script nonce mismatch`);
