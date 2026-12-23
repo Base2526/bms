@@ -893,9 +893,9 @@ feature enabled with a test-only secret and HTTPS public origin. Both smokes blo
 These checks do not prove SQL execution: run `db tax-sales-report` and `db tax-backoffice-guards`
 against a restored disposable local database before deploying.
 
-ตอนนี้ (นับ 2026-11-24 บน `recheck/full-system-2026-11-24`): **537 ไฟล์ที่ตัวรันหยิบ** = pure **419 ไฟล์** (381 ชั้นบนสุดของ
-`scripts/` รวม `retail-local-migration-checksum.test.mjs` + 37 ใน `scripts/ai-eval/` + 1 ใน `scripts/infra/`)
-+ DB **118 ไฟล์** (ทั้งหมดอยู่ชั้นบนสุดของ `scripts/`)
+ตอนนี้ (นับ 2026-12-22 บน `codex/release-blockers-20261222`): **652 ไฟล์ที่ตัวรันหยิบ** = pure **506 ไฟล์** (466 ชั้นบนสุดของ
+`scripts/` + `retail-local-migration-checksum.test.mjs` + 37 ใน `scripts/ai-eval/` + 2 ใน `scripts/infra/`)
++ DB **146 ไฟล์** (ทั้งหมดอยู่ชั้นบนสุดของ `scripts/`)
 
 ผลรัน `npm run gate` 2026-11-24 (`6bda5848`): **3,962 เทส — 3,956 ผ่าน · 0 แดง · 6 ข้าม** · build 149 หน้า · `exit=0` ·
 ชุด DB ทุกไฟล์เขียวบนฐาน throwaway ที่ชื่อตรงกับ guard ของไฟล์นั้น (ดู [system-recheck-2026-11-24.md](../docs/architecture/system-recheck-2026-11-24.md)) ·
@@ -909,7 +909,7 @@ against a restored disposable local database before deploying.
 ตัวรัน `scripts/run-contract-tests.mjs` เดินหาไฟล์เอง: `*.test.mts` ชั้นบนสุดของ `scripts/` +
 โฟลเดอร์ย่อย `ai-eval/` และ `infra/` + `retail-local-migration-checksum.test.mjs` (`scripts/testing/`
 ไม่ถูกเดิน) · ชื่อมี `-db-contract` = โหมด db ที่เหลือ = โหมด pure · ตัวรันพิมพ์จำนวนไฟล์ของโหมดเป็น
-บรรทัดแรก (`[gate] โหมด pure — 419 ไฟล์`) · `run-contract-tests.mjs <mode> --list` พิมพ์รายชื่อไฟล์ของ
+บรรทัดแรก (`[gate] โหมด pure — 506 ไฟล์`) · `run-contract-tests.mjs <mode> --list` พิมพ์รายชื่อไฟล์ของ
 โหมดนั้นเป็น JSON และ `run-contract-tests.mjs <mode> zzz-nope` บอกจำนวนไฟล์ของโหมดนั้นตอนกรองไม่ตรง
 
 > **ตัวเลขนี้เก่าได้เร็ว** — นับใหม่ก่อนอ้าง (ตรงกับวิธีที่ตัวรันแยกโหมด):
@@ -952,7 +952,22 @@ cd apps/web && npm run gate
 
 `gate` = `release:features:check` → `regression:inventory` → `typecheck` → `test:pure` → `build` → `browser:pr --skip-build` (นิยามอยู่ใน `apps/web/package.json`; ติดตั้ง Chromium/Firefox ตามหัวข้อ Browser smoke ก่อน)
 **รันก่อน merge ทุกครั้ง** · CI (`.github/workflows/gate.yml`) รันชุดเดียวกันนี้ต่อ PR
-**ไม่มี job ของเทส DB ใน CI** เพราะสร้างฐานใหม่จาก `db/migrations` ไม่ได้ (ดู `CLAUDE.local.md`)
+เทส DB ไม่อยู่ใน `npm run gate` แต่ CI มี job `database` แยกที่รันครบทุกไฟล์ต่อ PR ด้วยคำสั่งเดียวกับที่รันเองได้:
+
+### `npm run test:db:suite` — เทส DB ทุกไฟล์ในคำสั่งเดียว
+
+```bash
+cd apps/web && npm run test:db:suite                  # ทุกไฟล์ (ประมาณ 5 นาที)
+cd apps/web && npm run test:db:suite -- loyalty pos   # เฉพาะไฟล์ที่ชื่อมีคำเหล่านี้
+cd apps/web && npm run test:db:suite -- --keep        # เก็บ container ไว้ แล้วรันซ้ำเร็ว ๆ ด้วย --reuse
+cd apps/web && npm run test:db:suite -- --stop        # ลบ container ที่ --keep ทิ้งไว้
+```
+
+ต้องมี Docker อย่างเดียว ไม่ต้องมี dump หรือ secret · ตัวรันเปิด Postgres ของตัวเอง สร้าง schema จากศูนย์ ตรวจ readiness
+เติมร้านสมมุติ แล้วให้แต่ละไฟล์ใช้ฐานสำเนาของตัวเอง · ใช้พอร์ต `5433`, `5544`, `5547` และ `55453` บน loopback
+จึงรันพร้อม `bms-postgres-realtime-test` ไม่ได้ · log รายไฟล์อยู่ใน `.test-output/db-suite/` ·
+ปรับจำนวนไฟล์ที่รันพร้อมกันด้วย `BMS_DB_SUITE_WORKERS` (ค่าเริ่มต้น 6) ·
+`freemium-restored-db-contract` ถูกข้ามเพราะต้องใช้สำเนา restore ของฐานจริง
 
 `gate` หยุดที่ขั้นแรกที่ล้ม — เห็น `tsc` แดงแปลว่าเทสยังไม่ได้รันเลย ไม่ใช่ว่าเทสผ่าน
 
@@ -973,7 +988,7 @@ cd apps/web && npm run test:pure
 ### ผ่าน (สิ่งที่จะได้เห็นบนจอ)
 
 ตัวอย่างนี้มาจากรอบ 2026-09-07 ตอนชุดยังมี 80 ไฟล์ — **รูปแบบยังเหมือนเดิม แต่ตัวเลขปัจจุบันดูหัวไฟล์นี้**
-(รอบ 2026-11-24 มี 419 ไฟล์):
+(รอบ 2026-12-22 มี 506 ไฟล์):
 
 ```
 [gate] โหมด pure — 80 ไฟล์
@@ -1240,7 +1255,7 @@ node scripts/run-contract-tests.mjs db   restaurant-request
 
 > **ทำไมต้องใช้ทางนี้กับชุด DB**: `npx tsx --test <ไฟล์>` ตรง ๆ **ข้ามด่านตรวจ host ทั้งหมด**
 > และตอนนับเมื่อ 2026-09-07 **34 จาก 36 ไฟล์ของชุด DB ไม่มีด่านของตัวเอง** (มีแค่
-> `restaurant-request-db-contract` ที่ assert `local test DB required`) — ตอนนี้ชุด DB มี 67 ไฟล์ และ
+> `restaurant-request-db-contract` ที่ assert `local test DB required`) — ตอนนี้ชุด DB มี 146 ไฟล์ และ
 > **ยังไม่ได้นับใหม่ว่าตัวไหนมีด่านของตัวเอง** (บางตัวที่เพิ่มทีหลัง เช่น `customer-answer-evidence-db-contract`
 > ต้องการ `BMS_EVIDENCE_DISPOSABLE_DB=1` + ฐานแยกของตัวเอง) — ชุดนี้เขียนจริงลงฐาน · ผ่านตัวรันกลางแล้วได้ทั้ง
 > ด่าน host และ shim ครบ:
@@ -1571,8 +1586,8 @@ workflow เดียวกันรัน `go test` ของ `apps/retail-loca
 - `CLAUDE.local.md` § ประตูก่อน merge/deploy — คำสั่งเต็มของเทส DB และของค้างต่อฟีเจอร์
 - `docs/architecture/realtime-test-database.md` — วิธีรันชุด DB ของ `realtime-*-db-contract`
   ซึ่งต้องมี migration `9.70`–`9.74` (ต้องใช้ **คนละ instance** สำหรับ production-like rollout
-  เพราะ role ของ dispatcher เป็นระดับ cluster และต้อง restore จาก dump เพราะสร้างฐานเปล่าจาก
-  `db/migrations` ไม่ได้) · **จดจำนวนที่ผ่าน/แดงก่อน apply ไว้เป็น baseline เสมอ**
+  เพราะ role ของ dispatcher เป็นระดับ cluster และต้อง restore จาก dump เพราะฐานที่สร้างจากศูนย์
+  ไม่มีข้อมูลเก่าของ production) · **จดจำนวนที่ผ่าน/แดงก่อน apply ไว้เป็น baseline เสมอ**
 
 
 ### Tax document controls (10.60)

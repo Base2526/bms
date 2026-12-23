@@ -104,7 +104,7 @@ Manual refresh displays current progress. Full scope, limitations and rollout:
 
 | Type | Meaning |
 | --- | --- |
-| `STOCK_IN` | Manual adjustment increase, or receiving a Purchase Order |
+| `STOCK_IN` | Manual adjustment increase, receiving a Purchase Order, or opening stock (note `OPENING:<document>`) |
 | `STOCK_OUT` | Manual adjustment decrease |
 | `RESERVE` | Order created (reserve stock) |
 | `RELEASE` | Order cancelled or auto-released (return reservation) |
@@ -124,6 +124,41 @@ so the loss is visible in product stock totals and transfer history without bein
 sellable or company-held stock. Generic manual adjustments still record as plain
 `STOCK_IN`/`STOCK_OUT`; `DAMAGED` remains a future reporting-specific type rather than a live schema
 value today.
+
+An admin manual adjustment can carry a reason. It is stored in the movement note as
+`REASON:<CODE> · detail` (`lib/bms/stockAdjustReasons.ts`): stock used in the shop, sold outside BMS,
+samples, corrections. A sale made outside BMS is never recorded as an order, and forecasts do not see it.
+
+### Variant spelling in stock work
+
+Selling and receiving find a balance by the exact variant code in the catalog. Manual adjustments, reorder
+points, counts, transfers, demand records and stock policies used to upper-case the code first, so working on
+`60 ml` created a second row, `60 ML`, that nothing sold from. They now use the catalog's own spelling
+(`resolveStockVariantCodeInTx`). An exact match wins, and a code the catalog has never seen is still upper-cased.
+Purchase orders follow the same rule when they are created, except that a code the catalog has never seen is kept as
+typed. Two spellings of one variant in one order are refused. Orders created before this keep the size they were saved with.
+
+Rows that were already split are not merged, because only a person can say which figure is real. This read-only
+query lists them:
+
+```sql
+SELECT tenant_id, location_id, product_sku, array_agg(size || ' = ' || current_stock || ' (reserved ' || reserved_stock || ')')
+  FROM bms_inventory
+ GROUP BY tenant_id, location_id, product_sku, lower(size)
+HAVING COUNT(*) > 1;
+```
+
+To fix one, count the shelf, then adjust each spelling to its real figure. Lot-tracked products need the lot
+workflow. Cancel and restart a draft count or transfer that was opened on the upper-case twin before the upgrade.
+
+### Opening stock and stock-first shops (`10.177`)
+
+`/admin/opening-stock` records what a branch really has before a variant has any stock history. It is
+separate from product import, which never moves stock, and from counts, which correct a known balance.
+Each document posts completely or not at all, once per branch and variant, with a retry key. The page is
+listed only for shops that chose their modules. Products can be saved with no selling price; that is not
+a price of 0, and they cannot be sold. Full rules, Local/Cloud differences and the cutover checklist:
+[stock-first-onboarding-th.md](stock-first-onboarding-th.md).
 
 ## Multi-branch visibility and policy
 

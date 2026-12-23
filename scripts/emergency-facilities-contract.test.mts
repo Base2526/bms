@@ -85,7 +85,10 @@ test("composer has no imports and settings have no geolocation or AI dependency"
   const service = read("apps/web/lib/bms/emergencyFacilities.ts");
   assert.match(service, /Promise\.race/);
   assert.match(service, /setTimeout\(\(\) => resolve\(\[\]\), 500\)/);
-  assert.doesNotMatch(read("scripts/schemaReadiness.mts"), /bms_emergency_facilities/);
+  // The reply works without the table, so the deploy check must not require it. The generated SQL is
+  // the check itself; the source may name the file only in the list of written exemptions.
+  assert.doesNotMatch(read("db/checks/schema-readiness.sql"), /bms_emergency_facilities/);
+  assert.doesNotMatch(read("scripts/schemaReadiness.mts").split("export const READINESS_EXEMPTIONS")[0], /bms_emergency_facilities/);
 });
 test("migration and adapters keep tenant, branch, audit and human confirmation boundaries", () => {
   const sql = read("db/migrations/10.46__bms_emergency_facilities.sql");

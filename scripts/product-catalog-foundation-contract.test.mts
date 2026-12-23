@@ -131,7 +131,7 @@ test("P2 workflows keep copied and imported products as drafts", () => {
   assert.match(products, /requestedVariants \?\? \(isNew \? \["STD"\] : null\)/);
   assert.match(importService, /validateProductConfigurationFields\(row\)/);
   assert.match(importer, /parseProductImportWorkbook/);
-  assert.match(source("apps/web/lib/bms/productImportWorkbook.ts"), /parseProductImportWorksheet\(aoa\)/);
+  assert.match(source("apps/web/lib/bms/productImportWorkbook.ts"), /parseProductImportWorksheet\(aoa, options\)/);
   assert.match(importTemplate, /"รูปแบบสินค้า"/);
   assert.match(importTemplate, /"ช่องทางขาย"/);
 });

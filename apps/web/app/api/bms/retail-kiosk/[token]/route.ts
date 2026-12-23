@@ -3,7 +3,7 @@ import { checkRestaurantKioskRateLimit } from "@/lib/bms/restaurantKioskEdge";
 import { readRestaurantKioskJson } from "@/lib/bms/restaurantKioskRequestBody";
 import { RetailKioskError, retailKioskMenu, retailKioskScope, retailKioskStatus, submitRetailKiosk } from "@/lib/bms/retailKiosk";
 import { publicErrorMessage } from "@/lib/publicErrorMessage";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,10 +18,13 @@ async function admitted(token: string, action: string, ceiling: number) {
     error: result.status === 503 ? "จอไม่พร้อมใช้งาน กรุณาติดต่อพนักงาน" : "กรุณารอสักครู่แล้วลองใหม่",
   }, { status: result.status, headers: { "retry-after": String(result.retryAfter) } });
 }
-function failed(error: unknown) {
-  if (!(error instanceof RetailKioskError)) return NextResponse.json({
-    code: "SERVER_UNAVAILABLE", error: "จอไม่พร้อมใช้งาน กรุณาติดต่อพนักงาน",
-  }, { status: 503, headers: { "retry-after": "1" } });
+function failed(error: unknown, route: string, req: NextRequest) {
+  if (!(error instanceof RetailKioskError)) {
+    reportRouteFailure(route, error, req);
+    return NextResponse.json({
+      code: "SERVER_UNAVAILABLE", error: "จอไม่พร้อมใช้งาน กรุณาติดต่อพนักงาน",
+    }, { status: 503, headers: { "retry-after": "1" } });
+  }
   return NextResponse.json({ code: error.code,
     error: publicErrorMessage(error, "จอไม่พร้อมใช้งาน กรุณาติดต่อพนักงาน") },
     { status: error.code === "UNAVAILABLE" ? 410 : error.code === "INVALID" ? 400 : 409,
@@ -41,7 +44,7 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
     }
     return NextResponse.json(await retailKioskMenu(token), { headers: { "cache-control": "no-store" } });
   }
-  catch (error) { return failed(error); }
+  catch (error) { return failed(error, "GET /api/bms/retail-kiosk/[token]", req); }
 }
 async function handlePOST(req: NextRequest, { params }: RouteContext) {
   const token = (await params).token;
@@ -63,7 +66,7 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
     const result = await submitRetailKiosk({ token, idempotencyKey: body.idempotencyKey, items: body.items });
     return NextResponse.json(result, { status: result.replayed ? 200 : 201,
       headers: { "cache-control": "no-store" } });
-  } catch (error) { return failed(error); }
+  } catch (error) { return failed(error, "POST /api/bms/retail-kiosk/[token]", req); }
 }
 export const GET = withRouteErrorLog("GET /api/bms/retail-kiosk/[token]", handleGET);
 export const POST = withRouteErrorLog("POST /api/bms/retail-kiosk/[token]", handlePOST);

@@ -188,6 +188,7 @@ async function handleDELETE(req: NextRequest) {
         WHERE p.sku LIKE 'FAKE-%' AND p.tenant_id = $1
           AND NOT EXISTS (SELECT 1 FROM bms_order_items oi WHERE oi.tenant_id = p.tenant_id AND oi.product_sku = p.sku)
           AND NOT EXISTS (SELECT 1 FROM bms_purchase_order_items pi WHERE pi.tenant_id = p.tenant_id AND pi.product_sku = p.sku)
+          AND NOT EXISTS (SELECT 1 FROM bms_opening_stock_lines ol WHERE ol.tenant_id = p.tenant_id AND ol.product_sku = p.sku)
         RETURNING p.sku`,
       [tenantId]
     );

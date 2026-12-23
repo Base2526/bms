@@ -32,7 +32,9 @@ export async function getPublishedUiJourneyReview(auth: PlatformAuth, id: string
 export async function getPublishedUiJourneyAsset(auth: PlatformAuth, id: string, path: string) {
   requirePlatform(auth);
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const safePath = assetPath(path);
+  let safePath: string;
+  // A malformed path is a missing asset, not a system failure worth an error log.
+  try { safePath = assetPath(path); } catch { return null; }
   const result = await query<{ mime_type: string; bytes: Buffer; sha256: string }>(
     `SELECT a.mime_type, a.bytes, a.sha256 FROM bms_ui_journey_assets a
        JOIN bms_ui_journey_reviews r ON r.id = a.review_id

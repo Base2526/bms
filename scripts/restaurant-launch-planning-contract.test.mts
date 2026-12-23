@@ -92,6 +92,8 @@ test("launch planning schema and GraphQL contract are tenant-scoped and server-a
   assert.match(migration, /-- ROLLBACK:/);
   assert.match(service, /beginTenantTx\(client, args\.tenantId, \{ editorId: args\.actorId \}\)/);
   assert.match(service, /pg_advisory_xact_lock\(hashtextextended/);
+  // bms_app has no UPDATE on the append-only request table, so a row lock there refuses every save.
+  assert.doesNotMatch(service, /FROM bms_restaurant_launch_requests[^`]*FOR (?:NO KEY )?(?:UPDATE|SHARE)/);
   assert.match(service, /bms_audit_log/);
   assert.match(resolvers, /requirePermission\(ctx, "product\.edit"\)/);
   assert.match(resolvers, /requirePermission\(ctx, "report\.view"\)/);

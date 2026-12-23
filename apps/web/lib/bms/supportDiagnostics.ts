@@ -675,7 +675,8 @@ type ClaimedExpiredBundle = {
   tenant_id: string;
   file_id: number;
   relpath: string | null;
-  claimed_at: Date;
+  /** Text on purpose: a JS Date drops the microseconds and would never match the claim again. */
+  claimed_at: string;
 };
 
 /**
@@ -707,7 +708,7 @@ export async function purgeExpiredSupportBundles(limit = 100) {
           WHERE b.id = c.id
           RETURNING b.id, b.tenant_id, b.file_id, b.cleanup_claimed_at
        )
-       SELECT c.id, c.tenant_id, c.file_id, f.relpath, c.cleanup_claimed_at AS claimed_at
+       SELECT c.id, c.tenant_id, c.file_id, f.relpath, c.cleanup_claimed_at::text AS claimed_at
          FROM claimed c
          LEFT JOIN files f ON f.id = c.file_id AND f.tenant_id = c.tenant_id`,
       [safeLimit]
@@ -731,7 +732,7 @@ export async function purgeExpiredSupportBundles(limit = 100) {
            UPDATE bms_support_bundles
               SET status = 'PURGED', file_id = NULL, purged_at = now(), cleanup_claimed_at = NULL
             WHERE id = $1 AND tenant_id = $2 AND status = 'SENT'
-              AND cleanup_claimed_at = $3
+              AND cleanup_claimed_at = $3::timestamptz
             RETURNING id
          ), updated_file AS (
            UPDATE files
@@ -747,7 +748,7 @@ export async function purgeExpiredSupportBundles(limit = 100) {
       failed += 1;
       await query(
         `UPDATE bms_support_bundles SET cleanup_claimed_at = NULL
-          WHERE id = $1 AND tenant_id = $2 AND status = 'SENT' AND cleanup_claimed_at = $3`,
+          WHERE id = $1 AND tenant_id = $2 AND status = 'SENT' AND cleanup_claimed_at = $3::timestamptz`,
         [row.id, row.tenant_id, row.claimed_at]
       ).catch(() => undefined);
       console.error("[supportDiagnostics] expired bundle purge failed", { bundleId: row.id, error });

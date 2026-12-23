@@ -617,6 +617,7 @@ debit note increases it (`lib/bms/expenseAdjustments.ts`).
 | Module | Tables | Key migration |
 | --- | --- | --- |
 | Products & Inventory | `bms_products`, `bms_product_images`, `bms_inventory`, `bms_stock_movements`, `bms_product_categories`, `bms_product_bundle_items`, `bms_product_stock_policies`, `bms_product_recipes`, `bms_product_recipe_items`, `bms_product_modifiers`, `bms_product_modifier_items`, `bms_product_menu_unavailability`, `bms_order_item_stock_consumption`, `bms_inventory_wastage` (+ `bms_order_stock_lines` view) | `3.2`, `5.9`, `6.0`, `6.5`, `7.33` (AI discovery indexes), `8.8` (`9.3` repair), `9.40`–`9.41`, `9.55`, `10.43` (allergen/dietary declarations), `10.44` (`medicine_label`) |
+| Stock-first onboarding | `bms_products.selling_price_unset`, `bms_business_module_settings`, `bms_opening_stock_documents`, `bms_opening_stock_lines` | `10.177` |
 | Orders | `bms_orders`, `bms_order_items` | `3.3`, `3.5`, `7.21` (discount columns), `7.86` (pack snapshot), `9.21` (pack-aware line uniqueness), `9.22` (receipt price snapshot), `9.23` (pricing-rule snapshot), `9.24` (snapshot provenance), `10.13` (exact sale-line amount) |
 | Coupons | `bms_coupons`, `bms_customer_coupon_wallet` | `7.21`, `7.25` |
 | CRM | `bms_customers`, `bms_customer_identities`, `bms_customer_addresses` | `3.6` |
@@ -625,7 +626,7 @@ debit note increases it (`lib/bms/expenseAdjustments.ts`).
 | POS & tax | `bms_locations`, `bms_inventory_lots`, `bms_stock_transfer_item_lots`, `bms_product_packs`, `bms_product_price_tiers`, `bms_pos_devices`, `bms_pos_shifts`, `bms_pos_purchase_receipts`, `bms_pos_expenses`, `bms_pos_petty_cash_wallets`, `bms_pos_petty_cash_ledger`, `bms_order_item_lots`, `bms_pos_returns`, `bms_pos_return_items`, `bms_pos_return_item_lots`, `bms_pos_refund_allocations`, `bms_store_credits`, `bms_store_credit_ledger`, `bms_pos_deposits`, `bms_ar_accounts`, `bms_ar_invoices`, `bms_ar_receipts`, `bms_ar_ledger`, `bms_tax_documents`, `bms_expense_documents`, `bms_tenant_vat_settings`, `bms_etax_submissions`, `bms_tax_invoice_requests`, `bms_tax_request_submissions`, `bms_tax_request_emails` (+ supplier credit/debit-note columns on expense documents; `users.pos_only`, per-size pack and wholesale-price columns, cross-size wholesale scope/percentage, credit-note/cash-rounding columns; scanner protocol columns on POS devices; deposit, drawer-movement, expense, and PO-receipt idempotency; `CREDIT` added to payment/refund methods; preferred split-refund method; return/refund event-shift attribution; sale/receiving branch and source/destination lot attribution for returns and transfers; `10.163` adds hashed request key/payload identity to store-credit issuance; `10.171` adds return request hashes) | `7.84`–`10.11` (`9.4` repair), `10.37` (supplier VAT notes), `10.38`–`10.39` (receipt-QR tax-invoice requests), `10.58` (tax-request email outbox), `10.107` (transfer-lot provenance), `10.163` (store-credit retry identity), `10.171` (return retry identity) |
 | Shipping | `bms_shipments`, `bms_shipment_tracking_events` | `5.4`, `7.76`, `7.77` |
 | Omnichannel Inbox | `bms_conversations`, `bms_messages`, `bms_conversation_notes`, `bms_conversation_note_mentions`, `bms_channel_inbound_jobs` (Facebook/Instagram durable inbound queue) | `5.5`, `7.18`, `7.51` (read/search indexes), `10.104` (inbound jobs + `bms_tenant_channels.webhook_verify_token`/`external_account_id`), `10.108` (bounded `event_meta`), `10.118` (tenant/editor-checked self-availability function) |
-| Restock follow-up | `bms_restock_subscriptions`, `bms_restock_deliveries` (`consent_message_hash` holds a non-PII fingerprint of the customer opt-in) | `7.41`, `10.170` (fail-closed RLS), `10.172` (consent evidence) |
+| Restock follow-up | `bms_restock_subscriptions`, `bms_restock_deliveries` (`consent_message_hash` holds a non-PII fingerprint of the customer opt-in) | `7.41`, `10.176` (fail-closed RLS), `10.172` (consent evidence) |
 | Multi-tenant / RBAC | `bms_tenants`, `bms_tenant_channels`, `bms_role_permissions`, `bms_plans`, `bms_audit_log` | `4.0`–`5.1`, `5.7`, `5.8`, `7.78` |
 | Channel Health | `bms_channel_health_log` (+ columns on `bms_tenant_channels`) | `6.4` |
 | Store profile / AI policy | `bms_store_profile`, `bms_store_capabilities` | `6.9`, `7.17`, `7.30`, `9.39` (receipt language), `9.40`, `9.43`, `10.90` (customer-display welcome background) |
@@ -894,8 +895,30 @@ drawer are the two classic retail leaks), `pos.shift.report` for `Manager`/`Sale
 can still perform a void or a cash-out, but with a supervisor's PIN at that moment rather than by
 holding the permission.
 
-`10.170` replaces the legacy transfer, count, transfer-lot, and restock policies with fail-closed
-tenant checks when `bms.tenant_id` is missing. It does not backfill or expose any rows.
+`10.177` is additive. `bms_products.selling_price_unset` (default `FALSE`) means "no selling price yet"
+only while `price` is 0. `bms_business_module_settings` holds one display choice per shop; no row means
+the full menu. `bms_opening_stock_documents`/`_lines` are append-only for `bms_app` (SELECT/INSERT), and
+every line points at its `STOCK_IN` movement. All three tables use fail-closed RLS. Product reads need the
+column, so apply it before deploying the code. Rules and rollback:
+[stock-first-onboarding-th.md](../business/stock-first-onboarding-th.md).
+
+`10.176` replaces the legacy transfer, count, transfer-lot, and restock policies with fail-closed
+tenant checks when `bms.tenant_id` is missing. It does not backfill or expose any rows. It was first
+merged as `10.170__bms_inventory_restock_rls_fail_closed.sql`, colliding with
+`10.170__bms_pos_pairing_codes.sql`; the SQL is unchanged. The Retail Local runner recognizes only that
+exact old SQL (LF or CRLF), renames the ledger row and keeps `applied_at`. On a manually managed database,
+`10.170` alone proves neither file ran: check `to_regclass('public.bms_pos_pairing_codes')` for pairing and
+the policies below for RLS, then run whichever is missing. `10.176` is rerunnable and needs `7.98`, `7.41`
+and `10.107` first.
+
+```sql
+SELECT tablename, policyname, qual, with_check FROM pg_policies
+ WHERE schemaname = 'public'
+   AND tablename IN ('bms_stock_transfers','bms_stock_transfer_items','bms_stock_counts',
+                     'bms_stock_count_items','bms_stock_transfer_item_lots',
+                     'bms_restock_subscriptions','bms_restock_deliveries');
+-- Applied when every qual/with_check uses NULLIF(...) and none uses COALESCE(..., tenant_id).
+```
 
 **Inter-branch transfers & stock counts (`7.98__bms_stock_transfers_and_counts.sql`)** — `7.84` added
 `bms_locations` and `bms_inventory.location_id`, but there was no way to move goods between branches and

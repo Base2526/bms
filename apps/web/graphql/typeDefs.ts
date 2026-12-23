@@ -1700,6 +1700,8 @@ export const typeDefs = /* GraphQL */ `
     bmsStoreProfile: BmsStoreProfile!   # ข้อมูลร้าน + ค่าส่ง (สำหรับหน้า Settings)
     bmsOnboardingProgress: BmsOnboardingProgress!
     bmsGoLiveReadiness: [BmsGoLiveReadinessCheck!]!
+    """Which modules the shop chose to see. Display only; null when it could not be read."""
+    bmsBusinessModules: BmsBusinessModules
     bmsStoreCapabilities: [BmsStoreCapability!]!
     bmsKitchenBoardEnabled: Boolean!
     bmsWastageEnabled: Boolean!
@@ -2497,6 +2499,8 @@ export const typeDefs = /* GraphQL */ `
     name: String!
     active: Boolean!
     price: Float!
+    """10.177 — true = the shop has not set a selling price (price is 0 but it is not free)."""
+    sellingPriceUnset: Boolean!
     keywords: [String!]!
     barcode: String
     imageUrl: String
@@ -2588,6 +2592,8 @@ export const typeDefs = /* GraphQL */ `
     sku: String!
     name: String!
     price: Float!
+    """true = no selling price yet; price must be 0. An existing price is kept."""
+    selling_price_unset: Boolean
     keywords: [String!]
     active: Boolean
     barcode: String
@@ -2633,6 +2639,8 @@ export const typeDefs = /* GraphQL */ `
     sku: String!
     name: String!
     price: Float!
+    """true = no selling price yet; price must be 0. An existing price is kept."""
+    selling_price_unset: Boolean
     keywords: [String!]
     active: Boolean
     barcode: String
@@ -4820,6 +4828,15 @@ export const typeDefs = /* GraphQL */ `
     dismissedAt: String
     lastSeenAt: String
   }
+  type BmsBusinessModules {
+    """false = the shop never chose, so nothing is hidden."""
+    configured: Boolean!
+    selected: [String!]!
+    """Modules that already hold data. They stay visible whatever is selected."""
+    inUse: [String!]!
+    """null while not configured."""
+    effective: [String!]
+  }
   type BmsGoLiveReadinessCheck {
     code: String!
     status: String!
@@ -5991,6 +6008,8 @@ export const typeDefs = /* GraphQL */ `
     bmsDeactivateEmergencyFacility(id: ID!, confirmed: Boolean!): Boolean!
     bmsUpsertStoreProfile(input: BmsStoreProfileInput!): BmsStoreProfile!   # ตั้งค่าข้อมูลร้าน/ค่าส่ง
     bmsUpdateOnboardingProgress(completed: [String!], skipped: [String!], dismissed: Boolean): BmsOnboardingProgress!
+    """Display only: never changes permissions, stock or data. null = show the full menu again."""
+    bmsSetBusinessModules(modules: [String!]): BmsBusinessModules!
     bmsUpsertStoreCapability(capability: String!, enabled: Boolean!, config: JSON): BmsStoreCapability!
     bmsResetStoreCapability(capability: String!): BmsStoreCapability!
     bmsUpsertProductStockPolicy(input: BmsProductStockPolicyInput!): BmsProductStockPolicy!

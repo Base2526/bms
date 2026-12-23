@@ -24,6 +24,8 @@ import Link from "next/link";
 import GuideLinks from "@/components/learning/GuideLinks";
 import { useI18n } from "@/lib/i18nContext";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
+import { showsStockInsights } from "@/lib/bms/businessModuleCatalog";
 import styles from "./dashboard.module.css";
 import DashboardActions from "@/components/dashboard/DashboardActions";
 import SourceActionQueue from "@/components/dashboard/SourceActionQueue";
@@ -225,6 +227,8 @@ export default function Page() {
   const uiText = useUiText();
   const { t, lang } = useI18n();
   const { can, loading: permsLoading } = useBmsPermissions();
+  // A shop that has not chosen its modules keeps every card.
+  const showInsights = showsStockInsights(useBusinessModules().effective);
   const canViewReports = can("report.view");
   const canManageActions = can("action.manage");
   const shouldSkipReportQueries = permsLoading || !canViewReports;
@@ -554,7 +558,7 @@ export default function Page() {
         )}
 
         <Row gutter={[8, 8]} style={{ marginBottom: 8 }}>
-          <Col xs={12} xl={6}>
+          {showInsights && <><Col xs={12} xl={6}>
             <KpiCard
               title={t("admin_dashboard.q2_kpi_stockout")}
               value={t("admin_dashboard.kpi_items_unit", { n: inventoryAction?.summary?.stockoutWithin7DaysCount ?? 0 })}
@@ -569,7 +573,7 @@ export default function Page() {
               hint={t("admin_dashboard.q2_kpi_purchase_hint", { qty: inventoryAction?.summary?.totalSuggestedQty ?? 0 })}
               icon={<ShoppingCartOutlined />}
             />
-          </Col>
+          </Col></>}
           <Col xs={12} xl={6}>
             <KpiCard
               title={t("admin_dashboard.q2_kpi_out_of_stock")}
@@ -578,7 +582,7 @@ export default function Page() {
               icon={<InboxOutlined />}
             />
           </Col>
-          <Col xs={12} xl={6}>
+          {showInsights && <Col xs={12} xl={6}>
             <KpiCard
               title={t("admin_dashboard.q2_kpi_window")}
               value={t("admin_dashboard.q2_kpi_window_value", {
@@ -588,11 +592,11 @@ export default function Page() {
               hint={t("admin_dashboard.q2_kpi_window_hint")}
               icon={<ClockCircleOutlined />}
             />
-          </Col>
+          </Col>}
         </Row>
 
         <div className={styles.inventoryGrid}>
-            <Card
+            {showInsights && <><Card
               title={t("admin_dashboard.stockout_risk_title")}
               loading={loading}
               style={{ borderRadius: 10, height: "100%" }}
@@ -668,7 +672,7 @@ export default function Page() {
                   }}>{t("admin_dashboard.set_policy")}</Button> },
                 ]}
               />
-            </Card>
+            </Card></>}
             <Card
               title={t("admin_dashboard.low_stock_focus_title")}
               loading={loading}
@@ -713,12 +717,12 @@ export default function Page() {
             </Card>
         </div>
         <Row gutter={[8,8]} style={{ marginTop: 8 }}>
-          <Col xs={24} lg={12}><Card title={t("admin_dashboard.slow_stock_title")} className={styles.compactCard}><Table rowKey={(r:any)=>`${r.locationId}-${r.sku}-${r.size}`} size="small" pagination={false} scroll={{ x: 560 }} dataSource={inventoryAction?.slowMoving || []} columns={[
+          {showInsights && <Col xs={24} lg={12}><Card title={t("admin_dashboard.slow_stock_title")} className={styles.compactCard}><Table rowKey={(r:any)=>`${r.locationId}-${r.sku}-${r.size}`} size="small" pagination={false} scroll={{ x: 560 }} dataSource={inventoryAction?.slowMoving || []} columns={[
             { title:t("admin_dashboard.col_product"), render:(_:any,r:any)=>`${r.name} · ${r.locationName} · ${r.size}` },
             { title:t("admin_dashboard.col_available"), dataIndex:"available", align:"right" },
             { title:t("admin_dashboard.col_classification"), dataIndex:"classification", render:(v:string)=><Tag color={v === "DEAD" ? "red" : "orange"}>{v}</Tag> },
             { title:t("admin_dashboard.col_recommended_action"), dataIndex:"recommendedAction", render:(v:string)=>recommendationText(v) },
-          ]} /></Card></Col>
+          ]} /></Card></Col>}
           <Col xs={24} lg={12}><Card title={t("admin_dashboard.expiring_lots_title")} className={styles.compactCard}><Table rowKey={(r:any)=>`${r.locationId}-${r.sku}-${r.size}-${r.lotNo}`} size="small" pagination={false} scroll={{ x: 640 }} dataSource={inventoryAction?.expiringLots || []} columns={[
             { title:t("admin_dashboard.col_product"), render:(_:any,r:any)=>`${r.name} · ${r.locationName} · ${r.size}` },
             { title:t("admin_dashboard.col_lot"), dataIndex:"lotNo" },

@@ -97,6 +97,7 @@ test("admin sessions deny login and reuse when Redis cannot verify revocation", 
 test("admin logout never reports success or clears the retriable cookie when revocation fails", async () => {
   const cleared: unknown[] = [];
   const events: unknown[] = [];
+  const reported: unknown[] = [];
   const route = loadLogoutRoute({
     "next/server": { NextResponse: { json: (body: unknown, options?: { status?: number }) => ({
       body, status: options?.status ?? 200, cookies: { set: (...args: unknown[]) => cleared.push(args) },
@@ -104,12 +105,14 @@ test("admin logout never reports success or clears the retriable cookie when rev
     "next/headers": { cookies: async () => ({ get: () => ({ value: "signed-test-token" }) }) },
     "@/lib/auth/token": { ADMIN_COOKIE: "ADMIN_COOKIE", verifyTokenString: () => ({ id: "123", jti: "jti-test" }) },
     "@/lib/redisSession": { revokeAdminSession: async () => { throw new Error("Redis unavailable"); } },
-    "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
+    "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler,
+      reportRouteFailure: (name: unknown) => { reported.push(name); } },
     "@/lib/bms/securityEvents": { recordSecurityEventBestEffort: async (event: unknown) => { events.push(event); } },
     "@/lib/auth/sessionCookie": { secureSessionCookie: () => true },
   });
   const response = await route.POST();
   assert.equal(response.status, 503);
+  assert.deepEqual(reported, ["POST /api/auth/logout-admin"]);
   assert.deepEqual(cleared, []);
   assert.deepEqual(events, []);
 });

@@ -3,12 +3,12 @@
 import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
 import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
 import { DownloadOutlined, PlusOutlined, SaveOutlined } from "@ant-design/icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
-import { operatorMessage } from "@/lib/operatorMessage";
+import { operatorMessage, planningExportFailureCode } from "@/lib/operatorMessage";
 import { bangkokDateKey, formatDate } from "@/lib/date";
 import { launchLabel, launchLabels } from "@/lib/bms/restaurantLaunchLabels";
 
@@ -40,6 +40,8 @@ export default function RestaurantPlanningPage() {
   const [planId, setPlanId] = useState<string | null>(null);
   const [scenarioId, setScenarioId] = useState<string | null>(null);
   const [expectedVersion, setExpectedVersion] = useState(0);
+  // Remounts the load-error alert, so dismissing one failure never hides the next.
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [form] = Form.useForm();
   const locations = useQuery(Q_LOCATIONS, { skip: permissionsLoading || !canView, fetchPolicy: "cache-and-network" });
   const plansQuery = useQuery(Q, { variables: { locationId }, skip: permissionsLoading || !canView, fetchPolicy: "network-only", notifyOnNetworkStatusChange: true });
@@ -94,6 +96,11 @@ export default function RestaurantPlanningPage() {
     void loadHistory({ variables: { scenarioId: id } });
   };
 
+  const retryPlans = async () => {
+    setLoadAttempt(attempt => attempt + 1);
+    try { await plansQuery.refetch({ locationId }); } catch { /* plansQuery.error renders the failure. */ }
+  };
+
   const exportWorkbook = async (format: "xlsx" | "pdf" = "xlsx") => {
     if (!activeScenario) return;
     try {
@@ -101,7 +108,7 @@ export default function RestaurantPlanningPage() {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ locationId: activePlan?.locationId ?? null, planTitle: activePlan?.title, scenarioTitle: activeScenario.title, input: activeScenario.input, language: lang, format }),
       });
-      if (!response.ok) throw new Error("WORKBOOK_EXPORT_FAILED");
+      if (!response.ok) throw new Error(planningExportFailureCode(response.status));
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a"); link.href = url; link.download = `restaurant-opening-plan.${format}`; link.click();
@@ -109,7 +116,15 @@ export default function RestaurantPlanningPage() {
     } catch (error) { message.error(operatorMessage(error, t, "read")); }
   };
 
+  // A second click must not open a second review, which could save the plan twice.
+  const reviewing = useRef(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  // Kept until the server answers: saving the same content again after a lost answer replays
+  // the first request instead of creating a second plan or version.
+  const unanswered = useRef<{ content: string; requestId: string } | null>(null);
   const submit = async (values: any) => {
+    if (reviewing.current) return;
+    reviewing.current = true; setReviewBusy(true);
     try {
       const input = { ...values };
       delete input.planTitle; delete input.scenarioTitle;
@@ -119,6 +134,10 @@ export default function RestaurantPlanningPage() {
       const result = reviewed.data?.bmsPreviewRestaurantLaunchScenario;
       if (!result || result.status !== "OK") { message.error(t("restaurant_launch.invalid")); return; }
       const projection = result.projection;
+      const command = { planId, scenarioId, locationId, planTitle: values.planTitle, scenarioTitle: values.scenarioTitle, expectedVersion, input };
+      const content = JSON.stringify(command);
+      if (unanswered.current?.content !== content) unanswered.current = { content, requestId: crypto.randomUUID() };
+      const { requestId } = unanswered.current;
       Modal.confirm({
         title: t("restaurant_launch.confirm_title"),
         content: <div><p>{t("restaurant_launch.confirm_body")}</p><p>{t("restaurant_launch.status")}: {launchLabel(projection.status, lang)} · {t("restaurant_launch.runway")}: {launchLabel(projection.runwayStatus, lang)}</p>
@@ -126,27 +145,27 @@ export default function RestaurantPlanningPage() {
           {projection.incompleteReasons?.length > 0 && <Typography.Text type="warning">{launchLabels(projection.incompleteReasons, lang)}</Typography.Text>}</div>,
         okText: t("restaurant_launch.save"), cancelText: t("common.cancel"),
         onOk: async () => {
-          try {
-            const result = await save({ variables: { input: {
-              planId, scenarioId, locationId, planTitle: values.planTitle, scenarioTitle: values.scenarioTitle,
-              expectedVersion, requestId: crypto.randomUUID(), input, confirmed: true,
-            } } });
-            const outcome = result.data?.bmsSaveRestaurantLaunchScenario;
-            if (outcome?.status === "SAVED") {
-              message.success(t("restaurant_launch.saved"));
-              setPlanId(outcome.planId); setScenarioId(outcome.scenarioId); setExpectedVersion(Number(outcome.version ?? 0));
-              await plansQuery.refetch({ locationId });
-            } else if (outcome?.status === "VERSION_CONFLICT") message.error(t("restaurant_launch.conflict"));
-            else if (outcome?.status === "REJECTED" && outcome.errorCode) message.error(operatorMessage(outcome.errorCode, t, "write"));
-            else message.error(t("restaurant_launch.invalid"));
-          } catch (error) { message.error(operatorMessage(error, t, "write")); }
+          const result = await save({ variables: { input: { ...command, requestId, confirmed: true } } })
+            .catch(error => { message.error(operatorMessage(error, t, "write")); return null; });
+          if (!result) return;
+          unanswered.current = null;
+          const outcome = result.data?.bmsSaveRestaurantLaunchScenario;
+          if (outcome?.status === "SAVED") {
+            message.success(t("restaurant_launch.saved"));
+            setPlanId(outcome.planId); setScenarioId(outcome.scenarioId); setExpectedVersion(Number(outcome.version ?? 0));
+            await plansQuery.refetch({ locationId }).catch(() => undefined); // plansQuery.error renders it.
+          } else if (outcome?.status === "VERSION_CONFLICT") message.error(t("restaurant_launch.conflict"));
+          else if (outcome?.status === "REJECTED" && outcome.errorCode) message.error(operatorMessage(outcome.errorCode, t, "write"));
+          else message.error(t("restaurant_launch.invalid"));
         },
       });
     } catch (error) { message.error(operatorMessage(error, t, "write")); }
+    finally { reviewing.current = false; setReviewBusy(false); }
   };
 
   if (permissionsLoading) return <Card loading />;
-  if (!canView) return <Alert type="warning" showIcon message={t("restaurant_launch.permission")} />;
+  // Not an Alert: dismissing it would leave a blank page with no reason.
+  if (!canView) return <Card title={t("restaurant_launch.title")}><Empty description={t("restaurant_launch.permission")} /></Card>;
 
   const money = (value: unknown, currency?: string) => value == null ? t("restaurant_launch.unknown") : moneyText(value, currency);
   const economics = activeScenario?.projection?.economics ?? null;
@@ -162,7 +181,7 @@ export default function RestaurantPlanningPage() {
   };
   return <div style={{ padding: 24, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
     <AdminPageHeader title={t("restaurant_launch.title")} />
-    <Alert type="info" showIcon message={t("restaurant_launch.scope")} />
+    <Alert closable type="info" showIcon message={t("restaurant_launch.scope")} />
     <Card size="small" title={t("restaurant_launch.related_title")}>
       <Space wrap>
         <Link href="/admin/stock-models">{t("restaurant_launch.menu_prices")}</Link>
@@ -202,7 +221,8 @@ export default function RestaurantPlanningPage() {
       ]} />}
       {baselineData && <Typography.Paragraph type="secondary" style={{ marginTop: 8, fontSize: 12 }}>{t("restaurant_launch.baseline_caveat")}</Typography.Paragraph>}
     </Card>
-    {plansQuery.error && <Alert type="error" showIcon message={t("restaurant_launch.loading_error")} description={operatorMessage(plansQuery.error, t)} />}
+    {plansQuery.error && <Alert key={loadAttempt} closable type="error" showIcon message={t("restaurant_launch.loading_error")} description={operatorMessage(plansQuery.error, t)}
+      action={<Button size="small" loading={plansQuery.loading} onClick={() => void retryPlans()}>{t("restaurant_launch.retry")}</Button>} />}
     <Card>
       <Space wrap style={{ width: "100%", justifyContent: "space-between" }}>
         <Select aria-label={t("restaurant_launch.branch")} allowClear style={{ minWidth: 240 }} placeholder={t("restaurant_launch.all_branches")}
@@ -290,7 +310,7 @@ export default function RestaurantPlanningPage() {
           </Card>)}
           <Button icon={<PlusOutlined />} onClick={() => add({ monthOffset: 0, repeat: "ONCE" })}>{t("restaurant_launch.add_flow")}</Button>
         </>}</Form.List>
-        <Button style={{ marginTop: 20 }} type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saveState.loading}>{t("restaurant_launch.preview")}</Button>
+        <Button style={{ marginTop: 20 }} type="primary" htmlType="submit" icon={<SaveOutlined />} loading={reviewBusy || saveState.loading}>{t("restaurant_launch.preview")}</Button>
       </Form>
     </Card>}
     <Card title={t("restaurant_launch.compare")}>
@@ -308,7 +328,7 @@ export default function RestaurantPlanningPage() {
     </Card>
     {activeScenario && <Card title={`${t("restaurant_launch.projection")} · ${activeScenario.title} · v${activeScenario.currentVersion}`}>
       <Tag color={activeScenario.projection?.status === "COMPLETE" ? "green" : "orange"}>{launchLabel(activeScenario.projection?.status, lang)}</Tag>
-      {activeScenario.projection?.incompleteReasons?.length > 0 && <Alert style={{ marginBlock: 12 }} type="warning" showIcon message={launchLabels(activeScenario.projection.incompleteReasons, lang)} />}
+      {activeScenario.projection?.incompleteReasons?.length > 0 && <Alert key={`${activeScenario.id}:${activeScenario.currentVersion}`} closable style={{ marginBlock: 12 }} type="warning" showIcon message={launchLabels(activeScenario.projection.incompleteReasons, lang)} />}
       <Table size="small" rowKey="month" scroll={{ x: 950 }} pagination={{ pageSize: 12 }} dataSource={monthRows} columns={[
         { title: t("restaurant_launch.start_month"), dataIndex: "month" },
         { title: t("restaurant_launch.sales"), dataIndex: "estimatedSales", render: (value: unknown) => money(value, activeScenario.currency) },
@@ -343,7 +363,7 @@ export default function RestaurantPlanningPage() {
       <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>{t("restaurant_launch.actual_hint")}</Typography.Paragraph>
       <Link href="/admin/reports">{t("restaurant_launch.open_actual")}</Link>
       <Typography.Title level={5} style={{ marginTop: 20 }}>{t("restaurant_launch.history")}</Typography.Title>
-      {history.error && <Alert type="error" message={operatorMessage(history.error, t)} />}
+      {history.error && <Alert key={scenarioId} closable type="error" message={operatorMessage(history.error, t)} />}
       <Table size="small" rowKey="id" loading={history.loading} dataSource={history.data?.bmsRestaurantLaunchScenarioHistory ?? []} pagination={{ pageSize: 5 }} columns={[
         { title: t("restaurant_launch.version"), dataIndex: "version" }, { title: t("restaurant_launch.status"), render: (_: unknown, row: any) => launchLabel(row.projection?.status, lang) },
         { title: t("restaurant_launch.start_month"), render: (_: unknown, row: any) => row.input?.startMonth },

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { readRetailLocalJSON, RetailLocalRequestBodyError } from "@/lib/bms/retailLocalRequestBody";
 import { optOutRetentionByToken } from "@/lib/bms/retentionCampaigns";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +22,7 @@ async function handlePOST(req: NextRequest) {
     return result.status === "REVOKED" ? reply("REVOKED", 200) : reply("INVALID_LINK", 404);
   } catch (error) {
     if (error instanceof RetailLocalRequestBodyError) return reply("INVALID_LINK", error.status);
+    reportRouteFailure("POST /api/bms/retention/opt-out", error, req);
     return reply("UNAVAILABLE", 503);
   }
 }

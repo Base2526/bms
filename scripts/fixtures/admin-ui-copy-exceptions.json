@@ -5,6 +5,12 @@
       "AI"
     ]
   },
+  "apps/web/app/(admin)/admin/opening-stock/page.tsx": {
+    "reason": "SKU is the product identifier name used in both languages.",
+    "strings": [
+      "SKU"
+    ]
+  },
   "apps/web/app/(admin)/admin/app-downloads/page.tsx": {
     "reason": "Reviewed brand/product names, protocol/status identifiers, sample codes/URLs and technical diagnostics remain verbatim.",
     "strings": [
@@ -514,6 +520,12 @@
     "strings": [
       "/admin/assistant",
       "SKU"
+    ]
+  },
+  "apps/web/app/(admin)/admin/retention-campaigns/page.tsx": {
+    "reason": "LINE is the messaging platform's brand name; the option stores the LINE channel code and is identical in Thai and English.",
+    "strings": [
+      "LINE"
     ]
   },
   "apps/web/components/admin/RestaurantKioskTrace.tsx": {

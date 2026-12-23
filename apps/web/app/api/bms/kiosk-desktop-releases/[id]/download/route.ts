@@ -6,7 +6,7 @@ import {
   KIOSK_RELEASE_UUID, KioskDesktopReleaseError, kioskDesktopReleaseDownloadInfo,
   openKioskDesktopReleaseDownload,
 } from "@/lib/bms/kioskDesktopReleases";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +40,7 @@ async function handleRequest(req: NextRequest, { params }: { params: Promise<{ i
       "Cache-Control": "private, no-store, max-age=0",
     } });
   } catch (error) {
+    if (!(error instanceof KioskDesktopReleaseError)) reportRouteFailure("GET /api/bms/kiosk-desktop-releases/[id]/download", error, req);
     const status = error instanceof KioskDesktopReleaseError ? error.status : 503;
     return NextResponse.json({ code: status === 404 ? "NOT_FOUND" : "RELEASE_UNAVAILABLE" }, { status });
   }

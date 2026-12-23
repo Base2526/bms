@@ -7,7 +7,7 @@ import type { PricePlanInput } from "@/lib/bms/restaurantPricePlanning";
 import { useState, useRef, useEffect } from "react";
 import RecipeCostBasis, {costSelection} from "./RecipeCostBasis";
 import { useI18n } from "@/lib/i18nContext";
-import { operatorMessage } from "@/lib/operatorMessage";
+import { operatorMessage, planningExportFailureCode } from "@/lib/operatorMessage";
 import { bangkokDateKey } from "@/lib/date";
 const QUERY = gql`query RestaurantPricePlan($input: BmsRestaurantPricePlanInput!) {
   bmsRestaurantPricePlan(input: $input) { status errorCode
@@ -67,7 +67,7 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
           locationId: plan.locationId ?? null, menuPlan: plan, language: lang,
         }),
       });
-      if (!response.ok) throw new Error("WORKBOOK_EXPORT_FAILED");
+      if (!response.ok) throw new Error(planningExportFailureCode(response.status));
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a"); link.href = url; link.download = "restaurant-menu-cost-and-price.xlsx"; link.click();

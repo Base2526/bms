@@ -16,8 +16,19 @@ const require = createRequire(
 );
 // Next bundles CJS named exports; native Node ESM needs an equivalent test-only bridge.
 const jwtModule = pathToFileURL(require.resolve("jsonwebtoken")).href;
+// The live-session registry is Redis. A set stands in for it; an unknown session stays refused.
+const sessionId = randomUUID();
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === "@/lib/redisSession")
+      return {
+        url:
+          "data:text/javascript," +
+          encodeURIComponent(
+            `export const isAdminSessionActive=async jti=>jti===${JSON.stringify(sessionId)};`
+          ),
+        shortCircuit: true,
+      };
     if (specifier === "jsonwebtoken" && context.conditions.includes("import"))
       return {
         url:
@@ -46,9 +57,10 @@ const tenant = randomUUID(),
   source = randomUUID(),
   dest = randomUUID();
 const sku = `FAKE-ROUTE-${randomUUID()}`;
-const token = (id = actor, role = "Administrator") =>
+const token = (id = actor, role = "Administrator", jti = sessionId) =>
   jwt.sign({ id, tenant_id: tenant, role }, jwtSecret(), {
     expiresIn: "5m",
+    jwtid: jti,
   });
 const call = (
   method: "GET" | "POST",
@@ -99,6 +111,7 @@ test.before(async () => {
 test("REST requires session + permission and validates body before service writes", async () => {
   for (const method of ["GET", "POST"] as const) {
     assert.equal((await call(method, {}, null)).status, 401);
+    assert.equal((await call(method, {}, token(actor, "Administrator", randomUUID()))).status, 401);
     assert.equal(
       (await call(method, {}, token(deniedActor, "Cashier"))).status,
       403

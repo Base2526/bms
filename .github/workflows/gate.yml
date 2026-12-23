@@ -5,11 +5,9 @@ name: Gate
 # The browser catalog separates synthetic PR fixtures from scripts that write to
 # labelled disposable databases. Never execute the latter in this job.
 #
-# ชั้นที่ยังไม่อยู่ในนี้: เทส DB 25 ไฟล์ ต้องมี Postgres ที่สร้างจาก db/migrations ทั้งชุด
-# ซึ่งวันนี้สร้างไม่ได้ — scripts/migration-order-contract.test.mts อธิบายไว้ว่าทำไม
-# (ตาราง roles มีสองนิยามที่ขัดกัน ฐานใหม่จะได้สคีมาผิดโดยไม่มี error) แก้เรื่องนั้นก่อน
-# แล้วค่อยเพิ่ม job ที่สอง — อย่าเพิ่ม job ที่รู้อยู่แล้วว่าแดง เพราะจะกลายเป็น CI ที่ทุกคน
-# เรียนรู้ที่จะไม่อ่าน
+# job `database` รันเทสฐานข้อมูลทุกไฟล์บนฐานที่สร้างเองจาก db/migrations ใน container ชั่วคราว
+# (npm run test:db:suite) ไม่มี dump ไม่มี secret และไม่แตะฐานจริง · ฐานนี้มีแต่ร้านสมมุติ จึงไม่ได้
+# พิสูจน์ว่า migration ผ่านกับข้อมูลของ production ซึ่งยังต้องซ้อมกับฐานที่ restore ก่อน deploy
 
 on:
   pull_request:
@@ -103,3 +101,42 @@ jobs:
           name: bms-release-features-${{ github.sha }}
           path: .test-output/release/
           if-no-files-found: error
+
+  # แยก job เพื่อให้รู้ผลของฐานข้อมูลโดยไม่ต้องรอ build และ browser smoke
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            packages/realtime/package-lock.json
+
+      - name: Install realtime dependencies
+        working-directory: packages/realtime
+        run: npm ci --omit=dev
+
+      - name: Install
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Database contracts on a throwaway Postgres
+        working-directory: apps/web
+        env:
+          BMS_DB_SUITE_WORKERS: "4"
+        run: npm run test:db:suite
+
+      # Synthetic shops only, so these logs hold no customer data.
+      - name: Upload database contract logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bms-db-suite-failure-${{ github.sha }}
+          path: .test-output/db-suite/*.log
+          if-no-files-found: ignore

@@ -3,7 +3,7 @@ import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { userCanAccessLocation } from "@/lib/bms/locations";
 import { distributedRateLimit } from "@/lib/bms/rateLimit";
 import { kioskDesktopReleaseSummary, KIOSK_RELEASE_UUID } from "@/lib/bms/kioskDesktopReleases";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +24,8 @@ async function handleGET(req: NextRequest) {
     return NextResponse.json({ release: await kioskDesktopReleaseSummary({ tenantId: auth.tenantId, locationId }),
       canPublish: auth.admin.is_platform_admin === true },
       { headers: { "Cache-Control": "private, no-store" } });
-  } catch {
+  } catch (error) {
+    reportRouteFailure("GET /api/bms/kiosk-desktop-releases", error, req);
     return NextResponse.json({ code: "RELEASE_UNAVAILABLE" }, { status: 503 });
   }
 }

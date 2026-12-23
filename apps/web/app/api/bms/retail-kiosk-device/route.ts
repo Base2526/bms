@@ -5,7 +5,7 @@ import {
   retailKioskDeviceStatus, validateRetailKioskBinding, verifyRetailKioskPin,
 } from "@/lib/bms/retailKioskDevices";
 import { retailKioskDeviceAction } from "@/lib/bms/retailKioskPolicy";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +30,10 @@ async function handleGET(req: NextRequest) {
     const status = await retailKioskDeviceStatus(credential);
     return status ? NextResponse.json(status, { headers: { "cache-control": "no-store" } })
       : NextResponse.json({ error: "เครื่องไม่พร้อมใช้งาน" }, { status: 401 });
-  } catch { return NextResponse.json({ error: "ตรวจสถานะเครื่องไม่ได้" }, { status: 503 }); }
+  } catch (error) {
+    reportRouteFailure("GET /api/bms/retail-kiosk-device", error, req);
+    return NextResponse.json({ error: "ตรวจสถานะเครื่องไม่ได้" }, { status: 503 });
+  }
 }
 
 async function handlePOST(req: NextRequest) {
@@ -71,7 +74,10 @@ async function handlePOST(req: NextRequest) {
         headers: { "cache-control": "no-store" } });
     }
     return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });
-  } catch { return NextResponse.json({ error: "ตรวจเครื่อง Kiosk ไม่สำเร็จ" }, { status: 503 }); }
+  } catch (error) {
+    reportRouteFailure("POST /api/bms/retail-kiosk-device", error, req);
+    return NextResponse.json({ error: "ตรวจเครื่อง Kiosk ไม่สำเร็จ" }, { status: 503 });
+  }
 }
 
 export const GET = withRouteErrorLog("GET /api/bms/retail-kiosk-device", handleGET);

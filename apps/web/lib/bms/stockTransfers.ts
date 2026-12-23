@@ -14,6 +14,7 @@ import { beginTenantTx } from "./tenant";
 import { queryInTenantTx } from "./tenantQuery";
 import { assertNoQualityHold, LotQualityHoldError, type QualityHoldRejection } from "./lotQuality";
 import { recordMovement } from "./movements";
+import { resolveStockVariantCodeInTx } from "./productConfiguration";
 import { allocateLotsForTransferInTx, receiveLotInTx, splitTransferReceiptAcrossLots, validateTransferLotReceiptInTx } from "./lots";
 import { insertWithDailyDocNo } from "./dailyDocNo";
 import { notifyBranchRequisitionCommitted } from "./branchRequisitionNotify";
@@ -284,7 +285,7 @@ export async function createStockTransferInTx(
   const items = input.items
     .map((i) => ({
       sku: i.sku.trim(),
-      size: i.size.trim().toUpperCase(),
+      size: i.size.trim(),
       qty: Math.trunc(Number(i.qty)),
     }))
     .filter((i) => i.sku && i.size && Number.isInteger(i.qty) && i.qty > 0);
@@ -294,7 +295,7 @@ export async function createStockTransferInTx(
   // not just each input row, before an INTEGER overflow can become an unknown 500.
   const totals = new Map<string, number>();
   for (const item of items) {
-    const key = JSON.stringify([item.sku, item.size]);
+    const key = JSON.stringify([item.sku, item.size.toUpperCase()]);
     const total = (totals.get(key) ?? 0) + item.qty;
     if (total > 2147483647) return { status: "INVALID", reason: "จำนวนรวมของสินค้าและไซซ์เดียวกันมากเกินไป" };
     totals.set(key, total);
@@ -305,7 +306,8 @@ export async function createStockTransferInTx(
     {
       fromLocationId: input.fromLocationId,
       toLocationId: input.toLocationId,
-      items,
+      // Upper-case on purpose: a retry started before an upgrade must still replay.
+      items: items.map((item) => ({ ...item, size: item.size.toUpperCase() })),
       note: input.note?.trim() || null,
       ...(input.staffScope ? { staffActor: input.createdBy } : {}),
     },
@@ -408,11 +410,13 @@ export async function createStockTransferInTx(
   );
 
   for (const item of items) {
+    const size = await resolveStockVariantCodeInTx(
+      { query: client.query.bind(client) }, input.tenantId, item.sku, item.size);
     await client.query(
       `INSERT INTO bms_stock_transfer_items (tenant_id, transfer_id, product_sku, size, qty)
          VALUES ($1,$2,$3,$4,$5)
          ON CONFLICT (transfer_id, product_sku, size) DO UPDATE SET qty = bms_stock_transfer_items.qty + EXCLUDED.qty`,
-      [input.tenantId, transferId, item.sku, item.size, item.qty],
+      [input.tenantId, transferId, item.sku, size, item.qty],
     );
   }
 

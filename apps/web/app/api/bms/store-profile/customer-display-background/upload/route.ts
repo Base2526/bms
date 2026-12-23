@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { authorizeTenantSettingsAdminRoute } from "@/lib/bms/adminRouteAuth";
-import { withRouteErrorLog } from "@/lib/log/routeError";
+import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 import { buildFileUrlById, persistWebFile } from "@/lib/storage";
 import { prepareCustomerDisplayBackground } from "@/lib/bms/storeLogo";
 import { readBoundedFormData } from "@/lib/bms/webhookBody";
@@ -50,8 +50,9 @@ async function handlePOST(req: NextRequest) {
       name: row.original_name ?? file.name ?? null,
       mimeType: row.mimetype ?? file.type ?? null,
     });
-  } catch {
-    return NextResponse.json({ error: "upload failed" }, { status: 500 });
+  } catch (error) {
+    reportRouteFailure("POST /api/bms/store-profile/customer-display-background/upload", error, req);
+    return NextResponse.json({ status: "UPLOAD_FAILED" }, { status: 500 });
   }
 }
 

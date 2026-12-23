@@ -160,6 +160,12 @@ jobs:
             path: /api/bms/ai/evidence/purge-expired
           - name: ai-request-history-retention
             path: /api/bms/ai/history/purge-expired
+          # Private support bundles are promised to be gone after 90 days; the route deletes them.
+          - name: support-diagnostics-retention
+            path: /api/bms/support-diagnostics/purge-expired
+          # Answers "skipped" and changes nothing while PHARMACY_INTAKE_ENABLED is false.
+          - name: pharmacy-expire-stale
+            path: /api/bms/pharmacy/assessments/expire-stale
     steps:
       - uses: actions/checkout@v4
         if: matrix.job.name == 'ai-answer-evidence-retention' || matrix.job.name == 'ai-request-history-retention' || matrix.job.name == 'inventory-intelligence-maintenance'
