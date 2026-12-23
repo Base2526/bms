@@ -128,6 +128,12 @@ export function parsePosReturnLines(rawLines: unknown): Array<{ orderItemId: str
  * เปิดให้เส้นทางอื่นเมื่อไร = บิลที่ไม่มีใครจ่ายผ่านด่านเดียวที่กันเรื่องนี้ไว้
  * (`scripts/pos-contract.test.mts` ตรึงไว้ว่าค่าปริยายยังต้องปฏิเสธ)
  */
+/** JSON turns NaN into null, and Number(null) is 0: an unreadable amount must not become an empty drawer. */
+export function drawerAmountInput(value: unknown, missing = Number.NaN): number {
+  if (value === undefined) return missing;
+  return value === null || value === "" ? Number.NaN : Number(value);
+}
+
 export function parsePosPayments(
   rawPayments: unknown,
   options: { allowEmpty?: boolean } = {},

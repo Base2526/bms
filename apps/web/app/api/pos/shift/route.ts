@@ -19,6 +19,7 @@ import {
   openPosShift,
   verifyCashierPin,
 } from "@/lib/bms/pos";
+import { drawerAmountInput } from "@/lib/bms/posRouteHelpers";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -53,7 +54,7 @@ async function handlePOST(req: NextRequest) {
       tenantId: device.tenantId,
       deviceId: device.id,
       openedBy: auth.userId,
-      openingFloat: Number(body.openingFloat ?? 0),
+      openingFloat: drawerAmountInput(body.openingFloat, 0),
       // บันทึกได้เฉพาะคนที่ยืนยัน PIN ในคำขอนี้ ห้ามรับ UUID เภสัชกรคนอื่นจาก body
       // จนกว่าจะมี flow ยืนยัน PIN ของเภสัชกรเวรแยกต่างหาก
       pharmacistUserId: auth.isPharmacist ? auth.userId : null,
@@ -73,7 +74,7 @@ async function handlePOST(req: NextRequest) {
     const open = await getOpenPosShift(device.tenantId, device.id);
     if (!open) return NextResponse.json({ status: "NOT_OPEN" }, { status: 409 });
 
-    const counted = Number(body.countedCash);
+    const counted = drawerAmountInput(body.countedCash);
     if (!Number.isFinite(counted) || counted < 0) {
       return NextResponse.json({ error: "ต้องระบุยอดเงินที่นับได้" }, { status: 400 });
     }

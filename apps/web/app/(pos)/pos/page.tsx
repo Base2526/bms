@@ -6016,6 +6016,13 @@ export default function PosPage() {
       focusLater(countedCashRef);
       return;
     }
+    // "1,000" is how people write it. Number() reads that as NaN, which JSON sends as null.
+    const drawerAmount = Number((action === "open" ? openingFloat : countedCash).replace(/[,\s]/g, ""));
+    if (!Number.isFinite(drawerAmount) || drawerAmount < 0) {
+      setNotice({ type: "error", text: posText("จำนวนเงินไม่ถูกต้อง ใส่เป็นตัวเลข เช่น 1000") });
+      focusLater(action === "open" ? openingFloatRef : countedCashRef);
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch("/api/pos/shift", {
@@ -6025,8 +6032,8 @@ export default function PosPage() {
           action,
           userId: cashierId,
           pin,
-          openingFloat: action === "open" ? Number(openingFloat || 0) : undefined,
-          countedCash: action === "close" ? Number(countedCash || 0) : undefined,
+          openingFloat: action === "open" ? drawerAmount : undefined,
+          countedCash: action === "close" ? drawerAmount : undefined,
         }),
       });
       const data = await res.json();
