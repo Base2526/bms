@@ -77,6 +77,7 @@ function deviceGroup(row, index) {
   md += `- Category: ${inline(row.category, 60)} · route: ${inline(row.route || "none", 200)} · platform: ${inline(row.platform || "not sent", 40)} · app version: ${inline(row.app_version || "not sent", 80)}\n`;
   const detail = [row.workflow && `kiosk workflow: ${inline(row.workflow, 20)}`, row.error_name && `error class: ${inline(row.error_name, 60)}`,
     row.frame && `at ${inline(row.frame, 120)}`, row.http_status && `HTTP ${inline(row.http_status, 5)}`,
+    row.longest_ms != null && `longest wait ${Number(row.longest_ms) || 0} ms`,
     row.native_code && `platform error ${inline(row.native_code, 10)}`].filter(Boolean);
   if (detail.length) md += `- Evidence: ${detail.join(" · ")}\n`;
   md += `- Events: ${Number(row.rows) || 0} · shops: ${Number(row.shops) || 0} · devices: ${Number(row.devices) || 0}\n`;
