@@ -2549,6 +2549,17 @@ type BmsGoLiveReadinessCheck {
   status: String!
 }
 
+type BmsHeldOrderEmail {
+  attempts: Int!
+  canResend: Boolean!
+  createdAt: String!
+  errorCode: String
+  id: ID!
+  orderId: ID!
+  status: String!
+  statusKey: String!
+}
+
 enum BmsImprovementAction {
   ACK_STANDARD
   ASSESS_STANDARD
@@ -11179,6 +11190,11 @@ type Mutation {
   bmsReorderRestaurantAreas(locationId: ID!, orderedAreaIds: [ID!]!): [BmsRestaurantArea!]!
   bmsReplaceProductPriceTiers(input: BmsReplacePriceTiersInput!): [BmsProductPriceTier!]!
   bmsRequestMoreInformation(assessmentId: ID!, expectedVersion: Int!, fields: [String!]!, note: String): BmsPharmacyAssessment!
+
+  """
+  Sends a held status email again; the customer may get it twice. Returns QUEUED, NOT_HELD, EXPIRED or SUPERSEDED
+  """
+  bmsResendOrderStatusEmail(confirmed: Boolean!, emailId: ID!, expectedAttempts: Int!, orderId: ID!): String!
   bmsResetStoreCapability(capability: String!): BmsStoreCapability!
   bmsRetirePharmacyGuidance(id: ID!): BmsPharmacyGuidanceTemplate!
   bmsRetryMessage(id: ID!): BmsSendResult!
@@ -11777,6 +11793,11 @@ type Query {
   bmsGenerateInvoice(orderId: ID!): BmsBusinessDoc
   bmsGeneratedReports(limit: Int): [BmsGeneratedReport!]!
   bmsGoLiveReadiness: [BmsGoLiveReadinessCheck!]!
+
+  """
+  Order status emails that will not be sent again by themselves (last 7 days, newest message per order)
+  """
+  bmsHeldOrderEmails(limit: Int = 20): [BmsHeldOrderEmail!]!
   bmsImprovementCatalog(kind: String!, locationId: ID!, search: String): JSON!
   bmsImprovementDetail(id: ID!, kind: String!): JSON!
   bmsImprovementForRun(id: ID!): JSON

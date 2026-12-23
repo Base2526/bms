@@ -23,6 +23,7 @@ import {
 } from "antd";
 import Link from "next/link";
 import RestaurantRequestQueue from '@/components/RestaurantRequestQueue';
+import HeldOrderEmails from '@/components/HeldOrderEmails';
 import { useState, useMemo, useEffect, useRef } from "react";
 import {
   ReloadOutlined,
@@ -475,6 +476,7 @@ function OrdersManagement() {
         type="info" showIcon closable style={{ marginBottom: 16 }}
         message={t("admin_orders.workflow_hint")}
       />
+      {can("order.view") && <HeldOrderEmails canResend={can("order.cancel")} />}
       {can("restaurant.floor.manage") && <Alert
         type="info" showIcon closable style={{ marginBottom: 16 }}
         message={<>{t("admin_orders.kiosk_not_order_hint")} <Link href="/admin/restaurant-floor#kiosk-trace">{t("admin_orders.kiosk_trace_link")}</Link></>}

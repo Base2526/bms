@@ -26,6 +26,7 @@ function emailHarness(fulfillmentType: string | null) {
   } };
   const mocks: Record<string, unknown> = {
     "./tenant": { beginTenantTx: async () => {} },
+    "./audit": { insertAuditInTx: async () => { throw new Error("automatic delivery is not a staff resend"); } },
     "@/lib/db": { getClient: async () => client, query: async (sql: string) => {
       if (sql.includes("FROM bms_orders")) return { rows: [{ id: "12345678-order", total_amount: "100.00", shipping_fee: "0", fulfillment_type: fulfillmentType, pickup_location_name: "Main", customer_name: "Buyer", customer_email: "buyer@example.test", preferred_language: "en" }] };
       if (sql.includes("FROM bms_order_items")) return { rows: [] };

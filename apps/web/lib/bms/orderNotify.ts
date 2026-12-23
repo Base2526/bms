@@ -17,6 +17,7 @@ import { getLatestEmailTemplate, renderEmailTemplate } from "@/lib/emailTemplate
 import { getStoreProfile, DEFAULT_EMAIL_THEME_COLOR } from "./storeProfile";
 import { getTenantName } from "./platform";
 import { beginTenantTx } from "./tenant";
+import { insertAuditInTx, type AuditActorInput } from "./audit";
 import {
   classifyMailFailure, ORDER_EMAIL_MAX_AGE_HOURS, ORDER_EMAIL_MAX_ATTEMPTS, orderEmailRetryDelaySeconds,
   orderEmailTemplateKey, type OrderEmailKey,
@@ -250,6 +251,82 @@ export async function deliverOrderStatusEmails(tenantId: string, orderId: string
   } catch (error) {
     console.error("[BMS POS+] order status email delivery failed:", { orderId, code: (error as any)?.code ?? "UNKNOWN" });
   }
+}
+
+/** Older ones leave the staff list: nothing useful can be sent about them any more. */
+const HELD_EMAIL_DAYS = 7;
+
+export type HeldOrderEmail = {
+  id: string; orderId: string; statusKey: OrderEmailKey; status: "FAILED" | "UNKNOWN";
+  errorCode: string | null; attempts: number; createdAt: string; canResend: boolean;
+};
+
+/**
+ * Messages that will not be sent again by themselves. Only the newest message of an order counts:
+ * once a later one exists, the earlier status is no longer news. No address is returned.
+ */
+export async function listHeldOrderEmails(tenantId: string, userId: string, limit = 20): Promise<HeldOrderEmail[]> {
+  const result = await query<any>(
+    `SELECT e.id, e.order_id, e.status_key, e.status, e.error_code, e.attempts, e.created_at,
+            e.created_at >= now() - make_interval(hours => $4::int) AND e.attempts < 20 AS can_resend
+       FROM bms_order_status_emails e
+       JOIN bms_orders o ON o.tenant_id = e.tenant_id AND o.id = e.order_id
+      WHERE e.tenant_id = $1 AND e.status IN ('FAILED','UNKNOWN')
+        AND e.created_at >= now() - make_interval(days => $5::int)
+        AND NOT EXISTS (SELECT 1 FROM bms_order_status_emails newer
+                         WHERE newer.tenant_id = e.tenant_id AND newer.order_id = e.order_id
+                           AND newer.created_at > e.created_at)
+        AND (NOT EXISTS (SELECT 1 FROM bms_user_allowed_locations al
+                          WHERE al.tenant_id = e.tenant_id AND al.user_id = $2)
+             OR EXISTS (SELECT 1 FROM bms_user_allowed_locations al
+                         WHERE al.tenant_id = e.tenant_id AND al.user_id = $2 AND al.location_id = o.location_id))
+      ORDER BY e.created_at DESC, e.id LIMIT $3`,
+    [tenantId, userId, Math.min(Math.max(Math.trunc(limit) || 20, 1), 100), ORDER_EMAIL_MAX_AGE_HOURS, HELD_EMAIL_DAYS]);
+  return result.rows.map((row) => ({
+    id: row.id, orderId: row.order_id, statusKey: row.status_key, status: row.status, errorCode: row.error_code,
+    attempts: Number(row.attempts), createdAt: new Date(row.created_at).toISOString(), canResend: row.can_resend === true,
+  }));
+}
+
+export type ResendOrderEmailResult = "QUEUED" | "NOT_HELD" | "EXPIRED" | "SUPERSEDED";
+
+/**
+ * A person decided to risk a second copy. The message goes back to the queue with its attempts
+ * kept, so a worker still holding the old attempt cannot write over the new one, and
+ * `expectedAttempts` makes a repeated click or an old tab a no-op instead of another email.
+ */
+export async function resendOrderStatusEmail(input: {
+  tenantId: string; orderId: string; emailId: string; expectedAttempts: number; actor: AuditActorInput;
+}): Promise<ResendOrderEmailResult> {
+  const { tenantId, orderId, emailId } = input;
+  return inTenant(tenantId, async (client) => {
+    // Status changes lock the order first and queue their email under that lock.
+    await client.query(`SELECT 1 FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, [tenantId, orderId]);
+    const found = await client.query<any>(
+      `SELECT e.status, e.status_key, e.attempts, e.error_code,
+              e.created_at < now() - make_interval(hours => $4::int) AS expired,
+              EXISTS (SELECT 1 FROM bms_order_status_emails newer
+                       WHERE newer.tenant_id = e.tenant_id AND newer.order_id = e.order_id
+                         AND newer.created_at > e.created_at) AS superseded
+         FROM bms_order_status_emails e
+        WHERE e.tenant_id = $1 AND e.order_id = $2 AND e.id = $3 FOR UPDATE OF e`,
+      [tenantId, orderId, emailId, ORDER_EMAIL_MAX_AGE_HOURS]);
+    const email = found.rows[0];
+    if (!email || !["FAILED", "UNKNOWN"].includes(email.status) || Number(email.attempts) !== input.expectedAttempts
+      || Number(email.attempts) >= 20) return "NOT_HELD";
+    if (email.superseded) return "SUPERSEDED";
+    if (email.expired) return "EXPIRED";
+    await client.query(
+      `UPDATE bms_order_status_emails
+          SET status = 'PENDING', next_attempt_at = now(), started_at = NULL, finished_at = NULL, error_code = NULL
+        WHERE tenant_id = $1 AND id = $2`, [tenantId, emailId]);
+    await insertAuditInTx(client, {
+      tenantId, ...input.actor, action: "order.email.resend", target: orderId, targetKind: "order", actorKind: "STAFF",
+      meta: { emailId, statusKey: email.status_key, previousStatus: email.status, previousError: email.error_code,
+        attempts: Number(email.attempts) },
+    });
+    return "QUEUED";
+  });
 }
 
 /** Cron. Shops are visited in a random order so a long queue in one shop cannot starve the same others every run. */

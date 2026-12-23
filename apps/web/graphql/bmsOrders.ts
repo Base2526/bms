@@ -31,7 +31,8 @@ import type { OrderOriginKind } from "@/lib/bms/orderOrigin";
 import { generateInvoice } from "@/lib/bms/documents";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
-import { audit } from "@/lib/bms/audit";
+import { audit, auditActorFromCtx } from "@/lib/bms/audit";
+import { deliverOrderStatusEmails, listHeldOrderEmails, resendOrderStatusEmail } from "@/lib/bms/orderNotify";
 import { listLocationsForUser, userCanAccessLocation } from "@/lib/bms/locations";
 import { requireAuth } from "@/lib/auth";
 import { GraphQLError } from "graphql/error";
@@ -278,6 +279,11 @@ export const bmsOrdersResolvers = {
       return getOrderJourney(getTenantId(ctx), args.orderId);
     },
 
+    async bmsHeldOrderEmails(_p: unknown, args: { limit?: number }, ctx: any) {
+      await requirePermission(ctx, "order.view");
+      return listHeldOrderEmails(getTenantId(ctx), String(requireAuth(ctx).author_id || ""), args.limit ?? 20);
+    },
+
     async bmsGenerateInvoice(_p: unknown, args: { orderId: string }, ctx: any) {
       await requirePermission(ctx, "order.view");
       return generateInvoice(getTenantId(ctx), args.orderId);
@@ -361,6 +367,21 @@ export const bmsOrdersResolvers = {
       await assertOrderBranchAccess(ctx, tenantId, args.id);
       const ok = await cancelOrder(tenantId, args.id, String(requireAuth(ctx).author_id));
       return ok;
+    },
+    // May reach the customer twice, so it takes the same permission as cancelling an order.
+    async bmsResendOrderStatusEmail(
+      _p: unknown, args: { orderId: string; emailId: string; expectedAttempts: number; confirmed: boolean }, ctx: any,
+    ) {
+      await requirePermission(ctx, "order.cancel");
+      if (args.confirmed !== true) throw new GraphQLError("ต้องยืนยันการส่งอีเมลซ้ำก่อน", {
+        extensions: { code: "BAD_USER_INPUT", http: { status: 400 } },
+      });
+      const tenantId = getTenantId(ctx);
+      await assertOrderBranchAccess(ctx, tenantId, args.orderId);
+      const result = await resendOrderStatusEmail({ tenantId, orderId: args.orderId, emailId: args.emailId,
+        expectedAttempts: args.expectedAttempts, actor: auditActorFromCtx(ctx) });
+      if (result === "QUEUED") void deliverOrderStatusEmails(tenantId, args.orderId);
+      return result;
     },
     async bmsReturnOrder(_p: unknown, args: { id: string; confirmed: boolean }, ctx: any) {
       await requirePermission(ctx, "order.return");

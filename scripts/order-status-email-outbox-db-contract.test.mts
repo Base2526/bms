@@ -11,7 +11,7 @@ Object.assign(process.env, { MAIL_PROVIDER: "smtp", MAIL_FROM: "shop@example.tes
 
 import { getClient, query } from "../apps/web/lib/db.ts";
 import {
-  deliverOrderStatusEmails, enqueueOrderStatusEmailInTx, processOrderStatusEmail, renderOrderStatusEmail, runOrderStatusEmailQueue,
+  deliverOrderStatusEmails, enqueueOrderStatusEmailInTx, listHeldOrderEmails, processOrderStatusEmail, resendOrderStatusEmail, renderOrderStatusEmail, runOrderStatusEmailQueue,
   type OrderEmailKey,
 } from "../apps/web/lib/bms/orderNotify.ts";
 import { cancelOrder, completeOrder, packOrder, returnOrder } from "../apps/web/lib/bms/orders.ts";
@@ -283,6 +283,88 @@ test("a shop sees and changes only its own messages, and cannot rewrite what hap
     // No address and no message text is kept in the queue.
     const stored = JSON.stringify((await query(`SELECT e.* FROM bms_order_status_emails e WHERE order_id = $1`, [order.id])).rows);
     assert.doesNotMatch(stored, /@/);
+  } finally { await query(`DELETE FROM bms_tenants WHERE id = $1`, [other]); }
+}));
+
+/** One message whose result is unknown, as after a provider timeout. */
+async function heldOrder(f: Fixture) {
+  const order = await makeOrder(f);
+  await enqueue(f, order.id, "paid");
+  const mail = provider(() => fail("Timeout", { code: "ETIMEDOUT", command: "CONN" }));
+  assert.equal(await processOrderStatusEmail(f.tenant, order.id, mail.delivery), "UNKNOWN");
+  return { ...order, email: (await rows(order.id))[0].id as string };
+}
+const resend = (f: Fixture, held: { id: string; email: string }, expectedAttempts = 1, tenantId = f.tenant) =>
+  resendOrderStatusEmail({ tenantId, orderId: held.id, emailId: held.email, expectedAttempts,
+    actor: { actor: "FAKE staff", actorUserId: f.actor } });
+
+test("staff can see a held message and send it once more; a repeated click sends nothing", async () => withCostingFixture(async (f) => {
+  const held = await heldOrder(f);
+  const [listed, ...others] = await listHeldOrderEmails(f.tenant, f.actor);
+  assert.deepEqual([listed.id, listed.orderId, listed.statusKey, listed.status, listed.attempts, listed.canResend, others.length],
+    [held.email, held.id, "paid", "UNKNOWN", 1, true, 0]);
+  assert.doesNotMatch(JSON.stringify(listed), /@/, "no address in the list");
+
+  const clicks = await Promise.all(Array.from({ length: 5 }, () => resend(f, held)));
+  assert.deepEqual(clicks.sort(), ["NOT_HELD", "NOT_HELD", "NOT_HELD", "NOT_HELD", "QUEUED"]);
+  assert.deepEqual(await listHeldOrderEmails(f.tenant, f.actor), []);
+  const audits = (await query<any>(`SELECT target, actor_user_id::text AS actor, meta FROM bms_audit_log
+    WHERE tenant_id = $1 AND action = 'order.email.resend'`, [f.tenant])).rows;
+  assert.deepEqual(audits.map((row) => [row.target, row.actor, row.meta.previousStatus, row.meta.attempts]), [[held.id, f.actor, "UNKNOWN", 1]]);
+
+  const mail = provider(() => fail("Timeout", { code: "ETIMEDOUT", command: "CONN" }));
+  assert.equal(await processOrderStatusEmail(f.tenant, held.id, mail.delivery), "UNKNOWN");
+  assert.equal(await resend(f, held, 1), "NOT_HELD", "an old tab shows the first attempt, not this one");
+  assert.equal(await resend(f, held, 2), "QUEUED");
+  const good = provider();
+  assert.equal(await processOrderStatusEmail(f.tenant, held.id, good.delivery), "SENT");
+  assert.equal(await resend(f, held, 3), "NOT_HELD", "a delivered message is never sent again");
+  assert.deepEqual([mail.sent.length, good.sent.length], [1, 1]);
+}));
+
+test("a message that ran out of retries gets one more try, not a new round of retries", async () => withCostingFixture(async (f) => {
+  const held = await heldOrder(f);
+  await query(`UPDATE bms_order_status_emails SET status = 'FAILED', attempts = 5 WHERE id = $1`, [held.email]);
+  assert.equal(await resend(f, held, 5), "QUEUED");
+  const mail = provider(() => fail("451 try later", { responseCode: 451 }));
+  assert.equal(await processOrderStatusEmail(f.tenant, held.id, mail.delivery), "FAILED");
+  await query(`UPDATE bms_order_status_emails SET attempts = 20 WHERE id = $1`, [held.email]);
+  assert.equal((await listHeldOrderEmails(f.tenant, f.actor))[0].canResend, false);
+  assert.equal(await resend(f, held, 20), "NOT_HELD", "the attempt limit of the table is respected");
+}));
+
+test("overtaken and old messages cannot be sent again", async () => withCostingFixture(async (f) => {
+  const overtaken = await heldOrder(f), old = await heldOrder(f), ancient = await heldOrder(f);
+  await enqueue(f, overtaken.id, "cancelled");
+  await query(`UPDATE bms_order_status_emails SET created_at = now() - interval '25 hours' WHERE id = $1`, [old.email]);
+  await query(`UPDATE bms_order_status_emails SET created_at = now() - interval '8 days' WHERE id = $1`, [ancient.email]);
+  assert.deepEqual((await listHeldOrderEmails(f.tenant, f.actor)).map((row) => [row.id, row.canResend]), [[old.email, false]]);
+  assert.equal(await resend(f, overtaken), "SUPERSEDED");
+  assert.equal(await resend(f, old), "EXPIRED");
+  assert.equal((await query(`SELECT 1 FROM bms_audit_log WHERE tenant_id = $1 AND action = 'order.email.resend'`, [f.tenant])).rowCount, 0);
+}));
+
+test("a resend without its audit row does not happen", async () => withCostingFixture(async (f) => {
+  const held = await heldOrder(f);
+  await withAuditFailure(f.tenant, "order.email.resend", async () => {
+    await assert.rejects(resend(f, held), /TEST_COST_AUDIT_FAILURE/);
+  });
+  assert.equal((await rows(held.id))[0].status, "UNKNOWN");
+}));
+
+test("held messages stay inside the shop and the staff member's branches", async () => withCostingFixture(async (f) => {
+  const held = await heldOrder(f), elsewhere = await heldOrder(f);
+  await query(`UPDATE bms_orders SET location_id = $2 WHERE id = $1`, [elsewhere.id, f.locations[1]]);
+  assert.equal((await listHeldOrderEmails(f.tenant, f.approver)).length, 2, "no branch limit, whole shop");
+  await query(`INSERT INTO bms_user_allowed_locations (tenant_id, user_id, location_id) VALUES ($1, $2, $3)`, [f.tenant, f.approver, f.locations[1]]);
+  assert.deepEqual((await listHeldOrderEmails(f.tenant, f.approver)).map((row) => row.id), [elsewhere.email]);
+  const other = (await query<{ id: string }>(`INSERT INTO bms_tenants (name, slug) VALUES ('FAKE outbox other', $1) RETURNING id`,
+    [`fake-outbox-${randomUUID()}`])).rows[0].id;
+  try {
+    assert.deepEqual(await listHeldOrderEmails(other, f.actor), []);
+    assert.equal(await resend(f, held, 1, other), "NOT_HELD");
+    assert.equal(await resend(f, { id: elsewhere.id, email: held.email }), "NOT_HELD", "the message must belong to the order that was checked");
+    assert.equal((await rows(held.id))[0].status, "UNKNOWN");
   } finally { await query(`DELETE FROM bms_tenants WHERE id = $1`, [other]); }
 }));
 

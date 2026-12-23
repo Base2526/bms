@@ -231,7 +231,8 @@ display windows and hardware. SMS/LINE queue calling is separate provider work.
 
 Order-status email is queued with the status change since `10.181`, with bounded retry and no automatic
 resend after an uncertain result ([order.md](business/order.md)). It is tested on a throwaway database
-only: a live provider, and what staff do with an uncertain message, are still open.
+only: a live provider is still open. Staff can list held messages on `/admin/orders` and send one again
+after confirming (`order.cancel`).
 
 Exit: customer and operator can complete each workflow end to end on desktop and mobile browser
 widths, with DB race/rollback evidence and no invented payment or fulfillment state.

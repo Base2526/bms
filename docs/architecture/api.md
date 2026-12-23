@@ -34,6 +34,13 @@ The POS check read returns `sourceKind` and an optional short display of the Kio
 for each line under device/branch scope. These fields are descriptive and do not change settlement,
 payments, returns or tax. See [order-origin.md](../business/order-origin.md).
 
+## Held order status emails (`10.181`)
+
+`bmsHeldOrderEmails(limit)` (`order.view`) lists the order status emails that will not be sent again by
+themselves, in the branches the caller may see. `bmsResendOrderStatusEmail(orderId, emailId, expectedAttempts,
+confirmed)` (`order.cancel` and access to the order's branch) queues one again and returns `QUEUED`, `NOT_HELD`,
+`EXPIRED` or `SUPERSEDED`. See [order.md](../business/order.md).
+
 ## Assisted customer Kiosk pilots (`10.144`–`10.156`)
 
 `GET/POST /api/bms/restaurant-kiosk/[token]` serves the restaurant public identity/menu,

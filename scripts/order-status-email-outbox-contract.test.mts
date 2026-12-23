@@ -133,3 +133,15 @@ test("every status change queues its email before COMMIT and only then tries to 
     assert.doesNotMatch(source, /await deliverOrderStatusEmails/, `${name}: staff must not wait for the mail provider`);
   }
 });
+
+test("sending a held email again needs permission, a confirmation and access to the order's branch, in that order", () => {
+  const source = withoutComments(read("apps/web/graphql/bmsOrders.ts"));
+  const start = source.indexOf("async bmsResendOrderStatusEmail(");
+  assert.ok(start > 0);
+  const body = source.slice(start, source.indexOf("async bmsReturnOrder(", start));
+  const steps = ['requirePermission(ctx, "order.cancel")', "args.confirmed !== true", "assertOrderBranchAccess(ctx, tenantId, args.orderId)",
+    "resendOrderStatusEmail({", "void deliverOrderStatusEmails("].map((step) => body.indexOf(step));
+  assert.ok(steps.every((at, index) => at > (steps[index - 1] ?? -1)), JSON.stringify(steps));
+  const list = source.slice(source.indexOf("async bmsHeldOrderEmails("));
+  assert.match(list.slice(0, 300), /requirePermission\(ctx, "order\.view"\)/);
+});
