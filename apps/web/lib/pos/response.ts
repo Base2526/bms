@@ -1,16 +1,17 @@
 import { runWithOperationTimeout } from '@pos-core/operation';
 import { describePosConnectionFailure, newPosAttemptId, posTransportError } from '@pos-core/connectionFailure';
 import { safePosDiagnosticRoute } from '@pos-core/diagnosticOperations';
+import { posDiagnosticsAvailable, reportPosDiagnostic, type PosDiagnosticInput } from './posDiagnosticReport';
 
 const lastFailureAt = new Map<string, number>();
 let hadFailure = false;
-function reportDesktop(input: Parameters<NonNullable<NonNullable<Window['bmsDesktop']>['recordDiagnostic']>>[0], mutation = false) {
-  if (typeof window === 'undefined' || !window.bmsDesktop?.recordDiagnostic) return;
+function reportDesktop(input: PosDiagnosticInput, mutation = false) {
+  if (!posDiagnosticsAvailable()) return;
   const key = `${input.route}:${input.code}`;
   const now = Date.now();
   if (!mutation && input.status !== 'success' && now - (lastFailureAt.get(key) ?? 0) < 30_000) return;
   lastFailureAt.set(key, now);
-  void window.bmsDesktop.recordDiagnostic(input).catch(() => undefined);
+  void reportPosDiagnostic(input);
 }
 
 /** Bound headers AND body, and never accept a proxy's HTML 200 as a successful command. */

@@ -20,6 +20,7 @@ import { redactDeviceToken, type PairingTarget } from '../lib/pairing';
 import { graphqlHttpUrl } from '../lib/realtime';
 import { recordPosDiagnosticEvent } from '../lib/supportDiagnostics';
 import { applyShopTrust } from '../lib/shopTrust';
+import { setCrashTarget } from '../lib/crashReport';
 import { runWithOperationTimeout } from '../lib/operation';
 import { describePosConnectionFailure, isPosBusinessError, newPosAttemptId } from '../../../../packages/pos-client-core/src/connectionFailure';
 
@@ -103,6 +104,7 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
   usePosLanguage();
   const [status, setStatus] = useState<PairingStatus>('LOADING');
   const [target, setTarget] = useState<PairingTarget | null>(null);
+  useEffect(() => { setCrashTarget(target); }, [target]);
   const [storeError, setStoreError] = useState<string | null>(null);
   const [verify, setVerify] = useState<VerifyState>({ kind: 'IDLE' });
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);

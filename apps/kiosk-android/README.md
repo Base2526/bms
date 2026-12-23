@@ -189,6 +189,50 @@ assisted-pilot Electron customer shell.
   `lintDebug`, `assembleDebug` and `assembleDebugAndroidTest` passed. No Android
   device was attached for instrumentation or physical printing in this run.
 
+## Fault diagnostics
+
+The shell keeps a small queue of its own faults and sends it to
+`POST /api/bms/kiosk-diagnostics/events` with the device credential in the same
+header as the status check. It is evidence for support, not a health guarantee:
+this remains an assisted pilot.
+
+- **What is kept:** time, area, a code from
+  [`KioskDiagnosticContract.kt`](app/src/main/java/com/jachoei/bms/kiosk/KioskDiagnosticContract.kt),
+  app version and, where they apply, the HTTP status, duration, WebView error
+  number, exception class and one `File.kt:line`. There is no field for an
+  exception message, URL, credential, PIN, shop or branch name, order, customer
+  or printer address.
+- **Covered:** WebView renderer loss, page network/HTTP/TLS/timeout/blank
+  faults, saved-config and order-storage errors, refused lock task, device
+  status/binding/menu checks, maintenance PIN check faults and lockout, a
+  restaurant order whose result is unknown (once per attempt), LAN printer
+  faults, an app crash (reported on the next start), and one recovery event
+  when the area works again. The same code repeats only after recovery or ten
+  minutes. Recording a fault never resends an order or prints again.
+- **Where and how long:** `kiosk-diagnostics.json` in `noBackupFilesDir`, up to
+  500 events for 30 days. Anything dropped is counted and sent as a gap. An
+  event is deleted once the server answers accepted or duplicate for its id;
+  rejected events stay. Uninstalling or clearing app data deletes the queue.
+- **Pairing:** saving a different URL or credential starts a new random pairing
+  id first. Earlier events stay on the device and are never sent with the new
+  credential. Faults while entering a new URL/credential also stay local,
+  because no saved device owns them yet.
+- **Sending:** on its own background threads, up to 50 events a request, retried
+  after 30 seconds and up to 15 minutes. A 401 stops sending until a device
+  check succeeds or the kiosk is paired again.
+- **How to see it:** maintenance PIN → **ดูบันทึกปัญหาของเครื่อง** shows
+  pending, rejected and dropped counts and the latest 50 entries. There is no
+  file export: a save dialog belongs to another app, opening it pauses this one,
+  and pausing locks maintenance; lock task mode also limits which apps MDM lets
+  run. A revoked credential cannot pass the PIN check, so its entries can be
+  read only after the kiosk is paired again.
+
+**What it cannot see:** ANRs, native (NDK) crashes, kills by the system or MDM,
+power loss, and crashes before the activity starts. The retail page's own
+JavaScript errors and unknown order results stay inside the WebView. If saved
+storage is unreadable the fault is on screen, but it is not sent after pairing
+again. A crash during a write can lose the most recent event.
+
 ## Build and tests
 
 ### Native restaurant guest contract (pilot)

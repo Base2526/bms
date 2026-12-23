@@ -15,6 +15,10 @@ function setup(fetchImpl: typeof fetch, active?: { token: string }) {
   const module = loadWithStubs('apps/web/lib/pos/diagnosticFetch.ts', {
     '@pos-core/connectionFailure': connection,
     '@pos-core/diagnosticOperations': operations,
+    './posDiagnosticReport': loadWithStubs('apps/web/lib/pos/posDiagnosticReport.ts', {
+      '@pos-core/diagnosticOperations': operations,
+      '@/lib/supportActivity': new Proxy({}, { get: () => { throw new Error('Desktop must not use the browser queue'); } }),
+    }),
   });
   return { fetch: module.posDiagnosticFetch as typeof fetch, diagnostics,
     restore() { globalThis.fetch = previousFetch; (globalThis as any).window = previousWindow; } };

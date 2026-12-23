@@ -18,6 +18,10 @@ const nextConfig = {
     // appDir: true,
     optimizePackageImports: ['antd'],
     externalDir: true,
+    // Writes .map files next to the server chunks so a logged fault names a source line
+    // (lib/log/faultEvidence.server.ts). Next serves only .next/static, so they are not public;
+    // browser maps stay off below.
+    serverSourceMaps: true,
     // Next spawns up to (CPUs - 1) parallel build workers, each its own V8
     // isolate that can grow independently. On a 10-CPU host that's ~9 workers
     // competing for the Docker Desktop VM's memory at once — the aggregate

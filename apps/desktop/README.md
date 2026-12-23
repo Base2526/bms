@@ -83,6 +83,8 @@ earlier preference write fails.
   or print. Cashiers should check recent transactions before repeating an uncertain action. Pairing
   and its encrypted credential remain intact. Main-frame network/5xx and renderer-crash recovery
   remain separate; a failed subresource does not displace a working register;
+- the local journal also records a failed or uncertain receipt or kitchen print as a code (`src/print-diagnostics.mjs`),
+  without printer name, address, content or driver message, and never prints again by itself;
 
   In local development, Next.js can restart when it approaches its memory threshold. A later HTTP
   200 response does not prove the client rendered. Investigate the dev server's memory and logs

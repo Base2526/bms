@@ -2,7 +2,8 @@ import "server-only";
 
 import crypto from "crypto";
 import { query } from "@/lib/db";
-import { sanitizeLogValue } from "./sanitize";
+import { errorEvidenceLabel, safeErrorEvidence } from "./errorEvidence";
+import { writeFaultLine } from "./faultEvidence.server";
 
 type SlackLogSignal = {
   level: string;
@@ -22,6 +23,11 @@ function isRouteFailure(s: SlackLogSignal) {
   return s.action === "api.route.unhandled" || s.action === "api.route.failed";
 }
 
+/** One crash is an outage already, and a crash loop may never write a second row within ten minutes. */
+function isProcessCrash(s: SlackLogSignal) {
+  return s.action === "process.uncaught_exception";
+}
+
 function buildDedupeKey(s: SlackLogSignal) {
   const fingerprint = [s.action, s.category, s.error_message || s.message, s.platform, s.app_version,
     // Two routes can fail with the same error class; one must not hide the other.
@@ -34,7 +40,7 @@ function isCritical(s: SlackLogSignal) {
   const level = String(s.level || "").toLowerCase();
   if (level !== "error") return false;
 
-  if (isRouteFailure(s)) return true;
+  if (isRouteFailure(s) || isProcessCrash(s)) return true;
 
   const action = String(s.action || "");
   if (/^AUDIO_/i.test(action)) return true;
@@ -67,13 +73,44 @@ async function releaseSlackAlert(dedupeKey: string, claimedAt: string) {
   );
 }
 
+export function slackWebhook(): string {
+  return (process.env.SLACK_WEBHOOK_URL || "").trim();
+}
+
+/** Sends at most once per key in ten minutes; a failed delivery gives the claim back and throws. */
+export async function sendSlackAlertOnce(dedupeKey: string, title: string, lines: string[]): Promise<void> {
+  const webhook = slackWebhook();
+  if (!webhook) return;
+  const claimedAt = await claimSlackAlert(dedupeKey);
+  if (!claimedAt) return;
+  try {
+    const response = await fetch(webhook, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: title,
+        blocks: [{ type: "section", text: { type: "mrkdwn", text: `*${title}*\n${lines.join("\n")}` } }],
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) throw new Error(`Slack webhook returned HTTP ${response.status}`);
+  } catch (error) {
+    await releaseSlackAlert(dedupeKey, claimedAt);
+    throw error;
+  }
+}
+
+/** The production build strips console calls, so a silent alert channel must say so on stderr. */
+export function reportAlertFailure(error: unknown): void {
+  writeFaultLine("alert.failed", { error: errorEvidenceLabel(safeErrorEvidence(error)) });
+}
+
 export async function maybeAlertSlackForLog(signal: SlackLogSignal) {
   try {
-    const webhook = (process.env.SLACK_WEBHOOK_URL || "").trim();
-    if (!webhook) return;
+    if (!slackWebhook()) return;
     if (!isCritical(signal)) return;
 
-    // Threshold: only alert if repeated in last 10 minutes.
+    // Threshold: only alert if repeated in last 10 minutes (a crashed process alerts at once).
     const action = (signal.action || "").trim() || null;
     const category = (signal.category || "").trim();
     const diagnostic = signal.error_message || signal.message || "";
@@ -95,50 +132,23 @@ export async function maybeAlertSlackForLog(signal: SlackLogSignal) {
     );
 
     const count = rows?.[0]?.count ?? 0;
-    if (count < 3) return;
-    const dedupeKey = buildDedupeKey(signal);
-    const claimedAt = await claimSlackAlert(dedupeKey);
-    if (!claimedAt) return;
+    if (count < (isProcessCrash(signal) ? 1 : 3)) return;
 
     const env = process.env.NODE_ENV || "unknown";
     const title = `CRITICAL: ${action || signal.category || "error"} (${platform || "unknown"} v${appVersion || "?"})`;
 
-    const textLines = [
+    // Slack is outside the permission checks, so it gets no error text, person, session or
+    // request id. Route and process messages are ours and only name what failed.
+    const named = isRouteFailure(signal) || isProcessCrash(signal);
+    await sendSlackAlertOnce(buildDedupeKey(signal), title, [
       `*Env:* ${env}`,
       `*Action:* ${action || "-"}`,
       `*Category:* ${signal.category || "-"}`,
-      // A database message can quote what a customer typed, so route failures point to the log.
-      `*Error:* ${isRouteFailure(signal) ? "see /admin/logs" : (signal.error_message || "").slice(0, 600) || "-"}`,
-      `*Message:* ${(signal.message || "").slice(0, 600) || "-"}`,
-      `*User:* ${signal.created_by ?? "-"}`,
-      `*Correlation:* ${signal.correlation_id || "-"}`,
-      `*Session:* ${signal.session_id || "-"}`,
+      ...(named ? [`*Message:* ${(signal.message || "").slice(0, 600) || "-"}`] : []),
+      "*Error:* see /admin/logs",
       `*Count (10m):* ${count}`,
-    ];
-
-    const payload = {
-      text: title,
-      blocks: [
-        {
-          type: "section",
-          text: { type: "mrkdwn", text: `*${title}*\n${textLines.join("\n")}` },
-        },
-      ],
-    };
-
-    try {
-      const response = await fetch(webhook, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(5_000),
-      });
-      if (!response.ok) throw new Error(`Slack webhook returned HTTP ${response.status}`);
-    } catch (error) {
-      await releaseSlackAlert(dedupeKey, claimedAt);
-      throw error;
-    }
-  } catch (e) {
-    console.error("[maybeAlertSlackForLog] failed", sanitizeLogValue(e));
+    ]);
+  } catch (error) {
+    reportAlertFailure(error);
   }
 }

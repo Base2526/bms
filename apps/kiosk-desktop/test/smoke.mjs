@@ -9,6 +9,7 @@ const output = join(root, "..", "..", ".test-output", "kiosk-desktop-shell");
 let current = { view: "setup", reason: "NETWORK", canResize: true };
 let lastValidation;
 ipcMain.handle("kiosk:get-state", () => current);
+ipcMain.handle("kiosk:diagnostics-summary", () => ({ pending: 0, rejected: 0, earlier: 0, dropped: 0 }));
 ipcMain.handle("kiosk:validate", (_event, input) => {
   lastValidation = input;
   return { ok: true, storeName: "FAKE Restaurant", locationName: "FAKE Branch" };

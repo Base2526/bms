@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, net, safeStorage, screen, session, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, safeStorage, screen, session, WebContentsView } from "electron";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
@@ -10,6 +10,8 @@ import { CLOUD_ORIGINS, parseKioskUrl, validDeviceCredential, maskedKioskUrl } f
 import { staffWebPreferences, guestWebPreferences, guestMayNavigate, guestFrameMayNavigate, redactExternalReferrer, isMaintenanceShortcut, isStaffPasteShortcut, staffWindowSize } from "./window-policy.mjs";
 import { configureKioskAutostart } from "./launch-at-login.mjs";
 import { kioskSecureStorageReady } from "./secure-storage.mjs";
+import { createKioskDiagnosticQueue } from "./diagnostic-queue.mjs";
+import { createKioskDiagnostics, writeCrashMarker } from "./diagnostics.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixtureOrigin = !app.isPackaged && /^http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{2,5}$/.test(
@@ -25,6 +27,16 @@ const allowedOrigins = app.isPackaged ? CLOUD_ORIGINS
 // locally trusted macOS certificate. Electron net.fetch follows the OS trust
 // store while retaining normal TLS verification for device and URL checks.
 const api = createKioskDeviceApi((url, options) => net.fetch(url, options));
+const kioskUserData = join(app.getPath("appData"), "BMS Kiosk");
+const crashMarkerFile = join(kioskUserData, "kiosk-crash.json");
+// Created before the saved configuration is read, so that a failure to read it is kept too.
+const diagnostics = createKioskDiagnostics({
+  queue: createKioskDiagnosticQueue({ filePath: join(kioskUserData, "kiosk-diagnostics.json"),
+    platform: process.platform, appVersion: app.getVersion() }),
+  upload: ({ origin, deviceToken }, events) => api.uploadDiagnostics(origin, deviceToken, events),
+});
+const sendDiagnosticsWith = (saved) => diagnostics.setTarget(saved
+  ? { origin: new URL(saved.url).origin, deviceToken: saved.deviceToken } : null);
 const fixtureMaintenanceMs = Number(process.env.BMS_KIOSK_TEST_MAINTENANCE_MS);
 const MAINTENANCE_MS = fixtureOrigin && Number.isInteger(fixtureMaintenanceMs)
   && fixtureMaintenanceMs >= 1000 && fixtureMaintenanceMs <= 60_000
@@ -50,6 +62,7 @@ let lastRetryAt = 0;
 let verifiedBranch = null;
 let resumeInFlight = false;
 let reviewInFlight = false;
+let exportInFlight = false;
 let minimizedForStaff = false;
 // Fail closed until the saved device mode has been read. An absent config is
 // explicitly assigned the Mac window default below; a corrupt one stays locked.
@@ -153,7 +166,9 @@ function openShell(nextView, nextReason = reason) {
   shell.setMenu(null);
   shell.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   shell.webContents.on("did-fail-load", (_event, code) => {
-    if (code !== -3) console.error("kiosk local shell failed to load", { code });
+    if (code === -3) return;
+    console.error("kiosk local shell failed to load", { code });
+    diagnostics.record("kiosk.startup", "KIOSK_STARTUP_FAILED", { nativeCode: code });
   });
   shell.webContents.on("will-navigate", (event, target) => {
     if (target !== pathToFileURL(join(root, "renderer", "shell.html")).href
@@ -203,11 +218,13 @@ function openShell(nextView, nextReason = reason) {
     if (visible) currentShell.show();
     else {
       console.error("kiosk local shell has no visible content");
+      diagnostics.record("kiosk.startup", "KIOSK_PAGE_BLANK");
       await showShellFallback(currentShell);
     }
   })
     .catch(() => {
       if (shell === currentShell && view !== "customer") {
+        diagnostics.record("kiosk.startup", "KIOSK_STARTUP_FAILED");
         view = "recovery"; reason = "SERVER";
         void showShellFallback(currentShell);
       }
@@ -354,7 +371,10 @@ function createControls(parent) {
   void overlayContents.loadFile(join(root, "renderer", "controls.html")).then(() => {
     if (guest === parent && view === "customer" && !overlayContents.isDestroyed()) overlay.setVisible(true);
   }).catch(() => {
-    if (!overlayContents.isDestroyed() && guest === parent) { closeGuest(); openShell("recovery", "SERVER"); }
+    if (!overlayContents.isDestroyed() && guest === parent) {
+      diagnostics.record("kiosk.startup", "KIOSK_STARTUP_FAILED");
+      closeGuest(); openShell("recovery", "SERVER");
+    }
   });
 }
 
@@ -400,6 +420,7 @@ async function customerWindow(url, isCurrent = () => true) {
   currentGuest.webContents.on("did-start-navigation", (details) => {
     if (guest !== currentGuest || !details.isMainFrame || details.isSameDocument || details.url !== url) return;
     if (guestNavigationReady) {
+      diagnostics.record("kiosk.page", "KIOSK_PAGE_UNAVAILABLE");
       openShell("recovery", "PAGE_UNAVAILABLE");
       void closeGuest();
     }
@@ -447,11 +468,15 @@ async function customerWindow(url, isCurrent = () => true) {
   const minimizeWatch = display ? setInterval(retireMinimizedWindow, 250) : null;
   currentGuest.webContents.on("render-process-gone", () => {
     if (guest !== currentGuest) return;
+    diagnostics.record("kiosk.renderer", "KIOSK_RENDERER_CRASHED");
     openShell("recovery", "CRASH"); void closeGuest();
   });
   currentGuest.webContents.on("did-fail-load", (_event, code, _description, validatedUrl, isMainFrame) => {
     if (guest !== currentGuest) return;
-    if (isMainFrame && validatedUrl === url && code !== -3) { openShell("recovery", "NETWORK"); void closeGuest(); }
+    if (isMainFrame && validatedUrl === url && code !== -3) {
+      diagnostics.record("kiosk.page", "KIOSK_PAGE_NETWORK", { nativeCode: code });
+      openShell("recovery", "NETWORK"); void closeGuest();
+    }
   });
   currentGuest.on("closed", () => {
     if (minimizeWatch) clearInterval(minimizeWatch);
@@ -466,16 +491,20 @@ async function customerWindow(url, isCurrent = () => true) {
     if (guest !== currentGuest || currentGuest.isDestroyed()) return;
     if (pageResponseCode === null || pageResponseCode < 200 || pageResponseCode >= 300) {
       console.error("kiosk customer page rejected", { status: pageResponseCode ?? "unknown" });
+      diagnostics.record("kiosk.page", "KIOSK_PAGE_UNAVAILABLE", { httpStatus: pageResponseCode });
       openShell("recovery", "PAGE_UNAVAILABLE"); void closeGuest(); return;
     }
     if (!await hasVisibleText(currentGuest.webContents)) {
       if (guest !== currentGuest) return;
       console.error("kiosk customer page has no visible content", { status: pageResponseCode });
+      diagnostics.record("kiosk.page", "KIOSK_PAGE_BLANK", { httpStatus: pageResponseCode });
       openShell("recovery", "PAGE_UNAVAILABLE"); void closeGuest(); return;
     }
+    if (view === "customer") diagnostics.recovered();
     showGuest(currentGuest);
-  }).catch(() => {
+  }).catch((error) => {
     if (guest !== currentGuest) return;
+    diagnostics.record("kiosk.page", "KIOSK_PAGE_NETWORK", { nativeCode: error?.errno });
     openShell("recovery", "NETWORK"); void closeGuest();
   });
   return true;
@@ -488,6 +517,7 @@ async function checkDevice(isCurrent = () => true) {
   if (!parsed) throw new Error("BINDING");
   const status = await api.status(parsed.origin, currentConfig.deviceToken, parsed.workflow);
   if (config !== currentConfig || !isCurrent()) throw new Error("STALE");
+  diagnostics.credentialAccepted();
   if (!status.pinConfigured) throw new Error("NO_PIN");
   if (pinVersion && pinVersion !== status.pinVersion) { clearMaintenance(); closeGuest(); throw new Error("PIN_CHANGED"); }
   const binding = await api.bind(parsed.origin, currentConfig.deviceToken, parsed.publicToken, status.pinVersion, parsed.workflow);
@@ -554,7 +584,10 @@ async function minimizeForStaff() {
 }
 
 async function recover() {
-  if (!config) { openShell("recovery", "STORAGE"); return { ok: false, code: "STORAGE" }; }
+  if (!config) {
+    diagnostics.record("kiosk.startup", "KIOSK_STORAGE");
+    openShell("recovery", "STORAGE"); return { ok: false, code: "STORAGE" };
+  }
   if (posReviewRequired) {
     openShell("recovery", "REVIEW_REQUIRED");
     return { ok: false, code: "REVIEW_REQUIRED" };
@@ -572,6 +605,7 @@ async function recover() {
   }
   catch (error) {
     if (!current()) return { ok: false, code: "STALE" };
+    diagnostics.recordFailure("kiosk.connection", error);
     if (!await closeGuest()) {
       openShell("minimizeUnavailable");
       return { ok: false, code: "WINDOW_TRANSITION" };
@@ -583,6 +617,12 @@ async function recover() {
       ? code : "SERVER");
     return { ok: false, code };
   }
+}
+
+/** A server answer that stops staff, recorded and returned to the screen under the same code. */
+function refuse(action, code) {
+  diagnostics.recordFailure(action, { code });
+  return { ok: false, code };
 }
 
 function registerIpc() {
@@ -620,7 +660,7 @@ function registerIpc() {
     const nextMode = windowedMode ? LOCKED_MODE : STAFF_WINDOW_MODE;
     const writtenConfig = config;
     try { await store.write({ ...writtenConfig, displayMode: nextMode }); }
-    catch { return { ok: false, code: "STORAGE" }; }
+    catch { return refuse("kiosk.maintenance", "STORAGE"); }
     // The record on disk is now the truth for the next start; memory must match
     // it even when this staff screen went stale during the write.
     if (config === writtenConfig) {
@@ -631,6 +671,30 @@ function registerIpc() {
     clearMaintenance();
     const result = await recover();
     return { ok: result.ok, code: result.code || null };
+  });
+  ipcMain.handle("kiosk:diagnostics-summary", async (event) => {
+    const unlocked = () => localSender(event) && view === "staff" && Date.now() < unlockUntil;
+    if (!unlocked()) return null;
+    const summary = await diagnostics.summary();
+    return unlocked() ? summary : null;
+  });
+  ipcMain.handle("kiosk:export-diagnostics", async (event) => {
+    if (!localSender(event) || view !== "staff" || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
+    if (exportInFlight) return { ok: false, code: "BUSY" };
+    exportInFlight = true;
+    const revision = staffRevision;
+    try {
+      const { canceled, filePath } = await dialog.showSaveDialog(shell, {
+        defaultPath: `bms-kiosk-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (canceled || !filePath) return { ok: false, code: "CANCELLED" };
+      // The maintenance time may have run out while the dialog was open.
+      if (staffRevision !== revision || view !== "staff" || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
+      await diagnostics.exportTo(filePath);
+      return { ok: true };
+    } catch { return { ok: false, code: "EXPORT_FAILED" }; }
+    finally { exportInFlight = false; }
   });
   ipcMain.handle("kiosk:request-minimize", (event) => {
     if (!localSender(event) || windowedMode || view !== "staff" || Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
@@ -678,17 +742,22 @@ function registerIpc() {
     if (!parsed) return { ok: false, code: "BINDING" };
     if (reviewInFlight) return { ok: false, code: "BUSY" };
     reviewInFlight = true;
+    let action = "kiosk.maintenance";
     try {
       const verified = await api.verifyPin(parsed.origin, currentConfig.deviceToken, pin, parsed.workflow);
       if (config !== currentConfig || view !== "recovery") return { ok: false, code: "STALE" };
-      if (pinVersion && pinVersion !== verified.pinVersion) return { ok: false, code: "PIN_CHANGED" };
+      diagnostics.recovered(action);
+      action = "kiosk.connection";
+      if (pinVersion && pinVersion !== verified.pinVersion) return refuse(action, "PIN_CHANGED");
       await checkDevice(() => config === currentConfig && view === "recovery");
       if (config !== currentConfig || view !== "recovery") return { ok: false, code: "STALE" };
       posReviewRequired = false;
       const result = await recover();
       return result.ok ? result : { ok: false, code: result.code || "SERVER" };
-    } catch (error) { return { ok: false, code: error?.code || error?.message || "SERVER" }; }
-    finally { reviewInFlight = false; }
+    } catch (error) {
+      if (config === currentConfig && view === "recovery") diagnostics.recordFailure(action, error);
+      return { ok: false, code: error?.code || error?.message || "SERVER" };
+    } finally { reviewInFlight = false; }
   });
   ipcMain.handle("kiosk:verify-pin", async (event, pin) => {
     if (!localSender(event) || view !== "pin" || !config || typeof pin !== "string" || pin.length > 8) return { ok: false, code: "INVALID_PIN" };
@@ -696,18 +765,25 @@ function registerIpc() {
     if (!parsed) return { ok: false, code: "BINDING" };
     const revision = staffRevision;
     const current = () => staffRevision === revision && view === "pin" && localSender(event);
+    let action = "kiosk.maintenance";
     try {
       const result = await api.verifyPin(parsed.origin, config.deviceToken, pin, parsed.workflow);
       if (!current()) return { ok: false, code: "STALE" };
       if (result.status !== "OK") return { ok: false, code: result.status };
       pinVersion = result.pinVersion;
+      diagnostics.recovered(action);
+      action = "kiosk.connection";
       await checkDevice(current);
       if (!current()) return { ok: false, code: "STALE" };
       unlockUntil = Date.now() + MAINTENANCE_MS;
       scheduleMaintenanceLock();
       openShell("staff");
       return { ok: true };
-    } catch (error) { return { ok: false, code: !current() ? "STALE" : error?.code || "SERVER" }; }
+    } catch (error) {
+      if (!current()) return { ok: false, code: "STALE" };
+      diagnostics.recordFailure(action, error);
+      return { ok: false, code: error?.code || "SERVER" };
+    }
   });
   ipcMain.handle("kiosk:validate", async (event, input) => {
     if (!localSender(event) || view !== "setup" || config && Date.now() >= unlockUntil) return { ok: false, code: "LOCKED" };
@@ -723,22 +799,27 @@ function registerIpc() {
     try {
       const status = await api.status(parsed.origin, token, parsed.workflow);
       if (!current()) return { ok: false, code: "STALE" };
-      if (!status.pinConfigured) return { ok: false, code: "NO_PIN" };
+      if (!status.pinConfigured) return refuse("kiosk.connection", "NO_PIN");
       if (config && pinVersion && status.pinVersion !== pinVersion) {
-        clearMaintenance(); openShell("pin"); return { ok: false, code: "PIN_CHANGED" };
+        clearMaintenance(); openShell("pin"); return refuse("kiosk.connection", "PIN_CHANGED");
       }
       const binding = await api.bind(parsed.origin, token, parsed.publicToken, status.pinVersion, parsed.workflow);
       const publicMenu = await api.publicMenu(parsed.origin, parsed.publicToken, parsed.workflow);
       if (!current()) return { ok: false, code: "STALE" };
       if (publicMenu.storeName !== binding.storeName || publicMenu.locationName !== binding.locationName) {
-        return { ok: false, code: "BINDING" };
+        return refuse("kiosk.connection", "BINDING");
       }
+      diagnostics.recovered("kiosk.connection");
       pendingProvision = { url: parsed.url, deviceToken: token, pinVersion: status.pinVersion,
         displayMode: process.platform === "darwin" && input?.displayMode === STAFF_WINDOW_MODE
           ? STAFF_WINDOW_MODE : LOCKED_MODE,
         storeName: publicMenu.storeName, locationName: publicMenu.locationName, verifiedAt: Date.now() };
       return { ok: true, storeName: publicMenu.storeName, locationName: publicMenu.locationName };
-    } catch (error) { return { ok: false, code: !current() ? "STALE" : error?.code || "SERVER" }; }
+    } catch (error) {
+      if (!current()) return { ok: false, code: "STALE" };
+      diagnostics.recordFailure("kiosk.connection", error);
+      return { ok: false, code: error?.code || "SERVER" };
+    }
   });
   ipcMain.handle("kiosk:activate", async (event) => {
     if (!localSender(event) || view !== "setup" || !pendingProvision ||
@@ -755,13 +836,18 @@ function registerIpc() {
     try {
       const status = await api.status(parsed.origin, proposal.deviceToken, parsed.workflow);
       if (!current()) return { ok: false, code: "STALE" };
-      if (!status.pinConfigured || status.pinVersion !== proposal.pinVersion) return { ok: false, code: "PIN_CHANGED" };
+      if (!status.pinConfigured || status.pinVersion !== proposal.pinVersion) return refuse("kiosk.connection", "PIN_CHANGED");
       const binding = await api.bind(parsed.origin, proposal.deviceToken, parsed.publicToken, status.pinVersion, parsed.workflow);
       const publicMenu = await api.publicMenu(parsed.origin, parsed.publicToken, parsed.workflow);
       if (!current()) return { ok: false, code: "STALE" };
       if (publicMenu.storeName !== binding.storeName || publicMenu.locationName !== binding.locationName ||
           publicMenu.storeName !== proposal.storeName || publicMenu.locationName !== proposal.locationName) {
-        return { ok: false, code: "BINDING" };
+        return refuse("kiosk.connection", "BINDING");
+      }
+      if (!config || config.url !== proposal.url || config.deviceToken !== proposal.deviceToken) {
+        // Events recorded for the previous branch must never leave with the new credential.
+        await diagnostics.startPairing();
+        if (!current()) return { ok: false, code: "STALE" };
       }
       await store.write({ url: proposal.url, deviceToken: proposal.deviceToken,
         displayMode: proposal.displayMode });
@@ -777,14 +863,20 @@ function registerIpc() {
       if (!current()) await closeGuest();
       openShell("recovery", "REVIEW_REQUIRED");
       return { ok: true };
-    } catch (error) { return { ok: false, code: !current() ? "STALE"
-      : error?.name === "KioskDeviceApiError" ? error.code : "STORAGE" }; }
+    } catch (error) {
+      if (!current()) return { ok: false, code: "STALE" };
+      if (error?.name !== "KioskDeviceApiError") return refuse("kiosk.maintenance", "STORAGE");
+      diagnostics.recordFailure("kiosk.connection", error);
+      return { ok: false, code: error.code };
+    } finally { sendDiagnosticsWith(config); }
   });
 }
 
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 else {
+  // Observes only: Electron still handles the uncaught error exactly as before.
+  process.once("uncaughtExceptionMonitor", () => writeCrashMarker(crashMarkerFile));
   app.on("second-instance", () => { if (minimizedForStaff) void restoreCustomer(); else (guest && !guest.isDestroyed() ? guest : shell)?.focus(); });
   app.on("activate", () => {
     if (minimizedForStaff) void restoreCustomer();
@@ -793,7 +885,7 @@ else {
   app.on("window-all-closed", () => { /* Staff recovers from OS account; kiosk never exits via window close. */ });
   app.whenReady().then(async () => {
     app.setAppUserModelId("com.bms.kiosk-desktop");
-    const kioskUserData = join(app.getPath("appData"), "BMS Kiosk");
+    void diagnostics.reportCrash(crashMarkerFile);
     await mkdir(kioskUserData, { recursive: true });
     app.setPath("userData", kioskUserData);
     configureKioskAutostart(app, app.isPackaged, process.platform);
@@ -803,6 +895,7 @@ else {
     const secureStorageReady = () => kioskSecureStorageReady(process.platform,
       safeStorage.isEncryptionAvailable(), safeStorage.getSelectedStorageBackend?.());
     if (!fixtureMode && !secureStorageReady()) {
+      diagnostics.record("kiosk.startup", "KIOSK_STORAGE");
       openShell("recovery", "STORAGE"); return;
     }
     const encrypt = (plain) => {
@@ -819,15 +912,20 @@ else {
       encrypt, decrypt, allowedOrigins);
     try { config = await store.read();
       windowedMode = process.platform === "darwin" && displayModeForDevice(config, process.platform) === STAFF_WINDOW_MODE; }
-    catch (error) { openShell("recovery", error instanceof KioskConfigRestoreError ? "STORAGE" : "SERVER"); return; }
+    catch (error) {
+      diagnostics.record("kiosk.startup", "KIOSK_STORAGE");
+      openShell("recovery", error instanceof KioskConfigRestoreError ? "STORAGE" : "SERVER"); return;
+    }
+    sendDiagnosticsWith(config);
     if (config) {
       posReviewRequired = true;
       openShell("recovery", "REVIEW_REQUIRED");
     } else openShell("setup");
     healthTimer = setInterval(async () => {
       if (!config || !guest || guest.isDestroyed()) return;
-      try { await checkDevice(); }
+      try { await checkDevice(); diagnostics.recovered("kiosk.connection"); }
       catch (error) {
+        diagnostics.recordFailure("kiosk.connection", error);
         const code = error?.code || error?.message;
         if (["REVOKED", "BINDING", "URL_UNAVAILABLE", "WRONG_BRANCH", "PIN_CHANGED", "NO_PIN"].includes(code)) {
           openShell("recovery", code); await closeGuest();
@@ -838,7 +936,8 @@ else {
     }, 15_000);
   }).catch((error) => {
     console.error("kiosk startup failed", { name: error?.name, code: error?.code });
+    diagnostics.record("kiosk.startup", "KIOSK_STARTUP_FAILED");
     if (app.isReady()) openShell("recovery", "SERVER");
   });
-  app.on("before-quit", () => { quitting = true; if (healthTimer) clearInterval(healthTimer); clearMaintenance(); });
+  app.on("before-quit", () => { quitting = true; if (healthTimer) clearInterval(healthTimer); diagnostics.stop(); clearMaintenance(); });
 }

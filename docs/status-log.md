@@ -1686,6 +1686,21 @@ unproven: [full-system-recheck-2026-12-23.md](architecture/full-system-recheck-2
 - **Purchasing:** confirmed suggestions and orders without a branch count as goods on the way.
 - **Chat:** a restaurant table request needs the customer's yes to a server summary.
 
+**Logs an AI can diagnose from, phases 1–3 (2026-12-23; branch only, no migration, nothing deployed).** Each item, its test and
+what is unproven: [ai-log-diagnosis-2026-12-23.md](architecture/ai-log-diagnosis-2026-12-23.md).
+- **POS and Kiosk server errors** keep the class, SQLSTATE and source position, still never the message; Kiosk errors know their shop.
+- **Every server log row names its commit** when the image is built with `BMS_SOURCE_COMMIT`.
+- **Container log fallback** now exists in production: the build strips `console.*`, so the old one never printed.
+- **Daily report** adds device events, groups by cause and release, and fails when a table cannot be read. It needs
+  `SELECT` on `bms_support_events` before the new workflow reaches `main`.
+
+**Logs an AI can diagnose from, phases 4–7 (2026-12-23; branch only, no migration, nothing deployed).** Same
+[ledger](architecture/ai-log-diagnosis-2026-12-23.md).
+- **Alerts:** a web crash alerts the first time; screens failing on three devices, or a jump in sales with an unknown result, also alert.
+- **Kiosk Windows/Android** keep a small local queue of their own faults and send it with the Kiosk credential. Still an assisted pilot.
+- **POS** in a browser, on Desktop and on Mobile now report a crashed screen; Desktop and Mobile report printer results as codes.
+- **Retention:** a daily job counts expired logs. It deletes only after the owner sets `BMS_LOG_RETENTION_ENABLED=true`.
+
 **Module access per shop (`10.179`, 2026-12-23; branch `claude/module-entitlements-20261223`, not applied to production).** Rules:
 [stock-first-onboarding-th.md](business/stock-first-onboarding-th.md); tables: [database.md](architecture/database.md).
 - A shop opts in explicitly. From then on the server refuses a module it has not enabled, on top of RBAC. Enabled modules can be

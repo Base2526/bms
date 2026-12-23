@@ -127,6 +127,7 @@ import {
 } from "@/lib/bms/userAdmin";
 
 import { logAsync } from "@/lib/logger";
+import { errorEvidenceLabel, errorEvidenceTrail, safeErrorEvidence } from "@/lib/log/errorEvidence";
 import { isExpectedGraphqlError } from "./expectedErrorCodes";
 
 // =============================================================
@@ -571,7 +572,12 @@ async function listRelatedPostIdsByBank(bankCode: string, accountNo: string, sor
   return (res.rows || []).map((row: any) => String(row.id)).filter(Boolean);
 }
 
-function serializeError(err: unknown): { name?: string; message?: string } {
+function serializeError(err: unknown, ctx: unknown): Record<string, unknown> {
+  // A till's error text can quote a PIN, a cart or a payment. metricsPlugin keeps the same evidence.
+  if (isRecord(ctx) && ctx.scope === "pos") {
+    const evidence = safeErrorEvidence(err);
+    return { name: errorEvidenceLabel(evidence), trail: errorEvidenceTrail(evidence) };
+  }
   if (err instanceof Error) {
     return { name: err.name, message: err.message };
   }
@@ -634,7 +640,7 @@ function wrapResolverMap(kind: "Query" | "Mutation", map: Record<string, unknown
         void logAsync(isExpectedGraphqlError(err) ? "warn" : "error", "graphql", `${kind}.${name} failed`, {
           ...meta,
           duration_ms: Date.now() - start,
-          error: serializeError(err),
+          error: serializeError(err, ctx),
         });
         throw err;
       }

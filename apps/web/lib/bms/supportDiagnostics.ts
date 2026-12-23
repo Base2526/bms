@@ -7,8 +7,10 @@ import { getClient, query } from "@/lib/db";
 import { deleteStoredFile, persistBuffer, readStoredFile } from "@/lib/storage";
 import { sendEmail } from "@/lib/mailer";
 import { beginTenantTx } from "./tenant";
-import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode,
-  safePosDiagnosticReason, safePosDiagnosticRoute } from "@pos-core/diagnosticOperations";
+import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode, safePosDiagnosticReason,
+  safePosDiagnosticRoute, safePosErrorDigest, safePosErrorFrame, safePosErrorName } from "@pos-core/diagnosticOperations";
+import { isAllowedKioskAction, safeKioskErrorClass, safeKioskErrorCode, safeKioskFrame } from "@pos-core/kioskDiagnostics";
+import { maybeAlertDeviceFaults } from "@/lib/log/deviceAlerts.server";
 
 const MAX_RANGE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_EVENTS_PER_SOURCE = 20_000;
@@ -20,13 +22,25 @@ const ALLOWED_CONTEXT_KEYS = new Set([
   "errorCode", "httpStatus", "durationMs", "appVersion", "platform",
   "source", "previousState", "nextState",
   "outcome", "nativeCode", "serverResponded", "droppedCount", "gapFrom", "gapTo", "gapReason",
+  "errorFrame", "errorDigest",
 ]);
 const POS_CONTEXT_KEYS = new Set([
   "cashierUserId", "route", "online", "errorCode", "httpStatus", "durationMs",
   "appVersion", "platform", "source", "previousState", "nextState", "outcome",
   "nativeCode", "serverResponded", "droppedCount", "gapFrom", "gapTo", "gapReason",
+  "errorName", "errorFrame", "errorDigest",
 ]);
-const SUPPORT_CATEGORIES = new Set(["pos", "navigation", "network", "ui", "support"]);
+const KIOSK_CONTEXT_KEYS = new Set([
+  "httpStatus", "durationMs", "appVersion", "platform", "nativeCode", "droppedCount", "gapFrom", "gapTo", "gapReason",
+]);
+const SUPPORT_CATEGORIES = new Set(["pos", "kiosk", "navigation", "network", "ui", "support"]);
+export type KioskWorkflow = "restaurant" | "retail";
+/** Fixed text per kind, so no table name is ever built from input. */
+const DEVICE_LOOKUP = {
+  pos: `SELECT id FROM bms_pos_devices WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+  restaurant: `SELECT id FROM bms_restaurant_kiosk_devices WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+  retail: `SELECT id FROM bms_retail_kiosk_devices WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+} as const;
 const BROWSER_ACTIONS = new Set(["ui.route_view", "network.online", "network.offline",
   "ui.window_error", "ui.unhandled_rejection", "support.bundle_send_confirmed",
   "support.activity_gap", "support.unknown_event"]);
@@ -61,6 +75,8 @@ export type PosDeviceDiagnosticEvent = {
   actorLabel: string | null;
   actorRole: string | null;
   deviceId: string | null;
+  /** Kiosk only: the POS page already holds its own device list. */
+  deviceLabel: string | null;
   locationId: string | null;
   actorId: string | null;
   category: string;
@@ -85,7 +101,7 @@ function safeUuid(value: unknown): string | null {
 function safeActivityActor(value: unknown): string | null {
   return typeof value === "string" && (safeUuid(value)
     || /^[0-9]{1,18}$/.test(value)
-    || /^pos:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))
+    || /^(?:pos|kiosk):[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))
     ? value : null;
 }
 
@@ -125,6 +141,10 @@ function safeContext(value: unknown): Record<string, unknown> {
   for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
     if (!ALLOWED_CONTEXT_KEYS.has(key)) continue;
     if (typeof raw === "boolean") output[key] = raw;
+    else if (key === "nativeCode" && typeof raw === "number") {
+      // Shells report it as a number or as text; stored as text either way.
+      if (Number.isInteger(raw) && Math.abs(raw) <= 9999) output[key] = String(raw);
+    }
     else if (typeof raw === "number" && Number.isFinite(raw) && (
       key === "httpStatus" ? Number.isInteger(raw) && raw >= 100 && raw <= 599
       : key === "durationMs" ? raw >= 0 && raw <= 120_000
@@ -147,7 +167,9 @@ function safeContext(value: unknown): Record<string, unknown> {
       else if (key === "appVersion" && /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:[-+][A-Za-z0-9][A-Za-z0-9.\-]{0,60})?$/.test(safe)) output[key] = safe;
       else if (["gapFrom", "gapTo"].includes(key) && Number.isFinite(Date.parse(safe))) output[key] = new Date(safe).toISOString();
       else if (key === "gapReason" && safePosDiagnosticReason(safe)) output[key] = safe;
-      else if (key === "errorName" && /^(?:Error|TypeError|AbortError|TimeoutError|NetworkError|FetchError|SyntaxError|ApolloError)$/.test(safe)) output[key] = safe;
+      else if (key === "errorName" && safePosErrorName(raw)) output[key] = raw;
+      else if (key === "errorFrame" && safePosErrorFrame(raw)) output[key] = raw;
+      else if (key === "errorDigest" && safePosErrorDigest(raw)) output[key] = raw;
     }
   }
   return output;
@@ -162,12 +184,34 @@ function safePosContext(value: unknown): Record<string, unknown> {
   return output;
 }
 
+/** `workflow` is set by the server from the credential; on stored rows it is only read back. */
+function safeKioskContext(value: unknown, workflow?: KioskWorkflow): Record<string, unknown> {
+  const output = Object.fromEntries(Object.entries(safeContext(value)).filter(([key]) => KIOSK_CONTEXT_KEYS.has(key)));
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  output.errorCode = safeKioskErrorCode(raw.errorCode);
+  if (typeof output.nativeCode === "string" && !/^-?\d{1,4}$/.test(output.nativeCode)) delete output.nativeCode;
+  const errorClass = safeKioskErrorClass(raw.errorClass);
+  const frame = safeKioskFrame(raw.frame);
+  if (errorClass) output.errorClass = errorClass;
+  if (frame) output.frame = frame;
+  const kind = workflow ?? raw.workflow;
+  if (kind === "restaurant" || kind === "retail") output.workflow = kind;
+  output.source = "kiosk";
+  return output;
+}
+
+function safeEventContext(category: string, value: unknown, workflow?: KioskWorkflow) {
+  return category === "pos" ? safePosContext(value)
+    : category === "kiosk" ? safeKioskContext(value, workflow) : safeContext(value);
+}
+
 /** Re-validate stored rows as well as new uploads: older deployments accepted free text. */
 function safeStoredActivity(row: Record<string, unknown>): Record<string, unknown> {
   const category = typeof row.category === "string" && SUPPORT_CATEGORIES.has(row.category)
     ? row.category : "support";
   const action = category === "pos"
     ? (isAllowedPosDiagnosticAction(row.action) ? row.action : "pos.unknown_operation")
+    : category === "kiosk" ? (isAllowedKioskAction(row.action) ? row.action : "kiosk.unknown_operation")
     : (typeof row.action === "string" && BROWSER_ACTIONS.has(row.action)
       ? row.action : "support.unknown_event");
   return {
@@ -184,7 +228,7 @@ function safeStoredActivity(row: Record<string, unknown>): Record<string, unknow
     status: typeof row.status === "string" && ["success", "error", "warning", "info"].includes(row.status)
       ? row.status : null,
     message: null,
-    context: category === "pos" ? safePosContext(row.context) : safeContext(row.context),
+    context: safeEventContext(category, row.context),
   };
 }
 
@@ -215,6 +259,8 @@ export async function recordSupportEventsDetailed(input: {
   tenantId: string;
   actorId: string;
   events: SupportEventInput[];
+  /** Set only by the Kiosk endpoint, from the credential. Without it the category is refused. */
+  kioskWorkflow?: KioskWorkflow;
 }): Promise<SupportIngestResult> {
   const events = input.events.slice(0, MAX_INGEST_BATCH);
   const outcome: SupportIngestResult = { accepted: 0, duplicate: 0, rejected: 0, results: [] };
@@ -235,7 +281,7 @@ export async function recordSupportEventsDetailed(input: {
       ? await client.query<{ id: string }>(`SELECT id FROM bms_locations WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [input.tenantId, locationIds])
       : { rows: [] as Array<{ id: string }> };
     const validDevices = deviceIds.length
-      ? await client.query<{ id: string }>(`SELECT id FROM bms_pos_devices WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [input.tenantId, deviceIds])
+      ? await client.query<{ id: string }>(DEVICE_LOOKUP[input.kioskWorkflow ?? "pos"], [input.tenantId, deviceIds])
       : { rows: [] as Array<{ id: string }> };
     const validCashiers = cashierUserIds.length
       ? await client.query<{ id: string }>(`SELECT id FROM users WHERE tenant_id = $1 AND id = ANY($2::uuid[])`, [input.tenantId, cashierUserIds])
@@ -243,6 +289,7 @@ export async function recordSupportEventsDetailed(input: {
     const allowedLocations = new Set(validLocations.rows.map((row) => String(row.id)));
     const allowedDevices = new Set(validDevices.rows.map((row) => String(row.id)));
     const allowedCashiers = new Set(validCashiers.rows.map((row) => String(row.id)));
+    const stored: Array<{ action: string; context: Record<string, unknown> }> = [];
     for (const [index, event] of events.entries()) {
       const eventId = safeUuid(event?.eventId);
       const occurredAt = safeOccurredAt(event?.occurredAt);
@@ -259,16 +306,19 @@ export async function recordSupportEventsDetailed(input: {
       if (event.deviceId != null && (!deviceId || !allowedDevices.has(deviceId))) { reject("invalid_device"); continue; }
       const category = bounded(event.category, 60) ?? "ui";
       const action = bounded(event.action, 120);
-      if (!SUPPORT_CATEGORIES.has(category)) { reject("invalid_category"); continue; }
+      if (!SUPPORT_CATEGORIES.has(category) || (category === "kiosk") !== Boolean(input.kioskWorkflow)) {
+        reject("invalid_category"); continue;
+      }
       if (!action || !/^[a-z][A-Za-z0-9_.-]{0,119}$/.test(action)) { reject("invalid_action"); continue; }
       if (category === "pos" && !isAllowedPosDiagnosticAction(action)) {
         reject("invalid_action"); continue;
       }
-      if (category !== "pos" && !BROWSER_ACTIONS.has(action)) { reject("invalid_action"); continue; }
+      if (category === "kiosk" && !isAllowedKioskAction(action)) { reject("invalid_action"); continue; }
+      if (category !== "pos" && category !== "kiosk" && !BROWSER_ACTIONS.has(action)) { reject("invalid_action"); continue; }
       if (!["success", "error", "warning", "info"].includes(event.status ?? "")) {
         reject("invalid_status"); continue;
       }
-      const context = category === "pos" ? safePosContext(event.context) : safeContext(event.context);
+      const context = safeEventContext(category, event.context, input.kioskWorkflow);
       const cashierUserId = safeUuid(context.cashierUserId);
       if (!cashierUserId || !allowedCashiers.has(cashierUserId)) delete context.cashierUserId;
       const correlationId = safeUuid(event.correlationId);
@@ -287,8 +337,10 @@ export async function recordSupportEventsDetailed(input: {
       const status = result.rowCount ? "accepted" : "duplicate";
       outcome[status] += 1;
       outcome.results.push({ index, eventId, status });
+      if (result.rowCount) stored.push({ action, context });
     }
     await client.query("COMMIT");
+    void maybeAlertDeviceFaults(stored);
     outcome.results.sort((left, right) => left.index - right.index);
     return outcome;
   } catch (error) {
@@ -316,7 +368,13 @@ export async function listPosDeviceDiagnosticPage(input: {
   correlationId?: string | null;
   cursor?: string | null;
   limit?: number | null;
+  /** Kiosk screens and tills share this timeline but never one list: their ids come from different tables. */
+  deviceType?: string | null;
+  /** Server-derived branch limit; null means every branch. */
+  locationIds?: string[] | null;
 }): Promise<PosDeviceDiagnosticPage> {
+  const category = input.deviceType == null || input.deviceType === "pos" ? "pos" : input.deviceType;
+  if (category !== "pos" && category !== "kiosk") throw new SupportDiagnosticsInputError("invalid deviceType");
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(input.limit ?? 50) || 50));
   const deviceId = input.deviceId ? safeUuid(input.deviceId) : null;
   if (input.deviceId && !deviceId) throw new SupportDiagnosticsInputError("invalid deviceId");
@@ -355,11 +413,11 @@ export async function listPosDeviceDiagnosticPage(input: {
             CASE
               WHEN e.context->>'cashierUserId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' THEN 'cashier'
               WHEN e.actor_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' THEN 'user'
-              WHEN e.actor_id LIKE 'pos:%' THEN 'device'
+              WHEN e.actor_id LIKE 'pos:%' OR e.actor_id LIKE 'kiosk:%' THEN 'device'
               ELSE 'unknown'
             END AS actor_kind,
             COALESCE(NULLIF(u.name, ''), NULLIF(u.email, '')) AS actor_label,
-            r.name AS actor_role
+            r.name AS actor_role, COALESCE(rk.label, tk.label) AS device_label
        FROM bms_support_events e
        LEFT JOIN users u
          ON u.tenant_id = e.tenant_id
@@ -371,8 +429,13 @@ export async function listPosDeviceDiagnosticPage(input: {
           ELSE NULL
         END
        LEFT JOIN roles r ON r.id = u.role_id
+       LEFT JOIN bms_restaurant_kiosk_devices rk
+         ON e.category = 'kiosk' AND rk.tenant_id = e.tenant_id AND rk.id = e.device_id
+       LEFT JOIN bms_retail_kiosk_devices tk
+         ON e.category = 'kiosk' AND tk.tenant_id = e.tenant_id AND tk.id = e.device_id
       WHERE e.tenant_id = $1
-        AND e.category = 'pos'
+        AND e.category = $11
+        AND ($12::uuid[] IS NULL OR e.location_id = ANY($12::uuid[]))
         AND ($2::uuid IS NULL OR e.device_id = $2::uuid)
         AND ($3::timestamptz IS NULL OR e.occurred_at >= $3::timestamptz)
         AND ($4::timestamptz IS NULL OR e.occurred_at <= $4::timestamptz)
@@ -382,7 +445,8 @@ export async function listPosDeviceDiagnosticPage(input: {
         AND ($8::timestamptz IS NULL OR (e.occurred_at, e.id) < ($8::timestamptz, $9::bigint))
       ORDER BY e.occurred_at DESC, e.id DESC
       LIMIT $10`,
-    [input.tenantId, deviceId, from, to, status, errorCode, correlationId, cursorTime, cursorId, safeLimit + 1]
+    [input.tenantId, deviceId, from, to, status, errorCode, correlationId, cursorTime, cursorId, safeLimit + 1, category,
+      input.locationIds ?? null]
   );
     await client.query("COMMIT");
   } catch (error) {
@@ -391,7 +455,7 @@ export async function listPosDeviceDiagnosticPage(input: {
   } finally { client.release(); }
   const rows = result.rows.slice(0, safeLimit);
   const events = rows.map((row) => {
-    const context = safePosContext(row.context);
+    const context = safeEventContext(category, row.context);
     delete context.cashierUserId;
     return {
       id: String(row.id),
@@ -402,10 +466,12 @@ export async function listPosDeviceDiagnosticPage(input: {
       actorLabel: row.actor_label ?? null,
       actorRole: row.actor_role ?? null,
       deviceId: row.device_id ?? null,
+      deviceLabel: row.device_label ?? null,
       locationId: row.location_id ?? null,
       actorId: row.actor_id ?? null,
       category: row.category,
-      action: isAllowedPosDiagnosticAction(row.action) ? row.action : "pos.unknown_operation",
+      action: category === "kiosk" ? (isAllowedKioskAction(row.action) ? row.action : "kiosk.unknown_operation")
+        : isAllowedPosDiagnosticAction(row.action) ? row.action : "pos.unknown_operation",
       status: row.status ?? null,
       message: row.message ?? null,
       context,

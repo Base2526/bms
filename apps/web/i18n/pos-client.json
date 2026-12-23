@@ -3866,5 +3866,8 @@
   "บิลก่อนปิดแอปยังไม่ถูกบันทึก": "The bill from before the app closed was not saved",
   "ไม่พบบิลยอด ฿{v0} บนเซิร์ฟเวอร์ ถ้าลูกค้าจ่ายแล้วให้ทำบิลใหม่และตรวจยอดเงินเข้า อย่าเก็บเงินซ้ำ": "The server has no bill for ฿{v0}. If the customer already paid, ring the bill up again and check the incoming payment. Do not take payment twice.",
   "ยังตรวจผลบิลก่อนปิดแอปไม่ได้": "Could not check the bill from before the app closed",
-  "บิลยอด ฿{v0} ยังไม่ทราบผล ห้ามเก็บเงินซ้ำจนกว่าจะตรวจเสร็จ": "The result of the ฿{v0} bill is still unknown. Do not take payment again until it is checked."
+  "บิลยอด ฿{v0} ยังไม่ทราบผล ห้ามเก็บเงินซ้ำจนกว่าจะตรวจเสร็จ": "The result of the ฿{v0} bill is still unknown. Do not take payment again until it is checked.",
+  "หน้าจอขายขัดข้อง": "The sales screen stopped working",
+  "เปิดหน้าจอใหม่": "Open the screen again",
+  "หากกำลังรับเงิน ห้ามรับเงินซ้ำ ตรวจบิลล่าสุดในประวัติการขายก่อนสร้างบิลใหม่": "If you were taking payment, do not take it again. Check the latest bill in the sales history before creating a new one."
 }

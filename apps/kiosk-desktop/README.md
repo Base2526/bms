@@ -249,6 +249,41 @@ under OS administrator control. There is no hardcoded fallback PIN. Before
 staff re-enter an order after any outage, search its request code in POS to
 check whether the original proposal/check already committed.
 
+## Fault log
+
+The shell keeps a small local log of its own faults and sends it to the paired
+BMS server in the background (`POST /api/bms/kiosk-diagnostics/events`, same
+device credential). It is assisted-pilot evidence, not monitoring: nothing on
+screen waits for it, and a failed upload never changes or delays ordering.
+
+- Each entry holds a time, a fixed action and code (`src/diagnostic-codes.mjs`),
+  an HTTP status or Electron load error number where there is one, the app
+  version and the platform. It never holds a message, URL, credential, PIN,
+  shop or branch name, cart or customer data.
+- File: `kiosk-diagnostics.json` in the kiosk account's `BMS Kiosk` data folder
+  (Windows: `%APPDATA%\BMS Kiosk`). At most 500 entries, for at most 30 days.
+  An entry leaves the file when the server confirms it. Entries that had to be
+  dropped are counted, and the count is reported too. A damaged file is renamed
+  to `kiosk-diagnostics.json.unreadable`; only the latest one is kept.
+- The same fault is recorded again only after it recovered or after 10 minutes.
+  Failed uploads retry after 30 seconds, then up to every 15 minutes. After a
+  401 the entries stay, and sending resumes once the server accepts the
+  credential again.
+- Installing another URL or credential starts a new pairing. Entries from an
+  earlier pairing, including those from before the first one, are never sent;
+  they can only be exported.
+- Export: open staff settings, enter the maintenance PIN, then choose **Save
+  this device's fault log**. A revoked credential cannot pass the PIN check, so
+  export then has to wait until the machine is paired again. Close the save
+  dialog before leaving the machine: it stays open when the maintenance time
+  runs out, although the file is then no longer written.
+
+What it cannot see: an order request whose result is unknown (the customer page
+has no link to this shell), a fault inside the page that still shows text, a
+native crash, power loss or forced stop of the app (only an uncaught error in
+the main process leaves a crash marker, `kiosk-crash.json`), the POS, the
+kitchen or a printer. An empty log does not prove that the screen worked.
+
 ## Verification
 
 ```sh

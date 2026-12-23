@@ -52,6 +52,7 @@ import { posPaymentMethodLabel, receiptDocumentTitle,
   type ReceiptLanguageMode } from "@/lib/pos/receiptI18n";
 import { useI18n } from "@/lib/i18nContext";
 import BuffetPicker, { type BuffetCatalog, type BuffetOrder } from "./BuffetPicker";
+import { browserPosDiagnosticsActive, flushBrowserPosDiagnostics, pendingBrowserPosDiagnostics } from "@/lib/pos/posDiagnosticReport";
 import { flushSupportActivity, localSupportEventCount, localSupportEvidenceSummary, recordSupportActivity } from "@/lib/supportActivity";
 import PosGuideAssistant from "@/components/work-assistant/PosGuideAssistant";
 import RestaurantTableChairs from "@/components/RestaurantTableChairs";
@@ -1155,7 +1156,8 @@ export default function RestaurantPosPage() {
       // fetch rejection has no response/status (network, DNS, TLS or timeout abort). Do not leak
       // browser-specific "Failed to fetch"/AbortError strings onto an operator screen.
       const failure = cause as { code?: unknown; httpStatus?: unknown; attemptId?: unknown; serverResponded?: unknown };
-      recordSupportActivity(supportScope, {
+      // In a browser readPosJson() already queued this failure, and that queue uploads by itself.
+      if (!browserPosDiagnosticsActive()) recordSupportActivity(supportScope, {
         category: "pos", action: "restaurant.api.failed", status: "error",
         locationId: session?.location?.id ?? null, deviceId: session?.device?.id ?? null,
         correlationId: typeof failure.attemptId === "string" ? failure.attemptId : null,
@@ -1169,7 +1171,7 @@ export default function RestaurantPosPage() {
       const transportMessage = cause instanceof Error ? cause.message : describeTransportFailure(0, navigator.onLine, method);
       throw new RestaurantApiError(transportMessage, 0);
     }
-    if (method !== "GET" || !response.ok) {
+    if (response.ok ? method !== "GET" : !browserPosDiagnosticsActive()) {
       recordSupportActivity(supportScope, {
         category: "pos",
         action: "restaurant.api.result",
@@ -2722,6 +2724,7 @@ export default function RestaurantPosPage() {
     setSupportWorking(action);
     try {
       if (action === "send") recordSupportActivity(supportScope, { category: "support", action: "support.bundle_send_confirmed", status: "success", deviceId: session.device.id, locationId: session.location?.id ?? null, context: { route: "/pos/restaurant" } });
+      await flushBrowserPosDiagnostics();
       await flushSupportActivity(supportScope, {
         url: "/api/pos/support-diagnostics",
         headers: { "x-pos-device-token": token },
@@ -2906,7 +2909,7 @@ export default function RestaurantPosPage() {
           </button>
           <DesktopUpdateMenu className={styles.desktopUpdate} />
           <button type="button" className={`${styles.btn} ${styles.btnIcon}`} disabled={refreshing || working} onClick={() => void refresh()} title={t("pos_restaurant.refresh")} aria-label={t("pos_restaurant.refresh")}><ReloadOutlined /></button>
-          <button type="button" className={`${styles.btn} ${styles.btnIcon}`} onClick={() => setSupportOpen(true)} title={`Support Log (${localSupportEventCount(supportScope)})`} aria-label={`Support Log (${localSupportEventCount(supportScope)})`}><CustomerServiceOutlined /></button>
+          <button type="button" className={`${styles.btn} ${styles.btnIcon}`} onClick={() => setSupportOpen(true)} title={`Support Log (${localSupportEventCount(supportScope) + pendingBrowserPosDiagnostics()})`} aria-label={`Support Log (${localSupportEventCount(supportScope) + pendingBrowserPosDiagnostics()})`}><CustomerServiceOutlined /></button>
           {!session?.shift && <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!operatorReady} title={operatorReady ? t("pos_restaurant.open_shift") : t("pos_restaurant.need_operator_pin")} onClick={() => setShiftModal("OPEN")}>{t("pos_restaurant.open_shift")}</button>}
           {operatorReady ? (
             <details ref={accountMenuRef} className={styles.accountMenu}>

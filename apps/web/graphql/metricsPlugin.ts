@@ -14,6 +14,8 @@ import type { ApolloServerPlugin, BaseContext, GraphQLRequestListener } from "@a
 import { recordRequestMetric } from "@/lib/bms/requestMetrics";
 import { writeLogServer } from "@/lib/log/writeLog.server";
 import { ERROR_WINDOW_MS, EXPECTED_WINDOW_MS, shouldLog } from "@/lib/log/logThrottle";
+import { errorEvidenceLabel, errorEvidenceStack, errorEvidenceTrail, safeErrorEvidence } from "@/lib/log/errorEvidence";
+import { locateEvidence, writeFaultLine } from "@/lib/log/faultEvidence.server";
 import { isExpectedGraphqlCode } from "./expectedErrorCodes";
 import { safePosAttemptId } from "@pos-core/connectionFailure";
 import { safePosDiagnosticErrorCode, safePosDiagnosticOperation } from "@pos-core/diagnosticOperations";
@@ -62,29 +64,44 @@ export function metricsPlugin<TContext extends BaseContext>(): ApolloServerPlugi
           const level = expected ? "warn" : "error";
           const posAttemptId = posScope
             ? safePosAttemptId(context?.req?.headers?.get?.("x-pos-attempt-id")) : null;
+          // GraphQLError wraps the real fault; the class, SQLSTATE and position come from inside it.
+          const evidence = safeErrorEvidence(first);
           // error เดียวกันรัว ๆ ไม่ต้องเขียนทุกครั้ง — จำนวนครั้งนับครบอยู่แล้วที่
           // recordRequestMetric ข้างล่าง (403 ทุกครั้งที่โหลดหน้าเป็นเรื่องปกติมาก)
           if (
             !shouldLog(
-              `gql|${operationName}|${errorCode}`,
+              // An unexpected fault is one cause per position; a rejection is one per code.
+              expected ? `gql|${operationName}|${errorCode}`
+                : `gql|${operationName}|${errorCode}|${errorEvidenceLabel(evidence)}|${errorEvidenceTrail(evidence) ?? ""}`,
               expected ? EXPECTED_WINDOW_MS : ERROR_WINDOW_MS
             )
           ) {
             return;
           }
+          // The container log is all that is left when Postgres is the fault. POS only: elsewhere
+          // the operation name is text the client chose.
+          if (posScope && !expected) {
+            writeFaultLine("graphql.failed", {
+              routeName: `gql:${operationName}`, error: errorEvidenceLabel(evidence), trail: errorEvidenceTrail(evidence), correlationId: posAttemptId,
+            });
+          }
           // ไม่ใส่ variables: มีทั้งรหัสผ่าน token และข้อมูลลูกค้าปนอยู่
-          void writeLogServer(level, "graphql", posScope
+          void locateEvidence(evidence).then((located) => writeLogServer(level, "graphql", posScope
             ? `POS GraphQL ${operationName}: ${errorCode}`
             : `${operationName}: ${first?.message ?? "unknown error"}`, {
             action: "graphql.error",
             status: String(errorCode),
             routeName: `gql:${operationName}`,
             errorMessage: posScope ? null : first?.message ?? null,
-            stack: posScope ? null : first?.stack ?? null,
+            stack: posScope ? errorEvidenceStack(located) : first?.stack ?? null,
+            sqlstate: evidence.sqlstate,
+            errorName: evidence.name,
+            errorCode: evidence.code,
+            faultFrame: located.faultFrame,
             path: posScope ? null : first?.path ? first.path.join(".") : null,
             correlationId: posAttemptId,
             tenantId: context?.posDevice?.tenantId ?? context?.admin?.tenant_id ?? null,
-          });
+          })).catch(() => { /* Logging must never change the answer. */ });
         },
         async willSendResponse(requestContext) {
           const rawOperationName =

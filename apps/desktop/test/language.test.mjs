@@ -122,9 +122,9 @@ test("isolated receipt failures are localized without changing OS diagnostics", 
   try {
     locale.applyAppLanguage("en");
     const missing = await print({ executeJavaScript: async () => { throw new Error("Error: ไม่พบใบเสร็จสำหรับพิมพ์"); } });
-    assert.deepEqual(missing, { ok: false, error: "No receipt available to print" });
+    assert.deepEqual(missing, { ok: false, printCode: "POS_PRINT_FAILED", error: "No receipt available to print" });
     const diagnostic = await print({ executeJavaScript: async () => { throw new Error("OS diagnostic 42"); } });
-    assert.deepEqual(diagnostic, { ok: false, error: "OS diagnostic 42" });
+    assert.deepEqual(diagnostic, { ok: false, printCode: "POS_PRINT_FAILED", error: "OS diagnostic 42" });
   } finally {
     locale.applyAppLanguage("th");
   }

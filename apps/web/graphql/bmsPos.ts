@@ -8,7 +8,7 @@ import { requireAuth } from "@/lib/auth";
 import { loadPermissions, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
 import { audit, auditActorFromCtx } from "@/lib/bms/audit";
-import { listLocations, listLocationsForUser, upsertLocation, userCanAccessLocation } from "@/lib/bms/locations";
+import { allowedLocationIdsForUser, listLocations, listLocationsForUser, upsertLocation, userCanAccessLocation } from "@/lib/bms/locations";
 import {
   clearCashierPin,
   closePosShift,
@@ -83,10 +83,15 @@ export const bmsPosResolvers = {
     async bmsPosDeviceDiagnosticsPage(_p: unknown, args: { filter?: {
       deviceId?: string | null; from?: string | null; to?: string | null; status?: string | null;
       errorCode?: string | null; correlationId?: string | null; cursor?: string | null; limit?: number | null;
+      deviceType?: string | null;
     } | null }, ctx: any) {
       await requirePermission(ctx, "support.logs.view");
+      const tenantId = getTenantId(ctx);
       try {
-        return await listPosDeviceDiagnosticPage({ tenantId: getTenantId(ctx), ...(args.filter ?? {}) });
+        return await listPosDeviceDiagnosticPage({ ...(args.filter ?? {}), tenantId,
+          // Every Kiosk event carries its branch, so a branch-limited account sees only its own.
+          locationIds: args.filter?.deviceType === "kiosk"
+            ? await allowedLocationIdsForUser(tenantId, String(ctx.admin?.id ?? "")) : null });
       } catch (error) {
         if (error instanceof SupportDiagnosticsInputError)
           throw new GraphQLError("Invalid POS diagnostic filter", { extensions: { code: "BAD_USER_INPUT" } });

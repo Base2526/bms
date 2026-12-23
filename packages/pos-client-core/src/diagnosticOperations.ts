@@ -179,7 +179,12 @@ export function safePosDiagnosticRoute(value: unknown): string | null {
 const POS_DIAGNOSTIC_CODES = new Set([
   'POS_AUTHENTICATION', 'POS_PERMISSION', 'POS_RATE_LIMIT', 'POS_TIMEOUT',
   'POS_CANCELLED', 'POS_SERVER', 'POS_VERSION', 'POS_PROTOCOL', 'POS_NETWORK',
-  'POS_BUSINESS', 'POS_RECOVERED', 'POS_REALTIME', 'POS_DIAGNOSTIC_GAP',
+  'POS_BUSINESS', 'POS_RECOVERED', 'POS_REALTIME', 'POS_DIAGNOSTIC_GAP', 'POS_UI_NOT_READY',
+  // A screen of the POS itself failed: React render, stray script error, native app JavaScript.
+  'POS_SCREEN_CRASHED', 'POS_SCRIPT_ERROR', 'POS_UNHANDLED_REJECTION', 'POS_APP_CRASHED',
+  // Print results. "Sent" is not "paper came out", so an unsure result has its own code.
+  'POS_PRINT_NOT_CONFIGURED', 'POS_PRINT_NOT_FOUND', 'POS_PRINT_NOT_READY', 'POS_PRINT_UNREACHABLE',
+  'POS_PRINT_TIMEOUT', 'POS_PRINT_UNKNOWN', 'POS_PRINT_FAILED',
   'POS_RENDERER', 'POS_RENDERER_CRASHED', 'POS_RENDERER_OOM', 'POS_RENDERER_KILLED',
   'POS_RENDERER_LAUNCH_FAILED', 'POS_RENDERER_INTEGRITY_FAILURE',
   'POS_RENDERER_ABNORMAL_EXIT', 'POS_UNKNOWN_ERROR',
@@ -188,6 +193,18 @@ const POS_DIAGNOSTIC_CODES = new Set([
   'GRAPHQL_ERROR', 'INVALID_RESPONSE', 'INVALID_POS_BOOTSTRAP',
   'INVALID_GRAPHQL_RESPONSE',
 ]);
+
+/** Codes that mean a cashier was looking at a screen that stopped working. */
+export const POS_SCREEN_FAILURE_CODES: readonly string[] = [
+  'POS_RENDERER', 'POS_RENDERER_CRASHED', 'POS_RENDERER_OOM', 'POS_RENDERER_KILLED',
+  'POS_RENDERER_LAUNCH_FAILED', 'POS_RENDERER_INTEGRITY_FAILURE', 'POS_RENDERER_ABNORMAL_EXIT',
+  'POS_UI_NOT_READY', 'POS_SCREEN_CRASHED', 'POS_APP_CRASHED',
+];
+
+/** Operations that take money: an unknown result here may mean a customer charged twice. */
+export const POS_SALE_OPERATIONS: readonly string[] = [
+  'MobilePosSale', 'MobileRestaurantSettleCheck', 'MobilePosBoardGameCheckout', 'DesktopPosBoardGameCheckout',
+];
 
 /** Unknown extension codes cannot become a free-text/PII channel. */
 export function safePosDiagnosticErrorCode(value: unknown): string {
@@ -218,6 +235,8 @@ const POS_DIAGNOSTIC_ACTIONS = new Set([
   'health.failed', 'health.recovered', 'health.online', 'realtime.ticket_failed',
   'realtime.disconnected', 'realtime.recovered',
   'restaurant.api.failed', 'restaurant.api.result', 'restaurant.api.request',
+  'browser.api.request', 'pos.screen.crash', 'pos.script.error', 'pos.app.crash',
+  'pos.print.receipt', 'pos.print.kitchen',
 ]);
 
 export function isAllowedPosDiagnosticAction(value: unknown): value is string {
@@ -225,4 +244,52 @@ export function isAllowedPosDiagnosticAction(value: unknown): value is string {
   if (POS_DIAGNOSTIC_ACTIONS.has(value)) return true;
   const match = /^(graphql|network)\.([A-Za-z][A-Za-z0-9]*)$/.exec(value);
   return !!match && (match[2] === 'Unknown' || POS_DIAGNOSTIC_OPERATIONS.has(match[2]));
+}
+
+const POS_ERROR_NAMES = new Set([
+  'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'AbortError', 'TimeoutError',
+  'NetworkError', 'FetchError', 'ApolloError', 'ChunkLoadError', 'SecurityError',
+  'QuotaExceededError', 'NotFoundError', 'InvalidStateError', 'Invariant Violation',
+]);
+
+/** A listed class only: `name` is a writable string and can hold anything. */
+export function safePosErrorName(value: unknown): string | null {
+  return typeof value === 'string' && POS_ERROR_NAMES.has(value) ? value : null;
+}
+
+/** Next's digest is a 32-bit hash, so a longer number (a phone, a card) is not one. */
+export function safePosErrorDigest(value: unknown): string | null {
+  return typeof value === 'string' && /^[1-9][0-9]{0,9}$/.test(value) && Number(value) <= 0xffffffff ? value : null;
+}
+
+// `page-150bc79800d6fd8d.js:1:2345`, `10587-95def20b1933f829.js:1:2345`: the hash names one build.
+const WEB_FRAME = /^(?:(?:page|layout|error|global-error|not-found|loading|main|main-app|framework|webpack|_app|[0-9a-f]{8})-|[0-9]{1,6}[.-])?[0-9a-f]{16}\.js:[1-9][0-9]{0,6}:[1-9][0-9]{0,7}$/;
+const NATIVE_FRAME = /^(?:index\.android\.bundle|main\.jsbundle):[1-9][0-9]{0,6}:[0-9]{1,9}$/;
+
+export function safePosErrorFrame(value: unknown): string | null {
+  return typeof value === 'string' && (WEB_FRAME.test(value) || NATIVE_FRAME.test(value)) ? value : null;
+}
+
+/**
+ * What a client may say about an exception: its class and one position in our own bundle. The
+ * message is cut away before the stack is read because it can hold lines that look like frames.
+ */
+export function posErrorEvidence(error: unknown): { errorName: string; errorFrame: string | null; errorDigest: string | null } {
+  const value = (error ?? {}) as { name?: unknown; message?: unknown; stack?: unknown; digest?: unknown };
+  let errorFrame: string | null = null;
+  let errorName = 'Error';
+  let errorDigest: string | null = null;
+  try {
+    errorName = safePosErrorName(value.name) ?? 'Error';
+    errorDigest = safePosErrorDigest(value.digest);
+    const message = typeof value.message === 'string' ? value.message : '';
+    const stack = typeof value.stack === 'string' ? value.stack.slice(0, 40_000) : '';
+    const at = message ? stack.indexOf(message) : 0;
+    for (const line of at < 0 ? [] : stack.slice(at + message.length).split('\n')) {
+      const position = /([^\s/(]+\.(?:js|bundle|jsbundle)):(\d+):(\d+)\)?\s*$/.exec(line.replace(/\?[^:)\s]*(?=:\d+:\d+\)?\s*$)/, ''));
+      errorFrame = position ? safePosErrorFrame(`${position[1]}:${position[2]}:${position[3]}`) : null;
+      if (errorFrame) break;
+    }
+  } catch { /* A hostile getter must not break the handler that reports it. */ }
+  return { errorName, errorFrame, errorDigest };
 }

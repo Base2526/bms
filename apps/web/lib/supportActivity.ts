@@ -2,7 +2,7 @@
 
 import { safePosAttemptId } from "@pos-core/connectionFailure";
 import { isAllowedPosDiagnosticAction, safePosDiagnosticErrorCode, safePosDiagnosticReason,
-  safePosDiagnosticRoute } from "@pos-core/diagnosticOperations";
+  safePosDiagnosticRoute, safePosErrorDigest, safePosErrorFrame, safePosErrorName } from "@pos-core/diagnosticOperations";
 
 const SESSION_KEY = "bms.support.session.v1";
 const MAX_LOCAL_EVENTS = 1000;
@@ -111,8 +111,11 @@ function safeEvent(event: LocalSupportEvent): LocalSupportEvent {
   const context = event.context ?? {};
   const route = safePosDiagnosticRoute(context.route);
   const clean: LocalSupportEvent["context"] = {
-    source: "restaurant-pos",
+    source: context.source === "browser-pos" ? "browser-pos" : "restaurant-pos",
     ...(route ? { route } : {}),
+    ...(safePosErrorName(context.errorName) ? { errorName: context.errorName } : {}),
+    ...(safePosErrorFrame(context.errorFrame) ? { errorFrame: context.errorFrame } : {}),
+    ...(safePosErrorDigest(context.errorDigest) ? { errorDigest: context.errorDigest } : {}),
     ...(context.errorCode != null ? { errorCode: safePosDiagnosticErrorCode(context.errorCode) } : {}),
     ...(Number.isInteger(context.httpStatus) && Number(context.httpStatus) >= 100 && Number(context.httpStatus) <= 599
       ? { httpStatus: Number(context.httpStatus) } : {}),
@@ -159,7 +162,8 @@ function bound(scopeKey: string, events: LocalSupportEvent[]): LocalSupportEvent
     sessionId: scopeKey.startsWith("pos-") ? "" : marker?.sessionId ?? sessionId(),
     category: scopeKey.startsWith("pos-") ? "pos" : "support",
     action: markerAction, status: "warning", delivery: "pending", message: null,
-    context: { errorCode: "POS_DIAGNOSTIC_GAP", source: scopeKey.startsWith("pos-") ? "restaurant-pos" : "admin",
+    context: { errorCode: "POS_DIAGNOSTIC_GAP", source: scopeKey.startsWith("pos-web-") ? "browser-pos"
+      : scopeKey.startsWith("pos-") ? "restaurant-pos" : "admin",
       droppedCount: Math.min(previousCount + dropped.length - oldMarkers.length, 1_000_000), gapFrom: first, gapTo: last,
       gapReason: oldMarkers.length ? "gap_summary_rotated" : "local_capacity" },
   };
@@ -203,14 +207,16 @@ export async function flushSupportActivity(scopeKey: string, options: FlushOptio
   let sent = 0;
   while (sent < events.length) {
     const batch = events.slice(sent, sent + 100);
+    const body = JSON.stringify({ ...(options.body ?? {}), events: batch.map(({ delivery: _delivery, rejectReason: _reason, ...item }) => item) });
     const response = await fetch(options.url ?? "/api/bms/support-diagnostics/events", {
       method: "POST",
       headers: { "content-type": "application/json", ...(options.headers ?? {}) },
-      body: JSON.stringify({ ...(options.body ?? {}), events: batch.map(({ delivery: _delivery, rejectReason: _reason, ...item }) => item) }),
+      body,
       cache: "no-store",
-      keepalive: true,
+      // Browsers refuse a keepalive request over 64 KiB, which would block a full queue for good.
+      keepalive: body.length < 60_000,
     });
-    if (!response.ok) throw new Error(`ส่ง activity log ไม่สำเร็จ (${response.status})`);
+    if (!response.ok) throw Object.assign(new Error(`ส่ง activity log ไม่สำเร็จ (${response.status})`), { status: response.status });
     const ack = await response.json().catch(() => null) as { results?: Array<{ index: number; eventId: string | null;
       status: "accepted" | "duplicate" | "rejected"; reason?: string }> } | null;
     if (!Array.isArray(ack?.results) || ack.results.length !== batch.length || ack.results.some((row, index) =>

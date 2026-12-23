@@ -3,7 +3,9 @@ const SENSITIVE_KEY = /(authorization|cookie|token|secret|password|passcode|pin|
 const CREDENTIAL = /["']?\b(?:authorization|password|passcode|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|device[_-]?token|cookie|pin)["']?\s*[:=]\s*(?:["'][^"']*["']|[^\s"'&,;}]+)/gi;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+)?\b/g;
-const API_TOKEN = /\b(?:sk-|xox[baprs]-|gh[pousr]_|pos_)[A-Za-z0-9_-]{8,}\b/gi;
+const API_TOKEN = /\b(?:sk-|xox[baprs]-|gh[pousr]_)[A-Za-z0-9_-]{8,}\b/gi;
+// Lower case only: ignoring case also hid our own codes, such as POS_SCREEN_CRASHED.
+const DEVICE_TOKEN = /\b(?:pos|bmsk)_[A-Za-z0-9_-]{8,}/g;
 const ENCRYPTED = /\benc:[A-Za-z0-9+/=:]{8,}/gi;
 const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const THAI_PHONE = /(?:\+66[689]\d{8}|\b0[689]\d{8}\b)/g;
@@ -18,6 +20,7 @@ export function sanitizeLogText(value: unknown, max = 2_000): string {
     .replace(BEARER, "[REDACTED]")
     .replace(JWT, "[REDACTED]")
     .replace(API_TOKEN, "[REDACTED]")
+    .replace(DEVICE_TOKEN, "[REDACTED]")
     .replace(ENCRYPTED, "[REDACTED]")
     .replace(EMAIL, "[EMAIL]")
     .replace(THAI_PHONE, "[PHONE]")

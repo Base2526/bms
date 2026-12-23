@@ -49,6 +49,9 @@ const copy = {
     minimizeWarning:"ตะกร้าลูกค้าบนจอนี้จะถูกล้าง แอปจะย่อลงเพื่อให้พนักงานใช้ Mac ได้ URL ของสาขาและจอเครื่องอื่นไม่เปลี่ยน คำขอที่ส่งแล้วไม่เปลี่ยน",
     confirmMinimize:"ยืนยันและย่อแอป",cancel:"ยกเลิก",checkingDevice:"กำลังตรวจเครื่องและ URL",checkingDescription:"กรุณารอสักครู่ก่อนเปิดจอลูกค้า",
     minimizeUnavailableTitle:"ย่อแอปไม่ได้",minimizeUnavailableDescription:"นโยบายของเครื่องอาจไม่อนุญาตให้ย่อ จอลูกค้าถูกปิดอย่างปลอดภัยแล้ว กรุณาให้พนักงานตรวจการตั้งค่าเครื่อง",
+    exportDiagnostics:"บันทึกไฟล์เหตุขัดข้องของเครื่อง",exportSaved:"บันทึกไฟล์แล้ว ส่งให้ IT หรือฝ่ายช่วยเหลือได้ ไฟล์มีเฉพาะรหัสเหตุและเวลา",
+    exportFailed:"บันทึกไฟล์ไม่ได้ กรุณาเลือกที่เก็บอื่นแล้วลองใหม่",diagnosticsPending:"เหตุขัดข้องรอส่ง",
+    diagnosticsRejected:"เซิร์ฟเวอร์ไม่รับ",diagnosticsDropped:"ไม่ได้เก็บไว้",diagnosticsEarlier:"จากการจับคู่ก่อนหน้า (ไม่ส่ง)",
   },
   en: {
     staffOnly:"Staff setup",start:"Getting started",connectTitle:"Connect this screen to your branch",
@@ -100,6 +103,9 @@ const copy = {
     minimizeWarning:"The cart on this screen will be cleared. Staff can use the Mac. The branch URL, other screens and submitted requests stay unchanged.",
     confirmMinimize:"Confirm and minimize",cancel:"Cancel",checkingDevice:"Checking device and URL",checkingDescription:"Please wait before reopening the customer screen.",
     minimizeUnavailableTitle:"Cannot minimize the app",minimizeUnavailableDescription:"This device's policy may prevent minimizing. The customer screen was closed safely. Ask staff to check device settings.",
+    exportDiagnostics:"Save this device's fault log",exportSaved:"File saved. Send it to IT or support. It contains fault codes and times only.",
+    exportFailed:"Could not save the file. Choose another location and try again.",diagnosticsPending:"Faults waiting to send",
+    diagnosticsRejected:"refused by server",diagnosticsDropped:"not kept",diagnosticsEarlier:"from an earlier pairing (not sent)",
   },
 };
 
@@ -111,6 +117,7 @@ let reviewRequired = false;
 let verifiedBranch = null;
 let canResize = false;
 let windowedMode = false;
+let diagnostics = null;
 const $ = (id) => document.getElementById(id);
 const say = (key) => copy[language][key] || key;
 
@@ -144,6 +151,10 @@ function render() {
   for (const name of ["setup", "pin", "recovery", "leave", "staff", "minimizeConfirm", "resuming", "minimizeUnavailable"]) $(name).hidden = name !== view;
   $("verified-branch").textContent = verifiedBranch
     ? `${verifiedBranch.storeName} · ${verifiedBranch.locationName}` : "";
+  $("staff-diagnostics").textContent = diagnostics ? [["Pending", diagnostics.pending],
+    ["Rejected", diagnostics.rejected], ["Dropped", diagnostics.dropped],
+    ...(diagnostics.earlier ? [["Earlier", diagnostics.earlier]] : [])]
+    .map(([name, count]) => `${say(`diagnostics${name}`)} ${count}`).join(" · ") : "";
   const kind = reason === "REVOKED" ? "revoked"
     : reason === "REVIEW_REQUIRED" ? "reviewRequired"
     : reason === "BINDING" || reason === "URL_UNAVAILABLE" ? "binding"
@@ -173,7 +184,17 @@ async function refreshState() {
   windowedMode = Boolean(state.windowedMode);
   $("setup-window-mode").checked = windowedMode;
   if (state.maskedUrl) $("kiosk-url").placeholder = state.maskedUrl;
+  diagnostics = null;
   render();
+  if (view === "staff") void refreshDiagnostics();
+}
+
+// Fetched after the menu is drawn: the counts must not hold up the staff buttons.
+async function refreshDiagnostics() {
+  try {
+    diagnostics = await window.bmsKiosk.diagnosticsSummary();
+    if (view === "staff") render();
+  } catch { /* the counts are optional */ }
 }
 
 for (const button of document.querySelectorAll("[data-toggle-language]")) button.addEventListener("click", () => {
@@ -257,6 +278,16 @@ $("staff-window-mode").addEventListener("click", async () => {
   finally { $("staff-window-mode").disabled = false; }
 });
 $("staff-settings").addEventListener("click", () => void window.bmsKiosk.openDeviceSettings());
+$("staff-export").addEventListener("click", async () => {
+  $("staff-export").disabled = true;
+  showStatus("staff-export-status", "");
+  try {
+    const result = await window.bmsKiosk.exportDiagnostics();
+    if (result?.ok) showStatus("staff-export-status", say("exportSaved"), true);
+    else if (result?.code === "EXPORT_FAILED") showStatus("staff-export-status", say("exportFailed"));
+  } catch { showStatus("staff-export-status", say("exportFailed")); }
+  finally { $("staff-export").disabled = false; }
+});
 $("staff-minimize").addEventListener("click", () => void window.bmsKiosk.requestMinimize());
 $("minimize-cancel").addEventListener("click", () => void window.bmsKiosk.cancelMinimize());
 $("minimize-confirm").addEventListener("click", async () => {
@@ -305,5 +336,6 @@ window.bmsKiosk.onStateChanged(() => {
   showStatus("setup-status", "");
   showStatus("pin-status", "");
   showStatus("staff-mode-status", "");
+  showStatus("staff-export-status", "");
   void refreshState();
 });

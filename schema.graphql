@@ -5873,6 +5873,9 @@ type BmsPosDeviceDiagnosticEvent {
   context: JSON!
   correlationId: String
   deviceId: ID
+
+  """Set for kiosk events only."""
+  deviceLabel: String
   id: ID!
   locationId: ID
   message: String
@@ -5885,6 +5888,11 @@ input BmsPosDeviceDiagnosticFilter {
   correlationId: String
   cursor: String
   deviceId: ID
+
+  """
+  pos (default) or kiosk. The two kinds of device are never listed together.
+  """
+  deviceType: String
   errorCode: String
   from: String
   limit: Int = 50

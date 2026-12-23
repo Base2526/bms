@@ -4180,6 +4180,7 @@ const en = {
     purpose_realtime_outbox_dispatch: "Sends screen-update signals that are stuck. Used only for manual recovery.",
     purpose_daily_log_triage: "Collects recent errors, removes private data, asks AI to analyse them and opens a draft PR for review.",
     purpose_support_diagnostics_retention: "Deletes diagnostic files sent to Support after 90 days, and expired installer reports.",
+    purpose_log_retention: "Counts system logs and device events past their keep time. Deletes them only after the owner turns deletion on.",
     purpose_release_expired: "Cancels orders reserved for too long and returns their stock.",
     purpose_menu_availability_reset: "Reopens unavailable menu items at each branch’s reset time.",
     purpose_delivery_events_process: "Reads events from delivery apps and creates the shop’s orders.",

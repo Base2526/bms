@@ -118,6 +118,7 @@ declare global {
         durationMs?: number; nativeCode?: number; outcome?: "unknown" | "rejected" | "read_failed";
         correlationId?: string; serverResponded?: boolean; previousState?: string; nextState?: string;
         status?: "error" | "warning" | "success";
+        errorName?: string; errorFrame?: string; errorDigest?: string;
       }): Promise<{ ok: boolean; eventId?: string; code?: string }>;
       /** Opens the paired server's admin login in the system browser without POS credentials. */
       openAdmin?(): Promise<{ ok: boolean }>;

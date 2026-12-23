@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { IBM_Plex_Sans_Thai } from "next/font/google";
 import "./pos.css";
 import PosGuideAssistant from "@/components/work-assistant/PosGuideAssistant";
+import PosDiagnosticsMonitor from "@/components/pos/PosDiagnosticsMonitor";
 import { PosOperatorSessionProvider } from "@/components/pos/PosOperatorSession";
 import { PosStartupPreparationProvider } from "@/components/pos/PosStartupPreparation";
 
@@ -35,6 +36,7 @@ export default function PosLayout({ children }: { children: ReactNode }) {
     <PosOperatorSessionProvider>
       <PosStartupPreparationProvider>
         <div className={`pos-root ${posFont.variable}`}>
+          <PosDiagnosticsMonitor />
           {children}
           <PosGuideAssistant className="pos-guide-floating" />
         </div>
