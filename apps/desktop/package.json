@@ -31,10 +31,10 @@
     "test:queue-manager": "electron test/queue-manager-smoke.mjs",
     "test:smoke": "electron test/smoke-main.mjs",
     "test:keystore-smoke": "node scripts/run-keystore-smoke.mjs",
-    "pack:win": "electron-builder --win nsis --x64",
-    "pack:win32": "electron-builder --win nsis --ia32",
-    "pack:linux": "electron-builder --linux AppImage deb --x64",
-    "pack:mac": "electron-builder --mac dmg --x64 --arm64"
+    "pack:win": "electron-builder --win nsis --x64 --publish never",
+    "pack:win32": "electron-builder --win nsis --ia32 --publish never",
+    "pack:linux": "electron-builder --linux AppImage deb --x64 --publish never",
+    "pack:mac": "electron-builder --mac dmg --x64 --arm64 --publish never"
   },
   "devDependencies": {
     "electron": "43.8.8",
