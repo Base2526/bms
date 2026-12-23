@@ -8,7 +8,7 @@ import test from "node:test";
 import { changedFiles, checkPatchScope, MAX_FILES } from "./bms-log-triage/patch-scope.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const workflow = readFileSync(path.join(root, ".github/workflows/daily-log-triage.yml"), "utf8").replace(/\r\n/g, "\n");
+const workflow = readFileSync(path.join(root, ".github/workflows/daily-log-triage.yml"), "utf8").replace(/\r\n/g, "\n").replace(/^\s*#.*\n/gm, ""); // a comment must not satisfy a rule
 const [head, jobs] = workflow.split("\njobs:\n");
 const [triage, publish] = jobs.split("\n  publish:\n");
 
