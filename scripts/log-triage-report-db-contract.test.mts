@@ -173,7 +173,7 @@ test("a failed screen, a kiosk and a printer keep the evidence they sent", async
     appVersion: "0.1.0", workflow: "restaurant", errorClass: "IllegalStateException", frame: "KioskActivity.kt:512" } });
   await event({ shop: shops[0], device, category: "kiosk", action: "kiosk.page", context: { errorCode: "KIOSK_PAGE_NETWORK", workflow: "retail", nativeCode: "-106" } });
   await event({ shop: shops[0], device, action: "pos.print.receipt", context: { errorCode: "POS_PRINT_UNKNOWN", outcome: "unknown" } });
-  await event({ shop: shops[0], device, action: "network.MobilePosSale", context: { errorCode: "POS_TIMEOUT", outcome: "unknown" } });
+  await event({ shop: shops[0], device, action: "network.MobilePosSale", context: { errorCode: "POS_TIMEOUT", outcome: "unknown", durationMs: 15000 } });
   const { report } = await collect();
   assert.match(sectionOf(report, "D1."), /MobilePosSale[\s\S]*Outcome unknown: the till did not learn/, "an unknown sale outranks an unknown print");
   assert.match(report, /pos\\\.screen\\\.crash · POS\\_SCREEN\\_CRASHED/, "a till token starts with pos_; a code starts with POS_ and must stay readable");
@@ -181,6 +181,7 @@ test("a failed screen, a kiosk and a printer keep the evidence they sent", async
   assert.match(sectionOf(report, "pos\\.screen\\.crash"), /error class: TypeError · at page-150bc79800d6fd8d\\\.js:1:2345/);
   assert.match(sectionOf(report, "kiosk\\.app"), /kiosk workflow: restaurant · error class: IllegalStateException · at KioskActivity\\\.kt:512/);
   assert.match(sectionOf(report, "kiosk\\.page"), /platform error -106/);
+  assert.match(sectionOf(report, "D1."), /longest wait 15000 ms/);
   const print = sectionOf(report, "pos\\.print\\.receipt");
   assert.match(print, /Look at the paper before printing again/);
   assert.doesNotMatch(print, /till did not learn/);

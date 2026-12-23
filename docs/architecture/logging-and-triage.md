@@ -149,6 +149,8 @@ before comparing trends or claiming a production fix.
    is not a server outage. For malformed GraphQL JSON, check the HTTP status: empty or malformed
    JSON now returns `400 BAD_REQUEST` before Apollo parsing.
    Read `meta.faultFrame` against the commit in `meta.serverRelease`, not against today's `develop`.
+   A position from a browser or mobile crash (`20492-….js:269:3133`) names a bundle, not a source line, because public maps
+   stay off. Build that same commit locally with browser maps and look the position up there; do not publish the maps.
 3. For mobile `Network request failed`, correlate nearby operations, device connectivity and the
    configured API origin. Several unrelated operations failing at the same instant can indicate a
    client or emulator network problem; it does not identify one broken resolver.

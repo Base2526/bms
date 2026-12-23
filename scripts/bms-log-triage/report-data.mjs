@@ -115,6 +115,7 @@ const DEVICE_EVENTS = `
          COALESCE(e.context->>'httpStatus', '') AS http_status,
          COALESCE(e.context->>'nativeCode', '') AS native_code,
          COALESCE(e.context->>'workflow', '')   AS workflow,
+         CASE WHEN e.context->>'durationMs' ~ '^[0-9]{1,6}$' THEN (e.context->>'durationMs')::int END AS duration_ms,
          e.context->>'serverResponded' = 'false' AS no_answer,
          EXISTS (SELECT 1 FROM system_logs s
                   WHERE s.correlation_id = e.correlation_id AND s.level IN ('error', 'warn')
@@ -130,6 +131,7 @@ const DEVICE_GROUPS = `
          count(*)::int AS rows, count(DISTINCT tenant_id)::int AS shops, count(DISTINCT device_id)::int AS devices,
          min(occurred_at) AS first_at, max(occurred_at) AS last_at,
          count(*) FILTER (WHERE received_at - occurred_at > interval '1 hour')::int AS late,
+         max(duration_ms)::int AS longest_ms,
          count(*) FILTER (WHERE seen_by_server)::int AS seen_by_server,
          count(*) FILTER (WHERE no_answer)::int      AS no_answer,
          count(*) OVER ()::int AS total_groups
