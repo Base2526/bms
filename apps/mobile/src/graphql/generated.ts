@@ -1901,6 +1901,8 @@ export type SchemaBmsCreditNoteView = {
   previouslyCredited: Scalars['Float']['output'];
   reason: Scalars['String']['output'];
   replacesDocNo: Maybe<Scalars['String']['output']>;
+  /** Cash rounding returned with this note; outside the VAT base */
+  roundingAmount: Scalars['Float']['output'];
   seller: SchemaBmsFullTaxInvoiceParty;
   vatAmount: Scalars['Float']['output'];
   vatRate: Scalars['Float']['output'];
