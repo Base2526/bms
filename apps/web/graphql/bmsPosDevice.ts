@@ -4844,7 +4844,7 @@ export const bmsPosDeviceResolvers = {
       ctx: any,
     ) {
       const device = requirePosDevice(ctx);
-      const shift = await requireOpenPosShift(device);
+      const shift = await getOpenPosShift(device.tenantId, device.id);
       const input = recordInput(args.input);
       const actor = await requirePosCashier(device, input, "order.return");
       const approver = await requirePosSecondPerson(
@@ -4860,10 +4860,11 @@ export const bmsPosDeviceResolvers = {
       const idempotencyKey = textInput(input.idempotencyKey);
       if (!idempotencyKey || idempotencyKey.length > 240)
         return badPosInput("ต้องมี idempotencyKey");
-      return blindReturnPosSale({
+      const result = await blindReturnPosSale({
         tenantId: device.tenantId,
         deviceId: device.id,
-        shiftId: shift.id,
+        // null still lets a retry find the return it already saved before the shift closed.
+        shiftId: shift?.id ?? null,
         actorUserId: actor.userId,
         approvedByUserId: approver.userId,
         reason: typeof input.reason === "string" ? input.reason : "",
@@ -4873,6 +4874,8 @@ export const bmsPosDeviceResolvers = {
         lines: Array.isArray(input.lines) ? (input.lines as any[]) : [],
         idempotencyKey,
       });
+      if (result.status === "SHIFT_NOT_OPEN") await requireOpenPosShift(device);
+      return result;
     },
 
     async bmsPosVoid(_parent: unknown, args: { input: unknown }, ctx: any) {

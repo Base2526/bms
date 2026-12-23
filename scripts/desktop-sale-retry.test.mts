@@ -17,21 +17,31 @@ const compiled = ts.transpileModule(handler, { compilerOptions: { target: ts.Scr
 class PosGraphqlError extends Error {
   constructor(message: string, public code: string | null, public httpStatus: number | null = null) { super(message); }
 }
-function harness(options: { scan?: () => Promise<boolean>; responses?: unknown[] } = {}) {
+function harness(options: { scan?: () => Promise<boolean>; responses?: unknown[]; lookups?: unknown[] } = {}) {
   const requests: any[] = [], errors: string[] = [], events: string[] = [], connections: string[] = [];
   const attempt = { current: null as any }, submitting = { current: false };
-  const receipts: any[] = [];
+  const receipts: any[] = [], lookups: any[] = [], stored: any[] = [], cleared: string[] = [];
+  const lookupAnswers = [...(options.lookups ?? [])];
   const benefits = { member: { name: "FAKE Member" } as { name: string } | null };
   let sequence = 0;
   const responses = [...(options.responses ?? [{ bmsPosSale: { status: "SOLD", orderId: "FAKE-order" } }])];
   const deps = { posText,
     cashier: { id: "FAKE-cashier" }, busy: false, canConfirmPayment: true, boardGameCheckout: null,
-    cart: [{}], token: "FAKE-token", POS_SALE_MUTATION: "sale", saleAttemptRef: attempt, saleSubmittingRef: submitting,
+    cart: [{}], token: "FAKE-token", pin: "FAKE-pin", total: 100, bootstrap: { shift: { id: "FAKE-shift" } },
+    POS_SALE_MUTATION: "sale", POS_SALE_RECOVERY_QUERY: "recovery",
+    saveDesktopSaleAttempt: (value: any) => { assert.equal(requests.length, 0, "stored before the first request leaves"); stored.push(value); },
+    clearDesktopSaleAttempt: (key: string) => { cleared.push(key); }, saleAttemptRef: attempt, saleSubmittingRef: submitting,
     benefits, displayMemberName,
     setBusy: () => {}, setError: (value: string) => { if (value) errors.push(value); }, setNotice: () => {},
     recheckCartPricing: options.scan ?? (async () => true), createIdempotencyKey: () => `key-${++sequence}`,
     buildSalePayload: (key: string) => ({ input: { idempotencyKey: key, couponCode: "FAKE", pointsToRedeem: 100 } }),
-    posGraphqlRequest: async (_token: string, _query: string, payload: unknown) => {
+    posGraphqlRequest: async (_token: string, query: string, payload: unknown) => {
+      if (query === "recovery") {
+        lookups.push(payload);
+        const answer = lookupAnswers.shift() ?? { bmsPosSaleRecovery: { status: "EMPTY" } };
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }
       requests.push(payload);
       const response = responses.shift();
       if (response instanceof Error) throw response;
@@ -43,7 +53,7 @@ function harness(options: { scan?: () => Promise<boolean>; responses?: unknown[]
     decidedCodes: new Set(["BAD_USER_INPUT", "FORBIDDEN"]),
   };
   const submit = new Function(...Object.keys(deps), `${compiled}; return submitSale;`)(...Object.values(deps));
-  return { submit, requests, errors, events, attempt, submitting, connections, benefits, receipts };
+  return { submit, requests, errors, events, attempt, submitting, connections, benefits, receipts, lookups, stored, cleared };
 }
 
 test("receipt loading and retries retain the member snapshot of the accepted sale", async () => {
@@ -56,6 +66,32 @@ test("receipt loading and retries retain the member snapshot of the accepted sal
   guest.benefits.member = null;
   await guest.submit();
   assert.deepEqual(guest.receipts[0].displayMember, { attached: false, name: null });
+});
+
+test("a retry asks first: a sale the server already has is finished without sending it again", async () => {
+  const h = harness({ responses: [new Error("lost response")], lookups: [{ bmsPosSaleRecovery: { status: "SOLD", orderId: "FAKE-order" } }] });
+  await h.submit();
+  assert.deepEqual(h.stored.map((item) => [item.key, item.shiftId, item.total]), [["key-1", "FAKE-shift", 100]]);
+  assert.deepEqual(h.cleared, []);
+  await h.submit();
+  assert.equal(h.requests.length, 1, "the sale is sent once");
+  assert.deepEqual(h.lookups, [{ input: { cashierUserId: "FAKE-cashier", pin: "FAKE-pin", idempotencyKey: "key-1" } }]);
+  assert.deepEqual(h.events, ["receipt", "completed"]);
+  assert.deepEqual(h.cleared, ["key-1"]);
+});
+
+test("an unanswered lookup sends nothing; a closed shift frees the bill only after the lookup finds no sale", async () => {
+  const closed = { bmsPosSale: { status: "SHIFT_NOT_OPEN", reason: "กะปิดแล้ว" } };
+  const h = harness({ responses: [new Error("lost response"), closed], lookups: [new Error("offline")] });
+  await h.submit();
+  await h.submit();
+  assert.equal(h.requests.length, 1);
+  assert.ok(h.attempt.current);
+  assert.deepEqual(h.cleared, []);
+  await h.submit();
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.attempt.current, null);
+  assert.deepEqual(h.cleared, ["key-1"]);
 });
 
 test("VAT failure, denied retry and timeout preserve the original bill and exact tender until SOLD", async () => {

@@ -313,6 +313,20 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/desktop-pending-sale-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
       "file": "scripts/desktop-pickup-queue-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
@@ -787,6 +801,20 @@
       "server": "web-next",
       "browser": "chrome",
       "defaultOrigin": "http://127.0.0.1:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/pos-pending-attempt-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
       "services": [
         "built Web on loopback",
         "intercepted browser APIs"

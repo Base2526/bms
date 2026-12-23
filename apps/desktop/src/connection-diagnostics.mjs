@@ -39,7 +39,7 @@ const POS_ROUTES = new Set([
   '/api/pos/member', '/api/pos/member/preview', '/api/pos/no-sale', '/api/pos/park',
   '/api/pos/pharmacy-evidence', '/api/pos/pharmacy-review', '/api/pos/purchase',
   '/api/pos/restaurant/checks', '/api/pos/scan', '/api/pos/recent-sales',
-  '/api/pos/refund-settlement', '/api/pos/return', '/api/pos/sale', '/api/pos/search',
+  '/api/pos/refund-settlement', '/api/pos/return', '/api/pos/sale', '/api/pos/sale/recover', '/api/pos/search',
   '/api/pos/send-receipt', '/api/pos/shift-report', '/api/pos/shift-report/export',
   '/api/pos/shifts', '/api/pos/void',
   '/api/pos/restaurant/floor', '/api/pos/restaurant/incoming', '/api/pos/restaurant/menu',

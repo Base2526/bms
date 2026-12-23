@@ -71,6 +71,16 @@ export const POS_SALE_MUTATION = `
   }
 `;
 
+/** What an earlier sale request became. Needs no open shift; EMPTY = no payment under this key. */
+export const POS_SALE_RECOVERY_QUERY = `
+  query MobilePosSaleRecovery($input: BmsPosSaleRecoveryInput!) {
+    bmsPosSaleRecovery(input: $input) {
+      status reason orderId receiptNo billNo subtotal discount total cashTendered cashChange
+      pointsEarned pointsBalance roundingAmount replayed
+    }
+  }
+`;
+
 export const POS_LAST_SALE_QUERY = `
   query DesktopPosLastSale {
     bmsPosLastSale {

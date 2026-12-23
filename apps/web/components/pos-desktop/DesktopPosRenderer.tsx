@@ -53,6 +53,7 @@ import {
   POS_CATALOG_QUERY,
   POS_LAST_SALE_QUERY,
   POS_SALE_MUTATION,
+  POS_SALE_RECOVERY_QUERY,
   POS_SCAN_QUERY,
   POS_SHIFT_MUTATION,
   VERIFY_CASHIER_MUTATION,
@@ -103,9 +104,12 @@ import { hasDesktopPrinterBridge, printDesktopReceipt } from "@/lib/pos/desktopP
 import ReceiptPrinterSettings from "./ReceiptPrinterSettings";
 import ReceiptPrinterStatus from "./ReceiptPrinterStatus";
 import DesktopUpdateMenu from "./DesktopUpdateMenu";
+import PendingDesktopSale from "./PendingDesktopSale";
+import { clearDesktopSaleAttempt, saveDesktopSaleAttempt } from "@/lib/pos/desktopSaleAttempt";
 import GiftPromotionSummary from "@/components/pos/GiftPromotionSummary";
 import { useReceiptPrinter } from "./useReceiptPrinter";
 import type { ReceiptPayload } from "@/lib/pos/escpos";
+import type { PosAttemptBody } from "@/lib/pos/pendingAttempt";
 import { isReceiptLanguageMode } from "@/lib/pos/receiptI18n";
 import { receiptPayloadFromPosSale, type PosSaleReceiptRow } from "@/lib/pos/posSaleReceipt";
 import { parsePosOpenItems, type PosOpenItem } from "@/lib/bms/posOpenItems";
@@ -172,7 +176,7 @@ type SaleResult = {
   pickupQueueError?: string | null;
 };
 
-type SalePayload = Record<string, unknown>;
+type SalePayload = { input: PosAttemptBody };
 
 const primaryMethods: PosPaymentMethod[] = ["cash", "qr", "card", "wallet"];
 const decidedCodes = new Set([
@@ -1712,7 +1716,7 @@ function DesktopPosContent() {
 
   const buildSalePayload = (key: string): SalePayload => ({
     input: {
-      cashierUserId: cashier?.id,
+      cashierUserId: cashier?.id ?? "",
       pin,
       idempotencyKey: key,
       offlineTenderedAt: null,
@@ -1862,8 +1866,15 @@ function DesktopPosContent() {
         const key = createIdempotencyKey(boardGameCheckout ? "desktop-board-game-sale" : "desktop-sale");
         saleAttemptRef.current = { key, payload: buildSalePayload(key),
           displayMember: { attached: Boolean(benefits.member), name: displayMemberName(benefits.member?.name) } };
+        // Written before the request leaves: a reload or crash must not lose the only proof of this key.
+        saveDesktopSaleAttempt({ key, shiftId: bootstrap?.shift?.id ?? null, total, savedAt: Date.now(),
+          input: saleAttemptRef.current.payload.input });
       }
-      const data = await posGraphqlRequest<{ bmsPosSale: SaleResult }>(
+      // Ask what the first request became. It may be sold even if this shift can no longer sell it.
+      const earlier = retrying ? (await posGraphqlRequest<{ bmsPosSaleRecovery: SaleResult }>(token, POS_SALE_RECOVERY_QUERY, {
+        input: { cashierUserId: cashier.id, pin, idempotencyKey: saleAttemptRef.current.key },
+      })).bmsPosSaleRecovery : null;
+      const data = earlier?.status === "SOLD" ? { bmsPosSale: earlier } : await posGraphqlRequest<{ bmsPosSale: SaleResult }>(
         token,
         POS_SALE_MUTATION,
         saleAttemptRef.current.payload,
@@ -1878,6 +1889,7 @@ function DesktopPosContent() {
       if (data.bmsPosSale.pickupQueue || data.bmsPosSale.pickupQueueError) {
         setPickupQueueRefresh((current) => current + 1);
       }
+      clearDesktopSaleAttempt(saleAttemptRef.current.key);
       saleAttemptRef.current = null;
       sendFlow("SALE_COMPLETED");
       setConnection("online");
@@ -1888,7 +1900,12 @@ function DesktopPosContent() {
         cause instanceof PosGraphqlError && cause.code != null && decidedCodes.has(cause.code)
       );
       // A refusal on a retry cannot erase an order reserved by the earlier request.
-      if (!retrying && decided && !(cause instanceof PosSaleResultError && cause.retainAttempt)) saleAttemptRef.current = null;
+      // The one exception is a closed shift: the lookup above found no sale and no later retry can pass.
+      const shiftClosed = cause instanceof PosSaleResultError && cause.status === "SHIFT_NOT_OPEN";
+      if (saleAttemptRef.current && (!retrying || shiftClosed) && decided && !(cause instanceof PosSaleResultError && cause.retainAttempt)) {
+        clearDesktopSaleAttempt(saleAttemptRef.current.key);
+        saleAttemptRef.current = null;
+      }
       setError(
         decided
           ? `${messageOf(cause, posText)}${saleAttemptRef.current ? posText(" · แก้ไขสาเหตุแล้วลองบันทึกบิลเดิมอีกครั้ง") : ""}`
@@ -1900,6 +1917,11 @@ function DesktopPosContent() {
       saleSubmittingRef.current = false;
       setBusy(false);
     }
+  };
+
+  const settlePendingSale = (text: string) => {
+    if (saleAttemptRef.current) newSale();
+    setNotice(text);
   };
 
   const newSale = () => {
@@ -2630,6 +2652,9 @@ function DesktopPosContent() {
         </div>
         )}
       </section>
+      <PendingDesktopSale token={token} cashier={cashier} pin={pin} shiftId={bootstrap?.shift?.id ?? null}
+        cashierName={(id) => bootstrap?.cashiers.find((item) => item.id === id)?.name ?? null}
+        onSettled={settlePendingSale} />
       <OrderAlertSettingsModal
         open={alertSettingsOpen}
         onClose={() => setAlertSettingsOpen(false)}

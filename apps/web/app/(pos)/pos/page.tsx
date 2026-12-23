@@ -74,6 +74,7 @@ import {
   type ReceiptLanguageMode,
 } from "@/lib/pos/receiptI18n";
 import { selectedReturnLines, type ReturnDraft } from "@/lib/pos/returnDraft";
+import { missingAttemptPerson, refusedAttempt, repeatAttemptBody, storableAttemptBody, type AttemptPins, type PosAttemptBody } from "@/lib/pos/pendingAttempt";
 import { appendSplitPaymentRow, rebalanceSplitPayments, type PosPaymentDraft } from "@/lib/pos/paymentDraft";
 import { isEnrollablePhone } from "@/lib/pos/memberEnroll";
 import { describePosFailure as describeFailure, describeTransportFailure } from "@/lib/pos/failureMessage";
@@ -2077,7 +2078,8 @@ export default function PosPage() {
     if (!session?.shift) return;
     try {
       const saved = JSON.parse(window.localStorage.getItem(PENDING_SALE_KEY) ?? "null");
-      if (!saved?.body || saved.body.shiftId !== session.shift.id || !Array.isArray(saved.payments)) return;
+      // A bill from an earlier shift is restored too: only the lookup can tell whether it was sold.
+      if (!saved?.body || !Array.isArray(saved.payments)) return;
       const snapshot = parseParkedCartSnapshot(saved.cart);
       setCart(snapshot.lines);
       setPayments(saved.payments);
@@ -2111,7 +2113,7 @@ export default function PosPage() {
     if (!session?.shift) return;
     try {
       const saved = JSON.parse(window.localStorage.getItem(PENDING_DEPOSIT_SALE_KEY) ?? "null");
-      if (!saved?.body || saved.body.shiftId !== session.shift.id) return;
+      if (!saved?.body) return;
       const snapshot = parseParkedCartSnapshot(saved.cart);
       setCart(snapshot.lines);
       setMember(snapshot.member ?? null);
@@ -2134,6 +2136,8 @@ export default function PosPage() {
       setMemberPreviewAppliedKey(null);
       setDepositAmount(String(saved.body.payments?.[0]?.amount ?? ""));
       setDepositMethod(String(saved.body.payments?.[0]?.method ?? "CASH"));
+      setCartDepositAmount(String(saved.body.payments?.[0]?.amount ?? ""));
+      setCartDepositMethod(String(saved.body.payments?.[0]?.method ?? "CASH"));
       setHasPendingDepositSale(true);
       setTab("deposits");
       setNotice({
@@ -3941,6 +3945,44 @@ export default function PosPage() {
     );
   }
 
+  function attemptPins(): AttemptPins {
+    return {
+      cashierId, pin,
+      discount: approvedDiscount,
+      pharmacist: pharmacistAuth,
+      credit: { userId: creditApproverId, pin: creditApproverPin },
+    };
+  }
+
+  /** The server compares who sold and who approved, so the same people must confirm a retry. */
+  function askForAttemptPerson(body: PosAttemptBody): boolean {
+    const missing = missingAttemptPerson(body, attemptPins());
+    if (!missing) return false;
+    const person = [...(session?.cashiers ?? []), ...(session?.approvers ?? [])].find((item) => item.id === missing.userId);
+    setNotice({ type: "error", text: posText("รายการเดิมต้องให้ {v0} คนเดิมใส่ PIN ก่อนจึงตรวจต่อได้", { v0: person?.name ?? posText("พนักงาน") }) });
+    if (missing.role === "discount") setDiscountOpen(true);
+    else if (missing.role === "pharmacist") setPharmacistAuthOffer({ status: "PHARMACY_REVIEW_REQUIRED", sku: null });
+    else if (missing.role === "credit") setCreditApproverOpen(true);
+    else focusCashierOrPin();
+    return true;
+  }
+
+  /** Ask what the earlier request became. Works for any cashier and after the shift has changed. */
+  async function lookUpAttempt(body: PosAttemptBody): Promise<{ status: string; data: any; error: string | null }> {
+    const res = await fetch("/api/pos/sale/recover", {
+      method: "POST",
+      headers: { ...authHeaders, "content-type": "application/json" },
+      body: JSON.stringify({
+        cashierUserId: cashierId, pin, idempotencyKey: body.idempotencyKey, pickupQueue: body.pickupQueue === true,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || typeof data?.status !== "string") {
+      return { status: "UNKNOWN", data, error: data?.error ?? posText("ยังตรวจผลรายการเดิมไม่ได้ กรุณาลองอีกครั้ง") };
+    }
+    return { status: data.status, data, error: null };
+  }
+
   async function createDepositFromCart() {
     if (!session?.shift || cart.length === 0 || !cashierId || !pin || busy || hasPendingSale) return;
     if (openItems.length > 0) {
@@ -3965,8 +4007,28 @@ export default function PosPage() {
     setNotice(null);
     try {
       const savedAttempt = (() => {
+        if (!hasPendingDepositSale) return null;
         try { return JSON.parse(window.localStorage.getItem(PENDING_DEPOSIT_SALE_KEY) ?? "null"); } catch { return null; }
       })();
+      const releaseAttempt = () => {
+        window.localStorage.removeItem(PENDING_DEPOSIT_SALE_KEY);
+        setHasPendingDepositSale(false);
+      };
+      let data: any = null;
+      if (savedAttempt?.body) {
+        const earlier = await lookUpAttempt(savedAttempt.body);
+        if (earlier.error) { setNotice({ type: "error", text: earlier.error }); return; }
+        if (earlier.status === "DEPOSIT_TAKEN") data = earlier.data;
+        else if (savedAttempt.body.shiftId !== session.shift.id) {
+          // Paid but not finished: keep the key until a manager completes or cancels that order.
+          const unpaid = earlier.status === "NONE" || earlier.data?.orderStatus === "PENDING";
+          if (unpaid) releaseAttempt();
+          setNotice({ type: "error", text: unpaid
+            ? posText("รายการจากกะก่อนยังไม่ได้บันทึกรับเงิน ตรวจรายการในตะกร้าแล้วทำรายการใหม่")
+            : posText("บิล #{v0} จากกะก่อนรับเงินแล้วแต่ยังปิดไม่เสร็จ ห้ามรับเงินซ้ำ ให้ผู้จัดการตรวจออร์เดอร์นี้", { v0: String(earlier.data?.orderId ?? "").slice(0, 8).toUpperCase() }) });
+          return;
+        } else if (askForAttemptPerson(savedAttempt.body)) return;
+      }
       if (!savedAttempt?.body && await refreshCartPricingBeforePay()) return;
 
       const needsDiscountPreview = Boolean(member || pointsToRedeem || couponCode.trim() || approvedDiscount);
@@ -3978,32 +4040,8 @@ export default function PosPage() {
         setNotice({ type: "error", text: posText("รอระบบตรวจราคาสมาชิก คูปอง และแต้มล่าสุดก่อนรับมัดจำ") });
         return;
       }
-      if (savedAttempt?.body?.manualDiscount > 0 && !approvedDiscount) {
-        setNotice({ type: "error", text: posText("รายการมัดจำค้างมีส่วนลดหน้าร้าน — ให้หัวหน้ากดอนุมัติใหม่ก่อน") });
-        setDiscountOpen(true);
-        return;
-      }
-      // รายการมัดจำค้างที่เคยมีเภสัชกรอนุมัติ: PIN ไม่ได้ถูกเซฟไว้คู่กัน (ตั้งใจ) ต้องให้กดใหม่
-      // ถ้าปล่อยให้ยิงต่อ จะได้ 400 "ต้องกด PIN" แล้วโค้ดด้านล่างลบคีย์กันบิลซ้ำทิ้ง
-      // → กดครั้งถัดไปใช้คีย์ใหม่ = รับมัดจำซ้ำได้ถ้ารอบแรก commit ไปแล้ว
-      if (savedAttempt?.body?.pharmacistAuthorizerUserId && !pharmacistAuth) {
-        setNotice({ type: "error", text: posText("รายการมัดจำค้างใบนี้มีการอนุมัติของเภสัชกร — ให้เภสัชกรกด PIN อนุมัติใหม่ก่อนรับมัดจำ") });
-        setPharmacistAuthOffer({ status: "PHARMACY_REVIEW_REQUIRED", sku: null });
-        return;
-      }
-
       const body = savedAttempt?.body
-        ? {
-            ...savedAttempt.body,
-            cashierUserId: cashierId,
-            pin,
-            discountApproverPin: approvedDiscount?.approverPin ?? null,
-            // ผู้อนุมัติที่กด PIN รอบนี้ชนะของที่ค้างอยู่ใน body เดิม — คนที่มาอนุมัติซ้ำอาจ
-            // เป็นเภสัชกรคนละคนกับรอบแรก ถ้าส่ง id เดิมคู่ PIN ใหม่จะได้ 403 ที่อ่านไม่รู้เรื่อง
-            pharmacistAuthorizerUserId: pharmacistAuth?.userId ?? null,
-            pharmacistAuthorizerPin: pharmacistAuth?.pin ?? null,
-            pharmacistAuthorizationNote: pharmacistAuth?.note || null,
-          }
+        ? repeatAttemptBody(savedAttempt.body, attemptPins())
         : {
             mode: "DEPOSIT",
             shiftId: session.shift.id,
@@ -4048,27 +4086,30 @@ export default function PosPage() {
             }],
           };
 
-      window.localStorage.setItem(
-        PENDING_DEPOSIT_SALE_KEY,
-        JSON.stringify({
-          body: { ...body, pin: undefined, discountApproverPin: undefined, pharmacistAuthorizerPin: undefined },
-          cart: buildParkedCartSnapshot(),
-          pharmacyReviewLink,
-        })
-      );
-      setHasPendingDepositSale(true);
+      if (!data) {
+        window.localStorage.setItem(
+          PENDING_DEPOSIT_SALE_KEY,
+          JSON.stringify({ body: storableAttemptBody(body), cart: buildParkedCartSnapshot(), pharmacyReviewLink })
+        );
+        setHasPendingDepositSale(true);
 
-      const res = await fetch("/api/pos/sale", {
-        method: "POST",
-        headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const rawBody = await res.text();
-      let data: any = null;
-      try { data = rawBody ? JSON.parse(rawBody) : null; } catch {}
-      if (data == null) throw new Error(posText("เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP {v0})", { v0: res.status }));
+        const res = await fetch("/api/pos/sale", {
+          method: "POST",
+          headers: { ...authHeaders, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const rawBody = await res.text();
+        try { data = rawBody ? JSON.parse(rawBody) : null; } catch {}
+        if (data == null) throw new Error(posText("เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP {v0})", { v0: res.status }));
+        if (data.status !== "DEPOSIT_TAKEN") {
+          const refused = refusedAttempt({ status: data.status, httpStatus: res.status, repeated: Boolean(savedAttempt?.body) });
+          const earlier = refused === "ASK" ? await lookUpAttempt(body) : null;
+          if (earlier?.status === "DEPOSIT_TAKEN") data = earlier.data;
+          else if (refused === "RELEASE" || earlier?.status === "NONE") releaseAttempt();
+        }
+      }
 
-      if (res.ok && data.status === "DEPOSIT_TAKEN") {
+      if (data.status === "DEPOSIT_TAKEN") {
         const orderRef = String(data.orderId ?? "").slice(0, 8).toUpperCase();
         setDepositOrderId(data.orderId ?? "");
         setCartDepositAmount("");
@@ -4080,8 +4121,7 @@ export default function PosPage() {
         setDepositAmount("");
         setCart([]);
         clearBillCustomerState();
-        window.localStorage.removeItem(PENDING_DEPOSIT_SALE_KEY);
-        setHasPendingDepositSale(false);
+        releaseAttempt();
         setNotice({
           type: "ok",
           text: posText("สร้างบิล #{v0} และรับมัดจำ ฿{v1} แล้ว{v2}", { v0: orderRef, v1: baht(Number(data.deposit?.depositPaid ?? amount)), v2: data.replayed ? posText(" (รายการเดิม ไม่ได้รับเงินซ้ำ)") : "" }),
@@ -4090,10 +4130,6 @@ export default function PosPage() {
         return;
       }
 
-      if (data?.status !== "SERVER_ERROR") {
-        window.localStorage.removeItem(PENDING_DEPOSIT_SALE_KEY);
-        setHasPendingDepositSale(false);
-      }
       notePharmacyBlock(data);
       setNotice({ type: "error", text: data?.reason ?? describeFailure(data) });
     } catch {
@@ -4265,8 +4301,8 @@ export default function PosPage() {
       return;
     }
     try {
+      // กะไม่อยู่ในลายเซ็น: กดซ้ำหลังเปลี่ยนกะยังเป็นการคืนรายการเดิม ต้องใช้คีย์เดิม
       const signature = JSON.stringify({
-        shiftId: session?.shift?.id ?? null,
         cashierUserId: cashierId,
         approverUserId: blindApproverId,
         reason: blindReason.trim(),
@@ -6075,8 +6111,29 @@ export default function PosPage() {
     setNotice(null);
     try {
       const savedAttempt = (() => {
+        if (!hasPendingSale) return null;
         try { return JSON.parse(window.localStorage.getItem(PENDING_SALE_KEY) ?? "null"); } catch { return null; }
       })();
+      const releaseAttempt = () => {
+        window.localStorage.removeItem(PENDING_SALE_KEY);
+        setHasPendingSale(false);
+      };
+      let data: any = null;
+      if (savedAttempt?.body) {
+        // ถามผลของคีย์เดิมก่อนเสมอ: คำตอบไม่ขึ้นกับว่าใครยืนอยู่หรือกะไหนเปิดอยู่
+        const earlier = await lookUpAttempt(savedAttempt.body);
+        if (earlier.error) { setNotice({ type: "error", text: earlier.error }); return; }
+        if (earlier.status === "SOLD") data = earlier.data;
+        else if (savedAttempt.body.shiftId !== session.shift.id) {
+          // Paid but not finished: keep the key until a manager completes or cancels that order.
+          const unpaid = earlier.status === "NONE" || earlier.data?.orderStatus === "PENDING";
+          if (unpaid) releaseAttempt();
+          setNotice({ type: "error", text: unpaid
+            ? posText("รายการจากกะก่อนยังไม่ได้บันทึกรับเงิน ตรวจรายการในตะกร้าแล้วทำรายการใหม่")
+            : posText("บิล #{v0} จากกะก่อนรับเงินแล้วแต่ยังปิดไม่เสร็จ ห้ามรับเงินซ้ำ ให้ผู้จัดการตรวจออร์เดอร์นี้", { v0: String(earlier.data?.orderId ?? "").slice(0, 8).toUpperCase() }) });
+          return;
+        } else if (askForAttemptPerson(savedAttempt.body)) return;
+      }
       let confirmedMemberPreview = memberPreview;
       // บิลใหม่ต้องอ่านราคา/ขั้นราคา/โปรล่าสุดก่อนรับเงิน ส่วนบิล recovery ต้องยิง
       // body+idempotency key เดิมเท่านั้นเพื่อถามผลของรายการเดิม ห้ามเปลี่ยนตะกร้ากลางทาง
@@ -6118,36 +6175,8 @@ export default function PosPage() {
           return;
         }
       }
-      // บิลค้างที่มีส่วนลดมือ: PIN ผู้อนุมัติไม่ได้ถูกเก็บไว้ (โดยตั้งใจ) ถ้ารีโหลดจอไป
-      // แล้วต้องให้หัวหน้ากดอนุมัติใหม่ ไม่ใช่ปล่อยให้ยิงไปโดน 400 ที่อ่านไม่รู้เรื่อง
-      if (savedAttempt?.body?.manualDiscount > 0 && !approvedDiscount) {
-        setNotice({ type: "error", text: posText("บิลค้างใบนี้มีส่วนลดหน้าร้าน — ให้หัวหน้ากดอนุมัติใหม่ก่อนกดรับเงิน") });
-        setDiscountOpen(true);
-        return;
-      }
-      // บิลค้างที่เคยมีเภสัชกรอนุมัติ: PIN ไม่ได้ถูกเก็บไว้เหมือนกัน ต้องให้กดใหม่
-      if (savedAttempt?.body?.pharmacistAuthorizerUserId && !pharmacistAuth) {
-        setNotice({ type: "error", text: posText("บิลค้างใบนี้มีการอนุมัติของเภสัชกร — ให้เภสัชกรกด PIN อนุมัติใหม่ก่อนกดรับเงิน") });
-        setPharmacistAuthOffer({ status: "PHARMACY_REVIEW_REQUIRED", sku: null });
-        return;
-      }
       const body = savedAttempt?.body
-        ? {
-            ...savedAttempt.body,
-            cashierUserId: cashierId,
-            pin,
-            discountApproverPin: approvedDiscount?.approverPin ?? null,
-            // ผู้อนุมัติที่กด PIN รอบนี้ชนะของที่ค้างอยู่ใน body เดิม — คนที่มาอนุมัติซ้ำ
-            // อาจเป็นเภสัชกรคนละคนกับรอบแรก ถ้าส่ง id เดิมคู่ PIN ใหม่จะได้ 403 ที่
-            // อ่านแล้วไม่รู้ว่าต้องทำอะไร
-            pharmacistAuthorizerUserId: pharmacistAuth?.userId ?? null,
-            pharmacistAuthorizerPin: pharmacistAuth?.pin ?? null,
-            pharmacistAuthorizationNote: pharmacistAuth?.note || null,
-            // ผู้อนุมัติปล่อยเชื่อรอบล่าสุดชนะ (9.30) — เหตุผลเดียวกับเภสัชกร:
-            // คนที่มาอนุมัติซ้ำอาจเป็นคนละคน ส่ง id เดิมคู่ PIN ใหม่จะได้ 403 ที่อ่านไม่รู้เรื่อง
-            creditApproverUserId: creditApproverId || null,
-            creditApproverPin: creditApproverPin || null,
-          }
+        ? repeatAttemptBody(savedAttempt.body, attemptPins())
         : {
         shiftId: session.shift.id,
         cashierUserId: cashierId,
@@ -6208,38 +6237,35 @@ export default function PosPage() {
             ref: payment.method !== "CASH" && payment.ref.trim() ? payment.ref.trim() : null,
           })),
       };
-      // PIN ทั้งคนขายและผู้อนุมัติห้ามลง localStorage — เครื่องหน้าร้านเปิดค้างทั้งวัน
-      // และ recovery record นี้อยู่ข้ามการรีโหลด
-      window.localStorage.setItem(
-        PENDING_SALE_KEY,
-        JSON.stringify({
-          body: { ...body, pin: undefined, discountApproverPin: undefined, pharmacistAuthorizerPin: undefined },
-          cart: buildParkedCartSnapshot(),
-          payments,
-          pharmacyReviewLink,
-        })
-      );
-      setHasPendingSale(true);
-      const res = await fetch("/api/pos/sale", {
-        method: "POST",
-        headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      // body ว่าง/ไม่ใช่ JSON = เซิร์ฟเวอร์ไม่ได้ตอบให้จบ (route โยน error, proxy ตัด
-      // กลางทาง, container ตาย) · res.json() ตรง ๆ จะโยน "Unexpected end of JSON
-      // input" ซึ่งอ่านแล้วเข้าใจผิดว่าเป็นเน็ตของร้านเอง
-      const rawBody = await res.text();
-      let data: any = null;
-      try {
-        data = rawBody ? JSON.parse(rawBody) : null;
-      } catch {
-        data = null;
-      }
-      if (data == null) {
+      if (!data) {
+        // PIN ทั้งคนขายและผู้อนุมัติห้ามลง localStorage — เครื่องหน้าร้านเปิดค้างทั้งวัน
+        // และ recovery record นี้อยู่ข้ามการรีโหลด (storableAttemptBody ตัดทุก PIN ออก)
+        window.localStorage.setItem(
+          PENDING_SALE_KEY,
+          JSON.stringify({ body: storableAttemptBody(body), cart: buildParkedCartSnapshot(), payments, pharmacyReviewLink })
+        );
+        setHasPendingSale(true);
+        const res = await fetch("/api/pos/sale", {
+          method: "POST",
+          headers: { ...authHeaders, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        // body ว่าง/ไม่ใช่ JSON = เซิร์ฟเวอร์ไม่ได้ตอบให้จบ (route โยน error, proxy ตัด
+        // กลางทาง, container ตาย) · res.json() ตรง ๆ จะโยน "Unexpected end of JSON
+        // input" ซึ่งอ่านแล้วเข้าใจผิดว่าเป็นเน็ตของร้านเอง
+        const rawBody = await res.text();
+        try { data = rawBody ? JSON.parse(rawBody) : null; } catch { data = null; }
         // โยนต่อให้ catch ข้างล่างจัดการ: ไม่รู้ว่าบิลถูกสร้างหรือยัง → ต้องคงคีย์เดิมไว้
-        throw new Error(posText("เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP {v0})", { v0: res.status }));
+        if (data == null) throw new Error(posText("เซิร์ฟเวอร์ตอบกลับไม่ครบ (HTTP {v0})", { v0: res.status }));
+        if (data.status !== "SOLD") {
+          const refused = refusedAttempt({ status: data.status, httpStatus: res.status, repeated: Boolean(savedAttempt?.body) });
+          const earlier = refused === "ASK" ? await lookUpAttempt(body) : null;
+          if (earlier?.status === "SOLD") data = earlier.data;
+          else if (refused === "RELEASE" || earlier?.status === "NONE") releaseAttempt();
+        }
       }
-      if (res.ok && data.status === "SOLD") {
+      const soldBy = body.cashierUserId;
+      if (data.status === "SOLD") {
         const receiptPayments = paymentSummary.normalized
           .filter((payment) => payment.numericAmount > 0)
           .map((payment) => ({
@@ -6268,8 +6294,8 @@ export default function PosPage() {
           at: new Date().toLocaleString("th-TH"),
           atIso: new Date().toISOString(),
           cashier:
-            session.cashiers.find((c) => c.id === cashierId)?.name ??
-            session.cashiers.find((c) => c.id === cashierId)?.email ??
+            session.cashiers.find((c) => c.id === soldBy)?.name ??
+            session.cashiers.find((c) => c.id === soldBy)?.email ??
             "",
           storeName: session.location?.name ?? null,
           branchCode: session.location?.branchCode ?? null,
@@ -6325,8 +6351,7 @@ export default function PosPage() {
         // สมาชิก/คูปองผูกกับบิล ไม่ใช่กับเครื่อง — ต้องล้างทุกบิล ไม่งั้นลูกค้า
         // คนถัดไปได้ส่วนลด/แต้มของคนก่อน
         clearBillCustomerState();
-        window.localStorage.removeItem(PENDING_SALE_KEY);
-        setHasPendingSale(false);
+        releaseAttempt();
         setPayments([{ id: "pay-1", method: "CASH", amount: "", tendered: "", ref: "" }]);
         // บิลถัดไปเริ่มที่ฟอร์มเงินสดง่ายเสมอ ไม่ค้างโหมดจ่ายผสมจากบิลก่อน
         resetToSimpleCash();
@@ -6336,12 +6361,6 @@ export default function PosPage() {
         setRecentSalesQuery("");
         void loadRecentReceipts("");
       } else {
-        // PAYMENT_FAILED = จ่ายไม่ผ่านแต่บิลอาจค้างอยู่ · SERVER_ERROR = ไม่รู้ผลเลย
-        // สองอันนี้ห้ามล้างคีย์ ไม่งั้นกดขายใหม่แล้วได้บิลซ้ำแทนที่จะกู้บิลเดิม
-        if (data?.status !== "PAYMENT_FAILED" && data?.status !== "SERVER_ERROR") {
-          window.localStorage.removeItem(PENDING_SALE_KEY);
-          setHasPendingSale(false);
-        }
         let failureText = describeFailure(data);
         // ขายเชื่อแต่คนขายไม่มีสิทธิ์ (9.30) — 403 ที่ไม่มี `status` จะตกไปที่ข้อความ
         // ปลายทางที่บอกไม่ได้ว่าต้องทำอะไรต่อ · ยื่นแผงผู้อนุมัติให้เลย
