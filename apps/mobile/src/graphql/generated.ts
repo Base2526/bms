@@ -1067,8 +1067,17 @@ export type SchemaBmsBusinessDoc = {
 
 export type SchemaBmsBusinessModules = {
   __typename?: 'BmsBusinessModules';
+  /** 10.179 is available when its migration is installed. */
+  accessAvailable: Scalars['Boolean']['output'];
+  /** true only after an Administrator explicitly enrolls this tenant. */
+  accessEnforced: Scalars['Boolean']['output'];
+  /** Enabled optional modules for the server-side gate; Stock Core is always available. */
+  accessModules: Array<Scalars['String']['output']>;
+  branchPolicy: Scalars['String']['output'];
+  branchPolicyEnforced: Scalars['Boolean']['output'];
   /** false = the shop never chose, so nothing is hidden. */
   configured: Scalars['Boolean']['output'];
+  deploymentMode: Scalars['String']['output'];
   /** null while not configured. */
   effective: Maybe<Array<Scalars['String']['output']>>;
   /** Modules that already hold data. They stay visible whatever is selected. */
@@ -6169,6 +6178,8 @@ export type SchemaBmsPosDeviceDiagnosticEvent = {
   context: Scalars['JSON']['output'];
   correlationId: Maybe<Scalars['String']['output']>;
   deviceId: Maybe<Scalars['ID']['output']>;
+  /** Set for kiosk events only. */
+  deviceLabel: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   locationId: Maybe<Scalars['ID']['output']>;
   message: Maybe<Scalars['String']['output']>;
@@ -6181,6 +6192,8 @@ export type SchemaBmsPosDeviceDiagnosticFilter = {
   correlationId: InputMaybe<Scalars['String']['input']>;
   cursor: InputMaybe<Scalars['String']['input']>;
   deviceId: InputMaybe<Scalars['ID']['input']>;
+  /** pos (default) or kiosk. The two kinds of device are never listed together. */
+  deviceType: InputMaybe<Scalars['String']['input']>;
   errorCode: InputMaybe<Scalars['String']['input']>;
   from: InputMaybe<Scalars['String']['input']>;
   limit: InputMaybe<Scalars['Int']['input']>;
@@ -11724,6 +11737,8 @@ export type SchemaMutation = {
   bmsSendTestReportNow: SchemaBmsSendReportResult;
   bmsSetAiKey: Scalars['Boolean']['output'];
   bmsSetBuffetPackageStatus: SchemaBmsBuffetResult;
+  /** Explicit opt-in server-side module access; requires confirmed=true and never removes enabled modules. */
+  bmsSetBusinessModuleAccess: SchemaBmsBusinessModules;
   /** Display only: never changes permissions, stock or data. null = show the full menu again. */
   bmsSetBusinessModules: SchemaBmsBusinessModules;
   /** posOnly=true → บัญชีนี้ login เข้าหลังบ้านไม่ได้อีก ใช้ได้เฉพาะ PIN ที่เครื่องขาย */
@@ -13504,6 +13519,12 @@ export type SchemaMutationBmsSetAiKeyArgs = {
 
 export type SchemaMutationBmsSetBuffetPackageStatusArgs = {
   input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaMutationBmsSetBusinessModuleAccessArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  modules: Array<Scalars['String']['input']>;
 };
 
 
