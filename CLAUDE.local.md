@@ -13,9 +13,9 @@
 
 ## สถานะ working tree ล่าสุด (2026-12-23)
 
-- **PR ทุกตัว merge เข้า `develop`** · `develop` = `900a397b8` (#508 recheck ทั้งระบบ + `10.180`, 2026-12-23) · สิทธิ์โมดูล `10.179` อยู่ branch `claude/module-entitlements-20261223` · #506 = ต้นทุนบุฟเฟต์ `10.178` · #501 = เริ่มจากสต็อกก่อน `10.177` + แก้ตัวกัน release
+- **PR ทุกตัว merge เข้า `develop`** · `develop` มีถึงงานวินิจฉัย log + สิทธิ์โมดูล `10.179` (#509) + recheck ทั้งระบบ `10.180` (#508), 2026-12-23 · #506 = ต้นทุนบุฟเฟต์ `10.178` · #501 = เริ่มจากสต็อกก่อน `10.177` + แก้ตัวกัน release
   ([ledger](docs/architecture/release-blockers-recheck-2026-12-22.md)) · #499 แก้หน้าบริหารร้านอาหาร · #498 `10.174`–`10.175` · #497 Local POS LAN
-  `10.170` · `origin/main` = `619ad4a3b` (#476, 2026-12-07) มี migration ถึง `10.156` และตามหลัง `develop` 172 commit ·
+  `10.170` · `origin/main` = `619ad4a3b` (#476, 2026-12-07) มี migration ถึง `10.156` และตามหลัง `develop` เกือบ 200 commit ·
   `apps/web/next-env.d.ts` สลับสองบรรทัดเองทุกครั้งที่สลับ `next build`/`next dev` — ไม่ต้อง commit · สรุปทุกช่วงอยู่ท้าย [docs/status-log.md](docs/status-log.md) · #444 เปลี่ยนชื่อเป็น **BMS POS+** (appId/bundle ID เดิม) · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
   `develop` — push ด้วย `git push -u origin <ชื่อ branch>` เสมอ ห้าม `git push` เปล่า ๆ ครั้งแรก
 - **recheck 2026-11-24** = #451 (merge แล้ว, ไม่มี migration) — รายการแก้/ค้างใน
@@ -165,7 +165,7 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
 - **ของที่ยังไม่พร้อม production** = รายการ 🧪 ใน [CLAUDE.md § Current status](CLAUDE.md) (ไม่คัดลอกมาซ้ำที่นี่)
 - **ราคา Retail Local ยังเป็นข้อเสนอ** (`retailLocalPricing.approved = false`) — หน้า `/retail-local` แสดง
   "รอเจ้าของอนุมัติ" · ห้ามอ้างเป็นราคาขายจริงก่อนเจ้าของอนุมัติ
-- **release feature manifest = baseline ที่ยังไม่ครบ** (`scope: baseline-in-progress`, registry เพิ่มเติม 55 รายการ, รวม 111) —
+- **release feature manifest = baseline ที่ยังไม่ครบ** (`scope: baseline-in-progress`, registry เพิ่มเติม 56 รายการ, รวม 112) —
   ยังไม่ได้ reconcile กับทุกแถวของ `docs/feature-inventory.md` ([release-feature-control.md](docs/release-feature-control.md))
 - **`schema-readiness` ตรวจ `10.99`, `10.103`, `10.104`, `10.108`, `10.109` แล้ว (เพิ่ม 2026-11-09)** —
   Action Center/ข่าวกรองการสั่งซื้อ, สร้าง/รับ PO, ช่องทางแชททุกช่อง (`getChannel()`), คิวข้อความ Meta และ
@@ -179,7 +179,7 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   รหัสผ่านไปทาง GraphQL `loginAdmin` ซึ่งมี `enforceAuthRateLimit` อยู่แล้ว
 - **CI รันเทส DB ทุก PR แล้ว (#501) แต่บนร้านสมมุติ** — ไม่พิสูจน์ว่า migration ผ่านกับข้อมูลเก่า; `freemium-restored` ยังต้องใช้ฐาน restore จริง
 - **cron ผ่าน GitHub Actions** (`.github/workflows/bms-cron.yml`) ต้องตั้ง variable `BMS_CRON_RUNNER=github` และ secret `BMS_APP_BASE_URL` +
-  `BMS_CRON_SECRET` (25 งาน) — ไม่มีบันทึกในรีโปว่าตั้งแล้ว ดูว่ายิงจริงไหมที่ `/admin/operations-schedule`
+  `BMS_CRON_SECRET` (26 งาน) — ไม่มีบันทึกในรีโปว่าตั้งแล้ว ดูว่ายิงจริงไหมที่ `/admin/operations-schedule`
   (ทางเลือก: Docker scheduler ที่ [docs/architecture/scheduler.md](docs/architecture/scheduler.md))
 
 ## ก่อน production (สรุป)

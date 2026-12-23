@@ -1,7 +1,7 @@
 # AI log diagnosis, phases 1–7 — 2026-12-23
 
 Ledger for [the prompt](../business/ai-log-diagnosis-prompt-th.md), sections 1–8, on branch
-`claude/ai-log-diagnosis-20261223` (starts from `900a397b8`). No migration. Nothing was deployed, no production
+`claude/ai-log-diagnosis-20261223` (starts from `900a397b8`; merged into `develop` the same day). No migration. Nothing was deployed, no production
 data was read, and the real *Daily Log Triage* workflow was not run.
 
 ## Items
