@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { readSmallJson } from "../apps/web/lib/bms/webhookBody.ts";
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
 function load(name: string, deps: Record<string, any>) {
@@ -181,6 +182,7 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant", adminId: "actor" }) },
     "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
     "@/lib/bms/stockCounts": { recordCountItem },
+    "@/lib/bms/webhookBody": { readSmallJson },
     "@/lib/auth": { requireAuth: () => ({ author_id: "actor" }) },
     "@/lib/bms/permissions": { requirePermission: async () => {} },
     "@/lib/bms/tenant": { getTenantId: () => "tenant" },
@@ -192,7 +194,7 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
   for (const countedQty of [undefined, null, "", false, 0]) {
     const input = { action: "item", countId: "00000000-0000-4000-8000-000000000001", sku: "SKU", size: "BASE", countedQty,
       idempotencyKey: "count-retry-key" };
-    const response = await rest.POST({ json: async () => input });
+    const response = await rest.POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify(input) }));
     assert.equal(response.status, countedQty === 0 ? 200 : 400);
     assert.equal((await gql.bmsMobileOperationsResolvers.Mutation.bmsStockCount(null, { input }, {})).status,
       countedQty === 0 ? "OK" : "INVALID");

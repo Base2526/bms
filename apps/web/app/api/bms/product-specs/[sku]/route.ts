@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { listTechnicalSpecs, stageTechnicalSpecs, publishTechnicalSpecs } from "@/lib/bms/productTechnicalSpecs";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,8 @@ async function handleGET(_req: NextRequest, { params }: { params: Promise<{ sku:
 }
 
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ sku: string }> }) {
-  const body = await req.json().catch(() => null);
+  const body = await readSmallJson(req, 1024 * 1024) as Record<string, any> | null;
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const publish = body?.action === "PUBLISH";
   const auth = await authorizeAdminRoute(publish ? "product.spec.publish" : "product.edit");
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });

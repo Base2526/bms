@@ -14,6 +14,7 @@ import {
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { EMPTY_QUEUE_BOARD_MEDIA, getQueueBoardMedia } from "@/lib/bms/queueBoardMedia";
 import { authenticateRestaurantMutation, authenticateRestaurantRead } from "../restaurant/routeAuth";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,11 +64,8 @@ async function handleGET(req: NextRequest) {
 }
 
 async function handlePOST(req: NextRequest) {
-  const parsed: unknown = await req.json().catch(() => null);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return NextResponse.json({ error: "คำขอคิวไม่ถูกต้อง" }, { status: 400 });
-  }
-  const body = parsed as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   // Same gate as the table waitlist: no action here moves money or stock.
   const auth = await authenticateRestaurantMutation(req, body, "pos.sell");
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });

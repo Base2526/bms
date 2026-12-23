@@ -10,6 +10,7 @@ import {
   restaurantQrPublicToken,
   restaurantQrSessionToken,
 } from "../routeHelpers";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,8 @@ async function handleGET(req: NextRequest) {
 async function handlePOST(req: NextRequest) {
   const limited = await requireRestaurantQrRateLimit(req, "submit", 10);
   if (limited) return limited;
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   try {
     const result = await submitRestaurantQrOrder({
       sessionToken: restaurantQrSessionToken(req),
