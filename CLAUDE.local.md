@@ -11,19 +11,19 @@
 > บันทึก 2026-08-17 → 2026-10-23) อยู่ใต้ "ชุดที่ 2" ของ archive — ค้นด้วยเลข migration เช่น
 > `grep -n "9.66" docs/local-notes-archive.md`
 
-## สถานะ working tree ล่าสุด (2026-12-22)
+## สถานะ working tree ล่าสุด (2026-12-23)
 
-- **PR ทุกตัว merge เข้า `develop`** · `develop` = `4e542075d` (#498 ช่องว่างการบริหารร้านอาหาร `10.174`–`10.175`; #497 Local POS LAN
-  `10.170`) · `origin/main` = `619ad4a3b` (#476, 2026-12-07) มี migration ถึง `10.156` และตามหลัง `develop` 93 commit ·
-  branch `codex/release-blockers-20261222` = แก้ตัวกัน release (ยังไม่ push) รายการอยู่ใน
-  [ledger](docs/architecture/release-blockers-recheck-2026-12-22.md) · สรุปทุกช่วงอยู่ท้าย [docs/status-log.md](docs/status-log.md) · #444 เปลี่ยนชื่อเป็น **BMS POS+** (appId/bundle ID เดิม) · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
+- **PR ทุกตัว merge เข้า `develop`** · `develop` = `1aeff1d65` (#505, 2026-12-23) · #501 = เริ่มจากสต็อกก่อน `10.177` + แก้ตัวกัน release
+  ([ledger](docs/architecture/release-blockers-recheck-2026-12-22.md)) · #499 แก้หน้าบริหารร้านอาหาร · #498 `10.174`–`10.175` · #497 Local POS LAN
+  `10.170` · `origin/main` = `619ad4a3b` (#476, 2026-12-07) มี migration ถึง `10.156` และตามหลัง `develop` 144 commit ·
+  `apps/web/next-env.d.ts` สลับสองบรรทัดเองทุกครั้งที่สลับ `next build`/`next dev` — ไม่ต้อง commit · สรุปทุกช่วงอยู่ท้าย [docs/status-log.md](docs/status-log.md) · #444 เปลี่ยนชื่อเป็น **BMS POS+** (appId/bundle ID เดิม) · branch ใหม่จาก `origin/develop` อาจได้ upstream เป็น
   `develop` — push ด้วย `git push -u origin <ชื่อ branch>` เสมอ ห้าม `git push` เปล่า ๆ ครั้งแรก
 - **recheck 2026-11-24** = #451 (merge แล้ว, ไม่มี migration) — รายการแก้/ค้างใน
   [system-recheck-2026-11-24.md](docs/architecture/system-recheck-2026-11-24.md) · หลัง `git pull` ต้อง `npm ci` ทุกแพ็กเกจ (host
   `node_modules` ค้าง Next 14 ทำ gate ล้มที่ typecheck) · ฐาน `bms_recheck_1123` (:5433, readiness ครบ) ใช้ clone เป็นฐานทดสอบได้ ·
   DB suite หลายไฟล์บังคับชื่อฐาน (`bms_realtime_test`, `bms_requisition_test`, `bms_operations_test`, `bms_freemium_test`,
   `bms_restaurant_readiness_test` :5547) และ flag `BMS_{AUDIT,INBOX,TEAM}_DISPOSABLE_DB=1` · dev server ต้อง `next dev --webpack`
-- **migration ล่าสุด = `10.176`** (RLS เติมสต็อก/โอน/นับ ย้ายเลขจาก `10.170` ที่ซ้ำ เนื้อ SQL เดิม) · **เลขว่างถัดไป `10.177`** — ตรวจด้วยคำสั่งใน
+- **migration ล่าสุด = `10.177`** (เริ่มจากสต็อกก่อน) · `10.176` = RLS เติมสต็อก/โอน/นับ ย้ายเลขจาก `10.170` ที่ซ้ำ เนื้อ SQL เดิม · **เลขว่างถัดไป `10.178`** — ตรวจด้วยคำสั่งใน
   กับดักข้อ 4 ก่อนตั้งเสมอ ·
   `10.122`/`10.123` โรงงานคงเดิม; audit ที่ชนเลขย้ายเป็น `10.131`/`10.132` และมีวิธีจัดการ
   ledger เก่าใน [audit traceability](docs/architecture/audit-traceability.md#verification-and-rollout) ·
@@ -73,24 +73,26 @@ cd apps/web && npm run gate                          # ✅ ก่อน merge �
 [scripts/README.md](scripts/README.md)
 
 ```bash
-cd apps/web && npm run gate                              # release:features:check → regression:inventory → typecheck → pure → build
+cd apps/web && npm run gate                              # release:features:check → regression:inventory → typecheck → pure → build → browser:pr
+cd apps/web && npm run test:db:suite                     # เทส DB ทุกไฟล์ สร้างฐานชั่วคราวเอง (ต้องมี Docker, ~5 นาที)
 node scripts/run-contract-tests.mjs pure <name-filter>   # ไฟล์เดียว/กลุ่มเดียว (ไม่ตรงอะไรเลย = exit 2)
 node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี POSTGRES_HOST/POSTGRES_DB ของเครื่องท้องถิ่น
 ```
 
-- นับ 2026-11-24: **537 ไฟล์ที่ตัวรันหยิบ** = pure **419** (381 ชั้นบนของ `scripts/` รวม
-  `retail-local-migration-checksum.test.mjs` + 37 ใน `ai-eval/` + 1 ใน `infra/`) + DB **118**
+- นับ 2026-12-23: **655 ไฟล์ที่ตัวรันหยิบ** = pure **507** (468 ชั้นบนของ `scripts/` รวม
+  `retail-local-migration-checksum.test.mjs` + 37 ใน `ai-eval/` + 2 ใน `infra/`) + DB **148**
   (`-db-contract` ทั้งหมดอยู่ชั้นบนของ `scripts/`) · นับใหม่ด้วย
   `node scripts/run-contract-tests.mjs pure --list` (และ `db --list`) — พิมพ์รายชื่อเป็น JSON
 - ผลรันจะถูกเขียนลง `.test-output/<mode>.tap` + `.test-output/<mode>.run.txt` — **ไฟล์ `.run.txt`
   ที่ไม่มีบรรทัด `exit=` = รอบนั้นยังไม่จบ ห้ามอ่านว่าเขียว**
 - **`test:db` ปฏิเสธ host ที่ไม่ใช่เครื่องท้องถิ่น** (`BMS_TEST_ALLOW_REMOTE_DB=1` ถ้าจงใจ) — ชุดนี้เขียนจริงลงฐาน
-- **CI** (`.github/workflows/gate.yml`) รันชุดเดียวกับ `npm run gate` (release features + regression
-  inventory + typecheck + pure + build) **ไม่มีโหมด DB** — "pure เขียว" ไม่เท่ากับเส้นทางฐานข้อมูลถูกเดิน
+- **CI** (`.github/workflows/gate.yml`) รันชุดเดียวกับ `npm run gate` และมี job `database` แยกที่รัน `test:db:suite` ทุก PR
+  (ข้าม `freemium-restored`) · `npm run gate` ในเครื่อง **ไม่รวมเทส DB** — "pure เขียว" ไม่เท่ากับเส้นทางฐานข้อมูลถูกเดิน
   และ "อยู่ใน inventory/manifest" ไม่ได้แปลว่าเคยรันผ่านหรือเปิดใช้บน production
-- **⚠️ `db/migrations` สร้างฐานใหม่ตามลำดับเลขไม่ได้** — `1.24__roles.sql` กับ
+- **⚠️ `db/migrations` สร้างฐานใหม่ด้วย `psql` เรียงเลขเองไม่ได้** — `1.24__roles.sql` กับ
   `001_normalize_roles_phase1.sql` นิยาม `roles` คนละแบบ (เช่นเดียวกับ `scam_phones_summary` 1.20/1.27)
-  ฐานสร้างเสร็จโดยไม่มี error แต่หน้า users/roles พัง · DB test ต้องใช้ฐานที่ restore จาก dump
+  ฐานสร้างเสร็จโดยไม่มี error แต่หน้า users/roles พัง · `test:db:suite` สร้างได้เพราะใช้ตัวรันของ Retail Local ที่จัดลำดับให้ ·
+  ฐานนั้นมีแต่ร้านสมมุติ การซ้อม rollout ยังต้อง restore จาก dump
   ([docs/architecture/realtime-test-database.md](docs/architecture/realtime-test-database.md))
 - ก่อน deploy: `cd apps/web && npx tsx ../../scripts/preflight-deploy.mts` (read-only; exit 0/1/2 =
   พร้อม/บล็อก/ตรวจไม่ได้ — 2 ก็ห้าม deploy) และตรวจฐานเป้าหมายด้วย
@@ -163,7 +165,7 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
 - **ของที่ยังไม่พร้อม production** = รายการ 🧪 ใน [CLAUDE.md § Current status](CLAUDE.md) (ไม่คัดลอกมาซ้ำที่นี่)
 - **ราคา Retail Local ยังเป็นข้อเสนอ** (`retailLocalPricing.approved = false`) — หน้า `/retail-local` แสดง
   "รอเจ้าของอนุมัติ" · ห้ามอ้างเป็นราคาขายจริงก่อนเจ้าของอนุมัติ
-- **release feature manifest = baseline ที่ยังไม่ครบ** (`scope: baseline-in-progress`, registry เพิ่มเติม 8 รายการ) —
+- **release feature manifest = baseline ที่ยังไม่ครบ** (`scope: baseline-in-progress`, registry เพิ่มเติม 49 รายการ, รวม 105) —
   ยังไม่ได้ reconcile กับทุกแถวของ `docs/feature-inventory.md` ([release-feature-control.md](docs/release-feature-control.md))
 - **`schema-readiness` ตรวจ `10.99`, `10.103`, `10.104`, `10.108`, `10.109` แล้ว (เพิ่ม 2026-11-09)** —
   Action Center/ข่าวกรองการสั่งซื้อ, สร้าง/รับ PO, ช่องทางแชททุกช่อง (`getChannel()`), คิวข้อความ Meta และ
@@ -175,9 +177,9 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   ไม่มีเพดาน) · ไล่ตรวจ `/api/*` ทั้งหมดแล้ว 2026-11-09: `/api/pos` คุมโดย `pos-route-guard-contract`,
   ที่เหลือมีการ์ด · `/api/auth` เป็น NextAuth (social login) + logout ไม่มี `rateLimit` ที่ route — login ด้วย
   รหัสผ่านไปทาง GraphQL `loginAdmin` ซึ่งมี `enforceAuthRateLimit` อยู่แล้ว
-- **ชุด DB ไม่อยู่ใน CI** — งานที่แตะ SQL ต้องรัน `db <filter>` บนฐานที่ restore จาก dump เองทุกครั้ง
-- **cron ผ่าน GitHub Actions** (`.github/workflows/bms-cron.yml`) ต้องมี secret `BMS_APP_BASE_URL` +
-  `BMS_CRON_SECRET` — ไม่มีบันทึกในรีโปว่าตั้งแล้ว ดูว่ายิงจริงไหมที่ `/admin/operations-schedule`
+- **CI รันเทส DB ทุก PR แล้ว (#501) แต่บนร้านสมมุติ** — ไม่พิสูจน์ว่า migration ผ่านกับข้อมูลเก่า; `freemium-restored` ยังต้องใช้ฐาน restore จริง
+- **cron ผ่าน GitHub Actions** (`.github/workflows/bms-cron.yml`) ต้องตั้ง variable `BMS_CRON_RUNNER=github` และ secret `BMS_APP_BASE_URL` +
+  `BMS_CRON_SECRET` (25 งาน) — ไม่มีบันทึกในรีโปว่าตั้งแล้ว ดูว่ายิงจริงไหมที่ `/admin/operations-schedule`
   (ทางเลือก: Docker scheduler ที่ [docs/architecture/scheduler.md](docs/architecture/scheduler.md))
 
 ## ก่อน production (สรุป)
@@ -206,6 +208,7 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   → `10.174` (เงินเดือน/OT; เพิ่มตารางอย่างเดียว, ไม่ seed สิทธิ์ `payroll.*`) → `10.175` (คอลัมน์แคมเปญ; โค้ดแคมเปญใหม่อ่านทุกครั้ง
   ต้อง apply ก่อน deploy · ส่งจริงต้องใส่ tenant ใน `BMS_RETENTION_SEND_PILOT_TENANTS` ด้วย ไม่งั้นหยุดส่ง)
   → `10.176` (RLS fail closed; รันซ้ำได้ · ฐานที่เคยรัน `10.170` ต้องดูว่าเป็นไฟล์ไหน — [database.md](docs/architecture/database.md))
+  → `10.177` (เริ่มจากสต็อกก่อน; เพิ่มอย่างเดียว รันซ้ำได้ อยู่ใน readiness — **หน้าสินค้าและการค้นหาสินค้าอ่านคอลัมน์นี้ทุกครั้ง** ต้อง apply ก่อน deploy)
 - **`10.107` ผูกกับโค้ด `develop` แล้ว** — `stockTransfers.ts` อ่าน `bms_stock_transfer_item_lots` และ
   readiness ระบุว่าการโอนทุกหน้าล้มถ้าไม่มีตาราง → deploy `develop` = ตัดสินใจ rollout `10.107` ไปด้วย
   ต้องได้การยืนยันก่อน
