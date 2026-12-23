@@ -113,6 +113,7 @@ prove a target tenant is enabled or migrated. Area index (narrative per entry in
 | One-time POS pairing code (10-minute single-use QR/code redeemed for the device token; QR v2 with optional shop-CA pin enforced by Desktop/Android/iOS; iOS pinning compiled only) | `10.170` — **not applied to production** | [local-pos-server-lan.md § M2](docs/architecture/local-pos-server-lan.md) · [database.md](docs/architecture/database.md) · [api.md](docs/architecture/api.md) |
 | POS return/blind-return retries bound to the complete request · restock opt-in evidence fingerprint | `10.171`–`10.172` — **not applied to production; every POS return and restock opt-in needs them** | [pos.md](docs/business/pos.md) · [database.md](docs/architecture/database.md) |
 | Restaurant opening plans (versioned scenarios), campaign plan metadata, storefront theme colour | `10.173` — **not applied to production; `/shop` and store settings read it** | [restaurant-launch-planning.md](docs/business/restaurant-launch-planning.md) · [database.md](docs/architecture/database.md) |
+| Payroll: void a mistaken pay rate with a reason (append-only evidence) | `10.180` — **recheck branch; not applied to production; `/admin/payroll` reads it** (`10.179` is used by separate work) | [payroll.md](docs/business/payroll.md) · [recheck ledger](docs/architecture/full-system-recheck-2026-12-23.md) |
 | Fail-closed tenant policies for transfers, counts, transfer lots and restock (merged as a second `10.170`, renumbered with identical SQL) | `10.176` — **not applied to production** | [database.md](docs/architecture/database.md) |
 | One-shot generated-report email attempts, branch-scoped VAT/stock-ledger exports, `/learn/tax-accounting` guide | `10.162` — **not applied to production** | [ai/tools.md](docs/ai/tools.md) · [database.md](docs/architecture/database.md) · [learning-center.md](docs/ui/learning-center.md) |
 | Stock-first onboarding: opt-in menu modules, opening stock documents, products without a selling price, adjustment reasons | `10.177` — **merged (#501); not applied to production; every product read needs the column** | [stock-first-onboarding-th.md](docs/business/stock-first-onboarding-th.md) · [inventory.md](docs/business/inventory.md) |
@@ -133,7 +134,7 @@ release identity diagnostic before applying it. `10.140` irreversibly nulls lega
 `bms_support_events.message` and non-coded context. `10.157`, `10.158` and `10.160` are read by
 POS sale, loyalty adjustment and order paths (declared in schema-readiness), so apply them before
 deploying current `develop`. `10.159` makes recognised Inbox/slip files private; never revert it to
-public. `10.163` (store credit issue) is also declared in schema-readiness, as are `10.165`–`10.178`;
+public. `10.163` (store credit issue) is also declared in schema-readiness, as are `10.165`–`10.178` and `10.180`;
 migrations left out on purpose carry a reason in `READINESS_EXEMPTIONS` (`scripts/schemaReadiness.mts`). The last
 recorded full local run is 2026-12-22, before #501 merged: 507 pure files, 146 DB contract files on a
 throwaway database with synthetic shops, the production build and 91 PR browser smokes
@@ -157,7 +158,7 @@ that a migration works on real shop data.
 - **Chat table bookings follow the same rule:** preview writes nothing; only a short affirmative
   to the latest server summary (15-min fingerprint, consumed by any other message) creates a
   request; only branch policy or PIN-authenticated staff confirm a table. `REQUESTED`/`WAITING` is
-  never "reserved".
+  never "reserved". Board-game and restaurant tables both follow it.
 - **Customer chat states what the shop published, never an inference.** Unknown = "not provided",
   never "none"; capacity ≠ vacancy; a truncated list never proves absence. Clinical questions get
   approved guidance or the fixed pharmacist handoff; emergency wording is checked before any

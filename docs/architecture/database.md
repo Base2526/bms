@@ -1,5 +1,11 @@
 # Database
 
+## Voided pay rates (`10.180`)
+
+Adds `voided_at`, `voided_by` and `void_reason` to `bms_payroll_employee_rates`. A mistaken rate is voided with a reason, never edited
+or deleted, and payroll ignores it. Additive and safe to run twice; `/admin/payroll` needs it before deploy (declared in
+schema-readiness). To go back, return to the previous code and keep the columns. Details: [payroll.md](../business/payroll.md).
+
 ## Buffet costing (`10.178`)
 
 Ten tenant tables with FORCE RLS (fail-closed `bms.tenant_id`), all `bms_buffet_*`:

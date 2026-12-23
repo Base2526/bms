@@ -1,7 +1,7 @@
 # Full-system recheck — 2026-12-23
 
 Ledger for [the recheck prompt](../business/full-system-recheck-prompt-2026-12-23-th.md), covering
-`10.157`–`10.178` on branch `claude/full-recheck-prompt-20261223` (starts from `9326981f7`).
+`10.157`–`10.178`, on branch `claude/full-recheck-fixes-20261223` (starts from `9326981f7`; adds `10.180`).
 This is source and throwaway-database evidence. It says nothing about production, a provider,
 a printer, a signed installer or a physical device.
 
@@ -70,3 +70,21 @@ fails on it.
 | F1-6 | A reload or crash on the Desktop sell screen loses the key of an unanswered sale; the bill is rung up twice | `components/pos-desktop/DesktopPosRenderer.tsx` | P1 | key and body stored without PINs before sending; a dialog settles the bill at the next sign-in; an in-session retry asks first | `desktop-pending-sale-browser-smoke` (8 of 8), `desktop-sale-retry`, `pos-pending-attempt-contract` | VERIFIED |
 | F1-7 | Mobile stores only cash sales; the key of a QR or card sale is lost if the app is killed before the answer | `apps/mobile` `CheckoutScreen.tsx` | P2 | the key and total of a QR, card or transfer bill are kept before sending; after the next sign-in the app asks the server and tells the cashier, and never resends. Recovery also reports a deposit instead of "not saved" | `UnfinishedSaleWatcher.test.tsx`, `pos-sale-attempt-lookup-db-contract`; app kill on a real phone not tried | VERIFIED |
 | F16-4 | Asking for stock without naming a size failed with an SQL error for every ordinary product (older than this range) | `lib/bms/stock.ts` `checkStock` | P1 | the sort column is qualified | `stock-first-db-contract` (failed first) | VERIFIED |
+| S1 | After midnight a buffet round of a night already ended could still take guests; rounds of a closed branch could not be finished | `lib/bms/buffet{Pos,Runs,Common}.ts` | P2 | last night's round is used only before 06:00; a round at a closed branch can still be ended and corrected | `buffet-costing-db-contract` | VERIFIED |
+| S3 | The menu actual-cost report mixed buffet guests with dishes | `lib/bms/restaurantMenuActual.ts` | P2 | buffet heads are left out and the report says so; menu profit stays withheld | `buffet-costing-db-contract` | VERIFIED |
+| S6 | Merging customers dropped a control-group member back into the messaged group | `lib/bms/retentionCampaigns.ts` | P2 | the control group follows the merge history | `retention-campaign-fairness-db-contract` | VERIFIED |
+| S7 | A return request marked "more information needed" gives the customer nothing to do | `(main)/returns/[token]` | P3 | not changed: needs a new customer reply step, listed as a proposal | source read | BLOCKED(owner decision) |
+| S8 | A purchase order with no branch was invisible when suggesting more stock | `lib/bms/{inventoryIntelligence,purchaseSuggestions}.ts` | P2 | the suggestion warns about the open quantity | `retail-growth-db-contract` | VERIFIED |
+| S9 | A no-receipt refund, deposit or drawer action whose answer was lost got a new key after an edit or a wrong PIN, so it could be paid twice | `apps/mobile` `OperationsScreen.tsx`, `(pos)/pos/page.tsx` | P0 | the next press repeats the first request with its key; an edited form asks first; leaving the screen does not lose the key (closing the app does) | `OperationsScreen.test.tsx`, `pos-blind-return-retry` browser smoke | VERIFIED |
+| S10 | An unused pairing code still worked after a new device token was issued directly | `lib/bms/pos.ts` | P2 | issuing a token cancels open codes | `pos-pairing-db-contract` | VERIFIED |
+| S11 | Demo cleanup failed on a supplier used in a purchase preview | `api/dev/fake/cleanup` | P3 | such suppliers are kept | typecheck and source read only | FIXED |
+| S2/S4/S5/S12 | Remaining cross-feature seams of the prompt | see prompt | - | no defect found | source read and the domain suites | NOT-A-BUG |
+| X1 | Pairing redeem read a request body of any size | `api/pos/pairing/redeem` | P2 | body size is limited | typecheck; other public routes read in source | FIXED |
+| X4 | Bank matching, waitlist and shift exports could show or match the previous day | `lib/bms/{bankReconciliation,restaurantWaitlist,openingStock}.ts`, shift exports | P1 | dates are read as text and shop time is used; payroll and campaigns still assume Bangkok | `bank-reconciliation-db-contract`, `stock-first-db-contract` | VERIFIED |
+| X5 | A lone carriage return could split an exported CSV row | `lib/bms/documentGenerator.ts` | P3 | the cell is quoted | typecheck and source read only | FIXED |
+| X6 | A restaurant table request from chat was sent on the first model call, with no summary or yes from the customer | `lib/bms/{pipeline,restaurantCustomer}.ts`, `tools/catalog.ts` | P1 | the server shows a summary; only a yes to that summary within 15 minutes sends the request | `restaurant-customer-assistance`, `board-game-guard`, `restaurant-request-db-contract`; no live-model run | VERIFIED |
+| X7 | Restaurant grid ignored a branch price window; long lists were cut without a word | `lib/bms/{restaurantPos,productPacks,payroll,restaurantLaunchPlans}.ts` | P2 | the grid shows the price the bill charges; attendance import says more shifts remain | `buffet-costing-db-contract` | VERIFIED |
+| X8 | Two staff could send the same back-in-stock message | `lib/bms/restockSubscriptions.ts` | P2 | a row is claimed before sending | `multi-store-stock` | VERIFIED |
+| X9 | Known npm advisories in build tools | `apps/{mobile,desktop,kiosk-desktop}` | P3 | web and ws have none; the rest need major versions of build tools and were left | `npm audit` | BLOCKED(major upgrades) |
+| X2/X3 | Tenant scope, permissions and audit on new writes | new services of this range | - | no defect found beyond the rows above | source read, `inventory-tenant-scope-contract` | NOT-A-BUG |
+| R-Android | Android Kiosk build and tests | `apps/kiosk-android` | - | not run | - | BLOCKED(no Java on this machine) |
