@@ -17,7 +17,7 @@ import { getNetProfitReport } from "../apps/web/lib/bms/netProfit.ts";
 import { adjustStock } from "../apps/web/lib/bms/products.ts";
 import { upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { partiallyReturnPosSale } from "../apps/web/lib/bms/pos.ts";
-import { addRestaurantCheckItem, cancelRestaurantCheck, openRestaurantCheck, removeRestaurantCheckItem, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
+import { addRestaurantCheckItem, cancelRestaurantCheck, listRestaurantMenu, openRestaurantCheck, quoteRestaurantKioskItems, removeRestaurantCheckItem, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
 import { withAuditFailure, withCostingFixture, assertCostingTestDatabase } from "./testing/restaurantCostingFixture.mts";
 
 type F = Parameters<Parameters<typeof withCostingFixture>[0]>[0];
@@ -242,6 +242,31 @@ test("POS: ordinary dishes are unchanged; removed lines, cancelled bills and clo
   await openRun(f, [packageId], { title: "FAKE second" });
   await assert.rejects(sell(f, third.check.id, order(1)), /Choose one/);
   assert.ok(await sell(f, third.check.id, { ...order(1), runId }));
+}));
+
+test("POS: a head is sold only with its package, on every restaurant screen and before or after the package is active", () => withCostingFixture(async f => {
+  await shop(f); await f.product("FAKE-SOUP", 20, 107); await f.product("FAKE-LOBSTER", 50, 214);
+  // An existing NON_STOCK product may be chosen as a tier; it is a head only while its package is on sale.
+  await f.product("FAKE-OLD", 0, 100);
+  await query("INSERT INTO bms_product_stock_policies(tenant_id,product_sku,stock_policy,base_unit) VALUES($1,'FAKE-OLD','NON_STOCK','PIECE') ON CONFLICT (tenant_id,product_sku) DO UPDATE SET stock_policy='NON_STOCK'", [f.tenant]);
+  await query("INSERT INTO bms_product_variants(tenant_id,product_sku,code,sort_order) SELECT $1,x,'BASE',0 FROM unnest(ARRAY['FAKE-OLD','FAKE-SOUP','FAKE-LOBSTER']) x ON CONFLICT DO NOTHING", [f.tenant]);
+  const { check } = await newCheck(f);
+  const add = (sku: string, size: string) => addRestaurantCheckItem({ tenantId: f.tenant, locationId: f.location, checkId: check.id, actorUserId: f.actor, sku, size, packQty: 1, modifierCodes: [] } as any);
+  const menu = async () => (await listRestaurantMenu(f.tenant, f.location)).map(i => i.sku).filter(s => /ADULT|CHILD|OLD|SOUP|LOBSTER/.test(s)).sort();
+  const locked = async (sku: string, size: string) => {
+    await assert.rejects(add(sku, size), /buffet button/i);
+    await assert.rejects(quoteRestaurantKioskItems(f.tenant, f.location, [{ sku, size, packQty: 1 }] as any), /buffet button/i);
+  };
+  await locked("FAKE-ADULT", "STD"); assert.deepEqual(await menu(), ["FAKE-LOBSTER", "FAKE-OLD", "FAKE-SOUP"]);
+  const packageId = await activePackage(f, "STD", { surcharges: [{ sku: "FAKE-LOBSTER", size: "BASE", label: "Lobster" }],
+    tiers: [...definition().tiers, { code: "OLD", label: "x", kind: "OTHER", sku: "FAKE-OLD", size: "BASE" }] });
+  await locked("FAKE-CHILD", "STD"); await locked("FAKE-OLD", "BASE");
+  assert.deepEqual(await menu(), ["FAKE-LOBSTER", "FAKE-SOUP"]);
+  assert.ok(await add("FAKE-SOUP", "BASE")); assert.ok(await add("FAKE-LOBSTER", "BASE"), "a paid extra may also be ordered on its own");
+  const sold = await sell(f, check.id, { requestId: id(), packageId, packageVersion: 1, heads: [{ code: "ADULT", qty: 1 }, { code: "OLD", qty: 1 }], expectedTotal: 421 }) as any;
+  assert.equal(sold.items.length, 4);
+  ok(await setBuffetPackageStatus(f.tenant, f.actor, { requestId: id(), id: packageId, expectedVersion: 1, status: "ARCHIVED", confirmed: true }));
+  await locked("FAKE-ADULT", "STD"); assert.ok(await add("FAKE-OLD", "BASE"));
 }));
 
 test("price: preview writes nothing, publishing needs the same reviewed state and keeps branch limits", () => withCostingFixture(async f => {

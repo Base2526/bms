@@ -4,6 +4,7 @@
 import type { PoolClient } from "pg";
 import { getClient } from "@/lib/db";
 import { auditBuffet, sha, UUID } from "./buffetCommon";
+import { buffetHeadSkus } from "./buffetHeadSkus";
 import { buffetSaleBlock, readPackages, storeClock, type BuffetDefinition } from "./buffetPackages";
 import { lockRestaurantCheckInTx } from "./restaurantCheckLock";
 import { getRestaurantCheck, insertStaffCheckItemInTx, resolveRestaurantCheckItemRequest, withCheckLock } from "./restaurantPos";
@@ -41,7 +42,7 @@ const openRounds = async (c: PoolClient, tenantId: string, locationId: string, t
 
 async function pricedLines(c: PoolClient, tenantId: string, locationId: string, d: BuffetDefinition) {
   const price = async (sku: string, size: string) => {
-    try { return (await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku, size, packQty: 1 }, c)).packPrice; }
+    try { return (await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku, size, packQty: 1 }, c, { buffetHead: true })).packPrice; }
     catch (error) { if (error instanceof RestaurantCheckError) return null; throw error; }
   };
   const tiers = [], surcharges = [];
@@ -74,7 +75,7 @@ export async function posBuffetCatalog(tenantId: string, locationId: string, che
     await c.query("COMMIT");
     return { packages, rounds: rounds.map(r => ({ id: r.id, title: r.title, serviceDate: r.service_date, packageIds: r.packages })),
       // The menu grid leaves these out, so a head cannot be sold without its package.
-      headSkus: [...new Set(all.flatMap(p => p.definition.tiers.map(t => t.sku)))],
+      headSkus: [...await buffetHeadSkus(tenantId, c)],
       onCheck: onCheck.map(r => ({ name: r.name, nameEn: r.name_en, heads: r.heads ?? 0, round: r.round, startedAt: new Date(r.started_at).toISOString(),
         endsAt: r.minutes ? new Date(new Date(r.started_at).getTime() + Number(r.minutes) * 60_000).toISOString() : null })) };
   } catch (error) { try { await c.query("ROLLBACK"); } catch {} throw error; } finally { c.release(); }
@@ -126,7 +127,7 @@ export async function addBuffetToCheck(input: { tenantId: string; locationId: st
       const resolved = [];
       let total = 0;
       for (const line of lines) {
-        const item = await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku: line.sku, size: line.size, packQty: line.qty }, c);
+        const item = await resolveRestaurantCheckItemRequest(tenantId, locationId, { sku: line.sku, size: line.size, packQty: line.qty }, c, { buffetHead: true });
         if (item.packPrice == null) refuse("NO_PRICE");
         if (item.sku !== line.sku || item.size !== line.size || item.baseQty !== 1) refuse("CHANGED");
         total += satang(item.packPrice!) * line.qty; resolved.push(item);
