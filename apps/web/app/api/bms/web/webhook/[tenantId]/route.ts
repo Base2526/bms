@@ -19,6 +19,7 @@ import { claimInboundEvent } from "@/lib/bms/inboundEvents";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { readBoundedWebhookText } from "@/lib/bms/webhookBody";
 import { isActiveTenantId, isTenantIdShape } from "@/lib/bms/publicTenant";
+import { isBusinessModuleAccessAllowed } from "@/lib/bms/businessModules";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,6 +48,12 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   // An unknown or deactivated shop must not run the AI pipeline or mint chat sessions.
   if (!(await isActiveTenantId(tenantId))) {
     return NextResponse.json({ error: "shop not found" }, { status: 404, headers: CORS });
+  }
+
+  // Existing tenants without an explicit module enrollment retain the legacy web-chat behavior.
+  // Enrolled Stock-only tenants cannot create CRM conversations through the public endpoint.
+  if (!(await isBusinessModuleAccessAllowed(tenantId, ["CRM"]))) {
+    return NextResponse.json({ error: "web chat unavailable" }, { status: 404, headers: CORS });
   }
 
   // ถ้าตั้ง channel ไว้และปิดอยู่ → ไม่ให้ใช้; ถ้ายังไม่ตั้ง = เปิดโดยปริยาย

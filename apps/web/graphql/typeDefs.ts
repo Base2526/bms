@@ -4856,6 +4856,15 @@ export const typeDefs = /* GraphQL */ `
     inUse: [String!]!
     """null while not configured."""
     effective: [String!]
+    """10.179 is available when its migration is installed."""
+    accessAvailable: Boolean!
+    """true only after an Administrator explicitly enrolls this tenant."""
+    accessEnforced: Boolean!
+    """Enabled optional modules for the server-side gate; Stock Core is always available."""
+    accessModules: [String!]!
+    deploymentMode: String!
+    branchPolicy: String!
+    branchPolicyEnforced: Boolean!
   }
   type BmsGoLiveReadinessCheck {
     code: String!
@@ -6037,6 +6046,8 @@ export const typeDefs = /* GraphQL */ `
     bmsUpdateOnboardingProgress(completed: [String!], skipped: [String!], dismissed: Boolean): BmsOnboardingProgress!
     """Display only: never changes permissions, stock or data. null = show the full menu again."""
     bmsSetBusinessModules(modules: [String!]): BmsBusinessModules!
+    """Explicit opt-in server-side module access; requires confirmed=true and never removes enabled modules."""
+    bmsSetBusinessModuleAccess(modules: [String!]!, confirmed: Boolean!): BmsBusinessModules!
     bmsUpsertStoreCapability(capability: String!, enabled: Boolean!, config: JSON): BmsStoreCapability!
     bmsResetStoreCapability(capability: String!): BmsStoreCapability!
     bmsUpsertProductStockPolicy(input: BmsProductStockPolicyInput!): BmsProductStockPolicy!

@@ -8,6 +8,7 @@
 
 import type { OrderQuoteLine } from "../orderQuote";
 import type { BmsPermission } from "../permissions";
+import type { BusinessModule } from "../businessModuleCatalog";
 import type { Channel } from "../pipeline";
 
 export type ToolSurface = "customer" | "staff";
@@ -126,6 +127,8 @@ export type BmsTool = {
   customerMode?: CustomerAssistantMode;
   /** staff RBAC — customer surface ไม่ใช้ (เปิดเฉพาะทูลปลอดภัยตั้งแต่ registry) */
   permission?: BmsPermission;
+  /** Additional opt-in module requirement; RBAC permission above remains independently required. */
+  modules?: readonly BusinessModule[];
   /** true = propose-only (ไม่ execute จาก AI) */
   sensitive?: boolean;
   execute: (args: Record<string, any>, ec: ExecCtx) => Promise<ToolResult>;

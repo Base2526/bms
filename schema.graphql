@@ -983,8 +983,22 @@ type BmsBusinessDoc {
 }
 
 type BmsBusinessModules {
+  """10.179 is available when its migration is installed."""
+  accessAvailable: Boolean!
+
+  """true only after an Administrator explicitly enrolls this tenant."""
+  accessEnforced: Boolean!
+
+  """
+  Enabled optional modules for the server-side gate; Stock Core is always available.
+  """
+  accessModules: [String!]!
+  branchPolicy: String!
+  branchPolicyEnforced: Boolean!
+
   """false = the shop never chose, so nothing is hidden."""
   configured: Boolean!
+  deploymentMode: String!
 
   """null while not configured."""
   effective: [String!]
@@ -11204,6 +11218,11 @@ type Mutation {
   bmsSendTestReportNow: BmsSendReportResult!
   bmsSetAiKey(apiKey: String, model: String, provider: String): Boolean!
   bmsSetBuffetPackageStatus(input: JSON!): BmsBuffetResult!
+
+  """
+  Explicit opt-in server-side module access; requires confirmed=true and never removes enabled modules.
+  """
+  bmsSetBusinessModuleAccess(confirmed: Boolean!, modules: [String!]!): BmsBusinessModules!
 
   """
   Display only: never changes permissions, stock or data. null = show the full menu again.

@@ -113,7 +113,8 @@ test("direct shop-wide dashboard reads and actions reject a branch-restricted us
     "@/lib/bms/locations": { allowedLocationIdsForUser: async (_tenant: string, actor: string) => actor === "scoped" ? ["FAKE-branch-A"] : null },
     "@/lib/bms/aiUsage": { getAiFailureSummary: async () => { calls.push("ai"); return {}; } },
     "@/lib/bms/tenant": { getTenantId: (ctx: any) => ctx.admin.tenant_id },
-    "@/lib/bms/permissions": { requirePermission: async () => undefined, loadPermissions: async () => new Set(["payment.view", "order.view"]) },
+    "@/lib/bms/permissions": { requirePermission: async () => undefined, loadPermissions: async () => new Set(["payment.view", "order.view"]),
+      requireBusinessModules: async () => undefined, hasBusinessModules: async () => true },
     "@/lib/bms/audit": {}, "@/lib/bms/auditTimeline": {}, "@/lib/bms/platform": {},
     "@/lib/bms/actionCenter": {
       listActions: async () => { calls.push("list"); return []; },

@@ -1726,6 +1726,10 @@ function orderReply(names: Record<string, string>, order: CreateOrderResult, eng
       return `สินค้านี้ไม่สามารถสร้างออร์เดอร์ผ่านช่องทางออนไลน์ได้ค่ะ กรุณาติดต่อเภสัชกรของร้านโดยตรง${blockedSuffix}`;
     case "PHARMACY_QUANTITY_LIMIT_EXCEEDED":
       return `สินค้านี้สั่งได้ไม่เกิน ${order.maxQuantity} ชิ้นต่อครั้งค่ะ กรุณาปรับจำนวนก่อนยืนยันนะคะ${blockedSuffix}`;
+    case "MODULE_NOT_ENABLED":
+      return english
+        ? "This order channel is not enabled for the shop yet. Please contact the shop before placing an order."
+        : "ร้านยังไม่ได้เปิดรับออร์เดอร์ผ่านช่องทางนี้ค่ะ กรุณาติดต่อร้านก่อนสั่งซื้อนะคะ";
     case "EMPTY":
     default:
       return english

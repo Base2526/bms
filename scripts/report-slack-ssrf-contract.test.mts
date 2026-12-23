@@ -35,6 +35,7 @@ test("legacy encrypted URL is rechecked before any fetch and valid Slack request
     "./channels": { getChannel: () => { throw new Error("unexpected channel"); } },
     "./platform": { getTenantName: () => { throw new Error("unexpected DB"); } },
     "./storeProfile": { getStoreProfile: () => { throw new Error("unexpected DB"); }, DEFAULT_EMAIL_THEME_COLOR: "#000" },
+    "./businessModules": { isBusinessModuleAccessAllowed: () => { throw new Error("unexpected DB"); } },
     "./reportRecipients": await import("../apps/web/lib/bms/reportRecipients.ts"),
     "./storeLocale": { DEFAULT_STORE_TIMEZONE: "Asia/Bangkok", isValidTimeZone: () => true, resolveStoreTimezone: () => "Asia/Bangkok" },
   }, async (url: string, options: RequestInit) => {

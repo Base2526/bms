@@ -6,6 +6,28 @@ Adds `voided_at`, `voided_by` and `void_reason` to `bms_payroll_employee_rates`.
 or deleted, and payroll ignores it. Additive and safe to run twice; `/admin/payroll` needs it before deploy (declared in
 schema-readiness). To go back, return to the previous code and keep the columns. Details: [payroll.md](../business/payroll.md).
 
+## Business module access and deployment profiles (`10.179`)
+
+- `bms_tenant_module_entitlements` is opt-in per tenant. A missing row preserves legacy access
+  behavior; an enrolled row lists only optional modules, with Stock Core always available.
+  The tenant Administrator can add modules, but cannot remove enabled modules. `bms_business_module_settings`
+  remains a separate display preference and does not grant permissions.
+- Module access is a server-side gate in addition to RBAC. Every mapped staff permission requires
+  its module entitlement and its existing user permission; entitlement never grants RBAC. POS
+  cashier/device checks use the same module map. Order creation checks the channel's owning module
+  inside the stock/order transaction. Inventory Insights resolvers and staff AI tools have an
+  explicit `INSIGHTS` check because they share the general `report.view` permission with Stock Core.
+  Sales/customer/management report reads, scheduled sales digests, generated-report listing and
+  download use the same module access rules; inventory reports and Stock Ledger remain Stock Core.
+- `bms_tenant_deployment_profiles` stores the deployment and branch policy for new Retail Local
+  provisions (`OFFLINE_LOCAL` + `SINGLE_MAIN`). Its absence leaves existing Local installations and
+  Cloud tenants unchanged. The profile is metadata and does not implement Local-to-Cloud sync.
+- Both tables use FORCE RLS with fail-closed tenant policies. The entitlement table grants
+  `bms_app` SELECT/INSERT and column-level UPDATE for additive module lists; it grants no DELETE.
+  The deployment profile is readable by `bms_app`; its only insert grant is for the tenant,
+  deployment mode and branch policy fields used by new Local provisioning. It has no update/delete grant.
+- No existing tenant is backfilled. Rollback is documented in the migration; revert app code first.
+
 ## Buffet costing (`10.178`)
 
 Ten tenant tables with FORCE RLS (fail-closed `bms.tenant_id`), all `bms_buffet_*`:

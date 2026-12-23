@@ -6,7 +6,9 @@ import test from "node:test";
 
 import { ADMIN_NAV_ITEMS, buildAdminNavigation, type AdminNavContext } from "../apps/web/lib/bms/adminNavigation.ts";
 import {
-  BUSINESS_MODULES, MODULE_NAV_ITEM_IDS, normalizeBusinessModules, readinessCheckInModules, setupStepInModules,
+  BUSINESS_MODULES, BUSINESS_MODULE_CORE_PERMISSION_EXEMPTIONS, BUSINESS_MODULE_PERMISSION_REQUIREMENTS,
+  BUSINESS_MODULE_REPORT_REQUIREMENTS, MODULE_NAV_ITEM_IDS, businessModuleReportAllowed, businessModulesAllow, effectiveBusinessModules, normalizeBusinessModules,
+  readinessCheckInModules, setupStepInModules,
   showsStockInsights,
 } from "../apps/web/lib/bms/businessModuleCatalog.ts";
 import {
@@ -94,6 +96,47 @@ test("setup steps and go-live checks follow the choice and default to all", () =
   assert.equal(setupStepInModules("products", []), true);
   assert.deepEqual(normalizeBusinessModules(["CRM", "POS", "CRM"]), ["POS", "CRM"]);
   assert.throws(() => normalizeBusinessModules(["PAYROLL"]));
+});
+
+test("server module rules classify every RBAC permission exactly once", async () => {
+  const { readFileSync } = await import("node:fs");
+  const permissionSource = readFileSync(new URL("../apps/web/lib/bms/permissions.ts", import.meta.url), "utf8");
+  const permissions = [...permissionSource.matchAll(/^\s*"([a-z0-9_.-]+)",?\s*$/gm)].map((match) => match[1]);
+  const classified = [...Object.keys(BUSINESS_MODULE_PERMISSION_REQUIREMENTS), ...BUSINESS_MODULE_CORE_PERMISSION_EXEMPTIONS];
+  assert.equal(new Set(permissions).size, 180, "the permission catalog parser must cover the current permission set");
+  assert.equal(new Set(classified).size, classified.length, "a permission cannot be both mapped and exempt or mapped twice");
+  assert.deepEqual([...new Set(permissions)].filter((permission) => !classified.includes(permission)), []);
+  assert.deepEqual(classified.filter((permission) => !permissions.includes(permission)), []);
+  for (const modules of Object.values(BUSINESS_MODULE_PERMISSION_REQUIREMENTS)) {
+    assert.ok(modules.length > 0);
+    for (const module of modules) assert.ok(BUSINESS_MODULES.includes(module));
+  }
+});
+
+test("legacy tenants keep prior navigation and access; opted-in Stock Core denies optional modules", () => {
+  assert.equal(businessModulesAllow(false, [], ["POS"]), true);
+  assert.equal(businessModulesAllow(true, [], ["POS", "ORDERS"]), false);
+  assert.equal(businessModulesAllow(true, ["ORDERS"], ["POS", "ORDERS"]), true);
+  assert.deepEqual(effectiveBusinessModules(null, false, []), null);
+  assert.deepEqual(effectiveBusinessModules(["POS", "CRM"], false, []), ["POS", "CRM"]);
+  assert.deepEqual(effectiveBusinessModules(null, true, ["POS"]), ["POS"]);
+  assert.deepEqual(effectiveBusinessModules(["POS", "CRM"], true, ["POS"]), ["POS"]);
+  assert.deepEqual(effectiveBusinessModules([], true, ["POS"]), []);
+});
+
+test("report access keeps Stock Core reports available and gates commerce/customer composites", () => {
+  assert.equal(businessModuleReportAllowed(false, [], "SALES"), true, "un-enrolled tenants retain legacy access");
+  assert.equal(businessModuleReportAllowed(true, [], "INVENTORY"), true, "inventory reports are Stock Core");
+  assert.equal(businessModuleReportAllowed(true, [], "STOCK_LEDGER"), true, "stock ledger is Stock Core");
+  assert.equal(businessModuleReportAllowed(true, [], "SALES"), false);
+  assert.equal(businessModuleReportAllowed(true, ["POS"], "SALES"), true);
+  assert.equal(businessModuleReportAllowed(true, ["CRM"], "CUSTOMERS"), true);
+  assert.equal(businessModuleReportAllowed(true, ["CRM"], "SALES"), false);
+  assert.equal(businessModuleReportAllowed(true, ["POS"], "OPERATIONS"), false, "composite operations requires all contributing modules");
+  assert.equal(businessModuleReportAllowed(true, BUSINESS_MODULES, "SPECIALIZED"), true);
+  for (const modules of Object.values(BUSINESS_MODULE_REPORT_REQUIREMENTS)) {
+    for (const module of modules) assert.ok(BUSINESS_MODULES.includes(module));
+  }
 });
 
 test("a blank import price stays an error unless the importer said it means no price", () => {

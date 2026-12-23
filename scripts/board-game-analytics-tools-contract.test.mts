@@ -31,7 +31,9 @@ const actorId = "41";
 const args = { from: "2026-10-01", to: "2026-10-23", locationId: location };
 const ec = (permissions = ["report.view"]): types.ExecCtx => ({
   tenantId: tenant, surface: "staff", actor: "staff@example.invalid",
-  ctx: { scope: "admin", admin: { id: actorId }, __bmsPerms: new Set(permissions) },
+  // A shop that never opted in to module access (10.179); the request cache keeps this test off the database.
+  ctx: { scope: "admin", admin: { id: actorId, tenant_id: tenant }, __bmsPerms: new Set(permissions),
+    __bmsModuleAccess: { [tenant]: Promise.resolve({ available: true, enforced: false, modules: [] }) } },
 });
 const table = (id: string, revenue: string) => ({ tableId: id, code: id, name: "Table", areaName: "Room", locationName: "Branch", revenue,
   grossPlay: "90.00", offerDiscount: "0.00", passCoverage: "0.00", netPlay: "90.00", tabRevenue: "10.00",

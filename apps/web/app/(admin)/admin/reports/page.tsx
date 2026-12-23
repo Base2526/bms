@@ -18,6 +18,8 @@ import CostAllocationReport from "./CostAllocationReport";
 import RestaurantActualCosts from "./RestaurantActualCosts";
 import NetProfitReport from "./NetProfitReport";
 import KioskAttributionCard from "./KioskAttributionCard";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
+import { BUSINESS_MODULES, businessModuleReportAllowed, type BusinessModule } from "@/lib/bms/businessModuleCatalog";
 
 const { RangePicker } = DatePicker;
 
@@ -39,6 +41,7 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
   const uiText = useUiText();
   const { t } = useI18n();
   const { can } = useBmsPermissions();
+  const moduleState = useBusinessModules();
   const REPORT_TYPE_OPTIONS = [
     { value: "SALES", label: t("admin_reports.report_type_sales") },
     { value: "INVENTORY", label: t("admin_reports.report_type_inventory") },
@@ -52,10 +55,14 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
     { value: "VAT_SALES", label: t("admin_reports.report_type_vat_sales") },
     { value: "VAT_PURCHASE", label: t("admin_reports.report_type_vat_purchase") },
     { value: "STOCK_LEDGER", label: t("admin_reports.report_type_stock_ledger") },
-  ].filter((option) =>
+  ].filter((option) => {
+    const modulesAllowed = businessModuleReportAllowed(
+      moduleState.accessEnforced, moduleState.accessModules as BusinessModule[], option.value,
+    );
+    return modulesAllowed &&
     (option.value !== "VAT_SALES" || can("tax.document.view"))
     && (option.value !== "VAT_PURCHASE" || can("expense.view"))
-  );
+  });
   const FORMAT_OPTIONS = [
     { value: "XLSX", label: t("admin_reports.format_xlsx") },
     { value: "CSV", label: t("admin_reports.format_csv") },
@@ -63,7 +70,9 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
   ];
   const [reportType, setReportType] = useState("SALES");
   const [format, setFormat] = useState("XLSX");
-  const statutoryReport = reportType === "VAT_SALES" || reportType === "VAT_PURCHASE" || reportType === "STOCK_LEDGER";
+  const selectedReportType = REPORT_TYPE_OPTIONS.some((option) => option.value === reportType)
+    ? reportType : REPORT_TYPE_OPTIONS[0]?.value ?? "INVENTORY";
+  const statutoryReport = selectedReportType === "VAT_SALES" || selectedReportType === "VAT_PURCHASE" || selectedReportType === "STOCK_LEDGER";
   const [includeSummary, setIncludeSummary] = useState(true);
   const { data, loading, refetch } = useQuery(Q_GENERATED_REPORTS, { fetchPolicy: "cache-and-network" });
   const [generate, { loading: generating }] = useMutation(M_GENERATE_REPORT, {
@@ -84,7 +93,7 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
         <a href="/admin/assistant">/admin/assistant</a> {t("admin_reports.generator_desc_end")}
       </Typography.Paragraph>
       <Space wrap>
-        <Select value={reportType} onChange={(value) => { setReportType(value); if ((value === "VAT_SALES" || value === "VAT_PURCHASE" || value === "STOCK_LEDGER") && format === "PDF") setFormat("XLSX"); }} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
+        <Select value={selectedReportType} onChange={(value) => { setReportType(value); if ((value === "VAT_SALES" || value === "VAT_PURCHASE" || value === "STOCK_LEDGER") && format === "PDF") setFormat("XLSX"); }} options={REPORT_TYPE_OPTIONS} style={{ width: 220 }} />
         <Select value={format} onChange={setFormat} options={FORMAT_OPTIONS.filter((option) => !statutoryReport || option.value !== "PDF")} style={{ width: 160 }} />
         <Space size={6}><Switch checked={includeSummary} onChange={setIncludeSummary} size="small" /> {t("admin_reports.ai_summary_label")}</Space>
         <Button
@@ -94,7 +103,7 @@ function ReportGeneratorCard({ from, to, locationId, archetype }: { from: string
           onClick={() =>
             generate({
               variables: {
-                input: { reportType, format, includeSummary, dateFrom: from, dateTo: to, locationId },
+                input: { reportType: selectedReportType, format, includeSummary, dateFrom: from, dateTo: to, locationId },
               },
             })
           }
@@ -228,6 +237,27 @@ const Q_REPORTS = gql`
     }
   }
 `;
+const Q_REPORTS_COMMERCE = gql`
+  query ($from: String, $to: String, $locationId: ID) {
+    bmsSalesSummary(from: $from, to: $to, locationId: $locationId) {
+      from to revenue refundTotal netRevenue orderCount avgOrderValue
+      byDay { day revenue orders } byStatus { status count } byChannel { channel revenue orders }
+    }
+    bmsTopSellingProducts(from: $from, to: $to, limit: 10, locationId: $locationId) { sku name qty revenue }
+    bmsInventorySummary(locationId: $locationId) {
+      skuCount variantCount totalUnits reservedUnits availableUnits stockValue stockRetailValue
+      stockCostValue knownStockCostValue missingCostVariantCount lowStockCount outOfStockCount
+    }
+  }
+`;
+const Q_REPORTS_STOCK = gql`
+  query ($locationId: ID) {
+    bmsInventorySummary(locationId: $locationId) {
+      skuCount variantCount totalUnits reservedUnits availableUnits stockValue stockRetailValue
+      stockCostValue knownStockCostValue missingCostVariantCount lowStockCount outOfStockCount
+    }
+  }
+`;
 
 const STATUS_COLOR: Record<string, string> = {
   PENDING: "orange", PAID: "blue", PACKING: "cyan", SHIPPED: "geekblue",
@@ -256,6 +286,11 @@ export default function Page() {
   const uiText = useUiText();
   const { t } = useI18n();
   const isMobile = useIsMobile();
+  const moduleState = useBusinessModules();
+  const moduleShown = (module: BusinessModule) => moduleState.effective == null || moduleState.effective.includes(module);
+  const showCommerce = moduleShown("POS") || moduleShown("ORDERS");
+  const fullManagementReport = !moduleState.accessEnforced
+    || BUSINESS_MODULES.every((module) => moduleState.accessModules.includes(module));
   const searchParams = useSearchParams();
   const searchKey = searchParams?.toString() ?? "";
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => rangeFromUrl(searchParams) ?? [dayjs().subtract(29, "day"), dayjs()]);
@@ -270,13 +305,14 @@ export default function Page() {
   const to = range[1].format("YYYY-MM-DD");
   const showDashboardNote = fromDashboard && searchParams?.get("from") === from && searchParams?.get("to") === to;
 
-  const { data, loading, error, refetch } = useQuery(Q_REPORTS, {
+  const reportQuery = fullManagementReport ? Q_REPORTS : showCommerce ? Q_REPORTS_COMMERCE : Q_REPORTS_STOCK;
+  const { data, loading, error, refetch } = useQuery(reportQuery, {
     variables: { from, to, locationId }, fetchPolicy: "cache-and-network",
   });
   const needsBranch = error?.graphQLErrors?.some((item) =>
     item.extensions?.reason === "PICK_BRANCH" || item.extensions?.reason === "OUT_OF_SCOPE");
   const { data: locations, loading: loadingLocations, error: locationsError } = useQuery(Q_REPORT_BRANCHES, {
-    skip: !needsBranch && !locationId, fetchPolicy: "network-only",
+    skip: fullManagementReport && !needsBranch && !locationId, fetchPolicy: "network-only",
   });
   const canReadReturns = !!data?.bmsManagementReport && !error && !loading;
   const [posReturns, setPosReturns] = useState<any | null>(null);
@@ -344,6 +380,57 @@ export default function Page() {
   );
   if (error || locationsError) return <Alert closable type="error" message={t("admin_reports.load_error")}
     description={(locationsError || error)?.message} showIcon />;
+
+  if (!fullManagementReport) {
+    const stock = data?.bmsInventorySummary;
+    const commerce = data?.bmsSalesSummary;
+    const topProducts = data?.bmsTopSellingProducts ?? [];
+    return (
+      <div>
+        <AdminPageHeader title={t("admin_reports.page_title")}>
+          <Space wrap>
+            {branchPicker}
+            <RangePicker value={range} allowClear={false}
+              style={{ width: isMobile ? "100%" : undefined }}
+              onChange={(value) => value?.[0] && value?.[1] && setRange([value[0], value[1]])} />
+          </Space>
+        </AdminPageHeader>
+        <Alert closable showIcon type="info" style={{ marginBottom: 12 }}
+          message={moduleState.accessEnforced && moduleState.accessModules.length === 0
+            ? (t("admin_reports.stock_only_title")) : t("admin_reports.modular_reports_title")}
+          description={t("admin_reports.modular_reports_desc")} />
+        <Row gutter={[12, 12]}>
+          <Col xs={24} lg={showCommerce ? 12 : 24}>
+            <Card title={t("admin_reports.inventory_summary_title")} loading={loading}>
+              <Row gutter={[8, 8]}>
+                <Col xs={12} md={8}><Statistic title={t("admin_reports.stock_items_label")} value={stock?.variantCount ?? 0} /></Col>
+                <Col xs={12} md={8}><Statistic title={t("admin_reports.stock_available_label")} value={stock?.availableUnits ?? 0} /></Col>
+                <Col xs={12} md={8}><Statistic title={t("admin_reports.stock_value_label")} value={stock?.stockValue ?? 0} prefix="฿" /></Col>
+                <Col xs={12} md={8}><Statistic title={t("admin_reports.stock_low_label")} value={stock?.lowStockCount ?? 0} /></Col>
+                <Col xs={12} md={8}><Statistic title={t("admin_reports.stock_out_label")} value={stock?.outOfStockCount ?? 0} /></Col>
+                <Col xs={12} md={8}><Statistic title={t("admin_reports.stock_missing_cost_label")} value={stock?.missingCostVariantCount ?? 0} /></Col>
+              </Row>
+            </Card>
+          </Col>
+          {showCommerce && <Col xs={24} lg={12}>
+            <Card title={t("admin_reports.sales_summary_title")} loading={loading}>
+              <Row gutter={[8, 8]}>
+                <Col xs={12}><Statistic title={t("admin_reports.net_sales_label")} value={commerce?.netRevenue ?? 0} prefix="฿" /></Col>
+                <Col xs={12}><Statistic title={t("admin_reports.orders_label")} value={commerce?.orderCount ?? 0} /></Col>
+              </Row>
+    <Table rowKey="sku" style={{ marginTop: 12 }} size="small" pagination={false}
+                dataSource={topProducts} columns={[
+                  { title: t("admin_reports.col_product"), dataIndex: "name" },
+                  { title: t("admin_reports.col_qty_sold"), dataIndex: "qty", align: "right" },
+                  { title: t("admin_reports.col_sales"), dataIndex: "revenue", align: "right", render: (value: number) => `฿${Number(value).toLocaleString()}` },
+                ]} />
+            </Card>
+          </Col>}
+        </Row>
+        <ReportGeneratorCard from={from} to={to} locationId={locationId} />
+      </div>
+    );
+  }
 
   const archetypeReport = management?.archetype;
   const reportProfile = archetypeReport?.profile;

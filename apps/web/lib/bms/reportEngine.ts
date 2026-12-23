@@ -29,7 +29,9 @@ import { getStockLedger } from "./stockLedger";
 import { assertTaxPeriod, formatTaxDate } from "./taxReportMath";
 import { taxClockOf } from "./taxDocumentNumber";
 import { getLocation, listLocationsForUser, userHasLocationScope } from "./locations";
-import { loadPermissions, requirePermission } from "./permissions";
+import { loadPermissions, requireAllBusinessModules, requireBusinessModules, requirePermission } from "./permissions";
+import { BUSINESS_MODULE_REPORT_ALL_REQUIREMENTS, BUSINESS_MODULE_REPORT_REQUIREMENTS, businessModuleReportAllowed } from "./businessModuleCatalog";
+import { getBusinessModuleAccess } from "./businessModules";
 import { resolveAiCredentials } from "./ai";
 import { finalizeAiUsageEvent, recordAiProviderAttempt } from "./aiUsage";
 import { callAnthropicCompatibleMessages } from "./aiProvider";
@@ -335,6 +337,12 @@ export async function generateReport(
 ): Promise<GenerateReportResult> {
   await requirePermission(ctx, "report.view");
   const reportType = assertReportType(input.reportType);
+  const allRequiredModules = BUSINESS_MODULE_REPORT_ALL_REQUIREMENTS[reportType];
+  if (allRequiredModules) await requireAllBusinessModules(ctx, allRequiredModules, "report.view");
+  else {
+    const requiredModules = BUSINESS_MODULE_REPORT_REQUIREMENTS[reportType] ?? [];
+    if (requiredModules.length) await requireBusinessModules(ctx, requiredModules, "report.view");
+  }
   const format = assertFormat(input.format);
   if (format === "PDF" && STATUTORY_XLSX_CSV_REPORT_TYPES.has(reportType)) {
     throw new Error("รายงานภาษีและบัญชีสต็อกนี้ออกได้เฉพาะ XLSX หรือ CSV (PDF ยังไม่มีรูปแบบตารางครบ)");
@@ -452,9 +460,11 @@ export async function listGeneratedReports(tenantId: string, limit = 50, ctx?: a
         AND ${GENERATED_REPORT_SCOPE_SQL}
         AND ${GENERATED_REPORT_PERMISSION_SQL}
       ORDER BY created_at DESC LIMIT $2`,
-    [tenantId, Math.min(Math.max(limit, 1), 200), allowedLocationIds, permissionFlags.salesTax, permissionFlags.purchaseTax, permissionFlags.boardCosts]
+    [tenantId, 200, allowedLocationIds, permissionFlags.salesTax, permissionFlags.purchaseTax, permissionFlags.boardCosts]
   );
-  return res.rows.map((r: any) => ({
+  const access = await getBusinessModuleAccess(tenantId);
+  return res.rows.filter((r: any) => businessModuleReportAllowed(access.enforced, access.modules, r.report_type))
+    .slice(0, Math.min(Math.max(limit, 1), 200)).map((r: any) => ({
     id: r.id,
     reportType: r.report_type,
     format: r.format,
@@ -474,12 +484,16 @@ export async function findGeneratedReportByFileId(tenantId: string, fileId: numb
     reportPermissionFlags(ctx),
   ]);
   const res = await query(
-    `SELECT id, tenant_id, file_id FROM bms_generated_reports
+    `SELECT id, tenant_id, file_id, report_type FROM bms_generated_reports
       WHERE tenant_id = $1 AND file_id = $2
         AND ${GENERATED_REPORT_SCOPE_SQL}
         AND ${GENERATED_REPORT_PERMISSION_SQL}
       LIMIT 1`,
     [tenantId, fileId, allowedLocationIds, permissionFlags.salesTax, permissionFlags.purchaseTax, permissionFlags.boardCosts]
   );
-  return res.rows[0] ?? null;
+  const row = res.rows[0] ?? null;
+  if (!row) return null;
+  const access = await getBusinessModuleAccess(tenantId);
+  return businessModuleReportAllowed(access.enforced, access.modules, row.report_type)
+    ? { id: row.id, tenant_id: row.tenant_id, file_id: row.file_id } : null;
 }

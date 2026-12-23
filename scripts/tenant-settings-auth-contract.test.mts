@@ -42,6 +42,7 @@ test("Sales cannot write channel credentials, AI keys or store identity through 
     "@/lib/bms/platform": { isPlatformAdmin: async () => false },
     "../../../packages/graphql-core/src/bmsInboxSync": {},
     "@/lib/bms/messengerProfile": {},
+    "@/lib/bms/permissions": { requireBusinessModules: async () => {} },
   }).bmsChannelsResolvers;
   const ai = loadWithStubs("apps/web/graphql/bmsAiConfig.ts", {
     ...common,
@@ -54,7 +55,8 @@ test("Sales cannot write channel credentials, AI keys or store identity through 
     "@/lib/bms/permissions": {},
     "@/lib/bms/storeProfile": {}, "@/lib/bms/taxDocuments": {},
     "@/lib/bms/goLiveReadiness": {},
-    "@/lib/bms/businessModules": { setBusinessModules: async () => { calls.push("modules"); return {}; } },
+    "@/lib/bms/businessModules": { setBusinessModules: async () => { calls.push("modules"); return {}; },
+      setBusinessModuleAccess: async () => { calls.push("module-access"); return {}; } },
     "@/lib/bms/businessModuleCatalog": { isBusinessModule: () => true },
     "@/lib/bms/platform": { updateTenantIdentity: async () => { calls.push("identity"); return { id: "tenant-1" }; } },
     "@/lib/bms/onboarding": {}, "@/lib/bms/locations": {}, "@/lib/bms/emergencyFacilities": {},
@@ -64,6 +66,7 @@ test("Sales cannot write channel credentials, AI keys or store identity through 
   await assert.rejects(() => ai.Mutation.bmsSetAiKey(null, { apiKey: "FAKE" }, sales));
   await assert.rejects(() => profile.Mutation.bmsUpdateMyTenant(null, { name: "FAKE" }, sales));
   await assert.rejects(() => profile.Mutation.bmsSetBusinessModules(null, { modules: [] }, sales));
+  await assert.rejects(() => profile.Mutation.bmsSetBusinessModuleAccess(null, { modules: [], confirmed: true }, sales));
   assert.deepEqual(calls, []);
 
   const admin = { admin: { id: "admin-1", role: "Administrator" } };
