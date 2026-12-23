@@ -88,3 +88,34 @@ fails on it.
 | X9 | Known npm advisories in build tools | `apps/{mobile,desktop,kiosk-desktop}` | P3 | web and ws have none; the rest need major versions of build tools and were left | `npm audit` | BLOCKED(major upgrades) |
 | X2/X3 | Tenant scope, permissions and audit on new writes | new services of this range | - | no defect found beyond the rows above | source read, `inventory-tenant-scope-contract` | NOT-A-BUG |
 | R-Android | Android Kiosk build and tests | `apps/kiosk-android` | - | not run | - | BLOCKED(no Java on this machine) |
+
+## Final checks
+
+Run on 2026-12-23 on one Windows machine, step by step instead of with one `npm run gate` command. Later commits changed only
+tests and documents.
+
+| Check | Result |
+| --- | --- |
+| Pure contracts | 510 files: 4,454 passed, 0 failed, 6 skipped. First run: 26 failures, all in stubs or source patterns that did not know the new code |
+| DB contracts, throwaway database with synthetic shops | 154 files: 1,392 passed, 1 failed, 3 skipped. The failure was a missing stub; that file passes after the fix. `freemium-restored` is left out by design |
+| Typecheck Web, WebSocket gateway, Mobile | passed |
+| Web production build | passed |
+| PR browser smokes | all 95 passed, over several runs. `desktop-checkout-summary` first failed because its fixture did not answer the new "what became of this bill" lookup; `stock-transfers` timed out once with the machine at full load and then passed 3 of 3 alone |
+| Mobile lint and tests | passed, 568 tests |
+| Desktop and Desktop Kiosk unit tests | 204 and 15 passed |
+| Feature registry, regression inventory, schema readiness, GraphQL SDL | current |
+
+Not run: live-model evals, `isolated-*` browser smokes, packaged Desktop/Kiosk smokes, Android Kiosk (no Java here), real
+Google/Facebook sign-in, LINE, e-mail, printers, tablets, and any migration on real shop data.
+
+## Left for the owner
+
+- `10.180` and every other migration of this range must be applied before the matching code. Nothing was applied outside the
+  throwaway database.
+- A customer return marked "more information needed" has no way to reply (S7).
+- Over GraphQL, a deposit accepts a shift id from the client when no shift is open; the REST route refuses it.
+- Payroll and campaigns always use Bangkok time.
+- The fish-dock owner view does not subtract stock returned from a buffet round.
+- A lot forgotten when opening stock was confirmed cannot be added as opening stock later.
+- Older installed Mobile and Desktop versions were not tested against the new retry rules.
+- `10.179` belongs to separate uncommitted work; check numbers again before merging.

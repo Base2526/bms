@@ -136,9 +136,9 @@ POS sale, loyalty adjustment and order paths (declared in schema-readiness), so 
 deploying current `develop`. `10.159` makes recognised Inbox/slip files private; never revert it to
 public. `10.163` (store credit issue) is also declared in schema-readiness, as are `10.165`–`10.178` and `10.180`;
 migrations left out on purpose carry a reason in `READINESS_EXEMPTIONS` (`scripts/schemaReadiness.mts`). The last
-recorded full local run is 2026-12-22, before #501 merged: 507 pure files, 146 DB contract files on a
-throwaway database with synthetic shops, the production build and 91 PR browser smokes
-([status-log](docs/status-log.md)). CI (`gate.yml`) now runs the gate and, in a separate `database` job,
+recorded full local run is 2026-12-23 on the recheck branch: 510 pure files, 154 DB contract files on a throwaway
+database with synthetic shops, the production build and the PR browser smokes
+([recheck ledger](docs/architecture/full-system-recheck-2026-12-23.md#final-checks)). CI (`gate.yml`) now runs the gate and, in a separate `database` job,
 every DB contract except `freemium-restored` on each PR. Neither establishes production deployment or
 that a migration works on real shop data.
 
