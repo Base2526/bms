@@ -53,7 +53,7 @@ jobs:
           LOG_WINDOW_HOURS: "24"
           LOG_MAX_GROUPS: "30"
         run: |
-          npm i pg@8 --no-save
+          npm i pg@8 --no-save --no-package-lock
           node scripts/bms-log-triage/collect-error-logs.mjs
           echo "---- report preview ----"
           head -40 bms-log-report.md || true

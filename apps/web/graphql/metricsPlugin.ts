@@ -15,7 +15,7 @@ import { recordRequestMetric } from "@/lib/bms/requestMetrics";
 import { writeLogServer } from "@/lib/log/writeLog.server";
 import { ERROR_WINDOW_MS, EXPECTED_WINDOW_MS, shouldLog } from "@/lib/log/logThrottle";
 import { errorEvidenceLabel, errorEvidenceStack, errorEvidenceTrail, safeErrorEvidence } from "@/lib/log/errorEvidence";
-import { locateEvidence } from "@/lib/log/faultEvidence.server";
+import { locateEvidence, writeFaultLine } from "@/lib/log/faultEvidence.server";
 import { isExpectedGraphqlCode } from "./expectedErrorCodes";
 import { safePosAttemptId } from "@pos-core/connectionFailure";
 import { safePosDiagnosticErrorCode, safePosDiagnosticOperation } from "@pos-core/diagnosticOperations";
@@ -77,6 +77,13 @@ export function metricsPlugin<TContext extends BaseContext>(): ApolloServerPlugi
             )
           ) {
             return;
+          }
+          // The container log is all that is left when Postgres is the fault. POS only: elsewhere
+          // the operation name is text the client chose.
+          if (posScope && !expected) {
+            writeFaultLine("graphql.failed", {
+              routeName: `gql:${operationName}`, error: errorEvidenceLabel(evidence), trail: errorEvidenceTrail(evidence), correlationId: posAttemptId,
+            });
           }
           // ไม่ใส่ variables: มีทั้งรหัสผ่าน token และข้อมูลลูกค้าปนอยู่
           void locateEvidence(evidence).then((located) => writeLogServer(level, "graphql", posScope

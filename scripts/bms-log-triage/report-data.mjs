@@ -27,7 +27,7 @@ export class SourceUnreadableError extends Error {
 
 /** Ranking pattern, used by Postgres (~*) and JavaScript alike: money, stock, or a till that cannot sell. */
 export const CRITICAL_PATTERN =
-  "sale|checkout|settle|payment|refund|return|void|deposit|cash|shift|order|purchase|receiv|stock|inventor|transfer|kiosk|renderer|startup";
+  "sale|checkout|settle|payment|refund|return|void|deposit|cash|shift|order|purchase|receiv|stock|inventor|transfer|kiosk|renderer|startup|pos/(session|scan|search)|pos(session|scan|search|bootstrap)";
 const CRITICAL = new RegExp(CRITICAL_PATTERN, "i");
 export const MAX_GROUPS_READ = 2_000;
 
