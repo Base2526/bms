@@ -113,11 +113,13 @@ test("retries are few and spread out", () => {
 
 test("every status change queues its email before COMMIT and only then tries to send", () => {
   const expected: Record<string, string[]> = {
-    orders: ["packing", "completed", "shipped", "ready", "shipped", "returned", "cancelled"],
+    orders: ["packing", "completed", "shipped", "ready", "shipped", "returned", "cancelled", "cancelled"],
     payments: ["paid", "paid"],
     shipping: ["shipped", "completed", "completed"],
     deposits: ["cancelled"],
     restaurantPos: ["cancelled"],
+    restaurantOrdering: ["packing"],
+    pos: ["cancelled"],
   };
   for (const [name, keys] of Object.entries(expected)) {
     const source = withoutComments(read(`apps/web/lib/bms/${name}.ts`));

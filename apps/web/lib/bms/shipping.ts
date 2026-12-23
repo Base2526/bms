@@ -703,15 +703,35 @@ export async function updateTracking(
 }
 
 // ---- set status (DELIVERED → order COMPLETED) ----------------
+/** Staff may correct a parcel still on its way. A finished one only goes from delivered to returned. */
+function canSetShipmentStatus(current: ShipmentStatus, next: ShipmentStatus): boolean {
+  if (current === "DELIVERED") return next === "RETURNED";
+  return current !== "RETURNED" && current !== "CANCELLED";
+}
+
 export async function setShipmentStatus(
   tenantId: string,
   shipmentId: string,
-  status: ShipmentStatus
+  status: ShipmentStatus,
+  actor = "system"
 ): Promise<boolean> {
   if (!SHIPMENT_STATUSES.includes(status)) return false;
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
+
+    const current = (await client.query<{ status: ShipmentStatus }>(
+      `SELECT status FROM bms_shipments WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, shipmentId]
+    )).rows[0]?.status;
+    if (current === status) {
+      await client.query("ROLLBACK");
+      return true; // a repeated click: already so, nothing to write twice
+    }
+    if (!current || !canSetShipmentStatus(current, status)) {
+      await client.query("ROLLBACK");
+      return false;
+    }
 
     const ship = await client.query<{ order_id: string }>(
       `UPDATE bms_shipments
@@ -745,6 +765,11 @@ export async function setShipmentStatus(
       if (orderCompleted) await enqueueOrderStatusEmailInTx(client, tenantId, ship.rows[0].order_id, "completed");
     }
 
+    await client.query(
+      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta) VALUES ($1,$2,$3,$4,$5::jsonb)`,
+      [tenantId, actor, status === "CANCELLED" ? "shipping.cancel" : "shipping.set_status", shipmentId,
+        JSON.stringify({ from: current, status, orderCompleted })]
+    );
     await client.query("COMMIT");
     if (orderCompleted) void deliverOrderStatusEmails(tenantId, ship.rows[0].order_id);
     return true;
@@ -757,8 +782,8 @@ export async function setShipmentStatus(
 }
 
 /** ยกเลิก shipment (ไม่คืนสต็อก — ใช้ order return แทนถ้าต้องคืนของ) */
-export function cancelShipment(tenantId: string, shipmentId: string) {
-  return setShipmentStatus(tenantId, shipmentId, "CANCELLED");
+export function cancelShipment(tenantId: string, shipmentId: string, actor?: string) {
+  return setShipmentStatus(tenantId, shipmentId, "CANCELLED", actor);
 }
 
 // ---- read ----------------------------------------------------
@@ -928,6 +953,13 @@ export async function syncShipmentLive(tenantId: string, shipmentId: string): Pr
       );
     }
 
+    if (shipmentStatus !== current.status) {
+      await dbClient.query(
+        `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+         VALUES ($1,'system:carrier-sync','shipping.set_status',$2,$3::jsonb)`,
+        [tenantId, shipmentId, JSON.stringify({ from: current.status, status: shipmentStatus, source: result.source })]
+      );
+    }
     if (shipmentStatus === "DELIVERED" && current.status !== "DELIVERED") {
       const order = await dbClient.query(
         `UPDATE bms_orders SET status = 'COMPLETED', updated_at = now()

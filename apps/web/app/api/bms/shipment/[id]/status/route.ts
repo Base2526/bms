@@ -19,7 +19,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!SHIPMENT_STATUSES.includes(status)) {
     return NextResponse.json({ error: `status must be one of ${SHIPMENT_STATUSES.join(", ")}` }, { status: 400 });
   }
-  const ok = await setShipmentStatus(auth.tenantId, id, status);
+  const ok = await setShipmentStatus(auth.tenantId, id, status, String(auth.adminId));
   if (!ok) return NextResponse.json({ status: "NOT_FOUND", id }, { status: 404 });
   return NextResponse.json({ ok: true, id, status });
 }

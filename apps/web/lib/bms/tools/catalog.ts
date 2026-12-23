@@ -2950,8 +2950,7 @@ const setShipmentStatusTool: BmsTool = {
   execute: async (args, ec): Promise<ToolResult> => {
     const shipmentId = reqString(args, "shipmentId");
     const status = enumVal(args, "status", SHIPMENT_STATUSES)!;
-    const ok = await setShipmentStatus(ec.tenantId, shipmentId, status);
-    if (ok) await auditWrite(ec, "shipping.update", shipmentId, { status });
+    const ok = await setShipmentStatus(ec.tenantId, shipmentId, status, ec.actor);
     return { ok: true, data: { updated: ok } };
   },
 };
