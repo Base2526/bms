@@ -26,6 +26,7 @@ import { CheckoutAdjustmentsCard } from '../../components/CheckoutAdjustmentsCar
 import { useTheme } from '../../theme/ThemeProvider';
 import { useResponsive } from '../../theme/useResponsive';
 import { useCart } from '../../state/CartContext';
+import { useDevice } from '../../state/DeviceContext';
 import { useSales } from '../../state/SalesContext';
 import { useSession } from '../../state/SessionContext';
 import { useShift } from '../../state/ShiftContext';
@@ -59,6 +60,7 @@ import {
 import { PosSaleResultError } from '../../../../../packages/pos-client-core/src/saleRetry';
 import type { OfflineSalePayload } from '../../lib/offlineSales';
 import { describeMobileSaleFailure } from '../../lib/saleFailureMessage';
+import { forgetUnfinishedSale, rememberUnfinishedSale } from '../../lib/unfinishedSale';
 import { usePickupQueueEnabled } from '../../lib/pickupQueuePreference';
 import {
   calculateCashChange,
@@ -96,6 +98,7 @@ export default function CheckoutScreen({ route, navigation }: Props) {
   const cart = useCart();
   const { refresh: refreshSales } = useSales();
   const { session } = useSession();
+  const { target: deviceTarget } = useDevice();
   // เลขคิวรับของ (10.111) — สวิตช์ของเครื่องนี้ · บิลโต๊ะทานที่ร้านไม่ขอเลข
   const devicePickupQueueEnabled = usePickupQueueEnabled();
   const pickupQueueEnabled = devicePickupQueueEnabled || session?.branch.pickupQueue?.enabled === true;
@@ -841,6 +844,7 @@ export default function CheckoutScreen({ route, navigation }: Props) {
       }
     }
     let stagedRecovery = false;
+    let sentKey: string | null = null;
     let requestSent = false;
     let pickupQueueError: string | null = null;
     try {
@@ -967,7 +971,17 @@ export default function CheckoutScreen({ route, navigation }: Props) {
             total: attempt.total,
           });
           stagedRecovery = true;
+        } else {
+          // Best effort: a full key store must not stop a sale the customer is already paying for.
+          await rememberUnfinishedSale({
+            serverUrl: deviceTarget?.serverUrl ?? '',
+            deviceId: session.deviceId,
+            key: attempt.input.idempotencyKey,
+            total: attempt.total,
+            sentAt: new Date().toISOString(),
+          }).catch(() => undefined);
         }
+        sentKey = attempt.input.idempotencyKey;
         requestSent = true;
         const response = await runWithOperationTimeout(signal =>
           sell({
@@ -1167,6 +1181,9 @@ export default function CheckoutScreen({ route, navigation }: Props) {
         error instanceof Error ? error.message : posText("กรุณาลองใหม่"),
       );
     } finally {
+      // A cleared attempt means the server decided; an open one is still this screen's to retry.
+      if (sentKey && !saleAttemptRef.current)
+        forgetUnfinishedSale(sentKey).catch(() => undefined);
       submittedRef.current = false;
       setSubmitting(false);
     }

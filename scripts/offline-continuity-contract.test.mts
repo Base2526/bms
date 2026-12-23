@@ -125,7 +125,8 @@ test("pair replacement and repeated outage sales preserve the accepted-cash scop
 
   const initialQueue = device.indexOf("assertCompatibleQueue(await loadOfflineSales());");
   const verification = device.indexOf("verifyTarget(next");
-  const checkedQueue = device.indexOf("assertCompatibleQueue(await loadOfflineSales(), checked.info.deviceId);");
+  // The second check names the device the server confirmed, or the one a one-time code was redeemed for.
+  const checkedQueue = device.search(/assertCompatibleQueue\(\s*await loadOfflineSales\(\),\s*checked\.kind === 'OK' \? checked\.info\.deviceId : redeemed\?\.deviceId,\s*\);/);
   const save = device.indexOf("savePairing(next");
   assert.ok(initialQueue >= 0 && verification > initialQueue);
   assert.ok(checkedQueue > verification && save > checkedQueue, "cash accepted during verification must be rechecked before persisting");

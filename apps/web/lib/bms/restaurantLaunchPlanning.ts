@@ -169,7 +169,11 @@ function decimalHundredths(value: unknown, min: bigint, max: bigint): bigint {
 }
 
 const roundDiv = (numerator: bigint, denominator: bigint) => (numerator * 2n + denominator) / (denominator * 2n);
-const formatMoney = (minor: bigint | null) => minor == null ? null : `${minor / 100n}.${String(minor % 100n).padStart(2, "0")}`;
+const formatMoney = (minor: bigint | null) => {
+  if (minor == null) return null;
+  const size = minor < 0n ? -minor : minor;
+  return `${minor < 0n ? "-" : ""}${size / 100n}.${String(size % 100n).padStart(2, "0")}`;
+};
 const monthAfter = (month: string, offset: number) => {
   const [year, monthNumber] = month.split("-").map(Number);
   const serial = year * 12 + monthNumber - 1 + offset;

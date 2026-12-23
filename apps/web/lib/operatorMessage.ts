@@ -92,6 +92,12 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
       return t("operator_message.confirm_again");
     case "MENU_PROFIT_INVALID_SCOPE": case "PRICE_PUBLISH_INVALID_SCOPE": case "VALUATION_INVALID_LOCATION":
       return t("operator_message.branch_selection");
+    case "BRANCH_FORBIDDEN": return t("operator_message.branch_access");
+    case "STALE": case "INVALID_STATE": case "NOT_FOUND": case "SUPPLIER_OR_BRANCH_NOT_FOUND": return t("operator_message.refresh");
+    case "INVALID_INPUT": case "INVALID_ITEMS": return t("operator_message.check_input");
+    case "MISSING_VERIFIED_EVIDENCE": return t("operator_message.purchase_evidence");
+    case "BELOW_MOQ": return t("operator_message.purchase_minimum");
+    case "REASON_REQUIRED": return t("operator_message.purchase_reason");
     case "VALUATION_INVALID_PAGE": return t("operator_message.refresh");
     case "SALES_EVIDENCE_INVALID_INPUT": case "BUNDLE_PUBLISH_INVALID_INPUT": case "BUNDLE_PUBLISH_INVALID_SURFACES":
     case "PRICE_PUBLISH_INVALID_INPUT": case "PRICE_PLAN_INVALID_INPUT": case "MENU_PLAN_INVALID_INPUT":
@@ -102,6 +108,7 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
     case "BRANCH_WIDE_COST_NOT_CHANNEL_ALLOCATED": return t("operator_message.expense_unknown");
     case "RETURN_COST_IS_QUANTITY_BASIS": case "RETURN_COST_REVERSAL_UNVERIFIED":
       return t("operator_message.return_cost_unknown");
+    case "BUFFET_HEADS_EXCLUDED": return t("operator_message.buffet_heads_excluded");
     case "RETURN_VAT_IS_SALE_ALLOCATION": return t("operator_message.return_vat_basis");
     case "RESERVATION_RELEASE_NOT_RESTOCK": return t("operator_message.reservation_basis");
     case "LINE_LIMIT": case "EVENT_LIMIT": case "RETURN_HISTORY_LIMIT": case "PROFIT_GAP_LIMIT":

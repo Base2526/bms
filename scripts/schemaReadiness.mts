@@ -88,7 +88,7 @@ export const MIGRATIONS: Migration[] = [
     {kind:'table',name:'bms_customer_return_events'},
     {kind:'table',name:'bms_customer_return_evidence'},
   ]},
-  {file:'10.165__bms_purchase_suggestion_previews.sql',impact:'Purchase suggestion review needs a short-lived tenant-bound preview before PO confirmation',needs:[
+  {file:'10.165__bms_purchase_suggestion_previews.sql',impact:'Dashboard and every purchase suggestion read these rows to count goods already on order; PO confirmation needs the preview',needs:[
     {kind:'table',name:'bms_purchase_suggestion_previews'},
   ]},
   {file:'10.168__bms_action_source_items.sql',impact:'Action Center needs exact source evidence to display and close payment or packing tasks',needs:[
@@ -748,6 +748,11 @@ export const MIGRATIONS: Migration[] = [
       { kind: "table", name: "bms_payroll_run_lines" },
       { kind: "table", name: "bms_payroll_events" },
     ],
+  },
+  {
+    file: "10.180__bms_payroll_rate_void.sql",
+    impact: "The payroll page and every payroll run fail: both skip voided pay rates",
+    needs: ["voided_at", "voided_by", "void_reason"].map(name => ({ kind: "column" as const, table: "bms_payroll_employee_rates", name })),
   },
   {
     file: "10.173__bms_restaurant_launch_planning.sql",

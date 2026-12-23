@@ -15,6 +15,7 @@ import {
 import { seedFakePosDevices } from "@/lib/bms/devPosSeed";
 import { deleteScenarioTenants } from "@/lib/bms/platform";
 import { query } from "@/lib/db";
+import { queryInTenantTx } from "@/lib/bms/tenantQuery";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { generateFakeGroundTruth } from "@/lib/bms/fakeEvaluation";
 import { DEMO_SCENARIO_SHOPS, parseDemoScenarioKey } from "@/lib/bms/demoScenarioSelection";
@@ -40,7 +41,7 @@ async function cleanupDemoBusinessData(tenantId: string) {
   await query(`DELETE FROM bms_fake_eval_runs WHERE tenant_id = $1`, [tenantId]);
   // Assessments hold restrictive pharmacist FKs. Remove this seed's cases before replacing fake staff.
   await deleteFakePharmacyAssessments(tenantId);
-  await query(`DELETE FROM bms_restock_subscriptions WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1`, [tenantId]);
+  await queryInTenantTx(tenantId, `DELETE FROM bms_restock_subscriptions WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1`, [tenantId]);
   await query(`DELETE FROM bms_orders WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1`, [tenantId]);
   await query(`DELETE FROM bms_conversations WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1`, [tenantId]);
   await query(`DELETE FROM bms_pos_shifts WHERE tenant_id = $1`, [tenantId]);

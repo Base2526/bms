@@ -4,6 +4,7 @@ import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
 import { Alert, Button, Checkbox, Input, InputNumber, Modal, Select, Space, Table, Typography, message } from "antd";
 import { useState } from "react";
 import { useI18n } from "@/lib/i18nContext";
+import { operatorMessage } from "@/lib/operatorMessage";
 
 const Q_LOCATIONS = gql`query { bmsPoSuggestionLocations { id name active } }`;
 const Q_CANDIDATES = gql`query($locationId: ID!, $supplierId: ID!) {
@@ -23,6 +24,7 @@ type Candidate = {
     leadTimeDays: number; safetyStock: number; suggestedQty: number; classification: string;
   };
   mapping: { supplierSku: string; unitCost: number; minOrderQty: number; baseUnit: string } | null;
+  openPoWithoutBranch: number;
   eligible: boolean;
   reason: string | null;
 };
@@ -51,7 +53,7 @@ export default function PoSuggestionModal({ open, suppliers, onClose, onCreated 
     reset();
     if (!locationId || !supplierId) return;
     try { await loadCandidates({ variables: { locationId, supplierId } }); }
-    catch (e: any) { setError(e?.message || t("admin_purchase.suggestion_failed")); }
+    catch (e: any) { setError(operatorMessage(e, t, "read")); }
   };
   const previewSelected = async () => {
     if (!locationId || !supplierId) return;
@@ -64,7 +66,7 @@ export default function PoSuggestionModal({ open, suppliers, onClose, onCreated 
       const result = await makePreview({ variables: { locationId, supplierId, items } });
       setPreview(result.data?.bmsPreviewPoSuggestion);
       setError(null);
-    } catch (e: any) { setError(e?.message || t("admin_purchase.suggestion_failed")); }
+    } catch (e: any) { setError(operatorMessage(e, t, "write")); }
   };
   const confirmPreview = async () => {
     if (!preview?.id) return;
@@ -77,9 +79,9 @@ export default function PoSuggestionModal({ open, suppliers, onClose, onCreated 
       } else {
         setPreview(null);
         setError(result?.status === "STALE" || result?.status === "EXPIRED"
-          ? t("admin_purchase.suggestion_stale") : `${t("admin_purchase.suggestion_failed")}: ${result?.status ?? "UNKNOWN"}`);
+          ? t("admin_purchase.suggestion_stale") : operatorMessage(result?.status ?? "", t, "write"));
       }
-    } catch (e: any) { setError(e?.message || t("admin_purchase.suggestion_failed")); }
+    } catch (e: any) { setError(operatorMessage(e, t, "write")); }
   };
 
   return <Modal title={t("admin_purchase.suggestion_title")} open={open} onCancel={close} width={1100}
@@ -99,9 +101,10 @@ export default function PoSuggestionModal({ open, suppliers, onClose, onCreated 
           options={suppliers.map(row => ({ value: row.id, label: row.name }))} />
         <Button loading={loadingCandidates} disabled={!locationId || !supplierId} onClick={load}>{t("admin_purchase.suggestion_load")}</Button>
       </Space>
-      {(error || candidateError) && <Alert closable type="error" showIcon message={error || candidateError?.message} />}
+      {(error || candidateError) && <Alert closable type="error" showIcon message={error || operatorMessage(candidateError, t)} />}
       {candidateData?.bmsPoSuggestionCandidates && <>
-        <Typography.Text type="secondary">{t("admin_purchase.suggestion_quality")}: {candidateData.bmsPoSuggestionCandidates.dataQuality?.status ?? t("admin_purchase.suggestion_unknown")}
+        <Typography.Text type="secondary">{t("admin_purchase.suggestion_quality")}: {t(candidateData.bmsPoSuggestionCandidates.dataQuality?.status === "SUFFICIENT"
+          ? "admin_purchase.suggestion_quality_ok" : "admin_purchase.suggestion_quality_low")}
           {candidateData.bmsPoSuggestionCandidates.truncated ? ` · ${t("admin_purchase.suggestion_truncated")}` : ""}</Typography.Text>
         <Table size="small" rowKey={keyOf} dataSource={candidates} pagination={{ pageSize: 10 }} scroll={{ x: 1300 }}
           columns={[
@@ -117,7 +120,8 @@ export default function PoSuggestionModal({ open, suppliers, onClose, onCreated 
             { title: t("admin_purchase.suggestion_sku"), key: "sku", width: 170, render: (_: unknown, item: Candidate) => `${item.evidence.sku} / ${item.evidence.size}` },
             { title: t("admin_purchase.suggestion_stock"), key: "stock", width: 125, render: (_: unknown, item: Candidate) => `${item.evidence.usableStock} (${item.evidence.currentStock}−${item.evidence.reservedStock})` },
             { title: t("admin_purchase.suggestion_demand"), key: "demand", width: 125, render: (_: unknown, item: Candidate) => `${item.evidence.soldInWindow} + ${item.evidence.confirmedDemand}` },
-            { title: t("admin_purchase.suggestion_incoming"), key: "incoming", width: 85, render: (_: unknown, item: Candidate) => item.evidence.allocatedIncoming },
+            { title: t("admin_purchase.suggestion_incoming"), key: "incoming", width: 150, render: (_: unknown, item: Candidate) => <>{item.evidence.allocatedIncoming}
+              {item.openPoWithoutBranch > 0 && <Typography.Text type="warning" style={{ display: "block", fontSize: 12 }}>{t("admin_purchase.suggestion_open_po", { qty: item.openPoWithoutBranch })}</Typography.Text>}</> },
             { title: t("admin_purchase.suggestion_lead_safety"), key: "lead", width: 110, render: (_: unknown, item: Candidate) => `${item.evidence.leadTimeDays} / ${item.evidence.safetyStock}` },
             { title: t("admin_purchase.suggestion_suggested"), key: "suggested", width: 90, render: (_: unknown, item: Candidate) => item.evidence.suggestedQty },
             { title: t("admin_purchase.suggestion_cost"), key: "cost", width: 130, render: (_: unknown, item: Candidate) => item.mapping ? `${item.mapping.unitCost} / ${item.mapping.baseUnit}` : t("admin_purchase.suggestion_unavailable") },

@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { buffetHeadSkus } from "./buffetHeadSkus";
 import { scanSalesEvidenceInTx } from "./salesEvidence";
 import { createMenuPerformanceAccumulator } from "./restaurantMenuPerformance";
 import { evidenceCents as cents, evidenceDecimal as money } from "./salesEvidenceMath";
@@ -20,6 +21,8 @@ export async function getRestaurantMenuActual(tenant: string, actor: string, fil
     if (selected != null && (!Array.isArray(selected) || !selected.length || selected.length>200 || selected.some(s=>typeof s!=="string" || !s || s.length>100))) throw new Error("SALES_EVIDENCE_INVALID_MENU_SELECTION");
     const population = new Set(catalog.slice(0,20000).filter(r=>!selected||selected.includes(r.sku)).map(r=>JSON.stringify([r.sku,r.size])));
     for (const key of population) { const [sku,size]=JSON.parse(key); menu.add({sku,size,units:"0",revenue:"0",cost:"0"}); }
+    // A buffet head has no recipe: its food is issued to the round and reported on the buffet page.
+    const heads = await buffetHeadSkus(tenant,client);
     const {menuSkus: _selection,...salesFilter} = filter as Record<string,unknown>;
     const scan = await scanSalesEvidenceInTx(client,tenant,actor,salesFilter,event=> {
       if (event.kind==='REFUND' || (event.kind==='TAX_ADJUSTMENT' && event.payload.reconciledReturn===true)) return;
@@ -33,6 +36,7 @@ export async function getRestaurantMenuActual(tenant: string, actor: string, fil
       if (!amounts) { incomplete=true; issues.add('MENU_LINE_VAT_UNRECONCILED'); }
       p.lines.forEach((line:{sku:string;size:string;qty:string;actualCost:string|null},i:number)=> {
         if (selected && !selected.includes(line.sku)) return;
+        if (heads.has(line.sku)) { issues.add('BUFFET_HEADS_EXCLUDED'); return; }
         if (line.actualCost==null) issues.add('ACTUAL_INVENTORY_COST_UNKNOWN');
         menu.add({sku:line.sku,size:line.size,units:`${sale?'':'-'}${line.qty}`,
           revenue:amounts ? money(cents(amounts[i])*(sale?1n:-1n)) : null,

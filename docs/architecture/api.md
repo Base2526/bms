@@ -432,6 +432,9 @@ Mutating routes verify both layers — `/api/pos/park` is the single deliberate 
 - `POST /api/pos/shifts` — PIN + `pos.shift.report`; recent shifts belonging to the authenticated device. The PIN stays in the JSON body, never the URL.
 - `POST /api/pos/shift-report/export` — PIN + `pos.shift.report`; device-scoped XLSX source ledger for one X/Z report. The PIN stays in the JSON body.
 - `POST /api/pos/sale` — server-resolved product/pack prices, multi-payment, idempotent atomic close.
+- `POST /api/pos/sale/recover` — device token, cashier PIN and `pos.sell`. Reads what this register's
+  idempotency key became and collects no money: `SOLD`, `DEPOSIT_TAKEN`, `PENDING` (order exists,
+  not paid) or `NONE`. Works for any cashier and after the shift changed.
   At least one payment row is required, with one exception: a request naming a
   `boardGameBillingGroupId` may send `payments: []`, because a member pass (`9.92`) can leave the
   bill at ฿0. `recordPosSale()` still locks that group in the shift's branch and compares the

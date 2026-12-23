@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { PosPairingError, redeemPosPairingCode } from "@/lib/bms/posPairing";
+import { readBoundedWebhookText } from "@/lib/bms/webhookBody";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -35,13 +36,11 @@ async function handlePOST(request: NextRequest) {
   if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) {
     return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 415, headers: NO_STORE });
   }
-  const text = await request.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 413, headers: NO_STORE });
-  }
+  const read = await readBoundedWebhookText(request, MAX_BODY_BYTES);
+  if (!read.ok) return NextResponse.json({ error: "INVALID_REQUEST" }, { status: read.status, headers: NO_STORE });
   let body: unknown;
   try {
-    body = JSON.parse(text);
+    body = JSON.parse(read.text);
   } catch {
     return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400, headers: NO_STORE });
   }

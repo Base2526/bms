@@ -110,7 +110,7 @@ test("Retail Local installer upload streams to storage with bounded memory", () 
   assert.match(nodeAuth, /verifyTokenString\(token\)/);
   assert.match(nodeAuth, /is_platform_admin/);
   assert.doesNotMatch(nodeAuth, /^import ["']server-only["'];?$/m);
-  assert.match(middleware, /\(\?!api\/admin\/retail-local\/releases-upload\|/);
+  assert.match(middleware, /\(\?!api\/\|/);
   assert.match(upload, /Busboy\(/);
   assert.match(upload, /parseRetailLocalReleaseUploadStream/);
   assert.doesNotMatch(upload, /Readable\.fromWeb|request\.body/);

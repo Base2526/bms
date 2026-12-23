@@ -60,12 +60,13 @@ async function allowedLocations(c: PoolClient, tenantId: string, actorId: string
     `SELECT location_id FROM bms_user_allowed_locations WHERE tenant_id=$1 AND user_id=$2`, [tenantId, actorId]);
   return restricted.rows.length ? new Set(restricted.rows.map(r => r.location_id)) : null;
 }
-async function assertLocation(c: PoolClient, tenantId: string, actorId: string, locationId: string | null) {
+/** closedToo: work already done at a branch that has since closed must still be confirmed and paid. */
+async function assertLocation(c: PoolClient, tenantId: string, actorId: string, locationId: string | null, closedToo = false) {
   const allowed = await allowedLocations(c, tenantId, actorId);
   if (locationId == null) { if (allowed) fail("BRANCH_FORBIDDEN"); return; }
   if (!UUID.test(locationId)) fail("INVALID_INPUT");
   if (allowed && !allowed.has(locationId)) fail("BRANCH_FORBIDDEN");
-  const found = await c.query(`SELECT 1 FROM bms_locations WHERE tenant_id=$1 AND id=$2 AND active`, [tenantId, locationId]);
+  const found = await c.query(`SELECT 1 FROM bms_locations WHERE tenant_id=$1 AND id=$2 AND (active OR $3)`, [tenantId, locationId, closedToo]);
   if (!found.rowCount) fail("BRANCH_NOT_FOUND");
 }
 async function assertEmployee(c: PoolClient, tenantId: string, userId: string) {
@@ -73,8 +74,21 @@ async function assertEmployee(c: PoolClient, tenantId: string, userId: string) {
   const found = await c.query(`SELECT 1 FROM users WHERE tenant_id=$1 AND id=$2`, [tenantId, userId]);
   if (!found.rowCount) fail("EMPLOYEE_NOT_FOUND");
 }
+/** A manager limited to some branches may not re-home, or change the pay of, someone paid by another branch. */
+async function assertEmployeeBranch(c: PoolClient, tenantId: string, actorId: string, userId: string) {
+  const allowed = await allowedLocations(c, tenantId, actorId);
+  if (!allowed) return;
+  const current = (await c.query(`SELECT location_id FROM bms_payroll_employee_rates WHERE tenant_id=$1 AND user_id=$2 AND voided_at IS NULL
+    ORDER BY effective_from DESC LIMIT 1`, [tenantId, userId])).rows[0];
+  if (current && !allowed.has(current.location_id)) fail("BRANCH_FORBIDDEN");
+}
+/** One month of one shop changes at a time, so an approval never misses an entry saved beside it. */
+async function lockMonth(c: PoolClient, tenantId: string, periodMonth: string) {
+  await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1745))", [`payroll-run:${tenantId}:${periodMonth}`]);
+}
 /** An APPROVED run freezes its month for the branches it covers. */
 async function assertMonthOpen(c: PoolClient, tenantId: string, day: string, locationId: string | null) {
+  await lockMonth(c, tenantId, day.slice(0, 7));
   const locked = await c.query(`SELECT 1 FROM bms_payroll_runs WHERE tenant_id=$1 AND status='APPROVED' AND period_month=$2
       AND (location_id IS NULL OR $3::uuid IS NULL OR location_id=$3::uuid) LIMIT 1`, [tenantId, day.slice(0, 7), locationId]);
   if (locked.rowCount) fail("PERIOD_LOCKED");
@@ -114,9 +128,11 @@ export async function payrollWorkspace(tenantId: string, actorId: string, args: 
       AND ($2::uuid[] IS NULL OR NOT EXISTS(SELECT 1 FROM bms_user_allowed_locations a WHERE a.tenant_id=$1 AND a.user_id=u.id)
         OR EXISTS(SELECT 1 FROM bms_user_allowed_locations a WHERE a.tenant_id=$1 AND a.user_id=u.id AND a.location_id=ANY($2::uuid[])))
       ORDER BY u.name,u.id LIMIT 500`, [tenantId, scope]);
-    const rates = await c.query(`SELECT DISTINCT ON (user_id) id,user_id,location_id,pay_basis,rate_minor,effective_from::text,note,created_at
-      FROM bms_payroll_employee_rates WHERE tenant_id=$1 AND effective_from<=$2::date
-      ORDER BY user_id,effective_from DESC`, [tenantId, periodEnd]);
+    // A branch-restricted user sees the pay of their own branches only.
+    const own = allowed ? [...allowed] : null;
+    const rates = await c.query(`SELECT * FROM (SELECT DISTINCT ON (user_id) id,user_id,location_id,pay_basis,rate_minor,effective_from::text,note,created_at
+      FROM bms_payroll_employee_rates WHERE tenant_id=$1 AND voided_at IS NULL AND effective_from<=$2::date
+      ORDER BY user_id,effective_from DESC) latest WHERE $3::uuid[] IS NULL OR location_id=ANY($3::uuid[]) ORDER BY user_id`, [tenantId, periodEnd, own]);
     const holidays = await c.query(`SELECT id,location_id,holiday_date::text,name FROM bms_payroll_holidays WHERE tenant_id=$1
       AND removed_at IS NULL AND holiday_date BETWEEN $2::date AND $3::date AND ($4::uuid[] IS NULL OR location_id IS NULL OR location_id=ANY($4::uuid[]))
       ORDER BY holiday_date`, [tenantId, periodStart, periodEnd, scope]);
@@ -125,8 +141,8 @@ export async function payrollWorkspace(tenantId: string, actorId: string, args: 
       WHERE e.tenant_id=$1 AND e.work_date BETWEEN $2::date AND $3::date AND ($4::uuid[] IS NULL OR e.location_id=ANY($4::uuid[]))
       ORDER BY e.work_date,u.name,e.started_at LIMIT 2000`, [tenantId, periodStart, periodEnd, scope]);
     const runs = await c.query(`SELECT * FROM bms_payroll_runs WHERE tenant_id=$1 AND period_month=$2
-      AND ($3::uuid[] IS NULL OR location_id IS NULL OR location_id=ANY($3::uuid[])) ORDER BY created_at DESC LIMIT 20`,
-      [tenantId, args.periodMonth, scope]);
+      AND ($3::uuid[] IS NULL OR (location_id IS NULL AND $4::boolean) OR location_id=ANY($3::uuid[])) ORDER BY created_at DESC LIMIT 20`,
+      [tenantId, args.periodMonth, scope, own == null]);
     return {
       periodMonth: args.periodMonth, periodStart, periodEnd, allBranchesAllowed: allowed == null,
       locations: locations.rows.map(l => ({ id: l.id, name: l.name, branchCode: l.branch_code })),
@@ -192,6 +208,7 @@ export async function addPayrollRate(tenantId: string, actorId: string, input: {
     const minor = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
     await assertEmployee(c, tenantId, input.userId);
     await assertLocation(c, tenantId, actorId, input.locationId);
+    await assertEmployeeBranch(c, tenantId, actorId, input.userId);
     await assertMonthOpen(c, tenantId, input.effectiveFrom, null);
     const row = await c.query(`INSERT INTO bms_payroll_employee_rates(tenant_id,user_id,location_id,pay_basis,rate_minor,effective_from,note,created_by)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [tenantId, input.userId, input.locationId, input.payBasis, minor.toString(),
@@ -199,6 +216,29 @@ export async function addPayrollRate(tenantId: string, actorId: string, input: {
     await event(c, tenantId, "RATE", row.rows[0].id, "CREATED", actorId, { userId: input.userId, payBasis: input.payBasis, effectiveFrom: input.effectiveFrom });
     await auditTx(c, tenantId, actorId, "payroll.rate.create", input.userId, { payBasis: input.payBasis, effectiveFrom: input.effectiveFrom });
     return { rateId: row.rows[0].id as string };
+  });
+}
+
+/** Takes back a rate entered by mistake. The row stays as evidence; months already approved are not touched. */
+export async function voidPayrollRate(tenantId: string, actorId: string, input: { rateId: string; reason: string; confirmed: boolean }) {
+  return inTx(tenantId, actorId, async c => {
+    if (input.confirmed !== true || !UUID.test(String(input.rateId))) fail("CONFIRMATION_REQUIRED");
+    const reason = text(input.reason, 3, 300);
+    const rate = (await c.query(`SELECT user_id,location_id,effective_from::text effective_from FROM bms_payroll_employee_rates
+      WHERE tenant_id=$1 AND id=$2 AND voided_at IS NULL`, [tenantId, input.rateId])).rows[0];
+    if (!rate) fail("NOT_FOUND");
+    await assertLocation(c, tenantId, actorId, rate.location_id, true);
+    await assertMonthOpen(c, tenantId, rate.effective_from, null);
+    // The rate also pays every later month, so none of those may be approved with it.
+    const paid = await c.query(`SELECT 1 FROM bms_payroll_runs WHERE tenant_id=$1 AND status='APPROVED' AND period_month>=$2 LIMIT 1`,
+      [tenantId, rate.effective_from.slice(0, 7)]);
+    if (paid.rowCount) fail("PERIOD_LOCKED");
+    const saved = await c.query(`UPDATE bms_payroll_employee_rates SET voided_at=now(),voided_by=$3,void_reason=$4
+      WHERE tenant_id=$1 AND id=$2 AND voided_at IS NULL`, [tenantId, input.rateId, actorId, reason]);
+    if (!saved.rowCount) fail("NOT_FOUND");
+    await event(c, tenantId, "RATE", input.rateId, "VOIDED", actorId, { reason, userId: rate.user_id, effectiveFrom: rate.effective_from });
+    await auditTx(c, tenantId, actorId, "payroll.rate.void", rate.user_id, { effectiveFrom: rate.effective_from });
+    return {};
   });
 }
 
@@ -283,16 +323,22 @@ export async function importRosterTimeEntries(tenantId: string, actorId: string,
     if (!DATE.test(String(input.fromDate)) || !DATE.test(String(input.toDate)) || input.toDate < input.fromDate) fail("INVALID_INPUT");
     if ((Date.parse(input.toDate) - Date.parse(input.fromDate)) / 86_400_000 > 31) fail("RANGE_TOO_LONG");
     await assertLocation(c, tenantId, actorId, input.locationId);
+    // A shift accepted after midnight belongs to the next day, which can be the next month.
+    const months = new Set<string>();
+    for (let day = Date.parse(input.fromDate); day <= Date.parse(input.toDate) + 86_400_000; day += 86_400_000)
+      months.add(new Date(day).toISOString().slice(0, 7));
+    for (const month of months) await lockMonth(c, tenantId, month);
     const rosters = await c.query(`SELECT r.id,r.assigned_to,GREATEST(r.starts_at,r.accepted_at) started_at,LEAST(r.ends_at,r.ended_at) ended_at
       FROM bms_operation_rosters r WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.status='PUBLISHED'
         AND r.accepted_at IS NOT NULL AND r.ended_at IS NOT NULL
         AND (r.starts_at AT TIME ZONE 'Asia/Bangkok')::date BETWEEN $3::date AND $4::date
         AND r.assigned_to ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
         AND NOT EXISTS(SELECT 1 FROM bms_payroll_time_entries e WHERE e.tenant_id=r.tenant_id AND e.roster_id=r.id AND e.status<>'VOID')
-      ORDER BY r.starts_at LIMIT 500`, [tenantId, input.locationId, input.fromDate, input.toDate]);
+      ORDER BY r.starts_at LIMIT 501`, [tenantId, input.locationId, input.fromDate, input.toDate]);
     let created = 0; const skipped: Record<string, number> = {};
     const skip = (reason: string) => { skipped[reason] = (skipped[reason] ?? 0) + 1; };
-    for (const r of rosters.rows) {
+    if (rosters.rows.length > 500) skip("MORE_SHIFTS_REMAIN"); // importing again takes the next ones
+    for (const r of rosters.rows.slice(0, 500)) {
       const startedAt = r.started_at.toISOString(), endedAt = r.ended_at.toISOString();
       if (Date.parse(endedAt) <= Date.parse(startedAt)) { skip("NO_OVERLAP_WITH_PLAN"); continue; }
       const user = await c.query(`SELECT 1 FROM users WHERE tenant_id=$1 AND id=$2::uuid`, [tenantId, r.assigned_to]);
@@ -329,7 +375,7 @@ export async function confirmPayrollTimeEntry(tenantId: string, actorId: string,
     if (e.status !== "RECORDED") fail("INVALID_STATE");
     if (e.version !== input.expectedVersion) fail("STALE");
     if (e.user_id === actorId) fail("SELF_CONFIRMATION_FORBIDDEN");
-    await assertLocation(c, tenantId, actorId, e.location_id);
+    await assertLocation(c, tenantId, actorId, e.location_id, true);
     const times = checkTimes(input.startedAt ?? e.started_at.toISOString(), input.endedAt ?? e.ended_at.toISOString(), input.breakMinutes ?? e.break_minutes);
     if (input.dayType != null && input.dayType !== "WORKDAY" && input.dayType !== "HOLIDAY") fail("INVALID_INPUT");
     if (times.workDate !== e.work_date) fail("WORK_DATE_CHANGED");
@@ -357,7 +403,7 @@ export async function voidPayrollTimeEntry(tenantId: string, actorId: string, in
     const e = found.rows[0];
     if (!e) fail("NOT_FOUND");
     if (e.status === "VOID") fail("INVALID_STATE");
-    await assertLocation(c, tenantId, actorId, e.location_id);
+    await assertLocation(c, tenantId, actorId, e.location_id, true);
     await assertMonthOpen(c, tenantId, e.work_date, e.location_id);
     await c.query(`UPDATE bms_payroll_time_entries SET status='VOID',void_reason=$3,voided_by=$4,voided_at=now(),version=version+1
       WHERE tenant_id=$1 AND id=$2`, [tenantId, input.entryId, reason, actorId]);
@@ -369,6 +415,9 @@ export async function voidPayrollTimeEntry(tenantId: string, actorId: string, in
 
 // ---------- Runs ----------
 
+/** Raise when calculatePayroll() changes meaning, so an older draft must be recomputed before approval. */
+const PAYROLL_CALCULATION = 2;
+
 async function loadCalculation(c: PoolClient, tenantId: string, periodMonth: string, locationId: string | null, ruleSetId: string) {
   const { periodStart, periodEnd } = payrollPeriod(periodMonth);
   const rule = (await c.query(`SELECT * FROM bms_payroll_rule_sets WHERE tenant_id=$1 AND id=$2`, [tenantId, ruleSetId])).rows[0];
@@ -376,19 +425,22 @@ async function loadCalculation(c: PoolClient, tenantId: string, periodMonth: str
     workdayOtBps: rule.workday_ot_bps, holidayWorkMonthlyBps: rule.holiday_work_monthly_bps, holidayWorkDailyBps: rule.holiday_work_daily_bps,
     holidayOtBps: rule.holiday_ot_bps, otRequiresApproval: rule.ot_requires_approval };
   const rates = (await c.query(`SELECT user_id,location_id,pay_basis,rate_minor,effective_from::text effective_from
-    FROM bms_payroll_employee_rates WHERE tenant_id=$1 AND effective_from<=$2::date ORDER BY user_id,effective_from`, [tenantId, periodEnd])).rows
+    FROM bms_payroll_employee_rates WHERE tenant_id=$1 AND voided_at IS NULL AND effective_from<=$2::date ORDER BY user_id,effective_from`, [tenantId, periodEnd])).rows
     .map((r): PayrollRate => ({ userId: r.user_id, locationId: r.location_id, payBasis: r.pay_basis, rateMinor: String(r.rate_minor), effectiveFrom: r.effective_from }));
-  const entries = (await c.query(`SELECT id,user_id,location_id,work_date::text work_date,started_at,ended_at,break_minutes,day_type,ot_approved,status
-    FROM bms_payroll_time_entries WHERE tenant_id=$1 AND status<>'VOID' AND work_date BETWEEN $2::date AND $3::date
+  const entries = (await c.query(`SELECT id,user_id,location_id,work_date::text work_date,started_at,ended_at,break_minutes,day_type,ot_approved,status,
+      EXISTS(SELECT 1 FROM bms_payroll_holidays h WHERE h.tenant_id=e.tenant_id AND h.holiday_date=e.work_date AND h.removed_at IS NULL
+        AND (h.location_id IS NULL OR h.location_id=e.location_id)) calendar_holiday
+    FROM bms_payroll_time_entries e WHERE tenant_id=$1 AND status<>'VOID' AND work_date BETWEEN $2::date AND $3::date
       AND ($4::uuid IS NULL OR location_id=$4::uuid) ORDER BY id`, [tenantId, periodStart, periodEnd, locationId])).rows
     .map((e): PayrollEntry => ({ id: e.id, userId: e.user_id, locationId: e.location_id, workDate: e.work_date, startedAt: e.started_at.toISOString(),
-      endedAt: e.ended_at.toISOString(), breakMinutes: e.break_minutes, dayType: e.day_type, otApproved: e.ot_approved, status: e.status }));
+      endedAt: e.ended_at.toISOString(), breakMinutes: e.break_minutes, dayType: e.day_type, otApproved: e.ot_approved, status: e.status,
+      calendarHoliday: e.calendar_holiday }));
   const ids = [...new Set([...rates.map(r => r.userId), ...entries.map(e => e.userId)])];
-  const employees = (await c.query(`SELECT id,name FROM users WHERE tenant_id=$1 AND id=ANY($2::uuid[])`, [tenantId, ids])).rows
+  const employees = (await c.query(`SELECT id,name FROM users WHERE tenant_id=$1 AND id=ANY($2::uuid[]) ORDER BY id`, [tenantId, ids])).rows
     .map(u => ({ userId: u.id, name: u.name ?? u.id }));
   const input = { periodMonth, locationId, rules, employees, rates, entries };
   const result = calculatePayroll(input);
-  return { result, fingerprint: sha({ ruleSetId, input }), rule };
+  return { result, fingerprint: sha({ calculation: PAYROLL_CALCULATION, ruleSetId, input }), rule };
 }
 
 async function writeLines(c: PoolClient, tenantId: string, runId: string, result: PayrollResult) {
@@ -405,8 +457,8 @@ export async function computePayrollRun(tenantId: string, actorId: string, input
   return inTx(tenantId, actorId, async c => {
     if (!MONTH.test(String(input.periodMonth)) || !UUID.test(String(input.requestKey))) fail("INVALID_INPUT");
     const locationId = input.locationId ?? null;
-    await assertLocation(c, tenantId, actorId, locationId);
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1745))", [`payroll-run:${tenantId}:${input.periodMonth}`]);
+    await assertLocation(c, tenantId, actorId, locationId, true);
+    await lockMonth(c, tenantId, input.periodMonth);
     const rule = (await c.query(`SELECT id FROM bms_payroll_rule_sets WHERE tenant_id=$1 AND status='APPROVED'`, [tenantId])).rows[0];
     if (!rule) fail("NO_APPROVED_RULE_SET");
     const live = await c.query(`SELECT * FROM bms_payroll_runs WHERE tenant_id=$1 AND period_month=$2 AND status<>'VOID' FOR UPDATE`,
@@ -446,17 +498,24 @@ export async function approvePayrollRun(tenantId: string, actorId: string, input
   return inTx(tenantId, actorId, async c => {
     if (input.confirmed !== true || !UUID.test(input.runId) || !Number.isSafeInteger(input.expectedVersion)) fail("CONFIRMATION_REQUIRED");
     const note = text(input.approvalNote, 3, 500);
+    // Same lock order as computePayrollRun(): the month first, then the run.
+    const month = (await c.query(`SELECT period_month FROM bms_payroll_runs WHERE tenant_id=$1 AND id=$2`, [tenantId, input.runId])).rows[0];
+    if (!month) fail("NOT_FOUND");
+    await lockMonth(c, tenantId, month.period_month);
     const run = (await c.query(`SELECT * FROM bms_payroll_runs WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, input.runId])).rows[0];
-    if (!run) fail("NOT_FOUND");
     if (run.status !== "DRAFT") fail("INVALID_STATE");
     if (run.version !== input.expectedVersion) fail("STALE");
-    await assertLocation(c, tenantId, actorId, run.location_id);
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1745))", [`payroll-run:${tenantId}:${run.period_month}`]);
+    await assertLocation(c, tenantId, actorId, run.location_id, true);
     const { result, fingerprint, rule } = await loadCalculation(c, tenantId, run.period_month, run.location_id, run.rule_set_id);
     if (rule.status !== "APPROVED") fail("RULE_SET_NOT_APPROVED");
     if (fingerprint !== run.input_fingerprint) fail("RECOMPUTE_REQUIRED");
     if (result.blockingIssueCount > 0) fail("BLOCKING_ISSUES");
-    if (rule.require_second_approver && run.created_by === actorId) fail("SECOND_APPROVER_REQUIRED");
+    if (rule.require_second_approver) {
+      // Whoever last worked out these figures counts, not only whoever opened the draft.
+      const last = (await c.query(`SELECT actor FROM bms_payroll_events WHERE tenant_id=$1 AND subject_kind='RUN' AND subject_id=$2
+        AND event_type IN ('DRAFTED','RECOMPUTED') ORDER BY created_at DESC,id DESC LIMIT 1`, [tenantId, run.id])).rows[0];
+      if (run.created_by === actorId || last?.actor === actorId) fail("SECOND_APPROVER_REQUIRED");
+    }
     await c.query(`UPDATE bms_payroll_runs SET status='APPROVED',approved_by=$3,approved_at=now(),approval_note=$4,version=version+1,updated_at=now()
       WHERE tenant_id=$1 AND id=$2`, [tenantId, run.id, actorId, note]);
     await event(c, tenantId, "RUN", run.id, "APPROVED", actorId, { fingerprint });
@@ -472,7 +531,7 @@ export async function voidPayrollRun(tenantId: string, actorId: string, input: {
     const run = (await c.query(`SELECT status,location_id,period_month FROM bms_payroll_runs WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, input.runId])).rows[0];
     if (!run) fail("NOT_FOUND");
     if (run.status === "VOID") fail("INVALID_STATE");
-    await assertLocation(c, tenantId, actorId, run.location_id);
+    await assertLocation(c, tenantId, actorId, run.location_id, true);
     await c.query(`UPDATE bms_payroll_runs SET status='VOID',void_reason=$3,voided_by=$4,voided_at=now(),version=version+1,updated_at=now()
       WHERE tenant_id=$1 AND id=$2`, [tenantId, input.runId, reason, actorId]);
     await event(c, tenantId, "RUN", input.runId, "VOIDED", actorId, { reason, previous: run.status });

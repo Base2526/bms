@@ -10,10 +10,12 @@ export class PosSaleResultError extends Error {
   readonly serverResponded = true;
   readonly retainAttempt: boolean;
   readonly knownFailure: boolean;
+  readonly status: string | null;
 
   constructor(message: string, result: SaleResult) {
     super(message);
     this.name = "PosSaleResultError";
+    this.status = result?.status ?? null;
     this.retainAttempt = mustRetainSaleAttempt(result);
     this.knownFailure = Boolean(result?.status && !["SOLD", "DEPOSIT_TAKEN", "SERVER_ERROR"].includes(result.status));
   }

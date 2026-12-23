@@ -1674,3 +1674,14 @@ rollout and limits: [buffet-costing-th.md](business/buffet-costing-th.md).
 - Found while testing: two forms on the page shared an element id, so a label could point at a field on another tab; buffet
   rows would have blocked deleting a test shop. Both fixed and pinned by tests.
 - Restaurant templates: 55 → 65 (nine categories). Each buffet example is checked against its own Excel formula.
+
+**Full-system recheck of `10.157`–`10.178` (2026-12-23; branch only, nothing deployed).** Every finding, its test and what is
+unproven: [full-system-recheck-2026-12-23.md](architecture/full-system-recheck-2026-12-23.md).
+- **Paying or refunding twice:** Web, Desktop and Mobile now repeat the first request with its key when an answer was lost, for
+  sales, deposits, receipt returns, no-receipt returns and drawer actions. A changed form asks first; a wrong PIN keeps the key.
+- **Buffet and prices:** a buffet head is sold only through its package; an active product cannot fall to 0 baht by clearing a pack
+  price; an unpriced, switched-off size is no longer quoted.
+- **Payroll (`10.180`):** split shifts earn OT, a mistaken rate can be voided, branch managers see only their own branches.
+- **Campaigns:** opt-out, consent and control group follow a customer merge.
+- **Purchasing:** confirmed suggestions and orders without a branch count as goods on the way.
+- **Chat:** a restaurant table request needs the customer's yes to a server summary.

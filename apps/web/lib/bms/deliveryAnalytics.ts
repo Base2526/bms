@@ -1,5 +1,6 @@
 import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { pgDateText } from "./pgDate";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
@@ -339,7 +340,7 @@ export async function getDeliveryProviderAnalytics(input: {
       providers: rows,
       trend: trend.rows.map((row) => ({
         provider: row.provider,
-        bucket: row.bucket instanceof Date ? row.bucket.toISOString().slice(0, 10) : String(row.bucket).slice(0, 10),
+        bucket: pgDateText(row.bucket),
         orders: number(row.orders), grossSales: number(row.gross_sales),
         refundAmount: number(row.refund_amount),
         netSales: number(row.gross_sales) - number(row.refund_amount),

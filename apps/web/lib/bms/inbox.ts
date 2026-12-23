@@ -938,6 +938,7 @@ export type AiConversationState = {
   pendingOrderDraft?: import('./orderQuote').OrderQuoteDraft | null;
   /** Server-resolved restaurant request; confirmation revalidates the catalog, never infers lost notes. */
   pendingRestaurantRequest?: import('./restaurantRequestPolicy').RestaurantRequestDraft | null;
+  pendingRestaurantReservation?: import('./restaurantReservationPolicy').RestaurantReservationQuote | null;
   pendingBoardGameReservation?: import('./boardGameReservationPolicy').BoardGameReservationQuote | null;
   pendingBoardGameChatAction?: import('./boardGameChatActionPolicy').BoardGameChatActionQuote | null;
   /** Latest server-rendered numbered menu. Codes have meaning only while its exact prompt is latest. */

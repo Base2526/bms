@@ -8,8 +8,8 @@ rendered. Middleware generates a fresh nonce, puts the CSP on both the request
 theme/JSON-LD scripts receive the same nonce. Script policy does not allow
 `unsafe-inline`; `unsafe-eval` is development-only. Styles still permit inline
 CSS because Ant Design and existing components inject styles at runtime.
-`connect-src` lists the configured GraphQL HTTP and realtime WebSocket endpoints and analytics
-hosts. It does not infer the public host from Next's internal bind address.
+`connect-src` lists the configured GraphQL HTTP and realtime WebSocket endpoints analytics
+hosts, and the Google and Facebook sign-in endpoints. It does not infer the public host from Next's internal bind address.
 Only HTTPS GraphQL origins are admitted in production; HTTP is accepted for
 local development. Relative GraphQL URLs remain covered by `'self'`.
 `img-src` and `media-src` retain
@@ -25,7 +25,8 @@ its own `frame-ancestors 'self'` policy, and the printable tax report has its ow
 `next.config.js` without preserving those route-specific policies.
 
 `Referrer-Policy` is `no-referrer` on admin, checkout, POS, kiosk, booking-token,
-and tax-invoice documents. Public marketing pages use
+and tax-invoice documents. `/admin/login` is the exception: Google Identity Services refuses a page
+that hides its origin, so it sends the origin only. Public marketing pages use
 `strict-origin-when-cross-origin`. `Permissions-Policy` allows camera,
 microphone, geolocation, USB, fullscreen, and screen wake lock for the same
 origin because POS scanning, nearby search, printing, and displays use them.

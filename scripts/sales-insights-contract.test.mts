@@ -448,3 +448,40 @@ test("verified gross profit remains answerable while net profit remains unverifi
   assert.equal((await run("กำไรขั้นต้นเท่าไร")).reply, "กำไรขั้นต้น 50 บาท");
   assert.doesNotMatch((await run("กำไรสุทธิเท่าไร")).reply, /กำไรสุทธิ 50/);
 });
+
+async function financialReply(question: string, reply: string, tool?: BmsTool) {
+  let round = 0;
+  return (await __toolLoopTest.run({ tenantId: "tenant-a", system: "test", messages: [{ role: "user", content: question }],
+    tools: tool ? [tool] : [], execCtx: { tenantId: "tenant-a", surface: "staff", actor: "fixture@example.invalid",
+      ctx: { scope: "admin", admin: { id: "123" }, __bmsPerms: new Set(["report.view", "payment.refund"]) } } }, {
+    resolveCredentials: async () => ({ apiKey: "test-only", model: "test-model", provider: "anthropic", baseUrl: "https://example.invalid", source: "byok", usageEventId: "test-usage" }),
+    recordProviderAttempt: async () => undefined, finalizeUsage: async () => undefined,
+    auditAttempt: async () => undefined, reportFailure: async () => undefined,
+    callProvider: async () => tool && ++round === 1
+      ? { stop_reason: "tool_use", content: [{ type: "tool_use", id: "fixture-call", name: tool.name, input: {} }], usage: { input_tokens: 1, output_tokens: 1 } }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: reply }], usage: { input_tokens: 1, output_tokens: 1 } },
+  })).reply;
+}
+const fixtureTool = (name: string, execute: BmsTool["execute"]): BmsTool => ({ name, surfaces: ["staff"], permission: null,
+  description: "Fixture", inputSchema: { type: "object", properties: {} }, execute }) as BmsTool;
+
+test("a how-to answer from a verified guide is not replaced by the missing-figures notice", async () => {
+  const guide = fixtureTool("search_system_guides", async () => ({ ok: true, data: { guides: [{ steps: ["เปิด /admin/tax"], faq: "ภาษีมูลค่าเพิ่ม 7%" }] } }));
+  const answer = "เปิดหน้า /admin/tax เลือกเดือน แล้วกดดาวน์โหลด ภาษีมูลค่าเพิ่มคือ 7%";
+  assert.equal(await financialReply("ออกรายงานภาษีขายจากหน้าไหน", answer, guide), answer);
+  assert.match(await financialReply("ดูยอดขายจากหน้าไหน", "เปิด /admin/reports เดือนนี้ขายได้ 987654321", guide), /ตรวจ.*ไม่ได้/);
+  assert.match(await financialReply("เดือนนี้ยอดขายเท่าไร", "ยอดขายดีมาก", guide), /ตรวจ.*ไม่ได้/);
+  assert.match(await financialReply("ดูยอดขายจากหน้าไหน", "เปิด /admin/reports"), /ตรวจ.*ไม่ได้/, "no guide was read");
+});
+
+test("a pending refund proposal and a supported refund lookup keep their own answer", async () => {
+  const refund: BmsTool = { sensitive: true, ...fixtureTool("refund_fixture", async () => ({ ok: true, proposal: { tool: "refund_fixture", mutation: "bmsRefund",
+    args: { orderId: "8812", amount: 1500 }, summary: "คืนเงิน 1,500 บาท ออเดอร์ 8812" } })) };
+  const answer = "เตรียมคำขอคืนเงิน 1,500 บาท ของออเดอร์ 8812 แล้ว กรุณาตรวจและกดยืนยัน";
+  assert.equal(await financialReply("คืนเงินออเดอร์ 8812", answer, refund), answer);
+  assert.match(await financialReply("คืนเงินออเดอร์ 8812", "คืนเงิน 9,999 บาทแล้ว", refund), /ตรวจ.*ไม่ได้/);
+  const payments = fixtureTool("list_payments", async () => ({ ok: true, data: { payments: [{ orderId: "8812", status: "REFUNDED", amount: 1500 }] } }));
+  const found = "ออเดอร์ 8812 คืนเงินแล้ว 1,500 บาท";
+  assert.equal(await financialReply("ออเดอร์ไหนคืนเงินแล้วบ้าง", found, payments), found);
+  assert.match(await financialReply("กำไรเดือนนี้", "กำไร 1,500 บาท", payments), /ตรวจ.*ไม่ได้/, "payments are not evidence of profit");
+});

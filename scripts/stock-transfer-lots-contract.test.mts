@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "../apps/web/node_modules/typescript/lib/typescript.js";
+import { pgDateText } from "../apps/web/lib/bms/pgDate.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFile(new URL(path, root), "utf8");
@@ -14,6 +15,7 @@ async function loadLotsModule() {
   const exported: any = {};
   new Function("require", "exports", code)((name: string) => {
     if (name === "@/lib/db") return { query: async () => ({ rows: [] }) };
+    if (name === "./pgDate") return { pgDateText };
     if (name === "./lotQuality") {
       return {
         usableLotSql: () => "true",

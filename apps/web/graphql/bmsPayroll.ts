@@ -6,7 +6,7 @@ import { getTenantId } from "@/lib/bms/tenant";
 import {
   addPayrollHoliday, addPayrollRate, approvePayrollRuleSet, approvePayrollRun, computePayrollRun, confirmPayrollTimeEntry,
   createPayrollRuleSet, importRosterTimeEntries, payrollWorkspace, recordPayrollTimeEntry, removePayrollHoliday,
-  voidPayrollRun, voidPayrollTimeEntry,
+  voidPayrollRate, voidPayrollRun, voidPayrollTimeEntry,
 } from "@/lib/bms/payroll";
 
 const actor = (ctx: any) => String(requireAuth(ctx).author_id);
@@ -33,6 +33,7 @@ export const bmsPayrollResolvers = {
     bmsCreatePayrollRuleSet: command("payroll.manage", createPayrollRuleSet),
     bmsApprovePayrollRuleSet: command("payroll.approve", approvePayrollRuleSet),
     bmsAddPayrollRate: command("payroll.manage", addPayrollRate),
+    bmsVoidPayrollRate: command("payroll.manage", voidPayrollRate),
     bmsAddPayrollHoliday: command("payroll.manage", addPayrollHoliday),
     bmsRemovePayrollHoliday: command("payroll.manage", removePayrollHoliday),
     bmsRecordPayrollTimeEntry: command("payroll.manage", recordPayrollTimeEntry),

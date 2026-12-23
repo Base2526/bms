@@ -86,6 +86,19 @@ const LOCKED_TITLE: Record<Section, string> = {
   get SUPPORT() { return posText("สถานะระบบ"); },
 };
 
+class ResendDeclined extends Error {}
+type SameRequest = <T extends object>(input: T) => Promise<T>;
+/** Kept outside the screen: leaving it must not turn a retry into a second payout. */
+const attempts = new Map<string, { idempotencyKey: string; unanswered: boolean; body?: Record<string, unknown> }>();
+const confirmResend = () => new Promise<boolean>(resolve => Alert.alert(
+  posText("รายการครั้งก่อนยังไม่ได้รับผล"),
+  posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งรายการเดิมและคีย์เดิมเพื่อตรวจผล ไม่ใช้จำนวนหรือเหตุผลที่เพิ่งแก้"),
+  [
+    { text: posText("ยกเลิก"), style: 'cancel', onPress: () => resolve(false) },
+    { text: posText("ยืนยัน"), onPress: () => resolve(true) },
+  ],
+  { cancelable: false },
+));
 class BusinessResultError extends Error {}
 
 /**
@@ -145,7 +158,6 @@ export default function OperationsScreen({
   const [actualAmount, setActualAmount] = useState('');
   const [tableCount, setTableCount] = useState('12');
   const [evidenceRef, setEvidenceRef] = useState('');
-  const operationKeys = useRef<Record<string, string>>({});
   const operationInFlight = useRef(false);
   const {
     qrSubmissions,
@@ -311,27 +323,50 @@ export default function OperationsScreen({
   };
   const run = async (
     key: string,
-    action: (idempotencyKey?: string) => Promise<void>,
+    action: (idempotencyKey: string | undefined, same: SameRequest) => Promise<void>,
     refresh?: () => Promise<unknown>,
     idempotencyPrefix?: string,
   ) => {
     if (!credentials || operationInFlight.current) return;
     operationInFlight.current = true;
-    const idempotencyKey = idempotencyPrefix
-      ? (operationKeys.current[key] ??= createIdempotencyKey(idempotencyPrefix))
-      : undefined;
+    // Another cashier is another request: the server checks who sent it.
+    const slot = [session?.branch.id, credentials.cashierUserId, key].join(':');
+    let attempt = idempotencyPrefix ? attempts.get(slot) : undefined;
+    if (idempotencyPrefix && !attempt) {
+      const newKey = createIdempotencyKey(idempotencyPrefix);
+      attempt = { idempotencyKey: newKey, unanswered: false };
+      attempts.set(slot, attempt);
+    }
+    let edited = false;
+    const same: SameRequest = async input => {
+      if (!attempt) return input;
+      const { pin, approverPin: approval, ...body } = input as Record<string, unknown>;
+      if (attempt.unanswered && attempt.body) {
+        edited = JSON.stringify(attempt.body) !== JSON.stringify(body);
+        if (edited && !(await confirmResend())) throw new ResendDeclined();
+        // The PINs are what was typed now, or one typo would block the retry for good.
+        return { ...input, ...attempt.body, pin, ...('approverPin' in input ? { approverPin: approval } : {}) };
+      }
+      attempt.body = body;
+      return input;
+    };
     setWorking(key);
     try {
-      await action(idempotencyKey);
-      if (idempotencyPrefix) delete operationKeys.current[key];
+      await action(attempt?.idempotencyKey, same);
+      attempts.delete(slot);
+      if (edited) Alert.alert(
+        posText("รายการครั้งก่อนบันทึกแล้ว"),
+        posText("รายการที่เพิ่งแก้ยังไม่ได้ส่ง ตรวจสอบก่อนทำรายการใหม่"),
+      );
       // The command has committed; a failed read must not invite another cash/stock action.
       if (refresh) await refresh().catch(() => undefined);
     } catch (cause) {
-      if (
-        idempotencyPrefix &&
-        (cause instanceof BusinessResultError || isDecidedRejection(cause))
-      ) {
-        delete operationKeys.current[key];
+      if (cause instanceof ResendDeclined) return;
+      if (attempt) {
+        // A wrong PIN says nothing about an earlier attempt whose answer never came.
+        if (cause instanceof BusinessResultError || (isDecidedRejection(cause) && !attempt.unanswered))
+          attempts.delete(slot);
+        else attempt.unanswered = true;
       }
       Alert.alert(
         posText("ทำรายการไม่สำเร็จ"),
@@ -535,10 +570,10 @@ export default function OperationsScreen({
               onPress={() =>
                 run(
                   'blind-return',
-                  async idempotencyKey => {
+                  async (idempotencyKey, same) => {
                     const response = await blindReturn({
                       variables: {
-                        input: {
+                        input: await same({
                           ...inputCredentials,
                           idempotencyKey: idempotencyKey!,
                           reason: reason.trim(),
@@ -554,7 +589,7 @@ export default function OperationsScreen({
                               unitRefund: Number(amount),
                             },
                           ],
-                        },
+                        }),
                       },
                     });
                     ensure(response.data?.bmsPosBlindReturn, ['RETURNED']);
@@ -595,10 +630,10 @@ export default function OperationsScreen({
                     onPress={() =>
                       run(
                         'deposit-add-' + item.id,
-                        async idempotencyKey => {
+                        async (idempotencyKey, same) => {
                           const response = await depositAction({
                             variables: {
-                              input: {
+                              input: await same({
                                 ...inputCredentials,
                                 action: 'add',
                                 orderId: item.orderId,
@@ -611,7 +646,7 @@ export default function OperationsScreen({
                                 reason: null,
                                 customerNote: null,
                                 dueAt: null,
-                              },
+                              }),
                             },
                           });
                           ensure(response.data?.bmsPosDeposit, ['TAKEN']);
@@ -758,10 +793,10 @@ export default function OperationsScreen({
                   onPress={() =>
                     run(
                       'expense-' + source,
-                      async idempotencyKey => {
+                      async (idempotencyKey, same) => {
                         const response = await expenseAction({
                           variables: {
-                            input: {
+                            input: await same({
                               ...inputCredentials,
                               action: 'create',
                               idempotencyKey: idempotencyKey!,
@@ -784,7 +819,7 @@ export default function OperationsScreen({
                                   : evidenceRef.trim(),
                               expenseId: null,
                               actualAmount: null,
-                            },
+                            }),
                           },
                         });
                         ensure(response.data?.bmsPosExpense, ['RECORDED']);
@@ -808,10 +843,10 @@ export default function OperationsScreen({
               onPress={() =>
                 run(
                   'expense-advance',
-                  async idempotencyKey => {
+                  async (idempotencyKey, same) => {
                     const response = await expenseAction({
                       variables: {
-                        input: {
+                        input: await same({
                           ...inputCredentials,
                           action: 'create',
                           idempotencyKey: idempotencyKey!,
@@ -831,7 +866,7 @@ export default function OperationsScreen({
                           receiptRef: evidenceRef.trim() || null,
                           expenseId: null,
                           actualAmount: null,
-                        },
+                        }),
                       },
                     });
                     ensure(response.data?.bmsPosExpense, ['RECORDED']);
@@ -854,10 +889,10 @@ export default function OperationsScreen({
                   onPress={() =>
                     run(
                       'petty-owner',
-                      async idempotencyKey => {
+                      async (idempotencyKey, same) => {
                         const response = await expenseAction({
                           variables: {
-                            input: {
+                            input: await same({
                               ...inputCredentials,
                               action: 'fund',
                               idempotencyKey: idempotencyKey!,
@@ -875,7 +910,7 @@ export default function OperationsScreen({
                               receiptRef: null,
                               expenseId: null,
                               actualAmount: null,
-                            },
+                            }),
                           },
                         });
                         ensure(response.data?.bmsPosExpense, ['FUNDED']);
@@ -896,10 +931,10 @@ export default function OperationsScreen({
                   onPress={() =>
                     run(
                       'petty-business',
-                      async idempotencyKey => {
+                      async (idempotencyKey, same) => {
                         const response = await expenseAction({
                           variables: {
-                            input: {
+                            input: await same({
                               ...inputCredentials,
                               action: 'fund',
                               idempotencyKey: idempotencyKey!,
@@ -917,7 +952,7 @@ export default function OperationsScreen({
                               receiptRef: null,
                               expenseId: null,
                               actualAmount: null,
-                            },
+                            }),
                           },
                         });
                         ensure(response.data?.bmsPosExpense, ['FUNDED']);
@@ -958,10 +993,10 @@ export default function OperationsScreen({
                       onPress={() =>
                         run(
                           'expense-settle-' + item.id,
-                          async idempotencyKey => {
+                          async (idempotencyKey, same) => {
                             const response = await expenseAction({
                               variables: {
-                                input: {
+                                input: await same({
                                   ...inputCredentials,
                                   action: 'settle',
                                   idempotencyKey: idempotencyKey!,
@@ -979,7 +1014,7 @@ export default function OperationsScreen({
                                   receiptRef: evidenceRef.trim() || null,
                                   expenseId: item.id,
                                   actualAmount: Number(actualAmount),
-                                },
+                                }),
                               },
                             });
                             ensure(response.data?.bmsPosExpense, ['SETTLED']);
@@ -1034,12 +1069,12 @@ export default function OperationsScreen({
                   onPress={() =>
                     run(
                       'ar-collect',
-                      async idempotencyKey => {
+                      async (idempotencyKey, same) => {
                         const account = arAccount.data?.bmsPosArAccount.account;
                         if (!account) return;
                         const response = await collectAr({
                           variables: {
-                            input: {
+                            input: await same({
                               ...inputCredentials,
                               accountId: account.id,
                               amount: Number(amount),
@@ -1047,7 +1082,7 @@ export default function OperationsScreen({
                               reference: null,
                               note: reason.trim() || null,
                               idempotencyKey: idempotencyKey!,
-                            },
+                            }),
                           },
                         });
                         ensure(response.data?.bmsPosCollectAr, ['RECEIVED']);

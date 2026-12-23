@@ -15,6 +15,7 @@
 import type { PoolClient } from "pg";
 import { query } from "@/lib/db";
 import { usableLotSql, inheritQualityHold } from "./lotQuality";
+import { pgDateText } from "./pgDate";
 
 export type InventoryLot = {
   id: string;
@@ -35,8 +36,7 @@ function toISO(v: unknown): string {
 }
 
 function toDate(v: unknown): string | null {
-  if (v == null) return null;
-  return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+  return v == null ? null : pgDateText(v);
 }
 
 function mapLot(r: any): InventoryLot {

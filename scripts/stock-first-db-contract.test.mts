@@ -12,8 +12,12 @@ import {
   type OpeningPostResult,
 } from "../apps/web/lib/bms/openingStock.ts";
 import { resolvePosScan } from "../apps/web/lib/bms/pos.ts";
+import { createOrder } from "../apps/web/lib/bms/orders.ts";
+import { deleteProductPack, listProductPacks, upsertProductPack } from "../apps/web/lib/bms/productPacks.ts";
+import { checkStock } from "../apps/web/lib/bms/stock.ts";
+import { getGoLiveReadiness } from "../apps/web/lib/bms/goLiveReadiness.ts";
 import { publishProduct } from "../apps/web/lib/bms/productConfiguration.ts";
-import { adjustStock, getProductBySku, listLowStock, listProducts, setReorderPoint, upsertProduct } from "../apps/web/lib/bms/products.ts";
+import { adjustStock, getProductBySku, listLowStock, listProducts, listSellableProducts, resolveSellableProduct, setReorderPoint, upsertProduct } from "../apps/web/lib/bms/products.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { ALL_TOOLS } from "../apps/web/lib/bms/tools/catalog.ts";
 
@@ -314,4 +318,75 @@ test("work with its own records keeps its menu even with no sale, order or custo
   await query(`INSERT INTO bms_inventory_policies (tenant_id, product_sku, size, safety_stock_days, lead_time_days) VALUES ($1, 'FAKE', 'STD', 5, 5)`, [fresh.id]);
   await query(`INSERT INTO bms_restaurant_launch_plans (tenant_id, title, created_by) VALUES ($1, 'FAKE plan', $2)`, [fresh.id, fresh.actor]);
   assert.deepEqual(await effective(), ["PROCUREMENT", "INSIGHTS", "POS", "CRM"]);
+});
+
+const SURFACES = ["RETAIL_POS", "CUSTOMER_AI", "PUBLIC_STOREFRONT", "ONLINE_ORDER"];
+/** Two sizes priced only through their own base unit, as the product form saves them. */
+async function sizedProduct(sku: string) {
+  await upsertProduct(shop.id, { sku, name: `FAKE ${sku}`, price: 0, selling_price_unset: true, variant_codes: ["A", "B"] } as any, shop.actor);
+  for (const [size, price] of [["A", 40], ["B", 55]] as const) {
+    const base = (await listProductPacks(shop.id, sku)).find((pack) => pack.size === size && pack.isBase);
+    await upsertProductPack(shop.id, { id: base?.id, productSku: sku, size, packCode: base?.packCode ?? "BASE", unitName: "ชิ้น", baseQty: 1, price, isBase: true });
+    await adjustStock(shop.id, sku, size, 10, "FAKE count", shop.actor, shop.actor, shop.branches[0]);
+  }
+  await upsertProduct(shop.id, { sku, name: `FAKE ${sku}`, price: 0, selling_price_unset: true, variant_codes: ["A", "B"], sales_surfaces: SURFACES } as any, shop.actor);
+  const ready = await publishProduct(shop.id, sku, shop.actor);
+  assert.equal(ready.ready, true, JSON.stringify(ready.blockers));
+  return async (size: string) => (await listProductPacks(shop.id, sku)).find((pack) => pack.size === size && pack.isBase)!;
+}
+const order = (channel: string, sku: string, size: string, extra: Record<string, unknown> = {}) => createOrder({
+  tenantId: shop.id, channel, customerRef: "FAKE-customer", locationId: shop.branches[0], items: [{ sku, size, qty: 1 }], ...extra } as any);
+
+test("a size on sale cannot lose its price through its unit", async () => {
+  const base = await sizedProduct("FAKE-SIZED");
+  const pack = await base("A");
+  await assert.rejects(upsertProductPack(shop.id, { ...pack, price: null }), /ราคา/);
+  await assert.rejects(upsertProductPack(shop.id, { ...pack, active: false }), /ราคา/);
+  await assert.rejects(deleteProductPack(shop.id, pack.id), /ราคา/);
+  assert.equal((await base("A")).price, 40);
+  await upsertProductPack(shop.id, { ...pack, price: 42 });
+  assert.equal((await base("A")).price, 42);
+
+  // A product that is not on sale may still be edited freely.
+  await query(`UPDATE bms_products SET active = FALSE WHERE tenant_id = $1 AND sku = 'FAKE-SIZED'`, [shop.id]);
+  await upsertProductPack(shop.id, { ...pack, price: null });
+});
+
+test("a switched-off size is neither quoted nor ordered by a customer", async () => {
+  const base = await sizedProduct("FAKE-OFFSIZE");
+  await query(`UPDATE bms_product_variants SET active = FALSE WHERE tenant_id = $1 AND product_sku = 'FAKE-OFFSIZE' AND code = 'A'`, [shop.id]);
+  await upsertProductPack(shop.id, { ...(await base("A")), price: null });
+
+  const listed = (await listSellableProducts(shop.id, { search: "FAKE-OFFSIZE", locationId: shop.branches[0] })).items[0];
+  assert.deepEqual(listed.availableSizes.map((item) => [item.size, item.price]), [["B", 55]]);
+  assert.equal(listed.price, 55);
+  assert.equal(listed.availableTotal, 10);
+  assert.equal(Number((await resolveSellableProduct(shop.id, "FAKE-OFFSIZE"))?.price), 55);
+  for (const size of [null, "A"]) {
+    const stockAnswer = await checkStock(shop.id, "FAKE-OFFSIZE", size, shop.branches[0]) as any;
+    assert.equal(stockAnswer.status, "SIZE_UNKNOWN");
+    assert.deepEqual(stockAnswer.sizes.map((item: any) => [item.size, item.price]), [["B", 55]]);
+  }
+  const read = (await ALL_TOOLS.find((tool: any) => tool.name === "get_product")!
+    .execute({ sku: "FAKE-OFFSIZE" }, { tenantId: shop.id, surface: "customer" } as any) as any).data;
+  assert.equal(read.price, 55);
+  assert.equal((await order("line", "FAKE-OFFSIZE", "A")).status, "NOT_FOUND");
+  assert.equal((await order("line", "FAKE-OFFSIZE", "B")).status, "CREATED");
+});
+
+test("an order never takes a product with no price as 0 baht, but a branch price of 0 is a price", async () => {
+  await product(shop, "FAKE-LEGACY");
+  await adjustStock(shop.id, "FAKE-LEGACY", "STD", 5, "FAKE count", shop.actor, shop.actor, shop.branches[0]);
+  // Rows saved before the unit check existed: on sale, no price.
+  await query(`UPDATE bms_products SET active = TRUE WHERE tenant_id = $1 AND sku = 'FAKE-LEGACY'`, [shop.id]);
+  await query(`INSERT INTO bms_product_sales_surfaces (tenant_id, product_sku, surface, enabled) VALUES ($1, 'FAKE-LEGACY', 'CUSTOMER_AI', TRUE), ($1, 'FAKE-LEGACY', 'ONLINE_ORDER', TRUE)
+               ON CONFLICT DO NOTHING`, [shop.id]);
+  const refused = await order("line", "FAKE-LEGACY", "STD") as any;
+  assert.equal(refused.status, "INVALID_ITEM");
+  assert.match(refused.reason, /ยังไม่ได้ตั้งราคาขาย/, "staff and customers read this text as it is");
+  const catalog = (await getGoLiveReadiness(shop.id, new Set(["product.view"]))).find((check) => check.code === "CATALOG");
+  assert.notEqual(catalog?.status, "PASS", "an unpriced product on sale is not ready");
+
+  await query(`UPDATE bms_products SET selling_price_unset = FALSE WHERE tenant_id = $1 AND sku = 'FAKE-LEGACY'`, [shop.id]);
+  assert.equal((await order("line", "FAKE-LEGACY", "STD")).status, "CREATED", "0 baht the shop chose is still a price");
 });

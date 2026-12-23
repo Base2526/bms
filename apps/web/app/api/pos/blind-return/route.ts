@@ -27,7 +27,6 @@ async function handlePOST(req: NextRequest) {
   const device = await authenticatePosDevice(req.headers.get("x-pos-device-token") ?? "");
   if (!device) return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
   const shift = await getOpenPosShift(device.tenantId, device.id);
-  if (!shift) return NextResponse.json({ error: "ยังไม่ได้เปิดกะ" }, { status: 409 });
 
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const cashierUserId = typeof body.cashierUserId === "string" ? body.cashierUserId.trim() : "";
@@ -61,7 +60,8 @@ async function handlePOST(req: NextRequest) {
   const result = await blindReturnPosSale({
     tenantId: device.tenantId,
     deviceId: device.id,
-    shiftId: shift.id,
+    // null still lets a retry find the return it already saved before the shift closed.
+    shiftId: shift?.id ?? null,
     actorUserId: actor.userId,
     approvedByUserId: approver.userId,
     reason: typeof body.reason === "string" ? body.reason : "",
@@ -75,7 +75,7 @@ async function handlePOST(req: NextRequest) {
     : result.status === "SHIFT_NOT_OPEN" ? 409
     : result.status === "NOT_ENOUGH_CASH" ? 409
     : 400;
-  return NextResponse.json(result, { status });
+  return NextResponse.json(result.status === "SHIFT_NOT_OPEN" ? { ...result, error: "ยังไม่ได้เปิดกะ" } : result, { status });
 }
 
 export const POST = withRouteErrorLog("POST /api/pos/blind-return", handlePOST);

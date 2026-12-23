@@ -142,7 +142,7 @@ async function reserve(stock: number | null, lots: any[], qty: number, failMovem
   const quality = load("lotQuality", { "./operationQualityDispatch": {} });
   const service = load("stock", {
     "@/lib/db": { getClient: async () => client }, "./tenant": { beginTenantTx: async () => {} },
-    "./lotQuality": quality, "./locations": {}, "./products": {}, "./productPacks": {},
+    "./lotQuality": quality, "./locations": {}, "./products": {}, "./productPacks": {}, "./tenantQuery": {},
     "./movements": { recordMovement: async () => { if (failMovement) throw new Error("movement failed"); movements++; } },
   });
   try {
@@ -204,7 +204,8 @@ function restockHarness(usable: number, options: { failAudit?: boolean; hiddenPr
         subscriptionInserted = true;
         return rows([{ id: "subscription" }]);
       }
-      if (sql.includes("SELECT status, completed_at")) return rows();
+      if (/SELECT status FROM bms_restock_subscriptions[\s\S]*FOR UPDATE/.test(sql)) return rows([{ status: "READY_TO_NOTIFY" }]);
+      if (sql.includes("AS recent")) return rows();
       if (sql.includes("INSERT INTO bms_restock_deliveries")) { attempts++; return rows([{ id: "delivery", attempt_no: 1 }]); }
       if (sql.includes("SELECT COUNT(*)")) return rows([{ total: 1 }]);
       if (sql.includes("SELECT s.id")) return rows([{ id: "subscription" }]);

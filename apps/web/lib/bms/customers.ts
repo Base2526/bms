@@ -901,6 +901,32 @@ export async function mergeCustomers(tenantId: string, keepId: string, mergeId: 
           )`,
       [tenantId, mergeId, keepId]
     );
+    // The campaign message follows its case, or the purchases it led to stop being counted. A second
+    // message in the same month stays with the merged record, which can no longer be contacted.
+    await client.query(
+      `UPDATE bms_retention_campaign_recipients source
+          SET customer_id = $3, updated_at = now()
+        WHERE source.tenant_id = $1 AND source.customer_id = $2
+          AND NOT EXISTS (
+            SELECT 1 FROM bms_retention_campaign_recipients destination
+             WHERE destination.tenant_id = $1 AND destination.customer_id = $3
+               AND destination.period_key = source.period_key
+          )`,
+      [tenantId, mergeId, keepId]
+    );
+    // Consent moves with the LINE chat that holds it, unless the kept customer already has a decision.
+    // An opt-out on either record still wins through followup_opt_out below.
+    await client.query(
+      `UPDATE bms_retention_marketing_consents source
+          SET customer_id = $3
+        WHERE source.tenant_id = $1 AND source.customer_id = $2
+          AND NOT EXISTS (
+            SELECT 1 FROM bms_retention_marketing_consents destination
+             WHERE destination.tenant_id = $1 AND destination.customer_id = $3
+               AND destination.channel = source.channel
+          )`,
+      [tenantId, mergeId, keepId]
+    );
     await client.query(
       `UPDATE bms_customer_coupon_wallet destination
           SET state = source.state,
