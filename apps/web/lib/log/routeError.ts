@@ -53,7 +53,7 @@ function posAttemptId(routeName: string, args: unknown[]): string | null {
 }
 
 /** Routes whose exception text can quote a PIN, a kiosk URL, a cart or a payment. */
-const EVIDENCE_ONLY_ROUTE = /(?:GET|POST|PUT|PATCH|DELETE) \/api\/(?:pos\/|bms\/(?:restaurant|retail)-kiosk)/;
+const EVIDENCE_ONLY_ROUTE = /(?:GET|POST|PUT|PATCH|DELETE) \/api\/(?:pos\/|bms\/(?:(?:restaurant|retail)-kiosk|kiosk-diagnostics))/;
 
 function safeErrorText(value: unknown, max = 2_000): string | null {
   if (value == null) return null;

@@ -47,6 +47,11 @@ class RestaurantKioskApi(private val transport: KioskTransport,
         catch (_: UnknownHostException) { throw KioskApiError("DNS_ERROR") }
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
         catch (_: IOException) { throw KioskApiError("NETWORK") }
+        return try { checked(reply) }
+            catch (error: KioskApiError) { throw KioskApiError(error.code, reply.status) }
+    }
+
+    private fun checked(reply: HttpReply): JSONObject {
         if (reply.status == 401) throw KioskApiError("AUTHENTICATION")
         if (reply.status == 403) throw KioskApiError("PERMISSION")
         if (reply.status == 429) throw KioskApiError("RATE_LIMITED")

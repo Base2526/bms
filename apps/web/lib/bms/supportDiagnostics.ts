@@ -141,6 +141,10 @@ function safeContext(value: unknown): Record<string, unknown> {
   for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
     if (!ALLOWED_CONTEXT_KEYS.has(key)) continue;
     if (typeof raw === "boolean") output[key] = raw;
+    else if (key === "nativeCode" && typeof raw === "number") {
+      // Shells report it as a number or as text; stored as text either way.
+      if (Number.isInteger(raw) && Math.abs(raw) <= 9999) output[key] = String(raw);
+    }
     else if (typeof raw === "number" && Number.isFinite(raw) && (
       key === "httpStatus" ? Number.isInteger(raw) && raw >= 100 && raw <= 599
       : key === "durationMs" ? raw >= 0 && raw <= 120_000

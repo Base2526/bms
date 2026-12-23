@@ -48,6 +48,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayInputStream
+import java.time.ZoneId
 import java.util.concurrent.Executors
 
 /** Native device shell. The Web service owns every proposal, price, POS action and receipt. */
@@ -68,6 +69,7 @@ class KioskActivity : ComponentActivity() {
     private val lanPrinter = KioskLanPrinter()
     private val allowedOrigins = KioskUrlPolicy.originsForBuild(if (BuildConfig.DEBUG) BuildConfig.DEBUG_ORIGIN else "")
     private lateinit var store: SecureConfigStore
+    private lateinit var diagnostics: KioskDiagnostics
     private lateinit var root: FrameLayout
     private var config: KioskConfig? = null
     @Volatile private var guest: WebView? = null // shouldInterceptRequest also runs off the UI thread.
@@ -85,12 +87,14 @@ class KioskActivity : ComponentActivity() {
         override fun run() {
             if (session.screen == Screen.GUEST && foreground && guestPresent())
                 verifySaved(false, coverWhileChecking = false)
+            diagnostics.flush()
             handler.postDelayed(this, 15_000)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        diagnostics = KioskDiagnostics.get(this) // First, so a crash in the rest of startup is noted.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -101,12 +105,11 @@ class KioskActivity : ComponentActivity() {
             override fun handleOnBackPressed() { /* No guest history or OS exit. */ }
         })
         try {
-            config = store.read()
+            config = synchronized(configLock) { store.read() }
+            pointDiagnostics()
             reviewGate.onColdStart(config != null)
             if (config == null) showSetup() else showReview()
-        } catch (_: KioskConfigError) {
-            showRecovery("STORAGE")
-        }
+        } catch (_: KioskConfigError) { storageFailed() }
         handler.postDelayed(heartbeat, 15_000)
     }
 
@@ -150,6 +153,32 @@ class KioskActivity : ComponentActivity() {
         super.onUserInteraction()
         nativeGuest?.onInteraction()
     }
+
+    private fun pointDiagnostics() {
+        val saved = config ?: return
+        KioskUrlPolicy.parse(saved.url, allowedOrigins)?.let { diagnostics.configure(it, saved.credential) }
+    }
+    private fun storageFailed() {
+        diagnostics.record(KioskFaultSource.STORAGE, "KIOSK_STORAGE")
+        showRecovery("STORAGE")
+    }
+    private fun lockTaskFailed() {
+        diagnostics.record(KioskFaultSource.LOCK_TASK, "KIOSK_LOCK_TASK_REQUIRED")
+        showRecovery("DPC_REQUIRED")
+    }
+    private fun pageFault(code: String, httpStatus: Int? = null, nativeCode: Int? = null) =
+        diagnostics.record(KioskFaultSource.PAGE, code,
+            KioskFaultDetails(httpStatus = httpStatus, nativeCode = nativeCode))
+    private fun pageUnavailable() {
+        pageFault("KIOSK_PAGE_UNAVAILABLE")
+        showRecovery("PAGE_UNAVAILABLE")
+    }
+    private fun navigationBlocked() {
+        pageFault("KIOSK_PAGE_BLOCKED")
+        showRecovery("NAVIGATION")
+    }
+    private fun guestOpened() = diagnostics.recovered(KioskFaultSource.APP, KioskFaultSource.RENDERER,
+        KioskFaultSource.PAGE, KioskFaultSource.STORAGE, KioskFaultSource.LOCK_TASK)
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
     private fun guestPresent(): Boolean = guest != null || nativeGuest != null
@@ -404,7 +433,7 @@ class KioskActivity : ComponentActivity() {
                 credentialInput.text.clear()
                 val ticket = session.move(Screen.VERIFYING)
                 panel("กำลังตรวจสอบ", "ตรวจ URL, เครื่อง และ PIN กับ BMS…")
-                runTask(ticket, Screen.VERIFYING, {
+                runTask(ticket, Screen.VERIFYING, KioskFaultSource.SETUP, {
                     val status = api.status(parsed, token)
                     if (!status.pinConfigured) throw KioskApiError("NO_PIN")
                     val binding = api.bind(parsed, token, status.pinVersion)
@@ -430,15 +459,37 @@ class KioskActivity : ComponentActivity() {
                 if (fromMaintenance && SystemClock.elapsedRealtime() >= maintenanceDeadline) {
                     verifySaved(true); return@button
                 }
-                try {
-                    if (config != proposal) printerStore.clear() // A new pairing must not retain another branch's printer.
-                    store.write(proposal)
-                    config = proposal
-                    maintenanceDeadline = 0L
-                    showReview()
-                } catch (_: Exception) { showRecovery("STORAGE") }
+                savePairing(proposal)
             })
             column.addView(button("ยกเลิก", secondary = true) { showSetup(fromMaintenance = fromMaintenance) })
+        }
+    }
+
+    /** The diagnostic queue must start a new pairing on disk before a different URL or credential is saved. */
+    private fun savePairing(proposal: KioskConfig) {
+        val previous = config
+        session.move(Screen.VERIFYING)
+        panel("กำลังบันทึก")
+        worker.execute {
+            val saved = try {
+                synchronized(configLock) { // A recreated activity waits here instead of reading the old pairing.
+                    if (worker.isShutdown) return@execute
+                    if (previous != proposal) printerStore.clear() // A new pairing must not retain another branch's printer.
+                    if (previous?.url != proposal.url || previous.credential != proposal.credential)
+                        diagnostics.startPairing()
+                    store.write(proposal)
+                }
+                true
+            } catch (_: Exception) { false }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (saved) config = proposal
+                pointDiagnostics()
+                if (!saved) { storageFailed(); return@runOnUiThread }
+                // Also after a pause during the save: review keeps the guest closed until POS check and PIN.
+                maintenanceDeadline = 0L
+                showReview()
+            }
         }
     }
 
@@ -448,7 +499,10 @@ class KioskActivity : ComponentActivity() {
         if (reviewGate.required) { showReview(); return }
         if (freshGuest) maintenanceDeadline = 0L
         val saved = config ?: run { showSetup(); return }
-        val parsed = KioskUrlPolicy.parse(saved.url, allowedOrigins) ?: run { showRecovery("BINDING"); return }
+        val parsed = KioskUrlPolicy.parse(saved.url, allowedOrigins) ?: run {
+            diagnostics.record(KioskFaultSource.DEVICE, "KIOSK_BINDING")
+            showRecovery("BINDING"); return
+        }
         val existing = !freshGuest && guestPresent()
         val ticket = session.move(Screen.VERIFYING)
         when (verificationPresentation(existing, coverWhileChecking)) {
@@ -459,7 +513,7 @@ class KioskActivity : ComponentActivity() {
                 panel("กำลังตรวจสอบเครื่อง", "ตรวจสิทธิ์เครื่องและ URL กับ BMS…")
             }
         }
-        runTask(ticket, Screen.VERIFYING, {
+        runTask(ticket, Screen.VERIFYING, KioskFaultSource.DEVICE, {
             val status = api.status(parsed, saved.credential)
             if (!status.pinConfigured) throw KioskApiError("NO_PIN")
             if (status.pinVersion != saved.pinVersion) throw KioskApiError("PIN_CHANGED")
@@ -489,7 +543,7 @@ class KioskActivity : ComponentActivity() {
                                 web.reload()
                                 scheduleGuestLoadTimeout(web, guestLoadEpoch)
                             }
-                        } catch (_: Exception) { showRecovery("PAGE_UNAVAILABLE") }
+                        } catch (_: Exception) { pageUnavailable() }
                     }
                     ValidatedPageAction.STAFF_REVIEW -> coverGuest(
                         "หน้า Kiosk โหลดล้มเหลว ให้พนักงานตรวจรหัสคำขอใน POS ก่อนเริ่มจอใหม่")
@@ -511,12 +565,12 @@ class KioskActivity : ComponentActivity() {
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val admission = guestAdmission(BuildConfig.DEBUG, dpm.isLockTaskPermitted(packageName),
             personalTestConsent)
-        if (admission == GuestAdmission.BLOCKED) { showRecovery("DPC_REQUIRED"); return }
+        if (admission == GuestAdmission.BLOCKED) { lockTaskFailed(); return }
         if (admission == GuestAdmission.MANAGED) {
-            try { startLockTask() } catch (_: Exception) { showRecovery("DPC_REQUIRED"); return }
+            try { startLockTask() } catch (_: Exception) { lockTaskFailed(); return }
             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_LOCKED) {
-                showRecovery("DPC_REQUIRED"); return
+                lockTaskFailed(); return
             }
         }
         session.move(Screen.GUEST)
@@ -540,7 +594,7 @@ class KioskActivity : ComponentActivity() {
             root.setPadding(0, 0, 0, 0)
         }
         if (url.workflow == "restaurant") {
-            val credential = config?.credential ?: run { showRecovery("STORAGE"); return }
+            val credential = config?.credential ?: run { storageFailed(); return }
             if (admission == GuestAdmission.MANAGED) {
                 ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
                     val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -551,7 +605,8 @@ class KioskActivity : ComponentActivity() {
             }
             val native = RestaurantKioskGuest(this, url, worker, KioskAttemptStore(this),
                 onStaff = { confirmMaintenance() }, onRevoked = { showRecovery("URL_UNAVAILABLE") },
-                api = RestaurantKioskApi(HttpsKioskTransport(1_048_576), credential))
+                api = RestaurantKioskApi(HttpsKioskTransport(1_048_576), credential),
+                diagnostics = diagnostics)
             nativeGuest = native
             guestPageState = GuestPageState.READY // Native UI has its own visible loading/error states.
             if (admission == GuestAdmission.PERSONAL_TEST) {
@@ -568,13 +623,15 @@ class KioskActivity : ComponentActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT))
             } else root.addView(native.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT))
-            try { native.start() } catch (_: KioskConfigError) { showRecovery("STORAGE"); return }
+            try { native.start() } catch (_: KioskConfigError) {
+                diagnostics.record(KioskFaultSource.ORDER_STORAGE, "KIOSK_STORAGE")
+                showRecovery("STORAGE"); return
+            }
+            guestOpened()
             return
         }
         val bound = url.value
-        val web = try { WebView(this) } catch (_: Exception) {
-            showRecovery("PAGE_UNAVAILABLE"); return
-        }
+        val web = try { WebView(this) } catch (_: Exception) { pageUnavailable(); return }
         guest = web
         guestPageState = GuestPageState.LOADING
         guestLoadEpoch += 1
@@ -612,7 +669,7 @@ class KioskActivity : ComponentActivity() {
                 if (guest !== web) return true
                 val target = request.url.toString()
                 if (request.isForMainFrame && !GuestNavigationPolicy.allowTopLevel(target, url)) {
-                    runOnUiThread { if (guest === web) showRecovery("NAVIGATION") }
+                    runOnUiThread { if (guest === web) navigationBlocked() }
                     return true
                 }
                 return !GuestNavigationPolicy.allowResource(target, url)
@@ -622,10 +679,10 @@ class KioskActivity : ComponentActivity() {
                     "text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
             override fun onPageStarted(view: WebView?, target: String?, favicon: android.graphics.Bitmap?) {
                 if (guest === web && (target == null || !GuestNavigationPolicy.allowTopLevel(target, url))) {
-                    view?.stopLoading(); showRecovery("NAVIGATION")
+                    view?.stopLoading(); navigationBlocked()
                 } else if (guest === web && guestPageState == GuestPageState.READY) {
                     view?.stopLoading()
-                    showRecovery("PAGE_UNAVAILABLE")
+                    pageUnavailable()
                 } else if (guest === web) {
                     awaitingPageStart = false
                 }
@@ -638,6 +695,7 @@ class KioskActivity : ComponentActivity() {
                 handler.cancel()
                 if (guest === web && GuestNavigationPolicy.coverForSslError(error?.url, view?.url, url)) {
                     guestPageState = guestPageState.onMainFrameFailure()
+                    pageFault("KIOSK_TLS")
                     coverGuest("ใบรับรอง HTTPS ไม่ถูกต้อง กรุณาเรียกพนักงาน")
                 }
             }
@@ -648,6 +706,7 @@ class KioskActivity : ComponentActivity() {
                     // A WebView document status has no authenticated API error code. The
                     // separate device/URL check decides whether the binding is revoked.
                     guestPageState = guestPageState.onMainFrameFailure()
+                    pageFault("KIOSK_PAGE_UNAVAILABLE", httpStatus = response.statusCode)
                     coverGuest("หน้า Kiosk ใช้งานไม่ได้ กรุณาเรียกพนักงาน")
                 }
             }
@@ -655,11 +714,15 @@ class KioskActivity : ComponentActivity() {
                                          error: android.webkit.WebResourceError?) {
                 if (guest === web && request.isForMainFrame) {
                     guestPageState = guestPageState.onMainFrameFailure()
+                    pageFault("KIOSK_PAGE_NETWORK", nativeCode = error?.errorCode)
                     coverGuest("เครือข่ายขัดข้อง กรุณาเรียกพนักงาน")
                 }
             }
             override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
-                if (guest === web) showRecovery("PAGE_UNAVAILABLE")
+                if (guest === web) {
+                    diagnostics.record(KioskFaultSource.RENDERER, "KIOSK_RENDERER_CRASHED")
+                    showRecovery("PAGE_UNAVAILABLE")
+                }
                 return true
             }
         }
@@ -684,7 +747,7 @@ class KioskActivity : ComponentActivity() {
             rightMargin = dp(16)
         })
         coverGuest("กำลังเปิดเมนู…", allowRetry = false)
-        try { web.loadUrl(bound) } catch (_: Exception) { showRecovery("PAGE_UNAVAILABLE") }
+        try { web.loadUrl(bound) } catch (_: Exception) { pageUnavailable() }
         scheduleGuestLoadTimeout(web, guestLoadEpoch)
     }
 
@@ -692,6 +755,7 @@ class KioskActivity : ComponentActivity() {
         handler.postDelayed({
             if (guest === web && guestLoadEpoch == epoch && guestPageState == GuestPageState.LOADING) {
                 guestPageState = GuestPageState.FAILED_INITIAL
+                pageFault("KIOSK_PAGE_TIMEOUT")
                 coverGuest("หน้า Kiosk ยังไม่แสดงเนื้อหา กรุณาเรียกพนักงาน")
             }
         }, 15_000)
@@ -705,15 +769,17 @@ class KioskActivity : ComponentActivity() {
                     return@evaluateJavascript
                 if (it == "true") {
                     guestPageState = GuestPageState.READY
+                    guestOpened()
                     if (session.screen == Screen.GUEST && foreground) uncoverGuest()
                 } else if (attempt < 20) {
                     handler.postDelayed({ checkVisibleGuestContent(web, epoch, attempt + 1) }, 500)
                 } else {
                     guestPageState = GuestPageState.FAILED_INITIAL
+                    pageFault("KIOSK_PAGE_BLANK")
                     coverGuest("หน้า Kiosk ว่างเปล่า กรุณาเรียกพนักงาน")
                 }
             }
-        } catch (_: Exception) { showRecovery("PAGE_UNAVAILABLE") }
+        } catch (_: Exception) { pageUnavailable() }
     }
 
     private fun confirmMaintenance() {
@@ -766,9 +832,9 @@ class KioskActivity : ComponentActivity() {
                 reviewGate.acknowledgePosReview()
                 val ticket = session.move(Screen.VERIFYING)
                 panel("กำลังตรวจ PIN")
-                runTask(ticket, Screen.VERIFYING, { api.verifyPin(parsed, saved.credential, value) },
+                runTask(ticket, Screen.VERIFYING, KioskFaultSource.PIN, { api.verifyPin(parsed, saved.credential, value) },
                     { version ->
-                        if (version != saved.pinVersion) showRecovery("PIN_CHANGED")
+                        if (version != saved.pinVersion) pinChanged()
                         else if (reviewGate.completeAfterVerifiedPin()) verifySaved(true)
                         else showReview()
                     }, { code ->
@@ -790,6 +856,11 @@ class KioskActivity : ComponentActivity() {
             column.addView(pin)
             column.addView(continueButton)
         }
+    }
+
+    private fun pinChanged() {
+        diagnostics.record(KioskFaultSource.PIN, "KIOSK_PIN_CHANGED")
+        showRecovery("PIN_CHANGED")
     }
 
     private fun showPin(error: String = "") {
@@ -814,9 +885,9 @@ class KioskActivity : ComponentActivity() {
                 }
                 val ticket = session.move(Screen.VERIFYING)
                 panel("กำลังตรวจ PIN")
-                runTask(ticket, Screen.VERIFYING, { api.verifyPin(parsed, saved.credential, value) },
+                runTask(ticket, Screen.VERIFYING, KioskFaultSource.PIN, { api.verifyPin(parsed, saved.credential, value) },
                     { version ->
-                        if (version != saved.pinVersion) showRecovery("PIN_CHANGED")
+                        if (version != saved.pinVersion) pinChanged()
                         else showMaintenance(fromVerifiedPin = true)
                     }, { code ->
                         if (code == "REVOKED") showRecovery(code)
@@ -853,6 +924,7 @@ class KioskActivity : ComponentActivity() {
                                 verifySaved(true); return@setPositiveButton
                             }
                             KioskAttemptStore(this).clear()
+                            diagnostics.close(KioskFaultSource.ORDER) // Staff settled it in POS, not this device.
                             verifySaved(true)
                         }.show()
                 })
@@ -862,12 +934,37 @@ class KioskActivity : ComponentActivity() {
                 else showSetup(fromMaintenance = true)
             })
             column.addView(button("ตั้งค่าเครื่องพิมพ์ใบเสร็จ") { showPrinterSettings() })
+            column.addView(button("ดูบันทึกปัญหาของเครื่อง", secondary = true) { showDiagnostics() })
         }
         handler.postDelayed({
             if (maintenanceDeadline > 0L && session.screen in setOf(Screen.MAINTENANCE, Screen.PRINTER, Screen.SETUP, Screen.VERIFYING) &&
                 SystemClock.elapsedRealtime() >= maintenanceDeadline)
                 verifySaved(true)
         }, (maintenanceDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+    }
+
+    /** Stays on Screen.MAINTENANCE, so the PIN deadline and the lock on pause apply unchanged. */
+    private fun showDiagnostics() {
+        if (!foreground || SystemClock.elapsedRealtime() >= maintenanceDeadline) { verifySaved(true); return }
+        val ticket = session.move(Screen.MAINTENANCE)
+        panel("บันทึกปัญหาของเครื่อง", "เก็บเฉพาะเวลาและรหัสปัญหา ไม่มีรายการสั่งซื้อ ข้อมูลลูกค้า URL หรือ PIN") { column ->
+            val summary = label("กำลังอ่านบันทึก…", 16f)
+            val list = label("", 13f)
+            column.addView(summary)
+            column.addView(list)
+            column.addView(button("กลับหน้าดูแลจอ") { if (session.isCurrent(ticket, Screen.MAINTENANCE)) showMaintenance() })
+            diagnostics.snapshot { snapshot, failure -> runOnUiThread {
+                if (!isDestroyed && session.isCurrent(ticket, Screen.MAINTENANCE)) {
+                    summary.text = listOfNotNull(
+                        "รอส่ง ${snapshot.pending} · server ไม่รับ ${snapshot.rejected} · ตกหล่น ${snapshot.dropped}",
+                        if (snapshot.otherPairing > 0) "ก่อนจับคู่ปัจจุบัน ${snapshot.otherPairing} รายการ (ไม่ส่ง)" else null,
+                        failure?.let { "ส่งครั้งล่าสุดไม่สำเร็จ: $it" },
+                        if (snapshot.storageFailed) "บันทึกลงเครื่องไม่ได้ รายการอาจหายเมื่อปิดแอป" else null,
+                    ).joinToString("\n")
+                    list.text = snapshot.text(ZoneId.systemDefault()).ifEmpty { "ยังไม่มีปัญหาที่บันทึกไว้" }
+                }
+            } }
+        }
     }
 
     private fun showPrinterSettings() {
@@ -924,14 +1021,14 @@ class KioskActivity : ComponentActivity() {
                 if (proposal == null) { status.text = "กรุณากรอก IPv4 ภายใน, พอร์ต 1024–65535 และกระดาษ 58/80 มม."; return@button }
                 status.text = "กำลังตรวจสถานะเครื่องพิมพ์…"
                 worker.execute {
-                    val result = try { lanPrinter.check(proposal); null }
-                    catch (error: KioskPrinterException) { error.message ?: "เชื่อมต่อไม่ได้" }
-                    catch (_: Exception) { "เชื่อมต่อไม่ได้" }
+                    val result = try { lanPrinter.check(proposal); diagnostics.recovered(KioskFaultSource.PRINTER); null }
+                    catch (error: KioskPrinterException) { printerFault(error.state); error.message ?: "เชื่อมต่อไม่ได้" }
+                    catch (_: Exception) { printerFault(KioskPrinterState.UNAVAILABLE); "เชื่อมต่อไม่ได้" }
                     runOnUiThread {
                         if (!isDestroyed && foreground && session.isCurrent(ticket, Screen.PRINTER)) {
                             if (result == null) {
                                 try { printerStore.write(proposal); status.text = "พร้อม · บันทึกเครื่องพิมพ์แล้ว" }
-                                catch (_: Exception) { status.text = "เครื่องพิมพ์พร้อม แต่บันทึกการตั้งค่าไม่ได้" }
+                                catch (_: Exception) { printerStorageFault(); status.text = "เครื่องพิมพ์พร้อม แต่บันทึกการตั้งค่าไม่ได้" }
                             } else status.text = result
                         }
                     }
@@ -940,16 +1037,19 @@ class KioskActivity : ComponentActivity() {
             column.addView(button("พิมพ์ใบทดสอบ") {
                 if (!foreground || !session.isCurrent(ticket, Screen.PRINTER)) return@button
                 val current = printerStore.read()
-                if (current == null) { status.text = "ตรวจและบันทึกเครื่องพิมพ์ก่อน"; return@button }
+                if (current == null) {
+                    diagnostics.record(KioskFaultSource.PRINTER, "KIOSK_PRINTER_NOT_CONFIGURED")
+                    status.text = "ตรวจและบันทึกเครื่องพิมพ์ก่อน"; return@button
+                }
                 if (KioskPrinterConfig.parse(host.text.toString(), port.text.toString(), width) != current) {
                     status.text = "ข้อมูลบนจอเปลี่ยนแล้ว กรุณาตรวจและบันทึกก่อนพิมพ์ทดสอบ"
                     return@button
                 }
                 status.text = "กำลังส่งใบทดสอบ…"
                 worker.execute {
-                    val result = try { lanPrinter.printTest(current); "ส่งข้อมูลแล้ว กรุณาตรวจกระดาษที่เครื่องพิมพ์" }
-                    catch (error: KioskPrinterException) { error.message ?: "ไม่ทราบผลพิมพ์" }
-                    catch (_: Exception) { "ไม่ทราบผลพิมพ์ กรุณาตรวจกระดาษก่อนพิมพ์ซ้ำ" }
+                    val result = try { lanPrinter.printTest(current); diagnostics.recovered(KioskFaultSource.PRINTER); "ส่งข้อมูลแล้ว กรุณาตรวจกระดาษที่เครื่องพิมพ์" }
+                    catch (error: KioskPrinterException) { printerFault(error.state); error.message ?: "ไม่ทราบผลพิมพ์" }
+                    catch (_: Exception) { printerFault(KioskPrinterState.UNKNOWN_PRINT); "ไม่ทราบผลพิมพ์ กรุณาตรวจกระดาษก่อนพิมพ์ซ้ำ" }
                     runOnUiThread { if (!isDestroyed && foreground && session.isCurrent(ticket, Screen.PRINTER)) status.text = result }
                 }
             })
@@ -959,11 +1059,15 @@ class KioskActivity : ComponentActivity() {
                     printerStore.clear()
                     host.setText(""); port.setText("9100")
                     status.text = "ยังไม่ตั้งค่า"
-                } catch (_: Exception) { status.text = "ลบการตั้งค่าไม่ได้ กรุณาแจ้งผู้ดูแล" }
+                } catch (_: Exception) { printerStorageFault(); status.text = "ลบการตั้งค่าไม่ได้ กรุณาแจ้งผู้ดูแล" }
             })
             column.addView(button("กลับหน้าดูแลจอ") { if (session.isCurrent(ticket, Screen.PRINTER)) showMaintenance() })
         }
     }
+
+    private fun printerFault(state: KioskPrinterState) =
+        diagnostics.record(KioskFaultSource.PRINTER, KioskDiagnosticContract.codeForPrinter(state))
+    private fun printerStorageFault() = diagnostics.record(KioskFaultSource.PRINTER, "KIOSK_STORAGE")
 
     private fun showRecovery(code: String, operatorView: Boolean = false) {
         val customerFacing = !operatorView && guestPresent()
@@ -1116,17 +1220,31 @@ class KioskActivity : ComponentActivity() {
         else -> "ตรวจสอบ Kiosk ไม่สำเร็จ ($code)"
     }
 
-    private fun <T> runTask(ticket: Long, expected: Screen, work: () -> T,
+    private fun <T> runTask(ticket: Long, expected: Screen, source: KioskFaultSource, work: () -> T,
                             success: (T) -> Unit, failure: (String) -> Unit) {
         worker.execute {
+            val startedAt = SystemClock.elapsedRealtime()
             try {
                 val result = work()
-                runOnUiThread { if (!isDestroyed && session.isCurrent(ticket, expected)) success(result) }
+                runOnUiThread { if (!isDestroyed && session.isCurrent(ticket, expected)) {
+                    diagnostics.recovered(source)
+                    if (source == KioskFaultSource.DEVICE) diagnostics.deviceVerified()
+                    success(result)
+                } }
             } catch (error: KioskApiError) {
-                runOnUiThread { if (!isDestroyed && session.isCurrent(ticket, expected)) failure(error.code) }
+                val durationMs = SystemClock.elapsedRealtime() - startedAt
+                runOnUiThread { if (!isDestroyed && session.isCurrent(ticket, expected)) {
+                    diagnostics.recordApiError(source, error, durationMs)
+                    failure(error.code)
+                } }
             } catch (_: Exception) {
-                runOnUiThread { if (!isDestroyed && session.isCurrent(ticket, expected)) failure("SERVER") }
+                runOnUiThread { if (!isDestroyed && session.isCurrent(ticket, expected)) {
+                    diagnostics.record(source, "KIOSK_UNKNOWN_ERROR")
+                    failure("SERVER")
+                } }
             }
         }
     }
+
+    private companion object { val configLock = Any() }
 }

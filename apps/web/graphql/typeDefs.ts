@@ -737,6 +737,8 @@ export const typeDefs = /* GraphQL */ `
     actorKind: String!
     actorLabel: String
     actorRole: String
+    """Set for kiosk events only."""
+    deviceLabel: String
     deviceId: ID
     locationId: ID
     actorId: String
@@ -748,6 +750,8 @@ export const typeDefs = /* GraphQL */ `
   }
 
   input BmsPosDeviceDiagnosticFilter {
+    """pos (default) or kiosk. The two kinds of device are never listed together."""
+    deviceType: String
     deviceId: ID
     from: String
     to: String
