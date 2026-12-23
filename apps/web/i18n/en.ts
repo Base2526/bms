@@ -7304,6 +7304,7 @@ const en = {
     credit_correct_value: "Correct value",
     credit_difference: "Difference (VAT inclusive)",
     credit_difference_before_vat: "Difference before VAT",
+    credit_rounding: "Cash rounding",
     credit_exempt: "VAT-exempt portion",
     credit_vat: "VAT on the difference",
     print_credit: "Print / Save PDF",

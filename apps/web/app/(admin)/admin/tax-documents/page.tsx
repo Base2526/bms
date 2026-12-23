@@ -94,7 +94,7 @@ const Q_CREDIT_NOTE = gql`
       original { docNo docType issueDate }
       lines { name size qty unit amount }
       originalValue previouslyCredited correctValue difference differenceBeforeVat
-      exemptAmount vatAmount vatRate
+      exemptAmount vatAmount roundingAmount vatRate
     }
   }
 `;
@@ -716,6 +716,7 @@ export default function TaxDocumentsPage() {
               {total(t("admin_tax_documents.credit_difference_before_vat"), baht(note.differenceBeforeVat))}
               {note.exemptAmount > 0 && total(t("admin_tax_documents.credit_exempt"), baht(note.exemptAmount))}
               {total(`${t("admin_tax_documents.credit_vat")} ${note.vatRate}%`, baht(note.vatAmount))}
+              {note.roundingAmount !== 0 && total(t("admin_tax_documents.credit_rounding"), baht(note.roundingAmount))}
               <div style={{ borderTop: "1px solid #111", paddingTop: 8 }}>
                 {total(t("admin_tax_documents.credit_difference"), baht(note.difference), true)}
               </div>
