@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
-import { loadPermissions, requirePermission } from "@/lib/bms/permissions";
+import { hasBusinessModules, loadPermissions, requirePermission } from "@/lib/bms/permissions";
 import { FishIntakeError, fishIntakePreview, listFishIntakes, saveFishIntake,
   type FishIntakeInput, type FishIntakeKind } from "@/lib/bms/fishIntake";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -13,7 +13,7 @@ async function handleGET() {
   if (!auth.ok) return NextResponse.json({error:auth.status===401?"unauthorized":"forbidden"},{status:auth.status});
   const perms=await loadPermissions(auth.ctx);
   const kinds:FishIntakeKind[]=[];
-  if (perms.has("purchase.view")) kinds.push("HISTORICAL","LIVE");
+  if (perms.has("purchase.view")&&await hasBusinessModules(auth.ctx,["PROCUREMENT"])) kinds.push("HISTORICAL","LIVE");
   if (perms.has("inventory.count")) kinds.push("OPENING");
   if (!kinds.length) return NextResponse.json({error:"forbidden"},{status:403});
   return NextResponse.json({items:await listFishIntakes(auth.tenantId,String(auth.adminId),30,kinds)});

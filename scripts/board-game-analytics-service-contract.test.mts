@@ -183,7 +183,7 @@ test("real resolvers enforce RBAC, server-derived identity, cost disclosure and 
   const graphqlSource = readFileSync(new URL("../apps/web/graphql/bmsBoardGameAnalytics.ts", import.meta.url), "utf8");
   const graphqlCompiled = ts.transpileModule(graphqlSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   let permissions = new Set<string>();
-  let serviceCalls = 0;
+  let serviceCalls = 0, posOpen = false;
   let domainError: Error | null = null;
   let lastArgs: any[] = [];
   const deps: Record<string, any> = {
@@ -192,6 +192,10 @@ test("real resolvers enforce RBAC, server-derived identity, cost disclosure and 
     "@/lib/bms/tenant": { getTenantId: () => tenant },
     "@/lib/bms/permissions": {
       loadPermissions: async () => permissions,
+      requireBusinessModules: async (_ctx: any, modules: string[]) => {
+        assert.deepEqual(modules, ["POS"]);
+        if (!posOpen) throw new Error("MODULE_CLOSED");
+      },
       requirePermission: async (_ctx: any, permission: string) => { if (!permissions.has(permission)) throw new Error("FORBIDDEN"); },
     },
     "@/lib/bms/boardGameAnalytics": {
@@ -209,6 +213,10 @@ test("real resolvers enforce RBAC, server-derived identity, cost disclosure and 
   await assert.rejects(resolvers.Mutation.bmsUpsertBoardGameBranchHours(null, { input: {} }, {}), /FORBIDDEN/);
   assert.equal(serviceCalls, 0);
   permissions = new Set(["report.view"]);
+  await assert.rejects(resolvers.Query.bmsBoardGameAnalytics(null, { input }, {}), /MODULE_CLOSED/);
+  await assert.rejects(resolvers.Query.bmsBoardGameBranchHours(null, { locationId: location }, {}), /MODULE_CLOSED/);
+  assert.equal(serviceCalls, 0);
+  posOpen = true;
   const result = await resolvers.Query.bmsBoardGameAnalytics(null, { input }, { tenantId: "forged-client-scope" });
   assert.equal(result.status, "OK"); assert.equal(lastArgs[0], tenant); assert.equal(lastArgs[1], actor);
   assert.deepEqual(lastArgs[4], { includeCosts: false });

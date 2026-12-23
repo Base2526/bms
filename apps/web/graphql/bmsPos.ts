@@ -101,9 +101,7 @@ export const bmsPosResolvers = {
 
     /** ผู้จัดการ PIN ต้องเห็นรายชื่อผู้ที่จะตั้ง PIN ได้; การแก้โหมดบัญชียังใช้ pos.staff.manage */
     async bmsPosStaff(_p: unknown, _a: unknown, ctx: any) {
-      if (!(await loadPermissions(ctx)).has("pos.pin.manage")) {
-        await requirePermission(ctx, "pos.staff.manage");
-      }
+      await requirePermission(ctx, (await loadPermissions(ctx)).has("pos.pin.manage") ? "pos.pin.manage" : "pos.staff.manage");
       return listTenantStaff(getTenantId(ctx));
     },
 
