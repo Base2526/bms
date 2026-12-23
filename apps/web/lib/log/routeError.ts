@@ -12,11 +12,15 @@
 //
 // สิ่งที่ทำ:
 //   1. เขียนลง system_logs (โผล่ที่ /admin/logs · level=error เข้าเงื่อนไข Slack)
-//   2. console.error ไว้เป็นทางถอยตอนฐานเองล่ม — เป็นกรณีเดียวที่ (1) ใช้ไม่ได้
+//   2. บรรทัด JSON ใน stderr ไว้เป็นทางถอยตอนฐานเองล่ม — console.* ใช้ไม่ได้ เพราะ
+//      production build ตัดทิ้งทั้งหมด (removeConsole ใน next.config)
 //   3. ตอบ JSON เสมอ ให้จอมีอะไรอ่าน ไม่ใช่ body ว่าง
 //
 // ไม่ใส่ body/params ลง log: หลาย route ถือ PIN, token, ข้อมูลลูกค้า
 // (writeLogServer redact เฉพาะ key ที่รู้จัก — เชื่อไม่ได้ว่าครอบคลุมทุกฟิลด์)
+//
+// POS และ Kiosk ไม่เก็บข้อความ exception เลย เก็บเฉพาะหลักฐานจาก errorEvidence.ts:
+// ชนิด error, SQLSTATE และตำแหน่งไฟล์:บรรทัด:คอลัมน์ในโค้ดของเรา
 // =============================================================
 
 import "server-only";
@@ -31,7 +35,10 @@ import { ERROR_WINDOW_MS, shouldLog } from "./logThrottle";
 import { isRestaurantCheckError } from "@/lib/bms/restaurantPosErrors";
 import { withScheduledJobTrace } from "@/lib/bms/scheduledJobTrace";
 import { recordRequestMetric } from "@/lib/bms/requestMetrics";
+import { kioskErrorTenant, kioskRequestCredential } from "@/lib/bms/kioskErrorTenant";
 import { sanitizeLogText } from "./sanitize";
+import { errorEvidenceLabel, errorEvidenceStack, errorEvidenceTrail, safeErrorEvidence } from "./errorEvidence";
+import { locateEvidence, writeFaultLine } from "./faultEvidence.server";
 import { safePosAttemptId } from "@pos-core/connectionFailure";
 
 type RouteHandler<Args extends any[]> = (...args: Args) => Promise<Response> | Response;
@@ -45,6 +52,9 @@ function posAttemptId(routeName: string, args: unknown[]): string | null {
   return safePosAttemptId(value);
 }
 
+/** Routes whose exception text can quote a PIN, a kiosk URL, a cart or a payment. */
+const EVIDENCE_ONLY_ROUTE = /(?:GET|POST|PUT|PATCH|DELETE) \/api\/(?:pos\/|bms\/(?:restaurant|retail)-kiosk)/;
+
 function safeErrorText(value: unknown, max = 2_000): string | null {
   if (value == null) return null;
   return sanitizeLogText(value, max);
@@ -54,15 +64,20 @@ async function errorSourceKey(args: unknown[]) {
   const req = args[0] as NextRequest | undefined;
   const posToken = req?.headers?.get?.("x-pos-device-token")?.trim();
   if (posToken) return `pos:${crypto.createHash("sha256").update(posToken).digest("hex").slice(0, 16)}`;
+  // In-memory throttle key only, so one failing kiosk cannot silence another shop's.
+  const kiosk = kioskRequestCredential(req);
+  if (kiosk) return `kiosk:${crypto.createHash("sha256").update(kiosk).digest("hex").slice(0, 16)}`;
   const admin = await verifyAdminSession();
   return admin?.id ? `admin:${admin.id}` : "anonymous";
 }
 
 async function resolveErrorTenant(args: unknown[]) {
   try {
+    const req = args[0] as NextRequest | undefined;
+    // First: an administrator of another shop may be signed in on the browser that shows the kiosk.
+    if (kioskRequestCredential(req)) return await kioskErrorTenant(req);
     const admin = await authorizeAdminRoute(null);
     if (admin.ok) return admin.tenantId;
-    const req = args[0] as NextRequest | undefined;
     const posToken = req?.headers?.get?.("x-pos-device-token")?.trim();
     if (!posToken) return null;
     const { authenticatePosDevice } = await import("@/lib/bms/pos");
@@ -103,23 +118,27 @@ export function withRouteErrorLog<Args extends any[]>(
         constraint: safeErrorText(error?.constraint, 160),
         message: safeErrorText(error?.message),
       };
-      // console เขียนทุกครั้งเสมอ ไม่ throttle — เป็นทางถอยเดียวตอนฐานล่มจนเขียน
-      // system_logs ไม่ได้ และไม่มีต้นทุนอะไรนอกจากบรรทัดใน stdout
       const safeStack = safeErrorText(error?.stack, 12_000);
       const correlationId = posAttemptId(routeName, args);
-      const posRoute = /(?:GET|POST|PUT|PATCH|DELETE) \/api\/pos\//.test(routeName);
+      const evidenceOnly = EVIDENCE_ONLY_ROUTE.test(routeName);
+      const evidence = safeErrorEvidence(error);
+      const label = errorEvidenceLabel(evidence);
+      const trail = errorEvidenceTrail(evidence);
+      // เขียนทุกครั้งเสมอ ไม่ throttle — เป็นทางถอยเดียวตอนฐานล่มจนเขียน system_logs ไม่ได้
+      writeFaultLine("api.route.unhandled", { routeName, error: label, trail, correlationId });
+      // เฉพาะตอน dev: production build ไม่มีบรรทัดนี้
       console.error(`[route] unhandled ${routeName}`, { ...detail, correlationId, stack: safeStack });
 
       // error เดียวกันรัว ๆ (ฐานล่ม → ทุก request พังเหมือนกัน) ไม่ต้องเขียนทุกครั้ง
       // จำนวนครั้งยังนับครบที่ requestMetrics อยู่แล้ว
       const sourceKey = await errorSourceKey(args);
-      if (!shouldLog(`api|${sourceKey}|${routeName}|${detail.code ?? detail.message ?? ""}`, ERROR_WINDOW_MS)) {
+      if (!shouldLog(`api|${sourceKey}|${routeName}|${label}|${trail ?? detail.message ?? ""}`, ERROR_WINDOW_MS)) {
         return errorResponse(detail.message, routeName, args);
       }
 
       // ไม่ await — ถ้าต้นเหตุคือฐานล่ม การรอเขียน log จะหน่วง response เปล่า ๆ
       // (writeLogServer กลืน error ของตัวเองอยู่แล้ว ไม่มีทาง throw กลับมา)
-      void resolveErrorTenant(args).then((tenantId) => writeLogServer(
+      void Promise.all([resolveErrorTenant(args), locateEvidence(evidence)]).then(([tenantId, located]) => writeLogServer(
         "error",
         "api",
         `unhandled error: ${routeName}`,
@@ -128,15 +147,16 @@ export function withRouteErrorLog<Args extends any[]>(
           status: "500",
           routeName,
           correlationId,
-          errorMessage: posRoute ? null : detail.message,
-          stack: posRoute ? null : safeStack,
-          sqlstate: posRoute
-            ? /^[0-9A-Z]{5}$/.test(detail.code ?? "") ? detail.code : null
-            : detail.code,
-          constraint: posRoute ? null : detail.constraint,
+          errorMessage: evidenceOnly ? null : detail.message,
+          stack: evidenceOnly ? errorEvidenceStack(located) : safeStack,
+          sqlstate: evidenceOnly ? evidence.sqlstate : detail.code,
+          errorName: evidence.name,
+          errorCode: evidence.code,
+          faultFrame: located.faultFrame,
+          constraint: evidenceOnly ? null : detail.constraint,
           tenantId,
         }
-      ));
+      )).catch(() => { /* Logging must never change the route's answer. */ });
 
       return errorResponse(detail.message, routeName, args);
     }
@@ -181,23 +201,24 @@ export function withRouteErrorLog<Args extends any[]>(
  * kept: never the message, the request or a bound value.
  */
 export function reportRouteFailure(routeName: string, error: unknown, request?: Request): void {
-  const failure = error as { name?: unknown; code?: unknown; stack?: unknown } | null | undefined;
-  const name = /^[A-Za-z]{1,60}$/.test(String(failure?.name ?? "")) ? String(failure!.name) : "Error";
-  const code = /^[0-9A-Z_]{3,40}$/.test(String(failure?.code ?? "")) ? String(failure!.code) : null;
-  const frames = String(failure?.stack ?? "").split(/\r?\n/)
-    .filter((line) => /^\s+at .*:\d+:\d+\)?$/.test(line)).slice(0, 20).join("\n");
-  const stack = safeErrorText(frames, 4_000) || null;
+  const evidence = safeErrorEvidence(error);
+  const label = errorEvidenceLabel(evidence);
+  const trail = errorEvidenceTrail(evidence);
   const args = request ? [request] : [];
-  console.error(`[route] failed ${routeName}`, { name, code, stack });
+  writeFaultLine("api.route.failed", { routeName, error: label, trail });
   void (async () => {
-    if (!shouldLog(`api-failed|${await errorSourceKey(args)}|${routeName}|${code ?? name}`, ERROR_WINDOW_MS)) return;
+    if (!shouldLog(`api-failed|${await errorSourceKey(args)}|${routeName}|${label}|${trail ?? ""}`, ERROR_WINDOW_MS)) return;
+    const located = await locateEvidence(evidence);
     await writeLogServer("error", "api", `route failed: ${routeName}`, {
       action: "api.route.failed",
       status: "500",
       routeName,
-      errorMessage: code ? `${name} (${code})` : name,
-      stack,
-      sqlstate: code && /^[0-9A-Z]{5}$/.test(code) ? code : null,
+      errorMessage: label,
+      stack: errorEvidenceStack(located),
+      sqlstate: evidence.sqlstate,
+      errorName: evidence.name,
+      errorCode: evidence.code,
+      faultFrame: located.faultFrame,
       tenantId: await resolveErrorTenant(args),
     });
   })().catch(() => { /* Logging must never change the route's answer. */ });

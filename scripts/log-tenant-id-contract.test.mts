@@ -19,6 +19,8 @@ function load(inserts: unknown[][]) {
     "server-only": {},
     "./types": {},
     "./sanitize": sanitize,
+    "./serverRelease": { serverRelease: () => "unknown" },
+    "./errorEvidence": {}, "./faultEvidence.server": {},
     "./alertSlackServer": { maybeAlertSlackForLog: async () => undefined },
     "@/lib/db": {
       query: async (text: string, params: unknown[] = []) => {

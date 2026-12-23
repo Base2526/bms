@@ -1,8 +1,5 @@
 FROM node:24-bookworm-slim
 
-ARG BMS_SOURCE_COMMIT=unknown
-LABEL org.opencontainers.image.revision=$BMS_SOURCE_COMMIT
-
 RUN apt-get update && apt-get install -y \
     python3 \
     make \
@@ -29,6 +26,12 @@ COPY packages/graphql-core ./packages/graphql-core
 WORKDIR /app/apps/ws
 
 ENV NODE_ENV=production
+
+# Last, so a new commit does not rebuild the dependency layers above.
+ARG BMS_SOURCE_COMMIT=unknown
+LABEL org.opencontainers.image.revision=$BMS_SOURCE_COMMIT
+# Readable by the process, so every server log row names the commit it came from.
+ENV BMS_SOURCE_COMMIT=$BMS_SOURCE_COMMIT
 
 EXPOSE 8080
 
