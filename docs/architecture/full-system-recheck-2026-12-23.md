@@ -87,7 +87,7 @@ fails on it.
 | X8 | Two staff could send the same back-in-stock message | `lib/bms/restockSubscriptions.ts` | P2 | a row is claimed before sending | `multi-store-stock` | VERIFIED |
 | X9 | Known npm advisories in build tools | `apps/{mobile,desktop,kiosk-desktop}` | P3 | web and ws have none; the rest need major versions of build tools and were left | `npm audit` | BLOCKED(major upgrades) |
 | X2/X3 | Tenant scope, permissions and audit on new writes | new services of this range | - | no defect found beyond the rows above | source read, `inventory-tenant-scope-contract` | NOT-A-BUG |
-| R-Android | Android Kiosk build and tests | `apps/kiosk-android` | - | not run | - | BLOCKED(no Java on this machine) |
+| R-Android | Android Kiosk build and tests | `apps/kiosk-android` | - | JVM unit tests run later the same day (Java 17 is installed; the earlier note was wrong). No emulator or device run | `:app:testDebugUnitTest`: 74 passed | VERIFIED |
 
 ## Final checks
 
@@ -105,7 +105,7 @@ tests and documents.
 | Desktop and Desktop Kiosk unit tests | 204 and 15 passed |
 | Feature registry, regression inventory, schema readiness, GraphQL SDL | current |
 
-Not run: live-model evals, `isolated-*` browser smokes, packaged Desktop/Kiosk smokes, Android Kiosk (no Java here), real
+Not run: live-model evals, `isolated-*` browser smokes, packaged Desktop/Kiosk smokes, Android Kiosk on an emulator or device, real
 Google/Facebook sign-in, LINE, e-mail, printers, tablets, and any migration on real shop data.
 
 ## Left for the owner
