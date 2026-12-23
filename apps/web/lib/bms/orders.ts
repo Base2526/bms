@@ -2103,8 +2103,8 @@ export async function reorderFromOrder(
   currentIdentity?: CustomerChannelIdentity | null,
   auditConversationId?: string | null
 ): Promise<ReorderResult> {
-  const src = await query<{ channel: Channel; customer_ref: string | null; preferred_carrier: string | null }>(
-    `SELECT channel, customer_ref, preferred_carrier FROM bms_orders WHERE tenant_id = $1 AND id = $2`,
+  const src = await query<{ channel: Channel; customer_ref: string | null; preferred_carrier: string | null; location_id: string | null }>(
+    `SELECT channel, customer_ref, preferred_carrier, location_id FROM bms_orders WHERE tenant_id = $1 AND id = $2`,
     [tenantId, orderId]
   );
   if (src.rowCount === 0) return { status: "SOURCE_NOT_FOUND" };
@@ -2123,6 +2123,8 @@ export async function reorderFromOrder(
     customerRef: targetIdentity.customerRef,
     items,
     editorId,
+    // Staff repeat it in the branch they opened it from, not in the shop's default branch.
+    locationId: editorId ? src.rows[0].location_id : null,
     auditSourceOrderId: orderId,
     auditConversationId,
     // Same customer reordering — keep the carrier they asked for last time.

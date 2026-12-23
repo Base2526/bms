@@ -120,7 +120,8 @@ import { getDashboard } from "../dashboard";
 import { explainInventoryRisk, findInventoryTransferOpportunities, getInventoryForecastAccuracy, getInventoryIntelligence } from "../inventoryIntelligence";
 import { getInventoryAnomalies } from "../inventoryAnomalies";
 import { getSupplierIntelligence } from "../supplierIntelligence";
-import { allowedLocationIdsForUser, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
+import { canAccessRecordBranch, type BranchRecord } from "../recordBranch";
+import { allowedLocationIdsForUser, ORDER_BRANCH_MESSAGES, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
 
 /** Staff report tools follow the user's branch scope; `null` location = the whole shop. */
 async function staffReportLocation(ec: ExecCtx): Promise<{ ok: true; locationId: string | null } | { ok: false; error: string }> {
@@ -2266,6 +2267,11 @@ const listShipmentsTool: BmsTool = {
   description: "Search or list shipments (can be filtered by orderId or status).",
   surfaces: ["staff"],
   permission: "shipping.view",
+/** Staff limited to some branches: the same guard the REST and GraphQL adapters use. */
+const OTHER_BRANCH: ToolResult = { ok: false, error: "ไม่พบรายการนี้ในสาขาที่คุณดูแล" };
+const staffId = (ec: ExecCtx) => String(ec.ctx?.admin?.id ?? "");
+const inStaffBranch = (ec: ExecCtx, record: BranchRecord) => canAccessRecordBranch(ec.tenantId, staffId(ec), record);
+
   inputSchema: {
     type: "object",
     properties: {
@@ -2281,6 +2287,7 @@ const listShipmentsTool: BmsTool = {
       status: enumVal(args, "status", SHIPMENT_STATUSES, false),
       limit: 20,
     });
+      allowedLocationIds: await allowedLocationIdsForUser(ec.tenantId, staffId(ec)),
     return { ok: true, data: { shipments: rows } };
   },
 };
@@ -2296,7 +2303,9 @@ const getShipmentLabelTool: BmsTool = {
     required: ["shipmentId"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const label = await getShipmentLabel(ec.tenantId, reqString(args, "shipmentId"));
+    const shipmentId = reqString(args, "shipmentId");
+    if (!(await inStaffBranch(ec, { shipmentId }))) return OTHER_BRANCH;
+    const label = await getShipmentLabel(ec.tenantId, shipmentId);
     if (!label) return { ok: false, error: "ไม่พบการจัดส่ง" };
     return { ok: true, data: label };
   },
@@ -2322,6 +2331,7 @@ const listPaymentsTool: BmsTool = {
       status: optString(args, "status"),
       limit: 20,
     });
+      allowedLocationIds: await allowedLocationIdsForUser(ec.tenantId, staffId(ec)),
     return { ok: true, data: { payments: rows } };
   },
 };
@@ -2591,12 +2601,18 @@ const createOrderTool: BmsTool = {
       channel,
       entryOrigin: ec.surface === "customer" ? "ONLINE_CUSTOMER" : "STAFF_BACKOFFICE",
       customerRef,
+    let locationId = requestedLocationId;
+    if (ec.surface === "staff") {
+      const branch = await resolveReportLocationScope(ec.tenantId, staffId(ec) || null, requestedLocationId);
+      if (!branch.ok) return { ok: false, error: ORDER_BRANCH_MESSAGES[branch.reason] };
+      locationId = branch.locationId;
+    }
       items,
       editorId: ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,
       auditConversationId: ec.conversationId ?? null,
       couponCode: optString(args, "couponCode") ?? null,
       preferredCarrier: requestedCarrier ?? null,
-      locationId: requestedLocationId,
+      locationId,
       fulfillmentType: enumVal(args, "fulfillmentType", ["DELIVERY", "PICKUP"], false) as "DELIVERY" | "PICKUP" | undefined,
       promisedAt: optString(args, "promisedAt") ?? null,
     });
@@ -2807,6 +2823,7 @@ const submitPaymentTool: BmsTool = {
     const submit = ec.surface === "customer" ? submitPaymentOnce : submitPayment;
     const r = await submit({
       tenantId: ec.tenantId,
+      if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
       orderId,
       method,
       amount: amount ?? null,
@@ -2878,6 +2895,7 @@ const reorderTool: BmsTool = {
   },
 };
 
+    if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
 const createShipmentTool: BmsTool = {
   name: "create_shipment",
   description:
@@ -2902,6 +2920,7 @@ const createShipmentTool: BmsTool = {
       orderId,
       carrier,
       trackingNo: optString(args, "trackingNo") ?? null,
+    if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
       note: optString(args, "note") ?? null,
       actor: ec.actor,
       auditVia: "ai:staff",
@@ -2931,6 +2950,7 @@ const updateTrackingTool: BmsTool = {
       shipmentId,
       { trackingNo: optString(args, "trackingNo") ?? null, carrier: enumVal(args, "carrier", CARRIERS, false) ?? null },
       ec.actor
+    if (!(await inStaffBranch(ec, { shipmentId }))) return OTHER_BRANCH;
     );
     if (ok) await auditWrite(ec, "shipping.update", shipmentId, { kind: "tracking" });
     return { ok: true, data: { updated: ok } };
@@ -2958,6 +2978,7 @@ const setShipmentStatusTool: BmsTool = {
   },
 };
 
+    if (!(await inStaffBranch(ec, { shipmentId }))) return OTHER_BRANCH;
 const createPurchaseOrderTool: BmsTool = {
   name: "create_purchase_order",
   description: "Propose a purchase order (PO) for a supplier. Stock does not move until receiving, and a human must review the forecast/evidence and press Confirm before this PO is created.",
@@ -3155,10 +3176,12 @@ const verifyPaymentSlipTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const v = await verifyPaymentSlip(
-      ec.tenantId, reqString(args, "paymentId"), ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null
+      ec.tenantId, paymentId, ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null
     );
     if (!v) return { ok: false, error: "ไม่พบการชำระเงิน หรือไม่มีสลิปให้ตรวจ" };
     return { ok: true, data: v };
+    const paymentId = reqString(args, "paymentId");
+    if (!(await inStaffBranch(ec, { paymentId }))) return OTHER_BRANCH;
   },
 };
 

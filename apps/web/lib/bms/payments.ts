@@ -11,6 +11,7 @@
 // การยืนยัน/คืนเงินต้องผ่านสิทธิ์ (payment.confirm / payment.refund)
 // =============================================================
 
+import { paymentInBranchesSql } from "./recordBranch";
 import sharp from "sharp";
 import crypto from "crypto";
 import { getClient, query } from "@/lib/db";
@@ -744,7 +745,8 @@ export async function getPayment(tenantId: string, id: string) {
 
 export async function listPayments(
   tenantId: string,
-  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number } = {}
+  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number;
+    allowedLocationIds?: string[] | null } = {}
 ) {
   const limit = Math.min(Math.max(Number(opts.limit ?? 50), 1), 200);
   const offset = Math.max(Number(opts.offset ?? 0), 0);
@@ -787,9 +789,10 @@ export async function listPayments(
           OR COALESCE(verified_by, '') ILIKE '%' || $6 || '%'
           OR COALESCE(note, '') ILIKE '%' || $6 || '%'
         )
+        AND ($7::uuid[] IS NULL OR ${paymentInBranchesSql("$7")})
       ORDER BY created_at DESC
       LIMIT $4 OFFSET $5`,
-    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search]
+    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search, opts.allowedLocationIds ?? null]
   );
   return res.rows;
 }

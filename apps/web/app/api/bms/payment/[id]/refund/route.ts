@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { refundPayment } from "@/lib/bms/payments";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { canAccessRecordBranch } from "@/lib/bms/recordBranch";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -13,6 +14,9 @@ async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
   const id = (await params).id?.trim();
   if (!id) return NextResponse.json({ error: "payment id required" }, { status: 400 });
+  if (!(await canAccessRecordBranch(auth.tenantId, String(auth.adminId), { paymentId: id }))) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
   const ok = await refundPayment(auth.tenantId, id, String(auth.adminId));
   if (!ok) return NextResponse.json({ status: "INVALID_TRANSITION", id }, { status: 409 });
   return NextResponse.json({ ok: true, id });
