@@ -2731,6 +2731,18 @@ export type SchemaBmsGoLiveReadinessCheck = {
   status: Scalars['String']['output'];
 };
 
+export type SchemaBmsHeldOrderEmail = {
+  __typename?: 'BmsHeldOrderEmail';
+  attempts: Scalars['Int']['output'];
+  canResend: Scalars['Boolean']['output'];
+  createdAt: Scalars['String']['output'];
+  errorCode: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  orderId: Scalars['ID']['output'];
+  status: Scalars['String']['output'];
+  statusKey: Scalars['String']['output'];
+};
+
 export type SchemaBmsImprovementAction =
   | 'ACK_STANDARD'
   | 'ASSESS_STANDARD'
@@ -11698,6 +11710,8 @@ export type SchemaMutation = {
   bmsReorderRestaurantAreas: Array<SchemaBmsRestaurantArea>;
   bmsReplaceProductPriceTiers: Array<SchemaBmsProductPriceTier>;
   bmsRequestMoreInformation: SchemaBmsPharmacyAssessment;
+  /** Sends a held status email again; the customer may get it twice. Returns QUEUED, NOT_HELD, EXPIRED or SUPERSEDED */
+  bmsResendOrderStatusEmail: Scalars['String']['output'];
   bmsResetStoreCapability: SchemaBmsStoreCapability;
   bmsRetirePharmacyGuidance: SchemaBmsPharmacyGuidanceTemplate;
   bmsRetryMessage: SchemaBmsSendResult;
@@ -13320,6 +13334,14 @@ export type SchemaMutationBmsRequestMoreInformationArgs = {
 };
 
 
+export type SchemaMutationBmsResendOrderStatusEmailArgs = {
+  confirmed: Scalars['Boolean']['input'];
+  emailId: Scalars['ID']['input'];
+  expectedAttempts: Scalars['Int']['input'];
+  orderId: Scalars['ID']['input'];
+};
+
+
 export type SchemaMutationBmsResetStoreCapabilityArgs = {
   capability: Scalars['String']['input'];
 };
@@ -14793,6 +14815,8 @@ export type SchemaQuery = {
   bmsGenerateInvoice: Maybe<SchemaBmsBusinessDoc>;
   bmsGeneratedReports: Array<SchemaBmsGeneratedReport>;
   bmsGoLiveReadiness: Array<SchemaBmsGoLiveReadinessCheck>;
+  /** Order status emails that will not be sent again by themselves (last 7 days, newest message per order) */
+  bmsHeldOrderEmails: Array<SchemaBmsHeldOrderEmail>;
   bmsImprovementCatalog: Scalars['JSON']['output'];
   bmsImprovementDetail: Scalars['JSON']['output'];
   bmsImprovementForRun: Maybe<Scalars['JSON']['output']>;
@@ -15582,6 +15606,11 @@ export type SchemaQueryBmsGenerateInvoiceArgs = {
 
 export type SchemaQueryBmsGeneratedReportsArgs = {
   limit: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type SchemaQueryBmsHeldOrderEmailsArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
 };
 
 

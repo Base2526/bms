@@ -72,8 +72,13 @@ order-status change. How delivery behaves:
   wait that long.
 - **Refused or not configured:** `FAILED` at once.
 - **Result unknown** (timeout or dropped connection after the request, or a worker that died while
-  sending): `UNKNOWN`, never sent again by itself. There is no staff screen or resend button for these
-  yet.
+  sending): `UNKNOWN`, never sent again by itself.
+- **Staff can send a held message again** from `/admin/orders`. The page lists `UNKNOWN` and `FAILED`
+  messages of the last 7 days (the newest message per order, in the branches the person may see). Reading
+  needs `order.view`. Sending needs `order.cancel` and a confirmation that the customer may get a second
+  copy, and is written to the audit log (`order.email.resend`) in the same transaction. It is refused when
+  the message is older than 24 hours, when the order has a newer status message, or when the message
+  changed since the page was loaded. By default Manager and Sales have `order.cancel`.
 - Skipped, not sent: older than 24 hours, a retry overtaken by a newer status of the same order, or a
   customer whose address is gone. The address and text are read when sending and not stored in the queue.
 - `SENT` means the provider accepted the message, not that it reached the mailbox.

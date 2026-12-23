@@ -49,6 +49,7 @@ test("order list fetches requested child fields once and denies before reads", a
     "@/lib/bms/permissions": { requirePermission: async () => { if (denied) throw new Error("FORBIDDEN"); } },
     "@/lib/bms/tenant": { getTenantId: () => "tenant-a" },
     "@/lib/bms/audit": {},
+    "@/lib/bms/orderNotify": { listHeldOrderEmails: async () => { throw new Error("the order list never reads held emails"); } },
     "@/lib/bms/locations": {},
     "@/lib/auth": { requireAuth: () => ({ author_id: "user-a" }) },
     "graphql/error": { GraphQLError: Error },
