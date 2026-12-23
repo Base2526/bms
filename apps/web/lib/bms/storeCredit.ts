@@ -387,33 +387,33 @@ export async function getStoreCreditOutstanding(tenantId: string): Promise<Store
 
 
 /**
- * คืนเครดิตเข้าบัตรเดิมตามสัดส่วนที่คืนของ (8.9) — ในทรานแซกชันของผู้เรียก
+ * คืนเครดิตเข้าบัตรเดิมเท่าที่การคืนครั้งนี้หักจากการจ่ายด้วยบัตรจริง (8.9) — ในทรานแซกชันของผู้เรียก
  *
  * ใช้กับทางคืนสินค้าของ POS ซึ่งคืนบางส่วนได้หลายครั้งต่อบิล · จึงคีย์ด้วย
  * pos_return_id ไม่ใช่ order_id — คีย์ด้วยบิลจะยอมให้คืนได้ครั้งแรกเท่านั้น
  * แล้วครั้งที่สองเงียบหายไป (ลูกค้าเสียเงินบนบัตรโดยไม่มีสัญญาณ)
  *
- * ratio = ยอดคืนครั้งนี้ ÷ ยอดสุทธิของบิล · ผลรวมทุกครั้งไม่เกิน 1 เพราะทางคืนสินค้า
- * ปฏิเสธการคืนเกินยอดที่จ่ายมาอยู่แล้ว
+ * amount = ส่วนของยอดคืนที่ถูกจัดสรรให้ payment แบบ STORE_CREDIT · ห้ามใช้สัดส่วนของบิล: บิลที่จ่าย
+ * ผสมแล้วคืนเป็นเงินสดจะได้ทั้งเงินสดและเครดิต · แต่ละบัตรได้คืนไม่เกินที่จ่ายไปลบที่คืนไปแล้ว
  */
 export async function reverseCreditForReturnInTx(
   client: PoolClient,
   tenantId: string,
-  args: { orderId: string; posReturnId: string; ratio: number; actorUserId?: string | null }
+  args: { orderId: string; posReturnId: string; amount: number; actorUserId?: string | null }
 ): Promise<number> {
-  const ratio = Math.min(1, Math.max(0, Number(args.ratio)));
-  if (!(ratio > 0)) return 0;
+  let remaining = round2(Number(args.amount));
+  if (!(remaining > 0)) return 0;
 
   const spent = await client.query<{ credit_id: string; amount: string }>(
-    `SELECT credit_id, SUM(amount) AS amount FROM bms_store_credit_ledger
-      WHERE tenant_id = $1 AND order_id = $2 AND kind = 'REDEEM'
-      GROUP BY credit_id`,
+    `SELECT credit_id, -SUM(amount) AS amount FROM bms_store_credit_ledger
+      WHERE tenant_id = $1 AND order_id = $2 AND kind IN ('REDEEM','REVERSE')
+      GROUP BY credit_id ORDER BY credit_id`,
     [tenantId, args.orderId]
   );
 
   let returned = 0;
   for (const row of spent.rows) {
-    const give = round2(Math.abs(Number(row.amount)) * ratio);
+    const give = Math.min(remaining, round2(Number(row.amount)));
     if (give <= 0) continue;
     const ins = await client.query(
       `INSERT INTO bms_store_credit_ledger
@@ -429,6 +429,7 @@ export async function reverseCreditForReturnInTx(
         [tenantId, row.credit_id, give]
       );
       returned += give;
+      remaining = round2(remaining - give);
     }
   }
   return round2(returned);

@@ -767,6 +767,11 @@ export const MIGRATIONS: Migration[] = [
     needs: ["voided_at", "voided_by", "void_reason"].map(name => ({ kind: "column" as const, table: "bms_payroll_employee_rates", name })),
   },
   {
+    file: "10.183__bms_payment_received_shift.sql",
+    impact: "Every shift report, shift close and drawer check reads which shift received a payment: no register can close a shift, and no deposit can be taken",
+    needs: [{ kind: "column", table: "bms_payments", name: "received_shift_id" }],
+  },
+  {
     file: "10.181__bms_order_status_email_outbox.sql",
     impact: "Orders still change status, but no customer is emailed about it: every status email is queued in this table first",
     needs: [

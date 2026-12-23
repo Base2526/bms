@@ -101,7 +101,7 @@ async function handlePOST(req: NextRequest) {
         })
       : await addToDeposit({
           tenantId: device.tenantId, orderId, amount, method, actorUserId: auth.userId,
-          locationId: device.locationId,
+          locationId: device.locationId, shiftId: shift.id,
           idempotencyKey,
         });
     return NextResponse.json(result, { status: result.status === "TAKEN" ? 200 : 400 });
