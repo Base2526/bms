@@ -163,6 +163,18 @@ test("one report answers where, what, which release, how wide and with what outc
   assert.match(cut.output, /groups=9/);
 });
 
+test("an attempt id pairs a device and a server row of the same shop only", async () => {
+  await query("DELETE FROM system_logs");
+  await query("DELETE FROM bms_support_events");
+  const attempt = randomUUID();
+  await log({ route: "POST /api/pos/sale", shop: shops[0], attempt, meta: { errorName: "TypeError", faultFrame: "apps/web/lib/a.ts:1:1" } });
+  await event({ shop: shops[1], device: randomUUID(), action: "graphql.MobilePosSale", attempt, context: { errorCode: "INTERNAL_SERVER_ERROR" } });
+  const { report } = await collect();
+  assert.match(sectionOf(report, "S1."), /devices that reported the same attempt: 0/);
+  assert.match(sectionOf(report, "D1."), /Same attempt in the server log: 0/);
+  assert.match(report, /Also in the server log: 0/);
+});
+
 test("the login can read and nothing else", async () => {
   const client = await getClient();
   try {
