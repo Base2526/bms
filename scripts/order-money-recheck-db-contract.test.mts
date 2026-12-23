@@ -11,7 +11,7 @@ import { cancelOrder, createOrder, recalculateOrderShipping, releaseExpiredOrder
 import { submitPayment } from "../apps/web/lib/bms/payments.ts";
 import {
   blindReturnPosSale, cancelRestaurantOrderLines, closePosShift, drawerExpectedInTx, getPosShiftReport, openPosShift, partiallyReturnPosSale,
-  recordPosSale, returnPosSale, settleDepositSale, voidPosSale,
+  recordPosSale, returnPosSale, settleDepositSale, upsertPosDevice, voidPosSale,
 } from "../apps/web/lib/bms/pos.ts";
 import { acceptIncomingRestaurantOrder } from "../apps/web/lib/bms/restaurantOrdering.ts";
 import { cancelShipment, setShipmentStatus } from "../apps/web/lib/bms/shipping.ts";
@@ -174,6 +174,18 @@ test("a shift opens only with a real amount in the drawer", async () => withCost
   for (const openingFloat of [Number("1,000"), -5, Infinity]) {
     const result: any = await openPosShift({ tenantId: f.tenant, deviceId: reg.device, openedBy: f.actor, openingFloat });
     assert.equal(result.status, "INVALID_FLOAT", String(openingFloat));
+  }
+}));
+
+test("opening a shift twice at once answers already open instead of an error", async () => withCostingFixture(async (f) => {
+  for (let round = 0; round < 3; round += 1) {
+    const device = (await upsertPosDevice(f.tenant, { locationId: f.location, code: `FAKE-TWICE-${round}`, active: true })).id;
+    const open = () => openPosShift({ tenantId: f.tenant, deviceId: device, openedBy: f.actor, openingFloat: 500 });
+    const both: any[] = await Promise.all([open(), open(), open()]);
+    assert.deepEqual(both.map((result) => result.status).sort(), ["ALREADY_OPEN", "ALREADY_OPEN", "OPENED"]);
+    assert.equal(new Set(both.map((result) => result.shift.id)).size, 1);
+    assert.equal(Number((await one(`SELECT count(*) AS n FROM bms_audit_log WHERE tenant_id = $1 AND action = 'pos.shift.open' AND target = $2`,
+      [f.tenant, both[0].shift.id])).n), 1);
   }
 }));
 

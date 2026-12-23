@@ -881,7 +881,7 @@
 .pos-root .pos-method--on {
   background: var(--pos-accent); border-color: var(--pos-accent); color: #fff; font-weight: 600;
 }
-.pos-root .pos-method--on:hover:not(:disabled) { background: var(--pos-accent); }
+.pos-root .pos-method--on:hover:not(:disabled) { background: var(--pos-accent); color: #fff; }
 
 .pos-cash-field {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
@@ -913,7 +913,7 @@
   border-radius: 12px; border-color: transparent;
   background: var(--pos-money); color: #fff; min-height: 58px;
 }
-.pos-root .pos-pay:hover:not(:disabled) { background: var(--posx-ok-bg, #15682c); }
+.pos-root .pos-pay:hover:not(:disabled) { background: #15682c; color: #fff; }
 .pos-root .pos-pay:disabled {
   background: var(--pos-sunken); color: var(--pos-muted);
   border: 1px solid var(--pos-line-strong); opacity: 1; font-weight: 600;
@@ -981,7 +981,7 @@
 .pos-root .pos-shift-btn-primary {
   background: var(--pos-accent); border-color: var(--pos-accent); color: #fff; font-weight: 500;
 }
-.pos-root .pos-shift-btn-primary:hover:not(:disabled) { background: var(--posx-info-bg, #1a5fd0); }
+.pos-root .pos-shift-btn-primary:hover:not(:disabled) { background: #1a5fd0; color: #fff; }
 
 /* กล่องผู้อนุมัติ: เดิมช่อง PIN โผล่มาเฉย ๆ ตอนเลือก "นำเงินออก"
    โดยไม่บอกว่าทำไมต้องมีคนที่สอง */
