@@ -135,3 +135,66 @@ test("payroll: rule review, second-person confirmation, roster import, run appro
     await cleanup([tenant, other]);
   }
 });
+
+test("payroll: branch privacy, last-computer approval, closed branches, and no entry slipping past an approval", async () => {
+  await assertDisposableDb();
+  const tenant = randomUUID(), month = "2031-05";
+  try {
+    await query("INSERT INTO bms_tenants(id,name,slug,plan) VALUES ($1,'FAKE payroll',$2,'business')", [tenant, `fake-payroll-${tenant}`]);
+    await query("INSERT INTO bms_store_profile(tenant_id,currency) VALUES ($1,'THB')", [tenant]);
+    const branch: string[] = [];
+    for (const [i, code] of ["A", "B"].entries()) branch.push((await query(`INSERT INTO bms_locations(tenant_id,code,name,branch_code,is_head_office,active)
+      VALUES ($1,$2,$2,$3,$4,TRUE) RETURNING id`, [tenant, `FAKE-${code}`, i ? "00001" : "00000", i === 0])).rows[0].id);
+    const user = async (label: string) => (await query(`INSERT INTO users(name,username,email,role,role_id,tenant_id,password_hash,fake_test)
+      SELECT $2,$2,$2,'Administrator',id,$1,'x',TRUE FROM roles WHERE name='Administrator' ORDER BY id LIMIT 1 RETURNING id`,
+      [tenant, `fake-${label}-${tenant}@example.invalid`])).rows[0].id as string;
+    const owner = await user("owner"), manager = await user("manager"), third = await user("third"), branchLead = await user("lead");
+    const staffA = await user("staff-a"), staffB = await user("staff-b");
+    const rule = await createPayrollRuleSet(tenant, owner, { title: "FAKE rules", sourceNote: "FAKE memo", rules, requireSecondApprover: true }) as any;
+    assert.equal((await approvePayrollRuleSet(tenant, manager, { ruleSetId: rule.ruleSet.id, reviewNote: "Checked", confirmed: true })).status, "OK");
+    for (const [userId, locationId] of [[staffA, branch[0]], [staffB, branch[1]]])
+      assert.equal((await addPayrollRate(tenant, owner, { userId, locationId, payBasis: "DAILY", rate: "400", effectiveFrom: "2031-01-01" })).status, "OK");
+    const record = (userId: string, locationId: string, day: string) => recordPayrollTimeEntry(tenant, owner, { userId, locationId,
+      startedAt: `${month}-${day}T09:00:00+07:00`, endedAt: `${month}-${day}T17:00:00+07:00`, breakMinutes: 0 }) as any;
+    const confirm = (entryId: string) => confirmPayrollTimeEntry(tenant, manager, { entryId, expectedVersion: 1, otApproved: false, confirmed: true });
+    const first = await record(staffA, branch[0], "05"), closing = await record(staffB, branch[1], "05");
+    assert.equal((await confirm(first.entryId)).status, "OK");
+
+    // Work done before a branch closed can still be confirmed.
+    await query("UPDATE bms_locations SET active=FALSE WHERE id=$1", [branch[1]]);
+    assert.equal((await confirm(closing.entryId)).status, "OK");
+    assert.equal((await record(staffB, branch[1], "06")).status, "BRANCH_NOT_FOUND", "no new work at a closed branch");
+    await query("UPDATE bms_locations SET active=TRUE WHERE id=$1", [branch[1]]);
+
+    const compute = async (actor: string) => (await computePayrollRun(tenant, actor, { periodMonth: month, locationId: null, requestKey: randomUUID() }) as any).run;
+    await compute(owner);
+    const run = await compute(manager);
+
+    // A lead limited to one branch sees neither the other branch's pay nor the all-branch total.
+    await query("INSERT INTO bms_user_allowed_locations(tenant_id,user_id,location_id) VALUES ($1,$2,$3)", [tenant, branchLead, branch[0]]);
+    const limited = await payrollWorkspace(tenant, branchLead, { periodMonth: month }) as any;
+    assert.deepEqual(limited.rates.map((rate: any) => rate.userId), [staffA]);
+    assert.deepEqual(limited.runs, []);
+    const full = await payrollWorkspace(tenant, owner, { periodMonth: month, locationId: branch[0] }) as any;
+    assert.equal(full.rates.length, 2);
+    assert.equal(full.runs.length, 1);
+
+    const approve = (actor: string) => approvePayrollRun(tenant, actor, { runId: run.id, expectedVersion: run.version, approvalNote: "Reviewed", confirmed: true });
+    assert.equal((await approve(manager)).status, "SECOND_APPROVER_REQUIRED", "the last person to compute cannot approve their own figures");
+    assert.equal((await approve(owner)).status, "SECOND_APPROVER_REQUIRED");
+
+    // An entry being saved while the month is approved must be seen by one side or the other.
+    const c = await getClient();
+    try {
+      await beginTenantTx(c, tenant);
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1745))", [`payroll-run:${tenant}:${month}`]);
+      let settled = false;
+      const late = record(staffA, branch[0], "07").finally(() => { settled = true; });
+      await new Promise((done) => setTimeout(done, 400));
+      assert.equal(settled, false, "an entry waits for whoever is changing the month");
+      await c.query("COMMIT");
+      assert.equal((await late).status, "OK");
+    } finally { c.release(); }
+    assert.equal((await approve(third)).status, "RECOMPUTE_REQUIRED");
+  } finally { await cleanup([tenant]); }
+});

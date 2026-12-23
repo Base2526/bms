@@ -11,7 +11,7 @@ import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
 import { operatorMessage } from "@/lib/operatorMessage";
 import { bangkokDateKey } from "@/lib/date";
-import { summarizePayrollByBranch } from "@/lib/bms/payrollCalc";
+import { BLOCKING_PAYROLL_ISSUES, summarizePayrollByBranch, type PayrollIssue } from "@/lib/bms/payrollCalc";
 import { payrollLabel } from "@/lib/bms/payrollLabels";
 
 const Q = gql`query PayrollWorkspace($periodMonth:String!,$locationId:ID){bmsPayrollWorkspace(periodMonth:$periodMonth,locationId:$locationId){status data}}`;
@@ -269,7 +269,7 @@ export default function PayrollPage() {
             { title: T.holidayPay, dataIndex: "holidayMinor", align: "right", render: money },
             { title: T.holidayOtPay, dataIndex: "holidayOtMinor", align: "right", render: money },
             { title: T.gross, dataIndex: "grossMinor", align: "right", render: (v: string) => <b>{money(v)}</b> },
-            { title: T.issues, dataIndex: "issues", render: (v: string[]) => v.map(i => <Tag key={i} color={i === "OT_NOT_APPROVED" ? "orange" : "red"}>{label(i)}</Tag>) },
+            { title: T.issues, dataIndex: "issues", render: (v: string[]) => v.map(i => <Tag key={i} color={BLOCKING_PAYROLL_ISSUES.includes(i as PayrollIssue) ? "red" : "orange"}>{label(i)}</Tag>) },
           ]} />
           {(run.result?.lines?.length ?? 0) > 0 && <>
             <Typography.Title level={5} style={{ marginTop: 16 }}>{T.byBranch}</Typography.Title>

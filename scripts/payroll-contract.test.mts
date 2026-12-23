@@ -157,3 +157,30 @@ test("schema keeps rosters separate from confirmed work and forbids self-confirm
   assert.match(service, /RECOMPUTE_REQUIRED/);
   assert.match(service, /OVERLAPPING_RUN_SCOPE/);
 });
+
+test("OT counts the whole work day, so a split shift is not paid as two short days", () => {
+  const morning = entry({ startedAt: "2027-01-04T01:00:00.000Z", endedAt: "2027-01-04T06:00:00.000Z", breakMinutes: 0 });
+  const evening = entry({ startedAt: "2027-01-04T10:00:00.000Z", endedAt: "2027-01-04T15:00:00.000Z", breakMinutes: 0, otApproved: true });
+  for (const entries of [[morning, evening], [evening, morning]]) {
+    const line = calculatePayroll(input({ entries })).lines[0];
+    assert.equal(line.regularMinutes, 480);
+    assert.equal(line.workdayOtMinutes, 120);
+    assert.equal(line.grossMinor, "55000"); // 400 + 2h x 50 x 1.5
+  }
+  const refused = calculatePayroll(input({ entries: [morning, { ...evening, otApproved: false }] })).lines[0];
+  assert.equal(refused.unapprovedOtMinutes, 120);
+  assert.deepEqual(refused.issues, ["OT_NOT_APPROVED"]);
+  const nextDay = calculatePayroll(input({ entries: [morning, { ...evening, workDate: "2027-01-05",
+    startedAt: "2027-01-05T10:00:00.000Z", endedAt: "2027-01-05T15:00:00.000Z" }] })).lines[0];
+  assert.equal(nextDay.workdayOtMinutes, 0);
+});
+
+test("a monthly salary with no work time in the month asks for a check, without blocking the run", () => {
+  const rates = [{ userId: B, locationId: L2, payBasis: "MONTHLY" as const, rateMinor: "1200000", effectiveFrom: "2026-01-01" }];
+  const silent = calculatePayroll(input({ rates, entries: [] }));
+  assert.deepEqual(silent.lines[0].issues, ["NO_TIME_RECORDED"]);
+  assert.equal(silent.blockingIssueCount, 0);
+  assert.equal(silent.lines[0].grossMinor, "1200000");
+  const worked = calculatePayroll(input({ rates, entries: [entry({ userId: B, locationId: L2 })] }));
+  assert.deepEqual(worked.lines[0].issues, []);
+});

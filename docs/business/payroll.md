@@ -59,8 +59,11 @@ under it cannot be approved by whoever computed them.
   - DAILY: paid for regular minutes worked.
   - MONTHLY: paid the full month only when the rate's home branch is in the run's scope.
 - **Holiday work:** paid at the holiday rate for the basis.
-- **OT (minutes beyond the standard day):** paid at the workday or holiday OT rate. Unapproved OT is
+- **OT (minutes beyond the standard day):** counted over the whole work date, so a split shift can
+  earn OT. A run for one branch counts only the time worked at that branch. Paid at the workday or holiday OT rate. Unapproved OT is
   **unpaid and flagged**.
+- **No work time in the month:** monthly staff are still paid in full, with a warning to check that
+  the person still works there. It does not block approval; BMS has no end-of-employment date.
 - **Money** is BigInt minor units with half-up rounding.
 - **Blocking issues**, which prevent approval:
   - no rate
@@ -79,6 +82,11 @@ for the same month cannot coexist.
 - **Approving a run:**
   - Approval recomputes the fingerprint and refuses with `RECOMPUTE_REQUIRED` if any input changed.
   - It needs zero blocking issues.
+  - With `require_second_approver`, neither the person who opened the draft nor the last person who
+    computed it may approve it.
+  - Entries, rates, holidays, computing and approving take turns on the month, so an entry saved
+    during an approval is either in the figures or refused.
+  - Work at a branch that has since closed can still be confirmed, computed and approved.
   - An APPROVED run locks that month's entries, rates and holidays (`PERIOD_LOCKED`). Void the run
     to change them.
 
@@ -95,7 +103,8 @@ never store amounts.
 `payroll.view`, `payroll.manage` and `payroll.approve` are **not seeded** to any role. The
 Administrator super-role has them, so every shop Administrator can see and change pay as soon as
 this is deployed. Grant them to other roles per shop at `/admin/permissions` after the shop
-decides who may see pay. Branch-restricted users see and export only their branches.
+decides who may see pay. Branch-restricted users see and export only their branches:
+no rates of other branches, and no all-branch run.
 
 ## Rollout
 
