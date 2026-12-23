@@ -17,7 +17,7 @@
 //   เพราะเคสจริงเกิดห่างกันหลายชั่วโมง จะไม่เข้าเงื่อนไข threshold เลย
 //
 // ต้องไม่ throw เด็ดขาด — เรียกจาก catch block ของ path ที่ยังต้องตอบลูกค้าต่อ
-//   (best-effort เหมือน notifyOrderStatusEmail / publishInboxChanged)
+//   (best-effort เหมือน publishInboxChanged)
 // =============================================================
 
 import { query } from "@/lib/db";

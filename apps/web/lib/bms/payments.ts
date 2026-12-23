@@ -18,7 +18,7 @@ import { beginTenantTx } from "./tenant";
 import { insertAuditInTx } from "./audit";
 import { readStoredFile } from "@/lib/storage";
 import { finalizeAiUsageEvent } from "./aiUsage";
-import { notifyOrderStatusEmail } from "./orderNotify";
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { notifyOrderActionCommitted } from "./orderActionNotify";
 import { redeemCustomerCouponForOrderInTx } from "./coupons";
 import { earnPointsForOrderInTx, reviewMemberTierForOrder } from "./membership";
@@ -338,6 +338,7 @@ export async function confirmPayment(
       orderId: pay.rows[0].order_id,
       orderPaid: true,
       });
+      await enqueueOrderStatusEmailInTx(client, tenantId, pay.rows[0].order_id, "paid");
 
       await client.query("COMMIT");
       const orderPaid = (ord.rowCount ?? 0) > 0;
@@ -353,7 +354,7 @@ export async function confirmPayment(
   // the notifier opens another connection can stall every concurrent payment at pool capacity.
   if (committed.orderPaid && committed.orderId) {
     void reviewMemberTierForOrder(tenantId, committed.orderId);
-    void notifyOrderStatusEmail(tenantId, committed.orderId, "paid");
+    void deliverOrderStatusEmails(tenantId, committed.orderId);
     await notifyOrderActionCommitted({ tenantId, orderId: committed.orderId, kind: "ORDER_PAID" });
   }
   return { status: "CONFIRMED", paymentId: committed.paymentId, orderPaid: committed.orderPaid };
@@ -534,6 +535,7 @@ export async function confirmPaymentsForOrder(
         orderPaid: true,
       });
     }
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "paid");
 
     await client.query("COMMIT");
     const orderPaid = (ord.rowCount ?? 0) > 0;
@@ -546,7 +548,7 @@ export async function confirmPaymentsForOrder(
   }
   if (committed.orderPaid) {
     void reviewMemberTierForOrder(tenantId, orderId);
-    void notifyOrderStatusEmail(tenantId, orderId, "paid");
+    void deliverOrderStatusEmails(tenantId, orderId);
     await notifyOrderActionCommitted({ tenantId, orderId, kind: "ORDER_PAID" });
   }
   return { status: "CONFIRMED", paymentIds: committed.paymentIds, orderPaid: committed.orderPaid };

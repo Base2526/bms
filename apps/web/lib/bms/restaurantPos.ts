@@ -23,6 +23,7 @@ import {
   type CreateOrderResult,
   type OrderItemInput,
 } from "./orders";
+import { enqueueOrderStatusEmailInTx } from "./orderNotify";
 import {
   applyRestaurantPosPricingInTx,
   recordPosSale,
@@ -2623,7 +2624,10 @@ export async function cancelRestaurantCheck(input: {
         // อยู่บนผังตลอดไปและเปิดบิลใหม่ทับไม่ได้ (unique index กันโต๊ะละหนึ่งบิลที่เปิดอยู่)
         if (released === "BLOCKED") throw new RestaurantCheckError("บิลจองเดิมไม่อยู่ในสถานะที่ยกเลิกได้");
         // งานหลัง commit (แจ้งลูกค้าว่ายกเลิก) ทำเฉพาะใบที่ **เราเป็นคนยกเลิกรอบนี้**
-        if (released === "RELEASED") releasedOrderId = reservationId;
+        if (released === "RELEASED") {
+          releasedOrderId = reservationId;
+          await enqueueOrderStatusEmailInTx(client, input.tenantId, reservationId, "cancelled");
+        }
       }
       await client.query(
         `UPDATE bms_restaurant_kitchen_tickets

@@ -14,7 +14,7 @@
 import { getClient, query } from "@/lib/db";
 import { consumeReservedOrderStockInTx } from "./orderShippingStock";
 import { beginTenantTx } from "./tenant";
-import { notifyOrderStatusEmail } from "./orderNotify";
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { getCarrierClient } from "./carriers";
 import { runCarrierCall } from "./carriers/safeCall";
 import { buildTrackingSnapshot, getMasterCarrier } from "./shippingMaster";
@@ -554,6 +554,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
         ...(input.auditVia ? { via: input.auditVia } : {}),
       })]
     );
+    if (orderShipped) await enqueueOrderStatusEmailInTx(client, tenantId, input.orderId, "shipped");
 
     await client.query("COMMIT");
   } catch (err) {
@@ -563,7 +564,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
     client.release();
   }
 
-  if (orderShipped) void notifyOrderStatusEmail(tenantId, input.orderId, "shipped");
+  if (orderShipped) void deliverOrderStatusEmails(tenantId, input.orderId);
 
   // A supplied tracking number means staff already created the parcel externally.
   // Otherwise book only after the inventory transaction has committed and released its locks.
@@ -741,10 +742,11 @@ export async function setShipmentStatus(
         [tenantId, ship.rows[0].order_id]
       );
       orderCompleted = (ord.rowCount ?? 0) > 0;
+      if (orderCompleted) await enqueueOrderStatusEmailInTx(client, tenantId, ship.rows[0].order_id, "completed");
     }
 
     await client.query("COMMIT");
-    if (orderCompleted) void notifyOrderStatusEmail(tenantId, ship.rows[0].order_id, "completed");
+    if (orderCompleted) void deliverOrderStatusEmails(tenantId, ship.rows[0].order_id);
     return true;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -933,7 +935,10 @@ export async function syncShipmentLive(tenantId: string, shipmentId: string): Pr
         [tenantId, current.order_id]
       );
       completedOrder = (order.rowCount ?? 0) > 0;
-      if (completedOrder) completedOrderId = current.order_id;
+      if (completedOrder) {
+        completedOrderId = current.order_id;
+        await enqueueOrderStatusEmailInTx(dbClient, tenantId, current.order_id, "completed");
+      }
     }
     await dbClient.query("COMMIT");
   } catch (error) {
@@ -943,7 +948,7 @@ export async function syncShipmentLive(tenantId: string, shipmentId: string): Pr
     dbClient.release();
   }
 
-  if (completedOrderId) void notifyOrderStatusEmail(tenantId, completedOrderId, "completed");
+  if (completedOrderId) void deliverOrderStatusEmails(tenantId, completedOrderId);
 
   return {
     status: "SYNCED",

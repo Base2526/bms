@@ -4202,6 +4202,7 @@ const en = {
     purpose_etax: "Submits e-Tax documents once a verified signing and submission provider exists.",
     purpose_inventory_intelligence_maintenance: "Compares branch forecasts with real sales. It never moves stock or creates a purchase order.",
     purpose_tax_request_email: "Emails confirmed tax invoice copies.",
+    purpose_order_status_email: "Sends order status emails to customers that are still waiting.",
     purpose_followups: "Schedules and sends follow-ups to quiet conversations and records the results.",
     purpose_carrier_tracking_sync: "Updates Flash and Kerry shipment statuses.",
     when_frequent: "Every 15 minutes",

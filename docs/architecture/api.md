@@ -268,7 +268,7 @@ Details per channel: [../integrations/](../integrations/).
 Routes using `authorizeCronRequest()` require header `x-cron-secret` matching
 `BMS_CRON_SECRET`; an unset secret fails closed with 503 and a wrong header returns 401. Exactly
 one scheduler owner should call them: the opt-in Docker `scheduler` service (registry
-`apps/web/scheduler/jobs.json`, 26 jobs: 16 every 15 minutes, 1 hourly, 9 daily) or the GitHub Action
+`apps/web/scheduler/jobs.json`, 27 jobs: 17 every 15 minutes, 1 hourly, 9 daily) or the GitHub Action
 `.github/workflows/bms-cron.yml` with repository variable `BMS_CRON_RUNNER=github` — see
 [scheduler.md](scheduler.md). Other routes remain visible as ready-but-unscheduled on
 `/admin/operations-schedule`.
@@ -277,6 +277,10 @@ one scheduler owner should call them: the opt-in Docker `scheduler` service (reg
   (`runTaxRequestEmailQueue()`, `lib/bms/taxRequestEmail.ts`) inside `recordJobRun("tax-request-email")`.
   It is the recovery path for an issuance whose immediate send did not complete; a stale `SENDING`
   row becomes `UNKNOWN`, never an automatic resend. Scheduled every 15 minutes.
+- `POST /api/bms/orders/status-emails/send-pending` (`10.181`) — sends order status emails that are still waiting
+  (`runOrderStatusEmailQueue()`, `lib/bms/orderNotify.ts`), recorded as `order-status-email`. Each status change
+  already tries once after its commit; this job does the retries. An interrupted or uncertain send becomes `UNKNOWN`
+  and is never sent again. At most 50 messages per shop and about 20 seconds per run. Scheduled every 15 minutes.
 - `POST /api/bms/menu-availability/reset` (`9.55`) — clears "sold out today" rows whose own
   `resets_at` has passed, recorded as `menu-availability-reset`. Scheduled every 15 minutes so each
   shop's own reset time and timezone are honoured.
@@ -368,6 +372,7 @@ errors, so anonymous callers never see constraint, column or stack details.
 | `GET /api/bms/tax-invoice-requests?status=&offset=` | `authorizeAdminRoute("tax.document.view")`; rows filtered to the actor's allowed branches | Staff review queue, including the latest email attempt |
 | `POST /api/bms/tax-invoice-requests` | `authorizeAdminRoute("tax.document.issue")` + same-origin check; branch-scoped lookup | `ISSUE`, `NEEDS_INFO`, `REJECT` or `EMAIL`, each with `confirmed: true` and the expected `version`. `ISSUE` issues the full tax invoice in the same transaction and may enqueue the email (`sendEmail`); `EMAIL` needs the reviewed recipient, a stable `emailKey` and the latest email id. Delivery is attempted after commit and never turns a committed issuance into a failure |
 | `POST /api/bms/tax-invoice-requests/send-pending` | `authorizeCronRequest()` | Outbox recovery cron (see § cron endpoints) |
+| `POST /api/bms/orders/status-emails/send-pending` | `authorizeCronRequest()` | Order status email retries (see § cron endpoints) |
 
 The public QR service is off unless `BMS_TAX_REQUESTS_ENABLED=true`, an HTTPS public origin
 (`BMS_PUBLIC_ORIGIN` or `NEXT_PUBLIC_BASE_URL`) and a signing secret are configured, and it is never
