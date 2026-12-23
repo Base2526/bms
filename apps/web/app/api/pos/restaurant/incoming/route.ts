@@ -12,6 +12,7 @@ import { cancelRestaurantOrderLines, cashierHasPermission, verifyCashierPin } fr
 import { listDeliveryIntakeControls, setDeliveryIntakeForBranch } from "@/lib/bms/deliveryPlatforms/intake";
 import { handoffDeliveryOrder, markDeliveryOrderReady } from "@/lib/bms/deliveryPlatforms/orderOperations";
 import { RESTAURANT_CANCELLATION_CAUSES } from "@/lib/bms/restaurantCancellationPolicy";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +30,8 @@ async function handleGET(req: NextRequest) {
 }
 
 async function handlePOST(req: NextRequest) {
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const action = typeof body.action === "string" ? body.action : "";
   const permission = action === "pause" ? "restaurant.floor.manage"
     : action === "delivery_pause" ? "restaurant.order_intake.manage"

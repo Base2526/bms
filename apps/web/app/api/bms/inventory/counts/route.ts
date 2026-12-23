@@ -21,6 +21,7 @@ import {
   type StockCountStatus,
 } from "@/lib/bms/stockCounts";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +47,8 @@ async function handleGET(req: NextRequest) {
 }
 
 async function handlePOST(req: NextRequest) {
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req, 1024 * 1024);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const action = String(body.action ?? "");
 
   // ปิดใบนับต้องใช้สิทธิ์ที่สูงกว่าการกรอกตัวเลข

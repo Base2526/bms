@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
-import { readBoundedBodyBytes, readBoundedFormData } from "../apps/web/lib/bms/webhookBody.ts";
+import { readBoundedBodyBytes, readBoundedFormData, readSmallJson } from "../apps/web/lib/bms/webhookBody.ts";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 import { publicErrorMessage } from "../apps/web/lib/publicErrorMessage.ts";
 
@@ -109,4 +110,32 @@ test("each upload route returns 413 before storage or business work for chunked 
     const result = await POST(request, { params: Promise.resolve({ token: "test-token" }) });
     assert.equal(result.status, 413, route);
   }
+});
+
+/** Routes that read JSON before they know who is calling: public pages, and POS routes that take the PIN from the body. */
+function readsBeforeKnowingTheCaller(source: string): boolean {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+  return [...code.matchAll(/(?:req|request)\.json\(\)/g)].some((match) => {
+    // From the start of its handler; `ctx(` and `requireShift(` are local names for the device check.
+    const handler = code.slice(code.lastIndexOf("async ", match.index), match.index);
+    return !/\b(?:authorize\w*|authenticate\w*|require(?:Admin|Platform|Shift)\w*|ctx)\(/.test(handler);
+  });
+}
+
+test("no route reads an unlimited JSON body before it knows the caller", () => {
+  const api = path.join(import.meta.dirname, "../apps/web/app/api");
+  const files = (readdirSync(api, { recursive: true }) as string[]).filter((file) => file.endsWith("route.ts"));
+  assert.ok(files.length > 200, `only ${files.length} routes were found`);
+  assert.equal(readsBeforeKnowingTheCaller("async function handlePOST(req) { const body = await req.json(); }"), true);
+  assert.equal(readsBeforeKnowingTheCaller("async function handlePOST(req) { const a = await authorizeAdminRoute(1); await req.json(); }"), false);
+  assert.deepEqual(files.filter((file) => readsBeforeKnowingTheCaller(readFileSync(path.join(api, file), "utf8"))), []);
+});
+
+test("a small JSON body is read, a broken one is empty and an oversized one is refused", async () => {
+  const send = (body: string, headers: Record<string, string> = {}) =>
+    readSmallJson(new Request("http://localhost/", { method: "POST", body, headers }), 64);
+  assert.deepEqual(await send('{"a":1}'), { a: 1 });
+  for (const body of ["", "{", "null", "[1]", '"text"']) assert.deepEqual(await send(body), {}, body);
+  assert.equal(await send(JSON.stringify({ a: "x".repeat(80) })), null);
+  assert.equal(await send(JSON.stringify({ a: "ก".repeat(30) })), null, "bytes are counted, not characters");
 });
