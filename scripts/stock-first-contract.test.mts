@@ -118,6 +118,8 @@ test("opening stock file: blanks are skipped, unreadable quantities are kept for
   const head = [...OPENING_STOCK_HEADERS];
   assert.deepEqual(parseOpeningStockWorksheet([head, ["A", "m", "1,200", "", ""], ["B", "", "", "", ""]]),
     [{ sku: "A", size: "m", qty: 1200, lotNo: null, expiryDate: null }]);
+  assert.deepEqual(parseOpeningStockWorksheet([head, ["A", "", "1"], ["", "", "50"]]).map((line) => [line.sku, line.qty]),
+    [["A", 1], ["", 50]], "50 counted pieces must not vanish because the SKU cell is empty");
   for (const bad of ["1.5", "-2", "12 ชิ้น", "1,2"]) {
     assert.ok(Number.isNaN(parseOpeningStockWorksheet([head, ["A", "", bad]])[0].qty), `${bad} must not become a number`);
   }

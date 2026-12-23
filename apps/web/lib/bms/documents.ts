@@ -10,7 +10,7 @@ import { query } from "@/lib/db";
 import { getStoreProfile } from "./storeProfile";
 import { quoteShipping } from "./shippingRates";
 import { getTenantName } from "./platform";
-import { getVariantBasePrice } from "./productPacks";
+import { getVariantBasePrice, isSellingPriceMissingInTx } from "./productPacks";
 import { priceLinesByQty } from "./pricing";
 import { listPriceTiersForSkus } from "./products";
 
@@ -162,7 +162,8 @@ export async function generateQuotation(
       continue;
     }
     const unitPrice = await getVariantBasePrice(tenantId, sku, size);
-    if (unitPrice == null || !Number.isFinite(unitPrice) || unitPrice < 0) {
+    if (unitPrice == null || !Number.isFinite(unitPrice) || unitPrice < 0
+      || (unitPrice === 0 && await isSellingPriceMissingInTx({ query }, tenantId, sku, size))) {
       issues.push({ line: index + 1, sku, size, code: "PRICE_UNAVAILABLE" });
       continue;
     }

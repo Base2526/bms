@@ -50,9 +50,9 @@ fails on it.
 | F5-3 | A missing AI-history row blocks the report e-mail | `lib/bms/reportEmailAttempt.ts` | P2 | | | TODO (reported) |
 | F6-1 | Some phone formats stay readable in AI history | `lib/bms/aiRequestHistory.ts` | P2 | | | TODO (reported) |
 | F6-2 | History purge repeats a cursor and stops the Docker runner | `lib/bms/aiRequestHistory.ts` | P3 | | | TODO (reported) |
-| F16-1 | Clearing a pack price leaves an active product at 0 baht | `lib/bms/productPacks.ts` | P1 | | | TODO (reported) |
-| F16-2 | A switched-off, unpriced size is still quoted and orderable at 0 baht | `lib/bms/{stock,products,orders}.ts` | P1 | | | TODO (reported) |
-| F16-3 | Opening-stock file drops a row with a quantity but no SKU | `lib/bms/openingStockTemplate.ts` | P2 | | | TODO (reported) |
+| F16-1 | Clearing a pack price leaves an active product at 0 baht | `lib/bms/productPacks.ts` | P1 | saving or deleting a unit re-checks that a product on sale still has a price | `stock-first-db-contract` (failed first) | VERIFIED |
+| F16-2 | A switched-off, unpriced size is still quoted and orderable at 0 baht | `lib/bms/{stock,products,orders}.ts` | P1 | switched-off sizes are left out of search, stock answers, storefront and customer orders; an order, quote or go-live check treats an unset price as missing, not 0 | `stock-first-db-contract` (failed first) | VERIFIED |
+| F16-3 | Opening-stock file drops a row with a quantity but no SKU | `lib/bms/openingStockTemplate.ts` | P2 | the row is kept and reported as missing its SKU | `stock-first-contract` | VERIFIED |
 | F15-1 | A branch-restricted user sees other branches' pay | `lib/bms/payroll.ts` `payrollWorkspace` | P1 | | | TODO (reported) |
 | F15-2 | Monthly staff who left are paid with no warning | `lib/bms/payrollCalc.ts` | P1 | | | TODO (reported) |
 | F15-3 | Entries can change while a month is being approved | `lib/bms/payroll.ts` `assertMonthOpen` | P1 | | | TODO (reported) |
@@ -69,3 +69,4 @@ fails on it.
 | F20-1 | Two cron routes are in neither the schedule nor the unscheduled list | `api/bms/jobs/report-run`, `api/admin/queue/db` | P3 |  |  | TODO (reported) |
 | F1-6 | A reload or crash on the Desktop sell screen loses the key of an unanswered sale; the bill is rung up twice | `components/pos-desktop/DesktopPosRenderer.tsx` | P1 | key and body stored without PINs before sending; a dialog settles the bill at the next sign-in; an in-session retry asks first | `desktop-pending-sale-browser-smoke` (8 of 8), `desktop-sale-retry`, `pos-pending-attempt-contract` | VERIFIED |
 | F1-7 | Mobile stores only cash sales; the key of a QR or card sale is lost if the app is killed before the answer | `apps/mobile` `CheckoutScreen.tsx` | P2 |  |  | TODO |
+| F16-4 | Asking for stock without naming a size failed with an SQL error for every ordinary product (older than this range) | `lib/bms/stock.ts` `checkStock` | P1 | the sort column is qualified | `stock-first-db-contract` (failed first) | VERIFIED |

@@ -834,7 +834,7 @@ const getProduct: BmsTool = {
     ]);
     const p = items.find((x) => x.sku.toLowerCase() === sku.toLowerCase());
     if (!p) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
-    const [variants, sellableResult, technicalSpecs] = await Promise.all([
+    const [allVariants, sellableResult, technicalSpecs] = await Promise.all([
       listVariants(ec.tenantId, p.sku),
       listSellableProducts(ec.tenantId, { search: p.sku, limit: 5 }),
       publishedTechnicalSpecsForTool(ec.tenantId, p.sku),
@@ -842,7 +842,8 @@ const getProduct: BmsTool = {
     const sellable = sellableResult.items.find((item) => item.sku.toLowerCase() === p.sku.toLowerCase()) ?? null;
     if (ec.surface === "customer" && !sellable) return { ok: false, error: `ไม่พบสินค้า sku ${sku}` };
     const uncounted = sellable?.stockPolicy === "NON_STOCK" || sellable?.stockPolicy === "RECIPE";
-    const variantPrices = variants.map((variant) => Number(variant.price));
+    const variants = ec.surface === "customer" ? allVariants.filter((variant) => !variant.switched_off) : allVariants;
+    const variantPrices = variants.filter((variant) => !variant.switched_off).map((variant) => Number(variant.price));
     // "No price yet" must reach the model as unknown, never as 0 baht.
     const unpriced = p.selling_price_unset === true && variantPrices.every((price) => price <= 0);
     return {

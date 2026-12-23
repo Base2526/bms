@@ -50,6 +50,50 @@ function mapPack(r: any): ProductPack {
   };
 }
 
+/**
+ * A size the shop switched off keeps its stock rows, so readers that start from bms_inventory must
+ * leave it out. A size with no catalog row at all (older products) still counts as on.
+ */
+export const variantSwitchedOffSql = (tenant: string, sku: string, size: string) => `EXISTS (
+  SELECT 1 FROM bms_product_variants switched_off
+   WHERE switched_off.tenant_id = ${tenant} AND switched_off.product_sku = ${sku}
+     AND switched_off.code = ${size} AND NOT switched_off.active)`;
+
+export async function isVariantSwitchedOffInTx(client: VariantPriceClient, tenantId: string, sku: string, size: string): Promise<boolean> {
+  const res = await client.query<{ off: boolean }>(`SELECT ${variantSwitchedOffSql("$1", "$2", "$3")} AS off`, [tenantId, sku, size]);
+  return res.rows[0]?.off === true;
+}
+
+/**
+ * True when 0 baht means "nobody set a price". A price of 0 the shop chose, including a branch
+ * price of 0, is a real price.
+ */
+export async function isSellingPriceMissingInTx(
+  client: VariantPriceClient, tenantId: string, sku: string, size: string, locationId?: string | null
+): Promise<boolean> {
+  if (await branchPrice(client, tenantId, locationId, sku, size) != null) return false;
+  const res = await client.query<{ missing: boolean }>(
+    `SELECT (p.selling_price_unset AND p.price = 0 AND NOT EXISTS (
+              SELECT 1 FROM bms_product_packs k WHERE k.tenant_id = p.tenant_id AND k.product_sku = p.sku
+                 AND (k.size = $3 OR k.size IS NULL) AND k.is_base AND k.active AND k.price IS NOT NULL))
+            OR ${variantSwitchedOffSql("p.tenant_id", "p.sku", "$3")} AS missing
+       FROM bms_products p WHERE p.tenant_id = $1 AND p.sku = $2`,
+    [tenantId, sku, size]
+  );
+  return res.rows[0]?.missing === true;
+}
+
+/** A unit edit must not leave a product that is on sale without a price. Other gaps are not this edit's. */
+async function assertStillPricedInTx(client: PoolClient, tenantId: string, sku: string) {
+  const product = await client.query<{ active: boolean }>(
+    `SELECT active FROM bms_products WHERE tenant_id = $1 AND sku = $2`, [tenantId, sku]);
+  if (!product.rows[0]?.active) return;
+  const { getProductReadinessInTx } = await import("./productConfiguration");
+  const blockers = (await getProductReadinessInTx(client, tenantId, sku)).blockers
+    .filter((issue) => issue.code === "SELLING_PRICE_REQUIRED" || issue.code === "VARIANT_PRICE_REQUIRED");
+  if (blockers.length) throw new Error(blockers.map((issue) => issue.message).join("; "));
+}
+
 /** Source of truth: sized BASE price -> shared BASE price -> product price. */
 export async function getVariantBasePriceInTx(
   client: VariantPriceClient,
@@ -206,6 +250,7 @@ export async function upsertProductPack(
         )).rows[0] ?? null
       : null;
     const result = await upsertProductPackInTx(client, tenantId, input);
+    await assertStillPricedInTx(client, tenantId, result.productSku);
     if (actor) {
       await insertAuditInTx(client, {
         tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
@@ -320,6 +365,7 @@ export async function deleteProductPack(tenantId: string, id: string, actor?: Au
       [tenantId, id],
     );
     const removed = res.rows[0];
+    if (removed) await assertStillPricedInTx(client, tenantId, removed.product_sku);
     if (removed && actor) {
       await insertAuditInTx(client, {
         tenantId, actor: actor.actor, actorUserId: actor.actorUserId ?? null, actorKind: "STAFF",
