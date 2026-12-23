@@ -184,58 +184,77 @@ retail/restaurant/board-game/branch-inventory/shift workflows. The 41 POS REST r
 external-client rollout completes. See the
 [mobile GraphQL/WS architecture and route inventory](mobile-graphql-ws-realtime.md).
 
-**Roadmap remaining:** TikTok send API · live
-Flash/Kerry carrier adapters — the booking/tracking/label
-plumbing and its safety contract are built (`7.76`/`7.77`), what is missing is the carrier-issued
-merchant contract and credentials, then the [carrier checklist](../integrations/carriers.md) ·
-e-Tax XML submission to the Revenue Department (`lib/bms/etax/*`, `7.94`) is built and flag-gated off
-by default — no real signing/submission provider has been wired up or verified yet; its cron
-route (`POST /api/bms/jobs/etax`) records runs in `bms_job_runs` ·
-ESC/POS printing/cash-drawer kick over WebUSB (`lib/pos/escpos.ts`) is written but has never been
-run against real printer hardware ·
-AI OCR / forecasting (beyond payment-slip verify; forecasting is heuristic, not ML) ·
-WhatsApp / Email / Voice AI ·
-Shopee/Lazada signature verification against real Open Platform docs ·
-proactive external notification for Channel Health and AI Provider Health (e.g. LINE alert to the shop
-owner) — needs an admin-to-LINE-user-id binding that doesn't exist yet, separate from the shop's own
-LINE OA channel ·
-failure-incident coverage beyond the LINE webhook (Facebook/Instagram/TikTok/Shopee/Lazada webhooks do
-not report yet) and an admin page listing incidents (today they surface only as alerts/Slack/SQL) ·
- continuing reviewed admin i18n coverage (see [agent-invariants.md § i18n](../agent-invariants.md#i18n-coverage-what-bilingual-actually-means-today)) ·
-Follow-up Automation's Workflow Engine and decision-driving scoring model ·
-**POS Mobile native integrations (iOS/Android)** — the bare React Native counter client is built for
-staff and uses GraphQL with a device token plus cashier PIN. One-shot camera scanning and an
-explicitly opened, focused Bluetooth/USB HID modal are implemented; the app remembers that local
-choice in Keychain, falls back to camera when it cannot read it, and keeps catalog modifier/pack
-selection authoritative. Global native key capture outside the modal, physical camera/HID model
-certification, ESC/POS printing and cash-drawer kick over Bluetooth/USB (ties into the WebUSB gap
-above), and the customer-facing display (`/pos/display` uses a same-browser `BroadcastChannel`,
-which does not reach a second device) remain native rollout work. Every environment must include
-`9.5__bms_pos_cash_movement_idempotency.sql`; the RN cash-movement caller keeps one key across an
-unknown network result ·
-**Insurance Sales Inbox (planned, new BMS module)** — policy/premium/claim domain sold primarily
-through LINE chat, built as a tenant module (not a separate product) so it inherits multi-tenant
-RLS/RBAC, the Omnichannel Inbox (`lib/bms/inbox.ts`, LINE webhook/reply/push already built), and the
-customer/staff AI pipeline's existing confirm-before-write pattern (`CONFIRMATION_REQUIRED` +
-server-composed summary — the same shape a quote/coverage explanation needs, since AI must never
-bind coverage on its own). New surface needed end-to-end: schema + migration + service +
-GraphQL module + permissions, following the standard checklist in
-[CLAUDE.local.md § การเพิ่มโมดูลใหม่](../../CLAUDE.local.md). Two existing gaps become higher-stakes
-here and are worth closing early rather than as a later cleanup: customer identity has no
-auto cross-channel dedup today (phone/LINE stay separate records until a human merges them — risky
-when one person holds multiple policies), and Follow-up Automation (`7.52`, renewal reminders'
-natural home) is still only `tsc`-checked, never DB-verified. Sensitive documents (ID card, health
-info) should reuse the `9.25` pharmacy clinical-evidence pattern (private per-file serving with its
-own permission, not the general file store). Regulatory scope (OIC/คปภ. rules on digital sales,
-licensed-agent sign-off, e-policy documents) needs legal review before the AI-assisted quote flow
-goes live — this is not a code gap the checklist above resolves ·
-a password/TLS for Redis before a real production deploy ·
-one configured scheduler owner. The opt-in Docker `scheduler` service and
-`.github/workflows/bms-cron.yml` cover the same 22 APIs. Docker uses the Web cron secret
-and Redis slot claims; automatic GitHub runs require repository variable `BMS_CRON_RUNNER=github`
-plus `BMS_APP_BASE_URL` and `BMS_CRON_SECRET` secrets. Enabled GitHub jobs now fail visibly when
-these secrets are missing. See [scheduler setup and ownership](scheduler.md), and confirm real
-execution at `/admin/operations-schedule`, which reads `bms_job_runs`.
+**Roadmap remaining (updated 2026-12-22).** Grouped by what unblocks each item.
+
+*Blocked on an external party (contract, credentials, certificate):*
+- **Delivery platforms** — GrabFood partner onboarding, LINE MAN partner API
+  ([intake](../integrations/lineman-partner-intake.md)) and foodpanda production credentials; see
+  [delivery-platforms.md](../integrations/delivery-platforms.md).
+- **Live Flash/Kerry carrier adapters** — the booking/tracking/label plumbing and its safety contract
+  are built (`7.76`/`7.77`). Missing: the carrier-issued merchant contract and credentials, then the
+  [carrier checklist](../integrations/carriers.md).
+- **e-Tax submission** (`lib/bms/etax/*`, `7.94`) — built and flag-gated off; no real
+  signing/submission provider is wired or verified. Its cron route records runs in `bms_job_runs`.
+- **Shopee/Lazada** signature verification against the real Open Platform docs · **TikTok** send API
+  (replies are stored, not sent).
+- **Code signing** for the Desktop POS and Retail Local packages, including macOS notarization, and
+  an update channel for Desktop POS.
+
+*Blocked on real hardware or field evidence (code exists, never proven):*
+- ESC/POS printing and cash-drawer kick — WebUSB (`lib/pos/escpos.ts`), Desktop USB/LAN and mobile.
+- Retail Local GA gates — see
+  [retail-local-ga-readiness.md](../business/retail-local-ga-readiness.md).
+  `verify-promotion-evidence.mjs` checks the evidence before a `stable` promotion.
+- Kiosk shells on their selected screens, printers and device policy.
+
+*Engineering work still to do:*
+- **Emergency Offline Mode beyond Mobile retail cash** — see
+  [cloud-hybrid-pos.md](../business/cloud-hybrid-pos.md).
+- **Retail Local on macOS** — scheduled off-host backup.
+- Q4 profit/growth simulation.
+- AI OCR beyond payment-slip verification · forecasting is heuristic, not ML · WhatsApp / Email /
+  Voice AI · Follow-up Automation's Workflow Engine and decision-driving scoring model.
+- Failure-incident reporting beyond the LINE webhook (Facebook/Instagram/TikTok/Shopee/Lazada do not
+  report yet). Platform admins see incidents on `/admin/system-health`.
+- External alert for Channel and AI Provider Health (e.g. LINE to the shop owner) — needs an
+  admin-to-LINE-user-id binding that does not exist yet.
+- Reviewed admin i18n coverage — see
+  [agent-invariants.md § i18n](../agent-invariants.md#i18n-coverage-what-bilingual-actually-means-today).
+- **POS Mobile native integrations (iOS/Android)** — the bare React Native counter client is built for
+  staff and uses GraphQL with a device token plus cashier PIN. One-shot camera scanning and an
+  explicitly opened, focused Bluetooth/USB HID modal are implemented; the app remembers that local
+  choice in Keychain, falls back to camera when it cannot read it, and keeps catalog modifier/pack
+  selection authoritative. Global native key capture outside the modal, physical camera/HID model
+  certification, ESC/POS printing and cash-drawer kick over Bluetooth/USB (ties into the WebUSB gap
+  above), and the customer-facing display (`/pos/display` uses a same-browser `BroadcastChannel`,
+  which does not reach a second device) remain native rollout work. Every environment must include
+  `9.5__bms_pos_cash_movement_idempotency.sql`; the RN cash-movement caller keeps one key across an
+  unknown network result
+- **Insurance Sales Inbox (planned, new BMS module)** — policy/premium/claim domain sold primarily
+  through LINE chat, built as a tenant module (not a separate product) so it inherits multi-tenant
+  RLS/RBAC, the Omnichannel Inbox (`lib/bms/inbox.ts`, LINE webhook/reply/push already built), and the
+  customer/staff AI pipeline's existing confirm-before-write pattern (`CONFIRMATION_REQUIRED` +
+  server-composed summary — the same shape a quote/coverage explanation needs, since AI must never
+  bind coverage on its own). New surface needed end-to-end: schema + migration + service +
+  GraphQL module + permissions, following the standard checklist in
+  [CLAUDE.local.md § การเพิ่มโมดูลใหม่](../../CLAUDE.local.md). Two existing gaps become higher-stakes
+  here and are worth closing early rather than as a later cleanup: customer identity has no
+  auto cross-channel dedup today (phone/LINE stay separate records until a human merges them — risky
+  when one person holds multiple policies), and Follow-up Automation (`7.52`, renewal reminders'
+  natural home) is still only `tsc`-checked, never DB-verified. Sensitive documents (ID card, health
+  info) should reuse the `9.25` pharmacy clinical-evidence pattern (private per-file serving with its
+  own permission, not the general file store). Regulatory scope (OIC/คปภ. rules on digital sales,
+  licensed-agent sign-off, e-policy documents) needs legal review before the AI-assisted quote flow
+  goes live — this is not a code gap the checklist above resolves
+
+*Operations before a real production deploy:*
+- A password/TLS for Redis.
+- One configured scheduler owner. The opt-in Docker `scheduler` service and
+  `.github/workflows/bms-cron.yml` cover the same 22 APIs. Docker uses the Web cron secret
+  and Redis slot claims; automatic GitHub runs require repository variable `BMS_CRON_RUNNER=github`
+  plus `BMS_APP_BASE_URL` and `BMS_CRON_SECRET` secrets. Enabled GitHub jobs now fail visibly when
+  these secrets are missing. See [scheduler setup and ownership](scheduler.md), and confirm real
+  execution at `/admin/operations-schedule`, which reads `bms_job_runs`.
 
 **Production migration state:** the last production apply recorded in the repository is
 `9.89`–`9.93` (user-reported, 2026-09-16); nothing after `9.93` has a recorded production apply.
