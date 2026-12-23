@@ -168,7 +168,7 @@ test("a LINE provider acceptance is recorded once without claiming delivery", as
         campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
         status: state, message_body: "Hello, may we help with your next purchase?", campaign_status: "APPROVED", planned_channels: ["LINE"],
         campaign_period: "12/2026", case_period: "12/2026", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
-      if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
+      if (sql.includes("FROM bms_customers c")) return { rows: [{ customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", followup_opt_out: false,
         deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2", evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
         channel_active: true, channel_status: "connected", access_token: "fixture-token" }], rowCount: 1 };
       if (sql.includes("SELECT c.status,c.planned_channels")) return { rows: [{ status: "APPROVED", planned_channels: ["LINE"], cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
@@ -218,7 +218,7 @@ test("a timed-out provider attempt stays uncertain and is never sent again", asy
         campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
         status: state, message_body: "Come back to our store soon", campaign_status: "APPROVED", planned_channels: ["LINE"],
         campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
-      if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
+      if (sql.includes("FROM bms_customers c")) return { rows: [{ customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", followup_opt_out: false,
         deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2", evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
         channel_active: true, channel_status: "connected", access_token: "fixture-token" }], rowCount: 1 };
       if (sql.includes("SELECT c.status,c.planned_channels")) return { rows: [{ status: "APPROVED", planned_channels: ["LINE"], cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
@@ -258,7 +258,7 @@ test("a watchdog claim during provider I/O cannot create a false sent outcome", 
       message_body: "Come back to our store soon", campaign_status: "APPROVED", planned_channels: ["LINE"],
       campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW",
     }], rowCount: 1 };
-    if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
+    if (sql.includes("FROM bms_customers c")) return { rows: [{ customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", followup_opt_out: false,
       deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2",
       evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
       channel_active: true, channel_status: "connected", access_token: "fixture-token",
@@ -303,7 +303,7 @@ test("opt-out after queue claim suppresses the recipient before any provider cal
         campaign_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
         status: "QUEUED", message_body: "Come back to our store soon", campaign_status: "APPROVED", planned_channels: ["LINE"],
         campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
-      if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: ++eligibilityReads > 1,
+      if (sql.includes("FROM bms_customers c")) return { rows: [{ customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", followup_opt_out: ++eligibilityReads > 1,
         deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2", evidence_ref: "v2:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:7", external_ref: "LINE-FIXTURE-1",
         channel_active: true, channel_status: "connected", access_token: "fixture-token" }], rowCount: 1 };
       if (sql.includes("SELECT c.status,c.planned_channels")) return { rows: [{ status: "APPROVED", planned_channels: ["LINE"], cohort: "TREATMENT", case_status: "NEW" }], rowCount: 1 };
@@ -338,7 +338,7 @@ test("a legacy staff-asserted consent row cannot authorize a provider call even 
       message_body: "Return to our shop", campaign_status: "APPROVED", planned_channels: ["LINE"],
       campaign_period: "2026-12", case_period: "2026-12", cohort: "TREATMENT", case_status: "NEW",
     }], rowCount: 1 };
-    if (sql.includes("FROM bms_customers c")) return { rows: [{ followup_opt_out: false,
+    if (sql.includes("FROM bms_customers c")) return { rows: [{ customer_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", followup_opt_out: false,
       deleted_at: null, consent_status: "GRANTED", consent_version: "marketing-v2", evidence_ref: "7",
       external_ref: "LINE-FIXTURE-1", channel_active: true, channel_status: "connected", access_token: "fixture-token",
     }], rowCount: 1 };

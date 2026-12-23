@@ -59,6 +59,8 @@ export const bmsRetentionCampaignResolvers = {
       await requirePermission(ctx, "retention.manage");
       if (args.targetMembershipTierIds?.length) await requirePermission(ctx, "member.view");
       if (args.linkedCouponId) await requirePermission(ctx, "coupon.view");
+      // Issuing puts a coupon in customers' wallets, the same act as assigning one by hand.
+      if (args.issueLinkedCoupon) await requirePermission(ctx, "coupon.manage");
       if (args.linkedPromotionIds?.length) await requirePermission(ctx, "product.view");
       return createRetentionCampaignDraft({ tenantId: getTenantId(ctx), actorId: actor(ctx), ...args });
     },
