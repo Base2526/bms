@@ -1721,3 +1721,4 @@ test: [full-system-recheck-2026-12-23.md § Follow-up](architecture/full-system-
 - **Module access (`10.179`):** writes, shop isolation, refusal, races and reruns are now proven on a real database.
 - **Release inventory:** 202 features. Every row of the feature inventory names its ID and the gate fails if the two lists drift. Pilot and
   production evidence is separate and empty for every feature. SOP and work control was marked ready; it is a pilot.
+- **Stock-only shops:** Dashboard and Reports asked for reports the shop has not enabled while its modules were still loading. They now wait.
