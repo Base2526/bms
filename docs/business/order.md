@@ -364,6 +364,9 @@ every `report.view` role while still hiding margin-sensitive numbers from roles 
 
 ## Reorder ("ซื้อซ้ำ")
 
+A repeat keeps the pack size and options of each line. From the shop's screens it stays in the branch of the original order. From chat
+the customer first gets the summary with today's prices and answers yes, like any other order.
+
 Staff can recreate a past order in one click from the customer tab in Inbox or from
 `/admin/customers` (see [../ui/customer360.md](../ui/customer360.md)). `reorderFromOrder()` reads
 the channel/customer_ref/items of an old order and calls the normal `createOrder()` path — so the
@@ -378,6 +381,10 @@ Staff can still reorder an internally created order whose `customer_ref` is null
 override is applied only to customer-initiated reorder.
 
 ## Shipping
+
+A delivered, returned or cancelled shipment is final: its status and tracking number no longer change. An unpaid order is not released
+automatically while a slip is waiting for review, and an order with a deposit or a payment is refused by cancel; close the deposit or
+refund first.
 
 Carrier adapter setup and live-enablement checklist: [../integrations/carriers.md](../integrations/carriers.md).
 

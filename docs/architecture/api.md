@@ -34,6 +34,17 @@ The POS check read returns `sourceKind` and an optional short display of the Kio
 for each line under device/branch scope. These fields are descriptive and do not change settlement,
 payments, returns or tax. See [order-origin.md](../business/order-origin.md).
 
+## Branch limits and request size (recheck 2026-12-23)
+
+- A person limited to some branches sees and changes only payments and shipments of those branches, over REST, GraphQL and the AI
+  tools (`lib/bms/recordBranch.ts`). A refused change answers 403 / `FORBIDDEN`; a refused single read answers nothing. A member-pass
+  payment belongs to the whole shop and stays open to everyone with the permission.
+- `POST /api/bms/order` accepts an optional `locationId`. Someone limited to one branch gets that branch; someone limited to several
+  must choose one (400), and a branch outside the limit answers 403.
+- `POST /api/bms/order/[id]/cancel` answers 409 with the reason when the order has a deposit, a paid bill or a finished shipment.
+- Routes that read JSON before they know the caller (public pages, and POS routes that take the PIN from the body) accept 256 KB,
+  four admin routes 1 MB. A larger body answers 413.
+
 ## Held order status emails (`10.181`)
 
 `bmsHeldOrderEmails(limit)` (`order.view`) lists the order status emails that will not be sent again by
@@ -856,7 +867,7 @@ permission). The actor recorded on every write is the admin id from that session
   deployment profile fields of `10.179`.
 - GraphQL `bmsSetBusinessModuleAccess(modules, confirmed)` (`10.179`) — opt-in access check for the whole shop.
   Needs the Administrator role and `confirmed: true`. It refuses to leave out a module that is already enabled or
-  already holds data. After that, a call that needs a module the shop has not enabled answers `FORBIDDEN` with
+  already holds data; records that either of two modules can open need only one of them. After that, a call that needs a module the shop has not enabled answers `FORBIDDEN` with
   `reason: BUSINESS_MODULE_NOT_ENABLED`, `POST /api/bms/order` answers 403 `MODULE_NOT_ENABLED`, and the public
   web-chat webhook answers 404. A shop that never opted in sees no change.
 - `GET /api/bms/inventory/counts?status=` — requires `inventory.count`. Returns `{ counts, locations }`;

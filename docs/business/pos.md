@@ -723,6 +723,11 @@ refund path. Deciding for the shop would be deciding about somebody else's money
 Closing does cancel the pending order and release its reserved stock in the same transaction as the
 deposit status change; otherwise goods can remain unavailable after the `OPEN` row disappears.
 
+**Deposit cash stays in the drawer that received it (`10.183`).** Each instalment remembers its shift, so settling on another day adds
+only the balance to that day's drawer. A bill that was paid with a deposit from another shift is returned, not voided: a void would
+take today's drawer below what is in it. A deposit cannot be paid by `CREDIT` or `STORE_CREDIT`, and nothing can be added once the
+order is no longer pending.
+
 Open deposits carry a due date and are listed with an `overdue` flag, because **reserved goods are
 goods nobody else can buy.** Without that visibility a shop accumulates stock that exists but cannot be
 sold, and nobody notices.
@@ -1635,6 +1640,10 @@ exceptions list still calls the same eligibility-checked service.
 Existing re-issued credit notes remain readable in reports without double-counting or moving
 periods, but new partial-return-to-full conversions are refused. Cancelled full invoices cannot
 be retrieved as printable originals or customer copies.
+
+Every partial return of a full-invoice bill issues its own credit note, up to and including the last one. The note uses the net and VAT
+split saved with the return, keeps the cash rounding on a line of its own, and the note that completes the bill takes exactly what is
+left of each amount.
 
 Printing: full invoices and credit notes (section 86/10: original invoice number/date, original
 value, previously credited, correct value, difference, VAT of the difference, reason, returned lines

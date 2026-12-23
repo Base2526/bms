@@ -1,5 +1,13 @@
 # Database
 
+## Shift that received a deposit (`10.183`)
+
+`bms_payments.received_shift_id` names the register shift that took a deposit instalment. Settling the deposit used to re-stamp the
+order with the collecting shift, so cash taken yesterday appeared in today's drawer. Shift totals now use this column when it is set
+and the order's shift otherwise. The migration fills it for deposits that are still open; bills already settled keep their old figures.
+Declared in schema-readiness: deposits, shift reports and shift close read it, so apply it before deploying the code. It only adds a
+column and is safe to run twice. To go back, return to the previous code; the column can stay.
+
 ## Order status email queue (`10.181`)
 
 `bms_order_status_emails` holds one row per committed order status change that should reach a customer: order, status key,
@@ -9,7 +17,8 @@ insert the first three columns, update delivery columns only, and never delete. 
 runs in a savepoint inside the order transaction, so a missing table or a failed insert loses the email, not the order change.
 Declared in schema-readiness: without it no status email is sent. Additive and safe to run twice; it changes no existing row. To go
 back, return to the previous code first, then drop the table (unsent messages are lost). Rules:
-[order.md](../business/order.md).
+[order.md](../business/order.md). `10.182` adds a partial index for the held-message list that `/admin/orders` asks for every
+minute (240,000 rows: 10.8 ms before, 0.06 ms after). It changes no data; without it the list still works.
 
 ## Voided pay rates (`10.180`)
 
