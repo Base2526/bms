@@ -23,8 +23,11 @@ const COPY = {
 const MAIN = '10000000-0000-4000-8000-000000000001';
 const ALL = ['product.view', 'product.edit', 'stock.adjust', 'inventory.count', 'inventory.count.apply', 'inventory.transfer', 'inbox.view', 'customer.view', 'order.view', 'report.view', 'report.email'];
 
+// The server refuses these for a shop that enforces modules and has not enabled them.
+const REFUSED_FOR_STOCK_ONLY = ['bmsSalesSummary', 'bmsManagementReport', 'bmsInventoryActionCenter', 'bmsInventoryAnomalies'];
+
 function backend() {
-  const state = { configured: false, selected: [], inUse: [], moduleSaves: [], accessAvailable: true, accessEnforced: false, accessModules: [], accessSaves: [], deploymentMode: 'ONLINE_CLOUD', branchPolicy: 'MULTI_BRANCH', branchPolicyEnforced: false, moduleRead: 'ok', posts: [], previews: 0, answer: 'ok', adjusts: [], adjustFails: false, failSize: null, sizes: ['STD'], stock: 10 };
+  const state = { configured: false, selected: [], inUse: [], moduleSaves: [], accessAvailable: true, accessEnforced: false, accessModules: [], accessSaves: [], refusedReads: [], deploymentMode: 'ONLINE_CLOUD', branchPolicy: 'MULTI_BRANCH', branchPolicyEnforced: false, moduleRead: 'ok', posts: [], previews: 0, answer: 'ok', adjusts: [], adjustFails: false, failSize: null, sizes: ['STD'], stock: 10 };
   const modules = () => ({ __typename: 'BmsBusinessModules', configured: state.configured, selected: state.selected, inUse: state.inUse,
     effective: state.configured ? [...new Set([...state.selected, ...state.inUse])] : null,
     accessAvailable: state.accessAvailable, accessEnforced: state.accessEnforced, accessModules: state.accessModules,
@@ -38,6 +41,9 @@ function backend() {
   const profile = { __typename: 'BmsStoreProfile', businessArchetype: 'mini_mart', vatRegistered: false, barcodeMasterContributionEnabled: false, businessType: null, phone: null, contactEmail: null,
     country: 'TH', currency: 'THB', businessHours: null, shippingFlatRate: null, shippingFreeThreshold: null, paymentAccounts: [] };
   const graphql = async (query, variables) => {
+    if (state.accessEnforced && !state.accessModules.length) {
+      state.refusedReads.push(...REFUSED_FOR_STOCK_ONLY.filter(field => query.includes(field)));
+    }
     if (query.includes('bmsSetBusinessModules')) {
       state.moduleSaves.push(variables.modules);
       state.configured = variables.modules !== null;
@@ -161,6 +167,7 @@ try {
       await page.getByText(T.stockReport, { exact: true }).waitFor();
       assert.equal(await page.getByText(lang === 'en' ? 'Sales in selected period' : 'ยอดขายในช่วงที่เลือก', { exact: true }).count(), 0,
         'a Stock-only report must not render sales figures');
+      assert.deepEqual(session.state.refusedReads, [], 'Reports waits for the modules before it reads');
       await assertClean(session, 'Stock-only reports');
       await page.screenshot({ path: `${output}/reports-${lang}-${width}.png`, fullPage: true });
       await session.context.close();
@@ -169,6 +176,7 @@ try {
     await run(`${lang}-${width} Stock-only dashboard`, async () => {
       const session = await open('/admin/dashboard', ALL, state => { state.accessEnforced = true; });
       await session.page.getByText(lang === 'en' ? 'Stock-only view' : 'มุมมอง Stock-only', { exact: true }).waitFor();
+      assert.deepEqual(session.state.refusedReads, [], 'the dashboard waits for the modules before it reads');
       await assertClean(session, 'Stock-only dashboard');
       await session.context.close();
     }, { output, browser });

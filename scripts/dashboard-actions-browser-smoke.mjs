@@ -33,6 +33,7 @@ try {
     }));
     const calls = [], sourceCalls = [], mutations = [], errors = [], consoleErrors = [], reportRanges = [], orderOffsets = [], customerOffsets = [];
     let metricsReads = 0, failList = false, modules = null;
+    let inventoryActionReads = 0;
     await context.route("**/api/**", async route => {
       const path = new URL(route.request().url()).pathname;
       let json = {};
@@ -102,7 +103,7 @@ try {
         else if (q.includes("bmsActingTenant")) data = { bmsActingTenant: null };
         else if (q.includes("bmsMe")) data = { bmsMe: { id: "FAKE-admin", tenant: { id: "FAKE-tenant" } } };
         else if (q.includes("bmsOperationalAlerts")) data = { bmsOperationalAlerts: { packingOverdueCount: 0, slipPendingCount: 0, reservationExpiringCount: 0, chatWaitingCount: 0 } };
-        else if (q.includes("bmsInventoryActionCenter")) data = { bmsInventoryActionCenter: { summary: {
+        else if (q.includes("bmsInventoryActionCenter") && ++inventoryActionReads) data = { bmsInventoryActionCenter: { summary: {
           lowStockCount: 4, outOfStockCount: 3, stockoutWithin7DaysCount: 0, purchaseSuggestionCount: 0,
           totalSuggestedQty: 0, slowMovingCount: 0, deadStockCount: 0, expiringLotCount: 0, expiringUnits: 0,
           unallocatedDemandUnits: 0, unallocatedIncomingUnits: 0,
@@ -125,7 +126,9 @@ try {
             resetsAt: "2026-12-01T00:00:00Z", creditStatus: "NORMAL" },
           bmsAiLimitNotifications: { unreadCount: 0, items: [] },
         };
-        else if (q.includes("bmsBusinessModules")) data = { bmsBusinessModules: { configured: modules !== null, selected: modules ?? [], inUse: [], effective: modules } };
+        else if (q.includes("bmsBusinessModules")) data = { bmsBusinessModules: { configured: modules !== null, selected: modules ?? [], inUse: [], effective: modules,
+          accessAvailable: true, accessEnforced: false, accessModules: [],
+          deploymentMode: "ONLINE_CLOUD", branchPolicy: "MULTI_BRANCH", branchPolicyEnforced: false } };
         else if (q.includes("bmsAiFailureSummary")) data = { bmsAiFailureSummary: { days: 7, totalToolCalls: 0, errorCalls: 0, handoffCount: 0, topFailingTools: [] } };
         json = { data };
       }
@@ -280,8 +283,15 @@ try {
         const advice = ["รายการแนะนำให้สั่งซื้อ", "รายการสั่งซื้อที่แนะนำ", "สินค้าขายช้าและ Dead stock"];
         for (const [chosen, shown] of [[null, true], [["INSIGHTS"], true], [[], false]]) {
           modules = chosen;
+          await page.goto("about:blank");
+          inventoryActionReads = 0;
           await page.goto(`${base}/admin/dashboard`, { waitUntil:"domcontentloaded" });
-          await page.getByText("รายการใกล้หมดที่ควรโฟกัส", { exact:true }).waitFor();
+          // Without Inventory Insights the server refuses the forecast query, so the page says so
+          // and never asks. The low-stock tile stays, because it is basic stock.
+          await page.getByRole("link", { name:/สินค้าใกล้หมด.*ดูรายละเอียด/ }).waitFor();
+          await page.getByText("มุมมอง Stock-only", { exact:true }).waitFor({ state: shown ? "detached" : "visible" });
+          await page.getByText("รายการใกล้หมดที่ควรโฟกัส", { exact:true }).waitFor({ state: shown ? "visible" : "detached" });
+          assert.equal(inventoryActionReads > 0, shown, "the forecast is read only when Insights is on");
           for (const title of advice) await page.getByText(title, { exact:true }).first().waitFor({ state: shown ? "visible" : "detached" });
         }
       }
