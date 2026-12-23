@@ -50,15 +50,18 @@ const currentPosLanguage = async (page) =>
     setup.setDefaultTimeout(20000);
     const errors = [];
     setup.on("pageerror", (e) => errors.push(e.message));
+    // The app keeps the language in its main process. Keep it outside the page here too:
+    // Chrome on Linux can lose a file:// page's localStorage on reload.
+    let savedLanguage = "th";
+    await setup.exposeFunction("smokeReadLanguage", () => savedLanguage);
+    await setup.exposeFunction("smokeSaveLanguage", (value) => { savedLanguage = value; });
     await setup.addInitScript(() => {
-      let language = localStorage.getItem("smoke-language") || "th";
       let changed = () => {};
       window.smokeEmitLanguage = (value) => changed(value);
       window.bmsDesktop = {
-        getLanguage: async () => language,
+        getLanguage: () => window.smokeReadLanguage(),
         setLanguage: async (value) => {
-          language = value;
-          localStorage.setItem("smoke-language", value);
+          await window.smokeSaveLanguage(value);
           changed(value);
           return { ok: true };
         },
@@ -103,6 +106,7 @@ const currentPosLanguage = async (page) =>
       path: out + "/setup-en-desktop.png",
       fullPage: true,
     });
+    assert.equal(await setup.evaluate(() => window.bmsDesktop.getLanguage()), "en", "The choice is saved before reload");
     await setup.reload();
     await setup
       .getByRole("heading", { name: "Connect your register" })
