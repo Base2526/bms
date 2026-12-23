@@ -49,11 +49,12 @@ const NOINDEX_PREFIXES = [
 ];
 
 export const config = {
-  // Upload intake is excluded so middleware cannot buffer bodies before each
-  // route enforces its own authorization/consent and streaming size bounds.
+  // Every /api route is excluded: Next.js buffers a matched request body and hands the route
+  // only its first 10 MB, before the route's own authorization and size bounds run. Middleware
+  // added nothing there but the noindex header, which next.config.js now sends.
   matcher: [
     "/admin/:path*",
-    "/((?!api/admin/retail-local/releases-upload|api/installer-reports|api/admin/retail-local/runtime-release-upload|_next/static|_next/image|favicon.ico|.*\\.(?:png|jpg|jpeg|svg|gif|webp)$).*)",
+    "/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:png|jpg|jpeg|svg|gif|webp)$).*)",
 
     '/chat/:path*', 
     '/profile/:path*',

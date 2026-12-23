@@ -1863,7 +1863,8 @@ async function verifyPairing(pairing, fetcher) {
     recordConnectionDiagnostic({ action: "desktop.pairing.failed", code: connectionFailureCode(error),
       route: "/api/pos/session", httpStatus: error?.status, durationMs: Date.now() - startedAt,
       correlationId: error?.attemptId, outcome: "read_failed", serverResponded: error?.serverResponded === true }, pairing);
-    return { ok: false, error: error?.userMessage ?? posText("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจ URL อินเทอร์เน็ต และใบรับรอง HTTPS") };
+    return { ok: false, rejected: error?.status === 401 || error?.status === 403,
+      error: error?.userMessage ?? posText("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจ URL อินเทอร์เน็ต และใบรับรอง HTTPS") };
   }
 }
 
@@ -2096,7 +2097,10 @@ function registerIpc() {
         verifyFetch = redeemed.fetch;
       }
       const verified = await verifyPairing(parsed, verifyFetch);
-      if (!verified.ok) return verified;
+      // The server issued this token a moment ago: the code is spent and the register's previous token
+      // is dead. An unanswered check must not throw away the only token that works, so it is saved
+      // and the normal start-up recovery keeps trying. Only a definite refusal stops here.
+      if (!verified.ok && (!codeRequest || verified.rejected)) return { ok: false, error: verified.error };
       if (!current()) return { ok: false, error: posText("หน้าจอจับคู่เปลี่ยนแล้ว กรุณาลองใหม่") };
       await writePairing(parsed, current);
       // A rename already in progress may finish after window closure. Its durable credential

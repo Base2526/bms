@@ -5,7 +5,8 @@ import { launchLabel, launchLabels } from "./restaurantLaunchLabels";
 
 const safeCell = (value: unknown) => {
   const text = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 1000);
-  return /^[=+\-@]/.test(text) ? `'${text}` : text;
+  // A plain negative amount cannot run as a formula and must stay readable as a number.
+  return /^[=+\-@]/.test(text) && !/^-\d+(?:\.\d+)?$/.test(text) ? `'${text}` : text;
 };
 const formula = (ws: XLSX.WorkSheet, cell: string, expression: string) => { ws[cell] = { t: "n", v: 0, f: expression }; };
 const moneyCell = (value: unknown, unknownLabel: string) => {
@@ -111,7 +112,11 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
     formula(calcSheet, `V${row}`, `IF(OR(U${row}="",R${row}=0),"",ROUND(U${row}/R${row}*100,2))`);
     formula(calcSheet, `W${row}`, `IF(OR(N${row}="",U${row}="",U${row}<=0),"",ROUNDUP(N${row}/U${row},0))`);
     formula(calcSheet, `X${row}`, `IF(OR(N${row}="",O${row}="",U${row}="",U${row}<=0),"",ROUNDUP((N${row}+O${row})/U${row},0))`);
-    formula(calcSheet, `Y${row}`, `IF(OR(M${row}="",T${row}="",J${row}="",I${row}="",H${row}="",K${row}=""),"",IFERROR(MAX(0.01,ROUNDUP(T${row}/(IF(H${row}="INCLUSIVE",1/(1+I${row}/100),1)*(1-M${row}/100)-(IF(K${row}="CUSTOMER_TOTAL",IF(H${row}="EXCLUSIVE",1+I${row}/100,1),IF(H${row}="INCLUSIVE",1/(1+I${row}/100),1))*J${row}/100)),2)),""))`);
+    const inclusiveNet = `IF(H${row}="INCLUSIVE",1/(1+I${row}/100),1)`;
+    const feeBase = `IF(K${row}="CUSTOMER_TOTAL",IF(H${row}="EXCLUSIVE",1+I${row}/100,1),${inclusiveNet})`;
+    // What is left of each unit of price after VAT, the platform fee and the target margin.
+    const priceShare = `(${inclusiveNet}*(1-M${row}/100)-${feeBase}*J${row}/100)`;
+    formula(calcSheet, `Y${row}`, `IF(OR(M${row}="",T${row}="",J${row}="",I${row}="",H${row}="",K${row}=""),"",IF(${priceShare}<=0,"",MAX(0.01,ROUNDUP(T${row}/${priceShare},2))))`);
   }
   calcSheet["!ref"] = "A1:Z24";
   calcSheet["!cols"] = Array.from({ length: 26 }, () => ({ wch: 18 }));

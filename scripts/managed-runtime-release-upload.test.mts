@@ -402,7 +402,7 @@ test("runtime upload route stays raw-streamed and excluded from middleware buffe
   assert.match(parser, /pipeline\(/);
   assert.match(parser, /UPLOAD_IDLE_TIMEOUT/);
   assert.doesNotMatch(parser, /arrayBuffer\(|Buffer\.concat/);
-  assert.match(middleware, /runtime-release-upload/);
+  assert.match(middleware, /\(\?!api\/\|/);
   assert.match(
     productionCompose,
     /\$\{RETAIL_LOCAL_RELEASE_HOST_DIR:-\.\/releases\}:\/app\/releases/,

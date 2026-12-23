@@ -151,6 +151,33 @@ describe('DeviceProvider', () => {
     await act(async () => tree.unmount());
   });
 
+  test.each([
+    ['no answer', () => Promise.reject(new Error('Network request failed')), true],
+    ['HTTP 502', () => Promise.resolve({ ok: false, status: 502, json: async () => ({}) }), true],
+    ['HTTP 401', () => Promise.resolve({ ok: false, status: 401, json: async () => ({}) }), false],
+  ] as const)('a token just issued for a one-time code after %s: kept = %#', async (_label, reply, kept) => {
+    jest.spyOn(globalThis, 'fetch').mockImplementation((async (url: unknown) =>
+      String(url).endsWith('/api/graphql') ? reply() : { ok: true, status: 200 }) as never);
+    let device!: ReturnType<typeof useDevice>;
+    function Probe() { device = useDevice(); return null; }
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => { tree = ReactTestRenderer.create(<DeviceProvider><Probe /></DeviceProvider>); });
+    // Cash waiting for another register still wins, and a pasted token still has to verify first.
+    (loadOfflineSales as jest.Mock).mockResolvedValue([{ serverUrl: TARGET.serverUrl, deviceId: 'device-2' }]);
+    await act(async () => { await expect(device.pair(TARGET, { deviceId: 'device-1' })).rejects.toThrow(); });
+    (loadOfflineSales as jest.Mock).mockResolvedValue([]);
+    await act(async () => { await expect(device.pair(TARGET)).rejects.toThrow(); });
+    expect(pairingWriteCount()).toBe(0);
+    await act(async () => {
+      const attempt = device.pair(TARGET, { deviceId: 'device-1' });
+      if (kept) await attempt; else await expect(attempt).rejects.toThrow();
+    });
+    expect(pairingWriteCount()).toBe(kept ? 1 : 0);
+    expect(device.target).toEqual(kept ? TARGET : null);
+    expect(device.verify.kind).not.toBe('OK');
+    await act(async () => tree.unmount());
+  });
+
   test('restores the original token after secure storage is unlocked and the app returns to foreground', async () => {
     const listener = jest.spyOn(AppState, 'addEventListener');
     (Keychain.getGenericPassword as jest.Mock).mockRejectedValueOnce(new Error('locked'));

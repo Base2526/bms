@@ -139,7 +139,7 @@ test("history purge drains a busy shop and always moves the cursor forward", asy
       "@/lib/db": { getClient: async () => client, query: async (_sql: string, args: any[]) =>
         ({ rows: tenants.filter((id) => !args[0] || id > args[0]).map((id) => ({ id })) }) },
       "@/lib/auth": {}, "./platform": {}, "./tenant": { beginTenantTx: async (_client: any, id: string) => { tenant = id; } },
-      "./answerEvidence": {}, "./aiQuality": {}, "./audit": {},
+      "./answerEvidence": {}, "./aiQuality": {}, "./customerAnswerEvidence": {}, "./audit": {},
     });
     const seen = new Set<string>();
     let cursor: string | null = null, pages = 0;

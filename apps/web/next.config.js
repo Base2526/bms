@@ -30,6 +30,7 @@ const nextConfig = {
   // ✅ Cache header สำหรับ SVG
   async headers() {
     return [
+      { source: "/api/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] },
       {
         source: "/:path*\\.svg",
         headers: [

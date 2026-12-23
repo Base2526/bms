@@ -162,7 +162,7 @@ export default function DeviceSettingsScreen({ route, navigation }: Props) {
           serverUrl: codeParsed.target.serverUrl,
           token: redeemed.token,
           ...(codeParsed.target.caPin ? { caPin: codeParsed.target.caPin } : {}),
-        });
+        }, { deviceId: redeemed.deviceId });
       } else if (parsed?.ok && effectiveServer) {
         await pair({ serverUrl: effectiveServer, token: parsed.token });
       }

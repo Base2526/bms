@@ -21,7 +21,7 @@ import { shopTrustSupported } from '../lib/shopTrust';
 interface Props {
   target: PairingTarget | null;
   disabled?: boolean;
-  pair: (target: PairingTarget) => Promise<void>;
+  pair: (target: PairingTarget, redeemed?: { deviceId: string }) => Promise<void>;
   onPaired: () => void;
   onBusyChange: (busy: boolean) => void;
 }
@@ -88,6 +88,7 @@ export function PairingScannerButton(props: Props) {
       !latest.current.disabled &&
       sameTarget(previous, latest.current.target);
     let candidate: PairingTarget | null = null;
+    let redeemedDevice: { deviceId: string } | undefined;
     let redeeming = false;
     const confirmReplacement = (nextServerUrl: string) =>
       new Promise<boolean>(resolve => {
@@ -151,6 +152,7 @@ export function PairingScannerButton(props: Props) {
           return;
         }
         const redeemed = await redeemPairingCode(code.target);
+        redeemedDevice = { deviceId: redeemed.deviceId };
         candidate = {
           serverUrl: code.target.serverUrl,
           token: redeemed.token,
@@ -171,7 +173,7 @@ export function PairingScannerButton(props: Props) {
         }
       }
       // Existing provider verifies with the server, checks pending cash, then writes the keystore.
-      await latest.current.pair(candidate);
+      await (redeemedDevice ? latest.current.pair(candidate, redeemedDevice) : latest.current.pair(candidate));
       if (!active()) return;
       latest.current.onPaired();
       Alert.alert(

@@ -12,6 +12,7 @@
 
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { queryInTenantTx } from "./tenantQuery";
 import { qualityStock, usableStockSql } from "./lotQuality";
 import {
   resolveDefaultLocationId,
@@ -219,7 +220,7 @@ export async function searchBranchStock(input: {
     Math.max(Math.trunc(Number(input.offset ?? 0)), 0),
     100_000,
   );
-  const result = await query<{
+  const result = await queryInTenantTx<{
     sku: string;
     name: string;
     size: string;
@@ -239,7 +240,7 @@ export async function searchBranchStock(input: {
     expiry_tracked: boolean;
     serial_tracked: boolean;
     is_bundle: boolean;
-  }>(
+  }>(input.tenantId,
     `SELECT i.product_sku AS sku,
             p.name,
             i.size,

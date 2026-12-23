@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { requirePlatformAdminSeeder, fakeSeedDisabled, resolveExistingTenantId } from "@/lib/dev-guards";
 import { query } from "@/lib/db";
+import { queryInTenantTx } from "@/lib/bms/tenantQuery";
 import { deleteUnreferencedFakeUsers } from "@/lib/bms/devCleanup";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { deleteFakePharmacyAssessments } from "@/lib/bms/devPharmacySeed";
@@ -165,7 +166,7 @@ async function handleDELETE(req: NextRequest) {
         RETURNING idempotency_key`,
       [tenantId]
     );
-    const resRestock = await query(`DELETE FROM bms_restock_subscriptions WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1 RETURNING id`, [tenantId]);
+    const resRestock = await queryInTenantTx(tenantId, `DELETE FROM bms_restock_subscriptions WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1 RETURNING id`, [tenantId]);
     const resOrders = await query(`DELETE FROM bms_orders WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1 RETURNING id`, [tenantId]);
     const resConversations = await query(`DELETE FROM bms_conversations WHERE customer_ref LIKE 'FAKE-%' AND tenant_id = $1 RETURNING id`, [tenantId]);
     const resPosShifts = await query(`DELETE FROM bms_pos_shifts WHERE note LIKE 'FAKE%' AND tenant_id = $1 RETURNING id`, [tenantId]);

@@ -857,3 +857,22 @@ test('paired sessions relaunch only when this run already verified the host unde
   assert.equal(apply('https://192.168.1.10',null),true,'same host, now without a pin');
   assert.equal(apply('https://shop.example.com',null),false,'another host');
 });
+
+test('a redeemed token survives an unanswered check, while a refused one and an unverified pasted token are not saved',async()=>{
+  for (const [codeUsed,verified,saved] of [[true,{ok:false,rejected:false,error:'timeout'},1],[true,{ok:false,rejected:true,error:'401'},0],[false,{ok:false,rejected:false,error:'timeout'},0]]) {
+    const handlers=new Map(),written=[];let navigations=0;
+    const context=vm.createContext({posText,ipcMain:{handle:(name,fn)=>handlers.set(name,fn),on:()=>{}},
+      pairingInProgress:false,pairingRevision:0,pairingRestoreRequest:0,activePairing:null,
+      isSetupFrame:()=>true,currentSecureStorageStatus:()=>({ok:true}),
+      parsePairingCodeInput:()=>codeUsed?{ok:true,kind:'code',serverUrl:'https://shop.example',code:'pcd_x'}:null,
+      parsePairingInput:()=>({ok:true,serverUrl:'https://shop.example',token:'pos_new'}),
+      redeemPairingCodeWithTrust:async()=>({ok:true,token:'pos_new',fetch:null}),applyPairingPin:()=>false,
+      verifyPairing:async()=>verified,writePairing:async(pairing)=>{written.push(pairing.token);},
+      flushConnectionDiagnostics:async()=>{},installApplicationMenu:()=>{},startPosNavigation:()=>{navigations++;}});
+    vm.runInContext(`${body('registerIpc')};registerIpc();`,context);
+    const result=await handlers.get('bms-pos:pair')({},{});
+    assert.equal(result.ok,saved===1,JSON.stringify(verified));
+    assert.equal(written.length,saved);assert.equal(navigations,saved);
+    if(!saved) assert.equal(result.error,verified.error);
+  }
+});

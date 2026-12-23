@@ -80,7 +80,12 @@ interface DeviceContextValue {
    * และคำตอบเก่าค้างจอก็อ่านว่าเป็นคำตอบสด
    */
   lastCheckedAt: number | null;
-  pair: (target: PairingTarget) => Promise<void>;
+  /**
+   * `redeemed` = the server has just issued this token for that register in exchange for a one-time
+   * code. The code is spent and the register's old token is dead, so an unanswered check afterwards
+   * keeps the token instead of losing the only one that works.
+   */
+  pair: (target: PairingTarget, redeemed?: { deviceId: string }) => Promise<void>;
   unpair: () => Promise<void>;
   runVerify: () => Promise<void>;
   markAuthenticationRejected: () => void;
@@ -449,7 +454,7 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
   }, [target, verifyTarget]);
 
   const pair = useCallback(
-    (next: PairingTarget) =>
+    (next: PairingTarget, redeemed?: { deviceId: string }) =>
       changePairing(async () => {
         const assertCompatibleQueue = (
           queued: Awaited<ReturnType<typeof loadOfflineSales>>,
@@ -487,7 +492,9 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
         let saved = false;
         try {
           const checked = await verifyTarget(next, { publish: target == null });
-          if (checked.kind !== 'OK') {
+          const unanswered = Boolean(redeemed) &&
+            (checked.kind === 'OFFLINE' || checked.kind === 'SERVER_ERROR');
+          if (checked.kind !== 'OK' && !unanswered) {
             const reason =
               checked.kind === 'IDLE'
                 ? posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่")
@@ -498,7 +505,10 @@ export function DeviceProvider({ children }: { children: React.ReactNode }) {
           }
           // Verification can take seconds; accepted cash may have appeared while it was in flight.
           const checkedSequence = verifySeq.current;
-          assertCompatibleQueue(await loadOfflineSales(), checked.info.deviceId);
+          assertCompatibleQueue(
+            await loadOfflineSales(),
+            checked.kind === 'OK' ? checked.info.deviceId : redeemed?.deviceId,
+          );
           if (checkedSequence !== verifySeq.current) {
             throw new Error(posText("การตรวจ token ถูกยกเลิก กรุณาลองใหม่"));
           }
