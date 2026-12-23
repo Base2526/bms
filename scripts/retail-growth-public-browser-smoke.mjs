@@ -65,7 +65,7 @@ try {
     await page.getByRole("spinbutton").fill("1");
     await page.getByRole("textbox", { name: "Reason" }).fill("FAKE damaged item");
     await page.getByRole("button", { name: "Submit request" }).click();
-    await page.getByText("TEMPORARY", { exact: true }).waitFor();
+    await page.getByText("Could not submit request", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Submit request" }).click();
     await page.getByText("bbbbbbbb", { exact: true }).waitFor();
     if (posts.length !== 2 || posts[0].idempotencyKey !== posts[1].idempotencyKey) throw new Error("return retry changed idempotency key");
