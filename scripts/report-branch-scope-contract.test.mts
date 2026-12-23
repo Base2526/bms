@@ -38,6 +38,7 @@ function locationsWith(scopes: Record<string, string[]>) {
       readLocationParking: () => null,
     },
     "./thaiAddress": { resolveThaiAddressCodesInTx: async () => null },
+    "./businessModules": { readTenantDeploymentProfileInTx: async () => assert.fail("a scope read never needs the deployment profile") },
   });
 }
 
@@ -117,6 +118,7 @@ for (const [route, service] of [
       "next/server": responses, "@/lib/bms/locations": locations,
     });
     const calls: unknown[][] = [];
+    let modulesEnabled = true;
     const mod = loadWithStubs(`apps/web/app/api/bms/reports/${route}/route.ts`, {
       "next/server": responses,
       "../scope": scope,
@@ -124,6 +126,7 @@ for (const [route, service] of [
         assert.equal(permission, "report.view");
         return actor === "denied" ? { ok: false, status: 403 } : { ok: true, tenantId: "shop", adminId: actor };
       } },
+      "@/lib/bms/permissions": { requireBusinessModules: async () => { if (!modulesEnabled) throw new Error("module not enabled"); } },
       "@/lib/bms/reports": { [service]: async (...args: unknown[]) => { calls.push(args); return []; } },
       "@/lib/log/routeError": { withRouteErrorLog: (_name: string, fn: unknown) => fn },
     });
@@ -139,5 +142,9 @@ for (const [route, service] of [
     actor = "owner";
     assert.equal((await get()).status, 200);
     assert.deepEqual(calls.map(args => [args[0], args.at(-1)]), [["shop", a], ["shop", b], ["shop", null]]);
+    // Stock Core keeps the inventory report; every sales report needs its module (10.179).
+    modulesEnabled = false;
+    assert.equal((await get()).status, route === "inventory" ? 200 : 403);
+    assert.equal(calls.length, route === "inventory" ? 4 : 3, "a refused report reads nothing");
   });
 }

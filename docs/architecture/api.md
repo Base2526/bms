@@ -834,7 +834,13 @@ permission). The actor recorded on every write is the admin id from that session
   answers `POSTED` (200), `INVALID` (400), or 409 for `LINES_REJECTED`/`IDEMPOTENCY_CONFLICT`. Both take
   `locationId`, `cutoffDate`, `evidence` and `lines[] {sku, size?, qty, lotNo?, expiryDate?}` (at most 500).
 - GraphQL `bmsBusinessModules` / `bmsSetBusinessModules(modules)` — menu display choice only. The mutation
-  needs the Administrator role; `null` restores the full menu.
+  needs the Administrator role; `null` restores the full menu. The query also returns the module access and
+  deployment profile fields of `10.179`.
+- GraphQL `bmsSetBusinessModuleAccess(modules, confirmed)` (`10.179`) — opt-in access check for the whole shop.
+  Needs the Administrator role and `confirmed: true`. It refuses to leave out a module that is already enabled or
+  already holds data. After that, a call that needs a module the shop has not enabled answers `FORBIDDEN` with
+  `reason: BUSINESS_MODULE_NOT_ENABLED`, `POST /api/bms/order` answers 403 `MODULE_NOT_ENABLED`, and the public
+  web-chat webhook answers 404. A shop that never opted in sees no change.
 - `GET /api/bms/inventory/counts?status=` — requires `inventory.count`. Returns `{ counts, locations }`;
   the accepted `status` values are `DRAFT`, `APPLIED`, `CANCELLED`.
 - `POST /api/bms/inventory/counts` — **the permission depends on the action**: `apply` requires

@@ -129,6 +129,11 @@ export async function provisionRetailLocal(
        VALUES ($1, 'MAIN', $2, '00000', TRUE) RETURNING id`,
       [tenantId, `${shopName} สาขาหลัก`]
     );
+    await client.query(
+      `INSERT INTO bms_tenant_deployment_profiles (tenant_id, deployment_mode, branch_policy)
+       VALUES ($1, 'OFFLINE_LOCAL', 'SINGLE_MAIN')`,
+      [tenantId]
+    );
     const role = await client.query<{ id: string }>(
       `SELECT id FROM roles WHERE name = 'Administrator' AND is_active LIMIT 1`
     );

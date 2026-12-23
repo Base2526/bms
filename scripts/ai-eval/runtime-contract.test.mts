@@ -810,8 +810,10 @@ test("staff tool executes when the cached request context contains its permissio
     surface: "staff",
     actor: "viewer@example.com",
     ctx: {
-      admin: { id: "viewer", role: "Viewer" },
+      admin: { id: "viewer", role: "Viewer", tenant_id: "tenant-eval" },
       __bmsPerms: new Set(["order.view"]),
+      // A shop that never opted in to module access (10.179).
+      __bmsModuleAccess: { "tenant-eval": Promise.resolve({ available: true, enforced: false, modules: [] }) },
     },
   };
   const result = await __toolLoopTest.run(

@@ -14,7 +14,9 @@ import { getVatSettings } from "@/lib/bms/taxDocuments";
 import { updateTenantIdentity } from "@/lib/bms/platform";
 import { getOnboardingProgress, updateOnboardingProgress } from "@/lib/bms/onboarding";
 import { getGoLiveReadiness } from "@/lib/bms/goLiveReadiness";
-import { getBusinessModules, setBusinessModules } from "@/lib/bms/businessModules";
+import {
+  BusinessModuleAccessError, getBusinessModules, setBusinessModuleAccess, setBusinessModules,
+} from "@/lib/bms/businessModules";
 import { isBusinessModule } from "@/lib/bms/businessModuleCatalog";
 import { auditActorFromCtx } from "@/lib/bms/audit";
 import { loadPermissions } from "@/lib/bms/permissions";
@@ -144,6 +146,32 @@ export const bmsStoreProfileResolvers = {
         throw new GraphQLError("ไม่รู้จักโมดูลที่เลือก", { extensions: { code: "BAD_USER_INPUT" } });
       }
       return setBusinessModules(getTenantId(ctx), modules, auditActorFromCtx(ctx));
+    },
+    async bmsSetBusinessModuleAccess(
+      _p: unknown, args: { modules: string[]; confirmed: boolean }, ctx: any,
+    ) {
+      await requireTenantSettingsAdministrator(ctx);
+      if (args.confirmed !== true) {
+        throw new GraphQLError("ต้องยืนยันการเปิดหรือเพิ่มสิทธิ์โมดูลก่อน", { extensions: { code: "BAD_USER_INPUT" } });
+      }
+      if (!Array.isArray(args.modules) || args.modules.some((module) => !isBusinessModule(module))) {
+        throw new GraphQLError("ไม่รู้จักโมดูลที่เลือก", { extensions: { code: "BAD_USER_INPUT" } });
+      }
+      try {
+        const actor = auditActorFromCtx(ctx);
+        const result = await setBusinessModuleAccess(getTenantId(ctx), args.modules, {
+          ...actor, actorUserId: String(ctx.admin.id),
+        });
+        if (ctx.__bmsModuleAccess) delete ctx.__bmsModuleAccess[getTenantId(ctx)];
+        return result;
+      } catch (error) {
+        if (error instanceof BusinessModuleAccessError) {
+          throw new GraphQLError(error.message, {
+            extensions: { code: "BAD_USER_INPUT", reason: error.reason, modules: error.modules },
+          });
+        }
+        throw error;
+      }
     },
     // แก้ชื่อร้าน (tenant name) + slug — Administrator ของร้านแก้เองได้
     async bmsUpdateMyTenant(_p: unknown, args: { name?: string; slug?: string }, ctx: any) {

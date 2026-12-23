@@ -11,6 +11,8 @@ import {
   requirePermission,
   loadPermissions,
   myPermissions,
+  requireBusinessModules,
+  hasBusinessModules,
   BMS_PERMISSIONS,
   listRolesWithPermissions,
   setRolePermissions,
@@ -62,6 +64,7 @@ export const bmsDashboardResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["INSIGHTS"], "report.view");
       const tenantId = getTenantId(ctx);
       const actor = String(requireAuth(ctx).author_id);
       const locationScoped = await userHasLocationScope(tenantId, actor);
@@ -81,6 +84,7 @@ export const bmsDashboardResolvers = {
     },
     async bmsInventoryAnomalies(_p: unknown, args: { locationId?: string | null; limit?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["INSIGHTS"], "report.view");
       const tenantId = getTenantId(ctx);
       const actor = String(requireAuth(ctx).author_id);
       const locationScoped = await userHasLocationScope(tenantId, actor);
@@ -90,6 +94,7 @@ export const bmsDashboardResolvers = {
     },
     async bmsInventoryForecastAccuracy(_p: unknown, args: { locationId?: string | null; days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["INSIGHTS"], "report.view");
       const tenantId = getTenantId(ctx);
       const actor = String(requireAuth(ctx).author_id);
       const allowedLocationIds = (await listLocationsForUser(tenantId, actor)).map((location) => location.id);
@@ -102,14 +107,16 @@ export const bmsDashboardResolvers = {
     },
     async bmsActions(_p: unknown, args: { limit?: number; group?: string; offset?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["INSIGHTS", "POS", "ORDERS", "PRODUCTION", "PROCUREMENT"], "report.view");
       const tenantId = await requireWholeShopDashboard(ctx);
       if (!["ALL", "NEW", "ACCEPTED", "HISTORY"].includes(args.group ?? "ALL") || (args.offset ?? 0) < 0) {
         throw new GraphQLError("invalid action filter", { extensions: { code: "BAD_USER_INPUT" } });
       }
       const perms = await loadPermissions(ctx);
+      const hasCommerce = await hasBusinessModules(ctx, ["POS", "ORDERS"]);
       const allowedSources = [
-        ...(perms.has("payment.view") ? ["PAYMENT_SLIP"] : []),
-        ...(perms.has("order.view") ? ["PACKING_ORDER"] : []),
+        ...(hasCommerce && perms.has("payment.view") ? ["PAYMENT_SLIP"] : []),
+        ...(hasCommerce && perms.has("order.view") ? ["PACKING_ORDER"] : []),
       ];
       return listActions(tenantId, args.limit ?? 50, args.group ?? "ALL", args.offset ?? 0, allowedSources);
     },
@@ -118,13 +125,15 @@ export const bmsDashboardResolvers = {
       dueBefore?: string | null; limit?: number; offset?: number;
     }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["INSIGHTS", "POS", "ORDERS", "PRODUCTION", "PROCUREMENT"], "report.view");
       const tenantId = getTenantId(ctx);
       const actor = String(requireAuth(ctx).author_id);
       const allowedLocationIds = await allowedLocationIdsForUser(tenantId, actor);
       const perms = await loadPermissions(ctx);
+      const hasCommerce = await hasBusinessModules(ctx, ["POS", "ORDERS"]);
       const allowedSourceTypes = [
-        ...(perms.has("payment.view") ? ["PAYMENT_SLIP"] : []),
-        ...(perms.has("order.view") ? ["PACKING_ORDER"] : []),
+        ...(hasCommerce && perms.has("payment.view") ? ["PAYMENT_SLIP"] : []),
+        ...(hasCommerce && perms.has("order.view") ? ["PACKING_ORDER"] : []),
       ];
       const [page, locations] = await Promise.all([
         listActionSourceWorkQueue({ tenantId, allowedLocationIds, allowedSourceTypes, ...args }),
@@ -134,6 +143,7 @@ export const bmsDashboardResolvers = {
     },
     async bmsActionMetrics(_p: unknown, args: { days?: number }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["INSIGHTS", "POS", "ORDERS", "PRODUCTION", "PROCUREMENT"], "report.view");
       const tenantId = await requireWholeShopDashboard(ctx);
       return getActionMetrics(tenantId, args.days ?? 30);
     },
@@ -168,6 +178,7 @@ export const bmsDashboardResolvers = {
   Mutation: {
     async bmsRefreshActions(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "action.manage");
+      await requireBusinessModules(ctx, ["INSIGHTS", "POS", "ORDERS", "PRODUCTION", "PROCUREMENT"], "action.manage");
       const tenantId = await requireWholeShopDashboard(ctx);
       return refreshActions(tenantId);
     },
@@ -204,6 +215,7 @@ export const bmsDashboardResolvers = {
     },
     async bmsRecordInventoryDemand(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "action.manage");
+      await requireBusinessModules(ctx, ["INSIGHTS"], "action.manage");
       const actor = String(requireAuth(ctx).author_id);
       const tenantId = getTenantId(ctx);
       if (!(await userCanAccessLocation(tenantId, actor, args.input?.locationId))) {
@@ -214,6 +226,7 @@ export const bmsDashboardResolvers = {
     },
     async bmsUpsertInventoryPolicy(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "action.manage");
+      await requireBusinessModules(ctx, ["INSIGHTS"], "action.manage");
       const actor = String(requireAuth(ctx).author_id);
       const tenantId = getTenantId(ctx);
       if (!(await userCanAccessLocation(tenantId, actor, args.input?.locationId))) {
@@ -246,9 +259,48 @@ export const bmsDashboardResolvers = {
   // report.view แต่ไม่มี coupon.view — margin-sensitive เหมือนหน้า /admin/coupons เอง) mask เป็น
   // null ที่นี่แทนที่จะ throw กัน bmsDashboard ทั้ง query พังสำหรับ role ที่ไม่ควรเห็นแค่ field เดียว
   BmsDashboard: {
+    async revenueTotal(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.revenueTotal : 0;
+    },
+    async revenueToday(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.revenueToday : 0;
+    },
+    async orderCount(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.orderCount : 0;
+    },
+    async ordersByStatus(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.ordersByStatus : [];
+    },
+    async topProducts(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.topProducts : [];
+    },
+    async salesDaily(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.salesDaily : [];
+    },
+    async customerCount(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["CRM"]) ? parent.customerCount : 0;
+    },
+    async topCustomers(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["CRM"]) ? parent.topCustomers : [];
+    },
     async couponSummary(parent: any, _a: unknown, ctx: any) {
       const perms = await loadPermissions(ctx);
-      return perms.has("coupon.view") ? parent.couponSummary : null;
+      return perms.has("coupon.view") && await hasBusinessModules(ctx, ["CRM"])
+        ? parent.couponSummary : null;
+    },
+  },
+  BmsOperationalAlerts: {
+    async packingOverdueCount(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.packingOverdueCount : 0;
+    },
+    async slipPendingCount(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.slipPendingCount : 0;
+    },
+    async reservationExpiringCount(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["POS", "ORDERS"]) ? parent.reservationExpiringCount : 0;
+    },
+    async chatWaitingCount(parent: any, _a: unknown, ctx: any) {
+      return await hasBusinessModules(ctx, ["CRM"]) ? parent.chatWaitingCount : 0;
     },
   },
 

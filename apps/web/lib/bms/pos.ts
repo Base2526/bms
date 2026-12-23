@@ -42,6 +42,8 @@ import { parseScaleBarcode } from "./barcode";
 import { currentWeightedKgRate, weightedKgLineCents, weightedKgMoney } from "./weightedKgPricing";
 import { POS_APPROVAL_PERMISSIONS } from "./posApprovals";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
+import { BUSINESS_MODULE_PERMISSION_REQUIREMENTS } from "./businessModuleCatalog";
+import { isBusinessModuleAccessAllowed, isBusinessModuleAccessAllowedInTx } from "./businessModules";
 import { normalizePosReceiptName } from "./posReceiptDisplay";
 import { matchesPosReturnReplayLines, parsePosReturnOrderItemId } from "./posReturnReplay";
 import { hashKioskReservation, hashPosSaleRequest, storedPosSaleHashMatches } from "./posSaleRequest";
@@ -1495,7 +1497,9 @@ export async function cashierHasPermission(
       LIMIT 1`,
     [tenantId, userId, permission]
   );
-  return Boolean(res.rows[0]?.has_permission);
+  if (!res.rows[0]?.has_permission) return false;
+  const modules = BUSINESS_MODULE_PERMISSION_REQUIREMENTS[permission];
+  return !modules?.length || isBusinessModuleAccessAllowed(tenantId, modules);
 }
 
 /** Optional staff branch restriction, in addition to device and role authorization. */
@@ -1535,7 +1539,9 @@ async function cashierHasPermissionInTx(
       LIMIT 1`,
     [tenantId, userId, permission]
   );
-  return Boolean(res.rows[0]?.has_permission);
+  if (!res.rows[0]?.has_permission) return false;
+  const modules = BUSINESS_MODULE_PERMISSION_REQUIREMENTS[permission];
+  return !modules?.length || isBusinessModuleAccessAllowedInTx(client, tenantId, modules);
 }
 
 // ---------------------------------------------------------------
