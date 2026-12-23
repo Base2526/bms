@@ -87,4 +87,16 @@ board-game and kiosk admin screens, and signature details of each delivery platf
 
 ## Final checks
 
-Running on the last code commit; results are added below when they finish.
+Run on `e7d4ae980`, the last commit that changes code or tests. Only this record was added after it.
+
+| Check | Result |
+| --- | --- |
+| `npm run gate` | exit 0 · pure 4,540 tests: 4,530 passed, 0 failed, 10 skipped (see part C) · production build · 97 of 97 browser smokes |
+| `npm run test:db:suite` | exit 0 · 165 files, 1,477 passed, 0 failed, 3 skipped; `freemium-restored` is left out |
+| Mobile · Desktop · Kiosk Desktop | exit 0 each · 575, 209 and 41 passed |
+| Android Kiosk unit tests | exit 0 · 74 passed |
+| Migration numbers, `schema.graphql`, readiness file, `git diff --check`, secret scan of the branch | no duplicate, no difference, clean |
+
+The first gate run, on `4a3203e10`, failed with 5 red tests. Four contracts still matched wording that the module and request-size
+changes had replaced; each rule was still in the code. They now match the new form, one also covers a shop without the sales
+module, and five deliberate breakages of the code are each caught.
