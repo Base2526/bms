@@ -3,8 +3,8 @@ import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { scanSalesEvidenceInTx } from "./salesEvidence";
 import { createMenuPerformanceAccumulator } from "./restaurantMenuPerformance";
-import { inspectSalesEvidence, evidenceCents as cents, evidenceDecimal as money, allocateEvidenceAmount } from "./salesEvidenceMath";
-import { readReturnFinancialSnapshot } from "./returnFinancialSnapshot";
+import { evidenceCents as cents, evidenceDecimal as money } from "./salesEvidenceMath";
+import { saleLinesExVat } from "./salesLineExVat";
 
 /** Menu engineering from posted sales and returns. Cash refunds do not reduce sales a second time. */
 export async function getRestaurantMenuActual(tenant: string, actor: string, filter: unknown, transaction?: PoolClient) {
@@ -26,29 +26,16 @@ export async function getRestaurantMenuActual(tenant: string, actor: string, fil
       if (event.kind!=='SALE' && event.kind!=='RETURN') {
         incomplete=true; issues.add(`${event.kind}_REQUIRES_RECONCILIATION`); return;
       }
-      const checked = inspectSalesEvidence(event), p=event.payload;
-      const financialIssues=checked.issues.filter(c=>!['MISSING_COST','INVALID_COST_SOURCE','LEGACY_RECONSTRUCTED_COST',
-        'RETURN_COST_IS_QUANTITY_BASIS','RETURN_VAT_IS_SALE_ALLOCATION','RESERVATION_RELEASE_NOT_RESTOCK'].includes(c));
-      if (financialIssues.length) { incomplete=true; for (const c of financialIssues) issues.add(c); }
-      if (!Array.isArray(p.lines) || p.lines.length>1000) { incomplete=true; return; }
-      const sale = event.kind==='SALE';
-      const snapshot = sale ? null : readReturnFinancialSnapshot(p.financialSnapshot,p.amount);
-      const taxable = sale ? cents(p.taxable) : snapshot?.tax ? cents(snapshot.tax.taxableGross) : null;
-      const vat = sale ? cents(p.vat) : snapshot?.tax ? cents(snapshot.tax.vat) : null;
-      const gross = p.lines.map((line: {id:string;orderItemId?:string;amount:string}) => sale
-        ? checked.attribution.find(a=>a.itemId===line.id)?.netAmount ?? null : line.amount);
-      const weights: bigint[] = p.lines.map((line: {vatCategory?:string},i:number)=>taxable!==0n && line.vatCategory==='V' && gross[i]!=null ? cents(gross[i]) : 0n);
-      const merchandiseTaxable=weights.reduce((a,b)=>a+b,0n);
-      const valid = financialIssues.length===0 && taxable!=null && vat!=null && taxable>=merchandiseTaxable
-        && vat<=taxable && gross.every((v:string|null)=>v!=null)
-        && p.lines.every((line:{vatCategory?:string})=>taxable===0n || line.vatCategory==='V'||line.vatCategory==='N');
-      const taxes = valid ? allocateEvidenceAmount(vat!,[...weights,taxable!-merchandiseTaxable]) : null;
-      if (!valid) { incomplete=true; issues.add('MENU_LINE_VAT_UNRECONCILED'); }
+      const p=event.payload, allocated=saleLinesExVat(event), sale=event.kind==='SALE';
+      if (allocated.issues.length) { incomplete=true; for (const c of allocated.issues) issues.add(c); }
+      if (allocated.lineLimit) { incomplete=true; return; }
+      const amounts = allocated.amounts;
+      if (!amounts) { incomplete=true; issues.add('MENU_LINE_VAT_UNRECONCILED'); }
       p.lines.forEach((line:{sku:string;size:string;qty:string;actualCost:string|null},i:number)=> {
         if (selected && !selected.includes(line.sku)) return;
         if (line.actualCost==null) issues.add('ACTUAL_INVENTORY_COST_UNKNOWN');
         menu.add({sku:line.sku,size:line.size,units:`${sale?'':'-'}${line.qty}`,
-          revenue:taxes ? money((cents(gross[i])-taxes[i])*(sale?1n:-1n)) : null,
+          revenue:amounts ? money(cents(amounts[i])*(sale?1n:-1n)) : null,
           cost:line.actualCost==null ? null : money(cents(line.actualCost)*(sale?1n:-1n))});
       });
     },true);

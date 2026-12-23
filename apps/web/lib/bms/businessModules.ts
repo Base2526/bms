@@ -44,7 +44,7 @@ const IN_USE_SQL = `
 const OWN_DATA: readonly { tables: readonly string[]; modules: readonly BusinessModule[] }[] = [
   { tables: ["bms_suppliers"], modules: ["PROCUREMENT"] },
   { tables: ["bms_inventory_policies", "bms_inventory_location_policies"], modules: ["INSIGHTS"] },
-  { tables: ["bms_restaurant_tables", "bms_restaurant_launch_plans", "bms_board_game_titles", "bms_clinic_patients"], modules: ["POS"] },
+  { tables: ["bms_restaurant_tables", "bms_restaurant_launch_plans", "bms_buffet_packages", "bms_board_game_titles", "bms_clinic_patients"], modules: ["POS"] },
   { tables: ["bms_delivery_integrations"], modules: ["ORDERS"] },
   { tables: ["bms_coupons", "bms_followup_rules", "bms_retention_campaigns"], modules: ["CRM"] },
   { tables: ["bms_payroll_employee_rates", "bms_payroll_runs", "bms_payroll_time_entries"], modules: ["PRODUCTION", "POS"] },

@@ -9,6 +9,8 @@ export type ValuationMovement = {
   orderItemId?: string | number | null; returnId?: string | null;
   transferItemId?: string | number | null; purchaseItemId?: string | number | null;
   fishIntakeLineId?: string | number | null;
+  /** STOCK_IN that puts back unserved stock issued to a buffet round (10.178). */
+  buffetIssueMovementId?: string | null;
   initialQty?: string;
   productionId?: string;
 };
@@ -51,6 +53,18 @@ export async function valueMovementInTx(client: PoolClient, movementId: string, 
     [m.tenantId,m.purchaseItemId,m.qty,m.sku,m.size])).rows[0];
     if (!source) throw new Error("VALUATION_PURCHASE_SOURCE_MISSING");
     amount = micro(source.cost);
+  } else if (m.type === "STOCK_IN" && m.buffetIssueMovementId != null) {
+    // Same rule as a sales return: carry the value that left, never today's average.
+    const source = (await client.query<{qty:string;amount:string|null;used:string}>(`SELECT v.qty::text AS qty,v.amount::text AS amount,
+        COALESCE((SELECT SUM(r.qty) FROM bms_buffet_stock_links r WHERE r.tenant_id=l.tenant_id AND r.source_link_id=l.id),0)::text AS used
+      FROM bms_buffet_stock_links l JOIN bms_inventory_value_entries v ON v.tenant_id=l.tenant_id AND v.movement_id=l.movement_id
+      WHERE l.tenant_id=$1 AND l.movement_id=$2 AND l.kind='ISSUE' AND v.kind='STOCK_OUT'
+        AND v.location_id=$3 AND v.product_sku=$4 AND v.size=$5`,
+    [m.tenantId,m.buffetIssueMovementId,m.locationId,m.sku,m.size])).rows[0];
+    if (!source) throw new Error("VALUATION_BUFFET_SOURCE_MISSING");
+    const total = BigInt(source.qty), used = BigInt(source.used);
+    if (used+q > total) throw new Error("VALUATION_BUFFET_RETURN_EXCEEDS_ISSUE");
+    if (source.amount != null) amount = portion(micro(source.amount),used+q,total)-portion(micro(source.amount),used,total);
   }
   if (m.fishIntakeLineId != null) {
     if (!((m.type === "STOCK_IN") || (m.type === "COUNT_ADJUST" && m.direction === "IN")))

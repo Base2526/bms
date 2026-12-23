@@ -11,6 +11,7 @@ import {
   setRestaurantCheckGuestCount,
   splitRestaurantCheck,
 } from "@/lib/bms/restaurantPos";
+import { addBuffetToCheck } from "@/lib/bms/buffetPos";
 import { cashierHasPermission, verifyCashierPin } from "@/lib/bms/pos";
 import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import { isDistinctPosApprover, parsePosPayments } from "@/lib/bms/posRouteHelpers";
@@ -65,6 +66,10 @@ async function handlePOST(req: NextRequest, { params }: RouteContext) {
       modifierCodes: Array.isArray(body.modifierCodes) ? body.modifierCodes.map(String) : [],
       kitchenNote: typeof body.kitchenNote === "string" ? body.kitchenNote : null,
     });
+    return NextResponse.json({ check });
+  }
+  if (action === "add_buffet") {
+    const check = await addBuffetToCheck({ ...common, body });
     return NextResponse.json({ check });
   }
   if (action === "remove_item") {

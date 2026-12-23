@@ -943,6 +943,15 @@ type BmsBoardGameWaitlistAnalytics {
   seated: Int!
 }
 
+"""
+Buffet result. status is OK or a business rejection code; field names the rejected input; data is set only on OK.
+"""
+type BmsBuffetResult {
+  data: JSON
+  field: String
+  status: String!
+}
+
 type BmsBundleItem {
   componentName: String!
   componentSize: String!
@@ -10935,6 +10944,7 @@ type Mutation {
   bmsConfirmPayrollTimeEntry(input: JSON!): BmsPayrollResult!
   bmsConfirmPoSuggestion(confirmed: Boolean!, previewId: ID!): JSON!
   bmsCreateBankAccount(input: BmsCreateBankAccountInput!): BmsBankAccount!
+  bmsCreateBuffetHeadProduct(input: JSON!): BmsBuffetResult!
   bmsCreateExpenseDocument(input: BmsCreateExpenseDocumentInput!): BmsExpenseDocument!
   bmsCreateInboxDiagnosticMessage(body: String, channel: String!): BmsInboxDiagnosticMessageResult!
   bmsCreateKitchenStation(input: BmsKitchenStationInput!): BmsKitchenStation!
@@ -10983,12 +10993,14 @@ type Mutation {
   bmsImportProducts(commit: Boolean = false, items: [BmsProductImportRowInput!]!): BmsProductImportResult!
   bmsImportRosterTimeEntries(input: JSON!): BmsPayrollResult!
   bmsImprovementCommand(input: BmsImprovementInput!): BmsChecklistCommandResult!
+  bmsIssueBuffetStock(input: JSON!): BmsBuffetResult!
   bmsIssueCustomerReturnToken(conversationId: ID!, evidenceMessageId: ID!, orderId: ID!): JSON!
   bmsIssueFullTaxInvoice(buyer: BmsTaxInvoiceBuyerInput!, orderId: ID!): BmsIssueFullTaxInvoiceResult!
   bmsIssuePosDeviceToken(deviceId: ID!): BmsPosDeviceToken!
   bmsIssuePosPairingCode(deviceId: ID!): BmsPosPairingCode!
   bmsIssueRestaurantTableQr(rotate: Boolean, tableId: ID!): BmsRestaurantTableQr!
   bmsIssueStoreCredit(input: BmsIssueStoreCreditInput!): BmsMobileStoreCreditActionResult!
+  bmsLinkBuffetMovement(input: JSON!): BmsBuffetResult!
   bmsManualFillAssessmentFields(assessmentId: ID!, fields: JSON!): BmsPharmacyAssessment!
   bmsMarkAllMentionsRead: Boolean!
   bmsMarkConversationRead(id: ID!, observedLatestMessageId: ID): Boolean!
@@ -10996,6 +11008,8 @@ type Mutation {
   bmsMarkRetailPickupReady(confirmed: Boolean!, id: ID!): Boolean!
   bmsMaterialCommand(input: BmsMaterialInput!): BmsChecklistCommandResult!
   bmsMergeCustomers(keepId: ID!, mergeId: ID!, review: BmsCustomerMergeReviewInput): Boolean!
+  bmsMoveBuffetRun(input: JSON!): BmsBuffetResult!
+  bmsOpenBuffetRun(input: JSON!): BmsBuffetResult!
   bmsOpenPosShift(deviceId: ID!, openingFloat: Float = 0, pharmacistUserId: ID): BmsOpenShiftResult!
   bmsOperationTeamCommand(input: BmsTeamCommandInput!): BmsChecklistCommandResult!
   bmsPackOrder(id: ID!): Boolean!
@@ -11104,6 +11118,7 @@ type Mutation {
   bmsPosVoid(input: BmsPosVoidInput!): BmsPosReturnActionResult!
   bmsPreviewPoSuggestion(items: [BmsPoSuggestionItemInput!]!, locationId: ID!, supplierId: ID!): JSON!
   bmsProductionCommand(input: BmsProductionInput!): BmsChecklistCommandResult!
+  bmsPublishBuffetPrice(input: JSON!): BmsBuffetResult!
   bmsPublishMenuBundle(input: BmsMenuBundlePublicationInput!, review: BmsPricePublicationReview!): BmsPricePublicationResult!
   bmsPublishMessengerProfile(input: BmsMessengerProfileInput!): BmsMessengerProfile!
   bmsPublishPricePlan(input: BmsPublishPriceInput!, review: BmsPricePublicationReview!): BmsCostingActionResult!
@@ -11119,6 +11134,7 @@ type Mutation {
   รับชำระที่ไม่ใช่เงินสด · เงินสดต้องทำที่เครื่องขายเพื่อให้เข้าลิ้นชักของกะ
   """
   bmsRecordArReceipt(accountId: ID!, amount: Float!, idempotencyKey: String!, method: String!, note: String, reference: String): BmsArReceiptResult!
+  bmsRecordBuffetEntry(input: JSON!): BmsBuffetResult!
   bmsRecordInventoryDemand(input: BmsInventoryDemandInput!): ID!
   bmsRecordInventoryWastage(input: BmsInventoryWastageInput!): BmsInventoryWastageResult!
   bmsRecordPayrollTimeEntry(input: JSON!): BmsPayrollResult!
@@ -11144,6 +11160,7 @@ type Mutation {
   bmsResetStoreCapability(capability: String!): BmsStoreCapability!
   bmsRetirePharmacyGuidance(id: ID!): BmsPharmacyGuidanceTemplate!
   bmsRetryMessage(id: ID!): BmsSendResult!
+  bmsReturnBuffetStock(input: JSON!): BmsBuffetResult!
   bmsReturnOrder(confirmed: Boolean!, id: ID!): Boolean!
   bmsReviewAiQualityCase(category: String!, id: ID!, note: String, verdict: String!): BmsAiQualityCaseDetail!
   bmsReviewAiSynonymCandidate(decision: String!, id: ID!, productSku: String): BmsAiSynonymCandidate!
@@ -11161,6 +11178,8 @@ type Mutation {
   bmsRunReadOnlySql(sql: String!): BmsSqlResult!
   bmsRunSandboxedJs(code: String!): BmsJsConsoleResult!
   bmsRunSql(sql: String!): BmsSqlResult!
+  bmsSaveBuffetPackage(input: JSON!): BmsBuffetResult!
+  bmsSaveBuffetPlan(input: JSON!): BmsBuffetResult!
   bmsSaveCostAllocation(input: BmsCostAllocationSaveInput!): BmsCostAllocationSaveResult!
   bmsSaveFactoryBom(input: BmsFactoryBomInput!): BmsChecklistCommandResult!
   bmsSaveFactoryMachine(input: BmsFactoryMachineInput!): BmsChecklistCommandResult!
@@ -11176,6 +11195,7 @@ type Mutation {
   bmsSendTestEmail(html: String, to: String!): BmsTestEmailResult!
   bmsSendTestReportNow: BmsSendReportResult!
   bmsSetAiKey(apiKey: String, model: String, provider: String): Boolean!
+  bmsSetBuffetPackageStatus(input: JSON!): BmsBuffetResult!
 
   """
   Display only: never changes permissions, stock or data. null = show the full menu again.
@@ -11277,9 +11297,11 @@ type Mutation {
   bmsVerifyShopSignup(token: String!): BmsVerifyShopSignupResult!
   bmsVoidBankMatch(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
   bmsVoidBankStatementImport(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
+  bmsVoidBuffetEntry(input: JSON!): BmsBuffetResult!
   bmsVoidExpenseDocument(id: ID!, reason: String!): BmsVoidExpenseDocumentResult!
   bmsVoidPayrollRun(input: JSON!): BmsPayrollResult!
   bmsVoidPayrollTimeEntry(input: JSON!): BmsPayrollResult!
+  bmsWasteBuffetStock(input: JSON!): BmsBuffetResult!
   bmsWorkAssistant(input: BmsWorkAssistantInput!): BmsWorkAssistantResult!
   bmsWriteOffArInvoice(invoiceId: ID!, reason: String!): BmsArWriteOffResult!
   bookmark(postId: ID!): ToggleBookmarkResult!
@@ -11633,6 +11655,38 @@ type Query {
   bmsBranchRequisitionMetrics: BmsRequisitionMetrics!
   bmsBranchRequisitionNotices: [BmsRequisitionNotice!]!
   bmsBranchRequisitions(filter: BmsRequisitionFilter): BmsRequisitionList!
+
+  """Every saved version of one buffet package (buffet.view)."""
+  bmsBuffetPackageHistory(packageId: ID!): BmsBuffetResult!
+
+  """Calculate a buffet cost plan without saving anything (buffet.view)."""
+  bmsBuffetPlanPreview(input: JSON!, locationId: ID): BmsBuffetResult!
+
+  """
+  Show what publishing a head price would change; writes nothing (buffet.manage and product.edit).
+  """
+  bmsBuffetPricePreview(input: JSON!): BmsBuffetResult!
+
+  """Buffet dashboard by service date (buffet.view and report.view)."""
+  bmsBuffetReport(filter: JSON!): BmsBuffetResult!
+
+  """
+  One round. Costs need buffet.view; the result with sales also needs report.view. Hidden figures are null.
+  """
+  bmsBuffetRun(runId: ID!): BmsBuffetResult!
+
+  """Service rounds by service date (buffet.view or buffet.record)."""
+  bmsBuffetRuns(filter: JSON!): BmsBuffetResult!
+
+  """
+  Stock that can be issued to a round, and stock-outs that can be linked (buffet.record).
+  """
+  bmsBuffetStockOptions(runId: ID!, search: String): BmsBuffetResult!
+
+  """
+  Buffet packages, plans, recipes and current head prices (buffet.view or buffet.record; plan costs need buffet.view).
+  """
+  bmsBuffetWorkspace(locationId: ID): BmsBuffetResult!
 
   """
   Which modules the shop chose to see. Display only; null when it could not be read.

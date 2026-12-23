@@ -12,7 +12,7 @@ import { RESTAURANT_TEMPLATES, TEMPLATE_CATEGORIES } from "@/lib/bms/restaurantT
 // Bilingual copy as { th, en } pairs, so the admin UI-copy audit sees every string as translated.
 const COPY = {
   title: { th: "แบบฟอร์มร้านอาหาร/คาเฟ่", en: "Restaurant / café forms" },
-  subtitle: { th: "55 แบบฟอร์มใน 8 หมวด — งานที่ BMS ทำอยู่แล้วเปิดหน้าระบบ ส่วนที่ยังไม่มีดาวน์โหลดเป็น Excel/PDF", en: "55 forms in 8 categories — what BMS already runs opens the live page; what it lacks downloads as Excel/PDF" },
+  subtitle: { th: "65 แบบฟอร์มใน 9 หมวด — งานที่ BMS ทำอยู่แล้วเปิดหน้าระบบ ส่วนที่ยังไม่มีดาวน์โหลดเป็น Excel/PDF", en: "65 forms in 9 categories — what BMS already runs opens the live page; what it lacks downloads as Excel/PDF" },
   scope: { th: "แบบฟอร์มดาวน์โหลดเป็นแบบเปล่าพร้อมสูตรคำนวณและตัวอย่าง ไม่เชื่อมกับข้อมูลร้าน และไม่ใช่หลักฐานว่าเกิดขึ้นจริง ตัวเลขเกณฑ์ (อุณหภูมิ เปอร์เซ็นต์เป้าหมาย) เป็นตัวอย่าง ต้องตรวจกับผู้รับผิดชอบหรือหน่วยงานในพื้นที่ก่อนใช้", en: "Downloadable forms are blank, with formulas and a worked example. They are not connected to shop records and are not proof of what happened. Threshold values (temperatures, target percentages) are examples — confirm them with the responsible person or local authority before use." },
   search: { th: "ค้นหาแบบฟอร์ม", en: "Search forms" },
   live: { th: "ใช้ในระบบ", en: "Live in BMS" },
