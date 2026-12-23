@@ -109,6 +109,38 @@ sent before this migration are immutable stored files and remain under the exist
 policy; this migration does not rewrite copies already downloaded. No PIN, device token, headers,
 bodies, payment/card details or customer text enter the new coded client journal, upload or export.
 
+### Faults of the screen, printer and Kiosk
+
+No migration is needed; these are new codes in `bms_support_events`. **Deploy the server before the apps**: an older
+server stores an unknown code as `POS_UNKNOWN_ERROR` and has no Kiosk endpoint.
+
+| Source | Sends on its own | How to tell it apart |
+| --- | --- | --- |
+| `/pos` in a browser | Failed requests, a crashed screen, uncaught errors | `source=browser-pos` |
+| Restaurant POS in a browser | The same | `source=restaurant-pos` |
+| Desktop POS | The same through its local journal, plus printer results | `source=desktop-pos` |
+| Mobile POS | A crashed screen or a fatal JavaScript error, plus printer results | `source=native-pos` |
+| Kiosk Windows/Android | Its own shell, page, pairing and (Android) printer faults | category `kiosk` |
+
+- A crash keeps a listed error class, one bundle position and, on the web, the Next.js digest. It never keeps the message.
+- A screen repeats the same fault at most once in five minutes and sends at most ten screen faults in that time.
+- Printer codes separate: not set up, not found, out of paper or cover open, cannot connect, timed out, failed, and **not
+  known whether it printed**. "Sent to the printer" is not "paper came out". Nothing is printed again automatically.
+- Sending a **bundle** to Support still needs the PIN, the permission and the confirmation. Only the coded events above are automatic.
+
+**Kiosk endpoint.** `POST /api/bms/kiosk-diagnostics/events` accepts only a Kiosk device credential. The server derives
+shop, branch, device and workflow from it, and ignores any the client sends. The credential cannot read logs and is refused by the POS
+endpoint, just as a POS token is refused here. `/admin/pos-devices` shows Kiosk events in the same timeline under a device-type filter,
+with `support.logs.view` and only for branches the user can reach.
+
+**Still not visible**
+- JavaScript errors inside `/kiosk` and `/retail-kiosk` that leave text on screen, and an order whose result is unknown in
+  the web page. The shell reports only what it can see from outside; no public endpoint was opened for this.
+- Native crashes, an app killed by the system, and power loss. On Mobile also a crash before the pairing is loaded.
+- Faults of a Kiosk before its first pairing are kept on the machine and never uploaded.
+- Mobile keeps 25 events. During a long outage repeated read failures fill it, so crashes and sales are kept first and the
+  number of dropped events is sent.
+
 ### Manual acceptance on release candidates
 
 Run the same script on Windows, Linux and macOS Desktop builds, then Android and iOS Mobile builds:

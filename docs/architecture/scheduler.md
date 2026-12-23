@@ -58,7 +58,7 @@ additionally fails when a cron-guarded route is neither scheduled nor exempt wit
 | --- | --- | --- | --- |
 | frequent | Every 15 minutes | Every 15 minutes | 16 order, follow-up, shipping, menu, delivery, board-game, tax-request email and operation-checklist jobs |
 | hourly | Top of each hour | Top of each hour | Report digest (each tenant's configured local send hour is checked by the Web service) |
-| daily | 20:00 | 03:00 next day | Loyalty maintenance, channel health, AI health, inventory intelligence, answer-evidence retention, AI request-history retention, support-diagnostics retention, pharmacy stale-case expiry (answers `skipped` while `PHARMACY_INTAKE_ENABLED` is off) |
+| daily | 20:00 | 03:00 next day | Loyalty maintenance, channel health, AI health, inventory intelligence, answer-evidence retention, AI request-history retention, support-diagnostics retention, log retention (counts only until enabled), pharmacy stale-case expiry (answers `skipped` while `PHARMACY_INTAKE_ENABLED` is off) |
 
 ### Jobs that remove or close data
 
@@ -69,6 +69,7 @@ so count it first with the read-only queries in the
 | Job | What it does | Per run | How to hold it |
 | --- | --- | --- | --- |
 | `support-diagnostics-retention` | Deletes the stored file of support bundles past `expires_at` (90 days) and expired installer reports | 100 bundles, 1,000 reports | `BMS_SUPPORT_RETENTION_HOLD=true` on `web` |
+| `log-retention` | Counts expired `system_logs` and `bms_support_events`; deletes them only when enabled ([periods](logging-and-triage.md#volume-and-retention)) | 50,000 rows per kind | Off unless `BMS_LOG_RETENTION_ENABLED=true`; `BMS_SUPPORT_RETENTION_HOLD=true` also stops it |
 | `pharmacy-expire-stale` | Closes every open pharmacy case past `expires_at` as `CLOSED` | No limit | Does nothing while `PHARMACY_INTAKE_ENABLED` is off; the first run after it is switched on closes the whole backlog |
 
 Polling is every 10 seconds with at most three concurrent requests. Startup/recovery catches up
@@ -84,7 +85,7 @@ oldest sweep first, SKIP LOCKED). Recipient and configured/on-duty supervisor no
 an unchanged sweep does not resend. Failure counts cover schedules, checklist follow-up and handovers;
 a failed tenant does not undo other commits.
 There is no external notification provider or new scheduler job.
-A first deployment can therefore run all 25 jobs
+A first deployment can therefore run all 26 jobs
 soon after startup rather than waiting for the next daily boundary.
 
 Before any POST, one Redis Lua command claims both the job's UTC slot and an in-flight lease.
