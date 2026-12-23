@@ -1467,8 +1467,8 @@ Confidence
   Do not sum a partial list as a branch total or infer that omitted capacities/areas are unavailable.
   The flag is `false` for complete published lists (including empty lists), and `null` when details
   are not published. Branch aggregate counts retain their independent publication rules.
-- `request_restaurant_reservation` / `get_restaurant_reservation_status` — submit a customer-owned
-  `REQUESTED` reservation and read that customer's latest five requests. The write derives customer
+- `request_restaurant_reservation` / `get_restaurant_reservation_status` — after the customer accepts the
+  server summary, submit a customer-owned `REQUESTED` reservation; read that customer's latest five requests. The write derives customer
   identity, name and phone server-side and refuses until a meaningful saved name and phone exist;
   the model reads completeness and saves only values the customer explicitly supplies, never PII in
   reservation arguments. Staff must PIN-authenticate and accept the request before it becomes

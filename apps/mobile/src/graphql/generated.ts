@@ -1025,6 +1025,14 @@ export type SchemaBmsBoardGameWaitlistAnalytics = {
   seated: Scalars['Int']['output'];
 };
 
+/** Buffet result. status is OK or a business rejection code; field names the rejected input; data is set only on OK. */
+export type SchemaBmsBuffetResult = {
+  __typename?: 'BmsBuffetResult';
+  data: Maybe<Scalars['JSON']['output']>;
+  field: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type SchemaBmsBundleItem = {
   __typename?: 'BmsBundleItem';
   componentName: Scalars['String']['output'];
@@ -11465,6 +11473,7 @@ export type SchemaMutation = {
   bmsConfirmPayrollTimeEntry: SchemaBmsPayrollResult;
   bmsConfirmPoSuggestion: Scalars['JSON']['output'];
   bmsCreateBankAccount: SchemaBmsBankAccount;
+  bmsCreateBuffetHeadProduct: SchemaBmsBuffetResult;
   bmsCreateExpenseDocument: SchemaBmsExpenseDocument;
   bmsCreateInboxDiagnosticMessage: SchemaBmsInboxDiagnosticMessageResult;
   bmsCreateKitchenStation: SchemaBmsKitchenStation;
@@ -11513,12 +11522,14 @@ export type SchemaMutation = {
   bmsImportProducts: SchemaBmsProductImportResult;
   bmsImportRosterTimeEntries: SchemaBmsPayrollResult;
   bmsImprovementCommand: SchemaBmsChecklistCommandResult;
+  bmsIssueBuffetStock: SchemaBmsBuffetResult;
   bmsIssueCustomerReturnToken: Scalars['JSON']['output'];
   bmsIssueFullTaxInvoice: SchemaBmsIssueFullTaxInvoiceResult;
   bmsIssuePosDeviceToken: SchemaBmsPosDeviceToken;
   bmsIssuePosPairingCode: SchemaBmsPosPairingCode;
   bmsIssueRestaurantTableQr: SchemaBmsRestaurantTableQr;
   bmsIssueStoreCredit: SchemaBmsMobileStoreCreditActionResult;
+  bmsLinkBuffetMovement: SchemaBmsBuffetResult;
   bmsManualFillAssessmentFields: SchemaBmsPharmacyAssessment;
   bmsMarkAllMentionsRead: Scalars['Boolean']['output'];
   bmsMarkConversationRead: Scalars['Boolean']['output'];
@@ -11526,6 +11537,8 @@ export type SchemaMutation = {
   bmsMarkRetailPickupReady: Scalars['Boolean']['output'];
   bmsMaterialCommand: SchemaBmsChecklistCommandResult;
   bmsMergeCustomers: Scalars['Boolean']['output'];
+  bmsMoveBuffetRun: SchemaBmsBuffetResult;
+  bmsOpenBuffetRun: SchemaBmsBuffetResult;
   bmsOpenPosShift: SchemaBmsOpenShiftResult;
   bmsOperationTeamCommand: SchemaBmsChecklistCommandResult;
   bmsPackOrder: Scalars['Boolean']['output'];
@@ -11636,6 +11649,7 @@ export type SchemaMutation = {
   bmsPosVoid: SchemaBmsPosReturnActionResult;
   bmsPreviewPoSuggestion: Scalars['JSON']['output'];
   bmsProductionCommand: SchemaBmsChecklistCommandResult;
+  bmsPublishBuffetPrice: SchemaBmsBuffetResult;
   bmsPublishMenuBundle: SchemaBmsPricePublicationResult;
   bmsPublishMessengerProfile: SchemaBmsMessengerProfile;
   bmsPublishPricePlan: SchemaBmsCostingActionResult;
@@ -11648,6 +11662,7 @@ export type SchemaMutation = {
   bmsReconcileUncertainRetentionSends: SchemaBmsRetentionRecoveryResult;
   /** รับชำระที่ไม่ใช่เงินสด · เงินสดต้องทำที่เครื่องขายเพื่อให้เข้าลิ้นชักของกะ */
   bmsRecordArReceipt: SchemaBmsArReceiptResult;
+  bmsRecordBuffetEntry: SchemaBmsBuffetResult;
   bmsRecordInventoryDemand: Scalars['ID']['output'];
   bmsRecordInventoryWastage: SchemaBmsInventoryWastageResult;
   bmsRecordPayrollTimeEntry: SchemaBmsPayrollResult;
@@ -11673,6 +11688,7 @@ export type SchemaMutation = {
   bmsResetStoreCapability: SchemaBmsStoreCapability;
   bmsRetirePharmacyGuidance: SchemaBmsPharmacyGuidanceTemplate;
   bmsRetryMessage: SchemaBmsSendResult;
+  bmsReturnBuffetStock: SchemaBmsBuffetResult;
   bmsReturnOrder: Scalars['Boolean']['output'];
   bmsReviewAiQualityCase: SchemaBmsAiQualityCaseDetail;
   bmsReviewAiSynonymCandidate: SchemaBmsAiSynonymCandidate;
@@ -11690,6 +11706,8 @@ export type SchemaMutation = {
   bmsRunReadOnlySql: SchemaBmsSqlResult;
   bmsRunSandboxedJs: SchemaBmsJsConsoleResult;
   bmsRunSql: SchemaBmsSqlResult;
+  bmsSaveBuffetPackage: SchemaBmsBuffetResult;
+  bmsSaveBuffetPlan: SchemaBmsBuffetResult;
   bmsSaveCostAllocation: SchemaBmsCostAllocationSaveResult;
   bmsSaveFactoryBom: SchemaBmsChecklistCommandResult;
   bmsSaveFactoryMachine: SchemaBmsChecklistCommandResult;
@@ -11705,6 +11723,7 @@ export type SchemaMutation = {
   bmsSendTestEmail: SchemaBmsTestEmailResult;
   bmsSendTestReportNow: SchemaBmsSendReportResult;
   bmsSetAiKey: Scalars['Boolean']['output'];
+  bmsSetBuffetPackageStatus: SchemaBmsBuffetResult;
   /** Display only: never changes permissions, stock or data. null = show the full menu again. */
   bmsSetBusinessModules: SchemaBmsBusinessModules;
   /** posOnly=true → บัญชีนี้ login เข้าหลังบ้านไม่ได้อีก ใช้ได้เฉพาะ PIN ที่เครื่องขาย */
@@ -11798,9 +11817,13 @@ export type SchemaMutation = {
   bmsVerifyShopSignup: SchemaBmsVerifyShopSignupResult;
   bmsVoidBankMatch: SchemaBmsBankMutationResult;
   bmsVoidBankStatementImport: SchemaBmsBankMutationResult;
+  bmsVoidBuffetEntry: SchemaBmsBuffetResult;
   bmsVoidExpenseDocument: SchemaBmsVoidExpenseDocumentResult;
+  /** Takes back a pay rate entered by mistake while its months are still open. */
+  bmsVoidPayrollRate: SchemaBmsPayrollResult;
   bmsVoidPayrollRun: SchemaBmsPayrollResult;
   bmsVoidPayrollTimeEntry: SchemaBmsPayrollResult;
+  bmsWasteBuffetStock: SchemaBmsBuffetResult;
   bmsWorkAssistant: SchemaBmsWorkAssistantResult;
   bmsWriteOffArInvoice: SchemaBmsArWriteOffResult;
   bookmark: SchemaToggleBookmarkResult;
@@ -12186,6 +12209,11 @@ export type SchemaMutationBmsCreateBankAccountArgs = {
 };
 
 
+export type SchemaMutationBmsCreateBuffetHeadProductArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsCreateExpenseDocumentArgs = {
   input: SchemaBmsCreateExpenseDocumentInput;
 };
@@ -12462,6 +12490,11 @@ export type SchemaMutationBmsImprovementCommandArgs = {
 };
 
 
+export type SchemaMutationBmsIssueBuffetStockArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsIssueCustomerReturnTokenArgs = {
   conversationId: Scalars['ID']['input'];
   evidenceMessageId: Scalars['ID']['input'];
@@ -12493,6 +12526,11 @@ export type SchemaMutationBmsIssueRestaurantTableQrArgs = {
 
 export type SchemaMutationBmsIssueStoreCreditArgs = {
   input: SchemaBmsIssueStoreCreditInput;
+};
+
+
+export type SchemaMutationBmsLinkBuffetMovementArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -12528,6 +12566,16 @@ export type SchemaMutationBmsMergeCustomersArgs = {
   keepId: Scalars['ID']['input'];
   mergeId: Scalars['ID']['input'];
   review: InputMaybe<SchemaBmsCustomerMergeReviewInput>;
+};
+
+
+export type SchemaMutationBmsMoveBuffetRunArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaMutationBmsOpenBuffetRunArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -13060,6 +13108,11 @@ export type SchemaMutationBmsProductionCommandArgs = {
 };
 
 
+export type SchemaMutationBmsPublishBuffetPriceArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsPublishMenuBundleArgs = {
   input: SchemaBmsMenuBundlePublicationInput;
   review: SchemaBmsPricePublicationReview;
@@ -13123,6 +13176,11 @@ export type SchemaMutationBmsRecordArReceiptArgs = {
   method: Scalars['String']['input'];
   note: InputMaybe<Scalars['String']['input']>;
   reference: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaMutationBmsRecordBuffetEntryArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -13262,6 +13320,11 @@ export type SchemaMutationBmsRetryMessageArgs = {
 };
 
 
+export type SchemaMutationBmsReturnBuffetStockArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsReturnOrderArgs = {
   confirmed: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
@@ -13357,6 +13420,16 @@ export type SchemaMutationBmsRunSqlArgs = {
 };
 
 
+export type SchemaMutationBmsSaveBuffetPackageArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaMutationBmsSaveBuffetPlanArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsSaveCostAllocationArgs = {
   input: SchemaBmsCostAllocationSaveInput;
 };
@@ -13426,6 +13499,11 @@ export type SchemaMutationBmsSetAiKeyArgs = {
   apiKey: InputMaybe<Scalars['String']['input']>;
   model: InputMaybe<Scalars['String']['input']>;
   provider: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaMutationBmsSetBuffetPackageStatusArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -13939,9 +14017,19 @@ export type SchemaMutationBmsVoidBankStatementImportArgs = {
 };
 
 
+export type SchemaMutationBmsVoidBuffetEntryArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
 export type SchemaMutationBmsVoidExpenseDocumentArgs = {
   id: Scalars['ID']['input'];
   reason: Scalars['String']['input'];
+};
+
+
+export type SchemaMutationBmsVoidPayrollRateArgs = {
+  input: Scalars['JSON']['input'];
 };
 
 
@@ -13951,6 +14039,11 @@ export type SchemaMutationBmsVoidPayrollRunArgs = {
 
 
 export type SchemaMutationBmsVoidPayrollTimeEntryArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaMutationBmsWasteBuffetStockArgs = {
   input: Scalars['JSON']['input'];
 };
 
@@ -14608,6 +14701,22 @@ export type SchemaQuery = {
   bmsBranchRequisitionMetrics: SchemaBmsRequisitionMetrics;
   bmsBranchRequisitionNotices: Array<SchemaBmsRequisitionNotice>;
   bmsBranchRequisitions: SchemaBmsRequisitionList;
+  /** Every saved version of one buffet package (buffet.view). */
+  bmsBuffetPackageHistory: SchemaBmsBuffetResult;
+  /** Calculate a buffet cost plan without saving anything (buffet.view). */
+  bmsBuffetPlanPreview: SchemaBmsBuffetResult;
+  /** Show what publishing a head price would change; writes nothing (buffet.manage and product.edit). */
+  bmsBuffetPricePreview: SchemaBmsBuffetResult;
+  /** Buffet dashboard by service date (buffet.view and report.view). */
+  bmsBuffetReport: SchemaBmsBuffetResult;
+  /** One round. Costs need buffet.view; the result with sales also needs report.view. Hidden figures are null. */
+  bmsBuffetRun: SchemaBmsBuffetResult;
+  /** Service rounds by service date (buffet.view or buffet.record). */
+  bmsBuffetRuns: SchemaBmsBuffetResult;
+  /** Stock that can be issued to a round, and stock-outs that can be linked (buffet.record). */
+  bmsBuffetStockOptions: SchemaBmsBuffetResult;
+  /** Buffet packages, plans, recipes and current head prices (buffet.view or buffet.record; plan costs need buffet.view). */
+  bmsBuffetWorkspace: SchemaBmsBuffetResult;
   /** Which modules the shop chose to see. Display only; null when it could not be read. */
   bmsBusinessModules: Maybe<SchemaBmsBusinessModules>;
   bmsChannelHealth: Array<SchemaBmsChannelHealth>;
@@ -15199,6 +15308,48 @@ export type SchemaQueryBmsBranchRequisitionEventsArgs = {
 
 export type SchemaQueryBmsBranchRequisitionsArgs = {
   filter: InputMaybe<SchemaBmsRequisitionFilter>;
+};
+
+
+export type SchemaQueryBmsBuffetPackageHistoryArgs = {
+  packageId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsBuffetPlanPreviewArgs = {
+  input: Scalars['JSON']['input'];
+  locationId: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type SchemaQueryBmsBuffetPricePreviewArgs = {
+  input: Scalars['JSON']['input'];
+};
+
+
+export type SchemaQueryBmsBuffetReportArgs = {
+  filter: Scalars['JSON']['input'];
+};
+
+
+export type SchemaQueryBmsBuffetRunArgs = {
+  runId: Scalars['ID']['input'];
+};
+
+
+export type SchemaQueryBmsBuffetRunsArgs = {
+  filter: Scalars['JSON']['input'];
+};
+
+
+export type SchemaQueryBmsBuffetStockOptionsArgs = {
+  runId: Scalars['ID']['input'];
+  search: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type SchemaQueryBmsBuffetWorkspaceArgs = {
+  locationId: InputMaybe<Scalars['ID']['input']>;
 };
 
 
