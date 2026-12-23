@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("bmsKiosk", Object.freeze({
   openDeviceSettings: () => ipcRenderer.invoke("kiosk:open-device-settings"),
   returnCustomer: () => ipcRenderer.invoke("kiosk:return-customer"),
   toggleWindowMode: () => ipcRenderer.invoke("kiosk:toggle-window-mode"),
+  diagnosticsSummary: () => ipcRenderer.invoke("kiosk:diagnostics-summary"),
+  exportDiagnostics: () => ipcRenderer.invoke("kiosk:export-diagnostics"),
   minimize: () => ipcRenderer.invoke("kiosk:minimize"),
   requestMinimize: () => ipcRenderer.invoke("kiosk:request-minimize"),
   cancelMinimize: () => ipcRenderer.invoke("kiosk:cancel-minimize"),

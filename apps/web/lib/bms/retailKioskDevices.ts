@@ -171,6 +171,12 @@ export async function retailKioskDeviceTenant(credential: string): Promise<strin
   return (await locateRetailKioskDevice(credential))?.tenant_id ?? null;
 }
 
+/** Who is reporting an event. Never use it to authorize an order, a menu or a PIN. */
+export async function retailKioskDeviceScope(credential: string) {
+  const device = await locateRetailKioskDevice(credential);
+  return device ? { tenantId: device.tenant_id, locationId: device.location_id, deviceId: device.id } : null;
+}
+
 export async function retailKioskDeviceStatus(credential: string) {
   const device = await locateRetailKioskDevice(credential);
   if (!device) return null;

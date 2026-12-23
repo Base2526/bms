@@ -43,7 +43,7 @@ const Q_DIAGNOSTICS = gql`
   query PosDeviceDiagnosticsPage($filter: BmsPosDeviceDiagnosticFilter) {
     bmsPosDeviceDiagnosticsPage(filter: $filter) {
       nextCursor
-      events { id occurredAt receivedAt correlationId actorKind actorLabel actorRole deviceId locationId category action status message context }
+      events { id occurredAt receivedAt correlationId actorKind actorLabel actorRole deviceId deviceLabel locationId category action status message context }
     }
   }
 `;
@@ -77,7 +77,7 @@ type Device = {
 type DiagnosticEvent = {
   id: string; occurredAt: string; receivedAt: string; deviceId: string | null;
   correlationId: string | null; actorKind: "cashier" | "user" | "device" | "unknown";
-  actorLabel: string | null; actorRole: string | null; locationId: string | null; category: string; action: string;
+  actorLabel: string | null; actorRole: string | null; deviceLabel: string | null; locationId: string | null; category: string; action: string;
   status: string | null; message: string | null; context: Record<string, unknown>;
 };
 
@@ -107,6 +107,11 @@ const DIAGNOSTIC_CONTEXT_LABELS = (uiText: UiTranslator = thaiUiText): Record<st
   gapFrom: uiText.language === "en" ? "Gap start" : "เริ่มช่วงขาดหาย",
   gapTo: uiText.language === "en" ? "Gap end" : "สิ้นสุดช่วงขาดหาย",
   gapReason: uiText.language === "en" ? "Gap reason" : "สาเหตุที่ขาดหาย",
+  workflow: uiText.language === "en" ? "Kiosk type" : "ประเภท Kiosk",
+  errorClass: uiText.language === "en" ? "Error class" : "ชนิดข้อผิดพลาด",
+  frame: uiText.language === "en" ? "Code position" : "ตำแหน่งในโค้ด",
+  errorFrame: uiText.language === "en" ? "Code position" : "ตำแหน่งในโค้ด",
+  errorDigest: "Digest",
 });
 
 function formatDiagnosticValue(key: string, value: unknown, uiText: UiTranslator = thaiUiText): string {
@@ -117,6 +122,10 @@ function formatDiagnosticValue(key: string, value: unknown, uiText: UiTranslator
   if (key === "serverResponded" && typeof value === "boolean") return value
     ? uiText.language === "en" ? "Confirmed by response header" : "มี header ตอบกลับยืนยัน"
     : uiText.language === "en" ? "No response proof; delivery unknown" : "ไม่มีหลักฐานตอบกลับ ยังไม่ทราบว่าคำขอถึงหรือไม่";
+  if (key === "workflow") {
+    if (value === "restaurant") return uiText.language === "en" ? "Restaurant" : "ร้านอาหาร";
+    if (value === "retail") return uiText.language === "en" ? "Food and beverage counter" : "เคาน์เตอร์อาหารและเครื่องดื่ม";
+  }
   if (key === "outcome") {
     const keys: Record<string, string> = {
       unknown: "admin_ui.pos_diagnostic_outcome_unknown",
@@ -143,6 +152,7 @@ export default function PosDevicesPage() {
   const canStaff = can("pos.staff.manage");
   const canDiagnostics = can("support.logs.view");
   const canLocations = can("product.view") || canDevices;
+  const [diagnosticType, setDiagnosticType] = useState<"pos" | "kiosk">("pos");
   const [diagnosticDeviceId, setDiagnosticDeviceId] = useState<string | null>(null);
   const [draftDiagnosticDeviceId, setDraftDiagnosticDeviceId] = useState("");
   const [diagnosticStatus, setDiagnosticStatus] = useState("all");
@@ -163,7 +173,7 @@ export default function PosDevicesPage() {
     fetchPolicy: "network-only",
     skip: !canDiagnostics,
     variables: { filter: {
-      deviceId: diagnosticDeviceId, from: diagnosticFrom, to: diagnosticTo,
+      deviceType: diagnosticType, deviceId: diagnosticDeviceId, from: diagnosticFrom, to: diagnosticTo,
       status: diagnosticStatus === "all" ? null : diagnosticStatus,
       errorCode: diagnosticCode.trim().toUpperCase() || null,
       correlationId: diagnosticCorrelation.trim() || null,
@@ -242,7 +252,11 @@ export default function PosDevicesPage() {
     Boolean(myId && (staff.id === myId || isPlatformAdmin || canManageStaffRole(myRole, staff.role)));
   const diagnostics: DiagnosticEvent[] = diagnosticData?.bmsPosDeviceDiagnosticsPage?.events ?? [];
   const nextDiagnosticCursor: string | null = diagnosticData?.bmsPosDeviceDiagnosticsPage?.nextCursor ?? null;
-  const diagnosticDeviceOptions = canDevices
+  const diagnosticDeviceOptions = diagnosticType === "kiosk"
+    ? Array.from(new Map(diagnostics.filter((event) => event.deviceId)
+      .map((event) => [event.deviceId as string, event.deviceLabel ?? (event.deviceId as string)])))
+      .map(([value, label]) => ({ value, label }))
+    : canDevices
     ? devices.map((device) => ({ value: device.id, label: `${device.code}${device.name ? ` · ${device.name}` : ""}` }))
     : Array.from(new Set(diagnostics.map((event) => event.deviceId).filter((id): id is string => Boolean(id))))
       .map((id) => ({ value: id, label: id }));
@@ -478,9 +492,19 @@ export default function PosDevicesPage() {
 
       {canDiagnostics && (
         <Card
-          title={uiText.language === "en" ? "POS device diagnostics" : "เหตุการณ์เครื่อง POS"}
+          title={uiText.language === "en" ? "Device diagnostics" : "เหตุการณ์จากเครื่อง"}
           extra={
             <Space wrap>
+              <Select
+                aria-label={uiText.language === "en" ? "Device type" : "ประเภทเครื่อง"}
+                style={{ width: 170 }}
+                value={diagnosticType}
+                onChange={(value) => { setDiagnosticType(value); setDiagnosticDeviceId(null); setDraftDiagnosticDeviceId(""); resetDiagnosticPage(); }}
+                options={[
+                  { value: "pos", label: uiText.language === "en" ? "POS registers" : "เครื่อง POS" },
+                  { value: "kiosk", label: uiText.language === "en" ? "Customer Kiosks" : "จอ Kiosk ลูกค้า" },
+                ]}
+              />
               <Select
                 allowClear
                 placeholder={uiText("admin_ui.all_devices_1e63a")}
@@ -547,7 +571,11 @@ export default function PosDevicesPage() {
             showIcon
             style={{ marginBottom: 12 }}
             message={uiText("admin_ui.see_which_device_reported_each_event_and_the_08257")}
-            description={uiText("admin_ui.these_entries_come_only_from_pos_device_bms_5bdde")}
+            description={diagnosticType === "kiosk"
+              ? uiText.language === "en"
+                ? "Only the Kiosk app reports here. An error inside the ordering page itself is not recorded, and events arrive late while a screen is offline."
+                : "หน้านี้มีเฉพาะเหตุการณ์ที่แอป Kiosk รายงาน ข้อผิดพลาดภายในหน้าสั่งอาหารเองจะไม่ถูกบันทึก และเหตุการณ์จะมาช้าถ้าจอออฟไลน์อยู่"
+              : uiText("admin_ui.these_entries_come_only_from_pos_device_bms_5bdde")}
           />
           <Table
             size="small"
@@ -584,7 +612,9 @@ export default function PosDevicesPage() {
                         children: row.actorLabel
                           ? `${row.actorLabel}${row.actorRole ? ` · ${row.actorRole}` : ""}`
                           : row.actorKind === "device"
-                            ? uiText("admin_ui.staff_not_identified_yet_pos_device_event_fa855")
+                            ? row.category === "kiosk"
+                              ? uiText.language === "en" ? "Kiosk app (no staff signed in)" : "แอป Kiosk (ไม่มีพนักงานลงชื่อ)"
+                              : uiText("admin_ui.staff_not_identified_yet_pos_device_event_fa855")
                             : uiText("admin_ui.unknown_user_50474"),
                       },
                       { key: "category", label: uiText("admin_ui.category_f7bae"), children: row.category },
@@ -620,7 +650,8 @@ export default function PosDevicesPage() {
             }}
             columns={[
               { title: uiText("admin_ui.time_7a229"), dataIndex: "occurredAt", width: 180, render: fmtDT },
-              { title: uiText("admin_ui.register_b16e9"), dataIndex: "deviceId", width: 180, render: deviceLabel },
+              { title: uiText("admin_ui.register_b16e9"), dataIndex: "deviceId", width: 180,
+                render: (value: string | null, row: DiagnosticEvent) => row.category === "kiosk" ? row.deviceLabel ?? value ?? "—" : deviceLabel(value) },
               {
                 title: uiText("admin_ui.events_309c2"),
                 dataIndex: "action",

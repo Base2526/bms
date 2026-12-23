@@ -1,7 +1,7 @@
 // Real native main + local FAKE HTTP server. Isolated OS data directory; no BMS DB.
-import { app, BrowserWindow, Menu } from "electron";
+import { app, BrowserWindow, dialog, Menu } from "electron";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ let bindCalls = 0;
 let pinLocked = false;
 let delayNextBind = false;
 let delayedBindStarted = false;
+const diagnosticUploads = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
   const json = (status, data) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
@@ -61,8 +62,18 @@ const server = createServer(async (req, res) => {
       pinLocked ? { status: "LOCKED" } : body.pin === "123456"
         ? { status: "OK", pinVersion: pinRevision } : { status: "INVALID" }); return; }
   }
+  if (path === "/api/bms/kiosk-diagnostics/events" && req.method === "POST") {
+    if (req.headers["x-kiosk-device-token"] !== credential || revoked || credentialGone) { json(401, {}); return; }
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    diagnosticUploads.push(raw);
+    const { events } = JSON.parse(raw);
+    json(200, { accepted: events.length, duplicate: 0, rejected: 0,
+      results: events.map(({ eventId }, index) => ({ index, eventId, status: "accepted" })) }); return;
+  }
   json(404, {});
 });
+const uploadedCodes = () => diagnosticUploads.flatMap((raw) => JSON.parse(raw).events.map((event) => event.context.errorCode));
 
 const temp = await mkdtemp(join(tmpdir(), "bms-kiosk-integration-"));
 const rememberedMode = process.env.BMS_KIOSK_TEST_REMEMBERED || null;
@@ -74,6 +85,8 @@ process.env.BMS_KIOSK_TEST_MAINTENANCE_MS = "8000";
 if (rememberedMode) {
   const userData = join(temp, "BMS Kiosk");
   await mkdir(userData, { recursive: true });
+  await writeFile(join(userData, "kiosk-crash.json"), JSON.stringify({ code: "KIOSK_APP_CRASHED",
+    occurredAt: new Date(Date.now() - 60_000).toISOString() }));
   await writeFile(join(userData, "kiosk-device.enc.json"), JSON.stringify({ version: 1,
     payload: Buffer.from(JSON.stringify({ url: `${origin}/kiosk/${token}`, deviceToken: credential,
       ...(rememberedMode === "legacy" ? {} : { displayMode: rememberedMode === "locked" ? "CUSTOMER_LOCKED" : "STAFF_WINDOW" }) })).toString("base64") }));
@@ -129,6 +142,8 @@ app.whenReady().then(async () => { try {
     }
     assert.ok(bindCalls > 0, "startup rechecks the stored credential and branch URL");
     assert.equal(await remembered.webContents.executeJavaScript("typeof window.bmsKiosk"), "undefined");
+    await until(() => uploadedCodes().includes("KIOSK_APP_CRASHED"), "previous crash reported to the server");
+    await until(async () => !(await readdir(join(temp, "BMS Kiosk"))).includes("kiosk-crash.json"), "crash marker removed");
     console.log(`remembered mode fixture: ${rememberedMode} starts ${locked ? "locked" : "windowed"} after server validation`);
     return;
   }
@@ -220,6 +235,9 @@ app.whenReady().then(async () => { try {
     "fullscreen customer renderer retires before PIN");
   await until(() => shell.webContents.executeJavaScript("!document.querySelector('#pin').hidden"), "PIN screen");
   assert.equal(guest(), undefined, "customer renderer destroyed before PIN");
+  assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.exportDiagnostics()")).code, "LOCKED",
+    "the fault log cannot be exported before the maintenance PIN");
+  assert.equal(await shell.webContents.executeJavaScript("window.bmsKiosk.diagnosticsSummary()"), null);
   const wrong = await shell.webContents.executeJavaScript("window.bmsKiosk.verifyPin('000000')");
   assert.equal(wrong.ok, false);
   pinLocked = true;
@@ -236,6 +254,17 @@ app.whenReady().then(async () => { try {
   await until(() => shell.webContents.executeJavaScript("!document.querySelector('#staff').hidden"), "PIN-gated staff menu");
   assert.match(await shell.webContents.executeJavaScript("document.querySelector('#staff-settings').textContent"), /เปลี่ยน URL/);
   assert.match(await shell.webContents.executeJavaScript("document.querySelector('#verified-branch').textContent"), /FAKE Branch/);
+  await until(() => shell.webContents.executeJavaScript(
+    "/เหตุขัดข้องรอส่ง \\d+ · เซิร์ฟเวอร์ไม่รับ 0 · ไม่ได้เก็บไว้ 0/.test(document.querySelector('#staff-diagnostics').textContent)"),
+  "fault counts on the staff menu");
+  const exportFile = join(temp, "export.json");
+  const showSaveDialog = dialog.showSaveDialog;
+  dialog.showSaveDialog = async () => ({ canceled: false, filePath: exportFile });
+  await shell.webContents.executeJavaScript("document.querySelector('#staff-export').click()");
+  await until(() => shell.webContents.executeJavaScript("/บันทึกไฟล์แล้ว/.test(document.querySelector('#staff-export-status').textContent)"),
+    "fault log exported from the staff menu");
+  dialog.showSaveDialog = showSaveDialog;
+  assert.ok(Array.isArray(JSON.parse(await readFile(exportFile, "utf8")).events));
   if (process.platform === "darwin") {
     assert.equal(await shell.webContents.executeJavaScript("document.querySelector('#staff-window-mode').hidden"), false);
     assert.equal((await shell.webContents.executeJavaScript("window.bmsKiosk.toggleWindowMode()")).code, "REVIEW_REQUIRED");
@@ -433,6 +462,7 @@ app.whenReady().then(async () => { try {
     assert.notEqual(afterMaintenance, before);
     console.log("integration: locked recovery", scenario.code);
   }
+  await until(() => controls()?.getVisible(), "settings button after the last recovery");
   assert.equal((await controls().webContents.executeJavaScript("window.bmsKioskControls.openSettings()")).ok, true);
   await until(() => shell.isVisible() && shell.webContents.executeJavaScript("!document.querySelector('#leave').hidden"), "warning required again");
   await shell.webContents.executeJavaScript("window.bmsKiosk.confirmLeave()");
@@ -487,6 +517,14 @@ app.whenReady().then(async () => { try {
   assert.match(await shell.webContents.executeJavaScript("document.querySelector('#recovery-title').textContent"),
     /หน้าจอสั่งอาหารหยุดทำงาน/);
   await resumeAfterPosReview("fresh guest after crash");
+  await until(() => ["KIOSK_PIN_LOCKED", "KIOSK_REDIS_UNAVAILABLE", "KIOSK_RENDERER_CRASHED", "KIOSK_RECOVERED"]
+    .every((code) => uploadedCodes().includes(code)), "coded faults reached the server", 20_000);
+  const queueFile = await readFile(join(temp, "BMS Kiosk", "kiosk-diagnostics.json"), "utf8");
+  for (const text of [diagnosticUploads.join("\n"), queueFile, await readFile(exportFile, "utf8")]) {
+    for (const secret of [credential, token, "123456", "000000", "FAKE", origin]) {
+      assert.equal(text.includes(secret), false, "diagnostics never carry a credential, URL, PIN or shop name");
+    }
+  }
   revoked = true;
   await until(() => !guest() && shell.isVisible(), "revocation closes guest", 18_000);
   assert.equal(await shell.webContents.executeJavaScript("!document.querySelector('#recovery').hidden"), true);

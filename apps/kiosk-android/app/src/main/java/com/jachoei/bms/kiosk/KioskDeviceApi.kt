@@ -14,7 +14,8 @@ import java.net.URL
 import java.util.UUID
 import javax.net.ssl.SSLException
 
-data class HttpReply(val status: Int, val body: String, val contentType: String? = "application/json")
+data class HttpReply(val status: Int, val body: String, val contentType: String? = "application/json",
+    val retryAfter: String? = null)
 class KioskResponseTooLargeException : IOException("Kiosk response exceeds limit")
 class KioskResponseInvalidEncodingException : IOException("Kiosk response encoding is invalid")
 
@@ -59,14 +60,15 @@ class HttpsKioskTransport(private val maxResponseBytes: Int = 16_384) : KioskTra
                     bytes.write(buffer, 0, count)
                 }
             }
-            return HttpReply(status, decodeKioskResponse(bytes.toByteArray()), connection.contentType)
+            return HttpReply(status, decodeKioskResponse(bytes.toByteArray()), connection.contentType,
+                connection.getHeaderField("Retry-After"))
         } finally {
             connection.disconnect()
         }
     }
 }
 
-class KioskApiError(val code: String) : Exception(code)
+class KioskApiError(val code: String, val httpStatus: Int? = null) : Exception(code)
 data class BranchIdentity(val storeName: String, val locationName: String)
 data class DeviceStatus(val pinConfigured: Boolean, val pinVersion: String, val branch: BranchIdentity)
 
@@ -89,7 +91,11 @@ class KioskDeviceApi(private val transport: KioskTransport) {
         catch (_: SSLException) { throw KioskApiError("TLS_ERROR") }
         catch (_: IOException) { throw KioskApiError("NETWORK") }
 
-    private fun content(reply: HttpReply, action: String, identityUnavailableCode: String? = null): JSONObject {
+    private fun content(reply: HttpReply, action: String, identityUnavailableCode: String? = null): JSONObject =
+        try { checked(reply, action, identityUnavailableCode) }
+        catch (error: KioskApiError) { throw KioskApiError(error.code, reply.status) }
+
+    private fun checked(reply: HttpReply, action: String, identityUnavailableCode: String?): JSONObject {
         if (reply.status in 300..399) throw KioskApiError("REDIRECT")
         if (reply.status == 401) throw KioskApiError(if (action == "identity") "AUTHENTICATION" else "REVOKED")
         if (reply.status == 429) throw KioskApiError("RATE_LIMITED")
