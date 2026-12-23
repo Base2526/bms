@@ -1,0 +1,63 @@
+# Full-system recheck — 2026-12-23
+
+Ledger for [the recheck prompt](../business/full-system-recheck-prompt-2026-12-23-th.md), covering
+`10.157`–`10.178` on branch `claude/full-recheck-prompt-20261223` (starts from `9326981f7`).
+This is source and throwaway-database evidence. It says nothing about production, a provider,
+a printer, a signed installer or a physical device.
+
+Statuses: `TODO`, `IN-PROGRESS`, `FIXED` (changed, final suite pending), `VERIFIED` (a test that
+failed before now passes), `NOT-A-BUG`, `BLOCKED(reason)`.
+
+## Baseline before any change
+
+| Check | Result |
+| --- | --- |
+| Typecheck (`apps/web`) | passed |
+| DB contracts (`test:db:suite`) | 148 files, 1,364 passed, 0 failed, 3 skipped; `freemium-restored` left out by design |
+| Pure contracts | see the final section |
+
+## Items
+
+"Reported" means a read-only review traced it in source; it is not a confirmed defect until a test
+fails on it.
+
+| รหัส | อาการ | ไฟล์:บรรทัด | ความรุนแรง | สิ่งที่แก้ | test ที่พิสูจน์ | สถานะ |
+| --- | --- | --- | --- | --- | --- | --- |
+| L1 | Buffet head products can be sold as ordinary dishes outside the Web grid | `lib/bms/restaurantPos.ts` `listRestaurantMenu`, `resolveRestaurantCheckItemRequest` | P1 | | `buffet-costing-db-contract` | TODO |
+| L2 | `10.165`, `10.166`, `10.168`, `10.169` had no real-database test | `scripts/` | P1 | two new DB contract files | `retail-growth-db-contract`, `ui-journey-reviews-db-contract` | IN-PROGRESS |
+| L3 | Registry and capability catalog miss five shipped features | `scripts/release-feature-registry.json` | P2 | | `release:features:check` | TODO |
+| L4 | Mobile has no buffet button | `apps/mobile` | P2 | | | TODO |
+| L5 | Readers that treat "no selling price" as 0 baht | see F16-1, F16-2 | P2 | | `stock-first-db-contract` | TODO |
+| L6 | Four documents not linked from the index | `docs/` | P3 | | | TODO |
+| F7-1 | A second confirm of the same purchase suggestion answers "stale" although the PO exists | `lib/bms/purchaseSuggestions.ts` | P2 | | `retail-growth-db-contract` (failed first) | IN-PROGRESS |
+| F7-2 | A PO made from a suggestion is not counted as incoming, so it is suggested again | `lib/bms/inventoryIntelligence.ts` | P1 | | `retail-growth-db-contract` | TODO |
+| F7-3 | Raw codes reach the user in the suggestion dialog | `admin/purchase/PoSuggestionModal.tsx` | P2 | | | TODO |
+| F8-1 | Return page still offers quantity while a request is open | `lib/bms/customerReturnRequests.ts` | P2 | | `retail-growth-db-contract` (failed first) | IN-PROGRESS |
+| F8-2 | Return page shows raw status codes to customers | `(main)/returns/[token]/page.tsx` | P2 | | | TODO |
+| F1-1 | POS return retry refused after the shift changes; Mobile can then refund twice | `lib/bms/pos.ts` return digest | P0 | | | TODO (reported) |
+| F1-2 | Mobile drops the return journal on a refused retry | `apps/mobile` `SaleDetailScreen.tsx` | P0 | | | TODO (reported) |
+| F1-3 | Web deposit retry rebuilds the body; a conflict clears the key | `(pos)/pos/page.tsx` | P0 | | | TODO (reported) |
+| F1-4 | Web sale retry rebuilds the body; the register stays stuck on a sold bill | `(pos)/pos/page.tsx` | P1 | | | TODO (reported) |
+| F1-5 | A wrong PIN on a Web retry clears the pending sale key (older than this range) | `(pos)/pos/page.tsx` | P0 | | | TODO (reported) |
+| F12-1 | A redeemed pairing token is dropped when the follow-up check times out | `apps/desktop`, `apps/mobile` | P2 | | | TODO (reported) |
+| F9-1 | Opt-out link sent before a customer merge does not stop messages | `lib/bms/retentionCampaigns.ts` | P1 | | | TODO (reported) |
+| F9-2 | Consent from one LINE account authorises another after a merge | `lib/bms/retentionCampaigns.ts` | P1 | | | TODO (reported) |
+| F9-3 | Customers without consent use up the month's audience | `lib/bms/retentionCampaigns.ts` | P2 | | | TODO (reported) |
+| F9-4 | Attribution counts one order for two campaigns; holdout ignores the filter | `lib/bms/retentionCampaigns.ts` | P2 | | | TODO (reported) |
+| F9-5 | Coupon issuing by campaign does not need `coupon.manage` | `graphql/bmsRetentionCampaigns.ts` | P2 | | | TODO (reported) |
+| F5-1 | Financial guard replaces valid how-to answers | `lib/bms/tools/runtime.ts` | P2 | | | TODO (reported) |
+| F5-2 | "May I have … November 2026" exports May | `lib/bms/staffTaxReportRequest.ts` | P1 | | | TODO (reported) |
+| F5-3 | A missing AI-history row blocks the report e-mail | `lib/bms/reportEmailAttempt.ts` | P2 | | | TODO (reported) |
+| F6-1 | Some phone formats stay readable in AI history | `lib/bms/aiRequestHistory.ts` | P2 | | | TODO (reported) |
+| F6-2 | History purge repeats a cursor and stops the Docker runner | `lib/bms/aiRequestHistory.ts` | P3 | | | TODO (reported) |
+| F16-1 | Clearing a pack price leaves an active product at 0 baht | `lib/bms/productPacks.ts` | P1 | | | TODO (reported) |
+| F16-2 | A switched-off, unpriced size is still quoted and orderable at 0 baht | `lib/bms/{stock,products,orders}.ts` | P1 | | | TODO (reported) |
+| F16-3 | Opening-stock file drops a row with a quantity but no SKU | `lib/bms/openingStockTemplate.ts` | P2 | | | TODO (reported) |
+| F15-1 | A branch-restricted user sees other branches' pay | `lib/bms/payroll.ts` `payrollWorkspace` | P1 | | | TODO (reported) |
+| F15-2 | Monthly staff who left are paid with no warning | `lib/bms/payrollCalc.ts` | P1 | | | TODO (reported) |
+| F15-3 | Entries can change while a month is being approved | `lib/bms/payroll.ts` `assertMonthOpen` | P1 | | | TODO (reported) |
+| F15-4 | OT is worked out per entry, so a split shift earns none | `lib/bms/payrollCalc.ts` | P1 | | | TODO (reported) |
+| F15-5 | Second-approver rule can be passed by recomputing | `lib/bms/payroll.ts` | P2 | | | TODO (reported) |
+| F15-6 | Closing a branch leaves unconfirmed entries stuck | `lib/bms/payroll.ts` | P3 | | | TODO (reported) |
+| F13-1 | Three reads of the `10.176` tables run without tenant context | `lib/bms/{products,stock,restockSubscriptions}.ts` | P2 | | | TODO (reported) |
+| X-1 | A `DATE` goes through JS `Date` and can shift one day | `lib/bms/{inventoryIntelligence,lots}.ts` | P2 | | | TODO |
