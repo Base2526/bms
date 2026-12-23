@@ -1693,3 +1693,10 @@ what is unproven: [ai-log-diagnosis-2026-12-23.md](architecture/ai-log-diagnosis
 - **Container log fallback** now exists in production: the build strips `console.*`, so the old one never printed.
 - **Daily report** adds device events, groups by cause and release, and fails when a table cannot be read. It needs
   `SELECT` on `bms_support_events` before the new workflow reaches `main`.
+
+**Logs an AI can diagnose from, phases 4–7 (2026-12-23; branch only, no migration, nothing deployed).** Same
+[ledger](architecture/ai-log-diagnosis-2026-12-23.md).
+- **Alerts:** a web crash alerts the first time; screens failing on three devices, or a jump in sales with an unknown result, also alert.
+- **Kiosk Windows/Android** keep a small local queue of their own faults and send it with the Kiosk credential. Still an assisted pilot.
+- **POS** in a browser, on Desktop and on Mobile now report a crashed screen; Desktop and Mobile report printer results as codes.
+- **Retention:** a daily job counts expired logs. It deletes only after the owner sets `BMS_LOG_RETENTION_ENABLED=true`.

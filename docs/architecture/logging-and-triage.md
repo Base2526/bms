@@ -40,7 +40,8 @@ sanitized before reaching stdout.
 ### Evidence kept for POS and Kiosk errors
 
 These paths handle PINs, tokens and customer text, so the exception message, constraint, path and
-request are never stored. `lib/log/errorEvidence.ts` keeps what cannot carry them:
+request are never stored. What a device can add about itself is listed in
+[Support diagnostics](../business/support-diagnostics.md#faults-of-the-screen-printer-and-kiosk). `lib/log/errorEvidence.ts` keeps what cannot carry them:
 
 | Field | Content |
 | --- | --- |
@@ -79,6 +80,56 @@ purpose: scheduled jobs (`recordJobRun()` stores the reason and writes `schedule
 `/api/pos/server-status` (its 503 already says the database is down), and the development seeder.
 With `SLACK_WEBHOOK_URL` set, `api.route.unhandled` and `api.route.failed` alert after three repeats of the
 same route within ten minutes. The alert names the route and points to `/admin/logs`; it never carries the error text.
+
+### Alerts
+
+All alerts need `SLACK_WEBHOOK_URL` on `web`. The same alert is sent at most once in ten minutes, and a failed
+delivery writes `alert.failed` to stderr. No alert names a shop, a device or an error message.
+
+| Signal | Sent when | First look |
+| --- | --- | --- |
+| Web process crash (`process.uncaught_exception`) | The first time | Container log, then `/admin/logs` |
+| Route failure | Three of the same route in ten minutes | `/admin/logs` |
+| POS or Kiosk screens failing | Three or more devices in ten minutes | `/admin/pos-devices` |
+| Sales with an unknown result | At least five in 15 minutes and three times the usual rate | Sale history, **before anyone charges again** |
+
+The last two are checked only when a device uploads such an event, at most once a minute per process, so devices
+that cannot reach the server raise no alert. A crash is written to a small file before the process ends; the
+next start of the **same container** stores and alerts it. A container that is recreated loses the file, and only
+the stderr line remains.
+
+**What BMS cannot tell you about itself.** If Postgres, Redis, the host or the network is down, nothing here can
+be stored, and an alert needs Postgres to claim its slot. Use an external monitor that calls
+`GET /api/pos/server-status` from outside the network; it answers 503 when the database is down. The compose files
+also give `web` **no `restart:` policy** (only `scheduler` has one), so a crashed `web` stays down, and its crash
+file waits, until something starts it. Adding a policy is the owner's decision.
+
+### Volume and retention
+
+`DB_LOG=true` writes only `error` and `warn` unless `DB_LOG_LEVELS` names more. Recommended in production:
+`DB_LOG_LEVELS=error,warn`. `info` adds two rows for every Query and Mutation; turn it on for a short investigation only.
+A POS resolver fault written this way holds the safe class, not the message.
+
+The daily job `log-retention` (`POST /api/bms/log-retention/purge-expired`) **deletes nothing by default**. It counts
+what it would delete and stores the numbers in the job history (`/admin/operations-schedule`).
+
+| Variable on `web` | Default | Lowest accepted | Rows |
+| --- | --- | --- | --- |
+| `BMS_LOG_RETENTION_PROBLEM_DAYS` | 90 | 30 | `system_logs` at `error`, `warn` or an unknown level |
+| `BMS_LOG_RETENTION_INFO_DAYS` | 14 | 7 | `system_logs` at `info` or `debug` |
+| `BMS_DEVICE_EVENT_RETENTION_DAYS` | 90 | 30 | `bms_support_events` |
+| `BMS_LOG_RETENTION_ENABLED` | `false` | — | `true` starts deleting |
+
+It deletes 1,000 rows at a time, at most 50,000 per kind and run, and never a `log-admin` row. `BMS_SUPPORT_RETENTION_HOLD=true`
+puts it back to counting. **Deleted logs cannot be restored**, so before enabling: read a few days of counts, confirm the
+periods with the owner, and take a backup of both tables:
+
+```bash
+pg_dump --data-only -t system_logs -t bms_support_events -Fc -f logs-before-retention.dump "$DATABASE_URL"
+```
+
+Changing a variable recreates `web` (a short interruption for POS and admin). To stop deleting, set the variable
+back to `false` and recreate `web` again.
 
 The [daily collector](../../scripts/bms-log-triage/README.md) reads `level=error` rows and error or
 warning events from `bms_support_events`, groups them by cause and release, ranks by impact, counts
