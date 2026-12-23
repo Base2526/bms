@@ -17,6 +17,7 @@ const LABELS: Record<string, { th: string; en: string }> = {
   OT_NOT_APPROVED: { th: "มี OT ที่ไม่ได้อนุมัติ (ไม่จ่าย)", en: "Unapproved OT (unpaid)" },
   NO_TIME_RECORDED: { th: "ไม่มีเวลาทำงานเดือนนี้ (จ่ายเต็มเดือน ตรวจว่ายังทำงานอยู่)", en: "No work time this month (full salary; check they still work here)" },
   HOLIDAY_PAID_AS_WORKDAY: { th: "มีวันหยุดที่คิดเป็นวันทำงาน (ยกเลิกแล้วบันทึกเวลาใหม่ถ้าไม่ถูก)", en: "A holiday is paid as a workday (void and record the time again if wrong)" },
+  MORE_SHIFTS_REMAIN: { th: "ยังมีกะเหลืออีก กดดึงอีกครั้ง", en: "More shifts remain; import again" },
   INVALID_ENTRY_TIME: { th: "เวลาทำงานไม่ถูกต้อง", en: "Invalid work time" },
   NO_OVERLAP_WITH_PLAN: { th: "เวลาจริงไม่ตรงกับกะ", en: "Actual time does not match the shift" },
   ASSIGNEE_NOT_EMPLOYEE: { th: "ผู้รับกะไม่ใช่พนักงานของร้าน", en: "Assignee is not an employee" },

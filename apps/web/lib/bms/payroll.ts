@@ -334,10 +334,11 @@ export async function importRosterTimeEntries(tenantId: string, actorId: string,
         AND (r.starts_at AT TIME ZONE 'Asia/Bangkok')::date BETWEEN $3::date AND $4::date
         AND r.assigned_to ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
         AND NOT EXISTS(SELECT 1 FROM bms_payroll_time_entries e WHERE e.tenant_id=r.tenant_id AND e.roster_id=r.id AND e.status<>'VOID')
-      ORDER BY r.starts_at LIMIT 500`, [tenantId, input.locationId, input.fromDate, input.toDate]);
+      ORDER BY r.starts_at LIMIT 501`, [tenantId, input.locationId, input.fromDate, input.toDate]);
     let created = 0; const skipped: Record<string, number> = {};
     const skip = (reason: string) => { skipped[reason] = (skipped[reason] ?? 0) + 1; };
-    for (const r of rosters.rows) {
+    if (rosters.rows.length > 500) skip("MORE_SHIFTS_REMAIN"); // importing again takes the next ones
+    for (const r of rosters.rows.slice(0, 500)) {
       const startedAt = r.started_at.toISOString(), endedAt = r.ended_at.toISOString();
       if (Date.parse(endedAt) <= Date.parse(startedAt)) { skip("NO_OVERLAP_WITH_PLAN"); continue; }
       const user = await c.query(`SELECT 1 FROM users WHERE tenant_id=$1 AND id=$2::uuid`, [tenantId, r.assigned_to]);

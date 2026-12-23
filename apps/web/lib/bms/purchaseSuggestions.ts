@@ -4,7 +4,7 @@ import { getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { queryInTenantTx } from "./tenantQuery";
 import { allowedLocationIdsForUser } from "./locations";
-import { getInventoryIntelligence, getInventoryIntelligenceInTx, type InventoryIntelligenceItem } from "./inventoryIntelligence";
+import { getInventoryIntelligence, getInventoryIntelligenceInTx, listUnallocatedIncoming, type InventoryIntelligenceItem } from "./inventoryIntelligence";
 import { createPurchaseOrderInTx, type PoItemInput } from "./purchase";
 
 type Mapping = {
@@ -84,9 +84,11 @@ export async function listPoSuggestionCandidates(input: { tenantId: string; acto
     throw error;
   } finally { client.release(); }
   const forecast = await getInventoryIntelligence({ tenantId: input.tenantId, locationId: input.locationId, limit: 100, includeUnallocated: false });
+  // An ordinary PO names no branch, so it cannot be subtracted here, but the buyer must see it.
+  const openPo = new Map((await listUnallocatedIncoming(input.tenantId)).map(row => [JSON.stringify([row.sku, row.size]), row.qty]));
   const candidates = await Promise.all(forecast.purchaseSuggestions.map(async evidence => {
     const mapping = await readMapping(input.tenantId, input.supplierId, evidence.sku, evidence.size);
-    return { evidence, mapping, eligible: mapping !== null, reason: mapping ? null : "MISSING_VERIFIED_SUPPLIER_COST_OR_UNIT" };
+    return { evidence, mapping, openPoWithoutBranch: openPo.get(JSON.stringify([evidence.sku, evidence.size])) ?? 0, eligible: mapping !== null, reason: mapping ? null : "MISSING_VERIFIED_SUPPLIER_COST_OR_UNIT" };
   }));
   return { generatedAt: forecast.verifiedAt, dataQuality: forecast.dataQuality, truncated: forecast.truncated, candidates };
 }

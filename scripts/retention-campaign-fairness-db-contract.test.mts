@@ -147,3 +147,21 @@ test("a purchase counts for one campaign, survives a merge, and the control grou
   assert.deepEqual(results.map((row) => [row!.orders, row!.gross]), [[1, 100], [1, 30]]);
   assert.deepEqual(results.map((row) => row!.holdout?.cases), [1, 1]);
 }));
+
+test("a customer merged with a control-group or already contacted record gets no campaign message", () => withShop(async (shop) => {
+  const reached: string[] = [];
+  for (const [label, options, invitedStays] of [["control", { cohort: "HOLDOUT" }, true], ["control-kept", { cohort: "HOLDOUT" }, false], ["plain", null, true]] as const) {
+    const invited = await shop.customer(`invited-${label}`);
+    const campaign = await shop.draft();
+    const duplicate = await shop.customer(`dup-${label}`, { consent: false, ...(options ?? { period: "" }) });
+    process.env.BMS_RETENTION_SEND_ENABLED = "true"; process.env.BMS_RETENTION_SEND_PILOT_TENANTS = shop.tenant; process.env.NEXT_PUBLIC_BASE_URL = "https://fake.example.invalid";
+    await approveRetentionCampaign({ tenantId: shop.tenant, actorId: shop.actor, campaignId: campaign, expectedVersion: 1, confirmed: true });
+    await (invitedStays ? shop.merge(invited, duplicate) : shop.merge(duplicate, invited));
+    for (const row of await listRetentionCampaignRecipients(shop.tenant, campaign)) {
+      const result = await dispatchRetentionCampaignRecipient({ tenantId: shop.tenant, actorId: shop.actor, recipientId: row.id, confirmed: true },
+        (async () => { reached.push(label); return { delivered: true, providerMessageIds: ["fake"] }; }) as any);
+      assert.equal(result.status, label !== "plain" ? "SUPPRESSED" : "SENT_TO_PROVIDER", JSON.stringify(result));
+    }
+  }
+  assert.deepEqual(reached, ["plain"]);
+}));

@@ -69,6 +69,8 @@ test("purchase suggestion: reviewed evidence becomes one PO, and that PO is not 
   const line = await one("SELECT qty_ordered,unit_cost::text FROM bms_purchase_order_items WHERE tenant_id=$1", [f.tenant]);
   assert.equal(Number(line.qty_ordered), qty); assert.equal(Number(line.unit_cost), 40);
   assert.equal(Number((await one("SELECT current_stock AS n FROM bms_inventory WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3", [f.tenant, f.location, sku])).n), 3, "ordering receives nothing");
+  // An ordinary PO names no branch: it is not subtracted, but the buyer is told about it.
+  assert.equal(seen.openPoWithoutBranch, 0);
   // The goods are on the way to this branch, so the same shortage must not be ordered twice.
   const after = await candidate(f, supplierId, sku);
   assert.equal(after, undefined, `suggested again: ${JSON.stringify(after?.evidence)}`);
@@ -200,4 +202,12 @@ test("Action Center source: opens once, cannot be closed early, closes from the 
   assert.equal((await one("SELECT status FROM bms_actions WHERE tenant_id=$1 AND id=$2", [f.tenant, action])).status, "COMPLETED");
   assert.equal((await queue(null)).pendingCount, 0);
   assert.equal(Number((await one("SELECT count(*) AS n FROM bms_audit_log WHERE tenant_id=$1 AND action='action.source_resolved'", [f.tenant])).n), 1);
+}));
+
+test("purchase suggestion: an ordinary open PO without a branch is shown beside the suggestion", () => withShop(async f => {
+  const { sku, supplierId } = await sellingProduct(f);
+  const po = (await one("INSERT INTO bms_purchase_orders(tenant_id,supplier_id,status) VALUES($1,$2,'OPEN') RETURNING id", [f.tenant, supplierId])).id;
+  await query("INSERT INTO bms_purchase_order_items(tenant_id,po_id,product_sku,size,qty_ordered,qty_received,unit_cost) VALUES($1,$2,$3,'BASE',12,2,40)", [f.tenant, po, sku]);
+  const seen = (await candidate(f, supplierId, sku))!;
+  assert.equal(seen.openPoWithoutBranch, 10); assert.equal(seen.evidence.allocatedIncoming, 0);
 }));
