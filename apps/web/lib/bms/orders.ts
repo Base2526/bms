@@ -20,6 +20,8 @@ import { recordOrderMovements } from "./movements";
 import { resolveOrCreateCustomer } from "./customers";
 import { cancelKitchenTicketsForOrderInTx, enqueueKitchenTicketsInTx } from "./kitchen";
 import { beginTenantTx } from "./tenant";
+import { isBusinessModuleAccessAllowedInTx } from "./businessModules";
+import type { BusinessModule } from "./businessModuleCatalog";
 import { insertAuditInTx } from "./audit";
 import { DEFAULT_LOCATION_CODE, resolveDefaultLocationIdInTx } from "./locations";
 import { listConversationHelpers, listSystemEvents } from "./inbox";
@@ -121,6 +123,8 @@ const CUSTOMER_ORDER_CHANNELS = new Set(["line", "tiktok", "facebook", "instagra
 
 export type CreateOrderInput = {
   tenantId: string;
+  /** Internal workflows can declare their owning module; public/staff sales derive from channel. */
+  businessModule?: BusinessModule;
   channel: Channel;
   /** Trusted server entry path for a non-restaurant order; never derived from channel or request data. */
   entryOrigin?: "POS_STAFF" | "ONLINE_CUSTOMER" | "ONLINE_PROVIDER" | "ONLINE_REQUEST" | "STAFF_BACKOFFICE";
@@ -311,6 +315,7 @@ export type CreateOrderResult =
       /** Every blocked SKU in basket order; top-level fields remain the first blocker. */
       blockers?: PharmacySaleBlocker[];
     }
+  | { status: "MODULE_NOT_ENABLED"; module: BusinessModule }
   | { status: "EMPTY" };
 
 /**
@@ -576,6 +581,11 @@ export async function createOrderInTx(
   input: CreateOrderInput
 ): Promise<CreateOrderResult> {
   const tenantId = input.tenantId;
+  const businessModule = input.businessModule
+    ?? (input.channel === "pos" || input.channel === "clinic" ? "POS" : "ORDERS");
+  if (!(await isBusinessModuleAccessAllowedInTx(client, tenantId, [businessModule]))) {
+    return { status: "MODULE_NOT_ENABLED", module: businessModule };
+  }
   const boardGameBillingGroupId = input.boardGameBillingGroupId?.trim() || null;
   const parsedOpenItems = parsePosOpenItems(input.openItems);
   if (!parsedOpenItems.ok) return { status: "INVALID_ITEM", index: -1, reason: parsedOpenItems.reason };

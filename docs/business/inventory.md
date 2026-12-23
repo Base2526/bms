@@ -160,6 +160,14 @@ listed only for shops that chose their modules. Products can be saved with no se
 a price of 0, and they cannot be sold. Full rules, Local/Cloud differences and the cutover checklist:
 [stock-first-onboarding-th.md](stock-first-onboarding-th.md).
 
+Migration `10.179` adds a separate, explicit tenant module-access enrollment. A tenant with no
+entitlement row keeps legacy behavior. Once enrolled, Stock Core remains available and optional
+modules are checked on the server in addition to existing RBAC; enabled modules can only be added,
+not removed. Menu display choices in `bms_business_module_settings` remain presentation-only.
+Inventory reports and the Stock Ledger remain available in Stock Core. Sales, customer, purchasing
+and combined management reports are filtered by their source-module access; generated report lists
+and downloads use the same checks.
+
 ## Multi-branch visibility and policy
 
 ### Basic branch parking (`10.52`)

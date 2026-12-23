@@ -3,6 +3,7 @@ import test from "node:test";
 import { createRequire } from "node:module";
 import * as documentGenerator from "../apps/web/lib/bms/documentGenerator.ts";
 import { assertTaxPeriod, formatTaxDate } from "../apps/web/lib/bms/taxReportMath.ts";
+import * as businessModuleCatalog from "../apps/web/lib/bms/businessModuleCatalog.ts";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 
 const XLSX = createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
@@ -39,7 +40,7 @@ function purchaseFixture() {
     totals: { documentCount: 3, amountBeforeVat: 170, vatAmount: 11.9, totalAmount: 181.9 } };
 }
 
-function harness(rights = ["report.view", "tax.document.view", "expense.view"], branches = [BRANCH]) {
+function harness(rights = ["report.view", "tax.document.view", "expense.view"], branches = [BRANCH], moduleEnabled = true) {
   const calls = { permissions: [] as string[], source: [] as any[], files: [] as any[], metadata: [] as any[], audits: [] as any[] };
   const engine = loadWithStubs("apps/web/lib/bms/reportEngine.ts", {
     "./aiMetering": {},
@@ -59,12 +60,25 @@ function harness(rights = ["report.view", "tax.document.view", "expense.view"], 
     "./permissions": { requirePermission: async (_ctx: any, permission: string) => {
       calls.permissions.push(permission);
       if (!rights.includes(permission)) throw new Error("FORBIDDEN");
-    }, loadPermissions: async () => new Set(rights) },
+    }, loadPermissions: async () => new Set(rights),
+      requireBusinessModules: async (_ctx: any, required: string[]) => {
+        assert.ok(required.length > 0);
+        if (!moduleEnabled) throw new Error("MODULE_NOT_ENABLED");
+      } },
+    "./businessModuleCatalog": businessModuleCatalog, "./businessModules": {},
     "./ai": {}, "./aiUsage": {}, "./aiProvider": {}, "./reportSummaryFacts": {},
     "./documentGenerator": documentGenerator,
   });
   return { engine, calls };
 }
+
+test("a shop without the source module gets no VAT file and no source read (10.179)", async () => {
+  for (const reportType of ["VAT_SALES", "VAT_PURCHASE"]) {
+    const { engine, calls } = harness(undefined, undefined, false);
+    await assert.rejects(engine.generateReport("fake-tenant", { admin: { id: "1" } }, { reportType, format: "CSV" }), /MODULE_NOT_ENABLED/);
+    assert.deepEqual([calls.source, calls.files, calls.metadata], [[], [], []]);
+  }
+});
 
 test("report engine persists the same scoped monthly VAT facts in XLSX and CSV", async () => {
   for (const [type, format] of [["VAT_SALES", "XLSX"], ["VAT_SALES", "CSV"], ["VAT_PURCHASE", "XLSX"], ["VAT_PURCHASE", "CSV"]] as const) {

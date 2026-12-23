@@ -19,6 +19,7 @@ import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { normalizeLocationParking, publicLocationParking, readLocationParking, type LocationParking } from "./locationParking";
 import { resolveThaiAddressCodesInTx, type ThaiAddressCodes } from "./thaiAddress";
+import { readTenantDeploymentProfileInTx } from "./businessModules";
 
 export const DEFAULT_LOCATION_CODE = "MAIN";
 const defaultLocationSql = `SELECT id FROM bms_locations
@@ -303,6 +304,18 @@ export async function upsertLocation(tenantId: string, input: UpsertLocationInpu
     const current = existing.rows[0];
     if (input.id && (!current || existing.rows.length !== 1 || current.id !== input.id || current.code !== code)) {
       throw new Error("Location id/code mismatch or location not found");
+    }
+    const deployment = await readTenantDeploymentProfileInTx(client, tenantId);
+    if (deployment.branchPolicyEnforced) {
+      if (code !== DEFAULT_LOCATION_CODE || (current && current.code !== DEFAULT_LOCATION_CODE)) {
+        throw new Error("OFFLINE_LOCAL_SINGLE_MAIN_BRANCH");
+      }
+      if (input.active === false) throw new Error("OFFLINE_LOCAL_MAIN_BRANCH_REQUIRED");
+      if (!current) {
+        const count = await client.query<{ n: number }>(
+          `SELECT COUNT(*)::int AS n FROM bms_locations WHERE tenant_id = $1`, [tenantId]);
+        if (count.rows[0].n > 0) throw new Error("OFFLINE_LOCAL_SINGLE_MAIN_BRANCH");
+      }
     }
     const access = await client.query(
       `SELECT EXISTS (SELECT 1 FROM bms_user_allowed_locations WHERE tenant_id = $1 AND user_id = $2) AS scoped,

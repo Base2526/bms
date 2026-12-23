@@ -9,6 +9,8 @@ import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { getClient } from "@/lib/db";
 import { beginTenantTx, getTenantId } from "./tenant";
+import { BUSINESS_MODULE_PERMISSION_REQUIREMENTS, businessModulesAllow, type BusinessModule } from "./businessModuleCatalog";
+import { getBusinessModuleAccess } from "./businessModules";
 
 export const BMS_PERMISSIONS = [
   // Outpatient clinic pilot. Clinical reads also require explicit clinic staff access;
@@ -317,6 +319,52 @@ export async function requirePermission(ctx: any, perm: BmsPermission): Promise<
       extensions: { code: "FORBIDDEN", http: { status: 403 }, permission: perm },
     });
   }
+
+  const modules = BUSINESS_MODULE_PERMISSION_REQUIREMENTS[perm];
+  if (modules?.length) await requireBusinessModules(ctx, modules, perm);
+}
+
+export async function requireBusinessModules(
+  ctx: any, required: readonly BusinessModule[], permission?: BmsPermission,
+): Promise<void> {
+  if (!required.length) return;
+  if (await hasBusinessModules(ctx, required)) return;
+  throw new GraphQLError(`ยังไม่ได้เปิดโมดูลที่ต้องใช้: ${required.join(" / ")}`, {
+    extensions: {
+      code: "FORBIDDEN", http: { status: 403 }, ...(permission ? { permission } : {}),
+      reason: "BUSINESS_MODULE_NOT_ENABLED", requiredModules: required,
+    },
+  });
+}
+
+export async function hasBusinessModules(ctx: any, required: readonly BusinessModule[]): Promise<boolean> {
+  if (!required.length) return true;
+  const tenantId = getTenantId(ctx);
+  const accessCache = (ctx.__bmsModuleAccess ??= Object.create(null)) as Record<string, ReturnType<typeof getBusinessModuleAccess>>;
+  accessCache[tenantId] ??= getBusinessModuleAccess(tenantId);
+  const access = await accessCache[tenantId];
+  return businessModulesAllow(access.enforced, access.modules, required);
+}
+
+export async function hasAllBusinessModules(ctx: any, required: readonly BusinessModule[]): Promise<boolean> {
+  if (!required.length) return true;
+  const tenantId = getTenantId(ctx);
+  const accessCache = (ctx.__bmsModuleAccess ??= Object.create(null)) as Record<string, ReturnType<typeof getBusinessModuleAccess>>;
+  accessCache[tenantId] ??= getBusinessModuleAccess(tenantId);
+  const access = await accessCache[tenantId];
+  return !access.enforced || required.every((module) => access.modules.includes(module));
+}
+
+export async function requireAllBusinessModules(
+  ctx: any, required: readonly BusinessModule[], permission?: BmsPermission,
+): Promise<void> {
+  if (await hasAllBusinessModules(ctx, required)) return;
+  throw new GraphQLError(`ต้องเปิดโมดูลทั้งหมดที่รายงานนี้ใช้: ${required.join(" / ")}`, {
+    extensions: {
+      code: "FORBIDDEN", http: { status: 403 }, ...(permission ? { permission } : {}),
+      reason: "BUSINESS_MODULES_NOT_ENABLED", requiredModules: required,
+    },
+  });
 }
 
 /** รายชื่อสิทธิ์ของ admin ปัจจุบัน (สำหรับ UI gating) */

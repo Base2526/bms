@@ -25,7 +25,7 @@ import {
 } from "../aiUsage";
 import { audit } from "../audit";
 import { reportBmsFailure, type BmsFailureCode } from "../failureAlert";
-import { requirePermission } from "../permissions";
+import { requireBusinessModules, requirePermission } from "../permissions";
 import { customerStoreFacts } from "../customerStoreContext";
 import {
   ToolArgError,
@@ -371,6 +371,14 @@ async function authorizeTool(tool: BmsTool, ec: ExecCtx): Promise<void> {
       await requirePermission(ec.ctx, tool.permission);
     } catch {
       throw new ToolAccessError(`ไม่มีสิทธิ์ ${tool.permission}`);
+    }
+  }
+  if (ec.surface === "staff" && tool.modules?.length) {
+    if (!ec.ctx) throw new ToolAccessError("ไม่มี staff context สำหรับตรวจสิทธิ์โมดูล");
+    try {
+      await requireBusinessModules(ec.ctx, tool.modules, tool.permission);
+    } catch {
+      throw new ToolAccessError(`ยังไม่ได้เปิดโมดูล ${tool.modules.join(" / ")}`);
     }
   }
 }

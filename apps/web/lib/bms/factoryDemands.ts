@@ -163,7 +163,7 @@ export async function commandFactoryDemand(s: ChecklistScope, input: FactoryDema
           // createOrderInTx is the existing price, stock, lot and reservation authority.
           // A rejected order aborts this whole transaction, including any temporary rows.
           const order = await createOrderInTx(c, {
-            tenantId: s.tenantId, channel: "web", customerId: demand.customer_id,
+            tenantId: s.tenantId, businessModule: "PRODUCTION", channel: "web", customerId: demand.customer_id,
             items: [{ sku: demand.output_sku, size: demand.output_size, qty: demand.qty }],
             locationId: demand.location_id, editorId: s.actorId,
             idempotencyKey: `factory-demand:${demand.id}`,

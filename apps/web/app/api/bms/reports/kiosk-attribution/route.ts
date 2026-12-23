@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { requireBusinessModules } from "@/lib/bms/permissions";
 import { userCanAccessLocation } from "@/lib/bms/locations";
 import { getRestaurantKioskAttribution } from "@/lib/bms/restaurantKioskAttribution";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -11,6 +12,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 async function handleGET(req: NextRequest) {
   const auth = await authorizeAdminRoute("report.view");
   if (!auth.ok) return NextResponse.json({ code: auth.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN" }, { status: auth.status });
+  try { await requireBusinessModules(auth.ctx, ["POS"], "report.view"); }
+  catch { return NextResponse.json({ code: "FORBIDDEN" }, { status: 403 }); }
   const from = req.nextUrl.searchParams.get("from") ?? "";
   const to = req.nextUrl.searchParams.get("to") ?? "";
   const locationId = req.nextUrl.searchParams.get("locationId");
