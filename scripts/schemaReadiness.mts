@@ -731,6 +731,12 @@ export const MIGRATIONS: Migration[] = [
     ],
   },
   {
+    file: "10.178__bms_buffet_costing.sql",
+    impact: "The buffet costing page fails, and a buffet package cannot be sold at the restaurant POS (ordinary restaurant sales keep working)",
+    needs: ["packages", "package_versions", "plans", "plan_versions", "runs", "run_packages", "stock_links", "entries", "admissions", "requests"]
+      .map(name => ({ kind: "table" as const, name: `bms_buffet_${name}` })),
+  },
+  {
     file: "10.174__bms_payroll.sql",
     impact: "The payroll and OT page fails to load rates, time entries or runs",
     needs: [

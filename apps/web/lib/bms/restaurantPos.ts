@@ -122,7 +122,7 @@ function mapCheckItem(row: CheckItemRow) {
  */
 const checkMutexes = new Map<string, Promise<unknown>>();
 
-async function withCheckLock<T>(tenantId: string, checkId: string, work: () => Promise<T>): Promise<T> {
+export async function withCheckLock<T>(tenantId: string, checkId: string, work: () => Promise<T>): Promise<T> {
   const key = `${tenantId}:${checkId}`;
   const previous = checkMutexes.get(key) ?? Promise.resolve();
   const run = previous.catch(() => {}).then(work);
@@ -1264,6 +1264,56 @@ export async function quoteRestaurantKioskItems(
   return (await resolveRestaurantKioskQuote(tenantId, locationId, requests, client)).quote;
 }
 
+/**
+ * One line entered by staff at the POS: line, provenance, check version and audit together.
+ * The caller holds the check lock and has verified the check is OPEN at this branch.
+ */
+export async function insertStaffCheckItemInTx(
+  client: PoolClient,
+  input: { tenantId: string; checkId: string; actorUserId: string },
+  resolved: ResolvedRestaurantCheckItem
+): Promise<string> {
+  const inserted = await client.query<{ id: string }>(
+    `INSERT INTO bms_restaurant_check_items
+       (tenant_id, check_id, product_sku, product_name, size, pack_qty,
+        pack_code, unit_name, base_qty, pack_price, modifier_codes,
+        modifier_names, kitchen_note, added_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+     RETURNING id`,
+    [input.tenantId, input.checkId, resolved.sku, resolved.productName, resolved.size, resolved.packQty,
+      resolved.packCode, resolved.unitName, resolved.baseQty, resolved.packPrice, resolved.modifierCodes,
+      resolved.modifierNames, resolved.kitchenNote,
+      input.actorUserId]
+  );
+  // Only this direct POS add path proves that staff entered the line. An
+  // accepted Kiosk/QR line also has added_by, so it cannot be inferred later.
+  // Before 10.152 is installed, keep the ordering path and leave provenance
+  // unknown; once installed, evidence and item commit in the same transaction.
+  const originTable = await client.query<{ present: boolean }>(
+    "SELECT to_regclass('public.bms_restaurant_staff_item_origins') IS NOT NULL AS present"
+  );
+  if (originTable.rows[0]?.present) {
+    await client.query(`INSERT INTO bms_restaurant_staff_item_origins
+      (tenant_id, check_item_id, actor_id) VALUES ($1,$2,$3)`,
+      [input.tenantId, inserted.rows[0].id, input.actorUserId]);
+  }
+  await client.query(
+    `UPDATE bms_restaurant_checks
+        SET version = version + 1, updated_at = now()
+      WHERE tenant_id = $1 AND id = $2`,
+    [input.tenantId, input.checkId]
+  );
+  await client.query(
+    `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+     VALUES ($1,$2,'restaurant.item_add',$3,$4::jsonb)`,
+    [input.tenantId, `user:${input.actorUserId}`, input.checkId,
+      JSON.stringify({ itemId: inserted.rows[0].id, sku: resolved.sku, size: resolved.size,
+        packCode: resolved.packCode, packQty: resolved.packQty,
+        modifierCount: resolved.modifierCodes.length })]
+  );
+  return inserted.rows[0].id;
+}
+
 export async function addRestaurantCheckItem(input: {
   tenantId: string;
   locationId: string;
@@ -1284,44 +1334,7 @@ export async function addRestaurantCheckItem(input: {
         [input.tenantId, input.checkId, input.locationId]
       );
       if (!check.rowCount) throw new RestaurantCheckError("บิลนี้ไม่อยู่ในสถานะที่เพิ่มอาหารได้");
-      const inserted = await client.query<{ id: string }>(
-        `INSERT INTO bms_restaurant_check_items
-           (tenant_id, check_id, product_sku, product_name, size, pack_qty,
-            pack_code, unit_name, base_qty, pack_price, modifier_codes,
-            modifier_names, kitchen_note, added_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-         RETURNING id`,
-        [input.tenantId, input.checkId, resolved.sku, resolved.productName, resolved.size, resolved.packQty,
-          resolved.packCode, resolved.unitName, resolved.baseQty, resolved.packPrice, resolved.modifierCodes,
-          resolved.modifierNames, resolved.kitchenNote,
-          input.actorUserId]
-      );
-      // Only this direct POS add path proves that staff entered the line. An
-      // accepted Kiosk/QR line also has added_by, so it cannot be inferred later.
-      // Before 10.152 is installed, keep the ordering path and leave provenance
-      // unknown; once installed, evidence and item commit in the same transaction.
-      const originTable = await client.query<{ present: boolean }>(
-        "SELECT to_regclass('public.bms_restaurant_staff_item_origins') IS NOT NULL AS present"
-      );
-      if (originTable.rows[0]?.present) {
-        await client.query(`INSERT INTO bms_restaurant_staff_item_origins
-          (tenant_id, check_item_id, actor_id) VALUES ($1,$2,$3)`,
-          [input.tenantId, inserted.rows[0].id, input.actorUserId]);
-      }
-      await client.query(
-        `UPDATE bms_restaurant_checks
-            SET version = version + 1, updated_at = now()
-          WHERE tenant_id = $1 AND id = $2`,
-        [input.tenantId, input.checkId]
-      );
-      await client.query(
-        `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
-         VALUES ($1,$2,'restaurant.item_add',$3,$4::jsonb)`,
-        [input.tenantId, `user:${input.actorUserId}`, input.checkId,
-          JSON.stringify({ itemId: inserted.rows[0].id, sku: resolved.sku, size: resolved.size,
-            packCode: resolved.packCode, packQty: resolved.packQty,
-            modifierCount: resolved.modifierCodes.length })]
-      );
+      await insertStaffCheckItemInTx(client, input, resolved);
       await client.query("COMMIT");
       return getRestaurantCheck(input.tenantId, input.checkId);
     } catch (error) {

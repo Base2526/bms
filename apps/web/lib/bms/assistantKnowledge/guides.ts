@@ -846,6 +846,17 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     relatedCapabilityIds: [],
   },
   {
+    id: "restaurant.buffet-costing", module: "restaurant", pageId: "buffet", route: "/admin/buffet",
+    title: both("คุมต้นทุนบุฟเฟต์ต่อหัว", "Control buffet cost per head"),
+    summary: both("ตั้งแพ็กเกจ วางแผนต้นทุน เปิดรอบ เบิกวัตถุดิบ บันทึกของเหลือ แล้วดูต้นทุนและกำไรต่อหัว", "Set packages, plan cost, open a round, issue stock, log leftovers, then see cost and profit per head."),
+    aliases: aliases(["บุฟเฟต์", "ต้นทุนบุฟเฟต์", "ต้นทุนต่อหัว", "ราคาบุฟเฟต์", "ของเหลือบุฟเฟต์", "รอบบุฟเฟต์"], ["buffet", "buffet cost", "cost per head", "buffet price", "buffet leftovers", "buffet round"]),
+    requiredPermissions: ["buffet.view"],
+    prerequisites: lists(["สินค้าราคาต่อหัวต้องเป็นแบบไม่ตัดสต็อก", "ยืนยันมูลค่าสต็อกของวัตถุดิบก่อน ไม่เช่นนั้นต้นทุนจริงจะแสดงว่าไม่ทราบ", "การเบิกและคืนสต็อกต้องมี stock.adjust"], ["The head product must not deduct stock.", "Confirm ingredient stock values first, or the actual cost stays unknown.", "Issuing and returning stock need stock.adjust."]),
+    steps: lists(["สร้างสินค้าราคาต่อหัวและแพ็กเกจ แล้วเปิดขาย", "วางแผนต้นทุนและจำลองราคา", "เปิดรอบบริการ", "เบิกวัตถุดิบหรืออาหารที่ผลิตแล้วเข้ารอบ", "ขายบุฟเฟต์จากบิลที่ POS ร้านอาหาร", "บันทึกเติม ของเหลือ ของเสีย แล้วปิดรอบ", "ดูต้นทุนจริงเทียบแผนและส่งออก Excel/PDF"], ["Create the head products and a package, then put it on sale.", "Plan cost and simulate prices.", "Open a service round.", "Issue ingredients or finished food to the round.", "Sell the buffet from a bill at the restaurant POS.", "Log refill, leftover and waste, then close the round.", "Compare actual with plan and export Excel/PDF."]),
+    warnings: lists(["ห้ามเบิกทั้งวัตถุดิบและอาหารที่ผลิตจากวัตถุดิบนั้น เพราะเป็นต้นทุนเดียวกัน", "ของเหลือไม่กลับเป็นสต็อกที่ขายได้โดยอัตโนมัติ", "ต้นทุนต่อแพ็กเกจเป็นการปันส่วน ไม่ใช่การวัดจริง"], ["Never issue both the ingredients and the food produced from them; it is the same cost.", "Leftovers never become sellable stock by themselves.", "Cost per package is an allocation, not a measurement."]),
+    relatedCapabilityIds: ["reports.export"],
+  },
+  {
     id: "restaurant.plan-opening", module: "restaurant", pageId: "restaurant-planning", route: "/admin/restaurant-planning",
     title: both("วางแผนเปิดร้าน/ขยายสาขา", "Plan an opening or a new branch"),
     summary: both("ประมาณการเงินสด จุดคุ้มทุน คืนทุน และความจุที่นั่ง จากสมมติฐานหรือยอดขายจริง", "Project cash, break-even, payback and seat capacity from assumptions or actual sales."),
@@ -859,7 +870,7 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
   {
     id: "restaurant.business-templates", module: "restaurant", pageId: "restaurant-templates", route: "/admin/restaurant-templates",
     title: both("แบบฟอร์มร้านอาหาร/คาเฟ่", "Restaurant / café forms"),
-    summary: both("55 แบบฟอร์มใน 8 หมวด เปิดหน้าระบบหรือดาวน์โหลด Excel/PDF", "55 forms in 8 categories: open the live page or download Excel/PDF."),
+    summary: both("65 แบบฟอร์มใน 9 หมวด เปิดหน้าระบบหรือดาวน์โหลด Excel/PDF", "65 forms in 9 categories: open the live page or download Excel/PDF."),
     aliases: aliases(["แบบฟอร์มร้านอาหาร", "ฟอร์มบันทึกอุณหภูมิ", "ฟอร์ม food cost", "ตารางทำความสะอาด"], ["restaurant forms", "temperature log form", "food cost template", "cleaning schedule template"]),
     requiredPermissions: ["report.view"],
     prerequisites: lists(["ไม่ต้องตั้งค่าเพิ่ม"], ["No setup needed."]),

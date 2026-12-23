@@ -1,11 +1,11 @@
-// Restaurant / café business templates (55, by category). Pure catalogue.
+// Restaurant / café business templates (65, by category). Pure catalogue.
 //
 // The rule from the gap review: a template that BMS already runs as a live workflow is a LINK to
 // that workflow (its records stay the source of truth), and only what BMS does not cover is a
 // downloadable FORM. Forms are blank worksheets with worked examples and Excel formulas; they are
 // not connected to tenant data and are never evidence of what happened in the shop.
 
-export type TemplateCategory = "FOOD_COST" | "PROFIT_LOSS" | "STOCK" | "RECIPE_SOP" | "CLEANING_SAFETY" | "STAFF" | "SALES_MARKETING" | "PLANNING";
+export type TemplateCategory = "FOOD_COST" | "PROFIT_LOSS" | "STOCK" | "RECIPE_SOP" | "CLEANING_SAFETY" | "STAFF" | "SALES_MARKETING" | "PLANNING" | "BUFFET";
 export type Bilingual = { th: string; en: string };
 export type TemplateColumn = Bilingual & { key: string; /** Excel formula with {r} as the row number. */ formula?: string; width?: number };
 export type TemplateCell = string | number | Bilingual | null;
@@ -27,6 +27,7 @@ export const TEMPLATE_CATEGORIES: Array<{ id: TemplateCategory; th: string; en: 
   { id: "STAFF", th: "พนักงาน ค่าแรง OT", en: "Staff, payroll & OT", expected: 5 },
   { id: "SALES_MARKETING", th: "การขายและการตลาด", en: "Sales & marketing", expected: 4 },
   { id: "PLANNING", th: "วางแผนธุรกิจและขยายสาขา", en: "Business planning & expansion", expected: 6 },
+  { id: "BUFFET", th: "บุฟเฟต์", en: "Buffet", expected: 10 },
 ];
 
 const b = (th: string, en: string): Bilingual => ({ th, en });
@@ -39,6 +40,13 @@ const form = (id: string, category: TemplateCategory, title: Bilingual, purpose:
 const OK = b("ผ่าน", "OK");
 const CHECK = b("ตรวจ", "CHECK");
 const pct = (num: string, den: string) => `IFERROR(${num}/${den}*100,"")`;
+/** Paper version of /admin/buffet, for planning before go-live or for the kitchen wall. Says which cells to type in. */
+const buffetForm = (id: string, title: Bilingual, purpose: Bilingual, columns: TemplateColumn[], examples: TemplateCell[][], extra?: Bilingual): RestaurantTemplate => {
+  const auto = columns.filter(column => column.formula), list = (lang: "th" | "en") => auto.map(column => column[lang]).join(", ");
+  return form(id, "BUFFET", title, purpose, columns, examples,
+    b(`คำนวณให้เอง: ${list("th")} · ช่องอื่นกรอกเอง · ข้อมูลจริงของร้านอยู่ที่ /admin/buffet${extra ? ` · ${extra.th}` : ""}`,
+      `Calculated for you: ${list("en")} · type in the other cells · your real figures are at /admin/buffet${extra ? ` · ${extra.en}` : ""}`));
+};
 
 export const RESTAURANT_TEMPLATES: RestaurantTemplate[] = [
   // ---- Food & beverage cost (8) ----
@@ -284,6 +292,46 @@ export const RESTAURANT_TEMPLATES: RestaurantTemplate[] = [
       c("submitted", "วันที่ยื่น", "Submitted"), c("approved", "วันที่ได้รับ", "Approved"), c("expiry", "วันหมดอายุ", "Expiry"), c("owner", "ผู้รับผิดชอบ", "Owner")],
     [[b("ใบอนุญาตจำหน่ายอาหาร", "Food sale licence"), b("สำนักงานเขต/เทศบาล", "District / municipality"), b("บัตรประชาชน สัญญาเช่า แผนผังร้าน", "ID, lease, floor plan"), "2027-02-01", "", "", "M"]],
     b("ตัวอย่างนี้ไม่ใช่รายการตามกฎหมายที่ครบถ้วน", "This example is not a complete legal list")),
+  // ---- Buffet (10) ----
+  buffetForm("bf-cost-calculator", b("คำนวณต้นทุนบุฟเฟต์", "Buffet cost calculator"), b("ต้นทุนต่อหัวของแต่ละเมนู รวมผลจากการตัดแต่ง เติม เหลือ และเสีย", "Cost per guest of each item, including trimming, refill, leftover and waste"),
+    [c("item", "เมนู", "Item"), c("section", "กลุ่ม", "Section"), c("unit", "หน่วย", "Unit"), c("unitCost", "ต้นทุน/หน่วย", "Cost per unit"), c("portion", "ปริมาณ/คนที่ตัก", "Portion per taker"), c("take", "คนที่ตัก %", "Guests who take it %"),
+      c("yield", "Yield หลังตัดแต่ง %", "Yield after trimming %"), c("refill", "เติม %", "Refill %"), c("left", "เหลือ %", "Leftover %"), c("waste", "เสีย %", "Waste %"), c("cost", "ต้นทุน/หัว", "Cost per guest", 'IFERROR(D{r}*E{r}*(F{r}/100)/(G{r}/100)*(1+(H{r}+I{r}+J{r})/100),"")')],
+    [[b("หมูสไลซ์", "Sliced pork"), b("อาหาร", "Food"), b("กก.", "kg"), 160, 0.25, 100, 80, 10, 5, 3, 59], [b("น้ำอัดลม", "Soft drink"), b("เครื่องดื่ม", "Beverage"), b("แก้ว", "glass"), 6, 2, 80, 100, 0, 0, 5, 10.08]]),
+  buffetForm("bf-menu-cost-card", b("การ์ดต้นทุนเมนูบุฟเฟต์", "Buffet menu cost card"), b("ต้นทุนต่อหน่วยของอาหารหนึ่งชุดผลิต และต้นทุนเมื่อคิดต่อหัว", "Unit cost of one batch and what it means per guest"),
+    [c("item", "เมนู", "Item"), c("recipe", "สูตร/รุ่น", "Recipe / version"), c("ingredients", "ค่าวัตถุดิบทั้งชุด", "Batch ingredient cost"), c("output", "ผลผลิตที่ได้", "Batch output"), c("unit", "หน่วย", "Unit"),
+      c("unitCost", "ต้นทุน/หน่วย", "Cost per unit", 'IFERROR(C{r}/D{r},"")'), c("portion", "ปริมาณ/หัว", "Portion per guest"), c("cost", "ต้นทุน/หัว", "Cost per guest", 'IFERROR(F{r}*G{r},"")')],
+    [[b("แกงเขียวหวาน", "Green curry"), "v3", 900, 12, b("กก.", "kg"), 75, 0.15, 11.25]]),
+  buffetForm("bf-cost-per-guest", b("ต้นทุนต่อหัวรายรอบ", "Cost per guest by round"), b("ต้นทุนจริงต่อหัวจากการเบิก หักของที่คืน บวกของเสียจากสต็อก", "Actual cost per guest from stock issued, less returns, plus stock waste"),
+    [c("round", "วันที่/รอบ", "Date / round"), c("guests", "ลูกค้า", "Guests"), c("issued", "มูลค่าที่เบิก", "Value issued"), c("returned", "มูลค่าที่คืน", "Value returned"), c("waste", "ของเสียจากสต็อก", "Stock waste"), c("net", "ต้นทุนจริง", "Actual cost", 'IFERROR(C{r}-D{r}+E{r},"")'),
+      c("per", "ต้นทุน/หัว", "Cost per guest", 'IFERROR(F{r}/B{r},"")'), c("sales", "ยอดขายไม่รวม VAT", "Sales ex VAT"), c("pct", "Food Cost %", "Food Cost %", pct("F{r}", "H{r}"))],
+    [[b("5 ม.ค. มื้อเย็น", "5 Jan dinner"), 100, 13000, 800, 300, 12500, 125, 30000, 41.67]], b("ของเหลือและของที่ทิ้งหลังบริการอยู่ในมูลค่าที่เบิกแล้ว ห้ามบวกซ้ำ", "Leftovers and food thrown away after service are already in the issued value; do not add them again")),
+  buffetForm("bf-daily-cost", b("ต้นทุนบุฟเฟต์รายวัน", "Buffet daily cost"), b("รวมต้นทุนทุกส่วนของแต่ละวันหรือรอบ", "All costs of each day or round in one line"),
+    [c("date", "วันที่", "Date", undefined, 12), c("round", "รอบ", "Round"), c("adults", "ผู้ใหญ่", "Adults"), c("children", "เด็ก", "Children"), c("guests", "ลูกค้ารวม", "Guests", 'IFERROR(C{r}+D{r},"")'), c("food", "อาหาร", "Food"), c("beverage", "เครื่องดื่ม", "Beverage"), c("labour", "ค่าแรง", "Labour"),
+      c("energy", "แก๊ส/ไฟฟ้า", "Gas / electricity"), c("other", "อื่น ๆ", "Other"), c("total", "ต้นทุนรวม", "Total cost", 'IFERROR(F{r}+G{r}+H{r}+I{r}+J{r},"")'), c("per", "ต้นทุนรวม/หัว", "Total cost per guest", 'IFERROR(K{r}/E{r},"")')],
+    [["2027-01-05", b("มื้อเย็น", "Dinner"), 80, 20, 100, 11300, 1200, 4500, 900, 100, 18000, 180]]),
+  buffetForm("bf-refill-log", b("บันทึกเติมอาหารบุฟเฟต์", "Buffet refill log"), b("อาหารที่ออกครั้งแรก เติม และเหลือ เพื่อดูว่ากินจริงเท่าไร", "First tray, refills and what is left, to see what was really eaten"),
+    [c("round", "วันที่/รอบ", "Date / round"), c("time", "เวลาเติม", "Refill time"), c("item", "อาหาร", "Food item"), c("recipe", "สูตร/รุ่น", "Recipe / version"), c("unit", "หน่วย", "Unit"), c("first", "ออกครั้งแรก", "First tray"), c("refill", "เติมรวม", "Total refill"), c("left", "เหลือ", "Left over"),
+      c("used", "ใช้จริง", "Used", 'IFERROR(F{r}+G{r}-H{r},"")'), c("by", "ผู้บันทึก", "Recorded by"), c("note", "หมายเหตุ", "Note")],
+    [[b("5 ม.ค. มื้อเย็น", "5 Jan dinner"), "18:40", b("กุ้งย่าง", "Grilled prawn"), "v2", b("กก.", "kg"), 5, 7, 1.5, 10.5, "A", ""]]),
+  buffetForm("bf-waste-log", b("บันทึกของเสียและของเหลือบุฟเฟต์", "Buffet waste log"), b("แยกของเหลือกับของเสีย พร้อมเหตุผลและมูลค่า", "Leftover and waste kept apart, with reason and value"),
+    [c("round", "วันที่/รอบ", "Date / round"), c("item", "อาหาร", "Food item"), c("type", "เหลือ/เสีย", "Leftover / waste"), c("qty", "จำนวน", "Quantity"), c("unit", "หน่วย", "Unit"), c("unitCost", "ต้นทุน/หน่วย", "Cost per unit"), c("value", "มูลค่า", "Value", 'IFERROR(D{r}*F{r},"")'), c("reason", "เหตุผล", "Reason"), c("action", "จัดการอย่างไร", "Action"), c("by", "ผู้บันทึก", "Recorded by")],
+    [[b("5 ม.ค. มื้อเย็น", "5 Jan dinner"), b("กุ้งย่าง", "Grilled prawn"), b("เหลือ", "Leftover"), 1.5, b("กก.", "kg"), 320, 480, b("เติมช้าเกินไปก่อนปิด", "Refilled too close to closing"), b("ทิ้ง", "Discarded"), "A"]], b("ของเหลือที่วางให้ลูกค้าแล้วไม่ใช่สต็อกที่ขายได้", "Leftovers that were on display are not sellable stock")),
+  buffetForm("bf-planned-vs-actual", b("แผนเทียบผลจริงบุฟเฟต์", "Buffet planned vs actual"), b("แยกผลต่างที่มาจากต้นทุนต่อหัว ออกจากผลของจำนวนลูกค้า", "Separate the cost-per-guest variance from the effect of guest numbers"),
+    [c("round", "วันที่/รอบ", "Date / round"), c("planGuests", "ลูกค้าตามแผน", "Planned guests"), c("planPer", "ต้นทุนแผน/หัว", "Planned cost per guest"), c("guests", "ลูกค้าจริง", "Actual guests"), c("cost", "ต้นทุนจริง", "Actual cost"), c("planCost", "ต้นทุนตามแผน", "Planned cost", 'IFERROR(B{r}*C{r},"")'),
+      c("flex", "แผนที่ลูกค้าจริง", "Plan at actual guests", 'IFERROR(C{r}*D{r},"")'), c("variance", "ผลต่างต้นทุน", "Cost variance", 'IFERROR(E{r}-G{r},"")'), c("variancePct", "ผลต่าง %", "Variance %", pct("H{r}", "G{r}")), c("per", "ต้นทุนจริง/หัว", "Actual cost per guest", 'IFERROR(E{r}/D{r},"")'), c("reason", "สาเหตุ", "Reason")],
+    [[b("5 ม.ค. มื้อเย็น", "5 Jan dinner"), 120, 115, 100, 12500, 13800, 11500, 1000, 8.7, 125, b("กุ้งเหลือมาก", "Too much prawn left")]]),
+  buffetForm("bf-pricing-simulator", b("จำลองราคาบุฟเฟต์", "Buffet pricing simulator"), b("เทียบราคาปกติ เด็ก วันหยุด และโปร มา X จ่าย Y โดยไม่แตะราคาจริง", "Compare normal, child, holiday and come-X-pay-Y prices without touching real prices"),
+    [c("scenario", "แบบราคา", "Scenario"), c("price", "ราคาเฉลี่ย/หัว รวม VAT", "Average price incl. VAT"), c("vat", "VAT %", "VAT %"), c("come", "มา", "Come"), c("pay", "จ่าย", "Pay"), c("share", "ลูกค้าที่ใช้โปร %", "Guests using it %"), c("cost", "วัตถุดิบ/หัว", "Ingredients per guest"),
+      c("net", "รายได้สุทธิ/หัว", "Net revenue per guest", 'IFERROR(B{r}*(1-(F{r}/100)*(1-E{r}/D{r}))/(1+C{r}/100),"")'), c("pct", "Food Cost %", "Food Cost %", pct("G{r}", "H{r}")), c("margin", "กำไรส่วนเกิน/หัว", "Contribution per guest", 'IFERROR(H{r}-G{r},"")')],
+    [[b("ราคาปกติ", "Normal"), 321, 7, 1, 1, 0, 120, 300, 40, 180], [b("มา 4 จ่าย 3", "Come 4 pay 3"), 321, 7, 4, 3, 100, 120, 225, 53.33, 105]], b("ไม่มีโปรโมชันให้ใส่ มา 1 จ่าย 1", "Enter come 1, pay 1 when there is no promotion")),
+  buffetForm("bf-break-even", b("จุดคุ้มทุนบุฟเฟต์", "Buffet break-even"), b("จำนวนลูกค้าที่คุ้มทุน และที่ถึงกำไรเป้าหมาย", "Guests needed to break even and to reach the target profit"),
+    [c("scenario", "แบบราคา", "Scenario"), c("net", "รายได้สุทธิ/หัว", "Net revenue per guest"), c("cost", "วัตถุดิบ/หัว", "Ingredients per guest"), c("variable", "ผันแปรอื่น/หัว", "Other variable per guest"), c("margin", "กำไรส่วนเกิน/หัว", "Contribution per guest", 'IFERROR(B{r}-C{r}-D{r},"")'), c("fixed", "ต้นทุนคงที่/รอบ", "Fixed cost per round"),
+      c("even", "จุดคุ้มทุน (คน)", "Break-even guests", 'IFERROR(IF(E{r}>0,ROUNDUP(F{r}/E{r},0),""),"")'), c("target", "กำไรเป้าหมาย/รอบ", "Target profit per round"), c("need", "ลูกค้าที่ต้องได้", "Guests for the target", 'IFERROR(IF(E{r}>0,ROUNDUP((F{r}+H{r})/E{r},0),""),"")')],
+    [[b("ราคาปกติ", "Normal"), 300, 120, 10, 170, 5500, 33, 5000, 62]], b("ช่องว่างแปลว่าราคานี้ไม่มีวันคุ้มทุน", "An empty result means this price never breaks even")),
+  buffetForm("bf-profit-summary", b("สรุปกำไรบุฟเฟต์", "Buffet profit summary"), b("ยอดขาย ต้นทุน และกำไรต่อหัวของแต่ละช่วง", "Sales, cost and profit per guest for each period"),
+    [c("period", "ช่วงเวลา", "Period"), c("guests", "ลูกค้า", "Guests"), c("heads", "ยอดขายต่อหัว ไม่รวม VAT", "Head sales ex VAT"), c("extra", "รายได้เสริม ไม่รวม VAT", "Surcharge sales ex VAT"), c("sales", "ยอดขายรวม", "Total sales", 'IFERROR(C{r}+D{r},"")'), c("cost", "วัตถุดิบ", "Ingredients"), c("labour", "ค่าแรง", "Labour"), c("other", "ค่าใช้จ่ายอื่น", "Other expenses"),
+      c("profit", "กำไร", "Profit", 'IFERROR(E{r}-F{r}-G{r}-H{r},"")'), c("per", "กำไร/หัว", "Profit per guest", 'IFERROR(I{r}/B{r},"")'), c("pct", "กำไร %", "Profit %", pct("I{r}", "E{r}"))],
+    [["2027-01", 2500, 720000, 30000, 750000, 312500, 120000, 60000, 257500, 103, 34.33]]),
 ];
 
 export function findRestaurantTemplate(id: string) {

@@ -1643,3 +1643,12 @@ deployed).** Checked on a disposable clone in Thai and English; details in § 5 
 - Payroll note dialogs keep their text; statuses and reasons have Thai/English wording on the payroll,
   planner and campaign pages and in payroll/planner exports; planner page overflow and epoch
   timestamps fixed.
+
+**Buffet costing (`10.178`, 2026-12-23; branch `claude/buffet-costing-20261223`, not merged or deployed).** Scope, gap analysis,
+rollout and limits: [buffet-costing-th.md](business/buffet-costing-th.md).
+- Per-head SKUs are `NON_STOCK`, so selling guests never deducts food again; the round's own stock issues are the actual cost.
+- Two shared services changed: `salesLineExVat.ts` now holds the discount/VAT split menu engineering used, and net profit
+  subtracts stock returned from a buffet round.
+- Found while testing: two forms on the page shared an element id, so a label could point at a field on another tab; buffet
+  rows would have blocked deleting a test shop. Both fixed and pinned by tests.
+- Restaurant templates: 55 → 65 (nine categories). Each buffet example is checked against its own Excel formula.

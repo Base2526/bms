@@ -1,4 +1,4 @@
-// Restaurant / café template catalogue: 55 entries in the agreed categories, live links point at
+// Restaurant / café template catalogue: 65 entries in the agreed categories, live links point at
 // real admin pages, and downloadable forms build as Excel (with formulas) and as PDF documents.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -10,12 +10,12 @@ import { asFormTemplate, buildTemplateReportDoc, buildTemplateWorkbook, TEMPLATE
 const XLSX = createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").split(/\r?\n/).map(l => l.replace(/^\s*\/\/.*$/, "")).join("\n");
 
-test("55 templates split 8/8/10/9/5/5/4/6 with unique ids and bilingual text", () => {
-  assert.equal(RESTAURANT_TEMPLATES.length, 55);
+test("65 templates split 8/8/10/9/5/5/4/6/10 with unique ids and bilingual text", () => {
+  assert.equal(RESTAURANT_TEMPLATES.length, 65);
   for (const category of TEMPLATE_CATEGORIES)
     assert.equal(RESTAURANT_TEMPLATES.filter(t => t.category === category.id).length, category.expected, category.id);
-  assert.deepEqual(TEMPLATE_CATEGORIES.map(c => c.expected), [8, 8, 10, 9, 5, 5, 4, 6]);
-  assert.equal(new Set(RESTAURANT_TEMPLATES.map(t => t.id)).size, 55);
+  assert.deepEqual(TEMPLATE_CATEGORIES.map(c => c.expected), [8, 8, 10, 9, 5, 5, 4, 6, 10]);
+  assert.equal(new Set(RESTAURANT_TEMPLATES.map(t => t.id)).size, 65);
   for (const t of RESTAURANT_TEMPLATES) {
     assert.match(t.id, /^[a-z0-9-]{3,60}$/);
     for (const value of [t.th, t.en, t.purpose.th, t.purpose.en]) assert.ok(value.trim().length >= 3, t.id);
@@ -46,6 +46,23 @@ test("forms have consistent columns, examples and formulas that reference real c
       assert.match(column.formula!, /\{r\}/, `${t.id}.${column.key}`);
       for (const ref of column.formula!.match(/\b([A-Z])\{r\}/g) ?? []) assert.ok(ref[0] <= last, `${t.id}.${column.key} ${ref}`);
     }
+  }
+});
+
+test("buffet forms: every worked example equals what its own Excel formula gives", () => {
+  const forms = RESTAURANT_TEMPLATES.filter(t => t.category === "BUFFET");
+  assert.equal(forms.length, 10);
+  for (const t of forms) {
+    assert.ok(t.kind === "FORM" && t.note && /\/admin\/buffet/.test(t.note.en) && /\/admin\/buffet/.test(t.note.th), t.id);
+    if (t.kind !== "FORM") continue;
+    for (const row of t.examples) t.columns.forEach((column, i) => {
+      if (!column.formula) return;
+      // Small Excel subset: IFERROR(x,""), IF(a,b,c), ROUNDUP(x,0) and arithmetic over this row.
+      const js = column.formula.replace(/\b([A-Z])\{r\}/g, (_, l) => `v(${l.charCodeAt(0) - 65})`);
+      const v = (n: number) => typeof row[n] === "number" ? row[n] as number : 0;
+      const value = new Function("v", "IFERROR", "IF", "ROUNDUP", `return ${js}`)(v, (x: number, other: unknown) => Number.isFinite(x) ? x : other, (a: boolean, b: unknown, c: unknown) => a ? b : c, (x: number) => Math.ceil(x - 1e-9));
+      assert.ok(typeof value === "number" && Math.abs(value - Number(row[i])) < 0.006, `${t.id}.${column.key}: ${value} vs ${row[i]}`);
+    });
   }
 });
 

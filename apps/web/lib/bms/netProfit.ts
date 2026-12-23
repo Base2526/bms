@@ -56,6 +56,16 @@ export async function getNetProfitReport(tenantId: string, actorId: string, valu
       const known = new Set(valued.map(r=>`STOCK_MOVEMENT:${r.id}`));
       gaps = gaps.filter(g=>!known.has(g.key));
       for (const row of valued) profit.addLoss(row.location_id,row.kind==='COUNT_IN' ? `-${row.amount}` : row.amount);
+      // Stock issued to a buffet round is counted above as STOCK_OUT; what came back unserved is not a cost.
+      // 10.178 can follow the web release, so the reader stays usable without its table.
+      const buffet = (await client.query<{present:boolean}>("SELECT to_regclass('bms_buffet_stock_links') IS NOT NULL AS present")).rows[0]?.present === true;
+      const returned = buffet ? (await client.query<{location_id:string;amount:string}>(`SELECT v.location_id,round(v.amount,2)::text AS amount
+        FROM bms_buffet_stock_links l JOIN bms_inventory_value_entries v ON v.tenant_id=l.tenant_id AND v.movement_id=l.movement_id
+        WHERE l.tenant_id=$1 AND l.kind='RETURN' AND v.amount IS NOT NULL
+          AND v.created_at>=($2::date::timestamp AT TIME ZONE 'Asia/Bangkok')
+          AND v.created_at<(($3::date+1)::timestamp AT TIME ZONE 'Asia/Bangkok') ORDER BY v.movement_id LIMIT 20001`,[tenantId,from,to])).rows : [];
+      if (returned.length>20000) throw new Error("NET_PROFIT_VALUATION_LIMIT");
+      for (const row of returned) profit.addLoss(row.location_id,`-${row.amount}`);
     }
     const result = profit.finish(allocation, scan, gaps.slice(0, 1000), gapsTruncated);
     if (!transaction) await client.query("COMMIT");
