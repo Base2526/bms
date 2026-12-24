@@ -569,6 +569,7 @@ export async function getCustomerInsights(tenantId: string, customerId: string) 
     meta: { customerId },
   });
   let summaryText: string;
+  let aiFailed = false;
   if (creds) {
     try {
       if (creds.usageEventId) await recordAiProviderAttempt(creds.usageEventId, { provider: creds.provider, model: creds.model, maxOutputTokens: 300 });
@@ -585,6 +586,7 @@ export async function getCustomerInsights(tenantId: string, customerId: string) 
     } catch (err) {
       console.error("[BMS] customer insight AI failed, fallback to template:", err);
       summaryText = templateSummary(facts);
+      aiFailed = true;
       if (creds.usageEventId) {
         await finalizeAiUsageEvent(creds.usageEventId, {
           status: "failed",
@@ -599,6 +601,8 @@ export async function getCustomerInsights(tenantId: string, customerId: string) 
   }
 
   const generatedAt = new Date().toISOString();
+  // A failed AI call must be tried again next time, so its stand-in text is shown but not kept.
+  if (aiFailed) return { summary: summaryText, generatedAt, cached: false };
   await query(
     `INSERT INTO bms_customer_ai_summary (tenant_id, customer_id, summary, facts_hash, generated_at)
      VALUES ($1, $2, $3, $4, now())
