@@ -9,20 +9,27 @@ import type { PoolClient } from "pg";
 
 const PAID_STATUSES = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 const METHOD = "branch_stock_consumption_velocity";
-export const INVENTORY_INTELLIGENCE_METHOD_VERSION = "2.2";
+export const INVENTORY_INTELLIGENCE_METHOD_VERSION = "2.3";
 /**
  * Share of each sold line the customer brought back. Demand is what customers kept, so a returned
- * quantity leaves the forecast whether or not it went back on the shelf: usable stock already shows
- * what did, and buying again to cover a return would order goods nobody asked for. This is also how
- * a full return behaves, because its order leaves PAID_STATUSES. Applied to the stock lines, it is
+ * quantity leaves the forecast: usable stock already shows it, and buying again to cover a return
+ * would order goods nobody asked for. Goods returned as damaged (the [DAMAGED] reason code both POS
+ * adapters require in the note) were wanted and must be bought again, so they stay in. A full return
+ * takes its order out of PAID_STATUSES; demandOrder() keeps only the ones with damaged goods. Applied to the stock lines, it is
  * exact for packs, sets and recipes; ROUND only removes the noise of dividing a third by a third.
  */
 const RETURNED_SHARE_CTE = `returned AS (
          SELECT ri.order_item_id,LEAST(SUM(ri.qty)::numeric/MAX(oi.qty),1) share
            FROM bms_pos_return_items ri
+           JOIN bms_pos_returns pr ON pr.tenant_id=ri.tenant_id AND pr.id=ri.pos_return_id
+            AND (pr.is_void OR COALESCE(pr.note,'') NOT LIKE '[DAMAGED]%')
            JOIN bms_order_items oi ON oi.tenant_id=ri.tenant_id AND oi.id=ri.order_item_id
           WHERE ri.tenant_id=$1 GROUP BY ri.order_item_id
        )`;
+/** `statuses` is the PAID_STATUSES placeholder. */
+const demandOrder = (statuses: string) => `(o.status=ANY(${statuses}::text[]) OR (o.status='RETURNED' AND EXISTS (
+         SELECT 1 FROM bms_pos_returns dr WHERE dr.tenant_id=o.tenant_id AND dr.order_id=o.id
+            AND NOT dr.is_void AND dr.note LIKE '[DAMAGED]%')))`;
 const KEPT_QTY = "sl.qty*(1-COALESCE(returned.share,0))";
 const DISCLAIMER =
   "ประมาณการจาก stock consumption และ demand ที่ตรวจสอบได้ ไม่ใช่ตัวเลขรับประกัน — ต้องให้พนักงานตรวจสอบก่อนซื้อ โอน หรือปรับสต็อก";
@@ -214,7 +221,7 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
          FROM bms_order_stock_lines sl
          JOIN bms_orders o ON o.tenant_id=sl.tenant_id AND o.id=sl.order_id
          LEFT JOIN returned ON returned.order_item_id=sl.order_item_id
-         WHERE sl.tenant_id=$1 AND o.status=ANY($3)
+         WHERE sl.tenant_id=$1 AND ${demandOrder("$3")}
            AND COALESCE(o.paid_at,o.created_at)>=now()-make_interval(days=>$2*2)
          GROUP BY sl.location_id,sl.product_sku,sl.size
        ), local_demand AS (
@@ -545,7 +552,7 @@ export async function evaluateDueInventoryForecasts(tenantId: string): Promise<n
             AND sl.product_sku=fi.product_sku AND sl.size=fi.size
            LEFT JOIN returned ON returned.order_item_id=sl.order_item_id
            LEFT JOIN bms_orders o ON o.tenant_id=sl.tenant_id AND o.id=sl.order_id
-            AND o.status=ANY($2::text[]) AND COALESCE(o.paid_at,o.created_at)>=fr.generated_at
+            AND ${demandOrder("$2")} AND COALESCE(o.paid_at,o.created_at)>=fr.generated_at
             AND COALESCE(o.paid_at,o.created_at)<fr.generated_at+make_interval(days=>fr.horizon_days)
           WHERE fi.tenant_id=$1 AND fi.actual_qty IS NULL
           GROUP BY fi.id

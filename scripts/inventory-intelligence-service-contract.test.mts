@@ -137,7 +137,7 @@ test("evaluation uses exactly the recorded horizon and accuracy excludes old met
   assert.doesNotMatch(evaluation.sql, /fi.target_date\+1/);
   assert.match(evaluation.sql, /FOR UPDATE OF fi SKIP LOCKED/);
   const accuracy = h.calls.find((c) => c.sql.includes("sample_count"))!;
-  assert.equal(accuracy.params[4], "2.2");
+  assert.equal(accuracy.params[4], "2.3");
 });
 
 test("expiry today stays eligible for FEFO review, matching the shared usable-stock rule", async () => {
