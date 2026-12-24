@@ -245,10 +245,8 @@ CMD ["npm", "run", "start"]
 
 ## 6) วิธีรัน production
 
-```bash
-# build + run prod
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d
-```
+ห้าม build บนเซิร์ฟเวอร์ production เพราะแรมไม่พอ ใช้คำสั่งเดียวจากเครื่องนักพัฒนาตาม
+[docs/architecture/cloud-deploy.md](docs/architecture/cloud-deploy.md)
 
 ---
 
@@ -260,30 +258,4 @@ docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.y
 
 
 prod
-docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml build web ws
-
-docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d
-
-
-
-
-
-
-
------------ NEW
-COMPOSE_PARALLEL_LIMIT=1 docker compose --env-file .env.prod \
-  -f docker-compose.yml \
-  -f docker-compose.prod.yml \
-  build ws
-
-
-COMPOSE_PARALLEL_LIMIT=1 docker compose --env-file .env.prod \
-  -f docker-compose.yml \
-  -f docker-compose.prod.yml \
-  build web
-
-
-docker compose --env-file .env.prod \
-  -f docker-compose.yml \
-  -f docker-compose.prod.yml \
-  up -d --no-build --no-deps web ws
+ดู docs/architecture/cloud-deploy.md

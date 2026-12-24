@@ -242,12 +242,8 @@ BMS POS+ is **multi-tenant** (SaaS). Each shop (tenant) has:
 Production notes live in [`README-prod.md`](./README-prod.md). In short:
 
 1. Set production `.env` for each service.
-2. Build production images.
-3. Launch:
-
-   ```bash
-   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-   ```
+2. Build and switch from a developer machine with one command; the server is too small to build:
+   [cloud-deploy.md](docs/architecture/cloud-deploy.md).
 
 Caddy terminates TLS and reverse-proxies **web** and **ws**.
 
@@ -465,12 +461,8 @@ BMS POS+ เป็นระบบ **หลายผู้เช่า (SaaS)** �
 รายละเอียด production อยู่ใน [`README-prod.md`](./README-prod.md) โดยสรุป:
 
 1. ตั้งค่า `.env` สำหรับ production
-2. Build production image
-3. รัน:
-
-   ```bash
-   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-   ```
+2. Build และสลับรุ่นจากเครื่องนักพัฒนาด้วยคำสั่งเดียว เพราะเซิร์ฟเวอร์แรมไม่พอสำหรับ build:
+   [cloud-deploy.md](docs/architecture/cloud-deploy.md)
 
 Caddy จะจัดการ TLS และ reverse-proxy ไปยัง **web** และ **ws**
 

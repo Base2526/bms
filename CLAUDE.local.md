@@ -184,6 +184,9 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
 
 ## ก่อน production (สรุป)
 
+- **2026-12-24 (ตรวจจริงผ่าน SSH): production ใช้ `2d142e25d`, readiness ครบ, `10.184`/`10.185` apply แล้ว** — แทนข้อความ "ไม่มีบันทึกเลย" ด้านล่าง ·
+  ห้าม build บนเซิร์ฟเวอร์ (แรม 1.9 GB) ใช้ [cloud-deploy.md](docs/architecture/cloud-deploy.md)
+
 - **บันทึก production ล่าสุดที่อยู่ในรีโป: `9.89`–`9.93` apply แล้ว 2026-09-16** (ผู้ใช้แจ้ง · ไม่ได้ verify
   จากเครื่องนี้) · **ตั้งแต่ `9.94` ขึ้นไปไม่มีบันทึกเลย** — ถือว่าไม่รู้ ตรวจฐานเป้าหมายก่อนทุกครั้งด้วย
   `preflight-deploy.mts` + `schema-readiness.sql` (§ ประตูก่อน merge/deploy)
