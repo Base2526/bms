@@ -595,7 +595,7 @@
   border-radius: 8px;
   background: var(--pos-accent);
 }
-.pos-root .pos-sale-checkout .pos-pay:hover:not(:disabled) { background: var(--pos-accent-hover); color: #fff; }
+.pos-root .pos-sale-checkout .pos-pay:hover:not(:disabled) { background: var(--pos-accent-active); color: #fff; }
 .pos-root .pos-sale-checkout .pos-pay:disabled {
   border: 1px solid var(--pos-line);
   background: var(--pos-sunken);
@@ -911,7 +911,7 @@
 .pos-root .pos-pay {
   width: 100%; padding: 17px 0; font-size: 17px; font-weight: 700;
   border-radius: 12px; border-color: transparent;
-  background: var(--pos-money); color: #fff; min-height: 58px;
+  background: #237804; color: #fff; min-height: 58px; /* --pos-money gives white text only 3.5:1 */
 }
 .pos-root .pos-pay:hover:not(:disabled) { background: #15682c; color: #fff; }
 .pos-root .pos-pay:disabled {
@@ -1205,7 +1205,8 @@
 
 @media (max-width: 767px) {
   .pos-page .pos-guide-rail { display: none !important; }
-  .pos-page + .pos-guide-floating { display: flex !important; }
+  /* Above the bottom menu bar: at its own 18px it covered the Settings tab. */
+  .pos-page + .pos-guide-floating { display: flex !important; bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important; }
 }
 
 /* ---- แท็บคืนสินค้า: รายการบิล + ประวัติบิล -----------------------

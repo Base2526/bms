@@ -83,6 +83,7 @@ async function run(width, lang) {
     await list.getByText("Fixture Alpha").first().waitFor();
     await open("Fixture Alpha");
 
+    await page.locator('[data-message-kind="more-files"] img').nth(1).waitFor(); // the list shows the same text before the chat loads
     assert.equal(await page.locator('[data-message-kind="more-files"] img').count(), 2, "every photo of one message is shown");
 
     await composer.fill("ร่างถึง Alpha");
