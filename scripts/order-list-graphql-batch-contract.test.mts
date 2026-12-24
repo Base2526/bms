@@ -51,6 +51,7 @@ test("order list fetches requested child fields once and denies before reads", a
     "@/lib/bms/audit": {},
     "@/lib/bms/orderNotify": { listHeldOrderEmails: async () => { throw new Error("the order list never reads held emails"); } },
     "@/lib/bms/locations": {},
+    "./branchGuard": {},
     "@/lib/auth": { requireAuth: () => ({ author_id: "user-a" }) },
     "graphql/error": { GraphQLError: Error },
   };

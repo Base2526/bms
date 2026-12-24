@@ -59,7 +59,7 @@ async function upload(rename: string, tenant = "tenant-a") {
   return row;
 }
 
-function filesRoute(options: { role: string; permissions: string[]; assigned: boolean; row: FileRow }) {
+function filesRoute(options: { role: string; permissions: string[]; assigned: boolean; row: FileRow; slipInBranch?: boolean }) {
   const reads = { storage: 0 };
   const route = loadWithStubs("apps/web/app/api/files/[id]/route.ts", {
     "next/server": { NextResponse: FakeResponse },
@@ -85,6 +85,10 @@ function filesRoute(options: { role: string; permissions: string[]; assigned: bo
       authorizePlatformAdminRoute: async () => ({ ok: false, status: 403 }),
     },
     "@/lib/bms/inbox": { canAccessInboxConversation: async () => options.assigned },
+    "@/lib/bms/recordBranch": { canAccessPaymentSlip: async (...args: unknown[]) => {
+      assert.deepEqual(args, ["tenant-a", "staff-a", options.row.id]);
+      return options.slipInBranch !== false;
+    } },
     "@/lib/bms/storedFileKinds": storedFileKinds,
     "@/lib/bms/inboxMedia": media,
     "@/lib/bms/reportEngine": {},
@@ -138,6 +142,9 @@ test("customer payment slips need payment.view, not just a same-shop login", asy
     assert.equal(kitchen.reads.storage, 0);
     const cashier = filesRoute({ role: "Cashier", permissions: ["payment.view"], assigned: false, row });
     assert.equal((await cashier.get()).status, 200, `${rename} with payment.view`);
+    const otherBranch = filesRoute({ role: "Cashier", permissions: ["payment.view"], assigned: false, row, slipInBranch: false });
+    assert.equal((await otherBranch.get()).status, 404, `${rename} of a branch the cashier may not see`);
+    assert.equal(otherBranch.reads.storage, 0);
   }
 });
 

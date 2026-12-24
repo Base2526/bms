@@ -19,6 +19,7 @@ import {
   upsertCommissionRule,
   type CommissionScope,
 } from "@/lib/bms/commission";
+import { allowedLocationIdsForUser } from "@/lib/bms/locations";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -42,7 +43,11 @@ async function handleGET(req: NextRequest) {
   }
   if (from > to) return NextResponse.json({ error: "from ต้องไม่เกิน to" }, { status: 400 });
 
-  return NextResponse.json({ report: await getCommissionReport(auth.tenantId, from, to) });
+  return NextResponse.json({
+    report: await getCommissionReport(
+      auth.tenantId, from, to, await allowedLocationIdsForUser(auth.tenantId, String(auth.adminId))
+    ),
+  });
 }
 
 async function handlePOST(req: NextRequest) {

@@ -1,6 +1,13 @@
 import { query } from "@/lib/db";
 import { allowedLocationIdsForUser } from "./locations";
 
+/** The carrier a customer chose on an earlier order. Ordering again offers it if the shop still uses it. */
+export async function orderPreferredCarrier(tenantId: string, orderId: string): Promise<string | null> {
+  return (await query<{ preferred_carrier: string | null }>(
+    `SELECT preferred_carrier FROM bms_orders WHERE tenant_id = $1 AND id = $2`, [tenantId, orderId]
+  )).rows[0]?.preferred_carrier ?? null;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Branch of a payment: its order's, or the branch of the board-game booking it is a deposit for. */
@@ -29,6 +36,17 @@ export async function canAccessRecordBranch(tenantId: string, userId: string, re
            JOIN bms_orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
           WHERE s.tenant_id = $1 AND s.id = $2`;
   return (await query<{ ok: boolean | null }>(sql, [tenantId, id, allowed])).rows[0]?.ok === true;
+}
+
+/** The same rule for a stored slip image. A slip no payment points at is shown only without a branch limit. */
+export async function canAccessPaymentSlip(tenantId: string, userId: string, fileId: number): Promise<boolean> {
+  const allowed = await allowedLocationIdsForUser(tenantId, userId);
+  if (allowed === null) return true;
+  return Boolean((await query(
+    `SELECT 1 FROM bms_payments
+      WHERE tenant_id = $1 AND slip_url ~ $2 AND ${paymentInBranchesSql("$3")} LIMIT 1`,
+    [tenantId, `/api/files/${Number(fileId)}([?#]|$)`, allowed]
+  )).rowCount);
 }
 
 /** The list form of the same rule; `param` is a uuid[] placeholder such as "$7". */

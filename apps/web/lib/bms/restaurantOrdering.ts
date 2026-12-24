@@ -209,7 +209,7 @@ export async function listPendingRestaurantRefunds(tenantId: string, locationId:
   }));
 }
 
-export async function restaurantCancellationLossReport(tenantId: string) {
+export async function restaurantCancellationLossReport(tenantId: string, allowedLocationIds: string[] | null) {
   const result = await query<any>(
     `SELECT oi.product_sku AS sku, COALESCE(oi.product_name, oi.product_sku) AS name,
             SUM(pri.pack_qty)::int AS quantity,
@@ -221,12 +221,14 @@ export async function restaurantCancellationLossReport(tenantId: string) {
        FROM bms_pos_returns pr
        JOIN bms_pos_return_items pri ON pri.tenant_id = pr.tenant_id AND pri.pos_return_id = pr.id
        JOIN bms_order_items oi ON oi.tenant_id = pri.tenant_id AND oi.id = pri.order_item_id
+       JOIN bms_orders o ON o.tenant_id = pr.tenant_id AND o.id = pr.order_id
       WHERE pr.tenant_id = $1 AND pr.pos_device_id IS NULL
+        AND ($2::uuid[] IS NULL OR o.location_id = ANY($2::uuid[]))
         AND pr.merchant_absorbed_amount > 0
         AND pr.created_at >= date_trunc('month', now())
       GROUP BY oi.product_sku, oi.product_name
       ORDER BY absorbed_amount DESC NULLS LAST`,
-    [tenantId]
+    [tenantId, allowedLocationIds]
   );
   return result.rows.map((row: any) => ({
     sku: row.sku, name: row.name, quantity: Number(row.quantity), absorbedAmount: Number(row.absorbed_amount ?? 0),
