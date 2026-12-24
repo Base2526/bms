@@ -47,6 +47,13 @@ Linux/macOS ใช้ `deploy/cloud/deploy.sh` กับ `--check`, `--migration
 4. ถ้าต้องย้อนรุ่นด่วนขณะต่อ SSH ไม่ได้ ใช้ Console บนเว็บ DigitalOcean ในโฟลเดอร์โปรเจกต์:
    `bash deploy/cloud/remote.sh rollback "$PWD" none`
 
+## เมื่อเซิร์ฟเวอร์ reboot
+
+- `postgres`, `redis`, `ws`, `web` ตั้ง `restart: unless-stopped` ใน `docker-compose.prod.yml` ค่านี้มีผลเมื่อ container ถูกสร้างใหม่
+  container ที่รันอยู่ก่อนหน้าให้ตั้งด้วย `docker update --restart unless-stopped <ชื่อ>` (ไม่ restart) · ตัวที่สั่งหยุดเองจะไม่กลับมา
+- Caddy ที่รับเว็บอยู่ในโปรเจกต์ `whosscam2` ต้องตั้งแยก
+- พอร์ตฐานข้อมูลถูกปิดจากอินเทอร์เน็ตด้วย `bms-block-db-ports.service` ซึ่งทำงานก่อน Docker (ufw กันพอร์ตที่ Docker เปิดไม่ได้)
+
 ## สิ่งที่สคริปต์ไม่ทำ
 
 - **ไม่รัน migration ให้** สำรองฐานก่อน แล้วรันทีละไฟล์ตามเลขในโฟลเดอร์โปรเจกต์บนเซิร์ฟเวอร์ (หลัง `git pull --ff-only`):
