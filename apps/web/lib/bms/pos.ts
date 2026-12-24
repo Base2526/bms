@@ -63,6 +63,8 @@ import {
 import { getVariantBasePrice, getVariantBasePriceInTx } from "./productPacks";
 import { isInternalErrorText } from "../publicErrorMessage";
 import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
+import { isRetailLocalDeployment } from "./deploymentMode";
+import { isActiveTenantId } from "./publicTenant";
 import { getDepositByOrder, markDepositCompletedInTx, takeDeposit, type Deposit } from "./deposits";
 import { chargeArInTx, precheckArCharge, reduceArForReturnInTx } from "./ar";
 import {
@@ -1592,6 +1594,7 @@ export type OpenShiftResult =
   | { status: "DEVICE_NOT_FOUND" }
   | { status: "PHARMACIST_NOT_LICENSED" }
   | { status: "INVALID_FLOAT"; reason: string }
+  | { status: "SHOP_SUSPENDED"; reason: string }
   | { status: "POLICY_NOT_READY"; reason: string };
 
 /**
@@ -1623,6 +1626,12 @@ export async function openPosShift(input: {
     [tenantId, deviceId]
   );
   if (existing.rowCount) return { status: "ALREADY_OPEN", shift: mapShift(existing.rows[0]) };
+
+  // A suspended shop finishes the shift it has (bills, refunds, counting the drawer) and opens no other.
+  // Retail Local runs on the shop's own server, where nothing may stop the register.
+  if (!isRetailLocalDeployment() && !(await isActiveTenantId(tenantId))) {
+    return { status: "SHOP_SUSPENDED", reason: "ร้านนี้ถูกระงับการใช้งาน จึงเปิดกะใหม่ไม่ได้ กรุณาติดต่อผู้ดูแลระบบ" };
+  }
 
   // ใบอนุญาตเป็นข้อเท็จจริงของคน ไม่ใช่ permission — เช็คแบบเดียวกับ approveAssessment()
   if (input.pharmacistUserId) {

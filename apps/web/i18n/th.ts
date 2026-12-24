@@ -4291,6 +4291,7 @@ const th = {
     plan_update_error: "เปลี่ยนแพ็กเกจไม่สำเร็จ",
     activate_confirm_title: "เปิดใช้งานร้านนี้?",
     suspend_confirm_title: "ระงับการใช้งานร้านนี้?",
+    suspend_confirm_detail: "Kiosk หยุดรับออร์เดอร์ทันที และเครื่อง POS เปิดกะใหม่ไม่ได้ · กะที่เปิดอยู่ยังขาย คืนสินค้า และปิดกะได้จนกว่าจะปิด",
     plan_confirm_title: "เปลี่ยนแพ็กเกจร้านนี้?",
     confirm_yes: "ยืนยันการเปลี่ยนแปลง",
     confirm_cancel: "ยกเลิก",
