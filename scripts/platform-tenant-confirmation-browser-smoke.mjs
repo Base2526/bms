@@ -55,6 +55,7 @@ try {
     await row.getByRole("switch").click();
     const confirm = page.locator(".ant-modal-confirm");
     await confirm.locator(".ant-modal-confirm-title", { hasText: "Suspend this shop?" }).waitFor();
+    await confirm.getByText(/registers cannot open a new shift/).waitFor();
     await page.waitForFunction(() => {
       const dialog = document.querySelector(".ant-modal-confirm");
       return dialog && getComputedStyle(dialog).opacity === "1" && !dialog.className.includes("zoom");
