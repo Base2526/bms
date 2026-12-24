@@ -47,6 +47,9 @@ status() {
   if [ "$last" = running ] && flock -n "$STATE/lock" true; then last=interrupted; fi
   echo "LAST_RESULT=$last"
   tail -n 5 "$STATE/history.log" 2>/dev/null | sed 's/^/HISTORY /' || true
+  # The last time this commit went live, or was taken off again.
+  grep -aE "  (สำเร็จ|ย้อนกลับ)  $SHORT  แทน |  ล้มเหลว  $SHORT  ย้อนกลับ|  ย้อนกลับ  [^ ]+  แทน $SHORT  " "$STATE/history.log" 2>/dev/null \
+    | tail -n 1 | sed 's/^/SEEN /' || true
   # Baked into the browser bundle at build time, so both .env.prod files must agree. Digests only.
   compose config web </dev/null | grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:' | sort | while IFS= read -r line; do
     name=${line%%:*}; echo "ARG ${name// /} $(printf '%s' "$line" | sha256sum | cut -c1-16)"

@@ -77,7 +77,7 @@ test("every result gets one dated line, and success only after the new release a
   inOrder(body("rollback_now"), 'recreate "$tag" && healthy', "record ย้อนกลับ", "record ล้มเหลว");
   assert.match(body("record"), /TZ=ICT-7 date '\+%d\/%m\/%Y %H:%M'/);
   assert.match(body("record"), />>"\$STATE\/history\.log" && .* \|\| echo/);
-  assert.equal(remote.match(/history\.log/g)?.length, 2, "written in one place, read in one place");
+  assert.equal(remote.match(/>>"\$STATE\/history\.log"/g)?.length, 1, "written in one place");
 });
 
 test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
@@ -91,6 +91,21 @@ test("a dropped connection stops neither the backup nor the switch, and never st
 
 test("the local half refuses to run inside the server checkout", () => {
   inOrder(local, '"$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)"', "job rollback", "remote status", "compose build");
+});
+
+test("a repeated, pointless or once failed deployment is named before anything is built", () => {
+  inOrder(local, '[ -z "$BLOCKED" ] || stop', '[ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ]', "exit 0", "SAME_APP=yes", '"$TROUBLE"',
+    '[ "$MODE" = check ]', '[ -z "$SAME_APP$TROUBLE" ] || confirm', "|| stop", "compose build", 'upload "$ARCHIVE"');
+  // The comparison must cover everything the images are made from.
+  const compared = /git diff --quiet "\$RUNNING" "\$COMMIT" -- (apps\/web .*); then/.exec(local)?.[1].split(" ") ?? [];
+  for (const service of ["web", "ws"]) {
+    for (const line of read(`apps/${service}/Dockerfile`).match(/^(?:COPY|ADD) .*$/gm) ?? []) {
+      if (line.includes("--from=")) continue;
+      for (const source of line.split(/\s+/).slice(1, -1).filter((part) => !part.startsWith("--"))) {
+        assert.ok(compared.some((path) => source === path || source.startsWith(`${path}/`)), `${service}: ${source} is not compared`);
+      }
+    }
+  }
 });
 
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
